@@ -1,0 +1,7 @@
+// Security audit K1: a fn-handle global whose initializer the load-time
+// folder cannot bake would start as zero (a forged slot-0 handle).
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+global gh: fn(i64, i64) -> i64 = &add;
+global g2: fn(i64, i64) -> i64 = gh;
+fn main() -> i64 { let g = g2; return g(4096, 1); }

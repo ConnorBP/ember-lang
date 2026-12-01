@@ -1,0 +1,40 @@
+// expect: 42
+// valid_fix_x86tw_pin_safety — F33 (x86 tree-walker hot-local pinning): only
+// a single-GP-word scalar may be pinned in rbx. A 16-byte lambda local was
+// pinned and read back as `mov rax, rbx` with a STALE rdx as its env pointer
+// (here the remainder of `k % m`), so captures were read from a
+// script-chosen address. A loop containing try/catch is not pinned either:
+// the catch restores rbx from its setjmp buffer, losing the in-try update.
+fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); }
+fn boom(v: i64) -> i64 { if (v == 2) { throw 9; } return 0; }
+fn lambda_loop() -> i64 {
+    let addend: i64 = 15;
+    let f = fn(x: i64) -> i64 { return x + addend; };
+    let mut acc: i64 = 0;
+    let mut n: i64 = 0;
+    let k: i64 = 1094795585;
+    let m: i64 = 1099511627776;
+    while (n < 1) {
+        let q: i64 = k % m;
+        acc = apply(f, 1) + apply(f, 2) + apply(f, 3);
+        n = n + 1 + 0 * q;
+    }
+    return acc;                                     // 51
+}
+fn try_loop() -> i64 {
+    let mut i: i64 = 0;
+    let mut s: i64 = 0;
+    while (i < 4) {
+        i = i + 1;
+        try { s = s + 1; s = s + boom(i); } catch (e) { s = s + 100 + 0 * e; }
+        s = s + 0;
+    }
+    return s;                                       // 104
+}
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    if (lambda_loop() != 51) { bad = bad + 1; }
+    if (try_loop() != 104) { bad = bad + 2; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

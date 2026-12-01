@@ -180,6 +180,17 @@ bool valid_width(int32_t w) {
     return w == 0 || w == 1 || w == 2 || w == 4 || w == 8;
 }
 
+// IndexAddr's meta.width is the element STRIDE (value_bytes of the element:
+// 16 for a slice/lambda element, a struct's layout size, N*elem for a nested
+// fixed array), not a load/store width. Both emitters scale the index by any
+// positive stride (x86 imul; AArch64 lsl for a power of two, else mul), so an
+// honest array of slices or of 12/16/24-byte structs must deserialize. The cap
+// keeps the stride far below the int32 range the emitters materialize.
+constexpr int32_t IR_MAX_INDEX_STRIDE = int32_t(1) << 24;
+bool valid_index_stride(int32_t w) {
+    return w >= 0 && w <= IR_MAX_INDEX_STRIDE;
+}
+
 // ─── serialize helpers ───
 
 bool ser_name(std::vector<uint8_t>& o, const std::string& s,
@@ -349,6 +360,26 @@ bool serialize_thin_function(const ThinFunction& thf, std::vector<uint8_t>& out,
 
 // ─── deserialize ───
 
+// F188: minimum on-disk sizes used to bound counts against the bytes left
+// before any reserve(). Conservative floors (the real encodings are larger):
+//   block : id u32 + num_instrs u16 + terminator (kind u8 + 4 x u32 + u8) = 24
+//   instr : the fixed, version-independent prefix every instruction starts
+//           with: op u16 + 3 x u32 + imm_i 8 + imm_f 8 + 6 x i32 meta = 54.
+//           (A complete v1 instruction is >= 78 bytes; using the prefix keeps
+//           a blob truncated INSIDE its last instruction reporting the exact
+//           missing field, e.g. "truncated meta.data_temp_off".)
+//   param : name len u16 + has_type u8 + 3 x i32 = 15
+constexpr uint64_t IR_MIN_BLOCK_BYTES = 24u;
+constexpr uint64_t IR_MIN_INSTR_BYTES = 54u;
+constexpr uint64_t IR_MIN_PARAM_BYTES = 15u;
+
+static bool count_fits(const uint8_t* cur, const uint8_t* end, uint64_t count, uint64_t min_bytes) {
+    const uint64_t avail = (cur <= end) ? uint64_t(end - cur) : 0u;
+    if (count == 0) return true;
+    if (min_bytes != 0 && count > ~uint64_t(0) / min_bytes) return false;
+    return count * min_bytes <= avail;
+}
+
 bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
                                const std::string& name, int32_t slot,
                                ThinFunction& out, std::string* err) {
@@ -404,6 +435,13 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         if (err) *err = "thin_ir_ser: invalid: zero blocks (entry block required)";
         return false;
     }
+    // F188: every block occupies >= IR_MIN_BLOCK_BYTES on disk, so a count
+    // the remaining blob cannot back is rejected BEFORE reserve() (a 2-byte
+    // count would otherwise reserve 65535 * sizeof(ThinBlock)).
+    if (!count_fits(cur, end, num_blocks, IR_MIN_BLOCK_BYTES)) {
+        if (err) *err = "thin_ir_ser: limit: num_blocks block records cannot fit in blob";
+        return false;
+    }
 
     out.name = name;
     out.slot = slot;  // authoritative from the .em container
@@ -427,6 +465,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
     uint16_t num_params = 0;
     if (!read_u16(cur, end, num_params)) { if (err) *err = "thin_ir_ser: truncated num_params"; return false; }
     if (num_params > IR_MAX_PARAMS) { if (err) *err = "thin_ir_ser: limit: num_params exceeds IR_MAX_PARAMS"; return false; }
+    if (!count_fits(cur, end, num_params, IR_MIN_PARAM_BYTES)) { if (err) *err = "thin_ir_ser: limit: num_params records cannot fit in blob"; return false; }
     out.frame.params.clear();
     out.frame.params.reserve(num_params);
     for (uint16_t i = 0; i < num_params; ++i) {
@@ -441,6 +480,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
     uint16_t num_nfixups = 0;
     if (!read_u16(cur, end, num_nfixups)) { if (err) *err = "thin_ir_ser: truncated num_native_fixup_names"; return false; }
     if (num_nfixups > IR_MAX_NFIXUPS) { if (err) *err = "thin_ir_ser: limit: num_native_fixup_names exceeds IR_MAX_NFIXUPS"; return false; }
+    if (!count_fits(cur, end, num_nfixups, 2u)) { if (err) *err = "thin_ir_ser: limit: native_fixup_names cannot fit in blob"; return false; }
     out.frame.native_fixup_names.clear();
     out.frame.native_fixup_names.reserve(num_nfixups);
     for (uint16_t i = 0; i < num_nfixups; ++i) {
@@ -455,6 +495,7 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         uint32_t num_gc_offs = 0;
         if (!read_u32(cur, end, num_gc_offs)) { if (err) *err = "thin_ir_ser: truncated num_gc_ptr_frame_offs"; return false; }
         if (num_gc_offs > IR_MAX_GC_OFFS) { if (err) *err = "thin_ir_ser: limit: num_gc_ptr_frame_offs exceeds IR_MAX_GC_OFFS"; return false; }
+        if (!count_fits(cur, end, num_gc_offs, 4u)) { if (err) *err = "thin_ir_ser: limit: gc_ptr_frame_offs cannot fit in blob"; return false; }
         out.frame.gc_ptr_frame_offs.clear();
         out.frame.gc_ptr_frame_offs.reserve(num_gc_offs);
         for (uint32_t i = 0; i < num_gc_offs; ++i) {
@@ -491,6 +532,8 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
         uint16_t num_instrs = 0;
         if (!read_u16(cur, end, num_instrs)) { if (err) *err = "thin_ir_ser: truncated num_instrs"; return false; }
         if (num_instrs > IR_MAX_INSTRS) { if (err) *err = "thin_ir_ser: limit: num_instrs exceeds IR_MAX_INSTRS"; return false; }
+        // F188: see num_blocks above (65535 * sizeof(ThinInstr) ~= 14 MB).
+        if (!count_fits(cur, end, num_instrs, IR_MIN_INSTR_BYTES)) { if (err) *err = "thin_ir_ser: limit: num_instrs instruction records cannot fit in blob"; return false; }
         blk.instrs.clear();
         blk.instrs.reserve(num_instrs);
         for (uint16_t ii = 0; ii < num_instrs; ++ii) {
@@ -510,7 +553,9 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
             // meta
             if (!read_i32(cur, end, in.meta.frame_off)) { if (err) *err = "thin_ir_ser: truncated meta.frame_off"; return false; }
             if (!read_i32(cur, end, in.meta.width)) { if (err) *err = "thin_ir_ser: truncated meta.width"; return false; }
-            if (!valid_width(in.meta.width)) { if (err) *err = "thin_ir_ser: invalid meta.width (must be 0/1/2/4/8)"; return false; }
+            if (in.op == ThinOp::IndexAddr) {
+                if (!valid_index_stride(in.meta.width)) { if (err) *err = "thin_ir_ser: invalid IndexAddr stride (meta.width must be 0..2^24)"; return false; }
+            } else if (!valid_width(in.meta.width)) { if (err) *err = "thin_ir_ser: invalid meta.width (must be 0/1/2/4/8)"; return false; }
             if (!read_i32(cur, end, in.meta.len)) { if (err) *err = "thin_ir_ser: truncated meta.len"; return false; }
             if (!read_i32(cur, end, in.meta.slot)) { if (err) *err = "thin_ir_ser: truncated meta.slot"; return false; }
             if (!read_i32(cur, end, in.meta.mod_id)) { if (err) *err = "thin_ir_ser: truncated meta.mod_id"; return false; }
@@ -659,6 +704,12 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
 // All arithmetic is done in int64_t so an attacker-controlled offset/span
 // cannot overflow int32 and bypass the bounds (the MAINTENANCE_LOG's
 // "overflow-safe offset/span helpers" requirement).
+//
+// Only rbx_save_offset still uses this helper (it is the one frame-plan write
+// a frame_size == 0 leaf legitimately carries, and it is separately capped at
+// -1MB). struct_ret_ptr_offset and params[].off use the always-bounded
+// instr_frame_span_ok below: with frame_size == 0 this helper put no lower
+// bound on the offset, so a param spill could target any address below rbp.
 static bool frame_plan_span_ok(int64_t off, int64_t span, int32_t frame_size) {
     if (off >= 0) return false;            // off must be rbp-negative
     int64_t end = off + span;              // overflow-safe in int64
@@ -731,13 +782,173 @@ static int64_t dst_spill_span(const Type* ty, uint8_t is_f32, bool narrow_field,
     return 8;  // int/bool default: full qword store
 }
 
+// ─── globals-block displacement validation (F119 / K2 loader side) ───
+//
+// LoadGlobal / StoreGlobal (always globals-relative), and CopyBytes /
+// IndexAddr / MakeSlice carrying base_kind == GlobalsBase, address
+// [globals_base + displacement]. Both emitters take the u32 displacement
+// verbatim and sign-convert it to int32, so an unchecked addend reads/writes
+// host memory within +/-2 GiB of the globals block. The access SPAN used here
+// is the maximum either emitter performs for the op:
+//   - slice / lambda pair             : 16 bytes
+//   - float                           : 4 (F32) / 8 (F64)
+//   - integer                         : meta.width when 1/2/4 (both emitters
+//                                       honor a narrow meta.width), else 8
+//   - StoreGlobal with no meta.type   : REJECTED (K2-STOREGLOBAL-NULLTYPE /
+//                                       RC42). The emitters fall back to the
+//                                       source VReg's type; for a slice/lambda
+//                                       pair the base-relative rebase of word0
+//                                       is then ambiguous (the interpreter
+//                                       stores it absolute, a typed LoadGlobal
+//                                       adds globals_base back). The lowering
+//                                       sets meta.type on every StoreGlobal, so
+//                                       loaded IR must too.
+//   - CopyBytes global side           : meta.len (must be >= 0)
+//   - IndexAddr base                  : the base itself must lie inside the
+//                                       block (the index is BoundsCheck's job)
+//   - MakeSlice                       : addend + len * elem_size (elem_size
+//                                       is the canonical element size, or 1
+//                                       when the element is a struct whose
+//                                       layout the loader does not have)
+// Every displacement must be < 2^31 (the emitters' int32 view) and the span
+// [off, off + span) must lie within [0, global_size). A module with no globals
+// block (global_size == 0) admits no GlobalsBase access at all.
+
+// Canonical byte size of a value of type `t` without a struct layout table;
+// 0 = unknown (a by-value struct, or an array of one).
+uint64_t ir_canonical_value_bytes(const Type* t) {
+    if (!t) return 0;
+    if (t->is_slice || t->is_lambda) return 16;
+    if (t->array_len > 0) {
+        const uint64_t e = ir_canonical_value_bytes(t->elem.get());
+        if (e == 0) return 0;
+        // Saturate (a nested array of arrays can exceed 64 bits); a saturated
+        // size never fits a globals block, so the range checks fail closed.
+        if (e > ~uint64_t(0) / uint64_t(t->array_len)) return ~uint64_t(0);
+        return uint64_t(t->array_len) * e;
+    }
+    if (!t->struct_name.empty() && !t->is_fn_handle) {
+        // Opaque word-sized handle types (e.g. `string`) carry a scalar prim;
+        // a registered by-value struct carries Prim::Void (unknown layout).
+        if (t->prim == Prim::Void) return 0;
+    }
+    switch (t->prim) {
+    case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+    case Prim::I16: case Prim::U16: return 2;
+    case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+    case Prim::I64: case Prim::U64: case Prim::F64: return 8;
+    default: return 0;
+    }
+}
+
+static bool global_span_ok(uint64_t off, uint64_t span, uint64_t global_size) {
+    if (global_size == 0) return false;              // no block: nothing is addressable
+    if (off >= (uint64_t(1) << 31)) return false;    // emitters sign-convert to int32
+    if (span > global_size) return false;
+    return off <= global_size - span;                // off + span <= global_size, no wrap
+}
+
+static int64_t global_scalar_span(const Type* ty, int32_t width) {
+    if (ty && (ty->is_slice || ty->is_lambda)) return 16;
+    if (ty && ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+    if (width == 1 || width == 2 || width == 4) return width;
+    return 8;
+}
+
+static bool validate_global_access(const ThinInstr& in, uint64_t global_size, std::string* err) {
+    const bool gb = in.meta.base_kind == AbsFixup::GlobalsBase;
+    switch (in.op) {
+    case ThinOp::LoadGlobal:
+    case ThinOp::StoreGlobal: {
+        // RC42 (K2-STOREGLOBAL-NULLTYPE): a StoreGlobal must say what it
+        // stores. Without meta.type the store's width and whether a pair's
+        // word0 is rebased against globals_base come from the source VReg's
+        // inferred type, so an image could store an ABSOLUTE slice pointer
+        // that a slice-typed LoadGlobal later turns into ptr + globals_base
+        // (a wild pointer with a valid length). Both JIT emitters refuse that
+        // shape too; reject it here, before any executable page.
+        if (in.op == ThinOp::StoreGlobal && !in.meta.type) {
+            if (err) *err = "thin_ir_ser: validate: StoreGlobal with no meta.type (the stored "
+                           "width and the slice base-relative rebase would be inferred from the "
+                           "source VReg; loaded IR must type every global store)";
+            return false;
+        }
+        const int64_t span = global_scalar_span(in.meta.type, in.meta.width);
+        if (!global_span_ok(in.meta.addend, uint64_t(span), global_size)) {
+            if (err) *err = std::string("thin_ir_ser: validate: ") +
+                           (in.op == ThinOp::LoadGlobal ? "LoadGlobal" : "StoreGlobal") +
+                           " displacement " + std::to_string(in.meta.addend) + " (+" +
+                           std::to_string(span) + ") outside the " +
+                           std::to_string(global_size) + "-byte globals block";
+            return false;
+        }
+        return true;
+    }
+    case ThinOp::CopyBytes: {
+        if (!gb) return true;
+        // Same side derivation as both emitters (thin_emit / thin_emit_arm64).
+        const bool dst_is_vreg = in.dst != 0;
+        const bool src_is_global = dst_is_vreg || in.src1 == 0;
+        const int64_t off = src_is_global ? int64_t(in.meta.field_off) : int64_t(in.meta.frame_off);
+        if (in.meta.len < 0 || off < 0 ||
+            !global_span_ok(uint64_t(off), uint64_t(in.meta.len), global_size)) {
+            if (err) *err = "thin_ir_ser: validate: CopyBytes globals-side range [" +
+                           std::to_string(off) + ", +" + std::to_string(in.meta.len) +
+                           ") outside the " + std::to_string(global_size) + "-byte globals block";
+            return false;
+        }
+        return true;
+    }
+    case ThinOp::IndexAddr:
+        if (!gb) return true;
+        // The element base must start inside the block (BoundsCheck bounds the
+        // index; a zero-length tail array is not addressable).
+        if (!global_span_ok(in.meta.addend, 1, global_size)) {
+            if (err) *err = "thin_ir_ser: validate: IndexAddr globals base " +
+                           std::to_string(in.meta.addend) + " outside the " +
+                           std::to_string(global_size) + "-byte globals block";
+            return false;
+        }
+        return true;
+    case ThinOp::MakeSlice: {
+        if (!gb) return true;
+        uint64_t esz = 1;
+        if (in.meta.type && in.meta.type->elem) {
+            const uint64_t e = ir_canonical_value_bytes(in.meta.type->elem.get());
+            if (e != 0) esz = e;
+        }
+        bool ok = in.meta.len >= 0;
+        uint64_t bytes = 0;
+        if (ok) {
+            const uint64_t n = uint64_t(in.meta.len);
+            ok = n <= ~uint64_t(0) / esz;
+            if (ok) bytes = n * esz;
+        }
+        ok = ok && global_span_ok(in.meta.addend, bytes, global_size);
+        if (!ok) {
+            if (err) *err = "thin_ir_ser: validate: MakeSlice over globals [" +
+                           std::to_string(in.meta.addend) + ", len " + std::to_string(in.meta.len) +
+                           ") outside the " + std::to_string(global_size) + "-byte globals block";
+            return false;
+        }
+        return true;
+    }
+    default:
+        break;
+    }
+    // Any other op that names the globals block as a base is not a
+    // globals-relative access in either emitter; nothing to range-check.
+    return true;
+}
+
 // ─── semantic validation ───
 
 bool validate_thin_function(const ThinFunction& thf, std::string* err,
                             uint32_t dispatch_size,
                             uint32_t registry_size,
                             const int64_t* cross_module_slot_counts,
-                            bool skip_cross_module_range) {
+                            bool skip_cross_module_range,
+                            uint64_t global_size) {
     const uint32_t num_blocks = static_cast<uint32_t>(thf.blocks.size());
     if (num_blocks == 0) {
         if (err) *err = "thin_ir_ser: validate: zero blocks";
@@ -772,9 +983,17 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
     // (the spill is gated on off != 0 in the emit, so off == 0 means "no spill"
     // and is not validated here). A positive off overwrites the return address
     // with a caller-controlled buffer address — the Finding C primitive.
+    //
+    // Unlike rbx_save_offset, the struct-ret and param spills use the
+    // ALWAYS-bounded instr_frame_span_ok: they must lie inside the allocated
+    // frame [-frame_size, 0). With frame_size == 0 the frame_plan_span_ok
+    // low-end bound was skipped, so an arbitrarily negative offset (e.g.
+    // -0x7FFFFFF0) passed and emit_param_spills wrote a caller-controlled
+    // register far below rsp. A function that spills params always has a
+    // frame (the lowering's frame_size covers every spill slot).
     if (thf.frame.returns_struct_by_ptr && thf.frame.struct_ret_ptr_offset != 0) {
-        if (!frame_plan_span_ok(int64_t(thf.frame.struct_ret_ptr_offset), 8,
-                                thf.frame.frame_size)) {
+        if (!instr_frame_span_ok(int64_t(thf.frame.struct_ret_ptr_offset), 8,
+                                 thf.frame.frame_size)) {
             if (err) *err = "thin_ir_ser: validate: struct_ret_ptr_offset out of range";
             return false;
         }
@@ -798,11 +1017,41 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         int64_t type_span = (p.ty->is_slice) ? int64_t(16) : int64_t(8);
         int64_t nwords_span = int64_t(p.nwords) * 8;  // overflow-safe (int32*8)
         int64_t span = (nwords_span > type_span) ? nwords_span : type_span;
-        if (!frame_plan_span_ok(int64_t(p.off), span, thf.frame.frame_size)) {
+        if (!instr_frame_span_ok(int64_t(p.off), span, thf.frame.frame_size)) {
             if (err) *err = "thin_ir_ser: validate: param " + std::to_string(i) +
                            " offset out of range (off=" + std::to_string(p.off) +
                            ", span=" + std::to_string(span) + ")";
             return false;
+        }
+    }
+
+    // Precise-GC frame-plan fields (blob v3). When the GC record region is
+    // reserved (gc_rec_off != 0) the prologue/epilogue store the record words
+    // to [rbp + gc_rec_off / gc_rec_base_off / gc_rec_map_off] and the
+    // collector reads/updates each [frame_base + gc_ptr_frame_offs[i]] slot.
+    // All are 8-byte rbp-relative accesses: each must lie inside the frame
+    // [-frame_size, 0). Non-zero record offsets and every GC slot offset are
+    // validated regardless of gc_rec_off so a dormant field cannot carry an
+    // out-of-frame value (legit lowering emits all-zero / empty when GC is off).
+    {
+        const int32_t fsz = thf.frame.frame_size;
+        const int32_t rec_offs[3] = {thf.frame.gc_rec_off, thf.frame.gc_rec_base_off,
+                                     thf.frame.gc_rec_map_off};
+        const char* rec_names[3] = {"gc_rec_off", "gc_rec_base_off", "gc_rec_map_off"};
+        for (int k = 0; k < 3; ++k) {
+            if (thf.frame.gc_rec_off == 0 && rec_offs[k] == 0) continue;
+            if (!instr_frame_span_ok(int64_t(rec_offs[k]), 8, fsz)) {
+                if (err) *err = std::string("thin_ir_ser: validate: ") + rec_names[k] +
+                               " out of frame bounds";
+                return false;
+            }
+        }
+        for (size_t i = 0; i < thf.frame.gc_ptr_frame_offs.size(); ++i) {
+            if (!instr_frame_span_ok(int64_t(thf.frame.gc_ptr_frame_offs[i]), 8, fsz)) {
+                if (err) *err = "thin_ir_ser: validate: gc_ptr_frame_off " + std::to_string(i) +
+                               " out of frame bounds";
+                return false;
+            }
         }
     }
 
@@ -1084,6 +1333,12 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     return false;
                 }
             }
+            // F119 / K2: every globals-relative displacement stays inside the
+            // module's globals block (skipped only for the JIT-side verifier,
+            // which has no fixed block in view).
+            if (global_size != IR_GLOBALS_UNCHECKED &&
+                !validate_global_access(in, global_size, err))
+                return false;
             // P3 fix: CallScript slot < dispatch_size.
             if (in.op == ThinOp::CallScript && dispatch_size > 0 &&
                 uint32_t(in.meta.slot) >= dispatch_size) {
@@ -1183,6 +1438,37 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         // Trap: no successor checks (dead end); trap_reason is a u8, no range
         // check needed (it's a TrapReason ordinal used only if the host
         // installs a trap stub).
+    }
+    // Catch landing pads (defence in depth; the same rule ember_pass.cpp's
+    // bad_catch_slot regression check applies to pass output). Block ids are a
+    // permutation of [0, num_blocks) by now. A TryCatch must name a block
+    // whose FIRST instruction is CatchEntry (the throw's longjmp lands on that
+    // block's label with the catching frame's registers restored), and no
+    // Jmp/Branch may enter a landing block (it is reached only by a throw).
+    {
+        std::vector<uint8_t> is_catch(num_blocks, 0);
+        for (const auto& blk : thf.blocks)
+            if (!blk.instrs.empty() && blk.instrs.front().op == ThinOp::CatchEntry)
+                is_catch[blk.id] = 1;
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                if (in.op == ThinOp::TryCatch && !is_catch[uint32_t(in.meta.slot)]) {
+                    if (err) *err = "thin_ir_ser: validate: TryCatch catch-block " +
+                                   std::to_string(in.meta.slot) +
+                                   " does not start with CatchEntry";
+                    return false;
+                }
+            }
+            const ThinTerm& t = blk.term;
+            const bool bad = (t.kind == TermKind::Jmp && is_catch[t.target]) ||
+                             (t.kind == TermKind::Branch &&
+                              (is_catch[t.target] || is_catch[t.false_target]));
+            if (bad) {
+                if (err) *err = "thin_ir_ser: validate: block " + std::to_string(blk.id) +
+                               " jumps into a catch landing block";
+                return false;
+            }
+        }
     }
     return true;
 }

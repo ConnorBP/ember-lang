@@ -1,0 +1,9 @@
+// Security audit F10/K1: a fn handle stored into a lambda local kept a stale
+// env word, passed as the target's first argument.
+fn named(x: i64) -> i64 { return x; }
+fn main() -> i64 {
+    let c: i64 = 100;
+    let mut l = fn(x: i64) -> i64 { return x + c; };
+    l = &named;
+    return l(5);
+}

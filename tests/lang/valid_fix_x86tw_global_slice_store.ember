@@ -1,0 +1,29 @@
+// expect: 42
+// valid_fix_x86tw_global_slice_store — F63 / K2: a TOP-LEVEL slice global
+// stores word 0 relative to globals_base and every read adds the base back,
+// so every store must subtract it. The x86 tree-walker stored the absolute
+// pointer, so after `b = a` the next `b[i]` added globals_base a second time
+// (a wild read/write; `a = a` drifted by one base per assignment).
+global a : i64[] = [1, 2, 3];
+global b : i64[] = [4, 5, 6];
+global c : i64[] = [7, 8, 9];
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    b = a;
+    if (b[2] != 3) { bad = bad + 1; }
+    b[1] = 9;                         // writes a's backing store
+    if (a[1] != 9) { bad = bad + 2; }
+    a = a;
+    a = a;
+    if (a[0] != 1 || a[1] != 9) { bad = bad + 4; }
+    let s: i64[] = c;                 // global -> local (absolute)
+    b = s;                            // local -> global (re-relativized)
+    b[0] = 30;
+    if (c[0] != 30 || b[2] != 9) { bad = bad + 8; }
+    c = b = a;                        // assignment VALUE is the absolute slice
+    if (c[2] != 3 || b[1] != 9) { bad = bad + 16; }
+    let t: i64[] = (b = c);
+    if (t[0] != 1) { bad = bad + 32; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

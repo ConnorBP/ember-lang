@@ -1,0 +1,9 @@
+// expect-error: cannot pass a fixed array i64[4] by value
+// Security round 2 (TS3): the same through a fn handle with a recorded
+// signature (the indirect call path).
+fn first(arr: i64[4]) -> i64 { return arr[0]; }
+fn main() -> i64 {
+    let a: i64[4] = [7, 2, 3, 4];
+    let h = &first;
+    return h(a);
+}

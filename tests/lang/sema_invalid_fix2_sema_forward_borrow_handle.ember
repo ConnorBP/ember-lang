@@ -1,0 +1,11 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// Security round 2 (RC44, one hop out, borrow side): g() returns what its fn
+// handle returns for its slice parameter; with `&id` (which returns its
+// argument) g(&id, a[..]) is a view of bad()'s local array, and returning it
+// handed main a dangling slice. A call through a fn handle now borrows a
+// slice argument when any function the handle may target borrows it.
+fn id(s: u8[]) -> u8[] { return s; }
+fn g(f: fn(u8[]) -> u8[], s: u8[]) -> u8[] { return f(s); }
+fn bad() -> u8[] { let a: u8[4] = [65, 65, 65, 65]; return g(&id, a[..]); }
+fn clobber(n: i64) -> i64 { let z: u8[8] = [66, 66, 66, 66, 66, 66, 66, 66]; return n + (z[0] as i64); }
+fn main() -> i64 { let r = bad(); clobber(1); return r[0] as i64; }

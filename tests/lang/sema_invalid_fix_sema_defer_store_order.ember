@@ -1,0 +1,11 @@
+// Security repair F7 (defer order): the deferred global store runs at scope
+// exit, AFTER `s = a[..]`, although it is checked first.
+global g: i64[] = [0];
+fn f() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let mut s: i64[] = g;
+    defer g = s;
+    s = a[..];
+    return 0;
+}
+fn main() -> i64 { return f(); }

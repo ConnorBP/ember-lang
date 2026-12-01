@@ -1,0 +1,13 @@
+// valid_fix_hosts_ns_main_first — the host resolves the entry's declaration
+// BY SLOT (K5). A void `Ns::main` declared before the real top-level `main`
+// used to be the decl the CLI inspected (bare-name scan), so the i64 entry
+// was treated as void and the run exited 0 instead of the returned value.
+// expect: 42
+namespace Ns {
+    fn main() { }
+}
+
+fn main() -> i64 {
+    Ns::main();
+    return 42;
+}

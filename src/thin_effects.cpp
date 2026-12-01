@@ -311,16 +311,47 @@ ThinEffectDescriptor classify_thin_effects(const ThinInstr& in) {
     }
 
     // ── addresses / aggregates ──
-    case ThinOp::FieldAddr:
-    case ThinOp::IndexAddr: {
-        // Compute an address (lea). No memory access. The result address may
-        // escape to a call / indirect store, so flag EscapesAddress. The
-        // result may be spilled to frame_off (implicit write).
+    //
+    // An address producer whose base is FRAME storage publishes that storage:
+    // later computed loads (LoadFrame src1 != 0), slices and calls read it
+    // through the address VReg without naming any slot. Element / field
+    // storage grows upward from the base toward rbp, so the escaped region is
+    // conservatively [base, 0) and is recorded as a Frame READ starting at
+    // the address-taking instruction. A dead-store rule driven by `reads`
+    // must keep every store into that region (the array-literal initializer
+    // deletion was exactly this gap).
+    case ThinOp::FieldAddr: {
+        // lea [rbp + frame_off + field_off]. The result may be spilled to
+        // frame_off (implicit write: the emitters pin_int_dst it there). The
+        // lowerer emits FieldAddr with src1 == 0 (a frame base, frame_off = 0,
+        // field_off = the captured local / env offset).
         d.flags |= flag(ThinEffectFlag::EscapesAddress);
+        if (in.src1 == 0) {
+            const int64_t base = int64_t(in.meta.frame_off) + int64_t(in.meta.field_off);
+            if (base < 0) {
+                d.flags |= flag(ThinEffectFlag::ReadsFrame);
+                d.reads.push_back(frame_iv(base, uint64_t(-base)));
+            }
+        }
         if (in.dst != 0 && in.meta.frame_off != 0) {
             d.flags |= flag(ThinEffectFlag::WritesFrame);
             d.flags |= flag(ThinEffectFlag::ImplicitSpillWrite);
             d.writes.push_back(frame_iv(int64_t(in.meta.frame_off), 8));
+        }
+        return d;
+    }
+    case ThinOp::IndexAddr: {
+        // addr = base + index*width. The emitters NEVER store the result to
+        // meta.frame_off: for a local fixed array (src1 == 0, non-global)
+        // frame_off is the ARRAY BASE (the lea base), not a spill home, and
+        // the result is pinned register-only (thin_emit*.cpp IndexAddr). So
+        // there is no implicit spill write; the frame base escapes instead.
+        d.flags |= flag(ThinEffectFlag::EscapesAddress);
+        if (in.src1 == 0 && in.meta.base_kind != AbsFixup::GlobalsBase &&
+            in.meta.frame_off < 0) {
+            const int64_t base = int64_t(in.meta.frame_off);
+            d.flags |= flag(ThinEffectFlag::ReadsFrame);
+            d.reads.push_back(frame_iv(base, uint64_t(-base)));
         }
         return d;
     }
@@ -330,8 +361,14 @@ ThinEffectDescriptor classify_thin_effects(const ThinInstr& in) {
         // ARRAY ADDRESS (the lea base: `lea rax, [rbp+frame_off]`), not a
         // result spill slot. The slice result is kept in registers (rax/rdx)
         // and recorded via record_dst_rax. So there is NO implicit frame
-        // write to frame_off. The ptr word may escape -> EscapesAddress.
+        // write to frame_off. The ptr word may escape -> EscapesAddress; a
+        // frame backing array is published (Frame read of [base, 0)).
         d.flags |= flag(ThinEffectFlag::EscapesAddress);  // the ptr word may escape
+        if (in.meta.base_kind != AbsFixup::GlobalsBase && in.meta.frame_off < 0) {
+            const int64_t base = int64_t(in.meta.frame_off);
+            d.flags |= flag(ThinEffectFlag::ReadsFrame);
+            d.reads.push_back(frame_iv(base, uint64_t(-base)));
+        }
         return d;
     }
     case ThinOp::BoundsCheck:
@@ -446,6 +483,58 @@ bool removable_if_result_dead(const ThinInstr& in, const ThinEffectDescriptor& d
     }
     // Pure producing op with no spill and no memory effect: removable.
     return true;
+}
+
+bool thin_defines_pair(const ThinInstr& in) {
+    if (in.dst == 0 || in.op == ThinOp::CopyBytes) return false;
+    switch (in.op) {
+    case ThinOp::MakeSlice:
+    case ThinOp::ConstStringRef:
+    case ThinOp::StringDecrypt:
+        return true;
+    case ThinOp::CallNative: case ThinOp::CallScript:
+    case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+        return is_pair_type(in.ret_type);
+    default:
+        return is_pair_type(in.meta.type);
+    }
+}
+
+bool thin_result_is_register_only(const ThinInstr& in) {
+    if (in.dst == 0 || in.op == ThinOp::CopyBytes) return false;
+    switch (in.op) {
+    case ThinOp::IndexAddr:
+    case ThinOp::MakeSlice:
+        return true;
+    case ThinOp::FieldAddr:
+        return in.meta.frame_off == 0;
+    default:
+        return in.meta.frame_off == 0 && thin_defines_pair(in);
+    }
+}
+
+int64_t thin_published_frame_for_depth(int64_t depth) {
+    if (depth < 0) depth = 0;
+    return (depth + 16 + 15) & ~int64_t(15);
+}
+
+int64_t thin_known_emitter_homes(const ThinFunction& f) {
+    int64_t homes = 0;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            if (in.op == ThinOp::MakeSlice) { homes += 16; continue; }
+            if (in.meta.frame_off == 0 && thin_defines_pair(in)) homes += 16;
+        }
+    return homes;
+}
+
+int64_t thin_max_pass_frame_depth(const ThinFunction& f) {
+    // published(depth) = round16(depth + 16) <= cap - reserve
+    //   <=> depth <= floor16(cap - reserve) - 16.
+    const int64_t room = THIN_MAX_FRAME_BYTES - THIN_PASS_BACKEND_FRAME_RESERVE -
+                         thin_known_emitter_homes(f);
+    return (room & ~int64_t(15)) - 16;
 }
 
 } // namespace ember

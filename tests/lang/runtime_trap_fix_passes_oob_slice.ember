@@ -1,0 +1,7 @@
+// runtime_trap_fix_passes_oob_slice — F105: an out-of-bounds index into a
+// slice (the register-length BoundsCheck path) must trap cleanly.
+fn ld(s: i64[], i: i64) -> i64 { return s[i]; }
+fn main() -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    return ld(a[..], 3);
+}

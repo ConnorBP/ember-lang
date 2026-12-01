@@ -12,11 +12,18 @@
 
 #include "module_build.hpp"
 #include "jit_memory.hpp"   // free_executable
+#include "safety.hpp"       // safety::DepthLimitExceeded
 
 #include <exception>
+#include <type_traits>
 #include <utility>
 
 namespace ember {
+
+// The post-publication hand-off moves CompiledFns into reserved storage and
+// must not throw (see compile_publish_module_checked_impl).
+static_assert(std::is_nothrow_move_constructible_v<CompiledFn>,
+              "CompiledFn's move must be noexcept for the post-publication hand-off");
 
 namespace {
 
@@ -71,7 +78,18 @@ static FnBuildReport report_from_compile(const FuncDecl& fn,
 
 } // namespace
 
-ModuleBuildReport compile_publish_module_checked(
+namespace {
+
+// The staged build proper. compile_publish_module_checked below wraps it so
+// that NO exception (safety::DepthLimitExceeded from a too-deeply nested body,
+// a throwing emitter / pass, bad_alloc) escapes the host boundary: an
+// exception becomes a structured compile failure, and every staged exec
+// allocation is freed by StagedGuard during unwinding. Every allocation the
+// build needs is made BEFORE the dispatch table is published; the guard is
+// disarmed right before that commit, so code that is (or may be) live in the
+// table is never freed on an unwind. The report is filled in place (`rep`),
+// so returning it allocates nothing after publication.
+void compile_publish_module_checked_impl(
     const std::vector<FuncDecl>& funcs,
     const std::unordered_map<std::string, int>& slots,
     CodeGenCtx& ctx,
@@ -80,9 +98,10 @@ ModuleBuildReport compile_publish_module_checked(
     const std::string& module_name,
     std::vector<CompiledFn>& out_fns,
     bool reject_trewalker,
-    std::string* err) {
+    std::string* err,
+    ModuleBuildReport& rep) {
+    (void)slots;
 
-    ModuleBuildReport rep;
     rep.module_name = module_name;
     rep.fn_reports.reserve(funcs.size());
     out_fns.clear();
@@ -98,6 +117,20 @@ ModuleBuildReport compile_publish_module_checked(
             if (s.cf.exec) free_executable(s.cf.exec);
         staged.clear();
     };
+    // Exception safety: frees whatever is still staged if anything below
+    // throws (normal paths leave `staged` empty: freed or handed off). It is
+    // disarmed immediately before the dispatch table commit: from then on the
+    // staged pages are (or may be) published, and an unwind must leak them
+    // rather than free code the table still points at.
+    struct StagedGuard {
+        std::vector<Staged>& s;
+        bool armed = true;
+        ~StagedGuard() {
+            if (!armed) return;
+            for (auto& x : s)
+                if (x.cf.exec) free_executable(x.cf.exec);
+        }
+    } staged_guard{staged};
 
     // ── 1. COMPILE every FuncDecl with compile_func_checked ──
     for (const auto& fn : funcs) {
@@ -113,7 +146,7 @@ ModuleBuildReport compile_publish_module_checked(
             rep.fail_reason = "compile failed for " + fn.name + ": " + cr.reason;
             if (err) *err = rep.fail_reason;
             free_staged();
-            return rep;  // table/registry unchanged
+            return;  // table/registry unchanged
         }
         if (reject_trewalker && cr.backend == CompileBackend::TreeWalker) {
             fr.first_failure = "trewalker-fallback";
@@ -124,7 +157,7 @@ ModuleBuildReport compile_publish_module_checked(
             // cr.compiled may hold a tree-walker body; free it with the staged set.
             if (cr.compiled.exec) free_executable(cr.compiled.exec);
             free_staged();
-            return rep;  // table/registry unchanged
+            return;  // table/registry unchanged
         }
         // Stage the compiled fn (PRIVATE ownership; no table.set yet). Move
         // the bytes + rodata + fixups into the staged vector; exec is still
@@ -150,7 +183,7 @@ ModuleBuildReport compile_publish_module_checked(
                 if (fr.slot == s.slot) { fr.first_failure = "finalize"; break; }
             }
             free_staged();
-            return rep;  // table/registry unchanged
+            return;  // table/registry unchanged
         }
         if (!ok) {
             rep.fail_reason = "alloc_executable failed for slot " + std::to_string(s.slot);
@@ -159,7 +192,7 @@ ModuleBuildReport compile_publish_module_checked(
                 if (fr.slot == s.slot) { fr.first_failure = "finalize"; break; }
             }
             free_staged();
-            return rep;  // table/registry unchanged
+            return;  // table/registry unchanged
         }
         // Record finalization on this fn's report.
         for (auto& fr : rep.fn_reports) {
@@ -167,10 +200,17 @@ ModuleBuildReport compile_publish_module_checked(
         }
     }
 
+    // Reserve the hand-off vector BEFORE anything is published: once the
+    // dispatch table holds the staged pages nothing may throw (a throw there
+    // would leave live code owned by nobody, or - with an armed guard - free
+    // it), and the hand-off below then only moves (no reallocation).
+    out_fns.reserve(staged.size());
+
     // ── 3. PUBLISH (only reached when every staged fn is finalized) ──
     //   a. validate the dispatch batch (no mutation).
     //   b. preflight the __main__ registry registration (no mutation).
-    //   c. commit: register_module -> id; set_dispatch_slot_count; publish_batch.
+    //   c. commit: publish_module_generation (table + slot count + no keyed
+    //      record) -> id; publish_batch.
     std::vector<std::pair<size_t, void*>> entries;
     entries.reserve(staged.size());
     for (const auto& s : staged) entries.emplace_back(size_t(s.slot), s.cf.entry);
@@ -189,27 +229,29 @@ ModuleBuildReport compile_publish_module_checked(
         if (err) *err = rep.fail_reason;
         for (auto& fr : rep.fn_reports) fr.first_failure = "publication";
         free_staged();
-        return rep;  // table/registry unchanged (preflight did not mutate)
+        return;  // table/registry unchanged (preflight did not mutate)
     }
 
-    // (c) commit. register_module is atomic (fails without mutating); if it
-    //     fails here despite the preflight (a concurrent registration raced),
-    //     free staged + return fail with the registry unchanged.
+    // (c) commit. publish_module_generation is atomic (fails without
+    //     mutating); if it fails here despite the preflight (a concurrent
+    //     registration raced), free staged + return fail with the registry
+    //     unchanged. It publishes the identity table, the dispatch-table slot
+    //     count (X1 redesign: a loaded v5 .em that calls back into the host
+    //     range-checks its slot against the REAL host dispatch size) and NO
+    //     keyed record (F182: a reload over a name that previously carried a
+    //     keyed record unpublishes it, after the table + count are swapped).
     std::string reg_err;
-    uint32_t id = registry.register_module(module_name, table.base(), &reg_err);
+    uint32_t id = registry.publish_module_generation(module_name, table.base(),
+                                                     int64_t(table.slots.size()),
+                                                     /*rec=*/nullptr, &reg_err);
     if (id == UINT32_MAX) {
         rep.fail_reason = "registry register failed for " + module_name + ": " + reg_err;
         if (err) *err = rep.fail_reason;
         for (auto& fr : rep.fn_reports) fr.first_failure = "publication";
         free_staged();
-        return rep;  // registry unchanged (register_module failed without mutating)
+        return;  // registry unchanged (publish_module_generation failed without mutating)
     }
     rep.module_id = id;
-    // Publish the dispatch-table slot count (X1 redesign: a loaded v5 .em that
-    // calls back into the host range-checks its slot against the REAL host
-    // dispatch size). set_dispatch_slot_count is a bounded write into the
-    // sized-at-construction dispatch_slot_counts_ array (no realloc).
-    registry.set_dispatch_slot_count(id, int64_t(table.slots.size()));
     // Commit the dispatch batch (validate-then-commit; cannot fail after the
     // pre-validation in publish_batch, but if it does, roll back the registry
     // registration by... there is no unregister (Section 8 non-goal). The
@@ -217,10 +259,11 @@ ModuleBuildReport compile_publish_module_checked(
     // publish_batch succeed; if it ever returns false, we leave the registry
     // entry in place (it points at an all-null table — a caller observing it
     // sees no callable surface) and report the failure. This is the documented
-    // edge: register_module succeeded, publish_batch's validation is the last
+    // edge: the registration succeeded, publish_batch's validation is the last
     // gate. In practice publish_batch's validation (slot in range + non-null)
     // is guaranteed by the staged fns being finalized into a table sized to
     // funcs.size(), so this branch is unreachable for a correct caller.
+    staged_guard.armed = false;   // the commit below may publish the pages
     if (!table.publish_batch(entries)) {
         rep.fail_reason = "dispatch publish_batch validation failed for " + module_name;
         if (err) *err = rep.fail_reason;
@@ -231,14 +274,17 @@ ModuleBuildReport compile_publish_module_checked(
         // registry entry is a record with no callable surface — the documented
         // non-goal (no unregister) leaves it; a host that hits this branch has
         // a caller bug (table sized smaller than funcs.size() or a null entry).
+        // publish_batch rejected the batch WITHOUT storing any slot, so the
+        // staged pages are still private: free them explicitly.
         free_staged();
-        return rep;
+        return;
     }
 
     // ── publication succeeded: hand the staged fns to the caller ──
+    // (no allocation from here on: out_fns was reserved before publication,
+    // and CompiledFn's move is noexcept)
     rep.ok = true;
     rep.published = true;
-    out_fns.reserve(staged.size());
     for (auto& s : staged) {
         for (auto& fr : rep.fn_reports) {
             if (fr.slot == s.slot) { fr.published = true; break; }
@@ -246,7 +292,54 @@ ModuleBuildReport compile_publish_module_checked(
         out_fns.push_back(std::move(s.cf));
     }
     staged.clear();  // moved-out; clear without freeing (ownership transferred)
-    return rep;
+    return;
+}
+
+} // namespace
+
+ModuleBuildReport compile_publish_module_checked(
+    const std::vector<FuncDecl>& funcs,
+    const std::unordered_map<std::string, int>& slots,
+    CodeGenCtx& ctx,
+    DispatchTable& table,
+    ModuleRegistry& registry,
+    const std::string& module_name,
+    std::vector<CompiledFn>& out_fns,
+    bool reject_trewalker,
+    std::string* err) {
+    ModuleBuildReport rep;
+    std::string why;
+    try {
+        compile_publish_module_checked_impl(funcs, slots, ctx, table, registry,
+                                            module_name, out_fns,
+                                            reject_trewalker, err, rep);
+        return rep;   // moved: no allocation after publication
+    } catch (const safety::DepthLimitExceeded& e) {
+        why = std::string("compile failed: ") + e.what();
+    } catch (const std::exception& e) {
+        why = std::string("compile failed: exception: ") + e.what();
+    } catch (...) {
+        why = "compile failed: unknown exception";
+    }
+    // A throw can only originate before the dispatch table commit (compile,
+    // finalize, the pre-publication reserves, or the registry registration,
+    // which fails without mutating): the impl's StagedGuard - still armed
+    // then - freed every staged exec allocation, and the dispatch table holds
+    // none of them. The registry may already hold the __main__ entry if a
+    // throw followed publish_module_generation (it points at this caller's
+    // table, unchanged - the same state as publish_batch's failure branch).
+    // Nothing after the commit allocates or throws.
+    out_fns.clear();
+    ModuleBuildReport fail;
+    fail.module_name = module_name;
+    fail.fn_reports = std::move(rep.fn_reports);
+    for (auto& fr : fail.fn_reports)
+        if (fr.first_failure.empty() && !fr.published) fr.first_failure = "compile";
+    fail.ok = false;
+    fail.published = false;
+    fail.fail_reason = std::move(why);
+    if (err) *err = fail.fail_reason;
+    return fail;
 }
 
 } // namespace ember

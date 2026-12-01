@@ -1,0 +1,4 @@
+// Security audit K1: a call through a bare `fn` may pass at most 4 args.
+fn add2(a: i64, b: i64) -> i64 { return a + b; }
+fn call5(f: fn) -> i64 { return f(1, 2, 3, 4, 5); }
+fn main() -> i64 { return call5(&add2); }

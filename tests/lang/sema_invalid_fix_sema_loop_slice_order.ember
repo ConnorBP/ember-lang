@@ -1,0 +1,14 @@
+// Security repair F7 (loop order), plain-slice form.
+global gbuf: i64[] = [100, 101, 102, 103];
+fn leak() -> i64[] {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let mut s: i64[] = gbuf;
+    let mut i: i64 = 0;
+    while (i < 2) {
+        if (i == 1) { return s; }
+        s = a[..];
+        i = i + 1;
+    }
+    return gbuf;
+}
+fn main() -> i64 { let s = leak(); return s[0]; }

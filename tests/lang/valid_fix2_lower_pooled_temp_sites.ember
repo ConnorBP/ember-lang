@@ -1,0 +1,27 @@
+// valid_fix2_lower_pooled_temp_sites - round 2 RC30 (thin_lower).
+// Struct value temps are reused once copied out. This loop drives every
+// pooled site that writes a temp and hands it on in one statement: a global
+// assigned from a call (`g = lit(i)` goes through a temp), a struct literal
+// value (a ternary arm and a global assignment), struct-by-value arguments,
+// and `return S{...}` / `return c ? x : y`-style struct returns. Any reuse
+// of a slot while it is still live would mix up the a/b/k values.
+// Sum over i in 0..49 = 1951; main returns 1951 - 1792 = 159.
+// expect: 159
+struct S { a: i64; b: i64; k: i64; }
+global g: S = S { a: 0, b: 0, k: 0 };
+fn lit(k: i64) -> S { return S { a: k, b: k, k: k }; }
+fn tern(c: bool, x: S, y: S) -> S { if (c) { return x; } return y; }
+fn main() -> i64 {
+    let mut t: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 50) {
+        g = lit(i);
+        let p = lit(1);
+        let q = tern(i > 25, p, g);
+        let r: S = i > 10 ? q : S { a: 3, b: 4, k: 5 };
+        g = S { a: i, b: i, k: i + 1 };
+        t = t + q.b + g.k + r.a;
+        i = i + 1;
+    }
+    return t - 1792;
+}

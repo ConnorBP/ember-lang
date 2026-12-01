@@ -322,6 +322,11 @@ Status legend:
   - Residual: the retained `BudgetCheck`/`DepthCheck` IR instrs only become runtime-enforced
     x86 if the *loading host's* re-emit configures storage — which (per NEW-1) the loader does
     not. So C2's "metadata retained" is true but "runtime enforced" depends on NEW-1's fix.
+  - **Correction (2026-12 audit, F118/F124):** the retained guard ops are enforced only by
+    a loading host that passes `EmLoadPolicy::context_reg_guards = true` plus a
+    `trap_stub` (ember_cli and the bundler stub do since the 2026-11 round; the default
+    policy re-emits them as nothing), and a trap site with no trap stub is `ud2`/`udf`
+    (process death). Bundles remain guard-free. C2 is not "FIXED" for any other host.
   - **Status:** `BLOCKED — DIRTY-READ-ONLY` (blocked on NEW-1 for the same dirty-path
     reasons; `ember_cli.cpp` and `em_loader.cpp` are both dirty).
   - **Intended fix:** once NEW-1's `EmLoadPolicy` trap-stub/use_context_reg wiring lands, the

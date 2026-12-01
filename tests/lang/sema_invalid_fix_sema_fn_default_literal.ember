@@ -1,0 +1,4 @@
+// Security audit F3/K1: an integer default for a fn-typed parameter.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn k(h: fn(i64, i64) -> i64 = 0) -> i64 { return h(4096, 1); }
+fn main() -> i64 { return k(); }

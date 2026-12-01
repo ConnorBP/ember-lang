@@ -250,12 +250,57 @@ static void test_load_store_unscaled() {
     // sturb w2,[x3,#-1] = 0x381FF062  [llvm-mc: [0x62,0xf0,0x1f,0x38]]
     e.sturb(XReg::x2, XReg::x3, -1);
     check_last_insn(e, 0x381FF062, "sturb_neg1");
-    // ldursh w0,[x1,#-2] = 0x79DFE020  [llvm-mc: [0x20,0xe0,0xdf,0x78]]
+    // F176: these two expectations previously asserted 0x79DFE020 / 0x399FF020
+    // — the SCALED LDRSH/LDRSB encodings (bit 24 set; they decode as
+    // `ldrsh w0,[x1,#0xff0]` / `ldrsb x0,[x1,#0x7fc]`), contradicting the
+    // llvm-mc bytes quoted right here — so the test locked in the F53
+    // mis-encoding instead of catching it. Corrected to the clang/llvm-mc words.
+    // ldursh w0,[x1,#-2] = 0x78DFE020  [llvm-mc: [0x20,0xe0,0xdf,0x78]]
     e.ldursh32(XReg::x0, XReg::x1, -2);
-    check_last_insn(e, 0x79DFE020, "ldursh32_neg2");
-    // ldursb x0,[x1,#-1] = 0x399FF020  [llvm-mc: [0x20,0xf0,0x9f,0x38]]
+    check_last_insn(e, 0x78DFE020, "ldursh32_neg2");
+    // ldursb x0,[x1,#-1] = 0x389FF020  [llvm-mc: [0x20,0xf0,0x9f,0x38]]
     e.ldursb64(XReg::x0, XReg::x1, -1);
-    check_last_insn(e, 0x399FF020, "ldursb64_neg1");
+    check_last_insn(e, 0x389FF020, "ldursb64_neg1");
+    // The two helpers the old test never covered (ldursh64 is the one the
+    // JIT's load_elem_x9 actually uses), plus positive / extreme offsets for
+    // all four. Every word below was assembled with clang -arch arm64.
+    e.ldursh64(XReg::x0, XReg::x1, -2);
+    check_last_insn(e, 0x789FE020, "ldursh64_neg2");     // ldursh x0,[x1,#-2]
+    e.ldursb32(XReg::x0, XReg::x1, -1);
+    check_last_insn(e, 0x38DFF020, "ldursb32_neg1");     // ldursb w0,[x1,#-1]
+    e.ldursb64(XReg::x9, XReg::x11, 8);
+    check_last_insn(e, 0x38808169, "ldursb64_pos8");     // ldursb x9,[x11,#8]
+    e.ldursh64(XReg::x9, XReg::x11, 16);
+    check_last_insn(e, 0x78810169, "ldursh64_pos16");    // ldursh x9,[x11,#16]
+    e.ldursh64(XReg::x0, XReg::x1, 2);
+    check_last_insn(e, 0x78802020, "ldursh64_pos2");     // ldursh x0,[x1,#2]
+    e.ldursh32(XReg::x0, XReg::x1, 255);
+    check_last_insn(e, 0x78CFF020, "ldursh32_pos255");   // ldursh w0,[x1,#255]
+    e.ldursb32(XReg::x2, XReg::x3, -256);
+    check_last_insn(e, 0x38D00062, "ldursb32_neg256");   // ldursb w2,[x3,#-256]
+    e.ldursb64(XReg::x9, XReg::x11, 255);
+    check_last_insn(e, 0x388FF169, "ldursb64_pos255");   // ldursb x9,[x11,#255]
+    e.ldursh64(XReg::x9, XReg::x11, -256);
+    check_last_insn(e, 0x78900169, "ldursh64_neg256");   // ldursh x9,[x11,#-256]
+    e.ldursb32(XReg::x9, XReg::x11, 4);
+    check_last_insn(e, 0x38C04169, "ldursb32_pos4");     // ldursb w9,[x11,#4]
+    // Structural guard: an UNSCALED load/store (imm9 form) must never have
+    // bit 24 set — that bit selects the scaled imm12 class the bug fell into.
+    {
+        Arm64Emitter g;
+        g.ldursh32(XReg::x0, XReg::x1, 7);  g.ldursh64(XReg::x0, XReg::x1, 7);
+        g.ldursb32(XReg::x0, XReg::x1, 7);  g.ldursb64(XReg::x0, XReg::x1, 7);
+        g.ldursw(XReg::x0, XReg::x1, 7);    g.ldurh(XReg::x0, XReg::x1, 7);
+        g.ldurb(XReg::x0, XReg::x1, 7);     g.ldur32(XReg::x0, XReg::x1, 7);
+        g.ldur64(XReg::x0, XReg::x1, 7);
+        bool ok = g.code.size() == 9 * 4;
+        for (size_t i = 0; ok && i + 4 <= g.code.size(); i += 4) {
+            uint32_t w = uint32_t(g.code[i]) | (uint32_t(g.code[i+1]) << 8) |
+                         (uint32_t(g.code[i+2]) << 16) | (uint32_t(g.code[i+3]) << 24);
+            if (w & (1u << 24)) ok = false;
+        }
+        check(ok, "unscaled_loads_bit24_clear");
+    }
 }
 
 // =========================================================================
@@ -574,99 +619,116 @@ static void test_native_fixup() {
 }
 
 // =========================================================================
-// B.cond veneer — >1 MiB target forces an unconditional B trampoline
+// Out-of-range conditional branches FAIL CLOSED (no mid-buffer veneer).
+//
+// The emitter used to splice a branch-over veneer into the middle of the
+// buffer AFTER the literal-pool LDRs and earlier branches were patched, which
+// silently invalidated those PC-relative offsets (and the abs/native fixup
+// cell offsets + bound label offsets). resolve_fixups now throws instead.
 // =========================================================================
-static void test_bcond_veneer() {
-    // Emit b.eq target; then >1 MiB of NOPs; then bind target.
-    // The b.cond cannot reach (±1 MiB), so resolve_fixups must emit a veneer
-    // using the BRANCH-OVER pattern: rewrite b.eq -> b.ne +8 (skip the B),
-    // and insert `b target_far` right after it.
-    //
-    //   site+0: b.ne  site+8     (inverted: if NOT eq, skip the B)
-    //   site+4: b    target_far  (unconditional, ±128 MiB)
-    //   site+8: <nop 1 of the big block>
+static void test_bcond_out_of_range_throws() {
     Arm64Emitter e;
     Label tgt = e.alloc_label();
-    uint32_t bcond_off = uint32_t(e.code.size());
     e.b_cond(Cond::eq, tgt);
-    // 1 MiB = 0x100000 = 1048576 bytes = 262144 NOPs. Emit slightly more so
-    // the target is definitively beyond ±1 MiB from the b.cond.
     const uint32_t nops = 262145;  // 262145 * 4 = 0x100004 bytes > 1 MiB
     for (uint32_t i = 0; i < nops; ++i) e.nop();
     e.bind(tgt);
     e.ret();
-    e.resolve_fixups();
-
-    // The b.cond at bcond_off is rewritten to b.ne (inverted) targeting +8.
-    uint32_t bcond_enc = uint32_t(e.code[bcond_off])
-                       | (uint32_t(e.code[bcond_off+1]) << 8)
-                       | (uint32_t(e.code[bcond_off+2]) << 16)
-                       | (uint32_t(e.code[bcond_off+3]) << 24);
-    // Condition must be inverted: eq(0) -> ne(1)
-    check_eq(bcond_enc & 0xF, 1u, "veneer_bcond_cond_inverted_to_ne");
-    int32_t imm19 = int32_t((bcond_enc >> 5) & 0x7FFFF);
-    if (imm19 & (1 << 18)) imm19 -= (1 << 19);
-    // imm19 must be +2 (skip 8 bytes = 2 instructions to the original next insn)
-    check_eq(int32_t(imm19), 2, "veneer_bcond_skip_imm");
-
-    // The veneer (unconditional B) is at bcond_off+4.
-    uint32_t veneer_off = bcond_off + 4;
-    uint32_t veneer_enc = uint32_t(e.code[veneer_off])
-                        | (uint32_t(e.code[veneer_off+1]) << 8)
-                        | (uint32_t(e.code[veneer_off+2]) << 16)
-                        | (uint32_t(e.code[veneer_off+3]) << 24);
-    check_eq(veneer_enc >> 26, 0x5u, "veneer_is_uncond_B");  // B opcode = 000101 = 5
-    // The veneer's target should be the real far target (the ret).
-    // After insertion, the nops block shifted by +4. The ret is at:
-    //   bcond_off(0) + 4 (b.cond) + 4 (inserted B) + nops*4 + 0
-    // Wait: the b.cond is 4 bytes, the inserted B is 4 bytes, then nops*4,
-    // then ret. The ret (target) is at 4 + 4 + nops*4 = 8 + nops*4.
-    int32_t vimm26 = int32_t(veneer_enc & 0x3FFFFFF);
-    if (vimm26 & (1 << 25)) vimm26 -= (1 << 26);
-    uint32_t real_target = veneer_off + uint32_t(vimm26 * 4);
-    uint32_t expected_target = 4u + 4u + nops * 4u;  // after b.cond + inserted B + nops
-    check_eq(real_target, expected_target, "veneer_target_correct");
-
-    // The instruction after the veneer (at bcond_off+8) should be the first NOP.
-    uint32_t after = uint32_t(e.code[bcond_off + 8])
-                   | (uint32_t(e.code[bcond_off + 9]) << 8)
-                   | (uint32_t(e.code[bcond_off + 10]) << 16)
-                   | (uint32_t(e.code[bcond_off + 11]) << 24);
-    check_eq(after, 0xD503201Fu, "veneer_fallthrough_is_nop");
+    bool threw = false;
+    try { e.resolve_fixups(); }
+    catch (const std::runtime_error&) { threw = true; }
+    check(threw, "bcond_out_of_range_throws");
 }
 
-static void test_cbz_veneer() {
-    // Same idea but with cbz64. The veneer rewrites cbz -> cbnz (inverted test)
-    // skipping +8, and inserts `b target_far` after.
-    //   site+0: cbnz x0, site+8   (inverted: if x0 != 0, skip the B)
-    //   site+4: b    target_far   (x0 == 0 -> B to far target)
+static void test_cbz_out_of_range_throws() {
     Arm64Emitter e;
     Label tgt = e.alloc_label();
-    uint32_t cbz_off = uint32_t(e.code.size());
     e.cbz64(XReg::x0, tgt);
     const uint32_t nops = 262145;
     for (uint32_t i = 0; i < nops; ++i) e.nop();
     e.bind(tgt);
     e.ret();
-    e.resolve_fixups();
-    // cbz rewritten to cbnz (0xB4 -> 0xB5); Rt (x0) preserved; imm19 = +2.
-    uint32_t cbz_enc = uint32_t(e.code[cbz_off])
-                     | (uint32_t(e.code[cbz_off+1]) << 8)
-                     | (uint32_t(e.code[cbz_off+2]) << 16)
-                     | (uint32_t(e.code[cbz_off+3]) << 24);
-    check_eq(cbz_enc & 0x1F, 0u, "veneer_cbz_rt_preserved");
-    // opcode bits[31:24]: cbz64 = 0xB4, cbnz64 = 0xB5 (inverted)
-    check_eq((cbz_enc >> 24) & 0xFF, 0xB5u, "veneer_cbz_inverted_to_cbnz");
-    int32_t imm19 = int32_t((cbz_enc >> 5) & 0x7FFFF);
+    bool threw = false;
+    try { e.resolve_fixups(); }
+    catch (const std::runtime_error&) { threw = true; }
+    check(threw, "cbz_out_of_range_throws");
+}
+
+// A conditional branch at the very edge of the ±1 MiB range still resolves
+// in place, and the code size / earlier fixups are untouched (no insertion):
+// a preceding B, a literal-pool LDR, and the bound label offset all keep
+// their values.
+static void test_bcond_edge_in_range_no_shift() {
+    Arm64Emitter e;
+    Label first = e.alloc_label();
+    uint32_t b_off = uint32_t(e.code.size());
+    e.b(first);                                     // earlier, resolved first
+    e.nop();
+    e.bind(first);
+    Label tgt = e.alloc_label();
+    uint32_t bcond_off = uint32_t(e.code.size());
+    e.b_cond(Cond::eq, tgt);
+    // max forward imm19 = 2^18 - 1 words -> target = site + (2^18-1)*4.
+    const uint32_t nops = (1u << 18) - 2;           // + the b.cond itself
+    for (uint32_t i = 0; i < nops; ++i) e.nop();
+    uint32_t tgt_off = uint32_t(e.code.size());
+    e.bind(tgt);
+    uint32_t ldr_off = uint32_t(e.code.size());     // pool LDR (near the pool)
+    e.ldr_literal_ptr(XReg::x1, AbsFixup::GlobalsBase);
+    e.ret();
+    size_t pre_size = e.code.size();
+    bool threw = false;
+    try { e.resolve_fixups(); }
+    catch (const std::exception&) { threw = true; }
+    check(!threw, "bcond_edge_in_range_resolves");
+    if (threw) return;
+    auto rd = [&](uint32_t off) {
+        return uint32_t(e.code[off]) | (uint32_t(e.code[off+1]) << 8)
+             | (uint32_t(e.code[off+2]) << 16) | (uint32_t(e.code[off+3]) << 24);
+    };
+    int32_t imm19 = int32_t((rd(bcond_off) >> 5) & 0x7FFFF);
     if (imm19 & (1 << 18)) imm19 -= (1 << 19);
-    check_eq(int32_t(imm19), 2, "veneer_cbz_skip_imm");
-    // The veneer (unconditional B) is at cbz_off+4.
-    uint32_t veneer_off = cbz_off + 4;
-    uint32_t veneer_enc = uint32_t(e.code[veneer_off])
-                        | (uint32_t(e.code[veneer_off+1]) << 8)
-                        | (uint32_t(e.code[veneer_off+2]) << 16)
-                        | (uint32_t(e.code[veneer_off+3]) << 24);
-    check_eq(veneer_enc >> 26, 0x5u, "veneer_cbz_is_uncond_B");
+    check_eq(uint32_t(bcond_off + uint32_t(imm19) * 4u), tgt_off, "bcond_edge_target");
+    check_eq(rd(bcond_off) & 0xF, 0u, "bcond_edge_cond_unchanged_eq");
+    // earlier B still targets `first` (bcond_off).
+    check_eq(uint32_t(b_off + (rd(b_off) & 0x3FFFFFFu) * 4u), bcond_off, "earlier_b_target_intact");
+    // literal LDR points at the pool cell recorded in abs_fixups.
+    check_eq(e.abs_fixups().size(), 1u, "edge_abs_fixup_count");
+    if (!e.abs_fixups().empty()) {
+        uint32_t ldr_imm19 = (rd(ldr_off) >> 5) & 0x7FFFF;
+        check_eq(ldr_off + ldr_imm19 * 4u, e.abs_fixups()[0].code_offset, "ldr_points_at_pool_cell");
+        check(e.abs_fixups()[0].code_offset >= pre_size, "pool_cell_after_code");
+    }
+    check_eq(e.resolved_labels_view().at(tgt.id), tgt_off, "bound_label_offset_intact");
+}
+
+// FP load/store immediates are range-checked like the GP encoders (an
+// out-of-range offset used to be silently masked into a DIFFERENT address).
+static void test_fp_ldst_range_checks() {
+    struct Case { const char* who; void (*fn)(Arm64Emitter&); };
+    const Case cases[] = {
+        {"ldur_f32_imm9_hi", [](Arm64Emitter& e){ e.ldur_f32(VReg::v0, XReg::x29, 256); }},
+        {"ldur_f64_imm9_lo", [](Arm64Emitter& e){ e.ldur_f64(VReg::v0, XReg::x29, -257); }},
+        {"stur_f32_imm9_hi", [](Arm64Emitter& e){ e.stur_f32(VReg::v0, XReg::x29, 300); }},
+        {"stur_f64_imm9_lo", [](Arm64Emitter& e){ e.stur_f64(VReg::v0, XReg::x29, -1000); }},
+        {"ldr_f32_imm12",    [](Arm64Emitter& e){ e.ldr_f32(VReg::v0, XReg::x1, 0x1000); }},
+        {"ldr_f64_imm12",    [](Arm64Emitter& e){ e.ldr_f64(VReg::v0, XReg::x1, 0x1000); }},
+        {"str_f32_imm12",    [](Arm64Emitter& e){ e.str_f32(VReg::v0, XReg::x1, 0x1000); }},
+        {"str_f64_imm12",    [](Arm64Emitter& e){ e.str_f64(VReg::v0, XReg::x1, 0x1000); }},
+    };
+    for (const auto& c : cases) {
+        Arm64Emitter e;
+        bool threw = false;
+        try { c.fn(e); } catch (const std::out_of_range&) { threw = true; }
+        check(threw, c.who);
+        check_eq(e.code.size(), 0u, c.who);
+    }
+    // In-range edges still encode.
+    Arm64Emitter e;
+    e.ldur_f64(VReg::v0, XReg::x29, -256);
+    e.stur_f32(VReg::v0, XReg::x29, 255);
+    e.ldr_f64(VReg::v0, XReg::x1, 0xFFF);
+    check_eq(e.code.size(), 12u, "fp_ldst_edges_encode");
 }
 
 // =========================================================================
@@ -840,8 +902,10 @@ int main() {
     test_mov_imm64();
     test_literal_pool();
     test_native_fixup();
-    test_bcond_veneer();
-    test_cbz_veneer();
+    test_bcond_out_of_range_throws();
+    test_cbz_out_of_range_throws();
+    test_bcond_edge_in_range_no_shift();
+    test_fp_ldst_range_checks();
     test_fp_fmov();
     test_fp_arith();
     test_fp_fcmp();

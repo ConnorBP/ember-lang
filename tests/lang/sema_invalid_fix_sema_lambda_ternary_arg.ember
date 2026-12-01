@@ -1,0 +1,8 @@
+// Security audit F20/K1: a lambda reaching a non-upgraded fn-handle param
+// (via a ternary) shifted every later argument by one word.
+fn probe(g: fn(i64) -> i64, v: i64) -> i64 { return v; }
+fn main() -> i64 {
+    let c: i64 = 3;
+    let f = fn(x: i64) -> i64 { return x + c; };
+    return probe(true ? f : f, 21);
+}

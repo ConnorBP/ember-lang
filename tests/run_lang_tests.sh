@@ -13,21 +13,29 @@
 #
 # Classification (verbatim from prism's runner):
 #   valid_*.ember + sema_valid_*.ember + sema_invalid_*.ember  -> must PARSE ok
-#       (sema_invalid_* only fails at sema, not parse)
+#       + parse_only_*.ember (sema_invalid_* only fails at sema, not parse;
+#       parse_only_* call host natives no ember host registers)
 #   invalid_*.ember                                           -> must parse ERROR
 #   sema_valid_*.ember + import_test.ember
 #       + valid_structs_slices.ember                          -> must SEMA ok
 #   sema_invalid_*.ember                                      -> must sema ERROR
 #   import_nested/diamond/double/dotdot/self                  -> parse ok AND
 #       run end-to-end via CLI (soft-fail SKIP if ember_cli.exe not built yet)
+#
+# EMBER_LANG_FRONTEND_ONLY=1 runs only the parse + sema checks (ember_check /
+# sema_check) and skips every check that executes a script through ember_cli.
+# It exists for hosts that cannot run JIT code (SysV x86-64 Linux: the JIT and
+# natives use the Win64 convention) so a sanitizer job there still covers the
+# frontend. It is never a substitute for the full run.
 set -u
+FRONTEND_ONLY="${EMBER_LANG_FRONTEND_ONLY:-0}"
 
 BUILD="${1:-./build}"
 cd "$(dirname "$0")/.." || exit 2
 
 # Binary suffix: .exe on Windows, empty on macOS/Linux (plan_MACOS_ARM64.md).
 EXE=""
-if [ "$(uname -s)" = "MINGW"* ] || [ "$(uname -s)" = "MSYS"* ] || [ "$(uname -s)" = "CYGWIN"* ]; then EXE=".exe"; fi
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;; esac
 
 PARSE="${BUILD}/ember_check${EXE}"
 SEMA="${BUILD}/sema_check${EXE}"
@@ -58,29 +66,119 @@ else
     timeout() {
         local secs="$1"; shift
         ( "$@" ) & local pid=$!
-        local i=0
+        # Poll every 0.05 s: a 1 s poll added up to a full second to EVERY one
+        # of the ~1000 child runs, which was most of this script's wall time.
+        local ticks=0 limit=$((secs * 20))
         while kill -0 "$pid" 2>/dev/null; do
-            [ "$i" -ge "$secs" ] && { kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; }
-            sleep 1; i=$((i+1))
+            [ "$ticks" -ge "$limit" ] && { kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; }
+            sleep 0.05; ticks=$((ticks+1))
         done
         wait "$pid" 2>/dev/null; return $?
     }
 fi
 
+# Negative fixtures may pin WHICH diagnostic fired (otherwise a fixture passes
+# on any unrelated error, e.g. a const-assignment error masking the check it
+# is named for). In the file:
+#   // expect-error: <substring>      (repeatable; each must appear verbatim)
+#   // expect-error-count: N          (the tool's "<KIND>_ERROR (N)" header)
+#   // expect-error-sema-check: <substring>
+#                                     (like expect-error, but checked only
+#                                      against sema_check: for a rule reached
+#                                      through one of sema_check's test-only
+#                                      natives, which `ember test` lacks)
+# All are checked only for `err` expectations (the same grammar `ember test`
+# reads; it ignores the -sema-check variant).
+check_expected_errors() {
+    local file="$1" out="$2" tool="${3:-}" sub n
+    while IFS= read -r sub; do
+        [ -n "$sub" ] || continue
+        if ! printf '%s\n' "$out" | grep -qF -- "$sub"; then
+            printf "  missing expected diagnostic: %s\n" "$sub"; return 1
+        fi
+    done < <( { sed -n 's|^[[:space:]]*//[[:space:]]*expect-error:[[:space:]]*||p' "$file"
+                if [ "$tool" = "$SEMA" ]; then
+                    sed -n 's|^[[:space:]]*//[[:space:]]*expect-error-sema-check:[[:space:]]*||p' "$file"
+                fi; } | sed 's/[[:space:]]*$//')
+    n=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect-error-count:[[:space:]]*\([0-9][0-9]*\).*|\1|p' "$file" | head -1)
+    if [ -n "$n" ] && ! printf '%s\n' "$out" | grep -qE "_ERROR \($n\)"; then
+        printf "  expected exactly %s diagnostic(s)\n" "$n"; return 1
+    fi
+    return 0
+}
+
+# Per-file run options (TC41/TC85), the same `// flags:` header `ember test`
+# honours, one or more tokens per line:
+#   // flags: --gc-env    lambda envs on the tracing GC heap (ember_cli only;
+#                         codegen, so nothing for the frontend checkers)
+#   // flags: --ffi       grant PERM_FFI (ember_cli --ffi / sema_check --ffi)
+# file_flags FILE TOOL sets FLAGS to the arguments for TOOL ("cli", "sema" or
+# "parse") and returns 1 (with FLAGS_ERR set) on an unknown token: a flag the
+# runner does not understand fails the test, it is never silently dropped.
+FLAGS=(); FLAGS_ERR=""
+file_flags() {
+    local file="$1" kind="$2" tok
+    FLAGS=(); FLAGS_ERR=""
+    for tok in $(sed -n 's|^[[:space:]]*//[[:space:]]*flags:||p' "$file" | tr -d '\r'); do
+        case "$tok" in
+            --gc-env)          [ "$kind" = cli ] && FLAGS+=(--gc-env) ;;
+            --ffi|--allow-io)  { [ "$kind" = cli ] || [ "$kind" = sema ]; } && FLAGS+=(--ffi) ;;
+            *) FLAGS_ERR="$tok"; return 1 ;;
+        esac
+    done
+    return 0
+}
+
+# Which trap ended a runtime_trap_* run (TC21/F105). A trap test passes on
+# exit 70 + a "RUNTIME TRAP" report; the file may also pin the reason:
+#   // expect-trap: <substring>   (repeatable; each must appear in the host's
+#                                 "ember: RUNTIME TRAP: ... (<reason>)" line,
+#                                 never just anywhere in the output)
+# The passes group's bounds-elim negatives (runtime_trap_fix_passes_oob_* and
+# runtime_trap_fix_passes_bounds_elim_*) exist to prove a NEEDED bounds check
+# survived the pass, so without their own annotation they must report
+# "bounds check": a budget or depth trap (also exit 70) cannot satisfy them.
+check_expected_trap() {
+    local file="$1" out="$2" sub trap_lines subs
+    trap_lines=$(printf '%s\n' "$out" | grep "RUNTIME TRAP:")
+    subs=$(sed -n 's|^[[:space:]]*//[[:space:]]*expect-trap:[[:space:]]*||p' "$file" | sed 's/[[:space:]]*$//' | tr -d '\r')
+    if [ -z "$subs" ]; then
+        case "$(basename "$file")" in
+            runtime_trap_fix_passes_oob_*|runtime_trap_fix_passes_bounds_elim_*) subs="bounds check" ;;
+        esac
+    fi
+    while IFS= read -r sub; do
+        [ -n "$sub" ] || continue
+        if ! printf '%s\n' "$trap_lines" | grep -qF -- "$sub"; then
+            printf "  the trap reported is not '%s'\n" "$sub"; return 1
+        fi
+    done <<< "$subs"
+    return 0
+}
+
 run() {
     local tool="$1" file="$2" expect="$3"
-    local out rc
-    out=$(timeout "$RUN_TIMEOUT" "$tool" "$file" 2>&1); rc=$?
+    local out rc why kind=parse
+    [ "$tool" = "$SEMA" ] && kind=sema
+    if ! file_flags "$file" "$kind"; then
+        printf "FAIL  %s (unknown \`// flags:\` option '%s')\n" "$file" "$FLAGS_ERR"
+        fail=$((fail+1)); return
+    fi
+    out=$(timeout "$RUN_TIMEOUT" "$tool" ${FLAGS[@]+"${FLAGS[@]}"} "$file" 2>&1); rc=$?
     if [ $rc -eq 124 ]; then
         printf "FAIL  %s (TIMEOUT after %ss — possible runaway/infinite loop)\n" "$file" "$RUN_TIMEOUT"
         fail=$((fail+1)); return
     fi
+    # ember_check / sema_check exit 1 for a reported diagnostic and 2 for a
+    # usage/IO error. Anything else (134 abort, 139 segfault, ...) is a crash,
+    # which must never count as "errored as expected".
     if [ "$expect" = "ok" ] && [ $rc -eq 0 ]; then
         printf "PASS  %s\n" "$file"; pass=$((pass+1))
-    elif [ "$expect" = "err" ] && [ $rc -ne 0 ]; then
+    elif [ "$expect" = "err" ] && [ $rc -eq 1 ] && why=$(check_expected_errors "$file" "$out" "$tool"); then
         printf "PASS  %s (errored as expected)\n" "$file"; pass=$((pass+1))
     else
         printf "FAIL  %s (expected %s, got rc=%d)\n" "$file" "$expect" "$rc"
+        [ -n "${why:-}" ] && printf "%s\n" "$why"
         printf "  --- output ---\n%s\n  --------------\n" "$out"
         fail=$((fail+1))
     fi
@@ -92,8 +190,10 @@ if [ ! -x "$SEMA" ];  then printf "FATAL: sema_check not found at %s\n" "$SEMA";
 
 # parse-only regression (syntactic errors only - sema_invalid_* parse fine,
 # failing at sema instead).
+# parse_only_*: fixtures that only have to parse (they call host natives no
+# ember host registers), so their name does not promise a compilable program.
 for f in tests/lang/valid_*.ember tests/lang/runtime_*.ember tests/lang/sema_valid_*.ember tests/lang/sema_invalid_*.ember \
-         tests/lang/invalid_realtime_*.ember; do
+         tests/lang/invalid_realtime_*.ember tests/lang/parse_only_*.ember; do
     run "$PARSE" "$f" ok
 done
 for f in tests/lang/invalid_*.ember; do
@@ -130,6 +230,14 @@ done
 # value, not rc==0. import_diamond's main returns 2003, but process exit codes
 # truncate to 8 bits -> 2003 & 0xFF = 211, so we expect 211 (the OS truncation
 # is real and the CLI's comment documents the i64-as-exit-code convention).
+if [ "$FRONTEND_ONLY" = 1 ]; then
+    for f in tests/lang/import_nested.ember tests/lang/import_diamond.ember \
+             tests/lang/import_double.ember tests/lang/import_dotdot.ember \
+             tests/lang/import_self.ember; do
+        run "$PARSE" "$f" ok
+    done
+    printf "NOTE  EMBER_LANG_FRONTEND_ONLY=1: parse + sema only, every execution check skipped\n"
+else
 if [ ! -x "$CLI" ]; then printf "FATAL: ember_cli not found at %s\n" "$CLI"; exit 2; fi
 
 # expected exit codes per import_* script (from each script's header comment;
@@ -184,20 +292,52 @@ for spec in "runtime_audit_semantics.ember:77" "runtime_cast_regressions.ember:4
             "valid_try_return.ember:100" \
             "valid_catch_return.ember:200" \
             "valid_throw_in_catch.ember:55" \
-            "valid_nested_try_catch.ember:44"; do
-    f=${spec%%:*}; exp=${spec##*:}; out=$(timeout "$RUN_TIMEOUT" "$CLI" run "tests/lang/$f" 2>&1); rc=$?
+            "valid_nested_try_catch.ember:44" \
+            "valid_else_if_chain_long.ember:7" \
+            "valid_expr_mix.ember:48" \
+            "valid_deep_nested_blocks.ember:42"; do
+    f=${spec%%:*}; exp=${spec##*:}
+    if ! file_flags "tests/lang/$f" cli; then
+        printf "FAIL  %s (unknown \`// flags:\` option '%s')\n" "$f" "$FLAGS_ERR"; fail=$((fail+1)); continue
+    fi
+    out=$(timeout "$RUN_TIMEOUT" "$CLI" run "tests/lang/$f" ${FLAGS[@]+"${FLAGS[@]}"} 2>&1); rc=$?
     if [ $rc -eq 124 ]; then printf "FAIL  %s (TIMEOUT after %ss)\n" "$f" "$RUN_TIMEOUT"; fail=$((fail+1)); continue; fi
     if [ $rc -eq "$exp" ]; then printf "PASS  %s (explicit expected rc=%d)\n" "$f" "$rc"; pass=$((pass+1))
     else printf "FAIL  %s (rc=%d, expected %d)\n%s\n" "$f" "$rc" "$exp" "$out"; fail=$((fail+1)); fi
 done
 for f in tests/lang/runtime_trap_*.ember; do
-    out=$(timeout "$RUN_TIMEOUT" "$CLI" run "$f" 2>&1); rc=$?
+    if ! file_flags "$f" cli; then
+        printf "FAIL  %s (unknown \`// flags:\` option '%s')\n" "$f" "$FLAGS_ERR"; fail=$((fail+1)); continue
+    fi
+    out=$(timeout "$RUN_TIMEOUT" "$CLI" run "$f" ${FLAGS[@]+"${FLAGS[@]}"} 2>&1); rc=$?
     if [ $rc -eq 124 ]; then printf "FAIL  %s (TIMEOUT after %ss)\n" "$f" "$RUN_TIMEOUT"; fail=$((fail+1)); continue; fi
-    if [ $rc -eq 70 ] && printf "%s" "$out" | grep -q "RUNTIME TRAP"; then
+    if [ $rc -eq 70 ] && printf "%s" "$out" | grep -q "RUNTIME TRAP" && why=$(check_expected_trap "$f" "$out"); then
         printf "PASS  %s (recoverable trap)\n" "$f"; pass=$((pass+1))
     else
-        printf "FAIL  %s (expected recoverable rc=70, got %d)\n%s\n" "$f" "$rc" "$out"; fail=$((fail+1))
+        printf "FAIL  %s (expected a recoverable trap: rc=70 + the expected RUNTIME TRAP report; got rc=%d)\n" "$f" "$rc"
+        [ -n "${why:-}" ] && printf "%s\n" "$why"
+        printf "%s\n" "$out"; fail=$((fail+1))
     fi
+    why=""
+done
+
+# Files that ask for run options (`// flags:`) are executed WITH them: an
+# `// expect: N` file must exit N & 0xFF (bash sees 8-bit exit codes on every
+# platform). These run only here and in `ember test`; the curated list above
+# does not name them.
+for f in tests/lang/*.ember; do
+    grep -qE '^[[:space:]]*//[[:space:]]*flags:' "$f" || continue
+    case "$(basename "$f")" in runtime_trap_*) continue ;; esac
+    exp=$(sed -n 's|^[[:space:]]*//.*expect:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\).*|\1|p' "$f" | head -1)
+    [ -n "$exp" ] || continue
+    exp=$(( exp & 255 ))
+    if ! file_flags "$f" cli; then
+        printf "FAIL  %s (unknown \`// flags:\` option '%s')\n" "$f" "$FLAGS_ERR"; fail=$((fail+1)); continue
+    fi
+    out=$(timeout "$RUN_TIMEOUT" "$CLI" run "$f" ${FLAGS[@]+"${FLAGS[@]}"} 2>&1); rc=$?
+    if [ $rc -eq 124 ]; then printf "FAIL  %s (TIMEOUT after %ss)\n" "$f" "$RUN_TIMEOUT"; fail=$((fail+1)); continue; fi
+    if [ $rc -eq "$exp" ]; then printf "PASS  %s (run with %s, rc=%d)\n" "$f" "${FLAGS[*]:-no flags}" "$rc"; pass=$((pass+1))
+    else printf "FAIL  %s (run with %s, rc=%d, expected %d)\n%s\n" "$f" "${FLAGS[*]:-no flags}" "$rc" "$exp" "$out"; fail=$((fail+1)); fi
 done
 
 for f in tests/lang/import_nested.ember tests/lang/import_diamond.ember \
@@ -236,6 +376,7 @@ if [ $rc -eq 70 ] && printf '%s' "$out" | grep -q 'a tick trapped'; then
 else
     printf "FAIL  lifecycle_tick_trap_exit.ember (expected rc=70 + tick-trap print, got rc=%d)\n%s\n" "$rc" "$out"; fail=$((fail+1))
 fi
+fi  # FRONTEND_ONLY
 
 # Doc-consistency regression: the shipped defer implementation is
 # lexical-block-exit LIFO (docs/spec/CODEGEN_SPEC.md Section 13). Catch a future

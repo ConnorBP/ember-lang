@@ -1,0 +1,28 @@
+// expect: 42
+// Security fix round, interp group (F134): array/string natives must range-
+// check an index/length in 64 bits BEFORE narrowing it to size_t. On wasm32
+// size_t(i) reduced i mod 2^32, so an out-of-range index >= 2^32 aliased an
+// in-bounds element (array_set_i64(a, 2^32+1, v) overwrote element 1,
+// string_char_at("ABC", 2^32) returned 'A', substr clamped the wrong way).
+// Every out-of-range operation below must be a no-op / return 0 on every
+// target, exactly like the 64-bit native build.
+fn main() -> i64 {
+    let a = array_new(8, 4);
+    array_set_i64(a, 1, 5);
+    array_set_i64(a, 4294967297, 77);
+    if (array_get_i64(a, 1) != 5) { return 1; }
+    if (array_get_i64(a, 4294967297) != 0) { return 2; }
+    array_remove(a, 4294967296);
+    if (array_length(a) != 4) { return 3; }
+    let f = array_new(4, 2);
+    array_set_f32(f, 0, 2.5 as f32);
+    array_set_f32(f, 4294967296, 9.5 as f32);
+    if (array_get_f32(f, 0) != 2.5 as f32) { return 4; }
+    if (array_get_f32(f, 4294967296) != 0.0 as f32) { return 5; }
+    if (string_char_at("ABC", 4294967296) != 0) { return 6; }
+    if (string_char_at("ABC", 1) != 66) { return 7; }
+    if (string_length(string_substr("ABC", 4294967298, 1)) != 0) { return 8; }
+    if (string_length(string_substr("ABC", 0, 4294967297)) != 3) { return 9; }
+    if (string_length(string_substr("ABC", 1, 4294967296)) != 2) { return 10; }
+    return 42;
+}

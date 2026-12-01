@@ -87,11 +87,20 @@ void* alloc_executable(const std::vector<uint8_t>& code) {
 void* alloc_executable_rw(const std::vector<uint8_t>& code) {
     void* mem = ember::platform::alloc_rw(code.size());
     if (!mem) return nullptr;
-    std::memcpy(mem, code.data(), code.size());
-    {
+    const size_t rounded = round_up_to_page(code.size());
+    // Track the mapping BEFORE handing it out. The map insertion can throw
+    // (bad_alloc / rehash); never let that leak a mapped RW page — or, on
+    // Apple Silicon, leave this thread MAP_JIT write-enabled (alloc_rw flipped
+    // the toggle): restore W^X, unmap, and report an allocation failure.
+    try {
         std::lock_guard<std::mutex> lk(page_sizes_mutex());
-        page_sizes()[mem] = round_up_to_page(code.size());
+        page_sizes()[mem] = rounded;
+    } catch (...) {
+        (void)ember::platform::protect_rx(mem, code.size());
+        ember::platform::free_page(mem, rounded);
+        return nullptr;
     }
+    std::memcpy(mem, code.data(), code.size());
     return mem;
 }
 

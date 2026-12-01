@@ -109,8 +109,12 @@
 // resize/reserve. All cursor arithmetic uses uint64_t for avail = end - cur
 // and n > avail (no uint32_t addition that can wrap). The ir_magic check
 // rejects garbage before any allocation. max_vreg in the header lets every
-// VReg reference be checked in O(1) without a pre-scan. No exceptions escape
-// the deserializer — it returns false + error on any structural failure.
+// VReg reference be checked in O(1) without a pre-scan. Every count is ALSO
+// checked against the bytes left in the blob (count * minimum encoded record
+// size) before its reserve(), so a tiny blob cannot make the deserializer
+// allocate for records it cannot back (F188). Structural failures return
+// false + error; allocation failures (std::bad_alloc) are not caught here and
+// propagate to the caller (the .em loader's no-throw boundary converts them).
 
 #pragma once
 
@@ -231,11 +235,31 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
 // produces a reject on unknown names (the core v5 security gate). The
 // validator's CallNative non-empty-name check is the structural half of that
 // gate (a CallNative with no name is malformed and rejected here).
+//
+// `global_size` (F119 / K2 loader side): the byte size of the globals block
+// the function will run against. When it is not IR_GLOBALS_UNCHECKED every
+// globals-relative access is range-checked against it: LoadGlobal /
+// StoreGlobal (addend + access span; 16 for a slice/lambda pair, 4/8 for a
+// float, meta.width for a narrow int, else 8; a StoreGlobal with no
+// meta.type is rejected outright, RC42), and CopyBytes / IndexAddr /
+// MakeSlice whose meta.base_kind is GlobalsBase (the globals-side offset +
+// len / the element base / addend + len*elem). Displacements >= 2^31 are rejected (the emitters sign-convert
+// them to int32), and with global_size == 0 any globals access is rejected.
+// The loader passes the parsed module's real block size; the JIT-side
+// verify_thin_function_for_codegen passes IR_GLOBALS_UNCHECKED (no fixed
+// block in view at that point).
+constexpr uint64_t IR_GLOBALS_UNCHECKED = ~uint64_t(0);
 bool validate_thin_function(const ThinFunction& thf, std::string* err,
                             uint32_t dispatch_size = 0,
                             uint32_t registry_size = 0,
                             const int64_t* cross_module_slot_counts = nullptr,
-                            bool skip_cross_module_range = false);
+                            bool skip_cross_module_range = false,
+                            uint64_t global_size = IR_GLOBALS_UNCHECKED);
+
+// Canonical byte size of a value of type `t` without a struct layout table
+// (slice/lambda 16, scalars by prim, fixed arrays len*elem, saturating).
+// Returns 0 when the size is unknown (a by-value struct or an array of one).
+uint64_t ir_canonical_value_bytes(const Type* t);
 
 // ─── Red 5: the in-memory, codegen-facing verifier ───
 //

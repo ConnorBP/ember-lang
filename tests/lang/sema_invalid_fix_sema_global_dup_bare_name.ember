@@ -1,0 +1,7 @@
+// Security repair K6 (namespaced globals): sema's globals map, every host's
+// globals-block layout and the load-time initializer key globals by BARE name,
+// so `Ns::g` and a top-level `g` collapsed onto one slot - typed as one, laid
+// out as the other (an i64[1024] wired to an 8-byte slot wrote past the block).
+namespace Ns { global g: i64 = 5; }
+global g: i64 = 7;
+fn main() -> i64 { Ns::g = 100; return g; }

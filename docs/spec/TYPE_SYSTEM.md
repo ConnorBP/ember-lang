@@ -249,10 +249,34 @@ memory-indirection concept in the whole language.
   (`Prim::I64` with `is_fn_handle=true`). A handle is produced only by `&fn`
   (or a trusted native like `register_routine`); i64↔fn assignment is forbidden
   either direction, and a runtime bitset-allowlist guard validates the handle
-  before dispatch (`SAFETY_AND_SANDBOX.md` §7a). A bare `fn`-typed parameter
-  (`fn h` with no recorded signature) accepts any args at the call site — a
-  type-soundness hole, not a sandbox violation (the runtime guard still
-  validates the handle); parameterized `fn(i64)->i64` types are v2+. Closures
+  before dispatch (`SAFETY_AND_SANDBOX.md` §7a; the guard is emitted only when
+  the host configures an allowlist). A bare `fn`-typed slot (`fn h` with no
+  recorded signature) does not check its callee's signature, which is NOT
+  just a type-soundness hole: a caller/callee mismatch on a slice, struct,
+  lambda or handle argument or a struct return forges `{ptr,len}` / env /
+  hidden-result pointers. Sema therefore limits the bare form (K1): a handle
+  may be coerced INTO a bare `fn` only when its recorded signature is
+  scalar-safe (at most 4 params, each a plain integer/bool/float, and a plain
+  integer/bool/float or void return; never a 16-byte lambda), and a call
+  through a bare `fn` may pass at most 4 plain scalar args. (CORRECTED,
+  2026-11 audit F1/F4: this section used to call the bare-`fn` hole "a
+  type-soundness hole, not a sandbox violation"; it was a sandbox violation,
+  see `SAFETY_AND_SANDBOX.md` §7a.) Parameterized
+  `fn(Args)->Ret` types carry a recorded signature and are checked at every
+  call; a bare `fn` and a recorded `fn(Args)->Ret` are distinct types, and a
+  16-byte lambda `{slot, env}` is never interchangeable with an 8-byte handle.
+  A handle or lambda (including one inside a struct / array) must be
+  explicitly initialized: a zero-filled handle would be slot 0.
+- **Function handles and lambdas never cross a module boundary.** An
+  intra-module handle is a slot in its own module's dispatch table and a
+  lambda env points into its creating frame, so a cross-module call or a
+  `&mod::fn` handle whose signature holds a fn handle or lambda (a parameter,
+  the return, or a field / element of either) is a compile error, as is a
+  handle to or call of a `.em` export with no recorded signature.
+- **Names starting with `__` are reserved** for compiler-generated entities
+  (`__lambda_N` bodies, the hidden `__env` lambda parameter): a function or
+  parameter named `__...` is a compile error.
+- Closures
   (lambdas with capture) remain a non-goal for v1 (need GC, `../ROADMAP.md`
   Tier 3). (Callback-style native APIs are also handled via the annotation
   mechanism — `@on_tick`/`@event(...)` — discovered by name from the host
@@ -518,9 +542,14 @@ declared struct type:
   convention does not carry fixed arrays by value (`words_for_type` returns 1
   for a fixed array, which would truncate the array to a single word — a
   fixed-array ArrayLit passed as a call arg or returned would miscompile). A
-  **slice** ArrayLit, by contrast, is fine as an arg or a return (it yields the
-  two-word `{ptr, len}` ABI, which the existing slice-arg / slice-return paths
-  handle). This is a v1 call-convention limit on fixed arrays, not a new
+  **slice** ArrayLit is fine as a call argument (it yields the two-word
+  `{ptr, len}` ABI), but it may NOT be returned: its elements live in a
+  temporary in the current frame, so `fn mk() -> i64[] { return [1, 2]; }` is
+  a compile error ("cannot return a slice/view derived from a stack local"),
+  the same escape rule as a view over a local fixed array (returning it would
+  hand the caller a dangling pointer into a dead frame). Copy the elements
+  into caller-owned storage instead. The fixed-array rule is a v1
+  call-convention limit, not a new
   restriction — it's the same `words_for_type` limit §3's "fixed arrays are value
 types" note already documents (a >8-byte value is passed by hidden pointer;
   fixed arrays specifically are not wired through that path in v1). A
@@ -536,6 +565,14 @@ types" note already documents (a >8-byte value is passed by hidden pointer;
   error.
 
 ### 12.2 Aggregate globals (struct / array / slice)
+
+**Global names are unique across namespaces.** Sema, every host's globals
+layout and the load-time initializer key a global by its BARE name (`Ns::g` is
+only an alias of that entry), so two globals that share a bare name in
+different namespaces would collapse onto one slot. `namespace a { global x:
+i64 = 1; }` plus `namespace b { global x: i64 = 2; }` in one module is a
+compile error ("globals in different namespaces must still have distinct
+names") until the pipeline keys globals by qualified name.
 
 A `struct`, fixed-`array`, or `slice` typed global now type-checks,
 initializes, loads, and stores. This lifts the audit-M11 rejection that

@@ -1,0 +1,11 @@
+// sema_invalid_frame_total_budget.ember — the 32 KB frame budget bounds the
+// TOTAL of a function's locals, not just each local. Each array below is
+// under the per-local limit, but together they exceed it (400 such locals
+// used to compile to a 12.8 MB frame and crash the host in JIT code).
+fn main() -> i64 {
+    let a: u8[20000];
+    let b: u8[20000];
+    a[0] = 1 as u8;
+    b[0] = 2 as u8;
+    return 0;
+}

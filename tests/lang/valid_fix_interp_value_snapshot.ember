@@ -1,0 +1,77 @@
+// expect: 42
+// interp repair (K4 / F121 / K3-N2, ThinIR interpreter = the WASM backend).
+// Left-to-right evaluation: a value is fixed when it is evaluated.
+//  * An ordinary load of a local / struct field / param is a snapshot: a later
+//    operand or argument that reassigns the same place must not change it.
+//  * The value of an assignment is the stored value: a later write to the same
+//    local must not change it, and for a narrow (1-byte) struct field it is not
+//    8 bytes re-read from the packed field plus its neighbours.
+//  * A packed bool field reads as exactly its byte.
+struct P { s: i64[]; n: i64; }
+struct B { f: bool; pad: i64; }
+struct U { a: u8; pad: i64; }
+fn take2(a: i64[], b: i64[]) -> i64 { return a[0] * 100 + b[0]; }
+fn add3(a: i64, b: i64, c: i64) -> i64 { return a * 100 + b * 10 + c; }
+fn viaparam(s: i64[], y: i64[]) -> i64 { return take2(s, (s = y)); }
+fn fadd(a: f64, b: f64) -> f64 { return a * 10.0 + b; }
+
+// loads stay snapshots (bits 1..32)
+fn loads() -> i64 {
+    let mut bad: i64 = 0;
+    let x: i64[2] = [1, 2];
+    let y: i64[3] = [3, 4, 5];
+    let mut v: i64 = 7;
+    if (v + (v = 5) != 12) { bad = bad | 1; }
+    let mut f: f64 = 1.5;
+    if (fadd(f, (f = 2.0)) != 17.0) { bad = bad | 2; }
+    let mut s: i64[] = x[..];
+    if (take2(s, (s = y[..])) != 103) { bad = bad | 4; }
+    let mut p: P = P { s: x[..], n: 0 };
+    if (take2(p.s, (p.s = y[..])) != 103) { bad = bad | 8; }
+    if (viaparam(x[..], y[..]) != 103) { bad = bad | 16; }
+    let mut q: P = P { s: x[..], n: 9 };
+    if (q.n + (q.n = 1) != 10) { bad = bad | 32; }
+    return bad;
+}
+
+// assignment values are not re-homed onto the assigned place (bits 1..32)
+fn stores() -> i64 {
+    let mut bad: i64 = 0;
+    let x: i64[2] = [1, 2];
+    let y: i64[3] = [3, 4, 5];
+    let mut a: i64 = 0;
+    if (add3((a = 1), (a = 2), (a = 3)) != 123) { bad = bad | 1; }
+    let mut s: i64[] = x[..];
+    if (take2((s = y[..]), (s = x[..])) != 301) { bad = bad | 2; }
+    let mut p: P = P { s: x[..], n: 0 };
+    if (take2((p.s = y[..]), (p.s = x[..])) != 301) { bad = bad | 4; }
+    let mut b: B = B { f: false, pad: 0x0101010101010101 };
+    let t: bool = (b.f = true);
+    if (t == true) { } else { bad = bad | 8; }
+    let mut u: U = U { a: 0, pad: 0x0101010101010101 };
+    if (((u.a = 7 as u8) as i64) != 7) { bad = bad | 16; }
+    let mut g: f64 = 0.0;
+    if (fadd((g = 4.0), (g = 2.0)) != 42.0) { bad = bad | 32; }
+    return bad;
+}
+
+// a packed bool field is one byte (bits 1..4)
+fn bools() -> i64 {
+    let mut bad: i64 = 0;
+    let s: B = B { f: false, pad: 0x0101010101010101 };
+    if (s.f) { bad = bad | 1; }
+    if (s.f == true) { bad = bad | 2; }
+    let t: B = B { f: true, pad: 0x0101010101010101 };
+    if (t.f != true) { bad = bad | 4; }
+    return bad;
+}
+
+fn main() -> i64 {
+    let l: i64 = loads();
+    if (l != 0) { return 100 + l; }
+    let s: i64 = stores();
+    if (s != 0) { return 150 + s; }
+    let b: i64 = bools();
+    if (b != 0) { return 200 + b; }
+    return 42;
+}

@@ -40,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace ember;
@@ -253,6 +254,16 @@ int main() {
             if (bytes.empty()) {
                 std::printf("[SKIP] [2] ctx_switch scan (clang/otool/xxd unavailable or empty)\n");
             } else {
+                // otool prints each instruction as a 32-bit hex WORD (e.g.
+                // "a9005013" for stp x19,x20,[x0]), so `xxd -r -p` yields the
+                // word's bytes most-significant first. scan_for_x18 decodes
+                // little-endian, so swap each word back to memory order —
+                // otherwise every instruction is decoded byte-reversed and the
+                // scan is meaningless (it false-positived on ldp d12,d13).
+                for (size_t i = 0; i + 4 <= bytes.size(); i += 4) {
+                    std::swap(bytes[i], bytes[i + 3]);
+                    std::swap(bytes[i + 1], bytes[i + 2]);
+                }
                 int hit = scan_for_x18(bytes.data(), bytes.size(), "ctx_switch");
                 char msg[128];
                 std::snprintf(msg, sizeof msg, "[2] ctx_switch (%zu bytes) has NO x18 reference", bytes.size());

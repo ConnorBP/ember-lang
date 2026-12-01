@@ -5,6 +5,7 @@
 #include "ext_opt.hpp"
 
 #include "../src/thin_effects.hpp"   // shared effect classification
+#include "../src/thin_ir_mutation.hpp" // fresh frame homes (StoreToLoadForward)
 
 #include <algorithm>
 #include <cstdint>
@@ -20,14 +21,16 @@ namespace ember::ext_opt {
 namespace {
 
 // ─── Side-effect classification ───
-// The authoritative model lives in src/thin_effects.{hpp,cpp}
+// The reference model lives in src/thin_effects.{hpp,cpp}
 // (classify_thin_effects / removable_if_result_dead). These helpers are the
 // op-level face the DCE/CSE passes consult: they classify a canonical minimal
 // instruction for `op` (no frame_off spill, no args) so the result reflects the
-// op's intrinsic side effects, NOT any per-instruction spill. The passes'
-// own context-sensitive logic (compute_read_slots, compute_used_vregs, the
-// frame-home read-slot protections) stays on top of this op-level gate, so
-// optimization-count and value-preservation behavior is unchanged.
+// op's intrinsic side effects, NOT any per-instruction spill or interval. The
+// passes' own context-sensitive logic (compute_read_slots, instr_reads_off,
+// frame_address_taken, compute_used_vregs, the frame-home read-slot
+// protections) stays on top of this op-level gate and is the part that
+// actually protects frame storage — keep it in step with thin_effects.cpp
+// (e.g. an IndexAddr/MakeSlice/FieldAddr frame base publishes [base, 0)).
 //
 // A pure instr's dst VReg may be removed by DCE if unused, and the instr may
 // be CSE'd. A side-effecting instr must never be removed by DCE or coalesced
@@ -69,26 +72,71 @@ bool is_foldable_int_binop(ThinOp op) {
     }
 }
 
+// The canonical register form of an integer value of type `t`, exactly as the
+// emitters' normalize_x9 / the interpreter's normalize_int produce it: a plain
+// bool keeps its low byte, a narrow signed int is sign-extended and a narrow
+// unsigned int zero-extended from its type's bit width. A value with no
+// integer type falls back to `width` bytes (sign-extended unless
+// `is_unsigned`).
+int type_int_bits(const Type* t) {
+    switch (t->prim) {
+    case Prim::Bool: case Prim::I8: case Prim::U8: return 8;
+    case Prim::I16: case Prim::U16: return 16;
+    case Prim::I32: case Prim::U32: return 32;
+    default: return 64;
+    }
+}
+bool type_is_plain_bool(const Type* t) {
+    return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
+           t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
+}
+int64_t extend_bits(int64_t v, int bits, bool zero) {
+    if (bits <= 0 || bits >= 64) return v;
+    const uint64_t mask = (uint64_t(1) << bits) - 1;
+    const uint64_t low = uint64_t(v) & mask;
+    if (zero) return int64_t(low);
+    const uint64_t sign = uint64_t(1) << (bits - 1);
+    return int64_t((low ^ sign) - sign);
+}
+int64_t normalize_int_value(int64_t v, const Type* t, int32_t width, bool is_unsigned) {
+    if (type_is_plain_bool(t)) return int64_t(uint64_t(v) & 0xFF);
+    if (t && t->is_int() && !t->is_fn_handle && t->struct_name.empty())
+        return extend_bits(v, type_int_bits(t), t->is_uint());
+    if (t) return v;  // non-integer typed value (pointer, handle, ...): no-op
+    if (width == 1 || width == 2 || width == 4)
+        return extend_bits(v, width * 8, is_unsigned);
+    return v;
+}
+
 // Fold a binary int op on two constant operands. Returns true + sets *result.
 // Only handles the safe, well-defined cases. Does NOT fold Div/Mod (division
-// by zero / INT64_MIN/-1 UB). Respects meta.width (truncates to width bytes,
-// two's-complement) and meta.is_unsigned (for Shr). Shift amounts are masked
-// to 0..63 to match x64 shl/shr semantics (the CPU masks CL to 0..63) and
-// try_eval_const_i64's `r & 63` — without the mask, `a << b` for b >= 64 is
-// C++ undefined behavior and would let ConstProp fold a `7 << 64` to an
-// arbitrary value instead of the `7 << 0 = 7` the tree-walker produces.
+// by zero / INT64_MIN/-1 UB). Respects meta.width / meta.type (the result is
+// put in the canonical form the emitters give that type: narrow signed sign-
+// extended, narrow unsigned zero-extended) and meta.is_unsigned (for Shr).
+// Shift amounts are masked to 0..63 to match x64 shl/shr semantics (the CPU
+// masks CL to 0..63) and try_eval_const_i64's `r & 63` — without the mask,
+// `a << b` for b >= 64 is C++ undefined behavior and would let ConstProp fold
+// a `7 << 64` to an arbitrary value instead of the `7 << 0 = 7` the
+// tree-walker produces.
+//
+// Shr is the one folded op whose result depends on the operand's bits ABOVE
+// the width: the emitters shift the operand in its canonical (extended) form,
+// so the fold extends it first. A raw out-of-range narrow constant (the
+// frontend emits `ConstInt 2147483648 type=i32` for an i32 enum sum) used to
+// fold `>> 24` to 128 where the unoptimized code computes -128 (PASSES-R1).
 bool fold_int_binop(ThinOp op, int64_t a, int64_t b, int32_t width,
-                    bool is_unsigned, int64_t* result) {
+                    bool is_unsigned, const Type* type, int64_t* result) {
     int64_t r = 0;
     switch (op) {
-    case ThinOp::Add: r = a + b; break;
-    case ThinOp::Sub: r = a - b; break;
-    case ThinOp::Mul: r = a * b; break;
+    case ThinOp::Add: r = int64_t(uint64_t(a) + uint64_t(b)); break;
+    case ThinOp::Sub: r = int64_t(uint64_t(a) - uint64_t(b)); break;
+    case ThinOp::Mul: r = int64_t(uint64_t(a) * uint64_t(b)); break;
     case ThinOp::And: r = a & b; break;
     case ThinOp::Or:  r = a | b; break;
     case ThinOp::Xor: r = a ^ b; break;
     case ThinOp::Shl: r = static_cast<int64_t>(uint64_t(a) << (uint64_t(b) & 63u)); break;
     case ThinOp::Shr: {
+        a = normalize_int_value(a, type, width, is_unsigned);
         int sh = int(uint64_t(b) & 63u);
         if (is_unsigned) r = int64_t(uint64_t(a) >> sh);
         else {
@@ -101,12 +149,7 @@ bool fold_int_binop(ThinOp op, int64_t a, int64_t b, int32_t width,
     default:
         return false;
     }
-    // Normalize to width (two's-complement truncation).
-    if (width == 1)       r = int64_t(int8_t(r));
-    else if (width == 2)  r = int64_t(int16_t(r));
-    else if (width == 4)  r = int64_t(int32_t(r));
-    // width == 8 or 0: no truncation.
-    *result = r;
+    *result = normalize_int_value(r, type, width, false);
     return true;
 }
 
@@ -117,12 +160,223 @@ size_t count_instrs(const ThinFunction& f) {
     return n;
 }
 
+// Does the function contain any Tier 4 exception op? A throw (from a Throw or
+// from any call inside a try region) longjmps to the catch block named by a
+// TryCatch's meta.slot. Those implicit edges are NOT terminator edges, so any
+// pass whose soundness depends on the terminator CFG (dominators, natural
+// loops, induction proofs, cross-block value numbering) must either model
+// them or decline the function. The loop/dominance passes decline.
+bool function_has_exception_op(const ThinFunction& f) {
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs)
+            if (in.op == ThinOp::TryCatch || in.op == ThinOp::CatchCleanup ||
+                in.op == ThinOp::CatchEntry || in.op == ThinOp::Throw)
+                return true;
+    return false;
+}
+
+// Does `in` define a two-word pair (slice {ptr,len} or lambda {slot,env})?
+// The pair occupies dst AND dst+1 (dst+1 has no explicit defining instruction).
+bool defines_pair(const ThinInstr& in) { return thin_defines_pair(in); }
+
+// For every VReg, the indices of the blocks that USE it (src1/src2/args,
+// CopyBytes' dest-pointer dst, terminator cond/ret).
+std::unordered_map<VReg, std::vector<size_t>> compute_vreg_use_blocks(const ThinFunction& f) {
+    std::unordered_map<VReg, std::vector<size_t>> uses;
+    auto add = [&](VReg v, size_t b) {
+        if (v == 0) return;
+        auto& list = uses[v];
+        if (list.empty() || list.back() != b) list.push_back(b);
+    };
+    for (size_t b = 0; b < f.blocks.size(); ++b) {
+        const ThinBlock& blk = f.blocks[b];
+        for (const ThinInstr& in : blk.instrs) {
+            add(in.src1, b);
+            add(in.src2, b);
+            for (VReg a : in.args) add(a, b);
+            if (in.op == ThinOp::CopyBytes) add(in.dst, b);
+        }
+        add(blk.term.cond, b);
+        add(blk.term.ret, b);
+    }
+    return uses;
+}
+
+// Number of definitions of every VReg across the whole function (non-SSA IR:
+// the lowerer defines a ternary result in both arms and an &&/|| result in two
+// blocks). A pair-producing instruction also defines dst+1.
+std::unordered_map<VReg, unsigned> count_vreg_definitions(const ThinFunction& f) {
+    std::unordered_map<VReg, unsigned> defs;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            ++defs[in.dst];
+            if (defines_pair(in)) ++defs[in.dst + 1];
+        }
+    return defs;
+}
+
 // Compute the set of VRegs that are USED anywhere in the function (as src1,
 // src2, args, term.cond, term.ret). CopyBytes is special: its `dst` field holds
 // a dest-pointer VReg that is READ (not produced) — copy_frame_vptr /
 // copy_global_vptr set in.dst to the runtime dest ptr. Without this, DCE would
 // remove the LoadFrame that produces the hidden return pointer, leaving
 // CopyBytes reading an undefined VReg (a crash).
+//
+// Two-word values: a slice {ptr,len} or lambda {slot,env} occupies VRegs v and
+// v+1, but most consumers name only v. The emitters read v+1 implicitly for a
+// pair operand (see pair_operand_words), so v+1 is USED even with no explicit
+// reference — DCE must keep its definition, and CSE/GVN must not replace it.
+bool is_pair_type(const Type* t) { return t && (t->is_slice || t->is_lambda); }
+
+// The type the emitters associate with each VReg (vregs[v].type): the
+// defining instruction's meta.type, or ret_type for a call.
+std::unordered_map<VReg, const Type*> compute_vreg_def_types(const ThinFunction& f) {
+    std::unordered_map<VReg, const Type*> types;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            const bool call = in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                              in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule;
+            const Type* t = call ? in.ret_type : in.meta.type;
+            if (in.op == ThinOp::MakeSlice || in.op == ThinOp::ConstStringRef ||
+                in.op == ThinOp::StringDecrypt)
+                t = t ? t : in.meta.type;
+            types[in.dst] = t;
+        }
+    return types;
+}
+
+// ─── Byte spans of direct frame accesses ───
+// The lowering writes aggregates with EXACT-WIDTH chunk stores (zero-fill,
+// for-each element copies, copy_addr_to_frame: 8/4/2/1-byte StoreFrames with
+// field_off == 1) whose offsets need not line up with the field offsets a
+// later load uses: `let mut s: S;` (S = {a: u8, b: i64}) zero-fills with an
+// 8-byte chunk at s and a 1-byte chunk at s+8, and `s.b` loads 8 bytes at
+// s+1. Every frame-slot analysis therefore compares byte RANGES, never bare
+// offsets. A store's span is what the emitters write at meta.frame_off
+// (thin_emit_arm64 / thin_emit / thin_interp StoreFrame, src2 == 0):
+//   float (meta.type, else the source's type)  f32: 4, f64: 8 (any flag)
+//   slice / lambda pair                        16
+//   exact-width store (field_off != 0)         meta.width
+//   ordinary scalar store                      8
+// The emitters take the value type from meta.type, else from the source
+// VReg's defining instruction; a defined VReg with no type is stored as an
+// integer. When the source has no definition in this function the type is
+// unknown and the span is bounded: at most 16, at least 4 (or the exact width
+// when smaller).
+using DefTypes = std::unordered_map<VReg, const Type*>;
+
+// Sets *ty to the stored value's type (nullptr = untyped integer). Returns
+// false when it cannot be determined.
+bool store_value_type_known(const ThinInstr& in, const DefTypes& def_types,
+                            const Type** ty) {
+    if (in.meta.type) { *ty = in.meta.type; return true; }
+    auto it = def_types.find(in.src1);
+    if (it == def_types.end()) { *ty = nullptr; return false; }
+    *ty = it->second;
+    return true;
+}
+const Type* store_value_type(const ThinInstr& in, const DefTypes& def_types) {
+    const Type* ty = nullptr;
+    store_value_type_known(in, def_types, &ty);
+    return ty;
+}
+int32_t int_store_span(const ThinInstr& in, int32_t cap) {
+    return in.meta.field_off != 0 ? std::max(1, std::min(cap, in.meta.width)) : 8;
+}
+// Upper bound of the bytes a direct StoreFrame writes (readers must assume it
+// may have written all of them).
+int32_t frame_store_span_max(const ThinInstr& in, const DefTypes& def_types) {
+    const Type* ty = nullptr;
+    if (!store_value_type_known(in, def_types, &ty)) return 16;
+    if (ty && ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+    if (ty && is_pair_type(ty)) return 16;
+    return int_store_span(in, 16);
+}
+// Lower bound of the bytes a direct StoreFrame certainly writes (a store may
+// only make an earlier store dead when it certainly overwrites all of it).
+int32_t frame_store_span_min(const ThinInstr& in, const DefTypes& def_types) {
+    const Type* ty = nullptr;
+    if (!store_value_type_known(in, def_types, &ty))
+        return in.meta.field_off != 0 ? std::max(1, std::min(4, in.meta.width)) : 4;
+    if (ty && ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+    if (ty && is_pair_type(ty)) return 16;
+    return int_store_span(in, 8);
+}
+// Upper bound of the bytes an ORDINARY LoadFrame (src1 == 0) reads at
+// meta.frame_off: the emitters load a pair as two words and every scalar as a
+// full 8-byte cell (then normalize), an f32 as 4 bytes.
+int32_t frame_load_span(const ThinInstr& in) {
+    const Type* ty = in.meta.type;
+    if (!ty || is_pair_type(ty)) return 16;
+    // An aggregate-typed load names the aggregate's base: assume it may read
+    // everything from there up to the frame top.
+    if (!ty->struct_name.empty() || ty->array_len > 0)
+        return std::max<int32_t>(16, in.meta.frame_off < 0 ? -in.meta.frame_off : 16);
+    return 8;
+}
+// Bytes a load of type `ty` needs for its (normalized) value: the low
+// int_bits/8 bytes of an integer/bool, 4 for f32, 16 for a pair, else 8.
+int32_t frame_value_bytes(const Type* ty) {
+    if (!ty) return 16;
+    if (is_pair_type(ty)) return 16;
+    if (ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+    if (type_is_plain_bool(ty)) return 1;
+    if (ty->is_int() && !ty->is_fn_handle) return type_int_bits(ty) / 8;
+    return 8;
+}
+bool byte_ranges_overlap(int64_t a, int64_t a_len, int64_t b, int64_t b_len) {
+    return a_len > 0 && b_len > 0 && a < b + b_len && b < a + a_len;
+}
+
+// Calls fn(base) for every operand of `in` that the emitters read as a PAIR
+// {base, base+1}: the source of a slice/lambda Move / StoreFrame / StoreAddr /
+// StoreGlobal / aggregate-field init (type = meta.type, else the source's def
+// type), a pair-typed call argument, and a slice IndexAddr base.
+template <typename Fn>
+void pair_operand_words(const ThinInstr& in,
+                        const std::unordered_map<VReg, const Type*>& def_types,
+                        Fn&& fn) {
+    auto def_type = [&](VReg v) -> const Type* {
+        auto it = def_types.find(v);
+        return it == def_types.end() ? nullptr : it->second;
+    };
+    switch (in.op) {
+    case ThinOp::Move: case ThinOp::StoreFrame: case ThinOp::StoreAddr:
+    case ThinOp::StoreGlobal: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+        if (in.src1 != 0 &&
+            is_pair_type(in.meta.type ? in.meta.type : def_type(in.src1)))
+            fn(in.src1);
+        break;
+    case ThinOp::IndexAddr:
+        if (in.src1 != 0 && is_pair_type(def_type(in.src1))) fn(in.src1);
+        break;
+    case ThinOp::CallNative: case ThinOp::CallScript:
+    case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+        for (size_t i = 0; i < in.args.size(); ++i) {
+            const Type* t = i < in.arg_types.size() ? in.arg_types[i] : def_type(in.args[i]);
+            if (in.args[i] != 0 && is_pair_type(t)) fn(in.args[i]);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+// Every VReg that participates in a pair operand (as base or as the implicit
+// second word), including a pair-typed function return value.
+std::unordered_set<VReg> compute_pair_words(const ThinFunction& f) {
+    const auto def_types = compute_vreg_def_types(f);
+    std::unordered_set<VReg> words;
+    auto add = [&](VReg base) { words.insert(base); words.insert(base + 1); };
+    for (const auto& blk : f.blocks) {
+        for (const auto& in : blk.instrs) pair_operand_words(in, def_types, add);
+        if (blk.term.ret != 0 && is_pair_type(f.ret_type)) add(blk.term.ret);
+    }
+    return words;
+}
+
 std::unordered_set<VReg> compute_used_vregs(const ThinFunction& f) {
     std::unordered_set<VReg> used;
     for (const auto& blk : f.blocks) {
@@ -138,7 +392,26 @@ std::unordered_set<VReg> compute_used_vregs(const ThinFunction& f) {
         if (blk.term.cond) used.insert(blk.term.cond);
         if (blk.term.ret)  used.insert(blk.term.ret);
     }
+    // Implicit second words of pair operands.
+    for (VReg v : compute_pair_words(f)) used.insert(v);
     return used;
+}
+
+// VRegs with any REGISTER-ONLY definition: the emitters keep an IndexAddr /
+// MakeSlice result (whose frame_off is a lea base, not a home), and a FieldAddr
+// or pair result with frame_off == 0, only in scratch registers. Extending such
+// a value's live range (forwarding a later load to it, renaming a homed copy
+// to it) makes the consumer read a clobbered register. Mirrors
+// ThinIRMutation's split legality rule (thin_ir_mutation.cpp).
+std::unordered_set<VReg> compute_register_only_vregs(const ThinFunction& f) {
+    std::unordered_set<VReg> out;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            if (!thin_result_is_register_only(in)) continue;
+            out.insert(in.dst);
+            if (thin_defines_pair(in)) out.insert(in.dst + 1);
+        }
+    return out;
 }
 
 // A struct-by-value call argument is encoded as a v0 sentinel plus its source
@@ -148,7 +421,9 @@ std::unordered_set<VReg> compute_used_vregs(const ThinFunction& f) {
 // may retain an unrelated earlier local store, but cannot remove a live one.
 // args[0] of a struct-returning call is the hidden return DESTINATION and must
 // not be treated as an input.
-bool call_reads_frame_off(const ThinInstr& in, int32_t off) {
+// `span` is the byte length of the stored range starting at `off`: a range
+// that ends above the struct base overlaps the copied struct.
+bool call_reads_frame_off(const ThinInstr& in, int32_t off, int32_t span = 8) {
     switch (in.op) {
     case ThinOp::CallNative: case ThinOp::CallScript:
     case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
@@ -161,13 +436,53 @@ bool call_reads_frame_off(const ThinInstr& in, int32_t off) {
         const int32_t arg_off = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
         const Type* arg_ty = i < in.arg_types.size() ? in.arg_types[i] : nullptr;
         if (in.args[i] == 0 && arg_off != -1 && arg_ty &&
-            !arg_ty->struct_name.empty() && off >= arg_off)
+            !arg_ty->struct_name.empty() &&
+            int64_t(off) + int64_t(std::max(span, 1)) > int64_t(arg_off))
             return true;
     }
     return false;
 }
 
 bool is_frame_alias_barrier(const ThinInstr& in);
+
+// Does `in` materialize the ADDRESS of frame storage into a VReg? Such an
+// address escapes the exact-offset slot model: later computed loads
+// (LoadFrame src1 != 0), computed stores, slices and calls reach the storage
+// through it. The emitters compute:
+//   IndexAddr src1==0, non-global : x29/rbp + frame_off + index*width
+//                                   (frame_off = local fixed-array BASE)
+//   MakeSlice non-global          : ptr = x29/rbp + frame_off (backing base)
+//   FieldAddr                     : x29/rbp + frame_off + field_off (the
+//                                   emitters ignore src1; by-ref captures and
+//                                   stack lambda envs use frame_off=0 +
+//                                   field_off = the local's offset)
+// Element/field storage grows UPWARD from the base, so *lowest receives the
+// lowest rbp offset the escaped address can reach.
+bool frame_address_taken(const ThinInstr& in, int64_t* lowest) {
+    switch (in.op) {
+    case ThinOp::IndexAddr:
+        if (in.src1 != 0 || in.meta.base_kind == AbsFixup::GlobalsBase)
+            return false;
+        *lowest = in.meta.frame_off;
+        return true;
+    case ThinOp::MakeSlice:
+        if (in.meta.base_kind == AbsFixup::GlobalsBase) return false;
+        *lowest = in.meta.frame_off;
+        return true;
+    case ThinOp::FieldAddr:
+        *lowest = int64_t(in.meta.frame_off) + int64_t(in.meta.field_off);
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Could storage whose address escaped at `lowest` (see frame_address_taken)
+// cover the `span`-byte frame range at `off`? Any range that ends above the
+// base may be an element/field of the escaped aggregate.
+bool escaped_frame_covers(int64_t lowest, int32_t off, int32_t span = 8) {
+    return int64_t(off) + int64_t(std::max(span, 1)) > lowest;
+}
 
 // Compute the set of frame_off values that are READ by any LoadFrame,
 // CopyBytes, FieldAddr, or struct-by-value call argument. CopyBytes reads a byte
@@ -176,57 +491,97 @@ bool is_frame_alias_barrier(const ThinInstr& in);
 // offsets against that range rather than stepping through it eight bytes at a
 // time; the old word-stepping logic missed packed fields and let constprop/DCE
 // delete their initializers before a struct return copy.
+//
+// A frame address taken by IndexAddr/MakeSlice/FieldAddr (frame_address_taken)
+// is read later through computed LoadFrames, slices and calls, none of which
+// names the element slots. Every stored slot at or above the escaped base is
+// therefore a read slot. Without this, DCE and ConstProp's dead sweep deleted
+// every element StoreFrame of a call-free `let a: i64[4] = [...]; a[i]`, and
+// the in-bounds read returned stale host stack words (pointers included).
+//
+// The result holds (a) every StoreFrame offset whose stored BYTE RANGE some
+// reader overlaps (a StoreFrame at X is live iff X is in the set) and (b)
+// every direct LoadFrame / CopyBytes / FieldAddr offset (CSE/GVN's "this
+// spill home has an explicit reader" test). Reader and store ranges are
+// compared by overlap (frame_store_span_max / frame_load_span), never by
+// exact start offset: exact-width chunk stores and field loads need not
+// start at the same byte (PASSES R2, R3).
 std::unordered_set<int32_t> compute_read_slots(const ThinFunction& f) {
-    std::unordered_set<int32_t> stored;
+    const DefTypes def_types = compute_vreg_def_types(f);
+    // Every direct StoreFrame offset with the LARGEST span stored there (an
+    // over-approximation: a larger span only adds readers).
+    std::unordered_map<int32_t, int32_t> stored;
     for (const auto& blk : f.blocks)
         for (const auto& in : blk.instrs)
-            if (in.op == ThinOp::StoreFrame && in.src2 == 0)
-                stored.insert(in.meta.frame_off);
+            if (in.op == ThinOp::StoreFrame && in.src2 == 0) {
+                int32_t& span = stored[in.meta.frame_off];
+                span = std::max(span, frame_store_span_max(in, def_types));
+            }
 
     std::unordered_set<int32_t> read;
+    auto read_range = [&](int64_t begin, int64_t len) {
+        for (const auto& [off, span] : stored)
+            if (byte_ranges_overlap(off, span, begin, len)) read.insert(off);
+    };
     for (const auto& blk : f.blocks) {
         for (const auto& in : blk.instrs) {
-            if ((in.op == ThinOp::LoadFrame && in.src1 == 0) ||
-                in.op == ThinOp::CopyBytes || in.op == ThinOp::FieldAddr)
+            // An ordinary load reads [off, off + 8|16): every store whose
+            // bytes it covers is read, not only one that starts at `off`
+            // (PASSES R2: the zero-fill / for-each chunk at s feeds `s.b` at
+            // s+1).
+            if (in.op == ThinOp::LoadFrame && in.src1 == 0) {
                 read.insert(in.meta.frame_off);
-            if (is_frame_alias_barrier(in))
-                read.insert(stored.begin(), stored.end());
-            if (in.op == ThinOp::CopyBytes && in.meta.len > 0) {
-                const int32_t start = in.meta.field_off;
-                const int32_t end = start + in.meta.len;
-                for (int32_t off : stored)
-                    if (off >= start && off < end) read.insert(off);
+                read_range(in.meta.frame_off, frame_load_span(in));
             }
-            for (int32_t off : stored)
-                if (call_reads_frame_off(in, off)) read.insert(off);
+            if (in.op == ThinOp::CopyBytes || in.op == ThinOp::FieldAddr) {
+                read.insert(in.meta.frame_off);
+                read_range(in.meta.frame_off, 1);
+            }
+            if (is_frame_alias_barrier(in))
+                for (const auto& entry : stored) read.insert(entry.first);
+            int64_t escaped_base = 0;
+            if (frame_address_taken(in, &escaped_base)) {
+                for (const auto& [off, span] : stored)
+                    if (escaped_frame_covers(escaped_base, off, span)) read.insert(off);
+            }
+            if (in.op == ThinOp::CopyBytes && in.meta.len > 0)
+                read_range(in.meta.field_off, in.meta.len);
+            for (const auto& [off, span] : stored)
+                if (call_reads_frame_off(in, off, span)) read.insert(off);
         }
     }
     return read;
 }
 
-// Does `in` READ frame offset `off`? Used by DSE's intra-block dead-store
-// scan to kill a pending dead store when a reader appears between two
-// StoreFrames to the same slot. Mirrors compute_read_slots's conservative
-// reader set: LoadFrame reads meta.frame_off; CopyBytes reads its SOURCE
-// range; a struct-by-value call reads its source slot; and FieldAddr reads
-// meta.frame_off (the struct base).
-bool instr_reads_off(const ThinInstr& in, int32_t off) {
+// Does `in` READ any byte of the frame range [off, off + span)? Used by DSE's
+// intra-block dead-store scan to keep a pending store alive when a reader
+// appears between it and a later overwrite. Mirrors compute_read_slots's
+// conservative, byte-range reader set: an ordinary LoadFrame reads
+// [frame_off, +8|16); CopyBytes reads its SOURCE range (and conservatively its
+// destination base); a struct-by-value call reads its source struct; an
+// address-taking op (IndexAddr / MakeSlice / FieldAddr) publishes the storage
+// at and above its base; a computed load may read any address-taken slot.
+bool instr_reads_range(const ThinInstr& in, int32_t off, int32_t span) {
     if (is_frame_alias_barrier(in)) return true;
+    // A computed load reads through an address VReg that may point at any
+    // address-taken frame slot (an array element, slice backing, env cell).
+    if (in.op == ThinOp::LoadFrame && in.src1 != 0) return true;
+    // Taking a frame address publishes the storage at and above the base.
+    int64_t escaped_base = 0;
+    if (frame_address_taken(in, &escaped_base) &&
+        escaped_frame_covers(escaped_base, off, span))
+        return true;
     if (in.op == ThinOp::LoadFrame)
-        return in.meta.frame_off == off;
+        return byte_ranges_overlap(off, span, in.meta.frame_off, frame_load_span(in));
     if (in.op == ThinOp::FieldAddr)
-        return in.meta.frame_off == off;
+        return byte_ranges_overlap(off, span, in.meta.frame_off, 1);
     if (in.op == ThinOp::CopyBytes) {
         // conservative: dest (meta.frame_off, when frame-relative) counts as a read
-        if (in.meta.frame_off == off) return true;
-        // source range [field_off, field_off + len): any StoreFrame whose slot
-        // lies in this range feeds the copy.
-        if (in.meta.len > 0 && off >= in.meta.field_off &&
-            off < in.meta.field_off + in.meta.len)
-            return true;
-        return false;
+        if (byte_ranges_overlap(off, span, in.meta.frame_off, 1)) return true;
+        // source range [field_off, field_off + len) feeds the copy.
+        return byte_ranges_overlap(off, span, in.meta.field_off, in.meta.len);
     }
-    return call_reads_frame_off(in, off);
+    return call_reads_frame_off(in, off, span);
 }
 
 // Does `in` WRITE frame offset `off` (other than via StoreFrame, which the
@@ -286,9 +641,17 @@ bool instr_writes_off(const ThinInstr& in, int32_t off) {
         // in.dst to a vreg (dest is [vreg+0], not a frame slot).
         return in.dst == 0 && overlaps(in.meta.frame_off, in.meta.len);
     }
-    if (in.op == ThinOp::StoreFrame)
-        return in.src2 == 0 && overlaps(in.meta.frame_off,
-                                        std::max(in.meta.width, 1));
+    if (in.op == ThinOp::StoreFrame) {
+        if (in.src2 != 0) return false;  // computed store: an alias barrier
+        // The emitters write `width` bytes only for an exact-width packed
+        // field store (field_off == 1); an ordinary store writes the full
+        // 8-byte cell, a pair store 16 bytes (an untyped store is assumed to
+        // be a pair, conservatively).
+        int32_t span = 8;
+        if (in.meta.field_off != 0) span = std::max(in.meta.width, 1);
+        else if (!in.meta.type || is_pair_type(in.meta.type)) span = 16;
+        return overlaps(in.meta.frame_off, span);
+    }
     if (in.op == ThinOp::StructLitInit || in.op == ThinOp::ArrayLitInit)
         return overlaps(in.meta.frame_off + in.meta.field_off,
                         std::max(in.meta.width, 1));
@@ -302,8 +665,18 @@ bool instr_writes_off(const ThinInstr& in, int32_t off) {
     // that frame slot. An ordinary LoadFrame instead READS frame_off; only a
     // computed-address load (src1 != 0) uses it as a result spill slot.
     if (in.dst != 0 && in.meta.frame_off != 0 &&
-        (in.op != ThinOp::LoadFrame || in.src1 != 0))
-        return overlaps(in.meta.frame_off, std::max(in.meta.width, 1));
+        (in.op != ThinOp::LoadFrame || in.src1 != 0) &&
+        in.op != ThinOp::IndexAddr && in.op != ThinOp::MakeSlice) {
+        // A pair (slice/lambda) result home is 16 bytes: a slice/lambda call
+        // result or a computed pair load (src1 != 0) with frame_off writes
+        // [frame_off, frame_off + 16) (RC29). A scalar home is a full 8-byte
+        // cell whatever meta.width says (the emitters spill the whole
+        // register; an i32/u8 result's width must not shrink the interval).
+        // (IndexAddr/MakeSlice frame_off is a lea base, not a home: they
+        // write nothing.)
+        if (defines_pair(in)) return overlaps(in.meta.frame_off, 16);
+        return overlaps(in.meta.frame_off, std::max<int32_t>(8, in.meta.width));
+    }
     return false;
 }
 
@@ -320,9 +693,14 @@ EmberPreserved ConstPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
     // Per-block constant tracking (local — no inter-block propagation, safe
     // for loops since the loop body block starts fresh).
     struct ConstVal { bool valid; int64_t i; };
+    // A slot fact also records how many bytes the defining write certainly
+    // stored at frame_off: an exact-width (packed field / chunk) store only
+    // determines a load that needs no more bytes than that.
+    struct SlotVal { bool valid; int64_t i; int32_t span; };
+    const DefTypes def_types = compute_vreg_def_types(f);
     for (auto& blk : f.blocks) {
         std::unordered_map<VReg, ConstVal> vreg_const;     // VReg → known constant
-        std::unordered_map<int32_t, ConstVal> slot_const;  // frame_off → known constant
+        std::unordered_map<int32_t, SlotVal> slot_const;   // frame_off → known constant
 
         auto get_vreg_const = [&](VReg v) -> ConstVal {
             auto it = vreg_const.find(v);
@@ -347,31 +725,43 @@ EmberPreserved ConstPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
             switch (in.op) {
             case ThinOp::ConstInt:
                 vreg_const[in.dst] = {true, in.imm.i};
-                // ConstInt also stores to its own frame slot (meta.frame_off).
+                // ConstInt also stores to its own frame slot (meta.frame_off),
+                // a full 8-byte cell.
                 if (in.meta.frame_off != 0)
-                    slot_const[in.meta.frame_off] = {true, in.imm.i};
+                    slot_const[in.meta.frame_off] = {true, in.imm.i, 8};
                 break;
             case ThinOp::ConstBool:
                 vreg_const[in.dst] = {true, in.imm.i};
                 if (in.meta.frame_off != 0)
-                    slot_const[in.meta.frame_off] = {true, in.imm.i};
+                    slot_const[in.meta.frame_off] = {true, in.imm.i, 8};
                 break;
             case ThinOp::StoreFrame: {
                 // src2==0 is an exact local slot. A computed store was handled
                 // as a full alias barrier above and cannot establish a fact.
                 if (in.src2 != 0) break;
                 ConstVal v = get_vreg_const(in.src1);
-                if (v.valid) slot_const[in.meta.frame_off] = v;
-                else         slot_const.erase(in.meta.frame_off);
+                const Type* ty = store_value_type(in, def_types);
+                if (v.valid && !(ty && (ty->is_float() || is_pair_type(ty))))
+                    slot_const[in.meta.frame_off] =
+                        {true, v.i, frame_store_span_min(in, def_types)};
+                else
+                    slot_const.erase(in.meta.frame_off);
                 break;
             }
             case ThinOp::LoadFrame: {
-                // LoadFrame dst=vN off=X: if slot X is constant, mark vN.
-                auto it = slot_const.find(in.meta.frame_off);
-                if (it != slot_const.end() && it->second.valid) {
-                    vreg_const[in.dst] = it->second;
-                    if (in.meta.frame_off != 0)
-                        slot_const[in.meta.frame_off] = it->second;
+                // LoadFrame dst=vN off=X: if slot X is constant, mark vN — only
+                // when the tracked write covers every byte the load's value
+                // needs, and in the canonical form the load's type gives it
+                // (an exact-width store wrote only the low bytes). A computed
+                // load (src1 != 0) reads through a pointer: never a slot fact.
+                const Type* lty = in.meta.type;
+                auto it = in.src1 == 0 ? slot_const.find(in.meta.frame_off)
+                                       : slot_const.end();
+                if (it != slot_const.end() && it->second.valid && lty &&
+                    !lty->is_float() && !is_pair_type(lty) &&
+                    it->second.span >= frame_value_bytes(lty)) {
+                    vreg_const[in.dst] = {true, normalize_int_value(
+                        it->second.i, lty, in.meta.width, in.meta.is_unsigned != 0)};
                 } else {
                     vreg_const.erase(in.dst);
                 }
@@ -396,7 +786,7 @@ EmberPreserved ConstPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
                         // Full fold: both operands constant → ConstInt.
                         int64_t result;
                         if (fold_int_binop(in.op, a.i, b.i, in.meta.width,
-                                           in.meta.is_unsigned != 0, &result)) {
+                                           in.meta.is_unsigned != 0, in.meta.type, &result)) {
                             in.op = ThinOp::ConstInt;
                             in.imm.i = result;
                             in.src1 = 0;
@@ -531,6 +921,27 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
 
     bool changed = false;
 
+    // Tier 4 catch edges. A catch block is entered ONLY through the longjmp a
+    // Throw performs to block_labels[TryCatch.meta.slot]; no terminator
+    // targets it. It must therefore count as a CFG successor of the block
+    // holding its TryCatch (reachability + predecessor facts), must never be
+    // merged into another block (its label is a distinct entry point), and
+    // every renumbering must remap meta.slot. Previously the catch block was
+    // treated as unreachable and deleted, and the stale slot made a throw
+    // resume inside an unrelated block (a loop body whose bounds check
+    // bounds-elim had removed, or a `break`'s CatchCleanup).
+    auto for_each_catch_target = [](const ThinBlock& blk, auto&& fn) {
+        for (const auto& in : blk.instrs)
+            if (in.op == ThinOp::TryCatch && in.meta.slot >= 0)
+                fn(static_cast<uint32_t>(in.meta.slot));
+    };
+    const bool has_exception_ops = function_has_exception_op(f);
+    // Fail closed: if any renumbering cannot remap a catch slot, restore the
+    // original function rather than emit a TryCatch that names a wrong block.
+    ThinFunction original_for_rollback;
+    if (has_exception_ops) original_for_rollback = f;
+    bool catch_slot_lost = false;
+
     // Constant branch folding is intentionally local and narrow: only a
     // ConstBool (or a chain of Moves from one) in the branch's own block is a
     // known condition. Thin IR is not SSA, so carrying facts across blocks or
@@ -637,6 +1048,8 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
                 visit(term.target);
                 visit(term.false_target);
             }
+            // A reachable TryCatch makes its catch block reachable.
+            for_each_catch_target(f.blocks[bi], visit);
         }
 
         if (std::find(reachable.begin(), reachable.end(), uint8_t{0}) !=
@@ -677,6 +1090,19 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     blk.term.false_target = false_target->second;
                 }
             }
+            // TryCatch.meta.slot is the only block-id reference outside the
+            // terminators (ThinIRMutation::canonicalize_block_ids does the
+            // same remap).
+            for (ThinInstr& in : blk.instrs) {
+                if (in.op != ThinOp::TryCatch || in.meta.slot < 0) continue;
+                auto target = remap.find(static_cast<uint32_t>(in.meta.slot));
+                if (target == remap.end()) {
+                    catch_slot_lost = true;
+                    continue;
+                }
+                changed |= in.meta.slot != static_cast<int32_t>(target->second);
+                in.meta.slot = static_cast<int32_t>(target->second);
+            }
             changed |= blk.id != static_cast<uint32_t>(i);
             blk.id = static_cast<uint32_t>(i);
         }
@@ -693,6 +1119,7 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
         const size_t count = f.blocks.size();
         std::vector<std::unordered_set<uint32_t>> predecessors(count);
         std::vector<uint8_t> loop_header(count, 0);
+        std::vector<uint8_t> catch_target(count, 0);
 
         for (size_t source = 0; source < count; ++source) {
             const ThinTerm& term = f.blocks[source].term;
@@ -707,6 +1134,11 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
                 add_edge(term.target);
                 add_edge(term.false_target);
             }
+            // The implicit TryCatch -> catch edge is a real predecessor edge.
+            for_each_catch_target(f.blocks[source], [&](uint32_t target) {
+                add_edge(target);
+                if (target < count) catch_target[target] = 1;
+            });
         }
 
         // Mark every natural-loop member by walking predecessors backwards
@@ -738,6 +1170,7 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
                 mark_backedge(term.target);
                 mark_backedge(term.false_target);
             }
+            for_each_catch_target(f.blocks[latch], mark_backedge);
         }
 
         bool merged = false;
@@ -746,6 +1179,11 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
             if (a.term.kind != TermKind::Jmp) continue;
             const uint32_t bi = a.term.target;
             if (bi == ai || bi >= count) continue;
+            // A catch block is a longjmp landing pad: it keeps its own label.
+            if (catch_target[bi]) continue;
+            if (!f.blocks[bi].instrs.empty() &&
+                f.blocks[bi].instrs.front().op == ThinOp::CatchEntry)
+                continue;
             if (predecessors[bi].size() != 1 ||
                 !predecessors[bi].count(static_cast<uint32_t>(ai)))
                 continue;
@@ -765,6 +1203,10 @@ EmberPreserved SimplifyCFGPass::run(ThinFunction& f, EmberAnalysisManager&) {
         if (!merged) break;
     }
 
+    if (catch_slot_lost) {
+        f = std::move(original_for_rollback);
+        return EmberPreserved::all();
+    }
     return changed ? EmberPreserved::none() : EmberPreserved::all();
 }
 
@@ -780,7 +1222,29 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
     // equivalent expressions through Move chains without requiring dominance
     // or phi construction.
     const auto read_slots = compute_read_slots(f);
-    for (auto& blk : f.blocks) {
+    // Blocks that use each VReg. Elimination rewrites uses only inside the
+    // redundant instruction's own block, so a redundant def whose VReg is also
+    // read by ANOTHER block must be kept (the lowerer reads e.g. a ConstInt
+    // defined in a branch block from the guarded block; erasing it left that
+    // use with no definition — the emitter then read a stale register).
+    // Uses outside the block being processed never change during this pass.
+    const auto use_blocks = compute_vreg_use_blocks(f);
+    // A VReg that is half of a pair operand cannot be renamed: the consumer
+    // reads {base, base+1} by adjacency, so neither word may be replaced by an
+    // equal-valued VReg elsewhere (CSE used to merge a lambda's `ConstInt env
+    // = 0` into an earlier `ConstInt 0`, leaving the pair's second word with
+    // no definition).
+    const auto pair_words = compute_pair_words(f);
+    auto used_in_other_block = [&](VReg v, size_t block_index) -> bool {
+        if (pair_words.count(v)) return true;
+        auto it = use_blocks.find(v);
+        if (it == use_blocks.end()) return false;
+        for (size_t b : it->second)
+            if (b != block_index) return true;
+        return false;
+    };
+    for (size_t cse_block_index = 0; cse_block_index < f.blocks.size(); ++cse_block_index) {
+        auto& blk = f.blocks[cse_block_index];
         struct GVNKey {
             uint16_t op;
             uint64_t lhs, rhs;
@@ -849,6 +1313,25 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     ++it;
             }
         };
+        // Erase every available direct LoadFrame whose bytes `in` may write:
+        // an exact StoreFrame's full span, a packed/chunk store that starts
+        // below the loaded cell, a producer's implicit spill-home write, an
+        // aggregate initializer (instr_writes_off). A pair load reads two
+        // cells. Matching only the load's start offset let a chunk store at
+        // s invalidate nothing for a cached `s.b` load at s+1.
+        auto erase_written_frame_entries = [&](const ThinInstr& w) {
+            for (auto it = expressions.begin(); it != expressions.end(); ) {
+                const GVNKey& k = it->first;
+                const bool frame_load = k.op == static_cast<uint16_t>(ThinOp::LoadFrame);
+                const bool two_cells = !k.type || is_pair_type(k.type);
+                if (frame_load &&
+                    (instr_writes_off(w, k.frame_off) ||
+                     (two_cells && instr_writes_off(w, k.frame_off + 8))))
+                    it = expressions.erase(it);
+                else
+                    ++it;
+            }
+        };
         auto replace_uses = [&](size_t from, VReg old_vreg, VReg new_vreg) {
             for (size_t i = from; i < blk.instrs.size(); ++i) {
                 ThinInstr& use = blk.instrs[i];
@@ -876,15 +1359,14 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
             }
 
             // Calls may mutate memory reachable through arguments or globals.
-            if (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
-                in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule)
+            // A computed StoreFrame (src2 != 0) writes through a pointer that
+            // may reach any address-taken frame slot: like every other
+            // frame alias barrier it flushes all memory facts.
+            if (is_frame_alias_barrier(in) ||
+                in.op == ThinOp::StoreGlobal || in.op == ThinOp::StringDecrypt)
                 erase_memory_entries(0, true);
-            else if (in.op == ThinOp::StoreFrame)
-                erase_memory_entries(in.meta.frame_off, false);
-            else if (in.op == ThinOp::StoreGlobal || in.op == ThinOp::StoreAddr ||
-                     in.op == ThinOp::CopyBytes || in.op == ThinOp::StructLitInit ||
-                     in.op == ThinOp::ArrayLitInit || in.op == ThinOp::StringDecrypt)
-                erase_memory_entries(0, true);
+            else
+                erase_written_frame_entries(in);
 
             if (!is_pure(in.op) || in.dst == 0) {
                 if (in.dst != 0) {
@@ -984,6 +1466,14 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
 
             const VReg old_dst = in.dst;
             const VReg new_dst = found->second.representative;
+            if (used_in_other_block(old_dst, cse_block_index)) {
+                const uint64_t number = next_number++;
+                vreg_number[in.dst] = number;
+                representative[number] = in.dst;
+                expressions[key] = {number, in.dst};
+                ++i;
+                continue;
+            }
             bool old_dst_redefined = false;
             for (size_t j = i + 1; j < blk.instrs.size(); ++j) {
                 if (blk.instrs[j].dst == old_dst) {
@@ -1045,11 +1535,14 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
 // invalidates the matching LoadGlobal; and computed stores (StoreFrame src2!=0),
 // calls, StoreAddr, CopyBytes, aggregate/string initialization, try/catch/throw,
 // and implicit producer frame-home writes (a producer pins its result to
-// meta.frame_off) flush aliasing memory conservatively. A loop-carried clobber
-// cannot make a preheader load appear permanently available because the
-// clobbering write removes the entry within the loop body's scope, and the
-// scope is restored on exit so the preheader's (unclobbered) view is reused on
-// the next iteration's dom-tree walk.
+// meta.frame_off) flush aliasing memory conservatively. Those invalidations
+// only see writes on the dominator chain, so a write in a sibling arm or in a
+// loop body (reaching the header through the back-edge) is invisible to the
+// walk. Every block with more than one reachable predecessor (joins and loop
+// headers) therefore starts with NO memory expressions and with fresh value
+// numbers for every multiply-defined VReg; a single-predecessor block's idom
+// is that predecessor, so its inherited state is exact. Functions containing
+// try/catch/throw are declined (the throw -> catch edges are not modeled).
 //
 // An explicitly read spill home (meta.frame_off in the read-slot set) is never
 // erased: dropping a redundant producer whose spill home is read could remove
@@ -1061,6 +1554,9 @@ EmberPreserved CSEPass::run(ThinFunction& f, EmberAnalysisManager&) {
 // occurrence dominates the redundant one: if the first traps, the redundant
 // instruction is unreachable; if it does not, the values are identical.
 EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
+    // Tier 4: the implicit throw -> catch edges are not in this pass's CFG
+    // model (dominators / natural loops / induction proofs). Decline.
+    if (function_has_exception_op(f)) return EmberPreserved::all();
     bool changed = false;
     const size_t num_blocks = f.blocks.size();
     if (num_blocks == 0) return EmberPreserved::all();
@@ -1160,6 +1656,19 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
         if (idom != UINT32_MAX) dom_children[idom].push_back(static_cast<uint32_t>(b));
     }
 
+    // Joins / loop headers (see process()) and the non-SSA multi-def names.
+    std::vector<uint8_t> multi_pred(num_blocks, 0);
+    for (size_t b = 0; b < num_blocks; ++b) {
+        std::set<uint32_t> reachable_preds;
+        for (uint32_t pred : preds[b])
+            if (reachable[pred]) reachable_preds.insert(pred);
+        multi_pred[b] = reachable_preds.size() > 1 ? 1 : 0;
+    }
+    std::set<VReg> multi_def;  // ordered: deterministic fresh numbering
+    for (const auto& [v, n] : count_vreg_definitions(f))
+        if (n > 1) multi_def.insert(v);
+    const auto pair_words = compute_pair_words(f);
+
     const auto read_slots = compute_read_slots(f);
 
     // ─── Value-numbering state ───
@@ -1235,14 +1744,6 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
         return number;
     };
 
-    // Does a byte span [wbegin, wbegin+wspan) overlap the 8-byte frame cell at
-    // `off`? Mirrors instr_writes_off's `overlaps` (the backend treats each
-    // scalar slot as a full eight-byte cell, so a partial/packed write still
-    // invalidates the cell).
-    auto frame_cell_overlaps = [](int32_t off, int32_t wbegin, int32_t wspan) -> bool {
-        return wspan > 0 && wbegin < off + 8 && off < wbegin + wspan;
-    };
-
     // Invalidate available MEMORY expressions (LoadFrame/LoadGlobal) for a
     // memory-writing instruction. Pure arithmetic expressions are NEVER
     // invalidated by a memory write — a call is a memory-only barrier, so a
@@ -1252,8 +1753,11 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
     //     flushes ALL memory expressions (frame + global).
     //   - StringDecrypt writes a temp buffer + slice slot through rodata-base
     //     relocation; treat it as a full memory barrier (matches CSE).
-    //   - An exact StoreFrame invalidates overlapping LoadFrame entries.
-    //   - A StoreGlobal invalidates the matching LoadGlobal.
+    //   - An exact StoreFrame invalidates every LoadFrame entry whose cell(s)
+    //     its written byte range overlaps (instr_writes_off).
+    //   - A StoreGlobal invalidates every LoadGlobal whose byte range its
+    //     written range overlaps (a narrow field store inside a cached wider
+    //     load, a pair store over a cached second word).
     //   - An implicit producer frame-home write (a producer dst with
     //     meta.frame_off, excluding a direct LoadFrame which only reads) is a
     //     write to its own spill cell, so it invalidates an overlapping
@@ -1272,20 +1776,40 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             flush_all_memory();
             return;
         }
-        if (in.op == ThinOp::StoreFrame) {
-            const int32_t wspan = std::max(in.meta.width, 1);
+        // A direct LoadFrame fact covers one 8-byte cell, two for a pair
+        // (or untyped) load. instr_writes_off knows the bytes each writer
+        // really stores: an ordinary StoreFrame writes a full cell whatever
+        // its meta.width (only an exact-width field_off == 1 store writes
+        // `width` bytes), a pair store 16 (PASSES R2/R3 follow-up: a pair
+        // store used to invalidate only [off, off + width)).
+        auto erase_written_frame_facts = [&]() {
             for (auto it = expressions.begin(); it != expressions.end(); ) {
-                if (it->first.op == static_cast<uint16_t>(ThinOp::LoadFrame) &&
-                    frame_cell_overlaps(it->first.frame_off, in.meta.frame_off, wspan))
+                const auto& k = it->first;
+                const bool two_cells = !k.type || is_pair_type(k.type);
+                if (k.op == static_cast<uint16_t>(ThinOp::LoadFrame) &&
+                    (instr_writes_off(in, k.frame_off) ||
+                     (two_cells && instr_writes_off(in, k.frame_off + 8))))
                     it = expressions.erase(it);
                 else ++it;
             }
+        };
+        if (in.op == ThinOp::StoreFrame) {
+            erase_written_frame_facts();
             return;
         }
         if (in.op == ThinOp::StoreGlobal) {
+            auto global_span = [](const Type* t, int32_t width) -> int64_t {
+                if (!t || is_pair_type(t) || width <= 0) return 16;
+                return std::min<int64_t>(16, std::max<int64_t>(8, width));
+            };
+            const int64_t wbegin = int64_t(in.meta.addend);
+            const int64_t wlen = global_span(store_value_type(in, {}), in.meta.width);
             for (auto it = expressions.begin(); it != expressions.end(); ) {
-                if (it->first.op == static_cast<uint16_t>(ThinOp::LoadGlobal) &&
-                    it->first.addend == in.meta.addend)
+                const auto& k = it->first;
+                if (k.op == static_cast<uint16_t>(ThinOp::LoadGlobal) &&
+                    (k.base_kind != static_cast<uint8_t>(in.meta.base_kind) ||
+                     byte_ranges_overlap(wbegin, wlen, int64_t(k.addend),
+                                         global_span(k.type, k.width))))
                     it = expressions.erase(it);
                 else ++it;
             }
@@ -1295,15 +1819,8 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
         // meta.frame_off that is not a direct LoadFrame write its result spill
         // cell. Invalidate an overlapping LoadFrame of that cell.
         if (in.dst != 0 && in.meta.frame_off != 0 &&
-            (in.op != ThinOp::LoadFrame || in.src1 != 0)) {
-            const int32_t wspan = std::max(in.meta.width, 1);
-            for (auto it = expressions.begin(); it != expressions.end(); ) {
-                if (it->first.op == static_cast<uint16_t>(ThinOp::LoadFrame) &&
-                    frame_cell_overlaps(it->first.frame_off, in.meta.frame_off, wspan))
-                    it = expressions.erase(it);
-                else ++it;
-            }
-        }
+            (in.op != ThinOp::LoadFrame || in.src1 != 0))
+            erase_written_frame_facts();
     };
 
     // Is `op` a value-numberable expression for GVN? Pure value producers,
@@ -1402,6 +1919,31 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
         auto saved_vreg_number = vreg_number;
         auto saved_expressions = expressions;
         auto saved_representative = representative;
+
+        // A join or loop header (more than one reachable predecessor) can be
+        // entered along a path that leaves the dominator chain: a store in a
+        // sibling arm, or in a loop body reaching the header through the
+        // back-edge, is never seen by the dominator-scoped walk. Such a block
+        // therefore inherits NO memory facts, and every multiply-defined VReg
+        // (non-SSA: ternary results, &&/|| results, loop-carried names) gets a
+        // fresh value number and stops representing any available expression.
+        // A block with exactly one predecessor has that predecessor as its
+        // immediate dominator, so the inherited state is exact there.
+        if (multi_pred[bi]) {
+            for (auto it = expressions.begin(); it != expressions.end(); ) {
+                const bool memory =
+                    it->first.op == static_cast<uint16_t>(ThinOp::LoadFrame) ||
+                    it->first.op == static_cast<uint16_t>(ThinOp::LoadGlobal);
+                if (memory || multi_def.count(it->second.representative))
+                    it = expressions.erase(it);
+                else ++it;
+            }
+            for (VReg v : multi_def) {
+                const uint64_t fresh = next_number++;
+                vreg_number[v] = fresh;
+                representative[fresh] = v;
+            }
+        }
 
         for (size_t i = 0; i < blk.instrs.size(); ) {
             ThinInstr& in = blk.instrs[i];
@@ -1537,7 +2079,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
             // used in any other block, rewriting only this block's uses would
             // leave a non-dominated non-SSA use pointing at a name whose
             // meaning may differ along incoming paths. Retain the computation.
-            if (used_in_other_blocks(bi, old_dst)) {
+            // A half of a pair operand is read by adjacency ({base, base+1})
+            // and can never be renamed either.
+            if (pair_words.count(old_dst) || used_in_other_blocks(bi, old_dst)) {
                 const uint64_t number = next_number++;
                 vreg_number[old_dst] = number;
                 representative[number] = old_dst;
@@ -1594,6 +2138,9 @@ EmberPreserved GVNPass::run(ThinFunction& f, EmberAnalysisManager&) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
+    // Tier 4: the implicit throw -> catch edges are not in this pass's CFG
+    // model (dominators / natural loops / induction proofs). Decline.
+    if (function_has_exception_op(f)) return EmberPreserved::all();
     bool changed = false;
     const size_t num_blocks = f.blocks.size();
     if (num_blocks < 3) return EmberPreserved::all();  // no loop possible
@@ -1828,18 +2375,60 @@ EmberPreserved LICMPass::run(ThinFunction& f, EmberAnalysisManager&) {
 
 EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager&) {
     bool changed = false;
+    // Allocates the forwarded Moves' private frame homes (created at the
+    // first forward; its snapshot is the pre-forward function).
+    std::optional<ThinIRMutation> mutation;
+    // Never forward a register-only value (its StoreFrame is what homes it).
+    const auto register_only = compute_register_only_vregs(f);
+    const auto def_types = compute_vreg_def_types(f);
+    auto def_type = [&](VReg v) -> const Type* {
+        auto it = def_types.find(v);
+        return it == def_types.end() ? nullptr : it->second;
+    };
+    // Value class of a frame access: 0 = integer word, 1 = float, 2 = pair.
+    auto value_class = [](const Type* t) -> uint8_t {
+        if (is_pair_type(t)) return 2;
+        if (t && t->is_float()) return 1;
+        return 0;
+    };
+    // A forwardable fact: the last exact StoreFrame to a slot. Forwarding a
+    // LoadFrame to `Move dst, src` is only value-preserving when the load
+    // reads back exactly what the store wrote: same value class, same width,
+    // same float width, and a full-cell store (an exact-width packed-field
+    // store, field_off == 1, writes only `width` bytes of the cell).
+    struct Fact {
+        VReg src = 0;
+        int32_t span = 8;     // bytes the store wrote
+        int32_t width = 8;
+        uint8_t cls = 0;
+        uint8_t is_f32 = 0;
+        bool forwardable = false;
+    };
     for (auto& blk : f.blocks) {
-        // Map: frame_off → VReg of the last StoreFrame's src1.
-        std::unordered_map<int32_t, VReg> last_store_src;
+        std::unordered_map<int32_t, Fact> facts;  // frame_off -> last store
+        auto kill_overlapping = [&](int64_t begin, int64_t bytes) {
+            for (auto it = facts.begin(); it != facts.end(); ) {
+                const int64_t off = it->first;
+                if (bytes > 0 && begin < off + it->second.span && off < begin + bytes)
+                    it = facts.erase(it);
+                else ++it;
+            }
+        };
         for (auto& in : blk.instrs) {
             // Thin IR is SSA-like but deserialized/hand-built IR and later
             // transforms are not required to preserve strict SSA. Forwarding
             // the VReg name after it is redefined would read the NEW value,
             // not the value captured by the earlier store. CopyBytes is the
-            // exception: its dst field is an input destination pointer.
+            // exception: its dst field is an input destination pointer. A
+            // pair fact also depends on src+1.
             if (in.dst != 0 && in.op != ThinOp::CopyBytes) {
-                for (auto it = last_store_src.begin(); it != last_store_src.end(); ) {
-                    if (it->second == in.dst) it = last_store_src.erase(it);
+                const VReg d0 = in.dst;
+                const VReg d1 = defines_pair(in) ? in.dst + 1 : in.dst;
+                for (auto it = facts.begin(); it != facts.end(); ) {
+                    const VReg s0 = it->second.src;
+                    const VReg s1 = it->second.cls == 2 ? s0 + 1 : s0;
+                    if (s0 == d0 || s0 == d1 || s1 == d0 || s1 == d1)
+                        it = facts.erase(it);
                     else ++it;
                 }
             }
@@ -1847,49 +2436,80 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
             // any tracked slot. They are barriers, and a computed StoreFrame
             // must never establish an exact frame_off forwarding fact.
             if (is_frame_alias_barrier(in)) {
-                last_store_src.clear();
+                facts.clear();
                 continue;
             }
             if (in.op == ThinOp::StoreFrame) {
-                // Record an exact local store (or update it).
-                last_store_src[in.meta.frame_off] = in.src1;
+                // An exact local store overwrites every overlapping tracked
+                // cell (a packed i32/u8 field next to a tracked slot), then
+                // becomes the slot's fact.
+                const Type* ty = in.meta.type ? in.meta.type : def_type(in.src1);
+                Fact fact;
+                fact.src = in.src1;
+                fact.cls = value_class(ty);
+                fact.width = in.meta.width;
+                fact.is_f32 = (ty && ty->prim == Prim::F32) ? 1 : 0;
+                if (fact.cls == 2) fact.span = 16;
+                else if (fact.cls == 1) fact.span = fact.is_f32 ? 4 : 8;
+                else if (in.meta.field_off != 0)
+                    fact.span = std::max(1, std::min(8, in.meta.width));
+                else fact.span = 8;
+                fact.forwardable = in.src1 != 0 && in.meta.field_off == 0;
+                kill_overlapping(in.meta.frame_off, fact.span);
+                facts[in.meta.frame_off] = fact;
                 continue;
             }
-            if (in.op == ThinOp::LoadFrame) {
+            if (in.op == ThinOp::LoadFrame && in.src1 == 0) {
                 // Check if there's a pending store to this slot.
-                auto it = last_store_src.find(in.meta.frame_off);
-                if (it != last_store_src.end() && it->second != 0) {
-                    // Forward: replace LoadFrame with Move.
-                    in.op = ThinOp::Move;
-                    in.src1 = it->second;
-                    in.src2 = 0;
-                    // Keep meta.frame_off (emit still uses it for the VReg's
-                    // frame-backed status — the Move will store to the same slot).
-                    changed = true;
+                auto it = facts.find(in.meta.frame_off);
+                const Type* lty = in.meta.type;
+                const uint8_t lcls = value_class(lty);
+                const uint8_t lf32 = (lty && lty->prim == Prim::F32) ? 1 : 0;
+                if (it != facts.end() && it->second.forwardable &&
+                    it->second.cls == lcls && it->second.width == in.meta.width &&
+                    it->second.is_f32 == lf32 &&
+                    !register_only.count(it->second.src) &&
+                    !(lcls == 2 && register_only.count(it->second.src + 1))) {
+                    // The Move needs its OWN frame home. A LoadFrame's
+                    // frame_off is the variable's mutable slot, not a home:
+                    // keeping it made the forwarded VReg's home that slot,
+                    // so a later write of the variable changed the value an
+                    // already-evaluated read of it holds (PASSES R5 / F121,
+                    // `let a = x; x = 5; return a;`). No home available
+                    // (growth limit): keep the load.
+                    if (!mutation) mutation.emplace(f, PassGrowthLimits{});
+                    auto home = mutation->allocate_frame_bytes(lcls == 2 ? 16 : 8, 8);
+                    if (home) {
+                        // Forward: replace LoadFrame with Move.
+                        in.op = ThinOp::Move;
+                        in.src1 = it->second.src;
+                        in.src2 = 0;
+                        in.meta.frame_off = home.get();
+                        changed = true;
+                    }
                 }
                 // A LoadFrame does NOT kill the store (the value is still there).
                 continue;
             }
-            // An instruction that WRITES the frame slot directly
-            // (CopyBytes whose dest range covers the slot) overwrites the
-            // stored value, so a later LoadFrame must re-read the slot (not
-            // forward the now-stale StoreFrame src). Kill any pending forward
-            // whose slot lies in the writer's dest range. (StoreFrame to a
-            // DIFFERENT slot doesn't alias — v1 frame slots don't overlap,
-            // each local gets its own non-overlapping region.) This closes the
-            // CopyBytes-dest gap: StoreFrame@X; CopyBytes(dst covers X);
-            // LoadFrame@X previously forwarded the stale StoreFrame value
-            // instead of the bytes the CopyBytes wrote.
-            if (!last_store_src.empty()) {
-                for (auto it = last_store_src.begin(); it != last_store_src.end(); ) {
-                    if (instr_writes_off(in, it->first))
-                        it = last_store_src.erase(it);
-                    else
-                        ++it;
+            // An instruction that WRITES a tracked frame slot directly
+            // (CopyBytes whose dest range covers the slot, a producer's spill
+            // home, a computed load's result home, aggregate initializers)
+            // overwrites the stored value, so a later LoadFrame must re-read
+            // the slot. A pair fact spans two cells.
+            if (!facts.empty()) {
+                for (auto it = facts.begin(); it != facts.end(); ) {
+                    const bool written =
+                        instr_writes_off(in, it->first) ||
+                        (it->second.span > 8 && instr_writes_off(in, it->first + 8));
+                    if (written) it = facts.erase(it);
+                    else ++it;
                 }
             }
         }
     }
+    // Publish the new homes (next_local_off / frame_size). A failed commit
+    // restores the pre-forward function (the destructor would as well).
+    if (mutation && !mutation->commit()) return EmberPreserved::all();
     return changed ? EmberPreserved::none() : EmberPreserved::all();
 }
 
@@ -1905,6 +2525,12 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
 
 EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
     bool changed = false;
+    // Pair operands ({base, base+1}, see pair_operand_words) are read by
+    // adjacency: renaming the base to its copy root is only sound when the
+    // second word's root is exactly root+1.
+    const auto def_types = compute_vreg_def_types(f);
+    // Never rename a use to a register-only root (extends its live range).
+    const auto register_only = compute_register_only_vregs(f);
     for (auto& blk : f.blocks) {
         // Map: VReg → the VReg it's a copy of (from a Move).
         std::unordered_map<VReg, VReg> copy_map;
@@ -1921,9 +2547,21 @@ EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
             return cur;
         };
         for (auto& in : blk.instrs) {
+            std::vector<VReg> pair_bases;
+            pair_operand_words(in, def_types,
+                               [&](VReg b) { pair_bases.push_back(b); });
+            auto renamable = [&](VReg v) -> bool {
+                if (std::find(pair_bases.begin(), pair_bases.end(), v) == pair_bases.end())
+                    return true;
+                return resolve(v + 1) == resolve(v) + 1;
+            };
+            // Pair-ness of a Move is decided on its ORIGINAL source operand
+            // (the rename below may change in.src1).
+            const bool pair_move = in.op == ThinOp::Move && in.src1 != 0 &&
+                std::find(pair_bases.begin(), pair_bases.end(), in.src1) != pair_bases.end();
             // First: replace uses of this instr's src1/src2/args with their
             // copy-propagated roots.
-            if (in.src1 && copy_map.count(in.src1)) {
+            if (in.src1 && copy_map.count(in.src1) && renamable(in.src1)) {
                 in.src1 = resolve(in.src1);
                 changed = true;
             }
@@ -1932,7 +2570,7 @@ EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
                 changed = true;
             }
             for (auto& a : in.args) {
-                if (a && copy_map.count(a)) {
+                if (a && copy_map.count(a) && renamable(a)) {
                     a = resolve(a);
                     changed = true;
                 }
@@ -1941,20 +2579,40 @@ EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
             // separate from instrs — handled after the loop below).
 
             // Now handle this instr's dst:
-            if (in.dst) {
-                // If this is a Move, record the copy.
+            if (in.dst && in.op != ThinOp::CopyBytes) {
+                const bool defines_two = defines_pair(in) || pair_move;
+                // Kill any copy entry whose VALUE depends on this dst (or on
+                // its implicit second word), then (re)record this def.
+                for (auto it = copy_map.begin(); it != copy_map.end(); ) {
+                    if (it->second == in.dst ||
+                        (defines_two && it->second == in.dst + 1))
+                        it = copy_map.erase(it);
+                    else ++it;
+                }
+                // If this is a Move, record the copy. A pair Move also copies
+                // the second word (dst+1 <- src1+1).
                 if (in.op == ThinOp::Move && in.src1) {
-                    copy_map[in.dst] = resolve(in.src1);
+                    const VReg root = resolve(in.src1);
+                    const VReg root2 = pair_move ? resolve(in.src1 + 1) : 0;
+                    if (register_only.count(root) ||
+                        (pair_move && register_only.count(root2))) {
+                        copy_map.erase(in.dst);
+                        if (pair_move) copy_map.erase(in.dst + 1);
+                    } else {
+                        copy_map[in.dst] = root;
+                        if (pair_move) copy_map[in.dst + 1] = root2;
+                    }
                 } else {
                     // Any other producing instr kills the copy for its dst.
                     copy_map.erase(in.dst);
+                    if (defines_two) copy_map.erase(in.dst + 1);
                 }
-                // Also kill any copy entry whose VALUE depends on this dst
-                // (i.e., if this dst was used as a src in a prior Move).
-                for (auto it = copy_map.begin(); it != copy_map.end(); ) {
-                    if (it->second == in.dst) it = copy_map.erase(it);
-                    else ++it;
-                }
+                // Self-copies (a Move whose root is itself) carry no fact.
+                if (copy_map.count(in.dst) && copy_map[in.dst] == in.dst)
+                    copy_map.erase(in.dst);
+                if (defines_two && copy_map.count(in.dst + 1) &&
+                    copy_map[in.dst + 1] == in.dst + 1)
+                    copy_map.erase(in.dst + 1);
             }
         }
         // Handle the terminator's cond/ret.
@@ -1962,7 +2620,9 @@ EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
             blk.term.cond = resolve(blk.term.cond);
             changed = true;
         }
-        if (blk.term.ret && copy_map.count(blk.term.ret)) {
+        if (blk.term.ret && copy_map.count(blk.term.ret) &&
+            (!is_pair_type(f.ret_type) ||
+             resolve(blk.term.ret + 1) == resolve(blk.term.ret) + 1)) {
             blk.term.ret = resolve(blk.term.ret);
             changed = true;
         }
@@ -2019,38 +2679,63 @@ EmberPreserved InstCombinePass::run(ThinFunction& f, EmberAnalysisManager&) {
             int64_t b_val = (in.src2 == 0) ? in.imm.i : get_const(in.src2);
 
             // Helper: build a Move dst=dst src1=other, keeping meta.frame_off.
-            auto make_move = [&](VReg other) {
+            // `other` must be a real VReg: in the immediate form (src2 == 0)
+            // the second operand is imm.i, NOT VReg 0, and a `Move dst, v0`
+            // makes the emitters read whatever the scratch register holds.
+            // Refuse (leave the instruction unchanged) instead.
+            auto make_move = [&](VReg other) -> bool {
+                if (other == 0) return false;
                 in.op = ThinOp::Move;
                 in.src1 = other;
                 in.src2 = 0;
                 // imm is irrelevant for Move; leave meta intact (frame_off,
                 // width, etc. — emit still treats the dst as frame-backed).
+                return true;
             };
-            auto make_const0 = [&]() {
+            auto make_const = [&](int64_t value) {
                 in.op = ThinOp::ConstInt;
-                in.imm.i = 0;
+                in.imm.i = value;
                 in.src1 = 0;
                 in.src2 = 0;
                 // Keep meta (frame_off so emit still backs the dst).
+            };
+            auto make_const0 = [&]() { make_const(0); };
+
+            // The identity constant is src1 and the result is "the other
+            // operand" = src2. In the immediate form (src2 == 0) that operand
+            // is imm.i, so the result is a constant: fold it width-normalized
+            // exactly as ConstProp does (`id OP imm` == imm after
+            // normalization). This is the shape `0 + imm`, `1 * imm`,
+            // `0 | imm`, `0 ^ imm`, `-1 & imm` takes after forward/copyprop
+            // (or after this pass's own x*0 -> 0 fold); it used to become
+            // `Move dst, v0`.
+            auto make_src2_value = [&]() -> bool {
+                if (in.src2 != 0) return make_move(in.src2);
+                int64_t result = 0;
+                if (!fold_int_binop(in.op, a_val, b_val, in.meta.width,
+                                    in.meta.is_unsigned != 0, in.meta.type, &result))
+                    return false;
+                make_const(result);
+                return true;
             };
 
             bool folded = false;
             switch (in.op) {
             case ThinOp::Add:
                 // x+0 → x, 0+x → x
-                if (b_const && b_val == 0) { make_move(in.src1); folded = true; }
-                else if (a_const && a_val == 0) { make_move(in.src2); folded = true; }
+                if (b_const && b_val == 0) { folded = make_move(in.src1); }
+                else if (a_const && a_val == 0) { folded = make_src2_value(); }
                 break;
             case ThinOp::Sub:
                 // x-0 → x
-                if (b_const && b_val == 0) { make_move(in.src1); folded = true; }
+                if (b_const && b_val == 0) { folded = make_move(in.src1); }
                 // x-x → 0 (both operands the same VReg)
                 else if (in.src1 != 0 && in.src1 == in.src2) { make_const0(); folded = true; }
                 break;
             case ThinOp::Mul:
                 // x*1 → x, 1*x → x
-                if (b_const && b_val == 1) { make_move(in.src1); folded = true; }
-                else if (a_const && a_val == 1) { make_move(in.src2); folded = true; }
+                if (b_const && b_val == 1) { folded = make_move(in.src1); }
+                else if (a_const && a_val == 1) { folded = make_src2_value(); }
                 // x*0 → 0, 0*x → 0 (either operand const 0)
                 else if ((a_const && a_val == 0) || (b_const && b_val == 0)) {
                     make_const0(); folded = true;
@@ -2058,21 +2743,21 @@ EmberPreserved InstCombinePass::run(ThinFunction& f, EmberAnalysisManager&) {
                 break;
             case ThinOp::Div:
                 // x/1 → x. Do NOT fold x/0.
-                if (b_const && b_val == 1) { make_move(in.src1); folded = true; }
+                if (b_const && b_val == 1) { folded = make_move(in.src1); }
                 break;
             case ThinOp::Or:
                 // x|0 → x, 0|x → x
-                if (b_const && b_val == 0) { make_move(in.src1); folded = true; }
-                else if (a_const && a_val == 0) { make_move(in.src2); folded = true; }
+                if (b_const && b_val == 0) { folded = make_move(in.src1); }
+                else if (a_const && a_val == 0) { folded = make_src2_value(); }
                 // x|x → x
-                else if (in.src1 != 0 && in.src1 == in.src2) { make_move(in.src1); folded = true; }
+                else if (in.src1 != 0 && in.src1 == in.src2) { folded = make_move(in.src1); }
                 break;
             case ThinOp::And:
                 // x&-1 → x (all-ones), -1&x → x
-                if (b_const && b_val == -1) { make_move(in.src1); folded = true; }
-                else if (a_const && a_val == -1) { make_move(in.src2); folded = true; }
+                if (b_const && b_val == -1) { folded = make_move(in.src1); }
+                else if (a_const && a_val == -1) { folded = make_src2_value(); }
                 // x&x → x
-                else if (in.src1 != 0 && in.src1 == in.src2) { make_move(in.src1); folded = true; }
+                else if (in.src1 != 0 && in.src1 == in.src2) { folded = make_move(in.src1); }
                 // x&0 → 0, 0&x → 0
                 else if ((a_const && a_val == 0) || (b_const && b_val == 0)) {
                     make_const0(); folded = true;
@@ -2080,15 +2765,15 @@ EmberPreserved InstCombinePass::run(ThinFunction& f, EmberAnalysisManager&) {
                 break;
             case ThinOp::Xor:
                 // x^0 → x, 0^x → x
-                if (b_const && b_val == 0) { make_move(in.src1); folded = true; }
-                else if (a_const && a_val == 0) { make_move(in.src2); folded = true; }
+                if (b_const && b_val == 0) { folded = make_move(in.src1); }
+                else if (a_const && a_val == 0) { folded = make_src2_value(); }
                 // x^x → 0
                 else if (in.src1 != 0 && in.src1 == in.src2) { make_const0(); folded = true; }
                 break;
             case ThinOp::Shl:
             case ThinOp::Shr:
                 // x<<0 → x, x>>0 → x. Do NOT fold shift-by-const-nonzero here.
-                if (b_const && b_val == 0) { make_move(in.src1); folded = true; }
+                if (b_const && b_val == 0) { folded = make_move(in.src1); }
                 break;
             default:
                 break;
@@ -2120,63 +2805,72 @@ EmberPreserved InstCombinePass::run(ThinFunction& f, EmberAnalysisManager&) {
 // DeadStoreElimPass: intra-block dead store elimination
 // ═══════════════════════════════════════════════════════════════════════════
 //
-// Within each block, track the last StoreFrame to each frame_off. When a
-// SECOND StoreFrame to the same off=X appears with NO intervening LoadFrame
-// off=X, the FIRST StoreFrame was overwritten before being read → it's dead,
-// remove it. The second then becomes the new "last store". Iterate to fixpoint
-// within each block.
+// Within each block, track the pending (not yet read) StoreFrames with the
+// byte range each one wrote. A later StoreFrame that CERTAINLY overwrites ALL
+// of a pending store's bytes, with no intervening reader of any of them,
+// makes that earlier store dead: remove it. Iterate to fixpoint within each
+// block.
+//
+// Ranges, not offsets (PASSES R3 / K3-N3): the lowering writes exact-width
+// stores (packed field stores and 8/4/2/1-byte zero-fill / copy chunks,
+// field_off == 1). After `let mut s: S; s.a = 5;` (S = {a: u8, b: i64}) the
+// 8-byte zero chunk at s and the 1-byte s.a store share an offset, but the
+// chunk also initializes s.b's first 7 bytes: it is NOT dead. The killer's
+// span is a lower bound (frame_store_span_min), the victim's an upper bound
+// (frame_store_span_max), and any reader overlapping a pending range keeps it.
 
 EmberPreserved DeadStoreElimPass::run(ThinFunction& f, EmberAnalysisManager&) {
     bool changed = false;
+    const DefTypes def_types = compute_vreg_def_types(f);
+    struct Pending { size_t idx; int32_t off; int32_t span; };
     for (auto& blk : f.blocks) {
         bool block_changed = true;
         while (block_changed) {
             block_changed = false;
-            // Map: frame_off → index of the last StoreFrame to that off (in the
-            // current instr vector). A reader of the same off (LoadFrame,
-            // CopyBytes source range, or FieldAddr base — see instr_reads_off)
-            // kills the pending store (it was read, so it's not dead).
-            std::unordered_map<int32_t, size_t> last_store_idx;
+            std::vector<Pending> pending;
             auto& instrs = blk.instrs;
             for (size_t i = 0; i < instrs.size(); ++i) {
                 ThinInstr& in = instrs[i];
                 // These operations may read every frame slot, so every pending
                 // store is live and cannot be removed as overwritten later.
                 if (is_frame_alias_barrier(in)) {
-                    last_store_idx.clear();
+                    pending.clear();
                     continue;
                 }
                 if (in.op == ThinOp::StoreFrame) {
                     // Alias-barrier handling above excludes computed stores;
                     // only exact local slots reach this tracking path.
-                    int32_t off = in.meta.frame_off;
-                    auto it = last_store_idx.find(off);
-                    if (it != last_store_idx.end()) {
-                        // A prior StoreFrame to this off with no intervening
-                        // reader → the prior store is dead. Remove it.
-                        size_t dead_idx = it->second;
+                    const int64_t lo = in.meta.frame_off;
+                    const int64_t hi = lo + frame_store_span_min(in, def_types);
+                    size_t dead_idx = SIZE_MAX;
+                    for (const Pending& p : pending)
+                        if (p.off >= lo && int64_t(p.off) + p.span <= hi) {
+                            dead_idx = p.idx;
+                            break;
+                        }
+                    if (dead_idx != SIZE_MAX) {
+                        // A prior StoreFrame whose every byte this store
+                        // overwrites, with no reader in between: dead.
                         instrs.erase(instrs.begin() + ptrdiff_t(dead_idx));
-                        // We erased an earlier instr; the current index i has
-                        // shifted down by 1. Restart this block's scan.
+                        // Indices shifted; restart this block's scan.
                         block_changed = true;
                         changed = true;
                         break;
                     }
-                    last_store_idx[off] = i;
+                    pending.push_back({i, in.meta.frame_off,
+                                       frame_store_span_max(in, def_types)});
                 } else {
-                    // Any reader of a tracked off kills that pending store
-                    // (the slot was read between the two stores, so the first
-                    // store is NOT dead). This covers LoadFrame, CopyBytes's
-                    // source range, and FieldAddr's base — the same reader set
-                    // compute_read_slots uses (DCE/ConstProp already honor it;
-                    // DSE previously honored ONLY LoadFrame, missing CopyBytes/
-                    // FieldAddr, which removed a store that fed a CopyBytes).
-                    for (auto it = last_store_idx.begin(); it != last_store_idx.end(); ) {
-                        if (instr_reads_off(in, it->first))
-                            it = last_store_idx.erase(it);
-                        else
-                            ++it;
-                    }
+                    // Any reader of a pending range keeps that store (it was
+                    // read between the two stores). The reader set mirrors
+                    // compute_read_slots (LoadFrame overlap, CopyBytes source,
+                    // FieldAddr, escaped addresses, computed loads, struct
+                    // call args).
+                    pending.erase(
+                        std::remove_if(pending.begin(), pending.end(),
+                                       [&](const Pending& p) {
+                                           return instr_reads_range(in, p.off, p.span);
+                                       }),
+                        pending.end());
                 }
             }
         }
@@ -2256,7 +2950,8 @@ bool intervals_overlap(int64_t a_begin, int64_t a_size,
 }
 
 int64_t frame_store_bytes(const ThinInstr& in) {
-    if (in.meta.type && in.meta.type->is_slice) return 16;
+    // A slice or lambda pair writes two words; an untyped store may be one.
+    if (!in.meta.type || is_pair_type(in.meta.type)) return 16;
     // Ordinary scalar locals occupy eight-byte homes. field_off is the
     // lowerer's marker for an exact-width packed aggregate-field write.
     return in.meta.field_off != 0 ? std::max<int32_t>(1, in.meta.width) : 8;
@@ -2277,6 +2972,9 @@ bool bound_fits_compare(int64_t bound, int32_t width, bool is_unsigned) {
 
 EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
                                          EmberAnalysisManager&) {
+    // Tier 4: the implicit throw -> catch edges are not in this pass's CFG
+    // model (dominators / natural loops / induction proofs). Decline.
+    if (function_has_exception_op(f)) return EmberPreserved::all();
     if (f.blocks.size() < 4) return EmberPreserved::all();
 
     std::unordered_map<uint32_t, size_t> id_to_index;
@@ -2572,6 +3270,9 @@ EmberPreserved BoundsCheckElimPass::run(ThinFunction& f,
 
 EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
                                                EmberAnalysisManager&) {
+    // Tier 4: the implicit throw -> catch edges are not in this pass's CFG
+    // model (dominators / natural loops / induction proofs). Decline.
+    if (function_has_exception_op(f)) return EmberPreserved::all();
     if (f.blocks.size() < 4) return EmberPreserved::all();
 
     std::unordered_map<uint32_t, size_t> id_to_index;
@@ -2597,7 +3298,8 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
     }
 
     VReg next_vreg = 1;
-    int32_t min_frame_off = f.frame.next_local_off;
+    // next_local_off is a positive extent; the frame offsets are negative.
+    int32_t min_frame_off = -f.frame.next_local_off;
     auto inspect_storage = [&](const ThinInstr& in) {
         next_vreg = std::max(next_vreg, in.dst + (in.dst != 0));
         next_vreg = std::max(next_vreg, in.src1 + (in.src1 != 0));
@@ -2782,20 +3484,34 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         }
         if (mul_index == body.instrs.size()) continue;
 
-        // Reserve an aligned private eight-byte frame cell and grow the frame.
+        // Reserve three aligned private eight-byte cells and grow the frame:
+        //   acc_off       the mutable accumulator slot
+        //   acc_off - 8   the spill home of the preheader `init` VReg
+        //   acc_off - 16  the spill home of the latch `add_acc` VReg
+        // ALL three must lie inside next_local_off: later frame allocators
+        // (run_regalloc's callee-saved save slots, ThinIRMutation) start at
+        // next_local_off, and a save slot aliasing a spilled LSR home made the
+        // x86 epilogue restore a script-chosen value into the host's r13.
         const int64_t low = std::min<int64_t>(min_frame_off, -f.frame.frame_size);
         int64_t acc_off64 = ((low - 8) / 8) * 8;
         if (acc_off64 >= 0) acc_off64 = -8;
-        if (acc_off64 < INT32_MIN) continue;
+        const int64_t deepest64 = acc_off64 - 16;
+        if (deepest64 < INT32_MIN) continue;
+        // RC25: the grown frame (plus the emitters' known value homes and the
+        // backend reserve, thin_max_pass_frame_depth) must stay within
+        // THIN_MAX_FRAME_BYTES; otherwise leave this loop alone.
+        if (-deepest64 > thin_max_pass_frame_depth(f)) continue;
         const int32_t acc_off = static_cast<int32_t>(acc_off64);
-        min_frame_off = acc_off;
-        const int64_t needed = -acc_off64 + 16;
-        if (needed > INT32_MAX - 15) continue;
+        min_frame_off = static_cast<int32_t>(deepest64);
+        const int64_t needed = -deepest64 + 16;
+        if (needed > INT32_MAX - 31) continue;
         // Lowering reserves an additional 16-byte safety area beyond its
-        // deepest spill. Preserve that convention for the new accumulator.
-        f.frame.frame_size = static_cast<int32_t>((needed + 31) & ~int64_t{15});
+        // deepest spill. Preserve that convention for the new cells.
+        f.frame.frame_size = std::max<int32_t>(
+            f.frame.frame_size,
+            static_cast<int32_t>((needed + 15) & ~int64_t{15}));
         f.frame.next_local_off = std::max(
-            f.frame.next_local_off, static_cast<int32_t>(-acc_off64));
+            f.frame.next_local_off, static_cast<int32_t>(-deepest64));
 
         const ThinInstr original_mul = body.instrs[mul_index];
         // Read the reaching slot value at the end of the preheader instead of
@@ -2899,6 +3615,9 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
 // value, so each copy observes the value stored by the preceding copy.
 
 EmberPreserved LoopUnrollPass::run(ThinFunction& f, EmberAnalysisManager&) {
+    // Tier 4: the implicit throw -> catch edges are not in this pass's CFG
+    // model (dominators / natural loops / induction proofs). Decline.
+    if (function_has_exception_op(f)) return EmberPreserved::all();
     if (f.blocks.size() < 5) return EmberPreserved::all();
 
     bool changed = false;
@@ -3199,7 +3918,13 @@ EmberPreserved LoopUnrollPass::run(ThinFunction& f, EmberAnalysisManager&) {
 // Unlike ConstProp (per-block), SCCP tracks constants globally across
 // block boundaries using a fixpoint iteration. It ONLY replaces vreg uses
 // with constants — NO CFG modification (no block merging, no branch folding).
-// This makes it inherently value-preserving.
+//
+// Thin IR is NOT SSA: the lowerer defines a ternary result with a Move in
+// BOTH arms and an &&/|| result with ConstInt 0/1 in two blocks. One
+// function-wide VReg->constant map is sound only for single-definition VRegs
+// (whose lowerer-placed definition dominates every use); a multiply-defined
+// VReg is bottom (never constant). Without that rule the join folded to
+// whichever arm was visited last (`((a>5)?10:20)+1` returned 21 for a=100).
 
 EmberPreserved SCCPPass::run(ThinFunction& f, EmberAnalysisManager&) {
     bool ever_changed = false;
@@ -3208,13 +3933,26 @@ EmberPreserved SCCPPass::run(ThinFunction& f, EmberAnalysisManager&) {
     struct ConstVal { bool valid; int64_t i; };
     std::unordered_map<VReg, ConstVal> vreg_const;
 
+    // Only a VReg with exactly one definition in the whole function may carry
+    // a constant across blocks (see the header comment).
+    const auto definitions = count_vreg_definitions(f);
+    auto single_definition = [&](VReg v) -> bool {
+        auto it = definitions.find(v);
+        return v != 0 && it != definitions.end() && it->second == 1;
+    };
+
     auto get_const = [&](VReg v) -> ConstVal {
+        if (!single_definition(v)) return {false, 0};
         auto it = vreg_const.find(v);
         if (it != vreg_const.end()) return it->second;
         return {false, 0};
     };
 
     auto set_const = [&](VReg v, int64_t val) {
+        if (!single_definition(v)) {
+            vreg_const.erase(v);
+            return;
+        }
         auto it = vreg_const.find(v);
         if (it != vreg_const.end() && it->second.valid && it->second.i == val)
             return;  // no change
@@ -3237,7 +3975,10 @@ EmberPreserved SCCPPass::run(ThinFunction& f, EmberAnalysisManager&) {
                     break;
 
                 case ThinOp::Move: {
-                    ConstVal v = get_const(in.src1);
+                    // A pair (slice/lambda) Move also copies dst+1; a single
+                    // ConstInt cannot express that, so never rewrite it.
+                    ConstVal v = defines_pair(in) ? ConstVal{false, 0}
+                                                  : get_const(in.src1);
                     if (v.valid) {
                         set_const(in.dst, v.i);
                         // Rewrite: replace Move with ConstInt
@@ -3264,7 +4005,7 @@ EmberPreserved SCCPPass::run(ThinFunction& f, EmberAnalysisManager&) {
                             // Full fold: both operands constant → ConstInt
                             int64_t result;
                             if (fold_int_binop(in.op, a.i, b.i, in.meta.width,
-                                               in.meta.is_unsigned != 0, &result)) {
+                                               in.meta.is_unsigned != 0, in.meta.type, &result)) {
                                 set_const(in.dst, result);
                                 in.op = ThinOp::ConstInt;
                                 in.imm.i = result;
@@ -3583,15 +4324,6 @@ bool args_are_register_only(const ThinInstr& in) {
         if (words > 4) return false;                   // >4 words spills to stack
     }
     return true;
-}
-
-bool function_has_exception_op(const ThinFunction& f) {
-    for (const auto& blk : f.blocks)
-        for (const auto& in : blk.instrs)
-            if (in.op == ThinOp::TryCatch || in.op == ThinOp::CatchCleanup ||
-                in.op == ThinOp::CatchEntry || in.op == ThinOp::Throw)
-                return true;
-    return false;
 }
 
 } // namespace

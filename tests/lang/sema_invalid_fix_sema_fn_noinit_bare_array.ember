@@ -1,0 +1,4 @@
+// Security audit K1/F3: an uninitialized array of bare handles is a set of
+// slot-0 handles whose real target is not scalar-safe.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 { let a: fn[2]; let g = a[0]; return g(4096, 1); }

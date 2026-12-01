@@ -81,6 +81,21 @@ public:
     // parity. `require_win64_call_alignment` lets standardized call sites
     // enforce the invariant explicitly.
     uint8_t rsp_mod16() const { return rsp_mod16_; }
+    // Restore the tracked parity after code that leaves the linear flow (an
+    // inline RET / JMP / ud2 after a reservation), instead of emitting dead
+    // `add rsp` / `mov rsp,rbp` bytes only to rebalance the tracker.
+    void set_rsp_mod16(uint8_t v) { rsp_mod16_ = uint8_t(v & 15); }
+    // Linear stack-depth tracker (same update points as the parity tracker):
+    // bytes rsp has been lowered below the origin set by reset_rsp_depth(),
+    // and the deepest value reached in emission order. Every emitter-level
+    // push / sub rsp / add rsp / pop updates it; for balanced code (each
+    // reservation released on its own path, as the parity tracker already
+    // requires) the emission-order maximum bounds the runtime maximum.
+    // `mov rsp, rbp` resets the depth to 0 (conservative: it can only raise
+    // the later estimate). Used by the tree-walker to cap and probe the
+    // stack a function holds below its frame.
+    void reset_rsp_depth() { rsp_depth_ = 0; rsp_depth_max_ = 0; }
+    int64_t rsp_depth_max() const { return rsp_depth_max_; }
     int32_t win64_call_frame_size(int32_t minimum_bytes) const {
         if (minimum_bytes < 32) minimum_bytes = 32;
         const int32_t residue = int32_t(rsp_mod16_);
@@ -126,11 +141,21 @@ public:
         byte(modrm(0b11, src, dst));
         // Ember frames establish rbp only after `push rbp`, so rbp is always
         // 16-byte aligned.  This is the sole non-arithmetic rsp assignment.
-        if (dst == Reg::rsp && src == Reg::rbp) rsp_mod16_ = 0;
+        if (dst == Reg::rsp && src == Reg::rbp) { rsp_mod16_ = 0; rsp_depth_ = 0; }
     }
+
+    // INSTRUCTION BOUNDARIES of every literal `mov r64, imm64` (the offset of
+    // its REX byte), recorded by mov_reg_imm64 for the Stage-1 SmartImm
+    // peephole (PeepholeCtx::literal_imm64_sites): it may rewrite ONLY at
+    // these offsets, never at a `48|49 B8..BF` byte pair that is really part
+    // of another instruction's disp32/imm32/rel32 (F87). The relocatable
+    // forms (mov_reg_imm64_external, mov_reg_native) are deliberately NOT
+    // recorded: their imm64 is patched after emission.
+    std::vector<uint32_t> imm64_literal_sites;
 
     // mov r64, imm64 -> REX.W B8+rd io
     void mov_reg_imm64(Reg dst, int64_t imm) {
+        imm64_literal_sites.push_back(uint32_t(code.size()));   // F87: record the start
         byte(rex(true, false, false, is_extended(dst)));
         byte(uint8_t(0xB8 + (uint8_t(dst) & 7)));
         imm64(imm);
@@ -186,7 +211,10 @@ public:
         byte(0x81);
         byte(modrm(0b11, Reg(5), r));
         imm32(imm);
-        if (r == Reg::rsp) rsp_mod16_ = uint8_t((rsp_mod16_ + 16 - (imm & 15)) & 15);
+        if (r == Reg::rsp) {
+            rsp_mod16_ = uint8_t((rsp_mod16_ + 16 - (imm & 15)) & 15);
+            note_rsp_delta(int64_t(imm));
+        }
     }
 
     // add r64, imm32 -> REX.W 81 /0 id
@@ -195,7 +223,10 @@ public:
         byte(0x81);
         byte(modrm(0b11, Reg(0), r));
         imm32(imm);
-        if (r == Reg::rsp) rsp_mod16_ = uint8_t((rsp_mod16_ + (imm & 15)) & 15);
+        if (r == Reg::rsp) {
+            rsp_mod16_ = uint8_t((rsp_mod16_ + (imm & 15)) & 15);
+            note_rsp_delta(-int64_t(imm));
+        }
     }
 
     // shr r64, imm8 -> REX.W C1 /5 ib (logical shift right)
@@ -337,11 +368,13 @@ public:
         if (is_extended(r)) byte(0x41);
         byte(uint8_t(0x50 + (uint8_t(r) & 7)));
         rsp_mod16_ = uint8_t((rsp_mod16_ + 8) & 15);
+        note_rsp_delta(8);
     }
     void pop(Reg r) {
         if (is_extended(r)) byte(0x41);
         byte(uint8_t(0x58 + (uint8_t(r) & 7)));
         rsp_mod16_ = uint8_t((rsp_mod16_ + 8) & 15);
+        note_rsp_delta(-8);
     }
 
     // --- v0.2 control flow (label/patch, docs/spec/CODEGEN_SPEC.md Section 4) ---
@@ -573,6 +606,12 @@ public:
 
 private:
     uint8_t rsp_mod16_ = 8; // Win64 function-entry parity (return address is on stack)
+    int64_t rsp_depth_ = 0;      // see reset_rsp_depth()
+    int64_t rsp_depth_max_ = 0;
+    void note_rsp_delta(int64_t lowered) {
+        rsp_depth_ += lowered;
+        if (rsp_depth_ > rsp_depth_max_) rsp_depth_max_ = rsp_depth_;
+    }
     uint32_t next_label = 0;
     std::unordered_map<uint32_t, uint32_t> bound;
     struct Fixup { uint32_t code_offset; uint32_t label_id; bool is_rel8; };

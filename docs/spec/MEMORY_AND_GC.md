@@ -369,10 +369,30 @@ the way down.
 > implemented + tested via the `gc_new`/`delete` surface, ready for when it
 > does); (2) `new Type{...}` syntax with typed field access (a pointer-type
 > system; ember structs are value types today) — the `gc_new`/`gc_delete`
-> natives are the heap-management substrate it would build on; (3) coroutine
-> suspended-frame rooting (#21); (4) per-context shared heaps. See
+> natives are the heap-management substrate it would build on; (3) ~~coroutine
+> suspended-frame rooting (#21)~~ **implemented (2026-12, F36/F46/F60/F62):**
+> a suspended coroutine's GC frame-record chain is parked on a list the
+> collector scans (`gc::GcParkedChain`, linked through the context's
+> `gc_parked_chains`; `extensions/coroutine/ext_coroutine.cpp`
+> `park_chain` / `unpark_chain`), so envs referenced only from a suspended
+> coroutine's frames stay rooted across `coroutine_next`; (4) per-context
+> shared heaps. See
 > `extensions/gc/ext_gc.hpp` (the design + WHAT REMAINS) + `../ROADMAP.md`
 > Tier 3 (Tracing GC — ✓ core shipped + integration shipped).
+>
+> **Collection is budget-metered (2026-12, R18).** Collection work a script
+> triggers through a native (`gc_collect`, or the collect-before-alloc of
+> `gc_new` / a GC lambda env) is charged to the attached context's
+> instruction budget (live objects + root slots + trace candidates), so a
+> script cannot run unbounded collector work under a finite budget; the trap
+> fires at the next budget check (`SAFETY_AND_SANDBOX.md` §3).
+>
+> **Heap growth can abort the process (F101).** `GcHeap::alloc` calls the
+> process-global RSS failsafe (`safety::check_memory_limit`) every ~64 MiB of
+> live-byte growth. Past `safety::memory_limit_kb()` (default 2 GiB of RSS
+> growth since the baseline) it `abort()`s: process death, not a trap. Hosts
+> resize or disable it with `safety::set_memory_limit_kb` (0 = off;
+> `BINDING_API.md`).
 
 Recorded here so the reasoning isn't lost: a tracing GC would be
 needed only if script code could create heap references with

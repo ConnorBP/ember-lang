@@ -1,0 +1,11 @@
+// expect: 81
+// Security audit F6: narrow constants that do not wrap still fold (and an
+// out-of-range-only-at-i64 constexpr result is computed at runtime width).
+enum E : i8 { A = 3, B = 4 }
+constexpr fn h8(a: i8, b: i8) -> i8 { return (a + b) / 2; }
+fn main() -> i64 {
+    let mut arr: i64[16];
+    arr[E::A + E::B] = 9;
+    let r = h8(100, 100);                // runtime i8 math: (-56) / 2 = -28
+    return arr[7] + r as i64 + 100;      // 9 - 28 + 100
+}

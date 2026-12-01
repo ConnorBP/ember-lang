@@ -1,0 +1,17 @@
+// expect: 42
+// Regression: a coroutine resuming ITSELF (or any coroutine in the active
+// resume chain) used to switch into its own stale saved context and run over
+// its live frames (return-address corruption). coroutine_next on a running
+// coroutine now returns 0 without switching. The first coroutine handle is 1.
+fn body(h: i64) -> i64 {
+    let r = coroutine_next(h);   // self-resume: must be refused (0)
+    yield r + 40;                // 0 + 40
+    return 2;
+}
+
+fn main() -> i64 {
+    let c = coroutine_start(&body, 1);
+    let first = coroutine_next(c);   // 40
+    let second = coroutine_next(c);  // 2 (the return value)
+    return first + second;           // 42
+}

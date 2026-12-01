@@ -9,10 +9,23 @@
 // ThinFunction::ra (a RegAllocResult) and consumed by emit_x64.
 //
 // The IR is NOT SSA (VRegs may be reassigned). For v1 we compute the live
-// interval as [first_def, last_use] — the conservative extent. This is correct
-// because a reassignment overwrites the register with the new value, and the
-// old value is dead before the reassignment (the lowering ensures this). Full
-// SSA construction with phi nodes is NOT needed for linear-scan on this IR.
+// interval as [first_def, last_use] over the flat block order. That extent
+// ignores CFG edges, so it is only used for BLOCK-LOCAL VRegs: every def and
+// use in one block, first reference a def. Optimization passes (LICM, GVN,
+// copy-prop, ...) can create VRegs that are live across blocks / around loop
+// back-edges; those are never register candidates and keep their frame-slot
+// home, which is correct across any edge.
+//
+// Exception safety: functions containing TryCatch/CatchEntry/CatchCleanup are
+// not allocated (the inline setjmp/longjmp would roll back register-resident
+// values changed inside the try body), and functions that call or throw never
+// receive rsi/rdi (the catch buffer does not save them, so a thrower's or an
+// unwound frame's rsi/rdi would leak to the catcher's caller).
+//
+// Promoted frame slots (frame_reg_map) are restricted to loop-carried scalar
+// slots that are accessed ONLY by plain scalar LoadFrame/StoreFrame — never by
+// an address-taking op (by-ref capture FieldAddr), a producer spilling into it,
+// a narrow/pair/float store, or an aggregate copy.
 //
 // Register pool (Win64 callee-saved, NOT used as scratch by emit_x64):
 //   rbx, rsi, rdi, r12, r13, r15  (r14 = context reg, avoided)

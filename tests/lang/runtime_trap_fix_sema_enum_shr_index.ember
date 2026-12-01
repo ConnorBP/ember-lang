@@ -1,0 +1,7 @@
+// Security audit F6: untyped (i32) enum sum wraps before the shift.
+enum U { Big = 2147483647, One = 1 }
+fn main() -> i64 {
+    let mut arr: i64[256];
+    arr[(U::Big + U::One) >> 24] = 7;
+    return 1;
+}

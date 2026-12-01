@@ -1,0 +1,8 @@
+// Security audit F6: a constexpr fn returning i8 must not fold 100+100 to an
+// in-range 200; it stays a runtime call (-56) and the index check traps.
+constexpr fn k8(a: i8, b: i8) -> i8 { return a + b; }
+fn main() -> i64 {
+    let mut arr: i64[256];
+    arr[k8(100, 100)] = 7;
+    return 1;
+}

@@ -667,6 +667,7 @@ static bool validation_edge_cases() {
     {
         auto bad = base;
         bad.frame.frame_size = 0;  // zero frame — the bypass condition
+        bad.frame.params.clear();  // isolate the instr frame_off check
         ThinInstr ci;
         ci.op = ThinOp::ConstInt;
         ci.dst = 4;
@@ -685,6 +686,7 @@ static bool validation_edge_cases() {
     {
         auto bad = base;
         bad.frame.frame_size = 0;
+        bad.frame.params.clear();  // isolate the instr frame_off check
         ThinInstr sf;
         sf.op = ThinOp::StoreFrame;
         sf.src1 = 1;
@@ -698,15 +700,15 @@ static bool validation_edge_cases() {
     // Case A3 (contrast / negative control): frame_size=0 with NO non-zero
     // frame_off instrs must still validate clean (a leaf function with no
     // frame slots is legitimate — frame_size=0 alone is not malformed, only
-    // frame_size=0 + a non-zero frame_off is). The frame-plan offsets
-    // (rbx_save=-8, param off=-16) are negative and their spans stay below
-    // rbp, so the Finding C full-span check accepts them too.
+    // frame_size=0 + a non-zero frame_off is). rbx_save=-8 is the one frame-
+    // plan write a frameless leaf carries. A param spill, however, needs a
+    // frame: params/struct-ret offsets must lie inside [-frame_size, 0)
+    // (see frame_plan_zero_frame_and_gc), so this leaf has no params.
     {
         auto good = base;
         good.frame.frame_size = 0;
+        good.frame.params.clear();
         // base has ConstInt(1) + Add, neither uses frame_off (both are 0).
-        // The param at off=-16 is a frame-plan offset, not an instr frame_off,
-        // so it doesn't trigger the instr-level check. This should validate.
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -788,10 +790,9 @@ static bool validation_edge_cases() {
     // Finding C — below-frame write: a param at off=-1000000 with frame_size=16.
     // The span [off, off+8) stays below rbp (end = -999992 <= 0) so it is NOT a
     // return-address overwrite, but the low end is far below the allocated
-    // frame -> a below-rsp write into unallocated stack (DoS). When frame_size
-    // > 0 the low-end bound (off >= -frame_size) MUST reject it. (When
-    // frame_size == 0 this is accepted — the A3 leaf case — so this case uses
-    // frame_size=16.)
+    // frame -> a below-rsp write into unallocated stack (DoS). The low-end
+    // bound (off >= -frame_size) MUST reject it (also when frame_size == 0 —
+    // see frame_plan_zero_frame_and_gc).
     {
         auto bad = base;
         bad.frame.frame_size = 16;
@@ -1234,6 +1235,354 @@ static bool frame_span_arg_validation() {
     return true;
 }
 
+// ─── Part 5b: zero-frame param/struct-ret bounds + GC frame-plan fields ───
+//
+// (1) frame_plan_span_ok skipped its low-end bound when frame_size == 0, so a
+//     param spill (or the struct-ret pointer spill) at an arbitrarily negative
+//     offset passed validation and emit_param_spills wrote a caller-controlled
+//     argument register far below rsp. Params/struct-ret must lie inside
+//     [-frame_size, 0) — with no frame there is nowhere to spill.
+// (2) The blob-v3 GC frame-plan fields (gc_rec_off / gc_rec_base_off /
+//     gc_rec_map_off / gc_ptr_frame_offs) were deserialized but never
+//     validated; the prologue stores the GC record words at [rbp+off] and the
+//     collector touches [frame_base+gc_ptr_frame_offs[i]]. Each is an 8-byte
+//     rbp-relative access that must lie inside the frame.
+static bool frame_plan_zero_frame_and_gc() {
+    auto base = build_hand_thinfn();  // frame_size 16, param x at -16
+    // frame_size=0 + param at -16 (outside the empty frame) -> rejected.
+    {
+        auto bad = base;
+        bad.frame.frame_size = 0;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("param") == std::string::npos) return false;
+    }
+    // The auditor's PoC: frame_size=0 + a huge negative param offset.
+    {
+        auto bad = base;
+        bad.frame.frame_size = 0;
+        bad.frame.params[0].off = -0x7FFFFFF0;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("param") == std::string::npos) return false;
+    }
+    // struct_ret_ptr_offset with frame_size=0 -> rejected.
+    {
+        auto bad = base;
+        bad.frame.params.clear();
+        bad.frame.frame_size = 0;
+        bad.frame.returns_struct_by_ptr = true;
+        bad.frame.struct_ret_ptr_offset = -0x100000;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("struct_ret_ptr_offset") == std::string::npos) return false;
+    }
+    // struct_ret_ptr_offset below a non-zero frame -> rejected.
+    {
+        auto bad = base;
+        bad.frame.returns_struct_by_ptr = true;
+        bad.frame.struct_ret_ptr_offset = -1024;  // frame is 16 bytes
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("struct_ret_ptr_offset") == std::string::npos) return false;
+    }
+    // A legitimate GC plan (record region + one GC slot inside a 48-byte frame).
+    auto gc_good = base;
+    gc_good.frame.frame_size = 48;
+    gc_good.frame.gc_rec_off = -32;
+    gc_good.frame.gc_rec_base_off = -24;
+    gc_good.frame.gc_rec_map_off = -16;
+    gc_good.frame.gc_ptr_frame_offs = {-40};
+    gc_good.frame.params[0].off = -48;
+    {
+        std::string verr;
+        if (!validate_thin_function(gc_good, &verr)) {
+            std::printf("    gc_good rejected: %s\n", verr.c_str());
+            return false;
+        }
+    }
+    // gc_rec_off pointing at the return address -> rejected.
+    {
+        auto bad = gc_good;
+        bad.frame.gc_rec_off = 8;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_rec_off") == std::string::npos) return false;
+    }
+    // gc_rec_base_off / gc_rec_map_off out of frame -> rejected.
+    {
+        auto bad = gc_good;
+        bad.frame.gc_rec_base_off = -4;  // span [-4,+4) reaches saved rbp
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_rec_base_off") == std::string::npos) return false;
+    }
+    {
+        auto bad = gc_good;
+        bad.frame.gc_rec_map_off = -100000;  // far below the 48-byte frame
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_rec_map_off") == std::string::npos) return false;
+    }
+    // gc_ptr_frame_offs entry out of frame -> rejected (also with no record).
+    {
+        auto bad = gc_good;
+        bad.frame.gc_ptr_frame_offs.push_back(16);
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_ptr_frame_off") == std::string::npos) return false;
+    }
+    {
+        auto bad = base;
+        bad.frame.gc_ptr_frame_offs = {-0x200000};
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_ptr_frame_off") == std::string::npos) return false;
+    }
+    return true;
+}
+
+// ─── Part 13 (F119 / K2 loader side): globals-relative displacement checks ───
+//
+// validate_thin_function(…, global_size) bounds every globals-relative access
+// against the module's real globals block: LoadGlobal / StoreGlobal (addend +
+// access span), and CopyBytes / IndexAddr / MakeSlice with base_kind ==
+// GlobalsBase. The JIT-side default (IR_GLOBALS_UNCHECKED) skips the check.
+static bool global_displacement_validation() {
+    bool all = true;
+    auto expect = [&](bool cond, const char* what) {
+        std::printf("    [%s] %s\n", cond ? "PASS" : "FAIL", what);
+        if (!cond) all = false;
+    };
+    auto mk_type = [](ThinFunction& f, auto init) {
+        auto t = std::make_shared<Type>();
+        init(*t);
+        const Type* raw = t.get();
+        f.owned_types.push_back(std::move(t));
+        return raw;
+    };
+    auto with = [&](ThinInstr in) {
+        auto f = build_hand_thinfn();
+        f.blocks[0].instrs.insert(f.blocks[0].instrs.begin(), in);
+        return f;
+    };
+    auto ok = [](const ThinFunction& f, uint64_t gsize) {
+        std::string verr;
+        return validate_thin_function(f, &verr, 0, 0, nullptr, false, gsize);
+    };
+    auto global_op = [](ThinOp op, uint32_t addend, int32_t width) {
+        ThinInstr in;
+        in.op = op;
+        if (op == ThinOp::LoadGlobal) in.dst = 2; else in.src1 = 2;
+        in.meta.base_kind = AbsFixup::GlobalsBase;
+        in.meta.addend = addend;
+        in.meta.width = width;
+        return in;
+    };
+    // LoadGlobal / StoreGlobal (int, meta.type set on the hand fn below).
+    {
+        auto f = with(global_op(ThinOp::LoadGlobal, 0, 8));
+        const Type* i64 = mk_type(f, [](Type& t) { t.prim = Prim::I64; });
+        f.blocks[0].instrs[0].meta.type = i64;
+        expect(ok(f, 8), "LoadGlobal i64 @0 in an 8-byte block accepted");
+        expect(ok(f, IR_GLOBALS_UNCHECKED), "JIT-side default (unchecked) accepts");
+        f.blocks[0].instrs[0].meta.addend = 8;
+        expect(!ok(f, 8), "LoadGlobal i64 @8 (== global_size) rejected");
+        expect(ok(f, IR_GLOBALS_UNCHECKED), "same IR still passes the unchecked JIT-side verifier");
+        f.blocks[0].instrs[0].meta.addend = 1;
+        expect(!ok(f, 8), "LoadGlobal i64 @1 (8-byte read straddles the end) rejected");
+        f.blocks[0].instrs[0].meta.addend = 0x80000000u;
+        expect(!ok(f, 0x80000010ull), "LoadGlobal addend 0x80000000 (int32-negative) rejected");
+        f.blocks[0].instrs[0].meta.addend = 0;
+        expect(!ok(f, 0), "LoadGlobal with global_size == 0 rejected");
+        f.blocks[0].instrs[0].meta.addend = 4;
+        f.blocks[0].instrs[0].meta.width = 4;
+        expect(ok(f, 8), "narrow (width 4) LoadGlobal @4 in an 8-byte block accepted");
+    }
+    {
+        auto f = with(global_op(ThinOp::LoadGlobal, 4, 0));
+        const Type* f32 = mk_type(f, [](Type& t) { t.prim = Prim::F32; });
+        f.blocks[0].instrs[0].meta.type = f32;
+        expect(ok(f, 8), "LoadGlobal f32 @4 in an 8-byte block accepted (4-byte span)");
+        const Type* f64 = mk_type(f, [](Type& t) { t.prim = Prim::F64; });
+        f.blocks[0].instrs[0].meta.type = f64;
+        expect(!ok(f, 8), "LoadGlobal f64 @4 in an 8-byte block rejected (8-byte span)");
+    }
+    {
+        auto f = with(global_op(ThinOp::StoreGlobal, 0, 8));
+        // RC42 (K2-STOREGLOBAL-NULLTYPE): an untyped StoreGlobal is rejected
+        // whatever its span (its width / slice rebase would be inferred from
+        // the source VReg). It used to be admitted with a 16-byte span.
+        expect(!ok(f, 8), "StoreGlobal with no meta.type @0 of 8 rejected");
+        expect(!ok(f, 16), "StoreGlobal with no meta.type @0 of 16 rejected (RC42: untyped global store)");
+        expect(!ok(f, 4096), "StoreGlobal with no meta.type in a 4 KiB block rejected (RC42)");
+        expect(ok(f, IR_GLOBALS_UNCHECKED), "untyped StoreGlobal: JIT-side verifier unchanged (the emitters refuse it)");
+        {
+            const Type* i64 = mk_type(f, [](Type& t) { t.prim = Prim::I64; });
+            f.blocks[0].instrs[0].meta.type = i64;
+            expect(ok(f, 8), "typed i64 StoreGlobal @0 of 8 accepted");
+            f.blocks[0].instrs[0].meta.type = nullptr;
+        }
+        const Type* sl = mk_type(f, [](Type& t) { t.is_slice = true; t.elem = std::make_shared<Type>(); t.elem->prim = Prim::I64; });
+        f.blocks[0].instrs[0].meta.type = sl;
+        expect(!ok(f, 8), "slice StoreGlobal @0 of an 8-byte block rejected (16-byte span)");
+        expect(ok(f, 16), "slice StoreGlobal @0 of a 16-byte block accepted");
+    }
+    // CopyBytes with a globals side.
+    {
+        ThinInstr cb;
+        cb.op = ThinOp::CopyBytes;
+        cb.meta.base_kind = AbsFixup::GlobalsBase;
+        cb.src1 = 1;              // dst == 0 && src1 != 0 -> DEST is global
+        cb.meta.frame_off = 0;    // global dest offset
+        cb.meta.field_off = -16;  // rbp-relative source (in the 16-byte frame)
+        cb.meta.len = 8;
+        auto f = with(cb);
+        expect(ok(f, 8), "CopyBytes frame->global [0,8) of 8 accepted");
+        f.blocks[0].instrs[0].meta.frame_off = 4;
+        expect(!ok(f, 8), "CopyBytes frame->global [4,12) of 8 rejected");
+        f.blocks[0].instrs[0].meta.frame_off = -8;
+        expect(!ok(f, 64), "CopyBytes frame->global at a negative global offset rejected");
+        cb.src1 = 0;              // dst == 0 && src1 == 0 -> SOURCE is global
+        cb.meta.frame_off = -16;  // rbp-relative dest
+        cb.meta.field_off = 8;    // global source offset
+        auto g = with(cb);
+        expect(!ok(g, 8), "CopyBytes global->frame [8,16) of 8 rejected");
+        expect(ok(g, 16), "CopyBytes global->frame [8,16) of 16 accepted");
+        g.blocks[0].instrs[0].meta.len = -1;
+        expect(!ok(g, 16), "CopyBytes with a globals side and negative len rejected");
+    }
+    // IndexAddr / MakeSlice over a global fixed array.
+    {
+        ThinInstr ia;
+        ia.op = ThinOp::IndexAddr;
+        ia.dst = 2; ia.src2 = 1;
+        ia.meta.base_kind = AbsFixup::GlobalsBase;
+        ia.meta.addend = 0; ia.meta.width = 8;
+        auto f = with(ia);
+        expect(ok(f, 8), "IndexAddr globals base @0 accepted");
+        f.blocks[0].instrs[0].meta.addend = 8;
+        expect(!ok(f, 8), "IndexAddr globals base @global_size rejected");
+        f.blocks[0].instrs[0].meta.addend = 0xFFFFFFF0u;
+        expect(!ok(f, 64), "IndexAddr globals base 0xfffffff0 (int32 -16) rejected");
+    }
+    {
+        ThinInstr ms;
+        ms.op = ThinOp::MakeSlice;
+        ms.dst = 2;
+        ms.meta.base_kind = AbsFixup::GlobalsBase;
+        ms.meta.addend = 0; ms.meta.len = 1; ms.meta.width = 8;
+        auto f = with(ms);
+        const Type* sl = mk_type(f, [](Type& t) { t.is_slice = true; t.elem = std::make_shared<Type>(); t.elem->prim = Prim::I64; });
+        f.blocks[0].instrs[0].meta.type = sl;
+        expect(ok(f, 8), "MakeSlice over globals [0, 1 x i64) of 8 accepted");
+        f.blocks[0].instrs[0].meta.len = 2;
+        expect(!ok(f, 8), "MakeSlice over globals [0, 2 x i64) of 8 rejected");
+        f.blocks[0].instrs[0].meta.len = -1;
+        expect(!ok(f, 8), "MakeSlice over globals with negative len rejected");
+    }
+    return all;
+}
+
+// ─── Part 5d: catch landing pads (R7) + IndexAddr stride (R5) ───
+//
+// A TryCatch's meta.slot must name a block whose FIRST instruction is
+// CatchEntry, and no Jmp/Branch may enter such a landing block (it is reached
+// only by a throw's longjmp). IndexAddr's meta.width is an element stride
+// (16 for an array of slices, a struct's size), not a load width.
+static ThinFunction build_try_thinfn() {
+    // b0: TryCatch(slot=1) ; CatchCleanup(1) ; Jmp b2
+    // b1: CatchEntry ; Jmp b2          (the landing pad)
+    // b2: Return
+    ThinFunction thf;
+    thf.name = "tc";
+    thf.slot = 0;
+    thf.frame.frame_size = 32;
+    thf.frame.rbx_save_offset = -8;
+    thf.frame.next_local_off = 16;
+    ThinBlock b0; b0.id = 0;
+    ThinInstr tc; tc.op = ThinOp::TryCatch; tc.meta.slot = 1; tc.meta.frame_off = -16; tc.meta.width = 8;
+    b0.instrs.push_back(tc);
+    ThinInstr cc; cc.op = ThinOp::CatchCleanup; cc.imm.i = 1; cc.meta.width = 8;
+    b0.instrs.push_back(cc);
+    b0.term.kind = TermKind::Jmp; b0.term.target = 2;
+    ThinBlock b1; b1.id = 1;
+    ThinInstr ce; ce.op = ThinOp::CatchEntry; ce.meta.frame_off = -16; ce.meta.width = 8;
+    b1.instrs.push_back(ce);
+    b1.term.kind = TermKind::Jmp; b1.term.target = 2;
+    ThinBlock b2; b2.id = 2;
+    b2.term.kind = TermKind::Return; b2.term.ret = 0;
+    thf.blocks.push_back(std::move(b0));
+    thf.blocks.push_back(std::move(b1));
+    thf.blocks.push_back(std::move(b2));
+    return thf;
+}
+
+static bool catch_landing_and_stride_validation() {
+    bool all = true;
+    auto expect = [&](bool cond, const char* what) {
+        std::printf("    [%s] %s\n", cond ? "PASS" : "FAIL", what);
+        if (!cond) all = false;
+    };
+    auto ok = [](const ThinFunction& f) { std::string e; return validate_thin_function(f, &e); };
+    {
+        auto f = build_try_thinfn();
+        expect(ok(f), "(control) TryCatch -> CatchEntry landing block accepted");
+        expect(verify_thin_function_for_codegen(f, nullptr), "(control) codegen verifier accepts it too");
+    }
+    {
+        auto f = build_try_thinfn();
+        f.blocks[0].instrs[0].meta.slot = 2;  // b2 does not start with CatchEntry
+        expect(!ok(f), "TryCatch naming a block without a leading CatchEntry rejected");
+    }
+    {
+        auto f = build_try_thinfn();
+        ThinInstr z; z.op = ThinOp::ConstInt; z.dst = 1; z.meta.width = 8;
+        f.blocks[1].instrs.insert(f.blocks[1].instrs.begin(), z);  // CatchEntry no longer first
+        expect(!ok(f), "landing block whose CatchEntry is not the first instruction rejected");
+    }
+    {
+        auto f = build_try_thinfn();
+        f.blocks[0].term.target = 1;  // normal control flow into the landing pad
+        expect(!ok(f), "Jmp into a catch landing block rejected");
+    }
+    {
+        auto f = build_try_thinfn();
+        ThinInstr c; c.op = ThinOp::ConstBool; c.dst = 1; c.imm.i = 1; c.meta.width = 1;
+        f.blocks[2].instrs.push_back(c);
+        f.blocks[2].term.kind = TermKind::Branch; f.blocks[2].term.cond = 1;
+        f.blocks[2].term.target = 2; f.blocks[2].term.false_target = 1;
+        expect(!ok(f), "Branch (false edge) into a catch landing block rejected");
+    }
+    // R5: IndexAddr strides survive a serialize/deserialize round trip.
+    auto stride_roundtrip = [](int32_t width) {
+        auto f = build_hand_thinfn();
+        ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 2; ia.src1 = 1; ia.src2 = 1; ia.meta.width = width;
+        f.blocks[0].instrs.insert(f.blocks[0].instrs.begin(), ia);
+        std::vector<uint8_t> blob; std::string e;
+        if (!serialize_thin_function(f, blob, &e)) return false;
+        ThinFunction g; const uint8_t* cur = blob.data();
+        return deserialize_thin_function(cur, blob.data() + blob.size(), f.name, f.slot, g, &e) &&
+               cur == blob.data() + blob.size() && g.blocks[0].instrs[0].meta.width == width;
+    };
+    expect(stride_roundtrip(16), "IndexAddr stride 16 (array of slices / 16-byte structs) deserializes");
+    expect(stride_roundtrip(12), "IndexAddr stride 12 (12-byte struct elements) deserializes");
+    expect(stride_roundtrip(1 << 24), "IndexAddr stride 2^24 (cap) deserializes");
+    expect(!stride_roundtrip((1 << 24) + 1), "IndexAddr stride beyond 2^24 rejected");
+    expect(!stride_roundtrip(-8), "negative IndexAddr stride rejected");
+    {
+        // A non-IndexAddr op keeps the 0/1/2/4/8 width rule.
+        auto f = build_hand_thinfn();
+        f.blocks[0].instrs[0].meta.width = 16;  // ConstInt
+        std::vector<uint8_t> blob; std::string e;
+        bool ser = serialize_thin_function(f, blob, &e);
+        ThinFunction g; const uint8_t* cur = blob.data();
+        expect(ser && !deserialize_thin_function(cur, blob.data() + blob.size(), f.name, f.slot, g, &e),
+               "ConstInt with meta.width 16 still rejected");
+    }
+    return all;
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("=== thin_ir_ser_test: Stage B c1b IR serializer ===\n");
@@ -1276,6 +1625,20 @@ int main() {
     // rbp-relative full-span validation c1 deferred as out-of-scope).
     std::printf("Part 5: instr frame_off full-span + arg_frame_offs + data_temp_off + computed-address distinction\n");
     check(frame_span_arg_validation(), "instr full-span / arg_frame_offs / data_temp_off / computed-address validation (slice 16B, F32 4B, int 8B, copy/string len, StringDecrypt data+result, struct-by-value afo, struct-return dest, StoreAddr/LoadFrame/StoreFrame computed distinction, legitimate boundary controls accepted)");
+
+    // Part 5b: frame-plan param/struct-ret offsets are bounded even when
+    // frame_size == 0, and the v3 precise-GC frame-plan fields are validated.
+    std::printf("Part 5b: zero-frame param/struct-ret bound + GC frame-plan field validation\n");
+    check(frame_plan_zero_frame_and_gc(), "frame_size=0 param/struct-ret spills rejected; gc_rec_*/gc_ptr_frame_offs out-of-frame rejected; in-frame GC plan accepted");
+
+    // Part 5c (F119 / K2 loader side): globals-relative displacements are
+    // range-checked against the module's globals block.
+    std::printf("Part 5c: globals-relative displacement validation (F119)\n");
+    check(global_displacement_validation(), "LoadGlobal/StoreGlobal/CopyBytes/IndexAddr/MakeSlice globals displacements bounded by global_size");
+
+    // Part 5d (R7 / R5): catch landing pads + IndexAddr element strides.
+    std::printf("Part 5d: catch landing-pad validation (R7) + IndexAddr stride (R5)\n");
+    check(catch_landing_and_stride_validation(), "TryCatch must name a CatchEntry-first block, no Jmp/Branch into a landing pad; IndexAddr strides 0..2^24");
 
     // Part 6: ir_blob v2 round-trips meta.data_temp_off (the StringDecrypt
     // decrypted-data buffer offset). Pre-v2 this field was NOT serialized, so a

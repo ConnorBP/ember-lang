@@ -1,0 +1,28 @@
+// expect: 42
+// x86 regalloc (F40) regression: linear-scan intervals ignored loop back-edges,
+// so a VReg hoisted into the preheader by LICM/GVN shared its register with
+// later loop-body temporaries and the next iteration read the clobbered value
+// (17 instead of 35; with a constant index, an unchecked array store).
+fn main() -> i64 {
+    let mut s: i64 = 0;
+    let mut t: i64 = 1;
+    let mut i: i64 = 0;
+    while (i < 5) {
+        let k: i64 = 7;
+        s = s + k;
+        t = t * 3;
+        i = i + 1;
+    }
+    let mut arr: i64[3];
+    arr[0] = 0; arr[1] = 0; arr[2] = 0;
+    let mut u: i64 = 2;
+    let mut j: i64 = 0;
+    while (j < 2) {
+        arr[2] = s;
+        j = j + 1;
+        u = u * 3;
+    }
+    if (s != 35) { return 100 + s; }
+    if (arr[2] != 35 || arr[0] != 0 || arr[1] != 0) { return 99; }
+    return 42;
+}

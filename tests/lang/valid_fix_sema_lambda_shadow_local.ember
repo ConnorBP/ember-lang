@@ -1,0 +1,11 @@
+// expect: 149
+// Security audit F28: a lambda body local (or param) that shadows an
+// enclosing local is NOT captured; lowering used to bind the name to the
+// env capture first (an outer i64 read as an inner slice = arbitrary read).
+fn main() -> i64 {
+    let x: i64 = 4096;
+    let f = fn() -> i64 { let x: i64 = 100; return x; };
+    let g = fn() -> i64 { let x: i64[] = [7, 8, 9]; let y: i64[] = x; return y[0]; };
+    let h = fn(x: i64) -> i64 { return x; };
+    return f() + g() + h(42);            // 100 + 7 + 42
+}

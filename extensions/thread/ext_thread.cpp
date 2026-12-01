@@ -38,6 +38,9 @@
 #include "module_instance.hpp"
 #include "key_provider.hpp"
 #include "runtime_extension_state.hpp"
+#include "hot_reload_domain.hpp"   // hot_reload_external_pin (F68)
+#include "safety.hpp"              // stack_headroom_bytes (F95 depth budget)
+#include "thin_ir.hpp"             // THIN_MAX_FRAME_BYTES (per-call stack bound)
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
@@ -45,8 +48,18 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX   // keep std::min/std::max/numeric_limits<>::max usable
+#endif
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 using namespace ember;
 
@@ -62,6 +75,94 @@ static void*                g_dispatch_base = nullptr;
 static int64_t              g_slot_count    = 0;
 static std::vector<std::unique_ptr<ThreadSlot>> g_threads;
 static std::vector<int64_t>                     g_threads_free;
+static std::atomic<int64_t>                     g_live_workers{0};
+
+// ── Worker stacks (F95) ─────────────────────────────────────────────────────
+// The only runtime stack guard is the call-depth counter, so a worker must
+// run on a stack that holds its depth limit x the largest frame one script
+// call can push, plus native headroom — std::thread's default (512 KiB on
+// macOS, 1 MiB on Windows) holds a handful of 32 KiB frames, so ordinary
+// recursion inside the depth limit used to SIGBUS the host. Each worker body
+// therefore runs on a kWorkerStackBytes VA reservation (lazily committed: a
+// nested pthread with an explicit stack size on POSIX, a fiber with that
+// reserve on Windows), and its max_call_depth is clamped to what the stack it
+// actually got can hold (kFrameBoundBytes per call: ThinIR's 128 KiB lowered-
+// frame cap + call overhead), so deep recursion traps StackOverflow first.
+// THIN_MAX_FRAME_BYTES is the emitter-enforced per-function frame ceiling
+// (thin_ir.hpp); +4 KiB covers the frame record / saved FP+LR / call overhead.
+// R3: the AArch64 emitter must enforce it too (cross-group: it capped its
+// value homes at 16 MiB, so a >132 KiB frame still overran this budget).
+static constexpr size_t  kFrameBoundBytes    = size_t(THIN_MAX_FRAME_BYTES) + (size_t(4) << 10);
+static constexpr size_t  kNativeReserveBytes = size_t(256) << 10;
+static constexpr size_t  kWorkerStackBytes   = size_t(64) << 20;
+// Unfinished workers per store (bounds threads + reserved address space).
+static constexpr int64_t kMaxLiveWorkers     = 256;
+
+static int32_t depth_budget_for(size_t usable_stack_bytes) {
+    if (usable_stack_bytes == SIZE_MAX) usable_stack_bytes = kWorkerStackBytes;
+    if (usable_stack_bytes <= kNativeReserveBytes) return 1;
+    size_t frames = (usable_stack_bytes - kNativeReserveBytes) / kFrameBoundBytes;
+    if (frames < 1) frames = 1;
+    if (frames > size_t(INT32_MAX / 2)) frames = size_t(INT32_MAX / 2);
+    return int32_t(frames);
+}
+
+// Run fn(arg) on a fresh kWorkerStackBytes stack and wait for it. Falls back
+// to the calling thread's own stack (the depth budget is then derived from
+// that smaller stack) if the big stack cannot be created.
+struct BigStackCall { void (*fn)(void*); void* arg; void* back_fiber; };
+#if defined(_WIN32)
+static void WINAPI big_stack_fiber_proc(PVOID p) {
+    auto* c = static_cast<BigStackCall*>(p);
+    c->fn(c->arg);
+    SwitchToFiber(c->back_fiber);   // a fiber proc must never return
+}
+static void run_on_big_stack(void (*fn)(void*), void* arg) {
+    BigStackCall c{fn, arg, nullptr};
+    bool converted = false;
+    if (!IsThreadAFiber()) {
+        c.back_fiber = ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
+        converted = c.back_fiber != nullptr;
+    } else {
+        c.back_fiber = GetCurrentFiber();
+    }
+    void* f = c.back_fiber ? CreateFiberEx(0, kWorkerStackBytes, FIBER_FLAG_FLOAT_SWITCH,
+                                           big_stack_fiber_proc, &c)
+                           : nullptr;
+    if (f) {
+        SwitchToFiber(f);
+        DeleteFiber(f);
+    } else {
+        fn(arg);
+    }
+    if (converted) ConvertFiberToThread();
+}
+#else
+static void* big_stack_thread_proc(void* p) {
+    auto* c = static_cast<BigStackCall*>(p);
+    c->fn(c->arg);
+    return nullptr;
+}
+static void run_on_big_stack(void (*fn)(void*), void* arg) {
+    BigStackCall c{fn, arg, nullptr};
+    pthread_attr_t attr;
+    bool ran = false;
+    if (pthread_attr_init(&attr) == 0) {
+        pthread_t t;
+        if (pthread_attr_setstacksize(&attr, kWorkerStackBytes) == 0 &&
+            pthread_create(&t, &attr, big_stack_thread_proc, &c) == 0) {
+            pthread_join(t, nullptr);
+            ran = true;
+        }
+        pthread_attr_destroy(&attr);
+    }
+    if (!ran) fn(arg);
+}
+#endif
+
+// The slot whose worker body is running on THIS OS thread (self-join check:
+// the body runs on the big-stack thread/fiber, not on ThreadSlot::th).
+static thread_local ThreadSlot* t_running_slot = nullptr;
 
 // Returns the per-runtime keyed state when a keyed runtime is active on this
 // thread. nullptr when no keyed runtime is active (legacy path). A sentinel
@@ -89,6 +190,7 @@ struct StoreView {
     void**                                    dispatch_base_pp;
     int64_t*                                  slot_count_p;
     ModuleInstance*                           instance;
+    std::atomic<int64_t>*                     live_workers;
     bool keyed;
     bool valid;
 };
@@ -98,17 +200,17 @@ static StoreView select_store() {
     if (s == fail_closed_sentinel()) {
         // Keyed TLS active but ext_state null or keyed_mode off: fail closed.
         return StoreView{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                         nullptr, /*keyed=*/true, /*valid=*/false};
+                         nullptr, nullptr, /*keyed=*/true, /*valid=*/false};
     }
     if (s) {
         return StoreView{&s->threads, &s->free_ids, &s->setup_mutex,
                          &s->ctx, &s->dispatch_base, &s->slot_count,
-                         s->instance, /*keyed=*/true, /*valid=*/true};
+                         s->instance, &s->live_workers, /*keyed=*/true, /*valid=*/true};
     }
     // No keyed runtime active: legacy identity path -> file-static default store.
     return StoreView{&g_threads, &g_threads_free, &g_setup_mutex,
                      &g_ctx, &g_dispatch_base, &g_slot_count,
-                     nullptr, /*keyed=*/false, /*valid=*/true};
+                     nullptr, &g_live_workers, /*keyed=*/false, /*valid=*/true};
 }
 
 static ThreadSlot* raw_slot(StoreView& st, int64_t h) {
@@ -134,55 +236,103 @@ static void* resolve_entry_legacy(int64_t handle, void* dispatch_base, int64_t s
     return slots[size_t(handle)].load(std::memory_order_acquire);
 }
 
+// The joiner's per-call state on the SHARED context, snapshotted before the
+// worker takes the context over and restored after it finishes or traps
+// (F55/F61/F35/F44/F59). ContextSwitchState is the same complete, fixed-size
+// snapshot ext_coroutine uses for its switches: call depth/limit, the
+// in-language catch stack (catch_depth + the live catch_bufs/
+// catch_saved_call_depths entries — a worker's try would otherwise overwrite
+// the joiner's live handler, and the joiner's next throw would longjmp onto
+// the exited worker's stack), the host checkpoint and the precise-GC shadow-
+// stack head (reset_for_call nulls it for the worker; without the restore the
+// joiner's live frames were unrooted after the join, or — after a worker
+// trap — the head pointed into the dead worker stack).
+//
+// budget_remaining is deliberately NOT restored (F94 / prior M2): the worker
+// runs on the shared context, so its work is charged to the shared budget
+// exactly as a direct call would be. Restoring it refunded every worker's
+// consumption, so spawn+join loops ran unbounded work.
+//
+// The joiner (n_thread_join) ALSO snapshots and restores its own state around
+// its unlock/relock, because call_mutex hand-offs are not LIFO: the worker's
+// restore below reinstates whatever state was current when IT took the lock,
+// which need not be its joiner's. This worker-side snapshot is kept as defence
+// in depth (the context never holds a dead worker's catch stack/checkpoint).
+// last_error is moved with swap (noexcept, never allocates).
 struct SavedState {
-    int64_t   budget_remaining;
-    int32_t   call_depth;
-    int32_t   max_call_depth;
-    TrapReason last_trap;
-    int32_t   catch_depth;
-    int32_t   catch_pad;
-    int64_t   thrown_value;
-    bool      has_checkpoint;
-    jmp_buf   checkpoint;
-    std::string last_error;
+    ContextSwitchState sw;
+    std::string        last_error;
 };
 
 static void save_state(context_t* ctx, SavedState& s) {
-    s.budget_remaining = ctx->budget_remaining;
-    s.call_depth       = ctx->call_depth;
-    s.max_call_depth   = ctx->max_call_depth;
-    s.last_trap        = ctx->last_trap;
-    s.catch_depth      = ctx->catch_depth;
-    s.catch_pad        = ctx->_catch_pad;
-    s.thrown_value     = ctx->thrown_value;
-    s.has_checkpoint   = ctx->has_checkpoint;
-    std::memcpy(s.checkpoint, ctx->checkpoint, sizeof(jmp_buf));
-    s.last_error       = ctx->last_error;
+    s.sw.save(ctx);
+    s.last_error.swap(ctx->last_error);
 }
 
-static void restore_state(context_t* ctx, const SavedState& s) {
-    ctx->budget_remaining = s.budget_remaining;
-    ctx->call_depth       = s.call_depth;
-    ctx->max_call_depth   = s.max_call_depth;
-    ctx->last_trap        = s.last_trap;
-    ctx->catch_depth      = s.catch_depth;
-    ctx->_catch_pad       = s.catch_pad;
-    ctx->thrown_value     = s.thrown_value;
-    ctx->has_checkpoint   = s.has_checkpoint;
-    std::memcpy(ctx->checkpoint, s.checkpoint, sizeof(jmp_buf));
-    ctx->last_error       = s.last_error;
+static void restore_state(context_t* ctx, SavedState& s) {
+    s.sw.restore(ctx);
+    ctx->last_error.swap(s.last_error);
 }
 
-static void thread_worker_legacy(void* entry, context_t* ctx, int64_t arg,
-                                 ThreadSlot* slot) {
+// Blocked-joiner list (ctx->gc_blocked_joiners, context.hpp): touched ONLY
+// while holding ctx->call_mutex.
+static void link_blocked_joiner(context_t* ctx, gc::GcParkedChain* n) {
+    n->prev = nullptr;
+    n->next = ctx->gc_blocked_joiners;
+    if (n->next) n->next->prev = n;
+    ctx->gc_blocked_joiners = n;
+}
+static void unlink_blocked_joiner(context_t* ctx, gc::GcParkedChain* n) {
+    if (n->prev) n->prev->next = n->next;
+    else if (ctx->gc_blocked_joiners == n) ctx->gc_blocked_joiners = n->next;
+    if (n->next) n->next->prev = n->prev;
+    n->next = n->prev = nullptr;
+}
+
+struct LegacyWorkerArgs {
+    void*       entry;
+    context_t*  ctx;
+    int64_t     arg;
+    ThreadSlot* slot;
+    uint64_t    reload_pin;
+    std::atomic<int64_t>* live;
+};
+
+static void publish_done(ThreadSlot* slot, int64_t result, bool trapped, int reason) {
+    {
+        std::lock_guard<std::mutex> g(slot->done_lock);
+        slot->result      = result;
+        slot->trapped     = trapped;
+        slot->trap_reason = reason;
+        slot->done        = true;
+    }
+    slot->done_cv.notify_all();
+}
+
+// Runs on the worker's big stack (run_on_big_stack). Everything that touches
+// the shared context — including call_mutex — happens on THIS OS thread, so
+// the script's own thread_join (which unlocks/relocks call_mutex) unlocks a
+// mutex this same thread locked.
+static void legacy_worker_body(void* p) {
+    auto* a = static_cast<LegacyWorkerArgs*>(p);
+    context_t* ctx = a->ctx;
+    ThreadSlot* slot = a->slot;
+    t_running_slot = slot;
+    // ~17 KiB, on this (big) stack; std::string member allocates nothing yet.
     SavedState saved;
     int64_t result = 0;
     bool trapped = false;
     int  reason  = 0;
+    // Measure before taking the context: the bytes this stack can give script
+    // frames below this point.
+    const int32_t depth_budget = depth_budget_for(safety::stack_headroom_bytes());
 
     ctx->call_mutex.lock();
+    tls_worker_context = ctx;   // natives without a ctx arg (GC metering) charge it
     save_state(ctx, saved);
-    ctx->reset_for_call();
+    ctx->reset_for_call();   // worker starts with depth 0, no try, empty GC chain
+    // F95: never allow more script frames than this stack can hold.
+    if (depth_budget < ctx->max_call_depth) ctx->max_call_depth = depth_budget;
     ctx->has_checkpoint = true;
     // EMBER_SETJMP (not raw setjmp): the JIT'd trap stub longjmps via
     // EMBER_LONGJMP (__builtin_longjmp on MinGW), which expects a
@@ -195,52 +345,77 @@ static void thread_worker_legacy(void* entry, context_t* ctx, int64_t arg,
         reason  = int(ctx->last_trap);
         ctx->has_checkpoint = false;
     } else {
-        result = ember_call_i64(entry, ctx, arg);
+        // Two-word thunk with a zero 2nd word (defence in depth for K5/R7:
+        // sema already requires exactly fn(i64) -> i64, but a body with an
+        // extra integer param must never read the thunk's leftover ctx).
+        result = ember_call_i64_i64(a->entry, ctx, a->arg, 0);
         ctx->has_checkpoint = false;
     }
+    // Normal AND trapped exit: hand the joiner back its complete state (catch
+    // stack, checkpoint, depth limit, GC chain head). Budget stays charged.
     restore_state(ctx, saved);
-    {
-        std::lock_guard<std::mutex> g(slot->done_lock);
-        slot->result      = result;
-        slot->trapped     = trapped;
-        slot->trap_reason = reason;
-        slot->done        = true;
-    }
-    slot->done_cv.notify_all();
+    // The worker no longer executes script code: release its hot-reload pin.
+    hot_reload_external_unpin(a->reload_pin);
+    a->reload_pin = 0;
+    t_running_slot = nullptr;
+    tls_worker_context = nullptr;
+    publish_done(slot, result, trapped, reason);
+    a->live->fetch_sub(1, std::memory_order_acq_rel);
     ctx->call_mutex.unlock();
 }
 
-// ── Keyed worker (§6.5, §6.6, §9.8, §10.3, §12.4) ──────────────────────────
-// Captures shared_ptr<ModuleInstance> (shared lifetime ownership) so the
-// instance + its borrowed dispatch record / provider / entry table stay alive
-// for the worker's whole execution. Owns its OWN context_t (§6.6: each
-// independently entered OS thread owns its own context). Re-resolves the
-// logical handle at EXECUTION time through the GUARDED CORE keyed-call API
-// (ember_call_keyed_i64_by_slot) — the core API establishes the current-
-// runtime TLS, the recoverable checkpoint, the reload/generation guard, and
-// cleans up on every normal AND trapped exit. The raw ember_keyed_reentry_i64
-// thunk does NONE of those and MUST NOT be used here (task constraint).
-//
-// The ThreadSlot* is valid for the worker's lifetime: the shared_ptr<ModuleInstance>
-// keeps ext_state (and thus the ThreadRuntimeState + the threads vector + this
-// slot) alive. The host retires the slot only AFTER joining (which waits for
-// done), so the slot is never reset while the worker is still executing.
-static void thread_worker_keyed(std::shared_ptr<ModuleInstance> inst,
-                                int64_t logical_handle, int64_t arg,
-                                ThreadRuntimeState::WorkerGate* gate,
-                                ThreadSlot* slot) {
+static void thread_worker_legacy(LegacyWorkerArgs args) {
+    run_on_big_stack(&legacy_worker_body, &args);
+}
+
+// F186: the keyed core reports a trap through CallResult::reason, formatted
+// "<trap_reason_str(reason)>" or "<trap_reason_str(reason)>: <detail>" (it has
+// already reset_for_call()'d the context, so ctx.last_trap is gone). Recover
+// the TrapReason from that prefix so thread_trap_reason reports it.
+static int trap_reason_from_call_reason(const std::string& r) {
+    for (int i = 1; i <= int(TrapReason::KeyedDispatchPadding); ++i) {
+        const char* name = trap_reason_str(TrapReason(i));
+        const size_t n = std::strlen(name);
+        if (r.size() >= n && r.compare(0, n, name) == 0 && (r.size() == n || r[n] == ':'))
+            return i;
+    }
+    return 0;
+}
+
+struct KeyedWorkerArgs {
+    std::shared_ptr<ModuleInstance> inst;
+    int64_t logical_handle;
+    int64_t arg;
+    ThreadRuntimeState::WorkerGate* gate;
+    ThreadSlot* slot;
+    std::atomic<int64_t>* live;
+    ThreadRuntimeState* state;   // budget pool reserve/refund (kept alive by inst)
+    int32_t max_call_depth;
+};
+
+static void keyed_worker_body(void* p) {
+    auto* a = static_cast<KeyedWorkerArgs*>(p);
+    ThreadSlot* slot = a->slot;
+    t_running_slot = slot;
     // If a test gate is installed, block here BEFORE resolving the entry — so
     // a test can deterministically publish a replacement between spawn and
     // the worker's execution-time resolution (§12.4).
-    if (gate && gate->enabled) {
-        std::unique_lock<std::mutex> lk(gate->mtx);
-        gate->cv.wait(lk, [&] { return gate->open.load(); });
+    if (a->gate && a->gate->enabled) {
+        std::unique_lock<std::mutex> lk(a->gate->mtx);
+        a->gate->cv.wait(lk, [&] { return a->gate->open.load(); });
     }
 
+    const int32_t depth_budget = depth_budget_for(safety::stack_headroom_bytes());
     // The worker owns its own context (§6.6). No shared call_mutex.
     context_t ctx;
-    ctx.budget_remaining = 1'000'000'000LL;
-    ctx.max_call_depth   = 64;
+    // F94/R6: no fresh hard-coded budget per worker. Every keyed worker of
+    // this runtime draws from ONE shared pool (ThreadRuntimeState::
+    // keyed_worker_budget_pool, host-settable). Its share is RESERVED here,
+    // atomically, before it runs (so concurrent workers can never together
+    // exceed the pool) and the unused part is refunded when it finishes.
+    const int64_t reserved = a->state->reserve_worker_budget();
+    ctx.budget_remaining = reserved;
+    ctx.max_call_depth   = a->max_call_depth < depth_budget ? a->max_call_depth : depth_budget;
 
     int64_t result  = 0;
     bool    trapped = false;
@@ -254,39 +429,84 @@ static void thread_worker_keyed(std::shared_ptr<ModuleInstance> inst,
     // acquires the generation guard, establishes the checkpoint, and cleans
     // everything up on normal AND trapped exit. The raw thunk would skip all
     // of this and let keyed natives select legacy globals (the bug).
-    DispatchKeyAdapter adapter(inst->provider);
-    auto cr = ember_call_keyed_i64_by_slot(*inst, uint32_t(logical_handle),
-                                           ctx, arg, adapter);
-    if (cr.ok) {
-        result = cr.value;
-    } else if (cr.trapped) {
-        trapped = true;
-        // Extract the trap reason from the structured reason string; the core
-        // API already reset ctx via reset_for_call. We record a generic reason
-        // code (the structured reason string is the authoritative diagnostic).
-        reason = int(ctx.last_trap);  // reset_for_call clears this, but the
-        // structured cr.reason carries the trap name.
-    }
-    // On a pre-entry failure (provider unavailable, resolve failed), cr.ok is
-    // false and cr.trapped is false: result stays 0, trapped stays false. The
-    // structured cr.reason carries the diagnostic (not stored on the slot,
-    // but the join returns 0 / a failure indicator).
-
+    tls_worker_context = &ctx;
     {
-        std::lock_guard<std::mutex> g(slot->done_lock);
-        slot->result      = trapped ? TRAP_SENTINEL : result;
-        slot->trapped     = trapped;
-        slot->trap_reason = reason;
-        slot->done        = true;
+        DispatchKeyAdapter adapter(a->inst->provider);
+        auto cr = ember_call_keyed_i64_by_slot(*a->inst, uint32_t(a->logical_handle),
+                                               ctx, a->arg, adapter);
+        if (cr.ok) {
+            result = cr.value;
+        } else if (cr.trapped) {
+            trapped = true;
+            reason = trap_reason_from_call_reason(cr.reason);
+        }
+        // On a pre-entry failure (provider unavailable, resolve failed), cr.ok
+        // is false and cr.trapped is false: result stays 0, trapped stays
+        // false. The structured cr.reason carries the diagnostic.
     }
-    slot->done_cv.notify_all();
-    // The shared_ptr<ModuleInstance> is released when this function returns
-    // (the thread's internal copy is destroyed after the function returns).
-    // If this was the last reference, ModuleInstance is destroyed, which
-    // releases ext_state and triggers ThreadRuntimeState's destructor — which
-    // detaches this thread (it cannot join itself). The worker has already
-    // published done=true, so the host's join (if any) completed or will
-    // complete via the destructor's join of non-current threads.
+    tls_worker_context = nullptr;
+    // Normal, trapped and pre-entry-failure exits alike: refund what is left
+    // of the reservation (clamped to [0, reserved]).
+    a->state->refund_worker_budget(reserved, ctx.budget_remaining);
+
+    t_running_slot = nullptr;
+    publish_done(slot, trapped ? TRAP_SENTINEL : result, trapped, reason);
+    a->live->fetch_sub(1, std::memory_order_acq_rel);
+}
+
+// ── Keyed worker (§6.5, §6.6, §9.8, §10.3, §12.4) ──────────────────────────
+// Captures shared_ptr<ModuleInstance> (shared lifetime ownership) so the
+// instance + its borrowed dispatch record / provider / entry table stay alive
+// for the worker's whole execution. Owns its OWN context_t (§6.6: each
+// independently entered OS thread owns its own context). Re-resolves the
+// logical handle at EXECUTION time through the GUARDED CORE keyed-call API
+// (ember_call_keyed_i64_by_slot). The body runs on a big stack (F95).
+//
+// The ThreadSlot* is valid for the worker's lifetime: the shared_ptr<ModuleInstance>
+// keeps ext_state (and thus the ThreadRuntimeState + the threads vector + this
+// slot) alive. The host retires the slot only AFTER joining (which waits for
+// done), so the slot is never reset while the worker is still executing.
+static void thread_worker_keyed(KeyedWorkerArgs args) {
+    run_on_big_stack(&keyed_worker_body, &args);
+    // The shared_ptr<ModuleInstance> in `args` is released when this function
+    // returns. If this was the last reference, ModuleInstance is destroyed,
+    // which releases ext_state and triggers ThreadRuntimeState's destructor —
+    // which detaches this thread (it cannot join itself). The worker has
+    // already published done=true.
+}
+
+// Wait for a worker, join its OS thread and retire the slot (keyed workers
+// own their own context: no call_mutex hand-off). Shared by the script's
+// keyed thread_join (F186) and the host's thread_join_keyed.
+static int64_t join_slot_no_ctx(std::recursive_mutex& setup_mutex,
+                                std::vector<std::unique_ptr<ThreadSlot>>& threads,
+                                int64_t handle) {
+    ThreadSlot* slot;
+    {
+        std::lock_guard<std::recursive_mutex> guard(setup_mutex);
+        if (handle < 1 || handle > int64_t(threads.size())) return 0;
+        auto& sptr = threads[size_t(handle - 1)];
+        slot = (sptr && sptr->in_use && !sptr->joined) ? sptr.get() : nullptr;
+        // One joiner only (claimed under the lock); never join yourself.
+        if (!slot || slot->joining || slot == t_running_slot ||
+            slot->th.get_id() == std::this_thread::get_id())
+            return 0;
+        slot->joining = true;
+    }
+    bool trapped = false;
+    int64_t result = 0;
+    {
+        std::unique_lock<std::mutex> dlk(slot->done_lock);
+        slot->done_cv.wait(dlk, [&] { return slot->done; });
+        trapped = slot->trapped;
+        result  = slot->result;
+    }
+    if (slot->th.joinable()) slot->th.join();
+    {
+        std::lock_guard<std::recursive_mutex> guard(setup_mutex);
+        slot->joined = true;
+    }
+    return trapped ? TRAP_SENTINEL : result;
 }
 
 extern "C" {
@@ -300,6 +520,8 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
     // the slot is allocated. The weak_ptr lives on the TLS runtime's
     // ThreadRuntimeState; st does not carry it.
     std::shared_ptr<ModuleInstance> inst_sp;
+    void* entry = nullptr;
+    uint64_t reload_pin = 0;
     if (st.keyed) {
         ModuleInstance* rt = ember_current_keyed_runtime();
         if (!rt || !rt->ext_state) return 0;
@@ -310,11 +532,20 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
     } else {
         // Legacy path: resolve the entry now (the legacy worker caches it).
         if (!*st.ctx_pp || !*st.dispatch_base_pp || *st.slot_count_p <= 0) return 0;
-        void* entry = resolve_entry_legacy(handle, *st.dispatch_base_pp, *st.slot_count_p);
-        if (!entry) return 0;
+        // F68: the worker may run after the spawning outer call (and its host
+        // ExecutionGuard) returned. Pin BEFORE resolving, so the cached entry's
+        // page cannot be reclaimed until the worker is done with it.
+        reload_pin = hot_reload_external_pin();
+        entry = resolve_entry_legacy(handle, *st.dispatch_base_pp, *st.slot_count_p);
+        if (!entry) { hot_reload_external_unpin(reload_pin); return 0; }
     }
 
-    std::lock_guard<std::recursive_mutex> guard(*st.setup_mutex);
+    std::unique_lock<std::recursive_mutex> guard(*st.setup_mutex);
+    // Bound concurrently-unfinished workers (threads + reserved stacks).
+    if (st.live_workers->load(std::memory_order_acquire) >= kMaxLiveWorkers) {
+        hot_reload_external_unpin(reload_pin);
+        return 0;
+    }
 
     int64_t idx;
     ThreadSlot* raw;
@@ -324,13 +555,14 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
         (*st.threads)[size_t(idx - 1)] = std::make_unique<ThreadSlot>();
         raw = (*st.threads)[size_t(idx - 1)].get();
     } else {
-        if (st.threads->size() >= (size_t(1) << 20)) return 0;
+        if (st.threads->size() >= (size_t(1) << 20)) { hot_reload_external_unpin(reload_pin); return 0; }
         st.threads->push_back(std::make_unique<ThreadSlot>());
         idx = int64_t(st.threads->size());
         raw = st.threads->back().get();
     }
     raw->in_use  = true;
     raw->joined  = false;
+    raw->joining = false;
     raw->done    = false;
     raw->trapped = false;
     raw->trap_reason = 0;
@@ -338,20 +570,25 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
     raw->logical_handle = handle;
     raw->arg     = arg;
 
+    st.live_workers->fetch_add(1, std::memory_order_acq_rel);
     try {
         if (st.keyed) {
             // Pass the test gate (if installed) so the worker blocks before
             // resolving — enables deterministic delayed-replacement tests.
             ThreadRuntimeState::WorkerGate* gate = nullptr;
             ModuleInstance* rt = ember_current_keyed_runtime();
-            if (rt && rt->ext_state) gate = rt->ext_state->thread.worker_gate.get();
-            raw->th = std::thread(thread_worker_keyed, inst_sp, handle, arg, gate, raw);
+            ThreadRuntimeState& ts = rt->ext_state->thread;
+            gate = ts.worker_gate.get();
+            KeyedWorkerArgs ka{inst_sp, handle, arg, gate, raw, st.live_workers,
+                               &ts, ts.keyed_worker_max_call_depth};
+            raw->th = std::thread(thread_worker_keyed, std::move(ka));
         } else {
-            void* entry = resolve_entry_legacy(handle, *st.dispatch_base_pp, *st.slot_count_p);
-            context_t* ctx  = *st.ctx_pp;
-            raw->th = std::thread(thread_worker_legacy, entry, ctx, arg, raw);
+            LegacyWorkerArgs la{entry, *st.ctx_pp, arg, raw, reload_pin, st.live_workers};
+            raw->th = std::thread(thread_worker_legacy, la);
         }
     } catch (const std::exception&) {
+        st.live_workers->fetch_sub(1, std::memory_order_acq_rel);
+        hot_reload_external_unpin(reload_pin);
         raw->in_use = false;
         (*st.threads)[size_t(idx - 1)].reset();
         st.free_ids->push_back(idx);
@@ -363,13 +600,25 @@ static int64_t n_thread_spawn(int64_t handle, int64_t arg) {
 static int64_t n_thread_join(int64_t handle) {
     StoreView st = select_store();
     if (!st.valid) return 0;  // keyed fail-closed
+    // F186: keyed workers own their own context (s.ctx is always null on the
+    // keyed path), so the legacy call_mutex hand-off below does not apply and
+    // used to make every keyed script join return 0 without waiting.
+    if (st.keyed) return join_slot_no_ctx(*st.setup_mutex, *st.threads, handle);
     ThreadSlot* s;
     {
         std::lock_guard<std::recursive_mutex> guard(*st.setup_mutex);
         if (!*st.ctx_pp) return 0;
         s = raw_slot(st, handle);
+        // Claim the join atomically (under setup_mutex): a second concurrent
+        // joiner, or a thread joining its own handle (which would wait on
+        // itself forever), gets 0 instead of racing on std::thread::join. The
+        // worker body runs on its own big-stack thread, so "self" is the slot
+        // whose body is running on this OS thread (t_running_slot).
+        if (!s || s->joining || s == t_running_slot ||
+            s->th.get_id() == std::this_thread::get_id())
+            return 0;
+        s->joining = true;
     }
-    if (!s) return 0;
 
     // Legacy in-context-thread model: the worker shares the host's context_t
     // and locks call_mutex around its ember_call. The caller of thread_join
@@ -380,7 +629,26 @@ static int64_t n_thread_join(int64_t handle) {
     // Ownership-explicit: we unlock what the caller (the enclosing ember_call
     // for the script function calling thread_join) locked, and re-lock before
     // returning so the caller's call_mutex invariant is preserved.
+    //
+    // JOINER-SIDE ISOLATION (R1/R2): while call_mutex is released, ANY thread
+    // on this context may take it next — not necessarily the worker we wait
+    // for, and hand-offs are not LIFO (main joins T, worker X takes the lock
+    // and joins Y, T finishes, main relocks first). Whatever state the last
+    // holder left is therefore not ours, so the joiner snapshots its own
+    // complete per-stack state (catch stack, checkpoint, call depth/limit,
+    // GC chain head — ContextSwitchState, fixed storage, cannot fail) and
+    // last_error before unlocking and reinstates it after relocking. Budget
+    // stays shared (not restored). While blocked, its shadow-stack chain is
+    // published on ctx->gc_blocked_joiners so the collector of whichever
+    // thread runs next still roots this joiner's frames.
     context_t* ctx = *st.ctx_pp;
+    ContextSwitchState joiner_state;   // ~17 KiB on this stack; save() fills it
+    joiner_state.save(ctx);
+    std::string joiner_err;
+    joiner_err.swap(ctx->last_error);  // noexcept: no allocation in a native
+    gc::GcParkedChain blocked_node;
+    blocked_node.head = ctx->gc_frame_head;
+    link_blocked_joiner(ctx, &blocked_node);   // under call_mutex
     ctx->call_mutex.unlock();
     bool trapped = false;
     int64_t result = 0;
@@ -392,6 +660,9 @@ static int64_t n_thread_join(int64_t handle) {
     }
     if (s->th.joinable()) s->th.join();
     ctx->call_mutex.lock();
+    unlink_blocked_joiner(ctx, &blocked_node);  // under call_mutex
+    joiner_state.restore(ctx);
+    ctx->last_error.swap(joiner_err);
     // Mark the slot as joined (the std::thread is now non-joinable). Keep
     // in_use=true so thread_trap_reason (called by the script AFTER join) can
     // still read the slot's trap_reason. The slot is NOT recycled to the free
@@ -416,11 +687,27 @@ static int64_t n_thread_trap_reason(int64_t handle) {
 
 } // extern "C"
 
+// K5 (R7): the entry is invoked through the FIXED host thunk
+// ember_call_i64(entry, ctx, arg), so the handle parameter carries a RECORDED
+// signature: sema then accepts exactly a fn(i64) -> i64 handle. A bare `fn`
+// slot also admitted any scalar-safe handle (up to 4 int/float params, float
+// or void return), whose extra params / return then read whatever host
+// registers the thunk left (e.g. the context_t* in x1) — an info leak and a
+// garbage result. Cross-module handles (another module's slot space) are
+// rejected by the same rule.
+static Type entry_handle_param() {
+    Type t = type_i64();
+    t.is_fn_handle = true;
+    t.has_recorded_sig = true;
+    t.recorded_params.push_back(std::make_shared<Type>(type_i64()));
+    t.recorded_ret = std::make_shared<Type>(type_i64());
+    return t;
+}
+
 void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     BindingBuilder b;
     Type T = type_i64();
-    Type fn_param = type_i64();
-    fn_param.is_fn_handle = true;
+    const Type fn_param = entry_handle_param();   // exactly fn(i64) -> i64 (K5)
     b.add("thread_spawn",        T, {fn_param, type_i64()},        (void*)&n_thread_spawn);
     b.add("thread_join",         type_i64(), {T},                  (void*)&n_thread_join);
     b.add("thread_trap_reason",  type_i64(), {T},                  (void*)&n_thread_trap_reason);
@@ -463,6 +750,29 @@ bool thread_init_keyed(ember::ModuleInstance& inst) {
     } catch (const std::bad_weak_ptr&) {
         return false;  // not make_shared-managed -> keyed threads unavailable
     }
+    // TC62: the instance must carry a published dispatch record whose mode is
+    // the instance's own BEFORE any keyed state is published (a refused init
+    // leaves keyed_mode off, so every keyed thread native keeps failing
+    // closed). An Identity instance gets its record assembled here (idempotent,
+    // serialized in the engine); a Keyed instance must already carry the
+    // host-built keyed record — assemble_identity_dispatch_record refuses to
+    // build an identity record over it (F130), and it is a stub returning
+    // false on every target without keyed execution (all but GNU x86-64
+    // non-Linux, engine.cpp: arm64, Linux x86-64, WASM), so init fails closed
+    // there for an instance with no record. The return value used to be
+    // ignored, which reported success for a Keyed instance with no record.
+    if (__atomic_load_n(&inst.record.physical_slots, __ATOMIC_ACQUIRE) == nullptr &&
+        !assemble_identity_dispatch_record(inst))
+        return false;
+    if (inst.record.mode != inst.mode) return false;
+    // Entry shapes (K5/F58): the worker enters its target through
+    // ember_call_keyed_i64_by_slot, which refuses (pre-entry, fail closed) any
+    // logical slot whose recorded shape is not fn(i64) -> integer — including
+    // an UNRECORDED one. The host must therefore call record_entry_shapes (or
+    // fill ModuleCallable::host_shape) before the first keyed spawn; it may do
+    // so before or after this init (the engine updates an assembled identity
+    // record in place). Without recorded shapes every keyed worker is refused
+    // and its join returns 0.
     auto& s = inst.ext_state->thread;
     std::lock_guard<std::recursive_mutex> guard(s.setup_mutex);
     s.ctx           = nullptr;  // keyed worker owns its own context
@@ -471,8 +781,6 @@ bool thread_init_keyed(ember::ModuleInstance& inst) {
     s.instance      = &inst;
     s.instance_wp   = std::weak_ptr<ModuleInstance>(self);  // shared-ownership back-pointer
     s.keyed_mode    = true;
-    if (inst.record.physical_slots == nullptr && inst.logical_slot_count > 0)
-        assemble_identity_dispatch_record(inst);
     return true;
 }
 
@@ -490,40 +798,10 @@ int64_t thread_join_keyed(ember::ModuleInstance& inst, int64_t handle,
                           const ember::DispatchKeyAdapter& /*adapter*/) {
     if (!inst.ext_state) return 0;
     auto& s = inst.ext_state->thread;
-    ThreadSlot* slot;
-    {
-        std::lock_guard<std::recursive_mutex> guard(s.setup_mutex);
-        // Direct slot lookup on this runtime's thread state (no StoreView
-        // temporary needed: we have the state reference directly).
-        if (handle < 1 || handle > int64_t(s.threads.size())) return 0;
-        auto& sptr = s.threads[size_t(handle - 1)];
-        slot = (sptr && sptr->in_use && !sptr->joined) ? sptr.get() : nullptr;
-    }
-    if (!slot) return 0;
-
-    // Wait for the worker to publish done. No call_mutex — the keyed worker
-    // owns its own context (§6.6), so there is no shared-context lock to
-    // manage. Ownership-explicit: we lock/unlock only slot->done_lock.
-    bool trapped = false;
-    int64_t result = 0;
-    {
-        std::unique_lock<std::mutex> dlk(slot->done_lock);
-        slot->done_cv.wait(dlk, [&] { return slot->done; });
-        trapped = slot->trapped;
-        result  = slot->result;
-    }
-    // Join the OS thread (deterministic: the worker has published done, so
-    // join returns immediately or after the worker's final cleanup).
-    if (slot->th.joinable()) slot->th.join();
-    // Mark the slot as joined (the std::thread is now non-joinable). Keep
-    // in_use=true so any post-join query (e.g. a keyed trap_reason extension
-    // if added later) can still read the slot. The slot is cleaned up by the
-    // ThreadRuntimeState destructor (deterministic join/detach of all slots).
-    {
-        std::lock_guard<std::recursive_mutex> guard(s.setup_mutex);
-        slot->joined = true;
-    }
-    return trapped ? TRAP_SENTINEL : result;
+    // Wait-for-done + thread-join + slot-retire; no call_mutex (the keyed
+    // worker owns its own context, §6.6). Shared with the script's keyed
+    // thread_join so the two join paths cannot drift.
+    return join_slot_no_ctx(s.setup_mutex, s.threads, handle);
 }
 
 void install_worker_gate(ember::ModuleInstance& inst) {

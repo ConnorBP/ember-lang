@@ -1,0 +1,7 @@
+// expect-error: @on_tick function 't' cannot be called by the host
+// Security round 2 (TS6 / K5): hosts call @on_tick through the zero-argument
+// thunk, so a parameter would read a stray register (an i64[] header forged
+// from host pointers). Sema rejects the declaration on every backend.
+@on_tick
+fn t(a: i64[]) -> i64 { return a[0]; }
+fn main() -> i64 { return 0; }

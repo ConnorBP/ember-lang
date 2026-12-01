@@ -1,0 +1,18 @@
+// expect: 42
+// valid_fix_x86tw_try_nested_constructs — F71: the x86 IR-backend fallback
+// gate must see for-each / match / defer nested inside try AND catch bodies
+// (it did not descend into TryCatchStmt, so `--passes` / `--profile` sent
+// them to emit_x64, where a for-each over a[..] inside try read address 3).
+// Under the default backend this is a plain correctness test; under the x86
+// IR lanes it pins the fallback.
+fn boom(v: i64) -> i64 { if (v > 1) { throw v; } return v; }
+fn main() -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    let mut s: i64 = 0;
+    try { for (x in a[..]) { s = s + x; } } catch (e) { s = s + 100 * e; }
+    let mut t: i64 = 0;
+    try { t = boom(5); } catch (e) {
+        match (e) { 5 => { for (y in a[..]) { t = t + y; } } _ => { t = 99; } }
+    }
+    return s + t + 30;                  // 6 + 6 + 30
+}

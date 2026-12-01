@@ -1,12 +1,16 @@
 // invalid for sema: MULTIPLE sema errors in one function, exercising sema's
 // error-recovery (it collects every error rather than stopping at the first).
-// Four distinct faults in one body:
-//   1. reassigning a const local (line 4)
-//   2. if-condition is i64, not bool (line 5)
-//   3. operator type mismatch i64 + f32 (line 6)
-//   4. return type mismatch (the bad expression is void/bool, fn wants i64)
-// All four must be reported (sema_check prints "SEMA_ERROR (N)" with N>=3).
-// A regression where sema stopped at the first error would report only one.
+// Three distinct faults in one body, each reported:
+//   1. reassigning a const local                     (`x = 6;`)
+//   2. if-condition is i64, not bool                 (`if (x)`)
+//   3. operator type mismatch i64 + f32              (`x + 1.5f`)
+// (The return statement adds no fourth error: the mismatched operands are
+// reported once, at the operator.) Exactly three must be reported; a
+// regression where sema stopped at the first error would report only one.
+// expect-error: cannot assign to const variable 'x'
+// expect-error: if condition must be bool
+// expect-error: operator requires same-type operands (got i64 and f32)
+// expect-error-count: 3
 fn bad() -> i64 {
     const x: i64 = 5;
     x = 6;

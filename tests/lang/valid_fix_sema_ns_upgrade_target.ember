@@ -1,0 +1,11 @@
+// expect: 42
+// Security repair K1-NS-UPGRADE: the lambda param-upgrade pre-pass found the
+// callee by bare name and upgraded N::apply instead of the top-level apply,
+// so this valid call was rejected (lambda into a fn-handle param).
+namespace N { fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); } }
+fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); }
+fn main() -> i64 {
+    let k: i64 = 1;
+    let l = fn(x: i64) -> i64 { return x + k; };
+    return apply(l, 41);
+}

@@ -322,6 +322,16 @@ struct ThinBlock {
     ThinTerm term;
 };
 
+// The runtime stack-frame ceiling of ONE compiled ThinIR function: the
+// lowered frame plus every emitter-allocated value home and every byte a
+// pass / ThinIRMutation adds. Lowering refuses a lowered frame (plus its
+// known emitter homes) above it; an emitter must refuse a FINAL frame above
+// it. Script-thread / coroutine depth budgets size their per-call worst case
+// from it (plus a native reserve): a larger frame lets deep recursion overrun
+// a worker stack before the StackOverflow depth trap fires. Every producer of
+// frame bytes must stay under it.
+inline constexpr int64_t THIN_MAX_FRAME_BYTES = int64_t(128) * 1024;
+
 // The frame plan c2 computes (mirroring compile_func's layout pass) so c3
 // emits an identical prologue/epilogue without recomputing anything. All
 // offsets are ABSOLUTE rbp-negative (the same offsets compile_func allocates).

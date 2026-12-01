@@ -1,0 +1,7 @@
+// Security audit F28: a lambda that uses an enclosing `x` AND declares its
+// own `x` would have every use of the inner `x` lowered to the capture.
+fn main() -> i64 {
+    let x: i64 = 5;
+    let f = fn() -> i64 { let y = x; let x: i64 = 100; return x + y; };
+    return f();
+}

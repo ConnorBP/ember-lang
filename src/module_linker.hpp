@@ -54,6 +54,26 @@ inline std::vector<ModuleExport> build_jit_exports(const Program& prog, uint32_t
     return build_jit_exports(prog, module_id, DispatchMode::Identity);
 }
 
+// Security audit F19 / TC4: the same export table, with each export's
+// struct_fingerprints stamped from the EXPORTING module's struct layouts
+// (`structs` = that module's build_struct_layouts result). Sema compares
+// these against the importer's own layouts and rejects a cross-module call
+// or `&mod::fn` handle whose signature mentions a by-value struct with no
+// fingerprint or a different layout. The overloads above publish no
+// fingerprints, so every such call fails closed; hosts that link JIT
+// modules exporting struct-typed functions should build exports here.
+inline std::vector<ModuleExport> build_jit_exports(const Program& prog, uint32_t module_id,
+                                                    DispatchMode mode,
+                                                    const StructLayoutTable& structs) {
+    std::vector<ModuleExport> out = build_jit_exports(prog, module_id, mode);
+    for (auto& exp : out) fill_export_struct_fingerprints(exp, structs);
+    return out;
+}
+inline std::vector<ModuleExport> build_jit_exports(const Program& prog, uint32_t module_id,
+                                                    const StructLayoutTable& structs) {
+    return build_jit_exports(prog, module_id, DispatchMode::Identity, structs);
+}
+
 // Build one export per name-directory entry. v2 looks up its canonical
 // signature by slot, so aliases remain typed and duplicate names cannot shadow
 // metadata. v1 stores no signatures and remains ABI-TRUSTED UNKNOWN.
@@ -67,7 +87,15 @@ inline std::vector<ModuleExport> build_jit_exports(const Program& prog, uint32_t
 // exported - backward compat. `build_em_exports` does not itself filter; it
 // trusts the name_table it is handed (the filtering happens at EmModule
 // construction, see ember_cli's --emit-em path / the test helpers).
-inline std::vector<ModuleExport> build_em_exports(const LoadedModule& mod, uint32_t module_id) {
+//
+// R9 / RC69: an `unknown_sig` export (v1, or a slot with no recorded
+// signature) is ABI-trusted - nothing ties a caller's argument words to its
+// parameter layout. Sema refuses every call and `&mod::fn` handle that
+// targets one (K1/F4, "no recorded signature"), so listing it only lets sema
+// name the function in that diagnostic. A host that wants such slots absent
+// from the export surface passes allow_unknown_sig = false.
+inline std::vector<ModuleExport> build_em_exports(const LoadedModule& mod, uint32_t module_id,
+                                                  bool allow_unknown_sig = true) {
     std::vector<ModuleExport> out;
     out.reserve(mod.name_table.size());
     for (const auto& [name, slot] : mod.name_table) {
@@ -80,6 +108,7 @@ inline std::vector<ModuleExport> build_em_exports(const LoadedModule& mod, uint3
             exp.params = mod.signatures_by_slot[slot].params;
             exp.unknown_sig = false;
         } else {
+            if (!allow_unknown_sig) continue;
             exp.unknown_sig = true;  // v1 ABI-trusted unknown signature
         }
         out.push_back(std::move(exp));
@@ -90,9 +119,20 @@ inline std::vector<ModuleExport> build_em_exports(const LoadedModule& mod, uint3
 // Register a JIT module into the registry + return its module_id + exports.
 // `dispatch_table_base` is the DispatchTable's slots-array address (callers
 // bake it as the kind-0 base; the registry stores it for cross-module callers).
+//
+// F182 / TC67: the whole identity generation is published in one ordered step
+// (publish_module_generation): table, dispatch-slot count, and NO keyed record.
+// `dispatch_slot_count` is the number of entries in that table - the bound a
+// v5 IR CallCrossModule into this module is range-checked against. Without it
+// (the default 0) the module publishes 0, so such calls fail validation
+// closed; it never inherits the count of a previous (e.g. keyed, larger)
+// generation of the same name, which would let a caller index past the new
+// table. A host may still publish the count later via set_dispatch_slot_count.
 inline uint32_t register_jit_module(ModuleRegistry& reg, const std::string& name,
-                                    void* dispatch_table_base, std::string* err = nullptr) {
-    return reg.register_module(name, dispatch_table_base, err);
+                                    void* dispatch_table_base, std::string* err = nullptr,
+                                    int64_t dispatch_slot_count = 0) {
+    return reg.publish_module_generation(name, dispatch_table_base, dispatch_slot_count,
+                                         /*rec=*/nullptr, err);
 }
 
 // v1.0 Tier 2 cross-module handles: register a JIT module AND publish its fn
@@ -103,12 +143,15 @@ inline uint32_t register_jit_module(ModuleRegistry& reg, const std::string& name
 // lifetime, same as the dispatch table). A module registered via the plain
 // register_jit_module above does NOT publish an allowlist, so cross-module
 // handles into it trap (it did not opt into being a handle target).
+// `dispatch_slot_count` as for register_jit_module (default 0 = fail closed).
 inline uint32_t register_jit_module_with_handles(ModuleRegistry& reg, const std::string& name,
                                                   void* dispatch_table_base,
                                                   void* allowlist_base,
                                                   int64_t slot_count,
-                                                  std::string* err = nullptr) {
-    return reg.register_module(name, dispatch_table_base, err, allowlist_base, slot_count);
+                                                  std::string* err = nullptr,
+                                                  int64_t dispatch_slot_count = 0) {
+    return reg.publish_module_generation(name, dispatch_table_base, dispatch_slot_count,
+                                         /*rec=*/nullptr, err, allowlist_base, slot_count);
 }
 
 // Register a .em module: load the file, register it, apply its kind-2 relocs
@@ -122,7 +165,11 @@ inline bool link_em_file(ModuleRegistry& reg, const char* path, const std::strin
                         const EmVerifyPolicy* verify = nullptr,
                         const EmLoadPolicy* load_policy = nullptr) {
     if (!load_em_file(path, out, err, &reg, natives, verify, load_policy)) return false;
-    uint32_t id = reg.register_module(name, out.dispatch.data(), err);
+    // F182: one ordered generation publish (table + count + NO keyed record),
+    // so relinking a name that carried a keyed record unpublishes it.
+    uint32_t id = reg.publish_module_generation(name, out.dispatch.data(),
+                                                int64_t(out.dispatch.size()),
+                                                /*rec=*/nullptr, err);
     if (id == UINT32_MAX) return false;
     // X1 redesign: publish the loaded module's dispatch-table slot count so a
     // v5 IR CallCrossModule into this module range-checks meta.slot against
@@ -133,8 +180,7 @@ inline bool link_em_file(ModuleRegistry& reg, const char* path, const std::strin
     // Red 7 (§9.7): logical_slot_count falls back to this single count for an
     // identity module (no published keyed record), so the validator's
     // logical-count range check is identical to the pre-Red-7 X1 check for
-    // identity .em modules (no weakening of V5).
-    reg.set_dispatch_slot_count(id, int64_t(out.dispatch.size()));
+    // identity .em modules (no weakening of V5). (Published above.)
     return true;
 }
 
@@ -169,14 +215,11 @@ inline uint32_t register_keyed_jit_module(ModuleRegistry& reg, const std::string
                                           void* allowlist_base = nullptr,
                                           int64_t slot_count = 0,
                                           std::string* err = nullptr) {
-    uint32_t id = reg.register_module(name, dispatch_table_base, err,
-                                      allowlist_base, slot_count);
-    if (id == UINT32_MAX) return id;
-    // Publish the logical/physical counts from the record (the record carries
-    // them; the registry reads them via acquire-load for its typed accessors).
-    reg.set_dispatch_slot_count(id, int64_t(rec->logical_slot_count));
-    reg.publish_dispatch_record(id, rec);
-    return id;
+    // F182: one ordered generation publish - the new record first, then the
+    // table + counts (the record carries the logical/physical counts).
+    return reg.publish_module_generation(name, dispatch_table_base,
+                                         int64_t(rec->logical_slot_count), rec, err,
+                                         allowlist_base, slot_count);
 }
 
 // Convenience: add a module's exports to a ModuleExportTable under its alias.
@@ -189,18 +232,18 @@ inline void add_exports(ModuleExportTable& table, const std::string& alias,
 
 inline uint32_t link_em_file_v6(ModuleRegistry& reg, const std::string& name,
                                 LoadedModule& out, std::string* err = nullptr) {
-    uint32_t id = reg.register_module(name, out.dispatch.data(), err);
-    if (id == UINT32_MAX) return id;
-    if (out.is_v6 && out.v6_keyed && out.v6_record) {
-        reg.set_dispatch_slot_count(id, int64_t(out.v6_logical_slot_count));
-        reg.publish_dispatch_record(id, out.v6_record.get());
-    } else {
-        reg.set_dispatch_slot_count(id, int64_t(out.dispatch.size()));
-    }
-    return id;
+    // F182: one ordered generation publish; an identity build unpublishes any
+    // keyed record the name carried (after the table + count swap).
+    const bool keyed = out.is_v6 && out.v6_keyed && out.v6_record;
+    return reg.publish_module_generation(
+        name, out.dispatch.data(),
+        keyed ? int64_t(out.v6_logical_slot_count) : int64_t(out.dispatch.size()),
+        keyed ? out.v6_record.get() : nullptr, err);
 }
 
-inline std::vector<ModuleExport> build_em_v6_exports(const LoadedModule& mod, uint32_t module_id) {
+// `allow_unknown_sig` as for build_em_exports (RC69).
+inline std::vector<ModuleExport> build_em_v6_exports(const LoadedModule& mod, uint32_t module_id,
+                                                     bool allow_unknown_sig = true) {
     std::vector<ModuleExport> out;
     out.reserve(mod.name_table.size());
     DispatchMode mode = (mod.is_v6 && mod.v6_keyed) ? DispatchMode::Keyed : DispatchMode::Identity;
@@ -211,7 +254,10 @@ inline std::vector<ModuleExport> build_em_v6_exports(const LoadedModule& mod, ui
             exp.ret = mod.signatures_by_slot[slot].ret;
             exp.params = mod.signatures_by_slot[slot].params;
             exp.unknown_sig = false;
-        } else { exp.unknown_sig = true; }
+        } else {
+            if (!allow_unknown_sig) continue;
+            exp.unknown_sig = true;
+        }
         exp.dispatch_mode = mode;
         out.push_back(std::move(exp));
     }

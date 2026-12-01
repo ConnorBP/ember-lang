@@ -14,6 +14,7 @@
 #include "dispatch_table.hpp" // Stage B: DispatchTable (for the load-time dispatch base)
 #include "keyed_dispatch.hpp"  // Red 9: keyed_dispatch_permute_runtime (V6 keyed resolve)
 #include "module_layout.hpp"   // Red 9: ModuleDispatchRecord / validate_dispatch_record / ember_keyed_padding_trap_target / ember_resolve_keyed_dispatch
+#include "context.hpp"         // R1: context_t::MAX_CATCH_DEPTH (loaded try/catch balance)
 
 #include <algorithm>
 #include <array>
@@ -29,9 +30,30 @@
 #include <vector>
 
 #include "../thirdparty/ed25519/ed25519_ember.hpp"
+// F138: group-element decoding for trusted-key validation (vendored orlp C;
+// ge.h / fe.h carry no extern "C" guard of their own).
+extern "C" {
+#include "../thirdparty/ed25519/ge.h"
+}
+
+// F67: keyed same-module call lowering (ember_resolve_keyed_dispatch called
+// from JIT code with the route word in r15) exists only in the x86-64 IR
+// emitter, which calls C helpers with the Win64 convention — so it is live only
+// on Win64 x86-64 hosts (the same hosts that have the keyed re-entry thunks).
+// Everywhere else a keyed V6 module whose IR makes intra-module calls is
+// rejected at load instead of being miscompiled against the permuted table.
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_WASM_INTERP)
+#define EMBER_LOADER_KEYED_CALLS 1
+#else
+#define EMBER_LOADER_KEYED_CALLS 0
+#endif
 
 namespace ember {
 namespace {
+
+// RC59: both lowerings encode `yield` as a call to this native (thin_lower's
+// CallNative / the tree-walker's named native fixup; ext_coroutine binds it).
+constexpr const char* kCoroYieldNative = "__ember_coro_yield";
 
 void set_error(std::string* err, const std::string& message) noexcept {
     if (!err) return;
@@ -109,6 +131,493 @@ struct Reader {
 void write_u64_le(uint8_t* p, uint64_t v) {
     for (unsigned i = 0; i < 8; ++i)
         p[i] = static_cast<uint8_t>((v >> (i * 8)) & 0xffu);
+}
+
+uint32_t read_u32_le_at(const std::vector<uint8_t>& b, size_t off) {
+    return static_cast<uint32_t>(b[off]) |
+           static_cast<uint32_t>(b[off + 1]) << 8 |
+           static_cast<uint32_t>(b[off + 2]) << 16 |
+           static_cast<uint32_t>(b[off + 3]) << 24;
+}
+
+uint64_t read_u64_le_at(const std::vector<uint8_t>& b, size_t off) {
+    uint64_t v = 0;
+    for (unsigned i = 0; i < 8; ++i) v |= static_cast<uint64_t>(b[off + i]) << (8 * i);
+    return v;
+}
+
+// F138: a trusted key must be a canonical encoding of a point of large order.
+// orlp's ed25519_verify accepts small-order public keys; under such a key
+// [h]A takes at most 8 values, so anyone can forge a signature for any
+// message (under the identity key, (R = enc(B), S = 1) verifies everything).
+// A keyring entry that is all-zero (order 4) or 01 00..00 (identity) — e.g.
+// left by an unchecked failed key-file read — must fail the load instead of
+// silently enabling a forgeable "signed-only" mode.
+bool trusted_key_valid(const std::array<uint8_t, 32>& k) {
+    // Canonical y: y (the low 255 bits) must be < p = 2^255 - 19, i.e. NOT
+    // (k[31] & 0x7f) == 0x7f, k[30..1] == 0xff, k[0] >= 0xed.
+    bool y_ge_p = (k[31] & 0x7fu) == 0x7fu && k[0] >= 0xedu;
+    for (size_t i = 1; y_ge_p && i < 31; ++i) y_ge_p = (k[i] == 0xffu);
+    if (y_ge_p) return false;
+    ge_p3 a;
+    if (ge_frombytes_negate_vartime(&a, k.data()) != 0) return false;  // not on the curve
+    // Small order (identity / order 2 / 4 / 8): [8]A is the identity.
+    ge_p1p1 t;
+    for (int i = 0; i < 3; ++i) {
+        ge_p3_dbl(&t, &a);
+        ge_p1p1_to_p3(&a, &t);
+    }
+    uint8_t enc[32];
+    ge_p3_tobytes(enc, &a);
+    static const uint8_t kIdentity[32] = {1};
+    return std::memcmp(enc, kIdentity, sizeof(kIdentity)) != 0;
+}
+
+std::string raw_x86_rejection_message(uint32_t version) {
+    return "em_loader: format: raw x86 format v" + std::to_string(version) +
+           " rejected by default (only v5/v6 IR accepted); " +
+           "pass EmLoadPolicy{allow_raw_x86=true} for back-compat";
+}
+
+// F141: signed-only mode authenticates BEFORE parsing. Only the 8-byte
+// magic/version prefix and the fixed-position trailing signature block are
+// read here; parse_file (header, V6 metadata, function records, relocations,
+// native-binding resolution) and the V6 capability/topology validation never
+// see unauthenticated bytes. Returns false + *err when the module must be
+// rejected; true when parsing may proceed (a verified v4 module, or a header
+// too malformed to classify, which parse_file then rejects with its own
+// format error before touching anything else).
+bool signed_only_precheck(const std::vector<uint8_t>& file, const EmVerifyPolicy& verify,
+                          bool allow_raw_x86, std::string* err) {
+    if (file.size() < 8) return true;                 // parse_file: truncated header
+    const uint32_t magic = read_u32_le_at(file, 0);
+    const uint32_t version = read_u32_le_at(file, 4);
+    if (magic != EM_MAGIC) return true;               // parse_file: bad magic
+    const bool known = version == EM_VERSION_V1 || version == EM_VERSION_V2 ||
+                       version == EM_VERSION_V3 || version == EM_VERSION ||
+                       version == EM_VERSION_V5 || version == EM_VERSION_V6;
+    if (!known) return true;                          // parse_file: unsupported version
+    // The raw-x86 gate keeps its historical precedence over the signature
+    // policy (a raw-x86 module is rejected regardless of signature status).
+    const bool raw_format = version != EM_VERSION_V5 && version != EM_VERSION_V6;
+    if (raw_format && !allow_raw_x86) {
+        set_error(err, raw_x86_rejection_message(version));
+        return false;
+    }
+    if (version != EM_VERSION) {
+        // Every non-v4 version (v1/v2/v3/v5/v6) is unsigned.
+        set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
+                       std::to_string(version) + " module");
+        return false;
+    }
+    if (file.size() < uint64_t(EM_HEADER_SIZE) + EM_SIG_BLOCK_SIZE) {
+        set_error(err, "em_loader: format: v4 module has a malformed signature block (wrong trailing size)");
+        return false;
+    }
+    const size_t blk = file.size() - EM_SIG_BLOCK_SIZE;
+    if (read_u32_le_at(file, blk) != EM_SIG_MAGIC) {
+        set_error(err, "em_loader: format: bad signature-block sentinel");
+        return false;
+    }
+    if (read_u32_le_at(file, blk + 4) != blk) {
+        set_error(err, "em_loader: format: signature payload length does not match content length");
+        return false;
+    }
+    ed25519::PubKey pk{};
+    ed25519::Sig sig{};
+    std::memcpy(pk.data(), file.data() + blk + 8, EM_SIG_PUBKEY_SIZE);
+    std::memcpy(sig.data(), file.data() + blk + 8 + EM_SIG_PUBKEY_SIZE, EM_SIG_SIGNATURE_SIZE);
+    const ed25519::PubKey* trusted = nullptr;
+    for (const auto& k : verify.trusted_keys) {
+        if (std::memcmp(k.data(), pk.data(), EM_SIG_PUBKEY_SIZE) == 0) { trusted = &k; break; }
+    }
+    if (!trusted) {
+        set_error(err, "em_loader: signature: module signed by a key not in the host's trusted keyring");
+        return false;
+    }
+    if (!ed25519::verify(sig, file.data(), blk, *trusted)) {
+        set_error(err, "em_loader: signature: Ed25519 verification FAILED (module content does not match its signature; possible tampering)");
+        return false;
+    }
+    return true;
+}
+
+bool is_depth_paired_call(ThinOp op) {
+    // The calls both emitters follow with emit_depth_leave().
+    return op == ThinOp::CallNative || op == ThinOp::CallScript ||
+           op == ThinOp::CallIndirect || op == ThinOp::CallCrossModule;
+}
+
+// F124: when the host supplies runtime guard storage (EmLoadPolicy::
+// context_reg_guards), the re-emitted code must not depend on the untrusted
+// IR having placed its own guard ops. Normalize them so every execution path
+// is metered no matter what the blob carried:
+//   - depth: strip every DepthCheck and insert exactly one immediately before
+//     each call the emitters pair with a depth leave. (A hostile IR that
+//     omitted DepthCheck would otherwise drive the host context's depth
+//     NEGATIVE through the unconditional leaves, and one that duplicated it
+//     would leak depth.) This is exactly where the lowering places them.
+//   - budget: a non-positive BudgetCheck emits nothing (and in block 0 it
+//     suppresses the emitter's synthesized entry charge), so clamp every
+//     BudgetCheck cost to >= 1. Then every backward CFG edge (target laid out
+//     at or before its source — every cycle has one) and every try/catch
+//     landing block gets a cost-1 charge unless the edge's source or target
+//     block already carries a positive BudgetCheck. Together with the
+//     per-function entry charge this bounds loops, recursion fan-out and
+//     throw/catch cycles.
+void canonicalize_guards(ThinFunction& thf) {
+    for (auto& blk : thf.blocks) {
+        std::vector<ThinInstr> out;
+        out.reserve(blk.instrs.size() + 4);
+        for (auto& in : blk.instrs) {
+            if (in.op == ThinOp::DepthCheck) continue;
+            if (in.op == ThinOp::BudgetCheck && in.imm.i <= 0) in.imm.i = 1;
+            if (is_depth_paired_call(in.op)) {
+                ThinInstr dc;
+                dc.op = ThinOp::DepthCheck;
+                dc.meta.trap_reason = uint8_t(TrapReason::StackOverflow);
+                dc.loc = in.loc;
+                out.push_back(std::move(dc));
+            }
+            out.push_back(std::move(in));
+        }
+        blk.instrs = std::move(out);
+    }
+    const size_t n = thf.blocks.size();
+    std::unordered_map<uint32_t, size_t> index_of;
+    index_of.reserve(n);
+    for (size_t i = 0; i < n; ++i) index_of.emplace(thf.blocks[i].id, i);
+    auto charges = [&](size_t i) {
+        for (const auto& in : thf.blocks[i].instrs)
+            if (in.op == ThinOp::BudgetCheck && in.imm.i > 0) return true;
+        return false;
+    };
+    std::vector<uint8_t> need(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        const ThinTerm& t = thf.blocks[i].term;
+        uint32_t targets[2];
+        int nt = 0;
+        if (t.kind == TermKind::Jmp) targets[nt++] = t.target;
+        else if (t.kind == TermKind::Branch) { targets[nt++] = t.target; targets[nt++] = t.false_target; }
+        for (int k = 0; k < nt; ++k) {
+            auto it = index_of.find(targets[k]);
+            if (it == index_of.end()) continue;  // validate_thin_function rejects it
+            if (it->second <= i && !charges(i) && !charges(it->second)) need[it->second] = 1;
+        }
+        for (const auto& in : thf.blocks[i].instrs) {
+            if (in.op != ThinOp::TryCatch || in.meta.slot < 0) continue;
+            auto it = index_of.find(uint32_t(in.meta.slot));
+            if (it != index_of.end() && !charges(it->second)) need[it->second] = 1;
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (!need[i]) continue;
+        auto& instrs = thf.blocks[i].instrs;
+        size_t pos = 0;  // after any landing-pad CatchEntry (it must stay first)
+        while (pos < instrs.size() && instrs[pos].op == ThinOp::CatchEntry) ++pos;
+        ThinInstr bc;
+        bc.op = ThinOp::BudgetCheck;
+        bc.imm.i = 1;
+        bc.meta.trap_reason = uint8_t(TrapReason::BudgetExceeded);
+        instrs.insert(instrs.begin() + std::ptrdiff_t(pos), std::move(bc));
+    }
+}
+
+// R1 (F124 follow-up): loaded IR re-emitted with the context register gets
+// live try/catch machinery (TryCatch pushes a catch buffer holding this
+// frame's SP/FP/LR + landing PC into context_t, CatchCleanup pops, Throw
+// longjmps to the innermost buffer). Untrusted IR must therefore keep the
+// handler stack balanced: an unmatched CatchCleanup drives catch_depth below
+// the caller's handlers (AArch64 Throw then restores SP/PC from
+// catch_bufs[-2]), and a Return with a handler still open leaves a buffer
+// that points into a dead frame (a later throw longjmps into it).
+//
+// Abstract interpretation over the CFG from the entry block, tracking the
+// number of handlers THIS function has open (relative depth d):
+//   - TryCatch: the landing block (meta.slot) is entered at d (a throw pops
+//     the handler before jumping), then d + 1 (capped at MAX_CATCH_DEPTH);
+//   - CatchCleanup: pops imm (the emitters read imm <= 0 as 1); it must not
+//     pop handlers this function did not open (pops <= d);
+//   - Throw: never falls through (it lands in a handler, an edge already
+//     modelled by that handler's TryCatch, or traps);
+//   - every block must be entered at one consistent depth (merge points,
+//     loop back-edges, landing pads), and every Return must be at d == 0.
+// Runs after validate_thin_function (block ids are a permutation, every
+// Jmp/Branch/TryCatch target is in range, landing pads start with CatchEntry
+// and are never jumped to).
+bool validate_catch_balance(const ThinFunction& thf, std::string& why) {
+    const size_t n = thf.blocks.size();
+    std::vector<size_t> index_of(n, 0);
+    for (size_t i = 0; i < n; ++i) index_of[thf.blocks[i].id] = i;
+    std::vector<int32_t> depth_in(n, -1);
+    std::vector<size_t> work;
+    auto enter = [&](uint32_t id, int32_t d) -> bool {
+        const size_t bi = index_of[id];
+        if (depth_in[bi] < 0) { depth_in[bi] = d; work.push_back(bi); return true; }
+        if (depth_in[bi] == d) return true;
+        why = "block " + std::to_string(id) + " is reached with " + std::to_string(depth_in[bi]) +
+              " and with " + std::to_string(d) + " open try handlers";
+        return false;
+    };
+    if (!enter(0, 0)) return false;
+    while (!work.empty()) {
+        const size_t bi = work.back();
+        work.pop_back();
+        const ThinBlock& blk = thf.blocks[bi];
+        int32_t d = depth_in[bi];
+        bool falls_through = true;
+        for (const auto& in : blk.instrs) {
+            if (in.op == ThinOp::TryCatch) {
+                if (d >= context_t::MAX_CATCH_DEPTH) {
+                    why = "try handlers nested deeper than MAX_CATCH_DEPTH in block " + std::to_string(blk.id);
+                    return false;
+                }
+                if (!enter(uint32_t(in.meta.slot), d)) return false;
+                ++d;
+            } else if (in.op == ThinOp::CatchCleanup) {
+                const int64_t pops = in.imm.i > 0 ? in.imm.i : 1;
+                if (pops > d) {
+                    why = "CatchCleanup in block " + std::to_string(blk.id) + " pops " +
+                          std::to_string(pops) + " handler(s) with only " + std::to_string(d) +
+                          " opened by this function";
+                    return false;
+                }
+                d -= int32_t(pops);
+            } else if (in.op == ThinOp::Throw) {
+                falls_through = false;
+                break;
+            }
+        }
+        if (!falls_through) continue;
+        const ThinTerm& t = blk.term;
+        if (t.kind == TermKind::Jmp) {
+            if (!enter(t.target, d)) return false;
+        } else if (t.kind == TermKind::Branch) {
+            if (!enter(t.target, d) || !enter(t.false_target, d)) return false;
+        } else if (t.kind == TermKind::Return && d != 0) {
+            why = "block " + std::to_string(blk.id) + " returns with " + std::to_string(d) +
+                  " try handler(s) still open";
+            return false;
+        }
+    }
+    return true;
+}
+
+// R6 / R2 (K5, XK-IR-CALL-LAYOUT): the recorded per-function signature is
+// what hosts check before calling an entry (signatures_by_slot), what
+// cross-module callers marshal against (build_em_exports) and what this
+// module's own call sites were compiled for. For an IR function it is only
+// file metadata until it is bound to the deserialized IR: the IR's parameter
+// list, return type and struct-return shape are what the re-emitted code
+// actually reads.
+bool ir_void_type(const Type* t) { return t == nullptr || t->is_void(); }
+
+bool ir_same_type(const Type* a, const Type& b) {
+    if (ir_void_type(a) || b.is_void()) return ir_void_type(a) && b.is_void();
+    return canonical_type_same(*a, b);
+}
+
+// A by-value struct return (the lowering's returns_struct_by_ptr case: a
+// registered struct; struct types carry Prim::Void, opaque handles such as
+// `string` carry a scalar prim).
+bool ir_by_value_struct(const Type& t) {
+    return !t.struct_name.empty() && t.prim == Prim::Void && !t.is_slice &&
+           t.array_len == 0 && !t.is_fn_handle;
+}
+
+bool ir_signature_matches(const ThinFunction& thf, const EmSignature& sig, std::string& why) {
+    size_t n = 0;
+    for (const auto& p : thf.frame.params) {
+        if (p.ty == nullptr) continue;  // the __struct_ret_ptr sentinel (never spilled as a param)
+        if (n >= sig.params.size()) {
+            why = "the IR takes more parameters than its recorded signature (" +
+                  std::to_string(sig.params.size()) + ")";
+            return false;
+        }
+        if (!canonical_type_same(*p.ty, sig.params[n])) {
+            why = "IR parameter " + std::to_string(n) + " has type " + p.ty->to_string() +
+                  ", recorded signature says " + sig.params[n].to_string();
+            return false;
+        }
+        ++n;
+    }
+    if (n != sig.params.size()) {
+        why = "the IR takes " + std::to_string(n) + " parameter(s), recorded signature says " +
+              std::to_string(sig.params.size());
+        return false;
+    }
+    if (!ir_same_type(thf.ret_type, sig.ret)) {
+        why = "the IR returns " + (thf.ret_type ? thf.ret_type->to_string() : std::string("void")) +
+              ", recorded signature says " + sig.ret.to_string();
+        return false;
+    }
+    if (thf.frame.returns_struct_by_ptr && !ir_by_value_struct(sig.ret)) {
+        why = "the IR returns through a hidden struct pointer but the recorded return type is " +
+              sig.ret.to_string();
+        return false;
+    }
+    return true;
+}
+
+// An argument of type `arg` may bind a parameter of type `param`: the same
+// canonical type, or any function handle passed to a BARE `fn` parameter (no
+// recorded signature: the K1 "any fn" escape hatch — both are one handle
+// word, and every call through the bare fn is still checked by the callee's
+// own CallIndirect allowlist).
+bool arg_binds_param(const Type& arg, const Type& param) {
+    if (canonical_type_same(arg, param)) return true;
+    return param.is_fn_handle && !param.has_recorded_sig && arg.is_fn_handle;
+}
+
+// A CallScript's argument list (in.args / in.arg_types, parallel; a slice or
+// lambda argument is two entries, {ptr, len} / {slot, env}; a struct-
+// returning callee takes the hidden destination as entry 0) and its declared
+// return type must match the callee's bound signature exactly. Otherwise
+// e.g. two integers become a slice {ptr, len} in the callee.
+bool call_site_matches(const ThinInstr& in, const EmSignature& callee, bool callee_ret_struct,
+                       std::string& why) {
+    if (in.arg_types.size() != in.args.size()) {
+        why = "call site carries " + std::to_string(in.arg_types.size()) + " argument type(s) for " +
+              std::to_string(in.args.size()) + " argument word(s)";
+        return false;
+    }
+    size_t i = 0;
+    if (callee_ret_struct) {
+        if (in.args.empty()) { why = "struct-returning callee but the call passes no destination"; return false; }
+        i = 1;  // hidden destination
+    }
+    size_t n = 0;
+    while (i < in.args.size()) {
+        const Type* t = in.arg_types[i];
+        if (t == nullptr) { why = "argument " + std::to_string(n) + " has no type"; return false; }
+        if (n >= callee.params.size()) {
+            why = "call passes more arguments than the callee's " + std::to_string(callee.params.size());
+            return false;
+        }
+        if (!arg_binds_param(*t, callee.params[n])) {
+            why = "argument " + std::to_string(n) + " is " + t->to_string() + ", callee parameter is " +
+                  callee.params[n].to_string();
+            return false;
+        }
+        const size_t words = (t->is_slice || t->is_lambda) ? 2 : 1;
+        if (in.args.size() - i < words) { why = "pair argument " + std::to_string(n) + " is missing its second word"; return false; }
+        i += words;
+        ++n;
+    }
+    if (n != callee.params.size()) {
+        why = "call passes " + std::to_string(n) + " argument(s), callee takes " +
+              std::to_string(callee.params.size());
+        return false;
+    }
+    if (!ir_same_type(in.ret_type, callee.ret)) {
+        why = "call expects " + (in.ret_type ? in.ret_type->to_string() : std::string("void")) +
+              ", callee returns " + callee.ret.to_string();
+        return false;
+    }
+    return true;
+}
+
+// R2 (CallIndirect): the K1 bare-fn scalar class — at most 4 parameters, each
+// a plain integer/bool/float (no handles, slices, strings, structs, arrays),
+// and a plain scalar or void return with no hidden struct pointer. Within the
+// class a word-layout mismatch can only misread scalars, never forge a
+// pointer.
+bool ir_plain_scalar(const Type* t) {
+    return t && !t->is_slice && !t->is_lambda && t->array_len == 0 && t->struct_name.empty() &&
+           !t->is_fn_handle && (t->is_int() || t->is_bool() || t->is_float());
+}
+
+bool sig_scalar_safe(const EmSignature& sig, bool ret_struct) {
+    if (ret_struct || sig.params.size() > 4) return false;
+    for (const Type& p : sig.params)
+        if (!ir_plain_scalar(&p)) return false;
+    return sig.ret.is_void() || ir_plain_scalar(&sig.ret);
+}
+
+bool site_scalar_safe(const ThinInstr& in) {
+    if (in.args.size() > 4 || in.arg_types.size() != in.args.size()) return false;
+    for (const Type* t : in.arg_types)
+        if (!ir_plain_scalar(t)) return false;
+    return ir_void_type(in.ret_type) || ir_plain_scalar(in.ret_type);
+}
+
+// A synthetic lambda body takes its capture environment as a hidden first
+// parameter (`__env`) and dereferences it. Loaded code never reaches one
+// through CallIndirect (lambda values are not serializable, and a plain
+// handle call would hand it an attacker-chosen integer as the env pointer).
+bool ir_lambda_body(const ThinFunction& thf) {
+    for (const auto& p : thf.frame.params) {
+        if (p.ty == nullptr) continue;
+        return p.name == "__env";
+    }
+    return false;
+}
+
+// F174 (K2 loader side): a TOP-LEVEL slice/lambda global addressed by a
+// pair-typed LoadGlobal/StoreGlobal. Its header in the serialized globals
+// image is untrusted file data: honest bounds-checked `s[k]` IR indexes the
+// region the header names, so the header must be validated before the module
+// can run. `elem_size` is the canonical element size (0 = unknown).
+struct GlobalPairRef {
+    uint32_t addend = 0;
+    bool is_slice = false;
+    uint64_t elem_size = 0;
+};
+
+bool validate_global_pair_headers(const std::vector<uint8_t>& image,
+                                  const std::vector<GlobalPairRef>& refs, std::string* err) {
+    const uint64_t size = image.size();
+    struct Range { uint64_t lo, hi; };
+    std::vector<Range> headers;
+    headers.reserve(refs.size());
+    for (const auto& r : refs) {
+        // validate_thin_function already bounded addend + 16 <= size.
+        if (uint64_t(r.addend) + 16 > size) {
+            set_error(err, "em_loader: globals: slice/lambda header outside the globals block");
+            return false;
+        }
+        headers.push_back({r.addend, uint64_t(r.addend) + 16});
+    }
+    for (const auto& r : refs) {
+        const uint64_t w0 = read_u64_le_at(image, r.addend);
+        const uint64_t w1 = read_u64_le_at(image, size_t(r.addend) + 8);
+        if (!r.is_slice) {
+            // A lambda global's env word is an ABSOLUTE GC heap pointer; no
+            // honest serialized image carries one (captureless lambdas fold to
+            // {slot, 0}), and a forged one aims the callee's capture accesses
+            // at arbitrary memory.
+            if (w1 != 0) {
+                set_error(err, "em_loader: globals: lambda global at offset " + std::to_string(r.addend) +
+                               " carries a non-zero env pointer in the serialized image");
+                return false;
+            }
+            continue;
+        }
+        if (w0 == 0 && w1 == 0) continue;  // the empty slice
+        if (r.elem_size == 0) {
+            set_error(err, "em_loader: globals: slice global at offset " + std::to_string(r.addend) +
+                           " has an initialized header but its element size is unknown at load "
+                           "(cannot validate the backing region)");
+            return false;
+        }
+        // word0 is the block-RELATIVE backing offset (K2); word1 the length.
+        if (w0 > size || w1 > (size - w0) / r.elem_size) {
+            set_error(err, "em_loader: globals: slice header at offset " + std::to_string(r.addend) +
+                           " names a backing region outside the globals block");
+            return false;
+        }
+        const uint64_t lo = w0, hi = w0 + w1 * r.elem_size;
+        if (hi > lo) {
+            for (const auto& h : headers) {
+                if (lo < h.hi && h.lo < hi) {
+                    set_error(err, "em_loader: globals: slice backing region at offset " +
+                                   std::to_string(lo) + " overlaps a slice/lambda header");
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 struct ParsedFn {
@@ -191,6 +700,9 @@ struct StagedModule {
     std::shared_ptr<EmV6Metadata> v6_metadata;
     std::shared_ptr<RecordBuilderStorage> v6_record_storage;
     std::shared_ptr<ModuleDispatchRecord> v6_record;
+    std::vector<uint8_t> fn_allowlist;
+    std::vector<std::vector<uint8_t>> indirect_allowlists;
+    std::vector<uint32_t> coroutine_body_slots;  // RC59 (sorted, unique)
 
     ~StagedModule() {
         for (void* page : pages) free_executable(page);
@@ -212,6 +724,9 @@ struct StagedModule {
         v6_metadata.swap(out.v6_metadata);
         v6_record_storage.swap(out.v6_record_storage);
         v6_record.swap(out.v6_record);
+        fn_allowlist.swap(out.fn_allowlist);
+        indirect_allowlists.swap(out.indirect_allowlists);
+        coroutine_body_slots.swap(out.coroutine_body_slots);
         // This object now owns the old contents of `out`; its destructor frees
         // any old pages after the new module has been atomically assembled.
     }
@@ -268,6 +783,19 @@ bool v6_parse_name(Reader& rd, std::string& out, const char* field, std::string*
     out.assign(reinterpret_cast<const char*>(p), len);
     return true;
 }
+// Memory-exhaustion guard: a tiny file must not be able to make the parser
+// allocate `count` records it cannot possibly back with bytes. Every record of
+// a counted array occupies at least `min_record_size` bytes on disk, so reject
+// before resize() when count * min_record_size exceeds what remains.
+bool v6_count_fits(const Reader& rd, uint32_t count, uint64_t min_record_size,
+                   const char* field, std::string* err) {
+    uint64_t need = 0;
+    if (!checked_mul(count, min_record_size, need) || need > rd.remaining()) {
+        set_error(err, std::string("em_loader: v6: ") + field + " records cannot fit in file");
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 constexpr uint32_t EM_V6_MAX_CAPS = 64u;
@@ -292,11 +820,13 @@ bool parse_v6_metadata(Reader& rd, ParsedV6Meta& m, std::string* err) {
     uint32_t cap_count = 0;
     if (!rd.u32(cap_count)) { set_error(err, "em_loader: v6: truncated capability count"); return false; }
     if (cap_count > EM_V6_MAX_CAPS) { set_error(err, "em_loader: v6: capability count exceeds limit"); return false; }
+    if (!v6_count_fits(rd, cap_count, 6u, "capability", err)) return false;  // u16 id + u32 value
     m.capabilities.resize(cap_count);
     for (auto& c : m.capabilities) { if (!rd.u16(c.capability_id) || !rd.u32(c.required_value)) { set_error(err, "em_loader: v6: truncated capability entry"); return false; } }
     uint32_t domain_count = 0;
     if (!rd.u32(domain_count)) { set_error(err, "em_loader: v6: truncated domain count"); return false; }
     if (domain_count > EM_V6_MAX_DOMAINS) { set_error(err, "em_loader: v6: domain count exceeds limit"); return false; }
+    if (!v6_count_fits(rd, domain_count, 48u, "domain", err)) return false;  // 42 fixed + u16 name len + u32 slot count
     m.domains.resize(domain_count);
     for (auto& d : m.domains) {
         if (!rd.u8(d.visibility) || !rd.u8(d.calling_mode) || !rd.u64(d.abi_fingerprint) || !rd.u64(d.domain_salt) ||
@@ -309,12 +839,14 @@ bool parse_v6_metadata(Reader& rd, ParsedV6Meta& m, std::string* err) {
         uint32_t ls_count = 0;
         if (!rd.u32(ls_count)) { set_error(err, "em_loader: v6: truncated domain logical_slots count"); return false; }
         if (ls_count > EM_V6_MAX_DOM_SLOTS || ls_count != d.logical_count) { set_error(err, "em_loader: v6: domain logical_slots count mismatch"); return false; }
+        if (!v6_count_fits(rd, ls_count, 4u, "domain logical_slot", err)) return false;
         d.logical_slots.resize(ls_count);
         for (auto& s : d.logical_slots) { if (!rd.u32(s)) { set_error(err, "em_loader: v6: truncated domain logical_slot"); return false; } }
     }
     uint32_t route_count = 0;
     if (!rd.u32(route_count)) { set_error(err, "em_loader: v6: truncated route count"); return false; }
     if (route_count > EM_V6_MAX_ROUTES || route_count != m.logical_slot_count) { set_error(err, "em_loader: v6: route count != logical_slot_count"); return false; }
+    if (!v6_count_fits(rd, route_count, 24u, "route", err)) return false;  // 22 fixed + u16 name len
     m.logical_routes.resize(route_count);
     for (auto& r : m.logical_routes) {
         if (!rd.u32(r.logical_slot) || !rd.u32(r.domain_index) || !rd.u32(r.ordinal) ||
@@ -324,6 +856,7 @@ bool parse_v6_metadata(Reader& rd, ParsedV6Meta& m, std::string* err) {
     uint32_t phys_count = 0;
     if (!rd.u32(phys_count)) { set_error(err, "em_loader: v6: truncated physical entry count"); return false; }
     if (phys_count > EM_V6_MAX_PHYS || phys_count != m.physical_slot_count) { set_error(err, "em_loader: v6: physical entry count != physical_slot_count"); return false; }
+    if (!v6_count_fits(rd, phys_count, 31u, "physical entry", err)) return false;  // 27 fixed + 2x u16 name len
     m.physical_entries.resize(phys_count);
     for (auto& p : m.physical_entries) {
         if (!rd.u32(p.physical_slot) || !rd.u64(p.abi_fingerprint) || !rd.u8(p.visibility) || !rd.u8(p.calling_mode)) { set_error(err, "em_loader: v6: truncated physical entry"); return false; }
@@ -337,6 +870,7 @@ bool parse_v6_metadata(Reader& rd, ParsedV6Meta& m, std::string* err) {
     uint32_t pad_count = 0;
     if (!rd.u32(pad_count)) { set_error(err, "em_loader: v6: truncated padding count"); return false; }
     if (pad_count > EM_V6_MAX_PADDING) { set_error(err, "em_loader: v6: padding count exceeds limit"); return false; }
+    if (!v6_count_fits(rd, pad_count, 24u, "padding descriptor", err)) return false;  // 22 fixed + u16 name len
     m.padding_descriptors.resize(pad_count);
     for (auto& pd : m.padding_descriptors) {
         if (!rd.u32(pd.domain_index) || !rd.u32(pd.ordinal) || !rd.u32(pd.physical_slot) ||
@@ -571,6 +1105,10 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
             }
             uint32_t binding_count=0;if(!rd.u32(binding_count)){set_error(err,"em_loader: format: truncated native binding count");return false;}
             if(binding_count>MAX_RELOCS_PER_FN){set_error(err,"em_loader: limit: native binding count");return false;}
+            // Each binding needs >= 18 bytes on disk (u32 offset + u16 name len
+            // + 8-byte canonical ret type + u32 param count); reject before
+            // resize() so a tiny file cannot force a large allocation.
+            {uint64_t min_binding_bytes=0;if(!checked_mul(binding_count,18u,min_binding_bytes)||min_binding_bytes>rd.remaining()){set_error(err,"em_loader: format: native binding records cannot fit in file");return false;}}
             f.native_bindings.resize(binding_count);
             for(auto& b:f.native_bindings){
                 if(!rd.u32(b.offset)||!parse_name(rd,b.name,"native binding name",err)||!parse_signature(rd,b.signature,err))return false;
@@ -791,6 +1329,30 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // check below uses the same policy.
     const uint32_t module_permissions = load_policy ? load_policy->module_permissions : 0u;
     const bool allow_raw_x86 = load_policy ? load_policy->allow_raw_x86 : false;
+    // F124: runtime guard storage for re-emitted IR (opt-in; see EmLoadPolicy).
+    const bool context_guards = load_policy && load_policy->context_reg_guards;
+    if (context_guards && !load_policy->trap_stub) {
+        set_error(err, "em_loader: policy: context_reg_guards requires a trap_stub "
+                       "(a guard trap without one would kill the host process)");
+        return false;
+    }
+
+    const bool signed_only = verify && verify->signed_only();
+    if (signed_only) {
+        // F138: every trusted key must be a canonical, large-order point. A
+        // small-order key (all-zero, identity, ...) makes signatures forgeable
+        // by anyone; fail the whole load so the host learns its keyring is bad
+        // instead of running "signed-only" with a forgeable key.
+        for (size_t i = 0; i < verify->trusted_keys.size(); ++i) {
+            if (!trusted_key_valid(verify->trusted_keys[i])) {
+                set_error(err, "em_loader: signature: invalid trusted key in keyring (entry " +
+                               std::to_string(i) + " is non-canonical, not on the curve, or of small order)");
+                return false;
+            }
+        }
+        // F141: authenticate before parsing (see signed_only_precheck).
+        if (!signed_only_precheck(file, *verify, allow_raw_x86, err)) return false;
+    }
 
     ParsedModule parsed;
     if (!parse_file(file, parsed, registry, natives, module_permissions, err)) return false;
@@ -805,10 +1367,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // raw-x86 module is rejected regardless of its signature status.
     if (parsed.version != EM_VERSION_V5 && parsed.version != EM_VERSION_V6 &&
         !allow_raw_x86) {
-        set_error(err, "em_loader: format: raw x86 format v" +
-                       std::to_string(parsed.version) +
-                       " rejected by default (only v5/v6 IR accepted); " +
-                       "pass EmLoadPolicy{allow_raw_x86=true} for back-compat");
+        set_error(err, raw_x86_rejection_message(parsed.version));
         return false;
     }
 
@@ -922,8 +1481,25 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 ps_seen[s] = true; slot_domain[s] = di;
             }
         }
-        for (const auto& p : m.physical_entries) {
+        // Exactly one physical entry per physical slot (phys_count ==
+        // physical_slot_count, so uniqueness makes it a bijection). The index
+        // also turns the padding-descriptor lookup below into O(1) (it was a
+        // padding_descriptors x physical_entries scan).
+        std::vector<uint32_t> entry_at_slot(m.physical_slot_count, UINT32_MAX);
+        for (uint32_t ei = 0; ei < m.physical_entries.size(); ++ei) {
+            const auto& p = m.physical_entries[ei];
             if (p.physical_slot >= m.physical_slot_count || !ps_seen[p.physical_slot]) { set_error(err, "em_loader: v6: physical entry out of range or uncovered"); return false; }
+            if (entry_at_slot[p.physical_slot] != UINT32_MAX) { set_error(err, "em_loader: v6: duplicate physical entry for physical slot " + std::to_string(p.physical_slot)); return false; }
+            entry_at_slot[p.physical_slot] = ei;
+            // F67: identity dispatch indexes dispatch[logical] directly
+            // (CallScript, CallIndirect, resolve_entry_by_name, entry()), so
+            // an identity module must place every function at its own logical
+            // slot and carry no padding.
+            if (m.dispatch_mode == EM_V6_DISPATCH_IDENTITY && (p.is_padding || p.physical_slot != p.logical_slot)) {
+                set_error(err, "em_loader: v6: identity-mode physical entry for slot " + std::to_string(p.physical_slot) +
+                               " is not placed at its logical slot (identity requires physical_slot == logical_slot, no padding)");
+                return false;
+            }
             const uint32_t di = slot_domain[p.physical_slot];
             const auto& d = m.domains[di];
             if (p.domain_index != di || p.abi_fingerprint != d.abi_fingerprint || p.visibility != d.visibility || p.calling_mode != d.calling_mode || p.dispatch_domain != d.dispatch_domain) { set_error(err, "em_loader: v6: physical entry domain/ABI/visibility/mode/domain mismatch"); return false; }
@@ -936,6 +1512,45 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             }
         }
         for (uint32_t s = 0; s < m.physical_slot_count; ++s) { if (!ps_seen[s]) { set_error(err, "em_loader: v6: physical slot not covered by any domain"); return false; } }
+        // R10 (F29/F69/F182 b): each domain carries exactly padding_count
+        // padding entries (none when padding_count == 0), so its real entries
+        // fill exactly logical_count physical slots. A padding entry where the
+        // domain declares none would publish the padding stub in place of a
+        // function slot the plan says is real.
+        {
+            std::vector<uint32_t> pad_in_domain(m.domains.size(), 0);
+            for (const auto& p : m.physical_entries)
+                if (p.is_padding) ++pad_in_domain[slot_domain[p.physical_slot]];
+            for (uint32_t di = 0; di < m.domains.size(); ++di) {
+                if (pad_in_domain[di] != m.domains[di].padding_count) {
+                    set_error(err, "em_loader: v6: domain " + std::to_string(di) + " has " +
+                                   std::to_string(pad_in_domain[di]) + " padding physical entries, declares " +
+                                   std::to_string(m.domains[di].padding_count));
+                    return false;
+                }
+            }
+        }
+        // Every function record names a LOGICAL slot. parse_file only bounded
+        // it by MAX_SLOTS, but the V6 dispatch/signature storage is sized by
+        // physical_slot_count, so an unchecked slot_index indexes past it
+        // (heap OOB write in signatures_by_slot). Require each function's slot
+        // to be < logical_slot_count (<= physical_slot_count) AND to have a
+        // real (non-padding) physical placement.
+        {
+            std::vector<bool> ls_placed(m.logical_slot_count, false);
+            for (const auto& p : m.physical_entries) {
+                if (p.is_padding || p.logical_slot >= m.logical_slot_count) continue;
+                if (ls_placed[p.logical_slot]) { set_error(err, "em_loader: v6: logical slot " + std::to_string(p.logical_slot) + " has more than one physical placement"); return false; }
+                ls_placed[p.logical_slot] = true;
+            }
+            for (const auto& pf : parsed.functions) {
+                if (pf.slot_index >= m.logical_slot_count || !ls_placed[pf.slot_index]) {
+                    set_error(err, "em_loader: v6: function \"" + pf.name + "\" slot " + std::to_string(pf.slot_index) +
+                                   " is out of the logical slot range or has no real physical placement");
+                    return false;
+                }
+            }
+        }
         uint32_t keyed_domains = 0;
         for (const auto& d : m.domains) if (d.padding_count > 0) ++keyed_domains;
         if (m.padding_descriptors.size() != keyed_domains) { set_error(err, "em_loader: v6: padding descriptor count != keyed domain count"); return false; }
@@ -946,9 +1561,9 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             if (pd.abi_fingerprint != d.abi_fingerprint || pd.visibility != d.visibility || pd.calling_mode != d.calling_mode || pd.dispatch_domain != d.dispatch_domain) { set_error(err, "em_loader: v6: padding descriptor ABI/visibility/mode/domain mismatch"); return false; }
             if (pd.ordinal != d.padding_ordinal) { set_error(err, "em_loader: v6: padding descriptor ordinal != domain padding_ordinal"); return false; }
             if (pd.physical_slot >= m.physical_slot_count || slot_domain[pd.physical_slot] != pd.domain_index) { set_error(err, "em_loader: v6: padding descriptor physical slot out of range or not in its domain"); return false; }
-            bool found_pad = false;
-            for (const auto& pe : m.physical_entries) { if (pe.physical_slot == pd.physical_slot) { if (!pe.is_padding) { set_error(err, "em_loader: v6: padding descriptor points at a non-padding physical entry"); return false; } found_pad = true; break; } }
-            if (!found_pad) { set_error(err, "em_loader: v6: padding descriptor physical slot has no physical entry"); return false; }
+            const uint32_t pei = entry_at_slot[pd.physical_slot];
+            if (pei == UINT32_MAX) { set_error(err, "em_loader: v6: padding descriptor physical slot has no physical entry"); return false; }
+            if (!m.physical_entries[pei].is_padding) { set_error(err, "em_loader: v6: padding descriptor points at a non-padding physical entry"); return false; }
         }
     }
 
@@ -958,7 +1573,9 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // here, not executed. parse_file already cross-checked the v4 payload
     // length against the name-directory end; here we do the cryptographic
     // verify against the host's trusted keyring and the dev/signed-only policy.
-    const bool signed_only = verify && verify->signed_only();
+    // In signed-only mode signed_only_precheck already authenticated the raw
+    // bytes BEFORE parse_file (F141); this post-parse check is kept as a
+    // backstop (it also re-binds the verified range to the parsed payload_end).
     if (parsed.version == EM_VERSION) {
         // v4: signed module. Requires a verification key.
         if (!signed_only) {
@@ -989,9 +1606,12 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             return false;
         }
     } else {
-        // v1/v2/v3: unsigned module. In signed-only mode the host mandated
-        // signed modules, so reject. In dev mode (no keys) accept (the
-        // development convenience the audit names).
+        // Every non-v4 version — v1/v2/v3 AND the IR formats v5/v6 — is
+        // unsigned. In signed-only mode the host mandated signed modules, so
+        // reject (signed_only_precheck already did, before parsing; this is
+        // the backstop). In dev mode (no keys) accept (the development
+        // convenience the audit names). INVARIANT: no version-specific
+        // staging/publish path may be added above this gate.
         if (signed_only) {
             set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
                            std::to_string(parsed.version) + " module");
@@ -1008,10 +1628,23 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     staged.names = std::move(parsed.names);
     staged.entry_slot = parsed.entry_slot;
     staged.version = parsed.version;
+    // RC59 / R8 (K5): a raw-code function that binds the coroutine-yield
+    // native is a coroutine body (IR functions are scanned in the re-emit
+    // loop below; their native_bindings are still empty here).
+    for (const auto& pf : parsed.functions) {
+        if (pf.is_ir) continue;
+        for (const auto& nb : pf.native_bindings)
+            if (nb.name == kCoroYieldNative) { staged.coroutine_body_slots.push_back(pf.slot_index); break; }
+    }
     if(parsed.version >= EM_VERSION_V2) {
         staged.signatures_by_slot.resize(parsed.dispatch_size);
-        for(const auto& f:parsed.functions)
+        for(const auto& f:parsed.functions) {
+            if (f.slot_index >= staged.signatures_by_slot.size()) {
+                set_error(err, "em_loader: format: function slot exceeds dispatch size");
+                return false;
+            }
             staged.signatures_by_slot[f.slot_index]=f.signature;
+        }
     }
     if (parsed.version == EM_VERSION_V6 && parsed.present_v6 && parsed.v6) {
         staged.is_v6 = true;
@@ -1041,6 +1674,9 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // validation with NO executable page allocated. The re-emitted code/rodata/
     // relocs/native_bindings replace the ParsedFn's empty fields so the
     // existing exec-page loop below handles them uniformly.
+    // F67: keyed V6 dispatch record, allocated before re-emit (address-stable).
+    std::shared_ptr<RecordBuilderStorage> keyed_rec_storage;
+    std::shared_ptr<ModuleDispatchRecord> keyed_rec;
     if (parsed.version == EM_VERSION_V5 || parsed.version == EM_VERSION_V6) {
         // Build the load-time CodeGenCtx for re-emit. The dispatch + globals
         // bases are the staged backing stores (stable — never resize after
@@ -1052,6 +1688,33 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         for (const auto& pf : parsed.functions)
             slot_map[pf.name] = int(pf.slot_index);
         StructLayoutTable empty_structs;
+        // Which dispatch slots will hold a published function. For v5 only the
+        // function slots are published (the rest stay nullptr); for v6 every
+        // physical slot is published (functions or the padding trap stub) and
+        // the publish loop rejects any slot left null.
+        //
+        // F67: IR call slots (CallScript meta.slot, fn-handle / lambda slot
+        // values reaching CallIndirect) are LOGICAL. For v5 and identity V6
+        // logical == physical (identity placement is enforced above), so the
+        // call space is the dispatch table. For keyed V6 the call space is
+        // [0, logical_slot_count) and dispatch[] is the PERMUTED physical
+        // table: indexing it with a logical id reaches another function, the
+        // caller itself, or the padding stub. Only real function slots are
+        // ever "populated" (never padding).
+        const bool v6_mod = parsed.version == EM_VERSION_V6 && parsed.present_v6 && parsed.v6;
+        const uint32_t call_slot_count = v6_mod ? parsed.v6->logical_slot_count
+                                                : uint32_t(staged.dispatch.size());
+        std::vector<bool> slot_populated(call_slot_count, false);
+        for (const auto& pf : parsed.functions)
+            if (pf.slot_index < slot_populated.size()) slot_populated[pf.slot_index] = true;
+        // Call-target provenance for CallIndirect: a loaded module's runtime fn
+        // handle indexes the dispatch table, so bind the registered-fn
+        // allowlist (one bit per function slot) + its range so the emitter's
+        // emit_call_target_guard validates the handle instead of calling
+        // through dispatch[handle] unchecked. The bitset is owned by the
+        // LoadedModule (its heap buffer is stable across the move into `out`).
+        // It is over LOGICAL slots (the handle space), sized to the call space.
+        staged.fn_allowlist = build_fn_allowlist(slot_map, int(call_slot_count));
         CodeGenCtx ictx;
         ictx.dispatch_base = reinterpret_cast<int64_t>(staged.dispatch.data());
         ictx.globals_base  = reinterpret_cast<int64_t>(staged.globals.data());
@@ -1060,10 +1723,45 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         ictx.structs = &empty_structs;
         ictx.enable_ir_backend = true;  // emit_x64 is the IR-path emitter
         // Never strip serialized budget/depth guard instructions while
-        // re-emitting v5 IR. Hosts that provide runtime guard storage get the
-        // same checks as the original JIT compilation; absent storage remains
-        // the documented no-op rather than silently changing the IR policy.
+        // re-emitting v5 IR. safe_defaults() only turns the guard EMISSION on;
+        // the guards are live only when the host also supplies runtime guard
+        // storage via EmLoadPolicy::context_reg_guards (+ trap_stub), which
+        // makes the re-emitted code meter budget/depth through the context
+        // register (r14 / x19) — the host must then enter loaded code through
+        // the ember_call_* thunks with a live context_t and checkpoint. In
+        // that mode the IR's own guard ops are normalized first
+        // (canonicalize_guards), so a blob that omits them is still metered.
+        // Without guard storage the checks are no-ops (F124).
         ictx.safe_defaults();
+        if (context_guards) {
+            ictx.use_context_reg = true;
+            ictx.trap_stub = load_policy->trap_stub;
+        }
+        if (call_slot_count != 0 && !staged.fn_allowlist.empty()) {
+            ictx.fn_allowlist_base = reinterpret_cast<int64_t>(staged.fn_allowlist.data());
+            ictx.fn_slot_count = int64_t(call_slot_count);
+        }
+        // F67 (keyed V6): re-emit same-module calls through the module's keyed
+        // dispatch record — ember_resolve_keyed_dispatch(record, logical,
+        // route word in r15) — exactly like the JIT keyed path. The record is
+        // allocated NOW so its address (baked into the code) is stable; it is
+        // filled + validated after the physical slots are published below.
+        // Only Win64 x86-64 has keyed same-module call lowering (and keyed
+        // re-entry thunks); on every other target (AArch64, SysV x86-64, WASM)
+        // a keyed module whose IR makes intra-module calls is rejected rather
+        // than miscompiled (see EMBER_LOADER_KEYED_CALLS).
+        [[maybe_unused]] KeyedDispatchCodegen keyed_cg;  // Win64 x86-64 only
+        if (v6_keyed_mode) {
+            keyed_rec_storage = std::make_shared<RecordBuilderStorage>();
+            keyed_rec = std::make_shared<ModuleDispatchRecord>();
+#if EMBER_LOADER_KEYED_CALLS
+            keyed_cg.module_record = keyed_rec.get();
+            ictx.keyed_dispatch = &keyed_cg;
+#endif
+        }
+        // F174 (K2): top-level slice/lambda globals the IR addresses as pairs;
+        // their serialized headers are validated after the loop.
+        std::vector<GlobalPairRef> global_pair_refs;
 
         // X1 redesign (SANDBOX_REVALIDATION_2026-07-12_ROUND2 / EM_FORMAT_RED
         // _TEAM_2026-07-11): build the per-module dispatch-slot counts ONCE
@@ -1090,18 +1788,26 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         std::vector<int64_t> cross_module_slot_counts;
         if (registry) {
             cross_module_slot_counts.reserve(registry->count());
+            // For an identity target (no published record) logical_slot_count
+            // IS its published dispatch_slot_count, so the bound is the real
+            // table size; a keyed target's calls resolve through its record.
             for (uint32_t i = 0; i < registry->count(); ++i)
                 cross_module_slot_counts.push_back(int64_t(registry->logical_slot_count(i)));
         }
 
-        for (auto& pf : parsed.functions) {
+        // Phase 1: deserialize + rebind + validate every IR function (kept in
+        // ir_fns, index-parallel to parsed.functions) so call sites can be
+        // checked against their callees (R2) before anything is emitted.
+        std::vector<ThinFunction> ir_fns(parsed.functions.size());
+        for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+            ParsedFn& pf = parsed.functions[fi];
             if (!pf.is_ir) continue;  // raw-x86 fallback — skip (re-emit IR only)
             if (parsed.version == EM_VERSION_V6) {
                 if (pf.ir_blob.size() < 6) { set_error(err, "em_loader: v6 IR: function \"" + pf.name + "\" blob too short to carry a version"); return false; }
                 const uint16_t bv = static_cast<uint16_t>(pf.ir_blob[4]) | static_cast<uint16_t>(pf.ir_blob[5]) << 8;
-                if (bv != IR_BLOB_VERSION) { set_error(err, "em_loader: v6 IR: function \"" + pf.name + "\" carries blob version " + std::to_string(bv) + " (V6 requires blob v2; v1 loses data_temp_off)"); return false; }
+                if (bv != IR_BLOB_VERSION) { set_error(err, "em_loader: v6 IR: function \"" + pf.name + "\" carries blob version " + std::to_string(bv) + " (V6 requires the current blob version " + std::to_string(IR_BLOB_VERSION) + ")"); return false; }
             }
-            ThinFunction thf;
+            ThinFunction& thf = ir_fns[fi];
             const uint8_t* cur = pf.ir_blob.data();
             const uint8_t* end = pf.ir_blob.data() + pf.ir_blob.size();
             std::string derr;
@@ -1109,6 +1815,11 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                                            int32_t(pf.slot_index), thf, &derr)) {
                 set_error(err, "em_loader: v5 IR: deserialization failed for \"" +
                                pf.name + "\": " + derr);
+                return false;
+            }
+            if (cur != end) {
+                set_error(err, "em_loader: v5 IR: trailing bytes after IR blob for \"" +
+                               pf.name + "\"");
                 return false;
             }
             // Efficiency: the blob is consumed by deserialize; clear it now to
@@ -1140,6 +1851,24 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                                                pf.name + "\" requires PERM_FFI permission (module lacks it)");
                                 return false;
                             }
+                            // The emitter marshals arguments and stamps the
+                            // native binding from the IR's ret_type/arg_types,
+                            // so they must match the HOST NativeSig exactly
+                            // (the same canonical check parse_file applies to
+                            // v2-v4 native bindings). A null type entry is
+                            // also rejected (the emitter dereferences it).
+                            const NativeSig& ns = it->second;
+                            bool sig_ok = in.ret_type != nullptr &&
+                                          in.arg_types.size() == ns.params.size() &&
+                                          canonical_type_same(ns.ret, *in.ret_type);
+                            for (size_t ai = 0; sig_ok && ai < in.arg_types.size(); ++ai)
+                                sig_ok = in.arg_types[ai] != nullptr &&
+                                         canonical_type_same(ns.params[ai], *in.arg_types[ai]);
+                            if (!sig_ok) {
+                                set_error(err, "em_loader: v5 IR: signature mismatch for native \"" +
+                                               in.meta.native_name + "\" in \"" + pf.name + "\"");
+                                return false;
+                            }
                             in.native_fn = it->second.fn_ptr;
                         }
                     }
@@ -1160,19 +1889,202 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                     return false;
                 }
             }
+            // CallScript indexes this module's dispatch table directly
+            // (dispatch[meta.slot]). Check it here unconditionally against the
+            // REAL table — validate_thin_function treats dispatch_size == 0 as
+            // "unknown" and skips the check, so an empty table must not let
+            // any CallScript through — and require the target slot to be
+            // populated (a v5 slot with no function stays nullptr: a call
+            // through it would jump to address 0). The slot is LOGICAL (F67):
+            // bounded by the logical slot count for V6, and "populated" means
+            // a real function lives there (never a padding slot).
+            for (const auto& blk : thf.blocks) {
+                for (const auto& in : blk.instrs) {
+#if !EMBER_LOADER_KEYED_CALLS
+                    if (v6_keyed_mode && (in.op == ThinOp::CallScript || in.op == ThinOp::CallIndirect)) {
+                        set_error(err, "em_loader: v6: keyed module function \"" + pf.name +
+                                       "\" makes intra-module calls; keyed same-module call "
+                                       "dispatch is not supported on this target (rejected rather "
+                                       "than indexing the permuted physical table with logical slots)");
+                        return false;
+                    }
+#endif
+                    if (in.op != ThinOp::CallScript) continue;
+                    if (in.meta.slot < 0 || uint32_t(in.meta.slot) >= call_slot_count ||
+                        !slot_populated[uint32_t(in.meta.slot)]) {
+                        set_error(err, "em_loader: v5 IR: CallScript in \"" + pf.name +
+                                       "\" targets slot " + std::to_string(in.meta.slot) +
+                                       " which is out of range or holds no function");
+                        return false;
+                    }
+                }
+            }
             // Semantic validation (block id bounds, VReg bounds, block-target
             // bounds, rodata bounds, CallScript/CallCrossModule slot range,
             // Cmp predicate range, CallNative non-empty name, frame plan sanity).
             // Pass dispatch_size and registry_size so CallScript/CallCrossModule
             // slots can be range-checked against the host's tables.
+            // F124: normalize the guard ops before validation/emit when the
+            // host supplied guard storage (the IR may omit or forge them).
+            if (context_guards) canonicalize_guards(thf);
+            // F119 / K2: also range-check every globals-relative displacement
+            // against the module's real globals block.
             std::string verr;
-            if (!validate_thin_function(thf, &verr, uint32_t(staged.dispatch.size()),
+            if (!validate_thin_function(thf, &verr, call_slot_count,
                                         registry ? registry->count() : 0u,
-                                        cross_module_slot_counts.data())) {
+                                        cross_module_slot_counts.data(),
+                                        /*skip_cross_module_range=*/false,
+                                        uint64_t(staged.globals.size()))) {
                 set_error(err, "em_loader: v5 IR: validation failed for \"" +
                                pf.name + "\": " + verr);
                 return false;
             }
+            // R6 (K5): bind the recorded signature to the IR. Hosts check
+            // signatures_by_slot (filled from pf.signature) before calling an
+            // entry; an IR whose real parameters differ (e.g. a slice where
+            // the record says `() -> i64`) would read the thunk's registers as
+            // a forged {ptr, len}.
+            if (!ir_signature_matches(thf, pf.signature, verr)) {
+                set_error(err, "em_loader: v5 IR: function \"" + pf.name +
+                               "\" does not match its recorded signature: " + verr);
+                return false;
+            }
+            // R1: open/close of try handlers must balance on every path (the
+            // handler stack is live once re-emitted with the context register).
+            if (!validate_catch_balance(thf, verr)) {
+                set_error(err, "em_loader: v5 IR: unbalanced try/catch in \"" + pf.name +
+                               "\": " + verr);
+                return false;
+            }
+            // F174 (K2): remember every top-level slice/lambda pair the IR
+            // reads or writes as a pair; the serialized headers are checked
+            // once all functions are known (before any executable page).
+            bool coroutine_body = false;
+            for (const auto& blk : thf.blocks) {
+                for (const auto& in : blk.instrs) {
+                    // RC59 / R8 (K5): `yield` lowers to a CallNative of the
+                    // coroutine-yield native; such a function is a coroutine
+                    // body and never a host entry (see coroutine_body_slots).
+                    if (in.op == ThinOp::CallNative && in.meta.native_name == kCoroYieldNative)
+                        coroutine_body = true;
+                    // K2 / R5: the elements of a GLOBAL fixed array of slices
+                    // (or lambdas) are embedded pair headers holding ABSOLUTE
+                    // pointers, which no honest serialized image can carry and
+                    // the loader cannot locate to validate. Indexing one would
+                    // hand the image's words to the bounds-checked element
+                    // access as a {ptr, len}: refuse the module instead.
+                    if (in.op == ThinOp::IndexAddr && in.src1 == 0 &&
+                        in.meta.base_kind == AbsFixup::GlobalsBase && in.meta.type &&
+                        (in.meta.type->is_slice || in.meta.type->is_lambda)) {
+                        set_error(err, "em_loader: v5 IR: \"" + pf.name + "\" indexes a global array "
+                                       "of slices/lambdas; its element headers are absolute pointers a "
+                                       "loaded globals image cannot carry (K2), not supported in loaded IR");
+                        return false;
+                    }
+                    if (in.op != ThinOp::LoadGlobal && in.op != ThinOp::StoreGlobal) continue;
+                    const Type* t = in.meta.type;
+                    if (!t || !(t->is_slice || t->is_lambda)) continue;
+                    GlobalPairRef r;
+                    r.addend = in.meta.addend;
+                    r.is_slice = t->is_slice;
+                    r.elem_size = t->is_slice ? ir_canonical_value_bytes(t->elem.get()) : 0;
+                    global_pair_refs.push_back(r);
+                }
+            }
+            if (coroutine_body) staged.coroutine_body_slots.push_back(pf.slot_index);
+        }
+
+        // Phase 2 — R2 (XK-IR-CALL-LAYOUT): every CallScript must pass exactly
+        // the callee's bound parameter types and expect its return type. The
+        // emitters marshal the call from the CALLER's arg list and the callee
+        // spills from ITS parameter list, with no runtime check: a mismatch
+        // turns integers into a slice {ptr, len}, a slice into a struct
+        // pointer, or omits a struct-return destination. The callee of a
+        // CallScript is the function at that (logical) slot, already proved
+        // populated above; an IR callee's signature is bound to its IR (R6),
+        // a raw-x86 callee (allow_raw_x86 only) is trusted at its record.
+        {
+            std::unordered_map<uint32_t, size_t> fn_at_slot;
+            fn_at_slot.reserve(parsed.functions.size());
+            for (size_t fi = 0; fi < parsed.functions.size(); ++fi)
+                fn_at_slot.emplace(parsed.functions[fi].slot_index, fi);
+            for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+                if (!parsed.functions[fi].is_ir) continue;
+                for (const auto& blk : ir_fns[fi].blocks) {
+                    for (const auto& in : blk.instrs) {
+                        if (in.op != ThinOp::CallScript) continue;
+                        auto it = fn_at_slot.find(uint32_t(in.meta.slot));
+                        if (it == fn_at_slot.end()) {
+                            set_error(err, "em_loader: v5 IR: CallScript in \"" + parsed.functions[fi].name +
+                                           "\" targets slot " + std::to_string(in.meta.slot) + " which holds no function");
+                            return false;
+                        }
+                        const ParsedFn& callee = parsed.functions[it->second];
+                        const bool ret_struct = callee.is_ir ? ir_fns[it->second].frame.returns_struct_by_ptr
+                                                             : ir_by_value_struct(callee.signature.ret);
+                        std::string why;
+                        if (!call_site_matches(in, callee.signature, ret_struct, why)) {
+                            set_error(err, "em_loader: v5 IR: call from \"" + parsed.functions[fi].name +
+                                           "\" to \"" + callee.name + "\" does not match the callee's signature: " + why);
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Phase 2b — R2 (CallIndirect): an indirect call's target is a runtime
+        // handle, so its callee cannot be checked statically, and the emitters
+        // have no runtime signature check (only the interpreter does). Each
+        // function that makes indirect calls is therefore re-emitted against
+        // its OWN call-target allowlist: a slot is allowed only when its
+        // function is compatible with EVERY CallIndirect site of that function
+        // — the exact signature, or both caller and callee in the K1 bare-fn
+        // scalar class. Lambda bodies are never allowed. A handle to anything
+        // else traps BadCallTarget in the emitted call-target guard instead of
+        // e.g. receiving two integers as a slice {ptr, len}.
+        std::vector<int32_t> indirect_list_of(parsed.functions.size(), -1);
+        if (call_slot_count != 0) {
+            for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+                if (!parsed.functions[fi].is_ir) continue;
+                std::vector<const ThinInstr*> sites;
+                for (const auto& blk : ir_fns[fi].blocks)
+                    for (const auto& in : blk.instrs)
+                        if (in.op == ThinOp::CallIndirect) sites.push_back(&in);
+                if (sites.empty()) continue;
+                std::vector<uint8_t> bm((size_t(call_slot_count) + 7) / 8, 0);
+                for (size_t fj = 0; fj < parsed.functions.size(); ++fj) {
+                    const ParsedFn& tgt = parsed.functions[fj];
+                    if (tgt.slot_index >= call_slot_count) continue;
+                    if (tgt.is_ir && ir_lambda_body(ir_fns[fj])) continue;
+                    const bool ret_struct = tgt.is_ir ? ir_fns[fj].frame.returns_struct_by_ptr
+                                                      : ir_by_value_struct(tgt.signature.ret);
+                    const bool tgt_scalar = sig_scalar_safe(tgt.signature, ret_struct);
+                    bool ok = true;
+                    for (const ThinInstr* c : sites) {
+                        std::string ignored;
+                        if (call_site_matches(*c, tgt.signature, ret_struct, ignored)) continue;
+                        if (tgt_scalar && site_scalar_safe(*c)) continue;
+                        ok = false;
+                        break;
+                    }
+                    if (ok) bm[tgt.slot_index / 8] |= uint8_t(1u << (tgt.slot_index % 8));
+                }
+                indirect_list_of[fi] = int32_t(staged.indirect_allowlists.size());
+                staged.indirect_allowlists.push_back(std::move(bm));
+            }
+        }
+
+        // Phase 3: re-emit. (staged.indirect_allowlists no longer changes, so
+        // its inner buffers' addresses are final.)
+        const int64_t module_allowlist_base = ictx.fn_allowlist_base;
+        for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+            ParsedFn& pf = parsed.functions[fi];
+            if (!pf.is_ir) continue;
+            const ThinFunction& thf = ir_fns[fi];
+            ictx.fn_allowlist_base = indirect_list_of[fi] >= 0
+                ? reinterpret_cast<int64_t>(staged.indirect_allowlists[size_t(indirect_list_of[fi])].data())
+                : module_allowlist_base;
             // Re-emit the deserialized IR to native code. ARM64 uses emit_arm64
             // (plan_MACOS_ARM64.md Phase 7); x86 uses emit_x64.
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -1209,8 +2121,21 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 pf.native_bindings.push_back(std::move(b));
             }
             // pf.ir_blob was already cleared after deserialize (efficiency);
-            // no second clear needed.
+            // no second clear needed. The IR itself is no longer needed either.
+            ir_fns[fi] = ThinFunction();
         }
+        // F174 (K2 loader side): every top-level slice header the IR
+        // addresses must name a backing region inside the block (or be the
+        // empty slice) and must not overlap any pair header; lambda env words
+        // must be null. Runs before any executable allocation.
+        //
+        // RESIDUAL (not closed here): slice/lambda words EMBEDDED in a global
+        // aggregate are read as two plain i64 words (K2) and cannot be told
+        // apart from integer data without a serialized globals layout; honest
+        // images keep them zero. Closing that needs the planned IR provenance
+        // check (an IndexAddr / StoreAddr / LoadFrame base must come from a
+        // slice/pointer value, not from integer globals) — FINAL_EM_REDTEAM §8.
+        if (!validate_global_pair_headers(staged.globals, global_pair_refs, err)) return false;
     }
 
     for (size_t i = 0; i < parsed.functions.size(); ++i) {
@@ -1288,9 +2213,11 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             if (phys >= staged.dispatch.size()) { set_error(err, "em_loader: v6: physical slot out of range"); return false; }
             staged.dispatch[phys] = entries[i];
         }
+        // Padding exists only in keyed mode (identity modules with a padding
+        // entry were rejected above); never install the stub otherwise.
         const void* pad_stub = ember_keyed_padding_trap_target();
         for (const auto& pe : m.physical_entries) {
-            if (!pe.is_padding) continue;
+            if (!pe.is_padding || m.dispatch_mode != EM_V6_DISPATCH_KEYED) continue;
             if (pe.physical_slot >= staged.dispatch.size()) { set_error(err, "em_loader: v6: padding physical slot out of range"); return false; }
             staged.dispatch[pe.physical_slot] = const_cast<void*>(pad_stub);
         }
@@ -1298,11 +2225,15 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             if (!staged.dispatch[s]) { set_error(err, "em_loader: v6: physical slot " + std::to_string(s) + " is null/unfinalized (no publication)"); return false; }
         }
         if (m.dispatch_mode == EM_V6_DISPATCH_KEYED) {
-            auto rec_st = std::make_shared<RecordBuilderStorage>();
+            // F67: fill the record whose address the re-emitted code already
+            // baked (allocated before the re-emit loop). Until this point the
+            // record is empty and the resolver fails closed (null -> trap).
+            auto rec_st = keyed_rec_storage ? keyed_rec_storage : std::make_shared<RecordBuilderStorage>();
+            auto rec = keyed_rec ? keyed_rec : std::make_shared<ModuleDispatchRecord>();
             auto build_res = build_module_dispatch_record(*rec_st, v6_metadata_as_plan(m),
                 [&](uint32_t physical_slot) -> void* { if (physical_slot >= staged.dispatch.size()) return nullptr; return staged.dispatch[physical_slot]; });
             if (!build_res) { set_error(err, "em_loader: v6: build_module_dispatch_record failed: " + (build_res.error.has_value() ? build_res.error->message : std::string("(no diag)"))); return false; }
-            auto rec = std::make_shared<ModuleDispatchRecord>(*build_res.value);
+            *rec = *build_res.value;
             auto vs = validate_dispatch_record(*rec);
             if (!vs) { set_error(err, "em_loader: v6: validate_dispatch_record failed: " + (vs.error.has_value() ? vs.error->message : std::string("(no diag)"))); return false; }
             staged.v6_record_storage = std::move(rec_st);
@@ -1312,6 +2243,11 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         for (size_t i = 0; i < parsed.functions.size(); ++i)
             staged.dispatch[parsed.functions[i].slot_index] = entries[i];
     }
+    // RC59: sorted + unique so LoadedModule::is_coroutine_body can search it.
+    std::sort(staged.coroutine_body_slots.begin(), staged.coroutine_body_slots.end());
+    staged.coroutine_body_slots.erase(std::unique(staged.coroutine_body_slots.begin(),
+                                                  staged.coroutine_body_slots.end()),
+                                      staged.coroutine_body_slots.end());
     staged.commit(out);
     return true;
 }
@@ -1379,7 +2315,10 @@ LoadedModule::LoadedModule(LoadedModule&& other) noexcept
       v6_physical_slot_count(other.v6_physical_slot_count),
       v6_metadata(std::move(other.v6_metadata)),
       v6_record_storage(std::move(other.v6_record_storage)),
-      v6_record(std::move(other.v6_record)) {
+      v6_record(std::move(other.v6_record)),
+      fn_allowlist(std::move(other.fn_allowlist)),
+      indirect_allowlists(std::move(other.indirect_allowlists)),
+      coroutine_body_slots(std::move(other.coroutine_body_slots)) {
     other.pages.clear();
     other.entry_slot = EM_NO_ENTRY;
     other.is_v6 = false;
@@ -1404,6 +2343,9 @@ LoadedModule& LoadedModule::operator=(LoadedModule&& other) noexcept {
     v6_metadata = std::move(other.v6_metadata);
     v6_record_storage = std::move(other.v6_record_storage);
     v6_record = std::move(other.v6_record);
+    fn_allowlist = std::move(other.fn_allowlist);
+    indirect_allowlists = std::move(other.indirect_allowlists);
+    coroutine_body_slots = std::move(other.coroutine_body_slots);
     other.pages.clear();
     other.entry_slot = EM_NO_ENTRY;
     other.is_v6 = false;
@@ -1411,12 +2353,19 @@ LoadedModule& LoadedModule::operator=(LoadedModule&& other) noexcept {
     return *this;
 }
 
+bool LoadedModule::is_coroutine_body(uint32_t slot) const {
+    return std::binary_search(coroutine_body_slots.begin(), coroutine_body_slots.end(), slot);
+}
+
 void* LoadedModule::entry_by_name(const char* name) const {
     if (!name) return nullptr;
     if (is_v6 && v6_keyed) return nullptr;  // §11.5: no raw logical indexing for keyed V6
     for (const auto& item : name_table) {
-        if (item.first == name)
+        if (item.first == name) {
+            // RC59 (K5): a coroutine body is never a host entry.
+            if (is_coroutine_body(item.second)) return nullptr;
             return item.second < dispatch.size() ? dispatch[item.second] : nullptr;
+        }
     }
     return nullptr;
 }
@@ -1426,6 +2375,7 @@ void* LoadedModule::resolve_entry_by_name(const char* name, uint64_t transient_r
     uint32_t logical_slot = EM_NO_ENTRY;
     for (const auto& item : name_table) { if (item.first == name) { logical_slot = item.second; break; } }
     if (logical_slot == EM_NO_ENTRY) return nullptr;
+    if (is_coroutine_body(logical_slot)) return nullptr;  // RC59 (K5)
     if (!(is_v6 && v6_keyed))
         return logical_slot < dispatch.size() ? dispatch[logical_slot] : nullptr;
     if (!v6_record) return nullptr;
@@ -1435,6 +2385,7 @@ void* LoadedModule::resolve_entry_by_name(const char* name, uint64_t transient_r
 void* LoadedModule::entry() const {
     if (is_v6 && v6_keyed) return nullptr;  // §11.5: no raw logical indexing for keyed V6
     if (entry_slot == EM_NO_ENTRY || entry_slot >= dispatch.size()) return nullptr;
+    if (is_coroutine_body(entry_slot)) return nullptr;  // RC59 (K5): never a host entry
     return dispatch[entry_slot];
 }
 
@@ -1452,8 +2403,10 @@ bool load_em_file(const char* path, LoadedModule& out, std::string* err,
         set_error(err, "em_loader: allocation: std::bad_alloc");
     } catch (const std::length_error&) {
         set_error(err, "em_loader: allocation: std::length_error");
-    } catch (const std::exception&) {
-        set_error(err, "em_loader: exception: std::exception");
+    } catch (const std::exception& e) {
+        // e.g. an emitter refusing an IR shape it cannot lower at load time
+        try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
+        catch (...) { set_error(err, "em_loader: exception: std::exception"); }
     } catch (...) {
         set_error(err, "em_loader: exception: unknown failure");
     }
@@ -1488,8 +2441,10 @@ bool load_em_bytes(const uint8_t* data, size_t len, LoadedModule& out,
         set_error(err, "em_loader: allocation: std::bad_alloc");
     } catch (const std::length_error&) {
         set_error(err, "em_loader: allocation: std::length_error");
-    } catch (const std::exception&) {
-        set_error(err, "em_loader: exception: std::exception");
+    } catch (const std::exception& e) {
+        // e.g. an emitter refusing an IR shape it cannot lower at load time
+        try { set_error(err, std::string("em_loader: exception: ") + e.what()); }
+        catch (...) { set_error(err, "em_loader: exception: std::exception"); }
     } catch (...) {
         set_error(err, "em_loader: exception: unknown failure");
     }

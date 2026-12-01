@@ -18,7 +18,9 @@
 #include "ext_math.hpp"
 #include "jit_memory.hpp"
 #include "lexer.hpp"
+#include "lifecycle.hpp"   // host_signature_ok (K5), assign_script_slots, globals layout (K6)
 #include "parser.hpp"
+#include "safety.hpp"     // set_memory_limit_kb (F101)
 #include "sema.hpp"
 
 #include <algorithm>
@@ -29,6 +31,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -61,19 +64,6 @@ constexpr auto kWatchInterval = std::chrono::milliseconds(250);
 constexpr std::size_t kDefaultCrossfadeSamples = 64;
 constexpr std::size_t kMaxCrossfadeSamples = 4096;
 
-uint32_t hostValueBytes(const ember::Type* type,
-                        const ember::StructLayoutTable& structs) {
-    if (!type) return 8;
-    if (type->is_slice) return 16;
-    if (type->array_len > 0)
-        return static_cast<uint32_t>(type->array_len) * hostValueBytes(type->elem.get(), structs);
-    if (!type->struct_name.empty()) {
-        const auto found = structs.find(type->struct_name);
-        if (found != structs.end()) return static_cast<uint32_t>(found->second.size);
-    }
-    return static_cast<uint32_t>(std::max<std::size_t>(type->byte_size(), 1));
-}
-
 std::string readTextFile(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     std::ostringstream text;
@@ -102,12 +92,37 @@ std::size_t crossfadeSamples() {
         value, kMaxCrossfadeSamples));
 }
 
+// F91: EMBER_LONGJMP / EMBER_SETJMP (context.hpp) select __builtin_longjmp
+// on MinGW. The plain CRT longjmp performs an SEH unwind through the JIT
+// frames + asm call thunks, which have no unwind info, so any script trap on
+// the audio thread could take down the DAW instead of falling back to bypass.
 extern "C" void vst3EmberTrap(ember::context_t* context, int reason,
                                 const char*) noexcept {
-    if (!context) return;
-    context->last_trap = static_cast<ember::TrapReason>(reason);
-    if (context->has_checkpoint)
-        longjmp(context->checkpoint, 1);
+    if (context) {
+        context->last_trap = static_cast<ember::TrapReason>(reason);
+        if (context->has_checkpoint)
+            EMBER_LONGJMP(context->checkpoint, 1);
+    }
+    // Never return into JIT code: the trapped operation (out-of-bounds
+    // access, division) would execute. Every JIT entry goes through
+    // guardedCall, so this is unreachable unless a checkpoint was lost.
+    std::abort();
+}
+
+// Why compile_func + finalize produced no executable. The legacy compile_func
+// wrapper drops the structured failure reason, so on the ERROR path only it is
+// recomputed through the checked boundary (compile never allocates exec
+// memory; finalize does, so the extra compile leaks nothing).
+std::string compileFailReason(const ember::FuncDecl& fn, const ember::CodeGenCtx& context,
+                              const ember::CompiledFn& compiled) {
+    if (!compiled.bytes.empty()) return "executable allocation failed";
+    try {
+        ember::CompileResult result = ember::compile_func_checked(fn, context);
+        if (!result.reason.empty()) return "compile failed: " + result.reason;
+    } catch (const std::exception& e) {
+        return std::string("compile failed: ") + e.what();
+    }
+    return "compile produced no code";
 }
 
 enum class ScriptProfile { Gain, Delay, Filter, Oscillator };
@@ -161,67 +176,14 @@ public:
         }
         program = std::move(parsed.program);
 
-        int nextSlot = 0;
-        for (auto& fn : program.funcs) {
-            fn.slot = nextSlot;
-            slots[fn.name] = nextSlot++;
-        }
+        // F89: qualified slot keys (a namespaced `Ns::process_f32` no longer
+        // shares the top-level key), matching ember_cli.
+        slots = ember::assign_script_slots(program);
         const auto process32Slot = slots.find("process_f32") != slots.end()
             ? slots.find("process_f32") : slots.find("process");
         if (process32Slot == slots.end()) {
             error = "script does not define process_f32";
             return false;
-        }
-
-        auto findFunction = [this](const char* name) -> const ember::FuncDecl* {
-            const auto it = std::find_if(program.funcs.begin(), program.funcs.end(),
-                [name](const ember::FuncDecl& fn) { return fn.name == name; });
-            return it == program.funcs.end() ? nullptr : &*it;
-        };
-        auto hasSignature = [](const ember::FuncDecl& fn,
-                               std::initializer_list<const ember::Type*> params,
-                               const ember::Type& result) {
-            if (fn.params.size() != params.size() || !fn.ret->same(result)) return false;
-            std::size_t index = 0;
-            for (const ember::Type* type : params) {
-                if (!fn.params[index++].ty->same(*type)) return false;
-            }
-            return true;
-        };
-        const char* process32Name = slots.find("process_f32") != slots.end()
-            ? "process_f32" : "process";
-        const auto* processFn = findFunction(process32Name);
-        if (!processFn || !hasSignature(*processFn,
-                {&ember::type_i64(), &ember::type_i64()}, ember::type_void())) {
-            error = std::string(process32Name) +
-                " must have signature fn " + process32Name +
-                "(ctx: i64, frames: i64) -> void";
-            return false;
-        }
-        if (const auto* process64Fn = findFunction("process_f64");
-            process64Fn && !hasSignature(*process64Fn,
-                {&ember::type_i64(), &ember::type_i64()}, ember::type_void())) {
-            error = "process_f64 must have signature fn process_f64(ctx: i64, frames: i64) -> void";
-            return false;
-        }
-        if (const auto* saveFn = findFunction("save_state");
-            saveFn && !hasSignature(*saveFn, {}, ember::type_i64())) {
-            error = "save_state must have signature fn save_state() -> i64";
-            return false;
-        }
-        if (const auto* loadFn = findFunction("load_state");
-            loadFn && !hasSignature(*loadFn,
-                {&ember::type_i64(), &ember::type_i64()}, ember::type_void())) {
-            error = "load_state must have signature fn load_state(ptr: i64, len: i64) -> void";
-            return false;
-        }
-        for (const char* callback : {"get_latency", "get_tail"}) {
-            if (const auto* fn = findFunction(callback);
-                fn && !hasSignature(*fn, {}, ember::type_i64())) {
-                error = std::string(callback) +
-                    " must have signature fn " + callback + "() -> i64";
-                return false;
-            }
         }
 
         ember::ext_audio::register_natives(natives);
@@ -238,21 +200,99 @@ public:
             return false;
         }
 
-        uint32_t globalIndex = 0;
-        uint32_t globalBytes = 0;
-        for (auto& global : program.globals) {
-            globalBytes = (globalBytes + 7u) & ~7u;
-            globals.index[global.name] = globalIndex++;
-            globals.offsets[global.name] = globalBytes;
-            globals.sizes[global.name] = hostValueBytes(global.ty.get(), layouts);
-            globals.types[global.name] = global.ty.get();
-            globalBytes += globals.sizes[global.name];
+        // K5: every callback is called through a FIXED thunk —
+        // process_f32/process_f64/load_state through ember_call_i64_i64
+        // (HostThunk::I64I64), save_state/get_latency/get_tail through
+        // ember_call_void (HostThunk::Void) — so its declared signature is
+        // checked with the shared host_signature_ok (src/lifecycle.hpp; it
+        // also refuses compiler-generated lambda/coroutine bodies) PLUS the
+        // exact i64/void types this wrapper relies on. Checked AFTER sema, on
+        // resolved declarations, like every other host.
+        //
+        // Callbacks are TOP-LEVEL functions only: the declaration validated
+        // here is the same one whose slot the dispatch lookup below uses
+        // (validation used to check the first `process_f32` by bare name while
+        // dispatch used the last, so a namespaced one bypassed the check).
+        auto findFunction = [this](const char* name) -> const ember::FuncDecl* {
+            const auto it = std::find_if(program.funcs.begin(), program.funcs.end(),
+                [name](const ember::FuncDecl& fn) { return fn.ns.empty() && fn.name == name; });
+            return it == program.funcs.end() ? nullptr : &*it;
+        };
+        auto hasSignature = [](const ember::FuncDecl& fn, ember::HostThunk thunk,
+                               std::initializer_list<const ember::Type*> params,
+                               const ember::Type& result) {
+            if (!ember::host_signature_ok(fn, thunk)) return false;
+            if (!fn.ret || fn.params.size() != params.size() || !fn.ret->same(result))
+                return false;
+            std::size_t index = 0;
+            for (const ember::Type* type : params) {
+                const auto& declared = fn.params[index++].ty;
+                if (!declared || !declared->same(*type)) return false;
+            }
+            return true;
+        };
+        const char* process32Name = slots.find("process_f32") != slots.end()
+            ? "process_f32" : "process";
+        const auto* processFn = findFunction(process32Name);
+        if (!processFn || !hasSignature(*processFn, ember::HostThunk::I64I64,
+                {&ember::type_i64(), &ember::type_i64()}, ember::type_void())) {
+            error = std::string(process32Name) +
+                " must have signature fn " + process32Name +
+                "(ctx: i64, frames: i64) -> void";
+            return false;
         }
-        globalStorage.assign(globalBytes, 0);
+        if (const auto* process64Fn = findFunction("process_f64");
+            process64Fn && !hasSignature(*process64Fn, ember::HostThunk::I64I64,
+                {&ember::type_i64(), &ember::type_i64()}, ember::type_void())) {
+            error = "process_f64 must have signature fn process_f64(ctx: i64, frames: i64) -> void";
+            return false;
+        }
+        if (const auto* saveFn = findFunction("save_state");
+            saveFn && !hasSignature(*saveFn, ember::HostThunk::Void, {}, ember::type_i64())) {
+            error = "save_state must have signature fn save_state() -> i64";
+            return false;
+        }
+        if (const auto* loadFn = findFunction("load_state");
+            loadFn && !hasSignature(*loadFn, ember::HostThunk::I64I64,
+                {&ember::type_i64(), &ember::type_i64()}, ember::type_void())) {
+            error = "load_state must have signature fn load_state(ptr: i64, len: i64) -> void";
+            return false;
+        }
+        for (const char* callback : {"get_latency", "get_tail"}) {
+            if (const auto* fn = findFunction(callback);
+                fn && !hasSignature(*fn, ember::HostThunk::Void, {}, ember::type_i64())) {
+                error = std::string(callback) +
+                    " must have signature fn " + callback + "() -> i64";
+                return false;
+            }
+        }
+
+        // K6: the shared, overflow-checked typed layout (this used a uint32
+        // accumulation that wrapped for >=4 GiB of declared globals).
+        ember::HostGlobalsLayout globalLayout;
+        {
+            std::string layoutError;
+            if (!ember::compute_host_globals_layout(program, layouts, globalLayout, &layoutError)) {
+                error = "globals layout error: " + layoutError;
+                return false;
+            }
+        }
+        // Bare + `Ns::` keys, never overwriting (shared with ember_cli, K6):
+        // namespaced globals used to get no qualified key here at all.
+        {
+            std::string registerError;
+            if (!ember::register_host_globals(program, globalLayout, globals, &registerError)) {
+                error = "globals layout error: " + registerError;
+                return false;
+            }
+        }
+        globalBackingOffsets = globalLayout.backing_offsets;
+        globalStorage.assign(static_cast<std::size_t>(globalLayout.total_size), 0);
         globals.base = reinterpret_cast<int64_t>(globalStorage.data());
         ember::GlobalInitCtx initializers {globalStorage, globals.index, globals.types};
         initializers.offsets = &globals.offsets;
         initializers.sizes = &globals.sizes;
+        initializers.backing_offsets = &globalBackingOffsets;
         initializers.structs = &layouts;
         ember::eval_global_initializers(program, initializers);
 
@@ -270,12 +310,18 @@ public:
         context.use_context_reg = true;
         context.max_call_depth = process_context.max_call_depth;
         context.safe_defaults();
+        // F178: bind the registered-fn allowlist so an indirect/lambda call
+        // through a forged handle traps (BadCallTarget) instead of branching
+        // to dispatch_base + 8*h. Kept alive as a member as long as the code.
+        fnAllowlist = ember::build_fn_allowlist(slots, static_cast<int>(slots.size()));
+        context.fn_allowlist_base = reinterpret_cast<int64_t>(fnAllowlist.data());
+        context.fn_slot_count = static_cast<int64_t>(slots.size());
 
         functions.reserve(program.funcs.size());
         for (auto& fn : program.funcs) {
             ember::CompiledFn compiled = ember::compile_func(fn, context);
             if (!ember::finalize(compiled)) {
-                error = "executable allocation failed for " + fn.name;
+                error = compileFailReason(fn, context, compiled) + " for " + fn.name;
                 return false;
             }
             dispatch->set(fn.slot, compiled.entry);
@@ -311,18 +357,26 @@ public:
                            audioContext, frames, nullptr);
     }
 
-    bool callSaveState(int64_t& result) noexcept {
-        return guardedCall(state_context, reinterpret_cast<void*>(save_state),
+    // State/report callbacks take the context explicitly (F146): the UI
+    // thread (getState/setState) uses state_context, the control thread
+    // (refreshLatencyAndTail) report_context, and the audio thread's hot-reload
+    // migration audio_context — a context_t is never shared across threads
+    // (context.hpp), so two threads can no longer clobber one checkpoint /
+    // budget / call_depth, longjmp onto each other's stacks, or clear
+    // has_checkpoint under each other.
+    bool callSaveState(ember::context_t& executionContext, int64_t& result) noexcept {
+        return guardedCall(executionContext, reinterpret_cast<void*>(save_state),
                            0, 0, 0, &result);
     }
 
-    bool callLoadState(int64_t data, int64_t size) noexcept {
-        return guardedCall(state_context, reinterpret_cast<void*>(load_state),
+    bool callLoadState(ember::context_t& executionContext, int64_t data, int64_t size) noexcept {
+        return guardedCall(executionContext, reinterpret_cast<void*>(load_state),
                            2, data, size, nullptr);
     }
 
-    bool callReport(ReportSamplesFn function, int64_t& result) noexcept {
-        return guardedCall(report_context, reinterpret_cast<void*>(function),
+    bool callReport(ember::context_t& executionContext, ReportSamplesFn function,
+                    int64_t& result) noexcept {
+        return guardedCall(executionContext, reinterpret_cast<void*>(function),
                            0, 0, 0, &result);
     }
 
@@ -349,7 +403,7 @@ private:
         executionContext.catch_depth = 0;
         executionContext.last_trap = ember::TrapReason::None;
         executionContext.has_checkpoint = true;
-        if (setjmp(executionContext.checkpoint)) {
+        if (EMBER_SETJMP(executionContext.checkpoint)) {
             executionContext.has_checkpoint = false;
             executionContext.call_depth = 0;
             executionContext.catch_depth = 0;
@@ -371,13 +425,25 @@ public:
     ember::StructLayoutTable layouts;
     ember::GlobalsBlock globals;
     std::vector<uint8_t> globalStorage;
+    std::unordered_map<std::string, uint32_t> globalBackingOffsets;
+    // F178: registered-fn allowlist baked (by address) into the call-target
+    // guards; must outlive every compiled function.
+    std::vector<uint8_t> fnAllowlist;
     std::unique_ptr<ember::DispatchTable> dispatch;
     std::vector<ember::CompiledFn> functions;
-    // The DAW audio callback never contends on a checkpoint with state/report
-    // callbacks. JIT code obtains the active per-call context through r14.
+    // One context per calling thread (JIT code reads the active per-call
+    // context through r14/x19, so any context works): process_context and
+    // audio_context are audio-thread only (DSP / hot-reload migration),
+    // state_context is the UI thread's (getState/setState), report_context the
+    // control thread's (setupProcessing -> refreshLatencyAndTail).
     ember::context_t process_context;
+    ember::context_t audio_context;
     ember::context_t state_context;
     ember::context_t report_context;
+    // Serializes script state I/O on this module: the UI thread locks it
+    // around save/load_state; the audio thread only try_locks it (never
+    // blocks) and defers a hot-reload migration to the next block if busy.
+    std::mutex state_mutex;
     ProcessFn process_f32 {nullptr};
     ProcessFn process_f64 {nullptr};
     SaveStateFn save_state {nullptr};
@@ -400,6 +466,15 @@ FUnknown* EmberProcessor::createInstance(void*) {
 tresult PLUGIN_API EmberProcessor::initialize(FUnknown* context) {
     const tresult result = SingleComponentEffect::initialize(context);
     if (result != kResultOk) return result;
+
+    // F101: ember's RSS failsafe (safety::check_memory_limit, reached from
+    // finalize / hot reload / GC growth) abort()s the WHOLE process when RSS
+    // grows past its limit. Inside a DAW the host's own memory (sample
+    // libraries, other plugins) can legitimately grow by gigabytes while this
+    // plugin is loaded, and killing the DAW is never an acceptable failure
+    // mode for a plugin, so the process-wide failsafe is disabled here; script
+    // memory is bounded by the per-call budget and the fixed globals block.
+    ember::safety::set_memory_limit_kb(0);
 
     addAudioInput(STR16("Stereo In"), SpeakerArr::kStereo);
     addAudioOutput(STR16("Stereo Out"), SpeakerArr::kStereo);
@@ -540,16 +615,29 @@ void EmberProcessor::watchScript() {
 }
 
 std::shared_ptr<EmberModule> EmberProcessor::activatePendingModule() noexcept {
+    // Peek first: the watcher only publishes into an EMPTY pending_ and only
+    // this (audio) thread takes it, so the candidate cannot change before the
+    // exchange below. If the UI thread is inside the old module's state I/O,
+    // defer the swap to the next block (try_lock never blocks the audio
+    // thread) — migrating then would run old->save_state concurrently with it.
+    if (!std::atomic_load_explicit(&pending_, std::memory_order_acquire)) return {};
+    auto old = std::atomic_load_explicit(&current_, std::memory_order_acquire);
+    std::unique_lock<std::mutex> oldStateLock;
+    if (old) {
+        oldStateLock = std::unique_lock<std::mutex>(old->state_mutex, std::try_to_lock);
+        if (!oldStateLock.owns_lock()) return {};
+    }
     auto candidate = std::atomic_exchange_explicit(
         &pending_, std::shared_ptr<EmberModule>{}, std::memory_order_acq_rel);
     if (!candidate) return {};
 
-    auto old = std::atomic_load_explicit(&current_, std::memory_order_acquire);
     int64_t statePointer = 0;
     int64_t stateLength = 0;
     if (old && old->save_state) {
         int64_t savedAddress = 0;
-        if (old->callSaveState(savedAddress)) {
+        // F146: the audio thread's own context (never state_context, which
+        // the UI thread's getState/setState use concurrently).
+        if (old->callSaveState(old->audio_context, savedAddress)) {
             const auto* state = reinterpret_cast<const ScriptStateBuffer*>(savedAddress);
             if (state && state->data && state->size > 0 &&
                 state->size <= static_cast<int64_t>(kMaxStateBytes)) {
@@ -558,13 +646,14 @@ std::shared_ptr<EmberModule> EmberProcessor::activatePendingModule() noexcept {
             }
         }
     }
+    // The candidate is not yet published, so no other thread can reach it.
     if (candidate->load_state)
-        candidate->callLoadState(statePointer, stateLength);
+        candidate->callLoadState(candidate->audio_context, statePointer, stateLength);
 
     std::atomic_store_explicit(&current_, candidate, std::memory_order_release);
     const auto boundedReport = [candidate](ReportSamplesFn callback) -> uint32 {
         int64_t value = 0;
-        if (!callback || !candidate->callReport(callback, value)) return 0;
+        if (!callback || !candidate->callReport(candidate->audio_context, callback, value)) return 0;
         return value <= 0 ? 0u : static_cast<uint32>(std::min<int64_t>(value, kMaxInt32u));
     };
     latency_samples_.store(boundedReport(candidate->get_latency), std::memory_order_release);
@@ -575,10 +664,18 @@ std::shared_ptr<EmberModule> EmberProcessor::activatePendingModule() noexcept {
 }
 
 void EmberProcessor::reclaimRetiredModule() {
-    // Dropping this owner cannot destroy a module still held by process(),
-    // canProcessSampleSize(), state I/O, or a crossfade's `old` snapshot.
+    // F146: never let the AUDIO thread drop the last reference (that would run
+    // ~EmberModule — free_executable + container frees — inside process()).
+    // A retired module is unreachable from current_/pending_, so its owner
+    // count can only fall; release it here (on the watcher thread) only when
+    // retired_ plus this local snapshot are the sole owners. Otherwise
+    // process()/state I/O still holds it: retry on the next poll.
+    auto retired = std::atomic_load_explicit(&retired_, std::memory_order_acquire);
+    if (!retired) return;
+    if (retired.use_count() > 2) return;
     std::atomic_store_explicit(&retired_, std::shared_ptr<EmberModule>{},
                                std::memory_order_release);
+    // `retired` (the last owner) is destroyed here, on the calling thread.
 }
 
 tresult PLUGIN_API EmberProcessor::terminate() {
@@ -650,7 +747,8 @@ void EmberProcessor::refreshLatencyAndTail() noexcept {
     auto current = std::atomic_load_explicit(&current_, std::memory_order_acquire);
     const auto boundedReport = [current](ReportSamplesFn callback) -> uint32 {
         int64_t value = 0;
-        if (!current || !callback || !current->callReport(callback, value)) return 0;
+        if (!current || !callback ||
+            !current->callReport(current->report_context, callback, value)) return 0;
         return value <= 0 ? 0u : static_cast<uint32>(std::min<int64_t>(value, kMaxInt32u));
     };
     latency_samples_.store(boundedReport(current ? current->get_latency : nullptr),
@@ -985,9 +1083,14 @@ tresult PLUGIN_API EmberProcessor::setState(IBStream* state) {
     setParamNormalized(kGainParamId, span > 0.0f
         ? (parameter_values_[0] - parameter_minimums_[0]) / span : 0.0f);
     auto current = std::atomic_load_explicit(&current_, std::memory_order_acquire);
-    if (current && current->load_state &&
-        !current->callLoadState(reinterpret_cast<int64_t>(scriptState.data()), scriptSize))
-        return kResultFalse;
+    if (current && current->load_state) {
+        // UI thread: own context + the module's state lock (the audio thread
+        // defers a hot-reload migration while this is held).
+        std::lock_guard<std::mutex> stateLock(current->state_mutex);
+        if (!current->callLoadState(current->state_context,
+                                    reinterpret_cast<int64_t>(scriptState.data()), scriptSize))
+            return kResultFalse;
+    }
     return kResultOk;
 }
 
@@ -997,9 +1100,13 @@ tresult PLUGIN_API EmberProcessor::getState(IBStream* state) {
     const uint8_t* scriptBytes = nullptr;
     int64 scriptSize = 0;
     auto current = std::atomic_load_explicit(&current_, std::memory_order_acquire);
+    // Held until the bytes are streamed: the script-owned buffer must not be
+    // rewritten by an audio-thread migration save_state meanwhile.
+    std::unique_lock<std::mutex> stateLock;
     if (current && current->save_state) {
+        stateLock = std::unique_lock<std::mutex>(current->state_mutex);
         int64_t savedAddress = 0;
-        if (!current->callSaveState(savedAddress)) return kResultFalse;
+        if (!current->callSaveState(current->state_context, savedAddress)) return kResultFalse;
         const auto* saved = reinterpret_cast<const ScriptStateBuffer*>(savedAddress);
         if (saved && saved->data && saved->size > 0 &&
             saved->size <= static_cast<int64_t>(kMaxStateBytes)) {

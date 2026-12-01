@@ -1,0 +1,21 @@
+// expect: 42
+// x86 IR (F72 / K2) regression: a top-level slice global stores word0
+// RELATIVE to globals_base (LoadGlobal adds it back). StoreGlobal stored the
+// absolute pointer, so after `h = g` every `h[i]` addressed abs + base with a
+// valid length (a wild read/write past the bounds check). Writes through the
+// reassigned global must land in g's backing.
+global g : i64[] = [1, 2, 3];
+global h : i64[] = [4, 5, 6];
+fn keep_sum(s: i64[]) -> i64 { h = s; return h[0] + h[2]; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    h = g;
+    h[0] = 9;
+    if (g[0] != 9) { bad = bad + 1; }
+    if (h[1] != 2) { bad = bad + 2; }
+    if (keep_sum(g) != 12) { bad = bad + 4; }
+    h[2] = 30;
+    if (g[2] != 30) { bad = bad + 8; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

@@ -1,0 +1,9 @@
+// expect-error: cannot pass a fixed array i64[4] by value
+// Security round 2 (TS3): a by-value fixed-array argument has no call ABI on
+// any backend; it used to SIGSEGV at runtime and lowering now refuses it.
+// Sema rejects the call site with one diagnostic.
+fn first(arr: i64[4]) -> i64 { return arr[0]; }
+fn main() -> i64 {
+    let a: i64[4] = [7, 2, 3, 4];
+    return first(a);
+}

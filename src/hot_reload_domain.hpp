@@ -35,9 +35,72 @@
 
 namespace ember {
 
+// ─── Process-wide EXTERNAL execution pins (legacy delayed execution) ───────
+// Host ExecutionGuards cover outer host->script calls only. Two legacy
+// (identity-mode) extensions keep running script code AFTER the outer call
+// that created it returned, without knowing any HotReloadDomain:
+//   - a suspended coroutine (ext_coroutine) keeps return addresses into its
+//     code page on its private stack across outer calls;
+//   - an unjoined thread_spawn worker (ext_thread) runs its cached entry on
+//     another OS thread whenever it gets the context mutex.
+// They take an external pin here for their whole lifetime instead. Every
+// HotReloadDomain treats an active pin like an ExecutionGuard: a page retired
+// AFTER a pin was taken (by any domain) is not reclaimed while that pin is
+// active. Ordering: a pin is taken BEFORE the extension resolves its entry,
+// and a domain stamps a retired page only AFTER its release-store published
+// the replacement, so an execution that could have resolved the old page
+// always holds a pin older than the page's stamp. Conservative (a long-lived
+// suspended coroutine pins every later retirement; reload then fails closed
+// at the retired-page cap) but never frees live code. Hosts must reset
+// coroutines / join workers before expecting reclaim()/quiesce() to free.
+class HotReloadExternalPins {
+public:
+    static HotReloadExternalPins& instance() {
+        static HotReloadExternalPins* p = new HotReloadExternalPins;  // never destroyed
+        return *p;
+    }
+    // Returns a non-zero token; release it exactly once with unpin().
+    uint64_t pin() {
+        std::lock_guard<std::mutex> g(mu_);
+        const uint64_t tok = seq_ + 1;   // token encodes the pin's sequence (+1: never 0)
+        active_.insert(seq_);
+        return tok;
+    }
+    void unpin(uint64_t tok) {
+        if (tok == 0) return;
+        std::lock_guard<std::mutex> g(mu_);
+        auto it = active_.find(tok - 1);
+        if (it != active_.end()) active_.erase(it);
+    }
+    // Called by a domain AFTER publishing a replacement for a retired page.
+    uint64_t stamp() {
+        std::lock_guard<std::mutex> g(mu_);
+        return ++seq_;
+    }
+    // A page stamped `s` is free of external pins iff no active pin predates
+    // the stamp (pins taken at sequence >= s resolved after the publication).
+    bool clear_for(uint64_t s) const {
+        std::lock_guard<std::mutex> g(mu_);
+        return active_.empty() || *active_.begin() >= s;
+    }
+    size_t active_count() const {
+        std::lock_guard<std::mutex> g(mu_);
+        return active_.size();
+    }
+private:
+    HotReloadExternalPins() = default;
+    mutable std::mutex mu_;
+    uint64_t seq_ = 0;
+    std::multiset<uint64_t> active_;
+};
+
+inline uint64_t hot_reload_external_pin() { return HotReloadExternalPins::instance().pin(); }
+inline void hot_reload_external_unpin(uint64_t tok) { HotReloadExternalPins::instance().unpin(tok); }
+
 // A small, host-owned reclamation domain for one reloadable dispatch table (or
 // a set of tables whose outer calls are all guarded by this same domain). It
-// has no background worker and no process-global participant registry.
+// has no background worker; besides its own guards it consults only the
+// process-wide external pins above (legacy coroutines / in-context workers).
 class HotReloadDomain {
 public:
     struct PublicationInfo {
@@ -168,6 +231,11 @@ public:
         // and records the new epoch. DispatchTable::get acquire-pairs with set.
         epoch_ = next_epoch;
         table.set(slot, new_entry);
+        // External-pin stamp strictly AFTER the release-store (see
+        // HotReloadExternalPins): still under mu_, so reclaim never observes
+        // the retired page before it is stamped.
+        if (old_entry && !old_still_aliased)
+            retired_.back().ext_seq = HotReloadExternalPins::instance().stamp();
 
         info.ok = true;
         info.publication_epoch = next_epoch;
@@ -288,6 +356,8 @@ public:
         // no window between retirement and publication.
         epoch_ = next_epoch;
         physical_slots[physical_slot].store(new_entry, std::memory_order_release);
+        if (will_retire)
+            retired_.back().ext_seq = HotReloadExternalPins::instance().stamp();
 
         info.ok = true;
         info.publication_epoch = next_epoch;
@@ -410,6 +480,10 @@ public:
         // and execute a page that reclamation may free.
         epoch_ = next_epoch;
         do_registry_release_store();
+        if (!to_retire.empty()) {
+            const uint64_t st = HotReloadExternalPins::instance().stamp();
+            for (size_t i = retired_before; i < retired_.size(); ++i) retired_[i].ext_seq = st;
+        }
 
         info.ok = true;
         info.publication_epoch = next_epoch;
@@ -437,12 +511,24 @@ public:
     size_t quiesce() {
         std::unique_lock<std::mutex> lock(mu_);
         const uint64_t target_epoch = epoch_;
-        const bool quiescent = cv_.wait_for(lock, kQuiesceTimeout, [&] {
+        auto all_eligible = [&] {
             for (const auto& page : retired_) {
-                if (page.epoch <= target_epoch && !eligible_locked(page.epoch)) return false;
+                if (page.epoch <= target_epoch && !eligible_locked(page)) return false;
             }
             return true;
-        });
+        };
+        // External pins are released without notifying this domain's cv_, so
+        // re-check periodically instead of waiting for a notification only.
+        const auto deadline = std::chrono::steady_clock::now() + kQuiesceTimeout;
+        bool quiescent = all_eligible();
+        while (!quiescent) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) break;
+            const auto step = std::min<std::chrono::steady_clock::duration>(
+                deadline - now, std::chrono::milliseconds(10));
+            cv_.wait_for(lock, step);
+            quiescent = all_eligible();
+        }
         if (!quiescent) {
             std::fprintf(stderr,
                          "[hot reload] quiesce timed out after 30 seconds; "
@@ -473,6 +559,9 @@ private:
     struct RetiredPage {
         void* entry = nullptr;
         uint64_t epoch = 0;
+        // HotReloadExternalPins stamp, assigned right after publication.
+        // UINT64_MAX until stamped = conservatively pinned by any active pin.
+        uint64_t ext_seq = std::numeric_limits<uint64_t>::max();
     };
 
     uint64_t enter() {
@@ -489,15 +578,17 @@ private:
         cv_.notify_all();
     }
 
-    bool eligible_locked(uint64_t retirement_epoch) const {
-        return active_epochs_.empty() || *active_epochs_.begin() >= retirement_epoch;
+    bool eligible_locked(const RetiredPage& page) const {
+        const bool guards_clear =
+            active_epochs_.empty() || *active_epochs_.begin() >= page.epoch;
+        return guards_clear && HotReloadExternalPins::instance().clear_for(page.ext_seq);
     }
 
     size_t reclaim_locked(uint64_t through_epoch) {
         size_t reclaimed = 0;
         auto it = retired_.begin();
         while (it != retired_.end()) {
-            if (it->epoch <= through_epoch && eligible_locked(it->epoch)) {
+            if (it->epoch <= through_epoch && eligible_locked(*it)) {
                 free_executable(it->entry);
                 it = retired_.erase(it);
                 ++reclaimed;

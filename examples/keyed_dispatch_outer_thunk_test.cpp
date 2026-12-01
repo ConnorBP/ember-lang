@@ -170,6 +170,7 @@ extern "C" int64_t native_reentry_probe(int64_t depth) {
 // the thunk contract; keyed-mode resolution correctness is Red 4's gate).
 // ===========================================================================
 struct Compiled {
+    Program prog;   // K5: kept so make_identity_instance can record entry shapes
     std::vector<CompiledFn> fns;
     DispatchTable table;
     std::unordered_map<std::string, int> slots;
@@ -228,6 +229,7 @@ static std::unique_ptr<Compiled> compile_identity(const std::string& src,
         auto cf=compile_func(fn,ctx); finalize(cf); m->table.set(fn.slot,cf.entry);
         m->fns.push_back(std::move(cf));
     }
+    m->prog = std::move(pr.program);   // K5: declared signatures for record_entry_shapes
     auto sit=m->slots.find("main");
     if(sit!=m->slots.end()) m->main_entry = m->table.get(sit->second);
     return m;
@@ -247,6 +249,8 @@ static ModuleInstance make_identity_instance(Compiled& m, const std::string& id,
     inst.dispatch_base = int64_t(m.table.base());
     inst.entry_table = &m.table;
     for (const auto& [n, s] : m.slots) inst.named_entries[n] = static_cast<uint32_t>(s);
+    // K5: the safe keyed API refuses an entry whose shape is not recorded.
+    record_entry_shapes(inst, m.prog.funcs);
     return inst;
 }
 

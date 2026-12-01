@@ -1,0 +1,5 @@
+// expect-error: total size of globals exceeds the 64 MiB globals-block budget
+// Security round 2 (TC1 / TS0, check_K6 k6_01): a single 4 GiB global.
+global g: i64[536870912] = g;
+global t: i64 = 5;
+fn main() -> i64 { g[1] = 7; return t; }

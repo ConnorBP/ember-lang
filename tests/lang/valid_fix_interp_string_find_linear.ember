@@ -1,0 +1,20 @@
+// expect: 42
+// Security fix round, interp group (F110): string_find is worst-case linear.
+// std::string::find (first-byte scan + memcmp per candidate) is O(n*m): this
+// 1 MiB haystack / 512 KiB needle search took ~8 s in ONE native call (which
+// the script budget cannot interrupt) and grows 4x per doubling. The Two-Way
+// search finishes it in milliseconds.
+fn main() -> i64 {
+    let mut a = string_substr("a", 0, 1);
+    let mut k: i64 = 0;
+    while (k < 20) { a = a + a; k = k + 1; }          // 2^20 'a'
+    let half = string_substr(a, 0, 524288);
+    let needle = half + "b";
+    if (string_find(a, needle) != -1) { return 1; }
+    let hay2 = a + "b";
+    if (string_find(hay2, needle) != 524288) { return 2; }
+    if (string_find(a, "") != 0) { return 3; }
+    if (string_find("abcabcabd", "abcabd") != 3) { return 4; }
+    if (string_find("aabaabaab", "abaab") != 1) { return 5; }
+    return 42;
+}

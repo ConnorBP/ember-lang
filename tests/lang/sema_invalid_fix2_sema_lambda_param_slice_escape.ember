@@ -1,0 +1,13 @@
+// expect-error: cannot pass a slice derived from a stack local to a lambda call
+// Security round 2 (RC44): a lambda reaching a callee through an (upgraded)
+// lambda-typed parameter is called with a view of the callee's own local
+// array; the lambda body stores it in a global, and main then read the dead
+// frame (returned 65, the 'A' bytes of call_it's array). Rejected like a
+// fn-handle call: the body is not visible at the call site.
+global gsl: u8[] = [1];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn call_it(f: fn(u8[]) -> i64) -> i64 {
+    let a: u8[4] = [65, 65, 65, 65];
+    return f(a[..]);
+}
+fn main() -> i64 { call_it(fn(s: u8[]) -> i64 { return keep(s); }); return gsl[0] as i64; }

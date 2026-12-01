@@ -59,8 +59,10 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
 
 using namespace ember;
 
@@ -89,7 +91,7 @@ extern "C" void demo_trap(ember::context_t* ctx, int reason, const char* detail)
     if (ctx) {
         ctx->last_trap = static_cast<ember::TrapReason>(reason);
         ctx->last_error = detail ? detail : "";
-        if (ctx->has_checkpoint) __builtin_longjmp(ctx->checkpoint, 1);
+        if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
     }
     std::abort();
 }
@@ -103,9 +105,19 @@ struct DemoModule {
     std::unordered_map<std::string, NativeSig> natives;
     std::vector<uint8_t> globals_store;   // shared backing store for globals
     GlobalsBlock gb;
+    HostGlobalsLayout glayout;             // typed, overflow-checked layout (K6)
+    StructLayoutTable layouts;             // kept for reseed_globals()
     Program program;                       // kept for re-seeding globals between tests
     bool ok = false;
 
+    // The typed initializer context (offsets/sizes/backing/structs wired: a
+    // bare index*8 fallback mis-places every aggregate global, F92).
+    GlobalInitCtx init_ctx() {
+        GlobalInitCtx gic{globals_store, gb.index, gb.types};
+        gic.offsets = &gb.offsets; gic.sizes = &gb.sizes;
+        gic.backing_offsets = &glayout.backing_offsets; gic.structs = &layouts;
+        return gic;
+    }
     // Re-seed ALL globals (const + mutable) to their declared initial values.
     // Called before each test so the shared globals store starts clean (the
     // const globals like BATCH/RETRIES must NOT be zeroed, and the mutable
@@ -113,7 +125,14 @@ struct DemoModule {
     // module load would seed globals.
     void reseed_globals() {
         std::memset(globals_store.data(), 0, globals_store.size());
-        eval_global_initializers(program, GlobalInitCtx{globals_store, gb.index, gb.types});
+        eval_global_initializers(program, init_ctx());
+    }
+    // An i64 global's 8 bytes in the shared store, by its typed OFFSET (not
+    // index*8), or nullptr if absent / not fully inside the block.
+    int64_t* global_i64(const char* name) {
+        auto it = gb.offsets.find(name);
+        if (it == gb.offsets.end() || size_t(it->second) + 8 > globals_store.size()) return nullptr;
+        return reinterpret_cast<int64_t*>(globals_store.data() + it->second);
     }
 };
 
@@ -127,27 +146,43 @@ static bool compile_module(const std::string& src, DemoModule& m) {
     if (!lr.ok) { std::printf("FAIL: lex: %s\n", lr.error.c_str()); return false; }
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { std::printf("FAIL: parse: %s\n", pr.error.c_str()); return false; }
-    int si=0; for(auto&fn:pr.program.funcs){m.slots[fn.name]=si++;fn.slot=m.slots[fn.name];}
+    m.slots = assign_script_slots(pr.program);   // qualified keys (F89)
     ember::ext_sync::register_natives(m.natives);
     ember::OpOverloadTable ov;   // sync has no overloads, but sema needs the table ref
-    auto layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
+    m.layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
+    auto& layouts = m.layouts;
     auto sr = sema(pr.program, m.natives, m.slots, 0, &ov, &layouts);
     if (!sr.ok) {
         std::printf("FAIL: sema (%zu errors):\n", sr.errors.size());
         for (auto& e : sr.errors) std::printf("  line %u: %s\n", e.line, e.msg.c_str());
         return false;
     }
-    // Globals: shared backing store (one block for all per-thread contexts).
-    m.globals_store.assign(pr.program.globals.size() * 8, 0);
+    // Globals: shared backing store (one block for all per-thread contexts),
+    // sized from the typed, overflow-checked layout (K6/F92; it used to be
+    // globals.size() * 8 with no offsets, so the x86 tree-walker's index*8
+    // fallback put an aggregate global past its 8-byte slot).
+    {
+        std::string lerr;
+        if (!compute_host_globals_layout(pr.program, layouts, m.glayout, &lerr)) {
+            std::printf("FAIL: globals layout: %s\n", lerr.c_str()); return false;
+        }
+    }
+    m.globals_store.assign(size_t(m.glayout.total_size), 0);
     m.gb.base = int64_t(m.globals_store.data());
-    { uint32_t gi=0; for (auto& g : pr.program.globals) { m.gb.index[g.name]=gi++; m.gb.types[g.name]=g.ty.get(); } }
-    eval_global_initializers(pr.program, GlobalInitCtx{m.globals_store, m.gb.index, m.gb.types});
+    {
+        std::string rerr;   // bare + `Ns::` keys, never overwriting
+        if (!register_host_globals(pr.program, m.glayout, m.gb, &rerr)) {
+            std::printf("FAIL: globals: %s\n", rerr.c_str()); return false;
+        }
+    }
+    eval_global_initializers(pr.program, m.init_ctx());
     ember::g_globals_for_codegen = nullptr;   // MUST stay null (B1 emit-time fix)
     m.table = DispatchTable(pr.program.funcs.size());
     ember::CodeGenCtx ctx;
     ctx.globals_base = m.gb.base; ctx.dispatch_base = int64_t(m.table.base());
     ctx.natives = &m.natives; ctx.script_slots = &m.slots; ctx.structs = &layouts;
     ctx.globals_index = &m.gb.index; ctx.globals_types = &m.gb.types;
+    ctx.globals_offsets = &m.gb.offsets;        // typed per-global offsets (K6)
     ctx.use_context_reg = true;                 // B1: r14 = per-call ctx
     ctx.trap_stub = (void*)&demo_trap;
     ctx.emit_budget_checks = true;
@@ -176,7 +211,7 @@ static int64_t call_i64_ctx(void* entry, context_t* ectx, int64_t h, bool* trapp
                             TrapReason* reason = nullptr) {
     *trapped = false;
     ectx->has_checkpoint = true;
-    if (__builtin_setjmp(ectx->checkpoint)) {
+    if (EMBER_SETJMP(ectx->checkpoint)) {
         *trapped = true; ectx->has_checkpoint = false;
         if (reason) *reason = ectx->last_trap;
         return 0;
@@ -295,13 +330,7 @@ int main() {
         // no-loss: the consumer's progress global (spsc_cons_count) reached N.
         // Read it back from the shared globals store.
         int64_t cons_count = 0;
-        {
-            auto it = m.gb.index.find("spsc_cons_count");
-            if (it != m.gb.index.end()) {
-                int64_t* p = reinterpret_cast<int64_t*>(m.gb.base) + it->second;
-                cons_count = *p;
-            }
-        }
+        if (int64_t* p = m.global_i64("spsc_cons_count")) cons_count = *p;
         ok &= (cons_count == 100000);
         check(ok, "SPSC no-loss + FIFO (producer done, consumer drained 100000 in order)");
         if (!ok) {
@@ -341,12 +370,11 @@ int main() {
         ta.join(); tb.join(); tc.join();
 
         int64_t cons_count = 0;
-        { auto it = m.gb.index.find("mpsc_cons_count");
-          if (it != m.gb.index.end()) cons_count = *(reinterpret_cast<int64_t*>(m.gb.base) + it->second); }
+        if (int64_t* p = m.global_i64("mpsc_cons_count")) cons_count = *p;
         // producer A progress + producer B progress should both be at N+1 (done).
         int64_t a_next = 0, b_next = 0;
-        { auto it = m.gb.index.find("mpsc_a_next"); if (it != m.gb.index.end()) a_next = *(reinterpret_cast<int64_t*>(m.gb.base) + it->second); }
-        { auto it = m.gb.index.find("mpsc_b_next"); if (it != m.gb.index.end()) b_next = *(reinterpret_cast<int64_t*>(m.gb.base) + it->second); }
+        if (int64_t* p = m.global_i64("mpsc_a_next")) a_next = *p;
+        if (int64_t* p = m.global_i64("mpsc_b_next")) b_next = *p;
 
         bool ok = !ar.trapped && !ar.deadline && ar.last == -1
                && !br.trapped && !br.deadline && br.last == -1
@@ -402,8 +430,8 @@ int main() {
         c0.join(); c1.join();
 
         int64_t pa_next = 0, pb_next = 0;
-        { auto it = m.gb.index.find("mpmc_pa_next"); if (it != m.gb.index.end()) pa_next = *(reinterpret_cast<int64_t*>(m.gb.base) + it->second); }
-        { auto it = m.gb.index.find("mpmc_pb_next"); if (it != m.gb.index.end()) pb_next = *(reinterpret_cast<int64_t*>(m.gb.base) + it->second); }
+        if (int64_t* p = m.global_i64("mpmc_pa_next")) pa_next = *p;
+        if (int64_t* p = m.global_i64("mpmc_pb_next")) pb_next = *p;
 
         bool producers_ok = !ar.trapped && !ar.deadline && ar.last == -1
                          && !br.trapped && !br.deadline && br.last == -1

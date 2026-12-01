@@ -1,0 +1,3 @@
+// Security audit F113: nested f-strings are capped (each level re-lexed into
+// a fresh sub-parser with its own depth counter: ~10,000x parse memory).
+fn main() -> i64 { let s: string = f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{f"{1}"}"}"}"}"}"}"}"}"}"}"}"}"}"}"}"; return 0; }

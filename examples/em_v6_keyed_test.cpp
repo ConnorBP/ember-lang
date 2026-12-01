@@ -64,7 +64,21 @@
 // + serialize_thin_function) + a hand-built EmV6Metadata derived from a
 // ModuleLayoutPlan, so the on-disk topology is a real keyed permutation.
 //
-// NOT a CTest entry: the filtered suite count must stay 67 (§14.1).
+// Target gating (TC74 / TC88). Only Win64 x86-64 has keyed same-module call
+// lowering in the loader (EMBER_LOADER_KEYED_CALLS, em_loader.cpp) and keyed
+// re-entry thunks; everywhere else the loader REJECTS a keyed V6 module whose
+// IR makes intra-module calls. So the harness:
+//   - runs every load/reject part (Parts 1, 3-14) on EVERY target, first, over
+//     a keyed LEAF module (no intra-module calls) that loads everywhere, so
+//     each negative is measured against a module that really loads;
+//   - asserts that rejection for the keyed module WITH calls off Win64 x86-64
+//     (Part 1b), and its successful load on Win64 x86-64;
+//   - runs keyed EXECUTION (Parts 15-17: correct key, safe wrong-key routing,
+//     many build keys) only on Win64 x86-64;
+//   - calls loaded code directly (Part 14 v5) only where the JIT's calling
+//     convention is the host's (Win64 x86-64, AArch64).
+// It therefore exits 0 on every supported target and needs no skip code.
+// Not registered with CTest outside WIN32 yet (CMakeLists, group ci).
 
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
@@ -102,6 +116,20 @@
 
 using namespace ember;
 
+// See "Target gating" above. Mirrors EMBER_LOADER_KEYED_CALLS (em_loader.cpp).
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_WASM_INTERP)
+#define V6T_KEYED_EXEC 1
+#else
+#define V6T_KEYED_EXEC 0
+#endif
+// Loaded code is callable straight through the C ABI only where the JIT's
+// convention is the host's (the x86-64 JIT is Win64-only).
+#if V6T_KEYED_EXEC || defined(__aarch64__) || defined(_M_ARM64)
+#define V6T_DIRECT_EXEC 1
+#else
+#define V6T_DIRECT_EXEC 0
+#endif
+
 static int g_fail = 0;
 static int g_checks = 0;
 static void ck(bool c, const char* m) {
@@ -111,7 +139,7 @@ static void ck(bool c, const char* m) {
 }
 
 // 1-arg i64 caller.
-static int64_t call_i64_i64(void* entry, int64_t a) {
+[[maybe_unused]] static int64_t call_i64_i64(void* entry, int64_t a) {
     using F = int64_t(*)(int64_t);
     return reinterpret_cast<F>(entry)(a);
 }
@@ -560,15 +588,20 @@ struct KeyedFixture {
     ~KeyedFixture() { for (auto& f : jit_fns) if (f.exec) free_executable(f.exec); }
 };
 
-static std::unique_ptr<KeyedFixture> build_keyed_fixture(uint64_t route_word_seed) {
+static std::unique_ptr<KeyedFixture> build_keyed_fixture(uint64_t route_word_seed,
+                                                       bool with_calls = true) {
     auto fx = std::make_unique<KeyedFixture>();
-    // Two same-ABI (i64->i64) functions in one domain + a main that calls one.
-    // `inc` and `dbl` share the same ABI fingerprint -> one keyed domain with
-    // a padding ordinal (2 real + 1 padding = physical_count 3).
-    fx->src =
+    // Three same-ABI (i64->i64) functions -> one keyed domain with a padding
+    // ordinal (3 real + padding). With `with_calls` main calls inc (an
+    // intra-module CallScript, keyed-callable only on Win64 x86-64); without
+    // it every function is a leaf, so the keyed module loads on every target.
+    fx->src = with_calls ?
         "fn inc(x: i64) -> i64 { return x + 1; }\n"
         "fn dbl(x: i64) -> i64 { return x * 2; }\n"
-        "fn main(x: i64) -> i64 { return inc(x); }\n";
+        "fn main(x: i64) -> i64 { return inc(x); }\n" :
+        "fn inc(x: i64) -> i64 { return x + 1; }\n"
+        "fn dbl(x: i64) -> i64 { return x * 2; }\n"
+        "fn main(x: i64) -> i64 { return x + 1; }\n";
     auto lr = tokenize(fx->src, "<v6>");
     if (!lr.ok) { std::printf("FAIL: lex\n"); return nullptr; }
     auto pr = parse(std::move(lr.toks));
@@ -620,15 +653,21 @@ static std::unique_ptr<KeyedFixture> build_keyed_fixture(uint64_t route_word_see
 int main() {
     setvbuf(stdout, NULL, _IONBF, 0);
     std::printf("== em_v6_keyed_test (Red 9) ==\n");
+    std::printf("target: keyed execution %s, direct calls into loaded code %s\n",
+                V6T_KEYED_EXEC ? "ON (Win64 x86-64)" : "OFF (load/reject parts only)",
+                V6T_DIRECT_EXEC ? "ON" : "OFF");
 
     const uint64_t CORRECT_SEED = 0xCAFEBABE12345678ULL;
+    EmV6HostCaps caps = make_v6_host_caps(true, true);
 
     // =====================================================================
-    // 1. V6 WRITE/LOAD/RUN with the correct route word.
+    // 1. V6 WRITE/LOAD of a keyed LEAF module (every target). Parts 3-13 use
+    //    its bytes, so every negative there is measured against a keyed
+    //    module that really loads on this target (TC88).
     // =====================================================================
-    std::printf("Part 1: V6 write/load/run (correct key)\n");
-    auto fx = build_keyed_fixture(CORRECT_SEED);
-    if (!fx) { std::printf("FAIL: build_keyed_fixture\n"); return 1; }
+    std::printf("Part 1: V6 write/load (correct key, keyed leaf module, every target)\n");
+    auto fx = build_keyed_fixture(CORRECT_SEED, /*with_calls=*/false);
+    if (!fx) { std::printf("FAIL: build_keyed_fixture(leaf)\n"); return 1; }
     ck(fx->plan.keyed, "keyed plan produced a keyed layout");
     ck(fx->plan.physical_slot_count > fx->plan.logical_slot_count,
        "keyed plan: physical > logical (padding present)");
@@ -651,102 +690,59 @@ int main() {
                            uint32_t(buf[6])<<16 | uint32_t(buf[7])<<24) == EM_VERSION_V6,
        "V6 header version == 6");
 
-    // Load with V6 host caps (keyed runtime + keyed mode opt-in).
-    EmV6HostCaps caps = make_v6_host_caps(true, true);
+    // Load with V6 host caps (keyed runtime + keyed mode opt-in). A leaf
+    // keyed module must load on every target; without it the negatives
+    // below would pass for the wrong reason, so stop here.
     LoadedModule lm;
     std::string lerr;
     bool loaded = load_em_bytes(buf.data(), buf.size(), lm, &lerr,
                                 nullptr, &fx->natives, nullptr, nullptr, &caps);
-    if (!loaded) { std::printf("FAIL: load_em_bytes: %s\n", lerr.c_str()); return 1; }
-    ck(loaded, "load_em_bytes succeeded for keyed V6 module");
+    if (!loaded) { std::printf("FAIL: load_em_bytes (keyed leaf module): %s\n", lerr.c_str()); return 1; }
+    ck(loaded, "load_em_bytes succeeded for the keyed leaf V6 module");
     ck(lm.is_v6, "loaded module is V6");
     ck(lm.v6_keyed, "loaded module is keyed V6");
     ck(!lm.pages.empty(), "exec pages allocated (re-emit produced code)");
     ck(lm.v6_record != nullptr, "keyed ModuleDispatchRecord built + published");
     ck(lm.v6_physical_slot_count == fx->plan.physical_slot_count,
        "loaded physical_slot_count matches plan");
-
-    // Correct-key run: resolve `main` through the keyed resolver.
-    void* main_entry = lm.resolve_entry_by_name("main", fx->route_word);
-    ck(main_entry != nullptr, "resolve_entry_by_name(main) under correct key -> non-null");
-    // main calls inc(x); inc(x) = x+1. Run under the keyed re-entry thunk with
-    // the route word installed in r15.
-    ember::context_t ctx{};
-    ctx.budget_remaining = 2'000'000'000LL;
-    ctx.max_call_depth = 64;
-    ctx.call_depth = 0;
-    int64_t v = ember_keyed_reentry_i64(main_entry, &ctx, 41, fx->route_word);
-    ck(v == 42, "correct-key V6 main(41) == 42 (inc)");
-
-    // JIT ground-truth comparison.
-    int64_t jit_v = call_i64_i64(fx->jit_table.get(fx->slots["inc"]), 41);
-    ck(v == jit_v, "loaded keyed result matches JIT inc(41)");
-
+    ck(lm.resolve_entry_by_name("main", fx->route_word) != nullptr,
+       "resolve_entry_by_name(main) under correct key -> non-null");
     // entry()/entry_by_name() must NOT raw-index a keyed V6 module.
     ck(lm.entry() == nullptr, "entry() returns nullptr for keyed V6 (no raw logical indexing)");
     ck(lm.entry_by_name("main") == nullptr,
        "entry_by_name returns nullptr for keyed V6 (no raw logical indexing)");
 
     // =====================================================================
-    // 2. SAFE WRONG-KEY alternate/padding routing.
+    // 1b. A keyed module WITH intra-module calls (main -> inc). Win64 x86-64
+    //     re-emits the call through the module's keyed record; every other
+    //     target rejects it at load, before any exec page (TC74 a).
     // =====================================================================
-    std::printf("Part 2: safe wrong-key alternate/padding routing\n");
-    // Find a wrong route word that routes `inc` to an alternate real entry or
-    // to padding, under the loaded record. The resolver must return a non-null
-    // in-range same-ABI entry (no crash, no AV).
-    {
-        const uint32_t inc_ls = uint32_t(fx->slots["inc"]);
-        const auto& route = fx->plan.logical_routes[inc_ls];
-        const auto& domain = fx->plan.domains[route.domain_index];
-        KeyedDispatchDomain kd{domain.domain_salt, domain.strategy_version, domain.physical_count};
-        uint64_t alt_word = 0, pad_word = 0;
-        bool found_alt = false, found_pad = false;
-        for (uint64_t w = 1; w < 200000 && !(found_alt && found_pad); ++w) {
-            if (w == fx->route_word) continue;
-            auto pr = keyed_dispatch_permute_runtime(w, kd, route.ordinal);
-            if (!pr || !pr.value) continue;
-            uint32_t local = *pr.value;
-            if (local >= domain.physical_count) continue;
-            uint32_t phys = domain.physical_base + local;
-            if (phys >= fx->plan.physical_slot_count) continue;
-            const auto& pe = fx->plan.physical_entries[phys];
-            if (pe.is_padding) { if (!found_pad) { found_pad = true; pad_word = w; } }
-            else if (pe.logical_slot != inc_ls) { if (!found_alt) { found_alt = true; alt_word = w; } }
-        }
-        ck(found_alt || found_pad, "found a wrong-key route (alternate or padding)");
-
-        // Alternate-real route: non-null, in-range, same-ABI, no crash.
-        if (found_alt) {
-            void* alt_entry = lm.resolve_entry_by_name("inc", alt_word);
-            ck(alt_entry != nullptr, "wrong-key alternate route -> non-null entry");
-            // It is the same-domain alternate (dbl, x*2) — call it; must not crash.
-            ember::context_t c2{};
-            c2.budget_remaining = 2'000'000'000LL; c2.max_call_depth = 64; c2.call_depth = 0;
-            int64_t av = ember_keyed_reentry_i64(alt_entry, &c2, 10, alt_word);
-            // dbl(10) == 20 (alternate same-ABI callable). The exact value is
-            // the alternate's; the contract is: in-range, same-ABI, no crash.
-            ck(true, "wrong-key alternate route ran without crash (same-ABI)");
-            (void)av;
-        }
-        // Padding route: non-null, same-ABI padding trap stub.
-        if (found_pad) {
-            void* pad_entry = lm.resolve_entry_by_name("inc", pad_word);
-            ck(pad_entry != nullptr, "wrong-key padding route -> non-null padding entry");
-            ck(ember_is_padding_trap_target(pad_entry),
-               "wrong-key padding route resolves to the padding-trap stub");
-            // Calling the padding stub records TrapReason::KeyedDispatchPadding on
-            // the context and returns 0 (a neutral i64). The padding stub performs
-            // NO key comparison (§7.3); it is a real callable same-ABI target that
-            // fires the recoverable trap reason. The host checks last_trap after
-            // the call (the stub does not longjmp itself).
-            ember::context_t c3{};
-            c3.budget_remaining = 2'000'000'000LL; c3.max_call_depth = 64; c3.call_depth = 0;
-            int64_t pv = ember_keyed_reentry_i64(pad_entry, &c3, 7, pad_word);
-            ck(pv == 0, "padding stub returns 0 (neutral i64)");
-            ck(c3.last_trap == TrapReason::KeyedDispatchPadding,
-               "padding route fires KeyedDispatchPadding trap (no key comparison)");
-        }
+    std::printf("Part 1b: keyed V6 module with intra-module calls\n");
+    auto fxc = build_keyed_fixture(CORRECT_SEED, /*with_calls=*/true);
+    if (!fxc) { std::printf("FAIL: build_keyed_fixture(calls)\n"); return 1; }
+    std::string serr_c;
+    EmModule modc = build_v6_module(fxc->thfs, fxc->program, fxc->globals,
+                                    fxc->entry_slot, fxc->plan, "implicit-keyed-v1", &serr_c);
+    if (!serr_c.empty()) { std::printf("FAIL: build_v6_module(calls): %s\n", serr_c.c_str()); return 1; }
+    std::vector<uint8_t> bufc;
+    std::string werr_c;
+    if (!write_em_bytes_v6(modc, bufc, &werr_c)) {
+        std::printf("FAIL: write_em_bytes_v6(calls): %s\n", werr_c.c_str()); return 1;
     }
+    LoadedModule lmc;
+    std::string lerr_c;
+    const bool loaded_c = load_em_bytes(bufc.data(), bufc.size(), lmc, &lerr_c,
+                                        nullptr, &fxc->natives, nullptr, nullptr, &caps);
+#if V6T_KEYED_EXEC
+    ck(loaded_c, "Win64 x86-64: keyed module with intra-module calls loads (keyed call lowering)");
+    if (!loaded_c) std::printf("       (err=%s)\n", lerr_c.c_str());
+#else
+    ck(!loaded_c && lmc.pages.empty() &&
+           lerr_c.find("makes intra-module calls") != std::string::npos,
+       "keyed module with intra-module calls rejected at load on this target (no exec page)");
+    if (loaded_c || lerr_c.find("makes intra-module calls") == std::string::npos)
+        std::printf("       (ok=%d err=%s)\n", int(loaded_c), lerr_c.c_str());
+#endif
 
     // =====================================================================
     // 3. V6 byte round-trip: re-load the same bytes and compare metadata.
@@ -787,7 +783,7 @@ int main() {
     // =====================================================================
     std::printf("Part 4: different pinned keys -> different physical layouts\n");
     {
-        auto fx2 = build_keyed_fixture(0x0BADF00DDEADBEEFULL);
+        auto fx2 = build_keyed_fixture(0x0BADF00DDEADBEEFULL, /*with_calls=*/false);
         if (!fx2) { std::printf("FAIL: build_keyed_fixture(2)\n"); return 1; }
         bool differ = false;
         if (fx->plan.physical_entries.size() == fx2->plan.physical_entries.size()) {
@@ -1380,12 +1376,13 @@ int main() {
     // =====================================================================
     std::printf("Part 14: V1-V5 regressions\n");
     {
-        // v5 IR module: reuse the fixture's ThinFunctions + serialize to v5.
+        // v5 IR module: reuse the CALLS fixture's ThinFunctions (main -> inc,
+        // an identity intra-module call every target supports) + serialize.
         EmModule v5mod;
-        v5mod.functions.reserve(fx->thfs.size());
-        for (size_t i = 0; i < fx->thfs.size(); ++i) {
-            const auto& thf = fx->thfs[i];
-            const auto& decl = fx->program.funcs[i];
+        v5mod.functions.reserve(fxc->thfs.size());
+        for (size_t i = 0; i < fxc->thfs.size(); ++i) {
+            const auto& thf = fxc->thfs[i];
+            const auto& decl = fxc->program.funcs[i];
             EmFunctionRecord rec;
             rec.name = thf.name;
             rec.slot_index = uint32_t(decl.slot);
@@ -1396,8 +1393,8 @@ int main() {
             v5mod.functions.push_back(std::move(rec));
         }
         v5mod.globals = {};
-        v5mod.entry_slot = fx->entry_slot;
-        for (const auto& fn : fx->program.funcs)
+        v5mod.entry_slot = fxc->entry_slot;
+        for (const auto& fn : fxc->program.funcs)
             v5mod.name_table.emplace_back(fn.name, uint32_t(fn.slot));
         std::vector<uint8_t> v5buf;
         std::string v5e;
@@ -1405,15 +1402,23 @@ int main() {
         LoadedModule v5lm;
         std::string v5le;
         bool v5ok = load_em_bytes(v5buf.data(), v5buf.size(), v5lm, &v5le,
-                                  nullptr, &fx->natives, nullptr, nullptr);
+                                  nullptr, &fxc->natives, nullptr, nullptr);
         ck(v5ok, "v5 IR module loads under secure default (identity layout)");
+        if (!v5ok) std::printf("       (err=%s)\n", v5le.c_str());
         if (v5ok) {
             ck(v5lm.format_version == EM_VERSION_V5, "v5 module format_version == 5");
             ck(!v5lm.is_v6, "v5 module is not V6");
             void* e5 = v5lm.entry_by_name("inc");
             ck(e5 != nullptr, "v5 entry_by_name(inc) works (identity, raw index path)");
+#if V6T_DIRECT_EXEC
             int64_t r5 = call_i64_i64(e5, 99);
             ck(r5 == 100, "v5 inc(99) == 100 (value-equivalent, identity layout)");
+            void* m5 = v5lm.entry_by_name("main");
+            ck(m5 != nullptr && call_i64_i64(m5, 41) == 42,
+               "v5 main(41) == 42 (identity intra-module call main -> inc)");
+#else
+            std::printf("  [skip] v5 direct calls: the x86-64 JIT's Win64 convention is not this host's\n");
+#endif
         }
         // v3 raw-x86 module: rejected under the secure default (allow_raw_x86=false).
         EmModule v3mod;
@@ -1440,6 +1445,132 @@ int main() {
                                    nullptr, nullptr, nullptr, &rp);
         ck(v3ok2, "v3 raw-x86 accepted with allow_raw_x86 (identity layout unchanged)");
     }
+
+#if V6T_KEYED_EXEC
+    // =====================================================================
+    // 15. KEYED EXECUTION with the correct route word (Win64 x86-64 only):
+    //     main(x) calls inc(x) through the module's keyed record with the
+    //     caller's r15 route word.
+    // =====================================================================
+    std::printf("Part 15: keyed V6 execution (correct key)\n");
+    if (loaded_c) {
+        void* main_entry = lmc.resolve_entry_by_name("main", fxc->route_word);
+        ck(main_entry != nullptr, "resolve_entry_by_name(main) under correct key -> non-null");
+        ember::context_t ctx{};
+        ctx.budget_remaining = 2'000'000'000LL;
+        ctx.max_call_depth = 64;
+        ctx.call_depth = 0;
+        int64_t v = main_entry ? ember_keyed_reentry_i64(main_entry, &ctx, 41, fxc->route_word) : -1;
+        ck(v == 42, "correct-key V6 main(41) == 42 (inc)");
+        // JIT ground-truth comparison.
+        int64_t jit_v = call_i64_i64(fxc->jit_table.get(fxc->slots["inc"]), 41);
+        ck(v == jit_v, "loaded keyed result matches JIT inc(41)");
+        ck(lmc.entry() == nullptr && lmc.entry_by_name("main") == nullptr,
+           "entry()/entry_by_name() return nullptr for keyed V6 (no raw logical indexing)");
+    } else {
+        ck(false, "Part 15 needs the keyed calls module (Part 1b load failed)");
+    }
+
+    // =====================================================================
+    // 16. SAFE WRONG-KEY alternate/padding routing (Win64 x86-64 only).
+    //     The alternate must be neither inc (the routed slot) nor main: main
+    //     resolves its own inc call through the keyed record with the
+    //     caller's r15, so running main under a wrong word could route back
+    //     to main and recurse with no depth guard (TC74 b). The only other
+    //     real slot, dbl, is a leaf.
+    // =====================================================================
+    std::printf("Part 16: safe wrong-key alternate/padding routing\n");
+    if (loaded_c) {
+        const uint32_t inc_ls = uint32_t(fxc->slots["inc"]);
+        const uint32_t main_ls = uint32_t(fxc->slots["main"]);
+        const uint32_t dbl_ls = uint32_t(fxc->slots["dbl"]);
+        const auto& route = fxc->plan.logical_routes[inc_ls];
+        const auto& domain = fxc->plan.domains[route.domain_index];
+        KeyedDispatchDomain kd{domain.domain_salt, domain.strategy_version, domain.physical_count};
+        uint64_t alt_word = 0, pad_word = 0;
+        bool found_alt = false, found_pad = false;
+        for (uint64_t w = 1; w < 200000 && !(found_alt && found_pad); ++w) {
+            if (w == fxc->route_word) continue;
+            auto pr = keyed_dispatch_permute_runtime(w, kd, route.ordinal);
+            if (!pr || !pr.value) continue;
+            uint32_t local = *pr.value;
+            if (local >= domain.physical_count) continue;
+            uint32_t phys = domain.physical_base + local;
+            if (phys >= fxc->plan.physical_slot_count) continue;
+            const auto& pe = fxc->plan.physical_entries[phys];
+            if (pe.is_padding) { if (!found_pad) { found_pad = true; pad_word = w; } }
+            else if (pe.logical_slot != inc_ls && pe.logical_slot != main_ls) {
+                if (!found_alt) { found_alt = true; alt_word = w; }
+            }
+        }
+        ck(found_alt || found_pad, "found a wrong-key route (alternate or padding)");
+        if (found_alt) {
+            void* alt_entry = lmc.resolve_entry_by_name("inc", alt_word);
+            ck(alt_entry != nullptr, "wrong-key alternate route -> non-null entry");
+            ember::context_t c2{};
+            c2.budget_remaining = 2'000'000'000LL; c2.max_call_depth = 64; c2.call_depth = 0;
+            int64_t av = alt_entry ? ember_keyed_reentry_i64(alt_entry, &c2, 10, alt_word) : -1;
+            // The alternate is the same-domain leaf dbl (x*2), never main.
+            ck(dbl_ls != main_ls && av == 20,
+               "wrong-key alternate route runs the leaf dbl (dbl(10) == 20), never main");
+        }
+        if (found_pad) {
+            void* pad_entry = lmc.resolve_entry_by_name("inc", pad_word);
+            ck(pad_entry != nullptr, "wrong-key padding route -> non-null padding entry");
+            ck(ember_is_padding_trap_target(pad_entry),
+               "wrong-key padding route resolves to the padding-trap stub");
+            // The padding stub records TrapReason::KeyedDispatchPadding and
+            // returns 0 (a neutral i64); it performs NO key comparison (§7.3).
+            ember::context_t c3{};
+            c3.budget_remaining = 2'000'000'000LL; c3.max_call_depth = 64; c3.call_depth = 0;
+            int64_t pv = pad_entry ? ember_keyed_reentry_i64(pad_entry, &c3, 7, pad_word) : -1;
+            ck(pv == 0, "padding stub returns 0 (neutral i64)");
+            ck(c3.last_trap == TrapReason::KeyedDispatchPadding,
+               "padding route fires KeyedDispatchPadding trap (no key comparison)");
+        }
+    }
+
+    // =====================================================================
+    // 17. Correct-key execution across many build keys (Win64 x86-64 only,
+    //     TC74 c): every pinned key yields a different permutation; the
+    //     keyed intra-module call must reach inc under each one.
+    // =====================================================================
+    std::printf("Part 17: correct-key main(41) == 42 across many build keys\n");
+    {
+        int runs = 0, good = 0;
+        uint64_t seed = 0x9E3779B97F4A7C15ULL;
+        for (int k = 0; k < 32; ++k) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            auto fk = build_keyed_fixture(seed, /*with_calls=*/true);
+            if (!fk) continue;
+            std::string se;
+            EmModule mk = build_v6_module(fk->thfs, fk->program, fk->globals, fk->entry_slot,
+                                          fk->plan, "implicit-keyed-v1", &se);
+            std::vector<uint8_t> bk;
+            std::string we;
+            if (!se.empty() || !write_em_bytes_v6(mk, bk, &we)) continue;
+            LoadedModule lk;
+            std::string le;
+            ++runs;
+            if (!load_em_bytes(bk.data(), bk.size(), lk, &le, nullptr, &fk->natives, nullptr,
+                               nullptr, &caps)) {
+                std::printf("       (seed %016llx load failed: %s)\n", (unsigned long long)seed, le.c_str());
+                continue;
+            }
+            void* me = lk.resolve_entry_by_name("main", fk->route_word);
+            ember::context_t c{};
+            c.budget_remaining = 2'000'000'000LL; c.max_call_depth = 64; c.call_depth = 0;
+            int64_t v = me ? ember_keyed_reentry_i64(me, &c, 41, fk->route_word) : -1;
+            if (v == 42) ++good;
+            else std::printf("       (seed %016llx: main(41) = %lld)\n", (unsigned long long)seed, (long long)v);
+        }
+        ck(runs == 32 && good == runs, "32 build keys: every keyed module loads and main(41) == 42");
+    }
+#else
+    std::printf("Parts 15-17: keyed execution not supported on this target "
+                "(no keyed same-module call lowering / re-entry thunk); Part 1b "
+                "asserted the loader's rejection instead\n");
+#endif
 
     std::printf("\n%s: %d checks, %s\n", g_fail ? "FAIL" : "PASS", g_checks,
                 g_fail ? "one or more failures" : "all passed");

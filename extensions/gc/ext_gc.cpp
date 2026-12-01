@@ -12,10 +12,13 @@
 #include "binding_builder.hpp" // BindingBuilder
 #include "gc.hpp"             // ember::gc::GcHeap, RefMap, refmap_none
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
+#include <vector>
 
 using namespace ember;
 
@@ -44,23 +47,157 @@ namespace ember::ext_gc {
 struct GcRuntime {
     gc::GcHeap heap;
     std::unordered_map<void*, void**> pinned;  // env_ptr -> root slot (a heap-allocated void* holding env_ptr)
-    int64_t threshold = 1024;                  // auto-collect when live >= threshold (0 = off)
+    int64_t threshold = 1024;                  // auto-collect base threshold (0 = off)
+    // GEOMETRIC auto-collect trigger: the next auto-collect fires when
+    // live_objects reaches next_collect_at, which every collect resets to
+    // max(threshold, 2 * live_after). A collect that frees little therefore
+    // doubles the trigger, so N allocations cost amortised O(1) collection
+    // work each (a fixed trigger made every alloc past `threshold` pinned
+    // objects run a full mark/sweep that freed nothing: O(N^2)).
+    int64_t next_collect_at = 1024;
     // Precise root scanning: the currently-attached context (its trace callback
     // is registered on `heap`, capturing &ctx as user_data). nullptr = no
     // context attached (legacy pin-only behavior). The token lets detach
     // unregister the callback.
     context_t* attached_ctx = nullptr;
     gc::GcTraceToken frame_cb_token = 0;
+    // Set once JIT code allocated an UNPINNED (precisely rooted) lambda env on
+    // this heap. While no context is attached such envs have no visible roots,
+    // so script-triggered collection is refused from then on (fail-safe).
+    bool precise_envs = false;
+    // WORKER ATTACH (R5): an in-context thread_spawn worker runs script code
+    // on a context its host attached on ANOTHER thread (tls_worker_context).
+    // While that host attachment is live, this heap roots precisely through
+    // the shared context (worker_roots_trace_cb) instead of pinning every env,
+    // so closure-heavy worker loops are reclaimed. Never touches the shared
+    // ctx->gc_global_roots (the registry holds the host's descriptor).
+    context_t* worker_ctx = nullptr;
+    gc::GcTraceToken worker_cb_token = 0;
 };
 
-static thread_local std::unique_ptr<GcRuntime> g_rt;
+// ---- host-attached contexts (worker reclamation registry, R5) ----
+// ctx -> the global-root descriptor its host passed to gc_attach_context, for
+// every context some thread's heap currently has attached. Such a context's
+// root sources are AUTHORITATIVE: the running chain (gc_frame_head), the
+// suspended-coroutine and blocked-joiner lists, and the typed globals. A
+// context NOT in here (the --tick context, `ember bench`, a keyed worker's
+// own context, a host that never attached) is not: workers on it keep the
+// pin-everything fail-safe. host_reg_mu() is HELD by a worker collect for its
+// whole walk, so a host detach waits for an in-flight walk and every later
+// worker walk finds the entry gone and aborts its sweep (frees nothing).
+// Intentionally leaked statics (usable from late-exiting threads).
+struct HostAttach { gc::GcGlobalRoots* roots = nullptr; int32_t heaps = 0; };
+static std::mutex& host_reg_mu() { static auto* m = new std::mutex; return *m; }
+static std::unordered_map<const context_t*, HostAttach>& host_reg() {
+    static auto* m = new std::unordered_map<const context_t*, HostAttach>;
+    return *m;
+}
+static void host_reg_attach(const context_t* ctx, gc::GcGlobalRoots* roots, bool new_heap) {
+    std::lock_guard<std::mutex> g(host_reg_mu());
+    try {
+        HostAttach& e = host_reg()[ctx];
+        e.roots = roots;
+        if (new_heap) ++e.heaps;
+    } catch (...) {
+        // Not registered: workers on this ctx keep pinning (fail-safe).
+    }
+}
+static void host_reg_detach(const context_t* ctx) {
+    if (!ctx) return;
+    std::lock_guard<std::mutex> g(host_reg_mu());
+    auto it = host_reg().find(ctx);
+    if (it == host_reg().end()) return;
+    if (--it->second.heaps <= 0) host_reg().erase(it);
+}
+static bool host_reg_contains(const context_t* ctx) {
+    std::lock_guard<std::mutex> g(host_reg_mu());
+    return host_reg().count(ctx) != 0;
+}
+static void worker_roots_trace_cb(void* user_data, gc::GcTraceVisitor& visitor);
+
+static void worker_detach(GcRuntime* r) {
+    if (r->worker_cb_token) r->heap.unregister_trace_callback(r->worker_cb_token);
+    r->worker_cb_token = 0;
+    r->worker_ctx = nullptr;
+}
+
+// Called at the top of every JIT gc native: (re)derive this thread's worker
+// attachment from tls_worker_context (set by ext_thread around a worker's
+// script call). Leaving the worker call detaches; envs allocated while
+// attached are precise, so collects are then refused (precise_envs fail-safe).
+static void sync_worker_attach(GcRuntime* r) {
+    context_t* w = tls_worker_context;
+    if (r->worker_ctx && r->worker_ctx != w) worker_detach(r);
+    if (r->attached_ctx || r->worker_ctx || !w) return;
+    if (!host_reg_contains(w)) return;   // not authoritative: keep pinning
+    r->worker_cb_token = r->heap.register_trace_callback(w, &worker_roots_trace_cb);
+    if (r->worker_cb_token) r->worker_ctx = w;
+}
+
+static void after_collect(GcRuntime* r) {
+    const int64_t live = int64_t(r->heap.stats().live_objects);
+    const int64_t twice = live > (INT64_MAX / 2) ? INT64_MAX : live * 2;
+    r->next_collect_at = std::max(r->threshold, twice);
+}
+
+// Free a runtime's pin slots, then the runtime (its GcHeap dtor frees objects).
+// O(N) in the number of pins (R5): drop the heap's whole root list once, then
+// free the slots — never one remove_root per pin (that was O(N^2) and hung
+// host teardown for minutes after a worker pinned millions of envs).
+static void free_pin_slots(GcRuntime* r) {
+    r->heap.clear_roots();
+    for (auto& kv : r->pinned) delete kv.second;
+    r->pinned.clear();
+}
+
+static void destroy_runtime(std::unique_ptr<GcRuntime> r) {
+    if (!r) return;
+    free_pin_slots(r.get());
+    if (r->attached_ctx) host_reg_detach(r->attached_ctx);
+    r->attached_ctx = nullptr;
+    r->worker_ctx = nullptr;
+    r = nullptr;
+}
+
+// RETIRED heaps (M5): a GcRuntime is per OS thread. When a thread that ran
+// script code (a thread_spawn worker, a --tick thread) exits, its heap may
+// still own envs that escaped to a typed global or a host-held lambda; freeing
+// them at thread exit would leave those dangling. Instead the thread-exit
+// hook moves a runtime that still has live objects onto this process-wide
+// list; gc_reset (host teardown) frees the list. Intentionally leaked storage
+// (never destroyed during static teardown, so a late-exiting thread can still
+// retire into it).
+static std::mutex& retired_mu() { static auto* m = new std::mutex; return *m; }
+static std::vector<std::unique_ptr<GcRuntime>>& retired_rts() {
+    static auto* v = new std::vector<std::unique_ptr<GcRuntime>>;
+    return *v;
+}
+
+struct RtHolder {
+    std::unique_ptr<GcRuntime> p;
+    ~RtHolder() {
+        if (!p) return;
+        worker_detach(p.get());   // never walk a shared context again
+        if (p->heap.stats().live_objects == 0) { destroy_runtime(std::move(p)); return; }
+        // Detach (this thread will never collect again) but keep every object.
+        if (p->attached_ctx) host_reg_detach(p->attached_ctx);
+        p->attached_ctx = nullptr;
+        try {
+            std::lock_guard<std::mutex> g(retired_mu());
+            retired_rts().push_back(std::move(p));
+        } catch (...) {
+            (void)p.release();  // cannot record it: leak (never free live objects)
+        }
+    }
+};
+static thread_local RtHolder g_rt;
 
 // Lazily create the thread-local runtime (so a thread that never calls gc_init
 // but does call gc_alloc_env still works -- gc_init just pre-creates it + sets
 // the threshold). Returns nullptr only on a genuine allocation failure.
 static GcRuntime* rt() {
-    if (!g_rt) g_rt = std::make_unique<GcRuntime>();
-    return g_rt.get();
+    if (!g_rt.p) g_rt.p = std::make_unique<GcRuntime>();
+    return g_rt.p.get();
 }
 
 // ---- host setup / reset ----
@@ -69,26 +206,39 @@ bool gc_init() {
 }
 
 void gc_reset() {
-    if (!g_rt) return;
+    // Host teardown: free heaps retired by exited script threads (M5) too.
+    {
+        std::vector<std::unique_ptr<GcRuntime>> drop;
+        {
+            std::lock_guard<std::mutex> g(retired_mu());
+            drop.swap(retired_rts());
+        }
+        for (auto& r : drop) destroy_runtime(std::move(r));
+    }
+    if (!g_rt.p) return;
     // Unregister every pin slot from the heap, free the slot, then clear the
     // heap. clear() frees all objects + drops the heap's own root list, but we
     // free the pin slots ourselves first (the heap's root list holds raw
     // pointers into our map's slots; clear() drops the list without freeing
     // them, so a leak here would be real if we did not do it).
-    for (auto& kv : g_rt->pinned) {
-        g_rt->heap.remove_root(kv.second);  // kv.second is the void** slot
-        delete kv.second;
-    }
-    g_rt->pinned.clear();
+    GcRuntime* cur = g_rt.p.get();
+    free_pin_slots(cur);   // O(N): one clear_roots, then free every slot
     // If a context is still attached (the host called gc_reset without
     // detaching first), clear its global-roots pointer so it does not dangle
     // after the heap's registrations are dropped. The trace callback is gone
     // after heap.clear() below, so no collect would dereference it anyway, but
     // a clean pointer is safer for a host that inspects the context post-reset.
-    if (g_rt->attached_ctx) g_rt->attached_ctx->gc_global_roots = nullptr;
-    g_rt->attached_ctx = nullptr;
-    g_rt->frame_cb_token = 0;
-    g_rt->heap.clear();
+    if (cur->attached_ctx) {
+        host_reg_detach(cur->attached_ctx);
+        cur->attached_ctx->gc_global_roots = nullptr;
+    }
+    cur->attached_ctx = nullptr;
+    cur->worker_ctx = nullptr;
+    cur->worker_cb_token = 0;
+    cur->frame_cb_token = 0;
+    cur->precise_envs = false;
+    cur->next_collect_at = cur->threshold;
+    cur->heap.clear();
 }
 
 // ---- pin / unpin ----
@@ -147,23 +297,66 @@ bool gc_unroot_env(int64_t ptr) {
 // raw i64 handle is typed i64 to the compiler, so the frame map cannot track it
 // (the slot is not a known GC pointer). gc_delete unpins. This is the user-
 // facing new/delete and is separate from the precise lambda-env tracking.
-int64_t gc_alloc_env(int64_t size) {
-    GcRuntime* r = rt();
-    if (!r || size <= 0) return 0;
+// Script-triggered collection is allowed only when every root of every
+// unpinned object is visible: a context is attached on this thread, or no
+// precisely-rooted (unpinned) lambda env was ever allocated on this heap (the
+// only unpinned objects are then gc_delete'd gc_new blocks the script released).
+static bool script_collect_allowed(const GcRuntime* r) {
+    return r->attached_ctx != nullptr || r->worker_ctx != nullptr || !r->precise_envs;
+}
+
+// Charge the attached context's execution budget for collection work done on
+// behalf of a script native (live objects + root slots + trace candidates —
+// e.g. every element of every i64 array store). Saturates at 0; the JIT's
+// next budget check then traps BudgetExceeded. INT64_MAX (= unset) stays huge.
+static void charge_collect_work(GcRuntime* r) {
+    // The attached context, else the context an in-context worker thread
+    // declared it is running (ext_thread sets tls_worker_context), so a
+    // thread_spawn worker's collect loop is metered too.
+    context_t* ctx = r->attached_ctx ? r->attached_ctx : tls_worker_context;
+    if (!ctx) return;
+    const int64_t work = int64_t(std::min<size_t>(r->heap.stats().last_collect_work,
+                                                  size_t(INT64_MAX)));
+    if (work <= 0) return;
+    ctx->budget_remaining = ctx->budget_remaining > work ? ctx->budget_remaining - work : 0;
+}
+
+// Collect-then-alloc core shared by the host API and the JIT natives.
+//   script: called from JIT code (natives) — fail-safe rules apply.
+//   pin:    pin the new object (gc_new; or a script env with no visible roots).
+static int64_t alloc_impl(GcRuntime* r, int64_t size, bool script, bool pin) {
+    // Size cap on the int64 value, BEFORE the size_t conversion (size_t is
+    // 32-bit on WASM: 2^32+16 would otherwise truncate to a 16-byte object).
+    if (!r || size <= 0 || uint64_t(size) > uint64_t(gc::kMaxGcObjectBytes)) return 0;
     // v1: lambda captures are scalars (i64/f64), so an env has no outgoing GC
     // pointers -> refmap_none. See ext_gc.hpp WHAT REMAINS #2 for the
     // capture-is-a-GC-object follow-up (sema-typed RefMap at alloc time).
     // Collect-then-alloc (see the comment above): close the auto-collect window
     // between alloc and the first rooted store. threshold == 0 disables auto.
-    if (r->threshold > 0 && int64_t(r->heap.stats().live_objects) >= r->threshold) {
+    if (r->threshold > 0 &&
+        int64_t(r->heap.stats().live_objects) >= std::max(r->threshold, r->next_collect_at) &&
+        (!script || script_collect_allowed(r))) {
         r->heap.collect();
+        after_collect(r);
+        if (script) charge_collect_work(r);
     }
     void* env = r->heap.alloc(size_t(size), gc::refmap_none());
     if (!env) return 0;
-    // NOT pinned: reachability is determined by the frame chain / global-root
-    // descriptor / explicit pin (gc_root_env). Returning here is safe because
-    // the next collect is at the next alloc, by which point the env is stored.
+    if (pin && !pin_env(env)) {
+        // Cannot pin -> report allocation failure. The env was never published
+        // (no frame/global holds it), so leaving it unrooted is safe: a later
+        // collect reclaims it.
+        return 0;
+    }
     return int64_t(reinterpret_cast<uintptr_t>(env));
+}
+
+int64_t gc_alloc_env(int64_t size) {
+    // Host API: NOT pinned — reachability is determined by the frame chain /
+    // global-root descriptor / explicit pin (gc_root_env). Returning here is
+    // safe because the next collect is at the next alloc, by which point the
+    // env is stored.
+    return alloc_impl(rt(), size, /*script=*/false, /*pin=*/false);
 }
 
 int64_t gc_collect() {
@@ -171,6 +364,7 @@ int64_t gc_collect() {
     if (!r) return 0;
     size_t before = r->heap.stats().freed_objects;
     r->heap.collect();
+    after_collect(r);
     size_t after = r->heap.stats().freed_objects;
     // The freed count for THIS cycle = the delta (cumulative freed grew).
     return int64_t(after - before);
@@ -183,7 +377,7 @@ int64_t gc_live_count() {
 
 void gc_set_threshold(int64_t n) {
     GcRuntime* r = rt();
-    if (r) r->threshold = n;
+    if (r) { r->threshold = n; r->next_collect_at = n; }
 }
 
 bool gc_is_live(int64_t ptr) {
@@ -248,7 +442,7 @@ bool gc_unregister_barrier_observer(gc::GcBarrierToken token) {
 // registration + write barriers) on this so a thread that never called gc_init
 // stays in pure non-GC mode -- no inert GcHeap is ever materialized there.
 bool gc_runtime_initialized() {
-    return g_rt != nullptr;
+    return g_rt.p != nullptr;
 }
 
 // ---- precise root scanning: the frame-chain + global-roots trace callback ----
@@ -260,11 +454,20 @@ bool gc_runtime_initialized() {
 // valid ones into the mark worklist (the c1 trace-callback contract). Stale
 // slots (a freed env still referenced by a not-yet-unlinked frame record after a
 // trap longjmp) are safely ignored by the visitor's liveness check.
-static void context_roots_trace_cb(void* user_data, gc::GcTraceVisitor& visitor) {
-    auto* ctx = reinterpret_cast<context_t*>(user_data);
-    if (!ctx) return;
-    // Walk the shadow stack: each active frame's mapped GC-pointer slots.
-    for (gc::GcFrameRecord* rec = ctx->gc_frame_head; rec != nullptr; rec = rec->prev) {
+// Hop cap for one shadow-stack chain walk. A well-formed chain has at most
+// one record per active frame (bounded by max_call_depth per stack); a walk
+// that exceeds this, or meets a self-linked record, is walking a corrupted /
+// dangling chain — fail SAFE (abort the sweep) instead of hanging the host or
+// freeing objects whose roots sit in the unwalked part.
+static constexpr size_t kMaxChainHops = size_t(1) << 20;
+static constexpr size_t kMaxParkedChains = size_t(1) << 21;
+
+// Report every mapped slot of one chain. Map-less records (coroutine bridge
+// records) carry no slots; the walk continues through them.
+static bool walk_chain(gc::GcFrameRecord* head, gc::GcTraceVisitor& visitor) {
+    size_t hops = 0;
+    for (gc::GcFrameRecord* rec = head; rec != nullptr; rec = rec->prev) {
+        if (++hops > kMaxChainHops || rec->prev == rec) return false;
         if (!rec->map || rec->map->offs.empty()) continue;
         const uintptr_t base = reinterpret_cast<uintptr_t>(rec->frame_base);
         for (int32_t off : rec->map->offs) {
@@ -273,14 +476,66 @@ static void context_roots_trace_cb(void* user_data, gc::GcTraceVisitor& visitor)
             visitor.report(*slot);
         }
     }
+    return true;
+}
+
+// Walk every chain of an intrusive parked list (suspended coroutines, blocked
+// joiners). false = the list itself is corrupt / over-long (abort the sweep).
+static bool walk_parked_list(gc::GcParkedChain* first, gc::GcTraceVisitor& visitor) {
+    size_t n = 0;
+    for (gc::GcParkedChain* p = first; p != nullptr; p = p->next) {
+        if (++n > kMaxParkedChains || p->next == p) return false;
+        if (!walk_chain(p->head, visitor)) return false;
+    }
+    return true;
+}
+
+static void walk_context_roots(context_t* ctx, const gc::GcGlobalRoots* groots,
+                               gc::GcTraceVisitor& visitor) {
+    // Walk the shadow stack: each active frame's mapped GC-pointer slots.
+    if (!walk_chain(ctx->gc_frame_head, visitor)) { visitor.abort_sweep(); return; }
+    // Walk every PARKED chain (suspended coroutine stacks): their frames are
+    // live but not on the executing stack's chain.
+    if (ctx->gc_parked_chains &&
+        !walk_parked_list(*ctx->gc_parked_chains, visitor)) { visitor.abort_sweep(); return; }
+    // Walk every BLOCKED JOINER's chain (legacy in-context threads): a thread
+    // blocked in thread_join keeps live frames on its own stack while another
+    // thread runs on this context; its envs (incl. main-heap envs a worker
+    // loaded from a global) must stay rooted.
+    if (!walk_parked_list(ctx->gc_blocked_joiners, visitor)) { visitor.abort_sweep(); return; }
     // Walk the typed-global GC-pointer words.
-    if (ctx->gc_global_roots && !ctx->gc_global_roots->empty()) {
-        const uint64_t gbase = ctx->gc_global_roots->base;
-        for (int32_t off : ctx->gc_global_roots->offs) {
+    if (groots && !groots->empty()) {
+        const uint64_t gbase = groots->base;
+        for (int32_t off : groots->offs) {
             void* const* slot = reinterpret_cast<void* const*>(uintptr_t(gbase) + intptr_t(off));
             visitor.report(*slot);
         }
     }
+}
+
+// The host-attached context's own collector (its thread runs under the
+// context's call_mutex whenever script code calls a gc native).
+static void context_roots_trace_cb(void* user_data, gc::GcTraceVisitor& visitor) {
+    auto* ctx = reinterpret_cast<context_t*>(user_data);
+    if (!ctx) return;
+    walk_context_roots(ctx, ctx->gc_global_roots, visitor);
+}
+
+// A WORKER heap's collector (R5): runs on an in-context worker thread that
+// holds the shared context's call_mutex, so the running chain is the
+// worker's own frames, every other thread with live frames on this context
+// is a blocked joiner (ctx->gc_blocked_joiners) and suspended coroutines are
+// parked — the same complete root set the host's collector sees. The typed
+// globals come from the HOST's registered descriptor (never the shared
+// ctx->gc_global_roots field, which the host may rewrite concurrently).
+// Holds host_reg_mu() across the walk; if the host detached meanwhile the
+// roots are no longer authoritative and the sweep is aborted (fail-safe).
+static void worker_roots_trace_cb(void* user_data, gc::GcTraceVisitor& visitor) {
+    auto* ctx = reinterpret_cast<context_t*>(user_data);
+    std::lock_guard<std::mutex> g(host_reg_mu());
+    auto it = host_reg().find(ctx);
+    if (!ctx || it == host_reg().end()) { visitor.abort_sweep(); return; }
+    walk_context_roots(ctx, it->second.roots, visitor);
 }
 
 bool gc_attach_context(context_t* ctx, gc::GcGlobalRoots* global_roots) {
@@ -293,21 +548,28 @@ bool gc_attach_context(context_t* ctx, gc::GcGlobalRoots* global_roots) {
         r->heap.unregister_trace_callback(r->frame_cb_token);
         r->frame_cb_token = 0;
     }
+    const bool new_heap = r->attached_ctx != ctx;
+    if (new_heap && r->attached_ctx) host_reg_detach(r->attached_ctx);
+    worker_detach(r);   // a host attachment supersedes a worker attachment
     if (r->frame_cb_token == 0) {
         r->frame_cb_token = r->heap.register_trace_callback(ctx, &context_roots_trace_cb);
     }
     r->attached_ctx = ctx;
     ctx->gc_global_roots = global_roots;
+    host_reg_attach(ctx, global_roots, new_heap);
     return r->frame_cb_token != 0;
 }
 
 void gc_detach_context(context_t* ctx) {
-    GcRuntime* r = g_rt.get();  // no lazy create: detach is a teardown path
+    GcRuntime* r = g_rt.p.get();  // no lazy create: detach is a teardown path
     if (!r) return;
     if (r->frame_cb_token != 0) {
         r->heap.unregister_trace_callback(r->frame_cb_token);
         r->frame_cb_token = 0;
     }
+    // Leave the registry first: waits for any worker walk in flight; later
+    // worker walks on this context abort their sweep.
+    if (r->attached_ctx) host_reg_detach(r->attached_ctx);
     if (ctx) ctx->gc_global_roots = nullptr;
     r->attached_ctx = nullptr;
 }
@@ -321,14 +583,36 @@ extern "C" {
 // CodeGenCtx::use_gc_env is set, then copies each capture into [ptr + offset]
 // and stores ptr as the lambda value's env_ptr half.
 static int64_t n_gc_alloc_env(int64_t size) {
-    return gc_alloc_env(size);
+    // FAIL-SAFE: with no context attached on this thread (a thread_spawn
+    // worker, the --tick thread, `ember bench` before the host attaches), the
+    // collector cannot see this thread's frame chain, so an unpinned env would
+    // be swept by the next collect while its frame still holds it. Pin it
+    // (leak-until-reset instead of use-after-free). Exception (R5): an
+    // in-context worker on a HOST-ATTACHED context roots precisely through
+    // that context (sync_worker_attach / worker_roots_trace_cb), so its envs
+    // are reclaimed instead of accumulating until reset.
+    GcRuntime* r = rt();
+    if (!r) return 0;
+    sync_worker_attach(r);
+    const bool attached = r->attached_ctx != nullptr || r->worker_ctx != nullptr;
+    int64_t p = alloc_impl(r, size, /*script=*/true, /*pin=*/!attached);
+    if (p && attached) r->precise_envs = true;
+    return p;
 }
 
 // __ember_gc_collect() -> i64 freed
 // Run a collection cycle. Returns the number of objects freed this cycle.
 // Pinned envs survive; unpinned unreachable envs are swept.
 static int64_t n_gc_collect() {
-    return gc_collect();
+    GcRuntime* r = rt();
+    if (!r) return 0;
+    sync_worker_attach(r);
+    // FAIL-SAFE: an unattached heap holding precisely-rooted envs has no
+    // visible roots for them; refuse rather than sweep live envs.
+    if (!script_collect_allowed(r)) return 0;
+    int64_t freed = gc_collect();
+    charge_collect_work(r);
+    return freed;
 }
 
 // __ember_gc_live() -> i64 count
@@ -355,9 +639,12 @@ static int64_t n_gc_live() {
 // and relies on the frame chain / global roots). gc_alloc_env itself no longer
 // pins (the lambda-env path), so gc_new pins explicitly here.
 static int64_t n_gc_new(int64_t size) {
-    int64_t p = gc_alloc_env(size);  // alloc (NOT pinned by gc_alloc_env anymore)
-    if (p != 0) gc_root_env(p);     // legacy pin: script-held i64 handles need it
-    return p;
+    // alloc + legacy pin (script-held i64 handles are invisible to the frame
+    // maps). Size-capped (kMaxGcObjectBytes) before any size_t conversion.
+    GcRuntime* r = rt();
+    if (!r) return 0;
+    sync_worker_attach(r);   // its auto-collect may then run precisely
+    return alloc_impl(r, size, /*script=*/true, /*pin=*/true);
 }
 
 static int64_t n_gc_delete(int64_t ptr) {

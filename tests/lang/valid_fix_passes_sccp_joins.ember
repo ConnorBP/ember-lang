@@ -1,0 +1,19 @@
+// expect: 117
+// valid_fix_passes_sccp_joins — F85: SCCP kept one function-wide
+// VReg->constant map over non-SSA IR, so a ternary result (defined by a Move
+// in BOTH arms) folded at the join to whichever arm was visited last. A
+// multiply-defined VReg is now never constant. Same result required under
+// --passes sccp.
+fn both_const(a: i64) -> i64 { return ((a > 5) ? 10 : 20) + 1; }        // 11
+fn one_const(a: i64) -> i64 { return ((a > 5) ? a : 5) + 1; }           // 101
+fn nested(c1: i64, c2: i64) -> i64 { return ((c1 > 0) ? ((c2 > 0) ? 2 : 64) : 3) + 0; }  // 2
+fn loop_bound(n: i64) -> i64 {
+    let lim: i64 = ((n > 2) ? 3 : 100) + 0;
+    let mut i: i64 = 0;
+    let mut c: i64 = 0;
+    while (i < lim) { c = c + 1; i = i + 1; }
+    return c;                                                             // 3
+}
+fn main() -> i64 {
+    return both_const(100) + one_const(100) + nested(1, 1) + loop_bound(10);
+}

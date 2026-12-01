@@ -1,2 +1,17 @@
-struct Big { a: i64; b: i64; }
-fn bad(x: Big) -> i64 { return array_new(x, 1); }
+// invalid for sema: a struct passed BY VALUE to a native may be at most 128
+// bytes (sema's reject_large_native_aggregate). NativeBig has 17 i64 fields
+// (136 bytes). No shipped native takes a script struct by value, so
+// sema_check registers a test-only native, test_native_big_struct(v:
+// NativeBig) -> i64, and the diagnostic is pinned for sema_check only
+// (`expect-error-sema-check:`, read by tests/run_lang_tests.sh). `ember test`
+// has no such native and rejects the call as an unknown function, which is
+// still a sema failure (one diagnostic in both tools); the old body
+// (array_new(x, 1) with a 16-byte struct) never reached the size rule at all.
+// expect-error-sema-check: native by-value argument 'NativeBig' is 136 bytes; maximum is 128 bytes
+// expect-error-count: 1
+struct NativeBig {
+    a0: i64; a1: i64; a2: i64; a3: i64; a4: i64; a5: i64; a6: i64; a7: i64;
+    a8: i64; a9: i64; a10: i64; a11: i64; a12: i64; a13: i64; a14: i64; a15: i64;
+    a16: i64;
+}
+fn bad(x: NativeBig) -> void { test_native_big_struct(x); }

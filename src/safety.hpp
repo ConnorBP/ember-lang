@@ -6,7 +6,8 @@
 // module provides the hard failsafes that were missing:
 //
 //   1. process_rss_kb()         — cross-platform resident-set measurement.
-//   2. check_memory_limit()     — instant-fail (abort) if RSS exceeds a safe max.
+//   2. check_memory_limit()     — instant-fail (abort) if RSS GROWTH since a
+//                                  baseline exceeds a safe max (process-wide).
 //                                  Called from GcHeap::alloc, harness loops, compiler.
 //   3. DepthGuard               — RAII recursion-depth cap (throws on overflow).
 //                                  Used by compiler recursive walks (codegen/sema/etc).
@@ -35,17 +36,33 @@ namespace ember::safety {
 // /proc/self/statm; macOS uses mach_task_basic_info (TODO if ever ported).
 size_t process_rss_kb();
 
-// Set/get the global hard memory limit in KB. If process RSS exceeds this,
+// Set/get the global hard memory limit in KB. The limit bounds the GROWTH of
+// process RSS since a baseline (NOT the absolute RSS, which includes the
+// embedding host's own working set): if RSS - baseline exceeds the limit,
 // check_memory_limit() prints a diagnostic to stderr and calls std::abort()
 // (instant fail — no unwind, no freeze). 0 disables the check.
-// Default: 2 GiB (2097152 KB) — generous for legitimate compilation/bench
-// work, but catches unbounded growth before it exhausts host RAM.
+// The baseline is the RSS at the first check_memory_limit() call, or at the
+// most recent set_memory_limit_kb() call (which re-baselines).
+// Default: 2 GiB (2097152 KB) of growth — generous for legitimate
+// compilation/bench work, but catches unbounded growth before it exhausts
+// host RAM.
+//
+// EMBEDDERS: this is a process-global, harness-oriented failsafe that
+// abort()s the WHOLE process (it is NOT a recoverable trap). Library code
+// calls it from alloc_executable (finalize / hot reload / call_raw stubs),
+// the pass pipeline and GC heap growth. A host that must never be killed by
+// it — or whose own memory may legitimately grow by > 2 GiB while ember is
+// loaded — should call set_memory_limit_kb(0) (disable) or a host-sized
+// value at startup. The limit is shared by every engine in the process.
 void   set_memory_limit_kb(size_t kb);
 size_t memory_limit_kb();
+// The RSS baseline (KB) growth is measured against; 0 = not yet taken.
+size_t memory_baseline_kb();
 
-// Check RSS against the limit. If exceeded, prints + aborts. No-op if the
-// limit is 0. Safe to call from any thread including JIT-native re-entry.
-// This is the HARD failsafe: it never returns if the limit is breached.
+// Check RSS growth against the limit. If exceeded, prints + aborts. No-op if
+// the limit is 0 or RSS is unavailable. Safe to call from any thread
+// including JIT-native re-entry. This is the HARD failsafe: it never returns
+// if the limit is breached.
 void   check_memory_limit();
 
 // ---- Recursion depth failsafe (compiler) -------------------------------
@@ -60,8 +77,50 @@ struct DepthLimitExceeded : std::runtime_error {
     explicit DepthLimitExceeded(const char* ctx);
 };
 
+// ---- Native stack headroom failsafe -------------------------------------
+//
+// A level count alone is not a stack-overflow guard: the compiler's recursive
+// walkers have very different frame sizes (sema's check_expr frame is several
+// KB in Release builds), and the host may compile on a thread with a small
+// stack (512 KB secondary threads on macOS, 1 MB on Windows). These helpers
+// measure the ACTUAL remaining stack of the current thread so recursive
+// walkers can bail out with a clean error before the guard page is hit.
+
+// Bytes between the current stack position and the lowest usable address of
+// the current thread's stack (SIZE_MAX if the bounds are unknown on this
+// platform, or if the current stack pointer is not on the thread's native
+// stack, e.g. a coroutine / private mmap'd stack).
+size_t stack_headroom_bytes();
+
+// True when stack_headroom_bytes() has fallen below the reserve kept for
+// unwinding + non-recursive callees (128 KB, or a quarter of the thread's
+// stack when the stack is smaller than 512 KB). Cheap: one thread_local
+// read + compare after the first call on a thread.
+bool stack_exhausted();
+
+// Throws DepthLimitExceeded(context) if stack_exhausted().
+void check_stack(const char* context);
+
+// Clamp a recursion-level limit to what the current target can afford.
+// On WebAssembly (Emscripten) the binding limit is the JS engine's NATIVE
+// stack, which holds every wasm call frame plus the JS invoke_* trampolines
+// Emscripten's exception handling inserts per call. That stack is invisible to
+// wasm code (stack_exhausted() only sees Emscripten's linear-memory shadow
+// stack), so a level cap is the only guard: under node's default stack the
+// sema prepass overflowed between 400 and 800 levels and aborted the whole
+// runtime. Native targets return `max_depth` unchanged.
+inline int platform_depth_cap(int max_depth) {
+#if defined(__EMSCRIPTEN__)
+    constexpr int kWasmMaxRecursionDepth = 256;
+    return max_depth < kWasmMaxRecursionDepth ? max_depth : kWasmMaxRecursionDepth;
+#else
+    return max_depth;
+#endif
+}
+
 // RAII recursion-depth guard. Increments `counter` on construction; if it
-// then exceeds `max`, throws DepthLimitExceeded(context). Decrements on
+// then exceeds `max`, OR the thread's native stack headroom is exhausted
+// (see stack_exhausted), throws DepthLimitExceeded(context). Decrements on
 // destruction. Usage:
 //   int depth = 0;
 //   void recurse() { safety::DepthGuard g(depth, 4000, "codegen::eval"); ... recurse(); }

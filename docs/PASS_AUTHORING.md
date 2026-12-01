@@ -99,11 +99,19 @@ The authoritative operation-effect model is the public
 `src/thin_effects.hpp`. It is exhaustive over the current `ThinOp` set and
 classifies explicit and implicit frame-home reads/writes, globals,
 indirect/unknown memory, calls, traps, `CopyBytes` intervals, temporary
-writes, and escaped addresses. The optimizer's DCE/CSE passes consult this
-model (via an op-level face that classifies a canonical minimal instruction);
-the per-instruction `ThinEffectDescriptor` carries exact `ByteInterval` reads
-and writes plus an `aliases_unknown_memory` flag for computed/escaped
-addresses.
+writes, and escaped addresses. The per-instruction `ThinEffectDescriptor`
+carries exact `ByteInterval` reads and writes plus an `aliases_unknown_memory`
+flag for computed/escaped addresses.
+
+How the shipped passes use it: the DCE/CSE passes in `extensions/opt/ext_opt.cpp`
+do NOT call `removable_if_result_dead`. They consult an op-level probe
+(`is_pure(op)` / `op_has_side_effect(op)`, which runs `classify_thin_effects`
+on a canonical minimal instruction of that op: no frame spill, no args) and
+layer ext_opt's own context-sensitive tables on top (`compute_read_slots`,
+`instr_reads_off`, `frame_address_taken`, `compute_used_vregs`, the
+frame-home read-slot protections); those tables are what actually protect
+frame storage. `removable_if_result_dead` is the reference predicate: use it
+in a NEW pass, and keep the two in step when an op's effects change.
 
 ```cpp
 #include "thin_effects.hpp"
@@ -131,7 +139,11 @@ reads `[src1 + field_off]` — a computed address through a vreg pointer — so 
 is classified `ReadsIndirect` + `aliases_unknown_memory`, NOT `ReadsFrame` from
 `frame_off` (the spill to `frame_off` is still an implicit write). Trapping
 guards (`BoundsCheck`, `DivOverflowCheck`, `DepthCheck`, `BudgetCheck`,
-`CallTargetGuard`) set `MayTrap` and are never removable. **Trapping
+`CallTargetGuard`) set `MayTrap` and are never removable by a dead-result rule.
+The only passes that may drop guards are proof- or reachability-based, and
+checked execution enforces that allowlist (see below): `bounds-elim` removes a
+`BoundsCheck` only after re-proving the access in range, and `simplifycfg`
+deletes guards together with the unreachable blocks that hold them. **Trapping
 arithmetic** — integer `Div`/`Mod` (div-by-zero / signed-overflow trap paths)
 and `FMod` (directly emits a trap) — also sets `MayTrap`; a dead-result rule
 must not remove them even if `dst` is unused. `MakeSlice` does NOT write
@@ -762,7 +774,30 @@ convergence, the round limit, or a failure. Both:
 2. **snapshot the function** and run each pass under that snapshot;
 3. **validate after each reported mutation** — a pass returning `none()` claims
    a change, so the verifier runs on its output; a pass returning `all()` claims
-   no change and is not re-verified;
+   no change and is not re-verified. Each validation is the structural verifier
+   below PLUS the semantic regression checks (`semantic_counts` /
+   `semantic_regression` in `src/ember_pass.cpp`). A pass fails only when its
+   output has MORE violations of a kind than its input had:
+   - **missing operand**: an op that reads `src1` (Move, unary, Cast, Cmp,
+     int/float binop) or a Branch condition became VReg 0;
+   - **undefined use**: a used VReg has no definition anywhere;
+   - **cross-block register-only use**: a register-only VReg (an `IndexAddr` /
+     `MakeSlice` result, a homeless `FieldAddr` or pair result) can reach a use
+     in another block through a clobbered scratch register;
+   - **catch slot mis-targeting**: a `TryCatch` slot no longer names a block
+     starting with `CatchEntry`, or a jump/branch targets a `CatchEntry` block;
+   - **guard census**: fewer `BoundsCheck` / `DepthCheck` / `BudgetCheck` /
+     `DivOverflowCheck` / `CallTargetGuard` than before, unless the pass is on
+     the allowlist (`bounds-elim` for `BoundsCheck`, `simplifycfg` for guards
+     in unreachable blocks);
+   - **guard mismatch**: a `CallTargetGuard` validates a different VReg than
+     the `CallIndirect` it protects;
+   - **frame cap**: the frame grew above `THIN_MAX_FRAME_BYTES`.
+
+   These catch the classes the pass audit found; they are **not a proof of
+   semantic equivalence**: a pass can still compute a wrong value that passes
+   every check (a stale load, a mis-folded constant), so passes remain
+   trusted host code;
 4. **enforce the instruction/growth ceilings** after each pass — a pass that
    exceeds `opts.max_instructions` or the growth ratio (clamped to the hard 10×)
    is reported as `GrowthLimit`;
@@ -818,9 +853,12 @@ reports, and the emitted `CompiledFn`):
   single allowed allocation stage;
 - **exceptions do not cross the boundary** — a thrown pass or backend error
   becomes a structured `CompileResult` failure, not a propagated exception;
-- when the IR backend is unavailable for a function (obf / try/catch /
-  coroutine / empty lowering) it falls back to the tree-walker and reports the
-  reason.
+- when the IR backend is unavailable for a function (an `@obf` /
+  `@obf_keyed` annotation or `ctx.obf` flags; on x86 only, a for-each / match /
+  defer anywhere in the body; or empty lowering) it falls back to the
+  tree-walker and reports the reason. try/catch/throw and coroutines (`yield`)
+  lower to ThinIR and no longer force a fallback; on ARM64 there is no
+  tree-walker, so an unavailable IR backend is a compile failure.
 
 The reported `backend` is the **actual** backend used: `CompileBackend::
 IRBackend` whenever the IR path ran — including when `ctx.pass_manager` is

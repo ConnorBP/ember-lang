@@ -1,0 +1,25 @@
+// expect: 42
+// x86 IR (emit_x64) K4 / F121: assignment-as-value and copy-then-reassign
+// shapes with slices. A slice copy must not alias the source variable's
+// slot, and an assignment's value must not alias the target's slot.
+struct P { s: i64[]; n: i64; }
+fn take2(a: i64[], b: i64[]) -> i64 { return a[0] * 100 + b[0]; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let x: i64[2] = [1, 2];
+    let y: i64[3] = [3, 4, 5];
+    let mut s: i64[] = x[..];
+    if (take2((s = x[..]), (s = y[..])) != 103) { bad = bad + 1; }
+    s = x[..];
+    let mut t: i64[] = s;
+    s = y[..];
+    if (take2(t, s) != 103) { bad = bad + 2; }
+    t = x[..];
+    if (take2(s, t) != 301) { bad = bad + 4; }
+    let mut p: P = P { s: x[..], n: 0 };
+    if (take2((p.s = y[..]), (p.s = x[..])) != 301) { bad = bad + 8; }
+    s = x[..];
+    if (take2(s, (s = y[..])) != 103) { bad = bad + 16; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

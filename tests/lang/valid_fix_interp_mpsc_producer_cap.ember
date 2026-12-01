@@ -1,0 +1,26 @@
+// expect: 42
+// Security fix round, interp group (F135): mpsc_new rejects an impossible
+// producer count up front. It used to accept up to 2^26 producers, reserve
+// 2 x 512 MiB and build ~1M rings under the global store lock before failing
+// (~0.16 s and ~140 MB per call); 20 calls took > 3 s. Producers are capped at
+// 4096 and checked against the free SPSC handle space before any allocation.
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 20) {
+        let m = mpsc_new(0, 67108864);
+        let p = mpsc_producer_handle(m, 0);
+        if (mpsc_push(p, 1) != 0) { return 1; }
+        i = i + 1;
+    }
+    let big = mpsc_new(1, 4097);
+    if (mpsc_push(mpsc_producer_handle(big, 0), 1) != 0) { return 2; }
+    let ok = mpsc_new(8, 2);
+    let p0 = mpsc_producer_handle(ok, 0);
+    let p1 = mpsc_producer_handle(ok, 1);
+    if (mpsc_push(p0, 10) != 1) { return 3; }
+    if (mpsc_push(p1, 20) != 1) { return 4; }
+    if (mpsc_try_pop(ok) != 10) { return 5; }
+    if (mpsc_try_pop(ok) != 20) { return 6; }
+    mpsc_free(ok);
+    return 42;
+}

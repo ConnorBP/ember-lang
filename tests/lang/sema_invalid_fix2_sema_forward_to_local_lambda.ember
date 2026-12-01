@@ -1,0 +1,12 @@
+// expect-error: cannot pass a slice derived from a stack local to 'sum'
+// Security round 2 (RC44, one hop out): sum() hands its slice parameter to a
+// LOCAL lambda whose body stores it; a caller's stack view escaped through it
+// (returned 65 from a dead frame).
+global gsl: u8[] = [1];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn sum(s: u8[]) -> i64 {
+    let f = fn(t: u8[]) -> i64 { return keep(t); };
+    return f(s);
+}
+fn lit() -> i64 { let a: u8[4] = [65, 65, 65, 65]; sum(a[..]); return 0; }
+fn main() -> i64 { lit(); return gsl[0] as i64; }

@@ -265,6 +265,31 @@ int main() {
               "Empty struct (size 0) -> 1 GP word (no crash, floors to 1 word)");
     }
 
+    // (j) HFA member counter must not wrap: f32[260] (260 floats, uint8_t
+    //     260 -> 4 before the fix) is NOT an HFA (and is >16B -> indirect).
+    {
+        auto f32sp = std::make_shared<Type>(*f32t);
+        Type* arr = new Type(make_array(f32sp, 260));
+        uint8_t mc = 0; bool f32 = false;
+        check(!is_hfa(arr, &structs, mc, f32), "f32[260] is not an HFA (counter does not wrap)");
+        auto c = classify_aapcs64_arg(arr, &structs, 0, 0);
+        check(c.indirect && c.hfa_count == 0, "f32[260] arg -> indirect, not a bogus 4-member HFA");
+        Type* arr5 = new Type(make_array(f32sp, 5));
+        check(!is_hfa(arr5, &structs, mc, f32), "f32[5] is not an HFA");
+        Type* arr4 = new Type(make_array(f32sp, 4));
+        check(is_hfa(arr4, &structs, mc, f32) && mc == 4 && f32, "f32[4] is a 4-member f32 HFA");
+    }
+    // (k) Aggregate size overflow: i64[0x40000000] (8 GiB) must not wrap the
+    //     int32 size computation; it throws instead of misclassifying.
+    {
+        auto i64sp = std::make_shared<Type>(*i64t);
+        Type* huge = new Type(make_array(i64sp, 0x40000000u));
+        bool threw = false;
+        try { (void)classify_aapcs64_arg(huge, &structs, 0, 0); }
+        catch (const std::runtime_error&) { threw = true; }
+        check(threw, "i64[2^30] size overflow throws (no int32 wrap)");
+    }
+
     if (g_fail) { std::printf("\nFAILURE(S)\n"); return 1; }
     std::printf("\nALL PASS\n");
     return 0;

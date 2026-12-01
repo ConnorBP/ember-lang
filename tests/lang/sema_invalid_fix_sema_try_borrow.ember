@@ -1,0 +1,4 @@
+// Security audit F65: a borrowing return inside try/catch.
+fn relay(s: i64[]) -> i64[] { try { return s; } catch (e) { return s; } }
+fn leak() -> i64[] { let mut a: i64[4] = [1, 2, 3, 4]; return relay(a[..]); }
+fn main() -> i64 { let r = leak(); return r[0]; }

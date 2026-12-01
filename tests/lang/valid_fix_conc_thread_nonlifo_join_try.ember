@@ -1,0 +1,40 @@
+// expect: 42
+// conc R1 (F55/F61 repair): legacy thread_join hands call_mutex off in
+// whatever order the OS picks, not LIFO. Main joins `trivial` while worker X
+// (xjoin) is blocked in its own thread_join; when main relocks first, the
+// state left in the shared context is X's (or a nested worker's). The joiner
+// must reinstate ITS OWN catch stack + checkpoint + depth after relocking.
+// Before the fix main's throw unwound with another stack's handler state and
+// longjmp'd onto a live worker's stack (SIGBUS/SIGSEGV in ~90% of rounds).
+fn trivial(x: i64) -> i64 { return x; }
+fn slow(x: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 20000) { s = s + i; i = i + 1; }
+    return 1;
+}
+fn xjoin(x: i64) -> i64 {
+    let y: i64 = thread_spawn(&slow, 0);
+    let r: i64 = thread_join(y);
+    return r;
+}
+fn one_round() -> i64 {
+    let mut out: i64 = 0;
+    let x: i64 = thread_spawn(&xjoin, 0);
+    try {
+        let t: i64 = thread_spawn(&trivial, 1);
+        let r: i64 = thread_join(t);
+        throw 41;
+    } catch (e) { out = e + 1; }
+    let rx: i64 = thread_join(x);
+    return out + rx - 1;
+}
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    let mut bad: i64 = 0;
+    while (i < 8) {
+        if (one_round() != 42) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return 42 + bad;
+}

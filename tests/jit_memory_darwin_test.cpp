@@ -14,8 +14,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 // mov x0, #42  -> movz x0, #42  = 0xD2800540  (1101 0010 1 00 imm16=42<<5 Rd=0)
 // ret          -> ret x30       = 0xD65F03C0
@@ -25,31 +27,61 @@ static const uint32_t kRet   = 0xD65F03C0u;
 
 using FnI64 = int64_t (*)();
 
-// Optional encoding cross-check against the assembler (skipped if clang/xxd
-// unavailable). Reads the raw object bytes with xxd and byte-swaps to the
-// little-endian instruction value.
+// Independent encoding cross-check against the system assembler: assemble
+// `mov x0, #42; ret` with clang into a private mkdtemp directory and read the
+// __text words back with `otool -X -t`, which prints "<address> <word> <word>"
+// where each word is already the little-endian INSTRUCTION value (no byte
+// swap). Outcomes:
+//   - clang/otool not on PATH -> SKIP (the runtime call in main() still
+//     validates the constants by executing them);
+//   - clang present but assembling, extraction or parsing fails -> FAIL (a
+//     broken cross-check must never pass as "tools unavailable", which is how
+//     the old `xxd -p -g4 -e` pipeline - an invalid flag combination that also
+//     would have dumped the Mach-O header, not __text - silently SKIPped).
 static int verify_encoding(uint32_t want_a, uint32_t want_b) {
-    FILE* p = popen(
+    if (std::system("command -v clang >/dev/null 2>&1 && command -v otool >/dev/null 2>&1") != 0) {
+        std::printf("[SKIP] encoding cross-check (clang/otool not on PATH)\n");
+        return 0;
+    }
+    const char* tmp_root = std::getenv("TMPDIR");
+    std::string tmpl = std::string(tmp_root && *tmp_root ? tmp_root : "/tmp") + "/ember_jit_enc.XXXXXX";
+    std::vector<char> dir_buf(tmpl.begin(), tmpl.end());
+    dir_buf.push_back('\0');
+    if (!mkdtemp(dir_buf.data())) {
+        std::printf("[FAIL] encoding cross-check: mkdtemp failed\n");
+        return 1;
+    }
+    const std::string dir(dir_buf.data());
+    const std::string obj = dir + "/enc.o";
+    const std::string cmd =
         "printf '.text\\nmov x0, #42\\nret\\n' | "
-        "clang -c -arch arm64 -x assembler - -o /tmp/_jit_enc.o 2>/dev/null && "
-        "/usr/bin/xxd -p -g4 -e /tmp/_jit_enc.o 2>/dev/null | head -2",
-        "r");
-    if (!p) { std::printf("[SKIP] encoding cross-check (popen failed)\n"); return 0; }
-    char line[256];
-    std::string hex;
-    while (fgets(line, sizeof(line), p)) hex += line;
-    pclose(p);
-    if (hex.size() < 16) { std::printf("[SKIP] encoding cross-check (clang/xxd unavailable)\n"); return 0; }
-    // xxd -p -g4 -e emits groups like "400528d2" (big-endian display of a
-    // little-endian word -> the bytes are reversed from the instruction value).
-    auto parse = [](const std::string& s, size_t i) -> uint32_t {
-        unsigned v = 0; sscanf(s.c_str() + i, "%8x", &v);
-        // s is big-endian hex of the 4 bytes; byte-swap to the LE instruction value.
-        return ((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v & 0xff0000) >> 8) | ((v & 0xff000000) >> 24);
-    };
-    uint32_t a = parse(hex, 0), b = parse(hex, 8);
-    if (a == want_a && b == want_b) { std::printf("[PASS] ARM64 encodings match assembler\n"); return 0; }
-    std::printf("[FAIL] encoding mismatch: got %08x %08x, want %08x %08x\n", a, b, want_a, want_b);
+        "clang -c -arch arm64 -x assembler - -o '" + obj + "' && "
+        "otool -X -t '" + obj + "'";
+    std::string out;
+    int status = -1;
+    if (FILE* p = popen(cmd.c_str(), "r")) {
+        char line[256];
+        while (fgets(line, sizeof(line), p)) out += line;
+        status = pclose(p);
+    }
+    std::remove(obj.c_str());
+    rmdir(dir.c_str());
+
+    std::istringstream iss(out);
+    std::string addr, wa, wb;
+    if (status != 0 || !(iss >> addr >> wa >> wb)) {
+        std::printf("[FAIL] encoding cross-check: clang/otool failed (status=%d), output:\n%s\n",
+                    status, out.c_str());
+        return 1;
+    }
+    const uint32_t a = uint32_t(std::strtoul(wa.c_str(), nullptr, 16));
+    const uint32_t b = uint32_t(std::strtoul(wb.c_str(), nullptr, 16));
+    if (a == want_a && b == want_b) {
+        std::printf("[PASS] ARM64 encodings match the assembler (%08x %08x)\n", a, b);
+        return 0;
+    }
+    std::printf("[FAIL] encoding mismatch: assembler %08x %08x, test constants %08x %08x\n",
+                a, b, want_a, want_b);
     return 1;
 }
 

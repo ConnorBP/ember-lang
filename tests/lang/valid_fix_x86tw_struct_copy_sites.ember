@@ -1,0 +1,59 @@
+// expect: 123
+// x86tw repair (R1): struct-by-value arguments, aggregate assignments and
+// struct returns whose operand is an addressable place are copied straight
+// from the place, with no frame temporary per textual site. Forty-plus sites
+// of an 8 KB struct therefore stay far below the 128 KiB per-function frame
+// cap on every backend. The x86 tree-walker used to give every such site its
+// own 8 KB temp, so ~1100 sites built an 8.8 MB frame and the prologue's
+// `sub rsp` ran off the host stack (SIGSEGV).
+struct S { a: u8[8000]; k: i64; }
+fn take(s: S) -> i64 { return s.k; }
+fn id(s: S) -> S { return s; }
+fn main() -> i64 {
+    let mut p: S;
+    p.k = 1;
+    p.a[7999] = 2 as u8;
+    let mut q: S;
+    let mut t: i64 = 0;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    t = t + take(p); q = p; q = id(q); t = t + q.k;
+    return t + (q.a[7999] as i64) + 41;
+}

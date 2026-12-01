@@ -1,0 +1,76 @@
+// expect: 117
+// valid_fix_passes_try_catch_cfg — F14: SimplifyCFG treated a catch block
+// (entered only by a Throw's longjmp to TryCatch.meta.slot) as unreachable,
+// deleted it and never remapped the slot, so a throw resumed in an arbitrary
+// block: catch bodies were skipped, a `break`'s CatchCleanup underflowed the
+// catch depth, and with bounds-elim the throw landed inside a canonical
+// `while (i < 4) { a[i] = v; }` body whose bounds check had been removed.
+// Must give the same result with --passes simplifycfg[,bounds-elim] and every
+// --profile as with no passes.
+fn thrower(x: i64) -> i64 {
+    if (x == 1) { throw 7; }
+    return 0;
+}
+fn catch_in_loop() -> i64 {
+    let mut acc: i64 = 0;
+    let mut k: i64 = 0;
+    while (k < 3) {
+        try {
+            thrower(1);
+            acc = acc + 50;
+        } catch (e) {
+            acc = acc + e;
+        }
+        k = k + 1;
+    }
+    return acc;   // 21
+}
+fn dead_blocks_before_try() -> i64 {
+    let mut r: i64 = 3;
+    if (false) { r = 100; }
+    if (false) { r = 101; }
+    try {
+        thrower(1);
+        r = r + 50;
+    } catch (e) {
+        r = r + e;
+    }
+    return r;     // 10
+}
+fn break_inside_try() -> i64 {
+    let mut s: i64 = 0;
+    let mut k: i64 = 0;
+    while (k < 5) {
+        try {
+            if (k == 3) { break; }
+            thrower(k % 2);
+            s = s + 1;
+        } catch (e) {
+            s = s + 10;
+        }
+        k = k + 1;
+    }
+    try { thrower(1); } catch (e) { s = s + e; }
+    return s;     // 1 + 10 + 1 + 7 = 19
+}
+fn throw_then_loop() -> i64 {
+    let mut a: i64[4] = [0, 0, 0, 0];
+    let mut i: i64 = 6;
+    let r: i64 = 2;
+    if (false) {}
+    if (false) {}
+    if (false) {}
+    if (false) {}
+    try {
+        if (r == 99) { i = 7; }
+        thrower(1);
+    } catch (e) {
+        i = 0;
+    }
+    i = 0;
+    while (i < 4) { a[i] = 16; i = i + 1; }
+    return a[0] + a[1] + a[2] + a[3] + i;   // 68
+}
+fn main() -> i64 {
+    return catch_in_loop() + dead_blocks_before_try() + break_inside_try() + throw_then_loop() - 1;
+}

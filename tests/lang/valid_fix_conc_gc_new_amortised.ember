@@ -1,0 +1,15 @@
+// expect: 0
+// conc F81: the auto-collect trigger was a fixed 1024 live objects; with 1024
+// pinned gc_new objects alive, EVERY further allocation ran a full collect
+// that freed nothing (20000 allocations ~6 s, quadratic). The trigger is now
+// geometric (next = max(threshold, 2 * live_after)): amortised O(1).
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    let mut bad: i64 = 0;
+    while (i < 20000) {
+        let p: i64 = gc_new(8);
+        if (p == 0) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}

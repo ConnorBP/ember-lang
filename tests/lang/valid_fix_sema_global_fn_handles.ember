@@ -1,0 +1,11 @@
+// expect: 46
+// Security audit K1: fn-handle / capture-free lambda global initializers are
+// baked at load exactly as lowering encodes them (before the fix they stayed
+// zero = a handle to slot 0, here `rd`, so `g(4096, 1)` read address 4096).
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+global gh: fn(i64, i64) -> i64 = &add;
+global gl: fn(i64) -> i64 = fn(x: i64) -> i64 { return x + 1; };
+struct H { tag: i64; f: fn(i64, i64) -> i64; }
+global hs: H = H { tag: 3, f: &add };
+fn main() -> i64 { let g = gh; let l = gl; let k = hs.f; return g(40, 2) + l(1) + k(1, 1); }

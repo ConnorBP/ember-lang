@@ -1,0 +1,7 @@
+// expect-error: total size of globals exceeds the 64 MiB globals-block budget
+// Security round 2 (TC1 / TS0, check_K6 k6_02): a struct global whose size
+// product exceeds INT32_MAX (a ~1 MiB struct x 4096 = 4 GiB). The size helper
+// used to return "unknown" for it, which the K6 budget counted as 8 bytes.
+struct Big { x: i64; pad: u8[1048569]; }
+global w: Big[4096] = w;
+fn main() -> i64 { return w[1].x; }

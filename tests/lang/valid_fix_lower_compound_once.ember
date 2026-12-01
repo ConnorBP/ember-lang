@@ -1,0 +1,30 @@
+// expect: 42
+// valid_fix_lower_compound_once — F79: compound assignment and ++/-- on an
+// element target evaluate the index ONCE (docs/spec/TYPE_SYSTEM.md §11.2 /
+// §11.3). The lowering read a[f()] and then re-lowered the target for the
+// store, calling f() twice and writing a different element than it read.
+global calls : i64 = 0;
+struct C { v: i64[3]; }
+fn idx() -> i64 { calls = calls + 1; return calls - 1; }
+fn main() -> i64 {
+    let mut a: i64[4] = [10, 20, 30, 40];
+    a[idx()] += 5;                       // calls 1: a[0] = 15
+    if (calls != 1 || a[0] != 15 || a[1] != 20) { return 1; }
+    calls = 0;
+    a[idx()]++;                          // a[0] = 16
+    if (calls != 1 || a[0] != 16 || a[1] != 20) { return 2; }
+    calls = 0;
+    let mut f: f64[2] = [1.5, 2.5];
+    f[idx()] *= 2.0;                     // f[0] = 3.0
+    if (calls != 1 || f[0] != 3.0 || f[1] != 2.5) { return 3; }
+    calls = 0;
+    let s: i64[] = a[..];
+    s[idx()] -= 6;                       // a[0] = 10 through the slice
+    if (calls != 1 || a[0] != 10) { return 4; }
+    calls = 0;
+    let mut c: C;
+    c.v[0] = 1; c.v[1] = 2; c.v[2] = 3;
+    c.v[idx()] += 100;                   // c.v[0] = 101
+    if (calls != 1 || c.v[0] != 101 || c.v[1] != 2) { return 5; }
+    return 42;
+}

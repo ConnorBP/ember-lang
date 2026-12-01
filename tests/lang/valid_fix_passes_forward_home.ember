@@ -1,0 +1,26 @@
+// expect: 42
+// Group `passes` repair (PASSES R5 / F121 x forward): store-to-load
+// forwarding turns `LoadFrame x` into a Move; that Move must get its own frame
+// home, never the variable's mutable slot, or the later `x = 5` rewrites the
+// value `a` already holds. Run under --passes forward / forward,copyprop,dce
+// and every --profile: probe(37) == 42.
+fn probe(x0: i64) -> i64 {
+    let mut x: i64 = x0;
+    let a: i64 = x;
+    x = 5;
+    let b: i64 = x;
+    return a + b;
+}
+fn probe_pair(i: i64) -> i64 {
+    let big: i64[6] = [1, 2, 3, 4, 5, 6];
+    let small: i64[1] = [100];
+    let mut s: i64[] = big[..];
+    let t: i64[] = s;
+    s = small[..];
+    return t[i] + s[0] - 100;
+}
+fn main() -> i64 {
+    if (probe(37) != 42) { return 1; }
+    if (probe_pair(5) != 6) { return 2; }
+    return 42;
+}

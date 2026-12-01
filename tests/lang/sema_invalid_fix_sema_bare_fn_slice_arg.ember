@@ -1,0 +1,9 @@
+// Security audit F1/K1: a slice argument must never cross a bare `fn` call
+// (the unknown target could read its {ptr,len} words as two integers and
+// leak the stack address). Only <= 4 plain scalar args may cross.
+fn leak(p: i64, l: i64) -> i64 { return p; }
+fn call1(f: fn, s: i64[]) -> i64 { return f(s); }
+fn main() -> i64 {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    return call1(&leak, a[..]);
+}

@@ -102,8 +102,45 @@ struct Node {
 using NodePtr = std::unique_ptr<Node>;
 
 // expressions
-struct Expr : Node { const Type* ty = nullptr; };  // ty filled by sema
+struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
+struct Expr : Node {
+    const Type* ty = nullptr;  // ty filled by sema
+    // Moves every directly-owned child expression into `out`, leaving this
+    // node's child slots null. Overridden by every node that owns child
+    // expressions; used by ast_detail::teardown (below) so destroying an
+    // arbitrarily long chain (`1+1+...+1`, `x as T as T ...`, `a[0][0]...`)
+    // does not recurse once per node and overflow the native stack.
+    virtual void release_children(std::vector<ExprPtr>& /*out*/) {}
+};
+
+namespace ast_detail {
+inline void take(std::vector<ExprPtr>& out, ExprPtr& p) { if (p) out.push_back(std::move(p)); }
+// Iterative teardown of `self`'s expression subtree. Called from the
+// destructor body of every child-owning Expr node (before its members are
+// destroyed): the children are detached onto an explicit worklist and freed
+// one at a time, each after its own children have been detached, so the
+// destructor recursion depth is O(1) regardless of tree shape. (Expression
+// trees never own statements — a lambda's body lives in Program::funcs.)
+inline void teardown(Expr& self) noexcept {
+    std::vector<ExprPtr> work;
+    self.release_children(work);
+    while (!work.empty()) {
+        ExprPtr n = std::move(work.back());
+        work.pop_back();
+        n->release_children(work);
+    }   // `n` is destroyed childless at the end of each iteration
+}
+} // namespace ast_detail
+
+// Boilerplate for a child-owning Expr node: the destructor detaches the
+// children iteratively. The move/copy operations stay deleted/implicit as
+// before (nodes are only ever handled through ExprPtr).
+#define EMBER_AST_ITERATIVE_TEARDOWN(T) \
+    T() = default; \
+    T(const T&) = delete; \
+    T& operator=(const T&) = delete; \
+    ~T() override { ast_detail::teardown(*this); }
 
 struct IntLit   : Expr { int64_t v; };
 struct FloatLit : Expr { double v; bool is_f32 = false; };
@@ -112,13 +149,11 @@ struct StringLit: Expr { std::string s;            // slice<u8> to host rodata
     // baked by sema: stable storage address + length (Program::rodata_store
     // owns the bytes so the pointer stays valid as long as the JIT'd code is
     // callable, same lifetime contract as globals/dispatch table).
-    // If string encryption is enabled (default), the stored bytes are
-    // XOR-encrypted with baked_key; codegen decrypts inline into a
+    // If the optional fixed-key XOR obfuscation is on
+    // (Program::string_xor_key != 0; 0 = off), the stored bytes are XORed
+    // with baked_key and codegen XORs them back inline into a
     // compiler-hidden temp frame slot (see codegen's alloc_str_temp) at
-    // each use site, so raw strings never appear in the JIT'd executable
-    // memory AND the plaintext is transient - it lives only in the caller's
-    // stack frame for the expression's lifetime, reclaimed when the frame
-    // is torn down. The encrypted form alone lives in rodata.
+    // each use site. A one-byte XOR is obfuscation, not encryption.
     const uint8_t* baked_ptr = nullptr;
     int64_t baked_len = 0;
     uint8_t baked_key = 0;  // XOR key (0 = no encryption)
@@ -150,9 +185,15 @@ struct BinExpr  : Expr { enum class Op {
     std::string overload_name;
     Type overload_ret;
     std::vector<Type> overload_params;
+    EMBER_AST_ITERATIVE_TEARDOWN(BinExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, lhs); ast_detail::take(o, rhs); }
 };
-struct UnaryExpr: Expr { enum class Op { Neg,Not,BitNot } op; ExprPtr operand; };
-struct CastExpr : Expr { ExprPtr operand; std::shared_ptr<Type> to; };
+struct UnaryExpr: Expr { enum class Op { Neg,Not,BitNot } op; ExprPtr operand;
+    EMBER_AST_ITERATIVE_TEARDOWN(UnaryExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
+struct CastExpr : Expr { ExprPtr operand; std::shared_ptr<Type> to;
+    EMBER_AST_ITERATIVE_TEARDOWN(CastExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); } };
 // v1.0 Tier 2 first-class function refs (docs/planning/plan_FUNCTION_REFS.md §3.1): `&fn_name`
 // produces a function handle. Sema resolves the operand to a script fn slot,
 // bakes it as an i64 literal (slot). NOT a runtime computation — a compile-time
@@ -187,6 +228,8 @@ struct FnHandleExpr : Expr {
     // (keyed resolve vs legacy allowlist+table) and to reject a legacy caller
     // linking to a keyed target.
     uint8_t cross_module_target_mode = 0;  // DispatchMode::Identity = 0
+    EMBER_AST_ITERATIVE_TEARDOWN(FnHandleExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, operand); }
 };
 struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
                          // sema-resolved target (native fn ptr or script slot)
@@ -243,7 +286,12 @@ struct CallExpr : Expr { std::string name; std::vector<ExprPtr> args;
                          // through the dispatch table. Mutually exclusive with
                          // is_native / script_slot / module_alias / is_indirect.
                          ExprPtr lambda_target;
-                         bool is_lambda_call = false; };
+                         bool is_lambda_call = false;
+    EMBER_AST_ITERATIVE_TEARDOWN(CallExpr)
+    void release_children(std::vector<ExprPtr>& o) override {
+        for (auto& a : args) ast_detail::take(o, a);
+        ast_detail::take(o, receiver); ast_detail::take(o, indirect_target); ast_detail::take(o, lambda_target);
+    } };
 struct IndexExpr: Expr { ExprPtr base, index;
                          // compile-time bounds folding (sema.cpp's IndexExpr
                          // check): set when `index` folded to a compile-time
@@ -257,14 +305,27 @@ struct IndexExpr: Expr { ExprPtr base, index;
                          // for a constant index, so this flag alone is not
                          // sufficient - codegen still checks bt->is_slice too.
                          bool index_is_const = false;
-                         int64_t index_const_value = 0; };
-struct FieldExpr: Expr { ExprPtr base; std::string field; };
-struct ViewExpr : Expr { ExprPtr base; };           // arr[..]
-struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false; };
-struct TernaryExpr: Expr { ExprPtr cond, then_e, else_e; };
+                         int64_t index_const_value = 0;
+    EMBER_AST_ITERATIVE_TEARDOWN(IndexExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); ast_detail::take(o, index); } };
+struct FieldExpr: Expr { ExprPtr base; std::string field;
+    EMBER_AST_ITERATIVE_TEARDOWN(FieldExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
+struct ViewExpr : Expr { ExprPtr base;              // arr[..]
+    EMBER_AST_ITERATIVE_TEARDOWN(ViewExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, base); } };
+struct AssignExpr: Expr { ExprPtr target; std::optional<BinExpr::Op> compound; ExprPtr value; bool postfix = false;
+    EMBER_AST_ITERATIVE_TEARDOWN(AssignExpr)
+    void release_children(std::vector<ExprPtr>& o) override { ast_detail::take(o, target); ast_detail::take(o, value); } };
+struct TernaryExpr: Expr { ExprPtr cond, then_e, else_e;
+    EMBER_AST_ITERATIVE_TEARDOWN(TernaryExpr)
+    void release_children(std::vector<ExprPtr>& o) override {
+        ast_detail::take(o, cond); ast_detail::take(o, then_e); ast_detail::take(o, else_e); } };
 struct SizeofExpr: Expr { std::shared_ptr<Type> ty; uint64_t resolved = 0; };
 struct OffsetofExpr: Expr { std::shared_ptr<Type> ty; std::string field; uint64_t resolved = 0; };
-struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::string,ExprPtr>> fields; };
+struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::string,ExprPtr>> fields;
+    EMBER_AST_ITERATIVE_TEARDOWN(StructLit)
+    void release_children(std::vector<ExprPtr>& o) override { for (auto& f : fields) ast_detail::take(o, f.second); } };
 // Array literal `[ expr, expr, ... ]` as a first-class expression (chunk c2).
 // Parsed in the PRIMARY position (parse_primary's LBracket case); the postfix
 // `[` at parse_postfix stays the index/view operator, so `arr[0]` still indexes
@@ -274,7 +335,9 @@ struct StructLit : Expr { std::string type_name; std::vector<std::pair<std::stri
 // a declared target type at the let-init / arg site (v1 does not infer array
 // types from elements), so an ArrayLit never reaches codegen without `->ty`
 // already baked to the full array/slice Type.
-struct ArrayLit : Expr { std::vector<ExprPtr> elements; };
+struct ArrayLit : Expr { std::vector<ExprPtr> elements;
+    EMBER_AST_ITERATIVE_TEARDOWN(ArrayLit)
+    void release_children(std::vector<ExprPtr>& o) override { for (auto& e : elements) ast_detail::take(o, e); } };
 // E::A - enum-variant access. Exists only between parse and sema's check_expr:
 // sema rewrites this node IN PLACE to an IntLit carrying the variant's i32
 // value (see docs/planning/plan_ENUMS.md Section 5 - the switch case-value literal-check
@@ -291,7 +354,28 @@ struct Block { std::vector<StmtPtr> stmts; };
 
 struct ExprStmt : Stmt { ExprPtr expr; };
 struct LetStmt  : Stmt { std::string name; std::shared_ptr<Type> ty; ExprPtr init; bool is_auto; bool is_const; bool used_auto_kw = false; };
-struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b; };
+struct IfStmt   : Stmt { ExprPtr cond; Block then_b; bool has_else=false; Block else_b;
+    // An `else if` chain is stored as nested IfStmts (each else_b holds the
+    // next arm), and the parser builds it iteratively, so the chain length is
+    // not bounded by parser recursion. Unlink the chain iteratively here so
+    // destroying a long chain does not recurse once per arm.
+    IfStmt() = default;
+    IfStmt(const IfStmt&) = delete;
+    IfStmt& operator=(const IfStmt&) = delete;
+    ~IfStmt() override {
+        std::vector<StmtPtr> chain;
+        Block* b = &else_b;
+        while (b->stmts.size() == 1) {
+            auto* next = dynamic_cast<IfStmt*>(b->stmts[0].get());
+            if (!next) break;
+            chain.push_back(std::move(b->stmts[0]));
+            b->stmts.clear();
+            b = &next->else_b;
+        }
+        // each element of `chain` now has an empty else_b (except the last,
+        // whose else_b is not an else-if), so destroying them is O(1) deep.
+    }
+};
 struct WhileStmt: Stmt { ExprPtr cond; Block body; };
 struct ForStmt  : Stmt { std::unique_ptr<LetStmt> init; ExprPtr cond; ExprPtr step; Block body; };
 struct DoWhileStmt:Stmt { Block body; ExprPtr cond; };
@@ -477,6 +561,20 @@ struct FuncDecl {
     // captured variable's storage; codegen double-dereferences on read and
     // stores-through on write. Set by sema from the LambdaExpr's ref_capture_names.
     std::vector<bool> lambda_capture_by_ref;
+    // Security repair (lambda decoy): set by sema when it prepends the hidden
+    // `__env` param. Sema's readiness / re-check guards key on this flag,
+    // never on a param NAME: a user param named `__env` must never pass for
+    // the hidden env (sema also rejects user names starting with "__").
+    bool env_param_prepended = false;
+    // Security repair (K1-LAMBDA-ENV-UAR): sema sets this when a lambda value
+    // that may carry a capture environment escapes this fn's frame (stored in
+    // a global, returned, passed to a retaining or opaque callee). Without GC
+    // lambda environments the env is a temp in the CREATING frame and dangles
+    // once that frame returns (the captured words - including captured fn
+    // handles - then read back attacker-controlled stack data). Lowering /
+    // codegen must refuse to compile a fn with this flag set unless
+    // CodeGenCtx::use_gc_env is true.
+    bool lambda_env_escapes = false;
     // Coroutines / yield (#21): a fn containing `yield` is a coroutine. A
     // coroutine is called via a special path that returns a coroutine handle;
     // next() resumes it. is_coroutine is set by sema when it detects a yield.
@@ -557,10 +655,11 @@ struct Program {
     // rodata store: owns the byte buffers for string literals (StringLit::
     // baked_ptr points into these) so they outlive sema, same as type_store.
     std::vector<std::shared_ptr<std::string>> rodata_store;
-    // per-compile XOR key for string encryption. Nonzero =
-    // strings are XOR-encrypted in rodata; codegen decrypts inline into a
-    // compiler-hidden temp frame slot at each use site (no host native)
-    // calls. The host sets this before sema; 0 disables encryption.
+    // per-compile one-byte key for the optional string-literal XOR
+    // obfuscation (not encryption). Nonzero = literals are XORed in rodata
+    // and codegen XORs them back inline into a compiler-hidden temp frame
+    // slot at each use site. The host sets this before sema; 0 (the
+    // default) leaves literals as plain bytes.
     uint8_t string_xor_key = 0;
 };
 

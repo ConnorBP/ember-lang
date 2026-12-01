@@ -46,6 +46,8 @@ int main(int argc, char** argv) { return ember_bundle::command(argc, argv); }
 #include "../src/module_linker.hpp"   // link_em_file, build_em_exports, add_exports
 #include "../src/em_file.hpp"         // EmModule, EmFunctionRecord, EmReloc, EmNativeBinding
 #include "../src/em_writer.hpp"       // write_em_bytes
+#include "../src/lifecycle.hpp"       // assign_script_slots, compute_host_globals_layout, host_signature_ok
+#include "../src/platform.hpp"        // platform::executable_path
 
 #include "ext_vec.hpp"
 #include "ext_quat.hpp"
@@ -83,6 +85,22 @@ constexpr uint32_t EM_BUNDLE_FOOTER_SIZE  = 12u;          // u32 magic + u64 em_
 
 // ---- helpers mirrored from ember_cli.cpp (the compile pipeline) ----
 
+// Why compile_func + finalize produced no executable. The legacy compile_func
+// wrapper drops the structured failure reason, so on the ERROR path only it is
+// recomputed through the checked boundary (compile never allocates exec
+// memory; finalize does, so the extra compile leaks nothing).
+static std::string compile_fail_reason(const ember::FuncDecl& fn, const ember::CodeGenCtx& ctx,
+                                       const ember::CompiledFn& cf) {
+    if (!cf.bytes.empty()) return "alloc_executable failed";
+    try {
+        ember::CompileResult cr = ember::compile_func_checked(fn, ctx);
+        if (!cr.reason.empty()) return "compile failed: " + cr.reason;
+    } catch (const std::exception& e) {
+        return std::string("compile failed: ") + e.what();
+    }
+    return "compile produced no code";
+}
+
 static std::string read_file(const fs::path& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return std::string();
@@ -113,60 +131,14 @@ static void register_standard_bindings(
     if (overloads_out) *overloads_out = std::move(overloads);
 }
 
-static uint32_t host_value_bytes(const ember::Type* t, const ember::StructLayoutTable* structs) {
-    if (!t) return 8;
-    if (t->is_slice) return 16;
-    if (t->is_lambda) return 16;   // {fn_slot, env_ptr} (#20)
-    if (t->array_len > 0)
-        return uint32_t(t->array_len) * host_value_bytes(t->elem.get(), structs);
-    if (!t->struct_name.empty() && structs) {
-        auto it = structs->find(t->struct_name);
-        if (it != structs->end()) return uint32_t(it->second.size);
-    }
-    switch (t->prim) {
-    case ember::Prim::Bool: case ember::Prim::I8: case ember::Prim::U8: return 1;
-    case ember::Prim::I16: case ember::Prim::U16: return 2;
-    case ember::Prim::I32: case ember::Prim::U32: case ember::Prim::F32: return 4;
-    default: return 8;
-    }
-}
+// The typed globals-block layout is the shared, overflow-checked
+// ember::compute_host_globals_layout (src/lifecycle.hpp, K6). This file used
+// to carry a uint32 copy whose size wrapped for >=4 GiB of declared globals,
+// baking an undersized block into the bundle (F15/F43).
 
-struct TypedGlobalsLayout {
-    uint32_t total_size = 0;
-    std::unordered_map<std::string, uint32_t> offsets;
-    std::unordered_map<std::string, uint32_t> sizes;
-    std::unordered_map<std::string, uint32_t> backing_offsets;
-};
-
-static TypedGlobalsLayout compute_typed_globals_layout(const ember::Program& prog,
-                                                       const ember::StructLayoutTable& structs) {
-    TypedGlobalsLayout L;
-    uint32_t cur = 0;
-    auto align8 = [](uint32_t v) -> uint32_t { return (v + 7u) & ~7u; };
-    for (const auto& g : prog.globals) {
-        uint32_t sz = host_value_bytes(g.ty.get(), &structs);
-        cur = align8(cur);
-        L.offsets[g.name] = cur;
-        L.sizes[g.name] = sz;
-        cur += sz;
-    }
-    for (const auto& g : prog.globals) {
-        if (!g.ty || !g.ty->is_slice) continue;
-        if (!g.init) continue;
-        auto* al = dynamic_cast<const ember::ArrayLit*>(g.init.get());
-        if (!al) continue;
-        uint32_t elem_sz = host_value_bytes(g.ty->elem.get(), &structs);
-        if (elem_sz == 0) elem_sz = 8;
-        uint32_t count = uint32_t(al->elements.size());
-        cur = align8(cur);
-        L.backing_offsets[g.name] = cur;
-        cur += count * elem_sz;
-    }
-    L.total_size = cur;
-    return L;
-}
-
-// Find this exe's own path (to locate the default stub sibling).
+// Find this exe's own path (to locate the default stub sibling). Uses the
+// shared platform helper (macOS: _NSGetExecutablePath + realpath); the old
+// /proc/self/exe-only POSIX branch failed on macOS (F148).
 static fs::path get_own_exe_path() {
 #if defined(_WIN32)
     wchar_t buf[MAX_PATH];
@@ -174,10 +146,8 @@ static fs::path get_own_exe_path() {
     if (len == 0 || len >= MAX_PATH) return fs::path();
     return fs::path(buf);
 #else
-    std::error_code ec;
-    auto p = fs::read_symlink("/proc/self/exe", ec);
-    if (!ec && !p.empty()) return p;
-    return fs::path();
+    const std::string p = ember::platform::executable_path();
+    return p.empty() ? fs::path() : fs::path(p);
 #endif
 }
 
@@ -282,15 +252,18 @@ static bool compile_to_em_module(const fs::path& file,
     }
 
     // ---- slot assignment ----
-    std::unordered_map<std::string, int> slots;
-    int si = 0;
-    for (auto& fn : pr.program.funcs) { slots[fn.name] = si++; fn.slot = slots[fn.name]; }
+    // F89: keyed by the QUALIFIED name, exactly as ember_cli does. The bare-
+    // name map (`slots[fn.name]`, last wins) let `Ns::foo` take the slot of a
+    // top-level `foo`: sema type-checked `foo()` against the top-level
+    // signature (script_sigs is qualified-keyed) but dispatched to the
+    // namespaced fn — with `Ns::foo(s: i64[])`, two script integers became a
+    // forged slice. Qualified calls `Ns::bar()` were also rejected.
+    std::unordered_map<std::string, int> slots = assign_script_slots(pr.program);
     const auto requested_entry = slots.find(entry_name);
     if (requested_entry == slots.end()) {
         err_out = "ember_bundle: entry function '" + entry_name + "' not found";
         return false;
     }
-
     // ---- register bindings ----
     std::unordered_map<std::string, NativeSig> natives;
     OpOverloadTable overloads;
@@ -335,16 +308,39 @@ static bool compile_to_em_module(const fs::path& file,
         return false;
     }
 
+    // K5: the stub calls the bundled entry through ember_call_void. Reject an
+    // entry it cannot call at BUILD time (the stub re-checks the recorded
+    // signature at run time). Checked AFTER sema, on the declaration that owns
+    // the entry slot: sema resolves a typed-enum return to its integer type
+    // (before sema it is a named type and a valid `fn main() -> Color` was
+    // refused), prepends a lambda body's hidden __env parameter and marks
+    // coroutine bodies, so build and run hosts judge the same signature.
+    {
+        const FuncDecl* ed = find_func_by_slot(pr.program, requested_entry->second);
+        std::string why;
+        if (!ed || !host_signature_ok(*ed, HostThunk::Void, &why)) {
+            err_out = "ember_bundle: entry function '" + entry_name + "' cannot be called by the "
+                      "bundle stub: " + (ed ? why : std::string("no declaration"));
+            return false;
+        }
+    }
+
     // ---- globals block ----
     GlobalsBlock gb;
-    TypedGlobalsLayout tgl = compute_typed_globals_layout(pr.program, struct_layouts);
+    HostGlobalsLayout tgl;
     {
-        uint32_t gi = 0;
-        for (auto& g : pr.program.globals) {
-            gb.index[g.name] = gi++;
-            gb.types[g.name] = g.ty.get();
-            gb.offsets[g.name] = tgl.offsets[g.name];
-            gb.sizes[g.name] = tgl.sizes[g.name];
+        std::string lerr;
+        if (!compute_host_globals_layout(pr.program, struct_layouts, tgl, &lerr)) {
+            err_out = "ember_bundle: globals layout error: " + lerr;
+            return false;
+        }
+    }
+    {
+        // Bare + `Ns::` keys, never overwriting (shared with ember_cli, K6).
+        std::string rerr;
+        if (!register_host_globals(pr.program, tgl, gb, &rerr)) {
+            err_out = "ember_bundle: globals layout error: " + rerr;
+            return false;
         }
     }
     std::vector<uint8_t> gb_store(size_t(tgl.total_size), 0);
@@ -381,8 +377,12 @@ static bool compile_to_em_module(const fs::path& file,
     // range-checks its slot against the REAL host dispatch size at load time.
     registry.set_dispatch_slot_count(self_id, int64_t(table.slots.size()));
 
-    // emit-em path: no trap stub, no context reg, no budget/depth checks.
-    // The .em is pre-compiled trusted code; the stub loads it raw.
+    // Bundle output: no trap stub, no context reg, no budget/depth checks.
+    // The bundled .em is GUARD-FREE raw native code (F118): a runaway loop
+    // runs unbounded and a trap is udf/ud2 process death. A bundle is a
+    // trusted, self-contained executable — only bundle source you trust.
+    // (The stub still calls the entry through ember_call_void with a context
+    // and checks the entry's recorded signature.)
     ctx.use_context_reg = false;
     ctx.emit_budget_checks = false;
     ctx.emit_depth_checks = false;
@@ -392,7 +392,7 @@ static bool compile_to_em_module(const fs::path& file,
     for (auto& fn : pr.program.funcs) {
         CompiledFn cf = compile_func(fn, ctx);
         if (!finalize(cf)) {
-            err_out = "ember_bundle: alloc_executable failed for " + fn.name;
+            err_out = "ember_bundle: " + compile_fail_reason(fn, ctx, cf) + " for " + fn.name;
             return false;
         }
         table.set(fn.slot, cf.entry);
@@ -430,9 +430,14 @@ static bool compile_to_em_module(const fs::path& file,
     mod.entry_slot = uint32_t(requested_entry->second);
 
     mod.name_table.reserve(pr.program.funcs.size());
+    // Export table: a namespaced fn is exported ONLY under its qualified
+    // `Ns::f` name (F89: under the bare name, a namespaced fn declared
+    // first took over `l::f` link calls and the `--fn f` lookup of a
+    // top-level `f`). Compiler-generated lambda bodies are never exports.
     for (const auto& fn : pr.program.funcs)
-        if (fn.is_exported)
-            mod.name_table.push_back({fn.name, uint32_t(fn.slot)});
+        if (fn.is_exported && !fn.is_lambda)
+            mod.name_table.push_back({fn.ns.empty() ? fn.name : fn.ns + "::" + fn.name,
+                                      uint32_t(fn.slot)});
 
     return true;
 }

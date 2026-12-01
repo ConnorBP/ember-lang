@@ -1,0 +1,26 @@
+// expect: 42
+// F22 / K4 regression (ARM64 JIT): a slice argument whose VReg had no frame
+// home (an inline `a[..]`, or a slice returned by a call) was marshalled from
+// whatever x0/x1 / x2/x3 held — the scalar arguments before it, or a later
+// argument's call result — so the callee bounds-checked against a
+// script-chosen {ptr, len}. Every slice result now has a frame home, and an
+// unhomed slice VReg fails compilation instead of reading stale registers.
+fn id(s: i64[]) -> i64[] { return s; }
+fn g(x: i64) -> i64 { return x * 2; }
+fn take(a: i64, s: i64[]) -> i64 { return s[0] + a; }
+fn take_tail(s: i64[], b: i64) -> i64 { return s[2] + b; }
+fn take2(s: i64[], t: i64[]) -> i64 { return s[0] + t[1]; }
+fn take3(a: i64, b: i64, s: i64[]) -> i64 { return s[1] + a + b; }
+fn main() -> i64 {
+    let a: i64[3] = [10, 20, 30];
+    let b: i64[2] = [1, 2];
+    let mut bad: i64 = 0;
+    if (take(7, a[..]) != 17) { bad = bad + 1; }
+    if (take(7, id(a[..])) != 17) { bad = bad + 2; }
+    if (take_tail(a[..], g(7)) != 44) { bad = bad + 4; }
+    if (take2(a[..], b[..]) != 12) { bad = bad + 8; }
+    if (take3(1, 2, a[..]) != 23) { bad = bad + 16; }
+    if (take2(id(b[..]), a[..]) != 21) { bad = bad + 32; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

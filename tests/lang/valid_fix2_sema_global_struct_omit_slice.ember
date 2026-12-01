@@ -1,0 +1,17 @@
+// expect: 47
+// Security round 2 (TS2): a global struct with a slice field can be declared
+// by OMITTING the slice field from its initializer (it starts as the empty
+// slice; K2 forbids baking slice data into an embedded header). It used to be
+// rejected both ways ("missing field" / "cannot be initialized at load").
+// Assigned at runtime from a top-level slice global, it then reads normally.
+struct H { n: i64; s: i64[]; m: i64; }
+global g: H = H { n: 5, m: 2 };
+global back: i64[] = [10, 20, 30];
+fn main() -> i64 {
+    let mut c: i64 = 0;
+    for (x in g.s) { c = c + 100; }      // empty: adds nothing
+    g.s = back;
+    let mut t: i64 = 0;
+    for (x in g.s) { t = t + x; }
+    return g.n * 10 + g.m + c + t - 65;   // 50 + 2 + 0 + 60 - 65 = 47
+}

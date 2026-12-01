@@ -1,0 +1,12 @@
+// Security repair XK-NS-RETAIN: a transitive retain through a
+// namespace-qualified call. The pre-pass skipped calls that still carried the
+// `N::` alias (they are rewritten to qualified names only during checking), so
+// `w` was not marked as retaining and w(a[..]) leaked a stack slice.
+global g: i64[] = [0];
+namespace N { fn keep(s: i64[]) -> i64 { g = s; return 0; } }
+fn w(s: i64[]) -> i64 { return N::keep(s); }
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    w(a[..]);
+    return 0;
+}

@@ -11,13 +11,16 @@
 #include <cstdint>
 #include <cstddef>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 #include <initializer_list>
 
 namespace ember::gc {
 
 // Which byte-offsets within an object's USER bytes hold GC pointers.
-// 8-aligned byte offsets. Empty = leaf object (no outgoing refs).
+// 8-aligned byte offsets relative to the user pointer, which GcHeap::alloc
+// keeps at malloc's alignment (header padded to kGcUserAlign). Empty = leaf
+// object (no outgoing refs).
 struct RefMap {
     std::vector<uint32_t> ptr_byte_offsets;
     bool empty() const { return ptr_byte_offsets.empty(); }
@@ -36,7 +39,25 @@ struct GcStats {
                                  // observed a live owner+child pair (null/non-
                                  // live pairs do not bump this). See
                                  // write_barrier() for the rationale.
+    // Work done by the MOST RECENT collect(): live objects swept/kept + root
+    // slots read + candidates reported by trace callbacks. A host/extension
+    // can meter collection cost against an execution budget with it.
+    size_t last_collect_work = 0;
+    // Cumulative count of collect() cycles whose sweep was SKIPPED because a
+    // trace callback reported its root source as unwalkable (see
+    // GcTraceVisitor::abort_sweep). Fail-safe: nothing is freed that cycle.
+    size_t aborted_sweeps = 0;
 };
+
+// Upper bound on one object's user bytes. Header::size is uint32_t and the
+// WASM target has a 32-bit size_t, so anything larger is refused (nullptr)
+// BEFORE any size arithmetic (no header-size wrap, no truncated object).
+inline constexpr size_t kMaxGcObjectBytes = size_t(1) << 30;  // 1 GiB
+
+// Alignment of every user pointer alloc() returns (relative to malloc's own
+// alignment, which is >= 8 on every supported target): the hidden header is
+// padded to a multiple of this, so user = malloc_result + k*16.
+inline constexpr size_t kGcUserAlign = 16;
 
 class GcHeap;
 
@@ -79,9 +100,18 @@ struct GcTraceVisitor {
     // Safe to call with nullptr / non-GC / freed pointers — they are ignored.
     void report(void* candidate);
 
+    // FAIL-SAFE: a callback whose root source turns out to be unwalkable
+    // (e.g. a corrupted / cyclic / over-long shadow-stack chain) calls this
+    // instead of returning a partial root set. collect() then SKIPS the sweep
+    // for this cycle (frees nothing) — leaking is always safe, freeing a live
+    // object reachable only from the unwalked part is not.
+    void abort_sweep() { sweep_aborted = true; }
+
     // --- internals, set by the heap during collect(); do not use from a callback ---
     GcHeap* heap = nullptr;
     std::vector<void*>* worklist = nullptr;
+    bool sweep_aborted = false;
+    size_t reported = 0;   // candidates reported this cycle (work metering)
 };
 
 using GcTraceFn = void (*)(void* user_data, GcTraceVisitor& visitor);
@@ -120,8 +150,11 @@ public:
     ~GcHeap();
 
     // Allocate `size` user bytes with reference layout `rm`. Returns pointer to
-    // USER bytes (a hidden header precedes it). nullptr on bad_alloc. Object is
-    // unmarked; the next collect() frees it unless a root reaches it.
+    // USER bytes (a hidden header precedes it). nullptr on bad_alloc, or when
+    // size > kMaxGcObjectBytes / the RefMap is absurdly large (checked before
+    // any size arithmetic). The user pointer is malloc-aligned (>= 8; 16 on
+    // 64-bit hosts): the header is padded to a multiple of kGcUserAlign.
+    // Object is unmarked; the next collect() frees it unless a root reaches it.
     //
     // SAFETY: every allocation checks process RSS against the global memory
     // limit (safety::check_memory_limit, throttled to every ~64 MiB of live-
@@ -145,10 +178,15 @@ public:
     // (it stores the raw pointer only for the lifetime of the registration).
     // Returns a stable non-zero token, or 0 on failure (fn == nullptr). The
     // same callback may be registered multiple times (each gets its own token).
+    // A callback registered DURING a collect() is not invoked by that cycle.
     GcTraceToken register_trace_callback(void* user_data, GcTraceFn fn);
     // Remove the callback identified by `token`. Returns true if a callback was
     // removed, false if `token` is invalid / already removed. Does NOT touch
-    // user_data (the caller owns it). After this, `token` is invalid.
+    // user_data (the caller owns it). After this, `token` is invalid. Takes
+    // effect IMMEDIATELY, even from inside another callback of the same
+    // collect(): the removed callback is never invoked again (not even later
+    // in the current cycle), so the caller may free user_data on return.
+    // (Same contract for unregister_barrier_observer during write_barrier.)
     bool unregister_trace_callback(GcTraceToken token);
 
     // --- Write barrier + barrier observer hook ---
@@ -186,12 +224,23 @@ private:
         GcBarrierObserver fn;
     };
     std::unordered_set<void*> m_live;  // user-byte pointers
-    std::vector<void**> m_roots;
+    // Root slot -> registration count (O(1) add/remove; iteration order is
+    // irrelevant to marking).
+    std::unordered_map<void**, size_t> m_roots;
     std::vector<TraceCb> m_trace_cbs;
     std::vector<BarrierObs> m_barrier_obs;
     GcStats m_stats;
     GcTraceToken m_next_trace_token = 1;     // 0 reserved for "invalid"
     GcBarrierToken m_next_barrier_token = 1; // 0 reserved for "invalid"
+    // Callback/observer dispatch nesting depth. While > 0 the two registration
+    // vectors are APPEND-ONLY: unregister tombstones an entry (fn = nullptr)
+    // instead of erasing it, so an in-progress index walk never skips a live
+    // entry and never calls a removed one. Compacted when the outermost
+    // dispatch loop exits.
+    uint32_t m_dispatch_depth = 0;
+    bool m_needs_compact = false;
+    void compact_registrations();
+    struct DispatchScope;
     // RSS-check throttle: only call safety::check_memory_limit() when live_bytes
     // has grown by >= 64 MiB since the last check. Keeps the ~1us syscall out of
     // the per-alloc hot path while still catching runaway growth within ~64 MiB.

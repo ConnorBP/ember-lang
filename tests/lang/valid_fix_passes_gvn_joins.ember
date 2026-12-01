@@ -1,0 +1,28 @@
+// expect: 123
+// valid_fix_passes_gvn_joins — F84: GVN scoped memory invalidation to the
+// dominator tree, so a store in a sibling branch, or in a loop body reaching
+// the header through the back-edge, never invalidated a dominating load: the
+// join read a stale value and `while (i < 10) { i = i + 1; }` never
+// terminated (stopped only by the budget trap). Joins and loop headers now
+// start with no memory facts. Same result required under --passes gvn.
+fn branch_store(c: i64) -> i64 {
+    let mut x: i64 = 5;
+    let a: i64 = x + 0;
+    if (c == 1) { x = 99; }
+    return x + 0 + a - a;             // 99
+}
+fn loop_after_preheader_sum() -> i64 {
+    let mut i: i64 = 0;
+    let s: i64 = i + 1;
+    while (i < 10) { i = i + 1; }
+    return i + s - 1;                 // 10
+}
+fn loop_after_copy() -> i64 {
+    let mut i: i64 = 3;
+    let t: i64 = i;
+    while (i < 10) { i = i + 2; }
+    return i + t;                     // 11 + 3 = 14
+}
+fn main() -> i64 {
+    return branch_store(1) + loop_after_preheader_sum() + loop_after_copy();
+}

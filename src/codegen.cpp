@@ -11,10 +11,14 @@
 #include "thin_ir_ser.hpp"  // Red 5: verify_thin_function_for_codegen (checked compile gate)
 #include "safety.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <limits>
+#include <stdexcept>
+#include <unordered_set>
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -54,6 +58,92 @@ namespace {
 
 // round up to multiple of 16
 inline int32_t round16(int32_t n) { return (n + 15) & ~15; }
+static int64_t cost_add(int64_t a, int64_t b);  // saturating (defined with the cost model)
+
+// Float `%` (C fmod / fmodf, the semantics thin_interp, emit_arm64 and
+// emit_x64 implement). The tree-walker calls these with the Win64
+// convention it emits everywhere; on a non-Windows x86-64 host they are
+// declared ms_abi so the call matches.
+#if defined(__x86_64__) && !defined(_WIN32)
+#define EMBER_TW_WIN64_ABI __attribute__((ms_abi))
+#else
+#define EMBER_TW_WIN64_ABI
+#endif
+static double EMBER_TW_WIN64_ABI ember_tw_fmod_f64(double a, double b) { return std::fmod(a, b); }
+static float  EMBER_TW_WIN64_ABI ember_tw_fmod_f32(float a, float b)   { return std::fmod(a, b); }
+
+// Generic, exhaustive AST walker used by the tree-walker's analyses that must
+// not silently miss a statement/expression kind (pin eligibility, by-ref
+// capture collection, try detection). `sf` sees every Stmt, `ef` every Expr.
+// Does NOT descend into a LambdaExpr's body (that is a separate function).
+// Recursion is bounded by the parser/sema depth limits already applied to the
+// same tree.
+struct AstVisitor {
+    std::function<void(const Stmt&)> sf;
+    std::function<void(const Expr&)> ef;
+    void block(const Block& b) { for (auto& s : b.stmts) if (s) stmt(*s); }
+    void opt(const ExprPtr& p) { if (p) expr(*p); }
+    void stmt(const Stmt& s) {
+        if (sf) sf(s);
+        if (auto* ls = dynamic_cast<const LetStmt*>(&s)) { opt(ls->init); return; }
+        if (auto* es = dynamic_cast<const ExprStmt*>(&s)) { opt(es->expr); return; }
+        if (auto* rs = dynamic_cast<const ReturnStmt*>(&s)) { opt(rs->value); return; }
+        if (auto* ds = dynamic_cast<const DeferStmt*>(&s)) { opt(ds->expr); return; }
+        if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
+            opt(is->cond); block(is->then_b); if (is->has_else) block(is->else_b); return;
+        }
+        if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) { opt(ws->cond); block(ws->body); return; }
+        if (auto* dw = dynamic_cast<const DoWhileStmt*>(&s)) { block(dw->body); opt(dw->cond); return; }
+        if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) { opt(fe->iter); block(fe->body); return; }
+        if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
+            if (fs->init) stmt(*fs->init); opt(fs->cond); opt(fs->step); block(fs->body); return;
+        }
+        if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) { block(bs->block); return; }
+        if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+            opt(sw->subject);
+            for (auto& c : sw->cases) { opt(c.value); block(c.body); }
+            return;
+        }
+        if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
+            opt(ms->subject);
+            for (auto& arm : ms->arms) {
+                opt(arm.pattern); opt(arm.guard);
+                for (auto& f : arm.struct_pat.fields) opt(f.literal);
+                block(arm.body);
+            }
+            return;
+        }
+        if (auto* tc = dynamic_cast<const TryCatchStmt*>(&s)) { block(tc->try_body); block(tc->catch_body); return; }
+        if (auto* th = dynamic_cast<const ThrowStmt*>(&s)) { opt(th->value); return; }
+        if (auto* ys = dynamic_cast<const YieldStmt*>(&s)) { opt(ys->value); return; }
+    }
+    void expr(const Expr& x) {
+        if (ef) ef(x);
+        if (auto* c = dynamic_cast<const CallExpr*>(&x)) {
+            opt(c->receiver); opt(c->indirect_target); opt(c->lambda_target);
+            for (auto& a : c->args) opt(a);
+            return;
+        }
+        if (auto* b = dynamic_cast<const BinExpr*>(&x)) { opt(b->lhs); opt(b->rhs); return; }
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&x)) { opt(u->operand); return; }
+        if (auto* c = dynamic_cast<const CastExpr*>(&x)) { opt(c->operand); return; }
+        if (auto* t = dynamic_cast<const TernaryExpr*>(&x)) { opt(t->cond); opt(t->then_e); opt(t->else_e); return; }
+        if (auto* a = dynamic_cast<const AssignExpr*>(&x)) { opt(a->target); opt(a->value); return; }
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&x)) { opt(ix->base); opt(ix->index); return; }
+        if (auto* fx = dynamic_cast<const FieldExpr*>(&x)) { opt(fx->base); return; }
+        if (auto* v = dynamic_cast<const ViewExpr*>(&x)) { opt(v->base); return; }
+        if (auto* sl = dynamic_cast<const StructLit*>(&x)) { for (auto& kv : sl->fields) opt(kv.second); return; }
+        if (auto* al = dynamic_cast<const ArrayLit*>(&x)) { for (auto& el : al->elements) opt(el); return; }
+    }
+};
+
+static bool block_contains_try(const Block& b) {
+    bool found = false;
+    AstVisitor v;
+    v.sf = [&](const Stmt& s) { if (dynamic_cast<const TryCatchStmt*>(&s)) found = true; };
+    v.block(b);
+    return found;
+}
 
 struct CG {
     X64Emitter e;
@@ -86,9 +176,59 @@ struct CG {
     // mangles by name). compile_func's sum_bytes pass pre-counts the total
     // bytes these temps need so the frame is sized to hold them.
     int32_t temp_counter = 0;
+    // Name-binding scope for statements that declare names outside a Block
+    // (a for-each loop variable, match-arm struct-pattern captures): the
+    // bindings are restored when the scope ends, exactly like exec_block, so
+    // a loop variable / capture never shadows an outer binding of the same
+    // name after its statement (it used to: `let x = 5; for (x in s) {}
+    // return x;` returned the last element on x86 and 5 on ARM64).
+    struct NameScope {
+        CG& cg;
+        std::unordered_map<std::string, int32_t> saved_locals;
+        std::unordered_map<std::string, const Type*> saved_types;
+        explicit NameScope(CG& c) : cg(c), saved_locals(c.locals), saved_types(c.local_types) {}
+        ~NameScope() { cg.locals = std::move(saved_locals); cg.local_types = std::move(saved_types); }
+        NameScope(const NameScope&) = delete;
+        NameScope& operator=(const NameScope&) = delete;
+    };
     int32_t alloc_struct_temp(const Type* t) {
         std::string name = "__tmp$" + std::to_string(temp_counter++);
         return alloc_local(name, t);
+    }
+    // R1 (F9 follow-up): reusable value temps. A materialize_aggregate value
+    // temp, a struct call's private result temp and a call's destination-
+    // pointer slot are dead as soon as the consuming copy / call has been
+    // emitted, so they go back to a free list and later sites reuse them.
+    // Before, every textual site grew the frame by the value's full size, so
+    // a short script (1100 struct-arg calls of an 8 KB struct) built a
+    // multi-MB frame and the prologue's `sub rsp` ran off the stack. A slot
+    // is only handed out again after release_temp, so two LIVE temps never
+    // share storage; a temp that is never released (a match subject, a
+    // non-place index base) is simply a dedicated slot.
+    std::vector<std::pair<int32_t, int32_t>> free_temps;   // {rbp offset, reserved bytes}
+    std::unordered_map<int32_t, int32_t> pooled_temp_size; // rbp offset -> reserved bytes
+    int32_t acquire_temp(const Type* t) {
+        const int32_t need = (local_width_bytes(t, ctx.structs) + 7) & ~7;
+        size_t best = free_temps.size();
+        for (size_t i = 0; i < free_temps.size(); ++i)
+            if (free_temps[i].second >= need &&
+                (best == free_temps.size() || free_temps[i].second < free_temps[best].second))
+                best = i;
+        if (best != free_temps.size()) {
+            const int32_t off = free_temps[best].first;
+            free_temps.erase(free_temps.begin() + std::ptrdiff_t(best));
+            return off;
+        }
+        const int32_t off = alloc_local("__pooltmp$" + std::to_string(temp_counter++), t);
+        pooled_temp_size[off] = need;
+        return off;
+    }
+    void release_temp(int32_t off) {
+        auto it = pooled_temp_size.find(off);
+        if (it == pooled_temp_size.end()) cg_fail("internal: release of a non-pooled temp");
+        for (const auto& ft : free_temps)
+            if (ft.first == off) cg_fail("internal: double release of a pooled temp");
+        free_temps.push_back({off, it->second});
     }
     // Chunk c2: compiler-hidden temp frame slots for array-literal backing
     // storage. A slice array literal `let s: i64[] = [1, 2, 3];` needs a
@@ -128,13 +268,44 @@ struct CG {
     // u8[baked_len] so local_width_bytes reserves the right number of bytes.
     int32_t str_temp_counter = 0;
     std::vector<std::shared_ptr<Type>> str_temp_types;
+    // R12 (Fu@801, tree-walker side): does this literal get a per-frame copy?
+    // An encrypted literal is always decrypted into its frame buffer. A
+    // plaintext (key 0) literal is COPIED into one too: its slice is writable
+    // at the language level (`s[0] = x`), and the rodata it would otherwise
+    // point at is shared by every call and, once finalized, sits inside the
+    // sealed RX code page (a write faulted the host). Only a key-0 literal
+    // consumed by the implicit `string` conversion (read once by the native,
+    // never visible to the script) keeps the direct rodata pointer.
+    static bool string_lit_frame_copy(const StringLit& lit) {
+        if (lit.baked_len <= 0) return false;
+        if (lit.encrypted && lit.baked_key != 0) return true;
+        return !(lit.implicit_to_string && lit.to_string_native_fn);
+    }
+    // F78 (x86 side): every literal frame copy is charged against the same
+    // per-function budget thin_lower uses, so a script cannot build a huge
+    // frame out of (default-arg cloned) multi-KB literals.
+    int64_t str_temp_bytes = 0;
     int32_t alloc_str_temp(int64_t baked_len) {
+        str_temp_bytes += baked_len < 0 ? 0 : baked_len;
+        if (baked_len < 0 || str_temp_bytes > MAX_STR_TEMP_BYTES)
+            cg_fail("string literals in this function need " + std::to_string(str_temp_bytes) +
+                    " bytes of stack copies (limit " + std::to_string(MAX_STR_TEMP_BYTES) +
+                    "); use fewer/smaller literals or split the function");
         std::string name = "__strtmp$" + std::to_string(str_temp_counter++);
         auto bt = std::make_shared<Type>(make_prim(Prim::U8));
         Type t; t.prim = Prim::U8; t.array_len = uint32_t(baked_len); t.elem = bt;
         str_temp_types.push_back(std::make_shared<Type>(std::move(t)));
         return alloc_local(name, str_temp_types.back().get());
     }
+    // R8 (F87 tree-walker half): X64Emitter::mov_reg_imm64 records the code
+    // offset (REX byte) of every LITERAL `mov r64, imm64` in
+    // e.imm64_literal_sites (including the emitter's own call_imm64), and
+    // compile_tree_walker_ hands that list to the Stage-1 peephole so SmartImm
+    // rewrites only at real instruction starts, never at a `48|49 B8..BF`
+    // byte pair inside another instruction's displacement / immediate (the
+    // legacy byte scan). Relocatable loads (mov_reg_imm64_external, native
+    // fixups) are not recorded (and are guarded regions anyway).
+    void mov_imm64(Reg dst, int64_t imm) { e.mov_reg_imm64(dst, imm); }
     int32_t frame_size = 0;
     bool makes_calls = false;
     int max_args = 0;
@@ -193,7 +364,7 @@ struct CG {
                      const char* feature) {
         if (name.empty() || !ret || !params) {
             if (non_serializable_reason.empty()) non_serializable_reason = std::string(feature) + " has no complete symbolic NativeSig binding";
-            e.mov_reg_imm64(dst, int64_t(ptr));
+            mov_imm64(dst, int64_t(ptr));
             return;
         }
         e.mov_reg_native(dst, name);
@@ -216,6 +387,16 @@ struct CG {
         return off;
     }
 
+    // F32 (defence in depth, mirrors sema's is_registered_struct): a
+    // by-value script struct type is always prim=Void; an opaque native
+    // handle (`string`, `vec3`, ...) is prim=I64 with a struct_name. Classify
+    // by BOTH, so a handle never takes the by-value struct convention, size
+    // or field layout whatever struct names a script declares. Every struct
+    // classification in this file goes through this one predicate.
+    static bool is_struct_value_type(const Type* t, const StructLayoutTable* structs) {
+        return t && structs && t->prim == Prim::Void && !t->is_slice && !t->is_lambda &&
+               t->array_len == 0 && !t->struct_name.empty() && structs->count(t->struct_name) != 0;
+    }
     // Exact byte width of an Ember-layout value. Struct fields are tightly
     // packed and fixed arrays recurse through their element type, so neither
     // may fall back to the scalar default merely because it is nested.
@@ -225,7 +406,7 @@ struct CG {
         if (t->is_lambda) return 16;            // {fn_slot, env_ptr} (#20)
         if (t->array_len > 0)
             return int32_t(t->array_len) * value_bytes(t->elem.get(), structs);
-        if (!t->struct_name.empty() && structs) {
+        if (is_struct_value_type(t, structs)) {
             auto it = structs->find(t->struct_name);
             if (it != structs->end()) return it->second.size;
         }
@@ -241,7 +422,7 @@ struct CG {
     // recursively computed Ember extent.
     static int32_t local_width_bytes(const Type* t, const StructLayoutTable* structs) {
         if (t && (t->is_slice || t->is_lambda || t->array_len > 0 ||
-                  (!t->struct_name.empty() && structs && structs->count(t->struct_name))))
+                  is_struct_value_type(t, structs)))
             return value_bytes(t, structs);
         return 8;
     }
@@ -255,7 +436,7 @@ struct CG {
     static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
         if (t && t->is_slice) return 2;
         if (t && t->is_lambda) return 2;        // {fn_slot, env_ptr} (#20)
-        if (t && !t->struct_name.empty() && structs) {
+        if (is_struct_value_type(t, structs)) {
             auto it = structs->find(t->struct_name);
             if (it != structs->end()) return (it->second.size + 7) / 8;
         }
@@ -408,14 +589,20 @@ struct CG {
             // rcx = context_t* (the trap stub's first arg). B1: from r14 (the per-call
             // context register) when use_context_reg; else the baked imm64 ptr.
             if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
-            else                     e.mov_reg_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
-            e.mov_reg_imm64(Reg::rdx, int64_t(reason_ord));
-            e.mov_reg_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
-            e.mov_reg_imm64(Reg::rax, int64_t(ctx.trap_stub));
+            else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
+            mov_imm64(Reg::rdx, int64_t(reason_ord));
+            mov_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
+            mov_imm64(Reg::rax, int64_t(ctx.trap_stub));
             e.require_win64_call_alignment();
             e.call_reg(Reg::rax);
-            // Stub normally longjmps; keep a balanced fallback if a faulty
-            // host stub returns.
+            // F163: the stub must never return (context.hpp TrapStub
+            // contract). If a faulty host stub does return, fail CLOSED with
+            // ud2 (#UD) instead of falling through into the guarded access
+            // (an unchecked OOB store / unbounded loop / wild call). Mirrors
+            // the ARM64 emitter's `udf` after the stub call.
+            e.byte(0x0F); e.byte(0x0B);  // ud2
+            // Dead bytes, kept only so the emitter's LINEAR rsp-parity tracker
+            // stays balanced for the code that follows the trap block.
             e.add_reg_imm32(Reg::rsp, call_frame);
         } else {
             e.byte(0x0F); e.byte(0x0B); // ud2 (raises #UD, pre-v0.4 trap)
@@ -447,7 +634,7 @@ struct CG {
         if (ctx.use_context_reg) {
             e.load_reg_mem(Reg::r10, Reg::r14, context_offsets::budget());
         } else {
-            e.mov_reg_imm64(Reg::r11, int64_t(ctx.budget_ptr));
+            mov_imm64(Reg::r11, int64_t(ctx.budget_ptr));
             e.load_reg_mem(Reg::r10, Reg::r11, 0);
         }
         e.cmp_reg_imm32(Reg::r10, 0);
@@ -475,8 +662,23 @@ struct CG {
     // the JIT call-site setup is charged. Floors at 1 and saturates at the
     // positive imm32 consumed by emit_budget_check (never wrap negative).
     int64_t block_cost(const Block& b);
+    // R5 (F109/F77 parity): the back-edge charge of a while / do-while / for
+    // latch - body + (1 + cond) + step - identical to
+    // ThinLowerer::loop_latch_cost, so both backends meter a loop the same.
+    int64_t loop_latch_cost(const Block& body, const Expr* cond, const Expr* step) {
+        int64_t n = block_cost(body);
+        if (cond) n = cost_add(n, cost_add(1, expr_cost(*cond)));
+        if (step) n = cost_add(n, expr_cost(*step));
+        return n;
+    }
     int64_t stmt_cost(const Stmt& s);
+    // RC21(a) (budget mirror of ThinLowerer): expr_cost charges every by-value
+    // struct / fixed-array typed node its copy size on top of the node cost
+    // (expr_cost_node); a slice for-each charges the per-iteration element
+    // copy (foreach_elem_cost).
     int64_t expr_cost(const Expr& e);
+    int64_t expr_cost_node(const Expr& e);
+    int64_t foreach_elem_cost(const ForEachStmt& fe);
 
     // v0.4/M4 combined call-depth guard (docs/spec/SAFETY_AND_SANDBOX.md §4). Emitted
     // for every script-issued script or native call. Native re-entry therefore
@@ -498,9 +700,9 @@ struct CG {
             e.load_reg_mem32(Reg::r10, Reg::r14, context_offsets::depth());
             e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::max_depth());
         } else {
-            e.mov_reg_imm64(Reg::r11, int64_t(ctx.depth_ptr));
+            mov_imm64(Reg::r11, int64_t(ctx.depth_ptr));
             e.load_reg_mem32(Reg::r10, Reg::r11, 0);
-            e.mov_reg_imm64(Reg::rax, int64_t(ctx.max_call_depth));
+            mov_imm64(Reg::rax, int64_t(ctx.max_call_depth));
         }
         e.sub_reg_imm32(Reg::rax, 1);
         e.cmp_reg_imm32(Reg::r10, 0);
@@ -532,8 +734,11 @@ struct CG {
             e.byte(0x41); e.byte(0xFF); e.byte(0x8E); e.imm32(context_offsets::depth());
         } else {
             // Use r10 (caller-saved scratch, not a return/arg reg) for the ptr load.
-            e.mov_reg_imm64(Reg::r10, int64_t(ctx.depth_ptr));
-            e.byte(0x49); e.byte(0xFF); e.byte(0x0A);  // dec dword ptr [r10]
+            mov_imm64(Reg::r10, int64_t(ctx.depth_ptr));
+            // F132: FF /1 with REX.B only (41 FF 0A) = dec DWORD ptr [r10].
+            // REX.W (49) would make it a qword RMW that borrows into the
+            // adjacent int32 max_call_depth (or past a standalone int32).
+            e.byte(0x41); e.byte(0xFF); e.byte(0x0A);  // dec dword ptr [r10]
         }
     }
     // All script-issued native paths use this wrapper, including ordinary
@@ -545,8 +750,23 @@ struct CG {
                                   const char* feature) {
         emit_depth_check();
         emit_native(Reg::rax, ptr, name, ret, params, feature);
+        e.require_win64_call_alignment();   // F73: never call a native misaligned
         e.call_reg(Reg::rax);
         emit_depth_leave();
+    }
+    // F73: every call-frame reservation is sized from the emitter's tracked
+    // rsp parity (padding lands at the TOP of the reservation, so rsp-relative
+    // stash / shadow / outgoing offsets are unchanged) and every call asserts
+    // the Win64 16-byte invariant. A push or 8-byte temporary live across the
+    // call therefore no longer misaligns the callee (or its whole subtree).
+    int32_t call_frame(int32_t min_bytes) const { return e.win64_call_frame_size(min_bytes); }
+    void aligned_call_reg(Reg r) { e.require_win64_call_alignment(); e.call_reg(r); }
+    void aligned_call_mem(Reg b, int32_t d) { e.require_win64_call_alignment(); e.call_mem(b, d); }
+    // Fail-closed internal compile error: compile_impl_ turns the exception
+    // into a structured compile failure (empty CompiledFn), never a silently
+    // wrong executable.
+    [[noreturn]] static void cg_fail(const std::string& why) {
+        throw std::runtime_error("x86 tree-walker: " + why);
     }
     void emit_counted_named_native(void* ptr, const std::string& name, const char* feature) {
         const NativeSig* sig = native_named(name);
@@ -564,10 +784,18 @@ struct CG {
     //      slots whose bit is set pass.
     // .trap is bound BEFORE emit_trap so the fall-through (valid handle) reaches
     // the dispatch, matching emit_cpuid_gate's pattern. rax SURVIVES (scratch is
-    // rcx + r11 only). No-op (zero emitted) when no allowlist is configured (the
-    // fn-slot-count-0 case — function refs unused, e.g. all existing modules).
-    void emit_call_target_guard() {
-        if (ctx.fn_slot_count <= 0 || ctx.fn_allowlist_base == 0) return;  // no allowlist = no indirect calls = no guard
+    // rcx + r11 only). F179: when NO allowlist is configured (fn_slot_count /
+    // fn_allowlist_base 0) nothing is emitted and the indirect call that
+    // follows is UNGUARDED (fail-open); hosts compiling untrusted code must
+    // set fn_allowlist_base / fn_slot_count (CodeGenCtx, build_fn_allowlist).
+    // allow_cross=false (F74): the lambda-call path. A lambda slot word is
+    // only ever produced by a same-module LambdaExpr, so a bit-63 value there
+    // is always a type confusion; it must hit the intra range check and trap
+    // rather than skip to a dispatch that has no cross-module validation.
+    void emit_call_target_guard(bool allow_cross = true) {
+        // F179: no allowlist configured -> the indirect call is emitted
+        // UNGUARDED (fail-open). See the comment above.
+        if (ctx.fn_slot_count <= 0 || ctx.fn_allowlist_base == 0) return;
         if (non_serializable_reason.empty())
             non_serializable_reason = "function-reference allowlist storage is process-local";
         Label trap = e.alloc_label();
@@ -584,7 +812,7 @@ struct CG {
         // fails the intra range check below and traps, which is correct (no
         // valid cross-module handles exist in a module that did not wire the
         // records table). `bt rax, 63` sets CF=bit63; jc (Cond::b) -> cross.
-        const bool cross_aware = (ctx.module_handle_records_base != 0);
+        const bool cross_aware = allow_cross && (ctx.module_handle_records_base != 0);
         Label cross_skip;  // cross handle jumps past the intra guard body to here
         if (cross_aware) {
             cross_skip = e.alloc_label();
@@ -598,7 +826,7 @@ struct CG {
         e.jcc(Cond::ae, trap);                 // unsigned >= -> out of range -> trap
         // 2. Bit test. r11 = allowlist_base (raw imm64); rcx = handle>>3 (byte offset);
         //    r11 += rcx; rcx = handle & 7 (bit index); bt [r11], rcx; jnc .trap.
-        e.mov_reg_imm64(Reg::r11, ctx.fn_allowlist_base);
+        mov_imm64(Reg::r11, ctx.fn_allowlist_base);
         e.mov_reg_reg(Reg::rcx, Reg::rax);     // rcx = handle (preserve rax)
         // shr rcx, 3: REX.W C1 /5 rcx, 3
         e.byte(0x48); e.byte(0xC1); e.byte(0xE9); e.byte(0x03);  // shr rcx, 3
@@ -606,10 +834,17 @@ struct CG {
         e.byte(0x49); e.byte(0x01); e.byte(0xCB);  // add r11, rcx  (rm=r11 low3=3 +REX.B; reg=rcx low3=1) -> modrm 11_001_011=0xCB
         e.mov_reg_reg(Reg::rcx, Reg::rax);     // rcx = handle again (bit index)
         e.byte(0x48); e.byte(0x83); e.byte(0xE1); e.byte(0x07);  // and rcx, 7 (REX.W 83 /4 imm8)
-        // bt [r11], rcx: 0F AB /4 (bt r/m64, r64). reg=rcx(low3=1, the bit index in the
-        // reg field), rm=r11(low3=3, +REX.B). modrm = (00<<6)|(1<<3)|3 = 0x0B.
-        // REX = W(1) + B(r11 extended) = 0x49 (reg=rcx not extended -> R=0).
-        e.byte(0x49); e.byte(0x0F); e.byte(0xAB); e.byte(0x0B);  // bt [r11], rcx; CF = tested bit
+        // F133: byte-granular test. A memory-form `bt qword [r11], rcx` reads
+        // 8 bytes, i.e. up to 7 bytes past the exactly-sized (ceil(n/8))
+        // allowlist allocation. Load ONLY the addressed byte, then test the
+        // bit in a register (register-form BT never touches memory; it is
+        // BT, never BTS, so the allowlist is not mutated).
+        //   movzx r11d, byte [r11]: 0F B6 /r, reg=r11d (REX.R), rm=[r11]
+        //     (REX.B), mod=00 -> modrm 00_011_011 = 0x1B, REX = 0x45.
+        //   bt r11d, ecx: 0F A3 /r, reg=ecx(1), rm=r11d (REX.B) mod=11 ->
+        //     modrm 11_001_011 = 0xCB, REX = 0x41.
+        e.byte(0x45); e.byte(0x0F); e.byte(0xB6); e.byte(0x1B);  // movzx r11d, byte [r11]
+        e.byte(0x41); e.byte(0x0F); e.byte(0xA3); e.byte(0xCB);  // bt r11d, ecx; CF = tested bit
         e.jcc(Cond::ae, trap);                 // bit clear (CF=0) -> not a registered fn -> trap
         // fall through: rax still = handle (guard used rcx + r11 only)
         Label after = e.alloc_label();
@@ -634,18 +869,19 @@ struct CG {
     // rsp,32 / add rsp,32 allocates it below the arg stash.
     void emit_keyed_resolve(uint32_t logical_slot, bool logical_slot_in_rax) {
         const ModuleDispatchRecord* rec = ctx.keyed_dispatch->module_record;
-        e.sub_reg_imm32(Reg::rsp, 32);
-        e.mov_reg_imm64(Reg::rcx, int64_t(reinterpret_cast<uintptr_t>(rec)));
+        const int32_t rf = call_frame(32);
+        e.sub_reg_imm32(Reg::rsp, rf);
+        mov_imm64(Reg::rcx, int64_t(reinterpret_cast<uintptr_t>(rec)));
         if (logical_slot_in_rax) {
             e.mov_reg_reg(Reg::rdx, Reg::rax);
         } else {
             e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));  // mov rdx, imm32
         }
         e.mov_reg_reg(Reg::r8, Reg::r15);
-        e.mov_reg_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+        mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
             &ember_resolve_keyed_dispatch)));
-        e.call_reg(Reg::r11);
-        e.add_reg_imm32(Reg::rsp, 32);
+        aligned_call_reg(Reg::r11);
+        e.add_reg_imm32(Reg::rsp, rf);
         e.cmp_reg_imm32(Reg::rax, 0);
         Label trap = e.alloc_label(), after = e.alloc_label();
         e.jcc(Cond::e, trap);
@@ -680,17 +916,18 @@ struct CG {
         // Load the target's current ModuleDispatchRecord* (acquire-load from
         // the registry's dispatch_records_ array). mov r11, imm64(base);
         // mov rcx, [r11 + mod_id*8].
-        e.mov_reg_imm64(Reg::r11, ctx.module_dispatch_records_base);
+        mov_imm64(Reg::r11, ctx.module_dispatch_records_base);
         e.load_reg_mem(Reg::rcx, Reg::r11, int32_t(mod_id) * 8);
         // Resolve: ember_resolve_keyed_dispatch(rcx=rec, rdx=logical_slot, r8=r15).
-        e.sub_reg_imm32(Reg::rsp, 32);
+        const int32_t rf = call_frame(32);
+        e.sub_reg_imm32(Reg::rsp, rf);
         // rcx already holds the record pointer (the first arg).
         e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));  // mov rdx, imm32
         e.mov_reg_reg(Reg::r8, Reg::r15);
-        e.mov_reg_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+        mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
             &ember_resolve_keyed_dispatch)));
-        e.call_reg(Reg::r11);
-        e.add_reg_imm32(Reg::rsp, 32);
+        aligned_call_reg(Reg::r11);
+        e.add_reg_imm32(Reg::rsp, rf);
         // Null check → trap (a malformed record or bad logical slot).
         e.cmp_reg_imm32(Reg::rax, 0);
         Label trap = e.alloc_label(), after = e.alloc_label();
@@ -751,9 +988,17 @@ struct CG {
             // rax = module_id = (handle >> 32) & 0x7FFFFFFF.
             e.shr_reg_imm8(Reg::rax, 32);                // shr rax, 32
             e.byte(0x48); e.byte(0x25); e.imm32(int32_t(0x7FFFFFFF));  // and rax, 0x7FFFFFFF
+            // F129/F184: the intra guard deliberately skipped this bit-63
+            // handle, so validate it HERE before any table is indexed by it.
+            // mod_id must name a registered module (same bound the legacy
+            // emit_cross_module_indirect_dispatch enforces) — otherwise the
+            // record load below reads past dispatch_records_.
+            Label xtrap = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, int32_t(ctx.module_handle_records_count));
+            e.jcc(Cond::ae, xtrap);                      // mod_id >= count -> trap
             // rcx = [dispatch_records_base + module_id*8] (target record).
             // mov r10, dispatch_records_base; mov rcx, [r10 + rax*8].
-            e.mov_reg_imm64(Reg::r10, ctx.module_dispatch_records_base);
+            mov_imm64(Reg::r10, ctx.module_dispatch_records_base);
             // lea rcx, [r10 + rax*8] then mov rcx, [rcx]. Use: shl rax,3; add r10,rax; mov rcx,[r10].
             e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(0x03);  // shl rax, 3
             e.add_reg_reg(Reg::r10, Reg::rax);           // r10 = dispatch_records_base + mod_id*8
@@ -765,14 +1010,16 @@ struct CG {
             e.cmp_reg_imm32(Reg::rcx, 0);
             e.jcc(Cond::e, id_path);  // null record -> identity raw-table dispatch
             // keyed target: resolve via ember_resolve_keyed_dispatch(rec=rcx, slot=rdx, r15=r8).
+            // (The resolver bounds the logical slot against the record.)
             e.bind(keyed_path);
-            e.sub_reg_imm32(Reg::rsp, 32);
+            const int32_t rf = call_frame(32);
+            e.sub_reg_imm32(Reg::rsp, rf);
             // rcx already = rec; rdx already = slot.
             e.mov_reg_reg(Reg::r8, Reg::r15);            // r8 = route word
-            e.mov_reg_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(
+            mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(
                 &ember_resolve_keyed_dispatch)));
-            e.call_reg(Reg::rax);
-            e.add_reg_imm32(Reg::rsp, 32);
+            aligned_call_reg(Reg::rax);
+            e.add_reg_imm32(Reg::rsp, rf);
             e.cmp_reg_imm32(Reg::rax, 0);
             Label ktrap = e.alloc_label();
             e.jcc(Cond::e, ktrap);
@@ -781,23 +1028,21 @@ struct CG {
             e.bind(ktrap);
             emit_trap(int(TrapReason::BadCallTarget),
                       "keyed cross-module handle: resolver returned null (malformed target record or bad logical slot)");
-            // identity target: raw-table dispatch.
+            // identity target (null keyed record): F129/F184 — do NOT hop the
+            // raw registry by an unvalidated (mod_id, slot). Route through the
+            // SAME validated sequence the legacy path uses
+            // (emit_cross_module_indirect_dispatch: mod_id < records_count,
+            // slot < record.slot_count, allowlist bit, dispatch via the
+            // record's own table). It needs rax = handle and leaves r11 =
+            // entry; it uses rax/rcx/r10/r11 only, all free here because this
+            // resolve runs BEFORE argument registers are placed.
             e.bind(id_path);
-            // Recompute module_id (rax was clobbered by the cmp path? no — rax
-            // still holds module_id here because the cmp used rcx only). But
-            // rax was modified by shl+add. Recompute from the handle.
             e.load_reg_mem(Reg::rax, Reg::rsp, stash_size);  // reload handle
-            e.shr_reg_imm8(Reg::rax, 32);                // shr rax, 32
-            e.byte(0x48); e.byte(0x25); e.imm32(int32_t(0x7FFFFFFF));  // and rax, 0x7FFFFFFF
-            // r10 = entries_base (registry_base); r10 = [r10 + mod_id*8] (target table base).
-            e.mov_reg_imm64_external(Reg::r10, AbsFixup::ModuleRegistryBase);
-            e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(0x03);  // shl rax, 3
-            e.add_reg_reg(Reg::r10, Reg::rax);           // r10 = registry_base + mod_id*8
-            e.load_reg_mem(Reg::r10, Reg::r10, 0);       // r10 = target dispatch table base
-            // r11 already = slot. lea r11, [r10 + r11*8]; mov r11, [r11].
-            e.lea_reg_mem_sib(Reg::r11, Reg::r10, Reg::r11, 3);  // lea r11, [r10 + r11*8]
-            e.load_reg_mem(Reg::r11, Reg::r11, 0);       // r11 = callee entry
+            emit_cross_module_indirect_dispatch();
             e.jmp(after);
+            e.bind(xtrap);
+            emit_trap(int(TrapReason::BadCallTarget),
+                      "keyed cross-module handle: module id out of range");
         }
         e.bind(after);
         if (non_serializable_reason.empty())
@@ -843,7 +1088,7 @@ struct CG {
         e.load_reg_mem(Reg::r11, Reg::r11, int32_t(c.cross_module_id) * 8);  // registry hop
         // mov r11, [r11 + slot*8]  ; r11 = callee's entry address
         e.load_reg_mem(Reg::r11, Reg::r11, int32_t(c.cross_module_slot) * 8);
-        e.call_reg(Reg::r11);
+        aligned_call_reg(Reg::r11);
     }
 
     // v1.0 Tier 2 cross-module indirect dispatch (`&mod::fn` called via handle).
@@ -884,7 +1129,7 @@ struct CG {
         e.cmp_reg_imm32(Reg::rax, int32_t(ctx.module_handle_records_count));
         e.jcc(Cond::ae, trap);                             // mod_id >= count -> out of range -> trap
         // r10 = handle_records_base + module_id * 24 (record_ptr)
-        e.mov_reg_imm64(Reg::r10, ctx.module_handle_records_base);   // mov r10, records_base (49 BA ..)
+        mov_imm64(Reg::r10, ctx.module_handle_records_base);   // mov r10, records_base (49 BA ..)
         // imul rax, rax, 24: three-operand REX.W 69 /r id. reg=rm=rax(0) -> modrm 11_000_000=0xC0, REX=0x48
         e.byte(0x48); e.byte(0x69); e.byte(0xC0); e.imm32(24);
         e.add_reg_reg(Reg::r10, Reg::rax);                 // add r10, rax  (49 01 C2)  -> r10 = record_ptr
@@ -892,14 +1137,20 @@ struct CG {
         e.load_reg_mem(Reg::rax, Reg::r10, 16);            // mov rax, [r10+16]  (rax = slot_count)
         e.cmp_reg_reg(Reg::r11, Reg::rax);                 // cmp r11, rax      (slot vs slot_count)
         e.jcc(Cond::ae, trap);                             // slot >= slot_count -> trap
-        // Validate the allowlist bit: bt [allowlist_base], slot
-        //   x86 `bt [mem], reg` tests bit (reg & 7) at byte (mem + reg>>3) — the
-        //   index scales by 8 automatically, so `bt [rax], r11` with rax =
-        //   allowlist_base and r11 = slot is exactly bit (slot&7) at (base+slot/8).
+        // Validate the allowlist bit (F133: byte-granular). A memory-form
+        // `bt qword [rax], r11` reads the whole qword at base + 8*(slot/64),
+        // over-reading an allowlist whose length is not a multiple of 8.
+        // Load exactly byte (slot>>3) and test bit (slot&7) in a register.
+        // Scratch: rax + rcx (callers run this BEFORE argument registers are
+        // placed, so rcx is free); r10 (record_ptr) and r11 (slot) survive.
         e.load_reg_mem(Reg::rax, Reg::r10, 8);             // mov rax, [r10+8]  (rax = allowlist_base)
-        // bt [rax], r11: 0F AB /r. reg=r11(low3=3, R ext), rm=rax(0, mod=00).
-        //   modrm = (00<<6)|(3<<3)|0 = 0x18; REX = W + R(r11) = 0x4C
-        e.byte(0x4C); e.byte(0x0F); e.byte(0xAB); e.byte(0x18);  // bt [rax], r11; CF = tested bit
+        e.mov_reg_reg(Reg::rcx, Reg::r11);                 // rcx = slot
+        e.shr_reg_imm8(Reg::rcx, 3);                       // rcx = slot >> 3 (byte index)
+        e.add_reg_reg(Reg::rax, Reg::rcx);                 // rax = &allowlist[slot>>3]
+        e.byte(0x0F); e.byte(0xB6); e.byte(0x00);          // movzx eax, byte [rax]
+        e.byte(0x44); e.byte(0x89); e.byte(0xD9);          // mov ecx, r11d
+        e.byte(0x83); e.byte(0xE1); e.byte(0x07);          // and ecx, 7
+        e.byte(0x0F); e.byte(0xA3); e.byte(0xC8);          // bt eax, ecx (register form; BT not BTS)
         e.jcc(Cond::ae, trap);                             // CF=0 (bit clear) -> not registered -> trap
         // Dispatch: dispatch_base = [record_ptr + 0]; r11 = [dispatch_base + slot*8]
         e.load_reg_mem(Reg::rax, Reg::r10, 0);             // mov rax, [r10]    (rax = dispatch_base)
@@ -914,8 +1165,27 @@ struct CG {
         e.bind(after);
     }
 
+    // F9: frame slots are handed out monotonically during emission and the
+    // prologue's `sub rsp, imm32` is back-patched from the final high-water
+    // mark (see compile_tree_walker_), so a slot can never land below rsp.
+    // R1/R6 (F78 x86 side): the cap is the SAME 128 KiB runtime ceiling
+    // thin_lower applies to every lowered frame (MAX_LOWERED_FRAME_BYTES).
+    // Sema's 32 KiB budget only counts named locals; compiler temps come on
+    // top. The prologue has no stack probe, and the coroutine / thread
+    // call-depth budgets (kFrameBoundBytes = 132 KiB) assume no script frame
+    // is larger, so a bigger frame is a compile error, never emitted.
+    static constexpr int32_t MAX_FRAME_BYTES = 128 * 1024;
+    // F78: per-function stack bytes for string-literal frame copies, the
+    // same budget thin_lower charges (MAX_STR_DECRYPT_BYTES).
+    static constexpr int64_t MAX_STR_TEMP_BYTES = int64_t(32) * 1024;
     int32_t alloc_local(const std::string& n, const Type* t) {
         int32_t width = local_width_bytes(t, ctx.structs);
+        if (width < 0 || int64_t(next_local_off) + int64_t(width) + 64 > MAX_FRAME_BYTES)
+            cg_fail("stack frame exceeds the " + std::to_string(MAX_FRAME_BYTES) +
+                    "-byte limit for one function (locals + compiler temporaries); split the function");
+        // Keep every slot 8-byte aligned (a 3-byte struct local must not make
+        // the next 8-byte slot straddle).
+        width = (width + 7) & ~7;
         next_local_off += width;
         int32_t off = -next_local_off;
         locals[n] = off;
@@ -1074,7 +1344,7 @@ struct CG {
         }
     }
     bool is_registered_struct_ty(const Type* t) const {
-        return t && !t->struct_name.empty() && ctx.structs && ctx.structs->count(t->struct_name) != 0;
+        return is_struct_value_type(t, ctx.structs);
     }
     void count_struct_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::count_struct_temps_expr");
@@ -1263,8 +1533,8 @@ struct CG {
     void count_str_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::count_str_temps_expr");
         if (auto* lit = dynamic_cast<const StringLit*>(&ex)) {
-            if (lit->encrypted && lit->baked_key != 0 && lit->baked_len > 0)
-                total += int32_t(lit->baked_len);
+            if (string_lit_frame_copy(*lit))
+                total += int32_t(std::min<int64_t>(lit->baked_len, MAX_STR_TEMP_BYTES));
             return;   // a StringLit has no sub-expressions
         }
         if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
@@ -1374,7 +1644,38 @@ struct CG {
     // impact, since every candidate considered here is independently safe
     // to pin). v1 pins exactly one register per loop - the simplest correct
     // increment given zero prior register allocation exists.
+    // Names captured BY REFERENCE by any lambda created in this function: a
+    // write through the env pointer bypasses a pinned register, so such a
+    // name is never pinnable (F33). Computed once, lazily.
+    bool byref_names_ready = false;
+    std::unordered_set<std::string> byref_captured_names;
+    void ensure_byref_names() {
+        if (byref_names_ready) return;
+        byref_names_ready = true;
+        AstVisitor v;
+        v.ef = [&](const Expr& x) {
+            if (auto* le = dynamic_cast<const LambdaExpr*>(&x)) {
+                for (size_t i = 0; i < le->captures.size(); ++i)
+                    if (i < le->capture_by_ref.size() && le->capture_by_ref[i])
+                        byref_captured_names.insert(le->captures[i]);
+                for (auto& n : le->ref_capture_names) byref_captured_names.insert(n);
+            }
+        };
+        v.block(f.body);
+    }
+    // A single-GP-word scalar that is safe to hold in rbx (F33): plain
+    // integer / bool / fn handle (8-byte slot). Never a two-word lambda or
+    // slice, an aggregate, or a float (xmm convention).
+    static bool pinnable_type(const Type* t) {
+        if (!t || t->is_slice || t->is_lambda || t->array_len > 0 || !t->struct_name.empty()) return false;
+        return t->is_int() || t->is_bool() || t->is_fn_handle;
+    }
     std::optional<std::string> find_pin_candidate(const Block& loop_body) {
+        // F33: a try/catch inside the loop restores rbx from its setjmp buffer
+        // (the value at try entry) on a throw, leaving the pin stale. Don't
+        // pin such loops at all.
+        if (block_contains_try(loop_body)) return std::nullopt;
+        ensure_byref_names();
         std::unordered_map<std::string,int> counts;
         count_pin_refs_block(loop_body, counts);
         std::string best; int best_count = 0;
@@ -1385,14 +1686,14 @@ struct CG {
             auto tit = local_types.find(kv.first);
             if (tit == local_types.end() || !tit->second) continue;
             const Type* t = tit->second;
-            // scalar only, AND general-purpose-register-compatible: a
-            // float local lives in xmm registers (movss convention), not
-            // rax/rbx - the pin fast paths in eval()'s Ident case and
-            // AssignExpr's Ident-target case only implement the plain
-            // integer/bool (GP register) convention, so a float candidate
-            // here would silently corrupt the value through a bare
-            // mov_reg_reg into rax/rbx instead of an xmm move.
-            if (t->is_slice || t->array_len > 0 || !t->struct_name.empty() || t->is_float()) continue;
+            // F33: allow-list only single-GP-word scalars. The pin fast paths
+            // in eval()'s Ident case and AssignExpr's Ident-target case move
+            // ONE GP register; a 16-byte lambda {slot, env_ptr} pinned here
+            // left rdx stale as the env pointer (script-controlled read).
+            if (!pinnable_type(t)) continue;
+            if (byref_captured_names.count(kv.first)) continue;
+            // lambda captures of a lambda body live in the env, not a slot
+            if (compiling_lambda && lambda_captures.count(kv.first)) continue;
             if (kv.second > best_count) { best = kv.first; best_count = kv.second; }
         }
         if (best_count == 0) return std::nullopt;
@@ -1409,6 +1710,16 @@ struct CG {
         }
     }
     void normalize_rax(const Type* t) {
+        // RC41 (K3-N2 tree-walker side): a plain bool is one byte; its
+        // canonical register form is 0/1 zero-extended from al. A bool read
+        // as a wider word (a capture slot, a packed bool field copied with
+        // its neighbours, a native returning only al) must not let the upper
+        // bytes turn `false` into "nonzero". movzx eax, al (0F B6 C0) also
+        // clears bits 32..63.
+        if (t && t->is_bool() && !t->is_fn_handle) {
+            e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);   // movzx eax, al
+            return;
+        }
         if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return;
         int bits = int_bits(t);
         if (bits == 64) return;
@@ -1427,7 +1738,7 @@ struct CG {
         if (!is_unsigned) {
             Label safe = e.alloc_label(), overflow = e.alloc_label();
             e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-            e.mov_reg_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
+            mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
             e.jmp(safe); e.bind(overflow);
             emit_trap(int(TrapReason::DivByZero), "signed division overflow"); e.bind(safe);
             e.byte(0x48); e.byte(0x99);              // cqo
@@ -1454,7 +1765,7 @@ struct CG {
         if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
             const Type* base_ty = nullptr;
             if (!local_value_offset(*fl->base, off, base_ty) || !ctx.structs ||
-                !base_ty || base_ty->struct_name.empty()) return false;
+                !is_struct_value_type(base_ty, ctx.structs)) return false;
             auto sit = ctx.structs->find(base_ty->struct_name);
             if (sit == ctx.structs->end()) return false;
             auto fit = sit->second.fields.find(fl->field);
@@ -1470,7 +1781,7 @@ struct CG {
     // acquire a fake scalar-register representation: nested literals recurse,
     // and existing aggregate locals are copied by their exact packed extent.
     void store_value_to_memory(const Expr& value, const Type* t, Reg dst, int32_t off) {
-        if (t && !t->struct_name.empty() && ctx.structs && ctx.structs->count(t->struct_name)) {
+        if (is_struct_value_type(t, ctx.structs)) {
             const StructLayout& layout = ctx.structs->at(t->struct_name);
             if (auto* lit = dynamic_cast<const StructLit*>(&value)) {
                 for (const auto& kv : lit->fields) {
@@ -1482,14 +1793,28 @@ struct CG {
                 return;
             }
             int32_t src_off = 0; const Type* src_ty = nullptr;
-            if (local_value_offset(value, src_off, src_ty))
+            if (local_value_offset(value, src_off, src_ty)) {
                 copy_bytes(dst, off, Reg::rbp, src_off, layout.size);
+                return;
+            }
+            // K3: any other struct-valued source (global, element, nested
+            // field, struct-returning call) is written by its exact size -
+            // never silently skipped. Every caller hands a FRESH destination
+            // (a let slot not yet bound, a literal's backing, a value temp),
+            // so the value is materialized straight into it (R1: no extra
+            // per-site temp).
+            if (dst != Reg::rbp) cg_fail("aggregate field store into a non-frame destination");
+            materialize_into(value, t, off);
             return;
         }
         if (t && t->array_len > 0) {
             int32_t src_off = 0; const Type* src_ty = nullptr;
-            if (local_value_offset(value, src_off, src_ty))
+            if (local_value_offset(value, src_off, src_ty)) {
                 copy_bytes(dst, off, Reg::rbp, src_off, value_bytes(t, ctx.structs));
+                return;
+            }
+            if (dst != Reg::rbp) cg_fail("aggregate element store into a non-frame destination");
+            materialize_into(value, t, off);
             return;
         }
         eval(value);
@@ -1498,7 +1823,12 @@ struct CG {
             e.store_reg_mem(dst, off + 8, Reg::rdx);
         } else if (t && t->prim == Prim::F64) e.movsd_mem_xmm(dst, off, Xmm::xmm0);
         else if (t && t->prim == Prim::F32) e.movss_mem_xmm(dst, off, Xmm::xmm0);
-        else e.store_rax_elem(dst, off, value_bytes(t, ctx.structs));
+        else {
+            const int32_t w = value_bytes(t, ctx.structs);
+            if (w != 1 && w != 2 && w != 4 && w != 8) cg_fail("scalar of unsupported width");
+            normalize_rax(t);
+            e.store_rax_elem(dst, off, w);
+        }
     }
 
     // load a value (int or float) from a stack slot [rbp + off]
@@ -1556,7 +1886,8 @@ struct CG {
         e.mov_reg_reg(Reg::rdx, Reg::rax);   // arg 1 = child (the stored value)
         // arg 0 = owner already in rcx (the env base). sub rsp,32 shadow space
         // (keeps rsp%16==0 before the call). call + add rsp,32.
-        e.sub_reg_imm32(Reg::rsp, 32);
+        const int32_t bf = call_frame(32);
+        e.sub_reg_imm32(Reg::rsp, bf);
         // Load the fn ptr via the symbolic native fixup (relocatable + .em-safe).
         e.mov_reg_native(Reg::rax, "__ember_gc_write_barrier");
         PendingNative pending;
@@ -1566,8 +1897,8 @@ struct CG {
         pending.binding.params = bsig->params;
         pending.target = bsig->fn_ptr;
         pending_natives.push_back(std::move(pending));
-        e.call_reg(Reg::rax);
-        e.add_reg_imm32(Reg::rsp, 32);
+        aligned_call_reg(Reg::rax);
+        e.add_reg_imm32(Reg::rsp, bf);
     }
 
     void emit_gc_frame_record_prologue() {
@@ -1578,7 +1909,7 @@ struct CG {
         // record.frame_base = rbp
         e.store_reg_mem(Reg::rbp, gc_rec_base_off, Reg::rbp);
         // record.map = &gc_map (baked imm64; process-local, stable for fn life)
-        e.mov_reg_imm64(Reg::rax, reinterpret_cast<int64_t>(gc_map.get()));
+        mov_imm64(Reg::rax, reinterpret_cast<int64_t>(gc_map.get()));
         e.store_reg_mem(Reg::rbp, gc_rec_map_off, Reg::rax);
         // new head = &record (lea rbp + gc_rec_off)
         e.mov_reg_reg(Reg::rax, Reg::rbp);
@@ -1601,7 +1932,7 @@ struct CG {
             e.load_reg_mem(dst, Reg::r14, context_offsets::gc_frame_head());
         } else {
             // mov dst, imm64(&gc_frame_head); mov dst, [dst]
-            e.mov_reg_imm64(dst, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
+            mov_imm64(dst, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
             e.load_reg_mem(dst, dst, 0);
         }
     }
@@ -1615,7 +1946,7 @@ struct CG {
             e.store_reg_mem(Reg::r14, context_offsets::gc_frame_head(), src);
         } else {
             Reg scratch = (src == Reg::r11) ? Reg::r10 : Reg::r11;
-            e.mov_reg_imm64(scratch, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
+            mov_imm64(scratch, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
             e.store_reg_mem(scratch, 0, src);
         }
     }
@@ -1640,8 +1971,13 @@ struct CG {
         // all call this), so one edit here covers every exit uniformly.
         e.load_reg_mem(Reg::rbx, Reg::rbp, rbx_save_offset);
         // (Stage 1 local regalloc uses volatile r10 — no callee-saved restore here.)
-        e.mov_reg_reg(Reg::rsp, Reg::rbp);
-        e.pop(Reg::rbp);
+        // F73: emitted as raw bytes so the emitter's LINEAR rsp-parity tracker
+        // is NOT moved: an early `return` is followed by sibling code that
+        // runs at the statement-level parity, and the tracked mov/pop would
+        // leave it at 8 for everything emitted after the return (making
+        // every later parity-aware call frame misaligned).
+        e.byte(0x48); e.byte(0x89); e.byte(0xEC);   // mov rsp, rbp
+        e.byte(0x5D);                               // pop rbp
         e.ret();
     }
 
@@ -1663,10 +1999,31 @@ struct CG {
     // transferring control or context_t retains a checkpoint into a dead frame.
     int32_t active_try_depth = 0;
 
+    // RC32 (ThinLowerer::emit_match_default parity): the default dispatch
+    // after a match's compare chain. Sema allows at most one `_` arm; it is
+    // tried after every pattern arm. A guarded `_` runs only when its guard is
+    // true; otherwise no arm runs (the guard used to be ignored).
+    void emit_match_default(const MatchStmt& ms, int wildcard_idx,
+                            const std::vector<Label>& arm_labels, Label end_label) {
+        if (wildcard_idx < 0) { e.jmp(end_label); return; }
+        const MatchArm& wa = ms.arms[size_t(wildcard_idx)];
+        if (!wa.guard) { e.jmp(arm_labels[size_t(wildcard_idx)]); return; }
+        eval(*wa.guard);
+        e.cmp_reg_imm32(Reg::rax, 0);
+        e.jcc(Cond::e, end_label);                   // guard false -> no arm
+        e.jmp(arm_labels[size_t(wildcard_idx)]);
+    }
     void emit_catch_unwind_to(int32_t retained_depth) {
         const int32_t pops = active_try_depth - retained_depth;
         if (pops <= 0 || !ctx.use_context_reg) return;
         e.load_reg_mem32(Reg::r10, Reg::r14, context_offsets::catch_depth());
+        // Never pop below zero (r10 only: rax/xmm0 may hold a return value).
+        Label pop_ok = e.alloc_label();
+        e.cmp_reg_imm32(Reg::r10, pops);
+        e.jcc(Cond::ae, pop_ok);                         // unsigned: depth >= pops
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "corrupt catch stack: try/catch pop below depth 0");
+        e.bind(pop_ok);
         e.sub_reg_imm32(Reg::r10, pops);
         e.store_reg_mem32(Reg::r14, context_offsets::catch_depth(), Reg::r10);
     }
@@ -1684,6 +2041,17 @@ struct CG {
     // those two fast paths needs to know pinning exists at all.
     struct PinState { std::string name; int32_t offset; Reg reg; };
     std::optional<PinState> active_pin;
+    // The pin applies only to the SAME variable it was taken for: an inner
+    // `let` that shadows the pinned name inside the loop gets its own slot and
+    // must not read/write the outer variable's register (F33 hardening).
+    bool pin_matches(const std::string& name) const {
+        if (!active_pin || active_pin->name != name) return false;
+        if (compiling_lambda && lambda_captures.count(name) && !locals.count(name)) return false;
+        auto it = locals.find(name);
+        if (it == locals.end() || it->second != active_pin->offset) return false;
+        auto tt = local_types.find(name);
+        return tt != local_types.end() && pinnable_type(tt->second);
+    }
 
     // enable_local_regalloc mirrors ctx.enable_local_regalloc, captured once in
     // the CG ctor so the BinExpr eval path reads a cheap member instead of
@@ -1708,8 +2076,26 @@ struct CG {
     // div/mod are all r10-safe. Conservative: if in doubt, return true (fallback
     // to push/pop) — correctness over the micro-win.
     bool expr_clobbers_r10(const Expr& ex) const {
-        if (dynamic_cast<const CallExpr*>(&ex)) return true;
+        // F194: ALLOW-list. Only node kinds whose eval is known to leave r10
+        // untouched return false; anything else (including any future node
+        // kind that emits a call) defaults to "clobbers" so the regalloc
+        // holding path falls back to the stack.
+        if (dynamic_cast<const IntLit*>(&ex) || dynamic_cast<const BoolLit*>(&ex) ||
+            dynamic_cast<const FloatLit*>(&ex) || dynamic_cast<const FnHandleExpr*>(&ex) ||
+            dynamic_cast<const SizeofExpr*>(&ex) || dynamic_cast<const OffsetofExpr*>(&ex))
+            return false;
+        if (dynamic_cast<const Ident*>(&ex)) return false;   // rax/rdx/rcx/r11 only
+        if (auto* lit = dynamic_cast<const StringLit*>(&ex)) {
+            // A literal copied into its frame buffer (decrypt, or the plain
+            // key-0 copy) goes through r10/r11; implicit conversion to
+            // `string` is a native call.
+            return string_lit_frame_copy(*lit) ||
+                   (lit->implicit_to_string && lit->to_string_native_fn);
+        }
         if (auto* b = dynamic_cast<const BinExpr*>(&ex)) {
+            // An operator overload is a native call (r10 is volatile, and the
+            // depth check itself writes r10).
+            if (b->is_overload) return true;
             // A signed Div/Mod clobbers r10 (emit_integer_divmod's INT64_MIN check).
             // An unsigned Div/Mod does not (xor rdx; div). is_uint is on the LHS type.
             if ((b->op == BinExpr::Op::Div || b->op == BinExpr::Op::Mod) &&
@@ -1719,53 +2105,23 @@ struct CG {
         if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) return expr_clobbers_r10(*u->operand);
         if (auto* c = dynamic_cast<const CastExpr*>(&ex)) return expr_clobbers_r10(*c->operand);
         if (auto* t = dynamic_cast<const TernaryExpr*>(&ex)) return expr_clobbers_r10(*t->cond) || expr_clobbers_r10(*t->then_e) || expr_clobbers_r10(*t->else_e);
-        if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) { if (a->target && expr_clobbers_r10(*a->target)) return true; return expr_clobbers_r10(*a->value); }
-        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) {
-            // A global aggregate base clobbers r10 (the global-base load path),
-            // AND a local SLICE base clobbers r10 (the IndexExpr slice-base path
-            // does `mov r10, rax` to hold the slice ptr across the index eval).
-            // A local FIXED-ARRAY base does not (it uses rbp). A non-Ident base is
-            // conservative-clobber (may eval through r10).
-            if (auto* bid = dynamic_cast<const Ident*>(ix->base.get())) {
-                auto it = locals.find(bid->name);
-                if (it == locals.end()) return true;          // global base -> r10
-                const Type* lt = local_types.count(bid->name) ? local_types.at(bid->name) : ix->base->ty;
-                if (lt && lt->is_slice) return true;           // local slice base -> r10
-            } else {
-                return true; // non-Ident base -> conservative clobber
-            }
-            return expr_clobbers_r10(*ix->index);
-        }
         if (auto* fx = dynamic_cast<const FieldExpr*>(&ex)) {
-            // Same reasoning as IndexExpr: a global struct base clobbers r10.
-            // A FieldExpr whose base is itself an IndexExpr (arr[i].field)
-            // clobbers r10 exactly when that IndexExpr does - a local SLICE
-            // or GLOBAL array/slice base loads through r10, and the index
-            // expression may too (a call, a signed div/mod); a local
-            // FIXED-ARRAY base with an r10-safe index does not (rbp-relative
-            // addressing, r11/rcx/rax only - see the FieldExpr IndexExpr-base
-            // eval case).
-            if (auto* bid = dynamic_cast<const Ident*>(fx->base.get())) {
-                if (locals.find(bid->name) == locals.end()) return true;
-            } else if (auto* ix = dynamic_cast<const IndexExpr*>(fx->base.get())) {
-                if (auto* ibid = dynamic_cast<const Ident*>(ix->base.get())) {
-                    auto it = locals.find(ibid->name);
-                    if (it == locals.end()) return true;          // global array/slice base -> r10
-                    const Type* lt = local_types.count(ibid->name) ? local_types.at(ibid->name) : ix->base->ty;
-                    if (lt && lt->is_slice) return true;           // local slice base -> r10
-                } else {
-                    return true; // non-Ident array base -> conservative clobber
-                }
-                return expr_clobbers_r10(*ix->index);
-            } else {
-                return true;
-            }
-            return false;
+            // A field of a plain Ident/FieldExpr chain is a static rbp- or
+            // GlobalsBase(r11)-relative load. Anything with an index or a
+            // computed base may hold a slice base in r10/r9.
+            const Expr* root = fx->base.get();
+            while (auto* inner = dynamic_cast<const FieldExpr*>(root)) root = inner->base.get();
+            return dynamic_cast<const Ident*>(root) == nullptr;
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(&ex)) { for (auto& kv : sl->fields) if (expr_clobbers_r10(*kv.second)) return true; return false; }
-        // Ident (local scalar/global scalar), IntLit, BoolLit, FloatLit, StringLit,
-        // FnHandleExpr, ViewExpr, ArrayLit: none clobber r10 in their eval.
-        return false;
+        if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
+            const Expr* root = v->base.get();
+            while (auto* inner = dynamic_cast<const FieldExpr*>(root)) root = inner->base.get();
+            return dynamic_cast<const Ident*>(root) == nullptr;
+        }
+        // CallExpr, IndexExpr (slice base held in r10/r9), AssignExpr (store
+        // paths use r9/r10/r11), LambdaExpr (GC env alloc is a native call),
+        // StructLit/ArrayLit (materialization), and anything unknown.
+        return true;
     }
 
     // --- lexical defer cleanup scopes ---
@@ -1795,7 +2151,7 @@ struct CG {
         e.jcc(Cond::e, skip);
         // Clear first: this activation executes at most once even when another
         // generated edge later reaches the same cleanup code.
-        e.mov_reg_imm64(Reg::rax, 0);
+        mov_imm64(Reg::rax, 0);
         e.store_reg_mem(Reg::rbp, site.flag_offset, Reg::rax);
         auto saved_locals = locals;
         auto saved_types = local_types;
@@ -1833,170 +2189,721 @@ struct CG {
     // named-local `locals` map (it isn't a script-visible variable).
     int32_t struct_ret_ptr_offset = 0;
     bool returns_struct_by_ptr() const {
-        return f.ret && !f.ret->struct_name.empty() && ctx.structs && ctx.structs->count(f.ret->struct_name) != 0;
+        return is_struct_value_type(f.ret.get(), ctx.structs);
     }
     // Evaluate a struct-returning CallExpr, forwarding `dest` (already loaded
-    // into rax by the caller - either a fresh local's address via LEA, for a
-    // `let x: T = f(...);` init, or this function's own incoming hidden
-    // pointer, for a `return f(...);` forward) as the hidden word-0 argument.
-    // Mirrors the generic CallExpr word-placement logic in eval() exactly,
-    // just with every real operand's word index shifted up by 1.
+    // into rax by the caller - a fresh local's / temp's address via LEA, a
+    // global's address, or this function's own incoming hidden pointer for a
+    // `return f(...);` forward) as the call's destination. The address is
+    // parked in a frame slot (the call's own argument evaluation clobbers
+    // every volatile register) and emit_call places it: word 0 for script /
+    // fn-handle / lambda callees, the Win64 hidden pointer (or a post-call
+    // RAX store for a 1/2/4/8-byte aggregate) for natives.
+    // xmm1 = dividend (lhs), xmm0 = divisor (rhs) -> xmm0 = fmod(lhs, rhs).
+    void emit_fmod(bool f64) {
+        if (f64) { e.movsd_xmm_xmm(Xmm::xmm2, Xmm::xmm0); e.movsd_xmm_xmm(Xmm::xmm0, Xmm::xmm1); e.movsd_xmm_xmm(Xmm::xmm1, Xmm::xmm2); }
+        else     { e.movss_xmm_xmm(Xmm::xmm2, Xmm::xmm0); e.movss_xmm_xmm(Xmm::xmm0, Xmm::xmm1); e.movss_xmm_xmm(Xmm::xmm1, Xmm::xmm2); }
+        const int32_t fr = call_frame(32);
+        e.sub_reg_imm32(Reg::rsp, fr);
+        mov_imm64(Reg::rax, f64 ? int64_t(reinterpret_cast<uintptr_t>(&ember_tw_fmod_f64))
+                                      : int64_t(reinterpret_cast<uintptr_t>(&ember_tw_fmod_f32)));
+        aligned_call_reg(Reg::rax);
+        e.add_reg_imm32(Reg::rsp, fr);
+        if (non_serializable_reason.empty())
+            non_serializable_reason = "float % calls a process-local fmod helper";
+    }
     void eval_struct_returning_call(const CallExpr& c) {
-        struct Operand { const Expr* e; const Type* ty; int32_t slot0; int words; bool is_struct; };
-        std::vector<Operand> ops;
-        int32_t next_slot = 1; // word 0 reserved for the hidden dest pointer
+        // The destination-pointer slot is read only inside emit_call, so it
+        // is a pooled temp released right after the call (R1).
+        const int32_t ps = acquire_temp(&type_i64());
+        e.store_reg_mem(Reg::rbp, ps, Reg::rax);
+        emit_call(c, ps);
+        release_temp(ps);
+    }
+    int32_t alloc_ptr_slot() {
+        return alloc_local("__sret$" + std::to_string(temp_counter++), &type_i64());
+    }
+
+    // ── Unified call emission (x86 tree-walker) ──────────────────────────
+    // One implementation for every call shape: direct script, cross-module,
+    // fn-handle (indirect), lambda, and native — with or without a struct
+    // result. Fixes, relative to the former three hand-copied paths:
+    //   * F24: struct-returning fn-handle / lambda calls get the hidden
+    //     destination word (word 0; lambda env at word 1) in EVERY position,
+    //     and the target is evaluated + guarded (never `call [base-8]`).
+    //   * F25: the fn-handle scratch lives in the first shadow qword, so
+    //     outgoing words 4+ sit exactly where every callee reads them
+    //     ([caller_rsp + n*8 + 32 + (w-4)*8]).
+    //   * F34: natives use a real Win64 frame: shadow [rsp,+32), stack args at
+    //     [rsp+32+(p-4)*8], and the argument stash ABOVE both, so by-reference
+    //     aggregate copies are never clobbered by the native's home-space
+    //     spills; aggregates whose size is not 1/2/4/8 are passed by
+    //     reference; each physical slot reads its OWN logical word; a struct
+    //     result uses the hidden pointer (or RAX for a 1/2/4/8-byte result).
+    //   * F73: frames are sized from the tracked rsp parity and every call
+    //     asserts 16-byte alignment.
+    //   * F74: lambda slots are guarded without the cross-module skip.
+    //   * the dispatch target is resolved into r11 BEFORE argument registers
+    //     are loaded, so the validators may use rcx freely (F133).
+    // sret_slot != 0: [rbp+sret_slot] holds the destination address of a
+    // registered-struct result.
+    struct CallOperand { const Expr* e; const Type* ty; int32_t slot0; int words; bool is_struct; };
+    int64_t live_call_bytes = 0;      // emit_call areas currently pushed (nested argument evaluation)
+    int64_t max_live_call_bytes = 0;  // deepest such stack in this function
+    void emit_call(const CallExpr& c, int32_t sret_slot) {
+        const bool sret = sret_slot != 0;
+        int32_t sret_size = 0;
+        if (sret) {
+            if (!is_registered_struct_ty(c.ty)) cg_fail("struct-result call with a non-struct type");
+            sret_size = value_bytes(c.ty, ctx.structs);
+        } else if (is_registered_struct_ty(c.ty)) {
+            cg_fail("struct-returning call emitted without a destination");
+        }
+        const bool native_rax_ret = sret && c.is_native &&
+            (sret_size == 1 || sret_size == 2 || sret_size == 4 || sret_size == 8);
+        const bool hidden = sret && !native_rax_ret;
+        const bool is_script_direct = !c.is_native && !c.is_lambda_call && !c.is_indirect && c.module_alias.empty();
+        if (is_script_direct && c.script_slot < 0)
+            cg_fail("call to '" + c.name + "' has no resolved dispatch slot");
+        if (c.is_lambda_call && !c.lambda_target) cg_fail("lambda call without a target");
+        if (c.is_indirect && !c.indirect_target) cg_fail("indirect call without a target");
+
+        // ---- logical word layout ----
+        std::vector<CallOperand> ops;
+        int32_t next_slot = 0;
+        int32_t hidden_word = -1, env_word = -1;
+        if (hidden) hidden_word = next_slot++;
+        if (c.is_lambda_call) env_word = next_slot++;
         auto add_operand = [&](const Expr* oe) {
             const Type* t = oe->ty;
             int w = words_for_type(t, ctx.structs);
-            bool is_struct = t && !t->struct_name.empty() && ctx.structs && ctx.structs->count(t->struct_name) != 0;
+            bool is_struct = is_registered_struct_ty(t);
+            if (t && t->array_len > 0) cg_fail("fixed-array value passed as a call argument");
             ops.push_back({oe, t, next_slot, w, is_struct});
             next_slot += w;
         };
         if (c.receiver) add_operand(c.receiver.get());
         for (auto& a : c.args) add_operand(a.get());
-        int n = next_slot;
-        int32_t stash_size = n * 8;
-        int32_t outgoing = std::max(0, n - 4) * 8;
-        int32_t total = round16(stash_size + 32 + outgoing);
+        const int n = next_slot;
+        const int32_t stash_size = n * 8;
+
+        // ---- native physical slot mapping (Win64) ----
+        struct PhysSlot { int logical_word; bool is_struct_ptr; };
+        std::vector<PhysSlot> phys;
+        if (c.is_native) {
+            if (hidden) phys.push_back({hidden_word, false});
+            for (auto& op : ops) {
+                if (op.is_struct) {
+                    const int32_t sz = value_bytes(op.ty, ctx.structs);
+                    // Win64: only 1/2/4/8-byte aggregates travel in a register;
+                    // every other size is passed as a pointer to a caller copy.
+                    if (sz == 1 || sz == 2 || sz == 4 || sz == 8) phys.push_back({op.slot0, false});
+                    else phys.push_back({op.slot0, true});
+                } else {
+                    for (int w = 0; w < op.words; ++w) phys.push_back({op.slot0 + w, false});
+                }
+            }
+        }
+        const int n_phys = int(phys.size());
+
+        // ---- frame ----
+        int32_t S0 = 0;          // stash base within the call frame
+        int32_t total = 0;
+        if (c.is_native) {
+            S0 = 32 + std::max(0, n_phys - 4) * 8;
+            total = call_frame(S0 + stash_size);
+        } else {
+            total = call_frame(stash_size + 32 + std::max(0, n - 4) * 8);
+        }
+        const int32_t scratch_off = stash_size;  // script calls: first shadow qword
+
+        // ---- target evaluation (before the frame: may contain calls) ----
+        if (c.is_lambda_call) {
+            eval(*c.lambda_target);               // rax = slot, rdx = env_ptr
+        } else if (c.is_indirect) {
+            eval(*c.indirect_target);             // rax = handle
+            emit_call_target_guard(/*allow_cross=*/true);
+        }
         e.sub_reg_imm32(Reg::rsp, total);
-        e.store_reg_mem(Reg::rsp, 0, Reg::rax); // word 0: the hidden dest pointer (already in rax)
+        // R1/R6: this call area stays live while the remaining operands are
+        // evaluated, and nested calls inside them push their own on top; the
+        // deepest such stack is charged with the frame against the 128 KiB
+        // per-function cap (thin_lower counts its argument areas inside the
+        // frame the same way).
+        live_call_bytes += total;
+        max_live_call_bytes = std::max(max_live_call_bytes, live_call_bytes);
+        if (c.is_lambda_call) {
+            e.store_reg_mem(Reg::rsp, env_word * 8, Reg::rdx);      // env_ptr word
+            e.store_reg_mem(Reg::rsp, scratch_off, Reg::rax);       // slot scratch
+        } else if (c.is_indirect) {
+            e.store_reg_mem(Reg::rsp, scratch_off, Reg::rax);       // handle scratch
+        }
+        if (hidden) {
+            e.load_reg_mem(Reg::r11, Reg::rbp, sret_slot);
+            e.store_reg_mem(Reg::rsp, S0 + hidden_word * 8, Reg::r11);
+        }
+        // ---- evaluate + stash every operand ----
         for (auto& op : ops) {
-            int32_t off = op.slot0 * 8;
+            const int32_t off = S0 + op.slot0 * 8;
             if (op.is_struct) {
-                auto sit = (op.ty && !op.ty->struct_name.empty() && ctx.structs) ? ctx.structs->find(op.ty->struct_name) : ctx.structs->end();
-                if (sit != ctx.structs->end())
-                    stash_struct_arg(op.e, op.ty, off, sit->second);
+                stash_struct_arg(op.e, op.ty, off, ctx.structs->at(op.ty->struct_name));
             } else {
                 eval(*op.e);
                 if (op.words == 2) {
                     e.store_reg_mem(Reg::rsp, off, Reg::rax);
                     e.store_reg_mem(Reg::rsp, off + 8, Reg::rdx);
                 } else if (op.ty && op.ty->is_float()) {
-                    if(op.ty->prim==Prim::F64)e.movsd_mem_xmm(Reg::rsp,off,Xmm::xmm0);else e.movss_mem_xmm(Reg::rsp,off,Xmm::xmm0);
+                    if (op.ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, off, Xmm::xmm0);
+                    else e.movss_mem_xmm(Reg::rsp, off, Xmm::xmm0);
                 } else {
-                    e.byte(0x48); e.byte(0x89); e.byte(0x84); e.byte(0x24); e.imm32(off);
+                    e.store_reg_mem(Reg::rsp, off, Reg::rax);
                 }
             }
         }
         std::vector<bool> word_is_float(size_t(n), false), word_is_f64(size_t(n), false);
-        for (auto& op : ops) if (op.words==1 && !op.is_struct && op.ty && op.ty->is_float()) {
-            word_is_float[size_t(op.slot0)]=true; word_is_f64[size_t(op.slot0)]=op.ty->prim==Prim::F64;
+        for (auto& op : ops)
+            if (op.words == 1 && !op.is_struct && op.ty && op.ty->is_float()) {
+                word_is_float[size_t(op.slot0)] = true;
+                word_is_f64[size_t(op.slot0)] = op.ty->prim == Prim::F64;
+            }
+
+        // ---- resolve the dispatch target into r11 (BEFORE arg registers) ----
+        const bool keyed_same_module =
+            ctx.keyed_dispatch && ctx.keyed_dispatch->module_record &&
+            !c.is_native && c.module_alias.empty();
+        const bool keyed_cross_module =
+            ctx.keyed_dispatch && !c.is_native && !c.module_alias.empty() &&
+            !c.cross_module_unresolved && c.cross_module_target_mode == 1 &&
+            ctx.module_dispatch_records_base != 0;
+        bool target_in_r11 = false;
+        if (c.is_native) {
+            // emit_counted_named_native does the depth check + call below.
+        } else if (c.is_lambda_call) {
+            emit_depth_check();
+            e.load_reg_mem(Reg::rax, Reg::rsp, scratch_off);        // slot
+            emit_call_target_guard(/*allow_cross=*/false);
+            if (keyed_same_module) {
+                emit_keyed_resolve(0, /*logical_slot_in_rax=*/true);
+            } else {
+                e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
+                e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);
+                e.load_reg_mem(Reg::r11, Reg::r11, 0);
+            }
+            target_in_r11 = true;
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "lambda call requires process-local allowlist storage";
+        } else if (!c.module_alias.empty()) {
+            emit_depth_check();
+            if (keyed_cross_module) {
+                emit_keyed_cross_module_resolve(uint32_t(c.cross_module_id),
+                                                uint32_t(c.cross_module_slot));
+                target_in_r11 = true;
+            }
+        } else if (c.is_indirect) {
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "function-reference call requires process-local allowlist storage";
+            emit_depth_check();
+            if (keyed_same_module) {
+                if (ctx.module_dispatch_records_base != 0 && ctx.module_handle_records_base != 0) {
+                    emit_keyed_indirect_resolve(scratch_off);
+                } else {
+                    e.load_reg_mem(Reg::rax, Reg::rsp, scratch_off);
+                    emit_keyed_resolve(0, /*logical_slot_in_rax=*/true);
+                }
+            } else {
+                e.load_reg_mem(Reg::rax, Reg::rsp, scratch_off);    // handle (validated)
+                if (ctx.module_handle_records_base != 0) {
+                    Label cross = e.alloc_label(), after = e.alloc_label();
+                    e.byte(0x48); e.byte(0x0F); e.byte(0xBA); e.byte(0xE0); e.byte(0x3F);  // bt rax, 63
+                    e.jcc(Cond::b, cross);
+                    e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
+                    e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);
+                    e.load_reg_mem(Reg::r11, Reg::r11, 0);
+                    e.jmp(after);
+                    e.bind(cross);
+                    emit_cross_module_indirect_dispatch();          // validates; r11 = entry
+                    e.bind(after);
+                } else {
+                    e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
+                    e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);
+                    e.load_reg_mem(Reg::r11, Reg::r11, 0);
+                }
+            }
+            target_in_r11 = true;
+        } else {
+            emit_depth_check();
+            if (keyed_same_module) {
+                emit_keyed_resolve(uint32_t(c.script_slot), /*logical_slot_in_rax=*/false);
+                target_in_r11 = true;
+            }
         }
+
+        // ---- place arguments ----
         static const Reg int_regs[4] = {Reg::rcx, Reg::rdx, Reg::r8, Reg::r9};
         static const Xmm flt_regs[4] = {Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3};
-        for (int w = 0; w < n && w < 4; ++w) {
-            int32_t off = w * 8;
-            if (word_is_float[size_t(w)]) { if(word_is_f64[size_t(w)])e.movsd_xmm_mem(flt_regs[w],Reg::rsp,off);else e.movss_xmm_mem(flt_regs[w],Reg::rsp,off); }
-            else e.load_reg_mem(int_regs[w], Reg::rsp, off);
+        if (c.is_native) {
+            for (int p = 0; p < n_phys && p < 4; ++p) {
+                const auto& ps = phys[size_t(p)];
+                const int32_t src = S0 + ps.logical_word * 8;
+                if (ps.is_struct_ptr) {
+                    e.lea_reg_mem_disp(int_regs[p], Reg::rsp, src);
+                } else if (word_is_float[size_t(ps.logical_word)]) {
+                    if (word_is_f64[size_t(ps.logical_word)]) e.movsd_xmm_mem(flt_regs[p], Reg::rsp, src);
+                    else e.movss_xmm_mem(flt_regs[p], Reg::rsp, src);
+                } else {
+                    e.load_reg_mem(int_regs[p], Reg::rsp, src);
+                }
+            }
+            for (int p = 4; p < n_phys; ++p) {
+                const auto& ps = phys[size_t(p)];
+                const int32_t src = S0 + ps.logical_word * 8;
+                const int32_t dst = 32 + (p - 4) * 8;
+                if (ps.is_struct_ptr) e.lea_reg_mem_disp(Reg::rax, Reg::rsp, src);
+                else e.load_reg_mem(Reg::rax, Reg::rsp, src);
+                e.store_reg_mem(Reg::rsp, dst, Reg::rax);
+            }
+        } else {
+            for (int w = 0; w < n && w < 4; ++w) {
+                const int32_t off = w * 8;
+                if (word_is_float[size_t(w)]) {
+                    if (word_is_f64[size_t(w)]) e.movsd_xmm_mem(flt_regs[w], Reg::rsp, off);
+                    else e.movss_xmm_mem(flt_regs[w], Reg::rsp, off);
+                } else {
+                    e.load_reg_mem(int_regs[w], Reg::rsp, off);
+                }
+            }
+            for (int w = 4; w < n; ++w) {
+                e.load_reg_mem(Reg::rax, Reg::rsp, w * 8);
+                e.store_reg_mem(Reg::rsp, stash_size + 32 + (w - 4) * 8, Reg::rax);
+            }
         }
-        for (int w = 4; w < n; ++w) {
-            int32_t src = w * 8;
-            int32_t dst = stash_size + 32 + (w - 4) * 8;
-            e.load_reg_mem(Reg::rax, Reg::rsp, src);
-            e.store_reg_mem(Reg::rsp, dst, Reg::rax);
-        }
+
+        // ---- call ----
         if (c.is_native) {
             emit_counted_named_native(c.native_fn, c.native_binding_name, "native call");
+        } else if (target_in_r11) {
+            aligned_call_reg(Reg::r11);
+            emit_depth_leave();
         } else if (!c.module_alias.empty()) {
-            // v0.5 cross-module call (mod::fn): kind-2 registry-hop sequence.
-            emit_depth_check();
             emit_cross_module_call(c);
             emit_depth_leave();
         } else {
-            // dispatch-table base is a relocatable imm64 (BUNDLING_AND_EM_MODULES
-            // .md Section 2.4): emit 8 zero placeholders + a DispatchTableBase AbsFixup;
-            // compile_func fills the placeholder with ctx.dispatch_base after
-            // emit (byte-identical to the old raw mov_reg_imm64).
-            emit_depth_check();                        // v0.4 stack-depth guard (SAFETY §4)
             e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
-            e.call_mem(Reg::r11, int32_t(c.script_slot) * 8);
+            aligned_call_mem(Reg::r11, int32_t(c.script_slot) * 8);
             emit_depth_leave();
         }
+        if (native_rax_ret) {
+            // Win64: a 1/2/4/8-byte aggregate comes back in RAX.
+            e.load_reg_mem(Reg::r11, Reg::rbp, sret_slot);
+            e.store_rax_elem(Reg::r11, 0, sret_size);
+        }
         e.add_reg_imm32(Reg::rsp, total);
-        // no result in rax/xmm0 to propagate - the callee wrote the struct
-        // directly through the hidden pointer.
-    }
-    // Copy a registered struct's bytes from a local (by name) to the address
-    // in `dest_reg` (matching how struct-by-value call arguments are copied
-    // above - exact byte count, not a rounded-up word count). c3: if the name
-    // is a GLOBAL struct (not a local), copy from [globals_base + offset]
-    // instead of [rbp + local_off] - a struct global used by-value (`return cfg;`
-    // or `foo(cfg)`) has no frame slot, so the global block is the source.
-    void copy_struct_to_ptr(const std::string& local_name, const StructLayout& layout, Reg dest_reg) {
-        auto it = locals.find(local_name);
-        if (it != locals.end()) {
-            copy_bytes(dest_reg, 0, Reg::rbp, it->second, layout.size);
-            return;
-        }
-        // c3: struct global by-value. Resolve the typed byte offset (globals_
-        // offsets if wired, else index*8) and copy layout.size bytes from
-        // [globals_base + offset] into dest_reg. mov r10, <globals_base reloc>;
-        // copy_bytes(dest_reg, 0, r10, offset, size).
-        const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-        const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-        const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-        if (gidx && gtypes) {
-            int32_t goff = 0; bool found = false;
-            if (goffsets) { auto oit = goffsets->find(local_name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-            if (!found) { auto gi = gidx->find(local_name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-            if (found) {
-                e.mov_reg_imm64_external(Reg::r10, AbsFixup::GlobalsBase);
-                copy_bytes(dest_reg, 0, Reg::r10, goff, layout.size);
-            }
-        }
+        live_call_bytes -= total;
+        // A narrow int / bool result is normalized at the call site: a native
+        // returning bool defines only al (RC41), an i32 only eax.
+        if (!sret && c.ty && (c.ty->is_int() || c.ty->is_bool())) normalize_rax(c.ty);
     }
 
     // Stash a struct-by-value call argument into the call's arg-stash region
-    // at [rsp+off]. Sema (check_struct_arg_shape) permits three shapes: a bare
-    // Ident (copy from its frame address), a StructLit of the matching struct
-    // (materialize into a fresh temp, then copy), or a struct-returning CallExpr
-    // of the matching struct (lea the temp's address into rax as the hidden
-    // word-0, eval_struct_returning_call writes through it into the temp, then
-    // copy). Each non-Ident arg gets its OWN fresh temp (alloc_struct_temp
-    // hands out distinct '$'-tagged names so two struct args in one call never
-    // alias), sized into the frame by count_struct_temps_block. The temp lives
-    // in the caller's frame (a plain stack slot) - W^X and register
-    // preservation are unaffected.
+    // at [rsp+off]. Shapes: a StructLit (materialized into a temp), a
+    // struct-returning call (written through a temp), or any addressable
+    // place (local / global / field / element, copied by its exact extent).
+    // The stash copy is exactly layout.size bytes (copy_bytes), never a
+    // rounded-up word count.
     void stash_struct_arg(const Expr* arg_e, const Type* ty, int32_t off, const StructLayout& layout) {
-        if (auto* id = dynamic_cast<const Ident*>(arg_e)) {
+        // R1: an addressable local / global / field chain (no emitted code)
+        // is copied straight into the stash - no frame temp at all. Argument
+        // order is unchanged: the copy happens at this operand's turn.
+        Place sp;
+        if (static_place(*arg_e, sp) && sp.ty && is_registered_struct_ty(sp.ty) &&
+            value_bytes(sp.ty, ctx.structs) == layout.size) {
+            Reg b = place_base(sp);
+            copy_bytes(Reg::rsp, off, b, sp.disp, layout.size);
+            return;
+        }
+        const int32_t tmp = materialize_aggregate(*arg_e, ty);
+        copy_bytes(Reg::rsp, off, Reg::rbp, tmp, layout.size);
+        release_temp(tmp);
+    }
+
+    // ── Places: addressable storage for Ident / FieldExpr / IndexExpr ─────
+    // A Place is `base + disp` where base is rbp (a frame slot), the module's
+    // globals block (materialized into r11 on use), or r11 (a computed
+    // address). `top_global_slice` marks a TOP-LEVEL slice global, whose word
+    // 0 is stored relative to globals_base (K2); slice words embedded in an
+    // aggregate (a field / element) are absolute and never rebased.
+    struct Place {
+        enum Kind { Rbp, Globals, R11 } kind = Rbp;
+        int32_t disp = 0;
+        const Type* ty = nullptr;
+        bool top_global_slice = false;
+    };
+    bool resolve_global(const std::string& name, int32_t& goff, const Type*& gt) const {
+        const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
+        const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
+        const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
+        if (!gidx || !gtypes) return false;
+        auto tit = gtypes->find(name);
+        gt = (tit != gtypes->end()) ? tit->second : nullptr;
+        bool found = false;
+        if (goffsets) { auto oit = goffsets->find(name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
+        if (!found) {
+            auto gi = gidx->find(name);
+            if (gi != gidx->end()) {
+                // R3 / K6 (F57/F92 tree-walker side): the legacy `index*8`
+                // layout (a host that sized the block as count*8 and wired no
+                // typed globals_offsets) is only sound for a one-word global.
+                // An aggregate / slice / lambda global laid out that way
+                // overlaps its neighbours and, when last, runs past the host
+                // block (bounds checks use the DECLARED length), so refuse to
+                // compile it - the same rule as thin_lower's resolve_global.
+                // A global with no recorded type is not word-sized either.
+                if (!is_word_sized_global_type(gt))
+                    cg_fail("global '" + name + "' is an aggregate/slice/lambda but the host "
+                            "wired no typed globals_offsets (no index*8 fallback for it)");
+                goff = int32_t(gi->second) * 8; found = true;
+            }
+        }
+        return found;
+    }
+    // A global whose value fits one 8-byte word (mirrors thin_lower): not a
+    // slice/lambda pair, fixed array or registered by-value struct; opaque
+    // handles like `string` and fn handles are words.
+    bool is_word_sized_global_type(const Type* t) const {
+        return t && !t->is_slice && !t->is_lambda && t->array_len == 0 &&
+               !is_registered_struct_ty(t) && !t->is_void() &&
+               value_bytes(t, ctx.structs) <= 8;
+    }
+    bool is_capture_name(const std::string& n) const {
+        return compiling_lambda && lambda_captures.count(n) && !locals.count(n);
+    }
+    // RC21(d): is `ex` an assignment target backed by real storage? An Ident
+    // is (local, global or capture - its own store path); a field of
+    // addressable storage is; an element of a SLICE always is (the slice
+    // aliases its backing, whatever expression produced it); an element of a
+    // fixed array only when the array itself is addressable. Anything else
+    // (a ternary / call / cast / assignment value) is an rvalue that
+    // emit_place would materialize into a temp, dropping the store.
+    static bool store_target_addressable(const Expr& ex) {
+        if (dynamic_cast<const Ident*>(&ex)) return true;
+        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex))
+            return fl->base && store_target_addressable(*fl->base);
+        if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) {
+            if (!ix->base) return false;
+            if (ix->base->ty && ix->base->ty->is_slice) return true;
+            return store_target_addressable(*ix->base);
+        }
+        return false;
+    }
+    // Static place: an Ident / FieldExpr chain that needs NO emitted code.
+    bool static_place(const Expr& ex, Place& p) const {
+        if (auto* id = dynamic_cast<const Ident*>(&ex)) {
+            if (is_capture_name(id->name)) return false;
             auto it = locals.find(id->name);
             if (it != locals.end()) {
-                copy_bytes(Reg::rsp, off, Reg::rbp, it->second, layout.size);
+                auto tt = local_types.find(id->name);
+                p = Place{}; p.kind = Place::Rbp; p.disp = it->second;
+                p.ty = tt != local_types.end() ? tt->second : ex.ty;
+                return true;
+            }
+            int32_t goff = 0; const Type* gt = nullptr;
+            if (!resolve_global(id->name, goff, gt)) return false;
+            p = Place{}; p.kind = Place::Globals; p.disp = goff; p.ty = gt ? gt : ex.ty;
+            p.top_global_slice = p.ty && p.ty->is_slice;
+            return true;
+        }
+        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            Place bp;
+            if (!static_place(*fl->base, bp)) return false;
+            return apply_field(bp, fl->field, p);
+        }
+        return false;
+    }
+    bool apply_field(const Place& bp, const std::string& field, Place& p) const {
+        if (!is_registered_struct_ty(bp.ty)) return false;
+        const StructLayout& layout = ctx.structs->at(bp.ty->struct_name);
+        auto fit = layout.fields.find(field);
+        if (fit == layout.fields.end()) return false;
+        p = bp;
+        p.disp = bp.disp + fit->second.offset;
+        p.ty = fit->second.ty;
+        p.top_global_slice = false;   // an embedded slice word is absolute (K2)
+        return true;
+    }
+    // Materialize `p`'s base register: returns rbp or r11 (loading r11 with
+    // the globals base for a Globals place).
+    Reg place_base(const Place& p) {
+        if (p.kind == Place::Rbp) return Reg::rbp;
+        if (p.kind == Place::Globals) e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
+        return Reg::r11;
+    }
+    // An index expression that cannot disturb r9/r10/r11 (and has no side
+    // effects): it may be evaluated while a slice base sits in r10/r9.
+    static bool index_is_leaf(const Expr& ix) {
+        if (dynamic_cast<const IntLit*>(&ix) || dynamic_cast<const BoolLit*>(&ix) ||
+            dynamic_cast<const SizeofExpr*>(&ix) || dynamic_cast<const OffsetofExpr*>(&ix))
+            return true;
+        if (dynamic_cast<const Ident*>(&ix)) return true;   // rax (+r11 for a global scalar)
+        if (auto* c = dynamic_cast<const CastExpr*>(&ix)) return index_is_leaf(*c->operand);
+        return false;
+    }
+    // Load a slice/lambda VALUE held at place `p` into rax (word 0) / rdx
+    // (word 1); a top-level slice global's relative word 0 is rebased.
+    void load_two_words(const Place& p) {
+        Reg b = place_base(p);
+        e.load_reg_mem(Reg::rax, b, p.disp);
+        e.load_reg_mem(Reg::rdx, b, p.disp + 8);
+        if (p.top_global_slice) {
+            if (b != Reg::r11) e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
+            e.add_reg_reg(Reg::rax, Reg::r11);
+        }
+    }
+    // Emit code that computes the address of a place expression. On success
+    // the address is place_base(p) + p.disp (r11 holds it for kind R11).
+    // F8: a slice's {ptr,len} or an array base held in a register is NEVER
+    // left live in a volatile register across a non-leaf index expression
+    // (a nested index, a call, a signed div/mod would replace it); it is
+    // parked in a 16-byte stack temporary and reloaded after the index. The
+    // base is loaded BEFORE the index is evaluated (thin_lower's order).
+    bool emit_place(const Expr& ex, Place& p) {
+        // A shape that is rejected AFTER some of its code was emitted must
+        // not let the caller fall back to re-evaluating it (double side
+        // effects); that can only be an internal inconsistency -> fail.
+        const size_t before = e.code.size();
+        if (emit_place_impl(ex, p)) return true;
+        if (e.code.size() != before) cg_fail("place expression rejected after partial emission");
+        return false;
+    }
+    bool emit_place_impl(const Expr& ex, Place& p) {
+        if (static_place(ex, p)) return true;
+        if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
+            Place bp;
+            if (auto* call = dynamic_cast<const CallExpr*>(fl->base.get())) {
+                // `f(..).field`: give the struct result a real home first.
+                if (!is_registered_struct_ty(call->ty)) return false;
+                const int32_t tmp = alloc_struct_temp(call->ty);
+                e.lea_reg_mem_disp(Reg::rax, Reg::rbp, tmp);
+                eval_struct_returning_call(*call);
+                bp = Place{}; bp.kind = Place::Rbp; bp.disp = tmp; bp.ty = call->ty;
+            } else if (!emit_place(*fl->base, bp)) {
+                // R2: a struct VALUE that is not a place (`(c ? p : q).x`,
+                // a same-type cast): materialize it into a kept frame temp.
+                if (!is_registered_struct_ty(fl->base->ty)) return false;
+                const int32_t tmp = materialize_aggregate(*fl->base, fl->base->ty);
+                bp = Place{}; bp.kind = Place::Rbp; bp.disp = tmp; bp.ty = fl->base->ty;
+            }
+            return apply_field(bp, fl->field, p);
+        }
+        auto* ix = dynamic_cast<const IndexExpr*>(&ex);
+        if (!ix) return false;
+        const Type* bt = ix->base->ty;
+        if (!bt || !bt->elem || !(bt->is_slice || bt->array_len > 0)) return false;
+        const Type* elem = bt->elem.get();
+        const int32_t width = value_bytes(elem, ctx.structs);
+        if (bt->is_slice) {
+            // slice value -> rax (ptr) / rdx (len)
+            Place bp;
+            if (emit_place(*ix->base, bp)) {
+                if (!bp.ty || !bp.ty->is_slice) return false;
+                load_two_words(bp);
+            } else {
+                eval(*ix->base);                       // any slice-valued expression
+            }
+            if (index_is_leaf(*ix->index)) {
+                e.mov_reg_reg(Reg::r10, Reg::rax);     // ptr
+                e.mov_reg_reg(Reg::r9, Reg::rdx);      // len
+                eval(*ix->index);                      // rax = index (leaf: r9/r10 intact)
+            } else {
+                e.sub_reg_imm32(Reg::rsp, 16);
+                e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+                e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
+                eval(*ix->index);                      // rax = index (may clobber anything)
+                e.load_reg_mem(Reg::r10, Reg::rsp, 0);
+                e.load_reg_mem(Reg::r9, Reg::rsp, 8);
+                e.add_reg_imm32(Reg::rsp, 16);
+            }
+            e.mov_reg_reg(Reg::rcx, Reg::rax);
+            emit_bounds_check_reg(Reg::rcx, Reg::r9);  // idx (unsigned) < len
+            if (width > 1) {
+                mov_imm64(Reg::rcx, int64_t(width));
+                e.imul_reg_reg(Reg::rax, Reg::rcx);
+            }
+            e.mov_reg_reg(Reg::r11, Reg::r10);
+            e.add_reg_reg(Reg::r11, Reg::rax);         // r11 = element address
+            p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = elem;
+            return true;
+        }
+        // fixed array
+        Place bp;
+        if (!emit_place(*ix->base, bp)) {
+            // R2: a fixed-array VALUE that is not a place (`(c ? a : b)[i]`,
+            // a same-type cast): materialize it once into a frame temp and
+            // index the temp (thin_lower does the same). The temp is kept
+            // for the function (never released): the element place may be
+            // consumed by a view after this returns.
+            if (!is_aggregate_ty(ix->base->ty) || ix->base->ty->array_len == 0) return false;
+            const int32_t tmp = materialize_aggregate(*ix->base, ix->base->ty);
+            bp = Place{}; bp.kind = Place::Rbp; bp.disp = tmp; bp.ty = ix->base->ty;
+        }
+        if (!bp.ty || bp.ty->array_len == 0) return false;
+        const bool spill = (bp.kind == Place::R11);
+        if (spill) {
+            e.sub_reg_imm32(Reg::rsp, 16);
+            e.store_reg_mem(Reg::rsp, 0, Reg::r11);
+        }
+        eval(*ix->index);                              // rax = index
+        // F6 (defence in depth): sema's index_is_const fold runs at i64 width,
+        // but a narrow-typed constant (typed-enum arithmetic, a constexpr i8
+        // call) wraps at runtime. The check is skipped only for a plain
+        // 64-bit IntLit whose value is provably in range - exactly the value
+        // `mov rax, imm64` loads.
+        bool index_proven = false;
+        if (ix->index_is_const) {
+            if (auto* il = dynamic_cast<const IntLit*>(ix->index.get())) {
+                const bool wide = !il->ty || (value_bytes(il->ty, ctx.structs) == 8 &&
+                                              !il->ty->is_float());
+                index_proven = wide && il->v >= 0 && uint64_t(il->v) < uint64_t(bp.ty->array_len);
+            }
+        }
+        if (!index_proven) {
+            e.mov_reg_reg(Reg::rcx, Reg::rax);
+            emit_bounds_check_imm(Reg::rcx, int64_t(bp.ty->array_len));
+        }
+        if (width > 1) {
+            mov_imm64(Reg::rcx, int64_t(width));
+            e.imul_reg_reg(Reg::rax, Reg::rcx);
+        }
+        if (spill) {
+            e.load_reg_mem(Reg::r11, Reg::rsp, 0);
+            e.add_reg_imm32(Reg::rsp, 16);
+        } else if (bp.kind == Place::Rbp) {
+            e.mov_reg_reg(Reg::r11, Reg::rbp);
+        } else {
+            e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
+        }
+        e.add_reg_reg(Reg::r11, Reg::rax);
+        p = Place{}; p.kind = Place::R11; p.disp = bp.disp; p.ty = elem;
+        return true;
+    }
+    static bool is_signed_prim(const Type* t) {
+        return t && (t->prim == Prim::I8 || t->prim == Prim::I16 ||
+                     t->prim == Prim::I32 || t->prim == Prim::I64);
+    }
+    bool is_aggregate_ty(const Type* t) const {
+        return t && !t->is_slice && !t->is_lambda && (t->array_len > 0 || is_registered_struct_ty(t));
+    }
+    // rvalue load of a scalar / slice / lambda from a place.
+    void load_place_value(const Place& p) {
+        const Type* t = p.ty;
+        if (!t) cg_fail("place without a type");
+        if (t->is_slice || t->is_lambda) { load_two_words(p); return; }
+        if (is_aggregate_ty(t)) cg_fail("aggregate value used where a scalar is required");
+        Reg b = place_base(p);
+        if (t->prim == Prim::F64) { e.movsd_xmm_mem(Xmm::xmm0, b, p.disp); return; }
+        if (t->prim == Prim::F32) { e.movss_xmm_mem(Xmm::xmm0, b, p.disp); return; }
+        const int32_t w = value_bytes(t, ctx.structs);
+        if (w != 1 && w != 2 && w != 4 && w != 8) cg_fail("scalar of unsupported width");
+        e.load_elem_to_rax(b, p.disp, w, is_signed_prim(t));
+    }
+    // Store the value in rax / rdx / xmm0 to a place at its EXACT width (K3:
+    // a narrow field or element is written with a 1/2/4-byte store, never 8).
+    void store_place_value(const Place& p) {
+        const Type* t = p.ty;
+        if (!t) cg_fail("place without a type");
+        if (is_aggregate_ty(t)) cg_fail("aggregate store through the scalar path");
+        Reg b = place_base(p);
+        if (t->is_slice || t->is_lambda) {
+            if (p.top_global_slice) {
+                // F63/K2: a top-level slice global stores word 0 relative to
+                // globals_base; every read adds it back.
+                if (b != Reg::r11) { e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase); b = Reg::r11; }
+                e.sub_reg_reg(Reg::rax, Reg::r11);
+                e.store_reg_mem(b, p.disp, Reg::rax);
+                e.store_reg_mem(b, p.disp + 8, Reg::rdx);
+                // The assignment's VALUE stays the absolute slice
+                // (`c = b = a`, `let s = (b = a)`): add the base back.
+                e.add_reg_reg(Reg::rax, Reg::r11);
                 return;
             }
-            // c3: struct GLOBAL by-value arg. Copy from [globals_base + offset]
-            // into the arg-stash region at [rsp+off] (mirrors copy_struct_to_ptr's
-            // global fallback - a struct global has no frame slot).
-            const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-            const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-            const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-            if (gidx && gtypes) {
-                int32_t goff = 0; bool found = false;
-                if (goffsets) { auto oit = goffsets->find(id->name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-                if (!found) { auto gi = gidx->find(id->name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-                if (found) {
-                    e.mov_reg_imm64_external(Reg::r10, AbsFixup::GlobalsBase);
-                    copy_bytes(Reg::rsp, off, Reg::r10, goff, layout.size);
-                }
+            e.store_reg_mem(b, p.disp, Reg::rax);
+            e.store_reg_mem(b, p.disp + 8, Reg::rdx);
+            return;
+        }
+        if (t->prim == Prim::F64) { e.movsd_mem_xmm(b, p.disp, Xmm::xmm0); return; }
+        if (t->prim == Prim::F32) { e.movss_mem_xmm(b, p.disp, Xmm::xmm0); return; }
+        const int32_t w = value_bytes(t, ctx.structs);
+        if (w != 1 && w != 2 && w != 4 && w != 8) cg_fail("scalar of unsupported width");
+        normalize_rax(t);
+        e.store_rax_elem(b, p.disp, w);
+    }
+    // Materialize an aggregate (struct / fixed-array) VALUE into a fresh
+    // frame temp and return the temp's rbp offset. Copies are always the
+    // value's exact byte size (K3), and the source is fully evaluated before
+    // any destination address is computed.
+    // The temp comes from the reusable pool (R1): the caller release_temp()s
+    // it once the consuming copy has been emitted (or keeps it for good).
+    int32_t materialize_aggregate(const Expr& v, const Type* t) {
+        if (!is_aggregate_ty(t)) cg_fail("materialize of a non-aggregate");
+        const int32_t tmp = acquire_temp(t);
+        materialize_into(v, t, tmp);
+        return tmp;
+    }
+    // Write aggregate value `v` (type t) into the frame bytes at [rbp+dst].
+    void materialize_into(const Expr& v, const Type* t, int32_t dst) {
+        if (!is_aggregate_ty(t)) cg_fail("materialize of a non-aggregate");
+        const int32_t size = value_bytes(t, ctx.structs);
+        if (auto* cast = dynamic_cast<const CastExpr*>(&v)) {
+            if (cast->operand && cast->operand->ty && cast->operand->ty->same(*t)) {
+                materialize_into(*cast->operand, t, dst);
+                return;
             }
+            cg_fail("unsupported aggregate cast");
+        }
+        if (auto* te = dynamic_cast<const TernaryExpr*>(&v)) {
+            Label else_l = e.alloc_label(), end_l = e.alloc_label();
+            eval(*te->cond);
+            e.cmp_reg_imm32(Reg::rax, 0);
+            e.jcc(Cond::e, else_l);
+            materialize_into(*te->then_e, t, dst);
+            e.jmp(end_l);
+            e.bind(else_l);
+            materialize_into(*te->else_e, t, dst);
+            e.bind(end_l);
             return;
         }
-        if (auto* sl = dynamic_cast<const StructLit*>(arg_e)) {
-            int32_t temp_off = alloc_struct_temp(ty);
-            store_value_to_memory(*sl, ty, Reg::rbp, temp_off);
-            copy_bytes(Reg::rsp, off, Reg::rbp, temp_off, layout.size);
+        if (auto* sl = dynamic_cast<const StructLit*>(&v)) {
+            if (!is_registered_struct_ty(t)) cg_fail("struct literal for a non-struct type");
+            store_value_to_memory(*sl, t, Reg::rbp, dst);
             return;
         }
-        if (auto* call = dynamic_cast<const CallExpr*>(arg_e)) {
-            int32_t temp_off = alloc_struct_temp(ty);
-            e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(temp_off); // lea rax, [rbp+temp_off]
+        if (auto* al = dynamic_cast<const ArrayLit*>(&v)) {
+            if (t->array_len == 0 || !t->elem) cg_fail("array literal for a non-array type");
+            const Type* et = t->elem.get();
+            const int32_t es = value_bytes(et, ctx.structs);
+            for (size_t i = 0; i < al->elements.size(); ++i)
+                store_value_to_memory(*al->elements[i], et, Reg::rbp, dst + int32_t(i) * es);
+            return;
+        }
+        if (auto* call = dynamic_cast<const CallExpr*>(&v)) {
+            if (!is_registered_struct_ty(call->ty)) cg_fail("aggregate call result of unsupported type");
+            // The callee writes through the hidden pointer; never point it
+            // straight at a live variable another argument may still read,
+            // so the result lands in a private temp first.
+            const int32_t ctmp = acquire_temp(call->ty);
+            e.lea_reg_mem_disp(Reg::rax, Reg::rbp, ctmp);
             eval_struct_returning_call(*call);
-            copy_bytes(Reg::rsp, off, Reg::rbp, temp_off, layout.size);
+            copy_bytes(Reg::rbp, dst, Reg::rbp, ctmp, size);
+            release_temp(ctmp);
             return;
         }
-        // Sema's check_struct_arg_shape rejects any other shape; this is
-        // unreachable for a sema-clean program. Trap rather than copy garbage.
-        emit_trap(int(TrapReason::IllegalInstruction), "internal: struct-by-value arg is not a local/literal/call");
+        Place sp;
+        if (emit_place(v, sp)) {
+            if (!sp.ty || value_bytes(sp.ty, ctx.structs) != size) cg_fail("aggregate copy size mismatch");
+            Reg b = place_base(sp);
+            copy_bytes(Reg::rbp, dst, b, sp.disp, size);
+            return;
+        }
+        cg_fail("unsupported aggregate value expression");
     }
 
     // --- obfuscation helpers (docs/spec/CODEGEN_SPEC.md Section obf) ---
@@ -2008,7 +2915,7 @@ struct CG {
     void emit_cpuid_gate() {
         if (!obf.keyed) return;
         e.push(Reg::rbx);                       // rbx clobbered by cpuid
-        e.mov_reg_imm64(Reg::rax, 1);           // cpuid leaf 1
+        mov_imm64(Reg::rax, 1);           // cpuid leaf 1
         // cpuid: 0F A2
         e.byte(0x0F); e.byte(0xA2);
         // Restore rbx before branching so both successors have the same stack
@@ -2132,7 +3039,7 @@ struct CG {
         switch (variant) {
         case 0: {
             // mov r10, 1; test r10, r10; jnz over  (r10 != 0 always)
-            e.mov_reg_imm64(Reg::r10, 1);
+            mov_imm64(Reg::r10, 1);
             // test r10, r10: REX.WR 85 /r -> 4C 85 D2
             e.byte(0x4C); e.byte(0x85); e.byte(0xD2);
             e.jcc(Cond::ne, over);
@@ -2140,7 +3047,7 @@ struct CG {
         }
         case 1: {
             // mov r10, 7; imul r10, r10; cmp r10, 49; jne over  (7*7==49)
-            e.mov_reg_imm64(Reg::r10, 7);
+            mov_imm64(Reg::r10, 7);
             e.imul_reg_reg(Reg::r10, Reg::r10);
             e.cmp_reg_imm32(Reg::r10, 49);
             e.jcc(Cond::ne, over);
@@ -2149,7 +3056,7 @@ struct CG {
         case 2: {
             // mov r10, 0x5555555555555555; not r10; test r10,r10; jnz over
             // (~0x555..) is all the flipped bits -> nonzero, always taken.
-            e.mov_reg_imm64(Reg::r10, int64_t(0x5555555555555555ULL));
+            mov_imm64(Reg::r10, int64_t(0x5555555555555555ULL));
             // not r10: REX.WR F7 /2 (rm=r10=10 -> needs REX.B) -> 49 F7 D2
             e.byte(0x49); e.byte(0xF7); e.byte(0xD2);
             // test r10, r10: 4C 85 D2
@@ -2198,52 +3105,14 @@ void load_rbp_to_rax(CG& cg, int32_t off) {
     // REX.W 8B /r mod=10 reg=rax(0) rm=rbp(5) -> 48 8B 85 <disp32>
     cg.e.byte(0x48); cg.e.byte(0x8B); cg.e.byte(0x85); cg.e.imm32(off);
 }
-// load [imm64 + disp32] -> rax  (for globals: mov rax, [globals_base + off])
-// The globals base is a relocatable imm64 (docs/BUNDLING_AND_EM_MODULES.md Section 2.4):
-// emit 8 zero placeholders + a GlobalsBase AbsFixup; compile_func fills the
-// placeholder with ctx.globals_base after emit (byte-identical to the old raw
-// mov_reg_imm64(Reg::r11, base), since ctx.globals_base == the base that was
-// passed here = g_globals_for_codegen->base). `base` is kept in the signature
-// for API stability but is now unused - the value comes from ctx at fill time.
-void load_global_to_rax(CG& cg, int64_t /*base*/, int32_t off) {
-    // mov r11, <globals_base reloc>; mov rax, [r11 + off]
-    cg.e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-    cg.e.load_reg_mem(Reg::rax, Reg::r11, off);
-}
-void store_rax_to_global(CG& cg, int64_t /*base*/, int32_t off) {
-    // mov r11, <globals_base reloc>; mov [r11 + off], rax
-    cg.e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-    // 49 89 03 ... no, [r11+disp32]: REX.WB (49), 89, modrm(10, rax=0, r11=3) = 0x83, disp32
-    cg.e.byte(0x49); cg.e.byte(0x89); cg.e.byte(0x83); cg.e.imm32(off);
-}
-
-// store rdx (the second word of a slice {ptr,len} / lambda {slot, env_ptr})
-// to a global slot [globals_base + off]. Mirrors store_rax_to_global with rdx
-// as the source. Used by the two-word global store (AssignExpr to a slice/
-// lambda-typed global) so the len / env_ptr word is not lost.
-void store_rdx_to_global(CG& cg, int64_t /*base*/, int32_t off) {
-    cg.e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-    // mov [r11 + disp32], rdx: REX.WB (49), 89, modrm(10, rdx=2, r11=3) = 0x93, disp32
-    cg.e.byte(0x49); cg.e.byte(0x89); cg.e.byte(0x93); cg.e.imm32(off);
-}
-
-// store xmm0 (a float) to a global slot [globals_base + off]. Mirrors
-// store_xmm0_to_rbp but through the relocatable globals base. movss [r11+disp32],
-// xmm0: r11 is reg 11, so the rm field needs REX.B (0x41) to extend rm=011 -> r11.
-// Prefix order matters: REX must come LAST (immediately before the opcode 0F 11),
-// AFTER the mandatory F3 prefix. Wrong order (41 F3 0F 11) drops REX -> stores to
-// rbx instead of r11 (the bug that broke float-global writes in the heap case).
-// Correct: F3 41 0F 11 + modrm(10, xmm0=0, r11=3)=0x83 + disp32.
-void store_xmm0_to_global(CG& cg, int64_t /*base*/, int32_t off, const Type* t = nullptr) {
-    cg.e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-    if (t && t->prim == Prim::F64) cg.e.movsd_mem_xmm(Reg::r11, off, Xmm::xmm0);
-    else cg.e.movss_mem_xmm(Reg::r11, off, Xmm::xmm0);
-}
+// (Global loads/stores go through the Place helpers in CG: load_place_value /
+// store_place_value, which use the relocatable GlobalsBase imm64 in r11 and the
+// value's exact width.)
 
 void CG::eval(const Expr& ex) {
     safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::eval");
     if (auto* lit = dynamic_cast<const IntLit*>(&ex)) {
-        e.mov_reg_imm64(Reg::rax, lit->v);
+        mov_imm64(Reg::rax, lit->v);
         return;
     }
     // #20 lambda expression: materialize the env (a frame temp holding the
@@ -2275,11 +3144,12 @@ void CG::eval(const Expr& ex) {
             // but NOT rcx, so loading env_size into rcx first is safe.
             const NativeSig* gsig = native_named("__ember_gc_alloc_env");
             if (gsig && gsig->fn_ptr) {
-                e.sub_reg_imm32(Reg::rsp, 32);                 // shadow space
-                e.mov_reg_imm64(Reg::rcx, int64_t(le->env_size));  // arg 0 = env size
+                const int32_t af = call_frame(32);
+                e.sub_reg_imm32(Reg::rsp, af);                 // shadow space (parity-aware)
+                mov_imm64(Reg::rcx, int64_t(le->env_size));  // arg 0 = env size
                 emit_counted_named_native(gsig->fn_ptr, "__ember_gc_alloc_env",
                                           "gc lambda env alloc");
-                e.add_reg_imm32(Reg::rsp, 32);                 // reclaim shadow space
+                e.add_reg_imm32(Reg::rsp, af);                 // reclaim shadow space
             } else {
                 // No binding registered (the host did not call
                 // ext_gc::register_natives) -> trap loudly. A silent zero would
@@ -2364,7 +3234,7 @@ void CG::eval(const Expr& ex) {
                     }
                     // unresolvable capture: zero-fill the heap env slot.
                     e.load_reg_mem(Reg::rcx, Reg::rbp, envptr_off);
-                    e.mov_reg_imm64(Reg::rax, 0);
+                    mov_imm64(Reg::rax, 0);
                     e.store_rax_elem(Reg::rcx, coff, 8);
                     continue;
                 }
@@ -2482,7 +3352,7 @@ void CG::eval(const Expr& ex) {
                     }
                     // capture is a global (shouldn't happen for v1 — globals
                     // aren't captured) or unresolvable; zero-fill the slot.
-                    e.mov_reg_imm64(Reg::rax, 0);
+                    mov_imm64(Reg::rax, 0);
                     e.store_rax_elem(Reg::rbp, dst, 8);
                     continue;
                 }
@@ -2511,7 +3381,7 @@ void CG::eval(const Expr& ex) {
             }
         }
         // rax = slot (the synthetic fn's dispatch slot)
-        e.mov_reg_imm64(Reg::rax, int64_t(le->slot));
+        mov_imm64(Reg::rax, int64_t(le->slot));
         // rdx = env_ptr. GC heap path: load the heap ptr from its frame slot.
         // Stack path: lea [rbp + env_off]. 0 if no env.
         if (gc_env) {
@@ -2521,7 +3391,7 @@ void CG::eval(const Expr& ex) {
             e.mov_reg_reg(Reg::rdx, Reg::rbp);
             e.add_reg_imm32(Reg::rdx, env_off);
         } else {
-            e.mov_reg_imm64(Reg::rdx, 0);
+            mov_imm64(Reg::rdx, 0);
         }
         if (non_serializable_reason.empty())
             non_serializable_reason = gc_env
@@ -2532,17 +3402,17 @@ void CG::eval(const Expr& ex) {
     if (auto* lit = dynamic_cast<const FloatLit*>(&ex)) {
         if (ex.ty && ex.ty->prim == Prim::F64) {
             uint64_t bits; std::memcpy(&bits, &lit->v, 8);
-            e.mov_reg_imm64(Reg::rax, int64_t(bits));
+            mov_imm64(Reg::rax, int64_t(bits));
             e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movq xmm0,rax
         } else {
             float fv = float(lit->v); uint32_t bits; std::memcpy(&bits, &fv, 4);
-            e.mov_reg_imm64(Reg::rax, int64_t(int32_t(bits)));
+            mov_imm64(Reg::rax, int64_t(int32_t(bits)));
             e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movd xmm0,eax
         }
         return;
     }
     if (auto* lit = dynamic_cast<const BoolLit*>(&ex)) {
-        e.mov_reg_imm64(Reg::rax, lit->v ? 1 : 0);
+        mov_imm64(Reg::rax, lit->v ? 1 : 0);
         return;
     }
     if (auto* id = dynamic_cast<const Ident*>(&ex)) {
@@ -2550,12 +3420,19 @@ void CG::eval(const Expr& ex) {
         // capture, load env_ptr from the __env param's frame slot, then load
         // the value at [env_ptr + offset]. v1: captures are scalars (int or
         // float), 8 bytes each.
-        if (compiling_lambda) {
+        // F28 (defence in depth): a body local / param that shadows a
+        // captured name wins - `locals` (scope-restored per block) is checked
+        // first, exactly like the write path and static_place.
+        if (is_capture_name(id->name)) {
             auto cit = lambda_captures.find(id->name);
             if (cit != lambda_captures.end()) {
                 int32_t env_off = cit->second.offset;
                 const Type* ct = cit->second.ty;
                 bool by_ref = cit->second.by_ref;
+                // v1 captures are single-word scalars; never hand back a
+                // half-loaded slice/lambda/aggregate (stale rdx = length).
+                if (ct && (ct->is_slice || ct->is_lambda || is_aggregate_ty(ct)))
+                    cg_fail("multi-word lambda capture read");
                 // load env_ptr from [rbp + lambda_env_off] into rax
                 e.load_reg_mem(Reg::rax, Reg::rbp, lambda_env_off);
                 // #20 by-ref: the env slot holds a POINTER to the captured
@@ -2593,7 +3470,7 @@ void CG::eval(const Expr& ex) {
         // (find_pin_candidate's filter), so no is_slice/is_float branching
         // is needed here - a plain reg-reg move into rax matches the
         // convention every other scalar read already uses below.
-        if (active_pin && active_pin->name == id->name) {
+        if (pin_matches(id->name)) {
             e.mov_reg_reg(Reg::rax, active_pin->reg);
             return;
         }
@@ -2612,67 +3489,15 @@ void CG::eval(const Expr& ex) {
             else { load_rbp_to_rax(*this, it->second); normalize_rax(t); }
             return;
         }
-        // global? (v1.0: prefer ctx.globals_index/types threaded through CodeGenCtx —
-        // avoids the process-wide g_globals_for_codegen pointer which races under
-        // parallel compile. Fall back to it for backward compat if ctx fields null.)
-        // c3: prefer ctx.globals_offsets (the TYPED byte offset) over the legacy
-        // flat index*8 — aggregate globals land at non-8-byte slots. Fall back to
-        // index*8 when offsets is null (scalar-only hosts keep working).
-        const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-        const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-        const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-        const int64_t gbase = ctx.globals_base;
-        if (gidx && gtypes) {
-            // resolve the per-global byte offset: typed offset if available,
-            // else the legacy flat index*8.
-            int32_t off = 0;
-            bool found = false;
-            if (goffsets) {
-                auto oit = goffsets->find(id->name);
-                if (oit != goffsets->end()) { off = int32_t(oit->second); found = true; }
-            }
-            if (!found) {
-                auto gi = gidx->find(id->name);
-                if (gi != gidx->end()) { off = int32_t(gi->second) * 8; found = true; }
-            }
-            if (found) {
-                auto tit = gtypes->find(id->name);
-                const Type* t = (tit != gtypes->end()) ? tit->second : nullptr;
-                if (t && t->is_slice) {
-                    // slice global read: load {ptr,len} (16 bytes) at [base+off],
-                    // then turn the RELATIVE ptr (a 0-based offset within the
-                    // block, baked at load so the bytes round-trip through .em
-                    // without loader fixup) into an ABSOLUTE address by adding
-                    // globals_base. Mirrors the slice-local ABI {rax=ptr,rdx=len}.
-                    // Sequence: rax=ptr; rdx=rax (save ptr); rax=len; rcx=rax
-                    // (save len); rax=rdx (ptr); rax += base; rdx=rcx (len).
-                    load_global_to_rax(*this, gbase, off);        // rax = relative ptr
-                    e.mov_reg_reg(Reg::rdx, Reg::rax);             // rdx = ptr (saved)
-                    load_global_to_rax(*this, gbase, off + 8);    // rax = len
-                    e.mov_reg_reg(Reg::rcx, Reg::rax);             // rcx = len (saved)
-                    e.mov_reg_reg(Reg::rax, Reg::rdx);             // rax = ptr
-                    e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-                    e.add_reg_reg(Reg::rax, Reg::r11);             // rax = absolute ptr
-                    e.mov_reg_reg(Reg::rdx, Reg::rcx);             // rdx = len
-                } else if (t && t->is_lambda) {
-                    // lambda global read: load {slot, env_ptr} (16 bytes). The
-                    // env_ptr (word1 at off+8) is an ABSOLUTE GC heap pointer
-                    // (not a relative block offset like a slice ptr), so it is
-                    // loaded verbatim — NO globals_base add. ABI {rax=slot,
-                    // rdx=env_ptr}.
-                    load_global_to_rax(*this, gbase, off);        // rax = slot
-                    load_global_to_rax(*this, gbase, off + 8);    // rax = env_ptr
-                    e.mov_reg_reg(Reg::rdx, Reg::rax);             // rdx = env_ptr
-                    load_global_to_rax(*this, gbase, off);        // rax = slot (reload)
-                } else {
-                    load_global_to_rax(*this, gbase, off);
-                    if (t && t->prim == Prim::F64) {
-                        e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movq xmm0,rax
-                    } else if (t && t->is_float()) {
-                        e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movd xmm0,eax
-                    } else normalize_rax(t);
-                }
-                return;
+        // global: Place-based load at the global's exact width (a trailing
+        // narrow global is never over-read past the block). A top-level slice
+        // global's word 0 is block-relative and is rebased (K2); a lambda
+        // global's env_ptr is absolute.
+        {
+            Place p;
+            if (static_place(*id, p)) {
+                if (p.ty && is_aggregate_ty(p.ty)) cg_fail("aggregate global used as a scalar value");
+                load_place_value(p);
             }
         }
         return;
@@ -2681,8 +3506,9 @@ void CG::eval(const Expr& ex) {
         // operator-overload dispatch: sema stamped this BinExpr as a native call
         // (e.g. vec3 + vec3 -> vec3_add). Emit a call with lhs as arg[0], rhs as arg[1].
         if (b->is_overload && b->overload_fn) {
-            // Two argument slots plus Win64 shadow space.
-            e.sub_reg_imm32(Reg::rsp, 48);
+            // Two argument slots plus Win64 shadow space (parity-aware, F73).
+            const int32_t of = call_frame(48);
+            e.sub_reg_imm32(Reg::rsp, of);
             // eval lhs -> rax; mov [rsp+0], rax
             eval(*b->lhs);
             e.byte(0x48); e.byte(0x89); e.byte(0x84); e.byte(0x24); e.imm32(0);
@@ -2696,9 +3522,16 @@ void CG::eval(const Expr& ex) {
             emit_counted_native_call(b->overload_fn, b->overload_name,
                                      &b->overload_ret, &b->overload_params,
                                      "operator overload");
-            e.add_reg_imm32(Reg::rsp, 48);
+            e.add_reg_imm32(Reg::rsp, of);
             return;
         }
+        // RC21(e) (thin_lower R4 parity): a by-value struct / fixed array has
+        // no register form; the compare/arith paths below would compare
+        // whatever word eval() left in rax (an address or the first 8 bytes),
+        // so `a == b` on two arrays "worked" with a meaningless answer.
+        // Comparing / combining aggregates is not supported: fail closed.
+        if (is_aggregate_ty(b->lhs->ty) || is_aggregate_ty(b->rhs->ty))
+            cg_fail("comparison/arithmetic on by-value struct or fixed-array values is not supported");
         const Type* lt = b->lhs->ty;
         // is_cmp is computed before the fold so the fold early return can use
         // it (H-§10-1): a folded integer result is normalized to the target
@@ -2761,7 +3594,7 @@ void CG::eval(const Expr& ex) {
                 // at the end of this function. Without this a folded i32
                 // (e.g. an enum i32 value shifted into the sign bit) reaches the
                 // ABI boundary zero-extended instead of sign-normalized.
-                if (folded) { e.mov_reg_imm64(Reg::rax, result); if (!is_cmp) normalize_rax(lt); return; }
+                if (folded) { mov_imm64(Reg::rax, result); if (!is_cmp) normalize_rax(lt); return; }
             }
         }
         // Float expressions deliberately use the normal typed SSE path below;
@@ -2778,13 +3611,13 @@ void CG::eval(const Expr& ex) {
             eval(*b->rhs); e.cmp_reg_imm32(Reg::rax, 0);
             e.jcc(Cond::ne, end_l); // rhs true -> 1
             e.bind(false_l);
-            e.mov_reg_imm64(Reg::rax, 0);
+            mov_imm64(Reg::rax, 0);
             e.bind(end_l);
             // normalize: rax = (rax != 0) ? 1 : 0
             e.cmp_reg_imm32(Reg::rax, 0);
             Label done = e.alloc_label();
-            e.mov_reg_imm64(Reg::rax, 0); e.jcc(Cond::e, done);
-            e.mov_reg_imm64(Reg::rax, 1); e.bind(done);
+            mov_imm64(Reg::rax, 0); e.jcc(Cond::e, done);
+            mov_imm64(Reg::rax, 1); e.bind(done);
             return;
         }
 
@@ -2800,22 +3633,42 @@ void CG::eval(const Expr& ex) {
             case BinExpr::Op::Mul: if(f64)e.mulsd_xmm(Xmm::xmm0,Xmm::xmm1);else e.mulss_xmm(Xmm::xmm0,Xmm::xmm1); break;
             case BinExpr::Op::Sub: if(f64){e.subsd_xmm(Xmm::xmm1,Xmm::xmm0);e.movsd_xmm_xmm(Xmm::xmm0,Xmm::xmm1);}else{e.subss_xmm(Xmm::xmm1,Xmm::xmm0);e.movss_xmm_xmm(Xmm::xmm0,Xmm::xmm1);} break;
             case BinExpr::Op::Div: if(f64){e.divsd_xmm(Xmm::xmm1,Xmm::xmm0);e.movsd_xmm_xmm(Xmm::xmm0,Xmm::xmm1);}else{e.divss_xmm(Xmm::xmm1,Xmm::xmm0);e.movss_xmm_xmm(Xmm::xmm0,Xmm::xmm1);} break;
+            case BinExpr::Op::Mod: emit_fmod(f64); break;   // xmm0 = fmod(lhs, rhs)
             case BinExpr::Op::Eq: case BinExpr::Op::Neq:
             case BinExpr::Op::Lt: case BinExpr::Op::Le:
             case BinExpr::Op::Gt: case BinExpr::Op::Ge: {
-                if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
-                uint8_t cc = 0;
+                // F131: IEEE-correct unordered (NaN) handling. ucomis sets
+                // ZF=PF=CF=1 when either operand is NaN, so a bare
+                // sete/setb/setbe would make NaN compare ==, < and <=, and
+                // setne would make NaN != NaN false. Here xmm1 = lhs,
+                // xmm0 = rhs.
+                //   Eq : ucomis lhs,rhs; sete al; setnp cl; and al,cl
+                //   Neq: ucomis lhs,rhs; setne al; setp cl; or al,cl
+                //   Lt : ucomis rhs,lhs; seta  (CF=0&ZF=0 -> false on NaN)
+                //   Le : ucomis rhs,lhs; setae (CF=0      -> false on NaN)
+                //   Gt : ucomis lhs,rhs; seta ; Ge: ucomis lhs,rhs; setae
+                const bool swap = (b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le);
+                if (swap) { if (f64) e.ucomisd_xmm(Xmm::xmm0, Xmm::xmm1); else e.ucomiss_xmm(Xmm::xmm0, Xmm::xmm1); }
+                else      { if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0); }
                 switch (b->op) {
-                case BinExpr::Op::Eq: cc = 0x4; break;
-                case BinExpr::Op::Neq: cc = 0x5; break;
-                case BinExpr::Op::Lt: cc = 0x2; break;
-                case BinExpr::Op::Le: cc = 0x6; break;
-                case BinExpr::Op::Gt: cc = 0x7; break;
-                case BinExpr::Op::Ge: cc = 0x3; break;
-                default: break;
+                case BinExpr::Op::Eq:
+                    e.byte(0x0F); e.byte(0x94); e.byte(0xC0);   // sete al
+                    e.byte(0x0F); e.byte(0x9B); e.byte(0xC1);   // setnp cl
+                    e.byte(0x20); e.byte(0xC8);                 // and al, cl
+                    break;
+                case BinExpr::Op::Neq:
+                    e.byte(0x0F); e.byte(0x95); e.byte(0xC0);   // setne al
+                    e.byte(0x0F); e.byte(0x9A); e.byte(0xC1);   // setp cl
+                    e.byte(0x08); e.byte(0xC8);                 // or al, cl
+                    break;
+                case BinExpr::Op::Lt: case BinExpr::Op::Gt:
+                    e.byte(0x0F); e.byte(0x97); e.byte(0xC0);   // seta al
+                    break;
+                default: // Le, Ge
+                    e.byte(0x0F); e.byte(0x93); e.byte(0xC0);   // setae al
+                    break;
                 }
-                e.byte(0x0F); e.byte(0x90 | cc); e.byte(0xC0);
-                e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);
+                e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0); // movzx rax, al
                 break;
             }
             default: break;
@@ -2914,43 +3767,9 @@ void CG::eval(const Expr& ex) {
             if (!is_cmp) normalize_rax(lt);
             return;
         }
-        // float path (clean):
-        eval(*b->lhs);
-        // Preserve the temporary through any trapping RHS evaluation while
-        // keeping the emitter's stack parity exact.
-        e.sub_reg_imm32(Reg::rsp, 8);
-        e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0);
-        eval(*b->rhs);
-        e.movss_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
-        e.add_reg_imm32(Reg::rsp, 8);
-        switch (b->op) {
-        case BinExpr::Op::Add: e.addss_xmm(Xmm::xmm0, Xmm::xmm1); break; // xmm0 = rhs+lhs
-        case BinExpr::Op::Mul: e.mulss_xmm(Xmm::xmm0, Xmm::xmm1); break;
-        case BinExpr::Op::Sub: e.subss_xmm(Xmm::xmm1, Xmm::xmm0); // xmm1 = lhs-rhs
-            e.movss_xmm_xmm(Xmm::xmm0, Xmm::xmm1); break;
-        case BinExpr::Op::Div: e.divss_xmm(Xmm::xmm1, Xmm::xmm0);
-            e.movss_xmm_xmm(Xmm::xmm0, Xmm::xmm1); break;
-        case BinExpr::Op::Eq: case BinExpr::Op::Neq:
-        case BinExpr::Op::Lt: case BinExpr::Op::Le:
-        case BinExpr::Op::Gt: case BinExpr::Op::Ge: {
-            // ucomiss xmm1(lhs), xmm0(rhs); setcc
-            e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
-            uint8_t cc = 0;
-            switch (b->op) {
-            case BinExpr::Op::Eq: cc = 0x4; break;  // sete (ZF=1)
-            case BinExpr::Op::Neq: cc = 0x5; break; // setne
-            case BinExpr::Op::Lt: cc = 0x2; break;  // setb (CF=1, lhs<rhs)
-            case BinExpr::Op::Le: cc = 0x6; break;  // setbe
-            case BinExpr::Op::Gt: cc = 0x7; break;  // seta (CF=0 ZF=0)
-            case BinExpr::Op::Ge: cc = 0x3; break;  // setae
-            default: break;
-            }
-            e.byte(0x0F); e.byte(0x90 | cc); e.byte(0xC0);
-            e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0); // movzx rax,al
-            break;
-        }
-        default: break;
-        }
+        // F172: the former unreachable f32-only "float path (clean)" copy
+        // (with the same NaN bug) was deleted; the is_float block above is the
+        // single float binop/compare emission site.
         return;
     }
     // v1.0 Tier 2 (docs/planning/plan_FUNCTION_REFS.md §4.2): `&fn_name` is a compile-time
@@ -2970,12 +3789,12 @@ void CG::eval(const Expr& ex) {
             uint64_t handle = (uint64_t(1) << 63)
                             | (uint64_t(h->cross_module_id) << 32)
                             | uint64_t(uint32_t(h->cross_module_slot));
-            e.mov_reg_imm64(Reg::rax, int64_t(handle));
+            mov_imm64(Reg::rax, int64_t(handle));
             if (non_serializable_reason.empty())
                 non_serializable_reason = "cross-module function handle requires process-local module-records storage";
             return;
         }
-        e.mov_reg_imm64(Reg::rax, int64_t(h->slot));
+        mov_imm64(Reg::rax, int64_t(h->slot));
         return;
     }
     if (auto* u = dynamic_cast<const UnaryExpr*>(&ex)) {
@@ -2988,7 +3807,7 @@ void CG::eval(const Expr& ex) {
         } else if (u->op == UnaryExpr::Op::Neg) {
             if (u->operand->ty && u->operand->ty->is_float()) {
                 if (u->operand->ty->prim == Prim::F64) {
-                    e.mov_reg_imm64(Reg::rax, INT64_MIN);
+                    mov_imm64(Reg::rax, INT64_MIN);
                     e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC8); // movq xmm1,rax
                     e.byte(0x66); e.byte(0x0F); e.byte(0x57); e.byte(0xC1); // xorpd
                 } else {
@@ -3013,7 +3832,7 @@ void CG::eval(const Expr& ex) {
         const bool plain_from_int = from && from->is_int() && !from->is_fn_handle && from->struct_name.empty();
         const bool plain_to_int = to && to->is_int() && !to->is_fn_handle && to->struct_name.empty();
         const bool by_value_aggregate = from && (from->array_len > 0 ||
-            (!from->struct_name.empty() && ctx.structs && ctx.structs->count(from->struct_name) != 0));
+            is_struct_value_type(from, ctx.structs));
 
         if (from && to && from->same(*to) && !by_value_aggregate) {
             return; // same-type scalar, slice, or nominal handle
@@ -3058,12 +3877,75 @@ void CG::eval(const Expr& ex) {
         return;
     }
     if (auto* a = dynamic_cast<const AssignExpr*>(&ex)) {
-        // simple (non-compound) assignment: eval value, store to target
+        const Type* tt = a->target->ty;
+        // RC21(d) / R6 parity: a store (plain, compound, ++/--) must land in
+        // real storage. emit_place materializes a by-value struct / fixed-
+        // array RVALUE base (`(c ? a : b)[1] = v`, `(c ? p : q).x += 1`, a
+        // same-type cast) into a throwaway temp for READS; a store through
+        // it would be silently dropped. Refuse it (thin_lower fails the same
+        // shapes); slice bases alias storage and stay legal.
+        if (!store_target_addressable(*a->target))
+            cg_fail("unsupported assignment target shape (not addressable storage)");
+        // K3: aggregate (struct / fixed-array) assignment copies the value's
+        // exact byte size; the source is materialized before the destination
+        // address is computed (never the 8-byte scalar path, never dropped).
+        if (!a->compound && is_aggregate_ty(tt)) {
+            if (auto* call = dynamic_cast<const CallExpr*>(a->value.get())) {
+                Place sp;
+                if (is_registered_struct_ty(call->ty) && static_place(*a->target, sp)) {
+                    // struct-returning call into a plain local/global: the
+                    // callee writes straight through the hidden pointer.
+                    Reg b = place_base(sp);
+                    e.lea_reg_mem_disp(Reg::rax, b, sp.disp);
+                    eval_struct_returning_call(*call);
+                    return;
+                }
+            }
+            const int32_t asz = value_bytes(tt, ctx.structs);
+            Place vsp, tsp;
+            if (static_place(*a->value, vsp) && static_place(*a->target, tsp)) {
+                // R1: place-to-place copy with no code in either operand. Two
+                // places of the same aggregate type are identical or disjoint,
+                // so a direct chunked copy is exact (no frame temp).
+                if (!vsp.ty || value_bytes(vsp.ty, ctx.structs) != asz)
+                    cg_fail("aggregate copy size mismatch");
+                Reg sb = place_base(vsp);
+                Reg db = place_base(tsp);
+                copy_bytes(db, tsp.disp, sb, vsp.disp, asz);
+                return;
+            }
+            const int32_t tmp = materialize_aggregate(*a->value, tt);
+            Place p;
+            if (!emit_place(*a->target, p)) cg_fail("unsupported aggregate assignment target");
+            Reg b = place_base(p);
+            copy_bytes(b, p.disp, Reg::rbp, tmp, asz);
+            release_temp(tmp);
+            return;
+        }
+        // F79 (compound-once): a non-Ident compound / ++ / -- target's
+        // address is computed ONCE - any index, and any call inside it, runs
+        // a single time - parked in a frame slot, and reused for both the
+        // read and the write (matches the IR lowering).
+        Place cplace; int32_t cplace_slot = 0; bool cplace_ready = false;
+        auto reload_cplace = [&]() {
+            if (cplace.kind == Place::R11) e.load_reg_mem(Reg::r11, Reg::rbp, cplace_slot);
+        };
+        if (a->compound && !dynamic_cast<const Ident*>(a->target.get())) {
+            if (!emit_place(*a->target, cplace)) cg_fail("unsupported compound-assignment target");
+            if (cplace.kind == Place::R11) {
+                cplace_slot = alloc_ptr_slot();
+                e.store_reg_mem(Reg::rbp, cplace_slot, Reg::r11);
+            }
+            cplace_ready = true;
+        }
+        auto load_target = [&]() {
+            if (cplace_ready) { reload_cplace(); load_place_value(cplace); }
+            else eval(*a->target);
+        };
         if (a->compound) {
-            const Type* tt = a->target->ty;
             if (tt && tt->is_float()) {
                 bool f64 = tt->prim == Prim::F64;
-                eval(*a->target); e.sub_reg_imm32(Reg::rsp, 8);
+                load_target(); e.sub_reg_imm32(Reg::rsp, 8);
                 if(f64)e.movsd_mem_xmm(Reg::rsp,0,Xmm::xmm0);else e.movss_mem_xmm(Reg::rsp,0,Xmm::xmm0);
                 eval(*a->value);
                 if(f64)e.movsd_xmm_mem(Xmm::xmm1,Reg::rsp,0);else e.movss_xmm_mem(Xmm::xmm1,Reg::rsp,0);
@@ -3073,11 +3955,12 @@ void CG::eval(const Expr& ex) {
                 case BinExpr::Op::Mul: if(f64)e.mulsd_xmm(Xmm::xmm0,Xmm::xmm1);else e.mulss_xmm(Xmm::xmm0,Xmm::xmm1); break;
                 case BinExpr::Op::Sub: if(f64){e.subsd_xmm(Xmm::xmm1,Xmm::xmm0);e.movsd_xmm_xmm(Xmm::xmm0,Xmm::xmm1);}else{e.subss_xmm(Xmm::xmm1,Xmm::xmm0);e.movss_xmm_xmm(Xmm::xmm0,Xmm::xmm1);} break;
                 case BinExpr::Op::Div: if(f64){e.divsd_xmm(Xmm::xmm1,Xmm::xmm0);e.movsd_xmm_xmm(Xmm::xmm0,Xmm::xmm1);}else{e.divss_xmm(Xmm::xmm1,Xmm::xmm0);e.movss_xmm_xmm(Xmm::xmm0,Xmm::xmm1);} break;
+                case BinExpr::Op::Mod: emit_fmod(f64); break;
                 default: break;
                 }
             } else {
                 // load target, op with value, store back (integer path)
-                eval(*a->target);              // rax = current target value
+                load_target();                 // rax = current target value
                 e.push(Reg::rax);
                 eval(*a->value);               // rax = rhs
                 e.mov_reg_reg(Reg::rcx, Reg::rax);
@@ -3111,46 +3994,6 @@ void CG::eval(const Expr& ex) {
                 normalize_rax(tt);
             }
         } else {
-            // struct-local/global REASSIGNMENT (`s = mk();` where mk() returns a
-            // struct and s is a struct-typed local/global): the RHS is a
-            // struct-returning CallExpr, which uses the Win64 hidden-pointer
-            // ABI (rcx = &return_buffer; the callee writes the struct there).
-            // The generic eval() CallExpr path has no such ABI - it would call
-            // mk() with rcx unset (garbage), so mk() writes its result to an
-            // unmapped address -> segfault, then stores a stray rax into s.
-            // Mirror the LetStmt-init struct-return path (see compile_stmt):
-            // load the TARGET's address into rax as the hidden word-0 pointer,
-            // eval_struct_returning_call writes the struct directly into the
-            // target slot - no register result, no rax store, no postfix.
-            if (auto* call = dynamic_cast<const CallExpr*>(a->value.get())) {
-                const Type* ct = call->ty;
-                if (ct && !ct->struct_name.empty() && ctx.structs && ctx.structs->count(ct->struct_name)) {
-                    if (auto* id = dynamic_cast<Ident*>(a->target.get())) {
-                        auto it = locals.find(id->name);
-                        if (it != locals.end()) {
-                            // struct local target: hidden ptr = &local.
-                            e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(it->second); // lea rax, [rbp+off]
-                            eval_struct_returning_call(*call);
-                            return;
-                        }
-                        // struct GLOBAL target: hidden ptr = globals_base + goff.
-                        const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-                        const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-                        const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-                        if (gidx && gtypes) {
-                            int32_t goff = 0; bool found = false;
-                            if (goffsets) { auto oit = goffsets->find(id->name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-                            if (!found) { auto gi = gidx->find(id->name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-                            if (found) {
-                                e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-                                e.byte(0x49); e.byte(0x8D); e.byte(0x83); e.imm32(goff); // lea rax, [r11+goff]
-                                eval_struct_returning_call(*call);
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
             eval(*a->value);
         }
         // Postfix forms return the pre-update value.  The parser's minimal
@@ -3163,8 +4006,13 @@ void CG::eval(const Expr& ex) {
                 e.push(Reg::rax); // updated value survives address/store lowering
             }
         }
-        // store rax (or xmm0, or rax/rdx for a slice) to target
-        if (auto* id = dynamic_cast<Ident*>(a->target.get())) {
+        // store rax (or xmm0, or rax/rdx for a two-word value) to target
+        bool stored = false;
+        if (cplace_ready) {
+            reload_cplace();
+            store_place_value(cplace);
+            stored = true;
+        } else if (auto* id = dynamic_cast<Ident*>(a->target.get())) {
             // #20 lambda capture write: if this name is a capture (lives in the
             // env, not a frame slot), store through the env. by-ref: the env
             // slot holds a POINTER to the captured storage, so load the ptr then
@@ -3172,226 +4020,94 @@ void CG::eval(const Expr& ex) {
             // into the env slot directly (a by-value capture is const at sema, so
             // this path is only reached for a by-ref capture; the by-value case
             // is defensive). The value is in rax (int) / xmm0 (float).
-            if (compiling_lambda) {
+            if (is_capture_name(id->name)) {
                 auto cit = lambda_captures.find(id->name);
-                if (cit != lambda_captures.end()) {
-                    int32_t env_off = cit->second.offset;
-                    const Type* ct = cit->second.ty;
-                    bool by_ref = cit->second.by_ref;
-                    if (by_ref) {
-                        // The value to store is in rax (int) / xmm0 (float).
-                        // Compute the pointer to the captured storage WITHOUT
-                        // clobbering the value: for the int case the value is
-                        // in rax, so load the pointer into r9 (volatile, free at
-                        // the store point); for the float case the value is in
-                        // xmm0, so rax is free to hold the pointer.
-                        if (ct && ct->is_float()) {
-                            e.load_reg_mem(Reg::rax, Reg::rbp, lambda_env_off);
-                            e.load_reg_mem(Reg::rax, Reg::rax, env_off);  // rax = ptr
-                            if (ct->prim == Prim::F64) e.movsd_mem_xmm(Reg::rax, 0, Xmm::xmm0);
-                            else e.movss_mem_xmm(Reg::rax, 0, Xmm::xmm0);
-                        } else {
-                            // r9 = env_ptr; r9 = ptr (from env slot); store rax through r9
-                            e.load_reg_mem(Reg::r9, Reg::rbp, lambda_env_off);
-                            e.load_reg_mem(Reg::r9, Reg::r9, env_off);
-                            normalize_rax(ct);
-                            e.store_rax_elem(Reg::r9, 0, 8);
-                        }
+                int32_t env_off = cit->second.offset;
+                const Type* ct = cit->second.ty;
+                bool by_ref = cit->second.by_ref;
+                if (ct && (ct->is_slice || ct->is_lambda || is_aggregate_ty(ct)))
+                    cg_fail("multi-word lambda capture store");
+                if (by_ref) {
+                    if (ct && ct->is_float()) {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, lambda_env_off);
+                        e.load_reg_mem(Reg::rax, Reg::rax, env_off);  // rax = ptr
+                        if (ct->prim == Prim::F64) e.movsd_mem_xmm(Reg::rax, 0, Xmm::xmm0);
+                        else e.movss_mem_xmm(Reg::rax, 0, Xmm::xmm0);
                     } else {
-                        // by-value: store into the env slot directly. rax/xmm0
-                        // holds the value; need env_ptr in a base reg. Use r9
-                        // (volatile, not rax) as the base to avoid clobbering
-                        // the value already in rax.
+                        // r9 = env_ptr; r9 = ptr (from env slot); store rax through r9
                         e.load_reg_mem(Reg::r9, Reg::rbp, lambda_env_off);
-                        if (ct && ct->is_float()) {
-                            if (ct->prim == Prim::F64) e.movsd_mem_xmm(Reg::r9, env_off, Xmm::xmm0);
-                            else e.movss_mem_xmm(Reg::r9, env_off, Xmm::xmm0);
-                        } else {
-                            normalize_rax(ct);
-                            e.store_rax_elem(Reg::r9, env_off, 8);
-                        }
+                        e.load_reg_mem(Reg::r9, Reg::r9, env_off);
+                        normalize_rax(ct);
+                        e.store_rax_elem(Reg::r9, 0, 8);
                     }
-                    // postfix ++/-- saved the pre-update value; restore it now
-                    // (mirrors the locals branch's responsibility below).
-                    if (a->postfix) {
-                        if (a->target->ty && a->target->ty->is_float()) {
-                            bool f64=a->target->ty->prim==Prim::F64;
-                            if(f64)e.movsd_xmm_xmm(Xmm::xmm0,Xmm::xmm2);else e.movss_xmm_xmm(Xmm::xmm0,Xmm::xmm2);
-                        } else { e.pop(Reg::rax); }
+                } else {
+                    e.load_reg_mem(Reg::r9, Reg::rbp, lambda_env_off);
+                    if (ct && ct->is_float()) {
+                        if (ct->prim == Prim::F64) e.movsd_mem_xmm(Reg::r9, env_off, Xmm::xmm0);
+                        else e.movss_mem_xmm(Reg::r9, env_off, Xmm::xmm0);
+                    } else {
+                        normalize_rax(ct);
+                        e.store_rax_elem(Reg::r9, env_off, 8);
                     }
-                    return;
                 }
-            }
-            auto it = locals.find(id->name);
-            if (it != locals.end()) {
-                const Type* t = local_types[id->name];
-                if (t->is_slice || t->is_lambda) {
-                    e.store_reg_mem(Reg::rbp, it->second, Reg::rax);
-                    e.store_reg_mem(Reg::rbp, it->second + 8, Reg::rdx);
-                } else if (t->is_float()) store_xmm0_to_rbp(*this, it->second, t);
-                else {
-                    // Item E ("hot local pinning") write-through: keep the
-                    // pinned register in sync too, IN ADDITION to the
-                    // always-synced stack slot below (Task 4) - never
-                    // instead of it, so every other codegen path that reads
-                    // this local by its stack offset (defers, a later
-                    // outer-scope reference once this loop's pin has been
-                    // cleared, etc.) still sees the correct, current value
-                    // with zero changes needed on the read side. Only ever
-                    // set for eligible scalars (find_pin_candidate's
-                    // filter), so this can't fire for the is_slice/is_float
-                    // branches above.
-                    normalize_rax(t);
-                    if (active_pin && active_pin->name == id->name)
-                        e.mov_reg_reg(active_pin->reg, Reg::rax);
-                    store_rax_to_rbp(*this, it->second);
-                }
+                stored = true;
             } else {
-                // v1.0: prefer ctx.globals_index/types (parallel-compile-safe).
-                // c3: prefer ctx.globals_offsets (typed byte offset) over index*8.
-                const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-                const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-                const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-                if (gidx && gtypes) {
-                    int32_t off = 0; bool found = false;
-                    if (goffsets) {
-                        auto oit = goffsets->find(id->name);
-                        if (oit != goffsets->end()) { off = int32_t(oit->second); found = true; }
+                auto it = locals.find(id->name);
+                if (it != locals.end()) {
+                    const Type* t = local_types[id->name];
+                    if (t->is_slice || t->is_lambda) {
+                        e.store_reg_mem(Reg::rbp, it->second, Reg::rax);
+                        e.store_reg_mem(Reg::rbp, it->second + 8, Reg::rdx);
+                    } else if (t->is_float()) store_xmm0_to_rbp(*this, it->second, t);
+                    else {
+                        // Item E ("hot local pinning") write-through: keep the
+                        // pinned register in sync too, IN ADDITION to the
+                        // always-synced stack slot (never instead of it).
+                        normalize_rax(t);
+                        if (pin_matches(id->name))
+                            e.mov_reg_reg(active_pin->reg, Reg::rax);
+                        store_rax_to_rbp(*this, it->second);
                     }
-                    if (!found) {
-                        auto gi = gidx->find(id->name);
-                        if (gi != gidx->end()) { off = int32_t(gi->second) * 8; found = true; }
-                    }
-                    if (found) {
-                        auto tit = gtypes->find(id->name);
-                        const Type* gt = (tit != gtypes->end()) ? tit->second : nullptr;
-                        if (gt && (gt->is_slice || gt->is_lambda)) {
-                            // A slice ({ptr,len}) / lambda ({slot, env_ptr}) is a
-                            // TWO-WORD value (rax=word0, rdx=word1). Store both
-                            // to the global slot (word0 at off, word1 at off+8).
-                            // Storing only rax (the pre-fix path) lost the
-                            // lambda env_ptr / slice len, so a global lambda's
-                            // env was never rooted + a global slice's len was 0.
-                            store_rax_to_global(*this, ctx.globals_base, off);
-                            store_rdx_to_global(*this, ctx.globals_base, off + 8);
-                        } else if (gt && gt->is_float()) store_xmm0_to_global(*this, ctx.globals_base, off, gt);
-                        else { normalize_rax(gt); store_rax_to_global(*this, ctx.globals_base, off); }
-                    }
+                    stored = true;
                 }
             }
-        } else if (auto* ixt = dynamic_cast<IndexExpr*>(a->target.get())) {
-            // buf[i] = value: value was already eval'd into rax/xmm0 above;
-            // stash it, compute the element address, then store. Mirrors the
-            // IndexExpr *load* path in eval() (element addressing).
-            const Type* bt = ixt->base->ty;
-            const Type* elem = bt && bt->elem ? bt->elem.get() : nullptr;
-            int32_t width = value_bytes(elem, ctx.structs);
-            bool is_f32 = elem && elem->prim == Prim::F32 && !elem->is_slice;
-            bool is_f64 = elem && elem->prim == Prim::F64 && !elem->is_slice;
-            if (is_f32 || is_f64) {
-                // This temporary remains live across the bounds trap, so use
-                // the tracked rsp helper: emit_trap must see the taken edge's
-                // real parity and provide the required eight-byte call padding.
-                e.sub_reg_imm32(Reg::rsp, 8);
-                if (is_f64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0);
-                else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0);
-            } else e.push(Reg::rax);
-            if (auto* bid = dynamic_cast<const Ident*>(ixt->base.get())) {
-                auto bit = locals.find(bid->name);
-                if (bit != locals.end()) {
-                    const Type* lt = local_types[bid->name];
-                    Reg base_reg = Reg::rbp; int32_t base_off = 0; bool ready = false;
-                    bool is_slice_base = false;
-                    if (lt->is_slice) {
-                        eval(*ixt->base);                      // rax=ptr, rdx=len
-                        e.mov_reg_reg(Reg::r10, Reg::rax);
-                        e.mov_reg_reg(Reg::r9, Reg::rdx);      // r9 = len (survives index eval)
-                        base_reg = Reg::r10; base_off = 0; ready = true; is_slice_base = true;
-                    } else if (lt->array_len > 0) {
-                        base_reg = Reg::rbp; base_off = bit->second; ready = true;
-                    }
-                    if (ready) {
-                        eval(*ixt->index);                     // rax = index
-                        // Bounds check (Part 1) - a bad WRITE is exactly as
-                        // dangerous as a bad read, so this mirrors the
-                        // IndexExpr load path above exactly: a slice always
-                        // gets a genuine runtime check (its length is
-                        // runtime-only even for a constant index); a fixed
-                        // array with a compile-time-constant index was
-                        // already range-checked by sema (out-of-range is a
-                        // compile error there, never reaching this code) and
-                        // needs no check at all; everything else (a
-                        // non-constant index against a fixed array) gets a
-                        // genuine check. The value-to-store stashed on the
-                        // stack just above (push rax / [rsp]=xmm0) survives
-                        // the trap call's own balanced sub/add rsp untouched.
-                        if (is_slice_base) {
-                            e.mov_reg_reg(Reg::rcx, Reg::rax);
-                            emit_bounds_check_reg(Reg::rcx, Reg::r9);
-                        } else if (!ixt->index_is_const) {
-                            e.mov_reg_reg(Reg::rcx, Reg::rax);
-                            emit_bounds_check_imm(Reg::rcx, int64_t(bt->array_len));
-                        }
-                        if (width > 1) {
-                            e.mov_reg_imm64(Reg::rcx, int64_t(width));
-                            e.imul_reg_reg(Reg::rax, Reg::rcx);
-                        }
-                        e.mov_reg_reg(Reg::r11, base_reg);
-                        e.add_reg_reg(Reg::r11, Reg::rax);     // r11 = element address
-                        if (is_f32 || is_f64) {
-                            if (is_f64) e.movsd_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
-                            else e.movss_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
-                            e.add_reg_imm32(Reg::rsp, 8);
-                            if (is_f64) e.movsd_mem_xmm(Reg::r11, base_off, Xmm::xmm1);
-                            else e.movss_mem_xmm(Reg::r11, base_off, Xmm::xmm1);
-                        } else {
-                            e.pop(Reg::rax);
-                            e.store_rax_elem(Reg::r11, base_off, width);
-                        }
-                        return;
-                    }
-                }
-            }
-            // base wasn't a recognized local: drop the stashed value cleanly
-            if (is_f32 || is_f64) e.add_reg_imm32(Reg::rsp, 8);
-            else e.pop(Reg::rax);
-        } else if (auto* flt = dynamic_cast<FieldExpr*>(a->target.get())) {
-            // p.x = value: value already eval'd into rax/xmm0 above. The
-            // field's address is fixed at compile time (local's frame offset
-            // + field's struct offset), so no index computation is needed.
-            if (auto* bid = dynamic_cast<const Ident*>(flt->base.get())) {
-                auto bit = locals.find(bid->name);
-                if (bit != locals.end() && ctx.structs) {
-                    const Type* bt = local_types[bid->name];
-                    auto sit = bt && !bt->struct_name.empty() ? ctx.structs->find(bt->struct_name) : ctx.structs->end();
-                    if (sit != ctx.structs->end()) {
-                        auto fit = sit->second.fields.find(flt->field);
-                        if (fit != sit->second.fields.end()) {
-                            int32_t addr_off = bit->second + fit->second.offset;
-                            const Type* ft = fit->second.ty;
-                            if (ft->prim == Prim::F64 && !ft->is_slice) e.movsd_mem_xmm(Reg::rbp, addr_off, Xmm::xmm0);
-                            else if (ft->prim == Prim::F32 && !ft->is_slice) e.movss_mem_xmm(Reg::rbp, addr_off, Xmm::xmm0);
-                            else if (ft->is_slice) {
-                                e.store_reg_mem(Reg::rbp, addr_off, Reg::rax);
-                                e.store_reg_mem(Reg::rbp, addr_off + 8, Reg::rdx);
-                            } else if (ft->struct_name.empty() || !ctx.structs || !ctx.structs->count(ft->struct_name)) {
-                                e.store_rax_elem(Reg::rbp, addr_off, value_bytes(ft, ctx.structs));
-                            }
-                        }
-                    }
-                }
+        }
+        if (!stored) {
+            // global Ident, field, element: one Place-based store at the
+            // target's exact width (K3), with the top-level slice-global
+            // relative encoding (F63/K2) applied in store_place_value.
+            Place p;
+            if (static_place(*a->target, p)) {
+                store_place_value(p);
+            } else {
+                // The address computation (an index, a call in an index, a
+                // struct-returning base) clobbers every volatile register:
+                // park the value in a 16-byte stack temporary across it.
+                const bool fl = tt && tt->is_float();
+                const bool two = tt && (tt->is_slice || tt->is_lambda);
+                e.sub_reg_imm32(Reg::rsp, 16);
+                if (fl) { if (tt->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0); }
+                else { e.store_reg_mem(Reg::rsp, 0, Reg::rax); if (two) e.store_reg_mem(Reg::rsp, 8, Reg::rdx); }
+                if (!emit_place(*a->target, p)) cg_fail("unsupported assignment target");
+                if (fl) { if (tt->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm0, Reg::rsp, 0); }
+                else { e.load_reg_mem(Reg::rax, Reg::rsp, 0); if (two) e.load_reg_mem(Reg::rdx, Reg::rsp, 8); }
+                e.add_reg_imm32(Reg::rsp, 16);
+                store_place_value(p);
             }
         }
         if (a->postfix) {
             // The updated value is now committed; derive the old result from
-            // the new value without evaluating target/value again.
+            // the new value without evaluating target/value again. (Every
+            // target kind reaches here, so the postfix push above is always
+            // balanced - the former IndexExpr-target early return leaked 8
+            // bytes of stack per `a[i]++`.)
             const Type* t=a->target->ty;
             if (t && t->is_float()) {
                 bool f64=t->prim==Prim::F64;
                 if(f64)e.movsd_xmm_xmm(Xmm::xmm0,Xmm::xmm2);else e.movss_xmm_xmm(Xmm::xmm0,Xmm::xmm2);
                 double one=1.0; uint64_t db; float onef=1.0f; uint32_t fb;
-                if(f64){std::memcpy(&db,&one,8);e.mov_reg_imm64(Reg::rax,int64_t(db));e.byte(0x66);e.byte(0x48);e.byte(0x0F);e.byte(0x6E);e.byte(0xC8);}
-                else{std::memcpy(&fb,&onef,4);e.mov_reg_imm64(Reg::rax,int64_t(fb));e.byte(0x66);e.byte(0x0F);e.byte(0x6E);e.byte(0xC8);}
+                if(f64){std::memcpy(&db,&one,8);mov_imm64(Reg::rax,int64_t(db));e.byte(0x66);e.byte(0x48);e.byte(0x0F);e.byte(0x6E);e.byte(0xC8);}
+                else{std::memcpy(&fb,&onef,4);mov_imm64(Reg::rax,int64_t(fb));e.byte(0x66);e.byte(0x0F);e.byte(0x6E);e.byte(0xC8);}
                 if(*a->compound==BinExpr::Op::Add){if(f64)e.subsd_xmm(Xmm::xmm0,Xmm::xmm1);else e.subss_xmm(Xmm::xmm0,Xmm::xmm1);}
                 else {if(f64)e.addsd_xmm(Xmm::xmm0,Xmm::xmm1);else e.addss_xmm(Xmm::xmm0,Xmm::xmm1);}
             } else {
@@ -3405,456 +4121,19 @@ void CG::eval(const Expr& ex) {
     if (auto* c = dynamic_cast<const CallExpr*>(&ex)) {
         // Compile-time-folded assert_eq_* (sema.cpp's CallExpr check): both
         // arguments were compile-time constants that compared equal, so
-        // sema already proved this call can never trap. Emit NOTHING at all
-        // - zero runtime cost, matching the efficiency ask - not even the
-        // argument-evaluation code, since every arg here is by construction
-        // a compile-time constant with no side effects to preserve. (A
-        // mismatched constant pair never reaches codegen in the first place:
-        // sema turns that into a compile error instead (see CallExpr::elided
-        // in ast.hpp and the assert_eq_* folding in sema.cpp's CallExpr case).
+        // sema already proved this call can never trap. Emit NOTHING.
         if (c->elided) return;
-        // #20 lambda call: `f(args)` where f is a lambda-typed value {slot,
-        // env_ptr}. Load the 16-byte value, prepend env_ptr as the hidden
-        // first arg (the synthetic fn's __env param), then stash the user
-        // args, validate the slot via the call-target guard, + dispatch via
-        // `call [dispatch_base + slot*8]`. (No receiver for a lambda call —
-        // sema only sets is_lambda_call for a bare-name lambda local.)
-        if (c->is_lambda_call) {
-            // eval the lambda target -> rax=slot, rdx=env_ptr (the slice ABI).
-            eval(*c->lambda_target);
-            // We need the slot (rax) + env_ptr (rdx) to survive the arg stash
-            // + depth check. Stash both into the arg-temp region FIRST. The
-            // stash layout uses CUMULATIVE per-argument word counts (a slice or
-            // lambda arg occupies 2 words; a registered struct occupies
-            // ceil(size/8) words — see words_for_type), NOT c->args.size(), so a
-            // multiword argument never overlaps the next argument or the saved
-            // logical slot. This mirrors the normal call path's
-            // add_operand/next_slot scheme exactly (proven correct for mixed
-            // GP/XMM, slice, lambda, struct, and stack-passed args):
-            //   [rsp+0 .. stash_size)     = arg words (env_ptr word 0, then each
-            //                               user arg at its cumulative word slot)
-            //   [rsp+stash_size]          = slot scratch (in the Win64 shadow's
-            //                               first 8 bytes; reloaded before call)
-            //   [rsp+stash_size+32 ..+out] = 32-byte shadow, then outgoing
-            //                               stack args (words 4+)
-            struct LOperand { const Expr* e; const Type* ty; int32_t slot0; int words; bool is_struct; };
-            std::vector<LOperand> lops;
-            int32_t next_slot = 0;
-            // env_ptr is word 0 (the hidden __env param, always 1 integer word).
-            lops.push_back({nullptr, nullptr, next_slot, 1, false});
-            next_slot += 1;
-            auto add_loperand = [&](const Expr* oe) {
-                const Type* t = oe->ty;
-                int w = words_for_type(t, ctx.structs);
-                bool is_struct = t && !t->struct_name.empty() && ctx.structs && ctx.structs->count(t->struct_name) != 0;
-                lops.push_back({oe, t, next_slot, w, is_struct});
-                next_slot += w;
-            };
-            for (auto& a : c->args) add_loperand(a.get());
-            int n = next_slot;                  // total physical word count
-            int32_t stash_size = n * 8;         // env_ptr + all user arg words
-            // The slot scratch lives in the FIRST 8 bytes of the Win64 shadow
-            // space (immediately past the arg stash), NOT as a separate word
-            // between the stash and the shadow. A separate scratch word would
-            // shift the outgoing stack args by 8 bytes relative to where the
-            // CALLEE's param-spill reads them (spill_word expects outgoing
-            // args at [rbp+48+stash_size+(w-4)*8] = caller rsp + stash_size +
-            // 32 + (w-4)*8, i.e. shadow immediately after the stash, outgoing
-            // immediately after the 32-byte shadow). The slot is reloaded
-            // BEFORE the call (for the guard + keyed resolve), so the callee
-            // reusing its shadow after the call never clobbers a live value.
-            int32_t slot_off = stash_size;      // slot scratch (shadow byte 0)
-            int32_t outgoing = std::max(0, n - 4) * 8;
-            int32_t total = round16(stash_size + 32 + outgoing);
-            e.sub_reg_imm32(Reg::rsp, total);
-            // stash env_ptr at [rsp+0], slot at [rsp+slot_off]
-            e.store_reg_mem(Reg::rsp, 0, Reg::rdx);                // env_ptr -> word 0
-            e.store_reg_mem(Reg::rsp, slot_off, Reg::rax);         // slot -> scratch
-            // stash each user arg operand to its cumulative word slot(s)
-            for (size_t li = 1; li < lops.size(); ++li) {
-                const auto& op = lops[li];
-                int32_t off = op.slot0 * 8;
-                if (op.is_struct) {
-                    auto sit = (op.ty && !op.ty->struct_name.empty() && ctx.structs)
-                               ? ctx.structs->find(op.ty->struct_name) : ctx.structs->end();
-                    if (sit != ctx.structs->end())
-                        stash_struct_arg(op.e, op.ty, off, sit->second);
-                } else {
-                    eval(*op.e);
-                    if (op.words == 2) {
-                        // slice/lambda: rax=word0, rdx=word1 (the slice ABI)
-                        e.store_reg_mem(Reg::rsp, off, Reg::rax);
-                        e.store_reg_mem(Reg::rsp, off + 8, Reg::rdx);
-                    } else if (op.ty && op.ty->is_float()) {
-                        if (op.ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, off, Xmm::xmm0);
-                        else e.movss_mem_xmm(Reg::rsp, off, Xmm::xmm0);
-                    } else {
-                        e.store_reg_mem(Reg::rsp, off, Reg::rax);
-                    }
-                }
-            }
-            // per-word float width (env_ptr/slice/struct words are always int)
-            std::vector<bool> word_is_float(size_t(n), false), word_is_f64(size_t(n), false);
-            for (const auto& op : lops)
-                if (op.words == 1 && !op.is_struct && op.ty && op.ty->is_float()) {
-                    word_is_float[size_t(op.slot0)] = true;
-                    word_is_f64[size_t(op.slot0)] = op.ty->prim == Prim::F64;
-                }
-            // reload the slot into rax, run the provenance guard BEFORE placing
-            // args in registers (the guard clobbers rcx + r11; args are stashed
-            // on the stack + reloaded into regs AFTER the guard, like the normal
-            // indirect-call path).
-            emit_depth_check();
-            e.load_reg_mem(Reg::rax, Reg::rsp, slot_off);          // reload slot
-            emit_call_target_guard();
-            // Red 6: keyed same-module lambda call resolution. After the guard,
-            // rax = the logical slot (survives the guard). Resolve it through
-            // ember_resolve_keyed_dispatch(record, slot, r15) → r11 = entry.
-            const bool keyed_lambda =
-                ctx.keyed_dispatch && ctx.keyed_dispatch->module_record;
-            if (keyed_lambda) {
-                emit_keyed_resolve(0, /*logical_slot_in_rax=*/true);
-            }
-            // place words 0..3 into registers. word 0 = env_ptr (always int).
-            static const Reg int_regs[4] = {Reg::rcx, Reg::rdx, Reg::r8, Reg::r9};
-            static const Xmm flt_regs[4] = {Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3};
-            for (int w = 0; w < n && w < 4; ++w) {
-                int32_t off = w * 8;
-                if (word_is_float[size_t(w)]) {
-                    if (word_is_f64[size_t(w)]) e.movsd_xmm_mem(flt_regs[w], Reg::rsp, off);
-                    else e.movss_xmm_mem(flt_regs[w], Reg::rsp, off);
-                } else {
-                    e.load_reg_mem(int_regs[w], Reg::rsp, off);
-                }
-            }
-            // words 4+ -> outgoing stack args (immediately after the 32-byte
-            // shadow, so the callee's param-spill reads them at the Win64-
-            // standard [rbp+48+stash_size+(w-4)*8] offset)
-            for (int w = 4; w < n; ++w) {
-                int32_t src = w * 8;
-                int32_t dst = stash_size + 32 + (w - 4) * 8;
-                if (word_is_float[size_t(w)]) {
-                    if (word_is_f64[size_t(w)]) { e.movsd_xmm_mem(Xmm::xmm4, Reg::rsp, src); e.movsd_mem_xmm(Reg::rsp, dst, Xmm::xmm4); }
-                    else { e.movss_xmm_mem(Xmm::xmm4, Reg::rsp, src); e.movss_mem_xmm(Reg::rsp, dst, Xmm::xmm4); }
-                } else {
-                    e.load_reg_mem(Reg::rax, Reg::rsp, src);
-                    e.store_reg_mem(Reg::rsp, dst, Reg::rax);
-                }
-            }
-            // r11 = [dispatch_base + slot*8]; call r11.
-            // Red 6: keyed lambda — the entry is already in r11 (resolved above,
-            // before arg placement clobbered rax). Legacy lambda — RELOAD the
-            // slot into rax here (the outgoing-args loop above used rax as a
-            // scratch copy register, so the slot reloaded for the guard is no
-            // longer live in rax). The slot is still intact at [rsp+slot_off]
-            // (the shadow's first 8 bytes; no arg/outgoing store touches it).
-            if (keyed_lambda) {
-                e.call_reg(Reg::r11);
-            } else {
-                e.load_reg_mem(Reg::rax, Reg::rsp, slot_off);   // reload slot (rax was scratched)
-                e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
-                e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);  // lea r11, [r11 + rax*8]
-                e.load_reg_mem(Reg::r11, Reg::r11, 0);               // mov r11, [r11] (entry)
-                e.call_reg(Reg::r11);
-            }
-            emit_depth_leave();
-            e.add_reg_imm32(Reg::rsp, total);
-            if (ex.ty && ex.ty->is_int()) normalize_rax(ex.ty);
-            if (non_serializable_reason.empty())
-                non_serializable_reason = "lambda call requires process-local allowlist storage";
+        if (is_registered_struct_ty(c->ty)) {
+            // F24: a struct-returning call in a statement / scalar position
+            // (e.g. a bare `h(a, b);` through a fn handle or lambda) still
+            // gets a real destination - never a garbage hidden pointer.
+            const int32_t tmp = alloc_struct_temp(c->ty);
+            e.lea_reg_mem_disp(Reg::rax, Reg::rbp, tmp);
+            eval_struct_returning_call(*c);
+            e.lea_reg_mem_disp(Reg::rax, Reg::rbp, tmp);
             return;
         }
-        // Stash args on the STACK (rsp-relative, sub rsp per call) so nested calls
-        // (e.g. ackermann(m-1, ackermann(m, n-1))) get a fresh region each - a
-        // fixed rbp-relative arg_temps region would let an inner call clobber the
-        // outer's stashed args. Layout: [rsp+0..n*8] = arg stash,
-        // [rsp+n*8..+32] = shadow space, [rsp+n*8+32+(i-4)*8] = outgoing args 5+.
-        // Method-call sugar: receiver is arg[0] (stashed first), c->args follow.
-        //
-        // Each logical operand occupies 1 "word" (8 bytes) EXCEPT a slice-typed
-        // one (2 words: ptr, len - matching how a native declares a slice<u8>
-        // ember param as two separate C++ params, e.g. print_str(uint8_t* p,
-        // int64_t len)) or a registered-struct-typed one (ceil(size/8) words,
-        // copied directly from its source local - see words_for_type). Word
-        // index determines the physical register (int_regs[w] or flt_regs[w]
-        // depending on that word's own type), exactly like the real Win64 ABI
-        // resolves param slots.
-        struct Operand { const Expr* e; const Type* ty; int32_t slot0; int words; bool is_struct; };
-        std::vector<Operand> ops;
-        int32_t next_slot = 0;
-        auto add_operand = [&](const Expr* oe) {
-            const Type* t = oe->ty;
-            int w = words_for_type(t, ctx.structs);
-            bool is_struct = t && !t->struct_name.empty() && ctx.structs && ctx.structs->count(t->struct_name) != 0;
-            ops.push_back({oe, t, next_slot, w, is_struct});
-            next_slot += w;
-        };
-        if (c->receiver) add_operand(c->receiver.get());
-        for (auto& a : c->args) add_operand(a.get());
-        int n = next_slot; // total word count
-        int32_t stash_size = n * 8;
-        // v1.0 Tier 2 indirect call (plan §5.1): reserve a scratch word for the
-        // runtime handle so it survives the arg stash + emit_depth_check (which
-        // clobbers rax in non-B1 mode — the handle reload comes AFTER it, per the
-        // advisor's correction). The handle word lives at [rsp+stash_size], past
-        // all arg slots [0..n*8-1]; shadow space shifts to stash_size+8, outgoing
-        // args to stash_size+8+32+...
-        int32_t handle_word = c->is_indirect ? 8 : 0;
-        int32_t outgoing = std::max(0, n - 4) * 8;
-        int32_t total = round16(stash_size + handle_word + 32 + outgoing);
-        // ---- indirect call ONLY: eval the target, run the provenance guard ----
-        // BEFORE `sub rsp` (rcx/r11 are free here; the guard clobbers them but no
-        // args are in regs yet). rax = the validated handle on return.
-        if (c->is_indirect) {
-            eval(*c->indirect_target);   // rax = handle (a &fn literal, a fn-typed var, or a native return)
-            emit_call_target_guard();    // validates rax against the allowlist; traps if bad; rax survives
-        }
-        e.sub_reg_imm32(Reg::rsp, total);
-        // ---- indirect call: stash the handle at [rsp+stash_size] BEFORE the arg
-        // eval loop (args don't touch that offset — it's past all arg slots) ----
-        if (c->is_indirect) {
-            e.byte(0x48); e.byte(0x89); e.byte(0x84); e.byte(0x24); e.imm32(stash_size);  // mov [rsp+stash_size], rax
-        }
-        // eval + stash each operand to its word slot(s)
-        for (auto& op : ops) {
-            int32_t off = op.slot0 * 8;
-            if (op.is_struct) {
-                // struct-by-value: sema (check_struct_arg_shape) permits a bare
-                // local Ident, a struct literal of the param struct, or a call
-                // returning the param struct. stash_struct_arg materializes the
-                // literal/call forms into a fresh per-arg temp frame slot first
-                // (sized into the frame by count_struct_temps_block), then
-                // copies the EXACT byte extent (not a rounded-up word count -
-                // see copy_bytes) into the stash region, rather than eval()'ing
-                // a single register value (a multi-word struct has no such
-                // single-register form).
-                auto sit = (op.ty && !op.ty->struct_name.empty() && ctx.structs) ? ctx.structs->find(op.ty->struct_name) : ctx.structs->end();
-                if (sit != ctx.structs->end())
-                    stash_struct_arg(op.e, op.ty, off, sit->second);
-            } else {
-                eval(*op.e);
-                if (op.words == 2) {
-                    // slice: rax=ptr, rdx=len (see eval()'s Ident/StringLit cases)
-                    e.store_reg_mem(Reg::rsp, off, Reg::rax);
-                    e.store_reg_mem(Reg::rsp, off + 8, Reg::rdx);
-                } else if (op.ty && op.ty->is_float()) {
-                    if(op.ty->prim==Prim::F64)e.movsd_mem_xmm(Reg::rsp,off,Xmm::xmm0);else e.movss_mem_xmm(Reg::rsp,off,Xmm::xmm0);
-                } else {
-                    e.byte(0x48); e.byte(0x89); e.byte(0x84); e.byte(0x24); e.imm32(off);
-                }
-            }
-        }
-        // per-word float width (a slice's/struct's words are always integer)
-        std::vector<bool> word_is_float(size_t(n), false), word_is_f64(size_t(n), false);
-        for (auto& op : ops) if (op.words==1 && !op.is_struct && op.ty && op.ty->is_float()) {
-            word_is_float[size_t(op.slot0)]=true; word_is_f64[size_t(op.slot0)]=op.ty->prim==Prim::F64;
-        }
-        // place words 0..3 into regs — with Win64 hidden-pointer ABI for
-        // >8-byte struct args to NATIVE calls. The Win64 ABI passes a >8-byte
-        // struct by hidden pointer (caller allocates, passes ptr in the arg
-        // register). The current codegen stashes the struct bytes at [rsp+slot*8];
-        // for native calls with >8-byte struct args, we load a POINTER to the
-        // stash location into the register instead of the struct's words, and
-        // shift subsequent args to account for the struct collapsing to 1 slot.
-        static const Reg int_regs[4] = {Reg::rcx, Reg::rdx, Reg::r8, Reg::r9};
-        static const Xmm flt_regs[4] = {Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3};
-        // Build the physical slot mapping for native calls with >8-byte structs.
-        // For non-native calls (script-to-script), ember's private ABI passes
-        // words directly (no hidden pointer), so the mapping is identity.
-        struct PhysSlot { int logical_word; bool is_struct_ptr; int32_t struct_byte_off; };
-        std::vector<PhysSlot> phys_slots;
-        if (c->is_native) {
-            int phys_pos = 0;
-            for (auto& op : ops) {
-                int32_t struct_size = 0;
-                if (op.is_struct && op.ty && ctx.structs) {
-                    auto it = ctx.structs->find(op.ty->struct_name);
-                    if (it != ctx.structs->end()) struct_size = it->second.size;
-                }
-                if (struct_size > 8) {
-                    // >8-byte struct: collapses to 1 physical slot (pointer).
-                    phys_slots.push_back({phys_pos, true, op.slot0 * 8});
-                    phys_pos++;
-                    // Skip the remaining words of this struct (they're inside
-                    // the struct, not separate arg slots).
-                } else {
-                    for (int w = 0; w < op.words; ++w) {
-                        phys_slots.push_back({phys_pos, false, 0});
-                        phys_pos++;
-                    }
-                }
-            }
-        } else {
-            // Non-native: identity mapping (each word is one physical slot).
-            for (int w = 0; w < n; ++w)
-                phys_slots.push_back({w, false, 0});
-        }
-        int n_phys = int(phys_slots.size());
-        // Red 6: keyed same-module resolution. For a keyed direct or indirect
-        // (non-native, non-cross-module) call, resolve the logical slot through
-        // ember_resolve_keyed_dispatch(record, logical_slot, r15) BEFORE placing
-        // args into registers (the resolver clobbers rcx/rdx/r8). The entry
-        // lands in r11, which survives the arg register placement below.
-        const bool keyed_same_module =
-            ctx.keyed_dispatch && ctx.keyed_dispatch->module_record &&
-            !c->is_native && c->module_alias.empty();
-        // Red 7: keyed cross-module resolution. A keyed caller calling a KEYED
-        // target resolves the target's current record at call time using the
-        // caller's r15. The target is keyed iff cross_module_target_mode == 1.
-        // This is emitted BEFORE arg placement (the resolver clobbers rcx/rdx/r8),
-        // mirroring the same-module keyed resolve. A keyed caller calling an
-        // IDENTITY target (mode == 0) takes the legacy registry-hop path below
-        // (the keyed caller has r15 but does not use it for the identity target).
-        const bool keyed_cross_module =
-            ctx.keyed_dispatch && !c->is_native && !c->module_alias.empty() &&
-            !c->cross_module_unresolved && c->cross_module_target_mode == 1 &&
-            ctx.module_dispatch_records_base != 0;
-        if (keyed_same_module) {
-            emit_depth_check();
-            if (c->is_indirect) {
-                // Red 7: a keyed caller's indirect call may hold an intra OR
-                // cross-module handle. emit_keyed_indirect_resolve branches on
-                // bit 63 at runtime and resolves through the correct record
-                // (same-module for intra, target's current record for cross).
-                // This requires the dispatch_records_base for cross handles.
-                if (ctx.module_dispatch_records_base != 0 &&
-                    ctx.module_handle_records_base != 0) {
-                    emit_keyed_indirect_resolve(stash_size);
-                } else {
-                    e.load_reg_mem(Reg::rax, Reg::rsp, stash_size);
-                    emit_keyed_resolve(0, /*logical_slot_in_rax=*/true);
-                }
-            } else {
-                emit_keyed_resolve(uint32_t(c->script_slot), /*logical_slot_in_rax=*/false);
-            }
-        } else if (keyed_cross_module) {
-            emit_depth_check();
-            emit_keyed_cross_module_resolve(uint32_t(c->cross_module_id),
-                                            uint32_t(c->cross_module_slot));
-        }
-        // Load physical slots 0..3 into registers.
-        for (int p = 0; p < n_phys && p < 4; ++p) {
-            const auto& ps = phys_slots[size_t(p)];
-            if (ps.is_struct_ptr) {
-                // Load a pointer to the struct's stash location into the register.
-                // lea reg, [rsp+disp] via mov+add (no simple lea_reg_mem in the emitter).
-                e.mov_reg_reg(int_regs[p], Reg::rsp);
-                e.add_reg_imm32(int_regs[p], ps.struct_byte_off);
-            } else {
-                int w = ps.logical_word;
-                int32_t off = w * 8;
-                if (word_is_float[size_t(w)]) {
-                    if(word_is_f64[size_t(w)])e.movsd_xmm_mem(flt_regs[p],Reg::rsp,off);else e.movss_xmm_mem(flt_regs[p], Reg::rsp, off);
-                } else {
-                    e.load_reg_mem(int_regs[p], Reg::rsp, off);
-                }
-            }
-        }
-        // Physical slots 4+ -> outgoing stack args.
-        for (int p = 4; p < n_phys; ++p) {
-            const auto& ps = phys_slots[size_t(p)];
-            int32_t dst = stash_size + handle_word + 32 + (p - 4) * 8;
-            if (ps.is_struct_ptr) {
-                e.mov_reg_reg(Reg::rax, Reg::rsp);
-                e.add_reg_imm32(Reg::rax, ps.struct_byte_off);
-                e.store_reg_mem(Reg::rsp, dst, Reg::rax);
-            } else {
-                int32_t src = ps.logical_word * 8;
-                e.load_reg_mem(Reg::rax, Reg::rsp, src);
-                e.store_reg_mem(Reg::rsp, dst, Reg::rax);
-            }
-        }
-        if (c->is_native) {
-            // mov rax, native target; call rax, with combined depth accounting
-            emit_counted_named_native(c->native_fn, c->native_binding_name, "native call");
-        } else if (!c->module_alias.empty()) {
-            // v0.5 cross-module call (mod::fn): kind-2 registry-hop sequence.
-            // Red 7: if the caller is keyed and the target is keyed, the
-            // resolve already happened before arg placement
-            // (emit_keyed_cross_module_resolve left the entry in r11). Just
-            // call r11 + depth leave. If the caller is keyed and the target
-            // is identity, OR the caller is legacy and the target is identity,
-            // the legacy registry-hop (emit_cross_module_call) dispatches via
-            // the target's raw table. A legacy caller to a keyed target is
-            // rejected inside emit_cross_module_call (emits a trap).
-            if (keyed_cross_module) {
-                e.call_reg(Reg::r11);
-                emit_depth_leave();
-            } else {
-                emit_depth_check();
-                emit_cross_module_call(*c);
-                emit_depth_leave();
-            }
-        } else if (c->is_indirect) {
-            if (non_serializable_reason.empty())
-                non_serializable_reason = "function-reference call requires process-local allowlist storage";
-            // Red 6: keyed same-module indirect call — the resolve already
-            // happened before arg placement (emit_keyed_resolve left the entry
-            // in r11). Just call r11 + depth leave. Legacy path below.
-            if (keyed_same_module) {
-                e.call_reg(Reg::r11);
-                emit_depth_leave();
-            } else {
-            // v1.0 Tier 2 first-class call (docs/planning/plan_FUNCTION_REFS.md §5.1): dispatch
-            // through the runtime handle. emit_depth_check may clobber rax
-            // (non-B1 mode), so RELOAD the handle from [rsp+stash_size] AFTER it
-            // (the advisor's ordering correction), then lea+load+call the slot.
-            //
-            // v1.0 Tier 2 cross-module handles: if the records table is configured,
-            // test bit 63 of the reloaded handle. A cross-module handle (bit 63
-            // set) routes to emit_cross_module_indirect_dispatch, which validates
-            // against the target module's allowlist + dispatches via that
-            // module's table; an intra-module handle (bit 63 clear) takes the
-            // existing lea+load path. Both converge on `call r11`. When the
-            // records table is NOT configured, only the intra path is emitted
-            // (byte-identical to the pre-cross-module code) — a cross-module
-            // handle already trapped at the guard's intra range check.
-            emit_depth_check();                        // v0.4 stack-depth guard (SAFETY §4)
-            e.load_reg_mem(Reg::rax, Reg::rsp, stash_size);  // reload handle AFTER depth check
-            if (ctx.module_handle_records_base != 0) {
-                Label cross = e.alloc_label(), after = e.alloc_label();
-                // bt rax, 63: REX.W 0F BA /4 ib (sets CF=bit63)
-                e.byte(0x48); e.byte(0x0F); e.byte(0xBA); e.byte(0xE0); e.byte(0x3F);
-                e.jcc(Cond::b, cross);                 // bit 63 set -> cross-module dispatch
-                // intra: r11 = [dispatch_base + handle*8]
-                e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
-                e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);  // lea r11, [r11 + rax*8]
-                e.load_reg_mem(Reg::r11, Reg::r11, 0);               // mov r11, [r11] (entry)
-                e.jmp(after);
-                e.bind(cross);
-                emit_cross_module_indirect_dispatch();   // validates + sets r11 = target entry (or traps)
-                e.bind(after);
-                e.call_reg(Reg::r11);                                // call r11 (common)
-            } else {
-                e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
-                e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);  // lea r11, [r11 + rax*8]
-                e.load_reg_mem(Reg::r11, Reg::r11, 0);               // mov r11, [r11] (load the entry)
-                e.call_reg(Reg::r11);                                  // call r11
-            }
-            emit_depth_leave();
-            } // end legacy indirect
-        } else {
-            // Red 6: keyed same-module direct call — the resolve already
-            // happened before arg placement (emit_keyed_resolve left the entry
-            // in r11). Just call r11 + depth leave. Legacy path below.
-            if (keyed_same_module) {
-                e.call_reg(Reg::r11);
-                emit_depth_leave();
-            } else {
-            // call [dispatch_base + slot*8] - dispatch-table base is a
-            // relocatable imm64 (docs/BUNDLING_AND_EM_MODULES.md Section 2.4): emit 8 zero
-            // placeholders + a DispatchTableBase AbsFixup; compile_func fills
-            // the placeholder with ctx.dispatch_base after emit (byte-identical
-            // to the old raw mov_reg_imm64).
-            emit_depth_check();                        // v0.4 stack-depth guard (SAFETY §4)
-            e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
-            e.call_mem(Reg::r11, int32_t(c->script_slot) * 8);
-            emit_depth_leave();
-            } // end legacy direct
-        }
-        e.add_reg_imm32(Reg::rsp, total);
-        // Normalize narrow integer returns at every call boundary.
-        if (ex.ty && ex.ty->is_int()) normalize_rax(ex.ty);
+        emit_call(*c, 0);
         return;
     }
     if (auto* lit = dynamic_cast<const StringLit*>(&ex)) {
@@ -3874,7 +4153,7 @@ void CG::eval(const Expr& ex) {
         // r11 = enc source (volatile), r10 = dest (volatile), al = scratch
         // byte (volatile), then rax = dest ptr, rdx = len. No callee-saved
         // register is touched.
-        if (lit->encrypted && lit->baked_key != 0) {
+        if (string_lit_frame_copy(*lit)) {
             // Allocate the temp frame slot at this use site. eval is called once
             // per AST node at compile time; the emitted XOR runs per runtime use
             // (e.g. per loop iteration). A literal used textually twice is two
@@ -3885,7 +4164,8 @@ void CG::eval(const Expr& ex) {
             // within the already-sized frame.
             const int32_t slot_off = alloc_str_temp(lit->baked_len);
             const int64_t len = lit->baked_len;
-            const uint8_t key = lit->baked_key;
+            // key 0 (plaintext literal, R12): the same loop as a plain copy.
+            const uint8_t key = (lit->encrypted && lit->baked_key != 0) ? lit->baked_key : uint8_t(0);
             // r11 = enc source (rodata base + string_off)
             e.mov_reg_imm64_external(Reg::r11, AbsFixup::FunctionRodataBase, string_off);
             // r10 = rbp; sub r10, slot_off  -> r10 = frame slot address
@@ -3909,8 +4189,8 @@ void CG::eval(const Expr& ex) {
                     // mov al, [r11 + disp32] ->  0x41, 0x8A, 0x83, disp32 (4 bytes LE)
                     e.byte(0x41); e.byte(0x8A); e.byte(0x83); e.imm32(int32_t(i));
                 }
-                // xor al, imm8          ->  0x34, key
-                e.byte(0x34); e.byte(key);
+                // xor al, imm8          ->  0x34, key (omitted for a plain copy)
+                if (key != 0) { e.byte(0x34); e.byte(key); }
                 if (!disp32) {
                     // mov [r10 + disp8], al ->  0x41, 0x88, 0x42, disp8
                     e.byte(0x41); e.byte(0x88); e.byte(0x42); e.byte(uint8_t(i));
@@ -3927,13 +4207,13 @@ void CG::eval(const Expr& ex) {
                 // slot), so the post-loop rax must RE-DERIVE the slot base from rbp
                 // (NOT use r10). The unrolled path doesn't have this issue (it uses
                 // [r10+i] displacements and never mutates r10).
-                e.mov_reg_imm64(Reg::rcx, len);
+                mov_imm64(Reg::rcx, len);
                 Label loop = e.alloc_label();
                 e.bind(loop);
                 // mov al, [r11]        ->  REX.B 0x41, 0x8A, modrm(11,000,011)=0x03
                 e.byte(0x41); e.byte(0x8A); e.byte(0x03);
-                // xor al, key          ->  0x34, key
-                e.byte(0x34); e.byte(key);
+                // xor al, key          ->  0x34, key (omitted for a plain copy)
+                if (key != 0) { e.byte(0x34); e.byte(key); }
                 // mov [r10], al        ->  REX.B 0x41, 0x88, modrm(11,000,010)=0x02
                 e.byte(0x41); e.byte(0x88); e.byte(0x02);
                 // inc r11              ->  REX.WB 0x49, 0xFF, modrm(11,000,011)=0xC3
@@ -3956,17 +4236,18 @@ void CG::eval(const Expr& ex) {
             // never mutated, so rax = r10 is the base. For the runtime-loop path
             // r10 was incremented `len` times (points past the slot), so re-derive
             // the base from rbp instead of using the now-advanced r10.
-            if (lit->encrypted && lit->baked_key != 0 && lit->baked_len > 256) {
+            if (len > 256) {
                 e.mov_reg_reg(Reg::rax, Reg::rbp);
                 e.sub_reg_imm32(Reg::rax, -slot_off);  // rax = rbp - slot_off = slot base
             } else {
                 e.mov_reg_reg(Reg::rax, Reg::r10);
             }
-            e.mov_reg_imm64(Reg::rdx, len);
+            mov_imm64(Reg::rdx, len);
         } else {
-            // unencrypted: raw pointer (backward compat / key=0)
+            // read-only use (empty literal, or a key-0 literal handed straight
+            // to the implicit `string` conversion): raw rodata pointer.
             e.mov_reg_imm64_external(Reg::rax, AbsFixup::FunctionRodataBase, string_off);
-            e.mov_reg_imm64(Reg::rdx, lit->baked_len);
+            mov_imm64(Reg::rdx, lit->baked_len);
         }
         // Implicit conversion to a `string` handle (see sema.cpp's StringLit
         // check_expr case, which only sets implicit_to_string when a `string`
@@ -3984,7 +4265,7 @@ void CG::eval(const Expr& ex) {
             // call that clobbers rdx and re-derives it - is the common case
             // this runs after, not a rare corner case).
             e.mov_reg_reg(Reg::rcx, Reg::rax);
-            int32_t call_sz = 32; // shadow space for a 2-arg call
+            const int32_t call_sz = call_frame(32); // shadow space (parity-aware, F73)
             e.sub_reg_imm32(Reg::rsp, call_sz);
             emit_counted_named_native(lit->to_string_native_fn,
                                       lit->to_string_native_name,
@@ -3995,305 +4276,38 @@ void CG::eval(const Expr& ex) {
         return;
     }
     if (auto* ix = dynamic_cast<const IndexExpr*>(&ex)) {
-        // base[index]: base is either a fixed array T[N] (address = its own
-        // frame slot) or a slice T[] (address = the ptr it evaluates to).
-        // v1 scope: base must be a bare local Ident (matches current usage -
-        // FieldExpr/nested-index bases are a follow-on extension).
-        const Type* bt = ix->base->ty;
-        const Type* elem = bt && bt->elem ? bt->elem.get() : nullptr;
-        int32_t width = value_bytes(elem, ctx.structs);
-        Reg base_reg = Reg::rbp;
-        int32_t base_off = 0;
-        bool base_ready = false;
-        bool is_slice_base = false;
-        if (auto* bid = dynamic_cast<const Ident*>(ix->base.get())) {
-            auto it = locals.find(bid->name);
-            if (it != locals.end()) {
-                const Type* lt = local_types[bid->name];
-                if (lt->is_slice) {
-                    eval(*ix->base);           // rax=ptr, rdx=len
-                    e.mov_reg_reg(Reg::r10, Reg::rax); // r10 = base ptr (survives index eval)
-                    e.mov_reg_reg(Reg::r9, Reg::rdx);  // r9 = len (survives index eval, same convention as r10 above)
-                    base_reg = Reg::r10; base_off = 0; base_ready = true; is_slice_base = true;
-                } else if (lt->array_len > 0) {
-                    base_reg = Reg::rbp; base_off = it->second; base_ready = true;
-                }
-            } else {
-                // c3: array/slice GLOBAL base. Resolve the global's typed byte
-                // offset; for a fixed-array global set base_reg=r10 (holds
-                // globals_base) + base_off=global_offset; for a slice global
-                // eval the slice (yields {rax=absolute ptr, rdx=len}) and
-                // reuse the slice-local path.
-                const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-                const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-                const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-                if (gidx && gtypes) {
-                    int32_t goff = 0; bool found = false;
-                    if (goffsets) { auto oit = goffsets->find(bid->name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-                    if (!found) { auto gi = gidx->find(bid->name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-                    if (found) {
-                        auto tit = gtypes->find(bid->name);
-                        const Type* gt = (tit != gtypes->end()) ? tit->second : nullptr;
-                        if (gt && gt->is_slice) {
-                            eval(*ix->base);       // rax=absolute ptr, rdx=len
-                            e.mov_reg_reg(Reg::r10, Reg::rax);
-                            e.mov_reg_reg(Reg::r9, Reg::rdx);
-                            base_reg = Reg::r10; base_off = 0; base_ready = true; is_slice_base = true;
-                        } else if (gt && gt->array_len > 0) {
-                            e.mov_reg_imm64_external(Reg::r10, AbsFixup::GlobalsBase);
-                            base_reg = Reg::r10; base_off = goff; base_ready = true;
-                        }
-                    }
-                }
-            }
-        }
-        if (base_ready) {
-            eval(*ix->index);                  // rax = index
-            // Bounds check (Part 1): a slice's length is runtime-only even
-            // for a constant index (its {ptr,len} is a two-word runtime
-            // value - see the slice-ABI comments throughout this file), so
-            // it always gets the real runtime check. A fixed array with a
-            // compile-time-constant index was already range-checked by sema
-            // (out-of-range there is a compile error, never reaching this
-            // code at all) - that ONE combination is the sole case that
-            // skips the check entirely, matching the efficiency ask
-            // ("provably-safe accesses cost nothing"). Every other
-            // combination (non-constant index against a fixed array; ANY
-            // index, constant or not, against a slice) gets a genuine check.
-            if (is_slice_base) {
-                e.mov_reg_reg(Reg::rcx, Reg::rax);       // stash index (rcx is free here)
-                emit_bounds_check_reg(Reg::rcx, Reg::r9); // idx (unsigned) < len
-            } else if (!ix->index_is_const) {
-                e.mov_reg_reg(Reg::rcx, Reg::rax);
-                emit_bounds_check_imm(Reg::rcx, int64_t(bt->array_len));
-            }
-            if (width > 1) {
-                e.mov_reg_imm64(Reg::rcx, int64_t(width));
-                e.imul_reg_reg(Reg::rax, Reg::rcx);   // rax = index * width
-            }
-            e.mov_reg_reg(Reg::r11, base_reg);
-            e.add_reg_reg(Reg::r11, Reg::rax);        // r11 = element address
-            bool is_f32 = elem && elem->prim == Prim::F32 && !elem->is_slice;
-            bool is_f64 = elem && elem->prim == Prim::F64 && !elem->is_slice;
-            bool is_signed = elem && (elem->prim==Prim::I8||elem->prim==Prim::I16||
-                                       elem->prim==Prim::I32||elem->prim==Prim::I64);
-            if (is_f64) e.movsd_xmm_mem(Xmm::xmm0, Reg::r11, base_off);
-            else if (is_f32) e.movss_xmm_mem(Xmm::xmm0, Reg::r11, base_off);
-            else e.load_elem_to_rax(Reg::r11, base_off, width, is_signed);
-        }
+        // base[index] for any addressable base (local / global, fixed array /
+        // slice, nested field or element) or any slice-valued expression.
+        // Bounds-checked in emit_place; the base is never held in a volatile
+        // register across a non-leaf index (F8).
+        Place p;
+        if (!emit_place(*ix, p)) cg_fail("unsupported index expression");
+        load_place_value(p);
         return;
     }
     if (auto* v = dynamic_cast<const ViewExpr*>(&ex)) {
-        // arr[..]: fixed array T[N] -> slice T[] {ptr=&arr, len=N}. v1 scope:
-        // base must be a bare local Ident (a fixed-array frame slot has a
-        // real address to take; a general expression would need a temp) OR
-        // a bare GLOBAL Ident of a fixed-array type (c3: the array lives in
-        // the globals block, so its address is globals_base + global_offset).
-        if (auto* bid = dynamic_cast<const Ident*>(v->base.get())) {
-            auto it = locals.find(bid->name);
-            if (it != locals.end() && local_types[bid->name]->array_len > 0) {
-                const Type* lt = local_types[bid->name];
-                // rax = &arr (lea rax, [rbp+off]); rdx = N
-                e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(it->second); // lea rax, [rbp+off]
-                e.mov_reg_imm64(Reg::rdx, int64_t(lt->array_len));
-            } else {
-                // c3: GLOBAL fixed-array base. Resolve the global's typed byte
-                // offset (globals_offsets if wired, else index*8) and emit
-                // rax = globals_base + global_offset; rdx = array_len. Without
-                // this branch the ViewExpr fell through and emitted nothing,
-                // leaving rax/rdx as garbage so g[..] yielded a junk slice.
-                const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-                const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-                const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-                if (gidx && gtypes) {
-                    int32_t goff = 0; bool found = false;
-                    if (goffsets) { auto oit = goffsets->find(bid->name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-                    if (!found) { auto gi = gidx->find(bid->name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-                    if (found) {
-                        auto tit = gtypes->find(bid->name);
-                        const Type* gt = (tit != gtypes->end()) ? tit->second : nullptr;
-                        if (gt && gt->array_len > 0) {
-                            // rax = globals_base + goff; rdx = N. Mirrors the
-                            // IndexExpr global fixed-array base above (mov r11,
-                            // GlobalsBase; add goff) plus a final mov rax,r11.
-                            e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-                            if (goff != 0) {
-                                e.mov_reg_imm64(Reg::rax, int64_t(goff));
-                                e.add_reg_reg(Reg::r11, Reg::rax);
-                            }
-                            e.mov_reg_reg(Reg::rax, Reg::r11);
-                            e.mov_reg_imm64(Reg::rdx, int64_t(gt->array_len));
-                        }
-                    }
-                }
-            }
-        }
+        // arr[..]: fixed array T[N] (any addressable place) -> slice T[]
+        // {ptr = &arr, len = N}.
+        Place p;
+        if (!emit_place(*v->base, p) || !p.ty || p.ty->array_len == 0)
+            cg_fail("unsupported '[..]' view base");
+        Reg b = place_base(p);
+        e.lea_reg_mem_disp(Reg::rax, b, p.disp);
+        mov_imm64(Reg::rdx, int64_t(p.ty->array_len));
         return;
     }
     if (auto* fl = dynamic_cast<const FieldExpr*>(&ex)) {
-        // struct field read (p.x). v1 scope: base must be a bare local Ident
-        // or a global Ident of a registered struct type (c3: a struct global's
-        // field is at [globals_base + global_offset + field_offset]).
-        if (auto* bid = dynamic_cast<const Ident*>(fl->base.get())) {
-            auto it = locals.find(bid->name);
-            if (it != locals.end() && ctx.structs) {
-                const Type* bt = local_types[bid->name];
-                auto sit = bt && !bt->struct_name.empty() ? ctx.structs->find(bt->struct_name) : ctx.structs->end();
-                if (sit != ctx.structs->end()) {
-                    auto fit = sit->second.fields.find(fl->field);
-                    if (fit != sit->second.fields.end()) {
-                        int32_t addr_off = it->second + fit->second.offset;
-                        const Type* ft = fit->second.ty;
-                        if (ft->prim == Prim::F64 && !ft->is_slice) {
-                            e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, addr_off);
-                        } else if (ft->prim == Prim::F32 && !ft->is_slice) {
-                            e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, addr_off);
-                        } else {
-                            bool is_signed = ft->prim==Prim::I8||ft->prim==Prim::I16||
-                                             ft->prim==Prim::I32||ft->prim==Prim::I64;
-                            e.load_elem_to_rax(Reg::rbp, addr_off, value_bytes(ft, ctx.structs), is_signed);
-                        }
-                    }
-                }
-            } else if (ctx.structs) {
-                // c3: struct GLOBAL field read. Resolve the global's typed byte
-                // offset (globals_offsets if wired, else index*8), then read the
-                // field at [globals_base + global_off + field_off].
-                const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-                const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-                const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-                if (gidx && gtypes) {
-                    int32_t goff = 0; bool found = false;
-                    if (goffsets) { auto oit = goffsets->find(bid->name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-                    if (!found) { auto gi = gidx->find(bid->name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-                    if (found) {
-                        auto tit = gtypes->find(bid->name);
-                        const Type* bt = (tit != gtypes->end()) ? tit->second : nullptr;
-                        auto sit = bt && !bt->struct_name.empty() ? ctx.structs->find(bt->struct_name) : ctx.structs->end();
-                        if (sit != ctx.structs->end()) {
-                            auto fit = sit->second.fields.find(fl->field);
-                            if (fit != sit->second.fields.end()) {
-                                int32_t addr_off = goff + fit->second.offset;
-                                const Type* ft = fit->second.ty;
-                                // load from [globals_base + addr_off]: mov r11,<reloc>;
-                                // then movss/movsd/load_elem from [r11+addr_off].
-                                e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-                                if (ft->prim == Prim::F64 && !ft->is_slice) {
-                                    e.movsd_xmm_mem(Xmm::xmm0, Reg::r11, addr_off);
-                                } else if (ft->prim == Prim::F32 && !ft->is_slice) {
-                                    e.movss_xmm_mem(Xmm::xmm0, Reg::r11, addr_off);
-                                } else {
-                                    bool is_signed = ft->prim==Prim::I8||ft->prim==Prim::I16||
-                                                     ft->prim==Prim::I32||ft->prim==Prim::I64;
-                                    e.load_elem_to_rax(Reg::r11, addr_off, value_bytes(ft, ctx.structs), is_signed);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else if (auto* ix = dynamic_cast<const IndexExpr*>(fl->base.get())) {
-            // arr[i].field: base is an IndexExpr into an array/slice of
-            // structs (e.g. `arr[0].a` on `P[3]` or `s[2].a` on `P[]`). The
-            // bare-Ident base above only handles a local/global struct
-            // variable's field; an indexed struct element needs the element
-            // ADDRESS computed (base + index*struct_size) before the field
-            // offset is added. Mirrors IndexExpr's base-resolution logic for
-            // the four base kinds (local fixed array, local slice, global
-            // fixed array, global slice), then loads the field at
-            // [element_base + field_offset].
-            const Type* bt = ix->base->ty;                 // array/slice type
-            const Type* elem = ix->ty;                     // struct element type (sema sets ix->ty = base->elem)
-            if (!elem || elem->struct_name.empty() || !ctx.structs) return;
-            auto sit = ctx.structs->find(elem->struct_name);
-            if (sit == ctx.structs->end()) return;
-            auto fit = sit->second.fields.find(fl->field);
-            if (fit == sit->second.fields.end()) return;
-            int32_t struct_width = value_bytes(elem, ctx.structs);
-            int32_t field_off = fit->second.offset;
-            const Type* ft = fit->second.ty;
-            // Resolve the array/slice base to (base_reg, base_off), exactly
-            // as IndexExpr's eval does. v1 scope: ix->base must be a bare
-            // Ident (the same restriction IndexExpr itself enforces).
-            Reg base_reg = Reg::rbp;
-            int32_t base_off = 0;
-            bool base_ready = false;
-            bool is_slice_base = false;
-            if (auto* bid = dynamic_cast<const Ident*>(ix->base.get())) {
-                auto it = locals.find(bid->name);
-                if (it != locals.end()) {
-                    const Type* lt = local_types[bid->name];
-                    if (lt && lt->is_slice) {
-                        eval(*ix->base);           // rax=ptr, rdx=len
-                        e.mov_reg_reg(Reg::r10, Reg::rax); // r10 = base ptr (survives index eval)
-                        e.mov_reg_reg(Reg::r9, Reg::rdx);  // r9 = len (survives index eval)
-                        base_reg = Reg::r10; base_off = 0; base_ready = true; is_slice_base = true;
-                    } else if (lt && lt->array_len > 0) {
-                        base_reg = Reg::rbp; base_off = it->second; base_ready = true;
-                    }
-                } else {
-                    // array/slice GLOBAL base (c3): same resolution as IndexExpr.
-                    const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
-                    const auto* goffsets = ctx.globals_offsets ? ctx.globals_offsets : (g_globals_for_codegen ? &g_globals_for_codegen->offsets : nullptr);
-                    const auto* gtypes = ctx.globals_types ? ctx.globals_types : (g_globals_for_codegen ? &g_globals_for_codegen->types : nullptr);
-                    if (gidx && gtypes) {
-                        int32_t goff = 0; bool found = false;
-                        if (goffsets) { auto oit = goffsets->find(bid->name); if (oit != goffsets->end()) { goff = int32_t(oit->second); found = true; } }
-                        if (!found) { auto gi = gidx->find(bid->name); if (gi != gidx->end()) { goff = int32_t(gi->second) * 8; found = true; } }
-                        if (found) {
-                            auto tit = gtypes->find(bid->name);
-                            const Type* gt = (tit != gtypes->end()) ? tit->second : nullptr;
-                            if (gt && gt->is_slice) {
-                                eval(*ix->base);       // rax=absolute ptr, rdx=len
-                                e.mov_reg_reg(Reg::r10, Reg::rax);
-                                e.mov_reg_reg(Reg::r9, Reg::rdx);
-                                base_reg = Reg::r10; base_off = 0; base_ready = true; is_slice_base = true;
-                            } else if (gt && gt->array_len > 0) {
-                                e.mov_reg_imm64_external(Reg::r10, AbsFixup::GlobalsBase);
-                                base_reg = Reg::r10; base_off = goff; base_ready = true;
-                            }
-                        }
-                    }
-                }
-            }
-            if (base_ready) {
-                eval(*ix->index);                  // rax = index
-                // Bounds check - same policy as IndexExpr: a slice always
-                // checks (len is runtime-only); a fixed array with a
-                // compile-time-constant index was already verified by sema;
-                // a fixed array with a non-constant index checks here.
-                if (is_slice_base) {
-                    e.mov_reg_reg(Reg::rcx, Reg::rax);       // stash index (rcx is free here)
-                    emit_bounds_check_reg(Reg::rcx, Reg::r9); // idx (unsigned) < len
-                } else if (!ix->index_is_const) {
-                    e.mov_reg_reg(Reg::rcx, Reg::rax);
-                    emit_bounds_check_imm(Reg::rcx, int64_t(bt->array_len));
-                }
-                if (struct_width > 1) {
-                    e.mov_reg_imm64(Reg::rcx, int64_t(struct_width));
-                    e.imul_reg_reg(Reg::rax, Reg::rcx);   // rax = index * struct_width
-                }
-                e.mov_reg_reg(Reg::r11, base_reg);
-                e.add_reg_reg(Reg::r11, Reg::rax);        // r11 = element address
-                // Field lives at element_base + field_offset; base_off is the
-                // array's offset from base_reg (frame slot / globals addend / 0
-                // for a slice ptr), so the full load offset is base_off + field_off.
-                int32_t addr_off = base_off + field_off;
-                if (ft->prim == Prim::F64 && !ft->is_slice) {
-                    e.movsd_xmm_mem(Xmm::xmm0, Reg::r11, addr_off);
-                } else if (ft->prim == Prim::F32 && !ft->is_slice) {
-                    e.movss_xmm_mem(Xmm::xmm0, Reg::r11, addr_off);
-                } else {
-                    bool is_signed = ft->prim==Prim::I8||ft->prim==Prim::I16||
-                                     ft->prim==Prim::I32||ft->prim==Prim::I64;
-                    e.load_elem_to_rax(Reg::r11, addr_off, value_bytes(ft, ctx.structs), is_signed);
-                }
-            }
-        }
+        // struct field read (p.x) of any addressable struct (local / global,
+        // nested field, array/slice element) or of a struct-returning call.
+        // Slice / lambda fields load both words (an embedded slice word is
+        // absolute - K2); narrow fields load their exact width.
+        Place p;
+        if (!emit_place(*fl, p)) cg_fail("unsupported field access");
+        load_place_value(p);
         return;
     }
-    if (auto* s = dynamic_cast<const SizeofExpr*>(&ex)) { e.mov_reg_imm64(Reg::rax, int64_t(s->resolved)); return; }
-    if (auto* o = dynamic_cast<const OffsetofExpr*>(&ex)) { e.mov_reg_imm64(Reg::rax, int64_t(o->resolved)); return; }
+    if (auto* s = dynamic_cast<const SizeofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(s->resolved)); return; }
+    if (auto* o = dynamic_cast<const OffsetofExpr*>(&ex)) { mov_imm64(Reg::rax, int64_t(o->resolved)); return; }
     if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
         // Array-literal rvalue (chunk c2). sema only lets a SLICE ArrayLit
         // reach eval() (a fixed-array ArrayLit is let-init-only and never
@@ -4302,10 +4316,15 @@ void CG::eval(const Expr& ex) {
         // (alloc_arr_temp - a distinct __arrtmp$ slot, pre-reserved by
         // count_arr_temps_block), then yield the slice ABI {rax=ptr, rdx=len}
         // so the existing 2-word slice-arg path (CallExpr's op.words==2 stash)
-        // and the slice-return path (ReturnStmt's is_slice_ret) both work for a
-        // slice array literal passed as an arg or returned. A fixed-array
-        // ArrayLit reaching here is an internal error (sema should have
-        // rejected it) - trap rather than silently emit a truncated rax.
+        // works for a slice array literal passed as an argument. The backing
+        // lives in THIS frame, so the resulting slice must never outlive it:
+        // returning it (or storing it in a global / escaping field) would be
+        // a dangling stack pointer. That is sema's escape analysis
+        // (is_local_array_view tags an ArrayLit as a frame-local view and the
+        // return / global-store guards reject it); codegen does not make such
+        // a return safe. A fixed-array ArrayLit reaching here is an internal
+        // error (sema should have rejected it) - trap rather than silently
+        // emit a truncated rax.
         const Type* at = al->ty;
         if (!at || !at->is_slice || !at->elem) {
             emit_trap(int(TrapReason::IllegalInstruction),
@@ -4322,7 +4341,7 @@ void CG::eval(const Expr& ex) {
         }
         // rax = lea [rbp+back_off]; rdx = count (slice ABI).
         e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(back_off); // lea rax, [rbp+back_off]
-        e.mov_reg_imm64(Reg::rdx, int64_t(count));
+        mov_imm64(Reg::rdx, int64_t(count));
         return;
     }
     // StructLit is handled at its LetStmt init site; it is multi-word.
@@ -4362,7 +4381,7 @@ void CG::exec_block(const Block& b) {
     // A loop re-enters the same generated block. Reset all direct sites here,
     // not once in the function prologue, so each iteration has fresh state.
     if (!cleanup_scopes.back().reached_sites.empty()) {
-        e.mov_reg_imm64(Reg::rax, 0);
+        mov_imm64(Reg::rax, 0);
         for (size_t site : cleanup_scopes.back().reached_sites)
             e.store_reg_mem(Reg::rbp, defer_sites[site].flag_offset, Reg::rax);
     }
@@ -4388,7 +4407,7 @@ void CG::exec_stmt(const Stmt& s) {
             int32_t off = alloc_local(ls->name, t);
             int32_t remaining = local_width_bytes(t, ctx.structs);
             int32_t cur = off;
-            e.mov_reg_imm64(Reg::rax, 0);
+            mov_imm64(Reg::rax, 0);
             while (remaining > 0) {
                 int32_t chunk = remaining >= 8 ? 8 : remaining >= 4 ? 4 : remaining >= 2 ? 2 : 1;
                 e.store_rax_elem(Reg::rbp, cur, chunk);
@@ -4396,105 +4415,82 @@ void CG::exec_stmt(const Stmt& s) {
             }
             return;
         }
-        if (auto* slit = dynamic_cast<const StructLit*>(ls->init.get())) {
-            // struct-literal init: a struct is a multi-word aggregate, not a
-            // single eval() result - allocate its whole frame region, then
-            // evaluate and store each field expression directly at its own
-            // offset. sema guarantees every field is present (build_struct_
-            // layouts + the "missing field" check in check_expr(StructLit)).
+        // Every initializer is evaluated BEFORE the new name is bound: a
+        // `let x = x + 1;` (or a struct literal / copy / call argument naming
+        // the shadowed variable) reads the OUTER binding, never the new,
+        // uninitialized slot. Storage is reserved under an anonymous name and
+        // the declared name is bound only once the value is in place.
+        auto bind_name = [&](int32_t off, const Type* t) {
+            locals[ls->name] = off;
+            local_types[ls->name] = t;
+        };
+        auto anon_slot = [&](const Type* t) {
+            return alloc_local("__let$" + std::to_string(temp_counter++), t);
+        };
+        if (dynamic_cast<const StructLit*>(ls->init.get())) {
+            // struct-literal init: materialized field by field (exact widths)
+            // into the new slot, then bound.
             const Type* st = ls->init->ty;
-            int32_t base_off = alloc_local(ls->name, st);
-            const StructLayout* layout = (ctx.structs && st && !st->struct_name.empty())
-                ? (ctx.structs->count(st->struct_name) ? &ctx.structs->at(st->struct_name) : nullptr) : nullptr;
-            if (layout) {
-                for (auto& kv : slit->fields) {
-                    auto fit = layout->fields.find(kv.first);
-                    if (fit == layout->fields.end()) continue;
-                    store_value_to_memory(*kv.second, fit->second.ty, Reg::rbp,
-                                          base_off + fit->second.offset);
-                }
-            }
+            if (!is_registered_struct_ty(st)) cg_fail("struct literal of an unregistered type");
+            int32_t base_off = anon_slot(st);
+            materialize_into(*ls->init, st, base_off);
+            bind_name(base_off, st);
             return;
         }
         if (auto* alit = dynamic_cast<const ArrayLit*>(ls->init.get())) {
-            // Array-literal init (chunk c2). sema guarantees ls->init->ty is
-            // the declared array/slice Type (baked onto the ArrayLit) and
-            // count+element types already validated. Two shapes:
-            //  (a) fixed array T[N]: alloc the local's full N*elem_size frame
-            //      slot (alloc_local sizes it via local_width_bytes), then
-            //      store each element directly at base_off + i*elem_size via
-            //      store_value_to_memory (handles int/float/elem widths).
-            //  (b) slice T[]: the local is the 16-byte {ptr,len} pair. Alloc
-            //      a SEPARATE backing temp (alloc_arr_temp - a distinct
-            //      __arrtmp$ slot, pre-reserved by count_arr_temps_block) of
-            //      count*elem_size bytes, store each element there, then store
-            //      ptr = lea [rbp+back_off] and len = count into the slice slot.
-            //      The backing lives in the frame for the whole fn (over-
-            //      reserved but correct - the slice's ptr points at it).
+            // Array-literal init (chunk c2): (a) fixed array T[N] - elements
+            // go straight into the local's slot; (b) slice T[] - elements go
+            // into a separate backing temp and the local holds {ptr,len}.
             const Type* at = ls->init->ty;
             const Type* elem_ty = at && at->elem ? at->elem.get() : nullptr;
             int32_t elem_sz = value_bytes(elem_ty, ctx.structs);
             if (at && at->array_len > 0) {
-                // fixed array T[N]: elements go directly into the local's slot.
-                int32_t base_off = alloc_local(ls->name, at);
-                for (size_t i = 0; i < alit->elements.size(); ++i) {
-                    store_value_to_memory(*alit->elements[i], elem_ty, Reg::rbp,
-                                          base_off + int32_t(i) * elem_sz);
-                }
+                int32_t base_off = anon_slot(at);
+                materialize_into(*ls->init, at, base_off);
+                bind_name(base_off, at);
             } else if (at && at->is_slice) {
-                // slice T[]: local is {ptr,len}; backing is a separate temp.
-                int32_t slot_off = alloc_local(ls->name, at);  // 16 bytes
                 uint32_t count = uint32_t(alit->elements.size());
                 int32_t back_off = alloc_arr_temp(elem_ty, count);  // count*elem_sz bytes
                 for (size_t i = 0; i < alit->elements.size(); ++i) {
                     store_value_to_memory(*alit->elements[i], elem_ty, Reg::rbp,
                                           back_off + int32_t(i) * elem_sz);
                 }
-                // ptr = lea [rbp+back_off]; len = count. Mirror the slice
-                // store idiom (ptr at off, len at off+8) used everywhere else.
-                e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(back_off); // lea rax, [rbp+back_off]
+                int32_t slot_off = anon_slot(at);  // 16 bytes
+                e.lea_reg_mem_disp(Reg::rax, Reg::rbp, back_off);
                 e.store_reg_mem(Reg::rbp, slot_off, Reg::rax);
-                e.mov_reg_imm64(Reg::rax, int64_t(count));
+                mov_imm64(Reg::rax, int64_t(count));
                 e.store_reg_mem(Reg::rbp, slot_off + 8, Reg::rax);
+                bind_name(slot_off, at);
+            } else {
+                cg_fail("array literal of unsupported type");
             }
             return;
         }
         if (auto* call = dynamic_cast<const CallExpr*>(ls->init.get())) {
             const Type* ct = call->ty;
-            if (ct && !ct->struct_name.empty() && ctx.structs && ctx.structs->count(ct->struct_name)) {
-                // struct-returning call: allocate the destination local first,
-                // then LEA its address into rax as the hidden word-0 argument
-                // (see eval_struct_returning_call) - the callee writes the
-                // struct directly through that pointer, no register result.
-                int32_t off = alloc_local(ls->name, ct);
-                e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(off); // lea rax, [rbp+off]
+            if (is_registered_struct_ty(ct)) {
+                // struct-returning call: the callee writes the result through
+                // the hidden pointer straight into the (not yet bound) slot.
+                int32_t off = anon_slot(ct);
+                e.lea_reg_mem_disp(Reg::rax, Reg::rbp, off);
                 eval_struct_returning_call(*call);
+                bind_name(off, ct);
                 return;
             }
         }
-        if (auto* cast = dynamic_cast<const CastExpr*>(ls->init.get())) {
-            const Type* ct = cast->ty;
-            const bool aggregate = ct && (ct->array_len > 0 ||
-                (!ct->struct_name.empty() && ctx.structs && ctx.structs->count(ct->struct_name) != 0));
-            if (aggregate && cast->operand->ty && cast->operand->ty->same(*ct)) {
-                // A permitted same-type aggregate cast is a real whole-value
-                // no-op, not eval()'s one-register scalar convention.  Sema
-                // restricts the source to a local below; copy every byte.
-                int32_t dst = alloc_local(ls->name, ct);
-                auto* id = dynamic_cast<const Ident*>(cast->operand.get());
-                auto src = id ? locals.find(id->name) : locals.end();
-                if (src != locals.end())
-                    copy_bytes(Reg::rbp, dst, Reg::rbp, src->second, local_width_bytes(ct, ctx.structs));
-                else {
-                    assert(false && "aggregate cast source is not a local");
-                    emit_trap(int(TrapReason::IllegalInstruction), "internal: aggregate cast source is not a local");
-                }
-                return;
-            }
+        if (is_aggregate_ty(ls->init->ty)) {
+            // K3: `let q = p;`, `let q: S = global;`, `let q = arr[i];`,
+            // `let q = p.inner;`, `let q = c ? p : r;`, same-type casts - the
+            // value's exact byte size, never the 8-byte scalar path.
+            const Type* at = ls->init->ty;
+            int32_t off = anon_slot(at);
+            materialize_into(*ls->init, at, off);
+            bind_name(off, at);
+            return;
         }
-        int32_t off = alloc_local(ls->name, ls->init->ty);
         eval(*ls->init);
         const Type* t = ls->init->ty;
+        int32_t off = alloc_local(ls->name, t);
         if (t->is_slice || t->is_lambda) {
             e.store_reg_mem(Reg::rbp, off, Reg::rax);
             e.store_reg_mem(Reg::rbp, off + 8, Reg::rdx);
@@ -4509,7 +4505,7 @@ void CG::exec_stmt(const Stmt& s) {
             DeferSite& site = defer_sites[it->second];
             site.locals_at_decl = locals;
             site.types_at_decl = local_types;
-            e.mov_reg_imm64(Reg::rax, 1);
+            mov_imm64(Reg::rax, 1);
             e.store_reg_mem(Reg::rbp, site.flag_offset, Reg::rax);
         }
         return;
@@ -4529,22 +4525,29 @@ void CG::exec_stmt(const Stmt& s) {
             // hidden pointer - mirroring the Ident branch with the temp
             // standing in for the named local.
             if (rs->value) {
-                if (auto* id = dynamic_cast<const Ident*>(rs->value.get())) {
-                    auto sit = ctx.structs->find(f.ret->struct_name);
-                    if (sit != ctx.structs->end()) {
-                        e.load_reg_mem(Reg::r11, Reg::rbp, struct_ret_ptr_offset);
-                        copy_struct_to_ptr(id->name, sit->second, Reg::r11);
-                    }
-                } else if (auto* call = dynamic_cast<const CallExpr*>(rs->value.get())) {
+                if (auto* call = dynamic_cast<const CallExpr*>(rs->value.get());
+                    call && is_registered_struct_ty(call->ty)) {
+                    // forward this function's own hidden pointer
                     e.load_reg_mem(Reg::rax, Reg::rbp, struct_ret_ptr_offset);
                     eval_struct_returning_call(*call);
-                } else if (auto* sl = dynamic_cast<const StructLit*>(rs->value.get())) {
-                    auto sit = ctx.structs->find(f.ret->struct_name);
-                    if (sit != ctx.structs->end()) {
-                        int32_t temp_off = alloc_struct_temp(f.ret.get());
-                        store_value_to_memory(*sl, f.ret.get(), Reg::rbp, temp_off);
+                } else {
+                    // local / global / field / element / literal: copy by the
+                    // exact size through the hidden pointer. R1: a static
+                    // place is copied directly (r10 = destination, so a
+                    // global source may use r11); anything else goes
+                    // through a pooled temp.
+                    const int32_t rsz = value_bytes(f.ret.get(), ctx.structs);
+                    Place rsp_;
+                    if (static_place(*rs->value, rsp_) && rsp_.ty &&
+                        value_bytes(rsp_.ty, ctx.structs) == rsz) {
+                        Reg sb = place_base(rsp_);
+                        e.load_reg_mem(Reg::r10, Reg::rbp, struct_ret_ptr_offset);
+                        copy_bytes(Reg::r10, 0, sb, rsp_.disp, rsz);
+                    } else {
+                        const int32_t tmp = materialize_aggregate(*rs->value, f.ret.get());
                         e.load_reg_mem(Reg::r11, Reg::rbp, struct_ret_ptr_offset);
-                        copy_bytes(Reg::r11, 0, Reg::rbp, temp_off, sit->second.size);
+                        copy_bytes(Reg::r11, 0, Reg::rbp, tmp, rsz);
+                        release_temp(tmp);
                     }
                 }
             }
@@ -4645,7 +4648,11 @@ void CG::exec_stmt(const Stmt& s) {
         loops.pop_back();
         if (set_pin_here) active_pin.reset();
         e.bind(latch);
-        emit_budget_check(block_cost(ws->body), "budget exceeded at loop back-edge");
+        // F109 (x86 side): the condition re-runs every iteration, so it is
+        // charged at the back-edge together with the body (R5: the exact
+        // ThinLowerer::loop_latch_cost formula, +1 for the branch).
+        emit_budget_check(loop_latch_cost(ws->body, ws->cond.get(), nullptr),
+                          "budget exceeded at loop back-edge");
         e.jmp(top);
         e.bind(end);
         return;
@@ -4660,12 +4667,14 @@ void CG::exec_stmt(const Stmt& s) {
         loops.pop_back();
         e.bind(cond);
         eval(*ds->cond); e.cmp_reg_imm32(Reg::rax, 0); e.jcc(Cond::e, end);
-        emit_budget_check(block_cost(ds->body), "budget exceeded at loop back-edge");
+        emit_budget_check(loop_latch_cost(ds->body, ds->cond.get(), nullptr),
+                          "budget exceeded at loop back-edge");
         e.jmp(body);
         e.bind(end);
         return;
     }
     if (auto* fe = dynamic_cast<const ForEachStmt*>(&s)) {
+        NameScope fe_scope(*this);   // the loop variable is scoped to this statement
         // for (x in iter) { body } — desugars to a while loop.
         //
         // iterable() hook (Tier 1): two iterable kinds share this shape.
@@ -4702,19 +4711,22 @@ void CG::exec_stmt(const Stmt& s) {
             int32_t h_off   = alloc_local(h_name, &i64_ty);
             int32_t len_off = alloc_local(len_name, &i64_ty);
             int32_t idx_off = alloc_local(idx_name, &i64_ty);
-            int32_t var_off = alloc_local(fe->var, elem_ty);
             // Evaluate the iterable -> rax = the i64 array handle; stash it.
+            // (The loop variable is bound only after the iterable is
+            // evaluated, so `for (x in x)`-style shadowing reads the outer x.)
             eval(*fe->iter);
             e.store_reg_mem(Reg::rbp, h_off, Reg::rax);
+            int32_t var_off = alloc_local(fe->var, elem_ty);
             // len = array_length(h).  Win64: rcx = handle, 32-byte shadow,
             // result in rax. rsp is 16-aligned in the body; sub 32 keeps it so.
-            e.sub_reg_imm32(Reg::rsp, 32);
+            const int32_t lf = call_frame(32);
+            e.sub_reg_imm32(Reg::rsp, lf);
             e.load_reg_mem(Reg::rcx, Reg::rbp, h_off);
             emit_counted_named_native(len_sig->fn_ptr, "array_length", "for-each array_length");
-            e.add_reg_imm32(Reg::rsp, 32);
+            e.add_reg_imm32(Reg::rsp, lf);
             e.store_reg_mem(Reg::rbp, len_off, Reg::rax);
             // i = 0.
-            e.mov_reg_imm64(Reg::rax, 0);
+            mov_imm64(Reg::rax, 0);
             e.store_reg_mem(Reg::rbp, idx_off, Reg::rax);
             Label top = e.alloc_label(), latch = e.alloc_label(), end = e.alloc_label();
             e.bind(top);
@@ -4724,11 +4736,12 @@ void CG::exec_stmt(const Stmt& s) {
             e.jcc(Cond::ge, end);
             // x = array_get_*(h, i).  rcx = handle, rdx = index, 32-byte shadow.
             // result: rax (u8/i64) or xmm0 (f32).
-            e.sub_reg_imm32(Reg::rsp, 32);
+            const int32_t gf = call_frame(32);
+            e.sub_reg_imm32(Reg::rsp, gf);
             e.load_reg_mem(Reg::rcx, Reg::rbp, h_off);
             e.load_reg_mem(Reg::rdx, Reg::rbp, idx_off);
             emit_counted_named_native(get_sig->fn_ptr, get_name, "for-each array_get");
-            e.add_reg_imm32(Reg::rsp, 32);
+            e.add_reg_imm32(Reg::rsp, gf);
             // Store the element into the loop variable's slot. store_slot
             // handles int (normalize_rax + 8-byte mov; scalar slots are 8
             // bytes per local_width_bytes) and f32 (movss_mem_xmm from xmm0).
@@ -4740,7 +4753,8 @@ void CG::exec_stmt(const Stmt& s) {
             e.load_reg_mem(Reg::rax, Reg::rbp, idx_off);
             e.add_reg_imm32(Reg::rax, 1);
             e.store_reg_mem(Reg::rbp, idx_off, Reg::rax);
-            emit_budget_check(block_cost(fe->body), "budget exceeded at for-each back-edge");
+            emit_budget_check(cost_add(block_cost(fe->body), foreach_elem_cost(*fe)),
+                              "budget exceeded at for-each back-edge");
             e.jmp(top);
             e.bind(end);
             return;
@@ -4763,13 +4777,14 @@ void CG::exec_stmt(const Stmt& s) {
         int32_t ptr_off = alloc_local(ptr_name, &i64_ty);
         int32_t len_off = alloc_local(len_name, &i64_ty);
         int32_t idx_off = alloc_local(idx_name, &i64_ty);
-        int32_t var_off = alloc_local(fe->var, elem_ty ? elem_ty : &i64_ty);
-        // Evaluate the iterable → rax=ptr, rdx=len (the slice ABI).
+        // Evaluate the iterable → rax=ptr, rdx=len (the slice ABI). The loop
+        // variable is bound only afterwards (shadowing reads the outer name).
         eval(*fe->iter);
         e.store_reg_mem(Reg::rbp, ptr_off, Reg::rax);
         e.mov_reg_reg(Reg::rax, Reg::rdx);
         e.store_reg_mem(Reg::rbp, len_off, Reg::rax);
-        e.mov_reg_imm64(Reg::rax, 0);
+        int32_t var_off = alloc_local(fe->var, elem_ty ? elem_ty : &i64_ty);
+        mov_imm64(Reg::rax, 0);
         e.store_reg_mem(Reg::rbp, idx_off, Reg::rax);
         // The loop.
         Label top = e.alloc_label(), latch = e.alloc_label(), end = e.alloc_label();
@@ -4790,18 +4805,25 @@ void CG::exec_stmt(const Stmt& s) {
             e.lea_reg_mem_sib(Reg::rax, Reg::rax, Reg::rcx, scale);
         } else {
             // Non-power-of-2: imul rcx, esz; add rax, rcx
-            e.mov_reg_imm64(Reg::r11, int64_t(esz));
+            mov_imm64(Reg::r11, int64_t(esz));
             e.imul_reg_reg(Reg::rcx, Reg::r11);  // rcx = index * esz
             e.add_reg_reg(Reg::rax, Reg::rcx);   // rax = ptr + index*esz
         }
-        // Load the element. For sizes > 8 (structs), load only the first
-        // 8 bytes (the for-each var is a scalar slot; struct for-each is a
-        // future enhancement). For sizes ≤ 8, load_elem_to_rax handles the
-        // width correctly.
-        int load_width = (esz <= 8) ? esz : 8;
-        e.load_elem_to_rax(Reg::rax, 0, load_width, false);
-        // Store to var's slot.
-        e.store_rax_elem(Reg::rbp, var_off, load_width);
+        // Load the element. A scalar of width 1/2/4/8 moves through rax; any
+        // other element (struct, slice, lambda, fixed array) is copied by its
+        // EXACT size into the loop variable's slot (K3) - never a partial
+        // 8-byte copy (a stale slice len) or an over-wide load past the end
+        // of the iterated storage.
+        const bool scalar_elem = elem_ty && !elem_ty->is_slice && !elem_ty->is_lambda &&
+                                 !is_aggregate_ty(elem_ty) &&
+                                 (esz == 1 || esz == 2 || esz == 4 || esz == 8);
+        if (scalar_elem) {
+            e.load_elem_to_rax(Reg::rax, 0, esz, false);
+            e.store_rax_elem(Reg::rbp, var_off, esz);
+        } else {
+            e.mov_reg_reg(Reg::r11, Reg::rax);
+            copy_bytes(Reg::rbp, var_off, Reg::r11, 0, esz);
+        }
         loops.push_back({latch, end, false, cleanup_scopes.size(), active_try_depth});
         exec_block(fe->body);
         loops.pop_back();
@@ -4809,7 +4831,8 @@ void CG::exec_stmt(const Stmt& s) {
         e.load_reg_mem(Reg::rax, Reg::rbp, idx_off);
         e.add_reg_imm32(Reg::rax, 1);
         e.store_reg_mem(Reg::rbp, idx_off, Reg::rax);
-        emit_budget_check(block_cost(fe->body), "budget exceeded at for-each back-edge");
+        emit_budget_check(cost_add(block_cost(fe->body), foreach_elem_cost(*fe)),
+                          "budget exceeded at for-each back-edge");
         e.jmp(top);
         e.bind(end);
         return;
@@ -4853,7 +4876,9 @@ void CG::exec_stmt(const Stmt& s) {
         loops.pop_back();
         e.bind(step_l);
         if (fs->step) eval(*fs->step);
-        emit_budget_check(block_cost(fs->body), "budget exceeded at loop back-edge");
+        // F109 (x86 side): cond + step run every iteration; charge them too.
+        emit_budget_check(loop_latch_cost(fs->body, fs->cond.get(), fs->step.get()),
+                          "budget exceeded at loop back-edge");
         e.jmp(cond_top);
         e.bind(end_l);
         if (set_pin_here) active_pin.reset();
@@ -4905,18 +4930,53 @@ void CG::exec_stmt(const Stmt& s) {
             // Tier 1 struct destructure match.
             // The subject must be a local struct variable. Get its frame offset.
             int32_t subj_off = 0; const Type* subj_ty = nullptr;
-            if (!local_value_offset(*ms->subject, subj_off, subj_ty) || !subj_ty || subj_ty->struct_name.empty()) {
-                // Fallback: evaluate the subject (it's in rax as a... struct values
-                // aren't in rax). For v1, require the subject to be a local struct.
-                // (A non-local subject would need a temp materialization — future work.)
-                emit_trap(int(TrapReason::IllegalInstruction), "match struct subject must be a local struct variable");
-                return;
+            if (!local_value_offset(*ms->subject, subj_off, subj_ty) || !is_registered_struct_ty(subj_ty)) {
+                // Any other struct-valued subject (global, element, field of
+                // a global, struct-returning call): materialize it once into
+                // a frame temp (exact size) and match against the copy.
+                subj_ty = ms->subject->ty;
+                if (!is_registered_struct_ty(subj_ty)) cg_fail("match struct subject is not a struct");
+                subj_off = materialize_aggregate(*ms->subject, subj_ty);
             }
             const auto& layout = ctx.structs->at(subj_ty->struct_name);
             std::vector<Label> arm_labels;
             for (size_t i = 0; i < ms->arms.size(); ++i) arm_labels.push_back(e.alloc_label());
             Label end_label = e.alloc_label();
             int wildcard_idx = -1;
+            // Capture slots per arm, allocated + copied ONCE (before the
+            // guard when the arm has one, so the guard sees the captures
+            // exactly like thin_lower; at body entry otherwise). The body
+            // rebinds the names to the same slots without re-copying.
+            struct ArmCapture { std::string name; int32_t off; const Type* ty; };
+            std::vector<std::vector<ArmCapture>> arm_caps(ms->arms.size());
+            std::vector<bool> arm_caps_bound(ms->arms.size(), false);
+            auto bind_arm_captures = [&](size_t ai) {
+                if (!arm_caps_bound[ai]) {
+                    for (auto& spf : ms->arms[ai].struct_pat.fields) {
+                        if (spf.literal) continue;  // capture-only
+                        auto fit = layout.fields.find(spf.name);
+                        if (fit == layout.fields.end()) continue;
+                        const Type* ct = fit->second.ty;
+                        const int32_t cap_off = alloc_local(spf.name, ct);
+                        const int32_t foff = subj_off + fit->second.offset;
+                        if (ct && !ct->is_slice && !ct->is_lambda && !is_aggregate_ty(ct) &&
+                            !ct->is_float() && value_bytes(ct, ctx.structs) < 8) {
+                            // A narrow scalar capture fills its whole 8-byte
+                            // slot (zero/sign-extended), like every other
+                            // scalar local: a bare 1-byte copy left 7 stale
+                            // bytes that a bool read (no narrowing) saw.
+                            e.load_elem_to_rax(Reg::rbp, foff, value_bytes(ct, ctx.structs), is_signed_prim(ct));
+                            e.store_reg_mem(Reg::rbp, cap_off, Reg::rax);
+                        } else {
+                            copy_bytes(Reg::rbp, cap_off, Reg::rbp, foff, value_bytes(ct, ctx.structs));
+                        }
+                        arm_caps[ai].push_back({spf.name, cap_off, fit->second.ty});
+                    }
+                    arm_caps_bound[ai] = true;
+                    return;
+                }
+                for (const auto& c : arm_caps[ai]) { locals[c.name] = c.off; local_types[c.name] = c.ty; }
+            };
             // For each arm: compare literal-matched fields + eval guard.
             for (size_t i = 0; i < ms->arms.size(); ++i) {
                 if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
@@ -4928,16 +4988,47 @@ void CG::exec_stmt(const Stmt& s) {
                     if (!spf.literal) continue;  // capture-only, no comparison
                     auto fit = layout.fields.find(spf.name);
                     if (fit == layout.fields.end()) continue;
-                    // Load the subject's field value into rax, hold in r10.
-                    load_slot(subj_off + fit->second.offset, fit->second.ty);
-                    e.mov_reg_reg(Reg::r10, Reg::rax);
-                    // Load the literal pattern value into rax.
-                    eval(*spf.literal);
-                    e.cmp_reg_reg(Reg::r10, Reg::rax);
-                    e.jcc(Cond::ne, fail_label);  // mismatch -> fail this arm
+                    const Type* ft = fit->second.ty;
+                    const int32_t foff = subj_off + fit->second.offset;
+                    if (ft && ft->is_float()) {
+                        // IEEE compare (F177 x86 side): -0.0 matches 0.0 and
+                        // a NaN field never matches (unordered -> PF=1). The
+                        // pattern is evaluated with the field parked on the
+                        // stack, so a call in the pattern cannot clobber it.
+                        const bool f64 = ft->prim == Prim::F64;
+                        e.sub_reg_imm32(Reg::rsp, 16);
+                        if (f64) { e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, foff); e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); }
+                        else     { e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, foff); e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0); }
+                        eval(*spf.literal);                    // xmm0 = pattern
+                        if (f64) e.movsd_xmm_mem(Xmm::xmm1, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
+                        e.add_reg_imm32(Reg::rsp, 16);
+                        if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
+                        e.jcc(Cond::ne, fail_label);           // ZF=0 -> different
+                        e.jcc(static_cast<Cond>(0xA), fail_label);  // jp: unordered (NaN) -> fail
+                        continue;
+                    }
+                    if (!ft || ft->is_slice || ft->is_lambda || is_aggregate_ty(ft))
+                        cg_fail("unsupported struct-pattern field type");
+                    // Integer / bool field at its exact width, parked on the
+                    // stack across the pattern evaluation.
+                    {
+                        const int32_t fw = value_bytes(ft, ctx.structs);
+                        e.load_elem_to_rax(Reg::rbp, foff, fw, is_signed_prim(ft));
+                        e.sub_reg_imm32(Reg::rsp, 16);
+                        e.store_reg_mem(Reg::rsp, 0, Reg::rax);
+                        eval(*spf.literal);                    // rax = pattern
+                        normalize_rax(ft);
+                        e.load_reg_mem(Reg::r10, Reg::rsp, 0);
+                        e.add_reg_imm32(Reg::rsp, 16);
+                        e.cmp_reg_reg(Reg::r10, Reg::rax);
+                        e.jcc(Cond::ne, fail_label);  // mismatch -> fail this arm
+                    }
                 }
                 // Guard check (if present): eval the guard, fail if false.
+                // The arm's captures are bound (scoped to the guard) first.
                 if (ms->arms[i].guard) {
+                    NameScope guard_scope(*this);
+                    bind_arm_captures(i);
                     eval(*ms->arms[i].guard);
                     e.cmp_reg_imm32(Reg::rax, 0);
                     e.jcc(Cond::e, fail_label);  // guard false -> fail
@@ -4946,22 +5037,16 @@ void CG::exec_stmt(const Stmt& s) {
                 e.jmp(arm_labels[i]);
                 e.bind(fail_label);
             }
-            e.jmp(wildcard_idx >= 0 ? arm_labels[size_t(wildcard_idx)] : end_label);
+            emit_match_default(*ms, wildcard_idx, arm_labels, end_label);  // RC32: `_` guard honoured
             for (size_t i = 0; i < ms->arms.size(); ++i) {
                 e.bind(arm_labels[i]);
-                // Bind captured fields as locals: allocate a frame slot + copy
-                // the subject's field value into it.
-                if (ms->arms[i].has_struct_pat) {
-                    for (auto& spf : ms->arms[i].struct_pat.fields) {
-                        if (!spf.literal) {  // capture-only
-                            auto fit = layout.fields.find(spf.name);
-                            if (fit != layout.fields.end()) {
-                                int32_t cap_off = alloc_local(spf.name, fit->second.ty);
-                                copy_bytes(Reg::rbp, cap_off, Reg::rbp, subj_off + fit->second.offset, value_bytes(fit->second.ty, ctx.structs));
-                            }
-                        }
-                    }
-                }
+                // Captures are scoped to this arm: they must not leak into a
+                // later arm or past the match.
+                NameScope arm_scope(*this);
+                // Bind captured fields as locals (a frame slot holding a copy
+                // of the subject's field; already copied if the arm has a
+                // guard).
+                if (ms->arms[i].has_struct_pat) bind_arm_captures(i);
                 loops.push_back({Label{0}, end_label, true, cleanup_scopes.size(), active_try_depth});
                 exec_block(ms->arms[i].body);
                 loops.pop_back();
@@ -4970,9 +5055,18 @@ void CG::exec_stmt(const Stmt& s) {
             e.bind(end_label);
             return;
         }
-        // Literal-pattern match (existing path).
+        // Literal-pattern match (existing path). The subject is parked in a
+        // frame slot (not a volatile register) so no pattern evaluation can
+        // replace it; a float subject compares IEEE-correctly.
+        const Type* subj_t = ms->subject->ty;
+        const bool subj_float = subj_t && subj_t->is_float();
+        const bool subj_f64 = subj_float && subj_t->prim == Prim::F64;
+        if (subj_t && (subj_t->is_slice || subj_t->is_lambda || is_aggregate_ty(subj_t)))
+            cg_fail("unsupported literal-match subject type");
+        const int32_t subj_slot = alloc_local("__match$" + std::to_string(temp_counter++), &type_i64());
         eval(*ms->subject);
-        e.mov_reg_reg(Reg::r10, Reg::rax);  // hold subject in volatile r10
+        if (subj_float) { if (subj_f64) e.movsd_mem_xmm(Reg::rbp, subj_slot, Xmm::xmm0); else e.movss_mem_xmm(Reg::rbp, subj_slot, Xmm::xmm0); }
+        else e.store_reg_mem(Reg::rbp, subj_slot, Reg::rax);
         std::vector<Label> arm_labels;
         for (size_t i = 0; i < ms->arms.size(); ++i) arm_labels.push_back(e.alloc_label());
         Label end_label = e.alloc_label();
@@ -4980,10 +5074,33 @@ void CG::exec_stmt(const Stmt& s) {
         for (size_t i = 0; i < ms->arms.size(); ++i) {
             if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
             eval(*ms->arms[i].pattern);
-            e.cmp_reg_reg(Reg::r10, Reg::rax);
-            e.jcc(Cond::e, arm_labels[i]);
+            // RC32: a guarded literal arm (`3 if c => ...`) is taken only when
+            // the pattern matches AND the guard is true; otherwise the next
+            // arm's compare runs (the guard used to be ignored, so the arm
+            // was taken whenever the pattern matched).
+            const bool guarded = ms->arms[i].guard != nullptr;
+            Label next = e.alloc_label();
+            if (subj_float) {
+                if (subj_f64) { e.movsd_xmm_mem(Xmm::xmm1, Reg::rbp, subj_slot); e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); }
+                else          { e.movss_xmm_mem(Xmm::xmm1, Reg::rbp, subj_slot); e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0); }
+                e.jcc(static_cast<Cond>(0xA), next);   // jp: unordered never matches
+                if (guarded) e.jcc(Cond::ne, next);
+                else         e.jcc(Cond::e, arm_labels[i]);
+            } else {
+                e.load_reg_mem(Reg::r10, Reg::rbp, subj_slot);
+                e.cmp_reg_reg(Reg::r10, Reg::rax);
+                if (guarded) e.jcc(Cond::ne, next);
+                else         e.jcc(Cond::e, arm_labels[i]);
+            }
+            if (guarded) {
+                eval(*ms->arms[i].guard);
+                e.cmp_reg_imm32(Reg::rax, 0);
+                e.jcc(Cond::e, next);                  // guard false -> next arm
+                e.jmp(arm_labels[i]);
+            }
+            e.bind(next);
         }
-        e.jmp(wildcard_idx >= 0 ? arm_labels[size_t(wildcard_idx)] : end_label);
+        emit_match_default(*ms, wildcard_idx, arm_labels, end_label);  // RC32: `_` guard honoured
         for (size_t i = 0; i < ms->arms.size(); ++i) {
             e.bind(arm_labels[i]);
             loops.push_back({Label{0}, end_label, true, cleanup_scopes.size(), active_try_depth});
@@ -5083,6 +5200,17 @@ void CG::exec_stmt(const Stmt& s) {
 
         // --- normal try completion: pop the catch handler + jump past catch ---
         e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);     // eax = catch_depth
+        // Never pop below zero (thin_emit CatchCleanup parity): an over-pop
+        // would leave catch_depth = -1 for the next try / throw. The depth
+        // is zero-extended, so an unsigned compare also rejects a negative.
+        {
+            Label pop_ok = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, 1);
+            e.jcc(Cond::ae, pop_ok);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt catch stack: try/catch pop below depth 0");
+            e.bind(pop_ok);
+        }
         e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
         e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);     // catch_depth--
         e.jmp(end_label);
@@ -5150,9 +5278,21 @@ void CG::exec_stmt(const Stmt& s) {
         e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
         // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
         e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
-        e.cmp_reg_imm32(Reg::rax, 0);
+        // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
+        // zero-extended. A depth <= 0 as a SIGNED int32 (0, or a corrupted
+        // negative value such as -1 after an over-pop) has no handler; a
+        // positive depth above MAX_CATCH_DEPTH is a corrupted stack. Either
+        // way catch_bufs / catch_saved_call_depths are never indexed with it
+        // (they would restore rsp/rbp/rip from outside context_t).
+        e.byte(0x83); e.byte(0xF8); e.byte(0x00);       // cmp eax, 0 (32-bit, signed)
         Label no_handler = e.alloc_label();
-        e.jcc(Cond::e, no_handler);
+        e.jcc(Cond::le, no_handler);
+        Label depth_ok = e.alloc_label();
+        e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
+        e.jcc(Cond::be, depth_ok);                       // 1 <= depth <= MAX (unsigned)
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "corrupt catch stack: catch depth out of range at throw");
+        e.bind(depth_ok);
         // --- has a handler: longjmp to catch_bufs[catch_depth-1] ---
         // rax = catch_depth - 1 (the handler index)
         e.sub_reg_imm32(Reg::rax, 1);                      // rax = catch_depth - 1
@@ -5208,7 +5348,7 @@ void CG::exec_stmt(const Stmt& s) {
         if (ys->value) {
             eval(*ys->value);  // result in rax (int) / xmm0 (float) — v1 is i64
         } else {
-            e.mov_reg_imm64(Reg::rax, 0);
+            mov_imm64(Reg::rax, 0);
         }
         // Set up the call to __ember_coro_yield with the value in rcx (the
         // Win64 first-arg register). Keep rsp 16-aligned: at this point rsp is
@@ -5219,7 +5359,8 @@ void CG::exec_stmt(const Stmt& s) {
         // the context-register path — it loads max_call_depth into eax — so
         // the value must not live in rax across it; rcx is NOT clobbered by
         // the depth check, so moving it to rcx first is also safe).
-        e.sub_reg_imm32(Reg::rsp, 32);          // shadow space (keeps rsp%16==0)
+        const int32_t yf = call_frame(32);
+        e.sub_reg_imm32(Reg::rsp, yf);          // shadow space (parity-aware)
         e.mov_reg_reg(Reg::rcx, Reg::rax);      // arg 0 = yield value
         // Look up the native binding (sema registered __ember_coro_yield via
         // ext_coroutine::register_natives). emit_counted_named_native emits
@@ -5236,7 +5377,7 @@ void CG::exec_stmt(const Stmt& s) {
             emit_trap(int(TrapReason::IllegalInstruction),
                       "yield requires the coroutine extension to be registered");
         }
-        e.add_reg_imm32(Reg::rsp, 32);          // reclaim shadow space
+        e.add_reg_imm32(Reg::rsp, yf);          // reclaim shadow space
         // __ember_coro_yield returned (the coroutine was resumed). Continue
         // to the next statement — the fn's frame is intact on the coro stack.
         return;
@@ -5305,12 +5446,32 @@ int64_t CG::block_cost(const Block& b) {
 // Count AST expression nodes plus native-call setup + arg marshalling. Each
 // node ~one lowered instruction; each CallExpr site adds setup+call (+2) plus
 // one per marshalled arg; aggregate by-value args add their byte-copy cost.
+// RC21(a): the whole model is a mechanical mirror of ThinLowerer's
+// expr_cost / stmt_cost (thin_lower.cpp), so a script is metered the same on
+// the x86 tree-walker as on ARM64 / x86 IR / WASM. Every by-value struct /
+// fixed-array typed node is charged its copy size (1 unit per 8 bytes): the
+// tree-walker copies such values in full too (materialize_into /
+// copy_bytes), so a loop moving 120 KB per iteration is not charged a couple
+// of units.
 int64_t CG::expr_cost(const Expr& ex) {
+    int64_t n = expr_cost_node(ex);
+    if (is_aggregate_ty(ex.ty)) n = cost_add(n, aggregate_copy_cost(ex.ty, ctx.structs));
+    return n;
+}
+int64_t CG::foreach_elem_cost(const ForEachStmt& fe) {
+    if (fe.array_elem_ty) return 1;
+    const Type* it = fe.iter ? fe.iter->ty : nullptr;
+    const Type* et = (it && it->elem) ? it->elem.get() : nullptr;
+    return is_aggregate_ty(et) ? cost_add(1, aggregate_copy_cost(et, ctx.structs)) : 1;
+}
+int64_t CG::expr_cost_node(const Expr& ex) {
     safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::expr_cost");
     if (auto* li = dynamic_cast<const IntLit*>(&ex))    { (void)li; return 1; }
     if (dynamic_cast<const FloatLit*>(&ex))             return 1;
     if (dynamic_cast<const BoolLit*>(&ex))              return 1;
-    if (dynamic_cast<const StringLit*>(&ex))           return 1;
+    // A literal is copied (decrypted) into a frame buffer per use (R12).
+    if (auto* sl = dynamic_cast<const StringLit*>(&ex))
+        return cost_add(1, sl->baked_len > 0 ? sl->baked_len / 8 : 0);
     if (dynamic_cast<const Ident*>(&ex))               return 1;
     if (dynamic_cast<const FnHandleExpr*>(&ex))         return 1;
     if (dynamic_cast<const SizeofExpr*>(&ex))          return 1;
@@ -5356,6 +5517,12 @@ int64_t CG::expr_cost(const Expr& ex) {
             if (a) n = cost_add(n, aggregate_copy_cost(a->ty, ctx.structs));
         }
         if (c->indirect_target) n = cost_add(n, expr_cost(*c->indirect_target));
+        if (c->lambda_target) n = cost_add(n, expr_cost(*c->lambda_target));
+        return n;
+    }
+    if (auto* al = dynamic_cast<const ArrayLit*>(&ex)) {
+        int64_t n = 1;
+        for (auto& el : al->elements) if (el) n = cost_add(n, expr_cost(*el));
         return n;
     }
     return 1;  // unknown leaf expression
@@ -5381,7 +5548,8 @@ int64_t CG::stmt_cost(const Stmt& s) {
     if (auto* ds = dynamic_cast<const DoWhileStmt*>(&s))
         return cost_add(cost_add(1, ds->cond ? expr_cost(*ds->cond) : 0), block_cost(ds->body));
     if (auto* fe = dynamic_cast<const ForEachStmt*>(&s))
-        return cost_add(cost_add(cost_add(1, fe->iter ? expr_cost(*fe->iter) : 0), 1), block_cost(fe->body));
+        return cost_add(cost_add(cost_add(1, fe->iter ? expr_cost(*fe->iter) : 0), 1),
+                        cost_add(block_cost(fe->body), foreach_elem_cost(*fe)));
     if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
         // subject eval + one compare per case + each case body.
         int64_t n = sw->subject ? expr_cost(*sw->subject) : 0;
@@ -5392,11 +5560,19 @@ int64_t CG::stmt_cost(const Stmt& s) {
     if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
         int64_t n = ms->subject ? expr_cost(*ms->subject) : 0;
         n = cost_add(n, int64_t(ms->arms.size()));  // compare chain
-        for (auto& arm : ms->arms) n = cost_add(n, block_cost(arm.body));
+        for (auto& arm : ms->arms) {
+            if (arm.guard) n = cost_add(n, expr_cost(*arm.guard));
+            if (arm.pattern) n = cost_add(n, expr_cost(*arm.pattern));
+            n = cost_add(n, block_cost(arm.body));
+        }
         return n;
     }
-    if (auto* ls = dynamic_cast<const LetStmt*>(&s))
-        return ls->init ? cost_add(1, expr_cost(*ls->init)) : 1;
+    if (auto* ls = dynamic_cast<const LetStmt*>(&s)) {
+        if (ls->init) return cost_add(1, expr_cost(*ls->init));
+        // An uninitialized by-value aggregate is zero-filled in full.
+        const Type* lt = ls->ty.get();
+        return is_aggregate_ty(lt) ? cost_add(1, aggregate_copy_cost(lt, ctx.structs)) : 1;
+    }
     if (auto* rs = dynamic_cast<const ReturnStmt*>(&s))
         return rs->value ? cost_add(1, expr_cost(*rs->value)) : 1;
     if (auto* es = dynamic_cast<const ExprStmt*>(&s))
@@ -5424,10 +5600,23 @@ GlobalsBlock* g_globals_for_codegen = nullptr;
 // v1.0 Tier 2 (docs/planning/plan_FUNCTION_REFS.md §5.2): build the registered-fn allowlist.
 std::vector<uint8_t> build_fn_allowlist(
     const std::unordered_map<std::string, int>& script_slots, int slot_count) {
-    std::vector<uint8_t> bits((size_t(slot_count) + 7) / 8, 0);
+    std::vector<uint8_t> bits(slot_count > 0 ? (size_t(slot_count) + 7) / 8 : 0, 0);
     for (const auto& kv : script_slots) {
         int s = kv.second;
         if (s >= 0 && s < slot_count) bits[size_t(s) / 8] |= uint8_t(1u << (s % 8));
+    }
+    return bits;
+}
+
+std::vector<uint8_t> build_exported_fn_allowlist(
+    const std::unordered_map<std::string, int>& script_slots, int slot_count,
+    const std::function<bool(const std::string&)>& is_exported) {
+    std::vector<uint8_t> bits(slot_count > 0 ? (size_t(slot_count) + 7) / 8 : 0, 0);
+    for (const auto& kv : script_slots) {
+        int s = kv.second;
+        if (s < 0 || s >= slot_count) continue;
+        if (!is_exported || !is_exported(kv.first)) continue;
+        bits[size_t(s) / 8] |= uint8_t(1u << (s % 8));
     }
     return bits;
 }
@@ -5449,38 +5638,19 @@ std::vector<uint8_t> build_fn_allowlist(
 // pre-Phase-6d x86 behavior (tree-walker fallback for these constructs) while
 // keeping the ARM64 ThinIR path. Recursively walks the function body.
 #if !defined(__aarch64__) && !defined(_M_ARM64)
-static bool x86_ir_cannot_emit_stmt(const Stmt& s);
-static bool x86_ir_cannot_emit_block(const Block& b) {
-    for (auto& s : b.stmts) if (x86_ir_cannot_emit_stmt(*s)) return true;
-    return false;
-}
-static bool x86_ir_cannot_emit_stmt(const Stmt& s) {
-    if (dynamic_cast<const ForEachStmt*>(&s)) return true;
-    if (dynamic_cast<const MatchStmt*>(&s))    return true;
-    if (dynamic_cast<const DeferStmt*>(&s))    return true;
-    if (auto* is = dynamic_cast<const IfStmt*>(&s)) {
-        if (x86_ir_cannot_emit_block(is->then_b)) return true;
-        if (is->has_else && x86_ir_cannot_emit_block(is->else_b)) return true;
-    } else if (auto* ws = dynamic_cast<const WhileStmt*>(&s)) {
-        if (x86_ir_cannot_emit_block(ws->body)) return true;
-    } else if (auto* dw = dynamic_cast<const DoWhileStmt*>(&s)) {
-        if (x86_ir_cannot_emit_block(dw->body)) return true;
-    } else if (auto* fs = dynamic_cast<const ForStmt*>(&s)) {
-        if (x86_ir_cannot_emit_block(fs->body)) return true;
-    } else if (auto* bs = dynamic_cast<const BlockStmt*>(&s)) {
-        if (x86_ir_cannot_emit_block(bs->block)) return true;
-    } else if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
-        for (auto& c : sw->cases) if (x86_ir_cannot_emit_block(c.body)) return true;
-    } else if (auto* ms = dynamic_cast<const MatchStmt*>(&s)) {
-        // (MatchStmt itself is caught above, but a nested match inside an arm
-        // body is detected by the arm-body walk here.)
-        for (auto& arm : ms->arms) if (x86_ir_cannot_emit_block(arm.body)) return true;
-    }
-    return false;
-}
+// F71: driven by the exhaustive AstVisitor, so a for-each / match / defer
+// nested in ANY statement kind (try/catch bodies included, and any future
+// block-bearing statement) forces the tree-walker fallback.
 static bool x86_ir_cannot_emit_func(const FuncDecl& f) {
-    for (auto& b : f.body.stmts) if (x86_ir_cannot_emit_stmt(*b)) return true;
-    return false;
+    bool cannot = false;
+    AstVisitor v;
+    v.sf = [&](const Stmt& s) {
+        if (dynamic_cast<const ForEachStmt*>(&s) || dynamic_cast<const MatchStmt*>(&s) ||
+            dynamic_cast<const DeferStmt*>(&s))
+            cannot = true;
+    };
+    v.block(f.body);
+    return cannot;
 }
 #endif
 static const char* ir_backend_unavailable_reason(const FuncDecl& f,
@@ -5521,6 +5691,18 @@ static const char* ir_backend_unavailable_reason(const FuncDecl& f,
 // manager is present, ordinary run otherwise) or falls back to the tree-
 // walker, and is EXCEPTION-SAFE so neither public boundary propagates.
 static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx) {
+    // K1-LAMBDA-ENV-UAR (tree-walker side, same rule as lowering): sema marks
+    // a fn whose capturing lambda escapes its frame (returned, stored in a
+    // global, handed to a retaining callee). Without GC lambda environments
+    // the env is a temp in this frame; once the frame returns, every captured
+    // word reads back whatever the next call left there (a captured fn
+    // handle included). Refuse to compile it (compile_impl_ turns the throw
+    // into a structured compile failure).
+    if (f.lambda_env_escapes && !ctx.use_gc_env)
+        throw std::runtime_error("x86 tree-walker: fn '" + f.name +
+            "': a lambda capture environment escapes the frame that created it; "
+            "compile with GC lambda environments (CodeGenCtx::use_gc_env) or keep "
+            "the lambda within its creating frame");
     CG cg(ctx, f);
     // #20: if this is a synthetic lambda fn, set up the capture map so the
     // Ident eval loads captures from [env_ptr + offset]. The __env param is
@@ -5677,8 +5859,18 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     }
     int32_t total = int32_t(total_check); // +16 slack
     cg.frame_size = round16(total);
-    // sub rsp, frame_size
+    // sub rsp, frame_size. F9: the pre-pass above is only a LOWER BOUND - it
+    // historically missed match arms, struct-pattern captures and temps
+    // inside array literals, placing those slots below rsp where call
+    // stashes / outgoing args overwrote them. The imm32 is back-patched after
+    // body emission from the real high-water mark of next_local_off, so no
+    // slot can ever land outside the reserved frame.
     cg.e.sub_reg_imm32(Reg::rsp, cg.frame_size);
+    const size_t frame_imm_off = cg.e.code.size() - 4;
+    // TC43: from here on the emitter measures how far below the frame the
+    // body lowers rsp (call areas, operand pushes, index parks, overload and
+    // trap call frames); the back-patch below caps and probes that depth.
+    cg.e.reset_rsp_depth();
     // Save rbx into its reserved frame slot now that the (still 16-byte
     // aligned) frame is live (Item E) - paired with emit_epilogue()'s
     // load_reg_mem restore. Unconditional regardless of whether this
@@ -5757,7 +5949,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     for (size_t i = 0; i < f.params.size(); ++i) {
         const Type* pt = f.params[i].ty.get();
         int wcount = CG::words_for_type(pt, ctx.structs);
-        bool is_struct = pt && !pt->struct_name.empty() && ctx.structs && ctx.structs->count(pt->struct_name) != 0;
+        bool is_struct = CG::is_struct_value_type(pt, ctx.structs);
         int32_t off = cg.alloc_local(f.params[i].name, pt);
         if (f.is_lambda && i == 0) {
             cg.lambda_env_off = off;  // #20: record __env's frame slot
@@ -5846,6 +6038,85 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // normal-fallthrough lexical cleanup before returning to us.
     cg.emit_epilogue();
 
+    // F9: back-patch the frame reservation from the final high-water mark.
+    // R1: the pre-count above is a stale over-estimate (it sums every
+    // textual temp site, while value temps are now pooled); next_local_off
+    // is the exact extent of every slot handed out, so it alone sizes the
+    // frame.
+    {
+        const int64_t need = int64_t(cg.next_local_off) + 16;
+        int64_t fs = (need + 15) & ~int64_t(15);
+        // The frame plus the deepest stack held below it (live call argument
+        // areas, and - TC43 - every other push / park / call frame the
+        // emitter tracked, e.g. a 3000-term chain of overloaded `+` that
+        // holds one 48-byte call frame per level) is the most this function
+        // ever holds below its return address.
+        const int64_t below = std::max<int64_t>(cg.max_live_call_bytes, cg.e.rsp_depth_max());
+        if (fs + below > int64_t(CG::MAX_FRAME_BYTES)) {
+            CG::cg_fail("stack use of " + std::to_string(fs + below) +
+                        " bytes (frame " + std::to_string(fs) + " + call argument areas / temporaries " +
+                        std::to_string(below) + ") exceeds the " +
+                        std::to_string(CG::MAX_FRAME_BYTES) + "-byte limit for one function; "
+                        "split the function or pass large structs less deeply nested");
+        }
+        cg.frame_size = int32_t(fs);   // multiple of 16: rsp parity unchanged
+        uint32_t u = uint32_t(cg.frame_size);
+        for (int i = 0; i < 4; ++i) cg.e.code[frame_imm_off + size_t(i)] = uint8_t(u >> (8 * i));
+        // TC43 (stack probes, x86 tree-walker side). Windows commits a thread
+        // stack one guard page at a time; a frame or call argument area more
+        // than a page below the last touched page skips the guard page and
+        // the first access faults instead of growing the stack (a host
+        // crash). When the frame plus the deepest stack below it exceeds one
+        // page, the prologue's 7-byte `sub rsp, fs` becomes `jmp` to a probe
+        // stub appended to the function: it moves rsp down one page at a
+        // time and reads the word at rsp, past the whole extent (top to
+        // bottom, so each read hits the guard page in order), resets rsp
+        // from rbp, does the `sub rsp, fs` and jumps back. The extent is the
+        // frame plus the emitter-measured depth below it (call areas,
+        // pushes, parks, nested call frames), so it never exceeds the
+        // 128 KiB cap checked above. Functions whose extent is at most one
+        // page keep the byte-identical `sub rsp, fs`. rax is free
+        // at entry (Win64: not an argument register). Labels and
+        // fixups are unaffected: the site is patched in place (same length)
+        // and the stub is position-independent code after every label.
+        constexpr int64_t kPage = 4096;
+        const int64_t extent = fs + below;
+        if (extent > kPage) {
+            const int64_t probe = extent;
+            const size_t site = frame_imm_off - 3;          // 48 81 EC imm32
+            // The stub resets rsp from rbp, so the site must directly follow
+            // `mov rbp, rsp` (48 89 E5) and be the 7-byte `sub rsp, imm32`.
+            if (site < 3 || cg.e.code[site - 3] != 0x48 || cg.e.code[site - 2] != 0x89 ||
+                cg.e.code[site - 1] != 0xE5 ||
+                cg.e.code[site] != 0x48 || cg.e.code[site + 1] != 0x81 || cg.e.code[site + 2] != 0xEC)
+                CG::cg_fail("internal: frame reservation is not `mov rbp, rsp; sub rsp, imm32`");
+            auto& c = cg.e.code;
+            const size_t stub = c.size();
+            auto put32 = [&](int64_t v) {
+                const uint32_t w = uint32_t(int32_t(v));
+                for (int i = 0; i < 4; ++i) c.push_back(uint8_t(w >> (8 * i)));
+            };
+            // rsp itself walks down (each read is AT rsp, never below it, so
+            // a kernel that refuses stack growth far below rsp is satisfied
+            // too), then is reset from rbp (rsp == rbp at the site).
+            c.push_back(0xB8); put32(probe);                              // mov eax, probe
+            // loop: (18 bytes)
+            c.push_back(0x48); c.push_back(0x81); c.push_back(0xEC); put32(kPage);  // sub rsp, 4096
+            c.push_back(0x48); c.push_back(0x85); c.push_back(0x24); c.push_back(0x24); // test [rsp], rsp (read)
+            c.push_back(0x2D); put32(kPage);                              // sub eax, 4096
+            c.push_back(0x7F); c.push_back(uint8_t(int8_t(-18)));         // jg loop
+            c.push_back(0x48); c.push_back(0x89); c.push_back(0xEC);    // mov rsp, rbp
+            c.push_back(0x48); c.push_back(0x81); c.push_back(0xEC); put32(fs);     // sub rsp, fs
+            c.push_back(0xE9);                                            // jmp back past the site
+            put32(int64_t(site + 7) - int64_t(c.size() + 4));
+            // the site: jmp stub ; nop ; nop
+            const int64_t rel = int64_t(stub) - int64_t(site + 5);
+            c[site] = 0xE9;
+            for (int i = 0; i < 4; ++i) c[site + 1 + size_t(i)] = uint8_t(uint32_t(int32_t(rel)) >> (8 * i));
+            c[site + 5] = 0x90; c[site + 6] = 0x90;
+        }
+    }
+
     cg.e.resolve_fixups();
 
     // Fill the absolute-imm64 placeholders recorded by mov_reg_imm64_external
@@ -5903,6 +6174,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
         for (const auto& af : out.abs_fixups) guarded.imm64_offsets.insert(af.code_offset);
         for (const auto& nf : out.native_fixups) guarded.imm64_offsets.insert(nf.code_offset);
         PeepholeCtx pctx{ cg.e.code, cg.e.resolved_labels_view(), std::move(guarded) };
+        pctx.literal_imm64_sites = &cg.e.imm64_literal_sites;   // R8 / F87: boundary-aware SmartImm
         auto pipeline = make_stage1_pipeline();
         pipeline.run_all(pctx);
     }
@@ -5951,6 +6223,9 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
 #else
         const bool ir_enabled_eff = ctx.enable_ir_backend;
 #endif
+        // R7: why lowering gave up (ThinFunction::non_serializable_reason),
+        // surfaced in cr.reason when there is no tree-walker fallback.
+        std::string lowering_reason;
         if (ir_enabled_eff &&
             ir_backend_unavailable_reason(f, ctx) == nullptr) {
             ThinFunction thf = lower_function(f, ctx);
@@ -6009,6 +6284,22 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                         ctx.pass_manager->run(thf, am);
                         stage(CompileStage::CheckedPasses, /*reached=*/true, /*ok=*/true,
                               "legacy ordinary run (no per-pass report)");
+                        // R10 (F143): the ordinary run does not validate after
+                        // each pass, so a pass that broke the IR must not reach
+                        // regalloc / emission on this path either: verify the
+                        // result and fail closed (no executable, no fallback).
+                        std::string lverr;
+                        if (!verify_thin_function_for_codegen(thf, &lverr)) {
+                            cr.ok_ = false;
+                            cr.reason = "codegen verify after legacy pass run failed: " + lverr;
+                            cr.compiled = CompiledFn{};
+                            stage(CompileStage::PreEmitVerify, /*reached=*/true, /*ok=*/false, lverr);
+                            stage(CompileStage::Emission, /*reached=*/false, /*ok=*/false,
+                                  "skipped: post-pass verify failed");
+                            stage(CompileStage::FinalizationEligible, /*reached=*/false, /*ok=*/false,
+                                  "skipped: post-pass verify failed");
+                            return cr;
+                        }
                     }
                 } else {
                     stage(CompileStage::CheckedPasses, /*reached=*/false, /*ok=*/true,
@@ -6018,9 +6309,9 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                 // The checked run already validated after each mutation; this
                 // re-verify is defense-in-depth, the single gate that guarantees
                 // a validation failure cannot reach regalloc/emit. In legacy mode
-                // the ordinary run does not validate (source-compatible with the
-                // pre-Red-5 IR path, which never verified post-pass); the hard
-                // growth ceilings in run() are the legacy safety bound.
+                // the ordinary run does not validate per pass, so the IR is
+                // verified once right after it (R10 / F143, above); with no pass
+                // manager the lowered IR is emitted as produced.
                 if (checked) {
                     std::string verr;
                     bool vok = verify_thin_function_for_codegen(thf, &verr);
@@ -6040,8 +6331,9 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                         return cr;
                     }
                 } else {
-                    stage(CompileStage::PreEmitVerify, /*reached=*/false, /*ok=*/true,
-                          "skipped: legacy mode (no pre-emit verify)");
+                    stage(CompileStage::PreEmitVerify, /*reached=*/ctx.pass_manager != nullptr, /*ok=*/true,
+                          ctx.pass_manager ? "legacy mode: verified after the ordinary pass run"
+                                           : "skipped: legacy mode, no passes ran");
                 }
                 // Hand back the post-pass ThinFunction when the host asked for it
                 // (checked mode only; the legacy wrapper returns just the CompiledFn
@@ -6116,8 +6408,10 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
             }
             // empty body / lowering gave up (non_serializable) -> fall through
             // to the tree-walker fallback below.
+            lowering_reason = thf.non_serializable_reason;
             stage(CompileStage::Lowering, /*reached=*/true, /*ok=*/false,
-                  "lower_function produced no blocks (non-serializable)");
+                  lowering_reason.empty() ? std::string("lower_function produced no blocks (non-serializable)")
+                                          : lowering_reason);
         }
         // Fallback: the tree-walker (IR backend disabled, unavailable for this
         // function, or lowering produced no blocks). backend == TreeWalker.
@@ -6134,7 +6428,9 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
         }
         cr.ok_ = false;
         cr.reason = fb ? ("ARM64: IR backend unavailable for this function: " + std::string(fb))
-                       : "ARM64: IR backend produced no blocks and there is no x86 tree-walker fallback";
+                       : !lowering_reason.empty()
+                           ? ("ARM64: " + lowering_reason + " (no x86 tree-walker fallback)")
+                           : "ARM64: IR backend produced no blocks and there is no x86 tree-walker fallback";
         cr.compiled = CompiledFn{};
         stage(CompileStage::Emission, /*reached=*/false, /*ok=*/false, "skipped: no arm64 fallback");
         stage(CompileStage::FinalizationEligible, /*reached=*/false, /*ok=*/false, "skipped");
@@ -6170,7 +6466,10 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
         cr.ok_ = true;
 #endif
         if (fb) cr.reason = fb;
-        else if (ctx.enable_ir_backend) cr.reason = "IR backend unavailable: lower_function produced no blocks";
+        else if (ctx.enable_ir_backend)
+            cr.reason = lowering_reason.empty()
+                ? std::string("IR backend unavailable: lower_function produced no blocks")
+                : ("IR backend unavailable: " + lowering_reason);
         else cr.reason.clear();
         return cr;
     } catch (const PassError& e) {

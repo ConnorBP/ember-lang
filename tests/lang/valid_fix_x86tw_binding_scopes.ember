@@ -1,0 +1,27 @@
+// expect: 42
+// x86tw repair (F28 follow-up): names bound by a statement outside a Block -
+// a for-each loop variable and match-arm struct-pattern captures - are
+// scoped to that statement / arm, and an arm's guard sees the arm's
+// captures. The x86 tree-walker leaked them: after the loop `x` was the last
+// element, a later arm (or code after the match) read an earlier arm's
+// capture slot instead of the outer variable, and the guard read the outer
+// variable instead of the capture (ARM64 / WASM were already right).
+struct P { a: i64; b: i64; }
+fn main() -> i64 {
+    let x: i64 = 5;
+    let arr: i64[3] = [10, 20, 30];
+    let s: i64[] = arr[..];
+    let mut t: i64 = 0;
+    for (x in s) { t = t + x; }                  // t = 60; this x is the loop's
+    let b: i64 = 7;
+    let p: P = P { a: 1, b: 77 };
+    match (p) {
+        P { a: 1, b } if b > 50 => { t = t + b; } // guard sees the capture: t = 137
+        _ => { t = t + 1000; }
+    }
+    match (p) {
+        P { a: 2, b } => { t = t + b; }
+        _ => { t = t + b; }                       // the outer b: t = 144
+    }
+    return t + x + b - 114;                       // 144 + 5 + 7 - 114
+}

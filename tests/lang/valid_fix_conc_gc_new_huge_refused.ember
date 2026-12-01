@@ -1,0 +1,12 @@
+// expect: 0
+// conc F80: gc_new(size) truncated the i64 size to size_t and computed
+// header + size unchecked: on wasm32 4294967280 wrapped to a ~4-byte malloc
+// followed by a header write + 4 GiB memset (interpreter crash), and
+// 4294967312 silently became a 16-byte object. Sizes above the 1 GiB object
+// cap are now refused (0) before any conversion.
+fn main() -> i64 {
+    let a: i64 = gc_new(4294967280);
+    let b: i64 = gc_new(4294967312);
+    let c: i64 = gc_new(1073741825);
+    return a + b + c;
+}

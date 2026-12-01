@@ -59,8 +59,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -75,6 +78,74 @@ namespace ember {
 // holds a shared_ptr to RuntimeExtensionState. The instance is the owner; the
 // extensions hold a raw or shared reference for the duration of a call.
 struct ModuleInstance;
+
+// ─── Per-side context state across a stack/thread hand-off ────────────────
+// The JIT-maintained per-call state that lives in ONE shared context_t but
+// belongs to whichever stack is executing: call depth + depth limit, the
+// in-language catch stack (catch_depth + catch_bufs/catch_saved_call_depths:
+// saved SP/FP/PC of a live try on THAT stack), the host trap checkpoint and
+// the precise-GC shadow-stack head. Any code that runs a second stack on a
+// shared context (ext_coroutine switches, ext_thread's in-context workers)
+// must snapshot ALL of it before handing the context over and restore it when
+// control comes back, or the other stack's try/catch, checkpoint or GC chain
+// leaks across (a throw unwinding onto a dead stack, a collector walking dead
+// frame records). One shared definition so the two extensions cannot drift.
+//
+// FIXED STORAGE, NEVER ALLOCATES (save cannot fail). Only the live
+// [0, catch_depth) entries are copied. The arrays have no initializers on
+// purpose: an owning object allocated with default-initialization (`new T`)
+// does not touch (commit) the 17 KiB until a switch actually copies entries.
+// budget_remaining is deliberately NOT part of it: work done on the other
+// stack is charged to the shared budget (restoring it would refund the work).
+struct ContextSwitchState {
+    int32_t call_depth;
+    int32_t max_call_depth;
+    int32_t catch_depth;
+    int32_t catch_pad;
+    TrapReason last_trap;
+    int64_t thrown_value;
+    gc::GcFrameRecord* gc_frame_head;
+    bool    has_checkpoint;
+    jmp_buf checkpoint;
+    int64_t catch_bufs[context_t::MAX_CATCH_DEPTH][8];
+    int32_t catch_saved_call_depths[context_t::MAX_CATCH_DEPTH];
+
+    void save(const context_t* ctx) noexcept {
+        call_depth     = ctx->call_depth;
+        max_call_depth = ctx->max_call_depth;
+        catch_pad      = ctx->_catch_pad;
+        last_trap      = ctx->last_trap;
+        thrown_value   = ctx->thrown_value;
+        gc_frame_head  = ctx->gc_frame_head;
+        has_checkpoint = ctx->has_checkpoint;
+        std::memcpy(checkpoint, ctx->checkpoint, sizeof(jmp_buf));
+        int32_t d = ctx->catch_depth;
+        if (d < 0) d = 0;
+        if (d > context_t::MAX_CATCH_DEPTH) d = context_t::MAX_CATCH_DEPTH;
+        catch_depth = d;
+        if (d > 0) {
+            std::memcpy(catch_bufs, ctx->catch_bufs, size_t(d) * sizeof(ctx->catch_bufs[0]));
+            std::memcpy(catch_saved_call_depths, ctx->catch_saved_call_depths,
+                        size_t(d) * sizeof(int32_t));
+        }
+    }
+    void restore(context_t* ctx) const noexcept {
+        ctx->call_depth     = call_depth;
+        ctx->max_call_depth = max_call_depth;
+        ctx->_catch_pad     = catch_pad;
+        ctx->last_trap      = last_trap;
+        ctx->thrown_value   = thrown_value;
+        ctx->gc_frame_head  = gc_frame_head;
+        ctx->has_checkpoint = has_checkpoint;
+        std::memcpy(ctx->checkpoint, checkpoint, sizeof(jmp_buf));
+        if (catch_depth > 0) {
+            std::memcpy(ctx->catch_bufs, catch_bufs, size_t(catch_depth) * sizeof(ctx->catch_bufs[0]));
+            std::memcpy(ctx->catch_saved_call_depths, catch_saved_call_depths,
+                        size_t(catch_depth) * sizeof(int32_t));
+        }
+        ctx->catch_depth    = catch_depth;
+    }
+};
 
 // ─── Per-runtime lifecycle state (§10.3, replaces ext_lifecycle g_routines) ──
 // Mirrors the file-static g_routines / g_free / g_mutex shape so the migration
@@ -131,6 +202,7 @@ struct ThreadRuntimeState {
         std::condition_variable done_cv;
         bool               in_use = false;
         bool               joined   = false;  // retired: host joined + recycled
+        bool               joining  = false;  // a join is in progress (claimed under setup_mutex)
         // The logical handle (bare dispatch slot) the script spawned with,
         // captured at spawn so the worker can RE-RESOLVE at execution time
         // (§12.4) instead of caching a raw entry.
@@ -164,6 +236,43 @@ struct ThreadRuntimeState {
         bool enabled = false;
     };
     std::unique_ptr<WorkerGate> worker_gate;
+    // Workers spawned but not yet finished (bounded by ext_thread's live cap).
+    std::atomic<int64_t> live_workers{0};
+    // F94: the execution budget ALL keyed workers of this runtime draw from
+    // (previously every worker got a fresh 1e9). A host that wants more
+    // worker work tops the pool up explicitly.
+    //
+    // R6: each worker RESERVES its share atomically when it starts
+    // (reserve_worker_budget) and runs with exactly that much; the unused part
+    // is refunded when it finishes (refund_worker_budget). Reserving at start
+    // (not debiting at finish) is what bounds CONCURRENT workers: N workers
+    // spawned back to back used to each start with the full undebited pool
+    // (up to 256x the pool in total). Share rule: ceil(half) of what remains,
+    // so every reservation comes out of the pool (the sum of all concurrent
+    // reservations never exceeds it) and a later concurrent worker still gets
+    // a non-zero share while the pool is non-empty. A single worker can
+    // therefore use at most half the remaining pool per run.
+    std::atomic<int64_t> keyed_worker_budget_pool{1'000'000'000LL};
+    int64_t reserve_worker_budget() noexcept {
+        int64_t cur = keyed_worker_budget_pool.load(std::memory_order_acquire);
+        for (;;) {
+            if (cur <= 0) return 0;
+            const int64_t take = cur - cur / 2;   // ceil(cur / 2), >= 1
+            if (keyed_worker_budget_pool.compare_exchange_weak(
+                    cur, cur - take, std::memory_order_acq_rel, std::memory_order_acquire))
+                return take;
+        }
+    }
+    // Return the unused part of a reservation (clamped to [0, taken]: a
+    // worker can never refund more than it reserved).
+    void refund_worker_budget(int64_t taken, int64_t unused) noexcept {
+        if (taken <= 0 || unused <= 0) return;
+        if (unused > taken) unused = taken;
+        keyed_worker_budget_pool.fetch_add(unused, std::memory_order_acq_rel);
+    }
+    // Depth limit of a keyed worker's own context (further clamped to what
+    // the worker's stack can hold).
+    int32_t keyed_worker_max_call_depth = 64;
     // ── Deterministic cleanup (§6.6, task: active-worker destruction) ──────
     // A joinable std::thread's destructor calls std::terminate, so destroying
     // a runtime with an active (not-yet-joined) worker would terminate the
@@ -209,7 +318,13 @@ struct ThreadRuntimeState {
 struct CoroCtx {
     int64_t regs[12];   // x19..x28 (10), x29 (FP), x30 (LR)
     int64_t sp;         // saved stack pointer
+    int64_t pad;        // keeps fregs at offset 112 (16-aligned for stp/ldp)
+    double  fregs[8];   // d8..d15 (AAPCS64 callee-saved FP regs)
 };
+// Offsets are hard-coded in src/darwin_arm64_ctx_switch.S.
+static_assert(offsetof(CoroCtx, sp) == 96, "CoroCtx::sp offset must match ctx_switch.S");
+static_assert(offsetof(CoroCtx, fregs) == 112, "CoroCtx::fregs offset must match ctx_switch.S");
+static_assert(sizeof(CoroCtx) == 176, "CoroCtx size must match ctx_switch.S");
 #endif
 
 // ─── Per-runtime coroutine state (§6.7, replaces ext_coroutine globals) ────
@@ -240,6 +355,7 @@ struct CoroutineRuntimeState {
         void*     caller_fiber = nullptr;
         Coroutine* caller_coro = nullptr;
         bool      in_use       = false;
+        bool      running      = false;     // between resume and yield/finish
 #if defined(__APPLE__)
         // Phase 8 (plan_MACOS_ARM64.md): Darwin ARM64 cooperative context switch.
         // `coro_ctx` is THIS coroutine's saved callee-saved regs + SP/LR (the
@@ -252,6 +368,34 @@ struct CoroutineRuntimeState {
         void*     stack        = nullptr;
         size_t    stack_size   = 0;
 #endif
+        // Depth budget (frames) this coroutine's own stack can hold with the
+        // worst-case frame size; the trampoline clamps max_call_depth to
+        // entry depth + this, so deep recursion traps StackOverflow before
+        // it reaches the guard region.
+        int32_t   depth_budget = 0;
+        // The OS thread that started this coroutine. Every native refuses to
+        // touch it from any other thread (no cross-thread stack migration;
+        // Windows: never SwitchToFiber from a non-fiber thread).
+        std::thread::id owner{};
+        // Hot-reload external pin (hot_reload_domain.hpp): held from start
+        // until done/reset so a suspended coroutine's code page is not
+        // reclaimed under it. 0 = none.
+        uint64_t  reload_pin   = 0;
+        // Precise GC (F36/F46/F60/F62): this coroutine's frames form their OWN
+        // shadow-stack segment ending at gc_bridge, a map-less record whose
+        // prev is the resumer's head while the coroutine runs (so the resumer
+        // chain stays reachable from ctx->gc_frame_head) and nullptr while it
+        // is suspended. While suspended, the segment is published on the
+        // context's parked list through gc_parked.
+        gc::GcFrameRecord gc_bridge {nullptr, nullptr, nullptr};
+        gc::GcParkedChain gc_parked {};
+        bool      gc_parked_linked = false;
+        // Fixed, non-allocating per-side snapshots (F187): exactly one active
+        // resumer (the `running` guard) and one pending yield per coroutine.
+        // Lives in this (heap) object, not on either stack, so a reset that
+        // frees the coroutine stack leaks nothing.
+        ContextSwitchState resumer_state;
+        ContextSwitchState self_state;
     };
     std::vector<std::unique_ptr<Coroutine>> coros;
     std::vector<int64_t>                     free_ids;

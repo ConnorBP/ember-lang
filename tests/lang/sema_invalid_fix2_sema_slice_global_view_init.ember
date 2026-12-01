@@ -1,0 +1,6 @@
+// expect-error: slice global 'g' initializer must be an array literal
+// Security round 2 (RC57 / K2): a view of a fixed-array global as a slice
+// global's initializer was silently empty (not baked at load).
+global arr: i64[4] = [1, 2, 3, 4];
+global g: i64[] = arr[..];
+fn main() -> i64 { return g[3]; }

@@ -56,45 +56,111 @@ inline Type bind_handle(const char* struct_name) {
 // sema/codegen treat it as a first-class by-value struct (same as script-
 // declared structs).
 //
-// Usage:
-//   StructLayoutTable layouts = build_struct_layouts(prog);
+// Usage (security audit F48/F99: register host structs FIRST, then build the
+// script layouts against them so a script struct embedding a host struct gets
+// the host struct's real size):
+//   StructLayoutTable layouts;
 //   register_struct(layouts, "Vec3", {
 //       {"x", bind_prim(Prim::F32)},
 //       {"y", bind_prim(Prim::F32)},
 //       {"z", bind_prim(Prim::F32)},
 //   });
+//   layouts = build_struct_layouts(prog, &layouts);   // merged table
 //   sema(prog, natives, slots, 0, &overloads, &layouts);
+// (The older build_struct_layouts(prog)-then-register_struct order still
+// works for scripts that do not embed host structs; a script struct whose
+// layout disagrees with the final table is rejected by sema.)
 //
 // The layout uses C++ alignment rules: each field is aligned to its
 // natural alignment, padding is inserted between fields, and the struct
-// size is rounded up to the struct's alignment (trailing padding).
+// size is rounded up to the struct's alignment (trailing padding). A field
+// whose type is another registered by-value struct (bind_struct) or a fixed
+// array of one takes that layout's real size and alignment (F99: these used
+// Type::byte_size()/align(), i.e. 0 and 1, so nested fields overlapped).
+//
+// Returns false - leaving `table` unchanged - when `name` is already a
+// HOST-registered struct in the table (no silent replacement of a layout other
+// structs were sized from), a by-value field names a struct that is not
+// registered yet (or the struct itself), a field has no size (void), or the
+// layout overflows int32. A SCRIPT-declared entry of the same name (from an
+// earlier build_struct_layouts) IS replaced: the host layout is what natives
+// bound with bind_struct(name) are compiled against, so it must win; sema then
+// rejects the script's same-named struct declaration ("conflicts with a
+// host-registered struct"). Keeping the script layout instead let a script
+// choose the layout natives are called and returned through.
 struct HostStructField {
     const char* name;
     Type ty;
 };
-inline void register_struct(StructLayoutTable& table, const char* name,
+namespace binding_detail {
+// (size, alignment) of a host struct field resolved through `table`.
+inline bool host_field_size_align(const StructLayoutTable& table, const Type& t,
+                                  int64_t& size, uint32_t& align, int depth) {
+    if (depth > 64) return false;
+    if (t.is_slice || t.is_lambda) { size = 16; align = 8; return true; }
+    if (t.array_len > 0) {
+        if (!t.elem) return false;
+        int64_t es; uint32_t ea;
+        if (!host_field_size_align(table, *t.elem, es, ea, depth + 1)) return false;
+        if (es <= 0 || es > INT32_MAX / int64_t(t.array_len)) return false;
+        size = es * int64_t(t.array_len); align = ea; return true;
+    }
+    if (!t.struct_name.empty() && t.prim == Prim::Void) {
+        auto it = table.find(t.struct_name);
+        if (it == table.end() || it->second.size <= 0) return false;  // not registered (yet)
+        size = it->second.size;
+        align = it->second.alignment ? it->second.alignment : 1;
+        return true;
+    }
+    if (!t.struct_name.empty()) { size = 8; align = 8; return true; }  // opaque handle
+    size = int64_t(t.byte_size());
+    align = t.align();
+    return size > 0;
+}
+} // namespace binding_detail
+inline bool register_struct(StructLayoutTable& table, const char* name,
                             std::vector<HostStructField> fields) {
+    if (!name) return false;
+    if (auto ex = table.find(name); ex != table.end()) {
+        // Host entries own their field types; script entries (built from a
+        // Program) do not. Only a script entry with fields may be replaced.
+        const bool script_entry = ex->second.owned_field_types.empty() && !ex->second.fields.empty();
+        if (!script_entry) return false;
+    }
+    for (const auto& f : fields) {   // self-embedding (directly or as array elements)
+        const Type* t = &f.ty;
+        for (int d = 0; t && d < 64; ++d) {
+            if (!t->is_slice && t->prim == Prim::Void && t->struct_name == name) return false;
+            if (t->array_len == 0) break;
+            t = t->elem.get();
+        }
+    }
     StructLayout layout;
-    int32_t off = 0;
+    int64_t off = 0;
     uint32_t struct_align = 1;
     for (auto& f : fields) {
-        uint32_t a = f.ty.align();
+        int64_t sz = 0; uint32_t a = 1;
+        if (!binding_detail::host_field_size_align(table, f.ty, sz, a, 0)) return false;
+        if (a == 0 || (a & (a - 1)) != 0) return false;
         if (a > struct_align) struct_align = a;
         // Align the field offset to the field's alignment.
-        off = (off + int32_t(a) - 1) & ~int32_t(a - 1);
+        off = (off + int64_t(a) - 1) & ~int64_t(a - 1);
+        if (off > INT32_MAX - sz) return false;
         // Store the field layout. The Type is owned by the layout via
         // shared_ptr so the const Type* pointer stays valid.
         auto sp = std::make_shared<Type>(std::move(f.ty));
-        layout.fields[f.name] = StructFieldLayout{sp.get(), off};
+        layout.fields[f.name] = StructFieldLayout{sp.get(), int32_t(off)};
         layout.field_names.push_back(f.name);
         layout.owned_field_types.push_back(sp);  // keep alive
-        off += int32_t(sp->byte_size());
+        off += sz;
     }
     // Trailing padding: round up to struct alignment.
-    off = (off + int32_t(struct_align) - 1) & ~int32_t(struct_align - 1);
-    layout.size = off;
+    off = (off + int64_t(struct_align) - 1) & ~int64_t(struct_align - 1);
+    if (off > INT32_MAX) return false;
+    layout.size = int32_t(off);
     layout.alignment = struct_align;  // retain the computed C++ alignment
     table[name] = std::move(layout);
+    return true;
 }
 
 // Convenience: make a by-value struct type (prim=Void, struct_name set).

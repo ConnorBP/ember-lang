@@ -1,0 +1,36 @@
+// expect: 42
+// x86 IR (F114) regression: float compares must follow IEEE-754 for unordered
+// operands. ucomis* sets ZF=PF=CF=1 for NaN, so a bare sete/setb/setbe made
+// NaN ==, <, <= true and != false. The six-compare mask against NaN must be 2
+// (only != holds) for f64 and f32, and ordered compares must still work.
+fn mk64(z: f64) -> f64 { return z / z; }
+fn mk32(z: f32) -> f32 { return z / z; }
+fn main() -> i64 {
+    let n: f64 = mk64(0.0);
+    let one: f64 = 1.0;
+    let mut m: i64 = 0;
+    if (n == one) { m = m + 1; }
+    if (n != one) { m = m + 2; }
+    if (n < one) { m = m + 4; }
+    if (n <= one) { m = m + 8; }
+    if (n > one) { m = m + 16; }
+    if (n >= one) { m = m + 32; }
+    let h: f32 = mk32(0.0 as f32);
+    let o: f32 = 1.0 as f32;
+    let mut q: i64 = 0;
+    if (h == o) { q = q + 1; }
+    if (h != o) { q = q + 2; }
+    if (h < o) { q = q + 4; }
+    if (h <= o) { q = q + 8; }
+    if (h > o) { q = q + 16; }
+    if (h >= o) { q = q + 32; }
+    let mut r: i64 = 0;
+    if (one < 2.0) { r = r + 1; }
+    if (one <= 1.0) { r = r + 2; }
+    if (one == 1.0) { r = r + 4; }
+    if (one != 2.0) { r = r + 8; }
+    if (2.0 > one) { r = r + 16; }
+    if (one >= 1.0) { r = r + 32; }
+    if (m != 2 || q != 2 || r != 63) { return 100 + m; }
+    return 42;
+}

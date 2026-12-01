@@ -1,0 +1,16 @@
+// expect: 42
+// Group `passes` repair (PASSES R4 / F22): two for-each loops over a slice
+// that the body reassigns. GVN reuses a ConstInt that also redefines a
+// MakeSlice's implicit length word; checked execution must accept that (the
+// value is homed), and the result must stay 42 under --passes gvn and every
+// --profile.
+fn main() -> i64 {
+    let big: i64[6] = [1, 2, 3, 4, 5, 6];
+    let small: i64[1] = [100];
+    let mut s: i64[] = big[..];
+    let mut sum: i64 = 0;
+    for (x in s) { s = small[..]; sum = sum + x; }
+    s = small[..];
+    for (x in s) { s = big[..]; sum = sum + x; }
+    return sum - 79;
+}

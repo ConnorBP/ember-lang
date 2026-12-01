@@ -1,0 +1,24 @@
+// expect: 68
+// Controls for the flow-insensitive alias / taint analysis: synchronous uses of
+// stack views and non-slice reads of slice params stay valid.
+global total: i64 = 0;
+struct S { n: i64; s: i64[]; }
+fn sum(s: i64[]) -> i64 {
+    let x = s[0];                // an element read carries no pointer
+    total = x;                   // so storing it to a global is not a retain
+    let mut r: i64 = 0;
+    for (v in s) { r = r + v; }
+    return r;
+}
+fn first(p: S) -> i64 { let t = p; return t.n; }
+fn relay(x: i64[]) -> i64[] { let t: i64[] = x; return t; }
+fn main() -> i64 {
+    let a: i64[4] = [10, 20, 30, 4];
+    let r = relay(a[..]);        // borrowed result, used synchronously
+    let mut st = S { n: 2, s: a[..] };
+    let mut i: i64 = 0;
+    while (i < 2) { st.n = st.n + 1; i = i + 1; }
+    let s1 = sum(a[..]);         // 64, total = 10
+    let f1 = first(st);          // 4
+    return s1 + f1 - total + r[0];   // 64 + 4 - 10 + 10 = 68
+}

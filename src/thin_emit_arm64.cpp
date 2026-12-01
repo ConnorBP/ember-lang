@@ -49,6 +49,8 @@
 #include <array>
 #include <limits>
 #include <unordered_map>
+#include <stdexcept>
+#include <string>
 #include <cstdio>     // tmp debug dump
 #include <cstdlib>    // getenv (tmp debug dump)
 
@@ -68,8 +70,18 @@ static int int_bits(const Type* t) {
     }
 }
 
+// A by-value struct type is always Prim::Void + a struct name (sema's
+// resolve_type / bind_struct / StructLit); an opaque host handle such as
+// `string` is Prim::I64 with a struct_name. Classify by BOTH (mirrors sema's
+// is_registered_struct, F32/TC5) so a handle type can never take the
+// by-value struct layout / calling convention because a layout of the same
+// name exists - also for .em-deserialized IR, whose types the loader builds.
+static bool is_byvalue_struct_type(const Type* t) {
+    return t && t->prim == Prim::Void && !t->struct_name.empty() && !t->is_slice &&
+           !t->is_lambda && !t->is_fn_handle && t->array_len == 0;
+}
 static bool is_registered_struct(const Type* t, const StructLayoutTable* structs) {
-    return t && !t->struct_name.empty() && structs && structs->count(t->struct_name) != 0;
+    return is_byvalue_struct_type(t) && structs && structs->count(t->struct_name) != 0;
 }
 
 // Byte size of a value type (mirrors codegen.cpp's value_bytes). Used for
@@ -79,7 +91,7 @@ static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
     if (t->is_slice || t->is_lambda) return 16;
     if (t->array_len > 0)
         return int32_t(t->array_len) * value_bytes(t->elem.get(), structs);
-    if (!t->struct_name.empty() && structs) {
+    if (is_byvalue_struct_type(t) && structs) {
         auto it = structs->find(t->struct_name);
         if (it != structs->end()) return it->second.size;
     }
@@ -121,6 +133,26 @@ struct EmitCtx {
     std::unordered_map<VReg, VRegInfo> vregs;
     VReg x9_vreg = 0;    // which VReg's int value is currently in x9 (0 = unknown)
     VReg v0_vreg = 0;    // which VReg's float value is currently in v0 (0 = unknown)
+    // Register-residency soundness: x9_vreg / v0_vreg may only survive past
+    // the instruction that DEFINED them into x9 / v0. emit_instr() clears the
+    // flags before each instruction and drops the residency claim afterwards
+    // unless this instruction recorded a dst there (record_dst_* / pin_*_dst).
+    // Any helper that used x9/v0 as a scratch (budget/depth checks, float
+    // immediates, libc calls, ...) therefore can never leave a stale claim.
+    bool x9_def_this_instr = false;
+    bool v0_def_this_instr = false;
+    // Emitter-allocated 16-byte homes for slice/lambda results the lowering
+    // left without a frame slot (MakeSlice — whose meta.frame_off is the
+    // BACKING array, not a result slot — and slice-returning calls /
+    // computed loads / global loads with meta.frame_off == 0). Allocated BELOW
+    // the lowering's frame (offsets < -thf.frame.frame_size) by plan_frame()
+    // before the prologue, so every defined slice VReg is frame-backed and
+    // load_slice_vreg_into never has to trust {x0,x1} (K4).
+    std::unordered_map<VReg, int32_t> ext_slice_home;   // (also 8-byte homes for scalars, see plan_frame)
+    // Private 8/16-byte homes (F121) for values whose natural home slot is
+    // overwritten while they are live — see plan_frame().
+    std::unordered_map<VReg, int32_t> private_home;
+    int32_t frame_total = 0;   // thf.frame.frame_size + emitter extension (round16)
 
     std::vector<Label> block_labels;
 
@@ -175,7 +207,27 @@ struct EmitCtx {
     // if the magnitude fits 12 bits, else mov_reg_imm64 + sub_reg) and use a
     // zero-offset scaled ldr/str. x10 is the secondary scratch — safe to
     // clobber around a single frame access (callers reload values they need).
+    //
+    // Every x29-relative DATA access must stay inside this function's
+    // allocated frame [x29 - frame_total, x29): [x29+0]/[x29+8] hold the
+    // saved x29/x30 (a write there is a return-address overwrite) and
+    // anything above is the caller's frame; below x29 - frame_total is
+    // unallocated stack. The loader validates loaded IR spans, but the
+    // emitter must not trust IR it is handed (JIT / pass / mutation bugs):
+    // fail the compile instead (RC23 defence in depth). The full span is
+    // checked, not just the base: an 8-byte store at -1 reaches [x29+0].
+    // (The prologue/epilogue's own x20 save slot is written directly, not
+    // through these helpers, but plan_frame grows frame_total to cover it
+    // and the prologue/epilogue check its span here too: R2-1 / RC51.)
+    void check_frame_span(int64_t off, int64_t span, const char* what) const {
+        if (span < 0 || off >= 0 || off + span > 0 || off < -int64_t(frame_total))
+            throw std::runtime_error(
+                std::string("emit_arm64: ") + what + " frame access [x29" +
+                std::to_string(off) + ", +" + std::to_string(span) + ") in fn '" + thf.name +
+                "' is outside the allocated frame [-" + std::to_string(frame_total) + ", 0)");
+    }
     void frame_load64(XReg t, int32_t off) {
+        check_frame_span(off, 8, "load");
         if (off >= -256 && off <= 255) {
             e.ldur64(t, XReg::x29, off);
         } else {
@@ -184,6 +236,7 @@ struct EmitCtx {
         }
     }
     void frame_store64(XReg t, int32_t off) {
+        check_frame_span(off, 8, "store");
         if (off >= -256 && off <= 255) {
             e.stur64(t, XReg::x29, off);
         } else {
@@ -198,18 +251,22 @@ struct EmitCtx {
     // clobber around a single FP frame access (the FP operand stays in its
     // ArmVReg, untouched by the address materialization).
     void frame_load_f32(ArmVReg t, int32_t off) {
+        check_frame_span(off, 4, "f32 load");
         if (off >= -256 && off <= 255) e.ldur_f32(t, XReg::x29, off);
         else { materialize_frame_addr(XReg::x10, off); e.ldr_f32(t, XReg::x10, 0); }
     }
     void frame_load_f64(ArmVReg t, int32_t off) {
+        check_frame_span(off, 8, "f64 load");
         if (off >= -256 && off <= 255) e.ldur_f64(t, XReg::x29, off);
         else { materialize_frame_addr(XReg::x10, off); e.ldr_f64(t, XReg::x10, 0); }
     }
     void frame_store_f32(ArmVReg t, int32_t off) {
+        check_frame_span(off, 4, "f32 store");
         if (off >= -256 && off <= 255) e.stur_f32(t, XReg::x29, off);
         else { materialize_frame_addr(XReg::x10, off); e.str_f32(t, XReg::x10, 0); }
     }
     void frame_store_f64(ArmVReg t, int32_t off) {
+        check_frame_span(off, 8, "f64 store");
         if (off >= -256 && off <= 255) e.stur_f64(t, XReg::x29, off);
         else { materialize_frame_addr(XReg::x10, off); e.str_f64(t, XReg::x10, 0); }
     }
@@ -231,7 +288,19 @@ struct EmitCtx {
     // signed = true → sign-extend (ldursb/ldursh/ldursw); false → zero-extend
     // (ldurb/ldurh/ldur32). For width 8 → ldur64. off outside ±256 is
     // materialized in x10 (a scratch — the value stays in x9, untouched).
+    // Only the machine widths exist. A 3/5/6/7-byte (or <= 0) width used to
+    // fall into the 1-byte arm, silently truncating the value (K3-N1: odd
+    // struct tails reached the callee as 1 byte + stale frame bytes). Callers
+    // with an arbitrary byte count use load_bytes_zext / store_bytes_x9.
+    static void check_elem_width(int32_t width) {
+        if (width <= 0 || width == 3 || width == 5 || width == 6 || width == 7)
+            throw std::runtime_error(
+                "emit_arm64: internal: narrow load/store of unsupported width " +
+                std::to_string(width) + " (expected 1/2/4/8)");
+    }
     void load_elem_x9(XReg base, int32_t off, int32_t width, bool signed_) {
+        check_elem_width(width);
+        if (base == XReg::x29) check_frame_span(off, width, "narrow load");
         if (width >= 8) {
             if (off >= -256 && off <= 255) e.ldur64(XReg::x9, base, off);
             else { materialize_off(XReg::x10, base, off); e.ldr64(XReg::x9, XReg::x10, 0); }
@@ -277,6 +346,8 @@ struct EmitCtx {
     // materialized in x10 — but x10 may collide if base == x10; callers pass
     // base != x10 (the base is a frame/global/computed ptr in x11/x29/etc).
     void store_x9_elem(XReg base, int32_t off, int32_t width) {
+        check_elem_width(width);
+        if (base == XReg::x29) check_frame_span(off, width, "narrow store");
         if (width >= 8) {
             if (off >= -256 && off <= 255) e.stur64(XReg::x9, base, off);
             else { XReg a = (base == XReg::x10) ? XReg::x12 : XReg::x10;
@@ -293,6 +364,46 @@ struct EmitCtx {
             if (off >= -256 && off <= 255) e.sturb(XReg::x9, base, off);
             else { XReg a = (base == XReg::x10) ? XReg::x12 : XReg::x10;
                    materialize_off(a, base, off); e.strb(XReg::x9, a, 0); }
+        }
+    }
+    // Exact-width little-endian transfer of n (0..8) bytes between memory and
+    // a GP register, for the partial last word of a <= 16-byte by-value
+    // struct (AAPCS64 passes it "as if loaded by LDR": byte k in bits
+    // 8k..8k+7). Composed from 4/2/1-byte pieces, low address first, so it
+    // never reads or writes a byte outside [off, off+n).
+    //
+    // load_bytes_zext: dst = zero-extended value. Uses x9 (piece) and x10
+    // (out-of-range address), so dst and base must be neither.
+    void load_bytes_zext(XReg dst, XReg base, int32_t off, int32_t n) {
+        if (dst == XReg::x9 || dst == XReg::x10 || base == XReg::x9 || base == XReg::x10)
+            throw std::runtime_error("emit_arm64: internal: load_bytes_zext register collision");
+        if (n <= 0) { e.mov_reg_imm64(dst, 0); return; }
+        int32_t k = 0;
+        while (k < n) {
+            const int32_t rem = n - k;
+            const int32_t c = rem >= 8 ? 8 : rem >= 4 ? 4 : rem >= 2 ? 2 : 1;
+            load_elem_x9(base, off + k, c, /*signed_=*/false);
+            if (k == 0) {
+                e.mov_reg(dst, XReg::x9);
+            } else {
+                e.lsl_imm(XReg::x9, XReg::x9, uint8_t(8 * k));
+                e.orr_reg(dst, dst, XReg::x9);
+            }
+            k += c;
+        }
+    }
+    // store_bytes_x9: store the low n bytes of x9 to [base+off]. Consumes
+    // x9 (shifted right as pieces are written); x10/x12 address scratch.
+    void store_bytes_x9(XReg base, int32_t off, int32_t n) {
+        if (base == XReg::x9)
+            throw std::runtime_error("emit_arm64: internal: store_bytes_x9 register collision");
+        int32_t k = 0;
+        while (k < n) {
+            const int32_t rem = n - k;
+            const int32_t c = rem >= 8 ? 8 : rem >= 4 ? 4 : rem >= 2 ? 2 : 1;
+            store_x9_elem(base, off + k, c);
+            k += c;
+            if (k < n) e.lsr_imm(XReg::x9, XReg::x9, uint8_t(8 * c));
         }
     }
     // dst = base + off (off any int32). Used to materialize a computed element
@@ -318,14 +429,32 @@ struct EmitCtx {
         materialize_frame_addr(dst, addr);
     }
     // memcpy-like forward byte copy from [src_base + src_off] to
-    // [dst_base + dst_off], total_bytes bytes. Uses x9 as the chunk transfer
-    // reg, x11 as a loop counter/limit scratch. Forward copy (ember struct /
+    // [dst_base + dst_off], total_bytes bytes. Forward copy (ember struct /
     // array temps are non-overlapping; mirrors emit_x64's copy_bytes). Chunks
     // of 8/4/2/1 like emit_x64. For large copies a small loop is used (>32
     // bytes) to keep code size bounded; small copies are unrolled.
+    //
+    // Register contract: copy_bytes (and the load_elem_x9 / store_x9_elem /
+    // materialize_off helpers it calls) uses ONLY x9 (chunk transfer), x10 and
+    // x12 (out-of-range address scratch / loop cursors) and x11 (loop byte
+    // counter). The base registers must be DISJOINT from that set — otherwise
+    // a mid-copy scratch write silently retargets the copy (e.g. a globals
+    // base in x10 overwritten by an x29-relative address turns a global store
+    // into a stack store over saved FP/LR). Callers use x29 (frame), x13 (vreg
+    // dest ptr), x14 / x15 (globals base). Fail closed if that is violated.
+    static bool copy_bytes_scratch(XReg r) {
+        return r == XReg::x9 || r == XReg::x10 || r == XReg::x11 || r == XReg::x12;
+    }
     void copy_bytes(XReg dst_base, int32_t dst_off, XReg src_base, int32_t src_off,
                     int32_t total_bytes) {
+        if (copy_bytes_scratch(dst_base) || copy_bytes_scratch(src_base))
+            throw std::runtime_error(
+                "emit_arm64: internal: copy_bytes base register collides with its scratch set");
         if (total_bytes <= 0) return;
+        // x29-relative sides must lie wholly inside the frame (RC23); the
+        // loop path below never goes through the checked helpers.
+        if (dst_base == XReg::x29) check_frame_span(dst_off, total_bytes, "copy destination");
+        if (src_base == XReg::x29) check_frame_span(src_off, total_bytes, "copy source");
         if (total_bytes <= 32) {
             // unrolled chunk copy
             int32_t done = 0;
@@ -338,28 +467,14 @@ struct EmitCtx {
             }
             return;
         }
-        // loop: copy 8 bytes per iteration, advancing the base pointers.
-        // x11 = remaining byte counter. dreg/sreg are the CURRENT dst/src base
-        // registers (advanced by 8 each iter via add_reg_imm). For out-of-
-        // ldur-range starting offsets, pre-materialize the base pointers into
-        // scratch regs (x10/x12) so the loop body uses [reg + 0].
+        // loop: copy 8 bytes per iteration. x11 = remaining byte counter.
+        // The cursors are ALWAYS fresh copies (dreg = x10 = dst_base+dst_off,
+        // sreg = x12 = src_base+src_off) so the loop never advances a caller's
+        // base register (x29 / a globals base) in place.
         e.mov_reg_imm64(XReg::x11, int64_t(total_bytes));
-        XReg dreg = dst_base, sreg = src_base;
-        // Pre-materialize if the starting offset is out of ldur range, so the
-        // loop body can use a fixed [reg + 0] and advance the reg itself.
-        if (dst_off != 0) {
-            XReg scratch = (dst_base == XReg::x10) ? XReg::x12 : XReg::x10;
-            materialize_off(scratch, dst_base, dst_off);
-            dreg = scratch;
-        }
-        if (src_off != 0) {
-            XReg scratch = (src_base == XReg::x10) ? XReg::x12 : XReg::x10;
-            if (dreg == XReg::x10) scratch = (src_base == XReg::x12) ? XReg::x9 : XReg::x12;
-            // avoid clobbering dreg's scratch; pick a free one
-            if (scratch == dreg) scratch = (dreg == XReg::x12) ? XReg::x10 : XReg::x12;
-            materialize_off(scratch, src_base, src_off);
-            sreg = scratch;
-        }
+        const XReg dreg = XReg::x10, sreg = XReg::x12;
+        materialize_off(dreg, dst_base, dst_off);
+        materialize_off(sreg, src_base, src_off);
         Label loop = e.alloc_label(), tail = e.alloc_label();
         e.bind(loop);
         // if (x11 < 8) goto tail
@@ -405,7 +520,22 @@ struct EmitCtx {
     // ─── normalize x9 to a type's int width (mirrors CG::normalize_rax) ───
     // Narrow ints: shift left (64-bits), then arithmetic (signed) or logical
     // (unsigned) shift right by the same amount. 64-bit + non-int: no-op.
+    // A plain bool is a 1-byte value: zero-extend its low byte. Without this
+    // an 8-byte frame read of a packed bool struct field (the ordinary
+    // LoadFrame path, and every reload of a VReg homed at the field) pulled
+    // the 7 neighbouring bytes — the next fields, or the callee-saved
+    // register save slot — into the bool, so `s.f == true`, `!s.f` and
+    // `if (s.f)` disagreed with the stored value (K3-N2).
+    static bool is_plain_bool(const Type* t) {
+        return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
+               t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
+    }
     void normalize_x9(const Type* t) {
+        if (is_plain_bool(t)) {
+            e.lsl_imm(XReg::x9, XReg::x9, 56);
+            e.lsr_imm(XReg::x9, XReg::x9, 56);
+            return;
+        }
         if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return;
         int bits = int_bits(t);
         if (bits >= 64) return;
@@ -416,8 +546,17 @@ struct EmitCtx {
     }
 
     // ─── VReg materialization (frame-only) ───
+    [[noreturn]] void fail_unhomed(const char* kind, VReg v) const {
+        throw std::runtime_error(
+            std::string("emit_arm64: ") + kind + " vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' has no frame home and is not live in a "
+            "register (refusing to read a stale register)");
+    }
     // Load a scalar int VReg's value into x9. Priority: frame slot (with
-    // normalize) > x9_vreg (already in x9) > best-effort trust x9.
+    // normalize) > x9_vreg (defined into x9 by the previous instruction).
+    // Anything else FAILS CLOSED: the old best-effort "trust x9" fallback
+    // turned an unhomed/undefined VReg into whatever x9 happened to hold
+    // (a script-chosen value in several F21/F22 shapes).
     void load_int_vreg(VReg v) {
         auto it = vregs.find(v);
         int32_t off = (it != vregs.end()) ? it->second.frame_off : 0;
@@ -427,9 +566,8 @@ struct EmitCtx {
             x9_vreg = v;
         } else if (v != 0 && v == x9_vreg) {
             // already in x9
-        } else if (v != 0) {
-            // no frame slot + not x9_vreg: best-effort trust x9 (well-formed
-            // lowering gives such VRegs frame slots).
+        } else {
+            fail_unhomed("int", v);
         }
     }
     // Load a float VReg's value into v0 (the primary FP scratch, the
@@ -448,11 +586,18 @@ struct EmitCtx {
             if (is_f32) frame_load_f32(dst, it->second.frame_off);
             else        frame_load_f64(dst, it->second.frame_off);
             if (dst == ArmVReg::v0) v0_vreg = v;
-        } else if (v != 0 && dst == ArmVReg::v0 && v == v0_vreg) {
-            // already in v0
-        } else if (v != 0) {
-            // no frame slot + not v0_vreg: best-effort trust the dst reg (a
-            // well-formed lowering gives floats frame slots).
+        } else if (v != 0 && v == v0_vreg) {
+            // live in v0 (defined there by the previous instruction). Copy it
+            // when the caller wants another register (the old code silently
+            // "trusted" the dst register, i.e. read garbage, here).
+            if (dst != ArmVReg::v0) {
+                bool is_f32 = it != vregs.end() && it->second.type &&
+                              it->second.type->prim == Prim::F32;
+                if (is_f32) e.fmov_f32(dst, ArmVReg::v0);
+                else        e.fmov_f64(dst, ArmVReg::v0);
+            }
+        } else {
+            fail_unhomed("float", v);
         }
     }
     // Materialize an immediate double/float constant into a specified ArmVReg
@@ -472,26 +617,39 @@ struct EmitCtx {
     }
     // Record a dst float VReg's production. The result is in v0. If
     // meta.frame_off is set, store v0 to the frame slot and mark frame-backed.
+    //
+    // Every def REPLACES the VReg's whole tracking entry (frame_off reset to
+    // 0 unless this def stores to a home). Only updating .type let a
+    // register-resident result inherit a stale frame_off — e.g. a parameter's
+    // slot that emit_param_spills used to pre-seed — so the next load read the
+    // parameter's (script-chosen) value instead of the computed address
+    // (F21/F23/F26). Mirrors emit_x64's record_dst_rax.
     void pin_float_dst(VReg dst, const ThinMeta& meta, const Type* ty) {
         if (dst == 0) return;
-        int32_t off = meta.frame_off;
+        int32_t off = meta.frame_off != 0 ? meta.frame_off : ext_home_for(dst);
+        vregs[dst] = VRegInfo{0, ty};
+        const bool is_f32 = ty && ty->prim == Prim::F32;
         if (off != 0) {
-            bool is_f32 = ty && ty->prim == Prim::F32;
             if (is_f32) frame_store_f32(ArmVReg::v0, off);
             else        frame_store_f64(ArmVReg::v0, off);
             vregs[dst].frame_off = off;
         }
-        vregs[dst].type = ty;
+        if (int32_t ph = private_home_for(dst)) {
+            if (is_f32) frame_store_f32(ArmVReg::v0, ph);
+            else        frame_store_f64(ArmVReg::v0, ph);
+            vregs[dst].frame_off = ph;
+        }
         v0_vreg = dst;
+        v0_def_this_instr = true;
     }
-    // Record a dst float VReg's production where the result is in a SPECIFIED
-    // ArmVReg (not v0) — moves it to v0 first, then pins. Used by call results
-    // (the float result arrives in v0 from AAPCS64 anyway) and cast paths that
-    // land in v0.
+    // Record a dst float VReg whose value is in v0 (no frame store). Used by
+    // call results (the float result arrives in v0 from AAPCS64 anyway) and
+    // cast paths that land in v0. Resets the whole entry (see above).
     void record_dst_v0(VReg dst, const Type* ty) {
         if (dst == 0) return;
-        vregs[dst].type = ty;
+        vregs[dst] = VRegInfo{0, ty};
         v0_vreg = dst;
+        v0_def_this_instr = true;
     }
     // Load a slice VReg's {ptr, len} into {x0, x1} (AAPCS64 two-word; mirrors
     // the {rax, rdx} slice ABI on x86). The slice VReg v is the ptr VReg;
@@ -501,51 +659,102 @@ struct EmitCtx {
     void load_slice_vreg(VReg v) {
         load_slice_vreg_into(XReg::x0, XReg::x1, v);
     }
+    // A slice VReg is ALWAYS frame-backed here: the lowering's slot, or an
+    // emitter-allocated home (ext_slice_home) for MakeSlice / call results /
+    // computed loads the lowering left unhomed. A slice VReg with no home is
+    // undefined (malformed or hand-built IR) — FAIL CLOSED instead of
+    // "assuming ptr_reg/len_reg already hold {ptr,len}". That assumption
+    // marshalled a {ptr,len} pair out of stale x2/x3 (or x0/x1 clobbered by a
+    // later argument's call) into the callee, whose bounds checks then
+    // validated against a script-chosen length (F22 / K4).
+    //
+    // The second word is read from v+1's OWN home: a genuine slice def homes
+    // both words contiguously (home(v+1) == home(v)+8), but a pair can also
+    // be two independently-defined scalars (the lambda {slot, env} words, as
+    // forwarded by the forward pass), whose homes are unrelated.
     void load_slice_vreg_into(XReg ptr_reg, XReg len_reg, VReg v) {
         auto it = vregs.find(v);
+        auto it2 = vregs.find(v + 1);
         if (it != vregs.end() && it->second.frame_off != 0) {
+            const int32_t len_off = (it2 != vregs.end() && it2->second.frame_off != 0)
+                                    ? it2->second.frame_off : 0;
+            if (len_off == 0) fail_unhomed("slice second-word", v + 1);
             frame_load64(ptr_reg, it->second.frame_off);
-            frame_load64(len_reg, it->second.frame_off + 8);
+            frame_load64(len_reg, len_off);
+            return;
         }
-        // else: assume ptr_reg/len_reg already hold {ptr, len} (best-effort).
+        fail_unhomed("slice", v);
     }
     // Record a dst slice VReg's production. The result is {ptr_reg, len_reg}
-    // (default x0/x1). If meta.frame_off is set, store both words to the dst's
-    // frame slot (ptr at off, len at off+8) and mark the slice + companion len
-    // VReg frame-backed. Mirrors emit_x64's slice record_dst path.
+    // (default x0/x1). Store both words to the dst's home — meta.frame_off,
+    // else the emitter-allocated home — (ptr at off, len at off+8) and mark
+    // the slice + companion len VReg frame-backed. Both entries are reset
+    // first (no stale frame_off can survive a redefinition).
     void pin_slice_dst(VReg dst, const ThinMeta& meta, const Type* ty,
                        XReg ptr_reg = XReg::x0, XReg len_reg = XReg::x1) {
         if (dst == 0) return;
-        vregs[dst].type = ty;
-        int32_t off = meta.frame_off;
+        pin_slice_home(dst, meta.frame_off != 0 ? meta.frame_off : ext_home_for(dst),
+                       ty, ptr_reg, len_reg);
+    }
+    void pin_slice_home(VReg dst, int32_t off, const Type* ty, XReg ptr_reg, XReg len_reg) {
+        vregs[dst] = VRegInfo{0, ty};
+        vregs[dst + 1] = VRegInfo{0, ty};
+        if (int32_t ph = private_home_for(dst)) {
+            // the natural slot is rewritten while this value is live (F121):
+            // keep the def's own store, but home the value privately
+            if (off != 0) { frame_store64(ptr_reg, off); frame_store64(len_reg, off + 8); }
+            off = ph;
+        }
         if (off != 0) {
             frame_store64(ptr_reg, off);
             frame_store64(len_reg, off + 8);
             vregs[dst].frame_off = off;
             vregs[dst + 1].frame_off = off + 8;
-            vregs[dst + 1].type = ty;
         }
+    }
+    int32_t ext_home_for(VReg dst) const {
+        auto it = ext_slice_home.find(dst);
+        return it != ext_slice_home.end() ? it->second : 0;
+    }
+    // StoreFrame of src -> slot `off`: the slot may become src's home ONLY if
+    // src has none yet (K4 / F121). Moving an existing home onto the stored
+    // local's mutable slot made the SSA value change when that local was
+    // written later (`(a = 5) + (a = 7)` == 14; cse/gvn reusing a load).
+    void adopt_home_if_unhomed(VReg src, int32_t off, const Type* ty, bool two_word) {
+        if (src == 0 || off == 0) return;
+        auto it = vregs.find(src);
+        if (it != vregs.end() && it->second.frame_off != 0) return;
+        vregs[src] = VRegInfo{off, ty};
+        if (two_word) vregs[src + 1] = VRegInfo{off + 8, ty};
     }
 
     // Record a dst int VReg's production. The result is in x9. If meta.frame_off
-    // is set, normalize + store to the frame slot and mark frame-backed.
+    // is set, normalize + store to the frame slot and mark frame-backed. The
+    // entry is reset first (see pin_float_dst).
     void pin_int_dst(VReg dst, const ThinMeta& meta, const Type* ty) {
         if (dst == 0) return;
-        int32_t off = meta.frame_off;
+        int32_t off = meta.frame_off != 0 ? meta.frame_off : ext_home_for(dst);
+        vregs[dst] = VRegInfo{0, ty};
+        const int32_t ph = private_home_for(dst);
+        if (off != 0 || ph != 0) normalize_x9(ty);
         if (off != 0) {
-            normalize_x9(ty);
             frame_store64(XReg::x9, off);
             vregs[dst].frame_off = off;
         }
-        vregs[dst].type = ty;
+        if (ph != 0) {
+            frame_store64(XReg::x9, ph);
+            vregs[dst].frame_off = ph;
+        }
         x9_vreg = dst;
+        x9_def_this_instr = true;
     }
-    // Record a dst without a frame store (result left in x9). Used when the
-    // lowering does not assign a frame slot (rare).
+    // Record a dst without a frame store (result left in x9). Resets the
+    // whole entry: a register-resident result must never keep a stale home.
     void record_dst_x9(VReg dst, const Type* ty) {
         if (dst == 0) return;
-        vregs[dst].type = ty;
+        vregs[dst] = VRegInfo{0, ty};
         x9_vreg = dst;
+        x9_def_this_instr = true;
     }
 
     // ─── trap / safety guards ───
@@ -604,10 +813,19 @@ struct EmitCtx {
         e.cmp_reg_imm(XReg::x9, 0);
         e.b_cond(ArmCond::le, trap);
         // if (budget <= cost) trap  (unsigned cmp after positivity: use ls)
-        e.cmp_reg_imm(XReg::x9, uint32_t(encoded_cost));
-        e.b_cond(ArmCond::ls, trap);
-        // budget -= cost
-        e.sub_reg_imm(XReg::x9, XReg::x9, uint32_t(encoded_cost));
+        // cmp/sub immediates are imm12 (<= 4095); a larger cost (up to
+        // INT32_MAX) is materialized in x10 and compared/subtracted by reg.
+        if (encoded_cost <= 0xFFF) {
+            e.cmp_reg_imm(XReg::x9, uint32_t(encoded_cost));
+            e.b_cond(ArmCond::ls, trap);
+            // budget -= cost
+            e.sub_reg_imm(XReg::x9, XReg::x9, uint32_t(encoded_cost));
+        } else {
+            e.mov_reg_imm64(XReg::x10, int64_t(encoded_cost));
+            e.cmp_reg(XReg::x9, XReg::x10);
+            e.b_cond(ArmCond::ls, trap);
+            e.sub_reg(XReg::x9, XReg::x9, XReg::x10);
+        }
         if (ctx.use_context_reg) {
             int32_t off = context_offsets::budget();
             if (off >= -256 && off <= 255) e.stur64(XReg::x9, XReg::x19, off);
@@ -691,9 +909,9 @@ struct EmitCtx {
     }
 
     // CallTargetGuard (function-ref provenance). The handle is in x9 (loaded by
-    // the caller — for an indirect call the handle vreg's ConstInt/LoadFrame
-    // leaves it in x9 immediately before this guard). Validates it against the
-    // allowlist bitset before dispatch.
+    // the caller: the CallTargetGuard op loads its src1, emit_indirect_call
+    // loads the CallIndirect src1). Validates it against the allowlist bitset
+    // before dispatch.
     //
     // v1.0 Tier 2 cross-module handles (plan_MACOS_ARM64.md Phase 8): if the
     // per-module records table is configured, a handle with bit 63 set is a
@@ -706,9 +924,14 @@ struct EmitCtx {
     // emit_call_target_guard cross_aware path (codegen.cpp). When the records
     // table is NOT configured, no bit-63 test is emitted — a cross-module handle
     // (huge) fails the intra range check below and traps, which is correct.
+    //
+    // The range check (handle < fn_slot_count) is emitted whenever the slot
+    // count is known; the allowlist bit test only when the allowlist base is
+    // configured (that base is process-local -> non-serializable).
     void emit_call_target_guard() {
-        if (ctx.fn_slot_count <= 0 || ctx.fn_allowlist_base == 0) return;
-        if (non_serializable_reason.empty())
+        if (ctx.fn_slot_count <= 0) return;
+        const bool have_allowlist = (ctx.fn_allowlist_base != 0);
+        if (have_allowlist && non_serializable_reason.empty())
             non_serializable_reason = "function-reference allowlist storage is process-local";
         Label trap = e.alloc_label();
         // v1.0 Tier 2: if the records table is configured, test bit 63 of the
@@ -726,28 +949,30 @@ struct EmitCtx {
         e.mov_reg_imm64(XReg::x10, int64_t(ctx.fn_slot_count));
         e.cmp_reg(XReg::x9, XReg::x10);
         e.b_cond(ArmCond::cs, trap);  // handle >= fn_slot_count -> out of range (cs = unsigned >=, same as hs)
-        // x11 = allowlist_base + (handle >> 3)
-        e.mov_reg_imm64(XReg::x11, ctx.fn_allowlist_base);
-        e.mov_reg(XReg::x12, XReg::x9);
-        e.lsr_imm(XReg::x12, XReg::x12, 3);
-        e.add_reg(XReg::x11, XReg::x11, XReg::x12);
-        // x10 = handle & 7  (low 3 bits). ARM64 and-imm isn't exposed by the
-        // emitter, so synthesize via lsl+lsr (drop high bits, then zero-extend
-        // the low 3 back).
-        e.mov_reg(XReg::x10, XReg::x9);
-        e.lsl_imm(XReg::x10, XReg::x10, 61);
-        e.lsr_imm(XReg::x10, XReg::x10, 61);
-        // test bit: x12 = [x11]; (x12 >> x10) & 1
-        e.ldurb(XReg::x12, XReg::x11, 0);
-        e.lsr_reg(XReg::x12, XReg::x12, XReg::x10);
-        // isolate bit 0: (byte >> bit) & 1. Without this mask a set HIGHER bit
-        // in the same byte would make cbz skip the trap + authorize a slot
-        // whose own bit is clear (call-target-provenance bypass). lsl 63 then
-        // lsr 63 keeps only bit 0 (the same idiom used above for & 7).
-        e.lsl_imm(XReg::x12, XReg::x12, 63);
-        e.lsr_imm(XReg::x12, XReg::x12, 63);
-        // if bit == 0 -> trap (cbz x12)
-        e.cbz64(XReg::x12, trap);
+        if (have_allowlist) {
+            // x11 = allowlist_base + (handle >> 3)
+            e.mov_reg_imm64(XReg::x11, ctx.fn_allowlist_base);
+            e.mov_reg(XReg::x12, XReg::x9);
+            e.lsr_imm(XReg::x12, XReg::x12, 3);
+            e.add_reg(XReg::x11, XReg::x11, XReg::x12);
+            // x10 = handle & 7  (low 3 bits). ARM64 and-imm isn't exposed by the
+            // emitter, so synthesize via lsl+lsr (drop high bits, then zero-extend
+            // the low 3 back).
+            e.mov_reg(XReg::x10, XReg::x9);
+            e.lsl_imm(XReg::x10, XReg::x10, 61);
+            e.lsr_imm(XReg::x10, XReg::x10, 61);
+            // test bit: x12 = [x11]; (x12 >> x10) & 1
+            e.ldurb(XReg::x12, XReg::x11, 0);
+            e.lsr_reg(XReg::x12, XReg::x12, XReg::x10);
+            // isolate bit 0: (byte >> bit) & 1. Without this mask a set HIGHER bit
+            // in the same byte would make cbz skip the trap + authorize a slot
+            // whose own bit is clear (call-target-provenance bypass). lsl 63 then
+            // lsr 63 keeps only bit 0 (the same idiom used above for & 7).
+            e.lsl_imm(XReg::x12, XReg::x12, 63);
+            e.lsr_imm(XReg::x12, XReg::x12, 63);
+            // if bit == 0 -> trap (cbz x12)
+            e.cbz64(XReg::x12, trap);
+        }
         Label after = e.alloc_label();
         e.b(after);
         e.bind(trap);
@@ -915,22 +1140,53 @@ struct EmitCtx {
         // function (the largest self-hosted fn is ~6KB). For a pathological
         // larger frame, fall back to a per-4K-chunk loop (also immediate-form,
         // SP-aware) so SP is always decremented correctly.
-        int32_t fs = thf.frame.frame_size;
-        if (fs <= 0xFFF) {
-            e.sub_reg_imm(XReg::sp, XReg::sp, uint32_t(fs));
+        //
+        // STACK PROBING: a frame that spans a guard page must touch every page
+        // on the way down, or a deep call chain can step SP straight over the
+        // guard (one sub of up to the 32 KB frame budget plus temps) and the
+        // frame's stores land in whatever mapping lies below the stack. Small
+        // frames (< kProbeFrameMin) need no probe: the callee's own `stp
+        // x29,x30,[sp,#-16]!` touches within 4 KB of our frame top. Larger
+        // frames are allocated in 4 KB steps (`sub sp,sp,#1,lsl #12`) with
+        // `str xzr,[sp]` after each step (touching AT the new SP, never below
+        // it, so a signal cannot observe an unallocated write), then the
+        // sub-page remainder, then a final touch at the frame bottom. 4 KB is
+        // the smallest page/guard granule on any AArch64 host (macOS uses
+        // 16 KB). SP stays 16-aligned at every touch (4096 and the round16
+        // remainder are multiples of 16). x9 is the only scratch: x0-x8 /
+        // v0-v7 still hold the incoming arguments.
+        const int32_t fs = frame_total;
+        if (fs < 0 || (fs & 15) != 0)
+            throw std::runtime_error("emit_arm64: internal: frame size not 16-byte aligned");
+        constexpr int32_t kProbeFrameMin = 4096 - 64;
+        if (fs < kProbeFrameMin) {
+            if (fs > 0) e.sub_reg_imm(XReg::sp, XReg::sp, uint32_t(fs));
         } else {
-            uint32_t lo = uint32_t(fs) & 0xFFFu;        // unshifted part (<=4095)
-            uint32_t hi = uint32_t(fs) >> 12;            // 4096-chunk count
-            if (lo != 0) e.sub_reg_imm(XReg::sp, XReg::sp, lo);
-            while (hi > 0xFFFu) {
-                // pathological frame > ~16.7MB: peel off 0xFFF<<12 per iter
-                e.sub_reg_imm(XReg::sp, XReg::sp, 0xFFFu, /*sh12=*/true);
-                hi -= 0xFFFu;
+            uint32_t pages = uint32_t(fs) >> 12;          // full 4 KB steps
+            uint32_t rem = uint32_t(fs) & 0xFFFu;         // < 4096, multiple of 16
+            if (pages <= 4) {
+                for (uint32_t i = 0; i < pages; ++i) {
+                    e.sub_reg_imm(XReg::sp, XReg::sp, 1, /*sh12=*/true);
+                    e.str64(XReg::xzr, XReg::sp, 0);       // str xzr, [sp]
+                }
+            } else {
+                e.mov_reg_imm64(XReg::x9, int64_t(pages));
+                Label probe = e.alloc_label();
+                e.bind(probe);
+                e.sub_reg_imm(XReg::sp, XReg::sp, 1, /*sh12=*/true);
+                e.str64(XReg::xzr, XReg::sp, 0);           // str xzr, [sp]
+                e.sub_reg_imm(XReg::x9, XReg::x9, 1);
+                e.cbnz64(XReg::x9, probe);
             }
-            if (hi != 0) e.sub_reg_imm(XReg::sp, XReg::sp, hi, /*sh12=*/true);
+            if (rem != 0) {
+                e.sub_reg_imm(XReg::sp, XReg::sp, rem);
+                e.str64(XReg::xzr, XReg::sp, 0);           // touch the frame bottom
+            }
         }
-        // stur x20, [x29, rbx_save_offset]
+        // stur x20, [x29, rbx_save_offset]  (plan_frame sized frame_total to
+        // cover this slot; re-checked here as defence in depth.)
         int32_t rso = thf.frame.rbx_save_offset;
+        check_frame_span(rso, 8, "x20 save");
         if (rso >= -256 && rso <= 255) {
             e.stur64(XReg::x20, XReg::x29, rso);
         } else {
@@ -948,6 +1204,7 @@ struct EmitCtx {
         emit_gc_frame_record_epilogue();
         // ldur x20, [x29, rbx_save_offset]
         int32_t rso = thf.frame.rbx_save_offset;
+        check_frame_span(rso, 8, "x20 restore");
         if (rso >= -256 && rso <= 255) {
             e.ldur64(XReg::x20, XReg::x29, rso);
         } else {
@@ -966,6 +1223,382 @@ struct EmitCtx {
         e.ret();
     }
 
+    // ─── frame plan (runs before the prologue) ───
+    static bool is_call_op(ThinOp op) {
+        return op == ThinOp::CallNative || op == ThinOp::CallScript ||
+               op == ThinOp::CallIndirect || op == ThinOp::CallCrossModule;
+    }
+    static bool is_two_word(const Type* t) { return t && (t->is_slice || t->is_lambda); }
+    // Does this instruction define a {ptr,len} (slice/lambda) result that the
+    // emitter pins through pin_slice_dst?
+    bool defines_slice_result(const ThinInstr& in) const {
+        if (in.dst == 0) return false;
+        if (in.op == ThinOp::MakeSlice) return true;
+        if (is_call_op(in.op)) {
+            if (is_registered_struct(in.ret_type, structs()) ||
+                (in.ret_type && in.ret_type->array_len > 0)) return false;
+            return is_two_word(in.ret_type);
+        }
+        switch (in.op) {
+        case ThinOp::Move:
+            // a Move's type may come from its source at emit time; an untyped,
+            // unhomed Move gets a (possibly unused) 16-byte home.
+            return is_two_word(in.meta.type) || (!in.meta.type && in.meta.frame_off == 0);
+        case ThinOp::LoadFrame: case ThinOp::LoadGlobal:
+        case ThinOp::ConstStringRef: case ThinOp::StringDecrypt:
+            return is_two_word(in.meta.type);
+        default:
+            return false;
+        }
+    }
+    // Frame byte ranges [lo, hi) an instruction WRITES directly (x29-relative;
+    // pointer-based stores are not modelled). Used to find values whose home
+    // slot is overwritten while they are still live.
+    struct FrameRange { int64_t lo, hi; VReg by = 0; };  // by: the VReg whose home-pin this is
+    bool pins_to_meta_slot(const ThinInstr& in) const {
+        switch (in.op) {
+        case ThinOp::MakeSlice: case ThinOp::IndexAddr: case ThinOp::CopyBytes:
+        case ThinOp::StoreFrame: case ThinOp::StoreAddr: case ThinOp::StoreGlobal:
+        case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+        case ThinOp::CatchEntry: case ThinOp::StringDecrypt:
+            return false;
+        case ThinOp::LoadFrame:
+            return in.src1 != 0;          // ordinary loads READ meta.frame_off
+        default:
+            if (is_call_op(in.op))
+                return !(is_registered_struct(in.ret_type, structs()) ||
+                         (in.ret_type && in.ret_type->array_len > 0));
+            return in.dst != 0;
+        }
+    }
+    void frame_writes(const ThinInstr& in, std::vector<FrameRange>& out) const {
+        auto add = [&](int64_t lo, int64_t len) { if (lo != 0 && len > 0) out.push_back({lo, lo + len}); };
+        const Type* t = in.meta.type;
+        switch (in.op) {
+        case ThinOp::StoreFrame:
+            if (in.src2 != 0) return;     // through a computed address
+            add(in.meta.frame_off, is_two_word(t) ? 16
+                : (in.meta.field_off != 0 ? std::max<int32_t>(in.meta.width, 1) : 8));
+            return;
+        case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+            add(int64_t(in.meta.frame_off) + in.meta.field_off,
+                is_two_word(t) ? 16 : std::max<int32_t>(value_bytes(t, structs()), 1));
+            return;
+        case ThinOp::CopyBytes: {
+            const bool global = in.meta.base_kind == AbsFixup::GlobalsBase;
+            if (in.dst == 0 && !(global && in.src1 != 0)) add(in.meta.frame_off, in.meta.len);
+            return;
+        }
+        case ThinOp::CatchEntry: add(in.meta.frame_off, 8); return;
+        case ThinOp::StringDecrypt:
+            add(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off, in.meta.len);
+            add(in.meta.frame_off, 16);
+            return;
+        default: break;
+        }
+        if (is_call_op(in.op) && !pins_to_meta_slot(in)) {
+            // struct-by-ptr return into a frame slot: the callee writes it
+            int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+            VReg a0 = in.args.empty() ? 0 : in.args[0];
+            if (a0 == 0 && afo0 != -1) add(afo0, std::max<int32_t>(value_bytes(in.ret_type, structs()), 8));
+            return;
+        }
+        if (in.dst != 0 && pins_to_meta_slot(in)) {
+            add(in.meta.frame_off, defines_slice_result(in) ? 16 : 8);
+            if (!out.empty()) out.back().by = in.dst;
+        }
+    }
+    // Collect the defined-VReg set and allocate homes below the lowering's
+    // frame (frame_total = round16(frame_size) + extension):
+    //  * a 16-byte home for every slice result the lowering left unhomed
+    //    (MakeSlice always: its meta.frame_off is the BACKING array base);
+    //  * a PRIVATE home for a value whose natural home is a slot that is
+    //    written again while the value is still live (F121). An ordinary
+    //    LoadFrame homes its dst AT the variable's (mutable) slot, and a
+    //    forwarded `Move` from the forward pass keeps the variable's slot as
+    //    its frame_off; `x + (x = 5)`, or a load whose live range a pass
+    //    extended past a later store to the same local, then read the NEW
+    //    value. Such a value is also stored to its private slot at its def.
+    void plan_frame() {
+        int64_t base = int64_t(thf.frame.frame_size);
+        if (base < 0) throw std::runtime_error("emit_arm64: negative frame_size");
+        base = (base + 15) & ~int64_t(15);
+        // The prologue's x20 save slot [x29 + rbx_save_offset, +8) must lie
+        // inside the allocated frame (R2-1 / RC51). The .em validator only
+        // bounds it by frame_size when frame_size > 0, so a loaded leaf with
+        // frame_size 0 and rbx_save_offset -1 MiB was accepted and the
+        // prologue wrote x20 1 MiB below SP (outside every frame / guard).
+        // A slot reaching [x29+0] (saved x29/x30) fails the compile; a slot
+        // below the lowered frame grows the frame to cover it, so the
+        // THIN_MAX_FRAME_BYTES cap below then bounds it too.
+        {
+            const int64_t rso = int64_t(thf.frame.rbx_save_offset);
+            if (rso >= 0 || rso + 8 > 0)
+                throw std::runtime_error(
+                    "emit_arm64: x20 save slot (rbx_save_offset " + std::to_string(rso) +
+                    ") overlaps the saved x29/x30 pair or the caller's frame");
+            base = std::max(base, (-rso + 15) & ~int64_t(15));
+        }
+        int64_t next = base;
+        // THIN_MAX_FRAME_BYTES bounds the FINAL frame (lowered frame + the
+        // x20 save slot + every emitter home; the only bytes above
+        // frame_total are the 16-byte x29/x30 pair). Script-thread /
+        // coroutine depth budgets are sized from it, so a larger frame
+        // (e.g. many F121 private homes on top of a just-under-limit lowered
+        // frame) overran a worker stack before the StackOverflow depth trap
+        // fired (SIGBUS, RC51/RC23).
+        auto alloc = [&](int64_t bytes) -> int32_t {
+            next += bytes;
+            if (next > THIN_MAX_FRAME_BYTES)
+                throw std::runtime_error(
+                    "emit_arm64: stack frame exceeds the " + std::to_string(THIN_MAX_FRAME_BYTES) +
+                    "-byte limit for one function (locals + compiler temporaries + value homes); "
+                    "split the function");
+            return -int32_t(next);
+        };
+        if (base > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
+        struct Pos { uint32_t b, i; };
+        struct Def { VReg v; Pos at; int64_t lo, hi; bool two; };
+        // Precise GC roots are only the lowering's gc_ptr_frame_offs: a lambda
+        // {slot, env} copied into an emitter slot would hold an UNROOTED env
+        // pointer, so under gc_env lambda values never get a private home.
+        auto result_is_lambda = [&](const ThinInstr& in) {
+            const Type* t = is_call_op(in.op) ? in.ret_type : in.meta.type;
+            return t && t->is_lambda;
+        };
+        auto result_is_float = [&](const ThinInstr& in) {
+            const Type* t = is_call_op(in.op) ? in.ret_type : in.meta.type;
+            return in.op != ThinOp::IndexAddr && t && t->is_float();
+        };
+        struct RegOnly { VReg v; Pos at; bool fp; };
+        std::vector<RegOnly> reg_only;   // scalar defs with no natural home
+        std::vector<Def> defs;                                  // home-slot defs
+        std::unordered_map<VReg, std::vector<Pos>> uses;
+        std::vector<std::vector<std::pair<uint32_t, FrameRange>>> writes(thf.blocks.size());
+        std::vector<FrameRange> wtmp;
+        auto use = [&](VReg v, Pos p, bool two) {
+            if (v == 0) return;
+            uses[v].push_back(p);
+            if (two) uses[v + 1].push_back(p);
+        };
+        for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
+            const ThinBlock& blk = thf.blocks[b];
+            for (uint32_t i = 0; i < blk.instrs.size(); ++i) {
+                const ThinInstr& in = blk.instrs[i];
+                const Pos p{b, i};
+                const bool two_meta = is_two_word(in.meta.type);
+                // ── uses ──
+                if (in.op == ThinOp::CopyBytes) {
+                    use(in.dst, p, false);          // CopyBytes' dst is the dest PTR
+                } else {
+                    use(in.src1, p, two_meta || in.op == ThinOp::IndexAddr);
+                    use(in.src2, p, false);
+                }
+                for (size_t a = 0; a < in.args.size(); ++a) {
+                    const Type* at = a < in.arg_types.size() ? in.arg_types[a] : nullptr;
+                    use(in.args[a], p, is_two_word(at));
+                }
+                // ── direct frame writes ──
+                wtmp.clear();
+                frame_writes(in, wtmp);
+                for (const FrameRange& r : wtmp) writes[b].push_back({i, r});
+                // ── defs ──
+                if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+                const bool two = defines_slice_result(in);
+                if (two && !ext_slice_home.count(in.dst) &&
+                    (in.op == ThinOp::MakeSlice || in.meta.frame_off == 0))
+                    ext_slice_home[in.dst] = alloc(16);
+                // a scalar result with no frame home lives only in x9 / v0
+                if (!two && (in.op == ThinOp::IndexAddr ||
+                             (pins_to_meta_slot(in) && in.meta.frame_off == 0)))
+                    reg_only.push_back({in.dst, p, result_is_float(in)});
+                const bool ordinary_load = in.op == ThinOp::LoadFrame && in.src1 == 0;
+                if (in.meta.frame_off != 0 && (ordinary_load || pins_to_meta_slot(in)) &&
+                    !(gc_active() && result_is_lambda(in)))
+                    defs.push_back({in.dst, p, in.meta.frame_off,
+                                    int64_t(in.meta.frame_off) + (two ? 16 : 8), two});
+            }
+            const Pos tp{b, uint32_t(blk.instrs.size())};
+            use(blk.term.cond, tp, false);
+            use(blk.term.ret, tp, is_two_word(thf.ret_type));
+        }
+        // Write index (bounded cost on untrusted, arbitrarily long functions):
+        //  * narrow writes (<= kWideGranules 8-byte granules) are listed per
+        //    granule in program order (block, index), so a query walks only
+        //    the writes to the 1-2 granules of the value's slot;
+        //  * wide writes (big aggregate copies) are kept per block in program
+        //    order plus as a sorted union of ranges for whole-function queries.
+        constexpr int64_t kWideGranules = 8;
+        struct WRef { uint32_t b, i; VReg by; int64_t lo, hi; };
+        auto gran = [](int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); };
+        std::unordered_map<int64_t, std::vector<WRef>> by_gran;
+        std::vector<std::vector<WRef>> wide_in_block(thf.blocks.size());
+        std::vector<std::pair<int64_t, int64_t>> wide_union;
+        for (uint32_t b = 0; b < writes.size(); ++b)
+            for (const auto& w : writes[b]) {
+                const FrameRange& r = w.second;
+                WRef ref{b, w.first, r.by, r.lo, r.hi};
+                int64_t g0 = gran(r.lo), g1 = gran(r.hi - 1);
+                if (g1 - g0 >= kWideGranules) {
+                    wide_in_block[b].push_back(ref);
+                    wide_union.push_back({r.lo, r.hi});
+                } else {
+                    for (int64_t g = g0; g <= g1; ++g) by_gran[g].push_back(ref);
+                }
+            }
+        std::sort(wide_union.begin(), wide_union.end());
+        {   // merge into disjoint sorted ranges
+            std::vector<std::pair<int64_t, int64_t>> m;
+            for (const auto& r : wide_union) {
+                if (!m.empty() && r.first <= m.back().second) m.back().second = std::max(m.back().second, r.second);
+                else m.push_back(r);
+            }
+            wide_union.swap(m);
+        }
+        auto ov = [](const WRef& w, int64_t lo, int64_t hi) { return w.lo < hi && lo < w.hi; };
+        // Does a write (not a pin of `self`) overlapping [lo,hi) occur in
+        // block b at an index strictly inside (after, before)?
+        auto overlap_in = [&](VReg self, uint32_t b, uint32_t after, uint32_t before, int64_t lo, int64_t hi) {
+            for (int64_t g = gran(lo); g <= gran(hi - 1); ++g) {
+                auto it = by_gran.find(g);
+                if (it == by_gran.end()) continue;
+                const auto& v = it->second;   // program order
+                auto first = std::lower_bound(v.begin(), v.end(), std::make_pair(b, after + 1),
+                    [](const WRef& w, const std::pair<uint32_t, uint32_t>& k) {
+                        return w.b < k.first || (w.b == k.first && w.i < k.second); });
+                for (auto p = first; p != v.end() && p->b == b && p->i < before; ++p)
+                    if (p->by != self && ov(*p, lo, hi)) return true;
+            }
+            const auto& wv = wide_in_block[b];
+            auto first = std::lower_bound(wv.begin(), wv.end(), after + 1,
+                [](const WRef& w, uint32_t k) { return w.i < k; });
+            for (auto p = first; p != wv.end() && p->i < before; ++p)
+                if (ov(*p, lo, hi)) return true;
+            return false;
+        };
+        // ... anywhere in the function (a value live across blocks)?
+        auto overlap_anywhere = [&](VReg self, int64_t lo, int64_t hi) {
+            for (int64_t g = gran(lo); g <= gran(hi - 1); ++g) {
+                auto it = by_gran.find(g);
+                if (it == by_gran.end()) continue;
+                for (const WRef& w : it->second)
+                    if (w.by != self && ov(w, lo, hi)) return true;
+            }
+            auto p = std::upper_bound(wide_union.begin(), wide_union.end(),
+                                      std::make_pair(hi, std::numeric_limits<int64_t>::min()));
+            if (p != wide_union.begin() && std::prev(p)->second > lo) return true;
+            return false;
+        };
+        for (const Def& d : defs) {
+            if (private_home.count(d.v)) continue;
+            auto ui = uses.find(d.v);
+            std::vector<Pos> us = ui != uses.end() ? ui->second : std::vector<Pos>{};
+            if (d.two) { auto u2 = uses.find(d.v + 1); if (u2 != uses.end()) us.insert(us.end(), u2->second.begin(), u2->second.end()); }
+            bool cross_block = false; uint32_t last = 0; bool any = false;
+            for (const Pos& u : us) {
+                if (u.b != d.at.b || u.i <= d.at.i) { cross_block = true; break; }
+                last = std::max(last, u.i); any = true;
+            }
+            bool conflict = cross_block ? overlap_anywhere(d.v, d.lo, d.hi)
+                                        : (any && overlap_in(d.v, d.at.b, d.at.i, last, d.lo, d.hi));
+            if (conflict) private_home[d.v] = alloc(d.two ? 16 : 8);
+        }
+        // Register-only scalars stay in x9 / v0 only when their sole consumer
+        // is the very next instruction and that instruction reads them FIRST
+        // (before anything else is loaded into x9 / v0). Anything else — a
+        // second use, a use in another block, a call argument, a later
+        // operand slot — gets an emitter home: optimisation passes (cse, gvn,
+        // forward, licm) extend live ranges of addresses / temporaries the
+        // lowering left unspilled, and the old emitter then read whatever x9
+        // held ("trust x9"). With a home, load_int_vreg never has to guess.
+        auto safe_next_use = [&](const RegOnly& r) -> bool {
+            auto ui = uses.find(r.v);
+            if (ui == uses.end()) return true;                  // unused
+            const ThinBlock& blk = thf.blocks[r.at.b];
+            for (const Pos& u : ui->second)
+                if (u.b != r.at.b || u.i != r.at.i + 1) return false;
+            const VReg v = r.v;
+            if (r.at.i + 1 == blk.instrs.size())                // the terminator
+                return (blk.term.kind == TermKind::Branch && !r.fp && blk.term.cond == v) ||
+                       (blk.term.kind == TermKind::Return && blk.term.ret == v);
+            const ThinInstr& nx = blk.instrs[r.at.i + 1];
+            for (VReg a : nx.args) if (a == v) return false;
+            if (r.fp) {
+                switch (nx.op) {
+                case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul:
+                case ThinOp::FDiv: case ThinOp::FMod: case ThinOp::Cmp:
+                    return nx.src1 == v || nx.src2 == v;   // rhs->v1 first, lhs->v0 after
+                case ThinOp::StoreFrame: case ThinOp::StoreAddr:
+                    return nx.src1 == v && nx.src2 != v;
+                case ThinOp::Move: case ThinOp::Cast: case ThinOp::StructLitInit:
+                case ThinOp::ArrayLitInit: case ThinOp::StoreGlobal:
+                    return nx.src1 == v;
+                default: return false;
+                }
+            }
+            switch (nx.op) {
+            case ThinOp::LoadFrame:   return nx.src1 == v;
+            case ThinOp::StoreFrame:  return nx.src2 != 0 ? (nx.src2 == v && nx.src1 != v) : nx.src1 == v;
+            case ThinOp::StoreAddr:
+            case ThinOp::IndexAddr:   return nx.src2 == v && nx.src1 != v;
+            case ThinOp::BoundsCheck: return nx.src1 == v && nx.src2 != v;
+            case ThinOp::CopyBytes:   return nx.dst == v;
+            case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::And:
+            case ThinOp::Or: case ThinOp::Xor: case ThinOp::Shl: case ThinOp::Shr:
+            case ThinOp::Div: case ThinOp::Mod: case ThinOp::Cmp:
+            case ThinOp::LAnd: case ThinOp::LOr:
+                return nx.src1 == v;                            // src1 is loaded first
+            case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
+            case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+            case ThinOp::StoreGlobal: case ThinOp::Throw:
+                return nx.src1 == v;
+            default: return false;
+            }
+        };
+        for (const RegOnly& r : reg_only)
+            if (!ext_slice_home.count(r.v) && !safe_next_use(r))
+                ext_slice_home[r.v] = alloc(8);
+        // SP must stay 16-byte aligned (AAPCS64 faults on a misaligned SP
+        // access): the 8-byte private homes can leave `next` at 8 mod 16.
+        next = (next + 15) & ~int64_t(15);
+        if (next > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
+        frame_total = int32_t(next);
+    }
+    int32_t private_home_for(VReg v) const {
+        auto it = private_home.find(v);
+        return it != private_home.end() ? it->second : 0;
+    }
+    Label label_for(uint32_t block_id) const {
+        if (block_id >= block_labels.size())
+            throw std::runtime_error("emit_arm64: branch/label to an out-of-range block id");
+        return block_labels[block_id];
+    }
+
+    // ARM64 passes everything in registers (x0-x7 / v0-v7); AAPCS64 stack-
+    // passed arguments are not implemented. Such a signature fails to
+    // compile (closed), with a message naming the function and the limit —
+    // the x86 backends and the WASM interpreter accept it (K1-ARM64-9WORD /
+    // F22 boundary; tracked as a backend gap).
+    [[noreturn]] void fail_stack_args(const char* where, const std::string& what) const {
+        throw std::runtime_error(
+            "emit_arm64: fn '" + thf.name + "': " + where + " need AAPCS64 stack slots (" +
+            what + "), which the ARM64 backend does not support: at most 8 integer/"
+            "pointer words (a slice/lambda takes 2, a <=16-byte struct 1-2) and 8 float "
+            "values per call");
+    }
+    // classify_aapcs64_arg, with the function named in its diagnostic (the
+    // classifier's own messages name neither the function nor the limit).
+    Aapcs64ArgClass classify_arg_or_fail(const Type* ty, int gp_idx, int fp_idx,
+                                         const char* where) const {
+        if (gp_idx > 8 || fp_idx > 8) fail_stack_args(where, "argument registers exhausted");
+        try {
+            return classify_aapcs64_arg(ty, structs(), uint8_t(gp_idx), uint8_t(fp_idx));
+        } catch (const std::runtime_error& ex) {
+            throw std::runtime_error("emit_arm64: fn '" + thf.name + "': " + where +
+                                     ": " + ex.what());
+        }
+    }
+
     // ─── param spills (AAPCS64, NOT Win64) ───
     // Recompute AAPCS64 placement from thf.frame.params TYPES (IGNORE the
     // Win64 word0/nwords fields). GP args -> x0-x7 (declaration order); FP args
@@ -979,10 +1612,19 @@ struct EmitCtx {
     // sentinel). We spill x8 to struct_ret_ptr_offset and do NOT consume a GP
     // arg slot — the real params still start at x0. This mirrors emit_x64's
     // word-0 hidden-ptr spill but uses x8 (AAPCS64) instead of rcx (Win64).
+    //
+    // Parameters are NOT addressable as VRegs here: IR reads a parameter with
+    // a LoadFrame of its slot (all the lowering ever emits). The legacy
+    // "parameter words are VRegs 1..N" convention (still honoured by emit_x64
+    // and thin_interp for hand-built IR) is not seeded: the lowering reuses
+    // those numbers for its own temporaries, so any use of an undefined VReg
+    // that collided with a parameter number — a pass/lowering bug — silently
+    // read a script-chosen argument (a scalar used as an address, or a
+    // {ptr, len} pair forged from two scalar parameters) instead of failing
+    // closed (F21/F23/F26, R1). Such a use now reaches fail_unhomed.
     void emit_param_spills() {
         int gp_idx = 0;   // next GP arg reg (x0-x7)
         int fp_idx = 0;   // next FP arg reg (v0-v7) — independent stream
-        uint32_t next_vreg = 1;  // VReg numbering: 1-indexed, param order
 
         // If this function returns a struct by ptr, the hidden dest ptr
         // arrives in x8 (AAPCS64). Spill it to struct_ret_ptr_offset. The
@@ -998,9 +1640,8 @@ struct EmitCtx {
             if (is_registered_struct(pt, structs()) || pt->array_len > 0) {
                 // struct / fixed-array by value: classify via AAPCS64.
                 spill_struct_param(pt, p.off, gp_idx, fp_idx);
-                // structs/arrays are frame slots (no VReg); advance next_vreg
-                // by 0 (the lowerer assigns no VReg to a struct param). The
-                // register streams were advanced inside spill_struct_param.
+                // structs/arrays are frame slots; the register streams were
+                // advanced inside spill_struct_param.
                 continue;
             }
             if (pt->is_slice || pt->is_lambda) {
@@ -1008,20 +1649,15 @@ struct EmitCtx {
                 // gp_idx+1 < 8 (x0-x7); a +1>8 guard let gp_idx==7 slip through
                 // and access kGpArgRegs[8] out of bounds.
                 if (gp_idx + 2 > 8) {
-                    throw std::runtime_error(
-                        "emit_arm64: slice param beyond x0-x7 (stack args) not yet supported");
+                    fail_stack_args("parameters", "a slice/lambda parameter does not fit in x0-x7");
                 }
                 // spill ptr (xN) and len (xN+1)
                 spill_gp_reg(kGpArgRegs[gp_idx], p.off);
                 spill_gp_reg(kGpArgRegs[gp_idx + 1], p.off + 8);
-                vregs[next_vreg]     = {p.off,     pt};
-                vregs[next_vreg + 1] = {p.off + 8, pt};
-                next_vreg += 2;
                 gp_idx += 2;
             } else if (pt->is_float()) {
                 if (fp_idx > 7) {
-                    throw std::runtime_error(
-                        "emit_arm64: float param beyond v0-v7 (stack args) not yet supported");
+                    fail_stack_args("parameters", "more than 8 float parameters (v0-v7)");
                 }
                 // Spill the incoming FP arg reg (v0-v7, INDEPENDENT stream
                 // from GP) to the param's frame slot. f64 -> stur_f64 (8 bytes);
@@ -1030,18 +1666,13 @@ struct EmitCtx {
                 // garbage is ignored — mirrors emit_x64's movss spill).
                 if (pt->prim == Prim::F32) spill_fp_reg_f32(kFpArgRegs[fp_idx], p.off);
                 else                       spill_fp_reg_f64(kFpArgRegs[fp_idx], p.off);
-                vregs[next_vreg] = {p.off, pt};
-                next_vreg += 1;
                 fp_idx += 1;
             } else {
                 // scalar int/bool: 1 GP word
                 if (gp_idx > 7) {
-                    throw std::runtime_error(
-                        "emit_arm64: int param beyond x0-x7 (stack args) not yet supported");
+                    fail_stack_args("parameters", "more than 8 integer/pointer parameter words (x0-x7)");
                 }
                 spill_gp_reg(kGpArgRegs[gp_idx], p.off);
-                vregs[next_vreg] = {p.off, pt};
-                next_vreg += 1;
                 gp_idx += 1;
             }
         }
@@ -1054,7 +1685,7 @@ struct EmitCtx {
     // indirect — the incoming GP reg holds a POINTER to the caller's copy;
     // spill the ptr, then copy the struct bytes from [ptr] to the frame slot.
     void spill_struct_param(const Type* pt, int32_t off, int& gp_idx, int& fp_idx) {
-        Aapcs64ArgClass c = classify_aapcs64_arg(pt, structs(), uint8_t(gp_idx), uint8_t(fp_idx));
+        Aapcs64ArgClass c = classify_arg_or_fail(pt, gp_idx, fp_idx, "parameters");
         if (c.indirect) {
             // >16B composite: the param arrives as a POINTER in the next GP reg.
             // Spill the ptr to a temp (off is the struct frame slot; store the
@@ -1063,8 +1694,7 @@ struct EmitCtx {
             // 8-byte value. Use a temp slot at off for the ptr, copy through.
             // Simpler: spill the ptr reg to x9-via-frame, then copy_bytes from
             // [ptr] to [x29+off] for byte_size bytes.
-            if (gp_idx > 7) throw std::runtime_error(
-                "emit_arm64: indirect struct param ptr beyond x0-x7 (stack args) not yet supported");
+            if (gp_idx > 7) fail_stack_args("parameters", "a >16-byte struct parameter's pointer does not fit in x0-x7");
             XReg ptr_reg = kGpArgRegs[gp_idx];
             gp_idx += 1;
             // Copy struct bytes from [ptr_reg] to the frame slot [x29+off].
@@ -1105,10 +1735,12 @@ struct EmitCtx {
             int32_t wbytes = std::min<int32_t>(8, c.byte_size - byte_pos);
             if (wbytes >= 8) {
                 spill_gp_reg(kGpArgRegs[gp_idx + i], off + byte_pos);
-            } else {
-                // narrow last word: load the GP reg into x9, store narrow.
+            } else if (wbytes > 0) {
+                // partial last word (1..7 bytes): store exactly wbytes. A 3/5/
+                // 6/7-byte tail used to store 1 byte, leaving the rest of the
+                // field bytes as stale frame contents (K3-N1).
                 e.mov_reg(XReg::x9, kGpArgRegs[gp_idx + i]);
-                store_x9_elem(XReg::x29, off + byte_pos, wbytes);
+                store_bytes_x9(XReg::x29, off + byte_pos, wbytes);
             }
             byte_pos += wbytes;
         }
@@ -1129,7 +1761,7 @@ struct EmitCtx {
             }
             return;
         }
-        if (!t->struct_name.empty() && structs()) {
+        if (is_byvalue_struct_type(t) && structs()) {
             auto it = structs()->find(t->struct_name);
             if (it != structs()->end()) {
                 for (const auto& fn : it->second.field_names) {
@@ -1216,26 +1848,25 @@ struct EmitCtx {
             if (ty && (ty->is_slice || ty->is_lambda)) {
                 // slice: 2 consecutive GP regs (ptr, len). The len VReg is the
                 // NEXT args[] entry — consume it here.
-                if (gp_idx + 2 > 8) throw std::runtime_error(
-                    // slice/lambda needs two consecutive GP regs (x0-x7); a
-                    // +1>8 check let gp_idx==7 slip through and access
-                    // kGpArgRegs[8] out of bounds.
-                    "emit_arm64: slice arg beyond x0-x7 (stack args) not yet supported");
+                // slice/lambda needs two consecutive GP regs (x0-x7); a
+                // +1>8 check let gp_idx==7 slip through and access
+                // kGpArgRegs[8] out of bounds.
+                if (gp_idx + 2 > 8)
+                    fail_stack_args("call arguments", "a slice/lambda argument does not fit in x0-x7");
                 load_slice_vreg_into(kGpArgRegs[gp_idx], kGpArgRegs[gp_idx + 1], v);
                 gp_idx += 2;
                 ++i;  // consume the len VReg
                 continue;
             }
             if (ty && ty->is_float()) {
-                if (fp_idx > 7) throw std::runtime_error(
-                    "emit_arm64: call with >8 FP args (stack args) not yet supported");
+                if (fp_idx > 7) fail_stack_args("call arguments", "more than 8 float arguments (v0-v7)");
                 load_float_vreg_into(kFpArgRegs[fp_idx], v);
                 ++fp_idx;
                 continue;
             }
             // scalar int/bool arg
-            if (gp_idx > 7) throw std::runtime_error(
-                "emit_arm64: call with >8 GP args (stack args) not yet supported");
+            if (gp_idx > 7)
+                fail_stack_args("call arguments", "more than 8 integer/pointer argument words (x0-x7)");
             load_int_vreg(v);                // -> x9
             e.mov_reg(kGpArgRegs[gp_idx], XReg::x9);
             ++gp_idx;
@@ -1253,11 +1884,10 @@ struct EmitCtx {
     // matches emit_x64's struct-by-value arg path semantics (the callee copies
     // through the ptr for an arg; the caller does not need a writable copy).
     void marshal_struct_arg(const Type* ty, int32_t off, int& gp_idx, int& fp_idx) {
-        Aapcs64ArgClass c = classify_aapcs64_arg(ty, structs(), uint8_t(gp_idx), uint8_t(fp_idx));
+        Aapcs64ArgClass c = classify_arg_or_fail(ty, gp_idx, fp_idx, "call arguments");
         if (c.indirect) {
             // >16B: pass a pointer to the struct frame slot as the next GP arg.
-            if (gp_idx > 7) throw std::runtime_error(
-                "emit_arm64: indirect struct arg ptr beyond x0-x7 (stack args) not yet supported");
+            if (gp_idx > 7) fail_stack_args("call arguments", "a >16-byte struct argument's pointer does not fit in x0-x7");
             materialize_frame_addr(kGpArgRegs[gp_idx], off);
             gp_idx += 1;
             return;
@@ -1290,9 +1920,9 @@ struct EmitCtx {
             if (wbytes >= 8) {
                 frame_load64(kGpArgRegs[gp_idx + i], off + byte_pos);
             } else {
-                // narrow last word: load + zero-extend into the GP arg reg.
-                load_elem_x9(XReg::x29, off + byte_pos, wbytes, false);
-                e.mov_reg(kGpArgRegs[gp_idx + i], XReg::x9);
+                // partial last word (0..7 bytes): exact-width zero-extended
+                // load (a 3/5/6/7-byte tail used to pass only its first byte).
+                load_bytes_zext(kGpArgRegs[gp_idx + i], XReg::x29, off + byte_pos, wbytes);
             }
             byte_pos += wbytes;
         }
@@ -1320,9 +1950,12 @@ struct EmitCtx {
                 gc_map->offs = thf.frame.gc_ptr_frame_offs;
         }
 
+        // frame plan: emitter-allocated slice / private homes (must run
+        // before the prologue sizes the frame).
+        plan_frame();
         // prologue
         emit_prologue();
-        // param spills + VReg map init
+        // param spills (parameters are read back with LoadFrame)
         emit_param_spills();
 
         // Fail-safe coarse entry budget charge (unless block 0 has an explicit
@@ -1340,7 +1973,12 @@ struct EmitCtx {
         // walk blocks in order
         for (size_t bi = 0; bi < thf.blocks.size(); ++bi) {
             const ThinBlock& blk = thf.blocks[bi];
-            e.bind(block_labels[blk.id]);
+            e.bind(label_for(blk.id));
+            // A block can be entered from any predecessor, so nothing is
+            // known to be live in x9/v0 at its label (the linear-emission
+            // claim would be wrong for every other incoming edge).
+            x9_vreg = 0;
+            v0_vreg = 0;
             for (const ThinInstr& in : blk.instrs)
                 emit_instr(in);
             emit_term(blk.term);
@@ -1396,13 +2034,13 @@ struct EmitCtx {
     void emit_term(const ThinTerm& term) {
         switch (term.kind) {
         case TermKind::Jmp:
-            e.b(block_labels[term.target]);
+            e.b(label_for(term.target));
             break;
         case TermKind::Branch: {
             // cond is a bool: nonzero = true. cbnz x9, true_target; b false_target.
             load_int_vreg(term.cond);
-            e.cbnz64(XReg::x9, block_labels[term.target]);
-            e.b(block_labels[term.false_target]);
+            e.cbnz64(XReg::x9, label_for(term.target));
+            e.b(label_for(term.false_target));
             break;
         }
         case TermKind::Return:
@@ -1455,7 +2093,19 @@ struct EmitCtx {
     }
 
     // ─── instruction emission (the big switch) ───
+    // Wrapper: a register-residency claim (x9_vreg / v0_vreg) survives an
+    // instruction only if that instruction defined its dst there. Everything
+    // else (scratch use of x9/v0 by guards, float immediates, libc helpers,
+    // stores, ...) drops the claim, so load_*_vreg can never "find" a value in
+    // a register that was clobbered in between.
     void emit_instr(const ThinInstr& in) {
+        x9_def_this_instr = false;
+        v0_def_this_instr = false;
+        emit_instr_body(in);
+        if (!x9_def_this_instr) x9_vreg = 0;
+        if (!v0_def_this_instr) v0_vreg = 0;
+    }
+    void emit_instr_body(const ThinInstr& in) {
         switch (in.op) {
         // ── constants ──
         case ThinOp::ConstInt:
@@ -1486,7 +2136,8 @@ struct EmitCtx {
             // len = mov_reg_imm64(x1, meta.len). pin_slice_dst.
             e.ldr_literal_ptr(XReg::x0, AbsFixup::FunctionRodataBase, in.meta.addend);
             e.mov_reg_imm64(XReg::x1, int64_t(in.meta.len));
-            record_dst_x9(in.dst, in.meta.type);  // (tracking; result is a slice)
+            // (no record_dst_x9: the slice is in x0/x1, NOT x9 — claiming x9 would
+            //  let a later int read of this VReg use whatever x9 holds)
             pin_slice_dst(in.dst, in.meta, in.meta.type, XReg::x0, XReg::x1);
             break;
         }
@@ -1601,11 +2252,7 @@ struct EmitCtx {
                                e.ldr_f64(ArmVReg::v0, XReg::x10, 0); }
                     }
                     record_dst_v0(in.dst, ty);
-                    if (in.dst != 0 && in.meta.frame_off != 0) {
-                        if (is_f32) frame_store_f32(ArmVReg::v0, in.meta.frame_off);
-                        else        frame_store_f64(ArmVReg::v0, in.meta.frame_off);
-                        vregs[in.dst].frame_off = in.meta.frame_off;
-                    }
+                    pin_float_dst(in.dst, in.meta, ty);   // spill slot (+ private home)
                 } else if (ty && (ty->is_slice || ty->is_lambda)) {
                     // load a 16-byte slice from [base + field_off]: ptr+len
                     int32_t fo = in.meta.field_off;
@@ -1635,8 +2282,15 @@ struct EmitCtx {
                 else        frame_load_f64(ArmVReg::v0, in.meta.frame_off);
                 record_dst_v0(in.dst, ty);
                 if (in.dst != 0) {
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                    vregs[in.dst].type = ty;
+                    // homed AT the variable slot, unless that slot is rewritten
+                    // while this value is live (F121): then a private copy.
+                    int32_t home = in.meta.frame_off;
+                    if (int32_t ph = private_home_for(in.dst)) {
+                        if (is_f32) frame_store_f32(ArmVReg::v0, ph);
+                        else        frame_store_f64(ArmVReg::v0, ph);
+                        home = ph;
+                    }
+                    vregs[in.dst] = VRegInfo{home, ty};
                 }
                 break;
             }
@@ -1652,8 +2306,12 @@ struct EmitCtx {
             normalize_x9(ty);
             record_dst_x9(in.dst, ty);
             if (in.dst != 0) {
-                vregs[in.dst].frame_off = in.meta.frame_off;
-                vregs[in.dst].type = ty;
+                int32_t home = in.meta.frame_off;   // see the float path (F121)
+                if (int32_t ph = private_home_for(in.dst)) {
+                    frame_store64(XReg::x9, ph);
+                    home = ph;
+                }
+                vregs[in.dst] = VRegInfo{home, ty};
             }
             break;
         }
@@ -1701,10 +2359,7 @@ struct EmitCtx {
                 bool is_f32 = ty->prim == Prim::F32;
                 if (is_f32) frame_store_f32(ArmVReg::v0, in.meta.frame_off);
                 else        frame_store_f64(ArmVReg::v0, in.meta.frame_off);
-                if (in.src1 != 0) {
-                    vregs[in.src1].frame_off = in.meta.frame_off;
-                    vregs[in.src1].type = ty;
-                }
+                adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty, false);
                 break;
             }
             if (ty && (ty->is_slice || ty->is_lambda)) {
@@ -1712,12 +2367,7 @@ struct EmitCtx {
                 load_slice_vreg(in.src1);
                 frame_store64(XReg::x0, in.meta.frame_off);
                 frame_store64(XReg::x1, in.meta.frame_off + 8);
-                if (in.src1 != 0) {
-                    vregs[in.src1].frame_off = in.meta.frame_off;
-                    vregs[in.src1 + 1].frame_off = in.meta.frame_off + 8;
-                    vregs[in.src1].type = ty;
-                    vregs[in.src1 + 1].type = ty;
-                }
+                adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty, true);
                 break;
             }
             load_int_vreg(in.src1);
@@ -1731,10 +2381,9 @@ struct EmitCtx {
                 store_x9_elem(XReg::x29, in.meta.frame_off, in.meta.width);
             } else {
                 frame_store64(XReg::x9, in.meta.frame_off);
-            }
-            if (in.src1 != 0) {
-                vregs[in.src1].frame_off = in.meta.frame_off;
-                vregs[in.src1].type = ty;
+                // (an exact-width field store never becomes a home: an 8-byte
+                //  reload of a 1/2/4-byte field would read its neighbours)
+                adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty, false);
             }
             break;
         }
@@ -1803,29 +2452,35 @@ struct EmitCtx {
                 if (is_f32) load_global_slot_f32(ArmVReg::v0, XReg::x9, add);
                 else        load_global_slot_f64(ArmVReg::v0, XReg::x9, add);
                 record_dst_v0(in.dst, ty);
-                if (in.dst != 0 && in.meta.frame_off != 0) {
-                    if (is_f32) frame_store_f32(ArmVReg::v0, in.meta.frame_off);
-                    else        frame_store_f64(ArmVReg::v0, in.meta.frame_off);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                }
+                pin_float_dst(in.dst, in.meta, ty);   // spill slot (+ private home)
                 break;
             }
-            // x9 = globals_base (relocatable); x9 = [x9 + addend]
-            e.ldr_literal_ptr(XReg::x9, AbsFixup::GlobalsBase);
+            // x11 = globals_base (relocatable); x9 = [x11 + addend] at the
+            // value's exact width (a packed narrow field may be the last bytes
+            // of the globals block, so an 8-byte load could read past it).
+            e.ldr_literal_ptr(XReg::x11, AbsFixup::GlobalsBase);
             int32_t add = int32_t(in.meta.addend);
-            load_global_slot(XReg::x9, XReg::x9, add);
+            load_elem_x9(XReg::x11, add, global_int_width(in.meta.width),
+                         /*signed_=*/ty && ty->is_int() && !ty->is_uint());
             normalize_x9(ty);
             record_dst_x9(in.dst, ty);
             // globals result is not frame-backed by default; if meta.frame_off,
-            // store it (the dst's spill slot).
-            if (in.dst != 0 && in.meta.frame_off != 0) {
-                frame_store64(XReg::x9, in.meta.frame_off);
-                vregs[in.dst].frame_off = in.meta.frame_off;
-            }
+            // store it (the dst's spill slot; + private home, see plan_frame).
+            pin_int_dst(in.dst, in.meta, ty);
             break;
         }
         case ThinOp::StoreGlobal: {
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
+            // K2: whether word0 is rebased (top-level slice global) is a
+            // property of the STORE's own type. An untyped StoreGlobal of a
+            // pair-typed source is ambiguous (thin_interp stores it absolute,
+            // a typed LoadGlobal adds globals_base back) — lowering always
+            // sets meta.type, so refuse it rather than guess (K2-STOREGLOBAL-
+            // NULLTYPE).
+            if (!in.meta.type && ty && (ty->is_slice || ty->is_lambda))
+                throw std::runtime_error(
+                    "emit_arm64: StoreGlobal of a slice/lambda value with no meta.type in fn '" +
+                    thf.name + "' (ambiguous globals_base rebase)");
             if (ty && ty->is_float()) {
                 // float global store: v0 = src1; x11 = globals_base;
                 // str_f32/f64 v0, [x11 + addend]. v0 survives the GP base load.
@@ -1840,16 +2495,30 @@ struct EmitCtx {
                 // slice global store: {ptr,len} -> [globals_base + addend]
                 load_slice_vreg(in.src1);   // x0=ptr, x1=len
                 e.ldr_literal_ptr(XReg::x11, AbsFixup::GlobalsBase);
-                store_global_slot(XReg::x0, XReg::x11, int32_t(in.meta.addend));
+                if (ty->is_slice) {
+                    // K2: a top-level slice global stores word0 RELATIVE to
+                    // globals_base (LoadGlobal adds the base back). Storing the
+                    // absolute pointer made the next load return ptr + base —
+                    // a wild pointer with a valid length (`s = t; s[1]`).
+                    // A lambda global's env word is an absolute GC pointer and
+                    // its slot word is not an address: never rebased.
+                    e.sub_reg(XReg::x12, XReg::x0, XReg::x11);
+                    store_global_slot(XReg::x12, XReg::x11, int32_t(in.meta.addend));
+                } else {
+                    store_global_slot(XReg::x0, XReg::x11, int32_t(in.meta.addend));
+                }
                 store_global_slot(XReg::x1, XReg::x11, int32_t(in.meta.addend) + 8);
                 break;
             }
+            // Integer global store at the value's EXACT width (meta.width):
+            // packed struct fields sit at 1/2/4-byte offsets, so a blanket
+            // 8-byte store would clobber the neighbouring fields. x9 = value,
+            // x11 = globals base; store_x9_elem materializes an out-of-range
+            // address in x10 (never the value register).
             load_int_vreg(in.src1);
             normalize_x9(ty);
-            // stash value in x10 across the globals-base load (clobbers x9)
-            e.mov_reg(XReg::x10, XReg::x9);
             e.ldr_literal_ptr(XReg::x11, AbsFixup::GlobalsBase);
-            store_global_slot(XReg::x10, XReg::x11, int32_t(in.meta.addend));
+            store_x9_elem(XReg::x11, int32_t(in.meta.addend), global_int_width(in.meta.width));
             break;
         }
         case ThinOp::CopyBytes: {
@@ -1893,15 +2562,16 @@ struct EmitCtx {
                 e.mov_reg(XReg::x13, XReg::x9);    // x13 = dest ptr
                 dst_base = XReg::x13; dst_off = 0;
             } else if (dst_is_global) {
-                e.ldr_literal_ptr(XReg::x10, AbsFixup::GlobalsBase);
-                dst_base = XReg::x10; dst_off = in.meta.frame_off;
+                // The globals base must live OUTSIDE copy_bytes's scratch set
+                // (x9-x12): its out-of-range offset paths write x10/x12, which
+                // previously clobbered a globals base held in x10 mid-copy and
+                // redirected the copy to x29-relative stack memory.
+                e.ldr_literal_ptr(XReg::x14, AbsFixup::GlobalsBase);
+                dst_base = XReg::x14; dst_off = in.meta.frame_off;
             }
             if (src_is_global) {
-                // globals base into a scratch not used as the dest base. If dst
-                // is also global we already used x10 for dst; use x12 for src.
-                XReg gsrc = dst_is_global ? XReg::x12 : XReg::x10;
-                e.ldr_literal_ptr(gsrc, AbsFixup::GlobalsBase);
-                src_base = gsrc; src_off = in.meta.field_off;
+                e.ldr_literal_ptr(XReg::x15, AbsFixup::GlobalsBase);
+                src_base = XReg::x15; src_off = in.meta.field_off;
             }
             copy_bytes(dst_base, dst_off, src_base, src_off, len);
             // copy_bytes clobbers x9/x10/x11/x12; reset the register tracking.
@@ -2071,26 +2741,25 @@ struct EmitCtx {
             //     BACKING ARRAY base, NOT the slice's own slot — the lowerer
             //     emits a separate StoreFrame to store the slice to its slot)
             //   GLOBAL fixed array (base_kind==GlobalsBase): ptr = globals_base + addend
-            // len = meta.len. Result {x0=ptr, x1=len} left in regs (NOT pinned
-            // to frame_off — that would overwrite the backing array). The
-            // following StoreFrame stores the slice to its own slot. Mirrors
-            // emit_x64 MakeSlice (which does not store to frame_off).
+            // len = meta.len. Result {x0=ptr, x1=len} is NOT pinned to
+            // meta.frame_off (that is the backing array — storing there would
+            // overwrite it); it is pinned to the emitter-allocated 16-byte home
+            // plan_frame() reserved for this dst. Leaving it only in {x0,x1}
+            // (as before) let a slice ARGUMENT be marshalled from whatever the
+            // other arguments had left in those registers (F22 / K4).
             if (in.meta.base_kind == AbsFixup::GlobalsBase) {
                 e.ldr_literal_ptr(XReg::x0, AbsFixup::GlobalsBase);
                 if (in.meta.addend != 0) {
-                    e.mov_reg_imm64(XReg::x9, int64_t(int32_t(in.meta.addend)));
-                    e.add_reg(XReg::x0, XReg::x0, XReg::x9);
+                    e.mov_reg_imm64(XReg::x10, int64_t(int32_t(in.meta.addend)));
+                    e.add_reg(XReg::x0, XReg::x0, XReg::x10);
                 }
             } else {
                 // local fixed array: ptr = x29 + frame_off (the backing base)
                 materialize_frame_addr(XReg::x0, in.meta.frame_off);
             }
             e.mov_reg_imm64(XReg::x1, int64_t(in.meta.len));
-            if (in.dst != 0) {
-                vregs[in.dst].type = in.meta.type;
-                // do NOT set frame_off (frame_off is the backing array base;
-                // the slice result stays in {x0,x1} until a StoreFrame pins it)
-            }
+            if (in.dst != 0)
+                pin_slice_home(in.dst, ext_home_for(in.dst), in.meta.type, XReg::x0, XReg::x1);
             break;
         }
         case ThinOp::StructLitInit: {
@@ -2145,7 +2814,18 @@ struct EmitCtx {
             emit_budget_check(int64_t(in.imm.i), "budget exceeded");
             break;
         case ThinOp::CallTargetGuard:
-            emit_call_target_guard();
+            // The guard validates the handle it CARRIES (src1, set by the
+            // lowering). It used to validate whatever x9 held, which is only
+            // the handle when the handle's reload sits right before the
+            // guard; after cse/gvn reuse an earlier load of the handle, x9
+            // holds an unrelated value and a VALID call trapped
+            // BadCallTarget (RC49/RC23). The legacy operand-less form is a
+            // no-op: emit_indirect_call re-guards the real CallIndirect src1
+            // at the dispatch site anyway (mirrors emit_x64).
+            if (in.src1 != 0) {
+                load_int_vreg(in.src1);   // x9 = handle (fails closed if unhomed)
+                emit_call_target_guard();
+            }
             break;
 
         // ── try/catch/throw (Phase 5) ──
@@ -2185,7 +2865,7 @@ struct EmitCtx {
             e.add_reg_imm(XReg::x9, XReg::sp, 0);
             e.stur64(XReg::x9, XReg::x10, 32);
             // save catch-entry PC: [40]. adrp+add :lo12: (robust for any distance).
-            e.adrp_add_label(XReg::x9, block_labels[in.meta.slot]);
+            e.adrp_add_label(XReg::x9, label_for(uint32_t(in.meta.slot)));
             e.stur64(XReg::x9, XReg::x10, 40);
             // save call_depth into catch_saved_call_depths[catch_depth].
             // x11 = &catch_saved_call_depths[catch_depth] = (x19 + csd_off) + cd*4
@@ -2207,8 +2887,25 @@ struct EmitCtx {
         case ThinOp::CatchCleanup: {
             if (!ctx.use_context_reg) break;
             const int64_t pops = in.imm.i > 0 ? in.imm.i : 1;
+            // A pop count beyond the catch stack is malformed IR (and the
+            // former uint32_t(pops) truncation / sub imm12 could not encode
+            // it anyway). Mirrors emit_x64 (RC65/TC20).
+            if (pops > context_t::MAX_CATCH_DEPTH)
+                throw std::runtime_error("emit_arm64: CatchCleanup pop count exceeds MAX_CATCH_DEPTH");
             const int32_t cd_off = context_offsets::catch_depth();
+            // Never pop below zero: an over-pop (a lowering/pass imbalance)
+            // used to leave catch_depth = -1, and the next Throw indexed
+            // catch_bufs[0xFFFFFFFE] and restored x29/x30/SP/PC from there.
+            // ld_ctx32 zero-extends, so the compare is unsigned: a corrupt
+            // negative depth is huge and passes here, and Throw's upper bound
+            // catches it.
             ld_ctx32(XReg::x9, cd_off);
+            e.cmp_reg_imm(XReg::x9, uint32_t(pops));
+            Label pop_ok = e.alloc_label();
+            e.b_cond(ArmCond::cs, pop_ok);   // unsigned depth >= pops -> ok
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt catch stack: try/catch pop below depth 0");
+            e.bind(pop_ok);                  // (the trap never falls through: x9 intact)
             e.sub_reg_imm(XReg::x9, XReg::x9, uint32_t(pops));
             st_ctx32(XReg::x9, cd_off);
             break;
@@ -2230,12 +2927,9 @@ struct EmitCtx {
             }
             ld_ctx64(XReg::x9, context_offsets::thrown_value());
             if (in.meta.frame_off != 0) {
-                // store x9 to [x29 + frame_off] (the catch_name slot)
-                int32_t off = in.meta.frame_off;
-                if (off >= -256 && off <= 255) e.stur64(XReg::x9, XReg::x29, off);
-                else { e.mov_reg_imm64(XReg::x10, int64_t(off));
-                       e.add_reg(XReg::x10, XReg::x29, XReg::x10);
-                       e.str64(XReg::x9, XReg::x10, 0); }
+                // store x9 to [x29 + frame_off] (the catch_name slot);
+                // frame_store64 range-checks the slot and uses x10 only.
+                frame_store64(XReg::x9, in.meta.frame_off);
             }
             break;
         }
@@ -2253,6 +2947,20 @@ struct EmitCtx {
             e.cmp_reg_imm(XReg::x9, 0);
             Label no_handler = e.alloc_label();
             e.b_cond(ArmCond::eq, no_handler);
+            // Range-check the (zero-extended, so unsigned) depth before ANY
+            // catch_bufs / catch_saved_call_depths access: a corrupted depth
+            // (e.g. -1 after an over-pop, or > MAX) would otherwise restore
+            // x19/x20/x29/x30/SP and the PC from far outside context_t and
+            // jump there. 1 <= depth <= MAX_CATCH_DEPTH (RC65/TC20/TC65;
+            // mirrors emit_x64).
+            {
+                e.cmp_reg_imm(XReg::x9, uint32_t(context_t::MAX_CATCH_DEPTH));
+                Label depth_ok = e.alloc_label();
+                e.b_cond(ArmCond::ls, depth_ok);   // unsigned depth <= MAX -> ok
+                emit_trap(int(TrapReason::IllegalInstruction),
+                          "corrupt catch stack: catch depth out of range at throw");
+                e.bind(depth_ok);
+            }
             // has a handler: catch_depth-- ; restore call_depth from csd[cd-1].
             e.sub_reg_imm(XReg::x9, XReg::x9, 1);
             st_ctx32(XReg::x9, context_offsets::catch_depth());
@@ -2410,13 +3118,14 @@ struct EmitCtx {
             emit_fmod(in, is_f32);
             return;
         }
-        // eval src1 -> v0; src2 -> v1 (each into its OWN FP reg — no clobber).
-        load_float_vreg(in.src1);                       // v0 = lhs
+        // eval src2 -> v1 FIRST, then src1 -> v0 (each into its OWN FP reg):
+        // a v0-resident rhs is copied to v1 before v0 is reloaded.
         if (in.src2 == 0) {
             load_float_imm_into(ArmVReg::v1, in.imm.f, is_f32);  // v1 = imm rhs
         } else {
             load_float_vreg_into(ArmVReg::v1, in.src2);          // v1 = rhs
         }
+        load_float_vreg(in.src1);                       // v0 = lhs
         switch (in.op) {
         case ThinOp::FAdd:
             if (is_f32) e.fadd_f32(ArmVReg::v0, ArmVReg::v0, ArmVReg::v1);
@@ -2449,13 +3158,13 @@ struct EmitCtx {
     // blr. SP stays 16-byte aligned (no outgoing stack args). The result is in
     // v0 -> pin_float_dst.
     void emit_fmod(const ThinInstr& in, bool is_f32) {
-        // Marshal args: dividend (src1) -> v0, divisor (src2) -> v1.
-        load_float_vreg(in.src1);                       // v0 = dividend
+        // Marshal args: divisor (src2) -> v1 first, then dividend (src1) -> v0.
         if (in.src2 == 0) {
             load_float_imm_into(ArmVReg::v1, in.imm.f, is_f32);  // v1 = imm divisor
         } else {
             load_float_vreg_into(ArmVReg::v1, in.src2);          // v1 = divisor
         }
+        load_float_vreg(in.src1);                       // v0 = dividend
         // x9 = &fmod (f64) or the float overload (f32). Bake the host fn ptr
         // directly — fmod is a libc symbol, always present on the host. (The
         // mov_reg_imm64 bakes a JIT-time ptr; non-serializable but the whole
@@ -2489,15 +3198,33 @@ struct EmitCtx {
             // true, which is WRONG for ember's float < / <= — they must be
             // false on NaN): == -> eq, != -> ne, < -> mi, <= -> ls, > -> gt,
             // >= -> ge. The Cmp result is an int bool (0/1), NOT a float.
-            bool is_f32 = (in.meta.is_f32 != 0);
-            load_float_vreg(in.src1);                       // v0 = lhs
+            //
+            // F177: compare in f64 after widening each operand from the width
+            // it was LOADED at (its VReg type). The old code took the compare
+            // width from meta.is_f32 alone, but struct-pattern Cmp sets only
+            // meta.type = f32: the f32 operands were then compared with a
+            // double fcmp on raw zero-extended bit patterns (-0.0 != 0.0,
+            // NaN == NaN). f32 -> f64 widening is exact, so comparing widened
+            // values is identical to an f32 compare (and matches thin_interp).
+            const bool is_f32 = (in.meta.is_f32 != 0) || (ty && ty->prim == Prim::F32);
+            auto widen_if_f32 = [&](ArmVReg r, VReg v) {
+                const Type* vt = vreg_type(v);
+                if (vt && vt->prim == Prim::F32) e.fcvt_d32(r, r);   // s -> d (exact)
+            };
+            // rhs first (into v1; a v0-resident rhs is copied out before v0
+            // is reloaded with the lhs), then lhs into v0.
             if (in.src2 == 0) {
-                load_float_imm_into(ArmVReg::v1, in.imm.f, is_f32);  // v1 = imm rhs
+                // the immediate is rounded to the compare width first
+                const double imm = is_f32 ? double(float(in.imm.f)) : in.imm.f;
+                load_float_imm_into(ArmVReg::v1, imm, /*is_f32=*/false);
             } else {
                 load_float_vreg_into(ArmVReg::v1, in.src2);          // v1 = rhs
+                widen_if_f32(ArmVReg::v1, in.src2);
             }
-            if (is_f32) e.fcmp_f32(ArmVReg::v0, ArmVReg::v1);
-            else        e.fcmp_f64(ArmVReg::v0, ArmVReg::v1);
+            load_float_vreg(in.src1);                       // v0 = lhs (its own width)
+            widen_if_f32(ArmVReg::v0, in.src1);
+            v0_vreg = 0;   // v0 was widened in place: no longer src1's value
+            e.fcmp_f64(ArmVReg::v0, ArmVReg::v1);
             ArmCond cc;
             switch (cmp_pred) {
             case 0: cc = ArmCond::eq; break;   // Eq
@@ -2632,6 +3359,17 @@ struct EmitCtx {
     }
 
     // ─── call emission ───
+    // A by-value struct type (prim Void + struct name; enums use enum_name,
+    // host handles such as `string` are Prim::I64) — possibly as a fixed-array
+    // element — whose name the calling module has no layout for.
+    bool foreign_aggregate(const Type* t) const {
+        for (int depth = 0; t && depth < 64; ++depth) {
+            if (t->array_len > 0) { t = t->elem.get(); continue; }
+            return t->prim == Prim::Void && !t->struct_name.empty() &&
+                   !t->is_slice && !t->is_lambda && !is_registered_struct(t, structs());
+        }
+        return false;
+    }
     void emit_call(const ThinInstr& in) {
         // Does this call return a struct by ptr (hidden dest in x8)? On ARM64
         // ember uses the Win64-style hidden-ptr convention for struct/fixed-array
@@ -2642,8 +3380,32 @@ struct EmitCtx {
         // return (composite value types), not for string/fn-handle scalars.
         bool ret_struct = is_registered_struct(in.ret_type, structs()) ||
                           (in.ret_type && in.ret_type->array_len > 0);
+        // F52 (defence in depth; sema must reject it first): a by-value
+        // aggregate the CALLER has no layout for (a cross-module export typed
+        // with the target's struct name) would be called with no hidden
+        // result pointer while the callee writes the whole struct through
+        // x8 — a stale pointer into this frame — i.e. a script-steered stack
+        // overwrite up to the saved x29/x30. Refuse to emit such a call, and
+        // the same for an argument of such a type (its word layout is the
+        // caller's guess). Both the return and every parameter are checked.
+        if (foreign_aggregate(in.ret_type))
+            throw std::runtime_error(
+                "emit_arm64: call to a function returning by-value aggregate '" +
+                in.ret_type->struct_name + "' that has no layout in the calling module");
+        for (const Type* at : in.arg_types)
+            if (foreign_aggregate(at))
+                throw std::runtime_error(
+                    "emit_arm64: call passes by-value aggregate '" + at->struct_name +
+                    "' that has no layout in the calling module");
         // Marshal args into x0-x7 (GP) + v0-v7 (FP) + x8 (hidden dest if ret_struct).
         marshal_call_args(in, ret_struct);
+        // A callee the caller cannot see (indirect / cross-module) that
+        // nevertheless returns a struct by pointer must not inherit a stale x8
+        // (from an earlier struct-returning call) as its destination: zero it
+        // so a signature mismatch faults at address 0 instead of writing
+        // into a live frame.
+        if (!ret_struct && (in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule))
+            e.mov_reg_imm64(XReg::x8, 0);
 
         if (in.op == ThinOp::CallNative) {
             emit_native_call(in);
@@ -2671,13 +3433,12 @@ struct EmitCtx {
                 int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
                 VReg a0 = in.args.empty() ? 0 : in.args[0];
                 if (a0 == 0 && afo0 != -1) {
-                    vregs[in.dst].frame_off = afo0;
-                    vregs[in.dst].type = in.ret_type;
-                } else if (a0 != 0) {
+                    vregs[in.dst] = VRegInfo{afo0, in.ret_type};
+                } else {
                     // dest ptr was in a vreg; the struct lives at that ptr. We
                     // cannot frame-back it from a register ptr alone; record
                     // the type only (the caller will reload via the ptr vreg).
-                    vregs[in.dst].type = in.ret_type;
+                    vregs[in.dst] = VRegInfo{0, in.ret_type};
                 }
             }
             return;
@@ -2777,6 +3538,16 @@ struct EmitCtx {
         // load the handle (src1) into x10. load_int_vreg writes x9; move to x10
         // so the dispatch math doesn't collide with a future x9 use.
         load_int_vreg(in.src1);          // x9 = handle (slot index)
+        // Validate the handle AT the dispatch site (mirrors emit_x64's
+        // CallIndirect: load_int_vreg + emit_call_target_guard). A standalone
+        // CallTargetGuard op is only lowered for some indirect calls (e.g. not
+        // lambda calls), and it validates whatever happens to be in x9 at that
+        // point; guarding here covers every CallIndirect. The guard preserves
+        // x9 and x0-x8 (marshaled args) and only clobbers x10-x12. A
+        // cross-module handle (bit 63) skips the intra checks and is validated
+        // by the cross path below; with no records table it fails the range
+        // check and traps.
+        emit_call_target_guard();
         e.mov_reg(XReg::x10, XReg::x9);
         const bool cross_aware = (ctx.module_handle_records_base != 0);
         Label cross, after, xtrap;
@@ -2933,10 +3704,19 @@ struct EmitCtx {
         if (off >= 0 && (off % 8 == 0) && uint32_t(off) / 8 <= 0xFFF) {
             e.str64(src, base, uint32_t(off) / 8);
         } else {
-            e.mov_reg_imm64(XReg::x10, int64_t(off));
-            e.add_reg(XReg::x10, base, XReg::x10);
-            e.str64(src, XReg::x10, 0);
+            // Address scratch must never alias the value or the base: with
+            // src == x10 the old code stored the ADDRESS instead of the value.
+            XReg a = (src != XReg::x10 && base != XReg::x10) ? XReg::x10
+                   : (src != XReg::x12 && base != XReg::x12) ? XReg::x12 : XReg::x13;
+            e.mov_reg_imm64(a, int64_t(off));
+            e.add_reg(a, base, a);
+            e.str64(src, a, 0);
         }
+    }
+    // Byte width for an integer global access: meta.width when it is a legal
+    // scalar width, else 8 (scalar globals occupy 8-byte slots).
+    static int32_t global_int_width(int32_t w) {
+        return (w == 1 || w == 2 || w == 4 || w == 8) ? w : 8;
     }
     // FP global load/store — mirrors load_global_slot/store_global_slot but
     // uses ldr_f32/f64 / str_f32/f64 (scaled: imm12 = off/4 for f32, /8 for
@@ -2984,17 +3764,27 @@ struct EmitCtx {
 CompiledFn emit_arm64(const ThinFunction& thf, const CodeGenCtx& ctx) {
     EmitCtx ec(thf, ctx);
     CompiledFn out = ec.emit();
+#ifndef NDEBUG
+    // Debug-only dump: EMBER_DUMP_ARM64=<dir> writes <dir>/ember_arm64_<fn>.
+    // {ir,bin} for every function. Never compiled into release builds, and
+    // never writes to a fixed shared path (the old /tmp/ember_arm64_<fn>
+    // target was a predictable-name symlink/clobber hazard). O_EXCL-style
+    // "x" mode refuses to follow/overwrite an existing file.
     if (const char* dv = std::getenv("EMBER_DUMP_ARM64")) {
-        std::string pat = dv ? dv : "";
-        if (!pat.empty() && thf.name.find(pat) != std::string::npos) {
-            std::FILE* f = std::fopen(("/tmp/ember_arm64_" + thf.name + ".ir").c_str(), "w");
+        std::string dir = dv;
+        bool safe_name = !thf.name.empty() &&
+            thf.name.find('/') == std::string::npos && thf.name.find("..") == std::string::npos;
+        if (!dir.empty() && safe_name) {
+            std::string stem = dir + "/ember_arm64_" + thf.name;
+            std::FILE* f = std::fopen((stem + ".ir").c_str(), "wx");
             if (f) { std::fprintf(f, "%s", dump(thf).c_str()); std::fclose(f); }
-            f = std::fopen(("/tmp/ember_arm64_" + thf.name + ".bin").c_str(), "wb");
+            f = std::fopen((stem + ".bin").c_str(), "wbx");
             if (f) { std::fwrite(out.bytes.data(), 1, out.bytes.size(), f); std::fclose(f); }
             std::fprintf(stderr, "[EMBER_DUMP_ARM64] %s: %zu bytes, frame_size=%d\n",
                          thf.name.c_str(), out.bytes.size(), thf.frame.frame_size);
         }
     }
+#endif
     return out;
 }
 

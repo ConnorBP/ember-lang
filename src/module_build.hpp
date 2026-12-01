@@ -25,13 +25,17 @@
 //           every (slot, entry) FIRST with no mutation);
 //        b. preflight the __main__ registry registration
 //           (ModuleRegistry::preflight_register_module — no mutation);
-//        c. commit: register_module(__main__) -> id; set_dispatch_slot_count;
-//           publish_batch (commit the slots).
+//        c. commit: publish_module_generation(__main__, table, slot count, no
+//           keyed record) -> id; publish_batch (commit the slots).
 //      Steps (a)+(b) are side-effect-free; the only mutating commits are (c),
 //      sequenced so a failure in any of them leaves the prior state intact.
-//      register_module is itself atomic (fails without mutating); publish_batch
-//      is validate-then-commit (fails without mutating). So a publication
-//      failure observes the caller's table + registry byte-for-byte unchanged.
+//      publish_module_generation is itself atomic (fails without mutating;
+//      a reload over a name that carried a keyed record unpublishes it, F182);
+//      publish_batch is validate-then-commit (fails without mutating). So a
+//      publication failure observes the caller's table + registry
+//      byte-for-byte unchanged. Every allocation happens before publish_batch;
+//      the staged pages are never freed once publish_batch may have stored
+//      them (an unwind past that point leaks rather than frees live code).
 //
 // The caller owns the staged CompiledFns (returned via out_fns, indexed by
 // source order) and must keep them alive for as long as any dispatch entry is
@@ -121,10 +125,10 @@ struct ModuleBuildReport {
 // fallback (used by tests that exercise the fallback-rejection path by
 // toggling it). The CLI's required path passes true.
 //
-// Returns the structured ModuleBuildReport. Never throws (compile_func_checked
-// is exception-safe; finalize/publish_batch/register_module do not throw on
-// the validated paths; a thrown std::exception from finalize is caught and
-// reported as a finalization failure with the staged fns freed).
+// Returns the structured ModuleBuildReport. Never throws: any exception from
+// compilation (including safety::DepthLimitExceeded), finalization or the
+// pre-publication allocations is caught and reported as a structured failure
+// with every staged exec allocation freed and out_fns empty.
 ModuleBuildReport compile_publish_module_checked(
     const std::vector<FuncDecl>& funcs,
     const std::unordered_map<std::string, int>& slots,

@@ -75,6 +75,21 @@
 
 namespace ember {
 
+namespace gc {
+// A PARKED shadow-stack chain: the GcFrameRecord chain of a stack that holds
+// live JIT frames but is NOT the stack currently executing on this context
+// (a suspended coroutine). The owning extension (ext_coroutine) links one node
+// per suspended stack into an intrusive list whose head slot it owns; the
+// context points at that slot (context_t::gc_parked_chains) so the collector's
+// context trace callback (ext_gc) walks every parked chain exactly like
+// gc_frame_head. Not read by JIT code.
+struct GcParkedChain {
+    GcFrameRecord* head = nullptr;  // the parked stack's chain head
+    GcParkedChain* next = nullptr;
+    GcParkedChain* prev = nullptr;
+};
+} // namespace gc
+
 // Default maximum simultaneously active script-issued calls (script or native,
 // including native-to-script re-entry; docs/spec/SAFETY_AND_SANDBOX.md Section 4).
 inline constexpr int32_t DEFAULT_MAX_CALL_DEPTH = 512;
@@ -96,12 +111,21 @@ enum class TrapReason : uint8_t {
                           // §7.3): a keyed-dispatch resolution selected an ABI-
                           // compatible padding/trap ordinal. The padding target
                           // does NOT compare a key (§7.3); it simply occupies a
-                          // physical ordinal selected by the build permutation
-                          // and traps through Ember's recoverable mechanism. A
-                          // wrong route word that lands here is memory-safe
+                          // physical ordinal selected by the build permutation.
+                          // A wrong route word that lands here is memory-safe
                           // (the entry is non-null finalized RX code) but
-                          // semantically incorrect, so the trap stub fires this
-                          // reason before longjmp to the host checkpoint.
+                          // semantically incorrect. The padding target does
+                          // NOT fire the trap stub or longjmp: it records this
+                          // reason in last_trap and RETURNS a neutral value
+                          // (0 / {0,0} in every result register,
+                          // module_layout.cpp ember_keyed_padding_trap_r14;
+                          // F69). The calling script code continues with that
+                          // neutral value; when the outer call returns, the
+                          // safe keyed host API (ember_call_keyed_* and
+                          // resolve_entry_keyed_leased, engine.cpp F150) sees
+                          // last_trap == KeyedDispatchPadding and reports the
+                          // call as trapped (ok=false, trapped=true, value 0)
+                          // instead of returning the computed result.
 };
 
 struct context_t {
@@ -175,6 +199,31 @@ struct context_t {
     //      not perturb the POD-prefix offsets the codegen bakes above. ----
     std::mutex call_mutex{};
 
+    // ---- Precise GC: parked chains (NOT read by JIT'd code; appended after
+    //      every JIT-read field so no baked offset moves). Points at the head
+    //      SLOT of an extension-owned intrusive list of GcParkedChain nodes
+    //      (ext_coroutine's suspended coroutines). The slot has static storage
+    //      in the extension, so resetting the extension never needs to touch
+    //      this context; nullptr = no parked chains. ext_gc's context trace
+    //      callback walks *gc_parked_chains in addition to gc_frame_head.
+    //      Deliberately NOT cleared by reset_for_call (a suspended coroutine's
+    //      frames outlive any one host call).
+    gc::GcParkedChain* const* gc_parked_chains = nullptr;
+
+    // ---- Precise GC: BLOCKED in-context joiners (NOT read by JIT'd code;
+    //      appended, no baked offset moves). Head of an intrusive list with
+    //      one GcParkedChain node per thread that is blocked inside a legacy
+    //      thread_join on THIS context: its JIT frames stay live on its own
+    //      stack while another thread runs script code on the context, so
+    //      their envs must stay rooted. ext_thread links a node (living on
+    //      the joiner's stack) before releasing call_mutex and unlinks it
+    //      after re-acquiring it — the list is only touched under
+    //      call_mutex, and ext_gc's context trace callback (which runs from
+    //      script natives, i.e. under call_mutex) walks it. Deliberately NOT
+    //      cleared by reset_for_call (a blocked joiner outlives another
+    //      thread's trap recovery).
+    gc::GcParkedChain* gc_blocked_joiners = nullptr;
+
     void reset_for_call() {
         // Required after longjmp recovery: balanced leave instructions on the
         // abandoned JIT/native stack cannot execute, so discard their depth.
@@ -244,5 +293,12 @@ inline const char* trap_reason_str(TrapReason r) {
     }
     return "unknown";
 }
+
+// The context whose script code an extension-created OS thread is running
+// (an in-context thread_spawn worker sets it around its call). Optional and
+// NOT read by JIT code: natives that receive no context argument but must
+// charge the execution budget (ext_gc collection metering) fall back to it
+// when no context is attached to their thread. nullptr = unknown.
+inline thread_local context_t* tls_worker_context = nullptr;
 
 } // namespace ember
