@@ -324,6 +324,12 @@ list(APPEND EMBER_FRONTEND_SOURCES
 add_library(ember_frontend STATIC ${EMBER_FRONTEND_SOURCES})
 target_include_directories(ember_frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(ember_frontend PUBLIC ember)
+# engine.cpp (core ember) calls resolve_keyed_dispatch, which lives in
+# module_layout.cpp (ember_frontend). Declaring the reverse edge makes the two
+# static libraries one strongly connected component, so CMake repeats them on
+# the link line and GNU ld resolves the call even when libember.a is pulled in
+# late by an extension library (sema_check on MinGW, CI 2026-12-01).
+target_link_libraries(ember INTERFACE ember_frontend)
 
 # ---- import lib: textual `import "path";` inclusion resolver (the bundle mechanism, BUNDLING_AND_EM_MODULES.md Section 1.2) ----
 add_library(ember_import STATIC src/import.cpp)

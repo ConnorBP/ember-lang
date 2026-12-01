@@ -478,8 +478,8 @@ static int64_t n_coroutine_start(int64_t handle, int64_t arg) {
     raw->depth_budget = depth_budget_for(usable);
     int64_t top = int64_t(static_cast<char*>(stk) + sz);
     top &= ~int64_t(15);   // 16-byte align (AAPCS64 SP at the switch point)
-    std::memset(&raw->coro_ctx, 0, sizeof(CoroCtx));
-    std::memset(&raw->caller_ctx, 0, sizeof(CoroCtx));
+    raw->coro_ctx   = CoroCtx{};   // zero every register slot (incl. d8..d15)
+    raw->caller_ctx = CoroCtx{};
     raw->coro_ctx.regs[11] = reinterpret_cast<int64_t>(&coro_trampoline_darwin);
     raw->coro_ctx.sp       = top;
 #endif
