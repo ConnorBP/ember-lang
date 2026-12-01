@@ -4833,6 +4833,8 @@ void Checker::check_func(FuncDecl& f) {
         const std::unordered_set<std::string>*& slot; const std::unordered_set<std::string>* saved;
         ~PreseedScope() { slot = saved; }
     } preseed_scope{preseed_taint, preseed_taint};
+    // PreseedScope restores preseed_taint before taint_seed goes out of scope.
+    // cppcheck-suppress danglingLifetime
     preseed_taint = &taint_seed;
     push_scope();
     // #20: a synthetic lambda fn has a hidden __env param (params[0]) + the

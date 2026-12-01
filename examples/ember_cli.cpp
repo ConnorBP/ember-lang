@@ -110,6 +110,7 @@
 // child inherits pristine state — see run_test_command). Mirrors the fork+
 // _exit+waitpid pattern proven in em_cli_emit_test.cpp.
 #  include <unistd.h>
+#  include <fcntl.h>     // open(O_EXCL, 0600): `ember test` stderr capture file
 #  include <sys/wait.h>
 #  include <sys/types.h>
 #  include <cerrno>
@@ -1880,7 +1881,20 @@ static RunResult run_capturing_stderr(const std::string& path, const RunOptions&
            std::to_string(uint64_t(std::chrono::steady_clock::now().time_since_epoch().count())) +
            "_" + std::to_string(seq.fetch_add(1)) + ".txt";
     std::fflush(stderr);
+#if defined(_WIN32)
     FILE* tmp = std::fopen(cap.string().c_str(), "w+b");
+#else
+    // Owner-only and exclusive: the name sits in a shared temp directory, so
+    // never follow a pre-planted file or symlink and never create it 0666.
+    FILE* tmp = nullptr;
+    {
+        int fd = ::open(cap.string().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            tmp = ::fdopen(fd, "w+b");
+            if (!tmp) ::close(fd);
+        }
+    }
+#endif
     int saved = -1;
     if (tmp) {
         saved = EMBER_CLI_DUP(EMBER_CLI_FILENO(stderr));

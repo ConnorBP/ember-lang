@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <atomic>
 #include <string>
+#if defined(_MSC_VER)
+#  include <intrin.h>   // _AddressOfReturnAddress (current_sp)
+#endif
 
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
@@ -198,9 +201,20 @@ inline const StackBounds& stack_bounds() {
     return t_bounds;
 }
 
+// The CURRENT FRAME's address on the thread's real stack. Not the address of
+// a local: under ASan with stack-use-after-return detection (the default on
+// Linux clang) locals live on a heap "fake stack", so &local falls outside the
+// thread's stack bounds, stack_exhausted() reported "unknown" and the frontend
+// recursed until a real stack overflow (fuzz_compile, CI 2026-12-01).
 inline uintptr_t current_sp() {
+#if defined(__GNUC__) || defined(__clang__)
+    return reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+#elif defined(_MSC_VER)
+    return reinterpret_cast<uintptr_t>(_AddressOfReturnAddress());
+#else
     volatile char probe = 0;
     return reinterpret_cast<uintptr_t>(&probe);
+#endif
 }
 
 } // namespace

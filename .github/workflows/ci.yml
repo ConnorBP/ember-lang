@@ -123,13 +123,17 @@ jobs:
   # EMBER_BUILD_VST3=OFF because, on 2026-07-13, the SDK's
   # smtg_setup_platform_toolset failed under the runner's MinGW, while local
   # MinGW builds of ember_gain work (examples/vst3_wrapper/CMakeLists.txt has
-  # MinGW shims). This job builds the plug-in and runs its ctests. It is
-  # continue-on-error until it has passed on a runner; then drop that line so
-  # a VST3 build break fails CI.
+  # MinGW shims). This job builds the plug-in and runs its ctests. Its steps
+  # are continue-on-error until they have passed on a runner; then drop those
+  # lines so a VST3 build break fails CI.
   vst3-windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    continue-on-error: true
+    # Advisory per STEP, not per job: a job-level continue-on-error still
+    # reports a failed check on the PR. Known failure (first runner run,
+    # 2026-12-01): the VST3 SDK's alignedalloc.h calls std::aligned_alloc,
+    # which MinGW's libstdc++ does not provide. Drop the step-level
+    # continue-on-error lines once the SDK builds here.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,6 +147,7 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-cmake
       - name: Configure + build (EMBER_BUILD_VST3=ON)
+        continue-on-error: true
         shell: msys2 {0}
         run: |
           test -f thirdparty/vst3sdk/CMakeLists.txt || { echo "::error::thirdparty/vst3sdk submodule missing"; exit 1; }
@@ -153,6 +158,7 @@ jobs:
             -B build_vst3
           cmake --build build_vst3 -j 8 --target ember_gain ember_vst3_processor vst3_stress_tests
       - name: VST3 ctests
+        continue-on-error: true
         shell: msys2 {0}
         run: |
           cd build_vst3
@@ -160,7 +166,7 @@ jobs:
 
   # ---- Apple Silicon: the AArch64 backend (the default backend on macOS) ----
   macos-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -216,7 +222,7 @@ jobs:
   # runs on macOS. No detect_leaks: LeakSanitizer is not available on macOS
   # (sanitizer-linux below runs an advisory LSan pass over the frontend).
   sanitizer-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
