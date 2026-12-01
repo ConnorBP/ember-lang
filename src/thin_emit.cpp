@@ -728,13 +728,23 @@ struct EmitCtx {
     // use the frame plan did not see). FAIL CLOSED (compile error): the old
     // best-effort "trust rax / trust xmm0" fallback turned such a VReg into
     // whatever the register happened to hold (F22 / K4). Mirrors emit_arm64.
-    // A raw reload (a float's 4/8 bytes, a two-word pair's 8-byte words)
-    // must read only bytes the home's recorded type owns: a narrower home
-    // (a reused bool / narrow-int VReg) would expose its neighbouring frame
-    // bytes - the saved rbx, or the saved rbp at [rbp+0] - to the script.
-    // Mirrors emit_arm64's require_raw_home_bytes (RV-arm64loader-5, round 3b
-    // review). Widths: plain int / bool by prim; a float by prim; a pair,
-    // handle, array, struct-named or untyped value is a full word.
+    // Raw reloads (a float's 4/8 bytes, a pair's two 8-byte words, an
+    // explicit two-word call operand) bypass load_int_vreg's normalization,
+    // so they must not expose bytes the program could not otherwise read:
+    // the saved rbp / return address at [rbp+0, ...) and the callee-saved
+    // register save slots (rbx at rbx_save_offset, the regalloc saves). That
+    // is the .em validator's model (every other frame byte is readable by a
+    // LoadFrame anyway). Two checks (RV-arm64loader-5 x86 twin, round 3b
+    // review):
+    //   - require_raw_home_bytes: the home's recorded type must be at least
+    //     as wide as the raw read (as emit_arm64 does for both pair words);
+    //   - require_no_saved_reg_bytes: the bytes actually read must not
+    //     overlap a save slot or reach [rbp+0]. x86 reads a pair's second
+    //     word at head + 8 (not v+1's own home as emit_arm64 does), so this
+    //     is what bounds that word: a full-width i64 head at -16 with rbx
+    //     saved at -8 would otherwise return the saved rbx.
+    // Widths: plain int / bool by prim; a float by prim; a pair, handle,
+    // array, struct-named or untyped value is a full word.
     static int32_t home_value_bytes(const Type* t) {
         if (!t || t->is_slice || t->is_lambda || t->array_len != 0 ||
             !t->struct_name.empty() || t->is_fn_handle) return 8;
@@ -754,6 +764,19 @@ struct EmitCtx {
             " raw bytes from a home holding a " + std::to_string(home_value_bytes(home_ty)) +
             "-byte " + (home_ty ? home_ty->to_string() : std::string("value")) +
             " (the rest of the slot is neighbouring frame data)");
+    }
+    void require_no_saved_reg_bytes(VReg v, int64_t off, int64_t span, const char* what) const {
+        auto overlaps = [&](int64_t slot) { return off < slot + 8 && slot < off + span; };
+        bool bad = off + span > 0 || overlaps(int64_t(thf.frame.rbx_save_offset));
+        if (!bad && ra && ra->enabled)
+            for (int32_t s : ra->save_offsets)
+                if (overlaps(int64_t(s))) { bad = true; break; }
+        if (!bad) return;
+        throw std::runtime_error(
+            std::string("emit_x64: ") + what + " reload of vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' reads [rbp" + std::to_string(off) + ", rbp" +
+            std::to_string(off + span) + "), which reaches a callee-saved register's save slot "
+            "or the saved rbp / return address");
     }
     [[noreturn]] void fail_unhomed(const char* kind, VReg v) const {
         throw std::runtime_error(
@@ -818,6 +841,7 @@ struct EmitCtx {
         if (it != vregs.end() && it->second.frame_off != 0) {
             const bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
             require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
+            require_no_saved_reg_bytes(v, it->second.frame_off, is_f32 ? 4 : 8, "float");
             if (is_f32)
                 e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
             else
@@ -837,23 +861,18 @@ struct EmitCtx {
     // Trusting {rax, rdx} here marshalled whatever an intervening instruction
     // left in them (a scalar argument, a ConstInt, DepthCheck's max-depth) as
     // the slice pointer — a script-controlled out-of-bounds read/write.
-    // The second word is read from v+1's OWN home: a genuine pair def homes
-    // both words contiguously (home(v+1) == home(v)+8), but a pair can also be
-    // two independently-defined scalars (the lambda {slot, env} words, as
-    // forwarded by the forward pass), whose homes are unrelated; reading
-    // home(v)+8 then took the env pointer from an unrelated slot.
+    // Both words are read from the HEAD's 16-byte home (home(v) and
+    // home(v)+8); a pair def homes them contiguously. Only load_pair_arg
+    // honours an explicitly named second-word VReg (a pass-renamed len /
+    // env word), whose home can be unrelated to the head's.
     void load_slice_vreg(VReg v) {
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
-            // Both words come from the head's home: it must be a full-word
-            // home and its second word must lie below the saved rbp (a head
-            // homed at -8 would read [rbp+0]).
+            // The head must be a full-word home, and the 16 bytes read must
+            // stay clear of the save slots and [rbp+0] (see
+            // require_no_saved_reg_bytes).
             require_raw_home_bytes(v, it->second.type, 8, "pair first-word");
-            if (int64_t(it->second.frame_off) + 16 > 0)
-                throw std::runtime_error(
-                    "emit_x64: pair reload of vreg v" + std::to_string(v) + " in fn '" + thf.name +
-                    "' at rbp" + std::to_string(it->second.frame_off) +
-                    " reaches the saved rbp / return address");
+            require_no_saved_reg_bytes(v, it->second.frame_off, 16, "pair");
             load_word_to(Reg::rax, it->second.frame_off);
             load_word_to(Reg::rdx, it->second.frame_off + 8);
             return;
@@ -887,6 +906,11 @@ struct EmitCtx {
             if (ro != 0) off = ro;
         }
         if (off == 0) fail_unhomed("two-word operand", w);
+        if (is_emitter_slot(off) || !ra_promoted_frame(off)) {   // a memory read
+            require_raw_home_bytes(w, it != vregs.end() ? it->second.type : nullptr, 8,
+                                   "two-word operand");
+            require_no_saved_reg_bytes(w, off, 8, "two-word operand");
+        }
         load_word_to(dst, off);
     }
     // Load one 8-byte word homed at rbp+off into `dst`, honouring a promoted

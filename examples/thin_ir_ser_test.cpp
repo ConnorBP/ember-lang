@@ -1373,9 +1373,9 @@ static void save_slot_validation() {
         // the type's low bytes, so the LOAD is not a save-slot read. The
         // loaded VReg is homed at the slot, though, so this relies on every
         // later reload of that home respecting its type (RV-arm64loader-5,
-        // round 3b): emit_arm64 fails a raw f64 / pair-word reload of a
-        // narrower home closed (emit_arm64_test [42c]); emit_x64's raw
-        // reloads are an x86-owner follow-up.
+        // round 3b): both emitters fail a raw f64 / pair-word reload of a
+        // narrower home closed (emit_arm64_test [42c], x86ir_emit_repair_test
+        // [RH]).
         auto bool_ty = std::make_shared<Type>(); bool_ty->prim = Prim::Bool;
         auto i32_ty = std::make_shared<Type>(); i32_ty->prim = Prim::I32;
         auto i64_ty2 = std::make_shared<Type>(); i64_ty2->prim = Prim::I64;

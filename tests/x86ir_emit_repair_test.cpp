@@ -56,7 +56,9 @@
 //           stay inside its home: a bool home at -9 moved as an f64, or used
 //           as a pair head, and an i64 home at -8 used as a pair head (its
 //           second word would be [rbp+0], the saved rbp), fail the compile;
-//           i64 homes at -24 emit.
+//           i64 homes at -24 emit. Review follow-up: an i64 pair head at -16
+//           with rbx saved at -8 (its second word is the saved rbx) and a
+//           bool word of an explicit two-word call operand fail too.
 //
 // CI (keyed_dispatch_modules xhandle k2k/k2i thin):
 //   [XH]    a keyed caller with an intra allowlist AND the module records
@@ -640,9 +642,9 @@ int main() {
         }();
         static Type bool_rh = make_prim(Prim::Bool);
         static Type f64_rh = make_prim(Prim::F64);
-        auto build = [&](const Type* load_ty, int32_t load_off, bool as_pair) {
+        auto build = [&](const Type* load_ty, int32_t load_off, bool as_pair, int32_t rso = -56) {
             ThinFunction f = one_block(64, &type_i64());
-            f.frame.rbx_save_offset = -56;
+            f.frame.rbx_save_offset = rso;
             ThinInstr lf = ins(ThinOp::LoadFrame, 2, 0, 0, load_off, load_ty);
             lf.meta.width = load_ty == &bool_rh ? 1 : 8;
             f.blocks[0].instrs.push_back(lf);
@@ -664,6 +666,42 @@ int main() {
            "[RH] control: an i64 home at -24 used as a pair head emits");
         ck(!emit_throws(build(&type_i64(), -24, false), c),
            "[RH] control: an i64 home at -24 moved as an f64 emits");
+        // Round-3b review: x86 reads a pair's second word at head + 8, so a
+        // full-width i64 head at -16 with rbx saved at -8 read the saved rbx.
+        ck(emit_throws(build(&type_i64(), -16, true, -8), c, &m) && m.find("save slot") != std::string::npos,
+           "[RH] i64 home at -16 used as a pair head with rbx saved at -8 fails the compile");
+        ck(!emit_throws(build(&type_i64(), -32, true, -8), c),
+           "[RH] control: an i64 pair head at -32 with rbx saved at -8 emits");
+        // An explicit two-word call operand (w1 != w0 + 1) reads both words
+        // raw: a bool at -9 with rbx at -8 would hand 7 saved-rbx bytes on.
+        auto build_call = [&](const Type* w_ty, int32_t w_off, bool first) {
+            ThinFunction f = one_block(64, &type_i64());
+            f.frame.rbx_save_offset = -8;
+            ThinInstr lf = ins(ThinOp::LoadFrame, 2, 0, 0, w_off, w_ty);
+            lf.meta.width = w_ty == &bool_rh ? 1 : 8;
+            f.blocks[0].instrs.push_back(lf);
+            ThinInstr k = ins(ThinOp::ConstInt, 9, 0, 0, -24, &type_i64()); k.imm.i = 4;
+            f.blocks[0].instrs.push_back(k);
+            ThinInstr call = ins(ThinOp::CallScript, 10, 0, 0, -48, &type_i64());
+            call.meta.slot = 0;
+            call.args = first ? std::vector<VReg>{2, 9} : std::vector<VReg>{9, 2};
+            call.arg_types = {&sl_rh, &sl_rh};
+            call.arg_frame_offs = {-1, -1};
+            f.blocks[0].instrs.push_back(call);
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 10;
+            return f;
+        };
+        CodeGenCtx cc; cc.structs = &lay_rh; cc.dispatch_base = 0x10000;
+        std::string mc;
+        const bool ctl_throws = emit_throws(build_call(&type_i64(), -32, true), cc, &mc);
+        ck(!ctl_throws, "[RH] control: explicit two-word call operand with i64 homes emits");
+        if (ctl_throws) std::printf("       (control error: %s)\n", mc.c_str());
+        ck(emit_throws(build_call(&bool_rh, -9, true), cc, &m) &&
+               m.find("two-word operand") != std::string::npos,
+           "[RH] explicit two-word call operand: a bool first word at -9 fails the compile");
+        ck(emit_throws(build_call(&bool_rh, -9, false), cc, &m) &&
+               m.find("two-word operand") != std::string::npos,
+           "[RH] explicit two-word call operand: a bool second word at -9 fails the compile");
     }
     std::printf("%s: %d failure(s)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
