@@ -372,8 +372,13 @@ static std::unique_ptr<CompiledModule> compile_module(
         ctx.module_handle_records_count = int64_t(registry->handle_records_count());
         ctx.module_dispatch_records_base = int64_t(registry->dispatch_records_base());
     }
+    // The descriptor must outlive every compile that reads ctx.keyed_dispatch:
+    // declared inside the block that set the pointer, it died at the closing
+    // brace and the compiler read module_record from dead stack (whether the
+    // bit-63 cross-handle guard skip was emitted then depended on what reused
+    // that stack slot).
+    KeyedDispatchCodegen kd{};
     if (keyed) {
-        KeyedDispatchCodegen kd{};
         kd.runtime_key = RuntimeKeyLocation::R15;
         kd.module_record = module_record;
         ctx.keyed_dispatch = &kd;
