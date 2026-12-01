@@ -1187,6 +1187,9 @@ int main() {
             ck(register_module(reg, *caller, /*handles=*/false, &err), (std::string("xhandle k2k: ") + be + " — register caller").c_str());
             auto r = run_keyed_main(*caller, caller->route_word);
             ck(r.ok && !r.trapped, (std::string("xhandle k2k: ") + be + " — run succeeded").c_str());
+            if (!(r.ok && !r.trapped))
+                std::printf("       (ok=%d trapped=%d last_trap=%d reason=%s)\n", int(r.ok), int(r.trapped),
+                            int(r.last_trap), r.reason.c_str());
             if (r.ok && !r.trapped) {
                 ck(r.value == 42, (std::string("xhandle k2k: ") + be + " — &lib::double(21) == 42").c_str());
                 ck(r.call_depth == 0, (std::string("xhandle k2k: ") + be + " — call_depth balanced (0)").c_str());
@@ -1223,6 +1226,9 @@ int main() {
             ck(register_module(reg, *caller, /*handles=*/false, &err), (std::string("xhandle k2i: ") + be + " — register caller").c_str());
             auto r = run_keyed_main(*caller, caller->route_word);
             ck(r.ok && !r.trapped, (std::string("xhandle k2i: ") + be + " — run succeeded").c_str());
+            if (!(r.ok && !r.trapped))
+                std::printf("       (ok=%d trapped=%d last_trap=%d reason=%s)\n", int(r.ok), int(r.trapped),
+                            int(r.last_trap), r.reason.c_str());
             if (r.ok && !r.trapped) {
                 ck(r.value == 42, (std::string("xhandle k2i: ") + be + " — &lib::double(21) == 42").c_str());
                 ck(r.call_depth == 0, (std::string("xhandle k2i: ") + be + " — call_depth balanced (0)").c_str());
