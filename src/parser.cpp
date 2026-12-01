@@ -235,7 +235,7 @@ struct P {
         expect(Tk::Kw_fn, "'fn'");
         f->name = expect(Tk::Ident, "function name").text;
         f->annotations = std::move(anns);
-        f->loc = loc(toks[i-1 > 0 ? 0 : 0]); // placeholder; real loc set below
+        f->loc = loc(toks[i - 1]); // the name token just consumed; refined below
         expect(Tk::LParen, "'('");
         if (!at(Tk::RParen)) {
             do { f->params.push_back(parse_param()); } while (accept(Tk::Comma));
