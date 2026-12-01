@@ -41,6 +41,7 @@ extern "C" {
 #include "../thirdparty/ed25519/ge.h"  // TC71: [s]B of an unclamped scalar (test only)
 }
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
