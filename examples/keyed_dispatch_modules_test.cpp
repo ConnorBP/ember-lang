@@ -93,9 +93,9 @@
 // dispatch_table.hpp, module_registry.* — Red 7 atomic publication) +
 // ember_frontend (module_layout.* — Red 3/4, module_instance.hpp — Red 5,
 // codegen.* — the keyed CodeGenCtx + cross-module lowering, thin_lower.*,
-// thin_emit.*, dispatch_abi.*, module_linker.hpp). NOT a CTest entry: the
-// filtered suite count must stay 67 (§14.1); the target building cleanly + the
-// executable passing IS the gate.
+// thin_emit.*, dispatch_abi.*, module_linker.hpp). Registered as the Win64
+// CTest entry `keyed_dispatch_modules` (security audit, 2026-12); before that
+// only the target building cleanly + a manual run of the executable was the gate.
 
 #include "../src/engine.hpp"
 #include "../src/context.hpp"
@@ -372,8 +372,13 @@ static std::unique_ptr<CompiledModule> compile_module(
         ctx.module_handle_records_count = int64_t(registry->handle_records_count());
         ctx.module_dispatch_records_base = int64_t(registry->dispatch_records_base());
     }
+    // The descriptor must outlive every compile that reads ctx.keyed_dispatch:
+    // declared inside the block that set the pointer, it died at the closing
+    // brace and the compiler read module_record from dead stack (whether the
+    // bit-63 cross-handle guard skip was emitted then depended on what reused
+    // that stack slot).
+    KeyedDispatchCodegen kd{};
     if (keyed) {
-        KeyedDispatchCodegen kd{};
         kd.runtime_key = RuntimeKeyLocation::R15;
         kd.module_record = module_record;
         ctx.keyed_dispatch = &kd;
@@ -1187,6 +1192,9 @@ int main() {
             ck(register_module(reg, *caller, /*handles=*/false, &err), (std::string("xhandle k2k: ") + be + " — register caller").c_str());
             auto r = run_keyed_main(*caller, caller->route_word);
             ck(r.ok && !r.trapped, (std::string("xhandle k2k: ") + be + " — run succeeded").c_str());
+            if (!(r.ok && !r.trapped))
+                std::printf("       (ok=%d trapped=%d last_trap=%d reason=%s)\n", int(r.ok), int(r.trapped),
+                            int(r.last_trap), r.reason.c_str());
             if (r.ok && !r.trapped) {
                 ck(r.value == 42, (std::string("xhandle k2k: ") + be + " — &lib::double(21) == 42").c_str());
                 ck(r.call_depth == 0, (std::string("xhandle k2k: ") + be + " — call_depth balanced (0)").c_str());
@@ -1223,6 +1231,9 @@ int main() {
             ck(register_module(reg, *caller, /*handles=*/false, &err), (std::string("xhandle k2i: ") + be + " — register caller").c_str());
             auto r = run_keyed_main(*caller, caller->route_word);
             ck(r.ok && !r.trapped, (std::string("xhandle k2i: ") + be + " — run succeeded").c_str());
+            if (!(r.ok && !r.trapped))
+                std::printf("       (ok=%d trapped=%d last_trap=%d reason=%s)\n", int(r.ok), int(r.trapped),
+                            int(r.last_trap), r.reason.c_str());
             if (r.ok && !r.trapped) {
                 ck(r.value == 42, (std::string("xhandle k2i: ") + be + " — &lib::double(21) == 42").c_str());
                 ck(r.call_depth == 0, (std::string("xhandle k2i: ") + be + " — call_depth balanced (0)").c_str());

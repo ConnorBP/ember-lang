@@ -1,0 +1,21 @@
+// expect: 7
+// conc F93: coroutine_next held the coroutine store mutex across the switch;
+// a coroutine body that joins a worker which itself calls a coroutine native
+// deadlocked the host forever. Coroutine natives are now confined to the
+// owner thread and refuse (return 0) on any other thread without blocking.
+fn w(x: i64) -> i64 {
+    let d = coroutine_done(1);
+    let n: i64 = coroutine_next(1);
+    return 7 + n;
+}
+fn body(a: i64) -> i64 {
+    let t: i64 = thread_spawn(&w, 0);
+    let r: i64 = thread_join(t);
+    yield r;
+    return 0;
+}
+fn main() -> i64 {
+    let c = coroutine_start(&body, 0);
+    let v: i64 = coroutine_next(c);
+    return v;
+}

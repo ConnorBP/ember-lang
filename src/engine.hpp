@@ -123,19 +123,72 @@ int64_t call_i64_i64(void* entry);
 // establish a checkpoint, invoke, clean route state, and restore the caller's
 // registers on every normal/trap path). The raw helpers remain for unkeyed
 // modules and for hosts that manage their own checkpoint/reload discipline.
+//
+// These thunks pass a FIXED register shape (0/1/2 i64 words). The callee's
+// declared signature must match it exactly (K5: zero/one/two full-width
+// i64/u64 params, a void / bool / integer return) — a host must check that
+// BEFORE calling
+// (entry_shape_of / entry_shape_host_callable below). As defence in depth the
+// x86-64 thunks zero every unused argument register, so a mismatched callee
+// reads 0 rather than the entry address / context pointer; that does NOT make
+// a mismatched call safe (stack-passed words and hidden result pointers are
+// not covered).
+//
+// Supported only on Win64-convention x86-64 (MinGW) and Apple AArch64. On a
+// SysV x86-64 host (Linux) the Win64 JIT/native calling convention is wrong,
+// so these fail closed (throw) instead of jumping through stale registers.
 int64_t ember_call_void(void* entry, context_t* ctx);
 int64_t ember_call_i64(void* entry, context_t* ctx, int64_t a);
 int64_t ember_call_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b);
+
+// ─── K5: host-entry shape of a script function ─────────────────────────────
+// Summarize `fn`'s DECLARED signature as an EntryShape (module_layout.hpp):
+// recorded=1; all_gp_scalar=1 iff every param is a full-width plain i64/u64
+// (no bool / narrow integer / typed enum / float / slice / array / struct /
+// lambda / fn handle) and `fn` is not a lambda or coroutine body;
+// param_count; ret = Void, GpScalar (bool / integer / typed enum) or Other
+// (float / struct / slice / lambda / fn handle). These are the same rules as
+// the hosts' lifecycle.hpp host_signature_ok. A host entering `fn` through
+// ember_call_* or the safe keyed API must pass exactly the shape
+// entry_shape_host_callable(shape, argc) accepts.
+EntryShape entry_shape_of(const FuncDecl& fn);
+
+// Record the declared host-entry shape of every function in `funcs` (indexed
+// by FuncDecl::slot == logical slot) on `inst` so the safe keyed host API can
+// refuse a fixed-thunk call whose shape does not match (K5, F58). Stores the
+// shapes in inst.record_storage.entry_shapes; the next
+// assemble_identity_dispatch_record (or the lazy identity assembly on first
+// call) copies them onto the record's routes, and an identity record already
+// assembled over the instance's own storage is updated in place. The safe
+// keyed API FAILS CLOSED: a slot with no recorded shape is never entered, so
+// a host must call this (identity instances) or set
+// ModuleCallable::host_shape (plan-built keyed records) before the first
+// keyed call. Call it while the instance is private to one thread. Returns
+// false on a negative/oversized slot.
+bool record_entry_shapes(ModuleInstance& inst, const std::vector<FuncDecl>& funcs);
+
+// The transient route word the safe keyed host API derives for `module_id`
+// (F139): DispatchKeyAdapter::route_word(ModuleId{module_id, 1},
+// strategy_version, "ember/dispatch"). A host building a keyed layout that
+// will be entered through ember_call_keyed_* / resolve_entry_keyed* plans with
+// ImplicitKeyedLayoutV1::plan_route_word(manifest, <this word>) so build and
+// runtime agree. The word is a transient: never store it.
+ExtensionResult<uint64_t> keyed_dispatch_route_word(const DispatchKeyAdapter& adapter,
+                                                    const std::string& module_id,
+                                                    uint32_t strategy_version);
 
 // ─── Red 5: safe keyed host-to-script call APIs (§9.8, §6.3) ────────────────
 //
 // The structured result of a keyed host-to-script call. `ok` is true only when
 // the call was entered, ran, and returned normally; `value` carries the i64
 // return for the i64/i64_i64 forms (0 for the void form). `trapped` is true
-// when a trap fired and the trap stub longjmp'd back to the API's checkpoint —
-// in that case `reason` carries the trap reason string and `value` is 0. On a
-// pre-entry failure (provider failure, missing module/entry, bad logical
-// identity), `ok` is false, `trapped` is false, and `reason` carries a
+// when a trap fired and the trap stub longjmp'd back to the API's checkpoint,
+// OR when the call returned normally but a keyed padding target ran during it
+// (ctx.last_trap == KeyedDispatchPadding: a wrong route word selected the
+// returning padding stub, F150) — in both cases `reason` carries the trap
+// reason string and `value` is 0. On a pre-entry failure (provider failure,
+// missing module/entry, bad logical identity, entry-shape mismatch, busy
+// context), `ok` is false, `trapped` is false, and `reason` carries a
 // structured diagnostic; the thunk was never entered and the caller's
 // registers are untouched (the API never reached the asm thunk).
 struct CallResult {
@@ -143,6 +196,11 @@ struct CallResult {
     bool trapped = false;       // a trap fired + longjmp'd back to the checkpoint
     int64_t value = 0;          // i64 return (void form: 0)
     std::string reason;         // structured diagnostic on failure/trap
+    // TC42: the structured trap reason (ctx.last_trap captured before the
+    // context is reset) when trapped == true; None otherwise. Hosts read this
+    // instead of parsing `reason` (whose text format is not an API).
+    // Appended last so positional aggregate inits of the fields above hold.
+    TrapReason trap = TrapReason::None;
 };
 
 // Safe keyed outer-call APIs (§9.8). They establish:
@@ -151,8 +209,18 @@ struct CallResult {
 //      thunk is never entered;
 //   2. resolve the logical entry (the module's `main`/named export) against the
 //      instance's dispatch record — missing/bad identity -> structured failure;
-//   3. establish a setjmp checkpoint on the supplied context_t (when the
-//      instance has a trap stub) so a trap longjmps back here cleanly;
+//      the entry's recorded host shape (EntryShape on the record's route, K5)
+//      must match the thunk (exactly argc full-width i64/u64 params, a void /
+//      bool / integer return) — checked BEFORE route derivation/resolution;
+//      an unrecorded shape is refused (fail closed);
+//   3. establish a setjmp checkpoint on the supplied context_t so a trap
+//      longjmps back here cleanly. The checkpoint is installed for EVERY call
+//      (independent of inst.trap_stub, F181); a checkpoint the host had
+//      already armed on ctx (jmp_buf + has_checkpoint) is saved and restored on
+//      every exit. A context already inside a script call (ctx.call_depth != 0,
+//      or an active safe keyed call on this thread) is refused with a
+//      structured "busy context" error (F180): natives re-enter through
+//      ember_keyed_reentry_*, never through these outer-call APIs;
 //   4. install r14 = &ctx and r15 = route_word via the keyed asm thunk;
 //   5. invoke the entry; nested script calls inherit r15 directly (§6.5);
 //   6. on normal return, clear the transient r15 (xor r15,r15) and restore the
@@ -169,10 +237,14 @@ struct CallResult {
 // set on entry and cleared on every normal/trapped exit.
 //
 // `name` resolves against the module's export name directory (the instance's
-// named_entries map); "main" is the conventional entry. The instance's mode +
-// counts select identity or keyed resolution; the route word participates in
-// keyed resolution (Red 4's resolver) and in r15 installation regardless of
-// mode (the thunk reserves r15 for the whole call tree, §6.4).
+// named_entries map); "main" is the conventional entry. Resolution follows
+// inst.record.mode, which must equal inst.mode (a mismatch is refused, F130).
+// A keyed instance must install its keyed record (e.g. from
+// build_module_dispatch_record) before the first call; only an Identity
+// instance with no record gets one assembled lazily (once, under a lock). The
+// route word participates in keyed resolution (Red 4's resolver) and in r15
+// installation regardless of mode (the thunk reserves r15 for the whole call
+// tree, §6.4).
 CallResult ember_call_keyed_void(ModuleInstance& inst, const std::string& name,
                                  context_t& ctx, const DispatchKeyAdapter& adapter);
 CallResult ember_call_keyed_i64(ModuleInstance& inst, const std::string& name,
@@ -223,12 +295,22 @@ CallResult ember_call_keyed_i64_i64_by_slot(ModuleInstance& inst, uint32_t logic
 // word is a transient; it is never stored.
 // (LogicalCallableId + ember_current_keyed_runtime are declared in
 // module_instance.hpp.)
+//
+// K5 (F58): a raw entry pointer escapes these resolvers, so the entry's
+// recorded host shape must be thunk-enterable — `expected_argc` in [0,2]
+// requires exactly that many full-width i64/u64 params; -1 (the default)
+// accepts 0..2 such params; any other value (> 2: no fixed thunk passes it)
+// is refused. Both require a void / bool / integer return, and an
+// unrecorded shape is refused. A non-zero id.abi_fingerprint must equal the
+// route's fingerprint.
 ExtensionResult<void*> resolve_entry_keyed(ModuleInstance& inst,
                                            const LogicalCallableId& id,
-                                           const DispatchKeyAdapter& adapter);
+                                           const DispatchKeyAdapter& adapter,
+                                           int expected_argc = -1);
 ExtensionResult<void*> resolve_entry_by_name_keyed(ModuleInstance& inst,
                                                    std::string_view name,
-                                                   const DispatchKeyAdapter& adapter);
+                                                   const DispatchKeyAdapter& adapter,
+                                                   int expected_argc = -1);
 
 // ─── Red 8: the lifetime-safe scoped-lease resolver form (§9.8, §12.4) ──────
 // `resolve_entry_keyed` returns a raw pointer that a host CAN let escape the
@@ -242,23 +324,59 @@ ExtensionResult<void*> resolve_entry_by_name_keyed(ModuleInstance& inst,
 // any use beyond a single guarded invocation) MUST route through this form OR
 // take its own ExecutionGuard on inst.reload_domain and keep it for the
 // pointer's whole use — never assume the bare resolver's guard outlives the
-// call. `body` is invoked with a non-null entry; it returns an i64 the lease
-// form returns in its result. The TLS current-keyed-runtime is set for `body`
-// and cleared on every exit. If `body` traps (longjmp to the lease's
-// checkpoint, when inst.trap_stub is set), the guard + TLS are cleaned and the
-// structured result reports trapped=true. NO route material is stored: the
-// route word is derived transiently and discarded; only the entry pointer
-// reaches `body`.
+// call. `body` receives a KeyedLease; it returns an i64 the lease form returns
+// in its result. The TLS current-keyed-runtime is set for `body` and cleared on
+// every exit. The lease installs its own checkpoint (always; a host checkpoint
+// already armed on ctx is saved/restored) and refuses a busy context, like the
+// call APIs above. If the script traps inside body (longjmp to the lease's
+// checkpoint), the guard + TLS are cleaned and the structured result reports
+// trapped=true; a keyed padding hit during body is reported as trapped too.
+//
+// F185: body must invoke the entry ONLY through the lease
+// (lease.invoke_void/_i64/_i64_i64). Those install r14 = ctx and r15 = the
+// lease's transient route word through the keyed thunk — a raw ember_call_*
+// would leave r15 unset and route every keyed internal call wrong — and check
+// the entry's recorded host shape against the arity used (a mismatch is not
+// entered: the invoke returns 0 and the lease reports ok=false). The route word
+// never leaves the engine.
+//
+// A trap longjmps from inside the script straight back to the lease, OVER
+// body's own frames: body must not hold objects with non-trivial destructors
+// (locks, std::string, containers, unique_ptr, ...) across an invoke call —
+// their destructors would be skipped (UB; a held mutex stays locked).
 struct LeaseResult {
     bool ok = false;            // body ran and returned normally
     bool trapped = false;       // body trapped + longjmp'd back to the lease checkpoint
     int64_t value = 0;          // body's i64 return (normal)
     std::string reason;         // structured diagnostic on failure/trap
+    TrapReason trap = TrapReason::None;   // TC42: as CallResult::trap
 };
-// The callback body signature: receives the resolved non-null entry + the
-// caller's context (so body can invoke via the keyed re-entry thunk or a raw
-// call) + the arg the host passed through. Returns an i64.
-using KeyedLeaseBody = int64_t(*)(void* entry, context_t* ctx, int64_t arg);
+// The lease handed to body. Only resolve_entry_keyed_leased constructs one.
+class KeyedLease {
+public:
+    void* entry() const noexcept { return entry_; }
+    context_t* ctx() const noexcept { return ctx_; }
+    int64_t invoke_void();
+    int64_t invoke_i64(int64_t a);
+    int64_t invoke_i64_i64(int64_t a, int64_t b);
+    KeyedLease(const KeyedLease&) = delete;
+    KeyedLease& operator=(const KeyedLease&) = delete;
+private:
+    friend LeaseResult resolve_entry_keyed_leased(ModuleInstance&, const LogicalCallableId&,
+                                                  context_t&, int64_t,
+                                                  int64_t (*)(KeyedLease&, int64_t),
+                                                  const DispatchKeyAdapter&);
+    KeyedLease() = default;
+    bool shape_ok(int argc);
+    void* entry_ = nullptr;
+    context_t* ctx_ = nullptr;
+    uint64_t route_word_ = 0;       // transient; cleared when the lease ends
+    EntryShape shape_{};
+    bool rejected_ = false;         // an invoke was refused (shape mismatch)
+};
+// The callback body signature: receives the lease (invoke through it) + the
+// arg the host passed through. Returns an i64.
+using KeyedLeaseBody = int64_t(*)(KeyedLease& lease, int64_t arg);
 LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
                                        const LogicalCallableId& id,
                                        context_t& ctx, int64_t arg,
@@ -274,7 +392,12 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
 // still live). A native re-entry MUST use this thunk so the keyed r15 invariant
 // holds across native->script re-entry (§6.5: "a native-to-script re-entry must
 // use a keyed re-entry thunk that preserves or explicitly reinstalls the same
-// route word"). The void/i64 forms cover the common re-entry shapes.
+// route word"). The void/i64 forms cover the common re-entry shapes. A native
+// obtains the route word by re-deriving it for the current runtime
+// (ember_current_keyed_runtime()) with keyed_dispatch_route_word(
+// DispatchKeyAdapter(rt->provider), rt->module_id, rt->strategy_version) and
+// must check the target's entry shape itself. The outer-call APIs above refuse
+// a context that is already inside a script call (F180).
 int64_t ember_keyed_reentry_void(void* entry, context_t* ctx, uint64_t route_word);
 int64_t ember_keyed_reentry_i64(void* entry, context_t* ctx, int64_t a, uint64_t route_word);
 int64_t ember_keyed_reentry_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b,

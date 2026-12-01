@@ -1216,9 +1216,15 @@ publish at physical slot under generation guard
 ```
 
 No stored expected key confirms that the reload provider supplied the same key.
-Supplying a different key remains memory-safe but may replace a different
-same-domain destination and produce incorrect semantics. Deployment policy owns
-provider correctness.
+A different key is still never published at the wrong place: since TC63
+(round 2), `reload_keyed_function` refuses any build route word that selects a
+physical slot other than the plan's slot for the requested logical callable
+(another callable's slot or a padding ordinal). The check compares the plan's
+public placement metadata, not a key; a refused reload publishes nothing and
+does not advance the epoch, and a reload never replaces a different
+destination (`src/keyed_hot_reload.hpp`). The provider itself is still never
+verified (only the slot its route word selects is), so deployment policy still
+owns provider correctness.
 
 ### 12.3 Multi-slot transactions
 

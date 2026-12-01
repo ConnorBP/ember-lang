@@ -1,0 +1,10 @@
+// conc R7 (K5): thread_spawn calls its entry through the fixed host thunk
+// ember_call_i64(entry, ctx, arg), so its handle parameter is exactly
+// fn(i64) -> i64. A 2-param worker used to be admitted as a scalar-safe bare
+// `fn` and its second param read the thunk's leftover context_t* (host
+// pointer leak); it is now a compile error.
+fn r(a: i64, b: i64) -> i64 { return b; }
+fn main() -> i64 {
+    let t: i64 = thread_spawn(&r, 5);
+    return thread_join(t);
+}

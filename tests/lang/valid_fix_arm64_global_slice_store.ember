@@ -1,0 +1,16 @@
+// expect: 42
+// K2 regression (ARM64 JIT): a top-level slice global stores its pointer word
+// RELATIVE to the globals base (LoadGlobal adds the base back). StoreGlobal
+// stored the ABSOLUTE pointer, so after `s = t` the next `s[i]` read
+// ptr + globals_base: a wild pointer with a valid length.
+global s : i64[] = [1, 2, 3];
+global t : i64[] = [4, 5, 6];
+fn main() -> i64 {
+    s = t;
+    let mut bad: i64 = 0;
+    if (s[0] != 4 || s[1] != 5 || s[2] != 6) { bad = bad + 1; }
+    t = s;
+    if (t[2] != 6) { bad = bad + 2; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

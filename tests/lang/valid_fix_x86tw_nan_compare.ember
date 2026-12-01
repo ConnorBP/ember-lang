@@ -1,0 +1,43 @@
+// expect: 42
+// valid_fix_x86tw_nan_compare — F131 (x86): float compares must honour the
+// unordered result. ucomis sets ZF=PF=CF=1 for NaN, so a bare sete/setb/setbe
+// made NaN compare ==, < and <=, and NaN != NaN false. NaN is produced at
+// runtime (through a call) so no constant folding can hide it.
+fn mk64(z: f64) -> f64 { return z / z; }
+fn mk32(z: f32) -> f32 { return z / z; }
+fn mask64(a: f64, b: f64) -> i64 {
+    let mut m: i64 = 0;
+    if (a == b) { m = m + 1; }
+    if (a != b) { m = m + 2; }
+    if (a < b) { m = m + 4; }
+    if (a <= b) { m = m + 8; }
+    if (a > b) { m = m + 16; }
+    if (a >= b) { m = m + 32; }
+    return m;
+}
+fn mask32(a: f32, b: f32) -> i64 {
+    let mut m: i64 = 0;
+    if (a == b) { m = m + 1; }
+    if (a != b) { m = m + 2; }
+    if (a < b) { m = m + 4; }
+    if (a <= b) { m = m + 8; }
+    if (a > b) { m = m + 16; }
+    if (a >= b) { m = m + 32; }
+    return m;
+}
+fn main() -> i64 {
+    let n: f64 = mk64(0.0);
+    let n32: f32 = mk32(0.0 as f32);
+    let mut bad: i64 = 0;
+    if (mask64(n, 1.0) != 2) { bad = bad + 1; }
+    if (mask64(1.0, n) != 2) { bad = bad + 2; }
+    if (mask64(n, n) != 2) { bad = bad + 4; }
+    if (mask32(n32, 1.0 as f32) != 2) { bad = bad + 8; }
+    if (mask32(n32, n32) != 2) { bad = bad + 16; }
+    if (mask64(1.0, 2.0) != 2 + 4 + 8) { bad = bad + 32; }
+    if (mask64(2.0, 2.0) != 1 + 8 + 32) { bad = bad + 64; }
+    if (mask32(3.0 as f32, 2.0 as f32) != 2 + 16 + 32) { bad = bad + 128; }
+    if (!(n != n)) { bad = bad + 256; }
+    if (bad != 0) { return 100 + (bad % 100); }
+    return 42;
+}

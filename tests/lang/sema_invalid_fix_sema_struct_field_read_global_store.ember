@@ -1,0 +1,5 @@
+// Security audit F7: reading the slice field back out of a tainted struct.
+struct S { s: i64[]; }
+global gs: i64[] = [5];
+fn mk() -> i64 { let mut a: i64[4] = [1, 2, 3, 4]; let st = S { s: a[..] }; gs = st.s; return 0; }
+fn main() -> i64 { mk(); return gs[0]; }

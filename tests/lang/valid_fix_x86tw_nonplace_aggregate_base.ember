@@ -1,0 +1,26 @@
+// expect: 42
+// x86tw repair (R2): a fixed-array or struct VALUE that is not an
+// addressable place - a ternary of two arrays / structs - can be indexed or
+// field-accessed directly. The x86 tree-walker materializes it into a frame
+// temp first (as thin_lower does); it used to reject `(c ? a : b)[i]` with an
+// internal "unsupported index expression" compile error (and the pre-round
+// tree-walker silently read the wrong element).
+struct P { x: i64; arr: i64[3]; }
+fn main() -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    let b: i64[3] = [4, 5, 6];
+    let mut p: P;
+    p.x = 10; p.arr[0] = 7; p.arr[1] = 8; p.arr[2] = 9;
+    let mut q: P;
+    q.x = 20; q.arr[0] = 70; q.arr[1] = 80; q.arr[2] = 90;
+    let mut t: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 3) {
+        let c: bool = i != 1;
+        t = t + (c ? a : b)[i];          // 1 + 5 + 3 = 9
+        t = t + (c ? p : q).x;           // 10 + 20 + 10 = 40
+        t = t + (c ? q : p).arr[i];      // 70 + 8 + 90 = 168
+        i = i + 1;
+    }
+    return t - 175;                      // 217 - 175
+}

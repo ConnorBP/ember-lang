@@ -1,0 +1,22 @@
+// expect: 42
+// conc F55/F61: an in-context thread worker shares the joiner's context_t.
+// A try block inside the worker used to overwrite the joiner's live
+// catch_bufs[0] (saved SP/FP/PC on the worker's stack); after thread_join the
+// joiner's throw longjmp'd onto the exited worker's stack (SIGSEGV). The
+// worker hand-off now snapshots + restores the whole catch stack.
+fn work(n: i64) -> i64 {
+    let mut s: i64 = 0;
+    try { s = n + 1; } catch (e) { s = 5; }
+    try { throw 9; } catch (e) { s = s + e - 9; }
+    return s;
+}
+fn main() -> i64 {
+    let mut out: i64 = 0;
+    try {
+        let h: i64 = thread_spawn(&work, 1);
+        let r: i64 = thread_join(h);
+        if (r != 2) { return 1; }
+        throw 41;
+    } catch (e) { out = e + 1; }
+    return out;
+}

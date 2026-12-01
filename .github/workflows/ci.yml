@@ -1,16 +1,47 @@
 # ember CI — build, test, static analysis, sanitizer, and fuzzing on every push/PR.
 #
 # Jobs:
-#   build-test   — Windows + MinGW g++ + Ninja (the supported path): build + ctest
-#   sanitizer    — Linux + g++ ASAN+UBSAN (catches UAF/OOB/UB/leaks; ASAN is
-#                  unreliable on Windows/MinGW so this runs on Linux)
-#   cppcheck     — static analysis (Linux for speed)
-#   clang-tidy   — static bug-finding via compile_commands.json (Linux)
+#   build-test   — Windows + MinGW g++ + Ninja (the x86-64 Win64 JIT): build + ctest
+#   macos-arm64  — macOS 14 (Apple Silicon): build + ctest. The only ctest run of
+#                  the AArch64 ThinIR emitter, Darwin W^X JIT memory, the AAPCS64
+#                  classifier, the darwin ctx-switch, x18 avoidance, the C++
+#                  ThinIR-interpreter test, the --gc-env/conc regressions and the
+#                  self-hosted differential corpus (all Apple-gated in CMakeLists.txt).
+#   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
+#                  + the wasm_interp_acceptance ctest under node.
+#   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
+#                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
+#                  verified on a runner; see the job comment.
+#   sanitizer-macos — Apple Silicon + Apple clang ASAN+UBSAN: every gate that
+#                  EXECUTES scripts (the lang suite, the optimization validation
+#                  gate, the .em loader / IR (de)serializer ctests). It runs on
+#                  macOS because a SysV x86-64 Linux host cannot run JIT code
+#                  at all (the x86 JIT and natives use the Win64 convention;
+#                  engine.cpp's entry thunks throw there), and ASAN is
+#                  unreliable on Windows/MinGW. macOS ASAN has no LeakSanitizer,
+#                  so the per-test __lsan_do_recoverable_leak_check() that
+#                  `ember_cli test` runs in each child (F165) is a no-op here:
+#                  no CI job leak-checks EXECUTED scripts yet.
+#   sanitizer-linux — Linux + g++ ASAN+UBSAN on the parts that never execute
+#                  JIT code: parse + sema over tests/lang
+#                  (EMBER_LANG_FRONTEND_ONLY=1) and the .em loader hardening
+#                  test; plus an ADVISORY LeakSanitizer pass over the same
+#                  frontend run (no leak baseline exists yet). `ember_cli test`
+#                  does not run here, so its LSan hook is never reached on CI
+#   cppcheck     — static analysis (Linux for speed); fails on error/portability
+#   clang-tidy   — ADVISORY static bug-finding via compile_commands.json (Linux);
+#                  prints findings, never fails the workflow
 #   codeql       — GitHub-native C++ security scanning
-#   fuzzer       — libFuzzer on .em loader + lexer (Linux; libFuzzer is Windows-unsupported)
+#   fuzzer       — libFuzzer on the .em loader, the lexer/parser and the whole
+#                  compiler without execution (fuzz_compile) (Linux; libFuzzer is
+#                  Windows-unsupported), libraries instrumented, toolchain-matched
+#                  .em seeds. Every platform's ctest also replays the seeds through
+#                  the same harness code (fuzz_batch)
 #
 # VST3 SDK is Windows-only (smtg_setup_platform_toolset fails on Linux), so all
-# Linux jobs pass -DEMBER_BUILD_VST3=OFF.
+# Linux jobs pass -DEMBER_BUILD_VST3=OFF; build-test does too (2026-07-13:
+# the SDK's toolset setup failed under the runner's MinGW), and vst3-windows
+# builds it separately.
 # See docs/planning/plan_AUDIT_TOOLING.md for the full tooling rationale.
 name: ci
 
@@ -19,6 +50,20 @@ on:
     branches: [master, main]
   pull_request:
     branches: [master, main]
+
+# Least-privilege default token: every job only reads the repo. Jobs that need
+# more (codeql uploads SARIF) widen it in their own `permissions:` block.
+permissions:
+  contents: read
+
+# Steps without an explicit `shell:` otherwise run as `bash -e {0}` (no
+# pipefail), so `./ember_cli test ... | tail -5` and `./fuzz_* ... | tail -20`
+# reported tail's exit status and ASan/UBSan/fuzzer crashes never failed CI.
+# An explicit `bash` shell runs `bash --noprofile --norc -eo pipefail {0}`.
+# (Windows steps set `shell: msys2 {0}` per step and are unaffected.)
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -54,7 +99,11 @@ jobs:
       - shell: msys2 {0}
         run: |
           cd build
-          ctest -E 'bench|in_context_threads' -LE soak --timeout 60 --output-on-failure
+          # Excludes are ANCHORED: only the two timing benchmarks and the
+          # in_context_threads test (excluded after a runner SEGFAULT, ba88e27)
+          # are skipped. The old unanchored 'bench' also dropped the
+          # bench_output_names / bench_codegen_paths_selftest correctness tests.
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak --timeout 60 --output-on-failure
       - name: Validation gate
         shell: msys2 {0}
         run: |
@@ -68,14 +117,179 @@ jobs:
           echo "validation passed (177)"
           exit 0
 
-  # ---- Sanitizer build: ASAN + UBSAN (Linux — ASAN on Windows is experimental) ----
-  sanitizer:
+  # ---- VST3 wrapper on Windows/MinGW (ADVISORY until proven green) ----
+  # The VST3 processor (examples/vst3_wrapper) carries security fixes (F43,
+  # F89, F91, F146, F178) that no other job compiles: build-test passes
+  # EMBER_BUILD_VST3=OFF because, on 2026-07-13, the SDK's
+  # smtg_setup_platform_toolset failed under the runner's MinGW, while local
+  # MinGW builds of ember_gain work (examples/vst3_wrapper/CMakeLists.txt has
+  # MinGW shims). This job builds the plug-in and runs its ctests. Its steps
+  # are continue-on-error until they have passed on a runner; then drop those
+  # lines so a VST3 build break fails CI.
+  vst3-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # Advisory per STEP, not per job: a job-level continue-on-error still
+    # reports a failed check on the PR. Known failure (first runner run,
+    # 2026-12-01): the VST3 SDK's alignedalloc.h calls std::aligned_alloc,
+    # which MinGW's libstdc++ does not provide. Drop the step-level
+    # continue-on-error lines once the SDK builds here.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-cmake
+      - name: Configure + build (EMBER_BUILD_VST3=ON)
+        continue-on-error: true
+        shell: msys2 {0}
+        run: |
+          test -f thirdparty/vst3sdk/CMakeLists.txt || { echo "::error::thirdparty/vst3sdk submodule missing"; exit 1; }
+          cmake -G Ninja \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_MAKE_PROGRAM=ninja \
+            -DEMBER_BUILD_VST3=ON \
+            -B build_vst3
+          cmake --build build_vst3 -j 8 --target ember_gain ember_vst3_processor vst3_stress_tests
+      - name: VST3 ctests
+        continue-on-error: true
+        shell: msys2 {0}
+        run: |
+          cd build_vst3
+          ctest -R '^vst3_' -LE soak --timeout 120 --output-on-failure
+
+  # ---- Apple Silicon: the AArch64 backend (the default backend on macOS) ----
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure + build (ARM64 ThinIR backend, VST3 off)
+        run: |
+          cmake -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build
+          cmake --build build -j "$(sysctl -n hw.ncpu)"
+      - name: ctest
+        run: |
+          cd build
+          ctest -E '^(bench_ember_vs_as|bench_codegen_paths|in_context_threads)$' -LE soak \
+            --timeout 120 --output-on-failure
+
+  # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Pinned: the emsdk tool and the SDK are both taken at this tag, and the
+      # tag must resolve to EMSDK_COMMIT. Bump both deliberately (the acceptance
+      # suite was validated with emscripten 6.0.4).
+      EMSDK_VERSION: "6.0.4"
+      EMSDK_COMMIT: "224ec5f9f2f72f09f9ce0e26d66bae7dbd8b692f"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+      - name: Install emsdk (pinned)
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          got="$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)"
+          if [ "$got" != "$EMSDK_COMMIT" ]; then echo "::error::emsdk tag $EMSDK_VERSION is $got, expected $EMSDK_COMMIT"; exit 1; fi
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Configure + build ember_wasm
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEMBER_WASM_INTERP=ON -DEMBER_BUILD_VST3=OFF -B build_wasm
+          cmake --build build_wasm -j "$(nproc)" --target ember_wasm
+      - name: WASM interpreter acceptance
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cd build_wasm
+          ctest -R '^wasm_interp_acceptance$' --output-on-failure
+
+  # ---- Sanitizer (execution gates): ASAN + UBSAN on Apple Silicon ----
+  # Every check here runs JIT code, which only works on the Win64 x86-64 and
+  # Apple ARM64 targets (a SysV x86-64 Linux host cannot enter the Win64-
+  # convention JIT; engine.cpp's ember_call_* stubs throw there), so this job
+  # runs on macOS. No detect_leaks: LeakSanitizer is not available on macOS
+  # (sanitizer-linux below runs an advisory LSan pass over the frontend).
+  sanitizer-macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure sanitizer build (Apple clang)
+        run: |
+          cmake \
+            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DEMBER_BUILD_VST3=OFF \
+            -B build_asan
+      - name: Build
+        run: cmake --build build_asan -j "$(sysctl -n hw.ncpu)" --target ember_cli
+      - name: Run tests under ASAN+UBSAN
+        env:
+          ASAN_OPTIONS: abort_on_error=1:print_stacktrace=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cd build_asan
+          # `ember_cli test` exits non-zero on any failed test; a sanitizer
+          # abort is a failed test or a dead runner, both fail here.
+          # --trust-test-flags: the repo's own corpus may grant itself PERM_FFI
+          # through `// flags: --ffi` (RV16: never honoured without it).
+          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { tail -60 lang.log; exit 1; }
+          tail -5 lang.log
+          # Floor on the number of tests the runner found and ran, so a broken
+          # glob or a wrong cwd cannot turn into an empty, green run.
+          total=$(sed -n 's|^# [0-9][0-9]*/\([0-9][0-9]*\) passed, 0 failed$|\1|p' lang.log | tail -1)
+          echo "lang tests run: ${total:-none}"
+          if [ -z "$total" ] || [ "$total" -lt 400 ]; then echo "::error::lang suite ran ${total:-no} tests (expected >= 400)"; exit 1; fi
+          # optimization_validation.ember returns 177 on success BY DESIGN, so
+          # capture the status explicitly (same gate as the Windows job): an
+          # ASan/UBSan abort (134) or a trap (70) is a different code.
+          set +e
+          ./ember_cli run ../tests/lang/optimization_validation.ember --fn main \
+            --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr \
+            > validation.log 2>&1
+          rc=$?
+          set -e
+          tail -40 validation.log
+          echo "validation exit: $rc"
+          if [ "$rc" -ne 177 ]; then echo "::error::validation failed (expected 177, got $rc)"; exit 1; fi
+      # Built in its own step AFTER the lang/validation gate, so a problem in
+      # these extra targets can never hide that gate's result.
+      - name: .em loader / IR (de)serializer tests under ASAN+UBSAN
+        env:
+          ASAN_OPTIONS: abort_on_error=1:print_stacktrace=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake --build build_asan -j "$(sysctl -n hw.ncpu)" --target \
+            em_roundtrip_test em_bytes_test em_loader_hardening_test em_signed_test \
+            em_redteam_audit_test em_v5_ir_test em_v5_mixed_test thin_ir_ser_test
+          cd build_asan
+          ctest -R '^(em_roundtrip|em_bytes|em_loader_hardening|em_signed|em_redteam_audit|em_v5_ir|em_v5_mixed|thin_ir_ser)$' \
+            --timeout 120 --output-on-failure
+
+  # ---- Sanitizer (frontend): ASAN + UBSAN on Linux, LSan advisory ----
+  # Nothing here executes JIT code (see sanitizer-macos): parse + sema over
+  # the whole lang corpus and the .em loader's malformed-input rejections.
+  # The gating steps run with detect_leaks=0: ember_check / sema_check have
+  # never been leak-checked, and one exit-time leak would fail every fixture.
+  # A separate continue-on-error step reports LeakSanitizer findings until a
+  # clean baseline lets it become a gate.
+  sanitizer-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
       - name: Install build deps
         run: |
           sudo apt-get update
@@ -88,18 +302,37 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
             -DEMBER_BUILD_VST3=OFF \
             -B build_asan
-      - name: Build
-        run: cmake --build build_asan -j $(nproc) --target ember_cli
-      - name: Run tests under ASAN+UBSAN
+      - name: Build (frontend-only targets)
+        run: cmake --build build_asan -j $(nproc) --target ember_check sema_check em_loader_hardening_test
+      - name: Parse + sema over tests/lang under ASAN+UBSAN
         env:
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:print_stacktrace=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          # run_lang_tests.sh fails on any wrong verdict; ember_check /
+          # sema_check exit 1 for a diagnostic, so a sanitizer abort (134) on
+          # an `err` fixture is a failure too.
+          EMBER_LANG_FRONTEND_ONLY=1 bash tests/run_lang_tests.sh build_asan > fe.log 2>&1 \
+            || { grep -v '^PASS' fe.log | tail -80; exit 1; }
+          tail -3 fe.log
+          passed=$(sed -n 's|^\([0-9][0-9]*\) passed, 0 failed, 0 skipped$|\1|p' fe.log | tail -1)
+          echo "frontend checks passed: ${passed:-none}"
+          if [ -z "$passed" ] || [ "$passed" -lt 500 ]; then echo "::error::frontend suite ran ${passed:-no} checks (expected >= 500)"; exit 1; fi
+      - name: .em loader hardening (no execution) under ASAN+UBSAN
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:print_stacktrace=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           cd build_asan
-          ./ember_cli test ../tests/lang 2>&1 | tail -5
-          ./ember_cli run ../tests/lang/optimization_validation.ember --fn main \
-            --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr 2>&1 | tail -3
-          echo "validation exit: $?"
+          ctest -R '^em_loader_hardening$' --timeout 120 --output-on-failure
+      - name: LeakSanitizer over the frontend run (ADVISORY)
+        continue-on-error: true
+        env:
+          ASAN_OPTIONS: detect_leaks=1:print_stacktrace=1
+        run: |
+          EMBER_LANG_FRONTEND_ONLY=1 bash tests/run_lang_tests.sh build_asan > lsan.log 2>&1 \
+            || { grep -v '^PASS' lsan.log | tail -80; exit 1; }
+          tail -3 lsan.log
 
   # ---- Static analysis: cppcheck (Linux) ----
   cppcheck:
@@ -113,14 +346,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cppcheck
       - name: Run cppcheck
         run: |
+          # Raw output to a file first: under bash -eo pipefail a grep that
+          # matches nothing exits 1, which used to fail this job exactly when
+          # the code was clean. Only grep's "no match" (1) is tolerated; a grep
+          # I/O error (2) or a cppcheck crash still fails the step.
           cppcheck --enable=warning,performance,portability,style \
             --suppress=missingIncludeSystem --suppress=unusedFunction \
             --suppress=duplInheritedMember \
             --inline-suppr --check-level=exhaustive \
             -I src -I include --force -j $(nproc) \
-            src/ extensions/ 2>&1 \
-            | grep -E 'warning:|error:|portability:|performance:' \
-            | grep -v 'normalCheckLevelMaxBranches' \
+            src/ extensions/ > cppcheck_raw.txt 2>&1
+          { grep -E 'warning:|error:|portability:|performance:' cppcheck_raw.txt || [ $? -eq 1 ]; } \
+            | { grep -v 'normalCheckLevelMaxBranches' || [ $? -eq 1 ]; } \
             > cppcheck_findings.txt
           echo "Findings: $(wc -l < cppcheck_findings.txt)"
           cat cppcheck_findings.txt
@@ -130,7 +367,9 @@ jobs:
             exit 1
           fi
 
-  # ---- Static analysis: clang-tidy (Linux) ----
+  # ---- Static analysis: clang-tidy (Linux) — ADVISORY ----
+  # Findings are printed for review; this job never fails the workflow (there
+  # is no gate on the findings, and clang-tidy's own exit status is ignored).
   clang-tidy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -148,14 +387,15 @@ jobs:
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DEMBER_BUILD_VST3=OFF \
             -B build_ci
-      - name: Run clang-tidy
+      - name: Run clang-tidy (advisory)
         run: |
           clang-tidy -p build_ci \
             --checks='-*,bugprone-*,clang-analyzer-*,cert-err33-c,cert-err34-c' \
-            $(find src -name '*.cpp') 2>&1 \
-            | grep -E 'warning:|error:' \
-            | grep -v 'pointer arithmetic\|multi-level-implicit\|easily-swappable' \
-            > clang_tidy_findings.txt || true
+            $(find src -name '*.cpp') > clang_tidy_raw.txt 2>&1 \
+            || echo "clang-tidy exited $? (advisory job: not a failure)"
+          { grep -E 'warning:|error:' clang_tidy_raw.txt || [ $? -eq 1 ]; } \
+            | { grep -v 'pointer arithmetic\|multi-level-implicit\|easily-swappable' || [ $? -eq 1 ]; } \
+            > clang_tidy_findings.txt
           echo "Findings: $(wc -l < clang_tidy_findings.txt)"
           cat clang_tidy_findings.txt
 
@@ -190,10 +430,17 @@ jobs:
         with:
           category: "/language:cpp"
 
-  # ---- Fuzzing: libFuzzer on the .em loader + lexer (Linux only) ----
+  # ---- Fuzzing: libFuzzer on the .em loader, lexer/parser, compiler (Linux only) ----
+  # ENABLE_FUZZERS instruments every library in build_fuzz (SanitizerCoverage +
+  # ASan + UBSan), not just the harness TU, so libFuzzer gets coverage/CMP
+  # feedback from inside em_loader.cpp / thin_ir_ser.cpp / lexer / parser /
+  # sema / lowering / emitters. The vendored ed25519 C sources build without
+  # UBSan's shift-base check (deliberate, see CMakeLists.txt): ref10's carry
+  # code left-shifts negative limbs.
   fuzzer:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # instrumented build of every library + ember_cli, then 3 x 2 min fuzzing
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -204,16 +451,47 @@ jobs:
           sudo apt-get install -y cmake ninja-build clang
       - name: Configure + build fuzzers (skip VST3)
         run: |
-          cmake -G Ninja -DCMAKE_CXX_COMPILER=clang++ \
+          # BOTH compilers must be clang: ENABLE_FUZZERS instruments every C
+          # and C++ library (ed25519 is C; gcc rejects -fsanitize=fuzzer-no-link).
+          cmake -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DENABLE_FUZZERS=ON \
             -DEMBER_BUILD_VST3=OFF \
             -B build_fuzz
-          cmake --build build_fuzz -j $(nproc) --target fuzz_em_loader fuzz_lexer
-      - name: Seed corpus
+          cmake --build build_fuzz -j $(nproc) --target fuzz_em_loader fuzz_lexer fuzz_compile ember_cli em_v5_mixed_test
+      - name: Seed corpus (toolchain-matched .em modules)
+        env:
+          ASAN_OPTIONS: detect_leaks=0
         run: |
-          mkdir -p corpus_loader corpus_lexer
+          mkdir -p corpus_loader corpus_lexer corpus_compile
           cp tests/lang/*.ember corpus_lexer/
-          find . -name '*.em' -exec cp {} corpus_loader/ \; 2>/dev/null || true
+          # tests/fuzz/corpus: a 2026-07 snapshot of tests/lang (older fixture
+          # versions) + any committed crash reproducers. Prefixed so the
+          # snapshot never overwrites a current fixture of the same name.
+          for f in tests/fuzz/corpus/*; do cp "$f" "corpus_lexer/snap_$(basename "$f")"; done
+          cp corpus_lexer/* corpus_compile/
+          # .em seeds MUST come from this build: every module header carries a
+          # toolchain-specific EM_BUILD_ID + ABI hash, so a committed or
+          # foreign-built .em (e.g. demo/main_em.em, a Windows-gcc v2 module)
+          # is rejected before any function record is parsed.
+          #  - v5 (all-IR + mixed IR/raw) modules from em_v5_mixed_test
+          ./build_fuzz/em_v5_mixed_test --write-seeds corpus_loader
+          #  - modules from `ember_cli emit-em` over executable fixtures: v5
+          #    all-IR modules (the loader re-emits them), with raw v3 only as
+          #    emit-em's fallback for a function it cannot serialize as IR
+          for f in $(grep -l '^// expect:' tests/lang/valid_*.ember | head -60); do
+            ./build_fuzz/ember_cli emit-em "$f" "corpus_loader/$(basename "$f" .ember).em" \
+              > /dev/null 2>&1 || echo "emit-em skipped $f"
+          done
+          #  - raw native modules (v3 container / is_ir=0 records): a --passes
+          #    build is always written raw, so the raw-record parser is seeded
+          #    too, not only reached through mutation of v5 seeds
+          for f in $(grep -l '^// expect:' tests/lang/valid_*.ember | head -15); do
+            ./build_fuzz/ember_cli emit-em "$f" "corpus_loader/raw_$(basename "$f" .ember).em" \
+              --passes constprop > /dev/null 2>&1 || echo "raw emit-em skipped $f"
+          done
+          count=$(find corpus_loader -name '*.em' | wc -l)
+          echo "loader seed corpus: $count module(s)"
+          if [ "$count" -lt 10 ]; then echo "::error::loader seed corpus too small ($count)"; exit 1; fi
       - name: Run .em loader fuzzer (2 min)
         run: |
           cd build_fuzz
@@ -224,3 +502,12 @@ jobs:
           cd build_fuzz
           ./fuzz_lexer -max_total_time=120 \
             ../corpus_lexer 2>&1 | tail -20
+      # lex -> parse -> sema -> host globals layout -> lowering + emission, no
+      # execution, on a small-stack thread (tests/fuzz/fuzz_compile.cpp).
+      - name: Run compile fuzzer (2 min)
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          cd build_fuzz
+          ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
+            ../corpus_compile 2>&1 | tail -20

@@ -62,9 +62,9 @@
 // Links ember (keyed_dispatch.* — Red 1, context.hpp, engine.* — Red 5 thunks,
 // dispatch_table.hpp) + ember_frontend (module_layout.* — Red 3/4,
 // codegen.* — the keyed CodeGenCtx, thin_lower.*, thin_emit.*,
-// dispatch_abi.* — ABI classifier). NOT a CTest entry: the configured suite
-// count stays 73 (§14.1); the target building cleanly + the executable passing
-// IS the gate.
+// dispatch_abi.* — ABI classifier). Registered as the Win64 CTest entry
+// `keyed_dispatch_codegen` (security audit, 2026-12); before that only the
+// target building cleanly + a manual run of the executable was the gate.
 
 #include "../src/engine.hpp"
 #include "../src/context.hpp"
@@ -85,11 +85,13 @@
 #include "../src/thin_emit.hpp"
 #include "../src/dispatch_abi.hpp"
 #include "../src/extension_registry.hpp"
+#include "../src/lifecycle.hpp"   // compute_host_globals_layout / register_host_globals (K6)
 #include "import.hpp"
 
 #include <atomic>
 #include <array>
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -114,6 +116,71 @@ static void ck(bool c, const char* m) {
     std::printf("[%s] %s\n", c ? "PASS" : "FAIL", m);
     if (!c) g_fail = 1;
 }
+
+// ===========================================================================
+// r15-safe legacy call (asm). The legacy-mode checks assert that a legacy
+// (keyed_dispatch = null) JIT call leaves r15 untouched. They used to do that
+// from C++ as `saved = ember_read_r15(); ember_set_r15(0); ember_call_i64(..);
+// ember_read_r15(); ember_set_r15(saved);` — but r15 is a callee-saved
+// register the C++ compiler allocates, and ember_set_r15 rewrites it behind
+// the compiler's back. Any value the compiler kept in r15 across that window
+// is silently replaced by 0. Concretely, a clang x86-64 -O2 build of this
+// file keeps the guarded legacy lambda's closure pointer in r15
+// (`mov r15, rsi`) and loads through it right after ember_set_r15(0): a null
+// dereference produced by the harness, not by the JIT. Whether MinGW g++ hits
+// it, and where (the guarded lambda, the unguarded re-run in main, or the
+// identity checks), depends only on how it allocates registers in main and
+// the lambda; the 8b windows first executed at d2b6a34 (sema rejected the old
+// 8b source before that, so they never ran).
+//
+// kt6_call_i64_with_r15 does the whole save / set / call / observe / restore
+// sequence inside ONE asm function, so no compiler-visible register ever
+// changes: it saves the caller's r15 (+ rbx), sets r15 = frame->r15_in, calls
+// frame->fn(entry, ctx, a) (ember_call_i64, the real legacy thunk), records
+// the result and the r15 observed right after the call, then restores rbx and
+// r15. Win64: entry rsp%16 == 8; push r15 -> 0; push rbx -> 8; sub 40 -> 0,
+// so rsp is 16-byte aligned at the call with 32 bytes of shadow space.
+// ===========================================================================
+struct R15CallFrame {
+    int64_t (*fn)(void*, context_t*, int64_t);  // +0   the legacy entry thunk (ember_call_i64)
+    void* entry;                                 // +8
+    context_t* ctx;                              // +16
+    int64_t a;                                   // +24
+    uint64_t r15_in;                             // +32  r15 installed for the call
+    uint64_t r15_after;                          // +40  r15 observed right after the call
+    int64_t result;                              // +48
+};
+static_assert(offsetof(R15CallFrame, fn) == 0 && offsetof(R15CallFrame, entry) == 8 &&
+              offsetof(R15CallFrame, ctx) == 16 && offsetof(R15CallFrame, a) == 24 &&
+              offsetof(R15CallFrame, r15_in) == 32 && offsetof(R15CallFrame, r15_after) == 40 &&
+              offsetof(R15CallFrame, result) == 48,
+              "kt6_call_i64_with_r15 hard-codes these offsets");
+#if !(defined(__GNUC__) && defined(__x86_64__))
+#error "keyed_dispatch_codegen_test needs GNU-style asm on x86-64 Win64 (MinGW-w64 g++)"
+#endif
+extern "C" void kt6_call_i64_with_r15(R15CallFrame* frame);
+asm(
+    ".text\n"
+    ".p2align 4\n"
+    ".globl kt6_call_i64_with_r15\n"
+    "kt6_call_i64_with_r15:\n"
+    "  pushq %r15\n"                  // caller r15 (restored below)
+    "  pushq %rbx\n"                  // frame pointer holder (callee-saved)
+    "  subq $40, %rsp\n"              // 32 shadow + 8 align (rsp%16==0 at the call)
+    "  movq %rcx, %rbx\n"             // rbx = frame (survives the call)
+    "  movq 32(%rbx), %r15\n"         // r15 = frame->r15_in
+    "  movq 8(%rbx), %rcx\n"          // entry
+    "  movq 16(%rbx), %rdx\n"         // ctx
+    "  movq 24(%rbx), %r8\n"          // a
+    "  xorl %r9d, %r9d\n"
+    "  callq *(%rbx)\n"               // frame->fn(entry, ctx, a)
+    "  movq %rax, 48(%rbx)\n"         // frame->result
+    "  movq %r15, 40(%rbx)\n"         // frame->r15_after
+    "  addq $40, %rsp\n"
+    "  popq %rbx\n"
+    "  popq %r15\n"                   // caller r15 restored
+    "  retq\n"
+);
 
 // ===========================================================================
 // Fixed-material provider — always returns the same 32-byte material, so the
@@ -153,8 +220,33 @@ struct Compiled {
     std::unordered_map<std::string, NativeSig> natives;
     void* main_entry = nullptr;
     std::vector<uint8_t> allowlist;  // kept alive for the module's lifetime (fn_allowlist_base)
+    std::vector<uint8_t> globals_storage;  // kept alive for the module's lifetime (globals_base)
     ~Compiled() { for (auto& fn : fns) if (fn.exec) free_executable(fn.exec); }
 };
+
+// K6 / F57: wire the TYPED globals layout (per-global offsets + sizes + slice
+// backing regions) the way a real host must. The legacy `index*8` layout is
+// only sound for one-word globals: both backends refuse to compile an access
+// to a slice/aggregate global without typed globals_offsets. `storage` must
+// outlive the compiled code (its address is baked as globals_base).
+static bool setup_typed_globals(const Program& prog, const StructLayoutTable& layouts,
+                                ember::GlobalsBlock& gb, std::vector<uint8_t>& storage) {
+    HostGlobalsLayout L;
+    std::string err;
+    if (!compute_host_globals_layout(prog, layouts, L, &err)) {
+        std::printf("FAIL: globals layout: %s\n", err.c_str()); return false;
+    }
+    storage.assign(size_t(L.total_size), 0);
+    gb.base = int64_t(storage.data());
+    if (!register_host_globals(prog, L, gb, &err)) {
+        std::printf("FAIL: globals registration: %s\n", err.c_str()); return false;
+    }
+    GlobalInitCtx gic{storage, gb.index, gb.types};
+    gic.offsets = &gb.offsets; gic.sizes = &gb.sizes;
+    gic.backing_offsets = &L.backing_offsets; gic.structs = &layouts;
+    eval_global_initializers(prog, gic);
+    return true;
+}
 
 static std::unique_ptr<Compiled> compile_keyed(
     const std::string& src,
@@ -172,10 +264,8 @@ static std::unique_ptr<Compiled> compile_keyed(
     auto layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
     if(!sema(pr.program,m->natives,m->slots,0,&ov,&layouts).ok) return nullptr;
 
-    ember::GlobalsBlock gb; std::vector<uint8_t> gbs(pr.program.globals.size()*8, 0);
-    gb.base=int64_t(gbs.data());
-    { uint32_t gi=0; for (auto& g : pr.program.globals) { gb.index[g.name]=gi++; gb.types[g.name]=g.ty.get(); } }
-    eval_global_initializers(pr.program, GlobalInitCtx{gbs, gb.index, gb.types});
+    ember::GlobalsBlock gb;
+    if (!setup_typed_globals(pr.program, layouts, gb, m->globals_storage)) return nullptr;
     ember::g_globals_for_codegen = nullptr;
     int nslots = int(pr.program.funcs.size());
     m->table = DispatchTable(nslots);
@@ -188,6 +278,7 @@ static std::unique_ptr<Compiled> compile_keyed(
     ctx.globals_base=gb.base; ctx.dispatch_base=int64_t(m->table.base());
     ctx.natives=&m->natives; ctx.script_slots=&m->slots; ctx.structs=&layouts;
     ctx.globals_index = &gb.index; ctx.globals_types = &gb.types;
+    ctx.globals_offsets = &gb.offsets;
     ctx.use_context_reg = true;
     ctx.emit_depth_checks = true;
     ctx.max_call_depth = 64;
@@ -487,18 +578,10 @@ extern "C" void kt6_trap(ember::context_t* ctx, int reason, const char* detail) 
     std::abort();
 }
 
-// Non-longjmp trap stub for the wrong-key JIT test: sets last_trap + returns.
-// The JIT's emit_trap fallback (add rsp, call_frame) resumes after the trap,
-// so the function continues with a stale value (no crash). This avoids the
-// longjmp recovery path which has an intermittent SIGILL interaction with
-// -O3 on wrong-key JIT runs. The test inspects last_trap after the call.
-extern "C" [[maybe_unused]] void kt6_trap_norecover(ember::context_t* ctx, int reason, const char* detail) {
-    if (ctx) {
-        ctx->last_trap = static_cast<ember::TrapReason>(reason);
-        if (detail) ctx->last_error = detail;
-    }
-    // Return normally — the JIT's emit_trap fallback resumes execution.
-}
+// (The former kt6_trap_norecover stub, which returned to the JIT expecting
+// execution to resume after the trap, was removed: since F163 the JIT emits
+// `ud2` right after every trap-stub call, so a trap stub must never return.
+// Every trap stub in this test longjmps to the host checkpoint.)
 
 // ===========================================================================
 // Run the outer entry under a given route word. Resolves the entry through
@@ -546,6 +629,37 @@ static LONG WINAPI kt6_seh_filter(EXCEPTION_POINTERS* ep) {
             g_seh_armed = false;
             EMBER_LONGJMP(g_seh_jmp, 1);
         }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// A crash must never be silent. main() makes stdout unbuffered, so every check
+// printed before a fault is already in the CTest log; this always-installed
+// LAST vectored handler then names a fatal hardware fault that no crash guard
+// is armed for (code + address + how many checks ran) and returns
+// CONTINUE_SEARCH, so the process still dies with the same exception status.
+// A vectored handler is used rather than SetUnhandledExceptionFilter because
+// it runs before any frame-based dispatch: a fault under JIT frames (no unwind
+// info) can end the stack walk before the top-level filter is ever reached.
+// The line is written with WriteFile, not printf, so a fault taken while the
+// CRT stream lock is held cannot deadlock the report.
+static LONG WINAPI kt6_fatal_report_veh(EXCEPTION_POINTERS* ep) {
+    static volatile LONG reported = 0;
+    if (!ep || !ep->ExceptionRecord || g_seh_armed) return EXCEPTION_CONTINUE_SEARCH;
+    const DWORD c = ep->ExceptionRecord->ExceptionCode;
+    if (c != EXCEPTION_ACCESS_VIOLATION && c != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        c != EXCEPTION_STACK_OVERFLOW && c != EXCEPTION_INT_DIVIDE_BY_ZERO &&
+        c != EXCEPTION_PRIV_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedExchange(&reported, 1) != 0) return EXCEPTION_CONTINUE_SEARCH;
+    char buf[192];
+    const int n = std::snprintf(buf, sizeof(buf),
+        "[FAIL] FATAL EXCEPTION 0x%08lX at %p after %d checks (no crash guard armed) - the harness is dying\n",
+        static_cast<unsigned long>(c), ep->ExceptionRecord->ExceptionAddress, g_checks);
+    if (n > 0) {
+        DWORD written = 0;
+        const DWORD len = DWORD(n < int(sizeof(buf)) ? n : int(sizeof(buf)) - 1);
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), buf, len, &written, nullptr);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -615,6 +729,39 @@ static RunResult run_keyed(KeyedModule& km, const std::string& entry_name,
         auto r = run_keyed(km, entry_name, arg, route_word, /*use_checkpoint=*/false);
         out.value = r.value; out.call_depth = r.call_depth;
     });
+}
+
+// Guarded legacy (keyed_dispatch = null) single-arg run through the real
+// legacy thunk (ember_call_i64), with r15 installed + observed by the asm
+// helper kt6_call_i64_with_r15 (never from C++, see above). r15_after is only
+// meaningful when !g.crashed.
+struct LegacyRun { CrashedResult g; uint64_t r15_after = ~uint64_t(0); };
+static LegacyRun run_legacy_i64_guarded(void* entry, int64_t arg, uint64_t r15_in) {
+    LegacyRun lr;
+    R15CallFrame f{};
+    lr.g = run_guarded([&](CrashedResult& out) {
+        context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+        f.fn = &ember_call_i64; f.entry = entry; f.ctx = &ctx; f.a = arg;
+        f.r15_in = r15_in; f.r15_after = ~uint64_t(0); f.result = 0;
+        kt6_call_i64_with_r15(&f);
+        out.value = f.result; out.call_depth = ctx.call_depth;
+    });
+    lr.r15_after = f.r15_after;
+    return lr;
+}
+
+// Report a guarded run: a crash is a [FAIL] naming the exception code (the
+// harness keeps going), never a dead process with no output.
+static bool ck_no_crash(const CrashedResult& g, const std::string& label) {
+    if (!g.crashed) {
+        ck(g.ran, (label + " - run completed (no crash)").c_str());
+        return g.ran;
+    }
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), " - CRASHED: exception 0x%08lX caught by the crash guard",
+                  static_cast<unsigned long>(g.code));
+    ck(false, (label + buf).c_str());
+    return false;
 }
 
 // Run with two i64 args.
@@ -857,16 +1004,15 @@ static std::unique_ptr<Compiled> compile_identity(const std::string& src, bool i
     ember::OpOverloadTable ov;
     auto layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
     if(!sema(pr.program,m->natives,m->slots,0,&ov,&layouts).ok) return nullptr;
-    ember::GlobalsBlock gb; std::vector<uint8_t> gbs(pr.program.globals.size()*8, 0);
-    gb.base=int64_t(gbs.data());
-    { uint32_t gi=0; for (auto& g : pr.program.globals) { gb.index[g.name]=gi++; gb.types[g.name]=g.ty.get(); } }
-    eval_global_initializers(pr.program, GlobalInitCtx{gbs, gb.index, gb.types});
+    ember::GlobalsBlock gb;
+    if (!setup_typed_globals(pr.program, layouts, gb, m->globals_storage)) return nullptr;
     ember::g_globals_for_codegen = nullptr;
     m->table = DispatchTable(pr.program.funcs.size());
     ember::CodeGenCtx ctx;
     ctx.globals_base=gb.base; ctx.dispatch_base=int64_t(m->table.base());
     ctx.natives=&m->natives; ctx.script_slots=&m->slots; ctx.structs=&layouts;
     ctx.globals_index = &gb.index; ctx.globals_types = &gb.types;
+    ctx.globals_offsets = &gb.offsets;
     ctx.use_context_reg = true;
     ctx.emit_depth_checks = true;
     ctx.max_call_depth = 64;
@@ -972,6 +1118,17 @@ static std::unique_ptr<PairedCompile> compile_paired_identity(const std::string&
 }
 
 int main() {
+    // Never lose output to a crash: stdout to a pipe (CTest) is fully
+    // buffered on Windows, so a fault used to discard every line printed
+    // before it ("SegFault" with no output at all). kt6_fatal_report_veh then
+    // names any fault no crash guard is armed for.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    // Touch the thread_local before any handler can read it: MinGW may use
+    // emulated TLS, whose first access allocates - never do that inside a
+    // vectored exception handler.
+    g_seh_armed = false;
+    AddVectoredExceptionHandler(0 /*last*/, kt6_fatal_report_veh);
     std::printf("== keyed_dispatch_codegen_test (Red 6) ==\n");
 
     // A deterministic route word seed for the correct key.
@@ -1129,19 +1286,17 @@ int main() {
 
     // =====================================================================
     // 8. LAMBDA CALLS — Thin IR backend.
-    //    The lambda-creating function (main) falls back to the tree-walker
-    //    (LambdaExpr is tree-walker-only in the IR backend); but a function
-    //    that CALLS a lambda-typed parameter goes through the IR backend's
-    //    CallIndirect path. We test that a lambda passed to a caller resolves
-    //    correctly.
+    //    A function that CALLS a lambda-typed parameter goes through the IR
+    //    backend's CallIndirect path (is_lambda_call lowers to a CallIndirect
+    //    with env_ptr prepended — Red 6). We test that a lambda passed to a
+    //    caller resolves correctly.
     //
-    //    NOTE: in this phase, the IR backend lowers is_lambda_call to a
-    //    CallIndirect with env_ptr prepended (Red 6 adds this lowering).
-    //    A function that CREATES a lambda (LambdaExpr) falls back to the
-    //    tree-walker automatically (lower_expr's unhandled-node path sets
-    //    non_serializable, clearing the blocks). So `main` (which creates
-    //    the lambda) is tree-walker-compiled, but `caller` (which calls it)
-    //    is IR-backend-compiled — both coexist in one module.
+    //    When this test was written (Red 6) a function that CREATES a lambda
+    //    (LambdaExpr) fell back to the tree-walker. Since the ARM64 port
+    //    (e0c8710) LambdaExpr lowers to ThinIR (the env temp + the
+    //    {slot, env_ptr} pair, #20), so `main` (which creates the lambda) is IR-backend-
+    //    compiled as well: caller, main and the synthetic lambda fn all go
+    //    through the Thin IR backend.
     // =====================================================================
     {
         const char* src =
@@ -1151,7 +1306,7 @@ int main() {
             "  return caller(f, 32);\n"
             "}\n";
         auto km = build_keyed_module(src, CORRECT_SEED, /*ir_backend=*/true);
-        ck(km != nullptr, "thin: lambda calls — build succeeded (caller via IR, main via tree fallback)");
+        ck(km != nullptr, "thin: lambda calls — build succeeded (caller + main via IR)");
         if (km) {
             auto r = run_keyed(*km, "main", 0, km->route_word);
             ck(r.ok, "thin: lambda calls — run succeeded");
@@ -1162,9 +1317,9 @@ int main() {
             // comment on it. compile_keyed records each function's actual
             // backend via compile_func_checked. caller (which CALLS a lambda-
             // typed parameter via CallIndirect) must be IRBackend; main (which
-            // CREATES the lambda via LambdaExpr, tree-walker-only) must fall
-            // back to TreeWalker. A tree fallback for caller would silently
-            // pass the value check above — this assertion catches that.
+            // CREATES the lambda via LambdaExpr, lowered to ThinIR since
+            // e0c8710) must be IRBackend too. A tree fallback for either
+            // would silently pass the value check above — this catches it.
             auto cit = km->compiled->slots.find("caller");
             auto mit = km->compiled->slots.find("main");
             ck(cit != km->compiled->slots.end(), "thin: lambda calls — caller slot found for backend evidence");
@@ -1174,8 +1329,8 @@ int main() {
                    "thin: lambda calls — caller emitted by the Thin IR backend (proven, not assumed)");
             }
             if (mit != km->compiled->slots.end()) {
-                ck(km->compiled->backends[size_t(mit->second)] == CompileBackend::TreeWalker,
-                   "thin: lambda calls — main fell back to tree-walker (LambdaExpr is tree-only)");
+                ck(km->compiled->backends[size_t(mit->second)] == CompileBackend::IRBackend,
+                   "thin: lambda calls — main (creates the lambda) emitted by the Thin IR backend (LambdaExpr lowers to ThinIR)");
             }
         }
     }
@@ -1187,105 +1342,82 @@ int main() {
     //     c->args.size() (the COUNT of user args) instead of the flattened
     //     ABI word count, so a 2-word slice/lambda argument overlapped the
     //     next argument and/or the saved logical slot. This test puts a
-    //     2-word slice argument (a string literal, {ptr,len}) BEFORE three
-    //     scalar arguments so the total (env_ptr + slice + 3 scalars = 6
-    //     words) pushes words 4+ onto the outgoing stack — exercising BOTH
-    //     the multiword-argument overlap and the stack-passed-argument path.
-    //     The lambda reads s[0] + n + a + b, so EVERY argument must survive
-    //     the stash + keyed resolution; a single overlap corrupts the result.
+    //     2-word slice argument ({ptr,len}) BEFORE three scalar arguments so
+    //     the total (env_ptr + slice + 3 scalars = 6 words) pushes words 4+
+    //     onto the outgoing stack — exercising BOTH the multiword-argument
+    //     overlap and the stack-passed-argument path. The lambda reads
+    //     s[0] + n + a + b, so EVERY argument must survive the stash + keyed
+    //     resolution; a single overlap corrupts the result.
     //     'h' (104) + 5 + 10 + 20 == 139.
+    //     The slice is a GLOBAL (globals-block-backed) slice: since security
+    //     round 2 (RC44) sema rejects a stack-backed slice — e.g. a string
+    //     literal, which lives in a per-call frame temp — as a lambda-call
+    //     argument (the lambda body is not visible at the call site and may
+    //     retain the pointer past the frame). The ABI shape under test is
+    //     unchanged: a 2-word slice argument ahead of three scalars.
     // =====================================================================
     {
         const char* src =
-            "fn caller(f: fn(u8[], i64, i64, i64) -> i64) -> i64 { return f(\"hello\", 5, 10, 20); }\n"
+            "global gs: u8[] = [104, 101, 108, 108, 111];\n"
+            "fn caller(f: fn(u8[], i64, i64, i64) -> i64) -> i64 { return f(gs, 5, 10, 20); }\n"
             "fn main(x: i64) -> i64 {\n"
             "  let f = fn(s: u8[], n: i64, a: i64, b: i64) -> i64 { return (s[0] as i64) + n + a + b; };\n"
             "  return caller(f);\n"
             "}\n";
+        // Every 8b JIT call runs inside the vectored crash guard
+        // (run_guarded): these checks were first reachable at d2b6a34 (the
+        // old string-literal source was rejected by sema since RC44, so no
+        // 8b call had ever executed), and a fault must surface as a [FAIL]
+        // naming the exception code, never as a silent harness death.
         // keyed, tree backend
         {
             auto km = build_keyed_module(src, CORRECT_SEED, /*ir_backend=*/false);
             ck(km != nullptr, "keyed tree: multiword/stack lambda args — build succeeded");
             if (km) {
-                auto r = run_keyed(*km, "main", 0, km->route_word);
-                ck(r.ok, "keyed tree: multiword/stack lambda args — run succeeded");
-                ck(r.value == 139, "keyed tree: multiword/stack lambda args — (s[0]=104)+5+10+20 == 139");
-                ck(r.call_depth == 0, "keyed tree: multiword/stack lambda args — call_depth balanced (0)");
+                auto g = run_keyed_guarded(*km, "main", 0, km->route_word);
+                if (ck_no_crash(g, "keyed tree: multiword/stack lambda args")) {
+                    ck(g.value == 139, "keyed tree: multiword/stack lambda args — (s[0]=104)+5+10+20 == 139");
+                    ck(g.call_depth == 0, "keyed tree: multiword/stack lambda args — call_depth balanced (0)");
+                }
             }
         }
-        // keyed, Thin IR backend (caller + the synthetic lambda fn via IR;
-        // main creates the lambda so it falls back to the tree-walker).
+        // keyed, Thin IR backend (caller, the synthetic lambda fn and main
+        // all compile via the IR backend; LambdaExpr lowers since e0c8710).
         // This is the strengthened ABI gate for the Thin IR indirect-call
         // argument stash: env_ptr + a 2-word slice + 3 scalars = 6 words, 2
         // outgoing (words 4,5). A correct stash places the slice pointer at
         // the callee's expected word and the outgoing scalars at [shadow+...];
         // a stash-offset defect reads the slice pointer from the wrong offset,
-        // so s[0] dereferences garbage. The guarded run converts a raw
-        // ACCESS_VIOLATION from such a defect into a clean EXHIBITED failure
-        // (crashed=true) rather than killing the harness.
+        // so s[0] dereferences garbage — the guard reports that as a crash
+        // code instead of killing the harness.
         {
             auto km = build_keyed_module(src, CORRECT_SEED, /*ir_backend=*/true);
             ck(km != nullptr, "keyed thin: multiword/stack lambda args — build succeeded");
             if (km) {
                 auto g = run_keyed_guarded(*km, "main", 0, km->route_word);
-                ck(!g.crashed, "keyed thin: multiword/stack lambda args — run did not crash (callee-side arg stash ABI sound)");
-                if (!g.crashed) {
+                if (ck_no_crash(g, "keyed thin: multiword/stack lambda args")) {
                     ck(g.value == 139, "keyed thin: multiword/stack lambda args — (s[0]=104)+5+10+20 == 139");
                     ck(g.call_depth == 0, "keyed thin: multiword/stack lambda args — call_depth balanced (0)");
-                } else {
-                    // GENUINE Thin-IR ABI failure exhibited: the indirect-call
-                    // stash mislaid the multiword slice pointer. Record the
-                    // fault code so the failure is documented, not silent.
-                    unsigned long fc = static_cast<unsigned long>(g.code);
-                    char buf[160]; std::snprintf(buf, sizeof(buf),
-                        "keyed thin: multiword/stack lambda args — GENUINE ABI FAILURE: crash code 0x%lX (callee-side arg stash defect)",
-                        fc);
-                    ck(false, buf);
                 }
             }
         }
         // LEGACY (keyed_dispatch = null) — the same stash fix benefits the
         // legacy lambda-call path; verify the multiword + stack args are
-        // preserved with no keyed resolver in the picture. The Thin legacy
-        // path is crash-guarded for the same callee-side stash ABI reason as
-        // the keyed Thin path above; the tree legacy path is not guarded
-        // (the tree-walker stash is a separate, already-correct path).
+        // preserved with no keyed resolver in the picture, for both backends,
+        // and that the legacy call leaves r15 untouched. r15 is installed and
+        // observed by the asm helper (run_legacy_i64_guarded ->
+        // kt6_call_i64_with_r15), never by ember_set_r15 from C++ (that
+        // clobbered a register the compiler was using — see the helper).
         for (bool ir : {false, true}) {
-            const char* be = ir ? "legacy thin" : "legacy tree";
+            const std::string be = ir ? "legacy thin" : "legacy tree";
             auto m = compile_identity(src, ir);
-            ck(m != nullptr, (std::string("legacy ") + be + ": multiword/stack lambda args — compile_identity succeeded").c_str());
+            ck(m != nullptr, (be + ": multiword/stack lambda args — compile_identity succeeded").c_str());
             if (m) {
-                auto g = run_guarded([&](CrashedResult& out) {
-                    context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
-                    uint64_t saved_r15 = ember_read_r15();
-                    ember_set_r15(0);  // r15 untouched in legacy mode
-                    int64_t v = ember_call_i64(m->main_entry, &ctx, 0);
-                    out.value = v; out.call_depth = ctx.call_depth;
-                    // r15 must remain 0 in legacy mode (captured post-call).
-                    (void)ember_read_r15();
-                    ember_set_r15(saved_r15);  // restore caller r15 (callee-saved)
-                });
-                if (ir) {
-                    ck(!g.crashed, (std::string("legacy ") + be + ": multiword/stack lambda args — run did not crash (arg stash ABI sound)").c_str());
-                }
-                if (!g.crashed) {
-                    ck(g.value == 139, (std::string("legacy ") + be + ": multiword/stack lambda args — (s[0]=104)+5+10+20 == 139").c_str());
-                    ck(g.call_depth == 0, (std::string("legacy ") + be + ": multiword/stack lambda args — call_depth balanced (0)").c_str());
-                    // Re-run without the guard to read r15 (the guard's
-                    // longjmp recovery would skip this read on a crash; the
-                    // non-guarded tree path never crashes so this is safe).
-                    context_t ctx2; ctx2.budget_remaining = 1'000'000'000LL; ctx2.max_call_depth = 64;
-                    uint64_t saved_r15_2 = ember_read_r15();
-                    ember_set_r15(0);
-                    (void)ember_call_i64(m->main_entry, &ctx2, 0);
-                    ck(ember_read_r15() == 0, (std::string("legacy ") + be + ": multiword/stack lambda args — r15 untouched (legacy)").c_str());
-                    ember_set_r15(saved_r15_2);  // restore caller r15 (callee-saved)
-                } else if (ir) {
-                    unsigned long fc = static_cast<unsigned long>(g.code);
-                    char buf[160]; std::snprintf(buf, sizeof(buf),
-                        "legacy %s: multiword/stack lambda args — GENUINE ABI FAILURE: crash code 0x%lX (callee-side arg stash defect)",
-                        be, fc);
-                    ck(false, buf);
+                auto lr = run_legacy_i64_guarded(m->main_entry, 0, /*r15_in=*/0);
+                if (ck_no_crash(lr.g, be + ": multiword/stack lambda args")) {
+                    ck(lr.g.value == 139, (be + ": multiword/stack lambda args — (s[0]=104)+5+10+20 == 139").c_str());
+                    ck(lr.g.call_depth == 0, (be + ": multiword/stack lambda args — call_depth balanced (0)").c_str());
+                    ck(lr.r15_after == 0, (be + ": multiword/stack lambda args — r15 untouched (legacy)").c_str());
                 }
             }
         }
@@ -1732,7 +1864,7 @@ int main() {
     //      BEFORE the keyed resolver at an indirect call site. This is proven
     //      at the BYTE level: in main's emitted code (which has an indirect
     //      handle call), the guard's range check (cmp rax, slot_count imm32)
-    //      + allowlist bit test (bt [r11], rcx) appear BEFORE the keyed
+    //      + allowlist bit test (movzx r11d, byte [r11]; bt r11d, ecx) appear BEFORE the keyed
     //      resolver call (call ember_resolve_keyed_dispatch). The guard's
     //      range-check imm32 = fn_slot_count is a distinctive marker; the
     //      resolver's address is another. We verify the guard marker's byte
@@ -1789,22 +1921,36 @@ int main() {
                 ck(guard_off < resolver_off,
                    (std::string("guard-before-resolve: ") + be + " — guard range check precedes the keyed resolver call (guard runs first)").c_str());
             }
-            // Also verify the allowlist bit test (bt [r11], rcx = 0F AB /3
-            // with rm=r11 -> REX.W+REX.B 49 0F AB 0B) appears before the resolver.
-            // bt [r11], rcx: reg=rcx(low3=1), rm=r11(low3=3,+REX.B) -> 49 0F AB 0B
+            // Also verify the allowlist bit test appears before the resolver.
+            // F133 (security audit): the guard loads ONLY the addressed
+            // allowlist byte and tests the bit in a register:
+            //   movzx r11d, byte [r11]   45 0F B6 1B
+            //   bt    r11d, ecx          41 0F A3 CB   (CF = tested bit)
+            // The former memory form `49 0F AB 0B` was BTS qword [r11], rcx —
+            // a bit-test-and-SET that read/wrote 8 bytes (up to 7 past the
+            // ceil(n/8)-byte allowlist) and set the tested bit, so a rejected
+            // handle's bit was turned on for every later call. It must not
+            // reappear anywhere in main.
+            static const uint8_t kAllowlistBitTest[8] = {0x45, 0x0F, 0xB6, 0x1B, 0x41, 0x0F, 0xA3, 0xCB};
             size_t bt_off = SIZE_MAX;
-            for (size_t i = 0; i + 4 <= main_bytes.size() && i < resolver_off; ++i) {
-                if (main_bytes[i] == 0x49 && main_bytes[i+1] == 0x0F &&
-                    main_bytes[i+2] == 0xAB && main_bytes[i+3] == 0x0B) {
+            for (size_t i = 0; i + sizeof(kAllowlistBitTest) <= main_bytes.size() && i < resolver_off; ++i) {
+                if (std::memcmp(main_bytes.data() + i, kAllowlistBitTest, sizeof(kAllowlistBitTest)) == 0) {
                     bt_off = i;
                 }
             }
             ck(bt_off != SIZE_MAX,
-               (std::string("guard-before-resolve: ") + be + " — main contains the allowlist bit test (bt [r11], rcx)").c_str());
+               (std::string("guard-before-resolve: ") + be + " — main contains the allowlist bit test (movzx r11d, byte [r11]; bt r11d, ecx)").c_str());
             if (bt_off != SIZE_MAX && resolver_off != SIZE_MAX) {
                 ck(bt_off < resolver_off,
                    (std::string("guard-before-resolve: ") + be + " — allowlist bit test precedes the keyed resolver call").c_str());
             }
+            bool has_bts_mem = false;
+            for (size_t i = 0; i + 4 <= main_bytes.size(); ++i) {
+                if (main_bytes[i] == 0x49 && main_bytes[i+1] == 0x0F &&
+                    main_bytes[i+2] == 0xAB && main_bytes[i+3] == 0x0B) { has_bts_mem = true; break; }
+            }
+            ck(!has_bts_mem,
+               (std::string("guard-before-resolve: ") + be + " — no memory-form BTS on the allowlist (F133: the guard never mutates or over-reads it)").c_str());
             // Runtime complement: the valid &square + &double calls route
             // correctly (guard passes + keyed resolver routes to the right
             // entries). This is the positive path proving both ran.
@@ -1917,23 +2063,21 @@ int main() {
         auto m_thin = compile_identity(src, /*ir_backend=*/true);
         ck(m_tree != nullptr, "identity: tree — compile_identity succeeded (keyed_dispatch null)");
         ck(m_thin != nullptr, "identity: thin — compile_identity succeeded (keyed_dispatch null)");
+        // r15 installed + observed by the asm helper (never ember_set_r15
+        // from C++ — see kt6_call_i64_with_r15), inside the crash guard.
         if (m_tree) {
-            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
-            uint64_t saved_r15_tree = ember_read_r15();
-            ember_set_r15(0);  // r15 untouched in legacy mode
-            int64_t v = ember_call_i64(m_tree->main_entry, &ctx, 0);
-            ck(v == 7, "identity: tree — add(3,4)==7 (legacy dispatch, no resolver)");
-            ck(ember_read_r15() == 0, "identity: tree — r15 untouched (no route word in legacy)");
-            ember_set_r15(saved_r15_tree);  // restore caller r15 (callee-saved)
+            auto lr = run_legacy_i64_guarded(m_tree->main_entry, 0, /*r15_in=*/0);
+            if (ck_no_crash(lr.g, "identity: tree")) {
+                ck(lr.g.value == 7, "identity: tree — add(3,4)==7 (legacy dispatch, no resolver)");
+                ck(lr.r15_after == 0, "identity: tree — r15 untouched (no route word in legacy)");
+            }
         }
         if (m_thin) {
-            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
-            uint64_t saved_r15_thin = ember_read_r15();
-            ember_set_r15(0);
-            int64_t v = ember_call_i64(m_thin->main_entry, &ctx, 0);
-            ck(v == 7, "identity: thin — add(3,4)==7 (legacy dispatch, no resolver)");
-            ck(ember_read_r15() == 0, "identity: thin — r15 untouched (no route word in legacy)");
-            ember_set_r15(saved_r15_thin);  // restore caller r15 (callee-saved)
+            auto lr = run_legacy_i64_guarded(m_thin->main_entry, 0, /*r15_in=*/0);
+            if (ck_no_crash(lr.g, "identity: thin")) {
+                ck(lr.g.value == 7, "identity: thin — add(3,4)==7 (legacy dispatch, no resolver)");
+                ck(lr.r15_after == 0, "identity: thin — r15 untouched (no route word in legacy)");
+            }
         }
     }
 

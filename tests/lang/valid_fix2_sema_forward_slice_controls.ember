@@ -1,0 +1,20 @@
+// expect: 42
+// Controls for the RC44 one-hop rule: forwarding a GLOBAL slice through a fn
+// handle / lambda is fine; a stack view may still go to a param that only
+// reaches direct script calls and copying natives (f-string interpolation);
+// and a stack view may go through a fn-handle param when no function the
+// handle can target (same arity) retains or returns that argument.
+global gs: i64[] = [40, 1, 1];
+fn first(s: i64[]) -> i64 { return s[0]; }
+fn apply(f: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(s); }
+fn apply_l(f: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(s); }   // lambda-upgraded param
+fn direct(s: i64[]) -> i64 { return first(s) + s[1]; }
+fn show(s: u8[]) -> i64 { let t = f"{s}"; return string_length(t); }
+fn main() -> i64 {
+    let a: i64[3] = [0, 1, 0];
+    let b: u8[2] = [65, 66];
+    let via_handle = apply(&first, gs);                                   // 40
+    let via_lambda = apply_l(fn(t: i64[]) -> i64 { return t[2]; }, gs);  // 1
+    let local_handle = apply(&first, a[..]);                              // 0
+    return via_handle + via_lambda + direct(a[..]) + show(b[..]) + local_handle - 2;  // 40+1+1+2+0-2
+}

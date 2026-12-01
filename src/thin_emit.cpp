@@ -21,11 +21,15 @@
 #include "ast.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <algorithm>
 #include <array>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace ember {
 
@@ -37,15 +41,26 @@ namespace {
 
 inline int32_t round16(int32_t n) { return (n + 15) & ~15; }
 
+// F32 / TC5 (defence in depth, mirrors sema's is_registered_struct and
+// codegen.cpp's is_struct_value_type): a by-value script struct type is
+// always prim=Void with a struct_name in the layout table; an opaque native
+// handle (`string`, `vec3`, ...) is prim=I64 with a struct_name. Classify by
+// BOTH, so a handle-typed value (including one in deserialized .em IR whose
+// Type names a registered struct) never takes the by-value struct size, word
+// count, copy or calling convention. Every struct classification in this
+// file goes through this one predicate.
+static bool is_registered_struct(const Type* t, const StructLayoutTable* structs) {
+    return t && structs && t->prim == Prim::Void && !t->is_slice && !t->is_lambda &&
+           t->array_len == 0 && !t->is_fn_handle && !t->struct_name.empty() &&
+           structs->count(t->struct_name) != 0;
+}
+
 static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
     if (!t) return 8;
     if (t->is_slice || t->is_lambda) return 16;
     if (t->array_len > 0)
         return int32_t(t->array_len) * value_bytes(t->elem.get(), structs);
-    if (!t->struct_name.empty() && structs) {
-        auto it = structs->find(t->struct_name);
-        if (it != structs->end()) return it->second.size;
-    }
+    if (is_registered_struct(t, structs)) return structs->find(t->struct_name)->second.size;
     switch (t->prim) {
     case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
     case Prim::I16: case Prim::U16: return 2;
@@ -56,10 +71,7 @@ static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
 
 static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
     if (t && (t->is_slice || t->is_lambda)) return 2;
-    if (t && !t->struct_name.empty() && structs) {
-        auto it = structs->find(t->struct_name);
-        if (it != structs->end()) return (it->second.size + 7) / 8;
-    }
+    if (is_registered_struct(t, structs)) return (structs->find(t->struct_name)->second.size + 7) / 8;
     return 1;
 }
 
@@ -73,8 +85,21 @@ static int int_bits(const Type* t) {
     }
 }
 
-static bool is_registered_struct(const Type* t, const StructLayoutTable* structs) {
-    return t && !t->struct_name.empty() && structs && structs->count(t->struct_name) != 0;
+// K3: the exact byte width of a scalar global access (1/2/4/8). Derived from
+// the type; a narrower meta.width (the lowering's field width) wins, since a
+// narrower access is always within the field.
+static int global_scalar_width(const Type* t, int32_t meta_width) {
+    int w = 8;
+    if (t && t->struct_name.empty() && !t->is_fn_handle && !t->is_slice && !t->is_lambda) {
+        switch (t->prim) {
+        case Prim::Bool: case Prim::I8: case Prim::U8: w = 1; break;
+        case Prim::I16: case Prim::U16: w = 2; break;
+        case Prim::I32: case Prim::U32: case Prim::F32: w = 4; break;
+        default: w = 8; break;
+        }
+    }
+    if ((meta_width == 1 || meta_width == 2 || meta_width == 4) && meta_width < w) w = meta_width;
+    return w;
 }
 
 // ─── free-function byte helpers (mirrors of codegen.cpp's file-scope helpers) ───
@@ -87,15 +112,6 @@ static void load_rbp_to_rax(X64Emitter& e, int32_t off) {
     // REX.W 8B /r mod=10 reg=rax(0) rm=rbp(5) -> 48 8B 85 <disp32>
     e.byte(0x48); e.byte(0x8B); e.byte(0x85); e.imm32(off);
 }
-static void load_global_to_rax(X64Emitter& e, int32_t off) {
-    // mov r11, <globals_base reloc>; mov rax, [r11 + off]
-    e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-    e.load_reg_mem(Reg::rax, Reg::r11, off);
-}
-static void store_rax_to_global(X64Emitter& e, int32_t off) {
-    e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-    e.byte(0x49); e.byte(0x89); e.byte(0x83); e.imm32(off);
-}
 static void store_xmm0_to_rbp(X64Emitter& e, int32_t off, const Type* t) {
     if (t && t->prim == Prim::F64) e.movsd_mem_xmm(Reg::rbp, off, Xmm::xmm0);
     else e.movss_mem_xmm(Reg::rbp, off, Xmm::xmm0);
@@ -105,6 +121,21 @@ static void store_xmm0_to_global(X64Emitter& e, int32_t off, const Type* t) {
     if (t && t->prim == Prim::F64) e.movsd_mem_xmm(Reg::r11, off, Xmm::xmm0);
     else e.movss_mem_xmm(Reg::r11, off, Xmm::xmm0);
 }
+
+// Float `%` helpers called by the FMod emit (xmm0 = dividend, xmm1 = divisor,
+// result in xmm0). Matches thin_interp's std::fmod and emit_arm64's
+// fmod/fmodf. emit_x64 calls them with the Win64 convention it emits
+// everywhere (shadow space; rsi/rdi/xmm6-15 callee-saved). On a non-Windows
+// x86-64 host they are declared ms_abi so the callee honours that contract
+// (a SysV callee may clobber rsi/rdi/xmm6-15, which the JIT treats as
+// preserved).
+#if defined(__x86_64__) && !defined(_WIN32)
+#define EMBER_THIN_WIN64_ABI __attribute__((ms_abi))
+#else
+#define EMBER_THIN_WIN64_ABI
+#endif
+static double EMBER_THIN_WIN64_ABI ember_thin_fmod_f64(double a, double b) { return std::fmod(a, b); }
+static float  EMBER_THIN_WIN64_ABI ember_thin_fmod_f32(float a, float b)   { return std::fmod(a, b); }
 
 // ─── the emit context ───
 
@@ -140,6 +171,18 @@ struct EmitCtx {
 
     // block labels (indexed by block id)
     std::vector<Label> block_labels;
+    // Every block-id use goes through here (TC20 / F14, mirrors emit_arm64's
+    // label_for): a block id, branch target or TryCatch catch-block slot
+    // outside [0, blocks.size()) — malformed or deserialized IR, or a pass
+    // bug — fails the compile instead of indexing past block_labels.
+    // (meta.slot is int32_t; a negative slot converts to a huge id.)
+    Label label_for(uint64_t block_id, const char* what) const {
+        if (block_id >= block_labels.size())
+            throw std::runtime_error(std::string("emit_x64: ") + what + " names out-of-range block id " +
+                                     std::to_string(block_id) + " (function has " +
+                                     std::to_string(block_labels.size()) + " blocks)");
+        return block_labels[size_t(block_id)];
+    }
 
     // pending native bindings (for CompiledNativeBinding + JIT-time ptr fill)
     struct PendingNative {
@@ -165,6 +208,17 @@ struct EmitCtx {
     bool gc_active() const { return ctx.use_gc_env; }
 
     EmitCtx(const ThinFunction& f, const CodeGenCtx& c) : thf(f), ctx(c), ra(&f.ra) {}
+
+    // Every literal `mov r64, imm64` goes through here so its instruction
+    // START is recorded: the Stage-1 SmartImm peephole may rewrite ONLY at
+    // these boundaries (a byte scan also matches `48|49 B8..BF` inside other
+    // instructions' displacement/immediate fields). Relocatable loads
+    // (mov_reg_imm64_external / mov_reg_native) are deliberately not recorded.
+    std::vector<uint32_t> imm64_literal_sites;
+    void mov_imm64(Reg dst, int64_t imm) {
+        imm64_literal_sites.push_back(uint32_t(e.code.size()));
+        e.mov_reg_imm64(dst, imm);
+    }
 
     // ─── type / width helpers ───
     const StructLayoutTable* structs() const { return ctx.structs; }
@@ -231,7 +285,21 @@ struct EmitCtx {
     }
 
     // ─── normalize rax to a type's int width (mirrors CG::normalize_rax) ───
+    // A plain bool is a 1-byte value: zero-extend its low byte. Without this
+    // an 8-byte frame read of a packed bool struct field (the ordinary
+    // LoadFrame path, and every reload of a VReg homed at the field) pulled
+    // the 7 neighbouring bytes (the next fields, or the saved rbx) into the
+    // bool, so `s.f == true`, `!s.f` and `if (s.f)` disagreed with the stored
+    // value (K3; emit_arm64's K3-N2).
+    static bool is_plain_bool(const Type* t) {
+        return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
+               t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
+    }
     void normalize_rax(const Type* t) {
+        if (is_plain_bool(t)) {
+            e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);   // movzx eax, al (zero-extends rax)
+            return;
+        }
         if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return;
         int bits = int_bits(t);
         if (bits == 64) return;
@@ -274,12 +342,20 @@ struct EmitCtx {
             const int32_t call_frame = e.win64_call_frame_size(32);
             e.sub_reg_imm32(Reg::rsp, call_frame);
             if (ctx.use_context_reg) e.mov_reg_reg(Reg::rcx, Reg::r14);
-            else                     e.mov_reg_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
-            e.mov_reg_imm64(Reg::rdx, int64_t(reason_ord));
-            e.mov_reg_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
-            e.mov_reg_imm64(Reg::rax, int64_t(ctx.trap_stub));
+            else                     mov_imm64(Reg::rcx, int64_t(ctx.trap_ctx));
+            mov_imm64(Reg::rdx, int64_t(reason_ord));
+            mov_imm64(Reg::r8,  int64_t(reinterpret_cast<uintptr_t>(detail)));
+            mov_imm64(Reg::rax, int64_t(ctx.trap_stub));
             e.require_win64_call_alignment();
             e.call_reg(Reg::rax);
+            // The trap stub never returns (it unwinds to the host). If a
+            // (mis)configured stub DID return, fail closed here instead of
+            // falling through into whatever code is laid out after the trap
+            // (several callers bind an unrelated continuation right after
+            // emit_trap, e.g. the keyed-resolve identity path). The `add`
+            // below is dead; it only keeps the emitter's rsp-parity tracker
+            // balanced for the code that follows.
+            e.byte(0x0F); e.byte(0x0B); // ud2
             e.add_reg_imm32(Reg::rsp, call_frame);
         } else {
             e.byte(0x0F); e.byte(0x0B); // ud2
@@ -297,7 +373,7 @@ struct EmitCtx {
         if (ctx.use_context_reg) {
             e.load_reg_mem(Reg::r10, Reg::r14, context_offsets::budget());
         } else {
-            e.mov_reg_imm64(Reg::r11, int64_t(ctx.budget_ptr));
+            mov_imm64(Reg::r11, int64_t(ctx.budget_ptr));
             e.load_reg_mem(Reg::r10, Reg::r11, 0);
         }
         e.cmp_reg_imm32(Reg::r10, 0);
@@ -325,9 +401,9 @@ struct EmitCtx {
             e.load_reg_mem32(Reg::r10, Reg::r14, context_offsets::depth());
             e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::max_depth());
         } else {
-            e.mov_reg_imm64(Reg::r11, int64_t(ctx.depth_ptr));
+            mov_imm64(Reg::r11, int64_t(ctx.depth_ptr));
             e.load_reg_mem32(Reg::r10, Reg::r11, 0);
-            e.mov_reg_imm64(Reg::rax, int64_t(ctx.max_call_depth));
+            mov_imm64(Reg::rax, int64_t(ctx.max_call_depth));
         }
         e.sub_reg_imm32(Reg::rax, 1);
         e.cmp_reg_imm32(Reg::r10, 0);
@@ -351,24 +427,88 @@ struct EmitCtx {
         if (ctx.use_context_reg) {
             e.byte(0x41); e.byte(0xFF); e.byte(0x8E); e.imm32(context_offsets::depth());
         } else {
-            e.mov_reg_imm64(Reg::r10, int64_t(ctx.depth_ptr));
-            e.byte(0x49); e.byte(0xFF); e.byte(0x0A);
+            mov_imm64(Reg::r10, int64_t(ctx.depth_ptr));
+            // dec dword ptr [r10]  (41 FF 0A: REX.B only). depth_ptr is an
+            // int32_t*; the REX.W form (49 FF 0A = dec qword) would read-modify-
+            // write the 4 bytes after the counter (context_t::max_call_depth, or
+            // out of bounds for a standalone int32).
+            e.byte(0x41); e.byte(0xFF); e.byte(0x0A);
         }
     }
+    // Call-target provenance guard for the handle in rax (REDSHELL #6).
+    //   * fn_slot_count > 0 and fn_allowlist_base != 0: range check
+    //     (handle < fn_slot_count, unsigned) + allowlist bit test.
+    //   * fn_slot_count > 0, no allowlist: range check only (TC91; mirrors
+    //     emit_arm64), so a forged handle can never index past the dispatch
+    //     table even when the host supplied only the slot count (not for a
+    //     keyed caller, whose resolver validates intra/cross handles).
+    //   * fn_slot_count <= 0: NO allowlist configured -> indirect calls are
+    //     emitted UNGUARDED (fail-open; the handle is trusted to come from
+    //     `&fn` / a lambda, which sema keeps unforgeable). Hosts compiling
+    //     untrusted code must set fn_allowlist_base / fn_slot_count (see
+    //     build_fn_allowlist and docs/spec/SAFETY_AND_SANDBOX.md section 2).
+    //     Only the cross-module bit-63 check in emit_indirect_call remains.
     void emit_call_target_guard() {
-        if (ctx.fn_slot_count <= 0 || ctx.fn_allowlist_base == 0) return;
-        if (non_serializable_reason.empty())
+        if (ctx.fn_slot_count <= 0) return;   // no allowlist: UNGUARDED (fail-open), see above
+        const bool have_allowlist = ctx.fn_allowlist_base != 0;
+        // A keyed caller's indirect call may legitimately carry a bit-63
+        // cross-module handle that its keyed resolver validates; a range-only
+        // check would reject it, so without an allowlist leave keyed callers
+        // to that resolver (with an allowlist, the full path below skips only
+        // a bit-63 handle, and only when that resolver validates it).
+        if (!have_allowlist && keyed_caller()) return;
+        if (have_allowlist && non_serializable_reason.empty())
             non_serializable_reason = "function-reference allowlist storage is process-local";
         Label trap = e.alloc_label();
+        if (ctx.fn_slot_count > std::numeric_limits<int32_t>::max())
+            throw std::runtime_error("emit_x64: fn_slot_count does not fit the call-target guard");
+        // Cross-module handles (`&mod::fn`, bit 63 set) are NOT validated by
+        // this INTRA-module allowlist: a valid one is a huge value that always
+        // fails the range check below. When this call's dispatch goes through
+        // emit_keyed_indirect_resolve_thin (keyed_cross_handle_dispatch()),
+        // skip the intra checks for a bit-63 handle; that resolver's cross
+        // branch validates it against the TARGET module's handle record (mod_id
+        // < records_count, slot < slot_count, allowlist bit) before any table
+        // load. Mirrors the tree-walker's cross_aware guard (codegen.cpp) and
+        // emit_arm64. In every other configuration no skip is emitted: a bit-63
+        // value fails the range check and traps (the non-keyed x86 IR dispatch
+        // has no cross-module path; the keyed path without records would hand
+        // it to the same-module resolver as a logical slot).
+        const bool cross_aware = keyed_cross_handle_dispatch();
+        Label cross_skip{};
+        if (cross_aware) {
+            cross_skip = e.alloc_label();
+            e.byte(0x48); e.byte(0x0F); e.byte(0xBA); e.byte(0xE0); e.byte(0x3F);  // bt rax, 63
+            e.jcc(Cond::b, cross_skip);                                           // bit 63 set -> cross
+        }
         e.byte(0x48); e.byte(0x81); e.byte(0xF8); e.imm32(int32_t(ctx.fn_slot_count));
         e.jcc(Cond::ae, trap);
-        e.mov_reg_imm64(Reg::r11, ctx.fn_allowlist_base);
+        if (!have_allowlist) {
+            Label in_range = e.alloc_label();
+            e.jmp(in_range);
+            e.bind(trap);
+            emit_trap(int(TrapReason::BadCallTarget),
+                      "call-target provenance: handle is out of the dispatch range");
+            e.bind(in_range);
+            if (cross_aware) e.bind(cross_skip);
+            return;
+        }
+        mov_imm64(Reg::r11, ctx.fn_allowlist_base);
         e.mov_reg_reg(Reg::rcx, Reg::rax);
         e.byte(0x48); e.byte(0xC1); e.byte(0xE9); e.byte(0x03);
         e.byte(0x49); e.byte(0x01); e.byte(0xCB);
         e.mov_reg_reg(Reg::rcx, Reg::rax);
         e.byte(0x48); e.byte(0x83); e.byte(0xE1); e.byte(0x07);
-        e.byte(0x49); e.byte(0x0F); e.byte(0xAB); e.byte(0x0B);
+        // Test the handle's bit with a BYTE-granular access. The allowlist is
+        // exactly ceil(fn_slot_count/8) bytes (codegen.hpp contract); the memory
+        // form `bt qword [r11], rcx` would load 8 bytes at base+handle/8 and read
+        // up to 7 bytes past the allocation for a handle in the last byte.
+        //   movzx r11d, byte ptr [r11]   45 0F B6 1B
+        //   bt    r11d, ecx              41 0F A3 CB   (register form; BT, never
+        //                                 BTS, so the allowlist is never written)
+        // rcx = handle & 7, so the register bit offset selects exactly that bit.
+        e.byte(0x45); e.byte(0x0F); e.byte(0xB6); e.byte(0x1B);
+        e.byte(0x41); e.byte(0x0F); e.byte(0xA3); e.byte(0xCB);
         e.jcc(Cond::ae, trap);
         Label after = e.alloc_label();
         e.jmp(after);
@@ -376,10 +516,21 @@ struct EmitCtx {
         emit_trap(int(TrapReason::BadCallTarget),
                   "call-target provenance: handle is not a registered function");
         e.bind(after);
+        if (cross_aware) e.bind(cross_skip);  // a bit-63 handle lands past the intra guard
     }
     // Red 6: whether same-module keyed resolution is active for this compile.
     bool keyed_same_module() const {
         return ctx.keyed_dispatch && ctx.keyed_dispatch->module_record;
+    }
+    // Red 7: whether a CallIndirect dispatches through
+    // emit_keyed_indirect_resolve_thin (the only x86 IR path with a validated
+    // cross-module handle branch). The call-target guard's bit-63 skip and the
+    // dispatch selection in emit_call_arg_stash use this ONE predicate, so the
+    // guard never lets a bit-63 handle through to a dispatch that would not
+    // validate it.
+    bool keyed_cross_handle_dispatch() const {
+        return keyed_same_module() && ctx.module_dispatch_records_base != 0 &&
+               ctx.module_handle_records_base != 0;
     }
     // Red 7: whether the caller is keyed (has a keyed_dispatch descriptor).
     bool keyed_caller() const {
@@ -393,13 +544,13 @@ struct EmitCtx {
     void emit_keyed_cross_module_resolve_thin(uint32_t mod_id, uint32_t logical_slot) {
         // Load the target's current record: mov r11, dispatch_records_base;
         // mov rcx, [r11 + mod_id*8].
-        e.mov_reg_imm64(Reg::r11, ctx.module_dispatch_records_base);
+        mov_imm64(Reg::r11, ctx.module_dispatch_records_base);
         e.load_reg_mem(Reg::rcx, Reg::r11, int32_t(mod_id) * 8);
         // Resolve: ember_resolve_keyed_dispatch(rcx=rec, rdx=logical_slot, r8=r15).
         e.sub_reg_imm32(Reg::rsp, 32);
         e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));  // mov rdx, imm32
         e.mov_reg_reg(Reg::r8, Reg::r15);
-        e.mov_reg_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+        mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
             &ember_resolve_keyed_dispatch)));
         e.call_reg(Reg::r11);
         e.add_reg_imm32(Reg::rsp, 32);
@@ -439,7 +590,40 @@ struct EmitCtx {
             e.mov_reg_reg(Reg::rdx, Reg::r11);           // rdx = slot (resolver arg2)
             e.shr_reg_imm8(Reg::rax, 32);                // shr rax, 32
             e.byte(0x48); e.byte(0x25); e.imm32(int32_t(0x7FFFFFFF));  // and rax, 0x7FFFFFFF
-            e.mov_reg_imm64(Reg::r10, ctx.module_dispatch_records_base);
+            // Validate the cross-module handle against the TARGET module's
+            // handle record BEFORE any table load (mirrors codegen's
+            // emit_cross_module_indirect_dispatch): mod_id < records_count,
+            // slot < record.slot_count, and the record's allowlist bit
+            // (byte-granular). Without this, a forged bit-63 value (reachable
+            // when no intra allowlist is configured) indexed the dispatch
+            // records / registry / target table unchecked. Keeps rax (mod_id),
+            // r11 / rdx (slot); scratch rcx, r8, r10.
+            {
+                Label xtrap = e.alloc_label(), xok = e.alloc_label();
+                const int64_t rc = ctx.module_handle_records_count;
+                e.cmp_reg_imm32(Reg::rax, int32_t(rc > 0 && rc <= INT32_MAX ? rc : 0));
+                e.jcc(Cond::ae, xtrap);                         // mod_id >= count (or no records)
+                mov_imm64(Reg::r10, ctx.module_handle_records_base);
+                e.imul_reg_imm32(Reg::rcx, Reg::rax, 24);       // rcx = mod_id * sizeof(record)
+                e.add_reg_reg(Reg::r10, Reg::rcx);              // r10 = &records[mod_id]
+                e.load_reg_mem(Reg::rcx, Reg::r10, 16);         // rcx = slot_count
+                e.cmp_reg_reg(Reg::r11, Reg::rcx);
+                e.jcc(Cond::ae, xtrap);                         // slot >= slot_count
+                e.load_reg_mem(Reg::rcx, Reg::r10, 8);          // rcx = allowlist_base
+                e.mov_reg_reg(Reg::r8, Reg::r11);
+                e.shr_reg_imm8(Reg::r8, 3);
+                e.add_reg_reg(Reg::rcx, Reg::r8);               // rcx = &allowlist[slot >> 3]
+                e.byte(0x0F); e.byte(0xB6); e.byte(0x09);       // movzx ecx, byte [rcx]
+                e.mov_reg_reg(Reg::r8, Reg::r11);
+                e.byte(0x49); e.byte(0x83); e.byte(0xE0); e.byte(0x07);  // and r8, 7
+                e.byte(0x44); e.byte(0x0F); e.byte(0xA3); e.byte(0xC1);  // bt ecx, r8d
+                e.jcc(Cond::b, xok);                            // bit set -> registered
+                e.bind(xtrap);
+                emit_trap(int(TrapReason::BadCallTarget),
+                          "cross-module call-target provenance: handle is not a registered function in the target module");
+                e.bind(xok);
+            }
+            mov_imm64(Reg::r10, ctx.module_dispatch_records_base);
             e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(0x03);  // shl rax, 3
             e.add_reg_reg(Reg::r10, Reg::rax);           // r10 = base + mod_id*8
             e.load_reg_mem(Reg::rcx, Reg::r10, 0);       // rcx = target record
@@ -449,7 +633,7 @@ struct EmitCtx {
             // keyed target: resolve.
             e.sub_reg_imm32(Reg::rsp, 32);
             e.mov_reg_reg(Reg::r8, Reg::r15);
-            e.mov_reg_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(
+            mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(
                 &ember_resolve_keyed_dispatch)));
             e.call_reg(Reg::rax);
             e.add_reg_imm32(Reg::rsp, 32);
@@ -482,14 +666,14 @@ struct EmitCtx {
     void emit_keyed_resolve_thin(uint32_t logical_slot, bool logical_slot_in_rax) {
         const ModuleDispatchRecord* rec = ctx.keyed_dispatch->module_record;
         e.sub_reg_imm32(Reg::rsp, 32);
-        e.mov_reg_imm64(Reg::rcx, int64_t(reinterpret_cast<uintptr_t>(rec)));
+        mov_imm64(Reg::rcx, int64_t(reinterpret_cast<uintptr_t>(rec)));
         if (logical_slot_in_rax) {
             e.mov_reg_reg(Reg::rdx, Reg::rax);
         } else {
             e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));
         }
         e.mov_reg_reg(Reg::r8, Reg::r15);
-        e.mov_reg_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+        mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
             &ember_resolve_keyed_dispatch)));
         e.call_reg(Reg::r11);
         e.add_reg_imm32(Reg::rsp, 32);
@@ -526,7 +710,7 @@ struct EmitCtx {
         if (!is_unsigned) {
             Label safe = e.alloc_label(), overflow = e.alloc_label();
             e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-            e.mov_reg_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
+            mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
             e.jmp(safe); e.bind(overflow);
             emit_trap(int(TrapReason::DivByZero), "signed division overflow"); e.bind(safe);
             e.byte(0x48); e.byte(0x99);              // cqo
@@ -539,12 +723,75 @@ struct EmitCtx {
     }
 
     // ─── VReg materialization ───
+    // A VReg with no frame home that is not the value most recently produced
+    // into rax / xmm0 is UNDEFINED here (malformed IR, or a pass that left a
+    // use the frame plan did not see). FAIL CLOSED (compile error): the old
+    // best-effort "trust rax / trust xmm0" fallback turned such a VReg into
+    // whatever the register happened to hold (F22 / K4). Mirrors emit_arm64.
+    // Raw reloads (a float's 4/8 bytes, a pair's two 8-byte words, an
+    // explicit two-word call operand) bypass load_int_vreg's normalization,
+    // so they must not expose bytes the program could not otherwise read:
+    // the saved rbp / return address at [rbp+0, ...) and the callee-saved
+    // register save slots (rbx at rbx_save_offset, the regalloc saves). That
+    // is the .em validator's model (every other frame byte is readable by a
+    // LoadFrame anyway). Two checks (RV-arm64loader-5 x86 twin, round 3b
+    // review):
+    //   - require_raw_home_bytes: the home's recorded type must be at least
+    //     as wide as the raw read (as emit_arm64 does for both pair words);
+    //   - require_no_saved_reg_bytes: the bytes actually read must not
+    //     overlap a save slot or reach [rbp+0]. x86 reads a pair's second
+    //     word at head + 8 (not v+1's own home as emit_arm64 does), so this
+    //     is what bounds that word: a full-width i64 head at -16 with rbx
+    //     saved at -8 would otherwise return the saved rbx.
+    // Widths: plain int / bool by prim; a float by prim; a pair, handle,
+    // array, struct-named or untyped value is a full word.
+    static int32_t home_value_bytes(const Type* t) {
+        if (!t || t->is_slice || t->is_lambda || t->array_len != 0 ||
+            !t->struct_name.empty() || t->is_fn_handle) return 8;
+        switch (t->prim) {
+        case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+        case Prim::I16: case Prim::U16: return 2;
+        case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+        default: return 8;
+        }
+    }
+    void require_raw_home_bytes(VReg v, const Type* home_ty, int32_t read_bytes,
+                                const char* what) const {
+        if (home_value_bytes(home_ty) >= read_bytes) return;
+        throw std::runtime_error(
+            std::string("emit_x64: ") + what + " reload of vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' reads " + std::to_string(read_bytes) +
+            " raw bytes from a home holding a " + std::to_string(home_value_bytes(home_ty)) +
+            "-byte " + (home_ty ? home_ty->to_string() : std::string("value")) +
+            " (the rest of the slot is neighbouring frame data)");
+    }
+    void require_no_saved_reg_bytes(VReg v, int64_t off, int64_t span, const char* what) const {
+        auto overlaps = [&](int64_t slot) { return off < slot + 8 && slot < off + span; };
+        bool bad = off + span > 0 || overlaps(int64_t(thf.frame.rbx_save_offset));
+        if (!bad && ra && ra->enabled)
+            for (int32_t s : ra->save_offsets)
+                if (overlaps(int64_t(s))) { bad = true; break; }
+        if (!bad) return;
+        throw std::runtime_error(
+            std::string("emit_x64: ") + what + " reload of vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' reads [rbp" + std::to_string(off) + ", rbp" +
+            std::to_string(off + span) + "), which reaches a callee-saved register's save slot "
+            "or the saved rbp / return address");
+    }
+    [[noreturn]] void fail_unhomed(const char* kind, VReg v) const {
+        throw std::runtime_error(
+            std::string("emit_x64: ") + kind + " vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' has no frame home and is not live in a "
+            "register (refusing to read a stale register)");
+    }
     // Load a scalar int VReg's value into rax. Priority:
     //   1. regalloc: if v is assigned to a pool register R, `mov rax, R` (with
     //      normalize). This is the Stage-3 fast path — no memory access.
-    //   2. frame-backed: load from the VReg's frame slot (with normalize).
-    //   3. rax_vreg: already in rax (the most-recently-produced value).
-    //   4. best-effort trust rax (register-flow lowering with a lost track).
+    //   2. an emitter-owned home (private / scalar home, below the lowering's
+    //      frame): authoritative, never a regalloc slot or a promoted local.
+    //   3. frame-backed: load from the VReg's frame slot (with normalize).
+    //   4. rax_vreg: already in rax (produced by the previous instruction).
+    //   otherwise: fail closed.
     void load_int_vreg(VReg v) {
         // Stage 3: regalloc register-resident path
         if (ra_in_reg(v)) {
@@ -554,6 +801,12 @@ struct EmitCtx {
             return;
         }
         auto it = vregs.find(v);
+        if (it != vregs.end() && is_emitter_slot(it->second.frame_off)) {
+            load_rbp_to_rax(e, it->second.frame_off);
+            normalize_rax(it->second.type);
+            rax_vreg = v;
+            return;
+        }
         // Stage 3: when regalloc is on, a spilled VReg uses its regalloc frame_off
         int32_t off = 0;
         if (ra && ra->enabled) {
@@ -576,37 +829,95 @@ struct EmitCtx {
             normalize_rax(it != vregs.end() ? it->second.type : vreg_type(v));
             rax_vreg = v;
         } else if (v != 0 && v == rax_vreg) {
-            // already in rax
-        } else if (v != 0) {
-            // no frame slot + not rax_vreg: the lowering left it in rax but we
-            // lost track (a clobbering instr ran in between). Best-effort: trust
-            // rax. A well-formed lowering gives such VRegs frame slots.
+            // already in rax (defined there by the previous instruction)
+        } else {
+            fail_unhomed("int", v);
         }
     }
-    // Load a float VReg's value into xmm0.
+    // Load a float VReg's value into xmm0 (frame home, else the value the
+    // previous instruction produced into xmm0; otherwise fail closed).
     void load_float_vreg(VReg v) {
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
-            if (it->second.type && it->second.type->prim == Prim::F32)
+            const bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
+            require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
+            require_no_saved_reg_bytes(v, it->second.frame_off, is_f32 ? 4 : 8, "float");
+            if (is_f32)
                 e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
             else
                 e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
             xmm0_vreg = v;
         } else if (v != 0 && v == xmm0_vreg) {
             // already in xmm0
+        } else {
+            fail_unhomed("float", v);
         }
-        // else: best-effort trust xmm0
     }
     // Load a slice VReg's {ptr, len} into {rax, rdx}. The slice VReg v is the
-    // ptr VReg; v+1 is the len VReg. If frame-backed, load from [rbp+off] and
-    // [rbp+off+8].
+    // ptr VReg; v+1 is the len VReg.
+    // K4: FAIL CLOSED when the VReg has no frame home. Every pair producer is
+    // homed (home_pair_dst / LoadFrame / params), so a homeless pair VReg means
+    // malformed or unsupported IR (e.g. an unlowered shape yielding VReg 0).
+    // Trusting {rax, rdx} here marshalled whatever an intervening instruction
+    // left in them (a scalar argument, a ConstInt, DepthCheck's max-depth) as
+    // the slice pointer — a script-controlled out-of-bounds read/write.
+    // Both words are read from the HEAD's 16-byte home (home(v) and
+    // home(v)+8); a pair def homes them contiguously. Only load_pair_arg
+    // honours an explicitly named second-word VReg (a pass-renamed len /
+    // env word), whose home can be unrelated to the head's.
     void load_slice_vreg(VReg v) {
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
-            e.load_reg_mem(Reg::rax, Reg::rbp, it->second.frame_off);
-            e.load_reg_mem(Reg::rdx, Reg::rbp, it->second.frame_off + 8);
+            // The head must be a full-word home, and the 16 bytes read must
+            // stay clear of the save slots and [rbp+0] (see
+            // require_no_saved_reg_bytes).
+            require_raw_home_bytes(v, it->second.type, 8, "pair first-word");
+            require_no_saved_reg_bytes(v, it->second.frame_off, 16, "pair");
+            load_word_to(Reg::rax, it->second.frame_off);
+            load_word_to(Reg::rdx, it->second.frame_off + 8);
+            return;
         }
-        // else: assume rax=ptr, rdx=len already
+        throw std::runtime_error("emit_x64: slice/lambda value v" + std::to_string(v) +
+                                 " has no frame home (refusing to use stale registers)");
+    }
+    // A two-word call operand: the flattened args[] name BOTH words. When the
+    // second is the head's companion (vreg+1) the pair's own home is used;
+    // when a pass renamed it (copyprop replaced a forwarded `Move len <- x`
+    // by x), the explicitly named VReg is authoritative: reading the head's
+    // home+8 then would observe a slot that was overwritten after the head
+    // was loaded (and regalloc sees only the explicit operand).
+    void load_pair_arg(VReg w0, VReg w1) {
+        if (w1 == 0 || w1 == w0 + 1) { load_slice_vreg(w0); return; }
+        load_scalar_word_to(Reg::rax, w0);
+        load_scalar_word_to(Reg::rdx, w1);
+    }
+    // Load the raw 8-byte word of VReg `w` into `dst` (no normalization),
+    // resolving its home exactly like load_int_vreg (a regalloc register, an
+    // emitter home, the regalloc spill slot, or its frame slot; a pair head's
+    // home is its FIRST word). Used only for EXPLICIT operands, so a register
+    // assignment is live here.
+    void load_scalar_word_to(Reg dst, VReg w) {
+        if (ra_in_reg(w)) { e.mov_reg_reg(dst, ra_reg(w)); return; }
+        auto it = vregs.find(w);
+        const int32_t own = it != vregs.end() ? it->second.frame_off : 0;
+        int32_t off = own;
+        if (!is_emitter_slot(own) && ra && ra->enabled) {
+            const int32_t ro = ra_frame_off(w);
+            if (ro != 0) off = ro;
+        }
+        if (off == 0) fail_unhomed("two-word operand", w);
+        if (is_emitter_slot(off) || !ra_promoted_frame(off)) {   // a memory read
+            require_raw_home_bytes(w, it != vregs.end() ? it->second.type : nullptr, 8,
+                                   "two-word operand");
+            require_no_saved_reg_bytes(w, off, 8, "two-word operand");
+        }
+        load_word_to(dst, off);
+    }
+    // Load one 8-byte word homed at rbp+off into `dst`, honouring a promoted
+    // frame slot (its canonical value is in the pool register).
+    void load_word_to(Reg dst, int32_t off) {
+        if (!is_emitter_slot(off) && ra_promoted_frame(off)) e.mov_reg_reg(dst, ra_frame_reg(off));
+        else e.load_reg_mem(dst, Reg::rbp, off);
     }
 
     // Record a dst VReg's production. The result is in rax (int) / xmm0 (float)
@@ -637,11 +948,24 @@ struct EmitCtx {
                 rax_vreg = dst;
             }
         } else {
-            // no frame slot: result is in rax/xmm0 only
+            // no frame slot: result is in rax/xmm0 only. A pair's second word
+            // must not keep a stale home from an earlier def / param seed.
+            if (meta.type && (meta.type->is_slice || meta.type->is_lambda)) vregs[dst + 1] = VRegInfo{};
             if (meta.type && meta.type->is_float()) xmm0_vreg = dst;
             else rax_vreg = dst;
         }
         vregs[dst] = info;
+    }
+    // Record a dst whose 0/1 (or address) result is in RAX even though the
+    // recorded type is the lowering's meta.type (Cmp carries its OPERAND type,
+    // which may be a float): the value is in rax, never in xmm0.
+    void record_dst_int_result(VReg dst, const Type* ty) {
+        if (dst == 0) return;
+        VRegInfo info;
+        info.type = ty;
+        vregs[dst] = info;
+        if (xmm0_vreg == dst) xmm0_vreg = 0;
+        rax_vreg = dst;
     }
     // Record a dst without storing to frame (result left in rax/xmm0). Used by
     // ops where the lowering doesn't assign a frame slot to the dst (the value
@@ -697,7 +1021,7 @@ struct EmitCtx {
         if (ctx.use_context_reg) {
             e.load_reg_mem(dst, Reg::r14, context_offsets::gc_frame_head());
         } else {
-            e.mov_reg_imm64(dst, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
+            mov_imm64(dst, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
             e.load_reg_mem(dst, dst, 0);
         }
     }
@@ -706,7 +1030,7 @@ struct EmitCtx {
             e.store_reg_mem(Reg::r14, context_offsets::gc_frame_head(), src);
         } else {
             Reg scratch = (src == Reg::r11) ? Reg::r10 : Reg::r11;
-            e.mov_reg_imm64(scratch, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
+            mov_imm64(scratch, reinterpret_cast<int64_t>(ctx.gc_frame_head_ptr));
             e.store_reg_mem(scratch, 0, src);
         }
     }
@@ -715,7 +1039,7 @@ struct EmitCtx {
         emit_load_gc_head(Reg::rax);
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_off, Reg::rax);          // prev = head
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_base_off, Reg::rbp);     // frame_base = rbp
-        e.mov_reg_imm64(Reg::rax, reinterpret_cast<int64_t>(gc_map.get())); // map ptr
+        mov_imm64(Reg::rax, reinterpret_cast<int64_t>(gc_map.get())); // map ptr
         e.store_reg_mem(Reg::rbp, thf.frame.gc_rec_map_off, Reg::rax);
         e.mov_reg_reg(Reg::rax, Reg::rbp);                                   // rax = &record
         e.add_reg_imm32(Reg::rax, thf.frame.gc_rec_off);
@@ -726,10 +1050,622 @@ struct EmitCtx {
         e.load_reg_mem(Reg::r11, Reg::rbp, thf.frame.gc_rec_off);            // r11 = prev (NOT rax)
         emit_store_gc_head(Reg::r11);                                      // head = prev
     }
+    // ─── emitter-owned 16-byte homes for register-only pair results (K4) ───
+    // A slice/lambda VReg is consumed by loading both words from its frame
+    // home (load_slice_vreg). Several producers leave the pair ONLY in
+    // {rax, rdx}: MakeSlice (its meta.frame_off is the BACKING array), slice
+    // LoadGlobal, ConstStringRef/StringDecrypt without a slot, slice/lambda
+    // call results, pair Moves and computed-address pair loads. On x86 the
+    // very next instruction (e.g. the ConstInt defining the companion len
+    // VReg, a DepthCheck, or an earlier call argument's reload) clobbers rax,
+    // so trusting the registers later marshalled a stale/script-chosen pointer
+    // (write-what-where). Every such producer now stores {rax, rdx} into a
+    // dedicated 16-byte slot BELOW the lowering's frame (reserved by a
+    // pre-scan; one slot per destination VReg) and marks dst / dst+1
+    // frame-backed. The lowering's own meta.frame_off is honored where it is
+    // a 16-byte slice home, and for a lambda call result / computed lambda
+    // load only where it is the lowering's ROOTED 16-byte pair home (see
+    // rooted_lambda_home); any other lambda-typed Move / computed load / call
+    // uses the emitter home.
+    static bool is_pair_type(const Type* t) { return t && (t->is_slice || t->is_lambda); }
+    std::unordered_map<VReg, int32_t> pair_home_slot;
+    // RC24 (K4 / precise GC): the lowering gives every lambda-returning call
+    // and computed-address lambda LoadFrame a 16-byte home in meta.frame_off
+    // and registers its env word (frame_off + 8) in gc_ptr_frame_offs. Under
+    // gc_env that home must be used: an emitter slot is NOT a GC root, so an
+    // env pointer held only there could be collected across an allocating
+    // call while the lambda value is still live (a use-after-free). The home
+    // is trusted only when it has exactly that rooted shape (inside the
+    // lowering's frame, 8-aligned, env word registered as a root), so a stray
+    // 8-byte scalar spill slot on a lambda def is never widened to 16 bytes.
+    bool rooted_lambda_home(const ThinInstr& in, const Type* t) const {
+        if (!gc_active() || !t || !t->is_lambda || in.dst == 0) return false;
+        const bool shape = is_call_op(in.op) || (in.op == ThinOp::LoadFrame && in.src1 != 0);
+        const int64_t off = in.meta.frame_off;
+        if (!shape || off >= 0 || (off & 7) != 0 || -off > int64_t(thf.frame.frame_size)) return false;
+        const int64_t env = off + 8;
+        for (int32_t o : thf.frame.gc_ptr_frame_offs)
+            if (int64_t(o) == env) return true;
+        return false;
+    }
+    static const Type* pair_result_type(const ThinInstr& in) {
+        switch (in.op) {
+        case ThinOp::CallNative: case ThinOp::CallScript:
+        case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+            return in.ret_type;
+        default:
+            return in.meta.type;
+        }
+    }
+    bool producer_needs_pair_home(const ThinInstr& in) const {
+        if (in.dst == 0) return false;
+        const Type* t = pair_result_type(in);
+        switch (in.op) {
+        case ThinOp::MakeSlice:
+            return true;
+        case ThinOp::ConstStringRef:
+            return in.meta.frame_off == 0;
+        case ThinOp::StringDecrypt:
+            return in.meta.data_temp_off == 0 || in.meta.frame_off == 0;
+        case ThinOp::LoadGlobal:
+            return is_pair_type(t);
+        case ThinOp::LoadFrame:
+            return in.src1 != 0 && is_pair_type(t) && !rooted_lambda_home(in, t);
+        case ThinOp::Move:
+            // A typeless Move takes its source's type at emit time; reserve.
+            if (!t) return true;
+            return is_pair_type(t) && (t->is_lambda || in.meta.frame_off == 0);
+        case ThinOp::CallNative: case ThinOp::CallScript:
+        case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+            return is_pair_type(t) && !call_returns_struct_by_ptr(t) &&
+                   (t->is_lambda ? !rooted_lambda_home(in, t) : in.meta.frame_off == 0);
+        default:
+            return false;
+        }
+    }
+    // ─── frame plan (runs before the prologue) ───────────────────────────
+    // All emitter-owned slots live BELOW the lowering's frame
+    // (thf.frame.frame_size, which already includes the regalloc save slots):
+    //  * pair homes (above): one 16-byte slot per register-only slice/lambda
+    //    producer;
+    //  * scalar homes (F22): an 8-byte slot for every scalar result the
+    //    emitter would otherwise leave ONLY in rax / xmm0, unless its sole
+    //    consumer is the very next instruction and that instruction reads it
+    //    first. Passes (cse, gvn, forward, licm) extend the live ranges of
+    //    addresses and temporaries the lowering left unspilled; the old
+    //    "trust rax" fallback then read whatever rax held;
+    //  * private homes (F121): a value whose natural home is a slot that is
+    //    written again while the value is still live. An ordinary LoadFrame
+    //    homes its dst AT the variable's (mutable) slot, and a forwarded Move
+    //    / a pinned def keeps a slot another instruction rewrites, so
+    //    `x + (x = 5)` or `take2(s, (s = y[..]))` read the NEW value (and a
+    //    bounds-checked index re-read from such a slot could change between
+    //    the check and the access). Such a value is ALSO stored to its private
+    //    slot at every def, and every later read uses that copy.
+    std::unordered_map<VReg, int32_t> scalar_home_slot;   // F22
+    std::unordered_map<VReg, int32_t> private_home;       // F121
+    int32_t emitter_home_bytes = 0;
+    static bool is_call_op(ThinOp op) {
+        return op == ThinOp::CallNative || op == ThinOp::CallScript ||
+               op == ThinOp::CallIndirect || op == ThinOp::CallCrossModule;
+    }
+    static bool defines_value(const ThinInstr& in) {
+        return in.dst != 0 && in.op != ThinOp::CopyBytes;   // CopyBytes' dst is a USE
+    }
+    // Is `off` an emitter-owned slot (below the lowering's frame)? Such a home
+    // is never a regalloc spill slot nor a promoted local, so it is read
+    // directly (it takes precedence over ra_frame_off / frame_reg_map).
+    bool is_emitter_slot(int32_t off) const {
+        return off < 0 && -int64_t(off) > int64_t(thf.frame.frame_size);
+    }
+    // The int result of these ops is in rax regardless of the (operand) type
+    // the lowering stored in meta.type (Cmp carries the OPERAND type).
+    static bool produces_value(ThinOp op) {
+        switch (op) {
+        case ThinOp::StoreFrame: case ThinOp::StoreGlobal: case ThinOp::StoreAddr:
+        case ThinOp::CopyBytes: case ThinOp::BoundsCheck: case ThinOp::DivOverflowCheck:
+        case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+        case ThinOp::DepthCheck: case ThinOp::BudgetCheck: case ThinOp::CallTargetGuard:
+        case ThinOp::TryCatch: case ThinOp::CatchCleanup: case ThinOp::CatchEntry: case ThinOp::Throw:
+            return false;
+        default:
+            return true;
+        }
+    }
+    static bool result_in_rax(ThinOp op) {
+        return op == ThinOp::Cmp || op == ThinOp::LAnd || op == ThinOp::LOr ||
+               op == ThinOp::IndexAddr || op == ThinOp::FieldAddr;
+    }
+    void plan_frame() {
+        const int64_t lowered = thf.frame.frame_size;
+        if (lowered < 0) throw std::runtime_error("emit_x64: negative frame_size");
+        // The prologue's register save slots must lie inside the allocated
+        // frame (RX1, the x86 mirror of emit_arm64's RC51 fold). Before
+        // RX2(a) (round 3) the .em validator bounded rbx_save_offset by
+        // frame_size only when frame_size > 0, so a loaded leaf with
+        // frame_size 0 and rbx_save_offset -1 MiB was accepted, and the
+        // prologue's `mov [rbp+rso], rbx` wrote 1 MiB below rsp (outside
+        // every frame and guard page). The validator now limits a frameless
+        // leaf's slot to [-16, -8]; even then, without this fold a leaf with
+        // no emitter homes stored rbx below rsp, and with rso -8 the first
+        // 8-byte emitter home (alloc(8) = -8) was the rbx save slot itself
+        // (CX-24: the epilogue reloaded rbx from a script value). This fold
+        // is the emitter-side defence for any ThinFunction that did not pass
+        // through that validator (e.g. JIT lowering emitted without a pass
+        // manager, or direct emit_x64 callers). A slot that reaches [rbp+0]
+        // (saved rbp / return address) fails the compile. A slot below the
+        // lowered frame grows the frame to cover it, so the
+        // THIN_MAX_FRAME_BYTES cap below bounds it too. The regalloc save
+        // slots (thf.ra, never serialized) are checked the same way, and
+        // their table must be parallel to used_reg_ids
+        // (the prologue / epilogue / tail-call paths index both together).
+        // A slot already inside the lowered frame (every lowered function)
+        // leaves the frame, and so the emitted bytes, unchanged.
+        int64_t base = lowered;
+        auto fold_save_slot = [&](int64_t off, const char* what) {
+            if (off >= 0 || off + 8 > 0)
+                throw std::runtime_error(
+                    std::string("emit_x64: ") + what + " save slot (offset " + std::to_string(off) +
+                    ") overlaps the saved rbp / return address or the caller's frame");
+            base = std::max(base, (-off + 15) & ~int64_t(15));
+        };
+        fold_save_slot(int64_t(thf.frame.rbx_save_offset), "rbx");
+        if (ra && ra->enabled) {
+            if (ra->save_offsets.size() != ra->used_reg_ids.size())
+                throw std::runtime_error("emit_x64: regalloc save_offsets / used_reg_ids size mismatch");
+            for (size_t i = 0; i < ra->used_reg_ids.size(); ++i) {
+                if (Reg(ra->used_reg_ids[i]) == Reg::rbx) continue;   // saved at rbx_save_offset
+                fold_save_slot(int64_t(ra->save_offsets[i]), "callee-saved register");
+            }
+        }
+        int64_t next = base;
+        auto alloc = [&](int64_t bytes) -> int32_t {
+            next += bytes;
+            if (next > THIN_MAX_FRAME_BYTES)
+                throw std::runtime_error(
+                    "emit_x64: stack frame exceeds the " + std::to_string(THIN_MAX_FRAME_BYTES) +
+                    "-byte limit for one function (locals + compiler temporaries + value homes); "
+                    "split the function");
+            return int32_t(-next);
+        };
+        if (base > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
+
+        // 1. pair homes (K4).
+        for (const auto& blk : thf.blocks)
+            for (const auto& in : blk.instrs) {
+                if (!producer_needs_pair_home(in) || pair_home_slot.count(in.dst)) continue;
+                pair_home_slot[in.dst] = alloc(16);
+            }
+
+        // 2. Program-order scan: the emitter's view of each VReg's type
+        //    (a typeless Move takes its source's type at emit time), uses,
+        //    direct frame writes, home-slot defs and register-only defs.
+        struct Pos { uint32_t b, i; };
+        struct Def { VReg v; Pos at; int64_t lo, hi; bool two; };
+        struct RegOnly { VReg v; Pos at; bool fp; };
+        struct FrameRange { int64_t lo, hi; VReg by; };
+        // (Parameters are not VRegs: see emit_param_spills. A use of a VReg
+        //  no instruction defines has no type here and fails closed at emit.)
+        std::unordered_map<VReg, const Type*> vtype;
+        auto type_of = [&](VReg v) -> const Type* {
+            auto it = vtype.find(v);
+            return it != vtype.end() ? it->second : nullptr;
+        };
+        // Precise GC roots are only the lowering's gc_ptr_frame_offs. A copy
+        // of a GC pointer in an emitter slot is NOT rooted: the old object it
+        // keeps alive could be collected across an allocating call and the
+        // copy then read (a use-after-free). Under gc_env a def whose natural
+        // home overlaps a root slot therefore never gets a private home (it
+        // keeps reading the rooted slot), and lambda-typed defs never do.
+        std::vector<std::pair<int64_t, int64_t>> gc_roots;
+        if (gc_active())
+            for (int32_t o : thf.frame.gc_ptr_frame_offs) gc_roots.push_back({o, int64_t(o) + 8});
+        auto overlaps_gc_root = [&](int64_t lo, int64_t hi) {
+            for (const auto& r : gc_roots) if (lo < r.second && r.first < hi) return true;
+            return false;
+        };
+        std::vector<Def> defs;
+        std::vector<RegOnly> reg_only;
+        std::unordered_map<VReg, std::vector<Pos>> uses;
+        std::vector<std::vector<std::pair<uint32_t, FrameRange>>> writes(thf.blocks.size());
+        auto use = [&](VReg v, Pos p, bool two) {
+            if (v == 0) return;
+            uses[v].push_back(p);
+            if (two) uses[v + 1].push_back(p);
+        };
+        for (uint32_t b = 0; b < thf.blocks.size(); ++b) {
+            const ThinBlock& blk = thf.blocks[b];
+            for (uint32_t i = 0; i < blk.instrs.size(); ++i) {
+                const ThinInstr& in = blk.instrs[i];
+                const Pos p{b, i};
+                auto write = [&](int64_t lo, int64_t len, VReg by) {
+                    if (lo != 0 && len > 0) writes[b].push_back({i, FrameRange{lo, lo + len, by}});
+                };
+                // ── uses (a pair operand also reads its second word's VReg) ──
+                const Type* src1_ty = in.meta.type ? in.meta.type : type_of(in.src1);
+                if (in.op == ThinOp::CopyBytes) {
+                    use(in.dst, p, false);
+                    use(in.src2, p, false);
+                } else {
+                    bool two = false;
+                    switch (in.op) {
+                    case ThinOp::Move: case ThinOp::StoreFrame: case ThinOp::StoreAddr:
+                    case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: case ThinOp::StoreGlobal:
+                        two = is_pair_type(src1_ty) || !src1_ty;
+                        break;
+                    case ThinOp::IndexAddr:
+                        two = true;               // a slice base reads {ptr, len}
+                        break;
+                    default: break;
+                    }
+                    use(in.src1, p, two);
+                    use(in.src2, p, false);
+                }
+                for (VReg a : in.args) use(a, p, false);   // pairs are flattened in args[]
+
+                // ── direct frame writes (pointer-based stores are not modelled) ──
+                switch (in.op) {
+                case ThinOp::StoreFrame:
+                    if (in.src2 == 0)
+                        write(in.meta.frame_off,
+                              (is_pair_type(src1_ty) || !src1_ty) ? 16
+                              : (in.meta.field_off != 0 ? std::max<int32_t>(in.meta.width, 1) : 8), 0);
+                    break;
+                case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+                    write(int64_t(in.meta.frame_off) + in.meta.field_off,
+                          is_pair_type(in.meta.type) ? 16
+                          : std::max<int32_t>(value_bytes(in.meta.type, structs()), 8), 0);
+                    break;
+                case ThinOp::CopyBytes: {
+                    const bool global = in.meta.base_kind == AbsFixup::GlobalsBase;
+                    const bool dst_is_global = global && in.dst == 0 && in.src1 != 0;
+                    if (in.dst == 0 && !dst_is_global) write(in.meta.frame_off, in.meta.len, 0);
+                    break;
+                }
+                case ThinOp::CatchEntry:
+                    write(in.meta.frame_off, 8, 0);
+                    break;
+                case ThinOp::StringDecrypt:
+                    write(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off,
+                          in.meta.len, 0);
+                    break;
+                default:
+                    if (is_call_op(in.op) && call_returns_struct_by_ptr(in.ret_type)) {
+                        const VReg a0 = in.args.empty() ? 0 : in.args[0];
+                        const int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+                        if (a0 == 0 && afo0 != -1)
+                            write(afo0, std::max<int32_t>(value_bytes(in.ret_type, structs()), 8), 0);
+                    }
+                    break;
+                }
+
+                // ── defs ──
+                if (!defines_value(in) || !produces_value(in.op)) continue;
+                const VReg d = in.dst;
+                const Type* rt = nullptr;      // the type the emitter records for d
+                switch (in.op) {
+                case ThinOp::Move:      rt = in.meta.type ? in.meta.type : type_of(in.src1); break;
+                case ThinOp::IndexAddr: rt = &type_i64(); break;
+                case ThinOp::Cmp: case ThinOp::LAnd: case ThinOp::LOr:
+                    rt = in.meta.type ? in.meta.type : &type_bool(); break;
+                default:
+                    rt = is_call_op(in.op) ? in.ret_type : in.meta.type; break;
+                }
+                vtype[d] = rt;
+                const bool two = in.op == ThinOp::MakeSlice ||
+                                 (is_pair_type(rt) && !result_in_rax(in.op));
+                if (two) vtype[d + 1] = rt;
+                if (is_call_op(in.op) && (!rt || rt->is_void() || call_returns_struct_by_ptr(rt)))
+                    continue;                                          // no value result
+                const bool lambda_gc = gc_active() && rt && rt->is_lambda;
+                const int32_t fo = in.meta.frame_off;
+                // The emitter's natural home for this def ([lo, hi); lo == 0:
+                // none). Mirrors where each emit path stores the result.
+                int64_t lo = 0;
+                bool ordinary_load = false;
+                if (two) {
+                    switch (in.op) {
+                    case ThinOp::ConstStringRef: lo = fo; break;
+                    case ThinOp::StringDecrypt:  lo = in.meta.data_temp_off != 0 ? fo : 0; break;
+                    case ThinOp::LoadFrame:
+                        if (in.src1 == 0) { lo = fo; ordinary_load = true; }
+                        else if (rooted_lambda_home(in, rt)) lo = fo;
+                        break;
+                    case ThinOp::Move:
+                        lo = rt->is_slice ? fo : 0; break;
+                    default:
+                        lo = (is_call_op(in.op) && (rt->is_slice || rooted_lambda_home(in, rt))) ? fo : 0;
+                        break;
+                    }
+                    // lo == 0: the private 16-byte emitter pair home (step 1).
+                    if (lo != 0) {
+                        if (!ordinary_load) write(lo, 16, d);          // a pin rewrites its slot
+                        if (!lambda_gc && !overlaps_gc_root(lo, lo + 16))
+                            defs.push_back({d, p, lo, lo + 16, true});
+                    }
+                    continue;
+                }
+                if (in.op != ThinOp::IndexAddr && fo != 0) {
+                    lo = fo;
+                    ordinary_load = in.op == ThinOp::LoadFrame && in.src1 == 0;
+                }
+                if (lo != 0) {
+                    if (!ordinary_load) write(lo, 8, d);
+                    if (!lambda_gc && !overlaps_gc_root(lo, lo + 8))
+                        defs.push_back({d, p, lo, lo + 8, false});
+                } else {
+                    const bool fp = rt && rt->is_float() && !result_in_rax(in.op);
+                    reg_only.push_back({d, p, fp});
+                }
+            }
+            const Pos tp{b, uint32_t(blk.instrs.size())};
+            use(blk.term.cond, tp, false);
+            use(blk.term.ret, tp, is_pair_type(thf.ret_type));
+        }
+
+        // 3. Write index (bounded cost on untrusted, arbitrarily long
+        //    functions): narrow writes are listed per 8-byte granule in program
+        //    order; wide writes (big aggregate copies) per block plus a sorted
+        //    union for whole-function queries.
+        constexpr int64_t kWideGranules = 8;
+        struct WRef { uint32_t b, i; VReg by; int64_t lo, hi; };
+        auto gran = [](int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); };
+        std::unordered_map<int64_t, std::vector<WRef>> by_gran;
+        std::vector<std::vector<WRef>> wide_in_block(thf.blocks.size());
+        std::vector<std::pair<int64_t, int64_t>> wide_union;
+        for (uint32_t b = 0; b < writes.size(); ++b)
+            for (const auto& w : writes[b]) {
+                const FrameRange& r = w.second;
+                WRef ref{b, w.first, r.by, r.lo, r.hi};
+                const int64_t g0 = gran(r.lo), g1 = gran(r.hi - 1);
+                if (g1 - g0 >= kWideGranules) {
+                    wide_in_block[b].push_back(ref);
+                    wide_union.push_back({r.lo, r.hi});
+                } else {
+                    for (int64_t g = g0; g <= g1; ++g) by_gran[g].push_back(ref);
+                }
+            }
+        std::sort(wide_union.begin(), wide_union.end());
+        {
+            std::vector<std::pair<int64_t, int64_t>> m;
+            for (const auto& r : wide_union) {
+                if (!m.empty() && r.first <= m.back().second) m.back().second = std::max(m.back().second, r.second);
+                else m.push_back(r);
+            }
+            wide_union.swap(m);
+        }
+        auto ov = [](const WRef& w, int64_t lo, int64_t hi) { return w.lo < hi && lo < w.hi; };
+        // A write (not a pin of `self`) overlapping [lo,hi) in block b at an
+        // index strictly inside (after, before)?
+        auto overlap_in = [&](VReg self, uint32_t b, uint32_t after, uint32_t before, int64_t lo, int64_t hi) {
+            for (int64_t g = gran(lo); g <= gran(hi - 1); ++g) {
+                auto it = by_gran.find(g);
+                if (it == by_gran.end()) continue;
+                const auto& v = it->second;   // program order
+                auto first = std::lower_bound(v.begin(), v.end(), std::make_pair(b, after + 1),
+                    [](const WRef& w, const std::pair<uint32_t, uint32_t>& k) {
+                        return w.b < k.first || (w.b == k.first && w.i < k.second); });
+                for (auto q = first; q != v.end() && q->b == b && q->i < before; ++q)
+                    if (q->by != self && ov(*q, lo, hi)) return true;
+            }
+            const auto& wv = wide_in_block[b];
+            auto first = std::lower_bound(wv.begin(), wv.end(), after + 1,
+                [](const WRef& w, uint32_t k) { return w.i < k; });
+            for (auto q = first; q != wv.end() && q->i < before; ++q)
+                if (ov(*q, lo, hi)) return true;
+            return false;
+        };
+        // ... anywhere in the function (a value live across blocks)?
+        auto overlap_anywhere = [&](VReg self, int64_t lo, int64_t hi) {
+            for (int64_t g = gran(lo); g <= gran(hi - 1); ++g) {
+                auto it = by_gran.find(g);
+                if (it == by_gran.end()) continue;
+                for (const WRef& w : it->second)
+                    if (w.by != self && ov(w, lo, hi)) return true;
+            }
+            auto q = std::upper_bound(wide_union.begin(), wide_union.end(),
+                                      std::make_pair(hi, std::numeric_limits<int64_t>::min()));
+            return q != wide_union.begin() && std::prev(q)->second > lo;
+        };
+
+        // 4. Private homes (F121).
+        for (const Def& d : defs) {
+            if (private_home.count(d.v)) continue;
+            std::vector<Pos> us;
+            if (auto ui = uses.find(d.v); ui != uses.end()) us = ui->second;
+            if (d.two) if (auto u2 = uses.find(d.v + 1); u2 != uses.end())
+                us.insert(us.end(), u2->second.begin(), u2->second.end());
+            bool cross_block = false, any = false; uint32_t last = 0;
+            for (const Pos& u : us) {
+                if (u.b != d.at.b || u.i <= d.at.i) { cross_block = true; break; }
+                last = std::max(last, u.i); any = true;
+            }
+            const bool conflict = cross_block ? overlap_anywhere(d.v, d.lo, d.hi)
+                                              : (any && overlap_in(d.v, d.at.b, d.at.i, last, d.lo, d.hi));
+            if (conflict) private_home[d.v] = alloc(d.two ? 16 : 8);
+        }
+
+        // 5. Scalar homes (F22): a register-only result stays only in rax /
+        //    xmm0 when its sole consumer is the very next instruction and that
+        //    instruction reads it FIRST (before anything else is loaded into
+        //    rax / xmm0). Mirrors each op's operand load order below.
+        auto safe_next_use = [&](const RegOnly& r) -> bool {
+            auto ui = uses.find(r.v);
+            if (ui == uses.end()) return true;                  // unused
+            const ThinBlock& blk = thf.blocks[r.at.b];
+            for (const Pos& u : ui->second)
+                if (u.b != r.at.b || u.i != r.at.i + 1) return false;
+            const VReg v = r.v;
+            if (r.at.i + 1 == blk.instrs.size())                // the terminator
+                return (blk.term.kind == TermKind::Branch && !r.fp && blk.term.cond == v) ||
+                       (blk.term.kind == TermKind::Return && blk.term.ret == v &&
+                        !thf.frame.returns_struct_by_ptr && thf.ret_type &&
+                        !is_pair_type(thf.ret_type) && thf.ret_type->is_float() == r.fp);
+            const ThinInstr& nx = blk.instrs[r.at.i + 1];
+            for (VReg a : nx.args) if (a == v) return false;
+            if (nx.op == ThinOp::CopyBytes) return !r.fp && nx.dst == v && nx.src2 != v;
+            if (nx.dst == v) return false;                      // redefined in place
+            if (r.fp) {
+                switch (nx.op) {
+                case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul:
+                case ThinOp::FDiv: case ThinOp::FMod: case ThinOp::Cmp:
+                    return nx.src1 == v;                        // lhs -> xmm0 first
+                case ThinOp::StoreFrame: case ThinOp::StoreAddr:
+                    return nx.src1 == v && nx.src2 != v;        // the address goes through rax
+                case ThinOp::Move: case ThinOp::Cast: case ThinOp::StructLitInit:
+                case ThinOp::ArrayLitInit: case ThinOp::StoreGlobal:
+                    return nx.src1 == v && nx.src2 != v;
+                default: return false;
+                }
+            }
+            switch (nx.op) {
+            case ThinOp::LoadFrame:   return nx.src1 == v;
+            case ThinOp::StoreFrame:  return nx.src2 != 0 ? (nx.src2 == v && nx.src1 != v) : nx.src1 == v;
+            case ThinOp::StoreAddr:
+            case ThinOp::IndexAddr:   return nx.src2 == v && nx.src1 != v;
+            case ThinOp::BoundsCheck: return nx.src1 == v && nx.src2 != v;
+            case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::And:
+            case ThinOp::Or: case ThinOp::Xor: case ThinOp::Shl: case ThinOp::Shr:
+            case ThinOp::Div: case ThinOp::Mod: case ThinOp::Cmp:
+            case ThinOp::LAnd: case ThinOp::LOr: case ThinOp::DivOverflowCheck:
+                return nx.src1 == v;                            // src1 is loaded first
+            case ThinOp::Move: case ThinOp::Cast: case ThinOp::Neg: case ThinOp::Not:
+            case ThinOp::BitNot: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+            case ThinOp::StoreGlobal: case ThinOp::Throw:
+                return nx.src1 == v && nx.src2 != v;
+            default: return false;
+            }
+        };
+        for (const RegOnly& r : reg_only)
+            if (!scalar_home_slot.count(r.v) && !private_home.count(r.v) && !safe_next_use(r))
+                scalar_home_slot[r.v] = alloc(8);
+
+        // rsp must stay 16-byte aligned at the body parity: round the
+        // emitter area (8-byte homes can leave it at 8 mod 16).
+        next = (next + 15) & ~int64_t(15);
+        if (next > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
+        // Measured from the LOWERED frame, so frame_size_eff() (the prologue's
+        // `sub rsp`) also covers a save slot folded below it above.
+        emitter_home_bytes = int32_t(next - lowered);
+    }
+    // Store {rax, rdx} (a just-produced pair) to dst's home and mark dst/dst+1
+    // frame-backed. `lowering_off` is a lowering-provided 16-byte slice home
+    // (0 = none / not trusted): it takes precedence over the emitter slot.
+    void home_pair_dst(VReg dst, const Type* ty, int32_t lowering_off) {
+        if (dst == 0) return;
+        int32_t off = lowering_off;
+        if (off == 0) {
+            auto it = pair_home_slot.find(dst);
+            if (it == pair_home_slot.end())
+                throw std::runtime_error("emit_x64: internal: pair result v" + std::to_string(dst) +
+                                         " has no planned frame home");
+            off = it->second;
+        }
+        e.store_reg_mem(Reg::rbp, off, Reg::rax);
+        e.store_reg_mem(Reg::rbp, off + 8, Reg::rdx);
+        vregs[dst].frame_off = off;      vregs[dst].type = ty;
+        vregs[dst + 1].frame_off = off + 8; vregs[dst + 1].type = ty;
+    }
+    int32_t frame_size_eff() const { return thf.frame.frame_size + emitter_home_bytes; }
+
+    // Runs right after every instruction's emit: store a just-defined value
+    // to its planned private home (F121) or scalar home (F22) and make that
+    // home the VReg's canonical location. Every def of the VReg stores there,
+    // so the home is valid at every join. r11 is the copy scratch (it never
+    // carries a value across instructions); rax / xmm0 / rdx are untouched.
+    void home_after_def(const ThinInstr& in) {
+        if (!defines_value(in) || !produces_value(in.op)) return;
+        const VReg d = in.dst;
+        int32_t home = 0;
+        if (auto pit = private_home.find(d); pit != private_home.end()) home = pit->second;
+        else if (auto sit = scalar_home_slot.find(d); sit != scalar_home_slot.end()) home = sit->second;
+        if (home == 0) return;
+        if (ra_in_reg(d)) return;   // register-resident: no frame slot to alias
+        auto vit = vregs.find(d);
+        if (vit == vregs.end()) return;
+        const Type* ty = vit->second.type;
+        if (is_pair_type(ty) && !result_in_rax(in.op)) {
+            const int32_t cur = vit->second.frame_off;   // the pair's {word0, word1} home
+            if (cur == 0) return;                  // a later use fails closed
+            load_word_to(Reg::r11, cur);
+            e.store_reg_mem(Reg::rbp, home, Reg::r11);
+            load_word_to(Reg::r11, cur + 8);
+            e.store_reg_mem(Reg::rbp, home + 8, Reg::r11);
+            vregs[d].frame_off = home;
+            vregs[d + 1].frame_off = home + 8;
+            vregs[d + 1].type = ty;
+            return;
+        }
+        const bool fp = ty && ty->is_float() && !result_in_rax(in.op);
+        if (fp && xmm0_vreg == d) {
+            store_xmm0_to_rbp(e, home, ty);
+        } else if (!fp && rax_vreg == d) {
+            store_rax_to_rbp(e, home);
+        } else {
+            int32_t cur = vit->second.frame_off;
+            if (ra && ra->enabled) { int32_t ro = ra_frame_off(d); if (ro != 0 && !is_emitter_slot(cur)) cur = ro; }
+            if (cur == 0) return;                  // a later use fails closed
+            load_word_to(Reg::r11, cur);
+            e.store_reg_mem(Reg::rbp, home, Reg::r11);
+        }
+        vregs[d].frame_off = home;
+    }
+
+    // ─── stack probes (TC43) ───
+    // A JIT frame (up to THIN_MAX_FRAME_BYTES plus emitter homes) or a large
+    // call-argument stash (struct-by-value copies) can be far bigger than one
+    // page. Allocating it with a single `sub rsp` and then touching its
+    // lowest address first jumps OVER the stack guard page: on a Windows
+    // reserve-only stack that is an access violation on uncommitted memory
+    // (no stack growth), and on a pthread / coroutine stack with a one-page
+    // guard it is a "stack clash" write into whatever mapping lies below.
+    // Like -fstack-clash-protection, a large allocation moves rsp down ONE
+    // PAGE AT A TIME and reads [rsp] after each step, so every touch is at
+    // most one page below the previous one (the guard page is always hit
+    // first), rsp never points more than a page past the last touch, and
+    // nothing below rsp is ever read (older Linux kernels refuse to grow a
+    // main-thread stack for a fault far below rsp). 4096-byte steps leave the
+    // emitter's rsp-parity tracker unchanged.
+    //
+    // Thresholds: a frame up to kFrameProbeMin and a stash up to
+    // kStashProbeMin are not probed. Their sum plus the small fixed rsp uses
+    // that follow without a probe (a trap-stub / helper call frame, the
+    // callee's return-address push) stays well under one page, so the first
+    // touch below an unprobed frame + unprobed stash is still within one page
+    // of the frame's own `push rbp`. A probed frame ends with a read of its
+    // lowest word; a probed stash starts with a read of [rsp] (the frame's
+    // lowest word, within kFrameProbeMin of a touched address).
+    static constexpr int32_t kStackProbePage = 4096;
+    static constexpr int32_t kFrameProbeMin = 2048;
+    static constexpr int32_t kStashProbeMin = 1024;
+    void stack_probe_rsp() {                          // test dword [rsp], eax  (85 04 24)
+        e.byte(0x85); e.byte(0x04); e.byte(0x24);
+    }
+    // sub rsp, bytes — in page steps with a read of [rsp] after each step.
+    void sub_rsp_probed(int32_t bytes) {
+        int32_t rem = bytes;
+        while (rem > kStackProbePage) {
+            e.sub_reg_imm32(Reg::rsp, kStackProbePage);
+            stack_probe_rsp();
+            rem -= kStackProbePage;
+        }
+        e.sub_reg_imm32(Reg::rsp, rem);
+        stack_probe_rsp();
+    }
+    // `sub rsp, bytes` for an argument stash inside the body; probed when
+    // large. (The probes only read memory and set flags: rax/rcx survive.)
+    void sub_rsp_stash(int32_t bytes) {
+        if (bytes <= kStashProbeMin) { e.sub_reg_imm32(Reg::rsp, bytes); return; }
+        stack_probe_rsp();            // bridge: the frame's lowest word
+        sub_rsp_probed(bytes);
+    }
+
     void emit_prologue() {
         e.push(Reg::rbp);
         e.mov_reg_reg(Reg::rbp, Reg::rsp);
-        e.sub_reg_imm32(Reg::rsp, thf.frame.frame_size);
+        const int32_t frame = frame_size_eff();
+        if (frame > kFrameProbeMin) sub_rsp_probed(frame);
+        else                        e.sub_reg_imm32(Reg::rsp, frame);
         e.store_reg_mem(Reg::rbp, thf.frame.rbx_save_offset, Reg::rbx);
         // Stage 3: save additional callee-saved registers used by the regalloc.
         // rbx is already saved above; skip it. The save offsets are in
@@ -745,7 +1681,26 @@ struct EmitCtx {
         // volatile + free here (no value live yet).
         emit_gc_frame_record_prologue();
     }
+    // X64Emitter tracks rsp parity linearly in emission order. An inline
+    // epilogue's `mov rsp,rbp; pop rbp` leaves the tracker at the caller's
+    // parity, but the code laid out after the RET / tail JMP is only reachable
+    // through jumps from body parity. Without a reset every trap emitted after
+    // an early return would size its call frame from the wrong parity and call
+    // the trap stub with rsp misaligned. X64Emitter has no setter, so restore
+    // the tracker with DEAD bytes placed right after the unconditional transfer
+    // (never executed): `mov rsp,rbp` (tracker := 0) and, for a non-zero body
+    // parity, `sub rsp, 16-parity`.
+    void restore_parity_after_transfer(uint8_t want) {
+        if (e.rsp_mod16() == want) return;
+        e.mov_reg_reg(Reg::rsp, Reg::rbp);
+        if (want != 0) e.sub_reg_imm32(Reg::rsp, int32_t((16 - want) & 15));
+    }
     void emit_epilogue() {
+        const uint8_t body_parity = e.rsp_mod16();
+        emit_epilogue_body();
+        restore_parity_after_transfer(body_parity);
+    }
+    void emit_epilogue_body() {
         // Precise GC: unlink this frame's record BEFORE tearing down the frame
         // (the record lives in this frame). Uses r11 (NOT rax, which holds the
         // i64 return value at every exit).
@@ -763,6 +1718,16 @@ struct EmitCtx {
         e.pop(Reg::rbp);
         e.ret();
     }
+
+    // Parameters are NOT addressable as VRegs (RC39 / F21 / F23 / F26; same
+    // as emit_arm64): IR reads a parameter with a LoadFrame of its slot,
+    // which is all the lowering ever emits. The legacy "parameter words are
+    // VRegs 1..N" seeding let a use of an UNDEFINED VReg whose number matched
+    // a parameter (a pass/lowering bug, or loaded IR) silently read the
+    // script-chosen argument — a scalar used as an address, or a {ptr, len}
+    // pair forged from two scalar parameters — instead of failing closed.
+    // Such a use now reaches load_*_vreg's "no home" compile error. The
+    // parameter SPILL itself is unconditional.
 
     // ─── param spill (mirrors compile_func's word-indexed spill_word) ───
     void emit_param_spills() {
@@ -810,17 +1775,14 @@ struct EmitCtx {
             param_word = 1;
         }
 
-        // Build the VReg->frame_off map from params. VReg numbering: 1-indexed,
-        // scalar/float = 1 VReg, slice = 2 VRegs, struct = 0 VRegs.
-        uint32_t next_vreg = 1;
+        // Spill every parameter word to its frame slot (no VReg is seeded).
         for (const auto& p : thf.frame.params) {
             const Type* pt = p.ty;
             if (pt == nullptr) continue;  // skip the __struct_ret_ptr sentinel
             bool is_struct = is_registered_struct(pt, structs());
             if (is_struct) {
                 // struct param: spill ceil(size/8) words with last-word byte trimming
-                auto sit = structs()->find(pt->struct_name);
-                int32_t struct_bytes = (sit != structs()->end()) ? sit->second.size : words_for_type(pt, structs()) * 8;
+                const int32_t struct_bytes = registered_struct_size(pt);
                 int32_t wcount = words_for_type(pt, structs());
                 int32_t byte_pos = 0;
                 for (int w = 0; w < wcount; ++w) {
@@ -842,18 +1804,10 @@ struct EmitCtx {
             } else if (pt && (pt->is_slice || pt->is_lambda)) {
                 spill_word(param_word, p.off, nullptr);
                 spill_word(param_word + 1, p.off + 8, nullptr);
-                // record the lambda/slice's two VRegs
-                vregs[next_vreg] = {p.off, pt};
-                vregs[next_vreg + 1] = {p.off + 8, pt};
-                next_vreg += 2;
             } else if (pt && pt->is_float()) {
                 spill_word(param_word, p.off, pt);
-                vregs[next_vreg] = {p.off, pt};
-                next_vreg += 1;
             } else {
                 spill_word(param_word, p.off, nullptr);
-                vregs[next_vreg] = {p.off, pt};
-                next_vreg += 1;
             }
             param_word += words_for_type(pt, structs());
         }
@@ -881,13 +1835,28 @@ struct EmitCtx {
     // Returns the total word count; fills `slot0` per logical arg into `op_slots`.
     // When `ret_struct` is true, args[0] is the hidden return-dest encoding (not a
     // real operand) and is skipped — the caller decodes it separately.
-    struct CallArg { VReg vreg; const Type* ty; int32_t slot0; int words; bool is_struct; int32_t struct_frame_off; };
+    // vreg2: a two-word (slice/lambda) operand's SECOND word as it appears in
+    // the flattened args[] (normally vreg+1; a pass such as copyprop may have
+    // renamed it to another VReg holding the same word).
+    struct CallArg { VReg vreg; const Type* ty; int32_t slot0; int words; bool is_struct; int32_t struct_frame_off; VReg vreg2 = 0; };
     std::vector<CallArg> build_call_args(const ThinInstr& in, bool ret_struct) {
         std::vector<CallArg> ops;
         int32_t next_slot = 0;
+        // A non-struct-returning CallNative carries the LOGICAL NativeSig
+        // params in arg_types (one per param: a slice param is ONE entry) while
+        // args[] stays flattened by placement word (a slice is two words). Walk
+        // the two with separate cursors in that case; indexing arg_types by the
+        // placement word misaligned every operand after a slice (an f64 after
+        // a slice was typed nullptr and passed in an integer register).
+        const bool logical_types = in.op == ThinOp::CallNative && !ret_struct &&
+                                   in.arg_types.size() != in.args.size();
+        size_t ti = 0;
         for (size_t i = ret_struct ? 1 : 0; i < in.args.size(); ++i) {
             VReg v = in.args[i];
-            const Type* ty = i < in.arg_types.size() ? in.arg_types[i] : nullptr;
+            const Type* ty = logical_types
+                ? (ti < in.arg_types.size() ? in.arg_types[ti] : nullptr)
+                : (i < in.arg_types.size() ? in.arg_types[i] : nullptr);
+            ++ti;
             int32_t afo = i < in.arg_frame_offs.size() ? in.arg_frame_offs[i] : -1;
             if (v == 0 && afo != -1) {
                 // struct-by-value: vreg sentinel + frame offset
@@ -896,7 +1865,8 @@ struct EmitCtx {
                 next_slot += w;
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 // slice/lambda: 2 words (ptr/slot at this vreg, len/env_ptr at next vreg)
-                ops.push_back({v, ty, next_slot, 2, false, -1});
+                ops.push_back({v, ty, next_slot, 2, false, -1,
+                               i + 1 < in.args.size() ? in.args[i + 1] : VReg(v + 1)});
                 next_slot += 2;
                 ++i;  // consume the len/env_ptr VReg too
             } else {
@@ -915,9 +1885,118 @@ struct EmitCtx {
     // `ret_struct` is false. The handle word (for indirect calls) is stashed at
     // [rsp+stash_size] (the first 8 bytes of the Win64 shadow space) if
     // `is_indirect`.
+    // Win64 aggregate classification: only 1/2/4/8-byte aggregates travel in
+    // a register (arguments) / RAX (results); every other size is passed by
+    // reference to a caller-owned copy / returned through a hidden pointer.
+    int32_t registered_struct_size(const Type* t) const {
+        if (!is_registered_struct(t, structs())) return 0;
+        return structs()->find(t->struct_name)->second.size;
+    }
+    static bool win64_reg_sized(int32_t sz) { return sz == 1 || sz == 2 || sz == 4 || sz == 8; }
+    bool native_struct_ret_in_rax(const ThinInstr& in) const {
+        return in.op == ThinOp::CallNative && call_returns_struct_by_ptr(in.ret_type) &&
+               win64_reg_sized(registered_struct_size(in.ret_type));
+    }
+
+    // Native (host C ABI = Win64) argument marshalling. Layout of the call
+    // frame (rsp at the call):
+    //   [rsp, +32)                         shadow (home) space, owned by callee
+    //   [rsp+32, +8*(n_phys-4))            stack arguments 5.. (physical slots)
+    //   [rsp+S0, +8*n)                     the logical-word stash
+    // The stash lives ABOVE the shadow + stack-arg area so a by-reference
+    // aggregate copy can never be overwritten by the callee's home-space
+    // spills. A registered struct whose size is not 1/2/4/8 is passed as ONE
+    // physical slot holding the address of its stash copy (the Win64 hidden
+    // pointer; the callee may modify the caller-owned copy); a 1/2/4/8-byte
+    // struct is passed by value in one slot. A struct result of size
+    // 1/2/4/8 comes back in RAX (no hidden pointer, see emit_call); any other
+    // size takes the hidden destination pointer in physical slot 0.
+    void emit_native_arg_stash(const ThinInstr& in, std::vector<CallArg>& ops,
+                               bool ret_struct, VReg hidden_dest_vreg, int32_t hidden_dest_off) {
+        const bool hidden = ret_struct && !native_struct_ret_in_rax(in);
+        const int base_word = hidden ? 1 : 0;
+        int n = base_word;
+        for (auto& op : ops) n += op.words;
+        struct Phys { int word; bool by_ref; bool is_float; bool is_f64; };
+        std::vector<Phys> phys;
+        if (hidden) phys.push_back({0, false, false, false});
+        for (auto& op : ops) {
+            const int w0 = base_word + op.slot0;
+            if (op.is_struct) {
+                const int32_t sz = registered_struct_size(op.ty);
+                if (sz <= 0) throw std::runtime_error("emit_x64: native struct argument of unknown layout");
+                phys.push_back({w0, !win64_reg_sized(sz), false, false});
+            } else if (op.words == 2) {
+                phys.push_back({w0, false, false, false});
+                phys.push_back({w0 + 1, false, false, false});
+            } else if (op.ty && op.ty->is_float()) {
+                phys.push_back({w0, false, true, op.ty->prim == Prim::F64});
+            } else {
+                phys.push_back({w0, false, false, false});
+            }
+        }
+        const int n_phys = int(phys.size());
+        const int32_t S0 = 32 + std::max(0, n_phys - 4) * 8;
+        const int32_t stash_size = n * 8;
+        const int32_t total = e.win64_call_frame_size(S0 + stash_size);
+        sub_rsp_stash(total);
+        if (hidden) {
+            if (hidden_dest_vreg != 0) load_int_vreg(hidden_dest_vreg);
+            else e.lea_reg_mem_disp(Reg::rax, Reg::rbp, hidden_dest_off);
+            e.store_reg_mem(Reg::rsp, S0, Reg::rax);
+            rax_vreg = 0;
+        }
+        for (auto& op : ops) {
+            const int32_t off = S0 + (base_word + op.slot0) * 8;
+            if (op.is_struct) {
+                copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, registered_struct_size(op.ty));
+                rax_vreg = 0;
+            } else if (op.words == 2) {
+                load_pair_arg(op.vreg, op.vreg2);
+                e.store_reg_mem(Reg::rsp, off, Reg::rax);
+                e.store_reg_mem(Reg::rsp, off + 8, Reg::rdx);
+            } else if (op.ty && op.ty->is_float()) {
+                load_float_vreg(op.vreg);
+                if (op.ty->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, off, Xmm::xmm0);
+                else e.movss_mem_xmm(Reg::rsp, off, Xmm::xmm0);
+            } else {
+                load_int_vreg(op.vreg);
+                e.store_reg_mem(Reg::rsp, off, Reg::rax);
+            }
+        }
+        static const Reg int_regs[4] = {Reg::rcx, Reg::rdx, Reg::r8, Reg::r9};
+        static const Xmm flt_regs[4] = {Xmm::xmm0, Xmm::xmm1, Xmm::xmm2, Xmm::xmm3};
+        // Stack arguments first (they go through rax), then the registers.
+        for (int p = 4; p < n_phys; ++p) {
+            const int32_t src = S0 + phys[size_t(p)].word * 8;
+            if (phys[size_t(p)].by_ref) e.lea_reg_mem_disp(Reg::rax, Reg::rsp, src);
+            else e.load_reg_mem(Reg::rax, Reg::rsp, src);
+            e.store_reg_mem(Reg::rsp, 32 + (p - 4) * 8, Reg::rax);
+        }
+        for (int p = 0; p < n_phys && p < 4; ++p) {
+            const Phys& ph = phys[size_t(p)];
+            const int32_t src = S0 + ph.word * 8;
+            if (ph.by_ref) {
+                e.lea_reg_mem_disp(int_regs[p], Reg::rsp, src);
+            } else if (ph.is_float) {
+                if (ph.is_f64) e.movsd_xmm_mem(flt_regs[p], Reg::rsp, src);
+                else e.movss_xmm_mem(flt_regs[p], Reg::rsp, src);
+            } else {
+                e.load_reg_mem(int_regs[p], Reg::rsp, src);
+            }
+        }
+        rax_vreg = 0;
+        last_call_total = total;
+        last_call_stash_size = S0;
+    }
+
     void emit_call_arg_stash(const ThinInstr& in, std::vector<CallArg>& ops,
                              bool ret_struct, VReg hidden_dest_vreg,
                              int32_t hidden_dest_off, bool is_indirect) {
+        if (in.op == ThinOp::CallNative) {
+            emit_native_arg_stash(in, ops, ret_struct, hidden_dest_vreg, hidden_dest_off);
+            return;
+        }
         int n = 0;
         for (auto& op : ops) n += op.words;
         if (ret_struct) n += 1;  // word 0 = hidden dest ptr
@@ -939,7 +2018,8 @@ struct EmitCtx {
 
         // For indirect calls: the handle was already validated and is in rax
         // ( BEFORE this stash). Store it at [rsp+stash_size] right after sub rsp.
-        e.sub_reg_imm32(Reg::rsp, total);
+        // (The probes only read memory and set flags: rax/rcx survive.)
+        sub_rsp_stash(total);
         if (is_indirect) {
             e.byte(0x48); e.byte(0x89); e.byte(0x84); e.byte(0x24); e.imm32(stash_size);
         }
@@ -963,13 +2043,23 @@ struct EmitCtx {
         for (auto& op : ops) {
             int32_t off = word_offset + op.slot0 * 8;
             if (op.is_struct) {
-                // struct-by-value: copy bytes from the frame slot to [rsp+off]
-                auto sit = structs()->find(op.ty->struct_name);
-                int32_t sz = (sit != structs()->end()) ? sit->second.size : op.words * 8;
-                copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
+                // struct-by-value: copy bytes from the frame slot to [rsp+off].
+                // The copy must fit the op.words stash words reserved above
+                // (words_for_type of the same type); a struct-sentinel operand
+                // whose type is not a registered by-value struct (TC5: e.g. an
+                // opaque handle type naming a registered struct in loaded IR)
+                // is malformed -> fail closed. A REGISTERED empty struct
+                // (layout size 0, which sema accepts by value) is legal: it
+                // takes 0 stash words and copies nothing (RV7: size 0 is not
+                // "unregistered").
+                const int32_t sz = registered_struct_size(op.ty);
+                if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
+                    (int64_t(sz) + 7) / 8 > op.words)
+                    throw std::runtime_error("emit_x64: struct argument of unknown layout");
+                if (sz > 0) copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
             } else if (op.words == 2) {
                 // slice: materialize {rax=ptr, rdx=len}, store both
-                load_slice_vreg(op.vreg);
+                load_pair_arg(op.vreg, op.vreg2);
                 e.store_reg_mem(Reg::rsp, off, Reg::rax);
                 e.store_reg_mem(Reg::rsp, off + 8, Reg::rdx);
             } else if (op.ty && op.ty->is_float()) {
@@ -998,8 +2088,7 @@ struct EmitCtx {
                 // Red 7: a keyed caller's indirect call may hold an intra or
                 // cross-module handle. emit_keyed_indirect_resolve_thin branches
                 // on bit 63 at runtime.
-                if (ctx.module_dispatch_records_base != 0 &&
-                    ctx.module_handle_records_base != 0) {
+                if (keyed_cross_handle_dispatch()) {
                     emit_keyed_indirect_resolve_thin(stash_size);
                 } else {
                     e.load_reg_mem(Reg::rax, Reg::rsp, stash_size);
@@ -1063,7 +2152,7 @@ struct EmitCtx {
         if (name.empty() || !in.ret_type || in.arg_types.empty()) {
             if (non_serializable_reason.empty())
                 non_serializable_reason = "native call has no complete symbolic NativeSig binding";
-            e.mov_reg_imm64(Reg::rax, int64_t(target));
+            mov_imm64(Reg::rax, int64_t(target));
         } else {
             e.mov_reg_native(Reg::rax, name);
             PendingNative pn;
@@ -1132,6 +2221,19 @@ struct EmitCtx {
             return;
         }
         e.load_reg_mem(Reg::rax, Reg::rsp, last_call_stash_size);  // reload handle
+        // The x86 IR backend has no cross-module handle dispatch. A bit-63
+        // (`&mod::fn`) handle would otherwise index THIS module's table at
+        // dispatch + (mod_id << 35) + slot*8 (2^66 wraps) and call whatever is
+        // there; with an intra allowlist the guard already traps it, but the
+        // opt-in no-allowlist configuration has no guard. Fail closed.
+        {
+            Label ok = e.alloc_label();
+            e.byte(0x48); e.byte(0x0F); e.byte(0xBA); e.byte(0xE0); e.byte(0x3F);  // bt rax, 63
+            e.jcc(Cond::ae, ok);                                                  // bit clear -> intra
+            emit_trap(int(TrapReason::BadCallTarget),
+                      "cross-module fn handles are not supported by the x86 IR backend");
+            e.bind(ok);
+        }
         e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
         e.lea_reg_mem_sib(Reg::r11, Reg::r11, Reg::rax, 3);  // lea r11, [r11 + rax*8]
         e.load_reg_mem(Reg::r11, Reg::r11, 0);                // mov r11, [r11]
@@ -1158,6 +2260,9 @@ struct EmitCtx {
             gc_map = std::make_shared<gc::GcFrameMap>();
         }
 
+        // Reserve the emitter-owned value homes (extends the prologue's frame;
+        // enforces the frame ceiling).
+        plan_frame();
         // prologue
         emit_prologue();
         // param spills + VReg map init
@@ -1181,7 +2286,12 @@ struct EmitCtx {
         // walk blocks in order
         for (size_t bi = 0; bi < thf.blocks.size(); ++bi) {
             const ThinBlock& blk = thf.blocks[bi];
-            e.bind(block_labels[blk.id]);
+            e.bind(label_for(blk.id, "block"));
+            // A block is entered only by a jump (every block ends in an
+            // explicit terminator), so nothing produced into rax / xmm0 by the
+            // previously LAID-OUT block is live here.
+            rax_vreg = 0;
+            xmm0_vreg = 0;
             // Tail-call emission unit: a block whose FINAL instruction is a
             // CallScript marked is_tail_call with a Return terminator. The
             // tailcall IR pass marks such a call and leaves the Return (ret ==
@@ -1216,6 +2326,7 @@ struct EmitCtx {
                     continue;
                 }
                 emit_instr(in);
+                home_after_def(in);
             }
             if (!tail_unit_emitted)
                 emit_term(blk.term);
@@ -1254,6 +2365,9 @@ struct EmitCtx {
             for (const auto& af : e.abs_fixups()) guarded.imm64_offsets.insert(af.code_offset);
             for (const auto& nf : e.native_fixups()) guarded.imm64_offsets.insert(nf.code_offset);
             PeepholeCtx pctx{ e.code, e.resolved_labels_view(), std::move(guarded) };
+            // Instruction-boundary list: SmartImm rewrites only real literal
+            // mov sites, never a misaligned byte match.
+            pctx.literal_imm64_sites = &imm64_literal_sites;
             auto pipeline = make_stage1_pipeline();
             pipeline.run_all(pctx);
         }
@@ -1276,15 +2390,15 @@ struct EmitCtx {
     void emit_term(const ThinTerm& term) {
         switch (term.kind) {
         case TermKind::Jmp:
-            e.jmp(block_labels[term.target]);
+            e.jmp(label_for(term.target, "jump target"));
             break;
         case TermKind::Branch: {
             // test cond vreg; jcc to true/false targets
             load_int_vreg(term.cond);
             e.cmp_reg_imm32(Reg::rax, 0);
             // cond true -> target; cond false -> false_target
-            e.jcc(Cond::ne, block_labels[term.target]);  // if true, jump to true-target
-            e.jmp(block_labels[term.false_target]);       // else jump to false-target
+            e.jcc(Cond::ne, label_for(term.target, "branch target"));  // if true, jump to true-target
+            e.jmp(label_for(term.false_target, "branch false target"));  // else jump to false-target
             break;
         }
         case TermKind::Return:
@@ -1334,7 +2448,7 @@ struct EmitCtx {
         switch (in.op) {
         // ── constants ──
         case ThinOp::ConstInt:
-            e.mov_reg_imm64(Reg::rax, in.imm.i);
+            mov_imm64(Reg::rax, in.imm.i);
             record_dst_rax(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
             break;
@@ -1342,11 +2456,11 @@ struct EmitCtx {
             if (in.meta.is_f32) {
                 float fv = float(in.imm.f);
                 uint32_t bits; std::memcpy(&bits, &fv, 4);
-                e.mov_reg_imm64(Reg::rax, int64_t(int32_t(bits)));
+                mov_imm64(Reg::rax, int64_t(int32_t(bits)));
                 e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movd xmm0,eax
             } else {
                 uint64_t bits; std::memcpy(&bits, &in.imm.f, 8);
-                e.mov_reg_imm64(Reg::rax, int64_t(bits));
+                mov_imm64(Reg::rax, int64_t(bits));
                 e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movq xmm0,rax
             }
             record_dst_rax(in.dst, in.meta.type);
@@ -1357,28 +2471,29 @@ struct EmitCtx {
             break;
         }
         case ThinOp::ConstBool:
-            e.mov_reg_imm64(Reg::rax, in.imm.i ? 1 : 0);
+            mov_imm64(Reg::rax, in.imm.i ? 1 : 0);
             record_dst_rax(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
             break;
         case ThinOp::ConstStringRef: {
             // slice ABI: rax=ptr (rodata base + addend), rdx=len
             e.mov_reg_imm64_external(Reg::rax, AbsFixup::FunctionRodataBase, in.meta.addend);
-            e.mov_reg_imm64(Reg::rdx, int64_t(in.meta.len));
+            mov_imm64(Reg::rdx, int64_t(in.meta.len));
             record_dst_rax(in.dst, in.meta.type);
-            if (in.meta.frame_off != 0 && in.dst != 0) {
-                e.store_reg_mem(Reg::rbp, in.meta.frame_off, Reg::rax);
-                e.store_reg_mem(Reg::rbp, in.meta.frame_off + 8, Reg::rdx);
-                vregs[in.dst].frame_off = in.meta.frame_off;
-                vregs[in.dst + 1].frame_off = in.meta.frame_off + 8;
-            }
+            // meta.frame_off (when set) is the lowering's 16-byte slice slot.
+            home_pair_dst(in.dst, in.meta.type, in.meta.frame_off);
             break;
         }
         case ThinOp::StringDecrypt: {
             // inline XOR decrypt into a temp frame slot, then yield {rax=ptr, rdx=len}
             // data_temp_off = decrypted-data buffer; frame_off = slice result slot
+            // (legacy form: data_temp_off == 0 -> frame_off IS the data buffer
+            // and the slice has no lowering slot; it must not be stored over
+            // the decrypted bytes).
             const int32_t data_off = in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off;
-            const int32_t slice_off = in.meta.frame_off;  // 0 if not frame-backed
+            const int32_t slice_off = in.meta.data_temp_off != 0 ? in.meta.frame_off : 0;
+            if (data_off >= 0 || int64_t(data_off) + int64_t(in.meta.len) > 0)
+                throw std::runtime_error("emit_x64: StringDecrypt data buffer is not inside the frame");
             const int64_t len = in.meta.len;
             const uint8_t key = uint8_t(in.imm.i);
             // r11 = enc source (rodata base + addend)
@@ -1404,7 +2519,7 @@ struct EmitCtx {
                 }
                 e.mov_reg_reg(Reg::rax, Reg::r10);
             } else {
-                e.mov_reg_imm64(Reg::rcx, len);
+                mov_imm64(Reg::rcx, len);
                 Label loop = e.alloc_label();
                 e.bind(loop);
                 e.byte(0x41); e.byte(0x8A); e.byte(0x03);
@@ -1422,19 +2537,12 @@ struct EmitCtx {
                 e.mov_reg_reg(Reg::rax, Reg::rbp);
                 e.sub_reg_imm32(Reg::rax, -data_off);
             }
-            e.mov_reg_imm64(Reg::rdx, len);
+            mov_imm64(Reg::rdx, len);
             record_dst_rax(in.dst, in.meta.type);
-            if (in.dst != 0) {
-                vregs[in.dst].type = in.meta.type;
-                // slice result is in {rax,rdx}; if frame-backed, store to slice_off
-                // (NOT data_off — that's the decrypted data buffer)
-                if (slice_off != 0) {
-                    e.store_reg_mem(Reg::rbp, slice_off, Reg::rax);
-                    e.store_reg_mem(Reg::rbp, slice_off + 8, Reg::rdx);
-                    vregs[in.dst].frame_off = slice_off;
-                    vregs[in.dst + 1].frame_off = slice_off + 8;
-                }
-            }
+            // slice result is in {rax,rdx}: home it at slice_off (the lowering's
+            // slot, NOT data_off — that's the decrypted data buffer) or in an
+            // emitter-owned slot.
+            home_pair_dst(in.dst, in.meta.type, slice_off);
             break;
         }
 
@@ -1452,12 +2560,9 @@ struct EmitCtx {
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 load_slice_vreg(in.src1);
                 record_dst_rax(in.dst, ty);
-                if (in.meta.frame_off != 0 && in.dst != 0) {
-                    e.store_reg_mem(Reg::rbp, in.meta.frame_off, Reg::rax);
-                    e.store_reg_mem(Reg::rbp, in.meta.frame_off + 8, Reg::rdx);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                    vregs[in.dst + 1].frame_off = in.meta.frame_off + 8;
-                }
+                // A slice Move's meta.frame_off is a lowering 16-byte home; a
+                // lambda Move's may be an 8-byte scalar spill slot (emitter home).
+                home_pair_dst(in.dst, ty, ty->is_slice ? in.meta.frame_off : 0);
             } else {
                 load_int_vreg(in.src1);
                 normalize_rax(ty);
@@ -1480,13 +2585,15 @@ struct EmitCtx {
                 base_reg = Reg::r11;
             }
             if (ty && ty->is_float()) {
-                if (base_reg == Reg::rbp) {
-                    if (ty->prim == Prim::F32) e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, load_off);
-                    else e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, load_off);
-                } else {
-                    if (ty->prim == Prim::F32) { e.byte(0xF3); e.byte(0x41); e.byte(0x0F); e.byte(0x10); e.byte(0x43); e.imm32(load_off); }
-                    else { e.byte(0xF2); e.byte(0x41); e.byte(0x0F); e.byte(0x10); e.byte(0x43); e.imm32(load_off); }
-                }
+                // movss/movsd xmm0, [base + disp32] via the emitter helpers
+                // (sse_mem: REX.B for r11 + ModRM mod=10 + disp32). The former
+                // hand-rolled bytes used ModRM 0x43 (mod=01, disp8) followed by a
+                // full imm32, so only the low displacement byte was used and the
+                // remaining three bytes executed as `add [rax], al` (mutating
+                // the loaded object / a lambda env's by-ref pointer) and
+                // swallowed the next instruction's prefix (16-byte movups spill).
+                if (ty->prim == Prim::F32) e.movss_xmm_mem(Xmm::xmm0, base_reg, load_off);
+                else e.movsd_xmm_mem(Xmm::xmm0, base_reg, load_off);
                 record_dst_rax(in.dst, ty);
                 if (in.src1 != 0 && in.meta.frame_off != 0) {
                     store_xmm0_to_rbp(e, in.meta.frame_off, ty);
@@ -1496,13 +2603,12 @@ struct EmitCtx {
                 e.load_reg_mem(Reg::rax, base_reg, load_off);
                 e.load_reg_mem(Reg::rdx, base_reg, load_off + 8);
                 record_dst_rax(in.dst, ty);
-                if (in.src1 != 0 && in.meta.frame_off != 0) {
-                    e.store_reg_mem(Reg::rbp, in.meta.frame_off, Reg::rax);
-                    e.store_reg_mem(Reg::rbp, in.meta.frame_off + 8, Reg::rdx);
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                    vregs[in.dst + 1].frame_off = in.meta.frame_off + 8;
-                    vregs[in.dst + 1].type = ty;
-                }
+                // A computed-address pair load uses the emitter-owned home,
+                // except a lambda whose meta.frame_off is the lowering's
+                // rooted 16-byte home under gc_env (RC24: the env stays a GC
+                // root while the loaded value is live).
+                if (in.src1 != 0)
+                    home_pair_dst(in.dst, ty, rooted_lambda_home(in, ty) ? in.meta.frame_off : 0);
             } else {
                 if (base_reg == Reg::rbp && ra_promoted_frame(load_off)) {
                     e.mov_reg_reg(Reg::rax, ra_frame_reg(load_off));
@@ -1565,16 +2671,12 @@ struct EmitCtx {
                     store_rax_to_rbp(e, in.meta.frame_off);
                 }
             }
-            // Only a regular frame store gives src1 a durable frame backing.
-            // A computed-address store writes the array/slice element instead.
-            if (in.src1 != 0 && in.src2 == 0) {
-                vregs[in.src1].frame_off = in.meta.frame_off;
-                vregs[in.src1].type = ty;
-                if (ty && (ty->is_slice || ty->is_lambda)) {
-                    vregs[in.src1 + 1].frame_off = in.meta.frame_off + 8;
-                    vregs[in.src1 + 1].type = ty;
-                }
-            }
+            // K4 / F121: a StoreFrame never (re-)homes its source VReg. The
+            // target is a mutable local, so aliasing the VReg to it would make
+            // a later read of the VReg observe a later assignment to that
+            // local. Every value read after this point already has a home
+            // planned by plan_frame (a register-only value is left unhomed only
+            // when THIS instruction is its sole consumer).
             break;
         }
         case ThinOp::StoreAddr: {
@@ -1642,7 +2744,7 @@ struct EmitCtx {
             e.store_reg_mem(Reg::r9, 40, Reg::r15);
             e.store_reg_mem(Reg::r9, 48, Reg::rsp);
             // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
-            e.lea_reg_rip(Reg::rax, block_labels[in.meta.slot]);
+            e.lea_reg_rip(Reg::rax, label_for(uint64_t(uint32_t(in.meta.slot)), "TryCatch catch block"));
             e.store_reg_mem(Reg::r9, 56, Reg::rax);
             // save call_depth into catch_saved_call_depths[catch_depth]
             e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);
@@ -1658,7 +2760,16 @@ struct EmitCtx {
             // The in-rax model is unsound across the try body (the body may
             // clobber rax via calls/traps); the lowerer frame-backs every live
             // value before the TryCatch, so clearing the rax/xmm tracking here
-            // matches the tree-walker's `++active_try_depth` boundary.
+            // matches the tree-walker's `++active_try_depth` boundary. The
+            // longjmp restores only rbx/rbp/r12-r15/rsp/rip to their try-entry
+            // values, so register-resident values must not be live across a
+            // throw: run_regalloc does not allocate functions containing
+            // TryCatch/CatchEntry/CatchCleanup (no VReg in a pool register, no
+            // promoted frame slot), and never hands rsi/rdi to a function that
+            // calls or throws (they are not in the catch buffer).
+            if (ra && ra->enabled)
+                throw std::runtime_error("emit_x64: TryCatch in a register-allocated function "
+                                         "(regalloc must skip exception-handler functions)");
             rax_vreg = 0; xmm0_vreg = 0;
             break;
         }
@@ -1669,16 +2780,28 @@ struct EmitCtx {
             // pop + emit_catch_unwind_to (catch_depth -= delta).
             if (!ctx.use_context_reg) break;
             const int64_t pops = in.imm.i > 0 ? in.imm.i : 1;
+            // A pop count beyond the catch stack is malformed IR; the former
+            // int32_t(pops) truncation could even turn a pop into a push.
+            if (pops > context_t::MAX_CATCH_DEPTH)
+                throw std::runtime_error("emit_x64: CatchCleanup pop count exceeds MAX_CATCH_DEPTH");
             const int32_t cd_off = context_offsets::catch_depth();
-            if (pops == 1) {
-                e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
-                e.sub_reg_imm32(Reg::rax, 1);
-                e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);
-            } else {
-                e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
-                e.sub_reg_imm32(Reg::rax, int32_t(pops));
-                e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);
-            }
+            // Over-pop guard: a pop from a depth in [0, pops) (a lowering /
+            // pass imbalance) traps instead of leaving catch_depth negative.
+            // Scope: catch_depth is loaded ZERO-extended and compared
+            // unsigned, so an ALREADY-negative depth passes this guard and is
+            // decremented again. The catch_bufs indexing sites bound the depth
+            // themselves (TryCatch: unsigned depth < MAX_CATCH_DEPTH; Throw:
+            // depth != 0 and unsigned depth <= MAX_CATCH_DEPTH), so a negative
+            // depth reaches a trap there, never an out-of-range slot.
+            e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
+            e.cmp_reg_imm32(Reg::rax, int32_t(pops));
+            Label pop_ok = e.alloc_label();
+            e.jcc(Cond::ae, pop_ok);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt catch stack: try/catch pop below depth 0");
+            e.bind(pop_ok);
+            e.sub_reg_imm32(Reg::rax, int32_t(pops));
+            e.store_reg_mem32(Reg::r14, cd_off, Reg::rax);
             rax_vreg = 0;
             break;
         }
@@ -1718,6 +2841,17 @@ struct EmitCtx {
             e.cmp_reg_imm32(Reg::rax, 0);
             Label no_handler = e.alloc_label();
             e.jcc(Cond::e, no_handler);
+            // Range-check the (zero-extended) depth before ANY catch_bufs /
+            // catch_saved_call_depths access: a corrupted depth (e.g. -1 after
+            // an over-pop) would otherwise load rsp/rbp/rip from far outside
+            // context_t and jump there. 1 <= depth <= MAX_CATCH_DEPTH.
+            Label corrupt = e.alloc_label(), depth_ok = e.alloc_label();
+            e.cmp_reg_imm32(Reg::rax, context_t::MAX_CATCH_DEPTH);
+            e.jcc(Cond::be, depth_ok);
+            e.bind(corrupt);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt catch stack: catch depth out of range at throw");
+            e.bind(depth_ok);
             // has a handler: longjmp to catch_bufs[catch_depth-1]
             e.sub_reg_imm32(Reg::rax, 1);
             e.store_reg_mem32(Reg::r14, context_offsets::catch_depth(), Reg::rax);
@@ -1755,57 +2889,84 @@ struct EmitCtx {
         case ThinOp::LoadGlobal: {
             // dst = [globals_base + meta.addend] (with type-based load)
             const Type* ty = in.meta.type;
+            const int32_t goff = int32_t(in.meta.addend);
             if (ty && (ty->is_slice || ty->is_lambda)) {
-                // slice global: load {ptr,len}, absolute-ize the ptr
-                load_global_to_rax(e, int32_t(in.meta.addend));       // rax = relative ptr
-                e.mov_reg_reg(Reg::rdx, Reg::rax);                      // rdx = ptr (saved)
-                load_global_to_rax(e, int32_t(in.meta.addend) + 8);    // rax = len
-                e.mov_reg_reg(Reg::rcx, Reg::rax);                      // rcx = len (saved)
-                e.mov_reg_reg(Reg::rax, Reg::rdx);                      // rax = ptr
+                // K2: a TOP-LEVEL slice global stores word0 globals-relative;
+                // absolute-ize it. A lambda pair {slot, env_ptr} is verbatim
+                // (lowering reads lambda globals as two scalar words anyway).
                 e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-                e.add_reg_reg(Reg::rax, Reg::r11);                      // rax = absolute ptr
-                e.mov_reg_reg(Reg::rdx, Reg::rcx);                      // rdx = len
+                e.load_reg_mem(Reg::rax, Reg::r11, goff);
+                e.load_reg_mem(Reg::rdx, Reg::r11, goff + 8);
+                if (ty->is_slice) e.add_reg_reg(Reg::rax, Reg::r11);
                 record_dst_rax(in.dst, ty);
+                home_pair_dst(in.dst, ty, 0);
             } else if (ty && ty->is_float()) {
-                load_global_to_rax(e, int32_t(in.meta.addend));
-                if (ty->prim == Prim::F64) {
-                    e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movq xmm0,rax
-                } else {
-                    e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movd xmm0,eax
-                }
+                // Exact width: an f32 global reads 4 bytes (not 8 — a packed f32
+                // at the end of the globals block must not read past it).
+                e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
+                if (ty->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::r11, goff);
+                else                       e.movss_xmm_mem(Xmm::xmm0, Reg::r11, goff);
                 record_dst_rax(in.dst, ty);
+                if (in.meta.frame_off != 0 && in.dst != 0) {
+                    store_xmm0_to_rbp(e, in.meta.frame_off, ty);
+                    vregs[in.dst].frame_off = in.meta.frame_off;
+                }
             } else {
-                load_global_to_rax(e, int32_t(in.meta.addend));
+                // K3: read exactly the scalar's width (1/2/4/8), zero/sign-
+                // extended, so a narrow field at the end of the globals block
+                // never reads past it.
+                const int w = global_scalar_width(ty, in.meta.width);
+                e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
+                e.load_elem_to_rax(Reg::r11, goff, w, ty && ty->is_int() && !ty->is_uint());
                 normalize_rax(ty);
                 record_dst_rax(in.dst, ty);
+                // The spill pass gives LoadGlobal a frame slot (meta.frame_off)
+                // so the value survives a later rax clobber; honor it.
+                pin_int_dst(in.dst, in.meta, ty);
             }
             break;
         }
         case ThinOp::StoreGlobal: {
             // [globals_base + meta.addend] = src1
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
+            const int32_t goff = int32_t(in.meta.addend);
+            // K2 / RC39: whether word0 is rebased (top-level slice global) is
+            // a property of the STORE's own type. An untyped StoreGlobal of a
+            // pair-typed source is ambiguous (thin_interp stores it absolute,
+            // a typed LoadGlobal adds globals_base back); the lowering always
+            // sets meta.type, so refuse it rather than guess (emit_arm64 too).
+            if (!in.meta.type && ty && (ty->is_slice || ty->is_lambda))
+                throw std::runtime_error(
+                    "emit_x64: StoreGlobal of a slice/lambda value with no meta.type in fn '" +
+                    thf.name + "' (ambiguous globals_base rebase)");
             if (ty && ty->is_float()) {
                 load_float_vreg(in.src1);
-                store_xmm0_to_global(e, int32_t(in.meta.addend), ty);
+                store_xmm0_to_global(e, goff, ty);  // movss (4) / movsd (8)
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 load_slice_vreg(in.src1);
-                // store ptr (relative) and len
-                // The tree-walker stores the relative ptr for slice globals. But
-                // the slice ABI has rax=absolute ptr. For a global slice store,
-                // the ptr should be stored as a relative offset (globals_base-
-                // relative). This mirrors the tree-walker's AssignExpr slice-
-                // global store. However the tree-walker's global slice store is
-                // complex; for value-equivalence we store the absolute ptr and
-                // len. A round-trip through .em may need the relative form, but
-                // Stage A focuses on JIT value-equivalence.
                 e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
-                e.store_reg_mem(Reg::r11, int32_t(in.meta.addend), Reg::rax);
-                e.store_reg_mem(Reg::r11, int32_t(in.meta.addend) + 8, Reg::rdx);
+                if (ty->is_slice) {
+                    // K2: a top-level slice global stores word0 RELATIVE to
+                    // globals_base (every LoadGlobal adds the base back). Storing
+                    // the absolute pointer made a reassigned global slice point
+                    // at abs + globals_base: a wild read/write that passes the
+                    // bounds check. Wraparound arithmetic round-trips any
+                    // absolute pointer (rodata/heap backing included).
+                    e.sub_reg_reg(Reg::rax, Reg::r11);
+                }
+                e.store_reg_mem(Reg::r11, goff, Reg::rax);
+                e.store_reg_mem(Reg::r11, goff + 8, Reg::rdx);
             } else {
+                // K3: store exactly the scalar's width; an 8-byte store into a
+                // packed i32/u8 field clobbers its neighbours (and an i32 at the
+                // end of the globals block would write past it).
+                const int w = global_scalar_width(ty, in.meta.width);
                 load_int_vreg(in.src1);
                 normalize_rax(ty);
-                store_rax_to_global(e, int32_t(in.meta.addend));
+                e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
+                e.store_rax_elem(Reg::r11, goff, w);
             }
+            rax_vreg = 0;
             break;
         }
         case ThinOp::CopyBytes: {
@@ -1949,12 +3110,12 @@ struct EmitCtx {
             // base load (the base load clobbers rax). rcx holds index*width.
             if (in.src2 == 0) {
                 // immediate index
-                e.mov_reg_imm64(Reg::rax, in.imm.i);
+                mov_imm64(Reg::rax, in.imm.i);
             } else {
                 load_int_vreg(in.src2);
             }
             if (width > 1) {
-                e.mov_reg_imm64(Reg::rcx, int64_t(width));
+                mov_imm64(Reg::rcx, int64_t(width));
                 e.imul_reg_reg(Reg::rax, Reg::rcx);
             }
             e.mov_reg_reg(Reg::rcx, Reg::rax);  // rcx = index*width (saved across base load)
@@ -1970,7 +3131,7 @@ struct EmitCtx {
                 // global fixed-array base: globals_base + addend
                 e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
                 if (in.meta.addend != 0) {
-                    e.mov_reg_imm64(Reg::rax, int64_t(int32_t(in.meta.addend)));
+                    mov_imm64(Reg::rax, int64_t(int32_t(in.meta.addend)));
                     e.add_reg_reg(Reg::r11, Reg::rax);
                 }
             } else {
@@ -2024,7 +3185,7 @@ struct EmitCtx {
             if (!in.meta.is_unsigned) {
                 Label safe = e.alloc_label(), overflow = e.alloc_label();
                 e.cmp_reg_imm32(Reg::rcx, -1); e.jcc(Cond::ne, safe);
-                e.mov_reg_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
+                mov_imm64(Reg::r10, INT64_MIN); e.cmp_reg_reg(Reg::rax, Reg::r10); e.jcc(Cond::e, overflow);
                 e.jmp(safe); e.bind(overflow);
                 emit_trap(reason, "signed division overflow"); e.bind(safe);
             }
@@ -2042,23 +3203,19 @@ struct EmitCtx {
             if (in.meta.base_kind == AbsFixup::GlobalsBase) {
                 e.mov_reg_imm64_external(Reg::r11, AbsFixup::GlobalsBase);
                 if (in.meta.addend != 0) {
-                    e.mov_reg_imm64(Reg::rax, int64_t(int32_t(in.meta.addend)));
+                    mov_imm64(Reg::rax, int64_t(int32_t(in.meta.addend)));
                     e.add_reg_reg(Reg::r11, Reg::rax);
                 }
                 e.mov_reg_reg(Reg::rax, Reg::r11);
             } else {
                 e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(in.meta.frame_off); // lea rax, [rbp+frame_off]
             }
-            e.mov_reg_imm64(Reg::rdx, int64_t(in.meta.len));
+            mov_imm64(Reg::rdx, int64_t(in.meta.len));
             record_dst_rax(in.dst, in.meta.type);
-            if (in.dst != 0) {
-                vregs[in.dst].type = in.meta.type;
-                if (in.meta.frame_off != 0) {
-                    // the slice's own slot (if assigned) is different from the backing;
-                    // but if the lowering gave the dst a frame_off for the slice slot,
-                    // store there. Here meta.frame_off is the BACKING, so we don't store.
-                }
-            }
+            // meta.frame_off is the BACKING array, not a home for the slice
+            // value: home {ptr, len} in the emitter-owned slot right away (the
+            // ConstInt that defines the companion len VReg clobbers rax next).
+            home_pair_dst(in.dst, in.meta.type, 0);
             break;
         }
         case ThinOp::StructLitInit: {
@@ -2119,7 +3276,17 @@ struct EmitCtx {
             emit_budget_check(int64_t(in.imm.i), "budget exceeded");
             break;
         case ThinOp::CallTargetGuard:
-            emit_call_target_guard();
+            // The guard validates the handle in rax. Only an operand-carrying
+            // guard (src1 = the handle VReg) is meaningful: the legacy
+            // operand-less form would validate whatever rax happens to hold
+            // (after CSE/GVN removes the handle's reload, an unrelated value →
+            // a spurious BadCallTarget on a valid call). It is redundant anyway:
+            // emit_call ALWAYS re-guards the real CallIndirect src1 at the
+            // dispatch site, so the operand-less form is a no-op here.
+            if (in.src1 != 0) {
+                load_int_vreg(in.src1);
+                emit_call_target_guard();
+            }
             break;
         }
     }
@@ -2140,7 +3307,7 @@ struct EmitCtx {
                     // use the raw bytes)
                     e.byte(0x48); e.byte(0x81); e.byte(0xC0); e.imm32(int32_t(imm));
                 } else {
-                    e.mov_reg_imm64(Reg::rcx, imm);
+                    mov_imm64(Reg::rcx, imm);
                     e.add_reg_reg(Reg::rax, Reg::rcx);
                 }
                 break;
@@ -2148,24 +3315,24 @@ struct EmitCtx {
                 if (imm >= INT32_MIN && imm <= INT32_MAX) {
                     e.byte(0x48); e.byte(0x81); e.byte(0xE8); e.imm32(int32_t(imm)); // sub rax, imm32
                 } else {
-                    e.mov_reg_imm64(Reg::rcx, imm);
+                    mov_imm64(Reg::rcx, imm);
                     e.sub_reg_reg(Reg::rax, Reg::rcx);
                 }
                 break;
             case ThinOp::Mul:
-                e.mov_reg_imm64(Reg::rcx, imm);
+                mov_imm64(Reg::rcx, imm);
                 e.imul_reg_reg(Reg::rax, Reg::rcx);
                 break;
             case ThinOp::And:
-                e.mov_reg_imm64(Reg::rcx, imm);
+                mov_imm64(Reg::rcx, imm);
                 e.byte(0x48); e.byte(0x21); e.byte(0xC8); // and rax,rcx
                 break;
             case ThinOp::Or:
-                e.mov_reg_imm64(Reg::rcx, imm);
+                mov_imm64(Reg::rcx, imm);
                 e.byte(0x48); e.byte(0x09); e.byte(0xC8); // or rax,rcx
                 break;
             case ThinOp::Xor:
-                e.mov_reg_imm64(Reg::rcx, imm);
+                mov_imm64(Reg::rcx, imm);
                 e.byte(0x48); e.byte(0x31); e.byte(0xC8); // xor rax,rcx
                 break;
             case ThinOp::Shl:
@@ -2173,7 +3340,7 @@ struct EmitCtx {
                     // shl rax, imm8: REX.W C1 /4 ib (4 bytes — the short form)
                     e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(uint8_t(imm));
                 } else {
-                    e.mov_reg_imm64(Reg::rcx, imm);
+                    mov_imm64(Reg::rcx, imm);
                     e.byte(0x48); e.byte(0xD3); e.byte(0xE0); // shl rax,cl
                 }
                 break;
@@ -2184,7 +3351,7 @@ struct EmitCtx {
                     e.byte(is_unsigned ? 0xE8 : 0xF8);
                     e.byte(uint8_t(imm));
                 } else {
-                    e.mov_reg_imm64(Reg::rcx, imm);
+                    mov_imm64(Reg::rcx, imm);
                     e.byte(0x48); e.byte(0xD3); e.byte(is_unsigned ? 0xE8 : 0xF8); // shr/sar rax,cl
                 }
                 break;
@@ -2219,7 +3386,7 @@ struct EmitCtx {
         // rax = dividend (src1), rcx = divisor (src2 or imm)
         load_int_vreg(in.src1);
         if (in.src2 == 0) {
-            e.mov_reg_imm64(Reg::rcx, in.imm.i);
+            mov_imm64(Reg::rcx, in.imm.i);
         } else {
             // need to preserve rax (dividend) while loading src2 into rcx.
             // push rax; load src2; mov rcx, rax; pop rax.
@@ -2245,11 +3412,11 @@ struct EmitCtx {
             // immediate float
             if (f64) {
                 uint64_t bits; std::memcpy(&bits, &in.imm.f, 8);
-                e.mov_reg_imm64(Reg::rax, int64_t(bits));
+                mov_imm64(Reg::rax, int64_t(bits));
                 e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movq xmm0,rax
             } else {
                 float fv = float(in.imm.f); uint32_t bits; std::memcpy(&bits, &fv, 4);
-                e.mov_reg_imm64(Reg::rax, int64_t(int32_t(bits)));
+                mov_imm64(Reg::rax, int64_t(int32_t(bits)));
                 e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0); // movd xmm0,eax
             }
         } else {
@@ -2272,13 +3439,34 @@ struct EmitCtx {
             if (f64) { e.divsd_xmm(Xmm::xmm1, Xmm::xmm0); e.movsd_xmm_xmm(Xmm::xmm0, Xmm::xmm1); }
             else     { e.divss_xmm(Xmm::xmm1, Xmm::xmm0); e.movss_xmm_xmm(Xmm::xmm0, Xmm::xmm1); }
             break;
-        case ThinOp::FMod:
-            // float modulo: call a native fmod/fmodf. The tree-walker doesn't have
-            // a direct FMod (it would be a native call). For Stage A, emit a trap
-            // (the lowering should use CallNative for float mod). If reached, it's
-            // a lowering issue.
-            emit_trap(int(TrapReason::IllegalInstruction), "float mod not directly emittable (use CallNative)");
+        case ThinOp::FMod: {
+            // float modulo (sema accepts `%` on same-type floats; ARM64 and the
+            // WASM interpreter compute C fmod/fmodf). Call the host helper with
+            // the dividend in xmm0 and the divisor in xmm1 (identical in Win64
+            // and SysV for two FP args; the result returns in xmm0). Currently
+            // xmm1 = lhs, xmm0 = rhs, so swap through xmm2 (volatile, unused).
+            if (f64) {
+                e.movsd_xmm_xmm(Xmm::xmm2, Xmm::xmm0);
+                e.movsd_xmm_xmm(Xmm::xmm0, Xmm::xmm1);
+                e.movsd_xmm_xmm(Xmm::xmm1, Xmm::xmm2);
+            } else {
+                e.movss_xmm_xmm(Xmm::xmm2, Xmm::xmm0);
+                e.movss_xmm_xmm(Xmm::xmm0, Xmm::xmm1);
+                e.movss_xmm_xmm(Xmm::xmm1, Xmm::xmm2);
+            }
+            const int32_t call_frame = e.win64_call_frame_size(32);
+            e.sub_reg_imm32(Reg::rsp, call_frame);
+            mov_imm64(Reg::rax, f64
+                ? int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f64))
+                : int64_t(reinterpret_cast<uintptr_t>(&ember_thin_fmod_f32)));
+            e.require_win64_call_alignment();
+            e.call_reg(Reg::rax);
+            e.add_reg_imm32(Reg::rsp, call_frame);
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "float % calls a process-local fmod helper";
+            rax_vreg = 0;
             break;
+        }
         default: break;
         }
         record_dst_rax(in.dst, in.meta.type);
@@ -2304,11 +3492,11 @@ struct EmitCtx {
             if (in.src2 == 0) {
                 if (f64) {
                     uint64_t bits; std::memcpy(&bits, &in.imm.f, 8);
-                    e.mov_reg_imm64(Reg::rax, int64_t(bits));
+                    mov_imm64(Reg::rax, int64_t(bits));
                     e.byte(0x66); e.byte(0x48); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);
                 } else {
                     float fv = float(in.imm.f); uint32_t bits; std::memcpy(&bits, &fv, 4);
-                    e.mov_reg_imm64(Reg::rax, int64_t(int32_t(bits)));
+                    mov_imm64(Reg::rax, int64_t(int32_t(bits)));
                     e.byte(0x66); e.byte(0x0F); e.byte(0x6E); e.byte(0xC0);
                 }
             } else {
@@ -2316,18 +3504,43 @@ struct EmitCtx {
             }
             if (f64) e.movsd_xmm_mem(Xmm::xmm1, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm1, Reg::rsp, 0);
             e.add_reg_imm32(Reg::rsp, 8);
-            // ucomi{sd,ss} xmm1(lhs), xmm0(rhs); setcc
-            if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
-            uint8_t cc = 0;
-            switch (cmp_pred) {
-            case 0: cc = 0x4; break; // Eq
-            case 1: cc = 0x5; break; // Neq
-            case 2: cc = 0x2; break; // Lt (setb)
-            case 3: cc = 0x6; break; // Le (setbe)
-            case 4: cc = 0x7; break; // Gt (seta)
-            case 5: cc = 0x3; break; // Ge (setae)
+            // IEEE-754 ordered semantics: an unordered compare (either operand
+            // NaN) sets ZF=PF=CF=1, so a bare sete/setb/setbe would report NaN
+            // as ==, <, <= and setne as NOT !=. Use only predicates that are
+            // false when unordered (seta/setae after ordering the operands so
+            // the wanted relation is "above"), and fold PF in for ==/!=.
+            //   Lt: ucomi rhs, lhs; seta      Le: ucomi rhs, lhs; setae
+            //   Gt: ucomi lhs, rhs; seta      Ge: ucomi lhs, rhs; setae
+            //   Eq: ucomi lhs, rhs; sete al; setnp cl; and al, cl
+            //   Ne: ucomi lhs, rhs; setne al; setp cl; or al, cl
+            // rcx is a scratch here (the integer path clobbers it too; it is
+            // not a regalloc pool register). xmm1 = lhs, xmm0 = rhs.
+            const bool swap = (cmp_pred == 2 || cmp_pred == 3);
+            if (swap) {
+                if (f64) e.ucomisd_xmm(Xmm::xmm0, Xmm::xmm1); else e.ucomiss_xmm(Xmm::xmm0, Xmm::xmm1);
+            } else {
+                if (f64) e.ucomisd_xmm(Xmm::xmm1, Xmm::xmm0); else e.ucomiss_xmm(Xmm::xmm1, Xmm::xmm0);
             }
-            e.byte(0x0F); e.byte(0x90 | cc); e.byte(0xC0);              // setcc al
+            switch (cmp_pred) {
+            case 0:  // Eq: ZF=1 && PF=0
+                e.byte(0x0F); e.byte(0x94); e.byte(0xC0);   // sete al
+                e.byte(0x0F); e.byte(0x9B); e.byte(0xC1);   // setnp cl
+                e.byte(0x20); e.byte(0xC8);                 // and al, cl
+                break;
+            case 1:  // Neq: ZF=0 || PF=1
+                e.byte(0x0F); e.byte(0x95); e.byte(0xC0);   // setne al
+                e.byte(0x0F); e.byte(0x9A); e.byte(0xC1);   // setp cl
+                e.byte(0x08); e.byte(0xC8);                 // or al, cl
+                break;
+            case 2: case 4:  // Lt (swapped) / Gt: seta (CF=0 && ZF=0)
+                e.byte(0x0F); e.byte(0x97); e.byte(0xC0);
+                break;
+            case 3: case 5:  // Le (swapped) / Ge: setae (CF=0)
+                e.byte(0x0F); e.byte(0x93); e.byte(0xC0);
+                break;
+            default:
+                throw std::runtime_error("emit_x64: invalid float compare predicate");
+            }
             e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);     // movzx rax,al
         } else {
             // integer compare
@@ -2339,7 +3552,7 @@ struct EmitCtx {
                     e.cmp_reg_imm32(Reg::rax, int32_t(imm));
                 } else {
                     // imm doesn't fit in int32: materialize into rcx, compare reg-reg
-                    e.mov_reg_imm64(Reg::rcx, imm);
+                    mov_imm64(Reg::rcx, imm);
                     e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
                 }
             } else {
@@ -2362,8 +3575,7 @@ struct EmitCtx {
             e.byte(0x48); e.byte(0x0F); e.byte(0xB6); e.byte(0xC0);     // movzx rax,al
         }
         // result is bool (no normalize needed; setcc+movzx yields 0/1)
-        record_dst_rax(in.dst, in.meta.type ? in.meta.type : &type_bool());
-        if (in.dst != 0 && in.meta.type) vregs[in.dst].type = in.meta.type;
+        record_dst_int_result(in.dst, in.meta.type ? in.meta.type : &type_bool());
         pin_int_dst(in.dst, in.meta, in.meta.type ? in.meta.type : &type_bool());
     }
 
@@ -2379,15 +3591,14 @@ struct EmitCtx {
         e.cmp_reg_imm32(Reg::rax, 0);
         e.jcc(Cond::ne, end_l);  // rhs true -> 1
         e.bind(false_l);
-        e.mov_reg_imm64(Reg::rax, 0);
+        mov_imm64(Reg::rax, 0);
         e.bind(end_l);
         // normalize: rax = (rax != 0) ? 1 : 0
         e.cmp_reg_imm32(Reg::rax, 0);
         Label done = e.alloc_label();
-        e.mov_reg_imm64(Reg::rax, 0); e.jcc(Cond::e, done);
-        e.mov_reg_imm64(Reg::rax, 1); e.bind(done);
-        record_dst_rax(in.dst, in.meta.type ? in.meta.type : &type_bool());
-        if (in.dst != 0 && in.meta.type) vregs[in.dst].type = in.meta.type;
+        mov_imm64(Reg::rax, 0); e.jcc(Cond::e, done);
+        mov_imm64(Reg::rax, 1); e.bind(done);
+        record_dst_int_result(in.dst, in.meta.type ? in.meta.type : &type_bool());
         pin_int_dst(in.dst, in.meta, in.meta.type ? in.meta.type : &type_bool());
     }
 
@@ -2400,7 +3611,16 @@ struct EmitCtx {
         const bool plain_to_int = to && to->is_int() && !to->is_fn_handle && to->struct_name.empty();
 
         if (from && to && from->same(*to)) {
-            // same-type: just move
+            // same-type: just move (a float travels through xmm0, not rax)
+            if (to->is_float()) {
+                load_float_vreg(in.src1);
+                record_dst_rax(in.dst, to);
+                if (in.meta.frame_off != 0 && in.dst != 0) {
+                    store_xmm0_to_rbp(e, in.meta.frame_off, to);
+                    vregs[in.dst].frame_off = in.meta.frame_off;
+                }
+                return;
+            }
             load_int_vreg(in.src1);
             record_dst_rax(in.dst, to);
             pin_int_dst(in.dst, in.meta, to);
@@ -2518,6 +3738,23 @@ struct EmitCtx {
             // struct-by-ptr: the callee wrote through the hidden ptr; no register result.
             // The dst is a frame slot (meta.frame_off); no VReg to record.
             // rax may hold the hidden ptr (for native struct returns) or garbage.
+            if (native_struct_ret_in_rax(in)) {
+                // Win64: a 1/2/4/8-byte aggregate result comes back in RAX (no
+                // hidden pointer was passed): store exactly its bytes into the
+                // destination the lowering allocated.
+                const int32_t sz = registered_struct_size(in.ret_type);
+                e.mov_reg_reg(Reg::r10, Reg::rax);
+                if (hidden_dest_vreg != 0) {
+                    load_int_vreg(hidden_dest_vreg);
+                    e.mov_reg_reg(Reg::r11, Reg::rax);
+                    e.mov_reg_reg(Reg::rax, Reg::r10);
+                    store_rax_bytes(Reg::r11, 0, sz);
+                } else {
+                    e.mov_reg_reg(Reg::rax, Reg::r10);
+                    store_rax_bytes(Reg::rbp, hidden_dest_off, sz);
+                }
+                rax_vreg = 0;
+            }
         } else if (in.dst != 0) {
             // normalize narrow integer returns at the call boundary
             if (in.ret_type && in.ret_type->is_int()) normalize_rax(in.ret_type);
@@ -2529,14 +3766,13 @@ struct EmitCtx {
                     vregs[in.dst].frame_off = in.meta.frame_off;
                 }
             } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
-                // slice result: frame-slot path (regalloc v1: slices not register candidates)
-                if (in.meta.frame_off != 0) {
-                    e.store_reg_mem(Reg::rbp, in.meta.frame_off, Reg::rax);
-                    e.store_reg_mem(Reg::rbp, in.meta.frame_off + 8, Reg::rdx);
-                    vregs[in.dst + 1].frame_off = in.meta.frame_off + 8;
-                    vregs[in.dst + 1].type = in.ret_type;
-                    vregs[in.dst].frame_off = in.meta.frame_off;
-                }
+                // pair result {rax, rdx}: home it immediately (K4). A slice
+                // call's meta.frame_off is a lowering 16-byte home; a lambda
+                // call's is used only when it is the lowering's rooted pair
+                // home under gc_env (RC24), otherwise the emitter home.
+                home_pair_dst(in.dst, in.ret_type,
+                              (in.ret_type->is_slice || rooted_lambda_home(in, in.ret_type))
+                                  ? in.meta.frame_off : 0);
             } else {
                 // int/bool result: pin to regalloc home (register or frame slot)
                 pin_int_dst(in.dst, in.meta, in.ret_type);
@@ -2568,6 +3804,16 @@ struct EmitCtx {
     // Identity (non-keyed) dispatch: load the dispatch-table base into r11 and
     // jmp_mem(r11, slot*8) — the JMP form of emit_script_call's call_mem.
     void emit_tail_call(const ThinInstr& in) {
+        const uint8_t body_parity = e.rsp_mod16();
+        // Precise GC: unlink this frame's GcFrameRecord FIRST, exactly as
+        // emit_epilogue does. The tail callee recreates the same rbp and keeps
+        // its record at the same rbp offset, so a still-linked record would make
+        // the callee's prologue store prev = head = &its own record (a self-loop
+        // the collector spins on forever) and drop every outer frame's roots.
+        // Unlinking before the arg stash keeps r10/r11 free (the keyed path
+        // leaves the resolved target in r11) and is safe: tail-eligible args are
+        // scalar-only and nothing between here and the JMP allocates.
+        emit_gc_frame_record_epilogue();
         // The pass rejects aggregate returns (dst==0 / struct ret_type), so
         // ret_struct is always false here. Compute it defensively anyway.
         const bool ret_struct = call_returns_struct_by_ptr(in.ret_type);
@@ -2621,6 +3867,7 @@ struct EmitCtx {
             e.mov_reg_imm64_external(Reg::r11, AbsFixup::DispatchTableBase);
             e.jmp_mem(Reg::r11, int32_t(in.meta.slot) * 8);
         }
+        restore_parity_after_transfer(body_parity);
     }
 };
 

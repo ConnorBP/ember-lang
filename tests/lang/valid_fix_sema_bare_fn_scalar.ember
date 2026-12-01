@@ -1,0 +1,16 @@
+// expect: 59
+// Security audit K1: bare `fn` stays supported for scalar-safe targets
+// (<= 4 plain integer/bool/float params, scalar or void return).
+fn add3(a: i64, b: i64, c: i64) -> i64 { return a + b + c; }
+fn is_pos(x: i64) -> bool { return x > 0; }
+fn twice(x: i64) -> i64 { return x * 2; }
+fn call3(f: fn, a: i64, b: i64, c: i64) -> i64 { return f(a, b, c); }
+fn call1(f: fn, a: i64) -> i64 { return f(a); }
+fn main() -> i64 {
+    let r1 = call3(&add3, 10, 20, 5);     // 35
+    let r2 = call1(&twice, 12);           // 24
+    let b: fn = &is_pos;                  // scalar-safe handle into a bare local
+    let same = b == &is_pos;              // handle equality, either side bare
+    if (!same) { return 1; }
+    return r1 + r2;                       // 59
+}

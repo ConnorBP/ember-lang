@@ -1,0 +1,9 @@
+// expect: 20
+// Security round 2 (TS8 / F136): an unsigned value in an f-string goes through
+// string_from_u64. u64 max printed as "-1" (length 2) through string_from_i64.
+fn main() -> i64 {
+    let z: i64 = 0 - 1;
+    let big: u64 = z as u64;
+    let s = f"{big}";
+    return string_length(s);
+}

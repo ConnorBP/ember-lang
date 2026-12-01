@@ -1,0 +1,15 @@
+// expect-error: cannot pass a slice derived from a stack local to a lambda call
+// Security round 2 (RC44): a lambda call's body is not resolved at the call
+// site, so the borrow/retain facts that guard direct calls never ran. A
+// string literal (a per-invocation temp on the WASM interpreter and the
+// XOR-obfuscation path) passed to a lambda that stores it in a global
+// dangled once lit() returned: a stack use-after-return on every JIT and a
+// freed buffer on WASM. Same rule as a fn-handle call: reject the argument.
+global gsl: u8[] = [122, 122];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn lit() -> i64 {
+    let l = fn(s: u8[]) -> i64 { return keep(s); };
+    l("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    return 0;
+}
+fn main() -> i64 { lit(); return gsl[0] as i64; }

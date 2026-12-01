@@ -1,0 +1,17 @@
+// Security repair F7 (loop order): the escape guard (`return t`) sits textually
+// BEFORE the store that taints t, inside a loop; on the second iteration t
+// holds a view of this frame. Taint is now flow-insensitive per function.
+struct S { s: i64[]; }
+global gbuf: i64[] = [100, 101, 102, 103];
+fn leak() -> S {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let mut t = S { s: gbuf };
+    let mut i: i64 = 0;
+    while (i < 2) {
+        if (i == 1) { return t; }
+        t.s = a[..];
+        i = i + 1;
+    }
+    return S { s: gbuf };
+}
+fn main() -> i64 { let t = leak(); return t.s[0]; }

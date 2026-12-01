@@ -43,8 +43,18 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
         safety::check_memory_limit();
         m_last_rss_check_bytes = m_stats.live_bytes;
     }
+    // Size cap BEFORE any arithmetic: Header::size is uint32_t and size_t is
+    // 32-bit on WASM, so an unchecked `hdr_total + size` could wrap to a tiny
+    // malloc followed by a header/trailer write + memset far past it.
+    if (size > kMaxGcObjectBytes) return nullptr;
+    if (rm.ptr_byte_offsets.size() > (size_t(1) << 20)) return nullptr;  // absurd RefMap
     size_t ref_bytes = rm.ptr_byte_offsets.size() * sizeof(uint32_t);
-    size_t hdr_total = sizeof(Header) + ref_bytes + 4;  // +4 for the header_bytes trailer at user-4
+    // +4 for the header_bytes trailer at user-4. Padded to kGcUserAlign so the
+    // user pointer keeps malloc's alignment (every lambda env / gc_new block is
+    // 8-aligned at least; 16 on 64-bit hosts). The trailer sits in the padding
+    // directly below user, so recovery via the trailer is unchanged.
+    size_t hdr_total = (sizeof(Header) + ref_bytes + 4 + (kGcUserAlign - 1)) & ~(kGcUserAlign - 1);
+    if (size > SIZE_MAX - hdr_total) return nullptr;
     size_t total = hdr_total + size;
     void* raw = std::malloc(total);
     if (!raw) return nullptr;
@@ -69,16 +79,15 @@ void* GcHeap::alloc(size_t size, const RefMap& rm) {
 }
 
 void GcHeap::add_root(void** addr) {
-    m_roots.push_back(addr);
+    ++m_roots[addr];
 }
 
+// O(1): the old backward linear scan + vector erase made releasing N pins
+// O(N^2) (a worker that pinned 2M envs hung host teardown for minutes).
 void GcHeap::remove_root(void** addr) {
-    for (size_t i = m_roots.size(); i > 0; --i) {
-        if (m_roots[i - 1] == addr) {
-            m_roots.erase(m_roots.begin() + (i - 1));
-            return;
-        }
-    }
+    auto it = m_roots.find(addr);
+    if (it == m_roots.end()) return;
+    if (--it->second == 0) m_roots.erase(it);
 }
 
 void GcHeap::clear_roots() {
@@ -93,9 +102,30 @@ const GcStats& GcHeap::stats() const { return m_stats; }
 
 // --- Trace-callback registration (external root providers) ---
 
+// Dispatch scope: while any callback/observer loop is running, registration
+// vectors are append-only (unregister tombstones). RAII so a throwing callback
+// still leaves the depth balanced.
+struct GcHeap::DispatchScope {
+    GcHeap& h;
+    explicit DispatchScope(GcHeap& heap) : h(heap) { ++h.m_dispatch_depth; }
+    ~DispatchScope() {
+        if (--h.m_dispatch_depth == 0 && h.m_needs_compact) h.compact_registrations();
+    }
+};
+
+void GcHeap::compact_registrations() {
+    m_needs_compact = false;
+    for (size_t i = m_trace_cbs.size(); i > 0; --i)
+        if (!m_trace_cbs[i - 1].fn) m_trace_cbs.erase(m_trace_cbs.begin() + (i - 1));
+    for (size_t i = m_barrier_obs.size(); i > 0; --i)
+        if (!m_barrier_obs[i - 1].fn) m_barrier_obs.erase(m_barrier_obs.begin() + (i - 1));
+}
+
 GcTraceToken GcHeap::register_trace_callback(void* user_data, GcTraceFn fn) {
     if (!fn) return 0;  // 0 == invalid token
     GcTraceToken tok = m_next_trace_token++;
+    // Append-only: a dispatch loop in progress iterates only up to its size
+    // snapshot, so a callback added mid-collect is not invoked by that cycle.
     m_trace_cbs.push_back(TraceCb{tok, user_data, fn});
     return tok;
 }
@@ -103,11 +133,18 @@ GcTraceToken GcHeap::register_trace_callback(void* user_data, GcTraceFn fn) {
 bool GcHeap::unregister_trace_callback(GcTraceToken token) {
     if (token == 0) return false;
     for (size_t i = 0; i < m_trace_cbs.size(); ++i) {
-        if (m_trace_cbs[i].token == token) {
+        if (m_trace_cbs[i].token == token && m_trace_cbs[i].fn) {
             // We do NOT touch user_data here: the caller owns it, so removing
-            // the registration must not dereference or retain it. Erasing the
-            // vector entry drops our only reference to it.
-            m_trace_cbs.erase(m_trace_cbs.begin() + i);
+            // the registration must not dereference or retain it.
+            if (m_dispatch_depth > 0) {
+                // Mid-collect: tombstone (the walk skips null fns, so this
+                // callback is never invoked again — even later in this cycle —
+                // and no other entry shifts under the walk's index).
+                m_trace_cbs[i] = TraceCb{0, nullptr, nullptr};
+                m_needs_compact = true;
+            } else {
+                m_trace_cbs.erase(m_trace_cbs.begin() + i);
+            }
             return true;
         }
     }
@@ -118,6 +155,7 @@ bool GcHeap::unregister_trace_callback(GcTraceToken token) {
 // not yet marked, mark it + push onto the worklist. Safe for null / non-GC /
 // freed pointers (is_live() returns false for those, so they are ignored).
 void GcTraceVisitor::report(void* candidate) {
+    ++reported;
     if (!candidate || !heap) return;
     if (!heap->is_live(candidate)) return;  // null/non-GC/freed -> ignore
     heap->mark_and_push(candidate, *worklist);
@@ -149,9 +187,14 @@ GcBarrierToken GcHeap::register_barrier_observer(void* user_data, GcBarrierObser
 bool GcHeap::unregister_barrier_observer(GcBarrierToken token) {
     if (token == 0) return false;
     for (size_t i = 0; i < m_barrier_obs.size(); ++i) {
-        if (m_barrier_obs[i].token == token) {
+        if (m_barrier_obs[i].token == token && m_barrier_obs[i].fn) {
             // Same lifetime contract as trace callbacks: do NOT touch user_data.
-            m_barrier_obs.erase(m_barrier_obs.begin() + i);
+            if (m_dispatch_depth > 0) {
+                m_barrier_obs[i] = BarrierObs{0, nullptr, nullptr};  // tombstone
+                m_needs_compact = true;
+            } else {
+                m_barrier_obs.erase(m_barrier_obs.begin() + i);
+            }
             return true;
         }
     }
@@ -168,13 +211,28 @@ void GcHeap::write_barrier(void* owner, void* child) {
     if (!owner || !child) return;
     if (!is_live(owner) || !is_live(child)) return;
     m_stats.barrier_calls++;
-    for (const BarrierObs& obs : m_barrier_obs) {
+    if (m_barrier_obs.empty()) return;
+    // Index walk over a size snapshot inside a dispatch scope: the vector is
+    // append-only while the scope is open (unregister tombstones), so an
+    // observer that (un)registers observers never shifts a live entry out of
+    // the walk, a removed observer is never invoked again, and observers added
+    // during this barrier (appended past n_obs) are not invoked for it.
+    DispatchScope scope(*this);
+    const size_t n_obs = m_barrier_obs.size();
+    for (size_t i = 0; i < n_obs && i < m_barrier_obs.size(); ++i) {
+        const BarrierObs obs = m_barrier_obs[i];  // copy: push_back may reallocate
+        if (!obs.fn) continue;                    // tombstoned mid-dispatch
         obs.fn(obs.user_data, owner, child);
     }
 }
 
 const GcStats& GcHeap::collect() {
     m_stats.collections++;
+    m_stats.last_collect_work = 0;
+    // Nothing to free: skip the root walk + every trace callback. (Callbacks
+    // such as the array/map stores scan their whole store; running them on an
+    // empty heap is pure unmetered work a script could loop on.)
+    if (m_live.empty()) return m_stats;
 
     // Mark phase: worklist starting from explicit roots AND from every
     // registered trace callback's reported candidates. Both feed the SAME
@@ -183,7 +241,8 @@ const GcStats& GcHeap::collect() {
     std::vector<void*> worklist;
 
     // (1) Explicit root slots.
-    for (void** root : m_roots) {
+    for (const auto& kv : m_roots) {
+        void** root = kv.first;
         if (!root) continue;
         void* obj = *root;
         if (!obj || !is_live(obj)) continue;
@@ -194,14 +253,28 @@ const GcStats& GcHeap::collect() {
     // wired to this heap + worklist; it reports candidate pointers via
     // visitor.report(), which validates (live?) + marks + pushes. Invalid /
     // non-live / null candidates are silently filtered by the visitor.
+    bool sweep_aborted = false;
+    size_t reported = 0;
     if (!m_trace_cbs.empty()) {
         GcTraceVisitor vis;
         vis.heap = this;
         vis.worklist = &worklist;
-        for (const TraceCb& cb : m_trace_cbs) {
+        // Index walk over a size snapshot inside a dispatch scope (see
+        // write_barrier): a callback unregistered mid-cycle — by itself or by
+        // another callback — is tombstoned and never invoked again, live
+        // callbacks are never skipped, and callbacks registered mid-cycle are
+        // not invoked by this cycle. No per-collect vector copy.
+        DispatchScope scope(*this);
+        const size_t n_cbs = m_trace_cbs.size();
+        for (size_t i = 0; i < n_cbs && i < m_trace_cbs.size(); ++i) {
+            const TraceCb cb = m_trace_cbs[i];  // copy: push_back may reallocate
+            if (!cb.fn) continue;                // tombstoned mid-dispatch
             cb.fn(cb.user_data, vis);
         }
+        sweep_aborted = vis.sweep_aborted;
+        reported = vis.reported;
     }
+    m_stats.last_collect_work = m_live.size() + m_roots.size() + reported;
 
     // Trace: follow each object's pointer word offsets.
     while (!worklist.empty()) {
@@ -218,6 +291,18 @@ const GcStats& GcHeap::collect() {
             if (!child || !is_live(child)) continue;
             mark_and_push(child, worklist);
         }
+    }
+
+    // FAIL-SAFE: a root provider could not walk its roots (corrupted chain).
+    // Free nothing this cycle — just clear the marks set so far.
+    if (sweep_aborted) {
+        m_stats.aborted_sweeps++;
+        for (void* obj : m_live) {
+            uint32_t hb;
+            std::memcpy(&hb, static_cast<char*>(obj) - 4, 4);
+            reinterpret_cast<Header*>(static_cast<char*>(obj) - hb)->mark = 0;
+        }
+        return m_stats;
     }
 
     // Sweep phase: free unmarked objects, clear marks on survivors.

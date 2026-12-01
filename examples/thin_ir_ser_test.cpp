@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -381,6 +382,18 @@ static bool malformed_rejection() {
 // deserializable (it never goes through the blob) but fails a specific
 // validate_thin_function check. This pins each audit fix.
 
+// RC51 / RX2(b) (round 3): no frame access may overlap the callee-saved
+// rbx/x20 save slot [rbx_save_offset, +8). build_hand_thinfn keeps the slot
+// at the lowering's -8 (the TOP frame word) with its param at -16. The
+// boundary controls below probe that same top word (a span ending exactly at
+// rbp+0), so they move the save slot below the param first: the frame grows
+// to (at least) 32 bytes and the slot sits at [-24, -16). The control still
+// tests the top-of-frame boundary; it no longer shares a word with the slot.
+static void move_save_slot_low(ThinFunction& f) {
+    if (f.frame.frame_size < 32) f.frame.frame_size = 32;
+    f.frame.rbx_save_offset = -24;
+}
+
 static bool validation_edge_cases() {
     auto base = build_hand_thinfn();  // a valid 1-block fn: ConstInt(1), Add, Return
 
@@ -667,6 +680,7 @@ static bool validation_edge_cases() {
     {
         auto bad = base;
         bad.frame.frame_size = 0;  // zero frame — the bypass condition
+        bad.frame.params.clear();  // isolate the instr frame_off check
         ThinInstr ci;
         ci.op = ThinOp::ConstInt;
         ci.dst = 4;
@@ -685,6 +699,7 @@ static bool validation_edge_cases() {
     {
         auto bad = base;
         bad.frame.frame_size = 0;
+        bad.frame.params.clear();  // isolate the instr frame_off check
         ThinInstr sf;
         sf.op = ThinOp::StoreFrame;
         sf.src1 = 1;
@@ -698,15 +713,15 @@ static bool validation_edge_cases() {
     // Case A3 (contrast / negative control): frame_size=0 with NO non-zero
     // frame_off instrs must still validate clean (a leaf function with no
     // frame slots is legitimate — frame_size=0 alone is not malformed, only
-    // frame_size=0 + a non-zero frame_off is). The frame-plan offsets
-    // (rbx_save=-8, param off=-16) are negative and their spans stay below
-    // rbp, so the Finding C full-span check accepts them too.
+    // frame_size=0 + a non-zero frame_off is). rbx_save=-8 is the one frame-
+    // plan write a frameless leaf carries. A param spill, however, needs a
+    // frame: params/struct-ret offsets must lie inside [-frame_size, 0)
+    // (see frame_plan_zero_frame_and_gc), so this leaf has no params.
     {
         auto good = base;
         good.frame.frame_size = 0;
+        good.frame.params.clear();
         // base has ConstInt(1) + Add, neither uses frame_off (both are 0).
-        // The param at off=-16 is a frame-plan offset, not an instr frame_off,
-        // so it doesn't trigger the instr-level check. This should validate.
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -788,10 +803,9 @@ static bool validation_edge_cases() {
     // Finding C — below-frame write: a param at off=-1000000 with frame_size=16.
     // The span [off, off+8) stays below rbp (end = -999992 <= 0) so it is NOT a
     // return-address overwrite, but the low end is far below the allocated
-    // frame -> a below-rsp write into unallocated stack (DoS). When frame_size
-    // > 0 the low-end bound (off >= -frame_size) MUST reject it. (When
-    // frame_size == 0 this is accepted — the A3 leaf case — so this case uses
-    // frame_size=16.)
+    // frame -> a below-rsp write into unallocated stack (DoS). The low-end
+    // bound (off >= -frame_size) MUST reject it (also when frame_size == 0 —
+    // see frame_plan_zero_frame_and_gc).
     {
         auto bad = base;
         bad.frame.frame_size = 16;
@@ -812,6 +826,7 @@ static bool validation_edge_cases() {
         good.frame.params[0].nwords = 2;
         good.frame.params[0].off = -16;  // span [-16, 0) — fits the frame
         good.frame.frame_size = 32;      // 32-byte frame holds the 16-byte slice + rbx save
+        move_save_slot_low(good);        // ... with the rbx save at [-24,-16), not under the slice
         good.owned_types.push_back(std::move(slice_ty));
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
@@ -1006,6 +1021,7 @@ static bool frame_span_arg_validation() {
         ci.meta.frame_off = -8;   // span [-8, 0) — fits the 16-byte frame
         ci.meta.width = 8;
         good.blocks[0].instrs.push_back(ci);
+        move_save_slot_low(good);
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -1024,6 +1040,7 @@ static bool frame_span_arg_validation() {
         sf.meta.type = slice_ty.get();
         sf.meta.width = 8;
         good.blocks[0].instrs.push_back(sf);
+        move_save_slot_low(good);
         good.owned_types.push_back(std::move(slice_ty));
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
@@ -1043,6 +1060,7 @@ static bool frame_span_arg_validation() {
         cf.meta.type = f32_ty.get();
         good.blocks[0].instrs.push_back(cf);
         good.owned_types.push_back(std::move(f32_ty));
+        move_save_slot_low(good);
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -1057,6 +1075,7 @@ static bool frame_span_arg_validation() {
         cb.meta.field_off = -16;
         cb.meta.len = 8;
         good.blocks[0].instrs.push_back(cb);
+        move_save_slot_low(good);
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -1075,6 +1094,7 @@ static bool frame_span_arg_validation() {
         sd.meta.len = 16;
         sd.imm.i = 0x41;
         good.blocks[0].instrs.push_back(sd);
+        move_save_slot_low(good);
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -1114,6 +1134,7 @@ static bool frame_span_arg_validation() {
         lf.meta.field_off = 8;  // computed displacement (positive, NOT rbp)
         lf.meta.width = 8;
         good.blocks[0].instrs.push_back(lf);
+        move_save_slot_low(good);
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
@@ -1226,12 +1247,1081 @@ static bool frame_span_arg_validation() {
         call.arg_frame_offs.push_back(-8);  // 8-byte read, in range
         call.arg_types.push_back(struct_ty.get());
         good.blocks[0].instrs.push_back(call);
+        move_save_slot_low(good);
         good.owned_types.push_back(std::move(struct_ty));
         std::string verr;
         if (!validate_thin_function(good, &verr)) return false;
     }
 
     return true;
+}
+
+// ─── Part 5e (RC51 / RX2, round 3): the rbx/x20 save slot ───
+//
+// The prologue spills the callee-saved rbx (x86-64) / x20 (AArch64) to
+// [fp + rbx_save_offset, +8) and the epilogue reloads it. Two gaps:
+//  (a) frame_plan_span_ok skipped its low-end bound when frame_size == 0, so
+//      frame_size 0 + rbx_save_offset -1048576 validated (a spill 1 MiB
+//      below the stack pointer). A frameless leaf now gets one 16-byte unit.
+//  (b) every IR frame access was checked against [-frame_size, 0), which
+//      CONTAINS the save slot: a loaded StoreFrame at -8 made the epilogue
+//      hand x20 = 0x4141414141414141 back to the host (ember_cli --load-em).
+//      Any modelled access overlapping the slot is now rejected, reads too.
+static bool v_rejects(const ThinFunction& f, const char* needle) {
+    std::string verr;
+    if (validate_thin_function(f, &verr)) {
+        std::printf("    (unexpectedly accepted)\n");
+        return false;
+    }
+    if (verr.find(needle) == std::string::npos) {
+        std::printf("    (rejected for another reason: %s)\n", verr.c_str());
+        return false;
+    }
+    return true;
+}
+static bool v_accepts(const ThinFunction& f) {
+    std::string verr;
+    if (validate_thin_function(f, &verr)) return true;
+    std::printf("    (unexpectedly rejected: %s)\n", verr.c_str());
+    return false;
+}
+static ThinInstr si_const(VReg dst, int64_t v, int32_t frame_off) {
+    ThinInstr k; k.op = ThinOp::ConstInt; k.dst = dst; k.imm.i = v;
+    k.meta.frame_off = frame_off; k.meta.width = 8;
+    return k;
+}
+static void save_slot_validation() {
+    const char* kSlot = "save slot";
+    // ── (a) rbx_save_offset bound when frame_size == 0 ──
+    {
+        auto leaf = build_hand_thinfn();
+        leaf.frame.params.clear();
+        leaf.frame.frame_size = 0;
+        auto f = leaf; f.frame.rbx_save_offset = -1048576;
+        check(v_rejects(f, "rbx_save_offset"), "RC51a: frame_size 0 + rbx_save_offset -1048576 rejected");
+        f = leaf; f.frame.rbx_save_offset = -24;
+        check(v_rejects(f, "rbx_save_offset"), "RC51a: frame_size 0 + rbx_save_offset -24 (below the 16-byte unit) rejected");
+        f = leaf; f.frame.rbx_save_offset = -16;
+        check(v_accepts(f), "RC51a control: frame_size 0 + rbx_save_offset -16 accepted");
+        f = leaf; f.frame.rbx_save_offset = -8;
+        check(v_accepts(f), "RC51a control: frame_size 0 + rbx_save_offset -8 accepted (case A3 frameless leaf)");
+        auto g = build_hand_thinfn(); g.frame.frame_size = 32; g.frame.rbx_save_offset = -40;
+        check(v_rejects(g, "rbx_save_offset"), "RC51a: frame_size 32 + rbx_save_offset -40 still rejected");
+    }
+    // ── (b) no modelled access may overlap [rso, rso+8) ──
+    auto base = build_hand_thinfn();  // param x at [-16,-8), rso -8
+    base.frame.frame_size = 32;
+    check(v_accepts(base), "RC51b control: 32-byte base frame (rso -8, param -16) accepted");
+    {
+        // The reviewer's x20 PoC: StoreFrame of a script constant at rso.
+        auto i64_ty = std::make_shared<Type>(); i64_ty->prim = Prim::I64;
+        auto f = base;
+        f.owned_types.push_back(i64_ty);
+        f.blocks[0].instrs.push_back(si_const(4, 0x4141414141414141LL, -24));
+        ThinInstr st; st.op = ThinOp::StoreFrame; st.src1 = 4; st.meta.frame_off = -8; st.meta.width = 8;
+        st.meta.type = i64_ty.get();
+        f.blocks[0].instrs.push_back(st);
+        check(v_rejects(f, kSlot), "RC51b: StoreFrame i64 at rbx_save_offset (-8) rejected (x20 PoC)");
+        std::vector<uint8_t> blob; std::string serr;
+        bool sok = serialize_thin_function(f, blob, &serr);
+        ThinFunction back; std::string derr;
+        const uint8_t* cur = blob.data();
+        bool dok = sok && deserialize_thin_function(cur, blob.data() + blob.size(), f.name, f.slot, back, &derr);
+        check(sok && dok && v_rejects(back, kSlot),
+              "RC51b: the same PoC after serialize+deserialize is rejected by the loader validator");
+        auto ok = base;
+        ok.owned_types.push_back(i64_ty);
+        ok.blocks[0].instrs.push_back(si_const(4, 0x4141414141414141LL, -24));
+        ThinInstr st2 = st; st2.meta.frame_off = -32;
+        ok.blocks[0].instrs.push_back(st2);
+        check(v_accepts(ok), "RC51b control: the same StoreFrame at -32 accepted");
+        // An UNTYPED StoreFrame takes the source VReg's type in both emitters
+        // (a pair source stores 16 bytes): bounded as 16 bytes, so a narrow
+        // "packed field" claim at -1 no longer validates as [-1, 0).
+        auto u = base;
+        u.blocks[0].instrs.push_back(si_const(4, 1, -24));
+        ThinInstr su; su.op = ThinOp::StoreFrame; su.src1 = 4; su.meta.frame_off = -1;
+        su.meta.field_off = 1; su.meta.width = 1;   // meta.type == nullptr
+        u.blocks[0].instrs.push_back(su);
+        check(v_rejects(u, "frame_off"), "round 3: untyped StoreFrame at -1 (claims a 1-byte field) rejected (16-byte bound)");
+        auto u2 = base;
+        u2.blocks[0].instrs.push_back(si_const(4, 1, -24));
+        ThinInstr su2 = su; su2.meta.frame_off = -32;
+        u2.blocks[0].instrs.push_back(su2);
+        check(v_accepts(u2), "round 3 control: untyped StoreFrame at -32 accepted");
+    }
+    {
+        // Float width (round 3): both emitters store a float def by its TYPE
+        // (F64 -> 8 bytes) whatever meta.is_f32 says. An F64 ConstFloat with
+        // is_f32 = 1 at -4 was validated as [-4, 0) and stored [-4, +4).
+        auto f64_ty = std::make_shared<Type>(); f64_ty->prim = Prim::F64;
+        auto f = base;
+        f.owned_types.push_back(f64_ty);
+        ThinInstr cf; cf.op = ThinOp::ConstFloat; cf.dst = 4; cf.imm.f = 2.5;
+        cf.meta.frame_off = -4; cf.meta.is_f32 = 1; cf.meta.type = f64_ty.get();
+        f.blocks[0].instrs.push_back(cf);
+        f.frame.rbx_save_offset = -24;   // keep the save slot out of the way
+        check(v_rejects(f, "frame_off"), "round 3: F64 def with is_f32=1 at -4 rejected (8-byte store reaches fp+4)");
+        auto ok = f;
+        ok.blocks[0].instrs.back().meta.frame_off = -8;
+        check(v_accepts(ok), "round 3 control: the same F64 def at -8 accepted");
+    }
+    {
+        // Narrow reads right under the slot are what honest lowering emits
+        // (a 1-byte struct first in the frame at -9; a 12-byte struct whose
+        // last i32 field is at -12): the emitters load a qword but keep only
+        // the type's low bytes, so the LOAD is not a save-slot read. The
+        // loaded VReg is homed at the slot, though, so this relies on every
+        // later reload of that home respecting its type (RV-arm64loader-5,
+        // round 3b): both emitters fail a raw f64 / pair-word reload of a
+        // narrower home closed (emit_arm64_test [42c], x86ir_emit_repair_test
+        // [RH]).
+        auto bool_ty = std::make_shared<Type>(); bool_ty->prim = Prim::Bool;
+        auto i32_ty = std::make_shared<Type>(); i32_ty->prim = Prim::I32;
+        auto i64_ty2 = std::make_shared<Type>(); i64_ty2->prim = Prim::I64;
+        auto f = base;
+        f.owned_types.push_back(bool_ty); f.owned_types.push_back(i32_ty); f.owned_types.push_back(i64_ty2);
+        ThinInstr l1; l1.op = ThinOp::LoadFrame; l1.dst = 4; l1.meta.frame_off = -9; l1.meta.width = 1;
+        l1.meta.type = bool_ty.get();
+        ThinInstr l2; l2.op = ThinOp::LoadFrame; l2.dst = 5; l2.meta.frame_off = -12; l2.meta.width = 4;
+        l2.meta.type = i32_ty.get();
+        f.blocks[0].instrs.push_back(l1);
+        f.blocks[0].instrs.push_back(l2);
+        check(v_accepts(f), "RC51b control: bool LoadFrame at -9 and i32 LoadFrame at -12 (honest packed reads) accepted");
+        auto g = base;
+        g.owned_types.push_back(i64_ty2);
+        ThinInstr l3 = l2; l3.meta.frame_off = -12; l3.meta.type = i64_ty2.get(); l3.meta.width = 8;
+        g.blocks[0].instrs.push_back(l3);
+        check(v_rejects(g, kSlot), "RC51b: i64 LoadFrame at -12 (observes 4 bytes of the slot) rejected");
+        auto h = base;
+        h.owned_types.push_back(i32_ty);
+        ThinInstr l4 = l2; l4.meta.frame_off = -8;
+        h.blocks[0].instrs.push_back(l4);
+        check(v_rejects(h, kSlot), "RC51b: i32 LoadFrame at the slot (-8) rejected");
+    }
+    {
+        // Params: a layout-less struct param spills ONE 8-byte word at load
+        // time. A 12-byte struct at -20 (nwords 2) writes [-20,-12): honest,
+        // accepted. A 3-byte struct at -11 writes [-11,-3): over the slot.
+        auto s_ty = std::make_shared<Type>(); s_ty->prim = Prim::Void; s_ty->struct_name = "P";
+        auto f = base;
+        f.owned_types.push_back(s_ty);
+        f.frame.params[0].ty = s_ty.get(); f.frame.params[0].off = -20; f.frame.params[0].nwords = 2;
+        check(v_accepts(f), "RC51b control: 12-byte struct param at -20 (load-time 8-byte spill) accepted");
+        auto g = f;
+        g.frame.params[0].off = -11; g.frame.params[0].nwords = 1;
+        check(v_rejects(g, kSlot), "RC51b: small struct param at -11 (load-time 8-byte spill over the slot) rejected");
+        // The JIT-side codegen verifier does not apply the load-time model.
+        std::string verr;
+        check(verify_thin_function_for_codegen(g, &verr),
+              "RC51b: verify_thin_function_for_codegen (JIT, exact layouts) leaves the save-slot rule to the loader");
+    }
+    {
+        auto f = base;
+        ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 4; lf.meta.frame_off = -8; lf.meta.width = 8;
+        f.blocks[0].instrs.push_back(lf);
+        check(v_rejects(f, kSlot), "RC51b: LoadFrame from rbx_save_offset rejected (host register leak)");
+    }
+    {
+        auto f = base;
+        f.blocks[0].instrs.push_back(si_const(4, 7, -8));
+        check(v_rejects(f, kSlot), "RC51b: ConstInt def spill at rbx_save_offset rejected");
+    }
+    {
+        // Partial overlap with a non-default slot: rso -24, a 16-byte slice
+        // store at -32 spans [-32,-16) and covers [-24,-16).
+        auto slice_ty = std::make_shared<Type>();
+        slice_ty->is_slice = true; slice_ty->prim = Prim::U8;
+        auto f = base;
+        f.frame.rbx_save_offset = -24;
+        ThinInstr sf; sf.op = ThinOp::StoreFrame; sf.src1 = 1; sf.meta.frame_off = -32;
+        sf.meta.type = slice_ty.get(); sf.meta.width = 8;
+        f.blocks[0].instrs.push_back(sf);
+        f.owned_types.push_back(slice_ty);
+        check(v_rejects(f, kSlot), "RC51b: 16-byte slice store at -32 overlapping rso -24 rejected (partial overlap)");
+        auto ok = f;
+        ok.blocks[0].instrs.back().meta.frame_off = -16;   // [-16, 0): clear of [-24,-16)
+        check(v_accepts(ok), "RC51b control: the same slice store at -16 with rso -24 accepted");
+    }
+    {
+        auto f32_ty = std::make_shared<Type>(); f32_ty->prim = Prim::F32;
+        auto f = base;
+        ThinInstr cf; cf.op = ThinOp::ConstFloat; cf.dst = 4; cf.imm.f = 1.5;
+        cf.meta.frame_off = -4; cf.meta.is_f32 = 1; cf.meta.type = f32_ty.get();
+        f.blocks[0].instrs.push_back(cf);
+        f.owned_types.push_back(f32_ty);
+        check(v_rejects(f, kSlot), "RC51b: 4-byte F32 spill inside the slot (-4) rejected");
+    }
+    {
+        auto f = base;
+        ThinInstr cb; cb.op = ThinOp::CopyBytes; cb.meta.frame_off = -16; cb.meta.field_off = -32; cb.meta.len = 16;
+        f.blocks[0].instrs.push_back(cb);
+        check(v_rejects(f, kSlot), "RC51b: CopyBytes destination [-16,0) over the slot rejected");
+        auto g = base;
+        ThinInstr cs = cb; cs.meta.frame_off = -32; cs.meta.field_off = -16;
+        g.blocks[0].instrs.push_back(cs);
+        check(v_rejects(g, kSlot), "RC51b: CopyBytes source [-16,0) over the slot rejected");
+    }
+    {
+        auto f = base;
+        f.rodata.assign(16, 0xAA);
+        ThinInstr sd; sd.op = ThinOp::StringDecrypt; sd.dst = 4; sd.imm.i = 0x41;
+        sd.meta.data_temp_off = -16; sd.meta.frame_off = 0; sd.meta.len = 16; sd.meta.addend = 0;
+        f.blocks[0].instrs.push_back(sd);
+        check(v_rejects(f, kSlot), "RC51b: StringDecrypt data buffer [-16,0) over the slot rejected");
+        auto g = base;
+        g.rodata.assign(4, 0xAA);
+        ThinInstr sr = sd; sr.meta.data_temp_off = -32; sr.meta.len = 4; sr.meta.frame_off = -16;
+        g.blocks[0].instrs.push_back(sr);
+        check(v_rejects(g, kSlot), "RC51b: StringDecrypt 16-byte result slot [-16,0) over the slot rejected");
+    }
+    {
+        auto f = base;
+        ThinInstr sl; sl.op = ThinOp::StructLitInit; sl.src1 = 1;
+        sl.meta.frame_off = -16; sl.meta.field_off = 8; sl.meta.width = 8;
+        f.blocks[0].instrs.push_back(sl);
+        check(v_rejects(f, kSlot), "RC51b: StructLitInit field write at -16+8 (= the slot) rejected");
+    }
+    {
+        auto f = base;
+        ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 4;
+        fa.meta.frame_off = -8; fa.meta.field_off = -16; fa.meta.width = 8;
+        f.blocks[0].instrs.push_back(fa);
+        check(v_rejects(f, kSlot), "RC51b: FieldAddr result spill at the slot rejected");
+    }
+    {
+        auto struct_ty = std::make_shared<Type>();
+        struct_ty->struct_name = "Point";
+        auto f = base;
+        ThinInstr call; call.op = ThinOp::CallNative; call.dst = 4;
+        call.meta.native_name = "takes_point"; call.ret_type = nullptr;
+        call.args.push_back(0); call.arg_frame_offs.push_back(-8);
+        call.arg_types.push_back(struct_ty.get());
+        f.blocks[0].instrs.push_back(call);
+        f.owned_types.push_back(struct_ty);
+        check(v_rejects(f, "arg_frame_off") && v_rejects(f, kSlot),
+              "RC51b: by-value call arg read from the slot (arg_frame_offs -8) rejected");
+    }
+    {
+        auto f = base;
+        f.frame.params[0].off = -8;
+        check(v_rejects(f, "param") && v_rejects(f, kSlot),
+              "RC51b: param spill into the slot (params[0].off -8) rejected");
+        auto g = base;
+        g.frame.returns_struct_by_ptr = true; g.frame.struct_ret_ptr_offset = -8;
+        check(v_rejects(g, "struct_ret_ptr_offset") && v_rejects(g, kSlot),
+              "RC51b: hidden struct-return pointer spill into the slot rejected");
+    }
+    {
+        auto f = base;
+        f.frame.gc_rec_off = -24; f.frame.gc_rec_base_off = -16; f.frame.gc_rec_map_off = -8;
+        check(v_rejects(f, "gc_rec_map_off") && v_rejects(f, kSlot),
+              "RC51b: GC record word on the slot (gc_rec_map_off -8) rejected");
+        auto ok = base;
+        ok.frame.frame_size = 48;
+        ok.frame.gc_rec_off = -40; ok.frame.gc_rec_base_off = -32; ok.frame.gc_rec_map_off = -24;
+        ok.frame.gc_ptr_frame_offs = {-24};
+        check(v_accepts(ok), "RC51b control: GC record + slot below the save slot accepted");
+        auto g = base;
+        g.frame.gc_ptr_frame_offs = {-8};
+        check(v_rejects(g, "gc_ptr_frame_off") && v_rejects(g, kSlot),
+              "RC51b: gc_ptr_frame_offs naming the slot rejected");
+    }
+    {
+        // Computed-address ops stay excluded (no over-rejection): a StoreAddr
+        // displacement is relative to a runtime pointer, not to fp. The
+        // provenance of that pointer (FieldAddr on the frame base) is the
+        // documented residual that needs a typed provenance verifier.
+        auto f = base;
+        ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1;
+        sa.meta.frame_off = -8; sa.meta.width = 8;
+        f.blocks[0].instrs.push_back(sa);
+        check(v_accepts(f), "RC51b control: computed StoreAddr displacement -8 is not an fp access (accepted)");
+    }
+}
+
+// ─── Part 5e repair (round-3 R3-1 / R3-2): spans the emitters really store ───
+//
+// The validator sized some frame writes from meta alone where the emitters
+// store more, so a loaded module could write the rbx/x20 save slot (ARM64:
+// the host got x20 = 0x4141414141414141 back) or, on x86-64 (no emitter-side
+// span check), the saved rbp:
+//  R3-1 ConstStringRef always pins a 16-byte {ptr,len} pair at frame_off,
+//       whatever meta.type says (an i64 / null type was sized 8);
+//       an untyped Move takes vreg_type(src1): a slice source stores 16;
+//       an int-pinning op (ConstInt, Add, Cmp, same-type Cast, CatchEntry...)
+//       with an F32 meta.type + is_f32 was sized 4 but stores a qword;
+//       a legacy StringDecrypt (data_temp_off == 0) still has emit_arm64 pin
+//       its 16-byte result at frame_off (only len bytes were checked).
+//  R3-2 StructLitInit / ArrayLitInit int fields: both emitters ignore
+//       meta.width and store value_bytes(meta.type) (x86: a qword for any
+//       width other than 1/2/4), so i64-typed width-1 at -9 wrote 7 bytes
+//       of the slot.
+// Every negative was ACCEPTED by the pre-repair validator.
+static void save_slot_emit_span_repair() {
+    const char* kSlot = "save slot";
+    auto base = build_hand_thinfn();  // param x at [-16,-8), rso -8
+    base.frame.frame_size = 48;
+    auto i64_ty = std::make_shared<Type>(); i64_ty->prim = Prim::I64;
+    auto u8_ty = std::make_shared<Type>(); u8_ty->prim = Prim::U8;
+    auto i32_ty = std::make_shared<Type>(); i32_ty->prim = Prim::I32;
+    auto f32_ty = std::make_shared<Type>(); f32_ty->prim = Prim::F32;
+    auto slice_ty = std::make_shared<Type>(); slice_ty->is_slice = true; slice_ty->prim = Prim::U8;
+    slice_ty->elem = u8_ty;
+    auto arr3_ty = std::make_shared<Type>(); arr3_ty->array_len = 3; arr3_ty->elem = u8_ty;
+    auto own = [&](ThinFunction& f) {
+        f.owned_types.push_back(i64_ty); f.owned_types.push_back(u8_ty);
+        f.owned_types.push_back(i32_ty); f.owned_types.push_back(f32_ty);
+        f.owned_types.push_back(slice_ty); f.owned_types.push_back(arr3_ty);
+    };
+    // a slice VReg pair v4/v5 homed at [-48,-32)
+    auto slice_src = [&](ThinFunction& f) {
+        f.rodata.assign(16, 'A');
+        ThinInstr s; s.op = ThinOp::ConstStringRef; s.dst = 4; s.meta.frame_off = -48;
+        s.meta.len = 16; s.meta.addend = 0; s.meta.base_kind = AbsFixup::FunctionRodataBase;
+        s.meta.type = slice_ty.get();
+        f.blocks[0].instrs.push_back(s);
+    };
+    // rso moved to [-48,-40) so the frame bound alone decides
+    auto slot_low = [](ThinFunction& f) { f.frame.rbx_save_offset = -48; };
+    {
+        // R3-1: untyped Move of a slice source (the reviewer's M PoC)
+        auto f = base; own(f); slice_src(f);
+        ThinInstr mv; mv.op = ThinOp::Move; mv.dst = 6; mv.src1 = 4; mv.meta.frame_off = -16;
+        f.blocks[0].instrs.push_back(mv);   // meta.type == nullptr
+        check(v_rejects(f, kSlot), "R3-1: untyped Move of a slice at -16 (16-byte pair over the slot at -8) rejected");
+        auto g = base; own(g); slot_low(g);
+        g.rodata.assign(16, 'A');
+        ThinInstr s2; s2.op = ThinOp::ConstStringRef; s2.dst = 4; s2.meta.frame_off = -32;
+        s2.meta.len = 16; s2.meta.base_kind = AbsFixup::FunctionRodataBase; s2.meta.type = slice_ty.get();
+        g.blocks[0].instrs.push_back(s2);
+        ThinInstr mv2 = mv; mv2.meta.frame_off = -8;
+        g.blocks[0].instrs.push_back(mv2);
+        check(v_rejects(g, "frame_off"), "R3-1: untyped Move of a slice at -8 with rso low (x86 saved-rbp write) rejected");
+        auto ok = base; own(ok); slice_src(ok);
+        ThinInstr mv3 = mv; mv3.meta.frame_off = -32;
+        ok.blocks[0].instrs.push_back(mv3);
+        check(v_accepts(ok), "R3-1 control: untyped Move of a slice at -32 accepted");
+    }
+    {
+        // R3-1: ConstStringRef with a non-pair meta.type (the reviewer's C PoC)
+        for (int k = 0; k < 2; ++k) {
+            const Type* t = k == 0 ? i64_ty.get() : nullptr;
+            auto f = base; own(f); f.rodata.assign(16, 'A');
+            ThinInstr s; s.op = ThinOp::ConstStringRef; s.dst = 4; s.meta.frame_off = -16;
+            s.meta.len = 16; s.meta.base_kind = AbsFixup::FunctionRodataBase; s.meta.type = t;
+            f.blocks[0].instrs.push_back(s);
+            check(v_rejects(f, kSlot), k == 0
+                  ? "R3-1: ConstStringRef typed i64 at -16 (pins 16 bytes over the slot) rejected"
+                  : "R3-1: ConstStringRef untyped at -16 (pins 16 bytes over the slot) rejected");
+            auto g = f; slot_low(g);
+            g.blocks[0].instrs.back().meta.frame_off = -8;
+            check(v_rejects(g, "frame_off"), k == 0
+                  ? "R3-1: ConstStringRef typed i64 at -8 with rso low (x86 saved-rbp write) rejected"
+                  : "R3-1: ConstStringRef untyped at -8 with rso low (x86 saved-rbp write) rejected");
+            auto ok = f;
+            ok.blocks[0].instrs.back().meta.frame_off = -32;
+            check(v_accepts(ok), k == 0 ? "R3-1 control: ConstStringRef typed i64 at -32 accepted"
+                                        : "R3-1 control: ConstStringRef untyped at -32 accepted");
+        }
+    }
+    {
+        // R3-1 sibling: int-pinning ops with an F32 meta.type + is_f32 = 1
+        // were sized 4; they store a qword (pin_int_dst / CatchEntry).
+        const ThinOp ops[] = {ThinOp::ConstInt, ThinOp::Add, ThinOp::Cmp, ThinOp::CatchEntry, ThinOp::Cast};
+        const char* names[] = {"ConstInt", "Add", "Cmp", "CatchEntry", "Cast"};
+        for (int k = 0; k < 5; ++k) {
+            auto f = base; own(f);
+            f.blocks[0].instrs.push_back(si_const(4, 1, -32));
+            ThinInstr in; in.op = ops[k]; in.meta.type = f32_ty.get(); in.meta.is_f32 = 1;
+            in.meta.frame_off = -12; in.meta.width = 4;
+            if (ops[k] != ThinOp::CatchEntry) in.dst = 6;
+            if (ops[k] == ThinOp::Add || ops[k] == ThinOp::Cmp) { in.src1 = 4; in.src2 = 4; }
+            if (ops[k] == ThinOp::Cast) in.src1 = 4;
+            f.blocks[0].instrs.push_back(in);
+            std::string m1 = std::string("R3-1: ") + names[k] +
+                             " with F32 meta at -12 (qword store reaches the slot at -8) rejected";
+            check(v_rejects(f, kSlot), m1.c_str());
+            auto g = f; slot_low(g);
+            g.blocks[0].instrs.back().meta.frame_off = -4;
+            std::string m2 = std::string("R3-1: ") + names[k] +
+                             " with F32 meta at -4, rso low (qword store reaches fp+4) rejected";
+            check(v_rejects(g, "frame_off"), m2.c_str());
+        }
+        // Controls: the float-pinning ops really store 4 bytes for an F32, and
+        // honest lowering homes an f32 right under the slot.
+        auto ok = base; own(ok);
+        ThinInstr cf; cf.op = ThinOp::ConstFloat; cf.dst = 4; cf.imm.f = 1.5; cf.meta.frame_off = -12;
+        cf.meta.is_f32 = 1; cf.meta.type = f32_ty.get();
+        ok.blocks[0].instrs.push_back(cf);
+        ThinInstr fa; fa.op = ThinOp::FAdd; fa.dst = 6; fa.src1 = 4; fa.src2 = 4; fa.meta.frame_off = -12;
+        fa.meta.is_f32 = 1; fa.meta.type = f32_ty.get();
+        ok.blocks[0].instrs.push_back(fa);
+        ThinInstr mv; mv.op = ThinOp::Move; mv.dst = 7; mv.src1 = 6; mv.meta.frame_off = -12;
+        mv.meta.is_f32 = 1; mv.meta.type = f32_ty.get();
+        ok.blocks[0].instrs.push_back(mv);
+        check(v_accepts(ok), "R3-1 control: F32 ConstFloat / FAdd / typed Move homed at -12 under the slot accepted");
+    }
+    {
+        // R3-1 sibling: legacy StringDecrypt (data_temp_off == 0): emit_arm64
+        // pins the 16-byte result at frame_off over the len-byte buffer.
+        auto f = base; own(f); f.rodata.assign(16, 'A');
+        ThinInstr sd; sd.op = ThinOp::StringDecrypt; sd.dst = 4; sd.imm.i = 0x11;
+        sd.meta.data_temp_off = 0; sd.meta.frame_off = -16; sd.meta.len = 8; sd.meta.addend = 0;
+        sd.meta.type = slice_ty.get();
+        f.blocks[0].instrs.push_back(sd);
+        check(v_rejects(f, kSlot), "R3-1: legacy StringDecrypt len 8 at -16 (16-byte result over the slot) rejected");
+        auto ok = f;
+        ok.blocks[0].instrs.back().meta.frame_off = -32;
+        check(v_accepts(ok), "R3-1 control: legacy StringDecrypt len 8 at -32 accepted");
+    }
+    {
+        // R3-2: StructLitInit / ArrayLitInit int field: type width, not meta.width
+        const ThinOp ops[] = {ThinOp::StructLitInit, ThinOp::ArrayLitInit};
+        for (int k = 0; k < 2; ++k) {
+            const char* nm = k == 0 ? "StructLitInit" : "ArrayLitInit";
+            for (int ty = 0; ty < 2; ++ty) {
+                auto f = base; own(f);
+                f.blocks[0].instrs.push_back(si_const(4, 0x4141414141414141LL, -32));
+                ThinInstr sl; sl.op = ops[k]; sl.src1 = 4;
+                sl.meta.frame_off = -16; sl.meta.field_off = 7; sl.meta.width = 1;   // -9
+                sl.meta.type = ty == 0 ? i64_ty.get() : nullptr;
+                f.blocks[0].instrs.push_back(sl);
+                std::string m1 = std::string("R3-2: ") + nm + (ty == 0 ? " i64" : " untyped") +
+                                 " width 1 at -9 (8-byte store, 7 bytes of the slot) rejected";
+                check(v_rejects(f, kSlot), m1.c_str());
+                auto g = f; slot_low(g);
+                g.blocks[0].instrs.back().meta.frame_off = -8;   // -8 + 7 = -1
+                std::string m2 = std::string("R3-2: ") + nm + (ty == 0 ? " i64" : " untyped") +
+                                 " width 1 at -1, rso low (x86 saved-rbp write) rejected";
+                check(v_rejects(g, "frame_off"), m2.c_str());
+            }
+            // x86 store_rax_elem stores a full qword for a width other than 1/2/4
+            auto h = base; own(h); slot_low(h);
+            h.blocks[0].instrs.push_back(si_const(4, 1, -32));
+            ThinInstr sa; sa.op = ops[k]; sa.src1 = 4; sa.meta.frame_off = -8; sa.meta.field_off = 5;
+            sa.meta.width = 1; sa.meta.type = arr3_ty.get();   // [u8;3] at -3
+            h.blocks[0].instrs.push_back(sa);
+            std::string m3 = std::string("R3-2: ") + nm +
+                             " [u8;3]-typed width 1 at -3, rso low (x86 qword store) rejected";
+            check(v_rejects(h, "frame_off"), m3.c_str());
+            // controls: an honest packed u8 field at -9 and i32 field at -12
+            auto ok = base; own(ok);
+            ok.blocks[0].instrs.push_back(si_const(4, 1, -32));
+            ThinInstr c1; c1.op = ops[k]; c1.src1 = 4; c1.meta.frame_off = -16; c1.meta.field_off = 7;
+            c1.meta.width = 1; c1.meta.type = u8_ty.get();
+            ThinInstr c2 = c1; c2.meta.field_off = 4; c2.meta.width = 4; c2.meta.type = i32_ty.get();
+            ok.blocks[0].instrs.push_back(c1);
+            ok.blocks[0].instrs.push_back(c2);
+            std::string m4 = std::string("R3-2 control: ") + nm +
+                             " u8 field at -9 and i32 field at -12 under the slot accepted";
+            check(v_accepts(ok), m4.c_str());
+        }
+    }
+}
+
+// ─── Part 5g (round 3b, RC-16 / RC-17 / RC-18): frame offset 0 ───
+//
+// [fp + 0] is the saved frame pointer and [fp + 8] the return address. The
+// validator treated an offset of 0 as "not frame-backed" and skipped the
+// span check for ops whose emitters access [fp + off] whatever off is:
+//  RC-16 a legacy StringDecrypt (frame_off == data_temp_off == 0) XOR-wrote
+//        module-chosen bytes over the saved x29/x30 pair (emit_arm64: the
+//        loaded function returned to a module-chosen PC, SIGSEGV at it);
+//  RC-17 StructLitInit / ArrayLitInit at frame_off + field_off == 0 stored
+//        the field over the saved rbp (emit_x64 has no emitter-side check);
+//  RC-18 StoreFrame (src2 == 0), LoadFrame (src1 == 0) and CopyBytes with a
+//        frame dest at 0 wrote / read [rbp+0], [rbp+8] on x86-64.
+// Siblings of the same root cause: a CopyBytes frame SOURCE at 0, a
+// struct-by-value arg_frame_offs entry of 0 (only -1 is the emitters'
+// sentinel) and returns_struct_by_ptr with struct_ret_ptr_offset 0
+// (emit_x64's emit_return reloads [rbp + off] unconditionally). Each case
+// goes through serialize -> deserialize -> validate (the loader's path).
+// Every negative was ACCEPTED before. Offsets that are a genuine "no frame
+// operand" sentinel (every emitter gates the access on off != 0) and
+// computed / globals-sided offsets of 0 stay accepted (controls).
+static bool rt_validate(const ThinFunction& f, std::string& verr) {
+    std::vector<uint8_t> blob; std::string serr;
+    if (!serialize_thin_function(f, blob, &serr)) { verr = "serialize: " + serr; return false; }
+    ThinFunction back; std::string derr;
+    const uint8_t* cur = blob.data();
+    if (!deserialize_thin_function(cur, blob.data() + blob.size(), f.name, f.slot, back, &derr)) {
+        verr = "deserialize: " + derr; return false;
+    }
+    return validate_thin_function(back, &verr);
+}
+static bool rt_rejects(const ThinFunction& f, const char* needle) {
+    std::string verr;
+    if (rt_validate(f, verr)) { std::printf("    (unexpectedly accepted)\n"); return false; }
+    if (verr.find(needle) == std::string::npos ||
+        verr.find("serialize: ") == 0 || verr.find("deserialize: ") == 0) {
+        std::printf("    (rejected for another reason: %s)\n", verr.c_str());
+        return false;
+    }
+    return true;
+}
+static bool rt_accepts(const ThinFunction& f) {
+    std::string verr;
+    if (rt_validate(f, verr)) return true;
+    std::printf("    (unexpectedly rejected: %s)\n", verr.c_str());
+    return false;
+}
+static void frame_offset_zero_validation() {
+    const char* kFo = "frame_off out of frame bounds";
+    auto base = build_hand_thinfn();   // param x at [-16,-8), rso -8; v1..v3
+    base.frame.frame_size = 128;
+    check(rt_accepts(base), "RC-18 control: base function (StoreAddr at [ptr + 0]) accepted after a round trip");
+    auto i64_ty = std::make_shared<Type>(); i64_ty->prim = Prim::I64;
+    auto u8_ty = std::make_shared<Type>(); u8_ty->prim = Prim::U8;
+    auto slice_ty = std::make_shared<Type>(); slice_ty->is_slice = true; slice_ty->elem = u8_ty;
+    auto arr16_ty = std::make_shared<Type>(); arr16_ty->array_len = 16; arr16_ty->elem = u8_ty;
+    auto arr64_ty = std::make_shared<Type>(); arr64_ty->array_len = 64; arr64_ty->elem = u8_ty;
+    auto own = [&](ThinFunction& f) {
+        f.owned_types.push_back(i64_ty); f.owned_types.push_back(u8_ty);
+        f.owned_types.push_back(slice_ty); f.owned_types.push_back(arr16_ty);
+        f.owned_types.push_back(arr64_ty);
+    };
+    auto with = [&](std::initializer_list<ThinInstr> ins) {
+        auto f = base; own(f);
+        for (const ThinInstr& in : ins) f.blocks[0].instrs.push_back(in);
+        return f;
+    };
+    // ── RC-18: LoadFrame (src1 == 0) always reads [fp + frame_off] ──
+    {
+        ThinInstr l; l.op = ThinOp::LoadFrame; l.dst = 4; l.meta.frame_off = 0; l.meta.width = 8;
+        l.meta.type = i64_ty.get();
+        check(rt_rejects(with({l}), kFo), "RC-18: i64 LoadFrame at frame_off 0 (reads the saved rbp) rejected");
+        ThinInstr ls = l; ls.meta.type = slice_ty.get();
+        check(rt_rejects(with({ls}), kFo),
+              "RC-18: slice LoadFrame at frame_off 0 ({saved rbp, return address}) rejected");
+        ThinInstr ok = l; ok.meta.frame_off = -32;
+        check(rt_accepts(with({ok})), "RC-18 control: i64 LoadFrame at -32 accepted");
+        // (B) a computed load's frame_off is an optional result home: 0 = none
+        ThinInstr lc = l; lc.src1 = 1; lc.meta.field_off = 0; lc.meta.frame_off = 0;
+        check(rt_accepts(with({lc})), "RC-18 control: computed LoadFrame (src1 != 0) with no home (frame_off 0) accepted");
+    }
+    // ── RC-18: StoreFrame (src2 == 0) always writes [fp + frame_off] ──
+    {
+        ThinInstr s; s.op = ThinOp::StoreFrame; s.src1 = 2; s.meta.frame_off = 0; s.meta.width = 8;
+        s.meta.type = i64_ty.get();
+        check(rt_rejects(with({s}), kFo), "RC-18: i64 StoreFrame at frame_off 0 (writes the saved rbp) rejected");
+        ThinInstr su = s; su.meta.type = nullptr;
+        check(rt_rejects(with({su}), kFo), "RC-18: untyped StoreFrame at frame_off 0 rejected");
+        ThinInstr sn = s; sn.meta.field_off = 1; sn.meta.width = 1;
+        check(rt_rejects(with({sn}), kFo), "RC-18: packed-field StoreFrame (width 1) at frame_off 0 rejected");
+        ThinInstr ok = s; ok.meta.frame_off = -32;
+        check(rt_accepts(with({ok})), "RC-18 control: i64 StoreFrame at -32 accepted");
+        ThinInstr sc = s; sc.src2 = 1;   // [v1 + 0] = v2: computed, not fp-relative
+        check(rt_accepts(with({sc})), "RC-18 control: computed StoreFrame (src2 != 0) at displacement 0 accepted");
+    }
+    // ── RC-18: CopyBytes frame-sided dest AND source are always accessed ──
+    {
+        ThinInstr c; c.op = ThinOp::CopyBytes; c.meta.len = 16;
+        ThinInstr d0 = c; d0.meta.frame_off = 0; d0.meta.field_off = -48;
+        check(rt_rejects(with({d0}), kFo),
+              "RC-18: frame->frame CopyBytes with dest 0, len 16 (saved rbp + return address) rejected");
+        ThinInstr s0 = c; s0.meta.frame_off = -48; s0.meta.field_off = 0;
+        check(rt_rejects(with({s0}), kFo),
+              "RC-18 sibling: frame->frame CopyBytes with source 0 (copies the return address out) rejected");
+        ThinInstr v0 = c; v0.dst = 1; v0.meta.frame_off = 0; v0.meta.field_off = 0; v0.meta.len = 8;
+        check(rt_rejects(with({v0}), kFo),
+              "RC-18 sibling: frame->[vreg ptr] CopyBytes with source 0 rejected");
+        ThinInstr g0 = c; g0.meta.base_kind = AbsFixup::GlobalsBase; g0.meta.frame_off = 0;
+        g0.meta.field_off = 0; g0.meta.len = 8;     // global -> frame (src1 == 0)
+        check(rt_rejects(with({g0}), kFo), "RC-18: globals->frame CopyBytes with frame dest 0 rejected");
+        ThinInstr f0 = g0; f0.src1 = 1;              // frame -> global (src1 != 0)
+        check(rt_rejects(with({f0}), kFo), "RC-18 sibling: frame->globals CopyBytes with frame source 0 rejected");
+        ThinInstr ok = c; ok.meta.frame_off = -32; ok.meta.field_off = -48;
+        check(rt_accepts(with({ok})), "RC-18 control: frame->frame CopyBytes [-48,-32) -> [-32,-16) accepted");
+        // globals-sided offsets of 0 are globals-block displacements
+        ThinInstr gok = g0; gok.meta.frame_off = -32;           // global[0..8) -> frame
+        ThinInstr fok = f0; fok.meta.field_off = -32;           // frame -> global[0..8)
+        check(rt_accepts(with({gok})) && rt_accepts(with({fok})),
+              "RC-18 control: globals-sided CopyBytes offset 0 (global displacement) accepted");
+    }
+    // ── RC-16: StringDecrypt's data buffer is always materialized/written ──
+    {
+        auto f = [&](int32_t fo, int32_t dto, int32_t len, VReg dst) {
+            ThinInstr s; s.op = ThinOp::StringDecrypt; s.dst = dst; s.imm.i = 0x11;
+            s.meta.frame_off = fo; s.meta.data_temp_off = dto; s.meta.len = len;
+            s.meta.addend = 0; s.meta.base_kind = AbsFixup::FunctionRodataBase;
+            s.meta.type = slice_ty.get();
+            auto g = with({s}); g.rodata.assign(32, uint8_t('A'));
+            return g;
+        };
+        check(rt_rejects(f(0, 0, 16, 4), kFo),
+              "RC-16: legacy StringDecrypt frame_off 0 / data_temp_off 0 / len 16 (x29/x30 overwrite) rejected");
+        check(rt_rejects(f(0, 0, 16, 0), kFo),
+              "RC-16: the same with dst 0 (the buffer write alone) rejected");
+        check(rt_rejects(f(0, 0, 0, 0), kFo),
+              "RC-16: legacy StringDecrypt frame_off 0, len 0 (emit_x64 throws on data_off >= 0) rejected");
+        check(rt_accepts(f(-48, 0, 16, 4)), "RC-16 control: legacy StringDecrypt at -48, len 16 accepted");
+        check(rt_accepts(f(0, -48, 8, 4)),
+              "RC-16 control: StringDecrypt with data_temp_off -48 and slice slot 0 (emitter home) accepted");
+        // RV-arm64loader-4: legacy form, len 8 at -16 with the save slot at
+        // -8: emit_arm64 pins the 16-byte result over [-16, 0).
+        check(rt_rejects(f(-16, 0, 8, 4), "save slot"),
+              "RV-arm64loader-4: legacy StringDecrypt len 8 at -16 (16-byte arm64 pin over the save slot) rejected");
+    }
+    // ── RC-17: StructLitInit / ArrayLitInit always store at frame_off + field_off ──
+    for (ThinOp op : {ThinOp::StructLitInit, ThinOp::ArrayLitInit}) {
+        const std::string nm = op == ThinOp::StructLitInit ? "StructLitInit" : "ArrayLitInit";
+        ThinInstr s; s.op = op; s.src1 = 2; s.meta.width = 8; s.meta.type = i64_ty.get();
+        ThinInstr a = s; a.meta.frame_off = -8; a.meta.field_off = 8;
+        ThinInstr b = s; b.meta.frame_off = 0; b.meta.field_off = 0;
+        check(rt_rejects(with({a}), kFo), ("RC-17: " + nm + " i64 field at -8 + 8 = fp+0 rejected").c_str());
+        check(rt_rejects(with({b}), kFo), ("RC-17: " + nm + " i64 field at 0 + 0 rejected").c_str());
+        ThinInstr ok = s; ok.meta.frame_off = -48; ok.meta.field_off = 8;
+        check(rt_accepts(with({ok})), ("RC-17 control: " + nm + " i64 field at -48 + 8 accepted").c_str());
+    }
+    // ── arg_frame_offs: only -1 is a sentinel ──
+    {
+        ThinInstr c; c.op = ThinOp::CallScript; c.dst = 4; c.ret_type = i64_ty.get(); c.meta.type = i64_ty.get();
+        c.meta.slot = 0;
+        ThinInstr z = c; z.args = {0}; z.arg_frame_offs = {0}; z.arg_types = {arr16_ty.get()};
+        check(rt_rejects(with({z}), "arg_frame_off"),
+              "RC-18 sibling: by-value aggregate argument at arg_frame_offs 0 (reads [fp+0]) rejected");
+        ThinInstr ok = z; ok.arg_frame_offs = {-48};
+        check(rt_accepts(with({ok})), "RC-18 control: by-value u8[16] argument at -48 accepted");
+        ThinInstr pl = c; pl.args = {1}; pl.arg_frame_offs = {-1}; pl.arg_types = {i64_ty.get()};
+        check(rt_accepts(with({pl})), "RC-18 control: plain VReg argument (arg_frame_offs -1) accepted");
+        // AArch64 passes a >16-byte array by reference and the callee copies
+        // its full size; a fixed-array RETURN is a hidden-pointer return
+        // there (x8 = fp + afo0). Both are sized by the array now (8 before).
+        ThinInstr big = z; big.arg_frame_offs = {-40}; big.arg_types = {arr64_ty.get()};
+        check(rt_rejects(with({big}), "arg_frame_off"),
+              "round 3b: u8[64] by-value argument at -40 (64-byte read reaches fp+24) rejected");
+        ThinInstr ret = c; ret.dst = 0; ret.ret_type = arr64_ty.get(); ret.meta.type = arr64_ty.get();
+        ret.args = {0}; ret.arg_frame_offs = {-40}; ret.arg_types = {arr64_ty.get()};
+        check(rt_rejects(with({ret}), "arg_frame_off"),
+              "round 3b: u8[64] hidden-pointer return destination at -40 rejected");
+        ThinInstr rok = ret; rok.arg_frame_offs = {-112};
+        check(rt_accepts(with({rok})), "round 3b control: u8[64] return destination at -112 accepted");
+    }
+    // ── returns_struct_by_ptr: the hidden pointer slot is always reloaded ──
+    {
+        auto f = base; own(f);
+        f.frame.returns_struct_by_ptr = true; f.frame.struct_ret_ptr_offset = 0;
+        check(rt_rejects(f, "struct_ret_ptr_offset"),
+              "RC-18 sibling: returns_struct_by_ptr with struct_ret_ptr_offset 0 (x86 return reads [rbp+0]) rejected");
+        auto ok = f; ok.frame.struct_ret_ptr_offset = -24;
+        check(rt_accepts(ok), "RC-18 control: returns_struct_by_ptr with struct_ret_ptr_offset -24 accepted");
+    }
+    // ── genuine "no frame operand" sentinels stay accepted ──
+    {
+        ThinInstr k; k.op = ThinOp::ConstInt; k.dst = 4; k.imm.i = 9; k.meta.frame_off = 0;
+        k.meta.width = 8; k.meta.type = i64_ty.get();
+        ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 5; fa.meta.frame_off = 0;
+        fa.meta.field_off = -48; fa.meta.type = i64_ty.get();
+        check(rt_accepts(with({k})), "RC-18 control: register-only ConstInt (frame_off 0) accepted");
+        check(rt_accepts(with({fa})), "RC-18 control: FieldAddr with no address spill (frame_off 0) accepted");
+    }
+}
+
+// ─── Part 5f (FX25(b), round 3): lambda-typed IR is refused at serialize ───
+// The canonical type codec has no lambda encoding: a lambda type (recorded
+// signature, not a fn handle) serialized "successfully" and then failed to
+// DESERIALIZE ("recorded signature requires function handle"), which made the
+// whole `ember emit-em` v5 trial load fail and the entire module ship as raw
+// v3 code. The serializer now refuses just that function, with a reason.
+static void lambda_type_serialization() {
+    auto lam = std::make_shared<Type>();
+    lam->prim = Prim::I64; lam->is_lambda = true; lam->has_recorded_sig = true;
+    lam->recorded_ret = std::make_shared<Type>(); lam->recorded_ret->prim = Prim::I64;
+    auto f = build_hand_thinfn();
+    f.owned_types.push_back(lam);
+    ThinInstr k; k.op = ThinOp::ConstInt; k.dst = 4; k.imm.i = 0; k.meta.width = 8;
+    k.meta.type = lam.get();
+    f.blocks[0].instrs.push_back(k);
+    std::vector<uint8_t> blob; std::string serr;
+    bool ok = serialize_thin_function(f, blob, &serr);
+    check(!ok && serr.find("lambda") != std::string::npos,
+          "FX25b: a function holding a lambda-typed value is refused by the serializer (clear reason)");
+    // A lambda type nested in a slice element / a fn-handle signature too.
+    auto sl = std::make_shared<Type>(); sl->is_slice = true; sl->elem = lam;
+    auto g = build_hand_thinfn();
+    g.owned_types.push_back(sl);
+    g.frame.params[0].ty = sl.get(); g.frame.params[0].nwords = 2; g.frame.params[0].off = -16;
+    g.frame.frame_size = 32;
+    blob.clear(); serr.clear();
+    check(!serialize_thin_function(g, blob, &serr) && serr.find("lambda") != std::string::npos,
+          "FX25b: a lambda nested in a param's slice element type is refused");
+    // CX-25 (round 3b): the codec itself refuses a lambda type explicitly.
+    // validate_canonical_type used to fail with the derived-flag error
+    // "recorded signature requires function handle", and emit_type wrote the
+    // unparseable bytes; now validation names the lambda and emit_type fails
+    // the stream without writing.
+    {
+        std::string verr;
+        check(!validate_canonical_type(*lam, &verr) && verr.find("lambda") != std::string::npos,
+              "CX-25: validate_canonical_type rejects a lambda type, naming it");
+        EmSignature sig; sig.ret = make_prim(Prim::I64); sig.params.push_back(*lam);
+        verr.clear();
+        check(!validate_signature(sig, &verr) && verr.find("lambda") != std::string::npos,
+              "CX-25: validate_signature rejects a lambda-typed parameter, naming it");
+        std::ostringstream os;
+        emit_type(os, *lam);
+        check(os.fail() && os.str().empty(), "CX-25: emit_type refuses a lambda type (failbit, no bytes)");
+        std::ostringstream os2;
+        emit_type(os2, make_prim(Prim::I64));
+        check(!os2.fail() && !os2.str().empty(), "CX-25 control: emit_type still encodes an i64");
+    }
+    // Control: the plain function still serializes and round-trips.
+    blob.clear(); serr.clear();
+    auto h = build_hand_thinfn();
+    bool sok = serialize_thin_function(h, blob, &serr);
+    ThinFunction back; std::string derr;
+    const uint8_t* cur = blob.data();
+    check(sok && deserialize_thin_function(cur, blob.data() + blob.size(), h.name, h.slot, back, &derr),
+          "FX25b control: a lambda-free function serializes and deserializes");
+}
+
+// ─── Part 5b: zero-frame param/struct-ret bounds + GC frame-plan fields ───
+//
+// (1) frame_plan_span_ok skipped its low-end bound when frame_size == 0, so a
+//     param spill (or the struct-ret pointer spill) at an arbitrarily negative
+//     offset passed validation and emit_param_spills wrote a caller-controlled
+//     argument register far below rsp. Params/struct-ret must lie inside
+//     [-frame_size, 0) — with no frame there is nowhere to spill.
+// (2) The blob-v3 GC frame-plan fields (gc_rec_off / gc_rec_base_off /
+//     gc_rec_map_off / gc_ptr_frame_offs) were deserialized but never
+//     validated; the prologue stores the GC record words at [rbp+off] and the
+//     collector touches [frame_base+gc_ptr_frame_offs[i]]. Each is an 8-byte
+//     rbp-relative access that must lie inside the frame.
+static bool frame_plan_zero_frame_and_gc() {
+    auto base = build_hand_thinfn();  // frame_size 16, param x at -16
+    // frame_size=0 + param at -16 (outside the empty frame) -> rejected.
+    {
+        auto bad = base;
+        bad.frame.frame_size = 0;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("param") == std::string::npos) return false;
+    }
+    // The auditor's PoC: frame_size=0 + a huge negative param offset.
+    {
+        auto bad = base;
+        bad.frame.frame_size = 0;
+        bad.frame.params[0].off = -0x7FFFFFF0;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("param") == std::string::npos) return false;
+    }
+    // struct_ret_ptr_offset with frame_size=0 -> rejected.
+    {
+        auto bad = base;
+        bad.frame.params.clear();
+        bad.frame.frame_size = 0;
+        bad.frame.returns_struct_by_ptr = true;
+        bad.frame.struct_ret_ptr_offset = -0x100000;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("struct_ret_ptr_offset") == std::string::npos) return false;
+    }
+    // struct_ret_ptr_offset below a non-zero frame -> rejected.
+    {
+        auto bad = base;
+        bad.frame.returns_struct_by_ptr = true;
+        bad.frame.struct_ret_ptr_offset = -1024;  // frame is 16 bytes
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("struct_ret_ptr_offset") == std::string::npos) return false;
+    }
+    // A legitimate GC plan (record region + one GC slot inside a 48-byte frame).
+    auto gc_good = base;
+    gc_good.frame.frame_size = 48;
+    gc_good.frame.gc_rec_off = -32;
+    gc_good.frame.gc_rec_base_off = -24;
+    gc_good.frame.gc_rec_map_off = -16;
+    gc_good.frame.gc_ptr_frame_offs = {-40};
+    gc_good.frame.params[0].off = -48;
+    {
+        std::string verr;
+        if (!validate_thin_function(gc_good, &verr)) {
+            std::printf("    gc_good rejected: %s\n", verr.c_str());
+            return false;
+        }
+    }
+    // gc_rec_off pointing at the return address -> rejected.
+    {
+        auto bad = gc_good;
+        bad.frame.gc_rec_off = 8;
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_rec_off") == std::string::npos) return false;
+    }
+    // gc_rec_base_off / gc_rec_map_off out of frame -> rejected.
+    {
+        auto bad = gc_good;
+        bad.frame.gc_rec_base_off = -4;  // span [-4,+4) reaches saved rbp
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_rec_base_off") == std::string::npos) return false;
+    }
+    {
+        auto bad = gc_good;
+        bad.frame.gc_rec_map_off = -100000;  // far below the 48-byte frame
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_rec_map_off") == std::string::npos) return false;
+    }
+    // gc_ptr_frame_offs entry out of frame -> rejected (also with no record).
+    {
+        auto bad = gc_good;
+        bad.frame.gc_ptr_frame_offs.push_back(16);
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_ptr_frame_off") == std::string::npos) return false;
+    }
+    {
+        auto bad = base;
+        bad.frame.gc_ptr_frame_offs = {-0x200000};
+        std::string verr;
+        if (validate_thin_function(bad, &verr)) return false;
+        if (verr.find("gc_ptr_frame_off") == std::string::npos) return false;
+    }
+    return true;
+}
+
+// ─── Part 13 (F119 / K2 loader side): globals-relative displacement checks ───
+//
+// validate_thin_function(…, global_size) bounds every globals-relative access
+// against the module's real globals block: LoadGlobal / StoreGlobal (addend +
+// access span), and CopyBytes / IndexAddr / MakeSlice with base_kind ==
+// GlobalsBase. The JIT-side default (IR_GLOBALS_UNCHECKED) skips the check.
+static bool global_displacement_validation() {
+    bool all = true;
+    auto expect = [&](bool cond, const char* what) {
+        std::printf("    [%s] %s\n", cond ? "PASS" : "FAIL", what);
+        if (!cond) all = false;
+    };
+    auto mk_type = [](ThinFunction& f, auto init) {
+        auto t = std::make_shared<Type>();
+        init(*t);
+        const Type* raw = t.get();
+        f.owned_types.push_back(std::move(t));
+        return raw;
+    };
+    auto with = [&](ThinInstr in) {
+        auto f = build_hand_thinfn();
+        f.blocks[0].instrs.insert(f.blocks[0].instrs.begin(), in);
+        return f;
+    };
+    auto ok = [](const ThinFunction& f, uint64_t gsize) {
+        std::string verr;
+        return validate_thin_function(f, &verr, 0, 0, nullptr, false, gsize);
+    };
+    auto global_op = [](ThinOp op, uint32_t addend, int32_t width) {
+        ThinInstr in;
+        in.op = op;
+        if (op == ThinOp::LoadGlobal) in.dst = 2; else in.src1 = 2;
+        in.meta.base_kind = AbsFixup::GlobalsBase;
+        in.meta.addend = addend;
+        in.meta.width = width;
+        return in;
+    };
+    // LoadGlobal / StoreGlobal (int, meta.type set on the hand fn below).
+    {
+        auto f = with(global_op(ThinOp::LoadGlobal, 0, 8));
+        const Type* i64 = mk_type(f, [](Type& t) { t.prim = Prim::I64; });
+        f.blocks[0].instrs[0].meta.type = i64;
+        expect(ok(f, 8), "LoadGlobal i64 @0 in an 8-byte block accepted");
+        expect(ok(f, IR_GLOBALS_UNCHECKED), "JIT-side default (unchecked) accepts");
+        f.blocks[0].instrs[0].meta.addend = 8;
+        expect(!ok(f, 8), "LoadGlobal i64 @8 (== global_size) rejected");
+        expect(ok(f, IR_GLOBALS_UNCHECKED), "same IR still passes the unchecked JIT-side verifier");
+        f.blocks[0].instrs[0].meta.addend = 1;
+        expect(!ok(f, 8), "LoadGlobal i64 @1 (8-byte read straddles the end) rejected");
+        f.blocks[0].instrs[0].meta.addend = 0x80000000u;
+        expect(!ok(f, 0x80000010ull), "LoadGlobal addend 0x80000000 (int32-negative) rejected");
+        f.blocks[0].instrs[0].meta.addend = 0;
+        expect(!ok(f, 0), "LoadGlobal with global_size == 0 rejected");
+        f.blocks[0].instrs[0].meta.addend = 4;
+        f.blocks[0].instrs[0].meta.width = 4;
+        expect(ok(f, 8), "narrow (width 4) LoadGlobal @4 in an 8-byte block accepted");
+    }
+    {
+        auto f = with(global_op(ThinOp::LoadGlobal, 4, 0));
+        const Type* f32 = mk_type(f, [](Type& t) { t.prim = Prim::F32; });
+        f.blocks[0].instrs[0].meta.type = f32;
+        expect(ok(f, 8), "LoadGlobal f32 @4 in an 8-byte block accepted (4-byte span)");
+        const Type* f64 = mk_type(f, [](Type& t) { t.prim = Prim::F64; });
+        f.blocks[0].instrs[0].meta.type = f64;
+        expect(!ok(f, 8), "LoadGlobal f64 @4 in an 8-byte block rejected (8-byte span)");
+    }
+    {
+        auto f = with(global_op(ThinOp::StoreGlobal, 0, 8));
+        // RC42 (K2-STOREGLOBAL-NULLTYPE): an untyped StoreGlobal is rejected
+        // whatever its span (its width / slice rebase would be inferred from
+        // the source VReg). It used to be admitted with a 16-byte span.
+        expect(!ok(f, 8), "StoreGlobal with no meta.type @0 of 8 rejected");
+        expect(!ok(f, 16), "StoreGlobal with no meta.type @0 of 16 rejected (RC42: untyped global store)");
+        expect(!ok(f, 4096), "StoreGlobal with no meta.type in a 4 KiB block rejected (RC42)");
+        expect(ok(f, IR_GLOBALS_UNCHECKED), "untyped StoreGlobal: JIT-side verifier unchanged (the emitters refuse it)");
+        {
+            const Type* i64 = mk_type(f, [](Type& t) { t.prim = Prim::I64; });
+            f.blocks[0].instrs[0].meta.type = i64;
+            expect(ok(f, 8), "typed i64 StoreGlobal @0 of 8 accepted");
+            f.blocks[0].instrs[0].meta.type = nullptr;
+        }
+        const Type* sl = mk_type(f, [](Type& t) { t.is_slice = true; t.elem = std::make_shared<Type>(); t.elem->prim = Prim::I64; });
+        f.blocks[0].instrs[0].meta.type = sl;
+        expect(!ok(f, 8), "slice StoreGlobal @0 of an 8-byte block rejected (16-byte span)");
+        expect(ok(f, 16), "slice StoreGlobal @0 of a 16-byte block accepted");
+    }
+    // CopyBytes with a globals side.
+    {
+        ThinInstr cb;
+        cb.op = ThinOp::CopyBytes;
+        cb.meta.base_kind = AbsFixup::GlobalsBase;
+        cb.src1 = 1;              // dst == 0 && src1 != 0 -> DEST is global
+        cb.meta.frame_off = 0;    // global dest offset
+        cb.meta.field_off = -16;  // rbp-relative source (in the 16-byte frame)
+        cb.meta.len = 8;
+        auto f = with(cb);
+        expect(ok(f, 8), "CopyBytes frame->global [0,8) of 8 accepted");
+        f.blocks[0].instrs[0].meta.frame_off = 4;
+        expect(!ok(f, 8), "CopyBytes frame->global [4,12) of 8 rejected");
+        f.blocks[0].instrs[0].meta.frame_off = -8;
+        expect(!ok(f, 64), "CopyBytes frame->global at a negative global offset rejected");
+        cb.src1 = 0;              // dst == 0 && src1 == 0 -> SOURCE is global
+        cb.meta.frame_off = -16;  // rbp-relative dest
+        cb.meta.field_off = 8;    // global source offset
+        auto g = with(cb);
+        expect(!ok(g, 8), "CopyBytes global->frame [8,16) of 8 rejected");
+        expect(ok(g, 16), "CopyBytes global->frame [8,16) of 16 accepted");
+        g.blocks[0].instrs[0].meta.len = -1;
+        expect(!ok(g, 16), "CopyBytes with a globals side and negative len rejected");
+    }
+    // IndexAddr / MakeSlice over a global fixed array.
+    {
+        ThinInstr ia;
+        ia.op = ThinOp::IndexAddr;
+        ia.dst = 2; ia.src2 = 1;
+        ia.meta.base_kind = AbsFixup::GlobalsBase;
+        ia.meta.addend = 0; ia.meta.width = 8;
+        auto f = with(ia);
+        expect(ok(f, 8), "IndexAddr globals base @0 accepted");
+        f.blocks[0].instrs[0].meta.addend = 8;
+        expect(!ok(f, 8), "IndexAddr globals base @global_size rejected");
+        f.blocks[0].instrs[0].meta.addend = 0xFFFFFFF0u;
+        expect(!ok(f, 64), "IndexAddr globals base 0xfffffff0 (int32 -16) rejected");
+    }
+    {
+        ThinInstr ms;
+        ms.op = ThinOp::MakeSlice;
+        ms.dst = 2;
+        ms.meta.base_kind = AbsFixup::GlobalsBase;
+        ms.meta.addend = 0; ms.meta.len = 1; ms.meta.width = 8;
+        auto f = with(ms);
+        const Type* sl = mk_type(f, [](Type& t) { t.is_slice = true; t.elem = std::make_shared<Type>(); t.elem->prim = Prim::I64; });
+        f.blocks[0].instrs[0].meta.type = sl;
+        expect(ok(f, 8), "MakeSlice over globals [0, 1 x i64) of 8 accepted");
+        f.blocks[0].instrs[0].meta.len = 2;
+        expect(!ok(f, 8), "MakeSlice over globals [0, 2 x i64) of 8 rejected");
+        f.blocks[0].instrs[0].meta.len = -1;
+        expect(!ok(f, 8), "MakeSlice over globals with negative len rejected");
+    }
+    return all;
+}
+
+// ─── Part 5d: catch landing pads (R7) + IndexAddr stride (R5) ───
+//
+// A TryCatch's meta.slot must name a block whose FIRST instruction is
+// CatchEntry, and no Jmp/Branch may enter such a landing block (it is reached
+// only by a throw's longjmp). IndexAddr's meta.width is an element stride
+// (16 for an array of slices, a struct's size), not a load width.
+static ThinFunction build_try_thinfn() {
+    // b0: TryCatch(slot=1) ; CatchCleanup(1) ; Jmp b2
+    // b1: CatchEntry ; Jmp b2          (the landing pad)
+    // b2: Return
+    ThinFunction thf;
+    thf.name = "tc";
+    thf.slot = 0;
+    thf.frame.frame_size = 32;
+    thf.frame.rbx_save_offset = -8;
+    thf.frame.next_local_off = 16;
+    ThinBlock b0; b0.id = 0;
+    ThinInstr tc; tc.op = ThinOp::TryCatch; tc.meta.slot = 1; tc.meta.frame_off = -16; tc.meta.width = 8;
+    b0.instrs.push_back(tc);
+    ThinInstr cc; cc.op = ThinOp::CatchCleanup; cc.imm.i = 1; cc.meta.width = 8;
+    b0.instrs.push_back(cc);
+    b0.term.kind = TermKind::Jmp; b0.term.target = 2;
+    ThinBlock b1; b1.id = 1;
+    ThinInstr ce; ce.op = ThinOp::CatchEntry; ce.meta.frame_off = -16; ce.meta.width = 8;
+    b1.instrs.push_back(ce);
+    b1.term.kind = TermKind::Jmp; b1.term.target = 2;
+    ThinBlock b2; b2.id = 2;
+    b2.term.kind = TermKind::Return; b2.term.ret = 0;
+    thf.blocks.push_back(std::move(b0));
+    thf.blocks.push_back(std::move(b1));
+    thf.blocks.push_back(std::move(b2));
+    return thf;
+}
+
+static bool catch_landing_and_stride_validation() {
+    bool all = true;
+    auto expect = [&](bool cond, const char* what) {
+        std::printf("    [%s] %s\n", cond ? "PASS" : "FAIL", what);
+        if (!cond) all = false;
+    };
+    auto ok = [](const ThinFunction& f) { std::string e; return validate_thin_function(f, &e); };
+    {
+        auto f = build_try_thinfn();
+        expect(ok(f), "(control) TryCatch -> CatchEntry landing block accepted");
+        expect(verify_thin_function_for_codegen(f, nullptr), "(control) codegen verifier accepts it too");
+    }
+    {
+        auto f = build_try_thinfn();
+        f.blocks[0].instrs[0].meta.slot = 2;  // b2 does not start with CatchEntry
+        expect(!ok(f), "TryCatch naming a block without a leading CatchEntry rejected");
+    }
+    {
+        auto f = build_try_thinfn();
+        ThinInstr z; z.op = ThinOp::ConstInt; z.dst = 1; z.meta.width = 8;
+        f.blocks[1].instrs.insert(f.blocks[1].instrs.begin(), z);  // CatchEntry no longer first
+        expect(!ok(f), "landing block whose CatchEntry is not the first instruction rejected");
+    }
+    {
+        auto f = build_try_thinfn();
+        f.blocks[0].term.target = 1;  // normal control flow into the landing pad
+        expect(!ok(f), "Jmp into a catch landing block rejected");
+    }
+    {
+        auto f = build_try_thinfn();
+        ThinInstr c; c.op = ThinOp::ConstBool; c.dst = 1; c.imm.i = 1; c.meta.width = 1;
+        f.blocks[2].instrs.push_back(c);
+        f.blocks[2].term.kind = TermKind::Branch; f.blocks[2].term.cond = 1;
+        f.blocks[2].term.target = 2; f.blocks[2].term.false_target = 1;
+        expect(!ok(f), "Branch (false edge) into a catch landing block rejected");
+    }
+    // R5: IndexAddr strides survive a serialize/deserialize round trip.
+    auto stride_roundtrip = [](int32_t width) {
+        auto f = build_hand_thinfn();
+        ThinInstr ia; ia.op = ThinOp::IndexAddr; ia.dst = 2; ia.src1 = 1; ia.src2 = 1; ia.meta.width = width;
+        f.blocks[0].instrs.insert(f.blocks[0].instrs.begin(), ia);
+        std::vector<uint8_t> blob; std::string e;
+        if (!serialize_thin_function(f, blob, &e)) return false;
+        ThinFunction g; const uint8_t* cur = blob.data();
+        return deserialize_thin_function(cur, blob.data() + blob.size(), f.name, f.slot, g, &e) &&
+               cur == blob.data() + blob.size() && g.blocks[0].instrs[0].meta.width == width;
+    };
+    expect(stride_roundtrip(16), "IndexAddr stride 16 (array of slices / 16-byte structs) deserializes");
+    expect(stride_roundtrip(12), "IndexAddr stride 12 (12-byte struct elements) deserializes");
+    expect(stride_roundtrip(1 << 24), "IndexAddr stride 2^24 (cap) deserializes");
+    expect(!stride_roundtrip((1 << 24) + 1), "IndexAddr stride beyond 2^24 rejected");
+    expect(!stride_roundtrip(-8), "negative IndexAddr stride rejected");
+    {
+        // A non-IndexAddr op keeps the 0/1/2/4/8 width rule.
+        auto f = build_hand_thinfn();
+        f.blocks[0].instrs[0].meta.width = 16;  // ConstInt
+        std::vector<uint8_t> blob; std::string e;
+        bool ser = serialize_thin_function(f, blob, &e);
+        ThinFunction g; const uint8_t* cur = blob.data();
+        expect(ser && !deserialize_thin_function(cur, blob.data() + blob.size(), f.name, f.slot, g, &e),
+               "ConstInt with meta.width 16 still rejected");
+    }
+    return all;
 }
 
 int main() {
@@ -1277,6 +2367,37 @@ int main() {
     std::printf("Part 5: instr frame_off full-span + arg_frame_offs + data_temp_off + computed-address distinction\n");
     check(frame_span_arg_validation(), "instr full-span / arg_frame_offs / data_temp_off / computed-address validation (slice 16B, F32 4B, int 8B, copy/string len, StringDecrypt data+result, struct-by-value afo, struct-return dest, StoreAddr/LoadFrame/StoreFrame computed distinction, legitimate boundary controls accepted)");
 
+    // Part 5b: frame-plan param/struct-ret offsets are bounded even when
+    // frame_size == 0, and the v3 precise-GC frame-plan fields are validated.
+    std::printf("Part 5b: zero-frame param/struct-ret bound + GC frame-plan field validation\n");
+    check(frame_plan_zero_frame_and_gc(), "frame_size=0 param/struct-ret spills rejected; gc_rec_*/gc_ptr_frame_offs out-of-frame rejected; in-frame GC plan accepted");
+
+    // Part 5e (RC51 / RX2, round 3): the rbx/x20 save slot is bounded for a
+    // frameless leaf and no modelled frame access may overlap it.
+    std::printf("Part 5e: rbx/x20 save slot bound + no frame access overlapping it (RC51)\n");
+    save_slot_validation();
+    std::printf("Part 5e repair: frame spans follow what the emitters store (R3-1 / R3-2)\n");
+    save_slot_emit_span_repair();
+
+    // Part 5g (round 3b, RC-16 / RC-17 / RC-18): offset 0 is the saved frame
+    // pointer, never a frame access; only genuine optional homes keep it as
+    // a "no frame operand" sentinel.
+    std::printf("Part 5g: frame offset 0 is not a frame access (RC-16 / RC-17 / RC-18)\n");
+    frame_offset_zero_validation();
+
+    // Part 5f (FX25(b), round 3): lambda-typed IR is refused at serialize time.
+    std::printf("Part 5f: lambda-typed values are refused by the serializer (FX25b)\n");
+    lambda_type_serialization();
+
+    // Part 5c (F119 / K2 loader side): globals-relative displacements are
+    // range-checked against the module's globals block.
+    std::printf("Part 5c: globals-relative displacement validation (F119)\n");
+    check(global_displacement_validation(), "LoadGlobal/StoreGlobal/CopyBytes/IndexAddr/MakeSlice globals displacements bounded by global_size");
+
+    // Part 5d (R7 / R5): catch landing pads + IndexAddr element strides.
+    std::printf("Part 5d: catch landing-pad validation (R7) + IndexAddr stride (R5)\n");
+    check(catch_landing_and_stride_validation(), "TryCatch must name a CatchEntry-first block, no Jmp/Branch into a landing pad; IndexAddr strides 0..2^24");
+
     // Part 6: ir_blob v2 round-trips meta.data_temp_off (the StringDecrypt
     // decrypted-data buffer offset). Pre-v2 this field was NOT serialized, so a
     // round-trip silently zeroed it. This pins that the v2 blob carries it.
@@ -1286,7 +2407,9 @@ int main() {
         thf.name = "strdec";
         thf.slot = 1;
         thf.frame.frame_size = 32;
-        thf.frame.rbx_save_offset = -8;
+        // RC51 (round 3): the rbx/x20 save slot must not share a word with
+        // the 16-byte slice result at [-16, 0); keep it at [-24, -16).
+        thf.frame.rbx_save_offset = -24;
         thf.frame.next_local_off = 32;
         ThinBlock blk0;
         blk0.id = 0;

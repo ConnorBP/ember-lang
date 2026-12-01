@@ -30,6 +30,8 @@
 #include "../src/context.hpp"          // context_t, TrapReason
 #include "../src/ast.hpp"
 #include "../src/gc_roots.hpp"
+#include "../src/safety.hpp"          // F101 RSS failsafe probe
+#include "../src/lifecycle.hpp"       // compute_host_globals_layout (globals probes)
 #include "../extensions/array/ext_array.hpp"
 #include "../extensions/string/ext_string.hpp"
 #include "../extensions/gc/ext_gc.hpp"
@@ -38,6 +40,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -54,6 +57,7 @@ struct M {
     InterpDispatch dispatch;            // slot -> ThinFunction*
     std::unordered_map<std::string, int> slots;
     GlobalsBlock gb;
+    std::vector<uint8_t> gb_store;      // the globals block (zero-filled; no initializers)
     StructLayoutTable layouts;
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
@@ -63,6 +67,10 @@ struct M {
 };
 
 static int g_fail = 0;
+// When set, compile() reports a sema rejection quietly (a probe that accepts
+// either "sema rejects" or "runs safely" checks the nullptr itself).
+static bool g_quiet_sema = false;
+static bool g_last_sema_rejected = false;  // set by compile(): sema (not lex/parse/lower) failed
 static void ck(bool c, const char* m) {
     std::printf("[%s] %s\n", c ? "PASS" : "FAIL", m);
     if (!c) g_fail = 1;
@@ -73,6 +81,14 @@ static int64_t n_dbl(int64_t x) { return x * 2; }
 static int64_t n_addmul(int64_t a, int64_t b) { return a * 3 + b; }
 static double n_add_d(double a, double b) { return a + b; }
 static float n_add_f(float a, float b) { return a + b; }
+// Round 3 (RC58): a native that charges work to the running context's budget,
+// like ext_gc's collection metering. When g_burn_ctx is set it saturates that
+// context's budget_remaining at 0 (as charge_collect_work does).
+static context_t* g_burn_ctx = nullptr;
+static int64_t n_burn() {
+    if (g_burn_ctx) g_burn_ctx->budget_remaining = 0;
+    return 5;
+}
 
 // Compile `src` through lex/parse/sema/lower_function. Returns the module
 // with all fns lowered + installed in the InterpDispatch (ThinFunction* per
@@ -105,6 +121,9 @@ static std::unique_ptr<M> compile(const std::string& src, bool gc_env = false,
         NativeSig s4; s4.name = "add_f"; s4.fn_ptr = (void*)&n_add_f;
         s4.ret = type_f32(); s4.params = {type_f32(), type_f32()};
         m->natives["add_f"] = s4;
+        NativeSig s5; s5.name = "burn"; s5.fn_ptr = (void*)&n_burn;
+        s5.ret = type_i64(); s5.params = {};
+        m->natives["burn"] = s5;
     }
     ext_string::register_natives(m->natives);
     ext_array::register_natives(m->natives);
@@ -115,17 +134,43 @@ static std::unique_ptr<M> compile(const std::string& src, bool gc_env = false,
     m->prog.string_xor_key = 0;  // no string encryption (ConstStringRef path)
     auto sr = sema(m->prog, m->natives, m->slots, 0, &overloads, &m->layouts);
     if (!sr.ok) {
+        g_last_sema_rejected = true;
+        if (g_quiet_sema) {
+            std::printf("  (sema rejected: %s)\n", sr.errors.empty() ? "?" : sr.errors[0].msg.c_str());
+            return nullptr;
+        }
         std::printf("FAIL: sema (%zu errors):\n", sr.errors.size());
         for (auto& e : sr.errors) std::printf("  line %u: %s\n", e.line, e.msg.c_str());
         return nullptr;
     }
 
     m->gb.base = 0;
+    if (!m->prog.globals.empty()) {
+        // A program with globals gets a typed, ZERO-FILLED block (global
+        // initializers are not evaluated here; a probe writes before it reads).
+        HostGlobalsLayout tgl; std::string lerr;
+        if (!compute_host_globals_layout(m->prog, m->layouts, tgl, &lerr)) {
+            std::printf("FAIL: globals layout: %s\n", lerr.c_str());
+            return nullptr;
+        }
+        uint32_t gi = 0;
+        for (auto& g : m->prog.globals) {
+            m->gb.index[g.name] = gi++;
+            m->gb.types[g.name] = g.ty.get();
+            m->gb.offsets[g.name] = tgl.offsets[g.name];
+            m->gb.sizes[g.name] = tgl.sizes[g.name];
+        }
+        m->gb_store.assign(size_t(tgl.total_size) + 16, 0);
+        m->gb.base = int64_t(intptr_t(m->gb_store.data()));
+        m->ctx.globals_index = &m->gb.index;
+        m->ctx.globals_types = &m->gb.types;
+        m->ctx.globals_offsets = &m->gb.offsets;
+    }
     g_globals_for_codegen = &m->gb;
     m->thfs.reserve(m->prog.funcs.size());  // stable addresses for the dispatch ptrs
     m->dispatch.resize(m->prog.funcs.size(), nullptr);
 
-    m->ctx.globals_base = 0;
+    m->ctx.globals_base = m->gb.base;
     m->ctx.dispatch_base = 0;  // the interpreter doesn't use dispatch_base
     m->ctx.natives = &m->natives;
     m->ctx.script_slots = &m->slots;
@@ -258,6 +303,951 @@ static int64_t call0_safe(M& m, const std::string& fn, context_t* ectx, bool* tr
     if (it == m.slots.end()) { *trapped = false; return -1; }
     return interpret_thin_i64_safe(*m.dispatch[it->second], m.dispatch, m.ctx, ectx,
                                    nullptr, 0, trapped);
+}
+
+// ─── security fix round (interp group) probes ───
+// A safe call with an arbitrary word array (+ optional struct-return buffer).
+static int64_t callv_safe(M& m, const std::string& fn, const std::vector<int64_t>& args,
+                          context_t* ectx, bool* trapped, void* struct_ret_dest = nullptr) {
+    auto it = m.slots.find(fn);
+    if (it == m.slots.end()) { *trapped = false; return -1; }
+    return interpret_thin_i64_safe(*m.dispatch[it->second], m.dispatch, m.ctx, ectx,
+                                   args.data(), args.size(), trapped, struct_ret_dest);
+}
+static int64_t slot_of(M& m, const std::string& fn) {
+    auto it = m.slots.find(fn);
+    return it == m.slots.end() ? -1 : int64_t(it->second);
+}
+// The dispatch slot of the first synthetic lambda body (params[0] == __env).
+static int64_t lambda_body_slot(M& m) {
+    for (auto& fn : m.prog.funcs)
+        if (!fn.params.empty() && fn.params[0].name == "__env" &&
+            fn.slot >= 0 && size_t(fn.slot) < m.dispatch.size() && m.dispatch[fn.slot])
+            return fn.slot;
+    return -1;
+}
+static void reset_ctx(context_t& c) {
+    c.last_trap = TrapReason::None;
+    c.call_depth = 0;
+    c.catch_depth = 0;
+}
+static void ck_trap(bool trapped, const context_t& c, TrapReason want, const char* what) {
+    char b[256];
+    std::snprintf(b, sizeof b, "%s (trapped=%d, last_trap=%d, want=%d)", what,
+                  int(trapped), int(c.last_trap), int(want));
+    ck(trapped && c.last_trap == want, b);
+}
+
+// Reference first-occurrence search (the old O(n*m) behaviour) for the
+// string_find differential test.
+static int64_t ref_find(const std::string& h, const std::string& n) {
+    size_t p = h.find(n);
+    return p == std::string::npos ? -1 : int64_t(p);
+}
+
+static void run_security_fix_probes() {
+    std::printf("\n=== security fix round (interp group) ===\n\n");
+    // A host buffer the forged pointers aim at. If the interpreter ever reads
+    // it through a script-forged slice / struct pointer, the probe sees the
+    // telltale pattern.
+    static int64_t host_buf[8];
+    const int64_t PAT = 0x1122334455667788LL;
+    for (auto& w : host_buf) w = PAT;
+    const int64_t buf_addr = int64_t(intptr_t(&host_buf[0]));
+
+    // ── S1. K1 / F27: CallIndirect checks the callee's param word layout ──
+    // The sema side forbids laundering a handle into a different signature;
+    // this probe simulates a handle that reached a call site anyway (the host
+    // passes the handle word directly). Before the fix the interpreter placed
+    // the caller's words into the callee's param slots verbatim: two ints
+    // became a slice {ptr,len} (arbitrary read), a slice leaked its pointer,
+    // and an int became a struct pointer that was memcpy'd from.
+    {
+        const char* src =
+            "struct Big { a: i64; b: i64; c: i64; }\n"
+            "fn rd(s: i64[], i: i64) -> i64 { return s[i]; }\n"
+            "fn leak(p: i64, l: i64) -> i64 { return p; }\n"
+            "fn peek(s: Big) -> i64 { return s.a; }\n"
+            "fn three(a: i64, b: i64, c: i64) -> i64 { return a + b + c; }\n"
+            "fn sl(s: i64[]) -> i64 { return s[1]; }\n"
+            "fn one(a: i64) -> i64 { return a + 1; }\n"
+            "fn mkr() -> Big { return Big { a: 1, b: 2, c: 3 }; }\n"
+            "fn fsum(a: f64, b: f64) -> f64 { return a + b; }\n"
+            "fn call3(f: fn(i64, i64, i64) -> i64, a: i64, b: i64, c: i64) -> i64 { return f(a, b, c); }\n"
+            "fn calls(f: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(s); }\n"
+            "fn call1(f: fn(i64) -> i64, a: i64) -> i64 { return f(a); }\n"
+            "fn call2(f: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 { return f(a, b); }\n"
+            "fn callr(f: fn() -> Big) -> i64 { let b: Big = f(); return b.a + b.b + b.c; }\n"
+            "fn call0(f: fn() -> i64) -> i64 { return f(); }\n"
+            "fn mkl() -> i64 { let cap: i64 = 40; let f = fn(x: i64) -> i64 { return x + cap; }; return f(2); }\n"
+            "fn main() -> i64 { return 0; }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[S1] K1 call-layout probes: compiles");
+        if (m) {
+            context_t ctx; bool tr = false;
+            int64_t r;
+            // positive controls: matching layouts still work
+            r = callv_safe(*m, "call3", {slot_of(*m, "three"), 1, 2, 3}, &ctx, &tr);
+            ck(!tr && r == 6, "[S1] matching handle call (i64,i64,i64) == 6");
+            r = callv_safe(*m, "calls", {slot_of(*m, "sl"), buf_addr, 4}, &ctx, &tr);
+            ck(!tr && r == PAT, "[S1] matching handle call (i64[]) reads s[1]");
+            r = callv_safe(*m, "mkl", {}, &ctx, &tr);
+            ck(!tr && r == 42, "[S1] lambda call still works == 42");
+            // two ints -> forged slice {ptr,len}: must not read the host buffer
+            reset_ctx(ctx);
+            r = callv_safe(*m, "call3", {slot_of(*m, "rd"), buf_addr, 1000000, 0}, &ctx, &tr);
+            ck(r != PAT, "[S1] ints->slice forge does not read host memory");
+            ck_trap(tr, ctx, TrapReason::BadCallTarget, "[S1] ints->slice forge traps BadCallTarget");
+            // slice -> two ints: must not leak the slice pointer
+            reset_ctx(ctx);
+            r = callv_safe(*m, "calls", {slot_of(*m, "leak"), buf_addr, 4}, &ctx, &tr);
+            ck(r != buf_addr, "[S1] slice->ints does not leak the pointer");
+            ck_trap(tr, ctx, TrapReason::BadCallTarget, "[S1] slice->ints traps BadCallTarget");
+            // int -> struct-by-value pointer
+            reset_ctx(ctx);
+            r = callv_safe(*m, "call1", {slot_of(*m, "peek"), buf_addr}, &ctx, &tr);
+            ck(r != PAT, "[S1] int->struct ptr does not read host memory");
+            ck_trap(tr, ctx, TrapReason::BadCallTarget, "[S1] int->struct ptr traps BadCallTarget");
+            // arity mismatch (1 word for a 3-word callee)
+            reset_ctx(ctx);
+            r = callv_safe(*m, "call1", {slot_of(*m, "three"), 5}, &ctx, &tr);
+            ck_trap(tr, ctx, TrapReason::BadCallTarget, "[S1] arity mismatch traps BadCallTarget");
+            // int vs float word class
+            reset_ctx(ctx);
+            r = callv_safe(*m, "call2", {slot_of(*m, "fsum"), 1, 2}, &ctx, &tr);
+            ck_trap(tr, ctx, TrapReason::BadCallTarget, "[S1] int->f64 word class traps BadCallTarget");
+            // a lambda body reached through a plain handle with a forged env
+            int64_t lslot = lambda_body_slot(*m);
+            ck(lslot >= 0, "[S1] found the synthetic lambda body slot");
+            if (lslot >= 0) {
+                reset_ctx(ctx);
+                r = callv_safe(*m, "call2", {lslot, buf_addr, 2}, &ctx, &tr);
+                ck(r != PAT + 2, "[S1] lambda body via plain handle does not read a forged env");
+                ck_trap(tr, ctx, TrapReason::BadCallTarget,
+                        "[S1] lambda body via plain handle traps BadCallTarget");
+            }
+        }
+    }
+
+    // ── S2. Fu@thin_interp.cpp:1807: a trapped top-level call restores ──
+    //     call_depth / catch_depth, so a reused context is not poisoned.
+    {
+        const char* src =
+            "fn rec(n: i64) -> i64 {\n"
+            "    let mut r: i64 = 0;\n"
+            "    try { r = rec(n + 1); } catch (e) { r = 0; }\n"
+            "    return r;\n"
+            "}\n"
+            "fn leaf() -> i64 { return 1; }\n"
+            "fn mid() -> i64 { return leaf() + 1; }\n"
+            "fn two() -> i64 { return mid() + 1; }\n"
+            "fn main() -> i64 { return 0; }\n";
+        auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/16);
+        ck(m.get() != nullptr, "[S2] context reuse after trap: compiles (safety ON)");
+        if (m) {
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 16;
+            bool tr = false;
+            (void)callv_safe(*m, "rec", {0}, &ctx, &tr);
+            ck_trap(tr, ctx, TrapReason::StackOverflow, "[S2] runaway recursion inside try traps");
+            char b[160];
+            std::snprintf(b, sizeof b, "[S2] call_depth/catch_depth restored (call_depth=%d, catch_depth=%d)",
+                          int(ctx.call_depth), int(ctx.catch_depth));
+            ck(ctx.call_depth == 0 && ctx.catch_depth == 0, b);
+            int64_t r = callv_safe(*m, "two", {}, &ctx, &tr);
+            std::snprintf(b, sizeof b, "[S2] reused context: two() == 3 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 3, b);
+        }
+    }
+
+    // ── S3. F110: string_find is linear and matches std::string::find ──
+    {
+        std::unordered_map<std::string, NativeSig> nat;
+        ext_string::register_natives(nat);
+        auto it = nat.find("string_find");
+        ck(it != nat.end() && it->second.fn_ptr, "[S3] string_find registered");
+        if (it != nat.end() && it->second.fn_ptr) {
+            using FindFn = int64_t(*)(int64_t, int64_t);
+            FindFn find = reinterpret_cast<FindFn>(it->second.fn_ptr);
+            // exhaustive differential over every string on {a,b} up to the
+            // given lengths (periodic needles are where linear-time searches
+            // usually break), plus a 3-letter alphabet.
+            std::vector<std::string> hs, ns;
+            auto gen = [](const char* alpha, int k, int maxlen, std::vector<std::string>& out) {
+                out.push_back("");
+                std::vector<std::string> cur{""};
+                for (int len = 1; len <= maxlen; ++len) {
+                    std::vector<std::string> nxt;
+                    for (auto& s : cur) for (int c = 0; c < k; ++c) nxt.push_back(s + alpha[c]);
+                    for (auto& s : nxt) out.push_back(s);
+                    cur.swap(nxt);
+                }
+            };
+            gen("ab", 2, 9, hs);
+            gen("ab", 2, 6, ns);
+            std::vector<std::string> hs3, ns3;
+            gen("abc", 3, 6, hs3);
+            gen("abc", 3, 4, ns3);
+            std::vector<int64_t> hh, nh, hh3, nh3;
+            for (auto& s : hs) hh.push_back(ext_string::alloc(s));
+            for (auto& s : ns) nh.push_back(ext_string::alloc(s));
+            for (auto& s : hs3) hh3.push_back(ext_string::alloc(s));
+            for (auto& s : ns3) nh3.push_back(ext_string::alloc(s));
+            size_t bad = 0, total = 0;
+            for (size_t i = 0; i < hs.size(); ++i)
+                for (size_t j = 0; j < ns.size(); ++j) {
+                    ++total;
+                    if (find(hh[i], nh[j]) != ref_find(hs[i], ns[j])) ++bad;
+                }
+            for (size_t i = 0; i < hs3.size(); ++i)
+                for (size_t j = 0; j < ns3.size(); ++j) {
+                    ++total;
+                    if (find(hh3[i], nh3[j]) != ref_find(hs3[i], ns3[j])) ++bad;
+                }
+            // randomized longer cases (deterministic LCG): needles up to 40
+            // bytes over {a,b}, usually cut from the haystack (periodic runs,
+            // near-misses), sometimes mutated by one byte.
+            uint64_t seed = 0x9E3779B97F4A7C15ULL;
+            auto rnd = [&seed](uint64_t mod) {
+                seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+                return (seed >> 33) % mod;
+            };
+            for (int it2 = 0; it2 < 20000; ++it2) {
+                const char* alpha = (it2 & 1) ? "ab" : "aab";  // skewed: long runs
+                size_t alen = (it2 & 1) ? 2 : 3;
+                std::string hstr;
+                size_t hl = rnd(200);
+                for (size_t q = 0; q < hl; ++q) hstr += alpha[rnd(alen)];
+                std::string nstr;
+                size_t nl = 1 + rnd(40);
+                if (hl > 0 && rnd(4) != 0) {
+                    size_t st = rnd(hl);
+                    nstr = hstr.substr(st, nl);
+                    if (rnd(3) == 0 && !nstr.empty()) nstr[rnd(nstr.size())] ^= 3;  // a->b / b->a
+                } else {
+                    for (size_t q = 0; q < nl; ++q) nstr += alpha[rnd(alen)];
+                }
+                ++total;
+                if (find(ext_string::alloc(hstr), ext_string::alloc(nstr)) != ref_find(hstr, nstr)) ++bad;
+            }
+            char b[160];
+            std::snprintf(b, sizeof b, "[S3] string_find differential: %zu mismatches / %zu", bad, total);
+            ck(bad == 0, b);
+            ck(find(0, nh[1]) == -1 && find(hh[1], 0) == -1, "[S3] invalid handles -> -1");
+            // adversarial: 2^20 'a' haystack, needle = 2^19 'a' + 'b'
+            // (the libc++/libstdc++ first-char+memcmp scan is ~7 s here).
+            std::string hay(size_t(1) << 20, 'a');
+            std::string nee(size_t(1) << 19, 'a'); nee += 'b';
+            int64_t H = ext_string::alloc(hay), N = ext_string::alloc(nee);
+            std::string nee2 = nee; nee2.insert(nee2.begin(), 'b');  // b a^k b
+            int64_t N2 = ext_string::alloc(nee2);
+            std::string hay2 = hay + "b";
+            int64_t H2 = ext_string::alloc(hay2);
+            auto t0 = std::chrono::steady_clock::now();
+            int64_t r1 = find(H, N);
+            int64_t r2 = find(H, N2);
+            int64_t r3 = find(H2, N);
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - t0).count();
+            std::snprintf(b, sizeof b, "[S3] adversarial find results (r1=%lld r2=%lld r3=%lld)",
+                          (long long)r1, (long long)r2, (long long)r3);
+            ck(r1 == -1 && r2 == -1 && r3 == int64_t(hay2.size() - nee.size()), b);
+            // unfixed: ~15 s; fixed: ~10 ms. 5 s leaves headroom for
+            // sanitizer builds / a loaded machine.
+            std::snprintf(b, sizeof b, "[S3] adversarial find is linear (%lld ms < 5000)", (long long)ms);
+            ck(ms < 5000, b);
+        }
+    }
+
+    // ── S4. F191: int64 -> f32 rounds once (matches scvtf) ──
+    {
+        const char* src =
+            "fn cvt(v: i64) -> f64 { let f: f32 = v as f32; return f as f64; }\n"
+            "fn nar(x: f64) -> f64 { let f: f32 = x as f32; return f as f64; }\n"
+            "fn main() -> i64 { return 0; }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[S4] i64->f32 rounding: compiles");
+        if (m) {
+            double r = call1_i64_f64(*m, "cvt", 1152921573326323713LL);
+            char b[160];
+            std::snprintf(b, sizeof b, "[S4] (2^60+2^36+1) as f32 == 2^60+2^37 (got %.17g)", r);
+            ck(r == 1152921642045800448.0, b);
+            double x = 0.1; int64_t xw; std::memcpy(&xw, &x, 8);
+            double n = interpret_thin_f64(*m->dispatch[m->slots["nar"]], m->dispatch, m->ctx,
+                                          nullptr, &xw, 1);
+            std::snprintf(b, sizeof b, "[S4] 0.1 as f32 as f64 == double(float(0.1)) (got %.17g)", n);
+            ck(n == double(float(0.1)), b);
+        }
+    }
+
+    // ── S5. Fu@thin_interp.cpp:801: a string literal is not shared mutable ──
+    //     state (each execution sees the literal's original bytes, like the
+    //     JIT's StringDecrypt frame copy).
+    {
+        const char* src =
+            "fn lit() -> i64 { let s: u8[] = \"abc\"; let v: i64 = s[0] as i64; s[0] = (v + 1) as u8; return v; }\n"
+            "fn loopl() -> i64 {\n"
+            "    let mut i: i64 = 0; let mut t: i64 = 0;\n"
+            "    while (i < 3) { let s: u8[] = \"abc\"; t = t * 100 + (s[0] as i64); s[0] = 120 as u8; i = i + 1; }\n"
+            "    return t;\n"
+            "}\n"
+            "fn main() -> i64 { return lit() * 10000 + lit() * 100 + lit(); }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[S5] literal immutability: compiles (key 0 / ConstStringRef)");
+        if (m) {
+            char b[160];
+            int64_t r = call0(*m, "main");
+            std::snprintf(b, sizeof b, "[S5] three calls each see \"abc\" == 979797 (got %lld)", (long long)r);
+            ck(r == 979797, b);
+            r = call0(*m, "loopl");
+            std::snprintf(b, sizeof b, "[S5] loop re-reads the literal == 979797 (got %lld)", (long long)r);
+            ck(r == 979797, b);
+        }
+    }
+
+    // ── S6. K2: LoadGlobal / StoreGlobal rebase only slice-TYPED instrs ──
+    //     (hand-built IR: lowering writes slice words embedded in a global
+    //     aggregate as two plain i64 words, which must stay absolute).
+    {
+        static int64_t gblock[8];
+        for (auto& w : gblock) w = 0;
+        const int64_t gbase = int64_t(intptr_t(&gblock[0]));
+        static Type u8s = make_slice(std::make_shared<Type>(make_prim(Prim::U8)));
+        ThinFunction f;
+        f.name = "k2probe";
+        f.ret_type = &type_i64();
+        f.frame.frame_size = 64;
+        ThinFramePlan::ParamSpill ps; ps.name = "s"; ps.ty = &u8s; ps.off = -16; ps.word0 = 0; ps.nwords = 2;
+        f.frame.params.push_back(ps);
+        ThinBlock blk;
+        auto sg = [&](VReg src, const Type* ty, uint32_t addend) {
+            ThinInstr in; in.op = ThinOp::StoreGlobal; in.src1 = src;
+            in.meta.base_kind = AbsFixup::GlobalsBase; in.meta.addend = addend;
+            in.meta.type = ty; in.meta.width = 8;
+            blk.instrs.push_back(in);
+        };
+        // The parameter is read the way the lowering reads it (a LoadFrame
+        // of its slot): parameters are no longer pre-seeded as VRegs 1..N
+        // (round 2, RC40(3)). v1/v2 = the two words as plain i64s, v4/v5 =
+        // the slice-typed pair.
+        auto lf = [&](VReg dst, const Type* ty, int32_t off) {
+            ThinInstr in; in.op = ThinOp::LoadFrame; in.dst = dst;
+            in.meta.frame_off = off; in.meta.type = ty; in.meta.width = 8;
+            blk.instrs.push_back(in);
+        };
+        lf(1, &type_i64(), -16);
+        lf(2, &type_i64(), -8);
+        lf(4, &u8s, -16);
+        sg(1, &type_i64(), 0);    // plain word: absolute ptr
+        sg(2, &type_i64(), 8);    // plain word: len
+        sg(4, &u8s, 16);          // top-level slice: ptr - gbase
+        sg(1, nullptr, 32);       // untyped instr, plain word: never rebased
+                                  // (an untyped PAIR store traps: [R2])
+        ThinInstr lg; lg.op = ThinOp::LoadGlobal; lg.dst = 3;
+        lg.meta.base_kind = AbsFixup::GlobalsBase; lg.meta.addend = 0;
+        lg.meta.type = &type_i64(); lg.meta.width = 8; lg.meta.frame_off = -24;
+        blk.instrs.push_back(lg);
+        blk.term.kind = TermKind::Return; blk.term.ret = 3;
+        f.blocks.push_back(blk);
+        InterpDispatch d{&f};
+        CodeGenCtx c; c.globals_base = gbase;
+        static uint8_t bytes[4] = {1, 2, 3, 4};
+        int64_t args[2] = {int64_t(intptr_t(bytes)), 4};
+        context_t ctx; bool tr = false;
+        int64_t r = interpret_thin_i64_safe(f, d, c, &ctx, args, 2, &tr);
+        ck(!tr && r == args[0], "[S6] i64-typed LoadGlobal is not rebased");
+        ck(gblock[0] == args[0] && gblock[1] == 4, "[S6] i64-typed StoreGlobal words stored verbatim");
+        ck(gblock[2] == args[0] - gbase && gblock[3] == 4, "[S6] slice-typed StoreGlobal stores ptr - gbase");
+        ck(gblock[4] == args[0], "[S6] untyped StoreGlobal is not rebased");
+    }
+
+    // ── S7. K1 / Fu@thin_interp.cpp:604: struct-return without a buffer ──
+    //     (both crashed the host before the fix: a write through a null dest)
+    {
+        const char* src =
+            "struct Big { a: i64; b: i64; c: i64; }\n"
+            "fn mkr() -> Big { return Big { a: 1, b: 2, c: 3 }; }\n"
+            "fn callr(f: fn() -> Big) -> i64 { let b: Big = f(); return b.a + b.b + b.c; }\n"
+            "fn call0(f: fn() -> i64) -> i64 { return f(); }\n"
+            "fn main() -> i64 { return 0; }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[S7] struct-return probes: compiles");
+        if (m) {
+            context_t ctx; bool tr = false;
+            int64_t r = callv_safe(*m, "callr", {slot_of(*m, "mkr")}, &ctx, &tr);
+            ck(!tr && r == 6, "[S7] struct-returning handle call with a matching type == 6");
+            int64_t out[3] = {0, 0, 0};
+            reset_ctx(ctx);
+            (void)callv_safe(*m, "mkr", {}, &ctx, &tr, out);
+            ck(!tr && out[0] == 1 && out[1] == 2 && out[2] == 3,
+               "[S7] top-level struct return into a host buffer");
+            reset_ctx(ctx);
+            (void)callv_safe(*m, "mkr", {}, &ctx, &tr, nullptr);
+            ck_trap(tr, ctx, TrapReason::BadCallTarget,
+                    "[S7] top-level struct return with no buffer traps (no null write)");
+            reset_ctx(ctx);
+            (void)callv_safe(*m, "call0", {slot_of(*m, "mkr")}, &ctx, &tr);
+            ck_trap(tr, ctx, TrapReason::BadCallTarget,
+                    "[S7] struct-returning callee via an i64-returning handle traps");
+        }
+    }
+
+    // ── S8. F101: the RSS failsafe bounds ember-era GROWTH, not the host's ──
+    //     absolute working set. A host whose RSS is already above the limit
+    //     when ember first checks must not be abort()ed (before the fix this
+    //     probe killed the test process with SIGABRT).
+    {
+        const size_t rss = safety::process_rss_kb();
+        ck(rss > 0, "[S8] process RSS is measurable on this platform");
+        if (rss > 0) {
+            const size_t saved = safety::memory_limit_kb();
+            const size_t lim = rss / 2 > 1024 ? rss / 2 : 1024;  // host already "over" the cap
+            safety::set_memory_limit_kb(lim);
+            safety::check_memory_limit();
+            ck(safety::memory_baseline_kb() > 0, "[S8] host above the cap survives (baseline-relative)");
+            safety::set_memory_limit_kb(saved);
+        }
+    }
+
+    // ── S9. repair pass (Fu@thin_interp.cpp:801 review): a string-literal ──
+    //     copy outlives the invocation that made it. A literal slice that
+    //     escapes into a global through a lambda call (a sema gap at the time
+    //     of writing) pointed at a freed per-invocation buffer / frame: the
+    //     later read saw recycled heap and the writes corrupted it. Either
+    //     sema rejects the escape, or the run is memory-safe and reads the
+    //     literal's bytes. (compile() lowers key-0 literals as StringDecrypt.)
+    {
+        const char* src =
+            "global gsl: u8[] = \"zz\";\n"
+            "fn keep(s: u8[]) -> i64 { gsl = s; return 0; }\n"
+            "fn lit() -> i64 {\n"
+            "    let l = fn(s: u8[]) -> i64 { return keep(s); };\n"
+            "    l(\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\");\n"
+            "    return 0;\n"
+            "}\n"
+            "fn other() -> i64 {\n"
+            "    let t: u8[] = \"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\";\n"
+            "    let r: i64 = gsl[0] as i64;\n"
+            "    gsl[0] = 67 as u8;\n"
+            "    return r * 1000 + (t[0] as i64);\n"
+            "}\n"
+            "fn churn(n: i64) -> i64 { if (n <= 0) { return 0; } let a: i64[4] = [n, n, n, n]; return a[0] + churn(n - 1); }\n"
+            "fn main() -> i64 { lit(); return other(); }\n"
+            "fn main2() -> i64 {\n"
+            "    lit();\n"
+            "    let mut i: i64 = 0;\n"
+            "    while (i < 64) { gsl[i] = 255 as u8; i = i + 1; }\n"
+            "    let x: i64 = churn(50);\n"
+            "    lit();\n"
+            "    return x + (gsl[0] as i64);\n"
+            "}\n";
+        g_quiet_sema = true;
+        g_last_sema_rejected = false;
+        auto m = compile(src);
+        g_quiet_sema = false;
+        if (!m) {
+            // only a SEMA rejection is an acceptable outcome (a lex / parse /
+            // lowering / globals-layout failure is a harness or lowering bug)
+            ck(g_last_sema_rejected, "[S9] literal escape through a lambda call: rejected by sema");
+        } else {
+            context_t ctx; bool tr = false;
+            int64_t r = callv_safe(*m, "main", {}, &ctx, &tr);
+            char b[200];
+            std::snprintf(b, sizeof b, "[S9] escaped literal stays live for the run: main == 65066 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 65066, b);
+            reset_ctx(ctx);
+            r = callv_safe(*m, "main2", {}, &ctx, &tr);
+            std::snprintf(b, sizeof b, "[S9] writes through the escaped literal stay in its buffer: main2 == 1340 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 1275 + 65, b);
+        }
+    }
+
+    // ── S10. repair pass (K4 / F121): values are fixed when evaluated ──
+    //     An ordinary load is a snapshot of the slot, and StoreFrame never
+    //     re-homes its source onto the stored local's (mutable) slot.
+    {
+        const char* src =
+            "struct P { s: i64[]; n: i64; }\n"
+            "fn take2(a: i64[], b: i64[]) -> i64 { return a[0] * 100 + b[0]; }\n"
+            "fn add3(a: i64, b: i64, c: i64) -> i64 { return a * 100 + b * 10 + c; }\n"
+            "fn ld_int() -> i64 { let mut y: i64 = 7; return y + (y = 5); }\n"
+            "fn ld_slice() -> i64 { let x: i64[2] = [1, 2]; let y: i64[3] = [3, 4, 5];\n"
+            "    let mut s: i64[] = x[..]; return take2(s, (s = y[..])); }\n"
+            "fn ld_field() -> i64 { let x: i64[2] = [1, 2]; let y: i64[3] = [3, 4, 5];\n"
+            "    let mut p: P = P { s: x[..], n: 0 }; return take2(p.s, (p.s = y[..])); }\n"
+            "fn st_int() -> i64 { let mut a: i64 = 0; return add3((a = 1), (a = 2), (a = 3)); }\n"
+            "fn st_sum() -> i64 { let mut a: i64 = 0; return (a = 5) + (a = 7); }\n"
+            "fn st_pre() -> i64 { let mut i: i64 = 1; return (++i) + (++i); }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[S10] value-snapshot probes: compile");
+        if (m) {
+            struct Case { const char* fn; int64_t want; };
+            const Case cases[] = {
+                {"ld_int", 12}, {"ld_slice", 103}, {"ld_field", 103},
+                {"st_int", 123}, {"st_sum", 12}, {"st_pre", 5},
+            };
+            for (const Case& c : cases) {
+                int64_t r = call0(*m, c.fn);
+                char b[160];
+                std::snprintf(b, sizeof b, "[S10] %s == %lld (got %lld)", c.fn,
+                              (long long)c.want, (long long)r);
+                ck(r == c.want, b);
+            }
+        }
+    }
+
+    // ── S11. repair pass (F22): malformed IR fails closed ──
+    //     A read of a never-defined VReg and a frame slot outside the frame
+    //     trap IllegalInstruction instead of fabricating 0 / touching the
+    //     neighbouring interpreter heap (hand-built IR).
+    {
+        auto run1 = [](ThinFunction& f, context_t& ctx, bool& tr) {
+            InterpDispatch d{&f};
+            CodeGenCtx c;
+            tr = false;
+            return interpret_thin_i64_safe(f, d, c, &ctx, nullptr, 0, &tr);
+        };
+        {
+            ThinFunction f; f.name = "undef"; f.ret_type = &type_i64();
+            f.frame.frame_size = 32;
+            ThinBlock blk;
+            ThinInstr add; add.op = ThinOp::Add; add.dst = 2; add.src1 = 7; add.src2 = 0;
+            add.imm.i = 1; add.meta.type = &type_i64(); add.meta.width = 8;
+            blk.instrs.push_back(add);
+            blk.term.kind = TermKind::Return; blk.term.ret = 2;
+            f.blocks.push_back(blk);
+            context_t ctx; bool tr = false;
+            (void)run1(f, ctx, tr);
+            ck_trap(tr, ctx, TrapReason::IllegalInstruction, "[S11] read of an undefined VReg traps");
+        }
+        for (int32_t off : {8, -40, -36}) {
+            ThinFunction f; f.name = "oob"; f.ret_type = &type_i64();
+            f.frame.frame_size = 32;
+            ThinBlock blk;
+            ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 1;
+            ld.meta.frame_off = off; ld.meta.type = &type_i64(); ld.meta.width = 8;
+            blk.instrs.push_back(ld);
+            blk.term.kind = TermKind::Return; blk.term.ret = 1;
+            f.blocks.push_back(blk);
+            context_t ctx; bool tr = false;
+            (void)run1(f, ctx, tr);
+            char b[160];
+            std::snprintf(b, sizeof b, "[S11] LoadFrame at off=%d of a 32-byte frame traps", int(off));
+            ck_trap(tr, ctx, TrapReason::IllegalInstruction, b);
+        }
+    }
+
+    // ── S12. repair pass: under precise GC a lambda local's {slot, env} ──
+    //     words stay homed at the (rooted) local: reassigning the lambda and
+    //     collecting between calls keeps every call's body and env paired.
+    {
+        const char* src =
+            "fn main() -> i64 {\n"
+            "    let k: i64 = 2; let j: i64 = 5;\n"
+            "    let mut l = fn[k](x: i64) -> i64 { return x + k; };\n"
+            "    let a: i64 = l(40);\n"
+            "    gc_collect();\n"
+            "    l = fn[j](x: i64) -> i64 { return x * j; };\n"
+            "    gc_collect();\n"
+            "    let b: i64 = l(2);\n"
+            "    let mut t: i64 = 0; let mut i: i64 = 0;\n"
+            "    while (i < 50) { l = fn[i](x: i64) -> i64 { return x + i; }; gc_collect(); t = t + l(1); i = i + 1; }\n"
+            "    return a * 10000 + b * 1000 + t;\n"
+            "}\n";
+        auto m = compile(src, /*gc_env=*/true, /*safety=*/false, /*max_depth=*/256);
+        ck(m.get() != nullptr, "[S12] gc_env lambda reassign: compiles");
+        if (m) {
+            ext_gc::gc_init();
+            ext_gc::gc_reset();
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 256;
+            gc::GcGlobalRoots global_roots;
+            ext_gc::gc_attach_context(&ctx, global_roots.empty() ? nullptr : &global_roots);
+            int64_t r = call0(*m, "main", &ctx);
+            const int64_t want = 42 * 10000 + 10 * 1000 + (50 + 49 * 50 / 2);
+            char b[160];
+            std::snprintf(b, sizeof b, "[S12] gc_env lambda reassign + collect == %lld (got %lld)",
+                          (long long)want, (long long)r);
+            ck(r == want, b);
+            ext_gc::gc_detach_context(&ctx);
+            ext_gc::gc_reset();
+        }
+    }
+}
+
+// ─── round-2 fix probes (interp group) ───
+static ThinFramePlan::ParamSpill r2_param(const char* name, const Type* ty, int32_t off,
+                                          int32_t word0, int32_t nwords) {
+    ThinFramePlan::ParamSpill ps;
+    ps.name = name; ps.ty = ty; ps.off = off; ps.word0 = word0; ps.nwords = nwords;
+    return ps;
+}
+static ThinInstr r2_load_frame(VReg dst, const Type* ty, int32_t off) {
+    ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = dst;
+    ld.meta.frame_off = off; ld.meta.type = ty; ld.meta.width = 8;
+    return ld;
+}
+static int64_t r2_run(ThinFunction& f, const CodeGenCtx& c, const int64_t* args, size_t n,
+                      context_t& ctx, bool& tr) {
+    InterpDispatch d{&f};
+    tr = false;
+    reset_ctx(ctx);
+    return interpret_thin_i64_safe(f, d, c, &ctx, args, n, &tr);
+}
+
+static void run_round2_probes() {
+    std::printf("\n=== round-2 fix probes (interp group) ===\n\n");
+
+    // ── R1. TC5 / F32: an opaque handle type (prim I64 + struct_name) is a ──
+    //     one-word scalar, never a by-value struct. Before, a param typed as
+    //     a handle whose name matched a registered layout took the struct
+    //     convention: its (script-chosen) word was dereferenced as a pointer
+    //     and value_bytes(layout) bytes were memcpy'd from it into the frame
+    //     (an arbitrary host read; a non-pointer handle crashed the host).
+    //     Hand-built IR, as a loaded .em module can carry it.
+    {
+        static StructLayoutTable lay;
+        lay.clear();
+        StructLayout sl; sl.size = 16; lay["Pair"] = sl;
+        static Type hty = make_prim(Prim::I64);
+        hty.struct_name = "Pair";
+        ThinFunction f; f.name = "handle_param"; f.ret_type = &type_i64();
+        f.frame.frame_size = 32;
+        f.frame.params.push_back(r2_param("h", &hty, -24, 0, 1));
+        f.frame.params.push_back(r2_param("b", &type_i64(), -8, 1, 1));
+        ThinBlock blk;
+        blk.instrs.push_back(r2_load_frame(1, &type_i64(), -24));  // h's own slot
+        blk.term.kind = TermKind::Return; blk.term.ret = 1;
+        f.blocks.push_back(blk);
+        CodeGenCtx c; c.structs = &lay;
+        static int64_t secret[2] = {777, 888};
+        int64_t args[2] = {int64_t(intptr_t(secret)), 42};
+        context_t ctx; bool tr = false;
+        int64_t r = r2_run(f, c, args, 2, ctx, tr);
+        char b[200];
+        std::snprintf(b, sizeof b,
+                      "[R1] handle-typed param (prim I64, struct_name of a layout) is stored as "
+                      "its own word (got %lld, 777 = deref'd as a struct pointer, trapped=%d)",
+                      (long long)r, int(tr));
+        ck(!tr && r == args[0], b);
+        // The by-value form (prim Void) of the same name still takes the
+        // struct convention (positive control).
+        static Type sty; sty = Type{}; sty.struct_name = "Pair";
+        ThinFunction g = f; g.name = "struct_param";
+        g.frame.params[0].ty = &sty;
+        r = r2_run(g, c, args, 2, ctx, tr);
+        std::snprintf(b, sizeof b, "[R1] by-value struct param (prim Void) still copies the bytes "
+                      "(got %lld, want 777)", (long long)r);
+        ck(!tr && r == 777, b);
+        // A by-value struct param whose slot does not fit the frame (16-byte
+        // layout at off -8 of a 16-byte frame) is malformed IR: it used to
+        // memcpy 8 bytes past the frame buffer (heap overflow); now it traps.
+        ThinFunction h = g; h.name = "struct_param_oob";
+        h.frame.frame_size = 16;
+        h.frame.params[0].off = -8;
+        h.frame.params[1].off = -16;
+        h.blocks[0].instrs[0] = r2_load_frame(1, &type_i64(), -16);
+        (void)r2_run(h, c, args, 2, ctx, tr);
+        ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                "[R1] a by-value struct param slot past the frame end traps (no heap overflow)");
+    }
+
+    // ── R2. RC40(2) / K2: a StoreGlobal with NO meta.type whose source is a ──
+    //     slice / lambda pair is ambiguous (top-level slice globals are base-
+    //     relative, embedded words absolute). Fail closed like ARM64 (compile
+    //     error) instead of silently storing it absolute.
+    {
+        static int64_t gblock[4];
+        for (auto& w : gblock) w = 0;
+        static Type u8s = make_slice(std::make_shared<Type>(make_prim(Prim::U8)));
+        for (int lam = 0; lam < 2; ++lam) {
+            static Type lty; lty = make_prim(Prim::I64); lty.is_lambda = true;
+            const Type* pty = lam ? &lty : &u8s;
+            ThinFunction f; f.name = "untyped_pair_store"; f.ret_type = &type_i64();
+            f.frame.frame_size = 32;
+            f.frame.params.push_back(r2_param("s", pty, -16, 0, 2));
+            ThinBlock blk;
+            blk.instrs.push_back(r2_load_frame(1, pty, -16));
+            ThinInstr sg; sg.op = ThinOp::StoreGlobal; sg.src1 = 1;
+            sg.meta.base_kind = AbsFixup::GlobalsBase; sg.meta.addend = 0;
+            sg.meta.type = nullptr; sg.meta.width = 8;
+            blk.instrs.push_back(sg);
+            ThinInstr c0; c0.op = ThinOp::ConstInt; c0.dst = 3; c0.imm.i = 5;
+            c0.meta.type = &type_i64(); c0.meta.width = 8;
+            blk.instrs.push_back(c0);
+            blk.term.kind = TermKind::Return; blk.term.ret = 3;
+            f.blocks.push_back(blk);
+            CodeGenCtx c; c.globals_base = int64_t(intptr_t(&gblock[0]));
+            static uint8_t bytes[4] = {1, 2, 3, 4};
+            int64_t args[2] = {int64_t(intptr_t(bytes)), 4};
+            context_t ctx; bool tr = false;
+            (void)r2_run(f, c, args, 2, ctx, tr);
+            ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                    lam ? "[R2] untyped StoreGlobal of a lambda pair traps"
+                        : "[R2] untyped StoreGlobal of a slice pair traps (was stored absolute)");
+            ck(gblock[0] == 0 && gblock[1] == 0, "[R2] ... and writes nothing to the globals");
+        }
+    }
+
+    // ── R3. RC40(3) / F21: parameters are NOT pre-seeded as VRegs 1..N. ──
+    //     Lowered IR reads a parameter with a LoadFrame of its slot; a use of
+    //     an undefined VReg whose number matches a parameter word (a pass /
+    //     lowering bug) used to read the script-chosen argument, and a pair
+    //     read of it forged a {ptr, len} from two scalar parameters. It now
+    //     fails closed (IllegalInstruction), as the ARM64 emitter does.
+    {
+        auto mk2 = [](const char* name) {
+            ThinFunction f; f.name = name; f.ret_type = &type_i64();
+            f.frame.frame_size = 32;
+            f.frame.params.push_back(r2_param("a", &type_i64(), -16, 0, 1));
+            f.frame.params.push_back(r2_param("b", &type_i64(), -8, 1, 1));
+            return f;
+        };
+        CodeGenCtx c;
+        int64_t args[2] = {0x1000, 4096};
+        context_t ctx; bool tr = false;
+        {
+            ThinFunction f = mk2("seed_add");
+            ThinBlock blk;
+            ThinInstr add; add.op = ThinOp::Add; add.dst = 3; add.src1 = 1; add.src2 = 2;
+            add.meta.type = &type_i64(); add.meta.width = 8;
+            blk.instrs.push_back(add);
+            blk.term.kind = TermKind::Return; blk.term.ret = 3;
+            f.blocks.push_back(blk);
+            int64_t r = r2_run(f, c, args, 2, ctx, tr);
+            char b[160];
+            std::snprintf(b, sizeof b, "[R3] a use of v1/v2 (param numbers) without a def traps "
+                          "(got %lld, trapped=%d)", (long long)r, int(tr));
+            ck(tr && ctx.last_trap == TrapReason::IllegalInstruction, b);
+        }
+        {
+            static Type i64s = make_slice(std::make_shared<Type>(make_prim(Prim::I64)));
+            ThinFunction f = mk2("seed_forge");
+            ThinBlock blk;
+            ThinInstr mv; mv.op = ThinOp::Move; mv.dst = 4; mv.src1 = 1;
+            mv.meta.type = &i64s; mv.meta.width = 8;
+            blk.instrs.push_back(mv);
+            blk.term.kind = TermKind::Return; blk.term.ret = 5;   // the forged len word
+            f.blocks.push_back(blk);
+            int64_t r = r2_run(f, c, args, 2, ctx, tr);
+            char b[160];
+            std::snprintf(b, sizeof b, "[R3] a slice read of v1 does not forge {a, b} "
+                          "(got %lld, 4096 = forged len, trapped=%d)", (long long)r, int(tr));
+            ck(tr && ctx.last_trap == TrapReason::IllegalInstruction, b);
+        }
+        {
+            // positive control: the lowering's form (LoadFrame of the slots)
+            ThinFunction f = mk2("param_loadframe");
+            ThinBlock blk;
+            blk.instrs.push_back(r2_load_frame(7, &type_i64(), -16));
+            blk.instrs.push_back(r2_load_frame(8, &type_i64(), -8));
+            ThinInstr add; add.op = ThinOp::Add; add.dst = 9; add.src1 = 7; add.src2 = 8;
+            add.meta.type = &type_i64(); add.meta.width = 8;
+            blk.instrs.push_back(add);
+            blk.term.kind = TermKind::Return; blk.term.ret = 9;
+            f.blocks.push_back(blk);
+            int64_t r = r2_run(f, c, args, 2, ctx, tr);
+            ck(!tr && r == 0x1000 + 4096, "[R3] parameters read through LoadFrame (lowered form) still work");
+        }
+    }
+
+    // ── R4. TC22 / F105: out-of-range local-array load / store and slice ──
+    //     index with a RUNTIME index (a parameter) trap BoundsCheck, both
+    //     bounds (negative, == len, huge), with in-range controls.
+    {
+        const char* src =
+            "fn ld(i: i64) -> i64 { let a: i64[4] = [1, 2, 3, 4]; return a[i]; }\n"
+            "fn st(i: i64) -> i64 { let mut a: i64[4] = [1, 2, 3, 4]; a[i] = 9; return a[0] + a[1] + a[2] + a[3]; }\n"
+            "fn sl(i: i64) -> i64 { let a: i64[4] = [1, 2, 3, 4]; let s: i64[] = a[..]; return s[i]; }\n"
+            "fn sls(i: i64) -> i64 { let mut a: i64[4] = [1, 2, 3, 4]; let s: i64[] = a[..]; s[i] = 9; return a[0] + a[1] + a[2] + a[3]; }\n"
+            "fn ld_in() -> i64 { return ld(3); }\n"
+            "fn st_in() -> i64 { return st(2); }\n"
+            "fn sl_in() -> i64 { return sl(1); }\n"
+            "fn sls_in() -> i64 { return sls(0); }\n"
+            "fn ld_hi() -> i64 { return ld(4); }\n"
+            "fn ld_neg() -> i64 { return ld(0 - 1); }\n"
+            "fn st_hi() -> i64 { return st(4); }\n"
+            "fn st_neg() -> i64 { return st(0 - 1); }\n"
+            "fn sl_hi() -> i64 { return sl(4); }\n"
+            "fn sl_huge() -> i64 { return sl(1099511627776); }\n"
+            "fn sls_hi() -> i64 { return sls(4); }\n"
+            "fn sls_neg() -> i64 { return sls(0 - 4); }\n"
+            "fn main() -> i64 { return 0; }\n";
+        auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/64);
+        ck(m.get() != nullptr, "[R4] bounds probes: compile (safety ON)");
+        if (m) {
+            struct InCase { const char* fn; int64_t want; };
+            for (const InCase& ic : {InCase{"ld_in", 4}, InCase{"st_in", 16},
+                                     InCase{"sl_in", 2}, InCase{"sls_in", 18}}) {
+                context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+                bool trapped = false;
+                int64_t r = call0_safe(*m, ic.fn, &ctx, &trapped);
+                char b[160];
+                std::snprintf(b, sizeof b, "[R4] in-range %s == %lld (got %lld, trapped=%d)",
+                              ic.fn, (long long)ic.want, (long long)r, int(trapped));
+                ck(!trapped && r == ic.want, b);
+            }
+            for (const char* fn : {"ld_hi", "ld_neg", "st_hi", "st_neg", "sl_hi", "sl_huge",
+                                   "sls_hi", "sls_neg"}) {
+                context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+                ctx.last_trap = TrapReason::None;
+                bool trapped = false;
+                (void)call0_safe(*m, fn, &ctx, &trapped);
+                char b[160];
+                std::snprintf(b, sizeof b, "[R4] %s: runtime-index out of range traps BoundsCheck", fn);
+                ck_trap(trapped, ctx, TrapReason::BoundsCheck, b);
+            }
+        }
+    }
+}
+
+// ─── round-3 probes (runtime group) ───
+// The first CallScript / CallNative instruction of a lowered function, or null.
+static ThinInstr* r3_find_call(ThinFunction& f, ThinOp op) {
+    for (auto& blk : f.blocks)
+        for (auto& in : blk.instrs)
+            if (in.op == op) return &in;
+    return nullptr;
+}
+
+static void run_round3_probes() {
+    std::printf("\n=== round-3 probes (runtime group) ===\n\n");
+
+    // ── T1-T3. RV22 (RC40 / TC5 hardening): the three fail-closed paths of ──
+    //     the call marshalling that guard the interpreter's frame buffer and
+    //     word array against malformed (e.g. loaded .em) IR. Each probe lowers
+    //     a real program, checks the unmodified call (positive control), then
+    //     corrupts ONE field of the call instruction the way a malformed
+    //     module could and expects IllegalInstruction BEFORE anything is
+    //     written or read out of bounds.
+    {
+        const char* src =
+            "struct P { a: i64; b: i64; }\n"
+            "fn mk(x: i64) -> P { return P { a: x, b: x + 1 }; }\n"
+            "fn take(p: P) -> i64 { return p.a * 10 + p.b; }\n"
+            "fn ret_main() -> i64 { let p: P = mk(5); return p.a + p.b; }\n"
+            "fn arg_main() -> i64 { let p: P = P { a: 3, b: 4 }; return take(p); }\n"
+            "fn nat_main() -> i64 { return addmul(2, 3); }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[T0] RV22 probes: compile");
+        if (m) {
+            auto run = [&](const char* fn, bool& tr, context_t& ctx) {
+                reset_ctx(ctx);
+                return call0_safe(*m, fn, &ctx, &tr);
+            };
+            context_t ctx; bool tr = false; char b[200];
+            // positive controls (unmodified IR)
+            int64_t r = run("ret_main", tr, ctx);
+            std::snprintf(b, sizeof b, "[T0] struct-return call control == 11 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 11, b);
+            r = run("arg_main", tr, ctx);
+            std::snprintf(b, sizeof b, "[T0] struct-arg call control == 34 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 34, b);
+            r = run("nat_main", tr, ctx);
+            std::snprintf(b, sizeof b, "[T0] native addmul(2,3) control == 9 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 9, b);
+
+            // T1: struct-return destination slot (args[0] == 0, frame slot in
+            // arg_frame_offs[0]) moved to 8 bytes below the frame end: the
+            // callee would write the 16-byte P 8 bytes past the frame buffer.
+            {
+                ThinFunction& f = *const_cast<ThinFunction*>(m->dispatch[size_t(slot_of(*m, "ret_main"))]);
+                ThinInstr* call = r3_find_call(f, ThinOp::CallScript);
+                const bool shape = call && !call->args.empty() && call->args[0] == 0 &&
+                                   !call->arg_frame_offs.empty() && call->arg_frame_offs[0] != -1;
+                ck(shape, "[T1] ret_main lowers to a CallScript with a frame-slot struct-return dest");
+                if (shape) {
+                    const int32_t saved = call->arg_frame_offs[0];
+                    call->arg_frame_offs[0] = -8;
+                    (void)run("ret_main", tr, ctx);
+                    ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                            "[T1] a struct-return dest slot past the frame end traps (no callee write)");
+                    call->arg_frame_offs[0] = saved;
+                }
+            }
+            // T2: by-value struct argument (args[i] == 0, frame slot in
+            // arg_frame_offs[i]) moved to 8 bytes below the frame end: the
+            // callee would copy 16 bytes from it (8 past the frame buffer).
+            {
+                ThinFunction& f = *const_cast<ThinFunction*>(m->dispatch[size_t(slot_of(*m, "arg_main"))]);
+                ThinInstr* call = r3_find_call(f, ThinOp::CallScript);
+                size_t ai = SIZE_MAX;
+                if (call)
+                    for (size_t i = 0; i < call->args.size(); ++i)
+                        if (call->args[i] == 0 && i < call->arg_frame_offs.size() &&
+                            call->arg_frame_offs[i] != -1) { ai = i; break; }
+                ck(ai != SIZE_MAX, "[T2] arg_main lowers to a CallScript with a frame-slot struct argument");
+                if (ai != SIZE_MAX) {
+                    const int32_t saved = call->arg_frame_offs[ai];
+                    call->arg_frame_offs[ai] = -8;
+                    (void)run("arg_main", tr, ctx);
+                    ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                            "[T2] a struct argument slot past the frame end traps (no over-read)");
+                    call->arg_frame_offs[ai] = saved;
+                }
+            }
+            // T3: a CallNative of the 2-parameter native addmul that carries
+            // only ONE argument VReg: building the native's arguments must not
+            // read past the marshalled word array.
+            {
+                ThinFunction& f = *const_cast<ThinFunction*>(m->dispatch[size_t(slot_of(*m, "nat_main"))]);
+                ThinInstr* call = r3_find_call(f, ThinOp::CallNative);
+                const bool shape = call && call->meta.native_name == "addmul" && call->args.size() == 2;
+                ck(shape, "[T3] nat_main lowers to a 2-argument CallNative of addmul");
+                if (shape) {
+                    const ThinInstr saved = *call;
+                    call->args.pop_back();
+                    if (call->arg_types.size() > 1) call->arg_types.pop_back();
+                    if (call->arg_frame_offs.size() > 1) call->arg_frame_offs.pop_back();
+                    (void)run("nat_main", tr, ctx);
+                    ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                            "[T3] a CallNative with too few argument words traps (no word-array over-read)");
+                    *call = saved;
+                }
+            }
+            r = run("ret_main", tr, ctx);
+            ck(!tr && r == 11, "[T0] restored IR runs again (ret_main == 11)");
+        }
+    }
+
+    // ── T4. RC58 / RV23: a native that charges work to the budget (ext_gc ──
+    //     collection metering) can exhaust it. The interpreter now traps
+    //     BudgetExceeded right after such a native returns instead of
+    //     running the straight-line code after it until the next entry /
+    //     back-edge check. With budget checks OFF it never traps (control),
+    //     and a native that leaves the budget alone does not trap either.
+    {
+        const char* src =
+            "fn bm() -> i64 { let a: i64 = burn(); let b: i64 = dbl(a); let c: i64 = dbl(b); return c + 57; }\n";
+        for (int safety = 0; safety < 2; ++safety) {
+            auto m = compile(src, /*gc_env=*/false, /*safety=*/safety != 0, /*max_depth=*/64);
+            ck(m.get() != nullptr, safety ? "[T4] budget probe: compile (safety ON)"
+                                          : "[T4] budget probe: compile (safety OFF)");
+            if (!m) continue;
+            for (int burn = 0; burn < 2; ++burn) {
+                context_t ctx; ctx.budget_remaining = 1'000'000; ctx.max_call_depth = 64;
+                reset_ctx(ctx);
+                g_burn_ctx = burn ? &ctx : nullptr;
+                bool tr = false;
+                int64_t r = call0_safe(*m, "bm", &ctx, &tr);
+                g_burn_ctx = nullptr;
+                char b[220];
+                if (safety && burn) {
+                    std::snprintf(b, sizeof b, "[T4] a native that exhausts the budget traps "
+                                  "BudgetExceeded on return (got %lld)", (long long)r);
+                    ck_trap(tr, ctx, TrapReason::BudgetExceeded, b);
+                } else {
+                    std::snprintf(b, sizeof b, "[T4] safety=%d burn=%d: no trap, bm() == 77 "
+                                  "(got %lld, trapped=%d)", safety, burn, (long long)r, int(tr));
+                    ck(!tr && r == 77, b);
+                }
+            }
+        }
+    }
 }
 
 int main() {
@@ -1174,6 +2164,94 @@ int main() {
             ck(r == expect, b);
         }
     }
+
+    std::printf("\n=== sandbox-parity regressions ===\n\n");
+
+    // ── 35. sequential calls do NOT accumulate call_depth ──
+    //     Regression: script calls incremented call_depth (DepthCheck) but
+    //     never decremented it on return, so N sequential calls to a leaf fn
+    //     falsely tripped StackOverflow once N reached max_call_depth.
+    {
+        const char* src =
+            "fn leaf() -> i64 { return 1; }\n"
+            "fn main() -> i64 {\n"
+            "    let mut s: i64 = 0;\n"
+            "    let mut i: i64 = 0;\n"
+            "    while (i < 100) { s = s + leaf(); i = i + 1; }\n"
+            "    return s;\n"
+            "}\n";
+        auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/8);
+        ck(m.get() != nullptr, "[35] sequential calls: compiles (safety ON)");
+        if (m) {
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 8;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+            char b[128];
+            std::snprintf(b, sizeof b, "[35] sequential calls == 100 (got %lld, trapped=%d, trap=%d)",
+                          (long long)r, (int)trapped, (int)ctx.last_trap);
+            ck(!trapped && r == 100, b);
+        }
+    }
+
+    // ── 36. a runtime trap in a callee is NOT catchable by script try/catch ──
+    //     Regression: the call-site handler caught every InterpTrap, so a
+    //     DivByZero / BoundsCheck / StackOverflow in a callee was swallowed by
+    //     an enclosing `catch`. In the JIT these go to the host checkpoint.
+    {
+        const char* src =
+            "fn div(x: i64) -> i64 { return 10 / x; }\n"
+            "fn main() -> i64 {\n"
+            "    let mut r: i64 = 0;\n"
+            "    try { r = div(0); } catch (e) { r = 7; }\n"
+            "    return r;\n"
+            "}\n";
+        auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/64);
+        ck(m.get() != nullptr, "[36] callee trap vs catch: compiles (safety ON)");
+        if (m) {
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            (void)call0_safe(*m, "main", &ctx, &trapped);
+            ck(trapped, "[36] callee DivByZero is not swallowed by script catch");
+            ck(ctx.last_trap == TrapReason::DivByZero, "[36] last_trap == DivByZero");
+        }
+    }
+
+    // ── 37. repeated cross-frame catches do not leak catch_depth ──
+    //     Regression: catching a callee's throw at the call site popped the
+    //     invocation catch stack but not ctx->catch_depth, so 256 iterations
+    //     tripped "try/catch nesting exceeded MAX_CATCH_DEPTH".
+    {
+        const char* src =
+            "fn thrower(x: i64) -> i64 { throw x; }\n"
+            "fn main() -> i64 {\n"
+            "    let mut n: i64 = 0;\n"
+            "    let mut i: i64 = 0;\n"
+            "    while (i < 300) {\n"
+            "        try { n = n + thrower(1); } catch (e) { n = n + e; }\n"
+            "        i = i + 1;\n"
+            "    }\n"
+            "    return n;\n"
+            "}\n";
+        auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/64);
+        ck(m.get() != nullptr, "[37] repeated cross-frame catch: compiles (safety ON)");
+        if (m) {
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            ctx.last_trap = TrapReason::None;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &ctx, &trapped);
+            char b[160];
+            std::snprintf(b, sizeof b,
+                          "[37] 300 cross-frame catches == 300 (got %lld, trapped=%d, catch_depth=%d)",
+                          (long long)r, (int)trapped, (int)ctx.catch_depth);
+            ck(!trapped && r == 300 && ctx.catch_depth == 0, b);
+        }
+    }
+
+    run_security_fix_probes();
+    run_round2_probes();
+    run_round3_probes();
 
     std::printf("\nthin_interp_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

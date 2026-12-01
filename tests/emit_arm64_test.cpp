@@ -29,12 +29,51 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
+#include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 using namespace ember;
+
+// [41] RX3 (round 3): the Darwin host->JIT thunks (src/darwin_arm64_thunks.S).
+// Calls a thunk directly from inline asm with sentinels in the callee-saved
+// x19 / x20, then reads both back. The callee is hand-assembled (it does not
+// depend on what the emitter accepts) and clobbers x19 and x20 the way
+// loaded IR could (an epilogue restoring a script-chosen x20 from its save
+// slot). Returns the thunk's x0; *x19_after / *x20_after receive the values
+// the HOST sees after the call.
+extern "C" int64_t ember_call_void_thunk(void*, context_t*);
+extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
+extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
+static int64_t call_thunk_sentinels(void* thunk, void* entry, context_t* ctx, int64_t a, int64_t b,
+                                    int64_t* x19_after, int64_t* x20_after) {
+    register int64_t rx0 asm("x0") = int64_t(entry);
+    register int64_t rx1 asm("x1") = int64_t(ctx);
+    register int64_t rx2 asm("x2") = a;
+    register int64_t rx3 asm("x3") = b;
+    register void* rx16 asm("x16") = thunk;
+    asm volatile(
+        "stp x19, x20, [sp, #-16]!\n\t"
+        "movz x19, #0x1919\n\t"
+        "movz x20, #0x5a5a\n\t"
+        "blr x16\n\t"
+        "mov x2, x19\n\t"
+        "mov x3, x20\n\t"
+        "ldp x19, x20, [sp], #16\n\t"
+        : "+r"(rx0), "+r"(rx1), "+r"(rx2), "+r"(rx3), "+r"(rx16)
+        :
+        : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+          "x17", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18",
+          "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30",
+          "v31", "memory", "cc");
+    *x19_after = rx2;
+    *x20_after = rx3;
+    return rx0;
+}
 
 // ─── test harness (modeled on regalloc_test / thin_ir_test) ───
 struct M {
@@ -44,6 +83,7 @@ struct M {
     GlobalsBlock gb;
     StructLayoutTable layouts;
     Program prog;
+    std::vector<uint8_t> allowlist;   // fn-handle allowlist (compile_safe opt-in)
     M() : table(std::make_unique<DispatchTable>(0)) {}
     ~M() {
         for (auto& fn : fns) {
@@ -208,6 +248,90 @@ static std::unique_ptr<M> compile_enc(const std::string& src) {
     return m;
 }
 
+// Like compile() but with a REAL globals block: the program's globals are laid
+// out sequentially (8-byte aligned, packed struct sizes) in `store`, whose
+// address is baked as globals_base. Initializers are NOT evaluated — the
+// caller seeds `store` directly and inspects its raw bytes after the run
+// (that is how the exact-width / no-clobber global-store checks observe the
+// emitted code's effects). `offs` receives each global's byte offset.
+static std::unique_ptr<M> compile_globals(const std::string& src, std::vector<uint8_t>& store,
+                                          std::unordered_map<std::string, uint32_t>& offs) {
+    auto m = std::make_unique<M>();
+    auto lr = tokenize(src, "<emit_arm64_test_globals>");
+    if (!lr.ok) { std::printf("FAIL: lex: %s\n", lr.error.c_str()); return nullptr; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { std::printf("FAIL: parse: %s\n", pr.error.c_str()); return nullptr; }
+    m->prog = std::move(pr.program);
+    int si = 0;
+    for (auto& fn : m->prog.funcs) { m->slots[fn.name] = si++; fn.slot = si - 1; }
+    std::unordered_map<std::string, NativeSig> natives;
+    OpOverloadTable overloads;
+    m->layouts = build_struct_layouts(m->prog);
+    m->prog.string_xor_key = 0;
+    auto sr = sema(m->prog, natives, m->slots, 0, &overloads, &m->layouts);
+    if (!sr.ok) {
+        std::printf("FAIL: sema (%zu errors):\n", sr.errors.size());
+        for (auto& e : sr.errors) std::printf("  line %u: %s\n", e.line, e.msg.c_str());
+        return nullptr;
+    }
+    auto size_of = [&](const Type* t) -> uint32_t {
+        if (!t) return 8;
+        uint32_t elem = 8;
+        if (!t->struct_name.empty() && m->layouts.count(t->struct_name))
+            elem = uint32_t(m->layouts[t->struct_name].size);
+        if (t->array_len > 0) {
+            const Type* et = t->elem.get();
+            uint32_t es = (et && !et->struct_name.empty() && m->layouts.count(et->struct_name))
+                ? uint32_t(m->layouts[et->struct_name].size) : uint32_t(et ? et->byte_size() : 8);
+            if (es == 0) es = 8;
+            return es * t->array_len;
+        }
+        return elem;
+    };
+    uint32_t cur = 0, gi = 0;
+    for (auto& g : m->prog.globals) {
+        cur = (cur + 7u) & ~7u;
+        m->gb.index[g.name] = gi++;
+        m->gb.types[g.name] = g.ty.get();
+        m->gb.offsets[g.name] = cur;
+        uint32_t sz = size_of(g.ty.get());
+        m->gb.sizes[g.name] = sz;
+        offs[g.name] = cur;
+        cur += sz;
+    }
+    store.assign(size_t((cur + 7u) & ~7u), 0);
+    m->gb.base = int64_t(store.data());
+    g_globals_for_codegen = nullptr;
+    m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
+    CodeGenCtx ctx;
+    ctx.globals_base = m->gb.base;
+    ctx.globals_index = &m->gb.index;
+    ctx.globals_types = &m->gb.types;
+    ctx.globals_offsets = &m->gb.offsets;
+    ctx.dispatch_base = int64_t(m->table->base());
+    ctx.natives = &natives;
+    ctx.script_slots = &m->slots;
+    ctx.structs = &m->layouts;
+    ctx.use_context_reg = false;
+    ctx.emit_budget_checks = false;
+    ctx.emit_depth_checks = false;
+    for (auto& fn : m->prog.funcs) {
+        ThinFunction thf = lower_function(fn, ctx);
+        if (thf.blocks.empty()) {
+            std::printf("FAIL: lower_function gave empty blocks for %s\n", fn.name.c_str());
+            return nullptr;
+        }
+        CompiledFn cf = emit_arm64(thf, ctx);
+        if (cf.bytes.empty() || !finalize(cf)) {
+            std::printf("FAIL: emit/finalize for %s\n", fn.name.c_str());
+            return nullptr;
+        }
+        m->table->set(fn.slot, cf.entry);
+        m->fns.push_back(std::move(cf));
+    }
+    return m;
+}
+
 // Call a no-arg script fn returning i64 (main).
 static int64_t call0(M& m, const std::string& fn) {
     auto it = m.slots.find(fn);
@@ -292,7 +416,11 @@ extern "C" void arm64_test_trap(ember::context_t* ctx, int reason, const char* d
 // Compile `src` with safety ON (use_context_reg + trap stub + budget/depth
 // checks). max_depth controls the per-call depth budget baked into the JIT'd
 // code's depth guard.
-static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth = 8) {
+// allowlist_mode: 0 = no fn allowlist; 1 = allowlist with every script slot
+// registered; 2 = like 1 but with `disallow_fn`'s slot bit CLEARED.
+static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth = 8,
+                                       int allowlist_mode = 0,
+                                       const char* disallow_fn = nullptr) {
     auto m = std::make_unique<M>();
     auto lr = tokenize(src, "<emit_arm64_test_safe>");
     if (!lr.ok) { std::printf("FAIL: lex: %s\n", lr.error.c_str()); return nullptr; }
@@ -330,6 +458,16 @@ static std::unique_ptr<M> compile_safe(const std::string& src, int64_t max_depth
     ctx.emit_budget_checks = true;
     ctx.emit_depth_checks = true;
     ctx.max_call_depth = int32_t(max_depth);
+    if (allowlist_mode != 0) {
+        m->allowlist = build_fn_allowlist(m->slots, int(m->prog.funcs.size()));
+        if (allowlist_mode == 2 && disallow_fn) {
+            auto it = m->slots.find(disallow_fn);
+            if (it != m->slots.end())
+                m->allowlist[size_t(it->second) / 8] &= uint8_t(~(1u << (it->second % 8)));
+        }
+        ctx.fn_allowlist_base = int64_t(m->allowlist.data());
+        ctx.fn_slot_count = int64_t(m->prog.funcs.size());
+    }
     for (auto& fn : m->prog.funcs) {
         ThinFunction thf = lower_function(fn, ctx);
         if (thf.blocks.empty()) {
@@ -359,6 +497,18 @@ static int64_t call0_safe(M& m, const std::string& fn, context_t* ectx, bool* tr
     auto it = m.slots.find(fn);
     if (it == m.slots.end()) { return -1; }
     void* entry = m.table->get(it->second);
+    ectx->has_checkpoint = true;
+    if (EMBER_SETJMP(ectx->checkpoint)) {
+        *trapped = true; ectx->has_checkpoint = false; return 0;
+    }
+    int64_t r = ember_call_void(entry, ectx);
+    ectx->has_checkpoint = false;
+    return r;
+}
+
+// Same for a raw JIT entry (hand-built IR compiled with use_context_reg).
+static int64_t call_entry_safe(void* entry, context_t* ectx, bool* trapped) {
+    *trapped = false;
     ectx->has_checkpoint = true;
     if (EMBER_SETJMP(ectx->checkpoint)) {
         *trapped = true; ectx->has_checkpoint = false; return 0;
@@ -925,10 +1075,15 @@ int main() {
         p.off = -24; p.word0 = 0; p.nwords = 2;
         thf.frame.params.push_back(p);
         ThinBlock b0; b0.id = 0;
-        // Return ret=v1 (the slice ptr vreg; v2 is len)
+        // v1 = s (LoadFrame of the param slot: v1 = ptr, v2 = len). emit_arm64
+        // no longer seeds parameters as VRegs 1..N (repair pass R1), so the
+        // IR reads the parameter like the lowering does; the expected values
+        // below are unchanged.
+        ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 1;
+        ld.meta.frame_off = -24; ld.meta.type = &slice_ty; ld.meta.width = 16;
+        b0.instrs.push_back(ld);
         b0.term.kind = TermKind::Return; b0.term.ret = 1;
         thf.blocks.push_back(b0);
-        // vreg map: v1 = ptr @-24, v2 = len @-16 (set by param spill)
         CodeGenCtx ctx;
         CompiledFn cf = emit_arm64(thf, ctx);
         ck(!cf.bytes.empty(), "[22] slice return (hand-built echo): emit non-empty");
@@ -1205,6 +1360,1050 @@ int main() {
                           (long long)expect, (long long)r);
             ck(r == expect, b);
         }
+    }
+
+    // ── [36] integer global stores at the field's EXACT width, at a large
+    //    (> 255, unaligned) globals offset. The old StoreGlobal int path put
+    //    the value in x10 and then used x10 as the address scratch (storing
+    //    the ADDRESS), and always stored 8 bytes (clobbering packed
+    //    neighbours / the next global). ──
+    {
+        std::string src = "struct Q { b0: u8; b1: u8; h: i16; w: i32; }\n"
+                          "global big : i64[40] = [";
+        for (int i = 0; i < 40; ++i) src += (i ? ", 0" : "0");
+        src += "];\n"
+               "global q : Q = Q { b0: 0 as u8, b1: 0 as u8, h: 0 as i16, w: 0 as i32 };\n"
+               "global sentinel : i64 = 0;\n"
+               "fn main() -> i64 {\n"
+               "    q.b1 = 127 as u8;\n"
+               "    q.h = 4660 as i16;\n"
+               "    q.w = -2 as i32;\n"
+               "    return (q.b0 as i64) + (q.b1 as i64) + (q.h as i64) + (q.w as i64);\n"
+               "}\n";
+        std::vector<uint8_t> store; std::unordered_map<std::string, uint32_t> offs;
+        auto m = compile_globals(src, store, offs);
+        ck(m.get() != nullptr, "[36] narrow global field stores: compiles");
+        if (m) {
+            std::fill(store.begin(), store.end(), uint8_t(0x11));
+            uint32_t qo = offs["q"], so = offs["sentinel"];
+            store[qo] = 3;   // b0 seed (never written by the script)
+            int64_t r = call0(*m, "main");
+            const uint8_t* q = store.data() + qo;
+            char b[160];
+            std::snprintf(b, sizeof b, "[36] main() == 3+127+4660-2 = 4788 (got %lld)", (long long)r);
+            ck(r == 4788, b);
+            ck(q[0] == 3, "[36] q.b0 untouched by the 1-byte store to q.b1");
+            ck(q[1] == 127, "[36] q.b1 == 127 (value, not an address)");
+            ck(q[2] == 0x34 && q[3] == 0x12, "[36] q.h == 0x1234 (2-byte store)");
+            ck(q[4] == 0xFE && q[5] == 0xFF && q[6] == 0xFF && q[7] == 0xFF, "[36] q.w == -2 (4-byte store)");
+            bool sent_ok = true;
+            for (int i = 0; i < 8; ++i) sent_ok = sent_ok && store[so + i] == 0x11;
+            ck(sent_ok, "[36] the following global is NOT clobbered by the q.w store");
+            bool big_ok = true;
+            for (uint32_t i = 0; i < qo; ++i) big_ok = big_ok && store[i] == 0x11;
+            ck(big_ok, "[36] preceding global untouched");
+        }
+    }
+
+    // ── [37] struct copies between the globals block and the frame, with a
+    //    large global offset (> 255) and frame temps below x29-256 (a 1 KiB
+    //    local first). copy_bytes used x10 both as the globals base and as its
+    //    out-of-range scratch, so the base was clobbered mid-copy and the copy
+    //    went x29-relative (stack writes / stack reads). Covers <= 32 B
+    //    (unrolled) and > 32 B (loop) in both directions. ──
+    {
+        // NOTE: `let l: S4 = s4;` (a bare struct-typed global as a let
+        // initializer), `g = local_struct;` and nested `w.s.a` reads are not
+        // lowered correctly by thin_lower today (separate issue), so the
+        // global->frame direction is driven through a struct-literal field
+        // (store_value_to_frame -> copy_global_frame) in a callee with a 1 KiB
+        // frame, and observed by returning the local into a global
+        // (copy_frame_global) and checking the raw bytes.
+        std::string src = "struct S4 { a: i64; b: i64; c: i64; d: i64; }\n"
+                          "struct S5 { a: i64; b: i64; c: i64; d: i64; e: i64; }\n"
+                          "struct W4 { s: S4; }\n"
+                          "struct W5 { s: S5; }\n"
+                          "global big : i64[64] = [";
+        for (int i = 0; i < 64; ++i) src += (i ? ", 0" : "0");
+        src += "];\n"
+               "global g4 : S4 = S4 { a: 0, b: 0, c: 0, d: 0 };\n"
+               "global g5 : S5 = S5 { a: 0, b: 0, c: 0, d: 0, e: 0 };\n"
+               "global s4 : S4 = S4 { a: 0, b: 0, c: 0, d: 0 };\n"
+               "global s5 : S5 = S5 { a: 0, b: 0, c: 0, d: 0, e: 0 };\n"
+               "global gw4 : W4 = W4 { s: S4 { a: 0, b: 0, c: 0, d: 0 } };\n"
+               "global gw5 : W5 = W5 { s: S5 { a: 0, b: 0, c: 0, d: 0, e: 0 } };\n"
+               "global sentinel : i64 = 0;\n"
+               "fn mk4() -> S4 { return S4 { a: 1, b: 2, c: 3, d: 4 }; }\n"
+               "fn mk5() -> S5 { return S5 { a: 5, b: 6, c: 7, d: 8, e: 9 }; }\n"
+               "fn rd4() -> W4 {\n"
+               "    let pad: u8[1024];\n"
+               "    pad[0] = 1 as u8;\n"
+               "    let w: W4 = W4 { s: s4 };\n"
+               "    return w;\n"
+               "}\n"
+               "fn rd5() -> W5 {\n"
+               "    let pad: u8[1024];\n"
+               "    pad[0] = 1 as u8;\n"
+               "    let w: W5 = W5 { s: s5 };\n"
+               "    return w;\n"
+               "}\n"
+               "fn main() -> i64 {\n"
+               "    let buf: u8[1024];\n"
+               "    buf[0] = 11 as u8;\n"
+               "    buf[1023] = 22 as u8;\n"
+               "    g4 = mk4();\n"
+               "    g5 = mk5();\n"
+               "    gw4 = rd4();\n"
+               "    gw5 = rd5();\n"
+               "    return (buf[0] as i64) + (buf[1023] as i64);\n"
+               "}\n";
+        std::vector<uint8_t> store; std::unordered_map<std::string, uint32_t> offs;
+        auto m = compile_globals(src, store, offs);
+        ck(m.get() != nullptr, "[37] global<->frame struct copies: compiles");
+        if (m) {
+            auto put = [&](const char* g, int idx, int64_t v) {
+                std::memcpy(store.data() + offs[g] + idx * 8, &v, 8);
+            };
+            auto get = [&](const char* g, int idx) {
+                int64_t v; std::memcpy(&v, store.data() + offs[g] + idx * 8, 8); return v;
+            };
+            for (int i = 0; i < 4; ++i) put("s4", i, 100 + i);   // 100..103
+            for (int i = 0; i < 5; ++i) put("s5", i, 200 + i);   // 200..204
+            put("sentinel", 0, 0x5EED);
+            int64_t r = call0(*m, "main");
+            char b[160];
+            std::snprintf(b, sizeof b, "[37] main() == 33 (frame buffer intact; got %lld)", (long long)r);
+            ck(r == 33, b);
+            ck(get("g4", 0) == 1 && get("g4", 1) == 2 && get("g4", 2) == 3 && get("g4", 3) == 4,
+               "[37] g4 = mk4() wrote the GLOBAL (frame->global, <= 32 B)");
+            ck(get("g5", 0) == 5 && get("g5", 1) == 6 && get("g5", 2) == 7 && get("g5", 3) == 8
+               && get("g5", 4) == 9, "[37] g5 = mk5() wrote the GLOBAL (frame->global, > 32 B)");
+            bool w4ok = true, w5ok = true;
+            for (int i = 0; i < 4; ++i) w4ok = w4ok && get("gw4", i) == 100 + i;
+            for (int i = 0; i < 5; ++i) w5ok = w5ok && get("gw5", i) == 200 + i;
+            if (!w4ok || !w5ok)
+                std::printf("[INFO] [37] gw4 = {%lld,%lld,%lld,%lld} gw5[0]=%lld\n",
+                            (long long)get("gw4",0), (long long)get("gw4",1), (long long)get("gw4",2),
+                            (long long)get("gw4",3), (long long)get("gw5",0));
+            ck(w4ok, "[37] W4{s: s4} read the GLOBAL s4 (global->frame, <= 32 B)");
+            ck(w5ok, "[37] W5{s: s5} read the GLOBAL s5 (global->frame, > 32 B)");
+            ck(get("sentinel", 0) == 0x5EED, "[37] sentinel global untouched");
+        }
+    }
+
+    // ── [34] budget check with a per-block cost > 4095 (the cmp/sub imm12
+    //    limit). The encoder used to throw out_of_range at emit time; the
+    //    cost is now materialized in a register. The function must compile,
+    //    run to completion with a large budget, and TRAP with a budget below
+    //    its block cost. ──
+    {
+        const int N = 1500;   // each `s = s + 1;` costs > 3 -> block cost > 4095
+        std::string src = "fn main() -> i64 {\n    let mut s: i64 = 0;\n";
+        for (int i = 0; i < N; ++i) src += "    s = s + 1;\n";
+        src += "    return s;\n}\n";
+        std::unique_ptr<M> m;
+        try { m = compile_safe(src, /*max_depth=*/64); }
+        catch (const std::exception& ex) {
+            std::printf("[INFO] [34] compile threw: %s\n", ex.what());
+        }
+        ck(m.get() != nullptr, "[34] budget cost > 4095: compiles (no imm12 throw)");
+        if (m) {
+            context_t c1; c1.budget_remaining = 1000000000; c1.max_call_depth = 64;
+            bool trapped = false;
+            int64_t r = call0_safe(*m, "main", &c1, &trapped);
+            ck(!trapped && r == N, "[34] budget cost > 4095: large budget runs to completion");
+            ck(c1.budget_remaining < 1000000000 - 4095,
+               "[34] budget cost > 4095: the full block cost was charged");
+            context_t c2; c2.budget_remaining = 4000; c2.max_call_depth = 64;
+            c2.last_trap = TrapReason::None;
+            (void)call0_safe(*m, "main", &c2, &trapped);
+            ck(trapped && c2.last_trap == TrapReason::BudgetExceeded,
+               "[34] budget cost > 4095: budget below block cost TRAPS");
+        }
+    }
+
+    // ── [35] CallIndirect validates the target AT the dispatch site. A lambda
+    //    call lowers to CallIndirect without a standalone CallTargetGuard; it
+    //    used to index the dispatch table with no range/allowlist check. With
+    //    the lambda's allowlist bit cleared the call must TRAP BadCallTarget;
+    //    with it set (and for an ordinary fn handle) the call must still work. ──
+    {
+        const char* lam_src =
+            "fn main() -> i64 {\n"
+            "    let f = fn(x: i64) -> i64 { return x + 1; };\n"
+            "    return f(41);\n"
+            "}\n";
+        const char* h_src =
+            "fn id(x: i64) -> i64 { return x; }\n"
+            "fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }\n"
+            "fn main() -> i64 { return apply(&id, 42); }\n";
+        {
+            auto m = compile_safe(lam_src, 64, /*allowlist_mode=*/1);
+            ck(m.get() != nullptr, "[35] lambda call (allowlisted): compiles");
+            if (m) {
+                context_t c; c.max_call_depth = 64; bool trapped = false;
+                int64_t r = call0_safe(*m, "main", &c, &trapped);
+                ck(!trapped && r == 42, "[35] lambda call (allowlisted) == 42");
+            }
+        }
+        {
+            auto m = compile_safe(lam_src, 64, /*allowlist_mode=*/2, "__lambda_0");
+            ck(m.get() != nullptr, "[35] lambda call (NOT allowlisted): compiles");
+            if (m) {
+                context_t c; c.max_call_depth = 64; c.last_trap = TrapReason::None;
+                bool trapped = false;
+                (void)call0_safe(*m, "main", &c, &trapped);
+                ck(trapped && c.last_trap == TrapReason::BadCallTarget,
+                   "[35] lambda call to a non-allowlisted slot TRAPS BadCallTarget");
+            }
+        }
+        {
+            auto m = compile_safe(h_src, 64, /*allowlist_mode=*/1);
+            ck(m.get() != nullptr, "[35] fn-handle call (allowlisted): compiles");
+            if (m) {
+                context_t c; c.max_call_depth = 64; bool trapped = false;
+                int64_t r = call0_safe(*m, "main", &c, &trapped);
+                ck(!trapped && r == 42, "[35] fn-handle call (allowlisted) == 42");
+            }
+        }
+        {
+            auto m = compile_safe(h_src, 64, /*allowlist_mode=*/2, "id");
+            ck(m.get() != nullptr, "[35] fn-handle call (NOT allowlisted): compiles");
+            if (m) {
+                context_t c; c.max_call_depth = 64; c.last_trap = TrapReason::None;
+                bool trapped = false;
+                (void)call0_safe(*m, "main", &c, &trapped);
+                ck(trapped && c.last_trap == TrapReason::BadCallTarget,
+                   "[35] fn-handle call to a non-allowlisted slot TRAPS BadCallTarget");
+            }
+        }
+    }
+
+    // ── 38. security-fix regressions on hand-built IR (fix round, arm64) ──
+    auto word_at = [](const CompiledFn& cf, size_t i) -> uint32_t {
+        return uint32_t(cf.bytes[i]) | (uint32_t(cf.bytes[i+1]) << 8) |
+               (uint32_t(cf.bytes[i+2]) << 16) | (uint32_t(cf.bytes[i+3]) << 24);
+    };
+    auto count_word = [&](const CompiledFn& cf, uint32_t w, size_t limit_bytes) {
+        int n = 0;
+        for (size_t i = 0; i + 4 <= cf.bytes.size() && i < limit_bytes; i += 4)
+            if (word_at(cf, i) == w) ++n;
+        return n;
+    };
+    auto emit_throws = [](const ThinFunction& thf, const CodeGenCtx& ctx) {
+        try { CompiledFn cf = emit_arm64(thf, ctx); (void)cf; }
+        catch (const std::exception&) { return true; }
+        return false;
+    };
+    // [38a] F21/F23/F26: a register-only result (FieldAddr with no home) whose
+    // VReg number equals a parameter's legacy VReg must NOT inherit that
+    // parameter's frame slot. fn f(a, b, c): v1 = ConstInt 7; [x29-48] = v1;
+    // v3 = &[x29-48] (no home, collides with param c's VReg 3);
+    // v4 = load [v3]; return v4. Pre-fix: v3 reloaded c's slot (c = 0x41..),
+    // dereferencing a script-chosen address. Fixed: returns 7.
+    {
+        ThinFunction thf; thf.name = "alias3"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+        const char* pn[3] = {"a", "b", "c"};
+        for (int i = 0; i < 3; ++i) {
+            ThinFramePlan::ParamSpill p; p.name = pn[i]; p.ty = &type_i64();
+            p.off = -16 - 8 * i; p.word0 = i; p.nwords = 1;
+            thf.frame.params.push_back(p);
+        }
+        ThinBlock b0; b0.id = 0;
+        ThinInstr c; c.op = ThinOp::ConstInt; c.dst = 1; c.imm.i = 7;
+        c.meta.frame_off = -40; c.meta.type = &type_i64(); c.meta.width = 8;
+        b0.instrs.push_back(c);
+        ThinInstr st; st.op = ThinOp::StoreFrame; st.src1 = 1;
+        st.meta.frame_off = -48; st.meta.type = &type_i64(); st.meta.width = 8;
+        b0.instrs.push_back(st);
+        ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 3;
+        // lowering convention (by-ref capture / lambda env): frame_off = 0 (no
+        // home), the absolute x29 offset in field_off.
+        fa.meta.frame_off = 0; fa.meta.field_off = -48; fa.meta.type = &type_i64();
+        b0.instrs.push_back(fa);
+        ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 4; ld.src1 = 3;
+        ld.meta.frame_off = -56; ld.meta.field_off = 0; ld.meta.width = 8; ld.meta.type = &type_i64();
+        b0.instrs.push_back(ld);
+        b0.term.kind = TermKind::Return; b0.term.ret = 4;
+        thf.blocks.push_back(b0);
+        CodeGenCtx ctx;
+        CompiledFn cf = emit_arm64(thf, ctx);
+        if (!cf.bytes.empty() && finalize(cf)) {
+            using F = int64_t (*)(int64_t, int64_t, int64_t);
+            int64_t r = reinterpret_cast<F>(cf.entry)(1, 2, 0x4141414141414140LL);
+            char b[128];
+            std::snprintf(b, sizeof b, "[38a] param-VReg alias: load via unhomed addr == 7 (got %lld)", (long long)r);
+            ck(r == 7, b);
+            free_executable(cf.exec);
+        } else {
+            ck(false, "[38a] param-VReg alias: emit/finalize");
+        }
+    }
+    // [38b] fail closed: reading a VReg that is neither frame-backed nor
+    // live in x9 (here: never defined, not a parameter) must be a compile
+    // error, never "trust whatever x9 holds".
+    {
+        ThinFunction thf; thf.name = "undef"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 32; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        ThinInstr a; a.op = ThinOp::Add; a.dst = 1; a.src1 = 9; a.imm.i = 1;
+        a.meta.frame_off = -16; a.meta.type = &type_i64();
+        b0.instrs.push_back(a);
+        b0.term.kind = TermKind::Return; b0.term.ret = 1;
+        thf.blocks.push_back(b0);
+        ck(emit_throws(thf, CodeGenCtx{}), "[38b] undefined int vreg read fails closed (throws)");
+    }
+    // [38b'] R1: the same with parameters. fn f(a, b, c): v5 = v2 + 0 where
+    // v2 is never defined. Its number equals parameter b's legacy VReg, which
+    // used to be seeded, so the read returned b (a script-chosen value)
+    // instead of failing closed.
+    {
+        ThinFunction thf; thf.name = "seedhole"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+        const char* pn[3] = {"a", "b", "c"};
+        for (int i = 0; i < 3; ++i) {
+            ThinFramePlan::ParamSpill p; p.name = pn[i]; p.ty = &type_i64();
+            p.off = -16 - 8 * i; p.word0 = i; p.nwords = 1;
+            thf.frame.params.push_back(p);
+        }
+        ThinBlock b0; b0.id = 0;
+        ThinInstr a; a.op = ThinOp::Add; a.dst = 5; a.src1 = 2; a.imm.i = 0;
+        a.meta.frame_off = -48; a.meta.type = &type_i64(); a.meta.width = 8;
+        b0.instrs.push_back(a);
+        b0.term.kind = TermKind::Return; b0.term.ret = 5;
+        thf.blocks.push_back(b0);
+        ck(emit_throws(thf, CodeGenCtx{}),
+           "[38b'] undefined vreg numbered like a parameter fails closed (no param seeding)");
+    }
+    // [38c] F22/K4: a slice VReg with no frame home used as a call argument
+    // must fail closed (never marshal {ptr,len} from stale x2/x3).
+    {
+        static Type sl = make_slice(std::make_shared<Type>(make_prim(Prim::I64)));
+        ThinFunction thf; thf.name = "sarg"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 32; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        ThinInstr k; k.op = ThinOp::ConstInt; k.dst = 1; k.imm.i = 7;
+        k.meta.frame_off = -16; k.meta.type = &type_i64();
+        b0.instrs.push_back(k);
+        ThinInstr call; call.op = ThinOp::CallScript; call.dst = 2; call.meta.slot = 0;
+        call.meta.frame_off = -24; call.ret_type = &type_i64();
+        call.args = {1, 20, 21}; call.arg_types = {&type_i64(), &sl, &sl};
+        call.arg_frame_offs = {-1, -1, -1};
+        b0.instrs.push_back(call);
+        b0.term.kind = TermKind::Return; b0.term.ret = 2;
+        thf.blocks.push_back(b0);
+        ck(emit_throws(thf, CodeGenCtx{}), "[38c] unhomed slice call arg fails closed (throws)");
+    }
+    // [38d] F52: a call whose return type is a by-value struct the calling
+    // module has no layout for must not be emitted (no hidden x8 dest would
+    // be passed while the callee writes through x8).
+    {
+        static Type foreign; foreign.prim = Prim::Void; foreign.struct_name = "NoSuchStructHere";
+        ThinFunction thf; thf.name = "xmod"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 32; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        ThinInstr call; call.op = ThinOp::CallScript; call.dst = 0; call.meta.slot = 0;
+        call.ret_type = &foreign;
+        b0.instrs.push_back(call);
+        b0.term.kind = TermKind::Return; b0.term.ret = 0;
+        thf.blocks.push_back(b0);
+        ck(emit_throws(thf, CodeGenCtx{}), "[38d] call returning a foreign by-value struct fails closed");
+    }
+    // [38e] stack probe: a frame larger than a page is allocated in 4 KB
+    // steps, each touched (`sub sp,sp,#1,lsl #12` = 0xD14007FF then
+    // `str xzr,[sp]` = 0xF90003FF), and the function still runs; a small
+    // frame has no probe.
+    {
+        auto build = [](int32_t fs) {
+            ThinFunction thf; thf.name = "bigframe"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = fs; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            ThinInstr c; c.op = ThinOp::ConstInt; c.dst = 1; c.imm.i = 42;
+            c.meta.frame_off = -(fs - 16); c.meta.type = &type_i64(); c.meta.width = 8;
+            b0.instrs.push_back(c);
+            b0.term.kind = TermKind::Return; b0.term.ret = 1;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        for (int32_t fs : {48, 3 * 4096 + 512, 40000}) {
+            ThinFunction thf = build(fs);
+            CompiledFn cf = emit_arm64(thf, CodeGenCtx{});
+            const size_t prologue_bytes = 64 * 4;
+            int subs = count_word(cf, 0xD14007FFu, prologue_bytes);
+            int touches = count_word(cf, 0xF90003FFu, prologue_bytes);
+            char b[160];
+            if (fs < 4096) {
+                std::snprintf(b, sizeof b, "[38e] frame %d: no probe (subs=%d touches=%d)", fs, subs, touches);
+                ck(subs == 0 && touches == 0, b);
+            } else if (fs / 4096 <= 4) {
+                std::snprintf(b, sizeof b, "[38e] frame %d: %d page steps, each touched (subs=%d touches=%d)",
+                              fs, fs / 4096, subs, touches);
+                ck(subs == fs / 4096 && touches == fs / 4096 + ((fs % 4096) ? 1 : 0), b);
+            } else {
+                std::snprintf(b, sizeof b, "[38e] frame %d: probe loop present (subs=%d touches=%d)", fs, subs, touches);
+                ck(subs == 1 && touches >= 1, b);
+            }
+            if (!cf.bytes.empty() && finalize(cf)) {
+                using F = int64_t (*)();
+                int64_t r = reinterpret_cast<F>(cf.entry)();
+                std::snprintf(b, sizeof b, "[38e] frame %d: runs, returns 42 (got %lld)", fs, (long long)r);
+                ck(r == 42, b);
+                free_executable(cf.exec);
+            }
+        }
+    }
+
+    // ── [39] repair pass ──
+    static Type sl39 = make_slice(std::make_shared<Type>(make_prim(Prim::I64)));
+    // [39a] R1: a two-word (slice) use of an undefined VReg must not pair two
+    // SCALAR parameter words into a {ptr, len}. fn f(a, b, c: i64):
+    // [x29-48..-40] = slice(v2)  — v2/v3 numbered like params b/c.
+    {
+        ThinFunction thf; thf.name = "forge"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+        const char* pn[3] = {"a", "b", "c"};
+        for (int i = 0; i < 3; ++i) {
+            ThinFramePlan::ParamSpill p; p.name = pn[i]; p.ty = &type_i64();
+            p.off = -16 - 8 * i; p.word0 = i; p.nwords = 1;
+            thf.frame.params.push_back(p);
+        }
+        ThinBlock b0; b0.id = 0;
+        ThinInstr st; st.op = ThinOp::StoreFrame; st.src1 = 2;
+        st.meta.frame_off = -48; st.meta.type = &sl39; st.meta.width = 16;
+        b0.instrs.push_back(st);
+        ThinInstr c; c.op = ThinOp::ConstInt; c.dst = 7; c.imm.i = 0;
+        c.meta.frame_off = -56; c.meta.type = &type_i64();
+        b0.instrs.push_back(c);
+        b0.term.kind = TermKind::Return; b0.term.ret = 7;
+        thf.blocks.push_back(b0);
+        ck(emit_throws(thf, CodeGenCtx{}), "[39a] slice use pairing two scalar param words fails closed");
+    }
+    // [39a'] ...while a slice parameter read the way the lowering reads it
+    // works: fn f(s: i64[]) { v1 = s; [x29-48] = v1; return [x29-40] } == len.
+    {
+        ThinFunction thf; thf.name = "spair"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+        ThinFramePlan::ParamSpill p; p.name = "s"; p.ty = &sl39; p.off = -24; p.word0 = 0; p.nwords = 2;
+        thf.frame.params.push_back(p);
+        ThinBlock b0; b0.id = 0;
+        ThinInstr lp; lp.op = ThinOp::LoadFrame; lp.dst = 1;
+        lp.meta.frame_off = -24; lp.meta.type = &sl39; lp.meta.width = 16;
+        b0.instrs.push_back(lp);
+        ThinInstr st; st.op = ThinOp::StoreFrame; st.src1 = 1;
+        st.meta.frame_off = -48; st.meta.type = &sl39; st.meta.width = 16;
+        b0.instrs.push_back(st);
+        ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 5;
+        ld.meta.frame_off = -40; ld.meta.type = &type_i64(); ld.meta.width = 8;
+        b0.instrs.push_back(ld);
+        b0.term.kind = TermKind::Return; b0.term.ret = 5;
+        thf.blocks.push_back(b0);
+        bool ok = false;
+        try {
+            CompiledFn cf = emit_arm64(thf, CodeGenCtx{});
+            if (!cf.bytes.empty() && finalize(cf)) {
+                int64_t arr[3] = {1, 2, 3};
+                using F = int64_t (*)(int64_t*, int64_t);
+                ok = reinterpret_cast<F>(cf.entry)(arr, 3) == 3;
+                free_executable(cf.exec);
+            }
+        } catch (const std::exception&) {}
+        ck(ok, "[39a'] a slice parameter read via LoadFrame marshals");
+    }
+    // [39b] R4/K2: a StoreGlobal with no meta.type whose source is a slice is
+    // ambiguous (rebase or not) and must fail closed; the typed form emits.
+    {
+        auto build = [&](const Type* store_ty) {
+            ThinFunction thf; thf.name = "gstore"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 48; thf.frame.rbx_save_offset = -8;
+            ThinFramePlan::ParamSpill p; p.name = "s"; p.ty = &sl39; p.off = -24; p.word0 = 0; p.nwords = 2;
+            thf.frame.params.push_back(p);
+            ThinBlock b0; b0.id = 0;
+            ThinInstr lp; lp.op = ThinOp::LoadFrame; lp.dst = 1;
+            lp.meta.frame_off = -24; lp.meta.type = &sl39; lp.meta.width = 16;
+            b0.instrs.push_back(lp);
+            ThinInstr sg; sg.op = ThinOp::StoreGlobal; sg.src1 = 1;
+            sg.meta.base_kind = AbsFixup::GlobalsBase; sg.meta.addend = 0;
+            sg.meta.type = store_ty; sg.meta.width = 16;
+            b0.instrs.push_back(sg);
+            ThinInstr c; c.op = ThinOp::ConstInt; c.dst = 7; c.imm.i = 0;
+            c.meta.frame_off = -32; c.meta.type = &type_i64();
+            b0.instrs.push_back(c);
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(build(nullptr), CodeGenCtx{}), "[39b] untyped StoreGlobal of a slice fails closed");
+        ck(!emit_throws(build(&sl39), CodeGenCtx{}), "[39b] typed StoreGlobal of a slice still emits");
+    }
+    // [39c] R2/R5: a narrow element access of a width the machine has no
+    // instruction for (3/5/6/7) used to silently become a 1-byte access; it
+    // must fail closed.
+    {
+        for (int32_t w : {3, 5, 6, 7, 0}) {
+            ThinFunction thf; thf.name = "oddw"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 48; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = 1;
+            fa.meta.frame_off = -32; fa.meta.field_off = 0; fa.meta.type = &type_i64();
+            b0.instrs.push_back(fa);
+            ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 2; ld.src1 = 1;
+            ld.meta.frame_off = -40; ld.meta.field_off = 0; ld.meta.width = w; ld.meta.type = &type_i64();
+            b0.instrs.push_back(ld);
+            b0.term.kind = TermKind::Return; b0.term.ret = 2;
+            thf.blocks.push_back(b0);
+            char b[96];
+            std::snprintf(b, sizeof b, "[39c] computed load of width %d fails closed", w);
+            ck(emit_throws(thf, CodeGenCtx{}), b);
+        }
+    }
+    // [39d] R6/K3-N2: a bool read from an 8-byte slot keeps only its low
+    // byte (a packed bool field's neighbours must not leak into it).
+    {
+        ThinFunction thf; thf.name = "boolnorm"; thf.ret_type = &type_bool();
+        thf.frame.frame_size = 48; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        ThinInstr c; c.op = ThinOp::ConstInt; c.dst = 1; c.imm.i = 0x0101010101010100LL;
+        c.meta.frame_off = -16; c.meta.type = &type_i64();
+        b0.instrs.push_back(c);
+        ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 2;
+        ld.meta.frame_off = -16; ld.meta.type = &type_bool(); ld.meta.width = 1;
+        b0.instrs.push_back(ld);
+        b0.term.kind = TermKind::Return; b0.term.ret = 2;
+        thf.blocks.push_back(b0);
+        CompiledFn cf = emit_arm64(thf, CodeGenCtx{});
+        if (!cf.bytes.empty() && finalize(cf)) {
+            using F = int64_t (*)();
+            int64_t r = reinterpret_cast<F>(cf.entry)();
+            char b[128];
+            std::snprintf(b, sizeof b, "[39d] bool load keeps only its byte: false (got 0x%llx)", (long long)r);
+            ck(r == 0, b);
+            free_executable(cf.exec);
+        } else {
+            ck(false, "[39d] bool load: emit/finalize");
+        }
+    }
+
+    // ── [40] round-2 fixes (hand-built IR) ──
+    // A safety-ON codegen context: x19 = context_t*, traps go to the test stub.
+    auto safe_ctx = []() {
+        CodeGenCtx c;
+        c.use_context_reg = true;
+        c.trap_stub = (void*)&arm64_test_trap;
+        c.trap_ctx = nullptr;
+        return c;
+    };
+    auto k_int = [](VReg dst, int64_t v, int32_t off) {
+        ThinInstr k; k.op = ThinOp::ConstInt; k.dst = dst; k.imm.i = v;
+        k.meta.frame_off = off; k.meta.type = &type_i64(); k.meta.width = 8;
+        return k;
+    };
+    // Compile, finalize and run a no-arg fn under a checkpoint. Returns false
+    // when emit/finalize failed; *r / *trapped / the context carry the result.
+    auto run_safe = [&](const ThinFunction& thf, const CodeGenCtx& cg, context_t& c,
+                        int64_t* r, bool* trapped) {
+        CompiledFn cf;
+        try { cf = emit_arm64(thf, cg); } catch (const std::exception&) { return false; }
+        if (cf.bytes.empty() || !finalize(cf)) return false;
+        *r = call_entry_safe(cf.entry, &c, trapped);
+        free_executable(cf.exec);
+        return true;
+    };
+
+    // [40a] RC49/RC23(2): CallTargetGuard validates the handle it CARRIES
+    // (src1), not whatever x9 holds. v1 = handle 1 (homed); v2 = 12345 (left
+    // in x9); guard(v1); return 7. Before: the guard validated x9 = 12345 and
+    // trapped BadCallTarget on a valid handle (the cse/gvn shape of
+    // valid_fix_ci_x86ir_call_target_guard). A bad / non-allowlisted carried
+    // handle must still trap.
+    {
+        static uint8_t allow40[1];
+        auto build = [&](int64_t handle) {
+            ThinFunction thf; thf.name = "guard40"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 48; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, handle, -16));
+            b0.instrs.push_back(k_int(2, 12345, -24));
+            ThinInstr g; g.op = ThinOp::CallTargetGuard; g.src1 = 1;
+            g.meta.type = &type_i64(); g.meta.width = 8;
+            g.meta.trap_reason = uint8_t(TrapReason::BadCallTarget);
+            b0.instrs.push_back(g);
+            b0.instrs.push_back(k_int(3, 7, -32));
+            b0.term.kind = TermKind::Return; b0.term.ret = 3;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        CodeGenCtx cg = safe_ctx();
+        cg.fn_slot_count = 2;
+        cg.fn_allowlist_base = int64_t(reinterpret_cast<uintptr_t>(allow40));
+        struct Case { int64_t handle; uint8_t bits; bool want_trap; const char* what; };
+        const Case cases[] = {
+            {1, 0x3, false, "[40a] guard validates its src1 (valid handle, x9 clobbered) -> returns 7"},
+            {0, 0x3, false, "[40a] guard on handle 0 (allowlisted) -> returns 7"},
+            {5, 0x3, true,  "[40a] guard on an out-of-range carried handle TRAPS BadCallTarget"},
+            {1, 0x1, true,  "[40a] guard on a non-allowlisted carried handle TRAPS BadCallTarget"},
+        };
+        for (const Case& cs : cases) {
+            allow40[0] = cs.bits;
+            context_t c; c.last_trap = TrapReason::None;
+            int64_t r = -1; bool trapped = false;
+            bool ok = run_safe(build(cs.handle), cg, c, &r, &trapped);
+            char b[200];
+            std::snprintf(b, sizeof b, "%s (ok=%d trapped=%d last_trap=%d r=%lld)", cs.what,
+                          (int)ok, (int)trapped, (int)c.last_trap, (long long)r);
+            if (cs.want_trap) ck(ok && trapped && c.last_trap == TrapReason::BadCallTarget, b);
+            else              ck(ok && !trapped && r == 7, b);
+        }
+    }
+
+    // [40b] RC51/RC23(1): the FINAL emitted frame (lowered frame + emitter
+    // homes) is capped at THIN_MAX_FRAME_BYTES. Each `FieldAddr` below has no
+    // home and two uses, so plan_frame gives it an 8-byte emitter home.
+    {
+        auto build = [&](int32_t fs, int n_homes) {
+            ThinFunction thf; thf.name = "cap40"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = fs; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 42, -16));
+            VReg v = 10;
+            for (int i = 0; i < n_homes; ++i, v += 3) {
+                ThinInstr fa; fa.op = ThinOp::FieldAddr; fa.dst = v;
+                fa.meta.frame_off = 0; fa.meta.field_off = -16; fa.meta.type = &type_i64();
+                b0.instrs.push_back(fa);
+                for (int u = 1; u <= 2; ++u) {
+                    ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = v + VReg(u); ld.src1 = v;
+                    ld.meta.frame_off = -24 - 8 * u; ld.meta.field_off = 0;
+                    ld.meta.width = 8; ld.meta.type = &type_i64();
+                    b0.instrs.push_back(ld);
+                }
+            }
+            b0.term.kind = TermKind::Return; b0.term.ret = 1;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        const int32_t cap = int32_t(THIN_MAX_FRAME_BYTES);
+        ck(!emit_throws(build(cap, 0), CodeGenCtx{}), "[40b] a frame of exactly THIN_MAX_FRAME_BYTES emits");
+        ck(emit_throws(build(cap + 16, 0), CodeGenCtx{}), "[40b] a lowered frame above THIN_MAX_FRAME_BYTES fails closed");
+        ck(!emit_throws(build(cap - 16, 2), CodeGenCtx{}), "[40b] cap-16 + two 8-byte emitter homes (== cap) emits");
+        ck(emit_throws(build(cap - 16, 3), CodeGenCtx{}),
+           "[40b] cap-16 + three 8-byte emitter homes (> cap) fails closed");
+        // and the at-cap frame actually runs (probed allocation, 42 back)
+        {
+            CompiledFn cf = emit_arm64(build(cap, 0), CodeGenCtx{});
+            bool ok = !cf.bytes.empty() && finalize(cf);
+            int64_t r = ok ? reinterpret_cast<int64_t (*)()>(cf.entry)() : -1;
+            if (ok) free_executable(cf.exec);
+            ck(ok && r == 42, "[40b] the at-cap frame runs and returns 42");
+        }
+    }
+
+    // [40c] RC23(3): x29-relative accesses outside [-frame_total, 0) fail the
+    // compile (they would read/write the saved x29/x30, the caller's frame,
+    // or unallocated stack below SP).
+    {
+        auto one = [&](ThinInstr extra) {
+            ThinFunction thf; thf.name = "span40"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 5, -16));
+            b0.instrs.push_back(extra);
+            b0.term.kind = TermKind::Return; b0.term.ret = 1;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        auto st = [&](int32_t off, int32_t width, int32_t exact) {
+            ThinInstr s; s.op = ThinOp::StoreFrame; s.src1 = 1;
+            s.meta.frame_off = off; s.meta.width = width; s.meta.field_off = exact;
+            static Type u8t = make_prim(Prim::U8);
+            s.meta.type = width == 8 ? &type_i64() : &u8t;
+            return s;
+        };
+        auto ld = [&](int32_t off) {
+            ThinInstr l; l.op = ThinOp::LoadFrame; l.dst = 2;
+            l.meta.frame_off = off; l.meta.width = 8; l.meta.type = &type_i64();
+            return l;
+        };
+        auto cp = [&](int32_t dst_off, int32_t src_off, int32_t len) {
+            ThinInstr c; c.op = ThinOp::CopyBytes;
+            c.meta.frame_off = dst_off; c.meta.field_off = src_off; c.meta.len = len;
+            c.meta.base_kind = AbsFixup::DispatchTableBase;
+            return c;
+        };
+        ck(!emit_throws(one(st(-24, 8, 0)), CodeGenCtx{}), "[40c] control: an in-frame store emits");
+        ck(!emit_throws(one(cp(-48, -32, 16)), CodeGenCtx{}), "[40c] control: an in-frame copy emits");
+        ck(emit_throws(one(st(8, 8, 0)), CodeGenCtx{}),   "[40c] store at x29+8 (saved LR) fails closed");
+        ck(emit_throws(one(st(0, 8, 0)), CodeGenCtx{}),   "[40c] store at x29+0 (saved FP) fails closed");
+        ck(emit_throws(one(st(-4, 8, 0)), CodeGenCtx{}),  "[40c] 8-byte store at -4 (span reaches x29+4) fails closed");
+        ck(emit_throws(one(st(0, 1, 1)), CodeGenCtx{}),   "[40c] exact-width 1-byte store at x29+0 fails closed");
+        ck(emit_throws(one(ld(16)), CodeGenCtx{}),        "[40c] load from the caller's frame fails closed");
+        ck(emit_throws(one(ld(-4096)), CodeGenCtx{}),     "[40c] load below the allocated frame fails closed");
+        ck(emit_throws(one(cp(-8, -32, 16)), CodeGenCtx{}), "[40c] copy whose dest span reaches x29+8 fails closed");
+        ck(emit_throws(one(cp(-48, 0, 16)), CodeGenCtx{}),  "[40c] copy from the saved FP/LR fails closed");
+        ck(emit_throws(one(cp(-48, -32, 4096)), CodeGenCtx{}), "[40c] a 4 KiB copy out of a 64-byte frame fails closed");
+    }
+
+    // [40i] R2-1/RC51: the prologue's x20 save slot [x29 + rbx_save_offset, +8)
+    // is part of the allocated frame and of the THIN_MAX_FRAME_BYTES cap.
+    // The .em validator bounds it by frame_size only when frame_size > 0, so a
+    // loaded leaf with frame_size 0 / rbx_save_offset -1 MiB was accepted and
+    // (pre-fix) the prologue stored x20 1 MiB below SP: an out-of-bounds write
+    // into whatever lies below the (thread / coroutine) stack. Now plan_frame
+    // grows the frame to cover the slot (so the cap rejects -1 MiB), and a
+    // slot reaching the saved x29/x30 pair fails the compile.
+    {
+        auto build = [&](int32_t fs, int32_t rso) {
+            ThinFunction thf; thf.name = "rso40"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = fs; thf.frame.rbx_save_offset = rso;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 7, 0));   // no home: returned from x9
+            b0.term.kind = TermKind::Return; b0.term.ret = 1;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        auto has_word = [](const CompiledFn& cf, uint32_t w) {
+            for (size_t i = 0; i + 4 <= cf.bytes.size(); i += 4) {
+                uint32_t x; std::memcpy(&x, cf.bytes.data() + i, 4);
+                if (x == w) return true;
+            }
+            return false;
+        };
+        // Emit, check the prologue allocates the expected frame (the `sub sp`
+        // word), then run it: the x20 save/restore lands inside that frame.
+        auto run7 = [&](int32_t fs, int32_t rso, uint32_t sub_sp_word, const char* what) {
+            bool ok = false, alloc = false; int64_t r = -1;
+            try {
+                CompiledFn cf = emit_arm64(build(fs, rso), CodeGenCtx{});
+                alloc = has_word(cf, sub_sp_word);
+                ok = !cf.bytes.empty() && finalize(cf);
+                if (ok) { r = reinterpret_cast<int64_t (*)()>(cf.entry)(); free_executable(cf.exec); }
+            } catch (const std::exception&) { ok = false; }
+            char b[200];
+            std::snprintf(b, sizeof b, "[40i] %s (emitted=%d frame-alloc=%d r=%lld)", what, ok, alloc, (long long)r);
+            ck(ok && alloc && r == 7, b);
+        };
+        const int32_t cap = int32_t(THIN_MAX_FRAME_BYTES);
+        ck(emit_throws(build(0, -1048576), CodeGenCtx{}),
+           "[40i] frame_size 0 + x20 slot 1 MiB below FP (loader-accepted) fails closed (frame cap)");
+        ck(emit_throws(build(32, -1048576), CodeGenCtx{}),
+           "[40i] frame_size 32 + x20 slot 1 MiB below FP fails closed (frame cap)");
+        ck(emit_throws(build(0, -(cap + 8)), CodeGenCtx{}),
+           "[40i] an x20 slot just past THIN_MAX_FRAME_BYTES fails closed");
+        ck(emit_throws(build(64, 0), CodeGenCtx{}),  "[40i] x20 slot at x29+0 (saved FP) fails closed");
+        ck(emit_throws(build(64, -4), CodeGenCtx{}), "[40i] x20 slot at -4 (span reaches x29+4) fails closed");
+        ck(emit_throws(build(64, 8), CodeGenCtx{}),  "[40i] x20 slot at x29+8 (saved LR) fails closed");
+        // sub sp, sp, #16  /  sub sp, sp, #1, lsl #12 (one 4 KiB probe step)
+        run7(0, -8, 0xD10043FFu, "frame_size 0 + slot -8: the frame grows to 16 bytes and runs");
+        run7(32, -4096, 0xD14007FFu, "frame_size 32 + slot -4096: the frame grows to 4 KiB and runs");
+        run7(0, -cap, 0xD14007FFu, "frame_size 0 + slot at -THIN_MAX_FRAME_BYTES: an at-cap frame runs");
+    }
+
+    // [40d] TC20(1): a TryCatch whose catch-block id is out of range fails
+    // the compile (it used to index block_labels unchecked).
+    {
+        ThinFunction thf; thf.name = "tc40"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 32; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        ThinInstr t; t.op = ThinOp::TryCatch; t.meta.slot = 99;
+        b0.instrs.push_back(t);
+        b0.instrs.push_back(k_int(1, 1, -16));
+        b0.term.kind = TermKind::Return; b0.term.ret = 1;
+        thf.blocks.push_back(b0);
+        ck(emit_throws(thf, safe_ctx()), "[40d] TryCatch to an out-of-range block id fails closed");
+    }
+
+    // [40e] RC65/TC20(3): CatchCleanup never pops catch_depth below 0. An
+    // over-pop traps IllegalInstruction (before: catch_depth became -1 and
+    // the call returned normally; the next Throw then indexed
+    // catch_bufs[0xFFFFFFFE]). A pop count above MAX_CATCH_DEPTH fails the
+    // compile.
+    {
+        auto build = [&](int64_t pops) {
+            ThinFunction thf; thf.name = "pop40"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 32; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            ThinInstr p; p.op = ThinOp::CatchCleanup; p.imm.i = pops;
+            b0.instrs.push_back(p);
+            b0.instrs.push_back(k_int(1, 5, -16));
+            b0.term.kind = TermKind::Return; b0.term.ret = 1;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        {
+            context_t c; c.catch_depth = 0; c.last_trap = TrapReason::None;
+            int64_t r = -1; bool trapped = false;
+            bool ok = run_safe(build(1), safe_ctx(), c, &r, &trapped);
+            char b[200];
+            std::snprintf(b, sizeof b, "[40e] over-pop at depth 0 TRAPS IllegalInstruction, depth stays 0 "
+                          "(ok=%d trapped=%d last_trap=%d depth=%d)", (int)ok, (int)trapped,
+                          (int)c.last_trap, (int)c.catch_depth);
+            ck(ok && trapped && c.last_trap == TrapReason::IllegalInstruction && c.catch_depth == 0, b);
+        }
+        {
+            context_t c; c.catch_depth = 3; c.last_trap = TrapReason::None;
+            int64_t r = -1; bool trapped = false;
+            bool ok = run_safe(build(2), safe_ctx(), c, &r, &trapped);
+            ck(ok && !trapped && r == 5 && c.catch_depth == 1,
+               "[40e] control: a balanced pop (3 - 2) returns 5, depth 1");
+        }
+        ck(emit_throws(build(int64_t(context_t::MAX_CATCH_DEPTH) + 1), safe_ctx()),
+           "[40e] CatchCleanup pop count > MAX_CATCH_DEPTH fails closed");
+    }
+
+    // [40h] TC5/F32: an opaque handle type (Prim::I64 + struct_name, e.g.
+    // `string`) is never a by-value struct, even when a layout of the same
+    // name exists. fn f(h: <handle "Pair">, b: i64) -> i64 { return b; }.
+    // Before: the handle parameter was classified as the 16-byte struct
+    // Pair, consumed x0+x1, copied 16 bytes into its 8-byte slot and read b
+    // from x2. Fixed: one GP word, b == x1.
+    {
+        static StructLayoutTable layouts40;
+        StructLayout pr; pr.size = 16; pr.alignment = 1; pr.field_names = {"a", "b"};
+        pr.fields["a"] = {&type_i64(), 0}; pr.fields["b"] = {&type_i64(), 8};
+        layouts40["Pair"] = pr;
+        static Type handle40; handle40.prim = Prim::I64; handle40.struct_name = "Pair";
+        ThinFunction thf; thf.name = "handle40"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+        ThinFramePlan::ParamSpill ph; ph.name = "h"; ph.ty = &handle40; ph.off = -24; ph.word0 = 0; ph.nwords = 1;
+        ThinFramePlan::ParamSpill pb; pb.name = "b"; pb.ty = &type_i64(); pb.off = -32; pb.word0 = 1; pb.nwords = 1;
+        thf.frame.params = {ph, pb};
+        ThinBlock b0; b0.id = 0;
+        ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 1;
+        ld.meta.frame_off = -32; ld.meta.type = &type_i64(); ld.meta.width = 8;
+        b0.instrs.push_back(ld);
+        b0.term.kind = TermKind::Return; b0.term.ret = 1;
+        thf.blocks.push_back(b0);
+        CodeGenCtx cg; cg.structs = &layouts40;
+        bool ok = false; int64_t r = -1;
+        try {
+            CompiledFn cf = emit_arm64(thf, cg);
+            if (!cf.bytes.empty() && finalize(cf)) {
+                using F = int64_t (*)(int64_t, int64_t, int64_t);
+                r = reinterpret_cast<F>(cf.entry)(0x1111, 42, 7);
+                ok = true;
+                free_executable(cf.exec);
+            }
+        } catch (const std::exception&) {}
+        char b[160];
+        std::snprintf(b, sizeof b, "[40h] a handle-typed param named like a struct is one GP word (b == 42, got %lld)",
+                      (long long)r);
+        ck(ok && r == 42, b);
+    }
+
+    // [40g] TC22/F105: out-of-range indices taken from a PARAMETER (runtime,
+    // not constant-foldable) trap BoundsCheck on ARM64 for a local-array
+    // load, a local-array store and a slice index; negative indices too
+    // (the check is unsigned); in-range controls return the element.
+    {
+        const char* src =
+            "fn ld(i: i64) -> i64 { let a: i64[4] = [10, 11, 12, 13]; return a[i]; }\n"
+            "fn st(i: i64) -> i64 { let mut a: i64[4] = [10, 11, 12, 13]; a[i] = 99; return a[0] + a[3]; }\n"
+            "fn sl(i: i64) -> i64 { let a: i64[4] = [10, 11, 12, 13]; let s: i64[] = a[..]; return s[i]; }\n"
+            "fn m_ld_ok() -> i64 { return ld(2); }\n"
+            "fn m_ld_hi() -> i64 { return ld(4); }\n"
+            "fn m_ld_neg() -> i64 { return ld(-1); }\n"
+            "fn m_st_ok() -> i64 { return st(3); }\n"
+            "fn m_st_hi() -> i64 { return st(1000000); }\n"
+            "fn m_st_neg() -> i64 { return st(-2); }\n"
+            "fn m_sl_ok() -> i64 { return sl(1); }\n"
+            "fn m_sl_hi() -> i64 { return sl(4); }\n"
+            "fn m_sl_neg() -> i64 { return sl(-1); }\n";
+        auto m = compile_safe(src, 64);
+        ck(m.get() != nullptr, "[40g] bounds-check sources compile");
+        if (m) {
+            struct Case { const char* fn; bool want_trap; int64_t want; };
+            const Case cases[] = {
+                {"m_ld_ok", false, 12}, {"m_ld_hi", true, 0}, {"m_ld_neg", true, 0},
+                {"m_st_ok", false, 109}, {"m_st_hi", true, 0}, {"m_st_neg", true, 0},
+                {"m_sl_ok", false, 11}, {"m_sl_hi", true, 0}, {"m_sl_neg", true, 0},
+            };
+            for (const Case& cs : cases) {
+                context_t c; c.max_call_depth = 64; c.last_trap = TrapReason::None;
+                bool trapped = false;
+                int64_t r = call0_safe(*m, cs.fn, &c, &trapped);
+                char b[200];
+                std::snprintf(b, sizeof b, "[40g] %s: %s (trapped=%d last_trap=%d r=%lld)", cs.fn,
+                              cs.want_trap ? "TRAPS BoundsCheck" : "returns the element",
+                              (int)trapped, (int)c.last_trap, (long long)r);
+                if (cs.want_trap) ck(trapped && c.last_trap == TrapReason::BoundsCheck, b);
+                else              ck(!trapped && r == cs.want, b);
+            }
+        }
+    }
+
+    // [41] RX3 (round 3): every Darwin host->JIT thunk preserves the host's
+    // callee-saved x19 AND x20. The JIT uses x20 as its "rbx role" register
+    // and restores it from its frame save slot; if that slot was overwritten
+    // (loaded IR, RC51) the entry returned a script-chosen x20 straight to
+    // the host (ember_cli --load-em: x20 = 0x4141414141414141). The thunk now
+    // saves/restores x20 next to x19 so any such corruption stops at the host
+    // boundary. The JIT touches no other callee-saved register (x21-x28,
+    // d8-d15 are never emitted).
+    {
+        // movz x20,#0x4141 ; movz x19,#0x4242 ; add x0,x0,x1 ; ret
+        const uint32_t words[] = {0xD2882834u, 0xD2884853u, 0x8B010000u, 0xD65F03C0u};
+        CompiledFn cf;
+        cf.bytes.resize(sizeof words);
+        std::memcpy(cf.bytes.data(), words, sizeof words);
+        if (!finalize(cf)) {
+            ck(false, "[41] finalize the hand-assembled x19/x20-clobbering entry");
+        } else {
+            context_t c;
+            struct Th { void* fn; int64_t a, b, want; const char* name; };
+            const Th ths[] = {
+                {reinterpret_cast<void*>(&ember_call_void_thunk), 0, 0, 0, "ember_call_void_thunk"},
+                {reinterpret_cast<void*>(&ember_call_i64_thunk), 40, 0, 40, "ember_call_i64_thunk"},
+                {reinterpret_cast<void*>(&ember_call_i64_i64_thunk), 40, 2, 42, "ember_call_i64_i64_thunk"},
+            };
+            for (const Th& t : ths) {
+                int64_t x19 = 0, x20 = 0;
+                int64_t r = call_thunk_sentinels(t.fn, cf.entry, &c, t.a, t.b, &x19, &x20);
+                char b[220];
+                std::snprintf(b, sizeof b, "[41] %s: result %lld (want %lld), host x19 0x%llx x20 0x%llx "
+                              "after an entry that clobbers both (want 0x1919 / 0x5a5a)",
+                              t.name, (long long)r, (long long)t.want,
+                              (unsigned long long)x19, (unsigned long long)x20);
+                ck(r == t.want && x19 == 0x1919 && x20 == 0x5a5a, b);
+            }
+            free_executable(cf.exec);
+        }
+    }
+
+    // [40f] (last: on the pre-fix emitter the -1 case jumps to garbage)
+    // RC65/TC20(2)/TC65: Throw range-checks catch_depth before any
+    // catch_bufs access. -1 (an over-pop) or > MAX traps IllegalInstruction
+    // (before: it restored x19/x20/x29/x30/SP/PC from outside context_t and
+    // jumped there); 0 is an unhandled throw.
+    {
+        ThinFunction thf; thf.name = "throw40"; thf.ret_type = &type_i64();
+        thf.frame.frame_size = 32; thf.frame.rbx_save_offset = -8;
+        ThinBlock b0; b0.id = 0;
+        b0.instrs.push_back(k_int(1, 77, -16));
+        ThinInstr t; t.op = ThinOp::Throw; t.src1 = 1;
+        b0.instrs.push_back(t);
+        b0.term.kind = TermKind::Return; b0.term.ret = 1;
+        thf.blocks.push_back(b0);
+        struct Case { int32_t depth; TrapReason want; const char* what; };
+        const Case cases[] = {
+            {-1, TrapReason::IllegalInstruction, "[40f] throw at catch_depth -1 TRAPS IllegalInstruction"},
+            {context_t::MAX_CATCH_DEPTH + 1, TrapReason::IllegalInstruction,
+             "[40f] throw at catch_depth MAX+1 TRAPS IllegalInstruction"},
+            {0, TrapReason::UnhandledThrow, "[40f] throw at catch_depth 0 TRAPS UnhandledThrow"},
+        };
+        for (const Case& cs : cases) {
+            context_t c; c.catch_depth = cs.depth; c.last_trap = TrapReason::None;
+            int64_t r = -1; bool trapped = false;
+            bool ok = run_safe(thf, safe_ctx(), c, &r, &trapped);
+            char b[200];
+            std::snprintf(b, sizeof b, "%s (ok=%d trapped=%d last_trap=%d)", cs.what,
+                          (int)ok, (int)trapped, (int)c.last_trap);
+            ck(ok && trapped && c.last_trap == cs.want, b);
+        }
+    }
+
+    // ── [42] round 3b: emitter-side frame bounds for loaded IR ──
+    // [42a] RC-16: StringDecrypt XOR-writes its buffer through x10, not the
+    // checked frame helpers. A legacy form with frame_off == data_temp_off
+    // == 0 made x10 = x29 and decrypted module-chosen bytes over the saved
+    // x29/x30 pair (a loaded `main` returned to 0x41414140). The buffer span
+    // is now checked (mirrors emit_x64's data_off >= 0 throw).
+    {
+        static Type sl42 = [] { Type t; t.is_slice = true; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t; }();
+        auto sd = [&](int32_t fo, int32_t dto, int32_t len, VReg dst) {
+            ThinFunction thf; thf.name = "sd42"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            thf.rodata.assign(32, uint8_t('A'));
+            ThinBlock b0; b0.id = 0;
+            ThinInstr s; s.op = ThinOp::StringDecrypt; s.dst = dst; s.imm.i = 0x11;
+            s.meta.frame_off = fo; s.meta.data_temp_off = dto; s.meta.len = len;
+            s.meta.base_kind = AbsFixup::FunctionRodataBase; s.meta.type = &sl42;
+            b0.instrs.push_back(s);
+            b0.instrs.push_back(k_int(7, 7, -56));
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(sd(0, 0, 16, 1), CodeGenCtx{}),
+           "[42a] legacy StringDecrypt at frame_off 0 (decrypts over the saved x29/x30) fails closed");
+        ck(emit_throws(sd(0, 0, 16, 0), CodeGenCtx{}),
+           "[42a] the same with dst 0 fails closed");
+        ck(emit_throws(sd(-8, 0, 16, 0), CodeGenCtx{}),
+           "[42a] legacy StringDecrypt buffer [-8, +8), dst 0 (no pin to catch it) fails closed");
+        ck(emit_throws(sd(-16, -4, 8, 1), CodeGenCtx{}),
+           "[42a] StringDecrypt data buffer [-4, +4) fails closed");
+        ck(!emit_throws(sd(-32, 0, 16, 1), CodeGenCtx{}),
+           "[42a] control: legacy StringDecrypt at -32, len 16 emits");
+        ck(!emit_throws(sd(-24, -48, 16, 1), CodeGenCtx{}),
+           "[42a] control: StringDecrypt buffer -48 + slice slot -24 emits");
+    }
+    // [42b] a fixed-array hidden-pointer return (x8 = x29 + arg_frame_offs[0];
+    // the callee writes the whole array there) and a >16-byte by-value array
+    // argument (passed by reference; the callee copies its full size) were
+    // materialized without a span check: a u8[64] destination at -40 aimed
+    // the callee's result writes at the saved x29/x30 pair.
+    {
+        static Type a64 = [] { Type t; t.array_len = 64; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t; }();
+        auto call = [&](bool ret_arr, int32_t afo) {
+            ThinFunction thf; thf.name = "agg42"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 128; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            ThinInstr c; c.op = ThinOp::CallScript; c.meta.slot = 0;
+            c.args = {0}; c.arg_frame_offs = {afo}; c.arg_types = {&a64};
+            if (ret_arr) { c.dst = 0; c.ret_type = &a64; c.meta.type = &a64; }
+            else { c.dst = 3; c.ret_type = &type_i64(); c.meta.type = &type_i64(); c.meta.frame_off = -16; }
+            b0.instrs.push_back(c);
+            b0.instrs.push_back(k_int(7, 7, -24));
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(call(true, -40), CodeGenCtx{}),
+           "[42b] u8[64] return destination at -40 (callee writes reach x29+24) fails closed");
+        ck(emit_throws(call(true, 0), CodeGenCtx{}),
+           "[42b] return destination at x29+0 fails closed");
+        ck(!emit_throws(call(true, -112), CodeGenCtx{}),
+           "[42b] control: u8[64] return destination at -112 emits");
+        ck(emit_throws(call(false, -40), CodeGenCtx{}),
+           "[42b] u8[64] by-reference argument at -40 (callee reads reach x29+24) fails closed");
+        ck(!emit_throws(call(false, -112), CodeGenCtx{}),
+           "[42b] control: u8[64] by-reference argument at -112 emits");
+    }
+    // [42c] RV-arm64loader-5: an ordinary LoadFrame homes its dst AT the
+    // variable's slot. A bool at -9 (honest packing: right under the x20
+    // save slot) reused raw as a pair's second word or as an f64 read 8
+    // bytes from [-9, -1), i.e. 7 bytes of the caller's x20 (returned as
+    // 0x5A5A00). Raw reloads now require a home at least as wide as the read.
+    {
+        static Type sl42c = [] { Type t; t.is_slice = true; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t; }();
+        static Type bool42 = make_prim(Prim::Bool);
+        static Type f64_42 = make_prim(Prim::F64);
+        auto build = [&](const Type* load_ty, bool as_pair) {
+            ThinFunction thf; thf.name = "raw42"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 0, -32));          // pair word 0 (v1)
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 2;
+            lf.meta.frame_off = load_ty == &bool42 ? -9 : -24; lf.meta.type = load_ty;
+            lf.meta.width = load_ty == &bool42 ? 1 : 8;
+            b0.instrs.push_back(lf);                         // v2 homed at the slot
+            ThinInstr mv; mv.op = ThinOp::Move;
+            if (as_pair) { mv.dst = 5; mv.src1 = 1; mv.meta.frame_off = -48; mv.meta.type = &sl42c; }
+            else         { mv.dst = 5; mv.src1 = 2; mv.meta.frame_off = -48; mv.meta.type = &f64_42; }
+            b0.instrs.push_back(mv);
+            ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 7; ld.meta.frame_off = -48;
+            ld.meta.type = &type_i64(); ld.meta.width = 8;
+            b0.instrs.push_back(ld);
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(build(&bool42, true), CodeGenCtx{}),
+           "[42c] bool LoadFrame home at -9 reloaded raw as a pair word fails closed");
+        ck(emit_throws(build(&bool42, false), CodeGenCtx{}),
+           "[42c] bool LoadFrame home at -9 reloaded raw as an f64 fails closed");
+        ck(!emit_throws(build(&type_i64(), true), CodeGenCtx{}),
+           "[42c] control: an i64 LoadFrame home reused as a pair word emits");
+        ck(!emit_throws(build(&type_i64(), false), CodeGenCtx{}),
+           "[42c] control: an i64 LoadFrame home moved as an f64 emits");
     }
 
     std::printf("\nemit_arm64_test: %s\n", g_fail ? "FAIL" : "PASS");

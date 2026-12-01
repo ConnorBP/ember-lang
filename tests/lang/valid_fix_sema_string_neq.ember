@@ -1,0 +1,13 @@
+// expect: 86
+// Security audit F128: `!=` on a handle type with only an Eq overload used
+// a raw handle-id compare, so `a == "abc"` and `a != "abc"` were both true.
+fn main() -> i64 {
+    let a: string = "abc";
+    let b: string = string_from_i64(5);
+    let mut r: i64 = 0;
+    if (a != "abc") { r = r + 1; }
+    if (a == "abc") { r = r + 10; }
+    if (b != "6") { r = r + 100; }
+    if (!(b != "5")) { r = r + 1000; }
+    return r % 256;                      // 1110 mod 256 = 86
+}

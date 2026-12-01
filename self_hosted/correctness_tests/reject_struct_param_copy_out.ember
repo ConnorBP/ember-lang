@@ -1,0 +1,14 @@
+// F153 repair: copying a multi-field struct PARAMETER (`let y = x;`) read
+// field words off - idx*8 from the param's single slot, i.e. neighbouring
+// slots or stack below SP (self-hosted returned 1 instead of 2). Multi-field
+// struct params are rejected by the self-hosted codegen. Native returns 2.
+// selfhost-reject: -401
+struct P { a: i64; b: i64; c: i64; d: i64; }
+fn f(x: P) -> i64 {
+    let y = x;
+    return y.b;
+}
+fn main() -> i64 {
+    let p: P = P { a: 1, b: 2, c: 3, d: 4 };
+    return f(p);
+}

@@ -1,0 +1,6 @@
+// expect: 42
+// Security repair K1-NS-UPGRADE (constexpr): the constexpr fold looked fns up
+// by bare name (first wins), so the top-level k() folded to N::k's body.
+namespace N { constexpr fn k() -> i64 { return 1; } }
+constexpr fn k() -> i64 { return 42; }
+fn main() -> i64 { return k(); }

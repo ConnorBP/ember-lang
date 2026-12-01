@@ -34,9 +34,23 @@
 //   Part 3: the mixed module LOADS under explicit EmLoadPolicy{allow_raw_x86=true}
 //           (back-compat opt-in); both functions are callable and
 //           value-equivalent (add(3,4)==7, double(21)==42).
-//   Part 4: the malformed is_ir=1+empty-ir_blob case (P6) is rejected — this
-//           is a parse-level rejection covered directly by em_v5_ir_test
-//           Part 2 case (c); we reference it rather than duplicate it.
+//   Part 4: hand-crafted malformed v5 records are rejected FOR THE INTENDED
+//           REASON (the error text is asserted, so an earlier unrelated
+//           rejection cannot satisfy the check):
+//             - is_ir=1 with ir_blob_len=0 -> the P6 "is_ir=1 with empty
+//               ir_blob" branch. The writer derives is_ir from
+//               !ir_blob.empty(), so it can never produce this record; the
+//               bytes are patched by hand. (em_v5_ir_test's "empty ir_blob"
+//               case writes is_ir=0 + code_size=0 and is rejected at
+//               code_size, NOT at P6 — it does not cover this branch.)
+//             - is_ir=2 -> "invalid is_ir byte".
+//             - the unpatched control (is_ir=0, empty raw body) -> code_size.
+//
+// Fuzz seeding (CI fuzzer job): `em_v5_mixed_test --write-seeds DIR` writes
+// the all-IR and the mixed v5 modules built below into DIR (same compiler =>
+// same EM_BUILD_ID/ABI hash as the fuzz harness) and exits WITHOUT loading or
+// executing anything. A committed seed corpus cannot work across compilers
+// because the build ID is toolchain-specific.
 
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
@@ -78,7 +92,13 @@ static int64_t call2_i64(void* entry, int64_t a, int64_t b) {
     return reinterpret_cast<F>(entry)(a, b);
 }
 
-int main() {
+int main(int argc, char** argv) {
+    std::string seeds_dir;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--write-seeds" && i + 1 < argc) seeds_dir = argv[++i];
+        else { std::fprintf(stderr, "usage: em_v5_mixed_test [--write-seeds DIR]\n"); return 2; }
+    }
     std::printf("=== em_v5_mixed_test: D8 v5 mixed-mode + secure-default raw-x86 rejection ===\n");
 
     // Source: two independent functions, no cross-calls, no natives.
@@ -179,6 +199,30 @@ int main() {
           "fn 0 (add) is IR: ir_blob non-empty, code empty");
     check(mod.functions[1].ir_blob.empty() && !mod.functions[1].code.empty(),
           "fn 1 (double) is raw-x86: ir_blob empty, code non-empty");
+
+    // --- fuzz-seed mode: write the v5 modules and stop (no load/execute) ---
+    if (!seeds_dir.empty()) {
+        EmModule ir_only_seed;
+        ir_only_seed.functions.push_back(mod.functions[0]);   // `add` (is_ir=1)
+        ir_only_seed.entry_slot = mod.entry_slot;
+        ir_only_seed.name_table.emplace_back("add", uint32_t(slots["add"]));
+        std::error_code ec;
+        std::filesystem::create_directories(seeds_dir, ec);
+        int written = 0;
+        const std::pair<const char*, const EmModule*> seeds[] = {
+            {"seed_v5_ir_only.em", &ir_only_seed}, {"seed_v5_mixed.em", &mod}};
+        for (const auto& [name, m] : seeds) {
+            std::string p = (std::filesystem::path(seeds_dir) / name).string();
+            std::string e;
+            if (!write_em_file_v5(*m, p.c_str(), &e)) {
+                std::fprintf(stderr, "FAIL: write seed %s: %s\n", p.c_str(), e.c_str());
+                return 1;
+            }
+            ++written;
+        }
+        std::printf("wrote %d v5 seed module(s) to %s\n", written, seeds_dir.c_str());
+        return 0;
+    }
 
     // --- write the mixed v5 module ---
     auto mixed_path = std::filesystem::temp_directory_path() / "em_v5_mixed_test.em";
@@ -312,16 +356,66 @@ int main() {
     std::filesystem::remove(mixed_path);
 
     // ============================================================
-    // Part 4: malformed is_ir=1 + empty ir_blob (P6) rejection.
-    // This is a parse-level rejection (an IR function must carry a non-empty
-    // blob), independent of EmLoadPolicy, and is covered directly by
-    // em_v5_ir_test Part 2 case (c) ("empty ir_blob -> rejected, no exec
-    // page"). We reference it here rather than duplicate the case; the
-    // secure-default gate (Part 2) and the all-IR acceptance (Part 2b) are
-    // the load-policy behaviors this test owns.
+    // Part 4: hand-crafted malformed v5 records, each rejected for the
+    // INTENDED reason (error substring asserted, no exec page).
+    // The writer derives is_ir from !ir_blob.empty(), so a record with
+    // is_ir=1 and an empty blob cannot be written directly. Instead write a
+    // record with BOTH ir_blob and code empty: the writer emits
+    //   u16 name_len, name, u32 slot, u8 is_ir=0, signature,
+    //   u32 code_size=0, u32 rodata_size=0, ...
+    // Flipping the is_ir byte to 1 makes the loader read code_size (0) as
+    // ir_blob_len -> the P6 branch. Flipping it to 2 hits the is_ir range
+    // check. The unpatched bytes are the control (rejected at code_size).
     // ============================================================
-    std::printf("\nPart 4: malformed is_ir=1+empty (covered by em_v5_ir_test Part 2 case c)\n");
-    check(true, "is_ir=1+empty ir_blob parse-level rejection covered by em_v5_ir_test");
+    std::printf("\nPart 4: malformed v5 records (P6 / invalid is_ir / control)\n");
+    {
+        EmModule em;
+        EmFunctionRecord rec;
+        rec.name = "add";
+        rec.slot_index = uint32_t(add_decl->slot);
+        rec.signature.ret = Type{Prim::I64};
+        rec.signature.params.push_back(Type{Prim::I64});
+        rec.signature.params.push_back(Type{Prim::I64});
+        em.functions.push_back(rec);   // ir_blob empty AND code empty
+        em.entry_slot = uint32_t(slots["add"]);
+        em.name_table.emplace_back("add", uint32_t(slots["add"]));
+        std::vector<uint8_t> base;
+        std::string bwerr;
+        bool wrote = write_em_bytes_v5(em, base, &bwerr);
+        check(wrote, "write_em_bytes_v5 wrote the empty-body record");
+        if (!wrote) std::printf("    err: %s\n", bwerr.c_str());
+        // is_ir byte offset: 40-byte header (10 u32s) + u16 name_len + name +
+        // u32 slot_index.
+        const size_t is_ir_off = size_t(EM_HEADER_SIZE) + 2 + rec.name.size() + 4;
+        const bool located = wrote && base.size() > is_ir_off + 4 && base[is_ir_off] == 0;
+        check(located, "is_ir byte located at header+2+name_len+4 (writer emitted 0)");
+        if (located) {
+            // allow_raw_x86 = true so the secure-default raw-x86 policy gate
+            // can never be the reason a case is rejected.
+            EmLoadPolicy allow{0u, true};
+            auto expect_reject = [&](const std::vector<uint8_t>& bytes, const char* want,
+                                     const char* label) {
+                LoadedModule lm;
+                std::string le;
+                bool ok = load_em_bytes(bytes.data(), bytes.size(), lm, &le,
+                                        nullptr, &natives, nullptr, &allow);
+                bool good = !ok && lm.pages.empty() && le.find(want) != std::string::npos;
+                check(good, label);
+                if (!good)
+                    std::printf("    want '%s', got: %s\n", want, ok ? "<LOADED>" : le.c_str());
+            };
+            expect_reject(base, "invalid/excessive code_size",
+                          "control: is_ir=0 + empty raw body rejected at code_size");
+            std::vector<uint8_t> p6 = base;
+            p6[is_ir_off] = 1;
+            expect_reject(p6, "is_ir=1 with empty ir_blob",
+                          "P6: is_ir=1 + ir_blob_len=0 rejected by the P6 branch (no exec page)");
+            std::vector<uint8_t> bad = base;
+            bad[is_ir_off] = 2;
+            expect_reject(bad, "invalid is_ir byte",
+                          "is_ir=2 rejected as an invalid is_ir byte (no exec page)");
+        }
+    }
 
     std::printf("\nem_v5_mixed_test: %s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

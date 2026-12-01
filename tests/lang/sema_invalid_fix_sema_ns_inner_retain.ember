@@ -1,0 +1,13 @@
+// Security repair XK-NS-RETAIN: a bare call made INSIDE namespace N resolves to
+// N::keep; the pre-pass (which runs before calls are rewritten to qualified
+// names) must attribute the retain to the same callee, so `w` retains too.
+global g: i64[] = [0];
+namespace N {
+    fn keep(s: i64[]) -> i64 { g = s; return 0; }
+    fn w(s: i64[]) -> i64 { return keep(s); }
+}
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    N::w(a[..]);
+    return 0;
+}

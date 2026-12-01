@@ -1,0 +1,91 @@
+// expect: 28
+// valid_fix_passes_obf_split_address — F39/F127: opaque_pred picked any
+// plain-integer def as its site (including an IndexAddr / FieldAddr whose
+// result lives only in a scratch register) and split the block right after
+// it; deadcode split at an arbitrary index. The consumer in the continuation
+// then dereferenced the inserted branch condition (0/1): slice indexing and
+// every by-ref / stack-env lambda crashed the host under --profile balanced
+// for some seeds. ThinIRMutation::split_block now refuses a split that a
+// register-only value would cross. Same result required under --profile
+// balanced / heavy for every --pass-seed.
+fn g0(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g1(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g2(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g3(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g4(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g5(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g6(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g7(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g8(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g9(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g10(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g11(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g12(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g13(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g14(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g15(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g16(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g17(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g18(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g19(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g20(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g21(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g22(a: i64[], i: u64) -> i64 { return a[i]; }
+fn g23(a: i64[], i: u64) -> i64 { return a[i]; }
+fn st0(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st1(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st2(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st3(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st4(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st5(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st6(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn st7(a: i64[], i: u64) -> i64 { a[i] = 6; return a[i]; }
+fn by_ref() -> i64 {
+    let mut x: i64 = 0;
+    let bump = fn[&x]() -> i64 { x = x + 10; return 0; };
+    bump();
+    return x;                         // 10
+}
+fn by_value() -> i64 {
+    let y: i64 = 5;
+    let add = fn[y](k: i64) -> i64 { return k + y; };
+    return add(7);                    // 12
+}
+fn main() -> i64 {
+    let arr: i64[4] = [3, 6, 9, 12];
+    let s = arr[..];
+    let mut t: i64 = 0;
+    t = t + g0(s, 1);
+    t = t + g1(s, 1);
+    t = t + g2(s, 1);
+    t = t + g3(s, 1);
+    t = t + g4(s, 1);
+    t = t + g5(s, 1);
+    t = t + g6(s, 1);
+    t = t + g7(s, 1);
+    t = t + g8(s, 1);
+    t = t + g9(s, 1);
+    t = t + g10(s, 1);
+    t = t + g11(s, 1);
+    t = t + g12(s, 1);
+    t = t + g13(s, 1);
+    t = t + g14(s, 1);
+    t = t + g15(s, 1);
+    t = t + g16(s, 1);
+    t = t + g17(s, 1);
+    t = t + g18(s, 1);
+    t = t + g19(s, 1);
+    t = t + g20(s, 1);
+    t = t + g21(s, 1);
+    t = t + g22(s, 1);
+    t = t + g23(s, 1);
+    t = t + st0(s, 2);
+    t = t + st1(s, 2);
+    t = t + st2(s, 2);
+    t = t + st3(s, 2);
+    t = t + st4(s, 2);
+    t = t + st5(s, 2);
+    t = t + st6(s, 2);
+    t = t + st7(s, 2);
+    return t / 32 + by_ref() + by_value();
+}

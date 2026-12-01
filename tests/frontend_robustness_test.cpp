@@ -1,0 +1,365 @@
+// frontend_robustness_test — regression coverage for front-end crash vectors
+// reachable from (untrusted) script source. Every case must end in a clean
+// success or a clean diagnostic; a crash of this process is the failure mode.
+//
+//   1. Native-stack exhaustion in sema / lowering: long left-leaning binary
+//      chains, f-strings with thousands of parts, cast/index chains — on a
+//      normal 8 MB stack AND on a 512 KB worker-thread stack.
+//   2. Recursive AST teardown of a 300k-node chain after parse.
+//   3. `import "..."` honoured only in code (not inside raw strings / block
+//      comments); non-regular files are rejected.
+//   4. Per-FUNCTION frame budget (sum of locals), not just per local.
+//   5. reload_function restores the old declaration when sema/compile throws.
+//   7. Long `else if` chains parse without consuming parser recursion depth.
+//   8. Float literals parse independently of the C locale.
+#include "../src/ast.hpp"
+#include "../src/codegen.hpp"
+#include "../src/dispatch_table.hpp"
+#include "../src/engine.hpp"
+#include "../src/hot_reload.hpp"
+#include "../src/import.hpp"
+#include "../src/lexer.hpp"
+#include "../src/parser.hpp"
+#include "../src/safety.hpp"
+#include "../src/sema.hpp"
+#include "ext_string.hpp"
+
+#include <clocale>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#if defined(_WIN32)
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#else
+#  include <pthread.h>
+#endif
+
+using namespace ember;
+
+static int g_fail = 0;
+static void check(bool cond, const std::string& msg) {
+    std::printf("[%s] %s\n", cond ? "PASS" : "FAIL", msg.c_str());
+    if (!cond) g_fail = 1;
+}
+
+// Run `fn` on a fresh thread with the requested stack size.
+static void run_with_stack(size_t stack_bytes, const std::function<void()>& fn) {
+#if defined(_WIN32)
+    struct Box { const std::function<void()>* f; };
+    Box box{&fn};
+    HANDLE h = CreateThread(nullptr, stack_bytes,
+        [](LPVOID p) -> DWORD { (*static_cast<Box*>(p)->f)(); return 0; },
+        &box, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!h) { fn(); return; }
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+#else
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, stack_bytes);
+    pthread_t th;
+    auto tramp = [](void* p) -> void* { (*static_cast<const std::function<void()>*>(p))(); return nullptr; };
+    if (pthread_create(&th, &attr, tramp, const_cast<std::function<void()>*>(&fn)) != 0) {
+        pthread_attr_destroy(&attr);
+        fn();
+        return;
+    }
+    pthread_join(th, nullptr);
+    pthread_attr_destroy(&attr);
+#endif
+}
+
+enum class Outcome { Ok, LexError, ParseError, SemaError, CompileError };
+static const char* name_of(Outcome o) {
+    switch (o) {
+    case Outcome::Ok: return "ok";
+    case Outcome::LexError: return "lex-error";
+    case Outcome::ParseError: return "parse-error";
+    case Outcome::SemaError: return "sema-error";
+    case Outcome::CompileError: return "compile-error";
+    }
+    return "?";
+}
+
+// Full front end + code generation (no execution). Any exception escaping
+// sema/codegen is a clean diagnostic (DepthLimitExceeded is the documented
+// compile-abort signal); a crash is the bug.
+static Outcome compile_source(const std::string& src, std::string* diag = nullptr) {
+    auto lr = tokenize(src, "<robustness>");
+    if (!lr.ok) { if (diag) *diag = lr.error; return Outcome::LexError; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { if (diag) *diag = pr.error; return Outcome::ParseError; }
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si; ++si; }
+    std::unordered_map<std::string, NativeSig> natives;
+    ext_string::register_natives(natives);
+    OpOverloadTable ov;
+    ext_string::register_overloads(ov);
+    StructLayoutTable layouts = build_struct_layouts(prog);
+    prog.string_xor_key = 0;
+    try {
+        auto sr = sema(prog, natives, slots, 0, &ov, &layouts);
+        if (!sr.ok) {
+            if (diag) *diag = sr.errors.empty() ? std::string("?") : sr.errors[0].msg;
+            return Outcome::SemaError;
+        }
+    } catch (const std::exception& e) {
+        if (diag) *diag = e.what();
+        return Outcome::SemaError;
+    }
+    GlobalsBlock gb; gb.base = 0;
+    DispatchTable table(prog.funcs.size());
+    CodeGenCtx ctx;
+    ctx.globals_base = 0;
+    ctx.globals_index = &gb.index;
+    ctx.globals_types = &gb.types;
+    ctx.dispatch_base = int64_t(table.base());
+    ctx.natives = &natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    try {
+        for (auto& fn : prog.funcs) {
+            CompiledFn cf = compile_func(fn, ctx);
+            if (cf.bytes.empty()) { if (diag) *diag = "empty"; return Outcome::CompileError; }
+        }
+    } catch (const std::exception& e) {
+        if (diag) *diag = e.what();
+        return Outcome::CompileError;
+    }
+    return Outcome::Ok;
+}
+
+static std::string chain(const std::string& head, const std::string& sep_term, int n) {
+    std::string s = head;
+    s.reserve(head.size() + sep_term.size() * size_t(n));
+    for (int i = 0; i < n; ++i) s += sep_term;
+    return s;
+}
+
+static std::string flat_sum(int terms) {
+    return "fn main() -> i64 { return 1" + chain("", "+1", terms - 1) + "; }\n";
+}
+
+static void stack_cases(const char* label, size_t stack_bytes, bool expect_legit_ok) {
+    struct Case { std::string name; std::string src; bool legit; };
+    std::vector<Case> cases;
+    cases.push_back({"flat sum 60 terms", flat_sum(60), true});
+    cases.push_back({"flat sum 500 terms", flat_sum(500), true});
+    cases.push_back({"flat sum 1200 terms", flat_sum(1200), false});
+    cases.push_back({"flat sum 3000 terms", flat_sum(3000), true});
+    cases.push_back({"flat sum 20000 terms", flat_sum(20000), false});
+    cases.push_back({"logical && chain 3000",
+        "fn main() -> i64 { let x: i64 = 1; if (x == 1" + chain("", " && x == 1", 2999) +
+        ") { return 1; } return 0; }\n", false});
+    cases.push_back({"f-string 400 parts",
+        "fn main() -> i64 { let x: i64 = 1; let s: string = f\"" + chain("", "{x}", 400) +
+        "\"; return 0; }\n", true});
+    cases.push_back({"f-string 3000 parts",
+        "fn main() -> i64 { let x: i64 = 1; let s: string = f\"" + chain("", "{x}", 3000) +
+        "\"; return 0; }\n", false});
+    cases.push_back({"cast chain 20000",
+        "fn main() -> i64 { return 1" + chain("", " as i64", 20000) + "; }\n", false});
+    cases.push_back({"index chain 20000",
+        "fn main() -> i64 { let a: i64 = 0; return a" + chain("", "[0]", 20000) + "; }\n", false});
+    {
+        std::string arms;
+        for (int i = 1; i <= 300; ++i)
+            arms += " else if (x == " + std::to_string(i) + ") { return " + std::to_string(i % 100) + "; }";
+        cases.push_back({"else-if chain 300 arms",
+            "fn main() -> i64 { let x: i64 = 7; if (x == 0) { return 0; }" + arms + " else { return 9; } }\n",
+            true});
+    }
+    for (auto& c : cases) {
+        Outcome o = Outcome::Ok;
+        std::string diag;
+        run_with_stack(stack_bytes, [&] { o = compile_source(c.src, &diag); });
+        // Reaching this line at all means no crash.
+        bool ok = true;
+        if (c.legit && expect_legit_ok) ok = (o == Outcome::Ok);
+        check(ok, std::string(label) + ": " + c.name + " -> " + name_of(o) +
+                  (o == Outcome::Ok ? "" : " (" + diag.substr(0, 90) + ")"));
+    }
+}
+
+static void test_teardown() {
+    // 300k-term chain: parse succeeds; destroying the AST must not recurse
+    // once per node (it used to SIGSEGV in free after parse).
+    std::string src = flat_sum(300000);
+    bool parsed = false;
+    run_with_stack(512 * 1024, [&] {
+        auto lr = tokenize(src, "<teardown>");
+        if (!lr.ok) return;
+        auto pr = parse(std::move(lr.toks));
+        parsed = pr.ok;
+    });  // pr destroyed on the 512 KB thread
+    check(parsed, "300k-term chain parses and its AST is destroyed on a 512 KB stack");
+
+    std::string casts = "fn main() -> i64 { return 1" + chain("", " as i64", 200000) + "; }\n";
+    run_with_stack(512 * 1024, [&] {
+        auto lr = tokenize(casts, "<teardown>");
+        if (lr.ok) { auto pr = parse(std::move(lr.toks)); (void)pr; }
+    });
+    check(true, "200k cast chain AST destroyed on a 512 KB stack");
+}
+
+static void test_imports(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    fs::create_directories(dir);
+    {
+        std::ofstream(dir / "secret.txt") << "TOP-SECRET-CONTENT\n";
+        std::ofstream(dir / "lib.ember") << "fn lib_fn() -> i64 { return 5; }\n";
+    }
+    std::unordered_set<std::string> seen;
+    // Inside a raw string: must stay literal text.
+    std::string raw_src =
+        "fn main() -> i64 {\n"
+        "    let s: string = string_from_slice(r\"\"\"\n"
+        "import \"secret.txt\";\n"
+        "\"\"\");\n"
+        "    return 0;\n"
+        "}\n";
+    std::string out = resolve_imports(raw_src, dir.string(), seen);
+    check(out.find("TOP-SECRET") == std::string::npos && out.find("import \"secret.txt\";") != std::string::npos,
+          "import line inside a raw string is not resolved");
+
+    seen.clear();
+    std::string cmt_src = "/* header\nimport \"secret.txt\";\n*/\nimport \"lib.ember\";\nfn main() -> i64 { return lib_fn(); }\n";
+    out = resolve_imports(cmt_src, dir.string(), seen);
+    check(out.find("TOP-SECRET") == std::string::npos, "import line inside a block comment is not resolved");
+    check(out.find("fn lib_fn()") != std::string::npos, "real import after a block comment is still resolved");
+
+    seen.clear();
+    std::string fs_src = "fn main() -> i64 { let x: i64 = 1; let s: string = f\"{x}\n"
+                         "import \"secret.txt\";\n\"; return 0; }\n";
+    out = resolve_imports(fs_src, dir.string(), seen);
+    check(out.find("TOP-SECRET") == std::string::npos, "import line inside a multi-line f-string is not resolved");
+
+    // The identifier `elif` ends in 'f': `elif"..."` is NOT an f-string start.
+    seen.clear();
+    std::string id_src = "// elif\"\nimport \"lib.ember\";\nfn main() -> i64 { return lib_fn(); }\n";
+    out = resolve_imports(id_src, dir.string(), seen);
+    check(out.find("fn lib_fn()") != std::string::npos, "line comment content does not change lexical state");
+
+    seen.clear();
+    bool threw = false;
+    try {
+        resolve_imports("import \"" + dir.string() + "\";\n", dir.string(), seen);
+    } catch (const std::exception& e) {
+        threw = std::string(e.what()).find("not a regular file") != std::string::npos;
+    }
+    check(threw, "importing a directory is rejected (not a regular file)");
+#if !defined(_WIN32)
+    seen.clear();
+    threw = false;
+    try {
+        resolve_imports("import \"/dev/zero\";\n", dir.string(), seen);
+    } catch (const std::exception& e) {
+        threw = std::string(e.what()).find("not a regular file") != std::string::npos;
+    }
+    check(threw, "importing /dev/zero is rejected (not a regular file)");
+#endif
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+static void test_frame_budget() {
+    std::string one = "fn main() -> i64 { let a: u8[20000]; a[0] = 1 as u8; return 0; }\n";
+    std::string two = "fn main() -> i64 { let a: u8[20000]; let b: u8[20000]; a[0] = 1 as u8; b[0] = 1 as u8; return 0; }\n";
+    std::string split = "fn f() -> i64 { let a: u8[20000]; a[0] = 1 as u8; return 0; }\n"
+                        "fn main() -> i64 { let b: u8[20000]; b[0] = 1 as u8; return f(); }\n";
+    std::string diag;
+    check(compile_source(one) == Outcome::Ok, "one 20000-byte local fits the frame budget");
+    Outcome o = compile_source(two, &diag);
+    check(o == Outcome::SemaError && diag.find("total frame size") != std::string::npos,
+          "two 20000-byte locals exceed the per-function frame budget (" + diag.substr(0, 60) + ")");
+    check(compile_source(split) == Outcome::Ok, "frame budget is per function, not per program");
+}
+
+static int64_t g_trap_sink = 0;
+static void test_reload_rollback() {
+    auto lr = tokenize("fn f() -> i64 { return 1; }\n", "<reload>");
+    auto pr = parse(std::move(lr.toks));
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots{{"f", 0}};
+    prog.funcs[0].slot = 0;
+    std::unordered_map<std::string, NativeSig> natives;
+    StructLayoutTable layouts = build_struct_layouts(prog);
+    prog.string_xor_key = 0;
+    bool sema_ok = sema(prog, natives, slots, 0, nullptr, &layouts).ok;
+    check(sema_ok, "reload fixture compiles");
+    if (!sema_ok) return;
+    GlobalsBlock gb; gb.base = int64_t(&g_trap_sink);
+    DispatchTable table(prog.funcs.size());
+    HotReloadDomain domain;
+    CodeGenCtx ctx;
+    ctx.globals_base = gb.base;
+    ctx.globals_index = &gb.index;
+    ctx.globals_types = &gb.types;
+    ctx.dispatch_base = int64_t(table.base());
+    ctx.natives = &natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    // A replacement deep enough to make a sema pre-pass throw
+    // safety::DepthLimitExceeded (not a SemaError).
+    std::string deep = "fn f() -> i64 { return 1" + chain("", " as i64", 6000) + "; }\n";
+    ReloadResult rr;
+    bool escaped = false;
+    try {
+        rr = reload_function(deep, prog, table, domain, ctx, natives, nullptr, &layouts);
+    } catch (...) {
+        escaped = true;
+    }
+    check(!escaped && !rr.ok && !rr.error.empty(),
+          "reload with a too-deep body fails cleanly (" + rr.error.substr(0, 70) + ")");
+    bool restored = false;
+    if (!prog.funcs.empty() && !prog.funcs[0].body.stmts.empty()) {
+        if (auto* ret = dynamic_cast<ReturnStmt*>(prog.funcs[0].body.stmts[0].get())) {
+            restored = ret->value && dynamic_cast<IntLit*>(ret->value.get()) != nullptr;
+        }
+    }
+    check(restored, "old declaration restored after a throwing reload");
+}
+
+static void test_float_locale() {
+    const char* prev = std::setlocale(LC_NUMERIC, nullptr);
+    std::string saved = prev ? prev : "C";
+    const char* candidates[] = {"de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "German_Germany.1252"};
+    const char* got = nullptr;
+    for (const char* c : candidates) { if ((got = std::setlocale(LC_NUMERIC, c))) break; }
+    auto lr = tokenize("let x: f64 = 1.5;", "<locale>");
+    double v = 0;
+    bool found = false;
+    if (lr.ok) for (auto& t : lr.toks) if (t.kind == Tk::FloatLit) { v = t.fvalue; found = true; }
+    std::setlocale(LC_NUMERIC, saved.c_str());
+    check(found && v == 1.5, std::string("float literal 1.5 lexes as 1.5 under LC_NUMERIC=") + (got ? got : "C (no comma locale available)"));
+    auto bad = tokenize("let x: f64 = 1e999;", "<range>");
+    check(!bad.ok, "out-of-range float literal is a lex error");
+}
+
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("=== front-end robustness ===\n");
+    stack_cases("8MB stack", 8u * 1024u * 1024u, true);
+    stack_cases("512KB stack", 512u * 1024u, false);
+    test_teardown();
+    std::filesystem::path dir = std::filesystem::temp_directory_path() /
+        ("ember_import_robustness_" + std::to_string(reinterpret_cast<uintptr_t>(&g_fail) & 0xffffff));
+    if (argc > 1) dir = argv[1];
+    test_imports(dir);
+    test_frame_budget();
+    test_reload_rollback();
+    test_float_locale();
+    std::printf("%s\n", g_fail ? "SOME TESTS FAILED" : "ALL PASS");
+    return g_fail;
+}

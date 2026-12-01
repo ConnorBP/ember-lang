@@ -1,0 +1,19 @@
+// runtime_trap_fix2_x86tw_copy_budget - round 2 RC21(a) (x86 tree-walker
+// budget parity with the IR lowering). Every by-value struct copy is charged
+// its size (1 unit per 8 bytes), so 1,000,000 copies of a 15 KB struct
+// (~5600 units each with the assignment's operands) exceed the 100M default
+// budget after ~18,000 iterations. The x86 tree-walker charged a few units
+// per iteration and copied 15 GB to completion.
+// Must TRAP with BudgetExceeded (exit 70).
+struct S { a: u8[15000]; k: i64; }
+fn main() -> i64 {
+    let mut p: S;
+    p.k = 1;
+    let mut q: S;
+    let mut i: i64 = 0;
+    while (i < 1000000) {
+        q = p;
+        i = i + 1;
+    }
+    return q.k;
+}

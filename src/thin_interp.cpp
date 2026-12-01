@@ -28,10 +28,11 @@
 #include <cmath>            // std::fmod, std::isnan
 #include <cstring>          // memcpy, memmove
 #include <cstdint>
-#include <cstdio>          // std::fprintf, std::getenv (debug trace)
+#include <cstdio>
 #include <cstdlib>         // std::getenv
 #include <unordered_map>
 #include <vector>
+#include <exception>
 #include <string>
 #include <memory>
 
@@ -57,8 +58,22 @@ static int int_bits(const Type* t) {
     }
 }
 
+// TC5 / F32: a by-value script struct is ALWAYS prim == Void (not a slice /
+// lambda / fn handle / fixed array). An opaque host handle is prim == I64
+// with a struct_name, and must never take the by-value convention or a
+// layout's size just because a layout of the same name exists: place_params
+// would dereference the (script-chosen) handle word as a struct pointer and
+// memcpy the layout's size from it (an arbitrary host read; a non-pointer
+// handle crashed the host). Same predicate as thin_lower.cpp's
+// is_struct_value_type, thin_emit_arm64.cpp's is_byvalue_struct_type and
+// thin_emit.cpp's is_registered_struct; it matters for .em-deserialized IR,
+// whose types the loader builds.
+static bool is_byvalue_struct_type(const Type* t) {
+    return t && t->prim == Prim::Void && !t->struct_name.empty() && !t->is_slice &&
+           !t->is_lambda && !t->is_fn_handle && t->array_len == 0;
+}
 static bool is_registered_struct(const Type* t, const StructLayoutTable* structs) {
-    return t && !t->struct_name.empty() && structs && structs->count(t->struct_name) != 0;
+    return is_byvalue_struct_type(t) && structs && structs->count(t->struct_name) != 0;
 }
 
 // Byte size of a value type (mirrors emit_arm64's value_bytes / codegen's
@@ -68,7 +83,7 @@ static int32_t value_bytes(const Type* t, const StructLayoutTable* structs) {
     if (t->is_slice || t->is_lambda) return 16;
     if (t->array_len > 0)
         return int32_t(t->array_len) * value_bytes(t->elem.get(), structs);
-    if (!t->struct_name.empty() && structs) {
+    if (is_byvalue_struct_type(t) && structs) {
         auto it = structs->find(t->struct_name);
         if (it != structs->end()) return it->second.size;
     }
@@ -101,7 +116,16 @@ static uint64_t zero_extend(int64_t v, int bits) {
 
 // Normalize an int64_t to the type's int width (mirrors normalize_x9).
 // Signed -> sign-extend; unsigned -> zero-extend; 64-bit/non-int -> no-op.
+// A plain bool is a 1-byte value: zero-extend its low byte (K3-N2, as the
+// ARM64 emitter's normalize_x9 does). An 8-byte frame read of a packed bool
+// struct field otherwise pulled the neighbouring fields' bytes into the
+// bool, so `if (s.f)` / `s.f == true` / `!s.f` disagreed with the stored value.
+static bool is_plain_bool(const Type* t) {
+    return t && t->prim == Prim::Bool && !t->is_slice && !t->is_lambda &&
+           t->array_len == 0 && t->struct_name.empty() && !t->is_fn_handle;
+}
 static int64_t normalize_int(int64_t v, const Type* t) {
+    if (is_plain_bool(t)) return int64_t(uint64_t(v) & 0xFF);
     if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return v;
     int bits = int_bits(t);
     if (bits >= 64) return v;
@@ -126,10 +150,24 @@ struct InterpFrame {
     const uint8_t* addr(int32_t off) const {
         return buf.data() + intptr_t(frame_size) + intptr_t(off);
     }
+    // True when [off, off+len) lies inside the frame buffer.
+    bool in_range(int32_t off, int64_t len) const {
+        return len >= 0 && int64_t(off) >= -int64_t(frame_size) &&
+               int64_t(off) + len <= 0;
+    }
 
     // Read/write a little-endian int of `width` bytes (1/2/4/8) from a slot.
     // These mirror emit_arm64's frame_load64 / load_elem_x9 / store_x9_elem.
+    // A slot outside the frame buffer is malformed IR: fail closed (a trap)
+    // rather than read/write the neighbouring interpreter heap.
+    void check_slot(int32_t off, int32_t width) const {
+        if (!in_range(off, width)) {
+            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                "interpret_thin: frame slot outside the frame");
+        }
+    }
     int64_t load_int(int32_t off, int32_t width, bool signed_) const {
+        check_slot(off, width);
         const uint8_t* p = addr(off);
         uint64_t v = 0;
         for (int i = 0; i < width; ++i) v |= uint64_t(p[i]) << (8 * i);
@@ -137,11 +175,10 @@ struct InterpFrame {
         return int64_t(v);
     }
     void store_int(int32_t off, int32_t width, int64_t val) {
+        check_slot(off, width);
         uint8_t* p = addr(off);
         uint64_t u = uint64_t(val);
         for (int i = 0; i < width; ++i) p[i] = uint8_t(u >> (8 * i));
-        if (std::getenv("EMBER_INTERP_TRACE") && (off == -16 || off == -12 || off == -20))
-            std::fprintf(stderr, "    [store_int] off=%d w=%d val=%lld\n", off, width, (long long)val);
     }
     // 8-byte load/store (the scalar slot width; mirrors frame_load64/store64).
     int64_t load64(int32_t off) const { return load_int(off, 8, false); }
@@ -185,6 +222,39 @@ struct CatchEntry {
     int32_t saved_call_depth = 0;  // call_depth at TryCatch time
 };
 
+// Private copies of string literals (ConstStringRef) for ONE outermost
+// interpretation (a top-level entry point call, including every script frame
+// and native->script re-entry below it on this thread). One buffer per
+// (literal instruction, interpreter recursion depth): two live invocations
+// never share a buffer (they are at different depths), a loop or a later call
+// at the same depth reuses (and re-fills) the same one, so the arena is
+// bounded by #literals x max depth — the high-water mark the JIT's per-frame
+// StringDecrypt copies already reach on the stack.
+//
+// The buffers outlive the invocation that filled them: they are freed only
+// when the outermost entry point returns. Sema keeps literal-derived slices
+// frame-local, but if one escapes anyway (a sema gap) a global still points
+// at live, correctly-sized memory for the rest of the run instead of at a
+// freed per-invocation buffer (security review of Fu@thin_interp.cpp:801).
+// A buffer is allocated once at its exact length and never reallocated.
+struct LiteralArena {
+    struct Key {
+        const ThinInstr* in; uint32_t depth;
+        bool operator==(const Key& o) const { return in == o.in && depth == o.depth; }
+    };
+    struct KeyHash {
+        size_t operator()(const Key& k) const {
+            return std::hash<const void*>()(k.in) ^ (size_t(k.depth) * 0x9E3779B97F4A7C15ull);
+        }
+    };
+    struct Buf { std::unique_ptr<uint8_t[]> p; size_t n = 0; };
+    std::unordered_map<Key, Buf, KeyHash> bufs;  // node-based: a Buf never moves
+    uint32_t depth = 0;                          // live interpreter invocations
+};
+// The arena of the outermost interpretation running on this thread (null
+// when none is running). run_top_level installs one if none is active.
+thread_local LiteralArena* t_lit_arena = nullptr;
+
 // ─── the interpreter context (one per interpret_thin invocation) ───
 struct InterpCtx {
     const ThinFunction& thf;
@@ -217,13 +287,35 @@ struct InterpCtx {
     // The struct-return dest (the hidden return-ptr slot), or null.
     void* struct_ret_dest = nullptr;
 
+    // String-literal copies (ConstStringRef): the outermost interpretation's
+    // arena + this invocation's recursion depth in it (see LiteralArena).
+    LiteralArena* lits = nullptr;
+    uint32_t lit_depth = 0;
+
     InterpCtx(const ThinFunction& f, const InterpDispatch& d, const CodeGenCtx& c,
               context_t* e, const InterpCrossModuleTables* cm,
               const InterpHandleRecords* hr, void* srd)
         : thf(f), dispatch(d), ctx(c), ectx(e), cross_module_tables(cm),
-          handle_records(hr), frame(f.frame.frame_size), struct_ret_dest(srd) {}
+          handle_records(hr), frame(f.frame.frame_size), struct_ret_dest(srd) {
+        // (in the body: a throwing member init never leaves depth bumped)
+        lits = t_lit_arena;
+        if (lits) lit_depth = lits->depth++;
+    }
+    ~InterpCtx() { if (lits) --lits->depth; }
+    InterpCtx(const InterpCtx&) = delete;
+    InterpCtx& operator=(const InterpCtx&) = delete;
 
     const StructLayoutTable* structs() const { return ctx.structs; }
+
+    // A read of a VReg that no instruction (or param) has defined: VReg 0 is
+    // the "no operand" sentinel and reads as 0; anything else is malformed IR
+    // (or a lowering bug) and fails closed instead of fabricating a 0 / {0,0}
+    // value (K4 / F22 — the JIT emitters refuse such a VReg at compile time).
+    static int64_t undefined_read(VReg v) {
+        if (v == 0) return 0;
+        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+            "interpret_thin: read of an undefined VReg");
+    }
 
     // ─── vreg read/write (mirror emit_arm64's load_int_vreg / pin_int_dst) ───
     // Read a scalar int vreg's value (normalized to its type width).
@@ -237,7 +329,7 @@ struct InterpCtx {
         auto vit = val_vals.find(v);
         if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Int)
             return normalize_int(vit->second.i, it != vregs.end() ? it->second.type : nullptr);
-        return 0;  // uninitialized — well-formed lowering never reads one
+        return undefined_read(v);
     }
     // Read a float vreg's value (f32 or f64 per its type).
     double read_float_vreg(VReg v) {
@@ -250,7 +342,7 @@ struct InterpCtx {
         auto vit = val_vals.find(v);
         if (vit != val_vals.end() && vit->second.kind == VRegValue::K::Float)
             return vit->second.f;
-        return 0.0;
+        return double(undefined_read(v));
     }
     // Read a slice/lambda vreg's {ptr, len} (two consecutive frame words).
     // v is the ptr vreg; the len lives at the same frame_off + 8 (emit_arm64's
@@ -269,7 +361,7 @@ struct InterpCtx {
             len = (lit != val_vals.end()) ? lit->second.i : 0;
             return;
         }
-        ptr = 0; len = 0;
+        ptr = undefined_read(v); len = 0;
     }
 
     // Write a scalar int dst vreg (mirrors pin_int_dst). If meta.frame_off != 0,
@@ -291,8 +383,13 @@ struct InterpCtx {
     void write_float_dst(VReg dst, const ThinMeta& meta, const Type* ty, double val) {
         if (dst == 0) return;
         int32_t off = meta.frame_off;
+        const bool is_f32 = ty && ty->prim == Prim::F32;
+        // An f32 vreg never carries extra precision: the frame path stores a
+        // float, and the value-table path must hold the same rounded value
+        // (otherwise an f64->f32 cast kept in the value table read back as
+        // the unrounded double, unlike the JIT's s-register).
+        if (is_f32) val = double(float(val));
         if (off != 0) {
-            bool is_f32 = ty && ty->prim == Prim::F32;
             if (is_f32) frame.store_f32(off, float(val));
             else        frame.store_f64(off, val);
             vregs[dst] = {off, ty};
@@ -316,11 +413,29 @@ struct InterpCtx {
             vregs[dst + 1].type = ty;
         } else {
             vregs[dst].frame_off = 0;
+            // the len word's entry too: a stale frame_off left on dst+1 (a
+            // param seed, an earlier homed def) would win over the value
+            // table in read_int_vreg(dst + 1) — the word a BoundsCheck reads
+            vregs[dst + 1] = {0, ty};
             val_vals[dst].kind = VRegValue::K::Int;
             val_vals[dst].i = ptr;
             val_vals[dst + 1].kind = VRegValue::K::Int;
             val_vals[dst + 1].i = len;
         }
+    }
+
+    // Is `off` a precise-GC root slot of this frame (gc_ptr_frame_offs)?
+    bool gc_root_slot(int32_t off) const {
+        for (int32_t o : thf.frame.gc_ptr_frame_offs) if (o == off) return true;
+        return false;
+    }
+    // Give `v` the home `off` only if it has none (K4: a homed VReg keeps
+    // its own home). Used only for precise-GC rooting (see StoreFrame).
+    void adopt_home_if_unhomed(VReg v, int32_t off, const Type* ty) {
+        if (v == 0 || off == 0) return;
+        auto it = vregs.find(v);
+        if (it != vregs.end() && it->second.frame_off != 0) return;
+        vregs[v] = {off, ty ? ty : (it != vregs.end() ? it->second.type : nullptr)};
     }
 
     // Resolve a native fn_ptr by name from ctx.natives (mirrors emit_arm64's
@@ -346,7 +461,10 @@ struct InterpCtx {
         if (!thf.frame.gc_ptr_frame_offs.empty())
             gc_map->offs = thf.frame.gc_ptr_frame_offs;
         gc_rec.prev = ectx->gc_frame_head;
-        gc_rec.frame_base = frame.buf.data();  // the frame buffer base
+        // frame_base is the rbp/x29-equivalent (the TOP of the frame buffer):
+        // gc_ptr_frame_offs are negative, so the collector's base + off must
+        // land inside [buf.data(), buf.data() + frame_size).
+        gc_rec.frame_base = frame.addr(0);
         gc_rec.map = gc_map.get();
         ectx->gc_frame_head = &gc_rec;
     }
@@ -555,12 +673,7 @@ static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
         // I, I, I -> F (array_get_f32 is 2 args; keep for safety)
     }
     if (nargs == 1) {
-        // F -> I (float->int native, rare)
-        if (args[0].kind == NArgK::F && ret_is_int()) {
-            using F = int64_t(*)(float);
-            r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_F(0)); return r;
-        }
-        // F -> handle(I) (string_from_f32: f32 -> string handle)
+        // F -> I / handle(I) (e.g. string_from_f32: f32 -> string handle)
         if (args[0].kind == NArgK::F && ret_is_int()) {
             using F = int64_t(*)(float);
             r.kind = NativeCallResult::K::Int; r.i = ((F)fn_ptr)(ARG_F(0)); return r;
@@ -590,29 +703,138 @@ struct InterpResult {
 
 static InterpResult interpret_thin_impl(InterpCtx& ic);
 
+// ─── K1: call-site vs callee word-layout check ───
+// The interpreter passes a script call's arguments as a flat word array and
+// place_params reinterprets each word per the CALLEE's declared param type.
+// If the call site's layout differs (a handle whose real target has another
+// signature), two integers become a slice {ptr,len} (arbitrary read/write
+// that also defeats BoundsCheck), a slice leaks its pointer as an integer,
+// an integer becomes a struct pointer that is memcpy'd from, or a struct-
+// returning callee writes through a missing return buffer. Every script call
+// therefore compares the caller's word kinds (from the call instruction)
+// with the callee's (from callee->frame.params) and traps BadCallTarget on
+// any mismatch, before a single word is placed.
+enum class WordKind : uint8_t { Int, F32, F64, SlicePtr, SliceLen, LamSlot, LamEnv, Agg };
+struct CallWord {
+    WordKind k = WordKind::Int;
+    const Type* t = nullptr;  // SlicePtr / Agg: the full type (element / layout identity)
+};
+
+// Classify one declared param (callee side). Mirrors place_params' order.
+static void push_param_words(const Type* pt, const StructLayoutTable* structs,
+                             std::vector<CallWord>& out) {
+    if (is_registered_struct(pt, structs) || (pt && pt->array_len > 0)) {
+        out.push_back({WordKind::Agg, pt});
+    } else if (pt && pt->is_slice) {
+        out.push_back({WordKind::SlicePtr, pt});
+        out.push_back({WordKind::SliceLen, pt});
+    } else if (pt && pt->is_lambda) {
+        out.push_back({WordKind::LamSlot, pt});
+        out.push_back({WordKind::LamEnv, pt});
+    } else if (pt && pt->is_float()) {
+        out.push_back({pt->prim == Prim::F32 ? WordKind::F32 : WordKind::F64, pt});
+    } else {
+        out.push_back({WordKind::Int, pt});
+    }
+}
+
+static bool same_type(const Type* a, const Type* b) {
+    return a && b && a->same(*b);
+}
+
+static bool call_words_match(const CallWord& a, const CallWord& b,
+                             const StructLayoutTable* structs) {
+    if (a.k != b.k) return false;
+    switch (a.k) {
+    case WordKind::SlicePtr:
+        // The element type decides how far an index reaches and whether the
+        // elements are themselves pointers: u8[] vs i64[] (or a slice of
+        // structs holding slices) must not be interchangeable.
+        return same_type(a.t, b.t);
+    case WordKind::Agg:
+        return same_type(a.t, b.t) && value_bytes(a.t, structs) == value_bytes(b.t, structs);
+    default:
+        return true;  // scalar word classes carry no pointer provenance
+    }
+}
+
+// Does `thf` look like a synthetic lambda body (hidden __env first param)?
+static bool is_lambda_body(const ThinFunction& thf) {
+    for (const auto& p : thf.frame.params) {
+        if (p.ty == nullptr) continue;  // __struct_ret_ptr sentinel
+        return p.name == "__env";
+    }
+    return false;
+}
+
+// The return-shape classes that must agree. Plain scalars (int / bool /
+// float / void) are interchangeable here: the interpreter writes the result
+// through the caller's declared type, so a scalar mismatch cannot forge a
+// pointer. Pairs and aggregates must match exactly.
+static bool call_rets_match(const Type* caller_ret, bool caller_ret_struct,
+                            const ThinFunction& callee, const StructLayoutTable* structs) {
+    if (caller_ret_struct != callee.frame.returns_struct_by_ptr) return false;
+    const Type* cr = callee.ret_type;
+    if (caller_ret_struct)
+        return same_type(caller_ret, cr) && value_bytes(caller_ret, structs) == value_bytes(cr, structs);
+    const bool a_slice = caller_ret && caller_ret->is_slice;
+    const bool b_slice = cr && cr->is_slice;
+    const bool a_lam = caller_ret && caller_ret->is_lambda;
+    const bool b_lam = cr && cr->is_lambda;
+    if (a_slice != b_slice || a_lam != b_lam) return false;
+    if (a_slice) return same_type(caller_ret, cr);
+    // a by-value aggregate the caller does not treat as struct-return
+    // (fixed arrays are not a supported return form) must not slip through
+    const bool b_agg = is_registered_struct(cr, structs) || (cr && cr->array_len > 0);
+    return !b_agg;
+}
+
 // Place the incoming args into the callee's frame per thf.frame.params.
 // `args` is one int64_t word per param slot (slices = 2 words, structs =
 // 1 word = const void* to the bytes, floats = bit-cast). Mirrors emit_arm64's
 // emit_param_spills (the AAPCS64 register->frame spill), but the interpreter
 // reads from the flat word array instead of registers.
+//
+// Parameters are NOT addressable as VRegs (RC40(3) / F21, as on ARM64): IR
+// reads a parameter with a LoadFrame of its slot, which is all the lowering
+// ever emits. The legacy "parameter words are VRegs 1..N" seeding is gone:
+// the lowering reuses those numbers for its own temporaries, so a use of an
+// undefined VReg that collided with a parameter number (a pass / lowering
+// bug, or malformed loaded IR) read the script-chosen argument — and a pair
+// read of a scalar parameter's number forged a {ptr, len} from two scalar
+// arguments — instead of failing closed. Such a use now reaches
+// undefined_read (IllegalInstruction).
 static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
     const ThinFunction& thf = ic.thf;
-    uint32_t next_vreg = 1;  // VReg numbering: 1-indexed, param order (emit_arm64)
     size_t word = 0;         // next arg word to consume
 
     // Struct-by-ptr return: the hidden dest ptr is the FIRST param entry
     // (p.ty == nullptr sentinel). Spill it to struct_ret_ptr_offset. The dest
-    // ptr is ic.struct_ret_dest (the caller-provided buffer).
+    // ptr is ic.struct_ret_dest (the caller-provided buffer). A struct-
+    // returning function called without a buffer would write the result
+    // through address 0 (WASM linear memory [0, sizeof(S)) / a native null
+    // deref): fail closed instead.
+    if (thf.frame.returns_struct_by_ptr && !ic.struct_ret_dest) {
+        EMBER_INTERP_TRAP_THROW(TrapReason::BadCallTarget,
+            "interpret_thin: struct-returning function called without a return buffer");
+    }
     if (thf.frame.returns_struct_by_ptr && thf.frame.struct_ret_ptr_offset != 0) {
         int64_t dest_ptr = intptr_t(ic.struct_ret_dest);
         ic.frame.store64(thf.frame.struct_ret_ptr_offset, dest_ptr);
         // the sentinel param entry (p.ty == nullptr) is skipped in the loop
     }
 
+    // Every word the callee's params consume must be supplied (and no more):
+    // script calls are layout-checked before they get here (K1), so a count
+    // mismatch is a host misuse — trap rather than zero-fill / misplace.
+    auto arg_count_trap = []() {
+        EMBER_INTERP_TRAP_THROW(TrapReason::BadCallTarget,
+            "interpret_thin: argument word count does not match the callee's parameters");
+    };
     for (const auto& p : thf.frame.params) {
         const Type* pt = p.ty;
         if (pt == nullptr) continue;  // skip the __struct_ret_ptr sentinel
-        if (word >= nargs) break;      // not enough words (shouldn't happen)
+        if (word >= nargs) arg_count_trap();
 
         if (is_registered_struct(pt, ic.structs()) || pt->array_len > 0) {
             // struct / fixed-array by value: the arg word is a const void* to
@@ -620,19 +842,21 @@ static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
             // (Mirrors emit_arm64's spill_struct_param indirect path — the
             // callee copies the bytes into its frame slot.)
             const void* src = reinterpret_cast<const void*>(intptr_t(args[word]));
+            if (!src) {
+                EMBER_INTERP_TRAP_THROW(TrapReason::BadCallTarget,
+                    "interpret_thin: null by-value struct argument");
+            }
             int32_t sz = value_bytes(pt, ic.structs());
+            ic.frame.check_slot(p.off, sz);  // malformed IR: never past the frame
             std::memcpy(ic.frame.addr(p.off), src, size_t(sz));
             ++word;
-            // structs/arrays are frame slots (no VReg) — next_vreg unchanged
             continue;
         }
         if (pt->is_slice || pt->is_lambda) {
             // slice/lambda: 2 words {ptr, len}. ptr at p.off, len at p.off+8.
+            if (word + 1 >= nargs) arg_count_trap();
             ic.frame.store64(p.off, args[word]);
-            ic.frame.store64(p.off + 8, (word + 1 < nargs) ? args[word + 1] : 0);
-            ic.vregs[next_vreg] = {p.off, pt};
-            ic.vregs[next_vreg + 1] = {p.off + 8, pt};
-            next_vreg += 2;
+            ic.frame.store64(p.off + 8, args[word + 1]);
             word += 2;
             continue;
         }
@@ -647,15 +871,14 @@ static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
                 std::memcpy(&dv, &bits, 8);
                 ic.frame.store_f64(p.off, dv);
             }
-            ic.vregs[next_vreg] = {p.off, pt};
-            ++next_vreg; ++word;
+            ++word;
             continue;
         }
         // scalar int/bool: 1 word. Store 8 bytes (normalize at use).
         ic.frame.store64(p.off, args[word]);
-        ic.vregs[next_vreg] = {p.off, pt};
-        ++next_vreg; ++word;
+        ++word;
     }
+    if (word != nargs) arg_count_trap();
 }
 
 // Marshal a call's args from the caller's vregs/frame into a flat word array
@@ -668,6 +891,7 @@ static void place_params(InterpCtx& ic, const int64_t* args, size_t nargs) {
 // *out_struct_ret_dest.
 struct MarshaledCall {
     std::vector<int64_t> words;
+    std::vector<CallWord> kinds;      // parallel to words: the call site's layout (K1)
     void* struct_ret_dest = nullptr;  // the hidden dest for a struct-return callee
 };
 
@@ -683,7 +907,10 @@ static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
             // dest ptr is in this vreg (a loaded/computed ptr)
             mc.struct_ret_dest = reinterpret_cast<void*>(intptr_t(ic.read_int_vreg(a0)));
         } else {
-            // dest is a frame slot: dest = &frame[afo0]
+            // dest is a frame slot: dest = &frame[afo0]. The callee writes
+            // value_bytes(ret) there: malformed IR must not aim it outside
+            // the caller's frame buffer.
+            ic.frame.check_slot(afo0, value_bytes(in.ret_type, ic.structs()));
             mc.struct_ret_dest = ic.frame.addr(afo0);
         }
         arg_start = 1;
@@ -696,8 +923,12 @@ static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
         if (v == 0 && afo != -1) {
             // The struct lives in the caller's frame at afo. Pass a POINTER to
             // it (the callee memcpys from it). Mirrors emit_arm64's
-            // marshal_struct_arg indirect path.
+            // marshal_struct_arg indirect path. The callee copies
+            // value_bytes(param) (== value_bytes(ty) once the K1 layout check
+            // passes) from it: keep that read inside the caller's frame.
+            ic.frame.check_slot(afo, value_bytes(ty, ic.structs()));
             mc.words.push_back(int64_t(intptr_t(ic.frame.addr(afo))));
+            mc.kinds.push_back({WordKind::Agg, ty});
             continue;
         }
         if (ty && (ty->is_slice || ty->is_lambda)) {
@@ -706,6 +937,13 @@ static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
             ic.read_slice_vreg(v, ptr, len);
             mc.words.push_back(ptr);
             mc.words.push_back(len);
+            if (ty->is_slice) {
+                mc.kinds.push_back({WordKind::SlicePtr, ty});
+                mc.kinds.push_back({WordKind::SliceLen, ty});
+            } else {
+                mc.kinds.push_back({WordKind::LamSlot, ty});
+                mc.kinds.push_back({WordKind::LamEnv, ty});
+            }
             ++i;  // consume the len VReg
             continue;
         }
@@ -716,14 +954,17 @@ static MarshaledCall marshal_call_args(InterpCtx& ic, const ThinInstr& in,
                 float fv = float(d); uint32_t bits;
                 std::memcpy(&bits, &fv, 4);
                 mc.words.push_back(int64_t(uint64_t(bits)));
+                mc.kinds.push_back({WordKind::F32, ty});
             } else {
                 uint64_t bits; std::memcpy(&bits, &d, 8);
                 mc.words.push_back(int64_t(bits));
+                mc.kinds.push_back({WordKind::F64, ty});
             }
             continue;
         }
         // scalar int/bool: 1 word (normalized).
         mc.words.push_back(ic.read_int_vreg(v));
+        mc.kinds.push_back({WordKind::Int, ty});
     }
     return mc;
 }
@@ -797,33 +1038,65 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 ic.write_float_dst(in.dst, in.meta, in.meta.type, v);
                 break;
             }
-            case ThinOp::ConstStringRef: {
-                // slice {ptr=rodata_addr, len}. ptr = &thf.rodata[addend];
-                // len = meta.len. (The JIT bakes the rodata base via a reloc;
-                // the interpreter just takes the address of the rodata bytes.)
-                const uint8_t* base = thf.rodata.data() + in.meta.addend;
-                int64_t ptr = intptr_t(base);
-                int64_t len = int64_t(in.meta.len);
-                ic.write_slice_dst(in.dst, in.meta, in.meta.type, ptr, len);
-                break;
-            }
+            case ThinOp::ConstStringRef:
             case ThinOp::StringDecrypt: {
-                // inline XOR decrypt of rodata bytes into a temp frame buffer,
-                // then yield slice {ptr=&temp, len}. Mirrors emit_arm64
-                // StringDecrypt. data_temp_off = decrypted-data buffer;
-                // frame_off = slice result slot {ptr,len}. imm.i = XOR key.
-                // meta.addend = rodata offset. meta.len = byte length.
-                const int32_t data_off = in.meta.data_temp_off != 0
-                    ? in.meta.data_temp_off : in.meta.frame_off;
-                const int64_t len = in.meta.len;
-                const uint8_t key = uint8_t(in.imm.i);
-                const uint8_t* enc = thf.rodata.data() + in.meta.addend;
-                uint8_t* dst = ic.frame.addr(data_off);
-                for (int64_t i = 0; i < len; ++i)
-                    dst[i] = uint8_t(enc[i]) ^ key;
-                // slice result: ptr = &frame[data_off], len.
-                int64_t ptr = intptr_t(ic.frame.addr(data_off));
-                ic.write_slice_dst(in.dst, in.meta, in.meta.type, ptr, len);
+                // slice {ptr, len} over a private copy of the literal's bytes
+                // (rodata[addend..addend+len), XOR-decrypted with imm.i for
+                // StringDecrypt). The slice is writable at the language level
+                // (`s[i] = v`), so it must NOT alias thf.rodata: that vector is
+                // shared by every later call, recursion level and context
+                // running this module, and a write would persist into all of
+                // them. One private buffer per literal instruction per
+                // recursion depth, re-filled on every execution (a loop
+                // re-reads the original bytes; the buffer address is stable),
+                // like the JIT's per-frame StringDecrypt copy.
+                //
+                // The copy lives in the outermost interpretation's
+                // LiteralArena, NOT in this invocation's frame (StringDecrypt's
+                // data_temp_off region is validated but left unused): a
+                // literal slice that escapes the frame through a sema gap then
+                // points at live memory holding only literal bytes, instead of
+                // at a freed frame buffer whose reuse holds slice headers and
+                // other pointers.
+                const bool decrypt = (in.op == ThinOp::StringDecrypt);
+                const int64_t len = int64_t(in.meta.len);
+                const size_t addend = size_t(in.meta.addend);
+                if (len < 0 || addend > thf.rodata.size() ||
+                    uint64_t(len) > uint64_t(thf.rodata.size() - addend)) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                        "interpret_thin: string literal outside rodata");
+                }
+                if (decrypt) {
+                    const int32_t data_off = in.meta.data_temp_off != 0
+                        ? in.meta.data_temp_off : in.meta.frame_off;
+                    if (!ic.frame.in_range(data_off, len)) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                            "interpret_thin: string literal buffer outside the frame");
+                    }
+                }
+                if (!ic.lits) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                        "interpret_thin: no literal arena (not under an entry point)");
+                }
+                LiteralArena::Buf& buf = ic.lits->bufs[LiteralArena::Key{&in, ic.lit_depth}];
+                if (!buf.p) {
+                    // exact length, allocated once (a 1-byte block for "" so
+                    // the slice pointer is never null)
+                    buf.p.reset(new uint8_t[len > 0 ? size_t(len) : 1]);
+                    buf.n = size_t(len);
+                } else if (buf.n != size_t(len)) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                        "interpret_thin: string literal length changed");
+                }
+                const uint8_t* src = thf.rodata.data() + addend;
+                uint8_t* dst = buf.p.get();
+                if (decrypt) {
+                    const uint8_t key = uint8_t(in.imm.i);
+                    for (int64_t i = 0; i < len; ++i) dst[i] = uint8_t(src[i] ^ key);
+                } else if (len > 0) {
+                    std::memcpy(dst, src, size_t(len));
+                }
+                ic.write_slice_dst(in.dst, in.meta, in.meta.type, intptr_t(dst), len);
                 break;
             }
 
@@ -859,48 +1132,56 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     } else {
                         int64_t v = 0;
                         for (int b = 0; b < in.meta.width; ++b)
-                            v |= int64_t(p[b]) << (8 * b);
+                            v = int64_t(uint64_t(v) | (uint64_t(p[b]) << (8 * b)));
                         v = normalize_int(v, ty);
                         ic.write_int_dst(in.dst, in.meta, ty, v);
                     }
                     break;
                 }
-                // ordinary frame load
+                // Ordinary frame load: the result is a SNAPSHOT of the slot at
+                // this point (K4 / F121). meta.frame_off is the variable's own
+                // (mutable) slot; homing the result there made the value change
+                // when the variable was written later while it was still live
+                // (`y + (y = 5)`, `take2(s, (s = t))`), unlike the JIT's private
+                // homes. The snapshot lives in the value table and nothing is
+                // stored back to the slot (an 8-byte store into a packed narrow
+                // field would clobber its neighbours).
+                //
+                // Exception: under precise GC (use_gc_env) a lambda's env word
+                // is only a GC root while it sits in a frame slot listed in
+                // gc_ptr_frame_offs, and the value table is not scanned. Keep a
+                // lambda load — or a plain word load of a rooted slot (the
+                // lowering moves a lambda as two i64 words) — homed at the
+                // variable's (rooted) slot then, as the ARM64 emitter does (no
+                // private home for gc_env lambdas). Both words of a pair then
+                // follow the slot together, so a {slot, env} pair is never
+                // split into a new body with an old env.
+                ThinMeta snap = in.meta;
+                snap.frame_off = 0;
                 if (ty && ty->is_float()) {
                     double v = (ty->prim == Prim::F32) ? double(ic.frame.load_f32(in.meta.frame_off))
                                                        : ic.frame.load_f64(in.meta.frame_off);
-                    ic.write_float_dst(in.dst, in.meta, ty, v);
-                    if (in.dst != 0 && in.meta.frame_off != 0) ic.vregs[in.dst] = {in.meta.frame_off, ty};
+                    ic.write_float_dst(in.dst, snap, ty, v);
                     break;
                 }
                 if (ty && (ty->is_slice || ty->is_lambda)) {
                     int64_t ptr = ic.frame.load64(in.meta.frame_off);
                     int64_t len = ic.frame.load64(in.meta.frame_off + 8);
-                    ic.write_slice_dst(in.dst, in.meta, ty, ptr, len);
+                    const bool rooted = ic.ctx.use_gc_env &&
+                        (ty->is_lambda || ic.gc_root_slot(in.meta.frame_off + 8));
+                    ic.write_slice_dst(in.dst, rooted ? in.meta : snap, ty, ptr, len);
                     break;
                 }
                 int64_t raw = ic.frame.load64(in.meta.frame_off);
-                int64_t v = normalize_int(raw, ty);
-                // Mirrors emit_arm64's LoadFrame ordinary path: record_dst_x9
-                // (NO frame store back). The value is left "in x9"; the vreg
-                // is marked frame-backed at meta.frame_off so a later read
-                // reloads from there. Crucially we must NOT store64 the result
-                // back to meta.frame_off — for a packed aggregate field (e.g.
-                // an i32 field at off=-20 with the next field at off=-16) an
-                // 8-byte store would clobber the adjacent field. The frame bytes
-                // already hold the field; a reload + normalize reproduces `v`.
-                if (in.dst != 0) {
-                    int32_t off = in.meta.frame_off;
-                    if (off != 0) {
-                        ic.vregs[in.dst] = {off, ty};
-                        // don't leave a stale val_vals entry (frame-backed wins)
-                        ic.val_vals.erase(in.dst);
-                    } else {
-                        ic.vregs[in.dst] = {0, ty};
-                        ic.val_vals[in.dst].kind = VRegValue::K::Int;
-                        ic.val_vals[in.dst].i = v;
-                    }
+                const bool rooted = ic.ctx.use_gc_env && in.meta.frame_off != 0 &&
+                    (ic.gc_root_slot(in.meta.frame_off) || ic.gc_root_slot(in.meta.frame_off + 8));
+                if (rooted && in.dst != 0) {
+                    // homed at the rooted slot (no store back: see above)
+                    ic.vregs[in.dst] = {in.meta.frame_off, ty};
+                    ic.val_vals.erase(in.dst);
+                    break;
                 }
+                ic.write_int_dst(in.dst, snap, ty, normalize_int(raw, ty));
                 break;
             }
             case ThinOp::StoreFrame: {
@@ -924,20 +1205,30 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     }
                     break;
                 }
+                // The stored local's slot never becomes src1's home (K4 /
+                // F121): src1 was just read through read_*_vreg, and that same
+                // read keeps returning its value. Re-homing src1 onto the
+                // (mutable) slot made an already-evaluated assignment value
+                // change when the local was written again (`(a = 5) + (a = 7)`)
+                // and, for an exact-width narrow field, re-read 8 bytes of the
+                // packed field plus its neighbours as the value.
                 if (ty && ty->is_float()) {
                     double d = ic.read_float_vreg(in.src1);
                     if (ty->prim == Prim::F32) ic.frame.store_f32(in.meta.frame_off, float(d));
                     else                       ic.frame.store_f64(in.meta.frame_off, d);
-                    if (in.src1 != 0) ic.vregs[in.src1] = {in.meta.frame_off, ty};
                     break;
                 }
                 if (ty && (ty->is_slice || ty->is_lambda)) {
                     int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
                     ic.frame.store64(in.meta.frame_off, ptr);
                     ic.frame.store64(in.meta.frame_off + 8, len);
-                    if (in.src1 != 0) {
-                        ic.vregs[in.src1] = {in.meta.frame_off, ty};
-                        ic.vregs[in.src1 + 1] = {in.meta.frame_off + 8, ty};
+                    // Precise GC: the value table is not a GC root, so an
+                    // UNHOMED lambda adopts the (rooted) local slot it was
+                    // stored to, as the ARM64 emitter's adopt_home_if_unhomed
+                    // does. A homed source keeps its own home.
+                    if (ty->is_lambda && ic.ctx.use_gc_env) {
+                        ic.adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty);
+                        ic.adopt_home_if_unhomed(in.src1 + 1, in.meta.frame_off + 8, ty);
                     }
                     break;
                 }
@@ -946,11 +1237,16 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // exact-width store (aggregate field). Mirrors emit_arm64's
                     // StoreFrame field_off!=0 path (store_x9_elem at frame_off).
                     ic.frame.store_int(in.meta.frame_off, in.meta.width, val);
-                    if (std::getenv("EMBER_INTERP_TRACE")) std::fprintf(stderr, "    [store-field] off=%d w=%d val=%lld\n", in.meta.frame_off, in.meta.width, (long long)val);
                 } else {
                     ic.frame.store64(in.meta.frame_off, val);
+                    // a lambda word stored as a plain i64 into a lambda
+                    // local (its rooted env word, or the slot word beside
+                    // it): same as above, for both words alike so the pair
+                    // never splits
+                    if (ic.ctx.use_gc_env && (ic.gc_root_slot(in.meta.frame_off) ||
+                                              ic.gc_root_slot(in.meta.frame_off + 8)))
+                        ic.adopt_home_if_unhomed(in.src1, in.meta.frame_off, ty);
                 }
-                if (in.src1 != 0) ic.vregs[in.src1] = {in.meta.frame_off, ty};
                 break;
             }
             case ThinOp::StoreAddr: {
@@ -992,8 +1288,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ic.write_float_dst(in.dst, in.meta, ty, v);
                     break;
                 }
-                int64_t v; std::memcpy(&v, gp, 8);
-                v = normalize_int(v, ty);
+                // Read exactly the field's width: a packed narrow field at the
+                // end of the globals block must not read past it.
+                const int32_t w = (in.meta.width > 0 && in.meta.width < 8) ? in.meta.width : 8;
+                uint64_t u = 0;
+                for (int b = 0; b < w; ++b) u |= uint64_t(gp[b]) << (8 * b);
+                int64_t v = normalize_int(int64_t(u), ty);
                 ic.write_int_dst(in.dst, in.meta, ty, v);
                 break;
             }
@@ -1009,13 +1309,32 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     break;
                 }
                 if (ty && (ty->is_slice || ty->is_lambda)) {
+                    // RC40(2) / K2: without the instruction's own type the
+                    // rebase is ambiguous (a top-level slice global stores
+                    // word0 base-relative, words embedded in an aggregate are
+                    // absolute, and the lowering always stamps the type).
+                    // Fail closed, as the ARM64 emitter does (compile error),
+                    // instead of guessing absolute from the source's type.
+                    if (!in.meta.type) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                            "interpret_thin: StoreGlobal of a slice/lambda pair has no type");
+                    }
                     int64_t ptr, len; ic.read_slice_vreg(in.src1, ptr, len);
-                    if (ty->is_slice) ptr -= gbase;  // absolute -> relative (for storage)
+                    // K2: only a slice-TYPED StoreGlobal (a top-level slice
+                    // global) stores word0 base-relative; mirrors LoadGlobal,
+                    // which rebases only slice-typed loads. The rebase is keyed
+                    // on the instruction's own type, never on the source vreg's
+                    // inferred type: slice words embedded in a global aggregate
+                    // are ABSOLUTE and are written as two plain i64 words.
+                    if (in.meta.type && in.meta.type->is_slice) ptr -= gbase;  // absolute -> relative
                     std::memcpy(gp, &ptr, 8); std::memcpy(gp + 8, &len, 8);
                     break;
                 }
                 int64_t val = normalize_int(ic.read_int_vreg(in.src1), ty);
-                std::memcpy(gp, &val, 8);
+                // Store exactly the field's width (an 8-byte store into a
+                // packed i32/u8 field clobbers its neighbours).
+                const int32_t w = (in.meta.width > 0 && in.meta.width < 8) ? in.meta.width : 8;
+                for (int b = 0; b < w; ++b) gp[b] = uint8_t(uint64_t(val) >> (8 * b));
                 break;
             }
             case ThinOp::CopyBytes: {
@@ -1038,11 +1357,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 } else {
                     dst_p = ic.frame.addr(in.meta.frame_off);
                 }
+                // src1 is NEVER a pointer operand for CopyBytes: copy_frame_global
+                // sets it to the sentinel 1 to mark "the DEST is the global side"
+                // (see thin_lower.cpp). Reading it as a vreg made the source
+                // address 0, so `g = make_struct();` copied from linear-memory
+                // address 0 into the global (WASM) / dereferenced null (native).
                 if (src_is_global) {
                     src_p = reinterpret_cast<const uint8_t*>(intptr_t(ic.ctx.globals_base)) + in.meta.field_off;
-                } else if (in.src1 != 0) {
-                    int64_t sptr = ic.read_int_vreg(in.src1);
-                    src_p = reinterpret_cast<const void*>(intptr_t(sptr));
                 } else {
                     src_p = ic.frame.addr(in.meta.field_off);
                 }
@@ -1060,9 +1381,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 int64_t b = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
                 int64_t r = 0;
                 switch (in.op) {
-                case ThinOp::Add: r = a + b; break;
-                case ThinOp::Sub: r = a - b; break;
-                case ThinOp::Mul: r = a * b; break;
+                // Two's-complement wrap (mirrors the JIT's add/sub/mul);
+                // computed unsigned so i64 overflow is not C++ UB.
+                case ThinOp::Add: r = int64_t(uint64_t(a) + uint64_t(b)); break;
+                case ThinOp::Sub: r = int64_t(uint64_t(a) - uint64_t(b)); break;
+                case ThinOp::Mul: r = int64_t(uint64_t(a) * uint64_t(b)); break;
                 case ThinOp::And: r = a & b; break;
                 case ThinOp::Or:  r = a | b; break;
                 case ThinOp::Xor: r = a ^ b; break;
@@ -1101,7 +1424,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             }
             case ThinOp::Neg: {
                 int64_t a = ic.read_int_vreg(in.src1);
-                ic.write_int_dst(in.dst, in.meta, in.meta.type, -a);
+                ic.write_int_dst(in.dst, in.meta, in.meta.type,
+                                 int64_t(uint64_t(0) - uint64_t(a)));  // wraps INT64_MIN
                 break;
             }
             case ThinOp::Not: {
@@ -1236,13 +1560,27 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // int -> float (signed; unsigned->float rejected at sema)
                 if (from_int && to && to->is_float()) {
                     int64_t v = normalize_int(ic.read_int_vreg(in.src1), from);
-                    ic.write_float_dst(in.dst, in.meta, to, double(v));
+                    // F191: round ONCE to the target width (scvtf s0, x / C++
+                    // float(int64) / WASM f32.convert_i64_s are all correctly
+                    // rounded). Going int64 -> double -> float rounded twice
+                    // for |v| > 2^53 and could differ from the JIT. The f32
+                    // value widened back to double is exact, so the narrowing
+                    // inside write_float_dst is a no-op.
+                    const double d = (to->prim == Prim::F32) ? double(float(v)) : double(v);
+                    ic.write_float_dst(in.dst, in.meta, to, d);
                     break;
                 }
                 // float -> int (truncating toward zero; float->u* rejected at sema)
                 if (from && from->is_float() && to_int) {
                     double v = ic.read_float_vreg(in.src1);
-                    int64_t r = int64_t(v);  // truncates toward zero (mirrors fcvtzs)
+                    // Truncate toward zero, saturating like AArch64 fcvtzs
+                    // (NaN -> 0). A plain int64_t(v) is UB out of range and
+                    // traps in WASM's i64.trunc_f64_s.
+                    int64_t r;
+                    if (v != v) r = 0;
+                    else if (v >= 9223372036854775808.0) r = INT64_MAX;
+                    else if (v <= -9223372036854775808.0) r = INT64_MIN;
+                    else r = int64_t(v);
                     r = normalize_int(r, to);
                     ic.write_int_dst(in.dst, in.meta, to, r);
                     break;
@@ -1282,6 +1620,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     size_t wi = 0;
                     for (const Type& pte : sig.params) {
                         const Type* pt = &pte;
+                        // The call site must have marshalled every word the
+                        // binding consumes (malformed / loaded IR with too few
+                        // args must not read past the word array).
+                        const size_t need = (pt->is_slice || pt->is_lambda) ? 2 : 1;
+                        if (wi + need > mc.words.size()) {
+                            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                                "interpret_thin: native '" + name + "' called with too few argument words");
+                        }
                         if (pt && (pt->is_slice || pt->is_lambda)) {
                             // slice = 2 words (ptr, len) -> one int64_t arg
                             // (the native sees (int64_t ptr, int64_t len)).
@@ -1298,6 +1644,20 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         ic.ectx->call_depth--;
                     NativeCallResult ncr = call_native_typed(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
+                    // RC58 (round 3): a native that charges work to the
+                    // budget (ext_gc collection metering) saturates it at 0.
+                    // Script code never leaves it <= 0 (every budget check
+                    // traps on remaining <= cost before subtracting), so <= 0
+                    // here means the native's work exhausted it: trap now
+                    // instead of letting straight-line code after the native
+                    // run on until the next entry / back-edge check. The JIT
+                    // backends trap at that next check; ext_gc additionally
+                    // refuses further collections once the budget is gone.
+                    if (ic.ectx && ic.ctx.emit_budget_checks &&
+                        ic.ectx->budget_remaining <= 0) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
+                            "budget exceeded (work charged by native '" + name + "')");
+                    }
                     // place the result
                     if (in.dst != 0 && !ret_struct) {
                         if (in.ret_type && in.ret_type->is_float()) {
@@ -1389,12 +1749,42 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     callee_dispatch = tbl;
                 }
 
-                // depth check (mirrors emit_arm64's emit_depth_check before a
-                // script call — the guard is emitted as a DepthCheck instr
-                // BEFORE the call in the IR, but the interpreter also enforces
-                // it here as a safety net when emit_depth_checks is on).
-                // (The explicit DepthCheck instr handles the normal case; this
-                // is a redundant safety net.)
+                // The depth increment is the explicit DepthCheck instr the
+                // lowerer emits before the call; the matching decrement
+                // (emit_depth_leave in the JIT) happens after a normal return.
+
+                // K1: the callee's declared word layout must match the call
+                // site's exactly (count, per-word class, slice element / struct
+                // identity, struct-return shape, lambda-body-ness) before any
+                // word is placed. A mismatch can only come from a handle whose
+                // target has another signature (or a malformed module); placing
+                // the words anyway forges slices / struct pointers / env ptrs.
+                {
+                    std::vector<CallWord> want;
+                    want.reserve(mc.kinds.size());
+                    for (const auto& p : callee->frame.params)
+                        if (p.ty) push_param_words(p.ty, ic.structs(), want);
+                    bool ok = want.size() == mc.kinds.size();
+                    for (size_t w = 0; ok && w < want.size(); ++w)
+                        ok = call_words_match(mc.kinds[w], want[w], ic.structs());
+                    ok = ok && call_rets_match(in.ret_type, ret_struct, *callee, ic.structs());
+                    if (ok && in.op == ThinOp::CallIndirect) {
+                        // A lambda call passes {slot, env}: env is the hidden
+                        // first word. A lambda body reached through a plain
+                        // handle would take the caller's first argument as its
+                        // env pointer; a plain fn reached through a lambda
+                        // value would see the env pointer as an integer.
+                        auto it = ic.vregs.find(in.src1);
+                        const bool caller_lambda = it != ic.vregs.end() && it->second.type &&
+                                                   it->second.type->is_lambda;
+                        ok = caller_lambda == is_lambda_body(*callee);
+                    }
+                    if (!ok) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::BadCallTarget,
+                            "call-target signature mismatch: the callee's parameter/return "
+                            "layout does not match the call site");
+                    }
+                }
 
                 // Recurse into the callee.
                 InterpCtx callee_ic(*callee, *callee_dispatch, ic.ctx, ic.ectx,
@@ -1405,11 +1795,19 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 try {
                     cr = interpret_thin_impl(callee_ic);
                 } catch (const InterpTrap& t) {
-                    // A throw that the callee's catch stack didn't handle
-                    // propagates here. Check THIS invocation's catch stack
-                    // (mirrors the JIT's cross-frame longjmp-to-catch).
-                    if (!ic.catch_stack.empty()) {
+                    // A script `throw` that the callee's catch stack didn't
+                    // handle propagates here. Check THIS invocation's catch
+                    // stack (mirrors the JIT's cross-frame longjmp-to-catch).
+                    // Only UnhandledThrow is catchable: runtime traps (bounds,
+                    // div-by-zero, stack overflow, budget, bad call target)
+                    // go to the host checkpoint in the JIT and must not be
+                    // recoverable by script code here either.
+                    if (t.reason == TrapReason::UnhandledThrow && ic.ectx &&
+                        !ic.catch_stack.empty()) {
                         CatchEntry& ce = ic.catch_stack.back();
+                        // Pop the context-level catch entry this TryCatch
+                        // pushed (Throw does the same for a same-frame catch).
+                        if (ic.ectx->catch_depth > 0) ic.ectx->catch_depth--;
                         ic.ectx->call_depth = ce.saved_call_depth;
                         // thrown_value was set by the callee's Throw (it
                         // propagated up because the callee had no catch). Do
@@ -1422,6 +1820,10 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // no catch here either: re-throw to the next frame up
                     throw;
                 }
+                // depth-leave (mirrors emit_arm64's emit_depth_leave after a
+                // script / indirect / cross-module call returns normally).
+                if (ic.ectx && ic.ctx.emit_depth_checks && ic.ectx->call_depth > 0)
+                    ic.ectx->call_depth--;
 
                 // place the callee's result into the caller's dst vreg
                 if (in.dst != 0 && !ret_struct) {
@@ -1460,7 +1862,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 // addr = base + index*width. src1=base, src2=index (or imm).
                 int32_t width = in.meta.width;
                 int64_t idx = (in.src2 == 0) ? in.imm.i : ic.read_int_vreg(in.src2);
-                int64_t scaled = idx * int64_t(width);
+                int64_t scaled = int64_t(uint64_t(idx) * uint64_t(int64_t(width)));
                 int64_t base;
                 // base: slice ptr (src1 is slice), vreg-held address, global, or local
                 if (in.src1 != 0) {
@@ -1479,7 +1881,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // base, NOT the dst's spill slot — mirrors emit_arm64).
                     base = intptr_t(ic.frame.addr(in.meta.frame_off));
                 }
-                int64_t addr = base + scaled;
+                int64_t addr = int64_t(uint64_t(base) + uint64_t(scaled));
                 // Pin the dst with a FRESH meta (frame_off=0) so the address
                 // result does NOT overwrite the backing array slot (mirrors
                 // emit_arm64's IndexAddr pin with a temporary home meta).
@@ -1510,15 +1912,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     ptr = intptr_t(ic.frame.addr(in.meta.frame_off));
                 }
                 int64_t len = int64_t(in.meta.len);
-                if (in.dst != 0) ic.vregs[in.dst].type = in.meta.type;
                 // The slice result stays in the vreg value table (NOT pinned to
                 // frame_off — that would overwrite the backing array; mirrors
-                // emit_arm64 MakeSlice). The following StoreFrame pins it.
-                ic.vregs[in.dst].frame_off = 0;
-                ic.val_vals[in.dst].kind = VRegValue::K::Int;
-                ic.val_vals[in.dst].i = ptr;
-                ic.val_vals[in.dst + 1].kind = VRegValue::K::Int;
-                ic.val_vals[in.dst + 1].i = len;
+                // emit_arm64 MakeSlice). Both words are reset (no stale home
+                // can survive on the len word).
+                if (in.dst == 0) break;
+                ThinMeta home{}; home.type = in.meta.type;
+                ic.write_slice_dst(in.dst, home, in.meta.type, ptr, len);
                 break;
             }
             case ThinOp::StructLitInit: {
@@ -1615,7 +2015,9 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
                         "try/catch requires a context");
                 }
-                if (ic.ectx->catch_depth >= context_t::MAX_CATCH_DEPTH) {
+                // Unsigned compare: also rejects a negative (corrupted)
+                // catch_depth, mirroring the tree codegen's guard.
+                if (uint32_t(ic.ectx->catch_depth) >= uint32_t(context_t::MAX_CATCH_DEPTH)) {
                     EMBER_INTERP_TRAP_THROW(TrapReason::StackOverflow,
                         "try/catch nesting exceeded MAX_CATCH_DEPTH");
                 }
@@ -1663,6 +2065,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                     // no handler: trap (unhandled throw -> host checkpoint)
                     EMBER_INTERP_TRAP_THROW(TrapReason::UnhandledThrow,
                         "unhandled throw (no enclosing try/catch)");
+                }
+                // catch_saved_call_depths has MAX_CATCH_DEPTH entries: never
+                // index it with an out-of-range (host-corrupted) depth.
+                if (uint32_t(ic.ectx->catch_depth) > uint32_t(context_t::MAX_CATCH_DEPTH)) {
+                    EMBER_INTERP_TRAP_THROW(TrapReason::StackOverflow,
+                        "throw: catch_depth out of range");
                 }
                 // has a handler: restore call_depth + jump to the catch entry.
                 ic.ectx->catch_depth--;
@@ -1747,6 +2155,78 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 
 // ─── the public entry points ───
 
+namespace {
+// Record a trap on the context (the top-level entry points' trap report).
+void record_interp_trap(context_t* ectx, const InterpTrap& t) {
+    if (ectx) {
+        ectx->last_trap = t.reason;
+        ectx->last_error = t.detail;
+    }
+}
+// A non-trap C++ exception (std::bad_alloc from a huge frame or a native's
+// allocation, std::length_error, ...) must not unwind into the embedding
+// host: report it as a resource-exhaustion trap instead.
+InterpTrap host_exception_trap(const std::exception& e) {
+    return InterpTrap(TrapReason::BudgetExceeded,
+                      std::string("interpret_thin: host exception: ") + e.what());
+}
+} // namespace
+
+namespace {
+// One top-level interpretation (shared by the four public entry points).
+// Everything that can trap — the struct-return / argument checks in
+// place_params and the frame allocation in the InterpCtx constructor
+// included — runs inside the try, so no InterpTrap or host exception ever
+// unwinds into the embedder. On a trap the context's call_depth and
+// catch_depth are restored to their entry values: the C++ unwind skips every
+// interpreted frame's depth-leave / CatchCleanup, so without the restore a
+// reused context would stay poisoned (a later call two levels deep trapping
+// StackOverflow, or every `try` tripping MAX_CATCH_DEPTH). Restoring (rather
+// than zeroing) keeps a native->script re-entry correct. last_trap /
+// last_error are recorded first and survive.
+bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
+                   const CodeGenCtx& ctx, context_t* ectx,
+                   const int64_t* args, size_t nargs, void* struct_ret_dest,
+                   const InterpCrossModuleTables* cross_module_tables,
+                   const InterpHandleRecords* handle_records,
+                   InterpResult& out, TrapReason& reason) {
+    const int32_t saved_call_depth = ectx ? ectx->call_depth : 0;
+    const int32_t saved_catch_depth = ectx ? ectx->catch_depth : 0;
+    // String-literal copies live as long as the OUTERMOST interpretation on
+    // this thread: a native->script re-entry reuses the running arena, so a
+    // literal slice it lets escape does not dangle when it returns. Declared
+    // before the try so it outlives every InterpCtx (whose destructors touch
+    // it) and is released on every exit path.
+    LiteralArena own_arena;
+    struct ArenaScope {
+        bool owner;
+        explicit ArenaScope(LiteralArena* a) : owner(t_lit_arena == nullptr) {
+            if (owner) t_lit_arena = a;
+        }
+        ~ArenaScope() { if (owner) t_lit_arena = nullptr; }
+    } arena_scope(&own_arena);
+    try {
+        InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
+                     struct_ret_dest);
+        place_params(ic, args, nargs);
+        out = interpret_thin_impl(ic);
+        return true;
+    } catch (const InterpTrap& t) {
+        record_interp_trap(ectx, t);
+        reason = t.reason;
+    } catch (const std::exception& e) {
+        InterpTrap t = host_exception_trap(e);
+        record_interp_trap(ectx, t);
+        reason = t.reason;
+    }
+    if (ectx) {
+        ectx->call_depth = saved_call_depth;
+        ectx->catch_depth = saved_catch_depth;
+    }
+    return false;
+}
+} // namespace
+
 int64_t interpret_thin_i64(const ThinFunction& thf,
                            const InterpDispatch& dispatch,
                            const CodeGenCtx& ctx,
@@ -1755,21 +2235,13 @@ int64_t interpret_thin_i64(const ThinFunction& thf,
                            void* struct_ret_dest,
                            const InterpCrossModuleTables* cross_module_tables,
                            const InterpHandleRecords* handle_records) {
-    InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
-                 struct_ret_dest);
-    place_params(ic, args, nargs);
-    try {
-        InterpResult r = interpret_thin_impl(ic);
-        if (r.kind == InterpResult::K::Float) return int64_t(r.f);  // shouldn't happen for i64 ret
-        if (r.kind == InterpResult::K::Slice) return r.slice_ptr;   // slice ptr (test reads via _slice_result)
-        return r.i;
-    } catch (const InterpTrap& t) {
-        if (ectx) {
-            ectx->last_trap = t.reason;
-            ectx->last_error = t.detail;
-        }
+    InterpResult r; TrapReason reason = TrapReason::None;
+    if (!run_top_level(thf, dispatch, ctx, ectx, args, nargs, struct_ret_dest,
+                       cross_module_tables, handle_records, r, reason))
         return 0;
-    }
+    if (r.kind == InterpResult::K::Float) return int64_t(r.f);  // shouldn't happen for i64 ret
+    if (r.kind == InterpResult::K::Slice) return r.slice_ptr;   // slice ptr (test reads via _slice_result)
+    return r.i;
 }
 
 double interpret_thin_f64(const ThinFunction& thf,
@@ -1780,20 +2252,12 @@ double interpret_thin_f64(const ThinFunction& thf,
                           void* struct_ret_dest,
                           const InterpCrossModuleTables* cross_module_tables,
                           const InterpHandleRecords* handle_records) {
-    InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
-                 struct_ret_dest);
-    place_params(ic, args, nargs);
-    try {
-        InterpResult r = interpret_thin_impl(ic);
-        if (r.kind == InterpResult::K::Float) return r.f;
-        return double(r.i);  // int return read as double (shouldn't happen)
-    } catch (const InterpTrap& t) {
-        if (ectx) {
-            ectx->last_trap = t.reason;
-            ectx->last_error = t.detail;
-        }
+    InterpResult r; TrapReason reason = TrapReason::None;
+    if (!run_top_level(thf, dispatch, ctx, ectx, args, nargs, struct_ret_dest,
+                       cross_module_tables, handle_records, r, reason))
         return 0.0;
-    }
+    if (r.kind == InterpResult::K::Float) return r.f;
+    return double(r.i);  // int return read as double (shouldn't happen)
 }
 
 void interpret_thin_void(const ThinFunction& thf,
@@ -1804,39 +2268,9 @@ void interpret_thin_void(const ThinFunction& thf,
                          void* struct_ret_dest,
                          const InterpCrossModuleTables* cross_module_tables,
                          const InterpHandleRecords* handle_records) {
-    InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
-                 struct_ret_dest);
-    place_params(ic, args, nargs);
-    try {
-        (void)interpret_thin_impl(ic);
-    } catch (const InterpTrap& t) {
-        if (ectx) {
-            ectx->last_trap = t.reason;
-            ectx->last_error = t.detail;
-        }
-    }
-}
-
-void interpret_thin_slice_result(const ThinFunction& thf,
-                                 int64_t* out_ptr, int64_t* out_len) {
-    // The slice return vreg is the Return term's ret vreg. After a call, the
-    // slice {ptr, len} is in the fn's return vreg's frame slot (or value
-    // table). We re-derive it by scanning the entry block's terminator.
-    // (The test probes use this for the hand-built echo case.)
-    if (out_ptr) *out_ptr = 0;
-    if (out_len) *out_len = 0;
-    // Find the Return term (search the last block with a Return).
-    for (const auto& b : thf.blocks) {
-        if (b.term.kind == TermKind::Return && b.term.ret != 0 &&
-            thf.ret_type && (thf.ret_type->is_slice || thf.ret_type->is_lambda)) {
-            // The ret vreg's frame_off is in the producing instr's meta. We
-            // can't read it without the frame here; this helper is a stub —
-            // the test reads the slice from the callee's returned InterpResult
-            // via interpret_thin_i64 (which returns the ptr) + a separate len
-            // read. For now, document this as a known limitation.
-            (void)b;
-        }
-    }
+    InterpResult r; TrapReason reason = TrapReason::None;
+    (void)run_top_level(thf, dispatch, ctx, ectx, args, nargs, struct_ret_dest,
+                        cross_module_tables, handle_records, r, reason);
 }
 
 int64_t interpret_thin_i64_safe(const ThinFunction& thf,
@@ -1848,27 +2282,19 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
                                 void* struct_ret_dest,
                                 const InterpCrossModuleTables* cross_module_tables,
                                 const InterpHandleRecords* handle_records) {
+    // The interpreter uses C++ exceptions for traps: a "safe" call catches
+    // InterpTrap + reports it (no setjmp needed — the exception IS the
+    // recovery mechanism).
     *trapped = false;
-    // The interpreter uses C++ exceptions for traps (native build). A "safe"
-    // call just catches InterpTrap + reports it — no setjmp needed (the
-    // exception IS the recovery mechanism). The WASM build will swap to
-    // setjmp/longjmp here.
-    InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
-                 struct_ret_dest);
-    place_params(ic, args, nargs);
-    try {
-        InterpResult r = interpret_thin_impl(ic);
-        if (r.kind == InterpResult::K::Float) return int64_t(r.f);
-        if (r.kind == InterpResult::K::Slice) return r.slice_ptr;
-        return r.i;
-    } catch (const InterpTrap& t) {
+    InterpResult r; TrapReason reason = TrapReason::None;
+    if (!run_top_level(thf, dispatch, ctx, ectx, args, nargs, struct_ret_dest,
+                       cross_module_tables, handle_records, r, reason)) {
         *trapped = true;
-        if (ectx) {
-            ectx->last_trap = t.reason;
-            ectx->last_error = t.detail;
-        }
-        return int64_t(t.reason);  // the trap reason ordinal (observable)
+        return int64_t(reason);  // the trap reason ordinal (observable)
     }
+    if (r.kind == InterpResult::K::Float) return int64_t(r.f);
+    if (r.kind == InterpResult::K::Slice) return r.slice_ptr;
+    return r.i;
 }
 
 } // namespace ember

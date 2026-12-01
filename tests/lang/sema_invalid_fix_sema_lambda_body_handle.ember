@@ -1,0 +1,7 @@
+// Security audit K1: same through `&__lambda_N`.
+fn main() -> i64 {
+    let c: i64 = 7;
+    let f = fn(x: i64) -> i64 { return x + c; };
+    let h = &__lambda_0;
+    return 0;
+}

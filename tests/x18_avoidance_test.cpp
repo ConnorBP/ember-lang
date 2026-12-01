@@ -40,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace ember;
@@ -123,9 +124,20 @@ static void regs_in_insn(uint32_t w, std::vector<int>& out) {
 }
 
 // Scan a buffer of 4-byte AArch64 instructions for any reference to register
-// 18 (x18/v18). Returns the offset of the first hit (or -1).
-static int scan_for_x18(const uint8_t* bytes, size_t n, const char* who) {
+// 18 (x18/v18). Returns the offset of the first hit (or -1). `data` lists byte
+// ranges [start, end) that hold DATA, not instructions: emit_arm64's literal
+// pool appends 8-byte pointer cells after the code (each one recorded as an
+// AbsFixup / native fixup). Decoding a cell as an instruction false-positives
+// whenever the pointer's bits happen to hold 18 in a register field, which
+// depends on ASLR (a CI run hit `0x00320040`, Rm = 18, in a cell).
+using DataRanges = std::vector<std::pair<size_t, size_t>>;
+static int scan_for_x18(const uint8_t* bytes, size_t n, const char* who,
+                        const DataRanges& data = {}) {
     for (size_t off = 0; off + 4 <= n; off += 4) {
+        bool is_data = false;
+        for (const auto& r : data)
+            if (off >= r.first && off < r.second) { is_data = true; break; }
+        if (is_data) continue;
         uint32_t w = uint32_t(bytes[off])
                    | (uint32_t(bytes[off+1]) << 8)
                    | (uint32_t(bytes[off+2]) << 16)
@@ -150,7 +162,8 @@ static int scan_for_x18(const uint8_t* bytes, size_t n, const char* who) {
 // struct field access, + a return — so every common emit_arm64 instruction
 // form is covered.
 // ---------------------------------------------------------------------------
-static bool compile_to_bytes(const std::string& src, std::vector<uint8_t>& out_bytes) {
+static bool compile_to_bytes(const std::string& src, std::vector<uint8_t>& out_bytes,
+                             DataRanges& out_data) {
     auto lr = tokenize(src, "<x18-scan>");
     if (!lr.ok) return false;
     auto pr = parse(std::move(lr.toks));
@@ -186,7 +199,13 @@ static bool compile_to_bytes(const std::string& src, std::vector<uint8_t>& out_b
         if (thf.blocks.empty()) return false;
         CompiledFn cf = emit_arm64(thf, ctx);
         if (cf.bytes.empty()) return false;
-        // Accumulate every fn's bytes (all are JIT'd code that must avoid x18).
+        // Accumulate every fn's bytes (all are JIT'd code that must avoid x18),
+        // and record its literal-pool cells as data (not decoded).
+        const size_t base = out_bytes.size();
+        for (const auto& af : cf.abs_fixups)
+            out_data.push_back({base + af.code_offset, base + af.code_offset + 8});
+        for (const auto& nf : cf.native_fixups)
+            out_data.push_back({base + nf.code_offset, base + nf.code_offset + 8});
         out_bytes.insert(out_bytes.end(), cf.bytes.begin(), cf.bytes.end());
     }
     return true;
@@ -212,10 +231,15 @@ int main() {
             "    return p.a + p.b;\n"
             "}\n";
         std::vector<uint8_t> bytes;
-        bool ok = compile_to_bytes(src, bytes);
+        DataRanges data;
+        bool ok = compile_to_bytes(src, bytes, data);
         ck(ok, "[1] representative JIT'd fn compiles (arithmetic/call/loop/struct)");
         if (ok) {
-            int hit = scan_for_x18(bytes.data(), bytes.size(), "JIT'd fn");
+            size_t data_bytes = 0;
+            for (const auto& r : data) data_bytes += r.second - r.first;
+            std::printf("       (%zu literal-pool cells, %zu of %zu bytes, skipped as data)\n",
+                        data.size(), data_bytes, bytes.size());
+            int hit = scan_for_x18(bytes.data(), bytes.size(), "JIT'd fn", data);
             char msg[128];
             std::snprintf(msg, sizeof msg, "[1] JIT'd fn (%zu bytes) has NO x18/v18 reference", bytes.size());
             ck(hit < 0, msg);
@@ -253,6 +277,16 @@ int main() {
             if (bytes.empty()) {
                 std::printf("[SKIP] [2] ctx_switch scan (clang/otool/xxd unavailable or empty)\n");
             } else {
+                // otool prints each instruction as a 32-bit hex WORD (e.g.
+                // "a9005013" for stp x19,x20,[x0]), so `xxd -r -p` yields the
+                // word's bytes most-significant first. scan_for_x18 decodes
+                // little-endian, so swap each word back to memory order —
+                // otherwise every instruction is decoded byte-reversed and the
+                // scan is meaningless (it false-positived on ldp d12,d13).
+                for (size_t i = 0; i + 4 <= bytes.size(); i += 4) {
+                    std::swap(bytes[i], bytes[i + 3]);
+                    std::swap(bytes[i + 1], bytes[i + 2]);
+                }
                 int hit = scan_for_x18(bytes.data(), bytes.size(), "ctx_switch");
                 char msg[128];
                 std::snprintf(msg, sizeof msg, "[2] ctx_switch (%zu bytes) has NO x18 reference", bytes.size());

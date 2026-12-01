@@ -3,8 +3,41 @@
 #include <cstring>
 #include <stdexcept>
 #include <unordered_map>
+#include <charconv>
+#include <locale>
+#include <sstream>
+#include <system_error>
 
 namespace ember {
+
+// Locale-independent, fully-consumed decimal float parse. std::stod honours
+// the C global locale (a host that calls setlocale(LC_NUMERIC, "de_DE") would
+// make `1.5` lex as 1.0) and does not report how much of the text it
+// consumed. Prefer std::from_chars (locale-free, exact consumption) when the
+// standard library implements the floating-point overload; otherwise fall
+// back to a classic-locale stream parse with the same full-consumption check.
+static bool parse_float_literal(const std::string& text, double& out) {
+    if (text.empty()) return false;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    double v = 0.0;
+    const char* first = text.data();
+    const char* last = text.data() + text.size();
+    auto res = std::from_chars(first, last, v, std::chars_format::general);
+    if (res.ec != std::errc() || res.ptr != last) return false;
+    out = v;
+    return true;
+#else
+    std::istringstream iss(text);
+    iss.imbue(std::locale::classic());
+    double v = 0.0;
+    iss >> v;
+    if (iss.fail()) return false;
+    if (iss.peek() != std::char_traits<char>::eof()) return false;  // trailing junk
+    out = v;
+    return true;
+#endif
+}
+
 
 static const std::unordered_map<std::string, Tk>& keywords() {
     static const std::unordered_map<std::string, Tk> m = {
@@ -280,11 +313,8 @@ LexResult tokenize(std::string_view src, const char*) {
             Token t{isfloat ? Tk::FloatLit : Tk::IntLit, num, sl, sc};
             t.f32_suffix = f32_suf;
             if (isfloat) {
-                // strip any 'f' already consumed into num
-                std::string clean = num;
-                try {
-                    t.fvalue = std::stod(clean);
-                } catch (const std::exception&) {
+                // (num never includes the 'f' suffix - it is consumed after num is taken)
+                if (!parse_float_literal(num, t.fvalue)) {
                     r.ok = false; r.error = "floating-point literal out of range or malformed: " + num; r.err_line = sl; r.err_col = sc; return r;
                 }
             } else {

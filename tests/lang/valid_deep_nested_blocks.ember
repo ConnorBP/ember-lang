@@ -1,6 +1,11 @@
 // valid for parser: deeply nested blocks (8 levels) with shadowing at each
 // level - the recursive-descent parser must track its block-recursion depth
 // without stack overflow, and each nested block must close its own braces.
+// It also compiles and RUNS: after each inner block closes, the shadowed outer
+// `x` must be visible again (each check returns its level on failure). The
+// checks used to call assert_eq_i64, which no host registers, so this
+// "valid" file never got past sema.
+// expect: 42
 fn main() -> i64 {
     let x: i64 = 1;
     {
@@ -17,20 +22,20 @@ fn main() -> i64 {
                             let x: i64 = 7;
                             {
                                 let x: i64 = 8;
-                                assert_eq_i64(x, 8);
+                                if (x != 8) { return 8; }
                             }
-                            assert_eq_i64(x, 7);
+                            if (x != 7) { return 7; }
                         }
-                        assert_eq_i64(x, 6);
+                        if (x != 6) { return 6; }
                     }
-                    assert_eq_i64(x, 5);
+                    if (x != 5) { return 5; }
                 }
-                assert_eq_i64(x, 4);
+                if (x != 4) { return 4; }
             }
-            assert_eq_i64(x, 3);
+            if (x != 3) { return 3; }
         }
-        assert_eq_i64(x, 2);
+        if (x != 2) { return 2; }
     }
-    assert_eq_i64(x, 1);
-    return 0;
+    if (x != 1) { return 1; }
+    return 42;
 }

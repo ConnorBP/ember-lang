@@ -1,0 +1,17 @@
+// expect: 3
+// conc F95: a thread_spawn worker ran on a default 512 KiB thread stack with
+// the host's 512-call depth limit; ~3 KB frames ran off it (SIGBUS) long
+// before the depth guard. Workers now run on a stack sized for their clamped
+// depth budget: the recursion traps StackOverflow (thread_trap_reason 3).
+fn rec(n: i64) -> i64 {
+    let mut a: u8[3000];
+    a[0] = 1 as u8;
+    a[2999] = 1 as u8;
+    if (n == 0) { return 0; }
+    return rec(n - 1) + (a[0] as i64) + (a[2999] as i64) - 1;
+}
+fn main() -> i64 {
+    let t: i64 = thread_spawn(&rec, 100000);
+    let r: i64 = thread_join(t);
+    return thread_trap_reason(t);
+}

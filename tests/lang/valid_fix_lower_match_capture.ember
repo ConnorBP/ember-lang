@@ -1,0 +1,32 @@
+// Repairs R9 / R8 (thin_lower, K3-N6 / K3-N4). A struct-pattern match on a
+// NON-local subject (a global, an element) was refused on the IR backends
+// (arm64 / WASM); it is now evaluated once into a frame temp and matched
+// there, like the x86 tree-walker does. Narrow captures (i8 / u16) read back
+// their exact value. (The capture slot zero-fill for `bool` / guard reads is
+// asserted in tests/fix_lower_failclosed_test.cpp: the x86 tree-walker has its
+// own copy of that capture path.)
+// expect: 42
+struct M { f: bool; g: i8; h: u16; pad: i64; }
+struct P { a: i64; b: u8; }
+global gp: P = P { a: 7, b: 3 };
+fn spray() -> i64 {
+    let a: i64 = 0x0101010101010101; let b: i64 = 0x0101010101010101; let c: i64 = 0x0101010101010101;
+    let d: i64 = 0x0101010101010101; let e: i64 = 0x0101010101010101; let f: i64 = 0x0101010101010101;
+    return a + b + c + d + e + f;
+}
+fn capg(m: M) -> i64 { let mut r: i64 = 0; match (m) { M { g } => { r = g as i64; }, _ => { r = -99; } } return r; }
+fn caph(m: M) -> i64 { let mut r: i64 = 0; match (m) { M { h } => { r = h as i64; }, _ => { r = -99; } } return r; }
+fn main() -> i64 {
+    let m: M = M { f: false, g: -3 as i8, h: 9, pad: 0x0101010101010101 };
+    spray(); let g = capg(m);
+    spray(); let h = caph(m);
+    if (g != -3) { return 100 + (g % 50 + 50) % 50; }
+    if (h != 9) { return 150 + (h % 50 + 50) % 50; }
+    let mut r: i64 = 0;
+    match (gp) { P { a: 7, b } => { r = b as i64; }, _ => { r = 99; } }
+    let arr: P[2] = [P { a: 1, b: 1 }, P { a: 7, b: 4 }];
+    let i: i64 = 1;
+    match (arr[i]) { P { a: 7, b } => { r = r * 10 + (b as i64); }, _ => { r = 99; } }
+    if (r != 34) { return 240 + (r & 15); }
+    return r + 8;                    // 42
+}

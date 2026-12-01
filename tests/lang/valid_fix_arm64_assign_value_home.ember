@@ -1,0 +1,27 @@
+// expect: 42
+// F121 regression (ARM64 JIT): StoreFrame moved its source VReg's home onto
+// the stored local's (mutable) slot, and an ordinary load was homed at the
+// variable's slot even when that slot was written again while the loaded
+// value was still live. The value of an assignment / compound assignment /
+// prefix ++ therefore changed when the same local was written later in the
+// expression. Left-to-right evaluation is expected.
+struct P { a: i32; b: i32; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let mut a: i64 = 0;
+    if ((a = 5) + (a = 7) != 12) { bad = bad + 1; }
+    let mut c: i64 = 0;
+    if ((c += 1) + (c += 10) != 12) { bad = bad + 2; }
+    let mut f: f64 = 0.0;
+    if ((f = 5.0) + (f = 7.0) != 12.0) { bad = bad + 4; }
+    let mut p: P = P { a: 0 as i32, b: 0 as i32 };
+    if (((p.a = 40 as i32) + (p.a = 2 as i32)) as i64 != 42) { bad = bad + 8; }
+    let mut i: i64 = 1;
+    if ((++i) + (++i) != 5) { bad = bad + 16; }
+    let mut y: i64 = 7;
+    let mut z: i64 = y;
+    z = 5;
+    if (y + z != 12) { bad = bad + 32; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

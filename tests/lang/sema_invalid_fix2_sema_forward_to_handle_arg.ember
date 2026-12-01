@@ -1,0 +1,12 @@
+// expect-error: cannot pass a slice derived from a stack local to 'apply'
+// Security round 2 (RC44, one hop out): the same escape through a plain fn
+// handle parameter (`apply(&keep, a[..])`): returned 65 from a dead frame.
+global gsl: u8[] = [1];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn apply(f: fn(u8[]) -> i64, s: u8[]) -> i64 { return f(s); }
+fn lit() -> i64 {
+    let a: u8[4] = [65, 65, 65, 65];
+    apply(&keep, a[..]);
+    return 0;
+}
+fn main() -> i64 { lit(); return gsl[0] as i64; }

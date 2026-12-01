@@ -1,0 +1,2 @@
+// Security audit F128: ordering comparisons on handle types compared ids.
+fn main() -> i64 { let a: string = "abc"; let b: string = "abd"; if (a < b) { return 1; } return 2; }

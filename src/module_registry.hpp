@@ -49,6 +49,7 @@
 #include <cstdint>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -122,6 +123,22 @@ public:
     // (module_id, slot) pick up the new table on the next call. This is the
     // slot-stability-lifted-one-indirection-up property (Section 4).
     //
+    // A reload swaps ONLY the identity table + handle record. The published
+    // keyed ModuleDispatchRecord and the dispatch-slot count are left as they
+    // were, so concurrent keyed readers keep resolving the previous, still
+    // complete generation until the caller republishes (Red 7: a reader sees
+    // the old or the new generation, never "no record" over the new table).
+    // The CALLER must then republish both: set_dispatch_slot_count, and
+    // publish_dispatch_record(id, rec) for a keyed module or
+    // publish_dispatch_record(id, nullptr) when the new build is identity
+    // (F182: otherwise a stale - possibly freed - keyed record and its
+    // larger logical count outlive the table they described).
+    // publish_module_generation below does the whole generation change in
+    // one correctly ordered step and is the preferred entry point for
+    // linkers. A reload that SHRINKS a table other threads may be calling
+    // through must still happen while those callers are quiescent (the
+    // lock-free JIT readers cannot be fenced).
+    //
     // v1.0 Tier 2 cross-module handles: `allowlist_base` + `slot_count` (both
     // defaulting to nullptr/0) populate the per-module handle-records entry so
     // a `&this_module::fn` handle from ANOTHER module validates against this
@@ -137,6 +154,32 @@ public:
                              std::string* err = nullptr,
                              void* allowlist_base = nullptr,
                              int64_t slot_count = 0);
+
+    // F182: register / reload `name` AND publish its whole generation in one
+    // ordered step under the registry lock: the identity table +
+    // function-handle record (as register_module), the dispatch-slot count
+    // (identity: the dispatch table size; keyed: the record's
+    // logical_slot_count, as link_em_file_v6 publishes) and the keyed
+    // ModuleDispatchRecord (`rec`, or nullptr for an identity module).
+    // Ordering, so a concurrent lock-free reader sees either the whole old
+    // generation or the whole new one:
+    //   - rec != nullptr (keyed): the new record is release-stored FIRST (it
+    //     names its own physical table), then the identity words;
+    //   - rec == nullptr (identity): the table + count are swapped first
+    //     (a previous keyed record keeps answering readers meanwhile), THEN
+    //     the record is unpublished, so a keyed -> identity relink never
+    //     leaves a stale record (or its larger logical count) behind.
+    // The dispatch-slot count and the handle slot_count shrink before and
+    // widen after the table swap. Same failure modes as register_module
+    // (plus a negative dispatch_slot_count); fails without mutating. The
+    // caller owns `rec` + its storage and keeps them alive for the
+    // registry's lifetime (publish_dispatch_record's contract).
+    uint32_t publish_module_generation(const std::string& name, void* dispatch_table_base,
+                                       int64_t dispatch_slot_count,
+                                       const ModuleDispatchRecord* rec,
+                                       std::string* err = nullptr,
+                                       void* allowlist_base = nullptr,
+                                       int64_t slot_count = 0);
 
     // O(1) lookup of the current dispatch-table base for a module_id (Section 2
     // `resolve`). Used by the cross-module call sequence (Section 3) - but note the
@@ -309,6 +352,13 @@ public:
                                         std::string* err = nullptr) const;
 
 private:
+    // Registration helpers; mu_ held by the caller.
+    void swap_tables_locked(uint32_t id, void* dispatch_table_base,
+                            void* allowlist_base, int64_t slot_count);
+    void shrink_dispatch_count_locked(uint32_t id, int64_t count);
+    uint32_t add_locked(const std::string& name, void* dispatch_table_base,
+                        void* allowlist_base, int64_t slot_count, std::string* err);
+
     uint32_t capacity_ = 0;                          // reserved upper bound
     std::vector<void*>     entries_;                 // entries_[id] = DispatchTable base
     std::vector<std::string> names_;                 // names_[id] = module name
@@ -326,6 +376,13 @@ private:
     std::unique_ptr<std::atomic<const ModuleDispatchRecord*>[]> dispatch_records_;
     std::unordered_map<std::string, uint32_t> by_name_;  // name -> id (reload keeps id)
     uint32_t next_id_ = 0;                           // == count() while dense
+    // Serializes HOST-side mutation + lookup (register/preflight/publish/
+    // set_dispatch_slot_count/find_by_name) so concurrent registrations from
+    // several host threads cannot corrupt by_name_ / the id space. The JIT'd
+    // readers never take it (they read entries_ / handle_records_ /
+    // dispatch_records_ lock-free); those words are written with atomic
+    // stores. unique_ptr keeps ModuleRegistry movable.
+    std::unique_ptr<std::mutex> mu_ = std::make_unique<std::mutex>();
 };
 
 } // namespace ember

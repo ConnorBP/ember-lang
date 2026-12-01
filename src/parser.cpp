@@ -1,6 +1,7 @@
 #include "parser.hpp"
 #include <cassert>
 #include <sstream>
+#include "safety.hpp"
 
 namespace ember {
 
@@ -15,9 +16,28 @@ struct P {
     int lambda_counter = 0;  // #20: unique suffix for synthetic __lambda_N fns
     int expr_depth = 0;  // recursion depth guard (DoS prevention — audit HIGH finding)
     static constexpr int MAX_EXPR_DEPTH = 512;  // generous for legit code, small enough to prevent stack overflow
+    // Security audit F112: every `[]`/`[N]` suffix wraps the type in one more
+    // shared_ptr<Type> link; an unbounded `u8[][][]...` chain made ~Type and
+    // every recursive Type helper (same/to_string/byte_size, frame width)
+    // overflow the stack. Total type nesting (suffixes + nested fn(...)
+    // signatures) is capped here, in the one place every type is built.
+    int type_depth = 0;
+    static constexpr int MAX_TYPE_DEPTH = 32;
+    // Security audit F113: f-string interpolations are re-lexed into a fresh
+    // sub-parser; its depth counters started at 0, so nesting never counted
+    // toward MAX_EXPR_DEPTH and each live level kept full copies of the
+    // remaining body (~10,000x parse-time memory amplification, and a JS
+    // stack overflow on WASM). Nesting is capped and the sub-parser inherits
+    // the parent's depth.
+    int fstring_depth = 0;
+    static constexpr int MAX_FSTRING_DEPTH = 8;
+    // else-if chains are parsed iteratively. Sema and thin_lower walk them
+    // iteratively too; the x86 tree-walker (codegen.cpp) still recurses per
+    // arm, so the arm count stays capped for it.
+    static constexpr size_t MAX_ELSE_IF_ARMS = 1024;
     struct DepthGuard {
         int& d; const int max; const Token& tok;
-        DepthGuard(int& d_, int max_, const Token& t) : d(d_), max(max_), tok(t) { if (++d > max) { --d; throw ParseError("recursion depth exceeded (nesting too deep)", t.line, t.col); } }
+        DepthGuard(int& d_, int max_, const Token& t) : d(d_), max(max_), tok(t) { if (++d > safety::platform_depth_cap(max) || safety::stack_exhausted()) { --d; throw ParseError("recursion depth exceeded (nesting too deep)", t.line, t.col); } }
         ~DepthGuard() { --d; }
     };
 
@@ -56,6 +76,21 @@ struct P {
     // --- types ---
     std::shared_ptr<Type> parse_type() {
         DepthGuard dg(expr_depth, MAX_EXPR_DEPTH, peek());
+        // F112: a nested fn(...) signature type counts one level; each array/
+        // slice suffix below counts one more.
+        struct TypeDepthScope {
+            int& d; int added = 0;
+            explicit TypeDepthScope(int& x) : d(x) {}
+            ~TypeDepthScope() { d -= added; }
+            void bump(const Token& at) {
+                ++d; ++added;
+                if (d > MAX_TYPE_DEPTH)
+                    throw ParseError("type nested too deeply (more than " +
+                                     std::to_string(MAX_TYPE_DEPTH) +
+                                     " array/slice/fn levels)", at.line, at.col);
+            }
+        } tds(type_depth);
+        tds.bump(peek());
         std::shared_ptr<Type> t = std::make_shared<Type>();
         const Token& tk = peek();
         auto prim = [&](Prim p){ t->prim = p; adv(); };
@@ -117,6 +152,7 @@ struct P {
         }
         // postfix array/slice suffixes
         while (at(Tk::LBracket)) {
+            tds.bump(peek());   // F112: bounded suffix chain
             adv(); // '['
             if (accept(Tk::RBracket)) {
                 auto e = std::make_shared<Type>(*t);
@@ -202,7 +238,7 @@ struct P {
         expect(Tk::Kw_fn, "'fn'");
         f->name = expect(Tk::Ident, "function name").text;
         f->annotations = std::move(anns);
-        f->loc = loc(toks[i-1 > 0 ? 0 : 0]); // placeholder; real loc set below
+        f->loc = loc(toks[i - 1]); // the name token just consumed; refined below
         expect(Tk::LParen, "'('");
         if (!at(Tk::RParen)) {
             do { f->params.push_back(parse_param()); } while (accept(Tk::Comma));
@@ -771,12 +807,21 @@ struct P {
             std::string sub = body.substr(expr_start, pos - expr_start);
             step(body[pos]); // consume the matching '}'
 
+            if (fstring_depth + 1 > MAX_FSTRING_DEPTH)
+                throw ParseError("f-strings nested too deeply (more than " +
+                                 std::to_string(MAX_FSTRING_DEPTH) + " levels)",
+                                 expr_line, expr_col);
             auto lr = tokenize(sub, "<fstring>");
+            { std::string().swap(sub); }   // F113: drop the copy before recursing
             if (!lr.ok) {
                 Loc rl = remap_loc(expr_line, expr_col, lr.err_line, lr.err_col);
                 throw ParseError(std::string("in f-string interpolation: ") + lr.error, rl.line, rl.col);
             }
             P sub_p; sub_p.toks = std::move(lr.toks);
+            // F113: the nested parse continues the parent's nesting budgets.
+            sub_p.expr_depth = expr_depth;
+            sub_p.type_depth = type_depth;
+            sub_p.fstring_depth = fstring_depth + 1;
             ExprPtr sub_expr;
             try {
                 sub_expr = sub_p.parse_expr();
@@ -825,7 +870,10 @@ struct P {
         case Tk::BoolLit: { auto e=std::make_unique<BoolLit>(); e->loc=loc(t); e->v=t.bvalue; adv(); return e; }
         case Tk::StringLit:
         case Tk::RawStringLit: { auto e=std::make_unique<StringLit>(); e->loc=loc(t); e->s=t.text; adv(); return e; }
-        case Tk::FStringLit: { uint32_t l=t.line, cc=t.col; std::string body=t.text; adv(); return build_fstring_expr(body, l, cc); }
+        // F113: pass the token text by reference (toks is never modified
+        // during a parse and adv() only bumps the index) instead of holding
+        // another full copy of the f-string body alive per nesting level.
+        case Tk::FStringLit: { uint32_t l=t.line, cc=t.col; const std::string& body=t.text; adv(); return build_fstring_expr(body, l, cc); }
         case Tk::Ident: {
             std::string name = t.text;
             Loc l = loc(t);
@@ -1019,12 +1067,41 @@ struct P {
             auto sa = std::make_unique<StaticAssertStmt>(parse_static_assert());
             return sa;
         }
-        case Tk::Kw_if: { adv(); auto s=std::make_unique<IfStmt>(); s->loc=loc(t); expect(Tk::LParen,"'('"); s->cond=parse_expr(); expect(Tk::RParen,"')'"); s->then_b=parse_block(); if (accept(Tk::Kw_else)) { s->has_else=true; if (at(Tk::Kw_if)) { auto sub=parse_stmt(); // else if
-            // wrap single stmt in block
-            IfStmt* is = dynamic_cast<IfStmt*>(sub.get());
-            if (is) { s->else_b.stmts.push_back(std::move(sub)); }
-            else { s->else_b.stmts.push_back(std::move(sub)); }
-        } else { s->else_b = parse_block(); } } return s; }
+        case Tk::Kw_if: {
+            // `if (c) {..} else if (c) {..} ... else {..}`. Each `else if`
+            // arm becomes an IfStmt wrapped as the single statement of the
+            // previous arm's else_b (the AST shape downstream passes expect),
+            // but the arms are parsed ITERATIVELY so a long else-if chain does
+            // not consume the parser's recursion-depth budget (it used to hit
+            // the nesting limit at a few hundred arms). The arm count is
+            // still capped (MAX_ELSE_IF_ARMS): sema and thin_lower follow the
+            // chain iteratively, but the x86 tree-walker (codegen.cpp) still
+            // recurses once per arm.
+            adv();
+            auto s = std::make_unique<IfStmt>();
+            s->loc = loc(t);
+            expect(Tk::LParen, "'('"); s->cond = parse_expr(); expect(Tk::RParen, "')'");
+            s->then_b = parse_block();
+            IfStmt* tail = s.get();
+            size_t else_if_arms = 0;
+            while (accept(Tk::Kw_else)) {
+                tail->has_else = true;
+                if (!at(Tk::Kw_if)) { tail->else_b = parse_block(); break; }
+                const Token& it = peek();
+                if (++else_if_arms > MAX_ELSE_IF_ARMS)
+                    throw ParseError("too many 'else if' arms in one chain (max " +
+                                     std::to_string(MAX_ELSE_IF_ARMS) + "); use a switch/match", it.line, it.col);
+                adv();
+                auto sub = std::make_unique<IfStmt>();
+                sub->loc = loc(it);
+                expect(Tk::LParen, "'('"); sub->cond = parse_expr(); expect(Tk::RParen, "')'");
+                sub->then_b = parse_block();
+                IfStmt* next = sub.get();
+                tail->else_b.stmts.push_back(std::move(sub));
+                tail = next;
+            }
+            return s;
+        }
         case Tk::Kw_while: { adv(); auto s=std::make_unique<WhileStmt>(); s->loc=loc(t); expect(Tk::LParen,"'('"); s->cond=parse_expr(); expect(Tk::RParen,"')'"); s->body=parse_block(); return s; }
         case Tk::Kw_do: { adv(); auto s=std::make_unique<DoWhileStmt>(); s->loc=loc(t); s->body=parse_block(); expect(Tk::Kw_while,"'while'"); expect(Tk::LParen,"'('"); s->cond=parse_expr(); expect(Tk::RParen,"')'"); expect(Tk::Semicolon,"';'"); return s; }
         case Tk::Kw_for: {

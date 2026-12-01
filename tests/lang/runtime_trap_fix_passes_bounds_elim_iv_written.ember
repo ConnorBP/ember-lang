@@ -1,0 +1,15 @@
+// runtime_trap_fix_passes_bounds_elim_iv_written — F105 (bounds-elim
+// negative): the induction variable is also written in the body before the
+// access, so `i < 4` no longer bounds the index; a[7] must trap.
+// expect-trap: bounds check
+fn fill(n: i64) -> i64 {
+    let mut a: i64[4] = [0, 0, 0, 0];
+    let mut i: i64 = 0;
+    while (i < 4) {
+        if (i == 1) { i = 7; }
+        a[i] = n;
+        i = i + 1;
+    }
+    return a[0];
+}
+fn main() -> i64 { return fill(1); }

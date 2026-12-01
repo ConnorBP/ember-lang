@@ -1,0 +1,21 @@
+// expect: 3
+// conc F125: recursion inside a coroutine with ~3 KB frames used to run off
+// the 1 MiB coroutine stack into the guard page (SIGBUS, host killed) long
+// before max_call_depth. The coroutine stack now holds its clamped depth
+// budget, so the recursion traps StackOverflow cleanly: the coroutine is done
+// and coroutine_next returned the trap sentinel.
+fn rec(n: i64) -> i64 {
+    let mut a: u8[3000];
+    a[0] = 1 as u8;
+    a[2999] = 1 as u8;
+    if (n == 0) { return 0; }
+    return rec(n - 1) + (a[0] as i64) + (a[2999] as i64) - 1;
+}
+fn body(n: i64) -> i64 { return rec(n); }
+fn main() -> i64 {
+    let c = coroutine_start(&body, 100000);
+    let r: i64 = coroutine_next(c);
+    if (r == 100000) { return 1; }
+    if (coroutine_done(c)) { return 3; }
+    return 2;
+}

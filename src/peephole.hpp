@@ -56,6 +56,16 @@ struct PeepholeCtx {
     // label offsets never shift). Kept here for the Stage-2 cross-block passes.
     const std::unordered_map<uint32_t, uint32_t>& resolved_labels;
     PeepholeGuardedRegions guarded;
+    // INSTRUCTION BOUNDARIES for SmartImm: the code offsets (of the REX byte)
+    // of every literal `mov r64, imm64` the emitter produced. When provided,
+    // SmartImm rewrites ONLY at these offsets. A byte-pattern scan cannot tell
+    // an instruction start from a `48|49 B8..BF` pair inside another
+    // instruction's disp32/imm32/rel32 field (e.g. `mov [rbp-0x47B8], rax`
+    // followed by `mov rax, 0`), and rewriting such a misaligned match
+    // corrupts the enclosing instruction (an out-of-frame store, a wild
+    // branch). nullptr = legacy byte scan (UNSAFE for untrusted source; kept
+    // only for callers that do not yet record sites).
+    const std::vector<uint32_t>* literal_imm64_sites = nullptr;
 };
 
 // A pass operates on the emitted byte buffer. Stage 1 ships two concrete

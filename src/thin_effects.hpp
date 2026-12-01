@@ -1,10 +1,20 @@
 // thin_effects.hpp — the public exhaustive operation-effect model for Thin IR.
 //
-// This is the AUTHORITATIVE side-effect classification shared by the
-// optimization passes, the dead-code/store eliminators, and any future
-// transform that needs to know whether an instruction may be removed or
-// reordered. It replaces the private `is_side_effecting`/`is_pure` switch
-// that previously lived in extensions/opt/ext_opt.cpp.
+// This is the reference side-effect classification for Thin IR: what one
+// instruction reads, writes, traps on, or lets escape. New passes should
+// consult it on the REAL instruction (`classify_thin_effects(in)` +
+// `removable_if_result_dead(in, desc)`).
+//
+// What the built-in passes actually use (do not assume more): the shipped
+// DCE, ConstProp dead sweep and CSE gate removal on an OP-LEVEL probe
+// (`is_pure(op)` in extensions/opt/ext_opt.cpp classifies a canonical
+// instruction with no frame_off, no operands and no args). That probe does
+// NOT see per-instruction implicit spill-home writes or the read/write
+// intervals below. Their slot liveness comes from ext_opt.cpp's own
+// read-slot / alias tables (compute_read_slots, instr_reads_off,
+// is_frame_alias_barrier, frame_address_taken), which must be kept in step
+// with this model by hand. `removable_if_result_dead` is the stricter
+// predicate and is currently consulted only by tests and new passes.
 //
 // Design ref: docs/planning/plan_POLYMORPHIC_CODE_ENGINE.md §6.2.
 //
@@ -23,15 +33,19 @@
 //   - aggregate initialization (StructLitInit/ArrayLitInit — frame writes);
 //   - StringDecrypt (writes a decrypted-data temp buffer + a slice result
 //     slot, and reads encrypted rodata);
-//   - escaped addresses (a frame address computed by FieldAddr/IndexAddr and
-//     then passed to a call or stored indirectly aliases unknown memory).
+//   - escaped addresses (a frame address computed by FieldAddr/IndexAddr/
+//     MakeSlice is published: later computed loads, slices and calls reach the
+//     storage without naming a slot, so the producer records a conservative
+//     Frame READ of [base, 0) — element storage grows upward from the base.
+//     IndexAddr/MakeSlice frame_off is the lea BASE, never a spill home, so
+//     neither records an implicit spill write).
 //
 // Static flags alone NEVER authorize removal. `removable_if_result_dead()`
-// is the single predicate a dead-result rule (DCE, CSE-coalesce) consults: it
-// combines the descriptor with the instruction's own shape to decide whether
-// dropping the instruction (when its dst VReg is unused) preserves every
-// observable effect. A side-effecting instruction is never removable, even if
-// its dst is unused.
+// is the reference dead-result predicate: it combines the descriptor with the
+// instruction's own shape to decide whether dropping the instruction (when its
+// dst VReg is unused) preserves every observable effect. A side-effecting
+// instruction is never removable, even if its dst is unused. (The shipped
+// DCE/CSE use the coarser op-level gate described above.)
 
 #pragma once
 
@@ -110,9 +124,10 @@ struct ThinEffectDescriptor {
     bool aliases_unknown_memory = false;
 };
 
-// Classify the effects of one ThinInstr. This is the single source of truth:
-// the optimization passes and any custom pass consult this instead of
-// re-deriving a private side-effect table. Classification is conservative —
+// Classify the effects of one ThinInstr. Custom passes should consult this
+// instead of re-deriving a private side-effect table (the built-in passes'
+// op-level use is described at the top of this file). Classification is
+// conservative —
 // when an access cannot be pinned to a known space, it is reported as
 // Unknown + aliases_unknown_memory.
 ThinEffectDescriptor classify_thin_effects(const ThinInstr& in);
@@ -130,5 +145,73 @@ ThinEffectDescriptor classify_thin_effects(const ThinInstr& in);
 // dst VReg and is removable only when its slot is provably dead). This
 // predicate returns false for StoreFrame.
 bool removable_if_result_dead(const ThinInstr& in, const ThinEffectDescriptor& desc);
+
+// Does `in` define a two-word pair result (slice {ptr,len} or lambda
+// {slot,env}) that occupies dst AND dst+1? (dst+1 has no defining instruction
+// of its own; a consumer that names dst reads both words.)
+bool thin_defines_pair(const ThinInstr& in);
+
+// Does `in` leave its result ONLY in scratch registers (no frame home)? The
+// emitters keep an IndexAddr / MakeSlice result register-only (their frame_off
+// is a lea BASE, never a home) and likewise a FieldAddr or pair result with
+// frame_off == 0; every other producer the lowerer emits is frame-homed
+// (thin_lower's is_plain_scalar_dst), so a scalar with frame_off == 0 only
+// appears in hand-built IR and is not reported. A register-only value must not
+// be read across a block boundary or after its live range is extended
+// (ThinIRMutation::split_block, StoreToLoadForward, CopyProp and the checked-
+// execution semantic checks all use this one rule).
+bool thin_result_is_register_only(const ThinInstr& in);
+
+// ─── Frame-cap accounting for passes (THIN_MAX_FRAME_BYTES, thin_ir.hpp) ───
+//
+// THIN_MAX_FRAME_BYTES bounds the FINAL emitted frame of one function on every
+// backend. A pass that grows the frame (ThinIRMutation allocations, LSR's
+// private cells) must keep the frame it publishes under it, leaving room for
+// the value homes the emitters are known to add below the lowered frame.
+
+// The frame_size a pass publishes when its deepest frame byte is `depth`
+// bytes below rbp/x29: the lowering's +16 reserve, rounded up to 16
+// (ThinIRMutation::commit and LSR both use this rule).
+int64_t thin_published_frame_for_depth(int64_t depth);
+
+// The value homes the emitters are known to add below the lowered frame: 16
+// bytes per MakeSlice result and per pair (slice/lambda) producer without a
+// frame home (the same rule thin_lower's frame cap counts, R3), plus
+// thin_estimated_private_homes(f). An estimate (no struct-layout table here);
+// THIN_PASS_BACKEND_FRAME_RESERVE and the emitters' own final cap check stay
+// the backstop.
+int64_t thin_known_emitter_homes(const ThinFunction& f);
+
+// R3 / RV13: the PRIVATE 8/16-byte homes emit_arm64's plan_frame (and
+// emit_x64) adds (F121): for each value homed at meta.frame_off (an ordinary
+// LoadFrame keeps its value in the variable's slot; other producers pin their
+// result there) that a direct frame write by another instruction overlaps
+// while the value is still live (between its def and its last same-block
+// read, or anywhere when it is read in another block), plus an 8-byte home
+// for a register-only scalar not consumed by the very next instruction.
+// Rounded up to 16.
+int64_t thin_estimated_private_homes(const ThinFunction& f);
+
+// R3 / RV13: the private-home bytes (as thin_estimated_private_homes counts
+// them) that splitting block `block_index` (a vector index) before
+// instruction `at` would ADD: a homed value defined before `at` and read at
+// or after it becomes a cross-block value, which the emitters give a private
+// home as soon as ANY other instruction of the function writes its home.
+int64_t thin_split_private_home_cost(const ThinFunction& f, size_t block_index, size_t at);
+
+// Headroom a pass leaves below the cap for what the backends add after the
+// passes beyond the known value homes: the x86 register allocator's
+// callee-saved save slots and a few emitter-private scalar homes (F22 /
+// F121). An empirical margin, not a derived bound: without it a pass filled
+// the frame to exactly THIN_MAX_FRAME_BYTES and emit_x64 then refused a
+// function that compiles without passes; with it both measured shapes
+// compile on x86 and arm64. The emitters' own final check stays the backstop.
+inline constexpr int64_t THIN_PASS_BACKEND_FRAME_RESERVE = 256;
+
+// The deepest frame depth a pass may use in `f`: the largest depth whose
+// published frame plus the known emitter homes and the backend reserve stays
+// within THIN_MAX_FRAME_BYTES (negative when even the current frame leaves no
+// room). A pass that would go deeper must stop (or skip the site).
+int64_t thin_max_pass_frame_depth(const ThinFunction& f);
 
 } // namespace ember

@@ -1,0 +1,14 @@
+// expect: 42
+// Security repair K1-NS-UPGRADE: a lambda passed to a namespace-qualified
+// callee upgrades THAT callee's fn-typed param (and only it); the call through
+// the upgraded param receives the lambda's env.
+namespace N { fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); } }
+fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v) + 1000; }
+fn twice(x: i64) -> i64 { return x * 2; }
+fn main() -> i64 {
+    let k: i64 = 2;
+    let l = fn(x: i64) -> i64 { return x + k; };
+    let a = N::apply(l, 19);          // 21 (lambda through the upgraded param)
+    let b = apply(&twice, 10) - 1000; // 20 (top-level apply keeps its handle param)
+    return a + b + 1;                 // 42
+}

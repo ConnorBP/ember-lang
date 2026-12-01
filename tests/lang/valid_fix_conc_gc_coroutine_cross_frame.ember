@@ -1,0 +1,33 @@
+// expect: 13
+// flags: --gc-env
+// conc F36/F46/F60/F62 (meaningful under --gc-env; run that way by
+// tests/conc_fix_regression_test.cpp [E], and by `ember test` /
+// tests/run_lang_tests.sh through the flags line above): coroutine switches did not isolate
+// the GC shadow-stack head. Resumed first from a nested frame and finished
+// from main, the coroutine's epilogue left the head on starter()'s dead frame
+// record: the next collect walked dead stack (SIGSEGV) or a self-linked
+// record (hang). Each coroutine now has its own segment (bridge record) and
+// suspended segments are parked where the collector walks them.
+fn body(a: i64) -> i64 {
+    let f = fn(x: i64) -> i64 { return x + a; };
+    yield f(1);
+    return f(2);
+}
+fn starter(c: i64) -> i64 {
+    let g = fn(x: i64) -> i64 { return x + c; };
+    let r: i64 = coroutine_next(c);
+    return r + g(0) - c;
+}
+fn sib(n: i64) -> i64 {
+    let q = fn(x: i64) -> i64 { return x + n; };
+    let k: i64 = gc_collect();
+    return q(0) - n;
+}
+fn main() -> i64 {
+    let c = coroutine_start(&body, 5);
+    let v: i64 = starter(c);
+    let w: i64 = coroutine_next(c);
+    let z: i64 = sib(3);
+    let k: i64 = gc_collect();
+    return v + w + z;
+}

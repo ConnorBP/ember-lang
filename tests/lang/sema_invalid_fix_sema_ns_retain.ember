@@ -1,0 +1,12 @@
+// Security repair XK-NS-RETAIN: N::keep stores its slice param into a global.
+// The borrow/retain pre-pass looked the fn up by BARE name and recorded the
+// fact on the top-level `keep`, so N::keep(local[..]) was accepted and a stack
+// slice escaped into a global (stack use-after-return).
+global g: i64[] = [0];
+namespace N { fn keep(s: i64[]) -> i64 { g = s; return 0; } }
+fn keep(s: i64[]) -> i64 { return 0; }
+fn main() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    N::keep(a[..]);
+    return 0;
+}

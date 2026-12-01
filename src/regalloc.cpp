@@ -124,10 +124,50 @@ bool is_reg_candidate(const ThinInstr& in) {
 struct VRegRef { VReg vreg; bool is_def; };
 
 void collect_refs(const ThinInstr& in, std::vector<VRegRef>& out) {
+    if (in.op == ThinOp::CopyBytes) {
+        // CopyBytes' dst is a USE (the destination pointer, when non-zero) and
+        // its src1 is a side-selector sentinel, never a VReg operand.
+        if (in.dst != 0) out.push_back({in.dst, false});
+        if (in.src2 != 0) out.push_back({in.src2, false});
+        for (VReg a : in.args) if (a != 0) out.push_back({a, false});
+        return;
+    }
     if (in.dst != 0) out.push_back({in.dst, true});
     if (in.src1 != 0) out.push_back({in.src1, false});
     if (in.src2 != 0) out.push_back({in.src2, false});
     for (VReg a : in.args) if (a != 0) out.push_back({a, false});
+}
+
+// Ops after which control may leave this frame WITHOUT running its epilogue
+// (a callee or this op throws and the setjmp-style catch longjmps past us), or
+// which call host code. The inline catch buffer saves only rbx/rbp/r12-r15/
+// rsp/rip, so a function that can be unwound through must never hold rsi/rdi
+// (Win64 nonvolatile): its changes to them would leak to the catching frame's
+// caller (another JIT frame or the host).
+bool op_may_unwind_or_call(ThinOp op) {
+    switch (op) {
+    case ThinOp::CallNative: case ThinOp::CallScript:
+    case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+    case ThinOp::Throw:
+    case ThinOp::FMod:  // emitted as a host fmod call
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Exception-handler ops. Their inline setjmp/longjmp restores the callee-saved
+// registers to their try-entry values when a throw lands, so any VReg or
+// promoted local held in a pool register and changed inside the try body would
+// be silently rolled back. Functions containing them are not allocated.
+bool op_is_exception_handler(ThinOp op) {
+    return op == ThinOp::TryCatch || op == ThinOp::CatchEntry || op == ThinOp::CatchCleanup;
+}
+
+bool is_plain_int_type(const Type* ty) {
+    return ty && !ty->is_slice && !ty->is_lambda && !ty->is_float() &&
+           ty->struct_name.empty() && !ty->is_fn_handle && ty->array_len == 0 &&
+           (ty->is_int() || ty->prim == Prim::Bool);
 }
 
 void collect_refs_term(const ThinTerm& term, std::vector<VRegRef>& out) {
@@ -154,12 +194,31 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
 
     if (thf.blocks.empty()) return;
 
+    // Exception handlers: skip allocation entirely (see op_is_exception_handler).
+    // Functions that can be unwound through (calls / throw): drop rsi/rdi from
+    // the pool (see op_may_unwind_or_call).
+    bool may_unwind = false;
+    for (const auto& blk : thf.blocks) {
+        for (const auto& in : blk.instrs) {
+            if (op_is_exception_handler(in.op)) return;  // ra.enabled stays false
+            if (op_may_unwind_or_call(in.op)) may_unwind = true;
+        }
+    }
+
     // Select the active pool: the legacy six-register pool (default, byte/value
     // compatible with the pre-Red-5 path) or the keyed five-register pool with
     // r15 removed (Red 5 §6.4). RBX_POOL_IDX (0) is the same in both pools —
     // rbx is first and already saved by the standard prologue.
-    const Reg* active_pool = exclude_r15 ? KEYED_REG_POOL : REG_POOL;
-    const int32_t active_pool_size = exclude_r15 ? KEYED_POOL_SIZE : POOL_SIZE;
+    Reg active_pool[POOL_SIZE];
+    int32_t active_pool_size = 0;
+    {
+        const Reg* base_pool = exclude_r15 ? KEYED_REG_POOL : REG_POOL;
+        const int32_t base_size = exclude_r15 ? KEYED_POOL_SIZE : POOL_SIZE;
+        for (int32_t i = 0; i < base_size; ++i) {
+            if (may_unwind && (base_pool[i] == Reg::rsi || base_pool[i] == Reg::rdi)) continue;
+            active_pool[active_pool_size++] = base_pool[i];
+        }
+    }
     int32_t pool = (num_regs > 0 && num_regs <= active_pool_size) ? num_regs : active_pool_size;
     if (pool <= 0) return;
     thf.ra.num_regs = pool;
@@ -168,17 +227,49 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     // Position = (block_index, instr_index) flattened to a single uint32_t.
     // We use a simple counter that increments per instruction across all blocks
     // in order. The terminator counts as one position too (it uses VRegs).
-    struct Pos { uint32_t flat; const ThinInstr* in; const ThinTerm* term; };
+    struct Pos { uint32_t flat; uint32_t block; const ThinInstr* in; const ThinTerm* term; };
     std::vector<Pos> positions;
     positions.reserve(thf.blocks.size() * 8);
     uint32_t flat = 0;
-    for (const auto& blk : thf.blocks) {
+    for (uint32_t bi = 0; bi < uint32_t(thf.blocks.size()); ++bi) {
+        const auto& blk = thf.blocks[bi];
         for (const auto& in : blk.instrs) {
-            positions.push_back({flat, &in, nullptr});
+            positions.push_back({flat, bi, &in, nullptr});
             ++flat;
         }
-        positions.push_back({flat, nullptr, &blk.term});
+        positions.push_back({flat, bi, nullptr, &blk.term});
         ++flat;
+    }
+
+    // ─── 1b. Block-locality (loop/CFG safety) ───
+    // The [first def, last use] intervals below are computed over the FLAT block
+    // order, which ignores CFG edges. That is only sound for a VReg whose every
+    // def and use sits in ONE block with a def before any use (straight-line
+    // code). A VReg that is live across a block boundary — e.g. one LICM/GVN
+    // hoisted into a loop preheader and used in the body — would have its
+    // register freed at the last textual use and reused by a later def in the
+    // loop body; the next iteration then reads the clobbered value (a wrong
+    // result, or an unchecked constant array index). Such VRegs stay on their
+    // frame-slot home, which is correct across any edge. Uses within one
+    // instruction are read before its def is written, so `v = v + 1` as the
+    // first reference counts as an upward-exposed use.
+    struct BlockUse { uint32_t block = 0; bool seen = false; bool multi_block = false; bool upward_use = false; };
+    std::unordered_map<VReg, BlockUse> block_use;
+    auto note_ref = [&](VReg v, uint32_t b, bool is_def) {
+        BlockUse& bu = block_use[v];
+        if (!bu.seen) {
+            bu.seen = true; bu.block = b;
+            if (!is_def) bu.upward_use = true;
+        } else if (bu.block != b) {
+            bu.multi_block = true;
+        }
+    };
+    for (const auto& pos : positions) {
+        std::vector<VRegRef> refs;
+        if (pos.in) collect_refs(*pos.in, refs);
+        else if (pos.term) collect_refs_term(*pos.term, refs);
+        for (const auto& r : refs) if (!r.is_def) note_ref(r.vreg, pos.block, false);
+        for (const auto& r : refs) if (r.is_def)  note_ref(r.vreg, pos.block, true);
     }
 
     // ─── 2. Compute live intervals ───
@@ -239,7 +330,10 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
         }
     }
     for (auto& [v, li] : intervals) {
-        if (li.frame_off != 0) candidates.push_back(li);
+        if (li.frame_off == 0) continue;
+        auto bu = block_use.find(v);
+        if (bu == block_use.end() || bu->second.multi_block || bu->second.upward_use) continue;
+        candidates.push_back(li);
     }
 
     if (candidates.empty()) return;  // nothing to allocate
@@ -339,20 +433,77 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     std::unordered_map<int32_t, int32_t> frame_accesses;
     std::unordered_map<int32_t, int32_t> frame_loads;
     std::unordered_map<int32_t, int32_t> frame_stores;
+    // Frame bytes touched by anything OTHER than a plain scalar LoadFrame/
+    // StoreFrame: address-taking ops (a by-ref lambda capture's FieldAddr of the
+    // local, array bases), producers that spill straight into the slot, narrow /
+    // pair / float stores, aggregate copies, catch-variable stores. A promoted
+    // slot is read and written ONLY through its register, so any such foreign
+    // access would see (or write) the stale memory copy. Slots overlapping a
+    // foreign range are never promoted. Ranges are [lo, hi) rbp-relative.
+    std::vector<std::pair<int64_t, int64_t>> foreign;
+    auto add_foreign = [&](int64_t lo, int64_t len) {
+        if (len <= 0) len = 8;
+        foreign.push_back({lo, lo + len});
+    };
+    auto pair_or_scalar_span = [](const Type* ty) -> int64_t {
+        return (ty && (ty->is_slice || ty->is_lambda)) ? 16 : 8;
+    };
     for (const auto& blk : thf.blocks) {
         for (const auto& in : blk.instrs) {
-            if (in.meta.frame_off == 0 || in.meta.field_off != 0) continue;
-            if (in.op != ThinOp::LoadFrame && in.op != ThinOp::StoreFrame) continue;
-            if (in.op == ThinOp::LoadFrame && in.src1 != 0) continue;
-            if (in.op == ThinOp::StoreFrame && (in.src2 != 0 || in.src1 == 0)) continue;
-            const Type* ty = in.meta.type;
-            if (!ty || ty->is_slice || ty->is_float() || !ty->struct_name.empty() ||
-                ty->is_fn_handle || (!ty->is_int() && ty->prim != Prim::Bool)) continue;
-            ++frame_accesses[in.meta.frame_off];
-            if (in.op == ThinOp::LoadFrame) ++frame_loads[in.meta.frame_off];
-            else ++frame_stores[in.meta.frame_off];
+            const bool plain_load = in.op == ThinOp::LoadFrame && in.src1 == 0 &&
+                                    in.meta.field_off == 0 && is_plain_int_type(in.meta.type);
+            const bool plain_store = in.op == ThinOp::StoreFrame && in.src2 == 0 && in.src1 != 0 &&
+                                     in.meta.field_off == 0 && is_plain_int_type(in.meta.type);
+            if (plain_load || plain_store) {
+                if (in.meta.frame_off == 0) continue;
+                ++frame_accesses[in.meta.frame_off];
+                if (plain_load) ++frame_loads[in.meta.frame_off];
+                else ++frame_stores[in.meta.frame_off];
+                continue;
+            }
+            switch (in.op) {
+            case ThinOp::CopyBytes:
+                // dest frame range unless the dest is a vreg ptr / global;
+                // source frame range unless the source is a global.
+                {
+                    const bool dst_is_vreg = in.dst != 0;
+                    const bool global = in.meta.base_kind == AbsFixup::GlobalsBase;
+                    const bool src_is_global = global && (dst_is_vreg || in.src1 == 0);
+                    const bool dst_is_global = global && !dst_is_vreg && in.src1 != 0;
+                    if (!dst_is_vreg && !dst_is_global) add_foreign(in.meta.frame_off, in.meta.len);
+                    if (!src_is_global) add_foreign(in.meta.field_off, in.meta.len);
+                }
+                break;
+            case ThinOp::FieldAddr:
+            case ThinOp::StructLitInit:
+            case ThinOp::ArrayLitInit:
+                add_foreign(in.meta.frame_off, 8);
+                add_foreign(int64_t(in.meta.frame_off) + in.meta.field_off,
+                            pair_or_scalar_span(in.meta.type));
+                break;
+            case ThinOp::StringDecrypt:
+                add_foreign(in.meta.data_temp_off, in.meta.len);
+                add_foreign(in.meta.frame_off, 16);
+                break;
+            case ThinOp::CallNative: case ThinOp::CallScript:
+            case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+                for (int32_t afo : in.arg_frame_offs)
+                    if (afo != -1 && afo != 0) add_foreign(afo, 8);
+                if (in.meta.frame_off != 0) add_foreign(in.meta.frame_off, 16);
+                break;
+            default:
+                if (in.meta.frame_off != 0)
+                    add_foreign(in.meta.frame_off, pair_or_scalar_span(in.meta.type));
+                break;
+            }
         }
     }
+    auto overlaps_foreign = [&](int32_t off) {
+        const int64_t lo = off, hi = int64_t(off) + 8;
+        for (const auto& [flo, fhi] : foreign)
+            if (lo < fhi && flo < hi) return true;
+        return false;
+    };
     std::vector<std::pair<int32_t, int32_t>> hot_slots; // {access count, offset}
     hot_slots.reserve(frame_accesses.size());
     std::unordered_map<int32_t, bool> loop_carried_slots;
@@ -372,7 +523,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
         // Only loop-carried mutable source slots are worthwhile and safe to
         // promote. Read-only locals often alias a producing VReg's spill slot;
         // promoting those would split the value between two register homes.
-        if (frame_loads[off] != 0 && loop_carried_slots[off])
+        if (frame_loads[off] != 0 && loop_carried_slots[off] && !overlaps_foreign(off))
             hot_slots.push_back({count, off});
     }
     std::sort(hot_slots.begin(), hot_slots.end(),
@@ -397,7 +548,72 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15) {
     // Extend the frame to add save slots for used callee-saved registers.
     // rbx (pool idx 0) is already saved at rbx_save_offset — skip it.
     // Each save slot is 8 bytes at a new rbp-negative offset.
-    int32_t save_top = thf.frame.next_local_off;  // grows downward (negative)
+    //
+    // Defence in depth (F88): start BELOW every rbp-relative slot the IR
+    // actually references, not just below next_local_off. A pass (or a
+    // deserialized function) whose next_local_off undercounts its slots would
+    // otherwise place a save slot on top of a live local/temporary, and the
+    // prologue's register save would overwrite it (or the local's stores
+    // would corrupt the saved callee-saved register). Only NEGATIVE
+    // (frame-local) offsets are counted; computed-address displacements
+    // (StoreAddr, StoreFrame/LoadFrame through a pointer) and globals-block
+    // offsets are not frame slots and are skipped.
+    int64_t deepest = std::max<int64_t>(0, thf.frame.next_local_off);
+    {
+        auto note = [&](int64_t off) { if (off < 0 && -off > deepest) deepest = -off; };
+        for (const auto& blk : thf.blocks) {
+            for (const auto& in : blk.instrs) {
+                const bool global = in.meta.base_kind == AbsFixup::GlobalsBase;
+                switch (in.op) {
+                case ThinOp::StoreAddr:
+                    break;                                    // displacement only
+                case ThinOp::StoreFrame:
+                    if (in.src2 == 0) note(in.meta.frame_off);
+                    break;
+                case ThinOp::LoadFrame:
+                    note(in.meta.frame_off);                  // slot, or the result spill
+                    break;
+                case ThinOp::CopyBytes: {
+                    const bool dst_is_vreg = in.dst != 0;
+                    const bool src_is_global = global && (dst_is_vreg || in.src1 == 0);
+                    const bool dst_is_global = global && !dst_is_vreg && in.src1 != 0;
+                    if (!dst_is_vreg && !dst_is_global) note(in.meta.frame_off);
+                    if (!src_is_global) note(in.meta.field_off);
+                    break;
+                }
+                case ThinOp::FieldAddr: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+                    note(in.meta.frame_off);
+                    note(int64_t(in.meta.frame_off) + in.meta.field_off);
+                    break;
+                case ThinOp::IndexAddr: case ThinOp::MakeSlice:
+                    if (!global) note(in.meta.frame_off);
+                    break;
+                case ThinOp::StringDecrypt:
+                    note(in.meta.data_temp_off);
+                    note(in.meta.frame_off);
+                    break;
+                default:
+                    note(in.meta.frame_off);
+                    break;
+                }
+                for (int32_t afo : in.arg_frame_offs)
+                    if (afo != -1) note(afo);
+            }
+        }
+        for (const auto& p : thf.frame.params) note(p.off);
+        note(thf.frame.rbx_save_offset);
+        note(thf.frame.struct_ret_ptr_offset);
+        note(thf.frame.gc_rec_off);
+        note(thf.frame.arg_temps_base);
+    }
+    if (deepest > (int64_t(1) << 26)) {
+        // Malformed frame: leave the function unallocated (ra.enabled stays
+        // false, every VReg keeps its frame home).
+        thf.ra.map.clear();
+        thf.ra.frame_reg_map.clear();
+        return;
+    }
+    int32_t save_top = int32_t(deepest);  // grows downward (negative)
     for (int32_t i = 0; i < pool; ++i) {
         if (!reg_used[i]) continue;
         if (i == RBX_POOL_IDX) {

@@ -76,12 +76,22 @@ class HotReloadDomain;
 // and consult its fields. The instance borrows the entry table + dispatch
 // storage from the host's CompiledFns / LoadedModule (the host guarantees they
 // outlive the instance); the instance OWNS the provider reference (shared_ptr)
-// and the strategy version. The dispatch record's immutable fields are
-// assembled here from the compiled module's counts + the entry table base; a
-// later phase (Red 7) publishes the record through one atomic pointer swap
-// (§10.2). In this phase the record is assembled per-call by the safe API
-// from the instance's fields (the §10.1 shape), so a half-published record is
-// impossible — the safe API validates before publication.
+// and the strategy version.
+//
+// The dispatch record (`record` below) follows `mode`, and record.mode must
+// equal inst.mode or the safe keyed API refuses the call (F130):
+//   - Identity: the safe API assembles an identity record over entry_table
+//     LAZILY on the first call - once, under a process-wide lock, published by
+//     a release store of record.physical_slots (later calls take an acquire
+//     fast path). A host may also assemble it up front
+//     (assemble_identity_dispatch_record).
+//   - Keyed: the host installs the keyed record (build_module_dispatch_record
+//     from a layout plan) before the first call; a Keyed instance without one
+//     is refused - there is no identity fallback.
+// Resolution then follows record.mode. Every entry the safe API enters must
+// carry a recorded host shape (K5): record_entry_shapes(inst, funcs) for an
+// identity instance, ModuleCallable::host_shape for a plan-built record; an
+// unrecorded shape is refused (fail closed).
 //
 // Field set (§10.3 + the task's "stable module ID, dispatch-record
 // generation/storage, provider/strategy references, executable pages, globals,
@@ -92,12 +102,13 @@ class HotReloadDomain;
 //   - dispatch_base, entry_table:     the executable pages + dispatch storage
 //                                     (borrowed; the host owns the CompiledFns).
 //   - provider:                       the immutable provider reference (§6.1).
-//   - trap_stub:                       the host-provided trap stub (§9.8: the
-//                                     safe API establishes a checkpoint; the
-//                                     stub longjmps to it). Null = no recoverable
-//                                     trap (the JIT'd code's trap sites emit ud2,
-//                                     the legacy default — the safe API does not
-//                                     install a checkpoint in that case).
+//   - trap_stub:                       the host-provided trap stub the module
+//                                     was compiled with (informational: the
+//                                     safe API installs its checkpoint on EVERY
+//                                     call regardless, F181, so a module whose
+//                                     trap sites call a stub always recovers;
+//                                     one compiled with ud2 trap sites never
+//                                     reaches the checkpoint).
 //   - globals_base:                   the globals block base (borrowed; the host
 //                                     owns the GlobalsBlock).
 //
@@ -133,11 +144,12 @@ struct ModuleInstance : public std::enable_shared_from_this<ModuleInstance> {
     // must populate it or use a by-slot overload / lower-level resolver).
     std::unordered_map<std::string, uint32_t> named_entries;
     std::shared_ptr<const DerivedMaterialProvider> provider;
-    // The host-provided trap stub (context.hpp TrapStub). When set, the safe
-    // keyed API establishes a setjmp checkpoint on the supplied context_t
-    // before entering the thunk, and any trap fires the stub (which longjmps
-    // to that checkpoint). When null, traps emit ud2 (the legacy default) and
-    // the safe API does NOT install a checkpoint — a trap is a hard fault.
+    // The host-provided trap stub (context.hpp TrapStub) the module's code was
+    // compiled with. The safe keyed API does NOT consult it to decide whether
+    // to recover: it establishes a setjmp checkpoint on the supplied context_t
+    // for every call (F181; a checkpoint the host had armed is saved and
+    // restored), so a trap that fires a stub longjmps back to it. Code
+    // compiled with ud2 trap sites (no stub) still faults hard on a trap.
     void* trap_stub = nullptr;
     // The globals block base (borrowed; the host owns the GlobalsBlock). Used
     // by hosts that seed globals; the keyed call APIs do not consult it
@@ -200,8 +212,10 @@ struct ModuleInstance : public std::enable_shared_from_this<ModuleInstance> {
 // physical_slots[logical_slot]) instead of raw entry_table[logical_slot]. For
 // a keyed module the host builds the record via build_module_dispatch_record
 // (Red 4) from a layout plan and stores it on the instance. Returns true on
-// success, false on a missing entry_table or zero counts. The record carries
-// NO route material (§3.3, §14.6).
+// success (idempotent: an already-assembled record is kept; an empty module
+// gets an all-zero identity record), false on a missing entry_table or a
+// Keyed instance (F130: a keyed instance never gets an identity record). It takes the same lock as the safe
+// API's lazy assembly. The record carries NO route material (§3.3, §14.6).
 bool assemble_identity_dispatch_record(ModuleInstance& inst);
 
 // ─── Red 8: the current keyed runtime TLS (§6.6, §10.3) ─────────────────────
@@ -217,10 +231,11 @@ struct ModuleInstance* ember_current_keyed_runtime() noexcept;
 // ─── Red 8: the logical callable identity for the keyed host boundary ──────
 // (§2.1, §9.8). A lightweight logical identity: the logical slot within the
 // module (the module is implied by the ModuleInstance the resolver is called
-// on). The abi_fingerprint is optional (0 = the resolver validates the route
-// against its domain's fingerprint, which is the canonical classifier, not a
-// machine fingerprint — §7.1, §14.6). A physical dispatch index is NEVER
-// stored here (§2.3, §4.6).
+// on). The abi_fingerprint is optional: 0 = the resolver validates the route
+// against its domain's fingerprint (the canonical classifier, not a machine
+// fingerprint — §7.1, §14.6); a non-zero value must equal the route's
+// abi_fingerprint or the resolver refuses (F58). A physical dispatch index is
+// NEVER stored here (§2.3, §4.6).
 struct LogicalCallableId {
     uint32_t logical_slot = 0;
     uint64_t abi_fingerprint = 0;  // optional; 0 = let the route's domain own it

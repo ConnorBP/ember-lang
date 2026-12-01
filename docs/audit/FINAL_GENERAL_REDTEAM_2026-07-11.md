@@ -302,7 +302,7 @@ Or simply `if (em_len > file_size - EM_BUNDLE_FOOTER_SIZE)` (after confirming `f
 - **Per-local frame budget:** `MAX_FRAME_BYTES = 32 KB` check rejects huge locals before codegen. The confirmed `u8[65536]` SIGSEGV is fixed.
 - **Array length overflow:** `MAX_ARRAY_LEN = INT32_MAX/8` prevents `array_len * elem_size` from overflowing `int32_t`. `frame_byte_width` checks `t.array_len > MAX_ARRAY_LEN` and returns `INT64_MAX` (rejected by the budget check).
 - **Struct layout overflow:** `build_struct_layouts` checks `sz > INT32_MAX` and `off > INT32_MAX - sz`. Recursive struct references detected via the `active` set (cycle detection).
-- **Constexpr evaluation bounds:** `depth > 256` limit + `CE_MAX_TOTAL_ITERS` iteration budget. Prevents constexpr DoS.
+- **Constexpr evaluation bounds:** `depth > 256` limit + `CE_MAX_TOTAL_ITERS` iteration budget. Prevents constexpr DoS. **Correction (2026-11 audit, F107/F108):** these did not bound the work (each nested call got a fresh budget, so branching recursion was exponential); the shipped bound is one per-fold step budget (1e6 node/call steps) plus a per-compilation cap (8e6) and a nesting/stack bound, after which the call stays a runtime call.
 - **Type safety:** cast matrix, fn-handle provenance, no pointer forging — all verified safe in the prior `SECURITY_AUDIT_2026-07-11.md`.
 - **Break/continue scope:** `loop_depth`/`switch_depth` tracking rejects break/continue outside loops/switch.
 - **VERIFIED SAFE** except for G1 (no recursion depth limit in the AST walk) and G2 (no total frame budget).

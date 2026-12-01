@@ -1,0 +1,5 @@
+// Security audit F65: a retaining call inside an array literal element.
+global g: i64[] = [0];
+fn store(s: i64[]) -> i64 { g = s; return 0; }
+fn wrapper(s: i64[]) -> i64 { let w: i64[1] = [store(s)]; return w[0]; }
+fn main() -> i64 { let mut a: i64[4] = [1, 2, 3, 4]; wrapper(a[..]); return 0; }

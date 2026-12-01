@@ -43,11 +43,35 @@ case, the shipped safety boundary, and explicitly deferred mechanisms.
   only if its signature verifies against a trusted key). An empty/null keyring =
   DEV MODE (unsigned v1/v2/v3 accepted — the development convenience; a v4 module
   rejected with a clear error, since a v4 module IS signed and running it unverified
-  is worse than honest unsigned dev code). The CLI `--verify-em-key <path>` flag
-  opts in. A host that loads `.em` from an untrusted source WITHOUT a keyring is
+  is worse than honest unsigned dev code). **Correction (2026-12 audit, F138):**
+  an earlier revision of this paragraph named a CLI `--verify-em-key <path>`
+  flag; no such flag exists, and no shipped host (`ember_cli`, the bundler
+  stub, the bundler) fills the keyring. A host opts into signed-only mode by
+  passing a non-empty `EmVerifyPolicy` keyring itself (`src/em_loader.hpp`).
+  What `ember_cli` does control is raw native code (F90/F117): a script's
+  `link "x.em"` accepts by default only modules the loader re-emits and
+  validates (all-IR v5/v6); `--allow-raw-em` lets it load raw native code
+  (v1-v4, v5 `is_ir=0`), and `--link-any-path` lets the link path leave the
+  script's directory. `--load-em` / `pipe` modules are named by the operator
+  and keep the back-compat raw opt-in unless `--deny-raw-em` asks for the
+  secure default there too. Re-emitted IR is budget/depth-metered only when
+  the loading host passes `EmLoadPolicy::context_reg_guards = true` plus a
+  `trap_stub` (F124; `ember_cli` and the bundler stub do); with the default
+  policy a loaded IR module runs unmetered.
+  A host that loads `.em` from an untrusted source WITHOUT a keyring is
   loading a code-injection vector; a host that loads only signed `.em` with a
   trusted keyring gets cryptographic content authentication. This is the standard
   "signed native artifact" model (analogous to signed DLLs / signed firmware).
+  **This holds for IR modules too (2026-12 audit).** The v5/v6 re-emit removes
+  raw native code and validates every direct frame and globals access, but it
+  is not a memory-safety verifier for hostile IR: it does not track pointer
+  provenance (a `FieldAddr` / frame-based `IndexAddr` to the saved fp/lr
+  followed by a `StoreAddr` redirects the return, reproduced on AArch64), and
+  it does not require a `BoundsCheck` before an `IndexAddr`. A script `link`
+  of an unsigned module, the `ember_cli` default above, therefore runs that
+  module's author's code with host privileges. Link only modules you trust.
+  Only raw-x86 v4 modules can be signed today; signed-only mode rejects every
+  v5/v6 module (see `docs/audit/BACKLOG_2026-12-01.md`, D1).
 
 ## 2. Execution entry point & non-local abort mechanism
 
@@ -64,6 +88,39 @@ pattern in its own safe-call API. A trap stub records the reason and performs
 checkpoint; a nested checkpoint stack and a core safe-call wrapper remain
 deferred. Calling trap-capable code through a raw thunk without a checkpoint
 is not recoverable.
+
+**Every guard is opt-in for library hosts.** A default-constructed
+`CodeGenCtx` emits no budget or depth checks, no trap stub (a trap site
+executes `ud2`/`udf`, i.e. SIGILL / process death) and no call-target guard
+(Section 7a). `CodeGenCtx::safe_defaults()` turns on ONLY the budget and depth
+checks. A host compiling untrusted scripts needs all of:
+
+1. `trap_stub` plus `trap_ctx` (or `use_context_reg`), so a trap reaches the
+   host instead of executing `ud2`;
+2. `safe_defaults()` (budget + depth checks) and real `context_t` budget /
+   `max_call_depth` values;
+3. the function-reference allowlist: `build_fn_allowlist(...)` kept alive for
+   the module's lifetime, with `fn_allowlist_base` / `fn_slot_count` set;
+4. typed `globals_offsets` for aggregate globals;
+5. every entry call made through `ember_call_*` under a host checkpoint
+   (`has_checkpoint` + `__builtin_setjmp`), as described above.
+
+`ember_cli` wires all of these; the minimal example hosts in `examples/` do
+not necessarily, so do not copy their setup for untrusted input.
+
+**The RSS failsafe is not a trap (F101).** Separately from the recoverable
+traps above, `safety::check_memory_limit()` (`src/safety.hpp`) runs from
+`alloc_executable` (finalize, hot reload, call_raw stubs), the pass pipeline
+and GC heap growth (every ~64 MiB of live bytes, so a script allocating
+through `gc_new` reaches it). When process RSS has grown by more than
+`safety::memory_limit_kb()` (default 2 GiB) since its baseline it prints a
+diagnostic and calls `std::abort()`: process death, no unwind, no
+checkpoint. The baseline is the RSS at the first check, or at the last
+`set_memory_limit_kb()` call, which re-baselines; the limit is
+process-global (shared by every engine) and `set_memory_limit_kb(0)`
+disables it. An embedder that must never be killed by it, or whose own
+memory may legitimately grow by more than the limit while ember is loaded,
+sets 0 or a host-sized value at startup (`BINDING_API.md`).
 - **Trap during a native call made from script** (host code called by
   script itself faults or throws a real C++ exception): this is
   outside ember's control by definition (Section 1, native code is trusted)
@@ -94,7 +151,35 @@ is not recoverable.
   (`sw->cases.size()`), and `for` init/step expressions. Trusted native
   BODY execution time is intentionally OUTSIDE the unit (a single `nap()`
   returning under budget is intended, not a counter-example): only the JIT
-  call-site setup and in-script lowering are charged. This is a coarse
+  call-site setup and in-script lowering are charged. **Amendment (2026-12,
+  R18):** garbage-collection work a script triggers through a native
+  (`gc_collect`, or the collect-before-alloc of `gc_new` / a GC lambda env)
+  IS charged: `ext_gc` subtracts the collection's work (live objects + root
+  slots + trace candidates) from the METERED context's `budget_remaining`,
+  saturating at 0. The metered context is the one GC-attached on the calling
+  thread (`gc_attach_context`), else `ember::tls_worker_context` (a
+  `thread_spawn` worker's context, in-context or keyed, or one a host
+  declared for metering only). On the JIT backends the next budget check (function entry
+  or loop back-edge) traps `BudgetExceeded`; collection work never traps
+  mid-native there, so straight-line code after the native runs until that
+  check. The ThinIR interpreter (WASM) re-checks right after a native returns
+  and traps `BudgetExceeded` there when the native left the budget at
+  `<= 0`. **Round 3 (RC58):** once `budget_remaining <= 0`, `ext_gc` REFUSES
+  further script collections: `gc_collect()` returns 0 without walking
+  anything and the collect-before-alloc is skipped (the allocation still
+  proceeds). With a metered context, collector work done for a script is
+  therefore bounded, per budget refill, by its budget plus the one cycle that
+  crossed zero. **With no metered context** (no attachment on that thread and
+  no `tls_worker_context`) script collections are neither charged nor
+  refused: collector work is unmetered, so a host running untrusted scripts
+  must attach (or at least declare) the context it calls them with.
+  `ember_cli` does so on every script-running path (round 3b: `pipe`, `live`
+  and `run --load-em` used to run collections unmetered). Code with no
+  budget checks at all (a raw `.em` built without context-register guards)
+  never traps, so once collection work has used up its per-call budget its
+  later collections are refused and its heap grows until the RSS failsafe. The host API
+  `ext_gc::gc_collect()` is never metered. See `MEMORY_AND_GC.md`
+  ("Collection is budget-metered"). This is a coarse
   static cost model, not a cycle or exact instruction count. The charge
   saturates at `INT32_MAX` via `cost_add`; a large legal function can never
   truncate into a negative or small `imm32` charge.
@@ -190,6 +275,41 @@ is not recoverable.
   try to guarantee correctness if the depth limit itself is set
   absurdly high relative to actual stack size - that's a host
   misconfiguration, not an ember bug).
+- **Embedder requirement: the stack must hold `max_call_depth` frames
+  (FX17/RC54).** The depth counter bounds the NUMBER of nested calls, not
+  their bytes. Every backend caps one function's frame at
+  `THIN_MAX_FRAME_BYTES` (128 KiB), so one script frame plus call overhead
+  can take up to `kHostScriptFrameBoundBytes` (132 KiB, `src/lifecycle.hpp`).
+  A process main thread holds only ~60 such frames on 8 MiB (macOS/Linux)
+  and ~5 on 1 MiB (Windows), far below `DEFAULT_MAX_CALL_DEPTH` (512): a
+  script recursing with large frames then overruns the native stack and the
+  HOST dies (SIGSEGV / access violation) before the StackOverflow trap. A
+  host that runs untrusted scripts must therefore do one of:
+  1. run script calls on a thread whose stack is at least
+     `host_script_stack_bytes(max_call_depth)` (`ember_cli` runs its whole
+     command, and its `--tick` loop, on such a lazily committed stack: 512
+     frames ≈ 66 MiB + 16 MiB reserve; `game_host` runs its whole host on
+     one too); or
+  2. set `max_call_depth = host_stack_depth_limit()` on the thread that
+     makes the call, right before it (it reads that thread's real remaining
+     stack, keeps 256 KiB for natives, and never returns less than 2).
+     `game_host` also does this before every call as the fallback for when
+     its big-stack thread cannot be created; on its own, on an 8 MiB main
+     thread, it cuts the depth from 512 to ~57, so ordinary small-frame
+     recursion deeper than that traps (R3-1).
+  The worst-case bound is pessimistic (typical frames are tiny), so option 2
+  on a small thread (a DAW's audio thread, 512 KiB-1 MiB) cuts the depth to
+  a handful of calls; a byte-based prologue stack check (TC43, a
+  `context_t::stack_limit` field) is the planned general fix. Coroutine and
+  `thread_spawn` bodies run on a fixed 64 MiB lazily committed stack
+  reservation (`ext_coroutine` / `ext_thread`), not one sized from
+  `max_call_depth`; their depth is clamped to what that reservation holds at
+  the worst-case frame bound (`THIN_MAX_FRAME_BYTES` + 4 KiB = 132 KiB per
+  call, 256 KiB kept for natives): at most (64 MiB - 256 KiB) / 132 KiB =
+  494 frames, below the default 512 (a coroutine counts from its entry
+  depth). Raw guard-free code
+  (`ember bundle`, raw `.em` records) has no depth check at all and is
+  trusted by definition.
 - **Exhaustion behavior**: same shared-trap/non-local-unwind pattern
   as Section 3. A non-local trap necessarily skips decrement instructions
   on abandoned frames. Before a later outer entry, the host must call
@@ -244,6 +364,18 @@ Summary of the safety-relevant policy decisions:
   already expressible today by registering the sensitive natives on a
   separate `engine_t` instance used only for the trusted module's
   compilation, no new mechanism required (YAGNI).
+- **Who grants it: the operator, never the script.** `PERM_FFI` unlocks
+  more than I/O: it also gates `call_raw`, `make_executable` and
+  `free_executable_ptr`, i.e. running raw native code. A host must derive it
+  from its own configuration (`ember_cli run --ffi`, `ember bundle
+  --permissions ffi`), never from script or file content. `ember test`
+  reads per-file directives (`// flags: --ffi`), so it honours that
+  permission-widening header only when the operator passes
+  `--trust-test-flags` (RV16); without it such a file is reported `not ok`
+  and is not run. Non-widening directives (`// flags: --gc-env`,
+  `// expect-trap:`) stay automatic. `tests/run_lang_tests.sh` honours the
+  header unconditionally because it only ever runs the repository's own
+  `tests/lang` corpus, the same trust level as the script itself.
 - **Unregistered function name called from script**: ordinary compile
   error ("unknown function"), unrelated to permissions - not to be
   confused with a permission failure in error messages (different
@@ -290,43 +422,109 @@ script can carry an i64 around and later use it as a call target. The
 i64-as-call-target surface (the i64-as-call-target vector the safety writeup names)
 gets two guards, one at each layer:
 
-- **Compile-time first line** (sema, `src/sema.cpp`): i64 ↔ fn
-  assignment is forbidden either direction — a script cannot forge a fn
-  handle by writing an arbitrary i64 into a `fn`-typed slot. A `&fn`
-  handle is the only way to produce a fn-typed value; a native that
-  returns `fn` (the `register_routine`-style shape) is the other trusted
-  source.
-- **Runtime last line** (codegen, `src/codegen.cpp` `emit_call_target_guard`):
-  the JIT'd code validates the handle against a host-built bitset
-  **allowlist** before indexing the dispatch table.
+- **Compile-time first line** (sema, `src/sema.cpp`): sema is meant to reject
+  every integer -> `fn` conversion (assignment, integer literals, arithmetic
+  and compound assignment on handles, integer arguments to `fn` parameters) so
+  that `&fn` (and a native that returns `fn`, the `register_routine`-style
+  shape) are the only sources of a fn-typed value. Earlier releases accepted
+  several of these forms (for example `let h: fn = 5;` and `h + 1`); since
+  the 2026-11 audit (K1) sema enforces them: no integer -> handle conversion
+  or arithmetic, and no zero-initialized handle (a fn handle or lambda, also
+  inside a struct or array, must be explicitly initialized; a zero-filled
+  handle would be slot 0). Keep treating the type rule as defense in depth
+  next to the runtime guard.
+- **Runtime last line** (codegen, `src/codegen.cpp` `emit_call_target_guard`,
+  and the ThinIR lowering/emitters): **when the host configures an allowlist**,
+  the JIT'd code validates the handle against that host-built bitset before
+  indexing the dispatch table.
 
 > **Call-target provenance (Tier 2).** A first-class function handle is an
-> i64 = dispatch-table slot index. At every indirect call site (`handle(args)`),
-> the JIT'd code validates the handle against a host-built bitset allowlist
-> (one bit per registered script-fn slot, set by sema at compile time) before
-> indexing the dispatch table. A handle that is out of range or whose bit is
-> clear traps via `emit_trap(BadCallTarget)` (longjmp to the host-managed
-> checkpoint). The JIT'd code never executes `call rax` / `call [table + h*8]`
-> with an unvalidated script-supplied i64. This is the runtime backstop for
-> the V2 ("i64-as-call-target") surface that first-class function references
-> open; the type-level rule (no i64-to-fn assignment) is the compile-time
-> first line, the bitset guard is the runtime last line.
+> i64 = dispatch-table slot index. When the host has configured an allowlist
+> (`CodeGenCtx::fn_allowlist_base` / `fn_slot_count`, from
+> `build_fn_allowlist`), every indirect call site (`handle(args)`) validates
+> the handle against that bitset (one bit per registered script-fn slot)
+> before indexing the dispatch table; a handle that is out of range or whose
+> bit is clear traps via `emit_trap(BadCallTarget)`. **With the default
+> `CodeGenCtx` (no allowlist) no guard is emitted and the indirect call
+> indexes the dispatch table with the unvalidated handle** — the script, not
+> the host, decides whether `&f` / `fn` values appear, so a host compiling
+> untrusted source must always configure the allowlist (`ember_cli`, the
+> `.em` loader, `ember_wasm`, `game_host`, `vst_dsp_harness` and the VST3
+> processor do). The type-level rule is the compile-time first line; the
+> configured bitset guard is the runtime last line. The two paths that
+> serialize native code for ANOTHER process (`ember_cli emit-em` raw records
+> and `ember bundle`) deliberately leave it unset: the guard bakes the
+> allowlist's process-local address, which has no relocation, so their raw
+> (trusted, guard-free) code carries no call-target guard. A v5 IR record
+> is re-emitted by the loading process with that process's own allowlist.
 
 `BadCallTarget` is a `TrapReason` (`src/context.hpp`) routed through the
 same shared unwind as every other trap (Section 7 / Section 2). The allowlist
 is built by `build_fn_allowlist(script_slots, slot_count)` in
 `src/codegen.hpp`; the host pins its `.data()` base for the module's
 lifetime and sets `CodeGenCtx::fn_allowlist_base` / `fn_slot_count` before
-compiling. The guard is a **no-op (zero emitted)** when no allowlist is
-configured (`fn_slot_count == 0`), so every existing module that doesn't use
-function refs pays nothing. See `examples/function_refs_test.cpp` (ctest
+compiling. The guard is **not emitted at all** when no allowlist is configured
+(`fn_slot_count == 0`): that is fail-OPEN, safe only for trusted scripts.
+See `examples/function_refs_test.cpp` (ctest
 target `function_refs`) for the out-of-range and in-range-unregistered
 handle trap tests. Two open items are documented at `../ROADMAP.md` Tier 2:
-the **bare-`fn` signature hole** (a `fn`-typed param with no recorded sig
-does not type-check args — a type-soundness hole, not a sandbox violation;
-the guard still validates the handle, the called code still obeys all
-budgets/bounds) and **cross-module handles** (deferred to v2+; the allowlist
-is per-module).
+the **bare-`fn` signature hole** and **cross-module handles** (deferred to
+v2+; the allowlist is per-module).
+
+> **CORRECTED (2026-11 audit F1/F4/F27).** Earlier text here and in
+> `TYPE_SYSTEM.md`, `../ROADMAP.md`, `../planning/plan_FUNCTION_REFS.md`,
+> `../planning/v1.0_INTEGRATION_NOTES.md` and the 2026-07 audit reports
+> called the bare-`fn` hole "a type-soundness hole, not a sandbox
+> violation". It was a sandbox violation on every backend: slice bounds come
+> from the caller's unchecked `{ptr,len}` words, so a mismatched call forged
+> slices and struct pointers and leaked pointers.
+
+The bare-`fn` hole (a `fn`-typed slot with
+no recorded signature does not check its callee's signature) is NOT merely a
+type-soundness issue: the allowlist guard validates only the slot, so an
+arity or layout mismatch on a slice, struct, lambda or handle argument or a
+struct return hands the callee forged `{ptr,len}` / env / hidden-result
+pointers. Sema rejects those shapes (K1): a handle may be coerced
+into a bare `fn` only when its recorded signature is scalar-safe (at most 4
+params, each a plain integer/bool/float, and a plain integer/bool/float or
+void return; never a lambda), and a call through a bare `fn` passes at most 4
+plain scalar args. These rules keep slices, structs, lambdas and handles from
+crossing an unchecked call; they do not make a residual arity/type mismatch
+harmless: the callee still reads whatever its argument registers hold (wrong
+values, possibly stale register contents), so do not rely on bare `fn` for
+anything a script must not observe.
+
+The K1 rule set, as sema enforces it after the 2026-11 audit and its repair
+round:
+
+- **Bare vs recorded.** A bare `fn` and a recorded `fn(Args) -> Ret` are
+  distinct types (`Type::same` is exact); coercion into bare `fn` is allowed
+  only for the scalar-safe shapes above. A 16-byte lambda `{slot, env}` and an
+  8-byte fn handle are never interchangeable.
+- **Signature-less exports.** A handle to, or a call of, a `.em` export with
+  no recorded signature (a v1 module) is rejected.
+- **No callables across modules.** An intra-module fn handle is a slot in its
+  own module's dispatch table and a lambda env points into its creating frame,
+  so no fn handle or lambda (bare, recorded, inside an aggregate, or as a
+  return value) may cross a module boundary: a cross-module call or `&mod::fn`
+  whose signature holds one is a compile error.
+- **Qualified lookups.** A direct call or `&f` takes its dispatch slot from the
+  `FuncDecl` it is type-checked against (`Ns::f` and `f` no longer collide in
+  the host's bare-name slot map); a name the host slot map knows but the
+  module does not declare is an error, never an unchecked call.
+- **Reserved names.** Function and parameter names starting with `__` are
+  reserved for compiler-generated entities (`__lambda_N` bodies, the hidden
+  `__env` parameter), so a user declaration cannot impersonate them.
+- **Escaping lambdas.** When a lambda that may carry a capture environment
+  escapes its creating frame (returned, stored in a global, passed to a
+  retaining or opaque callee), sema marks the function
+  (`FuncDecl::lambda_env_escapes`) and every backend refuses to compile it
+  unless GC lambda environments are on (`CodeGenCtx::use_gc_env`); a by-ref
+  capturing lambda never escapes.
+- **Interpreter runtime check (WASM).** The ThinIR interpreter additionally
+  compares an indirect call site's argument word layout with the callee's
+  declared parameters and traps `BadCallTarget` on a mismatch, so a forged or
+  mismatched handle cannot reinterpret slice / struct words there.
 
 ## 8. What is explicitly NOT checked (documented gaps, not oversights)
 
@@ -424,3 +622,21 @@ in-context multithreaded execution (two ember-calling threads on one
 one-context-per-thread, not in-context threading. The sync-queue primitives
 in `extensions/sync/` coordinate on host-owned shared state under the U2
 contract; they do not remove the one-context-per-thread rule.
+
+**Legacy coroutines and workers (2026-12, F68 / F93 / F96).**
+
+- A suspended legacy (identity-mode) coroutine and an unjoined `thread_spawn`
+  worker keep running script code after the outer call that created them
+  returned, so each holds a `HotReloadExternalPins` pin
+  (`src/hot_reload_domain.hpp`) for its whole lifetime. Every
+  `HotReloadDomain` treats an active pin like an execution guard: a page
+  retired after the pin was taken stays retired (it is not freed by
+  `reclaim()` / `quiesce()`) until the pin is released. A long-lived
+  suspended coroutine therefore pins every later retirement and a reload
+  eventually fails closed at the retired-page cap. Reset coroutines and join
+  workers before expecting reclaim or shutdown to free code.
+- Coroutine natives work only on the thread that called `coroutine_init`
+  (the store's owner). On any other thread `coroutine_start` /
+  `coroutine_next` / `coroutine_done` return 0 without touching the store,
+  so a worker thread cannot unmap a running coroutine stack or block on the
+  owner's mutex.

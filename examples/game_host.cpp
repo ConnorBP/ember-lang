@@ -30,6 +30,7 @@
 
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -37,6 +38,18 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <functional>  // R3-1: run_on_script_stack bodies
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>   // R3-1: CreateThread with a reserved big stack
+#else
+#  include <pthread.h>   // R3-1: big-stack thread (pthread_attr_setstacksize)
+#endif
 
 using namespace ember;
 
@@ -71,6 +84,44 @@ static void     n_set_speed(float s) { g_speed = s; }
 static void     n_log(int64_t code) { g_last_log_code = int(code); }
 }
 
+// ---- the sandboxed host configuration (mirrors ember_cli) ----
+// Game mods (argv[1]) are UNTRUSTED scripts, so this reference embedding runs
+// them exactly like the CLI does (F123/F92): a trap stub + per-call
+// checkpoint (bounds/div/budget/depth traps become a reported error instead
+// of SIGILL/SIGSEGV process death), context-register budget + depth guards,
+// the registered-fn allowlist (forged fn handles trap instead of branching to
+// dispatch_base + 8*h), the typed, size-checked globals layout (aggregate
+// globals get their real size instead of 8 bytes each), and a K5 signature
+// check on every function the host calls through the fixed thunk.
+extern "C" void game_host_trap(context_t* ctx, int reason, const char* detail) {
+    if (ctx) {
+        ctx->last_trap = static_cast<TrapReason>(reason);
+        ctx->last_error = detail ? detail : "<no detail>";
+        if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
+    }
+    // Never return into JIT code: the trapped operation would execute.
+    std::fprintf(stderr, "game_host: unhandled trap (no checkpoint): %s\n", detail ? detail : "?");
+    std::abort();
+}
+
+static constexpr int64_t kGameCallBudget = 100000000;  // per host -> script call
+
+// Why compile_func + finalize produced no executable. The legacy compile_func
+// wrapper drops the structured failure reason, so on the ERROR path only it is
+// recomputed through the checked boundary (compile never allocates exec
+// memory; finalize does, so the extra compile leaks nothing).
+static std::string compile_fail_reason(const ember::FuncDecl& fn, const ember::CodeGenCtx& ctx,
+                                       const ember::CompiledFn& cf) {
+    if (!cf.bytes.empty()) return "alloc_executable failed";
+    try {
+        ember::CompileResult cr = ember::compile_func_checked(fn, ctx);
+        if (!cr.reason.empty()) return "compile failed: " + cr.reason;
+    } catch (const std::exception& e) {
+        return std::string("compile failed: ") + e.what();
+    }
+    return "compile produced no code";
+}
+
 // ---- compile a .ember file to a runnable module (mirrors ember_cli) ----
 struct GameModule {
     std::vector<CompiledFn> fns;
@@ -79,33 +130,131 @@ struct GameModule {
     std::unordered_map<std::string,int> slots;
     GlobalsBlock gb; std::vector<uint8_t> gbs;
     Program prog;
+    StructLayoutTable layouts;
+    // Baked by address into every call-target guard: lives as long as the code.
+    std::vector<uint8_t> fn_allowlist;
+    // The execution context every host call runs on (budget/depth counters,
+    // trap checkpoint). JIT code reads it through the context register.
+    context_t ectx;
     std::vector<std::string> rodata;
     GameModule() : table(std::make_unique<DispatchTable>(0)) {}
+    ~GameModule() { for (auto& fn : fns) if (fn.exec) free_executable(fn.exec); }
 };
+
+// One CodeGenCtx recipe for the initial compile AND hot reloads, so the two
+// can never drift apart (the reload ctx used to be a second bare copy).
+static CodeGenCtx make_game_ctx(GameModule& m, const NativeTable& natives) {
+    CodeGenCtx ctx;
+    ctx.globals_base = m.gb.base;
+    ctx.globals_index = &m.gb.index;
+    ctx.globals_types = &m.gb.types;
+    ctx.globals_offsets = &m.gb.offsets;
+    ctx.dispatch_base = int64_t(m.table->base());
+    ctx.natives = &natives.natives;
+    ctx.script_slots = &m.slots;
+    ctx.structs = &m.layouts;
+    ctx.trap_stub = reinterpret_cast<void*>(&game_host_trap);
+    ctx.use_context_reg = true;
+    ctx.safe_defaults();
+    ctx.max_call_depth = m.ectx.max_call_depth;
+    ctx.fn_allowlist_base = int64_t(m.fn_allowlist.data());
+    ctx.fn_slot_count = int64_t(m.slots.size());
+    return ctx;
+}
 
 static std::unique_ptr<GameModule> compile_game(const std::string& src, const NativeTable& natives) {
     auto m = std::make_unique<GameModule>();
     auto lr = tokenize(src, "<game>"); if (!lr.ok) { std::fprintf(stderr, "lex: %s\n", lr.error.c_str()); return nullptr; }
     auto pr = parse(std::move(lr.toks)); if (!pr.ok) { std::fprintf(stderr, "parse: %s\n", pr.error.c_str()); return nullptr; }
     m->prog = std::move(pr.program);
-    int si=0; for (auto& fn : m->prog.funcs) { m->slots[fn.name]=si++; fn.slot=m->slots[fn.name]; }
+    m->slots = assign_script_slots(m->prog);   // qualified keys (F89)
     OpOverloadTable ov;  // game natives have no operator overloads
-    auto layouts = build_struct_layouts(m->prog); m->prog.string_xor_key = 0;
-    auto sr = sema(m->prog, natives.natives, m->slots, 0, &ov, &layouts);
+    m->layouts = build_struct_layouts(m->prog); m->prog.string_xor_key = 0;
+    auto sr = sema(m->prog, natives.natives, m->slots, 0, &ov, &m->layouts);
     if (!sr.ok) { std::fprintf(stderr, "sema:\n"); for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str()); return nullptr; }
-    m->gbs.assign(m->prog.globals.size()*8, 0); m->gb.base = int64_t(m->gbs.data());
-    { uint32_t gi=0; for (auto& g : m->prog.globals) { m->gb.index[g.name]=gi++; m->gb.types[g.name]=g.ty.get(); } }
-    g_globals_for_codegen = &m->gb;
-    eval_global_initializers(m->prog, GlobalInitCtx{m->gbs, m->gb.index, m->gb.types});  // v1.0: seed const global inits
+    // K5: every function the host will call through ember_call_void.
+    for (const char* ann : {"entry", "on_tick", "event"}) {
+        for (const auto& af : get_annotated_functions(m->prog, ann)) {
+            std::string why;
+            if (!host_signature_ok(af, HostThunk::Void, &why)) {
+                std::fprintf(stderr, "game_host: @%s function '%s' cannot be called by the host: %s\n",
+                             ann, af.name.c_str(), why.c_str());
+                return nullptr;
+            }
+        }
+    }
+    // K6: the typed, overflow-checked layout (was globals.size()*8 with no
+    // offsets, so an aggregate global indexed far past an 8-byte slot).
+    HostGlobalsLayout L;
+    { std::string lerr;
+      if (!compute_host_globals_layout(m->prog, m->layouts, L, &lerr)) {
+          std::fprintf(stderr, "game_host: %s\n", lerr.c_str()); return nullptr; } }
+    m->gbs.assign(size_t(L.total_size), 0); m->gb.base = int64_t(m->gbs.data());
+    { std::string rerr;   // bare + `Ns::` keys, never overwriting (K6)
+      if (!register_host_globals(m->prog, L, m->gb, &rerr)) {
+          std::fprintf(stderr, "game_host: %s\n", rerr.c_str()); return nullptr; } }
+    g_globals_for_codegen = nullptr;   // typed offsets are wired through the ctx
+    {
+        GlobalInitCtx gic{m->gbs, m->gb.index, m->gb.types};   // v1.0: seed const global inits
+        gic.offsets = &m->gb.offsets; gic.sizes = &m->gb.sizes;
+        gic.backing_offsets = &L.backing_offsets; gic.structs = &m->layouts;
+        eval_global_initializers(m->prog, gic);
+    }
     m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
-    CodeGenCtx ctx; ctx.globals_base=m->gb.base; ctx.dispatch_base=int64_t(m->table->base());
-    ctx.natives=&natives.natives; ctx.script_slots=&m->slots; ctx.structs=&layouts;
-    for (auto& fn : m->prog.funcs) { auto cf=compile_func(fn,ctx); finalize(cf); m->table->set(fn.slot,cf.entry); m->fns.push_back(std::move(cf)); }
+    m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
+    CodeGenCtx ctx = make_game_ctx(*m, natives);
+    try {
+        for (auto& fn : m->prog.funcs) {
+            auto cf = compile_func(fn, ctx);
+            if (!finalize(cf) || !cf.entry) {
+                std::fprintf(stderr, "game_host: %s for %s\n",
+                             compile_fail_reason(fn, ctx, cf).c_str(), fn.name.c_str());
+                if (cf.exec) free_executable(cf.exec);
+                return nullptr;
+            }
+            m->table->set(fn.slot, cf.entry);
+            m->fns.push_back(std::move(cf));
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "game_host: compile error: %s\n", e.what());
+        return nullptr;
+    }
     return m;
 }
-static int64_t call_void(GameModule& m, const std::string& fn) {
+
+// Call a script function by SLOT through the context-aware thunk under a
+// trap checkpoint with a fresh budget. Returns false on a trap (reported) or
+// a missing entry; the host then skips that callback instead of dying.
+static bool call_script(GameModule& m, int slot, int64_t& out) {
     auto guard = m.reload_domain.guard();
-    void* e = m.table->get(m.slots[fn]); using F=int64_t(*)(); return reinterpret_cast<F>(e)();
+    void* e = m.table->get(slot);
+    if (!e) return false;
+    context_t& c = m.ectx;
+    c.reset_for_call();
+    c.budget_remaining = kGameCallBudget;
+    // FX17 / R3-1: the depth limit must fit the stack this call really runs
+    // on, or deep recursion overruns it before the StackOverflow trap (was
+    // SIGSEGV 139). main() runs the whole host on a stack sized for
+    // DEFAULT_MAX_CALL_DEPTH worst-case frames (run_on_script_stack), so this
+    // returns the full 512 there; it only clamps (to ~60 on an 8 MiB main
+    // thread) when that thread could not be created. See src/lifecycle.hpp.
+    c.max_call_depth = host_stack_depth_limit(DEFAULT_MAX_CALL_DEPTH);
+    c.has_checkpoint = true;
+    if (EMBER_SETJMP(c.checkpoint)) {
+        c.has_checkpoint = false;
+        std::fprintf(stderr, "game_host: script trap: %s (%s)\n", c.last_error.c_str(),
+                     trap_reason_str(c.last_trap));
+        c.reset_for_call();
+        return false;
+    }
+    out = ember_call_void(e, &c);
+    c.has_checkpoint = false;
+    return true;
+}
+static int64_t call_void(GameModule& m, int slot) {
+    int64_t r = 0;
+    if (!call_script(m, slot, r)) return 0;
+    return r;
 }
 
 static std::string read_file(const std::string& path) {
@@ -113,7 +262,64 @@ static std::string read_file(const std::string& path) {
     std::stringstream ss; ss << f.rdbuf(); return ss.str();
 }
 
+// ---- R3-1: a stack that holds the whole call-depth limit ----
+// The depth counter is the only guard against script recursion, and every
+// backend caps one frame at THIN_MAX_FRAME_BYTES, so DEFAULT_MAX_CALL_DEPTH
+// (512) needs host_script_stack_bytes(512) (~82 MiB, reserved and committed
+// lazily) of real stack. The process main thread (8 MiB macOS/Linux, 1 MiB
+// Windows) holds ~60 / ~5 worst-case frames, so clamping on it (the FX17
+// fix) made ordinary small-frame recursion past depth ~57 trap. Like
+// ember_cli (RC54), the whole host - compile, every call_script, the hot
+// reload - runs on one joined big-stack thread; if it cannot be created,
+// body() runs on the calling thread and call_script's host_stack_depth_limit
+// clamps the depth to that smaller stack. (Same code as ember_cli's
+// cli_run_on_big_stack; kept per host rather than in src/lifecycle.hpp so the
+// public header does not pull <windows.h> into every engine TU.)
+static constexpr size_t kGameScriptStackBytes = host_script_stack_bytes(DEFAULT_MAX_CALL_DEPTH);
+#if defined(_WIN32)
+static DWORD WINAPI script_stack_proc(LPVOID p) {
+    (*static_cast<const std::function<void()>*>(p))();
+    return 0;
+}
+static void run_on_script_stack(const std::function<void()>& body) {
+    HANDLE h = CreateThread(nullptr, kGameScriptStackBytes, script_stack_proc,
+                            const_cast<std::function<void()>*>(&body),
+                            STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!h) { body(); return; }
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+}
+#else
+static void* script_stack_proc(void* p) {
+    (*static_cast<const std::function<void()>*>(p))();
+    return nullptr;
+}
+static void run_on_script_stack(const std::function<void()>& body) {
+    pthread_attr_t attr;
+    bool ran = false;
+    if (pthread_attr_init(&attr) == 0) {
+        pthread_t t;
+        if (pthread_attr_setstacksize(&attr, kGameScriptStackBytes) == 0 &&
+            pthread_create(&t, &attr, script_stack_proc,
+                           const_cast<std::function<void()>*>(&body)) == 0) {
+            pthread_join(t, nullptr);
+            ran = true;
+        }
+        pthread_attr_destroy(&attr);
+    }
+    if (!ran) body();
+}
+#endif
+
+static int game_main(int argc, char** argv);
+
 int main(int argc, char** argv) {
+    int rc = 1;
+    run_on_script_stack([&]() { rc = game_main(argc, argv); });
+    return rc;
+}
+
+static int game_main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a SIGSEGV skips flush-on-exit
     std::printf("=== ember v1.0 example game-engine integration ===\n");
 
@@ -157,7 +363,8 @@ int main(int argc, char** argv) {
     // ---- @entry: run once, must return >0 (stay loaded) + log(100) ----
     auto entry = get_entry_function(m->prog);
     ck(entry != nullptr, "@entry discovered");
-    int64_t entry_r = call_void(*m, entry->name);
+    if (!entry) { std::printf("\ngame_host integration: FAIL (no @entry)\n"); return 1; }
+    int64_t entry_r = call_void(*m, entry->slot);
     ck(entry_r > 0, "@entry returned >0 (stay loaded)");
     ck(g_last_log_code == 100, "@entry called log(100) (script->host signal works)");
 
@@ -165,7 +372,7 @@ int main(int argc, char** argv) {
     auto ticks = get_annotated_functions(m->prog, "@on_tick");
     ck(ticks.size() == 1, "@on_tick discovered (1 fn)");
     float x0_before = g_entities[0].x;
-    for (int f = 0; f < 5; ++f) for (auto& af : ticks) call_void(*m, af.name);
+    for (int f = 0; f < 5; ++f) for (auto& af : ticks) call_void(*m, af.slot);
     ck(g_entities[0].x == x0_before + 50.0f, "5 @on_tick frames moved entity[0] by +50 (10/frame)");
     ck(g_entities[2].x == 2.0f + 50.0f, "entity[2] moved by +50 too (script iterated all entities)");
 
@@ -174,27 +381,26 @@ int main(int argc, char** argv) {
     auto handlers = get_event_handlers(m->prog, "player_input");
     ck(handlers.size() == 1, "@event(\"player_input\") discovered (1 handler)");
     g_last_log_code = 0;
-    for (auto& af : handlers) call_void(*m, af.name);
+    for (auto& af : handlers) call_void(*m, af.slot);
     ck(g_last_log_code == 200, "@event called log(200)");
     // g_speed is host-owned now (set_speed native); @event doubled it 10->20.
     ck(g_speed == 20.0f, "@event doubled host speed 10->20 (via set_speed native)");
 
     // ---- hot reload mid-loop: reload `update` to move LEFT (x - speed*dt) ----
     // Build the codegen ctx matching the initial compile.
-    OpOverloadTable ov; auto layouts = build_struct_layouts(m->prog);
-    CodeGenCtx ctx; ctx.globals_base=m->gb.base; ctx.dispatch_base=int64_t(m->table->base());
-    ctx.natives=&natives.natives; ctx.script_slots=&m->slots; ctx.structs=&layouts;
+    OpOverloadTable ov;
+    CodeGenCtx ctx = make_game_ctx(*m, natives);   // same sandboxed recipe as the initial compile
     float x0_before_reload = g_entities[0].x;
     auto rr = reload_function(
         "fn update() -> i64 { let n : i64 = get_entity_count(); let dt : f32 = get_delta_time();"
         " let speed : f32 = get_speed(); let mut i : i64 = 0; while (i < n) { let x : f32 = get_entity_x(i);"
         " set_entity_x(i, x - speed * dt); i = i + 1; } return n; }\n",
-        m->prog, *m->table, m->reload_domain, ctx, natives.natives, &ov, &layouts);
+        m->prog, *m->table, m->reload_domain, ctx, natives.natives, &ov, &m->layouts);
     ck(rr.ok, "hot reload of `update` succeeded (mid-loop)");
     if (!rr.ok) std::printf("  [reload error] %s\n", rr.error.c_str());
     if (rr.ok) {
         // 5 more frames, now moving LEFT by 20*1 = 20/frame (speed is 20 after the event)
-        for (int f = 0; f < 5; ++f) for (auto& af : ticks) call_void(*m, af.name);
+        for (int f = 0; f < 5; ++f) for (auto& af : ticks) call_void(*m, af.slot);
         ck(g_entities[0].x == x0_before_reload - 100.0f, "post-reload: 5 frames moved entity[0] LEFT by 100 (20/frame, new body)");
         // The domain owns the retired page; the host retains only the new page.
         for (auto& fn : m->fns) if (fn.name == rr.new_fn.name) { fn.exec = nullptr; fn.entry = nullptr; }

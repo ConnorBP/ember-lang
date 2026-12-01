@@ -1,0 +1,8 @@
+// expect: 42
+// Security repair K1-NS-HANDLE: `&f` takes the slot of the TOP-LEVEL f
+// (script_slots is keyed by qualified name), so its signature must come from
+// the same fn. Sema used to pick the first FuncDecl with the bare name - the
+// earlier-declared N::f(s: i64[]) - and type the handle with a slice param.
+namespace N { fn f(s: i64[]) -> i64 { return 0; } }
+fn f(a: i64, b: i64) -> i64 { return a + b; }
+fn main() -> i64 { let h = &f; return h(40, 2); }

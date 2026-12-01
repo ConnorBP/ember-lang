@@ -160,6 +160,22 @@ Do not load an entry before entering the guard, retain it after leaving the
 guard, or invoke a raw cached pointer later. Such pointers are unsupported and
 may refer to a reclaimed page.
 
+**Legacy coroutines and workers hold external pins (2026-12, F68).** Two
+identity-mode extensions keep running script code after the outer call that
+created them returned, without knowing any domain: a suspended coroutine
+(`ext_coroutine`, return addresses into its code on its private stack) and an
+unjoined `thread_spawn` worker (`ext_thread`, which runs its cached entry
+whenever it gets the context mutex). Each takes a process-wide
+`HotReloadExternalPins` pin (`src/hot_reload_domain.hpp`) before resolving its
+entry and holds it for its whole lifetime. Every domain treats an active pin
+like an execution guard: a page retired AFTER the pin was taken is not freed by
+`reclaim()` or `quiesce()` while the pin is active (`quiesce()` waits up to its
+30-second timeout, reports the pages it could not free, and frees only the safe
+ones). A long-lived suspended coroutine therefore pins every later retirement,
+and reloads eventually fail closed at the retired-page cap. Reset coroutines
+(host API `ext_coroutine::coroutine_reset()`) and join workers before expecting reclaim or shutdown to
+free code.
+
 ## 5. Epoch reclamation API
 
 `HotReloadDomain` is a small host-owned domain; normally it is stored beside the
@@ -212,4 +228,6 @@ change globals or declarations beyond the replacement function body.
 4. After success, remove the replaced page from caller-owned `CompiledFn`
    bookkeeping; consume `new_fn` as the new current page.
 5. Use `reclaim()` or `quiesce()` to perform actual frees. At shutdown, stop new
-   calls, drain guards, quiesce the domain, then free current pages/table state.
+   calls, drain guards, reset suspended coroutines and join `thread_spawn`
+   workers (their external pins keep later-retired pages alive, Section 4),
+   quiesce the domain, then free current pages/table state.

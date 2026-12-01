@@ -1,0 +1,8 @@
+// conc R7 (K5): thread_join returns the worker's i64 result register; a worker
+// returning f64 (or void) left garbage there. thread_spawn's handle parameter
+// is exactly fn(i64) -> i64, so this is a compile error.
+fn r(a: i64) -> f64 { return 2.5; }
+fn main() -> i64 {
+    let t: i64 = thread_spawn(&r, 5);
+    return thread_join(t);
+}

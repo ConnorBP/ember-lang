@@ -1,0 +1,13 @@
+// expect-error: cannot pass a slice derived from a stack local to a lambda call
+// Security round 2 (RC44): a view of a LOCAL fixed array passed to a lambda
+// whose body retains it (through keep) escaped into a global; the next call
+// reads a dead frame (stack use-after-return).
+global gsl: u8[] = [122, 122];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn lit() -> i64 {
+    let a: u8[4] = [65, 65, 65, 65];
+    let l = fn(s: u8[]) -> i64 { return keep(s); };
+    l(a[..]);
+    return 0;
+}
+fn main() -> i64 { lit(); return gsl[0] as i64; }

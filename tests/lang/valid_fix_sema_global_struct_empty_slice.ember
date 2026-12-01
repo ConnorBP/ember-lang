@@ -1,0 +1,12 @@
+// expect: 12
+// Security repair K2-SEMA-GLOBAL-AGG-DECL: an embedded slice field of a global
+// struct literal may be written as the empty string literal (the empty slice,
+// exactly what the load-time initializer leaves in the block); a non-empty
+// literal is still rejected (no backing storage for it in the block).
+struct S { n: i64; s: u8[]; m: i64; }
+global gs: S = S { n: 1, s: "", m: 2 };
+fn main() -> i64 {
+    let mut c: i64 = 0;
+    for (b in gs.s) { c = c + 100; }
+    return gs.n * 10 + gs.m + c;
+}

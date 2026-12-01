@@ -1,0 +1,6 @@
+// Unbounded script recursion must end in a RECOVERABLE trap (StackOverflow
+// from the call-depth guard), never a host crash. Natively the JIT's depth
+// guard traps; in the WASM interpreter each script call nests host C++ (and
+// V8) frames, so the driver enables the same guard (examples/ember_wasm.cpp).
+fn f(n: i64) -> i64 { return f(n + 1) + 1; }
+fn main() -> i64 { return f(0); }

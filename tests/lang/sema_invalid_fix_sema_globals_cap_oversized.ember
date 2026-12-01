@@ -1,0 +1,4 @@
+// Security repair K6: a single global larger than INT32_MAX bytes made the
+// size helper return "unknown", which the 64 MiB budget counted as 8 bytes.
+global g: i64[268435456] = g;
+fn main() -> i64 { return 0; }

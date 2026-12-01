@@ -1,0 +1,12 @@
+// runtime_trap_fix_passes_bounds_elim_bound_too_big — F105 (bounds-elim
+// negative): the loop bound (5) exceeds the array length (4), so the
+// induction proof must NOT remove the BoundsCheck; a[4] must trap under
+// --passes bounds-elim as without passes.
+// expect-trap: bounds check
+fn fill(n: i64) -> i64 {
+    let mut a: i64[4] = [0, 0, 0, 0];
+    let mut i: i64 = 0;
+    while (i < 5) { a[i] = n; i = i + 1; }
+    return a[0];
+}
+fn main() -> i64 { return fill(1); }

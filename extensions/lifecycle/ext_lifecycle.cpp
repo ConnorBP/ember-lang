@@ -33,6 +33,7 @@
 #include "module_instance.hpp"   // Red 8: ModuleInstance, ember_current_keyed_runtime
 #include "key_provider.hpp"      // Red 8: DispatchKeyAdapter
 #include "runtime_extension_state.hpp" // Red 8: LifecycleRuntimeState
+#include <cstdint>
 #include <vector>
 #include <mutex>
 #include <new>
@@ -184,28 +185,87 @@ std::vector<Routine> host_routines_keyed(ModuleInstance& inst) {
 // assembly re-entry that only installs r14/r15 — so it MUST NOT be used here
 // (task constraint). Each routine's logical identity (the slot from &fn) is
 // retained; the entry is resolved at invocation, not cached at registration.
-int64_t lifecycle_tick_keyed(ModuleInstance& inst, context_t& ctx,
-                             const DispatchKeyAdapter& adapter) {
-    if (!inst.ext_state) return 0;
-    if (!inst.provider) return 0;
+//
+// TC77 / F183: lifecycle_tick_keyed_ex reports per-tick outcome counts
+// (ran / trapped / failed + the first trap reason) so a host can see routines
+// that trapped or were refused; the engine resets ctx after a trapped call
+// (reset_for_call wipes last_trap), so ctx alone cannot tell it. TC62 / K5:
+// the engine refuses (fail closed, before entry) any slot whose entry shape
+// was not recorded by the host or is not fn(i64) -> integer; such a routine
+// is counted as failed. See the KEYED HOST CONTRACT in ext_lifecycle.hpp.
+TickResult lifecycle_tick_keyed_with(ModuleInstance& inst, context_t& ctx,
+                                     const DispatchKeyAdapter& adapter,
+                                     KeyedSlotCallFn call, void* user) {
+    TickResult res;
+    if (!inst.ext_state) return res;
     auto routines = host_routines_keyed(inst);
-    int64_t sum = 0;
+    auto add_failed = [&res](size_t n) {
+        const uint64_t f = uint64_t(res.failed) + uint64_t(n);
+        res.failed = f > UINT32_MAX ? UINT32_MAX : uint32_t(f);
+    };
+    if (!inst.provider || !call) {
+        add_failed(routines.size());   // no route word can be derived: none entered
+        return res;
+    }
+    // F137/F183: accumulate with wrapping (two's-complement) arithmetic. The
+    // values are script-returned; a plain signed `sum += v` overflowed (UB in
+    // host code) for e.g. two routines returning INT64_MAX.
+    uint64_t sum = 0;
     for (const auto& r : routines) {
+        // The stored handle is a logical slot of THIS module only when it is
+        // in [0, UINT32_MAX]. register_routine's bare `fn` parameter also
+        // admits a cross-module handle (bit 63 | mod_id << 32 | slot) and the
+        // old uint32_t(r.slot) truncation aliased it onto the LOCAL slot with
+        // the same low 32 bits (a different function than the one the script
+        // named). Refuse it instead of entering anything.
+        if (r.slot < 0 || r.slot > int64_t(UINT32_MAX)) {
+            add_failed(1);
+            continue;
+        }
         // Re-resolve at invocation through the guarded core API (§12.4).
         // The logical slot r.slot is the routine's retained logical identity;
         // the core API derives the route word + resolves through the record +
         // establishes TLS/guard/checkpoint. r.data is the opaque arg.
-        auto cr = ember_call_keyed_i64_by_slot(inst, uint32_t(r.slot), ctx, r.data, adapter);
+        const KeyedSlotOutcome cr = call(inst, uint32_t(r.slot), ctx, r.data, adapter, user);
         if (cr.ok) {
-            sum += cr.value;
+            sum += static_cast<uint64_t>(cr.value);
+            if (res.ran < UINT32_MAX) ++res.ran;
+        } else if (cr.trapped) {
+            // The core API already cleaned up TLS/guard/checkpoint and reset
+            // ctx via reset_for_call. The trapped routine contributes 0 and
+            // the remaining routines still run — a single routine's trap does
+            // not abort the whole tick.
+            if (res.trapped == 0) res.first_trap = cr.trap;
+            if (res.trapped < UINT32_MAX) ++res.trapped;
+        } else {
+            add_failed(1);   // refused before entry (structured failure)
         }
-        // On a trapped routine (cr.trapped), the core API already cleaned up
-        // TLS/guard/checkpoint and reset ctx via reset_for_call. We skip the
-        // trapped routine's contribution (value 0) and continue ticking the
-        // remaining routines — a single routine's trap does not abort the
-        // whole tick (the structured CallResult lets us recover per-routine).
     }
-    return sum;
+    res.sum = static_cast<int64_t>(sum);
+    return res;
+}
+
+// The production per-routine call: the guarded core keyed-call API.
+static KeyedSlotOutcome engine_keyed_slot_call(ModuleInstance& inst, uint32_t logical_slot,
+                                               context_t& ctx, int64_t arg,
+                                               const DispatchKeyAdapter& adapter, void*) {
+    const CallResult cr = ember_call_keyed_i64_by_slot(inst, logical_slot, ctx, arg, adapter);
+    KeyedSlotOutcome o;
+    o.ok = cr.ok;
+    o.trapped = cr.trapped;
+    o.value = cr.value;
+    o.trap = cr.trap;
+    return o;
+}
+
+TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
+                                   const DispatchKeyAdapter& adapter) {
+    return lifecycle_tick_keyed_with(inst, ctx, adapter, &engine_keyed_slot_call, nullptr);
+}
+
+int64_t lifecycle_tick_keyed(ModuleInstance& inst, context_t& ctx,
+                             const DispatchKeyAdapter& adapter) {
+    return lifecycle_tick_keyed_ex(inst, ctx, adapter).sum;
 }
 
 } // namespace ember::ext_lifecycle

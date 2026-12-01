@@ -1,0 +1,11 @@
+// expect-error: assignment target is not addressable storage
+// Security round 2 (RC22): an element store into a fixed-array RVALUE
+// (`(c ? a : b)[1] = 50`) has no storage to land in. Lowering now fails
+// closed on it; sema rejects it with one diagnostic on every backend.
+fn main() -> i64 {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let mut b: i64[4] = [5, 6, 7, 8];
+    let c: bool = true;
+    (c ? a : b)[1] = 50;
+    return a[1] + b[1];
+}

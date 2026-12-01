@@ -1,0 +1,20 @@
+// Security repair K2-SEMA-RETAIN-ALIAS: the param is wrapped in a local struct
+// (field store) that is then stored into a global array element. The retain
+// analysis only matched `ga[1] = x` syntactically, so keep(a[..]) was accepted
+// and ga[1].s kept a pointer into main's frame.
+struct S { n: i64; s: i64[]; }
+global gsl: i64[] = [1, 2];
+fn zs() -> S { let r = S { n: 0, s: gsl }; return r; }
+global gz: S = zs();
+global ga: S[2] = [gz, gz];
+fn keep(x: i64[]) -> i64 {
+    let mut l: S = S { n: 1, s: gsl };
+    l.s = x;
+    ga[1] = l;
+    return 0;
+}
+fn main() -> i64 {
+    let a: i64[4] = [5, 5, 5, 5];
+    keep(a[..]);
+    return 0;
+}

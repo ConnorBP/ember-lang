@@ -16,6 +16,13 @@
 //     replacement's exact canonical ABI fingerprint, visibility, calling mode,
 //     and dispatch-domain membership match the existing route's domain
 //     identity (keyed_reload_preserves_topology).
+//   - TC63: single-function reload publishes ONLY at the physical slot the
+//     plan assigns to the requested logical slot. A route word that selects a
+//     different slot (a wrong provider, or a plan built with another
+//     derivation) is refused with nothing published - it never overwrites
+//     another callable of the same ABI class or the padding ordinal. (Before
+//     this, a wrong provider could publish over a different same-domain
+//     callable; the Red 10 wrong-provider case accepts either outcome.)
 //   - Publication + retirement are serialized atomically with guard enrollment
 //     via HotReloadDomain::publish_keyed_slot, which holds the domain mutex
 //     THROUGH the release-store. There is no window where a guard can enter
@@ -88,7 +95,8 @@ namespace {
 // reload publishes at the same keyed domain slot the build placed the callable
 // at. For a different provider the derivation yields a different (still
 // bounded, still in-domain) route word, exercising the §12.2 wrong-provider
-// safety contract.
+// safety contract; reload_keyed_function then refuses unless that word selects
+// the slot the plan assigned to the requested callable (TC63).
 uint64_t derive_transient_route_word(const std::array<uint8_t, 32>& material) noexcept {
     // The build folds its BuildKeyView through derive_route_word (pinned FNV-1a
     // 64-bit). Fold the provider's material through the SAME function so build
@@ -101,6 +109,15 @@ uint64_t derive_transient_route_word(const std::array<uint8_t, 32>& material) no
     // is the byte-for-byte-specified fold the plan §6.1 mandates: the adapter
     // "folds route output only after deriving 256-bit material", and the
     // route word is the 64-bit fold of that material.
+    //
+    // TC63 (open decision): this is the ImplicitKeyedLayoutV1::plan(manifest,
+    // BuildKeyView) derivation, NOT the safe keyed API's
+    // keyed_dispatch_route_word(adapter, module_id, version) (engine.cpp).
+    // A host that planned with the latter (plan_route_word) gets a different
+    // word here; reload_keyed_function then refuses (the selected slot does
+    // not serve the requested logical slot) instead of overwriting another
+    // callable. Unifying the derivations needs the Red 10 test's build to
+    // plan through keyed_dispatch_route_word as well.
     BuildKeyView view{material.data(), 8};
     return derive_route_word(view);
 }
@@ -333,6 +350,9 @@ KeyedReloadResult reload_keyed_function(
         return r;
     }
     const uint64_t route_word = derive_transient_route_word(*mat.value);
+    // TC73: the provider material is consumed; wipe this copy before any
+    // further work (every later return path runs after this point).
+    secure_zero(mat.value->data(), mat.value->size());
 
     // (3) Recompute the physical slot with the real route word.
     {
@@ -340,6 +360,40 @@ KeyedReloadResult reload_keyed_function(
         if (!compute_keyed_physical_slot(record, plan, req.logical_slot,
                                          route_word, physical_slot, err)) {
             r.error = err;
+            return r;
+        }
+    }
+
+    // TC63: never overwrite a DIFFERENT callable. The selected physical slot
+    // must be the plan entry that serves req.logical_slot. A route word that
+    // disagrees with the one the plan was built with (a wrong provider, or a
+    // host that planned through a different derivation - e.g. the safe keyed
+    // API's keyed_dispatch_route_word) selects another real entry or the
+    // padding ordinal of the same domain; publishing there would silently
+    // replace another function's code (same ABI class, so the descriptor
+    // check below cannot tell). Refuse instead: nothing is published and the
+    // epoch does not advance. This compares the plan's own public placement
+    // metadata, not a key.
+    if (physical_slot >= plan.physical_entries.size()) {
+        r.error = "keyed reload: plan physical_entries does not cover the selected slot";
+        return r;
+    }
+    {
+        const PhysicalEntry& pe = plan.physical_entries[physical_slot];
+        const bool desc_other =
+            record.physical_descriptors != nullptr &&
+            physical_slot < record.physical_descriptor_count &&
+            !record.physical_descriptors[physical_slot].is_padding &&
+            record.physical_descriptors[physical_slot].logical_slot != req.logical_slot;
+        if (!pe.is_padding && (pe.logical_slot != req.logical_slot || desc_other)) {
+            r.error = "keyed reload: the provider's route word selects the physical slot of "
+                      "another callable (logical_slot " + std::to_string(pe.logical_slot) +
+                      ", not " + std::to_string(req.logical_slot) +
+                      "); the plan was built with a different route word - nothing published";
+            return r;
+        }
+        if (pe.is_padding) {
+            r.error = "keyed reload: selected physical slot is the padding ordinal";
             return r;
         }
     }
@@ -387,21 +441,25 @@ KeyedReloadResult reload_keyed_function(
     // replacement's name matches it (the feedback: do not ignore the function
     // name). The logical identity is stable: the reload replaces the function
     // at logical_slot, and the replacement must be the same named callable.
+    // TC50: a function's identity is its QUALIFIED name (`Ns::name` for a
+    // namespaced fn, as lifecycle.hpp assign_script_slots keys slots), so
+    // `namespace N { fn foo }` never replaces the top-level `foo`.
+    auto qualified = [](const FuncDecl& f) { return f.ns.empty() ? f.name : f.ns + "::" + f.name; };
     auto it = std::find_if(prog.funcs.begin(), prog.funcs.end(),
                            [&](const FuncDecl& f) { return f.slot == int(req.logical_slot); });
     if (it == prog.funcs.end()) {
         // Fallback: match by name (some programs may not have slot assigned).
         it = std::find_if(prog.funcs.begin(), prog.funcs.end(),
-                          [&](const FuncDecl& f) { return f.name == new_fn.name; });
+                          [&](const FuncDecl& f) { return f.ns == new_fn.ns && f.name == new_fn.name; });
         if (it == prog.funcs.end()) {
             r.error = "keyed reload: no function at logical_slot " +
                       std::to_string(req.logical_slot) + " in module";
             return r;
         }
     }
-    if (it->name != new_fn.name) {
-        r.error = "keyed reload: replacement name '" + new_fn.name +
-                  "' != existing function name '" + it->name +
+    if (it->ns != new_fn.ns || it->name != new_fn.name) {
+        r.error = "keyed reload: replacement name '" + qualified(new_fn) +
+                  "' != existing function name '" + qualified(*it) +
                   "' at logical_slot " + std::to_string(req.logical_slot);
         return r;
     }
@@ -454,10 +512,22 @@ KeyedReloadResult reload_keyed_function(
     // (prog), the record, the storage, the epoch, and the ownership unchanged.
     FuncDecl old_fn = std::move(*it);
     *it = std::move(new_fn);
+    // TC50: qualified slot keys (assign_script_slots), so `foo` and `N::foo`
+    // keep distinct slots and a bare call never resolves to the namespaced fn.
     std::unordered_map<std::string, int> reload_slots;
-    for (const auto& f : prog.funcs) reload_slots[f.name] = f.slot;
-    auto sr = sema(prog, natives, reload_slots, 0, overloads,
-                   structs ? structs : nullptr);
+    for (const auto& f : prog.funcs) reload_slots[qualified(f)] = f.slot;
+    // sema/compile can throw (safety::DepthLimitExceeded for a too-deeply
+    // nested replacement, std::bad_alloc): restore the old declaration and
+    // report through r.error, the function's error contract.
+    SemaResult sr;
+    try {
+        sr = sema(prog, natives, reload_slots, 0, overloads,
+                  structs ? structs : nullptr);
+    } catch (const std::exception& ex) {
+        r.error = std::string("keyed reload sema: ") + ex.what();
+        *it = std::move(old_fn);
+        return r;
+    }
     if (!sr.ok) {
         std::string e = "keyed reload sema: ";
         for (auto& err : sr.errors) e += "line " + std::to_string(err.line) + ": " + err.msg + "; ";
@@ -469,7 +539,14 @@ KeyedReloadResult reload_keyed_function(
     // (8) Compile the replacement under the keyed CodeGenCtx (module_record =
     // &record) so nested direct/indirect calls resolve correctly through the
     // keyed resolver. Use the checked path for the structured result.
-    auto cr = compile_func_checked(*it, ctx);
+    CompileResult cr;
+    try {
+        cr = compile_func_checked(*it, ctx);
+    } catch (const std::exception& ex) {
+        r.error = std::string("keyed reload compile: ") + ex.what();
+        *it = std::move(old_fn);
+        return r;
+    }
     CompiledFn cf = std::move(cr.compiled);
     if (!finalize(cf)) {
         r.error = "keyed reload: alloc_executable failed";
@@ -591,14 +668,16 @@ KeyedGenerationReplacementResult replace_keyed_generation(
                   ", expected=" + std::to_string(req.expected_module_id) + ")";
         return r;
     }
-    // Capture the OLD generation's published record pointer BEFORE the swap.
-    // It is borrowed from the registry (the registry stores a borrowed
-    // pointer); after the release-store it is no longer the current
-    // generation, but the pointer itself remains valid as long as the host
-    // keeps the old record's backing alive (the caller's obligation while an
-    // old guard is active, same contract reload_function has for the
-    // DispatchTable). We use it to enumerate the old real pages to retire.
-    const ModuleDispatchRecord* old_record = req.registry->dispatch_record(id);
+    // The OLD generation's published record (whose real pages are retired) is
+    // read UNDER the domain lock in enumerate_old (step 4), not here: two
+    // concurrent whole-module replacements of the same module would both read
+    // the same generation at this point, and retiring from that stale
+    // snapshot makes the second publisher retire (and later free) the same
+    // pages twice while leaking the first publisher's pages. The record
+    // pointer is borrowed from the registry and stays valid as long as the
+    // host keeps the old record's backing alive (the caller's obligation while
+    // an old guard is active, same contract reload_function has for the
+    // DispatchTable).
 
     const ModuleLayoutPlan& plan = *req.new_plan;
     RecordBuilderStorage& st = *req.new_storage;
@@ -723,7 +802,12 @@ KeyedGenerationReplacementResult replace_keyed_generation(
         // mu_ is held). Skip padding slots (descriptor.is_padding / the static
         // padding trap target) and null entries; the ownership predicate below
         // double-checks each page is owned + non-padding.
-        auto enumerate_old = [old_record]() -> std::vector<void*> {
+        ModuleRegistry* const reg_for_enum = req.registry;
+        auto enumerate_old = [reg_for_enum, id]() -> std::vector<void*> {
+            // Runs UNDER the domain lock (mu_), serialized with every other
+            // publication through this domain: the record read here is the
+            // generation actually being replaced by THIS publication.
+            const ModuleDispatchRecord* old_record = reg_for_enum->dispatch_record(id);
             std::vector<void*> pages;
             if (!old_record || !old_record->physical_slots) return pages;
             const uint32_t n = old_record->physical_slot_count;

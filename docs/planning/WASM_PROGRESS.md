@@ -313,16 +313,25 @@ A minimal runner modeled on `tests/thin_interp_test.cpp`'s harness. It:
    minimal `assert_eq_i64`/`assert_eq_f32`/`assert_eq_f64`/`assert_true`
    test-helper set;
 5. runs the entry fn (default `main`, or `--fn NAME`) via
-   `interpret_thin_i64_safe` with a `context_t` (budget = INT64_MAX,
-   max_call_depth = 4096 — generous, no false traps);
+   `interpret_thin_i64_safe` with a `context_t`. *(Updated 2026-12, F149 /
+   Fu: originally budget = INT64_MAX and max_call_depth = 4096.)* The budget
+   is ON by default: 100,000,000, the native CLI's per-call budget
+   (`--budget N`; `--budget 0` = unlimited), and max_call_depth defaults to
+   256 (`--max-depth N`, 1..4096): each interpreted call nests C++ frames and
+   Emscripten `invoke_*` trampolines on V8's native stack (~1.4 KB per
+   level), and at 512 a host with less stack headroom (`node
+   --stack-size=400`) died with a RangeError instead of trapping;
 6. prints `RESULT <i64>` (or `TRAP <reason>: <detail>` on an unhandled
    throw) + exits with `(result & 0xFF)`.
 
 Key CodeGenCtx settings: `use_context_reg = true` (thin_lower requires it
 for try/catch + throw to lower — the interpreter ignores the reg but the
-lowerer gates on it), `emit_budget_checks = false`, `emit_depth_checks =
-false` (no false budget/depth traps on deep recursion / long loops; the
-interpreter's entry budget check + DepthCheck instrs are gated by these).
+lowerer gates on it), `emit_budget_checks = true`, `emit_depth_checks =
+true` *(2026-12, F149: both were false, so a runaway loop hung the host and
+runaway recursion aborted the runtime)*; the interpreter's entry budget
+charge, `BudgetCheck` and `DepthCheck` instrs are gated by these, so a
+runaway loop is `TRAP budget exceeded` and runaway recursion `TRAP stack
+overflow` (both exit 70; `tests/run_wasm_tests.sh` cases 18, 22 and 27).
 `use_gc_env = false` (lambdas-as-stack-env; the interpreter handles it).
 
 The CLI does NOT use `compile_func`, `emit_x64`, `emit_arm64`,

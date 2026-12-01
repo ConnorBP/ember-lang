@@ -55,6 +55,14 @@
 
 namespace ember {
 
+// ─── Best-effort secret wiping (plan §6.2 step 5, F142) ─────────────────
+// Zero `n` bytes at `p` in a way the optimizer may not elide (explicit_bzero /
+// memset_s / SecureZeroMemory where available, else a volatile byte loop plus
+// a compiler barrier). Used for transient key material (provider-derived
+// bytes, expanded signing keys). Best effort only: it cannot reach copies the
+// caller's own stack frames or the provider already made.
+void secure_zero(void* p, size_t n) noexcept;
+
 // ─── A stable module identity (§2.1, §6.1) ──────────────────────────────
 // Plain data. `name` is the stable module identity that participates in
 // domain grouping; `version` is the module's own layout version (distinct
@@ -106,8 +114,10 @@ public:
     // Derive 256 bits (32 bytes) of material for `req`. Returns a structured
     // ExtensionResult: a value on success, an ExtensionError on failure. Never
     // falls back silently (§6.1). The returned material is transient to the
-    // derivation; the adapter folds it into a route word and the material is
-    // not retained beyond the route_word call.
+    // derivation: the adapter folds it straight into the route word (no heap
+    // copy) and best-effort wipes its copy (secure_zero) before route_word
+    // returns. A provider that HOLDS its material (FixedMaterialProvider)
+    // still retains its own copy by design.
     virtual ExtensionResult<std::array<uint8_t, 32>> derive(const DerivationRequest& req) const = 0;
 };
 

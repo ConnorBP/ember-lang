@@ -1,0 +1,26 @@
+// expect: 42
+// x86 IR (emit_x64) TC43 stack-probe regression. A frame above 2 KiB (deep's 24 KB array) is allocated as
+// `sub rsp,4096; test dword [rsp],eax` page steps, then the remainder and a final `test [rsp]`. An argument
+// stash above 1 KiB (sum_ends' ~6.4 KB struct by value) first reads [rsp] as a bridge, then is allocated the
+// same way (here: test [rsp]; 3 x (sub rsp,0x1000; test [rsp]); sub rsp,0x220; test [rsp]). `ember test` runs
+// this file through the x86 tree-walker / emit_arm64 / the interpreter; emit_x64 is reached with an
+// expected-value check only by ember_passes_case(x86ir_big_frame_stash_probe) on x86-64 and
+// x86ir_emit_repair_test [TC43] (any host). (The CI fuzz job's emit-em seed step also re-emits it, unchecked.)
+struct Big { v: i64[800]; tag: i64; }
+fn sum_ends(b: Big, k: i64) -> i64 { return b.v[0] + b.v[799] + b.tag + k; }
+fn deep(n: i64) -> i64 {
+    let mut buf: i64[3000];
+    buf[0] = n;
+    buf[2999] = n * 2;
+    if (n == 0) { return buf[0] + buf[2999]; }
+    let r: i64 = deep(n - 1);
+    return r + buf[2999] - buf[0];
+}
+fn main() -> i64 {
+    let mut b: Big;
+    b.v[0] = 5;
+    b.v[799] = 7;
+    b.tag = 3;
+    let s: i64 = sum_ends(b, 1);     // 5 + 7 + 3 + 1 = 16
+    return deep(8) + s - 10;          // 36 + 16 - 10 = 42
+}

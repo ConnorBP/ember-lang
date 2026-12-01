@@ -1,0 +1,46 @@
+// expect: 42
+// Group `passes` repair (PASSES R2/R3, K3 x dce/constprop/dse/cse/gvn).
+// The lowering writes aggregates with EXACT-WIDTH chunk stores whose offsets
+// need not match the field a later load reads: `let mut s: S;` zero-fills
+// S = {a: u8, b: i64} with an 8-byte chunk at s and a 1-byte chunk at s+8,
+// and `s.b` loads 8 bytes at s+1. Every pass must treat the chunk at s as
+// read (DCE / ConstProp) and as only partly overwritten by a 1-byte store to
+// s.a (DSE). Run under --profile light|balanced|heavy and --passes dce /
+// constprop / dse / cse / gvn: each probe returns its expected value.
+// spray() leaves 0x61.. words in the stack so a deleted chunk is visible.
+struct S { a: u8; b: i64; }
+fn spray() -> i64 {
+    let a: i64 = 0x6161616161616161; let b: i64 = 0x6262626262626262; let c: i64 = 0x6363636363636363;
+    let d: i64 = 0x6464646464646464; let e: i64 = 0x6565656565656565; let f: i64 = 0x6666666666666666;
+    return a + b + c + d + e + f;
+}
+// zero-fill chunk read through s.b (dce / constprop)
+fn zero_read() -> i64 { let mut s: S; return s.b; }
+// zero-fill chunk partly overwritten by s.a (dse)
+fn zero_partial() -> i64 { let mut s: S; s.a = 5 as u8; return s.b; }
+// for-each element copy chunk read through e.b (dce / constprop)
+fn each(sl: S[]) -> i64 {
+    let mut t: i64 = 0;
+    for (e in sl) { t = t + e.b; }
+    return t;
+}
+// element-to-local copy read through q.b
+fn elem(i: i64) -> i64 {
+    let arr: S[2] = [S { a: 1, b: 0x0102030405060708 }, S { a: 2, b: 0x1112131415161718 }];
+    let q: S = arr[i];
+    return q.b;
+}
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    spray();
+    if (zero_read() != 0) { bad = bad | 1; }
+    spray();
+    if (zero_partial() != 0) { bad = bad | 2; }
+    let arr: S[2] = [S { a: 1, b: 100 }, S { a: 2, b: 20 }];
+    spray();
+    if (each(arr[..]) != 120) { bad = bad | 4; }
+    spray();
+    if (elem(1) != 0x1112131415161718) { bad = bad | 8; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

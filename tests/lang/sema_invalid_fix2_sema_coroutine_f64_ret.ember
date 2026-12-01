@@ -1,0 +1,9 @@
+// expect-error: coroutine_start: the coroutine body must be
+// expect-error: (got fn(i64) -> f64)
+// expect-error-count: 1
+// (Both runners resolve coroutine_start: ember_cli and sema_check register
+// the coroutine natives, so the shape rule itself is pinned.)
+// Security round 2 (RC52 / K5): the trampoline reads the GP return register;
+// an f64 body returns in a float register.
+fn r(a: i64) -> f64 { return 2.5; }
+fn main() -> i64 { return coroutine_next(coroutine_start(&r, 5)); }

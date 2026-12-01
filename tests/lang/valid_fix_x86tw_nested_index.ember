@@ -1,0 +1,46 @@
+// expect: 42
+// valid_fix_x86tw_nested_index — F8 (x86 tree-walker): a slice / global-array
+// base must never be held in a volatile register (r10/r9) across a non-leaf
+// index expression. A nested slice index, a script call (r9 = its 4th arg) or
+// a signed div/mod (r10 = INT64_MIN when the divisor is -1) used to replace
+// the base, so `s[t[0]]` read/wrote t's storage (bounds-checked against t's
+// length) and `g[z / m]` dereferenced INT64_MIN. Every probe here has a
+// well-defined in-range answer.
+struct P { a: i64; b: i64; }
+global g : i64[3] = [10, 11, 12];
+fn idx(a: i64, b: i64, c: i64, d: i64) -> i64 { return a + b + c + d - 4; }
+fn neg1() -> i64 { return 0 - 1; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let a: i64[4] = [10, 20, 30, 40];
+    let b: i64[2] = [1, 7];
+    let s: i64[] = a[..];
+    let t: i64[] = b[..];
+    if (s[t[0]] != 20) { bad = bad + 1; }                 // nested slice read
+    s[t[0]] = 99;                                         // nested slice write
+    if (a[1] != 99 || b[1] != 7) { bad = bad + 2; }
+    if (s[idx(1, 2, 3, 0)] != 30) { bad = bad + 4; }      // call (4 args) in index
+    let z: i64 = 0;
+    let m: i64 = neg1();
+    if (g[z / m] != 10) { bad = bad + 8; }                // signed div by -1 in index
+    if (s[z % m] != 10) { bad = bad + 16; }
+    let c: i64[3] = [2, 0, 1];
+    let u: i64[] = c[..];
+    if (g[u[0]] != 12) { bad = bad + 32; }                // global array, slice index
+    let ps: P[2] = [P { a: 1, b: 2 }, P { a: 3, b: 4 }];
+    if (ps[t[0]].b != 4) { bad = bad + 64; }              // arr[t[i]].field
+    let mut w: i64[2] = [0, 0];
+    w[u[2]] = s[t[0]] + g[u[1]];                          // nested on both sides
+    if (w[1] != 109) { bad = bad + 128; }
+    // inner length <= index < outer length: a stale inner len would trap,
+    // a stale inner ptr would read b's storage
+    let big: i64[1] = [3];
+    let tt: i64[] = big[..];
+    let small: i64[2] = [5, 6];
+    let ss: i64[] = small[..];
+    let wide: i64[5] = [50, 51, 52, 53, 54];
+    let ws: i64[] = wide[..];
+    if (ws[tt[0]] != 53 || ss[1] != 6) { bad = bad + 256; }
+    if (bad != 0) { return 100 + (bad % 100); }
+    return 42;
+}

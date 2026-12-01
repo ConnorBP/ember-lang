@@ -1073,6 +1073,13 @@ fn cg_pop_scope() -> i64 {
 fn cg_alloc_local_t(name_tok: i64, type_node: i64, slots: i64) -> i64 {
     let nslots: i64 = slots;
     cg_next_off = cg_next_off + nslots * 8;
+    // Fail closed: a local must lie inside the frame the prologue reserved
+    // ([fp - cg_frame_size, fp - 8]). A slot below SP would be clobbered by the
+    // program's own pushes/calls (and is a store outside the frame), so an
+    // under-sized frame is a compile error, never silently wrong code.
+    if (cg_next_off > cg_frame_size) {
+        if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: local does not fit the reserved stack frame"); }
+    }
     let off: i64 = -(cg_next_off - (nslots - 1) * 8);
     if (array_length(cg_locals) < cg_local_len + 3) { array_resize(cg_locals, cg_local_len + 3); }
     array_set_i64(cg_locals, cg_local_len, name_tok);
@@ -1599,6 +1606,31 @@ fn cg_eval_unaryexpr(e: i64) -> i64 {
 // evaluate an assignment expression: target = value.
 // v1: target is an Ident (local variable). Eval value -> rax; store to [rbp+off].
 // The result of the assignment expression is the assigned value (in rax).
+// Copy a whole multi-word struct value into the local at `dst_off`. The only
+// multi-word struct rvalue the preview can address is another local of the
+// same struct type (struct literals are stored field-by-field by
+// cg_store_struct_lit); anything else is rejected rather than copying just the
+// first word.
+fn cg_copy_struct_local(src: i64, t: i64, dst_off: i64, slots: i64) -> i64 {
+    if (nk_kind(src) != (NK::Ident as i64)) {
+        if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: a struct value must be copied from a struct literal or a local"); }
+        return 0;
+    }
+    let src_off: i64 = cg_lookup_local(nk_tok(src));
+    let st: i64 = cg_lookup_local_type(nk_tok(src));
+    if (src_off == 0 || st < 0 || ty_struct_name(st) != ty_struct_name(t)) {
+        if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: struct copy source is not a local of the same struct type"); }
+        return 0;
+    }
+    let mut i: i64 = 0;
+    while (i < slots) {
+        cg_load_reg_mem(RAX, RBP, src_off - i * 8);
+        cg_store_reg_mem(RBP, dst_off - i * 8, RAX);
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn cg_eval_assignexpr(e: i64) -> i64 {
     let target: i64 = nk_a(e);
     let value: i64 = nk_b(e);
@@ -1607,6 +1639,20 @@ fn cg_eval_assignexpr(e: i64) -> i64 {
     if (nk_kind(target) != (NK::Ident as i64)) {
         if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: assignment target must be an identifier in v1"); }
         return 0;
+    }
+
+    // whole-struct assignment: copy every field word, not just the first
+    let tt: i64 = cg_lookup_local_type(nk_tok(target));
+    if (tt >= 0 && string_length(ty_struct_name(tt)) > 0) {
+        let row: i64 = find_struct(ty_struct_name(tt));
+        if (row >= 0 && cg_struct_field_count(row) > 1) {
+            let toff: i64 = cg_lookup_local(nk_tok(target));
+            if (toff == 0) {
+                if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: assignment to unknown local '") + nk_name(target) + string_from_slice("'"); }
+                return 0;
+            }
+            return cg_copy_struct_local(value, tt, toff, cg_struct_field_count(row));
+        }
     }
 
     // eval value -> rax
@@ -1730,7 +1776,9 @@ fn cg_compile_stmt(s: i64) -> i64 {
         let mut slots: i64 = 1;
         if (t >= 0 && string_length(ty_struct_name(t)) > 0) { let row: i64 = find_struct(ty_struct_name(t)); if (row >= 0) { slots = cg_struct_field_count(row); } }
         let off: i64 = cg_alloc_local_t(name_tok, t, slots);
+        if (cg_err != 0) { return 0; }
         if (init >= 0 && nk_kind(init) == (NK::StructLit as i64)) { cg_store_struct_lit(init, t, off); return 0; }
+        if (init >= 0 && slots > 1) { return cg_copy_struct_local(init, t, off, slots); }
         if (init >= 0) {
             cg_eval(init); if (cg_err != 0) { return 0; }
             if (ty_is_float(t) == 1) { cg_store_float(off, XMM0, cg_float_is64_type(t)); }
@@ -1952,13 +2000,74 @@ fn cg_compile_match(s: i64) -> i64 {
 // function compilation.
 // =============================================================================
 
-fn cg_count_extra_struct_slots(b: i64) -> i64 {
-    let mut extra: i64 = 0; if (b < 0) { return 0; } let mut s: i64 = nk_a(b);
-    while (s >= 0) { if (nk_kind(s) == (NK::LetStmt as i64) && nk_a(s) >= 0) { let t: i64 = resolve_type(nk_a(s)); let row: i64 = find_struct(ty_struct_name(t)); if (row >= 0) { extra = extra + cg_struct_field_count(row) - 1; } } if (nk_kind(s) == (NK::IfStmt as i64)) { extra = extra + cg_count_extra_struct_slots(nk_b(s)); if (nk_c(s) >= 0) { extra = extra + cg_count_extra_struct_slots(nk_c(s)); } } if (nk_kind(s) == (NK::WhileStmt as i64)) { extra = extra + cg_count_extra_struct_slots(nk_b(s)); } if (nk_kind(s) == (NK::ForStmt as i64)) { extra = extra + cg_count_extra_struct_slots(nk_e(s)); } s = nk_next(s); }
-    return extra;
+// The widest declared struct, in 8-byte words (at least 1).
+fn cg_max_struct_slots() -> i64 {
+    let mut widest: i64 = 1;
+    let n: i64 = array_length(g_structs) / STRUCT_STRIDE;
+    let mut row: i64 = 0;
+    while (row < n) {
+        let w: i64 = cg_struct_field_count(row);
+        if (w > widest) { widest = w; }
+        row = row + 1;
+    }
+    return widest;
 }
 
 // compile a single function: prologue, param spill, body, epilogue, fixups.
+// Frame words one `let` reserves, as an upper bound computed BEFORE compiling
+// the body. An annotated let reserves exactly what cg_compile_stmt gives it
+// (its struct's field count, or 1). An unannotated let's type is only known
+// during compilation (`let q = p;` infers a struct from the locals table), so
+// it is bounded by the widest declared struct. Keeping the bound tight matters:
+// the prologue has no stack probe, so needlessly large frames are a hazard on
+// guard-page stacks (Windows).
+fn cg_let_words(s: i64, widest: i64) -> i64 {
+    if (s < 0) { return 0; }
+    if (nk_a(s) < 0) { return widest; }
+    let t: i64 = resolve_type(nk_a(s));
+    if (t >= 0 && string_length(ty_struct_name(t)) > 0) {
+        let row: i64 = find_struct(ty_struct_name(t));
+        if (row >= 0) { return cg_struct_field_count(row); }
+    }
+    return 1;
+}
+
+// Sum of cg_let_words over every let the body can allocate: block statements,
+// if/else, while and for bodies, for-init lets and match arms (the same walk
+// as cg_count_locals_block). Locals are never reused across sibling scopes
+// (cg_next_off only grows), so the sum is the bound.
+fn cg_count_local_words_block(b: i64, total: i64, widest: i64) -> i64 {
+    if (b < 0) { return total; }
+    let mut s: i64 = nk_a(b);
+    while (s >= 0) {
+        total = cg_count_local_words_stmt(s, total, widest);
+        s = nk_next(s);
+    }
+    return total;
+}
+
+fn cg_count_local_words_stmt(s: i64, total: i64, widest: i64) -> i64 {
+    let k: i64 = nk_kind(s);
+    if (k == (NK::LetStmt as i64)) { return total + cg_let_words(s, widest); }
+    if (k == (NK::IfStmt as i64)) {
+        total = cg_count_local_words_block(nk_b(s), total, widest);
+        if (nk_c(s) >= 0) { total = cg_count_local_words_block(nk_c(s), total, widest); }
+        return total;
+    }
+    if (k == (NK::WhileStmt as i64)) { return cg_count_local_words_block(nk_b(s), total, widest); }
+    if (k == (NK::BlockStmt as i64)) { return cg_count_local_words_block(s, total, widest); }
+    if (k == (NK::ForStmt as i64)) {
+        if (nk_a(s) >= 0) { total = total + cg_let_words(nk_a(s), widest); } else { total = total + 1; }
+        return cg_count_local_words_block(nk_e(s), total, widest);
+    }
+    if (k == (NK::MatchStmt as i64)) {
+        let mut a: i64 = nk_b(s);
+        while (a >= 0) { total = cg_count_local_words_block(nk_b(a), total, widest); a = nk_next(a); }
+        return total;
+    }
+    return total;
+}
+
 fn cg_compile_func(fd: i64) -> i64 {
     // init the local table for this function
     cg_locals_init();
@@ -1971,15 +2080,25 @@ fn cg_compile_func(fd: i64) -> i64 {
         p = nk_next(p);
     }
 
-    // Count scalar locals, then add aggregate expansion words. The ordinary
-    // count remains a conservative baseline for nested control-flow locals.
+    // Upper bound on the local words (cg_count_local_words_block). The old
+    // count added struct words only for ANNOTATED lets and skipped bare blocks
+    // and match arms, while cg_compile_stmt also reserves them for inferred
+    // lets, so later locals landed below SP where calls clobbered them. The
+    // allocator now also rejects any local outside the frame (fail closed).
     let body: i64 = nk_c(fd);
-    let local_count: i64 = cg_count_locals_block(body, 0) + cg_count_extra_struct_slots(body);
+    let local_count: i64 = cg_count_local_words_block(body, 0, cg_max_struct_slots());
 
     // frame size = (params + locals) * 8, rounded up to 16
     // +8 for the return address alignment (push rbp makes it 16-aligned)
     let frame: i64 = cg_round16((param_count + local_count) * 8 + 8);
     cg_frame_size = frame;
+    // No stack probe is emitted and the arm64 `sub sp` immediate encodes at
+    // most 24 bits, so refuse frames that could skip the guard page or be
+    // truncated (the preview's subset never needs anything close to this).
+    if (frame > 1048576) {
+        if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: stack frame too large (over 1 MiB)"); }
+        return 0;
+    }
 
     // epilogue label for this function
     cg_epilogue_label = cg_alloc_label();
@@ -2005,6 +2124,20 @@ fn cg_compile_func(fd: i64) -> i64 {
     p = nk_a(fd);
     while (p >= 0) {
         let pt: i64 = resolve_type(nk_a(p));
+        // A param owns exactly one 8-byte slot and a call site passes one word
+        // per argument, so a multi-word struct param cannot be represented:
+        // its field accesses and whole-struct copies (off, off-8, ...) would
+        // read/write the neighbouring params and locals or go below SP. Fail
+        // closed instead of recording a struct type for a 1-word slot.
+        // (enum-typed params resolve to a named type with no struct row; they
+        // are one word and stay supported.)
+        if (pt >= 0 && string_length(ty_struct_name(pt)) > 0) {
+            let prow: i64 = find_struct(ty_struct_name(pt));
+            if (prow >= 0 && cg_struct_field_count(prow) > 1) {
+                if (cg_err == 0) { cg_err = 1; cg_errmsg = string_from_slice("codegen: struct parameters with more than one field are not supported in the preview ('") + nk_name(p) + string_from_slice("')"); }
+                return 0;
+            }
+        }
         let off: i64 = cg_alloc_local_t(nk_tok(p), pt, 1);
         if (pi < 4) {
             let reg: i64 = array_get_i64(arg_regs, pi);

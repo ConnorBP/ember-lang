@@ -1,0 +1,14 @@
+// expect: 0
+// conc F95: 480-deep recursion with ~3 KB frames (~1.5 MB) on a thread_spawn
+// worker must complete (it SIGBUS'd on the default 512 KiB worker stack).
+fn rec(n: i64) -> i64 {
+    let mut a: u8[3000];
+    a[0] = 1 as u8;
+    if (n == 0) { return 0; }
+    return rec(n - 1) + (a[0] as i64);
+}
+fn main() -> i64 {
+    let t: i64 = thread_spawn(&rec, 480);
+    let r: i64 = thread_join(t);
+    return r - 480;
+}

@@ -18,6 +18,12 @@
 // Arrays, slices, switch, try/catch, lambdas, coroutines/yield, for-each,
 // defer and other unsupported constructs are rejected before codegen.
 //
+// SAFETY: the preview runs the compiled input as native code with NO budget,
+// call-depth, stack-probe or division guards (and, bundled, with FFI permission
+// and the bundler's guards off for this file too). A looping, recursing or
+// dividing input can hang or crash the process: give it TRUSTED input only.
+// See self_hosted/README.md "Safety".
+//
 // The current io extension exposes whole-file bytes rather than a text-read
 // native, so this preview performs an explicit checked ASCII byte-to-string
 // conversion. This keeps all file access on the io extension boundary.

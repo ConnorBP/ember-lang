@@ -82,17 +82,27 @@ namespace ember {
 //     running it without verifying would be worse than running honest
 //     unsigned dev code. Existing tests/demos use the unsigned path here.
 //
-//   - trusted_keys NON-EMPTY -> SIGNED-ONLY MODE. v1/v2/v3 (unsigned) modules
-//     are REJECTED ("host mandates signed modules; this is an unsigned vN
-//     module"); a v4 module loads ONLY if its signature verifies against one
-//     of the trusted keys. The signing key stays OFF the host; the host gets
-//     only the verification public keys.
+//   - trusted_keys NON-EMPTY -> SIGNED-ONLY MODE. Every unsigned version —
+//     v1/v2/v3 AND the IR formats v5/v6 — is REJECTED ("host mandates signed
+//     modules; this is an unsigned vN module"); a v4 module loads ONLY if its
+//     signature verifies against one of the trusted keys. The signing key
+//     stays OFF the host; the host gets only the verification public keys.
+//     The check runs BEFORE the module is parsed (F141): only the 8-byte
+//     magic/version prefix and the fixed-position trailing signature block
+//     are read until the Ed25519 signature has verified. v4 is raw x86, so
+//     signed-only mode loads nothing unless EmLoadPolicy::allow_raw_x86 is
+//     also set (v5/v6 have no signed variant yet).
+//     Every trusted key is validated first (F138): a key that is not a
+//     canonical encoding of a large-order curve point (e.g. all-zero, the
+//     identity 01 00..00, other small-order points) makes signatures
+//     forgeable, so the whole load fails with "invalid trusted key".
 //
 // `null` policy (the default arg) == DEV MODE (empty keyring) so every
 // existing caller (em_roundtrip_test, import_roundtrip_test, v0_5_live_modules_test,
-// pub_priv_test, link_em_file, the CLI without --verify-em-key) keeps working
-// unchanged against unsigned v1/v2/v3 modules. The CLI's --verify-em-key flag
-// populates a non-empty keyring to opt into signed-only mode.
+// pub_priv_test, link_em_file, the CLI) keeps working unchanged against
+// unsigned modules. NOTE: no shipped host (ember_cli / stub / bundler) fills
+// the keyring today; there is no `--verify-em-key` CLI flag. A host opts into
+// signed-only mode by passing a non-empty keyring itself.
 struct EmVerifyPolicy {
     std::vector<std::array<uint8_t, 32>> trusted_keys;
     bool signed_only() const { return !trusted_keys.empty(); }
@@ -133,9 +143,46 @@ struct EmVerifyPolicy {
 // See docs/audit/EM_FORMAT_RED_TEAM_2026-07-11.md Finding B + the raw-x86
 // recommendation, and the v5 mixed-mode secure-default gate in
 // load_em_bytes_impl (MAINTENANCE_LOG 2026-07-12).
+//
+//   - context_reg_guards + trap_stub (F124, opt-in): runtime guard storage for
+//     re-emitted v5/v6 IR. With the default (false) the load-time re-emit has
+//     NO budget/depth storage, so serialized BudgetCheck/DepthCheck ops emit
+//     nothing: a loaded IR module is NOT budget- or depth-metered (a
+//     `while(true){}` hangs the host; unbounded recursion overflows the native
+//     stack). With context_reg_guards = true the re-emitted code meters budget
+//     and call depth through the context register (r14 on x86-64, x19 on
+//     AArch64) and traps through `trap_stub` (a `void(context_t*, int reason,
+//     const char* detail)` that must not return — it longjmps to the host's
+//     checkpoint). The loader also NORMALIZES the IR's guard ops first (a
+//     depth check before every call, a budget charge on every back edge and
+//     catch landing, no zero-cost charges), so a blob that omits or forges
+//     them is still metered. The host MUST then enter every loaded entry
+//     through the ember_call_* thunks with a live context_t (budget, depth,
+//     checkpoint); calling such code through a raw function pointer reads a
+//     garbage context register. context_reg_guards without a trap_stub is
+//     rejected (a guard trap would otherwise be ud2/brk and kill the host).
+//     The same context register makes the IR's try/catch ops live (TryCatch /
+//     CatchCleanup / Throw drive context_t::catch_depth and catch_bufs), so
+//     every loaded function's handler pushes/pops must balance on every path
+//     and every return must close its handlers (R1); this is checked for every
+//     IR function, before any executable page.
+//
+// Every v5/v6 IR function is also bound to its RECORDED signature (R6): the
+// IR's parameter types, return type and struct-return shape must equal the
+// file's EmSignature, so signatures_by_slot (what hosts check before calling
+// an entry, and what build_em_exports gives cross-module callers) describes
+// the code that actually runs. Every CallScript must pass exactly its
+// callee's parameter types (R2), and a function that makes CallIndirect calls
+// is re-emitted against a call-target allowlist holding only the functions
+// compatible with every one of its CallIndirect sites
+// (LoadedModule::indirect_allowlists; one bitmap per distinct set of
+// call-site signature classes, shared by the functions that have that set —
+// CX-20, round 3b).
 struct EmLoadPolicy {
     uint32_t module_permissions = 0;
     bool allow_raw_x86 = false;
+    bool context_reg_guards = false;
+    void* trap_stub = nullptr;
 };
 
 struct EmV6HostCaps {
@@ -190,6 +237,44 @@ struct LoadedModule {
     std::shared_ptr<EmV6Metadata>                  v6_metadata;
     std::shared_ptr<RecordBuilderStorage>          v6_record_storage;
     std::shared_ptr<ModuleDispatchRecord>          v6_record;
+    // Registered-fn allowlist (one bit per dispatch slot that holds a function)
+    // baked by address into re-emitted v5/v6 IR's call-target guard. Must live
+    // as long as the module's code; its heap buffer is stable across moves.
+    std::vector<uint8_t>                           fn_allowlist;
+    // R2: CallIndirect allowlists for re-emitted IR. A function that makes
+    // indirect calls is re-emitted against a bitmap that keeps only the
+    // slots whose function's signature is compatible with EVERY indirect
+    // call site in that function (exact type match, or both in the K1
+    // bare-fn scalar class); lambda bodies are never indirect targets of
+    // loaded code. One bitmap per distinct set of call-site signature
+    // classes, shared (read-only) by every function with that set (CX-20,
+    // round 3b), in order of first appearance. fn_allowlist (above) stays
+    // the module-wide registered-fn set. Baked by address into the code; the
+    // inner buffers are stable across moves.
+    std::vector<std::vector<uint8_t>>              indirect_allowlists;
+    // RC59 / R8 (K5): the slots (logical for V6, == dispatch slot otherwise)
+    // whose function is a COROUTINE BODY, sorted and unique. A body is one
+    // that calls the `__ember_coro_yield` native (how both lowerings encode
+    // `yield`): its IR has a CallNative of that name, or its raw code carries
+    // a native binding of that name. The recorded EmSignature has no
+    // coroutine flag, so a host checking only signatures_by_slot would accept
+    // one as an entry; a coroutine body is entered only through
+    // coroutine_start / coroutine_next, never by a host thunk. entry(),
+    // entry_by_name() and resolve_entry_by_name() therefore return nullptr
+    // for these slots, and a host that walks name_table itself (a pipe stage
+    // table) must check is_coroutine_body() before calling a slot. name_table
+    // is NOT pruned: script-to-script calls (`link`) into a yielding function
+    // stay legal, as they are within a module.
+    std::vector<uint32_t>                          coroutine_body_slots;
+    // RX4 (round 3): the slots (same numbering) whose function is a synthetic
+    // LAMBDA body, sorted and unique: an IR function whose first real param
+    // is the hidden `__env`, or any function named `__lambda_N` (the name
+    // sema reserves for them). A lambda body dereferences its first argument
+    // as its capture environment, so a host thunk handing it a script value
+    // (a pipe stage's input, --load-em's zeroed x0) would make it read
+    // through an arbitrary pointer. Same contract as coroutine_body_slots:
+    // never a host entry, name_table not pruned, script calls unaffected.
+    std::vector<uint32_t>                          lambda_body_slots;
 
     LoadedModule() = default;
     ~LoadedModule();
@@ -202,9 +287,20 @@ struct LoadedModule {
     // O(n) linear scan of name_table; n is small (one entry per EXPORTED
     // function - v3's name_table IS the export table, so a `priv fn` is not
     // reachable here). Matches the writer's name_table convention (Section 2.2).
+    // RC59 / RX4: none of entry_by_name / resolve_entry_by_name / entry()
+    // ever returns a coroutine body (coroutine_body_slots) or a lambda body
+    // (lambda_body_slots) as a host entry.
     void* entry_by_name(const char* name) const;
     void* resolve_entry_by_name(const char* name, uint64_t transient_route_word) const;
     void* entry() const;
+    // RC59: true iff `slot` (logical for V6) holds a coroutine body.
+    bool is_coroutine_body(uint32_t slot) const;
+    // RX4: true iff `slot` (logical for V6) holds a synthetic lambda body.
+    bool is_lambda_body(uint32_t slot) const;
+    // RC59 / RX4: true iff the slot is never handed out as a host entry
+    // (a coroutine body or a lambda body). A host that walks name_table
+    // itself checks this before calling a slot.
+    bool is_host_entry_refused(uint32_t slot) const;
 };
 
 // Load a `.em` file from `path`. Returns true and fills `out` on success;
@@ -240,13 +336,15 @@ struct LoadedModule {
 //
 // `verify` is optional (additive, default nullptr == DEV MODE, empty keyring):
 // the F2 .em content-authentication policy. See `EmVerifyPolicy`. In dev mode
-// (null OR an empty keyring) the loader accepts unsigned v1/v2/v3 modules and
-// rejects a v4 module with a clear error. In signed-only mode (a non-empty
-// keyring) the loader rejects unsigned v1/v2/v3 modules and accepts a v4
-// module only if its Ed25519 signature verifies against one of the trusted
-// keys, BEFORE any executable page is allocated. `null` is the backward-compat
+// (null OR an empty keyring) the loader accepts unsigned modules (v1/v2/v3
+// subject to EmLoadPolicy::allow_raw_x86; v5/v6 IR) and rejects a v4 module
+// with a clear error. In signed-only mode (a non-empty keyring, every key
+// validated first) the loader rejects every unsigned module (v1/v2/v3/v5/v6)
+// and accepts a v4 module only if its Ed25519 signature verifies against one
+// of the trusted keys — checked on the raw bytes BEFORE the module is parsed
+// and before any executable page is allocated. `null` is the backward-compat
 // default so every existing caller keeps working unchanged against unsigned
-// v1/v2/v3 modules.
+// modules.
 //
 // `load_policy` is optional (additive, default nullptr == SECURE DEFAULT):
 // the load-side safety policy. See `EmLoadPolicy`. The secure default
