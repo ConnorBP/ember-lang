@@ -62,9 +62,9 @@
 // Links ember (keyed_dispatch.* — Red 1, context.hpp, engine.* — Red 5 thunks,
 // dispatch_table.hpp) + ember_frontend (module_layout.* — Red 3/4,
 // codegen.* — the keyed CodeGenCtx, thin_lower.*, thin_emit.*,
-// dispatch_abi.* — ABI classifier). NOT a CTest entry: the configured suite
-// count stays 73 (§14.1); the target building cleanly + the executable passing
-// IS the gate.
+// dispatch_abi.* — ABI classifier). Registered as the Win64 CTest entry
+// `keyed_dispatch_codegen` (security audit, 2026-12); before that only the
+// target building cleanly + a manual run of the executable was the gate.
 
 #include "../src/engine.hpp"
 #include "../src/context.hpp"
@@ -85,6 +85,7 @@
 #include "../src/thin_emit.hpp"
 #include "../src/dispatch_abi.hpp"
 #include "../src/extension_registry.hpp"
+#include "../src/lifecycle.hpp"   // compute_host_globals_layout / register_host_globals (K6)
 #include "import.hpp"
 
 #include <atomic>
@@ -153,8 +154,33 @@ struct Compiled {
     std::unordered_map<std::string, NativeSig> natives;
     void* main_entry = nullptr;
     std::vector<uint8_t> allowlist;  // kept alive for the module's lifetime (fn_allowlist_base)
+    std::vector<uint8_t> globals_storage;  // kept alive for the module's lifetime (globals_base)
     ~Compiled() { for (auto& fn : fns) if (fn.exec) free_executable(fn.exec); }
 };
+
+// K6 / F57: wire the TYPED globals layout (per-global offsets + sizes + slice
+// backing regions) the way a real host must. The legacy `index*8` layout is
+// only sound for one-word globals: both backends refuse to compile an access
+// to a slice/aggregate global without typed globals_offsets. `storage` must
+// outlive the compiled code (its address is baked as globals_base).
+static bool setup_typed_globals(const Program& prog, const StructLayoutTable& layouts,
+                                ember::GlobalsBlock& gb, std::vector<uint8_t>& storage) {
+    HostGlobalsLayout L;
+    std::string err;
+    if (!compute_host_globals_layout(prog, layouts, L, &err)) {
+        std::printf("FAIL: globals layout: %s\n", err.c_str()); return false;
+    }
+    storage.assign(size_t(L.total_size), 0);
+    gb.base = int64_t(storage.data());
+    if (!register_host_globals(prog, L, gb, &err)) {
+        std::printf("FAIL: globals registration: %s\n", err.c_str()); return false;
+    }
+    GlobalInitCtx gic{storage, gb.index, gb.types};
+    gic.offsets = &gb.offsets; gic.sizes = &gb.sizes;
+    gic.backing_offsets = &L.backing_offsets; gic.structs = &layouts;
+    eval_global_initializers(prog, gic);
+    return true;
+}
 
 static std::unique_ptr<Compiled> compile_keyed(
     const std::string& src,
@@ -172,10 +198,8 @@ static std::unique_ptr<Compiled> compile_keyed(
     auto layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
     if(!sema(pr.program,m->natives,m->slots,0,&ov,&layouts).ok) return nullptr;
 
-    ember::GlobalsBlock gb; std::vector<uint8_t> gbs(pr.program.globals.size()*8, 0);
-    gb.base=int64_t(gbs.data());
-    { uint32_t gi=0; for (auto& g : pr.program.globals) { gb.index[g.name]=gi++; gb.types[g.name]=g.ty.get(); } }
-    eval_global_initializers(pr.program, GlobalInitCtx{gbs, gb.index, gb.types});
+    ember::GlobalsBlock gb;
+    if (!setup_typed_globals(pr.program, layouts, gb, m->globals_storage)) return nullptr;
     ember::g_globals_for_codegen = nullptr;
     int nslots = int(pr.program.funcs.size());
     m->table = DispatchTable(nslots);
@@ -188,6 +212,7 @@ static std::unique_ptr<Compiled> compile_keyed(
     ctx.globals_base=gb.base; ctx.dispatch_base=int64_t(m->table.base());
     ctx.natives=&m->natives; ctx.script_slots=&m->slots; ctx.structs=&layouts;
     ctx.globals_index = &gb.index; ctx.globals_types = &gb.types;
+    ctx.globals_offsets = &gb.offsets;
     ctx.use_context_reg = true;
     ctx.emit_depth_checks = true;
     ctx.max_call_depth = 64;
@@ -849,16 +874,15 @@ static std::unique_ptr<Compiled> compile_identity(const std::string& src, bool i
     ember::OpOverloadTable ov;
     auto layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
     if(!sema(pr.program,m->natives,m->slots,0,&ov,&layouts).ok) return nullptr;
-    ember::GlobalsBlock gb; std::vector<uint8_t> gbs(pr.program.globals.size()*8, 0);
-    gb.base=int64_t(gbs.data());
-    { uint32_t gi=0; for (auto& g : pr.program.globals) { gb.index[g.name]=gi++; gb.types[g.name]=g.ty.get(); } }
-    eval_global_initializers(pr.program, GlobalInitCtx{gbs, gb.index, gb.types});
+    ember::GlobalsBlock gb;
+    if (!setup_typed_globals(pr.program, layouts, gb, m->globals_storage)) return nullptr;
     ember::g_globals_for_codegen = nullptr;
     m->table = DispatchTable(pr.program.funcs.size());
     ember::CodeGenCtx ctx;
     ctx.globals_base=gb.base; ctx.dispatch_base=int64_t(m->table.base());
     ctx.natives=&m->natives; ctx.script_slots=&m->slots; ctx.structs=&layouts;
     ctx.globals_index = &gb.index; ctx.globals_types = &gb.types;
+    ctx.globals_offsets = &gb.offsets;
     ctx.use_context_reg = true;
     ctx.emit_depth_checks = true;
     ctx.max_call_depth = 64;
@@ -1121,19 +1145,17 @@ int main() {
 
     // =====================================================================
     // 8. LAMBDA CALLS — Thin IR backend.
-    //    The lambda-creating function (main) falls back to the tree-walker
-    //    (LambdaExpr is tree-walker-only in the IR backend); but a function
-    //    that CALLS a lambda-typed parameter goes through the IR backend's
-    //    CallIndirect path. We test that a lambda passed to a caller resolves
-    //    correctly.
+    //    A function that CALLS a lambda-typed parameter goes through the IR
+    //    backend's CallIndirect path (is_lambda_call lowers to a CallIndirect
+    //    with env_ptr prepended — Red 6). We test that a lambda passed to a
+    //    caller resolves correctly.
     //
-    //    NOTE: in this phase, the IR backend lowers is_lambda_call to a
-    //    CallIndirect with env_ptr prepended (Red 6 adds this lowering).
-    //    A function that CREATES a lambda (LambdaExpr) falls back to the
-    //    tree-walker automatically (lower_expr's unhandled-node path sets
-    //    non_serializable, clearing the blocks). So `main` (which creates
-    //    the lambda) is tree-walker-compiled, but `caller` (which calls it)
-    //    is IR-backend-compiled — both coexist in one module.
+    //    When this test was written (Red 6) a function that CREATES a lambda
+    //    (LambdaExpr) fell back to the tree-walker. Since the ARM64 port
+    //    (e0c8710) LambdaExpr lowers to ThinIR (the env temp + the
+    //    {slot, env_ptr} pair, #20), so `main` (which creates the lambda) is IR-backend-
+    //    compiled as well: caller, main and the synthetic lambda fn all go
+    //    through the Thin IR backend.
     // =====================================================================
     {
         const char* src =
@@ -1143,7 +1165,7 @@ int main() {
             "  return caller(f, 32);\n"
             "}\n";
         auto km = build_keyed_module(src, CORRECT_SEED, /*ir_backend=*/true);
-        ck(km != nullptr, "thin: lambda calls — build succeeded (caller via IR, main via tree fallback)");
+        ck(km != nullptr, "thin: lambda calls — build succeeded (caller + main via IR)");
         if (km) {
             auto r = run_keyed(*km, "main", 0, km->route_word);
             ck(r.ok, "thin: lambda calls — run succeeded");
@@ -1154,9 +1176,9 @@ int main() {
             // comment on it. compile_keyed records each function's actual
             // backend via compile_func_checked. caller (which CALLS a lambda-
             // typed parameter via CallIndirect) must be IRBackend; main (which
-            // CREATES the lambda via LambdaExpr, tree-walker-only) must fall
-            // back to TreeWalker. A tree fallback for caller would silently
-            // pass the value check above — this assertion catches that.
+            // CREATES the lambda via LambdaExpr, lowered to ThinIR since
+            // e0c8710) must be IRBackend too. A tree fallback for either
+            // would silently pass the value check above — this catches it.
             auto cit = km->compiled->slots.find("caller");
             auto mit = km->compiled->slots.find("main");
             ck(cit != km->compiled->slots.end(), "thin: lambda calls — caller slot found for backend evidence");
@@ -1166,8 +1188,8 @@ int main() {
                    "thin: lambda calls — caller emitted by the Thin IR backend (proven, not assumed)");
             }
             if (mit != km->compiled->slots.end()) {
-                ck(km->compiled->backends[size_t(mit->second)] == CompileBackend::TreeWalker,
-                   "thin: lambda calls — main fell back to tree-walker (LambdaExpr is tree-only)");
+                ck(km->compiled->backends[size_t(mit->second)] == CompileBackend::IRBackend,
+                   "thin: lambda calls — main (creates the lambda) emitted by the Thin IR backend (LambdaExpr lowers to ThinIR)");
             }
         }
     }
@@ -1179,17 +1201,24 @@ int main() {
     //     c->args.size() (the COUNT of user args) instead of the flattened
     //     ABI word count, so a 2-word slice/lambda argument overlapped the
     //     next argument and/or the saved logical slot. This test puts a
-    //     2-word slice argument (a string literal, {ptr,len}) BEFORE three
-    //     scalar arguments so the total (env_ptr + slice + 3 scalars = 6
-    //     words) pushes words 4+ onto the outgoing stack — exercising BOTH
-    //     the multiword-argument overlap and the stack-passed-argument path.
-    //     The lambda reads s[0] + n + a + b, so EVERY argument must survive
-    //     the stash + keyed resolution; a single overlap corrupts the result.
+    //     2-word slice argument ({ptr,len}) BEFORE three scalar arguments so
+    //     the total (env_ptr + slice + 3 scalars = 6 words) pushes words 4+
+    //     onto the outgoing stack — exercising BOTH the multiword-argument
+    //     overlap and the stack-passed-argument path. The lambda reads
+    //     s[0] + n + a + b, so EVERY argument must survive the stash + keyed
+    //     resolution; a single overlap corrupts the result.
     //     'h' (104) + 5 + 10 + 20 == 139.
+    //     The slice is a GLOBAL (globals-block-backed) slice: since security
+    //     round 2 (RC44) sema rejects a stack-backed slice — e.g. a string
+    //     literal, which lives in a per-call frame temp — as a lambda-call
+    //     argument (the lambda body is not visible at the call site and may
+    //     retain the pointer past the frame). The ABI shape under test is
+    //     unchanged: a 2-word slice argument ahead of three scalars.
     // =====================================================================
     {
         const char* src =
-            "fn caller(f: fn(u8[], i64, i64, i64) -> i64) -> i64 { return f(\"hello\", 5, 10, 20); }\n"
+            "global gs: u8[] = [104, 101, 108, 108, 111];\n"
+            "fn caller(f: fn(u8[], i64, i64, i64) -> i64) -> i64 { return f(gs, 5, 10, 20); }\n"
             "fn main(x: i64) -> i64 {\n"
             "  let f = fn(s: u8[], n: i64, a: i64, b: i64) -> i64 { return (s[0] as i64) + n + a + b; };\n"
             "  return caller(f);\n"
@@ -1205,8 +1234,8 @@ int main() {
                 ck(r.call_depth == 0, "keyed tree: multiword/stack lambda args — call_depth balanced (0)");
             }
         }
-        // keyed, Thin IR backend (caller + the synthetic lambda fn via IR;
-        // main creates the lambda so it falls back to the tree-walker).
+        // keyed, Thin IR backend (caller, the synthetic lambda fn and main
+        // all compile via the IR backend; LambdaExpr lowers since e0c8710).
         // This is the strengthened ABI gate for the Thin IR indirect-call
         // argument stash: env_ptr + a 2-word slice + 3 scalars = 6 words, 2
         // outgoing (words 4,5). A correct stash places the slice pointer at
@@ -1724,7 +1753,7 @@ int main() {
     //      BEFORE the keyed resolver at an indirect call site. This is proven
     //      at the BYTE level: in main's emitted code (which has an indirect
     //      handle call), the guard's range check (cmp rax, slot_count imm32)
-    //      + allowlist bit test (bt [r11], rcx) appear BEFORE the keyed
+    //      + allowlist bit test (movzx r11d, byte [r11]; bt r11d, ecx) appear BEFORE the keyed
     //      resolver call (call ember_resolve_keyed_dispatch). The guard's
     //      range-check imm32 = fn_slot_count is a distinctive marker; the
     //      resolver's address is another. We verify the guard marker's byte
@@ -1781,22 +1810,36 @@ int main() {
                 ck(guard_off < resolver_off,
                    (std::string("guard-before-resolve: ") + be + " — guard range check precedes the keyed resolver call (guard runs first)").c_str());
             }
-            // Also verify the allowlist bit test (bt [r11], rcx = 0F AB /3
-            // with rm=r11 -> REX.W+REX.B 49 0F AB 0B) appears before the resolver.
-            // bt [r11], rcx: reg=rcx(low3=1), rm=r11(low3=3,+REX.B) -> 49 0F AB 0B
+            // Also verify the allowlist bit test appears before the resolver.
+            // F133 (security audit): the guard loads ONLY the addressed
+            // allowlist byte and tests the bit in a register:
+            //   movzx r11d, byte [r11]   45 0F B6 1B
+            //   bt    r11d, ecx          41 0F A3 CB   (CF = tested bit)
+            // The former memory form `49 0F AB 0B` was BTS qword [r11], rcx —
+            // a bit-test-and-SET that read/wrote 8 bytes (up to 7 past the
+            // ceil(n/8)-byte allowlist) and set the tested bit, so a rejected
+            // handle's bit was turned on for every later call. It must not
+            // reappear anywhere in main.
+            static const uint8_t kAllowlistBitTest[8] = {0x45, 0x0F, 0xB6, 0x1B, 0x41, 0x0F, 0xA3, 0xCB};
             size_t bt_off = SIZE_MAX;
-            for (size_t i = 0; i + 4 <= main_bytes.size() && i < resolver_off; ++i) {
-                if (main_bytes[i] == 0x49 && main_bytes[i+1] == 0x0F &&
-                    main_bytes[i+2] == 0xAB && main_bytes[i+3] == 0x0B) {
+            for (size_t i = 0; i + sizeof(kAllowlistBitTest) <= main_bytes.size() && i < resolver_off; ++i) {
+                if (std::memcmp(main_bytes.data() + i, kAllowlistBitTest, sizeof(kAllowlistBitTest)) == 0) {
                     bt_off = i;
                 }
             }
             ck(bt_off != SIZE_MAX,
-               (std::string("guard-before-resolve: ") + be + " — main contains the allowlist bit test (bt [r11], rcx)").c_str());
+               (std::string("guard-before-resolve: ") + be + " — main contains the allowlist bit test (movzx r11d, byte [r11]; bt r11d, ecx)").c_str());
             if (bt_off != SIZE_MAX && resolver_off != SIZE_MAX) {
                 ck(bt_off < resolver_off,
                    (std::string("guard-before-resolve: ") + be + " — allowlist bit test precedes the keyed resolver call").c_str());
             }
+            bool has_bts_mem = false;
+            for (size_t i = 0; i + 4 <= main_bytes.size(); ++i) {
+                if (main_bytes[i] == 0x49 && main_bytes[i+1] == 0x0F &&
+                    main_bytes[i+2] == 0xAB && main_bytes[i+3] == 0x0B) { has_bts_mem = true; break; }
+            }
+            ck(!has_bts_mem,
+               (std::string("guard-before-resolve: ") + be + " — no memory-form BTS on the allowlist (F133: the guard never mutates or over-reads it)").c_str());
             // Runtime complement: the valid &square + &double calls route
             // correctly (guard passes + keyed resolver routes to the right
             // entries). This is the positive path proving both ran.
