@@ -1605,7 +1605,8 @@ struct ThinLowerer {
 
     // ─────────────── post-lowering structural sweep (R1 / R4) ───────────────
     static bool op_requires_src1(ThinOp op) {
-        // mirrors ember_pass.cpp sem_requires_src1
+        // a superset of ember_pass.cpp sem_requires_src1 (it adds BoundsCheck
+        // and Throw)
         switch (op) {
         case ThinOp::Move:
         case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul:

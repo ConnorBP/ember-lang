@@ -248,9 +248,10 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
 //     The narrow-LoadFrame rule assumes every later reload of the loaded
 //     VReg's home (the variable's slot) respects its type: emit_arm64 fails
 //     a raw float / pair-word reload of a narrower home closed
-//     (RV-arm64loader-5, round 3b); emit_x64's raw reloads do not yet, so
-//     on x86-64 a bool LoadFrame right under the slot, reused as an f64 or
-//     a pair word, can still READ up to 7 bytes of the saved rbx.
+//     (RV-arm64loader-5, round 3b), and so does emit_x64, which also
+//     refuses any raw reload whose bytes (a pair's second word at head + 8,
+//     an explicit two-word call operand) overlap a save slot or reach
+//     [rbp+0] (round-3b review).
 //   - Offset 0 (round 3b, RC-16/17/18): [fp+0] is the saved frame pointer,
 //     so an offset the emitters always access (LoadFrame src1 == 0,
 //     StoreFrame src2 == 0, CopyBytes frame-sided dest/source,

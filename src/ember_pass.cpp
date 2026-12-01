@@ -107,9 +107,12 @@ namespace {
 // its input had (so a pre-existing lowerer quirk is never blamed on a pass).
 //
 //   missing_operand  an op that reads src1 (Move, unary, Cast, Cmp, int/float
-//                    binop) has src1 == 0, or a Branch has cond == 0. The
-//                    emitters "trust" the scratch register for VReg 0
-//                    (InstCombine's `Move dst, v0`).
+//                    binop, CallIndirect's handle) has src1 == 0, or a Branch
+//                    has cond == 0. The native emitters fail closed on a
+//                    VReg-0 operand (fail_unhomed), but the ThinIR / WASM
+//                    interpreter reads VReg 0 as 0: a zeroed CallIndirect
+//                    handle there dispatches slot 0, past the guard that
+//                    checked the real handle.
 //   undefined_use    a used VReg has no definition anywhere in the function.
 //   homeless_escape  a register-only VReg (IndexAddr / MakeSlice result,
 //                    FieldAddr or pair result with no frame home) is used
@@ -180,8 +183,9 @@ bool sem_requires_src1(ThinOp op) {
     case ThinOp::FDiv: case ThinOp::FMod:
     case ThinOp::Cmp: case ThinOp::Cast:
     // A CallIndirect's handle (fn handle or lambda slot word) is src1; the
-    // lowering never emits it as VReg 0, and the emitters would call through
-    // whatever the scratch register held (round 3b review).
+    // lowering never emits it as VReg 0. The native emitters refuse a VReg-0
+    // handle, but the interpreter would read it as 0 and dispatch slot 0
+    // (round-3b review).
     case ThinOp::CallIndirect:
         return true;
     default:

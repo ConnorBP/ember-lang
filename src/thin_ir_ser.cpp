@@ -862,10 +862,11 @@ static bool instr_frame_span_ok(int64_t off, int64_t span, int32_t frame_size) {
 //     reload of that home respects the recorded type. load_int_vreg
 //     re-normalizes; the raw float / pair-word reloads did not, so a bool
 //     at -9 reused as an f64 or a pair's second word read 7 bytes of the
-//     saved rbx/x20. emit_arm64 now fails such a raw reload closed
-//     (require_raw_home_bytes); emit_x64's load_float_vreg /
-//     load_slice_vreg still read the home raw — an x86-owner follow-up.
-//     Until then the narrowed span is exact on AArch64 only.
+//     saved rbx/x20. Both emitters now fail such a raw reload closed:
+//     emit_arm64 checks each word's home type (require_raw_home_bytes);
+//     emit_x64 checks the home type and that the bytes it reads (a pair's
+//     second word at head + 8, an explicit two-word call operand) stay
+//     clear of the save slots and [rbp+0] (require_no_saved_reg_bytes).
 static int64_t frame_load_observed_span(const Type* ty) {
     if (!ty) return 8;
     if (ty->is_slice || ty->is_lambda) return 16;

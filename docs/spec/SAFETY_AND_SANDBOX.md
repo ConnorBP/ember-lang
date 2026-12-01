@@ -49,7 +49,7 @@ case, the shipped safety boundary, and explicitly deferred mechanisms.
   stub, the bundler) fills the keyring. A host opts into signed-only mode by
   passing a non-empty `EmVerifyPolicy` keyring itself (`src/em_loader.hpp`).
   What `ember_cli` does control is raw native code (F90/F117): a script's
-  `link "x.em"` accepts by default only modules the secure loader re-emits and
+  `link "x.em"` accepts by default only modules the loader re-emits and
   validates (all-IR v5/v6); `--allow-raw-em` lets it load raw native code
   (v1-v4, v5 `is_ir=0`), and `--link-any-path` lets the link path leave the
   script's directory. `--load-em` / `pipe` modules are named by the operator
@@ -62,6 +62,16 @@ case, the shipped safety boundary, and explicitly deferred mechanisms.
   loading a code-injection vector; a host that loads only signed `.em` with a
   trusted keyring gets cryptographic content authentication. This is the standard
   "signed native artifact" model (analogous to signed DLLs / signed firmware).
+  **This holds for IR modules too (2026-12 audit).** The v5/v6 re-emit removes
+  raw native code and validates every direct frame and globals access, but it
+  is not a memory-safety verifier for hostile IR: it does not track pointer
+  provenance (a `FieldAddr` / frame-based `IndexAddr` to the saved fp/lr
+  followed by a `StoreAddr` redirects the return, reproduced on AArch64), and
+  it does not require a `BoundsCheck` before an `IndexAddr`. A script `link`
+  of an unsigned module, the `ember_cli` default above, therefore runs that
+  module's author's code with host privileges. Link only modules you trust.
+  Only raw-x86 v4 modules can be signed today; signed-only mode rejects every
+  v5/v6 module (see `docs/audit/BACKLOG_2026-12-01.md`, D1).
 
 ## 2. Execution entry point & non-local abort mechanism
 
