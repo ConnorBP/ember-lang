@@ -454,13 +454,33 @@ struct EmitCtx {
         // A keyed caller's indirect call may legitimately carry a bit-63
         // cross-module handle that its keyed resolver validates; a range-only
         // check would reject it, so without an allowlist leave keyed callers
-        // to that resolver (the full allowlist path below is unchanged).
+        // to that resolver (with an allowlist, the full path below skips only
+        // a bit-63 handle, and only when that resolver validates it).
         if (!have_allowlist && keyed_caller()) return;
         if (have_allowlist && non_serializable_reason.empty())
             non_serializable_reason = "function-reference allowlist storage is process-local";
         Label trap = e.alloc_label();
         if (ctx.fn_slot_count > std::numeric_limits<int32_t>::max())
             throw std::runtime_error("emit_x64: fn_slot_count does not fit the call-target guard");
+        // Cross-module handles (`&mod::fn`, bit 63 set) are NOT validated by
+        // this INTRA-module allowlist: a valid one is a huge value that always
+        // fails the range check below. When this call's dispatch goes through
+        // emit_keyed_indirect_resolve_thin (keyed_cross_handle_dispatch()),
+        // skip the intra checks for a bit-63 handle; that resolver's cross
+        // branch validates it against the TARGET module's handle record (mod_id
+        // < records_count, slot < slot_count, allowlist bit) before any table
+        // load. Mirrors the tree-walker's cross_aware guard (codegen.cpp) and
+        // emit_arm64. In every other configuration no skip is emitted: a bit-63
+        // value fails the range check and traps (the non-keyed x86 IR dispatch
+        // has no cross-module path; the keyed path without records would hand
+        // it to the same-module resolver as a logical slot).
+        const bool cross_aware = keyed_cross_handle_dispatch();
+        Label cross_skip{};
+        if (cross_aware) {
+            cross_skip = e.alloc_label();
+            e.byte(0x48); e.byte(0x0F); e.byte(0xBA); e.byte(0xE0); e.byte(0x3F);  // bt rax, 63
+            e.jcc(Cond::b, cross_skip);                                           // bit 63 set -> cross
+        }
         e.byte(0x48); e.byte(0x81); e.byte(0xF8); e.imm32(int32_t(ctx.fn_slot_count));
         e.jcc(Cond::ae, trap);
         if (!have_allowlist) {
@@ -470,6 +490,7 @@ struct EmitCtx {
             emit_trap(int(TrapReason::BadCallTarget),
                       "call-target provenance: handle is out of the dispatch range");
             e.bind(in_range);
+            if (cross_aware) e.bind(cross_skip);
             return;
         }
         mov_imm64(Reg::r11, ctx.fn_allowlist_base);
@@ -495,10 +516,21 @@ struct EmitCtx {
         emit_trap(int(TrapReason::BadCallTarget),
                   "call-target provenance: handle is not a registered function");
         e.bind(after);
+        if (cross_aware) e.bind(cross_skip);  // a bit-63 handle lands past the intra guard
     }
     // Red 6: whether same-module keyed resolution is active for this compile.
     bool keyed_same_module() const {
         return ctx.keyed_dispatch && ctx.keyed_dispatch->module_record;
+    }
+    // Red 7: whether a CallIndirect dispatches through
+    // emit_keyed_indirect_resolve_thin (the only x86 IR path with a validated
+    // cross-module handle branch). The call-target guard's bit-63 skip and the
+    // dispatch selection in emit_call_arg_stash use this ONE predicate, so the
+    // guard never lets a bit-63 handle through to a dispatch that would not
+    // validate it.
+    bool keyed_cross_handle_dispatch() const {
+        return keyed_same_module() && ctx.module_dispatch_records_base != 0 &&
+               ctx.module_handle_records_base != 0;
     }
     // Red 7: whether the caller is keyed (has a keyed_dispatch descriptor).
     bool keyed_caller() const {
@@ -1949,8 +1981,7 @@ struct EmitCtx {
                 // Red 7: a keyed caller's indirect call may hold an intra or
                 // cross-module handle. emit_keyed_indirect_resolve_thin branches
                 // on bit 63 at runtime.
-                if (ctx.module_dispatch_records_base != 0 &&
-                    ctx.module_handle_records_base != 0) {
+                if (keyed_cross_handle_dispatch()) {
                     emit_keyed_indirect_resolve_thin(stash_size);
                 } else {
                     e.load_reg_mem(Reg::rax, Reg::rsp, stash_size);

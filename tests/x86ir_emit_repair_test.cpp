@@ -34,6 +34,13 @@
 //   [RC24]  under gc_env a lambda call result uses the lowering's ROOTED
 //           16-byte home (env word in gc_ptr_frame_offs), not an unrooted
 //           emitter slot.
+//
+// CI (keyed_dispatch_modules xhandle k2k/k2i thin):
+//   [XH]    a keyed caller with an intra allowlist AND the module records
+//           tables skips the INTRA guard for a bit-63 (`&mod::fn`) handle
+//           (`bt rax,63; jb` before `cmp rax, slot_count`), leaving it to the
+//           validated cross branch of the keyed indirect resolve; without the
+//           records tables, or for a non-keyed caller, no skip is emitted.
 
 #include "../src/thin_emit.hpp"
 #include "../src/thin_lower.hpp"
@@ -44,7 +51,10 @@
 #include "../src/codegen.hpp"
 #include "../src/globals.hpp"
 #include "../src/ast.hpp"
+#include "../src/module_layout.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
@@ -403,6 +413,67 @@ int main() {
         CodeGenCtx plain;
         CompiledFn cp = emit_x64(mk(true), plain);
         ck(prologue_frame(cp.bytes) == 80, "[RC24] without gc_env the emitter home is kept");
+    }
+    // ── [XH] keyed caller: the intra guard lets a bit-63 cross-module handle
+    //    through to the keyed indirect resolve's validated cross branch ──
+    {
+        auto mk = [] {
+            ThinFunction f = one_block(48, &type_i64());
+            // &lib::double = (1<<63) | (module 0 << 32) | slot 0
+            ThinInstr h = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64());
+            h.imm.i = int64_t(uint64_t(1) << 63);
+            ThinInstr g = ins(ThinOp::CallTargetGuard, 0, 1, 0, 0, &type_i64());
+            ThinInstr ci = ins(ThinOp::CallIndirect, 2, 1, 0, -24, &type_i64());
+            ci.ret_type = &type_i64();
+            f.blocks[0].instrs = {h, g, ci};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 2;
+            return f;
+        };
+        // `bt rax, 63; jb rel32` immediately before `cmp rax, 4` (the intra
+        // range check), at every guard site; `cmp rax, 4` sites otherwise.
+        auto guard_sites = [](const std::vector<uint8_t>& b, int& skipped) {
+            const std::vector<uint8_t> cmp = {0x48, 0x81, 0xF8, 0x04, 0x00, 0x00, 0x00};
+            const std::vector<uint8_t> skip = {0x48, 0x0F, 0xBA, 0xE0, 0x3F, 0x0F, 0x82};
+            int sites = 0; skipped = 0;
+            for (size_t i = 0; i + cmp.size() <= b.size(); ++i) {
+                if (!std::equal(cmp.begin(), cmp.end(), b.begin() + std::ptrdiff_t(i))) continue;
+                ++sites;
+                if (i >= 11 && std::equal(skip.begin(), skip.end(), b.begin() + std::ptrdiff_t(i - 11)))
+                    ++skipped;
+            }
+            return sites;
+        };
+        static uint8_t allow[1] = {0x0F};
+        static ModuleDispatchRecord rec{};
+        KeyedDispatchCodegen kd; kd.runtime_key = RuntimeKeyLocation::R15; kd.module_record = &rec;
+        auto base_ctx = [&] {
+            CodeGenCtx c;
+            c.fn_slot_count = 4; c.fn_allowlist_base = int64_t(reinterpret_cast<uintptr_t>(allow));
+            c.module_handle_records_base = 0x50000; c.module_handle_records_count = 1;
+            c.module_dispatch_records_base = 0x60000;
+            return c;
+        };
+        int skipped = 0;
+        CodeGenCtx kc = base_ctx(); kc.keyed_dispatch = &kd;
+        CompiledFn ck1 = emit_x64(mk(), kc);
+        int sites = guard_sites(ck1.bytes, skipped);
+        ck(sites == 2 && skipped == 2,
+           "[XH] keyed caller + records tables: both intra guards (CallTargetGuard op and the "
+           "CallIndirect site) skip a bit-63 handle (`bt rax,63; jb`) before `cmp rax, 4`");
+        ck(contains(ck1.bytes, {0x48, 0x69, 0xC8, 0x18, 0x00, 0x00, 0x00}),
+           "[XH] keyed caller + records tables: the cross branch validates the handle record "
+           "(`imul rcx, rax, 24`)");
+        CodeGenCtx nk = base_ctx();   // non-keyed caller: no x86 IR cross-module dispatch
+        CompiledFn ck2 = emit_x64(mk(), nk);
+        sites = guard_sites(ck2.bytes, skipped);
+        ck(sites == 2 && skipped == 0,
+           "[XH] non-keyed caller: no bit-63 skip, the intra range check traps a cross handle");
+        CodeGenCtx nr = base_ctx(); nr.keyed_dispatch = &kd;
+        nr.module_dispatch_records_base = 0;   // keyed, but no dispatch-records table
+        CompiledFn ck3 = emit_x64(mk(), nr);
+        sites = guard_sites(ck3.bytes, skipped);
+        ck(sites == 2 && skipped == 0,
+           "[XH] keyed caller without the records tables: no bit-63 skip");
     }
     std::printf("%s: %d failure(s)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;

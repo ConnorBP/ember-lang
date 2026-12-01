@@ -1602,9 +1602,10 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // Value compare: the child also reports the entry's FULL return value
 // (normalized to its declared type). By default a test that ran still passes
 // on the exit code (N mod 256 on POSIX, the full code on Windows) — the
-// suite's documented `expect: N` convention, which some fixtures rely on (a
-// return of 1006 with `expect: 238`) — but a pass that holds only modulo 256
-// prints a `# note:` line, since `return 4864;` also satisfies `expect: 0`.
+// suite's documented `expect: N` convention — but a pass that holds only
+// modulo 256 prints a `# note:` line, since `return 4864;` also satisfies
+// `expect: 0`. Such a fixture FAILS on Windows (a return of 1006 with
+// `expect: 238` exits 1006 there), so `expect: N` must be the full value.
 // `ember test --strict-expect` makes the full value decisive (fails those).
 //
 // Negative fixtures may pin WHICH diagnostic fired, mirroring

@@ -93,9 +93,9 @@
 // dispatch_table.hpp, module_registry.* — Red 7 atomic publication) +
 // ember_frontend (module_layout.* — Red 3/4, module_instance.hpp — Red 5,
 // codegen.* — the keyed CodeGenCtx + cross-module lowering, thin_lower.*,
-// thin_emit.*, dispatch_abi.*, module_linker.hpp). NOT a CTest entry: the
-// filtered suite count must stay 67 (§14.1); the target building cleanly + the
-// executable passing IS the gate.
+// thin_emit.*, dispatch_abi.*, module_linker.hpp). Registered as the Win64
+// CTest entry `keyed_dispatch_modules` (security audit, 2026-12); before that
+// only the target building cleanly + a manual run of the executable was the gate.
 
 #include "../src/engine.hpp"
 #include "../src/context.hpp"
