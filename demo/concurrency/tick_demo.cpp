@@ -49,8 +49,10 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
 
 using namespace ember;
 
@@ -64,7 +66,7 @@ extern "C" void tick_trap(ember::context_t* ctx, int reason, const char* detail)
     if (ctx) {
         ctx->last_trap = static_cast<ember::TrapReason>(reason);
         ctx->last_error = detail ? detail : "";
-        if (ctx->has_checkpoint) __builtin_longjmp(ctx->checkpoint, 1);
+        if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
     }
     std::abort();
 }
@@ -76,6 +78,8 @@ struct TickModule {
     std::unordered_map<std::string, NativeSig> natives;
     std::vector<uint8_t> globals_store;
     GlobalsBlock gb;
+    HostGlobalsLayout glayout;             // typed, overflow-checked layout (K6)
+    StructLayoutTable layouts;
     Program program;
     // resolved annotated fns
     std::vector<AnnotatedFn> entry_fns;    // @entry
@@ -91,26 +95,47 @@ static bool compile_tick(const std::string& src, TickModule& m) {
     if (!lr.ok) { std::printf("FAIL: lex: %s\n", lr.error.c_str()); return false; }
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { std::printf("FAIL: parse: %s\n", pr.error.c_str()); return false; }
-    int si=0; for(auto&fn:pr.program.funcs){m.slots[fn.name]=si++;fn.slot=m.slots[fn.name];}
+    m.slots = assign_script_slots(pr.program);   // qualified keys (F89)
     ember::ext_sync::register_natives(m.natives);
     ember::OpOverloadTable ov;
-    auto layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
+    m.layouts = build_struct_layouts(pr.program); pr.program.string_xor_key = 0;
+    auto& layouts = m.layouts;
     auto sr = sema(pr.program, m.natives, m.slots, 0, &ov, &layouts);
     if (!sr.ok) {
         std::printf("FAIL: sema (%zu errors):\n", sr.errors.size());
         for (auto& e : sr.errors) std::printf("  line %u: %s\n", e.line, e.msg.c_str());
         return false;
     }
-    m.globals_store.assign(pr.program.globals.size() * 8, 0);
+    // K6/F92: typed, overflow-checked layout (was globals.size() * 8 with no
+    // offsets: the x86 tree-walker's index*8 fallback overflowed the block for
+    // an aggregate global).
+    {
+        std::string lerr;
+        if (!compute_host_globals_layout(pr.program, layouts, m.glayout, &lerr)) {
+            std::printf("FAIL: globals layout: %s\n", lerr.c_str()); return false;
+        }
+    }
+    m.globals_store.assign(size_t(m.glayout.total_size), 0);
     m.gb.base = int64_t(m.globals_store.data());
-    { uint32_t gi=0; for (auto& g : pr.program.globals) { m.gb.index[g.name]=gi++; m.gb.types[g.name]=g.ty.get(); } }
-    eval_global_initializers(pr.program, GlobalInitCtx{m.globals_store, m.gb.index, m.gb.types});
+    {
+        std::string rerr;   // bare + `Ns::` keys, never overwriting
+        if (!register_host_globals(pr.program, m.glayout, m.gb, &rerr)) {
+            std::printf("FAIL: globals: %s\n", rerr.c_str()); return false;
+        }
+    }
+    {
+        GlobalInitCtx gic{m.globals_store, m.gb.index, m.gb.types};
+        gic.offsets = &m.gb.offsets; gic.sizes = &m.gb.sizes;
+        gic.backing_offsets = &m.glayout.backing_offsets; gic.structs = &layouts;
+        eval_global_initializers(pr.program, gic);
+    }
     ember::g_globals_for_codegen = nullptr;
     m.table = DispatchTable(pr.program.funcs.size());
     ember::CodeGenCtx ctx;
     ctx.globals_base = m.gb.base; ctx.dispatch_base = int64_t(m.table.base());
     ctx.natives = &m.natives; ctx.script_slots = &m.slots; ctx.structs = &layouts;
     ctx.globals_index = &m.gb.index; ctx.globals_types = &m.gb.types;
+    ctx.globals_offsets = &m.gb.offsets;   // typed per-global offsets (K6)
     ctx.use_context_reg = true;
     ctx.trap_stub = (void*)&tick_trap;
     ctx.emit_budget_checks = true; ctx.emit_depth_checks = true; ctx.max_call_depth = 64;
@@ -133,9 +158,11 @@ static Sig native_ptr(const std::unordered_map<std::string,NativeSig>& m, const 
 
 // Read an i64-typed global from the shared store by name.
 static int64_t read_global_i64(TickModule& m, const char* name) {
-    auto it = m.gb.index.find(name);
-    if (it == m.gb.index.end()) return 0;
-    return *(reinterpret_cast<int64_t*>(m.gb.base) + it->second);
+    auto it = m.gb.offsets.find(name);   // the typed OFFSET, not index*8 (F92)
+    if (it == m.gb.offsets.end() || size_t(it->second) + 8 > m.globals_store.size()) return 0;
+    int64_t v = 0;
+    std::memcpy(&v, m.globals_store.data() + it->second, 8);
+    return v;
 }
 
 int main() {
@@ -158,7 +185,7 @@ int main() {
     context_t ectx; ectx.budget_remaining = 500'000'000; ectx.max_call_depth = 64;
     bool trapped = false;
     ectx.has_checkpoint = true;
-    if (__builtin_setjmp(ectx.checkpoint)) { trapped = true; ectx.has_checkpoint = false; }
+    if (EMBER_SETJMP(ectx.checkpoint)) { trapped = true; ectx.has_checkpoint = false; }
     if (!trapped) {
         for (auto& af : m.entry_fns) {
             void* entry = m.table.get(af.slot);
@@ -187,7 +214,7 @@ int main() {
     for (int64_t t = 0; t < TICKS; ++t) {
         tctx.call_depth = 0;
         tctx.has_checkpoint = true;
-        if (__builtin_setjmp(tctx.checkpoint)) { tick_trapped = true; break; }
+        if (EMBER_SETJMP(tctx.checkpoint)) { tick_trapped = true; break; }
         // run each @on_tick fn (producer, then consumer, in discovery order)
         for (auto& af : m.tick_fns) {
             void* entry = m.table.get(af.slot);

@@ -1,0 +1,18 @@
+// Repair R7 (thin_lower): a ternary whose arms are void calls, used as an
+// expression statement, has no value. It must lower each arm for its side
+// effects only (it was rejected as "ternary arm has no lowering" on arm64 and
+// WASM after the fail-closed rework).
+// expect: 42
+global hits: i64 = 0;
+fn f() { hits = hits + 10; }
+fn g() { hits = hits + 1; }
+fn side(p: i64) { hits = hits + p * 100; }
+fn main() -> i64 {
+    let c: bool = true;
+    let mut k: i64 = 0;
+    c ? f() : g();                  // +10
+    !c ? f() : g();                 // +1
+    k == 0 ? side(0) : side(5);     // +0
+    if (hits != 11) { return 100 + (hits & 63); }
+    return hits + 31;
+}

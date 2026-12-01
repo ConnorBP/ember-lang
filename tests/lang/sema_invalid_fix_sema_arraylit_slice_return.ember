@@ -1,0 +1,3 @@
+// Security audit F7: a slice ArrayLit is backed by a frame temp.
+fn mk() -> i64[] { return [1, 2, 3, 4]; }
+fn main() -> i64 { let s = mk(); return s[0]; }

@@ -1,0 +1,5 @@
+// Security audit F126: INT64_MIN / -1 was folded in host C++ (UB; SIGFPE on
+// x86-64 hosts, a silent INT64_MIN on ARM64). The fold now fails and the
+// runtime division traps like the non-constexpr path.
+constexpr fn q(a: i64, b: i64) -> i64 { return a / b; }
+fn main() -> i64 { let r = q(-9223372036854775807 - 1, -1); return r & 1; }

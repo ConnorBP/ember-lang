@@ -128,12 +128,46 @@ using InterpCrossModuleTables = std::vector<const InterpDispatch*>;
 // `struct_ret_dest` — when thf.frame.returns_struct_by_ptr, the caller
 // provides a buffer the callee writes the struct result into (the hidden
 // return-ptr). Null = no struct return (the fn does not return a struct).
+// Calling a struct-returning function with a null buffer traps BadCallTarget
+// (it never writes through address 0). `nargs` must equal the callee's
+// parameter word count exactly; a mismatch traps BadCallTarget.
 //
 // Traps: a trap throws InterpTrap (native build) which is caught at the
 // top-level call; the caught trap sets ctx->last_trap + ctx->last_error and
-// returns 0 (for the i64/f64 overloads). A host that wants recoverable traps
-// should set ctx->has_checkpoint + use the _safe variants (below) OR catch
-// InterpTrap itself.
+// returns 0 (for the i64/f64 overloads). No InterpTrap or host C++ exception
+// ever escapes an entry point. On a trap the entry point restores
+// ctx->call_depth and ctx->catch_depth to their values at entry, so the same
+// context_t can be reused for the next call without reset_for_call() (the
+// JIT host path still needs reset_for_call(), see codegen.hpp).
+// ctx->thrown_value is left as the trap left it.
+//
+// Every script call (CallScript / CallIndirect / CallCrossModule) checks the
+// callee's declared parameter word layout + return shape against the call
+// site and traps BadCallTarget on a mismatch (security audit K1).
+//
+// String-literal copies (ConstStringRef / StringDecrypt) are private to each
+// (literal, recursion depth) and live until the OUTERMOST entry point on the
+// thread returns (a native->script re-entry shares the running set). A slice
+// to one must not be kept past that call (sema keeps literal slices
+// frame-local). Malformed IR — a read of a never-defined VReg, a scalar
+// frame load/store (LoadFrame / StoreFrame / param placement) outside the
+// frame — traps IllegalInstruction; so do a by-value struct parameter, a
+// struct call argument or a struct-return destination slot that does not fit
+// the frame (round 2), and a StoreGlobal of a slice/lambda pair with no
+// meta.type (round 2, RC40: ambiguous K2 rebase; ARM64 refuses it at compile
+// time). Other address-forming ops (FieldAddr, CopyBytes) still trust the
+// lowering's frame offsets.
+//
+// Parameters are NOT pre-seeded as VRegs 1..N (round 2, RC40 / F21, as on
+// ARM64): IR reads a parameter with a LoadFrame of its slot (all the lowering
+// emits); hand-built IR must do the same. A use of an undefined VReg that
+// happens to share a parameter's number traps IllegalInstruction instead of
+// reading the (script-chosen) argument.
+//
+// Struct classification (round 2, TC5 / F32): only a by-value struct type
+// (prim Void + struct_name, not slice / lambda / fn handle / array) whose
+// name is in ctx.structs takes the struct convention / layout size; an
+// opaque handle (prim I64 + struct_name) is a plain one-word scalar.
 
 // Call a script fn returning i64 (int/bool/fn-handle/string-handle). Returns
 // the i64 result, or 0 if a trap was caught at the top level (ctx->last_trap
@@ -169,19 +203,11 @@ void interpret_thin_void(const ThinFunction& thf,
                          const InterpCrossModuleTables* cross_module_tables = nullptr,
                          const InterpHandleRecords* handle_records = nullptr);
 
-// Recover a slice return {ptr, len} from a fn that returns a slice. After
-// interpret_thin_i64 returns for a slice-returning fn, the slice {ptr, len}
-// is in the fn's return vreg's frame slot; this helper reads it out. Returns
-// {ptr, len} in the out params. (Slice returns are rare in the test probes;
-// this is the convenience accessor.)
-void interpret_thin_slice_result(const ThinFunction& thf,
-                                 int64_t* out_ptr, int64_t* out_len);
-
-// A recoverable-trap variant: sets up a host setjmp checkpoint (mirrors
-// emit_arm64_test's call0_safe) so a trap is recoverable + observable. Sets
-// *trapped = true if the trap stub fired (longjmp). Returns the i64 result
-// (0 if trapped). The ctx must have has_checkpoint handling; this helper
-// manages it.
+// A recoverable-trap variant (mirrors emit_arm64_test's call0_safe): a trap
+// (or a host C++ exception, reported as BudgetExceeded) is caught and recorded
+// on ectx->last_trap/last_error. Sets *trapped = true and returns the trap
+// reason ordinal if one fired; otherwise returns the i64 result. No setjmp
+// checkpoint is involved — the C++ exception is the recovery mechanism.
 int64_t interpret_thin_i64_safe(const ThinFunction& thf,
                                 const InterpDispatch& dispatch,
                                 const CodeGenCtx& ctx,

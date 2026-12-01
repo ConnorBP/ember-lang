@@ -1,0 +1,4 @@
+// Security audit K2: same for a slice field of a global struct.
+struct S { s: i64[]; }
+global g: S = S { s: [4096, 1] };
+fn main() -> i64 { let mut n: i64 = 0; for (x in g.s) { n = n + x; } return n; }

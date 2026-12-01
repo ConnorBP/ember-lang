@@ -1,0 +1,9 @@
+// Security audit F32: a script struct may not reuse a native handle type's
+// name (it turned every native-returned string into a by-value struct whose
+// field forged the handle word).
+struct string { raw: i64; }
+fn main() -> i64 {
+    let mut s = string_from_i64(1);
+    s.raw = 2;
+    return string_length(s);
+}

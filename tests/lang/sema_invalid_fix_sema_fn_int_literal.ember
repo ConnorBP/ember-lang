@@ -1,0 +1,3 @@
+// Security audit F3/K1: an integer literal never adapts to a fn-handle type.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 { let h: fn(i64, i64) -> i64 = 0; return h(4096, 1); }

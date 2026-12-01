@@ -19,6 +19,7 @@
 
 #include <cstdio>      // fopen/fread/fwrite/fclose/fseek/ftell/fgets/fputs/printf/snprintf
 #include <cstring>     // memcpy
+#include <exception>
 #include <filesystem>  // exists, is_regular_file (portable file/dir stat)
 #include <string>
 #include <vector>
@@ -125,6 +126,8 @@ static int64_t n_read_line() {
 // array<u8>; returns the array handle, or 0 on failure (bad path handle,
 // fopen error, read error). A 0-byte file returns a VALID empty array handle
 // (not 0) -- only an actual failure returns 0.
+// Mirrors ext_array's MAX_CONTAINER_BYTES (1 GiB per container).
+static constexpr unsigned long kMaxReadBytes = 1ul << 30;
 static int64_t n_file_read_bytes(int64_t path_h) {
     const std::string* path = ext_string::slot(path_h);
     if (!path) return 0;
@@ -136,8 +139,18 @@ static int64_t n_file_read_bytes(int64_t path_h) {
     if (std::fseek(fp, 0, SEEK_END) != 0) { std::fclose(fp); return 0; }
     long sz = std::ftell(fp);
     if (sz < 0) { std::fclose(fp); return 0; }
+    // Reject before allocating: ext_array caps one container at 1 GiB, and a
+    // huge (or bogus, e.g. a directory's) ftell size must not throw
+    // std::bad_alloc across the native boundary into JIT frames.
+    if (static_cast<unsigned long>(sz) > kMaxReadBytes) { std::fclose(fp); return 0; }
     if (std::fseek(fp, 0, SEEK_SET) != 0) { std::fclose(fp); return 0; }
-    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+    std::vector<uint8_t> buf;
+    try {
+        buf.resize(static_cast<size_t>(sz));
+    } catch (const std::exception&) {
+        std::fclose(fp);
+        return 0;
+    }
     size_t got = 0;
     if (sz > 0) {
         got = std::fread(buf.data(), 1, static_cast<size_t>(sz), fp);

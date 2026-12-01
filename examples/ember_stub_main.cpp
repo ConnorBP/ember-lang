@@ -26,9 +26,12 @@
 // The stub reads the last 12 bytes of its own file, checks the magic, reads
 // em_length, seeks back 12 + em_length bytes from the end, reads the .em.
 
-#include "../src/engine.hpp"          // call_i64_i64
+#include "../src/engine.hpp"          // ember_call_void
 #include "../src/em_loader.hpp"       // load_em_bytes, LoadedModule
 #include "../src/em_file.hpp"         // EM_MAGIC etc. (for reference)
+#include "../src/context.hpp"         // context_t, EMBER_SETJMP
+#include "../src/lifecycle.hpp"       // host_signature_ok (K5)
+#include "../src/platform.hpp"        // platform::executable_path
 
 #include "ext_vec.hpp"
 #include "ext_quat.hpp"
@@ -44,6 +47,7 @@
 
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -63,6 +67,18 @@
 // plain stub with no .em" and from a coincidental byte pattern.
 constexpr uint32_t EM_BUNDLE_MAGIC      = 0x454D4244u;
 constexpr uint32_t EM_BUNDLE_FOOTER_SIZE = 12u;  // u32 magic + u64 em_length
+
+// Trap stub for guards in re-emitted .em IR (F124): record the trap and
+// longjmp to the entry checkpoint; never return into JIT code.
+extern "C" void ember_stub_trap(ember::context_t* ctx, int reason, const char* detail) {
+    if (ctx) {
+        ctx->last_trap = static_cast<ember::TrapReason>(reason);
+        ctx->last_error = detail ? detail : "<no detail>";
+        if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
+    }
+    std::fprintf(stderr, "ember_stub: unhandled trap (no checkpoint): %s\n", detail ? detail : "?");
+    std::abort();
+}
 
 // Mirror the CLI's register_standard_bindings (same native allowlist). The
 // stub must register every native the script uses so the loader can resolve
@@ -91,21 +107,23 @@ static void register_standard_bindings(
     }
 }
 
-// Find this exe's own path. argv[0] is unreliable (may be a relative path,
-// may differ from the actual loaded module path on some platforms).
-// On Windows, GetModuleFileNameW gives the definitive answer.
+// Find this exe's own path through the shared platform helper
+// (GetModuleFileNameW on Windows, _NSGetExecutablePath + realpath on macOS,
+// /proc/self/exe on Linux). The stub used to read only /proc/self/exe on
+// POSIX, so every bundle built on macOS exited 2 at startup (F148/F175).
+// There is deliberately NO argv[0] fallback: argv[0] is chosen by whoever
+// exec()s the stub, and would let a caller point it at another file's
+// appended EMBD payload. An empty result fails closed.
 static std::filesystem::path get_own_exe_path() {
 #if defined(_WIN32)
+    // Keep the wide-char API on Windows (non-ASCII install paths).
     wchar_t buf[MAX_PATH];
     DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (len == 0 || len >= MAX_PATH) return std::filesystem::path();
     return std::filesystem::path(buf);
 #else
-    // POSIX: read /proc/self/exe (Linux) or use argv[0] as a fallback.
-    std::error_code ec;
-    auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec && !p.empty()) return p;
-    return std::filesystem::path();
+    const std::string p = ember::platform::executable_path();
+    return p.empty() ? std::filesystem::path() : std::filesystem::path(p);
 #endif
 }
 
@@ -213,6 +231,13 @@ int main(int argc, char** argv) {
     ember::LoadedModule mod;
     std::string lerr;
     ember::EmLoadPolicy em_policy{ember::PERM_FFI, true};
+    // F124: the entry is entered through ember_call_void with a context and a
+    // checkpoint (step 7), so re-emitted v5/v6 IR gets context-register
+    // depth guards that trap through ember_stub_trap (exit 70) instead of
+    // overflowing the native stack. The bundler writes raw v3, which is
+    // copied, not re-emitted, so a normal bundle is unaffected.
+    em_policy.context_reg_guards = true;
+    em_policy.trap_stub = reinterpret_cast<void*>(&ember_stub_trap);
     if (!ember::load_em_bytes(em_bytes.data(), em_bytes.size(), mod, &lerr,
                               nullptr, &natives, nullptr, &em_policy)) {
         std::fprintf(stderr, "ember_stub: load failed: %s\n", lerr.c_str());
@@ -228,22 +253,59 @@ int main(int argc, char** argv) {
             fn_name = argv[++i];
         }
     }
-    void* entry = fn_name.empty() ? mod.entry() : mod.entry_by_name(fn_name.c_str());
+    // The called pointer and the checked slot come from ONE decision (K5 /
+    // RC59): no --fn -> the bundled entry slot; --fn NAME -> the first
+    // export-table row for NAME (entry_by_name's rule). A coroutine body is
+    // never a host entry (the loader hands out none); say so explicitly.
+    uint32_t selected_slot = mod.entry_slot;
+    bool named = fn_name.empty();
+    for (const auto& item : mod.name_table)
+        if (!fn_name.empty() && item.first == fn_name) { selected_slot = item.second; named = true; break; }
+    if (named && selected_slot != ember::EM_NO_ENTRY && mod.is_coroutine_body(selected_slot)) {
+        std::fprintf(stderr, "ember_stub: entry '%s' cannot be called by the host: it is a coroutine body\n",
+                     fn_name.empty() ? "<bundled entry>" : fn_name.c_str());
+        return 2;
+    }
+    void* entry = !named ? nullptr
+                         : fn_name.empty() ? mod.entry() : mod.entry_by_name(fn_name.c_str());
     if (!entry) {
         std::fprintf(stderr, "ember_stub: entry '%s' not found\n",
                      fn_name.empty() ? "<bundled entry>" : fn_name.c_str());
         return 2;
     }
 
-    // 6. Determine the return type (void -> exit 0, i64 -> exit code).
-    //    Matches the CLI --load-em contract exactly.
-    uint32_t selected_slot = mod.entry_slot;
-    for (const auto& item : mod.name_table)
-        if (!fn_name.empty() && item.first == fn_name) { selected_slot = item.second; break; }
-    bool is_void = selected_slot < mod.signatures_by_slot.size() &&
-                   mod.signatures_by_slot[selected_slot].ret.is_void();
+    // 6. Check the entry's RECORDED signature (K5 / F120). The stub calls it
+    //    through ember_call_void, which leaves the entry address and the
+    //    context_t* in the argument registers, so only fn() -> void|int|bool
+    //    is callable; a slot with no recorded signature (v1) is refused.
+    if (selected_slot >= mod.signatures_by_slot.size()) {
+        std::fprintf(stderr, "ember_stub: entry has no recorded signature; refusing to call it\n");
+        return 2;
+    }
+    {
+        const ember::EmSignature& sig = mod.signatures_by_slot[selected_slot];
+        std::string why;
+        if (!ember::host_signature_ok(sig.params, sig.ret, ember::HostThunk::Void, &why)) {
+            std::fprintf(stderr, "ember_stub: entry cannot be called by the host: %s\n", why.c_str());
+            return 2;
+        }
+    }
+    const bool is_void = mod.signatures_by_slot[selected_slot].ret.is_void();
 
-    // 7. Call + exit code.
-    int64_t result = ember::call_i64_i64(entry);
+    // 7. Call + exit code, through the context-aware thunk (the old raw
+    //    call_i64_i64(entry) cast passed no context at all). The bundle is a
+    //    trusted artifact built with guards off (ember_bundle), so the context
+    //    carries no budget limit; it is what a context-register module would
+    //    read, and the checkpoint is what a native-raised trap returns to.
+    ember::context_t ectx;
+    ectx.budget_remaining = INT64_MAX;   // trusted bundle: no CPU budget
+    ectx.has_checkpoint = true;
+    if (EMBER_SETJMP(ectx.checkpoint)) {
+        ectx.has_checkpoint = false;
+        std::fprintf(stderr, "ember_stub: RUNTIME TRAP: %s\n", ectx.last_error.c_str());
+        return 70;
+    }
+    int64_t result = ember::ember_call_void(entry, &ectx);
+    ectx.has_checkpoint = false;
     return is_void ? 0 : int(result);
 }

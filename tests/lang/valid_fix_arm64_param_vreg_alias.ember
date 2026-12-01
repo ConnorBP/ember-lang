@@ -1,0 +1,47 @@
+// expect: 42
+// F21/F23/F26 regression (ARM64 JIT): the emitter seeded VRegs 1..N with the
+// parameters' frame slots while the lowerer numbers its own temporaries from
+// 1, and register-only results (IndexAddr / FieldAddr / MakeSlice / float
+// results) only updated the VReg's type. A temporary whose number collided
+// with a parameter therefore kept that parameter's slot: `s[i]` / `x[0]`
+// loaded or stored through a SCRIPT-CHOSEN parameter value (arbitrary
+// read/write), MakeSlice built {ptr, len} from two parameters, and a lambda's
+// env pointer became a parameter. Each probe below returns the right value
+// only when every def resets its VReg's home. Slices are bound to locals
+// first so the probes do not depend on slice-argument marshalling (F22).
+fn rd3(a: i64, b: i64, c: i64) -> i64 { let mut x: i64[4]; x[0] = 5; return x[0]; }
+fn get(s: i64[], i: i64, unused: i64) -> i64 { return s[i]; }
+fn put(s: i64[], i: i64, v: i64, target: i64, t2: i64) { s[i] = v; }
+fn mk(a: i64, b: i64, c: i64, d: i64, s: i64[]) -> i64 { return s[3]; }
+fn view4(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    let mut x: i64[4]; x[3] = 9;
+    let s: i64[] = x[..];
+    return s[0] + s[3];
+}
+fn fl5(a: f64, b: f64, c: f64, d: f64, e: f64) -> f64 {
+    let mut x: f64[4]; x[1] = 2.5; return x[1] + x[0];
+}
+fn cap8(a: i64, b: i64, c: i64, d: i64, e: i64, g: i64, h: i64, k: i64) -> i64 {
+    let mut loc: i64 = 5;
+    let add = fn[&loc](x: i64) -> i64 { return x + loc; };
+    return add(0);
+}
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    if (rd3(1, 2, 0x4141414140) != 5) { bad = bad + 1; }
+    let a: i64[2] = [5, 6];
+    let sa: i64[] = a[..];
+    if (get(sa, 1, 0x4141414140) != 6) { bad = bad + 2; }
+    let mut w: i64[2] = [5, 6];
+    let sw: i64[] = w[..];
+    put(sw, 1, 77, 0x4141414140, 0x4141414140);
+    if (w[1] != 77 || w[0] != 5) { bad = bad + 4; }
+    let m: i64[4] = [10, 20, 30, 40];
+    let sm: i64[] = m[..];
+    if (mk(1, 2, 3, 0x4141414140, sm) != 40) { bad = bad + 8; }
+    if (view4(0x4141414140, 0x4141414140, 0x4141414140, 0x4141414140) != 9) { bad = bad + 16; }
+    if (fl5(1.0, 2.0, 3.0, 4.0, 5.0) != 2.5) { bad = bad + 32; }
+    if (cap8(99, 99, 99, 99, 99, 99, 99, 99) != 5) { bad = bad + 64; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

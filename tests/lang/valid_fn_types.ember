@@ -1,8 +1,9 @@
 // expect: 250
 // valid_fn_types — parameterized function types `fn(Args)->Ret` (Tier 2).
 // Closes the bare-fn signature hole: a fn-typed parameter WITH a signature
-// type-checks its args at the call site. A bare `fn` (no signature) stays the
-// unsound backward-compat fallback (runtime guard still validates the handle).
+// type-checks its args at the call site. A bare `fn` accepts only scalar-safe
+// handles (<= 4 plain int/bool/float params, scalar/void return) and a call
+// through it passes at most 4 plain scalars (security audit K1).
 //
 // main returns 250 — the sum of every sub-check's contribution:
 //   apply_id        42   (call through a typed fn param fn(i64)->i64)
@@ -23,7 +24,7 @@ fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
 fn add(a: i64, b: i64) -> i64 { return a + b; }
 fn apply2(f: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 { return f(a, b); }
 
-// --- 3. bare fn param (backward compat — unsound fallback, still works) ---
+// --- 3. bare fn param (backward compat; scalar-safe handles only, K1) ---
 fn apply_bare(f: fn, x: i64) -> i64 { return f(x); }
 
 // --- 4. fn()->void — a typed fn param taking no args, returning void ---

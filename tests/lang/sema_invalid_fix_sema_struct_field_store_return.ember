@@ -1,0 +1,5 @@
+// Security audit F7: a field store taints the local struct.
+struct S { s: i64[]; }
+global gq: i64[] = [5];
+fn mk() -> S { let mut a: i64[4] = [1, 2, 3, 4]; let mut st = S { s: gq }; st.s = a[..]; return st; }
+fn main() -> i64 { let r = mk(); return r.s[0]; }

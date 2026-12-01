@@ -1,0 +1,33 @@
+// expect: 42
+// x86 IR (emit_x64) K3: a packed bool struct field read through an ordinary
+// frame load must use exactly its byte. The emitter loaded 8 bytes and did
+// not normalize bool, so the neighbouring field (`pad`) or the saved rbx
+// right above a first-placed 1-byte struct leaked into the bool and the
+// truthiness tests disagreed with the stored value.
+struct B { f: bool; pad: i64; }
+struct B1 { f: bool; }
+fn probe() -> i64 {
+    let s: B = B { f: false, pad: 0x0101010101010101 };
+    let mut bad: i64 = 0;
+    if (s.f) { bad = bad + 1; }
+    if (s.f == true) { bad = bad + 2; }
+    if (!s.f) { } else { bad = bad + 4; }
+    let t: B = B { f: true, pad: 0x0101010101010101 };
+    if (t.f == true) { } else { bad = bad + 8; }
+    if (t.f != true) { bad = bad + 16; }
+    return bad;
+}
+fn probe_top() -> i64 {
+    let s: B1 = B1 { f: true };
+    let mut bad: i64 = 0;
+    if (s.f == true) { } else { bad = bad + 1; }
+    if (s.f != true) { bad = bad + 2; }
+    return bad;
+}
+fn main() -> i64 {
+    let b = probe();
+    if (b != 0) { return 100 + b; }
+    let c = probe_top();
+    if (c != 0) { return 150 + c; }
+    return 42;
+}

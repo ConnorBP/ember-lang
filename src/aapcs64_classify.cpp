@@ -1,6 +1,8 @@
 // src/aapcs64_classify.cpp — AAPCS64 argument/return classification impl.
 // plan_MACOS_ARM64.md Phase 6c. See aapcs64_classify.hpp for the staging + rules.
 #include "aapcs64_classify.hpp"
+#include <cstdint>
+#include <climits>
 #include <stdexcept>
 
 namespace ember {
@@ -10,7 +12,14 @@ namespace {
 int32_t value_bytes_local(const Type* t, const StructLayoutTable* structs) {
     if (!t) return 8;
     if (t->is_slice || t->is_lambda) return 16;
-    if (t->array_len > 0) return int32_t(t->array_len) * value_bytes_local(t->elem.get(), structs);
+    if (t->array_len > 0) {
+        // Overflow-safe: an attacker-sized fixed array (len * elem) must not
+        // wrap int32 into a small/negative size and be misclassified.
+        int64_t total = int64_t(t->array_len) * int64_t(value_bytes_local(t->elem.get(), structs));
+        if (total < 0 || total > int64_t(INT32_MAX))
+            throw std::runtime_error("aapcs64: aggregate size overflows int32");
+        return int32_t(total);
+    }
     if (!t->struct_name.empty() && structs) {
         auto it = structs->find(t->struct_name);
         if (it != structs->end()) return it->second.size;
@@ -36,11 +45,15 @@ struct HfaProbe {
             bool f32 = (t->prim == Prim::F32);
             if (count == 0) { is_f32 = f32; }
             else if (f32 != is_f32) { pure = false; return; }
+            // An HFA has at most 4 members: past that, stop (pure=false). This
+            // keeps the uint8_t counter from wrapping (e.g. 260 floats -> 4 ->
+            // a bogus 4-member HFA) and bounds the walk of huge arrays.
+            if (count >= 4) { pure = false; return; }
             count++;
             return;
         }
         if (t->array_len > 0) {
-            for (uint32_t i = 0; i < t->array_len; ++i) visit(t->elem.get(), structs);
+            for (uint32_t i = 0; i < t->array_len && pure; ++i) visit(t->elem.get(), structs);
             return;
         }
         if (!t->struct_name.empty() && structs) {

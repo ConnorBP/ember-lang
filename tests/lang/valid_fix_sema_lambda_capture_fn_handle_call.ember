@@ -1,0 +1,10 @@
+// expect: 42
+// Security audit F18: an enclosing fn-handle local called by name inside a
+// lambda is captured (8-byte slot) and the call works. Before the fix the
+// name was not captured and the call trapped on a stale slot.
+fn named(x: i64) -> i64 { return x + 40; }
+fn main() -> i64 {
+    let f: fn(i64) -> i64 = &named;
+    let outer = fn(y: i64) -> i64 { return f(y); };
+    return outer(2);
+}

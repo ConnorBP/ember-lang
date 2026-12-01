@@ -1,0 +1,4 @@
+// Security audit F3/K1: compound assignment on a fn handle.
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 { let mut g = &add; g += 1; return g(4096, 1); }

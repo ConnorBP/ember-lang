@@ -1,0 +1,23 @@
+// valid_fix_hosts_globals_layout — the shared, overflow-checked host globals
+// layout (K6) must keep every in-budget program's layout exactly as before:
+// 8-aligned primary slots for scalars / narrow ints / fixed arrays / structs /
+// slices, and slice-initializer backing appended after them. Each global is
+// written then read back; a mis-laid block would alias a neighbour.
+// expect: 77
+struct P { x: i64; y: u8; z: i64; }
+global a : i64 = 5;
+global b : u8 = 7;
+global c : i64[3] = [10, 20, 30];
+global p : P = P { x: 1, y: 2, z: 3 };
+global s : i64[] = [100, 200, 300];
+global d : i32 = 9;
+
+fn main() -> i64 {
+    c[2] = c[2] + 1;      // 31
+    p.z = p.z + 1;        // 4
+    b = b + 1;            // 8
+    let t: i64 = a + (b as i64) + c[0] + c[1] + c[2] + p.x + (p.y as i64) + p.z
+                 + s[0] / 100 + s[2] / 100 + (d as i64);
+    // 5 + 8 + 10 + 20 + 31 + 1 + 2 + 4 + 1 + 3 + 9 = 94
+    return t - 17;
+}

@@ -3,11 +3,14 @@
 
 #include "thin_ir_mutation.hpp"
 
+#include "thin_effects.hpp"  // thin_defines_pair, thin_result_is_register_only,
+                             // frame-cap helpers (thin_published_frame_for_depth)
 #include "thin_ir_ser.hpp"   // IR_MAX_VREGS (hard ceiling)
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -121,6 +124,16 @@ ThinIRMutation::ThinIRMutation(ThinFunction& f, const PassGrowthLimits& limits)
     if (f.frame.arg_temps_base != 0 && f.frame.frame_size > next_off_) {
         next_off_ = f.frame.frame_size;
     }
+    // RC25: THIN_MAX_FRAME_BYTES (thin_ir.hpp) bounds the FINAL emitted frame.
+    // Clamp this mutation's frame-byte budget so the frame it publishes plus
+    // the value homes the emitters are known to add below it and
+    // THIN_PASS_BACKEND_FRAME_RESERVE (thin_effects.hpp) stays under the cap. The soft clamp makes a pass stop before the site that would cross
+    // it (LimitExceeded, like any growth ceiling); check_frame_bounds and
+    // commit() enforce the published frame <= cap exactly (alignment padding
+    // is not counted in added_frame_bytes_).
+    const int64_t room = thin_max_pass_frame_depth(f) - int64_t(next_off_);
+    if (room < int64_t(limits_.max_added_frame_bytes))
+        limits_.max_added_frame_bytes = room > 0 ? uint32_t(room) : 0u;
 }
 
 ThinIRMutation::~ThinIRMutation() {
@@ -151,6 +164,11 @@ MutationStatus ThinIRMutation::check_frame_bounds(int64_t begin, uint64_t size) 
     // the hard frame-size ceiling.
     int64_t needed_bytes = -begin;  // depth below rbp
     if (needed_bytes > int64_t(THIN_HARD_MAX_FRAME_SIZE))
+        return MutationStatus::LimitExceeded;
+    // RC25: the frame commit() would publish for this depth must stay within
+    // THIN_MAX_FRAME_BYTES (the same rule commit() applies, so an allocation
+    // that succeeds never fails the commit on the frame cap).
+    if (thin_published_frame_for_depth(needed_bytes) > THIN_MAX_FRAME_BYTES)
         return MutationStatus::LimitExceeded;
     return MutationStatus::Ok;
 }
@@ -353,6 +371,94 @@ MutationResult<uint32_t> ThinIRMutation::allocate_rodata(uint32_t size) {
     return res;
 }
 
+namespace {
+
+// The register-only and pair rules are the shared ones in thin_effects.cpp.
+bool producer_is_homeless(const ThinInstr& in) { return thin_result_is_register_only(in); }
+bool produces_pair(const ThinInstr& in) { return thin_defines_pair(in); }
+
+bool is_call_op(ThinOp op) {
+    return op == ThinOp::CallNative || op == ThinOp::CallScript ||
+           op == ThinOp::CallIndirect || op == ThinOp::CallCrossModule;
+}
+
+// Is splitting block `bi` before instruction `k` (prefix [0,k), suffix [k,n)
+// + the terminator move to a new continuation reached by a Jmp) safe for
+// emission? A caller (obfuscation) may append arbitrary code to the prefix
+// and insert blocks between prefix and continuation, so any value the suffix
+// receives in a scratch register is lost. Returns nullptr when legal, else a
+// static reason string.
+const char* split_point_illegal(const ThinFunction& f, size_t bi, size_t k) {
+    const std::vector<ThinInstr>& instrs = f.blocks[bi].instrs;
+    const size_t n = instrs.size();
+    // Inseparable producer/consumer pairs whose emission relies on immediate
+    // adjacency (the guard leaves state the next instruction consumes).
+    if (k > 0 && k < n) {
+        const ThinInstr& before = instrs[k - 1];
+        const ThinInstr& after = instrs[k];
+        if (before.op == ThinOp::DivOverflowCheck &&
+            (after.op == ThinOp::Div || after.op == ThinOp::Mod))
+            return "split_block: would separate DivOverflowCheck from its Div/Mod";
+        if (before.op == ThinOp::CallTargetGuard &&
+            after.op == ThinOp::CallIndirect)
+            return "split_block: would separate CallTargetGuard from its CallIndirect";
+        if (before.op == ThinOp::DepthCheck && is_call_op(after.op))
+            return "split_block: would separate DepthCheck from its call";
+    }
+    // A catch landing pad (CatchEntry) must stay the first instruction of the
+    // block a TryCatch.meta.slot names.
+    if (k == 0 && n != 0 && instrs[0].op == ThinOp::CatchEntry)
+        return "split_block: would move a CatchEntry off its landing block";
+
+    // Register-only (homeless) values must not cross the split. Collect every
+    // VReg with ANY homeless definition in the function (a use in the suffix
+    // that is not redefined earlier in the suffix reaches from the prefix or
+    // from another block, and either way it would be read from a clobbered
+    // scratch register).
+    std::unordered_set<VReg> homeless;
+    std::unordered_set<VReg> pair_base;
+    for (const auto& blk : f.blocks) {
+        for (const auto& in : blk.instrs) {
+            const bool pair = produces_pair(in);
+            if (pair) pair_base.insert(in.dst);
+            if (producer_is_homeless(in)) {
+                homeless.insert(in.dst);
+                if (pair) homeless.insert(in.dst + 1);
+            }
+        }
+    }
+    if (homeless.empty()) return nullptr;
+    std::unordered_set<VReg> redefined;
+    auto crosses = [&](VReg v) -> bool {
+        if (v == 0) return false;
+        if (!redefined.count(v) && homeless.count(v)) return true;
+        // A pair operand also reads its second word.
+        if (pair_base.count(v) && !redefined.count(v + 1) && homeless.count(v + 1))
+            return true;
+        return false;
+    };
+    for (size_t i = k; i < n; ++i) {
+        const ThinInstr& in = instrs[i];
+        if (crosses(in.src1) || crosses(in.src2))
+            return "split_block: a register-only value would cross the split";
+        for (VReg a : in.args)
+            if (crosses(a))
+                return "split_block: a register-only value would cross the split";
+        if (in.op == ThinOp::CopyBytes && crosses(in.dst))
+            return "split_block: a register-only value would cross the split";
+        if (in.dst != 0 && in.op != ThinOp::CopyBytes) {
+            redefined.insert(in.dst);
+            if (produces_pair(in)) redefined.insert(in.dst + 1);
+        }
+    }
+    const ThinTerm& term = f.blocks[bi].term;
+    if (crosses(term.cond) || crosses(term.ret))
+        return "split_block: a register-only value would cross the split";
+    return nullptr;
+}
+
+} // namespace
+
 MutationResult<uint32_t> ThinIRMutation::split_block(uint32_t block, size_t instruction_index) {
     MutationResult<uint32_t> res;
     if (committed_) {
@@ -369,6 +475,16 @@ MutationResult<uint32_t> ThinIRMutation::split_block(uint32_t block, size_t inst
     }
     if (instruction_index > f_.blocks[bi].instrs.size()) {
         res.error = {MutationStatus::InvalidArgument, "split_block: instruction_index out of range"};
+        return res;
+    }
+    // Legality (every caller inherits it): never separate an adjacency-coupled
+    // pair, never move a CatchEntry off its landing block, and never let a
+    // register-only (frame-homeless) VReg cross the split. opaque_pred and
+    // deadcode append code to the prefix, so such a value reached the
+    // continuation as the inserted branch condition (0/1) — a near-null
+    // dereference in the host for IndexAddr/FieldAddr/MakeSlice consumers.
+    if (const char* why = split_point_illegal(f_, bi, instruction_index)) {
+        res.error = {MutationStatus::InvalidArgument, why};
         return res;
     }
     if (1 > limits_.max_added_blocks ||
@@ -517,7 +633,8 @@ MutationResult<void> ThinIRMutation::reserve_site(uint32_t vregs, uint32_t frame
         res.error = {MutationStatus::LimitExceeded, "frame offset overflow (preflight)"};
         return res;
     }
-    if (new_depth > int64_t(THIN_HARD_MAX_FRAME_SIZE)) {
+    if (new_depth > int64_t(THIN_HARD_MAX_FRAME_SIZE) ||
+        thin_published_frame_for_depth(new_depth) > THIN_MAX_FRAME_BYTES) {
         res.error = {MutationStatus::LimitExceeded, "hard frame-size ceiling exceeded (preflight)"};
         return res;
     }
@@ -611,17 +728,21 @@ MutationResult<void> ThinIRMutation::commit() {
     // Align frame_size to 16, growing only. The needed depth is next_off_ + a
     // small reserve for the rbx save / alignment; match the lowerer's
     // conservative +16 reserve.
-    int32_t needed = next_off_ + 16;
-    if (needed > f_.frame.frame_size) {
-        int32_t aligned = (needed + 15) & ~15;
-        if (aligned > THIN_HARD_MAX_FRAME_SIZE) {
+    const int64_t needed = int64_t(next_off_) + 16;
+    if (needed > int64_t(f_.frame.frame_size)) {
+        const int64_t aligned64 = thin_published_frame_for_depth(next_off_);
+        // RC25: never publish a frame above THIN_MAX_FRAME_BYTES (the cap the
+        // emitters enforce on the final frame and the script-thread /
+        // coroutine depth budgets are sized from).
+        if (aligned64 > int64_t(THIN_HARD_MAX_FRAME_SIZE) ||
+            aligned64 > THIN_MAX_FRAME_BYTES) {
             res.error = {MutationStatus::LimitExceeded, "frame_size exceeds hard ceiling on commit"};
             // Restore the snapshot (the commit failed).
             f_ = std::move(*snapshot_);
             committed_ = false;
             return res;
         }
-        f_.frame.frame_size = aligned;
+        f_.frame.frame_size = int32_t(aligned64);
     }
     // Clear stale regalloc: the staged change touched VRegs / frame layout,
     // so an out-of-band pre-pass register allocation cannot be reused safely.

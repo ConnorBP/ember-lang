@@ -1,0 +1,12 @@
+// expect: 42
+// Control for RC44: a lambda call may still take a slice that is not backed by
+// this frame (a global slice, or a slice parameter forwarded from the caller).
+global gs: i64[] = [40, 2];
+fn sum(s: i64[]) -> i64 {
+    let f = fn(t: i64[]) -> i64 { return t[0] + t[1]; };
+    return f(s);
+}
+fn main() -> i64 {
+    let g = fn(t: i64[]) -> i64 { return t[0]; };
+    return sum(gs) + g(gs) - 40;
+}

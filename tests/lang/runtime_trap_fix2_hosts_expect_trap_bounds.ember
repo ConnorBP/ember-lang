@@ -1,0 +1,10 @@
+// runtime_trap_fix2_hosts_expect_trap_bounds - TC21/F105: `ember test` pins
+// WHICH trap ended a runtime_trap_* test. The run must trap AND the host's
+// trap report must name the bounds check, so a budget or depth trap (also
+// exit 70) cannot satisfy it.
+// expect-trap: bounds check
+fn ld(i: i64) -> i64 {
+    let xs: i64[4] = [1, 2, 3, 4];
+    return xs[i];
+}
+fn main() -> i64 { return ld(4); }

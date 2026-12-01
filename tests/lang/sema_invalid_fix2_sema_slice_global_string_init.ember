@@ -1,0 +1,6 @@
+// expect-error: slice global 'g' initializer must be an array literal
+// Security round 2 (RC57 / K2): only an ArrayLit initializer is baked into a
+// top-level slice global's backing region. A non-empty string literal was
+// accepted and silently left the slice EMPTY on every backend (g[0] trapped).
+global g: u8[] = "hello";
+fn main() -> i64 { return g[0] as i64; }

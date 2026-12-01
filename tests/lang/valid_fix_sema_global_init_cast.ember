@@ -1,0 +1,25 @@
+// expect: 42
+// Security repair K2-INIT-CAST-FOLD / K3-N5: an `x as T` global initializer
+// (scalar, struct field, fixed-array element, slice-backing element) was
+// silently baked as zero (the const folders have no cast case).
+struct F { x: f32; g: i32; y: f32; h: i32; }
+global gf: F = F { x: 0.0, g: 77 as i32, y: 0.0, h: 88 as i32 };
+global gb: u8 = 300 as u8;
+global gi: i32 = 7 as i32;
+global gn: i32 = -7 as i32;
+global ga: u8[3] = [1 as u8, 2 as u8, 259 as u8];
+global gc: u8[] = [1 as u8, 2 as u8, 3 as u8];
+global gd: f64 = 3 as f64;
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    if ((gf.g as i64) != 77) { bad = bad + 1; }
+    if ((gf.h as i64) != 88) { bad = bad + 2; }
+    if ((gb as i64) != 44) { bad = bad + 4; }
+    if ((gi as i64) != 7) { bad = bad + 8; }
+    if ((gn as i64) != -7) { bad = bad + 16; }
+    if ((ga[2] as i64) != 3) { bad = bad + 32; }
+    if ((gc[2] as i64) != 3) { bad = bad + 64; }
+    if (gd != 3.0) { bad = bad + 128; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

@@ -1,0 +1,4 @@
+// Security audit F3/K1: `h += h2` on two fn handles (no literal involved).
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn sub(a: i64, b: i64) -> i64 { return a - b; }
+fn main() -> i64 { let mut g = &add; let k = &sub; g += k; return g(1, 2); }

@@ -1,0 +1,40 @@
+// expect: 42
+// valid_fix_x86tw_postfix_aggregates — x86 tree-walker store paths:
+//  * `a[i]++` returned the NEW value and leaked 8 bytes of stack per
+//    execution (the postfix temporary was never popped on the element-store
+//    path), crashing the host after a few million iterations;
+//  * aggregate values (3-byte / 24-byte structs, struct elements, struct
+//    fields of a global, for-each over struct elements) are copied by their
+//    exact size, never through an 8-byte scalar load/store.
+struct S3 { x: u8; y: u8; z: u8; }
+struct T { a: i64; b: i64; c: i64; }
+global gt : T = T { a: 7, b: 8, c: 9 };
+global gq : S3 = S3 { x: 1 as u8, y: 2 as u8, z: 3 as u8 };
+global tail : i64 = 0;
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let mut a: i64[2] = [0, 5];
+    let old = a[1]++;
+    if (old != 5 || a[1] != 6) { bad = bad + 1; }
+    let mut i: i64 = 0;
+    while (i < 3000000) { a[0]++; i = i + 1; }
+    if (a[0] != 3000000) { bad = bad + 2; }
+    let mut arr: S3[2] = [S3 { x: 1 as u8, y: 2 as u8, z: 3 as u8 }, S3 { x: 4 as u8, y: 5 as u8, z: 6 as u8 }];
+    let guard: i64 = 77;
+    let v: S3 = S3 { x: 9 as u8, y: 9 as u8, z: 9 as u8 };
+    arr[1] = v;                                   // exactly 3 bytes
+    if ((arr[1].z as i64) != 9 || (arr[0].z as i64) != 3 || guard != 77) { bad = bad + 4; }
+    gq = S3 { x: 1 as u8, y: 2 as u8, z: 3 as u8 };
+    let q: S3 = gq;
+    gq = arr[0];
+    if ((q.y as i64) != 2 || (gq.z as i64) != 3 || tail != 0) { bad = bad + 8; }
+    let mut sum: i64 = 0;
+    let ts: T[2] = [T { a: 1, b: 2, c: 3 }, T { a: 4, b: 5, c: 6 }];
+    for (t in ts[..]) { sum = sum + t.a + t.b + t.c; }
+    if (sum != 21) { bad = bad + 16; }
+    let l: T = gt;
+    gt.c = 100;
+    if (l.c != 9 || gt.c != 100 || gt.a != 7) { bad = bad + 32; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

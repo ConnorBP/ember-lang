@@ -1,0 +1,4 @@
+// Security audit F3/K1: arithmetic on a fn handle (would retarget the slot).
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 { let g = &add + 1; return g(4096, 1); }

@@ -1,0 +1,11 @@
+// x86 IR (F115) regression: a trap emitted after an inline early-return
+// epilogue sized its trap-stub call frame from a stale rsp parity (8), so the
+// stub ran with rsp misaligned. The out-of-bounds access after the early
+// return must trap cleanly.
+global gi : i64 = 5;
+fn pick(i: i64) -> i64 {
+    if (i == 99) { return 1; }
+    let a: i64[2] = [1, 2];
+    return a[i];
+}
+fn main() -> i64 { return pick(gi); }

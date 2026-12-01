@@ -104,6 +104,7 @@
 #include "../src/dispatch_table.hpp"
 #include "../src/context.hpp"
 #include "../src/extension_registry.hpp"
+#include "../src/engine.hpp"          // TC69: ember_call_i64 (platform thunk)
 
 #include <atomic>
 #include <cstdint>
@@ -660,6 +661,32 @@ int main() {
                "padding stub: the invoked target is the declared padding_trap_target");
             ck(padding_entry_found != reinterpret_cast<void*>(&real_stub_0),
                "padding stub: distinct from real_stub_0 (no real/padding conflation)");
+
+            // F29 / TC69: enter the record's ACTUAL padding entry the way JIT
+            // code and the host thunks do: through the real platform thunk,
+            // which installs the context REGISTER (r14 / x19) and passes a
+            // user-chosen first argument. The entry must read the context
+            // from that register only - never write through the (poison)
+            // first argument - and still return a neutral 0.
+#if (defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)) || \
+    (defined(__APPLE__) && defined(__aarch64__))
+            alignas(16) static uint8_t victim[512];
+            std::memset(victim, 0x5A, sizeof(victim));
+            context_t tctx{};
+            tctx.last_trap = TrapReason::None;
+            int64_t tret = ember_call_i64(padding_entry_found, &tctx,
+                                          reinterpret_cast<int64_t>(victim));
+            bool untouched = true;
+            for (uint8_t b : victim) if (b != 0x5A) { untouched = false; break; }
+            ck(untouched, "padding entry via the platform thunk: never writes through the first (user) argument");
+            ck(tctx.last_trap == TrapReason::KeyedDispatchPadding,
+               "padding entry via the platform thunk: records last_trap on the context-register ctx");
+            ck(tret == 0, "padding entry via the platform thunk: returns a neutral 0");
+            context_t tctx2{};
+            int64_t tret2 = ember_call_i64(padding_entry_found, &tctx2, 41);  // non-pointer poison
+            ck(tret2 == 0 && tctx2.last_trap == TrapReason::KeyedDispatchPadding,
+               "padding entry via the platform thunk: a non-pointer first argument is harmless");
+#endif
         }
 
         // The resolver performs NO key comparison: it resolves successfully for

@@ -1,0 +1,4 @@
+// Security audit F4/K1: bare -> recorded via a return statement.
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn back(f: fn) -> fn(i64, i64) -> i64 { return f; }
+fn main() -> i64 { let g = back(&add); return g(1, 2); }

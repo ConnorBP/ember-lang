@@ -1,0 +1,10 @@
+// Security repair K2-SEMA-RETAIN-ALIAS: the callee stores its slice param into
+// a global through a local alias. The retain analysis only matched `gt = x`
+// syntactically, so keep(a[..]) was accepted and gt kept a stack pointer.
+global gt: i64[] = [1, 2];
+fn keep(x: i64[]) -> i64 { let t: i64[] = x; gt = t; return 0; }
+fn main() -> i64 {
+    let a: i64[4] = [5, 5, 5, 5];
+    keep(a[..]);
+    return 0;
+}

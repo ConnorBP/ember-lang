@@ -1,0 +1,16 @@
+// expect: 42
+// valid_fix_lower_let_shadow_init — a `let` initializer that names the
+// variable it shadows reads the OUTER binding. The lowering bound the new
+// (uninitialized) slot before lowering the initializer, so `let x = x + 1`
+// read stale stack bytes; the same for struct literals and for-each vars.
+struct P { a: i64; b: i64; }
+fn spray() -> i64 { let a: i64 = 0x5151; let b: i64 = 0x5252; let c: i64 = 0x5353; let d: i64 = 0x5454; return a + b + c + d; }
+fn scalar() -> i64 { let x: i64 = 5; if (x > 0) { let x: i64 = x + 1; return x; } return 0; }
+fn agg() -> i64 { let p: P = P { a: 3, b: 4 }; if (p.a > 0) { let p: P = P { a: p.b, b: p.a }; return p.a * 10 + p.b; } return 0; }
+fn copy() -> i64 { let p: P = P { a: 3, b: 4 }; if (p.a > 0) { let p = p; return p.a * 10 + p.b; } return 0; }
+fn main() -> i64 {
+    spray(); if (scalar() != 6) { return 1; }
+    spray(); if (agg() != 43) { return 2; }
+    spray(); if (copy() != 34) { return 3; }
+    return 42;
+}

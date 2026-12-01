@@ -1,0 +1,31 @@
+// expect: 42
+// F53 regression (ARM64 JIT): the LDURSB/LDURSH helpers used the SCALED
+// LDRSB/LDRSH opcodes, so a signed i8 / i16 load at a non-zero offset in
+// 1..255 read base + 4*off (i8) / base + 8*off (i16): the wrong global /
+// field, or memory past the globals block / frame. Offset 0 encoded the same,
+// which hid it; valid_global_field_store_unaligned only uses offsets > 255.
+struct Q { b0: i8; b1: i8; h: i16; w: i32; }
+struct S { a: i64; t: i16; u: i8; }
+global ga : i64 = 0;
+global gb : i8 = 0 as i8;
+global gc : i16 = 0 as i16;
+global gq : Q = Q { b0: 1 as i8, b1: 2 as i8, h: 3 as i16, w: 4 as i32 };
+global sentinel : i64 = 1000;
+fn main() -> i64 {
+    gb = 6 as i8;
+    gc = -50 as i16;
+    gq.b1 = -2 as i8;
+    gq.h = -1234 as i16;
+    let arr: S[2] = [S { a: 1, t: -7 as i16, u: -3 as i8 }, S { a: 2, t: -1234 as i16, u: -100 as i8 }];
+    let mut i: i64 = 1;
+    let mut j: i64 = 0;
+    let mut bad: i64 = 0;
+    if ((gb as i64) + (gc as i64) != -44) { bad = bad + 1; }
+    if ((gq.b1 as i64) != -2) { bad = bad + 2; }
+    if ((gq.h as i64) != -1234) { bad = bad + 4; }
+    if ((arr[i].t as i64) != -1234 || (arr[j].t as i64) != -7) { bad = bad + 8; }
+    if ((arr[i].u as i64) != -100 || (arr[j].u as i64) != -3) { bad = bad + 16; }
+    if (sentinel != 1000 || ga != 0) { bad = bad + 32; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

@@ -10,6 +10,7 @@
 #include "engine.hpp"        // Red 5: CompiledFn (complete type for CompileResult::compiled)
 #include "thin_ir.hpp"        // Red 5: ThinFunction for CompileResult::transformed
 #include "ember_pass.hpp"    // Red 5: PassRunReport / CheckedRunOptions for compile_func_checked
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -127,7 +128,11 @@ struct CodeGenCtx {
     // function entry plus existing loop back-edges (budget), one balanced
     // inc+cmp+jcc/dec around every script-issued script or native invocation
     // (combined call-stack depth), and traps route through the stub instead
-    // of ud2.
+    // of ud2. safe_defaults() is NOT the whole sandbox: it turns on only the
+    // budget and depth checks. A host compiling untrusted code must also wire
+    // the trap stub + checkpoint, the function-reference allowlist
+    // (fn_allowlist_base / fn_slot_count, below) and a typed globals layout;
+    // see the host checklist in docs/spec/SAFETY_AND_SANDBOX.md §2.
 
     // Host-provided trap stub (context.hpp TrapStub). When set, EVERY trap
     // site (bounds, budget, depth, @obf_keyed) emits `mov rax,stub; call rax`
@@ -161,6 +166,10 @@ struct CodeGenCtx {
     // where a host remembered only one of the independent guard flags. Pointer
     // mode still requires budget_ptr/depth_ptr; context-register mode reads the
     // fields from the per-call context.
+    // It enables ONLY emit_budget_checks and emit_depth_checks; it does not
+    // configure the trap stub, the fn-reference allowlist (F179: without it
+    // indirect calls are unguarded) or the globals layout - see the host
+    // checklist in docs/spec/SAFETY_AND_SANDBOX.md §2.
     CodeGenCtx& safe_defaults() noexcept {
         emit_budget_checks = true;
         emit_depth_checks = true;
@@ -198,7 +207,10 @@ struct CodeGenCtx {
     // against this bitset before indexing the dispatch table (REDSHELL #6).
     // fn_allowlist_base is baked as a raw imm64 (stable for the module's
     // lifetime, same as the allowlist itself); fn_slot_count is the range bound.
-    // Both 0 = no allowlist -> the guard is skipped (function refs unused).
+    // F179: both 0 = NO ALLOWLIST CONFIGURED -> indirect calls (fn handles,
+    // lambdas) are emitted UNGUARDED (fail-open): a forged or uninitialized
+    // handle indexes the dispatch table unchecked. Hosts compiling untrusted
+    // code MUST set fn_allowlist_base / fn_slot_count (build_fn_allowlist).
     int64_t fn_allowlist_base = 0;
     int64_t fn_slot_count = 0;
     // v1.0 Tier 2 cross-module handles (`&mod::fn`): the per-process module
@@ -438,5 +450,15 @@ extern GlobalsBlock* g_globals_for_codegen;
 // Slot 0 is valid iff it's in script_slots (handles are 0-based slot indices).
 std::vector<uint8_t> build_fn_allowlist(
     const std::unordered_map<std::string, int>& script_slots, int slot_count);
+
+// F3 (cross-module, defence in depth): the allowlist a module PUBLISHES to
+// the ModuleRegistry (what OTHER modules' cross-module handles are checked
+// against) should hold only the functions it exports. Same layout as
+// build_fn_allowlist, but a slot's bit is set only when `is_exported(name)`
+// is true. The module's own intra-module guard keeps build_fn_allowlist's
+// full bitset (a module may take `&` of its own private functions).
+std::vector<uint8_t> build_exported_fn_allowlist(
+    const std::unordered_map<std::string, int>& script_slots, int slot_count,
+    const std::function<bool(const std::string&)>& is_exported);
 
 } // namespace ember

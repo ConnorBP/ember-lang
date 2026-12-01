@@ -1,0 +1,36 @@
+// expect: 42
+// valid_fix_lower_pin_shadow — F12: a loop-body local that SHADOWS an outer
+// local must be read from its own slot with its own type. The ThinIR loop
+// "pin" matched by name only, so the inner binding was read from the OUTER
+// slot (scalar: wrong value; slice: {ptr,len} forged from two script
+// integers -> arbitrary host read/write).
+fn scalar_shadow() -> i64 {
+    let mut x: i64 = 5;
+    let mut r: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 1) {
+        let x: i64 = 100;
+        r = x + x + x;
+        i = i + 1;
+    }
+    return r + x;   // 300 + 5
+}
+fn slice_shadow() -> i64 {
+    let big: i64 = 0x7fffffff;
+    let mut x: i64 = 0x414141414141;
+    let mut r: i64 = 0;
+    for (let mut i: i64 = 0; i < 1; i = i + 1) {
+        let buf: u8[4] = [1 as u8, 2 as u8, 3 as u8, 4 as u8];
+        let x: u8[] = buf[..];
+        let y: u8[] = x;
+        let z: u8[] = x;
+        let w: u8[] = x;
+        r = (y[0] as i64) + (z[3] as i64) + (w[1] as i64);
+    }
+    return r + (big - big) + (x - 0x414141414141);  // 1 + 4 + 2
+}
+fn main() -> i64 {
+    if (scalar_shadow() != 305) { return 1; }
+    if (slice_shadow() != 7) { return 2; }
+    return 42;
+}

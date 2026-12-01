@@ -1,0 +1,12 @@
+// expect: 42
+// Security fix round, interp group (F137): abs_i64 negated its argument as a
+// signed value in host C++, so abs_i64(INT64_MIN) was signed-overflow UB (a
+// UBSan host aborted). It now wraps exactly like the script's own integer
+// arithmetic: abs_i64(INT64_MIN) == INT64_MIN.
+fn main() -> i64 {
+    let m: i64 = 0 - 9223372036854775807 - 1;
+    if (abs_i64(m) != m) { return 1; }
+    if (abs_i64(m + 1) != 9223372036854775807) { return 2; }
+    if (abs_i64(-5) != 5) { return 3; }
+    return 42;
+}

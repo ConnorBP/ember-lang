@@ -9,9 +9,11 @@ loop runs as real native instructions, not a switch-on-opcode interpreter, so
 it posts **6-7x faster than AngelScript's bytecode interpreter** on compute-
 heavy workloads (`fib`, `tight_loop`, `nested_calls`) and **within 1.04x of
 g++-O2** on integer division (the one path where ember's tree-walker codegen
-is already near-optimal). Around that core it ships a real sandbox (per-frame
-byte budget, stack-depth guard, recoverable traps — a fault unwinds to your
-host, it doesn't kill the process), **hot-reload** of live modules with stable
+is already near-optimal). Around that core it ships a sandbox (per-frame
+byte budget, stack-depth guard, recoverable traps — when the host installs a
+trap stub and checkpoint, as `ember_cli` does, a fault unwinds to your host
+instead of killing the process; see `docs/spec/SAFETY_AND_SANDBOX.md` §2 for
+the host checklist), **hot-reload** of live modules with stable
 dispatch slots, **`.em` module bundling** (signed, native-code bundles with a
 relocation contract, plus a v5 IR-on-disk variant that is re-emitted to x64 at
 load time), a **VST3 audio plugin wrapper** (write VST plugins fully in ember
@@ -163,7 +165,7 @@ cd ember
 mkdir buildt && cd buildt
 cmake -G Ninja -DCMAKE_CXX_COMPILER=/c/msys64/mingw64/bin/g++.exe ..
 cmake --build .          # or: ninja
-ctest                    # 70 tests (67 excluding benchmarks + soak)
+ctest -E '^(bench_ember_vs_as|bench_codegen_paths)$' -LE soak   # what CI runs (minus the timing benchmarks + soak)
 ```
 
 Run and bench a script (`ember` = `buildt/ember_cli.exe`):
@@ -404,10 +406,20 @@ backed by the dispatch table.
 **Safety model.** W^X JIT memory; a per-frame byte budget (instructions), a
 stack-depth guard, and bounds checks. Every fault — budget exhaustion, stack
 overflow, div-by-zero, `INT64_MIN/-1`, OOB — funnels through **one non-local
-unwind** to the host: a trap is recoverable, never process death. `PERM_FFI`
-gates native calls. v1.0 adds call-target-provenance (the REDSHELL #6 guard) and
-context thread-safety (per-thread `context_t`, one compiled body serves N
-contexts). Documented gaps are listed in `SAFETY_AND_SANDBOX.md`.
+unwind** to the host, so a trap is recoverable **when the host has installed a
+trap stub and a checkpoint** (as `ember_cli` does); with a default
+`CodeGenCtx` the budget/depth checks are off and a trap executes `ud2`, which
+kills the process. One deliberate exception is not a trap at all: the
+process-global RSS failsafe (`safety::check_memory_limit`, reached from JIT
+allocation, the pass pipeline and GC heap growth) calls `abort()` when process
+RSS grows by more than `safety::memory_limit_kb()` (default 2 GiB) since its
+baseline; embedders call `safety::set_memory_limit_kb(0)` (off) or a
+host-sized limit at startup (`docs/spec/BINDING_API.md`).
+`PERM_FFI` gates native calls. v1.0 adds call-target
+provenance (the REDSHELL #6 guard, emitted only when the host configures the
+function allowlist) and context thread-safety (per-thread `context_t`, one
+compiled body serves N contexts). The full host checklist and the documented
+gaps are in `SAFETY_AND_SANDBOX.md`.
 
 **Modules / `.em`.** `link "mod.em" as m;` resolves a compiled bundle to a
 dispatch table + globals block; `m::fn()` cross-module calls go through the real

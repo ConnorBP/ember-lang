@@ -1,0 +1,8 @@
+// runtime_trap_fix_passes_oob_load — F105: an out-of-bounds read of a local
+// fixed array with a runtime index (a parameter, so no pass can fold it)
+// must trap cleanly (BoundsCheck), with and without optimization passes.
+fn ld(i: i64) -> i64 {
+    let a: i64[3] = [1, 2, 3];
+    return a[i];
+}
+fn main() -> i64 { return ld(1000); }

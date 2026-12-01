@@ -175,15 +175,15 @@ constexpr uint32_t EM_VERSION  = 4u;       // v4: v3 layout + Ed25519 signature 
 constexpr uint32_t EM_VERSION_V5 = 5u;     // v5 (Stage B, IL-.em): per-function IR blob (is_ir byte + ir_blob) OR
                                             // raw-x86 fallback; carries IR NOT machine code (see the v5 per-function
                                             // record + SECURITY MODEL below). UNSIGNED for Stage B; a v5-signed variant
-                                            // (v5 + Ed25519 block) is FUTURE work. INERT until the Stage-B writer/
-                                            // loader land — EM_VERSION stays 4 (the default writer version); no v5
-                                            // code path exists in em_writer.cpp / em_loader.cpp yet.
+                                            // (v5 + Ed25519 block) is FUTURE work. EM_VERSION stays 4 (the default
+                                            // writer version); v5 is written by write_em_file_v5 and loaded (IR
+                                            // re-emitted after validation) by em_loader.cpp.
 constexpr uint32_t EM_VERSION_V6 = 6u;     // v6 (Red 9, §11): target-specific keyed-dispatch artifact. ADDITIVE:
                                             // keeps the 40-byte header byte-identical (version=6) and appends a
                                             // versioned V6 keyed-dispatch metadata block after the header, BEFORE the
                                             // per-fn records. The per-fn records reuse the v5 shape; a v6 IR function
-                                            // MUST carry Thin IR blob version 2 (IR_BLOB_VERSION == 2) — the loader
-                                            // rejects an embedded blob-v1 IR. The V6 metadata block carries: dispatch
+                                            // MUST carry the current Thin IR blob version (IR_BLOB_VERSION, now 3) — the
+                                            // loader rejects any older embedded blob (v1 lacks data_temp_off, v2 the GC plan). The V6 metadata block carries: dispatch
                                             // strategy id/version, dispatch mode, logical + physical counts, a
                                             // versioned capability matrix, ABI/domain descriptors, logical route
                                             // descriptors, physical placement records, and padding records. It contains
@@ -260,7 +260,11 @@ constexpr uint64_t EM_BUILD_ID = em_fnv1a64("ember-em-v2;compiler=unknown");
 #if defined(_WIN64) && (defined(_M_X64) || defined(__x86_64__))
 #define EMBER_EM_CC "cc=win64-x64;"
 #elif !defined(_WIN32) && defined(__x86_64__)
-#define EMBER_EM_CC "cc=sysv-x64;"
+// F190: the x86-64 emitters generate Win64-convention code (natives are
+// called with the Win64 argument registers) even on SysV hosts, where that
+// convention is unsupported. Do not stamp the code as SysV: a real SysV
+// emitter must get its own tag (cc=sysv-x64 + code=x64-v2) when it lands.
+#define EMBER_EM_CC "cc=unsupported-win64-on-sysv;"
 #elif !defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__))
 #define EMBER_EM_CC "cc=aapcs64;"
 #elif defined(_WIN32)

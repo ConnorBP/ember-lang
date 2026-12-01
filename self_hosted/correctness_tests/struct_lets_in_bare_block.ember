@@ -1,0 +1,22 @@
+// expect: 42
+// F153 regression: struct lets inside a bare block and a while body must be
+// counted when sizing the frame.
+struct P { a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; i: i64; j: i64; k: i64; l: i64; m: i64; n: i64; o: i64; p: i64; }
+fn g(n: i64) -> i64 { if (n <= 0) { return 0; } return g(n - 1); }
+fn main() -> i64 {
+    let mut acc: i64 = 0;
+    {
+        let p: P = P { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16 };
+        let q: P = P { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16 };
+        acc = p.a + q.b;
+    }
+    let mut i: i64 = 0;
+    while (i < 2) {
+        let s: P = P { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16 };
+        acc = acc + s.c;
+        i = i + 1;
+    }
+    let z: i64 = 33 - acc + 9;
+    let w: i64 = g(40);
+    return z + w + acc;
+}

@@ -232,6 +232,29 @@ static V3       call0_struct_v3(void* e)                               { V3 r; u
 extern "C" uint64_t call_check_nonvolatiles(void* entry);
 extern "C" void binding_aligned_trap(ember::context_t*, int, const char*);
 extern "C" int64_t binding_call_i64_aligned(void*, int64_t);
+
+// [0a] trap exit. F163: the JIT emits `ud2` right after the trap-stub call,
+// so the stub must not return: binding_aligned_trap keeps its movaps
+// alignment probe, then tail-jumps here, which records the reason and
+// longjmps to the checkpoint armed by binding_run_aligned_trap
+// (__builtin_setjmp / __builtin_longjmp, as EMBER_SETJMP on MinGW: no SEH
+// unwind through the JIT frames).
+static void* g_binding_trap_jb[5];
+static int g_binding_trap_reason = -1;
+extern "C" __attribute__((used, noinline, ms_abi))
+void binding_aligned_trap_exit(ember::context_t*, int reason, const char*) {
+    g_binding_trap_reason = reason;
+    __builtin_longjmp(g_binding_trap_jb, 1);
+}
+// Returns the TrapReason the stub observed, or -1 if entry(arg) returned.
+static __attribute__((noinline)) int binding_run_aligned_trap(void* entry, int64_t arg) {
+    g_binding_trap_reason = -1;
+    if (__builtin_setjmp(g_binding_trap_jb) == 0) {
+        (void)binding_call_i64_aligned(entry, arg);
+        return -1;
+    }
+    return g_binding_trap_reason;
+}
 asm(
     ".section .rdata,\"dr\"\n"
     ".p2align 4\n"
@@ -240,9 +263,9 @@ asm(
     ".p2align 4\n"
     ".globl binding_aligned_trap\n"
     "binding_aligned_trap:\n"
-    "  movaps %xmm0, 8(%rsp)\n"
-    "  movq %rdx, %rax\n"
-    "  retq\n"
+    "  movaps %xmm0, 8(%rsp)\n"            // faults unless the call was 16-aligned
+    "  jmp binding_aligned_trap_exit\n"    // never return (F163): record + longjmp out
+
     ".p2align 4\n"
     ".globl binding_call_i64_aligned\n"
     "binding_call_i64_aligned:\n"
@@ -343,11 +366,14 @@ static void test_aligned_trap() {
         "fn entry(i: i64) -> i64 { let a: i64[1]; return a[i]; }\n", tab,
         reinterpret_cast<void*>(&binding_aligned_trap));
     if (!p) { record(false, "[0a] aligned trap path (compile)"); return; }
-    // OOB invokes the alignment-sensitive movaps stub. Returning is sufficient:
-    // a misaligned generated call faults before this test can report success.
-    (void)binding_call_i64_aligned(entry_of(p, "entry"), 2);
+    // OOB invokes the alignment-sensitive movaps stub, which then leaves
+    // through the checkpoint (it must not return: the JIT emits ud2 after the
+    // stub call). A misaligned generated call faults on the movaps before
+    // this test can report success.
+    const int reason = binding_run_aligned_trap(entry_of(p, "entry"), 2);
     free_program(p);
-    record(true, "[0a] generated trap call provides aligned Win64 shadow frame");
+    record(reason == int(ember::TrapReason::BoundsCheck),
+           "[0a] generated trap call provides aligned Win64 shadow frame (stub reached: BoundsCheck)");
 }
 
 static void test_nonvolatile_preservation() {

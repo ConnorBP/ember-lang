@@ -1,0 +1,6 @@
+// Security audit F1/K1: a handle whose recorded signature takes a slice is
+// not scalar-safe, so it may not be coerced into a bare `fn` (a caller would
+// pass two i64 words that the target reads as a forged {ptr,len}).
+fn wr(s: i64[], v: i64) -> i64 { s[0] = v; return 0; }
+fn call3(f: fn, p: i64, l: i64, v: i64) -> i64 { return f(p, l, v); }
+fn main() -> i64 { return call3(&wr, 4096, 1, 99); }

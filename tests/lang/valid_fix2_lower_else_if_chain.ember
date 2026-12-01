@@ -1,0 +1,1306 @@
+// expect: 71
+// valid_fix2_lower_else_if_chain.ember — thin_lower walks else-if chains
+// iteratively (round-2 repair R2-1). Every thin_lower statement walker
+// (prescan, the four temp counters, the defer collector, the frame sizer,
+// the budget cost and lower_stmt itself) used to recurse once per arm (the
+// depth-guarded ones through two levels, block + statement), so under the
+// WASM depth cap (256) any chain past ~128 arms was refused with
+// "recursion depth exceeded in thin_lower::prescan_expr". Each function below
+// holds a 150-200 arm chain and pins the semantics the iterative lowering
+// must keep from the recursive one: defers that fire at arm exit, `continue`
+// and `break` (with a pending defer) from deep arms, a `let` that shadows the
+// loop variable inside an arm, a chain with no final else, braced
+// `else { if .. }` links mixed with a non-link else block, and a throw from a
+// deep arm caught around the chain. Natively the lowered IR is byte-identical
+// to the recursive lowering's (every tests/lang file was diffed via emit-em).
+// main returns 37703 % 256 = 71 (lc 10529, v 2072, vt 49, b 1478, tc 1229).
+global trace: i64 = 0;
+fn mark(v: i64) -> i64 { trace = (trace * 10 + v) % 1000000007; return 0; }
+
+// 1. A 200-arm chain inside a loop: continue / break / defer / a shadowing
+//    let in deep arms, no final else (i > 200 falls through every arm).
+fn loop_chain() -> i64 {
+    trace = 0;
+    let mut acc: i64 = 0;
+    let mut bonus: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 260) {
+        i = i + 1;
+        if (i == 1) {
+            acc = acc + 1;
+        } else if (i == 2) {
+            acc = acc + 2;
+        } else if (i == 3) {
+            acc = acc + 3;
+        } else if (i == 4) {
+            acc = acc + 4;
+        } else if (i == 5) {
+            acc = acc + 0;
+        } else if (i == 6) {
+            acc = acc + 1;
+        } else if (i == 7) {
+            acc = acc + 2;
+        } else if (i == 8) {
+            acc = acc + 3;
+        } else if (i == 9) {
+            acc = acc + 4;
+        } else if (i == 10) {
+            acc = acc + 0;
+        } else if (i == 11) {
+            acc = acc + 1;
+        } else if (i == 12) {
+            acc = acc + 2;
+        } else if (i == 13) {
+            acc = acc + 3;
+        } else if (i == 14) {
+            acc = acc + 4;
+        } else if (i == 15) {
+            acc = acc + 0;
+        } else if (i == 16) {
+            acc = acc + 1;
+        } else if (i == 17) {
+            acc = acc + 2;
+        } else if (i == 18) {
+            acc = acc + 3;
+        } else if (i == 19) {
+            acc = acc + 4;
+        } else if (i == 20) {
+            acc = acc + 0;
+        } else if (i == 21) {
+            acc = acc + 1;
+        } else if (i == 22) {
+            acc = acc + 2;
+        } else if (i == 23) {
+            acc = acc + 3;
+        } else if (i == 24) {
+            acc = acc + 4;
+        } else if (i == 25) {
+            acc = acc + 0;
+        } else if (i == 26) {
+            acc = acc + 1;
+        } else if (i == 27) {
+            acc = acc + 2;
+        } else if (i == 28) {
+            acc = acc + 3;
+        } else if (i == 29) {
+            acc = acc + 4;
+        } else if (i == 30) {
+            acc = acc + 0;
+        } else if (i == 31) {
+            acc = acc + 1;
+        } else if (i == 32) {
+            acc = acc + 2;
+        } else if (i == 33) {
+            acc = acc + 3;
+        } else if (i == 34) {
+            acc = acc + 4;
+        } else if (i == 35) {
+            acc = acc + 0;
+        } else if (i == 36) {
+            acc = acc + 1;
+        } else if (i == 37) {
+            acc = acc + 2;
+        } else if (i == 38) {
+            acc = acc + 3;
+        } else if (i == 39) {
+            acc = acc + 4;
+        } else if (i == 40) {
+            defer mark(4);
+            continue;
+        } else if (i == 41) {
+            acc = acc + 1;
+        } else if (i == 42) {
+            acc = acc + 2;
+        } else if (i == 43) {
+            acc = acc + 3;
+        } else if (i == 44) {
+            acc = acc + 4;
+        } else if (i == 45) {
+            acc = acc + 0;
+        } else if (i == 46) {
+            acc = acc + 1;
+        } else if (i == 47) {
+            acc = acc + 2;
+        } else if (i == 48) {
+            acc = acc + 3;
+        } else if (i == 49) {
+            acc = acc + 4;
+        } else if (i == 50) {
+            acc = acc + 0;
+        } else if (i == 51) {
+            acc = acc + 1;
+        } else if (i == 52) {
+            acc = acc + 2;
+        } else if (i == 53) {
+            acc = acc + 3;
+        } else if (i == 54) {
+            acc = acc + 4;
+        } else if (i == 55) {
+            acc = acc + 0;
+        } else if (i == 56) {
+            acc = acc + 1;
+        } else if (i == 57) {
+            acc = acc + 2;
+        } else if (i == 58) {
+            acc = acc + 3;
+        } else if (i == 59) {
+            acc = acc + 4;
+        } else if (i == 60) {
+            acc = acc + 0;
+        } else if (i == 61) {
+            acc = acc + 1;
+        } else if (i == 62) {
+            acc = acc + 2;
+        } else if (i == 63) {
+            acc = acc + 3;
+        } else if (i == 64) {
+            acc = acc + 4;
+        } else if (i == 65) {
+            acc = acc + 0;
+        } else if (i == 66) {
+            acc = acc + 1;
+        } else if (i == 67) {
+            acc = acc + 2;
+        } else if (i == 68) {
+            acc = acc + 3;
+        } else if (i == 69) {
+            acc = acc + 4;
+        } else if (i == 70) {
+            acc = acc + 0;
+        } else if (i == 71) {
+            acc = acc + 1;
+        } else if (i == 72) {
+            acc = acc + 2;
+        } else if (i == 73) {
+            acc = acc + 3;
+        } else if (i == 74) {
+            acc = acc + 4;
+        } else if (i == 75) {
+            acc = acc + 0;
+        } else if (i == 76) {
+            acc = acc + 1;
+        } else if (i == 77) {
+            acc = acc + 2;
+        } else if (i == 78) {
+            acc = acc + 3;
+        } else if (i == 79) {
+            acc = acc + 4;
+        } else if (i == 80) {
+            acc = acc + 0;
+        } else if (i == 81) {
+            acc = acc + 1;
+        } else if (i == 82) {
+            acc = acc + 2;
+        } else if (i == 83) {
+            acc = acc + 3;
+        } else if (i == 84) {
+            acc = acc + 4;
+        } else if (i == 85) {
+            acc = acc + 0;
+        } else if (i == 86) {
+            acc = acc + 1;
+        } else if (i == 87) {
+            acc = acc + 2;
+        } else if (i == 88) {
+            acc = acc + 3;
+        } else if (i == 89) {
+            acc = acc + 4;
+        } else if (i == 90) {
+            let i: i64 = 5000;
+            bonus = bonus + i;
+        } else if (i == 91) {
+            acc = acc + 1;
+        } else if (i == 92) {
+            acc = acc + 2;
+        } else if (i == 93) {
+            acc = acc + 3;
+        } else if (i == 94) {
+            acc = acc + 4;
+        } else if (i == 95) {
+            acc = acc + 0;
+        } else if (i == 96) {
+            acc = acc + 1;
+        } else if (i == 97) {
+            acc = acc + 2;
+        } else if (i == 98) {
+            acc = acc + 3;
+        } else if (i == 99) {
+            acc = acc + 4;
+        } else if (i == 100) {
+            acc = acc + 0;
+        } else if (i == 101) {
+            acc = acc + 1;
+        } else if (i == 102) {
+            acc = acc + 2;
+        } else if (i == 103) {
+            acc = acc + 3;
+        } else if (i == 104) {
+            acc = acc + 4;
+        } else if (i == 105) {
+            acc = acc + 0;
+        } else if (i == 106) {
+            acc = acc + 1;
+        } else if (i == 107) {
+            acc = acc + 2;
+        } else if (i == 108) {
+            acc = acc + 3;
+        } else if (i == 109) {
+            acc = acc + 4;
+        } else if (i == 110) {
+            acc = acc + 0;
+        } else if (i == 111) {
+            acc = acc + 1;
+        } else if (i == 112) {
+            acc = acc + 2;
+        } else if (i == 113) {
+            acc = acc + 3;
+        } else if (i == 114) {
+            acc = acc + 4;
+        } else if (i == 115) {
+            acc = acc + 0;
+        } else if (i == 116) {
+            acc = acc + 1;
+        } else if (i == 117) {
+            acc = acc + 2;
+        } else if (i == 118) {
+            acc = acc + 3;
+        } else if (i == 119) {
+            acc = acc + 4;
+        } else if (i == 120) {
+            acc = acc + 0;
+        } else if (i == 121) {
+            acc = acc + 1;
+        } else if (i == 122) {
+            acc = acc + 2;
+        } else if (i == 123) {
+            acc = acc + 3;
+        } else if (i == 124) {
+            acc = acc + 4;
+        } else if (i == 125) {
+            acc = acc + 0;
+        } else if (i == 126) {
+            acc = acc + 1;
+        } else if (i == 127) {
+            acc = acc + 2;
+        } else if (i == 128) {
+            acc = acc + 3;
+        } else if (i == 129) {
+            acc = acc + 4;
+        } else if (i == 130) {
+            acc = acc + 0;
+        } else if (i == 131) {
+            acc = acc + 1;
+        } else if (i == 132) {
+            acc = acc + 2;
+        } else if (i == 133) {
+            acc = acc + 3;
+        } else if (i == 134) {
+            acc = acc + 4;
+        } else if (i == 135) {
+            acc = acc + 0;
+        } else if (i == 136) {
+            acc = acc + 1;
+        } else if (i == 137) {
+            acc = acc + 2;
+        } else if (i == 138) {
+            acc = acc + 3;
+        } else if (i == 139) {
+            acc = acc + 4;
+        } else if (i == 140) {
+            acc = acc + 0;
+        } else if (i == 141) {
+            acc = acc + 1;
+        } else if (i == 142) {
+            acc = acc + 2;
+        } else if (i == 143) {
+            acc = acc + 3;
+        } else if (i == 144) {
+            acc = acc + 4;
+        } else if (i == 145) {
+            acc = acc + 0;
+        } else if (i == 146) {
+            acc = acc + 1;
+        } else if (i == 147) {
+            acc = acc + 2;
+        } else if (i == 148) {
+            acc = acc + 3;
+        } else if (i == 149) {
+            acc = acc + 4;
+        } else if (i == 150) {
+            defer mark(7);
+            acc = acc + 100;
+        } else if (i == 151) {
+            acc = acc + 1;
+        } else if (i == 152) {
+            acc = acc + 2;
+        } else if (i == 153) {
+            acc = acc + 3;
+        } else if (i == 154) {
+            acc = acc + 4;
+        } else if (i == 155) {
+            acc = acc + 0;
+        } else if (i == 156) {
+            acc = acc + 1;
+        } else if (i == 157) {
+            acc = acc + 2;
+        } else if (i == 158) {
+            acc = acc + 3;
+        } else if (i == 159) {
+            acc = acc + 4;
+        } else if (i == 160) {
+            acc = acc + 0;
+        } else if (i == 161) {
+            acc = acc + 1;
+        } else if (i == 162) {
+            acc = acc + 2;
+        } else if (i == 163) {
+            acc = acc + 3;
+        } else if (i == 164) {
+            acc = acc + 4;
+        } else if (i == 165) {
+            acc = acc + 0;
+        } else if (i == 166) {
+            acc = acc + 1;
+        } else if (i == 167) {
+            acc = acc + 2;
+        } else if (i == 168) {
+            acc = acc + 3;
+        } else if (i == 169) {
+            acc = acc + 4;
+        } else if (i == 170) {
+            acc = acc + 0;
+        } else if (i == 171) {
+            acc = acc + 1;
+        } else if (i == 172) {
+            acc = acc + 2;
+        } else if (i == 173) {
+            acc = acc + 3;
+        } else if (i == 174) {
+            acc = acc + 4;
+        } else if (i == 175) {
+            acc = acc + 0;
+        } else if (i == 176) {
+            acc = acc + 1;
+        } else if (i == 177) {
+            acc = acc + 2;
+        } else if (i == 178) {
+            acc = acc + 3;
+        } else if (i == 179) {
+            acc = acc + 4;
+        } else if (i == 180) {
+            acc = acc + 0;
+        } else if (i == 181) {
+            acc = acc + 1;
+        } else if (i == 182) {
+            acc = acc + 2;
+        } else if (i == 183) {
+            acc = acc + 3;
+        } else if (i == 184) {
+            acc = acc + 4;
+        } else if (i == 185) {
+            acc = acc + 0;
+        } else if (i == 186) {
+            acc = acc + 1;
+        } else if (i == 187) {
+            acc = acc + 2;
+        } else if (i == 188) {
+            acc = acc + 3;
+        } else if (i == 189) {
+            acc = acc + 4;
+        } else if (i == 190) {
+            acc = acc + 0;
+        } else if (i == 191) {
+            acc = acc + 1;
+        } else if (i == 192) {
+            acc = acc + 2;
+        } else if (i == 193) {
+            acc = acc + 3;
+        } else if (i == 194) {
+            acc = acc + 4;
+        } else if (i == 195) {
+            acc = acc + 0;
+        } else if (i == 196) {
+            acc = acc + 1;
+        } else if (i == 197) {
+            acc = acc + 2;
+        } else if (i == 198) {
+            acc = acc + 3;
+        } else if (i == 199) {
+            defer mark(9);
+            break;
+        } else if (i == 200) {
+            acc = acc + 0;
+        }
+        acc = acc + 1;
+    }
+    // acc: arms 1..198 minus 40 add (k % 5), plus 1 per iteration that
+    // reached the bottom (198 iterations minus the `continue` at 40);
+    // bonus: the shadowing let; i is the loop variable again (199).
+    return acc * 7 + bonus + i + trace;
+}
+
+// 2. A 180-arm chain with a final else, defers firing at arm exit.
+fn value_chain(x: i64) -> i64 {
+    let mut r: i64 = 0;
+    if (x == 0) {
+        r = 1;
+    } else if (x == 1) {
+        r = 4;
+    } else if (x == 2) {
+        r = 7;
+    } else if (x == 3) {
+        r = 10;
+    } else if (x == 4) {
+        r = 13;
+    } else if (x == 5) {
+        r = 16;
+    } else if (x == 6) {
+        r = 19;
+    } else if (x == 7) {
+        r = 22;
+    } else if (x == 8) {
+        r = 25;
+    } else if (x == 9) {
+        r = 28;
+    } else if (x == 10) {
+        r = 31;
+    } else if (x == 11) {
+        r = 34;
+    } else if (x == 12) {
+        r = 37;
+    } else if (x == 13) {
+        r = 40;
+    } else if (x == 14) {
+        r = 43;
+    } else if (x == 15) {
+        r = 46;
+    } else if (x == 16) {
+        r = 49;
+    } else if (x == 17) {
+        r = 52;
+    } else if (x == 18) {
+        r = 55;
+    } else if (x == 19) {
+        r = 58;
+    } else if (x == 20) {
+        r = 61;
+    } else if (x == 21) {
+        r = 64;
+    } else if (x == 22) {
+        r = 67;
+    } else if (x == 23) {
+        r = 70;
+    } else if (x == 24) {
+        r = 73;
+    } else if (x == 25) {
+        r = 76;
+    } else if (x == 26) {
+        r = 79;
+    } else if (x == 27) {
+        r = 82;
+    } else if (x == 28) {
+        r = 85;
+    } else if (x == 29) {
+        r = 88;
+    } else if (x == 30) {
+        r = 91;
+    } else if (x == 31) {
+        r = 94;
+    } else if (x == 32) {
+        r = 97;
+    } else if (x == 33) {
+        r = 100;
+    } else if (x == 34) {
+        r = 103;
+    } else if (x == 35) {
+        r = 106;
+    } else if (x == 36) {
+        r = 109;
+    } else if (x == 37) {
+        r = 112;
+    } else if (x == 38) {
+        r = 115;
+    } else if (x == 39) {
+        r = 118;
+    } else if (x == 40) {
+        r = 121;
+    } else if (x == 41) {
+        r = 124;
+    } else if (x == 42) {
+        r = 127;
+    } else if (x == 43) {
+        r = 130;
+    } else if (x == 44) {
+        defer mark(4);
+        r = 133;
+    } else if (x == 45) {
+        r = 136;
+    } else if (x == 46) {
+        r = 139;
+    } else if (x == 47) {
+        r = 142;
+    } else if (x == 48) {
+        r = 145;
+    } else if (x == 49) {
+        r = 148;
+    } else if (x == 50) {
+        r = 151;
+    } else if (x == 51) {
+        r = 154;
+    } else if (x == 52) {
+        r = 157;
+    } else if (x == 53) {
+        r = 160;
+    } else if (x == 54) {
+        r = 163;
+    } else if (x == 55) {
+        r = 166;
+    } else if (x == 56) {
+        r = 169;
+    } else if (x == 57) {
+        r = 172;
+    } else if (x == 58) {
+        r = 175;
+    } else if (x == 59) {
+        r = 178;
+    } else if (x == 60) {
+        r = 181;
+    } else if (x == 61) {
+        r = 184;
+    } else if (x == 62) {
+        r = 187;
+    } else if (x == 63) {
+        r = 190;
+    } else if (x == 64) {
+        r = 193;
+    } else if (x == 65) {
+        r = 196;
+    } else if (x == 66) {
+        r = 199;
+    } else if (x == 67) {
+        r = 202;
+    } else if (x == 68) {
+        r = 205;
+    } else if (x == 69) {
+        r = 208;
+    } else if (x == 70) {
+        r = 211;
+    } else if (x == 71) {
+        r = 214;
+    } else if (x == 72) {
+        r = 217;
+    } else if (x == 73) {
+        r = 220;
+    } else if (x == 74) {
+        r = 223;
+    } else if (x == 75) {
+        r = 226;
+    } else if (x == 76) {
+        r = 229;
+    } else if (x == 77) {
+        r = 232;
+    } else if (x == 78) {
+        r = 235;
+    } else if (x == 79) {
+        r = 238;
+    } else if (x == 80) {
+        r = 241;
+    } else if (x == 81) {
+        r = 244;
+    } else if (x == 82) {
+        r = 247;
+    } else if (x == 83) {
+        r = 250;
+    } else if (x == 84) {
+        r = 253;
+    } else if (x == 85) {
+        r = 256;
+    } else if (x == 86) {
+        r = 259;
+    } else if (x == 87) {
+        r = 262;
+    } else if (x == 88) {
+        r = 265;
+    } else if (x == 89) {
+        defer mark(9);
+        r = 268;
+    } else if (x == 90) {
+        r = 271;
+    } else if (x == 91) {
+        r = 274;
+    } else if (x == 92) {
+        r = 277;
+    } else if (x == 93) {
+        r = 280;
+    } else if (x == 94) {
+        r = 283;
+    } else if (x == 95) {
+        r = 286;
+    } else if (x == 96) {
+        r = 289;
+    } else if (x == 97) {
+        r = 292;
+    } else if (x == 98) {
+        r = 295;
+    } else if (x == 99) {
+        r = 298;
+    } else if (x == 100) {
+        r = 301;
+    } else if (x == 101) {
+        r = 304;
+    } else if (x == 102) {
+        r = 307;
+    } else if (x == 103) {
+        r = 310;
+    } else if (x == 104) {
+        r = 313;
+    } else if (x == 105) {
+        r = 316;
+    } else if (x == 106) {
+        r = 319;
+    } else if (x == 107) {
+        r = 322;
+    } else if (x == 108) {
+        r = 325;
+    } else if (x == 109) {
+        r = 328;
+    } else if (x == 110) {
+        r = 331;
+    } else if (x == 111) {
+        r = 334;
+    } else if (x == 112) {
+        r = 337;
+    } else if (x == 113) {
+        r = 340;
+    } else if (x == 114) {
+        r = 343;
+    } else if (x == 115) {
+        r = 346;
+    } else if (x == 116) {
+        r = 349;
+    } else if (x == 117) {
+        r = 352;
+    } else if (x == 118) {
+        r = 355;
+    } else if (x == 119) {
+        r = 358;
+    } else if (x == 120) {
+        r = 361;
+    } else if (x == 121) {
+        r = 364;
+    } else if (x == 122) {
+        r = 367;
+    } else if (x == 123) {
+        r = 370;
+    } else if (x == 124) {
+        r = 373;
+    } else if (x == 125) {
+        r = 376;
+    } else if (x == 126) {
+        r = 379;
+    } else if (x == 127) {
+        r = 382;
+    } else if (x == 128) {
+        r = 385;
+    } else if (x == 129) {
+        r = 388;
+    } else if (x == 130) {
+        r = 391;
+    } else if (x == 131) {
+        r = 394;
+    } else if (x == 132) {
+        r = 397;
+    } else if (x == 133) {
+        r = 400;
+    } else if (x == 134) {
+        defer mark(4);
+        r = 403;
+    } else if (x == 135) {
+        r = 406;
+    } else if (x == 136) {
+        r = 409;
+    } else if (x == 137) {
+        r = 412;
+    } else if (x == 138) {
+        r = 415;
+    } else if (x == 139) {
+        r = 418;
+    } else if (x == 140) {
+        r = 421;
+    } else if (x == 141) {
+        r = 424;
+    } else if (x == 142) {
+        r = 427;
+    } else if (x == 143) {
+        r = 430;
+    } else if (x == 144) {
+        r = 433;
+    } else if (x == 145) {
+        r = 436;
+    } else if (x == 146) {
+        r = 439;
+    } else if (x == 147) {
+        r = 442;
+    } else if (x == 148) {
+        r = 445;
+    } else if (x == 149) {
+        r = 448;
+    } else if (x == 150) {
+        r = 451;
+    } else if (x == 151) {
+        r = 454;
+    } else if (x == 152) {
+        r = 457;
+    } else if (x == 153) {
+        r = 460;
+    } else if (x == 154) {
+        r = 463;
+    } else if (x == 155) {
+        r = 466;
+    } else if (x == 156) {
+        r = 469;
+    } else if (x == 157) {
+        r = 472;
+    } else if (x == 158) {
+        r = 475;
+    } else if (x == 159) {
+        r = 478;
+    } else if (x == 160) {
+        r = 481;
+    } else if (x == 161) {
+        r = 484;
+    } else if (x == 162) {
+        r = 487;
+    } else if (x == 163) {
+        r = 490;
+    } else if (x == 164) {
+        r = 493;
+    } else if (x == 165) {
+        r = 496;
+    } else if (x == 166) {
+        r = 499;
+    } else if (x == 167) {
+        r = 502;
+    } else if (x == 168) {
+        r = 505;
+    } else if (x == 169) {
+        r = 508;
+    } else if (x == 170) {
+        r = 511;
+    } else if (x == 171) {
+        r = 514;
+    } else if (x == 172) {
+        r = 517;
+    } else if (x == 173) {
+        r = 520;
+    } else if (x == 174) {
+        r = 523;
+    } else if (x == 175) {
+        r = 526;
+    } else if (x == 176) {
+        r = 529;
+    } else if (x == 177) {
+        r = 532;
+    } else if (x == 178) {
+        r = 535;
+    } else if (x == 179) {
+        defer mark(9);
+        r = 538;
+    } else {
+        let r2: i64 = x * 2;
+        r = r2;
+    }
+    return r;
+}
+
+// 3. Braced `else { if .. }` links mixed with `else if`, plus an else block
+//    that is NOT a link (two statements), across 160 arms.
+fn braced_chain(x: i64) -> i64 {
+    if (x == 0) { return 7; 
+    } else if (x == 1) { return 8; 
+    } else if (x == 2) { return 9; 
+    } else if (x == 3) { return 10; 
+    } else if (x == 4) { return 11; 
+    } else if (x == 5) { return 12; 
+    } else if (x == 6) { return 13; 
+    } else if (x == 7) { return 14; 
+    } else if (x == 8) { return 15; 
+    } else if (x == 9) { return 16; 
+    } else if (x == 10) { return 17; 
+    } else if (x == 11) { return 18; 
+    } else if (x == 12) { return 19; 
+    } else if (x == 13) { return 20; 
+    } else if (x == 14) { return 21; 
+    } else if (x == 15) { return 22; 
+    } else if (x == 16) { return 23; 
+    } else if (x == 17) { return 24; 
+    } else if (x == 18) { return 25; 
+    } else if (x == 19) { return 26; 
+    } else if (x == 20) { return 27; 
+    } else if (x == 21) { return 28; 
+    } else if (x == 22) { return 29; 
+    } else if (x == 23) { return 30; 
+    } else if (x == 24) { return 31; 
+    } else if (x == 25) { return 32; 
+    } else if (x == 26) { return 33; 
+    } else if (x == 27) { return 34; 
+    } else if (x == 28) { return 35; 
+    } else if (x == 29) { return 36; 
+    } else if (x == 30) { return 37; 
+    } else if (x == 31) { return 38; 
+    } else if (x == 32) { return 39; 
+    } else if (x == 33) { return 40; 
+    } else if (x == 34) { return 41; 
+    } else if (x == 35) { return 42; 
+    } else if (x == 36) { return 43; 
+    } else if (x == 37) { return 44; 
+    } else if (x == 38) { return 45; 
+    } else if (x == 39) { return 46; 
+    } else {
+    if (x == 40) { return 47; 
+    } else if (x == 41) { return 48; 
+    } else if (x == 42) { return 49; 
+    } else if (x == 43) { return 50; 
+    } else if (x == 44) { return 51; 
+    } else if (x == 45) { return 52; 
+    } else if (x == 46) { return 53; 
+    } else if (x == 47) { return 54; 
+    } else if (x == 48) { return 55; 
+    } else if (x == 49) { return 56; 
+    } else if (x == 50) { return 57; 
+    } else if (x == 51) { return 58; 
+    } else if (x == 52) { return 59; 
+    } else if (x == 53) { return 60; 
+    } else if (x == 54) { return 61; 
+    } else if (x == 55) { return 62; 
+    } else if (x == 56) { return 63; 
+    } else if (x == 57) { return 64; 
+    } else if (x == 58) { return 65; 
+    } else if (x == 59) { return 66; 
+    } else if (x == 60) { return 67; 
+    } else if (x == 61) { return 68; 
+    } else if (x == 62) { return 69; 
+    } else if (x == 63) { return 70; 
+    } else if (x == 64) { return 71; 
+    } else if (x == 65) { return 72; 
+    } else if (x == 66) { return 73; 
+    } else if (x == 67) { return 74; 
+    } else if (x == 68) { return 75; 
+    } else if (x == 69) { return 76; 
+    } else if (x == 70) { return 77; 
+    } else if (x == 71) { return 78; 
+    } else if (x == 72) { return 79; 
+    } else if (x == 73) { return 80; 
+    } else if (x == 74) { return 81; 
+    } else if (x == 75) { return 82; 
+    } else if (x == 76) { return 83; 
+    } else if (x == 77) { return 84; 
+    } else if (x == 78) { return 85; 
+    } else if (x == 79) { return 86; 
+    } else {
+        let t: i64 = x + 1;
+        if (t == 81) { return 999; }
+    if (x == 80) { return 87; 
+    } else if (x == 81) { return 88; 
+    } else if (x == 82) { return 89; 
+    } else if (x == 83) { return 90; 
+    } else if (x == 84) { return 91; 
+    } else if (x == 85) { return 92; 
+    } else if (x == 86) { return 93; 
+    } else if (x == 87) { return 94; 
+    } else if (x == 88) { return 95; 
+    } else if (x == 89) { return 96; 
+    } else if (x == 90) { return 97; 
+    } else if (x == 91) { return 98; 
+    } else if (x == 92) { return 99; 
+    } else if (x == 93) { return 100; 
+    } else if (x == 94) { return 101; 
+    } else if (x == 95) { return 102; 
+    } else if (x == 96) { return 103; 
+    } else if (x == 97) { return 104; 
+    } else if (x == 98) { return 105; 
+    } else if (x == 99) { return 106; 
+    } else if (x == 100) { return 107; 
+    } else if (x == 101) { return 108; 
+    } else if (x == 102) { return 109; 
+    } else if (x == 103) { return 110; 
+    } else if (x == 104) { return 111; 
+    } else if (x == 105) { return 112; 
+    } else if (x == 106) { return 113; 
+    } else if (x == 107) { return 114; 
+    } else if (x == 108) { return 115; 
+    } else if (x == 109) { return 116; 
+    } else if (x == 110) { return 117; 
+    } else if (x == 111) { return 118; 
+    } else if (x == 112) { return 119; 
+    } else if (x == 113) { return 120; 
+    } else if (x == 114) { return 121; 
+    } else if (x == 115) { return 122; 
+    } else if (x == 116) { return 123; 
+    } else if (x == 117) { return 124; 
+    } else if (x == 118) { return 125; 
+    } else if (x == 119) { return 126; 
+    } else {
+    if (x == 120) { return 127; 
+    } else if (x == 121) { return 128; 
+    } else if (x == 122) { return 129; 
+    } else if (x == 123) { return 130; 
+    } else if (x == 124) { return 131; 
+    } else if (x == 125) { return 132; 
+    } else if (x == 126) { return 133; 
+    } else if (x == 127) { return 134; 
+    } else if (x == 128) { return 135; 
+    } else if (x == 129) { return 136; 
+    } else if (x == 130) { return 137; 
+    } else if (x == 131) { return 138; 
+    } else if (x == 132) { return 139; 
+    } else if (x == 133) { return 140; 
+    } else if (x == 134) { return 141; 
+    } else if (x == 135) { return 142; 
+    } else if (x == 136) { return 143; 
+    } else if (x == 137) { return 144; 
+    } else if (x == 138) { return 145; 
+    } else if (x == 139) { return 146; 
+    } else if (x == 140) { return 147; 
+    } else if (x == 141) { return 148; 
+    } else if (x == 142) { return 149; 
+    } else if (x == 143) { return 150; 
+    } else if (x == 144) { return 151; 
+    } else if (x == 145) { return 152; 
+    } else if (x == 146) { return 153; 
+    } else if (x == 147) { return 154; 
+    } else if (x == 148) { return 155; 
+    } else if (x == 149) { return 156; 
+    } else if (x == 150) { return 157; 
+    } else if (x == 151) { return 158; 
+    } else if (x == 152) { return 159; 
+    } else if (x == 153) { return 160; 
+    } else if (x == 154) { return 161; 
+    } else if (x == 155) { return 162; 
+    } else if (x == 156) { return 163; 
+    } else if (x == 157) { return 164; 
+    } else if (x == 158) { return 165; 
+    } else if (x == 159) { return 166; 
+    } else {
+    return 0 - 1;
+    }}}}
+}
+
+// 4. A throw from a deep arm unwinds to a catch around the chain.
+fn throw_chain(x: i64) -> i64 {
+    let mut out: i64 = 0;
+    try {
+        if (x == 0) {
+            out = 0;
+        } else if (x == 1) {
+            out = 1;
+        } else if (x == 2) {
+            out = 2;
+        } else if (x == 3) {
+            out = 3;
+        } else if (x == 4) {
+            out = 4;
+        } else if (x == 5) {
+            out = 5;
+        } else if (x == 6) {
+            out = 6;
+        } else if (x == 7) {
+            out = 7;
+        } else if (x == 8) {
+            out = 8;
+        } else if (x == 9) {
+            out = 9;
+        } else if (x == 10) {
+            out = 10;
+        } else if (x == 11) {
+            out = 11;
+        } else if (x == 12) {
+            out = 12;
+        } else if (x == 13) {
+            out = 13;
+        } else if (x == 14) {
+            out = 14;
+        } else if (x == 15) {
+            out = 15;
+        } else if (x == 16) {
+            out = 16;
+        } else if (x == 17) {
+            out = 17;
+        } else if (x == 18) {
+            out = 18;
+        } else if (x == 19) {
+            out = 19;
+        } else if (x == 20) {
+            out = 20;
+        } else if (x == 21) {
+            out = 21;
+        } else if (x == 22) {
+            out = 22;
+        } else if (x == 23) {
+            out = 23;
+        } else if (x == 24) {
+            out = 24;
+        } else if (x == 25) {
+            out = 25;
+        } else if (x == 26) {
+            out = 26;
+        } else if (x == 27) {
+            out = 27;
+        } else if (x == 28) {
+            out = 28;
+        } else if (x == 29) {
+            out = 29;
+        } else if (x == 30) {
+            out = 30;
+        } else if (x == 31) {
+            out = 31;
+        } else if (x == 32) {
+            out = 32;
+        } else if (x == 33) {
+            out = 33;
+        } else if (x == 34) {
+            out = 34;
+        } else if (x == 35) {
+            out = 35;
+        } else if (x == 36) {
+            out = 36;
+        } else if (x == 37) {
+            out = 37;
+        } else if (x == 38) {
+            out = 38;
+        } else if (x == 39) {
+            out = 39;
+        } else if (x == 40) {
+            out = 40;
+        } else if (x == 41) {
+            out = 41;
+        } else if (x == 42) {
+            out = 42;
+        } else if (x == 43) {
+            out = 43;
+        } else if (x == 44) {
+            out = 44;
+        } else if (x == 45) {
+            out = 45;
+        } else if (x == 46) {
+            out = 46;
+        } else if (x == 47) {
+            out = 47;
+        } else if (x == 48) {
+            out = 48;
+        } else if (x == 49) {
+            out = 49;
+        } else if (x == 50) {
+            out = 50;
+        } else if (x == 51) {
+            out = 51;
+        } else if (x == 52) {
+            out = 52;
+        } else if (x == 53) {
+            out = 53;
+        } else if (x == 54) {
+            out = 54;
+        } else if (x == 55) {
+            out = 55;
+        } else if (x == 56) {
+            out = 56;
+        } else if (x == 57) {
+            out = 57;
+        } else if (x == 58) {
+            out = 58;
+        } else if (x == 59) {
+            out = 59;
+        } else if (x == 60) {
+            out = 60;
+        } else if (x == 61) {
+            out = 61;
+        } else if (x == 62) {
+            out = 62;
+        } else if (x == 63) {
+            out = 63;
+        } else if (x == 64) {
+            out = 64;
+        } else if (x == 65) {
+            out = 65;
+        } else if (x == 66) {
+            out = 66;
+        } else if (x == 67) {
+            out = 67;
+        } else if (x == 68) {
+            out = 68;
+        } else if (x == 69) {
+            out = 69;
+        } else if (x == 70) {
+            out = 70;
+        } else if (x == 71) {
+            out = 71;
+        } else if (x == 72) {
+            out = 72;
+        } else if (x == 73) {
+            out = 73;
+        } else if (x == 74) {
+            out = 74;
+        } else if (x == 75) {
+            out = 75;
+        } else if (x == 76) {
+            out = 76;
+        } else if (x == 77) {
+            out = 77;
+        } else if (x == 78) {
+            out = 78;
+        } else if (x == 79) {
+            out = 79;
+        } else if (x == 80) {
+            out = 80;
+        } else if (x == 81) {
+            out = 81;
+        } else if (x == 82) {
+            out = 82;
+        } else if (x == 83) {
+            out = 83;
+        } else if (x == 84) {
+            out = 84;
+        } else if (x == 85) {
+            out = 85;
+        } else if (x == 86) {
+            out = 86;
+        } else if (x == 87) {
+            out = 87;
+        } else if (x == 88) {
+            out = 88;
+        } else if (x == 89) {
+            out = 89;
+        } else if (x == 90) {
+            out = 90;
+        } else if (x == 91) {
+            out = 91;
+        } else if (x == 92) {
+            out = 92;
+        } else if (x == 93) {
+            out = 93;
+        } else if (x == 94) {
+            out = 94;
+        } else if (x == 95) {
+            out = 95;
+        } else if (x == 96) {
+            out = 96;
+        } else if (x == 97) {
+            out = 97;
+        } else if (x == 98) {
+            out = 98;
+        } else if (x == 99) {
+            out = 99;
+        } else if (x == 100) {
+            out = 100;
+        } else if (x == 101) {
+            out = 101;
+        } else if (x == 102) {
+            out = 102;
+        } else if (x == 103) {
+            out = 103;
+        } else if (x == 104) {
+            out = 104;
+        } else if (x == 105) {
+            out = 105;
+        } else if (x == 106) {
+            out = 106;
+        } else if (x == 107) {
+            out = 107;
+        } else if (x == 108) {
+            out = 108;
+        } else if (x == 109) {
+            out = 109;
+        } else if (x == 110) {
+            out = 110;
+        } else if (x == 111) {
+            out = 111;
+        } else if (x == 112) {
+            out = 112;
+        } else if (x == 113) {
+            out = 113;
+        } else if (x == 114) {
+            out = 114;
+        } else if (x == 115) {
+            out = 115;
+        } else if (x == 116) {
+            out = 116;
+        } else if (x == 117) {
+            out = 117;
+        } else if (x == 118) {
+            out = 118;
+        } else if (x == 119) {
+            out = 119;
+        } else if (x == 120) {
+            out = 120;
+        } else if (x == 121) {
+            out = 121;
+        } else if (x == 122) {
+            out = 122;
+        } else if (x == 123) {
+            out = 123;
+        } else if (x == 124) {
+            out = 124;
+        } else if (x == 125) {
+            out = 125;
+        } else if (x == 126) {
+            out = 126;
+        } else if (x == 127) {
+            out = 127;
+        } else if (x == 128) {
+            out = 128;
+        } else if (x == 129) {
+            out = 129;
+        } else if (x == 130) {
+            out = 130;
+        } else if (x == 131) {
+            out = 131;
+        } else if (x == 132) {
+            out = 132;
+        } else if (x == 133) {
+            out = 133;
+        } else if (x == 134) {
+            out = 134;
+        } else if (x == 135) {
+            out = 135;
+        } else if (x == 136) {
+            out = 136;
+        } else if (x == 137) {
+            out = 137;
+        } else if (x == 138) {
+            out = 138;
+        } else if (x == 139) {
+            out = 139;
+        } else if (x == 140) {
+            throw 77;
+        } else if (x == 141) {
+            out = 141;
+        } else if (x == 142) {
+            out = 142;
+        } else if (x == 143) {
+            out = 143;
+        } else if (x == 144) {
+            out = 144;
+        } else if (x == 145) {
+            out = 145;
+        } else if (x == 146) {
+            out = 146;
+        } else if (x == 147) {
+            out = 147;
+        } else if (x == 148) {
+            out = 148;
+        } else if (x == 149) {
+            out = 149;
+        }
+    } catch (e) { out = e + 1000; }
+    return out;
+}
+
+fn main() -> i64 {
+    let lc: i64 = loop_chain();
+    trace = 0;
+    let v: i64 = value_chain(0) + value_chain(44) + value_chain(133) + value_chain(179) + value_chain(500);
+    let vt: i64 = trace;
+    let b: i64 = braced_chain(0) + braced_chain(39) + braced_chain(40) + braced_chain(81) + braced_chain(120) + braced_chain(159) + braced_chain(160) + braced_chain(1000) + braced_chain(80);
+    let tc: i64 = throw_chain(3) + throw_chain(140) + throw_chain(149) + throw_chain(400);
+    return (lc + v * 3 + vt + b * 5 + tc * 11) % 256;
+}

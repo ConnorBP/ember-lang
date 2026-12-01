@@ -1,0 +1,15 @@
+// conc F81: every gc_collect() walks the whole i64 array store (4M elements
+// here) but the budget charged one loop iteration per call, so a collect
+// loop could tie the host up for days. Collection work done for a script is
+// now charged to its execution budget: the loop traps BudgetExceeded.
+fn main() -> i64 {
+    let a: i64 = array_new(8, 4000000);
+    array_set_i64(a, 0, 1);
+    let p: i64 = gc_new(8);
+    let mut i: i64 = 0;
+    while (i < 1000000) {
+        let k: i64 = gc_collect();
+        i = i + 1;
+    }
+    return 0;
+}

@@ -271,8 +271,10 @@ Section 1.1). The flow:
      import, trap stub stays.
    - **Signature handling:** JIT-module and v2 `.em` exports carry canonical
      `Type` signatures and sema verifies arity, ordered parameter types, and
-     return type. Historical v1 `.em` exports remain `unknown_sig`; those
-     imports are ABI-trusted and skip signature verification.
+     return type. Historical v1 `.em` exports remain `unknown_sig`; since the
+     2026-11 audit (K1/F4) sema rejects calls to and handles of them (they
+     used to be ABI-trusted and skip signature verification). A by-value
+     struct in a signature is compared by layout fingerprint (F19, Section 7).
    - On success → **bake `(target_module_id, target_slot_index)`
      into the call site**, rewriting the `module_id` and `slot_index`
      displacements in the Section 3 sequence from trap-stub placeholders to
@@ -341,15 +343,29 @@ in code from elsewhere") and almost nothing else.
 | New runtime state | none  -  merged `Program` flows through existing pipeline (`BUNDLING_AND_EM_MODULES.md` Section 1.2) | module registry (`Section 2`), cross-module call IR (`Section 3`), linker stage (`Section 5`) |
 | New IR op | none  -  ordinary `CallScript` through the shared table | `CallScriptExternal` carrying `(module_id, slot_index)` |
 | New encoder reloc | none | `AbsFixup::ModuleRegistryBase` (`Section 3`) |
-| Signature verification | none — same module, sema checked it | JIT exports + v2 `.em`: canonical `Type` signatures, sema/loader verify (arity, ordered params, return); v1 `.em`: no metadata, ABI-trusted `unknown_sig` (`Section 5`) |
-| Status | shipped source merge | shipped v0.5 (JIT sigs) + v2 `.em` (canonical sigs + build/ABI identity); v1 `.em` remains ABI-trusted `unknown_sig` |
+| Signature verification | none — same module, sema checked it | JIT exports + v2 `.em`: canonical `Type` signatures, sema/loader verify (arity, ordered params, return); a by-value struct in the signature is verified STRUCTURALLY by layout fingerprint and rejected when the module publishes no layout for it (F19); v1 `.em`: no metadata, `unknown_sig`: calls and handles rejected since the 2026-11 audit (K1/F4) |
+| Status | shipped source merge | shipped v0.5 (JIT sigs) + v2 `.em` (canonical sigs + build/ABI identity); v1 `.em` remains `unknown_sig` (calls/handles rejected, K1/F4) |
 
 Textual `import` is a parse-time merge with no new runtime machinery. Live
 `link` is the shipped registry/kind-2-relocation path. v2 `.em` exports carry
 canonical `Type` signatures plus build/ABI identity and are verified at link
 (see `Section 5`); the metadata gap is now closed for v2. Only v1 `.em` exports
-remain `unknown_sig` (ABI-trusted, no canonical signatures) — the v1
-compatibility contract, not a live gap.
+remain `unknown_sig` (no canonical signatures). **Correction (2026-11 audit,
+K1/F4):** they are no longer ABI-trusted: sema rejects a cross-module call to,
+or a handle of, a signature-less export ("rebuild the module as a v2+ .em"),
+because nothing ties the caller's argument words to the callee's layout.
+
+**Struct-typed and callable signatures (2026-11 audit).** A struct name is
+not an identity across modules: two modules may declare different `struct P`.
+Sema therefore compares a structural layout fingerprint (field offsets, sizes
+and types, recursively; `struct_layout_fingerprint` in `src/sema.cpp`) of every
+by-value struct a cross-module call or `&mod::fn` handle mentions, and rejects
+the call when the fingerprints differ or the target module publishes no layout
+for that struct (F19). Calls to, and handles of, signature-less (v1 `.em`)
+exports are rejected, and no fn handle or lambda may cross a module boundary
+in either direction (a parameter, the return, or inside an aggregate): an
+intra-module handle is a slot in its own module's dispatch table
+(`spec/SAFETY_AND_SANDBOX.md` §7a, `spec/TYPE_SYSTEM.md` §8).
 
 ---
 
@@ -407,9 +423,9 @@ compatibility contract, not a live gap.
   the signatures. **`EM_TARGET_ABI_HASH` is arch-specific:** the `EMBER_EM_CODE`
   component is `code=x64-v1` on x86-64 and `code=arm64-v1` on AArch64 (macOS
   Apple Silicon), so a macOS `.em` carries a distinct codegen tag and a
-  cross-codegen load (Windows↔macOS) is rejected by the ABI hash. v1 `.em` exports are `unknown_sig` and ABI-trusted (no metadata,
-  no identity check) — the v1 compatibility contract, retained for backward
-  compat. Portable, verified `.em` linking is therefore a shipped v2 guarantee,
+  cross-codegen load (Windows↔macOS) is rejected by the ABI hash. v1 `.em` exports are `unknown_sig` (no metadata,
+  no identity check); calls to and handles of them are rejected since the
+  2026-11 audit (K1/F4). Portable, verified `.em` linking is therefore a shipped v2 guarantee,
   not a future redesign. **v5 IR `.em` (Stage B, IL-`.em`)** is a separate,
   additive format version that carries the thin three-address IR on disk
   instead of raw native code (the per-function `is_ir` byte + the `ir_blob` record);

@@ -39,6 +39,7 @@
 #include "../src/context.hpp"          // context_t, TrapReason
 #include "../src/ast.hpp"
 #include "../src/import.hpp"           // resolve_imports (arch-neutral; Emscripten has std::filesystem)
+#include "../src/lifecycle.hpp"        // compute_host_globals_layout (K6), host_signature_ok (K5)
 
 // arch-neutral extensions (WASM-supported): vec/quat/mat/string/array/math/
 // map/sync/lifecycle/io/gc. NOT linked: coroutine/thread/call_raw (impossible
@@ -68,6 +69,11 @@
 
 using namespace ember;
 
+// Default script call-depth limit for the WASM runner (see main): half the
+// native JIT's DEFAULT_MAX_CALL_DEPTH, because each interpreted level also
+// costs V8 native-stack frames.
+static constexpr int32_t kWasmDefaultMaxDepth = 256;
+
 // ─── the module: lowered ThinFunctions + the interpreter dispatch table ───
 struct WasmModule {
     std::vector<ThinFunction> thfs;     // owns the lowered ThinFunctions
@@ -82,63 +88,10 @@ struct WasmModule {
     CodeGenCtx ctx;
 };
 
-// host_value_bytes — the byte size of a value type for the typed globals
-// block layout (mirrors ember_cli's host_value_bytes / thin_interp's
-// value_bytes). Used by compute_typed_globals_layout below.
-static uint32_t host_value_bytes(const Type* t, const StructLayoutTable* structs) {
-    if (!t) return 8;
-    if (t->is_slice) return 16;
-    if (t->is_lambda) return 16;   // {fn_slot, env_ptr} — same 16-byte ABI as a slice
-    if (t->array_len > 0)
-        return uint32_t(t->array_len) * host_value_bytes(t->elem.get(), structs);
-    if (!t->struct_name.empty() && structs) {
-        auto it = structs->find(t->struct_name);
-        if (it != structs->end()) return uint32_t(it->second.size);
-    }
-    switch (t->prim) {
-    case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
-    case Prim::I16: case Prim::U16: return 2;
-    case Prim::I32: case Prim::U32: case Prim::F32: return 4;
-    default: return 8;
-    }
-}
-
-// Typed globals-block layout (mirrors ember_cli's compute_typed_globals_layout).
-// Primary slots are 8-aligned; slice-global backing regions are appended after.
-struct TypedGlobalsLayout {
-    uint32_t total_size = 0;
-    std::unordered_map<std::string, uint32_t> offsets;
-    std::unordered_map<std::string, uint32_t> sizes;
-    std::unordered_map<std::string, uint32_t> backing_offsets; // slice globals only
-};
-
-static TypedGlobalsLayout compute_typed_globals_layout(const Program& prog,
-                                                       const StructLayoutTable& structs) {
-    TypedGlobalsLayout L;
-    uint32_t cur = 0;
-    auto align8 = [](uint32_t v) -> uint32_t { return (v + 7u) & ~7u; };
-    for (const auto& g : prog.globals) {
-        uint32_t sz = host_value_bytes(g.ty.get(), &structs);
-        cur = align8(cur);
-        L.offsets[g.name] = cur;
-        L.sizes[g.name] = sz;
-        cur += sz;
-    }
-    for (const auto& g : prog.globals) {
-        if (!g.ty || !g.ty->is_slice) continue;
-        if (!g.init) continue;
-        auto* al = dynamic_cast<const ArrayLit*>(g.init.get());
-        if (!al) continue;
-        uint32_t elem_sz = host_value_bytes(g.ty->elem.get(), &structs);
-        if (elem_sz == 0) elem_sz = 8;
-        uint32_t count = uint32_t(al->elements.size());
-        cur = align8(cur);
-        L.backing_offsets[g.name] = cur;
-        cur += count * elem_sz;
-    }
-    L.total_size = cur;
-    return L;
-}
+// The typed globals-block layout is the shared, overflow-checked
+// ember::compute_host_globals_layout (src/lifecycle.hpp, K6). This file used
+// to carry a uint32 copy that wrapped for >=4 GiB of declared globals, so the
+// interpreter's LoadGlobal/StoreGlobal addressed far past a tiny block (F15).
 
 // Read a file's full contents via plain C stdio (no std::filesystem in the CLI
 // itself — the task's portability guidance). Returns "" on failure.
@@ -233,13 +186,9 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
         std::fprintf(stderr, "ember_wasm: no functions in source\n");
         return nullptr;
     }
-    // slot assignment (mirror ember_cli: namespaced fns use Ns::name)
-    int si = 0;
-    for (auto& fn : m->prog.funcs) {
-        if (fn.ns.empty()) m->slots[fn.name] = si++;
-        else m->slots[fn.ns + "::" + fn.name] = si++;
-        fn.slot = si - 1;
-    }
+    // slot assignment: the shared qualified-key helper (namespaced fns are
+    // keyed `Ns::name` only, exactly as ember_cli — F89)
+    m->slots = assign_script_slots(m->prog);
 
     register_wasm_natives(m->natives, m->overloads);
     m->layouts = build_struct_layouts(m->prog);
@@ -259,22 +208,20 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
     // sees zero — the loaded bytes never get their const initializer folded
     // in. We size a typed block, fold const initializers into it, then set
     // gb.base + ctx.globals_base to the block's address.
-    TypedGlobalsLayout tgl = compute_typed_globals_layout(m->prog, m->layouts);
+    HostGlobalsLayout tgl;
     {
-        uint32_t gi = 0;
-        for (auto& g : m->prog.globals) {
-            m->gb.index[g.name] = gi++;
-            m->gb.types[g.name] = g.ty.get();
-            m->gb.offsets[g.name] = tgl.offsets[g.name];
-            m->gb.sizes[g.name] = tgl.sizes[g.name];
-            // Tier 1 namespaces: also register the qualified name.
-            if (!g.ns.empty()) {
-                std::string qn = g.ns + "::" + g.name;
-                m->gb.index[qn] = m->gb.index[g.name];
-                m->gb.types[qn] = m->gb.types[g.name];
-                m->gb.offsets[qn] = m->gb.offsets[g.name];
-                m->gb.sizes[qn] = m->gb.sizes[g.name];
-            }
+        std::string lerr;
+        if (!compute_host_globals_layout(m->prog, m->layouts, tgl, &lerr)) {
+            std::fprintf(stderr, "ember_wasm: globals layout error: %s\n", lerr.c_str());
+            return nullptr;
+        }
+    }
+    {
+        // Bare + `Ns::` keys, never overwriting (shared with ember_cli, K6).
+        std::string rerr;
+        if (!register_host_globals(m->prog, tgl, m->gb, &rerr)) {
+            std::fprintf(stderr, "ember_wasm: globals layout error: %s\n", rerr.c_str());
+            return nullptr;
         }
     }
     m->gb_store.assign(size_t(tgl.total_size), 0);
@@ -307,12 +254,17 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
     // use_context_reg=true so try/catch + throw lower (thin_lower requires it
     // for the catch-stack). The interpreter does NOT use a context register —
     // it reads context_t via the passed ectx — but the LOWERER gates try/catch
-    // on this flag. emit_budget_checks/emit_depth_checks stay false so normal
-    // scripts (deep recursion, long loops) do not false-trap; the interpreter's
-    // entry budget check + DepthCheck instrs are gated by these flags.
+    // on this flag. emit_depth_checks is ON: the interpreter recurses on the
+    // C++ stack per script call, so unbounded script recursion must become a
+    // recoverable StackOverflow trap instead of overflowing the wasm stack.
+    // (It was previously off because call_depth leaked on every return and
+    // false-trapped after max_call_depth sequential calls; that is fixed.)
+    // emit_budget_checks is ON too (F149): scripts are untrusted, and with it
+    // off a `while (true) {}` hung the runtime forever (the native CLI traps
+    // BudgetExceeded). The budget itself is set per run in main (--budget).
     m->ctx.use_context_reg = true;
-    m->ctx.emit_budget_checks = false;
-    m->ctx.emit_depth_checks = false;
+    m->ctx.emit_budget_checks = true;
+    m->ctx.emit_depth_checks = true;
     m->ctx.use_gc_env = false;        // lambdas-as-stack-env (the interpreter handles it)
     m->ctx.gc_frame_head_ptr = nullptr;
 
@@ -335,10 +287,14 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
 static void usage(FILE* out) {
     std::fprintf(out,
         "ember_wasm — ThinIR interpreter runner (WebAssembly)\n"
-        "usage: ember_wasm <input.ember> [--fn NAME]\n"
+        "usage: ember_wasm <input.ember> [--fn NAME] [--budget N] [--max-depth N]\n"
         "       ember_wasm -            (read source from stdin)\n"
-        "  --fn NAME   entry function (default: main)\n"
-        "  --help      show this help\n"
+        "  --fn NAME      entry function (default: main); must be fn() -> void|int|bool\n"
+        "  --budget N     instruction budget for the run (default 100000000, the\n"
+        "                 native CLI's; 0 = unlimited, for trusted long runs)\n"
+        "  --max-depth N  script call-depth limit (default 256: fits V8's native\n"
+        "                 stack with headroom, see below)\n"
+        "  --help         show this help\n"
         "Prints: RESULT <i64>\\n  (or TRAP <reason> on an unhandled trap)\n"
         "Exit code: (result & 0xFF), or 2 on a compile/usage error.\n");
 }
@@ -348,10 +304,30 @@ int main(int argc, char** argv) {
 
     std::string file;
     std::string entry = "main";
+    int64_t budget = 100000000;          // F149: the native CLI's per-call budget
+    int32_t max_depth = kWasmDefaultMaxDepth;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") { usage(stdout); return 0; }
         if (a == "--fn") { if (++i >= argc) { usage(stderr); return 2; } entry = argv[i]; continue; }
+        if (a == "--budget" || a == "--max-depth") {
+            if (++i >= argc) { usage(stderr); return 2; }
+            char* end = nullptr;
+            const long long v = std::strtoll(argv[i], &end, 10);
+            if (!end || *end != '\0' || v < 0) {
+                std::fprintf(stderr, "ember_wasm: %s needs a non-negative integer\n", a.c_str());
+                return 2;
+            }
+            if (a == "--budget") budget = (v == 0) ? INT64_MAX : int64_t(v);
+            else {
+                if (v < 1 || v > 4096) {
+                    std::fprintf(stderr, "ember_wasm: --max-depth must be in 1..4096\n");
+                    return 2;
+                }
+                max_depth = int32_t(v);
+            }
+            continue;
+        }
         if (!a.empty() && a[0] == '-') { file = a; continue; }  // "-" = stdin
         if (file.empty()) file = a;
     }
@@ -387,7 +363,18 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto m = compile_source(src, file);
+    // Any compile-stage exception (safety::DepthLimitExceeded from a deeply
+    // nested script, std::bad_alloc, a lowering std::runtime_error) must be a
+    // reported compile error, not an uncaught exception that aborts the wasm
+    // runtime (node reports it as an unhandled rejection).
+    std::unique_ptr<WasmModule> m;
+    try {
+        m = compile_source(src, file);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "ember_wasm: compile error: %s\n", e.what());
+        g_globals_for_codegen = nullptr;
+        return 2;
+    }
     if (!m) return 2;
 
     // --dump-ir: print the lowered ThinIR for every fn (debug aid).
@@ -410,21 +397,55 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ember_wasm: entry '%s' has no lowered ThinFunction\n", entry.c_str());
         return 2;
     }
+    // K5: the entry is interpreted with NO arguments, so only a zero-parameter
+    // function returning void/int/bool is callable (resolved by slot).
+    {
+        const FuncDecl* ed = find_func_by_slot(m->prog, it->second);
+        std::string why;
+        if (!ed || !host_signature_ok(*ed, HostThunk::Void, &why)) {
+            std::fprintf(stderr, "ember_wasm: entry '%s' cannot be called by the host: %s\n",
+                         entry.c_str(), ed ? why.c_str() : "no declaration");
+            return 2;
+        }
+    }
 
     // run it via the interpreter. try/catch + the interpreter's entry budget
     // check + catch-stack need a non-null context_t, so always provide one with
-    // a generous budget + max_call_depth (no false traps: emit_budget_checks /
-    // emit_depth_checks are false). interpret_thin_i64_safe sets up a setjmp
-    // checkpoint so an UNHANDLED throw (no enclosing try/catch) is recoverable
+    // a generous budget + a max_call_depth that fits the host stack (below). interpret_thin_i64_safe catches traps so an UNHANDLED
+    // throw (no enclosing try/catch) or a depth overflow is recoverable
     // + observable (returns 0 + sets *trapped) instead of propagating an
     // InterpTrap exception. In-language try/catch uses the interpreter's
     // pc-restore catch-stack (no longjmp) + returns normally.
     context_t ectx;
-    ectx.budget_remaining = INT64_MAX;  // effectively unlimited (no budget checks)
-    ectx.max_call_depth = 4096;         // generous: fib(20) depth ~20, deep nesting ok
+    ectx.budget_remaining = budget;     // finite by default (F149); --budget 0 = unlimited
+    // Each interpreted script call nests C++ frames AND (with Emscripten's
+    // JS-based exception handling) JS invoke_* trampolines on V8's native
+    // stack, ~1.4 KB per level. At the native default (512) runaway recursion
+    // used ~730 KB of node's ~984 KB stack: a host with less headroom (deeper
+    // caller frames, --stack-size <= 700) aborted the whole runtime with a
+    // RangeError instead of trapping (Fu). The WASM default is 256 (~360 KB);
+    // --max-depth raises it for hosts that know their stack.
+    ectx.max_call_depth = max_depth;
     ectx.last_trap = TrapReason::None;
     ectx.catch_depth = 0;
     ectx.has_checkpoint = false;
+
+    // Precise GC (as ember_cli): attach the run's context to this thread's
+    // GcHeap with the typed global roots (the env word of every lambda-typed
+    // global), so a script gc_collect is budget-metered and sees the roots
+    // instead of running on an unattached heap that pins every env.
+    gc::GcGlobalRoots gc_global_roots;
+    gc_global_roots.base = uint64_t(m->gb.base);
+    for (const auto& g : m->prog.globals) {
+        if (g.ty && g.ty->is_lambda) {
+            auto oit = m->gb.offsets.find(g.name);
+            if (oit != m->gb.offsets.end())
+                gc_global_roots.offs.push_back(int32_t(oit->second + 8));
+        }
+    }
+    ext_gc::gc_init();
+    ectx.gc_frame_head = nullptr;
+    ext_gc::gc_attach_context(&ectx, gc_global_roots.empty() ? nullptr : &gc_global_roots);
 
     int64_t result = 0;
     bool trapped = false;
@@ -432,6 +453,7 @@ int main(int argc, char** argv) {
     std::string trap_detail;
     result = interpret_thin_i64_safe(*entry_thf, m->dispatch, m->ctx, &ectx,
                                      nullptr, 0, &trapped);
+    ext_gc::gc_detach_context(&ectx);
     if (trapped) {
         trap_reason = ectx.last_trap;
         trap_detail = ectx.last_error;

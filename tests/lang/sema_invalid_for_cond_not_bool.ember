@@ -1,6 +1,11 @@
-// invalid for sema: for-loop condition must be bool, not i64
+// invalid for sema: for-loop condition must be bool, not i64.
+// The loop variable is `let mut` so the bool-condition rule is the ONLY error
+// (an immutable `let i` used to add "cannot assign to const variable", which
+// kept this fixture failing even if the for-condition check were removed).
+// expect-error: for cond must be bool
+// expect-error-count: 1
 fn bad() -> i64 {
-    for (let i: i64 = 0; i; i = i + 1) {
+    for (let mut i: i64 = 0; i; i = i + 1) {
         return i;
     }
     return 0;

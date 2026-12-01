@@ -6,7 +6,9 @@
 //        fn(i64)->i64 != fn(i64,i64)->i64     (arity differs)
 //        fn(i64)->i64 != fn(i64)->i32          (ret differs)
 //        fn(i64)->i64 != fn(i32)->i64          (param differs)
-//        bare fn == fn(i64)->i64               (one subtyping direction)
+//        bare fn != fn(i64)->i64               (no symmetric equality: the
+//                                              recorded->bare direction is a
+//                                              directional sema coercion, T5c)
 //        fn(i64)->i64 != plain i64             (fn handle not interchangeable)
 //
 //   T2. Sema accepts a matching &fn for a typed fn param:
@@ -192,8 +194,8 @@ int main() {
         check(!a.same(c), "T1b: fn(i64)->i64 != fn(i64,i64)->i64 (arity differs)");
         check(!a.same(d), "T1c: fn(i64)->i64 != fn(i64)->i32 (ret differs)");
         check(!a.same(e), "T1d: fn(i64)->i64 != fn(i32)->i64 (param differs)");
-        check(a.same(bare), "T1e: bare fn == fn(i64)->i64 (one subtyping direction)");
-        check(bare.same(a), "T1f: fn(i64)->i64 == bare fn (subtyping is symmetric in same())");
+        check(!a.same(bare), "T1e: fn(i64)->i64 != bare fn (Type::same is exact; coercion is directional in sema)");
+        check(!bare.same(a), "T1f: bare fn != fn(i64)->i64 (symmetric equality would launder bare handles)");
         check(!a.same(type_i64()), "T1g: fn(i64)->i64 != plain i64 (fn handle not interchangeable)");
         check(!type_i64().same(a), "T1h: plain i64 != fn(i64)->i64");
         // to_string of a parameterized fn type

@@ -1,0 +1,37 @@
+// expect: 42
+// valid_fix_lower_foreach_struct — F76: a slice for-each over struct
+// elements copies the whole element into the loop variable. The scalar
+// 8-byte store overran a small (<8 byte) variable slot into the loop index
+// (the loop never ended), and a >8 byte element copied only word 0.
+struct P2 { a: u8; b: u8; }
+struct P16 { a: i64; b: i64; }
+struct P12 { a: i32; b: i32; c: i32; }
+fn spray() -> i64 { let a: i64 = 0x5151; let b: i64 = 0x5252; let c: i64 = 0x5353; let d: i64 = 0x5454; return a + b + c + d; }
+fn small() -> i64 {
+    let arr: P2[3] = [P2 { a: 1 as u8, b: 2 as u8 }, P2 { a: 3 as u8, b: 4 as u8 }, P2 { a: 5 as u8, b: 6 as u8 }];
+    let s: P2[] = arr[..];
+    let mut n: i64 = 0;
+    let mut sum: i64 = 0;
+    for (p in s) { n = n + 1; sum = sum + (p.a as i64) + (p.b as i64); if (n > 50) { break; } }
+    return n * 100 + sum;   // 321
+}
+fn big() -> i64 {
+    let arr: P16[2] = [P16 { a: 1, b: 2 }, P16 { a: 3, b: 4 }];
+    let s: P16[] = arr[..];
+    let mut sum: i64 = 0;
+    for (p in s) { sum = sum + p.a + p.b * 10; }
+    return sum;   // 64
+}
+fn twelve() -> i64 {
+    let arr: P12[2] = [P12 { a: 1 as i32, b: 2 as i32, c: 3 as i32 }, P12 { a: 4 as i32, b: 5 as i32, c: 6 as i32 }];
+    let s: P12[] = arr[..];
+    let mut sum: i64 = 0;
+    for (p in s) { sum = sum * 1000 + (p.a as i64) * 100 + (p.b as i64) * 10 + (p.c as i64); }
+    return sum;   // 123456
+}
+fn main() -> i64 {
+    spray(); if (small() != 321) { return 1; }
+    spray(); if (big() != 64) { return 2; }
+    spray(); if (twelve() != 123456) { return 3; }
+    return 42;
+}

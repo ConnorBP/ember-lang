@@ -1,0 +1,70 @@
+// expect: 42
+// ARM64 repair (K3-N1): a <= 16-byte non-HFA struct passed BY VALUE travels
+// in 1-2 GP registers; its last word is size % 8 bytes. A 3/5/6/7-byte tail
+// used to be marshalled (caller) and spilled (callee) as ONE byte, so the
+// callee's remaining field bytes were stale frame contents (here the 0x77
+// spray). Covers sizes 3/5/6/7/11/13, the struct as a non-first argument
+// between scalars, caller slots beyond +-256 bytes from the frame pointer,
+// and calls through a fn handle and a lambda.
+struct S3 { a: u8; b: u8; c: u8; }
+struct S5 { a: i32; b: u8; }
+struct S6 { a: u16; b: u16; c: u16; }
+struct S7 { a: i32; b: u16; c: u8; }
+struct S11 { a: i64; b: u16; c: u8; }
+struct S13 { a: i64; b: i32; c: u8; }
+
+fn spray() -> i64 {
+    let a: i64 = 0x7777777777777777; let b: i64 = 0x7777777777777777;
+    let c: i64 = 0x7777777777777777; let d: i64 = 0x7777777777777777;
+    let e: i64 = 0x7777777777777777; let f: i64 = 0x7777777777777777;
+    let g: i64 = 0x7777777777777777; let h: i64 = 0x7777777777777777;
+    return a + b + c + d + e + f + g + h;
+}
+
+fn f3(s: S3) -> i64 { return (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64); }
+fn f5(s: S5) -> i64 { return (s.a as i64) * 100 + (s.b as i64); }
+fn f6(s: S6) -> i64 { return (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64); }
+fn f7(s: S7) -> i64 { return (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64); }
+fn f11(s: S11) -> i64 { return (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64); }
+fn f13(s: S13) -> i64 { return (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64); }
+// struct between scalars: x0 = k, x1 = S7, x2 = m
+fn mid7(k: i64, s: S7, m: i64) -> i64 {
+    return k * 1000000 + (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64) + m * 100000000;
+}
+// two odd structs back to back (x0, x1-x2)
+fn two(s: S3, t: S13) -> i64 { return f3(s) * 1000000 + f13(t); }
+
+fn probes() -> i64 {
+    let mut bad: i64 = 0;
+    // keep the struct slots below the +-256-byte ldur range in this frame
+    let mut big: i64[40] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    big[3] = 1;
+    let s3: S3 = S3 { a: 1 as u8, b: 2 as u8, c: 3 as u8 };
+    let s5: S5 = S5 { a: 1 as i32, b: 3 as u8 };
+    let s6: S6 = S6 { a: 1 as u16, b: 2 as u16, c: 3 as u16 };
+    let s7: S7 = S7 { a: 1 as i32, b: 2 as u16, c: 3 as u8 };
+    let s11: S11 = S11 { a: 1, b: 2 as u16, c: 3 as u8 };
+    let s13: S13 = S13 { a: 1, b: 2 as i32, c: 3 as u8 };
+    spray(); if (f3(s3) != 10203) { bad = bad | 1; }
+    spray(); if (f5(s5) != 103) { bad = bad | 2; }
+    spray(); if (f6(s6) != 10203) { bad = bad | 4; }
+    spray(); if (f7(s7) != 10203) { bad = bad | 8; }
+    spray(); if (f11(s11) != 10203) { bad = bad | 16; }
+    spray(); if (f13(s13) != 10203) { bad = bad | 32; }
+    spray(); if (mid7(4, s7, 5) != 504010203) { bad = bad | 128; }
+    spray(); if (two(s3, s13) != 10203010203) { bad = bad | 256; }
+    // through a fn handle and a lambda (same marshalling path)
+    let h: fn(S7) -> i64 = &f7;
+    spray(); if (h(s7) != 10203) { bad = bad | 512; }
+    let k: i64 = 7;
+    let l = fn(s: S7) -> i64 { return (s.a as i64) * 10000 + (s.b as i64) * 100 + (s.c as i64) + k; };
+    spray(); if (l(s7) != 10210) { bad = bad | 1024; }
+    return bad + big[3] - 1;
+}
+
+fn main() -> i64 {
+    let b = probes();
+    if (b != 0) { return 100 + (b % 100); }
+    return 42;
+}

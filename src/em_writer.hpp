@@ -56,9 +56,20 @@ bool write_em_bytes(const EmModule& mod, std::vector<uint8_t>& out, std::string*
 // on disk at `path`; the loader verifies the signature before
 // alloc_executable_rw and rejects on mismatch.
 //
-// `pub` is the 32-byte Ed25519 public key; `priv` is the 64-byte EXPANDED
-// private key (SHA-512(seed) || pub), as orlp/ed25519's `ed25519_create_keypair`
-// emits. Derive both from a 32-byte seed via `ember::ed25519::keypair_from_seed`.
+// `pub` is the 32-byte Ed25519 public key; `priv` is the 64-byte orlp
+// EXPANDED private key = clamp(SHA-512(seed)[0..32]) || SHA-512(seed)[32..64],
+// as `ed25519_create_keypair` emits. BOTH halves are secret (the second half is
+// the deterministic nonce prefix); `priv` does NOT contain the public key and
+// no part of it may be published or used as a key id. It is NOT the
+// NaCl/libsodium `seed || pk` secret-key layout. Derive both from a 32-byte
+// seed via `ember::ed25519::keypair_from_seed`.
+//
+// F82: the pair is checked before anything is signed — `priv[0..32]` must be a
+// clamped scalar whose public key equals `pub` — and the produced signature is
+// verified under `pub` before the file is opened. On a mismatch the function
+// returns false with *err set and writes NOTHING (signing one payload under a
+// wrong/stale `pub`, or with priv[32..64] passed as `pub`, would leak the
+// signing scalar).
 bool write_em_file_signed(const EmModule& mod, const char* path,
                           const std::array<uint8_t,32>& pub,
                           const std::array<uint8_t,64>& priv,

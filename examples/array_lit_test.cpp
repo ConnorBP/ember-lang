@@ -20,9 +20,9 @@
 //   [5] slice ArrayLit as a SCRIPT call arg: third([5,6,7]) s[2]==7
 //       (materializes backing into a temp, yields {rax=ptr,rdx=len}, the
 //        existing 2-word slice-arg path stashes it; callee indexes s[2])
-//   [6] slice ArrayLit as a SCRIPT return value: mk()[1]==20
-//       (eval() yields {rax=ptr,rdx=len}; the slice-return path returns it;
-//        caller stores into its own slice local and indexes s[1])
+//   [6] slice ArrayLit as a SCRIPT return value is REJECTED by sema: the
+//       literal's backing lives in mk's frame, so the returned slice would
+//       dangle (audit F7). The test pins the compile-time rejection.
 //
 // Links only the core libs (ember ember_frontend ember_import) - the probes
 // are pure language features (no native calls), so this test is INDEPENDENT
@@ -149,14 +149,14 @@ int main() {
         else { ck(call0_i64(*m, "main") == 7, "[5] slice ArrayLit as script arg: third([5,6,7]) s[2] == 7"); }
     }
     {
-        // Slice ArrayLit as a SCRIPT return value: eval() yields {rax=ptr,
-        // rdx=len}; the slice-return path returns it; the caller stores it
-        // into its own slice local and indexes s[1].
+        // Slice ArrayLit as a SCRIPT return value: the literal's backing is a
+        // frame temp of mk(), so returning it would hand the caller a dangling
+        // slice. Sema must reject it ("cannot return a slice/view derived
+        // from a stack local"); audit F7.
         auto m = compile(
             "fn mk() -> i64[] { return [10, 20, 30]; }\n"
             "fn main() -> i64 { let s: i64[] = mk(); return s[1]; }\n");
-        if (!m) { ck(false, "[6] slice ArrayLit as return (compile)"); }
-        else { ck(call0_i64(*m, "main") == 20, "[6] slice ArrayLit as return: mk()[1] == 20"); }
+        ck(!m, "[6] slice ArrayLit as return is rejected (would dangle)");
     }
     {
         // Full-i64 storage pin (NON-CIRCULAR via the direct C read, NOT the

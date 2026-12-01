@@ -2,12 +2,16 @@
 // See ember_pass.hpp for the design.
 
 #include "ember_pass.hpp"
+#include "thin_effects.hpp"  // thin_defines_pair, thin_result_is_register_only
 #include "thin_ir_ser.hpp"   // verify_thin_function_for_codegen (Red 5)
 #include "safety.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace ember {
 
@@ -89,6 +93,249 @@ EmberPreserved EmberPassManager::run_to_fixpoint(ThinFunction& f,
 }
 
 // ─── Red 5: checked execution ───
+
+namespace {
+
+// ─── Semantic regression checks (checked execution) ───
+//
+// verify_thin_function_for_codegen is STRUCTURAL (block/slot/offset ranges,
+// VReg upper bounds; VReg 0 passes). A pass can emit structurally valid IR
+// that the emitters silently miscompile. The checks below catch the classes
+// the pass audit found, and are applied as a REGRESSION test: a pass fails
+// checked execution only when its output has MORE violations of a kind than
+// its input had (so a pre-existing lowerer quirk is never blamed on a pass).
+//
+//   missing_operand  an op that reads src1 (Move, unary, Cast, Cmp, int/float
+//                    binop) has src1 == 0, or a Branch has cond == 0. The
+//                    emitters "trust" the scratch register for VReg 0
+//                    (InstCombine's `Move dst, v0`).
+//   undefined_use    a used VReg has no definition anywhere in the function.
+//   homeless_escape  a register-only VReg (IndexAddr / MakeSlice result,
+//                    FieldAddr or pair result with no frame home) is used
+//                    before any definition in the using block while some
+//                    block's LAST definition of it is register-only, i.e. it
+//                    can reach the use from another block through a clobbered
+//                    scratch register (an obf split between an address and
+//                    its consumer).
+//   bad_catch_slot   a TryCatch.meta.slot does not name a block whose first
+//                    instruction is CatchEntry, or a Jmp/Branch targets a
+//                    CatchEntry block (a throw would land in arbitrary code).
+//   guard_removed    the number of BoundsCheck / DepthCheck / BudgetCheck /
+//                    DivOverflowCheck / CallTargetGuard dropped. Only
+//                    bounds-elim (re-proves each removed BoundsCheck) and
+//                    simplifycfg (deletes unreachable blocks) may remove
+//                    guards.
+//   guard_mismatch   a CallTargetGuard that a CallIndirect follows in its
+//                    block (before the next guard) validates a VReg that NO
+//                    CallIndirect of the function calls through (a rename
+//                    that reached only one of the two operands: the guard
+//                    would check a value that is never called). Not "the
+//                    next CallIndirect": the guard precedes its call's
+//                    arguments, so lambda calls in an argument come first
+//                    and the call itself is in a later block when an
+//                    argument has control flow (R2-1).
+//
+// The frame-cap check (published frame_size above THIN_MAX_FRAME_BYTES while
+// the input was not) is applied alongside these (RC25).
+struct SemanticCounts {
+    std::size_t missing_operand = 0;
+    std::size_t undefined_use = 0;
+    std::size_t homeless_escape = 0;
+    std::size_t bad_catch_slot = 0;
+    std::size_t bounds_checks = 0;
+    std::size_t other_guards = 0;
+    std::size_t guard_mismatch = 0;
+};
+
+// The register-only and pair rules are the shared ones in thin_effects.cpp
+// (the same rule ThinIRMutation::split_block enforces).
+bool sem_produces_pair(const ThinInstr& in) { return thin_defines_pair(in); }
+bool sem_producer_is_homeless(const ThinInstr& in) { return thin_result_is_register_only(in); }
+
+bool sem_requires_src1(ThinOp op) {
+    switch (op) {
+    case ThinOp::Move:
+    case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul:
+    case ThinOp::Div: case ThinOp::Mod:
+    case ThinOp::And: case ThinOp::Or: case ThinOp::Xor:
+    case ThinOp::Shl: case ThinOp::Shr:
+    case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
+    case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul:
+    case ThinOp::FDiv: case ThinOp::FMod:
+    case ThinOp::Cmp: case ThinOp::Cast:
+        return true;
+    default:
+        return false;
+    }
+}
+
+template <typename Fn>
+void sem_for_each_use(const ThinInstr& in, Fn&& fn) {
+    if (in.src1) fn(in.src1);
+    if (in.src2) fn(in.src2);
+    for (VReg a : in.args) if (a) fn(a);
+    if (in.op == ThinOp::CopyBytes && in.dst) fn(in.dst);  // dest-pointer use
+}
+
+SemanticCounts semantic_counts(const ThinFunction& f) {
+    SemanticCounts c;
+    std::unordered_set<VReg> defined;
+    // VRegs whose value can LEAVE some block register-only: the LAST
+    // definition of the VReg in that block is register-only. A VReg that a
+    // register-only producer defines and a later homed instruction of the
+    // same block redefines leaves the block homed (the lowering defines a
+    // MakeSlice's implicit len word dst+1 and immediately redefines it with a
+    // homed ConstInt; a GVN reuse of that ConstInt in a dominated block is
+    // sound and must not count as an escape — PASSES R4 / F22).
+    std::unordered_set<VReg> homeless;
+    std::unordered_set<VReg> pair_base;
+    // Every VReg some CallIndirect calls through (guard pairing, R2-1).
+    std::unordered_set<VReg> called_handles;
+    std::unordered_map<uint32_t, std::size_t> id_to_index;
+    for (std::size_t i = 0; i < f.blocks.size(); ++i) id_to_index[f.blocks[i].id] = i;
+    for (const auto& blk : f.blocks) {
+        std::unordered_map<VReg, bool> last_def_homeless;
+        for (const auto& in : blk.instrs) {
+            if (in.op == ThinOp::CallIndirect && in.src1 != 0) called_handles.insert(in.src1);
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            const bool pair = sem_produces_pair(in);
+            const bool reg_only = sem_producer_is_homeless(in);
+            defined.insert(in.dst);
+            last_def_homeless[in.dst] = reg_only;
+            if (pair) {
+                defined.insert(in.dst + 1);
+                pair_base.insert(in.dst);
+                last_def_homeless[in.dst + 1] = reg_only;
+            }
+        }
+        for (const auto& [v, reg_only] : last_def_homeless)
+            if (reg_only) homeless.insert(v);
+    }
+    auto is_catch_block = [&](uint32_t id) -> bool {
+        auto it = id_to_index.find(id);
+        if (it == id_to_index.end()) return false;
+        const auto& instrs = f.blocks[it->second].instrs;
+        return !instrs.empty() && instrs.front().op == ThinOp::CatchEntry;
+    };
+    for (const auto& blk : f.blocks) {
+        std::unordered_set<VReg> local_defs;
+        auto use = [&](VReg v) {
+            if (!defined.count(v)) ++c.undefined_use;
+            auto escapes = [&](VReg w) {
+                return homeless.count(w) && !local_defs.count(w);
+            };
+            if (escapes(v) || (pair_base.count(v) && escapes(v + 1)))
+                ++c.homeless_escape;
+        };
+        for (std::size_t ii = 0; ii < blk.instrs.size(); ++ii) {
+            const ThinInstr& in = blk.instrs[ii];
+            if (sem_requires_src1(in.op) && in.src1 == 0) ++c.missing_operand;
+            if (in.op == ThinOp::CallTargetGuard) {
+                // R2-1: the lowering emits a fn-handle call's guard BEFORE its
+                // arguments, so the CallIndirects that follow the guard in
+                // its block can be lambda calls (unguarded CallIndirects
+                // through the lambda's slot word, an ordinary i64 LoadFrame
+                // that no IR marker distinguishes) inside an argument, and
+                // the guarded call itself is in a later block whenever an
+                // argument has control flow; simplifycfg merging a folded
+                // `true && lam(..)` block into the guard's block used to
+                // make that lambda call the guard's "next CallIndirect" and
+                // reject a value-correct pass. So: a guard that is followed
+                // by a CallIndirect in its block (before the next guard) is
+                // mismatched only when NO CallIndirect anywhere in the
+                // function calls the VReg it validates. A guard with no
+                // CallIndirect after it in its block is not judged (as
+                // before: its call may sit in a block a pass legitimately
+                // deletes as unreachable). This only ever flags a subset of
+                // what the old next-CallIndirect rule flagged.
+                bool saw_call = false;
+                for (std::size_t jj = ii + 1; jj < blk.instrs.size(); ++jj) {
+                    const ThinOp nop = blk.instrs[jj].op;
+                    if (nop == ThinOp::CallTargetGuard) break;
+                    if (nop == ThinOp::CallIndirect) { saw_call = true; break; }
+                }
+                if (saw_call && !called_handles.count(in.src1)) ++c.guard_mismatch;
+            }
+            sem_for_each_use(in, use);
+            switch (in.op) {
+            case ThinOp::BoundsCheck: ++c.bounds_checks; break;
+            case ThinOp::DepthCheck: case ThinOp::BudgetCheck:
+            case ThinOp::DivOverflowCheck: case ThinOp::CallTargetGuard:
+                ++c.other_guards; break;
+            case ThinOp::TryCatch:
+                if (in.meta.slot < 0 || !is_catch_block(uint32_t(in.meta.slot)))
+                    ++c.bad_catch_slot;
+                break;
+            default: break;
+            }
+            if (in.dst != 0 && in.op != ThinOp::CopyBytes) {
+                local_defs.insert(in.dst);
+                if (sem_produces_pair(in)) local_defs.insert(in.dst + 1);
+            }
+        }
+        const ThinTerm& t = blk.term;
+        if (t.kind == TermKind::Branch) {
+            if (t.cond == 0) ++c.missing_operand;
+            else use(t.cond);
+            if (is_catch_block(t.target)) ++c.bad_catch_slot;
+            if (is_catch_block(t.false_target)) ++c.bad_catch_slot;
+        } else if (t.kind == TermKind::Jmp) {
+            if (is_catch_block(t.target)) ++c.bad_catch_slot;
+        }
+        if (t.ret) use(t.ret);
+    }
+    return c;
+}
+
+bool pass_may_remove_bounds_checks(const char* name) {
+    const std::string n = name ? name : "";
+    return n == "bounds-elim" || n == "simplifycfg";
+}
+bool pass_may_remove_other_guards(const char* name) {
+    const std::string n = name ? name : "";
+    return n == "simplifycfg";
+}
+
+// Returns true (and a diagnostic) when `after` regressed relative to `before`.
+bool semantic_regression(const ThinFunction& before, const ThinFunction& after,
+                         const char* pass_name, std::string* why) {
+    const SemanticCounts b = semantic_counts(before);
+    const SemanticCounts a = semantic_counts(after);
+    auto fail = [&](const char* what, std::size_t was, std::size_t now) {
+        if (why) *why = std::string("semantic check: ") + what + " (" +
+                        std::to_string(was) + " -> " + std::to_string(now) + ")";
+        return true;
+    };
+    if (a.missing_operand > b.missing_operand)
+        return fail("an instruction lost a required operand (VReg 0)",
+                    b.missing_operand, a.missing_operand);
+    if (a.undefined_use > b.undefined_use)
+        return fail("a used VReg has no definition", b.undefined_use, a.undefined_use);
+    if (a.homeless_escape > b.homeless_escape)
+        return fail("a register-only VReg is used outside its defining block",
+                    b.homeless_escape, a.homeless_escape);
+    if (a.bad_catch_slot > b.bad_catch_slot)
+        return fail("a TryCatch slot / CatchEntry landing block is mis-targeted",
+                    b.bad_catch_slot, a.bad_catch_slot);
+    if (a.bounds_checks < b.bounds_checks && !pass_may_remove_bounds_checks(pass_name))
+        return fail("BoundsCheck guards were removed", b.bounds_checks, a.bounds_checks);
+    if (a.other_guards < b.other_guards && !pass_may_remove_other_guards(pass_name))
+        return fail("safety guards were removed", b.other_guards, a.other_guards);
+    if (a.guard_mismatch > b.guard_mismatch)
+        return fail("a CallTargetGuard no longer validates the handle its CallIndirect calls",
+                    b.guard_mismatch, a.guard_mismatch);
+    // RC25: a pass must not publish a frame above THIN_MAX_FRAME_BYTES (the
+    // final-frame cap every emitter enforces and the script-thread /
+    // coroutine depth budgets are sized from).
+    if (after.frame.frame_size > before.frame.frame_size &&
+        int64_t(after.frame.frame_size) > THIN_MAX_FRAME_BYTES)
+        return fail("the frame grew above THIN_MAX_FRAME_BYTES",
+                    std::size_t(std::max<int32_t>(before.frame.frame_size, 0)),
+                    std::size_t(std::max<int32_t>(after.frame.frame_size, 0)));
+    return false;
+}
+
+} // namespace
 
 void EmberPassManager::resolve_ceilings_(const CheckedRunOptions& opts,
                                          std::size_t initial_count,
@@ -193,6 +440,17 @@ bool EmberPassManager::checked_round_(ThinFunction& f, EmberAnalysisManager& am,
         if (opts.validate_after_each_mutation && !preserved.all_preserved()) {
             std::string verr;
             if (!verify_thin_function_for_codegen(f, &verr)) {
+                rep.stop_reason = PassStopReason::ValidationFailure;
+                rep.pass_name = nm;
+                rep.error = "pass produced invalid IR: " + verr;
+                rep.final_count = instruction_count(f);
+                f = snapshot;  // rollback
+                return false;
+            }
+            // Semantic regression relative to the last verified state (see
+            // semantic_counts): structurally valid output that the emitters
+            // would miscompile is rejected and rolled back.
+            if (semantic_regression(snapshot, f, nm, &verr)) {
                 rep.stop_reason = PassStopReason::ValidationFailure;
                 rep.pass_name = nm;
                 rep.error = "pass produced invalid IR: " + verr;

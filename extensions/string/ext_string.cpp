@@ -8,6 +8,7 @@
 #include "ast.hpp"
 #include "binding_builder.hpp"  // BindingBuilder: deduped I/H/add registration
 #include "../gc/ext_gc.hpp"     // c1 GC trace-callback facade (leaf registration)
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -97,6 +98,91 @@ static int64_t str_new(std::string s) noexcept {
     }
 }
 static std::string* str_slot(int64_t h) { if (h<1 || h>int64_t(g_strings.size())) return nullptr; return &g_strings[size_t(h-1)]; }
+
+// ---------------------------------------------------------------------------
+// Worst-case linear substring search (F110).
+//
+// std::string::find is a first-byte scan + memcmp at every candidate in both
+// libc++ and libstdc++: O((n-m+1)*m). Native body time is outside the script
+// budget and string_find holds g_store_mutex, so a script-built 1 MiB
+// haystack + 512 KiB needle ran for ~15 s in one call (quadratic in sizes the
+// 1 GiB string cap allows). This is the Crochemore-Perrin Two-Way algorithm
+// (the one glibc/musl memmem use): O(n + m) time, O(1) extra space (no table
+// sized by a script-controlled needle). Platform memmem is not used: macOS /
+// MinGW give no complexity guarantee.
+static size_t two_way_critical_factorization(const uint8_t* x, size_t m, size_t* period) {
+    // m >= 1. Short needles: the trivial factorization.
+    if (m < 3) { *period = 1; return m - 1; }
+    // Maximal suffix under '<' (unsigned wraparound: SIZE_MAX is "-1").
+    size_t ms = SIZE_MAX, j = 0, k = 1, p = 1;
+    while (j + k < m) {
+        const uint8_t a = x[j + k], b = x[ms + k];
+        if (a < b) { j += k; k = 1; p = j - ms; }
+        else if (a == b) { if (k != p) ++k; else { j += p; k = 1; } }
+        else { ms = j++; k = p = 1; }
+    }
+    const size_t p_fwd = p;
+    // Maximal suffix under the reversed order.
+    size_t ms_rev = SIZE_MAX; j = 0; k = p = 1;
+    while (j + k < m) {
+        const uint8_t a = x[j + k], b = x[ms_rev + k];
+        if (b < a) { j += k; k = 1; p = j - ms_rev; }
+        else if (a == b) { if (k != p) ++k; else { j += p; k = 1; } }
+        else { ms_rev = j++; k = p = 1; }
+    }
+    // The longer suffix gives the critical factorization (right half start).
+    if (ms_rev + 1 < ms + 1) { *period = p_fwd; return ms + 1; }
+    *period = p;
+    return ms_rev + 1;
+}
+
+// First occurrence of y[0..m) in x[0..n), or SIZE_MAX.
+static size_t two_way_find(const uint8_t* x, size_t n, const uint8_t* y, size_t m) {
+    if (m == 0) return 0;
+    if (m > n) return SIZE_MAX;
+    if (m == 1) {
+        const void* p = std::memchr(x, y[0], n);
+        return p ? size_t(static_cast<const uint8_t*>(p) - x) : SIZE_MAX;
+    }
+    size_t period = 0;
+    const size_t suffix = two_way_critical_factorization(y, m, &period);
+    size_t i, j = 0;
+    if (std::memcmp(y, y + period, suffix) == 0) {
+        // Periodic needle: remember how much of the right half is known to
+        // match after a period shift, so no byte is rescanned.
+        size_t memory = 0;
+        while (j <= n - m) {
+            i = suffix > memory ? suffix : memory;
+            while (i < m && y[i] == x[i + j]) ++i;
+            if (m <= i) {
+                i = suffix - 1;
+                while (memory < i + 1 && y[i] == x[i + j]) --i;
+                if (i + 1 < memory + 1) return j;
+                j += period;
+                memory = m - period;
+            } else {
+                j += i - suffix + 1;
+                memory = 0;
+            }
+        }
+    } else {
+        // The halves differ: any mismatch allows a maximal shift.
+        period = (suffix > m - suffix ? suffix : m - suffix) + 1;
+        while (j <= n - m) {
+            i = suffix;
+            while (i < m && y[i] == x[i + j]) ++i;
+            if (m <= i) {
+                i = suffix - 1;
+                while (i != SIZE_MAX && y[i] == x[i + j]) --i;
+                if (i == SIZE_MAX) return j;
+                j += period;
+            } else {
+                j += i - suffix + 1;
+            }
+        }
+    }
+    return SIZE_MAX;
+}
 extern "C" {
     static int64_t n_string_new() { std::lock_guard<std::mutex> lock(g_store_mutex); return str_new(std::string()); }
     static int64_t n_string_from_slice(uint8_t* p, int64_t len) {
@@ -113,12 +199,23 @@ extern "C" {
     static int64_t n_string_char_at(int64_t h, int64_t i) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* s = str_slot(h);
-        if (!s || i < 0 || size_t(i) >= s->size()) return 0;
+        // F134: compare in 64 bits BEFORE narrowing: on wasm32 size_t(i)
+        // wraps an index >= 2^32 onto an in-range one.
+        if (!s || i < 0 || uint64_t(i) >= uint64_t(s->size())) return 0;
         return int64_t(uint8_t((*s)[size_t(i)]));
     }
     static int64_t n_string_from_i64(int64_t v) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         try { return str_new(std::to_string(v)); }
+        catch (const std::bad_alloc&) { return 0; }
+        catch (const std::length_error&) { return 0; }
+    }
+    // F136: unsigned decimal (u64 values >= 2^63 printed as negative through
+    // string_from_i64). The f-string converter selection for unsigned
+    // operands lives in sema (__fstring_to_string).
+    static int64_t n_string_from_u64(int64_t v) {
+        std::lock_guard<std::mutex> lock(g_store_mutex);
+        try { return str_new(std::to_string(uint64_t(v))); }
         catch (const std::bad_alloc&) { return 0; }
         catch (const std::length_error&) { return 0; }
     }
@@ -171,23 +268,27 @@ extern "C" {
         return (x && y && *x == *y) ? 1 : 0;
     }
     // string_find: returns the index of the first occurrence of substring b in
-    // string a, or -1 if not found.
+    // string a, or -1 if not found. Worst-case linear (two_way_find): the
+    // store lock is held for O(len(a) + len(b)), never O(len(a) * len(b)).
     static int64_t n_string_find(int64_t a, int64_t b) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* x = str_slot(a); auto* y = str_slot(b);
         if (!x || !y) return -1;
-        size_t pos = x->find(*y);
-        return pos == std::string::npos ? int64_t(-1) : int64_t(pos);
+        size_t pos = two_way_find(reinterpret_cast<const uint8_t*>(x->data()), x->size(),
+                                  reinterpret_cast<const uint8_t*>(y->data()), y->size());
+        return pos == SIZE_MAX ? int64_t(-1) : int64_t(pos);
     }
     // string_substr: returns a new string that is the substring of a starting
     // at index start with length len (clamped to the string's bounds).
     static int64_t n_string_substr(int64_t a, int64_t start, int64_t len) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* x = str_slot(a);
-        if (!x || start < 0) return str_new("");
+        // F134: range checks in 64 bits before any size_t narrowing (wasm32:
+        // size_t(start) / size_t(len) would wrap 2^32+k onto k).
+        if (!x || start < 0 || uint64_t(start) >= uint64_t(x->size())) return str_new("");
         size_t s = size_t(start);
-        if (s >= x->size()) return str_new("");
-        size_t actual_len = (len < 0) ? (x->size() - s) : std::min(size_t(len), x->size() - s);
+        const size_t rem = x->size() - s;
+        size_t actual_len = (len < 0 || uint64_t(len) >= uint64_t(rem)) ? rem : size_t(len);
         try {
             return str_new(x->substr(s, actual_len));
         } catch (const std::bad_alloc&) { return 0; }
@@ -276,6 +377,7 @@ void register_natives(std::unordered_map<std::string, NativeSig>& m) {
     b.add("string_length",     type_i64(), {bind_handle("string")},         (void*)&n_string_length);
     b.add("string_char_at",    type_i64(), {bind_handle("string"),type_i64()}, (void*)&n_string_char_at);
     b.add("string_from_i64",   bind_handle("string"), {type_i64()},        (void*)&n_string_from_i64);
+    b.add("string_from_u64",   bind_handle("string"), {type_u64()},        (void*)&n_string_from_u64);
     b.add("string_from_f32",   bind_handle("string"), {type_f32()},        (void*)&n_string_from_f32);
     b.add("string_from_f64",   bind_handle("string"), {type_f64()},        (void*)&n_string_from_f64);
     b.add("string_from_bool",  bind_handle("string"), {type_bool()},       (void*)&n_string_from_bool);

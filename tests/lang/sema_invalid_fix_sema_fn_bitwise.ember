@@ -1,0 +1,3 @@
+// Security audit F3/K1: bitwise ops on a fn handle.
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn main() -> i64 { let g = &add; let h = g ^ g; return 0; }

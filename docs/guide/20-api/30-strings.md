@@ -5,7 +5,7 @@
 > pointer string ops), **not** the standard `string` extension — they are not
 > registered by `ext_string::register_natives`. The standard `string`
 > extension ships `string_new`/`string_from_slice`/`string_from_i64`/
-> `string_from_f32`/`string_from_f64`/`string_from_bool`/`string_length`/
+> `string_from_u64`/`string_from_f32`/`string_from_f64`/`string_from_bool`/`string_length`/
 > `string_char_at`/`string_identity`/`string_find`/`string_substr` — the table
 > below **omits `string_find` and `string_substr`** (both shipped). Use `==`
 > for content comparison (the `str_compare` stub note is obsolete — the
@@ -44,7 +44,8 @@ In `greet`, `"Hello, "` and `"!"` are bare literals next to a `+` on a string, s
 | `string_from_slice` | `(s: u8[]) -> i64` | Creates a string handle from a byte slice. Rarely called directly; bare literals convert implicitly instead. |
 | `string_length` | `(s: i64) -> i64` | Byte length of a string handle. Callable as `s.string_length()`. |
 | `string_char_at` | `(s: i64, i: i64) -> i64` | Byte at index `i`, returned as an `i64`. Returns `0` if `i` is out of bounds. |
-| `string_from_i64` | `(v: i64) -> i64` | Formats an `i64` value as a string handle. |
+| `string_from_i64` | `(v: i64) -> i64` | Formats an `i64` value as a string handle (signed decimal). |
+| `string_from_u64` | `(v: u64) -> i64` | Formats a `u64` value as unsigned decimal (`18446744073709551615`, not `-1`). f-strings use it for unsigned operands. |
 | `string_from_f32` | `(v: f32) -> i64` | Formats an `f32` value as a string handle. |
 | `string_from_f64` | `(v: f64) -> i64` | Formats an `f64` value as a string handle. |
 | `string_from_bool` | `(v: bool) -> i64` | Formats a `bool` as `"true"` or `"false"`. |
@@ -86,9 +87,12 @@ fn first_byte_or_zero(s: i64) -> i64 {
 
 `string_char_at` never traps on an out-of-bounds index; it returns `0` instead, so callers do not need a bounds check before calling it.
 
-### string_from_i64 / string_from_f32 / string_from_f64 / string_from_bool
+### string_from_i64 / string_from_u64 / string_from_f32 / string_from_f64 / string_from_bool
 
-These build a string handle from a scalar value. They are the building blocks f-strings desugar into internally, and are also useful directly when you need a formatted value without the rest of an f-string around it.
+These build a string handle from a scalar value. `string_from_i64` prints the
+value as SIGNED decimal, so a `u64` at or above 2^63 comes out negative through
+it; `string_from_u64` prints the unsigned value (and is what `f"{x}"` selects
+for an unsigned `x`). They are the building blocks f-strings desugar into internally, and are also useful directly when you need a formatted value without the rest of an f-string around it.
 
 ```ember
 fn describe(count: i64, ratio: f64, ok: bool) -> string {
@@ -149,6 +153,17 @@ fn main() -> i64 {
 ```
 
 > **WARNING:** `str_compare` does not participate in this overload and should not be used as a substitute for `==`. Since it always returns `0`, code that branches on its result will behave as if every pair of strings is equal.
+
+## Formatting: fmt1 / fmt2 / fmt3 / fmt4
+
+`fmt1(fmt, a)` through `fmt4(fmt, a, b, c, d)` format up to four `i64`
+arguments into a new string handle, printf-style. Specifiers: `%d` (decimal),
+`%x` / `%X` (hex), `%c` (the low byte as a character), `%f` (the argument's
+bits reinterpreted as an `f64`), `%s` (a string handle's contents) and `%%`.
+Every argument is passed as an `i64`, and **`%d` is signed only**: a `u64` at
+or above 2^63 prints negative. Format unsigned values with
+`string_from_u64` (or an f-string) instead. An unknown specifier is copied
+through unchanged; a missing argument leaves the specifier in the output.
 
 ## See also
 

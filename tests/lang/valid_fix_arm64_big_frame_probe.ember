@@ -1,0 +1,18 @@
+// expect: 42
+// Stack-probe regression (ARM64 JIT): a frame larger than a page is now
+// allocated in 4 KB steps that each touch the new page, so a deep call chain
+// can never step SP over the guard page with one large `sub sp`. This
+// exercises frames of ~24 KB (probe loop) through recursion and checks the
+// frame contents survive.
+fn deep(n: i64) -> i64 {
+    let mut buf: i64[3000];
+    buf[0] = n;
+    buf[2999] = n * 2;
+    if (n == 0) { return buf[0] + buf[2999]; }
+    let r: i64 = deep(n - 1);
+    return r + buf[2999] - buf[0];
+}
+fn main() -> i64 {
+    // sum over n=1..8 of (2n - n) = 36, plus deep(0) = 0
+    return deep(8) + 6;
+}

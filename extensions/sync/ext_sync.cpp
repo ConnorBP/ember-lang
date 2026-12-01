@@ -480,6 +480,13 @@ struct MpscSlot {
 };
 static std::vector<std::shared_ptr<MpscSlot>> g_mpsc;
 static std::vector<int64_t>                  g_mpsc_free;
+// Hard cap on producers per MPSC container (one ring per producer thread).
+static constexpr int64_t MAX_MPSC_PRODUCERS = 4096;
+// Per-producer bookkeeping beyond the ring itself: the SpscSlot object, its
+// shared_ptr control block + allocator slack, the g_spsc entry, the
+// producers-list entry and the free-list entry.
+static constexpr uint64_t MPSC_PRODUCER_OVERHEAD =
+    sizeof(SpscSlot) + 32 + sizeof(std::shared_ptr<SpscSlot>) + 2 * sizeof(int64_t);
 
 static std::shared_ptr<MpscSlot> mpsc_slot(int64_t h) {
     std::lock_guard<std::recursive_mutex> guard(g_store_mutex);
@@ -493,7 +500,22 @@ static int64_t mpsc_alloc(int64_t requested_cap, int64_t producer_count) {
     if (producer_count == 0) producer_count = 1;
     int64_t cap = 0;
     if (!round_up_pow2(requested_cap, &cap)) return 0;
-    const uint64_t per_producer = uint64_t(cap) * sizeof(int64_t) + sizeof(int64_t);
+    // F135: fail fast, BEFORE any reserve or ring allocation.
+    //  - A hard producer cap: each producer is meant to be a thread, and the
+    //    old bound (MAX_CONTAINER_BYTES / (cap*8+8) = 2^26 at cap <= 1) let one
+    //    call reserve 2 x 512 MiB and build ~1M rings under the store lock
+    //    before failing on the global slot limit.
+    //  - The request must fit the SPSC handles that can still exist (free
+    //    list + never-used slots), or it can never succeed.
+    //  - The byte accounting counts each producer's real bookkeeping (slot
+    //    object, shared_ptr control block, store + list entries), not just its
+    //    ring, so the documented 1 GiB container ceiling actually holds.
+    if (uint64_t(producer_count) > uint64_t(MAX_MPSC_PRODUCERS)) return 0;
+    const uint64_t spsc_available =
+        uint64_t(g_spsc_free.size()) +
+        (g_spsc.size() < MAX_STORE_SLOTS ? uint64_t(MAX_STORE_SLOTS - g_spsc.size()) : 0);
+    if (uint64_t(producer_count) > spsc_available) return 0;
+    const uint64_t per_producer = uint64_t(cap) * sizeof(int64_t) + MPSC_PRODUCER_OVERHEAD;
     if (uint64_t(producer_count) > MAX_CONTAINER_BYTES / per_producer) return 0;
 
     auto fresh = std::make_shared<MpscSlot>();

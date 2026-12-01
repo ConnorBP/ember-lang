@@ -20,7 +20,7 @@ ROADMAP Tier 1's first bullet (`../ROADMAP.md:34-38`):
 >  related constants and the global-flat hurts readability. Dep: none.
 
 Today ember has no `enum`. The constant mechanism is `const` locals +
-`global`/`global const` decls (`tests/lang/valid_globals_calls.ember:2-4`,
+`global`/`global const` decls (`tests/lang/parse_only_globals_calls.ember:6-8`,
 `const PI : f32 = 3.14f;` / `global g_proc : i64 = 0;`). This plan adds a
 script-side enum as **named i32 compile-time constants** with the minimum
 surface that survives the existing pipeline unchanged downstream of sema.

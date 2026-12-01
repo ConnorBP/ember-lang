@@ -1,0 +1,409 @@
+// x86ir_emit_repair_test — emit-only regression checks for the x86 IR
+// emitter (emit_x64) repair pass. Runs on any host (it never executes the
+// emitted x86 bytes): thin_emit.cpp is built into ember_frontend everywhere.
+//
+//   [R3/R4] F121 port: a value read from a mutable local whose slot is
+//           rewritten while the value is live gets a PRIVATE emitter home
+//           (the prologue's frame grows); a function without such a hazard
+//           gets no emitter bytes at all.
+//   [R5]    F22: an undefined / unhomed VReg, or VReg 0, is a compile error
+//           (no "trust rax / trust xmm0"); a register-only value that is
+//           read after another instruction clobbered rax gets an 8-byte home.
+//   [R2]    the FINAL frame (lowering frame + emitter homes) is capped at
+//           THIN_MAX_FRAME_BYTES (bounds the per-call stack use the conc
+//           depth clamps assume).
+//   [R6]    F163: a `ud2` follows every trap-stub call (FF D0 0F 0B).
+//   [R8]    K3: a plain bool reload is zero-extended from its low byte
+//           (a bare `movzx eax, al`, 0F B6 C0, not only setcc's 48 0F B6 C0).
+//
+// Round 2 (fix2):
+//   [TC5]   F32: only a prim=Void registered struct takes the by-value struct
+//           convention; a struct-sentinel call operand typed as an opaque
+//           handle that NAMES a registered struct is a compile error (it was
+//           copied as the whole struct into a one-word stash slot).
+//   [TC20]  F14: a block id / branch target / TryCatch catch slot outside
+//           the function's blocks is a compile error (was an OOB read of
+//           block_labels).
+//   [RC39]  parameters are not VRegs 1..N any more (an undefined VReg that
+//           matches a parameter number used to read the script argument);
+//           an untyped StoreGlobal of a slice/lambda VReg is refused.
+//   [TC43]  stack probes: a frame above 2 KiB / an argument stash above
+//           1 KiB is allocated one page at a time (`sub rsp,4096; test
+//           [rsp],eax` ..., ending with a read of its lowest word).
+//   [TC91]  fn_slot_count without an allowlist still range-checks the handle.
+//   [RC24]  under gc_env a lambda call result uses the lowering's ROOTED
+//           16-byte home (env word in gc_ptr_frame_offs), not an unrooted
+//           emitter slot.
+
+#include "../src/thin_emit.hpp"
+#include "../src/thin_lower.hpp"
+#include "../src/thin_ir.hpp"
+#include "../src/lexer.hpp"
+#include "../src/parser.hpp"
+#include "../src/sema.hpp"
+#include "../src/codegen.hpp"
+#include "../src/globals.hpp"
+#include "../src/ast.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+using namespace ember;
+
+static int g_fail = 0;
+static void ck(bool ok, const char* what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_fail;
+}
+
+// Lower one script function (no passes, no regalloc).
+static bool lower_fn(const char* src, const std::string& name, ThinFunction& out,
+                     StructLayoutTable& layouts) {
+    auto lr = tokenize(src, "<t>");
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { std::printf("  parse failed\n"); return false; }
+    static Program prog;   // FuncDecls / Types must outlive the ThinFunction
+    prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    std::unordered_map<std::string, NativeSig> natives;
+    OpOverloadTable ov;
+    layouts = build_struct_layouts(prog);
+    auto sr = sema(prog, natives, slots, 0, &ov, &layouts);
+    if (!sr.ok) { std::printf("  sema failed: %s\n", sr.errors[0].msg.c_str()); return false; }
+    static GlobalsBlock gb;
+    g_globals_for_codegen = &gb;
+    CodeGenCtx ctx;
+    ctx.natives = &natives; ctx.script_slots = &slots; ctx.structs = &layouts;
+    for (auto& fn : prog.funcs)
+        if (fn.name == name) { out = lower_function(fn, ctx); return true; }
+    return false;
+}
+
+// The prologue is `push rbp; mov rbp,rsp; sub rsp, imm32` (55 48 89 E5 48 81 EC imm32).
+static int64_t prologue_frame(const std::vector<uint8_t>& b) {
+    if (b.size() < 11 || b[0] != 0x55 || b[4] != 0x48 || b[5] != 0x81 || b[6] != 0xEC) return -1;
+    return int64_t(uint32_t(b[7]) | (uint32_t(b[8]) << 8) | (uint32_t(b[9]) << 16) | (uint32_t(b[10]) << 24));
+}
+static bool contains(const std::vector<uint8_t>& b, const std::vector<uint8_t>& pat) {
+    if (pat.size() > b.size()) return false;
+    for (size_t i = 0; i + pat.size() <= b.size(); ++i) {
+        bool m = true;
+        for (size_t k = 0; k < pat.size() && m; ++k) m = b[i + k] == pat[k];
+        if (m) return true;
+    }
+    return false;
+}
+static bool emit_throws(const ThinFunction& f, const CodeGenCtx& ctx, std::string* msg = nullptr) {
+    try { (void)emit_x64(f, ctx); } catch (const std::exception& e) { if (msg) *msg = e.what(); return true; }
+    return false;
+}
+
+static ThinInstr ins(ThinOp op, VReg dst, VReg s1, VReg s2, int32_t off, const Type* ty) {
+    ThinInstr in;
+    in.op = op; in.dst = dst; in.src1 = s1; in.src2 = s2;
+    in.meta.frame_off = off; in.meta.type = ty; in.meta.width = 8;
+    return in;
+}
+static ThinFunction one_block(int32_t frame_size, const Type* ret) {
+    ThinFunction f;
+    f.name = "t";
+    f.ret_type = ret;
+    f.frame.frame_size = frame_size;
+    f.frame.next_local_off = 8;
+    ThinBlock b; b.id = 0;
+    f.blocks.push_back(b);
+    return f;
+}
+
+int main() {
+    // ── [R3/R4] private homes ──
+    {
+        StructLayoutTable lay;
+        ThinFunction f;
+        const char* src =
+            "fn f() -> i64 { let mut a: i64 = 5; let r: i64 = a + (a = 9); return r; }\n"
+            "fn g() -> i64 { let a: i64 = 5; let b: i64 = a + 1; return b; }\n";
+        ck(lower_fn(src, "f", f, lay), "[R3] lower f");
+        CodeGenCtx ctx; ctx.structs = &lay;
+        CompiledFn cf = emit_x64(f, ctx);
+        const int64_t fr = prologue_frame(cf.bytes);
+        ck(fr >= int64_t(f.frame.frame_size) + 16,
+           "[R3] `a + (a = 9)`: the read of `a` gets a private home (frame grows past the lowering frame)");
+        ThinFunction g;
+        ck(lower_fn(src, "g", g, lay), "[R3] lower g");
+        CompiledFn cg = emit_x64(g, ctx);
+        ck(prologue_frame(cg.bytes) == int64_t(g.frame.frame_size),
+           "[R3] no write-while-live hazard: no emitter homes (frame == lowering frame)");
+    }
+    // ── [R5] fail closed ──
+    {
+        CodeGenCtx ctx;
+        ThinFunction f = one_block(32, &type_i64());
+        f.blocks[0].term.kind = TermKind::Return;
+        f.blocks[0].term.ret = 9;                       // never defined
+        std::string m;
+        ck(emit_throws(f, ctx, &m) && m.find("no frame home") != std::string::npos,
+           "[R5] returning an undefined int VReg is a compile error (no trust-rax)");
+        ThinFunction g = one_block(32, &type_f64());
+        g.blocks[0].term.kind = TermKind::Return;
+        g.blocks[0].term.ret = 9;
+        ck(emit_throws(g, ctx), "[R5] returning an undefined float VReg is a compile error (no trust-xmm0)");
+        ThinFunction h = one_block(32, &type_i64());
+        ThinInstr a = ins(ThinOp::Add, 1, 0, 0, -16, &type_i64());   // src1 = VReg 0
+        h.blocks[0].instrs.push_back(a);
+        h.blocks[0].term.kind = TermKind::Return;
+        h.blocks[0].term.ret = 1;
+        ck(emit_throws(h, ctx), "[R5] reading VReg 0 is a compile error");
+        // v1 is register-only (no frame_off); v2's def clobbers rax before the
+        // Return reads v1 -> v1 must get an emitter home (frame grows by 16).
+        ThinFunction k = one_block(32, &type_i64());
+        ThinInstr c1 = ins(ThinOp::ConstInt, 1, 0, 0, 0, &type_i64()); c1.imm.i = 7;
+        ThinInstr c2 = ins(ThinOp::ConstInt, 2, 0, 0, -16, &type_i64()); c2.imm.i = 99;
+        k.blocks[0].instrs = {c1, c2};
+        k.blocks[0].term.kind = TermKind::Return;
+        k.blocks[0].term.ret = 1;
+        bool threw = emit_throws(k, ctx);
+        ck(!threw, "[R5] a register-only value read after a clobber still compiles");
+        if (!threw) {
+            CompiledFn ck_ = emit_x64(k, ctx);
+            ck(prologue_frame(ck_.bytes) == 48, "[R5] ... and is given an 8-byte emitter home (frame 32 -> 48)");
+        }
+        // A parameter VReg number that an instruction defines must NOT
+        // inherit the parameter's frame slot.
+        ThinFunction p = one_block(32, &type_i64());
+        ThinFramePlan::ParamSpill ps; ps.name = "x"; ps.ty = &type_i64(); ps.off = -16; ps.word0 = 0; ps.nwords = 1;
+        p.frame.params.push_back(ps);
+        ThinInstr d1 = ins(ThinOp::ConstInt, 1, 0, 0, 0, &type_i64()); d1.imm.i = 5;   // defines v1, register-only
+        ThinInstr d2 = ins(ThinOp::ConstInt, 2, 0, 0, -24, &type_i64()); d2.imm.i = 6;
+        p.blocks[0].instrs = {d1, d2};
+        p.blocks[0].term.kind = TermKind::Return;
+        p.blocks[0].term.ret = 1;
+        CompiledFn cp = emit_x64(p, ctx);
+        ck(prologue_frame(cp.bytes) == 48,
+           "[R5] a defined VReg 1 is not seeded with param slot -16 (it gets its own home)");
+    }
+    // ── [R2] frame ceiling ──
+    {
+        CodeGenCtx ctx;
+        ThinFunction ok = one_block(int32_t(THIN_MAX_FRAME_BYTES), &type_i64());
+        ThinInstr c = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64()); c.imm.i = 1;
+        ok.blocks[0].instrs = {c};
+        ok.blocks[0].term.kind = TermKind::Return; ok.blocks[0].term.ret = 1;
+        ck(!emit_throws(ok, ctx), "[R2] a frame of exactly THIN_MAX_FRAME_BYTES compiles");
+        ThinFunction over = ok;
+        over.frame.frame_size = int32_t(THIN_MAX_FRAME_BYTES) + 16;
+        std::string m;
+        ck(emit_throws(over, ctx, &m) && m.find("limit") != std::string::npos,
+           "[R2] a lowering frame above the cap is refused");
+        ThinFunction homes = ok;     // at the cap + one emitter pair home
+        ThinInstr ms = ins(ThinOp::MakeSlice, 2, 0, 0, -32, &type_i64());
+        ms.meta.len = 1;
+        homes.blocks[0].instrs.push_back(ms);
+        ck(emit_throws(homes, ctx), "[R2] emitter homes pushing the final frame over the cap are refused");
+    }
+    // ── [R6] ud2 after the trap-stub call ──
+    {
+        CodeGenCtx ctx;
+        ctx.trap_stub = reinterpret_cast<void*>(uintptr_t(0x1000));
+        ctx.trap_ctx = reinterpret_cast<void*>(uintptr_t(0x2000));
+        ThinFunction f = one_block(32, &type_i64());
+        f.blocks[0].term.kind = TermKind::Trap;
+        CompiledFn cf = emit_x64(f, ctx);
+        ck(contains(cf.bytes, {0xFF, 0xD0, 0x0F, 0x0B}), "[R6] `call rax; ud2` at the trap-stub call");
+    }
+    // ── [R8] bool zero-extension ──
+    {
+        StructLayoutTable lay;
+        ThinFunction f;
+        const char* src =
+            "struct B { f: bool; pad: i64; }\n"
+            "fn p() -> i64 { let s: B = B { f: false, pad: 1 }; if (s.f) { return 1; } return 0; }\n";
+        ck(lower_fn(src, "p", f, lay), "[R8] lower p");
+        CodeGenCtx ctx; ctx.structs = &lay;
+        CompiledFn cf = emit_x64(f, ctx);
+        bool bare = false;
+        for (size_t i = 1; i + 3 <= cf.bytes.size(); ++i)
+            if (cf.bytes[i] == 0x0F && cf.bytes[i + 1] == 0xB6 && cf.bytes[i + 2] == 0xC0 && cf.bytes[i - 1] != 0x48)
+                bare = true;
+        ck(bare, "[R8] the bool field reload is zero-extended from its low byte (movzx eax, al)");
+    }
+    // ── [TC5] handle-typed struct sentinel ──
+    {
+        StructLayoutTable lay;
+        StructLayout big; big.size = 24;
+        lay["S"] = big;
+        static Type handle_s;               // an opaque handle NAMING a registered struct
+        handle_s.prim = Prim::I64; handle_s.struct_name = "S";
+        static Type value_s;                // the real by-value struct type
+        value_s.prim = Prim::Void; value_s.struct_name = "S";
+        CodeGenCtx ctx; ctx.structs = &lay;
+        auto mk = [&](const Type* argty) {
+            ThinFunction f = one_block(64, &type_i64());
+            ThinInstr c = ins(ThinOp::CallScript, 0, 0, 0, 0, nullptr);
+            c.meta.slot = 0; c.ret_type = nullptr;
+            c.args = {0}; c.arg_frame_offs = {-40}; c.arg_types = {argty};
+            f.blocks[0].instrs = {c};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 0;
+            return f;
+        };
+        std::string m;
+        ck(emit_throws(mk(&handle_s), ctx, &m) && m.find("unknown layout") != std::string::npos,
+           "[TC5] a struct-sentinel arg typed as a handle naming a registered struct is refused");
+        ck(!emit_throws(mk(&value_s), ctx), "[TC5] the same call with the by-value struct type compiles");
+    }
+    // ── [TC20] out-of-range block ids ──
+    {
+        CodeGenCtx ctx; ctx.use_context_reg = true;
+        ThinFunction f = one_block(32, &type_i64());
+        ThinInstr tc = ins(ThinOp::TryCatch, 0, 0, 0, -16, nullptr);
+        tc.meta.slot = 7;                      // only block 0 exists
+        f.blocks[0].instrs = {tc};
+        f.blocks[0].term.kind = TermKind::Trap;
+        std::string m;
+        ck(emit_throws(f, ctx, &m) && m.find("out-of-range block") != std::string::npos,
+           "[TC20] TryCatch naming catch block 7 of a 1-block function is a compile error");
+        ThinFunction g = f;
+        g.blocks[0].instrs[0].meta.slot = -1;  // negative slot
+        ck(emit_throws(g, ctx), "[TC20] a negative TryCatch catch slot is a compile error");
+        ThinFunction j = one_block(32, &type_i64());
+        j.blocks[0].term.kind = TermKind::Jmp; j.blocks[0].term.target = 3;
+        ck(emit_throws(j, ctx, &m) && m.find("out-of-range block") != std::string::npos,
+           "[TC20] a jump to block 3 of a 1-block function is a compile error");
+        ThinFunction b = one_block(32, &type_i64());
+        ThinInstr c1 = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64()); c1.imm.i = 1;
+        b.blocks[0].instrs = {c1};
+        b.blocks[0].term.kind = TermKind::Branch; b.blocks[0].term.cond = 1;
+        b.blocks[0].term.target = 0; b.blocks[0].term.false_target = 9;
+        ck(emit_throws(b, ctx), "[TC20] a branch false-target past the last block is a compile error");
+    }
+    // ── [RC39] no parameter-VReg seeding; untyped pair StoreGlobal ──
+    {
+        CodeGenCtx ctx;
+        ThinFunction f = one_block(32, &type_i64());
+        ThinFramePlan::ParamSpill ps; ps.name = "x"; ps.ty = &type_i64(); ps.off = -16; ps.word0 = 0; ps.nwords = 1;
+        f.frame.params.push_back(ps);
+        f.blocks[0].term.kind = TermKind::Return;
+        f.blocks[0].term.ret = 1;               // never defined: NOT the parameter x
+        std::string m;
+        ck(emit_throws(f, ctx, &m) && m.find("no frame home") != std::string::npos,
+           "[RC39] an undefined VReg 1 does not read parameter 1 (compile error)");
+        static Type sl; sl.is_slice = true; sl.prim = Prim::Void;
+        static Type elem; elem.prim = Prim::I64;
+        sl.elem = std::shared_ptr<Type>(&elem, [](Type*) {});
+        ThinFunction g = one_block(64, &type_i64());
+        ThinInstr ms = ins(ThinOp::MakeSlice, 2, 0, 0, -32, &sl); ms.meta.len = 2;
+        ThinInstr st = ins(ThinOp::StoreGlobal, 0, 2, 0, 0, nullptr);  // no meta.type
+        st.meta.addend = 0;
+        ThinInstr c = ins(ThinOp::ConstInt, 4, 0, 0, -48, &type_i64()); c.imm.i = 0;
+        g.blocks[0].instrs = {ms, st, c};
+        g.blocks[0].term.kind = TermKind::Return; g.blocks[0].term.ret = 4;
+        ck(emit_throws(g, ctx, &m) && m.find("no meta.type") != std::string::npos,
+           "[RC39] an untyped StoreGlobal of a slice VReg is refused (ambiguous rebase)");
+        g.blocks[0].instrs[1].meta.type = &sl;
+        ck(!emit_throws(g, ctx), "[RC39] ... and compiles once the store is typed");
+    }
+    // ── [TC43] stack probes ──
+    {
+        CodeGenCtx ctx;
+        auto frame_fn = [](int32_t fs) {
+            ThinFunction f = one_block(fs, &type_i64());
+            ThinInstr c = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64()); c.imm.i = 1;
+            f.blocks[0].instrs = {c};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 1;
+            return f;
+        };
+        // 20000-byte frame: rsp moves down one page at a time with a read of
+        // [rsp] after each step (4 x 4096, then 3616), never reading below rsp.
+        CompiledFn cb = emit_x64(frame_fn(20000), ctx);
+        ck(contains(cb.bytes, {0x55, 0x48, 0x89, 0xE5,
+                               0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,   // sub rsp,4096; test [rsp]
+                               0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                               0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                               0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                               0x48, 0x81, 0xEC, 0x20, 0x0E, 0x00, 0x00, 0x85, 0x04, 0x24}), // sub rsp,3616; test [rsp]
+           "[TC43] a 20000-byte frame is allocated page by page, reading [rsp] after each step");
+        // 3008-byte frame (> kFrameProbeMin, < a page): one step + a read of its lowest word.
+        CompiledFn cm = emit_x64(frame_fn(3008), ctx);
+        ck(contains(cm.bytes, {0x55, 0x48, 0x89, 0xE5, 0x48, 0x81, 0xEC, 0xC0, 0x0B, 0x00, 0x00,
+                               0x85, 0x04, 0x24}),
+           "[TC43] a 3008-byte frame reads its lowest word (so an unprobed stash below stays within a page)");
+        CompiledFn cs = emit_x64(frame_fn(2048), ctx);
+        ck(prologue_frame(cs.bytes) == 2048 && !contains(cs.bytes, {0x85, 0x04, 0x24}),
+           "[TC43] a 2048-byte frame gets no probes");
+        // a 6000-byte struct passed by value: the argument stash is probed too
+        StructLayoutTable lay;
+        StructLayout huge; huge.size = 6000;
+        lay["H"] = huge;
+        static Type hv; hv.prim = Prim::Void; hv.struct_name = "H";
+        CodeGenCtx sctx; sctx.structs = &lay;
+        ThinFunction f = frame_fn(6016);
+        ThinInstr call = ins(ThinOp::CallScript, 0, 0, 0, 0, nullptr);
+        call.meta.slot = 0; call.ret_type = nullptr;
+        call.args = {0}; call.arg_frame_offs = {-6016}; call.arg_types = {&hv};
+        f.blocks[0].instrs.insert(f.blocks[0].instrs.begin(), call);
+        CompiledFn cf = emit_x64(f, sctx);
+        // 750 stash words (6000) + shadow (32) + 746 outgoing words (5968):
+        // total 12000. A bridge read of [rsp] (the frame's lowest word), then
+        // page steps 4096, 4096, 3808, each followed by a read of [rsp].
+        ck(contains(cf.bytes, {0x85, 0x04, 0x24,                                        // test [rsp]
+                               0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                               0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                               0x48, 0x81, 0xEC, 0xE0, 0x0E, 0x00, 0x00, 0x85, 0x04, 0x24}),
+           "[TC43] a 12000-byte argument stash is allocated page by page from a read of [rsp]");
+    }
+    // ── [TC91] slot-count-only range check ──
+    {
+        auto mk = [] {
+            ThinFunction f = one_block(48, &type_i64());
+            ThinInstr h = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64()); h.imm.i = 3;
+            ThinInstr ci = ins(ThinOp::CallIndirect, 2, 1, 0, -24, &type_i64());
+            ci.ret_type = &type_i64();
+            f.blocks[0].instrs = {h, ci};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 2;
+            return f;
+        };
+        CodeGenCtx ctx; ctx.fn_slot_count = 4; ctx.fn_allowlist_base = 0;
+        CompiledFn c1 = emit_x64(mk(), ctx);
+        ck(contains(c1.bytes, {0x48, 0x81, 0xF8, 0x04, 0x00, 0x00, 0x00}),
+           "[TC91] fn_slot_count=4 without an allowlist: `cmp rax, 4` range check is emitted");
+        CodeGenCtx none;
+        CompiledFn c0 = emit_x64(mk(), none);
+        ck(!contains(c0.bytes, {0x48, 0x81, 0xF8, 0x04, 0x00, 0x00, 0x00}),
+           "[TC91] no slot count: no guard (documented fail-open)");
+    }
+    // ── [RC24] rooted lambda call-result home under gc_env ──
+    {
+        static Type lam; lam.prim = Prim::I64; lam.is_lambda = true;
+        auto mk = [](bool rooted) {
+            ThinFunction f = one_block(64, &type_i64());
+            if (rooted) f.frame.gc_ptr_frame_offs = {-24};
+            ThinInstr call = ins(ThinOp::CallScript, 2, 0, 0, -32, &lam);
+            call.meta.slot = 0; call.ret_type = &lam;
+            ThinInstr c = ins(ThinOp::ConstInt, 5, 0, 0, -56, &type_i64()); c.imm.i = 7;
+            ThinInstr st = ins(ThinOp::StoreFrame, 0, 2, 0, -48, &lam);
+            f.blocks[0].instrs = {call, c, st};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 5;
+            return f;
+        };
+        CodeGenCtx gctx; gctx.use_gc_env = true;
+        CompiledFn cr = emit_x64(mk(true), gctx);
+        ck(prologue_frame(cr.bytes) == 64 &&
+           contains(cr.bytes, {0x48, 0x89, 0x85, 0xE0, 0xFF, 0xFF, 0xFF}) &&   // mov [rbp-32], rax
+           contains(cr.bytes, {0x48, 0x89, 0x95, 0xE8, 0xFF, 0xFF, 0xFF}),     // mov [rbp-24], rdx (rooted env)
+           "[RC24] gc_env: a lambda call result is homed at the lowering's rooted slot (no emitter home)");
+        CompiledFn cu = emit_x64(mk(false), gctx);
+        ck(prologue_frame(cu.bytes) == 80,
+           "[RC24] gc_env: an unrooted lambda frame_off is not trusted (16-byte emitter home)");
+        CodeGenCtx plain;
+        CompiledFn cp = emit_x64(mk(true), plain);
+        ck(prologue_frame(cp.bytes) == 80, "[RC24] without gc_env the emitter home is kept");
+    }
+    std::printf("%s: %d failure(s)\n", g_fail ? "FAIL" : "PASS", g_fail);
+    return g_fail ? 1 : 0;
+}

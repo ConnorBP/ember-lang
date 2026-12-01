@@ -90,6 +90,32 @@ extern "C" int64_t call_seed_r14_i64(void*, context_t*, int64_t, uint64_t, uint6
 extern "C" void aligned_trap(context_t*, int, const char*);
 extern "C" int64_t call_i64_aligned(void*, int64_t);
 
+// H5 trap exit. F163: the JIT emits `ud2` right after the trap-stub call (a
+// returning stub fails closed with #UD), so the stub must leave without
+// returning, exactly like a real host stub: aligned_trap keeps its movaps
+// alignment probe, then tail-jumps here; this records the reason and
+// longjmps to the checkpoint armed by run_aligned_trap. __builtin_setjmp /
+// __builtin_longjmp (EMBER_SETJMP on MinGW) restore rsp/rbp/rip without an
+// SEH unwind through the JIT frames, and the receiver treats every
+// callee-saved register as clobbered.
+static void* g_trap_jb[5];
+static int g_trap_reason = -1;
+extern "C" __attribute__((used, noinline, ms_abi))
+void aligned_trap_exit(context_t*, int reason, const char*) {
+    g_trap_reason = reason;
+    __builtin_longjmp(g_trap_jb, 1);
+}
+// Calls entry(arg) through the aligned harness. Returns the TrapReason the
+// stub observed, or -1 when the function returned without trapping.
+static __attribute__((noinline)) int run_aligned_trap(void* entry, int64_t arg) {
+    g_trap_reason = -1;
+    if (__builtin_setjmp(g_trap_jb) == 0) {
+        (void)call_i64_aligned(entry, arg);
+        return -1;
+    }
+    return g_trap_reason;
+}
+
 asm(
     ".text\n"
     ".p2align 4\n"
@@ -139,8 +165,8 @@ asm(
     ".globl aligned_trap\n"
     "aligned_trap:\n"
     "  movaps %xmm0, 8(%rsp)\n"  // shadow address aligned iff caller's rsp was aligned
-    "  movq %rdx, %rax\n"        // return reason without disturbing stack
-    "  retq\n"
+    "  jmp aligned_trap_exit\n"  // never return (F163): record + longjmp out
+
     ".p2align 4\n"
     ".globl call_i64_aligned\n"
     "call_i64_aligned:\n"
@@ -227,21 +253,28 @@ int main() {
         bool ok4 = compile_source("fn main(i: i64) -> i64 { let a: f32[1]; a[i] = 1.0f; return 9; }\n",
                                   f32_store, reinterpret_cast<void*>(&aligned_trap));
         check(ok1 && ok2 && ok3 && ok4, "H5: compile tracked trap-edge variants");
+        // A misaligned trap call faults on the stub's movaps before any of
+        // these checks can run; reaching the checkpoint with the expected
+        // reason proves the call was aligned and the stub was reached.
         if (ok1) {
-            call_i64_aligned(normal.main_entry, 2);
-            check(true, "H5: aligned trap stub returned safely at normal parity");
+            int r = run_aligned_trap(normal.main_entry, 2);
+            check(r == int(TrapReason::BoundsCheck),
+                  "H5: aligned trap stub reached at normal parity (BoundsCheck, exits via checkpoint)");
         }
         if (ok2) {
-            call_i64_aligned(pushed.main_entry, 2);
-            check(true, "H5: aligned trap stub returned safely with pushed temporary");
+            int r = run_aligned_trap(pushed.main_entry, 2);
+            check(r == int(TrapReason::BoundsCheck),
+                  "H5: aligned trap stub reached with pushed temporary (BoundsCheck)");
         }
         if (ok3) {
-            call_i64_aligned(keyed.main_entry, 0);
-            check(true, "H5: keyed-gate mismatch restores rbx before aligned trap call");
+            int r = run_aligned_trap(keyed.main_entry, 0);
+            check(r == int(TrapReason::IllegalInstruction),
+                  "H5: keyed-gate mismatch reaches the aligned trap stub (IllegalInstruction)");
         }
         if (ok4) {
-            call_i64_aligned(f32_store.main_entry, 2);
-            check(true, "H5: OOB f32 indexed store tracks its eight-byte temporary");
+            int r = run_aligned_trap(f32_store.main_entry, 2);
+            check(r == int(TrapReason::BoundsCheck),
+                  "H5: OOB f32 indexed store tracks its eight-byte temporary (BoundsCheck)");
         }
     }
 

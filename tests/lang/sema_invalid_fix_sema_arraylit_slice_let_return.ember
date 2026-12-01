@@ -1,0 +1,3 @@
+// Security audit F7: ...also through a slice local.
+fn mk() -> i64[] { let s: i64[] = [1, 2, 3, 4]; return s; }
+fn main() -> i64 { let s = mk(); return s[0]; }

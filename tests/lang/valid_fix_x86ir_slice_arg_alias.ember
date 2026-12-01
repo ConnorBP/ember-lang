@@ -1,0 +1,26 @@
+// expect: 42
+// x86 IR (emit_x64) K4 / F121: a slice argument read from a mutable place
+// (local, struct field, parameter) must keep the value it had when it was
+// evaluated, even if a LATER argument reassigns that place. The slice's
+// {ptr, len} used to be homed at the variable's own slot (the reassignment
+// then changed the earlier argument), and after forward+copyprop a call
+// operand's renamed second word was ignored (the len came from the
+// reassigned slot). ARM64 and the x86 tree-walker returned 42.
+struct P { s: i64[]; n: i64; }
+fn take2(a: i64[], b: i64[]) -> i64 { return a[0] * 100 + b[0]; }
+fn take3(a: i64[], k: i64, b: i64[]) -> i64 { return a[0] * 100 + b[0] + k; }
+fn viaparam(s: i64[], y: i64[]) -> i64 { return take2(s, (s = y)); }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let x: i64[2] = [1, 2];
+    let y: i64[3] = [3, 4, 5];
+    let mut s: i64[] = x[..];
+    if (take2(s, (s = y[..])) != 103) { bad = bad + 1; }
+    let mut p: P = P { s: x[..], n: 0 };
+    if (take2(p.s, (p.s = y[..])) != 103) { bad = bad + 2; }
+    if (viaparam(x[..], y[..]) != 103) { bad = bad + 4; }
+    s = x[..];
+    if (take3(s, 7, (s = y[..])) != 110) { bad = bad + 8; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

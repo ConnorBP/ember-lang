@@ -3112,22 +3112,28 @@ int main() {
         // (a) Structural: lower the function, count Mul, run gvn, count Mul.
         // We lower manually (mirroring compile_with's internal path) so we can
         // inspect the ThinFunction before and after the pass.
+        // The Program, its sema-interned Types and the tables lower_function
+        // reads must outlive the pass run: ThinInstr::meta.type points into
+        // them, and GVN dereferences meta.type (heap-use-after-free otherwise).
+        Program prog;
+        std::unordered_map<std::string, int> slots;
+        std::unordered_map<std::string, NativeSig> natives;
+        OpOverloadTable overloads;
+        StructLayoutTable layouts;
+        GlobalsBlock gb;
         auto lower_main = [&](ThinFunction& thf) -> bool {
             auto lr = tokenize(SRC_GVN_REDUNDANT, "<gvn_run>");
             if (!lr.ok) return false;
             auto pr = parse(std::move(lr.toks));
             if (!pr.ok) return false;
-            Program prog = std::move(pr.program);
-            std::unordered_map<std::string, int> slots;
+            prog = std::move(pr.program);
             int si = 0;
             for (auto& fn : prog.funcs) { slots[fn.name] = si++; fn.slot = si - 1; }
-            std::unordered_map<std::string, NativeSig> natives;
-            OpOverloadTable overloads;
-            StructLayoutTable layouts = build_struct_layouts(prog);
+            layouts = build_struct_layouts(prog);
             prog.string_xor_key = 0;
             auto sr = sema(prog, natives, slots, 0, &overloads, &layouts);
             if (!sr.ok) return false;
-            GlobalsBlock gb; gb.base = 0;
+            gb.base = 0;
             g_globals_for_codegen = &gb;
             CodeGenCtx ctx;
             ctx.globals_base = 0;

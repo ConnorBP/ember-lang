@@ -1,0 +1,12 @@
+// F22 regression (ARM64 JIT): `take(a[..], g())` used to pass the callee
+// {ptr = g()'s return value, len = whatever x1 still held} — here h2's second
+// argument, 1000000 — so `s[500000] = 1` passed its bounds check and wrote to
+// a script-chosen address (SIGSEGV). With every slice argument frame-backed,
+// the callee sees len == 3 and the store must TRAP cleanly (bounds check).
+fn h2(a: i64, b: i64) -> i64 { return a; }
+fn g() -> i64 { return h2(0, 1000000); }
+fn take(s: i64[], v: i64) -> i64 { s[500000] = 1; return v; }
+fn main() -> i64 {
+    let mut a: i64[3] = [1, 2, 3];
+    return take(a[..], g());
+}

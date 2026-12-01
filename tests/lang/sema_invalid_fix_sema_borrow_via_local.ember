@@ -1,0 +1,8 @@
+// Security repair F7 (borrow alias): mk returns its slice param through a local
+// alias, so mk(a[..]) is a view of f's frame; returning it must be rejected.
+fn mk(p: i64[]) -> i64[] { let t = p; return t; }
+fn f() -> i64[] {
+    let a: i64[3] = [1, 2, 3];
+    return mk(a[..]);
+}
+fn main() -> i64 { let t = f(); return t[0]; }

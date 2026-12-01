@@ -1,0 +1,4 @@
+// Security audit F193: an allocating operator overload (string `+`) inside
+// @realtime must be rejected like the equivalent named native call.
+@realtime fn process(a: string, b: string) -> string { return a + b; }
+fn main() -> i64 { let r = process("a", "b"); return string_length(r); }

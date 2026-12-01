@@ -294,6 +294,7 @@ static ModuleManifest make_manifest(const Program& prog,
 // keyed record storage the ModuleInstance's dispatch record borrows.
 // ===========================================================================
 struct Compiled {
+    Program prog;   // K5: kept so make_identity_instance can record entry shapes
     std::string name;
     std::vector<CompiledFn> fns;
     DispatchTable table;
@@ -355,6 +356,7 @@ static std::unique_ptr<Compiled> compile_module(
         auto cf=compile_func(fn,ctx); finalize(cf); m->table.set(fn.slot,cf.entry);
         m->fns.push_back(std::move(cf));
     }
+    m->prog = std::move(pr.program);   // K5: declared signatures for record_entry_shapes
     auto sit=m->slots.find("main");
     if(sit!=m->slots.end()) m->main_entry = m->table.get(sit->second);
     return m;
@@ -377,6 +379,8 @@ static ModuleInstance make_identity_instance(Compiled& m, const std::string& id,
     for (const auto& [n, s] : m.slots) inst.named_entries[n] = static_cast<uint32_t>(s);
     inst.trap_stub = reinterpret_cast<void*>(ke_trap);
     inst.ext_state = std::make_shared<RuntimeExtensionState>();
+    // K5: the safe keyed API refuses an entry whose shape is not recorded.
+    record_entry_shapes(inst, m.prog.funcs);
     assemble_identity_dispatch_record(inst);
     return inst;
 }
@@ -642,7 +646,7 @@ int main() {
             auto inst = make_identity_instance(*m, "prov.mod", provider);
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL;
             uint32_t main_slot = inst.named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(inst, main_slot, ctx, adapter);
             ck(!r.ok, "provider unavailable: CallResult reports failure (by slot)");
             ck(r.reason.size() > 0, "provider unavailable: structured reason carried (by slot)");
             auto e = resolve_entry_keyed(inst, LogicalCallableId{main_slot}, adapter);
@@ -665,7 +669,7 @@ int main() {
             uint32_t s2 = inst2.named_entries["main"];
             ck(ember_current_keyed_runtime() == nullptr,
                "cleanup: no keyed runtime active before the call");
-            auto r = ember_call_keyed_i64_by_slot(inst2, s2, ctx2, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(inst2, s2, ctx2, adapter);
             ck(r.ok && r.value == 5, "cleanup: normal call returned 5");
             ck(ember_current_keyed_runtime() == nullptr,
                "cleanup: TLS current-runtime cleared after normal return");
@@ -678,7 +682,7 @@ int main() {
             auto inst = make_identity_instance(*m, "cleanup.mod", provider);
             context_t ctx; ctx.budget_remaining = 1000; ctx.max_call_depth = 64;
             uint32_t main_slot = inst.named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(inst, main_slot, ctx, adapter);
             ck(r.trapped, "cleanup: budget trap caught by keyed API (trapped=true, structured return)");
             ck(!r.ok, "cleanup: trapped call is not ok");
             ck(r.reason.size() > 0, "cleanup: trapped call carries a structured reason");
@@ -706,7 +710,7 @@ int main() {
                "lifecycle: lifecycle_init_keyed populates the per-runtime state");
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t main_slot = inst.named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(inst, main_slot, ctx, adapter);
             ck(r.ok && r.value >= 1, "lifecycle: main registered a routine (id >= 1)");
             auto routines = ext_lifecycle::host_routines_keyed(inst);
             ck(routines.size() == 1 && routines[0].data == 41,
@@ -746,7 +750,7 @@ int main() {
                "lifecycle-fail: lifecycle_init_keyed populates the per-runtime state");
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t main_slot = inst.named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(inst, main_slot, ctx, adapter);
             ck(r.ok && r.value >= 1, "lifecycle-fail: main registered a routine");
             // Now fail the provider + tick. Each routine's keyed call fails
             // (provider unavailable); the tick contributes 0 and does not crash.
@@ -793,7 +797,7 @@ int main() {
             ext_thread::install_worker_gate(*inst);
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t main_slot = inst->named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(*inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(*inst, main_slot, ctx, adapter);
             ck(r.ok && r.value >= 1, "thread: main spawned a worker (tid >= 1)");
             int64_t tid = r.value;
             auto m2 = compile_module("fn worker(arg: i64) -> i64 { return arg + 5000; }\n",
@@ -840,7 +844,7 @@ int main() {
             ext_thread::install_worker_gate(*inst);
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t main_slot = inst->named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(*inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(*inst, main_slot, ctx, adapter);
             ck(r.ok && r.value >= 1, "thread-fail: main spawned a worker");
             int64_t tid = r.value;
             // Fail the provider while the worker is blocked in the gate.
@@ -880,7 +884,7 @@ int main() {
                "thread-tls: lifecycle_init_keyed populates the per-runtime state");
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t main_slot = inst->named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(*inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(*inst, main_slot, ctx, adapter);
             ck(r.ok && r.value >= 1, "thread-tls: main spawned a worker");
             int64_t tid = r.value;
             int64_t joined = ext_thread::thread_join_keyed(*inst, tid, ctx, adapter);
@@ -931,7 +935,7 @@ int main() {
             auto run = [&](Obs* obs, std::shared_ptr<ModuleInstance> inst, DispatchKeyAdapter* adapter) {
                 context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
                 uint32_t main_slot = inst->named_entries["main"];
-                auto r = ember_call_keyed_i64_by_slot(*inst, main_slot, ctx, 0, *adapter);
+                auto r = ember_call_keyed_void_by_slot(*inst, main_slot, ctx, *adapter);
                 int64_t tid = r.value;
                 if (tid >= 1) {
                     int64_t joined = ext_thread::thread_join_keyed(*inst, tid, ctx, *adapter);
@@ -983,7 +987,7 @@ int main() {
                 captured_state = inst->ext_state;
                 context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
                 uint32_t main_slot = inst->named_entries["main"];
-                auto r = ember_call_keyed_i64_by_slot(*inst, main_slot, ctx, 0, adapter);
+                auto r = ember_call_keyed_void_by_slot(*inst, main_slot, ctx, adapter);
                 ck(r.ok && r.value >= 1, "destruction: main spawned a worker");
                 tid = r.value;
                 // Do NOT join via the API. Let `inst` go out of scope with
@@ -1035,7 +1039,7 @@ int main() {
                "coroutine: coroutine_init_keyed populates the per-runtime state");
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t main_slot = inst.named_entries["main"];
-            auto r = ember_call_keyed_i64_by_slot(inst, main_slot, ctx, 0, adapter);
+            auto r = ember_call_keyed_void_by_slot(inst, main_slot, ctx, adapter);
             ck(r.ok, "coroutine: keyed main call completed (coroutine_start returned a value)");
             ck(r.value == 0,
                "coroutine: coroutine_start in keyed mode returned 0 (fail-closed, no coroutine created)");
@@ -1070,7 +1074,7 @@ int main() {
             ck(ext_lifecycle::lifecycle_init_keyed(instB), "isolation: lifecycle_init_keyed B");
             context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
             uint32_t mainA = instA.named_entries["main"];
-            auto rA = ember_call_keyed_i64_by_slot(instA, mainA, ctx, 0, adapterA);
+            auto rA = ember_call_keyed_void_by_slot(instA, mainA, ctx, adapterA);
             ck(rA.ok && rA.value >= 1, "isolation: A registered a routine");
             auto routA = ext_lifecycle::host_routines_keyed(instA);
             auto routB = ext_lifecycle::host_routines_keyed(instB);

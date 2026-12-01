@@ -1,0 +1,19 @@
+// expect: 42
+// Group `passes` repair (PASSES R1): ConstProp / SCCP / InstCombine fold a
+// narrow Shr on the operand's canonical (extended) form, exactly as the
+// emitters shift it. The untyped i32 enum sum below is lowered as the raw
+// constant 2147483648 of type i32; unoptimized code computes -128 for `>> 24`.
+// Run under --passes constprop / sccp and every --profile.
+enum U { Big = 2147483647, One = 1 }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let v: i64 = ((U::Big + U::One) >> 24) as i64;
+    if (v != -128) { bad = bad | 1; }
+    let x: u8 = 250 as u8;
+    let y: u8 = (x + (0 as u8)) >> (1 as u8);
+    if ((y as i64) != 125) { bad = bad | 2; }
+    let z: u32 = (4294967295 as u32) >> (28 as u32);
+    if ((z as i64) != 15) { bad = bad | 4; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

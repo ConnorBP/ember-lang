@@ -65,14 +65,18 @@ extern "C" {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* x=m4_slot(a); auto* y=m4_slot(b);
         if (!x || !y) return 0;
-        int64_t h = m4_new_zero();
-        auto* out = m4_slot(h);
-        if (!out) return 0;
+        // Compute into a local BEFORE allocating the result: m4_new_zero()'s
+        // push_back may reallocate g_mat4s, which would leave x/y dangling.
+        Mat4 prod{};
         for (int r=0;r<4;++r) for (int c=0;c<4;++c) {
             float sum=0;
             for (int k=0;k<4;++k) sum += x->m[size_t(r*4+k)] * y->m[size_t(k*4+c)];
-            out->m[size_t(r*4+c)] = sum;
+            prod.m[size_t(r*4+c)] = sum;
         }
+        int64_t h = m4_new_zero();
+        auto* out = m4_slot(h);
+        if (!out) return 0;
+        *out = prod;
         return h;
     }
     static int64_t n_mat4_eq(int64_t a, int64_t b) {

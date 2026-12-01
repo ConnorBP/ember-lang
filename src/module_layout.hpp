@@ -70,6 +70,48 @@ struct BuildKeyView {
     size_t size = 0;
 };
 
+// ─── Host-entry shape of a logical callable (cross-backend contract K5) ───
+// The safe keyed host APIs (ember_call_keyed_*, resolve_entry_keyed*,
+// engine.hpp) enter a script function through FIXED register-shape thunks:
+// 0, 1 or 2 plain i64 arguments and an i64 (or ignored) return. A callee whose
+// DECLARED signature has any other shape — a slice / lambda / struct / float /
+// fn-handle param, a 3rd+ param, or a struct / slice / lambda / float return
+// (hidden result pointer or second result word) — would read thunk register
+// leftovers as its arguments (e.g. a slice {ptr=host int, len=&ctx}) and must
+// never be entered that way. EntryShape is the compact, POD, key-independent
+// summary of the declared signature the safe API checks BEFORE resolution.
+// `recorded == 0` means "no shape recorded": the safe keyed API refuses such
+// a slot (fail closed). Built from a FuncDecl by engine.hpp entry_shape_of(),
+// whose rules are the hosts' (lifecycle.hpp host_param_ok / host_return_ok):
+// a param is a full-width plain i64/u64; a return is void, bool or an integer
+// (a typed enum is an integer).
+enum class EntryRetKind : uint8_t {
+    Void     = 0,   // no return value
+    GpScalar = 1,   // one GP word: bool / integer / typed enum (rax / x0)
+    Other    = 2,   // float, struct (hidden ptr), slice/lambda pair, fn handle
+};
+struct EntryShape {
+    uint8_t recorded = 0;       // 1 = filled from the declared signature
+    uint8_t all_gp_scalar = 0;  // 1 = every param is one full-width plain i64/u64 word
+    uint8_t param_count = 0;    // declared param count (saturates at 255)
+    EntryRetKind ret = EntryRetKind::Other;
+};
+// The most i64 words any fixed host thunk passes (ember_call_i64_i64 /
+// ember_call_keyed_i64_i64).
+constexpr int kMaxHostThunkArgs = 2;
+// True iff a callable of shape `s` may be entered through the fixed thunk
+// that passes exactly `argc` i64 words (argc in [0, kMaxHostThunkArgs]).
+// argc < 0 means "any thunk arity": the shape must still be thunk-enterable
+// (<= kMaxHostThunkArgs params). argc > kMaxHostThunkArgs names no thunk and
+// is always refused.
+inline bool entry_shape_host_callable(const EntryShape& s, int argc) noexcept {
+    if (!s.recorded || !s.all_gp_scalar) return false;
+    if (s.ret == EntryRetKind::Other) return false;
+    if (argc > kMaxHostThunkArgs) return false;
+    if (argc < 0) return s.param_count <= kMaxHostThunkArgs;
+    return int(s.param_count) == argc;
+}
+
 // ─── A classified callable in a module manifest (§5.3) ───────────────────
 // Plain data. `abi_fingerprint` is produced by the canonical ABI classifier
 // (dispatch_abi.hpp classify_callable / abi_fingerprint) — NEVER a hand-
@@ -83,6 +125,13 @@ struct ModuleCallable {
     Visibility visibility = Visibility::Public;
     CallingMode calling_mode = CallingMode::LegacyContext;
     std::string dispatch_domain;           // optional explicit label; "" = default
+    // K5: the declared host-entry shape (copied onto the plan's LogicalRoute
+    // so the safe keyed host API can refuse a mismatched thunk shape).
+    // Unrecorded by default (appended last: positional aggregate inits of the
+    // fields above are unaffected). A host whose record will be entered
+    // through the safe keyed API must set it (= entry_shape_of(decl)): an
+    // unrecorded route is refused.
+    EntryShape host_shape{};
 };
 
 // ─── Module manifest (the planner's input) ───────────────────────────────
@@ -220,6 +269,12 @@ struct LogicalRoute {
     Visibility visibility = Visibility::Public;
     CallingMode calling_mode = CallingMode::LegacyContext;
     std::string dispatch_domain;           // matches the domain's label
+    // K5: the callable's declared host-entry shape (from
+    // ModuleCallable::host_shape, or RecordBuilderStorage::entry_shapes for an
+    // identity record assembled on a ModuleInstance). Not part of the routing
+    // arithmetic or of validate_dispatch_record; consulted only by the safe
+    // keyed host API before it enters a fixed-shape thunk.
+    EntryShape host_shape{};
 };
 
 // ─── The layout plan (§5.3) ──────────────────────────────────────────────
@@ -269,6 +324,16 @@ class ImplicitKeyedLayoutV1 : public ModuleLayoutConcept {
 public:
     ExtensionResult<ModuleLayoutPlan> plan(const ModuleManifest& manifest,
                                            BuildKeyView target_key) const override;
+    // Plan directly from a transient route word (§6.2: the planner consumes
+    // the SAME word the runtime derives). plan(manifest, key) is exactly
+    // plan_route_word(manifest, derive_route_word(key)). A host whose keyed
+    // module is later entered through the safe keyed API
+    // (ember_call_keyed_* / resolve_entry_keyed*) must plan with the word that
+    // API derives — engine.hpp keyed_dispatch_route_word(adapter, module_id,
+    // strategy_version) — or the runtime resolves logical slots to different
+    // same-domain entries / the padding target. The word is not stored.
+    ExtensionResult<ModuleLayoutPlan> plan_route_word(const ModuleManifest& manifest,
+                                                      uint64_t route_word) const;
     ExtensionStatus validate(const ModuleLayoutPlan& plan) const override;
     std::string name() const override;
 };
@@ -472,12 +537,18 @@ extern "C" void* ember_resolve_keyed_dispatch(const ModuleDispatchRecord* rec,
 // ─── Runtime ABI-compatible padding/trap target (§7.3) ───────────────────
 // A REAL, callable, ABI-compatible padding target. The reference implementation
 // is a universal C-ABI stub whose entry ABI safely ignores every incoming
-// argument class (Win64 args live in registers/stack the stub never reads): it
-// reads only the context register (r14 = context_t*), records
-// TrapReason::KeyedDispatchPadding on it, and returns 0. It is the non-null
-// same-ABI target installed at every keyed domain's padding ordinal so a wrong
-// route word that lands there is memory-safe (a real call into finalized RX
-// code) and fires the recoverable keyed-padding trap.
+// argument class (args live in registers/stack the stub never reads): it
+// reads only the platform CONTEXT REGISTER (r14 on x86-64, x19 on AArch64 —
+// never the first argument register, which holds a user argument), records
+// TrapReason::KeyedDispatchPadding on it, and returns a neutral result in
+// every result register (rax/rdx/xmm0/xmm1; x0/x1/d0/d1), so a slice- or
+// lambda-returning call site records {0,0}. It is the non-null same-ABI target
+// installed at every keyed domain's padding ordinal so a wrong route word that
+// lands there is memory-safe (a real call into finalized RX code) and records
+// the keyed-padding reason; it RETURNS (no longjmp), and the safe keyed host
+// API reports such a call as trapped (engine.cpp). A hidden-aggregate (struct
+// return) call site gets no write to its result slot. On a target with no
+// context-register stub the installed target records nothing and returns 0.
 //
 // The padding target performs NO key comparison (§7.3): it has NO key
 // parameter, reads NO route word, and compares NO expected value. Its only
@@ -533,6 +604,12 @@ struct RecordBuilderStorage {
     std::vector<DispatchDomain> domains;            // domain descriptors
     std::vector<PhysicalEntryDescriptor> descriptors; // indexed by physical_slot
     std::vector<uint8_t> allowlist;                 // ceil(logical_slot_count/8)
+    // K5: host-recorded per-logical-slot entry shapes (engine.hpp
+    // record_entry_shapes). Input to assemble_identity_dispatch_record, which
+    // copies them onto the identity routes and preserves this vector across
+    // re-assembly. Empty = no shapes recorded: every route is then unrecorded
+    // and the safe keyed host API refuses to enter it.
+    std::vector<EntryShape> entry_shapes;
 };
 
 // Build the storage + a record view from a plan. `real_entry` is invoked once

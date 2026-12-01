@@ -1,0 +1,13 @@
+// expect: 2
+// Regression: mat4 * mat4 allocates its result with a push_back into the
+// matrix store; the operands were read through pointers taken BEFORE that
+// push_back, so when the store reallocated (always on the 3rd matrix here:
+// size 2 -> capacity 2) the multiply read freed memory. The product of two
+// identity matrices must be the identity: (0,0) + (3,3) + (0,1) = 1 + 1 + 0 = 2.
+fn main() -> i64 {
+    let a = mat4_identity();
+    let b = mat4_identity();
+    let c = a * b;
+    let s = mat4_get(c, 0, 0) + mat4_get(c, 3, 3) + mat4_get(c, 0, 1);
+    return s as i64;
+}

@@ -74,19 +74,23 @@ bool Type::same(const Type& o) const {
     else if (elem || o.elem) return false;
     // v1.0 Tier 2 fn handles: a fn handle is `same` to another fn handle iff
     // both is_fn_handle AND (both carry matching recorded sigs, OR neither has
-    // a recorded sig — a bare `fn` param accepts a specific-fn arg, the one
-    // subtyping direction we allow; safe because the runtime guard still
-    // validates the handle, plan §4.4). A fn handle is NOT same to a plain i64
-    // (distinguishes `&fn` from `let x: i64 = 5`).
+    // a recorded sig). A bare `fn` and a recorded `fn(A)->R` are NOT the same
+    // type (security audit K1/F4): `same` is symmetric, so treating them as
+    // equal let a bare handle be laundered into a recorded signature (and the
+    // recorded call site then marshalled args for a callee whose real
+    // signature was never checked - a forged-slice read/write primitive).
+    // The one legal direction (a scalar-safe recorded handle flowing INTO a
+    // bare `fn` slot) is a directional rule in sema's types_compatible. A fn
+    // handle is NOT same to a plain i64 (distinguishes `&fn` from `let x: i64 = 5`).
     if (is_fn_handle != o.is_fn_handle) return false;
     if (is_fn_handle) {
+        if (has_recorded_sig != o.has_recorded_sig) return false;
         if (has_recorded_sig && o.has_recorded_sig) {
             // v1.0 Tier 2 cross-module handles: a cross-module handle and an
             // intra-module handle are DISTINCT spaces — even with matching
-            // recorded sigs, is_cross_module_handle must agree. A bare `fn`
-            // (one or both has_recorded_sig=false) still accepts either kind
-            // (the "any fn" escape hatch), so this check only fires when BOTH
-            // sides carry a recorded signature.
+            // recorded sigs, is_cross_module_handle must agree. (A bare `fn`
+            // slot may still ACCEPT a scalar-safe handle of either kind; that
+            // directional rule lives in sema's types_compatible.)
             if (is_cross_module_handle != o.is_cross_module_handle) return false;
             if (recorded_params.size() != o.recorded_params.size()) return false;
             for (size_t i = 0; i < recorded_params.size(); ++i)
@@ -94,14 +98,18 @@ bool Type::same(const Type& o) const {
             if (recorded_ret && o.recorded_ret) { if (!recorded_ret->same(*o.recorded_ret)) return false; }
             else if (recorded_ret || o.recorded_ret) return false;
         }
-        // one recorded + one bare (or both bare): same (the bare-`fn` accepts).
+        // both bare: same.
     }
     return true;
 }
 std::string Type::to_string() const {
     if (is_void()) return "void";
     if (is_lambda) {
-        std::string s = "fn(";
+        // A lambda value ({slot, env_ptr}, 16 bytes) and a fn handle (an
+        // 8-byte slot) with the same signature are distinct, non-convertible
+        // types; spell the lambda form distinctly so a mismatch diagnostic
+        // never reads "expected fn(i64) -> i64, got fn(i64) -> i64".
+        std::string s = "lambda fn(";
         for (size_t i = 0; i < recorded_params.size(); ++i) {
             if (i) s += ", ";
             s += recorded_params[i] ? recorded_params[i]->to_string() : std::string("?");

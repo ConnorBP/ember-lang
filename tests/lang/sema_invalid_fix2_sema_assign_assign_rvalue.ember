@@ -1,0 +1,10 @@
+// expect-error: assignment target is not addressable storage
+// Security round 2 (RC22): a field store into the VALUE of an assignment
+// (`(p = q).b = 50`) is a store into a struct rvalue.
+struct P { a: i64; b: i64; }
+fn main() -> i64 {
+    let mut p = P { a: 1, b: 2 };
+    let mut q = P { a: 3, b: 4 };
+    (p = q).b = 50;
+    return p.b + q.b;
+}

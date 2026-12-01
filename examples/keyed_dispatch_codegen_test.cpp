@@ -487,18 +487,10 @@ extern "C" void kt6_trap(ember::context_t* ctx, int reason, const char* detail) 
     std::abort();
 }
 
-// Non-longjmp trap stub for the wrong-key JIT test: sets last_trap + returns.
-// The JIT's emit_trap fallback (add rsp, call_frame) resumes after the trap,
-// so the function continues with a stale value (no crash). This avoids the
-// longjmp recovery path which has an intermittent SIGILL interaction with
-// -O3 on wrong-key JIT runs. The test inspects last_trap after the call.
-extern "C" [[maybe_unused]] void kt6_trap_norecover(ember::context_t* ctx, int reason, const char* detail) {
-    if (ctx) {
-        ctx->last_trap = static_cast<ember::TrapReason>(reason);
-        if (detail) ctx->last_error = detail;
-    }
-    // Return normally — the JIT's emit_trap fallback resumes execution.
-}
+// (The former kt6_trap_norecover stub, which returned to the JIT expecting
+// execution to resume after the trap, was removed: since F163 the JIT emits
+// `ud2` right after every trap-stub call, so a trap stub must never return.
+// Every trap stub in this test longjmps to the host checkpoint.)
 
 // ===========================================================================
 // Run the outer entry under a given route word. Resolves the entry through

@@ -1,0 +1,8 @@
+// Expected diagnostic: "coroutine_start: the coroutine body must be ...".
+// (No expect-error line: tests/run_lang_tests.sh checks sema_invalid_* with
+// sema_check, which registers no coroutine natives.)
+// Security round 2 (RC52 / K5): a bare `fn` value has no known signature, so
+// it cannot be proven to be fn() -> i64 or fn(i64) -> i64.
+fn r(a: i64) -> i64 { yield a; return 0; }
+fn start(f: fn, x: i64) -> i64 { return coroutine_start(f, x); }
+fn main() -> i64 { return coroutine_next(start(&r, 5)); }

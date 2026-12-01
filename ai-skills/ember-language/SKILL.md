@@ -199,7 +199,7 @@ must be the same type. Use `as` to convert one.
 ### Literals
 ```
 42            // i64 (default integer type)
-42u           // u64 (suffix)
+42 as u64     // u64 (integer width suffixes like 42u / 1u8 are a compile error)
 0xFF          // hex (i64)
 3.14f         // f32 (f suffix forces float)
 3.14          // f64 (default float type)
@@ -268,23 +268,42 @@ let c : vec3 = a + b;           // auto-dispatches to vec3_add(a, b)
 let eq : bool = (a == a);
 ```
 
-## String encryption (default-on)
-All string literals are XOR-encrypted in the compiled rodata. Raw strings
-never appear in the executable memory. The codegen emits a decrypt call at
-each use site. No script-side action needed. The `str_encrypt` pass can also
-apply this as a composable IR transform.
+## String literal obfuscation (ember_cli default; NOT a secrecy mechanism)
+`ember_cli` XORs string literals in the compiled rodata
+with a fixed single-byte key, so they do not show up in a plain `strings` dump.
+This is obfuscation, not encryption: the key is fixed and is emitted as an
+immediate next to the data, and each use decrypts the plaintext inline into a
+stack temp (plus a heap copy when the literal becomes a `string`). Library
+embedders get plaintext rodata unless they set `Program::string_xor_key` (it
+defaults to 0 = off). **Never put secrets (API keys, license keys, passwords)
+in script string literals.** The `str_encrypt` pass applies the same transform
+as a composable IR pass.
 
 ## Safety model + failsafes
 
-Ember ships a real sandbox with recoverable traps:
-- **Per-frame instruction budget** (default 100M) — budget exhaustion → trap
-- **Stack-depth guard** (call-depth limit, default 512) — stack overflow → trap
+The guards below are what `ember_cli` enables. They are **opt-in for library
+hosts**: a default `CodeGenCtx` emits no budget or depth checks, no trap stub
+(a fault executes `ud2`/`udf` and kills the process) and no indirect-call
+allowlist. A host compiling untrusted scripts must set them up itself (see
+`docs/spec/SAFETY_AND_SANDBOX.md`): `CodeGenCtx::safe_defaults()` (budget +
+depth checks only), a trap stub with `trap_ctx`/`use_context_reg`, the
+function-reference allowlist (`build_fn_allowlist` -> `fn_allowlist_base` /
+`fn_slot_count`), and calls through the `ember_call_*` thunks under a
+checkpoint.
+- **Per-call instruction budget** (100M in `ember_cli`) — exhaustion → trap
+- **Stack-depth guard** (call-depth limit, 512 in `ember_cli`) — stack overflow → trap
 - **Bounds checks** — slice/array OOB → trap
-- **Recoverable traps** — every fault funnels through ONE non-local unwind to
-  the host. A trap is recoverable, never process death.
+- **Recoverable traps** — with a trap stub and checkpoint installed (as
+  `ember_cli` does), every trap (budget, depth, bounds, div-by-zero, bad call
+  target, uncaught throw) funnels through ONE non-local unwind to the host and
+  the host keeps running; without them a trap terminates the process. The RSS
+  cap below is NOT a trap.
 - **`PERM_FFI`** gates native calls (FFI must be explicitly enabled)
-- **RSS memory cap** (2 GiB default) — unbounded allocation → instant-fail
-  (abort) to prevent host freeze
+- **RSS memory cap** (2 GiB of RSS growth since a baseline, default) —
+  unbounded allocation (JIT pages, pass pipeline, GC heap growth via
+  `gc_new`) → `abort()` of the WHOLE process, not a recoverable trap.
+  Process-global; embedders disable it with `safety::set_memory_limit_kb(0)`
+  or set a host-sized limit at startup
 - **Compiler recursion depth guards** — deep ASTs → clean compile error
   (not a C++ stack overflow crash)
 - **Wall-clock deadlines** on all harnesses (test runner 120s, bench 60s, VST3

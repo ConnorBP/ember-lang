@@ -1,0 +1,51 @@
+// expect: 42
+// valid_fix_x86tw_frame_layout — F9 (x86 tree-walker): every frame slot must
+// lie inside the reserved frame. Locals in match arms, struct-pattern
+// captures and struct temps inside array-literal elements were not counted
+// by the frame pre-pass, so they sat below rsp and an 8-argument call's
+// outgoing words overwrote a live slice {ptr,len} (an arbitrary write).
+struct Big { a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; i: i64; j: i64; k: i64; l: i64; m: i64; }
+struct Q { x: i64; y: i64; }
+fn eight(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 { return a + b + c + d + e + f + g + h; }
+fn take(x: Big) -> i64 { return x.a; }
+fn arm_slice(k: i64) -> i64 {
+    let mut out: i64 = 0;
+    match (k) {
+        1 => {
+            let arr: i64[12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+            let s: i64[] = arr[..];
+            let r = eight(0, 0, 0, 0, 1094795585, 1, 1094795585, 1);
+            out = s[0] + s[11] + r - 2189591172;
+        }
+        _ => { out = 5; }
+    }
+    return out;                                            // 13
+}
+fn capture(q: Q) -> i64 {
+    let mut out: i64 = 0;
+    match (q) {
+        Q { x: 1, y } => {
+            let arr: i64[4] = [1, 2, 3, 4];
+            let s: i64[] = arr[..];
+            let r = eight(0, 0, 0, 0, 1094795585, 9, 1094795585, 9);
+            out = y + s[3] + r - 2189591188;
+        }
+        _ => { out = 0; }
+    }
+    return out;                                            // y + 4 + 0
+}
+fn arraylit_temp() -> i64 {
+    let t: i64[] = [take(Big { a: 7, b: 1, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0, j: 0, k: 0, l: 0, m: 0 }), 2];
+    let arr: i64[4] = [10, 20, 30, 3];
+    let u: i64[] = arr[..];
+    let r = eight(0, 0, 0, 0, 1094795585, 1, 1094795585, 1);
+    return u[3] + t[0] + t[1] + r - 2189591172;            // 12
+}
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    if (arm_slice(1) != 13) { bad = bad + 1; }
+    if (capture(Q { x: 1, y: 5 }) != 9) { bad = bad + 2; }
+    if (arraylit_temp() != 12) { bad = bad + 4; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

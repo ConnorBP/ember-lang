@@ -1,0 +1,18 @@
+// expect: 40
+// conc F35/F44/F59 (meaningful under --gc-env; run that way by
+// tests/conc_fix_regression_test.cpp [E]): the legacy thread worker's
+// reset_for_call() nulled the SHARED context's GC shadow-stack head and never
+// restored it, so after thread_join a collect freed main's live lambda env
+// (f() returned the reusing env's 123). The worker hand-off now restores it.
+fn w(x: i64) -> i64 { return x; }
+fn main() -> i64 {
+    let k: i64 = 40;
+    let f = fn() -> i64 { return k; };
+    let t: i64 = thread_spawn(&w, 1);
+    let r: i64 = thread_join(t);
+    let freed: i64 = gc_collect();
+    let v: i64 = 123;
+    let g = fn() -> i64 { return v; };
+    let gg: i64 = g();
+    return f() + freed * 100;
+}

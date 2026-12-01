@@ -1,0 +1,14 @@
+// expect: 234
+// Security audit F47: global array-of-struct initializers use the struct
+// layout size as the stride (was Type::byte_size() == 0 -> 8): {i64,i64}
+// elements overlapped and {u8} elements overflowed the globals block.
+struct P { a: i64; b: i64; }
+struct B { a: u8; }
+global ps: P[2] = [P { a: 1, b: 2 }, P { a: 3, b: 4 }];
+global pad: i64 = 5;
+global bs: B[4] = [B { a: 65 }, B { a: 66 }, B { a: 67 }, B { a: 68 }];
+global tail: i64 = 77;
+fn main() -> i64 {
+    let v = ps[0].b * 10 + ps[1].a;                       // 23
+    return v + (bs[1].a as i64) + (bs[3].a as i64) + tail;   // 23 + 66 + 68 + 77
+}

@@ -1,0 +1,12 @@
+// runtime_trap_fix_hosts_budget_loop — an unbounded loop must end in a
+// recoverable BudgetExceeded trap (exit 70) on every host, never hang. The
+// WASM runner had budget checks off and ran this forever (F149); the native
+// CLI traps it. Also a candidate for tests/run_wasm_tests.sh.
+fn main() -> i64 {
+    let mut i: i64 = 0;
+    while (i >= 0) {
+        i = i + 1;
+        if (i > 1000000000000) { i = 0; }
+    }
+    return 1;
+}

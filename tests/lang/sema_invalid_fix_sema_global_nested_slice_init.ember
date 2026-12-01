@@ -1,0 +1,5 @@
+// Security audit K2: a slice nested inside a global aggregate initializer has
+// no backing storage; the old initializer wrote the literal's ELEMENTS into
+// the 16-byte header, forging {ptr=4096, len=1}.
+global gs: i64[][] = [[4096, 1]];
+fn main() -> i64 { let mut n: i64 = 0; for (row in gs) { for (x in row) { n = n + 1; } } return n; }

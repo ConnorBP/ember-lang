@@ -1,0 +1,33 @@
+// valid_fix2_lower_temp_view_pinned - round 2 RC30 (thin_lower) safety side.
+// Struct value temps are now reused once their value has been copied out,
+// but a temp that something still points into must never be handed out
+// again: `(c ? p : q).a[..]` is a live view into the ternary's join temp
+// for as long as `v` is in scope. The statements after it reuse pooled
+// temps of the same size (a ternary join, an element copy, a struct call
+// result passed as an argument); if v's temp were reused, v[0] would read
+// their bytes (6, 7 or 9).
+// expect: 42
+struct S { a: i64[4]; k: i64; }
+fn mk(k: i64) -> S { let mut s: S; s.k = k; s.a[0] = k; s.a[1] = k + 1; return s; }
+fn take(s: S) -> i64 { return s.a[0]; }
+fn main() -> i64 {
+    let mut p: S; p.a[0] = 5; p.k = 1;
+    let mut q: S; q.a[0] = 6; q.k = 2;
+    let mut arr: S[2]; arr[1].a[0] = 7;
+    let c: bool = true;
+    let i: i64 = 1;
+    let v: i64[] = (c ? p : q).a[..];
+    let w: S = c ? q : p;
+    q = arr[i];
+    let t1: i64 = take(mk(9)) + take(q) + take(mk(3));
+    let z: i64[] = (c ? q : p).a[..];
+    let w2: S = c ? p : q;
+    q = arr[0];
+    p.a[0] = 50;
+    if (v[0] != 5) { return 1; }
+    if (z[0] != 7) { return 2; }
+    if (w.a[0] != 6) { return 3; }
+    if (t1 != 19) { return 4; }
+    if (w2.a[0] != 5) { return 5; }
+    return 42;
+}

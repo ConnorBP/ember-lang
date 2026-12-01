@@ -1,0 +1,23 @@
+// valid_fix2_x86tw_big_frame_probe - round 2 TC43 (x86 tree-walker side).
+// Frames and call argument areas larger than one page. On x86 the prologue's
+// `sub rsp` becomes a jump to a stack-probe stub that touches every page of
+// the extent top to bottom first, so on a Windows reserve-only stack the
+// accesses at the far end of `pad` (and of the 6 KB by-value argument area)
+// grow the stack through the guard page instead of faulting past it.
+// deep(3) = 1 + 2 = 3; take(b) = 30 + 9 = 39; 3 + 39 = 42.
+// expect: 42
+fn deep(n: i64) -> i64 {
+    let mut pad: u8[20000];
+    pad[0] = 1;
+    pad[19999] = 2;
+    if (n == 0) { return (pad[0] as i64) + (pad[19999] as i64); }
+    return deep(n - 1);
+}
+struct Big { a: u8[6000]; k: i64; }
+fn take(b: Big) -> i64 { return b.k + (b.a[5999] as i64); }
+fn main() -> i64 {
+    let mut b: Big;
+    b.k = 30;
+    b.a[5999] = 9;
+    return deep(3) + take(b);
+}

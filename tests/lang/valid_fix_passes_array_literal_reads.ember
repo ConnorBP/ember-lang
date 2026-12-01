@@ -1,0 +1,45 @@
+// expect: 160
+// valid_fix_passes_array_literal_reads — F38/F66: DCE and ConstProp's dead
+// sweep did not count IndexAddr / MakeSlice (a frame base whose address is
+// taken) as readers of the array storage, so in a CALL-FREE function every
+// element initializer of a local array / slice literal was deleted and the
+// in-bounds read returned stale host stack words (pointers included), or a
+// slice built from stale words crashed the host. The functions below must
+// stay call-free: any call is an alias barrier that hides the bug. Same
+// result required under --passes dce / constprop / forward,copyprop,dce and
+// every --profile.
+fn pick(i: i64) -> i64 {
+    let a: i64[4] = [1, 2, 3, 42];
+    return a[i];                      // 42
+}
+fn fixed_index() -> i64 {
+    let y: i64[3] = [7, 8, 9];
+    return y[2];                      // 9
+}
+fn slice_literal(i: i64) -> i64 {
+    let s: i64[] = [5, 6, 7, 24];
+    return s[i];                      // 24
+}
+fn array_view(i: i64) -> i64 {
+    let a: i64[4] = [5, 6, 7, 25];
+    let s = a[..];
+    return s[i];                      // 25
+}
+fn sum_loop() -> i64 {
+    let a: i64[4] = [1, 2, 3, 4];
+    let mut t: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 4) { t = t + a[i]; i = i + 1; }
+    return t;                         // 10
+}
+fn view_loop() -> i64 {
+    let a: i64[3] = [10, 20, 20];
+    let s = a[..];
+    let mut t: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 3) { t = t + s[i]; i = i + 1; }
+    return t;                         // 50
+}
+fn main() -> i64 {
+    return pick(3) + fixed_index() + slice_literal(3) + array_view(3) + sum_loop() + view_loop();
+}

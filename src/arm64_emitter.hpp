@@ -18,12 +18,18 @@
 // Label/fixup system (mirrors X64Emitter):
 //   alloc_label() -> Label{id}; bind(Label); resolve_fixups().
 //   Branches emit a placeholder + record a Fixup carrying the Kind so
-//   resolve_fixups() can detect out-of-range and emit a VENEER.
+//   resolve_fixups() can detect (and reject) out-of-range targets.
 //
-// VENEERS: B.cond/CBZ/CBNZ targets are limited to ±1 MiB. When a target is
-// beyond that, resolve_fixups() appends an unconditional B (±128 MiB) to the
-// real target at the end of the code and rewrites the conditional branch to
-// branch-over (inverted condition) to that veneer slot.
+// OUT-OF-RANGE BRANCHES: B.cond/CBZ/CBNZ targets are limited to ±1 MiB. A
+// conditional branch whose target is beyond that is a hard compile error
+// (resolve_fixups() throws). An earlier version spliced a branch-over veneer
+// into the middle of the buffer AFTER the literal pool LDRs and earlier
+// branches had been patched, which silently invalidated those already-
+// resolved PC-relative offsets, the abs/native fixup cell offsets, and any
+// label offsets the caller had read (catch PCs) — i.e. it produced wrong
+// control flow in a sandboxed JIT. Failing closed is the safe behaviour until
+// a proper two-pass layout exists. (The literal pool LDRs are ±1 MiB as well,
+// so a function this large cannot be emitted anyway.)
 //
 // LITERAL POOL: relocatable 64-bit address loads use ldr_literal_ptr(), which
 // reserves an 8-byte pointer cell in the literal pool and emits a PC-relative
@@ -378,21 +384,28 @@ public:
         if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: sturb imm9 out of range");
         insn(0x38000000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
     }
+    // Signed narrow UNSCALED loads (LDURSH / LDURSB, imm9 at bits 20:12, bit 24
+    // CLEAR). These previously used the scaled LDRSH/LDRSB bases (0x79../0x39..,
+    // bit 24 set), so the CPU decoded imm9<<2 as a scaled imm12 and read
+    // base + 4*off (bytes) / base + 8*off (halves); offset 0 happened to
+    // match, hiding it. [clang: ldursh w0,[x1,#-2]=0x78DFE020;
+    //  ldursh x0,[x1,#-2]=0x789FE020; ldursb w0,[x1,#-1]=0x38DFF020;
+    //  ldursb x0,[x1,#-1]=0x389FF020; ldursb x9,[x11,#8]=0x38808169]
     void ldursh32(XReg t, XReg base, int32_t imm9) {
         if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: ldursh32 imm9 out of range");
-        insn(0x79C00000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
+        insn(0x78C00000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
     }
     void ldursh64(XReg t, XReg base, int32_t imm9) {
         if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: ldursh64 imm9 out of range");
-        insn(0x79800000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
+        insn(0x78800000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
     }
     void ldursb32(XReg t, XReg base, int32_t imm9) {
         if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: ldursb32 imm9 out of range");
-        insn(0x39C00000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
+        insn(0x38C00000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
     }
     void ldursb64(XReg t, XReg base, int32_t imm9) {
         if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: ldursb64 imm9 out of range");
-        insn(0x39800000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
+        insn(0x38800000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | r(t));
     }
 
     // =====================================================================
@@ -411,13 +424,13 @@ public:
         insn(0x94000000u);
         pending_.push_back({off, l.id, uint8_t(FixKind::B)});
     }
-    // b.cond cond, Label  (±1 MiB, imm19; veneer-capable)  [verified: b.eq #256 = 0x54000800]
+    // b.cond cond, Label  (±1 MiB, imm19; out-of-range throws)  [verified: b.eq #256 = 0x54000800]
     void b_cond(ArmCond cc, Label l) {
         uint32_t off = uint32_t(code.size());
         insn(0x54000000u | (uint8_t(cc)));
         pending_.push_back({off, l.id, uint8_t(FixKind::Bcond), uint8_t(cc)});
     }
-    // cbz/cbnz 64-bit  (±1 MiB, imm19; veneer-capable)  [verified: cbz x0,#256 = 0xB4000800; cbnz x0,#256 = 0xB5000800]
+    // cbz/cbnz 64-bit  (±1 MiB, imm19; out-of-range throws)  [verified: cbz x0,#256 = 0xB4000800; cbnz x0,#256 = 0xB5000800]
     void cbz64(XReg t, Label l) {
         uint32_t off = uint32_t(code.size());
         insn(0xB4000000u | r(t));
@@ -556,30 +569,38 @@ public:
     //   ldur s0,[x29,#-8] = 0xBC5F83A0 ; ldur d0,[x29,#-8] = 0xFC5F83A0
     //   stur s0,[x29,#-8] = 0xBC1F83A0 ; stur d0,[x29,#-8] = 0xFC1F83A0
     void ldur_f32(ArmVReg t, XReg base, int32_t imm9) {
+        if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: ldur_f32 imm9 out of range");
         insn(0xBC400000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | v(t));
     }
     void ldur_f64(ArmVReg t, XReg base, int32_t imm9) {
+        if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: ldur_f64 imm9 out of range");
         insn(0xFC400000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | v(t));
     }
     void stur_f32(ArmVReg t, XReg base, int32_t imm9) {
+        if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: stur_f32 imm9 out of range");
         insn(0xBC000000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | v(t));
     }
     void stur_f64(ArmVReg t, XReg base, int32_t imm9) {
+        if (imm9 < -256 || imm9 > 255) throw std::out_of_range("ember: stur_f64 imm9 out of range");
         insn(0xFC000000u | (uint32_t(imm9 & 0x1FF) << 12) | (r(base)<<5) | v(t));
     }
     // Scaled (unsigned offset, imm12 = offset/4 for f32, /8 for f64):
     //   ldr s0,[x1,#16] = 0xBD401020 ; ldr d0,[x1,#16] = 0xFD400820
     //   str s1,[x2,#24] = 0xBD001841 ; str d2,[x3,#32] = 0xFD001062
     void ldr_f32(ArmVReg t, XReg base, uint32_t imm12) {  // imm12 = offset/4
+        if (imm12 > 0xFFFu) throw std::out_of_range("ember: ldr_f32 imm12 > 4095");
         insn(0xBD400000u | (imm12<<10) | (r(base)<<5) | v(t));
     }
     void ldr_f64(ArmVReg t, XReg base, uint32_t imm12) {  // imm12 = offset/8
+        if (imm12 > 0xFFFu) throw std::out_of_range("ember: ldr_f64 imm12 > 4095");
         insn(0xFD400000u | (imm12<<10) | (r(base)<<5) | v(t));
     }
     void str_f32(ArmVReg t, XReg base, uint32_t imm12) {
+        if (imm12 > 0xFFFu) throw std::out_of_range("ember: str_f32 imm12 > 4095");
         insn(0xBD000000u | (imm12<<10) | (r(base)<<5) | v(t));
     }
     void str_f64(ArmVReg t, XReg base, uint32_t imm12) {
+        if (imm12 > 0xFFFu) throw std::out_of_range("ember: str_f64 imm12 > 4095");
         insn(0xFD000000u | (imm12<<10) | (r(base)<<5) | v(t));
     }
 
@@ -649,11 +670,11 @@ public:
 private:
     enum class FixKind : uint8_t {
         B,       // unconditional branch / bl, ±128 MiB imm26
-        Bcond,   // b.cond, ±1 MiB imm19 (veneer-capable)
-        CBZ,     // cbz 64, ±1 MiB imm19 (veneer-capable)
-        CBNZ,    // cbnz 64, ±1 MiB imm19 (veneer-capable)
-        CBZ32,   // cbz 32, ±1 MiB imm19 (veneer-capable)
-        CBNZ32,  // cbnz 32, ±1 MiB imm19 (veneer-capable)
+        Bcond,   // b.cond, ±1 MiB imm19 (out-of-range throws)
+        CBZ,     // cbz 64, ±1 MiB imm19 (out-of-range throws)
+        CBNZ,    // cbnz 64, ±1 MiB imm19 (out-of-range throws)
+        CBZ32,   // cbz 32, ±1 MiB imm19 (out-of-range throws)
+        CBNZ32,  // cbnz 32, ±1 MiB imm19 (out-of-range throws)
         ADR,     // adr, ±1 MiB
         AdrLabel,// adr-or-adrp+add
         AdrpAddLabel, // adrp+add :lo12: (2 insns, ±4 GiB) — robust label addr
@@ -663,7 +684,7 @@ private:
         uint32_t code_offset;  // offset of the 4-byte instruction (its first byte)
         uint32_t label_id;
         uint8_t kind;          // FixKind
-        uint8_t cond = 0;      // condition code for Bcond veneer inversion
+        uint8_t cond = 0;      // condition code (Bcond)
     };
 
     struct LiteralFixup {
@@ -760,19 +781,11 @@ inline void Arm64Emitter::resolve_fixups() {
 
     // --- 2. Resolve label fixups. ---
     //
-    // Veneers use the BRANCH-OVER pattern: when a conditional branch target
-    // is beyond ±1 MiB, insert an unconditional B (±128 MiB) to the real
-    // target immediately after the conditional branch, and rewrite the
-    // conditional branch with its INVERTED condition to skip over it (+8):
-    //
-    //   site:     b.inv  site+8     ; if NOT cond, skip the B (fall through)
-    //   site+4:   b      target_far ; cond was true -> B to real target
-    //   site+8:   <next instruction>
-    //
-    // This preserves semantics (branch to target IFF cond) and keeps the
-    // unconditional B within ±1 MiB of the conditional branch (it's +4).
-    // Inserting 4 bytes shifts all subsequent code; we process fixups in
-    // emission order and track a cumulative shift, adjusting target lookups.
+    // Every fixup is patched IN PLACE: no bytes are ever inserted, so the
+    // literal-pool LDR offsets patched above, the abs/native fixup cell
+    // offsets, and the bound label offsets (exposed via
+    // resolved_labels_view(), e.g. catch-entry PCs) all stay valid. A
+    // conditional branch out of its ±1 MiB range throws (fail closed).
     auto read32 = [&](uint32_t off) -> uint32_t {
         return uint32_t(code[off]) | (uint32_t(code[off+1]) << 8)
              | (uint32_t(code[off+2]) << 16) | (uint32_t(code[off+3]) << 24);
@@ -783,45 +796,15 @@ inline void Arm64Emitter::resolve_fixups() {
         code[off+2] = uint8_t(enc >> 16);
         code[off+3] = uint8_t(enc >> 24);
     };
-    auto insert32 = [&](uint32_t at, uint32_t enc) {
-        code.insert(code.begin() + at, {uint8_t(enc), uint8_t(enc >> 8),
-                 uint8_t(enc >> 16), uint8_t(enc >> 24)});
-    };
-
-    // Process fixups in emission order so insertions' shifts compose.
-    // (pending_ is already in emission order.)
-    int64_t shift = 0;  // cumulative bytes inserted before the current fixup
 
     for (auto& f : pending_) {
         auto it = bound.find(f.label_id);
         if (it == bound.end())
             throw std::runtime_error("ember: unbound label " + std::to_string(f.label_id));
-        // Target in ORIGINAL (pre-insertion) coordinates. Adjust by the shift
-        // accumulated from prior veneer insertions that fell before the target.
-        // Since targets are always >= the branch site or already-bound backward
-        // labels, and insertions happen at branch sites, a backward target
-        // (before the site) is unaffected by this site's insertion but IS
-        // affected by earlier insertions if it's after them. We compute the
-        // effective target by adding the shift that applies to offsets <= the
-        // original target. Because we insert AT branch sites (in order), any
-        // insertion at a site S shifts all original offsets > S. So the
-        // effective target = original_target + (number of insertions at sites
-        // < original_target) * 4. The running `shift` counts insertions at
-        // sites < current fixup's site; for a forward target (>= site), the
-        // relevant shift is `shift` (insertions before this site, all < target).
-        // For a backward target (< site), insertions at sites between target
-        // and site also apply, but `shift` already includes them (they were
-        // processed earlier at sites > target). So in both cases the effective
-        // target = original_target + shift_at_target. Since `shift` at this
-        // point counts all insertions at sites < current site, and any target
-        // (forward or backward) has had all insertions at sites < target
-        // already counted (they were processed when we reached those earlier
-        // sites), `shift` is exactly the count of insertions before the target
-        // iff the target <= current site. For forward targets (> site), no
-        // insertion at a site between current site and target has happened yet,
-        // so `shift` is also correct. Thus effective_target = target + shift.
-        uint32_t target = uint32_t(int64_t(it->second) + shift);
-        uint32_t site = uint32_t(int64_t(f.code_offset) + shift);
+        uint32_t target = it->second;
+        uint32_t site = f.code_offset;
+        if (uint64_t(site) + 4 > code.size() || target > code.size())
+            throw std::logic_error("ember: arm64 fixup offset outside code buffer");
         FixKind k = FixKind(f.kind);
 
         if (k == FixKind::B) {
@@ -872,6 +855,8 @@ inline void Arm64Emitter::resolve_fixups() {
             // ADD gets the target's low 12 bits. ±4 GiB reach. Because both
             // instructions are emitted upfront (no mid-buffer splice), there is
             // no layout shift and a single resolve pass suffices.
+            if (uint64_t(site) + 8 > code.size())
+                throw std::logic_error("ember: arm64 adrp+add fixup outside code buffer");
             int64_t pc_page   = int64_t(site) & ~int64_t(0xFFF);
             int64_t tgt_page  = int64_t(target) & ~int64_t(0xFFF);
             int64_t delta     = tgt_page - pc_page;             // bytes
@@ -895,54 +880,10 @@ inline void Arm64Emitter::resolve_fixups() {
                 enc = (enc & ~(0x7FFFFu << 5)) | ((uint32_t(rel) & 0x7FFFFu) << 5);
                 write32(site, enc);
             } else {
-                // --- VENEER (branch-over) ---
-                // Insert an unconditional B to target_far right after the
-                // conditional branch, and rewrite the conditional branch with
-                // inverted condition to skip over it (+8):
-                //   site:   b.inv  site+8   ; if NOT cond, fall through
-                //   site+4: b     target   ; cond -> B to far target (±128 MiB)
-                //
-                // The insertion at site+4 shifts all code after it (including
-                // the forward target) by +4. So the effective target for the
-                // veneer B is (target + 4) — the target's post-insertion address.
-                // (For backward targets the insertion is after them, so no extra
-                //  shift; but backward targets within ±1 MiB don't reach here.)
-                uint32_t eff_target = target;
-                if (int64_t(target) > int64_t(site)) eff_target = target + 4u;
-                int64_t brel = (int64_t(eff_target) - int64_t(site + 4)) / 4;
-                if (brel < -(1 << 25) || brel >= (1 << 25))
-                    throw std::runtime_error(
-                        "ember: arm64 veneer B out of ±128MiB range");
-                uint32_t b_veneer = 0x14000000u | (uint32_t(brel) & 0x3FFFFFFu);
-
-                uint32_t enc = read32(site);
-                if (k == FixKind::Bcond) {
-                    // Invert condition (bit 0 of cond field, bits[3:0]).
-                    uint32_t invcond = (enc & 0xF) ^ 1u;
-                    enc = (enc & ~0xFu) | invcond;
-                    // Set imm19 to +2 (branch to site+8).
-                    enc = (enc & ~(0x7FFFFu << 5)) | (2u << 5);
-                } else if (k == FixKind::CBZ) {
-                    // CBZ64 (0xB4) -> CBNZ64 (0xB5): invert the test bit.
-                    enc = (enc & ~(1u << 24)) | (1u << 24);  // 0xB4 -> 0xB5
-                    enc = (enc & ~(0x7FFFFu << 5)) | (2u << 5);
-                } else if (k == FixKind::CBNZ) {
-                    // CBNZ64 (0xB5) -> CBZ64 (0xB4): clear the test bit.
-                    enc = (enc & ~(1u << 24));  // 0xB5 -> 0xB4
-                    enc = (enc & ~(0x7FFFFu << 5)) | (2u << 5);
-                } else if (k == FixKind::CBZ32) {
-                    // CBZ32 (0x34) -> CBNZ32 (0x35).
-                    enc = (enc & ~(1u << 24)) | (1u << 24);  // 0x34 -> 0x35
-                    enc = (enc & ~(0x7FFFFu << 5)) | (2u << 5);
-                } else if (k == FixKind::CBNZ32) {
-                    // CBNZ32 (0x35) -> CBZ32 (0x34).
-                    enc = (enc & ~(1u << 24));  // 0x35 -> 0x34
-                    enc = (enc & ~(0x7FFFFu << 5)) | (2u << 5);
-                }
-                write32(site, enc);
-                // Insert the unconditional B right after the conditional branch.
-                insert32(site + 4, b_veneer);
-                shift += 4;
+                // Fail closed (see the header comment): no mid-buffer veneer.
+                throw std::runtime_error(
+                    "ember: arm64 conditional branch out of ±1MiB range "
+                    "(function too large for the ARM64 backend)");
             }
         }
     }

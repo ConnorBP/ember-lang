@@ -1,0 +1,16 @@
+// expect-error: cannot pass a slice derived from a stack local to 'apply'
+// Security round 2 (RC44, one hop out): apply() forwards its slice parameter
+// to a call through its fn-typed parameter, whose body is not visible to the
+// borrow/retain pre-pass. The lambda stores the slice in a global, so a view
+// of lit()'s local array escaped (main read the dead frame: returned 65).
+// A slice param passed to an opaque call (fn handle / lambda value /
+// cross-module / retaining native) is now RETAINED.
+global gsl: u8[] = [1];
+fn keep(s: u8[]) -> i64 { gsl = s; return 0; }
+fn apply(f: fn(u8[]) -> i64, s: u8[]) -> i64 { return f(s); }
+fn lit() -> i64 {
+    let a: u8[4] = [65, 65, 65, 65];
+    apply(fn(t: u8[]) -> i64 { return keep(t); }, a[..]);
+    return 0;
+}
+fn main() -> i64 { lit(); return gsl[0] as i64; }

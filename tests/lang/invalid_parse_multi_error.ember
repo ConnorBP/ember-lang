@@ -6,7 +6,11 @@
 //   - bad2: a `let` with no type and no initializer
 // A regression where recovery stopped at the first error (single-error mode)
 // would only report bad1; a regression where recovery ate the good function
-// would drop it from the parse.
+// would drop it from the parse. Both diagnostics are pinned (no count: the
+// parse-error header carries none, and the tools count parse errors
+// differently).
+// expect-error: expected fn/struct/global/static_assert at top level
+// expect-error: 'let' declaration with no type annotation requires an initializer
 let;
 fn good_between() -> i64 { return 1; }
 fn bad2() -> i64 {

@@ -1,0 +1,5 @@
+// Security audit F32: a script struct may not reuse a native handle type's
+// name (vec3 from the vec extension); every native-returned vec3 would become
+// a by-value struct with a forgeable handle word.
+struct vec3 { raw: i64; }
+fn main() -> i64 { return 0; }
