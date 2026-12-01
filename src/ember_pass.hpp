@@ -251,7 +251,10 @@ public:
     // no CallTargetGuard left validating a VReg that no CallIndirect calls
     // while a CallIndirect follows it in its block (a rename that reached
     // only the guard or only its call; lambda calls between a guard and its
-    // call are not partners), and no frame grown above THIN_MAX_FRAME_BYTES.
+    // call are not partners), no increase in the number of CallIndirects
+    // whose handle no CallTargetGuard validates (both compared through single-definition
+    // Move copies; a pass retargeting one of two calls that share a guarded
+    // VReg), and no frame grown above THIN_MAX_FRAME_BYTES.
     // This is NOT a semantic-equivalence proof: a pass can still compute a
     // wrong value that passes every check (e.g. a stale load), so passes
     // remain trusted host code. Enforce the instruction/growth ceilings,

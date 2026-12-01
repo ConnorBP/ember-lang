@@ -822,7 +822,11 @@ int main() {
         ci.imm.i = 0;       // rodata addend (rodata is empty here -> 0)
         ci.meta.len = 4;    // 4-byte literal
         ci.meta.base_kind = AbsFixup::FunctionRodataBase;
-        ci.meta.frame_off = -16;   // slice result slot {ptr,len}
+        // slice result slot {ptr,len}. Both emitters pin the 16-byte pair at
+        // frame_off whatever meta.type says, so it must stay clear of the
+        // rbx/x20 save slot at [-8,0): -16 wrote the slot, which the loader
+        // validator now rejects (round-3 repair R3-1).
+        ci.meta.frame_off = -48;
         ci.meta.data_temp_off = -32;  // nonzero data temp (blob-v2 preserves this)
         ci.meta.width = 8;
         blk.instrs.push_back(ci);
@@ -912,6 +916,36 @@ int main() {
             ck(!dlm.v6_keyed, "identity V6 module is not keyed");
             // entry() works for identity V6 (raw index path, logical==physical).
             ck(dlm.entry() != nullptr, "identity V6 entry() returns the raw entry (logical==physical)");
+        }
+
+        // Round-3 repair R3-1 (end to end): the fixture's ORIGINAL placement,
+        // an untyped ConstStringRef at -16 with rbx_save_offset -8, pins the
+        // 16-byte {ptr,len} pair over the rbx/x20 save slot [-8,0) (the
+        // validator used to size it as 8 bytes from the null meta.type). The
+        // loader must refuse it before re-emit: no exec page, no entry.
+        ThinFunction bad_thf = thf;
+        bad_thf.blocks[0].instrs[0].meta.frame_off = -16;
+        std::vector<uint8_t> bad_blob;
+        std::string bse;
+        ck(serialize_thin_function(bad_thf, bad_blob, &bse),
+           "R3-1: the slot-overlapping ConstStringRef function still serializes");
+        EmModule bad_mod = v6mod;
+        bad_mod.functions[0].ir_blob = bad_blob;
+        std::vector<uint8_t> bad_buf;
+        std::string bwe;
+        bool bwok = write_em_bytes_v6(bad_mod, bad_buf, &bwe);
+        ck(bwok, "R3-1: the slot-overlapping V6 module writes");
+        if (bwok) {
+            LoadedModule blm;
+            std::string ble;
+            bool blok = load_em_bytes(bad_buf.data(), bad_buf.size(), blm, &ble,
+                                      nullptr, &fx->natives, nullptr, nullptr, &icaps);
+            ck(!blok && ble.find("save slot") != std::string::npos,
+               "R3-1: untyped ConstStringRef pinning its pair over the save slot is rejected at load");
+            if (blok || ble.find("save slot") == std::string::npos)
+                std::printf("       (ok=%d err=%s)\n", int(blok), ble.c_str());
+            ck(blm.pages.empty() && blm.entry() == nullptr,
+               "R3-1: the rejected module allocated no exec page and has no entry");
         }
     }
 

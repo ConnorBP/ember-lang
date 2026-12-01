@@ -216,9 +216,59 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
 //     field_off, IndexAddr/MakeSlice/FieldAddr lea bases) are NOT rbp-
 //     relative and are excluded. ThinInstr::arg_frame_offs entries (!= -1)
 //     — struct-by-value call args (read) and struct-return hidden dest
-//     (write) — are full-span-validated too. frame_off == 0 is skipped
-//     (not frame-backed); frame_size == 0 rejects every non-zero instr
-//     frame_off (Finding A: a leaf with no frame must not carry a slot).
+//     (write) — are full-span-validated too. Offset 0 is a sentinel only
+//     for the optional homes listed under "Offset 0" below; every
+//     always-accessed offset is validated even when it is 0, and
+//     frame_size == 0 rejects it (Finding A: a leaf with no frame must
+//     not carry a slot).
+//     Each span is the number of bytes the EMITTERS store, which is not
+//     always what meta says (round-3 repair, R3-1/R3-2): ConstStringRef
+//     always pins a 16-byte {ptr,len} pair; an untyped Move takes its
+//     source's type (16); only the float-pinning ops (ConstFloat,
+//     FAdd..FMod, typed Move, LoadGlobal, calls by ret_type) store 4 for
+//     an F32, every other dst spill is a full qword; a StructLitInit /
+//     ArrayLitInit int field stores value_bytes(meta.type) whatever
+//     meta.width says (a qword unless 1/2/4); a legacy StringDecrypt
+//     (data_temp_off == 0) also pins its 16-byte result at frame_off on
+//     AArch64.
+//   - Callee-saved save slot (RC51, round 3): rbx_save_offset (the rbx /
+//     x20 spill the prologue writes and the epilogue reloads) lies within
+//     [-frame_size, 0), or within [-16, 0) when frame_size == 0. With
+//     `save_slot_rules` (the default; the loader's mode) NO access modelled
+//     above (instr frame_off / field_off / data_temp_off spans,
+//     arg_frame_offs, params[].off, struct_ret_ptr_offset, the GC record
+//     words and gc_ptr_frame_offs) may overlap [rbx_save_offset,
+//     rbx_save_offset + 8). Otherwise IR could store a script-chosen value
+//     that the epilogue returns to the host as its callee-saved register,
+//     or read the host's register. The overlap uses the bytes the LOAD-TIME
+//     emit really writes / lets the program observe (a narrow LoadFrame
+//     keeps its normalized low bytes; a layout-less struct param spills one
+//     8-byte word). verify_thin_function_for_codegen passes false: JIT IR
+//     carries exact struct layouts the validator cannot see.
+//     The narrow-LoadFrame rule assumes every later reload of the loaded
+//     VReg's home (the variable's slot) respects its type: emit_arm64 fails
+//     a raw float / pair-word reload of a narrower home closed
+//     (RV-arm64loader-5, round 3b); emit_x64's raw reloads do not yet, so
+//     on x86-64 a bool LoadFrame right under the slot, reused as an f64 or
+//     a pair word, can still READ up to 7 bytes of the saved rbx.
+//   - Offset 0 (round 3b, RC-16/17/18): [fp+0] is the saved frame pointer,
+//     so an offset the emitters always access (LoadFrame src1 == 0,
+//     StoreFrame src2 == 0, CopyBytes frame-sided dest/source,
+//     StringDecrypt's data buffer, StructLitInit/ArrayLitInit's
+//     frame_off + field_off, arg_frame_offs entries other than -1,
+//     struct_ret_ptr_offset when returns_struct_by_ptr) is validated even
+//     when it is 0. 0 stays a "no frame operand" sentinel only where every
+//     emitter gates the access on off != 0 (dst homes of producing ops,
+//     LoadFrame src1 != 0, FieldAddr's spill, CatchEntry, StringDecrypt's
+//     slice slot with data_temp_off != 0). A fixed-array arg_frame_offs
+//     entry (by-value array argument / hidden-pointer array return on
+//     AArch64) is sized by the array's load-time byte size.
+//     KNOWN GAP: the excluded computed-address ops above (FieldAddr /
+//     IndexAddr / MakeSlice lea bases on the frame, then StoreAddr /
+//     computed LoadFrame/StoreFrame through the result) can still form an
+//     fp-relative pointer to any frame byte, the save slot and saved
+//     fp/lr included. Closing that needs a typed provenance verifier for
+//     loaded IR (an open design decision), not more span checks.
 //
 // `dispatch_size` and `registry_size` are the host's dispatch table size and
 // module registry size (0 = unknown / no check; the loader passes the real
@@ -254,7 +304,8 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                             uint32_t registry_size = 0,
                             const int64_t* cross_module_slot_counts = nullptr,
                             bool skip_cross_module_range = false,
-                            uint64_t global_size = IR_GLOBALS_UNCHECKED);
+                            uint64_t global_size = IR_GLOBALS_UNCHECKED,
+                            bool save_slot_rules = true);
 
 // Canonical byte size of a value of type `t` without a struct layout table
 // (slice/lambda 16, scalars by prim, fixed arrays len*elem, saturating).

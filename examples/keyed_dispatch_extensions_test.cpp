@@ -364,9 +364,12 @@ static std::unique_ptr<Compiled> compile_module(
 
 // Build a ModuleInstance in identity mode over a compiled module + assemble
 // an identity ModuleDispatchRecord on the instance.
+// `assemble` = false leaves the record unassembled (TC62: thread_init_keyed
+// must then assemble it itself).
 static ModuleInstance make_identity_instance(Compiled& m, const std::string& id,
                                               std::shared_ptr<const DerivedMaterialProvider> provider,
-                                              uint32_t strategy_version = 1) {
+                                              uint32_t strategy_version = 1,
+                                              bool assemble = true) {
     ModuleInstance inst;
     inst.module_id = id;
     inst.strategy_version = strategy_version;
@@ -381,8 +384,20 @@ static ModuleInstance make_identity_instance(Compiled& m, const std::string& id,
     inst.ext_state = std::make_shared<RuntimeExtensionState>();
     // K5: the safe keyed API refuses an entry whose shape is not recorded.
     record_entry_shapes(inst, m.prog.funcs);
-    assemble_identity_dispatch_record(inst);
+    if (assemble) assemble_identity_dispatch_record(inst);
     return inst;
+}
+
+// Replace the per-runtime lifecycle store with host-seeded routines (slot,
+// data) — lets a test store handles a script's register_routine could also
+// produce (a bit-63 cross-module handle) without a second module.
+static void seed_routines(ModuleInstance& inst,
+                          const std::vector<std::pair<int64_t, int64_t>>& rs) {
+    auto& s = inst.ext_state->lifecycle;
+    std::lock_guard<std::mutex> g(s.mutex);
+    s.routines.clear();
+    s.free_ids.clear();
+    for (const auto& r : rs) s.routines.push_back({true, r.first, r.second});
 }
 
 // ===========================================================================
@@ -726,6 +741,11 @@ int main() {
                 int64_t got = ext_lifecycle::lifecycle_tick_keyed(inst, ctx, adapter);
                 ck(got == 1041,
                    "lifecycle: tick after replacement called the REPLACEMENT (41+1000=1041), not the stale original (41+1=42)");
+                // TC77 (round 3, FX37): the structured tick result agrees.
+                ext_lifecycle::TickResult tr = ext_lifecycle::lifecycle_tick_keyed_ex(inst, ctx, adapter);
+                ck(tr.ran == 1 && tr.trapped == 0 && tr.failed == 0 && tr.sum == 1041 &&
+                   tr.first_trap == TrapReason::None,
+                   "lifecycle (TC77): lifecycle_tick_keyed_ex after replacement: ran=1 trapped=0 failed=0 sum=1041");
             }
         }
     }
@@ -757,8 +777,54 @@ int main() {
             provider->fail_next.store(true);
             int64_t got = ext_lifecycle::lifecycle_tick_keyed(inst, ctx, adapter);
             ck(got == 0, "lifecycle-fail: tick with failing provider contributes 0 (no crash, no thunk entered)");
+            // TC77 (round 3, FX37): the routine is reported as refused, not
+            // as a routine that returned 0 (fail_next stays set).
+            ext_lifecycle::TickResult tr = ext_lifecycle::lifecycle_tick_keyed_ex(inst, ctx, adapter);
+            ck(tr.ran == 0 && tr.trapped == 0 && tr.failed == 1 && tr.sum == 0,
+               "lifecycle-fail (TC77): lifecycle_tick_keyed_ex reports ran=0 failed=1 sum=0");
             ck(ember_current_keyed_runtime() == nullptr,
                "lifecycle-fail: TLS cleared after provider-failed tick (core API cleans up)");
+        }
+    }
+
+    // =====================================================================
+    // 5c. LIFECYCLE TRAP ACCOUNTING + HANDLE RANGE (round 3, RV21 / FX37).
+    //     A routine that traps (DivByZero) is counted in TickResult::trapped
+    //     with first_trap set (the engine's reset_for_call wipes ctx.last_trap,
+    //     so only the result can carry it), and the remaining routines still
+    //     run. A stored handle outside [0, UINT32_MAX] — a bit-63 cross-module
+    //     handle whose low 32 bits are tick's slot, or a negative handle — is
+    //     counted as failed and never entered (the old uint32_t truncation
+    //     ran local tick for the cross-module handle: sum 42 + 101 = 143).
+    // =====================================================================
+    {
+        auto provider = std::make_shared<CountingProvider>(0xA4C);
+        DispatchKeyAdapter adapter(provider);
+        auto m = compile_module(
+            "fn tick(data: i64) -> i64 { return data + 1; }\n"
+            "fn boom(data: i64) -> i64 { return 100 / data; }\n"
+            "fn main() -> i64 { return 0; }\n",
+            "lc_trap.mod", false, false, /*register_lifecycle_natives=*/true);
+        ck(m != nullptr, "lifecycle-trap: compile tick+boom with lifecycle natives");
+        if (m) {
+            auto inst = make_identity_instance(*m, "lc_trap.mod", provider);
+            ck(ext_lifecycle::lifecycle_init_keyed(inst),
+               "lifecycle-trap: lifecycle_init_keyed populates the per-runtime state");
+            const int64_t tick = m->slots["tick"], boom = m->slots["boom"];
+            const int64_t cross = int64_t(uint64_t(1) << 63) | (int64_t(5) << 32) | tick;
+            seed_routines(inst, {{tick, 41}, {cross, 100}, {-1, 7}, {boom, 0}, {tick, 1}});
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            ext_lifecycle::TickResult tr = ext_lifecycle::lifecycle_tick_keyed_ex(inst, ctx, adapter);
+            char b[240];
+            std::snprintf(b, sizeof b, "lifecycle-trap (TC77): ran=%u trapped=%u failed=%u sum=%lld "
+                          "first_trap=%d (want ran=2 trapped=1 failed=2 sum=44 DivByZero)",
+                          tr.ran, tr.trapped, tr.failed, (long long)tr.sum, int(tr.first_trap));
+            ck(tr.ran == 2 && tr.trapped == 1 && tr.failed == 2 && tr.sum == 44 &&
+               tr.first_trap == TrapReason::DivByZero, b);
+            ck(ext_lifecycle::lifecycle_tick_keyed(inst, ctx, adapter) == 44,
+               "lifecycle-trap: legacy lifecycle_tick_keyed sum == 44 (143+ = a cross-module handle ran local tick)");
+            ck(ember_current_keyed_runtime() == nullptr,
+               "lifecycle-trap: TLS cleared after a tick with a trapped routine");
         }
     }
 
@@ -1105,6 +1171,56 @@ int main() {
            "legacy: thread_init(null,...) returns false (signature unchanged)");
         ck(!ext_coroutine::coroutine_init(nullptr, m ? m->table.base() : nullptr, 0),
            "legacy: coroutine_init(null,...) returns false (signature unchanged)");
+    }
+
+    // =====================================================================
+    // 11. KEYED THREAD INIT VALIDATES THE DISPATCH RECORD (TC62, round 3
+    //     RV15) on the REAL keyed target. conc_fix_regression [G] runs on
+    //     arm64 only, where assemble_identity_dispatch_record is a stub; here
+    //     the real assembler runs. (a) An identity instance whose record was
+    //     NOT pre-assembled: thread_init_keyed assembles it, publishes the
+    //     keyed state, and a keyed worker spawned through it runs. (b) A
+    //     Keyed-mode instance without its host-built keyed record: the real
+    //     assembler refuses to build an identity record over it (F130), and
+    //     init fails closed with no keyed state published.
+    // =====================================================================
+    {
+        auto provider = std::make_shared<CountingProvider>(0xB6);
+        DispatchKeyAdapter adapter(provider);
+        auto m = compile_module(
+            "fn worker(arg: i64) -> i64 { return arg + 1; }\n"
+            "fn main() -> i64 { let h = &worker; return thread_spawn(h, 41); }\n",
+            "tc62.mod", /*register_thread_natives=*/true);
+        ck(m != nullptr, "tc62: compile worker+main with thread natives");
+        if (m) {
+            auto inst = std::make_shared<ModuleInstance>(
+                make_identity_instance(*m, "tc62.mod", provider, 1, /*assemble=*/false));
+            ck(inst->record.physical_slots == nullptr,
+               "tc62 (a): the identity instance starts without an assembled record");
+            const bool ok = ext_thread::thread_init_keyed(*inst);
+            ck(ok && inst->ext_state->thread.keyed_mode &&
+               inst->record.physical_slots == inst->entry_table->slots.data() &&
+               inst->record.mode == DispatchMode::Identity && inst->record.logical_routes != nullptr,
+               "tc62 (a): thread_init_keyed assembles the identity record and publishes the keyed state");
+            ck(ext_thread::thread_init_keyed(*inst),
+               "tc62 (a): re-init over the assembled record succeeds (idempotent)");
+            context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+            auto r = ember_call_keyed_void_by_slot(*inst, inst->named_entries["main"], ctx, adapter);
+            ck(r.ok && r.value >= 1, "tc62 (a): main spawned a keyed worker (tid >= 1)");
+            if (r.ok && r.value >= 1) {
+                int64_t joined = ext_thread::thread_join_keyed(*inst, r.value, ctx, adapter);
+                ck(joined == 42, "tc62 (a): the worker ran through the record init assembled (41+1=42)");
+            }
+
+            auto kinst = std::make_shared<ModuleInstance>(
+                make_identity_instance(*m, "tc62k.mod", provider, 1, /*assemble=*/false));
+            kinst->mode = DispatchMode::Keyed;
+            const bool kok = ext_thread::thread_init_keyed(*kinst);
+            const auto& ts = kinst->ext_state->thread;
+            ck(!kok && !ts.keyed_mode && ts.instance == nullptr && ts.instance_wp.expired() &&
+               kinst->record.physical_slots == nullptr,
+               "tc62 (b): a Keyed instance without its keyed record is refused (F130), no keyed state published");
+        }
     }
 
     // =====================================================================

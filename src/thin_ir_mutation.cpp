@@ -124,6 +124,10 @@ ThinIRMutation::ThinIRMutation(ThinFunction& f, const PassGrowthLimits& limits)
     if (f.frame.arg_temps_base != 0 && f.frame.frame_size > next_off_) {
         next_off_ = f.frame.frame_size;
     }
+    // commit() publishes a frame change only when an allocation moved
+    // next_off_ past this start (R3: a CFG-only mutation never grows the
+    // frame, so it can never fail the commit on the frame cap).
+    initial_next_off_ = next_off_;
     // RC25: THIN_MAX_FRAME_BYTES (thin_ir.hpp) bounds the FINAL emitted frame.
     // Clamp this mutation's frame-byte budget so the frame it publishes plus
     // the value homes the emitters are known to add below it and
@@ -492,6 +496,23 @@ MutationResult<uint32_t> ThinIRMutation::split_block(uint32_t block, size_t inst
         res.error = {MutationStatus::LimitExceeded, "max_added_blocks exceeded"};
         return res;
     }
+    // R3 / RV13: a homed value defined before the split point and read after
+    // it becomes a cross-block value, and the emitters give it a PRIVATE
+    // 8/16-byte home below the frame (F121) when any other instruction
+    // writes its home. Those bytes count against this mutation's frame
+    // budget (clamped by the constructor to the room under
+    // THIN_MAX_FRAME_BYTES), like an allocation: a split that would push the
+    // final frame past the cap is refused.
+    const int64_t home_cost = thin_split_private_home_cost(f_, bi, instruction_index);
+    if (home_cost > 0) {
+        if (uint64_t(home_cost) > uint64_t(limits_.max_added_frame_bytes) ||
+            added_frame_bytes_ > limits_.max_added_frame_bytes - uint32_t(home_cost)) {
+            res.error = {MutationStatus::LimitExceeded,
+                         "split_block: the emitter value homes the split would add exceed the frame budget"};
+            return res;
+        }
+        added_frame_bytes_ += uint32_t(home_cost);
+    }
     // Mint a temporary id outside the current id domain.
     uint32_t next_id = 0;
     for (const auto& b : f_.blocks)
@@ -720,30 +741,46 @@ MutationResult<void> ThinIRMutation::commit() {
         res.has_value = true;
         return res;
     }
-    // Publish the staged frame + VReg bookkeeping.
-    f_.frame.next_local_off = next_off_;
+    // Frame publish: only when this mutation allocated frame bytes (next_off_
+    // moved past its construction-time start). A CFG-only / VReg-only
+    // mutation leaves next_local_off and frame_size exactly as they were: the
+    // constructor starts next_off_ AT frame_size whenever the frame has an
+    // arg-temps area (all lowered IR), so the old unconditional
+    // `next_off_ + 16 > frame_size` rule grew every such frame by 16 bytes
+    // per mutation and failed the commit of a split-only mutation on a frame
+    // already at THIN_MAX_FRAME_BYTES (R3 / RV14).
+    if (next_off_ > initial_next_off_) {
+        // Align frame_size to 16, growing only. The needed depth is next_off_
+        // + a small reserve for the rbx save / alignment; match the lowerer's
+        // conservative +16 reserve.
+        const int64_t needed = int64_t(next_off_) + 16;
+        if (needed > int64_t(f_.frame.frame_size)) {
+            const int64_t aligned64 = thin_published_frame_for_depth(next_off_);
+            // RC25: never publish a frame above THIN_MAX_FRAME_BYTES (the cap
+            // the emitters enforce on the final frame and the script-thread /
+            // coroutine depth budgets are sized from). check_frame_bounds and
+            // reserve_site apply the same rule to every allocation, so this
+            // is a defensive backstop.
+            if (aligned64 > int64_t(THIN_HARD_MAX_FRAME_SIZE) ||
+                aligned64 > THIN_MAX_FRAME_BYTES) {
+                res.error = {MutationStatus::LimitExceeded, "frame_size exceeds hard ceiling on commit"};
+                // The commit failed: restore the construction-time function.
+                // Restore from a COPY so the snapshot stays valid: the
+                // destructor's abandon path restores it again (a moved-from
+                // snapshot there wiped the function: 0 blocks, empty name,
+                // R3 / RV14), and a retried commit() fails the same way (the
+                // staged next_off_ only grows).
+                if (snapshot_) f_ = *snapshot_;
+                committed_ = false;
+                return res;
+            }
+            f_.frame.frame_size = int32_t(aligned64);
+        }
+        f_.frame.next_local_off = next_off_;
+    }
     // Update declared_max_vreg without overflow (guarded by the IR_MAX_VREGS
     // check at allocation time, so next_vreg_ <= IR_MAX_VREGS here).
     f_.declared_max_vreg = next_vreg_;
-    // Align frame_size to 16, growing only. The needed depth is next_off_ + a
-    // small reserve for the rbx save / alignment; match the lowerer's
-    // conservative +16 reserve.
-    const int64_t needed = int64_t(next_off_) + 16;
-    if (needed > int64_t(f_.frame.frame_size)) {
-        const int64_t aligned64 = thin_published_frame_for_depth(next_off_);
-        // RC25: never publish a frame above THIN_MAX_FRAME_BYTES (the cap the
-        // emitters enforce on the final frame and the script-thread /
-        // coroutine depth budgets are sized from).
-        if (aligned64 > int64_t(THIN_HARD_MAX_FRAME_SIZE) ||
-            aligned64 > THIN_MAX_FRAME_BYTES) {
-            res.error = {MutationStatus::LimitExceeded, "frame_size exceeds hard ceiling on commit"};
-            // Restore the snapshot (the commit failed).
-            f_ = std::move(*snapshot_);
-            committed_ = false;
-            return res;
-        }
-        f_.frame.frame_size = int32_t(aligned64);
-    }
     // Clear stale regalloc: the staged change touched VRegs / frame layout,
     // so an out-of-band pre-pass register allocation cannot be reused safely.
     f_.ra = {};

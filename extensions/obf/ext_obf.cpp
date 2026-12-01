@@ -716,11 +716,17 @@ EmberPreserved OpaquePredicatesPass::run(ThinFunction& f, EmberAnalysisManager&)
         orig.term.target = always_true ? continuation_id : bogus_id;
         orig.term.false_target = always_true ? bogus_id : continuation_id;
 
-        // The bogus block: pure work, rejoins the continuation.
+        // The bogus block: pure work, rejoins the continuation. The original
+        // block's terminator already targets bogus_id, so a failed
+        // allocation here must abandon the whole mutation (the destructor
+        // restores the function), never `continue` to a later site that
+        // could commit a branch to a missing block. reserve_site preflighted
+        // these bytes, but split_block may since have charged the frame
+        // budget for the emitter value homes the split creates (R3 / RV13).
         auto r_j1 = mut.allocate_scalar(s.type, s.width);
-        if (!r_j1.ok()) continue;
+        if (!r_j1.ok()) return EmberPreserved::all();
         auto r_j2 = mut.allocate_scalar(s.type, s.width);
-        if (!r_j2.ok()) continue;
+        if (!r_j2.ok()) return EmberPreserved::all();
         bool jok = false;
         StableRng junk = site_rng(options, pass_name, f, s.block_id, s.ordinal,
                                   "junk-count", jok);

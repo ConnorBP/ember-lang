@@ -435,6 +435,17 @@ struct CompileResult {
 // CompiledFn.
 CompileResult compile_func_checked(const FuncDecl& f, const CodeGenCtx& ctx);
 
+// TEST HOOK (emit-only): run the x86-64 tree-walker on ANY host, without
+// finalizing. compile_func_checked never reaches the tree-walker on ARM64,
+// so tree-walker regressions (fail-closed compile errors, emitted byte
+// shapes) could only be checked on x86 hosts. Returns true and fills `out`
+// (bytes only, exec == nullptr) on success; returns false with the compile
+// error in `err` otherwise. The bytes are x86-64 Win64-ABI code: they must
+// never be executed on a non-x86 host. Not for production compiles (no IR
+// backend, no pass run, no verifier: use compile_func_checked).
+bool compile_tree_walker_emit_only(const FuncDecl& f, const CodeGenCtx& ctx,
+                                   CompiledFn* out, std::string* err);
+
 // Globals block used by codegen (set by the host before compiling/calling).
 // A single process-wide pointer (v1 frontend; the host wires one block per
 // engine). Defined in codegen.cpp.

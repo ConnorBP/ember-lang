@@ -728,6 +728,33 @@ struct EmitCtx {
     // use the frame plan did not see). FAIL CLOSED (compile error): the old
     // best-effort "trust rax / trust xmm0" fallback turned such a VReg into
     // whatever the register happened to hold (F22 / K4). Mirrors emit_arm64.
+    // A raw reload (a float's 4/8 bytes, a two-word pair's 8-byte words)
+    // must read only bytes the home's recorded type owns: a narrower home
+    // (a reused bool / narrow-int VReg) would expose its neighbouring frame
+    // bytes - the saved rbx, or the saved rbp at [rbp+0] - to the script.
+    // Mirrors emit_arm64's require_raw_home_bytes (RV-arm64loader-5, round 3b
+    // review). Widths: plain int / bool by prim; a float by prim; a pair,
+    // handle, array, struct-named or untyped value is a full word.
+    static int32_t home_value_bytes(const Type* t) {
+        if (!t || t->is_slice || t->is_lambda || t->array_len != 0 ||
+            !t->struct_name.empty() || t->is_fn_handle) return 8;
+        switch (t->prim) {
+        case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+        case Prim::I16: case Prim::U16: return 2;
+        case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+        default: return 8;
+        }
+    }
+    void require_raw_home_bytes(VReg v, const Type* home_ty, int32_t read_bytes,
+                                const char* what) const {
+        if (home_value_bytes(home_ty) >= read_bytes) return;
+        throw std::runtime_error(
+            std::string("emit_x64: ") + what + " reload of vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' reads " + std::to_string(read_bytes) +
+            " raw bytes from a home holding a " + std::to_string(home_value_bytes(home_ty)) +
+            "-byte " + (home_ty ? home_ty->to_string() : std::string("value")) +
+            " (the rest of the slot is neighbouring frame data)");
+    }
     [[noreturn]] void fail_unhomed(const char* kind, VReg v) const {
         throw std::runtime_error(
             std::string("emit_x64: ") + kind + " vreg v" + std::to_string(v) +
@@ -789,7 +816,9 @@ struct EmitCtx {
     void load_float_vreg(VReg v) {
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
-            if (it->second.type && it->second.type->prim == Prim::F32)
+            const bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
+            require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
+            if (is_f32)
                 e.movss_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
             else
                 e.movsd_xmm_mem(Xmm::xmm0, Reg::rbp, it->second.frame_off);
@@ -816,6 +845,15 @@ struct EmitCtx {
     void load_slice_vreg(VReg v) {
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
+            // Both words come from the head's home: it must be a full-word
+            // home and its second word must lie below the saved rbp (a head
+            // homed at -8 would read [rbp+0]).
+            require_raw_home_bytes(v, it->second.type, 8, "pair first-word");
+            if (int64_t(it->second.frame_off) + 16 > 0)
+                throw std::runtime_error(
+                    "emit_x64: pair reload of vreg v" + std::to_string(v) + " in fn '" + thf.name +
+                    "' at rbp" + std::to_string(it->second.frame_off) +
+                    " reaches the saved rbp / return address");
             load_word_to(Reg::rax, it->second.frame_off);
             load_word_to(Reg::rdx, it->second.frame_off + 8);
             return;
@@ -1115,8 +1153,47 @@ struct EmitCtx {
                op == ThinOp::IndexAddr || op == ThinOp::FieldAddr;
     }
     void plan_frame() {
-        const int64_t base = thf.frame.frame_size;
-        if (base < 0) throw std::runtime_error("emit_x64: negative frame_size");
+        const int64_t lowered = thf.frame.frame_size;
+        if (lowered < 0) throw std::runtime_error("emit_x64: negative frame_size");
+        // The prologue's register save slots must lie inside the allocated
+        // frame (RX1, the x86 mirror of emit_arm64's RC51 fold). Before
+        // RX2(a) (round 3) the .em validator bounded rbx_save_offset by
+        // frame_size only when frame_size > 0, so a loaded leaf with
+        // frame_size 0 and rbx_save_offset -1 MiB was accepted, and the
+        // prologue's `mov [rbp+rso], rbx` wrote 1 MiB below rsp (outside
+        // every frame and guard page). The validator now limits a frameless
+        // leaf's slot to [-16, -8]; even then, without this fold a leaf with
+        // no emitter homes stored rbx below rsp, and with rso -8 the first
+        // 8-byte emitter home (alloc(8) = -8) was the rbx save slot itself
+        // (CX-24: the epilogue reloaded rbx from a script value). This fold
+        // is the emitter-side defence for any ThinFunction that did not pass
+        // through that validator (e.g. JIT lowering emitted without a pass
+        // manager, or direct emit_x64 callers). A slot that reaches [rbp+0]
+        // (saved rbp / return address) fails the compile. A slot below the
+        // lowered frame grows the frame to cover it, so the
+        // THIN_MAX_FRAME_BYTES cap below bounds it too. The regalloc save
+        // slots (thf.ra, never serialized) are checked the same way, and
+        // their table must be parallel to used_reg_ids
+        // (the prologue / epilogue / tail-call paths index both together).
+        // A slot already inside the lowered frame (every lowered function)
+        // leaves the frame, and so the emitted bytes, unchanged.
+        int64_t base = lowered;
+        auto fold_save_slot = [&](int64_t off, const char* what) {
+            if (off >= 0 || off + 8 > 0)
+                throw std::runtime_error(
+                    std::string("emit_x64: ") + what + " save slot (offset " + std::to_string(off) +
+                    ") overlaps the saved rbp / return address or the caller's frame");
+            base = std::max(base, (-off + 15) & ~int64_t(15));
+        };
+        fold_save_slot(int64_t(thf.frame.rbx_save_offset), "rbx");
+        if (ra && ra->enabled) {
+            if (ra->save_offsets.size() != ra->used_reg_ids.size())
+                throw std::runtime_error("emit_x64: regalloc save_offsets / used_reg_ids size mismatch");
+            for (size_t i = 0; i < ra->used_reg_ids.size(); ++i) {
+                if (Reg(ra->used_reg_ids[i]) == Reg::rbx) continue;   // saved at rbx_save_offset
+                fold_save_slot(int64_t(ra->save_offsets[i]), "callee-saved register");
+            }
+        }
         int64_t next = base;
         auto alloc = [&](int64_t bytes) -> int32_t {
             next += bytes;
@@ -1443,7 +1520,9 @@ struct EmitCtx {
         // emitter area (8-byte homes can leave it at 8 mod 16).
         next = (next + 15) & ~int64_t(15);
         if (next > THIN_MAX_FRAME_BYTES) (void)alloc(0);   // throws
-        emitter_home_bytes = int32_t(next - base);
+        // Measured from the LOWERED frame, so frame_size_eff() (the prologue's
+        // `sub rsp`) also covers a save slot folded below it above.
+        emitter_home_bytes = int32_t(next - lowered);
     }
     // Store {rax, rdx} (a just-produced pair) to dst's home and mark dst/dst+1
     // frame-backed. `lowering_off` is a lowering-provided 16-byte slice home
@@ -1945,11 +2024,15 @@ struct EmitCtx {
                 // (words_for_type of the same type); a struct-sentinel operand
                 // whose type is not a registered by-value struct (TC5: e.g. an
                 // opaque handle type naming a registered struct in loaded IR)
-                // is malformed -> fail closed.
+                // is malformed -> fail closed. A REGISTERED empty struct
+                // (layout size 0, which sema accepts by value) is legal: it
+                // takes 0 stash words and copies nothing (RV7: size 0 is not
+                // "unregistered").
                 const int32_t sz = registered_struct_size(op.ty);
-                if (sz <= 0 || (int64_t(sz) + 7) / 8 > op.words)
+                if (!is_registered_struct(op.ty, structs()) || sz < 0 ||
+                    (int64_t(sz) + 7) / 8 > op.words)
                     throw std::runtime_error("emit_x64: struct argument of unknown layout");
-                copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
+                if (sz > 0) copy_bytes(Reg::rsp, off, Reg::rbp, op.struct_frame_off, sz);
             } else if (op.words == 2) {
                 // slice: materialize {rax=ptr, rdx=len}, store both
                 load_pair_arg(op.vreg, op.vreg2);
@@ -2678,10 +2761,14 @@ struct EmitCtx {
             if (pops > context_t::MAX_CATCH_DEPTH)
                 throw std::runtime_error("emit_x64: CatchCleanup pop count exceeds MAX_CATCH_DEPTH");
             const int32_t cd_off = context_offsets::catch_depth();
-            // Never pop below zero: an over-pop (a lowering/pass imbalance)
-            // would leave catch_depth = -1, and the next Throw would index
-            // catch_bufs[0xFFFFFFFE] and restore rsp/rip from there. Trap
-            // instead (unsigned compare: catch_depth is zero-extended).
+            // Over-pop guard: a pop from a depth in [0, pops) (a lowering /
+            // pass imbalance) traps instead of leaving catch_depth negative.
+            // Scope: catch_depth is loaded ZERO-extended and compared
+            // unsigned, so an ALREADY-negative depth passes this guard and is
+            // decremented again. The catch_bufs indexing sites bound the depth
+            // themselves (TryCatch: unsigned depth < MAX_CATCH_DEPTH; Throw:
+            // depth != 0 and unsigned depth <= MAX_CATCH_DEPTH), so a negative
+            // depth reaches a trap there, never an out-of-range slot.
             e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);
             e.cmp_reg_imm32(Reg::rax, int32_t(pops));
             Label pop_ok = e.alloc_label();

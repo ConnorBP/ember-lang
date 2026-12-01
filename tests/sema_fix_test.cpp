@@ -25,6 +25,20 @@
 //   TS7  (round 2) a direct call / `&f` takes its dispatch slot from the
 //        FuncDecl it is type-checked against, not from a bare-name host map;
 //        a host-map name with no declaration is an error
+//   RV1/RV2 (round 3) the slice borrow/retain pre-pass is a worklist: a
+//        program of many one-line fn-handle forwarders compiles in well under
+//        a second (was minutes: every opaque call rescanned every FuncDecl in
+//        every fixpoint round), a forwarding chain longer than the old
+//        1024-round cap still reaches its head, a hub fn in a cycle with a
+//        3000-link chain does not trip the work budget, and the RC44 handle
+//        reject is unchanged
+//   RV-frontend-0 (round 3b) that pre-pass is METERED in real steps (every
+//        node walked, every loop iteration, long names by length) against a
+//        budget a test can inject (SemaLimits): a small budget gives the
+//        budget error at exactly that many steps, even inside one analysis;
+//        a 600-param rotation stops at the default budget instead of running
+//        on; a 150-param rotation still converges exactly; a 3-way struct
+//        DAG no longer makes each slice-type query exponential
 #include "../src/ast.hpp"
 #include "../src/binding_builder.hpp"
 #include "../src/globals.hpp"
@@ -32,6 +46,7 @@
 #include "../src/parser.hpp"
 #include "../src/sema.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -581,6 +596,285 @@ static void test_slot_from_decl() {
           "TS7: a host-map name with no declaration is a sema error (was an unchecked void call)");
 }
 
+// ---------------------------------------------------------- RV1 / RV2
+// A forward-declared forwarding chain c0 -> c1 -> ... -> c{hops-1} whose tail
+// stores its slice to a global, plus `forwarders` one-line fns that call a
+// fn-handle param with their slice param, plus `tail` (extra decls).
+static std::string borrow_retain_src(int hops, int forwarders, const std::string& tail) {
+    std::string src = "global gs: i64[] = [1];\n";
+    for (int k = 0; k + 1 < hops; ++k)
+        src += "fn c" + std::to_string(k) + "(s: i64[]) -> i64 { return c" + std::to_string(k + 1) + "(s); }\n";
+    src += "fn c" + std::to_string(hops - 1) + "(s: i64[]) -> i64 { gs = s; return 0; }\n";
+    for (int q = 0; q < forwarders; ++q)
+        src += "fn q" + std::to_string(q) + "(h: fn(i64[]) -> i64, s: i64[]) -> i64 { return h(s); }\n";
+    src += tail;
+    src += "fn main() -> i64 { return 0; }\n";
+    return src;
+}
+
+static void test_borrow_retain_worklist() {
+    const std::unordered_map<std::string, NativeSig> natives;
+    auto run = [&](const std::string& src, SemaResult& r, double& secs) {
+        Program p;
+        if (!parse_src(src, p)) return false;
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        const auto t0 = std::chrono::steady_clock::now();
+        r = sema(p, natives, slots, 0, nullptr, &layouts, nullptr);
+        secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        return true;
+    };
+    SemaResult r;
+    double secs = 0;
+    // RV1: the round-2 repro pf_b (1000-hop chain + 3000 handle forwarders)
+    // took ~180 s in sema; it now takes milliseconds. 20 s leaves room for
+    // sanitizer / debug builds without letting the quadratic cost back in.
+    bool parsed = run(borrow_retain_src(1000, 3000, ""), r, secs);
+    std::printf("    RV1 forwarders: %.3f s\n", secs);
+    check(parsed && r.ok && secs < 20.0,
+          "RV1: 1000-hop chain + 3000 fn-handle forwarders type-checks quickly");
+    // RC44 is not weakened: a stack view handed to a forwarder whose handle
+    // may reach a retaining fn of the same arity (the chain) is rejected.
+    parsed = run(borrow_retain_src(1000, 30,
+                     "fn lit() -> i64 { let a: i64[2] = [1, 2]; return q0(&c0, a[..]); }\n"), r, secs);
+    check(parsed && !r.ok && has_error(r, "cannot pass a slice derived from a stack local to 'q0'"),
+          "RV1: a stack view through a forwarder whose handle may retain it is still rejected");
+    // RV2: 1500 hops (> the old 1024-round cap, reverse-declared so facts
+    // used to move one hop per round): the head is still known to retain.
+    parsed = run(borrow_retain_src(1500, 0,
+                     "fn lit() -> i64 { let a: i64[4] = [7, 7, 7, 7]; return c0(a[..]); }\n"), r, secs);
+    std::printf("    RV2 1500-hop chain: %.3f s\n", secs);
+    check(parsed && !r.ok && has_error(r, "cannot pass a slice derived from a stack local to 'c0'"),
+          "RV2: a 1500-hop forward-declared retain chain still rejects a stack view at its head");
+    // Control: the same chain fed a GLOBAL slice is fine.
+    parsed = run(borrow_retain_src(1500, 0, "fn lit() -> i64 { return c0(gs); }\n"), r, secs);
+    check(parsed && r.ok, "RV2: the 1500-hop chain accepts a global slice");
+    // A hub in a cycle with a long chain: the tail may call `big`, which
+    // calls every link. Each link's fact change makes `big` stale again; the
+    // worklist's (visits, rank) order keeps it from being re-analysed once
+    // per link (callee-first order alone tripped the work budget at ~1500
+    // links). Must type-check, quickly, without the budget error.
+    {
+        const int hops = 3000;
+        std::string src = "global gs: i64[] = [5, 6];\n";
+        for (int k = 0; k + 1 < hops; ++k)
+            src += "fn c" + std::to_string(k) + "(s: i64[]) -> i64 { return c" + std::to_string(k + 1) + "(s); }\n";
+        src += "fn c" + std::to_string(hops - 1) +
+               "(s: i64[]) -> i64 { gs = s; if (s[0] < 0) { return big(s); } return 0; }\n";
+        src += "fn big(s: i64[]) -> i64 { let mut r: i64 = 0;";
+        for (int k = 0; k < hops; ++k) src += " r = r + c" + std::to_string(k) + "(s);";
+        src += " return r; }\n";
+        src += "fn main() -> i64 { return c" + std::to_string(hops - 1) + "(gs) + gs[0]; }\n";
+        parsed = run(src, r, secs);
+        std::printf("    RV1/RV2 3000-link hub: %.3f s\n", secs);
+        if (!r.ok) for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
+        check(parsed && r.ok && secs < 20.0,
+              "RV1/RV2: a 3000-link chain in a cycle with a hub calling every link type-checks quickly");
+    }
+}
+
+// ---------------------------------------------------------- RV-frontend-0
+// A rotation: fn c0 with P slice params stores s0 to a global and calls
+// itself with its params rotated one place (arg q = s{q-1}), so each analysis
+// learns exactly one more retained param: P analyses, ~P^3/2 metered steps.
+// `name_pad` pads every param name to that many bytes.
+static std::string rotation_src(int P, const std::string& main_body, size_t name_pad = 0) {
+    auto nm = [&](int j) {
+        std::string s = "s" + std::to_string(j);
+        if (s.size() < name_pad) s += "_" + std::string(name_pad - s.size() - 1, 'x');
+        return s;
+    };
+    std::string params, args;
+    for (int j = 0; j < P; ++j) {
+        params += (j ? ", " : "") + nm(j) + ": i64[]";
+        args += (j ? ", " : "") + nm((j + P - 1) % P);
+    }
+    return "global gs: i64[] = [1];\n"
+           "fn c0(" + params + ") -> i64 { gs = " + nm(0) + "; if (" + nm(0) + "[0] > 0) { return c0(" + args +
+           "); } return 0; }\n"
+           "fn main() -> i64 { " + main_body + " }\n";
+}
+// `c0(gs, ..., gs)` with arg `pos` replaced by `arg`.
+static std::string rotation_call(int P, int pos, const std::string& arg) {
+    std::string s = "return c0(";
+    for (int j = 0; j < P; ++j) s += std::string(j ? ", " : "") + (j == pos ? arg : "gs");
+    return s + ");";
+}
+
+static void test_borrow_retain_step_budget() {
+    const std::unordered_map<std::string, NativeSig> natives;
+    auto run = [&](const std::string& src, uint64_t budget, SemaResult& r, double& secs) {
+        Program p;
+        if (!parse_src(src, p)) return false;
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        SemaLimits lim;
+        lim.borrow_retain_steps = budget;
+        const auto t0 = std::chrono::steady_clock::now();
+        r = sema(p, natives, slots, 0, nullptr, &layouts, nullptr, &lim);
+        secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        return true;
+    };
+    const char* kBudget = "slice borrow/retain analysis exceeded its work budget";
+    SemaResult r;
+    double secs = 0;
+    // Default budget: the larger of 2^23 and 64 per AST node.
+    const uint64_t kFloor = uint64_t(1) << 23;
+
+    // The fixed point is still exact under the meter: a 150-param rotation
+    // (~2.5M steps, well inside the default budget) learns its LAST param
+    // (s1) only after 150 analyses, and a stack view at that position is
+    // rejected; all-global arguments are accepted.
+    bool parsed = run(rotation_src(150, "let a: i64[2] = [1, 2]; " + rotation_call(150, 1, "a[..]")), 0, r, secs);
+    std::printf("    rotation P=150: %llu steps (budget %llu), %.3f s\n",
+                (unsigned long long)r.borrow_retain_steps, (unsigned long long)r.borrow_retain_budget, secs);
+    check(parsed && !r.ok && has_error(r, "cannot pass a slice derived from a stack local to 'c0'") &&
+              !has_error(r, kBudget) && r.borrow_retain_budget == kFloor && r.borrow_retain_steps < kFloor,
+          "RV-frontend-0: a 150-param rotation converges under the default budget (last-learned param rejects a stack view)");
+    parsed = run(rotation_src(150, rotation_call(150, 1, "gs")), 0, r, secs);
+    check(parsed && r.ok, "RV-frontend-0: the 150-param rotation accepts global slices");
+
+    // An injected budget drives the error path with a small program: the
+    // compile fails with the budget error and stops right at the budget.
+    parsed = run(rotation_src(40, rotation_call(40, 0, "gs")), 2000, r, secs);
+    std::printf("    rotation P=40, budget 2000: %llu steps\n", (unsigned long long)r.borrow_retain_steps);
+    check(parsed && !r.ok && has_error(r, kBudget) && has_error(r, "at fn 'c0'") &&
+              r.borrow_retain_budget == 2000 && r.borrow_retain_steps > 2000 && r.borrow_retain_steps <= 2000 + 64,
+          "RV-frontend-0: an injected small budget gives the budget error, metered to the step");
+    // Same program, default budget: fine (the error above is the budget's).
+    parsed = run(rotation_src(40, rotation_call(40, 0, "gs")), 0, r, secs);
+    const uint64_t p40_steps = r.borrow_retain_steps;
+    check(parsed && r.ok && p40_steps > 2000, "RV-frontend-0: the 40-param rotation compiles under the default budget");
+
+    // The abort happens INSIDE one analysis: a single fn (analysed once: it
+    // calls nothing) whose analysis walks a 1,500-element literal of slices
+    // per slice param (about 3,000 steps) stops within a step of a
+    // 1,000-step budget - the round-3 estimate charged this whole analysis a
+    // handful of units and checked only between analyses.
+    {
+        std::string big = "let big: i64[][1500] = [";
+        for (int k = 0; k < 1500; ++k) big += k ? ", z" : "z";
+        big += "];";
+        const std::string src = "global gs: i64[] = [1];\n"
+                                "fn f(s: i64[], t: i64[]) -> i64 { gs = s; let z: i64[] = gs; " + big +
+                                " return big[0][0]; }\nfn main() -> i64 { return f(gs, gs); }\n";
+        parsed = run(src, 0, r, secs);
+        const uint64_t one_analysis = r.borrow_retain_steps;
+        if (!r.ok) for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
+        std::printf("    big-literal fn, one analysis: %llu steps\n", (unsigned long long)one_analysis);
+        check(parsed && r.ok && one_analysis > 2000,
+              "RV-frontend-0: one analysis of the big-literal fn costs > 2,000 metered steps");
+        parsed = run(src, 1000, r, secs);
+        check(parsed && !r.ok && has_error(r, kBudget) && has_error(r, "at fn 'f'") &&
+                  r.borrow_retain_steps > 1000 && r.borrow_retain_steps <= 1000 + 64,
+              "RV-frontend-0: the budget stops a single oversized analysis mid-walk");
+    }
+
+    // Long names are charged by length (one more step per 64 bytes of a
+    // hashed name), so a 1 KB identifier cannot make a step 1 KB of work.
+    parsed = run(rotation_src(40, rotation_call(40, 0, "gs"), 1024), 0, r, secs);
+    check(parsed && r.ok && r.borrow_retain_steps > 5 * p40_steps,
+          "RV-frontend-0: 1 KB param names charge more steps than short ones");
+
+    // Default budget, adversarial size: a 600-param rotation needs ~150M
+    // steps (> 2^23). It is rejected - a valid program the budget does not
+    // cover - and the pass stops at the budget (under a second in a release
+    // build; it ran ~9 s to acceptance before, and the round-3 estimate let
+    // larger shapes run for minutes before its error). The wall-clock bound
+    // is loose on purpose (sanitizer builds, loaded hosts).
+    parsed = run(rotation_src(600, rotation_call(600, 0, "gs")), 0, r, secs);
+    std::printf("    rotation P=600 (default budget): %llu steps, %.3f s\n",
+                (unsigned long long)r.borrow_retain_steps, secs);
+    check(parsed && !r.ok && has_error(r, kBudget) && r.borrow_retain_budget == kFloor &&
+              r.borrow_retain_steps <= kFloor + 64 && secs < 120.0,
+          "RV-frontend-0: a 600-param rotation hits the default budget and stops there");
+
+    // Valid large shapes stay far below the budget: the pf_b repro and the
+    // 3000-link chain + hub use well under 1% of it.
+    parsed = run(borrow_retain_src(1000, 3000, ""), 0, r, secs);
+    check(parsed && r.ok && r.borrow_retain_steps < kFloor / 100,
+          "RV-frontend-0: 1000-hop chain + 3000 forwarders use < 1% of the default budget");
+
+    // A struct-type DAG (each S{k} has three S{k-1} fields) made every
+    // type_contains_slice query walk 3^k paths; the pre-pass asks once per
+    // alias-closure step (S17: minutes). Memoized per struct: instant.
+    {
+        std::string src = "struct S0 { x: i64; }\n";
+        for (int k = 1; k <= 17; ++k)
+            src += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "; b: S" +
+                   std::to_string(k - 1) + "; c: S" + std::to_string(k - 1) + "; }\n";
+        src += "global gs: i64[] = [1];\nfn f(s: i64[], tv: S17) -> i64 {";
+        for (int k = 0; k < 50; ++k) src += " let w" + std::to_string(k) + ": S17 = tv;";
+        src += " return 0; }\nfn main() -> i64 { return 0; }\n";
+        parsed = run(src, 0, r, secs);
+        std::printf("    struct DAG S17: %.3f s\n", secs);
+        check(parsed && secs < 20.0, "RV-frontend-0: a 3-way struct-type DAG of depth 17 type-checks quickly");
+    }
+    // ... and the memoized answer is the walk's: a slice deep in a shared
+    // struct DAG still makes the param slice-holding (a stack view stored
+    // through it is rejected), and a DAG with no slice does not.
+    {
+        const std::string defs = "struct A { s: i64[]; n: i64; }\nstruct B { a: A; b: A; }\nstruct C { x: B; y: B; }\n"
+                                 "global gc: C = C{ x: B{ a: A{ s: [1], n: 0 }, b: A{ s: [1], n: 0 } }, "
+                                 "y: B{ a: A{ s: [1], n: 0 }, b: A{ s: [1], n: 0 } } };\n"
+                                 "fn keep(c: C) -> i64 { gc = c; return 0; }\n";
+        parsed = run(defs + "fn main() -> i64 { let v: i64[2] = [4, 5]; let a: A = A{ s: v[..], n: 1 }; "
+                            "let c: C = C{ x: B{ a: a, b: a }, y: B{ a: a, b: a } }; return keep(c); }\n",
+                     0, r, secs);
+        check(parsed && !r.ok && has_error(r, "keep"),
+              "RV-frontend-0: a slice deep in a shared struct DAG is still seen (stack view rejected)");
+    }
+    // The memo is filled without recursion (the old walk stopped at 65
+    // frames; a recursive memo would follow the whole chain): a 3000-deep
+    // struct chain, each struct wrapping the previous in a one-element
+    // array, type-checks on a 512 KiB thread without a depth error.
+    {
+        std::string src = "struct S0 { f0: i64; }\n";
+        for (int k = 1; k <= 3000; ++k)
+            src += "struct S" + std::to_string(k) + " { f0: S" + std::to_string(k - 1) + "[1]; }\n";
+        src += "global gs: i64[] = [1];\n"
+               "fn keep(dst: S3000[], p: S3000) -> i64 { dst[0] = p; return 0; }\n"
+               "fn shallow(dst: S10[], p: S10) -> i64 { dst[0] = p; return 0; }\n"
+               "fn main() -> i64 { return 0; }\n";
+        Program p;
+        parsed = parse_src(src, p);
+        bool threw = false;
+        if (parsed) {
+            auto slots = slots_for(p);
+            auto layouts = build_struct_layouts(p);
+            run_on_small_stack([&] {
+                try { r = sema(p, natives, slots, 0, nullptr, &layouts, nullptr); }
+                catch (...) { threw = true; }
+            });
+        }
+        check(parsed && !threw && r.ok, "RV-frontend-0: a 3000-deep struct chain type-checks on a 512 KiB stack");
+    }
+    // The memo walks StructLayout::fields, as the old walk did: a table whose
+    // entry fills `fields` without `field_names` (a hand-built host table)
+    // still has its slice field seen, so a stack view stored through it is
+    // rejected. The same program with the table intact is the control.
+    {
+        const std::string src = "struct H { s: i64[]; n: i64; }\n"
+                                "fn keep(dst: H[], h: H) -> i64 { dst[0] = h; return 0; }\n"
+                                "fn main() -> i64 { let v: i64[2] = [4, 5]; let a: H[1] = [H{ s: [1], n: 0 }]; "
+                                "return keep(a[..], H{ s: v[..], n: 1 }); }\n";
+        for (int strip = 0; strip < 2; ++strip) {
+            Program p;
+            parsed = parse_src(src, p);
+            if (!parsed) break;
+            auto slots = slots_for(p);
+            auto layouts = build_struct_layouts(p);
+            if (strip) layouts["H"].field_names.clear();
+            r = sema(p, natives, slots, 0, nullptr, &layouts, nullptr);
+            if (strip && !has_error(r, "stack local to 'keep'"))
+                for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
+            check(parsed && !r.ok && has_error(r, "cannot pass a slice derived from a stack local to 'keep'"),
+                  strip ? "RV-frontend-0: a fields-only layout entry still exposes its slice field"
+                        : "RV-frontend-0: a stack view stored through a struct's slice field is rejected");
+        }
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -592,6 +886,8 @@ int main() {
     test_struct_chain();
     test_else_if_chain();
     test_slot_from_decl();
+    test_borrow_retain_worklist();
+    test_borrow_retain_step_budget();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

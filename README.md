@@ -173,7 +173,7 @@ Run and bench a script (`ember` = `buildt/ember_cli.exe`):
 ```bash
 ember run hello.ember              # compiles + calls main(); exit code = low byte of (i64 & 0x7fffffff)
 ember bench hello.ember            # microbenchmark: warmup + N timed iters, prints min/median/mean/p99/stddev
-ember test tests/lang              # native test runner: classify + compile/run every .ember in a directory
+ember test tests/lang --trust-test-flags   # native test runner: classify + compile/run every .ember in a directory
 ```
 
 CLI reference:
@@ -182,7 +182,8 @@ CLI reference:
 ember run <file.ember> [--fn NAME] [--dump] [--emit-em OUT.em] [--passes P1,P2,...] [--tick [--tick-count N] [--tick-interval MS]]
 ember emit-em <file.ember> <out.em>      # precompile without running
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
-ember test [dir]                        # run every .ember file in <dir> (default tests/lang/)
+ember test [dir] [--trust-test-flags]   # run every .ember file in <dir> (default tests/lang/); a file's
+                                        # `// flags: --ffi` header is honoured only with --trust-test-flags
 ember run --load-em <file.em> [--fn NAME]
 ember bundle <file.ember> <output.exe> [--stub <stub.exe>] [--fn NAME] [--permissions none|ffi] [--output-permissions stub|preserve]   # bundle into standalone exe
 ember pipe <config>                     # dataflow pipeline runner (Family C): load N .em modules, wire a stage graph, stream i64s through it

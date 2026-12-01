@@ -61,6 +61,27 @@
 //                and the K5-checked slot from one decision and never call a
 //                coroutine body (a yielding main + tampered entry_slot ran a
 //                struct-returning fn unchecked: SIGSEGV).
+// Round 3:
+//   RV16         `ember test` honours a permission-widening `// flags: --ffi`
+//                only with the operator's --trust-test-flags (a test file
+//                granted itself PERM_FFI, i.e. call_raw: child 139 / runner
+//                crash under --in-process); --gc-env stays automatic;
+//   FX39         no file name grants a compile-failure carve-out (TC54);
+//   FX17         game_host clamps max_call_depth to its stack (deep 30 KB
+//                frames: StackOverflow trap, was SIGSEGV 139), and ember_cli
+//                big-frame recursion from main traps 70;
+//   R3-1         game_host keeps the full 512-call depth (it runs on a
+//                host_script_stack_bytes(512) thread): small-frame recursion
+//                200 deep runs (the main-thread clamp trapped past ~57);
+//   RV20         `--load-em --fn main` naming a yielding main is refused.
+// Round 3b:
+//   RV-runtime-10  pipe / live / run --load-em meter a script's GC work
+//                (ext_gc charges and refuses against the context they now
+//                declare as tls_worker_context): 40 collects over a 4M-element
+//                array store trap "budget exceeded" (was ~1.6e8 units of
+//                unmetered collector work, then the stage returned 7);
+//   CX-26        `--load-em --fn __lambda_0` says "lambda body" (was "not
+//                found").
 #include "../src/lifecycle.hpp"
 #include "../src/codegen.hpp"
 #include "../src/em_file.hpp"
@@ -276,8 +297,12 @@ static void unit_ns_globals() {
 // R19: an ALL-IR v5 .em of `src` (every fn is_ir=1, re-emitted by the loader).
 // `forge` (RC20/RC60): record `forged_params` x i64 -> i64 as EVERY function's
 // signature, whatever its IR really takes (a lying module).
+// rename_from/rename_to (CX-26): store the record + export row of function
+// `rename_from` under `rename_to` (e.g. a reserved `__lambda_N` name the
+// parser would refuse in source); calls are by slot, so the IR is unchanged.
 static bool write_v5_module(const std::string& src, const std::string& out,
-                            bool forge = false, int forged_params = 0) {
+                            bool forge = false, int forged_params = 0,
+                            const char* rename_from = nullptr, const char* rename_to = nullptr) {
     auto lr = tokenize(src, "<v5>");
     if (!lr.ok) return false;
     auto pr = parse(std::move(lr.toks));
@@ -297,7 +322,9 @@ static bool write_v5_module(const std::string& src, const std::string& out,
         std::vector<uint8_t> blob; std::string e;
         if (!serialize_thin_function(thf, blob, &e)) return false;
         EmFunctionRecord r;
-        r.name = fn.name; r.slot_index = uint32_t(fn.slot); r.ir_blob = blob;
+        const std::string rec_name =
+            (rename_from && rename_to && fn.name == rename_from) ? std::string(rename_to) : fn.name;
+        r.name = rec_name; r.slot_index = uint32_t(fn.slot); r.ir_blob = blob;
         r.signature.ret = fn.ret ? *fn.ret : Type{};
         for (auto& p : fn.params) r.signature.params.push_back(*p.ty);
         if (forge) {
@@ -305,7 +332,7 @@ static bool write_v5_module(const std::string& src, const std::string& out,
             r.signature.params.assign(size_t(forged_params), type_i64());
         }
         mod.functions.push_back(r);
-        mod.name_table.push_back({fn.name, uint32_t(fn.slot)});
+        mod.name_table.push_back({rec_name, uint32_t(fn.slot)});
     }
     mod.entry_slot = slots.count("main") ? uint32_t(slots["main"]) : 0u;
     std::vector<uint8_t> bytes; std::string e;
@@ -451,22 +478,31 @@ static void round2_cli_tests(const std::string& cli, const fs::path& dir) {
           "// flags: --gc-env\n// expect: 41\nfn main() -> i64 { let k: i64 = 40; let f = fn() -> i64 { return k; };\n"
           "  if (gc_live() >= 1) { return f() + 1; } return 1; }\n");
     write((td / "valid_g_bogus.ember").string(), "// flags: --bogus\n// expect: 1\nfn main() -> i64 { return 1; }\n");
-    c = run({cli, "test", td.string()}, 120);
+    // --trust-test-flags: the operator lets the files' `// flags: --ffi`
+    // widen permissions (RV16; without it valid_d_ffi fails unrun, see the
+    // round-3 section).
+    c = run({cli, "test", td.string(), "--trust-test-flags"}, 120);
     check(c.rc == 1 && has(c, "ok 1 - runtime_trap_a_right") && has(c, "not ok 2 - runtime_trap_b_wrong") &&
           has(c, "not ok 3 - runtime_trap_c_budget") && has(c, "ok 4 - valid_d_ffi") &&
           has(c, "not ok 5 - valid_e_noffi") && has(c, "ok 6 - valid_f_gc") &&
           has(c, "not ok 7 - valid_g_bogus") && has(c, "3/7 passed"),
-          "TC21/TC41/TC85: expect-trap pins the trap; flags --ffi/--gc-env are honoured; an unknown flag fails");
+          "TC21/TC41/TC85: expect-trap pins the trap; flags --ffi (operator-trusted) / --gc-env are honoured; an unknown flag fails");
 
-    // ---- TC54: `*_sema_error*` must fail SEMA (no Run-oracle carve-out) ----
+    // ---- TC54 / FX39: no compile-failure carve-out, and no name grants one ----
+    // The misnamed fixture is now sema_invalid_switch_fallthrough_into_case,
+    // so the temporary `*_sema_error*` name rule is gone: such a file is
+    // classified like any other. With `expect: 2` it is a Run test, so a
+    // compile failure is `not ok` (it never satisfies `expect: 2`), and a run
+    // that returns 2 is ok.
     const fs::path sd = dir / "sema_error_names";
     write((sd / "valid_a_real_sema_error.ember").string(),
           "// expect: 2\nfn main() -> i64 { let x: i64 = 1; let mut r: i64 = 0;\n"
           "  switch (x) { case 1: r = 10; case 2: r = 20; break; default: break; } return r; }\n");
     write((sd / "valid_b_runs_sema_error.ember").string(), "// expect: 2\nfn main() -> i64 { return 2; }\n");
     c = run({cli, "test", sd.string()}, 60);
-    check(c.rc == 1 && has(c, "ok 1 - valid_a_real_sema_error") && has(c, "not ok 2 - valid_b_runs_sema_error"),
-          "TC54: a *_sema_error* file passes only by failing sema (a run returning 2 no longer does)");
+    check(c.rc == 1 && has(c, "not ok 1 - valid_a_real_sema_error") && has(c, "did not compile/run") &&
+          has(c, "ok 2 - valid_b_runs_sema_error") && !has(c, "not ok 2"),
+          "TC54/FX39: `expect: 2` is never met by a compile failure, whatever the file name");
 
     // ---- RC13/F92: vst_dsp_harness resolves aggregate globals ----
     const fs::path harness = fs::path(cli).parent_path() / "vst_dsp_harness";
@@ -581,6 +617,173 @@ static void round2_repair_cli_tests(const std::string& cli, const std::string& s
     c = run({cli, "bundle", P("r2co_b.ember"), P("r2co_b.bundle"), "--stub", stub});
     s1 = run({P("r2co_b.bundle"), "--fn", "g"});
     check(s1.rc == 2, "R2-1: a bundle holding a coroutine body is never called (refused at load or entry)");
+}
+
+// Round 3 (see the header). `dir` is the scratch dir round2_repair_cli_tests
+// already populated (its r2co_foo.em is reused).
+static void round3_cli_tests(const std::string& cli, const fs::path& dir) {
+    auto P = [&](const char* name) { return (dir / name).string(); };
+
+    // ---- RV16: a test file cannot grant itself PERM_FFI ----
+    // PERM_FFI also gates call_raw: the header used to let any .ember file
+    // under the tested directory jump to an address it chose (child 139, and
+    // the whole runner died under --in-process, the only mode on Windows).
+    const fs::path fd = dir / "ffi_header";
+    write((fd / "valid_a_io.ember").string(),
+          "// flags: --ffi\n// expect: 7\nfn main() -> i64 { print_i64(7); println(\"\"); return 7; }\n");
+    write((fd / "valid_b_call_raw.ember").string(),
+          "// flags: --ffi\n// expect: 0\nfn main() -> i64 { return call_raw(0x41414140, 7); }\n");
+    write((fd / "valid_c_gc.ember").string(),
+          "// flags: --gc-env\n// expect: 41\nfn main() -> i64 { let k: i64 = 40; let f = fn() -> i64 { return k; };\n"
+          "  if (gc_live() >= 1) { return f() + 1; } return 1; }\n");
+    for (const char* mode : {"", "--in-process"}) {
+        std::vector<std::string> args = {cli, "test", fd.string()};
+        if (*mode) args.push_back(mode);
+        Child c = run(args, 120);
+        check(c.rc == 1 && has(c, "not ok 1 - valid_a_io.ember (`// flags: --ffi` grants PERM_FFI") &&
+              has(c, "not ok 2 - valid_b_call_raw.ember (`// flags: --ffi` grants PERM_FFI") &&
+              has(c, "--trust-test-flags") && has(c, "ok 3 - valid_c_gc") && !has(c, "not ok 3") &&
+              !has(c, "child did not report") && !has(c, "got 139") && has(c, "1/3 passed"),
+              std::string("RV16: without --trust-test-flags a `// flags: --ffi` file fails unrun (call_raw never "
+                          "reached; was child 139 / runner crash), --gc-env stays automatic") +
+              (*mode ? " [--in-process]" : ""));
+    }
+    {
+        const fs::path td = dir / "ffi_trusted";
+        write((td / "valid_a_io.ember").string(),
+              "// flags: --ffi\n// expect: 7\nfn main() -> i64 { print_i64(7); println(\"\"); return 7; }\n");
+        Child c = run({cli, "test", td.string(), "--trust-test-flags"}, 60);
+        check(c.rc == 0 && has(c, "ok 1 - valid_a_io") && has(c, "1/1 passed"),
+              "RV16: --trust-test-flags (operator opt-in) honours the header");
+        write(P("nohdr_call_raw.ember"), "fn main() -> i64 { return call_raw(0x41414140, 7); }\n");
+        c = run({cli, "run", P("nohdr_call_raw.ember")}, 60);
+        check(c.rc == 2 && has(c, "requires PERM_FFI"), "RV16: control - call_raw without --ffi is a sema error (2)");
+    }
+
+    // ---- FX17: game_host clamps the depth to its (main-thread) stack ----
+    const fs::path game = fs::path(cli).parent_path() / "game_host";
+    if (fs::exists(game)) {
+        write(P("gh_deep.ember"),
+              "fn rec(n: i64) -> i64 { let mut a: u8[30000]; a[0] = 1 as u8; a[29999] = 1 as u8;\n"
+              "  if (n == 0) { return 0; } return rec(n - 1) + (a[0] as i64) + (a[29999] as i64) - 1; }\n"
+              "@entry\nfn start() { let r: i64 = rec(100000); log(r); }\n@on_tick\nfn tick() { }\n");
+        Child c = run({game.string(), P("gh_deep.ember")}, 60);
+        check(c.rc != 139 && c.rc >= 0 && c.rc < 128 && has(c, "script trap: stack overflow"),
+              "FX17: 30 KB-frame recursion in a game_host @entry is a StackOverflow trap (was SIGSEGV 139; rc=" +
+              std::to_string(c.rc) + ")");
+        // R3-1: the FX17 fix clamped the depth on the 8 MiB main thread to
+        // ~57 worst-case frames, so ordinary recursion deeper than that
+        // trapped. game_host now runs on a stack sized for 512 frames. The
+        // script does not call log(100), so the run's rc is 1 regardless:
+        // assert on the @entry line, not the exit code.
+        write(P("gh_sum200.ember"),
+              "fn sum(n: i64) -> i64 { if (n == 0) { return 0; } return n + sum(n - 1); }\n"
+              "@entry\nfn start() -> i64 { log(sum(200)); return 1; }\n@on_tick\nfn tick() { }\n");
+        c = run({game.string(), P("gh_sum200.ember")}, 60);
+        check(c.rc >= 0 && c.rc < 128 && has(c, "[PASS] @entry returned >0") && !has(c, "script trap"),
+              "R3-1: game_host runs 200-deep small-frame recursion (was a StackOverflow trap past depth ~57; rc=" +
+              std::to_string(c.rc) + ")");
+        // ... and the full limit is real: ~500 deep runs, past 512 traps
+        // cleanly (500/600 rather than the exact 510/511 boundary, so the
+        // check does not depend on how a backend counts the entry frame).
+        write(P("gh_sum500.ember"),
+              "fn sum(n: i64) -> i64 { if (n == 0) { return 0; } return n + sum(n - 1); }\n"
+              "@entry\nfn start() -> i64 { log(sum(500)); return 1; }\n@on_tick\nfn tick() { }\n");
+        c = run({game.string(), P("gh_sum500.ember")}, 60);
+        check(c.rc >= 0 && c.rc < 128 && has(c, "[PASS] @entry returned >0") && !has(c, "script trap"),
+              "R3-1: game_host runs 500-deep recursion (rc=" + std::to_string(c.rc) + ")");
+        write(P("gh_sum600.ember"),
+              "fn sum(n: i64) -> i64 { if (n == 0) { return 0; } return n + sum(n - 1); }\n"
+              "@entry\nfn start() -> i64 { log(sum(600)); return 1; }\n@on_tick\nfn tick() { }\n");
+        c = run({game.string(), P("gh_sum600.ember")}, 60);
+        check(c.rc >= 0 && c.rc < 128 && has(c, "script trap: stack overflow"),
+              "R3-1: game_host recursion past depth 512 is a clean StackOverflow trap (rc=" +
+              std::to_string(c.rc) + ")");
+    } else {
+        std::printf("(game_host not found next to ember_cli: FX17 game_host check skipped)\n");
+    }
+    // ember_cli itself (RC54): recursion through the biggest frames sema +
+    // lowering produce for plain statements, called from main.
+    {
+        std::string src = "fn rec(d: i64) -> i64 {\n    let mut x: i64 = d;\n    let mut s: i64 = 0;\n";
+        for (int i = 0; i < 2000; ++i)
+            src += "    s = s + (x + (x = " + std::to_string(i % 7) + "));\n";
+        src += "    if (d <= 0) { return 1; }\n    return rec(d - 1) + 1;\n}\n"
+               "fn main() -> i64 { let r: i64 = rec(100000); return r; }\n";
+        write(P("bigframe_rec.ember"), src);
+        Child c = run({cli, "run", P("bigframe_rec.ember")}, 120);
+        check(c.rc == 70 && has(c, "stack overflow"),
+              "FX17: big-frame recursion called from main traps 70 in ember_cli (never 139)");
+    }
+
+    // ---- RV20: `--fn main` on the tampered coroutine-main module ----
+    if (fs::exists(P("r2co_foo.em"))) {
+        Child c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--fn", "main"}, 60);
+        check(c.rc == 2 && has(c, "coroutine body"),
+              "RV20: --fn main naming a yielding main is refused (never foo, never 139)");
+    }
+}
+
+// Round 3b (see the header). `dir` is the shared scratch dir.
+static void round3b_cli_tests(const std::string& cli, const fs::path& dir) {
+    auto P = [&](const char* name) { return (dir / name).string(); };
+
+    // ---- RV-runtime-10: every CLI path meters script GC work ----
+    // 40 gc_collect() calls over a 4M-element i64 array store (~4e6 units
+    // each) need ~1.6e8 units, past the CLI's 1e8 per-call budget. `run` has
+    // always trapped (its context is GC-attached); pipe, live and --load-em
+    // had no metered context, so ext_gc neither charged nor refused and the
+    // script returned 7. The controls (no collects) show only collection work
+    // trips the budget.
+    auto gc_body = [](int collects) {
+        return std::string("    let q: i64 = gc_new(8);\n    let a: i64 = array_new(8, 4000000);\n"
+                           "    array_set_i64(a, 0, q);\n    let mut j: i64 = 0;\n    while (j < ") +
+               std::to_string(collects) + ") { gc_collect(); j = j + 1; }\n";
+    };
+    write(P("gcm_stage.ember"), "fn stage(x: i64) -> i64 {\n" + gc_body(40) + "    return x + 6;\n}\n");
+    write(P("gcm_stage0.ember"), "fn stage(x: i64) -> i64 {\n" + gc_body(0) + "    return x + 6;\n}\n");
+    write(P("gcm.pipe"), "module m gcm_stage.ember\nstage m::stage\ninput 1 1\n");
+    write(P("gcm0.pipe"), "module m gcm_stage0.ember\nstage m::stage\ninput 1 1\n");
+    Child c = run({cli, "pipe", P("gcm.pipe")}, 120);
+    Child k = run({cli, "pipe", P("gcm0.pipe")}, 120);
+    check(c.rc == 70 && has(c, "budget exceeded") && !has(c, "pipe result sum") &&
+          k.rc == 7 && has(k, "pipe result sum: 7"),
+          "RV-runtime-10: a pipe stage's gc_collect loop is metered (trap 70, was rc 7 unmetered); "
+          "control without collects = 7 (rc=" + std::to_string(c.rc) + "/" + std::to_string(k.rc) + ")");
+    write(P("gcm_live.ember"), "@on_tick\nfn t() -> i64 {\n" + gc_body(40) + "    return 7;\n}\n");
+    write(P("gcm_live0.ember"), "@on_tick\nfn t() -> i64 {\n" + gc_body(0) + "    return 7;\n}\n");
+    c = run({cli, "live", P("gcm_live.ember"), "--tick-count", "1", "--tick-interval", "1"}, 120);
+    k = run({cli, "live", P("gcm_live0.ember"), "--tick-count", "1", "--tick-interval", "1"}, 120);
+    check(c.rc == 70 && has(c, "trap: budget exceeded") && k.rc == 0 && has(k, "tick 1: 7"),
+          "RV-runtime-10: an `ember live` tick's gc_collect loop is metered (trap 70, was tick 1: 7); "
+          "control = tick 1: 7 (rc=" + std::to_string(c.rc) + "/" + std::to_string(k.rc) + ")");
+    write(P("gcm_main.ember"), "fn main() -> i64 {\n" + gc_body(40) + "    return 7;\n}\n");
+    write(P("gcm_main0.ember"), "fn main() -> i64 {\n" + gc_body(0) + "    return 7;\n}\n");
+    Child e1 = run({cli, "emit-em", P("gcm_main.ember"), P("gcm_main.em")}, 120);
+    Child e2 = run({cli, "emit-em", P("gcm_main0.ember"), P("gcm_main0.em")}, 120);
+    c = run({cli, "run", "--load-em", P("gcm_main.em")}, 120);
+    k = run({cli, "run", "--load-em", P("gcm_main0.em")}, 120);
+    check(e1.rc == 0 && e2.rc == 0 && c.rc == 70 && has(c, "budget exceeded") && k.rc == 7,
+          "RV-runtime-10: run --load-em meters the module's gc_collect loop (trap 70, was rc 7); "
+          "control = 7 (rc=" + std::to_string(c.rc) + "/" + std::to_string(k.rc) + ")");
+    c = run({cli, "run", P("gcm_main.ember")}, 120);
+    check(c.rc == 70 && has(c, "budget exceeded"), "RV-runtime-10: control - `run` (GC-attached) traps too");
+
+    // ---- CX-26: --load-em names a refused lambda body ----
+    // emit-em and the bundler refuse modules that create lambdas, so only a
+    // crafted v5 module exports a `__lambda_N` record; the loader never hands
+    // one out as an entry (RX4: by its synthetic name or its `__env` param),
+    // and --load-em now says why instead of "not found".
+    if (write_v5_module("fn lam_0() -> i64 { return 3; }\nfn main() -> i64 { return 5; }\n",
+                        P("v5lam.em"), false, 0, "lam_0", "__lambda_0")) {
+        k = run({cli, "run", "--load-em", P("v5lam.em")}, 60);
+        c = run({cli, "run", "--load-em", P("v5lam.em"), "--fn", "__lambda_0"}, 60);
+        check(k.rc == 5 && c.rc == 2 && has(c, "lambda body") && !has(c, "not found"),
+              "CX-26: --load-em --fn __lambda_0 is refused as a lambda body (rc=" + std::to_string(k.rc) +
+              "/" + std::to_string(c.rc) + ")");
+    } else {
+        check(false, "CX-26: v5 lambda fixture written");
+    }
 }
 
 // Repair-pass end-to-end checks (see the header). `dir` is a scratch dir.
@@ -828,6 +1031,8 @@ static void cli_tests(const std::string& cli, const std::string& stub) {
     repair_cli_tests(cli, stub, dir);
     round2_cli_tests(cli, dir);
     round2_repair_cli_tests(cli, stub, dir);
+    round3_cli_tests(cli, dir);
+    round3b_cli_tests(cli, dir);
 
     fs::remove_all(dir);
 }

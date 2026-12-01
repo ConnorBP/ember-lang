@@ -201,6 +201,14 @@ public:
     // the original's terminator becomes Jmp -> new block. Returns the new
     // block id (a temporary id valid until canonicalize_block_ids()). Pre-
     // checks the added-block limit. On failure stages nothing.
+    //
+    // R3 / RV13: a homed value defined before the split point and read after
+    // it becomes cross-block; when another instruction writes its home the
+    // emitters give it a private 8/16-byte home below the frame
+    // (thin_split_private_home_cost, thin_effects.hpp). Those bytes are
+    // charged to max_added_frame_bytes like an allocation, and a split whose
+    // cost does not fit is refused with LimitExceeded (InvalidArgument stays
+    // the "illegal point" status). A cost-free split never fails on it.
     MutationResult<uint32_t> split_block(uint32_t block, size_t instruction_index);
 
     // Redirect a CFG edge: in block `from`, change a terminator target that
@@ -214,11 +222,16 @@ public:
     // canonicalization the emitter's block_labels indexing contract requires.
     MutationResult<void> canonicalize_block_ids();
 
-    // Publish the staged growth to the function: set frame.next_local_off,
-    // align frame.frame_size to 16 (growing only), set declared_max_vreg to
-    // the staged next vreg, and clear stale `f.ra` if a relevant change was
-    // staged. After commit the destructor performs NO rollback. Returns Ok on
-    // success. Calling commit() twice is a no-op second call (returns Ok).
+    // Publish the staged growth to the function: when frame bytes were
+    // allocated, set frame.next_local_off and align frame.frame_size to 16
+    // (growing only; a mutation that allocated no frame bytes leaves both
+    // untouched); set declared_max_vreg to the staged next vreg, and clear
+    // stale `f.ra` if a relevant change was staged. After commit the
+    // destructor performs NO rollback. Returns Ok on success. Calling
+    // commit() twice is a no-op second call (returns Ok). A failed commit
+    // (LimitExceeded: the published frame would exceed THIN_MAX_FRAME_BYTES)
+    // restores the construction-time function and leaves the mutation
+    // uncommitted; the destructor's restore is then a no-op repeat.
     MutationResult<void> commit();
 
     // Atomic per-site preflight (§6.1): check that one site's worst-case
@@ -230,7 +243,10 @@ public:
     // failure, increments NOTHING and returns LimitExceeded. A pass calls this
     // BEFORE mutating a site so a mid-site limit failure cannot leave an
     // orphan partial allocation (if preflight passes, the subsequent allocate
-    // calls succeed).
+    // calls succeed — unless the site also splits a block: the split's
+    // emitter-home charge (R3 / RV13) is not part of the preflight, so an
+    // allocation after a split can still fail with LimitExceeded and the pass
+    // must handle it, as every caller does).
     MutationResult<void> reserve_site(uint32_t vregs, uint32_t frame_bytes,
                                       uint32_t instructions, uint32_t blocks,
                                       uint32_t rodata_bytes = 0);
@@ -273,6 +289,9 @@ private:
     int32_t next_off_ = 0;
     uint32_t next_rodata_off_ = 0;
     int32_t initial_frame_size_ = 0;
+    // next_off_ as the constructor left it (commit() publishes frame growth
+    // only when an allocation moved next_off_ past it).
+    int32_t initial_next_off_ = 0;
     // Staged frame regions (rbp-negative begin, size) for non-overlap checks.
     struct Region { int64_t begin; uint64_t size; };
     std::vector<Region> staged_regions_;

@@ -115,26 +115,14 @@ else
 fi
 
 # 20. a 600-arm else-if chain (tests/lang/valid_else_if_chain_long.ember,
-#     expect 7 natively). The parser and sema walk the chain iteratively, but
-#     thin_lower's per-statement walkers still recurse once per arm, and WASM
-#     caps that depth at 256 (safety::platform_depth_cap), so today the WASM
-#     build rejects it with a clean "recursion depth exceeded in thin_lower::"
-#     compile error. Accept exactly RESULT 7 or that clean error, never a
-#     crash, an abort or a wrong value.
-chain_raw=$("$NODE" "${BUILD}/ember_wasm.js" "${SRC}/tests/lang/valid_else_if_chain_long.ember" 2>&1)
-chain_rc=$?
-chain_out=$(printf '%s\n' "$chain_raw" | grep -E '^(RESULT|TRAP) ' | head -1)
-if [ "$chain_out" = "RESULT 7" ] && [ "$chain_rc" -eq 7 ]; then
-    echo "PASS  tests/lang/valid_else_if_chain_long.ember -> RESULT 7"
-    PASS=$((PASS+1))
-elif [ -z "$chain_out" ] && [ "$chain_rc" -eq 2 ] && printf '%s' "$chain_raw" | grep -q "recursion depth exceeded"; then
-    echo "PASS  tests/lang/valid_else_if_chain_long.ember -> clean compile error (rc=2, WASM depth cap)"
-    PASS=$((PASS+1))
-else
-    echo "FAIL  tests/lang/valid_else_if_chain_long.ember -> got '$chain_out' (rc=$chain_rc), expected RESULT 7 or a clean compile error"
-    printf '%s\n' "$chain_raw" | tail -5 | sed 's/^/      | /'
-    FAIL=$((FAIL+1))
-fi
+#     expect 7 natively). The parser, sema and thin_lower all walk else-if
+#     chains iteratively (thin_lower since the round-2 repair), so the WASM
+#     recursion cap (256, safety::platform_depth_cap) is never reached and the
+#     WASM build must compile and run it: exactly RESULT 7, no longer a
+#     "recursion depth exceeded" compile error. The second file holds two
+#     150-200-arm chains (expect 71), which the pre-fix WASM build refused.
+run_one tests/lang/valid_else_if_chain_long.ember "RESULT 7"
+run_one tests/lang/valid_fix2_lower_else_if_chain.ember "RESULT 71"
 
 # ---- security-audit fix rounds: interpreter / host regressions ----
 # 21. interpreter fixes (interp group): each returns 42 only when fixed.
@@ -176,8 +164,13 @@ done
 #     budget, so 200 collections over 2000 pinned 64-byte objects exhaust a
 #     200000 budget. Unmetered, the same script returned 7. Controls: the
 #     loops alone fit the same budget (so only collection work trips it), and
-#     the full script completes under the default budget. The trap fires at
-#     the next budget check (a loop back-edge), so the collects sit in a loop.
+#     the full script completes under the default budget. The interpreter
+#     traps as soon as a charging native returns with the budget exhausted
+#     (RC58), so the collects need not sit in a loop: the straight-line case
+#     below (40 gc_collect() calls over a 4M-element array store, ~1.6e8
+#     units > the default 1e8 budget) printed RESULT 0 before RC58 and now
+#     traps at the native return. (The JIT backends trap at the next budget
+#     check instead, and ext_gc refuses collections once the budget is gone.)
 gc_script() {  # $1 = number of gc_collect() iterations
     printf 'fn main() -> i64 {\n    let mut keep: i64 = 0;\n    let mut i: i64 = 0;\n'
     printf '    while (i < 2000) { keep = gc_new(64); i = i + 1; }\n'
@@ -191,6 +184,7 @@ run_one gc_metered.ember    "TRAP budget exceeded" --budget 200000
 run_one gc_no_collect.ember "RESULT 7"             --budget 200000
 run_one gc_metered.ember    "RESULT 7"
 SRC="$SRC_SAVED"
+run_one tests/lang/runtime_trap_fix3_runtime_gc_straight_line_budget.ember "TRAP budget exceeded"
 
 # 27. runaway recursion on a SMALLER node stack (Fu): the WASM default depth
 #     cap (256) must trap before V8's stack runs out (hosts embed the runtime
@@ -215,6 +209,22 @@ if [ "$lowstack_ok" -eq 1 ] && [ "$lowstack_rc" -eq 70 ]; then
 else
     echo "FAIL  runtime_trap_wasm_runaway_recursion.ember (node --stack-size=$LOWSTACK_KB) -> got '$lowstack_out' (rc=$lowstack_rc), expected 'TRAP stack overflow' (rc=70)"
     printf '%s\n' "$lowstack_raw" | grep -v '^var Module' | tail -5 | cut -c1-200 | sed 's/^/      | /'
+    FAIL=$((FAIL+1))
+fi
+
+# 28. call-target provenance (TC91/F179, FX7): ember_wasm gives thin_lower
+#     the module's registered-fn allowlist, so every fn-handle call is
+#     preceded by a CallTargetGuard (the interpreter's bit test). Without it
+#     no guard was lowered at all (fail-open). EMBER_WASM_DUMP_IR prints the
+#     lowered IR on stderr; the program must still return 250.
+guard_raw=$(EMBER_WASM_DUMP_IR=1 "$NODE" "${BUILD}/ember_wasm.js" "${SRC}/tests/lang/valid_fn_types.ember" 2>&1)
+guard_rc=$?
+guard_n=$(printf '%s\n' "$guard_raw" | grep -c 'CallTargetGuard')
+if [ "$guard_rc" -eq 250 ] && printf '%s\n' "$guard_raw" | grep -qx 'RESULT 250' && [ "$guard_n" -ge 1 ]; then
+    echo "PASS  tests/lang/valid_fn_types.ember -> RESULT 250 with $guard_n CallTargetGuard(s) lowered"
+    PASS=$((PASS+1))
+else
+    echo "FAIL  tests/lang/valid_fn_types.ember -> rc=$guard_rc, $guard_n CallTargetGuard(s) (expected RESULT 250 and >= 1 guard)"
     FAIL=$((FAIL+1))
 fi
 

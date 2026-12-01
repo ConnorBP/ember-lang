@@ -4,7 +4,7 @@
 // path in engine.cpp (the #else stubs), so these out-of-line AAPCS64 thunks
 // provide the ember_call_* symbols. They install x19 = context_t* (the r14
 // role — see plan §2), marshal the script arg into x0, call the JIT entry,
-// restore the caller's x19, and return the i64 result in x0.
+// restore the caller's x19 and x20, and return the i64 result in x0.
 //
 // ABI (AAPCS64):
 //   ember_call_void_thunk(void* entry x0, context_t* ctx x1)            -> x0
@@ -21,7 +21,19 @@
 // state — they are the raw B1 helpers (matching the x86 ember_call_*). The
 // keyed safe-call wrappers + checkpoint live in the C++ driver (engine.cpp).
 //
-// Defence in depth (F58 / RC12, parity with the x86 thunks): every argument
+// Callee-saved containment (RX3 / RC51, round 3): besides x19 (which the
+// thunk overwrites with ctx) each thunk saves and restores x20 in the same
+// 16-byte slot. x20 is the JIT's "rbx role" register: the entry saves it to
+// its frame save slot (rbx_save_offset) and its epilogue reloads it from
+// there, so a JIT frame whose save slot was overwritten (malformed loaded
+// IR) would otherwise hand a script-chosen x20 back to the host. The JIT
+// emits no other callee-saved register (x21-x28 and d8-d15 are never used),
+// so x19/x20 + the x29/x30 pair are the complete set. Stack use is
+// unchanged (the x19 slot already reserved 16 bytes).
+//
+// Defence in depth (F58 / RC12; GP parity with the x86 thunks — the ARM64
+// thunks additionally zero v0..v7, while the x86 thunks leave xmm0..xmm3 as
+// the host left them, the RV18 gap documented in engine.cpp): every argument
 // register the thunk does not pass is zeroed before the blr — the GP argument
 // registers x0..x7, the AAPCS64 indirect-result register x8 (a struct-returning
 // entry spills it as its hidden result pointer) and the FP/SIMD argument
@@ -38,7 +50,7 @@
     .globl _ember_call_void_thunk
 _ember_call_void_thunk:
     stp     x29, x30, [sp, #-16]!     // save fp, lr (keep sp 16-aligned)
-    str     x19, [sp, #-16]!          // save caller's x19 (we install ctx there)
+    stp     x19, x20, [sp, #-16]!     // save caller's x19 (ctx goes there) + x20
     mov     x9,  x0                   // x9 = entry (caller-saved scratch)
     mov     x19, x1                   // x19 = context_t*
     mov     x0,  xzr                  // no script args: zero x0..x8
@@ -59,7 +71,7 @@ _ember_call_void_thunk:
     movi    v6.2d, #0
     movi    v7.2d, #0
     blr     x9                        // call entry(void)
-    ldr     x19, [sp], #16            // restore caller's x19
+    ldp     x19, x20, [sp], #16       // restore caller's x19 + x20
     ldp     x29, x30, [sp], #16       // restore fp, lr
     ret                                 // result in x0
 
@@ -67,7 +79,7 @@ _ember_call_void_thunk:
     .globl _ember_call_i64_thunk
 _ember_call_i64_thunk:
     stp     x29, x30, [sp, #-16]!
-    str     x19, [sp, #-16]!
+    stp     x19, x20, [sp, #-16]!
     mov     x9,  x0                   // x9 = entry (caller-saved scratch)
     mov     x19, x1                   // x19 = context_t*
     mov     x0,  x2                   // x0 = a (first script arg)
@@ -88,7 +100,7 @@ _ember_call_i64_thunk:
     movi    v6.2d, #0
     movi    v7.2d, #0
     blr     x9                        // call entry(a)
-    ldr     x19, [sp], #16
+    ldp     x19, x20, [sp], #16
     ldp     x29, x30, [sp], #16
     ret
 
@@ -96,7 +108,7 @@ _ember_call_i64_thunk:
     .globl _ember_call_i64_i64_thunk
 _ember_call_i64_i64_thunk:
     stp     x29, x30, [sp, #-16]!
-    str     x19, [sp, #-16]!
+    stp     x19, x20, [sp, #-16]!
     mov     x9,  x0                   // x9 = entry
     mov     x19, x1                   // x19 = context_t*
     mov     x0,  x2                   // x0 = a (first script arg)
@@ -117,7 +129,7 @@ _ember_call_i64_i64_thunk:
     movi    v6.2d, #0
     movi    v7.2d, #0
     blr     x9                        // call entry(a, b)
-    ldr     x19, [sp], #16
+    ldp     x19, x20, [sp], #16
     ldp     x29, x30, [sp], #16
     ret
 

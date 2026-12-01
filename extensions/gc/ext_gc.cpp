@@ -305,15 +305,45 @@ static bool script_collect_allowed(const GcRuntime* r) {
     return r->attached_ctx != nullptr || r->worker_ctx != nullptr || !r->precise_envs;
 }
 
-// Charge the attached context's execution budget for collection work done on
+// The context a script collection is metered against: the attached context,
+// else the context this thread declared it is running (tls_worker_context:
+// ext_thread sets it around a thread_spawn worker's call, so a worker's
+// collect loop is metered too; ember_cli's pipe / live / --load-em set it for
+// metering only, without attaching). nullptr = UNMETERED: no context is
+// known, so script collections are neither charged nor refused (see below).
+static context_t* metered_ctx(const GcRuntime* r) {
+    return r->attached_ctx ? r->attached_ctx : tls_worker_context;
+}
+
+// RC58 (round 3): the metered context's budget is exhausted. The charge below
+// saturates budget_remaining at 0 and the trap only fires at the next budget
+// check (function entry or loop back-edge on the JIT backends), so a function
+// with K straight-line gc_collect() calls over L live objects used to run K*L
+// collector work past the budget. Once the budget is exhausted a script-
+// triggered collection is REFUSED (gc_collect returns 0, an auto-collect-
+// before-alloc is skipped and the allocation proceeds). With a METERED
+// context (metered_ctx() != nullptr), collector work done for a script is
+// therefore bounded, per budget refill, by its budget plus the one cycle that
+// crossed zero. With NO metered context (no gc_attach_context on this thread
+// and no tls_worker_context) nothing is charged and nothing is refused:
+// collector work is unmetered, so a host that runs untrusted scripts must
+// attach (or declare) the context it calls them with. Script code itself
+// never leaves the budget at <= 0 (every check traps on remaining <= cost
+// before subtracting), so only collection work gets here. INT64_MAX (= unset)
+// is never exhausted. The host API gc_collect() below is never metered.
+static bool collect_budget_exhausted(const GcRuntime* r) {
+    const context_t* ctx = metered_ctx(r);
+    return ctx && ctx->budget_remaining <= 0;
+}
+
+// Charge the metered context's execution budget for collection work done on
 // behalf of a script native (live objects + root slots + trace candidates —
 // e.g. every element of every i64 array store). Saturates at 0; the JIT's
-// next budget check then traps BudgetExceeded. INT64_MAX (= unset) stays huge.
+// next budget check then traps BudgetExceeded (the interpreter re-checks
+// right after the native returns), and further script collections are
+// refused (collect_budget_exhausted). INT64_MAX (= unset) stays huge.
 static void charge_collect_work(GcRuntime* r) {
-    // The attached context, else the context an in-context worker thread
-    // declared it is running (ext_thread sets tls_worker_context), so a
-    // thread_spawn worker's collect loop is metered too.
-    context_t* ctx = r->attached_ctx ? r->attached_ctx : tls_worker_context;
+    context_t* ctx = metered_ctx(r);
     if (!ctx) return;
     const int64_t work = int64_t(std::min<size_t>(r->heap.stats().last_collect_work,
                                                   size_t(INT64_MAX)));
@@ -333,9 +363,11 @@ static int64_t alloc_impl(GcRuntime* r, int64_t size, bool script, bool pin) {
     // capture-is-a-GC-object follow-up (sema-typed RefMap at alloc time).
     // Collect-then-alloc (see the comment above): close the auto-collect window
     // between alloc and the first rooted store. threshold == 0 disables auto.
+    // A script allocation skips the auto-collect once the metered budget is
+    // exhausted (RC58): the allocation itself still proceeds.
     if (r->threshold > 0 &&
         int64_t(r->heap.stats().live_objects) >= std::max(r->threshold, r->next_collect_at) &&
-        (!script || script_collect_allowed(r))) {
+        (!script || (script_collect_allowed(r) && !collect_budget_exhausted(r)))) {
         r->heap.collect();
         after_collect(r);
         if (script) charge_collect_work(r);
@@ -610,6 +642,9 @@ static int64_t n_gc_collect() {
     // FAIL-SAFE: an unattached heap holding precisely-rooted envs has no
     // visible roots for them; refuse rather than sweep live envs.
     if (!script_collect_allowed(r)) return 0;
+    // RC58: no unmetered collector work once the budget is exhausted (see
+    // collect_budget_exhausted). Refused -> 0 freed, nothing walked.
+    if (collect_budget_exhausted(r)) return 0;
     int64_t freed = gc_collect();
     charge_collect_work(r);
     return freed;

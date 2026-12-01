@@ -4,9 +4,10 @@
 // fuzz_lexer stops at the parser and fuzz_em_loader starts from bytes, so the
 // largest script-reachable surface - sema, the host globals layout, lowering
 // and the backend emitter - had no fuzz harness. This one feeds arbitrary
-// bytes as source through lex -> parse -> sema (string/array/math natives) ->
-// compute_host_globals_layout / register_host_globals -> compile_func for
-// every function. Nothing is finalized or called: CompiledFn::bytes is only
+// bytes as source through lex -> parse -> sema (string/array/math natives,
+// qualified host slots) -> compute_host_globals_layout / register_host_globals
+// -> compile_func for every function, configured as the hosts compile (context
+// register, safe_defaults guards, trap stub, fn-reference allowlist). Nothing is finalized or called: CompiledFn::bytes is only
 // produced, never mapped executable. Every input must end in a clean
 // diagnostic (lex/parse/sema error, a refused layout, an empty compile, or a
 // std::exception such as safety::DepthLimitExceeded) - never a crash.
@@ -26,7 +27,7 @@
 #include "../src/codegen.hpp"
 #include "../src/dispatch_table.hpp"
 #include "../src/lexer.hpp"
-#include "../src/lifecycle.hpp"   // compute_host_globals_layout, register_host_globals
+#include "../src/lifecycle.hpp"   // assign_script_slots, compute_host_globals_layout, register_host_globals
 #include "../src/parser.hpp"
 #include "../src/safety.hpp"
 #include "../src/sema.hpp"
@@ -88,6 +89,11 @@ struct Job {
 
 std::atomic<long> g_fns_emitted{0};
 
+// A non-null trap stub, as every host sets (ember_cli_trap): with it the
+// emitters produce the guard paths hosts compile (budget / depth / bounds /
+// call-target traps). Nothing is ever executed, so it is never called.
+void fuzz_compile_trap_stub_never_called() {}
+
 // Full compile, no execution. Every failure mode short of a crash is a clean
 // rejection, so the return value is not interesting to the fuzzer.
 void compile_no_exec(const Job& job) {
@@ -100,9 +106,10 @@ void compile_no_exec(const Job& job) {
         if (!pr.ok) return;
         Program prog = std::move(pr.program);
 
-        std::unordered_map<std::string, int> slots;
-        int si = 0;
-        for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si; ++si; }
+        // Qualified keys (`Ns::f` / `f` never share one) exactly as every
+        // host builds them (RV26/TC51): bare-name keys made sema reject every
+        // namespaced program, so namespaced code never reached the emitter.
+        std::unordered_map<std::string, int> slots = assign_script_slots(prog);
 
         std::unordered_map<std::string, NativeSig> natives;
         ext_string::register_natives(natives);
@@ -136,6 +143,18 @@ void compile_no_exec(const Job& job) {
         ctx.natives = &natives;
         ctx.script_slots = &slots;
         ctx.structs = &layouts;
+        // The host configuration (ember_cli's run path, RV25): the context
+        // register (without it every function with try/catch/throw fails to
+        // compile, so try lowering was never fuzzed), safe_defaults (budget +
+        // depth guards), a trap stub and the fn-reference allowlist (the
+        // call-target guards), all baked by address into bytes that are never
+        // run.
+        ctx.trap_stub = reinterpret_cast<void*>(&fuzz_compile_trap_stub_never_called);
+        ctx.use_context_reg = true;
+        ctx.safe_defaults();
+        std::vector<uint8_t> fn_allowlist = build_fn_allowlist(slots, int(slots.size()));
+        ctx.fn_allowlist_base = int64_t(reinterpret_cast<uintptr_t>(fn_allowlist.data()));
+        ctx.fn_slot_count = int64_t(slots.size());
         for (auto& fn : prog.funcs) {
             CompiledFn cf = compile_func(fn, ctx);
             // bytes only: never finalized, never executed

@@ -1,6 +1,8 @@
-// Expected diagnostic: "coroutine_start: the coroutine body must be ...".
-// (No expect-error line: tests/run_lang_tests.sh checks sema_invalid_* with
-// sema_check, which registers no coroutine natives.)
+// expect-error: coroutine_start: the coroutine body must be
+// expect-error: (got fn)
+// expect-error-count: 1
+// (Both runners resolve coroutine_start: ember_cli and sema_check register
+// the coroutine natives, so the shape rule itself is pinned.)
 // Security round 2 (RC52 / K5): a bare `fn` value has no known signature, so
 // it cannot be proven to be fn() -> i64 or fn(i64) -> i64.
 fn r(a: i64) -> i64 { yield a; return 0; }

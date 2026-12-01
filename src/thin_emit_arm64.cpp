@@ -219,6 +219,17 @@ struct EmitCtx {
     // (The prologue/epilogue's own x20 save slot is written directly, not
     // through these helpers, but plan_frame grows frame_total to cover it
     // and the prologue/epilogue check its span here too: R2-1 / RC51.)
+    // The x20 save slot itself lies INSIDE [-frame_total, 0), so this check
+    // does not keep data accesses off it. For loaded IR that is the
+    // loader's job (validate_thin_function rejects any modelled frame
+    // access overlapping [rbx_save_offset, +8), RC51 / RX2(b), round 3), and
+    // the Darwin host->JIT thunks restore the host's x20 regardless (RX3).
+    // KNOWN GAP (RV10): an address-producing op on the frame base (FieldAddr
+    // / frame-based IndexAddr: x29 + frame_off + field_off, materialized
+    // without any check) can still yield a pointer to the slot, or to the
+    // saved x29/x30, for a later StoreAddr / computed load. That needs a
+    // typed provenance verifier for loaded IR (an open design decision), not
+    // another span check here.
     void check_frame_span(int64_t off, int64_t span, const char* what) const {
         if (span < 0 || off >= 0 || off + span > 0 || off < -int64_t(frame_total))
             throw std::runtime_error(
@@ -552,6 +563,38 @@ struct EmitCtx {
             " in fn '" + thf.name + "' has no frame home and is not live in a "
             "register (refusing to read a stale register)");
     }
+    // RV-arm64loader-5 (round 3b): an ordinary LoadFrame homes its dst AT
+    // the variable's slot (vregs[dst] = {frame_off, type}), and that slot's
+    // bytes beyond the type's width belong to neighbours: honest lowering
+    // packs a bool / u8 struct field right under the x20 save slot (a bool
+    // at -9 shares a qword with [-8, 0)). load_int_vreg re-normalizes such a
+    // home by its recorded type, but the float and pair reloads read the
+    // home raw (8 bytes, or 4 for an f32), so a narrow-int home reused as an
+    // f64 or as a pair word exposed up to 7 bytes of the caller's x20. A raw
+    // reload may only read a home whose recorded type is at least that wide;
+    // anything narrower is a type confusion in the IR and fails closed.
+    // (Widths: plain int / bool by prim; a float by prim; a pair, handle,
+    // array, struct-named or untyped value is a full word.)
+    static int32_t home_value_bytes(const Type* t) {
+        if (!t || t->is_slice || t->is_lambda || t->array_len != 0 ||
+            !t->struct_name.empty() || t->is_fn_handle) return 8;
+        switch (t->prim) {
+        case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+        case Prim::I16: case Prim::U16: return 2;
+        case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+        default: return 8;
+        }
+    }
+    void require_raw_home_bytes(VReg v, const Type* home_ty, int32_t read_bytes,
+                                const char* what) const {
+        if (home_value_bytes(home_ty) >= read_bytes) return;
+        throw std::runtime_error(
+            std::string("emit_arm64: ") + what + " reload of vreg v" + std::to_string(v) +
+            " in fn '" + thf.name + "' reads " + std::to_string(read_bytes) +
+            " raw bytes from a home holding a " + std::to_string(home_value_bytes(home_ty)) +
+            "-byte " + (home_ty ? home_ty->to_string() : std::string("value")) +
+            " (the rest of the slot is neighbouring frame data)");
+    }
     // Load a scalar int VReg's value into x9. Priority: frame slot (with
     // normalize) > x9_vreg (defined into x9 by the previous instruction).
     // Anything else FAILS CLOSED: the old best-effort "trust x9" fallback
@@ -583,6 +626,7 @@ struct EmitCtx {
         auto it = vregs.find(v);
         if (it != vregs.end() && it->second.frame_off != 0) {
             bool is_f32 = it->second.type && it->second.type->prim == Prim::F32;
+            require_raw_home_bytes(v, it->second.type, is_f32 ? 4 : 8, "float");
             if (is_f32) frame_load_f32(dst, it->second.frame_off);
             else        frame_load_f64(dst, it->second.frame_off);
             if (dst == ArmVReg::v0) v0_vreg = v;
@@ -679,6 +723,8 @@ struct EmitCtx {
             const int32_t len_off = (it2 != vregs.end() && it2->second.frame_off != 0)
                                     ? it2->second.frame_off : 0;
             if (len_off == 0) fail_unhomed("slice second-word", v + 1);
+            require_raw_home_bytes(v, it->second.type, 8, "pair first-word");
+            require_raw_home_bytes(v + 1, it2->second.type, 8, "pair second-word");
             frame_load64(ptr_reg, it->second.frame_off);
             frame_load64(len_reg, len_off);
             return;
@@ -1829,7 +1875,14 @@ struct EmitCtx {
                 load_int_vreg(a0);             // -> x9
                 e.mov_reg(XReg::x8, XReg::x9);  // x8 = dest ptr
             } else {
-                // dest is a frame slot: x8 = x29 + afo0
+                // dest is a frame slot: x8 = x29 + afo0. The callee writes
+                // the whole returned aggregate there, so its span must lie
+                // in the frame (round 3b: an afo0 of 0 / -1 / near the top,
+                // e.g. a fixed-array return at -8, pointed the callee's
+                // result writes at the saved x29/x30 pair). Same span as
+                // plan_frame's frame_writes model.
+                check_frame_span(afo0, std::max<int32_t>(value_bytes(in.ret_type, structs()), 8),
+                                 "struct-return destination");
                 materialize_frame_addr(XReg::x8, afo0);
             }
             arg_start = 1;  // skip the hidden dest in the real-arg loop
@@ -1888,6 +1941,10 @@ struct EmitCtx {
         if (c.indirect) {
             // >16B: pass a pointer to the struct frame slot as the next GP arg.
             if (gp_idx > 7) fail_stack_args("call arguments", "a >16-byte struct argument's pointer does not fit in x0-x7");
+            // The callee reads (copies) c.byte_size bytes through this
+            // pointer: the source slot must lie in the frame (round 3b; the
+            // HFA / GP-word paths are bounded by the checked frame helpers).
+            check_frame_span(off, c.byte_size, "indirect aggregate argument");
             materialize_frame_addr(kGpArgRegs[gp_idx], off);
             gp_idx += 1;
             return;
@@ -2152,6 +2209,12 @@ struct EmitCtx {
             const int32_t slice_off = in.meta.frame_off;
             const int64_t len = in.meta.len;
             const uint8_t key = uint8_t(in.imm.i);
+            // The XOR loop below writes through x10 (sturb/strb), not the
+            // checked frame helpers: bound the buffer here (RC-16, round 3b).
+            // A legacy form with frame_off == data_temp_off == 0 made x10 =
+            // x29 and decrypted module-chosen bytes over the saved x29/x30
+            // pair. Mirrors emit_x64's `data_off >= 0` throw (len 0 too).
+            check_frame_span(data_off, len < 0 ? 0 : len, "string decrypt buffer");
             // x11 = enc source = rodata base + addend (the literal-pool cell;
             // already absolute after JIT patching — do NOT re-absolute-ize).
             e.ldr_literal_ptr(XReg::x11, AbsFixup::FunctionRodataBase, in.meta.addend);

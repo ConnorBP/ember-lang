@@ -331,7 +331,7 @@ Write your own passes — see `examples/custom_pass/` and `docs/PASS_AUTHORING.m
 ```
 ember run <file.ember> [--fn NAME] [--dump] [--emit-em OUT.em] [--passes P1,P2,...] [--tick ...]
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
-ember test [dir]                        # run every .ember file in <dir>
+ember test [dir] [--trust-test-flags]   # run every .ember file in <dir> (a `// flags: --ffi` header needs the flag)
 ember run --load-em <file.em> [--fn NAME]   # run a pre-compiled .em bundle
 ember bundle <file.ember> <output.exe> [--fn NAME]   # bundle into standalone exe
 ember pipe <config.pipe>                # dataflow pipeline: load N .em modules, stream i64s
@@ -417,8 +417,8 @@ ember_cli run script.ember --dump
 # Microbenchmark:
 ember_cli bench script.ember --iters 10000
 
-# Native test runner:
-ember_cli test tests/lang
+# Native test runner (--trust-test-flags: honour a file's `// flags: --ffi`):
+ember_cli test tests/lang --trust-test-flags
 
 # Bundle into standalone exe:
 ember_cli bundle my_script.ember my_app.exe

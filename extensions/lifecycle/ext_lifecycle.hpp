@@ -107,4 +107,26 @@ TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
 int64_t lifecycle_tick_keyed(ModuleInstance& inst, context_t& ctx,
                              const DispatchKeyAdapter& adapter);
 
+// TESTING SEAM (round 3, RV21): the tick's accounting with the per-routine
+// keyed call supplied by the caller. lifecycle_tick_keyed_ex is exactly this
+// with a call that forwards to ember_call_keyed_i64_by_slot (engine.hpp). It
+// exists so the handle-range refusal and the ran / trapped / failed /
+// first_trap accounting can be executed on targets without keyed execution
+// (where the engine refuses every slot before entry). `call` receives only
+// handles that passed the range check, as a uint32_t logical slot. A null
+// `call` counts every routine as failed. Production hosts call
+// lifecycle_tick_keyed_ex.
+struct KeyedSlotOutcome {
+    bool       ok = false;       // entered + returned normally (value valid)
+    bool       trapped = false;  // entered + trapped
+    int64_t    value = 0;
+    TrapReason trap = TrapReason::None;
+};
+using KeyedSlotCallFn = KeyedSlotOutcome (*)(ModuleInstance& inst, uint32_t logical_slot,
+                                             context_t& ctx, int64_t arg,
+                                             const DispatchKeyAdapter& adapter, void* user);
+TickResult lifecycle_tick_keyed_with(ModuleInstance& inst, context_t& ctx,
+                                     const DispatchKeyAdapter& adapter,
+                                     KeyedSlotCallFn call, void* user);
+
 } // namespace ember::ext_lifecycle

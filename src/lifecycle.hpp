@@ -27,6 +27,11 @@
 #include "ast.hpp"        // Program, FuncDecl, Annotation, Type, GlobalDecl, ArrayLit
 #include "sema.hpp"       // StructLayoutTable
 #include "globals.hpp"    // global_value_bytes (the initializer's sizing rule, TC6)
+#include "context.hpp"    // DEFAULT_MAX_CALL_DEPTH (host_stack_depth_limit)
+#include "safety.hpp"     // safety::stack_headroom_bytes (host_stack_depth_limit)
+#include "thin_ir.hpp"    // THIN_MAX_FRAME_BYTES (kHostScriptFrameBoundBytes)
+#include <climits>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -393,6 +398,45 @@ inline bool register_host_globals(const Program& prog, const HostGlobalsLayout& 
         if (!g.ns.empty() && !put(qn)) return false;
     }
     return true;
+}
+
+// ─── Script call stacks vs context_t::max_call_depth (FX17 / RC54) ─────────
+//
+// The only runtime guard against script recursion is the call-depth counter
+// (context_t::max_call_depth). Every backend caps one function's frame at
+// THIN_MAX_FRAME_BYTES, so the native stack a script call runs on must hold
+// max_call_depth such frames (plus call overhead and room for natives), or
+// deep recursion overruns the stack (SIGSEGV / access violation in the HOST)
+// before the StackOverflow depth trap fires. A process main thread (8 MiB on
+// macOS/Linux, 1 MiB on Windows) holds only ~60 / ~5 worst-case frames, far
+// below DEFAULT_MAX_CALL_DEPTH (512). EMBEDDER REQUIREMENT
+// (docs/spec/SAFETY_AND_SANDBOX.md §4): either run script calls on a thread
+// whose stack is at least host_script_stack_bytes(max_call_depth), or set
+// max_call_depth to host_stack_depth_limit() on the thread that makes the
+// call (it reads that thread's real remaining stack).
+inline constexpr size_t kHostScriptFrameBoundBytes =
+    size_t(THIN_MAX_FRAME_BYTES) + (size_t(4) << 10);   // frame + call overhead
+inline constexpr size_t kHostNativeReserveBytes = size_t(256) << 10;   // natives, trap path
+
+// A stack that holds `depth` worst-case script frames plus 16 MiB for the
+// host's own frames, natives and the frontend's recursion (reserve it lazily
+// committed: pthread_attr_setstacksize / CreateThread's reservation).
+inline constexpr size_t host_script_stack_bytes(int32_t depth) {
+    return size_t(depth > 0 ? depth : 0) * kHostScriptFrameBoundBytes + (size_t(16) << 20);
+}
+
+// The largest call depth (<= want) the CURRENT thread's remaining stack can
+// hold at the worst-case frame size, keeping kHostNativeReserveBytes for
+// natives. Never below 2, so the entry frame itself can always run. When the
+// thread's stack bounds are unknown (a coroutine / private stack, or a
+// platform without a bounds query) `want` is returned unchanged.
+inline int32_t host_stack_depth_limit(int32_t want = DEFAULT_MAX_CALL_DEPTH) {
+    const size_t head = safety::stack_headroom_bytes();
+    if (head == SIZE_MAX) return want;
+    size_t frames = head > kHostNativeReserveBytes
+                        ? (head - kHostNativeReserveBytes) / kHostScriptFrameBoundBytes : 0;
+    if (frames < 2) frames = 2;
+    return frames < size_t(want) ? int32_t(frames) : want;
 }
 
 } // namespace ember

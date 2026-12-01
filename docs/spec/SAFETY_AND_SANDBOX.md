@@ -145,10 +145,31 @@ sets 0 or a host-sized value at startup (`BINDING_API.md`).
   R18):** garbage-collection work a script triggers through a native
   (`gc_collect`, or the collect-before-alloc of `gc_new` / a GC lambda env)
   IS charged: `ext_gc` subtracts the collection's work (live objects + root
-  slots + trace candidates) from the attached context's `budget_remaining`,
-  saturating at 0, so the next budget check (function entry or loop back-edge)
-  traps `BudgetExceeded`. Collection work by itself never traps mid-native,
-  so straight-line code after the native runs until that next check. This is a coarse
+  slots + trace candidates) from the METERED context's `budget_remaining`,
+  saturating at 0. The metered context is the one GC-attached on the calling
+  thread (`gc_attach_context`), else `ember::tls_worker_context` (a
+  `thread_spawn` worker's context, in-context or keyed, or one a host
+  declared for metering only). On the JIT backends the next budget check (function entry
+  or loop back-edge) traps `BudgetExceeded`; collection work never traps
+  mid-native there, so straight-line code after the native runs until that
+  check. The ThinIR interpreter (WASM) re-checks right after a native returns
+  and traps `BudgetExceeded` there when the native left the budget at
+  `<= 0`. **Round 3 (RC58):** once `budget_remaining <= 0`, `ext_gc` REFUSES
+  further script collections: `gc_collect()` returns 0 without walking
+  anything and the collect-before-alloc is skipped (the allocation still
+  proceeds). With a metered context, collector work done for a script is
+  therefore bounded, per budget refill, by its budget plus the one cycle that
+  crossed zero. **With no metered context** (no attachment on that thread and
+  no `tls_worker_context`) script collections are neither charged nor
+  refused: collector work is unmetered, so a host running untrusted scripts
+  must attach (or at least declare) the context it calls them with.
+  `ember_cli` does so on every script-running path (round 3b: `pipe`, `live`
+  and `run --load-em` used to run collections unmetered). Code with no
+  budget checks at all (a raw `.em` built without context-register guards)
+  never traps, so once collection work has used up its per-call budget its
+  later collections are refused and its heap grows until the RSS failsafe. The host API
+  `ext_gc::gc_collect()` is never metered. See `MEMORY_AND_GC.md`
+  ("Collection is budget-metered"). This is a coarse
   static cost model, not a cycle or exact instruction count. The charge
   saturates at `INT32_MAX` via `cost_add`; a large legal function can never
   truncate into a negative or small `imm32` charge.
@@ -244,6 +265,41 @@ sets 0 or a host-sized value at startup (`BINDING_API.md`).
   try to guarantee correctness if the depth limit itself is set
   absurdly high relative to actual stack size - that's a host
   misconfiguration, not an ember bug).
+- **Embedder requirement: the stack must hold `max_call_depth` frames
+  (FX17/RC54).** The depth counter bounds the NUMBER of nested calls, not
+  their bytes. Every backend caps one function's frame at
+  `THIN_MAX_FRAME_BYTES` (128 KiB), so one script frame plus call overhead
+  can take up to `kHostScriptFrameBoundBytes` (132 KiB, `src/lifecycle.hpp`).
+  A process main thread holds only ~60 such frames on 8 MiB (macOS/Linux)
+  and ~5 on 1 MiB (Windows), far below `DEFAULT_MAX_CALL_DEPTH` (512): a
+  script recursing with large frames then overruns the native stack and the
+  HOST dies (SIGSEGV / access violation) before the StackOverflow trap. A
+  host that runs untrusted scripts must therefore do one of:
+  1. run script calls on a thread whose stack is at least
+     `host_script_stack_bytes(max_call_depth)` (`ember_cli` runs its whole
+     command, and its `--tick` loop, on such a lazily committed stack: 512
+     frames ≈ 66 MiB + 16 MiB reserve; `game_host` runs its whole host on
+     one too); or
+  2. set `max_call_depth = host_stack_depth_limit()` on the thread that
+     makes the call, right before it (it reads that thread's real remaining
+     stack, keeps 256 KiB for natives, and never returns less than 2).
+     `game_host` also does this before every call as the fallback for when
+     its big-stack thread cannot be created; on its own, on an 8 MiB main
+     thread, it cuts the depth from 512 to ~57, so ordinary small-frame
+     recursion deeper than that traps (R3-1).
+  The worst-case bound is pessimistic (typical frames are tiny), so option 2
+  on a small thread (a DAW's audio thread, 512 KiB-1 MiB) cuts the depth to
+  a handful of calls; a byte-based prologue stack check (TC43, a
+  `context_t::stack_limit` field) is the planned general fix. Coroutine and
+  `thread_spawn` bodies run on a fixed 64 MiB lazily committed stack
+  reservation (`ext_coroutine` / `ext_thread`), not one sized from
+  `max_call_depth`; their depth is clamped to what that reservation holds at
+  the worst-case frame bound (`THIN_MAX_FRAME_BYTES` + 4 KiB = 132 KiB per
+  call, 256 KiB kept for natives): at most (64 MiB - 256 KiB) / 132 KiB =
+  494 frames, below the default 512 (a coroutine counts from its entry
+  depth). Raw guard-free code
+  (`ember bundle`, raw `.em` records) has no depth check at all and is
+  trusted by definition.
 - **Exhaustion behavior**: same shared-trap/non-local-unwind pattern
   as Section 3. A non-local trap necessarily skips decrement instructions
   on abandoned frames. Before a later outer entry, the host must call
@@ -298,6 +354,18 @@ Summary of the safety-relevant policy decisions:
   already expressible today by registering the sensitive natives on a
   separate `engine_t` instance used only for the trusted module's
   compilation, no new mechanism required (YAGNI).
+- **Who grants it: the operator, never the script.** `PERM_FFI` unlocks
+  more than I/O: it also gates `call_raw`, `make_executable` and
+  `free_executable_ptr`, i.e. running raw native code. A host must derive it
+  from its own configuration (`ember_cli run --ffi`, `ember bundle
+  --permissions ffi`), never from script or file content. `ember test`
+  reads per-file directives (`// flags: --ffi`), so it honours that
+  permission-widening header only when the operator passes
+  `--trust-test-flags` (RV16); without it such a file is reported `not ok`
+  and is not run. Non-widening directives (`// flags: --gc-env`,
+  `// expect-trap:`) stay automatic. `tests/run_lang_tests.sh` honours the
+  header unconditionally because it only ever runs the repository's own
+  `tests/lang` corpus, the same trust level as the script itself.
 - **Unregistered function name called from script**: ordinary compile
   error ("unknown function"), unrelated to permissions - not to be
   confused with a permission failure in error messages (different
@@ -370,9 +438,15 @@ gets two guards, one at each layer:
 > `CodeGenCtx` (no allowlist) no guard is emitted and the indirect call
 > indexes the dispatch table with the unvalidated handle** — the script, not
 > the host, decides whether `&f` / `fn` values appear, so a host compiling
-> untrusted source must always configure the allowlist (`ember_cli` and the
-> `.em` loader do). The type-level rule is the compile-time first line; the
-> configured bitset guard is the runtime last line.
+> untrusted source must always configure the allowlist (`ember_cli`, the
+> `.em` loader, `ember_wasm`, `game_host`, `vst_dsp_harness` and the VST3
+> processor do). The type-level rule is the compile-time first line; the
+> configured bitset guard is the runtime last line. The two paths that
+> serialize native code for ANOTHER process (`ember_cli emit-em` raw records
+> and `ember bundle`) deliberately leave it unset: the guard bakes the
+> allowlist's process-local address, which has no relocation, so their raw
+> (trusted, guard-free) code carries no call-target guard. A v5 IR record
+> is re-emitted by the loading process with that process's own allowlist.
 
 `BadCallTarget` is a `TrapReason` (`src/context.hpp`) routed through the
 same shared unwind as every other trap (Section 7 / Section 2). The allowlist

@@ -1,6 +1,8 @@
 // valid_fix2_hosts_flags_ffi - TC85: a `// flags: --ffi` header makes
-// `ember test` grant PERM_FFI for this file only. print_i64 needs it: without
-// the grant this file is a sema error (exit 2, not the expected 7).
+// `ember test --trust-test-flags` grant PERM_FFI for this file only (RV16:
+// without the operator's --trust-test-flags the file is reported `not ok`
+// and not run). print_i64 needs it: without the grant this file is a sema
+// error (exit 2, not the expected 7).
 // flags: --ffi
 // expect: 7
 fn main() -> i64 {

@@ -1644,6 +1644,20 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                         ic.ectx->call_depth--;
                     NativeCallResult ncr = call_native_typed(sig.fn_ptr, sig,
                                                              avals.data(), avals.size());
+                    // RC58 (round 3): a native that charges work to the
+                    // budget (ext_gc collection metering) saturates it at 0.
+                    // Script code never leaves it <= 0 (every budget check
+                    // traps on remaining <= cost before subtracting), so <= 0
+                    // here means the native's work exhausted it: trap now
+                    // instead of letting straight-line code after the native
+                    // run on until the next entry / back-edge check. The JIT
+                    // backends trap at that next check; ext_gc additionally
+                    // refuses further collections once the budget is gone.
+                    if (ic.ectx && ic.ctx.emit_budget_checks &&
+                        ic.ectx->budget_remaining <= 0) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
+                            "budget exceeded (work charged by native '" + name + "')");
+                    }
                     // place the result
                     if (in.dst != 0 && !ret_struct) {
                         if (in.ret_type && in.ret_type->is_float()) {

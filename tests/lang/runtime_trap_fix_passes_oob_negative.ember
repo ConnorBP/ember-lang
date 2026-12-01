@@ -1,5 +1,6 @@
 // runtime_trap_fix_passes_oob_negative — F105: a negative runtime index
 // (0 - 1 through a parameter) must trap cleanly, never read below the array.
+// expect-trap: bounds check
 fn ld(i: i64) -> i64 {
     let a: i64[3] = [1, 2, 3];
     return a[i];

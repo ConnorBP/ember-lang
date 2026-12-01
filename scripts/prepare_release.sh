@@ -22,7 +22,7 @@
 #   - Clean git tree (thirdparty/vst3sdk excluded; its state is recorded in the
 #     release notes)
 #   - ctest passes (same exclusions as CI)
-#   - `ember_cli test tests/lang` passes (summary line "... passed, 0 failed")
+#   - `ember_cli test tests/lang --trust-test-flags` passes (summary line "... passed, 0 failed")
 #   - Validation returns 177
 
 set -euo pipefail
@@ -101,7 +101,7 @@ echo "  OK: ctest: $CTEST_SUMMARY"
 # Lang tests (ember_cli exits non-zero on any failure; also anchor the summary
 # line so "10 failed" can never read as "0 failed")
 echo "  Running lang tests..."
-if ! LANG_OUT=$(cd buildt && ./ember_cli.exe test ../tests/lang 2>&1 | tr -d '\r'); then
+if ! LANG_OUT=$(cd buildt && ./ember_cli.exe test ../tests/lang --trust-test-flags 2>&1 | tr -d '\r'); then
     echo "FAIL: lang tests have failures"
     echo "$LANG_OUT" | grep -E '^not ok' | head -40 || true
     echo "$LANG_OUT" | tail -5

@@ -157,12 +157,28 @@ bool try_eval_const_f32(const Expr& e, float& out);
 bool try_eval_const_f64(const Expr& e, double& out);
 bool try_eval_const_bool(const Expr& e, bool& out);
 
+// Compile-time work limits of sema's whole-program pre-passes. Hosts never
+// need to pass this: the defaults ARE the fail-closed limits. A zero field
+// keeps its default; tests set a small value to drive the limit path with a
+// small program (RV-frontend-0).
+struct SemaLimits {
+    // Metered step budget of the slice borrow/retain pre-pass (0 = default:
+    // the larger of 2^23 steps and 64 steps per AST node of the program's
+    // functions; see compute_borrow_retain in sema.cpp). A program needing
+    // more is a compile error naming the limit.
+    uint64_t borrow_retain_steps = 0;
+};
+
 struct SemaResult {
     bool ok = true;
     std::vector<SemaError> errors;
     std::vector<SemaError> warnings;  // non-fatal: deprecations, etc. (the CLI prints these)
     // resolved per-function: native calls and script-call slots are stamped
     // onto the AST CallExpr nodes (is_native/native_fn/script_slot) by sema.
+    // Diagnostics (RV-frontend-0): the metered steps the slice borrow/retain
+    // pre-pass spent, and the budget it ran under.
+    uint64_t borrow_retain_steps = 0;
+    uint64_t borrow_retain_budget = 0;
 };
 
 // Run sema over a program. `natives` is the host-registered native table
@@ -170,12 +186,14 @@ struct SemaResult {
 // `script_fns` is filled with name->slot mapping for script-to-script calls.
 // `overloads` is the operator-overload table (vec3_add, mat4_mul, etc.).
 // `structs` is the struct-layout table (build_struct_layouts above).
+// `limits` (optional) overrides the pre-pass work limits (SemaLimits above).
 SemaResult sema(Program& prog,
                 const std::unordered_map<std::string, NativeSig>& natives,
                 const std::unordered_map<std::string, int>& script_slots,
                 uint32_t module_permissions,
                 const OpOverloadTable* overloads = nullptr,
                 const StructLayoutTable* structs = nullptr,
-                const ModuleExportTable* module_exports = nullptr);
+                const ModuleExportTable* module_exports = nullptr,
+                const SemaLimits* limits = nullptr);
 
 } // namespace ember

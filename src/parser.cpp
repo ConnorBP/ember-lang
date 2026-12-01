@@ -31,7 +31,10 @@ struct P {
     // the parent's depth.
     int fstring_depth = 0;
     static constexpr int MAX_FSTRING_DEPTH = 8;
-    static constexpr size_t MAX_ELSE_IF_ARMS = 1024;  // else-if chains are parsed iteratively; later passes recurse per arm
+    // else-if chains are parsed iteratively. Sema and thin_lower walk them
+    // iteratively too; the x86 tree-walker (codegen.cpp) still recurses per
+    // arm, so the arm count stays capped for it.
+    static constexpr size_t MAX_ELSE_IF_ARMS = 1024;
     struct DepthGuard {
         int& d; const int max; const Token& tok;
         DepthGuard(int& d_, int max_, const Token& t) : d(d_), max(max_), tok(t) { if (++d > safety::platform_depth_cap(max) || safety::stack_exhausted()) { --d; throw ParseError("recursion depth exceeded (nesting too deep)", t.line, t.col); } }
@@ -1071,7 +1074,9 @@ struct P {
             // but the arms are parsed ITERATIVELY so a long else-if chain does
             // not consume the parser's recursion-depth budget (it used to hit
             // the nesting limit at a few hundred arms). The arm count is
-            // still capped: every later pass walks the chain recursively.
+            // still capped (MAX_ELSE_IF_ARMS): sema and thin_lower follow the
+            // chain iteratively, but the x86 tree-walker (codegen.cpp) still
+            // recurses once per arm.
             adv();
             auto s = std::make_unique<IfStmt>();
             s->loc = loc(t);

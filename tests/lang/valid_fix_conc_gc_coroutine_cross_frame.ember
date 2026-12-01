@@ -1,6 +1,8 @@
 // expect: 13
+// flags: --gc-env
 // conc F36/F46/F60/F62 (meaningful under --gc-env; run that way by
-// tests/conc_fix_regression_test.cpp [E]): coroutine switches did not isolate
+// tests/conc_fix_regression_test.cpp [E], and by `ember test` /
+// tests/run_lang_tests.sh through the flags line above): coroutine switches did not isolate
 // the GC shadow-stack head. Resumed first from a nested frame and finished
 // from main, the coroutine's epilogue left the head on starter()'s dead frame
 // record: the next collect walked dead stack (SIGSEGV) or a self-linked

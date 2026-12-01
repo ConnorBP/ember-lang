@@ -56,6 +56,17 @@ void put_type(std::vector<uint8_t>& o, const Type* t) {
     if (!t) return;
     std::ostringstream ss;
     emit_type(ss, *t);
+    if (ss.fail()) {
+        // emit_type refuses a type it cannot encode (a lambda, CX-25) and
+        // writes nothing. serialize_thin_function refuses lambda-typed
+        // functions first (fn_has_lambda_type); should one get here anyway,
+        // write a type header parse_type deterministically rejects (prim
+        // 0xFF is out of range) instead of leaving has_type=1 with no type
+        // bytes for the reader to misparse.
+        const uint8_t bad[8] = {0xFF, 0, 0, 0, 0, 0, 0, 0};
+        o.insert(o.end(), bad, bad + 8);
+        return;
+    }
     std::string s = ss.str();
     o.insert(o.end(), s.begin(), s.end());
 }
@@ -209,6 +220,42 @@ void ser_type(std::vector<uint8_t>& o, const Type* t) {
     put_type(o, t);
 }
 
+// FX25(b) (round 3): the canonical type codec (em_type_codec) has no lambda
+// encoding. A lambda type carries a recorded signature but is not a fn
+// handle, so emit_type wrote has_recorded_sig without is_fn_handle and the
+// reader rejected the blob ("inconsistent canonical type: recorded
+// signature requires function handle"). One such function made the whole v5
+// trial load of `ember emit-em` fail, so every function of the module
+// shipped as raw native v3 code. Lambda values are not portable in a .em
+// (their env is a frame-local allocation), so refuse the FUNCTION here with a
+// clear reason instead: emit-em keeps just that function as raw code and the
+// rest of the module ships as (metered) IR. This covers lambda-typed IR
+// VALUES only (RV-arm64loader-6, round 3b): a function whose DECLARED
+// signature has a lambda parameter / return still fails em_writer's
+// validate_signature (the codec now says "lambda types are not
+// serializable", CX-25), so emit-em of such a module fails as a whole.
+bool type_has_lambda(const Type* t, int depth = 0) {
+    if (!t || depth > 64) return false;
+    if (t->is_lambda) return true;
+    if (type_has_lambda(t->elem.get(), depth + 1)) return true;
+    if (type_has_lambda(t->recorded_ret.get(), depth + 1)) return true;
+    for (const auto& p : t->recorded_params)
+        if (type_has_lambda(p.get(), depth + 1)) return true;
+    return false;
+}
+bool fn_has_lambda_type(const ThinFunction& thf) {
+    if (type_has_lambda(thf.ret_type)) return true;
+    for (const auto& p : thf.frame.params)
+        if (type_has_lambda(p.ty)) return true;
+    for (const auto& b : thf.blocks)
+        for (const auto& in : b.instrs) {
+            if (type_has_lambda(in.meta.type) || type_has_lambda(in.ret_type)) return true;
+            for (const Type* at : in.arg_types)
+                if (type_has_lambda(at)) return true;
+        }
+    return false;
+}
+
 // Compute max_vreg via the CENTRAL enumeration (compute_central_max_vreg in
 // thin_ir_mutation.cpp), which includes implicit dst+1 slice/lambda pair
 // results, call args, and terminator cond/ret. The serializer declares this
@@ -225,6 +272,11 @@ void ser_type(std::vector<uint8_t>& o, const Type* t) {
 bool serialize_thin_function(const ThinFunction& thf, std::vector<uint8_t>& out,
                              std::string* err) {
     out.clear();
+    if (fn_has_lambda_type(thf)) {
+        if (err) *err = "thin_ir_ser: a lambda-typed value is not portable in a .em module "
+                        "(the canonical type codec has no lambda encoding)";
+        return false;
+    }
 
     // Header
     put_u32(out, IR_BLOB_MAGIC);
@@ -696,26 +748,52 @@ bool deserialize_thin_function(const uint8_t*& cur, const uint8_t* end,
 //                         [-8, +8) and overwrites [rbp+0] and [rbp+8])
 //   - off >= -frame_size (the span low end is within the allocated frame — a
 //                         write below the frame is a below-rsp write into
-//                         unallocated stack, a DoS. Applied only when
-//                         frame_size > 0: frame_size == 0 is the hand-crafted
-//                         leaf-with-no-frame case pinned by thin_ir_ser_test
-//                         case A3, where there is no allocated frame to bound
-//                         the low end and only the below-rbp check applies.)
+//                         unallocated stack, a DoS.) frame_size == 0 is the
+//                         hand-crafted leaf-with-no-frame case pinned by
+//                         thin_ir_ser_test case A3: it still carries the
+//                         rbx/x20 save slot, which the emitters place in the
+//                         first 16-byte frame unit (emit_arm64's plan_frame
+//                         grows frame_total to round16(-rbx_save_offset)).
+//                         For frame_size == 0 the low end is therefore
+//                         -16, not unbounded (RC51 / RX2(a), round 3: the old
+//                         rule skipped the bound and accepted rbx_save_offset
+//                         -1048576 with frame_size 0, i.e. a callee-saved
+//                         register spill 1 MiB below the stack pointer).
 // All arithmetic is done in int64_t so an attacker-controlled offset/span
 // cannot overflow int32 and bypass the bounds (the MAINTENANCE_LOG's
 // "overflow-safe offset/span helpers" requirement).
 //
-// Only rbx_save_offset still uses this helper (it is the one frame-plan write
-// a frame_size == 0 leaf legitimately carries, and it is separately capped at
-// -1MB). struct_ret_ptr_offset and params[].off use the always-bounded
-// instr_frame_span_ok below: with frame_size == 0 this helper put no lower
-// bound on the offset, so a param spill could target any address below rbp.
+// Only rbx_save_offset uses this helper (it is the one frame-plan write a
+// frame_size == 0 leaf legitimately carries). struct_ret_ptr_offset and
+// params[].off use the always-bounded instr_frame_span_ok below: a param
+// spill needs an allocated frame.
 static bool frame_plan_span_ok(int64_t off, int64_t span, int32_t frame_size) {
     if (off >= 0) return false;            // off must be rbp-negative
     int64_t end = off + span;              // overflow-safe in int64
     if (end > 0) return false;             // full span must stay below rbp
-    if (frame_size > 0 && off < -int64_t(frame_size)) return false;  // within frame
+    // within frame; a frameless leaf (frame_size 0) gets one 16-byte unit.
+    const int64_t low = (frame_size > 0) ? int64_t(frame_size) : int64_t(16);
+    if (off < -low) return false;
     return true;
+}
+
+// RC51 / RV10 / RX2(b), round 3: the prologue spills a callee-saved register
+// (rbx on x86-64, x20 on AArch64) to [fp + rbx_save_offset, +8) and the
+// epilogue (and the x86 catch path) reloads it from there. That slot lies
+// INSIDE [-frame_size, 0), so the span checks alone accepted an IR data
+// access to it: a StoreFrame / def spill / CopyBytes / param spill at
+// rbx_save_offset made the epilogue hand a script-chosen value back to the
+// caller as its callee-saved register (an x20 = 0x4141414141414141 host
+// return was demonstrated through `ember_cli run --load-em`), and a load
+// from it leaked the caller's register. Lowered IR always reserves the slot
+// first (thin_lower: rbx_save_offset = -8, every local / param / GC record
+// below it) and thin_ir_mutation treats it as a barrier region, so no
+// honest access overlaps it. Every frame access the validator models must
+// therefore stay disjoint from [rbx_save_offset, rbx_save_offset + 8).
+// A zero-length span touches nothing.
+static bool overlaps_save_slot(int64_t off, int64_t span, int64_t save_off) {
+    if (span <= 0) return false;
+    return off < save_off + 8 && save_off < off + span;  // int64: no overflow
 }
 
 // ─── instr-level rbp-relative full-span validation (Finding C residual) ───
@@ -752,6 +830,8 @@ static bool frame_plan_span_ok(int64_t off, int64_t span, int32_t frame_size) {
 //                         applied; when frame_size == 0 this rejects every
 //                         non-zero off.)
 // All arithmetic in int64_t (no int32 overflow on attacker-controlled spans).
+// validate_thin_function never calls this directly: its frame_ok lambda adds
+// the rbx/x20 save-slot rule (overlaps_save_slot) on top.
 static bool instr_frame_span_ok(int64_t off, int64_t span, int32_t frame_size) {
     if (off >= 0) return false;            // off must be rbp-negative
     int64_t end = off + span;              // overflow-safe in int64
@@ -760,14 +840,92 @@ static bool instr_frame_span_ok(int64_t off, int64_t span, int32_t frame_size) {
     return true;
 }
 
+// ─── save-slot spans (RC51 / RX2(b), round 3) ───
+//
+// The save-slot rule needs the bytes an access really WRITES, or really lets
+// the program OBSERVE, because honest lowering packs narrow data right under
+// the slot (a 1-byte struct at -9, a 12-byte struct param at -20, ...). The
+// frame-bound spans above are deliberately conservative upper bounds (an
+// int LoadFrame is 8 bytes, a param is max(type, nwords*8)); used for the
+// slot they would reject honest modules. Two refinements, both mirroring
+// what BOTH JIT emitters do for loaded IR (re-emitted with an EMPTY struct
+// layout table):
+//
+// (1) A LoadFrame from the frame (src1 == 0) of an integer type loads a
+//     qword and then normalizes it by meta.type (normalize_rax /
+//     normalize_x9): a plain bool keeps 1 byte, an iN/uN keeps N/8 bytes.
+//     The LOAD itself discards the other bytes of the qword. Floats load
+//     exactly 4/8, pairs 16. A type the emitters do not normalize (null, fn
+//     handle, struct-named handle, anything else) exposes all 8 bytes.
+//     CAVEAT (RV-arm64loader-5, round 3b): both emitters home the loaded
+//     VReg AT frame_off, so the narrowing holds only while every later
+//     reload of that home respects the recorded type. load_int_vreg
+//     re-normalizes; the raw float / pair-word reloads did not, so a bool
+//     at -9 reused as an f64 or a pair's second word read 7 bytes of the
+//     saved rbx/x20. emit_arm64 now fails such a raw reload closed
+//     (require_raw_home_bytes); emit_x64's load_float_vreg /
+//     load_slice_vreg still read the home raw — an x86-owner follow-up.
+//     Until then the narrowed span is exact on AArch64 only.
+static int64_t frame_load_observed_span(const Type* ty) {
+    if (!ty) return 8;
+    if (ty->is_slice || ty->is_lambda) return 16;
+    if (ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+    if (ty->array_len != 0 || !ty->struct_name.empty() || ty->is_fn_handle) return 8;
+    if (ty->prim == Prim::Bool) return 1;
+    if (!ty->is_int()) return 8;
+    switch (ty->prim) {
+    case Prim::I8: case Prim::U8: return 1;
+    case Prim::I16: case Prim::U16: return 2;
+    case Prim::I32: case Prim::U32: return 4;
+    default: return 8;
+    }
+}
+// (2) A parameter spill at load time: with no struct layouts a by-value
+//     struct is not a registered struct on either emitter, so it spills as
+//     ONE 8-byte GP word (exactly like an int); a slice/lambda spills 16; a
+//     fixed array spills its byte size on AArch64 (AAPCS64 composite / HFA
+//     members / indirect copy, sizes from an empty layout table: an unknown
+//     struct element counts 8) and one 8-byte word on x86-64. p.nwords plays
+//     no part in the load-time spill. Saturates (a huge array then simply
+//     overlaps and is rejected).
+static int64_t load_time_value_bytes(const Type* t, int depth = 0) {
+    if (!t || depth > 64) return 8;
+    if (t->is_slice || t->is_lambda) return 16;
+    if (t->array_len > 0) {
+        const int64_t e = load_time_value_bytes(t->elem.get(), depth + 1);
+        const int64_t cap = int64_t(1) << 40;
+        if (e > 0 && int64_t(t->array_len) > cap / e) return cap;
+        return int64_t(t->array_len) * e;
+    }
+    switch (t->prim) {
+    case Prim::Bool: case Prim::I8: case Prim::U8: return 1;
+    case Prim::I16: case Prim::U16: return 2;
+    case Prim::I32: case Prim::U32: case Prim::F32: return 4;
+    default: return 8;   // i64/u64/f64, handles, an unknown (layout-less) struct
+    }
+}
+static int64_t load_time_param_spill_span(const Type* t) {
+    if (t && (t->is_slice || t->is_lambda)) return 16;
+    if (t && t->array_len > 0) {
+        const int64_t b = load_time_value_bytes(t);
+        return b > 8 ? b : 8;
+    }
+    return 8;
+}
+
 // The byte span of a producing op's dst spill / a StoreFrame's stored value /
 // a LoadFrame's loaded value at [rbp + frame_off], derived from the exact
 // emit behavior in src/thin_emit.cpp:
 //   - slice type (ConstStringRef / StringDecrypt result / Move / StoreFrame /
 //     LoadFrame / call slice result): store_reg_mem(rbp, off, rax) +
 //     store_reg_mem(rbp, off+8, rdx) = 16 bytes ({ptr, len}).
-//   - float F32 (is_f32): movss = 4 bytes.
-//   - float F64: movsd = 8 bytes.
+//   - float: both emitters pick the store/load width from the TYPE
+//     (store_xmm0_to_rbp / pin_float_dst: F64 -> 8 bytes, F32 -> 4), while
+//     ConstFloat materializes its immediate by meta.is_f32. The span is 4
+//     only when both say F32, else 8 (round 3: an F64 def with is_f32 = 1
+//     at frame_off -4 was validated as [-4, 0) but stored 8 bytes,
+//     reaching the saved frame pointer on x86-64).
+//   - lambda: a {fn, env} pair, 16 bytes like a slice.
 //   - int/bool: store_rax_to_rbp / pin_int_dst = mov [rbp+off], rax = 8 bytes
 //     (a full qword store; narrow int values are normalized then stored as a
 //     full qword, EXCEPT StoreFrame's packed-field path which stores `width`
@@ -776,10 +934,24 @@ static bool instr_frame_span_ok(int64_t off, int64_t span, int32_t frame_size) {
 // instead of the default 8-byte int store.
 static int64_t dst_spill_span(const Type* ty, uint8_t is_f32, bool narrow_field,
                               int32_t width) {
-    if (ty && ty->is_slice) return 16;
-    if (ty && ty->is_float()) return (is_f32 != 0) ? 4 : 8;
+    if (ty && (ty->is_slice || ty->is_lambda)) return 16;
+    if (ty && ty->is_float()) return (is_f32 != 0 && ty->prim == Prim::F32) ? 4 : 8;
     if (narrow_field) return (width > 0 && width <= 8) ? int64_t(width) : 8;
     return 8;  // int/bool default: full qword store
+}
+
+// StructLitInit / ArrayLitInit int path (R3-2, round-3 repair): both
+// emitters ignore meta.width there and store w = value_bytes(meta.type)
+// bytes (thin_emit_arm64.cpp store_x9_elem(.., w < 8 ? w : 8);
+// thin_emit.cpp store_rax_elem(.., w) for w < 8, a qword otherwise). The
+// load-time re-emit has no struct layouts, so w is load_time_value_bytes,
+// and x86's store_rax_elem falls back to a FULL qword for any width other
+// than 1/2/4 (a [u8;3] field stores 8 bytes). A null type is 8. Under the
+// JIT's real layouts a registered struct field is at most 8 bytes too, so 8
+// bounds every case except an exact 1/2/4 primitive.
+static int64_t lit_init_int_store_span(const Type* ty) {
+    const int64_t b = load_time_value_bytes(ty);
+    return (b == 1 || b == 2 || b == 4) ? b : 8;
 }
 
 // ─── globals-block displacement validation (F119 / K2 loader side) ───
@@ -948,7 +1120,8 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                             uint32_t registry_size,
                             const int64_t* cross_module_slot_counts,
                             bool skip_cross_module_range,
-                            uint64_t global_size) {
+                            uint64_t global_size,
+                            bool save_slot_rules) {
     const uint32_t num_blocks = static_cast<uint32_t>(thf.blocks.size());
     if (num_blocks == 0) {
         if (err) *err = "thin_ir_ser: validate: zero blocks";
@@ -969,20 +1142,56 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         if (err) *err = "thin_ir_ser: validate: frame_size out of range";
         return false;
     }
-    // rbx_save_offset: the prologue unconditionally spills rbx to [rbp+off]
-    // (store_reg_mem rbp, off, rbx) — an 8-byte rbp-relative write. Range-check
-    // its full 8-byte span (subsumes the prior sign-only check) plus the 1MB cap.
+    // rbx_save_offset: the prologue unconditionally spills rbx (x86-64) / x20
+    // (AArch64) to [fp+off] — an 8-byte fp-relative write. Range-check its
+    // full 8-byte span (subsumes the prior sign-only check): inside
+    // [-frame_size, 0), or [-16, 0) for a frameless leaf (RC51 / RX2(a)).
+    // The 1MB cap is kept as a belt-and-braces bound.
     if (!frame_plan_span_ok(int64_t(thf.frame.rbx_save_offset), 8,
                             thf.frame.frame_size) ||
         thf.frame.rbx_save_offset < -(1 << 20)) {
         if (err) *err = "thin_ir_ser: validate: rbx_save_offset out of range";
         return false;
     }
+    // Every frame access checked below goes through frame_ok(off, span
+    // [, slot_span]): [off, off+span) must lie in [-frame_size, 0)
+    // (instr_frame_span_ok) and, under the loaded-IR rules
+    // (save_slot_rules), [off, off+slot_span) must stay off the save slot
+    // [rbx_save_offset, +8) (overlaps_save_slot, RC51 / RX2(b)). slot_span
+    // defaults to span; it is narrower only where the bound span is a
+    // conservative over-approximation (LoadFrame reads, param spills; see
+    // frame_load_observed_span / load_time_param_spill_span). save_hit
+    // records that an access failed ONLY for the slot, and save_note()
+    // names it in the error.
+    const int64_t save_off = int64_t(thf.frame.rbx_save_offset);
+    bool save_hit = false;
+    auto frame_ok = [&](int64_t off, int64_t span, int64_t slot_span = -1) -> bool {
+        if (!instr_frame_span_ok(off, span, thf.frame.frame_size)) return false;
+        if (save_slot_rules &&
+            overlaps_save_slot(off, slot_span < 0 ? span : slot_span, save_off)) {
+            save_hit = true;
+            return false;
+        }
+        return true;
+    };
+    auto save_note = [&]() -> std::string {
+        if (!save_hit) return std::string();
+        return " (overlaps the callee-saved rbx/x20 save slot at rbx_save_offset " +
+               std::to_string(save_off) + ")";
+    };
     // struct_ret_ptr_offset: emit_param_spills spills the caller-supplied hidden
-    // return pointer (rcx) to [rbp+off] when returns_struct_by_ptr && off != 0
-    // (the spill is gated on off != 0 in the emit, so off == 0 means "no spill"
-    // and is not validated here). A positive off overwrites the return address
-    // with a caller-controlled buffer address — the Finding C primitive.
+    // return pointer (rcx) to [rbp+off] when returns_struct_by_ptr && off != 0.
+    // A positive off overwrites the return address with a caller-controlled
+    // buffer address — the Finding C primitive.
+    //
+    // off == 0 is NOT a "no spill" sentinel once returns_struct_by_ptr is
+    // set (round 3b, RC-18 class): the spill is gated on off != 0, but
+    // emit_x64's emit_return reloads the hidden pointer from
+    // [rbp + struct_ret_ptr_offset] UNCONDITIONALLY, so off == 0 returned
+    // the saved rbp (a stack address) as the struct pointer. The lowering
+    // always gives a struct-returning function a negative slot
+    // (thin_lower: next_local_off += 8), so the offset is validated whenever
+    // the function returns through a hidden pointer.
     //
     // Unlike rbx_save_offset, the struct-ret and param spills use the
     // ALWAYS-bounded instr_frame_span_ok: they must lie inside the allocated
@@ -991,10 +1200,9 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
     // -0x7FFFFFF0) passed and emit_param_spills wrote a caller-controlled
     // register far below rsp. A function that spills params always has a
     // frame (the lowering's frame_size covers every spill slot).
-    if (thf.frame.returns_struct_by_ptr && thf.frame.struct_ret_ptr_offset != 0) {
-        if (!instr_frame_span_ok(int64_t(thf.frame.struct_ret_ptr_offset), 8,
-                                 thf.frame.frame_size)) {
-            if (err) *err = "thin_ir_ser: validate: struct_ret_ptr_offset out of range";
+    if (thf.frame.returns_struct_by_ptr) {
+        if (!frame_ok(int64_t(thf.frame.struct_ret_ptr_offset), 8)) {
+            if (err) *err = "thin_ir_ser: validate: struct_ret_ptr_offset out of range" + save_note();
             return false;
         }
     }
@@ -1017,10 +1225,13 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         int64_t type_span = (p.ty->is_slice) ? int64_t(16) : int64_t(8);
         int64_t nwords_span = int64_t(p.nwords) * 8;  // overflow-safe (int32*8)
         int64_t span = (nwords_span > type_span) ? nwords_span : type_span;
-        if (!instr_frame_span_ok(int64_t(p.off), span, thf.frame.frame_size)) {
+        // Save slot (RC51): the bytes the load-time spill really writes
+        // (one GP word for a layout-less struct; see
+        // load_time_param_spill_span), not the conservative nwords bound.
+        if (!frame_ok(int64_t(p.off), span, load_time_param_spill_span(p.ty))) {
             if (err) *err = "thin_ir_ser: validate: param " + std::to_string(i) +
                            " offset out of range (off=" + std::to_string(p.off) +
-                           ", span=" + std::to_string(span) + ")";
+                           ", span=" + std::to_string(span) + ")" + save_note();
             return false;
         }
     }
@@ -1040,16 +1251,16 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         const char* rec_names[3] = {"gc_rec_off", "gc_rec_base_off", "gc_rec_map_off"};
         for (int k = 0; k < 3; ++k) {
             if (thf.frame.gc_rec_off == 0 && rec_offs[k] == 0) continue;
-            if (!instr_frame_span_ok(int64_t(rec_offs[k]), 8, fsz)) {
+            if (!frame_ok(int64_t(rec_offs[k]), 8)) {
                 if (err) *err = std::string("thin_ir_ser: validate: ") + rec_names[k] +
-                               " out of frame bounds";
+                               " out of frame bounds" + save_note();
                 return false;
             }
         }
         for (size_t i = 0; i < thf.frame.gc_ptr_frame_offs.size(); ++i) {
-            if (!instr_frame_span_ok(int64_t(thf.frame.gc_ptr_frame_offs[i]), 8, fsz)) {
+            if (!frame_ok(int64_t(thf.frame.gc_ptr_frame_offs[i]), 8)) {
                 if (err) *err = "thin_ir_ser: validate: gc_ptr_frame_off " + std::to_string(i) +
-                               " out of frame bounds";
+                               " out of frame bounds" + save_note();
                 return false;
             }
         }
@@ -1169,6 +1380,13 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
             //     Move, Add..BitNot, FAdd..FMod, Cmp, LAnd, LOr, Cast, calls):
             //     the dst spill via record_dst/pin_int_dst/store_xmm0_to_rbp —
             //     16 (slice), 4 (F32), 8 (F64/int). See dst_spill_span.
+            //     Round-3 repair (R3-1): the span is what the EMITTER stores,
+            //     not what meta.type claims. ConstStringRef always pins a
+            //     {ptr,len} pair (16); an untyped Move takes the source
+            //     VReg's type (16 for a pair source); only the float-pinning
+            //     ops (ConstFloat, FAdd..FMod, typed Move, LoadGlobal, calls
+            //     by ret_type) store 4 for an F32 — every other op pins a
+            //     full qword through pin_int_dst whatever meta.type says.
             //   - StoreFrame (src2==0): the stored value — 16 (slice), 4/8
             //     (float), `width` (int packed-field when field_off!=0), 8 (int
             //     default). StoreFrame with src2!=0 writes [src2(computed)+
@@ -1187,7 +1405,11 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
             //     buffer (span = len, rbp-relative write); frame_off is the
             //     slice RESULT slot (span = 16, rbp-relative write).
             //   - StructLitInit/ArrayLitInit: write at [rbp + frame_off +
-            //     field_off], span = the field element width.
+            //     field_off], span = the field element width. For an int
+            //     field both emitters IGNORE meta.width and store
+            //     value_bytes(meta.type) bytes (R3-2), and x86's
+            //     store_rax_elem stores a full qword for any width other
+            //     than 1/2/4; the span is the larger of that and meta.width.
             //   - FieldAddr: frame_off is the spill of the computed address
             //     (8 bytes); frame_off+field_off is an address COMPUTATION
             //     (lea), not an access.
@@ -1197,10 +1419,53 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
             // arg_frame_offs (struct-by-value call args + struct-return hidden
             // dest) and data_temp_off are validated separately below.
             //
-            // frame_off == 0 means "not frame-backed" and is skipped (no
-            // rbp-relative access). When frame_size == 0, instr_frame_span_ok
-            // rejects every non-zero off (Finding A cases A1/A2): a leaf with
-            // no allocated frame must not carry an instr frame slot.
+            // Offset 0 (round 3b, RC-16 / RC-17 / RC-18): [fp + 0] is the
+            // saved frame pointer and [fp + 8] the return address, so 0 is
+            // never a legal frame ACCESS. Each offset below is in one of two
+            // classes, decided per op by what BOTH emitters do with it:
+            //   (A) ALWAYS ACCESSED — the emitter reads/writes [fp + off]
+            //       whatever off is. Checked unconditionally, so 0 is
+            //       rejected (frame_ok requires off < 0):
+            //         LoadFrame src1 == 0 (the read), StoreFrame src2 == 0
+            //         (the write), CopyBytes' frame-sided dest (frame_off)
+            //         and frame-sided source (field_off), StringDecrypt's
+            //         data buffer (data_temp_off, or frame_off in the legacy
+            //         form; written for len > 0, and emit_x64 throws on
+            //         data_off >= 0 even for len 0), StructLitInit /
+            //         ArrayLitInit's frame_off + field_off.
+            //   (B) OPTIONAL HOME — 0 is an explicit "no frame operand"
+            //       sentinel because EVERY emitter path gates the access on
+            //       off != 0 (and then uses a register / an emitter-owned
+            //       home): the dst spill of the producing ops (x86
+            //       pin_int_dst / record_dst / home_pair_dst(lowering_off 0)
+            //       / `frame_off != 0` store gates; arm64 pin_int_dst /
+            //       pin_float_dst / pin_slice_dst fall back to
+            //       ext_home_for(dst)), LoadFrame src1 != 0's result home,
+            //       FieldAddr's address spill, CatchEntry's catch-name slot
+            //       (both emitters: `if (frame_off != 0)`), and
+            //       StringDecrypt's slice slot when data_temp_off != 0 (x86
+            //       slice_off 0 -> pair home; arm64 pin_slice_dst ->
+            //       ext_home_for). A non-zero value is checked like (A).
+            // The lowering never emits a non-negative offset for class (A)
+            // (thin_lower validate_lowered_ir), and
+            // verify_thin_function_for_codegen runs this same validator on
+            // every JIT function, so honest IR is unaffected. arg_frame_offs
+            // (below) only uses -1 as its sentinel; 0 is checked too.
+            // Address-producing ops (FieldAddr's frame_off + field_off,
+            // frame-based IndexAddr / MakeSlice) are NOT accesses and stay
+            // excluded: with base 0 they yield a pointer to the saved fp,
+            // the documented RV10 residual (see KNOWN GAP below).
+            // When frame_size == 0, instr_frame_span_ok rejects every
+            // offset (Finding A cases A1/A2): a leaf with no allocated frame
+            // must not carry an instr frame slot.
+            //
+            // Every span checked here must also stay off the rbx/x20 save
+            // slot (RC51 / RX2(b), see overlaps_save_slot). The EXCLUDED
+            // computed-address ops above are the known residual: a FieldAddr
+            // (lea fp + frame_off + field_off) or frame-based IndexAddr can
+            // still yield a pointer to the slot for a later StoreAddr. That
+            // needs a typed provenance verifier for loaded IR, which is an
+            // open design decision, not a span check.
             {
                 int64_t fo = int64_t(in.meta.frame_off);
                 int32_t fsz = thf.frame.frame_size;
@@ -1218,39 +1483,69 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     // frame_off is rbp-relative (read src1==0 / spill src1!=0).
                     // field_off is the computed displacement when src1!=0 — not
                     // validated here. Span: slice 16 / float 4|8 / int 8.
-                    if (fo != 0) {
-                        int64_t sp = dst_spill_span(mt, in.meta.is_f32, false, 0);
-                        fo_ok = instr_frame_span_ok(fo, sp, fsz);
+                    // A src1==0 READ is checked against the save slot with
+                    // the bytes the program can observe after the emitters'
+                    // type normalization (a bool at -9 loads a qword and
+                    // keeps its low byte; see frame_load_observed_span for
+                    // the raw-reload caveat); a src1!=0 spill is a full write.
+                    int64_t sp = dst_spill_span(mt, in.meta.is_f32, false, 0);
+                    if (in.src1 == 0) {
+                        // (A) ordinary load: both emitters ALWAYS read
+                        // [fp + frame_off] (x86 load_rbp_to_rax / movsd /
+                        // the {rax,rdx} pair load; arm64 frame_load*). A
+                        // slice LoadFrame at 0 handed the script {saved rbp,
+                        // return address} (RC-18).
+                        fo_ok = frame_ok(fo, sp, frame_load_observed_span(mt));
+                    } else if (fo != 0) {
+                        // (B) computed load: frame_off is the optional result
+                        // home (pin_*_dst / home_pair_dst; 0 = none).
+                        fo_ok = frame_ok(fo, sp);
                     }
                     break;
                 }
                 case ThinOp::StoreFrame: {
                     if (in.src2 != 0) break;  // computed store — NOT rbp-relative
-                    if (fo != 0) {
+                    // (A) both emitters ALWAYS write [fp + frame_off] (x86
+                    // store_rax_to_rbp / store_rax_elem / store_xmm0_to_rbp /
+                    // the pair store; arm64 frame_store* / store_x9_elem). A
+                    // StoreFrame at 0 overwrote the saved rbp (RC-18).
+                    {
                         // int packed-field store (field_off != 0): width bytes;
                         // else the default dst_spill_span.
                         bool narrow = (mt == nullptr || (!mt->is_slice && !mt->is_float()))
                                       && in.meta.field_off != 0;
                         int64_t sp = dst_spill_span(mt, in.meta.is_f32, narrow,
                                                     in.meta.width);
-                        fo_ok = instr_frame_span_ok(fo, sp, fsz);
+                        // Untyped StoreFrame (round 3): both emitters then
+                        // take the SOURCE VReg's type (vreg_type(src1)), so a
+                        // pair source stores 16 bytes and an F64 source 8
+                        // whatever meta.width / field_off say. Bound it by
+                        // the widest store any source type can produce.
+                        if (mt == nullptr) sp = 16;
+                        fo_ok = frame_ok(fo, sp);
                     }
                     break;
                 }
                 case ThinOp::CopyBytes: {
                     // frame_off = DEST (span = len) when dst==0 && not globals-dest.
                     // field_off = SOURCE (span = len) when not globals-src.
+                    // (A) Both frame sides are ALWAYS accessed (copy_bytes with
+                    // base rbp / x29): a frame dest at 0 copied script bytes
+                    // over the saved rbp and return address, a frame source
+                    // at 0 copied them into a script slot (RC-18). The
+                    // emitters' sentinel is the side's KIND (vreg / globals
+                    // dest, globals source), never the offset value.
                     bool global = (in.meta.base_kind == AbsFixup::GlobalsBase);
                     bool dst_is_vreg = (in.dst != 0);
                     bool dst_is_global = global && !dst_is_vreg && in.src1 != 0;
                     bool src_is_global = global && (dst_is_vreg || in.src1 == 0);
                     int64_t len = int64_t(in.meta.len);
                     if (len < 0) len = 0;  // P2/Item 11 reject negative len elsewhere
-                    if (!dst_is_vreg && !dst_is_global && fo != 0) {
-                        if (!instr_frame_span_ok(fo, len, fsz)) fo_ok = false;
+                    if (!dst_is_vreg && !dst_is_global) {
+                        if (!frame_ok(fo, len)) fo_ok = false;
                     }
-                    if (!src_is_global && in.meta.field_off != 0) {
-                        if (!instr_frame_span_ok(int64_t(in.meta.field_off), len, fsz))
+                    if (!src_is_global) {
+                        if (!frame_ok(int64_t(in.meta.field_off), len))
                             fo_ok = false;
                     }
                     break;
@@ -1262,49 +1557,103 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     if (len < 0) len = 0;
                     int64_t data_off = (in.meta.data_temp_off != 0)
                                        ? int64_t(in.meta.data_temp_off) : fo;
-                    if (data_off != 0) {
-                        if (!instr_frame_span_ok(data_off, len, fsz)) fo_ok = false;
-                    }
+                    // (A) the data buffer is ALWAYS materialized (x10 / r10 =
+                    // fp + data_off) and XOR-written for len > 0; emit_x64
+                    // throws on data_off >= 0 even for len 0. A legacy form
+                    // with frame_off == data_temp_off == 0 decrypted
+                    // module-chosen bytes over the saved x29/x30 pair, i.e.
+                    // a return to a module-chosen PC on AArch64 (RC-16).
+                    if (!frame_ok(data_off, len)) fo_ok = false;
                     if (fo != 0 && in.meta.data_temp_off != 0) {
-                        // slice result slot distinct from the data buffer
-                        if (!instr_frame_span_ok(fo, 16, fsz)) fo_ok = false;
+                        // (B) slice result slot distinct from the data buffer
+                        // (0 = the emitters' own pair home).
+                        if (!frame_ok(fo, 16)) fo_ok = false;
+                    }
+                    if (in.meta.data_temp_off == 0 && in.dst != 0) {
+                        // Legacy form (data_temp_off == 0): emit_arm64 still
+                        // pins the 16-byte {ptr,len} result at frame_off
+                        // (pin_slice_dst), over the data buffer, so a
+                        // buffer shorter than 16 bytes is not the whole
+                        // write (R3-1 sibling; emit_x64 homes it privately).
+                        // frame_off is the data buffer here, so it is never
+                        // 0 at this point (checked above).
+                        if (!frame_ok(fo, 16)) fo_ok = false;
                     }
                     break;
                 }
                 case ThinOp::StructLitInit:
                 case ThinOp::ArrayLitInit: {
                     // write at [rbp + frame_off + field_off], span = elem width.
+                    // (A) both emitters ALWAYS store there (no sentinel); an
+                    // address of 0 stored the script value over the saved
+                    // rbp on x86-64 (RC-17).
                     int64_t addr = int64_t(in.meta.frame_off) + int64_t(in.meta.field_off);
-                    if (addr != 0) {
+                    {
                         int64_t sp = dst_spill_span(mt, in.meta.is_f32, true,
                                                     in.meta.width);
                         // slice field is 16 (dst_spill_span covers it); the
                         // narrow_field path only applies to non-slice/non-float.
-                        if (mt && mt->is_slice) sp = 16;
-                        else if (mt && mt->is_float()) sp = (in.meta.is_f32 ? 4 : 8);
-                        fo_ok = instr_frame_span_ok(addr, sp, fsz);
+                        if (mt && (mt->is_slice || mt->is_lambda)) sp = 16;
+                        else if (mt && mt->is_float())
+                            sp = (in.meta.is_f32 && mt->prim == Prim::F32) ? 4 : 8;
+                        else
+                            sp = std::max(sp, lit_init_int_store_span(mt));
+                        fo_ok = frame_ok(addr, sp);
                     }
                     break;
                 }
                 case ThinOp::FieldAddr:
-                    // frame_off is the 8-byte spill of the computed address.
-                    if (fo != 0) fo_ok = instr_frame_span_ok(fo, 8, fsz);
+                    // frame_off is the 8-byte spill of the computed address:
+                    // (B) optional home (x86 `frame_off != 0 && dst != 0`;
+                    // arm64 pin_int_dst -> ext home). frame_off + field_off
+                    // is the lea operand, not an access (RV10 residual).
+                    if (fo != 0) fo_ok = frame_ok(fo, 8);
                     break;
                 default:
                     // producing ops: ConstInt/Bool/Float/StringRef, Move,
-                    // Add..BitNot, FAdd..FMod, Cmp, LAnd, LOr, Cast, calls.
+                    // Add..BitNot, FAdd..FMod, Cmp, LAnd, LOr, Cast, calls,
+                    // CatchEntry. (B) frame_off is the optional dst home:
+                    // every emitter store is gated on frame_off != 0 (see
+                    // the class list above), so 0 = no frame operand.
                     if (fo != 0) {
-                        const Type* rt = mt;
-                        if (in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
-                            in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule)
-                            rt = in.ret_type;  // call result type drives the spill span
+                        const bool call = in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+                                          in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule;
+                        const Type* rt = call ? in.ret_type : mt;  // call result type drives the spill span
                         int64_t sp = dst_spill_span(rt, in.meta.is_f32, false, 0);
-                        fo_ok = instr_frame_span_ok(fo, sp, fsz);
+                        // Size by what the emitters STORE at frame_off (R3-1):
+                        switch (in.op) {
+                        case ThinOp::ConstStringRef:
+                            // always pins the {ptr,len} pair (pin_slice_dst /
+                            // home_pair_dst with frame_off), whatever meta.type.
+                            sp = 16;
+                            break;
+                        case ThinOp::Move:
+                            // untyped: both emitters take vreg_type(src1), so a
+                            // slice/lambda source stores a 16-byte pair.
+                            if (mt == nullptr) sp = 16;
+                            break;
+                        case ThinOp::ConstFloat:
+                        case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul:
+                        case ThinOp::FDiv: case ThinOp::FMod:
+                        case ThinOp::LoadGlobal:
+                            // float results are stored by TYPE (F32 -> 4);
+                            // dst_spill_span already models that.
+                            break;
+                        default:
+                            // Every other non-call op pins its result through
+                            // pin_int_dst (a full qword) or a pair — never a
+                            // 4-byte float store, even with an F32 meta.type
+                            // (a same-type Cast int-pins; CatchEntry stores the
+                            // thrown i64). Calls float-pin by ret_type.
+                            if (!call) sp = std::max<int64_t>(sp, 8);
+                            break;
+                        }
+                        fo_ok = frame_ok(fo, sp);
                     }
                     break;
                 }
                 if (!fo_ok) {
-                    if (err) *err = "thin_ir_ser: validate: frame_off out of frame bounds";
+                    if (err) *err = "thin_ir_ser: validate: frame_off out of frame bounds" + save_note();
                     return false;
                 }
             }
@@ -1322,14 +1671,33 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
             // address (info-leak for the read; return-address overwrite for the
             // dest). Validate the full span within [-frame_size, 0). -1 entries
             // (plain vreg args / slice two-vreg args) are skipped.
+            //
+            // Round 3b (RC-18 class): -1 is the ONLY sentinel. Both emitters
+            // treat `args[i] == 0 && arg_frame_offs[i] != -1` as a frame
+            // aggregate (x86 build_call_args / emit_call; arm64
+            // marshal_call_args), so an entry of 0 is [fp + 0], the saved
+            // frame pointer — it was skipped as "unused". The lowering never
+            // emits a non-negative entry (validate_lowered_ir), so 0 is
+            // checked (and rejected) like any other offset.
+            // Span: a fixed-array entry is a composite on AArch64 at load
+            // time (marshal_struct_arg reads its full byte size: GP words,
+            // HFA members, or the indirect pointer the callee copies through),
+            // and a fixed-array RETURN is a hidden-pointer return there (the
+            // callee writes value_bytes(ret_type) bytes at [x29 + afo0]); the
+            // entry's span is the load-time value size (an unknown struct
+            // element counts 8), never less than one word. A slice / lambda
+            // entry is 16, anything else 8.
             for (size_t ai = 0; ai < in.arg_frame_offs.size(); ++ai) {
                 int32_t afo = in.arg_frame_offs[ai];
-                if (afo == -1 || afo == 0) continue;  // -1 = not a frame arg; 0 = unused
+                if (afo == -1) continue;  // -1 = not a frame arg
                 const Type* aty = (ai < in.arg_types.size()) ? in.arg_types[ai] : nullptr;
-                int64_t sp = (aty && aty->is_slice) ? 16 : 8;
-                if (!instr_frame_span_ok(int64_t(afo), sp, thf.frame.frame_size)) {
+                int64_t sp = load_time_param_spill_span(aty);
+                if (ai == 0 && (in.args.empty() || in.args[0] == 0) && in.ret_type &&
+                    in.ret_type->array_len > 0)
+                    sp = std::max(sp, load_time_param_spill_span(in.ret_type));
+                if (!frame_ok(int64_t(afo), sp)) {
                     if (err) *err = "thin_ir_ser: validate: arg_frame_off " +
-                                   std::to_string(ai) + " out of frame bounds";
+                                   std::to_string(ai) + " out of frame bounds" + save_note();
                     return false;
                 }
             }
@@ -1488,9 +1856,18 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
 bool verify_thin_function_for_codegen(const ThinFunction& thf, std::string* err) {
     std::string v;
     std::string* ep = err ? err : &v;
+    // save_slot_rules=false: the RC51 save-slot overlap rule models the
+    // LOAD-TIME emit (empty struct layouts). JIT-lowered IR spills by-value
+    // struct params with their exact layout size (a 3-byte struct param sits
+    // at [-11, -8), right under the slot, but its load-time model is an
+    // 8-byte word), so the rule does not apply to this trusted pipeline; the
+    // lowering reserves the slot first and thin_ir_mutation treats it as a
+    // barrier region.
     if (!validate_thin_function(thf, ep, /*dispatch_size=*/0,
                                 /*registry_size=*/0, /*cross_module_slot_counts=*/nullptr,
-                                /*skip_cross_module_range=*/true)) {
+                                /*skip_cross_module_range=*/true,
+                                /*global_size=*/IR_GLOBALS_UNCHECKED,
+                                /*save_slot_rules=*/false)) {
         if (err && !err->empty() && err->find("codegen") == std::string::npos)
             *err = "codegen verify: " + *err;
         return false;

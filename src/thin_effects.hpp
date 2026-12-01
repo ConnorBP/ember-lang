@@ -174,12 +174,30 @@ bool thin_result_is_register_only(const ThinInstr& in);
 // (ThinIRMutation::commit and LSR both use this rule).
 int64_t thin_published_frame_for_depth(int64_t depth);
 
-// The 16-byte value homes the emitters are known to add below the lowered
-// frame: one per MakeSlice result and one per pair (slice/lambda) producer
-// without a frame home. The same rule thin_lower's frame cap counts (R3). The
-// emitters may add more (private scalar homes), so this is a lower bound and
-// the emitters' own final check stays the backstop.
+// The value homes the emitters are known to add below the lowered frame: 16
+// bytes per MakeSlice result and per pair (slice/lambda) producer without a
+// frame home (the same rule thin_lower's frame cap counts, R3), plus
+// thin_estimated_private_homes(f). An estimate (no struct-layout table here);
+// THIN_PASS_BACKEND_FRAME_RESERVE and the emitters' own final cap check stay
+// the backstop.
 int64_t thin_known_emitter_homes(const ThinFunction& f);
+
+// R3 / RV13: the PRIVATE 8/16-byte homes emit_arm64's plan_frame (and
+// emit_x64) adds (F121): for each value homed at meta.frame_off (an ordinary
+// LoadFrame keeps its value in the variable's slot; other producers pin their
+// result there) that a direct frame write by another instruction overlaps
+// while the value is still live (between its def and its last same-block
+// read, or anywhere when it is read in another block), plus an 8-byte home
+// for a register-only scalar not consumed by the very next instruction.
+// Rounded up to 16.
+int64_t thin_estimated_private_homes(const ThinFunction& f);
+
+// R3 / RV13: the private-home bytes (as thin_estimated_private_homes counts
+// them) that splitting block `block_index` (a vector index) before
+// instruction `at` would ADD: a homed value defined before `at` and read at
+// or after it becomes a cross-block value, which the emitters give a private
+// home as soon as ANY other instruction of the function writes its home.
+int64_t thin_split_private_home_cost(const ThinFunction& f, size_t block_index, size_t at);
 
 // Headroom a pass leaves below the cap for what the backends add after the
 // passes beyond the known value homes: the x86 register allocator's

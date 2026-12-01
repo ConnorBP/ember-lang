@@ -2,6 +2,7 @@
 // negative): the loop bound (5) exceeds the array length (4), so the
 // induction proof must NOT remove the BoundsCheck; a[4] must trap under
 // --passes bounds-elim as without passes.
+// expect-trap: bounds check
 fn fill(n: i64) -> i64 {
     let mut a: i64[4] = [0, 0, 0, 0];
     let mut i: i64 = 0;

@@ -5,13 +5,10 @@
 // The expectation line above makes both lang runners COMPILE AND RUN it (sema,
 // lowering and codegen all walk the nested If chain once per arm); without it
 // the file was only parse-checked.
-// WASM: sema walks else-if chains iteratively, but thin_lower's per-statement
-// walkers (prescan / temp counting / lower_stmt) still recurse once per arm
-// and the WASM build caps that depth at 256 (safety::platform_depth_cap), so
-// ember_wasm rejects this file with a clean "recursion depth exceeded in
-// thin_lower::..." compile error until lowering iterates too.
-// tests/run_wasm_tests.sh accepts exactly RESULT 7 or that clean error, never
-// a crash or a wrong value.
+// WASM: the parser, sema and thin_lower all walk else-if chains iteratively
+// (lowering since the round-2 repair), so the 256-level WASM recursion cap
+// (safety::platform_depth_cap) is never reached and ember_wasm compiles and
+// runs it too: tests/run_wasm_tests.sh requires exactly RESULT 7.
 fn main() -> i64 {
     let x: i64 = 7;
     if (x == 0) {

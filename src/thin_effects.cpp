@@ -3,7 +3,12 @@
 
 #include "thin_effects.hpp"
 
+#include <algorithm>
+#include <iterator>
+#include <limits>
 #include <cstdint>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace ember {
 
@@ -518,6 +523,329 @@ int64_t thin_published_frame_for_depth(int64_t depth) {
     return (depth + 16 + 15) & ~int64_t(15);
 }
 
+// ─── The emitters' private value homes (plan_frame, F121) ───
+//
+// A model of emit_arm64's plan_frame (thin_emit_arm64.cpp; emit_x64 follows
+// the same rule): which instructions HOME their result at meta.frame_off,
+// which DIRECT frame writes exist, and which homed values another
+// instruction's write leaves live (those get a private 8/16-byte home below
+// the lowered frame). No struct-layout table is available here, so a call
+// returning a named struct / fixed array is treated as not pinning its
+// frame_off and its hidden destination write as 8 bytes (the effect model's
+// convention); the backend reserve and the emitters' own final cap check
+// absorb that approximation.
+namespace {
+
+bool fe_is_call(ThinOp op) {
+    return op == ThinOp::CallNative || op == ThinOp::CallScript ||
+           op == ThinOp::CallIndirect || op == ThinOp::CallCrossModule;
+}
+bool fe_aggregate_ret(const Type* t) {
+    return t && (!t->struct_name.empty() || t->array_len > 0);
+}
+// emit_arm64 pins_to_meta_slot: the result is spilled to meta.frame_off.
+bool fe_pins(const ThinInstr& in) {
+    switch (in.op) {
+    case ThinOp::MakeSlice: case ThinOp::IndexAddr: case ThinOp::CopyBytes:
+    case ThinOp::StoreFrame: case ThinOp::StoreAddr: case ThinOp::StoreGlobal:
+    case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+    case ThinOp::CatchEntry: case ThinOp::StringDecrypt:
+        return false;
+    case ThinOp::LoadFrame:
+        return in.src1 != 0;
+    default:
+        if (fe_is_call(in.op)) return !fe_aggregate_ret(in.ret_type);
+        return in.dst != 0;
+    }
+}
+// emit_arm64 defines_slice_result: a 16-byte {ptr,len} / {slot,env} result.
+bool fe_two_result(const ThinInstr& in) {
+    if (in.dst == 0) return false;
+    if (in.op == ThinOp::MakeSlice) return true;
+    if (fe_is_call(in.op))
+        return !fe_aggregate_ret(in.ret_type) && is_pair_type(in.ret_type);
+    switch (in.op) {
+    case ThinOp::Move:
+        return is_pair_type(in.meta.type) || (!in.meta.type && in.meta.frame_off == 0);
+    case ThinOp::LoadFrame: case ThinOp::LoadGlobal:
+    case ThinOp::ConstStringRef: case ThinOp::StringDecrypt:
+        return is_pair_type(in.meta.type);
+    default:
+        return false;
+    }
+}
+// Is `in`'s dst a value homed at meta.frame_off (an ordinary LoadFrame reads
+// its variable's slot and keeps the value there; a pinning producer spills
+// it there)? Sets the home range.
+bool fe_value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) {
+    if (in.dst == 0 || in.op == ThinOp::CopyBytes || in.meta.frame_off == 0) return false;
+    const bool ordinary_load = in.op == ThinOp::LoadFrame && in.src1 == 0;
+    if (!ordinary_load && !fe_pins(in)) return false;
+    *lo = in.meta.frame_off;
+    *hi = *lo + (fe_two_result(in) ? 16 : 8);
+    return true;
+}
+struct FeWrite { int64_t lo, hi; VReg by; };
+// emit_arm64 frame_writes: the frame bytes `in` writes directly.
+void fe_frame_writes(const ThinInstr& in, std::vector<FeWrite>& out) {
+    auto add = [&](int64_t lo, int64_t len, VReg by = 0) {
+        if (lo != 0 && len > 0) out.push_back({lo, lo + len, by});
+    };
+    const Type* t = in.meta.type;
+    switch (in.op) {
+    case ThinOp::StoreFrame:
+        if (in.src2 != 0) return;
+        add(in.meta.frame_off, is_pair_type(t) ? 16
+            : (in.meta.field_off != 0 ? std::max<int64_t>(in.meta.width, 1) : 8));
+        return;
+    case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+        add(int64_t(in.meta.frame_off) + in.meta.field_off,
+            is_pair_type(t) ? 16 : std::max<int64_t>(in.meta.width, 8));
+        return;
+    case ThinOp::CopyBytes:
+        if (in.dst == 0 && !(in.meta.base_kind == AbsFixup::GlobalsBase && in.src1 != 0))
+            add(in.meta.frame_off, in.meta.len);
+        return;
+    case ThinOp::CatchEntry: add(in.meta.frame_off, 8); return;
+    case ThinOp::StringDecrypt:
+        add(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off, in.meta.len);
+        add(in.meta.frame_off, 16);
+        return;
+    default: break;
+    }
+    if (fe_is_call(in.op) && !fe_pins(in)) {
+        const int32_t afo0 = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
+        const VReg a0 = in.args.empty() ? 0 : in.args[0];
+        if (a0 == 0 && afo0 != -1) add(afo0, 8);
+        return;
+    }
+    if (in.dst != 0 && fe_pins(in))
+        add(in.meta.frame_off, fe_two_result(in) ? 16 : 8, in.dst);
+}
+// The VRegs `in` reads (with the implicit second word of a pair operand).
+template <typename Fn>
+void fe_uses(const ThinInstr& in, Fn&& use) {
+    const bool two_meta = is_pair_type(in.meta.type);
+    if (in.op == ThinOp::CopyBytes) {
+        if (in.dst) use(in.dst);
+    } else {
+        if (in.src1) {
+            use(in.src1);
+            if (two_meta || in.op == ThinOp::IndexAddr) use(in.src1 + 1);
+        }
+        if (in.src2) use(in.src2);
+    }
+    for (size_t a = 0; a < in.args.size(); ++a) {
+        if (!in.args[a]) continue;
+        use(in.args[a]);
+        const Type* at = a < in.arg_types.size() ? in.arg_types[a] : nullptr;
+        if (is_pair_type(at)) use(in.args[a] + 1);
+    }
+}
+int64_t fe_gran(int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); }
+
+} // namespace
+
+int64_t thin_estimated_private_homes(const ThinFunction& f) {
+    struct Pos { uint32_t b, i; };
+    struct Def { VReg v; Pos at; int64_t lo, hi; bool two; };
+    struct WRef { uint32_t b, i; VReg by; int64_t lo, hi; };
+    std::vector<Def> defs;
+    std::vector<std::pair<VReg, Pos>> reg_only;   // homeless scalars
+    std::unordered_map<VReg, std::vector<Pos>> uses;
+    constexpr int64_t kWide = 8;   // granules; wider writes go to a range union
+    std::unordered_map<int64_t, std::vector<WRef>> by_gran;
+    std::vector<std::vector<WRef>> wide_in_block(f.blocks.size());
+    std::vector<std::pair<int64_t, int64_t>> wide_union;
+    std::vector<FeWrite> wtmp;
+    for (uint32_t b = 0; b < f.blocks.size(); ++b) {
+        const ThinBlock& blk = f.blocks[b];
+        for (uint32_t i = 0; i < blk.instrs.size(); ++i) {
+            const ThinInstr& in = blk.instrs[i];
+            const Pos p{b, i};
+            fe_uses(in, [&](VReg v) { uses[v].push_back(p); });
+            wtmp.clear();
+            fe_frame_writes(in, wtmp);
+            for (const FeWrite& w : wtmp) {
+                const WRef r{b, i, w.by, w.lo, w.hi};
+                const int64_t g0 = fe_gran(w.lo), g1 = fe_gran(w.hi - 1);
+                if (g1 - g0 >= kWide) {
+                    wide_in_block[b].push_back(r);
+                    wide_union.push_back({w.lo, w.hi});
+                } else {
+                    for (int64_t g = g0; g <= g1; ++g) by_gran[g].push_back(r);
+                }
+            }
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            const bool two = fe_two_result(in);
+            if (!two && (in.op == ThinOp::IndexAddr || (fe_pins(in) && in.meta.frame_off == 0)))
+                reg_only.push_back({in.dst, p});
+            int64_t lo = 0, hi = 0;
+            if (fe_value_home(in, &lo, &hi)) defs.push_back({in.dst, p, lo, hi, two});
+        }
+        const Pos tp{b, uint32_t(blk.instrs.size())};
+        if (blk.term.cond) uses[blk.term.cond].push_back(tp);
+        if (blk.term.ret) {
+            uses[blk.term.ret].push_back(tp);
+            if (is_pair_type(f.ret_type)) uses[blk.term.ret + 1].push_back(tp);
+        }
+    }
+    std::sort(wide_union.begin(), wide_union.end());
+    {
+        std::vector<std::pair<int64_t, int64_t>> m;
+        for (const auto& r : wide_union) {
+            if (!m.empty() && r.first <= m.back().second) m.back().second = std::max(m.back().second, r.second);
+            else m.push_back(r);
+        }
+        wide_union.swap(m);
+    }
+    auto ov = [](const WRef& w, int64_t lo, int64_t hi) { return w.lo < hi && lo < w.hi; };
+    auto overlap_in = [&](VReg self, uint32_t b, uint32_t after, uint32_t before, int64_t lo, int64_t hi) {
+        for (int64_t g = fe_gran(lo); g <= fe_gran(hi - 1); ++g) {
+            auto it = by_gran.find(g);
+            if (it == by_gran.end()) continue;
+            const auto& v = it->second;   // program order
+            auto first = std::lower_bound(v.begin(), v.end(), std::make_pair(b, after + 1),
+                [](const WRef& w, const std::pair<uint32_t, uint32_t>& k) {
+                    return w.b < k.first || (w.b == k.first && w.i < k.second); });
+            for (auto q = first; q != v.end() && q->b == b && q->i < before; ++q)
+                if (q->by != self && ov(*q, lo, hi)) return true;
+        }
+        const auto& wv = wide_in_block[b];
+        auto first = std::lower_bound(wv.begin(), wv.end(), after + 1,
+            [](const WRef& w, uint32_t k) { return w.i < k; });
+        for (auto q = first; q != wv.end() && q->i < before; ++q)
+            if (ov(*q, lo, hi)) return true;
+        return false;
+    };
+    auto overlap_anywhere = [&](VReg self, int64_t lo, int64_t hi) {
+        for (int64_t g = fe_gran(lo); g <= fe_gran(hi - 1); ++g) {
+            auto it = by_gran.find(g);
+            if (it == by_gran.end()) continue;
+            for (const WRef& w : it->second)
+                if (w.by != self && ov(w, lo, hi)) return true;
+        }
+        auto q = std::upper_bound(wide_union.begin(), wide_union.end(),
+                                  std::make_pair(hi, std::numeric_limits<int64_t>::min()));
+        return q != wide_union.begin() && std::prev(q)->second > lo;
+    };
+    int64_t bytes = 0;
+    std::unordered_set<VReg> homed;
+    for (const Def& d : defs) {
+        if (homed.count(d.v)) continue;
+        std::vector<Pos> us;
+        if (auto ui = uses.find(d.v); ui != uses.end()) us = ui->second;
+        if (d.two)
+            if (auto u2 = uses.find(d.v + 1); u2 != uses.end())
+                us.insert(us.end(), u2->second.begin(), u2->second.end());
+        bool cross = false, any = false;
+        uint32_t last = 0;
+        for (const Pos& u : us) {
+            if (u.b != d.at.b || u.i <= d.at.i) { cross = true; break; }
+            last = std::max(last, u.i); any = true;
+        }
+        const bool conflict = cross ? overlap_anywhere(d.v, d.lo, d.hi)
+                                    : (any && overlap_in(d.v, d.at.b, d.at.i, last, d.lo, d.hi));
+        if (conflict) { homed.insert(d.v); bytes += d.two ? 16 : 8; }
+    }
+    // Register-only scalars get an 8-byte home unless their only use is the
+    // very next instruction (the emitters' rule is stricter about operand
+    // order; this is the lenient side of it).
+    for (const auto& [v, at] : reg_only) {
+        auto ui = uses.find(v);
+        if (ui == uses.end()) continue;
+        bool next_only = true;
+        for (const Pos& u : ui->second)
+            if (u.b != at.b || u.i != at.i + 1) { next_only = false; break; }
+        if (!next_only) bytes += 8;
+    }
+    return (bytes + 15) & ~int64_t(15);   // the emitters realign SP to 16
+}
+
+int64_t thin_split_private_home_cost(const ThinFunction& f, size_t block_index, size_t at) {
+    if (block_index >= f.blocks.size()) return 0;
+    const ThinBlock& blk = f.blocks[block_index];
+    if (at > blk.instrs.size()) return 0;
+    // Homed values defined before `at` and read at or after it in this block
+    // (or by its terminator): the split makes those reads cross-block.
+    struct Cand { VReg v; uint32_t def; int64_t lo, hi; bool two;
+                  bool cross_before = false; uint32_t last = 0;
+                  bool any_write = false, write_in_range = false; };
+    std::unordered_map<VReg, size_t> suffix_read;   // VReg -> any read at >= at
+    for (size_t i = at; i < blk.instrs.size(); ++i)
+        fe_uses(blk.instrs[i], [&](VReg v) { suffix_read[v] = 1; });
+    if (blk.term.cond) suffix_read[blk.term.cond] = 1;
+    if (blk.term.ret) {
+        suffix_read[blk.term.ret] = 1;
+        if (is_pair_type(f.ret_type)) suffix_read[blk.term.ret + 1] = 1;
+    }
+    std::vector<Cand> cands;
+    for (size_t i = 0; i < at; ++i) {
+        const ThinInstr& in = blk.instrs[i];
+        int64_t lo = 0, hi = 0;
+        if (!fe_value_home(in, &lo, &hi)) continue;
+        const bool two = fe_two_result(in);
+        if (!suffix_read.count(in.dst) && !(two && suffix_read.count(in.dst + 1))) continue;
+        cands.push_back({in.dst, uint32_t(i), lo, hi, two});
+    }
+    if (cands.empty()) return 0;
+    // Each candidate's current status (the emitters' same-block rule): a read
+    // outside this block or at/before its def already makes it cross-block.
+    std::unordered_map<VReg, std::vector<size_t>> by_v;
+    for (size_t c = 0; c < cands.size(); ++c) {
+        by_v[cands[c].v].push_back(c);
+        if (cands[c].two) by_v[cands[c].v + 1].push_back(c);
+    }
+    for (size_t b = 0; b < f.blocks.size(); ++b) {
+        const ThinBlock& bb = f.blocks[b];
+        auto note = [&](VReg v, size_t i) {
+            auto it = by_v.find(v);
+            if (it == by_v.end()) return;
+            for (size_t c : it->second) {
+                Cand& k = cands[c];
+                if (b != block_index || i <= k.def) k.cross_before = true;
+                else k.last = std::max<uint32_t>(k.last, uint32_t(i));
+            }
+        };
+        for (size_t i = 0; i < bb.instrs.size(); ++i)
+            fe_uses(bb.instrs[i], [&](VReg v) { note(v, i); });
+        if (bb.term.cond) note(bb.term.cond, bb.instrs.size());
+        if (bb.term.ret) {
+            note(bb.term.ret, bb.instrs.size());
+            if (is_pair_type(f.ret_type)) note(bb.term.ret + 1, bb.instrs.size());
+        }
+    }
+    // Writes overlapping each candidate's home (candidates sorted by home).
+    std::vector<size_t> order(cands.size());
+    for (size_t c = 0; c < order.size(); ++c) order[c] = c;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return cands[a].lo < cands[b].lo; });
+    std::vector<FeWrite> wtmp;
+    for (size_t b = 0; b < f.blocks.size(); ++b) {
+        const ThinBlock& bb = f.blocks[b];
+        for (size_t i = 0; i < bb.instrs.size(); ++i) {
+            wtmp.clear();
+            fe_frame_writes(bb.instrs[i], wtmp);
+            for (const FeWrite& w : wtmp) {
+                // first candidate whose home could reach w.lo (homes are <= 16 bytes)
+                auto it = std::lower_bound(order.begin(), order.end(), w.lo - 16,
+                    [&](size_t c, int64_t key) { return cands[c].lo < key; });
+                for (; it != order.end() && cands[*it].lo < w.hi; ++it) {
+                    Cand& k = cands[*it];
+                    if (w.by == k.v || !(w.lo < k.hi && k.lo < w.hi)) continue;
+                    k.any_write = true;
+                    if (b == block_index && i > k.def && i < k.last) k.write_in_range = true;
+                }
+            }
+        }
+    }
+    int64_t cost = 0;
+    for (const Cand& k : cands) {
+        if (k.cross_before) continue;                 // already cross-block
+        if (k.any_write && !k.write_in_range) cost += k.two ? 16 : 8;
+    }
+    return cost;
+}
+
 int64_t thin_known_emitter_homes(const ThinFunction& f) {
     int64_t homes = 0;
     for (const auto& blk : f.blocks)
@@ -526,7 +854,11 @@ int64_t thin_known_emitter_homes(const ThinFunction& f) {
             if (in.op == ThinOp::MakeSlice) { homes += 16; continue; }
             if (in.meta.frame_off == 0 && thin_defines_pair(in)) homes += 16;
         }
-    return homes;
+    // R3 / RV13: plus the private value homes the emitters will add for the
+    // values another write leaves live (F121) — pre-existing ones from the
+    // lowering and those earlier passes created (a block split that makes a
+    // value cross-block, ThinIRMutation::split_block charges it).
+    return homes + thin_estimated_private_homes(f);
 }
 
 int64_t thin_max_pass_frame_depth(const ThinFunction& f) {

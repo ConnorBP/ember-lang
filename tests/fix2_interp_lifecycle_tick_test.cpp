@@ -199,6 +199,82 @@ int main() {
            "[A3] legacy lifecycle_tick_keyed == the _ex sum");
         ck(ember_current_keyed_runtime() == nullptr, "[A3] no keyed-runtime TLS left behind");
     }
+
+    // Round 3 (RV21): A2/A3 cannot tell the handle-range refusal or the TC77
+    // trapped / first_trap accounting from the old code (the engine refuses
+    // every slot before entry here, so nothing is entered either way). A4/A5
+    // run the tick's real accounting through lifecycle_tick_keyed_with (the
+    // tick with the per-routine keyed call injected; lifecycle_tick_keyed_ex
+    // is that function with the engine call) and a scripted call that
+    // records the slot it was asked for and returns ok / trapped / refused.
+    std::printf("\n=== Part A4/A5: tick accounting with a scripted keyed call (every target) ===\n");
+    {
+        struct Script {
+            std::vector<uint32_t> called;   // logical slots the tick asked for
+        };
+        // slot 0 -> ok (value = 100 + data); slot 1 -> trapped DivByZero;
+        // slot 2 -> trapped BoundsCheck; slot 3 -> refused before entry.
+        auto fake = [](ModuleInstance&, uint32_t slot, context_t&, int64_t arg,
+                       const DispatchKeyAdapter&, void* user) {
+            static_cast<Script*>(user)->called.push_back(slot);
+            ext_lifecycle::KeyedSlotOutcome o;
+            if (slot == 0) { o.ok = true; o.value = 100 + arg; }
+            else if (slot == 1) { o.trapped = true; o.trap = TrapReason::DivByZero; }
+            else if (slot == 2) { o.trapped = true; o.trap = TrapReason::BoundsCheck; }
+            return o;   // slot 3 and anything else: refused (ok = trapped = false)
+        };
+        auto inst = std::make_shared<ModuleInstance>();
+        inst->module_id = "fix2.a4";
+        inst->mode = DispatchMode::Keyed;
+        inst->ext_state = std::make_shared<RuntimeExtensionState>();
+        inst->provider = provider;
+        ck(ext_lifecycle::lifecycle_init_keyed(*inst), "[A4] lifecycle_init_keyed");
+        context_t ctx; ctx.budget_remaining = 1'000'000; ctx.max_call_depth = 64;
+
+        // A cross-module handle whose low 32 bits are slot 0, a negative
+        // handle (-2^32: its low 32 bits are slot 0 too) and UINT32_MAX + 1
+        // (low bits 0) must never reach the call: the old uint32_t(r.slot)
+        // truncation ran local slot 0 for each of them.
+        seed(*inst, {{0, 1},
+                     {kCrossBit | (int64_t(5) << 32), 1000},
+                     {-int64_t(uint64_t(1) << 32), 2000},
+                     {int64_t(UINT32_MAX) + 1, 3000},
+                     {1, 7}, {2, 8}, {3, 9}, {0, 5}});
+        Script sc;
+        ext_lifecycle::TickResult r =
+            ext_lifecycle::lifecycle_tick_keyed_with(*inst, ctx, adapter, fake, &sc);
+        const std::vector<uint32_t> want_called = {0, 1, 2, 3, 0};
+        char b[260];
+        std::snprintf(b, sizeof b, "[A4] out-of-range handles never reach the keyed call "
+                      "(%zu calls, want 5: slots 0,1,2,3,0)", sc.called.size());
+        ck(sc.called == want_called, b);
+        std::snprintf(b, sizeof b, "[A4] ran=%u trapped=%u failed=%u sum=%lld first_trap=%d "
+                      "(want ran=2 trapped=2 failed=4 sum=206 DivByZero)",
+                      r.ran, r.trapped, r.failed, (long long)r.sum, int(r.first_trap));
+        ck(r.ran == 2 && r.trapped == 2 && r.failed == 4 && r.sum == 206 &&
+           r.first_trap == TrapReason::DivByZero, b);
+
+        // A5: first_trap is the FIRST trapped routine's reason (BoundsCheck
+        // before DivByZero here), the sum wraps instead of overflowing, and
+        // a null call refuses every routine.
+        seed(*inst, {{2, 0}, {1, 0}, {0, INT64_MAX - 100}, {0, INT64_MAX - 100}});
+        sc.called.clear();
+        r = ext_lifecycle::lifecycle_tick_keyed_with(*inst, ctx, adapter, fake, &sc);
+        const int64_t want_sum = int64_t(uint64_t(INT64_MAX) * 2);   // wraps to -2
+        std::snprintf(b, sizeof b, "[A5] first_trap=%d (want BoundsCheck), trapped=%u, "
+                      "ran=%u, wrapping sum=%lld (want %lld)", int(r.first_trap), r.trapped,
+                      r.ran, (long long)r.sum, (long long)want_sum);
+        ck(r.first_trap == TrapReason::BoundsCheck && r.trapped == 2 && r.ran == 2 &&
+           r.failed == 0 && r.sum == want_sum, b);
+        sc.called.clear();
+        r = ext_lifecycle::lifecycle_tick_keyed_with(*inst, ctx, adapter, nullptr, &sc);
+        ck(r.failed == 4 && r.ran == 0 && r.trapped == 0 && sc.called.empty(),
+           "[A5] a null keyed call counts every routine as failed");
+        inst->provider = nullptr;
+        r = ext_lifecycle::lifecycle_tick_keyed_with(*inst, ctx, adapter, fake, &sc);
+        ck(r.failed == 4 && sc.called.empty(),
+           "[A5] no provider: every routine failed, the keyed call is never made");
+    }
 #endif
 
 #if FIX2_KEYED_TARGET
@@ -290,8 +366,11 @@ int main() {
     }
 #else
 #  ifndef FIX2_LEGACY_ONLY
-    std::printf("\n(Part B skipped: no keyed execution on this target; Part A covers the "
-                "fail-closed accounting)\n");
+    std::printf("\n(Part B skipped: no keyed execution on this target, or FIX2_SKIP_PART_B. "
+                "Part A4/A5 execute the handle-range refusal and the trapped/first_trap "
+                "accounting through lifecycle_tick_keyed_with with a scripted call; the "
+                "engine's real keyed call is covered only by Part B / "
+                "keyed_dispatch_extensions on a keyed target)\n");
 #  endif
 #endif
 
