@@ -7,6 +7,8 @@
 #include <cstring>
 #include <unordered_set>
 #include <set>
+#include <queue>
+#include <cstdint>
 #include <string>
 #include <algorithm>
 #include <cstdio>
@@ -740,16 +742,32 @@ struct Checker {
     static std::string fn_key(const FuncDecl& f) {
         return f.ns.empty() ? f.name : f.ns + "::" + f.name;
     }
+    // Both lookups go through an index built on first use (sema never adds or
+    // removes FuncDecls, so the pointers stay valid). A linear scan here ran
+    // once per call / `&f` / lambda in the lambda-upgrade and check passes,
+    // quadratic in the number of fns (round 3, RV1 class: ~1 s of compile
+    // time at 20,000 one-line fns). The index keeps the scan's FIRST match.
+    mutable std::unordered_map<std::string, FuncDecl*> fn_key_index, lambda_body_index;
+    mutable bool fn_indexes_built = false;
+    void build_fn_indexes() const {
+        if (fn_indexes_built) return;
+        for (auto& f : prog->funcs) {
+            fn_key_index.emplace(fn_key(f), &f);
+            if (f.is_lambda && f.ns.empty()) lambda_body_index.emplace(f.name, &f);
+        }
+        fn_indexes_built = true;
+    }
     FuncDecl* find_fn_by_key(const std::string& key) const {
-        for (auto& f : prog->funcs) if (fn_key(f) == key) return &f;
-        return nullptr;
+        build_fn_indexes();
+        auto it = fn_key_index.find(key);
+        return it == fn_key_index.end() ? nullptr : it->second;
     }
     // A LambdaExpr's synthetic body: the parser-generated, top-level is_lambda
     // fn. (validate_declarations also rejects user fn names starting "__".)
     FuncDecl* find_lambda_body(const std::string& synthetic_name) const {
-        for (auto& f : prog->funcs)
-            if (f.is_lambda && f.ns.empty() && f.name == synthetic_name) return &f;
-        return nullptr;
+        build_fn_indexes();
+        auto it = lambda_body_index.find(synthetic_name);
+        return it == lambda_body_index.end() ? nullptr : it->second;
     }
     // The namespace of the fn a pre-pass (borrow/retain, lambda upgrade,
     // constexpr folding, taint pre-scan) is currently walking. Pre-passes run
@@ -1707,16 +1725,107 @@ struct Checker {
     // slice itself, a struct with a slice field, a fixed array of either,
     // recursively)? Such a value can carry a {ptr,len} into a stack frame, so
     // every escape guard applies to it, not only to bare slice values.
-    bool type_contains_slice(const Type* t, int depth = 0) const {
-        if (!t || depth > 64) return t != nullptr;   // fail closed on absurd nesting
-        if (t->is_slice) return true;
-        if (t->array_len > 0) return type_contains_slice(t->elem.get(), depth + 1);
-        if (is_registered_struct(t)) {
-            const auto& layout = structs->at(t->struct_name);
-            for (const auto& kv : layout.fields)
-                if (type_contains_slice(kv.second.ty, depth + 1)) return true;
+    //
+    // Answered from a per-struct memo (RV-frontend-0, round 3b): the plain
+    // recursive walk visited every PATH of the struct-type DAG, exponential
+    // in its nesting (struct S{k} { a: S{k-1}; b: S{k-1}; c: S{k-1}; } made
+    // each query on S17 3^17 calls; the borrow/retain pre-pass asks once per
+    // alias-closure step, so a 2 KB program ran for minutes). The answer is
+    // the same as the depth-capped walk's: a slice anywhere in the type
+    // tree, or a tree reaching past depth 64 from the query (fail closed).
+    //
+    // A TypeShape is (does the predicate hit some node, how deep the tree
+    // goes below its root), the height saturated at TYPE_SHAPE_CAP: every
+    // depth from 65 on gives the same answer (true), so the saturated
+    // height is a property of the type alone and memoizable per struct.
+    // No recursion: an element chain is followed in a loop (at most
+    // TYPE_SHAPE_CAP levels), and the struct memo is filled by an explicit
+    // post-order DFS, so neither deep array nesting nor a 256-level struct
+    // chain touches the native stack or a frontend depth counter (the old
+    // walk never went past 65 frames either).
+    static constexpr int TYPE_SHAPE_CAP = 65;
+    struct TypeShape {
+        bool hit;     // the predicate holds at some node of the type tree
+        int height;   // deepest node below the root, saturated at TYPE_SHAPE_CAP
+    };
+    mutable std::unordered_map<std::string, TypeShape> slice_shape_memo;
+    static int type_shape_add(int h, int d) { return std::min(TYPE_SHAPE_CAP, h + d); }
+    // The shape of `t` (non-null) down to its first struct node, which is
+    // returned in `pending` (with its depth) when it is not memoized yet.
+    // `hit(t)`: the predicate at one node; `elem(t, e)`: true when the walk
+    // descends into an element type (e may be null: no deeper node) instead
+    // of the struct fields.
+    template <class Hit, class Elem>
+    TypeShape type_shape_chain(const Type* t, const std::unordered_map<std::string, TypeShape>& memo, Hit hit,
+                               Elem elem, const Type*& pending) const {
+        pending = nullptr;
+        for (int level = 0;; ++level) {
+            if (level >= TYPE_SHAPE_CAP) return {false, TYPE_SHAPE_CAP};
+            if (hit(t)) return {true, level};
+            const Type* e = nullptr;
+            if (elem(t, e)) {
+                if (!e) return {false, level};
+                t = e;
+                continue;
+            }
+            if (!is_registered_struct(t)) return {false, level};
+            br_tick(t->struct_name.size() >> 6);   // the memo lookup hashes the name
+            auto it = memo.find(t->struct_name);
+            if (it == memo.end()) { pending = t; return {false, level}; }
+            return {it->second.hit, type_shape_add(it->second.height, level)};
         }
-        return false;
+    }
+    template <class Hit, class Elem>
+    TypeShape type_shape(const Type* t, std::unordered_map<std::string, TypeShape>& memo, Hit hit,
+                         Elem elem) const {
+        const Type* pending = nullptr;
+        const TypeShape s = type_shape_chain(t, memo, hit, elem, pending);
+        if (!pending) return s;
+        // Fill the memo for `pending` and every struct it reaches: post-order
+        // DFS. A struct met again while still on the stack is a by-value
+        // cycle - an unbounded tree, which the capped walk always cut (true).
+        // (Walks `fields` itself, as the old walk did: a host-built table
+        // may fill it without `field_names`.)
+        using FieldIt = std::unordered_map<std::string, StructFieldLayout>::const_iterator;
+        struct Frame { const std::string* name; FieldIt next, end; TypeShape acc; };
+        std::vector<Frame> stack;
+        std::unordered_set<std::string> on_stack;
+        auto open = [&](const std::string& n) {
+            on_stack.insert(n);
+            const StructLayout& L = structs->at(n);
+            stack.push_back({&n, L.fields.begin(), L.fields.end(), {false, 0}});
+        };
+        open(pending->struct_name);
+        while (!stack.empty()) {
+            Frame& fr = stack.back();
+            if (fr.next != fr.end) {
+                const Type* ft = fr.next->second.ty;
+                if (!ft) { ++fr.next; continue; }
+                const Type* sub = nullptr;
+                TypeShape fs = type_shape_chain(ft, memo, hit, elem, sub);
+                if (sub) {
+                    if (!on_stack.count(sub->struct_name)) { open(sub->struct_name); continue; }   // revisit this field after
+                    fs = {false, TYPE_SHAPE_CAP};   // by-value cycle
+                }
+                ++fr.next;
+                fr.acc.hit = fr.acc.hit || fs.hit;
+                fr.acc.height = std::max(fr.acc.height, type_shape_add(fs.height, 1));
+                continue;
+            }
+            const std::string& done = *fr.name;
+            memo.emplace(done, fr.acc);
+            on_stack.erase(done);
+            stack.pop_back();
+        }
+        return type_shape_chain(t, memo, hit, elem, pending);
+    }
+    bool type_contains_slice(const Type* t, int depth = 0) const {
+        if (!t) return false;
+        if (depth > 64) return true;   // fail closed on absurd nesting
+        const TypeShape s = type_shape(t, slice_shape_memo,
+            [](const Type* x) { return x->is_slice; },
+            [](const Type* x, const Type*& e) { e = x->elem.get(); return x->array_len > 0; });
+        return s.hit || s.height > 64 - depth;
     }
     // F7: is_local_array_view answers "may this VALUE (a slice, or an
     // aggregate containing slices) reference this frame's stack?". Beyond the
@@ -1836,11 +1945,33 @@ struct Checker {
             else if (it->second && (!t || !it->second->same(*t))) it->second = nullptr;  // shadowed: unknown
         }
     };
+    // Borrow/retain step meter (RV-frontend-0, round 3b; the budget and its
+    // guarantee are described at compute_borrow_retain). br_tick charges
+    // `units` steps and throws BorrowRetainBudgetExceeded once the total
+    // passes br_limit, which is UINT64_MAX (no limit) outside that pass.
+    struct BorrowRetainBudgetExceeded {};
+    mutable uint64_t br_steps = 0;
+    mutable uint64_t br_limit = UINT64_MAX;
+    void br_tick(uint64_t units = 1) const {
+        br_steps += units;
+        if (br_steps > br_limit) throw BorrowRetainBudgetExceeded{};
+    }
+    // A name lookup hashes the whole name: a name of 64 bytes or more costs
+    // one more step per 64 bytes, so a long identifier cannot make one step
+    // arbitrarily expensive.
+    static uint64_t br_name_units(size_t bytes) { return 1 + (bytes >> 6); }
+    // The bytes call resolution hashes for one call (its name, module alias
+    // and the caller's namespace prefix).
+    static size_t br_call_name_bytes(const CallExpr& c, const std::string& ns) {
+        return c.name.size() + c.module_alias.size() + ns.size();
+    }
     // The statically known type of a path expression (Ident / field / element
-    // chain), or nullptr.
+    // chain), or nullptr. (Each level charges the step meter: a path read
+    // walks up to 64 levels per node an expression walk visits.)
     const Type* prepass_path_type(const Expr& e, const PrepassEnv& env, int depth = 0) const {
         if (depth > 64) return nullptr;
         if (auto* id = dynamic_cast<const Ident*>(&e)) {
+            br_tick(br_name_units(id->name.size()));
             if (env.locals.count(id->name)) {
                 auto it = env.types.find(id->name);
                 return it != env.types.end() ? it->second : nullptr;
@@ -1849,13 +1980,16 @@ struct Checker {
             return g != globals.end() ? g->second.ty : nullptr;
         }
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
+            br_tick(br_name_units(fe->field.size()));
             const Type* bt = prepass_path_type(*fe->base, env, depth + 1);
+            if (bt) br_tick(bt->struct_name.size() >> 6);   // the layout lookup hashes it
             if (!bt || !is_registered_struct(bt)) return nullptr;
             const auto& L = structs->at(bt->struct_name);
             auto f = L.fields.find(fe->field);
             return f != L.fields.end() ? f->second.ty : nullptr;
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
+            br_tick();
             const Type* bt = prepass_path_type(*ix->base, env, depth + 1);
             if (bt && (bt->is_slice || bt->array_len > 0) && bt->elem) return bt->elem.get();
             return nullptr;
@@ -1873,8 +2007,11 @@ struct Checker {
     bool expr_refs_alias(const Expr& e, const std::unordered_set<std::string>& names,
                          const PrepassEnv& env) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::expr_refs_alias");
-        if (auto* id = dynamic_cast<const Ident*>(&e))
+        br_tick();   // one metered step per node visited (compute_borrow_retain)
+        if (auto* id = dynamic_cast<const Ident*>(&e)) {
+            br_tick(id->name.size() >> 6);
             return names.count(id->name) != 0;
+        }
         if (auto* v = dynamic_cast<const ViewExpr*>(&e))
             return expr_refs_alias(*v->base, names, env);
         if (auto* fe = dynamic_cast<const FieldExpr*>(&e)) {
@@ -1907,22 +2044,23 @@ struct Checker {
             // be one of its slice arguments: borrowed if any possible target
             // borrows that position, or - target set unknown - if any
             // argument refers to the alias set at all.
+            br_tick(br_call_name_bytes(*c, prepass_ns) >> 6);
             if (call_body_is_opaque(*c, prepass_ns)) {
-                std::vector<const ScriptSig*> cands;
-                const bool precise = opaque_call_candidates(*c, env, cands);
+                const ArityFacts* cands = nullptr;
+                const bool precise = opaque_call_facts(*c, env, cands);
                 const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
                 for (size_t j = 0; j < nargs; ++j) {
+                    br_tick();
                     const Expr* a = call_arg_for_param(*c, j);
                     if (!a || !expr_refs_alias(*a, names, env)) continue;
-                    if (!precise) return true;
-                    for (const ScriptSig* cs : cands)
-                        if (cs->borrowed_params.count(j)) return true;
+                    if (!precise || cands->borrowed.count(j)) return true;
                 }
                 return false;
             }
-            auto ssi = script_sigs.find(resolve_script_call_key(*c, prepass_ns));
-            if (ssi == script_sigs.end()) return false;
-            for (size_t j : ssi->second.borrowed_params) {
+            const ScriptSig* callee = prepass_find_sig(*c, prepass_ns);
+            if (!callee) return false;
+            for (size_t j : callee->borrowed_params) {
+                br_tick();
                 const Expr* a = call_arg_for_param(*c, j);
                 if (a && expr_refs_alias(*a, names, env)) return true;
             }
@@ -1947,6 +2085,7 @@ struct Checker {
         std::vector<std::pair<std::string, const Expr*>> binds;
         std::vector<const CallExpr*> script_calls;
         std::vector<std::string> names;
+        uint64_t nodes = 0;   // statements + expressions scanned (sizes the borrow/retain budget)
     };
     void scan_body_for_escapes(const Block& b, BorrowScan& out) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_body_for_escapes");
@@ -1954,6 +2093,7 @@ struct Checker {
     }
     void scan_stmt_for_escapes(const Stmt& st, BorrowScan& out) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_stmt_for_escapes");
+        ++out.nodes;
         const Stmt* s = &st;
         if (auto* rs = dynamic_cast<const ReturnStmt*>(s)) {
             if (rs->value) {
@@ -2051,6 +2191,7 @@ struct Checker {
     // calls, and recurse through compound expressions.
     void scan_expr_for_escapes(const Expr& e, BorrowScan& out) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::scan_expr_for_escapes");
+        ++out.nodes;
         if (auto* a = dynamic_cast<const AssignExpr*>(&e)) {
             if (!a->compound && a->target && a->value)
                 out.stores.push_back({a->target.get(), a->value.get()});
@@ -2208,8 +2349,11 @@ struct Checker {
         }
         return g;
     }
-    template <class Joins>
-    static void run_prepass_closure(std::unordered_set<std::string>& set, const PrepassGraph& g, Joins joins) {
+    // `tick(binding)` is called once per worklist pop (the borrow/retain
+    // pre-pass meters it; the taint pre-scan passes a no-op).
+    template <class Joins, class Tick>
+    static void run_prepass_closure(std::unordered_set<std::string>& set, const PrepassGraph& g, Joins joins,
+                                    Tick tick) {
         std::vector<size_t> work;
         work.reserve(g.binds.size());
         for (size_t i = g.binds.size(); i-- > 0;) work.push_back(i);
@@ -2217,6 +2361,7 @@ struct Checker {
             const size_t i = work.back();
             work.pop_back();
             const PrepassBinding& b = g.binds[i];
+            tick(b);
             if (set.count(b.target) || !joins(b)) continue;
             set.insert(b.target);
             auto u = g.users.find(b.target);
@@ -2231,7 +2376,7 @@ struct Checker {
             auto it = env.types.find(b.target);
             const bool may_hold = it == env.types.end() || prepass_may_hold_slice(it->second);
             return may_hold && expr_refs_alias(*b.value, set, env);
-        });
+        }, [this](const PrepassBinding& b) { br_tick(br_name_units(b.target.size())); });
     }
 
     // Compute per-fn borrowed_params / retained_params for every script fn via
@@ -2272,18 +2417,45 @@ struct Checker {
         }
         return true;
     }
+    // RV1 (round 3): the borrow/retain facts of the possible targets of a
+    // recorded-signature fn-handle call, as per-arity UNIONS. Such a call may
+    // reach any non-lambda script fn of this module with the call's arity
+    // (see opaque_call_facts), and its callers only ask "does ANY candidate
+    // borrow / retain position j" - exactly the union. compute_borrow_retain
+    // builds the unions once and grows them as the facts grow, so an opaque
+    // call costs a hash lookup instead of a scan of every FuncDecl (that scan
+    // ran per opaque call, per slice param, per fixpoint round: a script of
+    // many one-line handle-forwarding fns stalled the compile for minutes).
+    struct ArityFacts { std::set<size_t> borrowed, retained; };
+    std::unordered_map<size_t, ArityFacts> prepass_arity_facts;
+    // RV1/RV2 (round 3): dependency recorder for compute_borrow_retain's
+    // worklist. While one fn is analysed, every borrow/retain fact it READS
+    // (a direct callee's ScriptSig, an arity union) is logged here, so the
+    // fn is re-analysed exactly when one of those facts grows. Null outside
+    // the worklist.
+    struct PrepassDeps { std::vector<const ScriptSig*> sigs; std::vector<size_t> arities; };
+    mutable PrepassDeps* prepass_deps = nullptr;
+    // The ScriptSig a direct same-module call resolves to (pre-pass view),
+    // logged as a dependency of the fn being analysed.
+    const ScriptSig* prepass_find_sig(const CallExpr& c, const std::string& ns) const {
+        auto it = script_sigs.find(resolve_script_call_key(c, ns));
+        if (it == script_sigs.end()) return nullptr;
+        if (prepass_deps) prepass_deps->sigs.push_back(&it->second);
+        return &it->second;
+    }
     // The script fns a call through a fn-handle VALUE may reach, for the
-    // borrow/retain pre-pass. Returns true with the candidates when the
-    // callee is a local / param / global (or indirect target) of recorded
+    // borrow/retain pre-pass. Returns true with the union of their facts when
+    // the callee is a local / param / global (or indirect target) of recorded
     // intra-module fn-handle type: a handle carries its target's exact
     // signature (K1), so every non-lambda fn of this module with the call's
     // arity is a superset of the real targets. A bare `fn` reaches only
-    // scalar-safe targets (no slice can be passed): no candidates. Returns
-    // false (target set unknown: callers assume every slice argument is
-    // retained / borrowed) for a lambda value, an unknown or inferred type,
-    // a cross-module call or handle, or a retaining native.
-    bool opaque_call_candidates(const CallExpr& c, const PrepassEnv& env,
-                                std::vector<const ScriptSig*>& out) const {
+    // scalar-safe targets (no slice can be passed): no candidates (empty
+    // facts). Returns false (target set unknown: callers assume every slice
+    // argument is retained / borrowed) for a lambda value, an unknown or
+    // inferred type, a cross-module call or handle, or a retaining native.
+    bool opaque_call_facts(const CallExpr& c, const PrepassEnv& env, const ArityFacts*& out) const {
+        static const ArityFacts kNoCandidates;
+        out = &kNoCandidates;
         if (!c.module_alias.empty() || c.lambda_target || c.is_lambda_call) return false;
         const Type* t = nullptr;
         if (c.indirect_target) {
@@ -2296,97 +2468,334 @@ struct Checker {
         if (!t || !t->is_fn_handle || t->is_lambda || t->is_cross_module_handle) return false;
         if (!t->has_recorded_sig) return true;   // bare fn: scalar args only
         const size_t nargs = c.args.size() + (c.receiver ? 1 : 0);
-        for (const auto& f : prog->funcs) {
-            if (f.is_lambda || f.params.size() != nargs) continue;
-            auto it = script_sigs.find(fn_key(f));
-            if (it != script_sigs.end()) out.push_back(&it->second);
-        }
+        if (prepass_deps) prepass_deps->arities.push_back(nargs);
+        auto it = prepass_arity_facts.find(nargs);
+        if (it != prepass_arity_facts.end()) out = &it->second;
         return true;
     }
+    // Compute every fn's facts to the least fixed point with a WORKLIST
+    // (RV1/RV2, round 3). The facts only grow and are finite (two sets of
+    // param indices per fn), so the worklist always empties: there is no
+    // round cap. (The old round-robin loop stopped silently after 1024 rounds
+    // while facts were still moving one call hop per round, so the head of a
+    // reverse-declared forwarding chain longer than 1024 hops never learned
+    // that the tail stores its slice to a global, and a stack-backed slice
+    // passed to it was accepted - a dangling slice at run time.)
+    //   - Each fn is analysed once up front, in callee-first order (post-order
+    //     of the direct call graph), so an acyclic chain settles in one sweep
+    //     whatever its declaration order.
+    //   - A fn is re-analysed only when a fact it read last time grew (the
+    //     dependencies are logged while it is analysed: prepass_deps).
+    //   - Pop order: fewest analyses so far, then callee-first rank (see
+    //     the queue below).
+    //   - Fail closed on a METERED step budget (RV-frontend-0, round 3b). The
+    //     round-3 budget charged an ESTIMATE (one unit per slice param per
+    //     return / store / call / binding) and checked it only between
+    //     analyses, so the per-call callee-param loop and the size of every
+    //     walked expression went uncounted: a fn rotating P slice params
+    //     through a self-call cost ~P^3 real work against ~P^2 units, and a
+    //     600-1000-param rotation ran 9-44 s (minutes for larger shapes)
+    //     with no error. Now every unit of work the pass repeats charges the
+    //     meter (br_tick): each node an expression walk visits, each level of
+    //     a path-type lookup, each alias-closure pop, each parameter /
+    //     return / store / call / argument / callee-fact iteration of an
+    //     analysis, and each dependency, requeue and arity-union step of the
+    //     worklist; a hashed name costs one more step per 64 bytes. What a
+    //     step does besides is bounded by a constant (a type_contains_slice
+    //     query walks at most 65 element levels and then reads a per-struct
+    //     memo). The step that crosses the budget throws out of the walk it
+    //     is in, so a single oversized analysis stops there too. The one-time
+    //     work - body scans, binding graphs, the call graph, and filling the
+    //     struct memo (once per struct for the whole compile) - is linear in
+    //     the program and not metered.
+    //     The budget is the larger of BORROW_RETAIN_MIN_STEPS (2^23) and
+    //     BORROW_RETAIN_STEPS_PER_NODE (64) steps per AST node of the
+    //     program's functions (BorrowScan::nodes + params), so the pass's
+    //     work is linear in program size. Measured (round 3b, ARM64 release):
+    //     a step costs ~20-55 ns, so the floor's 8.4M steps run 0.2-0.5 s;
+    //     every test / corpus program uses <= 63k steps, a 20,000-fn ring
+    //     360k, dense random slice-passing programs <= ~22 steps per node.
+    //     Steps per node grow with the slice-holding params per fn (each
+    //     slice param re-walks every call's callee facts), so the budget is
+    //     in effect a cap on them: 4-12 params use 0.16-0.59 of it, but
+    //     large recursive groups passing ~20-24+ slice params per fn, acyclic
+    //     graphs with ~48+, and 33-64-param rotations through rings can
+    //     exceed it (measured round-3b review; all fit under 2^26).
+    //     What is guaranteed: the pass never runs past the budget, and its
+    //     facts are never left unconverged (that would accept a dangling
+    //     slice). What is NOT: that every valid program fits. The fixed
+    //     point itself can need superlinear work (the P-param rotation above
+    //     needs ~0.7*P^3 steps: P = 300 needs ~19M, P = 600 ~150M), and a
+    //     program that needs more than the budget, valid or not, is a
+    //     compile error naming the limit.
+    struct BorrowRetainInfo {
+        FuncDecl* f; ScriptSig* sig; BorrowScan scan; PrepassEnv env; PrepassGraph graph;
+        std::vector<std::unordered_set<std::string>> alias;   // per param; empty = not slice-holding
+        std::vector<uint8_t> store_escapes;   // per scan.stores entry: store_target_may_escape
+    };
+    static constexpr uint64_t BORROW_RETAIN_MIN_STEPS = uint64_t(1) << 23;
+    static constexpr uint64_t BORROW_RETAIN_STEPS_PER_NODE = 64;
+    // (The step meter itself - br_tick / br_steps / br_limit - sits with
+    // prepass_path_type, its first user.)
+    uint64_t br_budget_override = 0;   // SemaLimits::borrow_retain_steps (0 = default)
+    uint64_t br_budget_used = 0;       // the budget the last run applied (SemaResult diagnostics)
+    uint64_t br_steps_spent = 0;       // the steps the last run spent (SemaResult diagnostics)
     void compute_borrow_retain() {
-        struct FnInfo {
-            FuncDecl* f; ScriptSig* sig; BorrowScan scan; PrepassEnv env; PrepassGraph graph;
-            std::vector<std::unordered_set<std::string>> alias;   // per param; empty = not slice-holding
-        };
-        std::vector<FnInfo> infos;
+        std::vector<BorrowRetainInfo> infos;
+        uint64_t nodes = 0;   // AST nodes the pass walks (sizes the budget)
         for (auto& f : prog->funcs) {
             auto ssi = script_sigs.find(fn_key(f));
             if (ssi == script_sigs.end()) continue;
-            FnInfo fi{&f, &ssi->second, {}, {}, {}, {}};
+            BorrowRetainInfo fi{&f, &ssi->second, {}, {}, {}, {}, {}};
             scan_body_for_escapes(f.body, fi.scan);
             fi.env = build_prepass_env(f, fi.scan);
             fi.graph = build_prepass_graph(fi.scan, fi.env);
             fi.alias.resize(f.params.size());
+            // Whether a store target may outlive the call depends only on
+            // the target, the fn's env and the globals: decided once here
+            // instead of once per slice param per analysis.
+            fi.store_escapes.reserve(fi.scan.stores.size());
+            for (const auto& st : fi.scan.stores)
+                fi.store_escapes.push_back(store_target_may_escape(*st.first, fi.env) ? 1 : 0);
+            nodes += fi.scan.nodes + f.params.size() + 1;
             infos.push_back(std::move(fi));
         }
-        bool changed = true;
-        int guard = 0;
-        while (changed && guard < 1024) {
-            changed = false;
-            ++guard;
-            for (auto& fi : infos) {
-                FuncDecl& f = *fi.f;
-                prepass_ns = f.ns;
-                ScriptSig& sig = *fi.sig;
-                for (size_t i = 0; i < f.params.size(); ++i) {
-                    // F7: a by-value struct/array param that CONTAINS a slice
-                    // carries the caller's {ptr,len} just like a slice param.
-                    if (!f.params[i].ty || !type_contains_slice(f.params[i].ty.get())) continue;
-                    auto& set = fi.alias[i];
-                    set.insert(f.params[i].name);
-                    // re-closed every round: borrowing callees found later
-                    // grow the alias sets through call results
-                    close_alias_set(set, fi.graph, fi.env);
-                    for (const Expr* rv : fi.scan.return_values)
-                        if (expr_refs_alias(*rv, set, fi.env) && sig.borrowed_params.insert(i).second)
-                            changed = true;
-                    for (const auto& st : fi.scan.stores)
-                        if (store_target_may_escape(*st.first, fi.env) &&
-                            expr_refs_alias(*st.second, set, fi.env) &&
-                            sig.retained_params.insert(i).second)
-                            changed = true;
-                    for (const CallExpr* c : fi.scan.script_calls) {
-                        // RC44 (one hop out): a slice-holding param handed to a
-                        // call whose body sema cannot resolve here - a call
-                        // through a fn handle / lambda value (a local or param:
-                        // the name is neither a native nor a script fn), an
-                        // explicit indirect call, a cross-module call or a
-                        // retaining native - may be stored by that body, so the
-                        // param is RETAINED and callers may not pass a stack-
-                        // backed slice for it (`apply(f, a[..])` with
-                        // `fn apply(f, s) { return f(s); }` and f storing s).
-                        if (call_body_is_opaque(*c, f.ns)) {
-                            std::vector<const ScriptSig*> cands;
-                            const bool precise = opaque_call_candidates(*c, fi.env, cands);
-                            const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
-                            bool retains = false;
-                            for (size_t j = 0; j < nargs && !retains; ++j) {
-                                const Expr* arg = call_arg_for_param(*c, j);
-                                if (!arg || !expr_refs_alias(*arg, set, fi.env)) continue;
-                                if (!precise) { retains = true; break; }
-                                for (const ScriptSig* cs : cands)
-                                    if (cs->retained_params.count(j)) { retains = true; break; }
-                            }
-                            if (retains && sig.retained_params.insert(i).second) changed = true;
-                            continue;
-                        }
-                        auto callee_it = script_sigs.find(resolve_script_call_key(*c, f.ns));
-                        if (callee_it == script_sigs.end()) continue;
-                        const auto& callee = callee_it->second;
-                        for (size_t j = 0; j < callee.params.size(); ++j) {
-                            if (!callee.borrowed_params.count(j) && !callee.retained_params.count(j)) continue;
-                            const Expr* arg = call_arg_for_param(*c, j);
-                            if (!arg || !expr_refs_alias(*arg, set, fi.env)) continue;
-                            if (callee.borrowed_params.count(j) && sig.borrowed_params.insert(i).second)
-                                changed = true;
-                            if (callee.retained_params.count(j) && sig.retained_params.insert(i).second)
-                                changed = true;
-                        }
+        const size_t n = infos.size();
+        // Distinct ScriptSigs (a duplicate fn key shares one sig - already a
+        // compile error, analysed all the same): each sig's owners, the fns
+        // that read its facts, and its owners' distinct arities (for the
+        // arity unions). Readers are kept per SIG, not per owner, so a key
+        // declared D times does not multiply every requeue by D.
+        std::unordered_map<const ScriptSig*, size_t> sig_id;
+        std::vector<size_t> sid_of(n);
+        std::vector<std::vector<size_t>> owners;
+        for (size_t k = 0; k < n; ++k) {
+            auto ins = sig_id.emplace(infos[k].sig, owners.size());
+            if (ins.second) owners.emplace_back();
+            owners[ins.first->second].push_back(k);
+            sid_of[k] = ins.first->second;
+        }
+        std::vector<std::vector<size_t>> sig_arities(owners.size());
+        for (size_t sid = 0; sid < owners.size(); ++sid) {
+            std::unordered_set<size_t> seen_arity;
+            for (size_t o : owners[sid])
+                if (!infos[o].f->is_lambda && seen_arity.insert(infos[o].f->params.size()).second)
+                    sig_arities[sid].push_back(infos[o].f->params.size());
+        }
+        // Arity unions over the candidate set of opaque_call_facts.
+        prepass_arity_facts.clear();
+        for (const auto& fi : infos) {
+            if (fi.f->is_lambda) continue;
+            ArityFacts& u = prepass_arity_facts[fi.f->params.size()];
+            u.borrowed.insert(fi.sig->borrowed_params.begin(), fi.sig->borrowed_params.end());
+            u.retained.insert(fi.sig->retained_params.begin(), fi.sig->retained_params.end());
+        }
+        // Callee-first order: iterative DFS post-order of the direct call
+        // graph (only an ordering heuristic; the logged dependencies below
+        // are what make the result exact, cycles included). A call to a
+        // duplicated key links its first owner only.
+        std::vector<std::vector<size_t>> callees(n);
+        for (size_t k = 0; k < n; ++k) {
+            const BorrowRetainInfo& fi = infos[k];
+            prepass_ns = fi.f->ns;
+            for (const CallExpr* c : fi.scan.script_calls) {
+                if (call_body_is_opaque(*c, fi.f->ns)) continue;
+                auto it = script_sigs.find(resolve_script_call_key(*c, fi.f->ns));
+                if (it == script_sigs.end()) continue;
+                auto o = sig_id.find(&it->second);
+                if (o != sig_id.end()) callees[k].push_back(owners[o->second].front());
+            }
+        }
+        std::vector<size_t> rank(n, 0), by_rank;
+        by_rank.reserve(n);
+        {
+            std::vector<uint8_t> seen(n, 0);
+            std::vector<std::pair<size_t, size_t>> stk;   // (fn, next callee index)
+            for (size_t root = 0; root < n; ++root) {
+                if (seen[root]) continue;
+                seen[root] = 1;
+                stk.push_back({root, 0});
+                while (!stk.empty()) {
+                    const size_t v = stk.back().first;
+                    const size_t ei = stk.back().second;
+                    if (ei < callees[v].size()) {
+                        ++stk.back().second;
+                        const size_t w = callees[v][ei];
+                        if (!seen[w]) { seen[w] = 1; stk.push_back({w, 0}); }
+                        continue;
                     }
+                    rank[v] = by_rank.size();
+                    by_rank.push_back(v);
+                    stk.pop_back();
                 }
             }
         }
+        const uint64_t per_node =
+            nodes > UINT64_MAX / BORROW_RETAIN_STEPS_PER_NODE ? UINT64_MAX : nodes * BORROW_RETAIN_STEPS_PER_NODE;
+        const uint64_t budget = br_budget_override ? br_budget_override
+                                                   : std::max(BORROW_RETAIN_MIN_STEPS, per_node);
+        br_budget_used = budget;
+        // Pop order: fewest analyses so far, then callee-first rank. Ranking
+        // by visit count first keeps a hub fn that reads many facts (one that
+        // calls every link of a long chain and sits in a cycle with it) from
+        // being re-analysed after each single link's change: once analysed
+        // again it waits until the links that have been analysed less often
+        // settle.
+        using QueueKey = std::pair<uint64_t, size_t>;   // (visits, rank)
+        std::priority_queue<QueueKey, std::vector<QueueKey>, std::greater<QueueKey>> queue;
+        std::vector<uint64_t> visits(n, 0);
+        std::vector<uint8_t> queued(n, 1);
+        for (size_t r = 0; r < n; ++r) queue.push({0, r});
+        auto enqueue = [&](size_t k) {
+            br_tick();
+            if (queued[k]) return;
+            queued[k] = 1;
+            queue.push({visits[k], rank[k]});
+        };
+        std::vector<std::unordered_set<size_t>> readers(owners.size());   // fns that read sig sid's facts
+        std::unordered_map<size_t, std::unordered_set<size_t>> arity_dependents;
+        PrepassDeps deps;
+        struct MeterReset {
+            Checker* c;
+            ~MeterReset() { c->prepass_deps = nullptr; c->br_limit = UINT64_MAX; c->prepass_ns.clear(); }
+        } meter_reset{this};
+        br_steps = 0;
+        br_limit = budget;
+        size_t current = SIZE_MAX;   // the fn being analysed (for the budget error)
+        try {
+            while (!queue.empty()) {
+                const size_t k = by_rank[queue.top().second];
+                current = k;
+                br_tick();
+                queue.pop();
+                queued[k] = 0;
+                ++visits[k];
+                BorrowRetainInfo& fi = infos[k];
+                const size_t nb = fi.sig->borrowed_params.size(), nr = fi.sig->retained_params.size();
+                deps.sigs.clear();
+                deps.arities.clear();
+                prepass_deps = &deps;
+                analyze_borrow_retain(fi);
+                prepass_deps = nullptr;
+                for (const ScriptSig* s : deps.sigs) {
+                    br_tick();
+                    auto o = sig_id.find(s);
+                    if (o != sig_id.end()) readers[o->second].insert(k);
+                }
+                for (size_t a : deps.arities) {
+                    br_tick();
+                    arity_dependents[a].insert(k);
+                }
+                if (fi.sig->borrowed_params.size() == nb && fi.sig->retained_params.size() == nr) continue;
+                // infos[k]'s facts grew: re-analyse every fn that read them,
+                // and every fn reading an arity union of one of its owners
+                // if that union grew.
+                const size_t sid = sid_of[k];
+                for (size_t d : readers[sid]) enqueue(d);
+                for (size_t arity : sig_arities[sid]) {
+                    ArityFacts& u = prepass_arity_facts[arity];
+                    bool grew = false;
+                    for (size_t j : fi.sig->borrowed_params) { br_tick(); grew |= u.borrowed.insert(j).second; }
+                    for (size_t j : fi.sig->retained_params) { br_tick(); grew |= u.retained.insert(j).second; }
+                    auto ad = arity_dependents.find(arity);
+                    if (grew && ad != arity_dependents.end())
+                        for (size_t d : ad->second) enqueue(d);
+                }
+            }
+        } catch (const BorrowRetainBudgetExceeded&) {
+            prepass_deps = nullptr;
+            const FuncDecl* at = current < n ? infos[current].f : nullptr;
+            err("slice borrow/retain analysis exceeded its work budget of " + std::to_string(budget) +
+                " steps (the larger of " + std::to_string(BORROW_RETAIN_MIN_STEPS) + " and " +
+                std::to_string(BORROW_RETAIN_STEPS_PER_NODE) + " per AST node of the program's functions)" +
+                (at ? " at fn '" + at->name + "'" : std::string()) +
+                ": the call graph is too large or too deeply chained to prove that slice "
+                "arguments do not escape; split the program, shorten the call chains or pass "
+                "fewer slice arguments around call cycles",
+                at ? at->loc.line : 1, at ? at->loc.col : 1);
+        }
+        br_steps_spent = br_steps;
+        br_limit = UINT64_MAX;
         prepass_ns.clear();
+    }
+    // One analysis of one fn (a worklist step of compute_borrow_retain): grow
+    // its borrowed_params / retained_params from its body and the current
+    // facts of everything it calls. Every loop iteration charges a metered
+    // step (br_tick); the expression walks charge per node.
+    void analyze_borrow_retain(BorrowRetainInfo& fi) {
+        FuncDecl& f = *fi.f;
+        prepass_ns = f.ns;
+        ScriptSig& sig = *fi.sig;
+        for (size_t i = 0; i < f.params.size(); ++i) {
+            br_tick(br_name_units(f.params[i].name.size()));
+            // F7: a by-value struct/array param that CONTAINS a slice
+            // carries the caller's {ptr,len} just like a slice param.
+            if (!f.params[i].ty || !type_contains_slice(f.params[i].ty.get())) continue;
+            auto& set = fi.alias[i];
+            set.insert(f.params[i].name);
+            // re-closed on every analysis: borrowing callees found
+            // later grow the alias sets through call results
+            close_alias_set(set, fi.graph, fi.env);
+            for (const Expr* rv : fi.scan.return_values) {
+                br_tick();
+                if (expr_refs_alias(*rv, set, fi.env))
+                    sig.borrowed_params.insert(i);
+            }
+            for (size_t s = 0; s < fi.scan.stores.size(); ++s) {
+                br_tick();
+                if (fi.store_escapes[s] && expr_refs_alias(*fi.scan.stores[s].second, set, fi.env))
+                    sig.retained_params.insert(i);
+            }
+            for (const CallExpr* c : fi.scan.script_calls) {
+                br_tick(br_name_units(br_call_name_bytes(*c, f.ns)));
+                // RC44 (one hop out): a slice-holding param handed to a
+                // call whose body sema cannot resolve here - a call
+                // through a fn handle / lambda value (a local or param:
+                // the name is neither a native nor a script fn), an
+                // explicit indirect call, a cross-module call or a
+                // retaining native - may be stored by that body, so the
+                // param is RETAINED and callers may not pass a stack-
+                // backed slice for it (`apply(f, a[..])` with
+                // `fn apply(f, s) { return f(s); }` and f storing s).
+                if (call_body_is_opaque(*c, f.ns)) {
+                    const ArityFacts* cands = nullptr;
+                    const bool precise = opaque_call_facts(*c, fi.env, cands);
+                    const size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
+                    bool retains = false;
+                    for (size_t j = 0; j < nargs && !retains; ++j) {
+                        br_tick();
+                        const Expr* arg = call_arg_for_param(*c, j);
+                        if (!arg || !expr_refs_alias(*arg, set, fi.env)) continue;
+                        if (!precise || cands->retained.count(j)) retains = true;
+                    }
+                    if (retains) sig.retained_params.insert(i);
+                    continue;
+                }
+                // Logs the callee as a dependency even when it has no facts
+                // yet (its facts growing later must requeue this fn).
+                const ScriptSig* callee_sig = prepass_find_sig(*c, f.ns);
+                if (!callee_sig) continue;
+                // RV-frontend-0: walk the callee's FACTS (ascending), not
+                // 0..arity, so the cost scales with what it borrows /
+                // retains. The first matching position settles the
+                // question, so stop there (the loop never touches the set
+                // again after inserting, which matters when the callee is
+                // this fn: then sig and *callee_sig are the same object).
+                const size_t arity = callee_sig->params.size();
+                for (size_t j : callee_sig->borrowed_params) {
+                    br_tick();
+                    if (j >= arity) break;
+                    const Expr* arg = call_arg_for_param(*c, j);
+                    if (arg && expr_refs_alias(*arg, set, fi.env)) { sig.borrowed_params.insert(i); break; }
+                }
+                for (size_t j : callee_sig->retained_params) {
+                    br_tick();
+                    if (j >= arity) break;
+                    const Expr* arg = call_arg_for_param(*c, j);
+                    if (arg && expr_refs_alias(*arg, set, fi.env)) { sig.retained_params.insert(i); break; }
+                }
+            }
+        }
     }
 
     // Security repair (F7 loop/defer order): the check pass taints a local
@@ -2459,7 +2868,7 @@ struct Checker {
         const PrepassGraph graph = build_prepass_graph(scan, env);
         run_prepass_closure(T, graph, [&](const PrepassBinding& b) {
             return prepass_may_local_view(*b.value, T, env, b.want);
-        });
+        }, [](const PrepassBinding&) {});
         prepass_ns = saved_ns;
         return T;
     }
@@ -6494,8 +6903,10 @@ SemaResult sema(Program& prog,
                 uint32_t module_permissions,
                 const OpOverloadTable* overloads,
                 const StructLayoutTable* structs,
-                const ModuleExportTable* module_exports) {
+                const ModuleExportTable* module_exports,
+                const SemaLimits* limits) {
     Checker c;
+    if (limits) c.br_budget_override = limits->borrow_retain_steps;
     c.natives = &natives;
     c.script_slots = &script_slots;
     c.perms = module_permissions;
@@ -6867,6 +7278,8 @@ SemaResult sema(Program& prog,
     r.errors = std::move(c.errs);
     r.warnings = std::move(c.warns);
     r.ok = r.errors.empty();
+    r.borrow_retain_steps = c.br_steps_spent;
+    r.borrow_retain_budget = c.br_budget_used;
     return r;
 }
 

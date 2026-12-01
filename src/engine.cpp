@@ -312,9 +312,17 @@ ExtensionResult<uint64_t> keyed_dispatch_route_word(const DispatchKeyAdapter& ad
 // links only with the asm-label patch the x86 test mirror applies (it is a
 // test harness, not a supported host).
 //
-// Defence in depth (F58): every unused argument register is zeroed before the
-// JIT call, so a callee whose declared signature does not match the thunk
-// reads 0 instead of the entry address, the context pointer or the route word.
+// Defence in depth (F58): every unused GENERAL-PURPOSE argument register
+// (rcx/rdx/r8/r9) is zeroed before the JIT call, so a callee whose declared
+// signature does not match the thunk reads 0 instead of the entry address, the
+// context pointer or the route word. KNOWN GAP (RV18, round 3; not parity with
+// darwin_arm64_thunks.S, which also zeroes v0..v7): these x86 raw thunks and
+// the keyed / re-entry thunks below do NOT clear the Win64 float argument
+// registers xmm0..xmm3. A host that bypasses K5 and enters an entry with
+// f32/f64 parameters through ember_call_* lets the script read whatever FP/SIMD
+// state the host left there (an information leak, not memory corruption). The
+// safe keyed API is unaffected (K5 refuses float params). Adding
+// `xorps %xmmN, %xmmN` here is deferred until x86 can be executed and tested.
 #if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);

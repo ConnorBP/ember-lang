@@ -368,20 +368,6 @@ static void thread_worker_legacy(LegacyWorkerArgs args) {
     run_on_big_stack(&legacy_worker_body, &args);
 }
 
-// F186: the keyed core reports a trap through CallResult::reason, formatted
-// "<trap_reason_str(reason)>" or "<trap_reason_str(reason)>: <detail>" (it has
-// already reset_for_call()'d the context, so ctx.last_trap is gone). Recover
-// the TrapReason from that prefix so thread_trap_reason reports it.
-static int trap_reason_from_call_reason(const std::string& r) {
-    for (int i = 1; i <= int(TrapReason::KeyedDispatchPadding); ++i) {
-        const char* name = trap_reason_str(TrapReason(i));
-        const size_t n = std::strlen(name);
-        if (r.size() >= n && r.compare(0, n, name) == 0 && (r.size() == n || r[n] == ':'))
-            return i;
-    }
-    return 0;
-}
-
 struct KeyedWorkerArgs {
     std::shared_ptr<ModuleInstance> inst;
     int64_t logical_handle;
@@ -438,7 +424,12 @@ static void keyed_worker_body(void* p) {
             result = cr.value;
         } else if (cr.trapped) {
             trapped = true;
-            reason = trap_reason_from_call_reason(cr.reason);
+            // F186 / TC42 (round 3, FX28): the keyed core has already
+            // reset_for_call()'d the context (ctx.last_trap is gone); it
+            // captures the structured reason in CallResult::trap first. The
+            // old code parsed it back out of the human-readable cr.reason
+            // text, whose format is not an API.
+            reason = int(cr.trap);
         }
         // On a pre-entry failure (provider unavailable, resolve failed), cr.ok
         // is false and cr.trapped is false: result stays 0, trapped stays

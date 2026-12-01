@@ -193,8 +193,9 @@ std::vector<Routine> host_routines_keyed(ModuleInstance& inst) {
 // the engine refuses (fail closed, before entry) any slot whose entry shape
 // was not recorded by the host or is not fn(i64) -> integer; such a routine
 // is counted as failed. See the KEYED HOST CONTRACT in ext_lifecycle.hpp.
-TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
-                                   const DispatchKeyAdapter& adapter) {
+TickResult lifecycle_tick_keyed_with(ModuleInstance& inst, context_t& ctx,
+                                     const DispatchKeyAdapter& adapter,
+                                     KeyedSlotCallFn call, void* user) {
     TickResult res;
     if (!inst.ext_state) return res;
     auto routines = host_routines_keyed(inst);
@@ -202,7 +203,7 @@ TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
         const uint64_t f = uint64_t(res.failed) + uint64_t(n);
         res.failed = f > UINT32_MAX ? UINT32_MAX : uint32_t(f);
     };
-    if (!inst.provider) {
+    if (!inst.provider || !call) {
         add_failed(routines.size());   // no route word can be derived: none entered
         return res;
     }
@@ -225,7 +226,7 @@ TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
         // The logical slot r.slot is the routine's retained logical identity;
         // the core API derives the route word + resolves through the record +
         // establishes TLS/guard/checkpoint. r.data is the opaque arg.
-        auto cr = ember_call_keyed_i64_by_slot(inst, uint32_t(r.slot), ctx, r.data, adapter);
+        const KeyedSlotOutcome cr = call(inst, uint32_t(r.slot), ctx, r.data, adapter, user);
         if (cr.ok) {
             sum += static_cast<uint64_t>(cr.value);
             if (res.ran < UINT32_MAX) ++res.ran;
@@ -242,6 +243,24 @@ TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
     }
     res.sum = static_cast<int64_t>(sum);
     return res;
+}
+
+// The production per-routine call: the guarded core keyed-call API.
+static KeyedSlotOutcome engine_keyed_slot_call(ModuleInstance& inst, uint32_t logical_slot,
+                                               context_t& ctx, int64_t arg,
+                                               const DispatchKeyAdapter& adapter, void*) {
+    const CallResult cr = ember_call_keyed_i64_by_slot(inst, logical_slot, ctx, arg, adapter);
+    KeyedSlotOutcome o;
+    o.ok = cr.ok;
+    o.trapped = cr.trapped;
+    o.value = cr.value;
+    o.trap = cr.trap;
+    return o;
+}
+
+TickResult lifecycle_tick_keyed_ex(ModuleInstance& inst, context_t& ctx,
+                                   const DispatchKeyAdapter& adapter) {
+    return lifecycle_tick_keyed_with(inst, ctx, adapter, &engine_keyed_slot_call, nullptr);
 }
 
 int64_t lifecycle_tick_keyed(ModuleInstance& inst, context_t& ctx,

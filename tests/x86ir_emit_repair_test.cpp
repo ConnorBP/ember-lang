@@ -35,6 +35,29 @@
 //           16-byte home (env word in gc_ptr_frame_offs), not an unrooted
 //           emitter slot.
 //
+// Round 3 (fix3):
+//   [RX1]   (RC51 mirror) the prologue's rbx save slot and every regalloc
+//           save slot must lie inside the allocated frame: a slot reaching
+//           [rbp+0] is a compile error, a slot below the lowered frame grows
+//           the frame (so frame_size 0 + rbx_save_offset -1 MiB hits the
+//           frame cap instead of writing 1 MiB below rsp).
+//   [TC5]   (RV7) a REGISTERED empty struct (size 0) passed by value still
+//           compiles (0 stash words); only an unregistered name is refused.
+//   [TC43]  (RV8) the big-frame / big-stash lang regression's source,
+//           lowered by the frontend and emitted by emit_x64 (`ember test`
+//           never runs emit_x64 on it).
+//
+// Round 3b (final):
+//   [CX24]  a frameless leaf the loader accepts (frame_size 0, rbx slot -8
+//           or -16) that also needs an emitter home: the frame covers the rbx
+//           slot and the home lands below it (rbp-24), never on it.
+//
+//   [RH]    (RV-arm64loader-5 x86 twin, round 3b review) a raw reload must
+//           stay inside its home: a bool home at -9 moved as an f64, or used
+//           as a pair head, and an i64 home at -8 used as a pair head (its
+//           second word would be [rbp+0], the saved rbp), fail the compile;
+//           i64 homes at -24 emit.
+//
 // CI (keyed_dispatch_modules xhandle k2k/k2i thin):
 //   [XH]    a keyed caller with an intra allowlist AND the module records
 //           tables skips the INTRA guard for a bit-63 (`&mod::fn`) handle
@@ -57,6 +80,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -266,6 +290,107 @@ int main() {
         ck(emit_throws(mk(&handle_s), ctx, &m) && m.find("unknown layout") != std::string::npos,
            "[TC5] a struct-sentinel arg typed as a handle naming a registered struct is refused");
         ck(!emit_throws(mk(&value_s), ctx), "[TC5] the same call with the by-value struct type compiles");
+        // RV7 (round 3): a REGISTERED empty struct (layout size 0, accepted
+        // by sema and run by ARM64 / WASM) takes 0 stash words and must still
+        // compile; only an UNREGISTERED struct name is "unknown layout".
+        StructLayout empty; empty.size = 0;
+        lay["E"] = empty;
+        static Type value_e; value_e.prim = Prim::Void; value_e.struct_name = "E";
+        static Type value_u; value_u.prim = Prim::Void; value_u.struct_name = "NotRegistered";
+        ck(!emit_throws(mk(&value_e), ctx, &m),
+           "[TC5] a registered size-0 struct argument compiles (0 stash words)");
+        {
+            // (e: E, k: i64): k lands in stash word 0 -> rcx; nothing is copied for e
+            ThinFunction f = one_block(64, &type_i64());
+            ThinInstr k = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64()); k.imm.i = 41;
+            ThinInstr c = ins(ThinOp::CallScript, 2, 0, 0, -24, &type_i64());
+            c.meta.slot = 0; c.ret_type = &type_i64();
+            c.args = {0, 1}; c.arg_frame_offs = {-40, -1}; c.arg_types = {&value_e, &type_i64()};
+            f.blocks[0].instrs = {k, c};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 2;
+            ck(!emit_throws(f, ctx, &m), "[TC5] (empty struct, i64) script call compiles");
+        }
+        ck(emit_throws(mk(&value_u), ctx, &m) && m.find("unknown layout") != std::string::npos,
+           "[TC5] a struct-sentinel arg naming an unregistered struct is still refused");
+        // ...and through the real frontend (sema accepts an empty struct by value)
+        StructLayoutTable lay2;
+        ThinFunction mf;
+        ck(lower_fn("struct E { }\nfn f(e: E, k: i64) -> i64 { return k + 1; }\n"
+                    "fn main() -> i64 { let e: E = E {}; return f(e, 41); }\n", "main", mf, lay2),
+           "[TC5] lower main (empty struct by value)");
+        CodeGenCtx ctx2; ctx2.structs = &lay2;
+        ck(!emit_throws(mf, ctx2, &m), "[TC5] emit_x64 compiles a lowered empty-struct call");
+    }
+    // ── [RX1] prologue save slots inside the allocated frame (RC51 mirror) ──
+    {
+        CodeGenCtx ctx;
+        auto fn = [](int32_t fs, int32_t rso) {
+            ThinFunction f = one_block(fs, &type_i64());
+            f.frame.rbx_save_offset = rso;
+            ThinInstr c = ins(ThinOp::ConstInt, 1, 0, 0, -16, &type_i64()); c.imm.i = 1;
+            f.blocks[0].instrs = {c};
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 1;
+            return f;
+        };
+        std::string m;
+        CompiledFn d = emit_x64(fn(32, -8), ctx);
+        ck(prologue_frame(d.bytes) == 32, "[RX1] default rbx slot -8 in a 32-byte frame: frame unchanged");
+        CompiledFn g = emit_x64(fn(32, -64), ctx);
+        ck(prologue_frame(g.bytes) == 64 &&
+           contains(g.bytes, {0x48, 0x89, 0x9D, 0xC0, 0xFF, 0xFF, 0xFF}),   // mov [rbp-64], rbx
+           "[RX1] an rbx slot below the lowered frame grows the frame to cover it (32 -> 64)");
+        CompiledFn z = emit_x64(fn(0, -8), ctx);
+        ck(prologue_frame(z.bytes) == 16,
+           "[RX1] frame_size 0 + rbx slot -8: the slot is allocated (no write below rsp)");
+        ck(emit_throws(fn(0, -(1 << 20)), ctx, &m) && m.find("limit") != std::string::npos,
+           "[RX1] frame_size 0 + rbx slot -1 MiB (accepted by the pre-RX2 .em validator) is refused by the frame cap");
+        // CX-24 (round 3b): a frameless leaf the loader accepts (frame_size 0,
+        // rbx_save_offset in [-16, -8]) that ALSO needs an emitter home. The
+        // emitter homes are allocated below the folded rbx slot, never on it
+        // (before RX1, with rso -8, the frame was 16 and the first 8-byte
+        // home was alloc(8) = -8, the rbx save slot itself: the epilogue
+        // reloaded rbx from v1). v1 is register-only and v2's def clobbers
+        // rax before the Return reads v1, so v1 gets a home.
+        for (int32_t rso : {-8, -16}) {
+            ThinFunction lf = one_block(0, &type_i64());
+            lf.frame.rbx_save_offset = rso;
+            ThinInstr c1 = ins(ThinOp::ConstInt, 1, 0, 0, 0, &type_i64()); c1.imm.i = 7;
+            ThinInstr c2 = ins(ThinOp::ConstInt, 2, 0, 0, 0, &type_i64()); c2.imm.i = 99;
+            lf.blocks[0].instrs = {c1, c2};
+            lf.blocks[0].term.kind = TermKind::Return; lf.blocks[0].term.ret = 1;
+            std::string lm;
+            const bool threw = emit_throws(lf, ctx, &lm);
+            ck(!threw, rso == -8 ? "[CX24] frameless leaf, rbx slot -8, one emitter home: compiles"
+                                 : "[CX24] frameless leaf, rbx slot -16, one emitter home: compiles");
+            if (threw) { std::printf("  %s\n", lm.c_str()); continue; }
+            CompiledFn lc = emit_x64(lf, ctx);
+            const uint8_t r = uint8_t(rso);   // disp32 low byte (F8 / F0)
+            ck(prologue_frame(lc.bytes) == 32 &&
+               contains(lc.bytes, {0x48, 0x89, 0x9D, r, 0xFF, 0xFF, 0xFF}) &&      // mov [rbp+rso], rbx
+               contains(lc.bytes, {0x48, 0x89, 0x85, 0xE8, 0xFF, 0xFF, 0xFF}) &&   // mov [rbp-24], rax (v1's home)
+               !contains(lc.bytes, {0x48, 0x89, 0x85, 0xF8, 0xFF, 0xFF, 0xFF}) &&  // no rax home at -8 ...
+               !contains(lc.bytes, {0x48, 0x89, 0x85, 0xF0, 0xFF, 0xFF, 0xFF}),    // ... or at -16
+               rso == -8 ? "[CX24] rbx slot -8: frame 32, v1's home at rbp-24 (below the folded rbx slot, not on it)"
+                         : "[CX24] rbx slot -16: frame 32, v1's home at rbp-24 (below the folded rbx slot, not on it)");
+        }
+        ck(emit_throws(fn(32, 0), ctx, &m) && m.find("save slot") != std::string::npos,
+           "[RX1] an rbx slot at [rbp+0] (saved rbp) is refused");
+        ck(emit_throws(fn(32, -4), ctx, &m) && m.find("save slot") != std::string::npos,
+           "[RX1] an rbx slot reaching [rbp+0] (-4..+4) is refused");
+        ck(emit_throws(fn(32, 16), ctx, &m), "[RX1] an rbx slot above rbp (return address) is refused");
+        // regalloc save slots (thf.ra) get the same treatment
+        ThinFunction r = fn(64, -8);
+        r.ra.enabled = true;
+        r.ra.used_reg_ids = {int32_t(Reg::r12)};
+        r.ra.save_offsets = {-200};
+        CompiledFn rr = emit_x64(r, ctx);
+        ck(prologue_frame(rr.bytes) == 208, "[RX1] a regalloc save slot below the frame grows it (64 -> 208)");
+        ThinFunction rb = r; rb.ra.save_offsets = {0};
+        ck(emit_throws(rb, ctx, &m) && m.find("save slot") != std::string::npos,
+           "[RX1] a regalloc save slot at [rbp+0] is refused");
+        ThinFunction rm = r; rm.ra.save_offsets.clear();
+        ck(emit_throws(rm, ctx, &m) && m.find("mismatch") != std::string::npos,
+           "[RX1] save_offsets not parallel to used_reg_ids is refused (no OOB read)");
     }
     // ── [TC20] out-of-range block ids ──
     {
@@ -366,6 +491,39 @@ int main() {
                                0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
                                0x48, 0x81, 0xEC, 0xE0, 0x0E, 0x00, 0x00, 0x85, 0x04, 0x24}),
            "[TC43] a 12000-byte argument stash is allocated page by page from a read of [rsp]");
+        // RV8 (round 3): the lang regression valid_fix2_x86ir_big_frame_stash_probe
+        // never reaches emit_x64 in `ember test` (no --passes: the x86 tree-walker /
+        // emit_arm64 / the interpreter). Its source, lowered by the real frontend
+        // and emitted by emit_x64 here, on every host.
+        const char* probe_src =
+            "struct Big { v: i64[800]; tag: i64; }\n"
+            "fn sum_ends(b: Big, k: i64) -> i64 { return b.v[0] + b.v[799] + b.tag + k; }\n"
+            "fn deep(n: i64) -> i64 {\n"
+            "    let mut buf: i64[3000];\n    buf[0] = n;\n    buf[2999] = n * 2;\n"
+            "    if (n == 0) { return buf[0] + buf[2999]; }\n"
+            "    let r: i64 = deep(n - 1);\n    return r + buf[2999] - buf[0];\n}\n"
+            "fn main() -> i64 {\n    let mut b: Big;\n    b.v[0] = 5;\n    b.v[799] = 7;\n    b.tag = 3;\n"
+            "    let s: i64 = sum_ends(b, 1);\n    return deep(8) + s - 10;\n}\n";
+        // (lower_fn re-parses into one static Program: emit each function
+        //  before lowering the next, its Types live in that Program.)
+        StructLayoutTable play;
+        ThinFunction pdeep, pmain;
+        CodeGenCtx pctx; pctx.structs = &play;
+        ck(lower_fn(probe_src, "deep", pdeep, play), "[TC43] lower the probe program's deep()");
+        CompiledFn cdeep = emit_x64(pdeep, pctx);
+        ck(contains(cdeep.bytes, {0x55, 0x48, 0x89, 0xE5,
+                                  0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24}),
+           "[TC43] probe program: deep's 24 KB frame starts with `sub rsp,4096; test [rsp]`");
+        ck(lower_fn(probe_src, "main", pmain, play), "[TC43] lower the probe program's main()");
+        CompiledFn cmain = emit_x64(pmain, pctx);
+        // 802 stash words (6416) + shadow (32) + 798 outgoing words (6384) =
+        // 12832: a bridge read, 3 page steps, then 0x220 and a final read.
+        ck(contains(cmain.bytes, {0x85, 0x04, 0x24,
+                                  0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                                  0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                                  0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, 0x85, 0x04, 0x24,
+                                  0x48, 0x81, 0xEC, 0x20, 0x02, 0x00, 0x00, 0x85, 0x04, 0x24}),
+           "[TC43] probe program: main's 12832-byte sum_ends stash is probed page by page");
     }
     // ── [TC91] slot-count-only range check ──
     {
@@ -474,6 +632,38 @@ int main() {
         sites = guard_sites(ck3.bytes, skipped);
         ck(sites == 2 && skipped == 0,
            "[XH] keyed caller without the records tables: no bit-63 skip");
+    }
+    // ── [RH] raw home reloads (RV-arm64loader-5 x86 twin) ──
+    {
+        static Type sl_rh = [] {
+            Type t; t.is_slice = true; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t;
+        }();
+        static Type bool_rh = make_prim(Prim::Bool);
+        static Type f64_rh = make_prim(Prim::F64);
+        auto build = [&](const Type* load_ty, int32_t load_off, bool as_pair) {
+            ThinFunction f = one_block(64, &type_i64());
+            f.frame.rbx_save_offset = -56;
+            ThinInstr lf = ins(ThinOp::LoadFrame, 2, 0, 0, load_off, load_ty);
+            lf.meta.width = load_ty == &bool_rh ? 1 : 8;
+            f.blocks[0].instrs.push_back(lf);
+            f.blocks[0].instrs.push_back(ins(ThinOp::Move, 5, 2, 0, -48, as_pair ? &sl_rh : &f64_rh));
+            f.blocks[0].instrs.push_back(ins(ThinOp::LoadFrame, 7, 0, 0, -48, &type_i64()));
+            f.blocks[0].term.kind = TermKind::Return; f.blocks[0].term.ret = 7;
+            return f;
+        };
+        StructLayoutTable lay_rh;
+        CodeGenCtx c; c.structs = &lay_rh;
+        std::string m;
+        ck(emit_throws(build(&bool_rh, -9, false), c, &m) && m.find("float reload") != std::string::npos,
+           "[RH] bool home at -9 moved raw as an f64 fails the compile");
+        ck(emit_throws(build(&bool_rh, -9, true), c, &m) && m.find("pair first-word") != std::string::npos,
+           "[RH] bool home at -9 used as a pair head fails the compile");
+        ck(emit_throws(build(&type_i64(), -8, true), c, &m) && m.find("saved rbp") != std::string::npos,
+           "[RH] i64 home at -8 used as a pair head (second word [rbp+0]) fails the compile");
+        ck(!emit_throws(build(&type_i64(), -24, true), c),
+           "[RH] control: an i64 home at -24 used as a pair head emits");
+        ck(!emit_throws(build(&type_i64(), -24, false), c),
+           "[RH] control: an i64 home at -24 moved as an f64 emits");
     }
     std::printf("%s: %d failure(s)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;

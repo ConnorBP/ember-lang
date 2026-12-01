@@ -39,6 +39,42 @@
 
 using namespace ember;
 
+// [41] RX3 (round 3): the Darwin host->JIT thunks (src/darwin_arm64_thunks.S).
+// Calls a thunk directly from inline asm with sentinels in the callee-saved
+// x19 / x20, then reads both back. The callee is hand-assembled (it does not
+// depend on what the emitter accepts) and clobbers x19 and x20 the way
+// loaded IR could (an epilogue restoring a script-chosen x20 from its save
+// slot). Returns the thunk's x0; *x19_after / *x20_after receive the values
+// the HOST sees after the call.
+extern "C" int64_t ember_call_void_thunk(void*, context_t*);
+extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
+extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
+static int64_t call_thunk_sentinels(void* thunk, void* entry, context_t* ctx, int64_t a, int64_t b,
+                                    int64_t* x19_after, int64_t* x20_after) {
+    register int64_t rx0 asm("x0") = int64_t(entry);
+    register int64_t rx1 asm("x1") = int64_t(ctx);
+    register int64_t rx2 asm("x2") = a;
+    register int64_t rx3 asm("x3") = b;
+    register void* rx16 asm("x16") = thunk;
+    asm volatile(
+        "stp x19, x20, [sp, #-16]!\n\t"
+        "movz x19, #0x1919\n\t"
+        "movz x20, #0x5a5a\n\t"
+        "blr x16\n\t"
+        "mov x2, x19\n\t"
+        "mov x3, x20\n\t"
+        "ldp x19, x20, [sp], #16\n\t"
+        : "+r"(rx0), "+r"(rx1), "+r"(rx2), "+r"(rx3), "+r"(rx16)
+        :
+        : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+          "x17", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18",
+          "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30",
+          "v31", "memory", "cc");
+    *x19_after = rx2;
+    *x20_after = rx3;
+    return rx0;
+}
+
 // ─── test harness (modeled on regalloc_test / thin_ir_test) ───
 struct M {
     std::vector<CompiledFn> fns;
@@ -2194,6 +2230,44 @@ int main() {
         }
     }
 
+    // [41] RX3 (round 3): every Darwin host->JIT thunk preserves the host's
+    // callee-saved x19 AND x20. The JIT uses x20 as its "rbx role" register
+    // and restores it from its frame save slot; if that slot was overwritten
+    // (loaded IR, RC51) the entry returned a script-chosen x20 straight to
+    // the host (ember_cli --load-em: x20 = 0x4141414141414141). The thunk now
+    // saves/restores x20 next to x19 so any such corruption stops at the host
+    // boundary. The JIT touches no other callee-saved register (x21-x28,
+    // d8-d15 are never emitted).
+    {
+        // movz x20,#0x4141 ; movz x19,#0x4242 ; add x0,x0,x1 ; ret
+        const uint32_t words[] = {0xD2882834u, 0xD2884853u, 0x8B010000u, 0xD65F03C0u};
+        CompiledFn cf;
+        cf.bytes.resize(sizeof words);
+        std::memcpy(cf.bytes.data(), words, sizeof words);
+        if (!finalize(cf)) {
+            ck(false, "[41] finalize the hand-assembled x19/x20-clobbering entry");
+        } else {
+            context_t c;
+            struct Th { void* fn; int64_t a, b, want; const char* name; };
+            const Th ths[] = {
+                {reinterpret_cast<void*>(&ember_call_void_thunk), 0, 0, 0, "ember_call_void_thunk"},
+                {reinterpret_cast<void*>(&ember_call_i64_thunk), 40, 0, 40, "ember_call_i64_thunk"},
+                {reinterpret_cast<void*>(&ember_call_i64_i64_thunk), 40, 2, 42, "ember_call_i64_i64_thunk"},
+            };
+            for (const Th& t : ths) {
+                int64_t x19 = 0, x20 = 0;
+                int64_t r = call_thunk_sentinels(t.fn, cf.entry, &c, t.a, t.b, &x19, &x20);
+                char b[220];
+                std::snprintf(b, sizeof b, "[41] %s: result %lld (want %lld), host x19 0x%llx x20 0x%llx "
+                              "after an entry that clobbers both (want 0x1919 / 0x5a5a)",
+                              t.name, (long long)r, (long long)t.want,
+                              (unsigned long long)x19, (unsigned long long)x20);
+                ck(r == t.want && x19 == 0x1919 && x20 == 0x5a5a, b);
+            }
+            free_executable(cf.exec);
+        }
+    }
+
     // [40f] (last: on the pre-fix emitter the -1 case jumps to garbage)
     // RC65/TC20(2)/TC65: Throw range-checks catch_depth before any
     // catch_bufs access. -1 (an over-pop) or > MAX traps IllegalInstruction
@@ -2224,6 +2298,112 @@ int main() {
                           (int)ok, (int)trapped, (int)c.last_trap);
             ck(ok && trapped && c.last_trap == cs.want, b);
         }
+    }
+
+    // ── [42] round 3b: emitter-side frame bounds for loaded IR ──
+    // [42a] RC-16: StringDecrypt XOR-writes its buffer through x10, not the
+    // checked frame helpers. A legacy form with frame_off == data_temp_off
+    // == 0 made x10 = x29 and decrypted module-chosen bytes over the saved
+    // x29/x30 pair (a loaded `main` returned to 0x41414140). The buffer span
+    // is now checked (mirrors emit_x64's data_off >= 0 throw).
+    {
+        static Type sl42 = [] { Type t; t.is_slice = true; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t; }();
+        auto sd = [&](int32_t fo, int32_t dto, int32_t len, VReg dst) {
+            ThinFunction thf; thf.name = "sd42"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            thf.rodata.assign(32, uint8_t('A'));
+            ThinBlock b0; b0.id = 0;
+            ThinInstr s; s.op = ThinOp::StringDecrypt; s.dst = dst; s.imm.i = 0x11;
+            s.meta.frame_off = fo; s.meta.data_temp_off = dto; s.meta.len = len;
+            s.meta.base_kind = AbsFixup::FunctionRodataBase; s.meta.type = &sl42;
+            b0.instrs.push_back(s);
+            b0.instrs.push_back(k_int(7, 7, -56));
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(sd(0, 0, 16, 1), CodeGenCtx{}),
+           "[42a] legacy StringDecrypt at frame_off 0 (decrypts over the saved x29/x30) fails closed");
+        ck(emit_throws(sd(0, 0, 16, 0), CodeGenCtx{}),
+           "[42a] the same with dst 0 fails closed");
+        ck(emit_throws(sd(-8, 0, 16, 0), CodeGenCtx{}),
+           "[42a] legacy StringDecrypt buffer [-8, +8), dst 0 (no pin to catch it) fails closed");
+        ck(emit_throws(sd(-16, -4, 8, 1), CodeGenCtx{}),
+           "[42a] StringDecrypt data buffer [-4, +4) fails closed");
+        ck(!emit_throws(sd(-32, 0, 16, 1), CodeGenCtx{}),
+           "[42a] control: legacy StringDecrypt at -32, len 16 emits");
+        ck(!emit_throws(sd(-24, -48, 16, 1), CodeGenCtx{}),
+           "[42a] control: StringDecrypt buffer -48 + slice slot -24 emits");
+    }
+    // [42b] a fixed-array hidden-pointer return (x8 = x29 + arg_frame_offs[0];
+    // the callee writes the whole array there) and a >16-byte by-value array
+    // argument (passed by reference; the callee copies its full size) were
+    // materialized without a span check: a u8[64] destination at -40 aimed
+    // the callee's result writes at the saved x29/x30 pair.
+    {
+        static Type a64 = [] { Type t; t.array_len = 64; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t; }();
+        auto call = [&](bool ret_arr, int32_t afo) {
+            ThinFunction thf; thf.name = "agg42"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 128; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            ThinInstr c; c.op = ThinOp::CallScript; c.meta.slot = 0;
+            c.args = {0}; c.arg_frame_offs = {afo}; c.arg_types = {&a64};
+            if (ret_arr) { c.dst = 0; c.ret_type = &a64; c.meta.type = &a64; }
+            else { c.dst = 3; c.ret_type = &type_i64(); c.meta.type = &type_i64(); c.meta.frame_off = -16; }
+            b0.instrs.push_back(c);
+            b0.instrs.push_back(k_int(7, 7, -24));
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(call(true, -40), CodeGenCtx{}),
+           "[42b] u8[64] return destination at -40 (callee writes reach x29+24) fails closed");
+        ck(emit_throws(call(true, 0), CodeGenCtx{}),
+           "[42b] return destination at x29+0 fails closed");
+        ck(!emit_throws(call(true, -112), CodeGenCtx{}),
+           "[42b] control: u8[64] return destination at -112 emits");
+        ck(emit_throws(call(false, -40), CodeGenCtx{}),
+           "[42b] u8[64] by-reference argument at -40 (callee reads reach x29+24) fails closed");
+        ck(!emit_throws(call(false, -112), CodeGenCtx{}),
+           "[42b] control: u8[64] by-reference argument at -112 emits");
+    }
+    // [42c] RV-arm64loader-5: an ordinary LoadFrame homes its dst AT the
+    // variable's slot. A bool at -9 (honest packing: right under the x20
+    // save slot) reused raw as a pair's second word or as an f64 read 8
+    // bytes from [-9, -1), i.e. 7 bytes of the caller's x20 (returned as
+    // 0x5A5A00). Raw reloads now require a home at least as wide as the read.
+    {
+        static Type sl42c = [] { Type t; t.is_slice = true; t.elem = std::make_shared<Type>(make_prim(Prim::U8)); return t; }();
+        static Type bool42 = make_prim(Prim::Bool);
+        static Type f64_42 = make_prim(Prim::F64);
+        auto build = [&](const Type* load_ty, bool as_pair) {
+            ThinFunction thf; thf.name = "raw42"; thf.ret_type = &type_i64();
+            thf.frame.frame_size = 64; thf.frame.rbx_save_offset = -8;
+            ThinBlock b0; b0.id = 0;
+            b0.instrs.push_back(k_int(1, 0, -32));          // pair word 0 (v1)
+            ThinInstr lf; lf.op = ThinOp::LoadFrame; lf.dst = 2;
+            lf.meta.frame_off = load_ty == &bool42 ? -9 : -24; lf.meta.type = load_ty;
+            lf.meta.width = load_ty == &bool42 ? 1 : 8;
+            b0.instrs.push_back(lf);                         // v2 homed at the slot
+            ThinInstr mv; mv.op = ThinOp::Move;
+            if (as_pair) { mv.dst = 5; mv.src1 = 1; mv.meta.frame_off = -48; mv.meta.type = &sl42c; }
+            else         { mv.dst = 5; mv.src1 = 2; mv.meta.frame_off = -48; mv.meta.type = &f64_42; }
+            b0.instrs.push_back(mv);
+            ThinInstr ld; ld.op = ThinOp::LoadFrame; ld.dst = 7; ld.meta.frame_off = -48;
+            ld.meta.type = &type_i64(); ld.meta.width = 8;
+            b0.instrs.push_back(ld);
+            b0.term.kind = TermKind::Return; b0.term.ret = 7;
+            thf.blocks.push_back(b0);
+            return thf;
+        };
+        ck(emit_throws(build(&bool42, true), CodeGenCtx{}),
+           "[42c] bool LoadFrame home at -9 reloaded raw as a pair word fails closed");
+        ck(emit_throws(build(&bool42, false), CodeGenCtx{}),
+           "[42c] bool LoadFrame home at -9 reloaded raw as an f64 fails closed");
+        ck(!emit_throws(build(&type_i64(), true), CodeGenCtx{}),
+           "[42c] control: an i64 LoadFrame home reused as a pair word emits");
+        ck(!emit_throws(build(&type_i64(), false), CodeGenCtx{}),
+           "[42c] control: an i64 LoadFrame home moved as an f64 emits");
     }
 
     std::printf("\nemit_arm64_test: %s\n", g_fail ? "FAIL" : "PASS");

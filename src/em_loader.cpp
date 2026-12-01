@@ -19,13 +19,17 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -474,47 +478,54 @@ bool arg_binds_param(const Type& arg, const Type& param) {
 // returning callee takes the hidden destination as entry 0) and its declared
 // return type must match the callee's bound signature exactly. Otherwise
 // e.g. two integers become a slice {ptr, len} in the callee.
-bool call_site_matches(const ThinInstr& in, const EmSignature& callee, bool callee_ret_struct,
-                       std::string& why) {
+// `why` may be null: the CallIndirect allowlist (Phase 2b) evaluates this
+// for many (site, target) pairs and only needs the verdict; formatting the
+// Type::to_string reasons there dominated load time (CX-20, round 3b).
+bool call_site_matches_impl(const ThinInstr& in, const EmSignature& callee, bool callee_ret_struct,
+                            std::string* why) {
     if (in.arg_types.size() != in.args.size()) {
-        why = "call site carries " + std::to_string(in.arg_types.size()) + " argument type(s) for " +
-              std::to_string(in.args.size()) + " argument word(s)";
+        if (why) *why = "call site carries " + std::to_string(in.arg_types.size()) + " argument type(s) for " +
+                        std::to_string(in.args.size()) + " argument word(s)";
         return false;
     }
     size_t i = 0;
     if (callee_ret_struct) {
-        if (in.args.empty()) { why = "struct-returning callee but the call passes no destination"; return false; }
+        if (in.args.empty()) { if (why) *why = "struct-returning callee but the call passes no destination"; return false; }
         i = 1;  // hidden destination
     }
     size_t n = 0;
     while (i < in.args.size()) {
         const Type* t = in.arg_types[i];
-        if (t == nullptr) { why = "argument " + std::to_string(n) + " has no type"; return false; }
+        if (t == nullptr) { if (why) *why = "argument " + std::to_string(n) + " has no type"; return false; }
         if (n >= callee.params.size()) {
-            why = "call passes more arguments than the callee's " + std::to_string(callee.params.size());
+            if (why) *why = "call passes more arguments than the callee's " + std::to_string(callee.params.size());
             return false;
         }
         if (!arg_binds_param(*t, callee.params[n])) {
-            why = "argument " + std::to_string(n) + " is " + t->to_string() + ", callee parameter is " +
-                  callee.params[n].to_string();
+            if (why) *why = "argument " + std::to_string(n) + " is " + t->to_string() + ", callee parameter is " +
+                            callee.params[n].to_string();
             return false;
         }
         const size_t words = (t->is_slice || t->is_lambda) ? 2 : 1;
-        if (in.args.size() - i < words) { why = "pair argument " + std::to_string(n) + " is missing its second word"; return false; }
+        if (in.args.size() - i < words) { if (why) *why = "pair argument " + std::to_string(n) + " is missing its second word"; return false; }
         i += words;
         ++n;
     }
     if (n != callee.params.size()) {
-        why = "call passes " + std::to_string(n) + " argument(s), callee takes " +
-              std::to_string(callee.params.size());
+        if (why) *why = "call passes " + std::to_string(n) + " argument(s), callee takes " +
+                        std::to_string(callee.params.size());
         return false;
     }
     if (!ir_same_type(in.ret_type, callee.ret)) {
-        why = "call expects " + (in.ret_type ? in.ret_type->to_string() : std::string("void")) +
-              ", callee returns " + callee.ret.to_string();
+        if (why) *why = "call expects " + (in.ret_type ? in.ret_type->to_string() : std::string("void")) +
+                        ", callee returns " + callee.ret.to_string();
         return false;
     }
     return true;
+}
+bool call_site_matches(const ThinInstr& in, const EmSignature& callee, bool callee_ret_struct,
+                       std::string& why) {
+    return call_site_matches_impl(in, callee, callee_ret_struct, &why);
 }
 
 // R2 (CallIndirect): the K1 bare-fn scalar class — at most 4 parameters, each
@@ -541,6 +552,74 @@ bool site_scalar_safe(const ThinInstr& in) {
     return ir_void_type(in.ret_type) || ir_plain_scalar(in.ret_type);
 }
 
+// CX-20 (round 3b): structural class keys for the CallIndirect allowlist.
+// Phase 2b used to evaluate call_site_matches (with Type::to_string reason
+// strings) for every (function with sites) x (target) x (site) triple: 13 s
+// to load a 7,001-function handle-heavy module. The allowlist only depends on
+// the STRUCTURE of each site (args.size(), arg_types, ret_type) and of each
+// target (signature, ret_struct), so sites and targets are bucketed by an
+// injective encoding of every field the compatibility predicates read —
+// call_site_matches_impl (arg_binds_param / canonical_type_same /
+// ir_same_type / the pair word count), site_scalar_safe and sig_scalar_safe
+// (ir_plain_scalar / ir_void_type: prim, struct_name, is_slice, is_lambda,
+// array_len, is_fn_handle) — plus the remaining Type fields (enum_name,
+// is_cross_module_handle), so a finer split can only cost time, never change
+// a verdict. Equal keys therefore get identical answers from every predicate,
+// and each (site class, target class) verdict is computed once.
+void key_u64(std::string& k, uint64_t v) {
+    for (int b = 0; b < 8; ++b) k.push_back(char(uint8_t(v >> (8 * b))));
+}
+void key_str(std::string& k, const std::string& v) {
+    key_u64(k, v.size());
+    k.append(v);
+}
+// false: nesting deeper than any parseable type (the caller then gives the
+// site / target a class of its own).
+bool key_type(std::string& k, const Type* t, int depth) {
+    if (!t) { k.push_back('\0'); return true; }
+    if (depth > 64) return false;
+    k.push_back('\1');
+    key_u64(k, uint64_t(t->prim));
+    k.push_back(char(uint8_t((t->is_slice ? 1 : 0) | (t->is_lambda ? 2 : 0) | (t->is_fn_handle ? 4 : 0) |
+                             (t->has_recorded_sig ? 8 : 0) | (t->is_cross_module_handle ? 16 : 0))));
+    key_u64(k, uint64_t(t->array_len));
+    key_str(k, t->struct_name);
+    key_str(k, t->enum_name);
+    if (!key_type(k, t->elem.get(), depth + 1)) return false;
+    key_u64(k, t->recorded_params.size());
+    for (const auto& p : t->recorded_params)
+        if (!key_type(k, p.get(), depth + 1)) return false;
+    return key_type(k, t->recorded_ret.get(), depth + 1);
+}
+bool site_class_key(const ThinInstr& in, std::string& k) {
+    k.push_back('S');
+    key_u64(k, in.args.size());
+    key_u64(k, in.arg_types.size());
+    for (const Type* t : in.arg_types)
+        if (!key_type(k, t, 0)) return false;
+    return key_type(k, in.ret_type, 0);
+}
+bool target_class_key(const EmSignature& sig, bool ret_struct, std::string& k) {
+    k.push_back('T');
+    k.push_back(ret_struct ? '\1' : '\0');
+    if (!key_type(k, &sig.ret, 0)) return false;
+    key_u64(k, sig.params.size());
+    for (const Type& p : sig.params)
+        if (!key_type(k, &p, 0)) return false;
+    return true;
+}
+// Fail-closed work budgets for the bucketed allowlist build (untrusted
+// input). Honest modules have a handful of indirect-call signatures (the
+// 7,001-function stress module: 1 site class x 3 target classes).
+//  - kIndirectAllowlistVerdictBudget bounds (site classes) x (target
+//    classes): the verdict table is a dense byte matrix of that size, so
+//    this caps both its memory (16 MiB) and the predicate evaluations.
+//  - kIndirectAllowlistStepBudget bounds the verdict lookups made while
+//    building the distinct bitmaps (sum over distinct site-class sets of
+//    target classes x set size).
+constexpr uint64_t kIndirectAllowlistVerdictBudget = uint64_t(1) << 24;
+constexpr uint64_t kIndirectAllowlistStepBudget = uint64_t(1) << 26;
+
 // A synthetic lambda body takes its capture environment as a hidden first
 // parameter (`__env`) and dereferences it. Loaded code never reaches one
 // through CallIndirect (lambda values are not serializable, and a plain
@@ -551,6 +630,23 @@ bool ir_lambda_body(const ThinFunction& thf) {
         return p.name == "__env";
     }
     return false;
+}
+
+// RX4 (round 3): the compiler names a synthetic lambda body `__lambda_N`
+// (optionally namespace-qualified). Sema rejects a user function or param
+// with a compiler-reserved name, so in an honest module this name marks a
+// lambda body even when its code is raw (a v3 module, or a v5 per-function
+// raw fallback) and carries no `__env` param list to inspect.
+bool synthetic_lambda_name(const std::string& name) {
+    const size_t colon = name.rfind("::");
+    const size_t base = (colon == std::string::npos) ? 0 : colon + 2;
+    static const char kPrefix[] = "__lambda_";
+    const size_t plen = sizeof(kPrefix) - 1;
+    if (name.compare(base, plen, kPrefix) != 0) return false;
+    if (base + plen >= name.size()) return false;
+    for (size_t i = base + plen; i < name.size(); ++i)
+        if (name[i] < '0' || name[i] > '9') return false;
+    return true;
 }
 
 // F174 (K2 loader side): a TOP-LEVEL slice/lambda global addressed by a
@@ -703,6 +799,7 @@ struct StagedModule {
     std::vector<uint8_t> fn_allowlist;
     std::vector<std::vector<uint8_t>> indirect_allowlists;
     std::vector<uint32_t> coroutine_body_slots;  // RC59 (sorted, unique)
+    std::vector<uint32_t> lambda_body_slots;     // RX4 (sorted, unique)
 
     ~StagedModule() {
         for (void* page : pages) free_executable(page);
@@ -727,6 +824,7 @@ struct StagedModule {
         fn_allowlist.swap(out.fn_allowlist);
         indirect_allowlists.swap(out.indirect_allowlists);
         coroutine_body_slots.swap(out.coroutine_body_slots);
+        lambda_body_slots.swap(out.lambda_body_slots);
         // This object now owns the old contents of `out`; its destructor frees
         // any old pages after the new module has been atomically assembled.
     }
@@ -1635,6 +1733,8 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         if (pf.is_ir) continue;
         for (const auto& nb : pf.native_bindings)
             if (nb.name == kCoroYieldNative) { staged.coroutine_body_slots.push_back(pf.slot_index); break; }
+        // RX4: a raw lambda body is recognised by its synthetic name only.
+        if (synthetic_lambda_name(pf.name)) staged.lambda_body_slots.push_back(pf.slot_index);
     }
     if(parsed.version >= EM_VERSION_V2) {
         staged.signatures_by_slot.resize(parsed.dispatch_size);
@@ -1992,6 +2092,11 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 }
             }
             if (coroutine_body) staged.coroutine_body_slots.push_back(pf.slot_index);
+            // RX4: an IR lambda body (hidden `__env` first param, or the
+            // synthetic `__lambda_N` name) dereferences its first argument as
+            // the capture environment; it is never a host entry.
+            if (ir_lambda_body(thf) || synthetic_lambda_name(pf.name))
+                staged.lambda_body_slots.push_back(pf.slot_index);
         }
 
         // Phase 2 — R2 (XK-IR-CALL-LAYOUT): every CallScript must pass exactly
@@ -2045,34 +2150,141 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         // e.g. receiving two integers as a slice {ptr, len}.
         std::vector<int32_t> indirect_list_of(parsed.functions.size(), -1);
         if (call_slot_count != 0) {
+            // CX-20: bucket targets and sites by structural class (see
+            // site_class_key / target_class_key); a verdict is computed once
+            // per (site class, target class) and functions with the same set
+            // of site classes share one (immutable) bitmap.
+            struct TargetClass { const EmSignature* sig; bool ret_struct; bool scalar; std::vector<uint32_t> slots; };
+            std::vector<TargetClass> tclasses;
+            std::unordered_map<std::string, uint32_t> tclass_of;
+            uint64_t unique_keys = 0;
+            for (size_t fj = 0; fj < parsed.functions.size(); ++fj) {
+                const ParsedFn& tgt = parsed.functions[fj];
+                if (tgt.slot_index >= call_slot_count) continue;
+                if (tgt.is_ir && ir_lambda_body(ir_fns[fj])) continue;
+                const bool ret_struct = tgt.is_ir ? ir_fns[fj].frame.returns_struct_by_ptr
+                                                  : ir_by_value_struct(tgt.signature.ret);
+                std::string key;
+                if (!target_class_key(tgt.signature, ret_struct, key)) {
+                    key.assign("U"); key_u64(key, unique_keys++);
+                }
+                auto ins = tclass_of.emplace(std::move(key), uint32_t(tclasses.size()));
+                if (ins.second)
+                    tclasses.push_back({&tgt.signature, ret_struct,
+                                        sig_scalar_safe(tgt.signature, ret_struct), {}});
+                tclasses[ins.first->second].slots.push_back(tgt.slot_index);
+            }
+            struct SiteClass { const ThinInstr* rep; bool scalar; };
+            std::vector<SiteClass> sclasses;
+            std::unordered_map<std::string, uint32_t> sclass_of;
+            std::vector<std::vector<uint32_t>> fn_sets(parsed.functions.size());
             for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
                 if (!parsed.functions[fi].is_ir) continue;
-                std::vector<const ThinInstr*> sites;
+                std::vector<uint32_t>& set = fn_sets[fi];
                 for (const auto& blk : ir_fns[fi].blocks)
-                    for (const auto& in : blk.instrs)
-                        if (in.op == ThinOp::CallIndirect) sites.push_back(&in);
-                if (sites.empty()) continue;
-                std::vector<uint8_t> bm((size_t(call_slot_count) + 7) / 8, 0);
-                for (size_t fj = 0; fj < parsed.functions.size(); ++fj) {
-                    const ParsedFn& tgt = parsed.functions[fj];
-                    if (tgt.slot_index >= call_slot_count) continue;
-                    if (tgt.is_ir && ir_lambda_body(ir_fns[fj])) continue;
-                    const bool ret_struct = tgt.is_ir ? ir_fns[fj].frame.returns_struct_by_ptr
-                                                      : ir_by_value_struct(tgt.signature.ret);
-                    const bool tgt_scalar = sig_scalar_safe(tgt.signature, ret_struct);
-                    bool ok = true;
-                    for (const ThinInstr* c : sites) {
-                        std::string ignored;
-                        if (call_site_matches(*c, tgt.signature, ret_struct, ignored)) continue;
-                        if (tgt_scalar && site_scalar_safe(*c)) continue;
-                        ok = false;
-                        break;
+                    for (const auto& in : blk.instrs) {
+                        if (in.op != ThinOp::CallIndirect) continue;
+                        std::string key;
+                        if (!site_class_key(in, key)) { key.assign("U"); key_u64(key, unique_keys++); }
+                        auto ins = sclass_of.emplace(std::move(key), uint32_t(sclasses.size()));
+                        if (ins.second) sclasses.push_back({&in, site_scalar_safe(in)});
+                        set.push_back(ins.first->second);
                     }
-                    if (ok) bm[tgt.slot_index / 8] |= uint8_t(1u << (tgt.slot_index % 8));
-                }
-                indirect_list_of[fi] = int32_t(staged.indirect_allowlists.size());
-                staged.indirect_allowlists.push_back(std::move(bm));
+                std::sort(set.begin(), set.end());
+                set.erase(std::unique(set.begin(), set.end()), set.end());
             }
+            const uint64_t nT = tclasses.size();
+            if (uint64_t(sclasses.size()) * nT > kIndirectAllowlistVerdictBudget) {
+                set_error(err, "em_loader: v5 IR: too many distinct indirect-call signatures (" +
+                               std::to_string(sclasses.size()) + " call-site classes x " +
+                               std::to_string(nT) + " target classes exceeds the CallIndirect "
+                               "allowlist budget)");
+                return false;
+            }
+            // 0 = not computed yet, 1 = incompatible, 2 = compatible
+            std::vector<uint8_t> verdict(size_t(uint64_t(sclasses.size()) * nT), 0);
+            std::map<std::vector<uint32_t>, int32_t> list_of_set;
+            uint64_t steps = 0;
+            for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+                const std::vector<uint32_t>& set = fn_sets[fi];
+                if (set.empty()) continue;
+                int32_t idx;
+                auto lit = list_of_set.find(set);
+                if (lit != list_of_set.end()) {
+                    idx = lit->second;
+                } else {
+                    std::vector<uint8_t> bm((size_t(call_slot_count) + 7) / 8, 0);
+                    for (uint32_t tc = 0; tc < uint32_t(nT); ++tc) {
+                        const TargetClass& T = tclasses[tc];
+                        bool ok = true;
+                        for (uint32_t sc : set) {
+                            if (++steps > kIndirectAllowlistStepBudget) {
+                                set_error(err, "em_loader: v5 IR: too many distinct indirect-call "
+                                               "signatures (CallIndirect allowlist work budget "
+                                               "exceeded at \"" + parsed.functions[fi].name + "\")");
+                                return false;
+                            }
+                            uint8_t& v = verdict[size_t(uint64_t(sc) * nT + tc)];
+                            if (v == 0) {
+                                const bool c =
+                                    call_site_matches_impl(*sclasses[sc].rep, *T.sig, T.ret_struct, nullptr) ||
+                                    (T.scalar && sclasses[sc].scalar);
+                                v = c ? 2 : 1;
+                            }
+                            if (v != 2) { ok = false; break; }
+                        }
+                        if (ok)
+                            for (uint32_t slot : T.slots) bm[slot / 8] |= uint8_t(1u << (slot % 8));
+                    }
+                    idx = int32_t(staged.indirect_allowlists.size());
+                    staged.indirect_allowlists.push_back(std::move(bm));
+                    list_of_set.emplace(set, idx);
+                }
+                indirect_list_of[fi] = idx;
+#ifdef EMBER_ALLOWLIST_DIFFCHECK
+                // Differential check against the original per-(target, site)
+                // evaluation, for EVERY function — including those that reuse
+                // a shared bitmap (CX-20 proof builds only).
+                {
+                    std::vector<uint8_t> ref((size_t(call_slot_count) + 7) / 8, 0);
+                    std::vector<const ThinInstr*> sites;
+                    for (const auto& blk : ir_fns[fi].blocks)
+                        for (const auto& in : blk.instrs)
+                            if (in.op == ThinOp::CallIndirect) sites.push_back(&in);
+                    for (size_t fj = 0; fj < parsed.functions.size(); ++fj) {
+                        const ParsedFn& tgt = parsed.functions[fj];
+                        if (tgt.slot_index >= call_slot_count) continue;
+                        if (tgt.is_ir && ir_lambda_body(ir_fns[fj])) continue;
+                        const bool rs = tgt.is_ir ? ir_fns[fj].frame.returns_struct_by_ptr
+                                                  : ir_by_value_struct(tgt.signature.ret);
+                        const bool ts = sig_scalar_safe(tgt.signature, rs);
+                        bool ok = true;
+                        for (const ThinInstr* c : sites) {
+                            std::string ignored;
+                            if (call_site_matches(*c, tgt.signature, rs, ignored)) continue;
+                            if (ts && site_scalar_safe(*c)) continue;
+                            ok = false;
+                            break;
+                        }
+                        if (ok) ref[tgt.slot_index / 8] |= uint8_t(1u << (tgt.slot_index % 8));
+                    }
+                    if (ref != staged.indirect_allowlists[size_t(idx)]) {
+                        std::fprintf(stderr, "allowlist-diffcheck: MISMATCH in \"%s\"\n",
+                                     parsed.functions[fi].name.c_str());
+                        std::abort();
+                    }
+                }
+#endif
+            }
+#ifdef EMBER_ALLOWLIST_DIFFCHECK
+            {
+                size_t with_sites = 0;
+                for (int32_t x : indirect_list_of) if (x >= 0) ++with_sites;
+                std::fprintf(stderr, "allowlist-diffcheck: OK checked_fns=%zu site_classes=%zu "
+                             "target_classes=%zu bitmaps=%zu\n", with_sites, sclasses.size(),
+                             tclasses.size(), staged.indirect_allowlists.size());
+            }
+#endif
         }
 
         // Phase 3: re-emit. (staged.indirect_allowlists no longer changes, so
@@ -2248,6 +2460,11 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     staged.coroutine_body_slots.erase(std::unique(staged.coroutine_body_slots.begin(),
                                                   staged.coroutine_body_slots.end()),
                                       staged.coroutine_body_slots.end());
+    // RX4: same for LoadedModule::is_lambda_body.
+    std::sort(staged.lambda_body_slots.begin(), staged.lambda_body_slots.end());
+    staged.lambda_body_slots.erase(std::unique(staged.lambda_body_slots.begin(),
+                                               staged.lambda_body_slots.end()),
+                                   staged.lambda_body_slots.end());
     staged.commit(out);
     return true;
 }
@@ -2318,7 +2535,8 @@ LoadedModule::LoadedModule(LoadedModule&& other) noexcept
       v6_record(std::move(other.v6_record)),
       fn_allowlist(std::move(other.fn_allowlist)),
       indirect_allowlists(std::move(other.indirect_allowlists)),
-      coroutine_body_slots(std::move(other.coroutine_body_slots)) {
+      coroutine_body_slots(std::move(other.coroutine_body_slots)),
+      lambda_body_slots(std::move(other.lambda_body_slots)) {
     other.pages.clear();
     other.entry_slot = EM_NO_ENTRY;
     other.is_v6 = false;
@@ -2346,6 +2564,7 @@ LoadedModule& LoadedModule::operator=(LoadedModule&& other) noexcept {
     fn_allowlist = std::move(other.fn_allowlist);
     indirect_allowlists = std::move(other.indirect_allowlists);
     coroutine_body_slots = std::move(other.coroutine_body_slots);
+    lambda_body_slots = std::move(other.lambda_body_slots);
     other.pages.clear();
     other.entry_slot = EM_NO_ENTRY;
     other.is_v6 = false;
@@ -2357,13 +2576,21 @@ bool LoadedModule::is_coroutine_body(uint32_t slot) const {
     return std::binary_search(coroutine_body_slots.begin(), coroutine_body_slots.end(), slot);
 }
 
+bool LoadedModule::is_lambda_body(uint32_t slot) const {
+    return std::binary_search(lambda_body_slots.begin(), lambda_body_slots.end(), slot);
+}
+
+bool LoadedModule::is_host_entry_refused(uint32_t slot) const {
+    return is_coroutine_body(slot) || is_lambda_body(slot);
+}
+
 void* LoadedModule::entry_by_name(const char* name) const {
     if (!name) return nullptr;
     if (is_v6 && v6_keyed) return nullptr;  // §11.5: no raw logical indexing for keyed V6
     for (const auto& item : name_table) {
         if (item.first == name) {
-            // RC59 (K5): a coroutine body is never a host entry.
-            if (is_coroutine_body(item.second)) return nullptr;
+            // RC59 (K5) / RX4: a coroutine or lambda body is never a host entry.
+            if (is_host_entry_refused(item.second)) return nullptr;
             return item.second < dispatch.size() ? dispatch[item.second] : nullptr;
         }
     }
@@ -2375,7 +2602,7 @@ void* LoadedModule::resolve_entry_by_name(const char* name, uint64_t transient_r
     uint32_t logical_slot = EM_NO_ENTRY;
     for (const auto& item : name_table) { if (item.first == name) { logical_slot = item.second; break; } }
     if (logical_slot == EM_NO_ENTRY) return nullptr;
-    if (is_coroutine_body(logical_slot)) return nullptr;  // RC59 (K5)
+    if (is_host_entry_refused(logical_slot)) return nullptr;  // RC59 (K5) / RX4
     if (!(is_v6 && v6_keyed))
         return logical_slot < dispatch.size() ? dispatch[logical_slot] : nullptr;
     if (!v6_record) return nullptr;
@@ -2385,7 +2612,7 @@ void* LoadedModule::resolve_entry_by_name(const char* name, uint64_t transient_r
 void* LoadedModule::entry() const {
     if (is_v6 && v6_keyed) return nullptr;  // §11.5: no raw logical indexing for keyed V6
     if (entry_slot == EM_NO_ENTRY || entry_slot >= dispatch.size()) return nullptr;
-    if (is_coroutine_body(entry_slot)) return nullptr;  // RC59 (K5): never a host entry
+    if (is_host_entry_refused(entry_slot)) return nullptr;  // RC59 (K5) / RX4: never a host entry
     return dispatch[entry_slot];
 }
 

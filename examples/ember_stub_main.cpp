@@ -266,6 +266,14 @@ int main(int argc, char** argv) {
                      fn_name.empty() ? "<bundled entry>" : fn_name.c_str());
         return 2;
     }
+    // CX-26: a lambda body is refused too (entry()/entry_by_name() return
+    // nullptr for it); report why instead of "not found".
+    if (named && selected_slot != ember::EM_NO_ENTRY && mod.is_lambda_body(selected_slot)) {
+        std::fprintf(stderr, "ember_stub: entry '%s' cannot be called by the host: it is a lambda body "
+                     "(not a host entry)\n",
+                     fn_name.empty() ? "<bundled entry>" : fn_name.c_str());
+        return 2;
+    }
     void* entry = !named ? nullptr
                          : fn_name.empty() ? mod.entry() : mod.entry_by_name(fn_name.c_str());
     if (!entry) {

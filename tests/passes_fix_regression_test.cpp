@@ -61,6 +61,32 @@
 //         checked execution accepts the value-correct output (it rejected
 //         it as guard_mismatch 0 -> 1) and still rejects a rename of only
 //         the guard or only the guarded call on that merged IR.
+//
+// Round 3 (group `passes`):
+//   RV14  ThinIRMutation::commit publishes frame growth only when the
+//         mutation allocated frame bytes: a CFG-only mutation on a lowered
+//         frame already at THIN_MAX_FRAME_BYTES commits (it failed, and the
+//         failed commit's moved-from snapshot was restored a second time by
+//         the destructor, wiping the function: 0 blocks, empty name), and a
+//         split-only mutation no longer grows every lowered frame by 16 bytes.
+//   RV13  StoreToLoadForward and CopyProp never extend a value's live range
+//         past a write of its own frame home (which costs an emitter-private
+//         F121 home no pass budget counts): a near-cap function that
+//         compiles without passes still compiles (emit_arm64 and emit_x64,
+//         emit only) under forward, forward+copyprop and the light recipe,
+//         and still computes its value. ThinIRMutation::split_block charges
+//         the private homes a split creates (a value read across the new
+//         block boundary whose home is written elsewhere) to the frame
+//         budget, and thin_known_emitter_homes counts existing ones.
+//
+// Round 3b (group `passes`):
+//   RV-passes-7  cse / gvn give the two guards of `f(f(x))` one VReg; a pass
+//         retargeting ONE of the two calls to the i64 parameter was masked by
+//         the other call (guard_mismatch is function-wide) and accepted.
+//         Checked execution now also rejects a new CallIndirect whose handle
+//         no CallTargetGuard validates (unguarded_calls), and still accepts
+//         cse / gvn / forward,copyprop / the balanced recipe on guarded and
+//         fail-open (unguarded, lambda) workloads.
 
 #include "../src/ember_pass.hpp"
 #include "../src/ember_pass_registry.hpp"
@@ -70,6 +96,7 @@
 #include "../src/thin_effects.hpp"
 #include "../src/thin_lower.hpp"
 #include "../src/thin_interp.hpp"     // interpret_thin_i64_safe (R2 / R5 value checks)
+#include "../src/thin_emit.hpp"       // emit_arm64 / emit_x64 (RV13, emit only)
 #include "../src/context.hpp"
 #include "../src/codegen.hpp"
 #include "../src/lexer.hpp"
@@ -997,6 +1024,15 @@ void run_round2_checks() {
              "    return f(1) + h((true && k > 0) ? lam(4) : 2) +\n"
              "           f((k > 0 && lam(1) > 0) ? lam(3) : 2);\n}\n"
              "fn main() -> i64 { return apply(&inc, 2); }\n", 22},
+            // R3 repair: forward + copyprop leave the guard on the handle and
+            // the call (in a later block) on its single-definition Move copy.
+            {"copy, guard renamed",
+             "fn inc(x: i64) -> i64 { return x + 1; }\n"
+             "fn apply(f: fn(i64) -> i64, k: i64) -> i64 {\n"
+             "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+             "    let h = f;\n"
+             "    return h(lam(1) > 0 ? lam(3) : 2);\n}\n"
+             "fn main() -> i64 { return apply(&inc, 2); }\n", 9},
         };
         auto reg = std::make_unique<EmberPassRegistry>();
         ext_opt::register_passes(*reg);
@@ -1004,7 +1040,8 @@ void run_round2_checks() {
                                                             PassGrowthLimits{}, "balanced"));
         const char* specs[] = {
             "constprop,simplifycfg", "sccp,simplifycfg", "branch_folding,simplifycfg",
-            "cse,gvn,simplifycfg", "forward,copyprop,simplifycfg", kProfileBalancedRecipe};
+            "cse,gvn,simplifycfg", "forward,copyprop", "forward,copyprop,simplifycfg",
+            kProfileBalancedRecipe};
         for (const Case& c : cases) {
             auto low = lower_source(c.src, allow_all);
             const std::string cn(c.name);
@@ -1095,6 +1132,987 @@ void run_round2_checks() {
 }
 
 }  // namespace
+
+namespace {
+
+// ─── round-3 helpers (RV14 / RV13) ───
+
+// The round-2 review's harness shape: two blocks on a lowered frame of
+// exactly THIN_MAX_FRAME_BYTES (arg-temps area present, so the mutation's
+// next_off_ starts AT frame_size).
+ThinFunction cap_frame_victim() {
+    ThinFunction f;
+    f.name = "victim";
+    for (int b = 0; b < 2; ++b) {
+        ThinBlock blk; blk.id = uint32_t(b);
+        blk.instrs.push_back(mk(ThinOp::ConstInt, VReg(1 + b), 0, 0, 7, -16 - 8 * b));
+        if (b == 0) { blk.term.kind = TermKind::Jmp; blk.term.target = 1; }
+        else { blk.term.kind = TermKind::Return; blk.term.ret = 2; }
+        f.blocks.push_back(blk);
+    }
+    f.frame.frame_size = int32_t(THIN_MAX_FRAME_BYTES);
+    f.frame.rbx_save_offset = -8;
+    f.frame.next_local_off = 131000;
+    f.frame.arg_temps_base = -131000;
+    return f;
+}
+
+// Values whose own frame home another instruction writes while they are
+// still live: what the emitters' plan_frame gives an extra private home
+// (F121). A def homed at meta.frame_off (an ordinary LoadFrame's variable
+// slot, or a producer's pinned result home) conflicts when a direct frame
+// write by another instruction overlaps its home strictly between the def
+// and its last same-block use, or anywhere when it is used in another block.
+size_t count_home_conflicts(const ThinFunction& f) {
+    struct Pos { size_t b, i; };
+    struct W { Pos at; int64_t lo, hi; VReg by; };
+    struct D { VReg v; Pos at; int64_t lo, hi; };
+    std::vector<W> writes;
+    std::vector<D> defs;
+    std::unordered_map<VReg, std::vector<Pos>> uses;
+    auto pair_ty = [](const Type* t) { return t && (t->is_slice || t->is_lambda); };
+    for (size_t b = 0; b < f.blocks.size(); ++b) {
+        const ThinBlock& blk = f.blocks[b];
+        for (size_t i = 0; i < blk.instrs.size(); ++i) {
+            const ThinInstr& in = blk.instrs[i];
+            const Pos p{b, i};
+            const bool two = pair_ty(in.meta.type);
+            auto use = [&](VReg v, bool pair) {
+                if (!v) return;
+                uses[v].push_back(p);
+                if (pair) uses[v + 1].push_back(p);
+            };
+            if (in.op == ThinOp::CopyBytes) use(in.dst, false);
+            use(in.src1, two);
+            use(in.src2, false);
+            for (VReg a : in.args) use(a, false);
+            const int64_t off = in.meta.frame_off;
+            switch (in.op) {
+            case ThinOp::StoreFrame:
+                if (in.src2 == 0 && off != 0)
+                    writes.push_back({p, off, off + (two ? 16 : in.meta.field_off ? std::max(in.meta.width, 1) : 8), 0});
+                continue;
+            case ThinOp::CopyBytes:
+                if (in.dst == 0 && off != 0) writes.push_back({p, off, off + in.meta.len, 0});
+                continue;
+            case ThinOp::MakeSlice: case ThinOp::IndexAddr: case ThinOp::FieldAddr:
+            case ThinOp::StoreAddr: case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+                continue;
+            default: break;
+            }
+            if (in.dst == 0 || off == 0) continue;
+            const bool ordinary_load = in.op == ThinOp::LoadFrame && in.src1 == 0;
+            if (!ordinary_load) writes.push_back({p, off, off + (two ? 16 : 8), in.dst});
+            defs.push_back({in.dst, p, off, off + (two ? 16 : 8)});
+        }
+        const Pos tp{b, blk.instrs.size()};
+        if (blk.term.cond) uses[blk.term.cond].push_back(tp);
+        if (blk.term.ret) uses[blk.term.ret].push_back(tp);
+    }
+    // Writes indexed by 8-byte granule (a home is 1-2 granules).
+    auto gran = [](int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); };
+    std::unordered_map<int64_t, std::vector<size_t>> by_gran;
+    for (size_t k = 0; k < writes.size(); ++k)
+        for (int64_t g = gran(writes[k].lo); g <= gran(writes[k].hi - 1); ++g)
+            by_gran[g].push_back(k);
+    size_t n = 0;
+    for (const D& d : defs) {
+        bool cross = false, any = false;
+        size_t last = 0;
+        auto it = uses.find(d.v);
+        if (it != uses.end())
+            for (const Pos& u : it->second) {
+                if (u.b != d.at.b || u.i <= d.at.i) { cross = true; break; }
+                last = std::max(last, u.i); any = true;
+            }
+        if (!cross && !any) continue;
+        bool hit = false;
+        for (int64_t g = gran(d.lo); g <= gran(d.hi - 1) && !hit; ++g) {
+            auto wi = by_gran.find(g);
+            if (wi == by_gran.end()) continue;
+            for (size_t k : wi->second) {
+                const W& w = writes[k];
+                if (w.by == d.v || !(w.lo < d.hi && d.lo < w.hi)) continue;
+                if (cross || (w.at.b == d.at.b && w.at.i > d.at.i && w.at.i < last)) { hit = true; break; }
+            }
+        }
+        n += hit;
+    }
+    return n;
+}
+
+// The round-2 review's near-cap shape (fixkit gen_f121d.py, also
+// tests/lang/valid_fix3_passes_forward_home_budget.ember for K=250, L=232):
+// L long `s=s+i*k...` lines (a lowered frame just under the cap), then K
+// `z = nop(); let aK: i64 = x; x = x + 1; r = r + aK;` statements. Returns
+// big(1)'s value.
+std::string forward_home_source(int K, int L, int64_t* expect) {
+    std::string src = "fn nop() -> i64 { return 0; }\nfn big(i: i64) -> i64 {\n"
+                      " let mut s: i64 = 0;\n let mut x: i64 = i;\n"
+                      " let mut r: i64 = 0;\n let mut z: i64 = 0;\n";
+    int64_t s = 0;
+    for (int k = 0; k < L; ++k) {
+        src += " s=s";
+        for (int j = 0; j < 32; ++j) {
+            const int term = (k + j) % 9 + 1;
+            src += "+i*" + std::to_string(term);
+            s += term;
+        }
+        src += ";\n";
+    }
+    int64_t x = 1, r = 0;
+    for (int k = 0; k < K; ++k) {
+        const std::string a = "a" + std::to_string(k);
+        src += " z = nop(); let " + a + ": i64 = x; x = x + 1; r = r + " + a + ";\n";
+        r += x; x += 1;
+    }
+    src += " return r + z + s;\n}\nfn main() -> i64 { return big(1) % 256; }\n";
+    *expect = r + s;
+    return src;
+}
+
+std::vector<std::string> split_recipe(const char* recipe) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (const char* c = recipe; ; ++c) {
+        if (*c == ',' || *c == '\0') {
+            if (!cur.empty()) out.push_back(cur);
+            cur.clear();
+            if (*c == '\0') break;
+        } else {
+            cur += *c;
+        }
+    }
+    return out;
+}
+
+void run_round3_checks() {
+    std::printf("\n--- round 3 (RV14 / RV13) ---\n");
+
+    // ─── RV14: a CFG-only mutation on a frame at the cap ───
+    {
+        ThinFunction f = cap_frame_victim();
+        {
+            ThinIRMutation mut(f, PassGrowthLimits{});
+            ck(mut.split_block(0, 0).ok(), "RV14: split_block on the at-cap frame succeeds");
+            auto rc = mut.commit();
+            ck(rc.ok(), "RV14: the split-only commit succeeds (it failed on the frame cap)");
+            if (!rc.ok()) std::printf("       (commit error: %s)\n", rc.error.message.c_str());
+        }
+        ck(f.blocks.size() == 3 && f.name == "victim",
+           "RV14: the function survives the mutation (the double restore left 0 blocks, empty name)");
+        ck(f.frame.frame_size == int32_t(THIN_MAX_FRAME_BYTES) && f.frame.next_local_off == 131000,
+           "RV14: a mutation that allocated no frame bytes leaves frame_size / next_local_off untouched");
+    }
+    {
+        // An abandoned mutation on the same frame restores the original.
+        ThinFunction f = cap_frame_victim();
+        {
+            ThinIRMutation mut(f, PassGrowthLimits{});
+            (void)mut.split_block(0, 0);
+        }
+        ck(f.blocks.size() == 2 && f.name == "victim" &&
+               f.frame.frame_size == int32_t(THIN_MAX_FRAME_BYTES),
+           "RV14: an abandoned mutation restores the construction-time function");
+    }
+    {
+        // Ten split-only mutations on an ordinary lowered frame (arg temps):
+        // each used to grow frame_size by 16 and move next_local_off.
+        ThinFunction f = one_block({mk(ThinOp::ConstInt, 1, 0, 0, 1, -16),
+                                    mk(ThinOp::ConstInt, 2, 0, 0, 2, -24),
+                                    mk(ThinOp::Add, 3, 1, 2, 0, -32)}, 3);
+        const ThinFramePlan before = f.frame;
+        bool all_ok = true;
+        for (int k = 0; k < 10; ++k) {
+            ThinIRMutation mut(f, PassGrowthLimits{});
+            all_ok &= mut.split_block(uint32_t(f.blocks.size() - 1), 0).ok() && mut.commit().ok();
+        }
+        ck(all_ok && f.blocks.size() == 11, "RV14: ten split-only mutations commit");
+        ck(f.frame.frame_size == before.frame_size && f.frame.next_local_off == before.next_local_off,
+           "RV14: split-only mutations never grow the frame (16 bytes each before)");
+        // An allocating mutation still publishes its growth.
+        ThinIRMutation mut(f, PassGrowthLimits{});
+        auto a = mut.allocate_scalar(&type_i64(), 8);
+        ck(a.ok() && mut.commit().ok(), "RV14: an allocating mutation commits");
+        ck(a.ok() && f.frame.next_local_off == -a.value->frame_off &&
+               int64_t(f.frame.frame_size) == thin_published_frame_for_depth(-a.value->frame_off),
+           "RV14: an allocating mutation publishes next_local_off and the aligned frame_size");
+    }
+
+    // ─── RV13: forward / copyprop never extend a value past a write of its home ───
+    {
+        // v1 = LoadFrame x; a = v1; x = 5; LoadFrame a. Forwarding `a` would
+        // read v1 after `x = 5` rewrote v1's home (x's slot).
+        auto shape = [](bool write_x) {
+            std::vector<ThinInstr> v = {mk(ThinOp::LoadFrame, 1, 0, 0, 0, -16),
+                                        mk(ThinOp::StoreFrame, 0, 1, 0, 0, -24)};
+            if (write_x) {
+                v.push_back(mk(ThinOp::ConstInt, 2, 0, 0, 5, -56));
+                v.push_back(mk(ThinOp::StoreFrame, 0, 2, 0, 0, -16));
+            }
+            v.push_back(mk(ThinOp::LoadFrame, 3, 0, 0, 0, -24));
+            v.push_back(mk(ThinOp::Add, 4, 3, 0, 1, -64));
+            return one_block(std::move(v), 4);
+        };
+        ThinFunction f = shape(true);
+        const size_t conflicts_before = count_home_conflicts(f);
+        run_pass(ext_opt::StoreToLoadForwardPass{}, f);
+        const ThinInstr* d3 = def_of(f, 3);
+        ck(d3 && d3->op == ThinOp::LoadFrame,
+           "RV13: forward keeps a load whose stored value's home (x) was rewritten since the store");
+        ck(count_home_conflicts(f) <= conflicts_before, "RV13: forward added no home conflict");
+        ThinFunction g = shape(false);
+        run_pass(ext_opt::StoreToLoadForwardPass{}, g);
+        const ThinInstr* g3 = def_of(g, 3);
+        ck(g3 && g3->op == ThinOp::Move && g3->src1 == 1,
+           "RV13: (control) forward still forwards when the home is not rewritten");
+        // A store into its own value's home (x = x) is not a forwardable fact.
+        ThinFunction h = one_block({mk(ThinOp::LoadFrame, 1, 0, 0, 0, -16),
+                                    mk(ThinOp::StoreFrame, 0, 1, 0, 0, -16),
+                                    mk(ThinOp::LoadFrame, 3, 0, 0, 0, -16),
+                                    mk(ThinOp::Add, 4, 3, 0, 1, -64)}, 4);
+        const size_t hc = count_home_conflicts(h);
+        run_pass(ext_opt::StoreToLoadForwardPass{}, h);
+        ck(count_home_conflicts(h) <= hc, "RV13: forward of `x = x; x` adds no home conflict");
+    }
+    {
+        // CopyProp: v2 = Move v1 (fresh home); x = 5; use v2. Renaming the
+        // use to v1 would read v1 after its home (x's slot) was rewritten.
+        auto shape = [](bool write_x) {
+            std::vector<ThinInstr> v = {mk(ThinOp::LoadFrame, 1, 0, 0, 0, -16),
+                                        mk(ThinOp::Move, 2, 1, 0, 0, -48)};
+            if (write_x) {
+                v.push_back(mk(ThinOp::ConstInt, 5, 0, 0, 5, -56));
+                v.push_back(mk(ThinOp::StoreFrame, 0, 5, 0, 0, -16));
+            }
+            v.push_back(mk(ThinOp::Add, 4, 2, 0, 1, -64));
+            return one_block(std::move(v), 4);
+        };
+        ThinFunction f = shape(true);
+        const size_t cb = count_home_conflicts(f);
+        run_pass(ext_opt::CopyPropPass{}, f);
+        const ThinInstr* add = def_of(f, 4);
+        ck(add && add->src1 == 2, "RV13: copyprop keeps a use of the copy after the root's home is rewritten");
+        ck(count_home_conflicts(f) <= cb, "RV13: copyprop added no home conflict");
+        ThinFunction g = shape(false);
+        run_pass(ext_opt::CopyPropPass{}, g);
+        const ThinInstr* gadd = def_of(g, 4);
+        ck(gadd && gadd->src1 == 1, "RV13: (control) copyprop still renames when the home is intact");
+    }
+    {
+        // Lowered: `let a = x; x = x + 1; r = r + a;` value-checked, and the
+        // forwarded IR carries no more home conflicts than the lowered one.
+        auto low = lower_source(
+            "fn probe(i: i64) -> i64 { let mut x: i64 = i; let mut r: i64 = 0;"
+            " let a: i64 = x; x = x + 1; r = r + a;"
+            " let b: i64 = x; x = x + 1; r = r + b;"
+            " let c: i64 = x; r = r + c; return r * 10 + x; }\n");
+        ck(low != nullptr, "RV13: lowered the forward-home workload");
+        if (low) {
+            const ThinFunction& orig = low->fns["probe"];
+            for (int variant = 0; variant < 2; ++variant) {
+                ThinFunction f = orig;
+                run_pass(ext_opt::StoreToLoadForwardPass{}, f);
+                if (variant == 1) {
+                    run_pass(ext_opt::CopyPropPass{}, f);
+                    run_pass(ext_opt::DeadCodeElimPass{}, f);
+                }
+                const char* nm = variant ? "forward,copyprop,dce" : "forward";
+                ck(count_home_conflicts(f) <= count_home_conflicts(orig),
+                   (std::string("RV13: ") + nm + " adds no home conflict on the lowered workload").c_str());
+                bool trapped = false;
+                // x0 = 5: a = 5, b = 6, c = 7, x = 7 -> 18 * 10 + 7 = 187.
+                ck(interp_run(f, *low, {5}, &trapped) == 187 && !trapped,
+                   (std::string("RV13: ") + nm + " output still computes 187 (interpreter)").c_str());
+            }
+            ThinFunction f = orig;
+            run_pass(ext_opt::StoreToLoadForwardPass{}, f);
+            ck(count_op(f, ThinOp::Move) > 0, "RV13: (control) forward still forwards on the lowered workload");
+        }
+    }
+
+    // ─── RV13: split_block charges the private homes a split creates ───
+    {
+        // v1 = LoadFrame x; [split here] v2 = v1 + 1; x = v2. Before the
+        // split v1's last read precedes the write of x (no conflict); after
+        // it v1 is read in another block and x is written: a private home.
+        auto shape = [](bool write_x, bool write_between) {
+            std::vector<ThinInstr> v = {mk(ThinOp::LoadFrame, 1, 0, 0, 0, -16)};
+            if (write_between) {
+                v.push_back(mk(ThinOp::ConstInt, 3, 0, 0, 9, -32));
+                v.push_back(mk(ThinOp::StoreFrame, 0, 3, 0, 0, -16));
+            }
+            v.push_back(mk(ThinOp::Add, 2, 1, 0, 1, -24));
+            if (write_x) v.push_back(mk(ThinOp::StoreFrame, 0, 2, 0, 0, -16));
+            return one_block(std::move(v), 2);
+        };
+        ThinFunction f = shape(true, false);
+        ck(thin_split_private_home_cost(f, 0, 1) == 8,
+           "RV13: a split that makes a value cross-block while its home is written costs 8 bytes");
+        ck(thin_split_private_home_cost(shape(false, false), 0, 1) == 0,
+           "RV13: (control) no cost when nothing writes the value's home");
+        ck(thin_split_private_home_cost(shape(true, true), 0, 3) == 0,
+           "RV13: (control) no extra cost when the value already needed a private home");
+        ck(thin_split_private_home_cost(f, 0, 0) == 0 && thin_split_private_home_cost(f, 0, 2) == 0,
+           "RV13: (control) no cost when no homed value crosses the split point");
+        ck(thin_estimated_private_homes(f) == 0, "RV13: the unsplit function needs no private home");
+        {
+            ThinFunction g = f;
+            ThinIRMutation mut(g, PassGrowthLimits{});
+            ck(mut.split_block(0, 1).ok() && mut.commit().ok(), "RV13: the split itself is legal");
+            ck(thin_estimated_private_homes(g) == 16,
+               "RV13: the estimate sees the split's private home (8 bytes, realigned to 16)");
+        }
+        // At the cap: no room for the 8 bytes, so the split is refused and
+        // the function is unchanged.
+        ThinFunction h = f;
+        h.frame.arg_temps_base = 0;
+        const int64_t maxd = thin_max_pass_frame_depth(h);
+        h.frame.next_local_off = int32_t(maxd);
+        h.frame.frame_size = int32_t(thin_published_frame_for_depth(maxd));
+        {
+            ThinIRMutation mut(h, PassGrowthLimits{});
+            auto sp = mut.split_block(0, 1);
+            ck(!sp.ok() && sp.error.status == MutationStatus::LimitExceeded,
+               "RV13: at the frame cap a split that would add a private home is refused");
+            ck(mut.split_block(0, 2).ok(), "RV13: a cost-free split point is still allowed at the cap");
+        }
+        ThinFunction k = shape(false, false);
+        k.frame.arg_temps_base = 0;
+        k.frame.next_local_off = int32_t(thin_max_pass_frame_depth(k));
+        k.frame.frame_size = int32_t(thin_published_frame_for_depth(k.frame.next_local_off));
+        {
+            ThinIRMutation mut(k, PassGrowthLimits{});
+            ck(mut.split_block(0, 1).ok(), "RV13: (control) the same split is allowed at the cap when it costs nothing");
+        }
+        // The estimate also lowers the room every later mutation gets.
+        ThinFunction e = f;
+        {
+            ThinIRMutation mut(e, PassGrowthLimits{});
+            (void)mut.split_block(0, 1);
+            (void)mut.commit();
+        }
+        ck(thin_known_emitter_homes(e) == thin_known_emitter_homes(f) + 16,
+           "RV13: thin_known_emitter_homes counts the private homes a split created");
+    }
+
+    // ─── RV13: the near-cap shape compiles under forward and the profiles ───
+    {
+        int64_t expect = 0;
+        auto low = lower_source(forward_home_source(250, 232, &expect));
+        ck(low != nullptr, "RV13: lowered the near-cap forward-home workload");
+        if (low) {
+            std::unordered_map<std::string, NativeSig> natives;
+            CodeGenCtx ectx;
+            ectx.natives = &natives;
+            ectx.script_slots = &low->slots;
+            ectx.structs = &low->layouts;
+            ectx.use_context_reg = true;
+            auto emits = [&](const ThinFunction& fn, bool x64, std::string* msg) {
+                try {
+                    if (x64) (void)emit_x64(fn, ectx); else (void)emit_arm64(fn, ectx);
+                    return true;
+                } catch (const std::exception& e) {
+                    if (msg) *msg = e.what();
+                    return false;
+                }
+            };
+            const ThinFunction base = low->fns["big"];
+            std::string m;
+            ck(base.frame.frame_size > 120 * 1024, "RV13: the lowered frame is near the cap");
+            const bool arm_base = emits(base, false, &m);
+            ck(arm_base, "RV13: (control) emit_arm64 compiles the function without passes");
+            if (!arm_base) std::printf("       (%s)\n", m.c_str());
+            const bool x64_base = emits(base, true, &m);
+            if (!x64_base) std::printf("       (control emit_x64 without passes: %s)\n", m.c_str());
+            // The balanced / heavy recipes (block_split and cse on top) take
+            // seconds on this function; they run end to end through
+            // ember_cli on tests/lang/valid_fix3_passes_*_budget.ember (the
+            // split cost itself is unit-tested above).
+            struct Cfg { const char* name; const char* recipe; uint32_t ppm; };
+            const Cfg cfgs[] = {
+                {"forward", "forward", kProfileLightDensityPpm},
+                {"forward,copyprop", "forward,copyprop", kProfileLightDensityPpm},
+                {"light", kProfileLightRecipe, kProfileLightDensityPpm},
+            };
+            for (const Cfg& c : cfgs) {
+                auto reg = std::make_unique<EmberPassRegistry>();
+                ext_opt::register_passes(*reg);
+                ext_obf::register_passes(*reg, make_profile_options(
+                    0, c.ppm,
+                    std::string(c.name) == "heavy" ? heavy_profile_limits() : PassGrowthLimits{},
+                    c.name));
+                EmberPassManager pm;
+                bool made = true;
+                for (const std::string& nm : split_recipe(c.recipe)) {
+                    auto pc = reg->create(nm.c_str());
+                    if (!pc) { made = false; break; }
+                    pm.add_pass_concept(std::move(pc));
+                }
+                ThinFunction f = base;
+                EmberAnalysisManager am;
+                PassRunReport rep = pm.run_checked(f, am);
+                const std::string cn = c.name;
+                ck(made && (rep.stop_reason == PassStopReason::Completed ||
+                            rep.stop_reason == PassStopReason::Converged),
+                   ("RV13 [" + cn + "]: checked pipeline completes").c_str());
+                if (rep.stop_reason != PassStopReason::Completed &&
+                    rep.stop_reason != PassStopReason::Converged)
+                    std::printf("       (stop_reason=%d pass=%s error=%s)\n", int(rep.stop_reason),
+                                rep.pass_name.c_str(), rep.error.c_str());
+                ck(count_home_conflicts(f) <= count_home_conflicts(base),
+                   ("RV13 [" + cn + "]: no value is left live past a rewrite of its home").c_str());
+                m.clear();
+                const bool arm = emits(f, false, &m);
+                ck(arm, ("RV13 [" + cn + "]: emit_arm64 still compiles the near-cap function").c_str());
+                if (!arm) std::printf("       (%s)\n", m.c_str());
+                if (x64_base) {
+                    m.clear();
+                    const bool x = emits(f, true, &m);
+                    ck(x, ("RV13 [" + cn + "]: emit_x64 still compiles the near-cap function (emit only)").c_str());
+                    if (!x) std::printf("       (%s)\n", m.c_str());
+                }
+                bool trapped = false;
+                std::unordered_map<std::string, ThinFunction> fns{{"big", f}, {"nop", low->fns["nop"]}};
+                ck(interp_program(*low, fns, "big", nullptr, &trapped, {1}) == expect && !trapped,
+                   ("RV13 [" + cn + "]: the optimized function still computes big(1) (interpreter)").c_str());
+            }
+        }
+    }
+}
+
+// ─── round-3 repair (R3-1: RV12 / R2-1 guard pairing through copies) ───
+//
+// forward turns a guarded fn-handle call's handle reload into `Move vC = vH`
+// and copyprop (block-local) renames the CallTargetGuard's handle to vH,
+// while the CallIndirect (in a later block: its argument has control flow)
+// keeps vC. A lambda call in that argument follows the guard in its block,
+// so the guard was judged and flagged (guard_mismatch 0 -> 1) under
+// forward,copyprop and all three built-in profiles, although vC has exactly
+// one definition, a Move of vH. The test passes below break that pairing on
+// purpose and must still be rejected.
+
+// Located on a function: the first CallTargetGuard's handle `g` and the
+// CallIndirect that calls `g` or a single-definition Move copy of it.
+struct GuardedPair {
+    VReg g = 0;          // the guard's handle
+    VReg c = 0;          // the guarded call's handle
+    size_t guard_block = 0, call_block = 0, call_instr = 0;
+    bool found = false;
+};
+size_t def_count(const ThinFunction& f, VReg v) {
+    size_t n = 0;
+    for (const auto& b : f.blocks)
+        for (const auto& in : b.instrs) {
+            if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+            n += in.dst == v;
+            n += thin_defines_pair(in) && in.dst + 1 == v;
+        }
+    return n;
+}
+GuardedPair find_guarded_pair(const ThinFunction& f) {
+    GuardedPair p;
+    for (size_t bi = 0; bi < f.blocks.size() && !p.g; ++bi)
+        for (const auto& in : f.blocks[bi].instrs)
+            if (in.op == ThinOp::CallTargetGuard) { p.g = in.src1; p.guard_block = bi; break; }
+    if (!p.g) return p;
+    for (size_t bi = 0; bi < f.blocks.size(); ++bi)
+        for (size_t ii = 0; ii < f.blocks[bi].instrs.size(); ++ii) {
+            const ThinInstr& in = f.blocks[bi].instrs[ii];
+            if (in.op != ThinOp::CallIndirect || in.src1 == 0) continue;
+            const ThinInstr* d = def_of(f, in.src1);
+            const bool copy = d && d->op == ThinOp::Move && d->src1 == p.g &&
+                              def_count(f, in.src1) == 1;
+            if (in.src1 == p.g || copy) {
+                p.c = in.src1; p.call_block = bi; p.call_instr = ii; p.found = true;
+                return p;
+            }
+        }
+    return p;
+}
+bool g_r3_applied = false;
+// Renames the guarded call's handle (found through the copy) to another
+// entry-block value; the guard keeps validating the old one.
+struct CopyRetargetGuardedCall : EmberPassInfoMixin<CopyRetargetGuardedCall> {
+    static constexpr const char* pass_name = "test-copy-retarget-guarded-call";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager&) {
+        const GuardedPair p = find_guarded_pair(f);
+        const VReg w = p.found ? entry_load_other_than(f, p.g) : 0;
+        if (!w || w == p.c) return EmberPreserved::all();
+        f.blocks[p.call_block].instrs[p.call_instr].src1 = w;
+        g_r3_applied = true;
+        return EmberPreserved::none();
+    }
+};
+// Re-points the copy feeding the guarded call (`Move vC = vH` becomes
+// `Move vC = w`): vC keeps a single definition, but not of the guarded value.
+struct RecopyGuardedHandle : EmberPassInfoMixin<RecopyGuardedHandle> {
+    static constexpr const char* pass_name = "test-recopy-guarded-handle";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager&) {
+        const GuardedPair p = find_guarded_pair(f);
+        const VReg w = p.found ? entry_load_other_than(f, p.g) : 0;
+        if (!w || p.c == p.g) return EmberPreserved::all();
+        for (auto& b : f.blocks)
+            for (auto& in : b.instrs)
+                if (in.op == ThinOp::Move && in.dst == p.c) {
+                    in.src1 = w;
+                    g_r3_applied = true;
+                    return EmberPreserved::none();
+                }
+        return EmberPreserved::all();
+    }
+};
+// Gives the guarded call's handle a second definition (`Move vC = w`, or a
+// slice LoadFrame whose upper pair half is vC) at the top of a block other
+// than the copy's and the call's: vC is no longer known to equal vH.
+struct RedefineGuardedHandle : EmberPassInfoMixin<RedefineGuardedHandle> {
+    static constexpr const char* pass_name = "test-redefine-guarded-handle";
+    static bool as_pair_half;
+    static const Type* slice_type;
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager&) {
+        const GuardedPair p = find_guarded_pair(f);
+        const VReg w = p.found ? entry_load_other_than(f, p.g) : 0;
+        if (!w || p.c == p.g || p.c < 2) return EmberPreserved::all();
+        size_t copy_block = f.blocks.size();
+        for (size_t bi = 0; bi < f.blocks.size(); ++bi)
+            for (const auto& in : f.blocks[bi].instrs)
+                if (in.op == ThinOp::Move && in.dst == p.c) copy_block = bi;
+        for (size_t bi = 1; bi < f.blocks.size(); ++bi) {
+            if (bi == copy_block || bi == p.call_block) continue;
+            ThinInstr d;
+            if (as_pair_half) {
+                d.op = ThinOp::LoadFrame;
+                d.dst = p.c - 1;
+                d.meta.frame_off = -16;
+                d.meta.width = 8;
+                d.meta.type = slice_type;
+            } else {
+                d.op = ThinOp::Move;
+                d.dst = p.c;
+                d.src1 = w;
+                d.meta.width = 8;
+                d.meta.type = &type_i64();
+            }
+            f.blocks[bi].instrs.insert(f.blocks[bi].instrs.begin(), d);
+            g_r3_applied = true;
+            return EmberPreserved::none();
+        }
+        return EmberPreserved::all();
+    }
+};
+bool RedefineGuardedHandle::as_pair_half = false;
+const Type* RedefineGuardedHandle::slice_type = nullptr;
+
+template <typename PassT>
+PassRunReport run_one_checked(const ThinFunction& base, ThinFunction* out = nullptr) {
+    ThinFunction f = base;
+    EmberPassManager pm;
+    pm.add_pass(PassT{});
+    EmberAnalysisManager am;
+    g_r3_applied = false;
+    PassRunReport rep = pm.run_checked(f, am);
+    if (out) *out = f;
+    return rep;
+}
+bool rejected_for_guard(const PassRunReport& rep) {
+    return rep.stop_reason == PassStopReason::ValidationFailure &&
+           rep.error.find("CallTargetGuard") != std::string::npos;
+}
+
+void run_round3_repair_checks() {
+    std::printf("\n--- round 3 repair (R3-1: guard / call pairing through copies) ---\n");
+    static const uint8_t allow_all[2] = {0xFF, 0xFF};
+    static const uint8_t allow_none[2] = {0x00, 0x00};
+    struct Case { const char* name; const char* src; int64_t expect; };
+    const Case cases[] = {
+        {"copy of a param",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn apply(f: fn(i64) -> i64, k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h = f;\n"
+         "    return h(lam(1) > 0 ? lam(3) : 2);\n}\n"
+         "fn main() -> i64 { return apply(&inc, 2); }\n", 9},
+        {"constant handle",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn apply(k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h: fn(i64) -> i64 = &inc;\n"
+         "    return h(lam(1) > 0 ? lam(3) : 2);\n}\n"
+         "fn main() -> i64 { return apply(2); }\n", 9},
+        {"folded true &&",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn apply(f: fn(i64) -> i64, k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h = f;\n"
+         "    return h((true && lam(1) > 0) ? lam(3) : 2);\n}\n"
+         "fn main() -> i64 { return apply(&inc, 2); }\n", 9},
+        {"ternary handle (two definitions)",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn dbl(x: i64) -> i64 { return x * 2; }\n"
+         "fn apply(f: fn(i64) -> i64, g: fn(i64) -> i64, k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h = k > 0 ? f : g;\n"
+         "    return h(lam(1) > 0 ? lam(3) : 2);\n}\n"
+         "fn main() -> i64 { return apply(&inc, &dbl, 2); }\n", 9},
+        {"loop",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn apply(f: fn(i64) -> i64, k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let mut s: i64 = 0;\n    let mut i: i64 = 0;\n"
+         "    while (i < 3) {\n"
+         "        let h = f;\n"
+         "        s = s + h(lam(i) > 0 ? lam(3) : 2);\n"
+         "        i = i + 1;\n    }\n"
+         "    return s;\n}\n"
+         "fn main() -> i64 { return apply(&inc, 2); }\n", 27},
+        {"struct field",
+         "struct Box { f: fn(i64) -> i64; k: i64; }\n"
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn apply(b: Box) -> i64 {\n"
+         "    let k = b.k;\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h = b.f;\n"
+         "    return h(lam(1) > 0 ? lam(3) : 2);\n}\n"
+         "fn main() -> i64 { let b = Box { f: &inc, k: 2 }; return apply(b); }\n", 9},
+        {"call result",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn pick(k: i64) -> fn(i64) -> i64 { return &inc; }\n"
+         "fn apply(k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h = pick(k);\n"
+         "    return h(lam(1) > 0 ? lam(3) : 2);\n}\n"
+         "fn main() -> i64 { return apply(2); }\n", 9},
+        {"copy chain, two calls",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn apply(f: fn(i64) -> i64, k: i64) -> i64 {\n"
+         "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+         "    let h = f;\n"
+         "    let g = h;\n"
+         "    return g(lam(1) > 0 ? lam(3) : 2) + h(k > 0 ? lam(0) : 1);\n}\n"
+         "fn main() -> i64 { return apply(&inc, 2); }\n", 12},
+    };
+    struct Recipe { const char* label; const char* spec; uint64_t seed; uint32_t ppm; bool heavy; };
+    const Recipe recipes[] = {
+        {"forward,copyprop", "forward,copyprop", 0, kProfileBalancedDensityPpm, false},
+        {"forward,copyprop,simplifycfg", "forward,copyprop,simplifycfg", 0,
+         kProfileBalancedDensityPpm, false},
+        {"light", kProfileLightRecipe, 0, kProfileLightDensityPpm, false},
+        {"balanced seed 0", kProfileBalancedRecipe, 0, kProfileBalancedDensityPpm, false},
+        {"balanced seed 7", kProfileBalancedRecipe, 7, kProfileBalancedDensityPpm, false},
+        {"heavy seed 0", kProfileHeavyRecipe, 0, kProfileHeavyDensityPpm, true},
+        {"heavy seed 3", kProfileHeavyRecipe, 3, kProfileHeavyDensityPpm, true},
+    };
+    for (const Case& c : cases) {
+        auto low = lower_source(c.src, allow_all);
+        const std::string cn(c.name);
+        ck(low != nullptr && count_op(low->fns["apply"], ThinOp::CallTargetGuard) >= 1,
+           ("R3-1 [" + cn + "]: lowered with call-target guards").c_str());
+        if (!low) continue;
+        bool trapped = false;
+        ck(interp_program(*low, low->fns, "main", allow_all, &trapped) == c.expect && !trapped,
+           ("R3-1 [" + cn + "]: unoptimized program computes the expected value").c_str());
+        for (const Recipe& r : recipes) {
+            auto reg = std::make_unique<EmberPassRegistry>();
+            ext_opt::register_passes(*reg);
+            ext_obf::register_passes(*reg, make_profile_options(
+                r.seed, r.ppm, r.heavy ? heavy_profile_limits() : PassGrowthLimits{}, "r3-1"));
+            auto fns = low->fns;
+            EmberPassManager pm;
+            std::string err;
+            bool all_completed = build_pipeline_from_string(r.spec, *reg, pm, &err);
+            std::string why = all_completed ? "" : "pipeline: " + err;
+            for (auto& [fname, fn] : fns) {
+                EmberAnalysisManager am;
+                PassRunReport rep = pm.run_checked(fn, am);
+                if (rep.stop_reason != PassStopReason::Completed) {
+                    all_completed = false;
+                    if (why.empty()) why = fname + ": " + rep.error;
+                }
+            }
+            const std::string rn(r.label);
+            ck(all_completed, ("R3-1 [" + cn + "]: checked " + rn + " completes" +
+                               (why.empty() ? "" : " (" + why + ")")).c_str());
+            ck(interp_program(*low, fns, "main", allow_all, &trapped) == c.expect && !trapped,
+               ("R3-1 [" + cn + "]: after " + rn + " the program computes the expected value").c_str());
+            interp_program(*low, fns, "main", allow_none, &trapped);
+            ck(trapped, ("R3-1 [" + cn + "]: (control) after " + rn +
+                         " the guard still traps an unregistered handle").c_str());
+        }
+    }
+
+    // The forward,copyprop IR of the first case: the guard validates vH, the
+    // call (a later block) calls vC = Move vH, a lambda call follows the
+    // guard in its block. Breaking the pairing is still rejected.
+    auto low = lower_source(cases[0].src, allow_all);
+    ck(low != nullptr, "R3-1: the copy-of-a-param case lowers");
+    if (!low) return;
+    ThinFunction fc = low->fns["apply"];
+    {
+        auto reg = std::make_unique<EmberPassRegistry>();
+        ext_opt::register_passes(*reg);
+        EmberPassManager pm;
+        std::string err;
+        build_pipeline_from_string("forward,copyprop", *reg, pm, &err);
+        EmberAnalysisManager am;
+        pm.run(fc, am);
+    }
+    const GuardedPair p = find_guarded_pair(fc);
+    bool lambda_call_after_guard = false;
+    if (p.found) {
+        const auto& gb = fc.blocks[p.guard_block].instrs;
+        bool after = false;
+        for (const auto& in : gb) {
+            if (in.op == ThinOp::CallTargetGuard && in.src1 == p.g) after = true;
+            else if (after && in.op == ThinOp::CallIndirect && in.src1 != p.g && in.src1 != p.c)
+                lambda_call_after_guard = true;
+        }
+    }
+    ck(p.found && p.c != p.g && def_count(fc, p.c) == 1 && p.call_block != p.guard_block &&
+           lambda_call_after_guard,
+       "R3-1: forward,copyprop leaves the guard on vH, a lambda call after it, and the "
+       "guarded call (another block) on vC = Move vH");
+    {
+        PassRunReport rep = run_one_checked<RetargetGuard>(fc);
+        ck(rejected_for_guard(rep),
+           "R3-1: checked execution rejects renaming only the guard's handle (copy shape)");
+    }
+    {
+        PassRunReport rep = run_one_checked<CopyRetargetGuardedCall>(fc);
+        ck(g_r3_applied && rejected_for_guard(rep),
+           "R3-1: checked execution rejects renaming only the guarded call's handle (copy shape)");
+    }
+    {
+        PassRunReport rep = run_one_checked<RecopyGuardedHandle>(fc);
+        ck(g_r3_applied && rejected_for_guard(rep),
+           "R3-1: checked execution rejects re-pointing the copy the guarded call reads");
+    }
+    {
+        RedefineGuardedHandle::as_pair_half = false;
+        PassRunReport rep = run_one_checked<RedefineGuardedHandle>(fc);
+        ck(g_r3_applied && rejected_for_guard(rep),
+           "R3-1: checked execution rejects a second definition of the guarded call's copy");
+    }
+    {
+        auto slice_ty = std::make_shared<Type>();
+        slice_ty->prim = Prim::I64; slice_ty->is_slice = true;
+        slice_ty->elem = std::make_shared<Type>(); slice_ty->elem->prim = Prim::I64;
+        RedefineGuardedHandle::as_pair_half = true;
+        RedefineGuardedHandle::slice_type = slice_ty.get();
+        PassRunReport rep = run_one_checked<RedefineGuardedHandle>(fc);
+        ck(g_r3_applied && rejected_for_guard(rep),
+           "R3-1: checked execution rejects a pair upper half redefining the guarded call's copy");
+        RedefineGuardedHandle::as_pair_half = false;
+        RedefineGuardedHandle::slice_type = nullptr;
+    }
+}
+
+// ─── round 3b (RV-passes-7: two calls through one guarded VReg) ───
+//
+// cse / gvn give the two CallTargetGuards of a nested `f(f(x))` one VReg (the
+// handle is loaded twice from the same parameter slot). guard_mismatch only
+// asks whether SOME CallIndirect calls a guard's VReg, so a pass retargeting
+// ONE of the two calls to an unvalidated value (RetargetCall picks the i64
+// parameter `x`'s load) was masked by the other call: checked execution
+// accepted a script-chosen integer as a call target (stop = Completed).
+// unguarded_calls counts the CallIndirects whose handle no guard validates.
+
+// Zeroes the first CallIndirect's handle (VReg 0 is validated by no guard).
+struct ZeroCallHandle : EmberPassInfoMixin<ZeroCallHandle> {
+    static constexpr const char* pass_name = "test-zero-call-handle";
+    EmberPreserved run(ThinFunction& f, EmberAnalysisManager&) {
+        for (auto& b : f.blocks)
+            for (auto& in : b.instrs)
+                if (in.op == ThinOp::CallIndirect && in.src1 != 0) {
+                    in.src1 = 0;
+                    return EmberPreserved::none();
+                }
+        return EmberPreserved::all();
+    }
+};
+// CallIndirects whose src1 is no CallTargetGuard's src1 (raw names: the test
+// inputs below have no Move copies of a handle).
+size_t raw_unguarded_calls(const ThinFunction& f) {
+    std::unordered_set<VReg> g;
+    for (const auto& b : f.blocks)
+        for (const auto& in : b.instrs)
+            if (in.op == ThinOp::CallTargetGuard) g.insert(in.src1);
+    size_t n = 0;
+    for (const auto& b : f.blocks)
+        for (const auto& in : b.instrs)
+            n += in.op == ThinOp::CallIndirect && (in.src1 == 0 || !g.count(in.src1));
+    return n;
+}
+std::vector<VReg> call_handles(const ThinFunction& f) {
+    std::vector<VReg> v;
+    for (const auto& b : f.blocks)
+        for (const auto& in : b.instrs)
+            if (in.op == ThinOp::CallIndirect) v.push_back(in.src1);
+    return v;
+}
+bool rejected_as_missing_operand(const PassRunReport& rep) {
+    return rep.stop_reason == PassStopReason::ValidationFailure &&
+           rep.error.find("lost a required operand") != std::string::npos;
+}
+
+bool rejected_as_unguarded(const PassRunReport& rep) {
+    return rep.stop_reason == PassStopReason::ValidationFailure &&
+           rep.error.find("lost its CallTargetGuard") != std::string::npos;
+}
+
+void run_round3b_checks() {
+    std::printf("\n--- round 3b (RV-passes-7: a guarded VReg shared by two calls) ---\n");
+    static const uint8_t allow_inc_only[1] = {0x01};   // slot 0 = inc
+    static const uint8_t allow_none[1] = {0x00};
+    const char* src =
+        "fn inc(x: i64) -> i64 { return x + 1; }\n"
+        "fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(f(x)); }\n"
+        "fn main() -> i64 { return apply(&inc, 3); }\n";
+    auto low = lower_source(src, allow_inc_only);
+    ck(low != nullptr && low->slots["inc"] == 0, "RV-passes-7: lowered the f(f(x)) workload");
+    if (!low) return;
+    {
+        const ThinFunction& f = low->fns["apply"];
+        std::unordered_set<VReg> gs;
+        for (const auto& b : f.blocks)
+            for (const auto& in : b.instrs)
+                if (in.op == ThinOp::CallTargetGuard) gs.insert(in.src1);
+        ck(count_op(f, ThinOp::CallTargetGuard) == 2 && gs.size() == 2 &&
+               count_op(f, ThinOp::CallIndirect) == 2 && raw_unguarded_calls(f) == 0,
+           "RV-passes-7: the lowering guards each call on its own handle VReg");
+        // Control: on the lowered IR the old guard_mismatch rule already
+        // rejects the retarget (each guard has its own VReg).
+        PassRunReport rep = run_one_checked<RetargetCall>(f);
+        ck(rejected_for_guard(rep),
+           "RV-passes-7: (control) RetargetCall on the lowered IR is rejected");
+    }
+    auto reg = std::make_unique<EmberPassRegistry>();
+    ext_opt::register_passes(*reg);
+    ext_obf::register_passes(*reg, make_profile_options(7, kProfileBalancedDensityPpm,
+                                                        PassGrowthLimits{}, "balanced"));
+    for (const char* nm : {"cse", "gvn"}) {
+        const std::string n(nm);
+        auto fns = low->fns;
+        ThinFunction& f = fns["apply"];
+        {
+            EmberPassManager pm;
+            pm.add_pass_concept(reg->create(nm));
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(f, am);
+            ck(rep.stop_reason == PassStopReason::Completed,
+               ("RV-passes-7: checked " + n + " completes on f(f(x))").c_str());
+        }
+        // Precondition: both guards and both calls now share ONE VReg.
+        std::unordered_set<VReg> gs, cs;
+        for (const auto& b : f.blocks)
+            for (const auto& in : b.instrs) {
+                if (in.op == ThinOp::CallTargetGuard) gs.insert(in.src1);
+                if (in.op == ThinOp::CallIndirect) cs.insert(in.src1);
+            }
+        ck(count_op(f, ThinOp::CallTargetGuard) == 2 && count_op(f, ThinOp::CallIndirect) == 2 &&
+               gs.size() == 1 && cs == gs,
+           ("RV-passes-7: after " + n + " both guards and both calls use one handle VReg").c_str());
+        bool trapped = false;
+        ck(interp_program(*low, fns, "main", allow_inc_only, &trapped) == 5 && !trapped,
+           ("RV-passes-7: the " + n + " output computes 5 with the guard on (interpreter)").c_str());
+        interp_program(*low, fns, "main", allow_none, &trapped);
+        ck(trapped, ("RV-passes-7: (control) after " + n +
+                     " the guard still traps an unregistered handle").c_str());
+        // The retarget itself: one call now calls a VReg no guard validates.
+        ThinFunction probe = f;
+        {
+            EmberPassManager pm;
+            pm.add_pass(RetargetCall{});
+            EmberAnalysisManager am;
+            pm.run(probe, am);
+        }
+        ck(raw_unguarded_calls(probe) == 1,
+           ("RV-passes-7: (precondition) RetargetCall after " + n +
+            " leaves one call on an unvalidated VReg").c_str());
+        ThinFunction out;
+        PassRunReport rep = run_one_checked<RetargetCall>(f, &out);
+        ck(rejected_as_unguarded(rep) && call_handles(out) == call_handles(f),
+           ("RV-passes-7: checked execution rejects (and rolls back) retargeting one of two "
+            "calls sharing a guarded VReg after " + n).c_str());
+        if (!rejected_as_unguarded(rep))
+            std::printf("       (stop_reason=%d error=%s)\n", int(rep.stop_reason), rep.error.c_str());
+        // A zeroed handle is also a missing required operand (CallIndirect is
+        // in sem_requires_src1 since the round-3b review), which is checked
+        // first; either rejection rolls the pass back.
+        rep = run_one_checked<ZeroCallHandle>(f, &out);
+        ck((rejected_as_unguarded(rep) || rejected_as_missing_operand(rep)) &&
+               call_handles(out) == call_handles(f),
+           ("RV-passes-7: checked execution rejects zeroing one call's handle after " + n).c_str());
+        if (!(rejected_as_unguarded(rep) || rejected_as_missing_operand(rep)))
+            std::printf("       (stop_reason=%d error=%s)\n", int(rep.stop_reason), rep.error.c_str());
+    }
+    // Value-correct pipelines over the guarded workload still complete.
+    const char* specs[] = {"cse", "gvn", "forward,copyprop", "cse,gvn,simplifycfg",
+                           kProfileBalancedRecipe};
+    for (const char* spec : specs) {
+        const std::string sn(spec == kProfileBalancedRecipe ? "balanced recipe" : spec);
+        auto fns = low->fns;
+        EmberPassManager pm;
+        std::string err;
+        bool ok = build_pipeline_from_string(spec, *reg, pm, &err);
+        std::string why;
+        for (auto& [fname, fn] : fns) {
+            EmberAnalysisManager am;
+            PassRunReport rep = pm.run_checked(fn, am);
+            if (rep.stop_reason != PassStopReason::Completed) {
+                ok = false;
+                if (why.empty()) why = fname + ": " + rep.error;
+            }
+        }
+        bool trapped = false;
+        ck(ok && interp_program(*low, fns, "main", allow_inc_only, &trapped) == 5 && !trapped,
+           ("RV-passes-7: checked " + sn + " completes on f(f(x)) and computes 5" +
+            (why.empty() ? "" : " (" + why + ")")).c_str());
+    }
+    // Fail-open mode (no allowlist: no guard is lowered). Every CallIndirect,
+    // fn-handle and lambda alike, is unguarded before and after each pass, so
+    // value-correct renames and the obfuscation recipe never move the count.
+    {
+        const char* osrc =
+            "fn inc(x: i64) -> i64 { return x + 1; }\n"
+            "fn apply(f: fn(i64) -> i64, k: i64) -> i64 {\n"
+            "    let lam = fn(y: i64) -> i64 { return y * 2 + k; };\n"
+            "    let h = f;\n"
+            "    return f(f(k)) + h((true && k > 0) ? lam(4) : 2) + lam(lam(1));\n}\n"
+            "fn main() -> i64 { return apply(&inc, 2); }\n";
+        // f(f(2)) = 4; h(lam(4)) = h(10) = 11; lam(lam(1)) = lam(4) = 10.
+        const int64_t expect = 25;
+        auto olow = lower_source(osrc);
+        ck(olow != nullptr && count_op(olow->fns["apply"], ThinOp::CallTargetGuard) == 0 &&
+               count_op(olow->fns["apply"], ThinOp::CallIndirect) >= 5,
+           "RV-passes-7: fail-open lowering has unguarded fn-handle and lambda calls");
+        if (olow) {
+            bool trapped = false;
+            ck(interp_program(*olow, olow->fns, "main", nullptr, &trapped) == expect && !trapped,
+               "RV-passes-7: (fail-open) the unoptimized program computes the expected value");
+            for (const char* spec : specs) {
+                const std::string sn(spec == kProfileBalancedRecipe ? "balanced recipe" : spec);
+                auto fns = olow->fns;
+                EmberPassManager pm;
+                std::string err;
+                bool ok = build_pipeline_from_string(spec, *reg, pm, &err);
+                std::string why;
+                for (auto& [fname, fn] : fns) {
+                    EmberAnalysisManager am;
+                    PassRunReport rep = pm.run_checked(fn, am);
+                    if (rep.stop_reason != PassStopReason::Completed) {
+                        ok = false;
+                        if (why.empty()) why = fname + ": " + rep.error;
+                    }
+                }
+                ck(ok && interp_program(*olow, fns, "main", nullptr, &trapped) == expect && !trapped,
+                   ("RV-passes-7: (fail-open) checked " + sn + " completes and computes the "
+                    "expected value" + (why.empty() ? "" : " (" + why + ")")).c_str());
+            }
+        }
+    }
+}
+
+} // namespace
 
 int main() {
     std::printf("=== passes_fix_regression_test ===\n");
@@ -1473,6 +2491,9 @@ int main() {
 
     run_repair_pass_checks();
     run_round2_checks();
+    run_round3_checks();
+    run_round3_repair_checks();
+    run_round3b_checks();
 
     std::printf("\n%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail;

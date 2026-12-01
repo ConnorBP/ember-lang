@@ -115,6 +115,12 @@ check_expected_errors() {
 # file_flags FILE TOOL sets FLAGS to the arguments for TOOL ("cli", "sema" or
 # "parse") and returns 1 (with FLAGS_ERR set) on an unknown token: a flag the
 # runner does not understand fails the test, it is never silently dropped.
+# Trust (RV16): --ffi WIDENS permissions (PERM_FFI also gates call_raw /
+# make_executable). `ember test` honours it only with the operator's
+# --trust-test-flags. This script needs no such opt-in because it only ever
+# runs the repository's OWN corpus (tests/lang next to this script, never a
+# directory the caller chooses), which is as trusted as the script itself;
+# do not point it at untrusted files.
 FLAGS=(); FLAGS_ERR=""
 file_flags() {
     local file="$1" kind="$2" tok

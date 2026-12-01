@@ -34,6 +34,10 @@
 //                                  remains bounded, non-null, and within the
 //                                  same ABI/visibility domain without an
 //                                  expected-key comparison or a memory fault.
+//                                  Since TC63 (round 2) a route word that
+//                                  selects any slot but the plan's slot for
+//                                  the requested callable is refused with
+//                                  nothing published (no epoch advance).
 //   - guard pins old page:        a guard acquired before publication pins the
 //                                  old executable page until released; the
 //                                  old page remains callable while the guard
@@ -855,10 +859,14 @@ int main() {
     // 4. WRONG BUILD PROVIDER — a deliberately different build provider
     //    remains bounded, non-null, and within the same ABI/visibility
     //    domain without an expected-key comparison or a memory fault.
-    //    Supplying a different key is memory-safe but may replace a different
-    //    same-domain destination (§12.2). The reload must not crash, must not
-    //    perform an expected-key comparison, and the result must remain
-    //    inside the finite physical range.
+    //    Supplying a different key is memory-safe. Since TC63 (round 2) a
+    //    route word that selects a physical slot other than the plan's slot
+    //    for the requested logical callable (another callable or padding) is
+    //    REFUSED with nothing published and no epoch advance; it no longer
+    //    replaces a different same-domain destination. The reload must not
+    //    crash, must not perform an expected-key comparison, and any
+    //    published result must remain inside the finite physical range (the
+    //    assertions below accept either outcome).
     // =====================================================================
     {
         HotReloadDomain domain;

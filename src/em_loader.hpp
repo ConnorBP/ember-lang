@@ -173,8 +173,11 @@ struct EmVerifyPolicy {
 // an entry, and what build_em_exports gives cross-module callers) describes
 // the code that actually runs. Every CallScript must pass exactly its
 // callee's parameter types (R2), and a function that makes CallIndirect calls
-// is re-emitted against its own call-target allowlist holding only
-// signature-compatible functions (LoadedModule::indirect_allowlists).
+// is re-emitted against a call-target allowlist holding only the functions
+// compatible with every one of its CallIndirect sites
+// (LoadedModule::indirect_allowlists; one bitmap per distinct set of
+// call-site signature classes, shared by the functions that have that set —
+// CX-20, round 3b).
 struct EmLoadPolicy {
     uint32_t module_permissions = 0;
     bool allow_raw_x86 = false;
@@ -238,14 +241,16 @@ struct LoadedModule {
     // baked by address into re-emitted v5/v6 IR's call-target guard. Must live
     // as long as the module's code; its heap buffer is stable across moves.
     std::vector<uint8_t>                           fn_allowlist;
-    // R2: per-function CallIndirect allowlists for re-emitted IR. A function
-    // that makes indirect calls is re-emitted against its own bitmap, which
-    // keeps only the slots whose function's signature is compatible with
-    // EVERY indirect call site in that function (exact type match, or both in
-    // the K1 bare-fn scalar class); lambda bodies are never indirect targets
-    // of loaded code. fn_allowlist (above) stays the module-wide registered-fn
-    // set. Baked by address into the code; the inner buffers are stable
-    // across moves.
+    // R2: CallIndirect allowlists for re-emitted IR. A function that makes
+    // indirect calls is re-emitted against a bitmap that keeps only the
+    // slots whose function's signature is compatible with EVERY indirect
+    // call site in that function (exact type match, or both in the K1
+    // bare-fn scalar class); lambda bodies are never indirect targets of
+    // loaded code. One bitmap per distinct set of call-site signature
+    // classes, shared (read-only) by every function with that set (CX-20,
+    // round 3b), in order of first appearance. fn_allowlist (above) stays
+    // the module-wide registered-fn set. Baked by address into the code; the
+    // inner buffers are stable across moves.
     std::vector<std::vector<uint8_t>>              indirect_allowlists;
     // RC59 / R8 (K5): the slots (logical for V6, == dispatch slot otherwise)
     // whose function is a COROUTINE BODY, sorted and unique. A body is one
@@ -261,6 +266,15 @@ struct LoadedModule {
     // is NOT pruned: script-to-script calls (`link`) into a yielding function
     // stay legal, as they are within a module.
     std::vector<uint32_t>                          coroutine_body_slots;
+    // RX4 (round 3): the slots (same numbering) whose function is a synthetic
+    // LAMBDA body, sorted and unique: an IR function whose first real param
+    // is the hidden `__env`, or any function named `__lambda_N` (the name
+    // sema reserves for them). A lambda body dereferences its first argument
+    // as its capture environment, so a host thunk handing it a script value
+    // (a pipe stage's input, --load-em's zeroed x0) would make it read
+    // through an arbitrary pointer. Same contract as coroutine_body_slots:
+    // never a host entry, name_table not pruned, script calls unaffected.
+    std::vector<uint32_t>                          lambda_body_slots;
 
     LoadedModule() = default;
     ~LoadedModule();
@@ -273,13 +287,20 @@ struct LoadedModule {
     // O(n) linear scan of name_table; n is small (one entry per EXPORTED
     // function - v3's name_table IS the export table, so a `priv fn` is not
     // reachable here). Matches the writer's name_table convention (Section 2.2).
-    // RC59: none of entry_by_name / resolve_entry_by_name / entry() ever
-    // returns a coroutine body (see coroutine_body_slots) as a host entry.
+    // RC59 / RX4: none of entry_by_name / resolve_entry_by_name / entry()
+    // ever returns a coroutine body (coroutine_body_slots) or a lambda body
+    // (lambda_body_slots) as a host entry.
     void* entry_by_name(const char* name) const;
     void* resolve_entry_by_name(const char* name, uint64_t transient_route_word) const;
     void* entry() const;
     // RC59: true iff `slot` (logical for V6) holds a coroutine body.
     bool is_coroutine_body(uint32_t slot) const;
+    // RX4: true iff `slot` (logical for V6) holds a synthetic lambda body.
+    bool is_lambda_body(uint32_t slot) const;
+    // RC59 / RX4: true iff the slot is never handed out as a host entry
+    // (a coroutine body or a lambda body). A host that walks name_table
+    // itself checks this before calling a slot.
+    bool is_host_entry_refused(uint32_t slot) const;
 };
 
 // Load a `.em` file from `path`. Returns true and fills `out` on success;

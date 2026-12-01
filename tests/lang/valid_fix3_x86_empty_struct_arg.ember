@@ -1,0 +1,17 @@
+// expect: 42
+// RV7 (round 3): a registered EMPTY struct (layout size 0) passed by value to
+// a script function, directly and nested in another struct, ahead of scalar
+// arguments. Sema accepts it and ARM64 / WASM run it. After round 2,
+// emit_x64 (x86 --passes / --profile builds and the x86 re-emit of v5 .em IR)
+// refused it as "struct argument of unknown layout": the stash check took
+// size 0 for "not a registered struct". An empty struct takes 0 stash words,
+// copies nothing, and the scalars after it keep their own words.
+struct E { }
+struct W { e: E; }
+fn f(e: E, k: i64) -> i64 { return k + 1; }
+fn g(w: W, a: i64, b: i64) -> i64 { return a * 10 + b; }
+fn main() -> i64 {
+    let e: E = E {};
+    let w: W = W { e: E {} };
+    return f(e, 29) + g(w, 1, 2);   // 30 + 12 = 42
+}

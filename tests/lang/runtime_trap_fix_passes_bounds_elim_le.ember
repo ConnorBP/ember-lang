@@ -1,5 +1,6 @@
 // runtime_trap_fix_passes_bounds_elim_le — F105 (bounds-elim negative):
 // `i <= 4` over i64[4] reaches a[4]; the BoundsCheck must stay and trap.
+// expect-trap: bounds check
 fn fill(n: i64) -> i64 {
     let mut a: i64[4] = [0, 0, 0, 0];
     let mut i: i64 = 0;

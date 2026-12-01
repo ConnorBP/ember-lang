@@ -680,6 +680,76 @@ bool instr_writes_off(const ThinInstr& in, int32_t off) {
     return false;
 }
 
+// R3 / RV13 (F121, RC25): the frame range(s) the emitters home each VReg's
+// value at. An ordinary LoadFrame (src1 == 0) leaves its value AT the
+// variable's (mutable) slot; every other homed producer pins its result to
+// meta.frame_off (an IndexAddr / MakeSlice / FieldAddr frame_off is a lea
+// base, a CopyBytes dst a destination pointer: not homes). A pair value's
+// home is 16 bytes. Over-approximating (e.g. a struct-returning call's
+// frame_off) only makes forward / copyprop skip a site.
+//
+// Why it matters: when a value is still live after another instruction writes
+// its home, the emitters (plan_frame, F121) give it an extra 8/16-byte
+// PRIVATE home below the lowered frame. A ThinIRMutation's frame budget
+// (thin_max_pass_frame_depth: the cap minus THIN_PASS_BACKEND_FRAME_RESERVE
+// and thin_known_emitter_homes, which includes thin_estimated_private_homes)
+// counts the private homes that exist when the mutation is constructed, and
+// split_block charges the ones a split creates. It does NOT count a home a
+// pass creates by extending a value's live range inside the pass: forward
+// turning `LoadFrame a` into a Move of the VReg stored to `a` (whose home is
+// `x`'s slot) after `x = x + 1`, or copyprop renaming a later use to that root.
+// Before RV13 that made a function just under THIN_MAX_FRAME_BYTES fail to
+// compile under --passes forward and the light / balanced / heavy profiles
+// while it compiles without passes. forward and copyprop therefore never
+// extend a value past a write of its home.
+struct ValueHome { int32_t off; int32_t span; };
+using ValueHomes = std::unordered_map<VReg, std::vector<ValueHome>>;
+
+ValueHomes compute_value_homes(const ThinFunction& f) {
+    ValueHomes homes;
+    for (const auto& blk : f.blocks)
+        for (const auto& in : blk.instrs) {
+            if (in.dst == 0 || in.meta.frame_off == 0) continue;
+            switch (in.op) {
+            case ThinOp::CopyBytes: case ThinOp::IndexAddr:
+            case ThinOp::MakeSlice: case ThinOp::FieldAddr:
+                continue;
+            default: break;
+            }
+            const bool pair = defines_pair(in) || is_pair_type(in.meta.type);
+            homes[in.dst].push_back({in.meta.frame_off, pair ? 16 : 8});
+        }
+    return homes;
+}
+
+bool is_call_instr(const ThinInstr& in) {
+    return in.op == ThinOp::CallNative || in.op == ThinOp::CallScript ||
+           in.op == ThinOp::CallIndirect || in.op == ThinOp::CallCrossModule;
+}
+
+// Does `in` write (part of) a frame home of `v`? Direct frame writes as
+// instr_writes_off models them (exact stores, CopyBytes / aggregate-init
+// destinations, producer homes, StoreAddr conservatively), plus a call's
+// hidden struct-return destination (args[0] == 0, arg_frame_offs[0] the
+// destination base; its size is not known here, so everything from the base
+// up to the frame top counts).
+bool writes_value_home(const ThinInstr& in, const ValueHomes& homes, VReg v) {
+    if (v == 0) return false;
+    auto it = homes.find(v);
+    if (it == homes.end()) return false;
+    int64_t sret_base = 0;
+    if (is_call_instr(in) && !in.args.empty() && in.args[0] == 0 &&
+        !in.arg_frame_offs.empty() && in.arg_frame_offs[0] != -1 &&
+        in.arg_frame_offs[0] < 0)
+        sret_base = in.arg_frame_offs[0];
+    for (const ValueHome& h : it->second) {
+        if (instr_writes_off(in, h.off)) return true;
+        if (h.span > 8 && instr_writes_off(in, h.off + 8)) return true;
+        if (sret_base != 0 && int64_t(h.off) + h.span > sret_base) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2381,6 +2451,11 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
     // Never forward a register-only value (its StoreFrame is what homes it).
     const auto register_only = compute_register_only_vregs(f);
     const auto def_types = compute_vreg_def_types(f);
+    // R3 / RV13: a fact dies when its stored VReg's own home is written (see
+    // compute_value_homes): forwarding it after that point would extend the
+    // VReg's live range past the rewrite and cost a new emitter-private home
+    // that this pass's frame budget does not count.
+    ValueHomes homes = compute_value_homes(f);
     auto def_type = [&](VReg v) -> const Type* {
         auto it = def_types.find(v);
         return it == def_types.end() ? nullptr : it->second;
@@ -2411,6 +2486,13 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
                 const int64_t off = it->first;
                 if (bytes > 0 && begin < off + it->second.span && off < begin + bytes)
                     it = facts.erase(it);
+                else ++it;
+            }
+        };
+        // Drop every fact whose stored VReg's home `in` writes (R3 / RV13).
+        auto kill_home_written = [&](const ThinInstr& in) {
+            for (auto it = facts.begin(); it != facts.end(); ) {
+                if (writes_value_home(in, homes, it->second.src)) it = facts.erase(it);
                 else ++it;
             }
         };
@@ -2456,6 +2538,10 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
                 else fact.span = 8;
                 fact.forwardable = in.src1 != 0 && in.meta.field_off == 0;
                 kill_overlapping(in.meta.frame_off, fact.span);
+                kill_home_written(in);
+                // A store into its own value's home (`x = x`) leaves that
+                // value with a rewritten home already: not forwardable.
+                if (writes_value_home(in, homes, in.src1)) fact.forwardable = false;
                 facts[in.meta.frame_off] = fact;
                 continue;
             }
@@ -2486,6 +2572,13 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
                         in.src2 = 0;
                         in.meta.frame_off = home.get();
                         changed = true;
+                        // The Move's value now lives in its fresh home (the
+                        // variable slot recorded for this def, its only one
+                        // when the list has one entry, no longer is).
+                        auto& hv = homes[in.dst];
+                        const ValueHome fresh{home.get(), lcls == 2 ? 16 : 8};
+                        if (hv.size() == 1) hv[0] = fresh;
+                        else hv.push_back(fresh);
                     }
                 }
                 // A LoadFrame does NOT kill the store (the value is still there).
@@ -2500,7 +2593,8 @@ EmberPreserved StoreToLoadForwardPass::run(ThinFunction& f, EmberAnalysisManager
                 for (auto it = facts.begin(); it != facts.end(); ) {
                     const bool written =
                         instr_writes_off(in, it->first) ||
-                        (it->second.span > 8 && instr_writes_off(in, it->first + 8));
+                        (it->second.span > 8 && instr_writes_off(in, it->first + 8)) ||
+                        writes_value_home(in, homes, it->second.src);
                     if (written) it = facts.erase(it);
                     else ++it;
                 }
@@ -2531,6 +2625,18 @@ EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
     const auto def_types = compute_vreg_def_types(f);
     // Never rename a use to a register-only root (extends its live range).
     const auto register_only = compute_register_only_vregs(f);
+    // R3 / RV13: nor to a root whose own frame home was written since the
+    // copy (compute_value_homes): that extends the root past the rewrite and
+    // costs a new emitter-private home that nothing charges when it is
+    // created (copyprop runs no ThinIRMutation, and the budgets of earlier
+    // passes were sized before the home existed).
+    const ValueHomes homes = compute_value_homes(f);
+    auto has_pair_home = [&](VReg v) {
+        auto it = homes.find(v);
+        if (it == homes.end()) return false;
+        for (const ValueHome& h : it->second) if (h.span > 8) return true;
+        return false;
+    };
     for (auto& blk : f.blocks) {
         // Map: VReg → the VReg it's a copy of (from a Move).
         std::unordered_map<VReg, VReg> copy_map;
@@ -2613,6 +2719,19 @@ EmberPreserved CopyPropPass::run(ThinFunction& f, EmberAnalysisManager&) {
                 if (defines_two && copy_map.count(in.dst + 1) &&
                     copy_map[in.dst + 1] == in.dst + 1)
                     copy_map.erase(in.dst + 1);
+            }
+            // R3 / RV13: `in` rewrote (part of) a root's home: later uses of
+            // its copies keep reading the copies. A pair's second word r+1
+            // has no def of its own; the pair home of r covers it.
+            if (!copy_map.empty()) {
+                for (auto it = copy_map.begin(); it != copy_map.end(); ) {
+                    const VReg r = it->second;
+                    const bool written = writes_value_home(in, homes, r) ||
+                        (r > 1 && has_pair_home(r - 1) &&
+                         writes_value_home(in, homes, r - 1));
+                    if (written) it = copy_map.erase(it);
+                    else ++it;
+                }
             }
         }
         // Handle the terminator's cond/ret.
@@ -3300,6 +3419,12 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
     VReg next_vreg = 1;
     // next_local_off is a positive extent; the frame offsets are negative.
     int32_t min_frame_off = -f.frame.next_local_off;
+    // RC25 / R3: the deepest frame depth this run may use, computed once
+    // (thin_max_pass_frame_depth scans the whole function, including the
+    // emitters' private-home estimate) and lowered by 16 per transformed
+    // loop for the private home the accumulator's loaded value can need.
+    std::optional<int64_t> lsr_max_depth;
+    int64_t lsr_transformed = 0;
     auto inspect_storage = [&](const ThinInstr& in) {
         next_vreg = std::max(next_vreg, in.dst + (in.dst != 0));
         next_vreg = std::max(next_vreg, in.src1 + (in.src1 != 0));
@@ -3500,7 +3625,9 @@ EmberPreserved LoopStrengthReductionPass::run(ThinFunction& f,
         // RC25: the grown frame (plus the emitters' known value homes and the
         // backend reserve, thin_max_pass_frame_depth) must stay within
         // THIN_MAX_FRAME_BYTES; otherwise leave this loop alone.
-        if (-deepest64 > thin_max_pass_frame_depth(f)) continue;
+        if (!lsr_max_depth) lsr_max_depth = thin_max_pass_frame_depth(f);
+        if (-deepest64 > *lsr_max_depth - 16 * lsr_transformed) continue;
+        ++lsr_transformed;
         const int32_t acc_off = static_cast<int32_t>(acc_off64);
         min_frame_off = static_cast<int32_t>(deepest64);
         const int64_t needed = -deepest64 + 16;

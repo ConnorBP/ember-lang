@@ -18,7 +18,14 @@ static void check(bool ok, const char* msg) {
 static Type* make_scalar(Prim p) {
     Type t; t.prim = p; return new Type(t);  // leaked; test-only
 }
+// A BY-VALUE struct type is Prim::Void + a name (the parser's named-type
+// marker that sema keeps for layout-table structs; bind_struct builds the
+// same). Prim::I64 + a name is an opaque HANDLE (make_handle_type), which
+// must never take a same-named struct's layout (TC5 / RV11, round 3).
 static Type* make_struct_type(const char* name) {
+    Type t; t.prim = Prim::Void; t.struct_name = name; return new Type(t);
+}
+static Type* make_handle_type(const char* name) {
     Type t; t.prim = Prim::I64; t.struct_name = name; return new Type(t);
 }
 
@@ -288,6 +295,59 @@ int main() {
         try { (void)classify_aapcs64_arg(huge, &structs, 0, 0); }
         catch (const std::runtime_error&) { threw = true; }
         check(threw, "i64[2^30] size overflow throws (no int32 wrap)");
+    }
+
+    // (l) TC5 / RV11 (round 3): an opaque handle (Prim::I64 + a name) is one
+    //     GP word wherever it appears, even when a by-value struct of the
+    //     same name is in the layout table. The classifier used to resolve
+    //     layouts by struct_name alone, so a handle nested in a fixed-array
+    //     element or a struct field took the struct's size / HFA-ness.
+    {
+        Type* hp = make_handle_type("Pair");     // Pair = {i64, i64} (16 B)
+        auto c0 = classify_aapcs64_arg(hp, &structs, 0, 0);
+        check(c0.byte_size == 8 && c0.slots.size() == 1 && !c0.indirect &&
+                  c0.slots[0].kind == Aapcs64Slot::Kind::GpReg && c0.slots[0].width_bytes == 8,
+              "handle named like a 16-byte struct -> 8 bytes, 1 GP word");
+        auto hpsp = std::make_shared<Type>(*hp);
+        Type* harr = new Type(make_array(hpsp, 1));   // <handle Pair>[1]
+        auto c1 = classify_aapcs64_arg(harr, &structs, 0, 0);
+        check(c1.byte_size == 8 && c1.slots.size() == 1 && c1.hfa_count == 0 && !c1.indirect,
+              "<handle Pair>[1] -> 8 bytes, 1 GP word (was 16 bytes / 2 words: the next arg read x2)");
+        auto c1b = classify_aapcs64_arg(harr, &structs, 0, 0);
+        auto next = classify_aapcs64_arg(i64t, &structs, uint8_t(c1b.slots.size()), 0);
+        check(next.slots.size() == 1 && next.slots[0].reg_index == 1,
+              "the i64 after <handle Pair>[1] is in x1");
+        auto r1 = classify_aapcs64_return(harr, &structs);
+        check(r1.byte_size == 8 && r1.slots.size() == 1 && !r1.indirect,
+              "<handle Pair>[1] return -> 8 bytes in x0");
+
+        // struct S { h: <handle PairF> } with PairF = {f64, f64}: S is 8
+        // bytes of integer data, not a 2-member f64 HFA.
+        StructLayout pairf; pairf.size = 16; pairf.alignment = 8;
+        pairf.field_names = {"a", "b"};
+        Type* f64t = make_scalar(Prim::F64);
+        pairf.fields["a"] = {f64t, 0}; pairf.fields["b"] = {f64t, 8};
+        structs["PairF"] = pairf;
+        StructLayout sh; sh.size = 8; sh.alignment = 8;
+        sh.field_names = {"h"};
+        sh.fields["h"] = {make_handle_type("PairF"), 0};
+        structs["SH"] = sh;
+        Type* sht = make_struct_type("SH");
+        uint8_t mc = 0; bool f32 = false;
+        check(!is_hfa(sht, &structs, mc, f32), "struct { h: <handle PairF> } is not an HFA");
+        auto c2 = classify_aapcs64_arg(sht, &structs, 0, 0);
+        check(c2.byte_size == 8 && c2.hfa_count == 0 && c2.slots.size() == 1 &&
+                  c2.slots[0].kind == Aapcs64Slot::Kind::GpReg,
+              "struct { h: <handle PairF> } -> 1 GP word (was a 2 x f64 HFA in v0/v1)");
+        Type* hv = make_handle_type("Vec3");
+        check(!is_hfa(hv, &structs, mc, f32), "a handle named like an HFA struct is not an HFA");
+        // Controls: the by-value struct of the same name keeps its layout.
+        auto cp = classify_aapcs64_arg(make_struct_type("Pair"), &structs, 0, 0);
+        check(cp.byte_size == 16 && cp.slots.size() == 2, "(control) by-value Pair -> 16 bytes, 2 GP words");
+        auto pairsp = std::make_shared<Type>(*make_struct_type("PairF"));
+        Type* parr = new Type(make_array(pairsp, 1));
+        check(is_hfa(parr, &structs, mc, f32) && mc == 2 && !f32,
+              "(control) PairF[1] (by-value elements) is a 2 x f64 HFA");
     }
 
     if (g_fail) { std::printf("\nFAILURE(S)\n"); return 1; }

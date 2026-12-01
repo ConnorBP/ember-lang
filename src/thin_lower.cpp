@@ -58,10 +58,15 @@ static constexpr int64_t MAX_FRAME_SIZE = (int64_t(1) << 26);
 // budget (sema.cpp MAX_FRAME_BYTES, 32 KiB) only counts named locals; the
 // lowering adds temporaries (spill slots, aggregate/element temps, string
 // decrypt buffers) that it never sees. A frame past this cap is a hard
-// lowering error (never emitted: the prologue has no stack probe, so a
-// multi-MB `sub sp` skips the guard page). 128 KiB is ~10x the largest frame
-// in the repo (self_hosted/parse.ember ~11 KiB) and well under the smallest
-// script thread stack (512 KiB macOS std::thread).
+// lowering error. The cap is about the stack-depth budgets, not guard-page
+// skipping: emit_x64 probes frames above 2 KiB and argument stashes above
+// 1 KiB (TC43) and emit_arm64 probes large frames, so a big frame touches
+// every page in order; but script-thread / coroutine depth budgets size
+// the per-call worst case from this constant, so a larger frame would let
+// deep recursion run a worker stack out before the StackOverflow depth trap
+// fires. 128 KiB is ~10x the largest frame in the repo
+// (self_hosted/parse.ember ~11 KiB) and well under the smallest script
+// thread stack (512 KiB macOS std::thread).
 // R3: the shared ceiling (thin_ir.hpp) — thread/coroutine depth budgets and
 // the emitters' final-frame checks use the same constant.
 static constexpr int64_t MAX_LOWERED_FRAME_BYTES = THIN_MAX_FRAME_BYTES;
@@ -1181,8 +1186,8 @@ struct ThinLowerer {
     // signature-checks every handle). Hosts compiling untrusted code must set
     // fn_allowlist_base / fn_slot_count (docs/spec/SAFETY_AND_SANDBOX.md §2);
     // safe_defaults() does not. The lowering cannot refuse the call instead:
-    // the emit-em path (trusted .em loaders) and the WASM host compile with
-    // no allowlist by design.
+    // the emit-em and bundle paths (raw code serialized for another process)
+    // compile with no allowlist by design.
     void emit_call_target_guard(VReg handle, Loc loc) {
         if (ctx.fn_slot_count <= 0 || ctx.fn_allowlist_base == 0) return;
         ThinInstr& in = emit(ThinOp::CallTargetGuard, 0, handle, 0, loc);
@@ -1612,6 +1617,7 @@ struct ThinLowerer {
         case ThinOp::FDiv: case ThinOp::FMod:
         case ThinOp::Cmp: case ThinOp::Cast:
         case ThinOp::BoundsCheck: case ThinOp::Throw:
+        case ThinOp::CallIndirect:
             return true;
         default:
             return false;

@@ -85,6 +85,12 @@ struct WasmModule {
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
     OpOverloadTable overloads;
+    // The registered-fn allowlist (build_fn_allowlist): its address is in
+    // ctx.fn_allowlist_base, read by the interpreter's CallTargetGuard before
+    // every fn-handle (`&f` value) call, so it lives as long as the module.
+    // thin_lower emits no CallTargetGuard on the lambda-call path: a lambda
+    // call is checked only by CallIndirect's slot-range and signature checks.
+    std::vector<uint8_t> fn_allowlist;
     CodeGenCtx ctx;
 };
 
@@ -267,6 +273,14 @@ static std::unique_ptr<WasmModule> compile_source(const std::string& src,
     m->ctx.emit_depth_checks = true;
     m->ctx.use_gc_env = false;        // lambdas-as-stack-env (the interpreter handles it)
     m->ctx.gc_frame_head_ptr = nullptr;
+    // Call-target provenance (TC91/F179, FX7): as ember_cli does, give the
+    // lowering the module's registered-fn allowlist. With fn_slot_count == 0
+    // thin_lower emitted NO CallTargetGuard and the interpreter's guard was a
+    // no-op, so a fn-handle / lambda call relied on CallIndirect's own
+    // range/signature checks alone (fail-open).
+    m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
+    m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
+    m->ctx.fn_slot_count = int64_t(m->slots.size());
 
     for (auto& fn : m->prog.funcs) {
         ThinFunction thf = lower_function(fn, m->ctx);

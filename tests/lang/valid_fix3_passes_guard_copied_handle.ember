@@ -1,0 +1,70 @@
+// expect: 84
+// R3-1 (passes, RV12 / R2-1): a guarded fn-handle call through a copied
+// handle whose argument holds a lambda call behind control flow. forward
+// turns the call's handle reload into `Move vC = vH` and block-local
+// copyprop renames the CallTargetGuard (same block) to vH, while the
+// CallIndirect, in a later block, keeps vC; the lambda call that follows the
+// guard in its block made checked execution judge the guard and reject this
+// value-correct IR (guard_mismatch 0 -> 1, rc 2) under --passes
+// forward,copyprop and --profile light / balanced / heavy. Every
+// configuration must return 84.
+struct Box { f: fn(i64) -> i64; k: i64; }
+fn inc(x: i64) -> i64 { return x + 1; }
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn pick(k: i64) -> fn(i64) -> i64 { return &inc; }
+
+// copy of a parameter (9)
+fn copy_param(f: fn(i64) -> i64, k: i64) -> i64 {
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let h = f;
+    return h(lam(1) > 0 ? lam(3) : 2);
+}
+// constant handle (9)
+fn const_handle(k: i64) -> i64 {
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let h: fn(i64) -> i64 = &inc;
+    return h(lam(1) > 0 ? lam(3) : 2);
+}
+// folded `true && ...` (9)
+fn folded_and(f: fn(i64) -> i64, k: i64) -> i64 {
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let h = f;
+    return h((true && lam(1) > 0) ? lam(3) : 2);
+}
+// handle with two definitions (a ternary), then copied (9)
+fn ternary_handle(f: fn(i64) -> i64, g: fn(i64) -> i64, k: i64) -> i64 {
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let h = k > 0 ? f : g;
+    return h(lam(1) > 0 ? lam(3) : 2);
+}
+// copy inside a loop (27)
+fn in_loop(f: fn(i64) -> i64, k: i64) -> i64 {
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while (i < 3) {
+        let h = f;
+        s = s + h(lam(i) > 0 ? lam(3) : 2);
+        i = i + 1;
+    }
+    return s;
+}
+// struct field (9)
+fn field_handle(b: Box) -> i64 {
+    let k = b.k;
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let h = b.f;
+    return h(lam(1) > 0 ? lam(3) : 2);
+}
+// call result through a copy chain, two guarded calls (12)
+fn chain(k: i64) -> i64 {
+    let lam = fn(y: i64) -> i64 { return y * 2 + k; };
+    let h = pick(k);
+    let g = h;
+    return g(lam(1) > 0 ? lam(3) : 2) + h(k > 0 ? lam(0) : 1);
+}
+fn main() -> i64 {
+    let b = Box { f: &inc, k: 2 };
+    return copy_param(&inc, 2) + const_handle(2) + folded_and(&inc, 2) +
+           ternary_handle(&inc, &dbl, 2) + in_loop(&inc, 2) + field_handle(b) + chain(2);
+}

@@ -38,6 +38,7 @@ struct Module {
     ember::GlobalsBlock globals;
     std::vector<uint8_t> global_storage;
     std::unique_ptr<ember::DispatchTable> dispatch;
+    std::vector<uint8_t> fn_allowlist;   // baked by address into the guards
     std::vector<ember::CompiledFn> functions;
 
     ~Module() {
@@ -151,6 +152,15 @@ std::unique_ptr<Module> compile_dsp(const char* path) {
     context.natives = &module->natives;
     context.script_slots = &module->slots;
     context.structs = &module->layouts;
+    // Call-target provenance (TC91/F179, FX10): every fn-handle / lambda call
+    // is checked against the module's registered-fn allowlist, as in
+    // ember_cli and the VST3 processor. Without it the emitters left those
+    // calls UNGUARDED. The allowlist's address is baked into the code, so the
+    // Module owns it for as long as the code lives.
+    module->fn_allowlist = ember::build_fn_allowlist(module->slots,
+                                                     static_cast<int>(module->slots.size()));
+    context.fn_allowlist_base = reinterpret_cast<int64_t>(module->fn_allowlist.data());
+    context.fn_slot_count = static_cast<int64_t>(module->slots.size());
 
     for (auto& fn : module->program.funcs) {
         ember::CompiledFn compiled = ember::compile_func(fn, context);

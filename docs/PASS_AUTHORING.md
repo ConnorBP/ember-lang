@@ -792,6 +792,11 @@ convergence, the round limit, or a failure. Both:
      in unreachable blocks);
    - **guard mismatch**: a `CallTargetGuard` validates a different VReg than
      the `CallIndirect` it protects;
+   - **unguarded call**: more `CallIndirect`s whose handle (followed through
+     single-definition `Move` copies) no `CallTargetGuard` validates; a handle
+     of VReg 0 counts as unguarded. A pass that duplicates an unguarded
+     indirect call (a lambda call, or any indirect call in fail-open mode with
+     no allowlist) is rejected too;
    - **frame cap**: the frame grew above `THIN_MAX_FRAME_BYTES`.
 
    These catch the classes the pass audit found; they are **not a proof of

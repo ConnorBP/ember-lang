@@ -332,14 +332,25 @@ take a fixed, small argument grammar: zero args, or a comma-separated
 list of literal values only (string/int/float/bool literals - no
 expressions, no identifiers). Annotations are metadata consumed by
 `get_annotations`/`get_annotated_functions` (../planning/DESIGN.md Section 8) at the
-sema/introspection level; they carry **no** runtime type-checking
-requirement against how the host later interprets them (e.g. the host
-deciding `@event("player_hit")` means "call with a `HitInfo` slice
-arg" is a host-side convention, not something ember's type system
-verifies) - this mirrors the surveyed native-JIT language's `annotation_info` being untyped
-name+args (../RESEARCH_NOTES.md), and keeps the annotation feature purely
-declarative metadata, not a second type-checked calling-convention
-layer.
+sema/introspection level; the annotation's ARGUMENTS carry no type
+information (`@event("player_hit")` is just a name the host matches) -
+this mirrors the surveyed native-JIT language's `annotation_info` being untyped
+name+args (../RESEARCH_NOTES.md), and keeps the annotation feature
+declarative metadata, not a second type-checked calling-convention layer.
+
+The annotated FUNCTION's signature is checked, though (TS6). Hosts call
+`@entry`, `@on_tick` and `@event(...)` functions through the fixed
+zero-argument host thunk, so sema requires each of them to have the shape
+`fn() -> void|int|bool`: no parameters; a `void`, `bool` or integer
+(including typed-enum) return; not a lambda body or a coroutine (`yield`ing)
+body. It is the same rule hosts re-check before every call
+(`host_signature_ok(fn, HostThunk::Void)`, `src/lifecycle.hpp`); any other
+shape (a slice / struct / handle parameter, a float or aggregate return) is
+a compile error, because the thunk would read the parameter from a stray
+register or never read the return. Per-call data such as an event's payload
+reaches the routine through globals the host writes or natives the routine
+calls (`../LIFECYCLE.md` Section 2.1). This is a breaking change for scripts
+that declared annotated routines with parameters.
 
 ## 11. v1 feature additions (this spec pass)
 

@@ -383,6 +383,13 @@ static bool compile_to_em_module(const fs::path& file,
     // trusted, self-contained executable — only bundle source you trust.
     // (The stub still calls the entry through ember_call_void with a context
     // and checks the entry's recorded signature.)
+    // No fn-reference allowlist either (TC91/F179): like emit-em, the bytes
+    // are serialized and run in ANOTHER process (the stub), and the guard
+    // bakes the allowlist's process-local address with no relocation for it,
+    // so a bundled guard would read the bundler's freed heap in the stub (and
+    // the emitter marks such a function non-serializable). Fn-handle and
+    // lambda calls in a bundle are therefore unguarded, as documented in
+    // docs/spec/SAFETY_AND_SANDBOX.md §7a for raw (trusted) native code.
     ctx.use_context_reg = false;
     ctx.emit_budget_checks = false;
     ctx.emit_depth_checks = false;

@@ -35,6 +35,10 @@
 //   - has_recorded_sig requires is_fn_handle
 //   - nesting depth <= 16
 //   - recorded param count <= 1024
+//   - no lambda types (is_lambda has no flag bit; CX-25, round 3b): the
+//     writer side refuses them (validate_canonical_type errors, emit_type
+//     fails the stream and writes nothing) instead of emitting a recorded
+//     signature on a non-handle, which the reader rejects
 //
 // Pure codec: no I/O, no allocation policy, no version routing. The writer and
 // loader keep their own I/O / page-allocation / version logic and call into

@@ -36,6 +36,14 @@
 //  [11] TC43 (round 2): call frames held across a nested overload operand
 //       count toward the 128 KiB per-function stack cap (a 3000-term chain
 //       held ~150 KB below the frame, uncounted and unprobed).
+//  [12] RV5 (round 3): the same as [10] for a `-> bool` OPERATOR overload
+//       (`a == b`, `a != b` desugared to `(a == b) == false`): the BinExpr
+//       overload call path normalizes al too (it read as true).
+//  [13] RV-x86-1 (round 3b): a NARROW-INT operator overload result is
+//       normalized per its declared type too: an i32 overload returning -1
+//       with garbage above eax must compare `< 0` (it read as a positive
+//       i64), and a u8 overload returning 255 with garbage above al must
+//       compare `== 255`.
 //
 // x86-64 only (the tree-walker is the x86 backend); prints SKIP elsewhere.
 
@@ -111,6 +119,14 @@ W64 int64_t n_tok_val(int64_t a) { return a; }
 // RC41: a native declared `-> bool` defines only al; the upper bytes of rax
 // are whatever the callee left. This one returns false in al with bit 8 set.
 W64 int64_t n_dirty_false() { return 0x100; }
+// RV5 (round 3): the same dirty-false result from a `-> bool` OPERATOR
+// overload (the BinExpr overload call path, not the CallExpr path).
+W64 int64_t n_dtok_eq_dirty(int64_t, int64_t) { return 0x100; }
+// RV-x86-1 (round 3b): narrow-int OPERATOR overloads with garbage above the
+// declared width (a C `int32_t` / `uint8_t` function defines only eax / al).
+// i32 -1 under positive upper bits; u8 255 under garbage bits 8..63.
+W64 int64_t n_ntok_sub_i32_dirty(int64_t, int64_t) { return int64_t(0x5A5A5A5AFFFFFFFFULL); }
+W64 int64_t n_ntok_mul_u8_dirty(int64_t, int64_t) { return int64_t(0x5A5A5A5A5A5A01FFULL); }
 W64 int64_t n_many(int64_t a, Vec3 v, int64_t b, int64_t c, int64_t d, double e, int64_t f) {
     return a + int64_t(v.x + v.y + v.z) * 10 + b * 100 + c * 1000 + d * 10000 +
            int64_t(e) * 100000 + f * 1000000;
@@ -207,6 +223,11 @@ int main() {
     b.add("tok_val", make_prim(Prim::I64), {bind_handle("tok")}, (void*)&n_tok_val);
     b.add_overload("tok", int(BinExpr::Op::Add), bind_handle("tok"), (void*)&n_tok_add);
     b.add_overload("tok", int(BinExpr::Op::Eq), make_prim(Prim::Bool), (void*)&n_tok_eq);
+    b.add("mk_dtok", bind_handle("dtok"), {make_prim(Prim::I64)}, (void*)&n_mk_tok);
+    b.add_overload("dtok", int(BinExpr::Op::Eq), make_prim(Prim::Bool), (void*)&n_dtok_eq_dirty);
+    b.add("mk_ntok", bind_handle("ntok"), {make_prim(Prim::I64)}, (void*)&n_mk_tok);
+    b.add_overload("ntok", int(BinExpr::Op::Sub), make_prim(Prim::I32), (void*)&n_ntok_sub_i32_dirty);
+    b.add_overload("ntok", int(BinExpr::Op::Mul), make_prim(Prim::U8), (void*)&n_ntok_mul_u8_dirty);
     NativeTable tab = b.build();
     const std::string decls =
         "struct Vec3 { x: f32; y: f32; z: f32; }\n"
@@ -244,6 +265,14 @@ int main() {
         {"[10] RC41: a bool native result is normalized from al (false stays false)",
          "fn main() -> i64 { if (dirty_false()) { return 1; } let b: bool = dirty_false();"
          " if (b) { return 2; } if (!dirty_false()) { return 3; } return 4; }", 3},
+        {"[12] RV5: a bool operator-overload result is normalized from al (false stays false)",
+         "fn main() -> i64 { let a = mk_dtok(1); let b = mk_dtok(2); if (a == b) { return 1; }"
+         " let e: bool = a == b; if (e) { return 2; } if (a != b) { return 3; } return 4; }", 3},
+        // Each overload result is compared directly (a let / cast would
+        // normalize on its own and hide a missing call-site normalization).
+        {"[13] RV-x86-1: narrow-int operator-overload results are normalized (i32 -1 < 0, u8 255 == 255)",
+         "fn main() -> i64 { let a = mk_ntok(1); let b = mk_ntok(2); let mut r: i64 = 0;"
+         " if ((a - b) < 0) { r = r + 1; } if ((a * b) == 255) { r = r + 10; } return r; }", 11},
     };
     for (const auto& c : cases) {
         std::vector<uint8_t> mb;

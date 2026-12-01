@@ -100,6 +100,14 @@ bool read_u32(const uint8_t*& cur, const uint8_t* end, uint32_t& v) {
 // ---- writer side ----
 
 void emit_type(std::ostream& ofs, const Type& t) {
+    // CX-25 (round 3b): the canonical encoding has no lambda bit. A lambda
+    // type carries a recorded signature without being a fn handle, so its
+    // bytes (has_recorded_sig without is_fn_handle) are exactly what
+    // parse_type rejects. Refuse instead of writing an unparseable type:
+    // fail the stream (em_writer's `!ofs` check then fails the write) and
+    // write nothing. validate_canonical_type rejects it first with a reason;
+    // this is the guard for a caller that skips validation.
+    if (t.is_lambda) { ofs.setstate(std::ios::failbit); return; }
     uint8_t prim = static_cast<uint8_t>(t.prim);
     uint8_t flags = uint8_t((t.is_slice ? 1 : 0) | (t.array_len ? 2 : 0) |
                             (!t.struct_name.empty() ? 4 : 0) | (t.is_fn_handle ? 8 : 0) |
@@ -130,6 +138,10 @@ void emit_signature(std::ostream& ofs, const EmSignature& sig) {
 // same invariants against the on-disk flags/len fields before any allocation.
 bool validate_canonical_type(const Type& t, std::string* err, unsigned depth) {
     if (depth > 16) { if (err) *err = "em_type_codec: type nesting too deep"; return false; }
+    // CX-25 (round 3b): lambda types have no canonical encoding (see
+    // emit_type). Say so, instead of the confusing derived-flag error
+    // "recorded signature requires function handle".
+    if (t.is_lambda) { if (err) *err = "em_type_codec: lambda types are not serializable (a lambda value carries a frame-local environment; the .em type encoding has no lambda form)"; return false; }
     // The writer derives flag bits from exactly these fields; a Type that does
     // not match the derivation would serialize a flag the loader would reject.
     const bool is_array  = t.array_len != 0;

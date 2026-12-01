@@ -535,9 +535,32 @@ needed - pure host C++ against the v1 `NativeFn`/`TypeBuilder` API.
     slice field (it starts empty) but never a handle/lambda field; a direct
     call or `&f` takes its dispatch slot from the FuncDecl it is
     type-checked against, and a name the host slot map knows but the module
-    does not declare is an error. Sema also walks `else if` chains
-    iteratively (lowering still recurses per arm; WASM rejects very long
-    chains with a clean "recursion depth exceeded" until it does too).
+    does not declare is an error. The parser, sema and `thin_lower` all walk
+    `else if` chains iteratively (`thin_lower` since the round-2 repair), so
+    chain length no longer consumes recursion depth on the ThinIR path: the
+    WASM build, whose frontend recursion cap is 256, now compiles and runs
+    the 600-arm `valid_else_if_chain_long` (RESULT 7; it used to be a clean
+    "recursion depth exceeded" compile error).
+  - **Slice borrow/retain analysis has no round cap (round 3, 2026-12).**
+    The sema pre-pass that decides whether a slice argument is retained
+    (stored to a global) or borrowed (returned) is a worklist run to its
+    least fixed point. The old round-robin loop stopped silently after 1024
+    rounds, so a reverse-declared forwarding chain longer than 1024 hops was
+    never fully analysed and a stack-backed slice passed to its head was
+    accepted (a dangling slice at run time). Such chains are now analysed,
+    which can reject programs that were wrongly accepted before
+    (`tests/lang/sema_invalid_fix3_frontend_{borrow,retain}_chain_1100.ember`).
+    A work budget backstops the worklist and fails closed with the compile
+    error `slice borrow/retain analysis exceeded its work budget ...`
+    rather than accepting an unproven program. The budget is metered in
+    real steps, max(2^23, 64 per AST node), so a valid program that needs
+    more is now rejected where it compiled before (slowly): in practice a
+    fn rotating ~225+ slice params through a call cycle, large recursive
+    groups passing ~20-24+ slice params per fn, or acyclic call graphs with
+    ~48+ (`SemaLimits::borrow_retain_steps` raises it for a trusted host). The `@entry` / `@on_tick` /
+    `@event` host-thunk shape rule listed above (TS6) is also a breaking
+    change: such a function that takes parameters, or returns anything but
+    `void`, `bool` or an integer, no longer compiles (`LIFECYCLE.md` §2.1).
   - **Cross-module function handles — ✓ SHIPPED.** `&mod::fn` produces a
     CROSS-MODULE handle (`is_cross_module_handle=true` + `module_alias` +
     `fn_name`, `src/ast.hpp`). Sema resolves it against the linked module's
@@ -1192,7 +1215,15 @@ pervasive and error-prone.
   `sema_only`/`parse_only` modes), resets extension state between files, prints
   a `N/M passed` summary, exits non-zero on any failure, and is wired as the
   `ember_test_cli` ctest target. The bash `run_lang_tests.sh` stays as the
-  `lang_suite` ctest fallback. Zero new natives.
+  `lang_suite` ctest fallback. Zero new natives. Per-file directives
+  (security fix rounds): `// expect-error:` / `// expect-error-count:` pin a
+  negative fixture's diagnostic, `// expect-trap:` pins which trap ended a
+  run, and `// flags: --gc-env | --ffi` asks for run options. A flag that
+  widens permissions (`--ffi` / `--allow-io`: PERM_FFI, which also gates
+  `call_raw`) is honoured only with the operator's `--trust-test-flags`
+  (otherwise that file is `not ok` and is not run), so a directory of
+  untrusted files cannot grant itself raw native code
+  (`docs/spec/SAFETY_AND_SANDBOX.md` §6).
 
 ### Family B — ember as a scripting language with real I/O (SHIPPED 2026-07-11)
 

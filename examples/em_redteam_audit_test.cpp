@@ -1855,10 +1855,20 @@ static bool test_r6_signature_binding() {
     e.clear();
     check(!load_with("main", extra, e), "record with an extra parameter -> rejected");
     // A hidden struct-return pointer must be backed by a struct return type.
+    // The mutation gives the hidden pointer a real slot below the frame
+    // (round 3b: a struct-returning function with struct_ret_ptr_offset 0 is
+    // now rejected earlier, by validate_thin_function, see below), so this
+    // still exercises the signature binding.
     {
         std::unordered_map<std::string, std::vector<uint8_t>> b2;
         std::unordered_map<std::string, int> s2;
-        auto mut = [](ThinFunction& thf) { if (thf.name == "scal") thf.frame.returns_struct_by_ptr = true; };
+        auto mut = [](ThinFunction& thf) {
+            if (thf.name != "scal") return;
+            thf.frame.returns_struct_by_ptr = true;
+            const int32_t fs = thf.frame.frame_size;
+            thf.frame.frame_size = fs + 16;
+            thf.frame.struct_ret_ptr_offset = -(fs + 8);
+        };
         if (!compile_blobs_ex(src, natives, b2, s2, {}, false, mut)) { check(false, "compile R6 sret fixture"); return false; }
         EmModule mod;
         mod.functions.push_back(ir_record("scal", 0, b2["scal"]));
@@ -1867,6 +1877,27 @@ static bool test_r6_signature_binding() {
         bool ok = load_em_bytes_ok(mod, lm, le, EmLoadPolicy{PERM_FFI, false});
         check(!ok && le.find("hidden struct pointer") != std::string::npos,
               "scalar-returning record over IR that writes through a hidden struct pointer -> rejected");
+        if (ok || le.find("hidden struct pointer") == std::string::npos) std::printf("    err: %s\n", le.c_str());
+    }
+    // Round 3b (RC-18 class): returns_struct_by_ptr with struct_ret_ptr_offset
+    // 0. emit_x64's emit_return reloads the hidden pointer from
+    // [rbp + struct_ret_ptr_offset] unconditionally, i.e. it returned the
+    // saved rbp; the offset was skipped as "no spill". Now validated.
+    {
+        std::unordered_map<std::string, std::vector<uint8_t>> b3;
+        std::unordered_map<std::string, int> s3;
+        auto mut0 = [](ThinFunction& thf) {
+            if (thf.name == "scal") { thf.frame.returns_struct_by_ptr = true; thf.frame.struct_ret_ptr_offset = 0; }
+        };
+        if (!compile_blobs_ex(src, natives, b3, s3, {}, false, mut0)) { check(false, "compile R6 sret-0 fixture"); return false; }
+        EmModule mod;
+        mod.functions.push_back(ir_record("scal", 0, b3["scal"]));
+        mod.entry_slot = 0; mod.name_table = {{"scal", 0u}};
+        LoadedModule lm; std::string le;
+        bool ok = load_em_bytes_ok(mod, lm, le, EmLoadPolicy{PERM_FFI, false});
+        check(!ok && lm.pages.empty() && le.find("struct_ret_ptr_offset") != std::string::npos,
+              "round 3b: hidden struct pointer at struct_ret_ptr_offset 0 (x86 return reads [rbp+0]) -> rejected");
+        if (ok || le.find("struct_ret_ptr_offset") == std::string::npos) std::printf("    err: %s\n", le.c_str());
     }
     return true;
 }
@@ -2043,6 +2074,59 @@ static bool test_r2_indirect_layout() {
         check(!c.trapped && c.value == 7, "(honest) main_s() == 7 through calls(&rd, s)");
     }
 #endif
+    return true;
+}
+
+// CX-20 (round 3b): the per-function CallIndirect allowlists are now built by
+// bucketing sites and targets by structural signature class (the old
+// per-(function, target, site) evaluation with Type::to_string reason strings
+// took 13 s for a 7,001-function module). Functions with the same set of site
+// classes share one bitmap; every verdict must stay exactly what the
+// per-site check gives: a fn(i64,i64)->i64 site allows the exact match and
+// the bare-fn scalar class, a fn(i64[])->i64 site only the slice function,
+// and a function with BOTH sites only targets compatible with both (none).
+static bool test_cx20_allowlist_classes() {
+    std::printf("CX-20: CallIndirect allowlists bucketed by signature class\n");
+    const std::string src =
+        "fn rd(s: i64[]) -> i64 { return s[0]; }\n"
+        "fn add(a: i64, b: i64) -> i64 { return a + b; }\n"
+        "fn neg(a: i64) -> i64 { return 0 - a; }\n"
+        "fn call2(f: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 { return f(a, b); }\n"
+        "fn call2b(g: fn(i64, i64) -> i64, x: i64) -> i64 { return g(x, x) + g(1, x); }\n"
+        "fn calls(f: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(s); }\n"
+        "fn both(f: fn(i64, i64) -> i64, h: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(1, 2) + h(s); }\n"
+        "fn main(a: i64, b: i64) -> i64 { return call2(&add, a, b) + call2b(&add, a); }\n";
+    const char* names[] = {"rd", "add", "neg", "call2", "call2b", "calls", "both", "main"};
+    std::unordered_map<std::string, NativeSig> natives;
+    std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+    std::unordered_map<std::string, int> slots;
+    if (!compile_blobs_ex(src, natives, blobs, slots, {}, true)) { check(false, "compile CX-20 fixture"); return false; }
+    EmModule mod;
+    for (const char* n : names) {
+        mod.functions.push_back(ir_record(n, uint32_t(slots[n]), blobs[n]));
+        mod.name_table.push_back({n, uint32_t(slots[n])});
+    }
+    mod.entry_slot = uint32_t(slots["main"]);
+    LoadedModule lm; std::string lerr;
+    const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+    check(ok, "CX-20 fixture loads");
+    if (!ok) { std::printf("    err: %s\n", lerr.c_str()); return false; }
+    // Three distinct site-class sets: {fn(i64,i64)} (call2 AND call2b share
+    // it), {fn(i64[])} (calls) and {both}. Created in function order.
+    check(lm.indirect_allowlists.size() == 3,
+          "call2 and call2b (same site class set) share one allowlist: 3 bitmaps for 4 functions");
+    if (lm.indirect_allowlists.size() != 3) return false;
+    auto bit = [&](size_t li, const char* n) {
+        const uint32_t sl = uint32_t(slots[n]);
+        return (lm.indirect_allowlists[li][sl / 8] >> (sl % 8)) & 1u;
+    };
+    check(bit(0, "add") && bit(0, "neg") && !bit(0, "rd") && !bit(0, "call2") && !bit(0, "both"),
+          "fn(i64,i64)->i64 sites: add (exact) + neg (scalar class) allowed; rd / handle-taking fns not");
+    check(bit(1, "rd") && !bit(1, "add") && !bit(1, "neg") && !bit(1, "calls"),
+          "fn(i64[])->i64 site: only rd allowed");
+    bool none = true;
+    for (const char* n : names) if (bit(2, n)) none = false;
+    check(none, "a function with both site classes allows only targets compatible with both (none)");
     return true;
 }
 
@@ -2283,6 +2367,117 @@ static bool test_rc59_coroutine_entry() {
     return true;
 }
 
+// RX4 (round 3): a synthetic lambda body takes its capture environment as a
+// hidden first parameter (`__env`) and dereferences it. entry() /
+// entry_by_name() / resolve_entry_by_name() refused coroutine bodies (RC59)
+// but still handed a lambda body to a host thunk, which then passes a script
+// value (a pipe stage's input, the zeroed x0 of --load-em) as the env
+// pointer. The loader now records lambda bodies (IR `__env` first param, or
+// the reserved `__lambda_N` name for raw code) and refuses them as host
+// entries; the dispatch table and name_table are unchanged, so script calls
+// into a lambda body still work.
+static bool test_rx4_lambda_entry() {
+    std::printf("RX4: a lambda body is never a loaded module's host entry\n");
+    // A real lifted lambda (the parser names it __lambda_0; sema gives it the
+    // hidden __env param) plus a hand-shaped one: `shaped`'s first param is
+    // renamed to __env after lowering (the exact IR a forged module carries).
+    // The lambda is a global initializer so that no serialized function holds
+    // a lambda-typed value (those are refused by the serializer, FX25(b)).
+    const std::string src =
+        "global gl: fn(i64) -> i64 = fn(x: i64) -> i64 { return x + 5; };\n"
+        "fn shaped(e: i64, x: i64) -> i64 { return x + 1; }\n"
+        "fn plain(x: i64) -> i64 { return x * 2; }\n"
+        "fn caller() -> i64 { return shaped(0, 41); }\n";
+    std::unordered_map<std::string, NativeSig> natives;
+    std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+    std::unordered_map<std::string, int> slots;
+    auto mut = [](ThinFunction& thf) {
+        if (thf.name != "shaped") return;
+        for (auto& p : thf.frame.params) if (p.ty) { p.name = "__env"; break; }
+    };
+    if (!compile_blobs(src, natives, blobs, slots, mut)) { check(false, "compile RX4 fixture"); return false; }
+    if (!blobs.count("__lambda_0")) { check(false, "RX4 fixture lifts __lambda_0"); return false; }
+    // Slots are the test's own (dense 0..3); CallScript slots in `caller`
+    // name `shaped` by its source slot, so keep shaped at that index.
+    const uint32_t s_shaped = uint32_t(slots["shaped"]);
+    const uint32_t s_plain = uint32_t(slots["plain"]);
+    const uint32_t s_caller = uint32_t(slots["caller"]);
+    const uint32_t s_lam = uint32_t(slots["__lambda_0"]);
+    EmModule mod;
+    mod.functions.push_back(ir_record("shaped", s_shaped, blobs["shaped"]));
+    mod.functions.push_back(ir_record("plain", s_plain, blobs["plain"]));
+    mod.functions.push_back(ir_record("caller", s_caller, blobs["caller"]));
+    mod.functions.push_back(ir_record("__lambda_0", s_lam, blobs["__lambda_0"]));
+    // Also a plain function exported under a reserved lambda name, in the
+    // first slot past the compiled functions.
+    const uint32_t s_named = uint32_t(slots.size());
+    {
+        EmFunctionRecord named = ir_record("__lambda_7", s_named, blobs["plain"]);
+        named.signature = ir_record("plain", s_plain, blobs["plain"]).signature;
+        mod.functions.push_back(named);
+    }
+    mod.entry_slot = s_lam;   // a recorded entry slot naming a lambda body
+    mod.name_table = {{"shaped", s_shaped}, {"plain", s_plain}, {"caller", s_caller},
+                      {"__lambda_0", s_lam}, {"__lambda_7", s_named}};
+    LoadedModule lm; std::string lerr;
+    bool ok = load_v5_bytes(mod, &natives, lm, lerr);
+    check(ok && lm.pages.size() == 5, "(control) a module with lambda bodies still loads");
+    if (!ok) { std::printf("    err: %s\n", lerr.c_str()); return false; }
+    std::vector<uint32_t> want = {s_shaped, s_lam, s_named};
+    std::sort(want.begin(), want.end());
+    check(lm.lambda_body_slots == want,
+          "lambda_body_slots == {shaped (__env param), __lambda_0 (lifted), __lambda_7 (reserved name)}");
+    check(lm.is_lambda_body(s_lam) && lm.is_host_entry_refused(s_lam) && !lm.is_lambda_body(s_plain) &&
+              !lm.is_coroutine_body(s_lam),
+          "is_lambda_body / is_host_entry_refused: lambda bodies yes, plain no (not a coroutine body)");
+    check(lm.entry() == nullptr, "entry() refuses a recorded entry slot that is a lambda body");
+    check(lm.entry_by_name("__lambda_0") == nullptr && lm.entry_by_name("shaped") == nullptr &&
+              lm.entry_by_name("__lambda_7") == nullptr,
+          "entry_by_name refuses lambda bodies");
+    check(lm.resolve_entry_by_name("__lambda_0", 0) == nullptr &&
+              lm.resolve_entry_by_name("shaped", 0) == nullptr,
+          "resolve_entry_by_name refuses lambda bodies");
+    check(lm.entry_by_name("plain") != nullptr && lm.entry_by_name("plain") == lm.dispatch[s_plain],
+          "(control) a plain function is still an entry");
+    check(lm.dispatch[s_lam] != nullptr && lm.dispatch[s_shaped] != nullptr,
+          "(control) lambda bodies stay in the dispatch table (script calls / fn handles)");
+#if REDTEAM_CAN_EXEC
+    check(rt_call1(lm.entry_by_name("plain"), 21) == 42, "(control) plain(21) == 42");
+    check(rt_call0(lm.entry_by_name("caller")) == 42,
+          "(control) a script call into the lambda-shaped body still works (caller() == 42)");
+#endif
+    // Raw code: only the reserved name identifies a lambda body.
+    {
+        EmModule raw;
+        EmFunctionRecord r;
+        r.name = "__lambda_3"; r.slot_index = 0;
+        r.code = std::vector<uint8_t>(16, 0xC3);
+        r.signature.ret = make_prim(Prim::I64);
+        r.signature.params = {make_prim(Prim::I64)};
+        raw.functions.push_back(r);
+        EmFunctionRecord q = r;
+        q.name = "ns::__lambda_12"; q.slot_index = 1;
+        raw.functions.push_back(q);
+        EmFunctionRecord n = r;
+        n.name = "__lambda_x"; n.slot_index = 2;   // not the reserved shape
+        raw.functions.push_back(n);
+        raw.entry_slot = 0;
+        raw.name_table = {{"__lambda_3", 0u}, {"ns::__lambda_12", 1u}, {"__lambda_x", 2u}};
+        std::vector<uint8_t> buf; std::string werr;
+        bool wrote = write_em_bytes(raw, buf, &werr);
+        LoadedModule rlm; std::string rerr;
+        EmLoadPolicy pol{PERM_FFI, true};
+        bool rok = wrote && load_em_bytes(buf.data(), buf.size(), rlm, &rerr, nullptr, &natives, nullptr, &pol);
+        check(rok && rlm.is_lambda_body(0) && rlm.is_lambda_body(1) && !rlm.is_lambda_body(2) &&
+                  rlm.entry() == nullptr && rlm.entry_by_name("__lambda_3") == nullptr &&
+                  rlm.entry_by_name("ns::__lambda_12") == nullptr &&
+                  rlm.entry_by_name("__lambda_x") != nullptr,
+              "raw `__lambda_N` / `ns::__lambda_N` -> lambda body, no host entry; `__lambda_x` is not");
+        if (!rok) std::printf("    wrote=%d err: %s %s\n", int(wrote), werr.c_str(), rerr.c_str());
+    }
+    return true;
+}
+
 // TC71 (F82 follow-up): ember::ed25519::sign itself is misuse-proof. It used
 // to sign whatever it was handed (only write_em_file_signed checked the pair),
 // so a stale pub / priv[32..64]-as-pub / NaCl seed||pk buffer leaked the
@@ -2426,6 +2621,7 @@ int main() {
     test_r10_v6_padding_counts();
     std::printf("\n");
     test_r2_indirect_layout();
+    test_cx20_allowlist_classes();
     std::printf("\n");
     test_r5_index_stride();
     std::printf("\n");
@@ -2434,6 +2630,8 @@ int main() {
     test_rc42_untyped_store_global();
     std::printf("\n");
     test_rc59_coroutine_entry();
+    std::printf("\n");
+    test_rx4_lambda_entry();
     std::printf("\n");
     test_tc71_tc72_checked_sign();
 

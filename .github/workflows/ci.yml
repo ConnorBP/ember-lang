@@ -243,7 +243,9 @@ jobs:
           cd build_asan
           # `ember_cli test` exits non-zero on any failed test; a sanitizer
           # abort is a failed test or a dead runner, both fail here.
-          ./ember_cli test ../tests/lang > lang.log 2>&1 || { tail -60 lang.log; exit 1; }
+          # --trust-test-flags: the repo's own corpus may grant itself PERM_FFI
+          # through `// flags: --ffi` (RV16: never honoured without it).
+          ./ember_cli test ../tests/lang --trust-test-flags > lang.log 2>&1 || { tail -60 lang.log; exit 1; }
           tail -5 lang.log
           # Floor on the number of tests the runner found and ran, so a broken
           # glob or a wrong cwd cannot turn into an empty, green run.
@@ -479,6 +481,13 @@ jobs:
           for f in $(grep -l '^// expect:' tests/lang/valid_*.ember | head -60); do
             ./build_fuzz/ember_cli emit-em "$f" "corpus_loader/$(basename "$f" .ember).em" \
               > /dev/null 2>&1 || echo "emit-em skipped $f"
+          done
+          #  - raw native modules (v3 container / is_ir=0 records): a --passes
+          #    build is always written raw, so the raw-record parser is seeded
+          #    too, not only reached through mutation of v5 seeds
+          for f in $(grep -l '^// expect:' tests/lang/valid_*.ember | head -15); do
+            ./build_fuzz/ember_cli emit-em "$f" "corpus_loader/raw_$(basename "$f" .ember).em" \
+              --passes constprop > /dev/null 2>&1 || echo "raw emit-em skipped $f"
           done
           count=$(find corpus_loader -name '*.em' | wc -l)
           echo "loader seed corpus: $count module(s)"

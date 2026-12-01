@@ -308,12 +308,15 @@ static void usage(FILE* out) {
         "               [--output-permissions stub|preserve]\n"
         "  ember run --load-em <input.em> [--fn NAME]\n"
         "  ember bench <input.ember> [--fn NAME] [--iters N] [--warmup N]\n"
-        "  ember test [dir] [--in-process] [--strict-expect]\n"
+        "  ember test [dir] [--in-process] [--strict-expect] [--trust-test-flags]\n"
         "                       run every .ember file in <dir> (default tests/lang/);\n"
         "                       each file runs in a forked child for state isolation\n"
         "                       (--in-process runs them in one process for debugging;\n"
         "                       --strict-expect compares the entry's full return value\n"
-        "                       with `// expect: N` instead of the exit code)\n"
+        "                       with `// expect: N` instead of the exit code;\n"
+        "                       --trust-test-flags honours a file's permission-\n"
+        "                       widening `// flags: --ffi` header, which otherwise\n"
+        "                       fails that test without running it)\n"
         "  ember pipe <config>  run a dataflow pipeline (Family C)\n"
         "  ember live <file.ember> [--tick [--tick-count N] [--tick-interval MS]\n"
         "                       [--poll-ms MS]]  live-coding reload runner (Family C)\n"
@@ -396,6 +399,34 @@ static void prepare_outer_call(ember::context_t& c) {
     c.budget_remaining = kCliCallBudget;
 }
 
+// RV-runtime-10 (round 3b): ext_gc meters a script's collections (gc_collect,
+// the collect-before-alloc of gc_new / a GC lambda env) against the thread's
+// METERED context: the GC-attached context, else ember::tls_worker_context.
+// With neither, collection work is neither charged nor refused, so a script
+// could run unbounded collector work under a finite budget. run / test /
+// bench / --tick attach their context. pipe, live and run --load-em do not:
+// a loaded .em module (run --load-em, a .em pipe stage) is re-emitted
+// without GC frame records, so its lambda envs are only safe while pinned,
+// which an attachment would stop; live and .ember pipe stages compile with
+// use_gc_env=false (no GC-heap envs) and stay unattached for uniformity. These
+// paths instead declare their context for metering ONLY, through
+// tls_worker_context, for the scope of their script calls. ext_gc then
+// charges and refuses against that context's budget, and rooting is
+// unchanged: ext_gc roots through a declared context only when some host
+// thread gc_attach_context'ed it (sync_worker_attach requires that host
+// registration), and these contexts are never attached.
+// Declare it in the function that owns the setjmp checkpoint, so a trap
+// longjmp lands inside the scope and the destructor still restores it.
+struct CliGcMeterScope {
+    ember::context_t* prev;
+    explicit CliGcMeterScope(ember::context_t* c) : prev(ember::tls_worker_context) {
+        ember::tls_worker_context = c;
+    }
+    ~CliGcMeterScope() { ember::tls_worker_context = prev; }
+    CliGcMeterScope(const CliGcMeterScope&) = delete;
+    CliGcMeterScope& operator=(const CliGcMeterScope&) = delete;
+};
+
 // ---- RC54: stacks that hold the whole call-depth limit ----
 // The only runtime guard against script recursion is the call-depth counter
 // (context_t::max_call_depth, read by the JIT through the context register).
@@ -409,25 +440,17 @@ static void prepare_outer_call(ember::context_t& c) {
 // thread), and every context's limit is clamped to what the stack it really
 // runs on can hold (cli_stack_depth_limit), in case that stack could not be
 // created.
+// The sizing rule is shared with every other host (src/lifecycle.hpp,
+// FX17): host_script_stack_bytes / host_stack_depth_limit.
 static constexpr int32_t kCliMaxCallDepth = 512;
-static constexpr size_t kCliFrameBoundBytes =
-    size_t(ember::THIN_MAX_FRAME_BYTES) + (size_t(4) << 10);
-static constexpr size_t kCliNativeReserveBytes = size_t(256) << 10;
 // 512 worst-case frames (~66 MiB) + 16 MiB for the host's own frames, natives
 // and the frontend's recursion. Reserved address space, committed on use.
-static constexpr size_t kCliBigStackBytes =
-    size_t(kCliMaxCallDepth) * kCliFrameBoundBytes + (size_t(16) << 20);
+static constexpr size_t kCliBigStackBytes = ember::host_script_stack_bytes(kCliMaxCallDepth);
 
 // The largest call depth (<= want) the CURRENT thread's remaining stack can
-// hold at the worst-case frame size, keeping kCliNativeReserveBytes for
-// natives. Never below 2, so the entry frame itself can always run.
+// hold at the worst-case frame size (ember::host_stack_depth_limit).
 static int32_t cli_stack_depth_limit(int32_t want = kCliMaxCallDepth) {
-    const size_t head = ember::safety::stack_headroom_bytes();
-    if (head == SIZE_MAX) return want;   // bounds unknown: keep the configured limit
-    size_t frames = head > kCliNativeReserveBytes
-                        ? (head - kCliNativeReserveBytes) / kCliFrameBoundBytes : 0;
-    if (frames < 2) frames = 2;
-    return frames < size_t(want) ? int32_t(frames) : want;
+    return ember::host_stack_depth_limit(want);
 }
 
 // Run body() to completion on a fresh kCliBigStackBytes stack (a joined
@@ -1594,10 +1617,12 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // 2 and a trap exits 70, so the bare exit code used to let a test that stopped
 // compiling satisfy `expect: 2`, and a `return 70;` satisfy runtime_trap_*),
 // and a runtime_trap_* test must have TRAPPED. There is no compile-failure
-// carve-out in the Run oracle any more (TC54): a file whose NAME says
-// `_sema_error` (the misnamed valid_switch_fallthrough_sema_error, whose
-// `// expect: 2` meant "sema exits 2") is classified SemaFail by name, i.e.
-// it must fail SEMA, exactly like a sema_invalid_* file.
+// carve-out in the Run oracle (TC54), and no file name grants one: the one
+// fixture that relied on it (valid_switch_fallthrough_sema_error, whose
+// `// expect: 2` meant "sema exits 2") is now
+// sema_invalid_switch_fallthrough_into_case.ember, classified SemaFail by its
+// prefix with the diagnostic pinned, so the temporary `*_sema_error*` name
+// rule is gone (FX39): such a file is classified like any other.
 //
 // Value compare: the child also reports the entry's FULL return value
 // (normalized to its declared type). By default a test that ran still passes
@@ -1623,8 +1648,17 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
 // A file may ask for run options the runner otherwise never grants
 // (TC41/TC85), one or more per line:
 //   // flags: --gc-env             lambda envs on the tracing GC heap
-//   // flags: --ffi                grant PERM_FFI (print/file/path natives)
+//   // flags: --ffi                grant PERM_FFI (print/file/path natives;
+//                                  also call_raw / make_executable, i.e. raw
+//                                  native code). `--allow-io` is an alias.
 // An unknown flag fails the test (it is never silently ignored).
+// A flag that WIDENS permissions (--ffi / --allow-io) is honoured only when
+// the operator opts in on the command line: `ember test --trust-test-flags`
+// (RV16). File content never raises its own privileges: without the opt-in
+// such a file is reported `not ok` (naming the flag) and is NOT run, so a
+// directory of untrusted .ember files cannot reach call_raw through its own
+// header. --gc-env changes only where lambda envs live (no new capability),
+// so it stays automatic.
 struct TestClassifier {
     enum class Kind { Run, ParseFail, SemaFail, SemaOk, ParseOk };
     Kind kind = Kind::ParseOk;
@@ -1729,19 +1763,6 @@ static TestClassifier classify_test(const fs::path& filepath) {
             expect_n = std::stoll(trimmed.substr(num_start, num_end - num_start));
             have_expect = true;
         } catch (...) { /* malformed — keep scanning */ }
-    }
-
-    // TC54: `*_sema_error*` declares a sema failure, whatever `expect:` it
-    // carries (it used to be a Run test whose compile failure satisfied
-    // `expect: 2`, a carve-out in the Run oracle).
-    if (name.find("_sema_error") != std::string::npos) {
-        TestClassifier tc;
-        tc.kind = TestClassifier::Kind::SemaFail; tc.expected_exit = 2;
-        tc.expect_errors = std::move(expect_errors);
-        tc.expect_error_count = expect_error_count;
-        tc.flag_gc_env = flag_gc_env; tc.flag_ffi = flag_ffi;
-        tc.flags_error = std::move(flags_error);
-        return tc;
     }
 
     if (have_expect) {
@@ -1932,7 +1953,7 @@ struct TestChildRecord {
 };
 
 static int run_test_command(const std::string& dir, bool in_process = false,
-                            bool strict_expect = false) {
+                            bool strict_expect = false, bool trust_test_flags = false) {
     if (!fs::exists(dir) || !fs::is_directory(dir)) {
         std::fprintf(stderr, "ember test: no such directory: %s\n", dir.c_str());
         return 2;
@@ -1975,13 +1996,25 @@ static int run_test_command(const std::string& dir, bool in_process = false,
         opts.sema_only = (tc.kind == TestClassifier::Kind::SemaOk || tc.kind == TestClassifier::Kind::SemaFail);
         opts.parse_only = (tc.kind == TestClassifier::Kind::ParseOk || tc.kind == TestClassifier::Kind::ParseFail);
         opts.gc_env = tc.flag_gc_env;      // `// flags: --gc-env` (TC41)
-        opts.ffi_mode = tc.flag_ffi;       // `// flags: --ffi` (TC85)
         if (!tc.flags_error.empty()) {
             std::printf("not ok %d - %s (unknown `// flags:` option '%s')\n",
                         test_num, name.c_str(), tc.flags_error.c_str());
             ++failed;
             continue;
         }
+        // RV16: `// flags: --ffi` grants PERM_FFI (I/O natives AND call_raw /
+        // make_executable). A file must not grant itself that: honour it only
+        // under the operator's `--trust-test-flags`, otherwise fail the test
+        // without running it (never run it silently without the flag either).
+        if (tc.flag_ffi && !trust_test_flags) {
+            std::printf("not ok %d - %s (`// flags: --ffi` grants PERM_FFI; a test file cannot "
+                        "grant itself permissions: rerun with `ember test --trust-test-flags` "
+                        "if you trust this directory)\n",
+                        test_num, name.c_str());
+            ++failed;
+            continue;
+        }
+        opts.ffi_mode = tc.flag_ffi;       // `// flags: --ffi` (TC85), operator-trusted
 
         int expected = tc.expected_exit;
         int actual = -1;
@@ -2489,7 +2522,9 @@ static int run_pipe_command(const std::string& config_path) {
             // .ember path leaves them out of `entries` too) and no raw logical
             // slot of a keyed V6 module, so those names are simply not stages.
             for (const auto& kv : lm.name_table) {
-                if (cs->entries.count(kv.first) || lm.is_coroutine_body(kv.second)) continue;
+                // CX-26: is_host_entry_refused = coroutine OR lambda body
+                // (entry_by_name below also returns nullptr for both).
+                if (cs->entries.count(kv.first) || lm.is_host_entry_refused(kv.second)) continue;
                 void* p = lm.entry_by_name(kv.first.c_str());
                 if (!p) continue;
                 cs->entries[kv.first] = p;
@@ -2561,6 +2596,7 @@ static int run_pipe_command(const std::string& config_path) {
     context_t ectx;
     ectx.budget_remaining = kCliCallBudget;
     ectx.max_call_depth = cli_stack_depth_limit();
+    CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10: meter stage collections
     int64_t sum = 0;
     bool trapped = false;
     for (long long i = 0; i < input_count; ++i) {
@@ -2661,6 +2697,7 @@ static int run_live_command(const std::string& file_path,
         void* entry = lm->script->table->get(entry_fns.front().slot);
         if (entry) {
             context_t ectx; ectx.budget_remaining = kCliCallBudget; ectx.max_call_depth = cli_stack_depth_limit();
+            CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
             ectx.has_checkpoint = true;
             int64_t entry_ret = 0;
             if (EMBER_SETJMP(ectx.checkpoint)) {
@@ -2702,6 +2739,7 @@ static int run_live_command(const std::string& file_path,
         {
             auto guard = lm->domain.guard();
             context_t ectx; ectx.budget_remaining = kCliCallBudget; ectx.max_call_depth = cli_stack_depth_limit();
+            CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
             ectx.call_depth = 0;
             ectx.has_checkpoint = true;
             if (EMBER_SETJMP(ectx.checkpoint)) {
@@ -2744,6 +2782,7 @@ static int run_live_command(const std::string& file_path,
                         void* e = new_lm->script->table->get(new_entry.front().slot);
                         if (e) {
                             context_t ectx; ectx.budget_remaining = kCliCallBudget; ectx.max_call_depth = cli_stack_depth_limit();
+                            CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10
                             ectx.has_checkpoint = true;
                             int64_t er = 0;
                             if (EMBER_SETJMP(ectx.checkpoint)) {
@@ -2829,6 +2868,7 @@ static int cli_main(int argc, char** argv) {
     std::string test_dir;        // Family A: `ember test [dir]` (default tests/lang)
     bool in_process = false;     // Family A: `ember test --in-process` (debug: no fork-per-file)
     bool strict_expect = false;  // `ember test --strict-expect`: judge the full entry value (F160)
+    bool trust_test_flags = false;  // `ember test --trust-test-flags`: honour `// flags: --ffi` (RV16)
     int poll_ms = 500;           // Family C: `ember live` file-content poll interval (default 500ms)
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -2925,6 +2965,11 @@ static int cli_main(int argc, char** argv) {
             // value equals `expect: N` (default: the exit code, N mod 256 on
             // POSIX, with a `# note:` for a modulo-only match).
             strict_expect = true;
+        } else if (a == "--trust-test-flags") {
+            // `ember test`: the operator trusts the directory, so a file's
+            // permission-widening `// flags: --ffi` header is honoured
+            // (RV16). Without it such a file fails and is not run.
+            trust_test_flags = true;
         } else if (a == "--in-process") {
             // `ember test` debug: run every file in ONE process instead of
             // forking a child per file. The default (no flag) forks so each
@@ -2962,7 +3007,7 @@ static int cli_main(int argc, char** argv) {
     }
     if (action == "test") {
         return run_test_command(test_dir.empty() ? "tests/lang" : test_dir, in_process,
-                                strict_expect);
+                                strict_expect, trust_test_flags);
     }
     if (action == "pipe") {
         // `ember pipe <config>` — dataflow pipeline runner (Family C).
@@ -3012,6 +3057,14 @@ static int cli_main(int argc, char** argv) {
                              "body (it yields; start it with coroutine_start)\n",fn_name.c_str());
                 return 2;
             }
+            // CX-26: a lambda body is refused the same way (entry_by_name
+            // hands it out as nullptr); say why instead of "not found".
+            if(loaded.is_lambda_body(named_slot)){
+                std::fprintf(stderr,"ember: loaded entry '%s' cannot be called by the host: it is a lambda "
+                             "body (not a host entry; it reads its first argument as a capture environment)\n",
+                             fn_name.c_str());
+                return 2;
+            }
             entry=loaded.entry_by_name(fn_name.c_str());
             selected_slot=named_slot;
             if(!entry){std::fprintf(stderr,"ember: loaded entry '%s' not found\n",fn_name.c_str());return 2;}
@@ -3023,6 +3076,12 @@ static int cli_main(int argc, char** argv) {
             if(selected_slot!=EM_NO_ENTRY&&loaded.is_coroutine_body(selected_slot)){
                 std::fprintf(stderr,"ember: loaded entry '%s' cannot be called by the host: it is a coroutine "
                              "body (it yields; start it with coroutine_start)\n",entry_label.c_str());
+                return 2;
+            }
+            if(selected_slot!=EM_NO_ENTRY&&loaded.is_lambda_body(selected_slot)){
+                std::fprintf(stderr,"ember: loaded entry '%s' cannot be called by the host: it is a lambda "
+                             "body (not a host entry; it reads its first argument as a capture environment)\n",
+                             entry_label.c_str());
                 return 2;
             }
             entry=loaded.entry();
@@ -3067,6 +3126,7 @@ static int cli_main(int argc, char** argv) {
         ember::context_t ectx;
         ectx.budget_remaining = kCliCallBudget;
         ectx.max_call_depth = cli_stack_depth_limit();
+        CliGcMeterScope gc_meter(&ectx);   // RV-runtime-10: metered, never attached (.em envs stay pinned)
         ectx.has_checkpoint = true;
         if (EMBER_SETJMP(ectx.checkpoint)) {
             // Arrived via a trap longjmp — recoverable exit.

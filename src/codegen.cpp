@@ -2017,7 +2017,15 @@ struct CG {
         const int32_t pops = active_try_depth - retained_depth;
         if (pops <= 0 || !ctx.use_context_reg) return;
         e.load_reg_mem32(Reg::r10, Reg::r14, context_offsets::catch_depth());
-        // Never pop below zero (r10 only: rax/xmm0 may hold a return value).
+        // Over-pop guard (r10 only: rax/xmm0 may hold a return value): a
+        // depth in [0, pops) traps instead of being driven negative. Scope:
+        // catch_depth is loaded ZERO-extended and compared unsigned, so an
+        // ALREADY-negative depth (e.g. -1 = 0xFFFFFFFF) passes this guard
+        // and is decremented further. That is not a memory hazard: every
+        // site that indexes catch_bufs with the depth bounds it itself (try
+        // entry: unsigned depth < MAX_CATCH_DEPTH; throw: signed depth > 0
+        // and unsigned depth <= MAX_CATCH_DEPTH), so a negative depth only
+        // ever reaches a trap.
         Label pop_ok = e.alloc_label();
         e.cmp_reg_imm32(Reg::r10, pops);
         e.jcc(Cond::ae, pop_ok);                         // unsigned: depth >= pops
@@ -3523,6 +3531,16 @@ void CG::eval(const Expr& ex) {
                                      &b->overload_ret, &b->overload_params,
                                      "operator overload");
             e.add_reg_imm32(Reg::rsp, of);
+            // RC41 / RV5 / RV-x86-1: a host overload declared `-> bool` (a
+            // C/C++ `bool` function) defines only al, and one declared with a
+            // narrow int return (i8/i16/i32/u8/u16/u32) only al / ax / eax
+            // (a Win64 `int32_t` -1 leaves rax = 0x00000000FFFFFFFF).
+            // Normalize at the call site exactly like the CallExpr path, so
+            // garbage in the upper bits cannot turn a false `a == b` into
+            // true or a negative `(a - b) < 0` into false (conditions and
+            // compares use all of rax). normalize_rax emits nothing for an
+            // i64 / handle (struct_name) / fn-handle result.
+            if (b->overload_ret.is_bool() || b->overload_ret.is_int()) normalize_rax(&b->overload_ret);
             return;
         }
         // RC21(e) (thin_lower R4 parity): a by-value struct / fixed array has
@@ -5200,9 +5218,15 @@ void CG::exec_stmt(const Stmt& s) {
 
         // --- normal try completion: pop the catch handler + jump past catch ---
         e.load_reg_mem32(Reg::rax, Reg::r14, cd_off);     // eax = catch_depth
-        // Never pop below zero (thin_emit CatchCleanup parity): an over-pop
-        // would leave catch_depth = -1 for the next try / throw. The depth
-        // is zero-extended, so an unsigned compare also rejects a negative.
+        // Over-pop guard (thin_emit CatchCleanup parity): popping depth 0
+        // would leave catch_depth = -1 for the next try / throw, so depth 0
+        // traps. Scope: the depth is loaded ZERO-extended and compared
+        // unsigned, so this rejects ONLY depth 0; an already-negative depth
+        // (0xFFFFFFFF...) passes and is decremented again. That is bounded
+        // elsewhere, not here: try entry indexes catch_bufs only for an
+        // unsigned depth < MAX_CATCH_DEPTH, and a throw only for a signed
+        // depth > 0 that is also <= MAX_CATCH_DEPTH, so a negative depth
+        // reaches a trap, never an out-of-range catch_bufs slot.
         {
             Label pop_ok = e.alloc_label();
             e.cmp_reg_imm32(Reg::rax, 1);
@@ -6540,6 +6564,27 @@ CompiledFn compile_func(const FuncDecl& f, const CodeGenCtx& ctx) {
 // The checked, structured compile boundary. See compile_impl_ for the contract.
 CompileResult compile_func_checked(const FuncDecl& f, const CodeGenCtx& ctx) {
     return compile_impl_(f, ctx, /*checked=*/true);
+}
+
+// Emit-only test hook (codegen.hpp): the x86 tree-walker on any host. A
+// compile error (cg_fail / CodeGenError) is reported, never propagated.
+bool compile_tree_walker_emit_only(const FuncDecl& f, const CodeGenCtx& ctx,
+                                   CompiledFn* out, std::string* err) {
+    try {
+        CompiledFn cf = compile_tree_walker_(f, ctx);
+        if (cf.bytes.empty()) {
+            if (err) *err = "tree-walker produced no bytes";
+            return false;
+        }
+        if (out) *out = std::move(cf);
+        return true;
+    } catch (const std::exception& ex) {
+        if (err) *err = ex.what();
+        return false;
+    } catch (...) {
+        if (err) *err = "unknown exception";
+        return false;
+    }
 }
 
 } // namespace ember

@@ -22,7 +22,18 @@ void thread_reset();
 // (enable_shared_from_this) so the keyed worker can capture a
 // shared_ptr<ModuleInstance> for shared lifetime ownership. Returns false if
 // the instance is not shared_ptr-managed, has no ext_state/provider/entry
-// table, or has zero logical slots.
+// table, or has zero logical slots. TC62: it also returns false when the
+// instance has no usable dispatch record: a Keyed instance without its
+// host-built keyed record, a record whose mode differs from inst.mode, or a
+// target without keyed execution (every target but GNU x86-64 non-Linux:
+// arm64, Linux x86-64 and WASM, where assemble_identity_dispatch_record is a
+// stub that returns false). A refused init publishes no keyed state (the
+// keyed thread natives keep failing closed).
+// The host must also record entry shapes (record_entry_shapes(inst,
+// prog.funcs) or ModuleCallable::host_shape), before or after this init but
+// before the first keyed spawn. Otherwise the worker's
+// ember_call_keyed_i64_by_slot refuses the target before entry (unrecorded,
+// or not fn(i64) -> integer) and thread_join returns 0.
 // thread_join_keyed: the keyed worker owns its own context_t (§6.6), so join
 // does NOT manage a shared call_mutex. The ctx + adapter parameters are
 // retained for API compatibility but are NOT used for locking (the worker

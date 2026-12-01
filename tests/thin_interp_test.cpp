@@ -81,6 +81,14 @@ static int64_t n_dbl(int64_t x) { return x * 2; }
 static int64_t n_addmul(int64_t a, int64_t b) { return a * 3 + b; }
 static double n_add_d(double a, double b) { return a + b; }
 static float n_add_f(float a, float b) { return a + b; }
+// Round 3 (RC58): a native that charges work to the running context's budget,
+// like ext_gc's collection metering. When g_burn_ctx is set it saturates that
+// context's budget_remaining at 0 (as charge_collect_work does).
+static context_t* g_burn_ctx = nullptr;
+static int64_t n_burn() {
+    if (g_burn_ctx) g_burn_ctx->budget_remaining = 0;
+    return 5;
+}
 
 // Compile `src` through lex/parse/sema/lower_function. Returns the module
 // with all fns lowered + installed in the InterpDispatch (ThinFunction* per
@@ -113,6 +121,9 @@ static std::unique_ptr<M> compile(const std::string& src, bool gc_env = false,
         NativeSig s4; s4.name = "add_f"; s4.fn_ptr = (void*)&n_add_f;
         s4.ret = type_f32(); s4.params = {type_f32(), type_f32()};
         m->natives["add_f"] = s4;
+        NativeSig s5; s5.name = "burn"; s5.fn_ptr = (void*)&n_burn;
+        s5.ret = type_i64(); s5.params = {};
+        m->natives["burn"] = s5;
     }
     ext_string::register_natives(m->natives);
     ext_array::register_natives(m->natives);
@@ -1086,6 +1097,154 @@ static void run_round2_probes() {
                 char b[160];
                 std::snprintf(b, sizeof b, "[R4] %s: runtime-index out of range traps BoundsCheck", fn);
                 ck_trap(trapped, ctx, TrapReason::BoundsCheck, b);
+            }
+        }
+    }
+}
+
+// ─── round-3 probes (runtime group) ───
+// The first CallScript / CallNative instruction of a lowered function, or null.
+static ThinInstr* r3_find_call(ThinFunction& f, ThinOp op) {
+    for (auto& blk : f.blocks)
+        for (auto& in : blk.instrs)
+            if (in.op == op) return &in;
+    return nullptr;
+}
+
+static void run_round3_probes() {
+    std::printf("\n=== round-3 probes (runtime group) ===\n\n");
+
+    // ── T1-T3. RV22 (RC40 / TC5 hardening): the three fail-closed paths of ──
+    //     the call marshalling that guard the interpreter's frame buffer and
+    //     word array against malformed (e.g. loaded .em) IR. Each probe lowers
+    //     a real program, checks the unmodified call (positive control), then
+    //     corrupts ONE field of the call instruction the way a malformed
+    //     module could and expects IllegalInstruction BEFORE anything is
+    //     written or read out of bounds.
+    {
+        const char* src =
+            "struct P { a: i64; b: i64; }\n"
+            "fn mk(x: i64) -> P { return P { a: x, b: x + 1 }; }\n"
+            "fn take(p: P) -> i64 { return p.a * 10 + p.b; }\n"
+            "fn ret_main() -> i64 { let p: P = mk(5); return p.a + p.b; }\n"
+            "fn arg_main() -> i64 { let p: P = P { a: 3, b: 4 }; return take(p); }\n"
+            "fn nat_main() -> i64 { return addmul(2, 3); }\n";
+        auto m = compile(src);
+        ck(m.get() != nullptr, "[T0] RV22 probes: compile");
+        if (m) {
+            auto run = [&](const char* fn, bool& tr, context_t& ctx) {
+                reset_ctx(ctx);
+                return call0_safe(*m, fn, &ctx, &tr);
+            };
+            context_t ctx; bool tr = false; char b[200];
+            // positive controls (unmodified IR)
+            int64_t r = run("ret_main", tr, ctx);
+            std::snprintf(b, sizeof b, "[T0] struct-return call control == 11 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 11, b);
+            r = run("arg_main", tr, ctx);
+            std::snprintf(b, sizeof b, "[T0] struct-arg call control == 34 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 34, b);
+            r = run("nat_main", tr, ctx);
+            std::snprintf(b, sizeof b, "[T0] native addmul(2,3) control == 9 (got %lld, trapped=%d)",
+                          (long long)r, int(tr));
+            ck(!tr && r == 9, b);
+
+            // T1: struct-return destination slot (args[0] == 0, frame slot in
+            // arg_frame_offs[0]) moved to 8 bytes below the frame end: the
+            // callee would write the 16-byte P 8 bytes past the frame buffer.
+            {
+                ThinFunction& f = *const_cast<ThinFunction*>(m->dispatch[size_t(slot_of(*m, "ret_main"))]);
+                ThinInstr* call = r3_find_call(f, ThinOp::CallScript);
+                const bool shape = call && !call->args.empty() && call->args[0] == 0 &&
+                                   !call->arg_frame_offs.empty() && call->arg_frame_offs[0] != -1;
+                ck(shape, "[T1] ret_main lowers to a CallScript with a frame-slot struct-return dest");
+                if (shape) {
+                    const int32_t saved = call->arg_frame_offs[0];
+                    call->arg_frame_offs[0] = -8;
+                    (void)run("ret_main", tr, ctx);
+                    ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                            "[T1] a struct-return dest slot past the frame end traps (no callee write)");
+                    call->arg_frame_offs[0] = saved;
+                }
+            }
+            // T2: by-value struct argument (args[i] == 0, frame slot in
+            // arg_frame_offs[i]) moved to 8 bytes below the frame end: the
+            // callee would copy 16 bytes from it (8 past the frame buffer).
+            {
+                ThinFunction& f = *const_cast<ThinFunction*>(m->dispatch[size_t(slot_of(*m, "arg_main"))]);
+                ThinInstr* call = r3_find_call(f, ThinOp::CallScript);
+                size_t ai = SIZE_MAX;
+                if (call)
+                    for (size_t i = 0; i < call->args.size(); ++i)
+                        if (call->args[i] == 0 && i < call->arg_frame_offs.size() &&
+                            call->arg_frame_offs[i] != -1) { ai = i; break; }
+                ck(ai != SIZE_MAX, "[T2] arg_main lowers to a CallScript with a frame-slot struct argument");
+                if (ai != SIZE_MAX) {
+                    const int32_t saved = call->arg_frame_offs[ai];
+                    call->arg_frame_offs[ai] = -8;
+                    (void)run("arg_main", tr, ctx);
+                    ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                            "[T2] a struct argument slot past the frame end traps (no over-read)");
+                    call->arg_frame_offs[ai] = saved;
+                }
+            }
+            // T3: a CallNative of the 2-parameter native addmul that carries
+            // only ONE argument VReg: building the native's arguments must not
+            // read past the marshalled word array.
+            {
+                ThinFunction& f = *const_cast<ThinFunction*>(m->dispatch[size_t(slot_of(*m, "nat_main"))]);
+                ThinInstr* call = r3_find_call(f, ThinOp::CallNative);
+                const bool shape = call && call->meta.native_name == "addmul" && call->args.size() == 2;
+                ck(shape, "[T3] nat_main lowers to a 2-argument CallNative of addmul");
+                if (shape) {
+                    const ThinInstr saved = *call;
+                    call->args.pop_back();
+                    if (call->arg_types.size() > 1) call->arg_types.pop_back();
+                    if (call->arg_frame_offs.size() > 1) call->arg_frame_offs.pop_back();
+                    (void)run("nat_main", tr, ctx);
+                    ck_trap(tr, ctx, TrapReason::IllegalInstruction,
+                            "[T3] a CallNative with too few argument words traps (no word-array over-read)");
+                    *call = saved;
+                }
+            }
+            r = run("ret_main", tr, ctx);
+            ck(!tr && r == 11, "[T0] restored IR runs again (ret_main == 11)");
+        }
+    }
+
+    // ── T4. RC58 / RV23: a native that charges work to the budget (ext_gc ──
+    //     collection metering) can exhaust it. The interpreter now traps
+    //     BudgetExceeded right after such a native returns instead of
+    //     running the straight-line code after it until the next entry /
+    //     back-edge check. With budget checks OFF it never traps (control),
+    //     and a native that leaves the budget alone does not trap either.
+    {
+        const char* src =
+            "fn bm() -> i64 { let a: i64 = burn(); let b: i64 = dbl(a); let c: i64 = dbl(b); return c + 57; }\n";
+        for (int safety = 0; safety < 2; ++safety) {
+            auto m = compile(src, /*gc_env=*/false, /*safety=*/safety != 0, /*max_depth=*/64);
+            ck(m.get() != nullptr, safety ? "[T4] budget probe: compile (safety ON)"
+                                          : "[T4] budget probe: compile (safety OFF)");
+            if (!m) continue;
+            for (int burn = 0; burn < 2; ++burn) {
+                context_t ctx; ctx.budget_remaining = 1'000'000; ctx.max_call_depth = 64;
+                reset_ctx(ctx);
+                g_burn_ctx = burn ? &ctx : nullptr;
+                bool tr = false;
+                int64_t r = call0_safe(*m, "bm", &ctx, &tr);
+                g_burn_ctx = nullptr;
+                char b[220];
+                if (safety && burn) {
+                    std::snprintf(b, sizeof b, "[T4] a native that exhausts the budget traps "
+                                  "BudgetExceeded on return (got %lld)", (long long)r);
+                    ck_trap(tr, ctx, TrapReason::BudgetExceeded, b);
+                } else {
+                    std::snprintf(b, sizeof b, "[T4] safety=%d burn=%d: no trap, bm() == 77 "
+                                  "(got %lld, trapped=%d)", safety, burn, (long long)r, int(tr));
+                    ck(!tr && r == 77, b);
+                }
             }
         }
     }
@@ -2092,6 +2251,7 @@ int main() {
 
     run_security_fix_probes();
     run_round2_probes();
+    run_round3_probes();
 
     std::printf("\nthin_interp_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

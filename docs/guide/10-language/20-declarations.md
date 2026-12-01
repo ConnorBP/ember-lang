@@ -260,6 +260,13 @@ fn render() {
 `@entry` runs once on load; returning a nonzero value signals success, zero signals abort. `@on_tick`
 runs once per frame for as long as the script is active.
 
+`@entry`, `@on_tick` and `@event(name)` functions are called by the host through a zero-argument
+thunk, so sema requires them to take no parameters and to return `void`, `bool` or an integer type
+(including a typed enum); any other shape is a compile error (`docs/LIFECYCLE.md` §2.1). A lambda
+body or a coroutine body (a function that `yield`s) is never host-callable. Data an event handler
+needs arrives through module globals the host writes before the call, or through host natives the
+handler calls.
+
 `@event(name)` binds a function to a specific host-fired event by name, for host integrations that
 push discrete events instead of a per-frame tick. `@on_reload` binds a function that the host calls
 when the script is hot-reloaded, the counterpart to setup done in `@entry`, useful for releasing or

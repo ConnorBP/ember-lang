@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace ember {
 
@@ -133,7 +134,21 @@ namespace {
 //                    next CallIndirect": the guard precedes its call's
 //                    arguments, so lambda calls in an argument come first
 //                    and the call itself is in a later block when an
-//                    argument has control flow (R2-1).
+//                    argument has control flow (R2-1). Both handles are
+//                    compared through their single-definition Move roots
+//                    (R3-1): forward turns the call's handle reload into
+//                    `Move vC = vH` and block-local copyprop renames only
+//                    the guard (same block) to vH, which is the same value.
+//   unguarded_calls  CallIndirects whose handle's copy root matches NO
+//                    CallTargetGuard's copy root (src1 == 0 counts: no guard
+//                    validates it). guard_mismatch alone is function-wide on
+//                    the call side, so once cse / gvn give a nested
+//                    `f(f(x))`'s two guards one VReg, a pass retargeting ONE
+//                    of the two calls to an unvalidated value (a script i64
+//                    parameter) was masked by the other call and accepted
+//                    (RV-passes-7). Lambda calls are unguarded before and
+//                    after a pass, so the count does not move for them (no
+//                    pass duplicates a CallIndirect: unroll refuses calls).
 //
 // The frame-cap check (published frame_size above THIN_MAX_FRAME_BYTES while
 // the input was not) is applied alongside these (RC25).
@@ -145,6 +160,7 @@ struct SemanticCounts {
     std::size_t bounds_checks = 0;
     std::size_t other_guards = 0;
     std::size_t guard_mismatch = 0;
+    std::size_t unguarded_calls = 0;
 };
 
 // The register-only and pair rules are the shared ones in thin_effects.cpp
@@ -163,6 +179,10 @@ bool sem_requires_src1(ThinOp op) {
     case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul:
     case ThinOp::FDiv: case ThinOp::FMod:
     case ThinOp::Cmp: case ThinOp::Cast:
+    // A CallIndirect's handle (fn handle or lambda slot word) is src1; the
+    // lowering never emits it as VReg 0, and the emitters would call through
+    // whatever the scratch register held (round 3b review).
+    case ThinOp::CallIndirect:
         return true;
     default:
         return false;
@@ -189,21 +209,46 @@ SemanticCounts semantic_counts(const ThinFunction& f) {
     // sound and must not count as an escape — PASSES R4 / F22).
     std::unordered_set<VReg> homeless;
     std::unordered_set<VReg> pair_base;
-    // Every VReg some CallIndirect calls through (guard pairing, R2-1).
+    // Guard pairing (R2-1 / R3-1): the copy root of every VReg some
+    // CallIndirect calls through. A VReg's copy root follows `v = Move u`
+    // while v has exactly ONE definition in the function (pair upper halves
+    // count as definitions) and that definition is the Move, so v only ever
+    // holds a copy of its root. Like the raw-name rule this is a rename
+    // detector, not a dataflow proof (it does not show the root is not
+    // redefined between guard and call); comparing roots accepts everything
+    // name equality accepted, plus renames through such copies. forward
+    // rewrites a guarded call's handle reload into `Move vC = vH` and
+    // copyprop (block-local) renames the guard in that block to vH while the
+    // call, in a later block after an argument with control flow, keeps vC;
+    // comparing raw names rejected that value-correct output under
+    // forward,copyprop and every built-in profile. Bounded at 64 steps (a
+    // Move cycle has no defined value and just stops somewhere, failing
+    // closed).
+    std::unordered_map<VReg, std::size_t> def_count;
+    std::unordered_map<VReg, VReg> move_src;
+    std::vector<VReg> raw_called;
+    std::vector<VReg> raw_guarded;
     std::unordered_set<VReg> called_handles;
+    std::unordered_set<VReg> guarded_handles;
     std::unordered_map<uint32_t, std::size_t> id_to_index;
     for (std::size_t i = 0; i < f.blocks.size(); ++i) id_to_index[f.blocks[i].id] = i;
     for (const auto& blk : f.blocks) {
         std::unordered_map<VReg, bool> last_def_homeless;
         for (const auto& in : blk.instrs) {
-            if (in.op == ThinOp::CallIndirect && in.src1 != 0) called_handles.insert(in.src1);
+            // RV-passes-7: every CallIndirect, src1 == 0 included (an operand
+            // a pass zeroed is validated by no guard).
+            if (in.op == ThinOp::CallIndirect) raw_called.push_back(in.src1);
+            if (in.op == ThinOp::CallTargetGuard) raw_guarded.push_back(in.src1);
             if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
             const bool pair = sem_produces_pair(in);
             const bool reg_only = sem_producer_is_homeless(in);
             defined.insert(in.dst);
+            ++def_count[in.dst];
+            if (in.op == ThinOp::Move && in.src1 != 0) move_src[in.dst] = in.src1;
             last_def_homeless[in.dst] = reg_only;
             if (pair) {
                 defined.insert(in.dst + 1);
+                ++def_count[in.dst + 1];
                 pair_base.insert(in.dst);
                 last_def_homeless[in.dst + 1] = reg_only;
             }
@@ -211,6 +256,25 @@ SemanticCounts semantic_counts(const ThinFunction& f) {
         for (const auto& [v, reg_only] : last_def_homeless)
             if (reg_only) homeless.insert(v);
     }
+    auto copy_root = [&](VReg v) {
+        for (int step = 0; step < 64; ++step) {
+            auto ms = move_src.find(v);
+            if (ms == move_src.end()) break;
+            auto dc = def_count.find(v);
+            if (dc == def_count.end() || dc->second != 1) break;
+            v = ms->second;
+        }
+        return v;
+    };
+    for (VReg v : raw_called) if (v != 0) called_handles.insert(copy_root(v));
+    // RV-passes-7: a CallIndirect is guarded when SOME CallTargetGuard of the
+    // function validates its handle's copy root (the same rename detector
+    // guard_mismatch uses, from the call's side). Counted, not set-compared:
+    // a value-correct rename (cse / gvn / forward + copyprop) moves a lambda
+    // call's handle without changing how many calls are unguarded.
+    for (VReg v : raw_guarded) if (v != 0) guarded_handles.insert(copy_root(v));
+    for (VReg v : raw_called)
+        if (v == 0 || !guarded_handles.count(copy_root(v))) ++c.unguarded_calls;
     auto is_catch_block = [&](uint32_t id) -> bool {
         auto it = id_to_index.find(id);
         if (it == id_to_index.end()) return false;
@@ -247,14 +311,16 @@ SemanticCounts semantic_counts(const ThinFunction& f) {
                 // CallIndirect after it in its block is not judged (as
                 // before: its call may sit in a block a pass legitimately
                 // deletes as unreachable). This only ever flags a subset of
-                // what the old next-CallIndirect rule flagged.
+                // what the old next-CallIndirect rule flagged. Guard and
+                // call handles are compared by copy root (R3-1, above), so
+                // a guard on vH pairs with a call on `vC = Move vH`.
                 bool saw_call = false;
                 for (std::size_t jj = ii + 1; jj < blk.instrs.size(); ++jj) {
                     const ThinOp nop = blk.instrs[jj].op;
                     if (nop == ThinOp::CallTargetGuard) break;
                     if (nop == ThinOp::CallIndirect) { saw_call = true; break; }
                 }
-                if (saw_call && !called_handles.count(in.src1)) ++c.guard_mismatch;
+                if (saw_call && !called_handles.count(copy_root(in.src1))) ++c.guard_mismatch;
             }
             sem_for_each_use(in, use);
             switch (in.op) {
@@ -324,6 +390,9 @@ bool semantic_regression(const ThinFunction& before, const ThinFunction& after,
     if (a.guard_mismatch > b.guard_mismatch)
         return fail("a CallTargetGuard no longer validates the handle its CallIndirect calls",
                     b.guard_mismatch, a.guard_mismatch);
+    if (a.unguarded_calls > b.unguarded_calls)
+        return fail("a CallIndirect lost its CallTargetGuard (its handle is validated by no guard)",
+                    b.unguarded_calls, a.unguarded_calls);
     // RC25: a pass must not publish a frame above THIN_MAX_FRAME_BYTES (the
     // final-frame cap every emitter enforces and the script-thread /
     // coroutine depth budgets are sized from).

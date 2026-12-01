@@ -55,6 +55,18 @@
 //       traps cleanly (UnhandledThrow / IllegalInstruction) instead of
 //       restoring rsp/rip from catch_bufs[0xFFFFFFFE] / past the array; an
 //       over-popped depth is also refused by a try's normal completion.
+//
+// Round 3 (fix3, emit-only through compile_tree_walker_emit_only, so they
+// run on EVERY host, ARM64 included; the bytes are never executed):
+//  [12] FX4 (K6): the tree-walker itself refuses an aggregate / struct global
+//       when the host wired globals_index + globals_types but no
+//       globals_offsets ([1] reaches the tree-walker only on x86 hosts).
+//  [13] RV5 (RC41): a bool-returning host operator overload is zero-extended
+//       from al at the BinExpr overload call site (movzx eax, al), like a
+//       plain bool native; an i64 overload result gets no extra instruction.
+//       [13d-g] RV-x86-1 (round 3b): a narrow-int overload result (i32 /
+//       u32 / u8 / i16) is sign- / zero-extended per its declared type
+//       (movsxd / mov eax,eax / shl+shr / shl+sar), like a CallExpr result.
 
 #include "../src/engine.hpp"
 #include "../src/dispatch_table.hpp"
@@ -69,6 +81,7 @@
 #include "../src/thin_ir.hpp"
 
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -253,6 +266,85 @@ std::string repeat(const std::string& s, int n) {
     for (int i = 0; i < n; ++i) r += s;
     return r;
 }
+
+// Emit-only tree-walker compile on ANY host (compile_tree_walker_emit_only,
+// round 3): on ARM64 compile_func_checked never reaches the x86 tree-walker,
+// so [1] alone left its fail-closed checks untested there. The bytes are
+// inspected, never executed. `legacy_globals` wires globals_index +
+// globals_types and NO globals_offsets (the hotreload_demo / tick_demo
+// shape), with no g_globals_for_codegen fallback either.
+struct TwEmit {
+    bool all_ok = false;
+    std::string err;
+    std::unordered_map<std::string, std::vector<uint8_t>> bytes;
+};
+TwEmit tw_emit_only(const std::string& src, const NativeTable& nt, bool legacy_globals) {
+    TwEmit out;
+    auto lr = tokenize(src, "<x86tw_emit_only>");
+    if (!lr.ok) { out.err = "lex: " + lr.error; return out; }
+    auto pr = parse(std::move(lr.toks));
+    if (!pr.ok) { out.err = "parse: " + pr.error; return out; }
+    Program prog = std::move(pr.program);
+    std::unordered_map<std::string, int> slots;
+    int si = 0;
+    for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
+    auto layouts = build_struct_layouts(prog);
+    auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
+    if (!sr.ok) { out.err = "sema: " + (sr.errors.empty() ? std::string() : sr.errors[0].msg); return out; }
+    GlobalsBlock gb;
+    uint32_t gi = 0;
+    for (auto& g : prog.globals) { gb.index[g.name] = gi++; gb.types[g.name] = g.ty.get(); }
+    g_globals_for_codegen = nullptr;
+    CodeGenCtx ctx;
+    ctx.globals_base = 0x10000000;    // emit-only: baked, never dereferenced
+    ctx.dispatch_base = 0x20000000;
+    if (legacy_globals) { ctx.globals_index = &gb.index; ctx.globals_types = &gb.types; }
+    ctx.natives = &nt.natives;
+    ctx.script_slots = &slots;
+    ctx.structs = &layouts;
+    out.all_ok = true;
+    for (auto& fn : prog.funcs) {
+        CompiledFn cf;
+        std::string err;
+        if (!compile_tree_walker_emit_only(fn, ctx, &cf, &err)) {
+            if (out.all_ok) out.err = fn.name + ": " + err;
+            out.all_ok = false;
+            continue;
+        }
+        out.bytes[fn.name] = std::move(cf.bytes);
+    }
+    return out;
+}
+// The `n` bytes right after the first `add rsp, imm32` (48 81 C4 imm32) that
+// follows the baked imm64 `target` (a native's call site), or {} if absent.
+std::vector<uint8_t> bytes_after_call_cleanup_n(const std::vector<uint8_t>& b, const void* target,
+                                                size_t n) {
+    const uint64_t v = uint64_t(reinterpret_cast<uintptr_t>(target));
+    for (size_t i = 0; i + 8 <= b.size(); ++i) {
+        uint64_t w = 0;
+        for (int k = 0; k < 8; ++k) w |= uint64_t(b[i + size_t(k)]) << (8 * k);
+        if (w != v) continue;
+        for (size_t j = i + 8; j + 7 + n <= b.size(); ++j)
+            if (b[j] == 0x48 && b[j + 1] == 0x81 && b[j + 2] == 0xC4)
+                return std::vector<uint8_t>(b.begin() + std::ptrdiff_t(j + 7),
+                                            b.begin() + std::ptrdiff_t(j + 7 + n));
+        return {};
+    }
+    return {};
+}
+std::vector<uint8_t> bytes_after_call_cleanup(const std::vector<uint8_t>& b, const void* target) {
+    return bytes_after_call_cleanup_n(b, target, 3);
+}
+// Distinct never-called native targets for [13] (only their addresses are
+// baked into the emitted bytes).
+int64_t tw_fake_mk_tok(int64_t v) { return v + 11; }
+int64_t tw_fake_tok_eq(int64_t a, int64_t b) { return a * 3 == b ? 1 : 0; }
+int64_t tw_fake_tok_sub(int64_t a, int64_t b) { return a - b * 5; }
+// [13d-g] narrow-int overloads (distinct bodies, so no two share an address).
+int64_t tw_fake_ntok_sub_i32(int64_t a, int64_t b) { return a - b * 7; }
+int64_t tw_fake_ntok_add_u32(int64_t a, int64_t b) { return a + b * 9; }
+int64_t tw_fake_ntok_mul_u8(int64_t a, int64_t b) { return a * b + 13; }
+int64_t tw_fake_ntok_div_i16(int64_t a, int64_t b) { return a - b + 17; }
 }  // namespace
 
 int main() {
@@ -584,6 +676,86 @@ int main() {
               nest.compiled ? std::to_string(nest.result) + (nest.trapped ? " (trapped)" : "") : nest.reason);
     }
 #endif
+
+    // ── [12] FX4 / K6 (round 3, emit-only, every host): the TREE-WALKER
+    //    refuses an aggregate global when the host wired globals_index +
+    //    globals_types but no globals_offsets ([1] reaches the tree-walker
+    //    only on x86 hosts). ──
+    {
+        NativeTable nt;
+        TwEmit a = tw_emit_only(
+            "global a : i64[4] = [0, 0, 0, 0];\nglobal b : i64 = 5;\n"
+            "fn main() -> i64 { a[1] = 42; return b; }\n", nt, true);
+        check(!a.all_ok && a.err.find("globals_offsets") != std::string::npos,
+              "[12a] tree-walker: fixed-array global with no typed offsets is a compile error", a.err);
+        TwEmit s = tw_emit_only(
+            "struct P { x: i64; y: i64; }\nglobal p : P = P { x: 0, y: 0 };\nglobal q : i64 = 5;\n"
+            "fn main() -> i64 { p.y = 42; return q; }\n", nt, true);
+        check(!s.all_ok && s.err.find("globals_offsets") != std::string::npos,
+              "[12b] tree-walker: struct global with no typed offsets is a compile error", s.err);
+        TwEmit ok = tw_emit_only(
+            "global b : i64 = 5;\nglobal c : i64 = 2;\nfn main() -> i64 { return b + c; }\n", nt, true);
+        check(ok.all_ok && !ok.bytes["main"].empty(),
+              "[12c] tree-walker: a scalar-only legacy layout still compiles", ok.err);
+    }
+
+    // ── [13] RV5 / RC41 (round 3, emit-only, every host): a host operator
+    //    overload declared `-> bool` defines only al; the BinExpr overload
+    //    call site zero-extends it (movzx eax, al: 0F B6 C0) right after the
+    //    call frame is released, like a plain bool native. A non-bool
+    //    overload result is left untouched (the only new instruction). ──
+    {
+        BindingBuilder bb;
+        bb.add("mk_tok", bind_handle("tok"), {make_prim(Prim::I64)}, (void*)&tw_fake_mk_tok);
+        bb.add_overload("tok", int(BinExpr::Op::Eq), make_prim(Prim::Bool), (void*)&tw_fake_tok_eq);
+        bb.add_overload("tok", int(BinExpr::Op::Sub), make_prim(Prim::I64), (void*)&tw_fake_tok_sub);
+        NativeTable nt = bb.build();
+        TwEmit r = tw_emit_only(
+            "fn main() -> i64 { let a = mk_tok(1); let b = mk_tok(2);"
+            " if (a == b) { return 1; } if (a != b) { return a - b; } return 3; }\n", nt, false);
+        check(r.all_ok, "[13a] bool / i64 overload program compiles (tree-walker, emit-only)", r.err);
+        const std::vector<uint8_t>& mb = r.bytes["main"];
+        const std::vector<uint8_t> eq = bytes_after_call_cleanup(mb, (const void*)&tw_fake_tok_eq);
+        check(eq == std::vector<uint8_t>{0x0F, 0xB6, 0xC0},
+              "[13b] `a == b` (bool overload): movzx eax, al follows the call's add rsp");
+        const std::vector<uint8_t> sub = bytes_after_call_cleanup(mb, (const void*)&tw_fake_tok_sub);
+        check(sub.size() == 3 && sub != std::vector<uint8_t>{0x0F, 0xB6, 0xC0},
+              "[13c] `a - b` (i64 overload): no normalization is inserted");
+    }
+    // ── [13d-g] RV-x86-1 (round 3b, emit-only, every host): a host operator
+    //    overload declared with a NARROW int return (a C `int32_t` / `uint8_t`
+    //    function) defines only eax / al; the BinExpr overload call site
+    //    normalizes it per the declared type, exactly like the CallExpr path
+    //    (normalize_rax), so `(a - b) < 0` (a 64-bit compare of rax) sees a
+    //    sign-extended i32. Each result is used directly in a compare (no
+    //    let / cast, which would normalize on their own). ──
+    {
+        BindingBuilder bb;
+        bb.add("mk_ntok", bind_handle("ntok"), {make_prim(Prim::I64)}, (void*)&tw_fake_mk_tok);
+        bb.add_overload("ntok", int(BinExpr::Op::Sub), make_prim(Prim::I32), (void*)&tw_fake_ntok_sub_i32);
+        bb.add_overload("ntok", int(BinExpr::Op::Add), make_prim(Prim::U32), (void*)&tw_fake_ntok_add_u32);
+        bb.add_overload("ntok", int(BinExpr::Op::Mul), make_prim(Prim::U8), (void*)&tw_fake_ntok_mul_u8);
+        bb.add_overload("ntok", int(BinExpr::Op::Div), make_prim(Prim::I16), (void*)&tw_fake_ntok_div_i16);
+        NativeTable nt = bb.build();
+        TwEmit r = tw_emit_only(
+            "fn main() -> i64 { let a = mk_ntok(1); let b = mk_ntok(2);"
+            " if ((a - b) < 0) { return 1; } if ((a + b) == 5) { return 2; }"
+            " if ((a * b) == 255) { return 3; } if ((a / b) < 0) { return 4; } return 5; }\n", nt, false);
+        check(r.all_ok, "[13d] i32 / u32 / u8 / i16 overload program compiles (tree-walker, emit-only)", r.err);
+        const std::vector<uint8_t>& mb = r.bytes["main"];
+        check(bytes_after_call_cleanup_n(mb, (const void*)&tw_fake_ntok_sub_i32, 3) ==
+                  std::vector<uint8_t>{0x48, 0x63, 0xC0},
+              "[13d] `a - b` (i32 overload): movsxd rax, eax follows the call's add rsp");
+        check(bytes_after_call_cleanup_n(mb, (const void*)&tw_fake_ntok_add_u32, 2) ==
+                  std::vector<uint8_t>{0x89, 0xC0},
+              "[13e] `a + b` (u32 overload): mov eax, eax follows the call's add rsp");
+        check(bytes_after_call_cleanup_n(mb, (const void*)&tw_fake_ntok_mul_u8, 8) ==
+                  std::vector<uint8_t>{0x48, 0xC1, 0xE0, 0x38, 0x48, 0xC1, 0xE8, 0x38},
+              "[13f] `a * b` (u8 overload): shl rax,56; shr rax,56 follows the call's add rsp");
+        check(bytes_after_call_cleanup_n(mb, (const void*)&tw_fake_ntok_div_i16, 8) ==
+                  std::vector<uint8_t>{0x48, 0xC1, 0xE0, 0x30, 0x48, 0xC1, 0xF8, 0x30},
+              "[13g] `a / b` (i16 overload): shl rax,48; sar rax,48 follows the call's add rsp");
+    }
 
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

@@ -38,6 +38,18 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <functional>  // R3-1: run_on_script_stack bodies
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>   // R3-1: CreateThread with a reserved big stack
+#else
+#  include <pthread.h>   // R3-1: big-stack thread (pthread_attr_setstacksize)
+#endif
 
 using namespace ember;
 
@@ -220,6 +232,13 @@ static bool call_script(GameModule& m, int slot, int64_t& out) {
     context_t& c = m.ectx;
     c.reset_for_call();
     c.budget_remaining = kGameCallBudget;
+    // FX17 / R3-1: the depth limit must fit the stack this call really runs
+    // on, or deep recursion overruns it before the StackOverflow trap (was
+    // SIGSEGV 139). main() runs the whole host on a stack sized for
+    // DEFAULT_MAX_CALL_DEPTH worst-case frames (run_on_script_stack), so this
+    // returns the full 512 there; it only clamps (to ~60 on an 8 MiB main
+    // thread) when that thread could not be created. See src/lifecycle.hpp.
+    c.max_call_depth = host_stack_depth_limit(DEFAULT_MAX_CALL_DEPTH);
     c.has_checkpoint = true;
     if (EMBER_SETJMP(c.checkpoint)) {
         c.has_checkpoint = false;
@@ -243,7 +262,64 @@ static std::string read_file(const std::string& path) {
     std::stringstream ss; ss << f.rdbuf(); return ss.str();
 }
 
+// ---- R3-1: a stack that holds the whole call-depth limit ----
+// The depth counter is the only guard against script recursion, and every
+// backend caps one frame at THIN_MAX_FRAME_BYTES, so DEFAULT_MAX_CALL_DEPTH
+// (512) needs host_script_stack_bytes(512) (~82 MiB, reserved and committed
+// lazily) of real stack. The process main thread (8 MiB macOS/Linux, 1 MiB
+// Windows) holds ~60 / ~5 worst-case frames, so clamping on it (the FX17
+// fix) made ordinary small-frame recursion past depth ~57 trap. Like
+// ember_cli (RC54), the whole host - compile, every call_script, the hot
+// reload - runs on one joined big-stack thread; if it cannot be created,
+// body() runs on the calling thread and call_script's host_stack_depth_limit
+// clamps the depth to that smaller stack. (Same code as ember_cli's
+// cli_run_on_big_stack; kept per host rather than in src/lifecycle.hpp so the
+// public header does not pull <windows.h> into every engine TU.)
+static constexpr size_t kGameScriptStackBytes = host_script_stack_bytes(DEFAULT_MAX_CALL_DEPTH);
+#if defined(_WIN32)
+static DWORD WINAPI script_stack_proc(LPVOID p) {
+    (*static_cast<const std::function<void()>*>(p))();
+    return 0;
+}
+static void run_on_script_stack(const std::function<void()>& body) {
+    HANDLE h = CreateThread(nullptr, kGameScriptStackBytes, script_stack_proc,
+                            const_cast<std::function<void()>*>(&body),
+                            STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (!h) { body(); return; }
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+}
+#else
+static void* script_stack_proc(void* p) {
+    (*static_cast<const std::function<void()>*>(p))();
+    return nullptr;
+}
+static void run_on_script_stack(const std::function<void()>& body) {
+    pthread_attr_t attr;
+    bool ran = false;
+    if (pthread_attr_init(&attr) == 0) {
+        pthread_t t;
+        if (pthread_attr_setstacksize(&attr, kGameScriptStackBytes) == 0 &&
+            pthread_create(&t, &attr, script_stack_proc,
+                           const_cast<std::function<void()>*>(&body)) == 0) {
+            pthread_join(t, nullptr);
+            ran = true;
+        }
+        pthread_attr_destroy(&attr);
+    }
+    if (!ran) body();
+}
+#endif
+
+static int game_main(int argc, char** argv);
+
 int main(int argc, char** argv) {
+    int rc = 1;
+    run_on_script_stack([&]() { rc = game_main(argc, argv); });
+    return rc;
+}
+
+static int game_main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // unbuffered: a SIGSEGV skips flush-on-exit
     std::printf("=== ember v1.0 example game-engine integration ===\n");
 
