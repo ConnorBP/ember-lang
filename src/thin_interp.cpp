@@ -254,6 +254,7 @@ struct LiteralArena {
 // The arena of the outermost interpretation running on this thread (null
 // when none is running). run_top_level installs one if none is active.
 thread_local LiteralArena* t_lit_arena = nullptr;
+thread_local Loc t_interp_trap_loc{0, 0};
 
 // ─── the interpreter context (one per interpret_thin invocation) ───
 struct InterpCtx {
@@ -1013,6 +1014,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     // of the current block's instrs + the terminator + jump to that block.
     uint32_t catch_target = 0;
     bool have_catch_target = false;
+    const ThinInstr* cur_instr = nullptr;  // for the trap's source location
+    try {
     while (true) {
         if (have_catch_target) {
             cur_block = catch_target;
@@ -1023,6 +1026,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         for (size_t ii = 0; ii < instr_count; ++ii) {
             if (have_catch_target) break;  // a Throw redirected; skip to catch
             const ThinInstr& in = blk.instrs[ii];
+            cur_instr = &in;
             switch (in.op) {
 
             // ── constants ──
@@ -2148,6 +2152,12 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         }
         // loop back: if have_catch_target, the next iteration resets cur_block.
     }
+    } catch (InterpTrap& t) {
+        // The innermost frame whose instruction has a known location stamps it;
+        // frames further out keep it.
+        if (t.loc.line == 0 && cur_instr) t.loc = cur_instr->loc;
+        throw;
+    }
     // unreachable
 }
 
@@ -2213,8 +2223,10 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         return true;
     } catch (const InterpTrap& t) {
         record_interp_trap(ectx, t);
+        t_interp_trap_loc = t.loc;
         reason = t.reason;
     } catch (const std::exception& e) {
+        t_interp_trap_loc = Loc{0, 0};
         InterpTrap t = host_exception_trap(e);
         record_interp_trap(ectx, t);
         reason = t.reason;
@@ -2296,5 +2308,7 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
     if (r.kind == InterpResult::K::Slice) return r.slice_ptr;
     return r.i;
 }
+
+Loc interp_last_trap_loc() { return t_interp_trap_loc; }
 
 } // namespace ember
