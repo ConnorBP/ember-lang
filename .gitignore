@@ -28,3 +28,5 @@ editors/vscode/*.vsix
 # WASM Emscripten build dir
 /buildwasm
 /build_wasm
+/build_wasm_console
+/build_wasm_console_js

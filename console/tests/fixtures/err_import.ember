@@ -1,0 +1,4 @@
+import "x";
+@on_tick
+fn tick() {
+}

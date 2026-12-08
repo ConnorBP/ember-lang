@@ -1,0 +1,5 @@
+@on_tick
+fn tick() {
+    cls(1);
+    let s: string = f"score {frame()}";
+}

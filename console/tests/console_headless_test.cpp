@@ -1,0 +1,1700 @@
+// console_headless_test - the console core test (docs/planning/plan_RETRO_CONSOLE.md 5.1 / 5.2).
+//
+//   console_headless_test --repo <REPO> [--golden PATH] [--write-golden]
+//
+// Calls only the `ec_*` ABI plus ember::console::debug. The same source runs natively (ctest
+// `console_headless`) and under node in the WASM trees (NODERAWFS), which proves the natives' C
+// signatures match in WASM and, against the golden file, that native and WASM framebuffers are identical.
+//
+// Cart mode (this deviates from plan 2.21, which also had a frozen mode): the golden file is
+// required. With it absent the test fails and asks for --write-golden, which (re)creates it.
+// The embedded live carts (the shipped game source) gate. HOMEFIRE (the third cart) has its
+// own gate (plan_CART2_LIFESIM 2.7): information only (`LIVE (info): ...` lines never fail the
+// test) until the golden has `homefire` lines or --write-golden is given.
+#include "ember_console.hpp"
+
+#include "../../extensions/math/ext_math.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace dbg = ember::console::debug;
+
+// ------------------------------------------------------------------ harness
+static int g_fail = 0;
+static bool g_info = false;          // LIVE (info) mode: failures are printed, never counted
+static int g_section = 0;
+static std::set<int> g_failed_sections;
+static int g_checks = 0;
+
+static void check(bool ok, const std::string& what) {
+    ++g_checks;
+    if (ok) return;
+    if (g_info) {
+        std::printf("LIVE (info): %s\n", what.c_str());
+        return;
+    }
+    std::printf("FAIL [section %d] %s\n", g_section, what.c_str());
+    ++g_fail;
+    g_failed_sections.insert(g_section);
+}
+static void section(int n, const char* title) {
+    g_section = n;
+    std::printf("== %d. %s\n", n, title);
+}
+
+struct Rec { std::string kind; int line = 0, col = 0; std::string msg; };
+static std::vector<Rec> parse_diag(const std::string& text) {
+    std::vector<Rec> out;
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t e = text.find('\n', i);
+        if (e == std::string::npos) e = text.size();
+        const std::string row = text.substr(i, e - i);
+        i = e + 1;
+        if (row.empty()) continue;
+        Rec r;
+        std::vector<std::string> f;
+        size_t j = 0;
+        for (int k = 0; k < 3; ++k) {
+            const size_t t = row.find('\t', j);
+            if (t == std::string::npos) { f.push_back(row.substr(j)); j = row.size(); break; }
+            f.push_back(row.substr(j, t - j));
+            j = t + 1;
+        }
+        r.kind = f.size() > 0 ? f[0] : "";
+        r.line = f.size() > 1 ? std::atoi(f[1].c_str()) : 0;
+        r.col = f.size() > 2 ? std::atoi(f[2].c_str()) : 0;
+        r.msg = j <= row.size() ? row.substr(std::min(j, row.size())) : "";
+        out.push_back(r);
+    }
+    return out;
+}
+static std::vector<Rec> diag() { return parse_diag(std::string(ec_diag_ptr(), size_t(ec_diag_len()))); }
+static bool is_error_kind(const std::string& k) {
+    return k == "lex" || k == "parse" || k == "sema" || k == "load" || k == "lower" || k == "internal";
+}
+static int error_count(const std::vector<Rec>& d) {
+    int n = 0;
+    for (const Rec& r : d) n += is_error_kind(r.kind) ? 1 : 0;
+    return n;
+}
+static int count_kind(const std::vector<Rec>& d, const char* k) {
+    int n = 0;
+    for (const Rec& r : d) n += (r.kind == k) ? 1 : 0;
+    return n;
+}
+static bool contains(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
+
+static bool read_file(const std::string& path, std::string* out) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char buf[8192];
+    size_t n;
+    out->clear();
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out->append(buf, n);
+    std::fclose(f);
+    return true;
+}
+
+static uint32_t fnv_fb() {
+    const uint8_t* p = ec_framebuffer();
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < ec_width() * ec_height(); ++i) { h ^= p[i]; h *= 16777619u; }
+    return h;
+}
+static bool fb_all_valid() {
+    const uint8_t* p = ec_framebuffer();
+    for (int i = 0; i < ec_width() * ec_height(); ++i)
+        if (p[i] > 15) return false;
+    return true;
+}
+static int distinct_indices() {
+    const uint8_t* p = ec_framebuffer();
+    bool seen[256] = {};
+    int n = 0;
+    for (int i = 0; i < ec_width() * ec_height(); ++i)
+        if (!seen[p[i]]) { seen[p[i]] = true; ++n; }
+    return n;
+}
+
+static void clear_saves() { std::memset(ec_saves(), 0, size_t(ember::console::kSaveSlots) * sizeof(int32_t)); (void)ec_saves_dirty(); }
+
+// Loads `src` through the pinned ABI path (ec_src_buffer + ec_load).
+static int load(const std::string& src, int flags = 0) {
+    char* p = ec_src_buffer(int(src.size()));
+    if (!p) return -99;
+    if (!src.empty()) std::memcpy(p, src.data(), src.size());
+    return ec_load(int(src.size()), flags);
+}
+
+static std::string g_repo;
+static std::string fixture(const char* name) {
+    std::string s;
+    const std::string path = g_repo + "/console/tests/fixtures/" + name;
+    if (!read_file(path, &s)) {
+        std::printf("FAIL cannot read fixture %s\n", path.c_str());
+        ++g_fail;
+        g_failed_sections.insert(g_section);
+    }
+    return s;
+}
+// Line (1-based) of the first line of `text` that contains `needle`; 0 if none.
+static int line_of(const std::string& text, const std::string& needle) {
+    const size_t p = text.find(needle);
+    if (p == std::string::npos) return 0;
+    int line = 1;
+    for (size_t i = 0; i < p; ++i) line += text[i] == '\n' ? 1 : 0;
+    return line;
+}
+
+static int64_t gi(const char* name) {
+    int64_t v = -123456789;
+    if (!dbg::read_global_i64(name, &v)) return -123456789;
+    return v;
+}
+
+static void cold_start_defaults() {
+    ec_set_limits(1000000, 10000000, 256);
+    ec_set_seed(0xC0FFEE);
+    clear_saves();
+}
+
+// ------------------------------------------------------------------ HOMEFIRE helpers (plan_CART2_LIFESIM 2.6, 2.9, 2.11)
+// The block between the BEGIN and END markers has the same behaviour in console_abi_test.cjs (home_script, checksum,
+// decode_save, patch_pinned); the cross-language probe of the H2 work extracts both blocks and compares them.
+// BEGIN homefire helpers
+static std::vector<int> home_script() {   // mask for ticks 1..3600 (2.6: 1-tick taps followed by a release tick)
+    std::vector<int> m(3601, 0);
+    static const int taps[][2] = {{30, 64},  {90, 16},  {100, 16}, {400, 16}, {430, 16}, {460, 16}, {490, 16},
+                                  {520, 16}, {550, 16}, {580, 16}, {640, 32}, {700, 128}, {720, 32}, {740, 16},
+                                  {760, 16}, {780, 8},  {800, 8},  {820, 16}, {840, 128}};
+    for (const auto& t : taps) { m[size_t(t[0])] = t[1]; m[size_t(t[0] + 1)] = 0; }
+    return m;
+}
+// 2.9: checksum of slots 0..37 (a missing slot counts as 0).
+static int64_t checksum(const std::vector<int64_t>& w) {
+    int64_t c = 0;
+    for (size_t i = 0; i < 38; ++i) c = (c * 31 + (i < w.size() ? w[i] : 0)) & 0x7fffffff;
+    return c;
+}
+struct SaveView {
+    bool valid;
+    int64_t day, hour, goals, tut, beads, xp, house, floor_style, wall_style, coal, berries;
+    int64_t need[5];                       // restored values (the stored value x 10)
+    int64_t ob_n, ob_k[24], ob_x[24], ob_y[24], ob_r[24];
+    int64_t wall_n, wall_k[6], wall_s[6];
+};
+// 2.9 decode of the raw words, without the load-time validation (no item is dropped); items in array order, no gaps.
+static SaveView decode_save(const std::vector<int64_t>& w) {
+    SaveView v{};
+    auto W = [&](size_t i) { return i < w.size() ? w[i] : int64_t(0); };
+    v.valid = W(0) == 1212547072 + 1 && W(63) == checksum(w);
+    v.day = W(1) & 0xffff; v.hour = (W(1) >> 16) & 31; v.goals = (W(1) >> 21) & 7; v.tut = (W(1) >> 24) & 15;
+    v.beads = W(2); v.xp = W(3);
+    v.house = W(4) & 3; v.floor_style = (W(4) >> 2) & 3; v.wall_style = (W(4) >> 4) & 3;
+    v.coal = (W(4) >> 6) & 1; v.berries = (W(4) >> 7) & 7;
+    v.need[0] = (W(5) & 1023) * 10; v.need[1] = ((W(5) >> 10) & 1023) * 10; v.need[2] = ((W(5) >> 20) & 1023) * 10;
+    v.need[3] = (W(6) & 1023) * 10; v.need[4] = ((W(6) >> 10) & 1023) * 10;
+    for (size_t i = 0; i < 6; ++i) {
+        const int64_t s = W(8 + i);
+        if ((s & 15) == 0) continue;
+        v.wall_k[v.wall_n] = s & 15; v.wall_s[v.wall_n] = (s >> 4) & 31; ++v.wall_n;
+    }
+    for (size_t i = 0; i < 24; ++i) {
+        const int64_t s = W(14 + i);
+        if ((s & 63) == 0) continue;
+        v.ob_k[v.ob_n] = (s & 63) - 1; v.ob_x[v.ob_n] = (s >> 6) & 15; v.ob_y[v.ob_n] = (s >> 10) & 15;
+        v.ob_r[v.ob_n] = (s >> 14) & 1; ++v.ob_n;
+    }
+    return v;
+}
+// 2.11: replaces the pinned line `from_line` with `to_line`. It must occur exactly once, at a line start, alone on its
+// line (followed by LF, CR LF or the end of the text). Returns false (and leaves *out empty) otherwise.
+static bool patch_pinned(const std::string& src, const std::string& from_line, const std::string& to_line, std::string* out) {
+    out->clear();
+    const size_t at = src.find(from_line);
+    if (at == std::string::npos || src.find(from_line, at + 1) != std::string::npos) return false;
+    if (at != 0 && src[at - 1] != '\n') return false;
+    const size_t end = at + from_line.size();
+    const bool alone = end == src.size() || src[end] == '\n' || (src[end] == '\r' && end + 1 < src.size() && src[end + 1] == '\n');
+    if (!alone) return false;
+    *out = src.substr(0, at) + to_line + src.substr(end);
+    return true;
+}
+// END homefire helpers
+
+// 2.7 gating: HOMEFIRE checks are information only until the golden has homefire lines (or --write-golden is given).
+static bool g_home_gates = false;
+struct HomeGate {
+    bool saved;
+    HomeGate() : saved(g_info) { if (!g_home_gates) g_info = true; }
+    ~HomeGate() { g_info = saved; }
+};
+static void hcheck(bool ok, const std::string& what) { check(ok, "homefire: " + what); }
+// A failure that is never informational (a broken test input, not a cart finding).
+static void fail_hard(const std::string& what) {
+    ++g_checks;
+    std::printf("FAIL [section %d] %s\n", g_section, what.c_str());
+    ++g_fail;
+    g_failed_sections.insert(g_section);
+}
+static bool patch_or_fail(const std::string& src, const std::string& from_line, const std::string& to_line, std::string* out) {
+    ++g_checks;
+    if (patch_pinned(src, from_line, to_line, out)) return true;
+    fail_hard("homefire: pinned line not found: " + from_line);
+    return false;
+}
+
+// ------------------------------------------------------------------ scripted inputs (2.20)
+static std::vector<int> std_script() {
+    std::vector<int> m(3601, 0);   // mask for ticks 1..3600
+    auto set = [&](int from, int mask) { for (int t = from; t <= 3600; ++t) m[t] = mask; };
+    set(30, 64); set(31, 0);
+    for (int t = 100; t <= 1450; t += 50) { set(t, 16); set(t + 12, 0); }
+    set(2400, 16); set(2412, 0);
+    for (int t = 2450; t <= 3550; t += 50) { set(t, 16); set(t + 12, 0); }
+    return m;
+}
+static std::vector<int> hello_script() {
+    std::vector<int> m(121, 0);
+    auto set = [&](int from, int mask) { for (int t = from; t <= 120; ++t) m[t] = mask; };
+    set(10, 2); set(40, 0); set(50, 16); set(51, 0); set(60, 32); set(61, 0);
+    return m;
+}
+
+struct RunResult {
+    bool ok = false;           // loaded and ran with no trap
+    uint32_t fnv[4] = {0, 0, 0, 0};   // @600, @1800, @3600 (std) or @120 (hello) in [0]
+    int max_units = 0;
+    long audio_total = 0;
+    int saves0 = 0;
+    double us_per_tick = 0;
+};
+
+// The LAST EMBER std run (section 4). Returns the checksums for section 5.
+static RunResult run_std(const std::string& src) {
+    RunResult r;
+    cold_start_defaults();
+    const int rc = load(src, 1);
+    const std::vector<Rec> d = diag();
+    check(rc == 0, "std: cold load returns 0 (got " + std::to_string(rc) + ")");
+    check(error_count(d) == 0, "std: zero error records");
+    for (const Rec& w : d)
+        if (w.kind == "warn") std::printf("  warn %d:%d %s\n", w.line, w.col, w.msg.c_str());
+    if (rc != 0) return r;
+    const std::vector<int> mask = std_script();
+    bool trapped = false, bytes_ok = true, audio_ok = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int t = 1; t <= 3600; ++t) {
+        const int trc = ec_tick(mask[t]);
+        if (trc != 0) {
+            check(false, "std: tick " + std::to_string(t) + " returned " + std::to_string(trc));
+            const std::vector<Rec> dd = diag();
+            for (const Rec& x : dd) std::printf("  %s %d:%d %s\n", x.kind.c_str(), x.line, x.col, x.msg.c_str());
+            trapped = true;
+            break;
+        }
+        if (!fb_all_valid()) bytes_ok = false;
+        const int ac = ec_audio_count();
+        if (ac > 32 || ac < 0) audio_ok = false;
+        r.audio_total += ac;
+        if (t == 40) check(gi("g_mode") == 1, "std: after tick 40 g_mode == 1 (got " + std::to_string(gi("g_mode")) + ")");
+        if (t == 600) r.fnv[0] = fnv_fb();
+        if (t == 1800) r.fnv[1] = fnv_fb();
+        if (t == 2399) check(gi("g_mode") == 2, "std: after tick 2399 g_mode == 2 (got " + std::to_string(gi("g_mode")) + ")");
+        if (t == 2420) check(gi("g_mode") == 1, "std: after tick 2420 g_mode == 1 (got " + std::to_string(gi("g_mode")) + ")");
+        if (t == 3600) r.fnv[2] = fnv_fb();
+        if (t == 600 || t == 1800 || t == 3600)
+            check(int(fnv_fb() & 0x7fffffffu) == ec_stat(3), "std: ec_stat(3) matches the framebuffer FNV at tick " + std::to_string(t));
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    r.us_per_tick = std::chrono::duration<double, std::micro>(t1 - t0).count() / 3600.0;
+    check(!trapped, "std: no trap in 3600 ticks");
+    check(bytes_ok, "std: every framebuffer byte <= 15");
+    check(audio_ok, "std: every tick's audio count <= 32");
+    check(r.audio_total >= 50, "std: total audio events >= 50 (got " + std::to_string(r.audio_total) + ")");
+    r.max_units = ec_stat(2);
+    r.saves0 = ec_saves()[0];
+    check(r.max_units <= 500000, "std: ec_stat(2) <= 500000 (got " + std::to_string(r.max_units) + ")");
+    check(r.saves0 > 0, "std: save slot 0 > 0 (got " + std::to_string(r.saves0) + ")");
+    r.ok = !trapped;
+    return r;
+}
+
+static RunResult run_hello(const std::string& src) {
+    RunResult r;
+    cold_start_defaults();
+    const int rc = load(src, 1);
+    const std::vector<Rec> d = diag();
+    check(rc == 0, "hello: cold load returns 0 (got " + std::to_string(rc) + ")");
+    check(error_count(d) == 0, "hello: zero error records");
+    for (const Rec& w : d)
+        if (w.kind == "warn") std::printf("  warn %d:%d %s\n", w.line, w.col, w.msg.c_str());
+    if (rc != 0) return r;
+    const std::vector<int> mask = hello_script();
+    bool trapped = false;
+    for (int t = 1; t <= 120; ++t) {
+        if (ec_tick(mask[t]) != 0) { trapped = true; check(false, "hello: tick " + std::to_string(t) + " trapped"); break; }
+        r.audio_total += ec_audio_count();
+    }
+    check(!trapped, "hello: 120 ticks, no trap");
+    check(distinct_indices() >= 2, "hello: at least 2 distinct palette indices on screen (got " + std::to_string(distinct_indices()) + ")");
+    r.fnv[0] = fnv_fb();
+    r.max_units = ec_stat(2);
+    r.ok = !trapped;
+    return r;
+}
+
+// ------------------------------------------------------------------ golden file (2.21)
+struct GoldenEntry { std::string cart, input; int tick; uint32_t fnv; };
+static bool read_golden(const std::string& path, std::vector<GoldenEntry>* out, bool* exists) {
+    std::string text;
+    *exists = read_file(path, &text);
+    if (!*exists) return true;
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t e = text.find('\n', i);
+        if (e == std::string::npos) e = text.size();
+        const std::string row = text.substr(i, e - i);
+        i = e + 1;
+        if (row.empty() || row[0] == '#') continue;
+        char cart[64], input[64];
+        int seed = 0, tick = 0;
+        unsigned fnv = 0;
+        if (std::sscanf(row.c_str(), "%63s seed=%d input=%63s tick=%d fnv=%x", cart, &seed, input, &tick, &fnv) != 5)
+            return false;
+        out->push_back({cart, input, tick, uint32_t(fnv)});
+    }
+    return true;
+}
+static std::string golden_line(const char* cart, const char* input, int tick, uint32_t fnv) {
+    char b[160];
+    std::snprintf(b, sizeof b, "%s seed=12648430 input=%s tick=%d fnv=%08x\n", cart, input, tick, fnv);
+    return b;
+}
+
+// ------------------------------------------------------------------ sections
+static std::string fx_swap_base;
+
+static void sec_shapes() {
+    section(1, "native shapes");
+    std::string why;
+    check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
+    static const char* kConsole[32] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+        "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
+        "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen"};
+    std::set<std::string> want(kConsole, kConsole + 32);
+    const auto cn = dbg::console_native_names();
+    check(cn.size() == 32 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 32 of 2.5");
+    std::unordered_map<std::string, ember::NativeSig> math;
+    ember::ext_math::register_natives(math);
+    for (const auto& kv : math) want.insert(kv.first);
+    const auto all = dbg::registered_native_names();
+    check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
+          "the registered table is the 32 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+    check(!want.empty() && math.size() > 0, "ext_math contributes natives");
+}
+
+static void sec_nomodule() {
+    section(0, "no module yet");
+    check(ec_stat(4) == 2, "status IDLE before any load");
+    check(ec_tick(0) == 2, "ec_tick with no module returns 2");
+    check(ec_resume() == 2, "ec_resume with no module returns the IDLE status");
+    check(ec_reset() == 2, "ec_reset with no module returns 2");
+    const auto d = diag();
+    check(d.size() == 1 && d[0].kind == "load" && contains(d[0].msg, "nothing to reset"), "ec_reset with no module: 'nothing to reset' record");
+    check(ec_stat(6) == 2, "ec_stat(6) records the reset result");
+    check(ec_palette_rgba()[0] == 0x0b && ec_palette_rgba()[63] == 255, "palette bytes readable before any load");
+}
+
+static void sec_embedded(const std::vector<std::string>& cart_names) {
+    section(2, "embedded carts");
+    check(ec_cart_count() == 3, "ec_cart_count == 3");
+    for (int i = 0; i < 3; ++i) {
+        const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
+        check(name == cart_names[size_t(i)], "cart " + std::to_string(i) + " is '" + cart_names[size_t(i)] + "' (got '" + name + "')");
+        const std::string src(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
+        std::string disk;
+        const bool have = read_file(g_repo + "/console/carts/" + cart_names[size_t(i)] + ".ember", &disk);
+        check(have, "console/carts/" + cart_names[size_t(i)] + ".ember exists");
+        check(have && disk == src, "embedded " + cart_names[size_t(i)] + " equals the file on disk (rebuild and re-run once if C published in between)");
+        check(ec_cart_src_ptr(i)[ec_cart_src_len(i)] == 0, "embedded cart source is NUL-terminated");
+    }
+}
+
+static void sec_compile(const std::string& ember_src, const std::string& hello_src, const std::string& home_src) {
+    section(3, "carts compile");
+    cold_start_defaults();
+    for (const auto* c : {&ember_src, &hello_src}) {
+        const int rc = load(*c, 1);
+        const auto d = diag();
+        const char* nm = c == &ember_src ? "last_ember" : "hello";
+        check(rc == 0, std::string(nm) + " loads FRESH (got " + std::to_string(rc) + ")");
+        check(error_count(d) == 0, std::string(nm) + " has zero error records");
+        for (const Rec& w : d)
+            if (w.kind == "warn") std::printf("  warn %s %d:%d %s\n", nm, w.line, w.col, w.msg.c_str());
+    }
+    {   // HOMEFIRE: rc 0 and zero records of any kind (2.7 gating)
+        HomeGate gate;
+        const int rc = load(home_src, 1);
+        const auto d = diag();
+        hcheck(rc == 0, "compile: loads FRESH (got " + std::to_string(rc) + ")");
+        hcheck(d.empty(), "compile: zero records of any kind (got " + std::to_string(d.size()) + ")");
+        for (const Rec& w : d) std::printf("  %s homefire %d:%d %s\n", w.kind.c_str(), w.line, w.col, w.msg.c_str());
+    }
+}
+
+struct Digests { RunResult ember, hello; };
+
+static void sec_swap(const std::string& ember_src) {
+    section(7, "hot swap on LAST EMBER");
+    cold_start_defaults();
+    check(load(ember_src, 1) == 0, "cold load");
+    const std::vector<int> mask = std_script();
+    for (int t = 1; t <= 500; ++t) ec_tick(mask[t]);
+    const int rc = load(ember_src, 0);
+    check(rc == 1, "identical source returns 1 PRESERVED (got " + std::to_string(rc) + ")");
+    check(ec_stat(7) == dbg::mutable_global_count(), "ec_stat(7) == mutable_global_count (" + std::to_string(ec_stat(7)) + " vs " + std::to_string(dbg::mutable_global_count()) + ")");
+    check(ec_stat(8) == 0 && ec_stat(9) == 0, "ec_stat(8) == 0 and ec_stat(9) == 0");
+    check(ec_stat(0) == 500, "frame() continues: ec_stat(0) == 500 (got " + std::to_string(ec_stat(0)) + ")");
+    check(ec_tick(mask[501]) == 0 && ec_stat(0) == 501, "one more tick: ec_stat(0) == 501");
+    bool ok = true;
+    for (int t = 502; t <= 801; ++t)
+        if (ec_tick(mask[t]) != 0) { ok = false; break; }
+    check(ok, "300 more ticks, no trap");
+}
+
+static void sec_migration() {
+    section(8, "migration fixtures");
+    fx_swap_base = fixture("swap_base.ember");
+    auto start_base = [&]() {
+        cold_start_defaults();
+        const int rc = load(fx_swap_base, 1);
+        check(rc == 0, "swap_base loads FRESH");
+        for (int i = 0; i < 10; ++i) ec_tick(0);
+        int64_t u = -1, v = -1;
+        check(dbg::read_global_field_i64("qs", 0, &u) && u == 10, "base: qs[0].u == 10");
+        check(dbg::read_global_field_i64("qs", 8, &v) && v == 1000, "base: qs[0].v == 1000");
+        check(gi("a") == 11, "base: a == 11 (got " + std::to_string(gi("a")) + ")");
+    };
+    const int mutable_n = []() { cold_start_defaults(); load(fixture("swap_base.ember"), 1); return dbg::mutable_global_count(); }();
+    check(mutable_n == 6, "swap_base has 6 mutable globals (got " + std::to_string(mutable_n) + ")");
+
+    {   // a const that becomes a global takes the new initializer
+        cold_start_defaults();
+        const std::string a = "const K: i64 = 5;\nglobal n: i64 = 0;\n@on_tick\nfn tick() { n = K; }\n";
+        const std::string b = "global K: i64 = 10;\nglobal n: i64 = 0;\n@on_tick\nfn tick() { n = K; }\n";
+        check(load(a, 1) == 0 && load(b, 0) == 1, "const->global swap loads");
+        check(gi("K") == 10, "const->global swap: K starts at the new initializer (got " + std::to_string(gi("K")) + ")");
+    }
+    {   // exponential struct nesting is refused before sema
+        cold_start_defaults();
+        std::string bomb = "struct S0 { }\n";
+        for (int k = 1; k <= 40; ++k)
+            bomb += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "; b: S" + std::to_string(k - 1) + "; }\n";
+        bomb += "@on_tick\nfn tick() { let mut x: S40; }\n";
+        const auto t0 = std::chrono::steady_clock::now();
+        const int rc = load(bomb, 1);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        check(rc == -1 && ms < 2000.0, "struct bomb is rejected quickly (rc " + std::to_string(rc) + ", " + std::to_string(ms) + " ms)");
+    }
+    {   // slice-field fan-out, a very deep by-value chain, and many typed lets are refused or load quickly
+        auto timed = [&](const std::string& src, const std::string& what, bool want_reject) {
+            cold_start_defaults();
+            const auto t0 = std::chrono::steady_clock::now();
+            const int rc = load(src, 1);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            check((want_reject ? rc == -1 : rc == 0) && ms < 2000.0,
+                  what + " (rc " + std::to_string(rc) + ", " + std::to_string(ms) + " ms)");
+        };
+        std::string sl = "struct S0 { }\n";
+        for (int k = 1; k <= 24; ++k) {
+            const std::string p = "S" + std::to_string(k - 1) + "[]";
+            sl += "struct S" + std::to_string(k) + " { f0: " + p + "; f1: " + p + "; f2: " + p + "; }\n";
+        }
+        sl += "@on_tick\nfn tick() { let mut x: S24; }\n";
+        timed(sl, "slice-field struct bomb is rejected quickly", true);
+        std::string deep = "struct S0 { v: i64; }\n";
+        for (int k = 1; k <= 6000; ++k)
+            deep += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "; }\n";
+        deep += "@on_tick\nfn tick() { }\n";
+        timed(deep, "6000-deep struct chain is refused without a stack overflow", true);
+        std::string big = "struct S0 { v: i64; }\n";
+        for (int k = 1; k <= 18; ++k)
+            big += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "; b: S" + std::to_string(k - 1) + "; }\n";
+        big += "@on_tick\nfn tick() {\n";
+        for (int i = 0; i < 300; ++i) big += "let mut x" + std::to_string(i) + ": S18;\n";
+        big += "}\n";
+        timed(big, "a 2^18 struct tree with many typed lets is refused", true);
+    }
+    {   // hot swap of many globals whose keyword is separated from the name stays linear
+        std::string a, b;
+        for (int i = 0; i < 6000; ++i) {
+            a += "global // c\n g" + std::to_string(i) + ": i64 = 0;\n";
+            b += "global // c\n g" + std::to_string(i) + ": i32 = 0;\n";
+        }
+        a += "@on_tick\nfn tick() { }\n";
+        b += "@on_tick\nfn tick() { }\n";
+        cold_start_defaults();
+        const int r0 = load(a, 1);
+        const auto t0 = std::chrono::steady_clock::now();
+        const int r1 = load(b, 0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        check(r0 == 0 && r1 == 1 && ms < 1500.0, "6000-global type-change swap with comments is fast (" + std::to_string(ms) + " ms)");
+    }
+    {   // const
+        start_base();
+        const std::string s = fixture("swap_const.ember");
+        const int rc = load(s, 0);
+        check(rc == 1, "swap_const: rc 1");
+        check(ec_stat(9) == 0, "swap_const: nothing reset");
+        check(gi("a") == 11, "swap_const: a continues from 11");
+        ec_tick(0);
+        check(gi("k_seen") == 9, "swap_const: after one tick k_seen == 9 (const not copied), got " + std::to_string(gi("k_seen")));
+        check(gi("a") == 12, "swap_const: a == 12");
+    }
+    {   // add
+        start_base();
+        const int rc = load(fixture("swap_add.ember"), 0);
+        check(rc == 1 && ec_stat(8) == 1, "swap_add: rc 1, added 1");
+        check(gi("b") == 7, "swap_add: b == 7");
+        check(gi("a") == 11, "swap_add: a kept");
+        check(ec_stat(7) == mutable_n && ec_stat(9) == 0, "swap_add: everything old kept");
+    }
+    {   // type
+        start_base();
+        const std::string s = fixture("swap_type.ember");
+        const int rc = load(s, 0);
+        check(rc == 1, "swap_type: rc 1");
+        check(ec_stat(9) == 1, "swap_type: reset 1");
+        const auto d = diag();
+        int resets = 0;
+        for (const Rec& r : d)
+            if (r.kind == "reset") {
+                ++resets;
+                check(r.msg == "a", "swap_type: reset record message is 'a' (got '" + r.msg + "')");
+                check(r.line == line_of(s, "global a") && r.line > 0, "swap_type: reset line is the line of `global a` (got " + std::to_string(r.line) + ")");
+                check(r.col == 1, "swap_type: reset col is 1, the global keyword (got " + std::to_string(r.col) + ")");
+            }
+        check(resets == 1, "swap_type: exactly one reset record");
+        check(gi("a") == 1, "swap_type: a back to 1 (got " + std::to_string(gi("a")) + ")");
+        check(ec_stat(7) == mutable_n - 1, "swap_type: all other globals kept");
+    }
+    {   // struct
+        start_base();
+        const int rc = load(fixture("swap_struct.ember"), 0);
+        check(rc == 1, "swap_struct: rc 1");
+        check(ec_stat(9) == 1 && ec_stat(7) == mutable_n - 1, "swap_struct: only p reset");
+        const auto d = diag();
+        check(count_kind(d, "reset") == 1 && d.size() >= 1, "swap_struct: one reset record");
+        for (const Rec& r : d)
+            if (r.kind == "reset") check(r.msg == "p", "swap_struct: the reset global is p");
+        check(gi("a") == 11, "swap_struct: a kept");
+    }
+    {   // struct array (field reorder inside Q[2])
+        start_base();
+        const std::string s = fixture("swap_struct_array.ember");
+        const int rc = load(s, 0);
+        check(rc == 1, "swap_struct_array: rc 1");
+        check(ec_stat(9) == 1, "swap_struct_array: ec_stat(9) == 1");
+        check(ec_stat(7) == mutable_n - 1, "swap_struct_array: ec_stat(7) == mutable_global_count - 1");
+        const auto d = diag();
+        check(count_kind(d, "reset") == 1, "swap_struct_array: exactly one reset record");
+        for (const Rec& r : d)
+            if (r.kind == "reset") {
+                check(r.msg == "qs", "swap_struct_array: the reset global is qs (got '" + r.msg + "')");
+                // the first line of the four-line declaration, not its `];` line
+                check(r.line == line_of(s, "global qs") && r.line > 0 && r.col == 1,
+                      "swap_struct_array: reset record at the `global qs` line (got " + std::to_string(r.line) + ":" + std::to_string(r.col) + ")");
+            }
+        ec_tick(0);
+        check(gi("q_seen") == 0, "swap_struct_array: after one tick q_seen == 0 (a wrong copy gives 1000), got " + std::to_string(gi("q_seen")));
+    }
+    {   // reset-record cap (2.13/2.14): 100 retyped globals -> ec_stat(9) == 100, exactly 32 records
+        auto cart = [](const char* ty) {
+            std::string c;
+            for (int i = 0; i < 100; ++i) c += "global g" + std::to_string(i) + ": " + ty + " = 1;\n";
+            c += "@on_tick\nfn tick() { g0 += 1; }\n";
+            return c;
+        };
+        check(load(cart("i32"), 1) == 0, "reset cap: base cart loads");
+        const int rc = load(cart("i64"), 0);
+        check(rc == 1, "reset cap: swap rc 1");
+        check(ec_stat(9) == 100 && ec_stat(7) == 0, "reset cap: ec_stat(9) == 100 and nothing kept (got " + std::to_string(ec_stat(9)) + "/" + std::to_string(ec_stat(7)) + ")");
+        const auto d = diag();
+        check(count_kind(d, "reset") == 32, "reset cap: exactly 32 reset records (got " + std::to_string(count_kind(d, "reset")) + ")");
+    }
+    {   // layout fingerprint: enum identity and field-name boundaries are part of a nested struct's layout
+        auto cart = [](const char* decls, const char* fields, const char* init) {
+            return std::string(decls) + "struct S { " + fields + " }\nglobal g: S = S { " + init + " };\n@on_tick\nfn tick() { }\n";
+        };
+        auto expect = [&](const std::string& a, const std::string& b, bool reset, const char* tag) {
+            check(load(a, 1) == 0, std::string(tag) + ": base loads");
+            const int rc = load(b, 0);
+            check(rc == 1, std::string(tag) + ": swap rc 1");
+            const auto d = diag();
+            const int want = reset ? 1 : 0;
+            check(ec_stat(9) == want && ec_stat(7) == (reset ? 0 : 1),
+                  std::string(tag) + ": reset=" + std::to_string(want) + " (got " + std::to_string(ec_stat(9)) + "/" + std::to_string(ec_stat(7)) + ")");
+            check(count_kind(d, "reset") == want, std::string(tag) + ": " + std::to_string(want) + " reset record(s)");
+            for (const Rec& r : d)
+                if (r.kind == "reset") check(r.msg == "g", std::string(tag) + ": the reset global is g");
+        };
+        const char* col = "enum Color : i64 { Red, Green, Blue }\n";
+        expect(cart(col, "c: i64; n: i64;", "c: 1, n: 5"), cart(col, "c: Color; n: i64;", "c: Color::Green, n: 5"), true, "fp i64->Color");
+        const char* ee = "enum Ea : u8 { A0, A1 }\nenum Eb : u8 { B0, B1 }\n";
+        expect(cart(ee, "c: Ea; n: i64;", "c: Ea::A1, n: 5"), cart(ee, "c: Eb; n: i64;", "c: Eb::B1, n: 5"), true, "fp Ea->Eb");
+        expect(cart(ee, "c: Ea; n: i64;", "c: Ea::A1, n: 5"), cart(ee, "c: Ea; n: i64;", "c: Ea::A1, n: 5"), false, "fp identical re-swap");
+        expect(cart("", "ab: i32; c: i32;", "ab: 1, c: 2"), cart("", "a: i32; bc: i32;", "a: 1, bc: 2"), true, "fp field-name boundary");
+        {   // top-level global: same-name struct<->enum and an enum backing change (to_string() prints only the name)
+            auto g1 = [](const std::string& decl, const char* init) { return decl + "global g: S = " + init + ";\n@on_tick\nfn tick() { }\n"; };
+            const std::string st = "struct S { a: i32; b: i32; }\n", en = "enum S : i64 { X = 0, Y = 1 }\n";
+            expect(g1(st, "S { a: 5, b: 9 }"), g1(en, "S::X"), true, "top-level struct S -> enum S");
+            expect(g1(en, "S::Y"), g1(st, "S { a: 5, b: 9 }"), true, "top-level enum S -> struct S");
+            expect(g1(st, "S { a: 5, b: 9 }"), g1(st, "S { a: 5, b: 9 }"), false, "top-level identical struct keeps");
+            expect(g1(en, "S::Y"), g1(en, "S::Y"), false, "top-level identical enum keeps");
+            auto g2 = [](const char* back) {
+                return std::string("enum E : ") + back + " { A = 1, B = 2 }\nstruct W { e: E; }\nglobal g: E = E::B;\nglobal w: W = W { e: E::B };\n@on_tick\nfn tick() { }\n";
+            };
+            check(load(g2("i32"), 1) == 0, "enum backing: base loads");
+            check(load(g2("u32"), 0) == 1 && ec_stat(9) == 2 && ec_stat(7) == 0, "enum backing i32->u32: g: E and w: W both reset (got " + std::to_string(ec_stat(9)) + "/" + std::to_string(ec_stat(7)) + ")");
+            check(load(g2("i32"), 1) == 0 && load(g2("i32"), 0) == 1 && ec_stat(9) == 0 && ec_stat(7) == 2, "enum backing identical swap keeps both");
+        }
+    }
+    {   // migrate() scales with structs + globals, not their product: 1000 globals of a type whose by-value
+        // closure is a 1023-struct binary tree (distinct structs), swapped with keep-state
+        const int N = 1023;
+        std::string types;
+        for (int i = N - 1; i >= 0; --i) {
+            const int l = 2 * i + 1, r = 2 * i + 2;
+            types += "struct N" + std::to_string(i) + " { ";
+            if (l < N) types += "a: N" + std::to_string(l) + "; b: N" + std::to_string(r) + "; }\n";
+            else types += "x: u8; }\n";
+        }
+        auto cart = [&](const char* tail) {
+            std::string c = types + "fn mk() -> N0 { let t: N0; return t; }\n";
+            for (int i = 0; i < 1000; ++i) c += "global g" + std::to_string(i) + ": N0 = mk();\n";
+            c += "@on_tick\nfn tick() { }\n";
+            return c + tail;
+        };
+        check(load(cart(""), 1) == 0, "migrate scale: base cart loads");
+        const auto t0 = std::chrono::steady_clock::now();
+        const int rc = load(cart("// edit\n"), 0);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("    migrate scale: 1000 globals x 1023 structs, keep-state swap %.3f s (kept %d)\n", secs, ec_stat(7));
+        check(rc == 1 && ec_stat(9) == 0 && ec_stat(7) == 1000, "migrate scale: swap rc 1, all 1000 globals kept, none reset");
+        check(secs < 1.0, "migrate scale: the swap stays well under 1 s");
+    }
+    {   // K1 reachability (sema type_contains_callable): recursive struct cycles through slices
+        const std::string tail = "@on_tick\nfn tick() { let a: A; let b: B; }\n";
+        check(load("struct A { b: B[]; n: i64; }\nstruct B { a: A[]; }\n" + tail, 1) == 0,
+              "K1: a recursive struct cycle with no callable loads (typed lets accepted)");
+        check(load("struct A { b: B[]; f: fn(i64) -> i64; }\nstruct B { a: A[]; }\n" + tail, 1) != 0,
+              "K1: the same cycle with a handle field is rejected (typed let w/o initializer)");
+        check(load("struct A { f: fn(i64) -> i64; b: B[]; }\nstruct B { a: A[]; }\n" + tail, 1) != 0,
+              "K1: ... in the other field order too");
+    }
+    {   // FORCE_COLD
+        start_base();
+        const int rc = load(fx_swap_base, 1);
+        check(rc == 0, "FORCE_COLD reload: rc 0");
+        check(gi("a") == 1, "FORCE_COLD reload: a == 1 after zero ticks");
+        check(ec_stat(0) == 0, "FORCE_COLD reload: ec_stat(0) == 0");
+    }
+    {   // ec_reset restores the initial globals image without recompiling
+        start_base();
+        const int builds = ec_stat(10);
+        const int rc = ec_reset();
+        check(rc == 0 && gi("a") == 1 && ec_stat(0) == 0, "ec_reset: rc 0, a back to 1, frame 0");
+        check(ec_stat(10) == builds + 1, "ec_reset counts as a build");
+        int64_t u = -1;
+        check(dbg::read_global_field_i64("qs", 0, &u) && u == 0, "ec_reset: qs[0].u == 0");
+    }
+}
+
+struct ErrCase { const char* file; const char* kind; int line; const char* msg; };
+
+static void sec_errors() {
+    section(9, "compile-error fixtures");
+    static const ErrCase cases[] = {
+        {"err_lex.ember", "lex", 3, "unescaped newline"},
+        {"err_parse.ember", "parse", 3, "expected ';'"},
+        {"err_unknown_fn.ember", "sema", 4, "unknown function"},
+        {"err_arity.ember", "sema", 4, "expects 1 args"},
+        {"err_two_tick.ember", "load", 4, "more than one @on_tick function"},
+        {"err_reload_param.ember", "load", 2, "cannot be called by the host"},
+        {"err_link.ember", "load", 1, "link is not available in the console"},
+        {"err_import.ember", "parse", 1, ""},
+        {"err_fstring.ember", "sema", 4, "string_"},
+    };
+    for (const ErrCase& c : cases) {
+        cold_start_defaults();
+        check(load(fx_swap_base, 1) == 0, std::string(c.file) + ": base loads");
+        for (int i = 0; i < 3; ++i) ec_tick(0);
+        const int a_before = int(gi("a"));
+        const int builds = ec_stat(10);
+        const std::string src = fixture(c.file);
+        const int rc = load(src, 0);
+        const auto d = diag();
+        check(rc == -1, std::string(c.file) + ": load returns -1 (got " + std::to_string(rc) + ")");
+        check(!d.empty() && d[0].kind == c.kind, std::string(c.file) + ": first record kind is " + c.kind + (d.empty() ? "" : " (got " + d[0].kind + ")"));
+        check(!d.empty() && d[0].line == c.line, std::string(c.file) + ": first record line is " + std::to_string(c.line) + (d.empty() ? "" : " (got " + std::to_string(d[0].line) + ")"));
+        if (std::string(c.kind) != "load") check(!d.empty() && d[0].col > 0, std::string(c.file) + ": col > 0");
+        bool has_msg = false;
+        for (const Rec& r : d) has_msg = has_msg || contains(r.msg, c.msg);
+        check(has_msg, std::string(c.file) + ": a record mentions '" + c.msg + "'");
+        check(ec_stat(6) == -1, std::string(c.file) + ": ec_stat(6) == -1");
+        // the old program keeps running
+        check(ec_stat(4) == 0 && ec_stat(10) == builds, std::string(c.file) + ": status RUNNING, same build");
+        check(ec_tick(0) == 0 && ec_stat(0) == 4 && gi("a") == a_before + 1, std::string(c.file) + ": the previous program keeps ticking");
+    }
+    {   // 300,000-byte source: ec_src_buffer refuses it; the core's own check reports it
+        check(ec_src_buffer(300000) == nullptr, "ec_src_buffer(300000) returns 0");
+        cold_start_defaults();
+        check(load(fx_swap_base, 1) == 0, "base loads");
+        std::string big = "// ";
+        big.append(300000 - big.size() - 1, 'x');
+        big += "\n";
+        const int rc = dbg::load_source(big.data(), big.size(), 0);
+        const auto d = diag();
+        check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == 0 && contains(d[0].msg, "source too large"),
+              "300,000-byte source: load record at line 0 'source too large'");
+        check(contains(d.empty() ? "" : d[0].msg, "300000") && contains(d.empty() ? "" : d[0].msg, "262144"), "the message names the size and the cap");
+        check(ec_tick(0) == 0, "the previous program keeps ticking");
+    }
+    {   // 262144 bytes is accepted by the buffer (and compiles: it is a comment plus a tick function)
+        std::string ok = "@on_tick\nfn tick() {\n}\n// ";
+        ok.append(262144 - ok.size() - 1, 'y');
+        ok += "\n";
+        check(ok.size() == 262144, "source of exactly 262144 bytes built");
+        check(load(ok, 1) == 0, "a 262144-byte source loads");
+    }
+    {   // up to 50 error records, then one overflow record
+        std::string many = "@on_tick\nfn tick() {\n";
+        for (int i = 0; i < 80; ++i) many += "    nope" + std::to_string(i) + "();\n";
+        many += "}\n";
+        cold_start_defaults();
+        const int rc = load(many, 1);
+        const auto d = diag();
+        check(rc == -1 && d.size() == 51, "80 errors: 50 records plus one overflow record (got " + std::to_string(d.size()) + ")");
+        check(!d.empty() && d.back().kind == "load" && d.back().line == 0 && contains(d.back().msg, "30 more errors"), "overflow record '(30 more errors)'");
+    }
+}
+
+static void sec_traps() {
+    section(10, "trap fixtures");
+    {   // out-of-bounds index on a known line
+        cold_start_defaults();
+        const std::string s = fixture("trap_oob.ember");
+        const int line = line_of(s, "a[i] = 1;");
+        check(load(s, 1) == 0, "trap_oob loads");
+        check(ec_tick(0) == 0 && ec_tick(0) == 0, "ticks 1 and 2 are fine");
+        const int rc = ec_tick(0);
+        check(rc == 1, "tick 3 traps (rc " + std::to_string(rc) + ")");
+        const auto d = diag();
+        int traps = 0;
+        for (const Rec& r : d)
+            if (r.kind == "trap") {
+                ++traps;
+                check(r.line == line && line > 0, "the trap record is on line " + std::to_string(line) + " (got " + std::to_string(r.line) + ")");
+                check(r.col > 0 && contains(r.msg, "@on_tick") && contains(r.msg, "bounds"), "trap record names the phase and reason: " + r.msg);
+            }
+        check(traps == 1, "exactly one trap record");
+        check(ec_stat(11) == line, "ec_stat(11) is the trap line");
+        check(ec_stat(12) == 3 && ec_stat(4) == 1, "ec_stat(12) == 3 and status TRAPPED");
+        check(ec_tick(0) == 1, "the next tick returns 1");
+        check(count_kind(diag(), "trap") == 1, "no new trap record");
+        check(ec_resume() == 0 && ec_stat(4) == 0 && count_kind(diag(), "trap") == 0, "ec_resume clears the trap and its record");
+        check(ec_tick(0) == 0, "ticking again after ec_resume (frame 4)");
+        // load a fixed source after a tick trap
+        cold_start_defaults();
+        load(s, 1);
+        ec_tick(0); ec_tick(0); ec_tick(0);
+        check(ec_stat(4) == 1, "trapped again");
+        const int fx = load(fixture("trap_oob_fixed.ember"), 0);
+        check(fx == 1 && ec_stat(4) == 0, "a fixed source after a tick trap gives rc 1 and status 0");
+        check(ec_tick(0) == 0 && count_kind(diag(), "trap") == 0, "and ticks");
+    }
+    {   // runaway loop
+        cold_start_defaults();
+        check(load(fixture("trap_loop.ember"), 1) == 0, "trap_loop loads");
+        const auto t0 = std::chrono::steady_clock::now();
+        const int rc = ec_tick(0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        check(rc == 1, "while(true) traps");
+        const auto d = diag();
+        bool found = false;
+        for (const Rec& r : d) found = found || (r.kind == "trap" && contains(r.msg, "budget exceeded"));
+        check(found, "trap message says budget exceeded");
+        for (const Rec& r : d)
+            if (r.kind == "trap") check(r.msg == "@on_tick: budget exceeded", "trap text reads the reason once (got '" + r.msg + "')");
+#ifdef __EMSCRIPTEN__
+        check(ms < 1500.0, "the budget trap takes under 1.5 s under WASM (took " + std::to_string(ms) + " ms)");
+#else
+        check(ms < 200.0, "the budget trap takes under 200 ms (took " + std::to_string(ms) + " ms)");
+#endif
+        check(ec_stat(5) == 1000000 && ec_stat(1) >= 999000, "the whole 1,000,000-unit budget was used");
+        check(ec_tick(0) == 1 && count_kind(diag(), "trap") == 1, "ticking stops after the trap");
+    }
+    {   // unbounded recursion
+        cold_start_defaults();
+        check(load(fixture("trap_recursion.ember"), 1) == 0, "trap_recursion loads");
+        check(ec_tick(0) == 1, "unbounded recursion traps");
+        bool found = false;
+        for (const Rec& r : diag()) found = found || (r.kind == "trap" && contains(r.msg, "stack overflow"));
+        check(found, "trap message says stack overflow");
+        ec_set_limits(0, 0, 8);   // shallower depth limit applies to the next call
+        ec_resume();
+        check(ec_tick(0) == 1, "still traps with max depth 8");
+#ifndef __EMSCRIPTEN__
+        // depth 1024 is the largest the limit can be set to; a browser's native stack may not hold that many
+        // interpreted levels (the page keeps the default 256), so this runs natively only
+        ec_set_limits(0, 0, 100000);   // clamped to 1024
+        ec_resume();
+        check(ec_tick(0) == 1, "still traps with a clamped max depth");
+#endif
+        ec_set_limits(0, 0, 256);
+    }
+    {   // native work is charged to the budget
+        cold_start_defaults();
+        check(load(fixture("trap_rect.ember"), 1) == 0, "trap_rect loads");
+        check(ec_tick(0) == 1, "an unbounded rect(0,0,160,144) loop traps");
+        bool found = false;
+        for (const Rec& r : diag()) found = found || (r.kind == "trap" && contains(r.msg, "work charged by native 'rect'"));
+        check(found, "trap message names native 'rect'");
+        check(fb_all_valid(), "the framebuffer is still valid after the trap");
+    }
+    {   // trap in @entry
+        cold_start_defaults();
+        const std::string s = fixture("trap_entry.ember");
+        const int rc = load(s, 1);
+        check(rc == -2, "a trap in @entry gives load -2 (got " + std::to_string(rc) + ")");
+        check(ec_stat(12) == 1 && ec_stat(4) == 1, "phase 1, status TRAPPED");
+        check(ec_stat(11) == line_of(s, "a[i] = 1;"), "the entry trap line");
+        check(ec_resume() == 1 && ec_stat(4) == 1, "ec_resume keeps status 1 after an @entry trap");
+        check(ec_tick(0) == 1, "ticks return 1");
+        // a load after an @entry trap is always a cold start
+        const int rc2 = load(fixture("swap_base.ember"), 0);
+        check(rc2 == 0 && ec_stat(4) == 0, "a load after an @entry trap is FRESH and clears the trap");
+    }
+    {   // declined @entry
+        cold_start_defaults();
+        const std::string s = fixture("decline_entry.ember");
+        const int rc = load(s, 1);
+        check(rc == -2, "@entry returning 0 gives -2 (got " + std::to_string(rc) + ")");
+        check(ec_stat(4) == 2 && ec_stat(12) == 0, "status IDLE, ec_stat(12) == 0");
+        const auto d = diag();
+        check(error_count(d) == 0, "no blocking record");
+        int warns = 0;
+        for (const Rec& r : d)
+            if (r.kind == "warn" && contains(r.msg, "declined to start")) {
+                ++warns;
+                check(r.line == line_of(s, "fn boot") && r.col > 0, "the warn record is at the entry's line");
+            }
+        check(warns == 1 && d.size() == 1, "exactly one warn record");
+        check(ec_tick(0) == 2, "ticking an idle program returns 2");
+    }
+    {   // trap in @on_reload
+        cold_start_defaults();
+        check(load(fixture("trap_reload.ember"), 1) == 0, "trap_reload loads");
+        ec_tick(0);
+        const int rc = load(fixture("trap_reload.ember"), 0);
+        check(rc == -2, "a trap in @on_reload gives -2 (got " + std::to_string(rc) + ")");
+        check(ec_stat(12) == 2 && ec_stat(4) == 1, "phase 2, status TRAPPED");
+        check(ec_resume() == 0 && ec_stat(12) == 0, "ec_resume recovers");
+        check(ec_tick(0) == 0, "ticks again");
+        // a fixed source loads PRESERVED after a trapped reload
+        check(load(fixture("trap_reload.ember"), 0) == -2, "trap again");
+        check(load(fixture("trap_reload_fixed.ember"), 0) == 1 && ec_stat(4) == 0, "a fixed @on_reload loads rc 1, status 0");
+    }
+    {   // ec_reset after a trap
+        cold_start_defaults();
+        load(fixture("trap_oob.ember"), 1);
+        ec_tick(0); ec_tick(0); ec_tick(0);
+        check(ec_stat(4) == 1, "trapped");
+        check(ec_reset() == 0 && ec_stat(4) == 0 && ec_stat(0) == 0, "ec_reset clears a tick trap and restarts");
+        check(count_kind(diag(), "trap") == 0, "no trap records after reset");
+    }
+}
+
+struct SandboxCase { const char* stmt; const char* fn; };
+
+static void sec_sandbox() {
+    section(11, "sandbox");
+    static const SandboxCase cases[] = {
+        {"print_i64(1);", "print_i64"},
+        {"file_read_bytes(\"x\");", "file_read_bytes"},
+        {"let s: string = string_from_slice(\"a\");", "string_from_slice"},
+        {"let h: i64 = array_new(8, 1);", "array_new"},
+        {"gc_collect();", "gc_collect"},
+        {"thread_spawn();", "thread_spawn"},
+        {"register_routine(&f, 0);", "register_routine"},
+    };
+    for (const SandboxCase& c : cases) {
+        const std::string src = std::string("fn f() {\n}\n@on_tick\nfn tick() {\n    ") + c.stmt + "\n}\n";
+        cold_start_defaults();
+        const int rc = load(src, 1);
+        const auto d = diag();
+        check(rc == -1, std::string(c.fn) + ": rejected (rc " + std::to_string(rc) + ")");
+        bool found = false;
+        for (const Rec& r : d)
+            if (r.kind == "sema" && contains(r.msg, (std::string("unknown function '") + c.fn + "'").c_str())) {
+                found = true;
+                check(r.line == 5, std::string(c.fn) + ": reported at the call's line (got " + std::to_string(r.line) + ")");
+            }
+        check(found, std::string(c.fn) + ": a sema record names it as an unknown function");
+    }
+    {   // coroutines
+        cold_start_defaults();
+        const std::string s = fixture("err_yield.ember");
+        const int rc = load(s, 1);
+        const auto d = diag();
+        check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == line_of(s, "fn gen") &&
+                  contains(d[0].msg, "coroutines are not available on the console"),
+              "err_yield: load record at gen's line");
+    }
+    {
+        cold_start_defaults();
+        const int rc = load(fixture("err_reload_param.ember"), 1);
+        const auto d = diag();
+        check(rc == -1 && !d.empty() &&
+                  contains(d[0].msg, "@on_reload function 'r' cannot be called by the host: takes 1 parameter(s), expected 0"),
+              "err_reload_param message per 2.14");
+    }
+    {   // a NUL byte in the source never reaches the diagnostics text
+        cold_start_defaults();
+        const std::string nul = std::string("@on_tick\nfn tick() {\n    cls(1);\n") + std::string(1, '\0') + " oops(;\n";
+        const int rc = load(nul, 1);
+        check(rc == -1, "a source with a NUL byte is rejected");
+        check(size_t(ec_diag_len()) == std::strlen(ec_diag_ptr()), "diag text contains no NUL");
+    }
+    {   // a string global cannot allocate: a clean error, not a crash
+        cold_start_defaults();
+        const int rc = load("global s: string = \"hi\";\n@on_tick\nfn tick() {\n}\n", 1);
+        check(rc == -1 && !diag().empty() && diag()[0].kind == "sema", "a string global is a clean sema error (rc " + std::to_string(rc) + ")");
+    }
+    {   // a near-1 MiB globals block (the largest the 262,144-byte source cap allows) loads and runs
+        std::string big = "global big: i64[130000] = [";
+        for (int i = 0; i < 129999; ++i) big += "0,";
+        big += "0];\n@on_tick\nfn tick() {\n    big[5] += 1;\n}\n";
+        cold_start_defaults();
+        const int rc = load(big, 1);
+        check(rc == 0, "a 1,040,000-byte globals block loads (rc " + std::to_string(rc) + ")");
+        check(ec_tick(0) == 0, "and ticks cleanly");
+        { int64_t bv = 0; check(dbg::read_global_field_i64("big", 40, &bv) && bv == 1, "big[5] == 1 after one tick"); }
+        // sema rejects an initializer of the wrong length before the 1 MiB globals cap (defense in depth) can matter
+        check(load("global big: i64[200000] = [0];\n@on_tick\nfn tick() {\n}\n", 1) == -1, "a short initializer for a huge array is a sema error");
+    }
+    {   // no functions
+        cold_start_defaults();
+        const int rc = load("// nothing here\n", 1);
+        const auto d = diag();
+        check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == 1 && d[0].col == 1 &&
+                  contains(d[0].msg, "no functions in the cart"),
+              "an empty cart: 'no functions in the cart' at 1:1");
+        check(load("", 1) == -1, "a zero-byte source is a clean compile error");
+        check(contains(diag().empty() ? "" : diag()[0].msg, "no functions"), "and says so");
+    }
+    {   // no @on_tick: warn + IDLE
+        cold_start_defaults();
+        const int rc = load("fn helper() -> i64 { return 1; }\n", 1);
+        const auto d = diag();
+        check(rc == 0 && ec_stat(4) == 2, "no @on_tick: loads, status IDLE");
+        check(count_kind(d, "warn") == 1 && d[0].line == 0 && contains(d[0].msg, "no @on_tick function"), "the missing-@on_tick warn record");
+        check(ec_tick(0) == 2, "IDLE tick returns 2");
+    }
+    {   // an @entry-only cart can draw a still picture
+        cold_start_defaults();
+        const int rc = load("@entry\nfn boot() {\n    cls(2);\n    color(12);\n    rect(10, 10, 20, 20);\n}\n", 1);
+        check(rc == 0 && ec_stat(4) == 2, "@entry-only cart loads, IDLE");
+        check(ec_framebuffer()[10 * 160 + 10] == 12 && ec_framebuffer()[0] == 2, "and drew its picture");
+    }
+}
+
+static void sec_device() {
+    section(12, "device probe");
+    cold_start_defaults();
+    const int rc = load(fixture("device_probe.ember"), 1);
+    check(rc == 0, "device_probe loads (rc " + std::to_string(rc) + ")");
+    const int32_t* s = ec_saves();
+    check(s[0] == 78, "textscale(2); textw(\"LAST EMBER\") == 78 (got " + std::to_string(s[0]) + ")");
+    check(s[1] == 2147483647, "save(1, 5000000000) stores 2147483647 (got " + std::to_string(s[1]) + ")");
+    check(s[2] == 24, "cursor(0,0); numz(42, 6) == 24 (got " + std::to_string(s[2]) + ")");
+    check(s[3] == 8, "cursor(0,0); text(\"HI\") == 8 (got " + std::to_string(s[3]) + ")");
+    check(s[4] == 63, "sprite results: ok, indented ok, ragged/'g'/33 columns/id 64 rejected (mask " + std::to_string(s[4]) + ")");
+    check((s[5] & 255) == 7, "after color(7); rect(-5,-5,400,400) pget(159,143) == 7");
+    check((s[5] >> 8) == 12, "pal(7, 12) then pset stores 12");
+    check(s[6] == 7, "rnd(0) == 0, rnd(1) == 0 and the wild-argument calls returned (mask " + std::to_string(s[6]) + ")");
+    check(s[7] == 0, "slot 7 untouched");
+    {
+        bool mid_zero = true;
+        for (int i = 8; i < 63; ++i) mid_zero = mid_zero && s[i] == 0;
+        check(mid_zero, "save(64, 1) and save(-1, 1) are ignored: slots 8..62 read 0");
+        check(s[63] == 7, "save(63, load(64) + 7): slot 63 is writable and load(64) == 0 (got " + std::to_string(s[63]) + ")");
+        check(ec_save_count() == 64 && ember::console::kSaveSlots == 64, "ec_save_count() == 64");
+    }
+    check(ec_saves_dirty() == 1 && ec_saves_dirty() == 0, "ec_saves_dirty is 1 once, then 0");
+    const std::string log(ec_log_ptr(), size_t(ec_log_len()));
+    int lines = 0;
+    for (char c : log) lines += c == '\n' ? 1 : 0;
+    check(lines == 4, "four sprite rejections each added one log line (got " + std::to_string(lines) + ")");
+    check(contains(log, "row 2 has 3 px, expected 2") && contains(log, "bad char 'g' (use 0-9 a-f or .)") &&
+              contains(log, "id 64 out of range 0..63") && contains(log, "wider than 32"),
+          "the sprite log lines use the pinned wording");
+    ec_log_clear();
+    check(ec_log_len() == 0, "ec_log_clear empties the log");
+    check(fb_all_valid(), "framebuffer bytes <= 15 after the wild draw calls");
+    // 40 tone calls in one tick queue exactly 32 records, every field in range
+    check(ec_tick(0) == 0, "tick with 40 tone calls");
+    check(ec_audio_count() == 32, "exactly 32 audio records (got " + std::to_string(ec_audio_count()) + ")");
+    const int32_t* a = ec_audio_ptr();
+    bool in_range = true;
+    for (int i = 0; i < ec_audio_count(); ++i) {
+        const int32_t* e = a + i * 5;
+        if (e[0] < 0 || e[0] > 4 || e[1] < 20 || e[1] > 20000 || e[2] < 20 || e[2] > 20000 || e[3] < 1 || e[3] > 2000 || e[4] < 0 || e[4] > 15)
+            in_range = false;
+    }
+    check(in_range, "every audio field is in range");
+    check(a[0] == 0 && a[1] == 20 && a[2] == 20000 && a[3] == 2000 && a[4] == 15, "tone/voice clamps: wave 0, 20..20000 Hz, 2000 ms, volume 15");
+    check(ec_tick(0) == 0 && ec_audio_count() == 32, "the queue is cleared and refilled every tick");
+    // the queue is cleared by ec_load and ec_reset as well
+    load(fixture("swap_base.ember"), 1);
+    check(ec_audio_count() == 0, "ec_load clears the audio queue");
+    // a trace-heavy cart fills the log once with [log full]
+    cold_start_defaults();
+    std::string many = "@on_tick\nfn tick() {\n    let mut i: i64 = 0;\n    while (i < 400) {\n        trace(\"a line of trace output that is rather long, long enough to fill the buffer sooner\");\n        i += 1;\n    }\n}\n";
+    check(load(many, 1) == 0, "trace flood cart loads");
+    ec_log_clear();
+    ec_tick(0);
+    ec_tick(0);
+    const std::string fl(ec_log_ptr(), size_t(ec_log_len()));
+    check(ec_log_len() <= 8192 && ec_log_len() > 7000, "the log buffer is capped at 8192 bytes (got " + std::to_string(ec_log_len()) + ")");
+    size_t full = 0, at = 0;
+    while ((at = fl.find("[log full]\n", at)) != std::string::npos) { ++full; at += 1; }
+    check(full == 1 && fl.size() >= 11 && fl.compare(fl.size() - 11, 11, "[log full]\n") == 0, "'[log full]' appears once, at the end");
+    ec_log_clear();
+    ec_tick(0);
+    check(ec_log_len() > 0, "after ec_log_clear logging resumes");
+    // tracing control bytes and long lines
+    cold_start_defaults();
+    check(load("@on_tick\nfn tick() {\n    trace(\"tab\\there\\r\\nx\");\n    tracen(0 - 7);\n}\n", 1) == 0, "trace control bytes cart loads");
+    ec_log_clear();
+    ec_tick(0);
+    const std::string cl(ec_log_ptr(), size_t(ec_log_len()));
+    check(cl.find('\t') == std::string::npos && cl.find('\r') == std::string::npos, "tabs and CR in a trace line become spaces");
+    check(contains(cl, "-7\n"), "tracen logs the decimal value");
+}
+
+static void sec_input() {
+    section(13, "input");
+    cold_start_defaults();
+    check(load(fixture("input_probe.ember"), 1) == 0, "input_probe loads");
+    const int seq[4] = {16, 16, 0, 16};
+    for (int t = 0; t < 4; ++t) check(ec_tick(seq[t]) == 0, "tick");
+    check(ec_saves()[0] == 9, "btnp(4) is true exactly on ticks 1 and 4 (mask " + std::to_string(ec_saves()[0]) + ")");
+    check(ec_saves()[1] == 11, "btn(4) is held on ticks 1, 2 and 4 (mask " + std::to_string(ec_saves()[1]) + ")");
+    check(ec_saves()[2] == 0, "btn/btnp outside 0..7 are false");
+    // only the low 8 bits are latched
+    cold_start_defaults();
+    load(fixture("input_probe.ember"), 1);
+    ec_tick(0x100 | 16);
+    check(ec_saves()[0] == 1, "tick latches buttons & 0xFF");
+}
+
+static void sec_lambda() {
+    section(14, "no GC needed");
+    cold_start_defaults();
+    check(load(fixture("lambda.ember"), 1) == 0, "lambda fixture loads");
+    bool ok = true;
+    for (int i = 0; i < 10; ++i) ok = ok && ec_tick(0) == 0;
+    check(ok, "10 ticks with a local lambda and an &fn handle call, no trap");
+    check(gi("total") == 225, "the lambda computed the expected total (got " + std::to_string(gi("total")) + ")");
+}
+
+static void sec_math() {
+    section(15, "ext_math smoke");
+    cold_start_defaults();
+    const int rc = load(fixture("ext_math_all.ember"), 1);
+    check(rc == 0, "ext_math_all loads (rc " + std::to_string(rc) + ")");
+    if (rc != 0) for (const Rec& r : diag()) std::printf("  %s %d:%d %s\n", r.kind.c_str(), r.line, r.col, r.msg.c_str());
+    bool ok = true;
+    for (int i = 0; i < 3; ++i) ok = ok && ec_tick(0) == 0;
+    check(ok, "every ext_math native called once, no trap");
+    check(gi("acc") != -123456789 && gi("acc") > 0, "the accumulated result is positive (got " + std::to_string(gi("acc")) + ")");
+}
+
+static void sec_abi() {
+    section(17, "ABI bounds");
+    check(ec_abi_version() == 1 && ec_width() == 160 && ec_height() == 144, "version 1, 160 x 144");
+    check(ec_src_buffer(-1) == nullptr, "ec_src_buffer(-1) is null");
+    check(ec_src_buffer(262145) == nullptr, "ec_src_buffer(262145) is null");
+    check(ec_src_buffer(0) != nullptr, "ec_src_buffer(0) is not null");
+    check(ec_src_buffer(262144) != nullptr, "ec_src_buffer(262144) is not null");
+    cold_start_defaults();
+    check(load(fx_swap_base, 1) == 0, "base loads");
+    char* p = ec_src_buffer(16);
+    check(p != nullptr, "ec_src_buffer(16)");
+    check(ec_load(17, 0) == -1 && !diag().empty() && diag()[0].kind == "load" && contains(diag()[0].msg, "bad source length"),
+          "ec_load(len > buffer) gives -1 with 'bad source length'");
+    check(ec_load(-1, 0) == -1, "ec_load(-1) gives -1");
+    check(ec_tick(0) == 0, "the program is unharmed");
+    p = ec_src_buffer(0);
+    check(p != nullptr && ec_load(0, 0) == -1 && contains(diag().empty() ? "" : diag()[0].msg, "no functions"),
+          "an emptied editor loads and reports 'no functions in the cart'");
+    check(ec_cart_name_ptr(-1)[0] == 0 && ec_cart_name_len(-1) == 0 && ec_cart_src_len(-1) == 0 && ec_cart_src_ptr(-1)[0] == 0,
+          "ec_cart_* with index -1: empty");
+    check(ec_cart_name_ptr(3)[0] == 0 && ec_cart_name_len(3) == 0 && ec_cart_src_len(3) == 0 && ec_cart_src_ptr(3)[0] == 0,
+          "ec_cart_* with index 3: empty");
+    check(ec_cart_name_len(1000000) == 0 && ec_cart_src_len(0x7fffffff) == 0 && ec_cart_name_len(-0x7fffffff) == 0,
+          "ec_cart_* with huge indices: empty");
+    check(ec_stat(-1) == 0 && ec_stat(14) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
+    ec_set_limits(-5, 0, -1);
+    check(ec_stat(5) == 1000000, "ec_set_limits keeps a value <= 0");
+    ec_set_limits(1234, 0, 0);
+    check(ec_stat(5) == 1234, "ec_set_limits changes the tick budget");
+    ec_set_limits(0x7fffffff, 0, 0);
+    check(ec_stat(5) == 0x7fffffff, "a large tick budget is accepted");
+    ec_set_limits(1000000, 10000000, 256);
+    const uint8_t* pal = ec_palette_rgba();
+    static const uint8_t kPal[16][3] = {{0x0b,0x0e,0x14},{0x15,0x1b,0x27},{0x21,0x2a,0x3a},{0x32,0x3e,0x53},{0x4b,0x5a,0x70},
+        {0x71,0x81,0x9a},{0xa5,0xb2,0xc4},{0xdd,0xe5,0xee},{0x3e,0x13,0x16},{0x8e,0x1d,0x19},{0xd4,0x40,0x1c},{0xf4,0x7b,0x1b},
+        {0xff,0xb5,0x3d},{0xff,0xe3,0x8b},{0xff,0xf8,0xe7},{0x4b,0x9b,0xc9}};
+    bool pal_ok = true;
+    for (int i = 0; i < 16; ++i)
+        pal_ok = pal_ok && pal[4 * i] == kPal[i][0] && pal[4 * i + 1] == kPal[i][1] && pal[4 * i + 2] == kPal[i][2] && pal[4 * i + 3] == 255;
+    check(pal_ok, "the palette bytes equal 2.2");
+    // seeds: the same seed gives the same first frame; a different seed differs
+    const std::string probe = "@on_tick\nfn tick() {\n    cls(0);\n    let mut i: i64 = 0;\n    while (i < 200) { color(1 + rnd(14)); pset(rnd(160), rnd(144), 1 + rnd(14)); i += 1; }\n}\n";
+    auto frame_for = [&](int seed) {
+        ec_set_seed(seed);
+        load(probe, 1);
+        ec_tick(0);
+        return fnv_fb();
+    };
+    const uint32_t f1 = frame_for(12345), f2 = frame_for(12345), f3 = frame_for(54321);
+    check(f1 == f2 && f1 != f3, "ec_set_seed: same seed same frame, different seed different frame");
+    ec_set_seed(0);
+    load(probe, 1);
+    ec_tick(0);
+    check(ec_stat(4) == 0, "seed 0 falls back to 0x12345678");
+    ec_set_seed(0xC0FFEE);
+}
+
+// ------------------------------------------------------------------ HOMEFIRE sections 18-25 (plan_CART2_LIFESIM 5.1)
+static int64_t ga(const char* name, int i) {
+    int64_t v = -123456789;
+    if (!dbg::read_global_field_i64(name, int64_t(8) * i, &v)) return -123456789;
+    return v;
+}
+static std::string hx(uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%08x", v); return b; }
+static std::string num(int64_t v) { return std::to_string((long long)v); }
+
+static std::vector<int64_t> save_words() {
+    const size_t n_slots = size_t(ember::console::kSaveSlots);
+    std::vector<int64_t> w(n_slots);
+    const int32_t* s = ec_saves();
+    for (size_t i = 0; i < w.size(); ++i) w[i] = s[i];
+    return w;
+}
+static const std::vector<int64_t>& new_game_words() {   // 2.9
+    static std::vector<int64_t> w;
+    if (w.empty()) {
+        w.assign(64, 0);
+        w[0] = 1212547073; w[1] = 458753; w[2] = 60; w[5] = 734823200; w[6] = 103300;
+        w[14] = 2; w[15] = 67; w[16] = 19457;
+        w[63] = 1847381472;
+    }
+    return w;
+}
+
+// The 2.8 new-game state, read from the live globals.
+static void check_new_game(const std::string& tag) {
+    auto eq = [&](const std::string& name, int64_t got, int64_t want) {
+        hcheck(got == want, tag + ": " + name + " == " + num(want) + ": got " + num(got));
+    };
+    eq("g_mode", gi("g_mode"), 1); eq("g_panel", gi("g_panel"), 0); eq("g_house", gi("g_house"), 0);
+    eq("ob_n", gi("ob_n"), 3); eq("wall_n", gi("wall_n"), 0);
+    static const int64_t k[4] = {1, 2, 0, 0}, x[4] = {0, 1, 0, 0}, y[4] = {0, 0, 3, 0}, r[4] = {0, 0, 1, 0};
+    for (int i = 0; i < 4; ++i) {
+        const std::string n = "[" + std::to_string(i) + "]";
+        eq("ob_k" + n, ga("ob_k", i), k[i]); eq("ob_x" + n, ga("ob_x", i), x[i]);
+        eq("ob_y" + n, ga("ob_y", i), y[i]); eq("ob_r" + n, ga("ob_r", i), r[i]);
+    }
+    eq("w_tx", gi("w_tx"), 2); eq("w_ty", gi("w_ty"), 2); eq("w_state", gi("w_state"), 0);
+    eq("g_cx", gi("g_cx"), 1); eq("g_cy", gi("g_cy"), 0);
+    static const int64_t need[5] = {8000, 8000, 7000, 9000, 1000};
+    for (int i = 0; i < 5; ++i) eq("need[" + std::to_string(i) + "]", ga("need", i), need[i]);
+    eq("g_beads", gi("g_beads"), 60); eq("g_xp", gi("g_xp"), 0); eq("g_level", gi("g_level"), 1);
+    eq("g_day", gi("g_day"), 1); eq("g_min", gi("g_min"), 420); eq("g_coal", gi("g_coal"), 0);
+    eq("g_hold_k", gi("g_hold_k"), -1); eq("g_auto", gi("g_auto"), 0);
+}
+static void check_words_equal(const std::string& tag, const std::vector<int64_t>& want) {
+    const std::vector<int64_t> got = save_words();
+    int bad = -1;
+    for (size_t i = 0; i < 64 && bad < 0; ++i)
+        if (got[i] != want[i]) bad = int(i);
+    hcheck(bad < 0, tag + ": save words 0..63 equal the expected words" +
+                        (bad < 0 ? "" : ": slot " + std::to_string(bad) + " want " + num(want[size_t(bad)]) + " got " + num(got[size_t(bad)])));
+}
+
+struct HomeRun {
+    bool ok = false;
+    uint32_t fnv[3] = {0, 0, 0};              // @600, @1800, @3600
+    int entry_units = 0, peak_units = 0;
+    long long sum_units = 0;
+    long audio_total = 0;
+    double us_per_tick = 0;
+    std::vector<int64_t> words;               // the 64 slots after the last tick
+    int64_t auto850 = 0, min850 = 0;
+};
+
+// Loads FORCE_COLD from cleared slots at seed 0xC0FFEE; false when it does not load.
+static bool home_start(const std::string& src, const std::string& tag) {
+    cold_start_defaults();
+    const int rc = load(src, 1);
+    const std::vector<Rec> d = diag();
+    hcheck(rc == 0, tag + ": cold load returns 0 (got " + std::to_string(rc) + ")");
+    hcheck(error_count(d) == 0, tag + ": zero error records");
+    if (rc != 0) {
+        for (const Rec& x : d) std::printf("  %s %d:%d %s\n", x.kind.c_str(), x.line, x.col, x.msg.c_str());
+        return false;
+    }
+    (void)ec_saves_dirty();
+    return true;
+}
+// One tick as the page does it: the saves flag is drained after every tick. Prints the trap record.
+static bool home_tick(int t, int mask, const std::string& tag) {
+    const int trc = ec_tick(mask);
+    (void)ec_saves_dirty();
+    if (trc == 0) return true;
+    hcheck(false, tag + ": tick " + std::to_string(t) + " returned " + std::to_string(trc));
+    for (const Rec& x : diag()) std::printf("  %s %d:%d %s\n", x.kind.c_str(), x.line, x.col, x.msg.c_str());
+    return false;
+}
+
+// Sections 18 (and the runs of 19, 20 and 21): the 2.6 `home` run to tick `last`. `checks` enables the 2.6 table.
+static HomeRun run_home(const std::string& src, int last, bool checks, const std::string& tag) {
+    HomeRun r;
+    if (!home_start(src, tag)) return r;
+    r.entry_units = ec_stat(13);
+    const std::vector<int> mask = home_script();
+    bool trapped = false, bytes_ok = true, audio_ok = true;
+    int64_t beads730 = -1;
+    long ticks = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int t = 1; t <= last; ++t) {
+        if (!home_tick(t, mask[size_t(t)], tag)) { trapped = true; break; }
+        ++ticks;
+        r.sum_units += ec_stat(1);
+        if (!fb_all_valid()) bytes_ok = false;
+        const int ac = ec_audio_count();
+        if (ac > 32 || ac < 0) audio_ok = false;
+        r.audio_total += ac;
+        if (t == 600) r.fnv[0] = fnv_fb();
+        if (t == 1800) r.fnv[1] = fnv_fb();
+        if (t == 3600) r.fnv[2] = fnv_fb();
+        if (t == 600 || t == 1800 || t == 3600)
+            hcheck(int(fnv_fb() & 0x7fffffffu) == ec_stat(3), tag + ": ec_stat(3) matches the framebuffer FNV at tick " + std::to_string(t));
+        if (!checks) continue;
+        auto eq = [&](const char* name, int64_t got, int64_t want) {
+            hcheck(got == want, tag + ": after tick " + std::to_string(t) + " " + name + " == " + num(want) + ": got " + num(got));
+        };
+        switch (t) {
+            case 31:
+                check_new_game(tag + ": after tick 31");
+                check_words_equal(tag + ": after tick 31", new_game_words());
+                break;
+            case 100: {
+                const int64_t p = gi("g_panel"), s = gi("w_state");
+                hcheck((p == 0 && s == 1) || (p == 4 && s == 5),
+                       tag + ": after tick 100 (g_panel, w_state) is (0, 1) WALK or (4, 5) CRAFT: got (" + num(p) + ", " + num(s) + ")");
+                break;
+            }
+            case 390: eq("g_panel", gi("g_panel"), 4); eq("w_state", gi("w_state"), 5); break;
+            case 650:
+                eq("g_panel", gi("g_panel"), 0);
+                hcheck(gi("g_beads") > 60, tag + ": after tick 650 g_beads > 60: got " + num(gi("g_beads")));
+                break;
+            case 710: eq("g_mode", gi("g_mode"), 2); break;
+            case 730: eq("g_panel", gi("g_panel"), 2); beads730 = gi("g_beads"); break;
+            case 750:
+                eq("g_panel", gi("g_panel"), 0); eq("g_hold_k", gi("g_hold_k"), 3); eq("ob_n", gi("ob_n"), 3);
+                hcheck(gi("g_beads") < beads730, tag + ": after tick 750 g_beads is lower than after tick 730 (" + num(beads730) + "): got " + num(gi("g_beads")));
+                break;
+            case 760:
+                eq("ob_n", gi("ob_n"), 3);
+                hcheck(ec_audio_count() >= 1, tag + ": at least one audio record queued in tick 760 (got " + std::to_string(ec_audio_count()) + ")");
+                break;
+            case 801: eq("g_cx", gi("g_cx"), 1); eq("g_cy", gi("g_cy"), 2); break;
+            case 830:
+                eq("ob_n", gi("ob_n"), 4); eq("ob_k[3]", ga("ob_k", 3), 3); eq("ob_x[3]", ga("ob_x", 3), 1);
+                eq("ob_y[3]", ga("ob_y", 3), 2); eq("ob_r[3]", ga("ob_r", 3), 0); eq("g_hold_k", gi("g_hold_k"), -1);
+                break;
+            case 850: {
+                eq("g_mode", gi("g_mode"), 1);
+                const std::vector<int64_t> w = save_words();
+                hcheck(w[17] == 2116, tag + ": after tick 850 save slot 17 == 2116 (STOOL at (1,2)): got " + num(w[17]));
+                hcheck(w[63] == checksum(w), tag + ": after tick 850 slot 63 == the checksum of slots 0..37: got " + num(w[63]) + " want " + num(checksum(w)));
+                r.auto850 = gi("g_auto");
+                r.min850 = gi("g_min");
+                break;
+            }
+            default: break;
+        }
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    if (ticks > 0) r.us_per_tick = std::chrono::duration<double, std::micro>(t1 - t0).count() / double(ticks);
+    r.peak_units = ec_stat(2);
+    r.words = save_words();
+    if (checks && !trapped && last >= 3600) {
+        hcheck(ec_stat(2) <= 500000, tag + ": ec_stat(2) <= 500000 (got " + std::to_string(r.peak_units) + ")");
+        hcheck(gi("g_coal") == 0, tag + ": after tick 3600 g_coal == 0 (got " + num(gi("g_coal")) + ")");
+        hcheck(gi("g_auto") > r.auto850, tag + ": g_auto after 3600 (" + num(gi("g_auto")) + ") > g_auto after 850 (" + num(r.auto850) + ")");
+        hcheck(gi("g_min") != r.min850, tag + ": g_min after 3600 (" + num(gi("g_min")) + ") != g_min after 850 (" + num(r.min850) + ")");
+        hcheck(bytes_ok, tag + ": every framebuffer byte <= 15");
+        hcheck(audio_ok, tag + ": every tick's audio count <= 32");
+        hcheck(r.audio_total >= 3, tag + ": total audio events >= 3 (got " + std::to_string(r.audio_total) + ")");
+    }
+    r.ok = !trapped;
+    return r;
+}
+
+struct HomeSnap {
+    int64_t beads = 0, ob_n = 0, ob_k[24] = {}, need[5] = {};
+};
+static HomeSnap snap_home() {
+    HomeSnap s;
+    s.beads = gi("g_beads");
+    s.ob_n = gi("ob_n");
+    for (int i = 0; i < 24; ++i) s.ob_k[i] = ga("ob_k", i);
+    for (int i = 0; i < 5; ++i) s.need[i] = ga("need", i);
+    return s;
+}
+
+static void sec_home(const std::string& src, HomeRun* out) {
+    HomeGate gate;
+    section(18, "HOMEFIRE home run");
+    HomeRun a = run_home(src, 3600, true, "home");
+    *out = a;
+    section(19, "HOMEFIRE determinism");
+    const HomeRun b = run_home(src, 3600, false, "home rerun");
+    hcheck(a.ok && b.ok, "determinism: two identical home runs completed");
+    for (int i = 0; i < 3; ++i)
+        hcheck(a.fnv[i] == b.fnv[i], "determinism: second run FNV #" + std::to_string(i) + " matches the first (" + hx(a.fnv[i]) + " vs " + hx(b.fnv[i]) + ")");
+
+    section(20, "HOMEFIRE hot swap keeps the house");
+    if (home_start(src, "swap")) {
+        const std::vector<int> mask = home_script();
+        bool ok = true;
+        for (int t = 1; t <= 2000 && ok; ++t) ok = home_tick(t, mask[size_t(t)], "swap");
+        const HomeSnap before = snap_home();
+        (void)ec_saves_dirty();
+        const int rc = load(src, 0);
+        hcheck(rc == 1, "swap: identical source returns 1 PRESERVED (got " + std::to_string(rc) + ")");
+        hcheck(ec_stat(7) == dbg::mutable_global_count(), "swap: ec_stat(7) == mutable_global_count (" + std::to_string(ec_stat(7)) + " vs " + std::to_string(dbg::mutable_global_count()) + ")");
+        hcheck(ec_stat(8) == 0 && ec_stat(9) == 0, "swap: ec_stat(8) == 0 and ec_stat(9) == 0 (got " + std::to_string(ec_stat(8)) + "/" + std::to_string(ec_stat(9)) + ")");
+        const HomeSnap after = snap_home();
+        bool same = before.beads == after.beads && before.ob_n == after.ob_n;
+        for (int i = 0; i < 24 && i < before.ob_n; ++i) same = same && before.ob_k[i] == after.ob_k[i];
+        for (int i = 0; i < 5; ++i) same = same && before.need[i] == after.need[i];
+        hcheck(same, "swap: ob_n, ob_k[0..ob_n), g_beads and need[0..5) are unchanged by the swap");
+        for (int t = 2001; t <= 3600 && ok; ++t) ok = home_tick(t, mask[size_t(t)], "swap");
+        hcheck(ok && fnv_fb() == a.fnv[2], "swap: the tick-3600 FNV equals section 18's (" + hx(fnv_fb()) + " vs " + hx(a.fnv[2]) + ")");
+    }
+
+    section(21, "HOMEFIRE restore");
+    std::vector<int64_t> words;
+    {
+        const HomeRun c = run_home(src, 3600, false, "restore");
+        words = c.words;
+        (void)ec_saves_dirty();
+        const int rc = ec_reset();
+        hcheck(rc == 0, "restore: ec_reset returns 0 (got " + std::to_string(rc) + ")");
+        hcheck(save_words() == words, "restore: the 64 save words are unchanged by ec_reset");
+        hcheck(ec_saves_dirty() == 0, "restore: ec_saves_dirty() == 0 after @entry");
+        hcheck(gi("g_mode") == 0 && gi("g_has_save") == 1, "restore: g_mode == 0 and g_has_save == 1 (got " + num(gi("g_mode")) + "/" + num(gi("g_has_save")) + ")");
+        const SaveView v = decode_save(words);
+        hcheck(v.valid, "restore: the snapshot is a valid 2.9 save (magic and checksum)");
+        auto eq = [&](const std::string& name, int64_t got, int64_t want) {
+            hcheck(got == want, "restore: " + name + " == " + num(want) + " (decode_save): got " + num(got));
+        };
+        eq("g_beads", gi("g_beads"), v.beads); eq("g_xp", gi("g_xp"), v.xp); eq("g_day", gi("g_day"), v.day);
+        eq("g_house", gi("g_house"), v.house);
+        for (int i = 0; i < 5; ++i) eq("need[" + std::to_string(i) + "]", ga("need", i), v.need[i]);
+        eq("ob_n", gi("ob_n"), v.ob_n); eq("wall_n", gi("wall_n"), v.wall_n);
+        bool arrays = true;
+        for (int i = 0; i < 24; ++i)
+            arrays = arrays && ga("ob_k", i) == (i < v.ob_n ? v.ob_k[i] : 0) && ga("ob_x", i) == (i < v.ob_n ? v.ob_x[i] : 0) &&
+                     ga("ob_y", i) == (i < v.ob_n ? v.ob_y[i] : 0) && ga("ob_r", i) == (i < v.ob_n ? v.ob_r[i] : 0);
+        for (int i = 0; i < 6; ++i)
+            arrays = arrays && ga("wall_k", i) == (i < v.wall_n ? v.wall_k[i] : 0) && ga("wall_s", i) == (i < v.wall_n ? v.wall_s[i] : 0);
+        hcheck(arrays, "restore: every ob_k/ob_x/ob_y/ob_r and wall_k/wall_s entry equals decode_save(words)");
+        // CONTINUE: 30 ticks with A at tick 10
+        const int64_t ob_n = gi("ob_n");
+        for (int t = 1; t <= 30; ++t) home_tick(t, t == 10 ? 16 : 0, "restore");
+        hcheck(gi("g_mode") == 1 && gi("ob_n") == ob_n, "restore: A on TITLE continues: g_mode == 1 and ob_n unchanged (got " + num(gi("g_mode")) + "/" + num(gi("ob_n")) + ")");
+        // START OVER: B at 10, UP at 30, A at 50 on a fresh ec_reset
+        (void)ec_saves_dirty();
+        hcheck(ec_reset() == 0, "restore: second ec_reset returns 0");
+        for (int t = 1; t <= 50; ++t) {
+            const int m = t == 10 ? 32 : (t == 30 ? 4 : (t == 50 ? 16 : 0));
+            home_tick(t, m, "restore");
+        }
+        check_new_game("start over: after tick 50");
+        check_words_equal("start over: after tick 50", new_game_words());
+    }
+
+    section(22, "HOMEFIRE survive");
+    {
+        std::string patched;
+        if (patch_or_fail(src, "const MIN_TICKS: i64 = 12;", "const MIN_TICKS: i64 = 2;", &patched) && home_start(patched, "survive")) {
+            std::vector<int64_t> au(10001, 0);
+            bool traps = false;
+            int coal_t = 0, fuel_t = 0, beads_t = 0;
+            for (int t = 1; t <= 10000; ++t) {
+                const int m = t == 30 ? 64 : 0;
+                if (!home_tick(t, m, "survive")) { traps = true; break; }
+                au[size_t(t)] = gi("g_auto");
+                if (t > 31) {
+                    if (!coal_t && gi("g_coal") != 0) coal_t = t;
+                    if (!fuel_t && ga("need", 0) <= 0) fuel_t = t;
+                    if (!beads_t && gi("g_beads") < 0) beads_t = t;
+                }
+            }
+            hcheck(!traps, "survive: every tick returns 0 over 10,000 ticks");
+            hcheck(coal_t == 0, "survive: g_coal == 0 at every tick after 31" + (coal_t ? ": first coal at tick " + std::to_string(coal_t) : std::string()));
+            hcheck(fuel_t == 0, "survive: need[0] > 0 at every tick after 31" + (fuel_t ? ": first empty at tick " + std::to_string(fuel_t) : std::string()));
+            hcheck(beads_t == 0, "survive: g_beads >= 0 at every tick after 31" + (beads_t ? ": negative at tick " + std::to_string(beads_t) : std::string()));
+            int auto_bad = 0;
+            for (int t = 1231; t <= 10000 && !auto_bad; ++t)
+                if (!(au[size_t(t)] > au[size_t(t - 1200)])) auto_bad = t;
+            hcheck(!traps && auto_bad == 0, "survive: g_auto(t) > g_auto(t - 1200) for every t >= 1231" + (auto_bad ? ": first failure at tick " + std::to_string(auto_bad) : std::string()));
+            hcheck(gi("g_day") >= 4, "survive: g_day >= 4 at the end (got " + num(gi("g_day")) + ")");
+        }
+    }
+
+    section(23, "HOMEFIRE starve");
+    {
+        std::string patched;
+        if (patch_or_fail(src, "const DECAY: i64[5] = [600, 420, 720, 300, 0];", "const DECAY: i64[5] = [60000, 420, 720, 300, 0];", &patched) &&
+            home_start(patched, "starve")) {
+            int first_coal = 0, relights = 0, pending = -1;
+            bool traps = false, coal_prev = false, relit_ok = true;
+            std::string why;
+            for (int t = 1; t <= 1800; ++t) {
+                const int m = t == 30 ? 64 : (t == pending ? 16 : 0);
+                if (!home_tick(t, m, "starve")) { traps = true; break; }
+                const bool coal = gi("g_coal") == 1;
+                if (t == pending) {
+                    if (gi("g_coal") == 0 && ga("need", 0) > 0) ++relights;
+                    else { relit_ok = false; why = ": after the A tap at tick " + std::to_string(t) + " g_coal " + num(gi("g_coal")) + " need[0] " + num(ga("need", 0)); }
+                    pending = -1;
+                } else if (coal && !coal_prev && pending < 0) {
+                    if (!first_coal) first_coal = t;
+                    pending = t + 10;
+                }
+                coal_prev = coal;
+            }
+            hcheck(!traps, "starve: every tick returns 0 over 1,800 ticks");
+            hcheck(first_coal != 0 && first_coal - 30 <= 600, "starve: the first coal within 600 ticks of START (first coal at tick " + std::to_string(first_coal) + ")");
+            hcheck(relit_ok, "starve: after each A tap g_coal == 0 and need[0] > 0" + why);
+            hcheck(relights >= 2, "starve: at least 2 relights (got " + std::to_string(relights) + ")");
+        }
+    }
+
+    section(24, "HOMEFIRE save integrity");
+    {
+        // each case: the unpatched cart cold-loaded on empty slots, the snapshot written, then ec_reset
+        auto start_with = [&](const std::vector<int64_t>& w, const std::string& tag) {
+            if (!home_start(src, tag)) return false;
+            int32_t* s = ec_saves();
+            for (size_t i = 0; i < 64; ++i) s[i] = int32_t(w[i]);
+            (void)ec_saves_dirty();
+            const int rc = ec_reset();
+            hcheck(rc == 0, tag + ": ec_reset returns 0 (got " + std::to_string(rc) + ")");
+            return true;
+        };
+        if (words.size() != 64 || !decode_save(words).valid) {
+            hcheck(false, "integrity: the section 21 snapshot is not a valid save, cases skipped");
+        } else {
+            {   // (a) checksum slot + 1
+                std::vector<int64_t> w = words;
+                w[63] += 1;
+                if (start_with(w, "integrity (a)")) {
+                    hcheck(gi("g_has_save") == 0 && gi("g_mode") == 0, "integrity (a): slot 63 + 1: g_has_save == 0 and g_mode == 0 (got " + num(gi("g_has_save")) + "/" + num(gi("g_mode")) + ")");
+                    for (int t = 1; t <= 31; ++t) home_tick(t, t == 30 ? 64 : 0, "integrity (a)");
+                    check_new_game("integrity (a): after START");
+                }
+            }
+            {   // (b) slots 8..63 zeroed
+                std::vector<int64_t> w = words;
+                for (size_t i = 8; i < 64; ++i) w[i] = 0;
+                if (start_with(w, "integrity (b)"))
+                    hcheck(gi("g_has_save") == 0, "integrity (b): slots 8..63 zeroed: g_has_save == 0 (got " + num(gi("g_has_save")) + ")");
+            }
+            {   // (c) version 2 with a correct checksum
+                std::vector<int64_t> w = words;
+                w[0] = 1212547072 + 2;
+                w[63] = checksum(w);
+                if (start_with(w, "integrity (c)"))
+                    hcheck(gi("g_has_save") == 0, "integrity (c): HF_MAGIC + 2 with a correct checksum: g_has_save == 0 (got " + num(gi("g_has_save")) + ")");
+            }
+            {   // (d) floor item 0 moved onto the entry tile
+                std::vector<int64_t> w = words;
+                const SaveView v = decode_save(w);
+                const int64_t n = 5 + v.house;
+                w[14] = (w[14] & 63) | ((n - 2) << 6) | (int64_t(0) << 10);
+                w[63] = checksum(w);
+                if (start_with(w, "integrity (d)")) {
+                    hcheck(gi("g_has_save") == 1, "integrity (d): g_has_save == 1 (got " + num(gi("g_has_save")) + ")");
+                    hcheck(gi("ob_n") == v.ob_n - 1, "integrity (d): the item on the entry tile is dropped: ob_n == " + num(v.ob_n - 1) + " (got " + num(gi("ob_n")) + ")");
+                }
+            }
+        }
+    }
+}
+
+static void sec_home_report(const HomeRun& r) {
+    section(25, "HOMEFIRE report (information)");
+    const double avg = r.sum_units > 0 ? double(r.sum_units) / 3600.0 : 0.0;
+    std::printf("homefire home: entry_units=%d avg_units=%.0f peak_units=%d us_per_tick=%.1f audio=%ld\n", r.entry_units, avg, r.peak_units,
+                r.us_per_tick, r.audio_total);
+    std::printf("homefire fnv @600=%08x @1800=%08x @3600=%08x\n", r.fnv[0], r.fnv[1], r.fnv[2]);
+}
+
+static void sec_gates(const std::string& ember_src, const std::string& hello_src, const std::string& home_src, Digests* dg) {
+    sec_compile(ember_src, hello_src, home_src);
+    section(4, "LAST EMBER std run");
+    dg->ember = run_std(ember_src);
+    section(5, "determinism");
+    const RunResult again = run_std(ember_src);
+    check(again.ok && dg->ember.ok, "two identical std runs completed");
+    for (int i = 0; i < 3; ++i)
+        check(again.fnv[i] == dg->ember.fnv[i], "second run FNV #" + std::to_string(i) + " matches the first (" + std::to_string(dg->ember.fnv[i]) + " vs " + std::to_string(again.fnv[i]) + ")");
+    section(6, "HELLO run");
+    dg->hello = run_hello(hello_src);
+    const RunResult hello2 = run_hello(hello_src);
+    check(hello2.fnv[0] == dg->hello.fnv[0], "second hello run has the same FNV");
+    sec_swap(ember_src);
+}
+
+int main(int argc, char** argv) {
+    std::string golden_path;
+    bool write_golden = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--repo" && i + 1 < argc) g_repo = argv[++i];
+        else if (a == "--golden" && i + 1 < argc) golden_path = argv[++i];
+        else if (a == "--write-golden") write_golden = true;
+        else { std::fprintf(stderr, "usage: console_headless_test --repo <REPO> [--golden PATH] [--write-golden]\n"); return 2; }
+    }
+    if (g_repo.empty()) { std::fprintf(stderr, "console_headless_test: --repo is required\n"); return 2; }
+    if (golden_path.empty()) golden_path = g_repo + "/console/tests/golden.txt";
+
+    std::vector<GoldenEntry> golden;
+    bool golden_exists = false;
+    const bool golden_parsed = read_golden(golden_path, &golden, &golden_exists);
+    // 2.7: HOMEFIRE gates only when the golden has a homefire line or --write-golden is given.
+    for (const GoldenEntry& g : golden) g_home_gates = g_home_gates || g.cart == "homefire";
+    g_home_gates = g_home_gates || write_golden;
+    if (!write_golden && !golden_exists) {
+        std::printf("golden absent (%s): run --write-golden to create it\n", golden_path.c_str());
+        return 1;
+    }
+    std::printf(g_home_gates ? "carts: live\n" : "carts: live (homefire: info until golden)\n");
+    if (golden_exists && !golden_parsed) { std::printf("FAIL cannot parse the golden file %s\n", golden_path.c_str()); return 1; }
+
+    const std::vector<std::string> names = {"last_ember", "hello", "homefire"};
+    sec_nomodule();
+    sec_shapes();
+    sec_embedded(names);
+
+    const std::string live_ember(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));
+    const std::string live_hello(ec_cart_src_ptr(1), size_t(ec_cart_src_len(1)));
+    const std::string live_home(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2)));
+    Digests dg;
+    sec_gates(live_ember, live_hello, live_home, &dg);
+    sec_migration();
+    sec_errors();
+    sec_traps();
+    sec_sandbox();
+    sec_device();
+    sec_input();
+    sec_lambda();
+    sec_math();
+    sec_abi();
+    HomeRun home;
+    sec_home(live_home, &home);
+    sec_home_report(home);
+
+    // ---- golden (2.21) ----
+    section(5, "golden");
+    if (write_golden) {
+        if (g_fail != 0) {
+            std::printf("--write-golden: not writing, %d check(s) failed\n", g_fail);
+        } else {
+            std::string out = "# Written by console_headless_test --write-golden at integration. Do not hand-edit.\n";
+            out += golden_line("last_ember", "std", 600, dg.ember.fnv[0]);
+            out += golden_line("last_ember", "std", 1800, dg.ember.fnv[1]);
+            out += golden_line("last_ember", "std", 3600, dg.ember.fnv[2]);
+            out += golden_line("hello", "hello", 120, dg.hello.fnv[0]);
+            out += golden_line("homefire", "home", 600, home.fnv[0]);
+            out += golden_line("homefire", "home", 1800, home.fnv[1]);
+            out += golden_line("homefire", "home", 3600, home.fnv[2]);
+            FILE* f = std::fopen(golden_path.c_str(), "wb");
+            if (!f || std::fwrite(out.data(), 1, out.size(), f) != out.size()) {
+                std::printf("FAIL cannot write the golden file %s\n", golden_path.c_str());
+                ++g_fail;
+            } else {
+                std::printf("golden: written to %s\n", golden_path.c_str());
+            }
+            if (f) std::fclose(f);
+        }
+    } else if (golden_exists) {
+        struct Want { const char* cart; const char* input; int tick; uint32_t got; };
+        const Want wants[] = {{"last_ember", "std", 600, dg.ember.fnv[0]}, {"last_ember", "std", 1800, dg.ember.fnv[1]},
+                              {"last_ember", "std", 3600, dg.ember.fnv[2]}, {"hello", "hello", 120, dg.hello.fnv[0]},
+                              {"homefire", "home", 600, home.fnv[0]}, {"homefire", "home", 1800, home.fnv[1]},
+                              {"homefire", "home", 3600, home.fnv[2]}};
+        for (const Want& w : wants) {
+            if (std::string(w.cart) == "homefire" && !g_home_gates) continue;
+            bool found = false;
+            for (const GoldenEntry& g : golden)
+                if (g.cart == w.cart && g.input == w.input && g.tick == w.tick) {
+                    found = true;
+                    if (g.fnv != w.got) {
+                        std::printf("FAIL golden mismatch: %s", golden_line(w.cart, w.input, w.tick, w.got).c_str());
+                        ++g_fail;
+                    }
+                }
+            if (!found) {
+                std::printf("FAIL golden has no entry for %s tick=%d\n", w.cart, w.tick);
+                ++g_fail;
+            }
+        }
+        if (g_fail == 0) std::printf("golden: matches (%s)\n", golden_path.c_str());
+    }
+
+    // ---- 16. report ----
+    section(16, "report");
+    std::printf("last_ember std: %.1f us per tick, ec_stat(2) peak %d units, saves0 %d, audio events %ld\n", dg.ember.us_per_tick,
+                dg.ember.max_units, dg.ember.saves0, dg.ember.audio_total);
+    std::printf("last_ember fnv @600=%08x @1800=%08x @3600=%08x; hello @120=%08x\n", dg.ember.fnv[0], dg.ember.fnv[1],
+                dg.ember.fnv[2], dg.hello.fnv[0]);
+    std::printf("homefire (%s): @600=%08x @1800=%08x @3600=%08x entry_units=%d peak_units=%d us_per_tick=%.1f\n",
+                g_home_gates ? "gated" : "information only", home.fnv[0], home.fnv[1], home.fnv[2], home.entry_units, home.peak_units,
+                home.us_per_tick);
+    std::printf("%d checks, %d failed\n", g_checks, g_fail);
+    std::printf("console_headless_test: %s\n", g_fail ? "FAIL" : "PASS");
+    return g_fail ? 1 : 0;
+}

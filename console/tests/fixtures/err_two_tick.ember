@@ -1,0 +1,4 @@
+@on_tick
+fn a() { }
+@on_tick
+fn b() { }

@@ -1,0 +1,10 @@
+global total: i64 = 0;
+fn twice(x: i64) -> i64 { return x * 2; }
+fn apply(f: fn(i64) -> i64, v: i64) -> i64 { return f(v); }
+@on_tick
+fn tick() {
+    let k: i64 = 3;
+    let add = fn(y: i64) -> i64 { return y + k; };
+    let h: fn(i64) -> i64 = &twice;
+    total += add(frame()) + h(2) + apply(h, 5);
+}

@@ -41,6 +41,13 @@ endif()
 # Build: emcmake cmake -G Ninja -DCMAKE_CXX_COMPILER=em++ -DEMBER_WASM_INTERP=ON -B buildwasm ..
 option(EMBER_WASM_INTERP "Build the WebAssembly ThinIR-interpreter target (Emscripten)" OFF)
 
+# Ember Pocket console (docs/planning/plan_RETRO_CONSOLE.md): exception model for every WASM TU.
+#   js   = Emscripten JS exceptions (default; the existing build_wasm tree is unchanged)
+#   wasm = native wasm exceptions (legacy proposal; ~4x faster interpreter; Chrome 95+/Firefox 100+/Safari 15.2+)
+set(EMBER_WASM_EH "js" CACHE STRING "WASM exception handling: js or wasm")
+set_property(CACHE EMBER_WASM_EH PROPERTY STRINGS js wasm)
+option(EMBER_CONSOLE_WASM2JS "Build the console web module as pure JS (wasm2js); needs EMBER_WASM_EH=js" OFF)
+
 # ---- Execution hosts (F190 / TC68) ----
 # Scripts execute on Win64 x86-64 (the x86 JIT and its natives use the Win64
 # calling convention), Apple ARM64 (the AArch64 backend) and WASM (the
@@ -2233,6 +2240,18 @@ endif() # NOT EMBER_WASM_INTERP (native VST3 + test/exec targets)
 # -fno-exceptions frontend refactor). ALLOW_MEMORY_GROWTH + the node environment
 # + NODERAWFS let the CLI read files via plain fopen/fread.
 if(EMBER_WASM_INTERP)
+    if(EMBER_WASM_EH STREQUAL "wasm")
+        set(EMBER_WASM_EH_COMPILE -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1)
+        set(EMBER_WASM_EH_LINK    -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1)
+    elseif(EMBER_WASM_EH STREQUAL "js")
+        set(EMBER_WASM_EH_COMPILE -fexceptions)
+        set(EMBER_WASM_EH_LINK    -fexceptions "-sEXCEPTION_CATCHING_ALLOWED=['*']")
+    else()
+        message(FATAL_ERROR "EMBER_WASM_EH must be js or wasm")
+    endif()
+    if(EMBER_CONSOLE_WASM2JS AND NOT EMBER_WASM_EH STREQUAL "js")
+        message(FATAL_ERROR "EMBER_CONSOLE_WASM2JS needs EMBER_WASM_EH=js")
+    endif()
     # The macro is defined on the core libs + the arch-neutral extensions + the
     # CLI so every TU sees the WASM stubs (platform/engine/jit_memory).
     target_compile_definitions(ember PUBLIC EMBER_WASM_INTERP)
@@ -2250,12 +2269,12 @@ if(EMBER_WASM_INTERP)
     # compile errors. Emscripten defaults to -fno-exceptions, so enable it
     # explicitly on the libs + the CLI (the audit's Shape-B-on-Emscripten
     # recommendation — avoids the -fno-exceptions frontend refactor).
-    target_compile_options(ember PRIVATE -fexceptions)
-    target_compile_options(ember_frontend PRIVATE -fexceptions)
-    target_compile_options(ember_import PRIVATE -fexceptions)
+    target_compile_options(ember PRIVATE ${EMBER_WASM_EH_COMPILE})
+    target_compile_options(ember_frontend PRIVATE ${EMBER_WASM_EH_COMPILE})
+    target_compile_options(ember_import PRIVATE ${EMBER_WASM_EH_COMPILE})
     foreach(ext vec quat mat string array math map sync lifecycle io gc opt obf audio)
         if(TARGET ember_ext_${ext})
-            target_compile_options(ember_ext_${ext} PRIVATE -fexceptions)
+            target_compile_options(ember_ext_${ext} PRIVATE ${EMBER_WASM_EH_COMPILE})
         endif()
     endforeach()
 
@@ -2292,11 +2311,10 @@ if(EMBER_WASM_INTERP)
         "-sEXIT_RUNTIME=1"
         "-sSTACK_SIZE=8MB"
         "-sSTACK_OVERFLOW_CHECK=1"
-        "-fexceptions"
-        "-sEXCEPTION_CATCHING_ALLOWED=['*']"
+        ${EMBER_WASM_EH_LINK}
         "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','callMain']"
     )
-    target_compile_options(ember_wasm PRIVATE -fexceptions)
+    target_compile_options(ember_wasm PRIVATE ${EMBER_WASM_EH_COMPILE})
 
     # WASM W1 acceptance: run a curated set of .ember scripts through the
     # interpreter CLI + assert correct results (tests/run_wasm_tests.sh).
@@ -2314,3 +2332,82 @@ if(EMBER_WASM_INTERP)
                 "${CMAKE_CROSSCOMPILING_EMULATOR}")
     set_tests_properties(wasm_interp_acceptance PROPERTIES TIMEOUT 120)
 endif() # EMBER_WASM_INTERP (the WASM CLI)
+
+# ===========================================================================
+# ---- Ember Pocket retro console (docs/planning/plan_RETRO_CONSOLE.md) -----
+# ===========================================================================
+# The console runs carts through the ThinIR interpreter, which is validated
+# natively only on Apple (thin_interp_test is gated on APPLE above). Other
+# native platforms build none of this, because the Windows MinGW CI job builds
+# every target and runs every ctest not on its exclude list. The WASM build
+# always has it; console_run is native-only.
+enable_testing()
+if(EMBER_WASM_INTERP OR APPLE)
+    add_library(ember_console_core STATIC
+        console/core/console_device.cpp
+        console/core/console_runtime.cpp)
+    target_include_directories(ember_console_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+    target_link_libraries(ember_console_core PUBLIC ember ember_frontend ember_ext_math)
+    if(EMBER_WASM_INTERP)
+        target_compile_definitions(ember_console_core PUBLIC EMBER_WASM_INTERP)
+        target_compile_options(ember_console_core PRIVATE ${EMBER_WASM_EH_COMPILE})
+    endif()
+
+    set(EMBER_CONSOLE_CARTS
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/last_ember.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/hello.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/homefire.ember)
+    set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
+    string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
+    add_custom_command(OUTPUT ${EMBER_CONSOLE_CARTS_CPP}
+        COMMAND ${CMAKE_COMMAND} -DCARTS=${EMBER_CONSOLE_CARTS_ARG} -DOUT=${EMBER_CONSOLE_CARTS_CPP}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
+        DEPENDS ${EMBER_CONSOLE_CARTS} ${CMAKE_CURRENT_SOURCE_DIR}/console/embed_carts.cmake
+        VERBATIM)
+    add_library(ember_console_carts STATIC ${EMBER_CONSOLE_CARTS_CPP})
+    target_include_directories(ember_console_carts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+
+    add_executable(console_headless_test
+        console/tests/console_headless_test.cpp console/core/console_abi.cpp)
+    target_link_libraries(console_headless_test PRIVATE ember_console_core ember_console_carts)
+    add_test(NAME console_headless COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(console_headless PROPERTIES TIMEOUT 300)
+
+    if(NOT EMBER_WASM_INTERP)
+        # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
+        add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp)
+        target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
+    else()
+        target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
+        target_link_options(console_headless_test PRIVATE ${EMBER_WASM_EH_LINK}
+            -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1
+            -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1)
+        # add_test on an executable target prepends CMAKE_CROSSCOMPILING_EMULATOR (node) automatically.
+
+        if(EMBER_WASM_EH STREQUAL "wasm" OR EMBER_CONSOLE_WASM2JS)
+            add_executable(ember_console_web console/core/console_abi.cpp)
+            target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
+            target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len")
+            set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
+                -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
+                "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")
+            if(EMBER_CONSOLE_WASM2JS)
+                # WASM_ASYNC_COMPILATION=0 removes the asynchronous streaming instantiation path (instantiateAsync /
+                # instantiateStreaming and their fetch) from the fallback entirely, so it makes no network request.
+                set_target_properties(ember_console_web PROPERTIES OUTPUT_NAME ember_console_js SUFFIX ".js")
+                target_link_options(ember_console_web PRIVATE ${EMBER_WASM_EH_LINK} ${EC_COMMON_LINK}
+                    -sWASM=0 -sWASM_ASYNC_COMPILATION=0 -sEXPORT_NAME=createEmberConsoleJS)
+            else()
+                set_target_properties(ember_console_web PROPERTIES OUTPUT_NAME ember_console SUFFIX ".js")
+                target_link_options(ember_console_web PRIVATE ${EMBER_WASM_EH_LINK} ${EC_COMMON_LINK}
+                    -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0 -sEXPORT_NAME=createEmberConsole)
+            endif()
+            add_test(NAME console_abi
+                COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/console_abi_test.cjs
+                        $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(console_abi PROPERTIES TIMEOUT 300)
+        endif()
+    endif()
+endif() # EMBER_WASM_INTERP OR APPLE (Ember Pocket console)

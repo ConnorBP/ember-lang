@@ -1,0 +1,68 @@
+// console_internal.hpp - state shared by console_device.cpp (the virtual device and its natives) and
+// console_runtime.cpp (compile, lifecycle, diagnostics). Not part of the public ABI.
+#pragma once
+#include "ember_console.hpp"
+#include "context.hpp"   // context_t
+#include "sema.hpp"      // NativeSig
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace ember::console {
+
+struct Sprite {
+    int w = 0, h = 0;               // 0 = empty slot
+    uint8_t px[kMaxSpriteDim * kMaxSpriteDim];   // palette index 0..15, or 255 = transparent
+};
+
+struct Device {
+    uint8_t fb[kFbBytes];
+    int pen = 7;
+    int64_t cam_x = 0, cam_y = 0;
+    int64_t cur_x = 0, cur_y = 0, cur_x0 = 0;
+    int tscale = 1;
+    uint8_t palmap[kPaletteSize];
+    Sprite bank[kMaxSprites];
+    uint32_t btn_now = 0, btn_prev = 0;
+    int32_t aq[kMaxAudioEvents * kAudioFields];
+    int aq_n = 0;
+    int vwave = 0, vvol = 8;
+    int32_t saves[kSaveSlots] = {};
+    int save_dirty = 0;
+    uint32_t rng = 0x12345678u;
+    int64_t frame_no = 0;
+    uint32_t host_seed = kDefaultSeed;
+    std::string log;
+    bool log_full = false;
+};
+
+Device& device();
+// Cold-start reset (2.13): fb 0, pen 7, camera 0, cursor 0, text scale 1, identity palette map, all sprites
+// empty, input 0, voice (0, 8), frame 0, rng = seed (or 0x12345678). Saves, log and audio are untouched.
+void device_reset(uint32_t seed);
+void device_clear_audio();
+// Latch one tick of input and advance the frame counter (2.4, 2.12).
+void device_begin_tick(uint32_t buttons);
+// The interpreter context natives charge their pixel work to; set only while an interpreter call runs.
+void device_set_active_ctx(context_t* ctx);
+// Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
+void device_log_clear();
+
+// Registers the 32 console natives into `m` (every name must be new; aborts otherwise).
+void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
+// The sandbox's native table: ext_math, then the console natives.
+void build_native_table(std::unordered_map<std::string, NativeSig>& m);
+
+// ---- implemented by console_runtime.cpp ----
+// Runs `src` through the load algorithm of 2.13. flags bit 0 = FORCE_COLD.
+int runtime_load(const char* src, size_t len, int flags);
+int runtime_load_bad_length();
+int runtime_tick(int buttons);
+int runtime_resume();
+int runtime_reset();
+void runtime_set_limits(int tick_budget, int setup_budget, int max_depth);
+const std::string& runtime_diag();
+int runtime_stat(int which);
+
+}  // namespace ember::console

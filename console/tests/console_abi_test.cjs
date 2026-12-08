@@ -1,0 +1,451 @@
+#!/usr/bin/env node
+// console_abi_test.cjs <module.js> <REPO> [--golden PATH]
+// Node ABI test of the shipped Ember Pocket module (docs/planning/plan_RETRO_CONSOLE.md 5.3).
+// It loads the module exactly the way app.js does (`const M = await factory()`, only the pinned 2.15 calling
+// pattern, views re-derived after every call) and works for both ember_console.js (wasm EH) and
+// ember_console_js.js (wasm2js). Cart mode (this deviates from plan 2.21, which also had a frozen mode): the
+// golden file is required; with it absent the test fails and asks for the native console_headless_test
+// --write-golden. The embedded live carts gate. HOMEFIRE (the third cart) gates only when the golden has
+// `homefire` lines (plan_CART2_LIFESIM 2.7); until then its checks print `LIVE (info): homefire: ...` and
+// never fail.
+// This test never writes a golden.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const args = process.argv.slice(2);
+if (args.length < 2) {
+  console.error('usage: console_abi_test.cjs <module.js> <REPO> [--golden PATH]');
+  process.exit(2);
+}
+const modulePath = path.resolve(args[0]);
+const repo = path.resolve(args[1]);
+let goldenPath = path.join(repo, 'console', 'tests', 'golden.txt');
+for (let i = 2; i < args.length; i++) {
+  if (args[i] === '--golden' && i + 1 < args.length) goldenPath = path.resolve(args[++i]);
+  else { console.error('unknown argument ' + args[i]); process.exit(2); }
+}
+
+let failures = 0;
+let infoMode = false;
+let checks = 0;
+function check(ok, what) {
+  checks++;
+  if (ok) return;
+  if (infoMode) { console.log('LIVE (info): ' + what); return; }
+  console.log('FAIL ' + what);
+  failures++;
+}
+
+// ---- pinned helpers (2.14, 2.15) ----
+function parseDiag(text) {
+  const out = [];
+  for (const row of text.split('\n')) {
+    if (!row) continue;
+    const a = row.split('\t');
+    out.push({ kind: a[0], line: (+a[1]) || 0, col: (+a[2]) || 0, msg: a.slice(3).join(' ') });
+  }
+  return out;
+}
+const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal']);
+const enc = new TextEncoder();
+
+// ---- pinned scripted inputs (2.20) ----
+function stdScript() {
+  const m = new Array(3601).fill(0);
+  const set = (from, mask) => { for (let t = from; t <= 3600; t++) m[t] = mask; };
+  set(30, 64); set(31, 0);
+  for (let t = 100; t <= 1450; t += 50) { set(t, 16); set(t + 12, 0); }
+  set(2400, 16); set(2412, 0);
+  for (let t = 2450; t <= 3550; t += 50) { set(t, 16); set(t + 12, 0); }
+  return m;
+}
+function helloScript() {
+  const m = new Array(121).fill(0);
+  const set = (from, mask) => { for (let t = from; t <= 120; t++) m[t] = mask; };
+  set(10, 2); set(40, 0); set(50, 16); set(51, 0); set(60, 32); set(61, 0);
+  return m;
+}
+
+// ---- HOMEFIRE helpers (plan_CART2_LIFESIM 2.6, 2.9, 2.11) ----
+// The block between the BEGIN and END markers behaves exactly like the helpers of console_headless_test.cpp
+// (home_script, checksum, decode_save, patch_pinned); the cross-language probe of the H2 work compares them.
+// BEGIN homefire helpers
+function homeScript() {   // mask for ticks 1..3600 (2.6: 1-tick taps followed by a release tick)
+  const m = new Array(3601).fill(0);
+  const taps = [[30, 64], [90, 16], [100, 16], [400, 16], [430, 16], [460, 16], [490, 16], [520, 16], [550, 16],
+    [580, 16], [640, 32], [700, 128], [720, 32], [740, 16], [760, 16], [780, 8], [800, 8], [820, 16], [840, 128]];
+  for (const [t, mask] of taps) { m[t] = mask; m[t + 1] = 0; }
+  return m;
+}
+// 2.9: checksum of slots 0..37 (a missing slot counts as 0).
+function checksum(w) {
+  let c = 0;
+  for (let i = 0; i < 38; i++) c = (c * 31 + (i < w.length ? w[i] : 0)) & 0x7fffffff;
+  return c;
+}
+// 2.9 decode of the raw words, without the load-time validation (no item is dropped); items in array order, no gaps.
+function decodeSave(w) {
+  const W = (i) => (i < w.length ? w[i] : 0);
+  const v = {
+    valid: W(0) === 1212547072 + 1 && W(63) === checksum(w),
+    day: W(1) & 0xffff, hour: (W(1) >> 16) & 31, goals: (W(1) >> 21) & 7, tut: (W(1) >> 24) & 15,
+    beads: W(2), xp: W(3),
+    house: W(4) & 3, floorStyle: (W(4) >> 2) & 3, wallStyle: (W(4) >> 4) & 3, coal: (W(4) >> 6) & 1, berries: (W(4) >> 7) & 7,
+    need: [(W(5) & 1023) * 10, ((W(5) >> 10) & 1023) * 10, ((W(5) >> 20) & 1023) * 10, (W(6) & 1023) * 10, ((W(6) >> 10) & 1023) * 10],
+    obN: 0, obK: [], obX: [], obY: [], obR: [], wallN: 0, wallK: [], wallS: [],
+  };
+  for (let i = 0; i < 6; i++) {
+    const s = W(8 + i);
+    if ((s & 15) === 0) continue;
+    v.wallK.push(s & 15); v.wallS.push((s >> 4) & 31); v.wallN++;
+  }
+  for (let i = 0; i < 24; i++) {
+    const s = W(14 + i);
+    if ((s & 63) === 0) continue;
+    v.obK.push((s & 63) - 1); v.obX.push((s >> 6) & 15); v.obY.push((s >> 10) & 15); v.obR.push((s >> 14) & 1); v.obN++;
+  }
+  return v;
+}
+// 2.11: replaces the pinned line `fromLine` with `toLine`. It must occur exactly once, at a line start, alone on its
+// line (followed by LF, CR LF or the end of the text). Returns null otherwise.
+function patchPinned(src, fromLine, toLine) {
+  const at = src.indexOf(fromLine);
+  if (at < 0 || src.indexOf(fromLine, at + 1) >= 0) return null;
+  if (at !== 0 && src[at - 1] !== '\n') return null;
+  const end = at + fromLine.length;
+  const alone = end === src.length || src[end] === '\n' || (src[end] === '\r' && end + 1 < src.length && src[end + 1] === '\n');
+  if (!alone) return null;
+  return src.slice(0, at) + toLine + src.slice(end);
+}
+// END homefire helpers
+
+function fnv1a(bytes) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0; }
+  return h >>> 0;
+}
+const hex8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
+
+function readGolden() {
+  if (!fs.existsSync(goldenPath)) return null;
+  const g = {};
+  for (const row of fs.readFileSync(goldenPath, 'utf8').split(/\r?\n/)) {
+    if (!row || row[0] === '#') continue;
+    const m = /^(\S+) seed=(\d+) input=(\S+) tick=(\d+) fnv=([0-9a-f]{8})$/.exec(row);
+    if (!m) return { error: 'cannot parse golden row: ' + row };
+    g[m[1] + '@' + m[4]] = m[5];
+  }
+  return g;
+}
+
+function nonAsciiCount(file) {
+  const b = fs.readFileSync(file);
+  let bad = 0;
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i];
+    if (c === 9 || c === 10 || c === 13 || (c >= 0x20 && c <= 0x7e)) continue;
+    bad++;
+  }
+  return bad;
+}
+
+// 2.9 new-game words (the tick-31 check)
+const NEW_GAME_WORDS = (() => {
+  const w = new Array(64).fill(0);
+  w[0] = 1212547073; w[1] = 458753; w[2] = 60; w[5] = 734823200; w[6] = 103300;
+  w[14] = 2; w[15] = 67; w[16] = 19457; w[63] = 1847381472;
+  return w;
+})();
+
+// 2.7: HOMEFIRE checks are information only until the golden has homefire lines.
+let homeGates = false;
+function hcheck(ok, what) {
+  const prev = infoMode;
+  if (!homeGates) infoMode = true;
+  check(ok, 'homefire: ' + what);
+  infoMode = prev;
+}
+function failHard(what) { checks++; console.log('FAIL ' + what); failures++; }
+
+async function main() {
+  const golden = readGolden();
+  const live = golden !== null;
+  homeGates = live && !golden.error && Object.keys(golden).some((k) => k.startsWith('homefire@'));
+  if (live) console.log(homeGates ? 'carts: live' : 'carts: live (homefire: info until golden)');
+  if (live && golden.error) { console.log('FAIL ' + golden.error); return 1; }
+
+  const isFallback = /_js\.js$/.test(modulePath);
+  const factory = require(modulePath);
+  const M = await factory();
+
+  // ---- the pinned calling pattern (2.15) ----
+  function load(src, flags) {
+    const bytes = enc.encode(src);
+    const p = M._ec_src_buffer(bytes.length);
+    if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
+    M.HEAPU8.set(bytes, p);
+    const rc = M._ec_load(bytes.length, flags);
+    return { rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
+  }
+  function framebuffer() { const p = M._ec_framebuffer(); return M.HEAPU8.subarray(p, p + 160 * 144); }
+  function audio() { const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(); return M.HEAP32.slice(p, p + n * 5); }
+  function cartSource(i) { return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)); }
+  function cartName(i) { return M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)); }
+  function saves() { const p = M._ec_saves() >> 2; return M.HEAP32.slice(p, p + M._ec_save_count()); }
+  function clearSaves() { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
+  const diagNow = () => parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+  const errorsOf = (d) => d.filter((r) => ERROR_KINDS.has(r.kind));
+
+  // ---- basics ----
+  check(M._ec_abi_version() === 1, 'ec_abi_version() == 1');
+  check(M._ec_width() === 160 && M._ec_height() === 144, '160 x 144');
+  check(typeof M._ec_save_count === 'function' && M._ec_save_count() === 64, 'ec_save_count() === 64');
+  const palPtr = M._ec_palette_rgba();
+  const pal = M.HEAPU8.slice(palPtr, palPtr + 64);
+  const want = ['0b0e14', '151b27', '212a3a', '323e53', '4b5a70', '71819a', 'a5b2c4', 'dde5ee',
+    '3e1316', '8e1d19', 'd4401c', 'f47b1b', 'ffb53d', 'ffe38b', 'fff8e7', '4b9bc9'];
+  let palOk = pal.length === 64;
+  for (let i = 0; i < 16 && palOk; i++) {
+    const h = hex8((pal[4 * i] << 16) | (pal[4 * i + 1] << 8) | pal[4 * i + 2]).slice(2);
+    palOk = h === want[i] && pal[4 * i + 3] === 255;
+  }
+  check(palOk, 'the palette bytes equal 2.2');
+  check(typeof M.HEAPU8 === 'object' && typeof M.HEAP32 === 'object' && typeof M.UTF8ToString === 'function',
+    'HEAPU8, HEAP32 and UTF8ToString are exported');
+
+  // ---- carts (always gating) ----
+  check(M._ec_cart_count() === 3, 'ec_cart_count() == 3');
+  check(cartName(0) === 'last_ember' && cartName(1) === 'hello' && cartName(2) === 'homefire', 'cart names last_ember, hello, homefire');
+  check(cartName(3) === '' && cartName(-1) === '' && M._ec_cart_src_len(99) === 0, 'out-of-range cart index gives an empty string');
+  const liveEmber = cartSource(0), liveHello = cartSource(1), liveHome = cartSource(2);
+  for (const [i, nm] of [[0, 'last_ember'], [1, 'hello'], [2, 'homefire']]) {
+    const f = path.join(repo, 'console', 'carts', nm + '.ember');
+    // informational only: C may publish a cart between the build and this run (the headless test gates on this)
+    if (!(fs.existsSync(f) && fs.readFileSync(f, 'utf8') === cartSource(i)))
+      console.log('note: embedded ' + nm + ' differs from console/carts/' + nm + '.ember (stale embed? rebuild)');
+  }
+
+  if (!live) {
+    console.log('golden absent (' + goldenPath + '): run the native console_headless_test --write-golden to create it');
+    return 1;
+  }
+
+  // ---- the std run ----
+  function stdRun(src, label) {
+    const res = { fnv: {}, ok: false, msPerTick: 0 };
+    clearSaves();
+    M._ec_set_limits(1000000, 10000000, 256);
+    M._ec_set_seed(0xC0FFEE);
+    const r = load(src, 1);
+    check(r.rc === 0, label + ': loads FRESH (rc ' + r.rc + ')');
+    check(errorsOf(r.diag).length === 0, label + ': zero error records' + (errorsOf(r.diag).length ? ' ' + JSON.stringify(errorsOf(r.diag)[0]) : ''));
+    for (const w of r.diag.filter((x) => x.kind === 'warn')) console.log('  warn ' + label + ' ' + w.line + ':' + w.col + ' ' + w.msg);
+    if (r.rc !== 0) return res;
+    const mask = stdScript();
+    let trapped = false, audioOk = true, audioTotal = 0, fbOk = true;
+    const t0 = process.hrtime.bigint();
+    for (let t = 1; t <= 3600; t++) {
+      const rc = M._ec_tick(mask[t]);
+      if (rc !== 0) { check(false, label + ': tick ' + t + ' returned ' + rc + ' ' + JSON.stringify(diagNow().filter((x) => x.kind === 'trap'))); trapped = true; break; }
+      const a = audio();   // re-derived after the call
+      audioTotal += a.length / 5;
+      for (let i = 0; i < a.length; i += 5) {
+        const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
+        if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
+      }
+      if (a.length / 5 > 32) audioOk = false;
+      if (t === 600 || t === 1800 || t === 3600) {
+        const fb = framebuffer();
+        for (let i = 0; i < fb.length; i++) if (fb[i] > 15) fbOk = false;
+        const h = fnv1a(fb);
+        res.fnv[t] = h;
+        check((h & 0x7fffffff) === M._ec_stat(3), label + ': JS FNV at tick ' + t + ' equals ec_stat(3)');
+      }
+    }
+    res.msPerTick = Number(process.hrtime.bigint() - t0) / 1e6 / 3600;
+    check(!trapped, label + ': no trap in 3600 ticks');
+    check(audioOk, label + ': every audio record field is in the 2.8 ranges (at most 32 per tick)');
+    check(audioTotal >= 50, label + ': at least 50 audio events (got ' + audioTotal + ')');
+    check(fbOk, label + ': framebuffer bytes <= 15');
+    check(saves()[0] > 0, label + ': save slot 0 > 0 via HEAP32 (got ' + saves()[0] + ')');
+    check(M._ec_stat(2) <= 500000, label + ': ec_stat(2) <= 500000 (got ' + M._ec_stat(2) + ')');
+    res.ok = !trapped;
+    res.peak = M._ec_stat(2);
+    return res;
+  }
+
+  const gate = stdRun(liveEmber, 'last_ember');
+  const again = stdRun(liveEmber, 'last_ember rerun');
+  for (const t of [600, 1800, 3600]) check(gate.fnv[t] === again.fnv[t], 'deterministic: FNV at ' + t + ' matches on a second run');
+  for (const t of [600, 1800, 3600]) {
+    const want = golden['last_ember@' + t];
+    check(want !== undefined && want === hex8(gate.fnv[t]), 'golden last_ember tick ' + t + ': want ' + want + ' got ' + hex8(gate.fnv[t]));
+  }
+
+  // ---- hello ----
+  clearSaves();
+  M._ec_set_seed(0xC0FFEE);
+  const hr = load(liveHello, 1);
+  check(hr.rc === 0 && errorsOf(hr.diag).length === 0, 'hello loads FRESH with zero error records');
+  const hm = helloScript();
+  let helloTrap = false;
+  for (let t = 1; t <= 120; t++) if (M._ec_tick(hm[t]) !== 0) { helloTrap = true; break; }
+  check(!helloTrap, 'hello: 120 ticks, no trap');
+  const helloFnv = fnv1a(framebuffer());
+  const seen = new Set(framebuffer());
+  check(seen.size >= 2, 'hello: at least 2 distinct palette indices');
+  {
+    const want = golden['hello@120'];
+    check(want !== undefined && want === hex8(helloFnv), 'golden hello tick 120: want ' + want + ' got ' + hex8(helloFnv));
+  }
+
+  // ---- hot swap and a broken source on the running game ----
+  clearSaves();
+  M._ec_set_seed(0xC0FFEE);
+  check(load(liveEmber, 1).rc === 0, 'game reloaded cold');
+  const mask = stdScript();
+  for (let t = 1; t <= 200; t++) M._ec_tick(mask[t]);
+  const sw = load(liveEmber, 0);
+  check(sw.rc === 1, 'reload of the same source returns 1 PRESERVED (got ' + sw.rc + ')');
+  check(M._ec_stat(9) === 0, 'ec_stat(9) == 0 after the identical reload');
+  check(M._ec_stat(0) === 200, 'frame counter continues across the swap');
+  const broken = liveEmber + '\nfn oops( {';
+  const br = load(broken, 0);
+  check(br.rc === -1, 'a broken source returns -1');
+  check(br.diag.length > 0 && br.diag[0].kind === 'parse' && br.diag[0].line > 0, 'the first record is a parseable parse record with line > 0');
+  check(M._ec_tick(0) === 0 && M._ec_stat(0) === 201, 'the game keeps ticking after the failed load');
+  const trapSrc = '@on_tick\nfn tick() {\n    while (true) { }\n}\n';
+  const tr = load(trapSrc, 1);
+  check(tr.rc === 0, 'a runaway-loop cart loads');
+  const t0 = process.hrtime.bigint();
+  check(M._ec_tick(0) === 1, 'the runaway loop traps (tick returns 1)');
+  const trapMs = Number(process.hrtime.bigint() - t0) / 1e6;
+  const trapRec = diagNow().find((x) => x.kind === 'trap');
+  check(!!trapRec && trapRec.line === 3 && /budget exceeded/.test(trapRec.msg), 'the trap record carries the source line (3) and "budget exceeded"');
+  check(M._ec_stat(11) === 3 && M._ec_stat(12) === 3, 'ec_stat(11) == 3 and ec_stat(12) == 3');
+  console.log('  runaway loop trapped in ' + trapMs.toFixed(1) + ' ms');
+  check(trapMs < 3000, 'the runaway loop trap is bounded (' + trapMs.toFixed(0) + ' ms)');
+
+  // ---- 64 save slots (2.1): slot 63 is readable and writable, load(64) reads 0 ----
+  {
+    const p = M._ec_saves() >> 2;
+    M.HEAP32[p + 63] = 41; M.HEAP32[p + 61] = 9;
+    const rr = load('@entry\nfn e() -> i64 { save(62, load(63) + 1); save(61, load(64)); return 1; }\n@on_tick\nfn t() { }\n', 1);
+    check(rr.rc === 0, '64-slot round trip cart loads (rc ' + rr.rc + ')');
+    const sv = saves();
+    check(sv[62] === 42 && sv[61] === 0, '64-slot round trip: slot 62 == 42 and slot 61 == 0 (got ' + sv[62] + ' and ' + sv[61] + ')');
+    clearSaves();
+  }
+
+  // ---- ABI bounds ----
+  check(M._ec_src_buffer(-1) === 0 && M._ec_src_buffer(262145) === 0, 'ec_src_buffer refuses negative and over-cap lengths');
+  check(M._ec_src_buffer(0) !== 0, 'ec_src_buffer(0) is never null');
+  M._ec_src_buffer(8);
+  check(M._ec_load(9, 0) === -1 && /bad source length/.test(diagNow()[0].msg), 'ec_load with len > buffer gives -1 and "bad source length"');
+  check(M._ec_stat(-1) === 0 && M._ec_stat(999) === 0, 'ec_stat of an unknown selector is 0');
+
+  // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----
+  function homeRun(src, label, withChecks) {
+    const res = { fnv: {}, ok: false, msPerTick: 0, peak: 0, words: [], entryUnits: 0, sumUnits: 0, audioTotal: 0 };
+    clearSaves();
+    M._ec_set_limits(1000000, 10000000, 256);
+    M._ec_set_seed(0xC0FFEE);
+    const r = load(src, 1);
+    hcheck(r.rc === 0, label + ': loads FRESH (rc ' + r.rc + ')');
+    hcheck(errorsOf(r.diag).length === 0, label + ': zero error records' + (errorsOf(r.diag).length ? ' ' + JSON.stringify(errorsOf(r.diag)[0]) : ''));
+    for (const w of r.diag.filter((x) => x.kind === 'warn')) console.log('  warn ' + label + ' ' + w.line + ':' + w.col + ' ' + w.msg);
+    if (r.rc !== 0) return res;
+    M._ec_saves_dirty();
+    res.entryUnits = M._ec_stat(13);
+    const mask = homeScript();
+    let trapped = false, audioOk = true, fbOk = true;
+    const t0 = process.hrtime.bigint();
+    for (let t = 1; t <= 3600; t++) {
+      const rc = M._ec_tick(mask[t]);
+      M._ec_saves_dirty();   // drained after every tick, as the page does
+      if (rc !== 0) { hcheck(false, label + ': tick ' + t + ' returned ' + rc + ' ' + JSON.stringify(diagNow().filter((x) => x.kind === 'trap'))); trapped = true; break; }
+      const a = audio();   // re-derived after the call
+      res.audioTotal += a.length / 5;
+      res.sumUnits += M._ec_stat(1);
+      for (let i = 0; i < a.length; i += 5) {
+        const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
+        if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
+      }
+      if (a.length / 5 > 32) audioOk = false;
+      if (t === 600 || t === 1800 || t === 3600) {
+        const fb = framebuffer();
+        for (let i = 0; i < fb.length; i++) if (fb[i] > 15) fbOk = false;
+        const h = fnv1a(fb);
+        res.fnv[t] = h;
+        hcheck((h & 0x7fffffff) === M._ec_stat(3), label + ': JS FNV at tick ' + t + ' equals ec_stat(3)');
+      }
+      if (!withChecks) continue;
+      if (t === 31) {
+        const sv = saves();
+        let bad = -1;
+        for (let i = 0; i < 64 && bad < 0; i++) if (sv[i] !== NEW_GAME_WORDS[i]) bad = i;
+        hcheck(bad < 0, label + ': after tick 31 the 64 save words equal the 2.9 new-game words' + (bad < 0 ? '' : ': slot ' + bad + ' want ' + NEW_GAME_WORDS[bad] + ' got ' + sv[bad]));
+      }
+      if (t === 760) hcheck(a.length / 5 >= 1, label + ': at least one audio record in tick 760 (got ' + a.length / 5 + ')');
+      if (t === 850) {
+        const sv = Array.from(saves());
+        hcheck(sv[17] === 2116, label + ': after tick 850 save slot 17 == 2116 (got ' + sv[17] + ')');
+        hcheck(sv[63] === checksum(sv), label + ': after tick 850 slot 63 == the checksum of slots 0..37 (got ' + sv[63] + ' want ' + checksum(sv) + ')');
+      }
+    }
+    res.msPerTick = Number(process.hrtime.bigint() - t0) / 1e6 / 3600;
+    res.peak = M._ec_stat(2);
+    res.words = Array.from(saves());
+    if (withChecks && !trapped) {
+      hcheck(res.peak <= 500000, label + ': ec_stat(2) <= 500000 (got ' + res.peak + ')');
+      hcheck(fbOk, label + ': framebuffer bytes <= 15');
+      hcheck(audioOk, label + ': every audio record field is in the 2.8 ranges (at most 32 per tick)');
+      hcheck(res.audioTotal >= 3, label + ': total audio events >= 3 (got ' + res.audioTotal + ')');
+    }
+    res.ok = !trapped;
+    return res;
+  }
+
+  // the new-game words must agree with the helper (a self-check of the spec constants)
+  if (checksum(NEW_GAME_WORDS) !== NEW_GAME_WORDS[63]) failHard('internal: checksum(new-game words) != 1847381472');
+  const homeA = homeRun(liveHome, 'home', true);
+  const homeB = homeRun(liveHome, 'home rerun', false);
+  for (const t of [600, 1800, 3600])
+    hcheck(homeA.fnv[t] !== undefined && homeA.fnv[t] === homeB.fnv[t], 'deterministic: FNV at ' + t + ' matches on a second run');
+  if (homeGates) {
+    for (const t of [600, 1800, 3600]) {
+      const want = golden['homefire@' + t];
+      hcheck(want !== undefined && homeA.fnv[t] !== undefined && want === hex8(homeA.fnv[t]), 'golden homefire tick ' + t + ': want ' + want + ' got ' + (homeA.fnv[t] === undefined ? 'none' : hex8(homeA.fnv[t])));
+    }
+  }
+  // restore: drain the dirty flag once, then ec_reset with the slots intact
+  {
+    const again2 = homeRun(liveHome, 'restore run', false);
+    M._ec_saves_dirty();
+    const before = again2.words;
+    const rrc = M._ec_reset();
+    hcheck(rrc === 0, 'restore: ec_reset returns 0 (got ' + rrc + ')');
+    const after = Array.from(saves());
+    hcheck(before.length === 64 && after.length === 64 && before.every((v, i) => v === after[i]), 'restore: the 64 save words are unchanged by ec_reset');
+    hcheck(M._ec_saves_dirty() === 0, 'restore: ec_saves_dirty() === 0 after @entry');
+  }
+  console.log('homefire: ' + homeA.msPerTick.toFixed(3) + ' ms per tick (' + (isFallback ? 'wasm2js' : 'wasm EH') + '), peak ' + homeA.peak + ' units, entry ' + homeA.entryUnits + ' units, avg ' + Math.round(homeA.sumUnits / 3600) + '; fnv @600=' + hex8(homeA.fnv[600] || 0) + ' @1800=' + hex8(homeA.fnv[1800] || 0) + ' @3600=' + hex8(homeA.fnv[3600] || 0) + (homeGates ? ' (gated)' : ' (information only)'));
+  if (homeA.msPerTick > (isFallback ? 4 : 1)) console.log('WARNING: homefire ' + homeA.msPerTick.toFixed(3) + ' ms per tick is over ' + (isFallback ? '4 ms (wasm2js)' : '1 ms (wasm EH)'));
+
+  // ---- pure ASCII module files ----
+  const files = [modulePath];
+  for (const f of ['ember_console.js', 'ember_console_js.js']) {
+    const p = path.join(repo, 'web', 'console', f);
+    if (fs.existsSync(p) && !files.includes(p)) files.push(p);
+  }
+  for (const f of files) check(nonAsciiCount(f) === 0, 'pure ASCII: ' + path.relative(repo, f));
+
+  console.log('last_ember: ' + gate.msPerTick.toFixed(3) + ' ms per tick, peak ' + gate.peak + ' units; fnv @600=' + hex8(gate.fnv[600]) + ' @1800=' + hex8(gate.fnv[1800]) + ' @3600=' + hex8(gate.fnv[3600]) + '; hello @120=' + hex8(helloFnv));
+  if (gate.msPerTick > 2) console.log('WARNING: ' + gate.msPerTick.toFixed(3) + ' ms per tick is over 2 ms');
+  console.log(checks + ' checks, ' + failures + ' failed');
+  console.log('console_abi_test: ' + (failures ? 'FAIL' : 'PASS'));
+  return failures ? 1 : 0;
+}
+
+main().then((code) => process.exit(code), (e) => { console.log('FAIL exception: ' + (e && e.stack || e)); process.exit(1); });

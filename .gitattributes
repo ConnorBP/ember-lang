@@ -1,0 +1,16 @@
+web/console/ember_console*.js -diff -text linguist-generated=true
+# Inputs of the committed Ember Pocket web modules: LF in the repository and in every checkout, so the content
+# hash in tools/console_inputs_hash.sh (git hash-object --path) and the golden/cart bytes do not depend on
+# core.autocrlf (Windows checkouts).
+console/carts/*.ember text eol=lf
+console/tests/golden.txt text eol=lf
+console/tests/fixtures/*.ember text eol=lf
+console/core/* text eol=lf
+console/embed_carts.cmake text eol=lf
+/CMakeLists.txt text eol=lf
+src/* text eol=lf
+extensions/*/*.cpp text eol=lf
+extensions/*/*.hpp text eol=lf
+thirdparty/ed25519/* text eol=lf
+console/web_module_inputs.txt text eol=lf
+tools/*.sh text eol=lf

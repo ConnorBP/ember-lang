@@ -1,0 +1,5 @@
+@on_tick
+fn tick() {
+    cls(1)
+    color(2);
+}

@@ -1,0 +1,85 @@
+// ember_console.hpp - the Ember Pocket console core: constants, the C ABI and the test helpers.
+// Contract: docs/planning/plan_RETRO_CONSOLE.md (section 2). One device and one current module live
+// in file-static state of the core; the `ec_*` ABI below is the only API the page and the tests use.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/emscripten.h>
+#define EC_API extern "C" EMSCRIPTEN_KEEPALIVE
+#else
+#define EC_API extern "C"
+#endif
+
+namespace ember::console {
+
+// ---- 2.1 constants ----
+constexpr int kScreenW = 160;
+constexpr int kScreenH = 144;
+constexpr int kFbBytes = kScreenW * kScreenH;     // 23,040
+constexpr int kPaletteSize = 16;
+constexpr int kMaxSprites = 64;
+constexpr int kMaxSpriteDim = 32;
+constexpr int kMaxAudioEvents = 32;
+constexpr int kAudioFields = 5;
+constexpr int kSaveSlots = 64;
+constexpr int kMaxSourceBytes = 262144;
+constexpr int64_t kMaxGlobalsBytes = 1048576;
+constexpr int64_t kDefaultTickBudget = 1000000;
+constexpr int64_t kDefaultSetupBudget = 10000000;
+constexpr int kDefaultMaxDepth = 256;
+constexpr int kLogCapacity = 8192;
+constexpr int kLogLineMax = 200;
+constexpr int kMaxErrorRecords = 50;
+constexpr uint32_t kDefaultSeed = 0xC0FFEEu;
+
+// ---- test / tool helpers (ember::console::debug) ----
+namespace debug {
+// Reads an integer/bool scalar global of the current module (qualified name). false if absent or not scalar.
+bool read_global_i64(const char* qualified_name, int64_t* out);
+// Reads 8 bytes at byte offset `off` inside the global `qualified_name` (e.g. a struct field of an array element).
+bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out);
+// Number of non-const globals of the current module (what a clean hot swap keeps).
+int mutable_global_count();
+// Checks every registered native against the call shapes thin_interp.cpp's call_native_typed supports.
+bool validate_native_shapes(std::string* why);
+// Every native name of the sandbox table (console natives plus ext_math) / the console natives only.
+std::vector<std::string> registered_native_names();
+std::vector<std::string> console_native_names();
+// Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the 262,144-byte limit).
+int load_source(const char* src, size_t len, int flags);
+}  // namespace debug
+
+}  // namespace ember::console
+
+// ---- 2.15 the C ABI (every parameter and return is int or a pointer) ----
+EC_API int ec_abi_version(void);
+EC_API int ec_width(void);
+EC_API int ec_height(void);
+EC_API const uint8_t* ec_palette_rgba(void);
+EC_API const uint8_t* ec_framebuffer(void);
+EC_API char* ec_src_buffer(int len);
+EC_API int ec_load(int len, int flags);
+EC_API int ec_tick(int buttons);
+EC_API int ec_resume(void);
+EC_API int ec_reset(void);
+EC_API void ec_set_seed(int seed);
+EC_API void ec_set_limits(int tick_budget, int setup_budget, int max_depth);
+EC_API const char* ec_diag_ptr(void);
+EC_API int ec_diag_len(void);
+EC_API const char* ec_log_ptr(void);
+EC_API int ec_log_len(void);
+EC_API void ec_log_clear(void);
+EC_API const int32_t* ec_audio_ptr(void);
+EC_API int ec_audio_count(void);
+EC_API int32_t* ec_saves(void);
+EC_API int ec_saves_dirty(void);
+EC_API int ec_save_count(void);   // number of int32 slots at ec_saves(): kSaveSlots (64)
+EC_API int ec_stat(int which);
+EC_API int ec_cart_count(void);
+EC_API const char* ec_cart_name_ptr(int i);
+EC_API int ec_cart_name_len(int i);
+EC_API const char* ec_cart_src_ptr(int i);
+EC_API int ec_cart_src_len(int i);

@@ -1,0 +1,17 @@
+struct P { x: i64; y: i64; }
+struct Q { v: i64; u: i64; }
+const K: i64 = 5;
+global a: i64 = 1;
+global arr: i64[4] = [0, 0, 0, 0];
+global p: P = P { x: 0, y: 0 };
+global qs: Q[2] = [
+    Q { u: 0, v: 0 },
+    Q { u: 0, v: 0 }
+];
+global k_seen: i64 = 0;
+global q_seen: i64 = 0;
+@on_tick
+fn tick() {
+    q_seen = qs[0].u;
+    a += 1; k_seen = K; qs[0].u += 1; qs[0].v += 100;
+}

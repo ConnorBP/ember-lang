@@ -1,0 +1,75 @@
+// Device probe: the entry stores every checked value with save(); the headless test reads ec_saves().
+//   slot 0 textw("LAST EMBER") at scale 2 (78)         slot 1 save(1, 5000000000) clamps to 2147483647
+//   slot 2 numz(42, 6) from x = 0 (24)                 slot 3 text("HI") from x = 0 (8)
+//   slot 4 bit mask of sprite results (63 = all as expected)
+//   slot 5 pget(159, 143) + 256 * (pget after pal(7, 12) and pset) = 7 + 256 * 12
+//   slot 6 bit mask: rnd(0) == 0, rnd(1) == 0, the wild-argument calls returned (7 = all)
+//   slot 7 is unused; save(64, 1) and save(-1, 1) are ignored (slots 8..62 stay 0);
+//   slot 63 save(63, load(64) + 7) == 7 (slot 63 is writable and load(64) == 0)
+//   the voice and tone clamps are checked from the audio records of the first tick
+fn probe_sprites() -> i64 {
+    let mut m: i64 = 0;
+    if (sprite("c", 0) == 1) { m += 1; }
+    let ok: i64 = sprite(r"""
+        ..dd..
+        .dccd.
+        dceecd
+    """, 1);
+    if (ok == 1) { m += 2; }
+    if (sprite(r"""
+        ab
+        abc
+    """, 2) == 0) { m += 4; }
+    if (sprite("12g4", 3) == 0) { m += 8; }
+    if (sprite("111111111111111111111111111111111", 4) == 0) { m += 16; }
+    if (sprite("1", 64) == 0) { m += 32; }
+    return m;
+}
+@entry
+fn boot() -> i64 {
+    textscale(2);
+    save(0, textw("LAST EMBER"));
+    textscale(1);
+    save(1, 5000000000);
+    cursor(0, 0);
+    save(2, numz(42, 6));
+    cursor(0, 0);
+    save(3, text("HI"));
+    save(4, probe_sprites());
+    color(7);
+    rect(-5, -5, 400, 400);
+    let a: i64 = pget(159, 143);
+    pal(7, 12);
+    pset(10, 10, 7);
+    let b: i64 = pget(10, 10);
+    palreset();
+    save(5, a + 256 * b);
+    let mut m6: i64 = 0;
+    if (rnd(0) == 0) { m6 += 1; }
+    if (rnd(1) == 0) { m6 += 2; }
+    line(-1000000000, 0, 1000000000, 5);
+    spr(1, -40, -40, 7);
+    circ(80, 72, 100000);
+    circb(80, 72, 100000);
+    rectb(-100000, -100000, 100000000, 100000000);
+    cursor(-100000000, 100000000);
+    text("far away");
+    m6 += 4;
+    save(6, m6);
+    save(64, 1);
+    save(0 - 1, 1);
+    save(63, load(64) + 7);
+    return 1;
+}
+@on_tick
+fn tick() {
+    voice(0 - 5, 99);
+    let mut i: i64 = 0;
+    while (i < 40) {
+        tone(1, 999999, 99999);
+        i += 1;
+    }
+    voice(9, 0 - 3);
+    tone(440, 440, 0 - 5);
+    // the test inspects the 32 audio records of this tick
+}

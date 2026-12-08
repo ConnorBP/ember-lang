@@ -1,0 +1,5 @@
+global g: i64 = 0;
+@on_tick
+fn tick() {
+    while (true) { g += 1; }
+}
