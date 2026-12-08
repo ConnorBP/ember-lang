@@ -62,6 +62,7 @@ The standard extension natives every Ember host can expose to a running script: 
 Complete, working `.ember` scripts with a walkthrough of what each one does and why. Read these when you want to see idioms in context rather than in isolation. Fibonacci is the shortest and the best starting point.
 
 - [Fibonacci](30-examples/10-fibonacci.md)
+- [Ember Pocket retro console (carts, natives, live editing)](40-console/00-ember-pocket.md)
 
 ## Reading Order
 
