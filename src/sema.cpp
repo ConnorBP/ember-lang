@@ -7,6 +7,7 @@
 #include <cstring>
 #include <unordered_set>
 #include <set>
+#include <map>
 #include <queue>
 #include <cstdint>
 #include <string>
@@ -180,42 +181,80 @@ static void fp_mix_str(uint64_t& h, const std::string& s) {
     fp_mix(h, s.size());
     for (unsigned char c : s) { h ^= c; h *= 0x100000001b3ULL; }
 }
-static void fp_type(uint64_t& h, const Type* t, const StructLayoutTable& structs, int depth);
-static void fp_struct(uint64_t& h, const std::string& name, const StructLayoutTable& structs, int depth) {
-    fp_mix_str(h, name);
-    auto it = structs.find(name);
-    if (it == structs.end() || depth > 64) { fp_mix(h, 0xDEADu); return; }
-    const StructLayout& L = it->second;
-    fp_mix(h, uint64_t(uint32_t(L.size)));
-    fp_mix(h, L.alignment);
-    fp_mix(h, L.field_names.size());
-    for (const auto& fname : L.field_names) {
-        auto fit = L.fields.find(fname);
-        fp_mix_str(h, fname);
-        if (fit == L.fields.end()) { fp_mix(h, 0xBADu); continue; }
-        fp_mix(h, uint64_t(uint32_t(fit->second.offset)));
-        fp_type(h, fit->second.ty, structs, depth + 1);
-    }
-}
-static void fp_type(uint64_t& h, const Type* t, const StructLayoutTable& structs, int depth) {
-    if (!t || depth > 64) { fp_mix(h, 0); return; }
-    fp_mix(h, uint64_t(t->prim) | (uint64_t(t->is_slice) << 8) | (uint64_t(t->is_lambda) << 9) |
-              (uint64_t(t->is_fn_handle) << 10) | (uint64_t(t->has_recorded_sig) << 11) |
-              (uint64_t(t->is_cross_module_handle) << 12) | (uint64_t(t->array_len) << 16));
+// The fingerprint is computed over the CLOSURE of structs reachable from the
+// root (through fields, elements and recorded signatures): each reachable
+// struct is described exactly once, NOMINALLY for the structs its fields name,
+// and the descriptions are mixed in name order. That is exact (two layouts
+// that differ anywhere in the reachable graph hash differently) and linear in
+// the graph, where expanding the struct TREE was exponential on shared
+// structs (`struct S1 { a: S0; b: S0; } ...`) and capped by a depth fudge on
+// slice cycles. Values are process-local (never persisted), so the scheme is
+// free to differ from earlier releases.
+static void fp_type(uint64_t& h, const Type* t, std::vector<const std::string*>& pending, int depth) {
+    if (!t) { fp_mix(h, 0xA11u); return; }
+    if (depth > 64) { fp_mix(h, 0xDEADu); return; }   // pathological type tree
+    fp_mix(h, uint64_t(t->prim));
+    fp_mix(h, t->is_slice);
+    fp_mix(h, t->array_len);
+    fp_mix(h, t->is_fn_handle);
+    fp_mix(h, t->is_lambda);
+    fp_mix(h, t->has_recorded_sig);
+    fp_mix(h, t->is_cross_module_handle);
     fp_mix_str(h, t->enum_name);
-    if (!t->struct_name.empty()) {
-        if (t->prim == Prim::Void) fp_struct(h, t->struct_name, structs, depth + 1);
-        else fp_mix_str(h, t->struct_name);   // opaque handle: nominal
-    }
-    if (t->elem) fp_type(h, t->elem.get(), structs, depth + 1);
+    fp_mix_str(h, t->struct_name);
+    // a by-value struct named here is part of the closure; an opaque handle
+    // (prim != Void) stays nominal
+    if (!t->struct_name.empty() && t->prim == Prim::Void) pending.push_back(&t->struct_name);
+    if (t->elem) fp_type(h, t->elem.get(), pending, depth + 1);
     fp_mix(h, t->recorded_params.size());
-    for (const auto& p : t->recorded_params) fp_type(h, p.get(), structs, depth + 1);
-    if (t->recorded_ret) fp_type(h, t->recorded_ret.get(), structs, depth + 1);
+    for (const auto& p : t->recorded_params) fp_type(h, p.get(), pending, depth + 1);
+    if (t->recorded_ret) fp_type(h, t->recorded_ret.get(), pending, depth + 1);
 }
 uint64_t struct_layout_fingerprint(const std::string& name, const StructLayoutTable& structs) {
     if (!structs.count(name)) return 0;
+    std::map<std::string, const StructLayout*> closure;   // name order
+    std::vector<const std::string*> pending;
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> work{name};
+    seen.insert(name);
     uint64_t h = 0xcbf29ce484222325ULL;
-    fp_struct(h, name, structs, 0);
+    fp_mix_str(h, name);   // the root's own name is part of the fingerprint
+    while (!work.empty()) {
+        std::string cur = std::move(work.back());
+        work.pop_back();
+        auto it = structs.find(cur);
+        if (it == structs.end()) continue;
+        closure.emplace(cur, &it->second);
+        const StructLayout& L = it->second;
+        for (const auto& fname : L.field_names) {
+            auto fit = L.fields.find(fname);
+            if (fit == L.fields.end()) continue;
+            pending.clear();
+            uint64_t scratch = 0;
+            fp_type(scratch, fit->second.ty, pending, 0);
+            for (const std::string* n : pending)
+                if (seen.insert(*n).second) work.push_back(*n);
+        }
+    }
+    for (const auto& kv : closure) {
+        const StructLayout& L = *kv.second;
+        fp_mix_str(h, kv.first);
+        fp_mix(h, uint64_t(uint32_t(L.size)));
+        fp_mix(h, L.alignment);
+        fp_mix(h, L.field_names.size());
+        for (const auto& fname : L.field_names) {
+            auto fit = L.fields.find(fname);
+            fp_mix_str(h, fname);
+            if (fit == L.fields.end()) { fp_mix(h, 0xBADu); continue; }
+            fp_mix(h, uint64_t(uint32_t(fit->second.offset)));
+            std::vector<const std::string*> ignore;
+            fp_type(h, fit->second.ty, ignore, 0);
+        }
+    }
+    std::set<std::string> unresolved;   // sorted: the hash must not depend on hash-map order
+    for (const auto& n : seen)
+        if (!structs.count(n)) unresolved.insert(n);
+    for (const auto& n : unresolved) { fp_mix_str(h, n); fp_mix(h, 0xDEADu); }
     return h ? h : 1;
 }
 static void collect_by_value_struct_names(const Type* t, std::unordered_set<std::string>& out, int depth) {
@@ -1255,16 +1294,71 @@ struct Checker {
     }
 
     // K1: does a value of type `t` hold a fn handle or lambda anywhere?
-    bool type_contains_callable(const Type* t, int depth = 0) const {
-        if (!t || depth > 64) return t != nullptr;
-        if (t->is_fn_handle || t->is_lambda) return true;
-        if ((t->is_slice || t->array_len > 0) && t->elem) return type_contains_callable(t->elem.get(), depth + 1);
-        if (is_registered_struct(t)) {
-            const auto& layout = structs->at(t->struct_name);
-            for (const auto& kv : layout.fields)
-                if (type_contains_callable(kv.second.ty, depth + 1)) return true;
+    //
+    // A reachability question on the type GRAPH: a callable type is reachable
+    // from `t` through elem (slice/array) and struct-field edges. It is
+    // answered by ONE linear pass over the struct table, done on first use:
+    // seed every struct that has a field whose elem-stripped type is a fn
+    // handle or lambda, then walk the REVERSED struct-field edges from the
+    // seeds; every struct reached holds a callable, every other struct does
+    // not. A query is then strip + a set lookup. The answer does not depend on
+    // query order and there are no open-ancestor cases to reason about (this
+    // replaces a per-query DFS plus a partial memo that re-walked shared
+    // callable-free regions once per root). The old tree walk was exponential
+    // on shared structs and answered a conservative `true` once it hit depth
+    // 64: any type with NO reachable callable now answers false, whether it is
+    // recursive or just deep (a 70-deep by-value chain, a 40-deep slice chain).
+    //
+    // Validity: `structs` is a const table fixed for the whole sema() call (the
+    // Checker is built per call and never sees a mutation), so the result set
+    // lives and dies with the Checker; the size check is a defensive
+    // invalidation should that ever change.
+    mutable std::unordered_set<std::string> callable_structs;
+    mutable size_t callable_structs_n = size_t(-1);
+
+    // Peel slice/array elems; true if a callable is met on the way, else
+    // `sname` is the registered struct the chain ends at (or null).
+    bool strip_to_struct(const Type* x, const std::string*& sname) const {
+        sname = nullptr;
+        for (size_t guard = 0; x && guard < 4096; ++guard) {
+            if (x->is_fn_handle || x->is_lambda) return true;
+            if ((x->is_slice || x->array_len > 0) && x->elem) { x = x->elem.get(); continue; }
+            if (is_registered_struct(x)) sname = &x->struct_name;
+            return false;
         }
-        return false;
+        return x != nullptr;   // elem chain absurdly long: conservative
+    }
+    void build_callable_structs() const {
+        callable_structs.clear();
+        callable_structs_n = structs ? structs->size() : 0;
+        if (!structs) return;
+        std::unordered_map<const std::string*, std::vector<const std::string*>> rev;   // target -> sources
+        std::vector<const std::string*> work;
+        for (const auto& kv : *structs) {
+            bool seed = false;
+            for (const auto& fe : kv.second.fields) {
+                const std::string* sn = nullptr;
+                if (strip_to_struct(fe.second.ty, sn)) { seed = true; break; }
+                if (sn) rev[&structs->find(*sn)->first].push_back(&kv.first);
+            }
+            if (seed && callable_structs.insert(kv.first).second) work.push_back(&kv.first);
+        }
+        while (!work.empty()) {
+            const std::string* cur = work.back();
+            work.pop_back();
+            auto it = rev.find(cur);
+            if (it == rev.end()) continue;
+            for (const std::string* src : it->second)
+                if (callable_structs.insert(*src).second) work.push_back(src);
+        }
+    }
+    bool type_contains_callable(const Type* t) const {
+        if (!t) return false;
+        const std::string* root = nullptr;
+        if (strip_to_struct(t, root)) return true;
+        if (!root) return false;
+        if (callable_structs_n != structs->size()) build_callable_structs();
+        return callable_structs.count(*root) != 0;
     }
     // K1: globals are initialized only by the load-time folder
     // (globals.hpp); a handle/lambda word it cannot bake stays ZERO, i.e. a

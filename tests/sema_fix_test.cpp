@@ -875,6 +875,240 @@ static void test_borrow_retain_step_budget() {
     }
 }
 
+
+// ---------------------------------------------------------------- K1 callable reachability
+// type_contains_callable is a reachability question on the struct GRAPH,
+// answered by one linear reverse-edge pass per Checker (seed = structs with a
+// callable field; propagate to every struct that reaches one). The old walk
+// expanded the struct TREE: ~1 KB of doubling structs was exponential, and a
+// self-referential slice cycle was unrolled to depth 64 and then answered a
+// conservative `true`.
+// Behaviour change pinned here: any type with NO reachable callable now
+// answers false (a recursive struct, a 70-deep by-value chain and a 40-deep
+// slice chain used to answer true at the depth-64 cap).
+static SemaResult k1_run(const std::string& src, double& secs) {
+    Program p;
+    if (!parse_src(src, p)) { secs = 0; return SemaResult{}; }
+    auto slots = slots_for(p);
+    auto layouts = build_struct_layouts(p);
+    auto t0 = std::chrono::steady_clock::now();
+    SemaResult r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr);
+    secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return r;
+}
+static int count_errors(const SemaResult& r, const char* needle) {
+    int n = 0;
+    for (const auto& e : r.errors)
+        if (e.msg.find(needle) != std::string::npos) ++n;
+    return n;
+}
+static void test_k1_callable_reachability() {
+    const char* kInit = "must be initialized";
+    double secs = 0;
+    SemaResult r;
+
+    // (e) existing behaviour on the simple shapes
+    r = k1_run("struct H { f: fn(i64) -> i64; n: i64; }\nstruct P { a: i64; }\n"
+               "fn main() -> i64 { let a: fn(i64) -> i64; let b: H; let c: H[2]; let d: P; let e: P[2]; return 0; }\n", secs);
+    check(!r.ok && count_errors(r, kInit) == 3,
+          "K1: typed let w/o initializer rejected for fn handle, struct-with-handle, array-of-struct-with-handle only");
+    r = k1_run("fn main() -> i64 { let l: fn(i64) -> i64 = fn(x: i64) -> i64 { return x; }; let g: fn(i64) -> i64; return l(1); }\n", secs);
+    check(!r.ok && count_errors(r, kInit) == 1, "K1: a lambda-capable fn-typed let w/o initializer is rejected");
+
+    // (a) exponential bombs: slice version to S30, with and without a callable at the bottom
+    for (int callable = 0; callable < 2; ++callable) {
+        std::string src = callable ? "struct S0 { f: fn(i64) -> i64; }\n" : "struct S0 { x: i64; }\n";
+        for (int k = 1; k <= 30; ++k)
+            src += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "[]; b: S" +
+                   std::to_string(k - 1) + "[]; }\n";
+        src += "fn main() -> i64 { let v: S30; let w: S30[2]; let u: S15; return 0; }\n";
+        r = k1_run(src, secs);
+        std::printf("    slice bomb S30 (callable=%d): %.4f s\n", callable, secs);
+        check(secs < 1.0 && (callable ? (!r.ok && count_errors(r, kInit) == 3) : r.ok),
+              callable ? "K1: slice bomb S30 with a callable at the bottom: 3 rejections, fast"
+                       : "K1: slice bomb S30 with no callable: accepted, fast");
+    }
+    // value bomb (a by-value doubling chain, size 2^12 * 8)
+    for (int callable = 0; callable < 2; ++callable) {
+        std::string src = callable ? "struct S0 { f: fn(i64) -> i64; }\n" : "struct S0 { x: i64; }\n";
+        for (int k = 1; k <= 12; ++k)
+            src += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "; b: S" +
+                   std::to_string(k - 1) + "; }\n";
+        src += "fn main() -> i64 { let v: S12; return 0; }\n";
+        r = k1_run(src, secs);
+        check(secs < 1.0 && (callable ? (!r.ok && count_errors(r, kInit) == 1) : r.ok),
+              callable ? "K1: by-value bomb S12 with a callable: rejected" : "K1: by-value bomb S12 with none: accepted");
+    }
+
+    // (b)/(c) the A/B cycle, BOTH field orders and BOTH query orders. A reaches
+    // the callable directly and B only through A: the reverse-edge pass must
+    // mark B (a source of an edge into A) whatever order the fields or the
+    // queries come in.
+    for (int fo = 0; fo < 2; ++fo)
+        for (int qo = 0; qo < 2; ++qo) {
+            std::string a = fo ? "struct A { f: fn(i64) -> i64; b: B[]; }\n" : "struct A { b: B[]; f: fn(i64) -> i64; }\n";
+            std::string src = a + "struct B { a: A[]; }\n" + "fn main() -> i64 { " +
+                              (qo ? "let b: B; let a: A;" : "let a: A; let b: B;") + " return 0; }\n";
+            r = k1_run(src, secs);
+            check(!r.ok && count_errors(r, kInit) == 2,
+                  "K1: A/B cycle with a callable: both A and B lets rejected (field/query order variants)");
+            // separate functions (the reachable set is built once per Checker, so it spans the program)
+            src = a + "struct B { a: A[]; }\n" + "fn f1() -> i64 { " + (qo ? "let b: B;" : "let a: A;") +
+                  " return 0; }\nfn f2() -> i64 { let b: B; return 0; }\n"
+                  "fn f3() -> i64 { let a: A; return 0; }\nfn main() -> i64 { return 0; }\n";
+            r = k1_run(src, secs);
+            check(!r.ok && count_errors(r, kInit) == 3, "K1: A/B cycle: the reachable set spans functions (3 rejections)");
+        }
+    // a cycle through a third struct, and a second root outside the cycle
+    r = k1_run("struct A { x: B[]; }\nstruct B { y: C[]; z: A[]; }\nstruct C { w: A[]; f: fn(i64) -> i64; }\n"
+               "fn main() -> i64 { let b: B; let a: A; let c: C; return 0; }\n", secs);
+    check(!r.ok && count_errors(r, kInit) == 3, "K1: three-struct cycle, callable at one node: all three roots rejected");
+    // (c) the same cycle with no callable at all is accepted (the old depth-64 cut-off said true)
+    for (int fo = 0; fo < 2; ++fo) {
+        std::string a = fo ? "struct A { n: i64; b: B[]; }\n" : "struct A { b: B[]; n: i64; }\n";
+        r = k1_run(a + "struct B { a: A[]; }\nfn main() -> i64 { let a: A; let b: B; let c: A[2]; return 0; }\n", secs);
+        check(r.ok, "K1: self-referential slice cycle with NO callable is accepted");
+    }
+    // the cycle amplifier from the review: A { y: A[]; x: S11[]; } over a doubling DAG
+    {
+        std::string src = "struct S0 { x: i64; }\n";
+        for (int k = 1; k <= 11; ++k)
+            src += "struct S" + std::to_string(k) + " { a: S" + std::to_string(k - 1) + "[]; b: S" +
+                   std::to_string(k - 1) + "[]; }\n";
+        src += "struct A { y: A[]; x: S11[]; }\nstruct Z { y: Z[]; x: S11[]; f: fn(i64) -> i64; }\n"
+               "fn main() -> i64 { let a: A; let a2: A; let z: Z; return 0; }\n";
+        r = k1_run(src, secs);
+        check(secs < 1.0 && !r.ok && count_errors(r, kInit) == 1, "K1: self-referential cycle over a doubling DAG: fast, exact");
+    }
+    // global initializer: a non-bakeable handle is rejected with exactly ONE error (the handle position),
+    // and the `&two` twin is accepted, so the test depends on the handle detection and nothing else
+    for (int fo = 0; fo < 2; ++fo) {
+        std::string a = fo ? "struct A { f: fn(i64) -> i64; n: i64; }\n" : "struct A { n: i64; f: fn(i64) -> i64; }\n";
+        std::string pre = a + "struct C { n: i64; }\nstruct B { a: A; c: C; }\n"
+                          "fn two(x: i64) -> i64 { return x * 2; }\nfn mk() -> fn(i64) -> i64 { return &two; }\n";
+        // a sibling query first (fills the callable set), then the guarded global
+        r = k1_run(pre + "global gc: C = C { n: 1 };\nglobal gbad: B = B { a: A { f: mk(), n: 1 }, c: C { n: 2 } };\n"
+                         "fn main() -> i64 { return 0; }\n", secs);
+        check(!r.ok && r.errors.size() == 1 && has_error(r, "global initializer must be"),
+              "K1: global B with a non-bakeable handle: exactly one error (the handle)");
+        r = k1_run(pre + "global gok: B = B { a: A { f: &two, n: 1 }, c: C { n: 2 } };\nfn main() -> i64 { return 0; }\n", secs);
+        check(r.ok, "K1: the same global with a bakeable `&fn` is accepted");
+    }
+    // a root that reaches a callable through one slice field: A is marked (it has an edge into B, which
+    // holds the handle); C, the target of its other field, is not (the pass marks only structs that reach a seed)
+    for (int fo = 0; fo < 2; ++fo) {
+        std::string ab = fo ? "struct A { x: C[]; y: B[]; }\n" : "struct A { y: B[]; x: C[]; }\n";
+        r = k1_run("struct C { n: i64; }\nstruct B { f: fn(i64) -> i64; }\n" + ab +
+                   "fn main() -> i64 { let a: A; let c: C; return 0; }\n", secs);
+        check(!r.ok && count_errors(r, kInit) == 1 && r.errors.size() == 1,
+              "K1: A reaches a handle through one slice field, C does not: exactly one error");
+    }
+    // deep acyclic chains: with no callable they are accepted (old depth-64 cap said true); with one, rejected
+    for (int slice = 0; slice < 2; ++slice)
+        for (int callable = 0; callable < 2; ++callable) {
+            const int n = slice ? 40 : 70;
+            std::string src = callable ? "struct C0 { f: fn(i64) -> i64; }\n" : "struct C0 { x: i64; }\n";
+            for (int k = 1; k <= n; ++k)
+                src += "struct C" + std::to_string(k) + " { a: C" + std::to_string(k - 1) + (slice ? "[]" : "") + "; }\n";
+            src += "fn main() -> i64 { let v: C" + std::to_string(n) + "; return 0; }\n";
+            r = k1_run(src, secs);
+            check(callable ? (!r.ok && count_errors(r, kInit) == 1) : r.ok,
+                  slice ? "K1: 40-deep slice chain: answer follows reachability, not the depth cap"
+                        : "K1: 70-deep by-value chain: answer follows reachability, not the depth cap");
+        }
+    // shared callable-free region + many callable roots (the shape that re-walked the region once per root)
+    {
+        const int N = 4095;   // region: a binary tree of N structs linked by slices
+        std::string src;
+        for (int i = N - 1; i >= 0; --i) {
+            const int l = 2 * i + 1, rr = 2 * i + 2;
+            src += "struct T" + std::to_string(i) + " {";
+            if (l < N) src += " l: T" + std::to_string(l) + "[];";
+            if (rr < N) src += " r: T" + std::to_string(rr) + "[];";
+            if (l >= N) src += " n: i64;";
+            src += " }\n";
+        }
+        const int K = 4000;
+        for (int i = 0; i < K; ++i) src += "struct R" + std::to_string(i) + " { z: fn(i64) -> i64; a: T0[]; }\n";
+        src += "fn main() -> i64 {";
+        for (int i = 0; i < K; ++i) src += " let v" + std::to_string(i) + ": R" + std::to_string(i) + ";";
+        src += " let t: T0; return 0; }\n";
+        r = k1_run(src, secs);
+        std::printf("    shared region x %d callable roots: %.3f s\n", K, secs);
+        check(secs < 1.5 && !r.ok && count_errors(r, kInit) == K, "K1: 4095-struct shared region under 4000 callable roots: linear, exact");
+    }
+    // (d) wide leaves: 4000 structs, 2000 leaves of 50 primitive fields, 1000 typed lets
+    {
+        std::string src;
+        for (int i = 0; i < 2000; ++i) {
+            src += "struct L" + std::to_string(i) + " {";
+            for (int f = 0; f < 50; ++f) src += " p" + std::to_string(f) + ": i64;";
+            src += " }\n";
+        }
+        for (int i = 1999; i >= 0; --i) {
+            auto child = [&](int c) {
+                return c < 2000 ? "T" + std::to_string(c) : "L" + std::to_string(c - 2000);
+            };
+            src += "struct T" + std::to_string(i) + " { l: " + child(2 * i + 1) + "[]; r: " + child(2 * i + 2) + "[]; }\n";
+        }
+        src += "fn main() -> i64 {";
+        for (int i = 0; i < 1000; ++i) src += " let v" + std::to_string(i) + ": T0;";
+        src += " return 0; }\n";
+        r = k1_run(src, secs);
+        std::printf("    wide leaves, 1000 typed lets: %.3f s\n", secs);
+        check(secs < 2.0 && r.ok, "K1: 4000-struct tree with wide leaves, 1000 typed lets: accepted, fast");
+    }
+}
+
+// ------------------------------------------------ struct_layout_fingerprint
+// The fingerprint of a root struct hashes the closure of the structs it
+// reaches (through fields, elements and recorded signatures), each visited
+// once. These checks pin the behaviour, not the implementation: a change
+// anywhere in the closure changes the root; a struct outside the closure does
+// not; a slice cycle terminates; a widened slice DAG is not expanded as a tree.
+static uint64_t fp_of(const std::string& src, const char* root, double* secs = nullptr) {
+    Program p;
+    check(parse_src(src, p), "FP: parse");
+    auto layouts = build_struct_layouts(p);
+    auto t0 = std::chrono::steady_clock::now();
+    const uint64_t h = struct_layout_fingerprint(root, layouts);
+    if (secs) *secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return h;
+}
+static void test_struct_fingerprint_closure() {
+    // (a) a layout change two levels down (A -> B -> C) changes the ROOT
+    const uint64_t base = fp_of("struct C { x: i64; }\nstruct B { c: C; }\nstruct A { b: B; }\n", "A");
+    check(base != 0, "FP: root fingerprint is nonzero");
+    check(base != fp_of("struct C { x: i32; y: i32; }\nstruct B { c: C; }\nstruct A { b: B; }\n", "A"),
+          "FP: leaf layout change two levels down (by value) changes the root fingerprint");
+    check(base != fp_of("struct C { x: i64; y: i64; }\nstruct B { c: C; }\nstruct A { b: B; }\n", "A"),
+          "FP: a field added to the leaf two levels down changes the root fingerprint");
+    check(fp_of("struct C { x: i64; }\nstruct B { c: C[]; }\nstruct A { b: B[]; }\n", "A") !=
+          fp_of("struct C { x: i32; }\nstruct B { c: C[]; }\nstruct A { b: B[]; }\n", "A"),
+          "FP: leaf change two levels down (through slices) changes the root fingerprint");
+    // (b) a struct the root does not reach leaves it unchanged
+    check(base == fp_of("struct C { x: i64; }\nstruct B { c: C; }\nstruct A { b: B; }\n"
+                        "struct Z { q: i64; r: Z[]; }\n", "A"),
+          "FP: an unrelated struct leaves the root fingerprint unchanged");
+    // (c) a self-referential slice struct: terminates, stable, nonzero, sensitive
+    const char* self_ref = "struct N { next: N[]; v: i64; }\n";
+    const uint64_t s1 = fp_of(self_ref, "N"), s2 = fp_of(self_ref, "N");
+    check(s1 != 0 && s1 == s2, "FP: self-referential slice struct terminates with a stable, nonzero fingerprint");
+    check(s1 != fp_of("struct N { next: N[]; v: i32; }\n", "N"),
+          "FP: a field change in a self-referential slice struct changes its fingerprint");
+    // (d) a 16-level tripling slice DAG must not be expanded as a tree (3^16 visits; the old
+    // tree-expanding walk took about 10 s here, the closure takes microseconds)
+    std::string src = "struct S0 { x: i64; }\n";
+    for (int k = 1; k <= 16; ++k) {
+        const std::string prev = "S" + std::to_string(k - 1) + "[]";
+        src += "struct S" + std::to_string(k) + " { a: " + prev + "; b: " + prev + "; c: " + prev + "; }\n";
+    }
+    double secs = 0;
+    const uint64_t d1 = fp_of(src, "S16", &secs);
+    std::printf("    S16 slice DAG fingerprint: %.6f s\n", secs);
+    check(d1 != 0 && secs < 1.0, "FP: 16-level tripling slice DAG fingerprints in under 1 s");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -888,6 +1122,8 @@ int main() {
     test_slot_from_decl();
     test_borrow_retain_worklist();
     test_borrow_retain_step_budget();
+    test_k1_callable_reachability();
+    test_struct_fingerprint_closure();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
