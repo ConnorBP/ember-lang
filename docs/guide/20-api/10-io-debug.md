@@ -8,9 +8,9 @@
 > array<u8>`, `file_write_bytes(path, buf) -> i64`, `file_exists(path) -> i64`,
 > `path_exists(p) -> i64`, `path_basename(p) -> string`, `path_dirname(p) ->
 > string` — **all `PERM_FFI`-gated** (the CLI grants the bit via `--ffi` /
-> `--allow-io`). `print_f32` and `print_str` are **prism-host** natives (per
+> `--allow-io`). `print_f32` and `print_str` are **host-specific** natives (registered by a particular embedding host; per
 > `extensions/AUDIT.md`), not the standard extension. The examples below use
-> the prism naming and are not accurate against the standalone `ember` CLI;
+> that host's naming and are not accurate against the standalone `ember` CLI;
 > see `extensions/README.md` + `docs/ROADMAP.md` (Family B) for the real
 > surface. A full rewrite of this page is tracked as a follow-up.
 
@@ -37,7 +37,7 @@ A host may expose additional printing natives on top of these (for example a str
 | `path_dirname` | `path_dirname(p: string) -> string` | The dirname of a path (io extension, `PERM_FFI`-gated) |
 
 > The `print_f32` and `print_str` entries in the original version of this page
-> are **prism-host** natives, not the standard `io` extension — they are not
+> are **host-specific** natives, not the standard `io` extension — they are not
 > registered by `ext_io::register_natives`.
 
 ## print_i64

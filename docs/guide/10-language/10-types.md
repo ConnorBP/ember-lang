@@ -190,7 +190,7 @@ There is no need to manually wrap a literal in a conversion call; the compiler r
 based on the expected type.
 
 ```ember
-let mut name: string = "PRISM";        // literal converts to a string handle
+let mut name: string = "EMBER";        // literal converts to a string handle
 let bytes: u8[] = "raw bytes";         // same literal syntax, converts to u8[] here instead
 
 let greeting: string = "Hello, " + name;   // literal + string handle, uses the string + overload

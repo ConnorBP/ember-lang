@@ -2,7 +2,7 @@
 
 > **STALENESS NOTICE (2026-07-11):** the file `examples/scripts/bubble_sort.ember`
 > **does not exist** in the tree. The "Full Source" below is illustrative. It
-> uses `assert_eq_i64`, a **prism-host** native not registered by the
+> uses `assert_eq_i64`, a **host-specific** native (from a particular embedding host) not registered by the
 > standalone `ember` CLI, and repeats two pre-v1.0 claims that are now
 > **false**: that indexing is not bounds-checked (it **is** —
 > `TrapReason::BoundsCheck`), and that `for` has no for-each form (`for (x in

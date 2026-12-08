@@ -301,7 +301,7 @@ let eq: bool = a == b;      // resolves to the registered vec3 == vec3 overload
 String literals and string handles both support `+` through the registered `plus` overload on the string type. You can mix literals and handles freely on either side.
 
 ```ember
-let name: string = "PRISM";
+let name: string = "EMBER";
 let greeting: string = "Hello, " + name + "!";
 let both_literals: string = "foo" + "bar";
 ```
