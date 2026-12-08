@@ -1,0 +1,11 @@
+global a: i64[4] = [1, 2, 3, 4];
+global n: i64 = 0;
+@on_reload
+fn reloaded() {
+    let i: i64 = 7;
+    a[i] = 1;
+}
+@on_tick
+fn tick() {
+    n += 1;
+}

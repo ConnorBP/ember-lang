@@ -1,0 +1,5 @@
+@on_tick
+fn tick() {
+    color(3);
+    while (true) { rect(0, 0, 160, 144); }
+}

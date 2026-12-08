@@ -1,0 +1,797 @@
+// console_runtime.cpp - the console's compile pipeline, current module, hot-swap migration, lifecycle
+// (cold start / hot swap / tick / resume / reset), traps and diagnostics.
+// Contract: docs/planning/plan_RETRO_CONSOLE.md sections 2.12 to 2.14 and 4.A.4.
+//
+// The pipeline is `compile_source` of examples/ember_wasm.cpp with these differences: a size check first;
+// every parse error recorded; `link` rejected; no resolve_imports; the natives are the console natives plus
+// ext_math and nothing else; coroutines rejected; string globals cannot allocate (string_alloc_fn = nullptr).
+#include <cstring>
+#include "console_internal.hpp"
+#include "ember_console.hpp"
+
+#include "ast.hpp"
+#include "codegen.hpp"
+#include "context.hpp"
+#include "globals.hpp"
+#include "lexer.hpp"
+#include "lifecycle.hpp"
+#include "parser.hpp"
+#include "sema.hpp"
+#include "thin_interp.hpp"
+#include "thin_ir.hpp"
+#include "thin_lower.hpp"
+
+#include <algorithm>
+#include <climits>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace ember::console {
+namespace {
+
+enum Status { kRunning = 0, kTrapped = 1, kIdle = 2 };
+
+struct Module {
+    std::vector<ThinFunction> thfs;
+    InterpDispatch dispatch;
+    std::unordered_map<std::string, int> slots;
+    GlobalsBlock gb;
+    std::vector<uint8_t> gb_store;
+    std::vector<uint8_t> initial_image;   // the store right after eval_global_initializers (for ec_reset)
+    StructLayoutTable layouts;
+    Program prog;
+    std::unordered_map<std::string, NativeSig> natives;
+    OpOverloadTable overloads;
+    std::vector<uint8_t> fn_allowlist;
+    CodeGenCtx ctx;
+    std::string src;                      // the source this module was compiled from (reset-record lookup)
+    std::string warn_text;                // the non-blocking records of the compile (restored by ec_reset)
+    int entry_slot = -1, tick_slot = -1, reload_slot = -1;
+    bool entry_returns_value = false;
+    Loc entry_loc{0, 0};
+};
+
+// ------------------------------------------------------------------ diagnostics (2.14)
+void sanitize_append(std::string& out, const std::string& s) {
+    for (char c : s) { const unsigned char u = static_cast<unsigned char>(c); out.push_back((u < 0x20 || u == 0x7f) ? ' ' : c); }
+}
+void append_record(std::string& out, const char* kind, uint32_t line, uint32_t col, const std::string& msg) {
+    out += kind;
+    out += '\t';
+    out += std::to_string(line);
+    out += '\t';
+    out += std::to_string(col);
+    out += '\t';
+    sanitize_append(out, msg);
+    out += '\n';
+}
+
+struct DiagSink {
+    std::string text;
+    int errs = 0, others = 0, dropped = 0;
+    static bool blocking(const char* k) {
+        return !std::strcmp(k, "lex") || !std::strcmp(k, "parse") || !std::strcmp(k, "sema") ||
+               !std::strcmp(k, "load") || !std::strcmp(k, "lower") || !std::strcmp(k, "internal");
+    }
+    void add(const char* kind, uint32_t line, uint32_t col, const std::string& msg) {
+        if (blocking(kind)) {
+            if (errs >= kMaxErrorRecords) { ++dropped; return; }
+            ++errs;
+        } else {
+            if (others >= 200) return;
+            ++others;
+        }
+        append_record(text, kind, line, col, msg);
+    }
+    void finish() {
+        if (dropped > 0) append_record(text, "load", 0, 0, "(" + std::to_string(dropped) + " more errors)");
+    }
+    bool failed() const { return errs > 0 || dropped > 0; }
+};
+
+// RAII: g_globals_for_codegen is set only while lowering.
+struct GlobalsGuard {
+    ~GlobalsGuard() { g_globals_for_codegen = nullptr; }
+};
+
+// ------------------------------------------------------------------ compile
+// Defence in depth. sema's struct walks (type_contains_callable, struct_layout_fingerprint) are now linear in the
+// struct GRAPH, but layout sizing and the runtime's own state walks still scale with the tree-expanded size of a
+// `struct Sk { a: Sk-1; b: Sk-1; }` ladder (2^K from ~1 KB of source). Count the tree-expanded nodes once
+// (memoized, saturating) and refuse carts past a bound before sema.
+bool struct_tree_too_big(const StructLayoutTable& L) {
+    // Real carts have a few dozen structs; no legitimate cart in the sweep comes near this.
+    constexpr uint64_t kLimit = 4096;
+    constexpr int kMaxDepth = 256;   // a longer by-value chain would overflow the (wasm) stack when recursing
+    int depth = 0;
+    std::unordered_map<std::string, uint64_t> memo;
+    std::unordered_map<std::string, bool> open;
+    std::function<uint64_t(const std::string&)> count = [&](const std::string& name) -> uint64_t {
+        const auto mi = memo.find(name);
+        if (mi != memo.end()) return mi->second;
+        if (open[name]) return 0;   // a cycle: sema reports it
+        const auto it = L.find(name);
+        if (it == L.end()) return 0;
+        if (depth >= kMaxDepth) return kLimit + 1;
+        ++depth;
+        open[name] = true;
+        uint64_t n = 1;
+        for (const std::string& f : it->second.field_names) {
+            const auto fi = it->second.fields.find(f);
+            if (fi == it->second.fields.end() || !fi->second.ty) continue;
+            const Type* t = fi->second.ty;
+            while ((t->array_len > 0 || t->is_slice) && t->elem) t = t->elem.get();   // sema peels slices too
+            if (!t->struct_name.empty()) n = std::min<uint64_t>(kLimit + 1, n + count(t->struct_name));
+        }
+        open[name] = false;
+        --depth;
+        memo[name] = n;
+        return n;
+    };
+    for (const auto& kv : L)
+        if (count(kv.first) > kLimit) return true;
+    return false;
+}
+
+std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d) {
+    auto m = std::make_unique<Module>();
+    m->src = src;
+
+    LexResult lr = tokenize(src, "<cart>");
+    if (!lr.ok) {
+        d.add("lex", lr.err_line, lr.err_col, lr.error);
+        return nullptr;
+    }
+    ParseResult pr = parse(std::move(lr.toks));
+    if (!pr.ok) {
+        for (const auto& e : pr.errors) d.add("parse", e.line, e.col, e.msg);
+        if (pr.errors.empty()) d.add("parse", pr.err_line, pr.err_col, pr.error);
+        return nullptr;
+    }
+    m->prog = std::move(pr.program);
+    if (!m->prog.links.empty()) {
+        d.add("load", m->prog.links[0].loc.line, m->prog.links[0].loc.col, "link is not available in the console");
+        return nullptr;
+    }
+    if (m->prog.funcs.empty()) {
+        d.add("load", 1, 1, "no functions in the cart");
+        return nullptr;
+    }
+    m->slots = assign_script_slots(m->prog);
+    build_native_table(m->natives);   // the whole FFI surface: console natives + ext_math
+    m->layouts = build_struct_layouts(m->prog);
+    if (struct_tree_too_big(m->layouts)) {
+        d.add("sema", 1, 1, "struct nesting is too large (expanded field tree over 4096 nodes)");
+        return nullptr;
+    }
+    m->prog.string_xor_key = 0;
+    SemaResult sr = sema(m->prog, m->natives, m->slots, 0u, &m->overloads, &m->layouts);
+    for (const auto& w : sr.warnings) d.add("warn", w.line, w.col, w.msg);
+    if (!sr.ok) {
+        for (const auto& e : sr.errors) d.add("sema", e.line, e.col, e.msg);
+        if (!d.failed()) d.add("sema", 0, 0, "semantic error");
+        return nullptr;
+    }
+
+    // Coroutines: sema sets is_coroutine on any function with a `yield` (lambda bodies included).
+    for (const FuncDecl& fn : m->prog.funcs)
+        if (fn.is_coroutine)
+            d.add("load", fn.loc.line, fn.loc.col,
+                  "yield/coroutines are not available on the console (fn '" + fn.name + "')");
+    if (d.failed()) return nullptr;
+
+    // Lifecycle annotations (2.13).
+    struct Ann { const char* name; int* slot; };
+    Ann anns[3] = {{"entry", &m->entry_slot}, {"on_tick", &m->tick_slot}, {"on_reload", &m->reload_slot}};
+    for (const Ann& a : anns) {
+        const auto v = get_annotated_functions(m->prog, a.name);
+        for (size_t k = 0; k < v.size(); ++k) {
+            const FuncDecl* fd = find_func_by_slot(m->prog, v[k].slot);
+            const uint32_t line = fd ? fd->loc.line : 0, col = fd ? fd->loc.col : 0;
+            if (k > 0) {
+                d.add("load", line, col, std::string("more than one @") + a.name + " function");
+                continue;
+            }
+            std::string why;
+            if (!fd || !host_signature_ok(*fd, HostThunk::Void, &why)) {
+                d.add("load", line, col,
+                      std::string("@") + a.name + " function '" + v[k].name + "' cannot be called by the host: " + why);
+                continue;
+            }
+            *a.slot = v[k].slot;
+        }
+    }
+    if (d.failed()) return nullptr;
+
+    // Globals block.
+    HostGlobalsLayout tgl;
+    std::string lerr;
+    if (!compute_host_globals_layout(m->prog, m->layouts, tgl, &lerr, uint64_t(1) << 40)) {
+        d.add("load", 0, 0, "globals too large or invalid: " + lerr);
+        return nullptr;
+    }
+    if (tgl.total_size > uint64_t(kMaxGlobalsBytes)) {
+        d.add("load", 0, 0,
+              "globals too large (" + std::to_string(tgl.total_size) + " bytes, max " +
+                  std::to_string(kMaxGlobalsBytes) + ")");
+        return nullptr;
+    }
+    if (!register_host_globals(m->prog, tgl, m->gb, &lerr)) {
+        d.add("load", 0, 0, "globals layout: " + lerr);
+        return nullptr;
+    }
+    m->gb_store.assign(size_t(tgl.total_size), 0);
+    m->gb.base = int64_t(reinterpret_cast<intptr_t>(m->gb_store.data()));
+
+    GlobalsGuard guard;
+    g_globals_for_codegen = &m->gb;
+    {
+        GlobalInitCtx gic{m->gb_store, m->gb.index, m->gb.types};
+        gic.string_alloc_fn = nullptr;   // no ext_string: a string global is a clean sema or initializer error
+        gic.offsets = &m->gb.offsets;
+        gic.sizes = &m->gb.sizes;
+        gic.backing_offsets = &tgl.backing_offsets;
+        gic.structs = &m->layouts;
+        eval_global_initializers(m->prog, gic);
+    }
+    m->initial_image = m->gb_store;
+
+    m->thfs.reserve(m->prog.funcs.size());   // stable addresses for the dispatch pointers
+    m->dispatch.resize(m->prog.funcs.size(), nullptr);
+    m->ctx.globals_base = m->gb.base;
+    m->ctx.globals_index = &m->gb.index;
+    m->ctx.globals_types = &m->gb.types;
+    m->ctx.globals_offsets = &m->gb.offsets;
+    m->ctx.dispatch_base = 0;
+    m->ctx.natives = &m->natives;
+    m->ctx.script_slots = &m->slots;
+    m->ctx.structs = &m->layouts;
+    m->ctx.use_context_reg = true;
+    m->ctx.emit_budget_checks = true;
+    m->ctx.emit_depth_checks = true;
+    m->ctx.use_gc_env = false;
+    m->ctx.gc_frame_head_ptr = nullptr;
+    m->fn_allowlist = build_fn_allowlist(m->slots, int(m->slots.size()));
+    m->ctx.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(m->fn_allowlist.data()));
+    m->ctx.fn_slot_count = int64_t(m->slots.size());
+    for (FuncDecl& fn : m->prog.funcs) {
+        ThinFunction thf = lower_function(fn, m->ctx);
+        if (thf.blocks.empty()) {
+            d.add("lower", fn.loc.line, fn.loc.col, "cannot lower " + fn.name + ": " + thf.non_serializable_reason);
+            continue;
+        }
+        const size_t idx = m->thfs.size();
+        m->thfs.push_back(std::move(thf));
+        m->dispatch[fn.slot] = &m->thfs[idx];
+    }
+    if (d.failed()) return nullptr;
+
+    if (m->entry_slot >= 0) {
+        const FuncDecl* fd = find_func_by_slot(m->prog, m->entry_slot);
+        if (fd) {
+            m->entry_loc = fd->loc;
+            m->entry_returns_value = fd->ret && !fd->ret->is_void();
+        }
+    }
+    if (m->tick_slot < 0) d.add("warn", 0, 0, "no @on_tick function: nothing runs each frame");
+    return m;
+}
+
+std::unique_ptr<Module> compile(const std::string& src, DiagSink& d) {
+    try {
+        auto m = compile_inner(src, d);
+        if (m) {
+            // everything recorded so far is non-blocking
+            m->warn_text = d.text;
+        }
+        return m;
+    } catch (const std::exception& e) {
+        if (std::strstr(e.what(), "recursion depth exceeded"))
+            d.add("load", 0, 0, "expression or nesting too deep for the console: split it into smaller pieces");
+        else
+            d.add("internal", 0, 0, std::string("compile error: ") + e.what());
+    } catch (...) {
+        d.add("internal", 0, 0, "internal compiler error");
+    }
+    g_globals_for_codegen = nullptr;
+    return nullptr;
+}
+
+// ------------------------------------------------------------------ migration (2.13)
+bool is_ident_byte(unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+bool is_ws_byte(unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+// The 1-based line/col of the `global` keyword of the declaration of `name` that ends at `loc` (the
+// terminating `;`). Falls back to `loc` when no match is found.
+size_t loc_offset(const std::string& src, const std::vector<size_t>& line_starts, Loc loc) {
+    // byte offset of loc (line_starts[i] is the offset of line i+1)
+    size_t off = src.size();
+    if (loc.line >= 1 && loc.line <= line_starts.size()) off = line_starts[loc.line - 1];
+    return std::min(src.size(), off + (loc.col > 0 ? loc.col - 1 : 0));
+}
+
+// `lb`: the scan stops there (just past the previous global's `;`), so the cost is the declaration's own length.
+void find_global_keyword(const std::string& src, const std::vector<size_t>& line_starts, Loc loc, size_t lb,
+                         const std::string& name, uint32_t* line, uint32_t* col) {
+    *line = loc.line;
+    *col = loc.col;
+    const size_t off = loc_offset(src, line_starts, loc);
+    static const char kKw[] = "global";
+    const size_t kwlen = sizeof kKw - 1;
+    if (src.size() < kwlen + 2) return;
+    size_t p = std::min(off, src.size() - kwlen);
+    for (; p >= lb; --p) {
+        if (!src.compare(p, kwlen, kKw) && (p == 0 || !is_ident_byte(static_cast<unsigned char>(src[p - 1])))) {
+            size_t q = p + kwlen;
+            const size_t ws0 = q;
+            while (q < src.size() && is_ws_byte(static_cast<unsigned char>(src[q]))) ++q;
+            if (q > ws0 && !src.compare(q, name.size(), name) &&
+                (q + name.size() >= src.size() || !is_ident_byte(static_cast<unsigned char>(src[q + name.size()])))) {
+                const size_t li = size_t(std::upper_bound(line_starts.begin(), line_starts.end(), p) -
+                                         line_starts.begin());   // 1-based line number
+                *line = uint32_t(li);
+                *col = uint32_t(p - line_starts[li - 1] + 1);
+                return;
+            }
+        }
+        if (p == 0) break;
+    }
+}
+
+// A "plain" type is bytes only: no slice, handle or lambda anywhere in its by-value closure. Per module the answer
+// is memoized per STRUCT NAME for the whole migrate() call (no depth parameter: a by-value chain is already bounded
+// by struct_tree_too_big's depth cap, so the recursion here is bounded too).
+struct PlainMemo {
+    std::unordered_map<std::string, bool> plain;       // struct name -> no slice/handle/lambda in its closure
+    std::unordered_map<std::string, uint64_t> fp;      // struct name -> layout fingerprint (plain structs only)
+};
+
+bool plain_struct(const std::string& name, const StructLayoutTable& L, PlainMemo& memo, int depth);
+
+bool plain_type(const Type* ty, const StructLayoutTable& L, PlainMemo& memo, int depth) {
+    if (!ty) return false;
+    const Type* t = ty;
+    while (t->array_len > 0 && t->elem) t = t->elem.get();
+    if (t->array_len > 0) return false;   // malformed fixed array
+    if (t->is_slice || t->is_lambda || t->is_fn_handle || t->is_cross_module_handle) return false;
+    if (!t->struct_name.empty()) {
+        if (t->prim != Prim::Void) return false;   // opaque handle
+        return plain_struct(t->struct_name, L, memo, depth);
+    }
+    return true;
+}
+
+bool plain_struct(const std::string& name, const StructLayoutTable& L, PlainMemo& memo, int depth) {
+    const auto mi = memo.plain.find(name);
+    if (mi != memo.plain.end()) return mi->second;
+    const auto it = L.find(name);
+    if (it == L.end()) return false;
+    if (depth > 512) return false;   // not cached: only a layout that skipped the depth guard gets here
+    memo.plain[name] = false;        // provisional: a cycle (impossible in a valid layout) answers false
+    bool ok = true;
+    for (const std::string& f : it->second.field_names) {
+        const auto fi = it->second.fields.find(f);
+        if (fi == it->second.fields.end() || !plain_type(fi->second.ty, L, memo, depth + 1)) { ok = false; break; }
+    }
+    memo.plain[name] = ok;
+    return ok;
+}
+
+// Layout fingerprint of a PLAIN struct, bottom-up (a Merkle hash over the by-value DAG), memoized per name so a
+// whole migrate() costs O(structs + fields) per module however many globals share the types. Plain closures have
+// no slice cycles, so this is exact: two layouts that differ anywhere in the closure hash differently.
+uint64_t plain_fingerprint(const std::string& name, const StructLayoutTable& L, PlainMemo& memo) {
+    const auto mi = memo.fp.find(name);
+    if (mi != memo.fp.end()) return mi->second;
+    const auto it = L.find(name);
+    if (it == L.end()) return 0;
+    auto mix = [](uint64_t& h, uint64_t v) { h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); h *= 0x100000001b3ULL; };
+    // every string is length-prefixed so names at a field boundary cannot shift into each other
+    auto mix_str = [&](uint64_t& h, const std::string& s) { mix(h, s.size()); for (unsigned char c : s) mix(h, c); };
+    uint64_t h = 0xcbf29ce484222325ULL;
+    mix_str(h, name);
+    mix(h, uint64_t(uint32_t(it->second.size)));
+    mix(h, uint64_t(it->second.alignment));
+    mix(h, it->second.field_names.size());
+    for (const std::string& f : it->second.field_names) {
+        mix_str(h, f);
+        const auto fi = it->second.fields.find(f);
+        if (fi == it->second.fields.end() || !fi->second.ty) { mix(h, 0xBAD); continue; }
+        mix(h, uint64_t(uint32_t(fi->second.offset)));
+        const Type* t = fi->second.ty;
+        while (t->array_len > 0 && t->elem) { mix(h, uint64_t(t->array_len)); mix_str(h, t->enum_name); t = t->elem.get(); }
+        mix(h, uint64_t(t->prim));
+        mix_str(h, t->enum_name);
+        mix_str(h, t->struct_name);
+        if (!t->struct_name.empty() && t->prim == Prim::Void) mix(h, plain_fingerprint(t->struct_name, L, memo));
+    }
+    h = h ? h : 1;
+    memo.fp[name] = h;
+    return h;
+}
+
+struct MigrateStats { int kept = 0, added = 0, reset = 0; };
+
+MigrateStats migrate(const Module& old_m, Module& new_m, std::string& diag) {
+    MigrateStats st;
+    PlainMemo new_memo, old_memo;   // shared by every global of this call (see plain_struct)
+    std::vector<size_t> end_offs;      // sorted byte offsets of every global's terminating `;`
+    bool offs_ready = false;
+    std::vector<size_t> line_starts;   // built once: reset records convert offsets with a binary search
+    auto ensure_lines = [&]() {
+        if (!line_starts.empty()) return;
+        line_starts.push_back(0);
+        for (size_t i = 0; i < new_m.src.size(); ++i)
+            if (new_m.src[i] == '\n') line_starts.push_back(i + 1);
+    };
+    // A global that was a const in the old module is not runtime state: its new initializer wins.
+    std::unordered_set<std::string> old_consts;
+    for (const GlobalDecl& g : old_m.prog.globals)
+        if (g.is_const) old_consts.insert(g.ns.empty() ? g.name : g.ns + "::" + g.name);
+    for (const GlobalDecl& g : new_m.prog.globals) {
+        if (g.is_const) continue;   // the new initializer value always wins for consts
+        const std::string key = g.ns.empty() ? g.name : g.ns + "::" + g.name;
+        const auto no = new_m.gb.offsets.find(key);
+        if (no == new_m.gb.offsets.end()) continue;
+        const auto oo = old_m.gb.offsets.find(key);
+        if (oo == old_m.gb.offsets.end() || old_consts.count(key)) { ++st.added; continue; }
+        const auto nt_it = new_m.gb.types.find(key);
+        const auto ot_it = old_m.gb.types.find(key);
+        const auto ns_it = new_m.gb.sizes.find(key);
+        const auto os_it = old_m.gb.sizes.find(key);
+        bool ok = nt_it != new_m.gb.types.end() && ot_it != old_m.gb.types.end() &&
+                  ns_it != new_m.gb.sizes.end() && os_it != old_m.gb.sizes.end();
+        if (ok) {
+            const Type* nt = nt_it->second;
+            const Type* ot = ot_it->second;
+            const size_t sz = ns_it->second;
+            ok = nt && ot && nt->to_string() == ot->to_string() && ns_it->second == os_it->second &&
+                 size_t(no->second) + sz <= new_m.gb_store.size() && size_t(oo->second) + sz <= old_m.gb_store.size() &&
+                 plain_type(nt, new_m.layouts, new_memo, 0) && plain_type(ot, old_m.layouts, old_memo, 0);
+            if (ok) {
+                const Type* ni = nt;
+                const Type* oi = ot;
+                // to_string() prints only a typed enum's or struct's NAME, so compare the peeled leaf identity
+                // explicitly: struct<->enum under one name and an enum backing change must both reset.
+                while (ni->array_len > 0 && ni->elem && oi->array_len > 0 && oi->elem) {
+                    if (ni->array_len != oi->array_len) { ok = false; break; }
+                    ni = ni->elem.get();
+                    oi = oi->elem.get();
+                }
+                if (ok && (ni->array_len > 0 || oi->array_len > 0) && (ni->array_len != oi->array_len)) ok = false;
+                if (ok)
+                    ok = ni->prim == oi->prim && ni->enum_name == oi->enum_name && ni->struct_name == oi->struct_name;
+                if (ok && (!ni->struct_name.empty() || !oi->struct_name.empty()))
+                    ok = plain_fingerprint(ni->struct_name, new_m.layouts, new_memo) ==
+                         plain_fingerprint(oi->struct_name, old_m.layouts, old_memo);
+            }
+            if (ok) {
+                std::memcpy(new_m.gb_store.data() + no->second, old_m.gb_store.data() + oo->second, sz);
+                ++st.kept;
+                continue;
+            }
+        }
+        ++st.reset;
+        if (st.reset > 32) continue;   // only the first 32 resets get a record (2.13); the count stays exact
+        uint32_t line = 0, col = 0;
+        ensure_lines();
+        if (!offs_ready) {
+            offs_ready = true;
+            for (const GlobalDecl& o : new_m.prog.globals) end_offs.push_back(loc_offset(new_m.src, line_starts, o.loc));
+            std::sort(end_offs.begin(), end_offs.end());
+        }
+        const size_t goff = loc_offset(new_m.src, line_starts, g.loc);
+        const auto pi = std::lower_bound(end_offs.begin(), end_offs.end(), goff);   // first >= goff
+        const size_t lb = pi == end_offs.begin() ? 0 : *(pi - 1) + 1;
+        find_global_keyword(new_m.src, line_starts, g.loc, lb, g.name, &line, &col);
+        append_record(diag, "reset", line, col, key);
+    }
+    return st;
+}
+
+// ------------------------------------------------------------------ runtime state
+struct Runtime {
+    std::unique_ptr<Module> mod;
+    std::string diag;
+    int status = kIdle;
+    int trap_phase = 0;       // 0 none, 1 @entry, 2 @on_reload, 3 @on_tick
+    int trap_line = 0;
+    int64_t tick_budget = kDefaultTickBudget;
+    int64_t setup_budget = kDefaultSetupBudget;
+    int depth = kDefaultMaxDepth;
+    int64_t last_tick_units = 0, max_tick_units = 0, last_setup_units = 0;
+    int last_rc = 0, kept = 0, added = 0, reset_n = 0, build_id = 0;
+    bool entry_failed = false;
+};
+Runtime g_rt;
+
+struct CallOutcome {
+    bool trapped = false;
+    int64_t value = 0;
+    int64_t used = 0;
+    std::string message;
+    Loc loc{0, 0};
+};
+
+struct ActiveCtxScope {
+    explicit ActiveCtxScope(context_t* c) { device_set_active_ctx(c); }
+    ~ActiveCtxScope() { device_set_active_ctx(nullptr); }
+};
+
+// One interpreter call with a fresh context (2.12).
+CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
+    CallOutcome out;
+    if (slot < 0 || size_t(slot) >= m.dispatch.size() || !m.dispatch[slot]) return out;
+    context_t ectx;
+    ectx.budget_remaining = budget;
+    ectx.max_call_depth = g_rt.depth;
+    ectx.last_trap = TrapReason::None;
+    ectx.catch_depth = 0;
+    ectx.has_checkpoint = false;
+    bool trapped = false;
+    try {
+        ActiveCtxScope scope(&ectx);
+        out.value = interpret_thin_i64_safe(*m.dispatch[slot], m.dispatch, m.ctx, &ectx, nullptr, 0, &trapped);
+    } catch (const std::exception& e) {
+        trapped = true;
+        ectx.last_trap = TrapReason::BudgetExceeded;
+        ectx.last_error = std::string("host exception: ") + e.what();
+    }
+    out.used = std::max<int64_t>(0, budget - std::max<int64_t>(ectx.budget_remaining, 0));
+    if (trapped) {
+        out.trapped = true;
+        out.loc = interp_last_trap_loc();
+        // last_error often restates the reason ("budget exceeded"); print it once.
+        const std::string reason = trap_reason_str(ectx.last_trap);
+        std::string detail = reason;
+        if (!ectx.last_error.empty())
+            detail = ectx.last_error.compare(0, reason.size(), reason) == 0 ? ectx.last_error
+                                                                           : reason + ": " + ectx.last_error;
+        out.message = std::string(phase) + ": " + detail;
+    }
+    return out;
+}
+
+void record_trap(const CallOutcome& o, int phase) {
+    g_rt.status = kTrapped;
+    g_rt.trap_phase = phase;
+    g_rt.trap_line = int(o.loc.line);
+    append_record(g_rt.diag, "trap", o.loc.line, o.loc.col, o.message);
+}
+
+// Installs state after a successful compile (the "install" step of 2.13) and runs the entry or reload hook.
+// `cold` selects the cold-start branch. Returns the ec_load result code.
+int start_module(bool cold) {
+    Runtime& R = g_rt;
+    Module& m = *R.mod;
+    ++R.build_id;
+    R.trap_phase = 0;
+    R.trap_line = 0;
+    R.status = m.tick_slot >= 0 ? kRunning : kIdle;
+    R.max_tick_units = 0;
+    R.last_tick_units = 0;
+    R.last_setup_units = 0;
+    if (cold) {
+        device_reset(device().host_seed);
+        R.entry_failed = false;
+        if (m.entry_slot >= 0) {
+            CallOutcome o = run_slot(m, m.entry_slot, R.setup_budget, "@entry");
+            R.last_setup_units = o.used;
+            if (o.trapped) {
+                R.entry_failed = true;
+                record_trap(o, 1);
+                return -2;
+            }
+            if (m.entry_returns_value && o.value <= 0) {
+                R.entry_failed = true;
+                R.status = kIdle;
+                append_record(R.diag, "warn", m.entry_loc.line, m.entry_loc.col,
+                              "@entry returned " + std::to_string((long long)o.value) +
+                                  ": the program declined to start");
+                return -2;
+            }
+        }
+        return 0;
+    }
+    if (m.reload_slot >= 0) {
+        CallOutcome o = run_slot(m, m.reload_slot, R.setup_budget, "@on_reload");
+        R.last_setup_units = o.used;
+        if (o.trapped) {
+            record_trap(o, 2);
+            return -2;
+        }
+    }
+    return 1;
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ lifecycle entry points
+int runtime_load_bad_length() {
+    Runtime& R = g_rt;
+    R.diag.clear();
+    device_clear_audio();
+    append_record(R.diag, "load", 0, 0, "bad source length");
+    R.last_rc = -1;
+    return -1;
+}
+
+int runtime_load(const char* src, size_t len, int flags) {
+    Runtime& R = g_rt;
+    R.diag.clear();
+    device_clear_audio();
+    R.kept = R.added = R.reset_n = 0;
+    DiagSink sink;
+    std::unique_ptr<Module> nm;
+    if (len > size_t(kMaxSourceBytes)) {
+        sink.add("load", 0, 0,
+                 "source too large (" + std::to_string(len) + " bytes, max " + std::to_string(kMaxSourceBytes) + ")");
+    } else {
+        nm = compile(std::string(src ? src : "", src ? len : 0), sink);
+    }
+    sink.finish();
+    R.diag = sink.text;
+    if (!nm || sink.failed()) {
+        R.last_rc = -1;
+        return -1;   // the old program, its state and status are untouched
+    }
+    const bool cold = (flags & 1) != 0 || !R.mod || R.entry_failed;
+    if (!cold) {
+        const MigrateStats st = migrate(*R.mod, *nm, R.diag);
+        R.kept = st.kept;
+        R.added = st.added;
+        R.reset_n = st.reset;
+    }
+    R.mod = std::move(nm);   // the old module is destroyed after migration
+    const int rc = start_module(cold);
+    R.last_rc = rc;
+    return rc;
+}
+
+int runtime_reset() {
+    Runtime& R = g_rt;
+    R.diag.clear();
+    device_clear_audio();
+    R.kept = R.added = R.reset_n = 0;
+    if (!R.mod) {
+        append_record(R.diag, "load", 0, 0, "nothing to reset");
+        R.last_rc = 2;
+        return 2;
+    }
+    Module& m = *R.mod;
+    if (m.initial_image.size() == m.gb_store.size())
+        std::memcpy(m.gb_store.data(), m.initial_image.data(), m.gb_store.size());
+    R.diag = m.warn_text;
+    const int rc = start_module(true);
+    R.last_rc = rc;
+    return rc;
+}
+
+int runtime_tick(int buttons) {
+    Runtime& R = g_rt;
+    device_clear_audio();
+    if (!R.mod) return 2;
+    if (R.status == kTrapped) return 1;
+    if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
+    device_begin_tick(uint32_t(buttons));
+    CallOutcome o = run_slot(*R.mod, R.mod->tick_slot, R.tick_budget, "@on_tick");
+    R.last_tick_units = o.used;
+    R.max_tick_units = std::max(R.max_tick_units, o.used);
+    if (o.trapped) {
+        record_trap(o, 3);
+        return 1;
+    }
+    return 0;
+}
+
+int runtime_resume() {
+    Runtime& R = g_rt;
+    if (R.status == kTrapped && (R.trap_phase == 2 || R.trap_phase == 3) && R.mod) {
+        // drop the trap records
+        std::string keep;
+        size_t i = 0;
+        while (i < R.diag.size()) {
+            size_t e = R.diag.find('\n', i);
+            if (e == std::string::npos) e = R.diag.size() - 1;
+            if (R.diag.compare(i, 5, "trap\t") != 0) keep.append(R.diag, i, e - i + 1);
+            i = e + 1;
+        }
+        R.diag = keep;
+        R.trap_phase = 0;
+        R.trap_line = 0;
+        R.status = R.mod->tick_slot >= 0 ? kRunning : kIdle;
+    }
+    return R.status;
+}
+
+void runtime_set_limits(int tick_budget, int setup_budget, int max_depth) {
+    if (tick_budget > 0) g_rt.tick_budget = tick_budget;
+    if (setup_budget > 0) g_rt.setup_budget = setup_budget;
+    if (max_depth > 0) g_rt.depth = std::min(max_depth, 1024);
+}
+
+const std::string& runtime_diag() { return g_rt.diag; }
+
+int runtime_stat(int which) {
+    const Runtime& R = g_rt;
+    auto sat = [](int64_t v) { return int(v > INT_MAX ? INT_MAX : (v < INT_MIN ? INT_MIN : v)); };
+    switch (which) {
+        case 0: return int(device().frame_no & 0x7fffffff);
+        case 1: return sat(R.last_tick_units);
+        case 2: return sat(R.max_tick_units);
+        case 3: {
+            uint32_t h = 2166136261u;
+            for (int i = 0; i < kFbBytes; ++i) { h ^= device().fb[i]; h *= 16777619u; }
+            return int(h & 0x7fffffffu);
+        }
+        case 4: return R.status;
+        case 5: return sat(R.tick_budget);
+        case 6: return R.last_rc;
+        case 7: return R.kept;
+        case 8: return R.added;
+        case 9: return R.reset_n;
+        case 10: return R.build_id;
+        case 11: return R.status == kTrapped ? R.trap_line : 0;
+        case 12: return R.status == kTrapped ? R.trap_phase : 0;
+        case 13: return sat(R.last_setup_units);
+        default: return 0;
+    }
+}
+
+// ------------------------------------------------------------------ test helpers
+namespace debug {
+bool read_global_i64(const char* qualified_name, int64_t* out) {
+    const Runtime& R = g_rt;
+    if (!R.mod || !qualified_name || !out) return false;
+    const Module& m = *R.mod;
+    const std::string key = qualified_name;
+    const auto o = m.gb.offsets.find(key);
+    const auto s = m.gb.sizes.find(key);
+    const auto t = m.gb.types.find(key);
+    if (o == m.gb.offsets.end() || s == m.gb.sizes.end() || t == m.gb.types.end() || !t->second) return false;
+    const Type* ty = t->second;
+    if (ty->is_slice || ty->is_lambda || ty->array_len > 0 || !ty->struct_name.empty() || ty->is_float()) return false;
+    if (!(ty->is_int() || ty->is_bool())) return false;
+    const uint32_t sz = s->second;
+    if (sz == 0 || sz > 8 || size_t(o->second) + sz > m.gb_store.size()) return false;
+    uint64_t v = 0;
+    std::memcpy(&v, m.gb_store.data() + o->second, sz);   // little-endian host (arm64, x86-64, wasm)
+    if (ty->is_bool()) { *out = (v & 0xff) ? 1 : 0; return true; }
+    if (!ty->is_uint() && sz < 8) {
+        const uint64_t sign = uint64_t(1) << (sz * 8 - 1);
+        if (v & sign) v |= ~((sign << 1) - 1);
+    }
+    *out = int64_t(v);
+    return true;
+}
+bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out) {
+    const Runtime& R = g_rt;
+    if (!R.mod || !qualified_name || !out || off < 0) return false;
+    const Module& m = *R.mod;
+    const std::string key = qualified_name;
+    const auto o = m.gb.offsets.find(key);
+    const auto s = m.gb.sizes.find(key);
+    if (o == m.gb.offsets.end() || s == m.gb.sizes.end()) return false;
+    if (uint64_t(off) + 8 > s->second || size_t(o->second) + size_t(off) + 8 > m.gb_store.size()) return false;
+    std::memcpy(out, m.gb_store.data() + o->second + off, 8);
+    return true;
+}
+int mutable_global_count() {
+    if (!g_rt.mod) return 0;
+    int n = 0;
+    for (const GlobalDecl& g : g_rt.mod->prog.globals)
+        if (!g.is_const) ++n;
+    return n;
+}
+int load_source(const char* src, size_t len, int flags) { return runtime_load(src, len, flags); }
+}  // namespace debug
+
+}  // namespace ember::console

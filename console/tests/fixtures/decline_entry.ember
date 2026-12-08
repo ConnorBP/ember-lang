@@ -1,0 +1,7 @@
+@entry
+fn boot() -> i64 {
+    return 0;
+}
+@on_tick
+fn tick() {
+}

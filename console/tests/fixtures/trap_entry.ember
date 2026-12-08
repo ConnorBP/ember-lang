@@ -1,0 +1,10 @@
+global a: i64[4] = [1, 2, 3, 4];
+@entry
+fn boot() -> i64 {
+    let i: i64 = 9;
+    a[i] = 1;
+    return 1;
+}
+@on_tick
+fn tick() {
+}

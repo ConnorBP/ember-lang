@@ -1,0 +1,5 @@
+# Written by console_headless_test --write-golden at integration. Do not hand-edit.
+last_ember seed=12648430 input=std tick=600 fnv=8720c103
+last_ember seed=12648430 input=std tick=1800 fnv=d54e71b9
+last_ember seed=12648430 input=std tick=3600 fnv=02ffd5dc
+hello seed=12648430 input=hello tick=120 fnv=0a5150f3

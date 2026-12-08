@@ -1,0 +1,653 @@
+// console_device.cpp - the Ember Pocket virtual device: framebuffer, pen/camera/cursor/palette-map state,
+// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the 32 natives and the native
+// shape validator. Contract: docs/planning/plan_RETRO_CONSOLE.md sections 2.2 to 2.11.
+//
+// Every native takes only int64_t (or a uint8_t* immediately followed by an int64_t length for a u8[]) and
+// returns int64_t or void: under WASM a native declared with int/bool traps with a signature mismatch, so
+// natives are registered only through reg(), which static_asserts that. Every draw is clamped before any
+// arithmetic, clipped to the framebuffer, and charged to the running call's budget (px >> 4 + extras).
+#include "console_internal.hpp"
+#include "ember_console.hpp"
+
+#include "ast.hpp"
+#include "../../extensions/math/ext_math.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <tuple>
+#include <type_traits>
+
+namespace ember::console {
+
+#include "console_font.inc"
+
+// ------------------------------------------------------------------ device state
+static Device g_dev;
+static context_t* g_active_ctx = nullptr;
+static int64_t g_px = 0;   // framebuffer bytes written by the native that is running
+
+Device& device() { return g_dev; }
+
+void device_reset(uint32_t seed) {
+    Device& d = g_dev;
+    std::memset(d.fb, 0, sizeof d.fb);
+    d.pen = 7;
+    d.cam_x = d.cam_y = 0;
+    d.cur_x = d.cur_y = d.cur_x0 = 0;
+    d.tscale = 1;
+    for (int i = 0; i < kPaletteSize; ++i) d.palmap[i] = uint8_t(i);
+    for (Sprite& s : d.bank) s.w = s.h = 0;
+    d.btn_now = d.btn_prev = 0;
+    d.aq_n = 0;
+    d.vwave = 0;
+    d.vvol = 8;
+    d.rng = seed ? seed : 0x12345678u;
+    d.frame_no = 0;
+}
+
+void device_clear_audio() { g_dev.aq_n = 0; }
+
+void device_begin_tick(uint32_t buttons) {
+    g_dev.btn_prev = g_dev.btn_now;
+    g_dev.btn_now = buttons & 0xFFu;
+    g_dev.aq_n = 0;
+    ++g_dev.frame_no;
+}
+
+void device_set_active_ctx(context_t* ctx) { g_active_ctx = ctx; }
+
+// Static initialisation: the palette map starts as the identity before any cold start.
+namespace {
+struct DeviceInit {
+    DeviceInit() { device_reset(kDefaultSeed); }
+};
+const DeviceInit g_device_init;
+}  // namespace
+
+// ------------------------------------------------------------------ helpers
+static inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// Charges (px >> 4) + extra units to the running call's budget (saturating at 0). The interpreter traps
+// right after the native returns once the budget reaches 0 (RC58 path in thin_interp.cpp).
+struct Work {
+    int64_t extra = 0;
+    Work() { g_px = 0; }
+    ~Work() {
+        if (!g_active_ctx) return;
+        const int64_t units = (g_px >> 4) + extra;
+        if (units <= 0) return;
+        int64_t& b = g_active_ctx->budget_remaining;
+        b = b > units ? b - units : 0;
+    }
+};
+
+// Filled rectangle in screen coordinates, clipped. Counts the bytes it writes.
+static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t v) {
+    x0 = std::max<int64_t>(x0, 0);
+    y0 = std::max<int64_t>(y0, 0);
+    x1 = std::min<int64_t>(x1, kScreenW);
+    y1 = std::min<int64_t>(y1, kScreenH);
+    if (x1 <= x0 || y1 <= y0) return;
+    for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.fb + y * kScreenW + x0, v, size_t(x1 - x0));
+    g_px += (x1 - x0) * (y1 - y0);
+}
+
+// World-space filled rectangle. The caller has already clamped the native's own arguments (2.5: positions
+// +-4096, sizes 0..4096); coordinates derived from them (edges, glyph cells, circle spans) are small
+// multiples of those bounds, so only the camera is subtracted here before clipping.
+static void fill_cam(int64_t x, int64_t y, int64_t w, int64_t h, int col) {
+    if (w <= 0 || h <= 0) return;
+    x -= g_dev.cam_x;
+    y -= g_dev.cam_y;
+    fill_screen(x, y, x + w, y + h, g_dev.palmap[col & 15]);
+}
+
+static inline void plot_cam(int64_t x, int64_t y, int col) {
+    x -= g_dev.cam_x;
+    y -= g_dev.cam_y;
+    if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return;
+    g_dev.fb[y * kScreenW + x] = g_dev.palmap[col & 15];
+    ++g_px;
+}
+
+// Appends one line to the log (2.11): truncated to 200 bytes, control bytes and tabs/CR become spaces,
+// bytes above 0x7e become '?'. A full buffer gets "[log full]\n" once; later lines are dropped.
+static void log_line(const char* p, size_t n) {
+    Device& d = g_dev;
+    if (d.log_full) return;
+    if (!p) n = 0;
+    if (n > size_t(kLogLineMax)) n = size_t(kLogLineMax);
+    static const char kFull[] = "[log full]\n";
+    const size_t room = size_t(kLogCapacity) - (sizeof kFull - 1);
+    if (d.log.size() + n + 1 > room) {
+        d.log += kFull;
+        d.log_full = true;
+        return;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(p[i]);
+        d.log.push_back(c < 32 ? ' ' : (c > 126 ? '?' : char(c)));
+    }
+    d.log.push_back('\n');
+}
+static void log_str(const std::string& s) { log_line(s.data(), s.size()); }
+
+}  // namespace ember::console
+
+// Exposed to the runtime TU (ec_log_clear resets the full flag).
+namespace ember::console {
+void device_log_clear() {
+    g_dev.log.clear();
+    g_dev.log_full = false;
+}
+}  // namespace ember::console
+
+namespace ember::console {
+
+// ------------------------------------------------------------------ natives
+namespace {
+
+// ---- drawing ----
+void n_cls(int64_t c) {
+    Work w;
+    std::memset(g_dev.fb, g_dev.palmap[c & 15], sizeof g_dev.fb);
+    g_px = kFbBytes;
+}
+void n_color(int64_t c) { g_dev.pen = int(c & 15); }
+void n_pset(int64_t x, int64_t y, int64_t c) {
+    Work w;
+    plot_cam(clampi(x, -4096, 4096), clampi(y, -4096, 4096), int(c & 15));
+}
+int64_t n_pget(int64_t x, int64_t y) {
+    x = clampi(x, -4096, 4096) - g_dev.cam_x;
+    y = clampi(y, -4096, 4096) - g_dev.cam_y;
+    if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
+    return g_dev.fb[y * kScreenW + x];
+}
+void n_rect(int64_t x, int64_t y, int64_t w, int64_t h) {
+    Work wk;
+    fill_cam(clampi(x, -4096, 4096), clampi(y, -4096, 4096), clampi(w, 0, 4096), clampi(h, 0, 4096), g_dev.pen);
+}
+void n_rectb(int64_t x, int64_t y, int64_t w, int64_t h) {
+    Work wk;
+    x = clampi(x, -4096, 4096);
+    y = clampi(y, -4096, 4096);
+    w = clampi(w, 0, 4096);
+    h = clampi(h, 0, 4096);
+    if (w <= 0 || h <= 0) return;
+    const int c = g_dev.pen;
+    fill_cam(x, y, w, 1, c);
+    fill_cam(x, y + h - 1, w, 1, c);
+    fill_cam(x, y, 1, h, c);
+    fill_cam(x + w - 1, y, 1, h, c);
+}
+void n_line(int64_t x0, int64_t y0, int64_t x1, int64_t y1) {
+    Work wk;
+    x0 = clampi(x0, -1024, 1024);
+    y0 = clampi(y0, -1024, 1024);
+    x1 = clampi(x1, -1024, 1024);
+    y1 = clampi(y1, -1024, 1024);
+    const int64_t dx = x1 > x0 ? x1 - x0 : x0 - x1;
+    const int64_t dy = -(y1 > y0 ? y1 - y0 : y0 - y1);
+    const int64_t sx = x0 < x1 ? 1 : -1;
+    const int64_t sy = y0 < y1 ? 1 : -1;
+    int64_t err = dx + dy;
+    int64_t steps = 0;
+    const int c = g_dev.pen;
+    for (;;) {
+        plot_cam(x0, y0, c);
+        ++steps;
+        if (x0 == x1 && y0 == y1) break;
+        const int64_t e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+        if (steps > 4200) break;   // unreachable for in-range endpoints; a hard stop all the same
+    }
+    wk.extra = steps >> 4;
+}
+void n_circ(int64_t cx, int64_t cy, int64_t r) {
+    Work wk;
+    cx = clampi(cx, -4096, 4096);
+    cy = clampi(cy, -4096, 4096);
+    r = clampi(r, 0, 200);
+    const int c = g_dev.pen;
+    for (int64_t dy = -r; dy <= r; ++dy) {
+        const int64_t t = r * r + r - dy * dy;   // >= r >= 0 for |dy| <= r
+        int64_t dx = int64_t(std::sqrt(double(t)));
+        while (dx * dx > t) --dx;
+        while ((dx + 1) * (dx + 1) <= t) ++dx;
+        fill_cam(cx - dx, cy + dy, 2 * dx + 1, 1, c);
+    }
+    wk.extra = r >> 2;
+}
+void n_circb(int64_t cx, int64_t cy, int64_t r) {
+    Work wk;
+    cx = clampi(cx, -4096, 4096);
+    cy = clampi(cy, -4096, 4096);
+    r = clampi(r, 0, 200);
+    const int c = g_dev.pen;
+    int64_t x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+        plot_cam(cx + x, cy + y, c); plot_cam(cx + y, cy + x, c);
+        plot_cam(cx - y, cy + x, c); plot_cam(cx - x, cy + y, c);
+        plot_cam(cx - x, cy - y, c); plot_cam(cx - y, cy - x, c);
+        plot_cam(cx + y, cy - x, c); plot_cam(cx + x, cy - y, c);
+        ++y;
+        if (err < 0) err += 2 * y + 1;
+        else { --x; err += 2 * (y - x) + 1; }
+    }
+    wk.extra = r >> 2;
+}
+
+// ---- sprites ----
+int hexval(unsigned char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    if (ch == '.') return 255;
+    return -1;
+}
+int64_t n_sprite(uint8_t* p, int64_t len, int64_t id) {
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
+    char msg[160];
+    if (id < 0 || id >= kMaxSprites) {
+        std::snprintf(msg, sizeof msg, "sprite: id %lld out of range 0..63", (long long)id);
+        log_str(msg);
+        return 0;
+    }
+    const int sid = int(id);
+    if (!p || len <= 0) {
+        std::snprintf(msg, sizeof msg, "sprite %d: empty", sid);
+        log_str(msg);
+        return 0;
+    }
+    if (len > 8192) {
+        std::snprintf(msg, sizeof msg, "sprite %d: source too large (max 8192 bytes)", sid);
+        log_str(msg);
+        return 0;
+    }
+    Sprite s;
+    s.w = s.h = 0;
+    int x = 0, rows = 0, width = 0;
+    auto end_row = [&]() -> bool {
+        if (x == 0) return true;   // empty row: skipped
+        if (rows == 0) width = x;
+        else if (x != width) {
+            std::snprintf(msg, sizeof msg, "sprite %d: row %d has %d px, expected %d", sid, rows + 1, x, width);
+            log_str(msg);
+            return false;
+        }
+        ++rows;
+        x = 0;
+        return true;
+    };
+    for (int64_t i = 0; i < len; ++i) {
+        const unsigned char ch = p[i];
+        if (ch == '\n' || ch == '\r') {
+            if (!end_row()) return 0;
+            continue;
+        }
+        if (ch == ' ' || ch == '\t') continue;
+        const int v = hexval(ch);
+        if (v < 0) {
+            if (ch >= 32 && ch <= 126)
+                std::snprintf(msg, sizeof msg, "sprite %d: bad char '%c' (use 0-9 a-f or .)", sid, char(ch));
+            else
+                std::snprintf(msg, sizeof msg, "sprite %d: bad byte 0x%02x (use 0-9 a-f or .)", sid, unsigned(ch));
+            log_str(msg);
+            return 0;
+        }
+        if (x >= kMaxSpriteDim) {
+            std::snprintf(msg, sizeof msg, "sprite %d: row %d is wider than 32 px", sid, rows + 1);
+            log_str(msg);
+            return 0;
+        }
+        if (rows >= kMaxSpriteDim) {
+            std::snprintf(msg, sizeof msg, "sprite %d: taller than 32 rows", sid);
+            log_str(msg);
+            return 0;
+        }
+        s.px[rows * kMaxSpriteDim + x] = uint8_t(v);
+        ++x;
+    }
+    if (!end_row()) return 0;
+    if (rows == 0) {
+        std::snprintf(msg, sizeof msg, "sprite %d: empty", sid);
+        log_str(msg);
+        return 0;
+    }
+    s.w = width;
+    s.h = rows;
+    g_dev.bank[sid] = s;
+    return 1;
+}
+void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
+    Work wk;
+    if (id < 0 || id >= kMaxSprites) return;
+    const Sprite& s = g_dev.bank[id];
+    if (s.w <= 0 || s.h <= 0) return;
+    x = clampi(x, -4096, 4096);
+    y = clampi(y, -4096, 4096);
+    const bool dbl = (flags & 4) != 0;
+    // Visit only the source rows/columns whose destination cell touches the screen: clipped pixels are not
+    // charged, so walking them would be unbudgeted work.
+    const int64_t k = dbl ? 2 : 1;
+    auto floor_div = [](int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+    const int64_t dx = x - g_dev.cam_x, dy = y - g_dev.cam_y;
+    const int j_lo = int(std::max<int64_t>(0, floor_div(-k - dy, k) + 1));
+    const int j_hi = int(std::min<int64_t>(s.h, floor_div(kScreenH - dy + k - 1, k)));
+    const int i_lo = int(std::max<int64_t>(0, floor_div(-k - dx, k) + 1));
+    const int i_hi = int(std::min<int64_t>(s.w, floor_div(kScreenW - dx + k - 1, k)));
+    for (int j = j_lo; j < j_hi; ++j) {
+        const int sj = (flags & 2) ? s.h - 1 - j : j;
+        for (int i = i_lo; i < i_hi; ++i) {
+            const int si = (flags & 1) ? s.w - 1 - i : i;
+            const uint8_t v = s.px[sj * kMaxSpriteDim + si];
+            if (v == 255) continue;
+            if (!dbl) plot_cam(x + i, y + j, v);
+            else fill_cam(x + 2 * i, y + 2 * j, 2, 2, v);
+        }
+    }
+}
+
+// ---- text ----
+void n_cursor(int64_t x, int64_t y) {
+    g_dev.cur_x = clampi(x, -4096, 4096);
+    g_dev.cur_y = clampi(y, -4096, 4096);
+    g_dev.cur_x0 = g_dev.cur_x;
+}
+void n_textscale(int64_t s) { g_dev.tscale = int(clampi(s, 1, 4)); }
+
+void glyph(int ch, int64_t x, int64_t y) {
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch < 32 || ch > 126) ch = '?';
+    const uint16_t g = kFont3x5[ch - 32];
+    const int s = g_dev.tscale;
+    for (int r = 0; r < 5; ++r)
+        for (int c = 0; c < 3; ++c)
+            if ((g >> (3 * (4 - r) + (2 - c))) & 1) fill_cam(x + c * s, y + r * s, s, s, g_dev.pen);
+}
+constexpr int64_t kTextMax = 4096;        // glyphs drawn per text call (the cursor still advances for every byte)
+constexpr int64_t kCursorLimit = int64_t(1) << 30;
+inline void keep_cursor() {
+    g_dev.cur_x = clampi(g_dev.cur_x, -kCursorLimit, kCursorLimit);
+    g_dev.cur_y = clampi(g_dev.cur_y, -kCursorLimit, kCursorLimit);
+}
+int64_t n_text(uint8_t* p, int64_t len) {
+    Work wk;
+    if (!p || len <= 0) return g_dev.cur_x;
+    wk.extra = len >> 2;
+    const int s = g_dev.tscale;
+    for (int64_t i = 0; i < len; ++i) {
+        if (p[i] == '\n') {
+            g_dev.cur_x = g_dev.cur_x0;
+            g_dev.cur_y += 6 * s;
+            continue;
+        }
+        if (i < kTextMax) glyph(p[i], g_dev.cur_x, g_dev.cur_y);   // glyphs drawn for the first kTextMax bytes only
+        g_dev.cur_x += 4 * s;
+        keep_cursor();
+    }
+    keep_cursor();
+    return g_dev.cur_x;
+}
+int64_t n_textw(uint8_t* p, int64_t len) {
+    Work wk;
+    if (!p || len <= 0) return 0;
+    wk.extra = len >> 2;
+    const int s = g_dev.tscale;
+    int64_t chars = 0, best = 0;
+    for (int64_t i = 0; i < len; ++i) {
+        if (p[i] == '\n') { chars = 0; continue; }
+        ++chars;
+        best = std::max<int64_t>(best, chars);
+    }
+    return best > 0 ? best * 4 * s - s : 0;
+}
+int64_t draw_digits(int64_t v, int64_t minw) {
+    Work wk;
+    char buf[40];
+    int n = 0;
+    const bool neg = v < 0;
+    uint64_t u = neg ? uint64_t(0) - uint64_t(v) : uint64_t(v);
+    do { buf[n++] = char('0' + u % 10); u /= 10; } while (u && n < 20);
+    while (n < minw && n < 20) buf[n++] = '0';
+    if (neg) buf[n++] = '-';
+    const int s = g_dev.tscale;
+    for (int i = n - 1; i >= 0; --i) {
+        glyph(buf[i], g_dev.cur_x, g_dev.cur_y);
+        g_dev.cur_x += 4 * s;
+    }
+    keep_cursor();
+    return g_dev.cur_x;
+}
+int64_t n_num(int64_t v) { return draw_digits(v, 1); }
+int64_t n_numz(int64_t v, int64_t digits) { return draw_digits(v, clampi(digits, 1, 19)); }
+
+// ---- palette map and camera ----
+void n_pal(int64_t c, int64_t to) { g_dev.palmap[c & 15] = uint8_t(to & 15); }
+void n_palreset() { for (int i = 0; i < kPaletteSize; ++i) g_dev.palmap[i] = uint8_t(i); }
+void n_camera(int64_t x, int64_t y) {
+    g_dev.cam_x = clampi(x, -4096, 4096);
+    g_dev.cam_y = clampi(y, -4096, 4096);
+}
+
+// ---- input ----
+int64_t n_btn(int64_t b) { return (b >= 0 && b < 8) ? int64_t((g_dev.btn_now >> b) & 1u) : 0; }
+int64_t n_btnp(int64_t b) {
+    return (b >= 0 && b < 8) ? int64_t(((g_dev.btn_now & ~g_dev.btn_prev) >> b) & 1u) : 0;
+}
+
+// ---- audio ----
+void n_voice(int64_t wave, int64_t vol) {
+    g_dev.vwave = int(clampi(wave, 0, 4));
+    g_dev.vvol = int(clampi(vol, 0, 15));
+}
+void n_tone(int64_t f0, int64_t f1, int64_t ms) {
+    if (g_dev.aq_n >= kMaxAudioEvents) return;
+    int32_t* e = g_dev.aq + g_dev.aq_n * kAudioFields;
+    e[0] = g_dev.vwave;
+    e[1] = int32_t(clampi(f0, 20, 20000));
+    e[2] = int32_t(clampi(f1, 20, 20000));
+    e[3] = int32_t(clampi(ms, 1, 2000));
+    e[4] = g_dev.vvol;
+    ++g_dev.aq_n;
+}
+void n_beep(int64_t f, int64_t ms) { n_tone(f, f, ms); }
+
+// ---- rng, frame, saves, log ----
+uint32_t xorshift32() {
+    uint32_t x = g_dev.rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_dev.rng = x;
+    return x;
+}
+int64_t n_rnd(int64_t n) { return n <= 0 ? 0 : int64_t(xorshift32() % uint64_t(n)); }
+void n_seed(int64_t s) {
+    const uint32_t v = uint32_t(s);
+    g_dev.rng = v ? v : 0x12345678u;
+}
+int64_t n_frame() { return g_dev.frame_no; }
+void n_save(int64_t slot, int64_t v) {
+    if (slot < 0 || slot >= kSaveSlots) return;
+    g_dev.saves[slot] = int32_t(clampi(v, INT32_MIN, INT32_MAX));
+    g_dev.save_dirty = 1;
+}
+int64_t n_load(int64_t slot) { return (slot >= 0 && slot < kSaveSlots) ? g_dev.saves[slot] : 0; }
+void n_trace(uint8_t* p, int64_t len) {
+    if (!p || len <= 0) { log_line("", 0); return; }
+    log_line(reinterpret_cast<const char*>(p), size_t(len > kLogLineMax ? kLogLineMax : len));
+}
+void n_tracen(int64_t v) { log_str(std::to_string((long long)v)); }
+
+}  // namespace
+
+// ------------------------------------------------------------------ registration (2.5)
+namespace {
+
+template <class T> constexpr bool kArgOk = std::is_same_v<T, int64_t> || std::is_same_v<T, uint8_t*>;
+[[noreturn]] void reg_fail(const char* name, const char* what) {
+    std::fprintf(stderr, "console: native '%s' registration error: %s\n", name, what);
+    std::abort();
+}
+
+template <class R, class... A>
+void reg(std::unordered_map<std::string, NativeSig>& m, const char* name, R (*fn)(A...), Type ret,
+         std::vector<Type> params) {
+    static_assert(std::is_same_v<R, void> || std::is_same_v<R, int64_t>, "native return must be void or int64_t");
+    static_assert((kArgOk<A> && ...), "native params must be int64_t or uint8_t* (+ int64_t len)");
+    if (ret.is_void() != std::is_void_v<R>) reg_fail(name, "return type mismatch");
+    constexpr int kPtrCount = (0 + ... + (std::is_same_v<A, uint8_t*> ? 1 : 0));
+    if constexpr (kPtrCount > 0) {
+        static_assert(kPtrCount == 1 && sizeof...(A) >= 2 &&
+                          std::is_same_v<std::tuple_element_t<0, std::tuple<A...>>, uint8_t*> &&
+                          std::is_same_v<std::tuple_element_t<1, std::tuple<A...>>, int64_t>,
+                      "a uint8_t* must be the first C parameter, followed by an int64_t length, and appear once");
+        if (params.empty() || !params[0].is_slice || !params[0].elem || params[0].elem->prim != Prim::U8 ||
+            params[0].elem->is_slice || params[0].elem->array_len != 0)
+            reg_fail(name, "params[0] must be a u8[] slice");
+    } else {
+        for (const Type& t : params)
+            if (t.is_slice) reg_fail(name, "a slice parameter needs a uint8_t* + int64_t C pair");
+    }
+    size_t words = 0;
+    for (const Type& t : params) words += t.is_slice ? 2 : 1;
+    if (words != sizeof...(A)) reg_fail(name, "C arity does not match the ember word count");
+    if (m.count(name) != 0) reg_fail(name, "name already registered (no silent override)");
+    NativeSig s;
+    s.name = name;
+    s.fn_ptr = reinterpret_cast<void*>(fn);
+    s.ret = std::move(ret);
+    s.params = std::move(params);
+    m[name] = std::move(s);
+}
+
+}  // namespace
+
+void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
+    const Type I = type_i64();
+    const Type B = type_bool();
+    const Type V = type_void();
+    const Type U8S = make_slice(std::make_shared<Type>(make_prim(Prim::U8)));
+    reg(m, "cls", &n_cls, V, {I});
+    reg(m, "color", &n_color, V, {I});
+    reg(m, "pset", &n_pset, V, {I, I, I});
+    reg(m, "pget", &n_pget, I, {I, I});
+    reg(m, "rect", &n_rect, V, {I, I, I, I});
+    reg(m, "rectb", &n_rectb, V, {I, I, I, I});
+    reg(m, "line", &n_line, V, {I, I, I, I});
+    reg(m, "circ", &n_circ, V, {I, I, I});
+    reg(m, "circb", &n_circb, V, {I, I, I});
+    reg(m, "sprite", &n_sprite, I, {U8S, I});
+    reg(m, "spr", &n_spr, V, {I, I, I, I});
+    reg(m, "cursor", &n_cursor, V, {I, I});
+    reg(m, "textscale", &n_textscale, V, {I});
+    reg(m, "text", &n_text, I, {U8S});
+    reg(m, "textw", &n_textw, I, {U8S});
+    reg(m, "num", &n_num, I, {I});
+    reg(m, "numz", &n_numz, I, {I, I});
+    reg(m, "pal", &n_pal, V, {I, I});
+    reg(m, "palreset", &n_palreset, V, {});
+    reg(m, "camera", &n_camera, V, {I, I});
+    reg(m, "btn", &n_btn, B, {I});
+    reg(m, "btnp", &n_btnp, B, {I});
+    reg(m, "voice", &n_voice, V, {I, I});
+    reg(m, "tone", &n_tone, V, {I, I, I});
+    reg(m, "beep", &n_beep, V, {I, I});
+    reg(m, "rnd", &n_rnd, I, {I});
+    reg(m, "seed", &n_seed, V, {I});
+    reg(m, "frame", &n_frame, I, {});
+    reg(m, "save", &n_save, V, {I, I});
+    reg(m, "load", &n_load, I, {I});
+    reg(m, "trace", &n_trace, V, {U8S});
+    reg(m, "tracen", &n_tracen, V, {I});
+}
+
+void build_native_table(std::unordered_map<std::string, NativeSig>& m) {
+    ext_math::register_natives(m);       // pure functions, registered unchanged
+    register_console_natives(m);         // reg() aborts if a console name collides with an ext_math name
+}
+
+// ------------------------------------------------------------------ shape validator (2.5)
+namespace {
+// Word kinds as the interpreter's dispatcher sees them: I int64, D double, F float, P raw pointer.
+bool shape_ok(const NativeSig& s, std::string* why) {
+    auto bad = [&](const std::string& m) {
+        if (why) *why = "native '" + s.name + "': " + m;
+        return false;
+    };
+    std::string words;
+    for (const Type& t : s.params) {
+        if (t.is_slice) { words += "PI"; continue; }
+        if (t.is_lambda || t.array_len > 0 || !t.struct_name.empty()) return bad("unsupported parameter type");
+        if (t.is_float()) words += (t.prim == Prim::F32) ? 'F' : 'D';
+        else words += 'I';
+    }
+    char ret;
+    if (s.ret.is_void()) ret = 'V';
+    else if (s.ret.is_slice || s.ret.is_lambda || s.ret.array_len > 0 || !s.ret.struct_name.empty())
+        return bad("unsupported return type");
+    else if (s.ret.is_float()) ret = (s.ret.prim == Prim::F32) ? 'F' : 'D';
+    else ret = 'I';
+    const size_t n = words.size();
+    auto is = [&](char c) { return ret == c; };
+    auto all = [&](char c) { return words.find_first_not_of(c) == std::string::npos; };
+    bool ok = false;
+    if (n >= 1 && words[0] == 'P') {
+        if (n == 2 && words[1] == 'I') ok = is('I') || is('V');
+        else if (n == 1) ok = is('I');
+        else if (n == 3 && words[1] == 'I' && words[2] == 'I') ok = is('I') || is('V');
+    } else if (all('I')) {
+        if (n <= 3) ok = true;                              // returns I, D, F or V
+        else if (n == 4) ok = is('I') || is('V');
+    } else if (all('D')) {
+        if (n == 1 || n == 2) ok = is('D') || is('I');
+        else if (n == 3) ok = is('D');
+    } else if (all('F')) {
+        if (n == 1) ok = is('F') || is('I');
+        else if (n == 2) ok = is('F') || is('V');
+        else if (n == 3) ok = is('F');
+    } else if (words == "IF") {
+        ok = is('F') || is('V');
+    } else if (words == "IIF") {
+        ok = is('V') || is('F');
+    }
+    if (!ok) return bad("shape '" + words + "' -> '" + std::string(1, ret) + "' is not supported by call_native_typed");
+    return true;
+}
+}  // namespace
+
+namespace debug {
+bool validate_native_shapes(std::string* why) {
+    std::unordered_map<std::string, NativeSig> m;
+    build_native_table(m);
+    for (const auto& kv : m)
+        if (!shape_ok(kv.second, why)) return false;
+    return true;
+}
+std::vector<std::string> registered_native_names() {
+    std::unordered_map<std::string, NativeSig> m;
+    build_native_table(m);
+    std::vector<std::string> out;
+    for (const auto& kv : m) out.push_back(kv.first);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+std::vector<std::string> console_native_names() {
+    std::unordered_map<std::string, NativeSig> m;
+    register_console_natives(m);
+    std::vector<std::string> out;
+    for (const auto& kv : m) out.push_back(kv.first);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+}  // namespace debug
+
+}  // namespace ember::console

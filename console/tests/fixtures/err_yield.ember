@@ -1,0 +1,5 @@
+fn gen() -> i64 { yield 1; return 2; }
+@on_tick
+fn tick() {
+    let x: i64 = gen();
+}

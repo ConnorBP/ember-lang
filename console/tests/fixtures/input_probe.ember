@@ -1,0 +1,7 @@
+@on_tick
+fn tick() {
+    let bit: i64 = 1 << (frame() - 1);
+    if (btnp(4)) { save(0, load(0) + bit); }
+    if (btn(4)) { save(1, load(1) + bit); }
+    if (btn(8) || btn(0 - 1) || btnp(9) || btnp(100)) { save(2, 1); }
+}

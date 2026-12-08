@@ -1,0 +1,349 @@
+// console_run - run an ember cart headlessly through the console's C ABI (native only).
+// Contract: docs/planning/plan_RETRO_CONSOLE.md 2.19 and 2.20; docs/planning/plan_CART2_LIFESIM.md 2.5 and 2.6.
+//
+//   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
+//               [--dump "t,t,..." --out DIR] [--swap FILE@TICK] [--quiet]
+//               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
+//
+// Exit code: 0 ok, 70 trap, 2 compile error or bad usage.
+#include "ember_console.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+bool read_file(const std::string& path, std::string* out) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char buf[8192];
+    size_t n;
+    out->clear();
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out->append(buf, n);
+    std::fclose(f);
+    return true;
+}
+
+// Scripted inputs (2.20): t -> mask changes.
+std::map<int, int> std_input() {
+    std::map<int, int> m;
+    m[30] = 64;
+    m[31] = 0;
+    for (int t = 100; t <= 1450; t += 50) { m[t] = 16; m[t + 12] = 0; }
+    m[2400] = 16;
+    m[2412] = 0;
+    for (int t = 2450; t <= 3550; t += 50) { m[t] = 16; m[t + 12] = 0; }
+    return m;
+}
+std::map<int, int> hello_input() {
+    return {{10, 2}, {40, 0}, {50, 16}, {51, 0}, {60, 32}, {61, 0}};
+}
+// The HOMEFIRE script (plan_CART2_LIFESIM 2.6). Every press is a 1-tick tap followed by a release tick.
+std::map<int, int> home_input() {
+    std::map<int, int> m;
+    const int taps[][2] = {{30, 64},  {90, 16},  {100, 16}, {400, 16}, {430, 16}, {460, 16}, {490, 16},
+                           {520, 16}, {550, 16}, {580, 16}, {640, 32}, {700, 128}, {720, 32}, {740, 16},
+                           {760, 16}, {780, 8},  {800, 8},  {820, 16}, {840, 128}};
+    for (const auto& t : taps) { m[t[0]] = t[1]; m[t[0] + 1] = 0; }
+    return m;
+}
+bool parse_input(const std::string& s, std::map<int, int>* out) {
+    out->clear();
+    if (s == "none") return true;
+    if (s == "std") { *out = std_input(); return true; }
+    if (s == "hello") { *out = hello_input(); return true; }
+    if (s == "home") { *out = home_input(); return true; }
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t e = s.find(',', i);
+        if (e == std::string::npos) e = s.size();
+        const std::string item = s.substr(i, e - i);
+        const size_t c = item.find(':');
+        if (c == std::string::npos) return false;
+        char* end = nullptr;
+        const long t = std::strtol(item.substr(0, c).c_str(), &end, 10);
+        if (!end || *end) return false;
+        const long mk = std::strtol(item.substr(c + 1).c_str(), &end, 10);
+        if (!end || *end) return false;
+        (*out)[int(t)] = int(mk);
+        i = e + 1;
+    }
+    return true;
+}
+bool parse_int_list(const std::string& s, std::vector<int>* out) {
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t e = s.find(',', i);
+        if (e == std::string::npos) e = s.size();
+        char* end = nullptr;
+        const std::string item = s.substr(i, e - i);
+        const long v = std::strtol(item.c_str(), &end, 10);
+        if (item.empty() || !end || *end) return false;
+        out->push_back(int(v));
+        i = e + 1;
+    }
+    return true;
+}
+
+uint32_t fnv(const uint8_t* p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 16777619u; }
+    return h;
+}
+
+bool write_ppm(const std::string& path) {
+    const uint8_t* fb = ec_framebuffer();
+    const uint8_t* pal = ec_palette_rgba();
+    const int w = ec_width(), h = ec_height(), k = 3;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fprintf(f, "P6\n%d %d\n255\n", w * k, h * k);
+    std::vector<uint8_t> row(size_t(w) * k * 3);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x)
+            for (int dx = 0; dx < k; ++dx) {
+                const uint8_t* c = pal + 4 * (fb[y * w + x] & 15);
+                uint8_t* o = &row[size_t(x * k + dx) * 3];
+                o[0] = c[0]; o[1] = c[1]; o[2] = c[2];
+            }
+        for (int dy = 0; dy < k; ++dy) std::fwrite(row.data(), 1, row.size(), f);
+    }
+    std::fclose(f);
+    return true;
+}
+
+void print_log(int tick, bool quiet) {
+    const int n = ec_log_len();
+    if (n > 0 && !quiet) {
+        const std::string text(ec_log_ptr(), size_t(n));
+        size_t i = 0;
+        while (i < text.size()) {
+            size_t e = text.find('\n', i);
+            if (e == std::string::npos) e = text.size();
+            std::printf("LOG t%d %s\n", tick, text.substr(i, e - i).c_str());
+            i = e + 1;
+        }
+    }
+    ec_log_clear();
+}
+
+std::string last_trap_record() {
+    const std::string d(ec_diag_ptr(), size_t(ec_diag_len()));
+    std::string last;
+    size_t i = 0;
+    while (i < d.size()) {
+        size_t e = d.find('\n', i);
+        if (e == std::string::npos) e = d.size();
+        if (d.compare(i, 5, "trap\t") == 0) last = d.substr(i, e - i);
+        i = e + 1;
+    }
+    return last;
+}
+
+void usage() {
+    std::fprintf(stderr,
+                 "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask,...\"]\n"
+                 "                   [--dump \"t,t,...\" --out DIR] [--swap FILE@TICK] [--quiet]\n"
+                 "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
+                 "                   [--saves-in PATH] [--saves-out PATH]\n");
+}
+
+// --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global.
+void print_watch(int tick, const std::vector<std::string>& names) {
+    std::printf("watch t%d", tick);
+    for (const std::string& n : names) {
+        int64_t v = 0;
+        bool ok = false;
+        const size_t lb = n.find('[');
+        if (lb == std::string::npos) {
+            ok = ember::console::debug::read_global_i64(n.c_str(), &v);
+        } else if (n.size() > lb + 2 && n.back() == ']') {
+            char* end = nullptr;
+            const std::string idx = n.substr(lb + 1, n.size() - lb - 2);
+            const long long i = std::strtoll(idx.c_str(), &end, 10);
+            if (end && !*end && i >= 0 && i < (1LL << 40))
+                ok = ember::console::debug::read_global_field_i64(n.substr(0, lb).c_str(), int64_t(8 * i), &v);
+        }
+        if (ok) std::printf(" %s=%lld", n.c_str(), (long long)v);
+        else std::printf(" %s=?", n.c_str());
+    }
+    std::printf("\n");
+}
+
+bool split_names(const std::string& s, std::vector<std::string>* out) {
+    size_t i = 0;
+    while (i <= s.size()) {
+        size_t e = s.find(',', i);
+        if (e == std::string::npos) e = s.size();
+        const std::string item = s.substr(i, e - i);
+        if (item.empty()) return false;
+        out->push_back(item);
+        i = e + 1;
+    }
+    return true;
+}
+
+// --saves-in: up to 64 whitespace-separated decimal integers; missing values stay 0.
+bool read_saves_in(const std::string& path) {
+    std::string text;
+    if (!read_file(path, &text)) return false;
+    int32_t* s = ec_saves();
+    for (int i = 0; i < ember::console::kSaveSlots; ++i) s[i] = 0;
+    size_t i = 0;
+    int n = 0;
+    while (true) {
+        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+        if (i >= text.size() || n >= ember::console::kSaveSlots) break;
+        char* end = nullptr;
+        const long long v = std::strtoll(text.c_str() + i, &end, 10);
+        if (end == text.c_str() + i || (*end && !std::isspace(static_cast<unsigned char>(*end)))) return false;
+        s[n++] = int32_t(std::max<long long>(INT32_MIN, std::min<long long>(INT32_MAX, v)));
+        i = size_t(end - text.c_str());
+    }
+    return true;
+}
+
+void write_saves_out(const std::string& path) {
+    if (path.empty()) return;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) { std::fprintf(stderr, "console_run: cannot write %s\n", path.c_str()); return; }
+    const int32_t* s = ec_saves();
+    for (int i = 0; i < ember::console::kSaveSlots; ++i) std::fprintf(f, i ? " %d" : "%d", int(s[i]));
+    std::fputc('\n', f);
+    std::fclose(f);
+}
+
+bool load_source(const std::string& src, int flags, int* rc) {
+    char* p = ec_src_buffer(int(src.size()));
+    if (!p) return false;
+    if (!src.empty()) std::memcpy(p, src.data(), src.size());
+    *rc = ec_load(int(src.size()), flags);
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::string cart, input = "none", out_dir, swap_arg;
+    long ticks = 3600;
+    long long seed = 12648430;
+    std::vector<int> dumps;
+    bool quiet = false;
+    std::string watch_arg, saves_in, saves_out;
+    std::vector<std::string> watch_names;
+    long watch_every = 0;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto need = [&](const char* what) -> const char* {
+            if (i + 1 >= argc) { std::fprintf(stderr, "console_run: %s needs a value\n", what); return nullptr; }
+            return argv[++i];
+        };
+        if (a == "--ticks") { const char* v = need("--ticks"); if (!v) return 2; ticks = std::strtol(v, nullptr, 10); }
+        else if (a == "--seed") { const char* v = need("--seed"); if (!v) return 2; seed = std::strtoll(v, nullptr, 0); }
+        else if (a == "--input") { const char* v = need("--input"); if (!v) return 2; input = v; }
+        else if (a == "--dump") { const char* v = need("--dump"); if (!v) return 2; if (!parse_int_list(v, &dumps)) { usage(); return 2; } }
+        else if (a == "--out") { const char* v = need("--out"); if (!v) return 2; out_dir = v; }
+        else if (a == "--swap") { const char* v = need("--swap"); if (!v) return 2; swap_arg = v; }
+        else if (a == "--watch") { const char* v = need("--watch"); if (!v) return 2; watch_arg = v; if (!split_names(watch_arg, &watch_names)) { usage(); return 2; } }
+        else if (a == "--watch-every") { const char* v = need("--watch-every"); if (!v) return 2; watch_every = std::strtol(v, nullptr, 10); if (watch_every < 1) { usage(); return 2; } }
+        else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
+        else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
+        else if (a == "--quiet") quiet = true;
+        else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
+        else if (cart.empty()) cart = a;
+        else { usage(); return 2; }
+    }
+    if (cart.empty() || ticks < 0 || ticks > 100000000) { usage(); return 2; }
+    if (!dumps.empty() && out_dir.empty()) { std::fprintf(stderr, "console_run: --dump needs --out DIR\n"); return 2; }
+    std::map<int, int> script;
+    if (!parse_input(input, &script)) { std::fprintf(stderr, "console_run: bad --input\n"); return 2; }
+    std::string src, swap_src;
+    int swap_tick = -1;
+    if (!read_file(cart, &src)) { std::fprintf(stderr, "console_run: cannot read %s\n", cart.c_str()); return 2; }
+    if (!swap_arg.empty()) {
+        const size_t at = swap_arg.rfind('@');
+        if (at == std::string::npos) { usage(); return 2; }
+        swap_tick = int(std::strtol(swap_arg.substr(at + 1).c_str(), nullptr, 10));
+        if (!read_file(swap_arg.substr(0, at), &swap_src)) { std::fprintf(stderr, "console_run: cannot read swap file\n"); return 2; }
+    }
+
+    if (!saves_in.empty() && !read_saves_in(saves_in)) {
+        std::fprintf(stderr, "console_run: cannot read --saves-in %s (want whitespace-separated decimal integers)\n", saves_in.c_str());
+        usage();
+        return 2;
+    }
+    ec_set_seed(int(uint32_t(seed)));
+    int rc = 0;
+    if (!load_source(src, 0, &rc)) { std::fprintf(stderr, "console_run: source too large\n"); return 2; }
+    std::printf("load rc=%d build=%d entry_units=%d\n", rc, ec_stat(10), ec_stat(13));
+    std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
+    print_log(0, quiet);
+    if (rc == -1) return 2;
+    if (rc == -2 && ec_stat(12) != 0) {
+        std::printf("TRAP t0 %s\n", last_trap_record().c_str());
+        write_saves_out(saves_out);
+        return 70;
+    }
+
+    int mask = 0;
+    long long sum_units = 0, max_units = 0, audio_total = 0;
+    int ran = 0, exit_code = 0;
+    size_t next_dump = 0;
+    int last_tick = 0, last_watch = -1;
+    std::sort(dumps.begin(), dumps.end());
+    for (int t = 1; t <= ticks; ++t) {
+        auto it = script.find(t);
+        if (it != script.end()) mask = it->second;
+        if (t == swap_tick) {
+            int src_rc = 0;
+            if (!load_source(swap_src, 0, &src_rc)) { std::fprintf(stderr, "console_run: swap source too large\n"); return 2; }
+            std::printf("SWAP t%d rc=%d kept=%d added=%d reset=%d\n", t, src_rc, ec_stat(7), ec_stat(8), ec_stat(9));
+            std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
+            print_log(t, quiet);
+            if (src_rc == -2 && ec_stat(12) != 0) {
+                std::printf("TRAP t%d %s\n", t, last_trap_record().c_str());
+                exit_code = 70;
+                break;
+            }
+        }
+        const int trc = ec_tick(mask);
+        ++ran;
+        last_tick = t;
+        const int u = ec_stat(1);
+        sum_units += u;
+        max_units = std::max<long long>(max_units, u);
+        audio_total += ec_audio_count();
+        print_log(t, quiet);
+        if (trc == 1) {
+            std::printf("TRAP t%d %s\n", t, last_trap_record().c_str());
+            exit_code = 70;
+            break;
+        }
+        bool dump_now = false;
+        while (next_dump < dumps.size() && dumps[next_dump] < t) ++next_dump;
+        if (next_dump < dumps.size() && dumps[next_dump] == t) {
+            std::printf("dump t=%d fnv=%08x\n", t, fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));
+            if (!write_ppm(out_dir + "/frame_" + std::to_string(t) + ".ppm"))
+                std::fprintf(stderr, "console_run: cannot write the frame to %s\n", out_dir.c_str());
+            ++next_dump;
+            dump_now = true;
+        }
+        if (!watch_names.empty() && (dump_now || (watch_every > 0 && t % watch_every == 0))) {
+            print_watch(t, watch_names);
+            last_watch = t;
+        }
+    }
+    if (!watch_names.empty() && last_tick > 0 && last_watch != last_tick) print_watch(last_tick, watch_names);
+    write_saves_out(saves_out);
+    std::printf("ticks=%d max_units=%lld avg_units=%lld audio=%lld saves0=%d fnv=%08x\n", ran, max_units,
+                ran ? sum_units / ran : 0LL, audio_total, int(ec_saves()[0]),
+                fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));
+    return exit_code;
+}

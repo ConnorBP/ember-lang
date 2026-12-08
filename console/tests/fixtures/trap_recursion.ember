@@ -1,0 +1,5 @@
+fn r(n: i64) -> i64 { return r(n + 1) + 1; }
+@on_tick
+fn tick() {
+    let x: i64 = r(0);
+}
