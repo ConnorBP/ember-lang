@@ -1102,6 +1102,61 @@ static void run_round2_probes() {
     }
 }
 
+// ─── trap source location (docs/planning/plan_RETRO_CONSOLE.md 2.17) ───
+// interp_last_trap_loc() reports the source line of the instruction that raised the last trap: the
+// trapping line itself, and the CALLEE's line when the trap is raised two script calls deep.
+static void run_trap_loc_probes() {
+    std::printf("\n=== trap source location probes ===\n\n");
+    const char* src =
+        "fn ld(i: i64) -> i64 {\n"              // 1
+        "    let a: i64[4] = [1, 2, 3, 4];\n"   // 2
+        "    return a[i];\n"                    // 3  <- the bounds trap
+        "}\n"                                   // 4
+        "fn mid(i: i64) -> i64 {\n"             // 5
+        "    let x: i64 = i;\n"                 // 6
+        "    return ld(x);\n"                   // 7
+        "}\n"                                   // 8
+        "fn direct() -> i64 {\n"                // 9
+        "    let a: i64[4] = [1, 2, 3, 4];\n"   // 10
+        "    let k: i64 = 7;\n"                 // 11
+        "    return a[k];\n"                    // 12 <- the bounds trap
+        "}\n"                                   // 13
+        "fn deep() -> i64 {\n"                  // 14
+        "    return mid(9);\n"                  // 15
+        "}\n"                                   // 16
+        "fn ok() -> i64 { return mid(2); }\n"   // 17
+        "fn main() -> i64 { return 0; }\n";
+    auto m = compile(src, /*gc_env=*/false, /*safety=*/true, /*max_depth=*/64);
+    ck(m.get() != nullptr, "[TL] trap-location probes: compile (safety ON)");
+    if (!m) return;
+    {
+        context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+        ctx.last_trap = TrapReason::None;
+        bool trapped = false;
+        (void)call0_safe(*m, "direct", &ctx, &trapped);
+        Loc l = interp_last_trap_loc();
+        char b[160];
+        std::snprintf(b, sizeof b, "[TL] bounds trap on line 12 reports that line (got %u:%u)", l.line, l.col);
+        ck(trapped && ctx.last_trap == TrapReason::BoundsCheck && l.line == 12 && l.col > 0, b);
+    }
+    {
+        context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+        ctx.last_trap = TrapReason::None;
+        bool trapped = false;
+        (void)call0_safe(*m, "deep", &ctx, &trapped);
+        Loc l = interp_last_trap_loc();
+        char b[160];
+        std::snprintf(b, sizeof b, "[TL] the same trap two script calls deep reports the callee's line 3 (got %u:%u)", l.line, l.col);
+        ck(trapped && ctx.last_trap == TrapReason::BoundsCheck && l.line == 3, b);
+    }
+    {
+        context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
+        bool trapped = false;
+        int64_t r = call0_safe(*m, "ok", &ctx, &trapped);
+        ck(!trapped && r == 3, "[TL] an in-range call does not trap (control)");
+    }
+}
+
 // ─── round-3 probes (runtime group) ───
 // The first CallScript / CallNative instruction of a lowered function, or null.
 static ThinInstr* r3_find_call(ThinFunction& f, ThinOp op) {
@@ -2252,6 +2307,7 @@ int main() {
     run_security_fix_probes();
     run_round2_probes();
     run_round3_probes();
+    run_trap_loc_probes();
 
     std::printf("\nthin_interp_test: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
