@@ -1,0 +1,510 @@
+# Ember Pocket: the retro console
+
+Ember Pocket (model EP-16) is a tiny pretend handheld that runs ember carts in your browser. A cart is one
+`.ember` file. You edit it in the page and the console recompiles about 450 ms after you stop typing, then
+hot-swaps the new code into the running game without a page reload.
+
+- **Screen:** 160 x 144 pixels, 16 colours (a fixed palette), drawn at a fixed 60 Hz.
+- **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
+  network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
+- **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
+  cannot freeze the page.
+
+This page is for people writing carts. Three carts ship with the console: `HELLO` (a short starter),
+`LAST EMBER` (a complete endless runner you can remix) and `HOMEFIRE` (a cosy house-and-pet game you can remix).
+Pick any of them in the toolbar.
+
+## 1. The shape of a cart
+
+```ember
+global x: i64 = 76;
+
+fn load_sprites() {
+    sprite(r"""
+        ..dd..
+        dceecd
+        .dccd.
+    """, 0);
+}
+
+@entry                       // runs once, on a cold start
+fn boot() -> i64 {
+    load_sprites();
+    return 1;                // returning 0 or less means "do not start"
+}
+
+@on_reload                   // runs after every hot swap (never on a cold start)
+fn reloaded() {
+    load_sprites();          // so edited pixel art shows up without a reset
+}
+
+@on_tick                     // runs 60 times a second
+fn tick() {
+    cls(1);
+    spr(0, x, 60, 0);
+}
+```
+
+| Annotation | When it runs | Notes |
+|---|---|---|
+| `@entry` | once per **cold start** (page load, Reset, switching carts, or turning Keep state off) | optional; may return an integer or bool: `<= 0` declines to start |
+| `@on_reload` | after every **hot swap** | optional; no arguments; use it to redefine sprites |
+| `@on_tick` | every frame, 60 times a second | optional but expected; without it nothing runs each frame |
+
+Only one function may carry each annotation. A coroutine (`yield`) function cannot be a host entry point.
+
+### What happens when you edit
+
+- A hot swap **keeps the current values of every non-`const` global**. The running game carries on.
+- Function bodies, `const` values and sprite art (through `@on_reload`) change immediately.
+- A changed global **initializer** (`global speed: i64 = 384` becomes `400`) takes effect only after Reset,
+  because the global keeps its current value. Make a value live-tunable by declaring it `const`.
+- Changing a global's type, size or struct layout resets just that global. This includes adding, removing,
+  reordering or retyping a field of a struct used in a fixed array (editing `struct Haz` resets `hz: Haz[8]`),
+  and changing an enum's backing type or turning a struct into an enum of the same name.
+- Adding a new global is fine: it starts at its initializer value and the rest keeps running.
+- Keep state you want kept in plain values and fixed arrays (`T[N]`), never slices.
+- If the new code does not compile, the last good build keeps running, and the errors show in the editor
+  (a mark in the gutter, a tinted line and a message with a hint). Sprites, the pen, the camera and the
+  random-number state survive a hot swap; a cold start clears them.
+- If the code compiles but **traps** while running, ticking stops, the screen shows `TRAP` with the message
+  and a line number, and you choose **Resume** (when the trap came from `@on_tick` or `@on_reload`) or
+  **Reset**. Editing to a fix swaps it in and clears the trap automatically.
+
+## 2. The screen and the palette
+
+The framebuffer is 160 x 144, one byte per pixel, a palette index from 0 to 15. The origin is the top-left
+corner and y grows downward. Anything off screen is clipped, never an error.
+
+| # | Name | Hex | Role |
+|---|---|---|---|
+| 0 | VOID | `#0b0e14` | outlines, panels, darkest |
+| 1 | NIGHT | `#151b27` | sky (the "paper" of the 1-bit look) |
+| 2 | DUSK | `#212a3a` | far hills, clouds, unlit pips |
+| 3 | SLATE | `#323e53` | ground, hill rims, lightning sky |
+| 4 | STEEL | `#4b5a70` | rain, pebbles, puddle floor |
+| 5 | FOG | `#71819a` | secondary text, smoke, ice shade |
+| 6 | MIST | `#a5b2c4` | ground line, ice body, lit clouds |
+| 7 | FROST | `#dde5ee` | main text, ice highlights |
+| 8 | CINDER | `#3e1316` | burnt base, text shadow |
+| 9 | EMBER | `#8e1d19` | deep red |
+| 10 | FLAME | `#d4401c` | red-orange |
+| 11 | BLAZE | `#f47b1b` | orange |
+| 12 | AMBER | `#ffb53d` | amber, title |
+| 13 | GLOW | `#ffe38b` | yellow core |
+| 14 | SPARK | `#fff8e7` | yellow-white hottest core |
+| 15 | TIDE | `#4b9bc9` | water: drops, puddles |
+
+Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent. The fire colours
+(9 to 14) glow when the FX toggle is on.
+
+**The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
+cursor* (x, y and a newline-return x; default 0, 0, 0), a *text scale* (default 1) and a *palette remap*
+table (default identity).
+
+- `color(c)` sets the pen. `rect`, `rectb`, `line`, `circ`, `circb` and `text` draw in the pen colour;
+  `pset` and `spr` take their colour from the arguments or the sprite.
+- Every coordinate-taking draw call except `cls` subtracts the camera, so `camera(sx, 0)` shakes the whole
+  scene. `cls` ignores the camera.
+- Every pixel written goes through the remap: `pal(12, 9)` makes everything you draw afterwards in colour
+  12 come out as colour 9, until `palreset()`. Colours are masked with `& 15`.
+- Inputs are clamped before any arithmetic (positions to -4096..4096, sizes to 0..4096, `line` endpoints to
+  -1024..1024, `circ` radius to 0..200, `textscale` to 1..4), so wild values never overflow.
+
+## 3. The natives
+
+All parameters and results are `i64` (or `bool` for `btn`/`btnp`, `u8[]` for strings). Every native is a
+plain function call; none is a method.
+
+### Screen
+
+| Signature | What it does |
+|---|---|
+| `cls(c: i64)` | fill the whole screen with colour `c` (ignores the camera) |
+| `color(c: i64)` | set the pen colour to `c & 15` |
+| `pset(x: i64, y: i64, c: i64)` | set one pixel to colour `c` |
+| `pget(x: i64, y: i64) -> i64` | read the colour index at (x, y) after the camera; 0 off screen |
+| `rect(x: i64, y: i64, w: i64, h: i64)` | filled rectangle in the pen colour; nothing if `w <= 0` or `h <= 0` |
+| `rectb(x: i64, y: i64, w: i64, h: i64)` | 1-pixel rectangle outline in the pen colour |
+| `line(x0: i64, y0: i64, x1: i64, y1: i64)` | line, both ends inclusive, in the pen colour |
+| `circ(x: i64, y: i64, r: i64)` | filled circle; `r = 0` is one pixel |
+| `circb(x: i64, y: i64, r: i64)` | circle outline |
+| `pal(c: i64, to: i64)` | from now on, drawing colour `c` produces colour `to` |
+| `palreset()` | undo every `pal` |
+| `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
+
+### Sprites
+
+| Signature | What it does |
+|---|---|
+| `sprite(data: u8[], id: i64) -> i64` | define sprite `id` (0..63) from hex art; returns 1 if ok, 0 if rejected (the old sprite stays and one line goes to the log) |
+| `spr(id: i64, x: i64, y: i64, flags: i64)` | draw sprite `id` with its top-left at (x, y); flags: bit 0 flip-x (1), bit 1 flip-y (2), bit 2 double size (4); transparent pixels are skipped; an empty or bad id draws nothing |
+
+### Text
+
+| Signature | What it does |
+|---|---|
+| `cursor(x: i64, y: i64)` | move the text cursor; the x is also where `\n` returns to |
+| `textscale(s: i64)` | text scale 1..4 |
+| `text(s: u8[]) -> i64` | draw a string literal at the cursor in the pen colour; returns the new cursor x |
+| `textw(s: u8[]) -> i64` | pixel width of the string at the current scale (widest line, no trailing gap); 0 if empty |
+| `num(v: i64) -> i64` | draw a decimal number at the cursor (`-` for negatives); returns the new cursor x |
+| `numz(v: i64, digits: i64) -> i64` | like `num`, zero-padded to `digits` (1..19) |
+
+### Input
+
+| Signature | What it does |
+|---|---|
+| `btn(b: i64) -> bool` | is button `b` held this tick? |
+| `btnp(b: i64) -> bool` | was button `b` pressed this tick (and not held on the previous tick)? |
+
+A button number outside 0..7 is simply false.
+
+### Sound
+
+| Signature | What it does |
+|---|---|
+| `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8) |
+| `tone(f0: i64, f1: i64, ms: i64)` | play a note that slides from `f0` Hz to `f1` Hz over `ms` milliseconds |
+| `beep(f: i64, ms: i64)` | a steady note: `tone(f, f, ms)` |
+
+### Other
+
+| Signature | What it does |
+|---|---|
+| `rnd(n: i64) -> i64` | a random number from 0 up to `n - 1`; 0 if `n <= 0` |
+| `seed(s: i64)` | reseed the random numbers (same seed, same sequence) |
+| `frame() -> i64` | ticks since the last cold start; 1 during the first `@on_tick` |
+| `save(slot: i64, v: i64)` | store an integer in slot 0..63 (other slots are ignored) |
+| `load(slot: i64) -> i64` | read a slot; 0 for slots outside 0..63 |
+| `trace(s: u8[])` | add a line to the log panel |
+| `tracen(v: i64)` | add a number as a line to the log panel |
+
+### `ext_math`
+
+The pure math natives from the ember `math` extension are also available (no I/O, no side effects):
+
+| Group | Names |
+|---|---|
+| `f32` | `sqrt(x)`, `sin(x)`, `cos(x)`, `tan(x)`, `atan(x)`, `atan2(y, x)`, `exp(x)`, `log(x)`, `floor(x)`, `ceil(x)`, `abs(x)`, `round(x)` |
+| `f64` | `sqrt_f64`, `sin_f64`, `cos_f64`, `tan_f64`, `atan_f64`, `atan2_f64`, `exp_f64`, `log_f64`, `log2_f64`, `log10_f64`, `floor_f64`, `ceil_f64`, `round_f64`, `trunc_f64`, `abs_f64`, `pow_f64(x, y)`, `fmod_f64(x, y)`, `min_f64(a, b)`, `max_f64(a, b)`, `clamp_f64(x, lo, hi)` |
+| `i64` | `abs_i64(x)`, `min_i64(a, b)`, `max_i64(a, b)`, `clamp_i64(x, lo, hi)` |
+
+Nothing else exists: no `print`, no string functions (so no f-strings), no arrays or maps from the library,
+no files and no network.
+
+## 4. Sprites
+
+`sprite(data, id)` reads rows of text. One character is one pixel:
+
+- `0`-`9`, `a`-`f` (or `A`-`F`) are palette indices; `.` is transparent.
+- Rows end at a newline. Spaces and tabs are ignored, so you can indent a raw string. Empty rows are skipped.
+- Every row must have the same width. A sprite is 1..32 pixels wide and tall; ids are 0..63.
+- A bad character or a ragged row rejects the sprite (the old one stays) and writes a line to the log panel,
+  such as `sprite 3: row 2 has 7 px, expected 8`.
+
+```ember
+sprite(r"""
+    ..dd..
+    .dccd.
+    dceecd
+""", 0);
+spr(0, x, y, 0);          // draw it; flags 1 = flip-x, 2 = flip-y, 4 = double size
+```
+
+Sprites persist across hot swaps and are cleared only by a cold start. Put your `sprite(...)` calls in a
+function such as `fn load_sprites()` and call it from both `@entry` and `@on_reload`: then editing the art
+shows up on screen instantly, without a restart.
+
+## 5. Text and the font
+
+The font is 3 x 5 pixels per glyph in a 4 x 6 cell, ASCII 32 to 126. Lowercase draws as uppercase and bytes
+outside 32..126 draw as `?`. At `textscale(s)` each glyph pixel becomes an s x s block and the advance is
+`4 * s` pixels. A `\n` in a string returns to the x of the last `cursor()` call and drops `6 * s`. `text`
+leaves the cursor after the last glyph, so `text("SCORE "); num(score);` continues on one line. 40 columns
+by 24 rows fit at scale 1. For example `textscale(2); textw("LAST EMBER")` is 78, and `cursor(0, 0); numz(42, 6)`
+returns 24.
+
+To centre text: `cursor((160 - textw("PAUSED")) / 2, 60); text("PAUSED");`.
+
+## 6. Buttons and keys
+
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT |
+
+Pass the bit number to `btn` and `btnp`; for example `btn(4)` is A. Declare `const BTN_A: i64 = 4;` for
+readability.
+
+| Button | Keyboard | Touch or mouse |
+|---|---|---|
+| LEFT / RIGHT / UP / DOWN | Arrow keys, or A / D / W / S | the d-pad (diagonals work) |
+| A | Z, J or Space | the A button |
+| B | X or K | the B button |
+| START | Enter | START |
+| SELECT | Shift | SELECT |
+
+Keys work when the console has focus (click the screen, or press Esc in the editor). A very short tap is
+held for at least one tick, so `btnp` never misses it.
+
+## 7. Sound
+
+A `tone` queues a note using the current `voice`. At most 32 notes are accepted per tick; extras are
+dropped. `voice(wave, vol)` picks the wave and loudness:
+
+| Wave | Sound |
+|---|---|
+| 0 | square |
+| 1 | pulse (25%) |
+| 2 | triangle |
+| 3 | saw |
+| 4 | noise |
+
+```ember
+voice(0, 8);  tone(330, 660, 90);     // a rising "jump": square, 330 Hz up to 660 Hz in 90 ms
+voice(4, 10); tone(1800, 300, 260);   // a hiss: noise, sliding down
+voice(2, 9);  beep(440, 120);         // a steady triangle note
+```
+
+Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms. Sound starts after your first click or
+key press (browsers insist), and the toolbar has a mute toggle and a volume slider.
+
+To play a tune, keep a sequencer in globals (a note array, an index and a countdown) and start one note
+every few ticks, as LAST EMBER's `tick_seq()` does.
+
+## 8. Random numbers, time and saves
+
+- `rnd(n)` returns 0 to `n - 1`. At every cold start the generator is seeded from the page, so each run
+  differs; `seed(s)` makes it repeat. A hot swap keeps the generator's state.
+- `frame()` counts ticks since the last cold start (60 per second). Use `frame() % 30 < 15` for a blink.
+- `save(slot, v)` and `load(slot)` give you 64 integer slots (0..63), kept in the browser (localStorage) per
+  cart, so they survive reloads and edits. Small games keep a **best score in slot 0**: read it with
+  `g_hi = load(0);` in `@entry` and write it with `save(0, g_hi);` when you beat it (LAST EMBER does this).
+  Bigger games pack their whole state across the slots: HOMEFIRE puts a magic and version word in slot 0,
+  the house in slots 1..37 and a checksum of slots 0..37 in slot 63, reserves slots 38..47 for its next
+  version and leaves slots 48..62 free for remixes (see section 13). Without browser storage the saves last
+  for the session.
+
+## 9. Limits and traps
+
+| Limit | Value |
+|---|---|
+| Work per `@on_tick` | 1,000,000 units |
+| Work per `@entry` or `@on_reload` | 10,000,000 units |
+| Call depth | 256 |
+| Source size | 262,144 bytes |
+| Sprites | 64 slots, each up to 32 x 32 |
+| Notes per tick | 32 |
+| Log buffer | 8,192 bytes; each line is cut at 200 bytes |
+
+A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they write
+(about one unit per 16 pixels), and `text`, `textw`, `line`, `circ` and `sprite` add a little for their
+size, so a runaway drawing loop is stopped too. LAST EMBER stays far below the limit.
+
+When a limit is hit, or the code indexes outside an array, divides by zero or similar, the cart **traps**:
+ticking stops, the last frame stays on screen, and the page shows `TRAP`, the message and the line. Click
+the line to jump to it. **Resume** carries on (it reruns the next tick; sensible only if you fixed the
+cause), and **Reset** restarts the cart from its initial state. Editing the source to a version that
+compiles hot-swaps it in and clears the trap.
+
+## 10. Language tips for carts
+
+- **Prefer integers.** `f32`/`f64` and the math functions work, but integers are exact and give the same
+  result everywhere (LAST EMBER is integer-only). Use fixed point: LAST EMBER
+  stores positions as `pixels * 256` (`const FP: i64 = 256;`) and divides by `FP` only when drawing.
+- **No literal suffixes.** Write `5 as u8`, not `5u8`.
+- **Booleans are not numbers.** Write `b ? 1 : 0` instead of `b as i64`.
+- **Enums:** a plain `enum E { A, B }` makes `E::A` an integer constant, handy for modes. `enum E : i64 { ... }`
+  makes a distinct type: its values can be stored in or passed as an `i64`, but arithmetic needs a cast
+  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) do not
+  work yet, as globals, locals or struct fields: store `i64[4]` and cast each element (`k as i64` in,
+  `match` on the integer out).
+- **Negative global initializers of a narrow type:** `global b: i32 = -1;` is rejected; declare it `i64`, or
+  set it in `@entry`.
+- **No f-strings and no string building.** Draw pieces: `text("SCORE "); num(score);`.
+- **No `yield` or coroutines** in carts.
+- **Slices cannot be mutable globals.** A `u8[]` global must be a fixed array literal; for text just pass the
+  raw string straight to a native (`sprite(r"""...""", 0)` or `text("HI")`).
+- **Pools are fixed arrays of structs:** `struct Bullet { x: i64; y: i64; on: i64; }` and
+  `global bullets: Bullet[8] = [ Bullet { x: 0, y: 0, on: 0 }, ... ];`. Initialise every element. Write
+  array fields inline in a global's initializer: naming a `const` array there (`Out { arr: Z, ... }`)
+  currently gives zeros.
+- **Performance rules.** The work budget is a metering rule, not real time, and it is charged in particular
+  ways:
+  - A fixed array is charged its whole size on every index, so keep arrays small and typed (`u8`, `i16`)
+    and avoid struct arrays (each `pool[i].field` costs several times a plain `i64[]` access; fine for 8 or
+    16 items, and a ring cursor beats scanning for a free slot).
+  - Code in untaken branches and in called functions is charged anyway, so dispatch to small functions and
+    keep loop bodies small.
+  - A function may hold at most 32 KB of string literals: split big sprite definitions across several
+    functions (HOMEFIRE has `load_sprites_room()`, `load_sprites_items()` and more).
+  - Rebuild derived data only when its inputs change, not every tick.
+  - Measure with `ec_stat` units in the perf readout.
+- **Keep an update phase and a draw phase.** Change state first, then `cls(...)` and draw. Anything drawn
+  before `cls` is erased.
+- **Make tuning numbers `const`.** A hot swap applies a new `const` right away; a changed `global`
+  initializer only applies after Reset.
+
+## 11. Your first cart: HELLO
+
+`HELLO` is about fifty lines. Read it in the editor and change something.
+
+```ember
+global x: i64 = 76;            // where the spark is
+global y: i64 = 62;
+global hue: i64 = 12;          // palette index: 12 = AMBER
+```
+
+The `global`s are the cart's memory. They survive hot swaps: change the code and the spark stays where it was.
+
+```ember
+fn load_sprites() {
+    sprite(r"""
+        ..dd..
+        .dccd.
+        dceecd
+        dceecd
+        .dccd.
+        ..dd..
+    """, 0);
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();            // edited pixel art shows up at once
+}
+```
+
+`load_sprites` holds the pixel art, and both `@entry` and `@on_reload` call it. Add a pixel, change `c` to `f`
+or draw a whole new shape and it appears the moment you stop typing.
+
+```ember
+@on_tick
+fn tick() {
+    if (btn(0)) { x -= 1; }                     // LEFT
+    // ...
+    if (btnp(4)) { voice(0, 8); beep(440 + rnd(440), 80); }
+    if (btnp(5)) { hue = 9 + (hue - 8) % 6; }
+    cls(1);                                      // clear to NIGHT
+    // ...
+    pal(12, hue);                                // recolour the sprite
+    spr(0, x, y, 0);
+    palreset();
+}
+```
+
+Each tick moves the spark by held buttons, beeps a random pitch when A is pressed, and cycles the colour
+through the fire ramp (9 to 14) when B is pressed. `pal(12, hue)` swaps the AMBER pixels for the chosen
+colour only while the sprite is drawn; `palreset()` puts everything back.
+
+Things to try: make `x` wrap at the screen edge; change the `beep` to a `tone(200, 800, 150)`; draw a trail
+by calling `spr` at the old positions; make the spark fall with a `vy` global.
+
+## 12. Remix LAST EMBER
+
+LAST EMBER is the default cart: an endless runner about the last ember of a campfire in a rainy night. A
+bigger flame scores more but is easier to hit. Everything is in one file; here is where to poke.
+
+| Want to change | Where |
+|---|---|
+| Speed, jump and start | the **tuning consts** at the top: `SPEED_START`, `SPEED_CAP`, `RAMP_EVERY`, `JUMP_V`, `FLARE_V`, `START_HEAT` |
+| The flame's colours | `tint_flame()`: add a `pal(...)` line (an example is in the comment) |
+| The art | `load_sprites()`: the flame (`S_F3A`..`S_F1B`), coal, rain drop, ice shard, sleet flake, kindling, hills and the HUD icon, all as hex art |
+| What spawns and how often | `spawn()`: the `roll` picks puddles, ice shards, rain drops, double puddles, sleet and combos; `tier()` unlocks more of them with distance |
+| Hitboxes | `haz_box()` (press SELECT in the game to see them) |
+| Scoring | `update_play()` (points per 4 pixels, times your heat) and the kindling pickup in `update_hazards()` |
+| Gravity and jump feel | `update_player()`: gravity 33 while the jump button is held and rising, 56 otherwise, 120 when you hold DOWN; the flare is a second, smaller jump once per airtime |
+| Sound | the `voice`/`tone` pairs in `update_player()`, `hurt()` and `update_hazards()`; the jingle notes are in the `const` table `SEQ`, which applies the moment you edit it |
+| The look of the night | `draw_world()` (sky, clouds, hills, rain, ground), `update_sky()` (the lightning) |
+
+Ideas: add a new hazard kind (`K_HAIL`, falling hail, or `K_GUST`, a wind gust that pushes the flame) with its own sprite, spawn rule and hitbox; make the heat refill
+slowly; make puddles splash when you jump over them; add a second kind of kindling that grants a shield.
+
+Because the game keeps its state across a hot swap, you can tune while playing: lower
+`SPEED_CAP` (try 400) and the night calms at once; raise it (try 1100) and the late game gets faster (the
+speed climbs slowly, so it shows after about a minute of play).
+
+## 13. Remix HOMEFIRE
+
+HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an isometric cottage. It is about
+4,800 lines and uses the 64 save slots, so here is where things live. Press SELECT in the game for DESIGN mode
+(the clock pauses) to place furniture.
+
+| Want to change | Where |
+|---|---|
+| The pace of life | the **tuning block** under `// ---- tuning ----`: `MIN_TICKS` (ticks per game minute), `DECAY` (need loss per game hour), `WICK_LIGHT`, `START_BEADS`, `PAY_BASE`, `PAY_PER_LEVEL`, `LEVEL_XP`, the house, floor and wall prices and levels (`HOUSE_PRICE`, `FLOOR_PRICE`, `WALLS_PRICE`...), `SELL_PCT` and the whittling consts. Consts apply the moment you edit them |
+| Furniture facts | the **`K_` tables**, indexed by kind 0..31: `K_SPR` (sprite), `K_W` and `K_D` (footprint in tiles), `K_FLAT` (a rug you can walk over), `K_LIGHT`, `K_SH` (sprite height), `K_PRICE`, `K_LEVEL`, `K_COZY`, `K_TAB`, `K_SEAT` and `K_SEATY`, and the autonomy and menu tables `K_V1`..`K_G2`, `K_XJ`, `K_MENU` |
+| The art | the sprite functions `load_sprites_room()` (floors, walls, the door and the wall decorations), `load_sprites_items()` (furniture; kind `k` uses sprite `K_SPR[k]`, which is `7 + k` for the shipped kinds), `load_sprites_wick()` (Wick, his keepsakes and flame) and `load_sprites_ui()` (icons and cursors); `load_sprites()` calls all four, and `@entry` and `@on_reload` call that |
+| Wick's colours | `tint_wick()`: it ships empty, so fill it with `pal(...)` lines, for example `pal(BLAZE, TIDE); pal(AMBER, MIST);` for a blue flame |
+| Names | `item_name(k)`: one `case` per kind, each a `text("...")` call |
+| The catalogue | `TAB_CARDS`: 6 tabs (REST, FOOD, JOY, CARE, DECOR, WALL) of 6 cards each; a card is a floor kind, `100 +` a wall kind, or `-1` for an empty card |
+
+**Add a furniture kind.** Kind ids 22..31 are free, and so are sprite slots 55..63.
+
+1. Draw the sprite in `load_sprites_items()` with `sprite(r"""...""", 55);`. Make it `(K_W + K_D) * 8` pixels
+   wide (16 for a 1x1 piece, 24 for 2x1, 32 for 2x2) and up to 32 high: the cart places it by that width, so
+   a wider sprite spills over the neighbouring tiles and a narrower one sits off-centre.
+2. Pick a free kind, say 22, and fill in its entry in the `K_` tables: `K_SPR[22] = 55`, the footprint
+   `K_W` and `K_D`, `K_SH` (the sprite's height in pixels), `K_PRICE`, `K_LEVEL`, `K_COZY` and `K_TAB` (0 REST,
+   1 FOOD, 2 JOY, 3 CARE, 4 DECOR; it is informational, because the tab is decided by where the card sits in
+   `TAB_CARDS`). A purely decorative piece can leave the autonomy, seat and menu entries
+   (`K_V1`, `K_N1`, `K_G1`, `K_V2`, `K_N2`, `K_G2`, `K_XJ`, `K_MENU`, `K_SEAT`) at 0.
+3. Add `case 22: return text("MY THING");` to `item_name()`.
+4. Replace the first `-1` of that tab's six entries in `TAB_CARDS` with `22` so the catalogue shows it. Cards
+   must stay packed from the left: an empty card before a filled one traps the catalogue when that tab opens.
+   REST is full, so swap one of its cards out or pick another tab.
+
+The tables are consts, so a hot swap applies them at once. Derived data (the occupancy grid, the draw order,
+the light map) is rebuilt by `rebuild()`, which `@on_reload` calls after every swap. Editing a footprint table
+mid-game therefore never traps: an item whose footprint no longer fits in the room is skipped until you undo
+the edit. Undo it before a Reset or a page reload: a cold start drops an item that does not fit, and the next
+autosave makes that permanent.
+
+**Contract arrays.** The house lives in the globals `ob_k`, `ob_x`, `ob_y` and `ob_r` (`i64[24]` each),
+`wall_k` and `wall_s` (`i64[6]`). Making one of them longer (`ob_k: i64[32]` with eight more `0`s in its
+initializer, say) resets it in memory, as section 1 describes. HOMEFIRE notices this in `@on_reload` (a layout
+checksum no longer matches) and reloads the game from the last save, showing `HOUSE RELOADED FROM SAVE`. The
+clock goes back to the saved hour, and anything done or placed since is lost, so make such an edit just after
+leaving DESIGN mode, which saves. A shorter array traps in `@on_reload`: do not press Resume (the next
+autosave would write the emptied array into the save; with `ob_k`, every floor item becomes a STRAW PILE).
+Edit the size back instead: the fix swaps in, clears the trap and the house reloads from the save. Another
+element type (`i32`, `u8`) does not compile, so the game keeps running unchanged. Resetting `need` (`i64[5]`)
+is not noticed: it just restarts the five needs at their new-game values.
+
+**The save layout (version 1).** Every slot holds a non-negative number below 2^31:
+
+| Slot | Content |
+|---|---|
+| 0 | `HF_MAGIC + HF_VERSION` (the magic and the version) |
+| 1 | day, hour, today's goals, tutorial step |
+| 2, 3 | beads, xp |
+| 4 | house size, floor and wall style, coal, pantry berries |
+| 5, 6 | the five needs (stored divided by 10) |
+| 7 | the garden |
+| 8..13 | wall items |
+| 14..37 | floor items |
+| 38..47 | reserved for save version 2 |
+| 48..62 | free for you |
+| 63 | checksum of slots 0..37 |
+
+On load the cart checks the magic and version in slot 0 and the checksum in slot 63; if either differs it
+starts a new home (and, unless slot 0 is empty, logs `save: not readable, starting a new home`). Bump
+`HF_VERSION` when you change what slots 1..37 mean (a new field, a wider bit range): old saves are then
+ignored rather than misread. A new furniture kind does not need a bump, because items are saved by kind id.
+
+**Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
+best score, a counter) uses slots 48..62. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
+overwrites it at its next autosave, and if the page reloads before that, the house save is unreadable and a
+new home starts. Leave 38..47 alone: they belong to the next version of HOMEFIRE.
+
+**Renaming the cart.** Saves are kept per cart, so renaming the cart orphans its saves: the renamed cart
+starts a new home.
+
+Ideas: a recoloured Wick, a longer day (`MIN_TICKS` 24), cheaper furniture, or a new rug that Wick can walk
+over (set its `K_FLAT` entry to 1).
