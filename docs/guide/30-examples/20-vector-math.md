@@ -3,7 +3,7 @@
 > **STALENESS NOTICE (2026-07-11):** the file
 > `examples/scripts/vector_math_demo.ember` **does not exist** in the tree.
 > The "Full Source" below is illustrative. It uses `assert_eq_f32`, a
-> **prism-host** native not registered by the standalone `ember` CLI. See
+> **host-specific** native (from a particular embedding host) not registered by the standalone `ember` CLI. See
 > `examples/scripts/` for the real shipped example scripts (`control.ember`,
 > `struct.ember`, `string.ember`, `game_logic.ember`, `io_test.ember`,
 > `dynamic_registration.ember`, `read_line_test.ember`, `fib.ember`).

@@ -4,7 +4,7 @@
 > **does not exist** in the tree (the real file is `examples/scripts/fib.ember`,
 > a much shorter `fib(10)` script whose content does **not** match the "Full
 > Source" below). The "Full Source" here is illustrative. It also uses
-> `assert_eq_i64`, a **prism-host** native not registered by the standalone
+> `assert_eq_i64`, a **host-specific** native (from a particular embedding host) not registered by the standalone
 > `ember` CLI, and repeats the (false) pre-v1.0 claim that `for` has no
 > for-each form — `for (x in slice)` shipped. See `examples/scripts/fib.ember`
 > for the real canonical recursion + dispatch-call test.

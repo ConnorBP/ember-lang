@@ -172,7 +172,7 @@ expecting `string` (for example `print_string`) without an explicit `: string` a
 after the fact.
 
 ```ember
-auto name = "PRISM";           // inferred as string, not u8[]
+auto name = "EMBER";           // inferred as string, not u8[]
 print_string(name);            // works directly, no annotation needed
 
 let greeting = "hello";        // same inference, via bare let instead of auto

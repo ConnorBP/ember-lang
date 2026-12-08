@@ -1,7 +1,7 @@
 # Strings
 
 > **STALENESS NOTICE (2026-07-11):** the native table below lists
-> `str_compare` and `str_length`. Those are **prism-host** natives (raw-
+> `str_compare` and `str_length`. Those are **host-specific** natives (registered by a particular embedding host; raw-
 > pointer string ops), **not** the standard `string` extension — they are not
 > registered by `ext_string::register_natives`. The standard `string`
 > extension ships `string_new`/`string_from_slice`/`string_from_i64`/
@@ -10,7 +10,7 @@
 > below **omits `string_find` and `string_substr`** (both shipped). Use `==`
 > for content comparison (the `str_compare` stub note is obsolete — the
 > standard extension never had a `str_compare`). The `print_string` calls in
-> the examples are also prism-host natives; the standard `io` extension uses
+> the examples are also host-specific natives; the standard `io` extension uses
 > `print(s: string)` / `println(s: string)` instead. See
 > `extensions/string/ext_string.cpp` for the authoritative native list.
 
@@ -52,8 +52,8 @@ In `greet`, `"Hello, "` and `"!"` are bare literals next to a `+` on a string, s
 | `string_identity` | `(s: i64) -> i64` | Returns its input string handle unchanged. |
 | `string_find` | `(s: i64, sub: i64) -> i64` | Byte offset of the first occurrence of `sub` in `s`, or -1 if not found. |
 | `string_substr` | `(s: i64, start: i64, len: i64) -> i64` | A new string handle with the substring `[start, start+len)`. |
-| `str_compare` | *(prism-host native, not the standard extension)* | Not registered by `ext_string`. Use `==` for content comparison. |
-| `str_length` | *(prism-host native, not the standard extension)* | Not registered by `ext_string`. Use `string_length` for string handles. |
+| `str_compare` | *(host-specific native, not the standard extension)* | Not registered by `ext_string`. Use `==` for content comparison. |
+| `str_length` | *(host-specific native, not the standard extension)* | Not registered by `ext_string`. Use `string_length` for string handles. |
 
 ### string_new
 
@@ -140,7 +140,7 @@ Concatenation always produces a new handle. It does not mutate either operand.
 
 ```ember
 fn matches_tag(input: string) -> bool {
-    let expected: string = "prism";
+    let expected: string = "ember";
     return input == expected;
 }
 

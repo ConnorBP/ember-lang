@@ -15,7 +15,7 @@
 >   **coroutines** (`yield`), **parameterized `fn(Args)->Ret` types**, and
 >   **cross-module `&mod::fn` handles** all **shipped** and are **not**
 >   documented here.
-> - The **standard extension API** documented in §20-api is the **prism host's**
+> - The **standard extension API** documented in §20-api is a particular **embedding host's**
 >   native set (`print_str`/`print_f32`/`print_string`/`assert_eq_*`/
 >   `str_compare`/`str_length`/`aim_atan2`/`clamp`), **not** the natives the
 >   `ember` `io`/`string`/`math` extensions actually ship (`print`/`println`/
