@@ -89,8 +89,10 @@
         if (q.charAt(i) === '-' && i + 1 < n && q.charAt(i + 1) !== ']') {
           i++;
           if (!(b = atom())) return null;
-          if (a.r || b.r || a.c > b.c) return fail(E_SYN);       // [a-\d] is refused
-          r.push(a.c, b.c);
+          if (a.r || b.r) {                                       // Annex B: [\w-.] is the escape, a literal '-' and the other atom
+            for (var j = 0; j < 2; j++) { var t = j ? b : a; if (t.r) { for (var k2 = 0; k2 < t.r.length; k2++) r.push(t.r[k2]); } else r.push(t.c, t.c); if (!j) r.push(45, 45); }
+          } else if (a.c > b.c) return fail(E_SYN);
+          else r.push(a.c, b.c);
         } else if (a.r) { for (var k = 0; k < a.r.length; k++) r.push(a.r[k]); } else r.push(a.c, a.c);
       }
       return { t: 'set', r: normSet(r), neg: neg };
@@ -305,7 +307,7 @@
     var vis = new Int32Array(N), gen = 0;
     function List() { return { pc: new Int32Array(N), st: new Int32Array(N), cp: new Array(N), rg: new Array(N), n: 0 }; }
     var cl = List(), nl = List(), stk = { pc: new Int32Array(N + 1), cp: new Array(N + 1), rg: new Array(N + 1) };
-    var EMPTYC = new Int32Array(NS).fill(-1), EMPTYR = new Int32Array(NR).fill(-1);
+    var EMPTYC = new Array(NS).fill(-1), EMPTYR = new Array(NR).fill(-1);   // plain arrays: slice() of an Int32Array is much slower
     var S = { ls: 0, le: 0, p: 0, matched: false, ms: -1, me: -1, mc: null, steps: 0, done: true };
     function add(L, pc0, start, caps, regs, p) {          // the epsilon closure of pc0 at position p, in priority order
       var sp = 0, ls = S.ls, le = S.le;
@@ -368,7 +370,7 @@
 
   // vmJob(text, q, { cs, word }) -> the job() shape; mirrors scanLines per line (zero-length advance, whole word, LIMIT). Every pair
   // carries .g, the VM's captures as absolute offsets (NOG without groups), so replacement() never re-runs a VM match natively.
-  // run(budgetMs) stops between input positions: after at most CHUNK steps plus one position (3 * ns * 13 steps at most), it reads
+  // run(budgetMs) stops between input positions: after at most CHUNK steps plus one position (at most 35 * ns + CHUNK steps: two closures of 17 per state, one thread step), it reads
   // the clock. STEPS_MAX bounds the whole job and ends it with the Worker's too-slow verdict.
   function vmJob(text, q, o) {
     var res = { matches: [], error: '', truncated: false }, jb = { res: res, done: true, run: function () { return true; }, steps: 0, states: 0 };
@@ -413,15 +415,21 @@
     if (names) { a.groups = Object.create(null); for (var nm in names) a.groups[nm] = a[names[nm]]; }
     return a;
   }
+  function mtArray(pr, ls) {          // a Worker pair: the captures the Worker's own exec returned, as a native-shaped match array
+    var a = pr.mt[0].slice(), g = pr.mt[1];
+    a.index = pr[0] - ls; a.groups = undefined;
+    if (g) { a.groups = Object.create(null); for (var k = 0; k < g.length; k++) a.groups[g[k][0]] = g[k][1]; }
+    return a;
+  }
   var namesFor = null, namesOf = null;
   function rxNames(q) { if (namesFor !== q) { var p = rxParse(q); namesOf = p.err ? null : p.names; namesFor = q; } return namesOf; }
 
 
-  // scanLines(rx, text, from, word, m, limit, stop): the one per-line regex loop, the worker's loop (whole file; the
-  // page thread uses the VM instead). Pushes [s, e] pairs onto m; stop() is asked before every line but the first of a call; returns
+  // scanLines(rx, text, from, word, m, limit, stop, caps): the one per-line regex loop, the worker's loop (whole file; the
+  // page thread uses the VM instead). Pushes [s, e] pairs onto m (and, when caps is given, [captures, named groups] onto caps, so the page never re-runs the pattern); stop() is asked before every line but the first of a call; returns
   // { start (where to resume), truncated, done }. No outside names but isWord / wordOk: the worker source is built from
   // this function's own text (Function.prototype.toString), so both paths run identical code.
-  function scanLines(rx, text, from, word, m, limit, stop) {
+  function scanLines(rx, text, from, word, m, limit, stop, caps) {
     var start = from, lines = 0;
     while (start <= text.length) {
       if (stop && lines++ > 0 && stop()) return { start: start, truncated: false, done: false };
@@ -435,6 +443,7 @@
         if (!word || wordOk(text, s, e2)) {
           if (m.length >= limit) return { start: start, truncated: true, done: true };
           m.push([s, e2]);
+          if (caps) { var cg = null, ce = Array.prototype.slice.call(mt); if (mt.groups) { cg = []; for (var gk in mt.groups) cg.push([gk, mt.groups[gk]]); } caps.push(cg ? [ce, cg] : [ce]); }
         } else if (rx.lastIndex > mt.index + 1) rx.lastIndex = mt.index + 1;
         if (rx.lastIndex > line.length) break;
       }
@@ -494,8 +503,8 @@
     return 'var LIMIT = ' + LIMIT + ';\n' + isWord.toString() + '\n' + wordOk.toString() + '\n' + scanLines.toString() + '\n' +
       'onmessage = function (e) {\n var d = e.data; postMessage({ t: "start", id: d.id });\n' +
       ' var out = { t: "done", id: d.id, error: "", truncated: false, flat: null };\n' +
-      ' try {\n  var rx = new RegExp(d.q, "g" + (d.cs ? "" : "i")), m = [];\n' +
-      '  var r = scanLines(rx, d.text, 0, d.word, m, LIMIT, null);\n  out.truncated = r.truncated;\n' +
+      ' try {\n  var rx = new RegExp(d.q, "g" + (d.cs ? "" : "i")), m = [], caps = [];\n' +
+      '  var r = scanLines(rx, d.text, 0, d.word, m, LIMIT, null, caps);\n  out.truncated = r.truncated; out.caps = caps;\n' +
       '  var flat = new Int32Array(m.length * 2);\n  for (var i = 0; i < m.length; i++) { flat[2 * i] = m[i][0]; flat[2 * i + 1] = m[i][1]; }\n' +
       '  out.flat = flat;\n } catch (err) { out.error = "invalid pattern"; }\n' +
       ' postMessage(out, out.flat ? [out.flat.buffer] : []);\n};\n';
@@ -538,7 +547,7 @@
       if (d.error) jb.res.error = d.error;
       else {
         var f = d.flat, mm = jb.res.matches;
-        for (var i = 0; i < f.length; i += 2) mm.push([f[i], f[i + 1]]);
+        for (var i = 0; i < f.length; i += 2) { var pr = [f[i], f[i + 1]]; if (d.caps && d.caps[i >> 1]) pr.mt = d.caps[i >> 1]; mm.push(pr); }
         jb.res.truncated = !!d.truncated;
       }
       jb.done = true; jb.text = null; jb.notify();
@@ -578,12 +587,12 @@
 
   // standard replacement patterns: $$ $& $` $' $n $nn $<name>
   function expandRep(rep, m, line) {
-    return rep.replace(/\$(\$|&|`|'|\d{1,2}|<[^>]*>)/g, function (all, g) {
+    return rep.replace(m.groups ? /\$(\$|&|`|'|\d{1,2}|<[^>]*>)/g : /\$(\$|&|`|'|\d{1,2})/g, function (all, g) {
       if (g === '$') return '$';
       if (g === '&') return m[0];
       if (g === '`') return line.slice(0, m.index);
       if (g === "'") return line.slice(m.index + m[0].length);
-      if (g.charAt(0) === '<') return !m.groups ? all : m.groups && m.groups[g.slice(1, -1)] !== undefined ? m.groups[g.slice(1, -1)] : '';
+      if (g.charAt(0) === '<') return m.groups[g.slice(1, -1)] !== undefined ? m.groups[g.slice(1, -1)] : '';
       var n = parseInt(g, 10);
       if (g.length === 2 && n > m.length - 1) { n = parseInt(g.charAt(0), 10); if (n >= 1 && n < m.length) return (m[n] || '') + g.charAt(1); return all; }
       if (n >= 1 && n < m.length) return m[n] || '';
@@ -591,12 +600,14 @@
     });
   }
 
-  // matchArray(text, match, q, o, rx) -> the native-shaped match array of one match pair (or null): a VM pair (it has .g) from its
-  // recorded groups, never by running the pattern; a Worker pair by re-running the pattern at the match position on its own line (sticky), so
-  // lookbehind, ^ and \b keep their context. The Worker already ran that exec inside its deadline, so the re-run costs about what it did.
+  // matchArray(text, match, q, o, rx) -> the native-shaped match array of one match pair (or null): a VM pair (it has .g) or a Worker
+  // pair (it has .mt, the captures the Worker's own exec returned) is built from what it recorded, never by running the pattern on the
+  // page. A bare [s, e] pair (a caller that did not get it from a search) is re-run at the match position on its own line (sticky), so
+  // lookbehind, ^ and \b keep their context.
   function matchArray(text, match, q, o, rx) {
     var ls = match[0] > 0 ? text.lastIndexOf('\n', match[0] - 1) + 1 : 0;
     if (match.g) return vmArray(text, match, ls, rxNames(q));
+    if (match.mt) return mtArray(match, ls);
     if (!rx) {
       try { rx = new RegExp(q, 'y' + (o.cs ? '' : 'i')); } catch (e) { return null; }
     }
