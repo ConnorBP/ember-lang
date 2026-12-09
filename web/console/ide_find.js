@@ -427,10 +427,14 @@
 
   // scanLines(rx, text, from, word, m, limit, stop, caps): the one per-line regex loop, the worker's loop (whole file; the
   // page thread uses the VM instead). Pushes [s, e] pairs onto m (and, when caps is given, [captures, named groups] onto caps, so the page never re-runs the pattern); stop() is asked before every line but the first of a call; returns
-  // { start (where to resume), truncated, done }. No outside names but isWord / wordOk: the worker source is built from
-  // this function's own text (Function.prototype.toString), so both paths run identical code.
+  // { start (where to resume), truncated, done }. caps is capped at about 2 MB of clone work (8 units a value, 1 a character,
+  // 1e6 units): the page deserializes the Worker's message in one step, so many or long captures would stall it (99 named
+  // groups on '.', or (?=(((.*)))) on a long line). Past the cap caps stops growing; caps[i] stays the captures of match i,
+  // and a match without them is re-run natively on its own line if a replace needs it (matchArray). No outside names but
+  // isWord / wordOk: the worker source is built from this function's own text (Function.prototype.toString), so both paths
+  // run identical code.
   function scanLines(rx, text, from, word, m, limit, stop, caps) {
-    var start = from, lines = 0;
+    var start = from, lines = 0, cb = 1e6;
     while (start <= text.length) {
       if (stop && lines++ > 0 && stop()) return { start: start, truncated: false, done: false };
       var end = text.indexOf('\n', start);
@@ -443,7 +447,12 @@
         if (!word || wordOk(text, s, e2)) {
           if (m.length >= limit) return { start: start, truncated: true, done: true };
           m.push([s, e2]);
-          if (caps) { var cg = null, ce = Array.prototype.slice.call(mt); if (mt.groups) { cg = []; for (var gk in mt.groups) cg.push([gk, mt.groups[gk]]); } caps.push(cg ? [ce, cg] : [ce]); }
+          if (caps && cb > 0) {
+            var cg = null, ce = Array.prototype.slice.call(mt), ci;
+            for (ci = 0; ci < ce.length; ci++) cb -= 8 + (ce[ci] ? ce[ci].length : 0);
+            if (mt.groups) { cg = []; for (var gk in mt.groups) { cg.push([gk, mt.groups[gk]]); cb -= 24 + gk.length + (mt.groups[gk] ? mt.groups[gk].length : 0); } }
+            if (cb >= 0) caps.push(cg ? [ce, cg] : [ce]);
+          }
         } else if (rx.lastIndex > mt.index + 1) rx.lastIndex = mt.index + 1;
         if (rx.lastIndex > line.length) break;
       }
@@ -506,8 +515,11 @@
       ' try {\n  var rx = new RegExp(d.q, "g" + (d.cs ? "" : "i")), m = [], caps = [];\n' +
       '  var r = scanLines(rx, d.text, 0, d.word, m, LIMIT, null, caps);\n  out.truncated = r.truncated; out.caps = caps;\n' +
       '  var flat = new Int32Array(m.length * 2);\n  for (var i = 0; i < m.length; i++) { flat[2 * i] = m[i][0]; flat[2 * i + 1] = m[i][1]; }\n' +
-      '  out.flat = flat;\n } catch (err) { out.error = "invalid pattern"; }\n' +
-      ' postMessage(out, out.flat ? [out.flat.buffer] : []);\n};\n';
+      '  out.flat = flat;\n } catch (err) { out.error = "invalid pattern"; out.flat = null; out.caps = null; }\n' +
+      ' try { postMessage(out, out.flat ? [out.flat.buffer] : []); }\n' +       // a failed clone transfers nothing: retry without
+      ' catch (err) {\n  out.caps = null;\n' +                                     // the captures, then as a plain error, so the
+      '  try { postMessage(out, out.flat ? [out.flat.buffer] : []); }\n' +       // Worker is never marked bad for the session
+      '  catch (err2) { postMessage({ t: "done", id: d.id, error: "regex too slow: simplify it", truncated: false, flat: null }); }\n }\n};\n';
   }
   function killWorker() {
     var jb = W.cur;
