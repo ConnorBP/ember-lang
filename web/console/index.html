@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Pocket</title>
+<meta name="claude:search" content="A tiny 160 by 144 handheld game console you program in the ember language, right in the page. Play Last Ember, an endless runner where a small flame hops puddles and ice shards on a rainy night, or Homefire, a cozy isometric game where you look after Wick, a little candle creature, and furnish his cottage. Edit the code and pixel art and watch the games change live. Looks like a retro pocket console with a d-pad, A and B buttons and an LCD-style screen effect.">
+<link id="fonts" rel="stylesheet" media="print" href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,800&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <h1>Ember Pocket</h1>
+    <p>A 160x144 handheld you program in ember, live.</p>
+  </header>
+
+  <main class="grid" id="grid">
+    <section class="console-col" id="consoleCol" aria-label="Console">
+      <div class="shell" id="shell" tabindex="0" role="application"
+           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, Enter for START, Shift for SELECT.">
+        <div class="shell-body">
+          <div class="bezel">
+            <div class="stripe">
+              <span class="led st-off" id="led" role="img" aria-label="Power light"></span>
+              <span class="stripe-lines" aria-hidden="true"><i class="s1"></i><i class="s2"></i></span>
+              <span class="stripe-label">16-COLOUR &middot; 160&times;144</span>
+            </div>
+            <div class="well" id="screenWell">
+              <div class="stack" id="stack">
+                <canvas id="screen" width="160" height="144" aria-label="Game screen"></canvas>
+                <div class="fx-overlay" id="fxOverlay" aria-hidden="true"></div>
+              </div>
+              <div class="ov ov-loading" id="ovLoading" role="status">LOADING</div>
+              <div class="ov ov-pause" id="ovPause" hidden>PAUSED</div>
+              <div class="ov ov-trap" id="ovTrap" hidden role="alert">
+                <div class="ov-title">TRAP</div>
+                <div class="ov-msg" id="trapMsg"></div>
+                <div class="ov-line"><button type="button" class="link" id="trapLine"></button></div>
+                <div class="ov-hint" id="trapHint"></div>
+                <div class="ov-actions">
+                  <button type="button" class="ov-btn" id="trapResume">Resume</button>
+                  <button type="button" class="ov-btn" id="trapReset">Reset</button>
+                </div>
+              </div>
+              <div class="ov ov-crash" id="ovCrash" hidden role="alert">
+                <div class="ov-title" id="crashTitle">CONSOLE CRASHED</div>
+                <div class="ov-msg" id="crashMsg">console crashed, rebooting</div>
+                <div class="ov-actions"><button type="button" class="ov-btn" id="crashBtn" hidden>Reboot</button></div>
+              </div>
+              <div class="ov ov-nosupport" id="ovNo" hidden role="alert">
+                <div class="ov-title">This browser can't run the console</div>
+                <div class="ov-msg" id="noMsg"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="brand">
+            <div class="wordmark">
+              <svg class="flame" viewBox="0 0 24 32" width="22" height="30" aria-hidden="true"><path d="M12 1c1 6 8 9 8 18a8 8 0 0 1-16 0c0-4 2-6 3-8 1 2 2 3 3 3 0-4-1-8 2-13z" fill="#d4401c"/><path d="M12 14c1 3 4 4 4 8a4 4 0 0 1-8 0c0-2 1-3 2-4 1 1 1 1 2 1-.5-2-.5-3 0-5z" fill="#ffb53d"/></svg>
+              <span class="wm-ember">Ember</span><span class="wm-pocket">POCKET</span>
+              <span class="wm-model">EP-16</span>
+            </div>
+            <div class="tagline">have some fun with it</div>
+          </div>
+
+          <div class="controls" id="controls">
+            <button type="button" class="dpad" id="dpad" aria-label="Directional pad (arrow keys or W A S D)">
+              <span class="arm arm-l"></span><span class="arm arm-r"></span><span class="arm arm-u"></span><span class="arm arm-d"></span>
+              <span class="hub"></span>
+            </button>
+            <button type="button" class="abtn btn-b" data-bit="5" id="btnB" aria-label="B button (X or K)"><span>B</span></button>
+            <button type="button" class="abtn btn-a" data-bit="4" id="btnA" aria-label="A button (Z, J or Space)"><span>A</span></button>
+            <button type="button" class="pill pill-select" data-bit="7" id="btnSelect" aria-label="SELECT (Shift)"><i></i><span>SELECT</span></button>
+            <button type="button" class="pill pill-start" data-bit="6" id="btnStart" aria-label="START (Enter)"><i></i><span>START</span></button>
+            <div class="grille" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <button type="button" class="info-btn" id="infoBtn" aria-label="Keys and controls" aria-expanded="false" aria-controls="keymap" aria-describedby="keymap"><span aria-hidden="true">?</span></button>
+            <div class="keymap" id="keymap" role="region" aria-label="Keys and controls" hidden>
+              <div class="km-head"><span class="km-title">KEYS</span><span class="km-lines" aria-hidden="true"><i class="s1"></i><i class="s2"></i></span></div>
+              <dl class="km-list km-game km-fine">
+                <dt>D-pad</dt><dd><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
+                <dt>A</dt><dd><kbd>Z</kbd> <kbd>J</kbd> or <kbd>Space</kbd></dd>
+                <dt>B</dt><dd><kbd>X</kbd> or <kbd>K</kbd></dd>
+                <dt>START</dt><dd><kbd>Enter</kbd></dd>
+                <dt>SELECT</dt><dd><kbd>Shift</kbd></dd>
+              </dl>
+              <dl class="km-list km-game km-touch">
+                <dt>Touch</dt><dd>D-pad, A, B, START and SELECT: the buttons on the console</dd>
+              </dl>
+              <div class="km-sub">In the editor</div>
+              <dl class="km-list km-ed km-fine">
+                <dt>Undo</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd></dd>
+                <dt>Redo</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></dd>
+                <dt>Find</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>F</kbd></dd>
+                <dt>Go to</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></dd>
+              </dl>
+              <dl class="km-list km-ed km-touch">
+                <dt>Buttons</dt><dd>Undo, Redo, Find and Go to sit above the editor</dd>
+              </dl>
+              <button type="button" class="km-more" id="kmMore">More keys: Docs &gt; Keys</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="work-col" id="workCol" aria-label="Code and tools">
+      <div class="toolbar" id="toolbar" role="toolbar" aria-label="Console toolbar">
+        <label class="tb-field"><span class="sr">Cart</span>
+          <select id="cartPick" aria-label="Cart"></select></label>
+        <button type="button" class="tb-btn" id="btnRun" aria-label="Pause">Pause</button>
+        <button type="button" class="tb-btn" id="btnReset" aria-label="Reset">Reset</button>
+        <label class="tb-check"><input type="checkbox" id="chkKeep" checked> <span>Keep state</span></label>
+        <button type="button" class="tb-btn tb-toggle" id="btnFx" aria-pressed="true">FX</button>
+        <span class="tb-sound">
+          <button type="button" class="tb-btn tb-toggle" id="btnSound" aria-pressed="false">Sound</button>
+          <input type="range" id="vol" min="0" max="100" value="70" aria-label="Volume">
+          <span class="tb-note" id="soundNote" hidden>tap to enable sound</span>
+        </span>
+        <button type="button" class="tb-btn" id="btnCopy">Copy code</button>
+        <span class="tb-revert">
+          <button type="button" class="tb-btn" id="btnRevert" aria-label="Revert to original">Revert<span class="long"> to original</span></button>
+          <div class="pop" id="confirmPop" hidden role="alertdialog" aria-label="Confirm revert">
+            <p id="confirmText"></p>
+            <div class="pop-actions">
+              <button type="button" class="tb-btn" id="confirmNo">Cancel</button>
+              <button type="button" class="tb-btn tb-danger" id="confirmYes">Replace</button>
+            </div>
+          </div>
+        </span>
+        <button type="button" class="tb-btn" id="btnUndo" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
+        <button type="button" class="tb-btn" id="btnRedo" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
+        <button type="button" class="tb-btn" id="btnFind" aria-label="Find and replace" aria-keyshortcuts="Control+F Meta+F">Find</button>
+        <button type="button" class="tb-btn" id="btnGoto" aria-label="Go to symbol or line" aria-keyshortcuts="Control+Shift+O Meta+Shift+O">Go to</button>
+      </div>
+
+      <div class="editor-wrap" id="editorWrap"><div id="editor"></div></div>
+      <p class="ed-hint" id="edHint">Tab indents &middot; Ctrl+Z undoes &middot; Esc returns to the console &middot; Ctrl+S compiles now</p>
+
+      <div class="statusbar" id="statusbar">
+        <span class="chip chip-idle" id="statusChip">IDLE</span>
+        <span class="status-text" id="statusText" aria-live="polite">loading the console</span>
+        <span class="perf" id="perf" title="units per tick and milliseconds per tick"></span>
+      </div>
+
+      <details class="panel" id="logPanel">
+        <summary>Log <span class="count" id="logCount"></span></summary>
+        <div class="panel-bar"><button type="button" class="tb-btn" id="logClear">Clear</button></div>
+        <ul class="log" id="logList"></ul>
+      </details>
+
+      <details class="panel" id="apiPanel">
+        <summary>Docs</summary>
+        <div class="api" id="apiBody">
+          <h3>How a cart works</h3>
+          <ol class="how" id="apiHow"></ol>
+          <h3>Buttons</h3>
+          <table class="api-table" id="apiButtons"></table>
+          <h3>Palette (click a swatch to insert its hex digit)</h3>
+          <div class="swatches" id="apiSwatches"></div>
+          <h3>Natives</h3>
+          <table class="api-table" id="apiNatives"></table>
+          <p class="api-note">Nothing else is available beyond the listed functions: no files, strings, arrays or maps.</p>
+          <section id="docsKeys" class="docs-keys" aria-labelledby="docsKeysH">
+            <h3 id="docsKeysH">Keys</h3>
+            <p class="api-note">Game keys (arrows or WASD, Z or J, X or K, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
+            <table class="api-table" id="docsKeysTable">
+            <tr><td class="kk">Ctrl/Cmd+Z</td><td>undo</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+Shift+Z, Ctrl+Y</td><td>redo</td></tr>
+            <tr><td class="kk">Ctrl+Space or Ctrl+I</td><td>open suggestions</td></tr>
+            <tr><td class="kk">Tab (popup open); Enter (popup open and the selection was moved, or opened on request)</td><td>accept the suggestion</td></tr>
+            <tr><td class="kk">Tab / Shift+Tab (snippet mode)</td><td>next / previous tab stop</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+Shift+Space</td><td>show the info card for the symbol at the caret</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+Shift+O, or the Go to button</td><td>go to symbol</td></tr>
+            <tr><td class="kk">Ctrl+G</td><td>go to line</td></tr>
+            <tr><td class="kk">F12; Cmd+click on macOS, Ctrl+click elsewhere</td><td>go to definition</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+Shift+\</td><td>jump to the matching bracket</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+F (focus in the editor)</td><td>find</td></tr>
+            <tr><td class="kk">Ctrl+H (Windows/Linux), Cmd+Alt+F (macOS)</td><td>replace</td></tr>
+            <tr><td class="kk">Enter / Shift+Enter in the find box; F3 / Shift+F3; Cmd+G / Cmd+Shift+G on macOS</td><td>next / previous match</td></tr>
+            <tr><td class="kk">Regular expression mode (the .* button)</td><td>searches one line at a time; nested repeats such as (a+)+, overlapping alternations such as (.|\s)* and runs of three .* are refused as too slow; any other pattern costs one line at a time and a pathological one can still stall the tab until that line finishes</td></tr>
+            <tr><td class="kk">Alt+Up / Alt+Down</td><td>move the selected lines</td></tr>
+            <tr><td class="kk">Shift+Alt+Up / Shift+Alt+Down</td><td>duplicate the selected lines</td></tr>
+            <tr><td class="kk">Tab / Shift+Tab</td><td>indent / dedent</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+/</td><td>comment lines</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+S or Ctrl/Cmd+Enter</td><td>compile now</td></tr>
+            <tr><td class="kk">Ctrl/Cmd+Shift+Enter</td><td>reset the cart</td></tr>
+            <tr><td class="kk">Esc</td><td>close, in order: suggestions, snippet mode, the find bar or go to box, the info card; otherwise back to the console</td></tr>
+            </table>
+          </section>
+          <section id="docsGuide" aria-labelledby="docsGuideH">
+            <h3 id="docsGuideH">Guide</h3>
+            <p class="doc-status" id="docsStatus" role="status">Loading the guide when this panel opens.</p>
+          </section>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="foot">Ember Pocket runs ember's ThinIR interpreter compiled to WebAssembly.</footer>
+</div>
+
+<button type="button" class="code-chip" id="codeChip" aria-label="Jump to the code editor">Code</button>
+
+<noscript><p class="noscript">Ember Pocket needs JavaScript.</p></noscript>
+<script src="render.js"></script>
+<script src="audio.js"></script>
+<script src="ide_lex.js"></script>
+<script src="ide_history.js"></script>
+<script src="editor.js"></script>
+<script src="ide_sym.js"></script>
+<script src="ide_assist.js"></script>
+<script src="ide_nav.js"></script>
+<script src="ide_find.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

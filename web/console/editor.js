@@ -1,0 +1,904 @@
+/* EP.Editor: textarea + highlight overlay + gutter + inline diagnostics + hints (spec 4.B.8).
+ * Everything that comes from source text or a diagnostic message is inserted with textContent, or escaped
+ * character by character before it is placed in the highlight overlay. */
+(function () {
+  'use strict';
+  const EP = (window.EP = window.EP || {});
+
+  const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal']);
+  const MID = '\u00b7';
+
+  // Cheat-sheet table (spec 2.5), also used for highlighting and hints.
+  const NATIVES = [
+    ['cls', 'cls(c: i64)', 'fill the screen with colour c (ignores the camera)'],
+    ['color', 'color(c: i64)', 'set the pen colour (0..15)'],
+    ['pset', 'pset(x: i64, y: i64, c: i64)', 'one pixel with colour c'],
+    ['pget', 'pget(x: i64, y: i64) -> i64', 'colour index at a pixel (0 off-screen)'],
+    ['rect', 'rect(x: i64, y: i64, w: i64, h: i64)', 'filled rectangle in the pen colour'],
+    ['rectb', 'rectb(x: i64, y: i64, w: i64, h: i64)', '1-pixel rectangle outline'],
+    ['line', 'line(x0: i64, y0: i64, x1: i64, y1: i64)', 'line in the pen colour, both ends included'],
+    ['circ', 'circ(x: i64, y: i64, r: i64)', 'filled circle'],
+    ['circb', 'circb(x: i64, y: i64, r: i64)', 'circle outline'],
+    ['sprite', 'sprite(data: u8[], id: i64) -> i64', 'define sprite id (0..63) from hex art; 1 ok, 0 rejected'],
+    ['spr', 'spr(id: i64, x: i64, y: i64, flags: i64)', 'draw a sprite; flags: 1 flip-x, 2 flip-y, 4 double size'],
+    ['cursor', 'cursor(x: i64, y: i64)', 'move the text cursor (also the newline column)'],
+    ['textscale', 'textscale(s: i64)', 'text scale 1..4'],
+    ['text', 'text(s: u8[]) -> i64', 'draw text at the cursor; returns the new cursor x'],
+    ['textw', 'textw(s: u8[]) -> i64', 'pixel width of a text at the current scale'],
+    ['num', 'num(v: i64) -> i64', 'draw a decimal number at the cursor; returns the new cursor x'],
+    ['numz', 'numz(v: i64, digits: i64) -> i64', 'zero-padded number (digits 1..19)'],
+    ['pal', 'pal(c: i64, to: i64)', 'draw colour c as colour "to" from now on'],
+    ['palreset', 'palreset()', 'undo every pal() remap'],
+    ['camera', 'camera(x: i64, y: i64)', 'subtract (x, y) from later draw positions'],
+    ['btn', 'btn(b: i64) -> bool', 'is button b held this tick'],
+    ['btnp', 'btnp(b: i64) -> bool', 'was button b pressed this tick'],
+    ['voice', 'voice(wave: i64, vol: i64)', 'voice for later tones: wave 0..4, volume 0..15'],
+    ['tone', 'tone(f0: i64, f1: i64, ms: i64)', 'queue a note sliding from f0 to f1 Hz'],
+    ['beep', 'beep(f: i64, ms: i64)', 'a steady note'],
+    ['rnd', 'rnd(n: i64) -> i64', 'random integer in [0, n)'],
+    ['seed', 'seed(s: i64)', 'reseed the random generator'],
+    ['frame', 'frame() -> i64', 'ticks since the last cold start'],
+    ['save', 'save(slot: i64, v: i64)', 'store an int in slot 0..63 (LAST EMBER keeps its best score in slot 0)'],
+    ['load', 'load(slot: i64) -> i64', 'read a saved slot'],
+    ['trace', 'trace(s: u8[])', 'append a line to the Log panel'],
+    ['tracen', 'tracen(v: i64)', 'append a number to the Log panel']
+  ];
+  const MATH = [
+    ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],
+    ['sin', 'sin(x: f32) -> f32', 'sine (radians)'],
+    ['cos', 'cos(x: f32) -> f32', 'cosine (radians)'],
+    ['tan', 'tan(x: f32) -> f32', 'tangent (radians)'],
+    ['atan', 'atan(x: f32) -> f32', 'arc tangent'],
+    ['atan2', 'atan2(y: f32, x: f32) -> f32', 'angle of the point (x, y)'],
+    ['exp', 'exp(x: f32) -> f32', 'e to the power x'],
+    ['log', 'log(x: f32) -> f32', 'natural logarithm'],
+    ['floor', 'floor(x: f32) -> f32', 'round down'],
+    ['ceil', 'ceil(x: f32) -> f32', 'round up'],
+    ['abs', 'abs(x: f32) -> f32', 'absolute value'],
+    ['round', 'round(x: f32) -> f32', 'round to the nearest whole number'],
+    ['sqrt_f64', 'sqrt_f64(x: f64) -> f64', 'square root'],
+    ['sin_f64', 'sin_f64(x: f64) -> f64', 'sine (radians)'],
+    ['cos_f64', 'cos_f64(x: f64) -> f64', 'cosine (radians)'],
+    ['tan_f64', 'tan_f64(x: f64) -> f64', 'tangent (radians)'],
+    ['atan_f64', 'atan_f64(x: f64) -> f64', 'arc tangent'],
+    ['atan2_f64', 'atan2_f64(y: f64, x: f64) -> f64', 'angle of the point (x, y)'],
+    ['exp_f64', 'exp_f64(x: f64) -> f64', 'e to the power x'],
+    ['log_f64', 'log_f64(x: f64) -> f64', 'natural logarithm'],
+    ['log2_f64', 'log2_f64(x: f64) -> f64', 'base 2 logarithm'],
+    ['log10_f64', 'log10_f64(x: f64) -> f64', 'base 10 logarithm'],
+    ['floor_f64', 'floor_f64(x: f64) -> f64', 'round down'],
+    ['ceil_f64', 'ceil_f64(x: f64) -> f64', 'round up'],
+    ['round_f64', 'round_f64(x: f64) -> f64', 'round to the nearest whole number'],
+    ['trunc_f64', 'trunc_f64(x: f64) -> f64', 'drop the fraction'],
+    ['abs_f64', 'abs_f64(x: f64) -> f64', 'absolute value'],
+    ['pow_f64', 'pow_f64(x: f64, y: f64) -> f64', 'x to the power y'],
+    ['fmod_f64', 'fmod_f64(x: f64, y: f64) -> f64', 'remainder of x / y'],
+    ['min_f64', 'min_f64(a: f64, b: f64) -> f64', 'the smaller of two numbers'],
+    ['max_f64', 'max_f64(a: f64, b: f64) -> f64', 'the larger of two numbers'],
+    ['clamp_f64', 'clamp_f64(x: f64, lo: f64, hi: f64) -> f64', 'x limited to lo..hi'],
+    ['abs_i64', 'abs_i64(x: i64) -> i64', 'absolute value'],
+    ['min_i64', 'min_i64(a: i64, b: i64) -> i64', 'the smaller of two integers'],
+    ['max_i64', 'max_i64(a: i64, b: i64) -> i64', 'the larger of two integers'],
+    ['clamp_i64', 'clamp_i64(x: i64, lo: i64, hi: i64) -> i64', 'x limited to lo..hi']
+  ];
+
+  const NATIVE_BY_NAME = {};
+  NATIVES.forEach(function (n) { NATIVE_BY_NAME[n[0]] = n; });
+
+  // ---- hints ---------------------------------------------------------------------------------
+  function lev(a, b) {
+    const m = a.length, n = b.length;
+    if (Math.abs(m - n) > 2) return 99;
+    let prev = [], cur = [];
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      cur = [i];
+      for (let j = 1; j <= n; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[n];
+  }
+
+  function hintFor(msg, cartFnNames) {
+    msg = String(msg || '');
+    let m;
+    if (/missing native 'string_/.test(msg)) {
+      return 'There are no strings or f-strings on this console: draw numbers with `cursor(x, y); num(v)` or `numz(v, digits)`.';
+    }
+    if ((m = /unknown function '(\w+)'/.exec(msg))) {
+      const want = m[1].toLowerCase();
+      const names = NATIVES.map(function (n) { return n[0]; }).concat(cartFnNames || []);
+      let best = null, bestD = 3;
+      for (let i = 0; i < names.length; i++) {
+        const d = lev(want, names[i].toLowerCase());
+        if (d < bestD) { bestD = d; best = names[i]; }
+      }
+      return best ? 'Did you mean `' + best + '`?' : 'See Console API.';
+    }
+    if (/expects (\d+) arg/.test(msg)) {
+      const q = /'(\w+)'/.exec(msg);
+      if (q && NATIVE_BY_NAME[q[1]]) return NATIVE_BY_NAME[q[1]][1] + ': ' + NATIVE_BY_NAME[q[1]][2];
+      return null;
+    }
+    if (/suffix/.test(msg)) return 'Write `5 as u8`, not `5u8`.';
+    if (/cast from 'bool'/.test(msg)) return 'Use `b ? 1 : 0`.';
+    if (/must be an array literal/.test(msg)) return 'Pass the raw string straight to `sprite(...)` inside a function.';
+    if (/cannot be called by the host/.test(msg)) {
+      return '`@entry`, `@on_tick` and `@on_reload` take no parameters and return nothing, an integer or a bool.';
+    }
+    if (/coroutines are not available/.test(msg)) {
+      return '`yield` needs coroutines, which the console does not have: keep state in globals and advance it each tick.';
+    }
+    if (/same-type operands/.test(msg)) return 'Cast one side with `as`; integer literals are i64.';
+    if (/budget exceeded/.test(msg)) return 'This frame ran more than 1,000,000 steps: an endless loop, or too much drawing?';
+    if (/stack overflow/.test(msg)) return 'Recursion deeper than 256 calls.';
+    if (/bounds/.test(msg)) return 'An array index was outside the array.';
+    if (/division by zero/.test(msg)) return 'Divided by zero.';
+    return null;
+  }
+
+  function fnNames(src) {
+    const out = [], re = /\bfn\s+([A-Za-z_]\w*)/g;
+    let m;
+    while ((m = re.exec(src))) out.push(m[1]);
+    return out;
+  }
+
+  // ---- highlighting: EP.Lex (ide_lex.js) does the tokenizing; this file only patches the DOM (spec 4.E.5) ----------
+  function highlight(text) {          // full html for a text (kept for callers and tests; doc code blocks use EP.Lex too)
+    return EP.Lex.lexBlock(text) + '\n';
+  }
+
+  // ---- byte column -> UTF-16 index ----------------------------------------------------------------
+  function byteColToIndex(line, col) {
+    let bytes = 0, i = 0;
+    const target = Math.max(0, col - 1);
+    while (i < line.length && bytes < target) {
+      const cp = line.codePointAt(i);
+      bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      i += cp > 0xffff ? 2 : 1;
+    }
+    return i;
+  }
+  function visualCol(line, idx) {
+    let v = 0;
+    for (let i = 0; i < idx && i < line.length; i++) {
+      if (line[i] === '\t') v += 4 - (v % 4); else v++;
+    }
+    return v;
+  }
+
+  // ---- the editor ---------------------------------------------------------------------------------
+  function create(root, cb) {
+    cb = cb || {};
+    root.textContent = '';
+    root.classList.add('ed');
+    const gutter = document.createElement('div'); gutter.className = 'ed-gutter';
+    const gIn = document.createElement('div'); gIn.className = 'ed-gutter-in';
+    const gNums = document.createElement('pre'); gNums.className = 'ed-nums'; gNums.setAttribute('aria-hidden', 'true');
+    const gMarks = document.createElement('div'); gMarks.className = 'ed-gmarks';
+    gIn.appendChild(gNums); gIn.appendChild(gMarks); gutter.appendChild(gIn);
+    const view = document.createElement('div'); view.className = 'ed-view';
+    const pre = document.createElement('pre'); pre.className = 'ed-hl'; pre.setAttribute('aria-hidden', 'true');
+    const marks = document.createElement('div'); marks.className = 'ed-marks';
+    const layer = document.createElement('div'); layer.className = 'ed-marks ed-xlayer';   // for the parts (bracket boxes); renderMarks never clears it
+    const ta = document.createElement('textarea'); ta.className = 'ed-in';
+    ta.setAttribute('aria-label', 'Cart source code');
+    ta.setAttribute('aria-describedby', 'edHint');
+    ta.spellcheck = false;
+    ta.setAttribute('autocapitalize', 'off');
+    ta.setAttribute('autocomplete', 'off');
+    ta.setAttribute('autocorrect', 'off');
+    ta.setAttribute('wrap', 'off');
+    view.appendChild(pre); view.appendChild(marks); view.appendChild(layer); view.appendChild(ta);
+    root.appendChild(gutter); root.appendChild(view);
+
+    let errors = [];          // [{line, col, idx, msg}]
+    let errIdx = 0;
+    let trap = null;          // { line, msg }
+    let lineCount = 0;
+    const self = { lastHighlightMs: 0 };
+
+    let styM = null;     // cached computed metrics; cleared on resize (the font size changes below 600 px) and when fonts load
+    function sty() {
+      if (!styM) { const c = getComputedStyle(ta); styM = { lh: parseFloat(c.lineHeight) || 20, pt: parseFloat(c.paddingTop) || 0, pl: parseFloat(c.paddingLeft) || 0 }; }
+      return styM;
+    }
+    window.addEventListener('resize', function () { styM = null; });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { styM = null; });
+    function lineH() { return sty().lh; }
+    function padTop() { return sty().pt; }
+    function padLeft() { return sty().pl; }
+
+    // Block lines (spec 4.E.5): one <span class="ln"> per line (display: block), holding that line's html plus its newline.
+    // EP.Lex.Highlighter re-lexes only the lines an edit can affect and reports the changed range; the patcher compares the
+    // html of that range against what the DOM already shows and rewrites only the spans whose html changed (a restart from
+    // a far opener returns many unchanged lines).
+    const hl = new EP.Lex.Highlighter();
+    let cache = [];            // the html string each span currently shows
+    let version = 0;           // incremented on every text change (cache key for later index and search layers)
+    let dirty = false;         // text changed since the last highlight
+    let lexMs = 0, domMs = 0;
+    function newLine(html) {
+      const sp = document.createElement('span'); sp.className = 'ln';
+      sp.innerHTML = html + '\n';   // innerHTML: escaped lexer output
+      return sp;
+    }
+    function rehighlight() {
+      dirty = false;
+      const t0 = performance.now();
+      const r = hl.update(ta.value);
+      const t1 = performance.now();
+      lexMs = t1 - t0;
+      if (r.to !== r.from || r.oldTo !== r.from) {
+        const html = hl.html;
+        let a = r.from, bo = r.oldTo, bn = r.to;
+        while (a < bo && a < bn && cache[a] === html[a]) a++;
+        while (bo > a && bn > a && cache[bo - 1] === html[bn - 1]) { bo--; bn--; }
+        if (a !== bo || a !== bn) {
+          const kids = pre.children;
+          // sibling walk: kids[a] on a live HTMLCollection is O(children), so removing by index is quadratic
+          for (let nd = kids[a], k = bo - a; k > 0; k--) { const nx = nd.nextElementSibling; pre.removeChild(nd); nd = nx; }
+          const ref = a < kids.length ? kids[a] : null;
+          const frag = document.createDocumentFragment();
+          for (let i = a; i < bn; i++) frag.appendChild(newLine(html[i]));
+          pre.insertBefore(frag, ref);
+          cache = cache.slice(0, a).concat(html.slice(a, bn), cache.slice(bo));
+        }
+      }
+      const n = hl.lines.length;
+      if (n !== lineCount) {
+        lineCount = n;
+        let s = '';
+        for (let i = 1; i <= n; i++) s += i + '\n';
+        gNums.textContent = s;
+      }
+      domMs = performance.now() - t1;
+      self.lastHighlightMs = lexMs + domMs;
+    }
+
+    function syncScroll(nx, ny) {
+      const x = nx === undefined ? ta.scrollLeft : nx, y = ny === undefined ? ta.scrollTop : ny;
+      const t = 'translate(' + (-x) + 'px,' + (-y) + 'px)';
+      pre.style.transform = t;
+      marks.style.transform = t;
+      layer.style.transform = t;
+      gIn.style.transform = 'translateY(' + (-y) + 'px)';
+      if (bubble) bubble.style.left = (x + 8) + 'px';
+    }
+
+    function caretLine() {
+      const v = ta.value, p = ta.selectionStart;
+      let c = 1;
+      for (let i = 0; i < p; i++) if (v.charCodeAt(i) === 10) c++;
+      return c;
+    }
+
+    // ---- diagnostics display ----
+    let bubble = null;
+    function clearMarks() {
+      marks.textContent = ''; gMarks.textContent = ''; bubble = null;
+    }
+    function mk(cls, parent) {
+      const d = document.createElement('div'); d.className = cls; parent.appendChild(d); return d;
+    }
+
+    function renderMarks() {
+      clearMarks();
+      const lh = lineH(), pt = padTop(), pl = padLeft();
+      const lines = ta.value.split('\n');
+      const seen = new Set();
+      errors.forEach(function (e, k) {
+        if (seen.has(e.line)) return;
+        seen.add(e.line);
+        const tint = mk('ed-tint', marks); tint.style.top = (pt + (e.line - 1) * lh) + 'px'; tint.style.height = lh + 'px';
+        const dot = mk('ed-dot', gMarks); dot.style.top = (pt + (e.line - 1) * lh + lh / 2 - 4) + 'px';
+        dot.title = 'line ' + e.line + ': ' + e.msg;                      // E2: a name, and a click that selects this error and jumps to it
+        dot.ariaLabel = 'Error on line ' + e.line + ': ' + e.msg;
+        dot.setAttribute('role', 'button');
+        dot.tabIndex = 0;
+        const goErr = function () { errIdx = k; renderBubble(); self.jumpTo(e.line, e.col); };
+        dot.addEventListener('click', goErr);
+        dot.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); goErr(); } });
+        const text = lines[e.line - 1] || '';
+        let a = byteColToIndex(text, e.col), b = a;
+        if (e.col > 0) {
+          const m = /^\w+/.exec(text.slice(a));
+          b = m ? a + m[0].length : Math.min(text.length, a + 1);
+          if (b === a) b = Math.min(text.length, a + 1);
+          if (b > a) {
+            const sq = document.createElement('span'); sq.className = 'ed-squiggle';
+            sq.textContent = text.slice(a, b).replace(/\t/g, ' ');
+            sq.style.top = (pt + (e.line - 1) * lh) + 'px';
+            sq.style.left = 'calc(' + pl + 'px + ' + visualCol(text, a) + 'ch)';
+            sq.style.height = lh + 'px';
+            marks.appendChild(sq);
+          }
+        }
+      });
+      if (trap && trap.line > 0) {
+        const tint = mk('ed-tint ed-tint-trap', marks);
+        tint.style.top = (pt + (trap.line - 1) * lh) + 'px'; tint.style.height = lh + 'px';
+        const tri = mk('ed-tri', gMarks); tri.style.top = (pt + (trap.line - 1) * lh + lh / 2 - 5) + 'px';
+        tri.title = 'TRAP: ' + trap.msg; tri.ariaLabel = 'Trap on line ' + trap.line + ': ' + trap.msg; tri.setAttribute('role', 'button');
+        const tl = trap.line;
+        tri.tabIndex = 0;
+        const goTrap = function () { if (!errors.length) errIdx = 0; renderBubble(); self.jumpTo(tl, 0); };
+        tri.addEventListener('click', goTrap);
+        tri.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); goTrap(); } });
+      }
+      renderBubble();
+    }
+
+    function bubbleItems() {
+      if (errors.length) return errors.map(function (e) { return { line: e.line, col: e.col, msg: e.msg, kind: 'error' }; });
+      if (trap && trap.line > 0) return [{ line: trap.line, col: 0, msg: 'TRAP ' + MID + ' ' + trap.msg, kind: 'trap', raw: trap.msg }];
+      return [];
+    }
+
+    const fnCache = { t: null, v: null };
+    function renderBubble() {
+      if (bubble && bubble.parentNode) bubble.parentNode.removeChild(bubble);
+      bubble = null;
+      const items = bubbleItems();
+      if (!items.length) return;
+      if (errIdx >= items.length) errIdx = 0;
+      const it = items[errIdx];
+      const lh = lineH(), pt = padTop();
+      const b = document.createElement('div'); b.className = 'ed-bubble' + (it.kind === 'trap' ? ' ed-bubble-trap' : '');
+      b.setAttribute('role', 'status');
+      const head = document.createElement('div'); head.className = 'ed-bubble-head';
+      const label = document.createElement('span'); label.className = 'ed-bubble-msg';
+      label.textContent = 'line ' + it.line + (it.col ? ':' + it.col : '') + ' ' + MID + ' ' + it.msg;
+      head.appendChild(label);
+      if (items.length > 1) {
+        const nav = document.createElement('span'); nav.className = 'ed-bubble-nav';
+        const prev = document.createElement('button'); prev.type = 'button'; prev.textContent = '\u25c0';
+        prev.setAttribute('aria-label', 'Previous error');
+        const next = document.createElement('button'); next.type = 'button'; next.textContent = '\u25b6';
+        next.setAttribute('aria-label', 'Next error');
+        const cnt = document.createElement('span'); cnt.textContent = (errIdx + 1) + '/' + items.length;
+        prev.addEventListener('click', function () { errIdx = (errIdx + items.length - 1) % items.length; renderBubble(); self.jumpTo(items[errIdx].line, items[errIdx].col); });
+        next.addEventListener('click', function () { errIdx = (errIdx + 1) % items.length; renderBubble(); self.jumpTo(items[errIdx].line, items[errIdx].col); });
+        nav.appendChild(prev); nav.appendChild(cnt); nav.appendChild(next);
+        head.appendChild(nav);
+      }
+      b.appendChild(head);
+      const cur = ta.value;
+      if (fnCache.t !== cur) { fnCache.t = cur; fnCache.v = fnNames(cur); }       // once per text, not once per bubble render
+      const h = hintFor(it.kind === 'trap' ? it.raw : it.msg, fnCache.v);
+      if (h) { const hd = document.createElement('div'); hd.className = 'ed-bubble-hint'; hd.textContent = h; b.appendChild(hd); }
+      marks.appendChild(b);
+      bubble = b;
+      b.style.left = (ta.scrollLeft + 8) + 'px';
+      // above the line when the caret is on it (so it does not cover the text being typed), unless that would put
+      // it above the visible area: then below, where it can be seen
+      const aboveTop = pt + (it.line - 1) * lh - b.offsetHeight - 2;
+      const above = !ext.cardShown && caretLine() === it.line && aboveTop >= ta.scrollTop;   // 2.13.5: never above while the info card shows
+      let top = above ? aboveTop : pt + it.line * lh + 2;
+      const cbx = ext.cardShown && ext.cardRect ? ext.cardRect() : null;
+      if (cbx) {        // the card had no room above its line and sits below it: the bubble goes under the card
+        const cy = cbx.y + ta.scrollTop, cb2 = cy + cbx.h;
+        if (top < cb2 + 2 && top + b.offsetHeight + 2 > cy) top = cb2 + 2;
+      }
+      b.style.top = Math.max(0, top) + 'px';
+    }
+
+    // ---- the single edit path, history and notification (spec 4.E.3, 4.E.4) ----
+    const bufs = new Map();      // cart id -> EP.History (page session only)
+    let curKey = '';
+    let h = EP.History.create('');
+    bufs.set(curKey, h);
+    let pending = null;          // { start, end, kind } saved at beforeinput for the input that follows
+    let composing = false;
+    let lastCU = null, lastCR = null;
+    let heldCompile = false, heldChange = false, heldKind = 'type', heldExtra = null;
+    const handlers = { edit: [], caret: [], scroll: [], blur: [], keydown: [], beforeinput: [], buffer: [] };
+    let featEdit = 0, featCaret = 0, frameM = null;   // frameM: the scroll offsets and client size read once per caret frame (parts write after they read)   // ms the parts spent in the last edit and caret emits (stats().featMs)
+
+    // a whole-text change (cart switch, restore, revert) ends any hold without compiling what was held (the page decides)
+    function dropHold() { heldCompile = false; heldChange = false; heldExtra = null; }
+    function emit(type, ev) {
+      const list = handlers[type];
+      for (let i = 0; i < list.length; i++) if (list[i].fn(ev) === true) return true;
+      return false;
+    }
+    let regTrace = null;          // while a part attaches: what it registered, so a part that throws can be undone
+    function on(type, fn, prio) {
+      const list = handlers[type];
+      if (!list) throw new Error('unknown editor event ' + type);
+      const entry = { fn: fn, prio: prio || 0, seq: list.length };
+      if (regTrace) regTrace.push({ list: list, entry: entry });
+      list.push(entry);
+      list.sort(function (a, b) { return (b.prio - a.prio) || (a.seq - b.seq); });
+    }
+    function sel() { return { start: ta.selectionStart, end: ta.selectionEnd }; }
+    function touch() { version++; dirty = true; }          // the text changed: line starts and the highlight are stale
+    function histState(force) {
+      const u = h.canUndo(), r = h.canRedo();
+      if (force || u !== lastCU || r !== lastCR) { lastCU = u; lastCR = r; if (cb.onHistory) cb.onHistory(u, r); }
+    }
+    function scheduleHighlight() {
+      if (!hlRaf) hlRaf = requestAnimationFrame(function () { hlRaf = 0; rehighlight(); syncScroll(); });
+    }
+    // after every text change: highlight once per frame, tell the page (unless held), tell the parts
+    // extra (undo/redo only): { stepKind, replaced } = the kind of the step crossed and the text it replaced
+    // E1 (4.E.7): squiggles, tints, dots, the bubble and the trap triangle move with their lines. d = { at, del, ins } is the
+    // edit that just happened; the old line starts are rebuilt from it, and only when a mark exists and a newline moved.
+    function followMarks(d) {
+      if (!errors.length && !(trap && trap.line > 0)) return;
+      if (d.ins.indexOf('\n') < 0 && d.del.indexOf('\n') < 0) return;
+      const nv = ta.value;
+      if (nv.substr(d.at, d.ins.length) !== d.ins) return;
+      const old = nv.slice(0, d.at) + d.del + nv.slice(d.at + d.ins.length), st0 = [0];
+      for (let i = old.indexOf('\n'); i >= 0; i = old.indexOf('\n', i + 1)) st0.push(i + 1);
+      let changed = false;
+      if (errors.length) {
+        const ne = EP.Lex.shiftMarks(errors, d, st0);
+        if (ne.length !== errors.length || ne.some(function (m, i) { return m.line !== errors[i].line; })) { errors = ne; changed = true; }
+      }
+      if (trap && trap.line > 0) {
+        const nt = EP.Lex.shiftMarks([trap], d, st0);
+        if (!nt.length) { trap = null; changed = true; } else if (nt[0].line !== trap.line) { trap = nt[0]; changed = true; }
+      }
+      if (changed) renderMarks();
+    }
+    function notify(kind, d, quiet, extra) {
+      followMarks(d);
+      scheduleHighlight();
+      histState(false);
+      if (!quiet) {
+        if (heldCompile) { heldChange = true; heldKind = kind; heldExtra = extra || null; if (cb.onHeldEdit) cb.onHeldEdit(); }
+        else if (cb.onChange) cb.onChange(ta.value, kind, extra);
+      }
+      if (handlers.edit.length) { const f0 = performance.now(); emit('edit', { at: d.at, del: d.del, ins: d.ins, kind: kind }); featEdit = performance.now() - f0; }
+      caretSoon();
+    }
+    // history catches up with a text the stack has not seen (an IME still composing, or a native undo that slipped through)
+    function syncRecord() {
+      const v = ta.value;
+      if (v === h.text) return false;
+      h.record('cmd', v, null, null, performance.now());
+      return true;
+    }
+
+    function apply(start, end, text, selStart, selEnd, kind) {
+      if (ta.readOnly) return;
+      const before = sel();
+      if (selStart === undefined) selStart = start + text.length;
+      if (selEnd === undefined) selEnd = selStart;
+      ta.setRangeText(text, start, end);
+      ta.setSelectionRange(selStart, selEnd);
+      touch();
+      reveal(selEnd);
+      if (!h.record(kind || 'cmd', ta.value, before, { start: selStart, end: selEnd }, performance.now())) return;
+      notify(kind || 'cmd', h.lastDiff);
+    }
+
+    function stepHistory(redo) {
+      if (ta.readOnly) return false;
+      syncRecord();
+      const s = redo ? h.redo() : h.undo();
+      if (!s) return false;
+      const put = redo ? s.ins : s.del, gone = redo ? s.del : s.ins;
+      const replaced = s.kind === 'restore' ? ta.value : '';
+      ta.setRangeText(put, s.at, s.at + (redo ? s.del.length : s.ins.length));
+      let a = redo ? s.selAfter : s.selBefore;
+      if (!a) a = redo ? { start: s.at + put.length, end: s.at + put.length } : { start: s.at, end: s.at + put.length };
+      const n = ta.value.length;
+      ta.setSelectionRange(Math.min(a.start, n), Math.min(a.end, n));
+      touch();
+      reveal(ta.selectionEnd);
+      notify(redo ? 'redo' : 'undo', { at: s.at, del: gone, ins: put }, false, s.kind === 'restore' ? { stepKind: 'restore', replaced: replaced } : null);
+      return true;
+    }
+
+    // a native input (typing, backspace, paste, cut, drop, IME, a native undo that slipped through): diff against h.text
+    function recordNative(inputType) {
+      const p = pending; pending = null;
+      const v = ta.value;
+      if (v === h.text) return;
+      touch();
+      const kind = inputType ? kindOf(inputType) : 'cmd';   // no inputType (an extension, an older engine): an unknown native change
+      if (!h.record(kind, v, p ? { start: p.start, end: p.end } : null, sel(), performance.now())) return;
+      // a native undo or redo that slipped through is recorded as a cmd step but reported to the page as undo/redo
+      notify(inputType === 'historyUndo' ? 'undo' : inputType === 'historyRedo' ? 'redo' : kind, h.lastDiff);
+    }
+    function kindOf(t) {
+      switch (t) {
+        case 'insertText': case 'insertCompositionText': return 'type';
+        case 'deleteContentBackward': case 'deleteWordBackward': return 'del-back';
+        case 'deleteContentForward': case 'deleteWordForward': return 'del-fwd';
+        default: return 'cmd';
+      }
+    }
+
+    // ---- caret geometry and reveal (spec 4.E.3) ----
+    let mirror = null, chW = 0;
+    function mirrorEl() {
+      if (!mirror) { mirror = document.createElement('div'); mirror.className = 'ed-mirror'; mirror.setAttribute('aria-hidden', 'true'); view.appendChild(mirror); }
+      return mirror;
+    }
+    function charW() {
+      if (!chW) { const m = mirrorEl(); m.textContent = '0'.repeat(40); chW = m.getBoundingClientRect().width / 40 || 8; m.textContent = ''; }
+      return chW;
+    }
+    window.addEventListener('resize', function () { chW = 0; });                      // the font size changes below 600 px
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { chW = 0; });   // a late web font changes the glyph width
+    function lineIndexOf(off) {          // binary search over the cached line starts
+      const st = ext.lineStarts();
+      let lo = 0, hi = st.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (st[mid] <= off) lo = mid; else hi = mid - 1; }
+      return lo;
+    }
+    // x of an offset in content coordinates (not scrolled), measured with a hidden mirror unless the line is plain ASCII
+    function caretX(off, ls) {
+      const text = ta.value.slice(ls, off);
+      if (/^[\x20-\x7e]*$/.test(text)) return padLeft() + text.length * charW();
+      const m = mirrorEl(); m.textContent = text;
+      return padLeft() + m.getBoundingClientRect().width;
+    }
+    function caretRect(off) {
+      const st = ext.lineStarts(), i = lineIndexOf(off), lh = lineH();
+      return { x: caretX(off, st[i]) - (frameM ? frameM.sx : ta.scrollLeft), y: padTop() + i * lh - (frameM ? frameM.sy : ta.scrollTop), h: lh };
+    }
+    // the offset of the character under a client point, or -1 (outside the view, below the last line or past the end of a line)
+    function offAt(clientX, clientY) {
+      const r = ta.getBoundingClientRect();
+      if (clientX < r.left || clientX >= r.left + ta.clientWidth || clientY < r.top || clientY >= r.top + ta.clientHeight) return -1;
+      const st = ext.lineStarts(), lh = lineH();
+      const li = Math.floor((clientY - r.top + ta.scrollTop - padTop()) / lh);
+      if (li < 0 || li >= st.length) return -1;
+      const ls = st[li], le = li + 1 < st.length ? st[li + 1] - 1 : ta.value.length;
+      const x = clientX - r.left + ta.scrollLeft - padLeft();
+      if (x < 0 || le === ls) return -1;
+      const text = ta.value.slice(ls, le);
+      if (/^[\x20-\x7e]*$/.test(text)) { const c = Math.floor(x / charW()); return c < text.length ? ls + c : -1; }
+      // tabs or non-ASCII: binary search over mirror widths for the last character that starts at or before x
+      const m = mirrorEl();
+      function wAt(i) { m.textContent = text.slice(0, i); return m.getBoundingClientRect().width; }
+      if (x >= wAt(text.length)) return -1;
+      let lo = 0, hi = text.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (wAt(mid) <= x) lo = mid; else hi = mid - 1; }
+      return ls + lo;
+    }
+    // reveal(off[, end]): scrolls so off is visible; with end (a find match) the whole match too when it is on one line and fits the view
+    function reveal(off, end) {
+      const cw = ta.clientWidth, ch = ta.clientHeight;
+      if (!cw || !ch) return;
+      const lh = lineH();
+      const sx0 = ta.scrollLeft, sy0 = ta.scrollTop, sh = ta.scrollHeight, sw = ta.scrollWidth;    // every read first, then at most one write each: a read after a write forces a layout of the whole textarea
+      let i = 0, ls = 0;                                // the line of off, counted without flushing the highlight
+      const tv = ta.value;                              // one read: the getter is slow after undo/redo in Chromium
+      for (let k = tv.indexOf('\n'); k >= 0 && k < off; k = tv.indexOf('\n', k + 1)) { i++; ls = k + 1; }
+      let b0 = ext.topInset || 0, b1 = ch - (ext.bottomInset || 0);   // the find bar covers the top of the view, the phone strip the bottom
+      if (window.visualViewport && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+        const r = ta.getBoundingClientRect(), vv = window.visualViewport;
+        const t0 = Math.max(b0, vv.offsetTop - r.top), t1 = Math.min(ch, vv.offsetTop + vv.height - r.top - (ext.bottomInset || 0));
+        if (t1 - t0 >= lh * 2) { b0 = t0; b1 = t1; }
+      }
+      const top = padTop() + i * lh, y = top - sy0;
+      let ny = sy0, nx = sx0;
+      if (y < b0 || y + lh > b1) ny = Math.max(0, top - b0 - (b1 - b0) / 3);
+      const col = off - ls;
+      if (sx0 !== 0 || padLeft() + col * charW() * 4 >= cw - 24) {       // a short, unscrolled line cannot hide the caret
+        const x = caretX(off, ls);
+        if (x < sx0 + 8) nx = Math.max(0, x - 48);
+        else if (x > sx0 + cw - 24) nx = x - cw + 48;
+      }
+      if (typeof end === 'number' && end > off) {
+        const le = tv.indexOf('\n', off);
+        if (le < 0 || le >= end) {                                        // the match sits on one line
+          if (sx0 !== 0 || nx !== 0 || padLeft() + (end - ls) * charW() * 4 >= cw - 24) {
+            const x0 = caretX(off, ls), x1 = caretX(end, ls);
+            if (x1 - x0 <= cw - 72 && x1 > nx + cw - 24) nx = x1 - cw + 48;
+          }
+        }
+      }
+      ny = Math.min(ny, Math.max(0, sh - ch)); nx = Math.min(nx, Math.max(0, sw - cw));    // the browser clamps the write: sync to the position the textarea really ends at
+      if (ny !== sy0) ta.scrollTop = ny;
+      if (nx !== sx0) ta.scrollLeft = nx;
+      syncScroll(nx, ny);
+    }
+
+    function lineStartOf(p) { return ta.value.lastIndexOf('\n', p - 1) + 1; }
+    function lineEndOf(p) { const k = ta.value.indexOf('\n', p); return k < 0 ? ta.value.length : k; }
+
+    function indentSelection(dedent) {
+      const v = ta.value;
+      let s = ta.selectionStart, e = ta.selectionEnd;
+      if (!dedent && s === e) {
+        const col = s - lineStartOf(s);
+        const pad = 4 - (col % 4);
+        apply(s, e, ' '.repeat(pad), undefined, undefined, 'indent');
+        return;
+      }
+      const a = lineStartOf(s);
+      let b = e;
+      if (e > s && v[e - 1] === '\n') b = e - 1;       // a selection ending right after a newline excludes that line
+      const end = lineEndOf(b);
+      const block = v.slice(a, end).split('\n');
+      let firstDelta = 0, total = 0;
+      const out = block.map(function (ln, i) {
+        let r = ln, d = 0;
+        if (!dedent) { r = '    ' + ln; d = 4; }
+        else {
+          const m = /^( {1,4}|\t)/.exec(ln);
+          if (m) { r = ln.slice(m[0].length); d = -m[0].length; }
+        }
+        if (i === 0) firstDelta = d;
+        total += d;
+        return r;
+      });
+      apply(a, end, out.join('\n'), Math.max(a, s + firstDelta), e + total, 'indent');
+    }
+
+    function toggleComment() {
+      const v = ta.value;
+      const s = ta.selectionStart, e = ta.selectionEnd;
+      const a = lineStartOf(s);
+      let b = e;
+      if (e > s && v[e - 1] === '\n') b = e - 1;
+      const end = lineEndOf(b);
+      const block = v.slice(a, end).split('\n');
+      const all = block.every(function (l) { return l.trim() === '' || /^\s*\/\//.test(l); });
+      let delta = 0, firstDelta = 0;
+      const out = block.map(function (l, i) {
+        let r = l;
+        if (l.trim() === '') return l;
+        if (all) r = l.replace(/^(\s*)\/\/ ?/, '$1');
+        else r = l.replace(/^(\s*)/, '$1// ');
+        if (i === 0) firstDelta = r.length - l.length;
+        delta += r.length - l.length;
+        return r;
+      });
+      apply(a, end, out.join('\n'), Math.max(a, s + firstDelta), e + delta, 'comment');
+    }
+
+    function onKeyDown(ev) {
+      if (ev.isComposing) return;
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (ev.key === 'Escape') { ev.preventDefault(); if (cb.onEscape) cb.onEscape(); return; }
+      if (mod && ev.key === 'Enter') {
+        ev.preventDefault();
+        if (ev.shiftKey) { if (cb.onReset) cb.onReset(); } else if (cb.onCompileNow) cb.onCompileNow();
+        return;
+      }
+      if (mod && !ev.shiftKey && !ev.altKey && (ev.key === 's' || ev.key === 'S')) {
+        ev.preventDefault(); if (cb.onCompileNow) cb.onCompileNow(); return;
+      }
+      if (mod && ev.key === '/') { ev.preventDefault(); toggleComment(); return; }
+      if (mod && !ev.altKey && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); stepHistory(ev.shiftKey); return; }
+      if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey && (ev.key === 'y' || ev.key === 'Y')) { ev.preventDefault(); stepHistory(true); return; }
+      if (mod || ev.altKey) return;
+      if (ev.key === 'Tab') { if (ta.readOnly) return; ev.preventDefault(); indentSelection(ev.shiftKey); return; }
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        const s = ta.selectionStart, e = ta.selectionEnd;
+        const ls = lineStartOf(s);
+        const before = ta.value.slice(ls, s);
+        const ind = /^[ \t]*/.exec(before)[0];
+        const extra = /\{\s*$/.test(before) ? '    ' : '';
+        ev.preventDefault();
+        apply(s, e, '\n' + ind + extra, undefined, undefined, 'newline');
+        return;
+      }
+      if (ev.key === '}' && ta.selectionStart === ta.selectionEnd) {
+        const s = ta.selectionStart, ls = lineStartOf(s);
+        const before = ta.value.slice(ls, s);
+        if (before.length >= 4 && /^ +$/.test(before) || /^\t$/.test(before)) {
+          ev.preventDefault();
+          const keep = before.length >= 4 && /^ +$/.test(before) ? before.slice(4) : '';
+          apply(ls, s, keep + '}', undefined, undefined, 'dedent');
+        }
+      }
+    }
+
+    ta.addEventListener('keydown', function (ev) {
+      if (ev.isComposing) return;
+      if (handlers.keydown.length && emit('keydown', ev)) { ev.preventDefault(); return; }
+      onKeyDown(ev);
+    });
+    // Re-highlighting and the scroll sync are coalesced to at most once per animation frame (spec 4.B.8).
+    let hlRaf = 0;
+    function flushHighlight() {
+      if (hlRaf) { cancelAnimationFrame(hlRaf); hlRaf = 0; }
+      rehighlight();
+      syncScroll();
+    }
+    // history interception: the Edit menu, the context menu, iOS shake and three-finger undo go to our stack
+    on('beforeinput', function (ev) {
+      if (ev.inputType !== 'historyUndo' && ev.inputType !== 'historyRedo') return false;
+      if (!ev.cancelable) return false;               // not cancelable: the native result arrives as an input and is recorded as a cmd step
+      ev.preventDefault();
+      stepHistory(ev.inputType === 'historyRedo');
+      return true;
+    }, 100);
+    ta.addEventListener('beforeinput', function (ev) {
+      if (handlers.beforeinput.length && emit('beforeinput', ev)) { if (ev.cancelable) ev.preventDefault(); return; }
+      if (ev.defaultPrevented) return;
+      if (composing && pending) return;               // a composition is one step: keep the selection from its first beforeinput
+      pending = { start: ta.selectionStart, end: ta.selectionEnd, kind: kindOf(ev.inputType) };
+      // an input follows synchronously; if none does (Backspace at offset 0) the selection must not leak into a later step
+      setTimeout(function () { if (!composing) pending = null; }, 0);
+    });
+    ta.addEventListener('compositionstart', function () { composing = true; pending = { start: ta.selectionStart, end: ta.selectionEnd, kind: 'type' }; });
+    ta.addEventListener('compositionend', function () { composing = false; recordNative('insertCompositionText'); });
+    ta.addEventListener('input', function (ev) {
+      if (composing || ev.isComposing) {                // live feedback only: the step is recorded at compositionend
+        touch(); scheduleHighlight();
+        return;                                         // never onChange here: the step and its hold checks come from compositionend
+      }
+      recordNative(ev.inputType);
+    });
+    ta.addEventListener('blur', function () { emit('blur', null); });
+    let caretRaf = 0;
+    function caretSoon() {
+      if (!handlers.caret.length || caretRaf) return;
+      caretRaf = requestAnimationFrame(function () { caretRaf = 0; if (dirty || hlRaf) flushHighlight(); void ta.scrollHeight; /* the highlight patch and the browser's own layout of the edit are not the parts' cost (featMs) */ frameM = { sx: ta.scrollLeft, sy: ta.scrollTop, cw: ta.clientWidth, ch: ta.clientHeight, oh: ta.offsetHeight }; const f0 = performance.now(); try { emit('caret', sel()); } finally { featCaret = performance.now() - f0; frameM = null; } });
+    }
+    document.addEventListener('selectionchange', function () { if (document.activeElement === ta) caretSoon(); });
+    ta.addEventListener('scroll', function () { syncScroll(); if (handlers.scroll.length) emit('scroll', null); });
+    ['keyup', 'click', 'focus'].forEach(function (evn) {
+      ta.addEventListener(evn, function () { if (errors.length || trap) renderBubble(); });
+    });
+
+    // ---- API ----
+    self.getValue = function () { return ta.value; };
+    // setBuffer(key, src): show src as buffer key (the cart id). The buffer's history is reused iff it describes exactly src.
+    self.setBuffer = function (key, src) {
+      if (ta.value !== h.text) h.record('cmd', ta.value, null, null, performance.now());   // never leave a buffer behind its text
+      curKey = key;
+      h = EP.History.bufferFor(bufs, key, src);
+      pending = null; composing = false;
+      ta.value = src; touch();
+      ta.setSelectionRange(0, 0);
+      errors = []; trap = null; errIdx = 0;
+      flushHighlight(); clearMarks();
+      dropHold(); emit('buffer', null);
+      ta.scrollTop = 0; ta.scrollLeft = 0; syncScroll();
+      histState(true);
+    };
+    self.setValue = function (src) { bufs.delete(curKey); self.setBuffer(curKey, src); };
+    // replaceAll(src, { notify, kind }): the whole text as one undoable step; notify: false skips onChange (no compile)
+    self.replaceAll = function (src, opts) {
+      opts = opts || {};
+      if (ta.readOnly) return false;
+      syncRecord();
+      const before = sel(), old = ta.value;
+      if (src === old) return false;
+      ta.setRangeText(src, 0, old.length);
+      ta.setSelectionRange(0, 0);
+      touch();
+      errors = []; trap = null; errIdx = 0; clearMarks();
+      ta.scrollTop = 0; ta.scrollLeft = 0;
+      const kind = opts.kind || 'replace';
+      if (!h.record(kind, ta.value, before, { start: 0, end: 0 }, performance.now())) return false;
+      dropHold(); emit('buffer', null);
+      notify(kind, h.lastDiff, opts.notify === false);
+      flushHighlight();
+      return true;
+    };
+    self.undo = function () { return stepHistory(false); };
+    self.redo = function () { return stepHistory(true); };
+    self.canUndo = function () { return h.canUndo(); };
+    self.canRedo = function () { return h.canRedo(); };
+    self.setDiagnostics = function (records) {
+      const seen = new Set();
+      const lines = ta.value.split('\n');
+      errors = [];
+      (records || []).forEach(function (r) {
+        if (!ERROR_KINDS.has(r.kind) || !(r.line > 0) || seen.has(r.line)) return;
+        seen.add(r.line);
+        errors.push({ line: r.line, col: r.col, idx: byteColToIndex(lines[r.line - 1] || '', r.col), msg: r.msg });
+      });
+      errors.sort(function (a, b) { return a.line - b.line; });
+      errIdx = 0;
+      renderMarks();
+    };
+    self.setTrap = function (line, msg) { trap = { line: line | 0, msg: String(msg || '') }; renderMarks(); };
+    self.clearTrap = function () { if (trap) { trap = null; renderMarks(); } };
+    self.focus = function () { ta.focus(); };
+    self.setReadOnly = function (b) { ta.readOnly = !!b; };
+    self.jumpTo = function (line, col) {
+      const lines = ta.value.split('\n');
+      line = Math.max(1, Math.min(lines.length, line | 0));
+      let off = 0;
+      for (let i = 0; i < line - 1; i++) off += lines[i].length + 1;
+      off += col > 0 ? byteColToIndex(lines[line - 1], col) : 0;
+      ta.focus();
+      ta.setSelectionRange(off, off);
+      const lh = lineH();
+      const want = (line - 1) * lh - ta.clientHeight / 3;
+      ta.scrollTop = Math.max(0, want);
+      syncScroll();
+    };
+    self.insertAtCaret = function (text) {
+      ta.focus();
+      apply(ta.selectionStart, ta.selectionEnd, text, undefined, undefined, 'swatch');
+    };
+    self.hasText = function () { return ta.value.length > 0; };
+    self.selectAll = function () { ta.focus(); ta.select(); };
+    self.refresh = function () { renderMarks(); syncScroll(); };
+    self.textarea = ta;
+    // The 2.13.3 ext object the ide_* parts use (EC adds offAt and EP.IDE.attach).
+    const ext = {
+      ta: ta, view: view, marks: marks, lex: hl,
+      get version() { return version; },
+      apply: apply, reveal: reveal, caretRect: caretRect, offAt: offAt, on: on,
+      // IDE.attach brackets each part with traceBegin/traceEnd(false) (keep) or traceEnd(true) (undo what the part registered)
+      traceBegin: function () {
+        regTrace = [];
+        const targets = [ta, view, window, document], saved = [];
+        targets.forEach(function (t) {
+          const add = t.addEventListener;
+          t.addEventListener = function (ty, f, o) { regTrace.push({ target: t, type: ty, fn: f, opts: o }); return add.call(t, ty, f, o); };
+        });
+        const roots = [view, layer, document.body].filter(Boolean);
+        roots.forEach(function (r) { saved.push(new Set(Array.prototype.slice.call(r.children))); });
+        regTrace.restore = function () { targets.forEach(function (t) { delete t.addEventListener; }); };
+        regTrace.added = function () {                 // nodes a part appended to the view, the layer or the body
+          const out = [];
+          roots.forEach(function (r, i) { Array.prototype.forEach.call(r.children, function (c) { if (!saved[i].has(c)) out.push(c); }); });
+          return out;
+        };
+      },
+      traceEnd: function (undo) {
+        const tr = regTrace; regTrace = null;
+        if (!tr) return;
+        tr.restore();
+        if (!undo) return;
+        tr.forEach(function (r) {
+          if (r.list) { const i = r.list.indexOf(r.entry); if (i >= 0) r.list.splice(i, 1); }
+          else (r.target || ta).removeEventListener(r.type, r.fn, r.opts);
+        });
+        tr.added().forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+      },
+      layer: layer,                                    // a second marks layer for the parts (bracket boxes); scrolls with the text
+      cardRect: null,                                  // () -> {y, h} of the card in view coordinates (set by the assist part)
+      // oh: the view's height (the client height loses a classic horizontal scrollbar)
+      metrics: function () { return frameM || { sx: ta.scrollLeft, sy: ta.scrollTop, cw: ta.clientWidth, ch: ta.clientHeight, oh: ta.offsetHeight }; },
+      navigated: function (fromLine, toLine, label) { if (cb.onNavigate) cb.onNavigate(fromLine, toLine, label); },   // after a jump (F5): the page's status Back link
+      cardShown: false,                                // set by the assist part while the signature or info card shows (2.13.5)
+      rebubble: function () { if (bubble) renderBubble(); },   // re-place the error bubble after cardShown changed
+      undo: function () { return stepHistory(false); }, redo: function () { return stepHistory(true); },
+      canUndo: function () { return h.canUndo(); }, canRedo: function () { return h.canRedo(); },
+      indent: indentSelection,                         // Tab / Shift+Tab from the phone strip
+      topInset: 0,                                     // the find bar's height while it is open (EE); reveal keeps the caret line below it
+      bottomInset: 0,                                  // the phone strip's height (EC); reveal keeps the caret line above it
+      lineStarts: function () { if (dirty || hlRaf) flushHighlight(); return hl.starts(); },
+      flush: function () { if (dirty || hlRaf) flushHighlight(); },
+      holdCompile: function (on) {
+        on = !!on;
+        if (on === heldCompile) return;
+        heldCompile = on;
+        if (on && cb.onHold) cb.onHold();                // the page cancels a compile it has already scheduled
+        if (!on && heldChange) { heldChange = false; const ex = heldExtra; heldExtra = null; if (cb.onChange) cb.onChange(ta.value, heldKind, ex); }
+      }
+    };
+    self.ext = ext;
+    self.stats = function () { return { lexMs: lexMs, domMs: domMs, featMs: featEdit + featCaret, lines: hl.lines.length, steps: h.steps() }; };
+
+    rehighlight();
+    return self;
+  }
+
+  // EP.IDE: the feature-part registry (2.13.2). attach() calls every part in registration order inside try/catch.
+  const IDE = {
+    parts: [],
+    register: function (part) { IDE.parts.push(part); },
+    attach: function (editor, opts) {
+      opts = opts || {};
+      IDE.parts.forEach(function (part) {
+        const ex = editor.ext;
+        if (ex.traceBegin) ex.traceBegin();
+        try { part.attach(ex, opts); if (ex.traceEnd) ex.traceEnd(false); }
+        catch (e) { if (ex.traceEnd) ex.traceEnd(true); if (opts.log) opts.log('editor feature ' + part.name + ' is off: ' + String((e && e.message) || e)); }
+      });
+    }
+  };
+  EP.IDE = IDE;
+
+  EP.Editor = { create: create, hintFor: hintFor, NATIVES: NATIVES, MATH: MATH, ERROR_KINDS: ERROR_KINDS, highlight: highlight, esc: EP.Lex.esc };
+})();

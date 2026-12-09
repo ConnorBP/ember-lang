@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Pocket editor bench (dev only)</title>
+<link rel="stylesheet" href="../console.css">
+<style>
+  body { margin: 12px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--bg, #0b0f14); color: var(--text, #dde5ee); }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  #bar button, #bar select, #bar label { font: inherit; }
+  #edwrap { height: 420px; max-width: 900px; margin-bottom: 8px; }
+  #out { white-space: pre; overflow-x: auto; margin: 0; padding: 8px; border: 1px solid #555; border-radius: 6px; max-width: 900px; }
+  .ok { color: #7ddc7d; } .bad { color: #ff7b6b; }
+</style>
+</head>
+<body>
+<!--
+  Editor bench for spec 2.14 (dev only, never deployed). Serve web/console (python3 -m http.server 8765 -d web/console) and
+  open /dev/ide_bench.html in Chromium at desktop width, then again at 375 px wide.
+    ?cart=last_ember | homefire | hello   which embedded cart to load (default last_ember)
+    ?big=1       the HOMEFIRE stand-in: LAST EMBER five times with each copy's names suffixed _2 .. _5 (about 4,020 lines);
+                 it is also used automatically when ?cart=homefire is shorter than 3,000 lines (2.14)
+    ?mock=1      use dev/mock_console.js instead of the real module
+    ?auto=1      run every scenario on load
+    ?rows=regress  the find regression checks (R3 worker and fallback, R4 pending replace, match-end reveal), each run with and without a Worker
+    ?rows=feat | find   only the FEAT rows (with the R5 signature-card bounding-box check) or only the FIND and DOCS rows
+    ?parts=0     do not attach the ide_* parts (the S1 row then shows the editor core alone; the difference is the parts' cost)
+  Each edit is timed from ext.apply() through ext.flush() and a forced layout (offsetHeight), so the highlight and the DOM
+  patch are inside the measurement. Results print below and are kept in window.__bench (JSON).
+  Written against the 2.13.3 editor interface (setBuffer, replaceAll, undo, redo, stats, ext.apply, ext.flush); it needs the
+  wave-1 editor.js (steps EA/EB) to run end to end.
+-->
+<div id="bar">
+  <button id="run" type="button">Run S1-S5</button>
+  <button id="runS1" type="button">S1 only</button>
+  <label>cart <select id="cartSel"><option>last_ember</option><option>homefire</option><option>hello</option></select></label>
+  <label><input type="checkbox" id="bigBox"> stand-in (?big=1)</label>
+  <span id="info"></span>
+</div>
+<div id="edwrap"><div id="ed"></div></div>
+<pre id="out">loading...</pre>
+
+<script src="../ide_lex.js"></script>
+<script>
+(function () {
+  'use strict';
+  var Q = new URLSearchParams(location.search);
+  var out = document.getElementById('out'), info = document.getElementById('info');
+  var N = 40;                                   // edits per scenario (2.14)
+  var BUDGET = { S1: [4, 10], S2: [null, 10], S3: [4, null], S4: [40, 40], S5: [40, 40], 'undo after S1': [4, 10], 'redo after S1': [4, 10], 'undo after S5': [40, 40], 'redo after S5': [40, 40],
+                 suggest: [2, 2], signature: [0.2, 0.2], bracket: [0.2, 0.2], index: [5, 5], 'goto open': [5, 5], 'goto filter': [1, 1], 'find literal': [3, 3], 'find regex': [8, 8], 'docs first open': [50, 50] };
+  var editor = null, ext = null, ta = null, M = null, mod = null;
+
+  function log(s) { out.textContent += s + '\n'; }
+  async function present(src) { try { var r = await fetch(src, { method: 'HEAD' }); return r.ok; } catch (e) { return false; } }
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { rej(new Error('could not load ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function cartSource(name) {
+    var n = M._ec_cart_count();
+    for (var i = 0; i < n; i++) {
+      if (M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i)) === name) return M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i));
+    }
+    return '';
+  }
+  // LAST EMBER x5, each copy's top-level names suffixed _2 .. _5 (2.14)
+  function standIn(src) {
+    var names = [], re = /^(?:fn|global|const|struct|enum)\s+([A-Za-z_]\w*)/gm, m;
+    while ((m = re.exec(src))) names.push(m[1]);
+    var natives = new Set(EP.Lex.NATIVE_NAMES), parts = [src];
+    for (var k = 2; k <= 5; k++) {
+      var c = src;
+      names.forEach(function (n) { if (!natives.has(n)) c = c.replace(new RegExp('\\b' + n + '\\b', 'g'), n + '_' + k); });
+      parts.push(c);
+    }
+    return parts.join('\n');
+  }
+  function stats(a) {
+    var s = a.slice().sort(function (x, y) { return x - y; }), sum = 0;
+    a.forEach(function (v) { sum += v; });
+    return { avg: sum / a.length, p95: s[Math.min(s.length - 1, Math.floor(s.length * 0.95))], worst: s[s.length - 1] };
+  }
+  function lineStarts(t) { var a = [0]; for (var i = t.indexOf('\n'); i >= 0; i = t.indexOf('\n', i + 1)) a.push(i + 1); return a; }
+  function lineEnd(t, off) { var k = t.indexOf('\n', off); return k < 0 ? t.length : k; }
+
+  // one timed step: fn performs the edit through the editor, then flush and force layout
+  function timed(fn) {
+    var t0 = performance.now();
+    fn();
+    ext.flush();
+    void document.getElementById('ed').offsetHeight;
+    return performance.now() - t0;
+  }
+  // paired baseline (11.2 item 1): a bare textarea with the editor textarea's width, height, font, line-height, padding, tab-size,
+  // white-space and content, taking the same edit right after each timed editor edit (interleaved, so both see the same machine load)
+  var bare = null;
+  function mkBare() {
+    var cs = getComputedStyle(ta);
+    bare = document.createElement('textarea');
+    ['fontFamily', 'fontSize', 'lineHeight', 'paddingTop', 'paddingLeft', 'paddingRight', 'paddingBottom', 'tabSize', 'whiteSpace', 'letterSpacing', 'boxSizing', 'borderTopWidth', 'borderLeftWidth'].forEach(function (k) { bare.style[k] = cs[k]; });
+    bare.style.position = 'absolute'; bare.style.left = '0px'; bare.style.top = '0px'; bare.style.zIndex = '-1';
+    bare.style.width = ta.offsetWidth + 'px'; bare.style.height = ta.offsetHeight + 'px';
+    bare.setAttribute('wrap', 'off'); bare.spellcheck = false;
+    document.body.appendChild(bare);
+  }
+  function tB(fn) { var t0 = performance.now(); fn(); void bare.offsetHeight; return performance.now() - t0; }
+  function setText(src) {
+    if (editor.replaceAll) editor.replaceAll(src, { notify: false }); else editor.setValue(src);
+    ext.flush();
+    if (bare) { bare.value = src; bare.scrollTop = 0; void bare.offsetHeight; }
+  }
+  // one edit through ext.apply() when the editor has it (step EB on); before that the same edit as a native input event
+  function edit(a, b, text, sa, sb, kind) {
+    if (ext.apply) { ext.apply(a, b, text, sa, sb, kind); return; }
+    ta.setRangeText(text, a, b); ta.setSelectionRange(sa, sb);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function line(src, frac) { var st = lineStarts(src); return Math.min(st.length - 1, Math.floor(st.length * frac)); }
+
+  var results = {};
+  function record(name, times, base) {
+    var s = stats(times), sb = base ? stats(base) : null; results[name] = s;
+    if (sb) { s = { avg: s.avg, p95: s.p95 - sb.p95, worst: s.worst, abs: s.p95, bare: sb.p95 }; results[name] = s; }
+    // 2.14 budgets only: [LAST EMBER, HOMEFIRE/stand-in]; null means 2.14 pins none (printed n/a); 2x at phone width
+    var b = /\(info\)|^info /.test(name) ? [null, null] : (BUDGET[name] || BUDGET[name.split(' ')[0]] || [null, null]);   // information rows pin nothing
+    var bud = BIGMODE ? b[1] : b[0];
+    if (bud && innerWidth < 600 && name.split(' ')[0] === 'S1') bud *= 2;   // 2.14 pins only S1 at phone width
+    var ok = bud === null || bud === undefined ? null : s.p95 <= bud;
+    var cls = ok === null ? '' : ok ? 'ok' : 'bad';
+    if (sb) log(pad(name, 28) + ' editor p95 ' + s.abs.toFixed(2) + ' ms (avg ' + stats(times).avg.toFixed(2) + ')  bare p95 ' + s.bare.toFixed(2) + ' ms  increment p95 ' + s.p95.toFixed(2) + ' ms' + (bud ? '   budget ' + bud + ' ms ' + (ok ? 'ok' : 'OVER') + '  (absolute p95 is information)' : '   budget n/a'));
+    else log(pad(name, 28) + ' avg ' + s.avg.toFixed(2) + ' ms  p95 ' + s.p95.toFixed(2) + ' ms  worst ' + s.worst.toFixed(2) + ' ms' + (bud ? '   budget ' + bud + ' ms ' + (ok ? 'ok' : 'OVER') : '   budget n/a'));
+  }
+  function pad(s, n) { while (s.length < n) s += ' '; return s; }
+
+  var BIGMODE = false, SRC = '', CART = '';
+  // stats().lexMs / domMs of the last edit (11.2 item 1): lexing is pinned at 1 ms in S1 and S2, DOM patching is information
+  function lexRows(name, lex, dom) {
+    var a = stats(lex), d = stats(dom);
+    results[name + ' lexMs'] = a; results[name + ' domMs'] = d;
+    log(pad(name + ' lexMs', 28) + ' avg ' + a.avg.toFixed(3) + ' ms  p95 ' + a.p95.toFixed(3) + ' ms   budget 1 ms ' + (a.p95 <= 1 ? 'ok' : 'OVER'));
+    log(pad(name + ' domMs (info)', 28) + ' avg ' + d.avg.toFixed(2) + ' ms  p95 ' + d.p95.toFixed(2) + ' ms');
+  }
+
+  async function S1() {
+    setText(SRC);
+    var st = lineStarts(SRC), li = line(SRC, 0.6), pos = lineEnd(SRC, st[li]), times = [];
+    ta.focus();
+    var s1b = [], s1l = [], s1d = [];
+    for (var i = 0; i < N; i++) {
+      var p = pos + i; times.push(timed(function () { edit(p, p, 'x', p + 1, p + 1, 'type'); }));
+      if (editor.stats) { var sx = editor.stats(); s1l.push(sx.lexMs); s1d.push(sx.domMs); }
+      s1b.push(tB(function () { bare.setRangeText('x', p, p, 'end'); }));
+    }
+    record('S1 typing at 60%', times, s1b);
+    if (s1l.length) lexRows('S1', s1l, s1d);
+    // undo/redo of one S1 keystroke on the long buffer (2.14: 4 / 10 ms increment; raw time printed, the bare-textarea row is the baseline)
+    if (typeof editor.undo === 'function') {
+      var tu = [], tr = [], tbu = [], tbr = [], q = pos + N + 1;
+      for (var j = 0; j < N; j++) {
+        ext.flush(); ta.setSelectionRange(q, q);
+        edit(q, q, 'y', q + 1, q + 1, 'type'); ext.flush(); bare.setRangeText('y', q, q, 'end'); void bare.offsetHeight;
+        tu.push(timed(function () { editor.undo(); })); tbu.push(tB(function () { bare.setRangeText('', q, q + 1, 'end'); }));
+        tr.push(timed(function () { editor.redo(); })); tbr.push(tB(function () { bare.setRangeText('y', q, q, 'end'); }));
+        editor.undo(); ext.flush(); bare.setRangeText('', q, q + 1, 'end');
+      }
+      record('undo after S1', tu, tbu); record('redo after S1', tr, tbr);
+    }
+  }
+  async function S2() {
+    var l = SRC.split('\n'); l.splice(4, 0, '/* open'); var src = l.join('\n');
+    var chk = new EP.Lex.Highlighter(); chk.update(src);
+    if (chk.unterm !== 4) { log('S2 ABORT: the setup has no true unterminated /* (unterm ' + chk.unterm + ', expected 4)'); throw new Error('S2 setup is not a true unterminated opener'); }
+    log('   S2 source: unterminated /* at line index ' + chk.unterm + ' (checked)');
+    setText(src);
+    var st = lineStarts(src), li = line(src, 0.8), pos = lineEnd(src, st[li]), times = [];
+    var s2b = [], s2l = [], s2d = [];
+    for (var i = 0; i < N; i++) {
+      var p = pos + i; times.push(timed(function () { edit(p, p, 'x', p + 1, p + 1, 'type'); }));
+      if (editor.stats) { var sx = editor.stats(); s2l.push(sx.lexMs); s2d.push(sx.domMs); }
+      s2b.push(tB(function () { bare.setRangeText('x', p, p, 'end'); }));
+    }
+    record('S2 below an open /*', times, s2b);
+    if (s2l.length) lexRows('S2', s2l, s2d);
+  }
+  async function S3() {
+    var l = SRC.split('\n'), rows = [];
+    for (var r = 0; r < 20; r++) { var row = ''; for (var c = 0; c < 16; c++) row += '0123456789abcdef.'.charAt((r * 3 + c * 5) % 17); rows.push('    ' + row); }
+    l.splice(10, 0, 'fn bench_sprite() {', '    sprite(r"""'); l.splice(12, 0, rows.join('\n'), '    """, 60);', '}');
+    var src = l.join('\n');
+    setText(src);
+    var st = lineStarts(src), pos = st[22] + 8, times = [];       // inside the 11th art row
+    var s3b = [];
+    for (var i = 0; i < N; i++) {
+      var p = pos, ch = 'abcdef'.charAt(i % 6); times.push(timed(function () { edit(p, p + 1, ch, p + 1, p + 1, 'type'); }));
+      s3b.push(tB(function () { bare.setRangeText(ch, p, p + 1, 'end'); }));
+    }
+    record('S3 inside a sprite', times, s3b);
+  }
+  async function S4() {
+    var l = SRC.split('\n'), block = l.slice(100, 300).join('\n') + '\n';
+    setText(SRC);
+    var st = lineStarts(SRC), pos = st[line(SRC, 0.6)], times = [];
+    var s4b = [];
+    for (var i = 0; i < N; i++) {
+      times.push(timed(function () { edit(pos, pos, block, pos + block.length, pos + block.length, 'cmd'); }));
+      edit(pos, pos + block.length, '', pos, pos, 'cmd'); ext.flush();       // remove it again (not timed)
+      s4b.push(tB(function () { bare.setRangeText(block, pos, pos, 'end'); }));
+      bare.setRangeText('', pos, pos + block.length, 'end'); void bare.offsetHeight;
+    }
+    record('S4 paste 200 lines', times, s4b);
+  }
+  async function S5() {
+    setText(SRC);
+    var st = lineStarts(SRC), a = st[100], b = st[600], ti = [], tu = [], tr = [], bi = [], bu = [], br = [], orig = SRC.slice(a, b), ind = orig.replace(/^(?=.)/gm, '    ');
+    function key(k, extra) { ta.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {}))); }
+    var hasUndo = typeof editor.undo === 'function';
+    for (var i = 0; i < N; i++) {
+      ta.focus(); ta.setSelectionRange(a, b);
+      ti.push(timed(function () { key('Tab'); }));
+      bi.push(tB(function () { bare.setRangeText(ind, a, b, 'select'); }));
+      if (hasUndo) {
+        tu.push(timed(function () { editor.undo(); })); bu.push(tB(function () { bare.setRangeText(orig, a, a + ind.length, 'select'); }));
+        tr.push(timed(function () { editor.redo(); })); br.push(tB(function () { bare.setRangeText(ind, a, a + orig.length, 'select'); }));
+        editor.undo(); ext.flush(); bare.setRangeText(orig, a, a + ind.length, 'select'); void bare.offsetHeight;
+      } else {                                       // no history yet: put the original lines back (not timed)
+        edit(a, ta.selectionEnd, orig, a, b, 'cmd'); ext.flush(); bare.setRangeText(orig, a, a + ind.length, 'select');
+      }
+    }
+    record('S5 Tab on 500 lines', ti, bi);
+    if (hasUndo) { record('undo after S5', tu, bu); record('redo after S5', tr, br); } else log('undo/redo rows: skipped (no history until step EB)');
+  }
+  function frame() { return new Promise(function (r) { var done = false; function fin() { if (!done) { done = true; r(); } } requestAnimationFrame(function () { setTimeout(fin, 0); }); setTimeout(fin, 120); }); } 
+  // Feature rows (4.E.6, 2.14): stats().featMs is the time the parts spent in the last edit and caret handlers. Each sample is
+  // one real frame: an edit through ext.apply(), then a frame so the rAF-driven caret handlers run, then featMs is read.
+  async function FEAT() {
+    setText(SRC);
+    var st = lineStarts(SRC), li = line(SRC, 0.6);
+    while (li < st.length - 1 && !/^ {4}\S.*;\s*$/.test(SRC.slice(st[li], lineEnd(SRC, st[li])))) li++;
+    var pos = lineEnd(SRC, st[li]), open = [], filt = [], sig = [], shown = 0, sigShown = 0, br = [], i;
+    ta.focus();
+    edit(pos, pos, '\n    ', pos + 5, pos + 5, 'newline'); ext.flush(); await frame();
+    var base = pos + 5;
+    // warm index (the editor rebuilds it lazily): identifier characters only, so the stale index is reused
+    edit(base, base, 'r', base + 1, base + 1, 'type'); await frame(); edit(base + 1, base + 1, 'e', base + 2, base + 2, 'type'); await frame();
+    edit(base, base + 2, '', base, base, 'cmd'); await frame(); await new Promise(function (r) { setTimeout(r, 900); });   // idle rebuild
+    for (i = 0; i < N; i++) {
+      edit(base, base, 'r', base + 1, base + 1, 'type'); await frame();
+      edit(base + 1, base + 1, 'e', base + 2, base + 2, 'type'); await frame();
+      open.push(editor.stats().featMs); if (document.querySelector('.ide-pop') && !document.querySelector('.ide-pop').hidden) shown++;
+      edit(base + 2, base + 2, 'c', base + 3, base + 3, 'type'); await frame();
+      filt.push(editor.stats().featMs);
+      edit(base, base + 3, '', base, base, 'cmd'); await frame();
+    }
+    var cold = [];                                  // the first popup after a structural edit pays one index rebuild (information)
+    for (i = 0; i < 10; i++) {
+      var U = '\nfn zq' + i + '() {}', b0 = base, b = base + U.length;     // a new declaration each sample, so every sample is a real rebuild
+      edit(b0, b0, U, b, b, 'cmd'); await frame();
+      edit(b, b, '(', b + 1, b + 1, 'type'); await frame(); edit(b, b + 1, '', b, b, 'cmd'); await frame();
+      edit(b, b, 'r', b + 1, b + 1, 'type'); await frame(); cold.push(editor.stats().featMs);     // the 1st character is where a rebuild used to hide
+      edit(b + 1, b + 1, 'e', b + 2, b + 2, 'type'); await frame(); cold.push(editor.stats().featMs);
+      edit(b, b + 2, '', b, b, 'cmd'); await frame();
+      edit(b0, b, '', b0, b0, 'cmd'); await frame();
+    }
+    // the first keystroke of a word with the index warm, and keystrokes where no popup can open (a comment, after digits):
+    // none of them may build the index (EC round 2); sampled on the very first character
+    var w1 = [], com = [], dig = [], bare = [];
+    for (i = 0; i < N; i++) {
+      edit(base, base, 'r', base + 1, base + 1, 'type'); await frame(); w1.push(editor.stats().featMs);
+      edit(base, base + 1, '', base, base, 'cmd'); await frame();
+      edit(base, base, '// ', base + 3, base + 3, 'type'); await frame();
+      edit(base + 3, base + 3, 'w', base + 4, base + 4, 'type'); await frame(); com.push(editor.stats().featMs);
+      edit(base + 4, base + 4, 'o', base + 5, base + 5, 'type'); await frame(); com.push(editor.stats().featMs);
+      edit(base, base + 5, '', base, base, 'cmd'); await frame();
+      edit(base, base, '4', base + 1, base + 1, 'type'); await frame();
+      edit(base + 1, base + 1, 'r', base + 2, base + 2, 'type'); await frame(); dig.push(editor.stats().featMs);
+      edit(base, base + 2, '', base, base, 'cmd'); await frame();
+    }
+    // paired baseline (11.2 item 1): the same one-character edit in a bare textarea holding the same text, no editor
+    var bt = document.createElement('textarea'); bt.value = SRC; bt.style.cssText = 'position:absolute;left:-9999px;width:600px;height:200px'; document.body.appendChild(bt);
+    for (i = 0; i < N; i++) { var t0 = performance.now(); bt.setRangeText('x', pos, pos, 'end'); void bt.offsetHeight; bare.push(performance.now() - t0); }
+    document.body.removeChild(bt);
+    var sigBox = 0, sigCover = 0, sbW = 0, viewDiff = 0, sbStyle = document.createElement('style');
+    sbStyle.textContent = '.ed-in::-webkit-scrollbar{width:15px;height:15px}';      // a classic scrollbar, as on Windows and Linux
+    document.head.appendChild(sbStyle);
+    for (i = 0; i < N; i++) {
+      edit(base, base, 'rect(1, ', base + 8, base + 8, 'type'); await frame();
+      sig.push(editor.stats().featMs); var c = document.querySelector('.ide-card'); if (c && !c.hidden) sigShown++;
+      if (c && !c.hidden) {                          // R5: the card must sit above the caret line, whatever the scrollbars (bounding boxes)
+        var cr = ext.caretRect(base + 8), tr = ta.getBoundingClientRect();
+        if (cr.y >= 96) { sigBox++; sbW = Math.max(sbW, ta.offsetHeight - ta.clientHeight); if (ext.view.clientHeight !== ta.offsetHeight) viewDiff++; if (c.getBoundingClientRect().bottom > tr.top + cr.y + 1) sigCover++; }
+      }
+      edit(base, base + 8, '', base, base, 'cmd'); await frame();
+    }
+    record('suggest cold-index (info)', cold);
+    record('suggest 1st char of a word', w1); record('suggest in a // comment', com); record('suggest after digits', dig);
+    record('baseline bare textarea (info)', bare);
+    record('suggest open (2nd char)', open); record('suggest refilter (3rd char)', filt);
+    log('   popup visible after the 2nd character in ' + shown + ' of ' + N + ' samples; signature card visible in ' + sigShown + ' of ' + N);
+    record('signature on typing (', sig);
+    document.head.removeChild(sbStyle);
+    if (!sigBox) log('   skipped: signature card above the caret line (no card with 96 px above the caret: on coarse pointers the signature lives in the strip)');
+    else log((sigCover === 0 && sbW > 0 && !viewDiff ? '   ok  ' : '   BAD ') + 'signature card above the caret line: ' + sigCover + ' of ' + sigBox + ' checked samples overlap it; horizontal scrollbar height ' + sbW + ' px (must be > 0); ta.offsetHeight differs from .ed-view clientHeight in ' + viewDiff + ' samples');
+    // bracket matching per caret move: put the caret just after every Nth opening bracket
+    var offs = [], o = 0, text = ext.ta.value;
+    while (offs.length < N && (o = text.indexOf('(', o + 7)) >= 0) offs.push(o + 1);
+    for (i = 0; i < offs.length; i++) { ta.setSelectionRange(offs[i], offs[i]); await frame(); br.push(editor.stats().featMs); }
+    record('bracket match per caret move', br);
+    var ix = [], t0;
+    for (i = 0; i < 20; i++) { var src = SRC + '\n// ' + i; t0 = performance.now(); EP.Sym.index(src); ix.push(performance.now() - t0); }
+    record('index rebuild (node-style cold)', ix);
+  }
+  // Go to picker rows (4.E.7, 2.14): open <= 5 ms (warm index), filter <= 1 ms per keystroke. The real key opens it; the filter is the
+  // input event a typed character fires. 'open after an edit' pays the index rebuild; the first open pays the DOM build (both information).
+  async function GOTO() {
+    if (!EP.Nav || !EP.Nav.openPicker) { log('goto rows: skipped (no picker)'); return; }
+    setText(SRC); ta.focus();
+    var st = lineStarts(SRC), li = line(SRC, 0.6), pos = lineEnd(SRC, st[li]), open = [], filt = [], cold = [], after = [], i, k;
+    function key(el, k2, x) { el.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k2, bubbles: true, cancelable: true }, x || {}))); }
+    function openIt() { var t0 = performance.now(); key(ta, 'o', { ctrlKey: true, shiftKey: true }); void document.getElementById('ed').offsetHeight; return performance.now() - t0; }
+    function closeIt() { key(document.querySelector('.ide-pick-in'), 'Escape'); }
+    cold.push(openIt()); closeIt();
+    for (i = 0; i < N; i++) { open.push(openIt()); closeIt(); await frame(); }
+    for (i = 0; i < 10; i++) {                       // a text change since the last index: the open rebuilds it
+      edit(pos, pos, 'x', pos + 1, pos + 1, 'type'); ext.flush(); await frame();
+      after.push(openIt()); closeIt(); edit(pos, pos + 1, '', pos, pos, 'cmd'); ext.flush(); await frame();
+    }
+    openIt();
+    var inp = document.querySelector('.ide-pick-in'), qs = ['t', 'ti', 'tic', 'tick', 'u', 'up', 'upd', 'upda', 'update', 'dr', 'draw', 'zz', ''];
+    for (k = 0; k < 4; k++) qs.forEach(function (q) {
+      var t0 = performance.now(); inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); void document.getElementById('ed').offsetHeight; filt.push(performance.now() - t0);
+    });
+    closeIt();
+    // the page's own cost of any style change plus a forced layout of this document (a paired baseline, 11.2 item 1): the rows
+    // 'goto open' and 'goto filter' are the editor increment (sample minus the median floor); the absolute numbers are information
+    var fl = [], probe = document.createElement('div'); document.body.appendChild(probe);
+    for (i = 0; i < 20; i++) { var f0 = performance.now(); probe.style.height = (i + 1) + 'px'; void document.getElementById('ed').offsetHeight; fl.push(performance.now() - f0); }
+    document.body.removeChild(probe);
+    var floor = fl.slice().sort(function (a, b) { return a - b; })[fl.length >> 1];
+    function inc(a) { return a.map(function (v) { return Math.max(0, v - floor); }); }
+    record('goto open', inc(open)); record('goto filter', inc(filt));
+    record('goto open, absolute (info)', open); record('goto filter, absolute (info)', filt);
+    record('goto open, 1st (info)', cold); record('goto open after an edit (info)', after); record('style-flip floor (info)', fl);
+  }
+  // Find rows (4.E.9, 2.14): literal <= 3 ms and regex <= 8 ms on HOMEFIRE, at most 100 boxes drawn. The sample is what the editor's
+  // find part costs inside the frame its input event schedules: a rAF registered before the event marks the frame start, one
+  // registered after it (so it runs after the find tick) forces the layout and ends the sample. The style-flip floor is subtracted
+  // like the go to rows (the absolute numbers print as information).
+  async function FIND() {
+    if (!EP.Find || !EP.Find.openBar) { log('find rows: skipped (no find part)'); return; }
+    setText(SRC); ta.focus();
+    var st = lineStarts(SRC), li = line(SRC, 0.6), pos = lineEnd(SRC, st[li]);
+    ta.setSelectionRange(pos, pos); ext.reveal(pos); await frame();
+    EP.Find.openBar(false); await frame();
+    var inp = document.querySelector('.ide-find-in'), ed = document.getElementById('ed');
+    function cost(fn) { return new Promise(function (res) { var t0 = 0; requestAnimationFrame(function () { t0 = performance.now(); }); fn(); requestAnimationFrame(function () { void ed.offsetHeight; res(performance.now() - t0); }); setTimeout(function () { void ed.offsetHeight; res(performance.now() - (t0 || performance.now())); }, 150); }); }      // the timer answers when the tab is hidden and has no frames
+    var ticks = [];
+    function typeQ(q) { return cost(function () { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }).then(function (v) { ticks.push(EP.Find.lastTickMs || 0); return v; }); }
+    var lit = [], re = [], k, boxes = 0, count = '';
+    var ql = ['r', 're', 'rec', 'rect', 'ra', 'ran', 'rand', 'x', 'xy', 'spr', 'spri', 'sprit'], qr = ['\\brect\\(\\w', '\\b(?:rect|line)\\(\\w+', '(\\w+)\\(\\d+', '^\\s*let \\w+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)'];
+    for (k = 0; k < 4; k++) for (var i = 0; i < ql.length; i++) lit.push(await typeQ(ql[i]));
+    boxes = document.querySelectorAll('.ide-find-box:not([hidden])').length; count = document.querySelector('.ide-find-count').textContent;
+    var litBoxes = boxes, litCount = count;
+    document.querySelector('[aria-label="Regular expression"]').click(); await frame();
+    for (k = 0; k < 4; k++) for (i = 0; i < qr.length; i++) re.push(await typeQ(qr[i]));
+    await new Promise(function (r) { setTimeout(r, 300); });          // the regex runs in a worker: let the last result arrive before counting
+    boxes = document.querySelectorAll('.ide-find-box:not([hidden])').length; count = document.querySelector('.ide-find-count').textContent;
+    var fl = [], probe = document.createElement('div'); document.body.appendChild(probe);
+    for (i = 0; i < 20; i++) { var f0 = performance.now(); probe.style.height = (i + 1) + 'px'; void ed.offsetHeight; fl.push(performance.now() - f0); }
+    document.body.removeChild(probe);
+    // every query lands the selection on a different match, so the browser scrolls the textarea and lays it out (a bare scrollTop write
+    // plus a forced layout costs 6-9 ms at 4,020 lines whatever the editor does); that scroll-jump floor is the baseline for these rows
+    var sj = [], tops = [0.1, 0.55, 0.3, 0.8];
+    for (i = 0; i < 20; i++) { var j0 = performance.now(); ta.scrollTop = Math.floor(ta.scrollHeight * tops[i % 4]); void ed.offsetHeight; sj.push(performance.now() - j0); }
+    var floor = sj.slice().sort(function (a, b) { return a - b; })[sj.length >> 1];
+    function inc(a) { return a.map(function (v) { return Math.max(0, v - floor); }); }
+    log('   find baseline: bare scroll jump + layout median ' + floor.toFixed(2) + ' ms (style-flip floor ' + fl.slice().sort(function (a, b) { return a - b; })[fl.length >> 1].toFixed(2) + ' ms)');
+    record('find literal', inc(lit)); record('find regex', inc(re));
+    record('find tick self time (info)', ticks);
+    record('find literal, absolute (info)', lit); record('find regex, absolute (info)', re);
+    log('   find: boxes drawn ' + litBoxes + ' (literal, last query) / ' + boxes + ' (regex, last query; cap 100); count text "' + litCount + '" / "' + count + '"');
+    EP.Find.job && (function () {                    // the engine alone, sliced at the page's 6 ms budget (information)
+      var j = EP.Find.job(SRC, '\\b(?:rect|line)\\(\\w+', { re: true }), n = 0, t0 = performance.now(), worst = 0, a;
+      do { a = performance.now(); var d = j.run(6); worst = Math.max(worst, performance.now() - a); n++; } while (!d);
+      log('   find regex engine alone: ' + n + ' slice(s), worst slice ' + worst.toFixed(2) + ' ms, total ' + (performance.now() - t0).toFixed(2) + ' ms, ' + j.res.matches.length + ' matches');
+    })();
+    document.querySelector('[aria-label="Regular expression"]').click();
+    inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await frame();
+  }
+  // Docs rows (4.E.10, 2.14). 'Docs first open' = the stamp check, the nav and the parse and render of the first page (the console
+  // page), through EP.Md.viewer() on a fresh host, plus a forced layout. 'Docs page switch' opens every page once (a first visit:
+  // parse and render) and prints the average and the worst; a second sweep re-renders from the cached ASTs.
+  async function DOCS() {
+    if (!(EP.Md && EP.Md.viewer && EP.DOCS && EP.DOCS.pages)) { log('docs rows: skipped (ide_md.js or ide_docs_data.js missing or not the whole guide)'); return; }
+    var host = document.createElement('div'); document.body.appendChild(host);
+    var opts = { highlight: EP.Lex.lexBlock, log: function (m) { log(m); } };
+    var runs = [], v = null;
+    for (var i = 0; i < 6; i++) {
+      while (host.firstChild) host.removeChild(host.firstChild);
+      var t0 = performance.now();
+      v = EP.Md.viewer(host, document, EP.DOCS, opts); void host.offsetHeight;
+      runs.push(performance.now() - t0);
+    }
+    log(pad('Docs first open', 28) + ' first ' + runs[0].toFixed(1) + ' ms (budget 50 ' + (runs[0] <= 50 ? 'ok' : 'OVER') + '); later builds ' + runs.slice(1).map(function (x) { return x.toFixed(1); }).join(' / ') + ' ms; ' + EP.DOCS.pages.length + ' pages, version ' + EP.DOCS.version);
+    results['docs first open'] = { first: runs[0] };
+    var sw = [], again = [];
+    EP.DOCS.pages.forEach(function (p) { var t1 = performance.now(); v.open(p.path); void host.offsetHeight; sw.push([performance.now() - t1, p.path]); });
+    EP.DOCS.pages.forEach(function (p) { var t2 = performance.now(); v.open(p.path); void host.offsetHeight; again.push(performance.now() - t2); });
+    var sum = sw.reduce(function (a, x) { return a + x[0]; }, 0), worst = sw.slice().sort(function (a, b) { return b[0] - a[0]; })[0];
+    var avg2 = again.reduce(function (a, x) { return a + x; }, 0) / again.length;
+    log(pad('Docs page switch', 28) + ' first visits: average ' + (sum / sw.length).toFixed(1) + ' ms, worst ' + worst[0].toFixed(1) + ' ms (' + worst[1] + '); budget 30 ' + (worst[0] <= 30 ? 'ok' : 'OVER') + '; cached revisits average ' + avg2.toFixed(1) + ' ms');
+    results['docs page switch'] = { avg: sum / sw.length, worst: worst[0] };
+    document.body.removeChild(host);
+  }
+  async function cartSwitch() {
+    // 2.14: full text to full text, both ways, no common prefix/suffix, so removal AND insertion are timed
+    var other = BIGMODE ? cartSource('last_ember') : standIn(cartSource('last_ember'));
+    other = '// other cart\n' + other.split('\n').reverse().join('\n') + '\n// end';
+    function sw(text) {
+      var t0 = performance.now(); if (editor.setBuffer) editor.setBuffer('bench:' + Math.random(), text); else editor.setValue(text); ext.flush(); void document.getElementById('ed').offsetHeight;
+      var ms = performance.now() - t0, st = editor.stats ? editor.stats() : {};
+      return { ms: ms, dom: st && typeof st.domMs === 'number' ? st.domMs : ms, st: st };
+    }
+    sw(other);
+    var a = sw(SRC), b = sw(other), c = sw(SRC), worst = Math.max(a.dom, b.dom, c.dom);
+    log(pad('full render (cart switch)', 28) + ' worst domMs ' + worst.toFixed(1) + ' ms (in ' + a.dom.toFixed(1) + ', out ' + b.dom.toFixed(1) + ', in ' + c.dom.toFixed(1) + '; budget 80 on HOMEFIRE' + (BIGMODE && worst > 80 ? ', OVER' : '') + '); wall ' + a.ms.toFixed(1) + ' ms; stats ' + JSON.stringify(a.st));
+    results.cartSwitch = { ms: a.ms, stats: a.st, worstDom: worst };
+    // 11.2 item 1: pin an opener at line 5 (as S2 does), then time the edit that appends the closer at the end of the buffer,
+    // against a paired bare-textarea baseline (the same edit through setRangeText + offsetHeight)
+    var ls = SRC.split('\n'); ls.splice(5, 0, '/* far opener');
+    var open = ls.join('\n'); sw(open);
+    var tail = ext.ta.value.length, ed = [], ba = [];
+    for (var k = 0; k < 8; k++) {
+      var t0 = performance.now(); ext.apply(tail, tail, '\n*/'); ext.flush(); void document.getElementById('ed').offsetHeight; ed.push(performance.now() - t0);
+      var u0 = performance.now(); bare.setRangeText('\n*/', bare.value.length, bare.value.length, 'end'); void bare.offsetHeight; ba.push(performance.now() - u0);
+      var u = ext.ta.value.length; ext.apply(u - 3, u, ''); ext.flush(); bare.setRangeText('', bare.value.length - 3, bare.value.length, 'end'); tail = ext.ta.value.length;
+    }
+    ed.sort(function (x, y) { return x - y; }); ba.sort(function (x, y) { return x - y; });
+    log(pad('far closer flip (info)', 28) + ' append closer: editor p95 ' + ed[ed.length - 1].toFixed(1) + ' ms, bare p95 ' + ba[ba.length - 1].toFixed(1) + ' ms, increment ' + (ed[ed.length - 1] - ba[ba.length - 1]).toFixed(1) + ' ms (info)');
+    sw(SRC);
+  }
+  function geometry() {
+    if (ta.value !== SRC) { setText(SRC); ext.flush(); }          // earlier rows leave their last edit in the buffer: measure the cart itself
+    var pre = document.querySelector('.ed-hl'), cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight) || 20;
+    var lines = SRC.split('\n').length;
+    log('geometry: pre height ' + (pre ? pre.offsetHeight : '?') + ' px vs lines x line-height + 16 = ' + (lines * lh + 16) + ' px; document scrollWidth ' + document.documentElement.scrollWidth + ' vs innerWidth ' + innerWidth);
+  }
+  // Regression rows (round 4, rulings R3 R4 and the find triage; ?rows=regress). Each check prints ok / BAD, run twice:
+  // with the page's Web Worker and with window.Worker made to throw (the page-thread fallback behind the widened guard).
+  async function REGRESS() {
+    if (!EP.Find || !EP.Find.openBar) { log('regress rows: skipped (no find part)'); return; }
+    var RealW = window.Worker, bad = 0, total = 0;
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function chk(ok, what) { total++; if (!ok) bad++; log((ok ? '   ok  ' : '   BAD ') + what); }
+    var bar = null, inp, rep, cnt;
+    function el(l) { return Array.prototype.find.call(bar.querySelectorAll('button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === l; }); }
+    function setQ(v) { inp.value = v; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    async function until(fn, ms) { for (var t = 0; t < ms; t += 25) { if (fn()) return true; await sleep(25); } return fn(); }
+    function esc() { inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }
+    var line1 = 'a,'.repeat(300), cheap = []; for (var ci = 0; ci < 200; ci++) cheap.push('a,'.repeat(20));
+    var adv = [line1, line1].concat(cheap, ['let x = rect(1, 2);', 'let y = rect(3, 4);']).join('\n') + '\n';      // two long lines make the page-thread job slower than SYNC_MS, the cheap ones keep it well under the deadline
+    var modes = ['worker', 'no worker'];
+    var noteOne = {}, countA = {};
+    for (var mi = 0; mi < modes.length; mi++) {
+      var mode = modes[mi], tag = '[' + mode + '] ';
+      window.Worker = mode === 'worker' ? RealW : function () { throw new Error('SecurityError'); };
+      EP.Find.resetWorker();
+      setText(adv); ta.focus(); await frame();
+      EP.Find.openBar(false); bar = document.querySelector('.ide-find'); inp = bar.querySelector('.ide-find-in'); rep = bar.querySelectorAll('.ide-find-in')[1]; cnt = bar.querySelector('.ide-find-count');
+      var re = el('Regular expression'); if (re.getAttribute('aria-pressed') !== 'true') re.click();
+      setQ('rect\\('); await until(function () { return /of 2|2 found/.test(cnt.textContent); }, 1500); countA[mode] = cnt.textContent;
+      chk(/of 2|2 found/.test(cnt.textContent), tag + 'ordinary regex finds 2 matches (' + cnt.textContent + ')');
+      // a runaway pattern: cut at the deadline (worker) or refused (page thread); the page never freezes
+      var gap = 0, last = performance.now(), run = true, mc = new MessageChannel();
+      mc.port1.onmessage = function () { var n = performance.now(); gap = Math.max(gap, n - last); last = n; if (run) mc.port2.postMessage(0); }; mc.port2.postMessage(0);      // a message-channel ping: its lateness is main-thread blocking, and unlike a timer it is not throttled in a background tab
+      setQ('.*,.*,.*zq'); await until(function () { return /slow/.test(cnt.textContent); }, 2500); await sleep(100); run = false; mc.port1.close();
+      chk(mode === 'worker' ? cnt.textContent === 'regex too slow: simplify it' : /no Web Worker here/.test(cnt.textContent), tag + 'runaway regex: ' + cnt.textContent + '; longest main-thread stall ' + Math.round(gap) + ' ms');
+      chk(gap < 100, tag + 'the page stayed responsive during the runaway search');
+      // R4: a Replace all pressed while 'searching' dies with Esc, a seeded reopen and another query
+      rep.value = 'ZZ'; rep.dispatchEvent(new Event('input', { bubbles: true }));
+      var slowQ = mode === 'worker' ? '.*,.*,.*' : '.*,.*';        // the page-thread guard refuses three .* runs: use two there so a replace really is pending
+      setQ(slowQ + 'zr'); el('Replace all').click(); var pend = cnt.textContent;
+      chk(pend === 'searching', tag + 'R4 the Replace all is genuinely pending (' + pend + ')');
+      esc(); await sleep(30);
+      var a = adv.indexOf('rect'); ta.setSelectionRange(a, a + 4); EP.Find.openBar(false);
+      await until(function () { return /of 2|2 found/.test(cnt.textContent); }, 1500); await sleep(300);
+      chk(ta.value === adv, tag + 'R4 Esc then a seeded reopen: text unchanged (pending note was "' + pend + '")');
+      // R4: the same with a buffer switch (cart switch) instead of Esc
+      setQ(slowQ + 'zs'); el('Replace all').click(); var pend2 = cnt.textContent;
+      chk(pend2 === 'searching', tag + 'R4 the second Replace all is genuinely pending (' + pend2 + ')');
+      editor.setBuffer('bench', adv); ext.flush();
+      ta.setSelectionRange(a, a + 4); EP.Find.openBar(false); await sleep(500);          // seeded by the selection only: no input event clears the want
+      chk(ta.value === adv, tag + 'R4 buffer switch then a seeded reopen (no new query): text unchanged');
+      // a Replace all that nobody cancels still runs when the job lands
+      setQ('rec(t)\\('); rep.value = 'RECT($1,'; rep.dispatchEvent(new Event('input', { bubbles: true })); el('Replace all').click();
+      await until(function () { return ta.value !== adv; }, 1500); await sleep(100);
+      chk(ta.value.indexOf('RECT(t,1, 2)') >= 0 && cnt.textContent === 'Replaced 2', tag + 'a pending Replace all runs once the job lands: ' + cnt.textContent);
+      // Replace (one) in regex mode: same note on both paths
+      setText(adv); EP.Find.openBar(false); setQ('rec(t)\\('); rep.value = '$1'; rep.dispatchEvent(new Event('input', { bubbles: true }));
+      await until(function () { return /of 2|2 found/.test(cnt.textContent); }, 1500);
+      await until(function () { return ta.selectionEnd > ta.selectionStart; }, 4000); el('Replace').click();      // the first match is already selected: one press replaces it
+      await until(function () { return /^Replaced 1, /.test(cnt.textContent); }, 4000);
+      noteOne[mode] = cnt.textContent;
+      chk(/^Replaced 1, 1 left$/.test(cnt.textContent), tag + 'Replace one note: ' + cnt.textContent);
+      // a find jump shows the whole match when it fits
+      var far = 'x'.repeat(300) + ' needle_here tail\ny\n'; setText(far); EP.Find.openBar(false);
+      var rg = el('Regular expression'); if (rg.getAttribute('aria-pressed') === 'true') rg.click();
+      ta.setSelectionRange(0, 0); setQ('needle_here'); await until(function () { return /1 of 1/.test(cnt.textContent); }, 1500); await sleep(150);
+      var o1 = far.indexOf('needle_here'), r0 = ext.caretRect(o1), r1 = ext.caretRect(o1 + 11);
+      chk(r0.x >= 0 && r1.x <= ta.clientWidth, tag + 'find jump reveals the match end: x ' + Math.round(r0.x) + '..' + Math.round(r1.x) + ' of ' + ta.clientWidth);
+      EP.Find.closeBar(false);
+    }
+    window.Worker = RealW; EP.Find.resetWorker();
+    chk(countA['worker'] === countA['no worker'] && noteOne['worker'] === noteOne['no worker'], 'same count text and Replace note on both paths');
+    log((bad ? 'BAD ' : 'ok  ') + 'regress: ' + (total - bad) + ' of ' + total + ' checks passed');
+  }
+
+  async function runAll(only) {
+    out.textContent = '';
+    log('cart ' + CART + ', ' + SRC.split('\n').length + ' lines, ' + SRC.length + ' chars' + (BIGMODE ? ' (stand-in)' : '') + ', viewport ' + innerWidth + ' px, ' + navigator.userAgent);
+    if (Q.get('rows') === 'regress') { await REGRESS(); log('done'); window.__bench = results; document.title = 'bench done'; return; }
+    if (Q.get('rows') === 'feat') { await FEAT(); geometry(); log('done'); window.__bench = results; document.title = 'bench done'; return; }   // ?rows=feat: only the suggestion / signature rows (R5 box check)
+    if (Q.get('rows') === 'find') { await FIND(); await DOCS(); log('done'); window.__bench = results; document.title = 'bench done'; return; }   // ?rows=find: only the find and docs rows
+    await cartSwitch();
+    await S1();
+    if (!only) { await S2(); await S3(); await S4(); log('(S5 running)'); await S5(); }
+    if (document.hidden) log('note: the pane is hidden (rAF stalls); feature rows FEAT, GOTO, FIND and DOCS skipped');
+    else {
+      if (EP.Assist) await FEAT();
+      if (EP.Nav && EP.Nav.openPicker) await GOTO();
+      await FIND();
+      await DOCS();
+    }
+    geometry();
+    log('done');
+    window.__bench = results;
+    document.title = 'bench done';
+  }
+
+  async function boot() {
+    // the page order of 2.13.1: files that later steps add are loaded only when present
+    for (var f of ['ide_history.js']) { if (await present('../' + f)) await loadScript('../' + f); }
+    await loadScript('../editor.js');
+    for (var g of ['ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_md.js', 'ide_docs_data.js']) { if (await present('../' + g)) await loadScript('../' + g); }
+    var useMock = Q.get('mock') === '1';
+    try { await loadScript(useMock ? 'mock_console.js' : '../ember_console.js'); }
+    catch (e) { await loadScript('../ember_console_js.js'); }
+    var factory = window.createEmberConsole || window.createEmberConsoleJS;
+    M = await factory();
+    CART = Q.get('cart') || 'last_ember';
+    SRC = cartSource(CART);
+    BIGMODE = Q.get('big') === '1';
+    if (CART === 'homefire' && SRC.split('\n').length < 3000) BIGMODE = true;
+    if (BIGMODE) SRC = standIn(cartSource('last_ember'));
+    document.getElementById('cartSel').value = CART; document.getElementById('bigBox').checked = BIGMODE;
+    editor = EP.Editor.create(document.getElementById('ed'), { onChange: function () {}, onCompileNow: function () {}, onReset: function () {}, onEscape: function () {} });
+    ext = editor.ext; ta = ext.ta;
+    if (Q.get('parts') !== '0' && EP.IDE && EP.IDE.attach) EP.IDE.attach(editor, { onNavigate: function () {}, openDocs: function () {}, log: log });
+    if (editor.setBuffer) editor.setBuffer('bench', SRC); else editor.setValue(SRC);
+    ext.flush(); mkBare(); bare.value = SRC;
+    info.textContent = 'lines ' + SRC.split('\n').length;
+    document.getElementById('run').onclick = function () { runAll(false).catch(function (e) { log('ERROR ' + (e && e.stack || e)); }); };
+    document.getElementById('runS1').onclick = function () { runAll(true); };
+    document.getElementById('cartSel').onchange = function () { Q.set('cart', this.value); location.search = Q.toString(); };
+    document.getElementById('bigBox').onchange = function () { Q.set('big', this.checked ? '1' : '0'); location.search = Q.toString(); };
+    out.textContent = 'ready: press Run S1-S5 (or add ?auto=1)';
+    if (Q.get('auto') === '1') runAll(false);
+  }
+  window.addEventListener('unhandledrejection', function (e) { log('FAILED: ' + String((e.reason && e.reason.stack) || e.reason)); });
+  window.addEventListener('error', function (e) { log('ERROR: ' + e.message + ' at ' + e.filename + ':' + e.lineno); });
+  boot().catch(function (e) { out.textContent = 'bench failed to start: ' + String((e && e.stack) || e); });
+})();
+</script>
+</body>
+</html>
