@@ -129,7 +129,7 @@ not use Nintendo or Game Boy names or logos.
 | Palette, font, sprites | experience prototype palette (VOID..TIDE), 3x5 font (ASCII 32..126), hex-art sprites | validated renders; the cart uses them |
 | Audio | event queue of 5 x int32 records, 32 per call, waves square/pulse25/triangle/saw/noise | fits 4-arg natives (`voice` + `tone`); simple WebAudio synth |
 | RNG | xorshift32, reseeded from the host seed at every cold start | deterministic tests, varied play in the page |
-| Saves | 8 int32 slots, hi-score in slot 0, persisted per cart in localStorage | survives reloads and edits |
+| Saves | 64 int32 slots per cart (plan_CART2_LIFESIM 2.1), hi-score in slot 0, persisted per cart in localStorage, which belongs to one address (origin). The Saves panel moves them as save files (4.B.14) | saves survive reloads, edits and cart switches, and a save file carries them to another address or browser |
 | Cart delivery | carts embedded into the module at build time; page reads them with `ec_cart_*` | one shipped file, no fetch, and the ABI test checks exactly the text the page runs |
 | Page tech | classic scripts, no external JS, Google Fonts stylesheet only, textarea + overlay editor | works from `python3 -m http.server`, offline (with font fallbacks) and as an artifact |
 | Renderer | one-pass WebGL1 shader + Canvas2D fallback with a CSS scanline overlay | robust; no framebuffer objects to manage |
@@ -149,7 +149,7 @@ not use Nintendo or Game Boy names or logos.
 | Palette entries | 16 |
 | Sprite bank | 64 slots (`id` 0..63), each up to 32 x 32 |
 | Audio events | at most 32 per call window (one `ec_tick`, `ec_load` or `ec_reset`) |
-| Save slots | 8 x int32 |
+| Save slots | 64 x int32 (plan_CART2_LIFESIM 2.1) |
 | Source size cap | 262,144 bytes (UTF-8) |
 | Globals block cap | 1,048,576 bytes |
 | Tick budget (`@on_tick`) | 1,000,000 units |
@@ -369,14 +369,20 @@ cart switch, keep-state off), so each run deals different hazards.
 
 ### 2.10 Saves and hi-score persistence (pinned)
 
-8 x int32 slots at `ec_saves()` (stable address; JS reads and writes them through `M.HEAP32[(p >> 2) + slot]`).
+64 x int32 slots at `ec_saves()` (stable address; JS reads and writes them through `M.HEAP32[(p >> 2) + slot]`).
 `save()` clamps to int32 and sets a dirty flag; `ec_saves_dirty()` returns 1 once after any `save()`, then 0.
 Cold starts do **not** clear the slots. Convention for carts: **slot 0 = best score**, read in `@entry` with
 `load(0)`, written with `save(0, best)` when beaten.
-Page side: localStorage key `ember-pocket:v1:saves:<cartId>` holds a JSON array of 8 integers. The page
+Page side: localStorage key `ember-pocket:v1:saves:<cartId>` holds a JSON array of up to `ec_save_count()` integers (64; plan_CART2_LIFESIM 2.3; the page never shrinks it). The page
 writes them into the slots **before** the cart's first cold load and before every cart switch, and
 persists them whenever `ec_saves_dirty()` returns 1 (checked after every tick, load and reset). Storage
 is wrapped in try/catch with an in-memory fallback; without storage the best score lasts for the session.
+
+**Per address.** localStorage belongs to one origin (scheme, host and port). So `http://localhost:8766`,
+`http://localhost:8767`, `http://127.0.0.1:8766`, the deployed site, each preview link and the artifact each keep
+their own saves. The page writes slots into the module only before a cold start: boot, cart switch, reboot, and the
+4.B.14 restart (`writeSaves`, then `ec_reset`). Moving saves between addresses is the save file's job (4.B.14).
+User report 2026-12-08: a HOMEFIRE house "lost" after the page moved to a new port; most likely still at the old address.
 
 ### 2.11 Log (trace)
 
@@ -789,32 +795,23 @@ last_ember seed=12648430 input=std tick=3600 fnv=xxxxxxxx
 hello seed=12648430 input=hello tick=120 fnv=xxxxxxxx
 ```
 
-If the file is absent, the tests check determinism only (two runs equal) and print
-`golden: absent (determinism checked only)`. Once present, any mismatch fails and prints the new values.
-Native and node runs compare against the same file, which proves native == WASM.
+**As built (since integration).** The golden file is required. With it absent, `console_headless_test` prints
+`golden absent (<path>): run --write-golden to create it` and exits 1, and `console_abi_test.cjs` fails the same
+way; neither test falls back to a determinism-only run. Any mismatch fails and prints the new values. Native and
+node runs compare against the same file, which proves native == WASM.
 
-**Cart mode (pinned; the same rule in `console_headless_test` and `console_abi_test.cjs`).** The golden file
-also marks whether the carts are final:
-
-| Condition | Mode | Gating carts (sections 3-7 of 5.1, the `std`/`hello` runs of 5.3) | C's live carts |
-|---|---|---|---|
-| `--write-golden` given | `live` | the embedded live carts (`ec_cart_src_*`), strictly | gate |
-| golden file present | `live` | the embedded live carts | gate |
-| golden file absent (wave 1) | `frozen` | `console/tests/fixtures/proto_last_ember.ember` and `proto_hello.ember`, read from `<REPO>` and loaded through `ec_src_buffer`/`ec_load` | run sections 3, 4 and 6 (5.3: load + `std` run) **for information only**: each failed check prints `LIVE (info): <check>: <detail>` and never fails the test |
-
-- The test prints its mode first: `carts: frozen (golden absent; live carts are informational)` or
-  `carts: live`. In `frozen` mode, missing fixtures fail with
-  `frozen fixtures missing and golden absent: run --write-golden at integration`.
+- The test prints `carts: live` (or `carts: live (homefire: info until golden)` before the golden had a
+  `homefire` line). The embedded live carts (`ec_cart_src_*`) always gate; HOMEFIRE gates once the golden has a
+  `homefire` line or `--write-golden` is given (CART2 2.7).
 - `--golden PATH` (both tests; default `<REPO>/console/tests/golden.txt`) selects the file that is read, or
   written by `--write-golden`. `--write-golden` never compares; it writes the file only if every gated
   section passed, and exits non-zero otherwise.
-- **Group A never creates `console/tests/golden.txt`.** A exercises the writer only with a `--golden` path
-  outside the repo (4.A.5). The file appears at integration (section 6 step 3), which switches every later run
-  to `live` mode, so **the final tests compile and run the shipped game source**.
-- The frozen copies are verbatim copies of `SCRATCH_E/last_ember.ember` and `SCRATCH_E/hello.ember` (A copies
-  them; `cmp` must report no difference). Both compile with zero records in the plan's pipeline and the `std`
-  run on the first was validated while writing this spec (header). Integration deletes them after writing the
-  golden (section 6 step 3), because the prototype HUD breaks 1.3.
+
+**Wave 1 only (removed at integration).** While the golden file was absent, the tests ran in a `frozen` cart
+mode: they gated on verbatim copies of the prototype carts (`console/tests/fixtures/proto_last_ember.ember` and
+`proto_hello.ember`) and ran the live carts for information only, printing `LIVE (info): <check>: <detail>`.
+Group A never created `console/tests/golden.txt`; integration wrote it (section 6 step 3), deleted the frozen
+copies and the frozen mode with them, so **the final tests compile and run the shipped game source**.
 
 ---
 
@@ -1190,7 +1187,7 @@ original pinned body; the committed script is the reference for the stamp lines.
   it).
 - Classic scripts only (no ES modules), each an IIFE attaching to `window.EP`. JS files are **ASCII-only**
   (write non-ASCII text such as `·` as escapes). Script tags at the end of `<body>` in this order:
-  `render.js`, `audio.js`, `editor.js`, `app.js`. `app.js` loads the module (4.B.2).
+  `render.js`, `audio.js`, `editor.js`, `saves.js` (right before `app.js`), `app.js`. `app.js` loads the module (4.B.2).
 - Colours are CSS custom properties, in exactly four blocks of `console.css`:
   1. `:root { color-scheme: light; <every light token> }`;
   2. `@media (prefers-color-scheme: dark) { :root { color-scheme: dark; <every dark token> } }`;
@@ -1206,7 +1203,10 @@ original pinned body; the committed script is the reference for the stamp lines.
   `.pal-15`, the FLAME gutter dot and amber trap triangle of 4.B.8, the red/amber status chips of 4.B.9),
   black or white with alpha (shadows, the 18% scanlines of 4.B.5, "12% darker" pressed states via
   `filter: brightness(0.88)` or a black overlay), and `transparent`.
-- No `alert`, `confirm`, `prompt`, `window.open` or downloads. Confirmations are in-page popovers.
+- No `alert`, `confirm`, `prompt` or `window.open`. The one download is the save-file export (4.B.14): a user click, a
+  `Blob` and a temporary `<a download>`, revoked 60 s later. The one file read is the save-file import through
+  `<input type=file>`, with a size check before reading. Confirmations are in-page popovers.
+- `navigator.storage.persist()` only in a click handler, feature-detected, with rejections caught.
 - localStorage access only through a `store.get/set` wrapper with try/catch and an in-memory `Map` fallback.
 - The AudioContext is created or resumed only inside a user-activation event handler (`pointerdown`,
   `pointerup`, `touchend`, `click`, `keydown`; see 4.B.12), in try/catch.
@@ -1240,7 +1240,7 @@ original pinned body; the committed script is the reference for the stamp lines.
 - **600-979 px:** stacked: console centred (at most 80vh tall), toolbar, editor (70vh), status bar, panels.
 - **< 600 px:** the same stack with the console full width (6 px margins) at every viewport height (no vh
   cap below 600 px wide) so the whole console fits in the first screen; the toolbar wraps to two rows; a sticky "Code" chip scrolls to the editor.
-- Panels below the status bar, as `<details>`: **Log** (trace lines plus compile and swap messages, newest
+- Panels below the status bar, as `<details>`: **Saves** (4.B.14), then **Log** (trace lines plus compile and swap messages, newest
   last, capped at 200 lines, with Clear) and **Console API** (static cheat sheet built from 2.5: every native
   with signature and one-line description, the button table, the 16 palette swatches with index and name,
   and a six-line "how a cart works": `@entry`, `@on_tick`, `@on_reload`, sprites, hot-reload rules,
@@ -1501,15 +1501,17 @@ jumpTo(line, col), insertAtCaret(text) }`.
   `TRAP · <message>` and `line <L>` (link to the editor) with **Resume** (only when `ec_stat(12)` is 2 or 3)
   and **Reset**; the editor marks the trap line from the `trap` record; the hint appears. Editing to a fixed
   source hot-swaps and clears the trap automatically.
-- **Toolbar:** cart picker (LAST EMBER, HELLO; each cart keeps its own draft and saves), Run/Pause, Reset,
+- **Toolbar:** cart picker (LAST EMBER, HELLO; each cart keeps its own draft and saves), Saves (after the cart picker; opens the Saves panel), Run/Pause, Reset,
   Keep state (checkbox, default on), FX (toggle), Sound (mute toggle + volume slider), Copy code, Revert to
   original (in-page confirm: "Replace your edits to <cart> with the original? This can't be undone.").
 - **Reset button:** `load(editorText, 1)`; if that returns -1, call `ec_reset()` (restart the last good build)
   and keep the errors shown.
-- **Cart switch:** persist the current draft and saves, write the new cart's saves into the slots, cold-load
+- **Cart switch:** persist the current draft and saves (unless another tab replaced them: 4.B.14 guard), write the new cart's saves into the slots, cold-load
   the new cart's draft (or its original from `ec_cart_src_*`), put its text in the editor.
 - **Persistence keys:** `ember-pocket:v1:draft:<cartId>` (source, saved 1 s after the last edit),
-  `ember-pocket:v1:saves:<cartId>` (2.10), `ember-pocket:v1:prefs` =
+  `ember-pocket:v1:saves:<cartId>` (2.10), `ember-pocket:v1:saves-prev` (a save file of what the last import, clear or
+  put-back replaced, with a `change` field), `ember-pocket:v1:saves-stamp:<cartId>` (a token renewed whenever the
+  panel replaces that cart's saves; the stale-tab guard), `ember-pocket:v1:prefs` =
   `{"cart":"last_ember","keep":true,"fx":true,"muted":false,"vol":0.7}`.
 - Boot order: create the module (4.B.2), read prefs, write the cart's saves into `ec_saves`,
   `ec_set_seed`, `load(draft || original, 1)`, start the loop. If the saved draft fails to compile, load the
@@ -1615,6 +1617,84 @@ Interface: `EP.Audio.create() -> { unlock(), play(events: Int32Array), setMuted(
       absent when everything else is done, report this item as **deferred to integration**. B never builds
       the module and never copies a prototype module into `web/console/`.
 - [ ] Reset the viewport to desktop afterwards; stop the server.
+- [ ] **Save files (4.B.14).** Node and grep: `bash tools/check_console_web.sh .` exits 0;
+      `node console/tests/saves_logic_test.cjs .` prints `saves_logic_test: PASS`;
+      `git diff --quiet -- console/core console/carts` exits 0 (page-only change); `src="saves.js"` appears once, above
+      `app.js`; `grep -n 'persistSaves()' web/console/app.js` lists only the definition and three guarded call sites;
+      `grep -n 'localStorage' web/console/saves.js` prints nothing; `createObjectURL` appears in `app.js` only in the
+      export handler and `storage.persist()` only in the keep button's handler. Browser items: 5.5 step 7.
+
+#### 4.B.14 Saves panel: save files and persistent storage (2026-12-08)
+
+Why: saves live in localStorage, which belongs to one origin (2.10). A user who moved to a new port or preview
+address saw the progress "wiped"; it was most likely still at the old address (confirmed by opening that address).
+Nothing in the repo history or the current `app.js` deletes a saves key. The page-only fix is a **Saves** panel
+(`<details id="savesPanel">` before Log, plus a toolbar **Saves** button after the cart picker). The pure logic is
+`web/console/saves.js` (`EP.Saves`: build, read, plan, names; no DOM, no storage, no clock), tested by
+`console/tests/saves_logic_test.cjs` and run by `tools/check_console_web.sh`. No change to `console/core` or the carts.
+
+- **Actions:** Export save file; Import save file; Clear (cart) saves; Put back previous saves; Copy or paste save
+  text (the same file as text, for framed copies that block downloads or file pickers); Ask the browser to keep saves
+  (`navigator.storage.persist()` from its click only; `persisted()` at boot decides whether the line shows;
+  `estimate()` is not used, because a cart's slots are under 1 KB). One line says saves belong to this browser at
+  this address; with nothing saved it adds a hint that saves made at another address are still there.
+- **Format (version 1)**, file `ember-pocket-saves-YYYY-MM-DD-HHMM.json`, ASCII:
+
+  | Field | Written as | Read rule |
+  |---|---|---|
+  | `format` | `"ember-pocket-saves"` | must equal this |
+  | `version` | `1` | whole number >= 1; `> 1` is the newer-format error. Bump only for a change an older reader would misread |
+  | `saved` | ISO time (UTC) | optional; cut to 64 chars, non-printable become `?`; shown as local `YYYY-MM-DD HH:MM` |
+  | `change` | only in the page's own previous-saves copy: `import`, `clear`, `put-back` | optional; ignored on import |
+  | `carts` | non-blank shipped carts, page order | array of at most 64 |
+  | `carts[].id` | cart id | `^[a-z][a-z0-9_]{0,31}$`; a duplicate is an error |
+  | `carts[].title` | page title | ignored |
+  | `carts[].slots` | int32s, trailing zeros cut | array of at most 64 whole numbers in -2147483648..2147483647 |
+
+  ```json
+  { "format": "ember-pocket-saves", "version": 1, "saved": "2026-12-08T14:03:11.000Z",
+    "carts": [ { "id": "last_ember", "title": "LAST EMBER", "slots": [499] } ] }
+  ```
+
+  The file holds no host or address. Reading is strict and all or nothing (one bad entry rejects the file); a BOM is
+  removed, `1e3` reads as 1000, unknown fields are ignored, at most 65536 chars (`File.size` is checked before
+  reading). Errors are shown as `Could not import <name>: <error>.` with these `<error>` texts:
+  `it is not text`; `it is too big to be a save file (over 64 KB)`; `it is not a save file (not valid JSON)`;
+  `it is not an Ember Pocket save file`; `its format version is missing or not a whole number`;
+  `it was made by a newer Ember Pocket (save format N); this page reads format 1`; `it has no list of carts`;
+  `it lists more than 64 carts`; `cart entry N is not an object`; `cart entry N has a bad cart id`;
+  `it lists ID twice`; `ID: its slots are not a list`; `ID: more than 64 slots`;
+  `ID: slot J is not a 32-bit whole number` (J is 0-based).
+- **Import** replaces, per ticked cart, the whole array; unticked carts and ids the page does not ship are untouched
+  (unshipped ids are named in the message). It asks first (a question inside the panel, never `alert`, `confirm` or
+  `prompt`) when a row replaces non-blank saves here or is the running cart; every row has a checkbox, all ticked,
+  and Replace is disabled while none is ticked. Otherwise it applies at once.
+- **Put back previous saves** swaps back what the last import, clear or put-back replaced (one copy, `saves-prev`,
+  written before every change). It always asks, lists every row without checkboxes (a partial put-back would drop the
+  unticked carts' copy) and shows the date and kind of the change.
+- **Restart rule.** After a change to the running cart: `writeSaves(cartId)`, note the stamp, seed, `ec_reset()`
+  (restarts the last good build cold, so `@entry` reads the new slots), then the usual result handling. Never
+  `coldLoadCart` (it reloads the editor) and never `compile` (it would compile held stuck text). Nothing is
+  persisted from the heap first: the module's slots are older than the new ones. The log text after `ec_reset` and
+  before `afterCall` supplies up to two lines shown as `<T> said: ...` (HOMEFIRE traces `save: not readable, starting
+  a new home` for a save it rejects). Export reads storage only (storage is current after every module call).
+- **Stale-tab guard.** Each tab keeps `savesStamp`, the value of `saves-stamp:<cartId>` when storage last went into
+  its module (cold load, reboot, restart). Every write of the running cart's saves (`afterCall`, cart picker,
+  `putInEditor`) first checks `savesFresh()`; if the stamp changed, the write is skipped and the tab restarts its cart
+  from storage (`queueAdopt`), and a `storage` listener does the same at once. Not covered: tabs running a page from
+  before this change; the questions say to close or reload other tabs first.
+- **Text path:** nested `<details>` **Copy or paste save text**, with the same `read`/`plan`, question and 65536 cap.
+- **Storage health:** `savesDurable()` is false when localStorage is absent or a saves key is in `memOnly`; the address
+  line and summary then say saves last only until the page closes, and the keep line is hidden.
+- **Robustness:** the panel works only when `EP.Saves` and every panel element exist (`SAVES_UI`); a cached old
+  `index.html` or an artifact copy without `saves.js` boots with the panel hidden.
+- **Copy** is pinned by the implementation (`index.html`, `app.js`); the summary reads `(nothing saved at this
+  address)`, `(HOMEFIRE, LAST EMBER)` or `(kept only until this page closes)`; the Log records each action as an `ok` line.
+- **Test hook:** `EP.App.step(bits, n)` runs ticks through the frame loop's own path (ignoring pause and page
+  visibility); a background tab never ticks. `EP.App.savesText()` returns the export text.
+- **Cart rule:** a shipped cart that changes its save layout must read the old layout (migrate) rather than discard
+  it, because a save the cart rejects is zeroed by the next new game.
+- Out of scope: code drafts in the save file, cloud sync, saving HOMEFIRE progress since its last autosave.
 
 ### 4.C Group C: game, starter cart, docs
 
@@ -1931,6 +2011,12 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
    show this): sound plays after the first tap on a console button.
 7. **Persistence:** drafts survive a reload; Revert asks in-page; open `/#nostore` and confirm the page boots,
    plays and hot-swaps with no console errors (storage falls back to memory).
+   **Save files (4.B.14), all in a background tab of its own on test-only ports (never the user's address):**
+   boot summary and address line; saving through `EP.App.step`; export name and content; import with the question
+   and checkboxes; put back as a swap; clear; rejections leave storage unchanged; the text path; `#nostore`; two tabs
+   and the stale-tab guard; crash then import; layout at 360x640 and 375x812; keyboard order. Manual test on the real
+   module (ports 8790 and 8791): A) save in HOMEFIRE, reload, continue; B) export, remove the key, import, continue,
+   and the same at a fresh origin; C) import into a different cart set, untick, a rejected HOMEFIRE save, put back.
 8. **Fallback module:** open `/#js` (reload the tab after changing the hash) and confirm the pure-JS module
    runs the game, hot-swaps and shows the "pure-JS console" note.
 9. **Accessibility:** tab order, focus rings, 44 px targets, aria-labels; reduced motion stops LED flicker.
@@ -1972,13 +2058,15 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
    directory `web/console`, no build command). Turning Pages on and pushing are the user's call.
    **Also publish a claude.ai artifact (user decision, 2026-12-07).** Republish slug
    `<artifact-slug>` (title "Ember Pocket"; it currently holds the capability probe)
-   with `publish_files`, mode `replace`: `index.html`, `console.css`, `app.js`, `render.js`, `audio.js`,
-   `editor.js`, `ember_console.js`, `ember_console_js.js` (not `dev/`, not the README), and update the
+   with `publish_files`, mode `replace`: `index.html`, `console.css`, `saves.js`, `app.js`, `render.js`, `audio.js`,
+   the `ide_*.js` files, `editor.js`, `ember_console.js`, `ember_console_js.js` (not `dev/`, not the README), and update the
    `claude:search` meta for the real page. Then repeat the 5.5 checklist on the artifact URL and give the user
    the link. If the host reports that a file could not be reviewed (the generated modules are large minified
    JS), the version cannot be opened outside the user's organization: say so plainly. The user reported that
    Web Audio worked in the probe.
    The 4.B.1 artifact rules stay: they are a strict subset of what a static host allows.
+   The frame may block downloads (the Saves panel's text path covers it), and a copy without `saves.js` boots with the
+   Saves panel hidden.
 
 ---
 
@@ -2009,6 +2097,11 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
 | 21 | Phone GPUs run `mediump` as fp16, which misrounds game-pixel edges | `highp` when available, game-pixel position from `gl_FragCoord` (4.B.5); not measurable here, so the 5.5 check on a phone is best-effort |
 | 22 | Phones do not count a touch `pointerdown` as user activation, so audio stays suspended | unlock on `pointerup`, `touchend`, `click` and `keydown` too, until running (4.B.12); confirmed on a real phone in 5.5 step 6 when one is available |
 | 23 | Struct field reorders inside fixed arrays corrupt migrated state | fingerprint of the innermost element type after peeling arrays (2.13); `swap_struct_array` fixture (5.1 section 8) |
+| 24 | An import replaces progress | a question with per-cart checkboxes; Put back previous saves swaps back (4.B.14) |
+| 25 | A stale tab writes its old slots over an import | per-cart stamp guard (new-code tabs); a warning in the questions (old-code tabs) |
+| 26 | The artifact frame blocks downloads | a framed note and the text path (4.B.14) |
+| 27 | A save file from a newer page | refused by `version` |
+| 28 | A cart version bump zeroes old saves | the 4.B.14 cart rule (migrate, never discard); Put back covers imports only |
 
 ---
 
@@ -2158,6 +2251,15 @@ the 450 ms debounce before a link click is saved without compiling (it compiles 
 catches it again if it hangs); discarding the stuck copy while its text is in the editor forgets that the text
 hangs (same recovery); GNU coreutils portability of the hash script is reasoned and cross-checked with an
 independent Python hash, not run on Linux.
+
+### 10.4 Save files (user report, 2026-12-08)
+
+- The cause: per-origin storage across ports and preview addresses (likely; confirmed by opening the old address). A
+  HOMEFIRE save-version bump was ruled out (`HF_VERSION` was added once, at version 1), and nothing in the page deletes
+  a saves key.
+- The fix is the Saves panel, 4.B.14: export and import of a versioned save file, per-cart choice, Put back previous
+  saves, Clear, a text path, the stale-tab guard, and `navigator.storage.persist()` from a click.
+
 ---
 
 ## 11. Later (user requests, 2026-12-07; not part of this build)
@@ -2169,7 +2271,9 @@ independent Python hash, not run on Linux.
   - go-to-definition;
   - a sprite and palette editor;
   - a frame-step debugger with a watch view of globals;
-  - cart export, import and share links.
+  - cart export, import and share links. Save files are done (4.B.14). Next: code drafts in the save file (an optional
+    `drafts` field: additive, still format 1, with its own size cap and the 4.B.9 backup rules); a HOMEFIRE
+    save-more-often change (cart only; `flush_save` writes only changed words).
 - **MCP integration.** An MCP server lets an LLM drive game generation. Its tools:
   - load and compile a cart;
   - read diagnostics;
