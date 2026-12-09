@@ -386,6 +386,25 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .api code { font: 600 12px var(--mono); }
 .api-table tr.doc-hit td { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .api-note { color: var(--muted); }
+/* saves panel (RC 4.B.14) */
+.saves { padding: 0 14px 14px; font-size: 13px; }
+.saves p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.saves-where, .saves-keep, .saves-note { color: var(--muted); }
+.saves-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; }
+.saves-ask { margin: 0 0 8px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--page); }
+.saves-list { list-style: none; margin: 0 0 10px; padding: 0; }
+.saves-list li { display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; min-height: 44px; font: 600 13px var(--sans); overflow-wrap: anywhere; }
+.saves-list label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; cursor: pointer; }
+.saves-list input { flex: none; width: 18px; height: 18px; margin: 0 6px 0 0; accent-color: var(--accent); }
+.saves-list small { color: var(--muted); font-weight: 400; }
+.saves-msg:empty { margin: 0; }
+.saves-text { margin: 0 0 8px; }
+.saves-text > summary { cursor: pointer; padding: 13px 0; line-height: 18px; font: 600 13px/18px var(--sans); }
+.saves-text textarea { display: block; width: 100%; min-height: 7em; margin: 0 0 8px; padding: 8px; resize: vertical;
+  font: 400 12px/1.4 var(--mono); color: var(--text); background: var(--page);
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: 8px; }
+@media (pointer: coarse) { .saves-text textarea { font-size: 16px; } }   /* phones do not zoom on focus */
+.saves-keep .tb-btn { margin-left: 4px; }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
 .sw-btn { min-height: 44px; border: 1px solid rgba(255,255,255,.18); border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; font: 600 12px var(--mono); }
 .sw-btn b { font-size: 15px; }

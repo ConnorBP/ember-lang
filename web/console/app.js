@@ -187,8 +187,9 @@
     const r = safe(function () {
       drainAudio();
       drainLog();
-      if (M._ec_saves_dirty()) persistSaves();
+      if (M._ec_saves_dirty()) { if (savesFresh()) { persistSaves(); savesTouched = true; } else queueAdopt(); }
     });
+    if (savesTouched) { savesTouched = false; refreshSavesUi(); }
     return r;
   }
 
@@ -209,6 +210,361 @@
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
     for (let i = 0; i < n; i++) M.HEAP32[p + i] = (a[i] | 0);
+  }
+
+  // ---- save files and persistent storage (spec RC 4.B.14) ---------------------------------------------------------
+  // Pure parts live in saves.js (EP.Saves). Storage only through store; the heap is never written back to storage here.
+  const SF = EP.Saves || null;
+  const K_SAVES_PREV = NS + 'saves-prev';            // a save file of what the last import, clear or put-back replaced
+  const keyStamp = function (id) { return NS + 'saves-stamp:' + id; };   // a new token whenever the panel replaces a cart's saves
+  let savesStamp = null;          // keyStamp(cartId) as it was when storage last went into the module
+  let staleQueued = false;
+  function noteSavesLoaded() { savesStamp = store.get(keyStamp(cartId)); }
+  function savesFresh() { return store.get(keyStamp(cartId)) === savesStamp; }
+  function newStamp() { return Date.now().toString(36) + '.' + Math.floor(Math.random() * 2147483647).toString(36); }
+
+  const sv = {
+    btn: $('btnSaves'), panel: $('savesPanel'), count: $('savesCount'), where: $('savesWhere'),
+    exp: $('btnSavesExport'), imp: $('btnSavesImport'), clear: $('btnSavesClear'), file: $('savesFile'),
+    prevRow: $('savesPrevRow'), prev: $('btnSavesPrev'), prevNote: $('savesPrevNote'),
+    ask: $('savesAsk'), askText: $('savesAskText'), askList: $('savesAskList'), askNo: $('savesAskNo'), askYes: $('savesAskYes'),
+    msg: $('savesMsg'), text: $('savesText'), textArea: $('savesTextArea'), copyText: $('btnSavesCopyText'),
+    pasteText: $('btnSavesPasteText'), keep: $('savesKeep'), keepText: $('savesKeepText'), keepBtn: $('btnSavesKeep')
+  };
+  // the panel works only with saves.js and every element present (a cached old index.html, an old artifact copy)
+  const SAVES_UI = !!SF && Object.keys(sv).every(function (k) { return !!sv[k]; });
+  if (!SAVES_UI) { if (sv.btn) sv.btn.hidden = true; if (sv.panel) sv.panel.hidden = true; }
+  let savesReady = false, savesDead = false, savesTouched = false, savesAsk = null;   // savesAsk: { yes, back } while asking
+
+  function titleOf(id) { const c = carts.find(function (x) { return x.id === id; }); return c ? c.title : id; }
+  function slotsOf(id) { return SF.clean(storedSaves(id)); }
+  function say(t) { sv.msg.textContent = t; }
+  function shown(b) { return !!b && !b.disabled && b.getClientRects().length > 0; }
+  // saves are durable when localStorage works and no saves key fell back to memory (a failed draft write does not count)
+  function savesDurable() { return !!store.ls() && carts.every(function (c) { return !memOnly.has(keySaves(c.id)); }); }
+  function blockedNote() { return savesDurable() ? '' : ' Browser storage is blocked here, so they last only until this page closes.'; }
+  function changeWords(c) { return c === 'import' ? 'the import' : c === 'clear' ? 'clearing' : c === 'put-back' ? 'putting back' : 'the last change'; }
+  function prevFile() { const r = SF.read(store.get(K_SAVES_PREV) || ''); return r.ok && r.file.carts.length ? r.file : null; }
+
+  function refreshSavesUi() {
+    if (!SAVES_UI || savesDead) return;            // savesDead: boot() wrote the did-not-start line; keep it
+    try {
+      const durable = savesDurable();
+      const have = carts.filter(function (c) { return slotsOf(c.id).length > 0; }).map(function (c) { return c.title; });
+      sv.count.textContent = !savesReady ? '' : !durable ? '(kept only until this page closes)' :
+        have.length ? '(' + have.join(', ') + ')' : '(nothing saved at this address)';
+      sv.where.textContent = !durable
+        ? 'Browser storage is blocked here, so saves last only until this page closes. Export a save file or copy the save text to keep them.'
+        : 'Saves live in this browser, at this address only' + (location.host ? ' (' + location.host + ')' : '') +
+          '. To move them, export a save file here and import it at the other address or browser.' +
+          (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
+      sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
+      sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
+      sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
+      const pf = savesReady ? prevFile() : null;
+      const names = pf ? pf.carts.filter(function (c) { return carts.some(function (x) { return x.id === c.id; }); })
+        .map(function (c) { return titleOf(c.id); }) : [];
+      sv.prevRow.hidden = !names.length;
+      if (names.length) {
+        const when = SF.stamp(pf.saved);
+        sv.prevNote.textContent = 'Previous saves of ' + SF.joinAnd(names) + ', from before ' + changeWords(pf.change) + (when ? ' on ' + when : '') + '.';
+      }
+      if (!durable) sv.keep.hidden = true;
+    } catch (e) { /* informational only */ }
+  }
+  // coldLoadCart: the slots now in the module came from storage
+  function savesOnCartLoad() {
+    noteSavesLoaded();
+    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; say('Nothing changed: the cart changed while the question was open.'); }
+    refreshSavesUi();
+  }
+
+  // The running build restarts cold so its @entry reads the slots now in storage: no recompile, the editor is not touched
+  // (held stuck text stays held). Mirrors compile()'s reset-with-errors block. Returns { ok, said }: said holds up to two
+  // trace lines @entry printed (HOMEFIRE prints "save: not readable, starting a new home" for a save it rejects).
+  function restartWithSaves() {
+    const no = { ok: false, said: [] };
+    if (!M || crashed) return no;                    // crashed: reboot()'s fresh() writes the stored slots
+    if (safe(function () { writeSaves(cartId); }) === ABORT) return no;
+    noteSavesLoaded();                               // before any call that runs afterCall (its guard reads the stamp)
+    if (!loaded) return no;                          // nothing installed: the next cold load reads them
+    if (safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); }) === ABORT) return no;
+    const rr = safe(function () { return M._ec_reset(); });
+    if (rr === ABORT) return no;
+    const log = safe(function () { const n = M._ec_log_len(); return n > 0 ? M.UTF8ToString(M._ec_log_ptr(), n) : ''; });
+    afterCall();                                     // logs and clears those lines as usual
+    hideTrap();
+    idle = stat(4) === 2;
+    const id = stat(10);
+    setStatus([errCount > 0
+      ? errCount + (errCount === 1 ? ' error ' : ' errors ') + MID + ' restarted the last good build #' + id + ' with the new saves'
+      : 'restarted with new saves ' + MID + ' build #' + id]);
+    if (rr === -2 && stat(12) !== 0) showTrap();
+    else if (rr === -2) { idle = true; setStatus(['@entry declined to start']); }
+    powerCycle();
+    refreshChip();
+    const said = typeof log === 'string' ? log.split('\n').filter(function (l) { return l; }).slice(0, 2)
+      .map(function (l) { return l.slice(0, 120); }) : [];
+    return { ok: true, said: said };
+  }
+  function saidNote(said) { return said.length ? ' ' + titleOf(cartId) + ' said: ' + said.join(' / ') + '.' : ''; }
+
+  // A tab whose running cart's saves were replaced elsewhere restarts it from storage instead of writing its old slots back.
+  function adoptOtherTabSaves() {
+    if (!M || crashed || !cartReady || savesFresh()) return;
+    const res = restartWithSaves();
+    if (res.ok) addLog('saves: the saves of ' + titleOf(cartId) + ' were replaced in another tab, so it restarted with them' +
+      (res.said.length ? ' (' + titleOf(cartId) + ' said: ' + res.said.join(' / ') + ')' : ''), 'ok');
+  }
+  function queueAdopt() {                            // from afterCall: never restart inside another call's result handling
+    if (staleQueued) return;
+    staleQueued = true;
+    setTimeout(function () { staleQueued = false; adoptOtherTabSaves(); }, 0);
+  }
+  window.addEventListener('storage', function (e) {  // other tabs only; e.key is null when another tab clears all storage
+    if (!e.key || e.key.indexOf(NS + 'saves') !== 0) return;
+    refreshSavesUi();
+    if (e.key === keyStamp(cartId)) adoptOtherTabSaves();
+  });
+
+  // list: [{ id, slots }] of shipped carts; change: 'import' | 'clear' | 'put-back'. Order: the previous-saves copy, then
+  // each cart's whole array and a new stamp, then the running cart restarts if it is listed. The heap is never written
+  // back first: the module's slots are older than the new ones.
+  function applySaves(list, change) {
+    const before = list.map(function (r) { return { id: r.id, title: titleOf(r.id), slots: slotsOf(r.id) }; });
+    store.set(K_SAVES_PREV, SF.build(before, { saved: new Date().toISOString(), change: change }, { keepBlank: true }).text);
+    list.forEach(function (r) {
+      store.set(keySaves(r.id), JSON.stringify(SF.clean(r.slots)));
+      store.set(keyStamp(r.id), newStamp());
+    });
+    const mine = list.some(function (r) { return r.id === cartId; });
+    const res = mine ? restartWithSaves() : { ok: false, said: [] };
+    refreshSavesUi();
+    return { mine: mine, restarted: res.ok, said: res.said };
+  }
+  function restartNote(res) {
+    const t = titleOf(cartId);
+    if (res.restarted) return ' ' + t + ' restarted to load them.' + saidNote(res.said);
+    if (!res.mine) return '';
+    return crashed ? ' ' + t + ' loads them when the console reboots.' : ' ' + t + ' loads them at its next start.';
+  }
+
+  // The in-panel question (never alert/confirm/prompt). rows: plan rows or null (a plain question). ticks: each row gets a
+  // checkbox (all ticked) and onYes receives the ticked rows; otherwise onYes receives every row.
+  function rowNote(r) {
+    return (r.clears ? 'clears the saves here' : r.replaces ? 'replaces the saves here' : 'nothing saved here yet') +
+      (r.id !== cartId ? '' : crashed ? '; loads them when the console reboots' :
+        '; restarts it now (play since its last save is lost)');
+  }
+  function openAsk(text, rows, ticks, yesLabel, onYes, back) {
+    closeAsk(false);
+    sv.askText.textContent = text;
+    sv.askList.textContent = '';
+    sv.askList.hidden = !rows;
+    const boxes = [];
+    (rows || []).forEach(function (r) {
+      const li = document.createElement('li'), sm = document.createElement('small');
+      sm.textContent = ' - ' + rowNote(r);
+      if (ticks) {
+        const lab = document.createElement('label'), cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = true;
+        cb.addEventListener('change', function () { sv.askYes.disabled = !boxes.some(function (b) { return b.checked; }); });
+        lab.appendChild(cb); lab.appendChild(document.createTextNode(r.title)); lab.appendChild(sm);
+        li.appendChild(lab); boxes.push(cb);
+      } else { li.appendChild(document.createTextNode(r.title)); li.appendChild(sm); }
+      sv.askList.appendChild(li);
+    });
+    sv.askYes.textContent = yesLabel; sv.askYes.disabled = false;
+    savesAsk = { yes: function () { onYes(ticks ? rows.filter(function (r, i) { return boxes[i].checked; }) : (rows || [])); }, back: back };
+    sv.panel.open = true;
+    sv.ask.hidden = false;
+    sv.askNo.focus();
+  }
+  function closeAsk(cancelled) {
+    if (!savesAsk) return;
+    const back = savesAsk.back; savesAsk = null; sv.ask.hidden = true;
+    if (cancelled) say('Nothing changed.');
+    if (sv.panel.open && shown(back)) { try { back.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  // ---- export, import, text (storage only; the heap is never written back here) ----
+  function savesText() {
+    return SF.build(carts.map(function (c) { return { id: c.id, title: c.title, slots: slotsOf(c.id) }; }), { saved: new Date().toISOString() });
+  }
+  function importSaves(text, name, back) {
+    const r = SF.read(text);
+    if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
+    const p = SF.plan(r.file, carts, slotsOf);
+    const extra = (p.same.length ? ' Already the same here: ' + SF.joinAnd(p.same.map(titleOf)) + '.' : '') +
+      (p.unknown.length ? ' Skipped carts this page does not have: ' + p.unknown.join(', ') + '.' : '');
+    if (!p.rows.length) {
+      say(r.file.carts.length ? 'Nothing imported from ' + name + '.' + extra : 'Nothing imported: ' + name + ' lists no carts.');
+      return;
+    }
+    const go = function (rows) {
+      if (!rows.length) { say('Nothing changed.'); return; }
+      const res = applySaves(rows, 'import');
+      const titles = rows.map(function (x) { return x.title; });
+      say('Imported ' + SF.joinAnd(titles) + ' from ' + name + '.' + restartNote(res) + extra + blockedNote());
+      addLog('saves: imported ' + titles.join(', ') + ' from ' + name, 'ok');
+    };
+    if (!p.rows.some(function (x) { return x.replaces || x.id === cartId; })) { go(p.rows); return; }
+    const when = SF.stamp(r.file.saved);
+    openAsk((when ? 'This file was saved on ' + when + '. ' : '') +
+      'Replace the saves in this browser for the ticked carts? Put back previous saves undoes this. ' +
+      'Close or reload any other tab of this page first, or it may write its old saves back.', p.rows, true, 'Replace', go, back);
+  }
+
+  // ---- persistent storage (feature-detected; persist() only from the button's click) ----
+  function initKeep() {
+    if (!SAVES_UI) return;
+    sv.keep.hidden = true;
+    const st = navigator.storage;
+    if (savesDead || !savesDurable() || !st || typeof st.persist !== 'function' || typeof st.persisted !== 'function') return;
+    try {
+      st.persisted().then(function (p) {
+        sv.keepText.textContent = p ? "This browser has agreed not to clear this page's data when space runs low."
+          : "Browsers may clear a page's data when space runs low.";
+        sv.keepBtn.hidden = !!p; sv.keep.hidden = false;
+      }, function () { /* stays hidden */ });
+    } catch (e) { /* stays hidden */ }
+  }
+
+  // Test hook for the browser checks (RC 5.5): a background tab is hidden, so the frame loop never ticks it. Runs up to n
+  // ticks with these buttons through the frame loop's own path (safe, afterCall, trap and idle handling), ignoring pause
+  // and page visibility. Returns the ticks run.
+  function stepTicks(bits, n) {
+    const want = Math.max(1, Math.min(100000, (n | 0) || 1));
+    let k = 0;
+    while (k < want && M && loaded && !trapped && !idle && !crashed) {
+      const rc = safe(function () { return M._ec_tick(bits & 255); });
+      if (rc === ABORT) break;
+      k++;
+      afterCall();
+      if (rc === 1) { onTrap(); break; }
+      if (rc === 2) { idle = true; refreshChip(); break; }
+    }
+    return k;
+  }
+
+  if (SAVES_UI) {
+    sv.askNo.addEventListener('click', function () { closeAsk(true); });
+    sv.askYes.addEventListener('click', function () {
+      const a = savesAsk; if (!a) return;
+      savesAsk = null; sv.ask.hidden = true;
+      a.yes();
+      const f = shown(a.back) ? a.back : sv.exp;
+      try { f.focus(); } catch (e) { /* ignore */ }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && savesAsk && sv.panel.contains(document.activeElement)) closeAsk(true);
+    });
+    sv.panel.addEventListener('toggle', function () { if (sv.panel.open) refreshSavesUi(); else closeAsk(true); });
+
+    sv.btn.addEventListener('click', function () {
+      sv.panel.open = true;
+      const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      sv.panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
+      const t = sv.exp.disabled ? sv.panel.querySelector('summary') : sv.exp;
+      try { t.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    });
+
+    sv.exp.addEventListener('click', function () {
+      const out = savesText();
+      if (!out.ids.length) { say('Nothing to export: no cart has saved anything in this browser at this address.'); return; }
+      const name = SF.fileName(new Date());
+      try {
+        const url = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = name; a.hidden = true;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);   // phones may ask before saving: keep the URL a while
+      } catch (e) { say('Could not export here: ' + String((e && e.message) || e) + '. Use Copy save text below instead.'); return; }
+      let framed = false;
+      try { framed = window.top !== window.self; } catch (e) { framed = true; }
+      say('Exporting ' + SF.joinAnd(out.titles) + ' as ' + name + '; check your downloads.' +
+        (framed ? ' If nothing downloads, this framed copy of the page may block downloads: use Copy save text below.' : ''));
+      addLog('saves: exported ' + out.titles.join(', ') + ' as ' + name, 'ok');
+    });
+
+    sv.imp.addEventListener('click', function () { sv.file.value = ''; sv.file.click(); });
+    sv.file.addEventListener('change', function () {
+      const f = sv.file.files && sv.file.files[0];
+      if (!f) return;
+      const name = String(f.name || 'the file').slice(0, 80);
+      if (f.size > SF.MAX_CHARS) { say('Could not import ' + name + ': ' + SF.TOO_BIG + '.'); return; }   // checked before reading
+      const reading = typeof f.text === 'function' ? f.text() : new Promise(function (ok, no) {
+        const r = new FileReader();
+        r.onload = function () { ok(String(r.result)); }; r.onerror = function () { no(r.error); };
+        r.readAsText(f);
+      });
+      reading.then(function (text) { importSaves(text, name, sv.imp); },
+        function () { say('Could not import ' + name + ': the browser could not read it.'); });
+    });
+
+    sv.copyText.addEventListener('click', function () {
+      const out = savesText();
+      if (!out.ids.length) { say('Nothing to copy: no cart has saved anything in this browser at this address.'); return; }
+      sv.text.open = true;
+      sv.textArea.value = out.text;
+      const done = function () {
+        say('Copied the save text for ' + SF.joinAnd(out.titles) + '. Paste it into Import pasted text at the other address.');
+        addLog('saves: copied the save text for ' + out.titles.join(', '), 'ok');
+      };
+      const fallback = function () {
+        try { sv.textArea.focus(); sv.textArea.select(); if (document.execCommand('copy')) { done(); return; } } catch (e) { /* below */ }
+        say('The save text is selected in the box: copy it yourself (Ctrl+C or Cmd+C, or long-press on a phone).');
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(out.text).then(done, fallback);
+        else fallback();
+      } catch (e) { fallback(); }
+    });
+    sv.pasteText.addEventListener('click', function () {
+      const t = sv.textArea.value;
+      if (!t.trim()) { say('Paste save text into the box first.'); try { sv.textArea.focus(); } catch (e) { /* ignore */ } return; }
+      importSaves(t, 'the pasted text', sv.pasteText);
+    });
+
+    sv.clear.addEventListener('click', function () {
+      const id = cartId, t = titleOf(id);
+      if (!slotsOf(id).length) { say('Nothing to clear: ' + t + ' has no saves here.'); return; }
+      openAsk('Clear the saves for ' + t + ' in this browser? ' + t + ' restarts with nothing saved, and play since its last save is lost. ' +
+        'Put back previous saves undoes this. Close or reload any other tab of this page first.', null, false, 'Clear', function () {
+        const res = applySaves([{ id: id, slots: [] }], 'clear');
+        say('Cleared the saves for ' + t + '.' + (res.restarted ? ' ' + t + ' restarted with nothing saved.' : restartNote(res)));
+        addLog('saves: cleared ' + t, 'ok');
+      }, sv.clear);
+    });
+
+    sv.prev.addEventListener('click', function () {
+      const pf = prevFile();
+      if (!pf) { refreshSavesUi(); return; }
+      const p = SF.plan(pf, carts, slotsOf);
+      if (!p.rows.length) { say('Nothing to put back: the saves here already match the previous saves.'); return; }
+      const when = SF.stamp(pf.saved);
+      openAsk('Put back the saves from before ' + changeWords(pf.change) + (when ? ' on ' + when : '') + '? ' +
+        'What they replace becomes the previous saves, so you can swap back.', p.rows, false, 'Put back', function (rows) {
+        const res = applySaves(rows, 'put-back');
+        const titles = rows.map(function (x) { return x.title; });
+        say('Put back the previous saves of ' + SF.joinAnd(titles) + '.' + restartNote(res));
+        addLog('saves: put back ' + titles.join(', '), 'ok');
+      }, sv.prev);
+    });
+
+    sv.keepBtn.addEventListener('click', function () {
+      const no = function () { sv.keepBtn.disabled = false; sv.keepText.textContent = 'This browser cannot be asked here.'; sv.keepBtn.hidden = true; };
+      sv.keepBtn.disabled = true;
+      sv.keepText.textContent = 'Asking the browser...';
+      try {
+        navigator.storage.persist().then(function (ok) {
+          sv.keepBtn.disabled = false;
+          sv.keepText.textContent = ok ? "Done: this browser agreed not to clear this page's data when space runs low. Clearing site data still removes it."
+            : 'Not granted. Export a save file now and then.';
+          sv.keepBtn.hidden = true;
+        }, no);
+      } catch (e) { no(); }
+    });
   }
 
   // ---- log panel ----------------------------------------------------------------------------------------
@@ -443,6 +799,7 @@
     cartReady = true;
     editor.setReadOnly(false);
     safe(function () { writeSaves(cartId); });
+    savesOnCartLoad();
     const draft = store.get(keyDraft(cartId));
     const src = (typeof draft === 'string' && draft.length) ? draft : c.orig;
     editor.setBuffer(cartId, src);                   // switching back to a cart keeps its undo when the text matches
@@ -492,7 +849,7 @@
     clearTimeout(compileTimer);
     persistDraft();                                  // unsaved keystrokes reach storage before anything is replaced
     if (cartId !== id) {
-      if (M && !crashed) safe(function () { persistSaves(); });
+      if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
       el.cart.value = id; prefs.cart = id; savePrefs(); coldLoadCart(id);
     }
     const cur = editor.getValue();                   // the draft (or the original) as the editor shows it, restored-uncompiled text included
@@ -643,6 +1000,7 @@
       M = await factory();
       renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
       writeSaves(cartId);
+      noteSavesLoaded();
       M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1);
     };
     try {
@@ -963,7 +1321,7 @@
   el.cart.addEventListener('change', function () {
     clearTimeout(compileTimer);
     persistDraft();
-    if (M && !crashed) safe(function () { persistSaves(); });
+    if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
     prefs.cart = el.cart.value;
     savePrefs();
     powerCycle();
@@ -1239,6 +1597,7 @@
     try {
       M = await loadModule();
     } catch (e) {
+      savesDead = true; if (SAVES_UI) sv.where.textContent = 'The console did not start, so saves cannot be moved from this page.';
       el.loading.hidden = true;
       el.noMsg.textContent = String((e && e.message) || e);
       el.nosupport.hidden = false;
@@ -1275,6 +1634,7 @@
       const pv = store.get(keyPrev(stuck.cart));
       if (typeof pv === 'string' && pv.length) offerPrev(stuck.cart, 'edits you made before an earlier restore are kept in browser storage.');
     } else showKeptStuck(prefs.cart);
+    savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
     last = performance.now(); acc = 0;
     try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
@@ -1283,6 +1643,7 @@
   EP.App = {
     get M() { return M; },
     get state() { return { loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
+    savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
     compile: compile, store: store, parseDiag: parseDiag, resetMoreText: resetMoreText, markerMatches: markerMatches, fnv1a: fnv1a, editor: function () { return editor; }, renderer: function () { return renderer; }
   };
 

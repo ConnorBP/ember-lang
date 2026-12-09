@@ -108,6 +108,7 @@
       <div class="toolbar" id="toolbar" role="toolbar" aria-label="Console toolbar">
         <label class="tb-field"><span class="sr">Cart</span>
           <select id="cartPick" aria-label="Cart"></select></label>
+        <button type="button" class="tb-btn" id="btnSaves" aria-controls="savesPanel">Saves</button>
         <button type="button" class="tb-btn" id="btnRun" aria-label="Pause">Pause</button>
         <button type="button" class="tb-btn" id="btnReset" aria-label="Reset">Reset</button>
         <label class="tb-check"><input type="checkbox" id="chkKeep" checked> <span>Keep state</span></label>
@@ -143,6 +144,41 @@
         <span class="perf" id="perf" title="units per tick and milliseconds per tick"></span>
       </div>
 
+      <details class="panel" id="savesPanel">
+        <summary>Saves <span class="count" id="savesCount"></span></summary>
+        <div class="saves" id="savesBody">
+          <p class="saves-where" id="savesWhere">Saves live in this browser, at this address only. To move them, export a save file here and import it at the other address or browser.</p>
+          <div class="saves-row">
+            <button type="button" class="tb-btn" id="btnSavesExport" disabled>Export save file</button>
+            <button type="button" class="tb-btn" id="btnSavesImport" disabled>Import save file</button>
+            <button type="button" class="tb-btn" id="btnSavesClear" disabled>Clear this cart's saves</button>
+            <input type="file" id="savesFile" class="sr" tabindex="-1" aria-hidden="true">
+          </div>
+          <div class="saves-row" id="savesPrevRow" hidden>
+            <button type="button" class="tb-btn" id="btnSavesPrev">Put back previous saves</button>
+            <span class="saves-note" id="savesPrevNote"></span>
+          </div>
+          <div class="saves-ask" id="savesAsk" role="group" aria-labelledby="savesAskText" hidden>
+            <p id="savesAskText"></p>
+            <ul class="saves-list" id="savesAskList"></ul>
+            <div class="pop-actions">
+              <button type="button" class="tb-btn" id="savesAskNo">Cancel</button>
+              <button type="button" class="tb-btn tb-danger" id="savesAskYes">Replace</button>
+            </div>
+          </div>
+          <p class="saves-msg" id="savesMsg" role="status" aria-live="polite"></p>
+          <details class="saves-text" id="savesText">
+            <summary>Copy or paste save text</summary>
+            <p class="saves-note">For copies of this page that cannot download or open files: the same save file, as text.</p>
+            <textarea id="savesTextArea" rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Save text"></textarea>
+            <div class="saves-row">
+              <button type="button" class="tb-btn" id="btnSavesCopyText" disabled>Copy save text</button>
+              <button type="button" class="tb-btn" id="btnSavesPasteText" disabled>Import pasted text</button>
+            </div>
+          </details>
+          <p class="saves-keep" id="savesKeep" hidden><span id="savesKeepText"></span> <button type="button" class="tb-btn" id="btnSavesKeep">Ask the browser to keep saves</button></p>
+        </div>
+      </details>
       <details class="panel" id="logPanel">
         <summary>Log <span class="count" id="logCount"></span></summary>
         <div class="panel-bar"><button type="button" class="tb-btn" id="logClear">Clear</button></div>
@@ -212,6 +248,7 @@
 <script src="ide_assist.js"></script>
 <script src="ide_nav.js"></script>
 <script src="ide_find.js"></script>
+<script src="saves.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
