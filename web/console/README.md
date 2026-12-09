@@ -1,0 +1,106 @@
+# Ember Pocket (web page)
+
+A fake 160x144 handheld with a live-coding editor. Carts are written in ember and run in the ThinIR
+interpreter compiled to WebAssembly. Spec: `docs/planning/plan_RETRO_CONSOLE.md`.
+
+## Serve
+
+Static files only. From the repo root:
+
+    python3 -m http.server 8765 -d web/console
+
+then open http://127.0.0.1:8765/ . Debug switches (read once at load, so reload after changing the hash):
+
+| hash | effect |
+|---|---|
+| `#mock` | use `dev/mock_console.js` (a fake module: test card, `ERROR`/`TRAP`/`CRASH` triggers, three placeholder carts including `homefire`, a 64-slot save area) instead of the real one |
+| `#js` | skip the wasm module and load the pure-JS fallback `ember_console_js.js` |
+| `#no-webgl` | force the Canvas2D renderer |
+| `#nostore` | behave as if localStorage were unavailable (in-memory only) |
+
+## Carts and saves
+
+The page ships three carts: LAST EMBER, the HOMEFIRE life-sim and a small hello cart. Each cart has 64 save slots
+(int32, `save(slot, v)` / `load(slot)`), stored per cart in localStorage under `ember-pocket:v1:saves:<cart>`.
+A module built before the 64-slot change (no `ec_save_count` export) keeps 8 slots; the page then writes only those
+and never shrinks a longer stored array.
+
+## Rebuild the modules
+
+`ember_console.js` and `ember_console_js.js` are generated, never edited by hand:
+
+    tools/build_console_web.sh              # wasm (native wasm exceptions) -> ember_console.js
+    tools/build_console_web.sh --fallback   # wasm2js -> ember_console_js.js
+    tools/build_console_web.sh --no-test    # copy the module without running the console tests
+
+Each build records a hash of its inputs (console/core, the src/ and extensions/ sources, the carts, CMakeLists.txt, and the two tools/ scripts that build and hash)
+in `console/web_module_inputs.txt`; `tools/check_console_web.sh` fails when that stamp no longer matches the tree,
+so a module that is stale against the core or the language sources cannot pass CI or be deployed (the stamp also records each module's own blob id, so committing a stamp without the rebuilt .js fails too). Hashing needs a git checkout (git's eol rules normalise CRLF), and untracked inputs must be `git add`ed before the check can match CI.
+
+## Deploy
+
+Everything is static and every URL is relative, so the page works from a subpath. The generated modules are
+committed: no host compiles anything (Cloudflare's build only checks and stages the files).
+
+- **GitHub Pages**: in the repo settings set Pages > Source to "GitHub Actions", then run the `pages` workflow
+  (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
+  modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
+  master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
+  today that is `index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `app.js`,
+  the lazy `ide_md.js` and `ide_docs_data.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  publishes the site at
+  `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
+  environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
+- **Cloudflare Pages (`https://ember.segfault.site`)**: the Pages project `ember-lang` builds from this repository
+  through Cloudflare's Git integration. Its build settings (Workers & Pages > ember-lang > Settings > Build):
+  framework preset None, build command `bash tools/build_pages_site.sh _site`, build output directory `_site`, root
+  directory blank, production branch `master`, environment variable `NODE_VERSION=20`. `tools/build_pages_site.sh`
+  runs the same `tools/check_console_web.sh` gate, stages the site with `tools/stage_console_site.sh` and adds a
+  `_headers` file (nosniff, referrer and permissions policy, always-revalidate for html/js/css); it compiles nothing.
+  Pushes to master deploy to production; other pushed branches get previews at `<branch>.ember-lang.pages.dev`. A
+  failed build leaves the live site as it was. To deploy a local build by hand: `bash tools/build_pages_site.sh
+  <out-dir>`, then `npx wrangler pages deploy <out-dir> --project-name=ember-lang --branch=<name>` (wrangler 4 needs
+  Node 22; `--branch=master` is production). Never set the output directory to `web/console` itself: that would also
+  serve `dev/` and this README.
+- **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles). No special headers are needed: there are no threads,
+  so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
+  MIME type is needed.
+
+## Controls
+
+| Console | Keyboard |
+|---|---|
+| D-pad | arrow keys or W A S D |
+| A | Z, J or Space |
+| B | X or K |
+| START | Enter |
+| SELECT | Shift |
+
+Keys work while the console (or the page body) has focus; Esc in the editor returns focus to the console.
+Touch and mouse work on the on-screen buttons, several fingers at once.
+
+Editor: edits recompile 450 ms after you stop typing and hot-swap without a reload. Ctrl/Cmd+Enter compiles
+now, Ctrl/Cmd+S too, Ctrl/Cmd+Shift+Enter is Reset, Ctrl/Cmd+/ toggles a `//` comment.
+
+## Browser floor
+
+Needs a browser from 2023 on: CSS `color-mix()` (Chrome 111, Safari 16.2, Firefox 113). The wasm module needs
+native wasm exceptions (Chrome 95, Firefox 100, Safari 15.2); without them, or when WebAssembly is blocked, the
+page loads the pure-JS fallback and says so in the status line. WebGL1 gives the FX look; without it a Canvas2D
+renderer with a CSS scanline overlay is used. Sound needs a first tap or key press (browser autoplay rules).
+
+## Files
+
+`index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `app.js`,
+plus the lazy `ide_md.js` and `ide_docs_data.js` (classic scripts, no external code;
+the only external request is the Google Fonts stylesheet, with system font fallbacks).
+**Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by
+`node tools/embed_console_docs.cjs` (run it from the repo root). Run it again after editing any guide page and
+include the regenerated file in the same change: `tools/check_console_web.sh` runs
+`node tools/embed_console_docs.cjs --check`, which fails with
+`ide_docs_data.js is stale: run node tools/embed_console_docs.cjs` until you do. If the tool stops with exit code
+2, it names the page or the limit. Either a page or heading that one of its tables names has changed or gone
+(re-read that page and update the table at the top of `tools/embed_console_docs.cjs`), or a guide line would fail
+a static gate of `tools/check_console_web.sh` (reword that line), or the output is over its size budget.
+
+`dev/mock_console.js` is for development only; the GitHub Pages workflow does not publish it.

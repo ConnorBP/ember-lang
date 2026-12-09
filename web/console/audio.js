@@ -1,0 +1,132 @@
+/* EP.Audio: WebAudio synth fed by the console's audio event queue (spec 2.8, 4.B.12).
+ * The AudioContext is created or resumed only inside unlock(), which app.js calls from user-activation
+ * event handlers. Every WebAudio call is wrapped in try/catch. */
+(function () {
+  'use strict';
+  const EP = (window.EP = window.EP || {});
+
+  function create(opts) {
+    const onState = (opts && opts.onState) || function () {};
+    let ctx = null, master = null, comp = null;
+    let muted = false, volume = 0.7;
+    let pulseWave = null, noiseBuf = null;
+    const voices = [];            // oldest first
+    const MAX_VOICES = 8;
+
+    function state() { return ctx ? ctx.state : 'none'; }
+    function running() { return !!ctx && ctx.state === 'running'; }
+
+    function applyGain() {
+      if (!master) return;
+      try { master.gain.value = muted ? 0 : volume * 0.6; } catch (e) { /* ignore */ }
+    }
+
+    function ensure() {
+      if (ctx) return true;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        ctx = new AC();
+        master = ctx.createGain();
+        comp = ctx.createDynamicsCompressor();
+        master.connect(comp);
+        comp.connect(ctx.destination);
+        applyGain();
+        ctx.addEventListener('statechange', function () { onState(ctx.state); });
+        return true;
+      } catch (e) { ctx = null; return false; }
+    }
+
+    function unlock() {
+      if (!ensure()) return false;
+      try {
+        const p = ctx.resume();
+        if (p && p.then) p.then(function () { onState(ctx.state); }, function () { /* still locked */ });
+      } catch (e) { /* ignore */ }
+      onState(ctx.state);
+      return true;
+    }
+
+    function getPulse() {
+      if (pulseWave) return pulseWave;
+      const N = 33;
+      const real = new Float32Array(N), imag = new Float32Array(N);
+      for (let n = 1; n < N; n++) imag[n] = 2 / (n * Math.PI) * Math.sin(n * Math.PI * 0.25);
+      pulseWave = ctx.createPeriodicWave(real, imag);
+      return pulseWave;
+    }
+    function getNoise() {
+      if (noiseBuf) return noiseBuf;
+      const len = ctx.sampleRate | 0;
+      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      return noiseBuf;
+    }
+
+    function killVoice(v) {
+      try { v.src.stop(); } catch (e) { /* already stopped */ }
+      try { v.src.disconnect(); v.gain.disconnect(); if (v.filter) v.filter.disconnect(); } catch (e) { /* ignore */ }
+      const i = voices.indexOf(v);
+      if (i >= 0) voices.splice(i, 1);
+    }
+
+    function playOne(wave, f0, f1, ms, vol) {
+      const t = ctx.currentTime + 0.012;
+      const dur = Math.max(0.001, ms / 1000);
+      const gain = ctx.createGain();
+      let src, filter = null;
+      if (wave === 4) {
+        src = ctx.createBufferSource();
+        src.buffer = getNoise();
+        src.loop = true;
+        const rate = function (f) { return Math.min(4, Math.max(0.05, f / 440)); };
+        src.playbackRate.setValueAtTime(rate(f0), t);
+        if (f1 !== f0) src.playbackRate.exponentialRampToValueAtTime(rate(f1), t + dur);
+        filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = Math.min(f0 * 6, 12000);
+        src.connect(filter); filter.connect(gain);
+      } else {
+        src = ctx.createOscillator();
+        if (wave === 1) src.setPeriodicWave(getPulse());
+        else src.type = wave === 2 ? 'triangle' : wave === 3 ? 'sawtooth' : 'square';
+        src.frequency.setValueAtTime(f0, t);
+        if (f1 !== f0) src.frequency.exponentialRampToValueAtTime(f1, t + dur);
+        src.connect(gain);
+      }
+      const peak = Math.max(0.0002, (vol / 15) * 0.25);
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.003);
+      gain.gain.setValueAtTime(peak, t + 0.7 * dur);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      gain.connect(master);
+      const v = { src: src, gain: gain, filter: filter };
+      voices.push(v);
+      src.onended = function () { killVoice(v); };
+      src.start(t);
+      src.stop(t + dur + 0.02);
+      while (voices.length > MAX_VOICES) killVoice(voices[0]);
+    }
+
+    function play(events) {
+      if (!ctx || muted || ctx.state !== 'running' || !events) return;
+      for (let i = 0; i + 4 < events.length; i += 5) {
+        try {
+          playOne(events[i] | 0, Math.max(20, Math.min(20000, events[i + 1])), Math.max(20, Math.min(20000, events[i + 2])),
+            Math.max(1, Math.min(2000, events[i + 3])), Math.max(0, Math.min(15, events[i + 4])));
+        } catch (e) { /* never let audio break the loop */ }
+      }
+    }
+
+    function setMuted(b) { muted = !!b; applyGain(); }
+    function setVolume(v) { volume = Math.max(0, Math.min(1, +v || 0)); applyGain(); }
+    function suspend() { if (ctx) { try { const p = ctx.suspend(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
+    function resume() { if (ctx) { try { const p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
+
+    return { unlock: unlock, play: play, setMuted: setMuted, setVolume: setVolume, suspend: suspend, resume: resume,
+             state: state, running: running };
+  }
+
+  EP.Audio = { create: create };
+})();
