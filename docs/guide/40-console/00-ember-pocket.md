@@ -281,9 +281,9 @@ every few ticks, as LAST EMBER's `tick_seq()` does.
   address, so they survive reloads, edits and cart switches. Small games keep a **best score in slot 0**: read it with
   `g_hi = load(0);` in `@entry` and write it with `save(0, g_hi);` when you beat it (LAST EMBER does this).
   Bigger games pack their whole state across the slots: HOMEFIRE puts a magic and version word in slot 0,
-  the house in slots 1..37 and a checksum of slots 0..37 in slot 63, reserves slots 38..47 for its next
-  version and leaves slots 48..62 free for remixes (see section 13). Without browser storage the saves last
-  for the session, and the Saves panel says so.
+  the house in slots 1..37 and a checksum of slots 0..37 in slot 63, keeps its extras (job rank, dream best) in
+  slots 38..47 with their own checksum and leaves slots 48..62 free for remixes (see section 13). Without browser
+  storage the saves last for the session, and the Saves panel says so.
 - **Saves belong to one address.** Browsers keep page data per address (scheme, host and port), so another port on
   localhost, `127.0.0.1` instead of `localhost`, a preview link and the published site each start with no saves.
   To move them, open **Saves** in the toolbar: **Export save file** at the old address, **Import save file** at the
@@ -452,8 +452,15 @@ speed climbs slowly, so it shows after about a minute of play).
 ## 13. Remix HOMEFIRE
 
 HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an isometric cottage. It is about
-4,800 lines and uses the 64 save slots, so here is where things live. Press SELECT in the game for DESIGN mode
+5,300 lines and uses the 64 save slots, so here is where things live. Press SELECT in the game for DESIGN mode
 (the clock pauses) to place furniture.
+
+**Nights, work and events.** While Wick sleeps at night he dreams: the dream opens by itself if you are playing,
+or press A on Wick (or his bed) when it chimes; catch the falling stars and hop over the sleepy sheep for beads and
+XP. A happy Wick earns merit at work and rises through five ranks, each paying more per shift. A calendar of
+events (a market day with cheaper furniture, a starfall night, a firefly visit and rain) comes round every few
+days, and the pause menu shows the next one. Tuning names for remixers: `DREAM_ON` (0 turns the dream off),
+`DREAM_TICKS` (the round length), `RANK_PTS` (merit needed for each rank) and `MARKET_PCT` (the market price).
 
 | Want to change | Where |
 |---|---|
@@ -464,7 +471,7 @@ HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an is
 | Names | `item_name(k)`: one `case` per kind, each a `text("...")` call |
 | The catalogue | `TAB_CARDS`: 6 tabs (REST, FOOD, JOY, CARE, DECOR, WALL) of 6 cards each; a card is a floor kind, `100 +` a wall kind, or `-1` for an empty card |
 
-**Add a furniture kind.** Kind ids 22..31 are free, and so are sprite slots 55..63.
+**Add a furniture kind.** Kind ids 22..31 are free, and so are sprite slots 55..60.
 
 1. Draw the sprite in `load_sprites_items()` with `sprite(r"""...""", 55);`. Make it `(K_W + K_D) * 8` pixels
    wide (16 for a 1x1 piece, 24 for 2x1, 32 for 2x2) and up to 32 high: the cart places it by that width, so
@@ -508,7 +515,7 @@ is not noticed: it just restarts the five needs at their new-game values.
 | 7 | the garden |
 | 8..13 | wall items |
 | 14..37 | floor items |
-| 38..47 | reserved for save version 2 |
+| 38..47 | extras: job rank and merit, the dream's night and best, an XP check, checksum in 47 (all 0 until used) |
 | 48..62 | free for you |
 | 63 | checksum of slots 0..37 |
 
@@ -517,19 +524,24 @@ starts a new home (and, unless slot 0 is empty, logs `save: not readable, starti
 `HF_VERSION` when you change what slots 1..37 mean (a new field, a wider bit range): old saves are then
 ignored rather than misread. A new furniture kind does not need a bump, because items are saved by kind id.
 
+**Saving.** HOMEFIRE saves by itself every game hour, when Wick goes to bed, after you place or move an item, after a
+sale, a style change or a house extension, when you leave DESIGN mode, when a work shift ends and when a dream pays
+out. **SAVE NOW** in the pause menu (START) saves at once and shows `SAVED!`; the menu's last info line says where a
+reload resumes (`RESUMES DAY d HH:00`: saves keep the hour, not the minute).
+
 **Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
 best score, a counter) uses slots 48..62. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
 overwrites it at its next autosave, and if the page reloads before that, the house save is unreadable and a
-new home starts. Leave 38..47 alone: they belong to the next version of HOMEFIRE. A save file carries all 64 slots,
-so your slots 48..62 travel with the house.
+new home starts. Leave 38..47 alone: HOMEFIRE keeps its extras there. A save file carries all 64 slots, so your
+slots 48..62 travel with the house.
 
-**Saving and save files.** HOMEFIRE saves every in-game hour (12 seconds at normal speed), when Wick sleeps, when
-you leave DESIGN mode, and when you buy, sell, extend or finish a goal. Play since the last of these is not in the
-slots, so it is not in an exported file, and an import that restarts the cart loses it: export just after one. If
-you edit a slot value in a save file by hand, the checksum in slot 63 no longer matches, and HOMEFIRE starts a new
-home. The import message then shows `HOMEFIRE said: save: not readable, starting a new home`; use **Put back
-previous saves** to undo it. Before you bump `HF_VERSION` in a remix, export a save file: the new version ignores
-the old save.
+**Save files.** The saves live in this browser at this page address (section 8). Play since the last save is not
+in the slots, so it is not in an exported file, and an import that restarts the cart loses it: press **SAVE NOW**
+just before you export. If you edit a slot value in a save file by hand, the checksum in slot 63 no longer matches,
+and HOMEFIRE starts a new home. The import message then shows `HOMEFIRE said: save: not readable, starting a new
+home`; use **Put back previous saves** to undo it. A hand edit in slots 38..47 breaks only the extras' own checksum
+(slot 47): the house loads and the job rank, merit and dream best start over. Before you bump `HF_VERSION` in a
+remix, export a save file: the new version ignores the old save.
 
 **Renaming the cart.** Saves are kept per cart, so renaming the cart orphans its saves: the renamed cart
 starts a new home. To carry the house over, export a save file, change only the cart's `id` in the file to the new

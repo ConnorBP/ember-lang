@@ -158,7 +158,9 @@ Allowed (generic genre mechanics): needs bars, autonomy, a placement grid with a
 unlocks by level, a currency, day/night.
 
 Required: our own fiction and names (HOMEFIRE, Wick, wickling, beads, hearth level, keeper, DESIGN mode, the
-HOUSE menu, the daily letter); the head flame as the only mood indicator; the cool shell and warm furniture
+HOUSE menu, the daily letter, the dream, the firefly,
+the five ranks LAMP HELPER, WICK TRIMMER, LAMPLIGHTER, LANTERN KEEPER and BEACON KEEPER, the events MARKET DAY,
+STARFALL, FIREFLY and RAIN); the head flame as the only mood indicator; the cool shell and warm furniture
 palette; the gentle coal/RELIGHT fail state. The word "simulation" is fine; write "life simulation", never
 the short form. Sprite hex art uses lowercase `a`-`f` only, so the uppercase-word gate for "EA" (4.G.9) has no
 false positives. The shell keeps its RC 1.3 rules (no Nintendo or Game Boy names or logos).
@@ -206,7 +208,7 @@ public and its history deliberately carries no coupling to that product. Therefo
 | View | isometric 2:1, 16x8 diamond tiles, square rooms 5x5, 6x6, 7x7, 8x8, no scrolling | an 8x8 room is 128 px wide and fits the 160 px screen; the prototype frames read clearly |
 | Save slots | `kSaveSlots` 8 -> 64, plus `ec_save_count()` | 8 slots cap a house at 12 items with zero spare bits; 64 is a constant change with no new native |
 | Page/module mismatch | the page asks `ec_save_count()` (missing export = 8) and never shrinks a stored array | a 64-slot loop against an 8-slot module would write past `saves[]` in the wasm heap |
-| Save layout | one field group per slot (no field crosses a slot), magic + version in slot 0, checksum of slots 0..37 in slot 63; 38..47 reserved, 48..62 free for remixes | easy to write in ember, decode in tests and debug; a live edit of the packing cannot misread old saves; a remix can `save()` without breaking the house |
+| Save layout | one field group per slot (no field crosses a slot), magic + version in slot 0, checksum of slots 0..37 in slot 63; 38..47 the extension block (2.9.1: job rank, dream, own magic and checksum), 48..62 free for remixes | easy to write in ember, decode in tests and debug; a live edit of the packing cannot misread old saves; a remix can `save()` without breaking the house |
 | House capacity | floor items 8/12/16/20 by house size (format holds 24), wall items 2/3/4/6 (format holds 6) | room for a real design game; the 12x12/30-item prototype ran far under budget |
 | Natives | none added | `line`, `pal`, flip-x `spr`, `camera` and `textw` cover iso drawing; RC 1.4 forbids new arities |
 | Data layout | contract arrays small `i64`; grids `u8`; no structs in arrays; slice views only where measured on both modules | index cost = array size; struct arrays reset on layout edits; the wasm2js slice-sort slowdown |
@@ -394,7 +396,7 @@ count are 0.
 | Global | Type | Meaning |
 |---|---|---|
 | `g_mode` | `i64` | 0 TITLE, 1 LIVE, 2 DESIGN |
-| `g_panel` | `i64` | 0 none, 1 action menu, 2 catalog, 3 HOUSE menu, 4 whittle, 5 letter, 6 pause, 7 confirm, 8 help, 9 style picker |
+| `g_panel` | `i64` | 0 none, 1 action menu, 2 catalog, 3 HOUSE menu, 4 whittle, 5 letter, 6 pause, 7 confirm, 8 help, 9 style picker, 10 dream (wave 3) |
 | `g_has_save` | `i64` | 1 if `@entry` loaded a valid save (2.9), else 0 |
 | `g_day` | `i64` | day number, 1.. |
 | `g_min` | `i64` | minute of the day, 0..1439 |
@@ -413,6 +415,13 @@ count are 0.
 | `g_cx`, `g_cy` | `i64` | cursor tile |
 | `g_hold_k` | `i64` | held item: floor kind 0..31, `100 + wall kind`, or -1 for none |
 | `g_auto` | `i64` | autonomous actions started since the new home (monotonic; never reset by a hot swap) |
+| `g_rank`, `g_merit` | `i64` | job rank 0..4 and merit toward the next rank (2.9.1, 2.11 `RANK_*`) |
+| `g_ev` | `i64` | the letter day's event bits: 1 MARKET DAY, 2 STARFALL, 4 FIREFLY, 8 RAIN (2.11) |
+| `dr_ph`, `dr_pts`, `dr_play`, `dr_deep` | `i64` | the dream: phase 0..6, points this round, 1 if the round was played, 1 while the rest of the night runs fast |
+| `dr_best`, `dr_last` | `i64` | the dream's best score (0..1023) and the night of the last dream (2.9.1) |
+| `w_wmood` | `i64` | Wick's mood index when he left for work |
+| `menu_sel` | `i64` | the pause menu's selected row 0..5 |
+| `ts_n` | `i64` | toasts queued; `ts_id[0..ts_n)` (`i64[4]`) are their ids |
 
 **Room coordinates.** Room cell `(x, y)` with 0 <= x, y < N (N = 5 + `g_house`): x runs down-right on screen,
 y down-left; (0,0) is the back corner. The left back wall runs along x = 0 (its segments are indexed by y),
@@ -435,7 +444,7 @@ inside tile `(N - 2, 0)` is the entry, is always walkable and never holds an ite
 | clock | `g_day = 1`, `g_min = 420` (07:00) |
 | other | `g_coal = 0`, `g_hold_k = -1`, `g_auto = 0`, floor style 0, wall style 0, no garden crop, 0 berries, tutorial step 0 (4.G.3) |
 | catalog | the first time it opens it shows tab 0 (REST) with card 0 (STOOL) selected |
-| saves | slots 0..37 and 63 were zeroed (the tests also clear 38..62 before the cold load), then `save_game()` ran in the same tick (2.9 new-game words) |
+| saves | slots 0..47 and 63 were zeroed (the tests also clear 48..62 before the cold load), then `save_game()` ran in the same tick (2.9 new-game words) |
 
 **Behaviour the tests rely on:**
 
@@ -454,8 +463,12 @@ inside tile `(N - 2, 0)` is the entry, is always walkable and never holds an ite
   rules (2.9), Wick goes to the entry tile and the toast says `HOUSE RELOADED FROM SAVE`, so an autosave can
   never write a half-reset house over a good save. Otherwise `@on_reload` changes no contract global and no
   other non-cache global: after an identical swap every later frame is byte-identical (5.1 s20, 4.G.9 swap).
+  `@on_reload` also recomputes `g_ev` (the calendar event of the letter day) and, when `ext_used()` is
+  false and slot 0 holds a v1 header, calls the quiet `load_ext(false)` (2.9.1). Without that call a live swap
+  from code that lacks the block globals would give them their defaults, and the next autosave would write
+  zeros over a saved block. The layout-reload path also resets `dr_ph` and `dr_deep`.
 - TITLE: A or START = CONTINUE if `g_has_save == 1`, else NEW HOME. B = START OVER (confirm panel) only when a
-  save exists; choosing YES zeroes slots 0..37 and 63 (HOMEFIRE's own words; 38..62 belong to remixes, 2.9) and
+  save exists; choosing YES zeroes slots 0..47 and 63 (HOMEFIRE's own words; 48..62 belong to remixes, 2.9) and
   starts a new home (the new-game state above, the 2.9 new-game words).
 - Confirm panels (`g_panel = 7`) list YES above NO with NO preselected; UP/DOWN move, A chooses, B means NO.
 - The cursor moves only on d-pad input (and snaps to Wick when he becomes a coal). Entering DESIGN keeps it.
@@ -509,7 +522,7 @@ Every slot holds a non-negative value below 2^31. Fields never cross slots. `HF_
 | 7 | garden: stage (bits 0-3: 0 empty, 1..12 growing, 13 ripe, 14 wilted); watered hours left (bits 4-7, 0..12); half-step (bit 8); dry hours (bits 9-13, 0..24) |
 | 8..13 | wall item i = slot - 8: kind (bits 0-3; 0 = empty) and segment code (bits 4-8): left wall segment y is code y (0..7), right wall segment x is code 16 + x (16..23) |
 | 14..37 | floor item i = slot - 14: kind + 1 (bits 0-5; 0 = empty), x (bits 6-9), y (bits 10-13), turned (bit 14) |
-| 38..47 | reserved for save version 2 (section 9): HOMEFIRE v1 never writes, reads or checksums them |
+| 38..47 | the extension block (2.9.1): written and read only through it; all zero until the first merit or dream |
 | 48..62 | free for remixes (a creator's `save()`/`load()`, e.g. a best score): HOMEFIRE never writes, reads or checksums them |
 | 63 | checksum of slots 0..37: `c = 0; for i in 0..37: c = (c * 31 + slot[i]) & 0x7fffffff` |
 
@@ -520,7 +533,7 @@ written in array order with no gaps; empty entries are 0.
 slot 0 = 1,212,547,073; slot 1 = 458,753 (day 1, hour 7); slot 2 = 60; slot 3 = 0; slot 4 = 0;
 slot 5 = 734,823,200 (800, 800, 700); slot 6 = 103,300 (900, 100); slot 7 = 0; slots 8..13 = 0;
 slot 14 = 2 (CRATE at (0,0)); slot 15 = 67 (WORKBENCH at (1,0)); slot 16 = 19,457 (STRAW PILE at (0,3),
-turned); slots 17..37 = 0; slots 38..62 are not written (0 in the tests, which clear all 64 slots first);
+turned); slots 17..37 = 0; slots 38..47 are 0 (NEW HOME and START OVER zero 0..47 and 63); slots 48..62 are not written (0 in the tests, which clear all 64 slots first);
 slot 63 = 1,847,381,472 (the checksum of slots 0..37, recomputed while revising this spec).
 Example from 2.6: the STOOL (kind 3) at (1,2), unturned, as floor item 3 is slot 17 = 4 + (1 << 6) + (2 << 10) = 2116.
 
@@ -536,12 +549,59 @@ resumes at the saved hour, minute 0.
 
 **Save (`save_game()`):** builds words 0..37 in a local `i64[38]`, computes the checksum, and calls
 `save(i, w)` only for the words among 0..37 and 63 that differ from `load(i)`, so the dirty flag (and a
-localStorage write) happens only on real change. It never writes slots 38..62. It runs on exactly these events:
-a new home starts (NEW HOME first zeroes slots 0..37 and 63); every game-hour boundary in LIVE; Wick goes to
-bed; after a bought item is **placed** (not when it is bought: a held purchase is refunded if it is put back,
-4.G.4, so the last save never contains beads already paid for an unplaced item); a sale, a style change or a
-house extension; leaving DESIGN mode; START OVER (which first zeroes slots 0..37 and 63). Never more than once
-per tick, and never while an item is held (none of these events can happen while holding).
+localStorage write) happens only on real change; the extension block (2.9.1) is written after it, again only
+where it differs. It never writes slots 48..62. `save_game()` asks for a flush; the flush itself runs at the end
+of the tick (`flush_save(force)`), so there is never more than one per tick. The events are exactly these:
+
+- a new home starts (NEW HOME first zeroes slots 0..47 and 63);
+- every game-hour boundary in LIVE;
+- Wick goes to bed;
+- after an item is placed, bought or moved (not when it is bought: a held purchase is refunded if it is put back,
+  4.G.4, so the last save never contains beads already paid for an unplaced item);
+- a sale, a style change or a house extension;
+- leaving DESIGN mode;
+- a work shift ends;
+- a dream's reward;
+- SAVE NOW, the pause menu row (forced: slot 63 is always rewritten, so the page stores the save even when
+  nothing changed);
+- START OVER (which first zeroes slots 0..47 and 63).
+
+Never while an item is held (none of these events can happen while holding).
+
+#### 2.9.1 Extension block (slots 38..47)
+
+| Slot | Content |
+|---|---|
+| 38 | `HX_MAGIC` = 1,213,726,721 (0x48580001). 0 means "no block". |
+| 39 | Bits 0-15: the day the block was written (`min(g_day, 65535)`). Bits 16-18: rank, 0..4. Bits 19-24: merit (stored `& 63`; clamped to 0..9 on load). |
+| 40 | Bits 0-15: `dr_last`, the night of the last dream. Bits 16-25: `dr_best`, 0..1023. |
+| 41 | The XP when written (`min(g_xp, 999999)`). |
+| 42..46 | 0. Reserved for later fields; written as 0 and included in the checksum. |
+| 47 | `sum31` of slots 38..46, the same formula as the checksum of slots 0..37. |
+
+The largest value slot 39 can hold is 65,535 + 7 x 65,536 + 63 x 524,288 = 33,554,431, which is below 2^31.
+
+1. **All zero while unused.** While `ext_used()` is false, `pack_ext` writes ten zeros. `ext_used()` is
+   `g_rank | g_merit | dr_best | dr_last != 0`. So a new home, and any v1 home that has not been promoted or
+   dreamt, produces exactly the v1 words (5.1 s26).
+2. **Written with the core.** `flush_save(force)` writes the changed core words, then slot 63, then the changed
+   block words, in the same end-of-tick flush.
+3. **Read after the core.** `load_ext(true)` runs at the end of `load_game()`. It never rejects the core. The
+   block is ignored, and every field keeps its default, if any of these hold: slot 38 is 0; the magic is wrong;
+   the checksum is wrong; the block's day is later than the core's day; the block's XP is higher than the core's
+   XP. An unreadable block (any of the last four) traces `save: extras not readable, using defaults` once. On
+   load, rank is clamped to 0..4 and merit to 0..9.
+4. **Why the day and XP checks.** `g_day` and `g_xp` never go down within one home (`add_xp` only adds and caps at
+   999,999). So a block with a later day or more XP than the core belongs to a different (or newer) home. This
+   can happen when a save file is assembled by hand, or after START OVER in an older build that did not clear
+   38..47.
+5. **Erasing.** `zero_save()` (NEW HOME, START OVER) clears slots 0..47 and 63. Remix slots 48..62 are never
+   touched.
+6. **Rollback.** An older build never reads 38..47, so a wave 3 save loads in it with the whole house: every
+   `homefire_*` fixture, and the saves written by the wave 3 runs of the dream, SAVE NOW and promotions, load
+   in the wave 2 cart (`homefire_wave2.ember`) with `g_has_save == 1` and the core's day, XP and `ob_n`.
+7. **Hot swap (2.8).** `reloaded()` recomputes `g_ev` from `g_lday`. If `!ext_used()` and slot 0 holds a v1
+   header, it calls `load_ext(false)`, which is quiet. The layout-reload path also resets `dr_ph` and `dr_deep`.
 
 ### 2.10 HOMEFIRE catalog (pinned ids, names, footprints and tabs)
 
@@ -642,19 +702,36 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | `FULL_TRINKETS` | 8 | trinkets per game day paid in full; later ones that day pay half (rounded down, at least 1) |
 | `LEVEL_XP` | `[0, 80, 220, 450, 800, 1300, 1900, 2700]` | xp for hearth levels 1..8 (derived from the 4.G.3 pacing model: L4 on day 3, L6 on day 7, L8 on day 14) |
 | `HOUSE_N`, `HOUSE_PRICE`, `HOUSE_LEVEL`, `HOUSE_CAP`, `WALL_CAP` | 2.10 | house sizes and limits |
+| `DREAM_ON` | 1 | 0 turns the dream off |
+| `DREAM_TICKS` | 1800 | dream round length (30 s) |
+| `DREAM_AFTER` | 10 | game minutes of night sleep before the dream is ready |
+| `DREAM_DAWN` | 12 | clock divisor after a played dream (1 tick per minute) |
+| `DREAM_SEEN` | 300 | a press within this many ticks means "present": the dream opens by itself |
+| `DREAM_WAIT` | 600 | the title card waits this long for A |
+| `STAR_FALL` | `[10, 20]` | star fall speed in 1/16 px per tick, at the start and at the end of a round |
+| `STAR_GAP` | `[40, 22]` | ticks between stars, at the start and at the end |
+| `DREAM_DIV`, `DREAM_MAX` | 200, 40 | beads = points x mood% / 200, capped at 40 before the STARFALL x2 |
+| `RANK_MERIT` | `[2, 1, 0, 0]` | merit by mood when he left for work |
+| `RANK_PTS` | `[3, 5, 7, 9, 0]` | merit to rise from each rank |
+| `RANK_PAY` | `[0, 10, 20, 35, 50]` | extra pay per shift by rank |
+| `RANK_XP` | 30 | XP for a promotion |
+| `MARKET_PCT` | 80 | market price %; must stay above `SELL_PCT` |
+| `FLY_BEADS`, `FLY_JOY` | 15, 1500 | the firefly's gift |
+| `RAIN_COZY` | 1000 | COZY target bonus while it rains |
+| `HX_MAGIC` | 1213726721 | extension block magic (2.9.1) |
 
 ### 2.12 Cart limits (pinned; G measures, I re-measures and records)
 
 | Limit | Value | How measured |
 |---|---|---|
-| Source size | at most 160,000 bytes, ASCII, LF line endings | `wc -c`; the RC 4.B.13 `tr` check |
+| Source size | at most 190,000 bytes (raised from 160,000 for wave 3 with the user's sign-off; measured 182,038), ASCII, LF line endings | `wc -c`; the RC 4.B.13 `tr` check |
 | Literals per function | at most 28,000 bytes of string literals (raw-string indentation included) in any one function; the hard cap is 32,768 | the cart compiles with zero records; sprite art is split over several `load_sprites_*()` functions (4.G.6) |
 | Compile time, node warm minimum of 5 | FORCE_COLD load and identical hot swap each at most **100 ms on wasm EH** (target 60) and **350 ms on wasm2js** (target 200) | `bench.cjs` (4.G.7) on copies of both committed modules; re-run once on a quiet machine before failing |
 | Units per `@on_tick`, native, `home` | gate (tests): `ec_stat(2) <= 500,000`. G's target: peak <= 250,000, mean <= 40,000 | `console_run --input home` (`max_units`, `avg_units`) |
 | Units per `@on_tick`, native, any 20 minutes of play | peak <= 400,000 (a 2.5x margin to the trap) | G's long runs (4.G.9) |
 | ms per tick, node, `home` | **primary gate for G:** wasm EH mean <= 1.0 ms; wasm2js mean <= 4.0 ms and worst <= 100 ms | `bench.cjs` on both committed modules |
 | `@entry` units | at most 2,000,000 (setup budget 10,000,000) | `console_run` `entry_units` |
-| Sprite slots | at most 60 of 64 used by the shipped cart (4 kept free for creators) | count of `sprite(` ids |
+| Sprite slots | at most 60 of 64 used by the shipped cart (4 kept free for creators); wave 3 uses 61, 62 and 63 for the dream, so 55..60 stay free | count of `sprite(` ids |
 
 Units do not convert to time at a fixed rate across workloads, so a cart can meet its unit target and still miss
 the ms rows. Measured on copies of the committed modules: LAST EMBER `std` 3.1 ns per unit (wasm EH) and 13.7
@@ -967,7 +1044,7 @@ and exits.
 | Pasting 200 lines (S4); Tab on a 500-line selection (S5) | editor increment <= 40 ms each | same |
 | Full render on a cart switch | <= 80 ms on HOMEFIRE | `stats().domMs` |
 | Undo or redo, including the highlight | editor increment: of one S1 keystroke <= 4 ms on LAST EMBER, <= 10 ms on HOMEFIRE; of the whole S5 change <= 40 ms (11.2 item 3) | bench: undo and redo after S1, and after S5 |
-| History record | <= 0.5 ms at 160 KB (with the `diff` hint of 2.13.2; measured 0.006 ms, against 0.57 ms median for the full charCodeAt scan, which remains the fallback) | node |
+| History record | <= 0.5 ms at 160 KB, and at about 180 KB, the size of HOMEFIRE since wave 3 (with the `diff` hint of 2.13.2; measured 0.006 ms, against 0.57 ms median for the full charCodeAt scan, which remains the fallback) | node |
 | Suggestions (compute + render) | <= 2 ms on HOMEFIRE | `stats().featMs` with the popup open in S1 |
 | Signature help, bracket match per caret move | <= 0.2 ms | `stats().featMs` |
 | Symbol index rebuild | <= 5 ms on HOMEFIRE, at most once per frame, only on demand | node + `stats()` |
@@ -1398,7 +1475,7 @@ emote (an animation of at most 60 ticks, not an action: `w_state` and `g_auto` d
 6. Buying is refused in the catalogue when the house is at `HOUSE_CAP` (`HOUSE IS FULL`) or beads are short.
 
 A refused placement keeps the item held, queues the buzz (square 110 to 90 Hz, 120 ms) and toasts the reason:
-`NO ROOM`, `DOORWAY`, `BLOCKS THE WAY`, `NEEDS A WALL`, `ONE PLANTER`. Selling asks for confirmation (in-game
+`NO ROOM`, `DOORWAY`, `BLOCKS THE WAY`, `BACK TO A WALL`, `ONE PLANTER`. Selling asks for confirmation (in-game
 panel), refunds 60% (starters 0). A wall item moves along the back-wall segments (not the door segment) and is
 limited by `WALL_CAP`.
 
@@ -1746,13 +1823,13 @@ cmp $G/homefire.ember console/carts/homefire.ember
       morning). Watch lines at real minutes 3, 10, 30 and 50 (ticks 10,800, 36,000, 108,000 and 180,000) print
       `g_day`, `g_level`, `g_beads`, `g_house` and `need[4]`. Record them next to the table; if a level arrives more
       than a factor of 2 earlier or later than the table says, retune consts only (8.G.8) and re-run.
-- [ ] Limits: `wc -c < G/homefire.ember` <= 160000;
+- [ ] Limits: `wc -c < G/homefire.ember` <= 190000;
       `n=$(LC_ALL=C tr -d '\11\12\15\40-\176' < G/homefire.ember | wc -c); [ "$n" -eq 0 ]`;
       `grep -c $'\r' G/homefire.ember` prints 0; the pinned lines of 2.11 each appear exactly once
       (`grep -c '^const MIN_TICKS: i64 = 12;$'` and `grep -c '^const DECAY: i64\[5\] = \[600, 420, 720, 300, 0\];$'`
-      print 1); `grep -cE '^global (g_mode|g_panel|g_has_save|g_day|g_min|g_beads|g_xp|g_level|g_house|ob_n|wall_n|g_coal|w_tx|w_ty|w_state|g_cx|g_cy|g_hold_k|g_auto): i64 ' G/homefire.ember`
-      prints 19 and `grep -cE '^global (ob_k|ob_x|ob_y|ob_r): i64\[24\] |^global (wall_k|wall_s): i64\[6\] |^global need: i64\[5\] ' G/homefire.ember`
-      prints 7.
+      print 1); `grep -cE '^global (g_mode|g_panel|g_has_save|g_day|g_min|g_beads|g_xp|g_level|g_house|ob_n|wall_n|g_coal|w_tx|w_ty|w_state|g_cx|g_cy|g_hold_k|g_auto|g_rank|g_merit|g_ev|dr_ph|dr_pts|dr_best|dr_last|dr_play|dr_deep|w_wmood|menu_sel|ts_n): i64 ' G/homefire.ember`
+      prints 31 and `grep -cE '^global (ob_k|ob_x|ob_y|ob_r): i64\[24\] |^global (wall_k|wall_s): i64\[6\] |^global need: i64\[5\] |^global ts_id: i64\[4\] ' G/homefire.ember`
+      prints 8.
 - [ ] Originality (1.3): `grep -niwE 'sims?|simoleons?|simlish|plumbob|maxis|tamagotchi|tama|bandai|electronic arts' G/homefire.ember`
       and `grep -nw 'EA' G/homefire.ember` print nothing; `grep -ciE 'dino|cactus|cacti|pterodactyl' G/homefire.ember`
       prints 0; no sprite row contains `A`-`F`
@@ -1763,6 +1840,9 @@ cmp $G/homefire.ember console/carts/homefire.ember
       workbench at tick 750; the 8x8 cottage with every wall and floor style: each item's outline readable
       against walls and floor; Wick with each keepsake; an emote bubble beside the flame; every action-menu
       label and catalogue name inside its box (the longest menu row, `> SELL BERRIES`, inside the 64 px menu).
+      Wave 3 adds: the dream title card (six lines, no overlap), play, result card and eyelids; the pause menu
+      with six rows and `SAVED!` (`RESUMES DAY` ends by x 126); the firefly against dusk and night walls; rain by
+      day and night; the market `-20%` card; Wick asleep on a turned COT (head at the pillow end).
 
 **Post-publish (repo files, after the final publish):**
 
@@ -1779,7 +1859,7 @@ cmp $G/homefire.ember console/carts/homefire.ember
 2. Saves: `save`/`load` rows and section 8 say slots 0..63, 64 integer slots per cart. Small games keep a best
    score in slot 0 (LAST EMBER does); bigger games pack their state across slots (point to HOMEFIRE's layout as
    an example: a magic/version word in slot 0, the house in slots 1..37, a checksum of slots 0..37 in slot 63,
-   slots 38..47 reserved for its next version, and slots 48..62 left free for remixes).
+   slots 38..47 holding its extras with their own checksum, and slots 48..62 left free for remixes).
 3. Replace the tip "Struct arrays are slow to touch" with a **Performance rules** box: fixed arrays are charged
    their whole size on every index (a metering rule, not real time), so keep arrays small and typed (`u8`, `i16`)
    and avoid struct arrays; code in untaken branches and called functions is charged anyway, so dispatch to
@@ -2456,6 +2536,32 @@ it; only reading it does):
       recomputed: `g_has_save == 1` and that item is dropped (`ob_n` one less than in the save).
 25. **Report** (information): HOMEFIRE `@entry` units, average and peak units and us per tick under `home`.
 
+Wave 3 adds sections 26-31 and the furniture section 32 (fixtures `console/tests/fixtures/homefire_*.txt`, one
+line of 64 words each; `homefire_wave2.ember` is the cart before wave 3, for the swap check). Each starts from
+cleared slots and seed 0xC0FFEE:
+
+26. **Version 1 saves load unchanged:** `v1_day4`, `v1_day2_localhost` and `v1_day6` load (`g_has_save`, day, XP
+    and `ob_n` equal the core; rank, merit, dream best and last are 0; `g_ev` is 8, 0, 0), then START at 30 and
+    2,000 ticks with an autosave: slots 38..47 stay 0, slots 48..62 are unchanged and slot 63 verifies.
+27. **Extension block:** `ext_day4` gives rank 2, merit 3, best 40, last 3; `v1_day4_badext`, `ext_day4_otherhome`
+    and `ext_day4_morexp` load the core with the defaults; `ext_day4_clamp` gives rank 4, merit 9. On
+    `ext_day4` the 19:00 autosave keeps slots 38..41 and slot 47.
+28. **SAVE NOW:** the pause menu (START) has six rows; A on row 4 shows toast 49, sets the saves flag and writes
+    only slots 5, 6 and 63; a second press with nothing changed still sets the flag and writes the same 64 words
+    and queues no second toast. DOWN then A opens the LETTER; UP from RESUME wraps to row 5.
+29. **Dream timeout and the absent player:** on `v1_day7_h22` (STARFALL) the dream opens at t213, waits for A
+    until t837, closes at t885 without setting `dr_last`, and the clock does not move meanwhile. On
+    `v1_day2_localhost` it never opens in 15,000 ticks and the day 3 firefly leaves 184 beads.
+30. **Dream play:** the scripted round (A at 268, hops every 45 ticks) gives 20 points, 2 sheep, 20 beads and
+    13 XP, saved in slots 38..41 and 47; the used night does not offer the dream again, from the saved words at
+    t2700 or at t2171. The decline (B at 240) sets `dr_last` and changes no beads or XP.
+31. **Promotion, events, swap:** a BRIGHT shift on `ext_day6_h8` gives rank 1, merit 1, +125 beads, +45 XP and
+    toasts 17, 56; the firefly (toast 53 at 18:00, +15 beads and toasts 54, 17 at 20:00); MARKET DAY (STOOL
+    costs 12, not 15); RAIN on day 4; and the hot swap of the wave 3 cart over the wave 2 cart at t100 on
+    `ext_day4` (rc 1, kept 192, added 34) keeping the block through the 19:00 autosave.
+32. **Furniture fixes** (wave 3, Part 1): the 14 fixtures load, the F1-F4 repros (F4: the x-ray shape does not flicker
+    behind a tall item), the straw pile frame, and the hearth placement rule.
+
 Patched sources (22, 23) and the cart's own runs never touch the golden.
 
 ### 5.2 Same test under node
@@ -2867,8 +2973,8 @@ builds and tests the pure modules in `W/e_work` (4.E.1 step E0). H waits.
   2.13, `EP.Editor.NATIVES` and `MATH`, the console snippets, the guide's Performance rules, with HOMEFIRE and LAST
   EMBER as worked examples.
 - **HOMEFIRE v2:** bigger rooms with the follow camera (the prototype rendered 12x12 with a camera), a second
-  room, a garden outside, more furniture with sprite paging; save version 2 in the reserved slots 38..47
-  (48..62 stay free for remixes).
+  room, a garden outside, more furniture with sprite paging; slots 38..47 now hold the extension block
+  (2.9.1); a future version 2 keeps reading v1 cores and this block (48..62 stay free for remixes).
 - **Runtime and language** (each needs its own plan; RC 1.4 freezes the native set for this round): charge only
   the element size for indexed fixed-array access that does not copy (security metering in `src/thin_lower.cpp`
   and its mirror in `src/codegen.cpp`); an array-repeat initializer or zero default for globals; a whole-palette
@@ -3080,3 +3186,23 @@ override the sections named.
    from those sections as they were before the EF changes, plus the 1.4 and 3.X changes above. The integrator
    applies the EF changes when EF starts; if the workflow is relaunched before its ED+EE milestone, they are
    applied before that milestone instead.
+
+### 11.3 Revision log: wave 3 (2026-12-08)
+
+| # | Change | Measured | Where |
+|---|---|---|---|
+| 1 | **Furniture fixes (S, W, 2, 4) and the hearth rule.** `before()` gets a total order, Wick's sleep pose follows the flip of a turned COT, QUILT BED or CANOPY BED (kinds 7, 14, 21), picking up the item Wick sits on stands him up, moving an item saves, and a HEARTH must have its back against a wall (`floor_reason`, kind 19: an unturned hearth needs `y == 0`, a turned one `x == 0`; a save that already holds a side-on hearth loads unchanged). | Goldens unchanged. Slot 19 after a lamp move 1286 (was 262). The turned STRAW PILE keeps its pose. | 5.1 s32 |
+| 2 | **Wave 3: SAVE NOW, the dream, promotions, live events.** Pause menu with six rows and an info block; the extension block in slots 38..47 (2.9.1); the source limit raised from 160,000 to 190,000 bytes with the user's sign-off (2.12). | Cart 182,124 bytes, 5,357 lines (after the x-ray fix and the review round 1 and 2 fixes of rows 3 to 5). Goldens c2aa980c, 6588bdb8, 9b2954aa unchanged. `entry_units` 29,140; `home` (console_run) avg 18,696 and peak 57,878 units per tick, bench.cjs avg 16,967 / peak 54,918 (Part 1 alone: 16,779 / 54,868). wasm EH compile 56.0 ms and hot swap 55.4 ms; wasm2js 164.7 ms and 151.2 ms (gates 100 and 350). Mean ms per tick 0.247 and 0.928, worst 9.3 ms (gates 1.0, 4.0 and 100). Headless test 995 checks; the web module builds run it under wasm EH (43 s for the whole build step) and wasm2js (160 s, limit 240 s). | 2.9, 2.9.1, 2.11, 2.12, 2.14, 4.G.9, 5.1 s26-s31, 6, 9 |
+| 3 | **X-ray 3a: no flicker of Wick's see-through shape (sentinel probes).** The first fix compared pixel colours before and after the furniture was drawn; Wick's scarf and charm move with his bob and share colours with furniture, so every colour-compare variant either flickered (wave 2 and round 2) or held a stale shape (round 1). The final design compares no colours. Right after Wick is drawn (keepsakes and flame included) `wick_arm()` remembers six probe pixels (three on the head row, feet-8, 7 sitting, 6 asleep; three on the waist row, feet-4) and paints them with SPARK, the one colour no furniture sprite or palette remap draws (the stage 13 crop sparks aside). Furniture drawn later that reaches a probe paints over the SPARK; `wick_unarm()` then restores Wick's real pixel on every probe still SPARK and sets `w_hidden` when any probe was painted over. It keeps no state except a walking hold: a cover sets `w_hold` to `XRAY_HOLD` (6) and, while he walks (`w_p` non-zero or tiles left on his path, so a tile centre in the middle of a walk does not count as standing), the shape stays up at most 5 ticks after the cover ends (a gap of up to 5 ticks, 2 px at STEP 16 to 20, does not blink him; at STEP 24 a 2 px gap lasts 6 ticks and can still drop the shape for 1 tick); the hold is zeroed the moment he stands at the end of his path, so a shape never lingers after he stops. `wick_covered()`, `w_xs`, `w_ws`, `w_prev` and `w_as` are gone. | Sweep of 484 configs (22 kinds x 2 turns x 11 cells x 400 ticks): flickering configs 0 (wave 2: 5, round 1: 0, round 2: 6); configs hidden at the end 57 (wave 2: 54, round 1: 53, round 2: 55; the extras are the bench and the stargazer, which do cover him); latest first show 0 ticks (round 1: 41). Stale shape after he stops: 0 ticks in all four checks (day 7 at t4984, day 9 at t7480, day 4 and day 5 at t6506; round 1: 26, 10, 4, 4). Short interior runs of `w_hidden` (under 20 ticks) over 14 fixtures x 9,000 ticks: 15, all while walking (wave 2: 112, round 1: 67, round 2: 78; three more than with hold 4 only because some hidden runs now end 2 ticks later, past 18 ticks); runs of 1 to 3 ticks: 0 (round 2: 32). Review round 3 sweep (160 random layouts x 6,000 ticks, ground-truth twin): walking off-runs with at least 20% of Wick covered 15 -> 0, off-runs under 9 ticks at any cover 70 -> 44; the tail after he comes out grows from 3 to 5 ticks and hidden ticks rise 0.4%. F7 pins it (v1_day4_h9: up t6294, down t6313, and the shape stays up at the mid-path ticks t6282 and t6418..6422, tile centres at t6282 and t6418). F4 repro: `w_hidden` steady 1 behind the tall item, steady 0 in the open; v1_day4 ticks 3100..3720 go up once (t3112) and down once (t3702), where round 2 flipped 8 times (F6). Goldens c2aa980c, 6588bdb8, 9b2954aa unchanged; `home` avg 18,696 / peak 57,878 units (round 2: 18,035 / 57,216); cart 182,124 bytes. Frames are identical to the colour-compare cart on every tick where both agree on `w_hidden` (2,151 frames on 6 fixtures). Known limits: the stage 13 crop sparks can coincide with a waist probe mid-step and read as uncovered (Wick's pixel then overwrites that one furniture pixel; no effect seen in 160 random layouts and 6 ripe-crop tours), the hearth's SPARK pixel never reached a probe on foot (seats not checked); one probe is enough, so a 1 px furniture line (a stargazer leg, a crop stem) over a single probe turns a mostly visible Wick into the grey shape for as long as it stays there (a rule of 2 probes cuts these but leaves far more of his body covered with no shape, so it stays; revisit with the ghost polish); a 2 tick grey flash can show at the end of a step when the draw order pops (w_p 16 to 19); after an early B the result card still reads A: SLEEP TILL MORNING although the dream can be reopened at once (deferred); no fixture exercises the level 7 charm or dusk. | 2.3, 5.1 s32 |
+| 4 | **Review round 1 (HOMEFIRE wave 3).** The dream opens only in LIVE (SELECT on the opening tick left the game frozen in DESIGN with `g_panel` 10); a B in the first second of play with nothing caught does not spend the night's dream (`dr_last` is set back one night); `dr_hop` is cleared when the round ends (Wick hung in the air on the result card); the prompt `A ON WICK: JOIN HIS DREAM` is hidden while the dream is open; night rain is STEEL, not SLATE; the sheep's head is STEEL; the refused side-on hearth says `BACK TO A WALL`. | Headless: new checks for the SELECT tick, the early and the late B, and `dr_hop`; the turned-COT frame at tick 3000 is now 1c6c9b10 (the night rain colour; was 64aef418); hot swap reads kept 192, added 35, reset 0 (three new globals `w_ws`, `w_prev`, `w_as`). Saves: the round 1 fixes change no save word (the cart before them and after give identical `--saves-out` for all 14 fixtures at 1,500 and 6,000 ticks). Against the wave 2 cart, v1_day4, v1_day2_localhost, v1_day6, v1_day4_h9, v1_day5_h10 and v1_day9_h15 are identical at 1,500 ticks; v1_day7_h22 (the dream stops the clock) and v1_day4_cot (need[4], RAIN) differ by design once played, and v1_day9_h15 differs at 6,000 ticks (the firefly gift); with no input every fixture round-trips unchanged. | 2.3, 4.2, 5.1 s29-s32 |
+| 5 | **Review round 2 (HOMEFIRE wave 3).** A B in the first second of the dream (the slip that keeps the night) no longer clears `dr_play`; instead `dream_close()` sets `dr_deep` only when `dr_play != 0 && dr_last == dream_night()`, so the closing eyelids show DREAM OVER (they showed the intro card `A: START  B: LET HIM SLEEP`), the night runs at the normal sleep speed (`dr_deep` 0) and there is time to open the dream again; a late B then A keeps the fast dawn (`dr_deep` 1); a B on the intro card still shows the intro card on close. The x-ray no longer holds a stale shape after Wick stops (row 3). The hearth rule of row 1 stays. Not in this build: the armchair grey box (x-ray 3b) and the headboard art. | Headless 990 checks: F5 (day 7 save, hidden at t4983, shown from t4984 to t5009), F6 (the sweep's worst case, v1_day4 ticks 3100..3720: one rise, one fall), the early B check (DREAM OVER on the closing eyelids: `dr_ph` 5 with `dr_play` 1; under 30 game minutes in 50 ticks) and the late B then A check (`dr_deep` 1), and the hot swap reads kept 191, added 36 (the x-ray globals changed). Saves: `--saves-out` after 1,500 ticks equals the round 1 cart's for all 9 v1 fixtures. Goldens c2aa980c, 6588bdb8, 9b2954aa unchanged; `home` avg 18,692 / peak 57,874 units. | 2.3, 5.1 s29-s32 |
+
+Notes for a reader of the 5.1 sections:
+
+- Day 4 is a RAIN day, so on the combined cart the turned-COT frame at tick 3000 is 1c6c9b10 (64aef418 before night
+  rain was drawn in STEEL; 5f558efb without the rain); the turned STRAW PILE frame differs from the wave 2 frame only on the message line, where the dream
+  prompt `A ON WICK: JOIN HIS DREAM` waits (Wick is asleep on night 2 and no button was pressed).
+- Editor rows of 2.14 measured in node on the 179,413-character cart (wave 3 before the x-ray fix; the cart is now 182,124 bytes): history record 0.0105 ms at 160,000
+  characters, lexing 10.7 ms for the full file and 0.29 ms per incremental keystroke, symbol index 2.9 ms,
+  suggestions 0.31 ms, find 0.09 ms literal and 0.31 ms regex. The rows that need a browser (`dev/ide_bench.html`:
+  input to layout, render on a cart switch, the Docs rows) are re-run with the next deploy.
