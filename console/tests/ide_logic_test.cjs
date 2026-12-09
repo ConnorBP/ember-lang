@@ -1511,6 +1511,15 @@ async function findWorkerChecks() {
     const t = 'ay xay xaby', q = '(?<=x)(?<n>a)(b)?|^(a)', jb = await run(t, q, { re: true, cs: true });
     check(jb.async === true && jb.res.matches.length === 3 && jb.res.matches.every((m) => m.mt), 'worker pairs carry their captures');
     for (const rep of ['[$1|$2|$3|$<n>|$&|$`|$\'|$$]', '$<n>$<zz>$<', '$9$10$01']) eq(Find.replaceAllText(t, jb.res.matches, 'zzz', rep, { re: true, cs: true }), t.replace(new RegExp(q, 'g'), rep), 'worker pairs: replace "' + rep + '" is native without running the pattern'); }
+  { // the captures a Worker sends are capped (the page deserializes them in one step): later pairs carry none and a replace re-runs them
+    const t = 'b'.repeat(4000), q = '(?=((.*)))', o = { re: true, cs: true }, jb = await run(t, q, o), mm = jb.res.matches;
+    const k = mm.findIndex((m) => !m.mt), chars = mm.slice(0, Math.max(k, 0)).reduce((a, m) => a + m.mt[0].reduce((b, s) => b + (s ? s.length : 0), 0), 0);
+    check(jb.async === true && mm.length === 4001 && k > 0 && k < 200 && mm.slice(k).every((m) => !m.mt), 'worker captures stop at the cap (' + k + ' of ' + mm.length + ' pairs carry them)');
+    check(chars <= 1e6, 'the captures sent stay under the cap (' + chars + ' characters)');
+    eq(Find.replaceAllText(t, mm, q, '<$1|$2>', o), t.replace(new RegExp(q, 'g'), '<$1|$2>'), 'past the cap, replace-all is still native');
+    const n99 = Array.from({ length: 99 }, (_, i) => '(?<n' + i + '>)').join('') + '.', jn = await run(LAST, n99, { re: true });
+    check(jn.res.error === '' && jn.res.matches.length === Find.LIMIT, '99 empty named groups on "." finish in the worker (' + (jn.res.error || 'ok') + ')');
+  }
   check(results['LAST EMBER.'] > 0, 'the pattern "." matches on LAST EMBER');
   { const jb = await run(LAST, '\\w', { re: true }); check(jb.res.truncated && jb.res.matches.length === Find.LIMIT, 'the 10,000 match cap is the same in the worker'); }
   // a normal pattern finishes in a small fraction of the deadline on the biggest cart
