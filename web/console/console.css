@@ -609,7 +609,6 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .doc-code .str { color: var(--hl-str); } .doc-code .num { color: var(--hl-num); } .doc-code .nat { color: var(--hl-nat); font-weight: 600; } .doc-code .ann { color: var(--hl-ann); }
 .doc-code .const { color: var(--hl-const); } .doc-code .def { color: var(--hl-def); }
 .doc-copy { position: absolute; top: 4px; right: 4px; min-height: 28px; padding: 2px 8px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--ed-text) 28%, transparent); background: var(--ed-bg); color: var(--ed-text); font: 600 11.5px var(--sans); cursor: pointer; }
-.doc-hit-sec { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); }
 .doc-status { color: var(--muted); }
 .docs-keys table { width: 100%; }
 .docs-keys .kk { font: 600 12px var(--mono); }
