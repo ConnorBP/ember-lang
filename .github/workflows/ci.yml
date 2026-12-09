@@ -8,7 +8,12 @@
 #                  ThinIR-interpreter test, the --gc-env/conc regressions and the
 #                  self-hosted differential corpus (all Apple-gated in CMakeLists.txt).
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
-#                  + the wasm_interp_acceptance ctest under node.
+#                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
+#                  console web module (wasm EH) + the console_* ctests.
+#   console-web-modules - node ABI gate on the committed web/console modules
+#                  (tools/check_console_web.sh) and a dry run of the site staging
+#                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
+#                  build (tools/build_pages_site.sh) run the same two scripts.
 #   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
 #                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
 #                  verified on a runner; see the job comment.
@@ -214,6 +219,46 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           cd build_wasm
           ctest -R '^wasm_interp_acceptance$' --output-on-failure
+      # Ember Pocket console (docs/planning/plan_RETRO_CONSOLE.md): build the wasm-EH web module and run the
+      # console ctests (console_headless under node, console_abi on the freshly built module). It is built in
+      # its own tree and nothing is copied into web/console/, so it can never mask the committed-module gate
+      # (console-web-modules job). The wasm2js fallback is not built here: it is slow and the committed one
+      # is checked by that job.
+      - name: Configure + build the console web module (wasm EH)
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEMBER_WASM_INTERP=ON -DEMBER_WASM_EH=wasm -DEMBER_BUILD_VST3=OFF -B build_wasm_console
+          cmake --build build_wasm_console -j "$(nproc)" --target ember_console_web console_headless_test
+      - name: Console tests (headless + ABI)
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cd build_wasm_console
+          ctest -R '^console_' --output-on-failure
+          # Advisory only (never fails the job): a byte difference is expected across emsdk versions.
+          cd ..
+          cmp -s build_wasm_console/ember_console.js web/console/ember_console.js || echo "::warning::web/console/ember_console.js differs from a fresh build; rebuild with tools/build_console_web.sh if core or carts changed"
+
+  # ---- Ember Pocket: the committed web modules (no Emscripten needed) ----
+  # web/console/ember_console.js and ember_console_js.js are generated and committed. This runs the node ABI
+  # test on both against console/tests/golden.txt on a fresh checkout and fails on a broken module, a changed
+  # frame hash, a "stale embed" (carts differ from console/carts/) or a stale build-input stamp
+  # (console/web_module_inputs.txt vs console/core, src/, extensions/, carts, CMakeLists.txt and the two
+  # tools/ scripts that build and hash the modules). pages.yml runs the same script.
+  console-web-modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check the committed console modules
+        run: bash tools/check_console_web.sh .
+      # The deploy workflows stage the site with the same script; a broken or root-absolute reference in
+      # index.html fails here on the pull request instead of in the deploy after merge.
+      - name: Stage the site (dry run)
+        run: bash tools/stage_console_site.sh . "$RUNNER_TEMP/site"
 
   # ---- Sanitizer (execution gates): ASAN + UBSAN on Apple Silicon ----
   # Every check here runs JIT code, which only works on the Win64 x86-64 and

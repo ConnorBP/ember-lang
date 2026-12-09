@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Gate for the committed Ember Pocket web modules (docs/planning/plan_RETRO_CONSOLE.md).
+#   tools/check_console_web.sh [REPO_ROOT]
+# Runs the node ABI test (no Emscripten needed) on BOTH web/console/ember_console.js (wasm EH) and
+# web/console/ember_console_js.js (wasm2js) against console/tests/golden.txt. Fails when a module cannot be
+# loaded, when a check or golden FNV fails, or when the carts embedded in a module differ from console/carts/
+# ("stale embed"), and when the module build-input stamp console/web_module_inputs.txt does not match the tree. Used by .github/workflows/ci.yml and .github/workflows/pages.yml so they cannot drift.
+set -euo pipefail
+
+ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+LOGDIR="$(mktemp -d)"
+trap 'rm -rf "$LOGDIR"' EXIT
+rc=0
+
+# The stale-embed check greps the test's output; fail loudly if the test stops printing that note.
+grep -q 'stale embed' "$ROOT/console/tests/console_abi_test.cjs" || {
+  echo '::error::console_abi_test.cjs no longer prints "stale embed"; update tools/check_console_web.sh'
+  exit 1
+}
+
+# ---- static gates for the page files (docs/planning/plan_CART2_LIFESIM.md 4.E.12); they run before the module checks ----
+# The generated modules are excluded from the JS lists; the dev mock and bench are covered.
+JSFILES=()
+for f in "$ROOT"/web/console/*.js "$ROOT"/web/console/dev/*.js; do
+  [ -f "$f" ] || continue
+  case "$(basename "$f")" in ember_console.js|ember_console_js.js) continue ;; esac
+  JSFILES+=("$f")
+done
+echo "== static gates (${#JSFILES[@]} page js files)"
+for f in "${JSFILES[@]}"; do
+  node --check "$f" > "$LOGDIR/check.out" 2>&1 || { cat "$LOGDIR/check.out"; echo "::error::node --check failed on ${f#$ROOT/}"; rc=1; }
+done
+# RC 4.B.13: page files are pure ASCII
+for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/dev/ide_bench.html"; do
+  [ -f "$f" ] || { echo "::error::${f#$ROOT/} is missing"; rc=1; continue; }
+  n="$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$f" | wc -c | tr -d ' ')"
+  [ "$n" = 0 ] || { echo "::error::${f#$ROOT/} holds $n non-ASCII or control bytes (page files are ASCII only, RC 4.B.13)"; rc=1; }
+done
+# forbidden APIs, and the one innerHTML sink (escaped lexer output) must carry its marker
+if bad="$(grep -nE 'alert\(|confirm\(|prompt\(|window\.open\(|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function' "${JSFILES[@]}" 2>/dev/null)" && [ -n "$bad" ]; then
+  printf '%s\n' "$bad"; echo "::error::a forbidden API appears in the page js files"; rc=1
+fi
+if bad="$(grep -n 'innerHTML' "${JSFILES[@]}" 2>/dev/null | grep -v '// innerHTML: escaped lexer output' || true)" && [ -n "$bad" ]; then
+  printf '%s\n' "$bad"; echo "::error::an innerHTML line lacks the marker '// innerHTML: escaped lexer output'"; rc=1
+fi
+# every lazily loaded file named in app.js exists (pages.yml only checks index.html's references)
+while IFS= read -r lf; do
+  [ -n "$lf" ] || continue
+  [ -f "$ROOT/web/console/$lf" ] || { echo "::error::app.js loads '$lf', which does not exist under web/console/"; rc=1; }
+done < <(grep -o "loadScript('[^']*')" "$ROOT/web/console/app.js" | sed "s/^loadScript('//; s/')\$//")
+node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
+node "$ROOT/console/tests/ide_logic_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_logic.log" 2>&1 || { tail -40 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test failed"; rc=1; }
+grep -q '^ide_logic_test: PASS$' "$LOGDIR/ide_logic.log" || { tail -20 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test printed no PASS line"; rc=1; }
+
+check_module() {
+  local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
+  echo "== $m.js"
+  # The module must have been built from the current console/core, src/, extensions/ and carts: compare the
+  # build-input hash recorded by tools/build_console_web.sh with the hash of the tree being checked.
+  # The stamp also records the module's own bytes, so a commit that stamps new inputs but forgets the .js fails.
+  have="$(bash "$ROOT/tools/console_inputs_hash.sh" "$ROOT" "$mode")" || {
+    echo "::error::cannot compute the build-input hash for $m (see above)"; rc=1; have=""; }
+  stampline="$(grep "^$m " "$ROOT/console/web_module_inputs.txt" 2>/dev/null | tr -d '\r' || true)"
+  want="$(printf '%s\n' "$stampline" | cut -d' ' -f2)"
+  wantmod="$(printf '%s\n' "$stampline" | cut -d' ' -f3)"
+  havemod="$(git hash-object --no-filters -- "$ROOT/web/console/$m.js" 2>/dev/null || true)"
+  if ! printf '%s\n' "$have" | grep -Eq '^[0-9a-f]{64}$'; then
+    [ -z "$have" ] || echo "::error::the build-input hash for $m is not a sha256 digest: '$have'"
+    [ -n "$have" ] || echo "::error::the build-input hash for $m is empty"
+    rc=1
+  elif [ -z "$havemod" ]; then
+    echo "::error::cannot hash web/console/$m.js with git hash-object"
+    rc=1
+  elif [ -z "$want" ]; then
+    echo "::error::console/web_module_inputs.txt has no stamp for $m; rebuild and commit with $rebuild"
+    rc=1
+  elif ! printf '%s\n' "$wantmod" | grep -Eq '^[0-9a-f]{40,64}$'; then
+    echo "::error::console/web_module_inputs.txt has a malformed stamp line for $m; rebuild and commit with $rebuild"
+    rc=1
+  elif [ "$want" != "$have" ]; then
+    echo "::error::web/console/$m.js is stale: its build inputs (console/core, src/, extensions/, carts, CMakeLists.txt) changed (or an input file is untracked/uncommitted, or tools/build_console_web.sh / tools/console_inputs_hash.sh changed) since the stamp; rebuild with $rebuild and commit the module and console/web_module_inputs.txt"
+    rc=1
+  elif [ "$wantmod" != "$havemod" ]; then
+    echo "::error::web/console/$m.js does not match the module recorded in console/web_module_inputs.txt (not committed, or edited by hand); rebuild with $rebuild and commit both"
+    rc=1
+  fi
+  # Each module must define its own factory: a wasm2js build copied over ember_console.js (or the reverse) fails.
+  if ! head -c 64 "$ROOT/web/console/$m.js" | grep -q "^var $factory=("; then
+    echo "::error::web/console/$m.js does not define $factory"
+    rc=1
+  fi
+  node "$ROOT/console/tests/console_abi_test.cjs" "$ROOT/web/console/$m.js" "$ROOT" \
+      --golden "$ROOT/console/tests/golden.txt" > "$log" 2>&1 || status=$?
+  cat "$log"
+  if grep -q 'stale embed' "$log"; then
+    echo "::error::stale embed in web/console/$m.js: its carts differ from console/carts/ (rebuild with $rebuild)"
+    rc=1
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "::error::console_abi_test failed on web/console/$m.js (exit $status; if the carts or core changed, rebuild with $rebuild)"
+    rc=1
+  elif ! grep -q '^console_abi_test: PASS$' "$log"; then
+    echo "::error::console_abi_test printed no PASS line for web/console/$m.js"
+    rc=1
+  fi
+}
+
+check_module ember_console    "tools/build_console_web.sh" createEmberConsole wasm
+check_module ember_console_js "tools/build_console_web.sh --fallback" createEmberConsoleJS wasm2js
+exit "$rc"

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Build the Ember Pocket site (web/console/) for Cloudflare Pages: https://ember.segfault.site
+#
+# usage: tools/build_pages_site.sh [OUT_DIR]      OUT_DIR defaults to _site; it must not exist or must be empty.
+#
+# Cloudflare Pages Git build settings for the ember-lang project (dashboard > Workers & Pages > ember-lang >
+# Settings > Build):
+#   Framework preset: None              Build command: bash tools/build_pages_site.sh _site
+#   Build output directory: _site       Root directory: (blank, the repository root)
+#   Production branch: master           Environment variable: NODE_VERSION=20 (the version CI checks with)
+# Manual deploy of a local build:  npx wrangler pages deploy <OUT_DIR> --project-name=ember-lang --branch=<name>
+# (--branch=master is production; any other name is a preview at <name>.ember-lang.pages.dev).
+#
+# Steps, all of which must pass:
+#   1. tools/check_console_web.sh, the gate CI runs: static checks on the page files, then the node ABI test on
+#      both committed modules against console/tests/golden.txt, plus the stale-embed and build-input stamp
+#      checks. No Emscripten is needed: the generated modules are committed.
+#   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked.
+#   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
+#      no CSP (the page loads Google Fonts and its inline handlers are not audited for one). The page and code
+#      files are always revalidated so a new deploy is never mixed with cached old files.
+set -euo pipefail
+
+if [ "$#" -gt 1 ]; then
+  echo "usage: $0 [OUT_DIR]" >&2
+  exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-_site}
+
+bash "$root/tools/check_console_web.sh" "$root"
+bash "$root/tools/stage_console_site.sh" "$root" "$out"
+
+cat > "$out/_headers" <<'HEADERS'
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+/
+  Cache-Control: public, max-age=0, must-revalidate
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate
+/*.css
+  Cache-Control: public, max-age=0, must-revalidate
+HEADERS
+echo "built the site in $out (with _headers)"

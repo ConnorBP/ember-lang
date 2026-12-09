@@ -30,3 +30,4 @@ editors/vscode/*.vsix
 /build_wasm
 /build_wasm_console
 /build_wasm_console_js
+.wrangler/

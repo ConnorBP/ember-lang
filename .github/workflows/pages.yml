@@ -1,0 +1,56 @@
+# Deploys web/console/ (Ember Pocket) to GitHub Pages.
+#
+# One-time setup by the repo owner: Settings > Pages > Source = "GitHub Actions".
+# Then run this workflow by hand (Actions > pages > Run workflow). It is workflow_dispatch only on purpose.
+# "Run workflow" only appears once this workflow file is on master, and the github-pages environment only
+# accepts deploys from the default branch unless its deployment-branch rule is changed.
+# Add a `push:` trigger (branches: [master], paths: ['web/console/**']) later if you want auto-deploys.
+#
+# No build step: the generated modules web/console/ember_console.js and ember_console_js.js are committed.
+# Before publishing, tools/check_console_web.sh (the same gate ci.yml runs) puts both committed modules through
+# the node ABI test (no Emscripten needed): a broken module, one whose frames no longer match
+# console/tests/golden.txt, or one whose embedded carts differ from console/carts/ ("stale embed"), or a stale build-input stamp (console/web_module_inputs.txt) blocks the
+# deploy. The site is staged by tools/stage_console_site.sh (web/console/ minus dev/, README.md and dotfiles; it also
+# checks that index.html's references resolve). The same script feeds the Cloudflare Pages build,
+# tools/build_pages_site.sh (ember.segfault.site).
+name: pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check the committed modules (node ABI test)
+        run: bash tools/check_console_web.sh .
+
+      - name: Stage the site
+        run: bash tools/stage_console_site.sh . _site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
