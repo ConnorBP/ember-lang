@@ -2943,7 +2943,12 @@ fn draw_crop(i: i64) {
 
 fn draw_object(i: i64, dn: i64) {
   if (dn != 0) { set_state(tl(cell(c_x1[i] as i64, c_y1[i] as i64))); }
+  // the crate's AMBER top is a surface, not a light: on a half-lit tile it dims to EMBER like its front (the half
+  // palette keeps AMBER bright for lamps and fire; a dark tile already shows it as EMBER)
+  let crate_half: bool = g_pal == 1 && (c_spr[i] as i64) == S_K_CRATE;
+  if (crate_half) { pal(AMBER, EMBER); }
   spr(c_spr[i] as i64, c_sx[i] as i64, c_sy[i] as i64, c_fl[i] as i64);
+  if (crate_half) { pal(AMBER, AMBER); }
   if ((c_spr[i] as i64) == S_K_PLANTER) { draw_crop(i); }
 }
 
