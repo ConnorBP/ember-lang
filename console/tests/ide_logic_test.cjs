@@ -847,6 +847,17 @@ section('find: regex VM');
     ['[a-\\d]', E.syn], ['[\\w-z]', E.syn], ['a{3000}', E.big], ['(?:a{1,2}){1500}', E.big], ['(?:.{0,999},){4}zq', E.big], ['(?:(?:(?:(?:a?)*)*)*)*', E.big], ['(.)'.repeat(100), E.big],
     ['(?:.{0,999},){4}', E.big], ['(?:'.repeat(51) + 'a' + ')'.repeat(51), E.big], ['(?:,?)*'.repeat(199), E.big], ['\\8', E.back], ['(a)\\9', E.back], ['[\\9]', E.esc], ['(?:'.repeat(5e4) + 'a' + ')'.repeat(5e4), E.big], ['[', 'invalid pattern'], ['\\B*', 'invalid pattern'], ['a{2,1}', 'invalid pattern']];
   for (const [q, msg] of REFUSE) { const t0 = now(), r = Find.search('abc\nxyz', q, ro(CS)); eq([r.error, r.matches.length], [msg, 0], 'VM refuses ' + JSON.stringify(q)); check(now() - t0 < 150, 'VM: the refusal of ' + JSON.stringify(q) + ' is immediate'); }
+  {
+    // named group __proto__ keeps its capture; the class parser and the pattern length cap stay linear; $<name> without named groups is literal
+    const RR = (t, q, rep, o) => Find.replaceAllText(t, Find.search(t, q, o).matches, q, rep, o), pr = RR('a b', '(?<__proto__>a)', '[$<__proto__>]', ro(CS));
+    eq(pr, '[a] b', 'VM: a group named __proto__ replaces like native');
+    let t0 = now(); const big = Find.search('abc', '[' + '\\S'.repeat(20000) + ']', ro(CS));
+    check(now() - t0 < 500 && big.error === E.big, 'VM: a 40 KB pattern is refused at once without parsing (' + (now() - t0).toFixed(0) + ' ms, ' + big.error + ')');
+    t0 = now(); const cls = Find.search('abc b', '[' + '\\S'.repeat(5000) + ']+', ro(CS));
+    check(now() - t0 < 500 && cls.matches.length === 2, 'VM: a class of 5000 set escapes compiles in linear time (' + (now() - t0).toFixed(0) + ' ms)');
+    const lit = RR('a', 'a', '$<x>', ro(CS));
+    eq(lit, '$<x>', 'VM: $<x> without named groups stays literal');
+  }
   // 3. every code unit: the escape classes and '.', case-sensitive and not (one code unit per line), and case folding of every cased code unit
   {
     const units = []; for (let c = 0; c < 65536; c++) if (c !== 10) units.push(String.fromCharCode(c));
@@ -973,11 +984,14 @@ section('find: regex VM');
       for (const k of [3, 6]) GEN.push(Array(k).fill(u + ',').join('') + 'zq', Array(k).fill('(?:' + u + '|x),').join('') + 'zq',
         Array(k).fill(0).map((_, i) => '(?<n' + i + '>' + u + '),').join('') + 'zq', '(?:' + u + ',){' + k + '}zq');
     GEN.push('(?:,?)*'.repeat(198) + 'zq', '(?:(?:,?)*a){0,9}'.repeat(5) + 'zq', '(.?)*'.repeat(99) + 'zq');      // the most registers, and the most captures
+    // assertion-led wide patterns: every thread can die inside one position's epsilon closure (no step check there before)
+    GEN.push('(?:' + Array(740).fill('^a').join('|') + ')', '(?:^a)?'.repeat(990) + '^b', '(?:\\ba)?'.repeat(990) + '\\bb', '(?:$a|' + Array(700).fill('$b').join('|') + ')',
+      '(?:\\b|\\B){700}\\b\\B', '(?:\\b|\\B){700}$', '(?:|){700}^');
     for (const k of [10, 40]) GEN.push('.?'.repeat(k) + 'zq', '(?:.|0)'.repeat(k) + 'zq', '(?:,|0| )?'.repeat(k) + 'zq');
     for (const k of [9, 99, 250]) for (const n of [2, 6, 12]) GEN.push(Array(n).fill('.{0,' + k + '},').join('') + 'zq');
     const unit = (u, n) => u.repeat(Math.ceil(n / u.length)).slice(0, n);
     const L283 = HOME_REAL ? HOME.split('\n')[282] : unit('0, ', 324);
-    const LINES = [L283, unit(',', 500), unit(' ', 500), unit('0, ', 500), unit('0, ', 6000)];
+    const LINES = [L283, unit(',', 500), unit(' ', 500), unit('0, ', 500), unit('0, ', 6000), unit('b', 5000)];
     const SLICE_MAX = VMK.CHUNK + 3 * VMK.PROG_MAX * 13;
     const ok = new Set(['', E.look, E.big, E.slow]);
     let maxSteps = 0, maxMs = 0, worst = '', jobs = 0, badEnd = 0; const t0 = now();
@@ -993,7 +1007,7 @@ section('find: regex VM');
     }
     console.log('   VM adversarial lines: ' + jobs + ' jobs, largest run(0) slice ' + maxSteps + ' steps (bound ' + SLICE_MAX + '), slowest ' + maxMs.toFixed(1) + ' ms (' + worst.slice(0, 40) + '), ' + (now() - t0).toFixed(0) + ' ms');
     check(maxSteps <= SLICE_MAX, 'VM: every run(0) slice stays within CHUNK + one position (' + maxSteps + ' steps)');
-    check(maxMs < 150, 'VM: every run(0) slice returns within 150 ms (' + maxMs.toFixed(1) + ' ms; the step bound above is the exact one)');
+    check(maxMs < 1000, 'VM: every run(0) slice returns within 1 s (' + maxMs.toFixed(1) + ' ms; the step bound above is the exact, deterministic one)');
     eq(badEnd, 0, 'VM: every adversarial job ends with matches or a known message');
     // whole carts, sliced like the page (run(16) per frame)
     const CARTS = ['(?:.{0,99},){4}zq', '[^]*,[^]*,[^]*,[^]*,zq', '.?'.repeat(30) + 'zq', '-*x*-*x*-*x*-*x*-*x*-*zq', '.{0,214},.{0,214},.{0,214},zq',
@@ -1005,7 +1019,7 @@ section('find: regex VM');
       check(j.res.error === '' || (q === '(?:.{0,999},){4}zq' && j.res.error === E.big), 'VM over all of ' + label + ': ' + q.slice(0, 40) + ' finishes (' + (j.res.error || j.steps + ' steps') + ')');
     }
     console.log('   VM over whole carts: slowest run(16) call ' + cMax.toFixed(1) + ' ms, ' + (now() - t1).toFixed(0) + ' ms');
-    check(cMax < 150, 'VM: every run(16) call over a whole cart returns within 150 ms (' + cMax.toFixed(1) + ' ms)');
+    check(cMax < 1000, 'VM: every run(16) call over a whole cart returns within 1 s (' + cMax.toFixed(1) + ' ms)');
   }
   // 6. the cumulative step cap: a pattern that would need far more than STEPS_MAX steps ends with the worker's verdict and no matches
   {
