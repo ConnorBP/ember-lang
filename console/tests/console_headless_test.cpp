@@ -1704,12 +1704,13 @@ static void sec_furniture(const std::string& src) {
 
     // F3 (W): the turned COT. Wick's pose follows the flip, so the t3000 frame is not HEAD's (0a7ffbf8).
     // Day 4 is a RAIN day (wave 3), so on the combined cart the frame is 64aef418 (Part 1 alone gave 5f558efb).
+    // The iso redraw of the cot and the armchair (mattress up to the headboard, arms on the sides) makes it 9aaf6d7e.
     if (furn_boot(src, cot, "F3")) {
         const std::vector<int> m = mask_script("30:64,31:0", 3000);
         bool ok = true;
         for (int t = 1; t <= 3000 && ok; ++t) ok = home_tick(t, m[size_t(t)], "F3");
         const uint32_t f = fnv_fb();
-        hcheck(ok && f == 0x1c6c9b10u, "F3: the turned COT sleep frame at t3000 is 1c6c9b10 (rain on day 4, STEEL at night; before the night rain colour fix 64aef418; Part 1 alone 5f558efb, HEAD 0a7ffbf8): got " + hx(f));
+        hcheck(ok && f == 0x9aaf6d7eu, "F3: the turned COT sleep frame at t3000 is 9aaf6d7e (iso cot and armchair; before them 1c6c9b10, before the night rain colour fix 64aef418; Part 1 alone 5f558efb, HEAD 0a7ffbf8): got " + hx(f));
         hcheck(ok && gi("w_state") == 3 && gi("w_obj") == 2, "F3: Wick is asleep on object 2 (w_state 3): got state " + num(gi("w_state")) + " obj " + num(gi("w_obj")));
         hcheck(ok && gi("w_hidden") == 0, "F3: asleep on the cot in the clear, no see-through shape (w_hidden 0): got " + num(gi("w_hidden")));
     }
@@ -1767,23 +1768,29 @@ static void sec_furniture(const std::string& src) {
 
     // F6: the sweep's worst case. v1_day4 (CONTINUE): Wick walks past the edge of the canopy bed between ticks 3100 and 3720;
     // the colour-compare x-ray blinked real Wick for 2 to 5 ticks at t3133..3143 and t3692..3701. With the sentinel probes
-    // his shape goes up once (t3112) and comes down once (t3702).
+    // and the old art his shape went up once (t3112) and down once (t3702). With the iso quilt bed (a thin headboard and a
+    // low mattress in place of a full-height slab) he is truly in view from t3133 to t3147, feet behind the mattress, so
+    // the shape is up t3110..3132, down 15 ticks, up t3148..3701. No stretch is shorter than XRAY_HOLD + 1 ticks: no blink.
     {
         const std::vector<int64_t> d4 = fixture_words("homefire_v1_day4.txt");
         if (d4.size() == 64 && furn_boot(src, d4, "F6 walk past the edge")) {
             const std::vector<int> m = mask_script("30:64,31:0", 3720);
             bool ok = true;
-            int flips = 0;
-            int64_t prev = -1, up = -1, down = -1;
+            std::string flips;
+            int64_t prev = -1, last = 3100, shortest = 1 << 30;
             for (int t = 1; t <= 3720 && ok; ++t) {
                 ok = home_tick(t, m[size_t(t)], "F6 walk past the edge");
                 const int64_t h = gi("w_hidden");
                 if (t >= 3100) {
-                    if (prev >= 0 && h != prev) { ++flips; (h != 0 ? up : down) = t; }
+                    if (prev >= 0 && h != prev) {
+                        flips += (flips.empty() ? "" : " ") + std::string(h != 0 ? "up" : "down") + std::to_string(t);
+                        if (!flips.empty() && last > 3100) shortest = std::min<int64_t>(shortest, t - last);
+                        last = t;
+                    }
                     prev = h;
                 }
             }
-            hcheck(ok && flips == 2 && up == 3112 && down == 3702, "F6: w_hidden goes up once (t3112) and down once (t3702) over ticks 3100..3720, no blink between (HEAD flipped 8 times): flips " + std::to_string(flips) + " up " + std::to_string(up) + " down " + std::to_string(down));
+            hcheck(ok && flips == "up3110 down3133 up3148 down3702" && shortest >= 7, "F6: over ticks 3100..3720 w_hidden is up3110 down3133 up3148 down3702 and no stretch is under 7 ticks (HEAD flipped 8 times; old art up3112 down3702): got " + flips + ", shortest " + std::to_string(shortest));
         }
     }
 
