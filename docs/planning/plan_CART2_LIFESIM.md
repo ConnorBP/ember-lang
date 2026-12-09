@@ -2042,6 +2042,15 @@ advances `lastIndex` by 1; `$1` groups in replacements through `String.replace` 
 (once per frame) and on `ext.version` changes. Replace-all builds the new text in one pass and makes **one**
 `apply()` call (one undo step, one compile).
 
+**As built (regex).** Native `RegExp` runs a user pattern only in a Web Worker made from a Blob, with a 250 ms
+deadline per job ("regex too slow: simplify it"). With no Worker (none, or a CSP or sandbox refuses it), the page
+thread runs the pattern in a Pike VM in `ide_find.js`. It gives the same spans and groups as native per line
+(differential tests), runs in slices that can stop between any two input positions, and caps a job at 5e7 steps,
+with the same too-slow message. Patterns it does not model (lookaround, backreferences, odd escapes, very large
+programs) are refused with a message that names a Web Worker. The old static guard is gone. Matches carry their
+captures (VM groups, or the Worker's, capped at about 2 MB of clone work per search), so a replace never re-runs a
+pattern on the page except for Worker matches past that cap.
+
 #### 4.E.10 F8: docs viewer
 
 The **Console API** panel becomes **Docs** (2.13.5). It keeps the generated reference and the static Keys section.
