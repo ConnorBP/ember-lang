@@ -40,7 +40,8 @@
       try { const l = store.ls(); if (l) l.removeItem(k); } catch (e) { /* ignore */ }
     }
   };
-  const NS = HASH === '#mock' ? 'ember-pocket:v1:mock:' : 'ember-pocket:v1:';
+  const MOCK = HASH === '#mock' || HASH === '#mock-bl';   // #mock-bl: the mock also sweeps the backlight 100 -> 30 -> 100
+  const NS = MOCK ? 'ember-pocket:v1:mock:' : 'ember-pocket:v1:';
   const K_PREFS = NS + 'prefs';
   const keyDraft = function (id) { return NS + 'draft:' + id; };
   const keySaves = function (id) { return NS + 'saves:' + id; };
@@ -110,7 +111,7 @@
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
-    fxBtn: $('btnFx'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), copy: $('btnCopy'),
+    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), copy: $('btnCopy'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'),
     chip: $('statusChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
@@ -122,7 +123,11 @@
   let renderer = null, audio = null, editor = null;
   let carts = [];                       // [{ id, title, orig }]
   let cartId = 'last_ember';
-  let prefs = { cart: 'last_ember', keep: true, fx: true, muted: false, vol: 0.7 };
+  const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
+  const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
+  // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
+  let prefs = { cart: 'last_ember', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7 };
+  try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
   let errCount = 0;
@@ -166,6 +171,8 @@
   }
   function stat(n) { const v = safe(function () { return M._ec_stat(n); }); return v === ABORT ? 0 : v; }
 
+  // the cart's backlight; fixed at 100 until the backlight native lands. The dev mock's #mock-bl sweeps it.
+  function cartLevel() { return M && M._mock_bl ? M._mock_bl() : 100; }
   function framebuffer() {
     const p = M._ec_framebuffer();
     return M.HEAPU8.subarray(p, p + 160 * 144);
@@ -1213,10 +1220,13 @@
       if (performance.now() - t0 > 8) { acc = 0; break; }
     }
     if (steps === 4) acc = 0;
-    if (steps && !crashed) {
-      const r = safe(function () { renderer.draw(framebuffer()); });
-      if (r !== ABORT && now - perfAt > 250) updatePerf(now);
+    let drew = false;
+    if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
+      const r = safe(function () { renderer.setLevel(cartLevel()); return renderer.draw(framebuffer()); });
+      if (r === true) drew = true;
+      if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
+    renderer.frame(now, drew);
     requestAnimationFrame(frame);
   }
   function updatePerf(now) {
@@ -1230,7 +1240,7 @@
   }
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { persistDraft(); if (audio) audio.suspend(); }
-    else { last = performance.now(); acc = 0; if (audio) audio.resume(); }
+    else { last = performance.now(); acc = 0; if (audio) audio.resume(); if (renderer) renderer.invalidate(); }
   });
 
   window.addEventListener('pagehide', persistDraft);
@@ -1254,7 +1264,7 @@
     return m;
   }
   async function loadModule() {
-    if (HASH === '#mock') return tryModule('dev/mock_console.js', 'createEmberConsole');
+    if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
     if (HASH !== '#js') {
       try { return await tryModule('ember_console.js', 'createEmberConsole'); }
       catch (e) { addLog('primary module failed: ' + String((e && e.message) || e), 'warn'); }
@@ -1265,7 +1275,7 @@
 
   // ---- toolbar -------------------------------------------------------------------------------------------------
   function savePrefs() {
-    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, fx: prefs.fx, muted: prefs.muted, vol: prefs.vol }));
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: prefs.calm, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol }));
   }
   function loadPrefs() {
     try {
@@ -1273,7 +1283,10 @@
       if (o && typeof o === 'object') {
         if (typeof o.cart === 'string') prefs.cart = o.cart;
         if (typeof o.keep === 'boolean') prefs.keep = o.keep;
-        if (typeof o.fx === 'boolean') prefs.fx = o.fx;
+        if (typeof o.screen === 'string' && SCREENS.indexOf(o.screen) >= 0) prefs.screen = o.screen;
+        else if (o.fx === false) prefs.screen = 'off';               // the old fx toggle: off stays off, on becomes the default look
+        if (typeof o.floor === 'number' && FLOORS.indexOf(o.floor) >= 0) prefs.floor = o.floor;
+        if (typeof o.calm === 'boolean') prefs.calm = o.calm;
         if (typeof o.muted === 'boolean') prefs.muted = o.muted;
         if (typeof o.vol === 'number' && o.vol >= 0 && o.vol <= 1) prefs.vol = o.vol;
       }
@@ -1290,9 +1303,15 @@
     const v = editor.getValue();
     if (c && v === c.orig) store.del(keyDraft(cartId)); else store.set(keyDraft(cartId), v);
   }
-  function applyFxButton() {
-    el.fxBtn.setAttribute('aria-pressed', prefs.fx ? 'true' : 'false');
-    renderer.setFx(prefs.fx);
+  function applyScreen() {
+    el.fxBtn.textContent = 'Screen: ' + SCREEN_LABEL[prefs.screen];
+    el.fxBtn.setAttribute('aria-pressed', prefs.screen !== 'off' ? 'true' : 'false');
+    Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=scr]'), function (r) { r.checked = r.value === prefs.screen; });
+    Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=flr]'), function (r) { r.checked = +r.value === prefs.floor; });
+    el.calmChk.checked = prefs.calm;
+    renderer.setCalm(prefs.calm);
+    renderer.setFloor(prefs.floor);
+    renderer.setScreen(prefs.screen);
   }
   function applySoundButton() {
     el.sound.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
@@ -1311,7 +1330,27 @@
   el.run.addEventListener('click', function (ev) { paused = !paused; refreshChip(); handBack(ev); });
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
-  el.fxBtn.addEventListener('click', function () { prefs.fx = !prefs.fx; applyFxButton(); savePrefs(); });
+  function closeScreenPop(focus) {
+    if (el.screenPop.hidden) return;
+    el.screenPop.hidden = true; el.fxBtn.setAttribute('aria-expanded', 'false');
+    if (focus) el.fxBtn.focus();
+  }
+  el.fxBtn.addEventListener('click', function () {
+    const open = el.screenPop.hidden;
+    el.screenPop.hidden = !open; el.fxBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) { const c = el.screenPop.querySelector('input[name=scr]:checked'); if (c) c.focus(); }
+  });
+  el.screenPop.addEventListener('change', function (ev) {
+    const t = ev.target;
+    if (t.name === 'scr') prefs.screen = t.value;
+    else if (t.name === 'flr') prefs.floor = +t.value;
+    else if (t === el.calmChk) prefs.calm = t.checked;
+    applyScreen(); savePrefs();
+  });
+  document.addEventListener('pointerdown', function (ev) {
+    if (!el.screenPop.hidden && !ev.target.closest('.tb-screen')) closeScreenPop(false);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
   el.sound.addEventListener('click', function () {
     gesture();
     prefs.muted = !prefs.muted; applySoundButton(); savePrefs();
@@ -1580,7 +1619,7 @@
     el.keep.checked = prefs.keep;
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
-    applyFxButton(); applySoundButton();
+    applyScreen(); applySoundButton();
     buildCheatSheet();
     refreshChip();
     if (window.ResizeObserver) new ResizeObserver(relayout).observe(el.well);

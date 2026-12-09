@@ -232,11 +232,17 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .stack.cycle { animation: power-cycle .24s ease; }
 @keyframes power-cycle { 0% { transform: scaleY(1); } 50% { transform: scaleY(.02); } 100% { transform: scaleY(1); } }
 .fx-overlay { position: absolute; left: 0; top: 0; pointer-events: none; display: none; }
+/* the Canvas2D path's screen (spec 5): the cell gap as one device-pixel line per game pixel, and the vignette */
 .fx-overlay.on {
   display: block;
   background:
-    repeating-linear-gradient(to bottom, rgba(0,0,0,.18) 0, rgba(0,0,0,.18) 1px, transparent 1px, transparent var(--pitch, 2px)),
-    radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.4) 100%);
+    radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0, var(--vig-a, 0)) 100%);
+}
+.fx-overlay.on.grid {
+  background:
+    repeating-linear-gradient(to right, rgba(0,0,0, var(--gap-a, 0)) 0, rgba(0,0,0, var(--gap-a, 0)) var(--line, 1px), transparent var(--line, 1px), transparent var(--pitch, 2px)),
+    repeating-linear-gradient(to bottom, rgba(0,0,0, var(--gap-a, 0)) 0, rgba(0,0,0, var(--gap-a, 0)) var(--line, 1px), transparent var(--line, 1px), transparent var(--pitch, 2px)),
+    radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0, var(--vig-a, 0)) 100%);
 }
 .ov {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -347,7 +353,14 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .tb-sound { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tb-sound input[type=range] { width: 84px; accent-color: var(--accent); }
 .tb-note { color: var(--accent); font: 600 12px var(--sans); }
-.tb-revert { position: relative; }
+.tb-revert, .tb-screen { position: relative; }
+.screen-pop { width: min(320px, 86vw); }
+.screen-pop fieldset { margin: 0 0 8px; padding: 0; border: 0; }
+.screen-pop legend { padding: 0; margin-bottom: 2px; font: 700 12px var(--sans); color: var(--muted); }
+.screen-pop label { display: flex; align-items: center; gap: 8px; min-height: 36px; font: 600 13px var(--sans); }
+.screen-pop input { width: 18px; height: 18px; accent-color: var(--accent); }
+.screen-pop small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.screen-pop .scr-calm { margin-top: 4px; }
 .pop {
   position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(300px, 86vw); padding: 12px;
   background: var(--page); color: var(--text); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.4);
@@ -533,7 +546,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 }
 
 @media (max-width: 979px) {   /* the right-anchored Revert popover clipped at 761-855 px when the toolbar wraps */
-  .tb-revert { position: static; }
+  .tb-revert, .tb-screen { position: static; }
   .toolbar { position: relative; }
   .pop { left: 0; right: 0; width: auto; max-width: none; }
 }

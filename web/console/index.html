@@ -112,7 +112,24 @@
         <button type="button" class="tb-btn" id="btnRun" aria-label="Pause">Pause</button>
         <button type="button" class="tb-btn" id="btnReset" aria-label="Reset">Reset</button>
         <label class="tb-check"><input type="checkbox" id="chkKeep" checked> <span>Keep state</span></label>
-        <button type="button" class="tb-btn tb-toggle" id="btnFx" aria-pressed="true">FX</button>
+        <span class="tb-screen">
+          <button type="button" class="tb-btn tb-toggle" id="btnFx" aria-pressed="true" aria-haspopup="true" aria-expanded="false" aria-controls="screenPop">Screen: Soft LCD</button>
+          <div class="pop screen-pop" id="screenPop" hidden role="group" aria-label="Screen settings">
+            <fieldset><legend>Look</legend>
+              <label><input type="radio" name="scr" value="off"> Off <small>plain pixels</small></label>
+              <label><input type="radio" name="scr" value="crisp"> Crisp <small>clean, tight sparks</small></label>
+              <label><input type="radio" name="scr" value="soft" checked> Soft LCD <small>grid, soft halos</small></label>
+              <label><input type="radio" name="scr" value="glow"> Warm glow <small>the fire glows</small></label>
+            </fieldset>
+            <fieldset><legend>Dark floor <small>lifts the darkest level</small></legend>
+              <label><input type="radio" name="flr" value="0" checked> Off</label>
+              <label><input type="radio" name="flr" value="40"> 40</label>
+              <label><input type="radio" name="flr" value="55"> 55 readable</label>
+              <label><input type="radio" name="flr" value="70"> 70</label>
+            </fieldset>
+            <label class="scr-calm"><input type="checkbox" id="chkCalm"> Calm <small>slower fades, half glow, flash limit</small></label>
+          </div>
+        </span>
         <span class="tb-sound">
           <button type="button" class="tb-btn tb-toggle" id="btnSound" aria-pressed="false">Sound</button>
           <input type="range" id="vol" min="0" max="100" value="70" aria-label="Volume">
@@ -239,6 +256,8 @@
 <button type="button" class="code-chip" id="codeChip" aria-label="Jump to the code editor">Code</button>
 
 <noscript><p class="noscript">Ember Pocket needs JavaScript.</p></noscript>
+<script src="display.js"></script>
+<script src="display_presets.js"></script>
 <script src="render.js"></script>
 <script src="audio.js"></script>
 <script src="ide_lex.js"></script>

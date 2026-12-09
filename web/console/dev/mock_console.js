@@ -11,6 +11,7 @@
  *   RESETG    -> a hot swap reports the first `global` as reset
  *   RESETMANY -> a hot swap reports 40 resets (32 records arrive; the status line adds "and 8 more")
  *   CRASH     -> ec_tick throws a wasm RuntimeError 30 ticks after the load
+ *   #mock-bl  (location hash) -> the mock also sweeps the backlight 100 -> 30 -> 100 over 240 ticks
  * Controls: d-pad moves the square, A queues a tone, B saves (slot 0 += 1).
  */
 (function () {
@@ -130,6 +131,9 @@
       _ec_width() { return W; },
       _ec_height() { return H; },
       _ec_palette_rgba() { return PAL; },
+      // #mock-bl (the page reads it): a backlight sweep 100 -> 30 -> 100 over 240 ticks, so the shell can be checked
+      // without the backlight native (commit B replaces this with _ec_display)
+      _mock_bl: location.hash === '#mock-bl' ? function () { const t = (frame % 240) / 120; return Math.round(100 - 70 * (t < 1 ? t : 2 - t)); } : undefined,
       _ec_framebuffer() { return FB; },
       _ec_src_buffer(len) {
         if (len < 0 || len > SRC_MAX) return 0;
