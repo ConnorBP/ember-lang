@@ -1032,11 +1032,16 @@ section('find: regex VM');
     eq([j.res.error, j.res.matches.length], [E.slow, 0], 'VM: past STEPS_MAX steps the job ends with the too-slow message');
     check(j.steps <= VMK.STEPS_MAX + VMK.CHUNK + 35 * VMK.PROG_MAX, 'VM: the cap stops within one slice of STEPS_MAX (' + j.steps + ')');
     console.log('   VM step cap: ' + calls + ' slices, ' + (now() - t0).toFixed(0) + ' ms to the too-slow verdict');
-    // headroom: ordinary patterns use a small part of the cap on the biggest cart
-    for (const q of ['\\b(?:rect|line)\\(\\w+', '^\\s*let\\b', '(\\w+)\\s*=\\s*(\\d+)', '\\bx\\b', '(\\w+)\\(\\d+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)', '(\\w+\\s?)+$']) {
-      const k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity);
-      check(k.res.error === '' && k.steps < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps (< STEPS_MAX / 10)');
+    // headroom: steps grow in proportion to the text (about 1.4 to 15 a character for these), so they are scaled to a cart
+    // at the 190,000-byte source limit (plan 2.12): there, ordinary patterns use a small part of the cap
+    const AT_LIMIT = 190000 / BENCH_SRC.length;
+    for (const q of ['\\b(?:rect|line)\\(\\w+', '^\\s*let\\b', '(\\w+)\\s*=\\s*(\\d+)', '\\bx\\b', '(\\w+)\\(\\d+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)', '\\w+$', '.*']) {
+      const k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity); const at = Math.round(k.steps * AT_LIMIT);
+      check(k.res.error === '' && at < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps, ' + at + ' at the size limit (< STEPS_MAX / 10)');
     }
+    // the textbook backtracking trap is linear too (about 29 steps a character, 11% of the cap at the size limit)
+    { const q = '(\\w+\\s?)+$', k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity); const per = k.steps / BENCH_SRC.length;
+      check(k.res.error === '' && per < 40 && k.steps * AT_LIMIT < VMK.STEPS_MAX / 5, 'VM headroom: ' + q + ' takes ' + per.toFixed(1) + ' steps a character (< 40; under STEPS_MAX / 5 at the size limit)'); }
   }
   // 7. replacement with VM matches uses the groups the VM recorded (no native re-run), and line starts at offset 0 are right
   {
