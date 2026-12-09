@@ -755,22 +755,15 @@ section('find');
   eq(R('x=1, y=2', '(\\w)=(\\d)', '$2=$1', { re: true }), '1=x, 2=y', 'regex replacement with $1 and $2');
   eq(R('foo foo', '\\bfoo', '[$&]', { re: true }), '[foo] [foo]', '$& and \\b keep their context');
   eq(R('a\nb', '^', '// ', { re: true }), '// a\n// b', 'replacing a zero-length ^ comments lines');
-  eq(R('xab yab', '(?<=x)ab', 'Q', { re: true }), 'xQ yab', 'a lookbehind replacement keeps its context');
+  eq(Find.replaceAllText('xab yab', [[1, 3]], '(?<=x)ab', 'Q', { re: true }), 'xQ yab', 'a lookbehind replacement keeps its context (Worker matches re-run natively at the match)');
+  eq(S('xab yab', '(?<=x)ab', { re: true }).error, 'lookaround needs a Web Worker', 'the page-thread engine refuses a lookbehind');
   eq(R('ab', 'a', '$$', { re: true }), '$b', '$$ is a dollar');
   eq(R('aXb', 'x', 'y', { cs: false }), 'ayb', 'case-insensitive replace');
   eq(R('foo food', 'foo', 'x', { word: true }), 'x food', 'whole word replace');
   eq(R('abc', 'zz', 'q', {}), 'abc', 'no matches leaves the text');
   eq(Find.nearest([[2, 3], [8, 9], [20, 21]], 5), 1, 'nearest at or after');
   eq([Find.nearest([[2, 3]], 9), Find.nearest([], 0)], [0, -1], 'nearest wraps; none is -1');
-  // nested unbounded repeats are refused (catastrophic backtracking), ordinary groups are not
-  for (const q of ['(a+)+$', '(\\w+\\s?)+$', '(.*)*zq', '(\\d+)*x', '((a)+b)*', '(.|\\s)*zq', '(\\s|.)+zq', '(\\d|\\w)+zq', '(.|.)+zq', '(a|a)+$', '(a|ab)*c', '.*.*.*zq', '.*\\s*.+x',
-    // R3 widened guard (counted groups, literal-split .* runs): all of these ran for seconds to minutes on one line
-    '(.*?,){5}P', '(.*?,){6}P', '(.*?,){11}P', '(.+){2,4}zq', '.*,.*,.*,.*,.*zq', '.*,.*,.*zq', '(\\w+\\s?){2,20}$', '(.*0){12}zq', '(a+){2,5}', '.*=.*=.*x',
-    // class runs and counted dots whose atom can match the literal after it
-    '[^;]*,[^;]*,[^;]*zq', '[^;]*,[^;]*,[^;]*,[^;]*,zq', '.{0,999},.{0,999},.{0,999},zq', '.{0,99},.{0,99},.{0,99},.{0,99}zq', '.{0,50},.{0,50},.{0,50},.{0,50},.{0,50},.{0,50}zq', '[^;]*\\x2c[^;]*\\x2c[^;]*\\x2c[^;]*\\x2c zq', '[^;]*(,)[^;]*(,)[^;]*(,)[^;]*(,)zq', '[^;]*(?:,)[^;]*(?:,)[^;]*(?:,)[^;]*(?:,)zq', '[^;]*(?=,)[^;]*(?=,)[^;]*(?=,)[^;]*(?=,)zq',
-    '[^;]*\\b[^;]*\\b[^;]*\\b[^;]*\\bzq', '(?:[^;])*,(?:[^;])*,(?:[^;])*,(?:[^;])*,zq', '(.)*,(.)*,(.)*,(.)*,zq', '(?:.{0,999},){4}zq']) eq(Find.search('aaaa', q, { re: true }).error, 'pattern too slow (nested repeats)', 'refused: ' + q);
-  for (const q of ['(foo|bar)+', '\\(a+\\)+', '[(a+)+]', '(\\d{1,3}\\.)+', '.*.*zq', '(foo|bar)+', '(a|b)+', '(\\w|-)+x', '\\s*\\w+\\s*=\\s*\\w+', '(\\w+)\\s*=\\s*(\\d+)', '\\b(?:rect|line)\\(\\w+', '^\\s*let \\w+;', '[^;]*,[^;]*zq', '.{0,99},.{0,99},.{0,99}zq', '.{0,100},.{0,100},.{0,100}zq']) eq(Find.search('aaaa', q, { re: true }).error, '', 'allowed: ' + q);
-  { const t0 = Date.now(), big = 'a'.repeat(40) + '!'; Find.search(big, '(a+)+$', { re: true }); check(Date.now() - t0 < 200, 'a refused pattern returns at once'); }
+  { const t0 = Date.now(), big = 'a'.repeat(40) + '!'; Find.search(big, '(a+)+$', { re: true }); check(Date.now() - t0 < 200, 'a pattern that backtracks exponentially natively finishes at once on the VM'); }
   // the sliced job (regex search across frames, F7): any slicing gives the same result as one pass
   {
     const lines = []; for (let i = 0; i < 700; i++) lines.push('    let v' + i + ' = rect(' + i + ', 2) + (i % 7 === 0 ? foo : bar);');
@@ -783,6 +776,262 @@ section('find');
       eq(j.done, true, 'the job reports done');
     }
     eq(Find.job('x', '(', { re: true }).res.error, 'invalid pattern', 'job: invalid pattern is an error object');
+  }
+}
+
+// =====================================================================================================================
+// the page-thread regex engine (EP.Find VM, used for every regex job on the page thread): the same spans, groups and
+// named groups as native RegExp run per line, clear refusals, and bounded slices on the patterns the old guard missed
+section('find: regex VM');
+{
+  const VMK = Find.VM, ro = (o) => Object.assign({ re: true }, o);
+  const E = { look: 'lookaround needs a Web Worker', back: 'backreference needs a Web Worker', esc: 'this escape needs a Web Worker',
+    syn: 'this syntax needs a Web Worker', big: 'pattern too big without a Web Worker', slow: 'regex too slow: simplify it' };
+  const isW = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+  const wOk = (t, s, e) => !(s > 0 && isW(t.charCodeAt(s - 1))) && !(e < t.length && isW(t.charCodeAt(e)));
+  // native reference: scanLines' loop (ide_find.js) keeping the whole match array of every accepted match
+  function nativeAll(text, q, o) {
+    const rx = new RegExp(q, 'g' + (o.cs ? '' : 'i')), out = [];
+    for (let start = 0; start <= text.length;) {
+      let end = text.indexOf('\n', start); if (end < 0) end = text.length;
+      const line = text.slice(start, end); let mt; rx.lastIndex = 0;
+      while ((mt = rx.exec(line))) {
+        const s = start + mt.index, e = s + mt[0].length;
+        if (mt[0].length === 0) rx.lastIndex = mt.index + 1;
+        if (!o.word || wOk(text, s, e)) { if (out.length >= Find.LIMIT) return out; out.push([s, e, mt]); }
+        else if (rx.lastIndex > mt.index + 1) rx.lastIndex = mt.index + 1;
+        if (rx.lastIndex > line.length) break;
+      }
+      start = end + 1;
+    }
+    return out;
+  }
+  const shape = (a) => a ? JSON.stringify([a.index, Array.from(a, (x) => x === undefined ? null : x), a.groups ? Object.assign({}, a.groups) : null]) : 'null';
+  // diff(text, q, o): '' when the VM search equals native in every span, group, index and named group
+  function diff(text, q, o) {
+    const nat = nativeAll(text, q, o), r = Find.search(text, q, ro(o));
+    if (r.error) return 'refused: ' + r.error;
+    if (r.matches.length !== nat.length) return 'count ' + r.matches.length + ' vs ' + nat.length;
+    for (let i = 0; i < nat.length; i++) {
+      const m = r.matches[i], n = nat[i];
+      if (m[0] !== n[0] || m[1] !== n[1]) return 'match ' + i + ' at ' + m[0] + '..' + m[1] + ' vs ' + n[0] + '..' + n[1];
+      const a = shape(Find.matchArray(text, m, q, o)), b = shape(n[2]);
+      if (a !== b) return 'groups of match ' + i + ': ' + a + ' vs ' + b;
+    }
+    return '';
+  }
+  const CS = { cs: true }, CI = { cs: false };
+  // 1. unit cases: per-iteration capture reset, the empty-iteration rule, lazy and counted repeats, escapes, Annex B literals, case folding
+  const UNIT = [
+    ['(z)((a+)?(b+)?(c))*', 'zaacbbbcac', CS], ['(a*)*', 'b', CS], ['(a*)+', 'b', CS], ['(?:.*?){1,}', 'abc', CS], ['(.*?)+', 'abc', CS],
+    ['(a|ab)(c|bcd)(d*)', 'abcd', CS], ['(?:(a)|b)*', 'ab', CS], ['(|a)?', 'a', CS], ['(|a)+', 'aa', CS], ['(a?){2,3}', 'aaaa', CS],
+    ['(?:a?)+?b', 'aab', CS], ['^(?:a|ab)*?b$', 'abab', CS], ['x{0}', 'x', CS], ['(a){0}', 'a', CS], ['a{2,}', 'aaaaa', CS], ['a{2,4}?', 'aaaaa', CS],
+    ['[^]', 'a\u2028', CS], ['[]', 'abc', CS], ['.', 'a\r\u2029b', CS], ['\\cI', 'a\tb', CS], ['\\x41\\u0042', 'xABy', CS], ['\\0', 'a\u0000b', CS], ['[\\b]', 'a\bb', CS],
+    ['\\bfoo\\B', 'foo foobar', CS], ['a]b}c{', 'a]b}c{', CS], ['x{', 'x{', CS], ['x{1', 'x{1', CS], ['x{,2}', 'x{,2}', CS], ['\\/\\-\\.', '/-.', CS],
+    ['(?<y>\\d{4})-(?<m>\\d\\d)', 'on 2026-12 and 1999-01', CS], ['(a|b|)+?c', 'abc', CS], ['(?:(?:a?){2}){2}b', 'ab', CS], ['((a)|b)+', 'ab', CS],
+    ['(a)|b', 'b', CS], ['()*', 'a', CS], ['(?:)*?x', 'x', CS], ['(?:$|a)*b', 'ab', CS], ['(?:^|,)(\\w*)', ',a,,b', CS], ['$', 'ab\r', CS],
+    ['\\u017f', 'sS\u017f', CI], ['k', 'kK\u212a', CI], ['[^k]', 'kK\u212a', CI], ['\\W', 'kK\u212a_', CI], ['\\u0130', 'i\u0130I\u0131', CI],
+    ['\\u00df', 'SS\u00df\u1e9e', CI], ['[a-z]+', 'Hello W\u00f6rld', CI], ['[^a-z]', 'aZ\u00e9\u00c9', CI], ['\\u00e9', '\u00c9\u00e9E', CI],
+    ['(?:'.repeat(50) + 'a' + ')'.repeat(50), 'xa', CS],
+    ['(((a?)*)*)*', 'aab', CS], ['(?:(?:(?:.*?){1,}){1,}){1,}', 'abc', CS], ['((a|)+?(b?)*){2,}c', 'abbac', CS],
+    ['(?:){1000000000}', 'ab', CS], ['(?:a{0}){1000000000}', 'ab', CS], ['(?:(?:(?:){1000}){1000}){1000}', 'ab', CS], ['ab', 'xab ab abc', { cs: true, word: true }], ['a+?', 'aa a', { cs: true, word: true }], ['ab|a', 'ab abc a', { cs: true, word: true }]];
+  { const t0 = now(); Find.search('ab', '(?:){1000000000}', ro(CS)); check(now() - t0 < 200, 'VM: a repeated empty body compiles to nothing, at once (no loop of 1e9 copies)'); }
+  for (const [q, s, o] of UNIT) eq(diff(s, q, o), '', 'VM == native: ' + JSON.stringify(q) + ' on ' + JSON.stringify(s) + (o.cs ? '' : ' (i)') + (o.word ? ' (word)' : ''));
+  { const r = Find.search('zaacbbbcac', '(z)((a+)?(b+)?(c))*', ro(CS)), a = Find.matchArray('zaacbbbcac', r.matches[0], '(z)((a+)?(b+)?(c))*', CS);
+    eq(Array.from(a), ['zaacbbbcac', 'z', 'ac', 'a', undefined, 'c'], 'VM: the spec example (captures reset per iteration)'); }
+  eq(Find.search('abc', '(?:.*?){1,}', ro(CS)).matches, [[0, 3], [3, 3]], 'VM: an empty iteration fails, so the lazy body takes one more character');
+  eq(Find.search('aa a', 'a+?', ro({ cs: true, word: true })).matches, [[3, 4]], 'VM: whole word retries at index + 1, not a longer match at the same index');
+  // 2. refusals, each with its exact message; an invalid pattern stays 'invalid pattern'
+  const REFUSE = [['(a)\\1', E.back], ['\\k<x>(?<x>a)', E.back], ['\\k', E.back], ['\\1', E.back], ['(?=a)', E.look], ['(?!a)', E.look], ['(?<=a)b', E.look], ['(?<!a)b', E.look],
+    ['\\p{L}', E.esc], ['\\a', E.esc], ['[\\1]', E.esc], ['\\c1', E.esc], ['[\\c_]', E.esc], ['\\x4', E.esc], ['\\u12', E.esc], ['\\u{41}', E.esc], ['\\00', E.esc], ['[\\B]', E.esc],
+    ['[a-\\d]', E.syn], ['[\\w-z]', E.syn], ['a{3000}', E.big], ['(?:a{1,2}){1500}', E.big], ['(?:.{0,999},){4}zq', E.big], ['(?:(?:(?:(?:a?)*)*)*)*', E.big], ['(.)'.repeat(100), E.big],
+    ['(?:.{0,999},){4}', E.big], ['(?:'.repeat(51) + 'a' + ')'.repeat(51), E.big], ['(?:,?)*'.repeat(199), E.big], ['\\8', E.back], ['(a)\\9', E.back], ['[\\9]', E.esc], ['(?:'.repeat(5e4) + 'a' + ')'.repeat(5e4), E.big], ['[', 'invalid pattern'], ['\\B*', 'invalid pattern'], ['a{2,1}', 'invalid pattern']];
+  for (const [q, msg] of REFUSE) { const t0 = now(), r = Find.search('abc\nxyz', q, ro(CS)); eq([r.error, r.matches.length], [msg, 0], 'VM refuses ' + JSON.stringify(q)); check(now() - t0 < 150, 'VM: the refusal of ' + JSON.stringify(q) + ' is immediate'); }
+  // 3. every code unit: the escape classes and '.', case-sensitive and not (one code unit per line), and case folding of every cased code unit
+  {
+    const units = []; for (let c = 0; c < 65536; c++) if (c !== 10) units.push(String.fromCharCode(c));
+    const all = units.join('\n');
+    for (const q of ['\\s', '\\S', '\\w', '\\W', '\\d', '\\D', '.', '[^\\s\\d]']) for (const o of [CS, CI]) eq(diff(all, q, o), '', 'VM == native on every code unit: ' + q + (o.cs ? '' : ' (i)'));
+    let bad = 0, n = 0;
+    for (let c = 0; c < 65536; c++) {
+      const s = String.fromCharCode(c), lo = s.toLowerCase(), up = s.toUpperCase();
+      if (lo === s && up === s) continue;
+      const cand = new Set([s]); for (const t of [lo, up, up.toLowerCase(), lo.toUpperCase()]) if (t.length === 1) cand.add(t);
+      const text = Array.from(cand).join('\n'), h = '\\u' + c.toString(16).padStart(4, '0');
+      n++; if (diff(text, h, CI) || diff(text, '[^' + h + ']', CI)) { bad++; if (bad < 4) console.log('   case folding differs at U+' + c.toString(16)); }
+    }
+    eq(bad, 0, 'VM case folding == native for all ' + n + ' cased code units');
+  }
+  // 4. seeded differential test: random patterns from the supported grammar x random lines x { cs, i, i + word }
+  {
+    const r = rngFor(20261208);
+    const LIT = ['a', 'b', 'A', 'B', ',', ' ', '0', '1', '-', '_', '\u00e9', '\u00c9', 'k', 'K', 's', 'S', ']', '}', '{', '\u017f', '\u212a', '\u0131', '\u0130', '\u00df'];
+    const ESC = ['\\d', '\\w', '\\s', '\\D', '\\W', '\\S', '\\x41', '\\u00e9', '\\t', '\\.', '\\-', '\\/', '\\(', '\\*', '\\x2c', '\\u0041'];
+    const CLS = ['[ab]', '[^a,]', '[a-c]', '[\\d,]', '[]', '[^]', '[^\\w]', '[\\u00e0-\\u00ff]', '[A-Z]', '[^A-Z]', '[k]', '[\\W]', '[\\s0]', '[-a]', '[a-]', '[\\b]', '[_\\-]', '[^\\s\\d]', '[\\u017f]', '[\\u212a]'];
+    const QU = ['', '', '', '', '*', '+', '?', '{2}', '{0,2}', '{1,}', '{1,3}', '{0}'];
+    function pat(d) {
+      function atom() {
+        const k = r(d >= 2 ? 4 : 6);
+        if (k === 0) return LIT[r(LIT.length)].replace(/[\]{}]/, (c) => r(2) ? '\\' + c : c);
+        if (k === 1) return ESC[r(ESC.length)];
+        if (k === 2) return CLS[r(CLS.length)];
+        if (k === 3) return '.';
+        const body = pat(d + 1), g = r(3);
+        return g === 0 ? '(' + body + ')' : g === 1 ? '(?:' + body + ')' : '(?<n' + r(1000) + '>' + body + ')';
+      }
+      function term() {
+        const k = r(14);
+        if (k < 4) return ['^', '$', '\\b', '\\B'][k];
+        const a = atom(), qq = QU[r(QU.length)];
+        return a + (qq && r(3) === 0 ? qq + '?' : qq);
+      }
+      const nalt = r(5) === 0 ? 2 + r(2) : 1, alts = [];
+      for (let i = 0; i < nalt; i++) { const n = r(4); let s = ''; for (let j = 0; j < n; j++) s += term(); alts.push(s); }
+      return alts.join('|');
+    }
+    const LCH = 'aAbB,, 0-_\u00e9\u00c9kKsS\u017f\u212a\u0131\u0130\u00df1]';
+    let runs = 0, bad = 0, slow = 0, slowest = 0; const t0 = now();
+    for (let it = 0; it < 3000; it++) {
+      let q = pat(0);
+      if (!q) { it--; continue; }
+      let k = 0; q = q.replace(/\(\?<n\d+>/g, () => '(?<n' + (k++) + '>');      // unique group names
+      const lines = []; for (let i = 0; i < 6; i++) { const n = r(14); let s = ''; for (let j = 0; j < n; j++) s += LCH[r(LCH.length)]; lines.push(s); }
+      const text = lines.join('\n');
+      for (const o of [CS, CI, { cs: false, word: true }]) {
+        const a = now(), d = diff(text, q, o), ms = now() - a; runs++;
+        if (ms > slowest) slowest = ms;
+        if (ms > 1000) slow++;
+        if (d) { bad++; if (bad < 6) console.log('   VM differs: ' + JSON.stringify(q) + ' ' + JSON.stringify(o) + ' on ' + JSON.stringify(text) + ': ' + d); }
+      }
+    }
+    console.log('   VM differential: ' + runs + ' runs of 3000 random patterns (seed 20261208), ' + bad + ' differ, slowest run ' + slowest.toFixed(0) + ' ms, ' + (now() - t0).toFixed(0) + ' ms');
+    eq(bad, 0, 'VM == native on 3000 random patterns x 6 random lines x { cs, i, i + word }');
+    eq(slow, 0, 'the native oracle stays fast on this seed (a run over 1 s means native backtracking exploded: pick another seed)');
+  }
+  // 4b. seeded differential test of nested nullable repeats (DEPTH_MAX = 3 levels) on short lines, where native stays fast
+  {
+    const r = rngFor(15);
+    const NQ = ['*', '+', '?', '{0,2}', '{1,}', '{1,3}', '{2}', '{0,1}', '*?', '+?', '??', '{1,3}?', '{0,2}?'];
+    const LEAF = ['a', 'b', '.', '\\w', '[ab]', 'a?', 'b*', '.*?', '\\b', '$', '^', '', 'a|', '|b', 'ab?'];
+    const grp = (b) => { const g = r(3); return g === 0 ? '(' + b + ')' : g === 1 ? '(?:' + b + ')' : '(?<n' + r(99) + '>' + b + ')'; };
+    function nest(d) {
+      if (d === 0) { let s = LEAF[r(LEAF.length)]; if (r(2)) s += LEAF[r(LEAF.length)]; return s; }
+      let body = nest(d - 1); if (r(3) === 0) body = body + '|' + nest(d - 1);
+      if (r(3) === 0) body = LEAF[r(LEAF.length)] + grp(body) + NQ[r(NQ.length)]; else body = grp(body) + NQ[r(NQ.length)];
+      return body;
+    }
+    const LCH = 'aab_ b,';
+    let runs = 0, bad = 0, refused = 0, slowest = 0; const t0 = now();
+    for (let it = 0; it < 2000; it++) {
+      let q = grp(nest(3)) + NQ[r(NQ.length)]; if (r(2)) q += LEAF[r(LEAF.length)];
+      let k = 0; q = q.replace(/\(\?<n\d+>/g, () => '(?<n' + (k++) + '>');
+      if (Find.search('', q, ro(CS)).error) { refused++; continue; }      // deeper than DEPTH_MAX, or too big: E_BIG
+      const lines = []; for (let i = 0; i < 4; i++) { const n = r(5); let s = ''; for (let j = 0; j < n; j++) s += LCH[r(LCH.length)]; lines.push(s); }
+      const text = lines.join('\n');
+      for (const o of [CS, { cs: false, word: true }]) {
+        const a = now(), d = diff(text, q, o), ms = now() - a; runs++; if (ms > slowest) slowest = ms;
+        if (d) { bad++; if (bad < 6) console.log('   VM differs: ' + JSON.stringify(q) + ' ' + JSON.stringify(o) + ' on ' + JSON.stringify(text) + ': ' + d); }
+      }
+    }
+    console.log('   VM nested-repeat differential: ' + runs + ' runs, ' + refused + ' refused, ' + bad + ' differ, slowest run ' + slowest.toFixed(0) + ' ms, ' + (now() - t0).toFixed(0) + ' ms');
+    eq([bad, refused], [0, 792], 'VM == native on 2000 nested-repeat patterns (seed 15); 792 of them are refused (deeper than DEPTH_MAX or too big)');
+    check(slowest < 1000, 'the native oracle stays fast on this seed (' + slowest.toFixed(0) + ' ms)');
+  }
+  // 5. adversarial patterns (every pattern of the r1 and r2 reviews, and generated variants): each slice is bounded, each job ends
+  {
+    const ADV = [ 
+  '(?:.{0,99},){4}zq', '(?:.{0,99},){5}zq', '(?:.{0,50},){6}zq', '(?:[^;]{0,99},){5}zq', '(?:.{0,30},){6}zq', '(?:.{0,9}){9}zq',
+  '[^]*,[^]*,[^]*,[^]*,zq', '(?:[^;]*|x),(?:[^;]*|x),(?:[^;]*|x),(?:[^;]*|x),zq', '[^~]*~*[^~]*~*[^~]*~*[^~]*zq',
+  '[^~]*~*[^~]*~*[^~]*~*[^~]*~*[^~]*zq', '-*x*-*x*-*x*-*x*-*x*-*zq', '-{0,99}x?-{0,99}x?-{0,99}x?-{0,99}zq', ',*,,*,,*,,*,,*,zq',
+  '\\x2c*,\\x2c*,\\x2c*,\\x2c*,\\x2c*,zq', ' *x* *x* *x* *x* *zq', '(?:a|0, )*(?:b|0, )*(?:c|0, )*(?:d|0, )*(?:e|0, )*zq',
+  '(?:a?0, )*(?:b?0, )*(?:c?0, )*(?:d?0, )*(?:e?0, )*zq', '(?:a?.)*,(?:b?.)*,(?:c?.)*,(?:d?.)*,zq',
+  '(?:a|[^a])*,(?:b|[^b])*,(?:c|[^c])*,(?:d|[^d])*,zq', '(?<a>.)*,(?<b>.)*,(?<c>.)*,(?<d>.)*,zq',
+  '(?<a>[^;])*,(?<b>[^;])*,(?<c>[^;])*,(?<d>[^;])*,zq', '.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?.?zq',
+  '(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)(?:.|0)zq',
+  '.{0,214},.{0,214},.{0,214},zq', '.*,.*,.{0,38}zq', '.{0,100},.{0,100},.{0,100}zq', '.{0,99},.{0,99},.{0,99}zq',
+  '.{0,13},.{0,13},.{0,13},.{0,13},.{0,13},.{0,13},zq', '.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},zq',
+  '.{0,4},.{0,4},.{0,4},.{0,4},.{0,4},.{0,4},.{0,4},.{0,4},.{0,4},.{0,4},zq',
+  '.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},.{0,1},zq',
+  '.*.*zq', '[^;]*,[^;]*zq', '.*,.*zq', '[^;]*,[^;]*,zq', '[^;]*,[^;]*,[^;]*zq', '[^;]*,[^;]*,[^;]*,zq', '[^;]*,[^;]*,[^;]*,[^;]*,zq',
+  '[^;]*,[^;]*,[^;]*,[^;]*,[^;]*,zq', '\\S*,\\S*,\\S*,\\S*,zq', '[^x]*,[^x]*,[^x]*,[^x]*,zq', '.{0,999},.{0,999},.{0,999},zq', '.*,.*,zq',
+  '[^x]*[^y]*[^z]*q', '[^;]*\\x2c[^;]*\\x2c[^;]*\\x2c[^;]*\\x2czq', '[^;]*\\u002c[^;]*\\u002c[^;]*\\u002c[^;]*\\u002czq',
+  '[^;]*(,)[^;]*(,)[^;]*(,)[^;]*(,)zq', '[^;]*(?:,)[^;]*(?:,)[^;]*(?:,)[^;]*(?:,)zq', '[^;]*\\b[^;]*\\b[^;]*\\b[^;]*\\bzq',
+  '(?:[^;])*,(?:[^;])*,(?:[^;])*,(?:[^;])*,zq', '(.)*,(.)*,(.)*,(.)*,zq', '(?:.)*,(?:.)*,(?:.)*,zq', '(?:.{0,999},){4}zq', '(?:[^;]{0,999},){4}zq',
+  '.{0,99},.{0,99},.{0,99},zq', '.{0,99},.{0,99},.{0,99},.{0,99},zq', '.{0,99},.{0,99},.{0,99},.{0,99},.{0,99},zq',
+  '[^;]{0,99},[^;]{0,99},[^;]{0,99},[^;]{0,99},[^;]{0,99},zq', '.{0,50},.{0,50},.{0,50},.{0,50},.{0,50},.{0,50},zq',
+  '[^;]*,\\s?[^;]*,\\s?[^;]*,\\s?[^;]*,zq', '[^;]*, [^;]*, [^;]*, [^;]*, zq', '[^;]*0[^;]*0[^;]*0[^;]*0zq', '\\d*.*,.*\\d*,zq',
+  '[\\s\\S]*,[\\s\\S]*,[\\s\\S]*,[\\s\\S]*,zq', '[^;]*,(?=.)[^;]*,(?=.)[^;]*,(?=.)[^;]*,zq', '[^;]*[,][^;]*[,][^;]*[,][^;]*[,]zq',
+  '[^;]*,|[^;]*,[^;]*,[^;]*,[^;]*,zq', '(?=([^;]*,){4}zq)', '[^;]+,[^;]+,[^;]+,[^;]+,zq', '[^;]*?,[^;]*?,[^;]*?,[^;]*?,zq', '.*zq',
+  '\\b(?:rect|line)\\(\\w+', '(\\w+)\\s*=\\s*(\\d+)', '.{0,15},.{0,15},.{0,15},.{0,15},.{0,15},.{0,15},zq',
+  '.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},.{0,9},zq', '(?:,|0| )*zq', '[^;]*(?=,),[^;]*(?=,),[^;]*(?=,),[^;]*(?=,),zq', '.*,.*,.*zq'
+     ];
+    const OLD = ['(a+)+$', '(\\w+\\s?)+$', '(.*)*zq', '(\\d+)*x', '((a)+b)*', '(.|\\s)*zq', '(\\s|.)+zq', '(\\d|\\w)+zq', '(.|.)+zq', '(a|a)+$', '(a|ab)*c', '.*.*.*zq', '.*\\s*.+x',
+      '(.*?,){5}P', '(.*?,){11}P', '(.+){2,4}zq', '.*,.*,.*,.*,.*zq', '(\\w+\\s?){2,20}$', '(.*0){12}zq', '(a+){2,5}', '.*=.*=.*x', '.{0,50},.{0,50},.{0,50},.{0,50},.{0,50},.{0,50}zq',
+      '[^;]*\\x2c[^;]*\\x2c[^;]*\\x2c[^;]*\\x2czq', '[^;]*(,)[^;]*(,)[^;]*(,)[^;]*(,)zq', '[^;]*\\b[^;]*\\b[^;]*\\b[^;]*\\bzq', '(.)*,(.)*,(.)*,(.)*,zq', '(foo|bar)+', '(\\d{1,3}\\.)+', '.*.*zq'];
+    const GEN = [];
+    for (const u of ['.*', '[^;]*', '[^]*', ',*', '\\x2c*', '.{0,99}', '.+?', '(?:a|[^a])*'])
+      for (const k of [3, 6]) GEN.push(Array(k).fill(u + ',').join('') + 'zq', Array(k).fill('(?:' + u + '|x),').join('') + 'zq',
+        Array(k).fill(0).map((_, i) => '(?<n' + i + '>' + u + '),').join('') + 'zq', '(?:' + u + ',){' + k + '}zq');
+    GEN.push('(?:,?)*'.repeat(198) + 'zq', '(?:(?:,?)*a){0,9}'.repeat(5) + 'zq', '(.?)*'.repeat(99) + 'zq');      // the most registers, and the most captures
+    for (const k of [10, 40]) GEN.push('.?'.repeat(k) + 'zq', '(?:.|0)'.repeat(k) + 'zq', '(?:,|0| )?'.repeat(k) + 'zq');
+    for (const k of [9, 99, 250]) for (const n of [2, 6, 12]) GEN.push(Array(n).fill('.{0,' + k + '},').join('') + 'zq');
+    const unit = (u, n) => u.repeat(Math.ceil(n / u.length)).slice(0, n);
+    const L283 = HOME_REAL ? HOME.split('\n')[282] : unit('0, ', 324);
+    const LINES = [L283, unit(',', 500), unit(' ', 500), unit('0, ', 500), unit('0, ', 6000)];
+    const SLICE_MAX = VMK.CHUNK + 3 * VMK.PROG_MAX * 13;
+    const ok = new Set(['', E.look, E.big, E.slow]);
+    let maxSteps = 0, maxMs = 0, worst = '', jobs = 0, badEnd = 0; const t0 = now();
+    for (const q of Array.from(new Set(ADV.concat(OLD, GEN)))) for (const line of LINES) {
+      const j = Find.job(line, q, ro(CI)); jobs++;
+      while (!j.done) {
+        const s0 = j.steps, a = now(); j.run(0); const ms = now() - a;
+        if (j.steps - s0 > maxSteps) maxSteps = j.steps - s0;
+        if (ms > maxMs) { maxMs = ms; worst = q; }
+      }
+      if (!ok.has(j.res.error)) { badEnd++; console.log('   unexpected end: ' + JSON.stringify(q) + ': ' + j.res.error); }
+      if (j.res.error && j.res.error !== E.slow) break;
+    }
+    console.log('   VM adversarial lines: ' + jobs + ' jobs, largest run(0) slice ' + maxSteps + ' steps (bound ' + SLICE_MAX + '), slowest ' + maxMs.toFixed(1) + ' ms (' + worst.slice(0, 40) + '), ' + (now() - t0).toFixed(0) + ' ms');
+    check(maxSteps <= SLICE_MAX, 'VM: every run(0) slice stays within CHUNK + one position (' + maxSteps + ' steps)');
+    check(maxMs < 150, 'VM: every run(0) slice returns within 150 ms (' + maxMs.toFixed(1) + ' ms; the step bound above is the exact one)');
+    eq(badEnd, 0, 'VM: every adversarial job ends with matches or a known message');
+    // whole carts, sliced like the page (run(16) per frame)
+    const CARTS = ['(?:.{0,99},){4}zq', '[^]*,[^]*,[^]*,[^]*,zq', '.?'.repeat(30) + 'zq', '-*x*-*x*-*x*-*x*-*x*-*zq', '.{0,214},.{0,214},.{0,214},zq',
+      '(?<a>.)*,(?<b>.)*,(?<c>.)*,(?<d>.)*,zq', '(\\w+\\s?)+$', '.*,.*,.*zq', '(?:.{0,999},){4}zq'];
+    let cMax = 0; const t1 = now();
+    for (const [label, src] of [['LAST EMBER', LAST], [HOME_REAL ? 'HOMEFIRE' : 'stand-in', BENCH_SRC]]) for (const q of CARTS) {
+      const j = Find.job(src, q, ro(CI));
+      while (!j.done) { const a = now(); j.run(16); cMax = Math.max(cMax, now() - a); }
+      check(j.res.error === '' || (q === '(?:.{0,999},){4}zq' && j.res.error === E.big), 'VM over all of ' + label + ': ' + q.slice(0, 40) + ' finishes (' + (j.res.error || j.steps + ' steps') + ')');
+    }
+    console.log('   VM over whole carts: slowest run(16) call ' + cMax.toFixed(1) + ' ms, ' + (now() - t1).toFixed(0) + ' ms');
+    check(cMax < 150, 'VM: every run(16) call over a whole cart returns within 150 ms (' + cMax.toFixed(1) + ' ms)');
+  }
+  // 6. the cumulative step cap: a pattern that would need far more than STEPS_MAX steps ends with the worker's verdict and no matches
+  {
+    const t0 = now(), j = Find.job(BENCH_SRC, '(.{0,40}){20}zq', ro(CI)); let calls = 0;
+    while (!j.done) { j.run(16); calls++; }
+    eq([j.res.error, j.res.matches.length], [E.slow, 0], 'VM: past STEPS_MAX steps the job ends with the too-slow message');
+    check(j.steps <= VMK.STEPS_MAX + VMK.CHUNK + 3 * VMK.PROG_MAX * 13, 'VM: the cap stops within one slice of STEPS_MAX (' + j.steps + ')');
+    console.log('   VM step cap: ' + calls + ' slices, ' + (now() - t0).toFixed(0) + ' ms to the too-slow verdict');
+    // headroom: ordinary patterns use a small part of the cap on the biggest cart
+    for (const q of ['\\b(?:rect|line)\\(\\w+', '^\\s*let\\b', '(\\w+)\\s*=\\s*(\\d+)', '\\bx\\b', '(\\w+)\\(\\d+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)', '(\\w+\\s?)+$']) {
+      const k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity);
+      check(k.res.error === '' && k.steps < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps (< STEPS_MAX / 10)');
+    }
+  }
+  // 7. replacement with VM matches uses the groups the VM recorded (no native re-run), and line starts at offset 0 are right
+  {
+    const R = (t, q, rep, o) => Find.replaceAllText(t, Find.search(t, q, ro(o)).matches, q, rep, ro(o));
+    eq(R('x=1, y=2', '(\\w)=(\\d)', '$2=$1', CS), '1=x, 2=y', 'VM replace: $1 and $2');
+    eq(R('on 2026-12', '(?<y>\\d{4})-(?<m>\\d\\d)', '$<m>/$<y>', CS), 'on 12/2026', 'VM replace: named groups');
+    eq(R('ab ab', '(?:(a)|b)+', '[$1]', CS), '[] []', 'VM replace: a group reset by a later iteration is empty');
+    eq(R('a1b2', '\\d', "<$`|$'>", CS), "a<a|b2>b<a1b|>", "VM replace: $` and $' use the match's line");
+    eq(R('\nb', '^', '// ', CS), '// \n// b', 'replace at offset 0 when the text starts with a newline (VM)');
+    eq(Find.replaceAllText('\nb', [[0, 0], [1, 1]], '^', '// ', ro(CS)), '// \n// b', 'replace at offset 0 when the text starts with a newline (worker matches)');
+    const t = '(?:(?:a|a)*x|a)', line = 'a'.repeat(40), t0 = now();
+    eq(R(line, t, '<$&>', CS), '<a>'.repeat(40), 'VM replace of a pattern that backtracks exponentially natively');
+    check(now() - t0 < 500, 'VM replace never runs the pattern natively (' + (now() - t0).toFixed(0) + ' ms)');
   }
 }
 
@@ -1183,7 +1432,7 @@ function timingBody() {
     const fRep = (() => { const r = Find.search(src, 'x', {}); return timeIt(() => { Find.replaceAllText(src, r.matches, 'x', 'yy', {}); }, 10); })();
     console.log('   ' + label + ' (' + n + ' lines, ' + src.length + ' chars): lex full ' + full.toFixed(2) + ' ms; incremental S1 ' + s1.toFixed(3) + ' ms, S2 ' + s2.toFixed(3) +
       ' ms; index ' + idxMs2.toFixed(2) + ' ms (first ' + idxMs.toFixed(2) + '); signature ' + sigMs.toFixed(4) + ' ms; callAt ' + callMs.toFixed(4) + ' ms; matchBracket ' + brMs.toFixed(4) +
-      ' ms; complete ' + compMs.toFixed(3) + ' ms; picker filter ' + pickMs.toFixed(3) + ' ms; find literal ' + fLit.toFixed(2) + ' ms, regex ' + fRe.toFixed(2) + ' ms; replace-all build ' + fRep.toFixed(2) + ' ms');
+      ' ms; complete ' + compMs.toFixed(3) + ' ms; picker filter ' + pickMs.toFixed(3) + ' ms; find literal ' + fLit.toFixed(2) + ' ms, regex (VM) ' + fRe.toFixed(2) + ' ms; replace-all build ' + fRep.toFixed(2) + ' ms');
   };
   report('LAST EMBER', LAST);
   report(HOME_REAL ? 'HOMEFIRE' : 'stand-in (LAST EMBER x5)', BENCH_SRC);
@@ -1244,7 +1493,7 @@ async function findWorkerChecks() {
   { const jb = await run(LAST, '\\w', { re: true }); check(jb.res.truncated && jb.res.matches.length === Find.LIMIT, 'the 10,000 match cap is the same in the worker'); }
   // a normal pattern finishes in a small fraction of the deadline on the biggest cart
   { const big = srcs[srcs.length - 1][1], t0 = now(); await run(big, '\\b(?:rect|line)\\(\\w+', { re: true }); const ms = now() - t0; console.log('   regex in the worker over ' + big.split('\n').length + ' lines: ' + ms.toFixed(1) + ' ms'); check(ms < Find.DEADLINE_MS, 'an ordinary regex finishes inside the deadline'); }
-  // a pattern the narrow guard allows but that runs for seconds is cut at the deadline: no matches, a clear message, the worker is recreated
+  // a runaway pattern is cut at the deadline in the worker: no matches, a clear message, the worker is recreated
   {
     const line = 'a,'.repeat(400), adv = [line, line, line, line, line].join('\n'), t0 = now();
     const jb = await run(adv, '.*,.*,.*zq', { re: true }), ms = now() - t0;
@@ -1257,7 +1506,7 @@ async function findWorkerChecks() {
   // a newer job supersedes an older one: the older never reports
   { const slow = Find.jobAuto('a,'.repeat(400), '.*,.*,.*zq', { re: true }, () => {}); const fast = await run('x\ny', 'y', { re: true });
     check(fast.done && fast.res.matches.length === 1, 'a new job cancels the one in flight'); check(slow.done === false, 'the superseded job never completes'); }
-  // no worker: the same results on the page thread, and the widened guard refuses what could stall it
+  // no worker: the same results on the page thread (the VM), which has no guard to refuse but its own limits
   for (const m of ['throw', 'error', 'none']) {
     Find.resetWorker(); mode = m; if (m === 'none') delete ctx.Worker;
     const [label, src] = srcs[srcs.length - 1];
@@ -1266,22 +1515,16 @@ async function findWorkerChecks() {
       eq(jb.res.matches, main.matches, 'no worker (' + m + '): ' + label + ' matches are the same: ' + q);
       eq(jb.res.truncated, main.truncated, 'no worker (' + m + '): truncation is the same: ' + q);
     }
-    const jb = await run('a,a,a,a', '.*,.*,.*zq', { re: true });
-    eq(jb.res.error, 'pattern too slow (nested repeats; no Web Worker here)', 'no worker (' + m + '): the widened guard refuses and says so');
+    const jb = await run('a,a,a,a', '.*,.*,.*zq', { re: true }); eq([jb.res.error, jb.res.matches.length], ['', 0], 'no worker (' + m + '): a pattern the old guard refused runs on the VM');
     check(Find.mainOnly(), 'no worker (' + m + '): mainOnly() reports it');
-    {   // one pasted long line: the page-thread path refuses a repeating pattern in 0 ms instead of running it
-      const ll = '0, '.repeat(2000), t1 = Date.now(), lj = Find.job(ll, '.*,.*zq', { re: true, noWorker: true });
-      eq(lj.res.error, 'line too long for regex without a Web Worker', 'no worker (' + m + '): a long line is refused');
-      check(Date.now() - t1 < 100, 'no worker (' + m + '): the long-line refusal is immediate');
-      eq(Find.job(ll, 'zq', { re: true, noWorker: true }).res.error, '', 'no worker (' + m + '): a literal regex on a long line still runs');
+    {   // one pasted long line: the VM runs it in slices that stop between input positions
+      const ll = '0, '.repeat(2000), lj = Find.job(ll, '.*,.*zq', { re: true }); let worst = 0;
+      while (!lj.done) { const a = now(); lj.run(16); worst = Math.max(worst, now() - a); }
+      eq([lj.res.error, lj.res.matches.length], ['', 0], 'no worker (' + m + '): a long line runs on the VM and finishes');
+      check(worst < 150, 'no worker (' + m + '): every slice of the long-line job is short (' + worst.toFixed(1) + ' ms)');
+      eq(Find.job(ll, 'zq', { re: true }).res.error, '', 'no worker (' + m + '): a literal regex on a long line still runs');
     }
-    {   // the page-thread job charges its summed time against the worker's deadline: a slow but allowed pattern ends the same way
-      const t0 = Date.now(), sj = Find.job(src, '.*.*zq', { re: true, noWorker: true });
-      while (!sj.run(6)) { /* slices, as the page runs it */ }
-      const dt = Date.now() - t0;
-      if (dt > 400) eq([sj.res.error, sj.res.matches.length], ['regex too slow: simplify it', 0], 'no worker (' + m + '): a slow allowed pattern (' + dt + ' ms) gets the worker verdict');
-      else check(sj.res.error === '' || sj.res.error === 'regex too slow: simplify it', 'no worker (' + m + '): a fast machine (' + dt + ' ms) ends with a sane result');
-    }
+    eq((await run(src, '(?<=x)y', { re: true })).res.error, 'lookaround needs a Web Worker', 'no worker (' + m + '): a lookbehind is refused with a clear message');
   }
 }
 

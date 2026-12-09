@@ -1,5 +1,6 @@
 /* EP.Find: the find / replace engine (F7), our own so it can work on ext.version-keyed results and make one edit
- * for replace-all (spec 2.13.2, 4.E.9). The engine is pure (regex jobs may run in a Blob Web Worker, see jobAuto). A user regex is only ever built with new RegExp, per line. */
+ * for replace-all (spec 2.13.2, 4.E.9). The engine is pure. On the page thread a user regex runs only in the Pike VM below (it cannot
+ * backtrack); native RegExp runs a user pattern only in the Blob Web Worker (see jobAuto), and in matchArray() for Worker matches. */
 (function () {
   'use strict';
   var EP = (window.EP = window.EP || {});
@@ -15,180 +16,408 @@
     return lowerOf;
   }
 
-  // nestedRepeatBase(q): true when a group with an unbounded quantifier (*, +, {n,}) after it contains an unbounded
-  // quantifier itself, e.g. (a+)+$  (\w+\s?)+$  (.*)*x  ((a+)b)*. Those backtrack exponentially: measured through
-  // EP.Find.job on one line, (a+)+$ over 26 a's 1.0 s, 28 -> 3.7 s, 32 -> more than 30 s; (\w+\s?)+$ took 8.1 s on line 1
-  // of last_ember.ember. Also refused: a group with an unbounded quantifier whose branches can start with the same character
-  // ((.|\s)*x 8 s+ on last_ember line 337, doubling per space; (\d|\w)+x; (a|a)+$) and three or more unbounded quantifiers on
-  // overlapping atoms with no required literal between them (.*.*.*x: 1.6 s on one 324-char HOMEFIRE line). (foo|bar)+ is allowed.
-  // The page refuses them with 'pattern too slow (nested repeats)'. nestedRepeat(q) = nestedRepeatBase(q) || groupRepeat(q) is the
-  // widened guard used only on the no-Worker fallback (below).
-  // atomRe(q, j): { re, end } for the single-character atom at q[j] (".", an escape class, a [...] class, a literal), or null
-  var SAMPLE = []; (function () { for (var c = 0; c < 256; c++) SAMPLE.push(String.fromCharCode(c)); })();
-  function atomRe(q, j) {
-    var c = q.charAt(j), src, end;
-    if (c === '\\') { if (j + 1 >= q.length || /[xucbBkpP0-9]/.test(q.charAt(j + 1))) return null; src = q.slice(j, j + 2); end = j + 2; }
-    else if (c === '[') {
-      end = j + 1; if (q.charAt(end) === '^') end++; if (q.charAt(end) === ']') end++;
-      while (end < q.length && q.charAt(end) !== ']') { if (q.charAt(end) === '\\') end++; end++; }
-      if (end >= q.length) return null;
-      end++; src = q.slice(j, end);
-    }
-    else if (c === '.') { src = '.'; end = j + 1; }
-    else if ('^$()|*+?{}'.indexOf(c) >= 0 || !c) return null;
-    else { src = c.replace(/[\\\/\-\]]/g, '\\$&'); end = j + 1; }
-    try { return { re: new RegExp('^(?:' + src + ')$', 'i'), end: end, broad: c === '.' || c === '[' || (c === '\\' && /[sSwWdD]/.test(q.charAt(j + 1))) }; } catch (e) { return null; }
+  // ---- the page-thread regex engine: a Pike VM (no backtracking), used for every regex job on the page thread ------------
+  // Native RegExp backtracks, and one exec cannot be interrupted, so a user pattern is never exec'd on the page thread. A strict
+  // parser (JS non-unicode grammar) compiles it to a small program; the VM runs it with priority-ordered threads, so spans and
+  // groups equal what leftmost-first backtracking gives. It runs per line in slices that can stop between input positions.
+  // Not modelled, refused with a message that names a Web Worker: lookarounds, backreferences, odd escapes, unusual syntax,
+  // and patterns whose program is over PROG_MAX. The Worker path keeps native RegExp (killed at DEADLINE_MS).
+  var VM = { PROG_MAX: 3000, DEPTH_MAX: 3, GROUP_MAX: 99, NEST_MAX: 50, CHUNK: 4096, STEPS_MAX: 5e7 };
+  var E_LOOK = 'lookaround needs a Web Worker', E_BACK = 'backreference needs a Web Worker', E_ESC = 'this escape needs a Web Worker',
+      E_SYN = 'this syntax needs a Web Worker', E_BIG = 'pattern too big without a Web Worker', E_SLOW = 'regex too slow: simplify it';
+  var NOG = [];
+
+  // sets are sorted, merged [lo, hi, lo, hi, ...] code unit ranges (inclusive)
+  function normSet(r) {
+    var p = [], out = [], i, n;
+    for (i = 0; i < r.length; i += 2) p.push([r[i], r[i + 1]]);
+    p.sort(function (a, b) { return a[0] - b[0]; });
+    for (i = 0; i < p.length; i++) { n = out.length; if (n && p[i][0] <= out[n - 1] + 1) out[n - 1] = Math.max(out[n - 1], p[i][1]); else out.push(p[i][0], p[i][1]); }
+    return out;
   }
-  function overlap(a, b) {
-    for (var i = 0; i < 256; i++) if (a.re.test(SAMPLE[i]) && b.re.test(SAMPLE[i])) return true;
-    return false;
+  function complSet(r) {
+    var out = [], lo = 0, i;
+    r = normSet(r);
+    for (i = 0; i < r.length; i += 2) { if (r[i] > lo) out.push(lo, r[i] - 1); lo = r[i + 1] + 1; }
+    if (lo <= 0xffff) out.push(lo, 0xffff);
+    return out;
   }
-  // altAmbiguous(body): true when two top-level branches of a group body can start with the same character,
-  // e.g. (.|\s) (\d|\w) (a|ab) (.|.). (foo|bar) is fine. Branches that start with a group or an unknown escape are skipped.
-  function altAmbiguous(body) {
-    var parts = [], depth = 0, inCls = false, st = 0, i, c;
-    if (body.indexOf('?:') === 0) body = body.slice(2);
-    for (i = 0; i < body.length; i++) {
-      c = body.charAt(i);
-      if (c === '\\') { i++; continue; }
-      if (inCls) { if (c === ']') inCls = false; continue; }
-      if (c === '[') inCls = true;
-      else if (c === '(') depth++;
-      else if (c === ')') depth--;
-      else if (c === '|' && depth === 0) { parts.push(body.slice(st, i)); st = i + 1; }
-    }
-    if (!parts.length) return false;
-    parts.push(body.slice(st));
-    var toks = [];
-    for (i = 0; i < parts.length; i++) { var a = parts[i] ? atomRe(parts[i], 0) : null; if (a) toks.push(a); }
-    for (i = 0; i < toks.length; i++) for (var k = i + 1; k < toks.length; k++) if (overlap(toks[i], toks[k])) return true;
-    return false;
-  }
-  // broadRun(q): true when three or more unbounded quantifiers on overlapping atoms (.*.*.*x, \s*.*\w*) have no required
-  // literal between them; that is polynomial (n^3) and takes seconds on a long line.
-  function broadRun(q) {
-    var run = [], j = 0, c;
-    while (j < q.length) {
-      c = q.charAt(j);
-      if (c === '|') { run = []; j++; continue; }
-      if (c === '(' || c === ')' || c === '^' || c === '$') { j++; continue; }
-      var a = atomRe(q, j);
-      if (!a) { j++; continue; }
-      var e = a.end, qc = q.charAt(e), unb = qc === '*' || qc === '+' || (qc === '{' && /^\{\d+,\}/.test(q.slice(e)));
-      if (unb) {
-        if (run.length && !overlap(run[run.length - 1], a)) run = [];
-        run.push(a);
-        if (run.length >= 3) return true;
-      } else if (qc !== '?' && qc !== '{') run = [];
-      else if (qc === '{') run = [];
-      j = e;
-    }
-    return false;
-  }
-  function nestedRepeatBase(q) {
-    if (broadRun(q)) return true;
-    var stack = [], starts = [], inCls = false, i, c;
-    function unb(j) {                              // an unbounded quantifier starts at q[j]
-      c = q.charAt(j);
-      if (c === '*' || c === '+') return true;
-      if (c === '{') { var mm = /^\{\d+,\}/.exec(q.slice(j)); return !!mm; }
-      return false;
-    }
-    for (i = 0; i < q.length; i++) {
-      c = q.charAt(i);
-      if (c === '\\') { i++; continue; }
-      if (inCls) { if (c === ']') inCls = false; continue; }
-      if (c === '[') { inCls = true; continue; }
-      if (c === '(') { stack.push(false); starts.push(i); continue; }
-      if (c === ')') {
-        var inner = stack.length ? stack.pop() : false, st0 = starts.pop();
-        if (inner && unb(i + 1)) return true;
-        if (st0 !== undefined && unb(i + 1) && altAmbiguous(q.slice(st0 + 1, i))) return true;
-        if (stack.length && (inner || unb(i + 1))) stack[stack.length - 1] = true;
-        continue;
-      }
-      if (unb(i) && stack.length) stack[stack.length - 1] = true;
-    }
-    return false;
+  var R_D = [48, 57], R_W = [48, 57, 65, 90, 95, 95, 97, 122],
+      R_S = [9, 13, 32, 32, 0xa0, 0xa0, 0x1680, 0x1680, 0x2000, 0x200a, 0x2028, 0x2029, 0x202f, 0x202f, 0x205f, 0x205f, 0x3000, 0x3000, 0xfeff, 0xfeff];
+  function setEsc(c) {                      // d D w W s S -> ranges, or null
+    var k = 'dDwWsS'.indexOf(c), r = k < 2 ? R_D : k < 4 ? R_W : R_S;
+    return c.length !== 1 || k < 0 ? null : k % 2 ? complSet(r) : r.slice();
   }
 
-  // quantMax(q, j): the largest repeat count of the quantifier at q[j] (Infinity for * + {n,}; 1 for ? or none)
-  function quantMax(q, j) {
-    var c = q.charAt(j);
-    if (c === '*' || c === '+') return Infinity;
-    if (c === '{') {
-      var mm = /^\{(\d+)(,(\d*))?\}/.exec(q.slice(j, j + 24));
-      if (mm) return mm[2] === undefined ? +mm[1] : mm[3] === '' ? Infinity : +mm[3];
+  // rxParse(q) -> { ast, ncap, names } or { err }. Nodes: char{c} set{r,neg} any bol eol wb nwb group{cap,body} seq{items} alt{alts} rep{min,max,greedy,body}
+  function rxParse(q) {
+    var i = 0, n = q.length, ncap = 0, nest = 0, names = null, err = '';
+    function fail(m) { if (!err) err = m; return null; }
+    function bad(m) { fail(m); return -1; }
+    function hex(s, k) { return s.length === k && /^[0-9a-fA-F]+$/.test(s) ? parseInt(s, 16) : -1; }
+    function charEsc(inClass) {             // a CharacterEscape after '\' at q[i]: a code unit, or -1 (err set)
+      var c = q.charAt(i), v, k = 'fnrtv'.indexOf(c);
+      if (c.length === 1 && k >= 0) { i++; return [12, 10, 13, 9, 11][k]; }
+      switch (c) {
+        case 'c': if (/[A-Za-z]/.test(q.charAt(i + 1))) { v = q.charCodeAt(i + 1) % 32; i += 2; return v; } return bad(E_ESC);
+        case '0': if (/[0-9]/.test(q.charAt(i + 1))) return bad(E_ESC); i++; return 0;
+        case 'x': v = hex(q.substr(i + 1, 2), 2); if (v < 0) return bad(E_ESC); i += 3; return v;
+        case 'u': v = hex(q.substr(i + 1, 4), 4); if (v < 0) return bad(E_ESC); i += 5; return v;
+      }
+      if (inClass && (c === 'b' || c === '-')) { i++; return c === 'b' ? 8 : 45; }
+      if (/[1-9]/.test(c) || c === 'k') return bad(inClass ? E_ESC : E_BACK);
+      if (/[A-Za-z0-9]/.test(c)) return bad(E_ESC);
+      if (i >= n) return bad(E_SYN);
+      i++; return c.charCodeAt(0);          // identity escape of a non-alphanumeric
     }
-    return 1;
-  }
-  // WIDENED guard (spec R3), the only protection when no Web Worker exists (the regex then runs on the page thread):
-  // everything nestedRepeatBase refuses, plus a group that holds a big run (max >= 100, bounded or not) and is itself repeated
-  // more than once ((.*?,){5}P (.+){2,4}zq (\w+\s?){2,20}$ (.*0){12}zq (?:.{0,999},){4}), plus a COST bound: every repeated
-  // atom or group (max >= 2) that can match what follows it contributes (min(max, 500) + 1) to a product, and a product over
-  // 1e7 is refused ([^;]*,[^;]*,[^;]*zq .{0,99},.{0,99},.{0,99},.{0,99}zq; two unbounded runs are 251k and pass). An atom the
-  // guard cannot read (\x2c, \b, a quantifier after a group) is treated as overlapping, so a spelling cannot slip through.
-  var BIG = 100, CAP = 500, COST_MAX = 1e7;
-  // nextAtom(q, j): the first consuming atom at or after q[j], looking through zero-width and group syntax;
-  // null = nothing can follow here (end, '|'), 0 = something follows that cannot be read
-  function nextAtom(q, j) {
-    for (var n = 0; n < 64 && j < q.length; n++) {
-      var c = q.charAt(j);
-      if (c === '|') return null;
-      if (c === '^' || c === '$' || c === ')') { j++; continue; }
-      if (c === '(') { var m = /^\(\?(?::|=|!|<=|<!)?/.exec(q.slice(j, j + 4)); j += m ? m[0].length : 1; continue; }
-      if (c === '\\' && /[bB]/.test(q.charAt(j + 1))) { j += 2; continue; }
-      return atomRe(q, j) || 0;
+    function cls() {                        // at q[i], just after '['
+      var neg = q.charAt(i) === '^', r = [];
+      if (neg) i++;
+      function atom() {                     // { c } one code unit, { r } a set escape, or null
+        if (i >= n) return fail(E_SYN);
+        var ch = q.charAt(i), e, v;
+        if (ch !== '\\') { i++; return { c: ch.charCodeAt(0) }; }
+        i++;
+        if ((e = setEsc(q.charAt(i)))) { i++; return { r: e }; }
+        return (v = charEsc(true)) < 0 ? null : { c: v };
+      }
+      for (;;) {
+        if (i >= n) return fail(E_SYN);
+        if (q.charAt(i) === ']') { i++; break; }
+        var a = atom(), b;
+        if (!a) return null;
+        if (q.charAt(i) === '-' && i + 1 < n && q.charAt(i + 1) !== ']') {
+          i++;
+          if (!(b = atom())) return null;
+          if (a.r || b.r || a.c > b.c) return fail(E_SYN);       // [a-\d] is refused
+          r.push(a.c, b.c);
+        } else if (a.r) r = r.concat(a.r); else r.push(a.c, a.c);
+      }
+      return { t: 'set', r: normSet(r), neg: neg };
     }
-    return j >= q.length ? null : 0;
-  }
-  function groupRepeat(q) {
-    var stack = [], inCls = false, i, c, atom = -1, prev, clsAt = -1, cost = 1;
-    function count(pa, qe, mx) {                  // a repeated atom (pa = its atomRe or null) whose quantifier ends at qe
-      if (mx < 2) return false;
-      while (q.charAt(qe) === '?' || q.charAt(qe) === '+') qe++;
-      var na = nextAtom(q, qe);
-      if (na === null) return false;
-      if (!pa || na === 0 || /[*+?{]/.test(q.charAt(qe)) || overlap(pa, na)) cost *= Math.min(mx, CAP) + 1;
-      return cost > COST_MAX;
+    function quant(node) {
+      var c = q.charAt(i), min, max, m, greedy = true;
+      if (c === '*') { min = 0; max = Infinity; i++; }
+      else if (c === '+') { min = 1; max = Infinity; i++; }
+      else if (c === '?') { min = 0; max = 1; i++; }
+      else if (c === '{' && (m = /^\{(\d+)(,(\d*))?\}/.exec(q.slice(i)))) {
+        min = Math.min(+m[1], 1e9); max = m[2] === undefined ? min : m[3] === '' ? Infinity : Math.min(+m[3], 1e9); i += m[0].length;
+        if (min > max) return fail(E_SYN);
+      } else return node;
+      if (q.charAt(i) === '?') { greedy = false; i++; }
+      if (node.t === 'bol' || node.t === 'eol' || node.t === 'wb' || node.t === 'nwb') return fail(E_SYN);
+      if (/^(?:[*+?]|\{\d+(,\d*)?\})/.test(q.slice(i))) return fail(E_SYN);      // a quantifier after a quantifier
+      return { t: 'rep', min: min, max: max, greedy: greedy, body: node };
     }
-    for (i = 0; i < q.length; i++) {
-      c = q.charAt(i); prev = atom; atom = -1;
-      if (c === '\\') { atom = i; i++; continue; }
-      if (inCls) { if (c === ']') { inCls = false; atom = clsAt; } continue; }
-      if (c === '[') { inCls = true; clsAt = i; continue; }
-      if (c === '.') { atom = i; continue; }
-      if (c === '|' && !stack.length) { cost = 1; continue; }
+    function term() {
+      var c = q.charAt(i), node, e, v;
+      if (c === '^' || c === '$') { i++; return { t: c === '^' ? 'bol' : 'eol' }; }
+      if (c === '\\' && (q.charAt(i + 1) === 'b' || q.charAt(i + 1) === 'B')) {
+        i += 2; node = { t: q.charAt(i - 1) === 'b' ? 'wb' : 'nwb' };
+        return /[*+?]/.test(q.charAt(i)) || /^\{\d+(,\d*)?\}/.test(q.slice(i)) ? fail(E_SYN) : node;
+      }
       if (c === '(') {
-        var pm = /^\(\?(?::|=|!|<=|<!)?/.exec(q.slice(i, i + 4));
-        stack.push({ big: false, at: i + (pm ? pm[0].length : 1) });
-        continue;
+        var cap = 0, c2 = q.charAt(++i + 1), la = q.charAt(i + 2);
+        if (q.charAt(i) === '?') {
+          if (c2 === ':') i += 2;
+          else if (c2 === '=' || c2 === '!' || (c2 === '<' && (la === '=' || la === '!'))) return fail(E_LOOK);
+          else if (c2 === '<') {
+            var mm = /^<([A-Za-z_$][A-Za-z0-9_$]*)>/.exec(q.slice(i + 1));
+            if (!mm || (names && Object.prototype.hasOwnProperty.call(names, mm[1]))) return fail(E_SYN);
+            i += 1 + mm[0].length; cap = ++ncap; (names = names || {})[mm[1]] = cap;
+          } else return fail(E_SYN);
+        } else cap = ++ncap;
+        if (ncap > VM.GROUP_MAX || ++nest > VM.NEST_MAX) return fail(E_BIG);
+        var body = disj();
+        nest--;
+        if (!body) return null;
+        if (q.charAt(i) !== ')') return fail(E_SYN);
+        i++; node = { t: 'group', cap: cap, body: body };
+      } else if (c === '.') { i++; node = { t: 'any' }; }
+      else if (c === '[') { i++; if (!(node = cls())) return null; }
+      else if (c === '\\') {
+        i++;
+        if ((e = setEsc(q.charAt(i)))) { i++; node = { t: 'set', r: normSet(e), neg: false }; }
+        else { if ((v = charEsc(false)) < 0) return null; node = { t: 'char', c: v }; }
+      } else if (c === '*' || c === '+' || c === '?' || c === ')' || c === '|') return fail(E_SYN);
+      else if (c === '{' && /^\{\d+(,\d*)?\}/.test(q.slice(i))) return fail(E_SYN);
+      else { i++; node = { t: 'char', c: c.charCodeAt(0) }; }      // includes ] { } and any other code unit
+      return quant(node);
+    }
+    function alt() {
+      var items = [], t;
+      while (i < n && q.charAt(i) !== '|' && q.charAt(i) !== ')') { if (!(t = term())) return null; items.push(t); }
+      return { t: 'seq', items: items };
+    }
+    function disj() {
+      var alts = [], a = alt();
+      if (!a) return null;
+      alts.push(a);
+      while (q.charAt(i) === '|') { i++; if (!(a = alt())) return null; alts.push(a); }
+      return alts.length === 1 ? alts[0] : { t: 'alt', alts: alts };
+    }
+    var ast = disj();
+    if (ast && i < n) fail(E_SYN);          // a stray ')'
+    return err ? { err: err } : { ast: ast, ncap: ncap, names: names };
+  }
+
+  // node attributes, memoized on the node: nul (can match empty), cr (lowest and highest capture index inside), sz (instruction
+  // count, saturating at PROG_MAX + 1; exactly what rxCompile emits). Group nesting is at most NEST_MAX, so the recursion is shallow.
+  function kids(t) { return t.t === 'group' || t.t === 'rep' ? [t.body] : t.t === 'seq' ? t.items : t.t === 'alt' ? t.alts : []; }
+  function nullable(t) {
+    if (t.nul !== undefined) return t.nul;
+    var k = kids(t), r = t.t === 'seq' ? true : false, i;
+    if (t.t === 'seq') { for (i = 0; i < k.length; i++) if (!nullable(k[i])) { r = false; break; } }
+    else if (t.t === 'alt') { for (i = 0; i < k.length; i++) if (nullable(k[i])) { r = true; break; } }
+    else if (t.t === 'group') r = nullable(t.body);
+    else if (t.t === 'rep') r = t.min === 0 || nullable(t.body);
+    else r = t.t !== 'char' && t.t !== 'set' && t.t !== 'any';       // bol eol wb nwb match empty
+    return (t.nul = r);
+  }
+  function capRange(t) {
+    if (t.cr) return t.cr;
+    var a = [Infinity, -1], k = kids(t), c, i;
+    if (t.t === 'group' && t.cap) a[0] = a[1] = t.cap;
+    for (i = 0; i < k.length; i++) { c = capRange(k[i]); a[0] = Math.min(a[0], c[0]); a[1] = Math.max(a[1], c[1]); }
+    return (t.cr = a);
+  }
+  function size(t) {
+    if (t.sz !== undefined) return t.sz;
+    var s = 0, i, M = VM.PROG_MAX, k = kids(t);      // leaves are 1
+    if (t.t === 'group') s = size(t.body) + (t.cap ? 2 : 0);
+    else if (t.t === 'seq' || t.t === 'alt') for (i = 0; i < k.length && s <= M; i++) s += size(k[i]) + (t.t === 'alt' && i < k.length - 1 ? 2 : 0);
+    else if (t.t === 'rep') {
+      var b = size(t.body), rr = capRange(t.body)[1] >= 0 ? 1 : 0, nb = nullable(t.body) && t.max > t.min ? 2 : 0;
+      if (b === 0) s = 0;                   // an empty body: the repeat matches empty one way only, so it emits nothing
+      else if (b > M) s = M + 1;
+      else { s = t.min * (b + rr); if (s <= M) s += t.max === Infinity ? b + rr + nb + 2 : (t.max - t.min) * (b + rr + nb + 1); }
+    } else s = 1;
+    return (t.sz = s > M ? M + 1 : s);
+  }
+
+  // case folding: the spec's non-unicode Canonicalize (ASCII is upper-cased; a non-ASCII unit maps to its upper-case form only when
+  // that is one unit and not ASCII). ring() links every code unit to the next with the same canon, for case-insensitive sets.
+  var CANON = null, RING = null;
+  function canon(c) {
+    if (c < 128) return c >= 97 && c <= 122 ? c - 32 : c;
+    if (!CANON) CANON = new Int32Array(65536);
+    var v = CANON[c];
+    if (v) return v - 1;
+    var s = String.fromCharCode(c).toUpperCase(), u = s.length === 1 ? s.charCodeAt(0) : c;
+    if (u < 128) u = c;
+    CANON[c] = u + 1;
+    return u;
+  }
+  function ring() {
+    if (RING) return RING;
+    var r = new Uint16Array(65536), head = new Int32Array(65536).fill(-1), c, v;
+    for (c = 0; c < 65536; c++) { v = canon(c); if (head[v] < 0) { head[v] = c; r[c] = c; } else { r[c] = r[head[v]]; r[head[v]] = c; } }
+    return (RING = r);
+  }
+  function mkSet(r, neg, ic) {
+    var a = new Uint8Array(128);
+    for (var k = 0; k < r.length; k += 2) for (var c = r[k]; c <= r[k + 1] && c < 128; c++) a[c] = 1;
+    return { r: r, neg: neg, ic: ic, a: a };
+  }
+  function inR(s, c) {
+    if (c < 128) return s.a[c] === 1;
+    var r = s.r, lo = 0, hi = (r.length >> 1) - 1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (c < r[2 * mid]) hi = mid - 1; else if (c > r[2 * mid + 1]) lo = mid + 1; else return true; }
+    return false;
+  }
+  function setHas(s, c) {
+    var f;
+    if (!s.ic) f = inR(s, c);
+    else if (c < 128) f = inR(s, c) || (((c | 32) >= 97 && (c | 32) <= 122) && inR(s, c ^ 32));
+    else { var rg = ring(), a = c; f = false; do { if (inR(s, a)) { f = true; break; } a = rg[a]; } while (a !== c); }
+    return f !== s.neg;
+  }
+
+  // rxCompile(q, icase) -> { op, x, y, sets, n, ns, ncap, nreg, names, enc, base } or { err }.
+  // ops: 0 CHAR x 1 CHARI canon(x) 2 SET sets[x] 3 ANY 4 SPLIT x (preferred) y 5 JMP x 6 SAVE slot x 7 RESET slots [x, y) 8 MARK reg x
+  // 9 CHECK reg x (drop the thread if it is still at the position where the iteration began) 10 BOL 11 EOL 12 WB 13 NWB 14 MATCH
+  function rxCompile(q, icase) {
+    var p = rxParse(q);
+    if (p.err) return p;
+    if (size(p.ast) + 1 > VM.PROG_MAX) return { err: E_BIG };
+    var op = [], x = [], y = [], sets = [], nreg = 0, enc = [], encNow = [], deep = 0;
+    function emit(o, a, b) { op.push(o); x.push(a === undefined ? 0 : a); y.push(b === undefined ? 0 : b); enc.push(encNow); return op.length - 1; }
+    function branch(sp, greedy) { if (greedy) { x[sp] = sp + 1; y[sp] = op.length; } else { x[sp] = op.length; y[sp] = sp + 1; } }
+    function gen(t) {
+      var i, j;
+      switch (t.t) {
+        case 'char': if (icase && (t.c >= 128 || ((t.c | 32) >= 97 && (t.c | 32) <= 122))) emit(1, canon(t.c)); else emit(0, t.c); return;
+        case 'set': if (t.k === undefined) t.k = sets.push(mkSet(t.r, t.neg, icase)) - 1; emit(2, t.k); return;
+        case 'any': emit(3); return;
+        case 'bol': emit(10); return; case 'eol': emit(11); return; case 'wb': emit(12); return; case 'nwb': emit(13); return;
+        case 'group': if (t.cap) emit(6, 2 * (t.cap - 1)); gen(t.body); if (t.cap) emit(6, 2 * (t.cap - 1) + 1); return;
+        case 'seq': for (i = 0; i < t.items.length; i++) gen(t.items[i]); return;
+        case 'alt':
+          var jumps = [];
+          for (i = 0; i < t.alts.length; i++) {
+            if (i < t.alts.length - 1) { var sp = emit(4, 0, 0); x[sp] = sp + 1; gen(t.alts[i]); jumps.push(emit(5, 0)); y[sp] = op.length; }
+            else gen(t.alts[i]);
+          }
+          for (j = 0; j < jumps.length; j++) x[jumps[j]] = op.length;
+          return;
+        case 'rep':
+          if (size(t.body) === 0) return;   // before any loop over min or max: (?:){1000000000} must cost nothing
+          var cr = capRange(t.body), hasCap = cr[1] >= 0, reg = nullable(t.body) && t.max > t.min ? nreg++ : -1;
+          var iter = function (opt) {       // one iteration: reset its captures; (optional and nullable) mark, body, check
+            if (hasCap) emit(7, 2 * (cr[0] - 1), 2 * cr[1]);
+            if (opt && reg >= 0) { emit(8, reg); encNow = encNow.concat([reg]); if (encNow.length > deep) deep = encNow.length; }
+            gen(t.body);
+            if (opt && reg >= 0) { emit(9, reg); encNow = encNow.slice(0, -1); }
+          };
+          for (i = 0; i < t.min; i++) iter(false);
+          if (t.max === Infinity) {
+            var L = emit(4, 0, 0);
+            iter(true);
+            emit(5, L);
+            branch(L, t.greedy);
+          } else {
+            var splits = [];
+            for (i = t.min; i < t.max; i++) { splits.push(emit(4, 0, 0)); iter(true); }
+            for (j = 0; j < splits.length; j++) branch(splits[j], t.greedy);
+          }
+          return;
       }
-      if (c === ')') {
-        var g = stack.length ? stack.pop() : { big: false, at: -1 }, mx = quantMax(q, i + 1);
-        if (g.big && mx >= 2) return true;
-        if (stack.length && (g.big || mx >= BIG)) stack[stack.length - 1].big = true;
-        var ga = g.at >= 0 ? atomRe(q, g.at) : null;
-        if (mx >= 2 && count(ga, i + 1 + (q.charAt(i + 1) === '{' ? (/^\{[^}]*\}/.exec(q.slice(i + 1)) || ['{'])[0].length : 1), mx)) return true;
-        continue;
-      }
-      if (c === '*' || c === '+' || c === '{') {
-        var mq = quantMax(q, i);
-        if (mq >= BIG && stack.length) stack[stack.length - 1].big = true;
-        if (prev >= 0 && mq >= 2) {
-          var qe = c === '{' ? i + (/^\{[^}]*\}/.exec(q.slice(i)) || ['{'])[0].length : i + 1;
-          var pa = atomRe(q, prev);
-          if (q.charAt(prev) === '.') { cost *= Math.min(mq, CAP) + 1; if (cost > COST_MAX) return true; }
-          else if (count(pa, qe, mq)) return true;
+    }
+    gen(p.ast);
+    emit(14);
+    if (deep > VM.DEPTH_MAX || nreg > 2 * VM.GROUP_MAX) return { err: E_BIG };
+    // thread states: (pc, freshness bits of the nullable repeats around pc); base[pc] is the first state of pc
+    var base = new Int32Array(op.length + 1);
+    for (var k = 0; k < op.length; k++) base[k + 1] = base[k] + (1 << enc[k].length);
+    if (base[op.length] > VM.PROG_MAX) return { err: E_BIG };
+    return { op: new Int32Array(op), x: new Int32Array(x), y: new Int32Array(y), sets: sets, n: op.length, ncap: p.ncap, nreg: nreg,
+             names: p.names, enc: enc, base: base, ns: base[op.length] };
+  }
+
+  // rxVm(prog, text) -> the machine: begin(ls, le, from) starts a leftmost-first search in the line [ls, le) for a match starting at
+  // or after from; advance(lim) runs input positions until the search is decided (true) or the step count reaches lim (false).
+  // A thread is (pc, start, caps, regs); threads are deduplicated per position by STATE = pc plus the "fresh" bit of each enclosing
+  // nullable iteration (regs[r] === pos), which keeps the JS empty-iteration rule exact: keyed by pc alone (?:.*?){1,} is wrong.
+  // With that key the epsilon graph is acyclic, so a depth-first walk that keeps the first visit of a state is backtracking order.
+  function rxVm(prog, text) {
+    var N = prog.ns, OPS = prog.op, X = prog.x, Y = prog.y, SETS = prog.sets, NS = 2 * prog.ncap, NR = prog.nreg, ENC = prog.enc, BASE = prog.base;
+    var vis = new Int32Array(N), gen = 0;
+    function List() { return { pc: new Int32Array(N), st: new Int32Array(N), cp: new Array(N), rg: new Array(N), n: 0 }; }
+    var cl = List(), nl = List(), stk = { pc: new Int32Array(N + 1), cp: new Array(N + 1), rg: new Array(N + 1) };
+    var EMPTYC = new Int32Array(NS).fill(-1), EMPTYR = new Int32Array(NR).fill(-1);
+    var S = { ls: 0, le: 0, p: 0, matched: false, ms: -1, me: -1, mc: null, steps: 0, done: true };
+    function add(L, pc0, start, caps, regs, p) {          // the epsilon closure of pc0 at position p, in priority order
+      var sp = 0, ls = S.ls, le = S.le;
+      stk.pc[sp] = pc0; stk.cp[sp] = caps; stk.rg[sp] = regs; sp++;
+      while (sp > 0) {
+        sp--; var pc = stk.pc[sp]; caps = stk.cp[sp]; regs = stk.rg[sp];
+        for (;;) {
+          var en = ENC[pc], key = BASE[pc];
+          for (var q = 0; q < en.length; q++) if (regs[en[q]] === p) key += 1 << q;
+          if (vis[key] === gen) break;
+          vis[key] = gen; S.steps++;
+          var o = OPS[pc];
+          if (o === 5) { pc = X[pc]; continue; }
+          if (o === 4) { stk.pc[sp] = Y[pc]; stk.cp[sp] = caps; stk.rg[sp] = regs; sp++; pc = X[pc]; continue; }
+          if (o === 6) { caps = caps.slice(); caps[X[pc]] = p; S.steps += NS >> 4; pc++; continue; }
+          if (o === 7) { var a = X[pc], b = Y[pc], k; for (k = a; k < b && caps[k] < 0; k++); if (k < b) { caps = caps.slice(); for (k = a; k < b; k++) caps[k] = -1; S.steps += NS >> 4; } pc++; continue; }
+          if (o === 8) { regs = regs.slice(); regs[X[pc]] = p; S.steps += NR >> 4; pc++; continue; }
+          if (o === 9) { if (regs[X[pc]] === p) break; pc++; continue; }
+          if (o === 10) { if (p !== ls) break; pc++; continue; }
+          if (o === 11) { if (p !== le) break; pc++; continue; }
+          if (o === 12 || o === 13) {
+            if (((p > ls && isWord(text.charCodeAt(p - 1))) !== (p < le && isWord(text.charCodeAt(p)))) !== (o === 12)) break;
+            pc++; continue;
+          }
+          var i = L.n++; L.pc[i] = pc; L.st[i] = start; L.cp[i] = caps; L.rg[i] = regs;     // a consuming op or MATCH
+          break;
         }
       }
     }
-    return false;
+    S.begin = function (ls, le, from) { S.ls = ls; S.le = le; S.p = from; S.matched = false; S.ms = -1; S.done = false; cl.n = 0; gen++; };
+    S.advance = function (lim) {
+      var le = S.le;
+      while (!S.done) {
+        var p = S.p;
+        if (!S.matched) add(cl, 0, p, EMPTYC, EMPTYR, p);     // the lowest-priority thread: a match starting here (same gen as cl)
+        if (cl.n === 0) { if (S.matched || p >= le) { S.done = true; break; } S.p = p + 1; gen++; continue; }
+        gen++; nl.n = 0;
+        var c = p < le ? text.charCodeAt(p) : -1;
+        for (var i = 0; i < cl.n; i++) {
+          var pc = cl.pc[i], o = OPS[pc], ok;
+          S.steps++;
+          if (o === 14) { S.matched = true; S.ms = cl.st[i]; S.me = p; S.mc = cl.cp[i]; break; }    // cuts every lower-priority thread
+          if (c < 0) continue;
+          if (o === 0) ok = c === X[pc];
+          else if (o === 1) ok = canon(c) === X[pc];
+          else if (o === 2) ok = setHas(SETS[X[pc]], c);
+          else ok = c !== 10 && c !== 13 && c !== 0x2028 && c !== 0x2029;
+          if (ok) add(nl, pc + 1, cl.st[i], cl.cp[i], cl.rg[i], p + 1);
+        }
+        var t = cl; cl = nl; nl = t;
+        if (p >= le) { cl.n = 0; S.done = true; break; }
+        S.p = p + 1;
+        if (cl.n === 0 && S.matched) { S.done = true; break; }
+        if (S.steps >= lim) return false;
+      }
+      return true;
+    };
+    return S;
   }
-  function nestedRepeat(q) { return nestedRepeatBase(q) || groupRepeat(q); }
 
-  // scanLines(rx, text, from, word, m, limit, stop): the one per-line regex loop, shared by job() (page thread, sliced) and the
-  // worker (whole file). Pushes [s, e] pairs onto m; stop() is asked before every line but the first of a call; returns
+  // vmJob(text, q, { cs, word }) -> the job() shape; mirrors scanLines per line (zero-length advance, whole word, LIMIT). Every pair
+  // carries .g, the VM's captures as absolute offsets (NOG without groups), so replacement() never re-runs a VM match natively.
+  // run(budgetMs) stops between input positions: after at most CHUNK steps plus one position (3 * ns * 13 steps at most), it reads
+  // the clock. STEPS_MAX bounds the whole job and ends it with the Worker's too-slow verdict.
+  function vmJob(text, q, o) {
+    var res = { matches: [], error: '', truncated: false }, jb = { res: res, done: true, run: function () { return true; }, steps: 0, states: 0 };
+    try { new RegExp(q, 'g' + (o.cs ? '' : 'i')); } catch (e) { res.error = 'invalid pattern'; return jb; }
+    var prog = rxCompile(q, !o.cs);
+    if (prog.err) { res.error = prog.err; return jb; }
+    var vm = rxVm(prog, text), word = !!o.word, m = res.matches, start = 0, le = -1, inLine = false, CH = VM.CHUNK;
+    jb.done = false; jb.states = prog.ns;
+    function fin() { jb.steps = vm.steps; jb.done = true; return true; }
+    jb.run = function (budgetMs) {
+      if (jb.done) return true;
+      var t0 = budgetMs === undefined || budgetMs === Infinity ? 0 : Date.now(), mark = vm.steps;
+      for (;;) {
+        if (!inLine) {
+          if (start > text.length) return fin();
+          le = text.indexOf('\n', start); if (le < 0) le = text.length;
+          vm.begin(start, le, start); inLine = true;
+        }
+        var decided = vm.advance(mark + CH);
+        if (vm.steps > VM.STEPS_MAX) { m.length = 0; res.truncated = false; res.error = E_SLOW; return fin(); }
+        if (decided) {
+          if (!vm.matched) { inLine = false; start = le + 1; }
+          else {
+            var s = vm.ms, e = vm.me, next = e === s ? s + 1 : e;
+            if (!word || wordOk(text, s, e)) {
+              if (m.length >= LIMIT) { res.truncated = true; return fin(); }
+              var pr = [s, e]; pr.g = prog.ncap ? Array.prototype.slice.call(vm.mc) : NOG; m.push(pr);
+            } else if (next > s + 1) next = s + 1;
+            if (next > le) { inLine = false; start = le + 1; } else vm.begin(start, le, next);
+          }
+        }
+        if (vm.steps - mark >= CH) { if (t0 && Date.now() - t0 >= budgetMs) { jb.steps = vm.steps; return false; } mark = vm.steps; }
+      }
+    };
+    return jb;
+  }
+  // the native-shaped match array ([0], groups, index relative to the line, groups) of a VM pair, from its recorded captures
+  function vmArray(text, pr, ls, names) {
+    var a = [text.slice(pr[0], pr[1])], g = pr.g;
+    for (var k = 0; k < g.length; k += 2) a.push(g[k] >= 0 ? text.slice(g[k], g[k + 1]) : undefined);
+    a.index = pr[0] - ls; a.groups = undefined;
+    if (names) { a.groups = Object.create(null); for (var nm in names) a.groups[nm] = a[names[nm]]; }
+    return a;
+  }
+  var namesFor = null, namesOf = null;
+  function rxNames(q) { if (namesFor !== q) { var p = rxParse(q); namesOf = p.err ? null : p.names; namesFor = q; } return namesOf; }
+
+
+  // scanLines(rx, text, from, word, m, limit, stop): the one per-line regex loop, the worker's loop (whole file; the
+  // page thread uses the VM instead). Pushes [s, e] pairs onto m; stop() is asked before every line but the first of a call; returns
   // { start (where to resume), truncated, done }. No outside names but isWord / wordOk: the worker source is built from
   // this function's own text (Function.prototype.toString), so both paths run identical code.
   function scanLines(rx, text, from, word, m, limit, stop) {
@@ -214,17 +443,12 @@
   }
 
   // job(text, q, { cs, word, re }) -> { res: { matches, error, truncated }, done, run(budgetMs) -> done }
-  // Literal: indexOf, always finished in the first run(). Regex: run per line (no multi-line matches, so backtracking is
-  // bounded to one line), zero-length matches advance by one; run(budgetMs) checks the clock after every line and returns
-  // false once the budget is spent (it may overshoot by the one line in flight); the next call resumes (the page calls it once
-  // per frame so a big file never blocks a frame). A single line cannot be interrupted: see the note in the UI part.
-  // longLine(text): some line is over NOLINE_MAX chars. Page-thread regex only: two overlapping runs are quadratic or cubic in the
-  // line length (.*.*zq took 3.9 s at 2,000 chars, over 20 s at 4,000); the longest cart line is 324 chars.
-  var NOLINE_MAX = 500;
-  function longLine(text) {
-    for (var s = 0; s < text.length;) { var e = text.indexOf('\n', s); if (e < 0) e = text.length; if (e - s > NOLINE_MAX) return true; s = e + 1; }
-    return false;
-  }
+  // Literal: indexOf, always finished in the first run(). Regex: vmJob, line by line (no multi-line matches), zero-length matches
+  // advance by one. run(budgetMs) works in slices of VM.CHUNK steps and reads the clock between them, so it returns within about
+  // budgetMs and may stop between any two input positions, not only between lines; the next call resumes (the page calls it once
+  // per frame). The whole job is capped at VM.STEPS_MAX steps ('regex too slow: simplify it', as the Worker deadline says). A
+  // pattern the VM does not model is refused with a message that names a Web Worker (lookarounds, backreferences, odd escapes,
+  // very large programs). Same spans and groups as native RegExp per line (the test compares them on random patterns).
   function job(text, q, o) {
     o = o || {};
     var res = { matches: [], error: '', truncated: false };
@@ -246,26 +470,7 @@
       }
       return jb;
     }
-    var rx;
-    if ((o.narrow ? nestedRepeatBase : nestedRepeat)(q)) { res.error = 'pattern too slow (nested repeats' + (o.noWorker ? '; no Web Worker here' : '') + ')'; return jb; }
-    try { rx = new RegExp(q, 'g' + (cs ? '' : 'i')); } catch (e) { res.error = 'invalid pattern'; return jb; }
-    if (o.noWorker && /[*+{]/.test(q) && longLine(text)) { res.error = 'line too long for regex without a Web Worker'; return jb; }
-    var start = 0, spent = 0;
-    jb.done = false;
-    jb.run = function (budgetMs) {
-      if (jb.done) return true;
-      var ts = Date.now(), t0 = budgetMs === undefined || budgetMs === Infinity ? 0 : ts;
-      var r = scanLines(rx, text, start, word, m, LIMIT, t0 ? function () { return Date.now() - t0 >= budgetMs; } : null);
-      start = r.start;
-      spent += Date.now() - ts;
-      if (o.noWorker && spent > DEADLINE_MS) {          // the same cumulative budget as the worker path: same verdict on both
-        m.length = 0; res.truncated = false; res.error = 'regex too slow: simplify it'; jb.done = true; return true;
-      }
-      if (r.truncated) res.truncated = true;
-      if (r.done) jb.done = true;
-      return r.done;
-    };
-    return jb;
+    return vmJob(text, q, o);
   }
   // search(text, q, { cs, word, re }) -> { matches: [[s, e], ...], error: '', truncated: bool }  (at most 10,000)
   function search(text, q, o) { var j = job(text, q, o); j.run(Infinity); return j.res; }
@@ -279,9 +484,9 @@
   // HOMEFIRE in under 1 ms (the test prints it), the guarded classes need 286 ms per line and more, and a quarter second
   // is where a pause stops feeling like a search. On timeout the worker is terminated, recreated lazily by the next job, and
   // the job ends with no matches and the error 'regex too slow: simplify it'. If no Worker can be made (no Worker, a CSP or
-  // sandbox refusing the blob URL, no 'start' within START_MS) the job runs on the page thread behind the WIDENED guard and
-  // its refusal text says 'no Web Worker here'. Matches, counts and replace output are identical on both paths and the too-slow verdict is about the same (timing permitting): both run
-  // scanLines, and the page-thread job charges its summed run time against the same DEADLINE_MS.
+  // sandbox refusing the blob URL, no 'start' within START_MS) the job runs on the page thread in the VM (job()), which cannot
+  // hang. Matches, counts and replace output are the same on both paths (the VM equals native per line); the too-slow verdict
+  // is the same text, counted in VM steps (VM.STEPS_MAX) instead of milliseconds.
   var DEADLINE_MS = 250, START_MS = 2000;
   var W = { w: null, bad: false, url: '', cur: null, seq: 0, sf: 0 };
   function workerSource() {
@@ -346,10 +551,9 @@
     if (W.cur) cancelJob(W.cur);                  // one worker, one job: a newer search supersedes the older
     if (!o.re || !q) return job(text, q, o);
     var res = { matches: [], error: '', truncated: false };
-    if (nestedRepeatBase(q)) { res.error = 'pattern too slow (nested repeats)'; return { res: res, done: true, run: function () { return true; }, cancel: function () {} }; }
     try { new RegExp(q, 'g'); } catch (e) { res.error = 'invalid pattern'; return { res: res, done: true, run: function () { return true; }, cancel: function () {} }; }
     var w = getWorker();
-    if (!w) return job(text, q, { cs: o.cs, word: o.word, re: true, noWorker: true });
+    if (!w) return job(text, q, { cs: o.cs, word: o.word, re: true });
     var jb = { res: res, done: false, async: true, id: ++W.seq, text: text, t1: 0, t2: 0, notify: notify || function () {}, fb: null };
     jb.run = function (b) {
       if (jb.fb) { var d = jb.fb.run(b); if (d) jb.done = true; return d; }
@@ -357,7 +561,7 @@
     };
     jb.cancel = function () { cancelJob(jb); };
     jb.fallback = function () {
-      jb.fb = job(jb.text, q, { cs: o.cs, word: o.word, re: true, noWorker: true });
+      jb.fb = job(jb.text, q, { cs: o.cs, word: o.word, re: true });
       jb.res = jb.fb.res; jb.async = false; jb.text = null;
       if (jb.fb.done) jb.done = true;
       jb.notify();
@@ -368,7 +572,7 @@
     return jb;
   }
   function resetWorker() { killWorker(); W.cur = null; W.bad = false; W.sf = 0; W.url = ''; }      // test hook: forget what the page learned about workers
-  // false once the page found it cannot use a worker: regex search then runs on the page thread behind the widened guard
+  // false once the page found it cannot use a worker: regex search then runs on the page thread in the VM
   function mainOnly() { return W.bad || typeof Worker === 'undefined'; }
 
   // standard replacement patterns: $$ $& $` $' $n $nn $<name>
@@ -386,21 +590,31 @@
     });
   }
 
-  // the replacement text for ONE match: literal text, or (regex) the pattern re-run at the match position on its own
-  // line so lookbehind, ^ and \b keep their context, with $1 groups expanded
+  // matchArray(text, match, q, o, rx) -> the native-shaped match array of one match pair (or null): a VM pair (it has .g) from its
+  // recorded groups, never by running the pattern; a Worker pair by re-running the pattern at the match position on its own line (sticky), so
+  // lookbehind, ^ and \b keep their context. The Worker already ran that exec inside its deadline, so the re-run costs about what it did.
+  function matchArray(text, match, q, o, rx) {
+    var ls = match[0] > 0 ? text.lastIndexOf('\n', match[0] - 1) + 1 : 0;
+    if (match.g) return vmArray(text, match, ls, rxNames(q));
+    if (!rx) {
+      try { rx = new RegExp(q, 'y' + (o.cs ? '' : 'i')); } catch (e) { return null; }
+    }
+    var le = text.indexOf('\n', match[0]);
+    if (le < 0) le = text.length;
+    rx.lastIndex = match[0] - ls;
+    var mt = rx.exec(text.slice(ls, le));
+    return mt && mt.index === match[0] - ls && mt[0].length === match[1] - match[0] ? mt : null;
+  }
+
+  // the replacement text for ONE match: literal text, or (regex) its groups expanded ($1, $<name>, $`, $')
   function replacement(text, match, q, rep, o, rx) {
     o = o || {};
     if (!o.re) return rep;
-    if (!rx) {
-      try { rx = new RegExp(q, 'y' + (o.cs ? '' : 'i')); } catch (e) { return text.slice(match[0], match[1]); }
-    }
-    var ls = text.lastIndexOf('\n', match[0] - 1) + 1, le = text.indexOf('\n', match[0]);
+    var mt = matchArray(text, match, q, o, rx);
+    if (!mt) return text.slice(match[0], match[1]);
+    var ls = match[0] > 0 ? text.lastIndexOf('\n', match[0] - 1) + 1 : 0, le = text.indexOf('\n', match[0]);
     if (le < 0) le = text.length;
-    var line = text.slice(ls, le);
-    rx.lastIndex = match[0] - ls;
-    var mt = rx.exec(line);
-    if (!mt || mt.index !== match[0] - ls || mt[0].length !== match[1] - match[0]) return text.slice(match[0], match[1]);
-    return expandRep(rep, mt, line);
+    return expandRep(rep, mt, text.slice(ls, le));
   }
 
   // replaceAllText(text, matches, q, rep, opts) -> the new text, built in one pass (one apply() call)
@@ -426,20 +640,19 @@
     return lo < matches.length ? lo : 0;
   }
 
-  EP.Find = { nestedRepeat: nestedRepeat, nestedRepeatBase: nestedRepeatBase, search: search, job: job, jobAuto: jobAuto, mainOnly: mainOnly, resetWorker: resetWorker, DEADLINE_MS: DEADLINE_MS, replaceAllText: replaceAllText, replacement: replacement, nearest: nearest, LIMIT: LIMIT };
+  EP.Find = { search: search, matchArray: matchArray, VM: VM, job: job, jobAuto: jobAuto, mainOnly: mainOnly, resetWorker: resetWorker, DEADLINE_MS: DEADLINE_MS, replaceAllText: replaceAllText, replacement: replacement, nearest: nearest, LIMIT: LIMIT };
 
   // ---- UI part: the find bar, match boxes and keys (F7, step EE) ---------------------------------------------------
   // Regex search runs in a Web Worker (EP.Find.jobAuto): the page thread only receives the finished result, so a pattern that
   // backtracks cannot freeze the tab; a job past DEADLINE_MS (250 ms of worker time) is terminated and the bar says
   // 'regex too slow: simplify it'. The Enter / F3 / Replace paths cannot wait for a worker: they set a want ('searching') that
   // runs when the job ends, and drop it when the query, flags or text changed meanwhile. Without a Worker the search runs
-  // through EP.Find.job in slices of FRAME_MS per animation frame, checked after every line, behind the WIDENED guard
-  // (nestedRepeat): nested unbounded repeats, ambiguous unbounded alternations, runs of 3+ overlapping unbounded atoms, a repeated
-  // group holding an unbounded quantifier, and a product of repeat counts over 1e7 is refused (cost bound). Measured in node 20 on one 324-char
-  // HOMEFIRE line: .*,.*,.*zq 286-339 ms per line (the 99 commas make it cubic); (a+)+$ over 32 a's took more than 30 s and (\w+\s?)+$ took
-  // 8.1 s on one line of last_ember. One line cannot be interrupted on the page thread, so a pattern the widened guard misses can still stall the tab
-  // for as long as one exec takes; with a Worker that residual risk does not exist. Plain patterns measure well under 1 ms per
-  // typical line (the test prints whole-file times); plain-text search stays on the page thread: indexOf cannot backtrack.
+  // through EP.Find.job in slices of FRAME_MS per animation frame, and the job runs in the VM, which stops between any two input
+  // positions, so no pattern can stall the tab (the old static guard missed many spellings; one native exec cannot be interrupted).
+  // Measured in node 20 on HOMEFIRE (159,230 chars): ordinary patterns take 2-44 ms in the VM; .{0,1000}zq is 15M steps (30% of
+  // VM.STEPS_MAX), and (.{0,40}){20}zq ends with 'regex too slow' after about 0.9 s spread over frames, where native takes 14 s on
+  // (?:.{0,99},){4}zq. Lookarounds, backreferences and very large patterns are refused (they need a Worker). Plain-text search stays
+  // on the page thread: indexOf cannot backtrack.
   var FRAME_MS = 6, SYNC_MS = 30, MAX_BOXES = 100, SLOW_MS = 150;
   function attach(ext) {
     var ta = ext.ta, root = ext.view.parentNode;
@@ -568,7 +781,7 @@
       else if (!n) t = 'No results';
       else t = (st.cur >= 0 ? (st.cur + 1) + ' of ' + n : n + ' found') + (res.truncated ? '+' : '');
       if (count.textContent !== t) count.textContent = t;
-      var tip = st.re && EP.Find.mainOnly() ? 'No Web Worker here: the regex runs on the page, so patterns that can backtrack heavily are refused' : '';
+      var tip = st.re && EP.Find.mainOnly() ? 'No Web Worker here: regex search runs in a matcher on the page that cannot hang; lookarounds, backreferences and very large patterns are refused' : '';
       if (count.title !== tip) count.title = tip;
     }
 
