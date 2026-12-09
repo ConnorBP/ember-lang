@@ -392,18 +392,19 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[32] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[39] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
-        "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen"};
-    std::set<std::string> want(kConsole, kConsole + 32);
+        "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
+        "zdepth", "ztent", "zsprite", "zget", "zhidden"};
+    std::set<std::string> want(kConsole, kConsole + 39);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 32 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 32 of 2.5");
+    check(cn.size() == 39 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 39 of 2.5");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 32 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 39 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1095,6 +1096,197 @@ static void sec_device() {
     const std::string cl(ec_log_ptr(), size_t(ec_log_len()));
     check(cl.find('\t') == std::string::npos && cl.find('\r') == std::string::npos, "tabs and CR in a trace line become spaces");
     check(contains(cl, "-7\n"), "tracen logs the decimal value");
+}
+
+// ---- depth buffer (plan_RETRO_CONSOLE 2.5 "Depth"): console/tests/fixtures/depth_probe.ember stores every reading
+// in a save slot; the expected values below are worked out by hand from the per-pixel rule, not copied from a run.
+static void sec_depth() {
+    section(33, "depth buffer");
+    auto P3 = [](int a, int b, int c) { return a + 256 * b + 65536 * c; };
+    cold_start_defaults();
+    ec_log_clear();
+    const int rc = load(fixture("depth_probe.ember"), 1);
+    check(rc == 0, "depth_probe loads (rc " + std::to_string(rc) + ")");
+    const int32_t* s = ec_saves();
+    int bad = 0;
+    auto eq = [&](int slot, int want, const char* what) {
+        if (s[slot] != want) {
+            ++bad;
+            check(false, std::string("depth_probe slot ") + std::to_string(slot) + " (" + what + ") == " + std::to_string(want) +
+                             " (got " + std::to_string(s[slot]) + ")");
+        }
+    };
+    // modes
+    eq(0, 77, "mode 0 leaves the buffer alone");
+    eq(1, 100 + 256 * 5, "mode 1 writes depth and colour");
+    eq(2, 50, "mode 2 does not write depth");
+    eq(3, 6, "mode 2 draws z 60 over 50");
+    eq(4, 0, "mode 2 rejects z 40 over 50");
+    eq(5, 16, "the rejected 4x4 rect counts 16 hidden pixels");
+    eq(6, 2, "an equal depth wins in mode 3 (ties pass)");
+    eq(7, 2 + 256 * 100, "z 99 over 100 is rejected and writes nothing");
+    eq(8, 16, "the rejected rect counts 16 hidden pixels");
+    eq(9, 7, "mode 4 draws z 50 over 100");
+    eq(10, 0, "mode 4 rejects the tie");
+    eq(11, 16, "mode 4 counts only the first rect");
+    eq(12, 100, "mode 4 writes no depth");
+    eq(13, 50 + 256 * 3, "mode 5 draws behind and writes depth");
+    eq(14, 9, "mode 6 draws everywhere");
+    eq(15, 16, "mode 6 counts the hidden pixels");
+    eq(16, 100, "mode 6 writes no depth");
+    eq(17, 0, "mode 9 leaves the colour");
+    eq(18, 77, "mode 9 stamps depth");
+    eq(19, 0, "zhidden is 0 after zclear");
+    eq(20, 16, "zhidden keeps counting through zdepth and zmode");
+    eq(21, 0, "zclear resets zhidden");
+    eq(22, 16, "rectb visits its corners twice (16 visits)");
+    // tents
+    eq(23, P3(100, 90, 90), "tent peak and sides");
+    eq(24, P3(80, 81, 99), "tent far sides");
+    eq(25, P3(100, 90, 110), "ramp rising to the right");
+    eq(26, P3(100, 110, 110), "V");
+    eq(27, P3(100, 99, 99), "(8, 8) near the peak");
+    eq(28, P3(98, 100, 99), "(8, 8) both sides");
+    eq(29, P3(100, 101, 101), "(-8, -8) near the peak");
+    eq(30, P3(102, 100, 101), "(-8, -8) both sides: symmetric rounding");
+    eq(31, P3(255, 255, 250), "upper clamp is on the final value");
+    eq(32, P3(10, 5, 0), "lower clamp");
+    eq(33, P3(255, 245, 155), "an off-screen peak is not cut at the call");
+    eq(34, P3(40, 40, 40), "zdepth after ztent wins");
+    eq(35, P3(100, 95, 90), "ztent after zdepth wins");
+    eq(36, P3(100, 95, 90), "the camera is read at draw time");
+    // zsprite
+    eq(37, 255, "eight rejections return 0");
+    eq(38, 1, "a good map returns 1");
+    eq(39, P3(100, 115, 0), "map row 0: 0 f .");
+    eq(40, P3(101, 0, 102), "map row 1: 1 . 2");
+    eq(41, 3 + 256 * 5, "'.' still draws its colour");
+    eq(42, P3(0, 115, 100), "flip x, row 0");
+    eq(43, P3(102, 0, 101), "flip x, row 1");
+    eq(44, P3(101, 0, 102), "flip y, row 0");
+    eq(45, P3(100, 115, 0), "flip y, row 1");
+    eq(46, P3(102, 0, 101), "both flips, row 0");
+    eq(47, P3(0, 115, 100), "both flips, row 1");
+    eq(48, P3(100, 115, 0), "double size, top");
+    eq(49, P3(101, 0, 102), "double size, bottom");
+    eq(50, P3(115, 0, 0), "clipped at the left edge");
+    eq(51, P3(102, 100, 115), "clipped at the left and right edges");
+    eq(52, 101, "right edge, second row");
+    eq(53, 33 + 256 * 1, "mode 0 ignores the map and the buffer");
+    eq(54, 115, "a rejected sprite() keeps the map");
+    eq(55, P3(100, 100, 100), "a successful sprite() clears the map");
+    // misc
+    eq(56, 0, "zget is 0 off screen");
+    eq(57, 9, "zget reads the clear value");
+    eq(58, 4 + 256 * 200, "cls ignores depth");
+    eq(59, 0 + 256 * 7, "glyphs are depth tested");
+    eq(60, 11, "the failed 'H' counts 11 hidden pixels");
+    eq(61, P3(150, 150, 0), "text writes depth in mode 3");
+    eq(62, 77 + 256 * 5, "zmode keeps the low four bits");
+    eq(63, 1, "the entry ran to the end");
+    check(bad == 0, "depth_probe: every slot matches its hand-computed value");
+    const std::string log(ec_log_ptr(), size_t(ec_log_len()));
+    check(log == "zsprite: id 99 out of range 0..63\n"
+                 "zsprite 10: empty\n"
+                 "zsprite 10: bad char 'g' (use 0-9 a-f or .)\n"
+                 "zsprite 10: row 2 has 2 px, expected 3\n"
+                 "zsprite 10: row 1 is wider than 32 px\n"
+                 "zsprite 10: taller than 32 rows\n"
+                 "zsprite 10: map is 2x2, sprite 10 is 3x2\n"
+                 "zsprite 11: sprite 11 is empty\n"
+                 "sprite 10: bad char 'g' (use 0-9 a-f or .)\n",
+          "each rejection logs exactly one pinned line (sprite() wording unchanged); got: " + log);
+    check(fb_all_valid(), "the framebuffer holds only palette indices");
+    {   // len > 8192 is rejected before parsing
+        cold_start_defaults();
+        ec_log_clear();
+        const std::string big = "@entry\nfn boot() -> i64 {\n    sprite(\"12\", 3);\n    save(0, zsprite(\"" + std::string(8193, '0') +
+                                "\", 3));\n    save(1, zsprite(\"" + std::string(8192, '0') + "\", 3));\n    return 1;\n}\n@on_tick\nfn tick() {}\n";
+        check(load(big, 1) == 0, "oversized map cart loads");
+        const std::string l(ec_log_ptr(), size_t(ec_log_len()));
+        check(ec_saves()[0] == 0 && ec_saves()[1] == 0, "8193 and 8192 byte maps are rejected");
+        check(l == "zsprite 3: source too large (max 8192 bytes)\nzsprite 3: row 1 is wider than 32 px\n",
+              "8193 bytes: 'source too large'; 8192 bytes passes the size check (got: " + l + ")");
+    }
+    {   // budget: zclear is charged like cls, and every pixel a draw touches is charged in every mode
+        auto units = [&](const std::string& body) {
+            cold_start_defaults();
+            check(load("@on_tick\nfn tick() {\n" + body + "\n}\n", 1) == 0, "budget cart loads");
+            check(ec_tick(0) == 0, "budget cart ticks");
+            return ec_stat(1);
+        };
+        const int u_empty = units("");
+        const int u_cls = units("cls(0);");
+        const int u_zclear = units("zclear(0);");
+        check(u_zclear == u_cls && u_zclear - u_empty >= 1440, "zclear costs like cls: " + std::to_string(u_zclear - u_empty) + " units over an empty tick");
+        const int u_m0 = units("zclear(255); zdepth(0); zmode(0); color(3); rect(0, 0, 160, 144);");
+        const int u_m6 = units("zclear(255); zdepth(0); zmode(6); color(3); rect(0, 0, 160, 144);");
+        const int u_m2 = units("zclear(255); zdepth(0); zmode(2); color(3); rect(0, 0, 160, 144);");
+        const int u_m9 = units("zclear(255); zdepth(0); zmode(9); color(3); rect(0, 0, 160, 144);");
+        check(u_m0 == u_m6 && u_m0 == u_m2 && u_m0 == u_m9,
+              "a full-screen rect costs the same in modes 0, 6, 2 (all rejected) and 9 (" + std::to_string(u_m0) + "/" + std::to_string(u_m6) + "/" +
+                  std::to_string(u_m2) + "/" + std::to_string(u_m9) + ")");
+        check(u_m0 - u_zclear >= 1440, "and the 23,040 pixels cost 1440 units");
+        const int pz = units("zclear(255); zmode(0); zdepth(0); color(3); pset(5, 5, 3); line(0, 0, 100, 50); circb(80, 70, 30);");
+        const int p2 = units("zclear(255); zmode(2); zdepth(0); color(3); pset(5, 5, 3); line(0, 0, 100, 50); circb(80, 70, 30);");
+        check(p2 == pz, "pset, line and circb charge rejected pixels too (" + std::to_string(p2) + " vs " + std::to_string(pz) + ")");
+    }
+    // state: cold start clears it, a hot swap and a trap keep it
+    const char* kDirty =
+        "@entry\nfn boot() -> i64 {\n"
+        "    if (load(0) == 0) {\n"
+        "        save(0, 1);\n"
+        "        zclear(77);\n        zdepth(10);\n        zmode(6);\n        color(5);\n        rect(0, 0, 4, 4);\n"
+        "    } else {\n"
+        "        save(1, zget(5, 5));\n        save(2, zhidden());\n        color(5);\n        rect(0, 0, 8, 8);\n        save(3, pget(1, 1));\n        save(4, zhidden());\n"
+        "    }\n    return 1;\n}\n@on_tick\nfn tick() {}\n";
+    {   // ec_reset is a cold start: zget, zhidden and the mode are back to 0
+        cold_start_defaults();
+        check(load(kDirty, 1) == 0 && ec_saves()[0] == 1, "dirty cart loads and dirties the depth state");
+        check(ec_reset() == 0, "ec_reset");
+        const int32_t* r = ec_saves();
+        check(r[1] == 0 && r[2] == 0, "after ec_reset: zget(5, 5) == 0 and zhidden() == 0 (got " + std::to_string(r[1]) + "/" + std::to_string(r[2]) + ")");
+        check(r[3] == 5 && r[4] == 0, "and zmode is 0 again: the rect draws and counts nothing (got " + std::to_string(r[3]) + "/" + std::to_string(r[4]) + ")");
+    }
+    {   // a forced cold load clears it as well
+        cold_start_defaults();
+        check(load(kDirty, 1) == 0, "dirty cart loads");
+        check(load(kDirty, 1) == 0, "a FORCE_COLD reload runs the entry again");
+        const int32_t* r = ec_saves();
+        check(r[1] == 0 && r[2] == 0 && r[4] == 0,
+              "after a forced cold load the depth state is clear (got " + std::to_string(r[1]) + "/" + std::to_string(r[2]) + "/" + std::to_string(r[4]) + ")");
+    }
+    {   // a hot swap keeps the mode, the pen depth, the buffer and the counter
+        cold_start_defaults();
+        const std::string k =
+            "@entry\nfn boot() -> i64 {\n    zclear(200);\n    zdepth(10);\n    zmode(6);\n    color(5);\n    rect(0, 0, 4, 4);\n"
+            "    sprite(\"12\", 3);\n    zsprite(\"5.\", 3);\n    zdepth(90);\n    return 1;\n}\n"
+            "@on_tick\nfn tick() {\n    save(1, zget(5, 5));\n    save(2, zhidden());\n    rect(10, 10, 2, 2);\n    save(3, zhidden());\n"
+            "    zclear(0);\n    zmode(3);\n    spr(3, 20, 20, 0);\n    save(4, zget(20, 20));\n}\n";
+        check(load(k, 1) == 0, "swap cart loads");
+        check(load(k + "// v2\n", 0) == 1, "an identical hot swap");
+        check(ec_tick(0) == 0, "tick after the swap");
+        const int32_t* r = ec_saves();
+        check(r[1] == 200 && r[2] == 16 && r[3] == 20,
+              "the swap kept the buffer (200), the counter (16) and the mode (the 2x2 rect counted 4 more): " + std::to_string(r[1]) + "/" +
+                  std::to_string(r[2]) + "/" + std::to_string(r[3]));
+        check(r[4] == 95, "and the pen depth (90) and the depth map (+5): the sprite stamped 95, not 5 or 90 (got " + std::to_string(r[4]) + ")");
+    }
+    {   // a trap keeps it too: the tick after ec_resume runs against the same depth state
+        cold_start_defaults();
+        const std::string t =
+            "global a: i64[4] = [1, 2, 3, 4];\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() {\n"
+            "    if (load(0) == 0) {\n        save(0, 1);\n        zclear(66);\n        zdepth(10);\n        zmode(6);\n        color(5);\n        rect(0, 0, 4, 4);\n"
+            "        sprite(\"12\", 3);\n        zsprite(\"5.\", 3);\n        zdepth(90);\n"
+            "        let i: i64 = 100 + frame();\n        a[i] = 1;\n    } else {\n        save(1, zget(5, 5));\n        save(2, zhidden());\n"
+            "        zclear(0);\n        zmode(3);\n        spr(3, 20, 20, 0);\n        save(3, zget(20, 20));\n    }\n}\n";
+        check(load(t, 1) == 0, "trap cart loads");
+        check(ec_tick(0) == 1 && ec_stat(4) == 1, "the first tick traps");
+        check(ec_resume() == 0 && ec_tick(0) == 0, "ec_resume, then the next tick runs");
+        check(ec_saves()[1] == 66 && ec_saves()[2] == 16,
+              "the trap kept the buffer and the counter (got " + std::to_string(ec_saves()[1]) + "/" + std::to_string(ec_saves()[2]) + ")");
+        check(ec_saves()[3] == 95, "and the pen depth and the depth map: the sprite stamped 95 (got " + std::to_string(ec_saves()[3]) + ")");
+    }
 }
 
 static void sec_input() {
@@ -2336,6 +2528,7 @@ int main(int argc, char** argv) {
     sec_traps();
     sec_sandbox();
     sec_device();
+    sec_depth();
     sec_input();
     sec_lambda();
     sec_math();

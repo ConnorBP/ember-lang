@@ -35,11 +35,21 @@ struct Device {
     uint32_t host_seed = kDefaultSeed;
     std::string log;
     bool log_full = false;
+    // Depth buffer (2.5, "Depth"): opt-in per-pixel depth, off by default (zm == 0 draws never touch it).
+    // zm bit flags: 1 WRITE, 2 FRONT (pass where z >= zb), 4 BEHIND (pass where z < zb), 8 NOCOLOR.
+    // The pen depth is zz at draw column zax, falling by zkl/16 per pixel to the left and zkr/16 to the right.
+    // zmap holds each sprite's depth map in the sprite's own 32-wide layout (digit 0..15, or 255 = '.').
+    uint8_t zb[kFbBytes];
+    int zm = 0, zz = 0, zkl = 0, zkr = 0;
+    int64_t zax = 0, zhid = 0;
+    uint8_t zmap[kMaxSprites][kMaxSpriteDim * kMaxSpriteDim];
+    bool zmap_on[kMaxSprites];
 };
 
 Device& device();
 // Cold-start reset (2.13): fb 0, pen 7, camera 0, cursor 0, text scale 1, identity palette map, all sprites
-// empty, input 0, voice (0, 8), frame 0, rng = seed (or 0x12345678). Saves, log and audio are untouched.
+// empty, input 0, voice (0, 8), frame 0, rng = seed (or 0x12345678), depth state cleared (zm 0, pen depth 0,
+// buffer 0, counter 0, every depth map gone). Saves, log and audio are untouched.
 void device_reset(uint32_t seed);
 void device_clear_audio();
 // Latch one tick of input and advance the frame counter (2.4, 2.12).
@@ -49,7 +59,7 @@ void device_set_active_ctx(context_t* ctx);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
 
-// Registers the 32 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 39 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);

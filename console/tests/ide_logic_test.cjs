@@ -100,6 +100,9 @@ section('lexer: classes, golden fixture');
   const h1 = fullLex(t1);
   eq(h1.stIn.join(), '0,3,3,3', 'a sprite body with internal spaces is state 3');
   check(h1.html[1].indexOf('<span class="sw sw-dot">.</span>') >= 0 && h1.html[1].indexOf('<span class="sw sw-15">f</span>') >= 0 && h1.html[2].indexOf('<span class="sw sw-10">a</span>') >= 0 && h1.html[2].indexOf('<span class="sw sw-11">b</span>') >= 0, 'sprite swatches');
+  const tz = 'zsprite(r"""\n .. 1f\n a b \n""", 0);';
+  eq(fullLex(tz).stIn.join(), '0,2,2,2', 'a zsprite( depth map is a plain raw string (state 2), not swatches');
+  check(fullLex(tz).html.join('').indexOf('class="sw') < 0, 'a zsprite( depth map has no palette swatches');
   const t2 = 'x(r"""\n .. 1g\n""", 0);';
   eq(fullLex(t2).stIn.join(), '0,2,2', 'a body with a non-hex letter is a plain raw string (state 2)');
   eq(fullLex('x(r"""\n   \n""", 0);').stIn.join(), '0,2,2', 'a whitespace-only body is not a sprite');
@@ -1391,6 +1394,7 @@ async function moduleChecks(modPath) {
   Editor.NATIVES.concat(Editor.MATH).forEach((r) => {
     const ps = Assist.parseSig(r[1]);
     if (r[0] === 'sprite') { calls.push('    sprite(r"""\n        ..\n        ..\n    """, 1);'); return; }
+    if (r[0] === 'zsprite') { calls.push('    zsprite(r"""\n        00\n        0.\n    """, 1);'); return; }   // a 2x2 map for the 2x2 sprite 1 above
     calls.push('    ' + r[0] + '(' + ps.params.map((p, i) => argFor(p, i, r[0])).join(', ') + ');');
   });
   report(load(wrapTick(calls.join('\n'))), 'a cart calling every NATIVES and MATH entry (' + calls.length + ' calls) loads');

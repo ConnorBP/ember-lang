@@ -1,0 +1,370 @@
+// Depth probe: the entry stores every checked value with save(); the headless test reads ec_saves() and compares
+// each slot with a hand-computed value (console_headless_test.cpp, sec_depth). p3(a, b, c) packs three depth
+// readings (each 0..255) as a + 256 * b + 65536 * c. All checks draw into a cleared screen with the pen colours
+// named at each step. Slots:
+//   0..22   modes 0, 1, 2, 3 (ties), 4, 5, 6, 9, the zhidden counter, rectb overlap
+//   23..36  tents: tent, ramp, V, fractional and negative slopes, clamps, an off-screen peak, zdepth vs ztent,
+//           the camera read at draw time
+//   37..55  zsprite: rejections (mask), flips, double size, '.', clipping, mode 0, sprite() keeping/clearing maps
+//   56..62  zget off screen, cls, glyphs, zmode masking; slot 63 = 1 when the entry ran to the end
+fn p3(a: i64, b: i64, c: i64) -> i64 { return a + 256 * b + 65536 * c; }
+fn fresh() {
+    cls(0);
+    zmode(0);
+    zdepth(0);
+    zclear(0);
+    camera(0, 0);
+    palreset();
+}
+// one full-width row of pen colour at y: every column gets the pen depth of the active tent
+fn trow(y: i64) { rect(0, y, 160, 1); }
+
+fn probe_modes() {
+    // slot 0: mode 0 draws neither test nor touch the buffer, even with a pen depth set
+    fresh();
+    zclear(77);
+    zdepth(200);
+    color(5);
+    rect(10, 10, 20, 20);
+    save(0, zget(15, 15));
+    // slot 1: mode 1 writes depth and colour
+    fresh();
+    zdepth(100);
+    zmode(1);
+    color(5);
+    rect(10, 10, 4, 4);
+    save(1, zget(11, 11) + 256 * pget(11, 11));
+    // slots 2..5: mode 2 tests without writing; z = 60 passes over 50, z = 40 fails (16 hidden pixels)
+    fresh();
+    zclear(50);
+    zdepth(60);
+    zmode(2);
+    color(6);
+    let h0: i64 = zhidden();
+    rect(10, 10, 4, 4);
+    zdepth(40);
+    color(8);
+    rect(20, 10, 4, 4);
+    save(2, zget(11, 11));
+    save(3, pget(11, 11));
+    save(4, pget(21, 11));
+    save(5, zhidden() - h0);
+    // slots 6..8: mode 3, a later equal depth wins (ties pass FRONT); a nearer-than-stored draw (99 < 100) fails
+    fresh();
+    zdepth(100);
+    zmode(3);
+    color(1);
+    rect(30, 30, 4, 4);
+    color(2);
+    rect(30, 30, 4, 4);
+    save(6, pget(31, 31));
+    let h1: i64 = zhidden();
+    zdepth(99);
+    color(3);
+    rect(30, 30, 4, 4);
+    save(7, pget(31, 31) + 256 * zget(31, 31));
+    save(8, zhidden() - h1);
+    // slots 9..12: mode 4 (BEHIND) draws only where z < stored: 50 < 100 draws, the tie at 100 does not
+    fresh();
+    zclear(100);
+    zdepth(50);
+    zmode(4);
+    color(7);
+    let h2: i64 = zhidden();
+    rect(40, 30, 4, 4);
+    zdepth(100);
+    rect(50, 30, 4, 4);
+    save(9, pget(41, 31));
+    save(10, pget(51, 31));
+    save(11, zhidden() - h2);
+    save(12, zget(41, 31));
+    // slot 13: mode 5 (WRITE + BEHIND): draws where hidden and stores its depth there
+    fresh();
+    zclear(100);
+    zdepth(50);
+    zmode(5);
+    color(3);
+    rect(60, 30, 4, 4);
+    save(13, zget(61, 31) + 256 * pget(61, 31));
+    // slots 14..16: mode 6 draws everywhere, counts the hidden pixels, writes no depth
+    fresh();
+    zclear(100);
+    zdepth(50);
+    zmode(6);
+    color(9);
+    let h3: i64 = zhidden();
+    rect(70, 30, 4, 4);
+    save(14, pget(71, 31));
+    save(15, zhidden() - h3);
+    save(16, zget(71, 31));
+    // slots 17, 18: mode 9 (WRITE + NOCOLOR) stamps depth only
+    fresh();
+    zdepth(77);
+    zmode(9);
+    color(4);
+    rect(80, 30, 4, 4);
+    save(17, pget(81, 31));
+    save(18, zget(81, 31));
+    // slots 19..21: the counter is zero after zclear, keeps counting through draws, and zclear resets it
+    fresh();
+    zclear(100);
+    zdepth(50);
+    zmode(6);
+    save(19, zhidden());
+    rect(0, 0, 4, 4);
+    zmode(0);
+    zdepth(0);
+    save(20, zhidden());
+    zclear(0);
+    save(21, zhidden());
+    // slot 22: rectb visits its corners twice: 4 + 4 + 4 + 4 = 16 visits
+    zclear(100);
+    zdepth(50);
+    zmode(6);
+    let h4: i64 = zhidden();
+    rectb(100, 30, 4, 4);
+    save(22, zhidden() - h4);
+    zmode(0);
+}
+
+fn probe_tents() {
+    // slots 23, 24: tent (16, 16) at x = 100, z = 100: 100 - |d|
+    fresh();
+    zmode(3);
+    ztent(100, 100, 16, 16);
+    trow(100);
+    save(23, p3(zget(100, 100), zget(90, 100), zget(110, 100)));
+    save(24, p3(zget(80, 100), zget(119, 100), zget(99, 100)));
+    // slot 25: ramp (16, -16) rises to the right: 100 + d on the right, 100 - |d| on the left
+    fresh();
+    zmode(3);
+    ztent(100, 100, 16, 0 - 16);
+    trow(100);
+    save(25, p3(zget(100, 100), zget(90, 100), zget(110, 100)));
+    // slot 26: V (-16, -16): 100 + |d| both sides
+    fresh();
+    zmode(3);
+    ztent(100, 100, 0 - 16, 0 - 16);
+    trow(100);
+    save(26, p3(zget(100, 100), zget(90, 100), zget(110, 100)));
+    // slots 27, 28: (8, 8) falls one unit per two pixels: floor(|d| * 8 / 16)
+    fresh();
+    zmode(3);
+    ztent(100, 100, 8, 8);
+    trow(100);
+    save(27, p3(zget(101, 100), zget(102, 100), zget(103, 100)));
+    save(28, p3(zget(104, 100), zget(99, 100), zget(98, 100)));
+    // slots 29, 30: (-8, -8) rises the same way: the magnitude is rounded down, then the sign applies
+    fresh();
+    zmode(3);
+    ztent(100, 100, 0 - 8, 0 - 8);
+    trow(100);
+    save(29, p3(zget(101, 100), zget(102, 100), zget(103, 100)));
+    save(30, p3(zget(104, 100), zget(99, 100), zget(98, 100)));
+    // slot 31: only the final value is clamped: z = 300 reads 255 near the peak and 250 at d = -50
+    fresh();
+    zmode(3);
+    ztent(100, 300, 16, 16);
+    trow(100);
+    save(31, p3(zget(100, 100), zget(60, 100), zget(50, 100)));
+    // slot 32: the low clamp: 10 at the peak, 5 at d = -5, 0 at d = -20 (would be -10)
+    fresh();
+    zmode(3);
+    ztent(100, 10, 16, 16);
+    trow(100);
+    save(32, p3(zget(100, 100), zget(95, 100), zget(80, 100)));
+    // slot 33: a peak far off screen is not cut at the call: x = -100, z = 355 reads 255 at column 0
+    fresh();
+    zmode(3);
+    ztent(0 - 100, 355, 16, 16);
+    trow(100);
+    save(33, p3(zget(0, 100), zget(10, 100), zget(100, 100)));
+    // slots 34, 35: zdepth and ztent both set the pen depth, the later call wins
+    fresh();
+    zmode(3);
+    ztent(100, 100, 16, 16);
+    zdepth(40);
+    trow(100);
+    save(34, p3(zget(100, 100), zget(90, 100), zget(110, 100)));
+    zdepth(40);
+    ztent(100, 100, 16, 16);
+    trow(101);
+    save(35, p3(zget(100, 101), zget(105, 101), zget(110, 101)));
+    // slot 36: the camera is subtracted at draw time: with camera(10, 0) the peak is at screen column 90
+    fresh();
+    zmode(3);
+    ztent(100, 100, 16, 16);
+    camera(10, 0);
+    rect(80, 50, 40, 1);
+    save(36, p3(zget(100, 50), zget(105, 50), zget(110, 50)));
+    camera(0, 0);
+}
+
+fn probe_zsprite() {
+    fresh();
+    sprite(r"""
+        123
+        456
+    """, 10);
+    // slots 37, 38: eight rejections each return 0 (mask 255), each logs one line; then the good map returns 1
+    let mut m: i64 = 0;
+    if (zsprite("0f.", 99) == 0) { m += 1; }                 // id out of range
+    if (zsprite("", 10) == 0) { m += 2; }                    // empty
+    if (zsprite("0g.\n1.2", 10) == 0) { m += 4; }            // bad char
+    if (zsprite("0f.\n1.", 10) == 0) { m += 8; }             // ragged rows
+    if (zsprite("000000000000000000000000000000000", 10) == 0) { m += 16; }   // 33 columns
+    if (zsprite(r"""
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+    """, 10) == 0) { m += 32; }                              // 33 rows
+    if (zsprite("0f\n1.", 10) == 0) { m += 64; }             // 2x2 map for a 3x2 sprite
+    if (zsprite("0f.\n1.2", 11) == 0) { m += 128; }          // sprite 11 is empty
+    save(37, m);
+    save(38, zsprite("0f.\n1.2", 10));
+    // slots 39..41: depth at pen 100 plus the offsets: 0 f . / 1 . 2; '.' writes no depth but still draws
+    fresh();
+    zclear(0);
+    zdepth(100);
+    zmode(3);
+    color(7);
+    spr(10, 20, 60, 0);
+    save(39, p3(zget(20, 60), zget(21, 60), zget(22, 60)));
+    save(40, p3(zget(20, 61), zget(21, 61), zget(22, 61)));
+    save(41, pget(22, 60) + 256 * pget(21, 61));
+    // slots 42, 43: flip x
+    spr(10, 40, 60, 1);
+    save(42, p3(zget(40, 60), zget(41, 60), zget(42, 60)));
+    save(43, p3(zget(40, 61), zget(41, 61), zget(42, 61)));
+    // slots 44, 45: flip y
+    spr(10, 60, 60, 2);
+    save(44, p3(zget(60, 60), zget(61, 60), zget(62, 60)));
+    save(45, p3(zget(60, 61), zget(61, 61), zget(62, 61)));
+    // slots 46, 47: both flips
+    spr(10, 80, 60, 3);
+    save(46, p3(zget(80, 60), zget(81, 60), zget(82, 60)));
+    save(47, p3(zget(80, 61), zget(81, 61), zget(82, 61)));
+    // slots 48, 49: double size, each map pixel covers 2 x 2
+    spr(10, 100, 60, 4);
+    save(48, p3(zget(101, 61), zget(103, 60), zget(105, 60)));
+    save(49, p3(zget(100, 63), zget(102, 63), zget(105, 62)));
+    // slots 50..52: clipped at the left and right edges; the visible pixels read the right map cells
+    spr(10, 0 - 1, 80, 0);
+    spr(10, 158, 100, 0);
+    save(50, p3(zget(0, 80), zget(1, 80), zget(0, 81)));
+    save(51, p3(zget(1, 81), zget(158, 100), zget(159, 100)));
+    save(52, zget(158, 101));
+    // slot 53: with the mode off the map is ignored and nothing is written
+    zmode(0);
+    zclear(33);
+    spr(10, 120, 60, 0);
+    save(53, zget(120, 60) + 256 * pget(120, 60));
+    // slot 54: a rejected sprite() keeps the map
+    fresh();
+    sprite("1g", 10);
+    zdepth(100);
+    zmode(3);
+    spr(10, 20, 90, 0);
+    save(54, zget(21, 90));
+    // slot 55: a successful sprite() clears it: 100 everywhere, no '.' hole
+    sprite(r"""
+        123
+        456
+    """, 10);
+    spr(10, 40, 90, 0);
+    save(55, p3(zget(41, 90), zget(42, 90), zget(40, 90)));
+    zmode(0);
+}
+
+fn probe_misc() {
+    // slots 56, 57: zget is 0 off screen and reads the clear value on screen
+    fresh();
+    zclear(9);
+    save(56, p3(zget(0 - 1, 0), zget(160, 5), zget(5, 144)));
+    save(57, zget(0, 0));
+    // slot 58: cls ignores depth: it paints over a nearer buffer and leaves the buffer alone
+    fresh();
+    zclear(200);
+    zdepth(10);
+    zmode(3);
+    cls(4);
+    save(58, pget(5, 5) + 256 * zget(5, 5));
+    // slot 59: glyphs are tested: "H" at depth 50 vanishes over a buffer of 100 and shows at depth 150
+    fresh();
+    zclear(100);
+    zmode(2);
+    color(7);
+    zdepth(50);
+    cursor(0, 120);
+    text("H");
+    zdepth(150);
+    cursor(10, 120);
+    text("H");
+    save(59, pget(0, 122) + 256 * pget(10, 122));
+    // slot 60: the 11 pixels of the failed "H" count as hidden
+    zmode(6);
+    zdepth(50);
+    let h5: i64 = zhidden();
+    cursor(0, 130);
+    text("H");
+    save(60, zhidden() - h5);
+    // slot 61: text writes depth in mode 3 (zclear(0) first: the middle bar at (21, 122), nothing at (21, 121))
+    fresh();
+    zmode(3);
+    zdepth(150);
+    cursor(20, 120);
+    text("H");
+    save(61, p3(zget(20, 122), zget(21, 122), zget(21, 121)));
+    // slot 62: zmode keeps only the low four bits: 33 acts as 1 (depth write, colour drawn)
+    fresh();
+    zdepth(77);
+    zmode(33);
+    color(5);
+    rect(100, 120, 2, 2);
+    save(62, zget(100, 120) + 256 * pget(100, 120));
+    zmode(0);
+}
+
+@entry
+fn boot() -> i64 {
+    probe_modes();
+    probe_tents();
+    probe_zsprite();
+    probe_misc();
+    fresh();
+    save(63, 1);
+    return 1;
+}
+@on_tick
+fn tick() {
+}

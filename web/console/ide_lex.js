@@ -14,7 +14,8 @@
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event']);
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
   var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
-    'numz pal palreset camera btn btnp voice tone beep rnd seed frame save load trace tracen').split(' '));
+    'numz pal palreset camera btn btnp voice tone beep rnd seed frame save load trace tracen ' +
+    'zmode zclear zdepth ztent zsprite zget zhidden').split(' '));
 
   var CLASSES = ['kw', 'decl', 'type', 'str', 'num', 'com', 'nat', 'ann', 'const', 'def', 'err', 'sw', 'sw-dot'];
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);
@@ -108,6 +109,8 @@
             ut = '"""'; o += sp('err', line.slice(i)); plain = n; i = n; cx = 'raw'; break;
           }
           sprite = isSpriteBody(look.text, from, k2);
+          // a zsprite( depth map uses the same digits, but they are depth offsets, not palette colours
+          if (sprite && /\bzsprite\s*\(\s*$/.test(line.slice(0, i))) sprite = false;
         }
         o += sp('str', 'r"""'); i += 4;
         var k3 = line.indexOf('"""', i);

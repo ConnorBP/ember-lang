@@ -1,11 +1,12 @@
 // console_device.cpp - the Ember Pocket virtual device: framebuffer, pen/camera/cursor/palette-map state,
-// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the 32 natives and the native
+// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 39 natives and the native
 // shape validator. Contract: docs/planning/plan_RETRO_CONSOLE.md sections 2.2 to 2.11.
 //
 // Every native takes only int64_t (or a uint8_t* immediately followed by an int64_t length for a u8[]) and
 // returns int64_t or void: under WASM a native declared with int/bool traps with a signature mismatch, so
 // natives are registered only through reg(), which static_asserts that. Every draw is clamped before any
-// arithmetic, clipped to the framebuffer, and charged to the running call's budget (px >> 4 + extras).
+// arithmetic, clipped to the framebuffer, and charged to the running call's budget (px >> 4 + extras, where px
+// counts the on-screen pixels a draw touches).
 #include "console_internal.hpp"
 #include "ember_console.hpp"
 
@@ -28,7 +29,8 @@ namespace ember::console {
 // ------------------------------------------------------------------ device state
 static Device g_dev;
 static context_t* g_active_ctx = nullptr;
-static int64_t g_px = 0;   // framebuffer bytes written by the native that is running
+static int64_t g_px = 0;   // on-screen pixels touched by the native that is running
+static int g_zax = 0;      // the depth anchor in screen columns (zax - camera), set per native call while zm != 0
 
 Device& device() { return g_dev; }
 
@@ -47,6 +49,10 @@ void device_reset(uint32_t seed) {
     d.vvol = 8;
     d.rng = seed ? seed : 0x12345678u;
     d.frame_no = 0;
+    std::memset(d.zb, 0, sizeof d.zb);
+    d.zm = d.zz = d.zkl = d.zkr = 0;
+    d.zax = d.zhid = 0;
+    for (bool& on : d.zmap_on) on = false;
 }
 
 void device_clear_audio() { g_dev.aq_n = 0; }
@@ -75,7 +81,10 @@ static inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo 
 // right after the native returns once the budget reaches 0 (RC58 path in thin_interp.cpp).
 struct Work {
     int64_t extra = 0;
-    Work() { g_px = 0; }
+    Work() {
+        g_px = 0;
+        if (g_dev.zm) g_zax = int(g_dev.zax - g_dev.cam_x);   // |zax|, |cam| <= 4096: fits int32
+    }
     ~Work() {
         if (!g_active_ctx) return;
         const int64_t units = (g_px >> 4) + extra;
@@ -85,33 +94,70 @@ struct Work {
     }
 };
 
-// Filled rectangle in screen coordinates, clipped. Counts the bytes it writes.
-static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t v) {
+// ---- depth (zm != 0 only; mode 0 never reaches this code) ----
+constexpr int kZDot = 255;   // a depth-map '.': offset 0 and no depth write
+
+// Depth test for the on-screen pixel (sx, sy). off = the sprite map's offset (0..15) or kZDot. Returns true when
+// the colour is to be written. All int32: the pen depth is z - slope * distance, with the slope applied as
+// sign * ((|d| * |k|) >> 4) so no negative value is ever right-shifted.
+static bool zpass(int sx, int sy, int off) {
+    Device& d = g_dev;
+    const int dx = sx - g_zax;
+    int m;
+    int pen;
+    if (dx < 0) {
+        m = (-dx * (d.zkl < 0 ? -d.zkl : d.zkl)) >> 4;
+        pen = d.zz - (d.zkl < 0 ? -m : m);
+    } else {
+        m = (dx * (d.zkr < 0 ? -d.zkr : d.zkr)) >> 4;
+        pen = d.zz - (d.zkr < 0 ? -m : m);
+    }
+    if (off != kZDot) pen += off;
+    const int z = pen < 0 ? 0 : (pen > 255 ? 255 : pen);
+    const int i = sy * kScreenW + sx;
+    if (d.zm & 6) {
+        const bool behind = z < d.zb[i];
+        if (behind) ++d.zhid;
+        if (!(d.zm & (behind ? 4 : 2))) return false;
+    }
+    if ((d.zm & 1) && off != kZDot) d.zb[i] = uint8_t(z);
+    return !(d.zm & 8);
+}
+
+// Filled rectangle in screen coordinates, clipped. Counts the pixels it touches (the whole clipped area).
+static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t v, int off = 0) {
     x0 = std::max<int64_t>(x0, 0);
     y0 = std::max<int64_t>(y0, 0);
     x1 = std::min<int64_t>(x1, kScreenW);
     y1 = std::min<int64_t>(y1, kScreenH);
     if (x1 <= x0 || y1 <= y0) return;
-    for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.fb + y * kScreenW + x0, v, size_t(x1 - x0));
+    if (!g_dev.zm) {
+        for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.fb + y * kScreenW + x0, v, size_t(x1 - x0));
+    } else {
+        for (int y = int(y0); y < int(y1); ++y)
+            for (int x = int(x0); x < int(x1); ++x)
+                if (zpass(x, y, off)) g_dev.fb[y * kScreenW + x] = v;
+    }
     g_px += (x1 - x0) * (y1 - y0);
 }
 
 // World-space filled rectangle. The caller has already clamped the native's own arguments (2.5: positions
 // +-4096, sizes 0..4096); coordinates derived from them (edges, glyph cells, circle spans) are small
 // multiples of those bounds, so only the camera is subtracted here before clipping.
-static void fill_cam(int64_t x, int64_t y, int64_t w, int64_t h, int col) {
+static void fill_cam(int64_t x, int64_t y, int64_t w, int64_t h, int col, int off = 0) {
     if (w <= 0 || h <= 0) return;
     x -= g_dev.cam_x;
     y -= g_dev.cam_y;
-    fill_screen(x, y, x + w, y + h, g_dev.palmap[col & 15]);
+    fill_screen(x, y, x + w, y + h, g_dev.palmap[col & 15], off);
 }
 
-static inline void plot_cam(int64_t x, int64_t y, int col) {
+static inline void plot_cam(int64_t x, int64_t y, int col, int off = 0) {
     x -= g_dev.cam_x;
     y -= g_dev.cam_y;
     if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return;
-    g_dev.fb[y * kScreenW + x] = g_dev.palmap[col & 15];
     ++g_px;
+    if (g_dev.zm && !zpass(int(x), int(y), off)) return;
+    g_dev.fb[y * kScreenW + x] = g_dev.palmap[col & 15];
 }
 
 // Appends one line to the log (2.11): truncated to 200 bytes, control bytes and tabs/CR become spaces,
@@ -251,34 +297,27 @@ int hexval(unsigned char ch) {
     if (ch == '.') return 255;
     return -1;
 }
-int64_t n_sprite(uint8_t* p, int64_t len, int64_t id) {
-    Work wk;
-    wk.extra = len > 0 ? (len >> 3) : 0;
+// Parses sprite hex art (2.6) into `s`; shared by sprite() and zsprite(), `prefix` names the native in every log
+// line. Returns false after logging exactly one line. Digits 0-f are 0..15 and '.' is 255.
+bool parse_art(const uint8_t* p, int64_t len, int sid, const char* prefix, Sprite& s) {
     char msg[160];
-    if (id < 0 || id >= kMaxSprites) {
-        std::snprintf(msg, sizeof msg, "sprite: id %lld out of range 0..63", (long long)id);
-        log_str(msg);
-        return 0;
-    }
-    const int sid = int(id);
     if (!p || len <= 0) {
-        std::snprintf(msg, sizeof msg, "sprite %d: empty", sid);
+        std::snprintf(msg, sizeof msg, "%s %d: empty", prefix, sid);
         log_str(msg);
-        return 0;
+        return false;
     }
     if (len > 8192) {
-        std::snprintf(msg, sizeof msg, "sprite %d: source too large (max 8192 bytes)", sid);
+        std::snprintf(msg, sizeof msg, "%s %d: source too large (max 8192 bytes)", prefix, sid);
         log_str(msg);
-        return 0;
+        return false;
     }
-    Sprite s;
     s.w = s.h = 0;
     int x = 0, rows = 0, width = 0;
     auto end_row = [&]() -> bool {
         if (x == 0) return true;   // empty row: skipped
         if (rows == 0) width = x;
         else if (x != width) {
-            std::snprintf(msg, sizeof msg, "sprite %d: row %d has %d px, expected %d", sid, rows + 1, x, width);
+            std::snprintf(msg, sizeof msg, "%s %d: row %d has %d px, expected %d", prefix, sid, rows + 1, x, width);
             log_str(msg);
             return false;
         }
@@ -289,41 +328,85 @@ int64_t n_sprite(uint8_t* p, int64_t len, int64_t id) {
     for (int64_t i = 0; i < len; ++i) {
         const unsigned char ch = p[i];
         if (ch == '\n' || ch == '\r') {
-            if (!end_row()) return 0;
+            if (!end_row()) return false;
             continue;
         }
         if (ch == ' ' || ch == '\t') continue;
         const int v = hexval(ch);
         if (v < 0) {
             if (ch >= 32 && ch <= 126)
-                std::snprintf(msg, sizeof msg, "sprite %d: bad char '%c' (use 0-9 a-f or .)", sid, char(ch));
+                std::snprintf(msg, sizeof msg, "%s %d: bad char '%c' (use 0-9 a-f or .)", prefix, sid, char(ch));
             else
-                std::snprintf(msg, sizeof msg, "sprite %d: bad byte 0x%02x (use 0-9 a-f or .)", sid, unsigned(ch));
+                std::snprintf(msg, sizeof msg, "%s %d: bad byte 0x%02x (use 0-9 a-f or .)", prefix, sid, unsigned(ch));
             log_str(msg);
-            return 0;
+            return false;
         }
         if (x >= kMaxSpriteDim) {
-            std::snprintf(msg, sizeof msg, "sprite %d: row %d is wider than 32 px", sid, rows + 1);
+            std::snprintf(msg, sizeof msg, "%s %d: row %d is wider than 32 px", prefix, sid, rows + 1);
             log_str(msg);
-            return 0;
+            return false;
         }
         if (rows >= kMaxSpriteDim) {
-            std::snprintf(msg, sizeof msg, "sprite %d: taller than 32 rows", sid);
+            std::snprintf(msg, sizeof msg, "%s %d: taller than 32 rows", prefix, sid);
             log_str(msg);
-            return 0;
+            return false;
         }
         s.px[rows * kMaxSpriteDim + x] = uint8_t(v);
         ++x;
     }
-    if (!end_row()) return 0;
+    if (!end_row()) return false;
     if (rows == 0) {
-        std::snprintf(msg, sizeof msg, "sprite %d: empty", sid);
+        std::snprintf(msg, sizeof msg, "%s %d: empty", prefix, sid);
         log_str(msg);
-        return 0;
+        return false;
     }
     s.w = width;
     s.h = rows;
+    return true;
+}
+int64_t n_sprite(uint8_t* p, int64_t len, int64_t id) {
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
+    if (id < 0 || id >= kMaxSprites) {
+        char msg[160];
+        std::snprintf(msg, sizeof msg, "sprite: id %lld out of range 0..63", (long long)id);
+        log_str(msg);
+        return 0;
+    }
+    const int sid = int(id);
+    Sprite s;
+    if (!parse_art(p, len, sid, "sprite", s)) return 0;
     g_dev.bank[sid] = s;
+    g_dev.zmap_on[sid] = false;   // a new picture drops its depth map; a rejected one keeps both
+    return 1;
+}
+// zsprite(data, id): the depth map for sprite `id`, in the sprite art format and the sprite's own size.
+int64_t n_zsprite(uint8_t* p, int64_t len, int64_t id) {
+    Work wk;
+    wk.extra = len > 0 ? (len >> 3) : 0;
+    char msg[160];
+    if (id < 0 || id >= kMaxSprites) {
+        std::snprintf(msg, sizeof msg, "zsprite: id %lld out of range 0..63", (long long)id);
+        log_str(msg);
+        return 0;
+    }
+    const int sid = int(id);
+    Sprite m;
+    if (!parse_art(p, len, sid, "zsprite", m)) return 0;
+    const Sprite& sp = g_dev.bank[sid];
+    if (sp.w <= 0 || sp.h <= 0) {
+        std::snprintf(msg, sizeof msg, "zsprite %d: sprite %d is empty", sid, sid);
+        log_str(msg);
+        return 0;
+    }
+    if (m.w != sp.w || m.h != sp.h) {
+        std::snprintf(msg, sizeof msg, "zsprite %d: map is %dx%d, sprite %d is %dx%d", sid, m.w, m.h, sid, sp.w, sp.h);
+        log_str(msg);
+        return 0;
+    }
+    for (int j = 0; j < m.h; ++j)
+        std::memcpy(g_dev.zmap[sid] + j * kMaxSpriteDim, m.px + j * kMaxSpriteDim, size_t(m.w));
+    g_dev.zmap_on[sid] = true;
     return 1;
 }
 void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
@@ -334,6 +417,8 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
     x = clampi(x, -4096, 4096);
     y = clampi(y, -4096, 4096);
     const bool dbl = (flags & 4) != 0;
+    // The depth map (when depth is on and the sprite has one) is read at the same flipped (sj, si) as the art.
+    const uint8_t* zmp = (g_dev.zm && g_dev.zmap_on[id]) ? g_dev.zmap[id] : nullptr;
     // Visit only the source rows/columns whose destination cell touches the screen: clipped pixels are not
     // charged, so walking them would be unbudgeted work.
     const int64_t k = dbl ? 2 : 1;
@@ -343,14 +428,28 @@ void n_spr(int64_t id, int64_t x, int64_t y, int64_t flags) {
     const int j_hi = int(std::min<int64_t>(s.h, floor_div(kScreenH - dy + k - 1, k)));
     const int i_lo = int(std::max<int64_t>(0, floor_div(-k - dx, k) + 1));
     const int i_hi = int(std::min<int64_t>(s.w, floor_div(kScreenW - dx + k - 1, k)));
+    if (!zmp) {   // no depth map: the original loop, unchanged (mode 0 pays nothing for the map)
+        for (int j = j_lo; j < j_hi; ++j) {
+            const int sj = (flags & 2) ? s.h - 1 - j : j;
+            for (int i = i_lo; i < i_hi; ++i) {
+                const int si = (flags & 1) ? s.w - 1 - i : i;
+                const uint8_t v = s.px[sj * kMaxSpriteDim + si];
+                if (v == 255) continue;
+                if (!dbl) plot_cam(x + i, y + j, v);
+                else fill_cam(x + 2 * i, y + 2 * j, 2, 2, v);
+            }
+        }
+        return;
+    }
     for (int j = j_lo; j < j_hi; ++j) {
         const int sj = (flags & 2) ? s.h - 1 - j : j;
         for (int i = i_lo; i < i_hi; ++i) {
             const int si = (flags & 1) ? s.w - 1 - i : i;
             const uint8_t v = s.px[sj * kMaxSpriteDim + si];
             if (v == 255) continue;
-            if (!dbl) plot_cam(x + i, y + j, v);
-            else fill_cam(x + 2 * i, y + 2 * j, 2, 2, v);
+            const int off = zmp[sj * kMaxSpriteDim + si];
+            if (!dbl) plot_cam(x + i, y + j, v, off);
+            else fill_cam(x + 2 * i, y + 2 * j, 2, 2, v, off);
         }
     }
 }
@@ -487,6 +586,32 @@ void n_trace(uint8_t* p, int64_t len) {
 }
 void n_tracen(int64_t v) { log_str(std::to_string((long long)v)); }
 
+// ---- depth ----
+void n_zmode(int64_t m) { g_dev.zm = int(m & 15); }
+void n_zclear(int64_t z) {
+    Work wk;
+    std::memset(g_dev.zb, int(clampi(z, 0, 255)), sizeof g_dev.zb);
+    g_dev.zhid = 0;
+    g_px = kFbBytes;
+}
+void n_zdepth(int64_t z) {
+    g_dev.zz = int(clampi(z, -4096, 4096));
+    g_dev.zkl = g_dev.zkr = 0;
+}
+void n_ztent(int64_t x, int64_t z, int64_t kl, int64_t kr) {
+    g_dev.zax = clampi(x, -4096, 4096);
+    g_dev.zz = int(clampi(z, -4096, 4096));
+    g_dev.zkl = int(clampi(kl, -4096, 4096));
+    g_dev.zkr = int(clampi(kr, -4096, 4096));
+}
+int64_t n_zget(int64_t x, int64_t y) {
+    x = clampi(x, -4096, 4096) - g_dev.cam_x;
+    y = clampi(y, -4096, 4096) - g_dev.cam_y;
+    if (uint64_t(x) >= uint64_t(kScreenW) || uint64_t(y) >= uint64_t(kScreenH)) return 0;
+    return g_dev.zb[y * kScreenW + x];
+}
+int64_t n_zhidden() { return g_dev.zhid; }
+
 }  // namespace
 
 // ------------------------------------------------------------------ registration (2.5)
@@ -568,6 +693,13 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "load", &n_load, I, {I});
     reg(m, "trace", &n_trace, V, {U8S});
     reg(m, "tracen", &n_tracen, V, {I});
+    reg(m, "zmode", &n_zmode, V, {I});
+    reg(m, "zclear", &n_zclear, V, {I});
+    reg(m, "zdepth", &n_zdepth, V, {I});
+    reg(m, "ztent", &n_ztent, V, {I, I, I, I});
+    reg(m, "zsprite", &n_zsprite, I, {U8S, I});
+    reg(m, "zget", &n_zget, I, {I, I});
+    reg(m, "zhidden", &n_zhidden, I, {});
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {
