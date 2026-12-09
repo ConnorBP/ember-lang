@@ -1588,6 +1588,184 @@ static void sec_gates(const std::string& ember_src, const std::string& hello_src
     sec_swap(ember_src);
 }
 
+// ------------------------------------------------------------------ HOMEFIRE furniture fixes (wave 3, part 1)
+// Section 32 is numbered clear of 26-31, which the save and dream sections of the next part will take.
+// "t:mask,t:mask,..." as console_run's --input: the mask holds from tick t until the next entry.
+static std::vector<int> mask_script(const std::string& spec, int n) {
+    std::vector<int> m(size_t(n) + 2, 0);
+    std::vector<std::pair<int, int>> ev;
+    size_t i = 0;
+    while (i < spec.size()) {
+        const size_t c = spec.find(':', i);
+        if (c == std::string::npos) break;
+        size_t e = spec.find(',', c);
+        if (e == std::string::npos) e = spec.size();
+        ev.emplace_back(std::atoi(spec.substr(i, c - i).c_str()), std::atoi(spec.substr(c + 1, e - c - 1).c_str()));
+        i = e + 1;
+    }
+    int cur = 0;
+    size_t k = 0;
+    for (int t = 0; t <= n + 1; ++t) {
+        while (k < ev.size() && ev[k].first <= t) cur = ev[k++].second;
+        m[size_t(t)] = cur;
+    }
+    return m;
+}
+static std::vector<int64_t> fixture_words(const char* name) {
+    std::vector<int64_t> w;
+    const std::string s = fixture(name);
+    const char* p = s.c_str();
+    char* end = nullptr;
+    for (;;) {
+        const long long v = std::strtoll(p, &end, 10);
+        if (end == p) break;
+        w.push_back(v);
+        p = end;
+    }
+    return w;
+}
+// The unpatched cart cold-loaded, the words written, then ec_reset (the way a page reload reads a save).
+static bool furn_boot(const std::string& src, const std::vector<int64_t>& w, const std::string& tag) {
+    if (!home_start(src, tag)) return false;
+    int32_t* s = ec_saves();
+    for (size_t i = 0; i < 64 && i < w.size(); ++i) s[i] = int32_t(w[i]);
+    (void)ec_saves_dirty();
+    const int rc = ec_reset();
+    hcheck(rc == 0, tag + ": ec_reset returns 0 (got " + std::to_string(rc) + ")");
+    return rc == 0;
+}
+static std::vector<int64_t> with_checksum(std::vector<int64_t> w) {
+    w[63] = checksum(w);
+    return w;
+}
+
+static void sec_furniture(const std::string& src) {
+    HomeGate gate;
+    section(32, "HOMEFIRE furniture fixes (S, W, 2, 4 and the hearth rule)");
+
+    // Every fixture is a 64-word line whose slot 63 verifies, and loads as a save (the bad extension block is ignored).
+    static const char* const names[] = {"homefire_v1_day2_localhost.txt", "homefire_v1_day4.txt", "homefire_v1_day4_badext.txt",
+        "homefire_ext_day4.txt", "homefire_ext_day4_otherhome.txt", "homefire_ext_day4_morexp.txt", "homefire_ext_day4_clamp.txt",
+        "homefire_v1_day6.txt", "homefire_v1_day7_h22.txt", "homefire_ext_day6_h8.txt", "homefire_v1_day9_h15.txt",
+        "homefire_v1_day5_h10.txt", "homefire_v1_day4_h9.txt", "homefire_v1_day4_cot.txt"};
+    for (const char* nm : names) {
+        const std::vector<int64_t> w = fixture_words(nm);
+        const bool ok = w.size() == 64 && checksum(w) == w[63];
+        hcheck(ok, std::string("fixture ") + nm + ": 64 words and slot 63 == checksum of slots 0..37");
+        if (!ok) continue;
+        if (furn_boot(src, w, std::string("fixture ") + nm))
+            hcheck(gi("g_has_save") == 1, std::string("fixture ") + nm + ": loads as a save (g_has_save == 1)");
+    }
+
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    if (cot.size() != 64) return;
+
+    // F1 (#4): moving the lamp and staying in DESIGN mode saves slot 19 (HEAD left 262).
+    if (furn_boot(src, cot, "F1")) {
+        const std::vector<int> m = mask_script("30:16,31:0,40:128,41:0,50:2,51:0,60:2,61:0,70:2,71:0,80:16,81:0,90:8,91:0,100:16,101:0", 120);
+        bool ok = true;
+        for (int t = 1; t <= 120 && ok; ++t) ok = home_tick(t, m[size_t(t)], "F1");
+        hcheck(ok && save_words()[19] == 1286, "F1: after the lamp move, slot 19 == 1286 (HEAD 262): got " + num(save_words()[19]));
+        hcheck(gi("g_mode") == 2, "F1: still in DESIGN mode (g_mode == 2): got " + num(gi("g_mode")));
+    }
+
+    // F2 (#2): picking up the chair Wick sits on lets him stand up (HEAD: w_seat 1, w_obj 3, w_state 2).
+    if (furn_boot(src, cot, "F2")) {
+        const std::vector<int> m = mask_script("30:16,31:0,40:1,41:0,50:8,51:0,60:8,61:0,70:16,71:0,80:16,81:0,200:128,201:0,210:16,211:0,220:2,221:0,230:2,231:0,250:16,251:0,270:128,271:0", 240);
+        bool ok = true;
+        int64_t seat[2] = {-1, -1}, obj[2] = {-2, -2}, st[2] = {-1, -1};
+        for (int t = 1; t <= 240 && ok; ++t) {
+            ok = home_tick(t, m[size_t(t)], "F2");
+            if (t == 212 || t == 232) {
+                const int j = t == 232 ? 1 : 0;
+                seat[j] = gi("w_seat"); obj[j] = gi("w_obj"); st[j] = gi("w_state");
+            }
+        }
+        for (int j = 0; j < 2; ++j)
+            hcheck(ok && seat[j] == 0 && obj[j] == -1 && st[j] == 0,
+                   std::string("F2: at t") + (j ? "232" : "212") + " w_seat == 0, w_obj == -1, w_state == 0 (HEAD 1, 3, 2): got " + num(seat[j]) + " " + num(obj[j]) + " " + num(st[j]));
+    }
+
+    // F3 (W): the turned COT. Wick's pose follows the flip, so the t3000 frame is not HEAD's (0a7ffbf8).
+    // This frame is part of this cart only: a later cart that draws something new on day 4 changes it.
+    if (furn_boot(src, cot, "F3")) {
+        const std::vector<int> m = mask_script("30:64,31:0", 3000);
+        bool ok = true;
+        for (int t = 1; t <= 3000 && ok; ++t) ok = home_tick(t, m[size_t(t)], "F3");
+        const uint32_t f = fnv_fb();
+        hcheck(ok && f == 0x5f558efbu, "F3: the turned COT sleep frame at t3000 is 5f558efb (HEAD 0a7ffbf8): got " + hx(f));
+        hcheck(ok && gi("w_state") == 3 && gi("w_obj") == 2, "F3: Wick is asleep on object 2 (w_state 3): got state " + num(gi("w_state")) + " obj " + num(gi("w_obj")));
+    }
+
+    // The turned STRAW PILE (kind 0, no pillow) keeps today's pose: its t3000 frame is HEAD's.
+    {
+        const std::vector<int64_t> loc = fixture_words("homefire_v1_day2_localhost.txt");
+        if (loc.size() == 64 && furn_boot(src, loc, "straw")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 3000);
+            bool ok = true;
+            for (int t = 1; t <= 3000 && ok; ++t) ok = home_tick(t, m[size_t(t)], "straw");
+            const uint32_t f = fnv_fb();
+            hcheck(ok && f == 0x2bddb2c0u, "straw: the turned STRAW PILE frame at t3000 equals HEAD's (2bddb2c0): got " + hx(f));
+        }
+    }
+
+    // The hearth must have its back against a wall (floor_reason, kind 19). A level 6 home with one stool at (0,4) and
+    // 5000 beads; buy the HEARTH from the catalogue (it opens on the cursor at (1,0)), then probe spots.
+    {
+        std::vector<int64_t> room(64, 0);
+        room[0] = 1212547073; room[1] = 458753; room[2] = 5000; room[3] = 1400; room[5] = 734823200; room[6] = 103300;
+        room[14] = 4098;
+        room = with_checksum(room);
+        if (furn_boot(src, room, "hearth")) {
+            std::string spec = "30:16,31:0,40:128,41:0,50:32,51:0,60:2,61:0,70:2,71:0,80:2,81:0,90:8,91:0,100:2,101:0,110:16,111:0";
+            // t120 DOWN (1,1); t130 LEFT (0,1); t140 A (refused); t150 UP (0,0); t160 SELECT (turn); t170 RIGHT (1,0);
+            // t180 LEFT (0,0); t190 DOWN (0,1); t200 A (place)
+            const int steps[] = {120, 8, 130, 1, 140, 16, 150, 4, 160, 128, 170, 2, 180, 1, 190, 8, 200, 16};
+            for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i += 2)
+                spec += "," + std::to_string(steps[i]) + ":" + std::to_string(steps[i + 1]) + "," + std::to_string(steps[i] + 1) + ":0";
+            const std::vector<int> m = mask_script(spec, 220);
+            struct Obs { int64_t hold, cx, cy, ok, hr, obn, toast; };
+            Obs ob[221] = {};
+            bool ok = true;
+            for (int t = 1; t <= 210 && ok; ++t) {
+                ok = home_tick(t, m[size_t(t)], "hearth");
+                ob[t] = {gi("g_hold_k"), gi("g_cx"), gi("g_cy"), gi("d_ok"), gi("d_hr"), gi("ob_n"), ga("ts_id", 0)};
+            }
+            auto at = [&](int t, const char* what, int64_t cx, int64_t cy, int64_t hr, int64_t want_ok) {
+                const Obs& o = ob[t];
+                hcheck(ok && o.hold == 19 && o.cx == cx && o.cy == cy && o.hr == hr && o.ok == want_ok,
+                       std::string("hearth: ") + what + ": d_ok == " + num(want_ok) + " at (" + num(cx) + "," + num(cy) + ") turn " + num(hr) +
+                           ": got d_ok " + num(o.ok) + " at (" + num(o.cx) + "," + num(o.cy) + ") turn " + num(o.hr) + " holding " + num(o.hold));
+            };
+            at(115, "unturned along the back wall (1,0) is accepted", 1, 0, 0, 0);
+            at(125, "unturned with no wall behind it (1,1) is refused (26)", 1, 1, 0, 26);
+            at(135, "unturned side-on against the left wall (0,1) is refused (26; HEAD accepted it)", 0, 1, 0, 26);
+            hcheck(ok && ob[145].toast == 26 && ob[145].obn == 1 && ob[145].hold == 19, "hearth: A on the side-on spot shows the refusal (toast 26) and places nothing: got toast " + num(ob[145].toast) + " ob_n " + num(ob[145].obn));
+            at(155, "unturned in the corner (0,0) is accepted", 0, 0, 0, 0);
+            at(165, "turned in the corner (0,0) is accepted", 0, 0, 1, 0);
+            at(175, "turned along the back wall (1,0) is refused (26; HEAD accepted it)", 1, 0, 1, 26);
+            at(185, "turned in the corner again (0,0) is accepted", 0, 0, 1, 0);
+            hcheck(ok && ob[195].hold == 19 && ob[195].cx == 0 && ob[195].cy == 1 && ob[195].hr == 1 && ob[195].ok == 0, "hearth: turned against the left wall (0,1) is accepted: got d_ok " + num(ob[195].ok) + " at (" + num(ob[195].cx) + "," + num(ob[195].cy) + ")");
+            hcheck(ok && ob[205].hold == -1 && ob[205].obn == 2, "hearth: A places it (g_hold_k == -1, ob_n == 2): got hold " + num(ob[205].hold) + " ob_n " + num(ob[205].obn));
+            // kind 19 + 1, x 0, y 1, turned: 20 + 1024 + 16384
+            hcheck(ok && save_words()[15] == 17428, "hearth: the placed hearth is saved in slot 15 as 17428: got " + num(save_words()[15]));
+        }
+        // A save that already holds a side-on hearth loads as it was (placement rules run only when placing).
+        std::vector<int64_t> old = room;
+        old[15] = 20 + 1024;   // kind 19 unturned at (0,1)
+        old = with_checksum(old);
+        if (furn_boot(src, old, "hearth load")) {
+            hcheck(gi("g_has_save") == 1 && gi("ob_n") == 2 && ga("ob_k", 1) == 19 && ga("ob_x", 1) == 0 && ga("ob_y", 1) == 1 && ga("ob_r", 1) == 0,
+                   "hearth load: a save with a side-on hearth keeps it (ob_n 2, kind 19 at (0,1), unturned): got ob_n " + num(gi("ob_n")) + " k " + num(ga("ob_k", 1)));
+            bool ok = true;
+            const std::vector<int> m = mask_script("30:64,31:0", 400);
+            for (int t = 1; t <= 400 && ok; ++t) ok = home_tick(t, m[size_t(t)], "hearth load");
+            const std::vector<int64_t> now = save_words();
+            hcheck(ok && now[14] == old[14] && now[15] == old[15], "hearth load: slots 14 and 15 are unchanged after 400 ticks");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
@@ -1636,6 +1814,7 @@ int main(int argc, char** argv) {
     HomeRun home;
     sec_home(live_home, &home);
     sec_home_report(home);
+    sec_furniture(live_home);
 
     // ---- golden (2.21) ----
     section(5, "golden");

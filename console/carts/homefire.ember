@@ -1540,13 +1540,16 @@ fn tsx(x: i64, y: i64) -> i64 { return g_ox + (x - y) * 8; }
 fn tsy(x: i64, y: i64) -> i64 { return g_oy + (x + y) * 4; }
 
 // a goes before b (is drawn first) if it is strictly behind b on one axis and b is not strictly behind a on the
-// other; side-by-side pairs and ties fall back to the centre sum x0 + x1 + y0 + y1.
+// other; else the smaller centre sum x0 + x1 + y0 + y1, then x0 (1 wide) or y0: a total order up to 2x2.
 fn before(ax0: i64, ay0: i64, ax1: i64, ay1: i64, bx0: i64, by0: i64, bx1: i64, by1: i64) -> bool {
   let ab: bool = ax1 < bx0 || ay1 < by0;
   let ba: bool = bx1 < ax0 || by1 < ay0;
   if (ab && !ba) { return true; }
   if (ba && !ab) { return false; }
-  return ax0 + ax1 + ay0 + ay1 < bx0 + bx1 + by0 + by1;
+  let sa: i64 = ax0 + ax1 + ay0 + ay1;
+  let sb: i64 = bx0 + bx1 + by0 + by1;
+  if (sa != sb) { return sa < sb; }
+  return (ax1 == ax0 ? ax0 : ay0) < (bx1 == bx0 ? bx0 : by0);
 }
 
 fn item_before(a: i64, b: i64) -> bool {
@@ -2557,6 +2560,13 @@ fn wick_y() -> i64 {
 fn tint_wick() {
 }
 
+// 1 while he lies on a turned item: his head goes to its pillow end.
+fn bed_fl() -> i64 {
+  if (w_seat == 0 || w_obj < 0) { return 0; }
+  let k: i64 = ob_k[w_obj];
+  return (k == 7 || k == 14 || k == 21) ? c_fl[w_obj] as i64 : 0;
+}
+
 fn wick_bob() -> i64 {
   if (w_p > 0) { return (w_p / 5) % 2; }
   if (g_mood == 0 && w_state == 0 && g_tick % 240 < 12) { return 2; }
@@ -2580,7 +2590,7 @@ fn wick_body(px: i64, py: i64, bob: i64) {
     pset(px - 1 + (g_tick / 9) % 3, py - 6 - (g_tick / 5) % 3, ((g_tick / 7) % 2 == 0) ? AMBER : BLAZE);
     return;
   }
-  if (pose == 3) { spr(S_WICK_SLEEP, px - 5, py - 6, 0); return; }
+  if (pose == 3) { spr(S_WICK_SLEEP, px - 5, py - 6, bed_fl()); return; }
   if (pose == 2) { spr(S_WICK_SIT, px - 3, py - 7 - bob, 0); return; }
   if (pose == 4) { spr(S_WICK_USE, px - 4, py - 8, 0); return; }
   let flip: i64 = (w_face == 1 || w_face == 3) ? 1 : 0;
@@ -2595,13 +2605,14 @@ fn draw_keep(px: i64, py: i64, bob: i64) {
   if (g_level < 3 || pose == 5) { return; }
   let flip: i64 = (w_face == 1 || w_face == 3) ? 1 : 0;
   let y0: i64 = pose == 2 ? py - 3 - bob : (pose == 4 ? py - 5 : py - 5 - bob);
-  if (pose == 3) { color(BLAZE); rect(px - 1, py - 5, 1, 3); color(FLAME); rect(px, py - 5, 1, 3); }
+  let m: i64 = pose == 3 ? bed_fl() * 2 : 0;
+  if (pose == 3) { color(BLAZE); rect(px - 1 + m, py - 5, 1, 3); color(FLAME); rect(px, py - 5, 1, 3); }
   else { spr(S_KEEP_SCARF, px - 3, y0, pose == 2 ? 0 : flip); }
   if (g_level >= 5) {
-    let lx: i64 = pose == 3 ? px + 6 : (flip != 0 && pose != 2 ? px - 6 : px + 4);
+    let lx: i64 = pose == 3 ? px + 6 - 7 * m : (flip != 0 && pose != 2 ? px - 6 : px + 4);
     spr(S_KEEP_LANTERN, lx, pose == 3 ? py - 4 : (pose == 4 ? py - 6 : y0 - 2), 0);
   }
-  if (g_level >= 7 && pose != 1) { spr(S_KEEP_CHARM, pose == 3 ? px - 2 : px - 1, pose == 3 ? py - 2 : (pose == 2 ? y0 + 2 : y0 + 3), 0); }
+  if (g_level >= 7 && pose != 1) { spr(S_KEEP_CHARM, pose == 3 ? px - 2 + m : px - 1, pose == 3 ? py - 2 : (pose == 2 ? y0 + 2 : y0 + 3), 0); }
 }
 
 // The head flame is his mood: big and bright when happy, small and dark when glum.
@@ -2609,7 +2620,7 @@ fn wick_flame(px: i64, py: i64, bob: i64) {
   if (g_coal != 0) { return; }
   let mut fx: i64 = px - 2;
   let mut fy: i64 = py - 13 - bob;
-  if (w_state == 3) { fx = px - 4; fy = py - 11; }
+  if (w_state == 3) { fx = bed_fl() != 0 ? px : px - 4; fy = py - 11; }
   else if (w_seat == 1 || (w_state == 0 && g_mood == 3)) { fy = py - 12 - bob; }
   palreset();
   tint_wick();
@@ -2679,7 +2690,7 @@ fn draw_emote() {
   let px: i64 = wick_x();
   let py: i64 = wick_y();
   let bob: i64 = wick_bob();
-  let ex: i64 = px + 3;
+  let ex: i64 = px + 3 + (w_state == 3 ? bed_fl() * 4 : 0);
   let ey: i64 = py - 19 - bob;
   color(FROST);
   rect(ex, ey + 1, 9, 8);
@@ -2736,7 +2747,7 @@ fn draw_zzz() {
   let px: i64 = wick_x();
   let py: i64 = wick_y();
   let t: i64 = (g_tick / 24) % 3;
-  spr(S_I_ZZZ, px + 3 + t, py - 12 - t * 3, 0);
+  spr(S_I_ZZZ, bed_fl() != 0 ? px - 7 - t : px + 3 + t, py - 12 - t * 3, 0);
 }
 
 // ---- objects back to front with Wick inserted ----
@@ -3042,7 +3053,7 @@ fn floor_reason(k: i64, ax: i64, ay: i64, deep: bool) -> i64 {
     }
   }
   if (ay == 0 && g_n - 2 >= ax && g_n - 2 < ax + d_w) { return 24; }
-  if (k == 19 && ax != 0 && ay != 0) { return 26; }
+  if (k == 19 && (d_hr != 0 ? ax != 0 : ay != 0)) { return 26; }
   if (k == 9 && kind_placed(9)) { return 27; }
   if (!flat) {
     // the reachability check is the expensive part: it runs on the tick after the change (the ghost shows
@@ -3115,6 +3126,7 @@ fn pick_up() {
     if (o < 0) { return; }
     d_hi = o; d_hj = -1; g_hold_k = ob_k[o]; d_hr = ob_r[o];
     d_gx = g_cx - ob_x[o]; d_gy = g_cy - ob_y[o];
+    if (o == w_obj && w_seat != 0) { end_action(); }
   }
   d_org = 1;
   d_price = 0;
@@ -3150,7 +3162,8 @@ fn place_floor() {
   d_hi = -1; g_hold_k = -1;
   ts_n = 0;
   commit_layout(fresh ? -1 : i, 0);
-  if (fresh) { placed_news(k, pb); save_game(); }
+  if (fresh) { placed_news(k, pb); }
+  save_game();
   snd_place();
 }
 
@@ -3164,7 +3177,8 @@ fn place_wall() {
   d_hj = -1; g_hold_k = -1;
   ts_n = 0;
   commit_layout(-1, 0);
-  if (fresh) { placed_news(k, pb); save_game(); }
+  if (fresh) { placed_news(k, pb); }
+  save_game();
   snd_place();
 }
 
