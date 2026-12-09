@@ -22,7 +22,7 @@
   // groups equal what leftmost-first backtracking gives. It runs per line in slices that can stop between input positions.
   // Not modelled, refused with a message that names a Web Worker: lookarounds, backreferences, odd escapes, unusual syntax,
   // and patterns whose program is over PROG_MAX. The Worker path keeps native RegExp (killed at DEADLINE_MS).
-  var VM = { PROG_MAX: 3000, DEPTH_MAX: 3, GROUP_MAX: 99, NEST_MAX: 50, CHUNK: 4096, STEPS_MAX: 5e7 };
+  var VM = { PROG_MAX: 3000, DEPTH_MAX: 3, GROUP_MAX: 99, NEST_MAX: 50, CHUNK: 4096, STEPS_MAX: 5e7, Q_MAX: 20000 };
   var E_LOOK = 'lookaround needs a Web Worker', E_BACK = 'backreference needs a Web Worker', E_ESC = 'this escape needs a Web Worker',
       E_SYN = 'this syntax needs a Web Worker', E_BIG = 'pattern too big without a Web Worker', E_SLOW = 'regex too slow: simplify it';
   var NOG = [];
@@ -91,7 +91,7 @@
           if (!(b = atom())) return null;
           if (a.r || b.r || a.c > b.c) return fail(E_SYN);       // [a-\d] is refused
           r.push(a.c, b.c);
-        } else if (a.r) r = r.concat(a.r); else r.push(a.c, a.c);
+        } else if (a.r) { for (var k = 0; k < a.r.length; k++) r.push(a.r[k]); } else r.push(a.c, a.c);
       }
       return { t: 'set', r: normSet(r), neg: neg };
     }
@@ -124,7 +124,7 @@
           else if (c2 === '<') {
             var mm = /^<([A-Za-z_$][A-Za-z0-9_$]*)>/.exec(q.slice(i + 1));
             if (!mm || (names && Object.prototype.hasOwnProperty.call(names, mm[1]))) return fail(E_SYN);
-            i += 1 + mm[0].length; cap = ++ncap; (names = names || {})[mm[1]] = cap;
+            i += 1 + mm[0].length; cap = ++ncap; (names = names || Object.create(null))[mm[1]] = cap;
           } else return fail(E_SYN);
         } else cap = ++ncap;
         if (ncap > VM.GROUP_MAX || ++nest > VM.NEST_MAX) return fail(E_BIG);
@@ -237,6 +237,7 @@
   // ops: 0 CHAR x 1 CHARI canon(x) 2 SET sets[x] 3 ANY 4 SPLIT x (preferred) y 5 JMP x 6 SAVE slot x 7 RESET slots [x, y) 8 MARK reg x
   // 9 CHECK reg x (drop the thread if it is still at the position where the iteration began) 10 BOL 11 EOL 12 WB 13 NWB 14 MATCH
   function rxCompile(q, icase) {
+    if (q.length > VM.Q_MAX) return { err: E_BIG };         // bounds the parse itself; no pattern a user types is this long
     var p = rxParse(q);
     if (p.err) return p;
     if (size(p.ast) + 1 > VM.PROG_MAX) return { err: E_BIG };
@@ -319,9 +320,9 @@
           var o = OPS[pc];
           if (o === 5) { pc = X[pc]; continue; }
           if (o === 4) { stk.pc[sp] = Y[pc]; stk.cp[sp] = caps; stk.rg[sp] = regs; sp++; pc = X[pc]; continue; }
-          if (o === 6) { caps = caps.slice(); caps[X[pc]] = p; S.steps += NS >> 4; pc++; continue; }
-          if (o === 7) { var a = X[pc], b = Y[pc], k; for (k = a; k < b && caps[k] < 0; k++); if (k < b) { caps = caps.slice(); for (k = a; k < b; k++) caps[k] = -1; S.steps += NS >> 4; } pc++; continue; }
-          if (o === 8) { regs = regs.slice(); regs[X[pc]] = p; S.steps += NR >> 4; pc++; continue; }
+          if (o === 6) { caps = caps.slice(); caps[X[pc]] = p; S.steps += 4 + (NS >> 4); pc++; continue; }
+          if (o === 7) { var a = X[pc], b = Y[pc], k; for (k = a; k < b && caps[k] < 0; k++); if (k < b) { caps = caps.slice(); for (k = a; k < b; k++) caps[k] = -1; S.steps += 4 + (NS >> 4); } pc++; continue; }
+          if (o === 8) { regs = regs.slice(); regs[X[pc]] = p; S.steps += 4 + (NR >> 4); pc++; continue; }
           if (o === 9) { if (regs[X[pc]] === p) break; pc++; continue; }
           if (o === 10) { if (p !== ls) break; pc++; continue; }
           if (o === 11) { if (p !== le) break; pc++; continue; }
@@ -340,7 +341,7 @@
       while (!S.done) {
         var p = S.p;
         if (!S.matched) add(cl, 0, p, EMPTYC, EMPTYR, p);     // the lowest-priority thread: a match starting here (same gen as cl)
-        if (cl.n === 0) { if (S.matched || p >= le) { S.done = true; break; } S.p = p + 1; gen++; continue; }
+        if (cl.n === 0) { if (S.matched || p >= le) { S.done = true; break; } S.p = p + 1; gen++; if (S.steps >= lim) return false; continue; }
         gen++; nl.n = 0;
         var c = p < le ? text.charCodeAt(p) : -1;
         for (var i = 0; i < cl.n; i++) {
@@ -582,7 +583,7 @@
       if (g === '&') return m[0];
       if (g === '`') return line.slice(0, m.index);
       if (g === "'") return line.slice(m.index + m[0].length);
-      if (g.charAt(0) === '<') return m.groups && m.groups[g.slice(1, -1)] !== undefined ? m.groups[g.slice(1, -1)] : '';
+      if (g.charAt(0) === '<') return !m.groups ? all : m.groups && m.groups[g.slice(1, -1)] !== undefined ? m.groups[g.slice(1, -1)] : '';
       var n = parseInt(g, 10);
       if (g.length === 2 && n > m.length - 1) { n = parseInt(g.charAt(0), 10); if (n >= 1 && n < m.length) return (m[n] || '') + g.charAt(1); return all; }
       if (n >= 1 && n < m.length) return m[n] || '';
