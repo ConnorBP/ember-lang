@@ -426,13 +426,14 @@
 
 
   // scanLines(rx, text, from, word, m, limit, stop, caps): the one per-line regex loop, the worker's loop (whole file; the
-  // page thread uses the VM instead). Pushes [s, e] pairs onto m (and, when caps is given, [captures, named groups] onto caps, so the page never re-runs the pattern); stop() is asked before every line but the first of a call; returns
-  // { start (where to resume), truncated, done }. caps is capped at about 2 MB of clone work (8 units a value, 1 a character,
-  // 1e6 units): the page deserializes the Worker's message in one step, so many or long captures would stall it (99 named
-  // groups on '.', or (?=(((.*)))) on a long line). Past the cap caps stops growing; caps[i] stays the captures of match i,
-  // and a match without them is re-run natively on its own line if a replace needs it (matchArray). No outside names but
-  // isWord / wordOk: the worker source is built from this function's own text (Function.prototype.toString), so both paths
-  // run identical code.
+  // page thread uses the VM instead). Pushes [s, e] pairs onto m (and, when caps is given, [captures, named groups] onto caps, so a
+  // replace need not re-run the pattern on the page); stop() is asked before every line but the first of a call; returns
+  // { start (where to resume), truncated, done }. caps is capped at 1e6 units of clone work per call (8 a value, 1 a character:
+  // about 2 MB of strings): the page deserializes the Worker's message in one step, so many or long captures would stall it
+  // (99 named groups on '.', or (?=(((.*)))) on a long line). Past the cap caps stops growing for good (also across resumed
+  // calls: it grows only while it is as long as m), so caps[i] is always the captures of match i; a match without them is
+  // re-run natively on its own line if a replace with $ needs its groups (matchArray). No outside names but isWord / wordOk:
+  // the worker source is built from this function's own text (Function.prototype.toString), so both paths run identical code.
   function scanLines(rx, text, from, word, m, limit, stop, caps) {
     var start = from, lines = 0, cb = 1e6;
     while (start <= text.length) {
@@ -447,7 +448,7 @@
         if (!word || wordOk(text, s, e2)) {
           if (m.length >= limit) return { start: start, truncated: true, done: true };
           m.push([s, e2]);
-          if (caps && cb > 0) {
+          if (caps && cb > 0 && caps.length === m.length - 1) {
             var cg = null, ce = Array.prototype.slice.call(mt), ci;
             for (ci = 0; ci < ce.length; ci++) cb -= 8 + (ce[ci] ? ce[ci].length : 0);
             if (mt.groups) { cg = []; for (var gk in mt.groups) { cg.push([gk, mt.groups[gk]]); cb -= 24 + gk.length + (mt.groups[gk] ? mt.groups[gk].length : 0); } }
@@ -519,7 +520,7 @@
       ' try { postMessage(out, out.flat ? [out.flat.buffer] : []); }\n' +       // a failed clone transfers nothing: retry without
       ' catch (err) {\n  out.caps = null;\n' +                                     // the captures, then as a plain error, so the
       '  try { postMessage(out, out.flat ? [out.flat.buffer] : []); }\n' +       // Worker is never marked bad for the session
-      '  catch (err2) { postMessage({ t: "done", id: d.id, error: "regex too slow: simplify it", truncated: false, flat: null }); }\n }\n};\n';
+      '  catch (err2) { postMessage({ t: "done", id: d.id, error: "too many matches to send: simplify it", truncated: false, flat: null }); }\n }\n};\n';
   }
   function killWorker() {
     var jb = W.cur;
@@ -614,8 +615,9 @@
 
   // matchArray(text, match, q, o, rx) -> the native-shaped match array of one match pair (or null): a VM pair (it has .g) or a Worker
   // pair (it has .mt, the captures the Worker's own exec returned) is built from what it recorded, never by running the pattern on the
-  // page. A bare [s, e] pair (a caller that did not get it from a search) is re-run at the match position on its own line (sticky), so
-  // lookbehind, ^ and \b keep their context.
+  // page. A bare [s, e] pair (a Worker match past the capture cap of scanLines, or a caller that did not get it from a search) is
+  // re-run natively at the match position on its own line (sticky), so lookbehind, ^ and \b keep their context. That one exec can be
+  // slow for a pathological pattern, so replacement() avoids it when the replacement has no $ (it needs no groups).
   function matchArray(text, match, q, o, rx) {
     var ls = match[0] > 0 ? text.lastIndexOf('\n', match[0] - 1) + 1 : 0;
     if (match.g) return vmArray(text, match, ls, rxNames(q));
@@ -634,6 +636,7 @@
   function replacement(text, match, q, rep, o, rx) {
     o = o || {};
     if (!o.re) return rep;
+    if (rep.indexOf('$') < 0 && !match.g && !match.mt) return rep;   // no $: no groups needed, so a bare pair is not re-run
     var mt = matchArray(text, match, q, o, rx);
     if (!mt) return text.slice(match[0], match[1]);
     var ls = match[0] > 0 ? text.lastIndexOf('\n', match[0] - 1) + 1 : 0, le = text.indexOf('\n', match[0]);
