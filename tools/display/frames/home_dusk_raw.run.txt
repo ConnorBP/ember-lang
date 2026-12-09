@@ -1,0 +1,6 @@
+$ build/console_run carts/homefire_dusk1100_raw.ember --ticks 240 --input 30:16,31:0 --dump 240 --out tools/display/frames/tmp/tmpryb_gj5w --quiet --saves-in console/tests/fixtures/homefire_v1_day4_cot.txt --watch g_min,g_day,g_night,w_state,w_act,w_obj,w_tx,w_ty,w_hidden,g_mode,lamp_off,g_ev,g_n,g_fstyle,g_wstyle,g_mood
+load rc=0 build=1 entry_units=77552
+dump t=240 fnv=f91f4d4e
+watch t240 g_min=1117 g_day=4 g_night=1 w_state=2 w_act=9 w_obj=1 w_tx=3 w_ty=0 w_hidden=0 g_mode=1 lamp_off=0 g_ev=8 g_n=5 g_fstyle=0 g_wstyle=0 g_mood=1
+ticks=240 max_units=71645 avg_units=27083 audio=4 saves0=1212547073 fnv=f91f4d4e
+index histogram: 0:2676 1:13384 2:1775 3:975 4:1042 5:443 6:188 7:137 8:1117 9:328 10:297 11:240 12:279 13:131 14:1 15:27

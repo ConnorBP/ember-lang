@@ -1,0 +1,6 @@
+$ build/console_run console/carts/last_ember.ember --ticks 1200 --input std --dump 1200 --out tools/display/frames/tmp/tmpp153k8_q --quiet --watch g_mode,g_heat,g_flash,g_hflash,g_inv,g_score
+load rc=0 build=1 entry_units=1399
+dump t=1200 fnv=60470e3c
+watch t1200 g_mode=1 g_heat=3 g_flash=0 g_hflash=0 g_inv=0 g_score=535
+ticks=1200 max_units=65667 avg_units=48749 audio=64 saves0=506 fnv=60470e3c
+index histogram: 0:69 1:16429 2:2269 3:3786 4:58 5:68 6:149 7:26 9:2 10:22 11:32 12:76 13:18 14:6 15:30

@@ -1,0 +1,39 @@
+// Minimal CDP driver for chrome-headless-shell: open a page, set localStorage, press keys, screenshot, evaluate.
+// usage: node cdp.mjs <scenario.json>   (scenario: { origin, port, steps: [...] }, see run.mjs)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const HS = process.env.HS;
+export async function launch(dir, port) {
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
+    '--autoplay-policy=no-user-gesture-required', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let ver = null;
+  for (let i = 0; i < 100 && !ver; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    try { ver = await (await fetch('http://127.0.0.1:' + port + '/json/version')).json(); } catch (e) { /* not yet */ }
+  }
+  if (!ver) throw new Error('headless shell did not start');
+  const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+  const page = tabs.find((t) => t.type === 'page');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let id = 0; const pend = new Map(); const events = [];
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } else if (d.method) events.push(d); };
+  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  await send('Page.enable'); await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
+  const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 400)); return r.result && r.result.result ? r.result.result.value : undefined; };
+  const nav = async (url) => { await send('Page.navigate', { url }); await sleep(300); for (let i = 0; i < 100; i++) { if ((await ev('document.readyState')) === 'complete') break; await sleep(100); } };
+  const KEYS = { up: ['ArrowUp', 38], down: ['ArrowDown', 40], left: ['ArrowLeft', 37], right: ['ArrowRight', 39], a: ['z', 90, 'KeyZ'], b: ['x', 88, 'KeyX'], start: ['Enter', 13], select: ['Shift', 16] };
+  const key = async (k, holdMs = 90) => {
+    const [kk, code, c] = KEYS[k]; const base = { key: kk, code: c || kk, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base }); await sleep(holdMs); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(60);
+  };
+  const shot = async (file, clip) => { const r = await send('Page.captureScreenshot', clip ? { format: 'png', clip: { ...clip, scale: 1 } } : { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
+  const logs = () => events.filter((e) => e.method === 'Runtime.consoleAPICalled' || e.method === 'Runtime.exceptionThrown').map((e) => e.method === 'Runtime.exceptionThrown' ? 'EXC ' + JSON.stringify(e.params.exceptionDetails).slice(0, 300) : e.params.type + ' ' + e.params.args.map((a) => a.value).join(' '));
+  const close = () => { try { ws.close(); } catch (e) {} p.kill('SIGTERM'); };
+  return { send, ev, nav, key, shot, logs, close };
+}
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
