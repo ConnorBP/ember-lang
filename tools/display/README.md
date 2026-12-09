@@ -1,8 +1,7 @@
 # tools/display: the Ember Pocket display design kit
 
 Dev tools behind the display upgrade (cart-controlled `backlight()` and `light()`, a pixel-light screen model and
-bloom). The design is docs/planning/plan_DISPLAY.md. Nothing here ships to the page; the web renderer
-(web/console/render.js) takes its shader and look table from `display.js`.
+bloom). The design is docs/planning/plan_DISPLAY.md. The page ships byte copies of `display.js` and `presets.json` (see `embed_web.cjs`); web/console/render.js uses them. `display.js` also carries `u_gain` (the Calm rising-flash gain; 1.0 is an exact no-op, so `ref.py` is unchanged).
 
 | File | What it is |
 |---|---|
@@ -16,6 +15,9 @@ bloom). The design is docs/planning/plan_DISPLAY.md. Nothing here ships to the p
 | `frames/dump.py` | Dumps one frame: runs `console_run`, maps the PPM back to indices and checks the hash. |
 | `data/home_night_raw.groups.npy` | HOMEFIRE light groups for the `light()` demo on the tuning page. |
 | `gl/` | WebGL checks in a headless Chrome (`HS=/path/to/chrome-headless-shell`): `run_gl.mjs` compares readPixels with `ref.py` (`compare.py`), `interact.mjs` drives the tuning page, `time_gl.mjs` times the passes. Use ports outside 8700-8799. |
+| `embed_web.cjs` | Copies `display.js` byte for byte to `web/console/display.js` and writes `web/console/display_presets.js` from `presets.json`. `--check` fails when a copy is stale (`console/tests/display_lut_test.cjs` checks it too). Run it after editing either source. |
+| `make_vectors.py` | Writes `console/tests/display_lut_vectors.json` from `ref.py`, the independent LUT the web table is tested against. |
+| `gl/page_check.mjs`, `gl/compare_page.py` | The real console page in headless Chrome: presets, FX-off exactness, Calm, ladder, no-webgl, screenshots; then readPixels against `ref.py`. |
 | `pjson.py`, `view.py` | Small helpers: edit a preset from the command line; crop renders side by side. |
 
 Generated files go to `out/` (gitignored). Needs python3 with PIL and numpy; the frame tools need
