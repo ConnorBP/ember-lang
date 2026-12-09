@@ -453,7 +453,7 @@
     var card = mkEl('div', 'ide-card', view); card.id = 'ide-card'; card.setAttribute('role', 'tooltip'); card.hidden = true;
     list.addEventListener('scroll', function () { listTop = list.scrollTop; });
     noFocus(pop); noFocus(card);
-    var stripKey = '', stripBuilt = false, stripMoved = false, revealNext = false, strip = null, stripScroll = null, stripUndo = null, stripRedo = null;
+    var stripKey = '', stripBuilt = false, stripMoved = false, stripSelf = false, revealNext = false, strip = null, stripScroll = null, stripUndo = null, stripRedo = null;
     ta.setAttribute('aria-autocomplete', 'list'); ta.setAttribute('aria-expanded', 'false'); ta.setAttribute('aria-controls', 'ide-pop-list');
 
     // ---- the symbol index: keyed on ext.version, rebuilt lazily (4.E.6; the wave-0 cost advice) ----
@@ -865,7 +865,7 @@
     function buildStrip() {
       strip = mkEl('div', 'ide-strip', document.body); strip.hidden = true; strip.setAttribute('role', 'toolbar'); strip.setAttribute('aria-label', 'Editing keys');
       stripScroll = mkEl('div', 'ide-strip-scroll', strip);
-      stripScroll.addEventListener('scroll', function () { stripMoved = true; }, { passive: true });
+      stripScroll.addEventListener('scroll', function () { if (stripSelf) { stripSelf = false; return; } stripMoved = true; }, { passive: true });
       var pin = mkEl('div', 'ide-strip-pin', strip);
       function pb(label, text, fn) {
         var b = mkEl('button', 'ide-key', pin); b.type = 'button'; b.textContent = text; b.setAttribute('aria-label', label);
@@ -915,7 +915,7 @@
       stripScroll.textContent = '';
       if (popup && popup.items.length) {
         popup.items.slice(0, 6).forEach(function (it, i) { keyButton(it.label, function () { var cur = popup && popup.items[i]; if (cur) accept(cur); }).classList.add('ide-chipbtn'); });   // the click reads the current popup: the strip is not rebuilt while the labels stay
-        if (stripMoved) { stripMoved = false; stripScroll.scrollLeft = 0; }      // only a strip the user scrolled needs the write: it forces layout inside the featMs window
+        if (stripMoved) { stripMoved = false; if (stripScroll.scrollLeft) stripSelf = true; stripScroll.scrollLeft = 0; }      // only a strip the user scrolled needs the write: it forces layout inside the featMs window
         return;
       }
       if (sig) {

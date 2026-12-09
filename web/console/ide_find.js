@@ -15,13 +15,14 @@
     return lowerOf;
   }
 
-  // nestedRepeat(q): true when a group with an unbounded quantifier (*, +, {n,}) after it contains an unbounded
+  // nestedRepeatBase(q): true when a group with an unbounded quantifier (*, +, {n,}) after it contains an unbounded
   // quantifier itself, e.g. (a+)+$  (\w+\s?)+$  (.*)*x  ((a+)b)*. Those backtrack exponentially: measured through
   // EP.Find.job on one line, (a+)+$ over 26 a's 1.0 s, 28 -> 3.7 s, 32 -> more than 30 s; (\w+\s?)+$ took 8.1 s on line 1
   // of last_ember.ember. Also refused: a group with an unbounded quantifier whose branches can start with the same character
   // ((.|\s)*x 8 s+ on last_ember line 337, doubling per space; (\d|\w)+x; (a|a)+$) and three or more unbounded quantifiers on
   // overlapping atoms with no required literal between them (.*.*.*x: 1.6 s on one 324-char HOMEFIRE line). (foo|bar)+ is allowed.
-  // The page refuses them with 'pattern too slow (nested repeats)'.
+  // The page refuses them with 'pattern too slow (nested repeats)'. nestedRepeat(q) = nestedRepeatBase(q) || groupRepeat(q) is the
+  // widened guard used only on the no-Worker fallback (below).
   // atomRe(q, j): { re, end } for the single-character atom at q[j] (".", an escape class, a [...] class, a literal), or null
   var SAMPLE = []; (function () { for (var c = 0; c < 256; c++) SAMPLE.push(String.fromCharCode(c)); })();
   function atomRe(q, j) {
@@ -122,27 +123,64 @@
     return 1;
   }
   // WIDENED guard (spec R3), the only protection when no Web Worker exists (the regex then runs on the page thread):
-  // everything nestedRepeatBase refuses, plus a group that contains an unbounded quantifier and is itself repeated more than
-  // once ((.*?,){5}P (.+){2,4}zq (\w+\s?){2,20}$ (.*0){12}zq (a+){2,5}), plus three or more .* / .+ runs anywhere in one pattern
-  // (.*,.*,.*zq took 286 ms on one 324-char HOMEFIRE line; the same classes took over 60 s unguarded on longer lines).
+  // everything nestedRepeatBase refuses, plus a group that holds a big run (max >= 100, bounded or not) and is itself repeated
+  // more than once ((.*?,){5}P (.+){2,4}zq (\w+\s?){2,20}$ (.*0){12}zq (?:.{0,999},){4}), plus a COST bound: every repeated
+  // atom or group (max >= 2) that can match what follows it contributes (min(max, 500) + 1) to a product, and a product over
+  // 1e7 is refused ([^;]*,[^;]*,[^;]*zq .{0,99},.{0,99},.{0,99},.{0,99}zq; two unbounded runs are 251k and pass). An atom the
+  // guard cannot read (\x2c, \b, a quantifier after a group) is treated as overlapping, so a spelling cannot slip through.
+  var BIG = 100, CAP = 500, COST_MAX = 1e7;
+  // nextAtom(q, j): the first consuming atom at or after q[j], looking through zero-width and group syntax;
+  // null = nothing can follow here (end, '|'), 0 = something follows that cannot be read
+  function nextAtom(q, j) {
+    for (var n = 0; n < 64 && j < q.length; n++) {
+      var c = q.charAt(j);
+      if (c === '|') return null;
+      if (c === '^' || c === '$' || c === ')') { j++; continue; }
+      if (c === '(') { var m = /^\(\?(?::|=|!|<=|<!)?/.exec(q.slice(j, j + 4)); j += m ? m[0].length : 1; continue; }
+      if (c === '\\' && /[bB]/.test(q.charAt(j + 1))) { j += 2; continue; }
+      return atomRe(q, j) || 0;
+    }
+    return j >= q.length ? null : 0;
+  }
   function groupRepeat(q) {
-    var stack = [], inCls = false, i, c, dots = 0, lastDot = false, wasDot;
+    var stack = [], inCls = false, i, c, atom = -1, prev, clsAt = -1, cost = 1;
+    function count(pa, qe, mx) {                  // a repeated atom (pa = its atomRe or null) whose quantifier ends at qe
+      if (mx < 2) return false;
+      while (q.charAt(qe) === '?' || q.charAt(qe) === '+') qe++;
+      var na = nextAtom(q, qe);
+      if (na === null) return false;
+      if (!pa || na === 0 || /[*+?{]/.test(q.charAt(qe)) || overlap(pa, na)) cost *= Math.min(mx, CAP) + 1;
+      return cost > COST_MAX;
+    }
     for (i = 0; i < q.length; i++) {
-      c = q.charAt(i); wasDot = lastDot; lastDot = false;
-      if (c === '\\') { i++; continue; }
-      if (inCls) { if (c === ']') inCls = false; continue; }
-      if (c === '[') { inCls = true; continue; }
-      if (c === '.') { lastDot = true; continue; }
-      if (c === '(') { stack.push(false); continue; }
-      if (c === ')') {
-        var inner = stack.length ? stack.pop() : false, mx = quantMax(q, i + 1);
-        if (inner && mx >= 2) return true;
-        if (stack.length && (inner || mx === Infinity)) stack[stack.length - 1] = true;
+      c = q.charAt(i); prev = atom; atom = -1;
+      if (c === '\\') { atom = i; i++; continue; }
+      if (inCls) { if (c === ']') { inCls = false; atom = clsAt; } continue; }
+      if (c === '[') { inCls = true; clsAt = i; continue; }
+      if (c === '.') { atom = i; continue; }
+      if (c === '|' && !stack.length) { cost = 1; continue; }
+      if (c === '(') {
+        var pm = /^\(\?(?::|=|!|<=|<!)?/.exec(q.slice(i, i + 4));
+        stack.push({ big: false, at: i + (pm ? pm[0].length : 1) });
         continue;
       }
-      if ((c === '*' || c === '+' || c === '{') && quantMax(q, i) === Infinity) {
-        if (stack.length) stack[stack.length - 1] = true;
-        if (wasDot && ++dots >= 3) return true;
+      if (c === ')') {
+        var g = stack.length ? stack.pop() : { big: false, at: -1 }, mx = quantMax(q, i + 1);
+        if (g.big && mx >= 2) return true;
+        if (stack.length && (g.big || mx >= BIG)) stack[stack.length - 1].big = true;
+        var ga = g.at >= 0 ? atomRe(q, g.at) : null;
+        if (mx >= 2 && count(ga, i + 1 + (q.charAt(i + 1) === '{' ? (/^\{[^}]*\}/.exec(q.slice(i + 1)) || ['{'])[0].length : 1), mx)) return true;
+        continue;
+      }
+      if (c === '*' || c === '+' || c === '{') {
+        var mq = quantMax(q, i);
+        if (mq >= BIG && stack.length) stack[stack.length - 1].big = true;
+        if (prev >= 0 && mq >= 2) {
+          var qe = c === '{' ? i + (/^\{[^}]*\}/.exec(q.slice(i)) || ['{'])[0].length : i + 1;
+          var pa = atomRe(q, prev);
+          if (q.charAt(prev) === '.') { cost *= Math.min(mq, CAP) + 1; if (cost > COST_MAX) return true; }
+          else if (count(pa, qe, mq)) return true;
+        }
       }
     }
     return false;
@@ -180,6 +218,13 @@
   // bounded to one line), zero-length matches advance by one; run(budgetMs) checks the clock after every line and returns
   // false once the budget is spent (it may overshoot by the one line in flight); the next call resumes (the page calls it once
   // per frame so a big file never blocks a frame). A single line cannot be interrupted: see the note in the UI part.
+  // longLine(text): some line is over NOLINE_MAX chars. Page-thread regex only: two overlapping runs are quadratic or cubic in the
+  // line length (.*.*zq took 3.9 s at 2,000 chars, over 20 s at 4,000); the longest cart line is 324 chars.
+  var NOLINE_MAX = 500;
+  function longLine(text) {
+    for (var s = 0; s < text.length;) { var e = text.indexOf('\n', s); if (e < 0) e = text.length; if (e - s > NOLINE_MAX) return true; s = e + 1; }
+    return false;
+  }
   function job(text, q, o) {
     o = o || {};
     var res = { matches: [], error: '', truncated: false };
@@ -204,6 +249,7 @@
     var rx;
     if ((o.narrow ? nestedRepeatBase : nestedRepeat)(q)) { res.error = 'pattern too slow (nested repeats' + (o.noWorker ? '; no Web Worker here' : '') + ')'; return jb; }
     try { rx = new RegExp(q, 'g' + (cs ? '' : 'i')); } catch (e) { res.error = 'invalid pattern'; return jb; }
+    if (o.noWorker && /[*+{]/.test(q) && longLine(text)) { res.error = 'line too long for regex without a Web Worker'; return jb; }
     var start = 0, spent = 0;
     jb.done = false;
     jb.run = function (budgetMs) {
@@ -389,7 +435,7 @@
   // runs when the job ends, and drop it when the query, flags or text changed meanwhile. Without a Worker the search runs
   // through EP.Find.job in slices of FRAME_MS per animation frame, checked after every line, behind the WIDENED guard
   // (nestedRepeat): nested unbounded repeats, ambiguous unbounded alternations, runs of 3+ overlapping unbounded atoms, a repeated
-  // group holding an unbounded quantifier, and three or more .* / .+ runs are refused. Measured in node 20 on one 324-char
+  // group holding an unbounded quantifier, and a product of repeat counts over 1e7 is refused (cost bound). Measured in node 20 on one 324-char
   // HOMEFIRE line: .*,.*,.*zq 286-339 ms per line (the 99 commas make it cubic); (a+)+$ over 32 a's took more than 30 s and (\w+\s?)+$ took
   // 8.1 s on one line of last_ember. One line cannot be interrupted on the page thread, so a pattern the widened guard misses can still stall the tab
   // for as long as one exec takes; with a Worker that residual risk does not exist. Plain patterns measure well under 1 ms per
@@ -555,7 +601,7 @@
       var m = st.job.res.matches, at = selIndex(m);
       if (at < 0) { step(1); return; }                       // first press lands on a match, the next replaces it
       var text = ta.value, mt = m[at], rep = EP.Find.replacement(text, mt, input.value, repIn.value, opts());
-      st.from = mt[0] + rep.length; st.pending = true;
+      st.from = mt[0] + rep.length; st.pending = true; st.shown = null; st.cur = -1;     // the old boxes belong to the text that was just replaced
       ext.apply(mt[0], mt[1], rep, mt[0] + rep.length, mt[0] + rep.length, 'replace');
       ext.flush();
       var done1 = ensureDone();                               // the text changed: search again, select the next match from here

@@ -765,8 +765,11 @@ section('find');
   // nested unbounded repeats are refused (catastrophic backtracking), ordinary groups are not
   for (const q of ['(a+)+$', '(\\w+\\s?)+$', '(.*)*zq', '(\\d+)*x', '((a)+b)*', '(.|\\s)*zq', '(\\s|.)+zq', '(\\d|\\w)+zq', '(.|.)+zq', '(a|a)+$', '(a|ab)*c', '.*.*.*zq', '.*\\s*.+x',
     // R3 widened guard (counted groups, literal-split .* runs): all of these ran for seconds to minutes on one line
-    '(.*?,){5}P', '(.*?,){6}P', '(.*?,){11}P', '(.+){2,4}zq', '.*,.*,.*,.*,.*zq', '.*,.*,.*zq', '(\\w+\\s?){2,20}$', '(.*0){12}zq', '(a+){2,5}', '.*=.*=.*x']) eq(Find.search('aaaa', q, { re: true }).error, 'pattern too slow (nested repeats)', 'refused: ' + q);
-  for (const q of ['(foo|bar)+', '\\(a+\\)+', '[(a+)+]', '(\\d{1,3}\\.)+', '.*.*zq', '(foo|bar)+', '(a|b)+', '(\\w|-)+x', '\\s*\\w+\\s*=\\s*\\w+']) eq(Find.search('aaaa', q, { re: true }).error, '', 'allowed: ' + q);
+    '(.*?,){5}P', '(.*?,){6}P', '(.*?,){11}P', '(.+){2,4}zq', '.*,.*,.*,.*,.*zq', '.*,.*,.*zq', '(\\w+\\s?){2,20}$', '(.*0){12}zq', '(a+){2,5}', '.*=.*=.*x',
+    // class runs and counted dots whose atom can match the literal after it
+    '[^;]*,[^;]*,[^;]*zq', '[^;]*,[^;]*,[^;]*,[^;]*,zq', '.{0,999},.{0,999},.{0,999},zq', '.{0,99},.{0,99},.{0,99},.{0,99}zq', '.{0,50},.{0,50},.{0,50},.{0,50},.{0,50},.{0,50}zq', '[^;]*\\x2c[^;]*\\x2c[^;]*\\x2c[^;]*\\x2c zq', '[^;]*(,)[^;]*(,)[^;]*(,)[^;]*(,)zq', '[^;]*(?:,)[^;]*(?:,)[^;]*(?:,)[^;]*(?:,)zq', '[^;]*(?=,)[^;]*(?=,)[^;]*(?=,)[^;]*(?=,)zq',
+    '[^;]*\\b[^;]*\\b[^;]*\\b[^;]*\\bzq', '(?:[^;])*,(?:[^;])*,(?:[^;])*,(?:[^;])*,zq', '(.)*,(.)*,(.)*,(.)*,zq', '(?:.{0,999},){4}zq']) eq(Find.search('aaaa', q, { re: true }).error, 'pattern too slow (nested repeats)', 'refused: ' + q);
+  for (const q of ['(foo|bar)+', '\\(a+\\)+', '[(a+)+]', '(\\d{1,3}\\.)+', '.*.*zq', '(foo|bar)+', '(a|b)+', '(\\w|-)+x', '\\s*\\w+\\s*=\\s*\\w+', '(\\w+)\\s*=\\s*(\\d+)', '\\b(?:rect|line)\\(\\w+', '^\\s*let \\w+;', '[^;]*,[^;]*zq', '.{0,99},.{0,99},.{0,99}zq', '.{0,100},.{0,100},.{0,100}zq']) eq(Find.search('aaaa', q, { re: true }).error, '', 'allowed: ' + q);
   { const t0 = Date.now(), big = 'a'.repeat(40) + '!'; Find.search(big, '(a+)+$', { re: true }); check(Date.now() - t0 < 200, 'a refused pattern returns at once'); }
   // the sliced job (regex search across frames, F7): any slicing gives the same result as one pass
   {
@@ -1266,6 +1269,12 @@ async function findWorkerChecks() {
     const jb = await run('a,a,a,a', '.*,.*,.*zq', { re: true });
     eq(jb.res.error, 'pattern too slow (nested repeats; no Web Worker here)', 'no worker (' + m + '): the widened guard refuses and says so');
     check(Find.mainOnly(), 'no worker (' + m + '): mainOnly() reports it');
+    {   // one pasted long line: the page-thread path refuses a repeating pattern in 0 ms instead of running it
+      const ll = '0, '.repeat(2000), t1 = Date.now(), lj = Find.job(ll, '.*,.*zq', { re: true, noWorker: true });
+      eq(lj.res.error, 'line too long for regex without a Web Worker', 'no worker (' + m + '): a long line is refused');
+      check(Date.now() - t1 < 100, 'no worker (' + m + '): the long-line refusal is immediate');
+      eq(Find.job(ll, 'zq', { re: true, noWorker: true }).res.error, '', 'no worker (' + m + '): a literal regex on a long line still runs');
+    }
     {   // the page-thread job charges its summed time against the worker's deadline: a slow but allowed pattern ends the same way
       const t0 = Date.now(), sj = Find.job(src, '.*.*zq', { re: true, noWorker: true });
       while (!sj.run(6)) { /* slices, as the page runs it */ }
