@@ -214,7 +214,7 @@
             <tr><td class="kk">Ctrl/Cmd+F (focus in the editor)</td><td>find</td></tr>
             <tr><td class="kk">Ctrl+H (Windows/Linux), Cmd+Alt+F (macOS)</td><td>replace</td></tr>
             <tr><td class="kk">Enter / Shift+Enter in the find box; F3 / Shift+F3; Cmd+G / Cmd+Shift+G on macOS</td><td>next / previous match</td></tr>
-            <tr><td class="kk">Regular expression mode (the .* button)</td><td>searches one line at a time; nested repeats such as (a+)+, overlapping alternations such as (.|\s)* and runs of three .* are refused as too slow; any other pattern costs one line at a time and a pathological one can still stall the tab until that line finishes</td></tr>
+            <tr><td class="kk">Regular expression mode (the .* button)</td><td>searches one line at a time. With a Web Worker the pattern runs there, and one that takes longer than 250 ms stops with "regex too slow: simplify it". Without one (some sandboxed copies) a matcher on the page runs it in small slices, so the tab never stalls; it refuses lookarounds, backreferences and very large patterns</td></tr>
             <tr><td class="kk">Alt+Up / Alt+Down</td><td>move the selected lines</td></tr>
             <tr><td class="kk">Shift+Alt+Up / Shift+Alt+Down</td><td>duplicate the selected lines</td></tr>
             <tr><td class="kk">Tab / Shift+Tab</td><td>indent / dedent</td></tr>

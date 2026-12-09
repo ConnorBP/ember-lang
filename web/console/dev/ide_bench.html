@@ -385,7 +385,7 @@
     EP.Find.job && (function () {                    // the engine alone, sliced at the page's 6 ms budget (information)
       var j = EP.Find.job(SRC, '\\b(?:rect|line)\\(\\w+', { re: true }), n = 0, t0 = performance.now(), worst = 0, a;
       do { a = performance.now(); var d = j.run(6); worst = Math.max(worst, performance.now() - a); n++; } while (!d);
-      log('   find regex engine alone: ' + n + ' slice(s), worst slice ' + worst.toFixed(2) + ' ms, total ' + (performance.now() - t0).toFixed(2) + ' ms, ' + j.res.matches.length + ' matches');
+      log('   find regex VM alone (page thread): ' + n + ' slice(s), worst slice ' + worst.toFixed(2) + ' ms, total ' + (performance.now() - t0).toFixed(2) + ' ms, ' + j.res.matches.length + ' matches');
     })();
     document.querySelector('[aria-label="Regular expression"]').click();
     inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await frame();
@@ -449,7 +449,7 @@
     log('geometry: pre height ' + (pre ? pre.offsetHeight : '?') + ' px vs lines x line-height + 16 = ' + (lines * lh + 16) + ' px; document scrollWidth ' + document.documentElement.scrollWidth + ' vs innerWidth ' + innerWidth);
   }
   // Regression rows (round 4, rulings R3 R4 and the find triage; ?rows=regress). Each check prints ok / BAD, run twice:
-  // with the page's Web Worker and with window.Worker made to throw (the page-thread fallback behind the widened guard).
+  // with the page's Web Worker and with window.Worker made to throw (the page-thread VM fallback).
   async function REGRESS() {
     if (!EP.Find || !EP.Find.openBar) { log('regress rows: skipped (no find part)'); return; }
     var RealW = window.Worker, bad = 0, total = 0;
@@ -461,7 +461,7 @@
     async function until(fn, ms) { for (var t = 0; t < ms; t += 25) { if (fn()) return true; await sleep(25); } return fn(); }
     function esc() { inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }
     var line1 = 'a,'.repeat(300), cheap = []; for (var ci = 0; ci < 200; ci++) cheap.push('a,'.repeat(20));
-    var adv = [line1, line1].concat(cheap, ['let x = rect(1, 2);', 'let y = rect(3, 4);']).join('\n') + '\n';      // two long lines make the page-thread job slower than SYNC_MS, the cheap ones keep it well under the deadline
+    var adv = Array(20).fill(line1).concat(cheap, ['let x = rect(1, 2);', 'let y = rect(3, 4);']).join('\n') + '\n';      // twenty long lines make the page-thread VM job slower than SYNC_MS (a pending Replace all stays pending), the cheap ones keep the worker well under the deadline
     var modes = ['worker', 'no worker'];
     var noteOne = {}, countA = {};
     for (var mi = 0; mi < modes.length; mi++) {
@@ -473,15 +473,15 @@
       var re = el('Regular expression'); if (re.getAttribute('aria-pressed') !== 'true') re.click();
       setQ('rect\\('); await until(function () { return /of 2|2 found/.test(cnt.textContent); }, 1500); countA[mode] = cnt.textContent;
       chk(/of 2|2 found/.test(cnt.textContent), tag + 'ordinary regex finds 2 matches (' + cnt.textContent + ')');
-      // a runaway pattern: cut at the deadline (worker) or refused (page thread); the page never freezes
+      // a runaway pattern: cut at the deadline (worker) or run in the VM in slices (page thread, window.Worker made to throw); the page never freezes
       var gap = 0, last = performance.now(), run = true, mc = new MessageChannel();
       mc.port1.onmessage = function () { var n = performance.now(); gap = Math.max(gap, n - last); last = n; if (run) mc.port2.postMessage(0); }; mc.port2.postMessage(0);      // a message-channel ping: its lateness is main-thread blocking, and unlike a timer it is not throttled in a background tab
-      setQ('.*,.*,.*zq'); await until(function () { return /slow/.test(cnt.textContent); }, 2500); await sleep(100); run = false; mc.port1.close();
-      chk(mode === 'worker' ? cnt.textContent === 'regex too slow: simplify it' : /no Web Worker here/.test(cnt.textContent), tag + 'runaway regex: ' + cnt.textContent + '; longest main-thread stall ' + Math.round(gap) + ' ms');
+      setQ('.*,.*,.*zq'); await until(function () { return mode === 'worker' ? /slow/.test(cnt.textContent) : /No results/.test(cnt.textContent); }, 2500); await sleep(100); run = false; mc.port1.close();
+      chk(mode === 'worker' ? cnt.textContent === 'regex too slow: simplify it' : cnt.textContent === 'No results', tag + 'runaway regex: ' + cnt.textContent + '; longest main-thread stall ' + Math.round(gap) + ' ms');
       chk(gap < 100, tag + 'the page stayed responsive during the runaway search');
       // R4: a Replace all pressed while 'searching' dies with Esc, a seeded reopen and another query
       rep.value = 'ZZ'; rep.dispatchEvent(new Event('input', { bubbles: true }));
-      var slowQ = mode === 'worker' ? '.*,.*,.*' : '.*,.*';        // the page-thread guard refuses three .* runs: use two there so a replace really is pending
+      var slowQ = mode === 'worker' ? '.*,.*,.*' : '(?:.{0,99},){4}';        // the VM takes about 120 ms on this text, over SYNC_MS, so a replace really is pending
       setQ(slowQ + 'zr'); el('Replace all').click(); var pend = cnt.textContent;
       chk(pend === 'searching', tag + 'R4 the Replace all is genuinely pending (' + pend + ')');
       esc(); await sleep(30);
