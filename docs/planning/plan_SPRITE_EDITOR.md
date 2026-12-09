@@ -1121,7 +1121,7 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
      offset when the offset lies on a line from that block's `sprite` line through its closer line, else null.
    - Fixtures that return null: `// sprite(r"""..""", 0);`, `trace(r"""ab""");`, `x.sprite(r"""..""", 0);`,
      `sprite("..", 0);`, an unterminated `sprite(r"""` followed by rows, a block inside `/* ... */`,
-     `load_sprites();`, `fn load_sprites() {`, `card_sprite(r"""..""", 0);`, and a comment `// sprite(` more than
+     `load_sprites();`, `fn load_sprites() {`, `card_sprite(r"""..""", 0);`, `zsprite(r"""..""", 0);`, and a comment `// sprite(` more than
      2 lines above the next `r"""` (null, and no window is built).
    - Layout fixtures, each checked with the equivalence above at every offset:
      - the id on its own line (`""",` then `S_X);`): found on the closer line, null on the id line;
