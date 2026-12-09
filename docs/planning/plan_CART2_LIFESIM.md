@@ -2248,9 +2248,10 @@ can hold paragraphs, lists and code; the staleness notice at the top of `00-inde
 5. `node tools/embed_console_docs.cjs --check "$ROOT"`.
 6. `node console/tests/ide_logic_test.cjs "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js"`
    prints `ide_logic_test: PASS`.
+7. `node console/tests/saves_logic_test.cjs "$ROOT"` prints `saves_logic_test: PASS` (RC 4.B.14).
 
 No private-name gate in this script (1.4). README: the scripts list becomes `render.js`, `audio.js`,
-`ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `app.js`,
+`ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js` (before `app.js`), `app.js`,
 plus the lazy `ide_md.js` and `ide_docs_data.js`, in both places it lists them, and this paragraph (exact text):
 "**Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by
 `node tools/embed_console_docs.cjs` (run it from the repo root). Run it again after editing any guide page and
@@ -2264,7 +2265,7 @@ a static gate of `tools/check_console_web.sh` (reword that line), or the output 
 #### 4.E.13 Constraints
 
 RC 4.B.1 rules stay binding: classic scripts, ASCII, theme tokens in four complete blocks (now ten `--hl-*`
-tokens), no `alert`/`confirm`/`prompt`/`window.open`/downloads, storage only through `store`, nothing widens a
+tokens), no `alert`/`confirm`/`prompt`/`window.open` (the one download is the RC 4.B.14 save-file export), storage only through `store`, nothing widens a
 360 px viewport, the clipboard only in click handlers, the hash switches read once at boot and never changed by
 the page. Keep the RC 4.B.9 behaviours: the 450 ms compile debounce, Ctrl/Cmd+S, the status chip and lines, the
 trap overlay, the hung-compile guard, the keymap button (its card follows 2.13.5: the game keys, Undo/Redo,
@@ -3022,12 +3023,14 @@ override the sections named.
    (`/opt/homebrew/bin/npx`, Node 22 or newer; the user's wrangler login). The Pages project `ember-lang` exists.
    It then checks `https://ember-lang.pages.dev/` (and `https://ember.segfault.site/` once the user has attached
    the custom domain in the dashboard) with the 5.6 items 1, 2, 3, 5 and 7. Commits and pushes still wait for the
-   user; automatic deploys from GitHub Actions start only after the branch is merged and the user has added the
-   repo secrets.
+   user; automatic deploys start when the branch is merged to master (Cloudflare's Git integration, item 6).
 6. **Deploy files (2026-12-08, outside the groups).** New `tools/stage_console_site.sh` (the single staging rule)
-   and `.github/workflows/cloudflare-pages.yml`. The Cloudflare workflow deploys pushes to master and manual runs,
-   with no pull_request trigger. Secrets are scoped to three steps, wrangler is pinned to 4.171.1, the job times
-   out after 15 minutes, and checkout does not persist credentials. `pages.yml` now calls the script. `ci.yml`'s
+   and a Cloudflare deploy workflow. **Superseded the same day:** the user connected the repo to the Pages project
+   through Cloudflare's Git integration, so the workflow (and its token secrets) was dropped before it was
+   committed. Cloudflare now builds with `bash tools/build_pages_site.sh _site` (gate, stage, `_headers`), output
+   `_site`, production branch `master`; pushed branches get preview builds, and a failed build leaves the live site
+   as it was. Manual deploys use `npx wrangler pages deploy` on a staged directory, run outside the repo.
+   `pages.yml` now calls the staging script. `ci.yml`'s
    `console-web-modules` job runs the script as a dry run. In `web/console/README.md` only the Cloudflare bullet
    and the staging sentence were edited. Integration checks that the GitHub Pages bullet's list of staged files
    (and the file list further down) names every staged file, including the `ide_*` files, once E's README edits
