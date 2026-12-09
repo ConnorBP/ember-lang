@@ -1,0 +1,198 @@
+{
+ "source": "console/core/console_abi.cpp:15-20 kPaletteRGBA (ec_palette_rgba); names from console/carts/homefire.ember:21-36 and the plan 2.2 table",
+ "note": "fx_warm_glow marks the indices web/console/render.js:26 bleeds into neighbours when FX is on",
+ "colors": [
+  {
+   "index": 0,
+   "name": "VOID",
+   "hex": "#0b0e14",
+   "rgb": [
+    11,
+    14,
+    20
+   ],
+   "rel_luminance": 0.0044,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 1,
+   "name": "NIGHT",
+   "hex": "#151b27",
+   "rgb": [
+    21,
+    27,
+    39
+   ],
+   "rel_luminance": 0.0109,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 2,
+   "name": "DUSK",
+   "hex": "#212a3a",
+   "rgb": [
+    33,
+    42,
+    58
+   ],
+   "rel_luminance": 0.0228,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 3,
+   "name": "SLATE",
+   "hex": "#323e53",
+   "rgb": [
+    50,
+    62,
+    83
+   ],
+   "rel_luminance": 0.0475,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 4,
+   "name": "STEEL",
+   "hex": "#4b5a70",
+   "rgb": [
+    75,
+    90,
+    112
+   ],
+   "rel_luminance": 0.0998,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 5,
+   "name": "FOG",
+   "hex": "#71819a",
+   "rgb": [
+    113,
+    129,
+    154
+   ],
+   "rel_luminance": 0.2154,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 6,
+   "name": "MIST",
+   "hex": "#a5b2c4",
+   "rgb": [
+    165,
+    178,
+    196
+   ],
+   "rel_luminance": 0.4383,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 7,
+   "name": "FROST",
+   "hex": "#dde5ee",
+   "rgb": [
+    221,
+    229,
+    238
+   ],
+   "rel_luminance": 0.7758,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 8,
+   "name": "CINDER",
+   "hex": "#3e1316",
+   "rgb": [
+    62,
+    19,
+    22
+   ],
+   "rel_luminance": 0.0155,
+   "fx_warm_glow": false
+  },
+  {
+   "index": 9,
+   "name": "EMBER",
+   "hex": "#8e1d19",
+   "rgb": [
+    142,
+    29,
+    25
+   ],
+   "rel_luminance": 0.067,
+   "fx_warm_glow": true
+  },
+  {
+   "index": 10,
+   "name": "FLAME",
+   "hex": "#d4401c",
+   "rgb": [
+    212,
+    64,
+    28
+   ],
+   "rel_luminance": 0.1775,
+   "fx_warm_glow": true
+  },
+  {
+   "index": 11,
+   "name": "BLAZE",
+   "hex": "#f47b1b",
+   "rgb": [
+    244,
+    123,
+    27
+   ],
+   "rel_luminance": 0.3348,
+   "fx_warm_glow": true
+  },
+  {
+   "index": 12,
+   "name": "AMBER",
+   "hex": "#ffb53d",
+   "rgb": [
+    255,
+    181,
+    61
+   ],
+   "rel_luminance": 0.5464,
+   "fx_warm_glow": true
+  },
+  {
+   "index": 13,
+   "name": "GLOW",
+   "hex": "#ffe38b",
+   "rgb": [
+    255,
+    227,
+    139
+   ],
+   "rel_luminance": 0.7806,
+   "fx_warm_glow": true
+  },
+  {
+   "index": 14,
+   "name": "SPARK",
+   "hex": "#fff8e7",
+   "rgb": [
+    255,
+    248,
+    231
+   ],
+   "rel_luminance": 0.9416,
+   "fx_warm_glow": true
+  },
+  {
+   "index": 15,
+   "name": "TIDE",
+   "hex": "#4b9bc9",
+   "rgb": [
+    75,
+    155,
+    201
+   ],
+   "rel_luminance": 0.2916,
+   "fx_warm_glow": false
+  }
+ ]
+}

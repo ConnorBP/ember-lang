@@ -1,0 +1,6 @@
+$ build/console_run console/carts/last_ember.ember --ticks 3200 --input std --dump 3200 --out tools/display/frames/tmp/tmpgkespnbe --quiet --watch g_mode,g_heat,g_flash,g_hflash,g_inv,g_score
+load rc=0 build=1 entry_units=1399
+dump t=3200 fnv=9ad78165
+watch t3200 g_mode=1 g_heat=1 g_flash=0 g_hflash=2 g_inv=48 g_score=262
+ticks=3200 max_units=65667 avg_units=45627 audio=128 saves0=779 fnv=9ad78165
+index histogram: 0:65 2:2301 3:3702 4:85 5:61 6:126 7:29 8:16531 9:1 10:2 11:12 12:16 13:6 14:2 15:101
