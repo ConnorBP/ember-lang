@@ -9,7 +9,7 @@ Static files only. From the repo root:
 
     python3 -m http.server 8765 -d web/console
 
-then open http://127.0.0.1:8765/ . Debug switches (read once at load, so reload after changing the hash):
+then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.1:8765/` and `http://localhost:8765/` (or two ports) keep separate saves; use the Saves panel to move them. Debug switches (read once at load, so reload after changing the hash):
 
 | hash | effect |
 |---|---|
@@ -18,12 +18,32 @@ then open http://127.0.0.1:8765/ . Debug switches (read once at load, so reload 
 | `#no-webgl` | force the Canvas2D renderer |
 | `#nostore` | behave as if localStorage were unavailable (in-memory only) |
 
+Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
+
 ## Carts and saves
 
 The page ships three carts: LAST EMBER, the HOMEFIRE life-sim and a small hello cart. Each cart has 64 save slots
 (int32, `save(slot, v)` / `load(slot)`), stored per cart in localStorage under `ember-pocket:v1:saves:<cart>`.
 A module built before the 64-slot change (no `ec_save_count` export) keeps 8 slots; the page then writes only those
 and never shrinks a longer stored array.
+
+The Saves panel (toolbar > Saves) exports every cart's slots to `ember-pocket-saves-<date>-<time>.json` and imports
+such a file. You tick which carts it replaces. It asks before replacing saves or restarting the running cart.
+**Put back previous saves** swaps back the last import, clear or put-back. **Clear (cart) saves** empties the
+running cart. **Copy or paste save text** is the same file as text. **Ask the browser to keep saves** calls
+`navigator.storage.persist()`. Keys: `saves:<cart>`, `saves-prev` and `saves-stamp:<cart>` (the stale-tab guard).
+Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves_logic_test.cjs` (run by
+`tools/check_console_web.sh`).
+
+**Saves seem gone?** They are most likely still at the address where you played. Open that address (the same host
+name and port) and export from there. If it serves an older page without the Saves panel, open the browser's
+developer console there, run the line below (the guide has it too: Docs panel, section 8, "Saves seem gone?"),
+and paste the result into **Import pasted text** at the new address. Do not press anything in HOMEFIRE at the old
+address first: if it cannot read the save, A on the title starts a new home and overwrites it.
+
+```
+copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
+```
 
 ## Rebuild the modules
 
@@ -46,7 +66,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `app.js`,
+  today that is `index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
   the lazy `ide_md.js` and `ide_docs_data.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -91,7 +111,7 @@ renderer with a CSS scanline overlay is used. Sound needs a first tap or key pre
 
 ## Files
 
-`index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `app.js`,
+`index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
 plus the lazy `ide_md.js` and `ide_docs_data.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by

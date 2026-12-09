@@ -277,13 +277,32 @@ every few ticks, as LAST EMBER's `tick_seq()` does.
 - `rnd(n)` returns 0 to `n - 1`. At every cold start the generator is seeded from the page, so each run
   differs; `seed(s)` makes it repeat. A hot swap keeps the generator's state.
 - `frame()` counts ticks since the last cold start (60 per second). Use `frame() % 30 < 15` for a blink.
-- `save(slot, v)` and `load(slot)` give you 64 integer slots (0..63), kept in the browser (localStorage) per
-  cart, so they survive reloads and edits. Small games keep a **best score in slot 0**: read it with
+- `save(slot, v)` and `load(slot)` give you 64 integer slots (0..63), kept per cart in this browser at this page
+  address, so they survive reloads, edits and cart switches. Small games keep a **best score in slot 0**: read it with
   `g_hi = load(0);` in `@entry` and write it with `save(0, g_hi);` when you beat it (LAST EMBER does this).
   Bigger games pack their whole state across the slots: HOMEFIRE puts a magic and version word in slot 0,
   the house in slots 1..37 and a checksum of slots 0..37 in slot 63, reserves slots 38..47 for its next
   version and leaves slots 48..62 free for remixes (see section 13). Without browser storage the saves last
-  for the session.
+  for the session, and the Saves panel says so.
+- **Saves belong to one address.** Browsers keep page data per address (scheme, host and port), so another port on
+  localhost, `127.0.0.1` instead of `localhost`, a preview link and the published site each start with no saves.
+  To move them, open **Saves** in the toolbar: **Export save file** at the old address, **Import save file** at the
+  new one. Import lists the carts it would replace (untick any you want to keep), then restarts the running cart so
+  its `@entry` reads the new slots; play since that cart's last save is lost. **Put back previous saves** swaps back
+  what the last import or clear replaced. The **Clear saves** button (it names the running cart) empties that
+  cart's slots. Close or reload other tabs of the page before importing, or they may write their old saves back.
+- **No downloads or file picker** (some framed copies of the page): open **Copy or paste save text**. **Copy save
+  text** copies the same save file as text, and **Import pasted text** reads it at the other address.
+- **Ask the browser to keep saves** asks the browser not to clear this page's data when disk space runs low. It
+  does not move saves between addresses, and clearing the site's data in the browser still removes them.
+- **Saves seem gone?** They are most likely still at the address where you played. Open that address (the same
+  host name and port) and export them. If it shows an older page without the Saves panel, open the browser's
+  developer console there, run the line below, and paste the result into **Import pasted text** at the new address.
+  Do this before you press anything in the game there.
+
+```
+copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
+```
 
 ## 9. Limits and traps
 
@@ -501,10 +520,20 @@ ignored rather than misread. A new furniture kind does not need a bump, because 
 **Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
 best score, a counter) uses slots 48..62. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
 overwrites it at its next autosave, and if the page reloads before that, the house save is unreadable and a
-new home starts. Leave 38..47 alone: they belong to the next version of HOMEFIRE.
+new home starts. Leave 38..47 alone: they belong to the next version of HOMEFIRE. A save file carries all 64 slots,
+so your slots 48..62 travel with the house.
+
+**Saving and save files.** HOMEFIRE saves every in-game hour (12 seconds at normal speed), when Wick sleeps, when
+you leave DESIGN mode, and when you buy, sell, extend or finish a goal. Play since the last of these is not in the
+slots, so it is not in an exported file, and an import that restarts the cart loses it: export just after one. If
+you edit a slot value in a save file by hand, the checksum in slot 63 no longer matches, and HOMEFIRE starts a new
+home. The import message then shows `HOMEFIRE said: save: not readable, starting a new home`; use **Put back
+previous saves** to undo it. Before you bump `HF_VERSION` in a remix, export a save file: the new version ignores
+the old save.
 
 **Renaming the cart.** Saves are kept per cart, so renaming the cart orphans its saves: the renamed cart
-starts a new home.
+starts a new home. To carry the house over, export a save file, change only the cart's `id` in the file to the new
+name (leave the slot values alone), and import it.
 
 Ideas: a recoloured Wick, a longer day (`MIN_TICKS` 24), cheaper furniture, or a new rug that Wick can walk
 over (set its `K_FLAT` entry to 1).
