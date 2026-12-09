@@ -4,7 +4,8 @@
 // into a home. His head flame is his mood.
 //
 // Controls (LIVE): d-pad moves the tile cursor, A acts on what is under it, B cancels, START pauses,
-// SELECT switches to DESIGN mode. Keys: arrows, Z (A), X (B), Enter (START), Shift (SELECT).
+// SELECT switches to DESIGN mode. Keys: arrows, Z (A), X (B), Enter (START), Shift (SELECT). While Wick sleeps
+// at night he dreams: the dream opens by itself if you are playing, or A on him (or his bed) opens it.
 // Controls (DESIGN, the clock is paused): A picks up the item under the cursor or places the held one, B opens the
 // catalogue (or puts the held item back), SELECT turns the held item (or goes back to LIVE), START opens the HOUSE
 // menu (or sells the held item). Hold UP or LEFT at the room's edge to reach the back walls.
@@ -13,7 +14,7 @@
 //   * Recolour Wick: fill in tint_wick() with pal(...) lines. pal(BLAZE, TIDE); pal(AMBER, MIST) gives a
 //     blue flame.
 //   * Redraw a sprite or add furniture: draw one sprite, add one entry to each K_ table, one case in
-//     item_name(), and a card in the catalogue. Kinds 22..31 and sprite slots 55..63 are free.
+//     item_name(), and a card in the catalogue. Kinds 22..31 and sprite slots 55..60 are free.
 //   * Tune the life: DECAY, MIN_TICKS, WICK_LIGHT, pal_dark(), the whittle zones, prices, the letter goals.
 
 // ---- palette ----
@@ -100,6 +101,9 @@ const S_I_ZZZ: i64 = 51;   // 5x5
 const S_I_LETTER: i64 = 52;   // 5x5
 const S_CURSOR: i64 = 53;   // 18x10
 const S_CURSOR_DOT: i64 = 54;   // 18x10
+const S_D_STAR: i64 = 61;   // 7x7, a falling dream star (a big one is drawn at double size)
+const S_D_SHEEP0: i64 = 62;   // 12x9, a sleepy sheep, walk frame A
+const S_D_SHEEP1: i64 = 63;   // 12x9, walk frame B
 
 // ---- tuning ----
 // Ticks per game minute at 1x (1 game hour = 12 s).
@@ -158,8 +162,38 @@ const SELL_PCT: i64 = 60;
 const MOOD_PCT: i64[4] = [125, 100, 75, 50];
 const TR_PAY: i64[4] = [2, 6, 12, 20];
 const TR_XP: i64[4] = [1, 2, 3, 5];
-// Jingles for the step sequencer: notes in Hz, 0 ends one. Trinket 0, level up 5, goal 12, music box tune 16.
-const JING: i64[32] = [523, 659, 784, 1047, 0, 392, 523, 659, 784, 1047, 1319, 0, 659, 880, 1175, 0, 659, 784, 880, 784, 659, 523, 587, 659, 784, 659, 587, 523, 0, 0, 0, 0];
+// Jingles for the step sequencer: notes in Hz, 0 ends one. Trinket 0, level up 5, goal 12, music box tune 16, dream 29.
+const JING: i64[32] = [523, 659, 784, 1047, 0, 392, 523, 659, 784, 1047, 1319, 0, 659, 880, 1175, 0, 659, 784, 880, 784, 659, 523, 587, 659, 784, 659, 587, 523, 0, 1319, 784, 0];
+
+// The dream (DREAM_ON 0 turns it off): once a night, after DREAM_AFTER game minutes of night sleep (20:00 to
+// 05:00), it opens by itself if a button was pressed in the last DREAM_SEEN ticks, else A on Wick opens it. The
+// title card waits DREAM_WAIT ticks for A; a round lasts DREAM_TICKS (30 s); after it the night runs at DREAM_DAWN.
+const DREAM_ON: i64 = 1;
+const DREAM_TICKS: i64 = 1800;
+const DREAM_AFTER: i64 = 10;
+const DREAM_DAWN: i64 = 12;
+const DREAM_SEEN: i64 = 300;
+const DREAM_WAIT: i64 = 600;
+// A star falls STAR_FALL 1/16 px per tick and a new one comes every STAR_GAP ticks (at the start, at the end).
+const STAR_FALL: i64[2] = [10, 20];
+const STAR_GAP: i64[2] = [40, 22];
+// Beads for a dream: points x mood% / DREAM_DIV, at most DREAM_MAX; xp: points / 5; both x2 on a STARFALL night;
+// +5 xp for a new best.
+const DREAM_DIV: i64 = 200;
+const DREAM_MAX: i64 = 40;
+// Work ranks: merit per shift by his mood when he leaves (BRIGHT, STEADY, FLICKERY, DIM), merit to rise from
+// each rank, extra pay per shift at each rank (before the mood multiplier), xp for a promotion.
+const RANK_MERIT: i64[4] = [2, 1, 0, 0];
+const RANK_PTS: i64[5] = [3, 5, 7, 9, 0];
+const RANK_PAY: i64[5] = [0, 10, 20, 35, 50];
+const RANK_XP: i64 = 30;
+// Events: the market price in percent (keep it above SELL_PCT), the firefly's gift, the COZY target while it rains.
+const MARKET_PCT: i64 = 80;
+const FLY_BEADS: i64 = 15;
+const FLY_JOY: i64 = 1500;
+const RAIN_COZY: i64 = 1000;
+// The extension block of the save (slots 38..47; spec 2.9.1).
+const HX_MAGIC: i64 = 1213726721;
 
 // ---- verbs (what Wick can do) ----
 const V_SLEEP: i64 = 1;
@@ -438,7 +472,49 @@ global sty_sel: i64 = 0;
 global sty_old: i64 = 0;
 global sty_wall: i64 = 0;
 global hs_sel: i64 = 0;
-global w_xs: i64[3] = [0, 0, 0];
+// x-ray probes: 3 on his head row, 3 on his waist row (x, y, his real colour there)
+global w_pqx: i64[6] = [0, 0, 0, 0, 0, 0];
+global w_pqy: i64[6] = [0, 0, 0, 0, 0, 0];
+global w_pqc: i64[6] = [0, 0, 0, 0, 0, 0];
+// x-ray hold: while he walks (mid-step or with tiles left on his path) the shape stays up XRAY_HOLD - 1 ticks after a
+// cover ends (never once he stands), so a 1 px gap between two items does not blink him; he moves 1 px every
+// STEP / 8 ticks, so a 2 px gap lasts 4 to 6 ticks
+global w_hold: i64 = 0;
+const XRAY_HOLD: i64 = 6;
+
+// ---- state: the dream (g_panel 10), work ranks, events, the last save ----
+global dr_ph: i64 = 0;
+global dr_t: i64 = 0;
+global dr_left: i64 = 0;
+global dr_x: i64 = 1200;
+global dr_hop: i64 = 0;
+global dr_stun: i64 = 0;
+global dr_pts: i64 = 0;
+global dr_sheep: i64 = 0;
+global dr_gap: i64 = 0;
+global dr_best: i64 = 0;
+global dr_last: i64 = 0;
+global dr_new: i64 = 0;
+global dr_pay: i64 = 0;
+global dr_xp: i64 = 0;
+global dr_deep: i64 = 0;
+global dr_play: i64 = 0;
+global st_x: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global st_y: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global st_v: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global st_k: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global sp_x: i64 = 0;
+global sp_d: i64 = 0;
+global sp_t: i64 = 0;
+global sp_ok: i64 = 0;
+global fx_x: i64 = 0;
+global fx_y: i64 = 0;
+global fx_t: i64 = 0;
+global g_rank: i64 = 0;
+global g_merit: i64 = 0;
+global w_wmood: i64 = 1;
+global g_ev: i64 = 0;
+global g_svt: i64 = -1000;
 
 // ---- sprites (split over several functions; each stays well under the 32 KB literal limit) ----
 fn load_sprites_room() {
@@ -1363,11 +1439,46 @@ abcba
     """, S_CURSOR_DOT);
 }
 
+fn load_sprites_dream() {
+  sprite(r"""
+...c...
+...d...
+..ddd..
+cddeddc
+..ddd..
+...d...
+...c...
+    """, S_D_STAR);
+  sprite(r"""
+..66776..ff.
+.6777777644.
+677777776444
+777777776404
+677777776444
+.6777777664.
+..66666666..
+..4.4..4.4..
+..4.4..4.4..
+    """, S_D_SHEEP0);
+  sprite(r"""
+..66776..ff.
+.6777777644.
+677777776444
+777777776404
+677777776444
+.6777777664.
+..66666666..
+...44...44..
+...44...44..
+    """, S_D_SHEEP1);
+}
+
 fn load_sprites() {
   load_sprites_room();
   load_sprites_items();
   load_sprites_wick();
   load_sprites_ui();
+  load_sprites_dream();
 }
 
 // ---- text tables (the console has no strings: each is a switch of text() calls) ----
@@ -1506,7 +1617,7 @@ fn toast_text(id: i64, v: i64) -> i64 {
     case 23: return text("NO ROOM");
     case 24: return text("DOORWAY");
     case 25: return text("BLOCKS THE WAY");
-    case 26: return text("NEEDS A WALL");
+    case 26: return text("BACK TO A WALL");
     case 27: return text("ONE PLANTER");
     case 28: return text("HOUSE IS FULL");
     case 29: return text("WALLS ARE FULL");
@@ -1529,6 +1640,15 @@ fn toast_text(id: i64, v: i64) -> i64 {
     case 46: return text("ALL THREE DONE: +30 BEADS");
     case 47: return text("A NEW LETTER: START > LETTER");
     case 48: text("+"); num(v); return text(" BERRIES");
+    case 49: return text("SAVED! IT SAVES BY ITSELF TOO");
+    case 50: return text("MARKET DAY: ITEMS 20% OFF");
+    case 51: return text("RAIN TODAY: EXTRA COZY INDOORS");
+    case 52: return text("STARFALL TONIGHT: DREAMS PAY X2");
+    case 53: return text("A FIREFLY CAME TO VISIT");
+    case 54: return text("THE FIREFLY LEFT A GIFT");
+    case 55: return text("HAPPY SHIFTS EARN PROMOTIONS");
+    case 56: text("PROMOTED: "); rank_name(v); return text("!");
+    case 57: text("GOOD SHIFT! PROMOTION "); num(g_merit); text("/"); return num(RANK_PTS[g_rank]);
     default: return 0;
   }
   return 0;
@@ -1847,6 +1967,7 @@ fn cozy_target() -> i64 {
   let mut t: i64 = 1000 + COZY_PER_POINT * min_i64(g_cozy_pts, COZY_FULL);
   if (g_night == 2 && (lmap[cell(w_tx, w_ty)] as i64) >= 2) { t += 1000; }
   if (need[3] < 2500) { t -= 2000; }
+  if ((g_ev & 8) != 0) { t += RAIN_COZY; }
   return clamp_i64(t, 0, 10000);
 }
 
@@ -1933,7 +2054,8 @@ fn minute_step() {
   activity_step();
   if (g_min % 60 == 0) { garden_hour(); }
   if (g_min == 420) { new_letter(); }
-  else if (g_min == 1140 && need[4] > 6000) { goal_event(15); }
+  else if (g_min == 1140) { if (need[4] > 6000) { goal_event(15); } if ((g_ev & 2) != 0) { toast(52, AMBER, 0); } }
+  else if ((g_ev & 4) != 0 && (g_min == 1080 || g_min == 1200)) { fly_hour(); }
 }
 
 // Game minutes pass only while no panel is open. Sleeping at night or working runs the clock fast, until a
@@ -1941,7 +2063,7 @@ fn minute_step() {
 fn clock_tick() {
   let mut mpt: i64 = MIN_TICKS / g_speed;
   let fast: bool = (w_state == 3 && (w_act == V_SLEEP || (w_act == V_FNAP && w_nn != 0))) || w_state == 4;
-  if (fast && g_tick - g_lastbtn >= 180) { mpt = max_i64(1, MIN_TICKS / SLEEP_SPEED); }
+  if (fast && g_tick - g_lastbtn >= 180) { mpt = max_i64(1, MIN_TICKS / (dr_deep != 0 && w_state == 3 ? DREAM_DAWN : SLEEP_SPEED)); }
   g_mt += 1;
   if (g_mt >= mpt) { g_mt = 0; minute_step(); }
 }
@@ -2034,7 +2156,7 @@ fn order_blocked(obj: i64, v: i64) -> bool {
 fn end_action() {
   let was_stove: bool = w_obj >= 0 && w_act == V_COOK;
   action_goal();
-  w_ran = 0;
+  w_ran = 0; dr_deep = 0;
   w_act = 0; w_obj = -1; w_seat = 0; w_auto = 0; w_min = 0; w_tt = 0;
   if (q_v == 0) { w_ord = 0; }
   for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
@@ -2271,6 +2393,7 @@ fn activity_step() {
   if (v == V_WAVE) { return; }
   if (hunger_stop(v)) { return; }
   w_ran += 1;
+  if (w_ran == DREAM_AFTER && dream_ready()) { if (g_mode == 1 && g_tick - g_lastbtn < DREAM_SEEN) { dream_open(); } else { jingle(29); } }
   w_min -= 1;
   let mut done: bool = w_min <= 0;
   if (v == V_TUNE && sq_p < 0 && sq_qn == 0 && g_min % 3 == 0) { jingle(16); }
@@ -2658,16 +2781,39 @@ fn draw_wick(sil: bool) {
     wick_body(px, py, bob);
     draw_keep(px, py, bob);
     palreset();
-    // what his body looks like now: if furniture drawn later paints over these pixels he is hidden
-    w_xs[0] = pget(px - 2, py - 4); w_xs[1] = pget(px, py - 4); w_xs[2] = pget(px + 2, py - 4);
   }
   wick_flame(px, py, bob);
 }
 
-fn wick_covered() -> bool {
+// The x-ray: six probe pixels sit on his body, three on the HEAD row (row 8 above his feet, 7 when he sits, 6 when he
+// sleeps, one pixel closer in) and three on the WAIST row (row 4 above his feet). Right after he is drawn (keepsakes and
+// flame included) each probe's real pixel is remembered and painted SPARK. Furniture drawn later that reaches a probe
+// paints over the SPARK; one that does not leaves it. SPARK is the only colour no furniture sprite or remap draws
+// except a single hearth pixel (and the stage 13 crop's sparks), so a probe that is no longer SPARK has been covered,
+// whatever colour the furniture is, and Wick's own bob, scarf and charm cannot fake it. wick_unarm() puts his real
+// pixels back on every probe still SPARK, so the marker never reaches the screen.
+fn xray_y() -> i64 { let p: i64 = wick_pose(); return wick_y() - (p == 3 ? 6 : (p == 2 ? 7 : 8)); }
+fn xray_dx() -> i64 { return wick_pose() == 3 ? 1 : 2; }
+
+fn wick_arm() {
   let px: i64 = wick_x();
-  let py: i64 = wick_y() - 4;
-  return pget(px - 2, py) != w_xs[0] || pget(px, py) != w_xs[1] || pget(px + 2, py) != w_xs[2];
+  let xy: i64 = xray_y(); let xd: i64 = xray_dx();
+  let wy: i64 = wick_y() - 4;
+  w_pqx[0] = px - xd; w_pqx[1] = px; w_pqx[2] = px + xd; w_pqx[3] = px - 2; w_pqx[4] = px; w_pqx[5] = px + 2;
+  for (let mut k: i64 = 0; k < 6; k += 1) {
+    w_pqy[k] = k < 3 ? xy : wy;
+    w_pqc[k] = pget(w_pqx[k], w_pqy[k]);
+  }
+  for (let mut k: i64 = 0; k < 6; k += 1) { pset(w_pqx[k], w_pqy[k], SPARK); }
+}
+
+// true when furniture drawn after him reached a probe; every untouched probe gets his real pixel back
+fn wick_unarm() -> bool {
+  let mut hit: bool = false;
+  for (let mut k: i64 = 0; k < 6; k += 1) {
+    if (pget(w_pqx[k], w_pqy[k]) == SPARK) { pset(w_pqx[k], w_pqy[k], w_pqc[k]); } else { hit = true; }
+  }
+  return hit;
 }
 
 fn emote_spr(e: i64) -> i64 {
@@ -2805,15 +2951,20 @@ fn draw_objects(dn: i64, show_wick: bool) {
   calc_wslot();
   let mut drawn: bool = !show_wick;
   for (let mut j: i64 = 0; j < n_order; j += 1) {
-    if (!drawn && j == w_slot) { lit_reset(); draw_wick(false); drawn = true; }
+    if (!drawn && j == w_slot) { lit_reset(); draw_wick(false); if (g_coal == 0) { wick_arm(); } drawn = true; }
     draw_object(order[j] as i64, dn);
   }
   lit_reset();
-  if (!drawn) { draw_wick(false); }
+  if (!drawn) { draw_wick(false); if (g_coal == 0) { wick_arm(); } }
   w_hidden = 0;
+  if (!show_wick || g_coal != 0) { w_hold = 0; }
   if (show_wick && g_coal == 0) {
-    // seen through furniture: if furniture drawn after him painted over his body, show a see-through shape
-    if (wick_covered()) {
+    // seen through furniture: if furniture drawn after him painted over his body, show a see-through shape (held
+    // for a few ticks while he walks, w_hold)
+    if (wick_unarm()) { w_hold = XRAY_HOLD; }
+    else if ((w_p != 0 || path_i < path_n) && w_hold > 0) { w_hold -= 1; }
+    else { w_hold = 0; }
+    if (w_hold > 0) {
       w_hidden = 1;
       draw_wick(true);
     }
@@ -2848,7 +2999,7 @@ fn draw_pointer() {
 fn draw_room(show_cursor: bool, show_wick: bool) {
   let dn: i64 = g_mode == 2 ? 0 : g_night;
   refresh_light();
-  if (dn == 2) { draw_stars(); }
+  if ((g_ev & 8) != 0) { draw_rain(); } else if (dn == 2) { draw_stars(); if ((g_ev & 2) != 0) { draw_shoot(); } }
   draw_slab(dn);
   draw_floor();
   draw_walls(dn);
@@ -2858,7 +3009,7 @@ fn draw_room(show_cursor: bool, show_wick: bool) {
   if (g_mode != 2) { draw_particles(true); }
   draw_objects(dn, show_wick && w_state != 4);
   if (on_floor) { draw_pointer(); }
-  if (g_mode != 2) { draw_emote(); draw_zzz(); draw_particles(false); } else { draw_design_marks(); }
+  if (g_mode != 2) { draw_emote(); draw_zzz(); draw_particles(false); if ((g_ev & 4) != 0 && g_mode == 1 && g_min >= 1080 && g_min < 1200) { draw_firefly(); } } else { draw_design_marks(); }
 }
 // ---- design mode: the cursor, picking up, placing, turning, selling, the catalogue, styles, extensions ----
 // A placed item that is picked up stays in ob_* (or wall_*) at its old spot while it is held; rebuild() skips it
@@ -3311,7 +3462,7 @@ fn refuse(id: i64, v: i64) { ts_n = 0; toast(id, FLAME, v); ts_ref = 1; snd_buzz
 fn buy_card() {
   let k: i64 = card_kind(cat_tab, cat_sel);
   if (k < 0) { return; }
-  let price: i64 = kind_price(k);
+  let price: i64 = buy_price(k);
   if (g_level < kind_level(k)) { refuse(30, kind_level(k)); return; }
   if (g_beads < price) { refuse(11, 0); return; }
   if (k >= 100) { if (wall_n >= WALL_CAP[g_house]) { refuse(29, 0); return; } }
@@ -3492,7 +3643,7 @@ fn on_wick() -> bool {
 
 fn hint_name(shadow: bool) {
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
-  if (on_wick() && (g_coal != 0 || !at_door())) { text("WICK  "); if (g_coal != 0) { text("A:RELIGHT"); } else { text(w_state == 3 ? "ASLEEP" : "A:CHEER"); } return; }
+  if (on_wick() && (g_coal != 0 || !at_door())) { text("WICK  "); if (g_coal != 0) { text("A:RELIGHT"); } else { text(w_state != 3 ? "A:CHEER" : (dream_ready() ? "A:DREAM" : "ASLEEP")); } return; }
   if (o >= 0) { item_name(ob_k[o]); if (K_MENU[ob_k[o]] != 0) { text("  A:USE"); } return; }
   if (at_door()) { text("DOOR  A:USE"); return; }
   text("FLOOR  A:WALK");
@@ -3511,6 +3662,7 @@ fn draw_message() {
   if (ts_n > 0) { draw_toast_line(126); return; }
   if (g_panel == 4 || g_panel == 5 || g_panel == 6 || g_panel == 7 || g_panel == 8) { return; }
   if (w_state == 4) { color(VOID); cursor(centre_x(59) + 1, 127); text("WICK IS AT WORK"); color(AMBER); cursor(centre_x(59), 126); text("WICK IS AT WORK"); return; }
+  if (g_panel != 10 && dream_ready() && !on_wick()) { color(VOID); cursor(31, 127); text("A ON WICK: JOIN HIS DREAM"); color(AMBER); cursor(30, 126); text("A ON WICK: JOIN HIS DREAM"); return; }
   color(VOID); cursor(3, 127); hint_name(true);
   color(FOG); cursor(2, 126); hint_name(false);
   if (g_beads >= 15) {
@@ -3557,23 +3709,29 @@ fn draw_menu() {
 }
 
 fn draw_pause() {
-  panel_box(30, 30, 100, 84);
-  color(AMBER); cursor(36, 34); text("PAUSED");
-  for (let mut r: i64 = 0; r < 5; r += 1) {
-    let y: i64 = 44 + r * 8;
+  panel_box(30, 20, 100, 104);
+  color(AMBER); cursor(36, 23); text("PAUSED");
+  for (let mut r: i64 = 0; r < 6; r += 1) {
+    let y: i64 = 32 + r * 8;
     color(menu_sel == r ? AMBER : VOID); cursor(36, y); text(">");
     color(menu_sel == r ? FROST : FOG); cursor(44, y);
     if (r == 0) { text("RESUME"); }
     else if (r == 1) { text("LETTER"); if (g_goals != 7) { spr(S_I_LETTER, 80, y, 0); } }
     else if (r == 2) { text("SPEED "); num(g_speed); text("X"); }
     else if (r == 3) { text("HELP"); }
+    else if (r == 4) { if (g_tick - g_svt < 90) { color(GLOW); text("SAVED!"); } else { text("SAVE NOW"); } }
     else { text("START OVER"); }
   }
-  color(VOID); rect(31, 85, 98, 24);
-  color(FOG); cursor(36, 88); text("HEARTH LEVEL "); color(FROST); num(g_level);
-  if (g_level < 8) { color(FOG); cursor(36, 96); text("XP "); color(FROST); num(g_xp); color(FOG); text("/"); num(LEVEL_XP[g_level]); }
-  else { color(GLOW); cursor(36, 96); text("KEEPER OF THE HOMEFIRE"); }
-  color(FOG); cursor(36, 103); text("PANTRY "); color(FROST); num(g_berries); color(FOG); text(" BERRIES");
+  color(VOID); rect(31, 80, 98, 42);
+  color(FOG); cursor(36, 82); text("HEARTH LEVEL "); color(FROST); num(g_level);
+  if (g_level < 8) { color(FOG); cursor(36, 88); text("XP "); color(FROST); num(g_xp); color(FOG); text("/"); num(LEVEL_XP[g_level]); }
+  else { color(GLOW); cursor(36, 88); text("KEEPER OF THE HOMEFIRE"); }
+  color(FOG); cursor(36, 94); text("JOB "); color(FROST); rank_name(g_rank);
+  if (g_rank < 4) { color(FOG); text(" "); num(g_merit); text("/"); num(RANK_PTS[g_rank]); }
+  color(FOG); cursor(36, 100); text("PANTRY "); color(FROST); num(g_berries); color(FOG); text(" BERRIES");
+  draw_next_event(106);
+  let s: i64 = load(1);
+  color(STEEL); cursor(36, 112); text("RESUMES DAY "); num(s & 65535); text(" "); numz((s >> 16) & 31, 2); text(":00");
 }
 
 // ---- input ----
@@ -3658,7 +3816,7 @@ fn walk_here() {
 
 fn live_action() {
   if (g_coal != 0) { relight(); return; }
-  if (on_wick() && !at_door()) { if (w_state == 3) { toast(12, FOG, 0); snd_pop(); } else { cheer(); } return; }
+  if (on_wick() && !at_door()) { if (w_state != 3) { cheer(); } else if (dream_ready()) { dream_open(); } else { toast(12, FOG, 0); snd_pop(); } return; }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (o >= 0) { open_menu(o); return; }
   if (at_door()) { open_door_menu(); return; }
@@ -3700,13 +3858,14 @@ fn menu_input() {
 
 fn pause_input() {
   let d: i64 = read_dir();
-  if (d == UP) { menu_sel = (menu_sel + 4) % 5; snd_cursor(); }
-  else if (d == DOWN) { menu_sel = (menu_sel + 1) % 5; snd_cursor(); }
+  if (d == UP) { menu_sel = (menu_sel + 5) % 6; snd_cursor(); }
+  else if (d == DOWN) { menu_sel = (menu_sel + 1) % 6; snd_cursor(); }
   if (btnp(BTN_A)) {
     if (menu_sel == 0) { g_panel = 0; snd_cursor(); }
     else if (menu_sel == 1) { open_letter(); }
     else if (menu_sel == 2) { g_speed = 3 - g_speed; snd_cursor(); }
     else if (menu_sel == 3) { g_panel = 8; snd_open(); }
+    else if (menu_sel == 4) { g_svp = 2; g_svt = g_tick; toast_drop(49); toast(49, FROST, 0); snd_ok(); }
     else { ask_confirm(0, 6, 0); }
   }
   if (btnp(BTN_B) || btnp(START)) { g_panel = 0; snd_cursor(); }
@@ -3730,6 +3889,7 @@ fn tick_live() {
   else if (g_panel == 5) { letter_input(); }
   else if (g_panel == 7) { confirm_input(); }
   else if (g_panel == 8) { help_input(); }
+  else if (g_panel == 10) { tick_dream(); }
   if (g_panel == 0 || g_panel == 1) { wick_tick(); }
   if (g_panel == 0) { clock_tick(); tut_tick(); }
   if (g_panel == 0 || g_panel == 1) { pt_tick(); }
@@ -3738,6 +3898,7 @@ fn tick_live() {
 }
 
 fn draw_live() {
+  if (g_panel == 10 && dr_ph >= 2 && dr_ph <= 5) { draw_dream(); return; }
   draw_sky(g_night);
   draw_room(true, true);
   draw_hud();
@@ -3747,6 +3908,7 @@ fn draw_live() {
   else if (g_panel == 6) { draw_pause(); }
   else if (g_panel == 7) { draw_confirm(); }
   else if (g_panel == 8) { draw_help(); }
+  else if (g_panel == 10) { eyelids(dr_ph == 1 ? dr_t : 24 - dr_t); }
 }
 
 // ---- title ----
@@ -3780,7 +3942,7 @@ fn draw_title() {
   if (g_panel == 7) { draw_confirm(); }
 }
 
-// ---- saves (layout version 1; spec 2.9). Slots 38..47 are reserved, 48..62 are free for remixes. ----
+// ---- saves (layout version 1; spec 2.9). Slots 38..47 are the extension block (2.9.1), 48..62 are free for remixes. ----
 fn level_of(xp: i64) -> i64 {
   let mut l: i64 = 1;
   for (let mut i: i64 = 1; i < 8; i += 1) { if (xp >= LEVEL_XP[i]) { l = i + 1; } }
@@ -3812,19 +3974,62 @@ fn pack_words(w: i64[]) {
 
 // A save is requested by a game event and written once, at the end of the tick (so two events in one tick save
 // once, and the saved words always include every payment the tick made).
-fn save_game() { g_svp = 1; }
+fn save_game() { g_svp = max_i64(g_svp, 1); }
 
-// Writes only the words that changed (so the page stores only on a real change); never slots 38..62.
-fn flush_save() {
+// Writes only the words that changed (so the page stores only on a real change), except that SAVE NOW (force)
+// always writes slot 63 so the page stores the whole save; never slots 48..62.
+fn flush_save(force: bool) {
   let mut w: i64[38];
   pack_words(w[..]);
   let cs: i64 = checksum38(w[..]);
   for (let mut i: i64 = 0; i < 38; i += 1) { if (w[i] != load(i)) { save(i, w[i]); } }
-  if (cs != load(63)) { save(63, cs); }
+  if (force || cs != load(63)) { save(63, cs); }
+  let mut x: i64[10];
+  pack_ext(x[..]);
+  for (let mut i: i64 = 0; i < 10; i += 1) { if (x[i] != load(38 + i)) { save(38 + i, x[i]); } }
+}
+
+// Slots 38..47, the extension block: all zero while every field is at its default (so a new home's words are the
+// version 1 words), else HX_MAGIC, the day it was written, rank and merit, the dream's night and best, the xp, and
+// a checksum.
+fn ext_used() -> bool { return g_rank != 0 || g_merit != 0 || dr_best != 0 || dr_last != 0; }
+
+fn sum31(w: i64[], n: i64) -> i64 {
+  let mut c: i64 = 0;
+  for (let mut i: i64 = 0; i < n; i += 1) { c = (c * 31 + w[i]) & 2147483647; }
+  return c;
+}
+
+fn pack_ext(x: i64[]) {
+  for (let mut i: i64 = 0; i < 10; i += 1) { x[i] = 0; }
+  if (!ext_used()) { return; }
+  x[0] = HX_MAGIC;
+  x[1] = min_i64(g_day, 65535) + (g_rank & 7) * 65536 + (g_merit & 63) * 524288;
+  x[2] = (dr_last & 65535) + min_i64(dr_best, 1023) * 65536;
+  x[3] = min_i64(g_xp, 999999);
+  x[9] = sum31(x, 9);
+}
+
+// Read after the version 1 words loaded: a missing (all zero) or unreadable block leaves every field at its
+// default and never rejects the save. A block written on a later day or with more xp than the save's (another
+// home's) is ignored. say: trace when the block is not readable (the cold load; a hot swap stays quiet).
+fn load_ext(say: bool) {
+  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0;
+  if (load(38) == 0) { return; }
+  let mut x: i64[10];
+  for (let mut i: i64 = 0; i < 10; i += 1) { x[i] = load(38 + i); }
+  if (x[0] != HX_MAGIC || sum31(x[..], 9) != x[9] || (x[1] & 65535) > g_day || x[3] > g_xp) {
+    if (say) { trace("save: extras not readable, using defaults"); }
+    return;
+  }
+  g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
+  g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
+  dr_last = x[2] & 65535;
+  dr_best = (x[2] >> 16) & 1023;
 }
 
 fn zero_save() {
-  for (let mut i: i64 = 0; i < 38; i += 1) { save(i, 0); }
+  for (let mut i: i64 = 0; i < 48; i += 1) { save(i, 0); }
   save(63, 0);
 }
 
@@ -3857,8 +4062,10 @@ fn load_game() -> bool {
   let gs: i64 = w[7] & 15;
   if (gs > 14) { gd_set(0, 0, 0, 0); } else { gd_set(gs, min_i64(12, (w[7] >> 4) & 15), (w[7] >> 8) & 1, min_i64(24, (w[7] >> 9) & 31)); }
   load_items(w[..]);
+  load_ext(true);
   g_night = phase_of(g_min);
   g_lday = letter_day();
+  g_ev = ev_of(g_lday);
   g_trk = 0; g_chd = 0; g_sulk = need[2] <= 0 ? 1 : 0;
   return true;
 }
@@ -4052,7 +4259,7 @@ fn held_line(x: i64, y: i64, shade: bool) {
   let e: i64 = item_name(g_hold_k);
   color(shade ? VOID : (d_org != 0 ? AMBER : GLOW));
   cursor(e + 8, y);
-  if (d_org != 0) { text("SELL +"); num(sell_value(g_hold_k)); } else { num(kind_price(g_hold_k)); }
+  if (d_org != 0) { text("SELL +"); num(sell_value(g_hold_k)); } else { num(d_price); }
 }
 
 fn draw_design_message() {
@@ -4104,6 +4311,7 @@ fn draw_card(i: i64) {
     color(FOG); cursor(cx + 15, cy + 38); text("LV "); num(kind_level(k));
     return;
   }
+  if ((g_ev & 1) != 0) { color(AMBER); cursor(cx + 2, cy + 2); text("-20%"); }
   cursor(1000, 0);
   let w: i64 = item_name(k) - 1001;
   color(i == cat_sel ? FROST : FOG);
@@ -4117,7 +4325,7 @@ fn draw_card_info() {
   let k: i64 = card_kind(cat_tab, cat_sel);
   color(VOID); rect(5, 123, 150, 8);
   if (k < 0) { return; }
-  let price: i64 = kind_price(k);
+  let price: i64 = buy_price(k);
   if (ts_n > 0) { draw_toast_line(125); return; }
   spr(S_I_BEAD, 8, 124, 0);
   if (g_level < kind_level(k)) {
@@ -4357,11 +4565,13 @@ fn goal_event(e: i64) {
 // A new letter arrives at 07:00 (after the night's last goals have been counted).
 fn new_letter() {
   g_lday = g_day;
+  g_ev = ev_of(g_lday);
   g_goals = 0;
   g_trk = 0;
   g_chd = 0;
   toast(47, AMBER, 0);
   voice(2, 5); tone(784, 784, 60); dtone(2, 1047, 1047, 80, 5, 6);
+  ev_news();
 }
 
 fn open_letter() {
@@ -4560,6 +4770,7 @@ fn work_ok() -> bool {
 fn work_begin() {
   if (!work_ok()) { end_action(); return; }
   w_state = 4;
+  w_wmood = g_mood;
   w_work = 360;
   w_seat = 0;
   w_skey = -1;
@@ -4567,10 +4778,10 @@ fn work_begin() {
 }
 
 fn work_end() {
-  let pay: i64 = (PAY_BASE + PAY_PER_LEVEL * g_level) * MOOD_PCT[g_mood] / 100;
+  let pay: i64 = (PAY_BASE + PAY_PER_LEVEL * g_level + RANK_PAY[g_rank]) * MOOD_PCT[g_mood] / 100;
   add_beads(pay);
   toast(17, FROST, pay);
-  add_xp(15);
+  add_xp(15 + 5 * g_rank);
   need[1] = max_i64(0, need[1] - WORK_REST);
   w_work = 0;
   end_action();
@@ -4579,6 +4790,7 @@ fn work_end() {
   goal_event(3);
   snd_coin();
   for (let mut c: i64 = 0; c < 3; c += 1) { pt_add(wick_x() - 6 + 5 * c, wick_y() - 8, 2); }
+  rank_shift();
   save_game();
 }
 
@@ -4674,6 +4886,332 @@ fn level_news(lv: i64) {
   else if (lv == 7) { toast(43, FROST, 0); }
   else if (lv == 8) { toast(44, AMBER, 0); }
 }
+
+// ---- events: from the letter day only (like the goals), so a reload shows the same calendar ----
+// Bits: 1 MARKET DAY (every 5th day), 2 STARFALL (every 7th), 4 FIREFLY (days 3, 9, 15...), 8 RAIN.
+fn ev_of(d: i64) -> i64 {
+  if (d < 3) { return 0; }
+  let mut e: i64 = 0;
+  if (d % 5 == 0) { e |= 1; }
+  if (d % 7 == 0) { e |= 2; } else if ((d * 3) % 11 < 3) { e |= 8; }
+  if (d % 6 == 3) { e |= 4; }
+  return e;
+}
+
+fn ev_name(e: i64) -> i64 {
+  if ((e & 1) != 0) { return text("MARKET DAY"); }
+  if ((e & 2) != 0) { return text("STARFALL"); }
+  if ((e & 4) != 0) { return text("FIREFLY"); }
+  return text("RAIN");
+}
+
+fn ev_news() {
+  if ((g_ev & 1) != 0) { toast(50, AMBER, 0); }
+  if ((g_ev & 8) != 0) { toast(51, AMBER, 0); }
+}
+
+// The pause menu's calendar line: today's event, or the next day (within 30) that has one; +n more that day.
+fn draw_next_event(y: i64) {
+  let mut d: i64 = g_lday;
+  while (d < g_lday + 30 && ev_of(d) == 0) { d += 1; }
+  let e: i64 = ev_of(d);
+  if (e == 0) { return; }
+  cursor(36, y);
+  if (d == g_lday) { color(AMBER); text("TODAY: "); } else { color(FOG); text("DAY "); num(d); text(": "); }
+  ev_name(e);
+  let n: i64 = (e & 1) + ((e >> 1) & 1) + ((e >> 2) & 1) + ((e >> 3) & 1);
+  if (n > 1) { text(" +"); num(n - 1); }
+}
+
+fn buy_price(k: i64) -> i64 { return (g_ev & 1) != 0 ? kind_price(k) * MARKET_PCT / 100 : kind_price(k); }
+
+// The firefly arrives at 18:00 and leaves a gift at 20:00.
+fn fly_hour() {
+  if (g_min == 1080) { toast(53, FROST, 0); voice(4, 3); tone(1800, 2400, 60); return; }
+  add_beads(FLY_BEADS);
+  if (g_coal == 0) { need[2] = min_i64(10000, need[2] + FLY_JOY); calc_mood(); }
+  toast(54, AMBER, 0); toast(17, FROST, FLY_BEADS);
+  snd_coin();
+}
+
+// It drifts beside his flame (never centred over his head) and blinks: a 2x2 glow in a dark outline.
+fn draw_firefly() {
+  let t: i64 = g_tick % 96;
+  let x: i64 = wick_x() + 5 + (t < 48 ? t / 4 : (96 - t) / 4);
+  let y: i64 = wick_y() - 17 + (g_tick / 6) % 4;
+  color(VOID); rect(x - 1, y - 1, 4, 4);
+  if ((g_tick / 10) % 4 != 3) { color(GLOW); rect(x, y, 2, 2); pset(x, y, SPARK); } else { pset(x, y, AMBER); }
+}
+
+// Rain behind the cottage (the room is drawn over it).
+fn draw_rain() {
+  color(STEEL);
+  for (let mut i: i64 = 0; i < 20; i += 1) {
+    let x: i64 = (i * 37 + g_tick) % 168 - 4;
+    let y: i64 = (i * 53 + g_tick * 4) % 150 - 6;
+    line(x, y, x - 1, y + 3);
+  }
+}
+
+// A shooting star now and then on a starfall night.
+fn draw_shoot() {
+  let t: i64 = g_tick % 200;
+  if (t >= 24) { return; }
+  let x: i64 = 20 + (g_tick / 200 * 47) % 100 + t * 3;
+  color(FOG); line(x - 6, 6 + t, x, 8 + t); pset(x, 8 + t, FROST);
+}
+
+// ---- work ranks: a shift's merit comes from his mood when he left; ranks never go down ----
+fn rank_name(r: i64) -> i64 {
+  switch (r) {
+    case 0: return text("LAMP HELPER");
+    case 1: return text("WICK TRIMMER");
+    case 2: return text("LAMPLIGHTER");
+    case 3: return text("LANTERN KEEPER");
+    default: return text("BEACON KEEPER");
+  }
+  return 0;
+}
+
+fn rank_shift() {
+  if (g_rank >= 4) { return; }
+  let m: i64 = RANK_MERIT[clamp_i64(w_wmood, 0, 3)];
+  let first: bool = g_rank == 0 && g_merit == 0;
+  if (m == 0) { if (first && ts_n < 3) { toast(55, FOG, 0); } return; }
+  g_merit += m;
+  if (g_merit < RANK_PTS[g_rank]) { if (first && ts_n < 3) { toast(57, FROST, 0); } return; }
+  g_merit -= RANK_PTS[g_rank];
+  g_rank += 1;
+  if (g_rank >= 4) { g_merit = 0; }
+  add_xp(RANK_XP);
+  toast(56, AMBER, g_rank);
+  jingle(5);
+}
+
+// ---- the dream (g_panel 10): while Wick sleeps at night; catch the falling stars, hop the sleepy sheep ----
+// Phases: 1 eyes close on the room, 2 the dream opens (title card), 3 play, 4 result, 5 eyes close, 6 eyes open.
+// dr_last (the night of the last dream) is set when play starts or B declines; it is saved with the reward.
+fn dream_night() -> i64 { return g_min >= 720 ? g_day : g_day - 1; }
+
+fn dream_ready() -> bool {
+  return w_state == 3 && (w_act == V_SLEEP || (w_act == V_FNAP && w_nn != 0)) && DREAM_ON != 0 && g_coal == 0 &&
+    (g_min >= 1200 || g_min < 300) && w_ran >= DREAM_AFTER && dr_last != dream_night();
+}
+
+fn dream_open() {
+  g_panel = 10; dr_ph = 1; dr_t = 0;
+  dr_pts = 0; dr_sheep = 0; dr_hop = 0; dr_stun = 0; dr_x = 1200; dr_gap = 60; dr_left = DREAM_TICKS; dr_play = 0;
+  for (let mut i: i64 = 0; i < 8; i += 1) { st_v[i] = 0; }
+  sp_d = 0; sp_t = 240; fx_t = 0;
+  ts_n = 0;
+  jingle(29);
+}
+
+fn dream_close() {
+  g_panel = 0; dr_ph = 0;
+  // fast dawn only when this night's dream was played (an early B leaves dr_last a night behind, so it is normal speed)
+  dr_deep = (dr_play != 0 && dr_last == dream_night()) ? 1 : 0;
+  g_lastbtn = g_tick - 180;
+}
+
+fn dr_lift() -> i64 { return dr_hop * (24 - dr_hop) / 9; }
+
+fn tick_dream() {
+  dr_t += 1;
+  if (dr_ph == 1 || dr_ph == 5) { if (dr_t >= 24) { dr_ph += 1; dr_t = 0; } return; }
+  if (dr_ph == 6) { if (dr_t >= 24) { dream_close(); } return; }
+  if (dr_ph == 2) {
+    if (btnp(BTN_B)) { dr_last = dream_night(); dr_ph = 5; dr_t = 0; snd_cursor(); return; }
+    if (dr_t > 30 && btnp(BTN_A)) { dr_last = dream_night(); dr_ph = 3; dr_t = 0; snd_ok(); return; }
+    if (dr_t >= DREAM_WAIT) { dr_ph = 5; dr_t = 0; }
+    return;
+  }
+  if (dr_ph == 3) { dream_play(); return; }
+  if ((dr_t > 30 && (btnp(BTN_A) || btnp(BTN_B))) || dr_t >= 300) { dr_ph = 5; dr_t = 0; snd_open(); }
+}
+
+fn dream_play() {
+  dr_left -= 1;
+  if (btnp(BTN_B) || dr_left <= 0) {
+    // a B in the first second with nothing caught is a slip of the thumb: the night's dream is not spent
+    // (and the night then runs at the normal sleep speed, not the dream's fast dawn, so there is time to retry)
+    let slip: bool = dr_left > 0 && dr_pts == 0 && DREAM_TICKS - dr_left < 60;
+    if (slip) { dr_last = max_i64(0, dream_night() - 1); }
+    dream_end();
+    return;
+  }
+  if (dr_stun > 0) { dr_stun -= 1; }
+  else {
+    if (btn(LEFT)) { dr_x = max_i64(dr_x - 24, 80); }
+    if (btn(RIGHT)) { dr_x = min_i64(dr_x + 24, 2400); }
+    if (btnp(BTN_A) && dr_hop == 0) { dr_hop = 1; voice(1, 4); tone(392, 784, 60); }
+  }
+  if (dr_hop > 0) { dr_hop += 1; if (dr_hop > 24) { dr_hop = 0; } }
+  let p: i64 = DREAM_TICKS - dr_left;
+  dr_gap -= 1;
+  if (dr_gap <= 0) {
+    dr_gap = STAR_GAP[0] - (STAR_GAP[0] - STAR_GAP[1]) * p / DREAM_TICKS;
+    star_spawn(STAR_FALL[0] + (STAR_FALL[1] - STAR_FALL[0]) * p / DREAM_TICKS);
+  }
+  stars_step();
+  sheep_step();
+  if (fx_t > 0) { fx_t -= 1; }
+}
+
+fn star_spawn(v: i64) {
+  for (let mut i: i64 = 0; i < 8; i += 1) {
+    if (st_v[i] == 0) {
+      let big: i64 = rnd(12) == 0 ? 1 : 0;
+      st_k[i] = big;
+      st_x[i] = 6 + rnd(big != 0 ? 134 : 141);
+      st_y[i] = 160;
+      st_v[i] = big != 0 ? v + v / 2 : v;
+      return;
+    }
+  }
+}
+
+fn stars_step() {
+  let wx: i64 = dr_x / 16;
+  let wy: i64 = 122 - dr_lift();
+  for (let mut i: i64 = 0; i < 8; i += 1) {
+    let v: i64 = st_v[i];
+    if (v == 0) { continue; }
+    let y: i64 = st_y[i] + v;
+    st_y[i] = y;
+    let sy: i64 = y / 16;
+    let sz: i64 = st_k[i] != 0 ? 14 : 7;
+    let sx: i64 = st_x[i];
+    if (sx + sz > wx - 3 && sx < wx + 4 && sy + sz > wy - 14 && sy < wy) { star_catch(i, sz); }
+    else if (sy > 124) { st_v[i] = 0; }
+  }
+}
+
+fn star_catch(i: i64, sz: i64) {
+  dr_pts += sz > 7 ? 5 : 1;
+  fx_x = st_x[i] + sz / 2; fx_y = st_y[i] / 16 + sz / 2; fx_t = 8;
+  st_v[i] = 0;
+  voice(2, 6);
+  if (sz > 7) { tone(1047, 2093, 90); } else { tone(1568, 2093, 40); }
+}
+
+fn sheep_step() {
+  if (sp_d == 0) {
+    sp_t -= 1;
+    if (sp_t <= 0) { sp_d = rnd(2) == 0 ? 1 : -1; sp_x = sp_d > 0 ? -224 : 2560; sp_ok = 0; }
+    return;
+  }
+  sp_x += sp_d * 10;
+  sp_t += 1;
+  let d: i64 = sp_x / 16 + 6 - dr_x / 16;
+  if (sp_ok == 0 && abs_i64(d) < 8) {
+    let h: i64 = dr_lift();
+    if (h >= 8) { sp_ok = 1; dr_pts += 2; dr_sheep += 1; voice(2, 5); tone(784, 988, 50); }
+    else if (h < 4 && dr_stun == 0) { sp_ok = 1; dr_stun = 40; dr_x = clamp_i64(dr_x + sp_d * 128, 80, 2400); voice(2, 5); tone(330, 220, 120); }
+  }
+  if (sp_x < -240 || sp_x > 2600) { sp_d = 0; sp_t = 200 + rnd(160); }
+}
+
+fn dream_end() {
+  dr_ph = 4; dr_t = 0; dr_play = 1; dr_hop = 0;
+  let p: i64 = dr_pts;
+  let x2: i64 = (g_ev & 2) != 0 ? 2 : 1;
+  dr_new = p > dr_best ? 1 : 0;
+  if (dr_new != 0) { dr_best = min_i64(p, 1023); }
+  dr_pay = p > 0 ? x2 * min_i64(DREAM_MAX, max_i64(1, p * MOOD_PCT[g_mood] / DREAM_DIV)) : 0;
+  dr_xp = x2 * (p / 5) + (dr_new != 0 ? 5 : 0);
+  add_beads(dr_pay);
+  add_xp(dr_xp);
+  jingle(dr_new != 0 ? 5 : 12);
+  save_game();
+}
+
+fn eyelids(t: i64) {
+  let h: i64 = clamp_i64(t, 0, 24) * 3;
+  color(VOID); rect(0, 0, 160, h); rect(0, 144 - h, 160, h);
+  if (h > 0 && h < 72) { color(DUSK); rect(0, h, 160, 1); rect(0, 143 - h, 160, 1); }
+}
+
+fn dream_scene() {
+  cls(NIGHT);
+  draw_stars();
+  color(MIST); circ(132, 30, 11); color(NIGHT); circ(137, 26, 10);
+  let cx: i64 = 190 - (g_tick / 4) % 240;
+  color(DUSK); circ(cx, 52, 6); circ(cx + 8, 49, 8); circ(cx + 17, 52, 6);
+  let cx2: i64 = 230 - (g_tick / 6) % 280;
+  circ(cx2, 84, 5); circ(cx2 + 7, 82, 7); circ(cx2 + 15, 84, 5);
+  let o: i64 = (g_tick / 8) % 20;
+  color(SLATE); rect(0, 124, 160, 20);
+  for (let mut i: i64 = 0; i < 9; i += 1) { circ(i * 20 - o, 125, 7); }
+  color(STEEL);
+  for (let mut i: i64 = 0; i < 9; i += 1) { circ(i * 20 + 10 - o, 124, 3); }
+}
+
+fn dream_wick() {
+  let px: i64 = dr_x / 16;
+  let py: i64 = 122 - dr_lift();
+  let fr: i64 = (dr_hop == 0 && (btn(LEFT) || btn(RIGHT))) ? (g_tick / 6) % 2 : 0;
+  palreset();
+  tint_wick();
+  if (dr_stun > 0 && (g_tick / 4) % 2 == 0) { pal(FROST, FOG); pal(MIST, STEEL); }
+  spr(S_WICK_F0 + fr, px - 3, py - 8, 0);
+  palreset();
+  tint_wick();
+  spr(S_FLAME0 + (g_tick / 7) % 2, px - 2, py - 13, 0);
+  palreset();
+}
+
+fn dream_things() {
+  for (let mut i: i64 = 0; i < 8; i += 1) {
+    if (st_v[i] == 0) { continue; }
+    let y: i64 = st_y[i] / 16;
+    let big: bool = st_k[i] != 0;
+    color(DUSK); line(st_x[i] + (big ? 7 : 3), y - 5, st_x[i] + (big ? 7 : 3), y - 1);
+    if ((g_tick / 8 + i) % 2 == 0) { pal(AMBER, BLAZE); }
+    spr(S_D_STAR, st_x[i], y, big ? 4 : 0);
+    palreset();
+  }
+  if (sp_d != 0) { spr(S_D_SHEEP0 + (sp_t / 8) % 2, sp_x / 16, 113, sp_d < 0 ? 1 : 0); }
+  if (fx_t > 0) { color(GLOW); circb(fx_x, fx_y, 9 - fx_t); }
+}
+
+fn draw_dream() {
+  dream_scene();
+  dream_things();
+  dream_wick();
+  color(VOID); rect(0, 0, 160, 9);
+  color(FOG); cursor(2, 2); text("DREAM");
+  spr(S_D_STAR, 40, 1, 0);
+  color(GLOW); cursor(50, 2); num(dr_pts);
+  if ((g_ev & 2) != 0) { color(AMBER); cursor(70, 2); text("X2"); }
+  color(DUSK); rect(100, 3, 56, 3);
+  color(AMBER); rect(100, 3, 56 * dr_left / DREAM_TICKS, 3);
+  if (dr_ph == 2 || (dr_ph == 5 && dr_play == 0)) { dream_card_in(); } else if (dr_ph >= 4) { dream_card_out(); }
+  if (dr_ph == 2) { eyelids(24 - dr_t); } else if (dr_ph == 5) { eyelids(dr_t); }
+  if (ts_n > 0 && dr_ph >= 4) { draw_toast_line(126); }
+}
+
+fn dream_card_in() {
+  panel_box(16, 34, 128, 60);
+  color(AMBER); cursor(centre_x(63), 38); text("WICK IS DREAMING");
+  color(FROST); cursor(centre_x(91), 48); text("CATCH THE FALLING STARS");
+  color(FOG); cursor(centre_x(99), 56); text("HOP OVER THE SLEEPY SHEEP");
+  cursor(centre_x(107), 64); text("LEFT/RIGHT  A: HOP  B: WAKE");
+  if ((g_ev & 2) != 0) { color(GLOW); cursor(centre_x(99), 74); text("STARFALL: BEADS AND XP X2"); }
+  else { color(STEEL); cursor(22, 74); text("BEST "); num(dr_best); }
+  color(dr_t > 30 ? FROST : STEEL); cursor(centre_x(103), 84); text("A: START  B: LET HIM SLEEP");
+}
+
+fn dream_card_out() {
+  panel_box(28, 42, 104, 50);
+  color(AMBER); cursor(34, 46); text("DREAM OVER");
+  color(FOG); cursor(34, 56); text("POINTS "); color(FROST); num(dr_pts); color(FOG); text("  SHEEP "); color(FROST); num(dr_sheep);
+  color(GLOW); cursor(34, 64); text("+"); num(dr_pay); text(" BEADS  +"); num(dr_xp); text(" XP");
+  if (dr_new != 0 && dr_pts > 0) { color((g_tick / 15) % 2 == 0 ? GLOW : AMBER); cursor(34, 72); text("NEW BEST!"); }
+  else { color(FOG); cursor(34, 72); text("BEST "); num(dr_best); }
+  color(dr_t > 30 ? FROST : STEEL); cursor(34, 83); text("A: SLEEP TILL MORNING");
+}
+
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----
 fn help_need(n: i64, y: i64) {
   spr(S_I_FUEL + n, 12, y, 0);
@@ -4730,6 +5268,7 @@ fn new_home() {
   g_coal = 0; g_hold_k = -1; g_auto = 0; g_tut = 0; g_tut_t = 0; g_cheers = 0; g_warned = 0; g_speed = 1;
   g_goals = 0; g_berries = 0; g_garden = 0; g_lday = 1; g_trk = 0; g_chd = 0; g_sulk = 0; w_ran = 0; w_work = 0;
   wh_res = 0; wh_min = 0; sq_p = -1; sq_qn = 0; ts_ref = 0; lamp_off = 0;
+  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_deep = 0; g_ev = 0;
   w_tx = 2; w_ty = 2; w_nx = 2; w_ny = 2; w_p = 0; w_state = 0; w_face = 0; w_act = 0; w_obj = -1; w_min = 0;
   w_auto = 0; w_ord = 0; w_seat = 0; w_idle = 0; w_emote = 0; w_emt = 0; w_tt = 0;
   path_n = 0; path_i = 0; q_v = 0; dl_t = 0;
@@ -4751,7 +5290,7 @@ fn start_game() {
 fn tick_title() {
   if (g_panel == 7) { confirm_input(); return; }
   if (btnp(BTN_A) || btnp(START)) {
-    if (g_has_save != 0) { g_mode = 1; w_state = g_coal != 0 ? 6 : 0; w_act = 0; if (g_coal != 0) { g_cx = w_tx; g_cy = w_ty; toast(5, FLAME, 0); } } else { start_game(); }
+    if (g_has_save != 0) { g_mode = 1; w_state = g_coal != 0 ? 6 : 0; w_act = 0; if (g_coal != 0) { g_cx = w_tx; g_cy = w_ty; toast(5, FLAME, 0); } ev_news(); } else { start_game(); }
     snd_ok();
     return;
   }
@@ -4783,8 +5322,12 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
   load_sprites();
+  // the calendar and the extension block are not layout: recompute and re-read them (a swap from code without
+  // them adds them at their defaults, and the next autosave must not write those over the saved block)
+  g_ev = ev_of(g_lday);
+  if (!ext_used() && load(0) == HF_MAGIC + HF_VERSION) { load_ext(false); }
   if (layout_sum() != g_lsum) {
-    d_hi = -1; d_hj = -1; g_hold_k = -1; g_panel = 0; d_wall = -1;
+    d_hi = -1; d_hj = -1; g_hold_k = -1; g_panel = 0; d_wall = -1; dr_ph = 0; dr_deep = 0;
     if (!load_game()) { starter_layout(); }
     settle_house();
     w_act = 0; w_obj = -1; w_auto = 0; w_ord = 0; w_min = 0; w_tt = 0; w_ran = 0; w_work = 0; w_nn = 0; w_idle = 0; w_seat = 0;
@@ -4810,5 +5353,5 @@ fn run_tick() {
 @on_tick
 fn tick() {
   run_tick();
-  if (g_svp != 0) { g_svp = 0; flush_save(); }
+  if (g_svp != 0) { let f: bool = g_svp == 2; g_svp = 0; flush_save(f); }
 }

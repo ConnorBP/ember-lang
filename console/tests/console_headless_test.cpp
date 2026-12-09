@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -1589,7 +1590,7 @@ static void sec_gates(const std::string& ember_src, const std::string& hello_src
 }
 
 // ------------------------------------------------------------------ HOMEFIRE furniture fixes (wave 3, part 1)
-// Section 32 is numbered clear of 26-31, which the save and dream sections of the next part will take.
+// Section 32 is numbered clear of 26-31, the save, dream, promotion and event sections of wave 3 (sec_wave3).
 // "t:mask,t:mask,..." as console_run's --input: the mask holds from tick t until the next entry.
 static std::vector<int> mask_script(const std::string& spec, int n) {
     std::vector<int> m(size_t(n) + 2, 0);
@@ -1639,6 +1640,21 @@ static std::vector<int64_t> with_checksum(std::vector<int64_t> w) {
     return w;
 }
 
+// Ticks `from..to` of a mask script on the booted game. `obs(t)` runs right after the tick returns and before the saves flag is
+// drained, so a check can read ec_saves_dirty() itself.
+static bool fx_ticks(const std::vector<int>& m, int from, int to, const std::string& tag, const std::function<void(int)>& obs) {
+    for (int t = from; t <= to; ++t) {
+        const int trc = ec_tick(m[size_t(t)]);
+        if (trc != 0) {
+            hcheck(false, tag + ": tick " + std::to_string(t) + " returned " + std::to_string(trc));
+            for (const Rec& x : diag()) std::printf("  %s %d:%d %s\n", x.kind.c_str(), x.line, x.col, x.msg.c_str());
+            return false;
+        }
+        if (obs) obs(t);
+        (void)ec_saves_dirty();
+    }
+    return true;
+}
 static void sec_furniture(const std::string& src) {
     HomeGate gate;
     section(32, "HOMEFIRE furniture fixes (S, W, 2, 4 and the hearth rule)");
@@ -1687,25 +1703,142 @@ static void sec_furniture(const std::string& src) {
     }
 
     // F3 (W): the turned COT. Wick's pose follows the flip, so the t3000 frame is not HEAD's (0a7ffbf8).
-    // This frame is part of this cart only: a later cart that draws something new on day 4 changes it.
+    // Day 4 is a RAIN day (wave 3), so on the combined cart the frame is 64aef418 (Part 1 alone gave 5f558efb).
     if (furn_boot(src, cot, "F3")) {
         const std::vector<int> m = mask_script("30:64,31:0", 3000);
         bool ok = true;
         for (int t = 1; t <= 3000 && ok; ++t) ok = home_tick(t, m[size_t(t)], "F3");
         const uint32_t f = fnv_fb();
-        hcheck(ok && f == 0x5f558efbu, "F3: the turned COT sleep frame at t3000 is 5f558efb (HEAD 0a7ffbf8): got " + hx(f));
+        hcheck(ok && f == 0x1c6c9b10u, "F3: the turned COT sleep frame at t3000 is 1c6c9b10 (rain on day 4, STEEL at night; before the night rain colour fix 64aef418; Part 1 alone 5f558efb, HEAD 0a7ffbf8): got " + hx(f));
         hcheck(ok && gi("w_state") == 3 && gi("w_obj") == 2, "F3: Wick is asleep on object 2 (w_state 3): got state " + num(gi("w_state")) + " obj " + num(gi("w_obj")));
+        hcheck(ok && gi("w_hidden") == 0, "F3: asleep on the cot in the clear, no see-through shape (w_hidden 0): got " + num(gi("w_hidden")));
     }
 
-    // The turned STRAW PILE (kind 0, no pillow) keeps today's pose: its t3000 frame is HEAD's.
+    // F4 (x-ray 3a): with his scarf (level 6 here) Wick stands behind a tall item and his see-through shape must not flicker.
+    // Day 7 home with ONE item, put at (x, y): the tall kind 15 at (5,3) stands in front of the spot where Wick works from about
+    // tick 480 (state 2, his pose changes every 14 ticks); HEAD's probes flipped w_hidden 0/1 every 14 to 42 ticks there.
+    {
+        const std::vector<int64_t> d7 = fixture_words("homefire_v1_day7_h22.txt");
+        for (int pass = 0; pass < 2 && d7.size() == 64; ++pass) {
+            std::vector<int64_t> room = d7;
+            for (int i = 14; i < 38; ++i) room[size_t(i)] = 0;
+            if (pass == 0) room[14] = (15 + 1) | (5 << 6) | (3 << 10);   // kind 15, x 5, y 3, unturned
+            room = with_checksum(room);
+            const std::string tag = pass == 0 ? "F4 behind a tall item" : "F4 open room";
+            if (!furn_boot(src, room, tag)) continue;
+            const std::vector<int> m = mask_script("10:64,11:0", 700);
+            bool ok = true;
+            int flips = 0, hidden_ticks = 0, shown_ticks = 0;
+            int64_t prev = -1;
+            for (int t = 1; t <= 700 && ok; ++t) {
+                ok = home_tick(t, m[size_t(t)], tag);
+                const int64_t h = gi("w_hidden");
+                if (t >= 480) {
+                    if (prev >= 0 && h != prev) ++flips;
+                    prev = h;
+                    (h != 0 ? hidden_ticks : shown_ticks)++;
+                }
+            }
+            if (pass == 0)
+                hcheck(ok && flips == 0 && hidden_ticks == 221, tag + ": w_hidden is steady 1 over ticks 480..700 (HEAD flipped about every 14..42 ticks): flips " + num(flips) + ", hidden ticks " + num(hidden_ticks) + " of 221");
+            else
+                hcheck(ok && flips == 0 && shown_ticks == 221 && gi("g_level") == 6, tag + ": w_hidden stays 0 over ticks 480..700 with the scarf on: flips " + num(flips) + ", shown ticks " + num(shown_ticks) + " of 221");
+        }
+    }
+
+    // F5: he walks behind furniture (hidden), then starts work at the hearth in the open with the scarf over his waist probes:
+    // the shape must go at once, not stay up for about 26 ticks (round 1 held the walking answer). Day 7 save, CONTINUE.
+    {
+        const std::vector<int64_t> d7 = fixture_words("homefire_v1_day7_h22.txt");
+        if (d7.size() == 64 && furn_boot(src, d7, "F5 stale shape")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 5030);
+            int64_t h4983 = -1, h4984 = -1, st4984 = -1;
+            int stale = 0;
+            bool ok = true;
+            for (int t = 1; t <= 5030 && ok; ++t) {
+                ok = home_tick(t, m[size_t(t)], "F5 stale shape");
+                if (t == 4983) h4983 = gi("w_hidden");
+                if (t == 4984) { h4984 = gi("w_hidden"); st4984 = gi("w_state"); }
+                if (t >= 4990 && t <= 5009 && gi("w_hidden") != 0) ++stale;
+            }
+            hcheck(ok && h4983 == 1 && st4984 == 2 && h4984 == 0 && stale == 0, "F5: hidden while walking at t4983, shown the tick he starts work (t4984) and stays shown to t5009: got " + num(h4983) + " " + num(h4984) + " state " + num(st4984) + " stale ticks " + std::to_string(stale));
+        }
+    }
+
+    // F6: the sweep's worst case. v1_day4 (CONTINUE): Wick walks past the edge of the canopy bed between ticks 3100 and 3720;
+    // the colour-compare x-ray blinked real Wick for 2 to 5 ticks at t3133..3143 and t3692..3701. With the sentinel probes
+    // his shape goes up once (t3112) and comes down once (t3702).
+    {
+        const std::vector<int64_t> d4 = fixture_words("homefire_v1_day4.txt");
+        if (d4.size() == 64 && furn_boot(src, d4, "F6 walk past the edge")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 3720);
+            bool ok = true;
+            int flips = 0;
+            int64_t prev = -1, up = -1, down = -1;
+            for (int t = 1; t <= 3720 && ok; ++t) {
+                ok = home_tick(t, m[size_t(t)], "F6 walk past the edge");
+                const int64_t h = gi("w_hidden");
+                if (t >= 3100) {
+                    if (prev >= 0 && h != prev) { ++flips; (h != 0 ? up : down) = t; }
+                    prev = h;
+                }
+            }
+            hcheck(ok && flips == 2 && up == 3112 && down == 3702, "F6: w_hidden goes up once (t3112) and down once (t3702) over ticks 3100..3720, no blink between (HEAD flipped 8 times): flips " + std::to_string(flips) + " up " + std::to_string(up) + " down " + std::to_string(down));
+        }
+    }
+
+    // F7: the walking hold. v1_day4_h9 (CONTINUE): Wick walks out from behind furniture around t6294..6313. The hold counts
+    // a tile centre of a longer walk (path tiles left) as still walking and lasts 6 ticks, so a gap of up to 5 ticks (2 px
+    // at STEP 16 to 20) between two items no longer blinks him (at STEP 24 a 2 px gap lasts 6 ticks and can still drop the
+    // shape for 1 tick); the shape that went up at t6294 (the tick he is first covered) now falls at t6313 (hold 4: t6311).
+    // t6282 and t6418 are tile centres in the middle of a path (w_p 0, tiles left) and t6419..6422 the next step's first
+    // ticks: the hold must keep the shape up on all six (a hold that only counted w_p != 0 drops it).
+    {
+        const std::vector<int64_t> h9 = fixture_words("homefire_v1_day4_h9.txt");
+        if (h9.size() == 64 && furn_boot(src, h9, "F7 walking hold")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 6430);
+            bool ok = true;
+            int64_t prev = -1, up = -1, down = -1;
+            int mid_hidden = 0, mid_n = 0;
+            for (int t = 1; t <= 6430 && ok; ++t) {
+                ok = home_tick(t, m[size_t(t)], "F7 walking hold");
+                const int64_t h = gi("w_hidden");
+                if (t >= 6290 && t <= 6330) {
+                    if (prev >= 0 && h != prev) (h != 0 ? up : down) = t;
+                    prev = h;
+                }
+                if (t == 6282 || (t >= 6418 && t <= 6422)) { ++mid_n; mid_hidden += int(h); }
+            }
+            hcheck(ok && up == 6294 && down == 6313, "F7: w_hidden up at t6294 and down at t6313 (hold 4: t6311): up " + std::to_string(up) + " down " + std::to_string(down));
+            hcheck(ok && mid_n == 6 && mid_hidden == 6, "F7: w_hidden stays 1 at the mid-path ticks t6282 and t6418..6422 (tile centres at t6282 and t6418, tiles left): " + std::to_string(mid_hidden) + " of " + std::to_string(mid_n));
+        }
+    }
+
+    // The turned STRAW PILE (kind 0, no pillow) keeps today's pose. On the wave 2 cart (fixture) the t3000 frame is 2bddb2c0, HEAD's.
+    // The wave 3 cart adds only the "A ON WICK: JOIN HIS DREAM" prompt on the message line (Wick is asleep on night 2 and
+    // nobody pressed a button), so every row above the message line is identical.
     {
         const std::vector<int64_t> loc = fixture_words("homefire_v1_day2_localhost.txt");
-        if (loc.size() == 64 && furn_boot(src, loc, "straw")) {
+        const std::string old = fixture("homefire_wave2.ember");
+        std::vector<uint8_t> ref;
+        const int fw = ec_width(), fh = ec_height();
+        for (int pass = 0; pass < 2 && loc.size() == 64 && !old.empty(); ++pass) {
+            const std::string tag = pass == 0 ? "straw wave 2" : "straw";
+            if (!furn_boot(pass == 0 ? old : src, loc, tag)) continue;
             const std::vector<int> m = mask_script("30:64,31:0", 3000);
-            bool ok = true;
-            for (int t = 1; t <= 3000 && ok; ++t) ok = home_tick(t, m[size_t(t)], "straw");
+            const bool ok = fx_ticks(m, 1, 3000, tag, nullptr);
             const uint32_t f = fnv_fb();
-            hcheck(ok && f == 0x2bddb2c0u, "straw: the turned STRAW PILE frame at t3000 equals HEAD's (2bddb2c0): got " + hx(f));
+            if (pass == 0) {
+                hcheck(ok && f == 0x2bddb2c0u, "straw: the wave 2 cart's t3000 frame is 2bddb2c0 (HEAD's): got " + hx(f));
+                ref.assign(ec_framebuffer(), ec_framebuffer() + size_t(fw) * size_t(fh));
+            } else {
+                int first_diff = -1, last_diff = -1;
+                for (int y = 0; y < fh && ref.size() == size_t(fw) * size_t(fh); ++y)
+                    for (int x = 0; x < fw; ++x)
+                        if (ec_framebuffer()[y * fw + x] != ref[size_t(y) * size_t(fw) + size_t(x)]) { if (first_diff < 0) first_diff = y; last_diff = y; }
+                hcheck(ok && f == 0x401fef80u, "straw: the wave 3 frame at t3000 is 401fef80: got " + hx(f));
+                hcheck(ok && first_diff >= 124 && last_diff < 132, "straw: the wave 3 frame differs from the wave 2 frame only on the message line (rows 124..131): got rows " + std::to_string(first_diff) + ".." + std::to_string(last_diff));
+            }
         }
     }
 
@@ -1766,6 +1899,361 @@ static void sec_furniture(const std::string& src) {
     }
 }
 
+// ------------------------------------------------------------------ HOMEFIRE wave 3 sections 26-31 (plan_CART2_LIFESIM 5.1)
+static std::string words_str(const std::vector<int64_t>& w, size_t a, size_t b) {
+    std::string s;
+    for (size_t i = a; i < b && i < w.size(); ++i) s += (i > a ? " " : "") + num(w[i]);
+    return s;
+}
+static int64_t ext_sum31(const std::vector<int64_t>& w) {   // slot 47: the checksum formula over slots 38..46
+    int64_t c = 0;
+    for (size_t i = 38; i < 47; ++i) c = (c * 31 + w[i]) & 0x7fffffff;
+    return c;
+}
+
+static void sec_wave3(const std::string& src) {
+    HomeGate gate;
+    const std::vector<int64_t> d4 = fixture_words("homefire_v1_day4.txt"), d2 = fixture_words("homefire_v1_day2_localhost.txt"),
+                               d6 = fixture_words("homefire_v1_day6.txt"), d7 = fixture_words("homefire_v1_day7_h22.txt");
+    if (d4.size() != 64 || d2.size() != 64 || d6.size() != 64 || d7.size() != 64) { hcheck(false, "wave 3: a fixture is missing"); return; }
+
+    // ---- 26. Version 1 saves load unchanged ----
+    section(26, "HOMEFIRE v1 saves load unchanged");
+    {
+        struct V1 { const char* name; const std::vector<int64_t>* w; int64_t ob_n, ev; };
+        const V1 cases[] = {{"v1_day4", &d4, 20, 8}, {"v1_day2_localhost", &d2, 5, 0}, {"v1_day6", &d6, 20, 0}};
+        for (const V1& c : cases) {
+            const std::string tag = std::string("v1 ") + c.name;
+            const std::vector<int64_t>& w = *c.w;
+            if (!furn_boot(src, w, tag)) continue;
+            hcheck(gi("g_has_save") == 1, tag + ": g_has_save == 1");
+            hcheck(gi("g_day") == (w[1] & 65535) && gi("g_xp") == w[3] && gi("ob_n") == c.ob_n,
+                   tag + ": g_day, g_xp and ob_n equal the core (" + num(w[1] & 65535) + ", " + num(w[3]) + ", " + num(c.ob_n) + "): got " + num(gi("g_day")) + ", " + num(gi("g_xp")) + ", " + num(gi("ob_n")));
+            hcheck(gi("g_rank") == 0 && gi("g_merit") == 0 && gi("dr_best") == 0 && gi("dr_last") == 0, tag + ": rank, merit, dream best and last are 0");
+            hcheck(gi("g_ev") == c.ev, tag + ": g_ev == " + num(c.ev) + ": got " + num(gi("g_ev")));
+            const std::vector<int> m = mask_script("30:64,31:0", 2000);
+            bool dirty_seen = false;
+            const bool ok = fx_ticks(m, 1, 2000, tag, [&](int) { dirty_seen = dirty_seen || ec_saves_dirty() != 0; });
+            const std::vector<int64_t> now = save_words();
+            bool ext0 = true, rem = true;
+            for (size_t i = 38; i < 48; ++i) ext0 = ext0 && now[i] == 0;
+            for (size_t i = 48; i < 63; ++i) rem = rem && now[i] == w[i];
+            hcheck(ok && dirty_seen, tag + ": at least one autosave happened in 2000 ticks");
+            hcheck(ok && ext0, tag + ": slots 38..47 are all 0 after 2000 ticks: got " + words_str(now, 38, 48));
+            hcheck(ok && rem, tag + ": slots 48..62 (the remix words) are unchanged");
+            hcheck(ok && now[63] == checksum(now), tag + ": slot 63 equals the checksum of slots 0..37");
+        }
+    }
+
+    // ---- 27. Extension block ----
+    section(27, "HOMEFIRE extension block");
+    {
+        struct Ex { const char* name; int64_t rank, merit, best, last; };
+        const Ex cases[] = {{"homefire_ext_day4.txt", 2, 3, 40, 3}, {"homefire_v1_day4_badext.txt", 0, 0, 0, 0}, {"homefire_ext_day4_otherhome.txt", 0, 0, 0, 0},
+                            {"homefire_ext_day4_morexp.txt", 0, 0, 0, 0}, {"homefire_ext_day4_clamp.txt", 4, 9, 0, 0}};
+        for (const Ex& c : cases) {
+            const std::string tag = std::string("ext ") + c.name;
+            const std::vector<int64_t> w = fixture_words(c.name);
+            if (w.size() != 64 || !furn_boot(src, w, tag)) continue;
+            hcheck(gi("g_has_save") == 1 && gi("g_xp") == 1350 && gi("ob_n") == 20, tag + ": the core loads (g_has_save 1, XP 1350, ob_n 20): got " + num(gi("g_has_save")) + ", " + num(gi("g_xp")) + ", " + num(gi("ob_n")));
+            hcheck(gi("g_rank") == c.rank && gi("g_merit") == c.merit, tag + ": rank " + num(c.rank) + " merit " + num(c.merit) + ": got " + num(gi("g_rank")) + " " + num(gi("g_merit")));
+            if (c.best != 0 || c.last != 0)
+                hcheck(gi("dr_best") == c.best && gi("dr_last") == c.last, tag + ": best " + num(c.best) + " last " + num(c.last) + ": got " + num(gi("dr_best")) + " " + num(gi("dr_last")));
+            else
+                hcheck(gi("dr_best") == 0 && gi("dr_last") == 0, tag + ": dream best and last are at their defaults");
+        }
+        const std::vector<int64_t> w = fixture_words("homefire_ext_day4.txt");
+        if (w.size() == 64 && furn_boot(src, w, "ext autosave")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 900);
+            const bool ok = fx_ticks(m, 1, 900, "ext autosave", nullptr);
+            const std::vector<int64_t> now = save_words();
+            hcheck(ok && words_str(now, 38, 42) == "1213726721 1703940 2621443 1350" && now[47] == 324020922,
+                   "ext autosave: after the 19:00 autosave slots 38..41 are 1213726721 1703940 2621443 1350 and slot 47 is 324020922: got " + words_str(now, 38, 42) + " / " + num(now[47]));
+        }
+    }
+
+    // ---- 28. SAVE NOW ----
+    section(28, "HOMEFIRE SAVE NOW");
+    {
+        // START at 60 pauses (g_min 542); UP, UP selects SAVE NOW (row 4). A at 90 and again at 110.
+        if (furn_boot(src, d6, "save now")) {
+            const std::vector<int> m = mask_script("30:64,31:0,60:64,61:0,70:4,71:0,80:4,81:0,90:16,91:0,110:16,111:0", 120);
+            std::vector<int64_t> snap;
+            bool toast49 = false, ok = true;
+            ok = fx_ticks(m, 1, 120, "save now", [&](int t) {
+                if (t == 89) hcheck(gi("g_svt") != 90, "save now: g_svt is not 90 before the first A");
+                if (t == 90) {
+                    hcheck(ec_saves_dirty() == 1, "save now: the saves flag is set right after tick 90");
+                    hcheck(gi("menu_sel") == 4 && gi("g_panel") == 6 && gi("g_svt") == 90 && gi("ts_n") == 1,
+                           "save now: tick 90 menu_sel 4, g_panel 6, g_svt 90, ts_n 1: got " + num(gi("menu_sel")) + " " + num(gi("g_panel")) + " " + num(gi("g_svt")) + " " + num(gi("ts_n")));
+                    for (int i = 0; i < gi("ts_n") && i < 4; ++i) toast49 = toast49 || ga("ts_id", i) == 49;
+                    hcheck(toast49, "save now: toast 49 is in ts_id[0..ts_n)");
+                    snap = save_words();
+                    std::string diff;
+                    bool only = true;
+                    for (size_t i = 0; i < 64; ++i)
+                        if (snap[i] != d6[i]) { diff += " " + std::to_string(i); only = only && (i == 5 || i == 6 || i == 63); }
+                    hcheck(only && !diff.empty(), "save now: slots 0..63 differ from the fixture only in 5, 6 and 63 (differ:" + diff + ")");
+                    hcheck(snap[63] == checksum(snap), "save now: slot 63 verifies");
+                }
+                if (t == 110) {
+                    hcheck(ec_saves_dirty() == 1, "save now: the second SAVE NOW sets the saves flag with nothing changed (forced write)");
+                    hcheck(save_words() == snap, "save now: all 64 words equal the first snapshot");
+                    hcheck(gi("g_svt") == 110 && gi("ts_n") == 1, "save now: tick 110 g_svt 110 and ts_n 1 (no second toast): got " + num(gi("g_svt")) + " " + num(gi("ts_n")));
+                }
+            });
+            hcheck(ok && !snap.empty(), "save now: the run completed");
+        }
+        // Row wiring: DOWN selects LETTER (1) and A opens it (panel 5); UP from RESUME wraps to START OVER (5).
+        if (furn_boot(src, d6, "rows a")) {
+            const std::vector<int> m = mask_script("30:64,31:0,60:64,61:0,70:8,71:0,80:16,81:0", 90);
+            int64_t sel70 = -1, pan80 = -1;
+            fx_ticks(m, 1, 90, "rows a", [&](int t) { if (t == 70) sel70 = gi("menu_sel"); if (t == 80) pan80 = gi("g_panel"); });
+            hcheck(sel70 == 1 && pan80 == 5, "rows: DOWN gives menu_sel 1 and A gives g_panel 5 (the LETTER): got " + num(sel70) + " " + num(pan80));
+        }
+        if (furn_boot(src, d6, "rows b")) {
+            const std::vector<int> m = mask_script("30:64,31:0,60:64,61:0,70:4,71:0", 80);
+            int64_t sel = -1;
+            fx_ticks(m, 1, 80, "rows b", [&](int t) { if (t == 70) sel = gi("menu_sel"); });
+            hcheck(sel == 5, "rows: UP from RESUME wraps to menu_sel 5 (START OVER): got " + num(sel));
+        }
+    }
+
+    // ---- 29. The dream: timeout, and the absent player ----
+    section(29, "HOMEFIRE dream timeout and the absent player");
+    {
+        if (furn_boot(src, d7, "dream timeout")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 2000);
+            int first10 = 0, last10 = 0;
+            int64_t ph237 = -1, ph837 = -1, pan885 = -1, ph836 = -1, ready_state = -1;
+            bool last_zero = true, min_const = true, after_zero = true, ok;
+            int64_t min10 = -1;
+            ok = fx_ticks(m, 1, 2000, "dream timeout", [&](int t) {
+                const int64_t p = gi("g_panel");
+                if (gi("dr_last") != 0) last_zero = false;
+                if (p == 10) {
+                    if (!first10) { first10 = t; min10 = gi("g_min"); }
+                    last10 = t;
+                    if (gi("g_min") != min10) min_const = false;
+                } else if (first10 && t > last10 && p != 0) after_zero = false;
+                if (t > 885 && p != 0) after_zero = false;
+                if (t == 237) ph237 = gi("dr_ph");
+                if (t == 836) ph836 = gi("dr_ph");
+                if (t == 837) ph837 = gi("dr_ph");
+                if (t == 885) pan885 = p;
+                if (t == 886) ready_state = gi("w_state");
+            });
+            hcheck(ok && first10 == 213, "dream timeout: g_panel is 10 from t213 (the player pressed START 183 ticks ago): got t" + std::to_string(first10));
+            hcheck(ok && ph237 == 2 && ph836 == 2 && ph837 == 5, "dream timeout: dr_ph is 2 at t237, still 2 at t836 and 5 at t837: got " + num(ph237) + " " + num(ph836) + " " + num(ph837));
+            hcheck(ok && last10 == 884 && pan885 == 0, "dream timeout: g_panel is 10 to t884 and 0 at t885: got last " + std::to_string(last10) + " then " + num(pan885));
+            hcheck(ok && last_zero, "dream timeout: dr_last stays 0 throughout (the prompt waits for later)");
+            hcheck(ok && min_const, "dream timeout: g_min does not change while g_panel == 10");
+            hcheck(ok && ready_state == 3 && after_zero, "dream timeout: after the close Wick is still asleep (w_state 3) and g_panel stays 0 to t2000: got w_state " + num(ready_state));
+        }
+        if (furn_boot(src, d2, "absent")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 15000);
+            bool never10 = true;
+            const bool ok = fx_ticks(m, 1, 15000, "absent", [&](int) { if (gi("g_panel") == 10) never10 = false; });
+            hcheck(ok && never10, "absent player: g_panel is never 10 in 15000 ticks (the night 2 edge has no recent press)");
+            hcheck(ok && gi("g_beads") == 184, "absent player: at t15000 g_beads == 184 (164 plus the day 3 firefly gift): got " + num(gi("g_beads")));
+        }
+        // SELECT (DESIGN) pressed on the tick the dream would open: the dream must not open inside DESIGN (it froze the game there).
+        if (furn_boot(src, d7, "dream select")) {
+            const std::vector<int> m = mask_script("30:64,31:0,60:8,61:0,120:8,121:0,180:8,181:0,222:128,223:0,322:128,323:0", 700);
+            bool stuck = false;
+            int64_t mode323 = -1, pan323 = -1, ready = -1;
+            const bool ok = fx_ticks(m, 1, 700, "dream select", [&](int t) {
+                if (gi("g_mode") == 2 && gi("g_panel") == 10) stuck = true;
+                if (t == 323) { mode323 = gi("g_mode"); pan323 = gi("g_panel"); }
+                if (t == 700) ready = gi("dr_last");
+            });
+            hcheck(ok && !stuck, "dream select: g_panel is never 10 while g_mode is 2 (DESIGN)");
+            hcheck(ok && mode323 == 1 && pan323 == 0 && ready == 0, "dream select: back in LIVE at t323 with no dream and dr_last 0 (A on Wick can still start it): got " + num(mode323) + " " + num(pan323) + " " + num(ready));
+        }
+        // B within the first second of play with nothing caught is a slip: the night's dream is not spent. A late B spends it.
+        for (int pass = 0; pass < 2; ++pass) {
+            const std::string tag = pass == 0 ? "dream early B" : "dream late B";
+            if (!furn_boot(src, d7, tag)) continue;
+            const std::vector<int> m = mask_script(pass == 0 ? "30:64,31:0,268:16,269:0,280:32,281:0,320:16,321:0" : "30:64,31:0,268:16,269:0,380:32,381:0,430:16,431:0", 500);
+            int64_t last = -1, ph = -1, pay = -1, deep = -1, min400 = -1, min450 = -1;
+            int64_t ph330 = -1, play330 = -1, ph495 = -1, deep495 = -1;
+            const bool ok = fx_ticks(m, 1, 500, tag, [&](int t) {
+                if (t == 330) { ph330 = gi("dr_ph"); play330 = gi("dr_play"); }
+                if (t == 495) { ph495 = gi("dr_ph"); deep495 = gi("dr_deep"); }
+                if (t == 400) min400 = gi("g_min");
+                if (t == 450) { last = gi("dr_last"); ph = gi("dr_ph"); pay = gi("dr_pay"); deep = gi("dr_deep"); min450 = gi("g_min"); }
+            });
+            // after a slip the night runs at the normal sleep speed (no fast dawn), so there is time to try the dream again
+            if (pass == 0) hcheck(ok && deep == 0 && min450 - min400 >= 0 && min450 - min400 <= 30, tag + ": the night does not race to dawn (dr_deep 0, under 30 game minutes in 50 ticks): got deep " + num(deep) + " and " + num(min450 - min400));
+            // the closing eyelids (dr_ph 5) show DREAM OVER only when dr_play is 1; with 0 they would show the intro card
+            if (pass == 0) hcheck(ok && ph330 == 5 && play330 == 1, tag + ": A on the DREAM OVER card closes the eyelids with dr_play 1 (the card, not the intro card): got ph " + num(ph330) + " play " + num(play330));
+            else hcheck(ok && ph495 == 0 && deep495 == 1, tag + ": a late B then A keeps the fast dawn (dr_ph 0, dr_deep 1): got ph " + num(ph495) + " deep " + num(deep495));
+            hcheck(ok && (ph >= 4 || (pass == 0 && ph == 0)) && pay == 0 && last == (pass == 0 ? 6 : 7), tag + ": the round ends with no pay and dr_last is " + (pass == 0 ? "6 (the night is not spent)" : "7 (the night is spent)") + ": got ph " + num(ph) + " pay " + num(pay) + " last " + num(last));
+        }
+    }
+
+    // ---- 30. Dream play ----
+    section(30, "HOMEFIRE dream play");
+    {
+        // The C1 input: RIGHT from 262, A at 268 (play starts), LEFT/RIGHT every 70 ticks from 282, a 1-tick A every 45 from 292.
+        std::string spec = "30:64,31:0";
+        {
+            int p = -1;
+            for (int t = 262; t < 2060; ++t) {
+                const int v = (t < 282 ? 2 : (((t - 282) / 70) % 2 == 0 ? 1 : 2)) + ((t == 268 || (t >= 292 && (t - 292) % 45 == 0)) ? 16 : 0);
+                if (v != p) { spec += "," + std::to_string(t) + ":" + std::to_string(v); p = v; }
+            }
+            spec += ",2060:0,2123:16,2124:0";
+        }
+        static const int64_t MOOD_PCT[4] = {125, 100, 75, 50};
+        std::vector<int64_t> at2171, at2700;
+        if (furn_boot(src, d7, "dream play")) {
+            const std::vector<int> m = mask_script(spec, 2700);
+            int64_t last267 = -1, last268 = -1, ph2068 = -1, pts2068 = -1, sheep = -1, ph2123 = -1, pan2171 = -1;
+            bool hop_in_air = false;
+            int64_t beads0 = -1, xp0 = -1, beads1 = -1, xp1 = -1, pay = -1, dxp = -1, best = -1, mood = -1, slot40 = -1, ph237 = -1, ev = -1;
+            const bool ok = fx_ticks(m, 1, 2700, "dream play", [&](int t) {
+                if (t == 237) ph237 = gi("dr_ph");
+                if (t == 267) last267 = gi("dr_last");
+                if (t == 268) last268 = gi("dr_last");
+                if (t == 2067) { beads0 = gi("g_beads"); xp0 = gi("g_xp"); }
+                if (t == 2068) {
+                    ph2068 = gi("dr_ph"); pts2068 = gi("dr_pts"); sheep = gi("dr_sheep"); beads1 = gi("g_beads"); xp1 = gi("g_xp");
+                    pay = gi("dr_pay"); dxp = gi("dr_xp"); best = gi("dr_best"); mood = gi("g_mood"); ev = gi("g_ev");
+                }
+                if (t == 2100) slot40 = save_words()[40];
+                if (t == 2123) ph2123 = gi("dr_ph");
+                if (t == 2171) { pan2171 = gi("g_panel"); at2171 = save_words(); }
+                if (t == 2700) at2700 = save_words();
+                if (t >= 2068 && t <= 2123 && gi("dr_hop") != 0) hop_in_air = true;
+            });
+            hcheck(ok && !hop_in_air, "dream play: dr_hop is 0 on the result card (Wick does not hang in the air after a mid-hop end)");
+            hcheck(ok && ph237 == 2, "dream play: dr_ph == 2 at t237: got " + num(ph237));
+            hcheck(ok && last267 == 0 && last268 == 7, "dream play: dr_last is 0 at t267 and 7 at t268 (A starts the play): got " + num(last267) + " " + num(last268));
+            hcheck(ok && ph2068 == 4 && pts2068 > 0, "dream play: dr_ph == 4 at t2068 with dr_pts > 0: got " + num(ph2068) + " " + num(pts2068));
+            hcheck(ok && pts2068 == 20 && sheep == 2, "dream play: C1 values dr_pts 20 and dr_sheep 2: got " + num(pts2068) + " " + num(sheep));
+            const int64_t x2 = ev == 2 ? 2 : 1;
+            const int64_t want_pay = pts2068 > 0 ? x2 * std::min<int64_t>(40, std::max<int64_t>(1, pts2068 * MOOD_PCT[mood & 3] / 200)) : 0;
+            hcheck(ok && ev == 2 && pay == want_pay && pay == 20, "dream play: dr_pay == 2 * min(40, max(1, dr_pts * MOOD_PCT[g_mood] / 200)) == 20 on a STARFALL night: got " + num(pay) + " want " + num(want_pay));
+            hcheck(ok && beads1 - beads0 == pay && xp1 - xp0 == dxp, "dream play: the beads delta equals dr_pay and the XP delta equals dr_xp: got " + num(beads1 - beads0) + " and " + num(xp1 - xp0));
+            hcheck(ok && dxp == 13 && beads1 == 1660 && xp1 == 1363, "dream play: C1 dr_xp 13, beads 1660, XP 1363: got " + num(dxp) + " " + num(beads1) + " " + num(xp1));
+            hcheck(ok && slot40 == 7 + (best << 16) && best > 0, "dream play: after the flush slot 40 == 7 + (dr_best << 16): got " + num(slot40) + " with best " + num(best));
+            hcheck(ok && ph2123 == 5, "dream play: dr_ph == 5 at t2123 (A dismisses the result): got " + num(ph2123));
+            hcheck(ok && pan2171 == 0, "dream play: g_panel == 0 at t2171: got " + num(pan2171));
+            hcheck(ok && at2700.size() == 64 && words_str(at2700, 38, 42) == "1213726721 8 1310727 1363" && at2700[47] == 1826802509,
+                   "dream play: slots 38..41 are 1213726721 8 1310727 1363 and slot 47 is 1826802509: got " + words_str(at2700, 38, 42) + " / " + (at2700.size() == 64 ? num(at2700[47]) : "?"));
+            hcheck(ok && at2700.size() == 64 && at2700[47] == ext_sum31(at2700), "dream play: slot 47 is the sum31 of slots 38..46");
+        }
+        // The night is used: reloading the words, nothing offers the dream again (the t2700 words wake on day 8 morning).
+        for (int which = 0; which < 2; ++which) {
+            const std::vector<int64_t>& w = which == 0 ? at2700 : at2171;
+            const std::string tag = which == 0 ? "dream play reload (t2700)" : "dream play reload (t2171, still night)";
+            if (w.size() != 64 || !furn_boot(src, w, tag)) continue;
+            const std::vector<int> m = mask_script("30:64,31:0", 2000);
+            bool never10 = true;
+            const bool ok = fx_ticks(m, 1, 2000, tag, [&](int) { if (gi("g_panel") == 10) never10 = false; });
+            hcheck(ok && never10, tag + ": g_panel is never 10 in 2000 ticks (the night is used)");
+        }
+        // Decline: B three ticks into the title card lets him sleep. No guard on B.
+        std::vector<int64_t> at1200;
+        if (furn_boot(src, d7, "dream decline")) {
+            const std::vector<int> m = mask_script("30:64,31:0,240:32,241:0", 1200);
+            int64_t ph240 = -1, last240 = -1, pan288 = -1, play = -1, deep = -1, beads = -1, xp = -1;
+            const bool ok = fx_ticks(m, 1, 1200, "dream decline", [&](int t) {
+                if (t == 240) { ph240 = gi("dr_ph"); last240 = gi("dr_last"); }
+                if (t == 288) { pan288 = gi("g_panel"); play = gi("dr_play"); deep = gi("dr_deep"); beads = gi("g_beads"); xp = gi("g_xp"); }
+                if (t == 1200) at1200 = save_words();
+            });
+            hcheck(ok && ph240 == 5 && last240 == 7, "decline: dr_ph == 5 and dr_last == 7 at t240: got " + num(ph240) + " " + num(last240));
+            hcheck(ok && pan288 == 0, "decline: g_panel == 0 at t288: got " + num(pan288));
+            hcheck(ok && play == 0 && deep == 0 && beads == 1640 && xp == 1350, "decline: dr_play 0, dr_deep 0, beads and XP unchanged: got " + num(play) + " " + num(deep) + " " + num(beads) + " " + num(xp));
+            hcheck(ok && at1200.size() == 64 && words_str(at1200, 38, 42) == "1213726721 8 7 1350" && at1200[47] == 899664698,
+                   "decline: at t1200 slots 38..41 are 1213726721 8 7 1350 and slot 47 is 899664698: got " + (at1200.size() == 64 ? words_str(at1200, 38, 42) + " / " + num(at1200[47]) : "?"));
+        }
+        if (at1200.size() == 64 && furn_boot(src, at1200, "decline reload")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 2000);
+            bool never10 = true;
+            const bool ok = fx_ticks(m, 1, 2000, "decline reload", [&](int) { if (gi("g_panel") == 10) never10 = false; });
+            hcheck(ok && never10, "decline reload: the saved words never show g_panel == 10 in 2000 ticks");
+        }
+    }
+
+    // ---- 31. Promotion, events, swap ----
+    section(31, "HOMEFIRE promotion, events and hot swap");
+    {
+        const std::vector<int64_t> h8 = fixture_words("homefire_ext_day6_h8.txt");
+        if (h8.size() == 64 && furn_boot(src, h8, "promotion")) {
+            const std::vector<int> m = mask_script("30:64,31:0,40:2,41:0,50:2,51:0,60:2,61:0,70:2,71:0,80:2,81:0,90:16,91:0,100:16,101:0", 3000);
+            int64_t st100 = -1, wm100 = -1, rank = -1, merit = -1, beads = -1, xp = -1, t0 = -1, t1 = -1, slot39 = -1;
+            const bool ok = fx_ticks(m, 1, 3000, "promotion", [&](int t) {
+                if (t == 100) { st100 = gi("w_state"); wm100 = gi("w_wmood"); }
+                if (t == 1312) { rank = gi("g_rank"); merit = gi("g_merit"); beads = gi("g_beads"); xp = gi("g_xp"); t0 = ga("ts_id", 0); t1 = ga("ts_id", 1); }
+                if (t == 3000) slot39 = save_words()[39];
+            });
+            hcheck(ok && st100 == 4 && wm100 == 0, "promotion: at t100 Wick is at work (w_state 4) and left in a BRIGHT mood (w_wmood 0): got " + num(st100) + " " + num(wm100));
+            hcheck(ok && rank == 1 && merit == 1, "promotion: at t1312 rank 1 merit 1: got " + num(rank) + " " + num(merit));
+            hcheck(ok && beads == 1765 && xp == 1395, "promotion: beads +125 (1765) and XP +45 (1395): got " + num(beads) + " " + num(xp));
+            hcheck(ok && t0 == 17 && t1 == 56, "promotion: toasts 17 then 56: got " + num(t0) + " " + num(t1));
+            hcheck(ok && slot39 == 589830, "promotion: at t3000 slot 39 == 589830 (day 6, rank 1, merit 1): got " + num(slot39));
+        }
+        const std::vector<int64_t> h15 = fixture_words("homefire_v1_day9_h15.txt");
+        if (h15.size() == 64 && furn_boot(src, h15, "firefly")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 3631);
+            int64_t t2190 = -1, b2190 = -1, b3629 = -1, b3630 = -1, a3630 = -1, c3630 = -1, ev = gi("g_ev");
+            const bool ok = fx_ticks(m, 1, 3631, "firefly", [&](int t) {
+                if (t == 2190) { t2190 = ga("ts_id", 0); b2190 = gi("g_beads"); }
+                if (t == 3629) b3629 = gi("g_beads");
+                if (t == 3630) { b3630 = gi("g_beads"); a3630 = ga("ts_id", 0); c3630 = ga("ts_id", 1); }
+            });
+            hcheck(ok && ev == 4, "firefly: day 9 has the FIREFLY event (g_ev == 4): got " + num(ev));
+            hcheck(ok && t2190 == 53, "firefly: toast 53 at 18:00 (t2190): got " + num(t2190));
+            hcheck(ok && b3630 - b3629 == 15 && b3630 == b2190 + 15, "firefly: the gift at 20:00 (t3630) is +15 beads: got " + num(b3630 - b3629));
+            hcheck(ok && a3630 == 54 && c3630 == 17, "firefly: toasts 54 then 17 at t3630: got " + num(a3630) + " " + num(c3630));
+        }
+        const std::vector<int64_t> h10 = fixture_words("homefire_v1_day5_h10.txt");
+        // The fixtures hold 20 items (a full house), so the last word is cleared first (slot 63 is recomputed) to leave room to buy.
+        auto buy_stool = [&](std::vector<int64_t> w, const std::string& tag, int64_t* ev, int64_t* price, int64_t* paid, int64_t* hold) {
+            w[33] = 0;
+            w = with_checksum(w);
+            if (!furn_boot(src, w, tag)) return;
+            *ev = gi("g_ev");
+            // SELECT -> DESIGN, B opens the catalogue (the first card is the STOOL, kind 3, price 15), A buys it.
+            const std::vector<int> m = mask_script("30:16,31:0,40:128,41:0,50:32,51:0,60:16,61:0", 80);
+            const int64_t beads0 = gi("g_beads");
+            fx_ticks(m, 1, 80, tag, [&](int t) { if (t == 70) { *price = gi("d_price"); *paid = beads0 - gi("g_beads"); *hold = gi("g_hold_k"); } });
+        };
+        if (h10.size() == 64) {
+            int64_t ev = -1, price = -1, paid = -1, hold = -1;
+            buy_stool(h10, "market", &ev, &price, &paid, &hold);
+            hcheck(ev == 1, "market: day 5 is MARKET DAY (g_ev == 1): got " + num(ev));
+            hcheck(hold == 3 && price == 12 && paid == 12, "market: buying the STOOL costs 12, 80% of 15: got hold " + num(hold) + " price " + num(price) + " paid " + num(paid));
+            ev = price = paid = hold = -1;
+            buy_stool(d6, "no market", &ev, &price, &paid, &hold);
+            hcheck(ev == 0 && hold == 3 && price == 15 && paid == 15, "market: on day 6 (no event) the STOOL costs the full 15: got ev " + num(ev) + " price " + num(price) + " paid " + num(paid));
+        }
+        const std::vector<int64_t> h9 = fixture_words("homefire_v1_day4_h9.txt");
+        if (h9.size() == 64 && furn_boot(src, h9, "rain")) hcheck(gi("g_ev") == 8, "rain: day 4 is a RAIN day (g_ev == 8): got " + num(gi("g_ev")));
+
+        // Hot swap: the wave 2 cart runs on ext_day4, the wave 3 cart is loaded at t100. The old cart has no block globals;
+        // they arrive at their defaults and `reloaded()` reads the block back, so the next autosave keeps it.
+        const std::vector<int64_t> e4 = fixture_words("homefire_ext_day4.txt");
+        const std::string old = fixture("homefire_wave2.ember");
+        if (e4.size() == 64 && !old.empty() && furn_boot(old, e4, "swap old")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 900);
+            bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
+            const int rc = load(src, 0);
+            hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
+            hcheck(ec_stat(7) == 191 && ec_stat(8) == 36 && ec_stat(9) == 0, "swap: kept 191, added 36, reset 0: got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
+                   "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
+            ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
+            const std::vector<int64_t> now = save_words();
+            hcheck(ok && words_str(now, 38, 42) == "1213726721 1703940 2621443 1350" && now[47] == 324020922,
+                   "swap: the 19:00 autosave keeps the block (slots 38..41 and slot 47 == 324020922): got " + words_str(now, 38, 42) + " / " + num(now[47]));
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
@@ -1815,6 +2303,7 @@ int main(int argc, char** argv) {
     sec_home(live_home, &home);
     sec_home_report(home);
     sec_furniture(live_home);
+    sec_wave3(live_home);
 
     // ---- golden (2.21) ----
     section(5, "golden");
