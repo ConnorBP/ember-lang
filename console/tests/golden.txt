@@ -4,5 +4,5 @@ last_ember seed=12648430 input=std tick=1800 fnv=d54e71b9
 last_ember seed=12648430 input=std tick=3600 fnv=02ffd5dc
 hello seed=12648430 input=hello tick=120 fnv=0a5150f3
 homefire seed=12648430 input=home tick=600 fnv=c2aa980c
-homefire seed=12648430 input=home tick=1800 fnv=6588bdb8
-homefire seed=12648430 input=home tick=3600 fnv=9b2954aa
+homefire seed=12648430 input=home tick=1800 fnv=421b3331
+homefire seed=12648430 input=home tick=3600 fnv=717ee4b0

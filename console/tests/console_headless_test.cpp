@@ -23,6 +23,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <tuple>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -1626,6 +1627,33 @@ static std::vector<int64_t> fixture_words(const char* name) {
     return w;
 }
 // The unpatched cart cold-loaded, the words written, then ec_reset (the way a page reload reads a save).
+// `old` with the body of every sprite(r"""...""", NAME); that `cur` also defines replaced by cur's body, so two cart
+// versions can be compared with the same art. Sprites only in one of them are left alone.
+static std::string with_sprite_art(const std::string& old, const std::string& cur) {
+    auto bodies = [](const std::string& s) {
+        std::vector<std::tuple<size_t, size_t, std::string>> out;   // body start, body end, NAME
+        static const std::string open = "sprite(r\"\"\"\n", close = "\"\"\", ";
+        for (size_t p = s.find(open); p != std::string::npos; p = s.find(open, p + 1)) {
+            const size_t b = p + open.size(), e = s.find(close, b);
+            if (e == std::string::npos) break;
+            const size_t n0 = e + close.size(), n1 = s.find(')', n0);
+            if (n1 == std::string::npos) break;
+            out.emplace_back(b, e, s.substr(n0, n1 - n0));
+        }
+        return out;
+    };
+    std::map<std::string, std::string> art;
+    for (const auto& [b, e, name] : bodies(cur)) art[name] = cur.substr(b, e - b);
+    std::string out = old;
+    const auto ob = bodies(old);
+    for (auto it = ob.rbegin(); it != ob.rend(); ++it) {
+        const auto& [b, e, name] = *it;
+        const auto f = art.find(name);
+        if (f != art.end()) out.replace(b, e - b, f->second);
+    }
+    return out;
+}
+
 static bool furn_boot(const std::string& src, const std::vector<int64_t>& w, const std::string& tag) {
     if (!home_start(src, tag)) return false;
     int32_t* s = ec_saves();
@@ -1704,13 +1732,14 @@ static void sec_furniture(const std::string& src) {
 
     // F3 (W): the turned COT. Wick's pose follows the flip, so the t3000 frame is not HEAD's (0a7ffbf8).
     // Day 4 is a RAIN day (wave 3), so on the combined cart the frame is 64aef418 (Part 1 alone gave 5f558efb).
-    // The iso redraw of the cot and the armchair (mattress up to the headboard, arms on the sides) makes it 9aaf6d7e.
+    // The iso redraw of the cot and the armchair (mattress up to the headboard, arms on the sides) made it 9aaf6d7e;
+    // the headboard 1 px lower (its apex inside the sprite) and the audit redraws of the crate and bench make it 20cdf305.
     if (furn_boot(src, cot, "F3")) {
         const std::vector<int> m = mask_script("30:64,31:0", 3000);
         bool ok = true;
         for (int t = 1; t <= 3000 && ok; ++t) ok = home_tick(t, m[size_t(t)], "F3");
         const uint32_t f = fnv_fb();
-        hcheck(ok && f == 0x9aaf6d7eu, "F3: the turned COT sleep frame at t3000 is 9aaf6d7e (iso cot and armchair; before them 1c6c9b10, before the night rain colour fix 64aef418; Part 1 alone 5f558efb, HEAD 0a7ffbf8): got " + hx(f));
+        hcheck(ok && f == 0x20cdf305u, "F3: the turned COT sleep frame at t3000 is 20cdf305 (audit redraws; iso cot and armchair 9aaf6d7e; before them 1c6c9b10, before the night rain colour fix 64aef418; Part 1 alone 5f558efb, HEAD 0a7ffbf8): got " + hx(f));
         hcheck(ok && gi("w_state") == 3 && gi("w_obj") == 2, "F3: Wick is asleep on object 2 (w_state 3): got state " + num(gi("w_state")) + " obj " + num(gi("w_obj")));
         hcheck(ok && gi("w_hidden") == 0, "F3: asleep on the cot in the clear, no see-through shape (w_hidden 0): got " + num(gi("w_hidden")));
     }
@@ -1823,28 +1852,33 @@ static void sec_furniture(const std::string& src) {
 
     // The turned STRAW PILE (kind 0, no pillow) keeps today's pose. On the wave 2 cart (fixture) the t3000 frame is 2bddb2c0, HEAD's.
     // The wave 3 cart adds only the "A ON WICK: JOIN HIS DREAM" prompt on the message line (Wick is asleep on night 2 and
-    // nobody pressed a button), so every row above the message line is identical.
+    // nobody pressed a button), so every row above the message line is identical once both carts draw the same sprite art
+    // (the room holds the crate and the bench, redrawn since wave 2): the reference is the wave 2 cart with every sprite()
+    // body replaced by the current cart's.
     {
         const std::vector<int64_t> loc = fixture_words("homefire_v1_day2_localhost.txt");
         const std::string old = fixture("homefire_wave2.ember");
+        const std::string old_art = with_sprite_art(old, src);
         std::vector<uint8_t> ref;
         const int fw = ec_width(), fh = ec_height();
-        for (int pass = 0; pass < 2 && loc.size() == 64 && !old.empty(); ++pass) {
-            const std::string tag = pass == 0 ? "straw wave 2" : "straw";
-            if (!furn_boot(pass == 0 ? old : src, loc, tag)) continue;
+        for (int pass = 0; pass < 3 && loc.size() == 64 && !old.empty(); ++pass) {
+            const std::string tag = pass == 0 ? "straw wave 2" : (pass == 1 ? "straw wave 2 current art" : "straw");
+            if (!furn_boot(pass == 0 ? old : (pass == 1 ? old_art : src), loc, tag)) continue;
             const std::vector<int> m = mask_script("30:64,31:0", 3000);
             const bool ok = fx_ticks(m, 1, 3000, tag, nullptr);
             const uint32_t f = fnv_fb();
             if (pass == 0) {
                 hcheck(ok && f == 0x2bddb2c0u, "straw: the wave 2 cart's t3000 frame is 2bddb2c0 (HEAD's): got " + hx(f));
+            } else if (pass == 1) {
+                hcheck(ok && old_art != old, "straw: the wave 2 cart takes the current sprite art");
                 ref.assign(ec_framebuffer(), ec_framebuffer() + size_t(fw) * size_t(fh));
             } else {
                 int first_diff = -1, last_diff = -1;
                 for (int y = 0; y < fh && ref.size() == size_t(fw) * size_t(fh); ++y)
                     for (int x = 0; x < fw; ++x)
                         if (ec_framebuffer()[y * fw + x] != ref[size_t(y) * size_t(fw) + size_t(x)]) { if (first_diff < 0) first_diff = y; last_diff = y; }
-                hcheck(ok && f == 0x401fef80u, "straw: the wave 3 frame at t3000 is 401fef80: got " + hx(f));
-                hcheck(ok && first_diff >= 124 && last_diff < 132, "straw: the wave 3 frame differs from the wave 2 frame only on the message line (rows 124..131): got rows " + std::to_string(first_diff) + ".." + std::to_string(last_diff));
+                hcheck(ok && f == 0xfb03cb32u, "straw: the wave 3 frame at t3000 is fb03cb32 (401fef80 before the audit redraws of the crate and bench): got " + hx(f));
+                hcheck(ok && first_diff >= 124 && last_diff < 132, "straw: the wave 3 frame differs from the wave 2 frame (same sprite art) only on the message line (rows 124..131): got rows " + std::to_string(first_diff) + ".." + std::to_string(last_diff));
             }
         }
     }
