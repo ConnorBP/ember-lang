@@ -1507,6 +1507,7 @@
       'Sprites: sprite(r"""...""", id) takes rows of 0-9 a-f (palette) and . (clear), up to 32 x 32; draw them with spr(id, x, y, flags).',
       'A hot swap keeps non-const globals. Function bodies, consts and sprite art change at once; a changed global initializer needs Reset; changing a global\'s type or struct layout resets just that global.',
       'Keep state you want kept in plain values and fixed arrays (T[N]), never slices. LAST EMBER keeps its best score in save slot 0.',
+      'Depth (opt-in): zmode(3) tests and writes a hidden depth buffer so nearer draws stay in front whatever the order. It is kept across hot swaps and traps, so start each frame with cls(c); zmode(0); zclear(0); and call zmode(0) before the HUD.',
       'Budget: 1,000,000 steps per tick (drawing is charged too), 10,000,000 for @entry and @on_reload, call depth 256. Going over traps once; edit the code, Resume or Reset.'
     ];
     const ol = $('apiHow');

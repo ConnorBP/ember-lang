@@ -41,7 +41,14 @@
     ['save', 'save(slot: i64, v: i64)', 'store an int in slot 0..63 (LAST EMBER keeps its best score in slot 0)'],
     ['load', 'load(slot: i64) -> i64', 'read a saved slot'],
     ['trace', 'trace(s: u8[])', 'append a line to the Log panel'],
-    ['tracen', 'tracen(v: i64)', 'append a number to the Log panel']
+    ['tracen', 'tracen(v: i64)', 'append a number to the Log panel'],
+    ['zmode', 'zmode(m: i64)', 'depth test mode, bit flags: 1 write, 2 front, 4 behind, 8 no colour; 0 = off'],
+    ['zclear', 'zclear(z: i64)', 'fill the depth buffer with z (0..255) and zero the hidden count'],
+    ['zdepth', 'zdepth(z: i64)', 'pen depth for later draws: a constant z'],
+    ['ztent', 'ztent(x: i64, z: i64, kl: i64, kr: i64)', 'pen depth z at column x, falling kl/16 per pixel left and kr/16 right'],
+    ['zsprite', 'zsprite(data: u8[], id: i64) -> i64', 'depth map for sprite id (digits 0-f are nearer offsets); 1 ok, 0 rejected'],
+    ['zget', 'zget(x: i64, y: i64) -> i64', 'stored depth at a pixel (0 off-screen)'],
+    ['zhidden', 'zhidden() -> i64', 'pixels of tested draws that were behind the buffer since zclear']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

@@ -65,8 +65,10 @@ Only one function may carry each annotation. A coroutine (`yield`) function cann
 - Adding a new global is fine: it starts at its initializer value and the rest keeps running.
 - Keep state you want kept in plain values and fixed arrays (`T[N]`), never slices.
 - If the new code does not compile, the last good build keeps running, and the errors show in the editor
-  (a mark in the gutter, a tinted line and a message with a hint). Sprites, the pen, the camera and the
-  random-number state survive a hot swap; a cold start clears them.
+  (a mark in the gutter, a tinted line and a message with a hint). Sprites, the pen, the camera, the
+  random-number state and the depth state (mode, pen depth, buffer, hidden count and sprite depth maps)
+  survive a hot swap; a cold start clears them. A trap keeps them too, so set the depth mode at the start
+  of every frame (see Depth, in section 3).
 - If the code compiles but **traps** while running, ticking stops, the screen shows `TRAP` with the message
   and a line number, and you choose **Resume** (when the trap came from `@on_tick` or `@on_reload`) or
   **Reset**. Editing to a fix swaps it in and clears the trap automatically.
@@ -100,7 +102,7 @@ Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool 
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
 cursor* (x, y and a newline-return x; default 0, 0, 0), a *text scale* (default 1) and a *palette remap*
-table (default identity).
+table (default identity), and a *depth mode* with a *pen depth* (default off; see Depth in section 3).
 
 - `color(c)` sets the pen. `rect`, `rectb`, `line`, `circ`, `circb` and `text` draw in the pen colour;
   `pset` and `spr` take their colour from the arguments or the sprite.
@@ -109,7 +111,8 @@ table (default identity).
 - Every pixel written goes through the remap: `pal(12, 9)` makes everything you draw afterwards in colour
   12 come out as colour 9, until `palreset()`. Colours are masked with `& 15`.
 - Inputs are clamped before any arithmetic (positions to -4096..4096, sizes to 0..4096, `line` endpoints to
-  -1024..1024, `circ` radius to 0..200, `textscale` to 1..4), so wild values never overflow.
+  -1024..1024, `circ` radius to 0..200, `textscale` to 1..4, `zdepth`/`ztent` to -4096..4096, `zclear` to
+  0..255), so wild values never overflow.
 
 ## 3. The natives
 
@@ -139,6 +142,51 @@ plain function call; none is a method.
 |---|---|
 | `sprite(data: u8[], id: i64) -> i64` | define sprite `id` (0..63) from hex art; returns 1 if ok, 0 if rejected (the old sprite stays and one line goes to the log) |
 | `spr(id: i64, x: i64, y: i64, flags: i64)` | draw sprite `id` with its top-left at (x, y); flags: bit 0 flip-x (1), bit 1 flip-y (2), bit 2 double size (4); transparent pixels are skipped; an empty or bad id draws nothing |
+
+### Depth
+
+Depth is opt-in: with `zmode(0)` (the default) nothing below changes how anything draws. The screen keeps a
+second, hidden 160 x 144 buffer of depth values 0..255 (bigger is nearer). Every draw has a *pen depth*; with a
+mode set, each pixel is compared with the buffer before it is drawn. Use it for scenes where a drawing order
+cannot get the overlaps right, such as a character walking behind some furniture and in front of other pieces.
+
+| Signature | What it does |
+|---|---|
+| `zmode(m: i64)` | depth mode, `m & 15`, bit flags: 1 = write depth, 2 = FRONT (draw where the pen depth is at least the stored depth), 4 = BEHIND (draw where it is below), 8 = no colour (draws nothing to the screen; add 1, as in 9, to write only the depth). Neither 2 nor 4: no test. `0` = off. Useful values: 3 test and write, 2 test only, 4 draw only the hidden parts, 9 stamp depth without drawing |
+| `zclear(z: i64)` | fill the buffer with `z` (clamped 0..255) and reset the `zhidden` count. Ignores the camera and the mode; costs like `cls` |
+| `zdepth(z: i64)` | pen depth for later draws: the constant `z` (clamped -4096..4096) |
+| `ztent(x: i64, z: i64, kl: i64, kr: i64)` | pen depth `z` at draw column `x` (the camera is subtracted when you draw), falling by `kl / 16` per pixel to the left and `kr / 16` per pixel to the right. Slopes are signed: `(16, 16)` is a tent, `(16, -16)` a ramp that rises to the right, `(-16, -16)` a V, `(0, 0)` flat. All four values are clamped to -4096..4096; only the final per-pixel value is clamped to 0..255 |
+| `zsprite(data: u8[], id: i64) -> i64` | depth map for sprite `id`, same size as the sprite (section 4); returns 1 if ok, 0 if rejected (the old map stays and one line goes to the log) |
+| `zget(x: i64, y: i64) -> i64` | the stored depth at (x, y) after the camera; 0 off screen |
+| `zhidden() -> i64` | how many pixel visits of tested draws (modes with the 2 or 4 flag set, `m & 6`) had a pen depth below the stored depth, drawn or not, since the last `zclear` |
+
+Rules:
+
+- `zdepth` and `ztent` both set the pen depth; the later call wins. The pen depth is read at draw time, so the
+  camera is whatever it is when you draw.
+- A tie passes FRONT: a later draw at the same depth wins, as in painter order. BEHIND is the exact opposite.
+- `cls` ignores depth entirely (it neither tests nor writes). Text, `num` and `numz` are tested like any draw.
+- `zhidden` is a plain query that only ever counts up between clears, so measure one group of draws by
+  difference: `let h = zhidden(); draw_body(); let covered = zhidden() - h;`. A pixel visited twice (the
+  corners of `rectb`) counts twice.
+- Slopes are in 1/16 of a depth unit per pixel, so pick units that keep the whole visible scene within 256.
+- The mode, pen depth, buffer, count and depth maps are kept across a hot swap and after a trap, like `pal` and
+  `camera`, and cleared only by a cold start. Begin every frame with `cls(c); zmode(0); zclear(0);` and call
+  `zmode(0)` again before drawing the HUD.
+- The names `zmode`, `zclear`, `zdepth`, `ztent`, `zsprite`, `zget` and `zhidden` are natives now: a cart
+  function with one of these names is no longer called.
+
+A worked example: a far wall, a near post and a bar between them. With depth on, the order of the three
+draws does not matter.
+
+```ember
+cls(1); zmode(0); zclear(0);
+zmode(3);                    // test and write
+zdepth(40);  color(5);  rect(20, 60, 100, 12);          // the wall, far
+zdepth(90);  color(9);  rect(60, 40, 8, 40);            // the post, nearer: it stays in front whatever the order
+zdepth(60);  color(12); rect(40, 62, 60, 4);            // a bar between them: over the wall, behind the post
+zmode(0);                    // the HUD is drawn without depth
+```
 
 ### Text
 
@@ -211,6 +259,13 @@ sprite(r"""
 """, 0);
 spr(0, x, y, 0);          // draw it; flags 1 = flip-x, 2 = flip-y, 4 = double size
 ```
+
+A sprite can carry a **depth map**. `zsprite(data, id)` takes the same kind of rows, the same size as sprite
+`id`: each digit `0`-`f` is an offset added to the pen depth, which brings that pixel nearer by 0..15 (a map can
+never push a pixel back); `.` is offset 0 and writes no depth, so a glow or shadow fringe is drawn and tested
+but leaves the buffer alone. The map follows the art through `spr` flips and double size. A rejected map keeps
+the old one and logs one line such as `zsprite 3: map is 6x3, sprite 3 is 8x8`. Call `zsprite` after
+`sprite` for the same id: every successful `sprite(..., id)` clears that sprite's map, a rejected one does not.
 
 Sprites persist across hot swaps and are cleared only by a cold start. Put your `sprite(...)` calls in a
 function such as `fn load_sprites()` and call it from both `@entry` and `@on_reload`: then editing the art
@@ -316,9 +371,10 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Notes per tick | 32 |
 | Log buffer | 8,192 bytes; each line is cut at 200 bytes |
 
-A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they write
-(about one unit per 16 pixels), and `text`, `textw`, `line`, `circ` and `sprite` add a little for their
-size, so a runaway drawing loop is stopped too. LAST EMBER stays far below the limit.
+A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they touch
+(about one unit per 16 pixels, whether or not a depth test lets them through), and `text`, `textw`, `line`,
+`circ`, `sprite` and `zsprite` add a little for their size, so a runaway drawing loop is stopped too. LAST
+EMBER stays far below the limit.
 
 When a limit is hit, or the code indexes outside an array, divides by zero or similar, the cart **traps**:
 ticking stops, the last frame stays on screen, and the page shows `TRAP`, the message and the line. Click
