@@ -2750,7 +2750,9 @@ fn wick_flame(px: i64, py: i64, bob: i64) {
   palreset();
 }
 
-// The see-through shape: a FOG body with a 1 px VOID outline, so it shows against grey stone as well.
+// The see-through shape: drawn with the BEHIND depth test (zmode 4, set by the caller), so only the part of him that
+// furniture hides turns FOG, with a 1 px VOID outline where it lies over that furniture; the parts in view keep their
+// colours (the user's pick V1, 2026-12-09).
 fn wick_silhouette(px: i64, py: i64, bob: i64) {
   for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, VOID); }
   wick_body(px - 1, py, bob); wick_body(px + 1, py, bob); wick_body(px, py - 1, bob); wick_body(px, py + 1, bob);
@@ -2767,6 +2769,7 @@ fn draw_wick(sil: bool) {
   g_pal = 0;
   if (sil) {
     wick_silhouette(px, py, bob);
+    zmode(0);
   } else {
     if (w_state != 3 && w_seat == 0) { color(DUSK); rect(px - 3, py - 1, 7, 2); }
     let h0: i64 = zhidden();
@@ -2934,8 +2937,8 @@ fn draw_objects(dn: i64, show_wick: bool) {
   zmode(3);
   draw_wick(false);
   if (g_coal == 0) {
-    // seen through furniture: if furniture nearer than he is covers a probe pixel of his body, show a see-through
-    // shape (held for a few ticks while he walks, w_hold)
+    // seen through furniture: if furniture nearer than he is covers a probe pixel of his body, show the hidden part of
+    // him as a see-through shape (held for a few ticks while he walks, w_hold)
     let px: i64 = wick_x();
     let xy: i64 = xray_y(); let xd: i64 = xray_dx();
     let wy: i64 = wick_y() - 4;
@@ -2946,7 +2949,7 @@ fn draw_objects(dn: i64, show_wick: bool) {
     else { w_hold = 0; }
     if (w_hold > 0) {
       w_hidden = 1;
-      zmode(0);
+      zmode(4);
       draw_wick(true);
     }
   } else { w_hold = 0; }

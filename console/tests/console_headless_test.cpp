@@ -2012,8 +2012,11 @@ static void sec_furniture(const std::string& src) {
             bool ok = true;
             std::string flips;
             int64_t prev = -1, last = 3100, shortest = 1 << 30;
+            uint32_t f3128 = 0, f3332 = 0;
             for (int t = 1; t <= 3720 && ok; ++t) {
                 ok = home_tick(t, m[size_t(t)], "F6 walk past the edge");
+                if (t == 3128) f3128 = fnv_fb();
+                if (t == 3332) f3332 = fnv_fb();
                 const int64_t h = gi("w_hidden");
                 if (t >= 3100) {
                     if (prev >= 0 && h != prev) {
@@ -2024,6 +2027,10 @@ static void sec_furniture(const std::string& src) {
                     prev = h;
                 }
             }
+            // The see-through look (the user's pick V1, 2026-12-09): only the hidden part of him turns FOG with a VOID outline (BEHIND
+            // test), the parts in view keep their colours. t3128: his feet behind the quilt bed; t3332: most of him behind the canopy.
+            // With the whole-body FOG shape (V2) these frames were 0f472a6f and bb3741e1.
+            hcheck(ok && f3128 == 0x7dee20b6u && f3332 == 0xabfce8ccu, "F6: the see-through frames at t3128 and t3332 are 7dee20b6 and abfce8cc (V1, hidden part only): got " + hx(f3128) + " " + hx(f3332));
             hcheck(ok && flips == "up3110 down3133 up3148 down3702" && shortest >= 7, "F6: over ticks 3100..3720 w_hidden is up3110 down3133 up3148 down3702 and no stretch is under 7 ticks (HEAD flipped 8 times; old art up3112 down3702): got " + flips + ", shortest " + std::to_string(shortest));
         }
     }
