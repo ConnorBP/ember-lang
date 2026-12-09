@@ -1032,16 +1032,17 @@ section('find: regex VM');
     eq([j.res.error, j.res.matches.length], [E.slow, 0], 'VM: past STEPS_MAX steps the job ends with the too-slow message');
     check(j.steps <= VMK.STEPS_MAX + VMK.CHUNK + 35 * VMK.PROG_MAX, 'VM: the cap stops within one slice of STEPS_MAX (' + j.steps + ')');
     console.log('   VM step cap: ' + calls + ' slices, ' + (now() - t0).toFixed(0) + ' ms to the too-slow verdict');
-    // headroom: steps grow in proportion to the text (about 1.4 to 15 a character for these), so they are scaled to a cart
-    // at the 190,000-byte source limit (plan 2.12): there, ordinary patterns use a small part of the cap
+    // headroom: steps grow in proportion to the text (about 1.4 to 15 a character for these), so they are scaled to HOMEFIRE's
+    // 190,000-byte size budget (plan 2.12): there, ordinary patterns use a small part of the cap. Every pattern here stays under
+    // the 10,000-match limit, which would otherwise stop the job early and hide its real cost.
     const AT_LIMIT = 190000 / BENCH_SRC.length;
-    for (const q of ['\\b(?:rect|line)\\(\\w+', '^\\s*let\\b', '(\\w+)\\s*=\\s*(\\d+)', '\\bx\\b', '(\\w+)\\(\\d+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)', '\\w+$', '.*']) {
+    for (const q of ['\\b(?:rect|line)\\(\\w+', '^\\s*let\\b', '(\\w+)\\s*=\\s*(\\d+)', '\\bx\\b', '(\\w+)\\(\\d+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)', '\\w+$', '^.*$']) {
       const k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity); const at = Math.round(k.steps * AT_LIMIT);
-      check(k.res.error === '' && at < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps, ' + at + ' at the size limit (< STEPS_MAX / 10)');
+      check(k.res.error === '' && !k.res.truncated && at < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps, ' + at + ' at the size budget (< STEPS_MAX / 10)');
     }
-    // the textbook backtracking trap is linear too (about 29 steps a character, 11% of the cap at the size limit)
+    // the textbook backtracking trap is linear too: about 29 steps a character; 40 a character is 15% of the cap at the size budget
     { const q = '(\\w+\\s?)+$', k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity); const per = k.steps / BENCH_SRC.length;
-      check(k.res.error === '' && per < 40 && k.steps * AT_LIMIT < VMK.STEPS_MAX / 5, 'VM headroom: ' + q + ' takes ' + per.toFixed(1) + ' steps a character (< 40; under STEPS_MAX / 5 at the size limit)'); }
+      check(k.res.error === '' && !k.res.truncated && per < 40, 'VM headroom: ' + q + ' takes ' + per.toFixed(1) + ' steps a character (< 40)'); }
   }
   // 7. replacement with VM matches uses the groups the VM recorded (no native re-run), and line starts at offset 0 are right
   {
@@ -1483,7 +1484,9 @@ async function findWorkerChecks() {
     constructor(u) {
       if (mode === 'throw') throw new Error('SecurityError');
       if (mode === 'error') { setTimeout(() => { if (this.onerror) this.onerror({ preventDefault() {} }); }, 5); return; }
-      const src = "const { parentPort } = require('worker_threads'); global.postMessage = (m, t) => parentPort.postMessage(m, t);\n" + blobs.get(u) +
+      // mode 'clonefail': the first 'done' message that carries captures throws, as a DataCloneError would (nothing is posted)
+      const src = "const { parentPort } = require('worker_threads'); let failOnce = " + (mode === 'clonefail') + ";\n" +
+        "global.postMessage = (m, t) => { if (failOnce && m.t === 'done' && m.caps) { failOnce = false; throw new Error('DataCloneError'); } parentPort.postMessage(m, t); };\n" + blobs.get(u) +
         "\nparentPort.on('message', (d) => onmessage({ data: d }));";
       this.w = new NodeWorker(src, { eval: true });
       this.w.on('message', (d) => { if (this.onmessage) this.onmessage({ data: d }); });
@@ -1522,8 +1525,19 @@ async function findWorkerChecks() {
     check(jb.async === true && mm.length === 4001 && k > 0 && k < 200 && mm.slice(k).every((m) => !m.mt), 'worker captures stop at the cap (' + k + ' of ' + mm.length + ' pairs carry them)');
     check(chars <= 1e6, 'the captures sent stay under the cap (' + chars + ' characters)');
     eq(Find.replaceAllText(t, mm, q, '<$1|$2>', o), t.replace(new RegExp(q, 'g'), '<$1|$2>'), 'past the cap, replace-all is still native');
+    eq(Find.replaceAllText(t, mm, 'zzz', '-', o), t.replace(new RegExp(q, 'g'), '-'), 'past the cap, a replacement with no $ runs no pattern on the page');
     const n99 = Array.from({ length: 99 }, (_, i) => '(?<n' + i + '>)').join('') + '.', jn = await run(LAST, n99, { re: true });
     check(jn.res.error === '' && jn.res.matches.length === Find.LIMIT, '99 empty named groups on "." finish in the worker (' + (jn.res.error || 'ok') + ')');
+  }
+  { // a 'done' message that cannot be cloned is posted again without its captures: one result, the Worker stays in use
+    Find.resetWorker(); mode = 'clonefail';
+    const t = 'ab xab', q = '(a)(b)', o = { re: true, cs: true }, jb = await run(t, q, o);
+    check(jb.async === true && jb.res.error === '' && jb.res.matches.length === 2 && jb.res.matches.every((m) => !m.mt), 'a failed clone is retried without captures');
+    eq(Find.replaceAllText(t, jb.res.matches, q, '$2$1', o), 'ba xba', 'the retried pairs still replace (natively)');
+    mode = 'ok';
+    const again = await run(t, q, o);
+    check(again.async === true && again.res.matches.every((m) => m.mt) && Find.mainOnly() === false, 'after a failed clone the same Worker keeps working');
+    Find.resetWorker();
   }
   check(results['LAST EMBER.'] > 0, 'the pattern "." matches on LAST EMBER');
   { const jb = await run(LAST, '\\w', { re: true }); check(jb.res.truncated && jb.res.matches.length === Find.LIMIT, 'the 10,000 match cap is the same in the worker'); }
