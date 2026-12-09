@@ -1951,11 +1951,15 @@ static void sec_furniture(const std::string& src) {
             const std::vector<int> m = mask_script("10:64,11:0", 700);
             bool ok = true;
             int flips = 0, hidden_ticks = 0, shown_ticks = 0;
+            int zh_body = 0, zh_zero = 0;   // ticks with w_zh 27 or 28 (his body pixels behind the tall item), ticks with w_zh 0
             int64_t prev = -1;
             for (int t = 1; t <= 700 && ok; ++t) {
                 ok = home_tick(t, m[size_t(t)], tag);
                 const int64_t h = gi("w_hidden");
                 if (t >= 480) {
+                    const int64_t zh = gi("w_zh");
+                    if (zh == 27 || zh == 28) ++zh_body;
+                    if (zh == 0) ++zh_zero;
                     if (prev >= 0 && h != prev) ++flips;
                     prev = h;
                     (h != 0 ? hidden_ticks : shown_ticks)++;
@@ -1965,6 +1969,12 @@ static void sec_furniture(const std::string& src) {
                 hcheck(ok && flips == 0 && hidden_ticks == 221, tag + ": w_hidden is steady 1 over ticks 480..700 (HEAD flipped about every 14..42 ticks): flips " + num(flips) + ", hidden ticks " + num(hidden_ticks) + " of 221");
             else
                 hcheck(ok && flips == 0 && shown_ticks == 221 && gi("g_level") == 6, tag + ": w_hidden stays 0 over ticks 480..700 with the scarf on: flips " + num(flips) + ", shown ticks " + num(shown_ticks) + " of 221");
+            // w_zh is his body pixels the depth test rejected this frame: 27 (front pose) or 28 (use pose) on 183 of the 221 ticks behind
+            // the tall item (the other 38 ticks he is mostly or wholly behind it: 47, 42 or 35), none in the open room
+            if (pass == 0)
+                hcheck(ok && zh_body == 183 && zh_zero == 0, tag + ": w_zh is 27 or 28 on 183 of 221 ticks and never 0: got " + std::to_string(zh_body) + " and " + std::to_string(zh_zero) + " zero");
+            else
+                hcheck(ok && zh_zero == 221 && zh_body == 0, tag + ": w_zh is 0 on all 221 ticks in the open room: got " + std::to_string(zh_zero));
         }
     }
 
@@ -1974,24 +1984,27 @@ static void sec_furniture(const std::string& src) {
         const std::vector<int64_t> d7 = fixture_words("homefire_v1_day7_h22.txt");
         if (d7.size() == 64 && furn_boot(src, d7, "F5 stale shape")) {
             const std::vector<int> m = mask_script("30:64,31:0", 5030);
-            int64_t h4983 = -1, h4984 = -1, st4984 = -1;
+            int64_t h4983 = -1, h4984 = -1, st4984 = -1, h4984z = -1;
             int stale = 0;
             bool ok = true;
             for (int t = 1; t <= 5030 && ok; ++t) {
                 ok = home_tick(t, m[size_t(t)], "F5 stale shape");
                 if (t == 4983) h4983 = gi("w_hidden");
-                if (t == 4984) { h4984 = gi("w_hidden"); st4984 = gi("w_state"); }
+                if (t == 4984) { h4984 = gi("w_hidden"); st4984 = gi("w_state"); h4984z = gi("w_zh"); }
                 if (t >= 4990 && t <= 5009 && gi("w_hidden") != 0) ++stale;
             }
             hcheck(ok && h4983 == 1 && st4984 == 2 && h4984 == 0 && stale == 0, "F5: hidden while walking at t4983, shown the tick he starts work (t4984) and stays shown to t5009: got " + num(h4983) + " " + num(h4984) + " state " + num(st4984) + " stale ticks " + std::to_string(stale));
+            // the feet (rows -3..-1) are behind the music box and the planter, so 9 body pixels fail the depth test, yet no probe is covered
+            hcheck(ok && h4984z == 9 && h4984 == 0, "F5: w_zh is 9 at t4984 while w_hidden is 0: got " + num(h4984z) + " " + num(h4984));
         }
     }
 
     // F6: the sweep's worst case. v1_day4 (CONTINUE): Wick walks past the edge of the canopy bed between ticks 3100 and 3720;
     // the colour-compare x-ray blinked real Wick for 2 to 5 ticks at t3133..3143 and t3692..3701. With the sentinel probes
-    // and the old art his shape went up once (t3112) and down once (t3702). With the iso quilt bed (a thin headboard and a
-    // low mattress in place of a full-height slab) he is truly in view from t3133 to t3147, feet behind the mattress, so
-    // the shape is up t3110..3132, down 15 ticks, up t3148..3701. No stretch is shorter than XRAY_HOLD + 1 ticks: no blink.
+    // (the depth probes read the same) and the old art his shape went up once (t3112) and down once (t3702). With the iso
+    // quilt bed (a thin headboard and a low mattress in place of a full-height slab) he is truly in view from t3133 to
+    // t3147, feet behind the mattress, so the shape is up t3110..3132, down 15 ticks, up t3148..3701. No stretch is
+    // shorter than XRAY_HOLD + 1 ticks: no blink.
     {
         const std::vector<int64_t> d4 = fixture_words("homefire_v1_day4.txt");
         if (d4.size() == 64 && furn_boot(src, d4, "F6 walk past the edge")) {
@@ -2476,7 +2489,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 191 && ec_stat(8) == 36 && ec_stat(9) == 0, "swap: kept 191, added 36, reset 0: got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 189 && ec_stat(8) == 34 && ec_stat(9) == 0, "swap: kept 189, added 34, reset 0: got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);

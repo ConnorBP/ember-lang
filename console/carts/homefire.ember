@@ -376,8 +376,6 @@ global w_idle: i64 = 0;
 global w_emote: i64 = 0;
 global w_emt: i64 = 0;
 global w_tt: i64 = 0;
-global w_slot: i64 = 0;
-global w_skey: i64 = -1;
 global w_hidden: i64 = 0;
 global w_rate: i64[5] = [0, 0, 0, 0, 0];
 global w_susp: i64[5] = [0, 0, 0, 0, 0];
@@ -472,10 +470,8 @@ global sty_sel: i64 = 0;
 global sty_old: i64 = 0;
 global sty_wall: i64 = 0;
 global hs_sel: i64 = 0;
-// x-ray probes: 3 on his head row, 3 on his waist row (x, y, his real colour there)
-global w_pqx: i64[6] = [0, 0, 0, 0, 0, 0];
-global w_pqy: i64[6] = [0, 0, 0, 0, 0, 0];
-global w_pqc: i64[6] = [0, 0, 0, 0, 0, 0];
+// Wick's body pixels that landed behind furniture this frame (the depth test rejected them); for tests
+global w_zh: i64 = 0;
 // x-ray hold: while he walks (mid-step or with tiles left on his path) the shape stays up XRAY_HOLD - 1 ticks after a
 // cover ends (never once he stands), so a 1 px gap between two items does not blink him; he moves 1 px every
 // STEP / 8 ticks, so a 2 px gap lasts 4 to 6 ticks
@@ -1745,7 +1741,6 @@ fn rebuild() {
   g_cozy_pts = pts;
   g_layout += 1;
   g_lkey = -1;
-  w_skey = -1;
 }
 
 // One item's cache entries, occupancy, depth-sorted slot and light.
@@ -1982,7 +1977,6 @@ fn become_coal() {
   for (let mut i: i64 = 0; i < 5; i += 1) { w_rate[i] = 0; w_susp[i] = 0; }
   g_panel = 0;
   g_cx = w_tx; g_cy = w_ty;
-  w_skey = -1;
   need[0] = 0;
   toast_drop(-1);
   toast_drop(1);
@@ -2161,7 +2155,7 @@ fn end_action() {
   if (q_v == 0) { w_ord = 0; }
   for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
   if (g_coal == 0) { w_state = 0; }
-  w_idle = 0; path_n = 0; path_i = 0; w_skey = -1;
+  w_idle = 0; path_n = 0; path_i = 0;
   if (g_panel == 4) { g_panel = 0; }
   if (was_stove) { lm_dirty = 1; }
 }
@@ -2190,7 +2184,6 @@ fn begin_use() {
   if (v == V_SLEEP || v == V_NAP || v == V_FNAP) { w_state = 3; }
   else if (v == V_WHITTLE) { w_state = 5; whittle_begin(); }
   else { w_state = 2; }
-  w_skey = -1;
   if (v == V_COOK) { lm_dirty = 1; }
   w_nn = 0;
   if (v == V_FNAP && (g_min >= 1140 || g_min < 420)) { w_nn = 1; w_min = 1440; }
@@ -2427,7 +2420,6 @@ fn begin_step() {
   w_sp = max_i64(1, STEP[g_mood]);
   w_p = 1;
   w_seat = 0;
-  w_skey = -1;
 }
 
 // An emote bubble lasts at most 120 ticks whatever panel is open.
@@ -2448,7 +2440,7 @@ fn wick_tick() {
   if (w_p > 0) {
     w_p += 1;
     if (w_p >= w_sp) {
-      w_tx = w_nx; w_ty = w_ny; w_p = 0; w_skey = -1;
+      w_tx = w_nx; w_ty = w_ny; w_p = 0;
       if (q_v != 0) { start_order(); return; }
       if (path_i >= path_n) { arrive_target(); }
     }
@@ -2777,44 +2769,26 @@ fn draw_wick(sil: bool) {
     wick_silhouette(px, py, bob);
   } else {
     if (w_state != 3 && w_seat == 0) { color(DUSK); rect(px - 3, py - 1, 7, 2); }
+    let h0: i64 = zhidden();
     tint_wick();
     wick_body(px, py, bob);
+    w_zh = zhidden() - h0;
     draw_keep(px, py, bob);
     palreset();
   }
   wick_flame(px, py, bob);
 }
 
-// The x-ray: six probe pixels sit on his body, three on the HEAD row (row 8 above his feet, 7 when he sits, 6 when he
-// sleeps, one pixel closer in) and three on the WAIST row (row 4 above his feet). Right after he is drawn (keepsakes and
-// flame included) each probe's real pixel is remembered and painted SPARK. Furniture drawn later that reaches a probe
-// paints over the SPARK; one that does not leaves it. SPARK is the only colour no furniture sprite or remap draws
-// except a single hearth pixel (and the stage 13 crop's sparks), so a probe that is no longer SPARK has been covered,
-// whatever colour the furniture is, and Wick's own bob, scarf and charm cannot fake it. wick_unarm() puts his real
-// pixels back on every probe still SPARK, so the marker never reaches the screen.
+// The x-ray, on the depth engine: every piece of furniture is stamped with a depth tent (zmode 1, no test, so it still
+// draws exactly in painter order), then Wick is drawn last with FRONT testing (zmode 3) at his own depth, so furniture
+// nearer than he is covers him wherever it really overlaps him. Depth is 8 * (x + y) of the ground point, bigger is
+// nearer: an item's tent peaks at its front corner and falls 1 per pixel to both sides; a seat item gets a flat depth
+// just behind him so he is never hidden by what he sits on. Six probe pixels sit on his body, three on the HEAD row
+// (row 8 above his feet, 7 when he sits, 6 when he sleeps, one pixel closer in) and three on the WAIST row (row 4
+// above his feet). A probe whose stored depth is nearer than he is has been covered. w_zh counts the body pixels the
+// depth test rejected, for the tests.
 fn xray_y() -> i64 { let p: i64 = wick_pose(); return wick_y() - (p == 3 ? 6 : (p == 2 ? 7 : 8)); }
 fn xray_dx() -> i64 { return wick_pose() == 3 ? 1 : 2; }
-
-fn wick_arm() {
-  let px: i64 = wick_x();
-  let xy: i64 = xray_y(); let xd: i64 = xray_dx();
-  let wy: i64 = wick_y() - 4;
-  w_pqx[0] = px - xd; w_pqx[1] = px; w_pqx[2] = px + xd; w_pqx[3] = px - 2; w_pqx[4] = px; w_pqx[5] = px + 2;
-  for (let mut k: i64 = 0; k < 6; k += 1) {
-    w_pqy[k] = k < 3 ? xy : wy;
-    w_pqc[k] = pget(w_pqx[k], w_pqy[k]);
-  }
-  for (let mut k: i64 = 0; k < 6; k += 1) { pset(w_pqx[k], w_pqy[k], SPARK); }
-}
-
-// true when furniture drawn after him reached a probe; every untouched probe gets his real pixel back
-fn wick_unarm() -> bool {
-  let mut hit: bool = false;
-  for (let mut k: i64 = 0; k < 6; k += 1) {
-    if (pget(w_pqx[k], w_pqy[k]) == SPARK) { pset(w_pqx[k], w_pqy[k], w_pqc[k]); } else { hit = true; }
-  }
-  return hit;
-}
 
 fn emote_spr(e: i64) -> i64 {
   switch (e) {
@@ -2896,27 +2870,7 @@ fn draw_zzz() {
   spr(S_I_ZZZ, bed_fl() != 0 ? px - 7 - t : px + 3 + t, py - 12 - t * 3, 0);
 }
 
-// ---- objects back to front with Wick inserted ----
-fn calc_wslot() {
-  let seatobj: i64 = (w_seat != 0 && w_obj >= 0) ? w_obj + 1 : 0;
-  let key: i64 = ((((g_layout * 16 + w_tx) * 16 + w_ty) * 16 + w_nx) * 16 + w_ny) * 32 + seatobj;
-  if (key == w_skey) { return; }
-  w_skey = key;
-  w_slot = n_order;
-  if (seatobj > 0) {
-    for (let mut j: i64 = 0; j < n_order; j += 1) { if ((order[j] as i64) + 1 == seatobj) { w_slot = j + 1; } }
-    return;
-  }
-  let wx0: i64 = min_i64(w_tx, w_nx);
-  let wx1: i64 = max_i64(w_tx, w_nx);
-  let wy0: i64 = min_i64(w_ty, w_ny);
-  let wy1: i64 = max_i64(w_ty, w_ny);
-  for (let mut j: i64 = n_order - 1; j >= 0; j -= 1) {
-    let i: i64 = order[j] as i64;
-    if (before(wx0, wy0, wx1, wy1, c_x0[i] as i64, c_y0[i] as i64, c_x1[i] as i64, c_y1[i] as i64)) { w_slot = j; }
-  }
-}
-
+// ---- objects back to front, then Wick on the depth engine ----
 // One plant of the garden at (x, y) (the soil): a frost-blue stem and leaves by stage; red berries when ripe.
 fn draw_plant(x: i64, y: i64, st: i64) {
   if (st == 14) { color(FOG); line(x, y - 1, x, y - 3); pset(x + 1, y - 4, MIST); pset(x + 2, y - 3, MIST); pset(x - 1, y - 2, MIST); return; }
@@ -2952,28 +2906,51 @@ fn draw_object(i: i64, dn: i64) {
   if ((c_spr[i] as i64) == S_K_PLANTER) { draw_crop(i); }
 }
 
+// Wick's depth: the ground point he stands on (tile centre, or the point between two tiles while he walks), or the
+// centre of the footprint of the item he sits or lies on
+fn wick_dz() -> i64 {
+  if (w_seat != 0 && w_obj >= 0) { return 8 * ((c_x0[w_obj] as i64) + (c_y0[w_obj] as i64)) + (c_w[w_obj] as i64) / 2; }
+  let b: i64 = 8 * (w_tx + w_ty + 1);
+  if (w_p == 0) { return b; }
+  return b + 8 * ((w_nx - w_tx) + (w_ny - w_ty)) * w_p / w_sp;
+}
+
 fn draw_objects(dn: i64, show_wick: bool) {
-  calc_wslot();
-  let mut drawn: bool = !show_wick;
+  let dz: i64 = show_wick ? wick_dz() : 0;
+  let seat: i64 = (show_wick && w_seat != 0) ? w_obj : -1;
+  if (show_wick) { zclear(0); zmode(1); }
   for (let mut j: i64 = 0; j < n_order; j += 1) {
-    if (!drawn && j == w_slot) { lit_reset(); draw_wick(false); if (g_coal == 0) { wick_arm(); } drawn = true; }
-    draw_object(order[j] as i64, dn);
+    let i: i64 = order[j] as i64;
+    if (show_wick) {
+      if (i == seat) { zdepth(dz - 1); }
+      else { ztent(tsx(c_x1[i] as i64, c_y1[i] as i64), 8 * ((c_x1[i] as i64) + (c_y1[i] as i64) + 2), 16, 16); }
+    }
+    draw_object(i, dn);
   }
   lit_reset();
-  if (!drawn) { draw_wick(false); if (g_coal == 0) { wick_arm(); } }
-  w_hidden = 0;
-  if (!show_wick || g_coal != 0) { w_hold = 0; }
-  if (show_wick && g_coal == 0) {
-    // seen through furniture: if furniture drawn after him painted over his body, show a see-through shape (held
-    // for a few ticks while he walks, w_hold)
-    if (wick_unarm()) { w_hold = XRAY_HOLD; }
+  w_hidden = 0; w_zh = 0;
+  if (!show_wick) { w_hold = 0; zmode(0); return; }
+  zdepth(dz);
+  zmode(3);
+  draw_wick(false);
+  if (g_coal == 0) {
+    // seen through furniture: if furniture nearer than he is covers a probe pixel of his body, show a see-through
+    // shape (held for a few ticks while he walks, w_hold)
+    let px: i64 = wick_x();
+    let xy: i64 = xray_y(); let xd: i64 = xray_dx();
+    let wy: i64 = wick_y() - 4;
+    let hit: bool = zget(px - xd, xy) > dz || zget(px, xy) > dz || zget(px + xd, xy) > dz
+      || zget(px - 2, wy) > dz || zget(px, wy) > dz || zget(px + 2, wy) > dz;
+    if (hit) { w_hold = XRAY_HOLD; }
     else if ((w_p != 0 || path_i < path_n) && w_hold > 0) { w_hold -= 1; }
     else { w_hold = 0; }
     if (w_hold > 0) {
       w_hidden = 1;
+      zmode(0);
       draw_wick(true);
     }
-  }
+  } else { w_hold = 0; }
+  zmode(0);
 }
 
 // The cursor's floor diamond (under everything) and the pointer layer (over everything).
@@ -3127,7 +3104,6 @@ fn replan_wick(ed: i64, sold: i64) {
     end_action();
   }
   hop_wick();
-  w_skey = -1;
 }
 
 fn commit_layout(ed: i64, sold: i64) {
@@ -3139,7 +3115,7 @@ fn commit_layout(ed: i64, sold: i64) {
 
 // ---- entering and leaving ----
 fn enter_design() {
-  if (w_p > 0) { w_tx = w_nx; w_ty = w_ny; w_p = 0; w_skey = -1; }
+  if (w_p > 0) { w_tx = w_nx; w_ty = w_ny; w_p = 0; }
   g_mode = 2;
   g_panel = 0;
   d_wall = -1; d_hi = -1; d_hj = -1; g_hold_k = -1; d_dirty = 1;
@@ -3677,6 +3653,7 @@ fn draw_message() {
 }
 
 fn draw_hud() {
+  zmode(0);
   camera(0, 0);
   palreset();
   g_pal = 0;
@@ -4275,6 +4252,7 @@ fn draw_design_message() {
 }
 
 fn draw_design_hud() {
+  zmode(0);
   camera(0, 0);
   palreset();
   g_pal = 0;
@@ -4778,7 +4756,6 @@ fn work_begin() {
   w_wmood = g_mood;
   w_work = 360;
   w_seat = 0;
-  w_skey = -1;
   snd_open();
 }
 
@@ -5345,6 +5322,7 @@ fn reloaded() {
 }
 
 fn run_tick() {
+  zmode(0);
   g_tick += 1;
   seq_tick();
   if (lm_dirty != 0) { light_map(); }
