@@ -460,7 +460,8 @@ or press A on Wick (or his bed) when it chimes; catch the falling stars and hop 
 XP. A happy Wick earns merit at work and rises through five ranks, each paying more per shift. A calendar of
 events (a market day with cheaper furniture, a starfall night, a firefly visit and rain) comes round every few
 days, and the pause menu shows the next one. Tuning names for remixers: `DREAM_ON` (0 turns the dream off),
-`DREAM_TICKS` (the round length), `RANK_PTS` (merit needed for each rank) and `MARKET_PCT` (the market price).
+`DREAM_TICKS` (the round length), `RANK_PTS` (merit needed for each rank) and `MARKET_PCT` (the market price in
+percent; keep it above `SELL_PCT`).
 
 | Want to change | Where |
 |---|---|
@@ -515,7 +516,7 @@ is not noticed: it just restarts the five needs at their new-game values.
 | 7 | the garden |
 | 8..13 | wall items |
 | 14..37 | floor items |
-| 38..47 | extras: job rank and merit, the dream's night and best, an XP check, checksum in 47 (all 0 until used) |
+| 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night and best, 41 an XP check, 42..46 zero, 47 their checksum |
 | 48..62 | free for you |
 | 63 | checksum of slots 0..37 |
 
@@ -524,9 +525,9 @@ starts a new home (and, unless slot 0 is empty, logs `save: not readable, starti
 `HF_VERSION` when you change what slots 1..37 mean (a new field, a wider bit range): old saves are then
 ignored rather than misread. A new furniture kind does not need a bump, because items are saved by kind id.
 
-**Saving.** HOMEFIRE saves by itself every game hour, when Wick goes to bed, after you place or move an item, after a
-sale, a style change or a house extension, when you leave DESIGN mode, when a work shift ends and when a dream pays
-out. **SAVE NOW** in the pause menu (START) saves at once and shows `SAVED!`; the menu's last info line says where a
+**Saving.** HOMEFIRE saves by itself every game hour (12 seconds at normal speed), when Wick goes to bed, after you
+place or move an item, after a sale, a style change or a house extension, when you leave DESIGN mode, when a work
+shift ends, when a dream pays out, when a goal from the daily letter is done and on a level-up. **SAVE NOW** in the pause menu (START) saves at once and shows `SAVED!`; the menu's last info line says where a
 reload resumes (`RESUMES DAY d HH:00`: saves keep the hour, not the minute).
 
 **Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
@@ -537,11 +538,12 @@ slots 48..62 travel with the house.
 
 **Save files.** The saves live in this browser at this page address (section 8). Play since the last save is not
 in the slots, so it is not in an exported file, and an import that restarts the cart loses it: press **SAVE NOW**
-just before you export. If you edit a slot value in a save file by hand, the checksum in slot 63 no longer matches,
-and HOMEFIRE starts a new home. The import message then shows `HOMEFIRE said: save: not readable, starting a new
-home`; use **Put back previous saves** to undo it. A hand edit in slots 38..47 breaks only the extras' own checksum
-(slot 47): the house loads and the job rank, merit and dream best start over. Before you bump `HF_VERSION` in a
-remix, export a save file: the new version ignores the old save.
+just before you export. If you edit any of slots 0..37 or 63 in a save file by hand, the checksum in slot 63 no
+longer matches, and HOMEFIRE starts a new home. The import message then shows `HOMEFIRE said: save: not readable,
+starting a new home`; use **Put back previous saves** to undo it. A hand edit in slots 38..47 only makes HOMEFIRE
+ignore the extras (the message says `save: extras not readable, using defaults`, or nothing when slot 38 is 0): the
+house loads, and the job rank, merit, dream best and the record of tonight's dream start over (the next save clears
+slots 38..47). Before you bump `HF_VERSION` in a remix, export a save file: the new version ignores the old save.
 
 **Renaming the cart.** Saves are kept per cart, so renaming the cart orphans its saves: the renamed cart
 starts a new home. To carry the house over, export a save file, change only the cart's `id` in the file to the new

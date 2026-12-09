@@ -556,12 +556,14 @@ of the tick (`flush_save(force)`), so there is never more than one per tick. The
 - a new home starts (NEW HOME first zeroes slots 0..47 and 63);
 - every game-hour boundary in LIVE;
 - Wick goes to bed;
-- after an item is placed, bought or moved (not when it is bought: a held purchase is refunded if it is put back,
+- after an item is placed, new or moved (not when it is bought: a held purchase is refunded if it is put back,
   4.G.4, so the last save never contains beads already paid for an unplaced item);
 - a sale, a style change or a house extension;
 - leaving DESIGN mode;
 - a work shift ends;
 - a dream's reward;
+- a goal from the daily letter is done (`goal_done`);
+- a level-up (`add_xp`);
 - SAVE NOW, the pause menu row (forced: slot 63 is always rewritten, so the page stores the save even when
   nothing changed);
 - START OVER (which first zeroes slots 0..47 and 63).
@@ -724,7 +726,7 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 
 | Limit | Value | How measured |
 |---|---|---|
-| Source size | at most 190,000 bytes (raised from 160,000 for wave 3 with the user's sign-off; measured 182,038), ASCII, LF line endings | `wc -c`; the RC 4.B.13 `tr` check |
+| Source size | at most 190,000 bytes (raised from 160,000 for wave 3 with the user's sign-off; measured 182,124), ASCII, LF line endings | `wc -c`; the RC 4.B.13 `tr` check |
 | Literals per function | at most 28,000 bytes of string literals (raw-string indentation included) in any one function; the hard cap is 32,768 | the cart compiles with zero records; sprite art is split over several `load_sprites_*()` functions (4.G.6) |
 | Compile time, node warm minimum of 5 | FORCE_COLD load and identical hot swap each at most **100 ms on wasm EH** (target 60) and **350 ms on wasm2js** (target 200) | `bench.cjs` (4.G.7) on copies of both committed modules; re-run once on a quiet machine before failing |
 | Units per `@on_tick`, native, `home` | gate (tests): `ec_stat(2) <= 500,000`. G's target: peak <= 250,000, mean <= 40,000 | `console_run --input home` (`max_units`, `avg_units`) |
