@@ -1277,7 +1277,8 @@ original pinned body; the committed script is the reference for the stamp lines.
   it).
 - Classic scripts only (no ES modules), each an IIFE attaching to `window.EP`. JS files are **ASCII-only**
   (write non-ASCII text such as `·` as escapes). Script tags at the end of `<body>` in this order:
-  `display_presets.js`, `display.js`, `render.js`, `audio.js`, `editor.js`, `saves.js` (right before `app.js`), `app.js`. `app.js` loads the module (4.B.2).
+  `display_presets.js`, `display.js`, `render.js`, `audio.js`, `editor.js`, `saves.js`, `phone_shell.js` (right before
+  `app.js`), `app.js`. `app.js` loads the module (4.B.2).
 - Colours are CSS custom properties, in exactly four blocks of `console.css`:
   1. `:root { color-scheme: light; <every light token> }`;
   2. `@media (prefers-color-scheme: dark) { :root { color-scheme: dark; <every dark token> } }`;
@@ -1333,8 +1334,34 @@ original pinned body; the committed script is the reference for the stamp lines.
   gap 32 px. The console column is `position: sticky; top: 16px`. The editor column holds the toolbar, the
   editor (height `max(560px, console column height)`), the status bar and the panels.
 - **600-979 px:** stacked: console centred (at most 80vh tall), toolbar, editor (70vh), status bar, panels.
-- **< 600 px:** the same stack with the console full width (6 px margins) at every viewport height (no vh
-  cap below 600 px wide) so the whole console fits in the first screen; the toolbar wraps to two rows; a sticky "Code" chip scrolls to the editor.
+- **< 600 px, and a coarse-pointer phone in landscape below 500 px tall (the phone shell, `web/console/phone_shell.js`):**
+  a single screen that never scrolls (`100dvh`, `overflow: hidden`, `overscroll-behavior: none`; the `<html>` class
+  `ph`). The console fills it and the shell is sized from the height, not only the width:
+  `--sw = min(width - 12 px, (area height - 12 px) / 1.5846)`, so on a short phone it is narrower than full width
+  (this replaces "full width at every viewport height"). The header, footer and Code chip are gone. Only inner
+  parts scroll: the code, the lists and the docs.
+  - The editor is a full-height sheet that slides over the console (no animation under reduced motion). Its header
+    has a close button, a slot for the file tabs (`.ph-slot`) and an overflow menu. The cart keeps running under it.
+  - Saves, Log, Docs and Music open as full-height sheets with their real panels; the menu opens as a bottom sheet
+    (the Screen and Revert popovers are rows inside it). Opening a sheet pushes a history state (no URL change);
+    Back or Esc closes the top sheet, and focus returns to the shell once none is open. Inner layers go first
+    (a popover row, the saves question, the find bar, the sprite editor). History states carry a per-load id: after a
+    reload or a restored tab the old states count as no sheet, so the close controls and Esc still work.
+  - **Chrome by height** (`EP.Phone.layout`, thresholds in `EP.Phone.T`, re-evaluated on resize and orientation change,
+    not on a same-width resize (the soft keyboard) while the editor is open or a text field has focus; a change of
+    chrome waits while the More sheet or the editor menu is open, so its controls stay in place; the console
+    behind the menu takes the new shell size at once, and a bar that no longer fits is hidden):
+    - **bar**: Play, Code (with an error badge), Saves, Log and More; 58 px plus the bottom safe-area inset. Used when
+      the shell is at least 300 px wide and there are at least 40 px between SELECT's tap zone (16 px below its
+      drawn edge) and the bar (a shown bar stays down to 32 px). The menu is the More sheet: cart picker,
+      Play/Pause, Reset, Keep state, Screen, Sound and volume, Docs, Music, Copy and Revert, under a header with
+      the status light and the cart name.
+    - **float**: otherwise, and always in landscape: no bars, the console as large as it fits, and a floating Code
+      button that never overlaps the shell (beside the shell when the side gutter is at least 128 px, as in landscape
+      phones, otherwise a 68 px band under it).
+      The menu is inside the editor sheet's overflow menu, in the same groups with Saves and Log added.
+  - The page uses `viewport-fit=cover`; the safe-area insets are read once per layout and applied to the page, the
+    bar, the sheets and the floating button.
 - Panels below the status bar, as `<details>`: **Saves** (4.B.14), then **Log** (trace lines plus compile and swap messages, newest
   last, capped at 200 lines, with Clear) and **Console API** (static cheat sheet built from 2.5: every native
   with signature and one-line description, the button table, the 16 palette swatches with index and name,
@@ -2292,7 +2319,8 @@ The owners fixed them, and integration then pinned these decisions (edited in pl
 - 4.A.3: the Homebrew defaults are conditional.
 - 1.4, 4.B.7 and risk 6: the wasm2js figure is corrected to about 400 ms per tick budget. The budgets stay the
   same on both builds, so a cart behaves the same on either.
-- 4.B.3: phones get the full-width console at any height.
+- 4.B.3: phones get the full-width console at any height. Superseded: phones are a single screen without page scroll
+  (the phone shell), and the shell is fitted to the height.
 - 4.B.8: the block-edit undo trade-off is accepted, and highlighting is coalesced per frame.
 - 4.B.9 and 4.B.10:
   - the `STOPPED` chip;
