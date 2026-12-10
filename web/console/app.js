@@ -123,7 +123,7 @@
 
   // ---- app state ----------------------------------------------------------------------------------------
   let M = null, factory = null, factoryName = '', usingJS = false;
-  let renderer = null, audio = null, editor = null;
+  let renderer = null, audio = null, editor = null, audioWake = null;
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
   let carts = [];                       // [{ id, title, orig }]
   let cartId = 'last_ember';
@@ -1280,8 +1280,8 @@
     tickMsSum = 0; tickN = 0;
   }
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { persistDraft(); if (audio) audio.suspend(); }
-    else { last = performance.now(); acc = 0; if (audio) audio.resume(); if (renderer) renderer.invalidate(); }
+    if (document.hidden) { persistDraft(); if (audioWake) audioWake.sleep(); }
+    else { last = performance.now(); acc = 0; if (audioWake) audioWake.wake(); if (renderer) renderer.invalidate(); }
   });
 
   window.addEventListener('pagehide', persistDraft);
@@ -1471,11 +1471,10 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
   el.sound.addEventListener('click', function () {
-    gesture();
-    prefs.muted = !prefs.muted; applySoundButton(); savePrefs();
+    if (audioWake.soundClick()) { prefs.muted = !prefs.muted; applySoundButton(); savePrefs(); }
+    audioWake.note();
   });
   el.musicBtn.addEventListener('click', function () {
-    gesture();
     prefs.music = !prefs.music; applyMusicButton(); savePrefs();
   });
   el.vol.addEventListener('input', function () { prefs.vol = (+el.vol.value) / 100; audio.setVolume(prefs.vol); });
@@ -1546,23 +1545,71 @@
     el.editorWrap.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   });
 
-  // ---- audio unlock (spec 4.B.12) ---------------------------------------------------------------------------------
-  const GESTURE_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
-  let gestured = false;
-  function updateSoundNote() {
-    el.soundNote.hidden = !(gestured && !audio.running() && !prefs.muted);
-  }
-  function gesture() {
-    gestured = true;
-    audio.unlock();
-    onAudioState();
-  }
-  function onAudioState() {
-    if (audio.running()) {
-      GESTURE_EVENTS.forEach(function (n) { window.removeEventListener(n, gesture, { capture: true }); });
+  // ---- audio wake (spec 4.B.12): begin ----
+  function installAudioWake(env) {
+    // audio_wake_test runs this text in a vm. Gesture handlers stay on while the context is not running and after a
+    // return; one gesture per return builds a fresh context when the clock stood still (WebKit 263627, 276016) or,
+    // with renewOnReturn, always (iOS WebKit 283419: running but silent).
+    var GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+    var audio = env.audio, armed = false, gestured = false, last = 'none';
+    var back = false, renewed = false, mark = null, pressLocked = false;
+    function arm() {
+      if (armed) return;
+      armed = true;
+      GESTURES.forEach(function (n) { env.win.addEventListener(n, gesture, { capture: true, passive: true }); });
     }
-    updateSoundNote();
+    function disarm() {
+      if (!armed) return;
+      armed = false;
+      GESTURES.forEach(function (n) { env.win.removeEventListener(n, gesture, { capture: true }); });
+    }
+    function locked() { return gestured && !audio.running() && !env.muted(); }
+    function note() { env.note.hidden = !locked(); }
+    function returned() { if (audio.state() !== 'none') { back = true; renewed = false; mark = null; } }
+    function onState() {
+      var s = audio.state();
+      if (last === 'interrupted' && s !== 'interrupted') {        // an interruption ending counts as a return
+        returned();
+        if (s === 'suspended' && !env.doc.hidden) audio.resume();
+      }
+      last = s;
+      if (s !== 'running') mark = null;                            // a mark covers one unbroken running stretch
+      if (s === 'running' && back && !mark) mark = { t: env.now(), c: audio.clock() };
+      if (audio.running() && !back) disarm(); else arm();
+      note();
+    }
+    function shouldRenewContext() {
+      if (back && env.renewOnReturn) { renewed = true; back = false; mark = null; return true; }
+      if (!mark || audio.state() !== 'running') return false;
+      var dt = env.now() - mark.t;
+      if (dt < 1000) return false;
+      if (dt > 10000) { mark = { t: env.now(), c: audio.clock() }; return false; }   // the device may have slept: re-sample
+      var stood = (audio.clock() - mark.c) * 1000 < dt / 4;
+      back = false; mark = null;
+      if (stood && !renewed) { renewed = true; return true; }
+      return false;
+    }
+    function gesture() {
+      gestured = true;
+      var fresh = shouldRenewContext();
+      if (fresh) last = 'none';                                    // the dropped context's state is not the new one's
+      audio.unlock(fresh);
+      onState();
+    }
+    // read before gesture() on every press: a Sound tap that only restores sound must not also mute
+    function press() { pressLocked = locked() || (back && !!env.renewOnReturn); }
+    function soundClick() { var enable = pressLocked; pressLocked = false; gesture(); return !enable; }   // true: also flip mute
+    function wake() { returned(); audio.resume(); onState(); }
+    function sleep() { audio.suspend(); }
+    function start() {
+      ['pointerdown', 'keydown'].forEach(function (n) { env.win.addEventListener(n, press, { capture: true, passive: true }); });
+      arm();
+      env.win.addEventListener('pageshow', function (e) { if (e.persisted) wake(); });
+      env.win.addEventListener('focus', function () { if (!env.doc.hidden) wake(); });
+    }
+    return { start: start, onState: onState, wake: wake, sleep: sleep, soundClick: soundClick, note: note };
   }
+  // ---- audio wake: end ----
 
   // ---- cheat sheet (Console API panel) ------------------------------------------------------------------------------
   const PALETTE_NAMES = ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME',
@@ -1710,7 +1757,13 @@
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
     renderer = EP.Render.create(el.screen, el.fx);
-    audio = EP.Audio.create({ onState: onAudioState, evenTicks: EVEN, musicFirst: MFIRST });
+    audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST });
+    // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out
+    const iosWebKit = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && 'ongesturestart' in window);
+    audioWake = installAudioWake({ audio: audio, win: window, doc: document, note: el.soundNote,
+      muted: function () { return prefs.muted; }, now: function () { return performance.now(); },
+      renewOnReturn: iosWebKit });
     editor = EP.Editor.create(el.editor, {
       onChange: function (text, kind, extra) {
         clearTimeout(compileTimer);
@@ -1744,7 +1797,7 @@
     EP.IDE.attach(editor, { onNavigate: onNavigate, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
       palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
-    GESTURE_EVENTS.forEach(function (n) { window.addEventListener(n, gesture, { capture: true, passive: true }); });
+    audioWake.start();
     loadPrefs();
     el.keep.checked = prefs.keep;
     el.vol.value = String(Math.round(prefs.vol * 100));

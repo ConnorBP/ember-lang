@@ -1281,8 +1281,9 @@ original pinned body; the committed script is the reference for the stamp lines.
   `<input type=file>`, with a size check before reading. Confirmations are in-page popovers.
 - `navigator.storage.persist()` only in a click handler, feature-detected, with rejections caught.
 - localStorage access only through a `store.get/set` wrapper with try/catch and an in-memory `Map` fallback.
-- The AudioContext is created or resumed only inside a user-activation event handler (`pointerdown`,
-  `pointerup`, `touchend`, `click`, `keydown`; see 4.B.12), in try/catch.
+- The AudioContext is created only inside a user-activation event handler (`pointerdown`,
+  `pointerup`, `touchend`, `click`, `keydown`; see 4.B.12), in try/catch. It is resumed there, or once without a
+  gesture when the page comes back (visible, `pageshow`, window `focus`) or an interruption ends.
 - `navigator.clipboard.writeText` only in a click handler, with a select-all fallback.
 - The only hashes used are plain names, all debug switches read once at boot: `#mock` (dev mock module),
   `#js` (skip the primary module and load the pure-JS fallback), `#no-webgl` (force the 2D renderer) and
@@ -1426,7 +1427,8 @@ the 1,000,000-unit budget costs 15 to 30 ms per tick (wasm EH) or about 400 ms (
 than 60 Hz instead of stalling the page for 4 ticks per frame. LAST EMBER costs about 0.14 ms per tick (wasm EH,
 max 0.55 ms) and 0.58 ms (wasm2js, max 2.7 ms), so it never reaches the cut-off.
 
-`document.hidden` stops ticking and suspends audio; on return `last = performance.now()`. Pause stops ticking
+`document.hidden` stops ticking and suspends audio; on return `last = performance.now()`, audio gets one `resume()`
+(the gesture handlers go back on, 4.B.12). Pause stops ticking
 but keeps drawing (HTML "PAUSED" overlay). A perf readout on the right of the status bar shows
 `ec_stat(1)` units per tick (as `48k u`) and JS-measured ms per tick, updated 4 times a second.
 
@@ -1584,15 +1586,31 @@ published.
 
 #### 4.B.12 Audio (`audio.js`)
 
-Interface: `EP.Audio.create() -> { unlock(), play(events: Int32Array), setMuted(b), setVolume(v), suspend(), resume() }`.
+Interface: `EP.Audio.create(opts) -> { unlock(fresh), play(events: Int32Array, frame, musicFrom), clock(), setMuted(b), setVolume(v), suspend(), resume() }`; `unlock(true)` drops the context and builds a new one.
 
 - At boot `app.js` adds one handler to `window` for each of `pointerdown`, `pointerup`, `touchend`, `click`
   and `keydown`, with `{ capture: true, passive: true }`. Each event calls `unlock()`: create the
-  AudioContext if there is none, then `ctx.resume()` (both in try/catch). Once `ctx.state === 'running'`,
-  remove all five handlers. (On phones a touch `pointerdown` does not count as user activation; `pointerup`,
+  AudioContext if there is none, then `ctx.resume()` (both in try/catch). The handlers come off while
+  `ctx.state === 'running'` and go back on whenever the context stops running (`suspended`, `interrupted`,
+  `closed`) and whenever the page comes back (visible, `pageshow` with `persisted`, window `focus` while visible, the
+  end of an interruption); the code tries `resume()` once on a return, without a gesture. A closed context is
+  replaced, and a context whose clock stood still is replaced, only inside a gesture (never in `play()`, never on a
+  timer). After a return the first gesture 1 s or more after the context runs again compares the clock with wall
+  time (a quarter or less: build a new context; one renewal per return; a gap over 10 s judges nothing). On iOS
+  WebKit the clock check is replaced by a rule: the first gesture after a return always builds a new context, once
+  per return, with no wait and no clock test (`renewOnReturn`: an iPhone, iPad or iPod user agent, or
+  `MacIntel` with more than one touch point and WebKit's `ongesturestart`, which keeps desktop Chromium's touch
+  emulation out). The user reported (2026-12-10, an iPhone with Safari) that after the
+  page sleeps no "tap to enable sound" note shows, so the context says `running`, and only a reload brings the
+  sound back; WebKit has contexts that say `running` and are silent, including with a moving clock (WebKit bug
+  283419), which a clock check cannot see, and ones with a frozen clock (bugs 263627, 276016). A touch
+  `pointerdown` is not activation there, so the new context resumes on the `touchend` or `click` that follows
+  (the handlers stay on until it runs). A return is visible, `pageshow` with `persisted`, focus while visible or the
+  end of an interruption; boot is not a return. (On phones a touch `pointerdown` does not count as user activation; `pointerup`,
   `touchend` and `click` do, so the first tap on a console button unlocks sound.) The Sound control's click
-  also calls `unlock()`. While the state is not `running` after a gesture, the Sound control shows
-  "tap to enable sound".
+  also calls `unlock()`; while the note is up, or on the first press after a return with `renewOnReturn` (the
+  context says `running` there, so no note shows), it only unlocks and does not flip mute. While the state is not
+  `running` after a gesture, the Sound control shows "tap to enable sound".
 - Graph: voices to a master `GainNode` (`volume * 0.6`, default volume 0.7) to a `DynamicsCompressor` to the
   destination.
 - For each record (2.8) at `t = ctx.currentTime + 0.012`, `dur = ms / 1000`:
@@ -1605,7 +1623,7 @@ Interface: `EP.Audio.create() -> { unlock(), play(events: Int32Array), setMuted(
   - envelope: gain 0, linear ramp to `(vol/15) * 0.25` at `t + 0.003`, hold until `t + 0.7*dur`, then
     `exponentialRampToValueAtTime(0.0001, t + dur)`; `stop(t + dur + 0.02)`.
   - at most 8 voices (stop the oldest).
-- Tab hidden: `suspend()`; visible: `resume()`.
+- Tab hidden: `suspend()`; visible: one `resume()` and the gesture handlers on (4.B.12).
 
 #### 4.B.13 Done when (B)
 
@@ -2031,6 +2049,9 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
 6. **Audio:** silent until the first gesture, then cues play; mute and volume work; a hidden tab is silent.
    On a real phone, if one is available (the Browser pane's mobile preset sends mouse events, so it cannot
    show this): sound plays after the first tap on a console button.
+   Sleep and return: after a hide and show, and after the browser suspends the context, one tap brings the
+   sound back (`tools/page_check/audio_wake_check.mjs`; on an iPhone the first tap after a return builds a new
+   context, which a real phone must confirm).
 7. **Persistence:** drafts survive a reload; Revert asks in-page; open `/#nostore` and confirm the page boots,
    plays and hot-swaps with no console errors (storage falls back to memory).
    **Save files (4.B.14), all in a background tab of its own on test-only ports (never the user's address):**
@@ -2128,6 +2149,7 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
 | 29 | GPU variance: bloom is float GPU work, so there is no FX-on golden (the look Off is byte-exact) | FX on is tested against `ref.py` with a tolerance (mean abs diff < 0.05, max <= 4); SwiftShader only so far (plan_DISPLAY.md 13) |
 | 30 | Phone GPU cost of the 6-pass pipeline is unmeasured | the automatic ladder, Off skips the passes, redraw only on change; profile one low-end phone at 3x and 7x |
 | 31 | Carts can strobe brightness (`backlight`, `light`) | dim only (no value above 100), Calm slew and the rising-flash limiter, flash colours do not bloom; user drafts with `fn backlight` or `fn light` are hijacked or broken, so the release note says so |
+| 32 | Phones and sleeping laptops stop the AudioContext (`suspended`, `interrupted`, `closed`, or `running` with a frozen clock, or silent with a moving one on iOS), and a one-way unlock leaves no way back | the gesture handlers go back on when the context stops or the page returns, one `resume()` on a return, a closed or stopped context is rebuilt in a gesture, and on iOS WebKit the first gesture after a return always builds a new one (4.B.12); confirm on a real iPhone (WebKit 263627, 276016, 283419) |
 
 ---
 
