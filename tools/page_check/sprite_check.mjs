@@ -519,12 +519,13 @@ async function runModule(tag, hash, first) {
       await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(300);
       await openPanel('mid');
       await ev('window.__rn = EP.SpriteUI._state().root; window.__rl = EP.SpriteUI._state().line');
-      const pos = async () => evj(`(function () { const st = EP.SpriteUI._state(); return { same: st.root === window.__rn, pos: getComputedStyle(st.root).position, line: st.line, open: EP.SpriteUI.isOpen(), inside: st.root.contains(document.activeElement) }; })()`);
+      const pos = async () => evj(`(function () { const st = EP.SpriteUI._state(); return { same: st.root === window.__rn, pos: getComputedStyle(st.root).position, line: st.line, open: EP.SpriteUI.isOpen(), inside: st.root.contains(document.activeElement), inWork: document.getElementById('workCol').contains(document.activeElement) }; })()`);
       const p0 = await pos();
       for (const [w, want] of [[500, 'fixed'], [900, 'absolute']]) {
         await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(400);
         const p = await pos();
-        check(p.same && p.open && p.pos === want && p.line === p0.line && p.inside, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' and focus stays inside (was ' + p0.pos + ')'));
+        check(p.same && p.open && p.pos === want && p.line === p0.line, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' (was ' + p0.pos + ')'));
+        check(p.inside && (w >= 600 || p.inWork), T('600 px: at ' + w + ' px focus stays ' + (w < 600 ? 'inside the panel and the editor sheet' : 'inside the panel')));
       }
       await restore();
     });
@@ -788,6 +789,7 @@ async function runModule(tag, hash, first) {
     // ---- 375 px phone sheet ---------------------------------------------------------------------------------------------------
     await g.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
     await sleep(600);
+    await ev("EP.App.phone && EP.App.phone.open('code')"); await sleep(500);     // below 600 px the editor is a sheet of the phone shell, and the panel is in it
     const ph = await evj(`(function () { const st = EP.SpriteUI._state(), r = st.root.getBoundingClientRect(), cs = getComputedStyle(st.root);
       return { open: EP.SpriteUI.isOpen(), pos: cs.position, z: cs.zIndex, x: r.left, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight, docW: document.documentElement.scrollWidth, rootScroll: st.root.scrollWidth, rootClient: st.root.clientWidth }; })()`);
     check(ph.open && ph.pos === 'fixed' && ph.z === '45' && Math.abs(ph.w - ph.vw) < 2 && Math.abs(ph.h - ph.vh) < 2, T('375 px: the panel is a full-screen fixed sheet at z-index 45 (' + Math.round(ph.w) + 'x' + Math.round(ph.h) + ' of ' + ph.vw + 'x' + ph.vh + ')'));
@@ -816,6 +818,7 @@ async function runModule(tag, hash, first) {
       try {
         await g.nav(URL0 + '?touch=1' + hash);
         await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(800);
+        await ev("EP.App.phone && EP.App.phone.open('code')"); await sleep(500);   // the editor is a sheet of the phone shell
         const touch = (type, pts) => g.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: p.id === undefined ? i : p.id, radiusX: 2, radiusY: 2, force: 1 })) });
         const st = (e) => ev('EP.SpriteUI._state().' + e);
         await putCaret('largest');
@@ -869,8 +872,10 @@ async function runModule(tag, hash, first) {
         const o1 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         C(wide && (o1.x !== o0.x || o1.y !== o0.y) && (await text()) === t0, 'touch: two fingers moving together pan a sprite larger than the stage (' + wide + '; offset ' + o0.x + ',' + o0.y + ' -> ' + o1.x + ',' + o1.y + ') and write nothing');
         await ev("EP.SpriteUI._state().els.closeBtn.click()"); await sleep(200);
-        const ae2 = await ev("document.activeElement.tagName + '#' + document.activeElement.id");
-        C(!(await panelOpen()) && ae2 === 'BUTTON#btnSprite', 'touch: Close returns the focus to #btnSprite, not the code (' + ae2 + ')');
+        await sleep(100);
+        const ae2 = await ev("document.activeElement.tagName + '#' + document.activeElement.id + (document.getElementById('workCol').contains(document.activeElement) ? ' in workCol' : '')");
+        const onPhone = await ev("!!(EP.App.phone && EP.App.phone.active())");
+        C(!(await panelOpen()) && (onPhone ? /^BUTTON#.* in workCol$/.test(ae2) : ae2 === 'BUTTON#btnSprite'), 'touch: Close returns the focus to ' + (onPhone ? 'a button of the editor sheet header' : '#btnSprite') + ', not the code (' + ae2 + ')');
         // the #mock page: the panel on the dev mock module (a cart with no sprite blocks: the New form)
         await g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
         await g.send('Emulation.setEmulatedMedia', { features: [] });
