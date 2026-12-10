@@ -1341,7 +1341,27 @@ original pinned body; the committed script is the reference for the stamp lines.
   (this replaces "full width at every viewport height"). The header, footer and Code chip are gone. Only inner
   parts scroll: the code, the lists and the docs.
   - The editor is a full-height sheet that slides over the console (no animation under reduced motion). Its header
-    has a close button, a slot for the file tabs (`.ph-slot`) and an overflow menu. The cart keeps running under it.
+    has a close button, a slot for the file tabs (`.ph-slot`, showing the one file name for now), a Find button and
+    an overflow menu (Find, Go to, Sprite, Music, Undo, Redo, Docs and Pause or Run; with the floating button the whole
+    menu). The status line sits at the bottom of the sheet: a tap on it, or on its "Go to error" button, puts the
+    caret on the first error. The cart keeps running under the sheet.
+  - The soft keyboard: when the visual viewport is at least 120 px shorter than the layout viewport (and the page is not
+    pinch-zoomed), every sheet is placed inside the visual viewport (`--ph-kb-t`, `--ph-kb-b`, `html[data-ph-kb]`), so
+    the header stays in reach (the editor, the panel sheets, the menus and the sprite editor). The editing key strip
+    (pinned to the visual viewport, 44 px) sits above the keyboard, and the status line sits just above the strip; in
+    landscape the status line is hidden while the strip shows (the room is a few lines of code). The caret line is
+    revealed again each time the room changes. The viewport meta does not set `interactive-widget`; a layout viewport
+    that shrinks for the keyboard is followed by the fixed sheet. Documented, not observed here (no device): Chromium
+    on Android honours `interactive-widget` (the default is `resizes-visual` since Chrome 108) and iOS Safari ignores
+    it, so on an iPhone the keyboard only shrinks the visual viewport. Both paths are tested with a simulated visual
+    viewport and a shrunk layout viewport; the iPhone trial decides the rest. The code is 16 px, since iOS zooms the
+    page when a field under 16 px is focused. Long lines scroll sideways. The line-number gutter grows with the line
+    count (`--ed-digits`, at least three digits) so the error dot sits beside the digits, never over them. A message
+    bubble shows only after a jump to an error (a tap on the dot, the status line or the pill) and closes at the next
+    edit (typed or from the key strip), so it does not cover the lines being fixed. It is hidden with `visibility`, so
+    it keeps its size and is placed clear of the error line even when it was never shown. In landscape with the strip
+    shown, the header carries a "Go to error" pill in place of the hidden status line. The sprite editor follows the
+    visual viewport like the other sheets. Below 340 px the status pill reads "Go to".
   - Saves, Log, Docs and Music open as full-height sheets with their real panels; the menu opens as a bottom sheet
     (the Screen and Revert popovers are rows inside it). Opening a sheet pushes a history state (no URL change);
     Back or Esc closes the top sheet, and focus returns to the shell once none is open. Inner layers go first
