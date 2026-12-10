@@ -261,6 +261,7 @@
       _ec_log_clear() { setLog(''); },
       _ec_audio_ptr() { return AUD; },
       _ec_audio_count() { return audioCount; },
+      _ec_audio_music() { return audioCount; },                // the mock plays no music: every record is the cart's
       _ec_save_count() { return SAVE_N; },
       _ec_saves() { return SAVES; },
       _ec_saves_dirty() { const d = dirty; dirty = 0; return d; },

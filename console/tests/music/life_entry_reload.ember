@@ -1,0 +1,27 @@
+// @tune town begin  gen=1 mood=wistful seed=1 rolls=0.0.0.0.0
+// D dorian, 90 bpm, 4 bars, lead pulse vol 6. Call tune_town(); to play it.
+fn tune_town() {
+    music(r"""tune town tps 10 key D mode dorian lead pulse 6
+lead   4...4...7.9.7...|5..6..8.a...7...|5...5...7.9.7...|3..2..0.1...0...
+bass   r.......f...r...|r.......f...r...|r.......f...r...|r.......f...f.t.
+arp    3...............|-...............|3...............|-...............
+drums  5...4..4..5.24..|5...5..4..5.24..|5...4..4..5.24..|5...5..4..5.2422
+chords 0356
+    """);
+}
+// @tune town end
+
+@entry
+fn boot() -> i64 {
+    tune_town();
+    return 1;
+}
+
+@on_tick
+fn tick() {
+}
+
+@on_reload
+fn reloaded() {
+    tune_town();
+}

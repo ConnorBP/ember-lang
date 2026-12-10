@@ -1396,6 +1396,7 @@ async function moduleChecks(modPath) {
     if (r[0] === 'sprite') { calls.push('    sprite(r"""\n        ..\n        ..\n    """, 1);'); return; }
     if (r[0] === 'backlight') { calls.push('    backlight(50);'); return; }
     if (r[0] === 'light') { calls.push('    light(-1);'); return; }
+    if (r[0] === 'music') { calls.push('    music("tune a\\nchords 0");'); return; }   // the smallest accepted tune (a header and a chords line): it plays silence and returns 1
     if (r[0] === 'zsprite') { calls.push('    zsprite(r"""\n        00\n        0.\n    """, 1);'); return; }   // a 2x2 map for the 2x2 sprite 1 above
     calls.push('    ' + r[0] + '(' + ps.params.map((p, i) => argFor(p, i, r[0])).join(', ') + ');');
   });

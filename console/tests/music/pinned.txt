@@ -1,0 +1,23 @@
+# The pinned event streams (plan_MUSIC_KIT 5.1): FNV-1a 32 of "t,wave,f0,f1,ms,vol\n" over the music records of 3600 ticks.
+preset_1 2fb99783
+preset_2 f36837b9
+preset_3 9dc441b0
+preset_4 4dd4b3a7
+preset_5 e6f4880c
+preset_6 ddf862d6
+g01 2fb99783
+g02 f4206566
+g03 56214cf7
+g04 1f962eb6
+g05 6b1532d5
+g06 e5bb8d25
+g07 1401740c
+g08 16460a29
+g09 aaf93ed9
+g10 da1fa944
+g11 8d0ab2c7
+g12 69b5c837
+g13 088a0922
+g14 52407849
+g15 7de0fa86
+g16 ba4afff3

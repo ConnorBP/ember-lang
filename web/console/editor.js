@@ -50,7 +50,13 @@
     ['zget', 'zget(x: i64, y: i64) -> i64', 'stored depth at a pixel (0 off-screen)'],
     ['zhidden', 'zhidden() -> i64', 'pixels of tested draws that were behind the buffer since zclear'],
     ['backlight', 'backlight(level: i64)', 'screen backlight 0..100 (100 = normal); dims every colour; kept on hot swap, Reset restores 100'],
-    ['light', 'light(level: i64)', 'light level 0..100 for what you draw next, whatever the backlight (-1 = follow the backlight); call light(-1) before cls']
+    ['light', 'light(level: i64)', 'light level 0..100 for what you draw next, whatever the backlight (-1 = follow the backlight); call light(-1) before cls'],
+    ['music', 'music(tune: u8[]) -> i64', 'play a tune text; 1 = playing, 0 = rejected (one Log line; the old music plays on)'],
+    ['music_stop', 'music_stop()', 'stop and forget the tune'],
+    ['music_pause', 'music_pause(on: i64)', 'freeze (1) or resume (0) the music'],
+    ['music_volume', 'music_volume(v: i64)', 'music loudness 0..15; effects unchanged'],
+    ['music_duck', 'music_duck(ms: i64)', 'rest the arpeggio and drums for ms'],
+    ['music_pos', 'music_pos() -> i64', 'the step played last, or -1']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

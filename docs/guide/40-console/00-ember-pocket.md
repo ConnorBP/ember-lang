@@ -289,6 +289,12 @@ A button number outside 0..7 is simply false.
 | `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8) |
 | `tone(f0: i64, f1: i64, ms: i64)` | play a note that slides from `f0` Hz to `f1` Hz over `ms` milliseconds |
 | `beep(f: i64, ms: i64)` | a steady note: `tone(f, f, ms)` |
+| `music(tune: u8[]) -> i64` | play a tune text (a header line, up to four lanes of 16 steps per bar and a `chords` line); returns 1 when it now plays, 0 when the text was rejected (one `music:` line in the Log, and the music that was playing plays on). The same tune name keeps its place with the new rows; another name starts at step 0 |
+| `music_stop()` | stop the music and forget the tune and any duck; the next `music` starts at step 0 |
+| `music_pause(on: i64)` | nonzero freezes the music in place, 0 resumes it; does nothing while no tune plays |
+| `music_volume(v: i64)` | music loudness 0..15 (15 is full, 0 is silent); your own `tone` and `beep` calls are not touched |
+| `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
+| `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
 
 ### Other
 
@@ -442,7 +448,7 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Call depth | 256 |
 | Source size | 262,144 bytes |
 | Sprites | 64 slots, each up to 32 x 32 |
-| Notes per tick | 32 |
+| Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
 | Log buffer | 8,192 bytes; each line is cut at 200 bytes |
 
 A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they touch
