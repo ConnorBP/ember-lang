@@ -14,10 +14,11 @@
 //             Run during an audition ends it and leaves the console running, and a pause that was set before stays set
 //   frames    the panel never changes a cart's frames: the framebuffer after 240 ticks from a reset (fixed seed) is the same
 //             before the panel, after open + audition + close, and after an insert (the tune plays: music records exist)
-//   insert    Insert into a real cart (LAST EMBER, in the page; the repo cart is never saved): one undo removes the block and
-//             the hook calls, one redo restores them, the compile hot-swaps, music records follow the cart's own within 2 s
-//             (ec_audio_music < ec_audio_count on step ticks), the perf readout (ec_stat(1)) rises by less than 2000 units; the
-//             same on HOMEFIRE prints the time of apply and of the re-highlight
+//   insert    Insert into a real cart (LAST EMBER, in the page; the repo cart is never saved): one Ctrl+Z (focus on the
+//             panel) removes the block and the hook calls, Ctrl+Shift+Z restores them, the compile hot-swaps, music
+//             records follow the cart's own within 2 s (ec_audio_music < ec_audio_count on step ticks), the perf
+//             readout (ec_stat(1)) rises by less than 2000 units; the same on HOMEFIRE prints the time of apply and
+//             of the re-highlight
 //   roundtrip Open the block, change a chord, Update: one undo step, only the block changes; a row cut short by hand shows the
 //             warning in the panel and the game keeps running
 //   keys      the roll by keyboard (arrows, Enter, Delete, Ctrl+Z in the panel), no game key reaches the pad, no page scroll
@@ -232,7 +233,7 @@ async function runModule(tag, hash, first, q) {
       await mkShut(); await mkOpen(); await sleep(300);              // show() lays the roll out again for the coarse pointer (a phone has it from the start)
       const b = await evj(`(function () { const body = document.getElementById('musicBody'), roll = body.querySelector('.mk-roll'), r = body.getBoundingClientRect(), coarse = matchMedia('(pointer: coarse)').matches;
         const small = [];
-        Array.prototype.forEach.call(body.querySelectorAll('button, select, input[type=text], input[type=number], input[type=range]'), function (c) { const q = c.getBoundingClientRect(); if (q.width > 0 && q.height > 0 && q.height < 43.5) small.push(c.tagName + '.' + (c.className || c.type) + ' ' + Math.round(q.height)); });
+        Array.prototype.forEach.call(body.querySelectorAll('button, select, label.mk-chk, input[type=text], input[type=number], input[type=range]'), function (c) { const q = c.getBoundingClientRect(); if (q.width > 0 && q.height > 0 && q.height < 43.5) small.push(c.tagName + '.' + (c.className || c.type) + ' ' + Math.round(q.height)); });
         return { docW: document.documentElement.scrollWidth, vw: innerWidth, bodyScroll: body.scrollWidth, bodyClient: body.clientWidth, rollOverflow: roll ? getComputedStyle(roll).overflowX : '', rollScroll: roll ? roll.scrollWidth : 0, rollClient: roll ? roll.clientWidth : 0, cvw: parseInt(body.querySelector('.mk-canvas').style.width, 10), coarse: coarse, small: small.slice(0, 4), nsmall: small.length }; })()`);
       check(b.docW <= b.vw && b.bodyScroll <= b.bodyClient + 1, T('375 px: the page and the panel do not scroll sideways (page ' + b.docW + ' of ' + b.vw + ', panel ' + b.bodyScroll + ' of ' + b.bodyClient + ')'));
       check(b.rollOverflow === 'auto' && b.rollScroll > b.rollClient && b.cvw === 56 + 64 * 24, T('375 px: the roll sits in its own scrolling box (' + b.rollScroll + ' px of ' + b.rollClient + '), cells 24 px wide for a coarse pointer (canvas ' + b.cvw + ' px)'));
@@ -333,12 +334,14 @@ async function runModule(tag, hash, first, q) {
       const aft = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0 }; })()');
       info('perf readout (ec_stat(1) units per tick): ' + Math.round(base.mean) + ' before (' + base.n + ' ticks), ' + Math.round(aft.mean) + ' after (' + aft.n + ' ticks), load ' + load());
       check(aft.n > 20 && base.n > 20 && aft.mean - base.mean < 2000, T('insert: the cart\'s units per tick rose by ' + Math.round(aft.mean - base.mean) + ' (limit 2000)'));
-      // one undo removes the block and the calls together, one redo restores them
-      await clickSel('#btnUndo'); await sleep(200);
+      // one undo removes the block and the calls together, one redo restores them: the keys, with focus still on the panel's button
+      const onPanel = await ev("!!document.activeElement && document.activeElement.tagName === 'BUTTON' && document.getElementById('musicBody').contains(document.activeElement)");
+      check(onPanel, T('insert: focus is on a panel button after Insert'));
+      await keyDown('z', 'KeyZ', 90, 2); await sleep(200);
       const u = await text();
-      check(u === text0, T('insert: one Undo restores the exact cart text (block and hook calls together)'));
-      await clickSel('#btnRedo'); await sleep(200);
-      check((await text()) === afterInsert, T('insert: one Redo restores the inserted text exactly'));
+      check(u === text0, T('insert: one Ctrl+Z with focus on the panel restores the exact cart text (block and hook calls together)'));
+      await keyDown('z', 'KeyZ', 90, 10); await sleep(200);
+      check((await text()) === afterInsert, T('insert: Ctrl+Shift+Z restores the inserted text exactly'));
       // the redo compiles after its 450 ms debounce: wait for a step tick that carries a music record, the condition the next section needs
       await resetRecorders();
       check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 25000), T('insert: after the redo the hot-swapped cart plays the tune again (music records on step ticks)'));
@@ -467,6 +470,13 @@ async function runModule(tag, hash, first, q) {
       const s2 = await states();
       check(!s2.screen && !s2.keymap, T('esc: control: Esc outside the panel still closes the Screen popover and the keymap card (' + JSON.stringify(s2) + ')'));
       await ev("document.getElementById('confirmPop').hidden = true");
+      await mkClick('Play'); await sleep(300);
+      check(await playing(), T('esc: the audition plays before Esc on the summary line'));
+      await ev("document.getElementById('screenPop').hidden = false; document.querySelector('#musicPanel > summary').focus()");
+      await key('Escape');
+      check(!(await playing()), T('esc: Esc on the panel summary line stops the audition'));
+      check((await states()).screen, T('esc: and the Screen popover stays open'));
+      await ev("document.getElementById('screenPop').hidden = true");
       // idle: nothing plays, Esc in the panel is still consumed (MK 2.11), so no page listener sees it
       check(!(await playing()), T('esc: idle: nothing is playing'));
       await ev("window.__dk = 0; document.addEventListener('keydown', () => { window.__dk++; }); document.getElementById('screenPop').hidden = false");
@@ -475,6 +485,9 @@ async function runModule(tag, hash, first, q) {
       const s3 = await states();
       check(s3.screen, T('esc: idle: Esc in the panel leaves the Screen popover open (' + JSON.stringify(s3) + ')'));
       check((await ev('window.__dk')) === 0, T('esc: idle: no document keydown listener ran (' + (await ev('window.__dk')) + ')'));
+      await ev("document.querySelector('#musicPanel > summary').focus()");
+      await key('Escape');
+      check(!(await states()).screen, T('esc: idle: Esc on the summary line passes on to the page (the Screen popover closes)'));
       await ev("document.getElementById('screenPop').hidden = true");
     });
 

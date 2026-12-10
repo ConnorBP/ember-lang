@@ -493,8 +493,146 @@ voice(2, 9);  beep(440, 120);         // a steady triangle note
 Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms. Sound starts after your first click or
 key press (browsers insist), and the toolbar has a mute toggle and a volume slider.
 
-To play a tune, keep a sequencer in globals (a note array, an index and a countdown) and start one note
-every few ticks, as LAST EMBER's `tick_seq()` does.
+For short sounds such as a jingle, keep a sequencer in globals (a note array, an index and a countdown) and
+start one note every few ticks, as LAST EMBER's `tick_seq()` does. For background music, use a tune:
+
+### Music
+
+A cart plays music with the music natives (`music`, `music_stop`, `music_pause`, `music_volume`,
+`music_duck` and `music_pos`, listed under Sound above). A tune is plain text inside your cart. No audio
+files are involved.
+
+**Quick start.** Open the **Music** panel below the editor, pick a preset and press **Play** to hear it.
+Press **Insert into code** to put it in the cart. If the cart has no music yet, the box **Start it when the
+game starts** adds the calls for you: `tune_NAME();`, with the name you gave the tune, becomes the first line
+of `@entry` and of `@on_reload`. The music starts with the game and keeps playing after every edit.
+
+One **Ctrl+Z** takes the whole insert back, with the caret in the code or with focus on the panel, as long as
+you have not edited the tune or the code since. After that, Ctrl+Z in the panel undoes your tune edits.
+
+The panel writes a function with the tune inside it. Here the tune is named `hearth`:
+
+```ember
+// @tune hearth begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// F major pentatonic, 90 bpm, 4 bars, lead pulse vol 7. Call tune_hearth(); to play it.
+fn tune_hearth() {
+    music(r"""tune hearth tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
+    """);
+}
+// @tune hearth end
+
+@entry
+fn boot() -> i64 {
+    tune_hearth();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    tune_hearth();
+}
+
+@on_tick
+fn tick() { }
+```
+
+You can edit the text by hand, or press **Open** next to a tune in **Tunes in this cart** to load it back
+into the panel. Keep the `// @tune` begin and end lines as they are, so the panel can find the block.
+
+**How it plays.**
+
+- One tune plays at a time. Calling `music()` with another tune name switches to it, starting at the first
+  step. Calling it with the same name keeps the place and uses the new rows. Give every tune its own name.
+- Your sounds are not touched. `voice`, `tone` and `beep` work as before, and the music never changes the
+  current voice.
+- The first note sounds in the tick that calls `music()` when you call it from `@on_tick`, and in the next
+  tick when you call it from `@entry` or `@on_reload`. You do not need to call it again each tick, and you
+  should not: each call costs work (about one unit for every 8 bytes of text) and changes nothing in the
+  sound. Call it where the scene starts.
+- The music steps after `@on_tick`, so the cart needs an `@on_tick` function for it to play. An empty one
+  will do.
+- The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
+  sounds can cut each other this way. Ducking, below, makes room.
+- Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`
+  or `music_pos`. The console's own functions are found first, so yours would be shadowed or the cart would
+  fail to compile.
+- A tune that the console cannot read writes one line starting with `music:` to the Log and returns 0. The
+  music that was playing keeps playing.
+
+**Live editing.** The console keeps its own copy of the tune. After you edit the rows, press **Reset**, or
+call the tune from `@on_reload` as above, to hear the new rows. If you delete a tune's block and every call
+to it, the music stops at the next hot swap.
+
+**One tune for each scene.** Pick the tune where the scene changes, and again in `@on_reload`. This is how
+LAST EMBER picks the title tune or the game tune:
+
+```ember
+global g_scene: i64 = 0;                // 0 is the title, 1 is the game
+
+fn music_scene() {
+    if (g_scene == 0) { tune_title(); }
+    else if (g_scene == 1) { tune_play(); }
+    else { music_stop(); }
+}
+```
+
+**Pausing.** `music_pause(1)` freezes the music in place and `music_pause(0)` carries on from the same step.
+It does nothing while no tune plays, and starting another tune clears it.
+
+```ember
+if (btnp(6)) {                          // START
+    g_paused = 1 - g_paused;
+    music_pause(g_paused);
+}
+```
+
+**Jingles and loud sounds.** Make room for an effect by ducking: `music_duck(ms)` makes the arpeggio and the
+drums rest for `ms` milliseconds (up to 10000), and the lead and bass play on. A duck only acts on a playing
+tune that is not paused. Called while no tune plays, or while the music is paused, it does nothing. For
+silence under a jingle, pause the music for its length instead. To make the music quieter, use
+`music_volume(v)`, from 0 to 15. It never changes your own notes.
+
+```ember
+fn jingle_start(len_ms: i64) {
+    music_duck(len_ms);                 // lead and bass play on, the rest makes room
+    voice(0, 10);
+    beep(660, 120);
+}
+```
+
+**The tune text.** `music()` takes a text of lines. The first line starts with `tune NAME`, then the
+settings in any order:
+
+| Word | Meaning | Default |
+|---|---|---|
+| `tune NAME` | the tune's name: a lowercase letter, then up to 23 lowercase letters, digits or `_`; the panel's function is `tune_NAME` | (needed) |
+| `tps N` | ticks per step, 2 to 30 (60 ticks make a second, so a lower number is faster) | 8 |
+| `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
+| `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
+| `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+
+Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
+(the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
+required. A lane you leave out is silent. Every row is 17 characters per bar, minus 1.
+
+| Lane | Characters |
+|---|---|
+| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `-` is a rest |
+| `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
+| `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
+| `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |
+
+In `pentatonic` and `minor_pentatonic` the lead digits still count the 7-note major or minor scale.
+For the lead, the panel's generator (the presets, Generate, New seed and Re-roll) only picks the five
+pentatonic notes; you can still place the other two by hand.
+
+A tune can be up to 4,096 bytes. The Log line for a bad text says what is wrong, for example
+`music: lead: the row has 4 characters, need 16 for 1 bar`.
 
 ## 8. Random numbers, time and saves
 
