@@ -84,5 +84,13 @@ for (let w = 280; w <= 599; w += 7) {
 }
 check(bad === 0 && bars > 0, 'every size 280-599 x 480-1000 gives a shell that fits (' + bars + ' with a bar, ' + bad + ' bad)');
 
+console.log('-- the soft keyboard');
+eq(P.keyboardInset({ offsetTop: 0, height: 367, scale: 1 }, 667), { top: 0, bottom: 300 }, 'a keyboard under an unpanned page');
+eq(P.keyboardInset({ offsetTop: 40, height: 327, scale: 1 }, 667), { top: 40, bottom: 300 }, 'a keyboard under a page the browser panned down');
+eq(P.keyboardInset({ offsetTop: 0, height: 667, scale: 1 }, 667), null, 'no keyboard');
+eq(P.keyboardInset({ offsetTop: 0, height: 667 - T.KEYBOARD_MIN + 1, scale: 1 }, 667), null, 'a URL bar sized change is not a keyboard');
+eq(P.keyboardInset({ offsetTop: 100, height: 333.5, scale: 2 }, 667), null, 'a pinch zoom is not a keyboard');
+eq(P.keyboardInset(null, 667), null, 'no visualViewport');
+
 if (failures) { console.log('phone_shell_test: FAILED ' + failures + ' of ' + checks); process.exit(1); }
 console.log('phone_shell_test: PASS (' + checks + ' checks)');
