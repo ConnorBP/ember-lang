@@ -17,7 +17,9 @@
 // redo chords, Ctrl+S, the colour keys, I, M, Shift+M, #, + = -, Enter, Shift+Space, Shift+Enter, Shift+click, the mirror, filled and shift buttons,
 // Rotate on a non-square sprite, Esc in the footer W and H), Find and Go to with the panel open, "after this sprite" (the line below the open block)
 // and "at the caret" (two options, the default is "with"), a spr() call that makes the console draw a new sprite (the framebuffer), real touch
-// through CDP (a tap on the chip, a drag, long press, a second finger, pinch, two-finger pan, Close) and the #mock page.
+// through CDP (a tap on the chip, a drag, long press, a second finger, pinch, two-finger pan, Close) and the #mock page. Bench S6
+// (web/console/dev/ide_bench.html?rows=sprite) runs on the first module at 900 and 375 px; its numbers print as information (SE 4), only
+// 'it finished and the text round-trips' is checked.
 // ONLYEH=1 runs the wasm EH module only (a faster loop while editing this file). The toolbar pictures (375, 980, 1100, 1272, 1440 px) and the
 // New-form timing on HOMEFIRE are made on the first module. Never the user's browser, never ports 8765-8768.
 import http from 'node:http';
@@ -837,6 +839,30 @@ async function runModule(tag, hash, first) {
         await g.shot(file, { x: 0, y: 0, width: w, height: Math.min(900, Math.round(r.y + r.h + 60)) });
         info('toolbar at ' + w + ' px: ' + r.rows + ' visible row(s) of buttons (' + r.rowsNoSprite + ' without the Sprite button' + (r.rows > r.rowsNoSprite ? ', so the Sprite button alone adds a row' : '') + '), toolbar height ' + Math.round(r.h - 16) + ' px, Sprite button ' + Math.round(r.bw) + ' px wide, page scrollWidth ' + r.docW + ' -> ' + file);
         check(r.docW <= w, T('toolbar at ' + w + ' px: the page has no horizontal overflow (' + r.docW + ')'));
+      }
+      await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
+    }
+
+    // ---- bench S6 (plan 4): dev/ide_bench.html?rows=sprite, at desktop and phone width; the numbers are information, never a pass/fail ----
+    if (first) {
+      for (const bw of [900, 375]) {
+        await g.send('Emulation.setDeviceMetricsOverride', { width: bw, height: 1000, deviceScaleFactor: bw < 600 ? 2 : 1, mobile: bw < 600 });
+        info('bench S6 at ' + bw + ' px: starting, 1-minute load ' + load());
+        await g.nav('http://127.0.0.1:' + PORT + '/web/console/dev/ide_bench.html?rows=sprite&auto=1&w=' + bw);
+        const done = await wait("document.title === 'bench done'", 300000);
+        const outText = String(await ev("document.getElementById('out').textContent") || '');
+        const lines = outText.split('\n');
+        for (const l of lines) if (/^(S6|   [A-Z]|   hook|   first)/.test(l)) info('bench S6 at ' + bw + ' px: ' + l.trim());
+        info('bench S6 at ' + bw + ' px: finished, 1-minute load ' + load());
+        check(done, T('bench S6 at ' + bw + ' px finishes'));
+        check(/\nok  S6: every stroke changed the text, every panel undo took one back, the text is restored/.test(outText), T('bench S6 at ' + bw + ' px: 40 strokes changed the text, 40 panel undos took them back, the text is restored on all three sprites'));
+        const hk = /hook samples: (\d+) caret moves/.exec(outText);
+        check(hk && +hk[1] >= 30, T('bench S6 at ' + bw + ' px: the sprite hook was timed on ' + (hk ? hk[1] : 0) + ' caret moves'));
+        // a ResizeObserver loop notice is the browser's own warning about the bench page's bare layout at phone width (the real page, checked above at 375 px, has none): shown, not failed
+        const badLines = lines.filter((l) => /^(BAD|ERROR|FAILED|S6 SKIPPED)/.test(l) && !/^ERROR: ResizeObserver loop/.test(l));
+        for (const l of lines) if (/^ERROR: ResizeObserver loop/.test(l)) info('bench S6 at ' + bw + ' px: ' + l.slice(0, 90));
+        check(badLines.length === 0, T('bench S6 at ' + bw + ' px: no BAD, ERROR, FAILED or SKIPPED line' + (badLines.length ? ': ' + badLines[0].slice(0, 120) : '')));
+        for (const key of ['S6 open, first', 'S6 open, later', 'S6 describe', 'S6 New form', 'S6 scanAll', 'S6 hook alone (caret)']) check(outText.indexOf(key) >= 0, T('bench S6 at ' + bw + ' px prints the row "' + key + '"'));
       }
       await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
     }

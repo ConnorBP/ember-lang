@@ -26,6 +26,10 @@
     ?rows=regress  the find regression checks (R3 worker and fallback, R4 pending replace, match-end reveal), each run with and without a Worker
     ?rows=feat | find   only the FEAT rows (with the R5 signature-card bounding-box check) or only the FIND and DOCS rows
     ?parts=0     do not attach the ide_* parts (the S1 row then shows the editor core alone; the difference is the parts' cost)
+    ?rows=sprite   bench S6 only (plan_SPRITE_EDITOR section 4): the sprite editor's hook, open, New form, 40 strokes and 40 undos on
+                 LAST EMBER's S_HILLS and the largest HOMEFIRE sprite; it loads both carts itself, so ?cart does not matter. tools/page_check/
+                 sprite_check.mjs runs it headless at desktop and phone width
+    ?js=1        load the wasm2js fallback module instead of the wasm EH one
   Each edit is timed from ext.apply() through ext.flush() and a forced layout (offsetHeight), so the highlight and the DOM
   patch are inside the measurement. Results print below and are kept in window.__bench (JSON).
   Written against the 2.13.3 editor interface (setBuffer, replaceAll, undo, redo, stats, ext.apply, ext.flush); it needs the
@@ -49,14 +53,17 @@
   var out = document.getElementById('out'), info = document.getElementById('info');
   var N = 40;                                   // edits per scenario (2.14)
   var BUDGET = { S1: [4, 10], S2: [null, 10], S3: [4, null], S4: [40, 40], S5: [40, 40], 'undo after S1': [4, 10], 'redo after S1': [4, 10], 'undo after S5': [40, 40], 'redo after S5': [40, 40],
-                 suggest: [2, 2], signature: [0.2, 0.2], bracket: [0.2, 0.2], index: [5, 5], 'goto open': [5, 5], 'goto filter': [1, 1], 'find literal': [3, 3], 'find regex': [8, 8], 'docs first open': [50, 50] };
+                 suggest: [2, 2], signature: [0.2, 0.2], bracket: [0.2, 0.2], index: [5, 5], 'goto open': [5, 5], 'goto filter': [1, 1], 'find literal': [3, 3], 'find regex': [8, 8], 'docs first open': [50, 50],
+                 'S6 hook alone (caret)': [0.1, 0.1], 'S6 featMs (caret)': [0.2, 0.2], 'S6 open, first': [60, 60], 'S6 open, later': [15, 15], 'S6 describe': [25, 25], 'S6 New form': [30, 30],
+                 'S6 draw, per move': [2, 2], 'S6 draw, full redraw': [4, 4], 'S6 commit (writeMs)': [4, 4], 'S6 stroke (up+flush+layout)': [4, 4], 'S6 re-sync (syncMs)': [1, 1], 'S6 scanAll': [5, 5] };
   var editor = null, ext = null, ta = null, M = null, mod = null;
+  var loadEnd = {}, bopts = null, hookT = [];                  // script onload times; the attach options; the sprite part's caret handler times (rows=sprite)
 
   function log(s) { out.textContent += s + '\n'; }
   async function present(src) { try { var r = await fetch(src, { method: 'HEAD' }); return r.ok; } catch (e) { return false; } }
   function loadScript(src) {
     return new Promise(function (res, rej) {
-      var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { rej(new Error('could not load ' + src)); };
+      var s = document.createElement('script'); s.src = src; s.onload = function () { loadEnd[src] = performance.now(); res(); }; s.onerror = function () { rej(new Error('could not load ' + src)); };
       document.head.appendChild(s);
     });
   }
@@ -123,16 +130,24 @@
 
   var results = {};
   function record(name, times, base) {
-    var s = stats(times), sb = base ? stats(base) : null; results[name] = s;
+    if (!times.length) { log('BAD ' + name + ': no samples'); return; }
+    var s = stats(times), sb = base && base.length ? stats(base) : null; results[name] = s;
     if (sb) { s = { avg: s.avg, p95: s.p95 - sb.p95, worst: s.worst, abs: s.p95, bare: sb.p95 }; results[name] = s; }
     // 2.14 budgets only: [LAST EMBER, HOMEFIRE/stand-in]; null means 2.14 pins none (printed n/a); 2x at phone width
-    var b = /\(info\)|^info /.test(name) ? [null, null] : (BUDGET[name] || BUDGET[name.split(' ')[0]] || [null, null]);   // information rows pin nothing
+    var b = /\(info\)|^info /.test(name) ? [null, null] : (BUDGET[name] || S6budget(name) || BUDGET[name.split(' ')[0]] || [null, null]);   // information rows pin nothing
     var bud = BIGMODE ? b[1] : b[0];
-    if (bud && innerWidth < 600 && name.split(' ')[0] === 'S1') bud *= 2;   // 2.14 pins only S1 at phone width
-    var ok = bud === null || bud === undefined ? null : s.p95 <= bud;
+    if (bud && innerWidth < 600 && (name.split(' ')[0] === 'S1' || name.split(' ')[0] === 'S6')) bud *= 2;   // 2.14 pins only S1 at phone width; SE 4 allows 2x on every sprite row
+    var ok = bud === null || bud === undefined ? null : +s.p95.toFixed(3) <= bud;   // performance.now() is coarse (0.1 ms): compare the rounded value
     var cls = ok === null ? '' : ok ? 'ok' : 'bad';
     if (sb) log(pad(name, 28) + ' editor p95 ' + s.abs.toFixed(2) + ' ms (avg ' + stats(times).avg.toFixed(2) + ')  bare p95 ' + s.bare.toFixed(2) + ' ms  increment p95 ' + s.p95.toFixed(2) + ' ms' + (bud ? '   budget ' + bud + ' ms ' + (ok ? 'ok' : 'OVER') + '  (absolute p95 is information)' : '   budget n/a'));
     else log(pad(name, 28) + ' avg ' + s.avg.toFixed(2) + ' ms  p95 ' + s.p95.toFixed(2) + ' ms  worst ' + s.worst.toFixed(2) + ' ms' + (bud ? '   budget ' + bud + ' ms ' + (ok ? 'ok' : 'OVER') : '   budget n/a'));
+  }
+  // the S6 rows carry the sprite's name in the middle ('S6 HOMEFIRE 24x32 fit commit (writeMs)'): match a budget key by its tail
+  function S6budget(name) {
+    var k;
+    if (name.indexOf('S6 ') !== 0) return null;
+    for (k in BUDGET) if (k.indexOf('S6 ') === 0 && k !== name && name.slice(-(k.length - 3)) === k.slice(3)) return BUDGET[k];
+    return null;
   }
   function pad(s, n) { while (s.length < n) s += ' '; return s; }
 
@@ -233,6 +248,194 @@
     record('S5 Tab on 500 lines', ti, bi);
     if (hasUndo) { record('undo after S5', tu, bu); record('redo after S5', tr, br); } else log('undo/redo rows: skipped (no history until step EB)');
   }
+  // ---- S6: the sprite editor (plan_SPRITE_EDITOR section 4) -------------------------------------------------------------------
+  var PAL_NAMES = ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME', 'BLAZE', 'AMBER', 'GLOW', 'SPARK', 'TIDE'];
+  var spriteUIp = null;
+  function loadSpriteUI() {
+    if (window.EP && EP.SpriteUI) return Promise.resolve();
+    if (!spriteUIp) spriteUIp = loadScript('../ide_sprite_ui.js').catch(function (e) { spriteUIp = null; throw e; });
+    return spriteUIp;
+  }
+  function palette() {
+    var rgba = null;
+    try { var p = M._ec_palette_rgba(); rgba = M.HEAPU8.slice(p, p + 64); } catch (e) { rgba = null; }
+    return { rgba: rgba, names: PAL_NAMES.slice() };
+  }
+  function sleepMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function pointerEv(type, x, y, buttons) {
+    return new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0, buttons: buttons, clientX: x, clientY: y, bubbles: true, cancelable: true });
+  }
+  function keyOn(el, k, extra) { el.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {}))); }
+  // the block to open: S_HILLS in LAST EMBER, or the largest block (width x height) of the cart
+  function pickBlock(text, which) {
+    var S = EP.Sprite, bs = S.scanAll(text), best = null, i, p;
+    for (i = 0; i < bs.length; i++) {
+      if (which === 'S_HILLS') { if (bs[i].idText === 'S_HILLS') return { b: bs[i], w: 0, h: 0 }; continue; }
+      p = S.parse(text.slice(bs[i].body[0], bs[i].body[1]));
+      if (p.ok && (!best || p.w * p.h > best.w * best.h)) best = { b: bs[i], w: p.w, h: p.h };
+    }
+    return best;
+  }
+  function openOn(text, pick) {
+    var b = EP.Sprite.findAt(text, pick.b.body[0] + 3, ext.lex);
+    EP.SpriteUI.open({ ext: ext, opts: bopts, block: b, how: 'bench', opener: ta });
+    return b;
+  }
+  async function whenDescribed() {
+    var st = EP.SpriteUI._state(), t;
+    for (t = 0; t < 1500; t += 20) { if (st.info && !st.info.stale) return true; await sleepMs(20); }
+    return false;
+  }
+  // 40 strokes (pointerdown, 12 pointermoves, pointerup), then 40 panel undos, on the open block; tag names the rows
+  async function strokeRows(tag, shade) {
+    var U = EP.SpriteUI, st = U._state(), cv = st.els.cv, edEl = document.getElementById('ed'), orig = ta.value;
+    var tUp = [], tMove = [], dMove = [], wMs = [], tUndo = [], sMs = [], bUp = [], bUndo = [], lexA = [], domA = [], k, m, nochange = 0, w = st.g.w, h = st.g.h, z = st.zoom;
+    bare.value = orig; void bare.offsetHeight;
+    var r = cv.getBoundingClientRect();
+    function xy(cx, cy) { return { x: r.left + st.ox + (cx + 0.5) * st.zoom, y: r.top + st.oy + (cy + 0.5) * st.zoom }; }
+    for (k = 0; k < N; k++) {
+      keyOn(cv, ((k * 5 + (shade || 0)) % 15 + 1).toString(16));                    // a colour that differs from the last stroke's (1..f); shade moves a pass to other colours
+      var before = ta.value, bb = st.block.body.slice(), flip = k % 2 === 1, pt = xy(0, flip ? h - 1 : 0);
+      cv.dispatchEvent(pointerEv('pointerdown', pt.x, pt.y, 1));
+      for (m = 1; m <= 12; m++) {
+        pt = xy(Math.round(m / 12 * (w - 1)), Math.round((flip ? 1 - m / 12 : m / 12) * (h - 1)));
+        var t1 = performance.now(); cv.dispatchEvent(pointerEv('pointermove', pt.x, pt.y, 1)); tMove.push(performance.now() - t1);
+        await frame(); dMove.push(U.stats().drawMs);
+      }
+      var t0 = performance.now();
+      cv.dispatchEvent(pointerEv('pointerup', pt.x, pt.y, 0));
+      ext.flush(); void edEl.offsetHeight;
+      tUp.push(performance.now() - t0); wMs.push(U.stats().writeMs); lexA.push(editor.stats().lexMs); domA.push(editor.stats().domMs);   // the editor's own highlight cost of this write
+      if (ta.value === before) nochange++;
+      var nb = ta.value.slice(bb[0], bb[0] + (bb[1] - bb[0]) + (ta.value.length - before.length));   // the same edit on the bare textarea: the whole body is replaced
+      bUp.push(tB(function () { bare.setRangeText(nb, bb[0], bb[1], 'end'); }));
+      await frame();
+    }
+    var changed = ta.value !== orig, undone = 0;
+    for (k = 0; k < N; k++) {
+      if (st.els.undoBtn.disabled) break;
+      var t2 = performance.now(), pre = ta.value;
+      st.els.undoBtn.click();
+      ext.flush(); void edEl.offsetHeight;
+      tUndo.push(performance.now() - t2); sMs.push(U.stats().syncMs);
+      var post = ta.value, pf = 0, sf = 0;
+      if (post !== pre) undone++;                                                          // an undo counts only if it changed the text
+      // the undo's change as the smallest range, replayed on the bare textarea
+      while (pf < pre.length && pf < post.length && pre.charCodeAt(pf) === post.charCodeAt(pf)) pf++;
+      while (sf < pre.length - pf && sf < post.length - pf && pre.charCodeAt(pre.length - 1 - sf) === post.charCodeAt(post.length - 1 - sf)) sf++;
+      bUndo.push(tB(function () { bare.setRangeText(post.slice(pf, post.length - sf), pf, pre.length - sf, 'end'); }));
+      await frame();
+    }
+    return { lexA: lexA, domA: domA, bUp: bUp, bUndo: bUndo, tUp: tUp, tMove: tMove, dMove: dMove, wMs: wMs, tUndo: tUndo, sMs: sMs, nochange: nochange, changed: changed, undone: undone, restored: ta.value === orig, w: w, h: h, z: z };
+  }
+  function strokeReport(tag, o) {
+    log('   ' + tag + ': sprite ' + o.w + 'x' + o.h + ' at zoom ' + o.z + ', ' + o.tUp.length + ' strokes (' + o.nochange + ' without a change), ' + o.undone + ' panel undos, text restored: ' + o.restored);
+    record('S6 ' + tag + ' stroke (up+flush+layout)', o.tUp, o.bUp);
+    record('S6 ' + tag + ' commit lexMs (info)', o.lexA, null); record('S6 ' + tag + ' commit domMs (info)', o.domA, null);
+    record('S6 ' + tag + ' move handler (info)', o.tMove, null);
+    record('S6 ' + tag + ' draw, per move', o.dMove, null);
+    record('S6 ' + tag + ' commit (writeMs)', o.wMs, o.bUp);
+    record('S6 ' + tag + ' panel undo', o.tUndo, o.bUndo);
+    record('S6 ' + tag + ' re-sync (syncMs)', o.sMs, null);
+  }
+  // where a whole-body write on HOMEFIRE spends its time: ext.apply, then ext.flush, then the layout (information; same edit each time)
+  async function splitRows(text, pick) {
+    setText(text);
+    var b = EP.Sprite.findAt(text, pick.b.body[0] + 3, ext.lex), bs = b.body[0], be = b.body[1], body = ta.value.slice(bs, be), edEl = document.getElementById('ed'), i;
+    var alt = body.replace(/[0-9a-f]/g, function (c) { return ((parseInt(c, 16) + 1) & 15).toString(16); });
+    var tA = [], tF = [], tL = [], bS = [], bL = [], cur = body;
+    bare.value = ta.value; void bare.offsetHeight;
+    for (i = 0; i < N; i++) {
+      var nxt = cur === body ? alt : body, t0 = performance.now();
+      ext.apply(bs, be, nxt, bs, bs, 'sprite'); var t1 = performance.now();
+      ext.flush(); var t2 = performance.now();
+      void edEl.offsetHeight; var t3 = performance.now();
+      tA.push(t1 - t0); tF.push(t2 - t1); tL.push(t3 - t2);
+      var u0 = performance.now(); bare.setRangeText(nxt, bs, be, 'end'); var u1 = performance.now(); void bare.offsetHeight; var u2 = performance.now();
+      bS.push(u1 - u0); bL.push(u2 - u1); cur = nxt;
+      await frame();
+    }
+    record('S6 split: ext.apply (info)', tA, null); record('S6 split: ext.flush (info)', tF, null); record('S6 split: layout after (info)', tL, null);
+    record('S6 split: bare setRangeText (info)', bS, null); record('S6 split: bare layout (info)', bL, null);
+    setText(text);
+  }
+  async function S6() {
+    var S = EP.Sprite, U = null, i;
+    if (!S || !EP.IDE) { log('S6 SKIPPED: ide_sprite.js is not loaded'); return; }
+    var carts = { last_ember: cartSource('last_ember'), homefire: cartSource('homefire') };
+    var HF = carts.homefire;
+    log('S6: HOMEFIRE ' + HF.split('\n').length + ' lines, LAST EMBER ' + carts.last_ember.split('\n').length + ' lines; a load of one minute is printed by the page check');
+    // boot: the script's own run time = its onload minus the end of its transfer (information)
+    var ent = performance.getEntriesByType('resource').filter(function (e) { return /ide_sprite\.js$/.test(e.name) && e.initiatorType === 'script'; })[0];
+    var endKey = Object.keys(loadEnd).filter(function (k2) { return /ide_sprite\.js$/.test(k2); })[0];
+    if (ent && endKey) { var bootMs = loadEnd[endKey] - ent.responseEnd; results['S6 boot ide_sprite.js (info)'] = { avg: bootMs, p95: bootMs, worst: bootMs }; log(pad('S6 boot ide_sprite.js (info)', 28) + ' ' + bootMs.toFixed(2) + ' ms from the end of its transfer to its onload (budget 2 ms ' + (bootMs <= 2 ? 'ok' : 'OVER') + '; the interval includes the parse)'); }
+    // the hook alone per caret move (the panel is closed), and the combined featMs
+    setText(HF);
+    var bs = S.scanAll(HF), st0 = lineStarts(HF), pos = [], jj;
+    for (i = 0; i < 20; i++) pos.push(bs[Math.floor(i * bs.length / 20)].body[0] + 3);
+    for (jj = 0; jj < 20; jj++) { var ls = st0[Math.floor((jj + 0.5) * st0.length / 20)]; pos.splice(2 * jj + 1, 0, ls + 4); }
+    ta.focus(); hookT.length = 0;
+    var feat = [], nHook = 0;
+    for (i = 0; i < pos.length; i++) {
+      var n0 = hookT.length;
+      ta.setSelectionRange(pos[i], pos[i]);
+      for (var w8 = 0; w8 < 20 && hookT.length === n0; w8++) { await frame(); await sleepMs(5); }
+      if (hookT.length > n0) { nHook++; feat.push(editor.stats().featMs); }
+    }
+    log('   hook samples: ' + nHook + ' caret moves (' + bs.length + ' sprite blocks in the cart)');
+    if (nHook) { record('S6 hook alone (caret)', hookT.slice(), null); record('S6 featMs (caret)', feat, null); }
+    // node-equivalent: scanAll over the cart's own token list
+    var idx = EP.Sym.indexFor(HF), sc = [];
+    for (i = 0; i < 20; i++) { var t3 = performance.now(); S.scanAll(HF, idx.toks); sc.push(performance.now() - t3); }
+    record('S6 scanAll', sc, null);
+    // first open, cold: from the lazy script's onload to the first painted canvas
+    var pk = pickBlock(HF, 'largest');
+    var wasLoaded = !!EP.SpriteUI;
+    await loadSpriteUI();
+    var tOpen = performance.now();
+    openOn(HF, pk); U = EP.SpriteUI;
+    await frame();
+    var firstWall = performance.now() - tOpen, firstMs = U.stats().openMs;
+    results['S6 open, first'] = { avg: firstMs, p95: firstMs, worst: firstMs };
+    log(pad('S6 open, first', 28) + ' openMs ' + firstMs.toFixed(2) + ' ms, onload to the first painted frame ' + firstWall.toFixed(2) + ' ms   budget 60 ms ' + (Math.max(firstMs, firstWall) <= 60 ? 'ok' : 'OVER') + (wasLoaded ? ' (the file was already loaded)' : ''));
+    var okD = await whenDescribed(), descTitle = U._state().els.title.textContent;
+    log('   first describe done: ' + okD + ', title "' + descTitle + '", describeMs ' + U.stats().describeMs.toFixed(2));
+    // later opens and describe (10 close and open pairs)
+    var later = [], desc = [];
+    for (i = 0; i < 10; i++) {
+      U.close('user'); await frame();
+      setText(HF); openOn(HF, pk); await frame(); later.push(U.stats().openMs);
+      await whenDescribed(); desc.push(U.stats().describeMs);
+    }
+    record('S6 open, later', later, null); record('S6 describe', desc, null);
+    // the New form: 40 opens (index + scanAll + okAfter per option + reachability) on HOMEFIRE
+    var st = U._state(), form = [], cancelBtn = null;
+    for (i = 0; i < N; i++) {
+      st.els.newBtn.click(); form.push(U.stats().formMs);
+      if (!cancelBtn) cancelBtn = Array.prototype.find.call(st.root.querySelectorAll('.ide-spr-new button'), function (b) { return b.textContent === 'Cancel'; });
+      cancelBtn.click(); await frame();
+    }
+    record('S6 New form', form, null);
+    // a full redraw: the grid key repaints the whole canvas
+    var full = [], cv = st.els.cv;
+    for (i = 0; i < N; i++) { keyOn(cv, '#'); await frame(); full.push(U.stats().drawMs); }
+    record('S6 draw, full redraw', full, null);
+    // 40 strokes and 40 undos: the largest HOMEFIRE sprite at the fit zoom, then at zoom 20 (32 px wide stage permitting), then S_HILLS
+    var r1 = await strokeRows('HOMEFIRE ' + pk.w + 'x' + pk.h); strokeReport('HOMEFIRE ' + pk.w + 'x' + pk.h + ' fit', r1);
+    for (i = 0; i < 40 && st.zoom < 20; i++) { keyOn(cv, '+'); await frame(); }
+    var r2 = await strokeRows('z', 7); strokeReport('HOMEFIRE ' + pk.w + 'x' + pk.h + ' zoom ' + st.zoom, r2);
+    U.close('user'); await frame();
+    await splitRows(HF, pk);
+    setText(carts.last_ember);
+    var hp = pickBlock(carts.last_ember, 'S_HILLS');
+    if (!hp) { log('BAD S_HILLS is not in LAST EMBER'); return; }
+    openOn(carts.last_ember, hp); await frame(); await whenDescribed();
+    var r3 = await strokeRows('H'); strokeReport('LAST EMBER S_HILLS', r3);
+    U.close('user'); await frame();
+    var allOk = [r1, r2, r3].every(function (o) { return o.nochange === 0 && o.undone === N && o.restored && o.changed; });
+    log((allOk ? 'ok  ' : 'BAD ') + 'S6: every stroke changed the text, every panel undo took one back, the text is restored (' + [r1, r2, r3].map(function (o) { return o.nochange + '/' + o.undone + '/' + o.restored; }).join(' ') + ')');
+  }
+
   function frame() { return new Promise(function (r) { var done = false; function fin() { if (!done) { done = true; r(); } } requestAnimationFrame(function () { setTimeout(fin, 0); }); setTimeout(fin, 120); }); } 
   // Feature rows (4.E.6, 2.14): stats().featMs is the time the parts spent in the last edit and caret handlers. Each sample is
   // one real frame: an edit through ext.apply(), then a frame so the rAF-driven caret handlers run, then featMs is read.
@@ -524,6 +727,7 @@
     if (Q.get('rows') === 'regress') { await REGRESS(); log('done'); window.__bench = results; document.title = 'bench done'; return; }
     if (Q.get('rows') === 'feat') { await FEAT(); geometry(); log('done'); window.__bench = results; document.title = 'bench done'; return; }   // ?rows=feat: only the suggestion / signature rows (R5 box check)
     if (Q.get('rows') === 'find') { await FIND(); await DOCS(); log('done'); window.__bench = results; document.title = 'bench done'; return; }   // ?rows=find: only the find and docs rows
+    if (Q.get('rows') === 'sprite') { await S6(); log('done'); window.__bench = results; document.title = 'bench done'; return; }   // ?rows=sprite: bench S6 only
     await cartSwitch();
     await S1();
     if (!only) { await S2(); await S3(); await S4(); log('(S5 running)'); await S5(); }
@@ -544,9 +748,9 @@
     // the page order of 2.13.1: files that later steps add are loaded only when present
     for (var f of ['ide_history.js']) { if (await present('../' + f)) await loadScript('../' + f); }
     await loadScript('../editor.js');
-    for (var g of ['ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_md.js', 'ide_docs_data.js']) { if (await present('../' + g)) await loadScript('../' + g); }
+    for (var g of ['ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_sprite.js', 'ide_md.js', 'ide_docs_data.js']) { if (await present('../' + g)) await loadScript('../' + g); }
     var useMock = Q.get('mock') === '1';
-    try { await loadScript(useMock ? 'mock_console.js' : '../ember_console.js'); }
+    try { if (Q.get('js') === '1') throw new Error('js fallback asked for'); await loadScript(useMock ? 'mock_console.js' : '../ember_console.js'); }
     catch (e) { await loadScript('../ember_console_js.js'); }
     var factory = window.createEmberConsole || window.createEmberConsoleJS;
     M = await factory();
@@ -558,7 +762,16 @@
     document.getElementById('cartSel').value = CART; document.getElementById('bigBox').checked = BIGMODE;
     editor = EP.Editor.create(document.getElementById('ed'), { onChange: function () {}, onCompileNow: function () {}, onReset: function () {}, onEscape: function () {} });
     ext = editor.ext; ta = ext.ta;
-    if (Q.get('parts') !== '0' && EP.IDE && EP.IDE.attach) EP.IDE.attach(editor, { onNavigate: function () {}, openDocs: function () {}, log: log });
+    bopts = { onNavigate: function () {}, openDocs: function () {}, log: log, palette: palette, status: function () { return { chip: 'LIVE', text: '' }; }, compileNow: function () {}, loadSpriteUI: loadSpriteUI };
+    if (Q.get('rows') === 'sprite') {               // time the sprite part's own caret handler: wrap ext.on while that part attaches (only in this mode, so S1-S5 stay untouched)
+      var realOn = ext.on, who = '';
+      ext.on = function (evn, fn, pri) {
+        if (evn === 'caret' && who === 'sprite') { var inner = fn; fn = function (a1) { var t0 = performance.now(); try { return inner.apply(this, arguments); } finally { hookT.push(performance.now() - t0); } }; }
+        return realOn.call(ext, evn, fn, pri);
+      };
+      EP.IDE.parts.forEach(function (pt) { var at = pt.attach; pt.attach = function (ex, o) { who = pt.name; try { return at.call(pt, ex, o); } finally { who = ''; } }; });
+    }
+    if (Q.get('parts') !== '0' && EP.IDE && EP.IDE.attach) EP.IDE.attach(editor, bopts);
     if (editor.setBuffer) editor.setBuffer('bench', SRC); else editor.setValue(SRC);
     ext.flush(); mkBare(); bare.value = SRC;
     info.textContent = 'lines ' + SRC.split('\n').length;
