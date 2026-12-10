@@ -13,7 +13,9 @@
 //     the screen on a half device pixel; and under DevTools' emulated dpr 3, the lines on the first column of each cell;
 //   - C: the real module's backlight() and light() reach the block and the plane; FX off with the plane is byte-exact vs the
 //     LUT (the real scene and a HOMEFIRE night frame at 100/60/30); the 2D path honours the plane; screenshots OUT/shots/C_*.png;
-//   - Calm (slew, rising-flash limiter), the quality ladder, redraw-on-change and the #mock-bl sweep.
+//   - Calm (slew, rising-flash limiter), the quality ladder, redraw-on-change and the #mock-bl sweep;
+//   - the ladder on the real page: a steady 30 Hz display with cheap GPU work stays at level 0 (one reverted experiment
+//     at most), a GPU too slow from its first frame (a busy-wait injected into each draw) steps down, 60 Hz never steps.
 // Prints one line per check and exits 1 on a failure.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -244,9 +246,11 @@ try {
         for (let i = 0; i < 23040; i++) if (P.w[f[i]] > 0) f[i] = 3;
         r.setScreen('${sc}'); r.draw(f);
         const on = T.px(r);
-        let t = 1000; r.frame(t, true);
-        for (let i = 0; i < 60; i++) { t += 16.7; r.frame(t, true); }
-        for (let i = 0; i < 70; i++) { t += 40; r.frame(t, true); }
+        let t = 1000; r.frame(t, true);                     // the ladder to its last step: slow runs whose trials are fast
+        for (let k = 0; k < 2 && r.ladder < 2; k++) {
+          for (let i = 0; i < 30; i++) { t += 50; r.frame(t, true); }
+          for (let i = 0; i < 30; i++) { t += 16.7; r.frame(t, true); }
+        }
         const lad = r.ladder; r.draw(f); r.setLevel(100);
         const off = T.px(r); r.canvas.remove();
         return JSON.stringify({ same: on === off, lad });
@@ -283,20 +287,21 @@ try {
     r.setCalm(true); r.setLevel(100); r.draw(bright); r.setLevel(30);
     const lv = []; for (let i = 0; i < 12; i++) { r.draw(bright); lv.push(r.shown); } out.slew = lv;
     r.setCalm(false);
-    // ladder
-    // a 60 Hz display with slow presented frames: 33 ms intervals, but only AFTER the display's 16.7 ms cadence is known
+    // the ladder (an experiment, spec 8), driven frame by frame; status().ladder shows its state
     r.setScreen('soft'); let t = 1000; r.frame(t, true);
-    for (let i = 0; i < 60; i++) { t += 16.7; r.frame(t, true); } out.fastLadder = r.ladder;
-    for (let i = 0; i < 29; i++) { t += 33; r.frame(t, true); } out.l29 = r.ladder; t += 33; r.frame(t, true); out.l30 = r.ladder;
-    for (let i = 0; i < 30; i++) { t += 33; r.frame(t, true); } out.l60 = r.ladder;
-    t += 400; r.frame(t, true); for (let i = 0; i < 40; i++) { t += 33; r.frame(t, true); } out.l100 = r.ladder;
-    r.setScreen('glow'); out.reset = r.ladder;
-    for (let i = 0; i < 29; i++) { t += 33; r.frame(t, true); } t += 10; r.frame(t, true); for (let i = 0; i < 29; i++) { t += 33; r.frame(t, true); } out.interrupted = r.ladder;
+    const run = (n, d, drew) => { for (let i = 0; i < n; i++) { t += d; r.frame(t, drew === undefined ? true : drew); } return r.status().ladder; };
+    out.fast = run(300, 16.7);
+    out.l29 = run(29, 33.3); out.l30 = run(1, 33.3); out.lk30 = r.status().ladder.level === 1 && r.gl.getError() === 0;
+    out.rev = run(30, 33.3);
+    // a frame's interval is the one up to the next rAF, so the first of 100 skipped frames still closes a presented one
+    out.held = run(400, 33.3); run(100, 33.3, false); out.heldSkip = r.status().ladder;
+    r.setScreen('glow'); out.reset = r.status().ladder; run(1, 16.7);
+    out.keep1 = (run(30, 50), run(30, 33.3)); out.keep2 = (run(30, 33.3), run(30, 16.7)); out.floor = run(200, 50);
     out.glErr = r.gl.getError(); r.canvas.remove();
-    // a steady 30 Hz display (every rAF interval 33.3 ms, the GPU cheap): the ladder must never trip
+    // a steady 30 Hz display (every rAF interval 33.3 ms, the GPU cheap): one experiment, no gain, back to level 0
     const q = T.mk(3); q.setScreen('soft'); let u = 5000; q.frame(u, true);
     for (let i = 0; i < 400; i++) { u += 33.3; q.frame(u, true); }
-    out.hz30 = q.ladder; out.hz30Screen = q.screen; q.canvas.remove();
+    out.hz30 = q.status().ladder; q.canvas.remove();
     return JSON.stringify(out);
   })()`));
   check(calm.redrawSame === false && calm.redrawChanged === true, 'redraw-on-change: an unchanged frame is not presented, a changed one is');
@@ -304,10 +309,62 @@ try {
   check(calm.gains.every((g, i) => i === 0 || g >= calm.gains[i - 1]) && calm.gains[calm.gains.length - 1] === 1, 'Calm limiter: the gain recovers monotonically to 1 in ' + (calm.gains.findIndex((g) => g === 1)) + ' frames');
   check(calm.calmStillDrawing === false && calm.gainOff === 1, 'Calm settles to no drawing; Calm off restores gain 1');
   check(calm.slew.join() === '92,84,76,68,60,52,44,36,30,30,30,30', 'Calm slew is 8 per presented frame: ' + calm.slew.join(','));
-  check(calm.l29 === 0 && calm.l30 === 1 && calm.l60 === 2 && calm.l100 === 2, 'ladder: 29 slow frames 0, 30 -> level 2 dropped, 60 -> bloom dropped, stays: ' + [calm.l29, calm.l30, calm.l60, calm.l100]);
-  check(calm.fastLadder === 0 && calm.hz30 === 0, 'ladder: a steady 30 Hz display (33.3 ms rAF intervals) never counts as slow (ladder ' + calm.hz30 + ')');
-  check(calm.reset === 0 && calm.interrupted === 0, 'ladder resets on a preset change and on a fast frame');
+  const L = calm;
+  check(L.fast.level === 0 && L.fast.tried === 0 && L.l29.level === 0 && L.l29.run === 29 && L.l30.level === 1 && L.l30.state === 'trial' && L.lk30,
+    'ladder: 60 Hz never experiments; 29 slow frames wait; the 30th steps to level 1 for a trial');
+  check(L.rev.level === 0 && L.rev.state === 'watch' && L.rev.reverted === 1 && L.rev.wait === 600 && L.rev.backoff === 1200 && L.held.level === 0 && L.held.tried === 1 && L.held.wait === 200 && L.heldSkip.wait === 199 && L.heldSkip.counted === L.held.counted + 1,
+    'ladder: a trial without gain restores level 0 and backs off 600 presented frames (skipped ones do not count): ' + JSON.stringify(L.rev));
+  check(L.reset.level === 0 && L.reset.tried === 0 && L.reset.wait === 0 && L.reset.backoff === 600, 'ladder: a preset change resets everything');
+  check(L.keep1.level === 1 && L.keep1.kept === 1 && L.keep2.level === 2 && L.keep2.kept === 2 && L.floor.level === 2 && L.floor.tried === 2,
+    'ladder: a slow GPU keeps level 1 (50 -> 33.3 ms) and then level 2 (33.3 -> 16.7 ms), its floor: ' + JSON.stringify(L.keep2));
+  check(L.hz30.level === 0 && L.hz30.tried === 1 && L.hz30.reverted === 1 && L.hz30.kept === 0, 'ladder: a steady 30 Hz display ends at level 0 after one reverted experiment: ' + JSON.stringify(L.hz30));
   check(calm.glErr === 0, 'no GL error after the Calm and ladder runs');
+
+  // ---------------------------------------------------------------- the ladder on the real page
+  // The real app loop, real rAF. 'hz30': rAF delivered every other vsync (a 30 Hz display) with the GPU cheap.
+  // 'slow': a GPU too slow for the look from its first frame (it never shows a fast interval): rAF throttled while the
+  // bloom is on, every third vsync with the full bloom, every other one with level 2 dropped, every vsync without
+  // bloom. (A busy-wait in each draw jitters instead: Chrome slips a 16.7 ms frame in every few, which restarts the
+  // 30-frame run.) 'hz60': nothing injected.
+  {
+    const HOOK = {
+      hz30: `(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => raf(() => raf(cb)); })();`,
+      slow: `(() => { const raf = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (cb) => {
+          const r = window.EP && EP.App && EP.App.renderer && EP.App.renderer(), lv = r && r.screen !== 'off' ? r.ladder : 2;
+          let k = [3, 2, 1][lv];
+          const step = (t) => { if (--k > 0) raf(step); else cb(t); };
+          raf(step);
+        }; })();`,
+      hz60: null
+    };
+    const real = {};
+    for (const mode of ['hz30', 'slow', 'hz60']) {
+      await setPrefs({ cart: 'last_ember', screen: 'soft', floor: 0 });
+      const id = HOOK[mode] ? (await b.send('Page.addScriptToEvaluateOnNewDocument', { source: HOOK[mode] })).result.identifier : null;
+      await load(URL0 + '?ladder=' + mode, 1, 1280, 900, false);
+      const seen = [];
+      for (let i = 0; i < 40; i++) {
+        const st = JSON.parse(await b.ev('JSON.stringify(EP.App.renderer().status().ladder || { level: EP.App.renderer().ladder })'));
+        seen.push(st.level);
+        if (mode === 'slow' && st.level === 2 && st.state === 'watch') break;
+        await sleep(250);
+      }
+      real[mode] = JSON.parse(await b.ev(`JSON.stringify(Object.assign({ isGL: EP.App.state.isGL, screen: EP.App.renderer().screen, level: EP.App.renderer().ladder,
+        counted: 0, tried: 0, kept: 0, reverted: 0, wait: 0, base: 0, last: 0 }, EP.App.renderer().status().ladder))`));
+      real[mode].seen = seen.join('');
+      if (id) await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id });
+      console.log('     ladder ' + mode + ': ' + JSON.stringify(real[mode]));
+    }
+    const r30 = real.hz30, rs = real.slow, r60 = real.hz60;
+    check(r30.isGL && r30.counted >= 120 && r30.level === 0 && r30.tried <= 1 && r30.kept === 0 && r30.reverted === r30.tried && (r30.tried === 0 || r30.wait > 0),
+      'real page, 30 Hz display, cheap GPU: level 0 after ' + r30.counted + ' presented frames, ' + r30.tried + ' experiment(s), reverted (trial median ' + (+r30.last.toFixed(1)) + ' ms vs ' + (+r30.base.toFixed(1)) + ')');
+    check(rs.isGL && rs.level === 2 && rs.kept === 2 && rs.reverted === 0,
+      'real page, a GPU slow from the first frame: steps to level 2 (' + rs.seen + '), the last trial ' + (+rs.last.toFixed(1)) + ' ms against ' + (+rs.base.toFixed(1)));
+    check(r60.isGL && r60.counted >= 300 && r60.level === 0 && r60.tried === 0, 'real page, 60 Hz, cheap GPU: never experiments (' + r60.counted + ' presented frames)');
+    const errs = b.logs().filter((l) => /^(error|EXC)/.test(l));
+    check(errs.length === 0, 'ladder runs: no console errors ' + (errs[0] || ''));
+  }
 
   // ---------------------------------------------------------------- the no-webgl path
   await setPrefs({ cart: 'last_ember', screen: 'off', floor: 0 });

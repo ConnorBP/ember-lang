@@ -9,13 +9,73 @@
   const W = 160, H = 144;
   const SLEW = 8;                 // Calm: the shown level moves toward the cart's by at most this much per presented frame
   const RISE = 0.015;             // Calm: the shown mean light may rise by at most this per presented frame
-  const SLOW_MS = 20, SLOW_RUN = 30;   // ladder: 30 consecutive slow presented frames step the quality down
-  const CAD_WIN = 120, SLOW_X = 1.5;   // a frame is slow only if its interval is also over 1.5 x the fastest of the last 120
+  // the quality ladder (spec 8): slow = a rAF interval over SLOW_MS; RUN slow presented frames start an experiment of
+  // TRIAL frames, kept at KEEP x the slow median or under SLOW_MS; a failure waits WAIT presented frames, doubling to WAIT_MAX
+  const LADDER = { SLOW_MS: 20, RUN: 30, TRIAL: 30, KEEP: 0.8, STALL_MS: 250, WAIT: 600, WAIT_MAX: 9600 };
 
   function presets() { return window.EPD_PRESETS; }
   function lookOf(name) {
     const p = presets();
     return p.presets[name] || p.presets[p.default];
+  }
+
+  function median(a, n) {
+    const b = Array.prototype.slice.call(a, 0, n).sort(function (x, y) { return x - y; });
+    return (b[(n - 1) >> 1] + b[n >> 1]) / 2;
+  }
+  // The quality ladder as a pure state machine, so the tests can drive it frame by frame. It needs no idea of the
+  // display's rate: it experiments. RUN consecutive presented frames slower than SLOW_MS step one level down, and the
+  // median interval of the next TRIAL presented frames decides. KEEP x the slow run's median or better (20% faster),
+  // or under SLOW_MS, keeps the step, and a further step may follow by the same rule. Otherwise the display or the
+  // page is the limit, not our GPU work: the level is restored and no experiment starts for `backoff` presented
+  // frames (WAIT, doubling on each failure up to WAIT_MAX). Frames that were not presented (redraw-on-change) and
+  // stalls over STALL_MS do not count. reset() (a preset change) clears everything.
+  function createLadder() {
+    const run = new Float64Array(LADDER.RUN), trial = new Float64Array(LADDER.TRIAL);
+    const L = {};
+    function reset() {
+      L.level = 0; L.state = 'watch'; L.run = 0; L.n = 0; L.from = 0; L.base = 0; L.last = 0;
+      L.wait = 0; L.backoff = LADDER.WAIT; L.tried = 0; L.kept = 0; L.reverted = 0; L.counted = 0;
+    }
+    // One frame: d = its rAF interval, drew = it was presented, next(level) = the next level down that changes the
+    // look (or -1). Returns true when the level changed.
+    function frame(d, drew, next) {
+      if (!drew || !(d > 0) || d > LADDER.STALL_MS) return false;
+      L.counted++;
+      if (L.state === 'trial') {
+        trial[L.n++] = d;
+        if (L.n < LADDER.TRIAL) return false;
+        L.last = median(trial, LADDER.TRIAL); L.state = 'watch'; L.run = 0; L.n = 0;
+        if (L.last < LADDER.SLOW_MS || L.last <= LADDER.KEEP * L.base) { L.kept++; return false; }
+        L.level = L.from; L.reverted++;
+        L.wait = L.backoff; L.backoff = Math.min(LADDER.WAIT_MAX, L.backoff * 2);
+        return true;
+      }
+      if (L.wait > 0) { L.wait--; return false; }
+      if (d <= LADDER.SLOW_MS) { L.run = 0; return false; }
+      run[L.run++] = d;
+      if (L.run < LADDER.RUN) return false;
+      L.run = 0;
+      const to = next(L.level);
+      if (to < 0) return false;
+      L.base = median(run, LADDER.RUN); L.from = L.level; L.level = to; L.state = 'trial'; L.n = 0; L.tried++;
+      return true;
+    }
+    function status() {
+      return { level: L.level, state: L.state, run: L.run, trial: L.n, from: L.from, base: L.base, last: L.last,
+               wait: L.wait, backoff: L.backoff, tried: L.tried, kept: L.kept, reverted: L.reverted, counted: L.counted };
+    }
+    reset();
+    return { frame: frame, reset: reset, status: status, get level() { return L.level; } };
+  }
+  // the ladder's levels for a look: 0 full, 1 level 2 dropped (k2 = 0), 2 bloom dropped; ladderNext skips a level that
+  // changes nothing (Crisp has k2 = 0 already, so its one step is 0 -> 2). No look (screen off): no ladder.
+  function ladderK(P, level) { return level === 0 ? [P.k1, P.k2] : level === 1 ? [P.k1, 0] : [0, 0]; }
+  function ladderNext(P, level) {
+    if (!P) return -1;
+    const a = ladderK(P, level);
+    for (let n = level + 1; n <= 2; n++) { const b = ladderK(P, n); if (b[0] !== a[0] || b[1] !== a[1]) return n; }
+    return -1;
   }
 
   function create(canvas, overlayEl) {
@@ -28,7 +88,8 @@
     let mode = '2d';                // 'gl' | '2d'
     let screen = presets().default, floor = 0, calm = false;
     let target = 100, shown = 100, gain = 1, prevY = 0, primed = false;     // backlight: the cart's level, the shown level; Calm gain
-    let ladder = 0, slowRun = 0, lastRaf = 0, cadN = 0;               // 0 full, 1 level 2 dropped, 2 bloom dropped
+    const lad = createLadder();                             // the quality ladder (level 0 full, 1 level 2 dropped, 2 bloom dropped)
+    let lastRaf = 0, lastDrew = false;
     let s = 1, dpr = 1, cssW = 160, cssH = 144;
     let pal = new Uint8Array(64);
     for (let i = 0; i < 16; i++) pal[i * 4 + 3] = 255;
@@ -43,13 +104,16 @@
     const row32 = new Uint32Array(16);
     const lum = new Float64Array(16);
     const hist = new Int32Array(16);
-    const cad = new Float64Array(CAD_WIN);                  // recent rAF intervals (the display's cadence)
     const self = {
       isGL: false, setPalette: setPalette, draw: draw, resize: resize, invalidate: invalidate,
       setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame,
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
-      get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return ladder; },
-      status: function () { return pipe ? pipe.status() : null; }
+      get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
+      status: function () {                                 // the GL state (none on the 2D path) and the ladder's
+        const st = pipe ? pipe.status() : {};
+        st.ladder = lad.status();
+        return st;
+      }
     };
 
     function copyAttrs(from, to) {
@@ -63,8 +127,9 @@
     function fxOn() { return screen !== 'off'; }
     function effectiveLook() {          // the preset's uniforms, trimmed by the quality ladder
       const P = lookOf(screen);
-      if (ladder === 0) return P;
-      return Object.assign({}, P, ladder >= 2 ? { k1: 0, k2: 0 } : { k2: 0 });
+      if (lad.level === 0) return P;
+      const k = ladderK(P, lad.level);
+      return Object.assign({}, P, { k1: k[0], k2: k[1] });
     }
     function rebuildLut() {
       EPD.buildLut(pal, lookOf(screen), floor, lutBytes);
@@ -205,7 +270,7 @@
     }
     function setScreen(name) {
       screen = (name === 'off' || presets().presets[name]) ? name : presets().default;
-      ladder = 0; slowRun = 0;                               // the ladder resets on a preset change
+      lad.reset();                                           // the ladder resets on a preset change
       rebuildLut(); applyOverlay(); invalidate();
     }
     function setFloor(n) { floor = Math.max(0, Math.min(100, n | 0)); rebuildLut(); invalidate(); }
@@ -278,19 +343,15 @@
       return true;
     }
 
-    // The app calls this on every animation frame: now = the rAF time, drew = draw() returned true. The ladder
-    // (spec 8): 30 consecutive presented frames whose rAF interval is over 20 ms AND over 1.5 x the fastest recent
-    // interval drop level 2, then the bloom. The second test keeps a steady 30 Hz display (every interval 33 ms)
-    // from reading as a slow GPU: only a frame that is slow against the display's own cadence counts.
+    // The app calls this on every animation frame: now = the rAF time, drew = draw() returned true. It feeds the
+    // quality ladder (createLadder) while the GL path draws a look. A presented frame's interval is the one that
+    // follows it (until this rAF): a slow GPU delays the frame after the work, so the interval after a skipped frame
+    // says nothing about the GPU even when the next frame is presented.
     function frame(now, drew) {
-      const d = now - lastRaf; lastRaf = now;
-      if (d > 0 && d <= 250) cad[cadN++ % CAD_WIN] = d;      // a stall or a hidden tab is not the cadence
-      if (!drew || mode !== 'gl' || !fxOn() || ladder >= 2) return;
-      if (d > 250) return;                                   // a stall or a hidden tab, not a slow GPU
-      let mn = 1e9;
-      for (let i = 0, n = Math.min(cadN, CAD_WIN); i < n; i++) if (cad[i] < mn) mn = cad[i];
-      if (d > SLOW_MS && d > SLOW_X * mn) { if (++slowRun >= SLOW_RUN) { slowRun = 0; ladder++; rebuildLut(); invalidate(); } }
-      else slowRun = 0;
+      const d = now - lastRaf, prev = lastDrew;
+      lastRaf = now; lastDrew = drew;
+      if (mode !== 'gl' || !fxOn()) return;
+      if (lad.frame(d, prev, function (l) { return ladderNext(lookOf(screen), l); })) { rebuildLut(); invalidate(); }
     }
 
     // ---- boot ------------------------------------------------------------------------------------
@@ -328,6 +389,7 @@
     buildLut: function (pal, preset, floor, out) { return EPD.buildLut(pal, preset, floor, out); },
     gapEff: function (gap, s) { return EPD.gapEff(gap, s); },
     gauss9: function (sigma) { return EPD.gauss9(sigma); },
+    LADDER: LADDER, createLadder: createLadder, ladderNext: ladderNext,
     presets: function () { return presets(); }
   };
 })();
