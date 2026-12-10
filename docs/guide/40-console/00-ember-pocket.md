@@ -141,6 +141,7 @@ plain function call; none is a method.
 | `palreset()` | undo every `pal` |
 | `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
 | `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every colour on the screen; see Backlight below |
+| `light(level: i64)` | the light level of what you draw next, 0 to 100; pixels drawn under it show at that level whatever the backlight; -1 goes back to following the backlight; see Light below |
 
 ### Sprites
 
@@ -210,7 +211,7 @@ the same at every level, and `pal` and `backlight` compose (`pal` picks the colo
   be read (the player's Floor setting does the same for them).
 - **It is a dimmer, not more colours.** At 30 the darkest steps of the ramp merge, and AMBER, GLOW and SPARK go
   brown, olive and grey: 11 colours can be told apart, against 16 at 100. Use it for fades, dusk, storms and
-  lights out.
+  lights out. For more colours at once, mix levels with `light` (next section).
 - A cart function named `backlight` is no longer called, because the name is a native now: a draft of yours
   with `fn backlight` either fails to compile (a different signature) or is replaced by the native.
 
@@ -225,6 +226,39 @@ fn fade_to(target: i64) {
     backlight(dim);
 }
 // storm building: fade_to(55);   after the strike: fade_to(100);
+```
+
+### Light
+
+`light(level)` gives each pixel you draw its own light level, so a lamp can stay bright in a dark room. It is
+the only way to put more than 16 colours' worth of range on one screen: a room at backlight 30 with its lights at
+100 shows 25 to 28 distinguishable colours.
+
+- **`light` is opt-in.** The hidden light plane (one byte per screen pixel) does not exist for your cart until its
+  first `light()` call. A cart that never calls it runs exactly as before.
+- **It latches when you draw.** Every pixel written from now on stores the level: `pset`, `rect`, `rectb`, `line`,
+  `circ`, `circb`, `spr`, `text`, `num`, `numz` and `cls`. `cls` fills the whole plane with the current level.
+  A pixel the depth test rejects, or a draw in a depth-only mode (`zmode` bit 8), writes no colour and keeps its
+  old light.
+- **Levels.** 0 to 100 is stored as given (above 100 counts as 100). A negative level means *ambient*, which is
+  the default: the pixel follows the backlight. A pixel with a level shows at that level whatever the backlight.
+- **Call `light(-1)` before `cls`** unless the whole screen should be lit: `cls` fills the plane with the current
+  level, so a `light(100)` left over from the HUD would make the next frame's background a light.
+- **State.** A hot swap and a trap keep the plane and the level. A cold start (Reset, a forced cold load) turns
+  the plane off again. `pget`, the stored colours and the frame hash are not affected.
+- A cart function named `light` is no longer called (the name is a native), like `backlight`.
+
+The HOMEFIRE tile pattern: lit tiles at 100, half-lit tiles at 60, dark tiles and the sky at the backlight, and
+Wick, the lamp fire and the HUD always lit.
+
+```ember
+fn draw_tile_lit(state: i64) {
+    if (state == 2) { light(100); }        // a lit tile
+    else if (state == 1) { light(60); }    // a half-lit tile
+    else { light(-1); }                    // dark: follow the backlight
+}
+// in tick(): backlight(30); light(-1); cls(0);  ...draw tiles with draw_tile_lit...
+//            light(100); draw_wick(); draw_hud();   // always lit, even at night
 ```
 
 ### Text

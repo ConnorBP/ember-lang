@@ -6,6 +6,8 @@
 //   - screen=off readPixels is byte-exact vs the LUT at backlight 100, 60 and 30 (a HOMEFIRE night frame);
 //   - readPixels of Soft / Crisp / Glow at backlight 100 and 60 are dumped to OUT/gl/*.rgb for compare_page.py (vs ref.py);
 //   - the #no-webgl path shows the backlight (2D LUT) and the same bytes as GL off;
+//   - C: the real module's backlight() and light() reach the block and the plane; FX off with the plane is byte-exact vs the
+//     LUT (the real scene and a HOMEFIRE night frame at 100/60/30); the 2D path honours the plane; screenshots OUT/shots/C_*.png;
 //   - Calm (slew, rising-flash limiter), the quality ladder, redraw-on-change and the #mock-bl sweep.
 // Prints one line per check and exits 1 on a failure.
 import http from 'node:http';
@@ -84,7 +86,7 @@ try {
     const r = await fetch('http://127.0.0.1:' + PORT + '/tools/display/frames/' + f + '.idx');
     frames[f] = Buffer.from(await r.arrayBuffer());
   }
-  await b.ev(`window.T = (function () {
+  const T_DEF = `window.T = (function () {
     const M = EP.App.M, pal = M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64);
     function mk(s) {
       const cv = document.createElement('canvas'); cv.width = 160 * s; cv.height = 144 * s; document.body.appendChild(cv);
@@ -99,7 +101,8 @@ try {
     }
     function fb(b64) { const s = atob(b64), a = new Uint8Array(23040); for (let i = 0; i < 23040; i++) a[i] = s.charCodeAt(i) & 15; return a; }
     return { pal, mk, px, fb };
-  })(); true`);
+  })(); true`;
+  await b.ev(T_DEF);
   async function exact(frame, level, floor, screen2d) {
     const b64 = frames[frame].toString('base64');
     const res = JSON.parse(await b.ev(`(function () {
@@ -220,6 +223,121 @@ try {
   const lv = [...seen];
   check(Math.min(...lv) < 40 && Math.max(...lv) >= 95, '#mock-bl sweeps the shown level (' + Math.min(...lv) + '..' + Math.max(...lv) + ', ' + lv.length + ' values)');
   await b.shot(path.join(shots, 'A_mock-bl.png'));
+  // ---------------------------------------------------------------- C: the real module's backlight() and light(), the plane
+  await setPrefs({ cart: 'last_ember', screen: 'off', floor: 0 });
+  await load(URL0, 1, 1280, 900, false);
+  await b.ev(T_DEF);
+  await b.ev(`window.T2 = (function () {
+    const M = EP.App.M;
+    function loadCart(src) {
+      const bytes = new TextEncoder().encode(src), p = M._ec_src_buffer(bytes.length);
+      M.HEAPU8.set(bytes, p);
+      return M._ec_load(bytes.length, 1);
+    }
+    function blk() { const q = M._ec_display(); return M.HEAPU8.slice(q, q + 16); }
+    function disp() {                              // what app.js display() builds
+      const d = blk(), q = M._ec_light_plane();
+      return { level: d[1], plane: d[2] ? M.HEAPU8.subarray(q, q + 23040) : null };
+    }
+    function fb() { const q = M._ec_framebuffer(); return M.HEAPU8.slice(q, q + 23040); }
+    return { M, loadCart, blk, disp, fb };
+  })(); true`);
+  const cartSrc = [
+    '@on_tick', 'fn tick() {',
+    '    backlight(30);', '    light(-1);', '    cls(2);', '    color(5); rect(20, 40, 120, 60);',      // the room, follows the backlight
+    '    light(100);', '    color(9); rect(70, 60, 20, 24);', '    color(13); circ(80, 50, 8);', '    color(14); pset(80, 50, 14);',   // a lamp, always lit
+    '    light(60); color(10); rect(30, 100, 30, 12);',                                                  // half lit
+    '    light(-1); color(8); rect(100, 100, 30, 12);', '}', ''].join('\n');
+  const cres = JSON.parse(await b.ev(`(function () {
+    const rc = T2.loadCart(${JSON.stringify(cartSrc)}); const tk = T2.M._ec_tick(0); const d = T2.blk();
+    const dd = T2.disp(); const pl = dd.plane; let lit = 0, half = 0, amb = 0;
+    for (let i = 0; i < 23040; i++) { if (pl[i] === 100) lit++; else if (pl[i] === 60) half++; else if (pl[i] === 255) amb++; }
+    return JSON.stringify({ rc, tk, layout: d[0], level: d[1], on: d[2], lit, half, amb });
+  })()`));
+  check(cres.rc === 0 && cres.tk === 0 && cres.layout === 1 && cres.level === 30 && cres.on === 1, 'the real module: backlight(30) and light() reach the block: ' + JSON.stringify(cres));
+  check(cres.lit > 0 && cres.half === 30 * 12 && cres.amb > 0, 'the real plane holds 100, 60 and ambient pixels (' + cres.lit + '/' + cres.half + '/' + cres.amb + ')');
+  async function exactPlane(tag, fbExpr, dispExpr, floor) {
+    const res = JSON.parse(await b.ev(`(function () {
+      const r = T.mk(6); r.setFloor(${floor}); r.setScreen('off');
+      const f = ${fbExpr}, d = ${dispExpr}; r.draw(f, d);
+      const gl = r.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a);
+      const L = EPD.buildLut(T.pal, EPD_PRESETS.presets.soft, ${floor});
+      let bad = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const o = ((h - 1 - y) * w + x) * 4, ci = Math.floor(y / 6) * 160 + Math.floor(x / 6), i = f[ci];
+        const pv = d.plane ? d.plane[ci] : 255, lv = pv > 100 ? d.level : pv, l = (lv * 16 + i) * 4;
+        if (a[o] !== L[l] || a[o + 1] !== L[l + 1] || a[o + 2] !== L[l + 2] || a[o + 3] !== 255) bad++;
+      }
+      const e = gl.getError(); r.canvas.remove();
+      return JSON.stringify({ bad, w, h, e, planeOn: !!d.plane });
+    })()`));
+    check(res.bad === 0 && res.e === 0 && res.planeOn, 'FX off byte-exact vs the LUT with the plane: ' + tag + ' (' + res.w + 'x' + res.h + ', ' + res.bad + ' bad)');
+  }
+  await exactPlane('the real module scene, backlight 30', 'T2.fb()', 'T2.disp()', 0);
+  await exactPlane('the real module scene, backlight 30, floor 55', 'T2.fb()', 'T2.disp()', 55);
+  for (const lv of [100, 60, 30]) {
+    const b64 = frames.home_night.toString('base64');
+    await exactPlane('HOMEFIRE night + fire plane, backlight ' + lv, `T.fb('${b64}')`,
+      `(function () { const f = T.fb('${b64}'), pl = new Uint8Array(23040).fill(255); for (let i = 0; i < 23040; i++) if (f[i] >= 9 && f[i] <= 14) pl[i] = 100; return { level: ${lv}, plane: pl }; })()`, 0);
+  }
+  // FX on with the plane: no GL error, and the 2D path equals the LUT with the plane
+  const fxp = JSON.parse(await b.ev(`(function () {
+    const out = {};
+    for (const sc of ['soft', 'glow', 'crisp']) {
+      const r = T.mk(3); r.setScreen(sc); r.draw(T2.fb(), T2.disp());
+      out[sc] = r.gl.getError(); out['ok' + sc] = !!(r.status() && r.status().bloomOk); r.canvas.remove();
+    }
+    return JSON.stringify(out);
+  })()`));
+  check(fxp.soft === 0 && fxp.glow === 0 && fxp.crisp === 0 && fxp.oksoft && fxp.okglow, 'FX on with the plane: no GL error, FBOs complete (' + JSON.stringify(fxp) + ')');
+  // screenshots of the real page running that cart: each look, dpr 1 and 3, and a 375 px phone
+  async function shotC(tag, dpr, w, h, mobile) {
+    for (const sc of ['off', 'soft', 'glow']) {
+      await setPrefs({ cart: 'last_ember', screen: sc, floor: 0 });
+      await load(URL0, dpr, w, h, mobile);
+      await b.ev(`(function () { const M = EP.App.M, bytes = new TextEncoder().encode(${JSON.stringify(cartSrc)}), p = M._ec_src_buffer(bytes.length); M.HEAPU8.set(bytes, p); M._ec_load(bytes.length, 1); })()`);
+      await sleep(900);
+      const lvl = await b.ev('EP.App.renderer().shown');
+      check(lvl === 30, tag + ' ' + sc + ': the page shows the cart\'s backlight (' + lvl + ')');
+      check(await b.ev("!document.getElementById('blChip').hidden") === false, tag + ' ' + sc + ': no backlight chip at 30');
+      const errs2 = b.logs().filter((l) => /^(error|EXC)/.test(l));
+      check(errs2.length === 0, tag + ' ' + sc + ': no console errors ' + (errs2[0] || ''));
+      const clip = await b.ev('(function(){var r=document.getElementById("screenWell").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})()');
+      await b.shot(path.join(shots, 'C_' + tag + '_lamp_' + sc + '.png'));
+      await b.shot(path.join(shots, 'C_' + tag + '_lamp_' + sc + '_screen.png'), clip);
+    }
+  }
+  await shotC('dpr1', 1, 1280, 900, false);
+  await shotC('dpr3', 3, 1280, 900, false);
+  await shotC('phone375', 3, 375, 812, true);
+  // the same cart without the plane (backlight only), for the before/after
+  await setPrefs({ cart: 'last_ember', screen: 'soft', floor: 0 });
+  await load(URL0, 3, 1280, 900, false);
+  await b.ev(`(function () { const M = EP.App.M, src = ${JSON.stringify(cartSrc.replace(/light\(100\);|light\(60\);/g, 'light(-1);'))}, bytes = new TextEncoder().encode(src), p = M._ec_src_buffer(bytes.length); M.HEAPU8.set(bytes, p); M._ec_load(bytes.length, 1); })()`);
+  await sleep(900);
+  {
+    const clip = await b.ev('(function(){var r=document.getElementById("screenWell").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})()');
+    await b.shot(path.join(shots, 'C_dpr3_lamp_soft_noplane_screen.png'), clip);
+  }
+  // the no-webgl 2D path with the plane
+  await setPrefs({ cart: 'last_ember', screen: 'off', floor: 0 });
+  await load(URL0 + '?nogl=c#no-webgl', 1, 1280, 900, false);
+  const two2 = JSON.parse(await b.ev(`(function () {
+    const M = EP.App.M, bytes = new TextEncoder().encode(${JSON.stringify(cartSrc)}), p = M._ec_src_buffer(bytes.length); M.HEAPU8.set(bytes, p); M._ec_load(bytes.length, 1); M._ec_tick(0);
+    const r = EP.App.renderer(), c = r.canvas, ctx = c.getContext('2d');
+    const q = M._ec_display(), lv = M.HEAPU8[q + 1], on = M.HEAPU8[q + 2], lq = M._ec_light_plane();
+    const plane = M.HEAPU8.slice(lq, lq + 23040), fbq = M._ec_framebuffer(), fb = M.HEAPU8.slice(fbq, fbq + 23040);
+    const pal = M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64);
+    const L = EPD.buildLut(pal, EPD_PRESETS.presets.soft, 0);
+    r.draw(fb, { level: lv, plane: on ? plane : null });
+    const d = ctx.getImageData(0, 0, 160, 144).data;
+    let bad = 0;
+    for (let i = 0; i < 23040; i++) { const l = ((plane[i] > 100 ? lv : plane[i]) * 16 + (fb[i] & 15)) * 4; if (d[i * 4] !== L[l] || d[i * 4 + 1] !== L[l + 1] || d[i * 4 + 2] !== L[l + 2]) bad++; }
+    return JSON.stringify({ bad, lv, on });
+  })()`));
+  check(!(await b.ev('EP.App.state.isGL')) && two2.bad === 0 && two2.on === 1, '2D path with the plane equals the LUT at each pixel\'s own level (bad ' + two2.bad + ', level ' + two2.lv + ')');
+  await b.shot(path.join(shots, 'C_no-webgl_lamp_off.png'));
   const errs = b.logs().filter((l) => /^(error|EXC)/.test(l));
   check(errs.length === 0, 'no console errors in the whole run ' + (errs[0] || ''));
 } finally { b.close(); srv.close(); }

@@ -32,6 +32,9 @@
     let pal = new Uint8Array(64);
     for (let i = 0; i < 16; i++) pal[i * 4 + 3] = 255;
     const lastFb = new Uint8Array(W * H);
+    const lastPlane = new Uint8Array(W * H);                // the light plane (0..100, 255 = ambient) while planeOn
+    let planeOn = false;
+    const lut32 = new Uint32Array(101 * 16);                // the 2D path with the plane: every level's colours
     let haveFb = false, dirty = true;
     let ctx2d = null, img = null, px32 = null;
     const lutBytes = new Uint8Array(16 * 256 * 4);          // the CPU copy, also used for the 2D path and Calm
@@ -42,7 +45,7 @@
       isGL: false, setPalette: setPalette, draw: draw, resize: resize, invalidate: invalidate,
       setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame,
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
-      get shown() { return shown; }, get gain() { return gain; }, get ladder() { return ladder; },
+      get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return ladder; },
       status: function () { return pipe ? pipe.status() : null; }
     };
 
@@ -96,13 +99,23 @@
     }
     function draw2d() {
       if (!ctx2d) return;
-      const o = shown * 16 * 4, sg = gain < 1 ? Math.sqrt(gain) : 1;     // gain 1: the LUT bytes untouched
-      for (let i = 0; i < 16; i++) {
-        let r = lutBytes[o + i * 4], g = lutBytes[o + i * 4 + 1], b = lutBytes[o + i * 4 + 2];
-        if (sg < 1) { r = Math.floor(r * sg + 0.5); g = Math.floor(g * sg + 0.5); b = Math.floor(b * sg + 0.5); }
-        row32[i] = (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
+      const sg = gain < 1 ? Math.sqrt(gain) : 1;                          // gain 1: the LUT bytes untouched
+      const fill = function (dst, at, level) {
+        const o = level * 16 * 4;
+        for (let i = 0; i < 16; i++) {
+          let r = lutBytes[o + i * 4], g = lutBytes[o + i * 4 + 1], b = lutBytes[o + i * 4 + 2];
+          if (sg < 1) { r = Math.floor(r * sg + 0.5); g = Math.floor(g * sg + 0.5); b = Math.floor(b * sg + 0.5); }
+          dst[at + i] = (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;
+        }
+      };
+      if (planeOn) {                                                       // px32[i] = lut32[L * 16 + fb[i]], L = plane or backlight
+        for (let l = 0; l <= 100; l++) fill(lut32, l * 16, l);
+        const amb = shown * 16;
+        for (let i = 0; i < W * H; i++) { const l = lastPlane[i]; px32[i] = lut32[(l > 100 ? amb : l * 16) + (lastFb[i] & 15)]; }
+      } else {
+        fill(row32, 0, shown);
+        for (let i = 0; i < W * H; i++) px32[i] = row32[lastFb[i] & 15];
       }
-      for (let i = 0; i < W * H; i++) px32[i] = row32[lastFb[i] & 15];
       ctx2d.putImageData(img, 0, 0);
     }
 
@@ -189,14 +202,18 @@
     // Calm: one pass over the frame for the mean light Y (16-bin histogram x the shown colours, gamma-2 light);
     // the gain keeps the shown Y from rising more than RISE per presented frame and recovers at the same rate.
     function limiter() {
-      hist.fill(0);
-      for (let i = 0; i < W * H; i++) hist[lastFb[i] & 15]++;
-      const o = shown * 16 * 4;
       let y = 0;
-      for (let i = 0; i < 16; i++) {
-        const r = lutBytes[o + i * 4] / 255, g = lutBytes[o + i * 4 + 1] / 255, b = lutBytes[o + i * 4 + 2] / 255;
-        lum[i] = 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
-        y += hist[i] * lum[i];
+      const lumAt = function (level, i) {
+        const o = (level * 16 + i) * 4;
+        const r = lutBytes[o] / 255, g = lutBytes[o + 1] / 255, b = lutBytes[o + 2] / 255;
+        return 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
+      };
+      if (planeOn) {                                      // each pixel at its own level
+        for (let i = 0; i < W * H; i++) { const l = lastPlane[i]; y += lumAt(l > 100 ? shown : l, lastFb[i] & 15); }
+      } else {
+        hist.fill(0);
+        for (let i = 0; i < W * H; i++) hist[lastFb[i] & 15]++;
+        for (let i = 0; i < 16; i++) { lum[i] = lumAt(shown, i); y += hist[i] * lum[i]; }
       }
       y /= W * H;
       const cap = prevY + RISE;
@@ -212,7 +229,7 @@
       }
       if (mode === 'gl') {
         if (!pipe || pipe.gl.isContextLost()) return;
-        pipe.draw({ fb: lastFb, level: shown, plane: null, s: s, fx: fxOn(), glow: calm ? 0.5 : 1, gain: gain });
+        pipe.draw({ fb: lastFb, level: shown, plane: planeOn ? lastPlane : null, s: s, fx: fxOn(), glow: calm ? 0.5 : 1, gain: gain });
       } else draw2d();
     }
 
@@ -222,6 +239,11 @@
     function draw(fb, disp) {
       if (disp) setLevel(disp.level);                        // the cart's display block (app.js display())
       let changed = false;
+      const plane = disp && disp.plane ? disp.plane : null;
+      if (!!plane !== planeOn) { planeOn = !!plane; changed = true; if (!plane) lastPlane.fill(255); }
+      if (plane && plane !== lastPlane) {
+        for (let i = 0; i < W * H; i++) { const v = plane[i]; if (lastPlane[i] !== v) { lastPlane[i] = v; changed = true; } }
+      }
       if (fb !== lastFb) {
         for (let i = 0; i < W * H; i++) { const v = fb[i]; if (lastFb[i] !== v) { lastFb[i] = v; changed = true; } }
       }

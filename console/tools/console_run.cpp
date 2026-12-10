@@ -120,8 +120,9 @@ bool write_ppm(const std::string& path) {
     return true;
 }
 
-// --dump-lit: the FX-off picture, palette bytes through the screen backlight (lit.hpp), 3x like write_ppm.
-bool write_lit_ppm(const std::string& path, int level) {
+// --dump-lit: the FX-off picture, palette bytes through the screen backlight and the light plane when it is on
+// (lit.hpp), 3x like write_ppm.
+bool write_lit_ppm(const std::string& path, int level, const uint8_t* plane) {
     const uint8_t* fb = ec_framebuffer();
     const uint8_t* pal = ec_palette_rgba();
     const int w = ec_width(), h = ec_height(), k = 3;
@@ -132,7 +133,7 @@ bool write_lit_ppm(const std::string& path, int level) {
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x)
             for (int dx = 0; dx < k; ++dx)
-                ember::console::lit::rgb(pal, fb[y * w + x], level, &row[size_t(x * k + dx) * 3]);
+                ember::console::lit::rgb(pal, fb[y * w + x], ember::console::lit::pixel_level(plane, y * w + x, level), &row[size_t(x * k + dx) * 3]);
         for (int dy = 0; dy < k; ++dy) std::fwrite(row.data(), 1, row.size(), f);
     }
     std::fclose(f);
@@ -356,8 +357,13 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "console_run: cannot write the frame to %s\n", out_dir.c_str());
             // The display block (ec_display): printed only when it is not the default, so every existing dump is unchanged.
             const uint8_t* disp = ec_display();
-            if (disp[1] != 100 || disp[2] != 0) std::printf("display t=%d bl=%d plane=%d\n", t, int(disp[1]), int(disp[2]));
-            if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1]))
+            const uint8_t* plane = disp[2] ? ec_light_plane() : nullptr;
+            if (disp[1] != 100 || disp[2] != 0) {
+                std::printf("display t=%d bl=%d plane=%d", t, int(disp[1]), int(disp[2]));
+                if (plane) std::printf(" lp_fnv=%08x", fnv(plane, size_t(ec_width()) * size_t(ec_height())));
+                std::printf("\n");
+            }
+            if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1], plane))
                 std::fprintf(stderr, "console_run: cannot write the lit frame to %s\n", out_dir.c_str());
             ++next_dump;
             dump_now = true;

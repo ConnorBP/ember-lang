@@ -19,4 +19,11 @@ inline void rgb(const uint8_t* pal, int idx, int level, uint8_t out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = channel(p[k], level);
 }
 
+// The level a pixel shows at: the light plane's value when the plane is on and holds 0..100 there, else the screen
+// backlight (255 = ambient, and anything above 100 is ambient too, as in the shader's levelAt()). `plane` is null when
+// ec_display()[2] == 0.
+inline int pixel_level(const uint8_t* plane, int i, int backlight) {
+    return plane && plane[i] <= 100 ? plane[i] : backlight;
+}
+
 }  // namespace ember::console::lit

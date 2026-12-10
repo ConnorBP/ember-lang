@@ -353,6 +353,16 @@ async function main() {
     check(blk()[1] === 0, 'backlight(-5) clamps to 0');
     load('@on_tick\nfn t() { }\n', 1);
     check(blk()[1] === 100, 'a cold load restores 100');
+    // the light plane (plan_DISPLAY.md 1.2): off until the first light() call, 255 = ambient
+    check(typeof M._ec_light_plane === 'function', '_ec_light_plane is exported');
+    const plane = () => { const q = M._ec_light_plane(); return M.HEAPU8.subarray(q, q + 23040); };
+    check(blk()[2] === 0 && plane().every((v) => v === 255), 'the plane is off and all 255 before any light() call');
+    const lr = load('@on_tick\nfn t() { light(10); cls(1); light(77); color(9); rect(10, 10, 30, 20); }\n', 1);
+    check(lr.rc === 0 && M._ec_tick(0) === 0 && blk()[2] === 1, 'a cart calling light() turns the plane on');
+    const pl = plane();
+    check(pl[0] === 10 && pl[12 * 160 + 15] === 77 && pl[12 * 160 + 45] === 10, 'the plane holds the draw light where each pixel was written');
+    check(M._ec_reset() === 0 && blk()[2] === 0 && plane().every((v) => v === 255), '_ec_reset() turns the plane off and resets it to 255');
+    load('@on_tick\nfn t() { }\n', 1);
   }
 
   // ---- ABI bounds ----
