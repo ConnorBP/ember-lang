@@ -100,10 +100,11 @@ corner and y grows downward. Anything off screen is clipped, never an error.
 Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent.
 
 **The screen.** The player picks the look with the Screen button: Off, Crisp, Soft LCD (the default) or Warm
-glow. The presets add a faint LCD cell grid and a soft halo around the real lights (SPARK, and a little GLOW and
-AMBER); they never change a stored colour, so `pget` and the framebuffer are the same in every look. **Off is the
-exact palette above**, with nothing added. A cart cannot choose the look, but it can set the screen's
-**backlight** (see `backlight` in section 3), which dims every colour in every look.
+glow. Crisp is clean pixels with a tight halo on SPARK and GLOW; Soft LCD adds a faint cell grid, a vignette and soft
+halos; Warm glow makes the whole fire ramp glow. They never change a stored colour, so `pget` and the framebuffer are
+the same in every look. **Off is the exact palette above**, with nothing added. A cart cannot choose the look, but it
+can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
+(pixels drawn under `light()` keep their own level).
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
 cursor* (x, y and a newline-return x; default 0, 0, 0), a *text scale* (default 1) and a *palette remap*
@@ -140,7 +141,7 @@ plain function call; none is a method.
 | `pal(c: i64, to: i64)` | from now on, drawing colour `c` produces colour `to` |
 | `palreset()` | undo every `pal` |
 | `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
-| `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every colour on the screen; see Backlight below |
+| `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every ambient pixel on the screen (pixels drawn under `light` keep their own level); see Backlight below |
 | `light(level: i64)` | the light level of what you draw next, 0 to 100; pixels drawn under it show at that level whatever the backlight; -1 goes back to following the backlight; see Light below |
 
 ### Sprites
@@ -206,7 +207,7 @@ the same at every level, and `pal` and `backlight` compose (`pal` picks the colo
   when the scene changes. There is no getter; keep the level in a global if you need it.
 - **A hot swap and a trap keep it; a cold start resets it.** Reset, a forced cold load and a crash then Reset all
   restore 100. So if you delete your `backlight` line, the screen stays dim until Reset: set it every frame, or in
-  `@on_reload`. The IDE shows a "backlight N%" chip while the level stays under 15.
+  `@on_reload`. The IDE shows a "backlight N%" chip once the level has stayed under 15 for a second.
 - **The text dims with the rest.** The HUD is part of the screen, so keep the level at 55 or more while text must
   be read (the player's Floor setting does the same for them).
 - **It is a dimmer, not more colours.** At 30 the darkest steps of the ramp merge, and AMBER, GLOW and SPARK go
@@ -219,10 +220,10 @@ A worked storm fade for LAST EMBER: dim the screen as the storm builds and bring
 
 ```ember
 global dim: i64 = 100;
-// in tick(): ease toward the target every frame, so a hot swap that removes this line cannot leave it dim
+// call this every frame (or set the level in @on_reload), so the level is right after a hot swap
 fn fade_to(target: i64) {
-    if (dim > target) { dim -= 2; }
-    if (dim < target) { dim += 4; }
+    if (dim > target) { dim = max_i64(target, dim - 2); }
+    else if (dim < target) { dim = min_i64(target, dim + 4); }
     backlight(dim);
 }
 // storm building: fade_to(55);   after the strike: fade_to(100);
