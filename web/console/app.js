@@ -5,6 +5,8 @@
   'use strict';
   const EP = (window.EP = window.EP || {});
   const HASH = location.hash;                    // debug switches are read once, at boot
+  const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing)
+  const EVEN = QS.get('even') === '1';
   const MID = '\u00b7';
   const $ = function (id) { return document.getElementById(id); };
   const TICK_MS = 1000 / 60;
@@ -198,9 +200,13 @@
     const p = M._ec_framebuffer();
     return M.HEAPU8.subarray(p, p + 160 * 144);
   }
-  function drainAudio() {
+  // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
+  function drainAudio(tick) {
     const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count();
-    if (n > 0) audio.play(M.HEAP32.slice(p, p + n * 5));
+    if (n <= 0) return;
+    const recs = M.HEAP32.slice(p, p + n * 5);
+    if (EVEN && tick) audio.play(recs, M._ec_stat(0));
+    else audio.play(recs);
   }
   function drainLog() {
     const len = M._ec_log_len();
@@ -210,10 +216,10 @@
       addLogBatch(text.split('\n').filter(function (l) { return l; }), 'trace');
     }
   }
-  function afterCall() {
+  function afterCall(tick) {
     if (!M || crashed) return;
     const r = safe(function () {
-      drainAudio();
+      drainAudio(tick);
       drainLog();
       if (M._ec_saves_dirty()) { if (savesFresh()) { persistSaves(); savesTouched = true; } else queueAdopt(); }
     });
@@ -468,7 +474,7 @@
       const rc = safe(function () { return M._ec_tick(bits & 255); });
       if (rc === ABORT) break;
       k++;
-      afterCall();
+      afterCall(true);
       if (rc === 1) { onTrap(); break; }
       if (rc === 2) { idle = true; refreshChip(); break; }
     }
@@ -1234,7 +1240,7 @@
         latched = 0;
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;
-          afterCall();
+          afterCall(true);
           if (rc === 1) onTrap();
           else if (rc === 2) { idle = true; refreshChip(); }
         }
@@ -1683,7 +1689,7 @@
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
     renderer = EP.Render.create(el.screen, el.fx);
-    audio = EP.Audio.create({ onState: onAudioState });
+    audio = EP.Audio.create({ onState: onAudioState, evenTicks: EVEN });
     editor = EP.Editor.create(el.editor, {
       onChange: function (text, kind, extra) {
         clearTimeout(compileTimer);
