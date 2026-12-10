@@ -125,18 +125,20 @@ section('depth: 64 nested imports are allowed, 65 are an error', () => {
   eq(errRows(r65).map((x) => [x.path, x.line]), [['f64.ember', 1]], '65 deep error row');
   assert(/64 levels/.test(errRows(r65)[0].msg), 'message names the limit');
 });
-section('limits: 262,144 bytes pass, one more fails with the bytes per file', () => {
+section('limits: kMaxSourceBytes pass, one more fails with the bytes per file', () => {
+  const core = fs.readFileSync(path.join(REPO, 'console', 'core', 'ember_console.hpp'), 'utf8');
+  eq(B.MAX_BYTES, Number(/kMaxSourceBytes = (\d+);/.exec(core)[1]), 'MAX_BYTES matches the core');
   const pad = (n) => ('//' + 'x'.repeat(n - 3) + '\n');
   const exact = bun({ 'main.ember': pad(B.MAX_BYTES) });
-  assert(exact.ok && exact.bytes === 262144, 'exact: ' + exact.bytes);
+  assert(exact.ok && exact.bytes === B.MAX_BYTES, 'exact: ' + exact.bytes);
   const over = bun({ 'main.ember': pad(B.MAX_BYTES + 1) });
-  assert(!over.ok && over.bytes === 262145, 'over');
-  // markers count: 2 files that fit alone but not together with the markers
-  const lib = pad(262144 - 40 - 2);
+  assert(!over.ok && over.bytes === B.MAX_BYTES + 1, 'over');
+  // fits alone, not with the begin/end markers
+  const lib = pad(B.MAX_BYTES - 40 - 2);
   const two = bun({ 'main.ember': 'import "lib.ember";\n', 'lib.ember': lib });
   assert(!two.ok, 'markers push it over: ' + two.bytes);
   const e = errRows(two)[0];
-  assert(e.path === 'main.ember' && /262144 byte limit/.test(e.msg) && /lib\.ember \d+/.test(e.msg) && /main\.ember \d+/.test(e.msg), e.msg);
+  assert(e.path === 'main.ember' && new RegExp(B.MAX_BYTES + ' byte limit').test(e.msg) && /lib\.ember \d+/.test(e.msg) && /main\.ember \d+/.test(e.msg), e.msg);
   // multi byte characters count as bytes
   eq(bun({ 'main.ember': '// \u00e9\u20ac\n' }).bytes, 3 + 2 + 3 + 1, 'utf8 bytes');
 });
