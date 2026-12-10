@@ -126,6 +126,7 @@
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
   // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
+  let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
   let prefs = { cart: 'last_ember', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7 };
   try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
@@ -184,10 +185,11 @@
   // The "backlight N%" chip (spec 7.3): shown once the cart's level has stayed under 15 for a second; Reset restores 100.
   let blLowSince = 0, blChipOn = false;
   function updateBlChip(d, now) {
-    const low = !!d && d.level < 15;
+    const lv = renderer && renderer.shown != null ? renderer.shown : (d ? d.level : 100);   // the shown level (Calm slews it)
+    const low = !!d && lv < 15;
     if (!low) blLowSince = 0; else if (!blLowSince) blLowSince = now;
     const on = low && now - blLowSince > 1000;
-    if (on) el.blChip.textContent = 'backlight ' + d.level + '%' + (d.plane ? ' + light' : '');
+    if (on) el.blChip.textContent = 'backlight ' + lv + '%' + (d.plane ? ' + light' : '');
     if (on !== blChipOn) { blChipOn = on; el.blChip.hidden = !on; }
   }
   function framebuffer() {
@@ -1294,7 +1296,7 @@
 
   // ---- toolbar -------------------------------------------------------------------------------------------------
   function savePrefs() {
-    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: prefs.calm, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol }));
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol }));
   }
   function loadPrefs() {
     try {
@@ -1305,7 +1307,7 @@
         if (typeof o.screen === 'string' && SCREENS.indexOf(o.screen) >= 0) prefs.screen = o.screen;
         else if (o.fx === false) prefs.screen = 'off';               // the old fx toggle: off stays off, on becomes the default look
         if (typeof o.floor === 'number' && FLOORS.indexOf(o.floor) >= 0) prefs.floor = o.floor;
-        if (typeof o.calm === 'boolean') prefs.calm = o.calm;
+        if (typeof o.calm === 'boolean') { prefs.calm = o.calm; calmTouched = true; }
         if (typeof o.muted === 'boolean') prefs.muted = o.muted;
         if (typeof o.vol === 'number' && o.vol >= 0 && o.vol <= 1) prefs.vol = o.vol;
       }
@@ -1322,15 +1324,15 @@
     const v = editor.getValue();
     if (c && v === c.orig) store.del(keyDraft(cartId)); else store.set(keyDraft(cartId), v);
   }
+  let shownScreen = null;
   function applyScreen() {
     el.fxBtn.textContent = 'Screen: ' + SCREEN_LABEL[prefs.screen];
-    el.fxBtn.setAttribute('aria-pressed', prefs.screen !== 'off' ? 'true' : 'false');
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=scr]'), function (r) { r.checked = r.value === prefs.screen; });
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=flr]'), function (r) { r.checked = +r.value === prefs.floor; });
     el.calmChk.checked = prefs.calm;
     renderer.setCalm(prefs.calm);
     renderer.setFloor(prefs.floor);
-    renderer.setScreen(prefs.screen);
+    if (prefs.screen !== shownScreen) { shownScreen = prefs.screen; renderer.setScreen(prefs.screen); }   // a preset change resets the quality ladder; Calm and floor do not
   }
   function applySoundButton() {
     el.sound.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
@@ -1349,6 +1351,7 @@
   el.run.addEventListener('click', function (ev) { paused = !paused; refreshChip(); handBack(ev); });
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
+  function closeConfirm() { el.pop.hidden = true; }
   function closeScreenPop(focus) {
     if (el.screenPop.hidden) return;
     el.screenPop.hidden = true; el.fxBtn.setAttribute('aria-expanded', 'false');
@@ -1357,14 +1360,19 @@
   el.fxBtn.addEventListener('click', function () {
     const open = el.screenPop.hidden;
     el.screenPop.hidden = !open; el.fxBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) closeConfirm();
     if (open) { const c = el.screenPop.querySelector('input[name=scr]:checked'); if (c) c.focus(); }
   });
   el.screenPop.addEventListener('change', function (ev) {
     const t = ev.target;
     if (t.name === 'scr') prefs.screen = t.value;
     else if (t.name === 'flr') prefs.floor = +t.value;
-    else if (t === el.calmChk) prefs.calm = t.checked;
+    else if (t === el.calmChk) { prefs.calm = t.checked; calmTouched = true; }
     applyScreen(); savePrefs();
+  });
+  el.screenPop.parentNode.addEventListener('focusout', function (ev) {     // keyboard focus left the picker: close it
+    const to = ev.relatedTarget;
+    if (to && !ev.currentTarget.contains(to)) closeScreenPop(false);
   });
   document.addEventListener('pointerdown', function (ev) {
     if (!el.screenPop.hidden && !ev.target.closest('.tb-screen')) closeScreenPop(false);
@@ -1400,6 +1408,7 @@
   el.revert.addEventListener('click', function () {
     const c = carts.find(function (x) { return x.id === cartId; });
     el.popText.textContent = 'Replace your edits to ' + (c ? c.title : cartId) + ' with the original? Undo (Ctrl+Z) brings them back while this page stays open.';
+    closeScreenPop(false);
     el.pop.hidden = false;
     el.popNo.focus();
   });

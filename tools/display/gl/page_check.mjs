@@ -3,7 +3,9 @@
 // Serves the repo on a local port (9541), then:
 //   - every preset renders on the real page with the real module (FBOs complete, no console errors), screenshots at
 //     dpr 1 and 3 and a 375 px phone layout (OUT/shots/A_*.png);
-//   - screen=off readPixels is byte-exact vs the LUT at backlight 100, 60 and 30 (a HOMEFIRE night frame);
+//   - screen=off readPixels on the page's OWN canvas is byte-exact vs an independent (P * level + 50) / 100 formula over the
+//     raw ec_palette_rgba bytes, at backlight 100, 60 and 30 (a HOMEFIRE night frame);
+//   - flashes do not bloom: with every index that blooms replaced, bloom on and off are byte-identical;
 //   - readPixels of Soft / Crisp / Glow at backlight 100 and 60 are dumped to OUT/gl/*.rgb for compare_page.py (vs ref.py);
 //   - the #no-webgl path shows the backlight (2D LUT) and the same bytes as GL off;
 //   - C: the real module's backlight() and light() reach the block and the plane; FX off with the plane is byte-exact vs the
@@ -51,7 +53,7 @@ try {
   check((await b.ev('JSON.stringify(EP.App.state.cartId)')) === '"last_ember"', 'cart last_ember loaded');
   const st0 = JSON.parse(await b.ev('JSON.stringify(EP.App.renderer().status())'));
   check(st0 && st0.bloomOk && st0.glError === 0 && !st0.lost, 'FBOs complete, no GL error: ' + JSON.stringify({ r: st0.renderer, highp: st0.highp }));
-  check((await b.ev("JSON.parse(localStorage.getItem('ember-pocket:v1:prefs')||'null')")) === null || true, 'prefs read');
+  check(await b.ev("(function(){try{JSON.parse(localStorage.getItem('ember-pocket:v1:prefs')||'null');return true;}catch(e){return false;}})()"), 'the saved prefs parse');
   const screens = ['off', 'crisp', 'soft', 'glow'];
   async function shotSet(tag, dpr, w, h, mobile) {
     for (const cart of ['last_ember', 'homefire']) {
@@ -100,31 +102,55 @@ try {
       return btoa(s);
     }
     function fb(b64) { const s = atob(b64), a = new Uint8Array(23040); for (let i = 0; i < 23040; i++) a[i] = s.charCodeAt(i) & 15; return a; }
-    return { pal, mk, px, fb };
+    // the shown colour, independent of EPD.buildLut: (P * eff + 50) / 100 with eff = floor + ((100 - floor) * level + 50) / 100
+    function shown(i, lv, fl, c) { const e = fl + (((100 - fl) * lv + 50) / 100 | 0); return (pal[i * 4 + c] * e + 50) / 100 | 0; }
+    return { pal, mk, px, fb, shown };
   })(); true`;
   await b.ev(T_DEF);
   async function exact(frame, level, floor, screen2d) {
     const b64 = frames[frame].toString('base64');
     const res = JSON.parse(await b.ev(`(function () {
-      const r = T.mk(6); r.setFloor(${floor}); r.setScreen('off'); r.setLevel(${level});
+      const r = EP.App.renderer(), keep = r.screen; r.setFloor(${floor}); r.setScreen('off'); r.setLevel(${level});
       const f = T.fb('${b64}'); r.draw(f);
       const gl = r.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4);
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a);
-      const L = EPD.buildLut(T.pal, EPD_PRESETS.presets.soft, ${floor});
       let bad = 0;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const o = ((h - 1 - y) * w + x) * 4, i = f[Math.floor(y / 6) * 160 + Math.floor(x / 6)], l = (${level} * 16 + i) * 4;
-        if (a[o] !== L[l] || a[o + 1] !== L[l + 1] || a[o + 2] !== L[l + 2] || a[o + 3] !== 255) bad++;
+        const o = ((h - 1 - y) * w + x) * 4, i = f[Math.floor(y * 144 / h) * 160 + Math.floor(x * 160 / w)];
+        if (a[o] !== T.shown(i, ${level}, ${floor}, 0) || a[o + 1] !== T.shown(i, ${level}, ${floor}, 1) || a[o + 2] !== T.shown(i, ${level}, ${floor}, 2) || a[o + 3] !== 255) bad++;
       }
-      r.canvas.remove();
-      return JSON.stringify({ bad, w, h, glError: gl.getError() });
+      const e = gl.getError(); r.setFloor(0); r.setScreen(keep);
+      return JSON.stringify({ bad, w, h, glError: e, page: r === EP.App.renderer() });
     })()`));
-    check(res.bad === 0 && res.glError === 0, 'FX off byte-exact vs LUT: ' + frame + ' level ' + level + ' floor ' + floor + ' (' + res.w + 'x' + res.h + ', ' + res.bad + ' bad)');
+    check(res.bad === 0 && res.glError === 0 && res.page, 'FX off byte-exact on the page canvas vs the formula: ' + frame + ' level ' + level + ' floor ' + floor + ' (' + res.w + 'x' + res.h + ', ' + res.bad + ' bad)');
   }
   for (const lv of [100, 60, 30]) await exact('home_night', lv, 0, false);
   await exact('home_night_raw', 30, 0);
   await exact('home_night', 60, 55);
   // gain 1.0 leaves FX off exact (it did above); a Calm gain below 1 scales the LUT in sqrt
+  // ---------------------------------------------------------------- flashes do not bloom (spec 11.6)
+  // The flash colours (SLATE, MIST, CINDER, ...) have w = 0 in every preset. With every index that does bloom replaced
+  // by SLATE, bloom on (ladder 0) and bloom off (the ladder's last step) are byte-identical on the real flash frames.
+  // (The halo of the flame itself legitimately reaches ~25 game px, so the check is on the colours, not on a radius.)
+  for (const fr of ['last_ember_flash', 'last_ember_hit']) {
+    frames[fr] = Buffer.from(await (await fetch('http://127.0.0.1:' + PORT + '/tools/display/frames/' + fr + '.idx')).arrayBuffer());
+    for (const sc of ['crisp', 'soft', 'glow']) {
+      const b64 = frames[fr].toString('base64');
+      const res = JSON.parse(await b.ev(`(function () {
+        const r = T.mk(3), P = EPD_PRESETS.presets['${sc}'], f = T.fb('${b64}');
+        for (let i = 0; i < 23040; i++) if (P.w[f[i]] > 0) f[i] = 3;
+        r.setScreen('${sc}'); r.draw(f);
+        const on = T.px(r);
+        let t = 1000; r.frame(t, true);
+        for (let i = 0; i < 60; i++) { t += 16.7; r.frame(t, true); }
+        for (let i = 0; i < 70; i++) { t += 40; r.frame(t, true); }
+        const lad = r.ladder; r.draw(f); r.setLevel(100);
+        const off = T.px(r); r.canvas.remove();
+        return JSON.stringify({ same: on === off, lad });
+      })()`));
+      check(res.lad === 2 && res.same, fr + ' ' + sc + ': with the blooming colours removed, bloom on and off are identical');
+    }
+  }
   // ---------------------------------------------------------------- dumps for compare_page.py
   for (const [sc, lv] of [['soft', 100], ['crisp', 100], ['glow', 100], ['soft', 60]]) {
     const b64 = frames.home_night.toString('base64');
@@ -155,13 +181,19 @@ try {
     const lv = []; for (let i = 0; i < 12; i++) { r.draw(bright); lv.push(r.shown); } out.slew = lv;
     r.setCalm(false);
     // ladder
+    // a 60 Hz display with slow presented frames: 33 ms intervals, but only AFTER the display's 16.7 ms cadence is known
     r.setScreen('soft'); let t = 1000; r.frame(t, true);
+    for (let i = 0; i < 60; i++) { t += 16.7; r.frame(t, true); } out.fastLadder = r.ladder;
     for (let i = 0; i < 29; i++) { t += 33; r.frame(t, true); } out.l29 = r.ladder; t += 33; r.frame(t, true); out.l30 = r.ladder;
     for (let i = 0; i < 30; i++) { t += 33; r.frame(t, true); } out.l60 = r.ladder;
     t += 400; r.frame(t, true); for (let i = 0; i < 40; i++) { t += 33; r.frame(t, true); } out.l100 = r.ladder;
     r.setScreen('glow'); out.reset = r.ladder;
     for (let i = 0; i < 29; i++) { t += 33; r.frame(t, true); } t += 10; r.frame(t, true); for (let i = 0; i < 29; i++) { t += 33; r.frame(t, true); } out.interrupted = r.ladder;
     out.glErr = r.gl.getError(); r.canvas.remove();
+    // a steady 30 Hz display (every rAF interval 33.3 ms, the GPU cheap): the ladder must never trip
+    const q = T.mk(3); q.setScreen('soft'); let u = 5000; q.frame(u, true);
+    for (let i = 0; i < 400; i++) { u += 33.3; q.frame(u, true); }
+    out.hz30 = q.ladder; out.hz30Screen = q.screen; q.canvas.remove();
     return JSON.stringify(out);
   })()`));
   check(calm.redrawSame === false && calm.redrawChanged === true, 'redraw-on-change: an unchanged frame is not presented, a changed one is');
@@ -170,6 +202,7 @@ try {
   check(calm.calmStillDrawing === false && calm.gainOff === 1, 'Calm settles to no drawing; Calm off restores gain 1');
   check(calm.slew.join() === '92,84,76,68,60,52,44,36,30,30,30,30', 'Calm slew is 8 per presented frame: ' + calm.slew.join(','));
   check(calm.l29 === 0 && calm.l30 === 1 && calm.l60 === 2 && calm.l100 === 2, 'ladder: 29 slow frames 0, 30 -> level 2 dropped, 60 -> bloom dropped, stays: ' + [calm.l29, calm.l30, calm.l60, calm.l100]);
+  check(calm.fastLadder === 0 && calm.hz30 === 0, 'ladder: a steady 30 Hz display (33.3 ms rAF intervals) never counts as slow (ladder ' + calm.hz30 + ')');
   check(calm.reset === 0 && calm.interrupted === 0, 'ladder resets on a preset change and on a fast frame');
   check(calm.glErr === 0, 'no GL error after the Calm and ladder runs');
 
@@ -258,21 +291,20 @@ try {
   check(cres.lit > 0 && cres.half === 30 * 12 && cres.amb > 0, 'the real plane holds 100, 60 and ambient pixels (' + cres.lit + '/' + cres.half + '/' + cres.amb + ')');
   async function exactPlane(tag, fbExpr, dispExpr, floor) {
     const res = JSON.parse(await b.ev(`(function () {
-      const r = T.mk(6); r.setFloor(${floor}); r.setScreen('off');
+      const r = EP.App.renderer(), keep = r.screen; r.setFloor(${floor}); r.setScreen('off');
       const f = ${fbExpr}, d = ${dispExpr}; r.draw(f, d);
       const gl = r.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4);
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a);
-      const L = EPD.buildLut(T.pal, EPD_PRESETS.presets.soft, ${floor});
       let bad = 0;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const o = ((h - 1 - y) * w + x) * 4, ci = Math.floor(y / 6) * 160 + Math.floor(x / 6), i = f[ci];
-        const pv = d.plane ? d.plane[ci] : 255, lv = pv > 100 ? d.level : pv, l = (lv * 16 + i) * 4;
-        if (a[o] !== L[l] || a[o + 1] !== L[l + 1] || a[o + 2] !== L[l + 2] || a[o + 3] !== 255) bad++;
+        const o = ((h - 1 - y) * w + x) * 4, ci = Math.floor(y * 144 / h) * 160 + Math.floor(x * 160 / w), i = f[ci];
+        const pv = d.plane ? d.plane[ci] : 255, lv = pv > 100 ? d.level : pv;
+        if (a[o] !== T.shown(i, lv, ${floor}, 0) || a[o + 1] !== T.shown(i, lv, ${floor}, 1) || a[o + 2] !== T.shown(i, lv, ${floor}, 2) || a[o + 3] !== 255) bad++;
       }
-      const e = gl.getError(); r.canvas.remove();
+      const e = gl.getError(); r.setFloor(0); r.setScreen(keep);
       return JSON.stringify({ bad, w, h, e, planeOn: !!d.plane });
     })()`));
-    check(res.bad === 0 && res.e === 0 && res.planeOn, 'FX off byte-exact vs the LUT with the plane: ' + tag + ' (' + res.w + 'x' + res.h + ', ' + res.bad + ' bad)');
+    check(res.bad === 0 && res.e === 0 && res.planeOn, 'FX off byte-exact on the page canvas with the plane: ' + tag + ' (' + res.w + 'x' + res.h + ', ' + res.bad + ' bad)');
   }
   await exactPlane('the real module scene, backlight 30', 'T2.fb()', 'T2.disp()', 0);
   await exactPlane('the real module scene, backlight 30, floor 55', 'T2.fb()', 'T2.disp()', 55);

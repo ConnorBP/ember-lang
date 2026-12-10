@@ -14,6 +14,7 @@ then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.
 | hash | effect |
 |---|---|
 | `#mock` | use `dev/mock_console.js` (a fake module: test card, `ERROR`/`TRAP`/`CRASH` triggers, three placeholder carts including `homefire`, a 64-slot save area) instead of the real one |
+| `#mock-bl` | `#mock`, and the mock also sweeps the backlight 100 to 30 and back (light plane on) so the screen looks and the Calm limits can be checked without a cart |
 | `#js` | skip the wasm module and load the pure-JS fallback `ember_console_js.js` |
 | `#no-webgl` | force the Canvas2D renderer |
 | `#nostore` | behave as if localStorage were unavailable (in-memory only) |
@@ -66,7 +67,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
+  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
   the lazy `ide_md.js` and `ide_docs_data.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -106,12 +107,12 @@ now, Ctrl/Cmd+S too, Ctrl/Cmd+Shift+Enter is Reset, Ctrl/Cmd+/ toggles a `//` co
 
 Needs a browser from 2023 on: CSS `color-mix()` (Chrome 111, Safari 16.2, Firefox 113). The wasm module needs
 native wasm exceptions (Chrome 95, Firefox 100, Safari 15.2); without them, or when WebAssembly is blocked, the
-page loads the pure-JS fallback and says so in the status line. WebGL1 gives the FX look; without it a Canvas2D
-renderer with a CSS scanline overlay is used. Sound needs a first tap or key press (browser autoplay rules).
+page loads the pure-JS fallback and says so in the status line. WebGL1 gives the lit display (the screen looks, the backlight and the light plane, and the halos); without it a Canvas2D
+renderer reads the same colour table and draws the cell grid and vignette as a CSS overlay (no halos). Sound needs a first tap or key press (browser autoplay rules).
 
 ## Files
 
-`index.html`, `console.css`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
+`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
 plus the lazy `ide_md.js` and `ide_docs_data.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by

@@ -10,6 +10,7 @@
   const SLEW = 8;                 // Calm: the shown level moves toward the cart's by at most this much per presented frame
   const RISE = 0.015;             // Calm: the shown mean light may rise by at most this per presented frame
   const SLOW_MS = 20, SLOW_RUN = 30;   // ladder: 30 consecutive slow presented frames step the quality down
+  const CAD_WIN = 120, SLOW_X = 1.5;   // a frame is slow only if its interval is also over 1.5 x the fastest of the last 120
 
   function presets() { return window.EPD_PRESETS; }
   function lookOf(name) {
@@ -27,7 +28,7 @@
     let mode = '2d';                // 'gl' | '2d'
     let screen = presets().default, floor = 0, calm = false;
     let target = 100, shown = 100, gain = 1, prevY = 0, primed = false;     // backlight: the cart's level, the shown level; Calm gain
-    let ladder = 0, slowRun = 0, lastRaf = 0;               // 0 full, 1 level 2 dropped, 2 bloom dropped
+    let ladder = 0, slowRun = 0, lastRaf = 0, cadN = 0;               // 0 full, 1 level 2 dropped, 2 bloom dropped
     let s = 1, dpr = 1, cssW = 160, cssH = 144;
     let pal = new Uint8Array(64);
     for (let i = 0; i < 16; i++) pal[i * 4 + 3] = 255;
@@ -41,6 +42,7 @@
     const row32 = new Uint32Array(16);
     const lum = new Float64Array(16);
     const hist = new Int32Array(16);
+    const cad = new Float64Array(CAD_WIN);                  // recent rAF intervals (the display's cadence)
     const self = {
       isGL: false, setPalette: setPalette, draw: draw, resize: resize, invalidate: invalidate,
       setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame,
@@ -159,6 +161,21 @@
       overlayEl.style.setProperty('--vig-a', (1 - Math.sqrt(1 - P.vig / 2)).toFixed(4));
       overlayEl.classList.toggle('on', on);
       overlayEl.classList.toggle('grid', on && ge > 0);
+      snapStack(on);
+    }
+
+    // The CSS grid lines are device-pixel exact only if the stack sits on a whole device pixel: a fractional CSS x
+    // puts the vertical lines on the last device column of each cell (GL bakes the gap into the first). Nudge the
+    // stack by the fractional remainder (the 2D path only; the GL canvas is snapped by the browser anyway).
+    function snapStack(on) {
+      const st = overlayEl && overlayEl.parentNode;
+      if (!st || !st.style) return;
+      st.style.left = ''; st.style.top = '';
+      if (!on) return;
+      const r = st.getBoundingClientRect();
+      const dx = Math.round(r.left * dpr) / dpr - r.left, dy = Math.round(r.top * dpr) / dpr - r.top;
+      if (Math.abs(dx) > 1e-4) st.style.left = dx + 'px';
+      if (Math.abs(dy) > 1e-4) st.style.top = dy + 'px';
     }
 
     function resize(aw, ah) {
@@ -255,12 +272,17 @@
     }
 
     // The app calls this on every animation frame: now = the rAF time, drew = draw() returned true. The ladder
-    // (spec 8): 30 consecutive presented frames whose rAF interval is over 20 ms drop level 2, then the bloom.
+    // (spec 8): 30 consecutive presented frames whose rAF interval is over 20 ms AND over 1.5 x the fastest recent
+    // interval drop level 2, then the bloom. The second test keeps a steady 30 Hz display (every interval 33 ms)
+    // from reading as a slow GPU: only a frame that is slow against the display's own cadence counts.
     function frame(now, drew) {
       const d = now - lastRaf; lastRaf = now;
+      if (d > 0 && d <= 250) cad[cadN++ % CAD_WIN] = d;      // a stall or a hidden tab is not the cadence
       if (!drew || mode !== 'gl' || !fxOn() || ladder >= 2) return;
       if (d > 250) return;                                   // a stall or a hidden tab, not a slow GPU
-      if (d > SLOW_MS) { if (++slowRun >= SLOW_RUN) { slowRun = 0; ladder++; rebuildLut(); invalidate(); } }
+      let mn = 1e9;
+      for (let i = 0, n = Math.min(cadN, CAD_WIN); i < n; i++) if (cad[i] < mn) mn = cad[i];
+      if (d > SLOW_MS && d > SLOW_X * mn) { if (++slowRun >= SLOW_RUN) { slowRun = 0; ladder++; rebuildLut(); invalidate(); } }
       else slowRun = 0;
     }
 
