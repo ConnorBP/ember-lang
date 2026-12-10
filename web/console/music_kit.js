@@ -1,0 +1,1094 @@
+/* EP.Music (pure, no DOM): the Music tool's kit (plan_MUSIC_KIT 2.6, v2). It holds
+ *   - the JS twin of the core sequencer (createPlayer / simulate / voices), unchanged from wave 0,
+ *   - the tune text and the tune block (printText / parseText / print / parse / validate / findBlocks),
+ *   - the insert planner (planInsert),
+ *   - the procedural generator (generate / reroll / revoice / fitVoices), and
+ *   - the pure edit helpers of the piano roll (editCell / setChord / setRow / makeUndo).
+ * Integers only. Every 32-bit step uses >>> 0 on unsigned values; every division that ember does on i64 is
+ * Math.trunc here. The file reads EP.Lex and EP.Sym only when its functions run, never at load. */
+(function () {
+  'use strict';
+  var EP = (window.EP = window.EP || {});
+
+  var GEN = 1;
+
+  // ---- name tables ------------------------------------------------------------------------------------------
+  var KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  // name: the label of the summary line; word: the text name of the tune text (the core parser's table)
+  var MODES = [
+    { id: 0, name: 'ionian', word: 'major', label: 'major (ionian)', minor: false, mask: 127 },
+    { id: 1, name: 'dorian', word: 'dorian', label: 'dorian', minor: true, mask: 127 },
+    { id: 2, name: 'phrygian', word: 'phrygian', label: 'phrygian', minor: true, mask: 127 },
+    { id: 3, name: 'lydian', word: 'lydian', label: 'lydian', minor: false, mask: 127 },
+    { id: 4, name: 'mixolydian', word: 'mixolydian', label: 'mixolydian', minor: false, mask: 127 },
+    { id: 5, name: 'aeolian', word: 'minor', label: 'minor (aeolian)', minor: true, mask: 127 },
+    { id: 6, name: 'major pentatonic', word: 'pentatonic', label: 'major pentatonic', minor: false, mask: 55 },
+    { id: 7, name: 'minor pentatonic', word: 'minor_pentatonic', label: 'minor pentatonic', minor: true, mask: 93 }
+  ];
+  var WAVES = ['square', 'pulse', 'triangle', 'saw'];
+  // lead wave, lead volume and suggested ticks per step per mood (2.9)
+  var MOODS = [
+    { id: 0, name: 'calm', label: 'Calm', wave: 1, vol: 7, tps: 10 },
+    { id: 1, name: 'tense', label: 'Tense', wave: 3, vol: 5, tps: 7 },
+    { id: 2, name: 'upbeat', label: 'Upbeat', wave: 0, vol: 6, tps: 6 },
+    { id: 3, name: 'wistful', label: 'Wistful', wave: 1, vol: 6, tps: 10 }
+  ];
+  // Seed and rolls are part of a preset (2.10): every preset generates with seed 1 and rolls 0.0.0.0.0.
+  var PRESETS = [
+    { slug: 'hearth', label: 'Hearth (cozy home)', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 4, drums: false, arp: true, seed: 1 },
+    { slug: 'night_walk', label: 'Night Walk', key: 2, mode: 1, mood: 'wistful', tps: 10, bars: 4, drums: true, arp: true, seed: 1 },
+    { slug: 'trailhead', label: 'Trailhead (adventure)', key: 7, mode: 4, mood: 'upbeat', tps: 6, bars: 4, drums: true, arp: true, seed: 1 },
+    { slug: 'danger', label: 'Danger', key: 4, mode: 2, mood: 'tense', tps: 7, bars: 4, drums: true, arp: false, seed: 1 },
+    { slug: 'deep_cave', label: 'Deep Cave', key: 9, mode: 5, mood: 'wistful', tps: 9, bars: 8, drums: false, arp: true, seed: 1 },
+    { slug: 'title_screen', label: 'Title Screen', key: 0, mode: 0, mood: 'upbeat', tps: 7, bars: 8, drums: true, arp: true, seed: 1 }
+  ];
+
+  // ---- small helpers ------------------------------------------------------------------------------------------
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function idiv(a, b) { return Math.trunc(a / b); }
+  function isInt(v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; }
+  function clone(t) {
+    var o = {};
+    for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) o[k] = (k === 'rolls') ? t.rolls.slice() : t[k];
+    return o;
+  }
+  function bpm(tps) { return Math.round(900 / tps); }
+  var NAME_RE = /^[a-z][a-z0-9_]{0,23}$/;
+  var LANES = ['lead', 'bass', 'arp', 'drums', 'chords'];
+  var LANE_TITLES = ['Lead', 'Bass', 'Arpeggio', 'Drums', 'Chords'];
+  var MODE_WORDS = MODES.map(function (m) { return m.word; });
+
+  // ---- the twin of the core sequencer (2.3 semantics) -----------------------------------------------------------------
+  var SC = [0, 2, 4, 5, 7, 9, 11, 0, 2, 3, 5, 7, 9, 10, 0, 1, 3, 5, 7, 8, 10, 0, 2, 4, 6, 7, 9, 11, 0, 2, 4, 5, 7, 9, 10,
+    0, 2, 3, 5, 7, 8, 10, 0, 2, 4, 5, 7, 9, 11, 0, 2, 3, 5, 7, 8, 10];
+  var HZ12 = [1047, 1109, 1175, 1245, 1319, 1397, 1480, 1568, 1661, 1760, 1865, 1976];
+  function hz(m) { return ((HZ12[m % 12] << idiv(m, 12)) + 64) >> 7; }
+  function deg(mode, d) { return SC[mode * 7 + d % 7] + 12 * idiv(d, 7); }
+
+  // createPlayer(): the JS twin. An event is [wave, f0, f1, ms, vol, lane]; lane 0 lead, 1 bass, 2 arpeggio,
+  // 3 drums, 4 effect. The first five fields are the RC 2.8 record, after the native clamps of voice and tone.
+  function createPlayer() {
+    var st = { id: 0, s: 0, k: 0, f: -1, q: 0, mv: 15, tps: 8, ar: 0, a0: 0, a1: 0, a2: 0 };
+    var out = [];
+    // the row length: the longest run of bytes without a newline (what the textw native measures)
+    function len(v) {
+      var b = 0, c = 0;
+      for (var i = 0; i < v.length; i++) { if (v.charCodeAt(i) === 10) c = 0; else { c++; if (c > b) b = c; } }
+      return b;
+    }
+    function at(v, n, i) { return (i >= 0 && i < n) ? v.charCodeAt(i) : 45; }
+    function run(v, n, i) {
+      var r = 1, j = i + 1;
+      while (r < 16 && j < n) {
+        var c = v.charCodeAt(j);
+        if (c === 46) r++; else if (c !== 124) break;
+        j++;
+      }
+      return r;
+    }
+    function ms(r) {
+      var x = idiv(r * st.tps * 50, 3) - 20;
+      return x < 30 ? 30 : (x > 2000 ? 2000 : x);
+    }
+    function emit(w, f0, f1, m, v, lane) {
+      out.push([clamp(w, 0, 4), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
+    }
+    function tone(w, v, f0, f1, m, lane) {
+      var vv = idiv(v * st.mv, 15);
+      if (vv <= 0) return;
+      emit(w, f0, f1, m, vv, lane);
+    }
+    function arpNote(j) {
+      var f = st.a0;
+      if (j % 3 === 1) f = st.a1;
+      if (j % 3 === 2) f = st.a2;
+      var m = idiv(st.ar * 50, 3) - 20;
+      if (m < 10) m = 10;
+      tone(1, 4, f, f, m, 2);
+    }
+    function wait(frame, id, tps) {
+      if (frame === st.f) return true;
+      var t = clamp(tps, 2, 30);
+      if (id !== st.id) { st.id = id; st.s = 0; st.k = 0; st.ar = 0; }
+      st.f = frame; st.tps = t;
+      if (st.q > 0) st.q--;
+      var k = st.k % t;
+      st.k = (k + 1) % t;
+      if (k === 0) return false;
+      if (st.ar > 0 && st.q === 0 && k % st.ar === 0 && k + st.ar <= t) arpNote(idiv(k, st.ar));
+      return true;
+    }
+    // The cart player measures and indexes UTF-8 bytes, so the twin does the same. Only a tune that fails
+    // validate() can hold a non-ASCII character; the Music tool never auditions such a tune.
+    function u8(str) {
+      var ascii = true, i;
+      for (i = 0; i < str.length; i++) if (str.charCodeAt(i) > 127) { ascii = false; break; }
+      if (ascii) return str;
+      var o = '', c, d;
+      for (i = 0; i < str.length; i++) {
+        c = str.charCodeAt(i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < str.length && (d = str.charCodeAt(i + 1)) >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i++; }
+        if (c < 128) o += String.fromCharCode(c);
+        else if (c < 0x800) o += String.fromCharCode(0xC0 | (c >> 6), 0x80 | (c & 63));
+        else if (c < 0x10000) o += String.fromCharCode(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+        else o += String.fromCharCode(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      }
+      return o;
+    }
+    function play(T0) {
+      var T = { lead: u8(T0.lead), bass: u8(T0.bass), arp: u8(T0.arp), drums: u8(T0.drums), chords: u8(T0.chords),
+        key: T0.key, mode: T0.mode, lw: T0.lw, lv: T0.lv };
+      var nb = clamp(len(T.chords), 1, 8);
+      var s = st.s;
+      if (s >= nb * 16) s = 0;
+      st.s = (s + 1) % (nb * 16);
+      var i = s + idiv(s, 16);
+      var md = clamp(T.mode, 0, 7), k = clamp(T.key, 0, 11);
+      var c = clamp(at(T.chords, len(T.chords), idiv(s, 16)) - 48, 0, 6);
+      var tm = k >= 6 ? 48 + k : 60 + k;
+      var nm = len(T.lead), m = at(T.lead, nm, i), dg = -1;
+      if (m >= 48 && m <= 57) dg = m - 48;
+      if (m >= 97 && m <= 101) dg = m - 87;
+      if (dg >= 0) { var f = hz(tm + deg(md, dg)); tone(T.lw, T.lv, f, f, ms(run(T.lead, nm, i)), 0); }
+      var nbs = len(T.bass), b = at(T.bass, nbs, i), off = -1;
+      if (b === 114) off = 0;
+      if (b === 116) off = 2;
+      if (b === 102) off = 4;
+      if (b === 111) off = 7;
+      if (off >= 0) { var fb = hz(36 + k + deg(md, c + off)); tone(2, 10, fb, fb, ms(run(T.bass, nbs, i)), 1); }
+      var a = at(T.arp, len(T.arp), i);
+      if (a === 45) st.ar = 0;
+      if (a >= 50 && a <= 52) st.ar = a - 48;
+      if (st.ar > 0) {
+        st.a0 = hz(tm + deg(md, c)); st.a1 = hz(tm + deg(md, c + 2)); st.a2 = hz(tm + deg(md, c + 4));
+        if (st.q === 0) arpNote(0);
+      }
+      if (st.q === 0) {
+        var d = at(T.drums, len(T.drums), i) - 48;
+        if (d > 0 && d < 8) {
+          if ((d & 1) !== 0) tone(2, 12, 140, 45, 80, 3);
+          if ((d & 2) !== 0) tone(4, 9, 1400, 500, 90, 3);
+          if ((d & 4) !== 0) tone(4, 4, 9000, 9000, 25, 3);
+        }
+      }
+    }
+    var P = {
+      state: st,
+      // call(frame, tune) -> the events of this call (an array; empty when nothing sounds)
+      call: function (frame, T) {
+        var n0 = out.length;
+        if (!wait(frame, T.id, T.tps)) play(T);
+        var r = out.slice(n0);
+        out.length = 0;
+        return r;
+      },
+      sfx: function (frame, w, f0, f1, m, v) {
+        emit(w, f0, f1, m, v, 4);
+        var t = idiv(m * 3, 50) + 1;
+        if (t > st.q) st.q = t;
+        var r = out.slice();
+        out.length = 0;
+        return r;
+      },
+      quiet: function (n) { if (n > st.q) st.q = n; },
+      volume: function (v) { st.mv = clamp(v, 0, 15); }
+    };
+    return P;
+  }
+
+  // simulate(tune, ticks) -> [{t, ev}] for the ticks that queue something; a fresh player calls the tune on frames 1..ticks
+  function simulate(tune, ticks) {
+    var P = createPlayer(), out = [];
+    for (var t = 1; t <= ticks; t++) {
+      var ev = P.call(t, tune);
+      if (ev.length) out.push({ t: t, ev: ev });
+    }
+    return out;
+  }
+
+  // the voice model (2.5): a record queued on tick t starts at t / 60 + 0.012 s and ends at start + ms / 1000 + 0.02 s;
+  // a voice is sounding at a new start time st when its end is later than st + 0.001.
+  function scanVoices(sim, limit) {
+    var active = [], max = 0, maxAt = null, over = null;
+    for (var a = 0; a < sim.length; a++) {
+      var rec = sim[a], st = rec.t / 60 + 0.012;
+      for (var b = 0; b < rec.ev.length; b++) {
+        var e = rec.ev[b];
+        var keep = [];
+        for (var i = 0; i < active.length; i++) if (active[i].end > st + 0.001) keep.push(active[i]);
+        active = keep;
+        active.push({ t: rec.t, ev: e, end: st + e[3] / 1000 + 0.02 });
+        if (active.length > max) { max = active.length; maxAt = { t: rec.t, n: active.length }; }
+        if (limit !== undefined && !over && active.length > limit) over = { t: rec.t, n: active.length, evs: active.slice() };
+      }
+    }
+    return { max: max, at: maxAt, over: over };
+  }
+  function voices(sim) { var r = scanVoices(sim); return { max: r.max, at: r.at }; }
+
+  // ---- row rules (2.2) and validation -----------------------------------------------------------------------
+  var ROW_SET = [
+    /^[0-9a-e.\-]$/, /^[rtfo.\-]$/, /^[234.\-]$/, /^[0-7.]$/, /^[0-6]$/
+  ];
+  var ROW_HELP = [
+    'is not a degree (use 0-9, a-e, . or -)', 'is not a bass note (use r, t, f, o, . or -)',
+    'is not an arpeggio code (use 2, 3, 4, . or -)', 'is not a drum code (use 1-7, . or 0)', 'is not a chord (use 0-6)'
+  ];
+  function showCh(c) { return (c === '\n') ? '\\n' : c; }
+  // validate(tune) -> [{lane, col, msg}]; empty when valid. A tune that validates is accepted by the core parser.
+  function validate(tune) {
+    var errs = [];
+    function num(lane, v, lo, hi, label) {
+      if (!isInt(v) || v < lo || v > hi) errs.push({ lane: lane, col: -1, msg: label + ' must be a whole number from ' + lo + ' to ' + hi });
+    }
+    if (typeof tune.name !== 'string' || !NAME_RE.test(tune.name)) {
+      errs.push({ lane: 'name', col: -1, msg: 'Name must be a lowercase letter then up to 23 lowercase letters, digits or _' });
+    }
+    num('tps', tune.tps, 2, 30, 'Ticks per step');
+    num('key', tune.key, 0, 11, 'Key');
+    num('mode', tune.mode, 0, 7, 'Mode');
+    num('lw', tune.lw, 0, 3, 'Lead wave');
+    num('lv', tune.lv, 1, 15, 'Lead volume');
+    // header fields (they never change playback, but print writes them)
+    if (!isInt(tune.seed) || tune.seed < 0 || tune.seed > 999999) errs.push({ lane: 'seed', col: -1, msg: 'Seed must be a whole number from 0 to 999999' });
+    var rl = tune.rolls, rok = Array.isArray(rl) && rl.length === 5;
+    for (var r = 0; rok && r < 5; r++) if (!isInt(rl[r]) || rl[r] < 0 || rl[r] > 999) rok = false;
+    if (!rok) errs.push({ lane: 'rolls', col: -1, msg: 'Re-roll counters must be five whole numbers from 0 to 999' });
+    var moodOk = false;
+    for (var m = 0; m < MOODS.length; m++) if (MOODS[m].name === tune.mood) moodOk = true;
+    if (!moodOk) errs.push({ lane: 'mood', col: -1, msg: 'Mood must be one of calm, tense, upbeat, wistful' });
+    if (!isInt(tune.gen) || tune.gen < 0 || tune.gen > 99) errs.push({ lane: 'gen', col: -1, msg: 'Generator version must be a whole number from 0 to 99' });
+    // rows
+    var bars = (typeof tune.chords === 'string') ? tune.chords.length : 0;
+    var barsOk = bars >= 1 && bars <= 8;
+    if (!barsOk) errs.push({ lane: 4, col: Math.min(bars, 8), msg: 'Chords: need 1 to 8 chords, one per bar' });
+    for (var lane = 0; lane < 5; lane++) {
+      var row = tune[LANES[lane]];
+      if (typeof row !== 'string') { errs.push({ lane: lane, col: 0, msg: LANE_TITLES[lane] + ': the row is missing' }); continue; }
+      if (lane < 4 && barsOk && row.length !== bars * 17 - 1) {
+        errs.push({ lane: lane, col: Math.min(row.length, bars * 17 - 1), msg: LANE_TITLES[lane] + ': the row has ' + row.length + ' characters, need ' + (bars * 17 - 1) + ' for ' + bars + (bars === 1 ? ' bar' : ' bars') });
+      }
+      for (var i = 0; i < row.length; i++) {
+        var c = row.charAt(i), where;
+        if (lane === 4) where = LANE_TITLES[lane] + ', bar ' + (i + 1);
+        else where = LANE_TITLES[lane] + ', bar ' + (idiv(i, 17) + 1) + ' step ' + (i % 17 + 1);
+        if (lane < 4 && i % 17 === 16) {
+          if (c !== '|') errs.push({ lane: lane, col: i, msg: where + ": expected '|' between bars, found '" + showCh(c) + "'" });
+          continue;
+        }
+        if (!ROW_SET[lane].test(c)) errs.push({ lane: lane, col: i, msg: where + ": '" + showCh(c) + "' " + ROW_HELP[lane] });
+      }
+    }
+    return errs;
+  }
+
+  // ---- the core parser in JS (2.3): the same acceptance and, on rejection, the core's log line ---------------
+  // The core works on bytes, so this does too: a string is encoded as UTF-8 first (a Uint8Array or an array of
+  // byte values is taken as it is). It returns {tune, error, errLine}: error is the core's line without its
+  // 'music: ' prefix, errLine the 1-based text line the error names (0 when the line has no number).
+  function utf8(str) {
+    var b = [], i, c, d;
+    for (i = 0; i < str.length; i++) {
+      c = str.charCodeAt(i);
+      if (c >= 0xD800 && c < 0xDC00 && i + 1 < str.length && (d = str.charCodeAt(i + 1)) >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i++; }
+      if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;              // a lone surrogate: U+FFFD, as TextEncoder does
+      if (c < 128) b.push(c);
+      else if (c < 0x800) b.push(0xC0 | (c >> 6), 0x80 | (c & 63));
+      else if (c < 0x10000) b.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      else b.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    }
+    return b;
+  }
+  var HDR_WORDS = ['tps', 'key', 'mode', 'lead'];
+  var LANE_SETS = ['0123456789abcde.-', 'rtfo.-', '234.-', '01234567.'];
+  var BAD_NAME = 'the name must be a lowercase letter then up to 23 letters, digits or _';
+  function hex2(v) { return (v < 16 ? '0' : '') + v.toString(16); }
+  // a byte as the log shows it: 'x' for a printable one, byte 0xHH for any other
+  function echoByte(c) { return (c >= 32 && c < 127) ? "'" + String.fromCharCode(c) + "'" : 'byte 0x' + hex2(c); }
+
+  function parseText(text) {
+    var p = (typeof text === 'string') ? utf8(text) : Array.prototype.slice.call(text), len = p.length;
+    function rej(msg, line) { return { tune: null, error: msg, errLine: line || 0 }; }
+    function failAt(line, what) { return rej('line ' + line + ': ' + what, line); }
+    if (len === 0) return rej('empty tune');
+    if (len > 4096) return rej('tune too large (max 4096 bytes)');
+    function word(t, s) {
+      if (t.b - t.a !== s.length) return false;
+      for (var i = 0; i < s.length; i++) if (p[t.a + i] !== s.charCodeAt(i)) return false;
+      return true;
+    }
+    function num(t) {   // a plain decimal of 1 to 4 digits, or -1
+      var n = t.b - t.a;
+      if (n < 1 || n > 4) return -1;
+      var v = 0;
+      for (var i = 0; i < n; i++) { var c = p[t.a + i]; if (c < 48 || c > 57) return -1; v = v * 10 + (c - 48); }
+      return v;
+    }
+    function pick(t, names, n) {   // a name of the table, or its index as digits
+      for (var i = 0; i < n; i++) if (word(t, names[i])) return i;
+      var v = num(t);
+      return (v >= 0 && v < n) ? v : -1;
+    }
+    var tune = { name: '', id: '', gen: GEN, mood: 'calm', seed: 1, rolls: [0, 0, 0, 0, 0], tps: 8, key: 0, mode: 0, lw: 0, lv: 8,
+      lead: '', bass: '', arp: '', drums: '', chords: '' };
+    var head = false, seen = [false, false, false, false, false], rows = [null, null, null, null, null], line = 0, i = 0, k, v;
+    var laneLine = [0, 0, 0, 0, 0], bars = 0;
+    while (i < len) {
+      var e = i;
+      while (e < len && p[e] !== 10) e++;
+      line++;
+      var tk = [];
+      for (var j = i; j < e;) {
+        while (j < e && (p[j] === 32 || p[j] === 9 || p[j] === 13)) j++;
+        if (j >= e) break;
+        var q = j;
+        while (q < e && p[q] !== 32 && p[q] !== 9 && p[q] !== 13) q++;
+        if (tk.length === 16) return failAt(line, 'too many words on the line');
+        tk.push({ a: j, b: q });
+        j = q;
+      }
+      i = e + 1;
+      var nt = tk.length;
+      if (nt === 0) continue;
+      if (!head) {
+        if (!word(tk[0], 'tune')) return failAt(line, "the first line must start with 'tune <name>'");
+        if (nt < 2 || tk[1].b - tk[1].a > 24 || !(p[tk[1].a] >= 97 && p[tk[1].a] <= 122)) return failAt(line, BAD_NAME);
+        for (k = tk[1].a; k < tk[1].b; k++) {
+          var c = p[k];
+          if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95)) return failAt(line, BAD_NAME);
+        }
+        tune.name = String.fromCharCode.apply(null, p.slice(tk[1].a, tk[1].b));
+        tune.id = tune.name;
+        for (k = 2; k < nt;) {
+          if (k + 1 >= nt) return failAt(line, 'a header word needs a value');
+          if (word(tk[k], 'tps')) {
+            v = num(tk[k + 1]);
+            if (v < 2 || v > 30) return failAt(line, 'tps must be 2..30 (ticks per step; 10 = 90 bpm)');
+            tune.tps = v; k += 2;
+          } else if (word(tk[k], 'key')) {
+            v = pick(tk[k + 1], KEYS, 12);
+            if (v < 0) return failAt(line, 'key must be C C# D D# E F F# G G# A A# B (or 0..11)');
+            tune.key = v; k += 2;
+          } else if (word(tk[k], 'mode')) {
+            v = pick(tk[k + 1], MODE_WORDS, 8);
+            if (v < 0) return failAt(line, 'mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)');
+            tune.mode = v; k += 2;
+          } else if (word(tk[k], 'lead')) {
+            v = pick(tk[k + 1], WAVES, 4);
+            var vol = k + 2 < nt ? num(tk[k + 2]) : -1;
+            if (v < 0 || vol < 1 || vol > 15) return failAt(line, 'lead needs a wave (square pulse triangle saw) and a volume 1..15');
+            tune.lw = v; tune.lv = vol; k += 3;
+          } else return failAt(line, 'unknown header word (use ' + HDR_WORDS.join(', ') + ')');
+        }
+        head = true;
+        continue;
+      }
+      var lane = -1;
+      for (k = 0; k < 5; k++) if (word(tk[0], LANES[k])) lane = k;
+      if (lane < 0) return failAt(line, 'a line must start with lead, bass, arp, drums or chords');
+      if (seen[lane]) return failAt(line, LANES[lane] + ' is given twice');
+      if (nt !== 2) return failAt(line, LANES[lane] + ' needs one row with no spaces');
+      seen[lane] = true; laneLine[lane] = line;
+      var r = tk[1], rn = r.b - r.a;
+      if (lane === 4) {
+        if (rn < 1 || rn > 8) return failAt(line, 'chords needs 1 to 8 digits, one per bar');
+        for (k = 0; k < rn; k++) {
+          if (p[r.a + k] < 48 || p[r.a + k] > 54) return failAt(line, 'chords: bar ' + (k + 1) + ': ' + echoByte(p[r.a + k]) + ' is not a chord (use 0-6)');
+        }
+        bars = rn;
+        rows[4] = p.slice(r.a, r.b);
+        continue;
+      }
+      if (rn > 135) return failAt(line, LANES[lane] + ': the row is longer than 8 bars');
+      rows[lane] = p.slice(r.a, r.b);
+    }
+    if (!head) return rej('empty tune');
+    if (!seen[4]) return rej('chords is missing (one digit 0-6 per bar)');
+    var need = bars * 17 - 1;
+    for (var ln = 0; ln < 4; ln++) {
+      if (!seen[ln]) continue;
+      var row = rows[ln], where = laneLine[ln];
+      if (row.length !== need) {
+        return rej(LANES[ln] + ': the row has ' + row.length + ' characters, need ' + need + ' for ' + bars + (bars === 1 ? ' bar' : ' bars'), where);
+      }
+      for (k = 0; k < row.length; k++) {
+        var ch = row[k];
+        if (k % 17 === 16) {
+          if (ch !== 124) return rej(LANES[ln] + ', bar ' + (idiv(k, 17) + 1) + ": expected '|' between bars", where);
+          continue;
+        }
+        if (ch >= 32 && ch < 127 && LANE_SETS[ln].indexOf(String.fromCharCode(ch)) >= 0) continue;
+        return rej(LANES[ln] + ', bar ' + (idiv(k, 17) + 1) + ' step ' + (k % 17 + 1) + ': ' + echoByte(ch) + ' ' + ROW_HELP[ln], where);
+      }
+    }
+    for (k = 0; k < 4; k++) if (seen[k]) tune[LANES[k]] = String.fromCharCode.apply(null, rows[k]);
+    tune.chords = String.fromCharCode.apply(null, rows[4]);
+    return { tune: tune, error: null, errLine: 0 };
+  }
+
+  // ---- print and parse (2.2) ---------------------------------------------------------------------------------
+  function checked(tune) {
+    var errs = validate(tune);
+    if (errs.length) throw new Error('invalid tune: ' + errs[0].msg);
+  }
+  // printText(tune) -> the six text lines of 2.2 (the header with all four words, five padded lanes), each ending in LF
+  function printText(tune) {
+    checked(tune);
+    return 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
+      ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + '\n' +
+      'lead   ' + tune.lead + '\n' + 'bass   ' + tune.bass + '\n' + 'arp    ' + tune.arp + '\n' +
+      'drums  ' + tune.drums.replace(/0/g, '.') + '\n' + 'chords ' + tune.chords + '\n';
+  }
+  // print(tune, meta) -> the 2.2 block; meta = {mood, seed, rolls} defaults to the tune's own fields
+  function print(tune, meta) {
+    var t = clone(tune);
+    if (meta) {
+      if (meta.mood !== undefined) t.mood = meta.mood;
+      if (meta.seed !== undefined) t.seed = meta.seed;
+      if (meta.rolls !== undefined) t.rolls = meta.rolls.slice();
+    }
+    var body = printText(t), bars = t.chords.length, n = t.name;
+    return '// @tune ' + n + ' begin  gen=' + t.gen + ' mood=' + t.mood + ' seed=' + t.seed + ' rolls=' + t.rolls.join('.') + '\n' +
+      '// ' + KEYS[t.key] + ' ' + MODES[t.mode].name + ', ' + bpm(t.tps) + ' bpm, ' + bars + (bars === 1 ? ' bar' : ' bars') +
+      ', lead ' + WAVES[t.lw] + ' vol ' + t.lv + '. Call tune_' + n + '(); to play it.\n' +
+      'fn tune_' + n + '() {\n' +
+      '    music(r"""' + body + '    """);\n' +
+      '}\n' +
+      '// @tune ' + n + ' end\n';
+  }
+
+  function lineStartsOf(text) {
+    var a = [0];
+    for (var i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) a.push(i + 1);
+    return a;
+  }
+  var BEGIN_RE = /^\/\/ @tune (\S+) begin(?:\s.*)?$/;
+  var END_RE = /^\/\/ @tune (\S+) end\s*$/;
+
+  // parse(text) -> {tune, error}; text is one block from the begin line to the end line. The body must be exactly
+  // `fn tune_<name>() { music(r"""...""" ); }` plus whitespace and // comments; the literal goes to parseText.
+  function parse(text) {
+    var lines = String(text).replace(/\r\n/g, '\n').split('\n');
+    while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    function err(line, msg) { return { tune: null, error: { line: line, msg: msg } }; }
+    var m = BEGIN_RE.exec(lines[0]);
+    if (!m) return err(1, "the block must start with '// @tune <name> begin'");
+    var name = m[1];
+    if (!NAME_RE.test(name)) return err(1, 'the name must be a lowercase letter then up to 23 lowercase letters, digits or _');
+    var last = lines.length;
+    var em = lines.length > 1 ? END_RE.exec(lines[last - 1].replace(/\s+$/, '')) : null;
+    if (!em || em[1] !== name) return err(last, "missing '// @tune " + name + " end' as the last line");
+    // header fields (they never change playback; a missing or unreadable field takes its default)
+    var head = lines[0].slice(lines[0].indexOf(' begin') + 6), gen = GEN, mood = 'calm', seed = 1, rolls = [0, 0, 0, 0, 0], hm;
+    if ((hm = /(?:^|\s)gen=(\d+)(?=\s|$)/.exec(head)) && +hm[1] <= 99) gen = +hm[1];
+    if ((hm = /(?:^|\s)mood=([a-z]+)(?=\s|$)/.exec(head))) for (var k = 0; k < MOODS.length; k++) if (MOODS[k].name === hm[1]) mood = hm[1];
+    if ((hm = /(?:^|\s)seed=(\d+)(?=\s|$)/.exec(head)) && hm[1].length <= 6) seed = +hm[1];
+    if ((hm = /(?:^|\s)rolls=(\d+)\.(\d+)\.(\d+)\.(\d+)\.(\d+)(?=\s|$)/.exec(head))) {
+      var rr = [+hm[1], +hm[2], +hm[3], +hm[4], +hm[5]], rg = true;
+      for (var q = 0; q < 5; q++) if (rr[q] > 999) rg = false;
+      if (rg) rolls = rr;
+    }
+    // the body: lines 2 .. last - 1, scanned as text (the line number of an offset is 2 + the newlines before it)
+    var body = lines.slice(1, last - 1).join('\n'), n = body.length, pos = 0;
+    function lineAt(off) { var c = 2; for (var x = body.indexOf('\n'); x >= 0 && x < off; x = body.indexOf('\n', x + 1)) c++; return c; }
+    function skip() {
+      for (;;) {
+        var ch = body.charAt(pos);
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') { pos++; continue; }
+        if (ch === '/' && body.charAt(pos + 1) === '/') { var e = body.indexOf('\n', pos); pos = e < 0 ? n : e; continue; }
+        return;
+      }
+    }
+    function show() {
+      skip();
+      if (pos >= n) return 'the end of the block';
+      var ch = body.charAt(pos);
+      if (ch === '"' || body.substr(pos, 4) === 'r"""') return 'a string';
+      var im = /^[A-Za-z_][A-Za-z0-9_]*/.exec(body.slice(pos, pos + 40));
+      return "'" + (im ? im[0] : ch) + "'";
+    }
+    function want(s) {
+      skip();
+      var ok = body.substr(pos, s.length) === s;
+      if (ok && /[A-Za-z_]/.test(s.charAt(0))) ok = !/[A-Za-z0-9_]/.test(body.charAt(pos + s.length));
+      if (!ok) return { line: pos >= n ? last - 1 : lineAt(pos), msg: "expected '" + s + "', found " + show() };
+      pos += s.length;
+      return null;
+    }
+    var seq = ['fn', 'tune_' + name, '(', ')', '{', 'music', '('], x, bad;
+    for (x = 0; x < seq.length; x++) if ((bad = want(seq[x]))) return { tune: null, error: bad };
+    skip();
+    if (body.substr(pos, 4) !== 'r"""') return err(pos >= n ? last - 1 : lineAt(pos), 'expected a raw string r"""...""", found ' + show());
+    var litStart = pos + 4, litEnd = body.indexOf('"""', litStart), litLine = lineAt(pos);
+    if (litEnd < 0) return err(litLine, 'the raw string is not closed');
+    var lit = body.slice(litStart, litEnd);
+    pos = litEnd + 3;
+    var tail = [')', ';', '}'];
+    for (x = 0; x < tail.length; x++) if ((bad = want(tail[x]))) return { tune: null, error: bad };
+    skip();
+    if (pos < n) return err(lineAt(pos), 'unexpected ' + show() + ' after the end of the function');
+    var pt = parseText(lit);
+    if (pt.error) {
+      var el = pt.errLine ? litLine + pt.errLine - 1 : litLine;
+      return err(el, pt.error.replace(/^line \d+: /, ''));   // the block line replaces the text's own line number
+    }
+    if (pt.tune.name !== name) return err(litLine, "the text names tune '" + pt.tune.name + "' but the block is tune '" + name + "'");
+    var tune = pt.tune;
+    tune.gen = gen; tune.mood = mood; tune.seed = seed; tune.rolls = rolls;
+    return { tune: tune, error: null };
+  }
+
+  // ---- block discovery (the marker rule of 2.6) -------------------------------------------------------------
+  function scanMarkers(src) {
+    var L = window.EP.Lex, hl = null;
+    var starts = lineStartsOf(src), res = { begins: [], ends: [], starts: starts };
+    function code(off) {
+      if (!hl) { hl = L.Highlighter(); hl.update(src); }
+      return L.ctxAt(hl, src, off) === 'code';
+    }
+    for (var i = 0; i < starts.length; i++) {
+      var s = starts[i], e = (i + 1 < starts.length) ? starts[i + 1] - 1 : src.length;
+      var line = src.slice(s, e);
+      if (line.charCodeAt(0) !== 47) continue;
+      var m;
+      if ((m = BEGIN_RE.exec(line)) && code(s)) res.begins.push({ name: m[1], line: i + 1, off: s });
+      else if ((m = END_RE.exec(line)) && code(s)) res.ends.push({ name: m[1], line: i + 1, off: s, after: (i + 1 < starts.length) ? starts[i + 1] : src.length });
+    }
+    return res;
+  }
+  function findBlocksIn(src, mk) {
+    var out = [];
+    for (var i = 0; i < mk.begins.length; i++) {
+      var b = mk.begins[i], nextBegin = (i + 1 < mk.begins.length) ? mk.begins[i + 1].off : Infinity, end = null;
+      for (var j = 0; j < mk.ends.length; j++) {
+        var e = mk.ends[j];
+        if (e.off > b.off && e.off < nextBegin && e.name === b.name) { end = e; break; }
+      }
+      if (!end) {
+        out.push({ name: b.name, start: b.off, end: -1, line: b.line, ok: false,
+          error: { line: 1, msg: "no '// @tune " + b.name + " end' line before the next tune block" } });
+        continue;
+      }
+      var p = parse(src.slice(b.off, end.after));
+      out.push({ name: b.name, start: b.off, end: end.after, line: b.line, ok: !p.error, error: p.error });
+    }
+    return out;
+  }
+  function findBlocks(src) { return findBlocksIn(src, scanMarkers(src)); }
+
+  // ---- insert planning (2.8) ---------------------------------------------------------------------------------
+  var TUNE_CALL_RE = /^tune_[a-z][a-z0-9_]*$/;
+  var MUSIC_NATIVES = { music: 1, music_stop: 1, music_pause: 1, music_volume: 1, music_duck: 1, music_pos: 1 };
+  function topDecls(src, sym) {
+    var toks = sym.toks, byOff = {}, decls = [], i;
+    for (i = 0; i < toks.length; i++) if (toks[i].k === 'id') byOff[toks[i].s] = i;
+    for (i = 0; i < sym.syms.length; i++) {
+      var sy = sym.syms[i];
+      if (sy.name.indexOf('::') >= 0) continue;
+      var ti = byOff[sy.off];
+      if (ti === undefined || ti < 1) continue;
+      var start = toks[ti - 1].s, end = -1;
+      if ((sy.kind === 'fn' || sy.kind === 'struct' || sy.kind === 'enum') && sy.body && sy.body[0] >= 0) end = sy.body[1];
+      else {
+        for (var j = ti + 1; j < toks.length; j++) if (toks[j].k === 'p' && toks[j].t === ';') { end = toks[j].e; break; }
+        if (end < 0) end = src.length;
+      }
+      decls.push({ start: start, end: end });
+    }
+    var depth = 0;
+    for (i = 0; i < toks.length; i++) {
+      var t = toks[i];
+      if (t.k === 'p') { if (t.t === '{') depth++; else if (t.t === '}') depth--; continue; }
+      if (depth === 0 && t.k === 'id' && t.t === 'namespace' && toks[i + 1] && toks[i + 1].k === 'id' && toks[i + 2] && toks[i + 2].t === '{') {
+        var d = 0, e2 = src.length;
+        for (var m = i + 2; m < toks.length; m++) {
+          if (toks[m].t === '{') d++; else if (toks[m].t === '}') { d--; if (d === 0) { e2 = toks[m].e; break; } }
+        }
+        decls.push({ start: t.s, end: e2 });
+        // skip over the namespace body
+        var dd = 0;
+        for (var m2 = i + 2; m2 < toks.length; m2++) {
+          if (toks[m2].t === '{') dd++; else if (toks[m2].t === '}') { dd--; if (dd === 0) { i = m2; break; } }
+        }
+      }
+    }
+    decls.sort(function (a, b) { return a.start - b.start; });
+    return decls;
+  }
+  function inRange(off, a, b) { return off >= a && off < b; }
+  function lineIdxOf(starts, off) {
+    var lo = 0, hi = starts.length - 1;
+    while (lo < hi) { var m = (lo + hi + 1) >> 1; if (starts[m] <= off) lo = m; else hi = m - 1; }
+    return lo;
+  }
+  // the start of a top-level declaration as the tool anchors it: its line, moved up over the `@` and `//` lines
+  // directly above it (a tune block's end line is never swallowed)
+  function anchorBefore(src, starts, declStart) {
+    var li = lineIdxOf(starts, declStart);
+    var lineHead = src.slice(starts[li], declStart);
+    var annM = /(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s*)+$/.exec(lineHead), annAt = annM ? annM.index : lineHead.length;
+    // another declaration ends on this line: anchor at this declaration's own first token (or its annotations)
+    if (/\S/.test(lineHead.slice(0, annAt))) return starts[li] + annAt;
+    while (li > 0) {
+      var pt = src.slice(starts[li - 1], starts[li] - 1), tt = pt.replace(/^\s+/, '');
+      if ((tt.charAt(0) === '@' || tt.slice(0, 2) === '//') && !END_RE.test(pt)) li--; else break;
+    }
+    return starts[li];
+  }
+  // where the one-statement call goes in the body of fn: a one-line body ({ then code on its line) right after the
+  // `{`; otherwise a new first line with the indent of the body's first non-blank line (4 spaces when empty)
+  function callEditIn(src, sym, starts, fn, call) {
+    var bs = fn.body[0], be = fn.body[1], toks = sym.toks, bt = [], k;
+    for (k = 0; k < toks.length; k++) if (toks[k].s >= bs && toks[k].e <= be) bt.push(toks[k]);
+    var openLine = lineIdxOf(starts, bs);
+    if (bt.length > 1 && lineIdxOf(starts, bt[1].s) === openLine) return { at: bs + 1, ins: ' ' + call };
+    var nl = src.indexOf('\n', bs), at = nl < 0 ? src.length : nl + 1, indent = '    ';
+    if (bt.length > 1 && bt[1].t !== '}') {
+      var fl = lineIdxOf(starts, bt[1].s);
+      var m = /^[ \t]*/.exec(src.slice(starts[fl], bt[1].s));
+      // the first non-blank body line may be a comment line above the first token
+      for (var ll = openLine + 1; ll < fl; ll++) {
+        var lt = src.slice(starts[ll], ll + 1 < starts.length ? starts[ll + 1] - 1 : src.length);
+        if (/\S/.test(lt)) { m = /^[ \t]*/.exec(lt); break; }
+      }
+      indent = m[0];
+    } else {
+      for (var l2 = openLine + 1; l2 < starts.length; l2++) {
+        var lt2 = src.slice(starts[l2], l2 + 1 < starts.length ? starts[l2 + 1] - 1 : src.length);
+        if (/\S/.test(lt2)) { if (/^\s*\}/.test(lt2)) break; indent = /^[ \t]*/.exec(lt2)[0]; break; }
+      }
+    }
+    if (nl < 0) return { at: src.length, ins: '\n' + indent + call };
+    return { at: at, ins: indent + call + '\n' };
+  }
+
+  // planInsert(src, caret, tune, opts) -> {ok, at, del, ins, caret, msg, kase}; opts = {start: bool, sym}
+  function planInsert(src, caret, tune, opts) {
+    opts = opts || {};
+    function fail(msg) { return { ok: false, at: 0, del: '', ins: '', caret: caret, msg: msg, kase: 0 }; }
+    if (!tune || typeof tune.name !== 'string' || !NAME_RE.test(tune.name)) return fail('The tune name must be a lowercase letter followed by up to 23 lowercase letters, digits or _.');
+    var errs = validate(tune);
+    if (errs.length) return fail('The tune is not valid: ' + errs[0].msg + '.');
+    var name = tune.name, tn = 'tune_' + name, sym = opts.sym || window.EP.Sym.index(src), mk = scanMarkers(src);
+    var blocks = findBlocksIn(src, mk), i, existing = null;
+    for (i = 0; i < blocks.length; i++) {
+      if (blocks[i].end < 0) return fail("Line " + blocks[i].line + ": the tune block '" + blocks[i].name + "' has no end line. Fix or delete it first.");
+    }
+    for (i = 0; i < blocks.length; i++) {
+      if (blocks[i].name !== name) continue;
+      if (existing) return fail("The tune name '" + name + "' is used by two blocks (lines " + existing.line + ' and ' + blocks[i].line + '). Delete one first.');
+      existing = blocks[i];
+    }
+    if (existing && !existing.ok) {
+      return fail("The tune block '" + name + "' at line " + existing.line + ' cannot be read (line ' + existing.error.line + ': ' + existing.error.msg + '). Fix it or delete it first.');
+    }
+    // the name: no symbol is named exactly tune_<name> outside the block being updated (every symbol, never
+    // by name; a namespaced name never collides)
+    for (i = 0; i < sym.syms.length; i++) {
+      var sy = sym.syms[i];
+      if (sy.name.indexOf('::') >= 0 || sy.name !== tn) continue;
+      if (existing && inRange(sy.off, existing.start, existing.end)) continue;
+      return fail("The name '" + tn + "' is already used by your code (line " + sy.line + '). Pick another tune name.');
+    }
+    var printed = print(tune);
+    // case 1: update in place
+    if (existing) {
+      return { ok: true, at: existing.start, del: src.slice(existing.start, existing.end), ins: printed, caret: existing.start, kase: 1,
+        msg: 'Updated ' + tn + '. It plays at the next hot swap if @on_reload calls ' + tn + '(); otherwise press Reset.' };
+    }
+    var starts = lineStartsOf(src), toks = sym.toks, hooks = [], nsHook = false, k;
+    for (i = 0; i < sym.syms.length; i++) {
+      var f = sym.syms[i];
+      if (f.kind !== 'fn' || !f.anns || !f.anns.length) continue;
+      if (f.name.indexOf('::') >= 0) nsHook = true; else hooks.push(f);
+    }
+    // a cart is safe for case 2 when its code (comments, strings and tune blocks never count) calls no music native
+    // and no tune_ function, and no hook is namespaced
+    var safe = !nsHook;
+    for (k = 0; safe && k < toks.length; k++) {
+      var tk = toks[k], inBlock = false;
+      if (tk.k !== 'id') continue;
+      for (i = 0; i < blocks.length; i++) if (inRange(tk.s, blocks[i].start, blocks[i].end)) inBlock = true;
+      if (inBlock || (k > 0 && toks[k - 1].t === 'fn')) continue;
+      if (MUSIC_NATIVES[tk.t] === 1) safe = false;
+      else if (TUNE_CALL_RE.test(tk.t) && toks[k + 1] && toks[k + 1].t === '(') safe = false;
+    }
+    var byOff = {};
+    for (k = 0; k < toks.length; k++) if (toks[k].k === 'id') byOff[toks[k].s] = k;
+    function fnStart(fs) { var ti = byOff[fs.off]; return (ti !== undefined && ti > 0) ? toks[ti - 1].s : fs.off; }
+    var entry = null, reload = null, firstHook = null;
+    for (i = 0; i < hooks.length; i++) {
+      var h = hooks[i];
+      if (h.body[0] < 0) { safe = false; continue; }
+      if (!entry && h.anns.indexOf('@entry') >= 0) entry = h;
+      if (!reload && h.anns.indexOf('@on_reload') >= 0) reload = h;
+      if (!firstHook || fnStart(h) < fnStart(firstHook)) firstHook = h;
+    }
+    function leadFor(anchor) {
+      if (anchor <= 0) return '';
+      if (src.charAt(anchor - 1) !== '\n') return '\n\n';
+      return src.slice(Math.max(0, anchor - 2), anchor) !== '\n\n' ? '\n' : '';
+    }
+    function pickAnchor(a) {
+      for (var b = 0; b < blocks.length; b++) if (a > blocks[b].start && a < blocks[b].end) a = blocks[b].start;
+      return a;
+    }
+    // case 2: new tune, "start it" ticked, and the cart is safe
+    if (opts.start && safe) {
+      var anchor2 = firstHook ? pickAnchor(anchorBefore(src, starts, fnStart(firstHook))) : src.length;
+      var taken = {};
+      for (i = 0; i < sym.syms.length; i++) taken[sym.syms[i].name] = true;
+      var freeName = function (base) { var nm = base, d = 2; while (taken[nm]) nm = base + (d++); return nm; };
+      var call = tn + '();', created = '';
+      if (!entry) created += '@entry\nfn ' + freeName('start_music') + '() -> i64 {\n    ' + call + '\n    return 1;\n}\n\n';
+      if (!reload) created += '@on_reload\nfn ' + freeName('reload_music') + '() {\n    ' + call + '\n}\n\n';
+      var edits = [{ at: anchor2, ins: leadFor(anchor2) + printed + '\n' + created }];
+      if (entry) edits.push(callEditIn(src, sym, starts, entry, call));
+      if (reload) edits.push(callEditIn(src, sym, starts, reload, call));
+      edits.sort(function (a, b) { return a.at - b.at; });
+      var first = edits[0].at, cur = first, insAll = '';
+      for (i = 0; i < edits.length; i++) { insAll += src.slice(cur, edits[i].at) + edits[i].ins; cur = edits[i].at; }
+      return { ok: true, at: first, del: src.slice(first, cur), ins: insAll, kase: 2,
+        caret: first + insAll.indexOf('// @tune ' + name + ' begin'),
+        msg: 'Added ' + tn + ' and started it in @entry and @on_reload' };
+    }
+    // case 3: the block only, between top-level declarations, at the caret's anchor
+    var decls = topDecls(src, sym), anchor = src.length;
+    for (i = 0; i < decls.length; i++) {
+      if (decls[i].end >= caret) { anchor = anchorBefore(src, starts, decls[i].start); break; }
+    }
+    anchor = pickAnchor(anchor);
+    var lead = leadFor(anchor);
+    return { ok: true, at: anchor, del: '', ins: lead + printed + '\n', caret: anchor + lead.length, kase: 3,
+      msg: (opts.start ? 'This cart already starts its own music; add ' + tn + '(); where it should start'
+        : 'Added ' + tn + '. Call ' + tn + '(); where it should start') };
+  }
+
+  // ---- the generator (2.9) -------------------------------------------------------------------------------------
+  var RHY_TXT = ['x.......x.......', 'x.....x.x.......', 'x.......x.x.....', 'x...x...x.....x.', 'x...x...x.x.x...', 'x..x..x.x...x...',
+    'x.x...x.x..x....', 'x...x.x.x...x.x.', 'x.x.x.x.x.x.x.x.', 'xx.xx.x.xx.xx.x.', 'x.xxx.x.x.xxx.x.', 'x.x.xxx.x.x.xxx.'];
+  var DB = [0, 4, 8, 2];
+  var BPT = ['r.......f.......', 'r.....f.r.......', 'r.r.r.r.r.r.o.r.', 'r..r..r.r..r..o.', 'r.o.r.o.r.o.r.f.', 'r.r.o.o.r.r.f.o.',
+    'r.......f...r...', 'r...f...r...o...'];
+  var IVS = [-2, -1, -1, 0, 1, 1, 2];
+  var PROG = [
+    [[0, 5, 3, 4], [0, 3, 0, 4], [0, 5, 2, 6], [0, 3, 6, 2]],      // calm   major v0, v1, minor v0, v1
+    [[0, 2, 5, 4], [5, 4, 3, 4], [0, 5, 6, 4], [0, 6, 5, 4]],      // tense
+    [[0, 4, 5, 3], [0, 3, 4, 0], [0, 6, 2, 3], [0, 2, 6, 5]],      // upbeat
+    [[5, 3, 0, 4], [0, 2, 3, 0], [0, 3, 5, 6], [0, 2, 5, 6]]       // wistful
+  ];
+  var KICKM = [0x0101, 0x0149, 0x1111, 0x0401], SNM = [0x1000, 0x1010, 0x1010, 0x1000], HATK = [4, 7, 8, 5];
+
+  function makeRng(seed, lane, roll) {
+    var x = ((seed * 2654435 + lane * 40503 + roll * 9973 + 7) & 0xFFFFFFFF) >>> 0;
+    if (x === 0) x = 1;
+    function next() {
+      x = (x ^ ((x << 13) >>> 0)) >>> 0;
+      x = (x ^ (x >>> 17)) >>> 0;
+      x = (x ^ ((x << 5) >>> 0)) >>> 0;
+      return x;
+    }
+    for (var i = 0; i < 8; i++) next();
+    return function (n) { return (next() >>> 8) % n; };
+  }
+  function degChar(d) { return d < 10 ? String(d) : String.fromCharCode(87 + d); }
+  function joinBars(chars) {
+    var s = '';
+    for (var i = 0; i < chars.length; i++) { if (i > 0 && i % 16 === 0) s += '|'; s += chars[i]; }
+    return s;
+  }
+  function moodIndex(m) {
+    if (typeof m === 'number') return clamp(m, 0, 3);
+    for (var i = 0; i < MOODS.length; i++) if (MOODS[i].name === m) return i;
+    return 0;
+  }
+  function buildChords(mood, mode, bars, rolls, seed) {
+    var rnd = makeRng(seed, 4, rolls[4]);
+    var v = rnd(2), q = MODES[mode].minor ? 2 : 0;
+    var A = PROG[mood][q + v], B = PROG[mood][q + 1 - v], out;
+    if (bars === 1) out = [A[0]];
+    else if (bars === 2) out = [A[0], A[3]];
+    else if (bars === 4) out = A.slice();
+    else out = A.concat(B);
+    return out;
+  }
+  function isTone(dd, c) { var r = dd % 7; return r === c % 7 || r === (c + 2) % 7 || r === (c + 4) % 7; }
+  var SEARCH = [0, -1, 1, -2, 2, -3, 3];
+
+  function buildLead(mood, mode, bars, chords, seed, roll) {
+    var rnd = makeRng(seed, 0, roll), mask = MODES[mode].mask;
+    var ta = DB[mood] + rnd(4), tb = DB[mood] + rnd(4);
+    if (tb === ta) tb = DB[mood] + ((ta - DB[mood] + 1) % 4);
+    var used = bars === 1 ? ['A'] : bars === 2 ? ['A', 'B'] : bars === 4 ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D'];
+    var plan = bars === 1 ? ['A'] : bars === 2 ? ['A', 'B'] : bars === 4 ? ['A', 'B', 'A', 'C'] : ['A', 'B', 'A', 'C', 'A', 'B', "A'", 'D'];
+    var motifs = {}, u, i;
+    for (u = 0; u < used.length; u++) {
+      var mo = { rh: used[u] === 'A' ? ta : tb, start: 4 + rnd(3), iv: [] };
+      for (i = 0; i < 16; i++) mo.iv.push(IVS[rnd(7)]);
+      motifs[used[u]] = mo;
+    }
+    var ap = [];
+    if (bars === 8) ap = [IVS[rnd(7)], IVS[rnd(7)]];
+    var written = [];      // the degree of every onset written so far in the loop
+    function inMask(d) { return ((mask >> (d % 7)) & 1) !== 0; }
+    function maskStep(d, dir) {
+      for (var k = 0; k < 3; k++) if (!inMask(d)) d = clamp(d + dir, 0, 11);
+      return d;
+    }
+    function onset(prev, s, iv, c, isLast) {
+      var d = clamp(prev + iv, 0, 11);
+      d = maskStep(d, iv >= 0 ? 1 : -1);
+      var n = written.length;
+      if (n >= 3 && written[n - 1] === d && written[n - 2] === d && written[n - 3] === d) {
+        var dir = d < 5 ? 1 : -1;
+        d = clamp(d + dir, 0, 11);
+        d = maskStep(d, dir);
+      }
+      if (s % 4 === 0 || isLast) {
+        for (var k = 0; k < 7; k++) {
+          var dd = d + SEARCH[k];
+          if (dd >= 0 && dd <= 11 && inMask(dd) && isTone(dd, c)) { d = dd; break; }
+        }
+      }
+      return d;
+    }
+    function steps(rh) { var a = []; for (var s = 0; s < 16; s++) if (RHY_TXT[rh].charAt(s) === 'x') a.push(s); return a; }
+    var bar = [];          // per bar: [{s, d}]
+    for (var b = 0; b < bars; b++) {
+      var key = plan[b], mot = motifs[key === "A'" ? 'A' : key], ss = steps(mot.rh), d = mot.start, list = [];
+      for (i = 0; i < ss.length; i++) {
+        d = onset(d, ss[i], mot.iv[ss[i]], chords[b], i === ss.length - 1);
+        written.push(d); list.push({ s: ss[i], d: d });
+      }
+      if (key === "A'") {
+        var nn = list.length;
+        written.length -= 2; list.length -= 2;
+        for (var r = 0; r < 2; r++) {
+          var prevD = list.length ? list[list.length - 1].d : mot.start, idx = nn - 2 + r;
+          var d2 = onset(prevD, ss[idx], ap[r], chords[b], idx === nn - 1);
+          written.push(d2); list.push({ s: ss[idx], d: d2 });
+        }
+      }
+      bar.push(list);
+    }
+    // the cadence wins over the strong-beat snap
+    var lastList = bar[bars - 1], lo = lastList[lastList.length - 1];
+    for (i = 0; i < 7; i++) {
+      var dc = lo.d + SEARCH[i];
+      if (dc >= 0 && dc <= 11 && inMask(dc) && (dc % 7 === 0 || dc % 7 === 2 || dc % 7 === 4)) { lo.d = dc; break; }
+    }
+    // holds
+    var chars = [], g;
+    for (g = 0; g < bars * 16; g++) chars.push('.');
+    var ons = [];
+    for (b = 0; b < bars; b++) for (i = 0; i < bar[b].length; i++) ons.push({ g: b * 16 + bar[b][i].s, d: bar[b][i].d });
+    for (i = 0; i < ons.length; i++) {
+      var g1 = ons[i].g, g2 = i + 1 < ons.length ? ons[i + 1].g : bars * 16;
+      chars[g1] = degChar(ons[i].d);
+      for (var j = 1; j < g2 - g1; j++) chars[g1 + j] = (j === 8) ? '-' : '.';
+    }
+    for (g = 0; g < ons[0].g; g++) chars[g] = '-';
+    return joinBars(chars);
+  }
+  function buildBass(mood, bars, seed, roll) {
+    var rnd = makeRng(seed, 1, roll), pat = BPT[mood * 2 + rnd(2)], chars = [];
+    for (var b = 0; b < bars; b++) for (var s = 0; s < 16; s++) {
+      var c = pat.charAt(s);
+      if (b === bars - 1 && mood !== 0) { if (s === 12) c = 'f'; if (s === 14) c = 't'; }
+      chars.push(c);
+    }
+    return joinBars(chars);
+  }
+  function buildArp(mood, bars, lead, on) {
+    var chars = [], bl = lead.split('|');
+    for (var b = 0; b < bars; b++) {
+      var ch = '-';
+      if (on) {
+        var onsets = 0, seg = bl[b] || '';
+        for (var i = 0; i < seg.length; i++) if (/[0-9a-e]/.test(seg.charAt(i))) onsets++;
+        if (mood === 0) ch = onsets <= 4 ? '3' : '-';
+        else if (mood === 2) ch = '2';
+        else if (mood === 3) ch = (b % 2 === 0) ? '3' : '-';
+      }
+      for (var s = 0; s < 16; s++) chars.push(s === 0 ? ch : '.');
+    }
+    return joinBars(chars);
+  }
+  function buildDrums(mood, bars, seed, roll, on) {
+    var rnd = makeRng(seed, 3, roll), xk = 3 + rnd(12), chars = [];
+    for (var b = 0; b < bars; b++) for (var s = 0; s < 16; s++) {
+      var v = 0;
+      if (on) {
+        if ((KICKM[mood] >> s) & 1) v |= 1;
+        if (mood > 0 && b % 2 === 1 && s === xk) v |= 1;
+        if ((SNM[mood] >> s) & 1) v |= 2;
+        if (mood > 0 && b === bars - 1 && s >= 14) v |= 2;
+        if ((s * HATK[mood]) % 16 < HATK[mood]) v |= 4;
+      }
+      chars.push(v ? String(v) : '.');
+    }
+    return joinBars(chars);
+  }
+
+  function fitVoices(tune, opts) {
+    var maxRounds = (opts && opts.maxRounds !== undefined) ? opts.maxRounds : 2000;
+    var t = clone(tune), removed = 0, bars = t.chords.length, total = bars * 16, tps = clamp(t.tps, 2, 30);
+    function fail(over) {
+      var step = idiv(over.t - 1, tps) % total;
+      return { tune: t, ok: false, removed: removed, msg: 'Could not fit: ' + over.n + ' voices at bar ' + (idiv(step, 16) + 1) + ' step ' + (step % 16 + 1) + '; remove a note there' };
+    }
+    function setCh(lane, step, fn) {
+      var row = t[LANES[lane]], idx = step + idiv(step, 16);
+      var c = fn(row.charAt(idx));
+      t[LANES[lane]] = row.slice(0, idx) + c + row.slice(idx + 1);
+    }
+    for (var round = 0; ; round++) {
+      var sc = scanVoices(simulate(t, 2 * total * tps), 5);
+      if (!sc.over) return { tune: t, ok: true, removed: removed, msg: '' };
+      if (round >= maxRounds) return fail(sc.over);
+      var evs = sc.over.evs, pick = null, kind = '', i;
+      function stepOf(e) { return idiv(e.t - 1, tps) % total; }
+      function find(pred) { for (var q = 0; q < evs.length; q++) if (pred(evs[q])) return evs[q]; return null; }
+      var isHat = function (e) { return e.ev[5] === 3 && e.ev[0] === 4 && e.ev[1] === 9000; };
+      var isSnare = function (e) { return e.ev[5] === 3 && e.ev[0] === 4 && e.ev[1] === 1400; };
+      var isKick = function (e) { return e.ev[5] === 3 && e.ev[0] === 2; };
+      pick = find(isHat); kind = 'hat';
+      if (!pick) { pick = find(function (e) { var s = stepOf(e); return isSnare(e) && idiv(s, 16) === bars - 1 && s % 16 >= 14; }); kind = 'snare'; }
+      if (!pick) { pick = find(function (e) { return e.ev[5] === 2; }); kind = 'arp'; }
+      if (!pick) { pick = find(isKick); kind = 'kick'; }
+      if (!pick) { pick = find(isSnare); kind = 'snare'; }
+      if (!pick) return fail(sc.over);
+      var step = stepOf(pick);
+      if (kind === 'arp') {
+        var row = t.arp, found = -1;
+        for (i = 0; i < total && found < 0; i++) {
+          var sp = ((step - i) % total + total) % total, ch = row.charAt(sp + idiv(sp, 16));
+          if (ch === '-' || (ch >= '2' && ch <= '4')) found = sp;
+        }
+        if (found < 0 || row.charAt(found + idiv(found, 16)) === '-') return fail(sc.over);
+        setCh(2, found, function () { return '-'; });
+      } else {
+        var bit = kind === 'hat' ? 4 : kind === 'snare' ? 2 : 1;
+        setCh(3, step, function (c) { var v = (c >= '1' && c <= '7') ? +c : 0; v &= ~bit; return v ? String(v) : '.'; });
+      }
+      removed++;
+    }
+  }
+
+  function generate(p) {
+    p = p || {};
+    var mood = moodIndex(p.mood === undefined ? 0 : p.mood), M = MOODS[mood];
+    var mode = p.mode === undefined ? 0 : p.mode, bars = p.bars === undefined ? 4 : p.bars;
+    if (bars !== 1 && bars !== 2 && bars !== 4 && bars !== 8) throw new RangeError('bars must be 1, 2, 4 or 8');
+    if (!isInt(mode) || mode < 0 || mode > 7) throw new RangeError('mode must be 0..7');
+    var seed = p.seed === undefined ? 1 : p.seed;
+    var rolls = (p.rolls && p.rolls.length === 5) ? p.rolls.slice() : [0, 0, 0, 0, 0];
+    var tune = {
+      name: p.name === undefined ? 'town' : p.name, id: p.name === undefined ? 'town' : p.name, gen: GEN, mood: M.name, seed: seed, rolls: rolls,
+      tps: p.tps === undefined ? M.tps : p.tps, key: p.key === undefined ? 0 : p.key, mode: mode,
+      lw: p.lw === undefined ? M.wave : p.lw, lv: p.lv === undefined ? M.vol : p.lv,
+      lead: '', bass: '', arp: '', drums: '', chords: ''
+    };
+    var chords = buildChords(mood, mode, bars, rolls, seed);
+    tune.chords = chords.join('');
+    tune.lead = buildLead(mood, mode, bars, chords, seed, rolls[0]);
+    tune.bass = buildBass(mood, bars, seed, rolls[1]);
+    tune.arp = buildArp(mood, bars, tune.lead, p.arp === undefined ? true : !!p.arp);
+    tune.drums = buildDrums(mood, bars, seed, rolls[3], p.drums === undefined ? true : !!p.drums);
+    return p.fit === false ? tune : fitVoices(tune).tune;     // fit:false returns the raw 2.9 rows (measurement only)
+  }
+
+  // Re-roll is defined for the bar counts the generator itself makes.
+  function canReroll(tune) {
+    var n = tune && typeof tune.chords === 'string' ? tune.chords.length : 0;
+    return n === 1 || n === 2 || n === 4 || n === 8;
+  }
+  function reroll(tune, lane) {
+    var t = clone(tune), mood = moodIndex(t.mood), bars = t.chords.length;
+    if (!isInt(lane) || lane < 0 || lane > 4) throw new RangeError('lane must be 0..4');
+    if (!canReroll(t)) throw new RangeError('re-roll needs a tune of 1, 2, 4 or 8 bars');
+    t.rolls[lane] = (t.rolls[lane] + 1) % 1000;
+    var chords;
+    if (lane === 4) {
+      chords = buildChords(mood, t.mode, bars, t.rolls, t.seed);
+      t.chords = chords.join('');
+      t.lead = buildLead(mood, t.mode, bars, chords, t.seed, t.rolls[0]);     // re-snap the lead to the new chords
+    } else {
+      chords = [];
+      for (var i = 0; i < bars; i++) chords.push(clamp(t.chords.charCodeAt(i) - 48, 0, 6));
+      if (lane === 0) t.lead = buildLead(mood, t.mode, bars, chords, t.seed, t.rolls[0]);
+      if (lane === 1) t.bass = buildBass(mood, bars, t.seed, t.rolls[1]);
+      if (lane === 3) t.drums = buildDrums(mood, bars, t.seed, t.rolls[3], true);
+    }
+    if (lane === 2) t.arp = buildArp(mood, bars, t.lead, true);      // a re-roll of the arpeggio turns it on (tense stays off)
+    return fitVoices(t).tune;
+  }
+
+  function revoice(tune, o) {
+    var t = clone(tune);
+    if (o) for (var k in o) if (k === 'key' || k === 'mode' || k === 'tps' || k === 'lw' || k === 'lv') t[k] = o[k];
+    return t;
+  }
+
+  // ---- pure roll edits (4.4) ---------------------------------------------------------------------------------
+  function replaceAt(row, idx, c) {
+    while (row.length <= idx) row += '.';
+    return row.slice(0, idx) + c + row.slice(idx + 1);
+  }
+  function editCell(tune, cell, tool) {
+    var t = clone(tune), step = cell.step, idx = step + idiv(step, 16), name = cell.row;
+    var lane = name === 'lead' ? 0 : name === 'bass' ? 1 : name === 'arp' ? 2 : 3;
+    var row = t[LANES[lane]], c = idx < row.length ? row.charAt(idx) : '.';
+    if (c === '|') return t;
+    var out;
+    if (lane === 0) out = tool === 'note' ? degChar(cell.deg) : (tool === 'hold' ? '.' : '-');
+    else if (lane === 1 || lane === 2) {
+      if (tool === 'hold') out = '.';
+      else if (tool === 'erase') out = '-';
+      else {
+        var cyc = lane === 1 ? '-rtfo' : '.234-', p = cyc.indexOf(c);
+        out = p < 0 ? (lane === 1 ? 'r' : '2') : cyc.charAt((p + 1) % cyc.length);
+      }
+    } else {
+      var bit = name === 'kick' ? 1 : name === 'snare' ? 2 : 4, v = (c >= '1' && c <= '7') ? +c : 0;
+      if (tool === 'erase') v &= ~bit; else v ^= bit;
+      out = v ? String(v) : '.';
+    }
+    t[LANES[lane]] = replaceAt(row, idx, out);
+    return t;
+  }
+  function setChord(tune, bar, d) {
+    var t = clone(tune), c = t.chords;
+    t.chords = c.slice(0, bar) + String(d) + c.slice(bar + 1);
+    return t;
+  }
+  function setRow(tune, lane, text) { var t = clone(tune); t[LANES[lane]] = text; return t; }
+  function makeUndo(limit) {
+    var h = [], i = -1;
+    return {
+      push: function (t) {
+        h.length = i + 1; h.push(clone(t)); i++;
+        while (h.length > limit) { h.shift(); i--; }
+      },
+      undo: function () { if (i > 0) { i--; return clone(h[i]); } return null; },
+      redo: function () { if (i < h.length - 1) { i++; return clone(h[i]); } return null; },
+      size: function () { return h.length; }
+    };
+  }
+
+
+  // presetParams(i, extra): the generate parameters of preset i, seed included (2.10), with the fields of extra on top
+  function presetParams(i, extra) {
+    var p = PRESETS[i], o = { key: p.key, mode: p.mode, mood: p.mood, tps: p.tps, bars: p.bars, drums: p.drums, arp: p.arp, seed: p.seed };
+    if (extra) for (var k in extra) o[k] = extra[k];
+    return o;
+  }
+
+  EP.Music = {
+    GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, PRESETS: PRESETS,
+    generate: generate, reroll: reroll, canReroll: canReroll, revoice: revoice, fitVoices: fitVoices, validate: validate,
+    printText: printText, parseText: parseText, print: print, parse: parse, findBlocks: findBlocks, planInsert: planInsert,
+    createPlayer: createPlayer, simulate: simulate, voices: voices, editCell: editCell, setChord: setChord, setRow: setRow,
+    makeUndo: makeUndo, hz: hz, deg: deg, bpm: bpm, presetParams: presetParams
+  };
+})();

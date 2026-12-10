@@ -63,6 +63,12 @@ t0=$SECONDS
 node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; rc=1; }
 grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { tail -20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; rc=1; }
 echo "ide_sprite_ui_test: $((SECONDS - t0)) s"
+# music_kit_test: the pure sections, then the module sections on both modules (plan_MUSIC_KIT 5.1, 5.2); time rows print only
+t_music=$SECONDS
+node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/music_kit.log" 2>&1 || { tail -40 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test failed"; rc=1; }
+grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit.log" || { tail -20 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test printed no PASS line"; rc=1; }
+grep -E '^ +(budget:|WARNING:)' "$LOGDIR/music_kit.log" || true
+echo "== music_kit_test: $((SECONDS - t_music)) s (time is information only)"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
