@@ -6,10 +6,11 @@
 //   PATH="$N26:$PATH" node console/tests/music_bench.cjs . web/console/ember_console.js web/console/ember_console_js.js
 //   PATH="$N20:$PATH" node console/tests/music_bench.cjs . web/console/ember_console.js web/console/ember_console_js.js
 // Cases (2.5): a = each preset's music() once in @entry, an empty @on_tick; b = the same with the call in @on_tick;
-// c = the bare floor; d = the two games with Hearth inserted against the muted copy of the same text (runs
-// interleaved, so load drift hits both); e = ec_load of HOMEFIRE as shipped and with Hearth (cold and an identical
-// hot swap). Every figure is a warm minimum (best of 3 runs; best of 5 for case e). Output is one line per figure,
-// with the 1-minute load average printed next to it. The exit code is 1 only when a figure is over its pinned limit
+// c = the bare floor; d = each game with its music (its own, or Hearth inserted when it has none) against the muted
+// copy of the same text (runs interleaved, so load drift hits both); e = ec_load of HOMEFIRE (cold and an identical hot
+// swap): with Hearth against as shipped, or, when the cart has its own music, that music against its bare copy. Every
+// figure is a warm minimum (best of 3 runs; best of 5 for case e). Output is one line per figure, with the 1-minute
+// load average printed next to it. The exit code is 1 only when a figure is over its pinned limit
 // (LIMITS below, which M1 filled in as 2x its own measurement); --measure prints the figures and never fails.
 'use strict';
 const fs = require('fs');
@@ -28,7 +29,7 @@ const enc = new TextEncoder();
 // rounded up to 0.001 ms (cases a and b: the mean over the six presets). The case d delta (with music minus the muted
 // copy) is below this machine's noise on every module (it measured -0.06 .. +0.06 ms), so its limit is the larger of
 // 2x the measurement and a noise floor: 0.010 ms on wasm EH (the MK 2.5 stop threshold) and 0.130 ms on wasm2js
-// (2x the largest delta seen). eDelta is the case e allowance (with Hearth minus as shipped, FORCE_COLD and hot
+// (2x the largest delta seen). eDelta is the case e allowance (the music side minus the bare side, FORCE_COLD and hot
 // swap; measured up to 4.6 ms in the noise). Key: '<wasm|wasm2js>/node<major>'.
 const LIMITS = {
   'wasm/node26': { a: 0.001, b: 0.006, dLast: 0.010, dHome: 0.010, eDelta: 10 },
@@ -131,7 +132,7 @@ async function bench(modulePath) {
   say(label + ' case a (music once) mean over the presets ' + aMean.toFixed(4) + ' ms per tick, worst preset ' + aMax.toFixed(4) + '; over the floor ' + (aMean - c.mean).toFixed(4));
   say(label + ' case b (music every tick) mean over the presets ' + bMean.toFixed(4) + ' ms per tick, worst preset ' + bMax.toFixed(4) + '; over the floor ' + (bMean - c.mean).toFixed(4));
   say(label + ' pin: case a limit ' + upCeil(2 * aMean).toFixed(3) + ' ms, case b limit ' + upCeil(2 * bMean).toFixed(3) + ' ms (2x this run, rounded up to 0.001)');
-  // d: the games, with Hearth against the muted copy (interleaved)
+  // d: each game with its music (its own, or Hearth inserted) against the muted copy (interleaved)
   const hearth = tuneText('preset_1');
   const games = [['last_ember', 0, stdScript(), 3600], ['homefire', 2, homeScript(), 1300]];
   const deltas = {};
@@ -152,11 +153,13 @@ async function bench(modulePath) {
     if (row.worst && mus.worst > row.worst) { say('WARNING: ' + name + ' worst tick over ' + row.worst + ' ms'); bad++; }
   }
   say(label + ' pin: case d delta limits last_ember ' + upCeil(2 * Math.max(deltas.last_ember, 0)).toFixed(3) + ' ms, homefire ' + upCeil(2 * Math.max(deltas.homefire, 0)).toFixed(3) + ' ms (2x this run, rounded up to 0.001)');
-  // e: load times of HOMEFIRE as shipped and with Hearth
+  // e: load times of HOMEFIRE, the music side against the bare side (see sideName)
   const home = cartSrc(2);
   const loads = {};
   const homeOwn = ownMusic(home);   // from G2 the shipped cart is the with-music side and its bare copy is the baseline
-  for (const [what, src] of [['as shipped', homeOwn ? bareOf(home) : home], ['with Hearth', homeOwn ? home : withMusic(home, hearth, false)]]) {
+  const sideName = homeOwn ? { base: 'bare (no music)', music: 'with its own music' } : { base: 'as shipped', music: 'with Hearth' };
+  const sideDelta = homeOwn ? 'own music minus bare' : 'with Hearth minus as shipped';
+  for (const [what, src] of [['base', homeOwn ? bareOf(home) : home], ['music', homeOwn ? home : withMusic(home, hearth, false)]]) {
     let cold = Infinity, hot = Infinity;
     for (let i = 0; i < 5; i++) {
       fresh();
@@ -164,23 +167,23 @@ async function bench(modulePath) {
       ticks(homeScript(), 30);
       a = process.hrtime.bigint(); load(src, 0); hot = Math.min(hot, Number(process.hrtime.bigint() - a) / 1e6);
     }
-    say(label + ' case e HOMEFIRE ' + (homeOwn ? (what === 'as shipped' ? 'bare (no music)' : 'with its own music') : what) + ': FORCE_COLD ' + cold.toFixed(1) + ' ms, identical hot swap ' + hot.toFixed(1) + ' ms (limit ' + row.load + ' ms each)');
+    say(label + ' case e HOMEFIRE ' + sideName[what] + ': FORCE_COLD ' + cold.toFixed(1) + ' ms, identical hot swap ' + hot.toFixed(1) + ' ms (limit ' + row.load + ' ms each)');
     loads[what] = { cold, hot };
   }
-  // The CART2 2.12 load rows gate the with-Hearth loads, but only when the as-shipped loads meet the row on this machine
+  // The CART2 2.12 load rows gate the music side's loads, but only when the bare side's loads meet the row on this machine
   // and module (the row is a quiet-machine figure: wasm EH under node 20 is over 100 ms with no music at all).
   for (const what of ['cold', 'hot']) {
-    const base = loads['as shipped'][what], withH = loads['with Hearth'][what];
-    if (base > row.load) say(label + ' case e ' + what + ': the as-shipped load (' + base.toFixed(1) + ' ms) is already over the ' + row.load + ' ms row on this machine; the row is information here, the delta is gated');
-    else if (withH > row.load) { say('WARNING: case e ' + what + ' load with Hearth ' + withH.toFixed(1) + ' ms is over the CART2 2.12 row of ' + row.load + ' ms'); bad++; }
+    const base = loads.base[what], musicLoad = loads.music[what];
+    if (base > row.load) say(label + ' case e ' + what + ': the ' + sideName.base + ' load (' + base.toFixed(1) + ' ms) is already over the ' + row.load + ' ms row on this machine; the row is information here, the delta is gated');
+    else if (musicLoad > row.load) { say('WARNING: case e ' + what + ' load ' + sideName.music + ' ' + musicLoad.toFixed(1) + ' ms is over the CART2 2.12 row of ' + row.load + ' ms'); bad++; }
   }
-  say(label + ' case e delta (with Hearth minus as shipped): FORCE_COLD ' + (loads['with Hearth'].cold - loads['as shipped'].cold).toFixed(1) + ' ms, hot swap ' + (loads['with Hearth'].hot - loads['as shipped'].hot).toFixed(1) + ' ms');
+  say(label + ' case e delta (' + sideDelta + '): FORCE_COLD ' + (loads.music.cold - loads.base.cold).toFixed(1) + ' ms, hot swap ' + (loads.music.hot - loads.base.hot).toFixed(1) + ' ms');
   if (lim) {
     const over = (name, got, max) => { if (got > max) { say('WARNING: ' + name + ' ' + got.toFixed(4) + ' ms is over its limit ' + max.toFixed(3) + ' ms'); bad++; } };
     over('case a', aMean, lim.a); over('case b', bMean, lim.b);
     over('case d last_ember delta', deltas.last_ember, lim.dLast); over('case d homefire delta', deltas.homefire, lim.dHome);
-    over('case e FORCE_COLD delta', loads['with Hearth'].cold - loads['as shipped'].cold, lim.eDelta);
-    over('case e hot swap delta', loads['with Hearth'].hot - loads['as shipped'].hot, lim.eDelta);
+    over('case e FORCE_COLD delta', loads.music.cold - loads.base.cold, lim.eDelta);
+    over('case e hot swap delta', loads.music.hot - loads.base.hot, lim.eDelta);
   } else {
     say(label + ': no pinned limits for ' + key + '; figures only');
   }
