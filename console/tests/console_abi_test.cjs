@@ -270,6 +270,8 @@ async function main() {
     check(fbOk, label + ': framebuffer bytes <= 15');
     check(saves()[0] > 0, label + ': save slot 0 > 0 via HEAP32 (got ' + saves()[0] + ')');
     check(M._ec_stat(2) <= 500000, label + ': ec_stat(2) <= 500000 (got ' + M._ec_stat(2) + ')');
+    check(M._ec_stat(14) > 0, label + ': ec_stat(14) reports code ops');
+    console.log('  compiled size ' + label + ': ' + M._ec_stat(14) + ' ops, ' + M._ec_stat(15) + ' literal bytes');
     res.ok = !trapped;
     res.peak = M._ec_stat(2);
     return res;
@@ -394,11 +396,12 @@ async function main() {
   }
 
   // ---- ABI bounds ----
-  check(M._ec_src_buffer(-1) === 0 && M._ec_src_buffer(262145) === 0, 'ec_src_buffer refuses negative and over-cap lengths');
-  check(M._ec_src_buffer(0) !== 0, 'ec_src_buffer(0) is never null');
+  const SOURCE_CAP = 1048576;
+  check(M._ec_src_buffer(-1) === 0 && M._ec_src_buffer(SOURCE_CAP + 1) === 0, 'ec_src_buffer refuses negative and over-cap lengths');
+  check(M._ec_src_buffer(0) !== 0 && M._ec_src_buffer(SOURCE_CAP) !== 0, 'ec_src_buffer is never null from 0 to the cap');
   M._ec_src_buffer(8);
   check(M._ec_load(9, 0) === -1 && /bad source length/.test(diagNow()[0].msg), 'ec_load with len > buffer gives -1 and "bad source length"');
-  check(M._ec_stat(-1) === 0 && M._ec_stat(999) === 0, 'ec_stat of an unknown selector is 0');
+  check(M._ec_stat(-1) === 0 && M._ec_stat(999) === 0 && M._ec_stat(16) === 0, 'ec_stat of an unknown selector is 0');
 
   // ---- HOMEFIRE (5.3): the embedded cart, `home` script, save words, FNV, ec_stat and audio only ----
   function homeRun(src, label, withChecks) {
@@ -468,6 +471,14 @@ async function main() {
   const homeB = homeRun(liveHome, 'home rerun', false);
   for (const t of [600, 1800, 3600])
     hcheck(homeA.fnv[t] !== undefined && homeA.fnv[t] === homeB.fnv[t], 'deterministic: FNV at ' + t + ' matches on a second run');
+  {   // compiled size (CART2 2.12): the budget, and a long comment adds nothing
+    const plain = load(liveHome, 1);
+    const ops = M._ec_stat(14), literalBytes = M._ec_stat(15);
+    hcheck(plain.rc === 0 && ops > 0 && ops <= 45000 && literalBytes <= 40000, 'compiled size within 45,000 ops and 40,000 literal bytes (got ' + ops + ' ops, ' + literalBytes + ' literal bytes)');
+    const padded = load(liveHome + '\n// ' + 'x'.repeat(100000) + '\n', 1);
+    hcheck(padded.rc === 0 && M._ec_stat(14) === ops && M._ec_stat(15) === literalBytes, 'a 100,000-byte comment changes neither figure');
+    console.log('homefire compiled size: ' + ops + ' ops, ' + literalBytes + ' literal bytes (' + (isFallback ? 'wasm2js' : 'wasm EH') + ')');
+  }
   if (homeGates) {
     for (const t of [600, 1800, 3600]) {
       const want = golden['homefire@' + t];
