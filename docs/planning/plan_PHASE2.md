@@ -67,8 +67,8 @@ worktree and lands it only when the lock passes to it. Holders, in landing order
 
 | Shared file | Holders in order |
 |---|---|
-| `web/console/app.js` | P1, S1.2, M4, M6, M7 |
-| `web/console/index.html` | P1, S1.2, S1.4 (Docs > Keys), M4 |
+| `web/console/app.js` | P1, S1.2, M4, M6, M7, M5 (the Esc listener on the panel's summary line) |
+| `web/console/index.html` | P1, S1.2, S1.4 (Docs > Keys), M4, M7 (the hidden `#btnMusic`) |
 | `web/console/console.css` | P1, S1.2, S1.3, M4 |
 | `web/console/editor.js` | P1, S1.1 (`ext.peek`), M1 (NATIVES rows) |
 | `web/console/ide_history.js` | S1.1 (`h.peek`; the display build does not touch it) |
@@ -77,7 +77,7 @@ worktree and lands it only when the lock passes to it. Holders, in landing order
 | `web/console/dev/mock_console.js` | P1, M1 (`_ec_audio_music`) |
 | `web/console/README.md` | P1, S1.4, M4, M6, M7 |
 | `tools/check_console_web.sh` | P1, S1.2, S1.3, M2, M3, M4 (one gate line each) |
-| `tools/page_check/music_check.mjs` | M4 (creates it), M6 and M7 (their option runs), G1 (the `--games` mode, MK 5.5) |
+| `tools/page_check/music_check.mjs` | M4 (creates it), M6 and M7 (their option runs), G1 (the `--games` mode, MK 5.5), M5 (the summary-line Esc check, the `.mk-chk` sweep, the Ctrl+Z check) |
 | `console/tests/ide_logic_test.cjs` | P1, M1 (special call), G1 (fuzz 103's setup: with tune blocks after the sprites, its fixed line lies inside a raw string, so it moved below the tune blocks); the sprite track does not touch it (its tests are standalone) |
 | `console/tests/console_abi_test.cjs` | P1, M1 (`_ec_audio_music`, the retargeted per-tick asserts); G1 and G2 only if an assert changes (none is planned) |
 | `console/tests/audio_test.cjs` | M3, M6, M7, G1, G2 (section 5 hashes) |

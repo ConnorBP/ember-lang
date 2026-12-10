@@ -762,6 +762,12 @@ numeric px values. **No file touches the DOM at load time**: at load each file o
 `editor.js`, which defines `EP.IDE`, loads before them, as in the order above). Every DOM access happens inside
 `create()`, `attach()` or a later call, so node can `vm`-load every file (5.4).
 
+The Music panel adds the lazy files `music_kit.js` and `ide_music.js`, loaded by `loadScript()` the first time the panel
+opens, `music_kit.js` first, each once (reopening loads nothing). The hook that does it is `installMusicHook(env)`,
+inline in `app.js` between the marker lines `// ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----` and
+`// ---- Music panel hook: end ----`; `music_ui_test.cjs` cuts that text out and runs it in a `vm`. No static script tag
+was added for music.
+
 **2.13.2 `window.EP` surfaces.**
 
 | Global | File | Surface |
@@ -776,6 +782,9 @@ numeric px values. **No file touches the DOM at load time**: at load each file o
 | `EP.Find` | `ide_find.js` | pure: `search(text, q, {cs, word, re}) -> {matches: [[s, e], ...], error}`, `replaceAllText(text, matches, q, rep, opts)`; registers UI part `find` |
 | `EP.Md` | `ide_md.js` (lazy) | pure: `parse(md) -> ast` (a `quote` block holds `blocks`); `inline(s)`; `plainText(spans)`; `slug(s)`; `safeHref(h) -> '#id' \| null`; `resolve(href, fromPath, paths) -> {path, id} \| null` (page links, 4.E.11); `stamp(pages) -> '<8 hex>'` (2.13.7). DOM: `render(ast, doc, highlight, opts) -> DocumentFragment` with `opts = {baseLevel: 3, toc: true, scrollTo(id), copy(text, codeEl), page, paths, openPage(path, id), applies}` (page links need `page`, `paths` and `openPage`; without them every link that is not an anchor is inert, as for one document); `viewer(root, doc, docs, opts) -> {open(path, id), current()}` with `opts = {highlight, copy, log, initial}`, where the optional `initial` is a `{path, id}` to show first instead of `docs.home` (4.E.10) |
 | `EP.DOCS` | `ide_docs_data.js` (lazy, generated) | `{ version: '<8 hex>', root: 'docs/guide', home: '40-console/00-ember-pocket.md', topics: {'<word>': '<path>#<id>'}, pages: [{ path, label, group, text, applies }] }`; pages in byte order of path; `applies` is `{notes: [{s, note}], sections: [{id, s, note}]}` or `null` (2.13.7, 2.13.8) |
+| `EP.Music` | `music_kit.js` (lazy, pure) | the tune generator, parser and printer of plan_MUSIC_KIT 2.6; created when the file loads, so it does not exist at boot |
+| `EP.MusicUI` | `ide_music.js` (lazy) | `mount(root, ext, host) -> { show, hide, stop, destroy }`; the host `app.js` passes is `{ audio { play, running, muted, musicOff }, hold, readOnly, cartId, log, palette }` (plan_MUSIC_KIT 2.7) |
+| `EP.Audio` | `audio.js` | `create({ onState, evenTicks, musicFirst }) -> { unlock, play(records, frame, musicFrom), ... }`; `frame` is passed only for tick calls with `?even=1`; `musicFrom` on every drain with `?mfirst=1` (without them, `play(records)`) |
 
 **2.13.3 `EP.Editor.create(root, cb)` (RC 4.B.8 delta).** It keeps every RC method (`getValue`, `setValue`,
 `setDiagnostics`, `setTrap`, `clearTrap`, `focus`, `jumpTo`, `insertAtCaret`, `setReadOnly`, `selectAll`; app.js
@@ -814,7 +823,8 @@ editor.ext = {
 
 Edit kinds: `type`, `del-back`, `del-fwd` (these coalesce, 4.E.4); single steps: `cmd` (paste, cut, drop, a
 native undo that slipped through), `indent`, `comment`, `newline`, `dedent`, `swatch`, `complete`, `snippet`,
-`pair`, `line`, `replace`, `revert`, `restore`, plus `undo` and `redo` in `edit` events.
+`pair`, `line`, `replace`, `revert`, `restore`, `music` (the Music panel's Insert and Update: one `ext.apply` call, one history
+step; `editor.js` has no kind list, so no code changed), plus `undo` and `redo` in `edit` events.
 
 Handler priorities: `keydown` completion popup 100, snippet mode 90, nav 50, find 40, then editor.js's
 built-in keys (Tab, Shift-Tab, Enter, `}`, Ctrl/Cmd+/, Ctrl/Cmd+S, Ctrl/Cmd+Enter, Ctrl/Cmd+Shift+Enter),
@@ -2348,6 +2358,11 @@ can hold paragraphs, lists and code; the staleness notice at the top of `00-inde
 6. `node console/tests/ide_logic_test.cjs "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js"`
    prints `ide_logic_test: PASS`.
 7. `node console/tests/saves_logic_test.cjs "$ROOT"` prints `saves_logic_test: PASS` (RC 4.B.14).
+
+Music gates (plan_MUSIC_KIT): the script also runs `music_kit_test.cjs` (M2), `audio_test.cjs` (M3) and `music_ui_test.cjs` (M4),
+in that order after the earlier gates, each printing its elapsed seconds and none failing on time. The page gate Pm,
+`tools/page_check/music_check.mjs` (not part of this script; HTTP 9561, CDP 9563), runs every check of the real page on
+both modules: plain, then with `?even=1`, `?mfirst=1` and both (816 checks at M7).
 
 No private-name gate in this script (1.4). README: the scripts list becomes `render.js`, `audio.js`,
 `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js` (before `app.js`), `app.js`,
