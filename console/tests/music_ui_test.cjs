@@ -64,15 +64,28 @@ function page(opts) {
   const after = Object.keys(win).concat(Object.keys(win.EP)).sort();
   const added = after.filter((k) => !before.includes(k));
   const ta = { value: opts.src === undefined ? SRC_PLAIN : opts.src, selectionStart: opts.caret || 0, readOnly: false };
-  const applied = [];
+  const applied = [], done = [], undone = [];
   const ext = {
     ta: ta, version: 1,
     apply(start, end, text, s, e, kind) {
       applied.push({ start: start, end: end, text: text, s: s, e: e, kind: kind });
+      if (ta.value.slice(start, end) === text) { ext.version++; return; }
+      done.push({ start: start, old: ta.value.slice(start, end), text: text });
+      undone.length = 0;
       ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
       ext.version++;
-    }
+    },
+    undo() { return step(done, undone, 'old', 'text'); },
+    redo() { return step(undone, done, 'text', 'old'); }
   };
+  function step(from, to, put, gone) {
+    const st = from.pop();
+    if (!st) return false;
+    ta.value = ta.value.slice(0, st.start) + st[put] + ta.value.slice(st.start + st[gone].length);
+    to.push(st);
+    ext.version++;
+    return true;
+  }
   const rec = { played: [], hold: [], logs: [] };
   const state = { muted: false, running: true, cart: 'cart_a', rgba: null, musicOff: false };
   const host = {
@@ -196,6 +209,74 @@ section('generate_fills_the_roll', () => {
   return '(seed, preset, revoice, bars, drums)';
 });
 
+section('ctrl_z_after_insert', () => {
+  const P = page({ src: SRC_PLAIN, caret: 0 }), M = P.M;
+  P.mount().show();
+  const insertBtn = btn(P, 'Insert into code');
+  click(P, insertBtn);
+  const inserted = P.ta.value;
+  assert(inserted !== SRC_PLAIN, 'the insert changed the text');
+  const tuneBefore = laneRows(P);
+  P.dom.fire(insertBtn, 'keydown', { key: 'z', ctrlKey: true });
+  eq(P.ta.value, SRC_PLAIN, 'Ctrl+Z with focus on the panel undoes the insert in the code');
+  eq(laneRows(P), tuneBefore, 'the tune was not touched');
+  P.dom.fire(insertBtn, 'keydown', { key: 'Z', ctrlKey: true, shiftKey: true });
+  eq(P.ta.value, inserted, 'Ctrl+Shift+Z puts the insert back');
+  P.dom.fire(insertBtn, 'keydown', { key: 'z', metaKey: true });
+  eq(P.ta.value, SRC_PLAIN, 'Cmd+Z too');
+  P.ui.destroy();
+
+  const Q = page({ src: SRC_PLAIN, caret: 0 });
+  Q.mount().show();
+  const ib = btn(Q, 'Insert into code');
+  click(Q, ib);
+  const afterInsert = Q.ta.value;
+  const rowsAtInsert = laneRows(Q);
+  click(Q, Q.dom.byClass(Q.root, 'mk-reroll')[0]);
+  assert(laneRows(Q).join('|') !== rowsAtInsert.join('|'), 'a tune edit after the insert');
+  Q.dom.fire(ib, 'keydown', { key: 'z', ctrlKey: true });
+  eq(Q.ta.value, afterInsert, 'after a tune edit, Ctrl+Z leaves the code alone');
+  eq(laneRows(Q), rowsAtInsert, 'and undoes the tune edit');
+  Q.dom.fire(ib, 'keydown', { key: 'z', ctrlKey: true });
+  eq(Q.ta.value, afterInsert, 'the code stays: the window closed with the tune edit');
+  Q.ui.destroy();
+
+  const R = page({ src: SRC_PLAIN, caret: 0 });
+  R.mount().show();
+  const rb = btn(R, 'Insert into code');
+  click(R, rb);
+  const rowsR = laneRows(R);
+  R.ta.value += '// typed\n'; R.ext.version++;
+  R.dom.fire(rb, 'keydown', { key: 'z', ctrlKey: true });
+  assert(R.ta.value.endsWith('// typed\n'), 'after a code edit, Ctrl+Z does not touch the code');
+  eq(laneRows(R), rowsR, 'no tune undo step existed past the first tune');
+  R.ui.destroy();
+
+  const T = page({ src: SRC_PLAIN, caret: 0 });
+  T.mount().show();
+  const tb = btn(T, 'Insert into code');
+  click(T, tb);
+  const tInserted = T.ta.value;
+  T.dom.fire(tb, 'keydown', { key: 'Z', ctrlKey: true, shiftKey: true });
+  eq(T.ta.value, tInserted, 'Ctrl+Shift+Z with nothing to redo changes nothing');
+  T.dom.fire(tb, 'keydown', { key: 'z', ctrlKey: true });
+  eq(T.ta.value, SRC_PLAIN, 'the next Ctrl+Z still undoes the insert');
+  T.ui.destroy();
+
+  const U = page({ src: SRC_PLAIN, caret: 0 });
+  U.mount().show();
+  const ub = btn(U, 'Insert into code');
+  click(U, ub);
+  U.ta.value += '// typed\n'; U.ext.version++;
+  click(U, btn(U, 'Update in code'));
+  assert(/is already up to date\.$/.test(resultText(U)) && !/Ctrl/.test(resultText(U)), 'a no-op Update says so: ' + resultText(U));
+  const uTyped = U.ta.value;
+  U.dom.fire(btn(U, 'Update in code'), 'keydown', { key: 'z', ctrlKey: true });
+  eq(U.ta.value, uTyped, 'Ctrl+Z after a no-op Update does not touch the code');
+  U.ui.destroy();
+  return '(insert then Ctrl+Z in the panel, redo, tune edit, code edit, redo with nothing, no-op Update)';
+});
+
 section('insert_one_apply_call', () => {
   const P = page({ src: SRC_PLAIN, caret: 0 }), M = P.M;
   P.Math.random = () => 0.5;
@@ -219,8 +300,9 @@ section('insert_one_apply_call', () => {
   // Update after a chord change replaces only the block, one apply call
   const before = P.ta.value;
   const chordSel = P.dom.findAll(P.root, (e) => e.tagName === 'SELECT' && e.getAttribute('aria-label') === 'Chord of bar 2')[0];
-  chordSel.value = '3'; P.dom.fire(chordSel, 'change', {});
-  const t2 = M.setChord(tune, 1, 3);
+  const newChord = chordSel.value === '3' ? 4 : 3;
+  chordSel.value = String(newChord); P.dom.fire(chordSel, 'change', {});
+  const t2 = M.setChord(tune, 1, newChord);
   P.applied.length = 0;
   click(P, btn(P, 'Update in code'));
   eq(P.applied.length, 1, 'update is one apply call');
@@ -588,8 +670,8 @@ section('open_blocks_and_round_trip', () => {
   eq(btn(P, 'Update in code').textContent, 'Update in code', 'Update label');
   const before = P.ta.value;
   click(P, btn(P, 'Update in code'));
-  eq(P.applied.length, 1, 'update: one apply');
-  eq(P.ta.value, before, 'an untouched Open then Update leaves the text identical');
+  eq(P.applied.length, 0, 'an untouched Open then Update makes no edit');
+  eq(P.ta.value, before, 'and leaves the text identical');
   // generate on a 3-bar selection is refused with a message
   setSel(P, 'Mood', 'calm');
   assert(/1, 2, 4 or 8 bars/.test(resultText(P)), 'generate refuses 3 bars: ' + resultText(P));
@@ -670,7 +752,7 @@ section('palette_and_theme', () => {
     function env() {
       const calls = { show: 0, hide: 0, stop: 0, mount: 0, loads: [] };
       const pending = [];
-      const panel = { open: false, _l: [], addEventListener(t, f) { this._l.push(f); }, fire() { this._l.forEach((f) => f()); } };
+      const panel = { open: false, _l: [], addEventListener(t, f) { if (t === 'toggle') this._l.push(f); }, fire() { this._l.forEach((f) => f()); } };
       const body = { textContent: '' };
       let paused = false, chips = 0;
       const EPfake = { MusicUI: { mount(b, e, h) { calls.mount++; return { show() { calls.show++; }, hide() { calls.hide++; }, stop() { calls.stop++; h.hold(false); }, destroy() {} }; } } };
@@ -729,7 +811,7 @@ section('palette_and_theme', () => {
   await asection('run_pause_with_the_panel', async () => {
     const P = page(), install = loadHook();
     let cid = 'a';
-    let paused = false; const panel = { open: true, _l: [], addEventListener(t, f) { this._l.push(f); } };
+    let paused = false; const panel = { open: true, _l: [], addEventListener(t, f) { if (t === 'keydown') this.keydown = f; else this._l.push(f); } };
     const H = install({
       EP: P.win.EP, el: { musicPanel: panel, musicBody: P.root },
       loadScript: () => Promise.resolve(), getAudio: () => ({ play(ev) { P.rec.played.push(ev); }, running: () => true }), getPrefs: () => ({ muted: false }),
@@ -743,6 +825,13 @@ section('palette_and_theme', () => {
     eq([H.held(), paused], [true, true], 'Play pauses the console through host.hold');
     P.dom.frame(0); P.dom.frame(17);
     assert(P.rec.played.length > 0, 'events reached host.audio.play');
+    const esc = (key) => { const r = { pd: 0, sp: 0 }; panel.keydown({ key: key, preventDefault() { r.pd++; }, stopPropagation() { r.sp++; } }); return r; };
+    eq(esc('a'), { pd: 0, sp: 0 }, 'a key on the summary line is left alone');
+    eq(H.held(), true, 'and the audition plays on');
+    eq(esc('Escape'), { pd: 1, sp: 1 }, 'Esc on the summary line during an audition is consumed');
+    eq([H.held(), paused], [false, false], 'and it stops the audition and frees the console');
+    eq(esc('Escape'), { pd: 0, sp: 0 }, 'with no audition, Esc on the summary line passes on to the page');
+    click(P, btn(P, 'Play'));
     eq(H.onRunPause({}), true, 'Run/Pause consumed');
     eq(paused, false, 'console left running');
     eq(btn(P, 'Play').getAttribute('aria-pressed'), 'false', 'the panel stopped');

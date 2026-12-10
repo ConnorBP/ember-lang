@@ -1,7 +1,7 @@
 /* EP.MusicUI: the panel of the Music tool (plan_MUSIC_KIT 2.6, 2.8, 2.11, 4.2 to 4.4, v2).
  * mount(root, ext, host) builds the DOM once and returns {show, hide, stop, destroy}.
  *   root  the panel body element
- *   ext   the editor's ext object (ta, apply, version)
+ *   ext   the editor's ext object (ta, apply, version, undo, redo)
  *   host  the app.js host object of plan 2.7 {audio, hold, readOnly, cartId, log, palette}
  * This file holds DOM, drawing, event wiring and the audition loop only. Every change to the tune goes through
  * the pure EP.Music functions. All cart-derived text (tune names, parse errors) is set with textContent; no
@@ -37,6 +37,7 @@
     // ---- state ------------------------------------------------------------------------------------------------
     var tune = null;
     var undo = M.makeUndo(UNDO_LIMIT);
+    var codeUndoAt = -1, codeRedoAt = -1;              // editor version right after the last insert, or after undoing it
     var tool = 'note';
     var mutes = [false, false, false, false];
     var cursor = { step: 0, row: 0 };
@@ -285,6 +286,7 @@
       return p;
     }
     function setTune(t, skipLane) {
+      codeUndoAt = codeRedoAt = -1;
       tune = t;
       undo.push(t);
       refreshAll(skipLane === undefined ? -1 : skipLane);
@@ -417,6 +419,7 @@
         var p = M.parse(src.slice(blocks[k].start, blocks[k].end));
         if (!p.tune) { setResult('Line ' + p.error.line + ': ' + p.error.msg); return; }
         stop();
+        codeUndoAt = codeRedoAt = -1;
         undo = M.makeUndo(UNDO_LIMIT);                 // the tool's undo history starts again with the opened tune
         openedFrom = name; nameTouched = true;
         ctl.name.value = name;
@@ -469,8 +472,16 @@
       if (tuneText(t) !== tuneText(tune)) setTune(t);
     }
     function onUndo(redo) {
+      if (typeof ext.version === 'number' && (redo ? codeRedoAt : codeUndoAt) === ext.version) {
+        if (redo ? ext.redo() : ext.undo()) {
+          codeUndoAt = redo ? ext.version : -1; codeRedoAt = redo ? -1 : ext.version;
+          refreshBlocks();
+          return;
+        }
+      }
       var t = redo ? undo.redo() : undo.undo();
       if (!t) return;
+      codeUndoAt = codeRedoAt = -1;
       tune = t;
       setControlsFromTune(t);
       refreshAll(-1);
@@ -747,7 +758,9 @@
       var src = ext.ta.value, caret = ext.ta.selectionStart | 0;
       var r = M.planInsert(src, caret, named(), { start: ctl.callBox.checked, sym: EP.Sym.index(src) });
       if (!r.ok) { setResult(r.msg); return; }
+      if (r.del === r.ins) { setResult('tune_' + currentName() + ' is already up to date.'); return; }
       applyPlan(r);
+      codeUndoAt = ext.version; codeRedoAt = -1;
       openedFrom = ctl.name.value; nameTouched = true;
       refreshBlocks();
       setResult(r.msg + (/[.]$/.test(r.msg) ? ' ' : '. ') + 'Ctrl+Z undoes it.');

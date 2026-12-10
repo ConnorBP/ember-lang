@@ -1354,6 +1354,12 @@
         el.musicBody.textContent = 'The Music tool could not load: ' + String((e && e.message) || e);
       });
     });
+    // Esc on the panel's own summary line stops an audition (the body handles its own Esc, 2.11); with no audition it passes on
+    el.musicPanel.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape' || !musicHeld || !musicUI) return;
+      musicUI.stop();
+      ev.preventDefault(); ev.stopPropagation();
+    });
     // the Run/Pause click rule: a click during an audition ends it and leaves the console running
     function onRunPause() {
       if (musicHeld) { musicHeld = false; if (musicUI) musicUI.stop(); env.setPaused(false); env.refreshChip(); return true; }

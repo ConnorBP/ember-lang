@@ -1337,7 +1337,9 @@ that ran.
 - **Undo inside the tool**: `EP.Music.makeUndo(50)`, a snapshot stack of the tune (Ctrl/Cmd+Z and
   Ctrl/Cmd+Shift+Z only while focus is in the panel and not in a text input, which keeps its native undo). Every
   change above, Generate, Re-roll, Fit voices and a settings change push one snapshot. The code editor's undo
-  covers each Insert as one step.
+  covers each Insert as one step. Right after an Insert or Update, until the tune or the code changes,
+  Ctrl/Cmd+Z in the panel undoes that code change through the editor's undo (`ext.undo`) and Ctrl/Cmd+Shift+Z
+  redoes it; an Update that changes no text is not applied and opens no such window.
 
 ### 4.5 Docs (`docs/guide/40-console/00-ember-pocket.md`) [rewritten]
 
@@ -1883,6 +1885,12 @@ EH LAST EMBER 0.15-0.20 ms and HOMEFIRE 0.26-0.33 ms per tick; wasm2js under nod
 module sections ran every tune set of 5.2 on both modules; M3's harness check reproduced the steal counts 18, 18, 0.
 
 The Music panel, the option switches and the game commits (M4-M7, G0-G3) add their own rows below.
+
+### 11.2 M4 to M7: the Music panel, the guide and the options (landed)
+
+| Commit | Subject | Result |
+|---|---|---|
+| M5 | docs/guide: music in your cart | The guide's "### Music" (4.5): the quick start, the Hearth block with its two calls, how a tune plays, live editing, one tune for each scene, pausing, ducking and volume, the two tables of the tune text, and the six names the natives take. The old "To play a tune, keep a sequencer in globals" paragraph is kept as the lead-in (it now says it is for short sounds such as jingles) instead of being replaced. The four code examples were loaded through both committed modules inside a few lines of scaffolding and compile; the Hearth block plays in both modules once the cart has an `@on_tick` (music records from tick 1; the sequencer only steps after one, so the example carries an empty one and the guide says so). `?even=1` and `?mfirst=1` are not named: the plan does not ask for it. Embed version 3bfde780, `--check` passes. It also closes the two gaps M4 left: Esc with focus on the panel's summary line stops a running audition (with none running, it passes on to the page), and the coarse-pointer size sweep of `music_check.mjs` covers the `.mk-chk` labels. The panel's result note says "Ctrl+Z undoes it.", so right after an Insert or Update, until the tune or the code changes, Ctrl/Cmd+Z in the panel undoes that code change through the editor's own undo (Ctrl+Shift+Z redoes it); then Ctrl+Z is the tune undo again. An Update that changes no text is not applied, says "already up to date" and opens no such window. `music_ui_test` and `music_check` (the key, with focus on the panel's button) pin it. Gates: C rc 0 on node 26.5.0 (377 s, load 21-23) and node 20.18.1 (627 s, load 23-29), 116 ABI checks each, `music_ui_test` 1 s and 3 s; Pm: `music_check` full run (plain and the three option runs, both modules) on node 26.5.0, 856 checks, 0 failed (547 s, load 13-22) |
 
 ---
 
