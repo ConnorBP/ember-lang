@@ -1435,7 +1435,7 @@ max 0.55 ms) and 0.58 ms (wasm2js, max 2.7 ms), so it never reaches the cut-off.
 `document.hidden` stops ticking and suspends audio; on return `last = performance.now()`, audio gets one `resume()`
 (the gesture handlers go back on, 4.B.12). Pause stops ticking
 but keeps drawing (HTML "PAUSED" overlay). A perf readout on the right of the status bar shows
-`ec_stat(1)` units per tick (as `48k u`) and JS-measured ms per tick, updated 4 times a second. A muted compiled-size readout (`#compiledSize`, `32.5k ops . 18.1 KB data`) sits before it: `ec_stat(14)` and `(15)`, set when a load installs a module, hidden while `ec_stat(14)` is 0.
+`ec_stat(1)` units per tick (as `48k u`) and JS-measured ms per tick, updated 4 times a second. The status text of a successful load or hot swap carries the compiled size in ops after the compile time (`. 32.5k ops`, `ec_stat(14)`; after "restarted" on a crash reboot), and the compile and hot-swap log lines add the exact ops and literal bytes (`ec_stat(15)`); both are left out while `ec_stat(14)` is 0. The user picked this over a separate status-bar readout (2026-12-10).
 
 #### 4.B.8 Editor (`editor.js`)
 
@@ -1504,8 +1504,8 @@ jumpTo(line, col), insertAtCaret(text) }`.
   and Ctrl/Cmd+S compile now; Ctrl/Cmd+Shift+Enter is Reset. The compile runs between frames (JS is single
   threaded), so the swap is atomic between ticks. Before any cold load the page calls `ec_set_seed` (2.9).
 - Result handling (status-line texts, with `·` as the separator):
-  - `0` FRESH: `restarted · build #<id> · <ms> ms`
-  - `1` PRESERVED: `hot-swapped · build #<id> · <ms> ms · kept <k>` + ` · new <a>` if a > 0 + ` · reset <r>:
+  - `0` FRESH: `restarted · build #<id> · <ms> ms · <ops> ops`
+  - `1` PRESERVED: `hot-swapped · build #<id> · <ms> ms · <ops> ops · kept <k>` + ` · new <a>` if a > 0 + ` · reset <r>:
     <names>` if r > 0, each name a link that jumps to its declaration (from the `reset` records).
     If `r > (k + r) / 2` add "most state was reset: press Reset for a clean start".
   - `-1`: `<n> error(s) · still running build #<id>` (or `· nothing running yet`); errors go to the editor.

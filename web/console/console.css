@@ -368,7 +368,6 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .statusbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; font-size: 13px; }
 .status-text { flex: 1 1 200px; color: var(--text); overflow-wrap: anywhere; }
 .perf { font: 400 12px var(--mono); color: var(--muted); white-space: nowrap; margin-left: auto; }
-#compiledSize:not([hidden]) + .perf { margin-left: 0; }
 .chip { flex: none; padding: 3px 10px; border-radius: 999px; font: 800 11px var(--sans); letter-spacing: .1em; }
 .chip-live { background: var(--accent); color: var(--page); }
 .chip-errors { background: #ffb53d; color: #0b0e14; box-shadow: 0 0 0 2px #ffb53d, 0 0 0 4px color-mix(in srgb, #ffb53d 35%, transparent); }

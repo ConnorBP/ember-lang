@@ -115,7 +115,7 @@
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
     fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'),
-    chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), compiledSize: $('compiledSize'), logList: $('logList'), logCount: $('logCount'),
+    chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
     musicPanel: $('musicPanel'), musicBody: $('musicBody')
@@ -745,18 +745,13 @@
   }
 
   function shortCount(n) { return n < 1000 ? String(n) : (Math.round(n / 100) / 10) + 'k'; }
-  function compiledSizeText() {
-    return stat(14).toLocaleString('en-US') + ' ops, ' + stat(15).toLocaleString('en-US') + ' literal bytes';
-  }
-  function compiledSizeLogSuffix() { return stat(14) > 0 ? ' ' + MID + ' ' + compiledSizeText() : ''; }
-  function showCompiledSize() {
+  function compiledSizeLogSuffix() {
     const ops = stat(14);
-    el.compiledSize.hidden = ops <= 0;
-    if (ops <= 0) return;
-    const data = stat(15);
-    el.compiledSize.textContent = shortCount(ops) + ' ops ' + MID + ' ' + (data < 1000 ? data + ' B' : shortCount(data).replace('k', ' KB')) + ' data';
-    el.compiledSize.title = 'compiled size of the running build: ' + compiledSizeText() +
-      ' (code the compiler produced, and the bytes of string literals, sprite art included)';
+    return ops > 0 ? ' ' + MID + ' ' + ops.toLocaleString('en-US') + ' ops, ' + stat(15).toLocaleString('en-US') + ' literal bytes' : '';
+  }
+  function compiledOpsSuffix() {
+    const ops = stat(14);
+    return ops > 0 ? ' ' + MID + ' ' + shortCount(ops) + '\u00a0ops' : '';
   }
 
   function handleLoad(r, mode) {
@@ -774,7 +769,6 @@
       return;
     }
     // some program is now installed
-    showCompiledSize();
     errCount = 0;
     loaded = true;
     editor.setDiagnostics([]);
@@ -789,12 +783,12 @@
       return;
     }
     if (r.rc === 0) {
-      setStatus(['restarted ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms']);
+      setStatus(['restarted ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix()]);
       addLog('compiled ' + MID + ' build #' + id + ' ' + MID + ' ' + (mode === 'boot' ? 'loaded' : 'restarted') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
     } else {
       const k = stat(7), a = stat(8), rs = stat(9);
       addLog('hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' kept ' + k + (a > 0 ? ', new ' + a : '') + (rs > 0 ? ', reset ' + rs : '') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
-      const parts = ['hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms ' + MID + ' kept ' + k];
+      const parts = ['hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix() + ' ' + MID + ' kept\u00a0' + k];
       if (a > 0) parts.push(' ' + MID + ' new ' + a);
       if (rs > 0) {
         parts.push(' ' + MID + ' reset ' + rs + ': ');
@@ -1087,10 +1081,9 @@
       hideTrap();
       loaded = rc !== -1;
       idle = M._ec_stat(4) === 2;
-      showCompiledSize();
       afterCall();
       if (rc === -2 && M._ec_stat(12) !== 0) showTrap();
-      setStatus(['rebooted after a crash ' + MID + ' ' + how + ' restarted']);
+      setStatus(['rebooted after a crash ' + MID + ' ' + how + ' restarted' + (rc >= 0 ? compiledOpsSuffix() : '')]);
       if (manual) {
         // the editor text is known now: either it compiled, or its errors are shown here
         const n = badDiag ? badDiag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length : 0;
