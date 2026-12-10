@@ -361,6 +361,14 @@ all-f32 arity 1..3; the listed mixed I/F shapes; F->I; D->I. The headless test a
   rejected one does not. Maps persist across hot swaps and are cleared by a cold start. `spr` reads the map at
   the same flipped source cell as the art, so flips and double size apply to it.
 
+**Canonical layout (shipped carts).** Every sprite block in `console/carts/*.ember` uses the canonical layout, and
+`ide_sprite_test.cjs` gates it (plan_SPRITE_EDITOR 2.1, 6.1 item 1): `r"""` ends the opener line; one row per line, no
+blank lines between rows; every row has the same indent and the same width (1 to 32 characters); rows hold only `0-9`,
+lowercase `a-f` and `.`, with no spaces inside; the file has LF line endings; the closing `"""` sits on its own line
+after only spaces or tabs. The device still accepts any body this section allows, and the pixel editor still opens it;
+only the shipped carts are gated. A block that is not canonical is rewritten by the first stroke on it (status
+`reformatted sprite <id> to one row per line`).
+
 Example (validated):
 
 ```ember
