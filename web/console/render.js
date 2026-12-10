@@ -219,7 +219,8 @@
     // The app's per-frame call. fb: the 160x144 index bytes. Draws only when something changed (spec 7.4): the
     // framebuffer bytes, the level, the prefs or the size; Calm keeps drawing while its slew or gain is moving.
     // Returns true when a frame was presented.
-    function draw(fb) {
+    function draw(fb, disp) {
+      if (disp) setLevel(disp.level);                        // the cart's display block (app.js display())
       let changed = false;
       if (fb !== lastFb) {
         for (let i = 0; i < W * H; i++) { const v = fb[i]; if (lastFb[i] !== v) { lastFb[i] = v; changed = true; } }

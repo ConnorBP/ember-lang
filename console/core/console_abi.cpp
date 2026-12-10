@@ -72,6 +72,7 @@ EC_API int ec_saves_dirty(void) {
     return v;
 }
 EC_API int ec_save_count(void) { return ember::console::kSaveSlots; }
+EC_API const uint8_t* ec_display(void) { return ember::console::device().disp; }
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
 
 EC_API int ec_cart_count(void) { return ember::console::kEmbeddedCartCount; }

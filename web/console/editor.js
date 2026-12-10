@@ -48,7 +48,8 @@
     ['ztent', 'ztent(x: i64, z: i64, kl: i64, kr: i64)', 'pen depth z at column x, falling kl/16 per pixel left and kr/16 right'],
     ['zsprite', 'zsprite(data: u8[], id: i64) -> i64', 'depth map for sprite id (digits 0-f are nearer offsets); 1 ok, 0 rejected'],
     ['zget', 'zget(x: i64, y: i64) -> i64', 'stored depth at a pixel (0 off-screen)'],
-    ['zhidden', 'zhidden() -> i64', 'pixels of tested draws that were behind the buffer since zclear']
+    ['zhidden', 'zhidden() -> i64', 'pixels of tested draws that were behind the buffer since zclear'],
+    ['backlight', 'backlight(level: i64)', 'screen backlight 0..100 (100 = normal); dims every colour; kept on hot swap, Reset restores 100']
   ];
   const MATH = [
     ['sqrt', 'sqrt(x: f32) -> f32', 'square root'],

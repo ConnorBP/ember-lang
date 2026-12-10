@@ -2,11 +2,12 @@
 // Contract: docs/planning/plan_RETRO_CONSOLE.md 2.19 and 2.20; docs/planning/plan_CART2_LIFESIM.md 2.5 and 2.6.
 //
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
-//               [--dump "t,t,..." --out DIR] [--swap FILE@TICK] [--quiet]
+//               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
 //
 // Exit code: 0 ok, 70 trap, 2 compile error or bad usage.
 #include "ember_console.hpp"
+#include "lit.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -119,6 +120,25 @@ bool write_ppm(const std::string& path) {
     return true;
 }
 
+// --dump-lit: the FX-off picture, palette bytes through the screen backlight (lit.hpp), 3x like write_ppm.
+bool write_lit_ppm(const std::string& path, int level) {
+    const uint8_t* fb = ec_framebuffer();
+    const uint8_t* pal = ec_palette_rgba();
+    const int w = ec_width(), h = ec_height(), k = 3;
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fprintf(f, "P6\n%d %d\n255\n", w * k, h * k);
+    std::vector<uint8_t> row(size_t(w) * k * 3);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x)
+            for (int dx = 0; dx < k; ++dx)
+                ember::console::lit::rgb(pal, fb[y * w + x], level, &row[size_t(x * k + dx) * 3]);
+        for (int dy = 0; dy < k; ++dy) std::fwrite(row.data(), 1, row.size(), f);
+    }
+    std::fclose(f);
+    return true;
+}
+
 void print_log(int tick, bool quiet) {
     const int n = ec_log_len();
     if (n > 0 && !quiet) {
@@ -150,7 +170,7 @@ std::string last_trap_record() {
 void usage() {
     std::fprintf(stderr,
                  "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask,...\"]\n"
-                 "                   [--dump \"t,t,...\" --out DIR] [--swap FILE@TICK] [--quiet]\n"
+                 "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
                  "                   [--saves-in PATH] [--saves-out PATH]\n");
 }
@@ -235,7 +255,7 @@ int main(int argc, char** argv) {
     long ticks = 3600;
     long long seed = 12648430;
     std::vector<int> dumps;
-    bool quiet = false;
+    bool quiet = false, dump_lit = false;
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
@@ -255,6 +275,7 @@ int main(int argc, char** argv) {
         else if (a == "--watch-every") { const char* v = need("--watch-every"); if (!v) return 2; watch_every = std::strtol(v, nullptr, 10); if (watch_every < 1) { usage(); return 2; } }
         else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
+        else if (a == "--dump-lit") dump_lit = true;
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
         else if (cart.empty()) cart = a;
@@ -262,6 +283,7 @@ int main(int argc, char** argv) {
     }
     if (cart.empty() || ticks < 0 || ticks > 100000000) { usage(); return 2; }
     if (!dumps.empty() && out_dir.empty()) { std::fprintf(stderr, "console_run: --dump needs --out DIR\n"); return 2; }
+    if (dump_lit && dumps.empty()) { std::fprintf(stderr, "console_run: --dump-lit needs --dump\n"); return 2; }
     std::map<int, int> script;
     if (!parse_input(input, &script)) { std::fprintf(stderr, "console_run: bad --input\n"); return 2; }
     std::string src, swap_src;
@@ -332,6 +354,11 @@ int main(int argc, char** argv) {
             std::printf("dump t=%d fnv=%08x\n", t, fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));
             if (!write_ppm(out_dir + "/frame_" + std::to_string(t) + ".ppm"))
                 std::fprintf(stderr, "console_run: cannot write the frame to %s\n", out_dir.c_str());
+            // The display block (ec_display): printed only when it is not the default, so every existing dump is unchanged.
+            const uint8_t* disp = ec_display();
+            if (disp[1] != 100 || disp[2] != 0) std::printf("display t=%d bl=%d plane=%d\n", t, int(disp[1]), int(disp[2]));
+            if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1]))
+                std::fprintf(stderr, "console_run: cannot write the lit frame to %s\n", out_dir.c_str());
             ++next_dump;
             dump_now = true;
         }

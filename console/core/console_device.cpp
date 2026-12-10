@@ -1,5 +1,5 @@
 // console_device.cpp - the Ember Pocket virtual device: framebuffer, pen/camera/cursor/palette-map state,
-// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 39 natives and the native
+// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 40 natives and the native
 // shape validator. Contract: docs/planning/plan_RETRO_CONSOLE.md sections 2.2 to 2.11.
 //
 // Every native takes only int64_t (or a uint8_t* immediately followed by an int64_t length for a u8[]) and
@@ -53,6 +53,9 @@ void device_reset(uint32_t seed) {
     d.zm = d.zz = d.zkl = d.zkr = 0;
     d.zax = d.zhid = 0;
     for (bool& on : d.zmap_on) on = false;
+    std::memset(d.disp, 0, sizeof d.disp);
+    d.disp[0] = 1;
+    d.disp[1] = 100;
 }
 
 void device_clear_audio() { g_dev.aq_n = 0; }
@@ -612,6 +615,9 @@ int64_t n_zget(int64_t x, int64_t y) {
 }
 int64_t n_zhidden() { return g_dev.zhid; }
 
+// ---- display (plan_DISPLAY.md 1.1): one byte, no Work object; the host reads it after the tick ----
+void n_backlight(int64_t level) { g_dev.disp[1] = uint8_t(clampi(level, 0, 100)); }
+
 }  // namespace
 
 // ------------------------------------------------------------------ registration (2.5)
@@ -700,6 +706,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "zsprite", &n_zsprite, I, {U8S, I});
     reg(m, "zget", &n_zget, I, {I, I});
     reg(m, "zhidden", &n_zhidden, I, {});
+    reg(m, "backlight", &n_backlight, V, {I});   // native 40
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

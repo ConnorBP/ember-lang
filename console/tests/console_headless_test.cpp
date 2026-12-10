@@ -14,6 +14,7 @@
 #include "ember_console.hpp"
 
 #include "../../extensions/math/ext_math.hpp"
+#include "lit.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -392,19 +393,19 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[39] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[40] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
-        "zdepth", "ztent", "zsprite", "zget", "zhidden"};
-    std::set<std::string> want(kConsole, kConsole + 39);
+        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight"};
+    std::set<std::string> want(kConsole, kConsole + 40);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 39 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 39 of 2.5");
+    check(cn.size() == 40 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 40 of 2.5");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 39 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 40 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1287,6 +1288,137 @@ static void sec_depth() {
               "the trap kept the buffer and the counter (got " + std::to_string(ec_saves()[1]) + "/" + std::to_string(ec_saves()[2]) + ")");
         check(ec_saves()[3] == 95, "and the pen depth and the depth map: the sprite stamped 95 (got " + std::to_string(ec_saves()[3]) + ")");
     }
+}
+
+// ------------------------------------------------------------------ display (plan_DISPLAY.md 1.1, 2, 11.1)
+static void sec_display() {
+    section(34, "display: backlight and ec_display");
+    auto disp = [] { return ec_display(); };
+    auto lvl = [&] { return int(disp()[1]); };
+    // the block, before this section touches anything: stable pointer, layout 1, backlight 100 on a cold start
+    const uint8_t* const blk = ec_display();
+    check(blk != nullptr && blk == ec_display(), "ec_display returns one stable pointer");
+    cold_start_defaults();
+    check(load("@on_tick\nfn tick() {}\n", 1) == 0, "an empty cart loads cold");
+    {
+        bool zeros = true;
+        for (int i = 3; i < 16; ++i) zeros = zeros && blk[i] == 0;
+        check(blk[0] == 1 && blk[1] == 100 && blk[2] == 0 && zeros, "a cold start: {1, 100, 0, 0 ...}");
+    }
+    // clamps and the last value in a tick wins
+    const std::string probe = fixture("display_probe.ember");
+    auto run_level = [&](int64_t v) {
+        ec_saves()[0] = int32_t(v);
+        return ec_tick(0);
+    };
+    cold_start_defaults();
+    check(load(probe, 1) == 0, "display_probe loads");
+    ec_saves()[0] = -9999;
+    check(ec_tick(0) == 0 && lvl() == 100, "a tick with no backlight call leaves 100");
+    check(run_level(-5) == 0 && lvl() == 0, "backlight(-5) -> 0");
+    check(run_level(250) == 0 && lvl() == 100, "backlight(250) -> 100");
+    check(run_level(37) == 0 && lvl() == 37, "backlight(37) -> 37");
+    check(run_level(0) == 0 && lvl() == 0, "backlight(0) -> 0");
+    check(run_level(100) == 0 && lvl() == 100, "backlight(100) -> 100");
+    check(run_level(-2147483647) == 0 && lvl() == 0, "a huge negative level clamps to 0");
+    check(run_level(2147483647) == 0 && lvl() == 100, "a huge level clamps to 100");
+    {   // the last call in a tick wins
+        cold_start_defaults();
+        check(load("@on_tick\nfn tick() {\n    backlight(20);\n    backlight(80);\n    backlight(40);\n}\n", 1) == 0 && ec_tick(0) == 0 && lvl() == 40,
+              "the last backlight call in a tick wins");
+    }
+    // the framebuffer is untouched by the backlight
+    {
+        cold_start_defaults();
+        check(load(probe, 1) == 0, "display_probe loads (framebuffer run)");
+        ec_saves()[0] = -9999;
+        check(ec_tick(0) == 0, "tick without a call");
+        const int h0 = ec_stat(3);
+        const int p0 = ec_saves()[1];
+        ec_saves()[0] = 30;
+        check(ec_tick(0) == 0, "tick with backlight(30)");
+        check(ec_stat(3) == h0 && int(ec_saves()[1]) == p0, "the frame hash and pget are the same with and without backlight");
+        check(p0 == 9 + 256 * 12, "and pget returns the stored indices (9 and 12)");
+    }
+    // charge parity: 1000 backlight calls cost what 1000 zmode calls cost
+    {
+        auto units = [&](const char* call) {
+            cold_start_defaults();
+            const std::string body = std::string("@on_tick\nfn tick() {\n    let mut i: i64 = 0;\n    while (i < 1000) {\n        ") + call + ";\n        i += 1;\n    }\n}\n";
+            check(load(body, 1) == 0 && ec_tick(0) == 0, std::string("charge cart loads and ticks: ") + call);
+            return ec_stat(1);
+        };
+        const int ub = units("backlight(50)"), uz = units("zmode(0)");
+        check(ub == uz && ub > 0, "1000 backlight calls cost the same as 1000 zmode calls (" + std::to_string(ub) + " vs " + std::to_string(uz) + ")");
+    }
+    // lifecycle
+    const char* kSet = "@entry\nfn boot() -> i64 {\n    backlight(42);\n    return 1;\n}\n@on_tick\nfn tick() {}\n";
+    {   // a hot swap keeps the value, then @on_reload runs; FORCE_COLD restores 100
+        cold_start_defaults();
+        check(load(kSet, 1) == 0 && lvl() == 42, "the entry set 42");
+        check(load("@on_tick\nfn tick() {\n    cls(1);\n}\n", 0) == 1 && lvl() == 42, "a hot swap with no backlight call keeps 42");
+        check(load("@on_tick\nfn tick() {}\n", 1) == 0 && lvl() == 100, "FORCE_COLD restores 100");
+    }
+    {   // a failed compile leaves the old program and the value alone
+        cold_start_defaults();
+        check(load(kSet, 1) == 0 && lvl() == 42, "kept 42");
+        check(load("@on_tick\nfn tick() { backlight(; }\n", 0) == -1 && lvl() == 42, "a failed compile leaves the value untouched");
+        check(ec_tick(0) == 0, "and the old program still ticks");
+    }
+    {   // a trap keeps it, ec_resume keeps it, ec_reset restores it (a crash then Reset is a cold start)
+        cold_start_defaults();
+        const std::string t =
+            "global a: i64[4] = [1, 2, 3, 4];\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() {\n"
+            "    if (frame() == 1) {\n        backlight(33);\n        let i: i64 = 100 + frame();\n        a[i] = 1;\n    }\n}\n";
+        check(load(t, 1) == 0, "trap cart loads");
+        check(ec_tick(0) == 1 && ec_stat(4) == 1 && lvl() == 33, "the trap keeps the value written before it");
+        check(ec_resume() == 0 && lvl() == 33, "ec_resume keeps it");
+        check(ec_reset() == 0 && lvl() == 100, "ec_reset restores 100");
+    }
+    {   // a reset on a running cart: back to 100
+        cold_start_defaults();
+        check(load(probe, 1) == 0, "probe loads");
+        check(run_level(42) == 0 && lvl() == 42, "the tick set 42");
+        check(ec_reset() == 0 && lvl() == 100, "ec_reset on a running cart restores 100 (the entry does not set it)");
+    }
+    // shapes, and the selector that stays unused
+    check(ec_stat(14) == 0, "ec_stat(14) is still 0 (no selector for the display block)");
+    check(load("@on_tick\nfn tick() { let x: i64 = backlight(5); }\n", 1) == -1, "backlight returns void");
+    check(load("@on_tick\nfn tick() { backlight(1, 2); }\n", 1) == -1, "backlight takes one argument");
+    check(load("@on_tick\nfn tick() { backlight(); }\n", 1) == -1, "backlight takes exactly one argument");
+    // the FX-off picture: lit.hpp equals the vectors file (the same file the JS test checks)
+    {
+        std::string vj;
+        check(read_file(g_repo + "/console/tests/display_lut_vectors.json", &vj), "display_lut_vectors.json is readable");
+        const size_t key = vj.find("\"soft:0\"");
+        check(key != std::string::npos, "the vectors hold soft:0");
+        const size_t rows = vj.find("\"rows\"", key);
+        int compared = 0, bad = 0;
+        const uint8_t* pal = ec_palette_rgba();
+        static const int kRows[] = {0, 1, 30, 55, 100};
+        for (int r : kRows) {
+            const std::string k = "\"" + std::to_string(r) + "\": \"";
+            const size_t at = vj.find(k, rows);
+            if (at == std::string::npos) { ++bad; continue; }
+            const std::string hexs = vj.substr(at + k.size(), 128);   // 16 colours x 4 bytes x 2 hex digits
+            for (int i = 0; i < 16; ++i) {
+                uint8_t o[3];
+                ember::console::lit::rgb(pal, i, r, o);
+                for (int c = 0; c < 3; ++c) {
+                    const int want = int(std::strtol(hexs.substr(size_t(i) * 8 + size_t(c) * 2, 2).c_str(), nullptr, 16));
+                    ++compared;
+                    if (o[c] != want) ++bad;
+                }
+            }
+        }
+        check(compared == 5 * 48 && bad == 0, "lit.hpp rows 0, 1, 30, 55, 100 equal the LUT vectors (" + std::to_string(compared) + " bytes, " + std::to_string(bad) + " bad)");
+        uint8_t o[3];
+        ember::console::lit::rgb(pal, 7, 100, o);
+        check(o[0] == pal[28] && o[1] == pal[29] && o[2] == pal[30], "level 100 is the palette byte for byte");
+        ember::console::lit::rgb(pal, 7, 0, o);
+        check(o[0] == 0 && o[1] == 0 && o[2] == 0, "level 0 is black");
+    }
+    cold_start_defaults();
 }
 
 static void sec_input() {
@@ -2549,6 +2681,7 @@ int main(int argc, char** argv) {
     sec_sandbox();
     sec_device();
     sec_depth();
+    sec_display();
     sec_input();
     sec_lambda();
     sec_math();
