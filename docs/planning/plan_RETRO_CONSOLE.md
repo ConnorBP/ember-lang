@@ -816,6 +816,10 @@ LAST EMBER (`console/carts/last_ember.ember`) must keep:
 - Peak `@on_tick` cost under the `std` input script (2.20) at most 400,000 units in `proto_native` during
   the parallel phase and at most 500,000 units in the final core (the headless test enforces 500,000).
 
+LAST EMBER also has music (G1; plan_MUSIC_KIT 11.3): a title tune and a play tune, silence in game over, and the music
+pauses with the game's own pause (START). It never changes what the game draws, saves or sounds: `golden.txt` and the
+cart's own audio records are as without it. The cart never reads `music()` or `music_pos()`.
+
 HELLO (`console/carts/hello.ember`): at most 60 lines; `@entry`, `@on_tick` **and `@on_reload`**; defines
 its sprite in `fn load_sprites()`, called from **both** `@entry` and `@on_reload`, so editing
 its pixel art hot-updates as its header promises (2.6); uses `sprite`, `spr`, `text`, `btn`, `btnp`, `tone` or

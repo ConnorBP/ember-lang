@@ -78,7 +78,7 @@ worktree and lands it only when the lock passes to it. Holders, in landing order
 | `web/console/README.md` | P1, S1.4, M4, M6, M7 |
 | `tools/check_console_web.sh` | P1, S1.2, S1.3, M2, M3, M4 (one gate line each) |
 | `tools/page_check/music_check.mjs` | M4 (creates it), M6 and M7 (their option runs), G1 (the `--games` mode, MK 5.5) |
-| `console/tests/ide_logic_test.cjs` | P1, M1 (special call); the sprite track does not touch it (its tests are standalone) |
+| `console/tests/ide_logic_test.cjs` | P1, M1 (special call), G1 (fuzz 103's setup: with tune blocks after the sprites, its fixed line lies inside a raw string, so it moved below the tune blocks); the sprite track does not touch it (its tests are standalone) |
 | `console/tests/console_abi_test.cjs` | P1, M1 (`_ec_audio_music`, the retargeted per-tick asserts); G1 and G2 only if an assert changes (none is planned) |
 | `console/tests/audio_test.cjs` | M3, M6, M7, G1, G2 (section 5 hashes) |
 | `console/tests/music_bench.cjs` | M1, G1, G2 |
