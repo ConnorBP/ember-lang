@@ -363,6 +363,20 @@ async function main() {
     check(pl[0] === 10 && pl[12 * 160 + 15] === 77 && pl[12 * 160 + 45] === 10, 'the plane holds the draw light where each pixel was written');
     check(M._ec_reset() === 0 && blk()[2] === 0 && plane().every((v) => v === 255), '_ec_reset() turns the plane off and resets it to 255');
     load('@on_tick\nfn t() { }\n', 1);
+    // a FRESH instance (the web crash-reboot path: reboot() calls factory() again): the default block and an all-255
+    // plane before any load and after a failed first compile, while this first instance is dirty (spec 11.1)
+    load('@on_tick\nfn t() { backlight(12); light(40); cls(2); }\n', 1);
+    M._ec_tick(0);
+    check(blk()[1] === 12 && blk()[2] === 1, 'the first instance is dirty (backlight 12, plane on)');
+    const M2 = await factory();
+    const blk2 = () => { const q = M2._ec_display(); return M2.HEAPU8.subarray(q, q + 16); };
+    const plane2 = () => { const q = M2._ec_light_plane(); return M2.HEAPU8.subarray(q, q + 23040); };
+    const fresh = () => { const b = blk2(); return b[0] === 1 && b[1] === 100 && b[2] === 0 && Array.from(b.subarray(3)).every((v) => v === 0) && plane2().every((v) => v === 255); };
+    check(fresh(), 'a fresh second instance reads {1, 100, 0 ...} and an all-255 plane before any load');
+    check(blk()[1] === 12, 'and the first instance was not touched');
+    const bad = enc.encode('@on_tick\nfn t() { backlight(; }\n');
+    M2.HEAPU8.set(bad, M2._ec_src_buffer(bad.length));
+    check(M2._ec_load(bad.length, 1) === -1 && fresh(), 'after a failed first compile the fresh instance is still at the default');
   }
 
   // ---- ABI bounds ----

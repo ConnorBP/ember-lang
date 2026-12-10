@@ -4,6 +4,7 @@
    Checks (docs/planning/plan_DISPLAY.md 11.4):
      - web/console/display.js is byte for byte tools/display/display.js; display_presets.js matches presets.json;
      - EP.Render.buildLut for every preset at floors 0 and 55 equals display_lut_vectors.json (made by ref.py);
+     - the plane vector (cells, plane values, backlight -> expected RGB) equals the LUT rows;
      - LUT row 100 at floor 0 equals the palette bytes, so FX off at the default is today's picture;
      - gapEff and gauss9 equal their pinned values;
      - the dev mock's palette is the same palette (so a page on the mock shows the same LUT). */
@@ -51,6 +52,20 @@ for (const name of pj.order) {
   ok(hex(lut, 0, 3) === '000000' && hex(lut, 15 * 4, 3) === '000000', name + ': row 0 is black');
   const f55 = R.buildLut(pal, pj.presets[name], 55);
   ok(f55[(0 * 16 + 7) * 4] === Math.floor((pal[7 * 4] * 55 + 50) / 100), name + ': floor 55 lifts row 0');
+}
+
+// the light plane: a cell shows at its plane value when that is 0..100, else at the backlight; the expected RGB is the
+// vectors' soft:0 row at that level (plan_DISPLAY.md 3). The same case is checked in C++ (lit.hpp) in the headless test.
+{
+  const P = V.plane, lut = R.buildLut(pal, pj.presets.soft, 0);
+  ok(P && P.fb.length === P.plane.length && P.plane.length === P.rgb.length && P.rgb.length > 8, 'the plane vector is well formed');
+  let bad = 0;
+  P.fb.forEach((idx, i) => {
+    const lv = P.plane[i] <= 100 ? P.plane[i] : P.level;
+    if (hex(lut, (lv * 16 + idx) * 4, 3) !== P.rgb[i]) bad++;
+  });
+  ok(bad === 0, 'plane vector: ' + bad + ' cells differ from the LUT row at their level');
+  ok(P.plane.includes(255) && P.plane.some((v) => v > 100 && v < 255) && P.plane.includes(0) && P.plane.includes(100), 'the plane vector covers ambient, above-100, 0 and 100');
 }
 
 // pins
