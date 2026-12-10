@@ -1,0 +1,5 @@
+import "util.ember";
+@on_tick
+fn tick() {
+  helper();
+}

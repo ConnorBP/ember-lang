@@ -1,0 +1,4 @@
+  import   "a.ember"  ;  
+	import"b.ember";
+import "c.ember"; // trailing comment is not an import
+import "a.ember" ;

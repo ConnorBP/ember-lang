@@ -1,0 +1,8 @@
+import "a.ember";
+import "b.ember";
+import "a.ember";
+@on_tick
+fn tick() {
+  fa();
+  fb();
+}

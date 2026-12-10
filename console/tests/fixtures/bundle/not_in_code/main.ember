@@ -1,0 +1,13 @@
+/*
+import "a.ember";
+*/
+import "a.ember";
+let s = r"""
+import "a.ember";
+""";
+let t = "x\
+import "a.ember";
+";
+let u = f"{1}
+import "a.ember";
+";

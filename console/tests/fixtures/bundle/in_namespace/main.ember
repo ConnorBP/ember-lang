@@ -1,0 +1,7 @@
+namespace a {
+import "lib.ember";
+}
+@on_tick
+fn tick() {
+  a::f();
+}

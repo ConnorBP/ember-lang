@@ -1,0 +1,240 @@
+/* EP.CartBundle: joins a multi-file cart into the one source the core compiles, and splits it back.
+ *   bundle({ files: {path: text}, entry }) -> { text, bytes, map, rows, ok, included, perFile }
+ *   lookup(map, bundleLine) -> { path, line } | null
+ *   split(text, entry) -> { files, entry, split }
+ * Import rules are src/import.cpp's: a line counts only when it starts in code. Inlined files sit between
+ * begin/end marker lines; a repeat or a cycle leaves one skip line, so split() can rebuild the files (it writes
+ * import lines back in the plain form `import "x.ember";`). One file without imports comes out unchanged.
+ * rows are in file coordinates; kind 'import' blocks the load, 'warn' marks a cycle. */
+(function () {
+  'use strict';
+  var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
+
+  var MAX_BYTES = 262144;          // kMaxSourceBytes (console/core/ember_console.hpp)
+  var MAX_DEPTH = 64;              // MAX_IMPORT_DEPTH (src/import.cpp)
+  var NAME_RE = /^[a-z0-9_-]+\.ember$/;
+  // same class as the C++ regex's \s (ECMAScript std::regex: space, \t \n \v \f \r), not JS's wider \s
+  var IMPORT_RE = /^[ \t\n\v\f\r]*import[ \t\n\v\f\r]+"([^"]+)"[ \t\n\v\f\r]*;[ \t\n\v\f\r]*$/;
+  var BEGIN_RE = /^\/\/ --- begin import: (.+) ---$/;
+  var END_RE = /^\/\/ --- end import: (.+) ---$/;
+  var SKIP_RE = /^\/\/ --- import skipped \(already included\): (.+) ---$/;
+
+  function validName(n) { return typeof n === 'string' && NAME_RE.test(n); }
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+  // ---- the scanner (src/import.cpp ScanState / scan_line) ----
+  var CODE = 0, BLOCK = 1, PLAIN = 2, RAW = 3, FSTR = 4;
+  function newScan() { return { mode: CODE, fbrace: 0, fnested: false }; }
+  function isAlnum(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95; }
+  function scanLine(line, st) {
+    var n = line.length, i = 0, c;
+    while (i < n) {
+      c = line.charAt(i);
+      switch (st.mode) {
+        case BLOCK:
+          if (c === '*' && i + 1 < n && line.charAt(i + 1) === '/') { st.mode = CODE; i += 2; } else i++;
+          continue;
+        case RAW:
+          if (c === '"' && i + 2 < n && line.charAt(i + 1) === '"' && line.charAt(i + 2) === '"') { st.mode = CODE; i += 3; } else i++;
+          continue;
+        case PLAIN:
+          if (c === '\\') { i += 2; continue; }
+          if (c === '"') st.mode = CODE;
+          i++;
+          continue;
+        case FSTR:
+          if (st.fnested) {
+            if (c === '\\') { i += 2; continue; }
+            if (c === '"') st.fnested = false;
+            i++;
+            continue;
+          }
+          if (st.fbrace === 0) {
+            if (c === '"') { st.mode = CODE; i++; continue; }
+            if ((c === '{' || c === '}') && i + 1 < n && line.charAt(i + 1) === c) { i += 2; continue; }
+            if (c === '{') st.fbrace = 1;
+            i++;
+            continue;
+          }
+          if (c === '"') st.fnested = true;
+          else if (c === '{') st.fbrace++;
+          else if (c === '}') st.fbrace--;
+          i++;
+          continue;
+      }
+      // CODE
+      if (c === '/' && i + 1 < n && line.charAt(i + 1) === '/') return;
+      if (c === '/' && i + 1 < n && line.charAt(i + 1) === '*') { st.mode = BLOCK; i += 2; continue; }
+      if (c === 'f' && i + 1 < n && line.charAt(i + 1) === '"') { st.mode = FSTR; st.fbrace = 0; st.fnested = false; i += 2; continue; }
+      if (c === 'r' && i + 3 < n && line.charAt(i + 1) === '"' && line.charAt(i + 2) === '"' && line.charAt(i + 3) === '"') { st.mode = RAW; i += 4; continue; }
+      if (isAlnum(line.charCodeAt(i))) {
+        while (i < n && isAlnum(line.charCodeAt(i))) i++;
+        continue;
+      }
+      if (c === '"') { st.mode = PLAIN; i++; continue; }
+      i++;
+    }
+  }
+
+  // The lines of a text as std::getline sees them: split on LF, and a final LF does not start a new line.
+  function splitLines(text) {
+    if (text === '') return [];
+    var a = text.split('\n');
+    if (a[a.length - 1] === '') a.pop();
+    return a;
+  }
+
+  function utf8Len(s) {
+    var n = 0, c, d;
+    for (var i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (d = s.charCodeAt(i + 1)) >= 0xdc00 && d <= 0xdfff) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+
+  // ---- the line map ----
+  // lookup(map, bundleLine) -> { path, line } or null (line 0 and lines past the end have no file line)
+  function lookup(map, bundleLine) {
+    if (!map || !(bundleLine >= 1)) return null;
+    var lo = 0, hi = map.length - 1, best = -1, mid;
+    while (lo <= hi) {
+      mid = (lo + hi) >> 1;
+      if (map[mid].bundleLine <= bundleLine) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (best < 0) return null;
+    var s = map[best];
+    if (bundleLine >= s.bundleLine + s.count) return null;
+    return { path: s.path, line: s.fileLine + (bundleLine - s.bundleLine) };
+  }
+
+  // ---- bundle ----
+  function bundle(opts) {
+    var files = (opts && opts.files) || {};
+    var entry = opts && opts.entry;
+    var rows = [], out = [], map = [], perFile = {}, included = [], matches = 0;
+    var seen = {}, onStack = {};
+
+    function row(kind, path, line, col, msg) { rows.push({ kind: kind, path: path, line: line, col: col, msg: msg }); }
+    function emit(text, path, fileLine) {
+      var bl = out.length + 1, last = map.length ? map[map.length - 1] : null;
+      out.push(text);
+      perFile[path] = (perFile[path] || 0) + utf8Len(text) + 1;
+      if (last && last.path === path && last.fileLine + last.count === fileLine && last.bundleLine + last.count === bl) last.count++;
+      else map.push({ bundleLine: bl, path: path, fileLine: fileLine, count: 1 });
+    }
+
+    function inline(path, depth, importer, importLine) {
+      var text = files[path];
+      if (depth > 0) text = text.replace(/\r\n/g, '\n');
+      var lines = splitLines(text), st = newScan(), i, line, m, name, startsInCode, col;
+      for (i = 0; i < lines.length; i++) {
+        line = lines[i];
+        startsInCode = st.mode === CODE;
+        m = startsInCode ? IMPORT_RE.exec(line) : null;
+        if (!m) { scanLine(line, st); emit(line, path, i + 1); continue; }
+        matches++;
+        name = m[1];
+        col = line.search(/[^ \t\n\v\f\r]/) + 1;
+        if (!validName(name)) {
+          row('import', path, i + 1, col, 'import "' + name + '": a cart file name is lowercase letters, digits, _ and - followed by .ember (no folders)');
+          emit(line, path, i + 1);
+        } else if (!has(files, name) || typeof files[name] !== 'string') {
+          row('import', path, i + 1, col, 'import "' + name + '": no such file in the cart');
+          emit(line, path, i + 1);
+        } else if (onStack[name]) {
+          row('warn', path, i + 1, col, 'import cycle: ' + name + ' is already being included, the import is skipped');
+          emit('// --- import skipped (already included): ' + name + ' ---', path, i + 1);
+        } else if (seen[name]) {
+          emit('// --- import skipped (already included): ' + name + ' ---', path, i + 1);
+        } else if (depth + 1 > MAX_DEPTH) {
+          row('import', path, i + 1, col, 'import "' + name + '": imports are nested more than ' + MAX_DEPTH + ' levels deep');
+          emit(line, path, i + 1);
+        } else {
+          seen[name] = true; onStack[name] = true; included.push(name);
+          emit('// --- begin import: ' + name + ' ---', path, i + 1);
+          inline(name, depth + 1, path, i + 1);
+          emit('// --- end import: ' + name + ' ---', path, i + 1);
+          onStack[name] = false;
+        }
+      }
+      if (depth > 0 && (st.mode === BLOCK || st.mode === RAW)) {
+        row('import', importer, importLine, 1, path + ' ends inside a block comment or raw string');
+      }
+    }
+
+    var text, entryText;
+    if (!validName(entry) || !has(files, entry) || typeof files[entry] !== 'string') {
+      row('import', validName(entry) ? entry : 'main.ember', 1, 1, 'the entry file ' + String(entry) + ' is missing or its name is not valid');
+      return { text: '', bytes: 0, map: [], rows: rows, ok: false, included: [], perFile: {} };
+    }
+    entryText = files[entry];
+    seen[entry] = true; onStack[entry] = true; included.push(entry);
+    inline(entry, 0, null, 0);
+    if (matches === 0) {
+      // identity: the one file, untouched (no markers, no added final newline)
+      text = entryText;
+      perFile = {}; perFile[entry] = utf8Len(text);
+    } else {
+      text = out.length ? out.join('\n') + '\n' : '';
+    }
+    var bytes = utf8Len(text);
+    if (bytes > MAX_BYTES) {
+      var parts = [], k;
+      for (k in perFile) if (has(perFile, k)) parts.push(k + ' ' + perFile[k]);
+      row('import', entry, 1, 1, 'the bundle is ' + bytes + ' bytes, over the ' + MAX_BYTES + ' byte limit (' + parts.join(', ') + ')');
+    }
+    var ok = true;
+    for (var r = 0; r < rows.length; r++) if (rows[r].kind === 'import') ok = false;
+    return { text: text, bytes: bytes, map: map, rows: rows, ok: ok, included: included, perFile: perFile };
+  }
+
+  // ---- split (2.8, D13): a marked bundle back into files, only when markers balance and names are valid ----
+  function split(text, entry) {
+    entry = entry || 'main.ember';
+    var one = { files: {}, entry: entry, split: false };
+    one.files[entry] = text;
+    if (!validName(entry) || typeof text !== 'string') return one;
+    var lines = splitLines(text), st = newScan(), stack = [{ name: entry, lines: [] }], files = {}, names = {}, any = false;
+    names[entry] = true;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], m = null, top = stack[stack.length - 1];
+      if (st.mode === CODE && line.charAt(0) === '/') {
+        if ((m = BEGIN_RE.exec(line))) {
+          if (!validName(m[1]) || has(names, m[1])) return one;
+          names[m[1]] = true; any = true;
+          top.lines.push('import "' + m[1] + '";');
+          stack.push({ name: m[1], lines: [] });
+          continue;
+        }
+        if ((m = END_RE.exec(line))) {
+          if (stack.length < 2 || top.name !== m[1]) return one;
+          stack.pop();
+          files[top.name] = top.lines.length ? top.lines.join('\n') + '\n' : '';
+          continue;
+        }
+        if ((m = SKIP_RE.exec(line))) {
+          if (!validName(m[1]) || !has(names, m[1])) return one;
+          any = true;
+          top.lines.push('import "' + m[1] + '";');
+          continue;
+        }
+      }
+      scanLine(line, st);
+      top.lines.push(line);
+    }
+    if (stack.length !== 1 || !any) return one;
+    files[entry] = stack[0].lines.length ? stack[0].lines.join('\n') + (text.charAt(text.length - 1) === '\n' ? '\n' : '') : '';
+    return { files: files, entry: entry, split: true };
+  }
+
+  EP.CartBundle = {
+    MAX_BYTES: MAX_BYTES, MAX_DEPTH: MAX_DEPTH,
+    bundle: bundle, lookup: lookup, split: split, validName: validName,
+    newScan: newScan, scanLine: scanLine, splitLines: splitLines, utf8Len: utf8Len
+  };
+  if (typeof module === 'object' && module && module.exports) module.exports = EP.CartBundle;
+})();

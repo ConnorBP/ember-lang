@@ -1,0 +1,3 @@
+import "gone.ember";
+fn m() {
+}

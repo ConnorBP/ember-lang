@@ -1,0 +1,4 @@
+import "a.ember";
+import "b.ember";
+fn m() {
+}
