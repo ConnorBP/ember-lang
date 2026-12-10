@@ -1,7 +1,8 @@
 # plan_SPRITE_EDITOR: a palette pixel editor for Ember Pocket sprites (it writes the sprite text for you)
 
 Status: implementation spec, 2026-12-08, revised after independent review 1 (section 14 lists what changed and
-why). Plan only: no code has been written into the repo. This document is
+why). Revised 2026-12-09 for phase 2: the edits of `sprite_editor_delta.md`
+(section 14 lists them). Plan only: no code has been written into the repo. This document is
 **the contract** for one implementation group **S** (sprite editor) and the integrator **I**. It builds on
 `docs/planning/plan_RETRO_CONSOLE.md`, called **RC** below, and on `docs/planning/plan_CART2_LIFESIM.md`, called
 **C2** below ("C2 2.13.3" means section 2.13.3 of that plan; plain numbers such as "2.4" mean sections of this
@@ -18,16 +19,18 @@ not in the repository: set SCRATCH and SESSION_FIXKIT, or write the literal path
 block that uses them.
 
 Repo root (`REPO/` below): the root of this repository
-(branch `claude/wasm-retro-console`). **Nobody commits, pushes, switches branches or runs `git stash`,
-`git checkout`, `git reset` or `git clean`.** **HARD RULE: never run `arch -x86_64` or any x86_64 binary.**
-`node` and `python3` are in `/opt/homebrew/bin` (python with `-I`); macOS has no `timeout` command. S never runs
+(branch `claude/wasm-retro-console`). **Commits:** S makes a small local commit as each S1 step passes its
+gates (the user's standing rule); pushing asks the user first. Nobody runs `git stash`, `git reset --hard` or
+`git clean`, or switches the shared worktree to another branch. **HARD RULE: never run `arch -x86_64` or any
+x86_64 binary.** node 26.5.0 and 20.18.1 are under `$HOME/.nvm/versions/node/`; python runs with `-I`; macOS has
+no `timeout` command. S never runs
 `cmake`, `ninja` or a build script and never writes in a `build*` directory: this plan needs no module rebuild.
 
-**Start condition (binding).** The sprite editor edits the same page files as C2's editor upgrades
-(`editor.js`, `ide_history.js`, `app.js`, `index.html`, `console.css`, `README.md`,
-`console/tests/ide_logic_test.cjs`). Repo work (wave S1) starts only after C2's group E has finished (C2 4.E.1
-step EZ) **and** C2 integration (C2 section 6) has landed, including the real `console/carts/homefire.ember`.
-Wave S0 (scratch-only work) may start at once.
+**Start condition (binding).** C2's group E and C2 integration have landed (true at `69974e9`). The display build
+has landed on the branch (natives 40, backlight, and 41, light, cherry-picked onto `69974e9` and gated), so S1
+starts on that text. Both edit `app.js`, `index.html`, `console.css` and `check_console_web.sh`. The music core
+commit (plan_MUSIC_KIT M1) lands between S1.3 and S1.4 at a hand-over of the shared files
+(`docs/planning/plan_PHASE2.md`).
 
 **Scratch layout.** `SW = $SCRATCH/sprite_ed` (create it if missing).
 S writes only there until wave S1. Shell variables do not survive between Bash calls: write literal paths.
@@ -46,22 +49,22 @@ so treat ms as +-2x):
 
 | What | Result |
 |---|---|
-| Sprite blocks in the carts | LAST EMBER 13 (8 sizes, 5 to 32 wide and 6 to 12 tall, from 5x6 to 32x10; ids are `S_*` consts 0-12; rows indented 8 spaces, closer line 4 spaces); HELLO 1 (6x6, id literal `0`, same layout); the repo `homefire.ember` placeholder 1 (5x5); the HOMEFIRE work cart in C2's scratch, measured as the 156,581-byte snapshot `.../musickit/review_sprite/homefire_work_snapshot.ember` (see the note below this table): 55 blocks (28 sizes, 3 to 32 wide and 2 to 32 tall, from 3x2 to 32x16; the tall ones are 8x28, 16x28, 16x32 and 24x32; `S_*` consts 0-54, no duplicates; statement indent 2, rows at column 0, closer line 4 spaces) |
+| Sprite blocks in the carts | LAST EMBER 13 (8 sizes, 5 to 32 wide and 6 to 12 tall, from 5x6 to 32x10; ids are `S_*` consts 0-12; rows indented 8 spaces, closer line 4 spaces); HELLO 1 (6x6, id literal `0`, same layout); the repo `homefire.ember` placeholder 1 (5x5); the shipped `console/carts/homefire.ember` (58 blocks; statement indent 2, rows at column 0, closer line 4 spaces; its size and counts are in the paragraph below this table) |
 | Layout | all 70 blocks: opener line ends at `r"""`, one row per line, one indent per block, lowercase, no spaces inside rows, closer line is whitespace + `"""` (the canonical layout of 2.1) |
 | Round trip | prototype `serialize(parse(body))` is byte-identical on all 70 blocks; the reviewer's independent re-implementation agrees, and a one-pixel patch plus its inverse round-trips on all 70 |
-| Device parity | prototype parser vs the module's `sprite()`: **370 of 370 bodies agree on both committed modules** (all 70 cart blocks plus 300 seeded fuzz bodies with uppercase, tabs, spaces inside rows, CR LF, blank rows, ragged rows, a bad character, 33-wide and 33-tall art; 44 of them rejects, each with the identical log text). Pixels were compared one by one by drawing the sprite over `cls(0)` on one tick and `cls(15)` on the next. The reviewer's own parser, written from 2.3: **475 of 475 on both committed modules** (`ember_console.js` and `ember_console_js.js`; 70 cart bodies plus 405 fuzz and edge bodies, 60 rejects, all 7 device messages) |
-| Token scan | `EP.Sym.scan` over the 156 KB HOMEFIRE work cart: 3.5-5.5 ms; matching every `sprite(` call on top: 2.2-3.6 ms. Too slow for every caret move (C2 2.14 allows 0.2 ms), fine once per open |
+| Device parity | prototype parser vs the module's `sprite()`: **370 of 370 bodies agree on both committed modules** (re-run on 2026-12-09 on the shipped carts: 377 of 377; all 70 cart blocks plus 300 seeded fuzz bodies with uppercase, tabs, spaces inside rows, CR LF, blank rows, ragged rows, a bad character, 33-wide and 33-tall art; 44 of them rejects, each with the identical log text). Pixels were compared one by one by drawing the sprite over `cls(0)` on one tick and `cls(15)` on the next. The reviewer's own parser, written from 2.3: **475 of 475 on both committed modules** (`ember_console.js` and `ember_console_js.js`; 70 cart bodies plus 405 fuzz and edge bodies, 60 rejects, all 7 device messages) |
+| Token scan | `EP.Sym.scan` over the earlier 156 KB HOMEFIRE work cart (not re-run on the shipped cart): 3.5-5.5 ms; matching every `sprite(` call on top: 2.2-3.6 ms. Too slow for every caret move (C2 2.14 allows 0.2 ms), fine once per open |
 | Symbol index | `EP.Sym.indexFor` plus `fnAt` after a one-character change: HOMEFIRE median 4.4-4.7 ms, p95 10-17 ms (loaded machine); LAST EMBER median 0.6 ms, p95 2.3 ms. So the index never runs on the caret path or the commit path (2.7, 3.6) |
-| Placement (revised 2.5, prototype `okafter.cjs`) | every accepted line compiled with an 8x8 block inserted after it, plus every block anchor: LAST EMBER 409 lines + 13 anchors, HELLO 22 + 1, the repo HOMEFIRE placeholder 15 + 1, the HOMEFIRE work cart 2,195 + 55: **0 failures** (wasm EH module; LAST EMBER and HELLO also 0 on the JS module). 42 shape fixtures (each base cart compiles): all 19 insertions that fail to compile are refused, 14 are accepted and compile, and 9 refused insertions would have compiled (deliberately conservative). The line test runs over all 4,740 HOMEFIRE lines in 24 ms |
+| Placement (revised 2.5, prototype `okafter.cjs`) | every accepted line compiled with an 8x8 block inserted after it, plus every block anchor: LAST EMBER 409 lines + 13 anchors, HELLO 22 + 1, the repo HOMEFIRE placeholder 15 + 1, HOMEFIRE 2,526 + 58 (shipped cart, 2026-12-09): **0 failures** (wasm EH module; LAST EMBER and HELLO also 0 on the JS module). 42 shape fixtures (each base cart compiles): all 19 insertions that fail to compile are refused, 14 are accepted and compile, and 9 refused insertions would have compiled (deliberately conservative). The line test runs over all 5,343 HOMEFIRE lines in 24 ms |
+| Wave 0 tests (2026-12-09) | 479 pure and module checks, 319 UI checks; PASS at HEAD and on the display build |
+| New-form open on HOMEFIRE (loaded machine) | p95 27, 44 and 61 ms in three runs (medians 7-13 ms); `describe` p95 4.6-19.5 ms; re-measured on a quiet machine in S1.5 |
 | Literal cap | `src/thin_lower.cpp` (F78): a function fails when its summed literal buffers exceed `MAX_STR_DECRYPT_BYTES` = 32,768 (the test is `>`, so exactly 32,768 compiles). Reviewer: 32,767 bytes of raw sprite bodies compiled, 32,777 failed, and the reported total equals the summed body lengths |
 
-**HOMEFIRE work cart.** The block survey and the placement counts in this table are for its 156,581-byte
-version, kept as the snapshot named in the first row. Both were re-run on that snapshot on 2026-12-08: 55
-blocks and 28 sizes; 4,740 lines, 2,195 accepted, and all 55 anchors compile. The token-scan and symbol-index
-timings were not re-run. The live work cart,
-`$SCRATCH/cart2/g_work/homefire.ember`, is still being edited by C2
-wave 1. At 09:04 on 2026-12-08 it was 159,128 bytes and had the same 55 blocks and 28 sizes (`scan.cjs`). Its
-timings and placement counts were not re-measured.
+**HOMEFIRE.** The cart is `console/carts/homefire.ember` at `69974e9`: **182,028 bytes of a 190,000-byte limit
+(CART2 2.12), 5,343 lines (`awk 'END{print NR}'`; the file ends in LF), 58 sprite blocks**, all canonical and
+round-tripping. Re-measured on 2026-12-09: device parity 377 of 377 bodies on both modules (every shipped cart
+block plus the 300 fuzz bodies); placement 2,526 lines accepted, 2,818 refused, 58 of 58 anchors, 0 compile
+failures. The token-scan and symbol-index timings were not re-run.
 
 ---
 
@@ -111,7 +114,8 @@ timings and placement counts were not re-measured.
   Keys.
 
 There are no new natives, no core or interpreter change, no module rebuild, no cart change and no workflow
-change.
+change. The music natives of plan_MUSIC_KIT land between S1.3 and S1.4 in their own commit; they do not touch
+any sprite file.
 
 ### 1.2 Architecture
 
@@ -134,9 +138,8 @@ change.
    ext.apply(bodyStart, bodyEnd, rows, open, open, 'sprite')   -> one history step
    -> cb.onChange -> 450 ms -> ec_load hot swap -> @on_reload -> sprite() -> the screen shows it
    (New: ext.apply(at, at, blockText, end, end, 'sprite-new'), caret after the inserted ';')
- console/tests/ide_logic_test.cjs + section "sprite" (pure) + module parity and placement-compile checks
+ console/tests/ide_sprite_test.cjs (pure) + module parity and placement-compile checks (standalone files)
  docs/guide/40-console/00-ember-pocket.md + the pixel editor part; web/console/ide_docs_data.js regenerated
-   (only if C2 F8 landed: C2 8.E.8 allows cutting F8)
 ```
 
 ### 1.3 Originality and the private-source rule
@@ -158,12 +161,12 @@ change.
 | Source of truth | the cart text; the panel's grid is always re-derived from it (on open, after every edit event) | one truth means undo, drafts, Revert, Copy code and hot swap all keep working unchanged |
 | When to write | after each finished operation (pointer up, key apply), never during a drag | live reload of the console screen, and one undo step per stroke |
 | Undo | the editor's history (C2 F2), not a second pixel stack; the panel's Undo/Redo act only on this sprite's own `sprite` steps (2.8, `ext.peek`) | two stacks would diverge from the text; a panel undo must never silently undo hidden code edits |
-| Text written | the canonical layout of 2.1, keeping the block's own row indent and closer indent | byte-identical round trip on every shipped block; HOMEFIRE's column-0 rows (kept small for its 160,000-byte limit) are not re-indented |
+| Text written | the canonical layout of 2.1, keeping the block's own row indent and closer indent | byte-identical round trip on every shipped block; HOMEFIRE's column-0 rows (kept small for its 190,000-byte limit (CART2 2.12)) are not re-indented |
 | Non-canonical blocks | opened normally; rewritten to the canonical layout only on the first real change, with a status note | never changes text the user did not change |
 | Block recognition | a token-level match of `sprite ( r"""..." , id )` through `EP.Sym.scan`, located by the lexer's line states over a window of about one block (2.2), memoised per text version | the lexer marks sprite bodies by content only and never checks for `sprite(`; a whole-file scan per caret move costs 3-5 ms on HOMEFIRE |
 | Symbol index | never on the caret path or the commit path. It is built once per open, after the first paint, and again at idle only after edits that are not the panel's own (2.7, 3.6) | `indexFor` costs 4-5 ms median and up to 17 ms p95 on HOMEFIRE |
 | Opening | the caret in a block shows a chip; the chip, Alt+P or the toolbar button opens it; no auto-open | an auto-opening panel would cover the code while people type rows by hand |
-| Files | eager `ide_sprite.js` (engine + hook part, about 15 KB) and lazy `ide_sprite_ui.js` (the panel, about 35 KB) | `EP.IDE.attach` runs once at boot, so the part must be eager; the heavy UI loads on first use (C2 2.14 boot rule) |
+| Files | eager `ide_sprite.js` (engine + hook part, about 41 KB) and lazy `ide_sprite_ui.js` (the panel, about 60 KB) | `EP.IDE.attach` runs once at boot, so the part must be eager; the heavy UI loads on first use (C2 2.14 boot rule); parse and register measured 0.05 ms median in node (V8 compiles function bodies lazily), inside the 2 ms boot budget |
 | Palette | colours from `ec_palette_rgba()` through an `opts.palette()` getter, falling back to the `.pal-N` CSS classes; names from app.js's `PALETTE_NAMES` | no ninth copy of the hex table; the getter works although the module loads after `EP.IDE.attach` |
 | Transparency | `.` is clear (stored 255); `0` is opaque VOID; the picker has 16 colours plus clear | RC 2.6 (one research note suggested index 0 as transparent; that is wrong for this console) |
 | Compile | unchanged 450 ms debounce; no `holdCompile` during strokes | a no-op stroke under a hold would cancel the previous stroke's scheduled compile and never reschedule it (C2 2.13.3 hold semantics) |
@@ -557,6 +560,8 @@ reads `Pad rows to <w> px (crop to 32)`.
 
 `ide_sprite.js` also registers the hook part (2.7). At load time the file only attaches `EP.Sprite` and calls
 `EP.IDE.register(...)`, which C2 2.13.1 requires.
+`EP.Sprite._x` (`lowestFreeId`, `litNote`, `NO_SPOT`, `WHERE_LABEL`, `cartBytes`) and `EP.SpriteUI._state` are
+test hooks, not API; callers outside the tests must not use them.
 
 ### 2.7 The hook part `sprite` and `EP.SpriteUI`
 
@@ -632,21 +637,24 @@ EP.SpriteUI = {
 
 On its first open it registers `ext.on('edit', f, 10)` (re-sync, 3.6) and `ext.on('buffer', f, 10)` (close with
 `'buffer'`). Both do nothing while the panel is closed.
+`EP.Sprite._x` (`lowestFreeId`, `litNote`, `NO_SPOT`, `WHERE_LABEL`, `cartBytes`) and `EP.SpriteUI._state` are
+test hooks, not API; callers outside the tests must not use them.
 
 ### 2.8 Deltas to C2's interfaces (made in wave S1, after C2 has landed)
 
 | File | Delta |
 |---|---|
 | `ide_history.js` | `h.peek(redo) -> { kind, at, delLen, insLen } \| null`: a copy of the top step of the undo stack (or the redo stack when `redo`), with no text |
-| `editor.js` | `ext.peek(redo)`: returns `h.peek(redo)`, or null while the textarea text is ahead of the history (`ta.value !== h.text`, for example during an IME composition). It never records, so it has no side effects. The C2 2.13.3 list of single-step edit kinds gains `sprite` and `sprite-new`; the history needs no code change, because only `type`, `del-back` and `del-fwd` merge |
-| `app.js` | the `EP.IDE.attach(editor, opts)` call gains four members (below); one memoised `loadScript('ide_sprite_ui.js')` literal (covered by the C2 4.E.12 item 4 gate once that lands) |
-| `index.html` | `<script src="ide_sprite.js"></script>` after the last `ide_*.js` tag and before `app.js` (after `ide_find.js` when C2 F7 has landed as planned); the toolbar button `<button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>` after `#btnGoto`, or after `#btnRedo` if there is no `#btnGoto`; rows in `#docsKeys` (2.9) |
-| `console.css` | `.editor-wrap { position: relative }`, plus the rules of 2.10 |
-| `README.md` | the script lists (both places, C2 4.E.12) gain `ide_sprite.js`, and the lazy list gains `ide_sprite_ui.js` |
+| `editor.js` | `ext.peek(redo)`: returns `h.peek(redo)`, or null while the textarea text is ahead of the history (`ta.value !== h.text`, for example during an IME composition). It never records, so it has no side effects. `patches/editor.diff` from wave 0 applies with fuzz 2 at offset +29 (+31 on the display build); S1.1 re-cuts it on the landed `editor.js` (the `ext` object now has `topInset` between `indent` and `bottomInset`) |
+| `app.js` | the `EP.IDE.attach(editor, opts)` call gains four members (below); one memoised `loadScript('ide_sprite_ui.js')` literal (covered by the C2 4.E.12 item 4 gate once that lands). The attach call (`EP.IDE.attach(editor, { onNavigate, openDocs, log })` today) gains the four members. `loadScript` is not memoised, so `loadSpriteUI` memoises its own promise and clears the memo when the load fails. `palette()` is a new app.js function (the palette is read inline today); the sprite track writes it first and the music panel reuses it. Wave 0's `dev/sprite_dev_shim.js` (fake `palette`, `status`, `compileNow`, `loadSpriteUI`, `ext.peek`) is **not** shipped; the real `palette().rgba` path first runs in the page check (6.3) |
+| `index.html` | `<script src="ide_sprite.js"></script>` after `ide_find.js`, the last `ide_*.js` tag, and before `saves.js` and `app.js`; the toolbar button `<button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>` after `#btnGoto`, or after `#btnRedo` if there is no `#btnGoto`; rows in `#docsKeys` (2.9) |
+| `console.css` | `.editor-wrap { position: relative }`, plus the rules of 2.10. Wave 0's separate `ide_sprite_ui.css` (136 lines, including `.editor-wrap { position: relative }`) is inlined into `console.css`; no CSS file is added (the chip must be styled before the lazy UI loads, and the gate's ASCII list names only `console.css`). Wave 0's `ide_sprite_ui_test.cjs` reads the deleted file (`CSS_SRC = read('ide_sprite_ui.css')`, line 27), so S1.3 points it at `console.css`, and every static CSS check that used `CSS_SRC.indexOf(...)` on the whole file (the `[hidden]` rules, the phone sheet, `.editor-wrap`, the chip's `pointer-events`, the z-index values) runs on the sprite rules only. The inlined block is fenced by two comments, `/* ---- sprite editor (plan_SPRITE_EDITOR 2.10): begin ---- */` and `/* ---- sprite editor: end ---- */` (wave 0's file has its own `/* ---- ` section comments inside, such as the phone one, so the next section comment cannot be the end), and the test slices `console.css` between them; it fails if either fence is missing |
+| `README.md` | one README pass in S1.4: both script lists (`README.md:69-70` and `:114-115`) gain `ide_sprite.js` and the lazy list gains `ide_sprite_ui.js`; if the landed display build left them, the same pass adds `display.js` and `display_presets.js` and rewrites the stale "WebGL1 gives the FX look ... CSS scanline overlay" lines (`:109-110`) to describe the Screen looks |
 
 **Rule written into RC and C2 by I at S2** (S edits neither plan): RC 2.6 and C2 4.G.6 gain the 2.1 rule for
-shipped carts (every sprite block in `console/carts/*.ember` uses the canonical layout; `ide_logic_test.cjs`
-gates it, 6.1 item 1), so cart authors meet it before the gate does.
+shipped carts (every sprite block in `console/carts/*.ember` uses the canonical layout; `ide_sprite_test.cjs`
+gates it, 6.1 item 1), so cart authors meet it before the gate does. C2 2.13.3's list of single-step edit kinds
+gains `sprite` and `sprite-new` (a plan text change only: `editor.js` has no kind list).
 
 **Surfaces this plan relies on** (pinned here with their signatures as they are in `web/console/` today, so an
 implementer who reads only the plans finds them, and C2 integration cannot rename them silently). S1 step 0 (7)
@@ -660,12 +668,17 @@ checks each one exists before writing anything; a missing or renamed one stops S
 | `ext.reveal(off)`, `ext.caretRect(off) -> { x, y, h }` | scroll an offset into view; view coordinates (scrolled), using the per-frame metrics during a caret frame | 2.7, 3.1 |
 | `ext.metrics() -> { sx, sy, cw, ch }` | scroll offsets and client size, read once per caret frame (live values outside one) | 2.7 chip placement |
 | `ext.layer` | a part layer in content coordinates that scrolls with the text (z-index 3 above `.ed-in`) | 2.7 chip |
+| `ext.view` | the editor's view element; the panel's fallback parent when `.editor-wrap` is missing | 2.7 (wave 0 `ide_sprite_ui.js` uses it) |
 | `ext.undo()`, `ext.redo()`, `ext.canUndo()`, `ext.canRedo()` | step the whole history; `undo`/`redo` emit `edit` with kind `undo` or `redo` | 3.6 |
 | `ext.on(type, fn, prio)` | types `edit` `{ at, del, ins, kind }`, `caret` `{ start, end }`, `scroll`, `blur`, `keydown`, `beforeinput`, `buffer`; `buffer` (no payload) is emitted by `setBuffer` and `replaceAll`: cart switch, Revert, restore | 2.7, 3.6 |
 | `EP.Sym.scan(text) -> [{ k, s, e, t }]` | kinds `id num str p ann`; comments skipped; a raw string is one `str` token (an unterminated `r"""` ends at its line end); `t` is `''` for `str`; `->` and `::` are single `p` tokens | 2.2, 2.5 |
 | `EP.Sym.index(text)`, `EP.Sym.indexFor(text)` | `{ syms, byName: Map, bodies, toks, starts, text }`; `indexFor` memoises the last text. A fn sym has `{ kind: 'fn', name, line, anns, body: [s, e] }` (`anns` like `'@on_reload'`); a const sym has `value`, its initializer text cut to 60 characters | 2.2, 2.5, 2.7 |
 | `EP.Sym.fnAt(idx, off) -> fn sym \| null` | the top-level fn whose body has `body[0] < off <= body[1]` | 2.5, 2.7 |
 | `EP.Sym.lineOf(starts, off) -> line` | 0-based line by binary search | 2.7 |
+
+The ext object has also gained `marks`, `offAt`, `topInset`, `bottomInset`, `cardShown`, `cardRect`, `rebubble`,
+`navigated`, `indent`, `holdCompile`, `traceBegin` and `traceEnd`; `metrics()` returns `oh` as well, and
+`reveal(off, end)` takes an end. This plan relies on none of them except `holdCompile` (contingency 9.3).
 
 New `opts` members (C2 2.13.2 `EP.IDE` row):
 
@@ -680,11 +693,10 @@ compileNow()  -> void                              // the same as cb.onCompileNo
 loadSpriteUI() -> Promise<void>                    // memoised loadScript('ide_sprite_ui.js')
 ```
 
-The new script order (the C2 2.13.1 delta) is: `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`,
-`editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `app.js`. The lazy files
-are `ide_md.js`, `ide_docs_data.js` and `ide_sprite_ui.js`. If C2 landed without one of its files (C2 8.E.8 allows
-cutting F8 and E3; F7 is required), `ide_sprite.js` still goes after the last `ide_*.js` tag, and the lazy list
-names only the files that exist.
+The landed script order is: `display.js`, `display_presets.js`, `render.js`, `audio.js`, `ide_lex.js`,
+`ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, **`ide_sprite.js`**,
+`saves.js`, `app.js`. The rule stays "after the last `ide_*.js` tag", which now means before `saves.js`. The lazy
+files are `ide_md.js`, `ide_docs_data.js`, `ide_sprite_ui.js` (and, later, the two files of plan_MUSIC_KIT).
 
 ### 2.9 Keys
 
@@ -697,8 +709,8 @@ names only the files that exist.
 - browser menu accelerators (Firefox uses Alt+F E V S B T H; Chrome uses Alt+F, Alt+E, Alt+D). Ctrl+Shift+P is
   avoided because Firefox uses it for a private window.
 
-On macOS, Option+P would type a character; the handler consumes the key. The toolbar button carries
-`aria-keyshortcuts="Alt+P"`.
+On macOS, Option+P would type a character; the handler consumes the key. Alt+P is ignored while
+`ev.isComposing` (an IME composition is in progress). The toolbar button carries `aria-keyshortcuts="Alt+P"`.
 
 **Panel keys.** These are handled only by the panel's own `keydown` listeners: never document-level, never on
 the textarea. A handled key gets `preventDefault()` and `stopPropagation()`. The game keys stay off, because
@@ -747,8 +759,8 @@ The New form leaves Enter to the browser and handles only Esc:
   `preventDefault()` and `stopPropagation()`. It runs before the panel's handler, because the form is inside
   the panel. Esc in the footer's W or H input follows the Esc row above.
 
-Docs > Keys (C2 2.13.5 `#docsKeys`, static markup that exists even when C2 F8 is cut) gains a "Sprite editor"
-table with these rows plus Alt+P. The keymap card stays as C2 2.13.5 pins it.
+Docs > Keys (C2 2.13.5 `#docsKeys`) gains a "Sprite editor" table with these rows plus Alt+P. The rows go in
+`#docsKeysTable` inside `#docsKeys`. The keymap card stays as C2 2.13.5 pins it.
 
 ### 2.10 DOM, CSS and theme
 
@@ -775,11 +787,21 @@ div.ide-spr [role=dialog] [aria-label="Sprite editor"]      always a child of .e
 - **One parent.** The panel is always a child of `.editor-wrap` and never moves. Only the media query of
   `console.css` switches the layout, so crossing the 600 px breakpoint while the panel is open (a rotation, a
   window resize) just restyles it: no DOM move and no reopen, and focus stays in the panel.
-- Desktop and tablet (>= 600 px): `.ide-spr { position: absolute; inset: 0; z-index: 7 }`. It sits over the
-  editor only (above the C2 popup at 6), so the console and the status bar stay visible.
+- Desktop and tablet (>= 600 px): `.ide-spr { position: absolute; inset: 0; z-index: 8 }`. It sits over the
+  editor only, so the console and the status bar stay visible. The panel is above the go-to picker (`.ide-pick`)
+  and the find bar (`.ide-find`), which are both at 7 inside `.ed`.
 - Phone (< 600 px): `@media (max-width: 599px) { .ide-spr { position: fixed; inset: 0; z-index: 45 } }`, above
   the C2 phone strip and the keymap card (40), with `overscroll-behavior: contain`. Tool and palette rows wrap
-  or scroll horizontally, and every target is at least 44x44 px.
+  or scroll horizontally, and every target is at least 44x44 px. The display build's Screen popover (`.pop`, 20)
+  opens above the desktop panel, which is fine.
+- Wave 0's UI test check `CSS_SRC.indexOf('z-index: 45') >= 0 && CSS_SRC.indexOf('z-index: 7') >= 0` (line 42)
+  would, once it reads `console.css`, also match `.ide-pick` and `.ide-find` (`console.css:576`, `:591`) and prove
+  nothing. S1.3 turns it into two checks on rule blocks: the `.ide-spr {` rule of the sprite block holds
+  `z-index: 8`, and the `.ide-spr {` rule inside its `@media (max-width: 599px)` block holds `position: fixed`
+  and `z-index: 45` (wave 0's line 129). The `.editor-wrap { position: relative }` check (line 43) also runs on
+  the slice, since `console.css` has other `.editor-wrap` rules (lines 173, 176, 366).
+- Swatches and the 1x/4x previews show the raw palette (the screen's "Off" look at backlight 100), not the
+  Screen look; the guide says so in one line.
 - This works only while no ancestor of `.editor-wrap` (`.work-col`, `main.grid`, `.page`, `body`) and not
   `.editor-wrap` itself sets any property that creates a containing block for fixed elements or a stacking
   context. Examples: `transform`, `filter`, `backdrop-filter`, `perspective`, `contain`, `container-type`,
@@ -1031,17 +1053,21 @@ text.
 
 | Measure | Budget | How measured |
 |---|---|---|
-| Hook work per caret move (fast reject + memo or `findAt` + chip placement; never an index) | the hook alone <= 0.05 ms average and <= 0.1 ms p95 on HOMEFIRE; together with the other parts, the combined `stats().featMs` per caret move stays within C2 2.14's 0.2 ms row | the hook timed alone with `performance.now()` around its handler (bench), the combined value from `stats().featMs`, with the caret walking through sprite blocks and code; node timing of `findAt` in `ide_logic_test.cjs` (information; the reviewer measured windowed calls at p95 0.13 ms on LAST EMBER on a loaded machine before the 2.2 tightening, which is why the memo exists) |
+| Hook work per caret move (fast reject + memo or `findAt` + chip placement; never an index) | the hook alone <= 0.05 ms average and <= 0.1 ms p95 on HOMEFIRE; together with the other parts, the combined `stats().featMs` per caret move stays within C2 2.14's 0.2 ms row | the hook timed alone with `performance.now()` around its handler (bench), the combined value from `stats().featMs`, with the caret walking through sprite blocks and code; node timing of `findAt` in `ide_sprite_test.cjs` (information; the reviewer measured windowed calls at p95 0.13 ms on LAST EMBER on a loaded machine before the 2.2 tightening, which is why the memo exists) |
 | Boot | `ide_sprite.js` parse and register <= 2 ms; no DOM built (the chip is created the first time it shows, 2.7); `ide_sprite_ui.js` not requested | the network list; `performance.now()` around the script |
 | First open | <= 60 ms from the lazy script's `onload` to the first painted canvas; later opens <= 15 ms. Neither includes `describe`, which runs after the paint (3.1) | `EP.SpriteUI.stats().openMs` |
 | `describe` after the first paint (index + `scanAll` over `idx.toks` + `litBytes`) | <= 25 ms p95 on HOMEFIRE, never on an input path (a timer after paint, or 300 ms after the last foreign edit) | `stats().describeMs`; node timing (information) |
-| New form open (index + `scanAll` + `okAfter` per option + reachability) | <= 30 ms p95 on HOMEFIRE (the line test measured 24 ms for all 4,740 lines; the form runs it for the caret line and for each block's anchor line, 56 lines on HOMEFIRE) | `stats().formMs` |
+| New form open (index + `scanAll` + `okAfter` per option + reachability) | <= 30 ms p95 on HOMEFIRE (the line test measured 24 ms for all 5,343 lines (58 anchors); the form runs it for the caret line and for each block's anchor line, 56 lines on HOMEFIRE) | `stats().formMs` |
 | Pointer move while drawing | <= 2 ms p95 per event (paint + dirty-cell redraw), 32x32 at zoom 20; a full redraw <= 4 ms | `stats().drawMs`, bench S6 |
 | Commit (serialize + `ext.apply` + `ext.flush`; the 2.4 checks use the cached `info`, never an index) | <= 4 ms p95 on HOMEFIRE, editor increment as in C2 2.14 | `stats().writeMs`, bench S6 |
 | Re-sync after an edit (`findAt` window + parse + `lineOf`; no index) | <= 1 ms, timed after the `ext.flush()` it calls (the flush is the editor's highlight, budgeted by C2 2.14) | `stats().syncMs` |
 | `scanAll` | <= 5 ms on HOMEFIRE (measured 2.2-3.6 ms in the prototype) | node timing |
 | Typing elsewhere | no change to any C2 2.14 row | the C2 bench S1-S5 re-run |
 | Phone (375 px, Chromium mobile preset) | every row within 2x of desktop | bench at 375 px |
+
+Bench S6 and the budgets are measured on a quiet machine in S1.5. If the New-form p95 is still over 30 ms there,
+the numbers go in the results and the form keeps working (it is not on an input path); the user is not asked.
+Bench S6 runs headless (6.3), not in the Browser pane.
 
 Bench S6 (added to `web/console/dev/ide_bench.html`, dev only) works like this:
 
@@ -1062,15 +1088,19 @@ All of these are touched only in wave S1 (7), after C2 has landed.
 | `web/console/ide_sprite.js` | new (eager) | `EP.Sprite` (2.6) and the hook part (2.7) |
 | `web/console/ide_sprite_ui.js` | new (lazy) | `EP.SpriteUI` (2.7, 3) |
 | `web/console/ide_history.js` | changed | `h.peek(redo)` (2.8) |
-| `web/console/editor.js` | changed | `ext.peek(redo)`; the kind list comment (2.8) |
+| `web/console/editor.js` | changed | `ext.peek(redo)` (2.8) |
 | `web/console/app.js` | changed | the four `opts` members; the lazy `loadScript` literal (2.8) |
 | `web/console/index.html` | changed | the script tag, `#btnSprite`, the `#docsKeys` rows (2.8, 2.9) |
 | `web/console/console.css` | changed | 2.10 |
 | `web/console/README.md` | changed | the script lists, the lazy file |
 | `web/console/dev/ide_bench.html` | changed (dev only) | bench S6 (4) |
-| `console/tests/ide_logic_test.cjs` | changed | the LOAD list and the `sprite` sections (6.1, 6.2) |
-| `docs/guide/40-console/00-ember-pocket.md` | changed | in section 4 (Sprites), a part "Drawing sprites with the pixel editor": open it, tools, keys, the text stays the source, new-sprite placement, the `@on_reload` rule, and the canonical layout that carts in `console/carts/` must keep (2.1) |
-| `web/console/ide_docs_data.js` | regenerated, **only if C2 F8 landed** (the file and `tools/embed_console_docs.cjs` exist) | `node tools/embed_console_docs.cjs` after the guide edit (C2 2.13.7). If F8 was cut, the guide part is still written and nothing is regenerated |
+| `console/tests/ide_sprite_test.cjs` | new | 6.1 and 6.2 (pure, and per module), with the peek tests |
+| `console/tests/ide_sprite_ui_test.cjs` | new | the panel against a fake DOM; its static CSS checks read the sprite block of `console.css` (2.8, 2.10) |
+| `console/tests/sprite_fake_dom.cjs` | new | wave 0's `fake_dom.cjs`, renamed so it cannot collide with the music panel's |
+| `tools/page_check/sprite_check.mjs` | new | the real-page checks of 6.3 |
+| `tools/check_console_web.sh` | changed | two gate lines (below) |
+| `docs/guide/40-console/00-ember-pocket.md` | changed | in section 4 (Sprites), a part "Drawing sprites with the pixel editor": open it, tools, keys, the text stays the source, new-sprite placement, the `@on_reload` rule, and the canonical layout that carts in `console/carts/` must keep (2.1); one line that swatches show the raw palette |
+| `web/console/ide_docs_data.js` | regenerated | `node tools/embed_console_docs.cjs` after the guide edit (C2 2.13.7) |
 | `docs/planning/plan_RETRO_CONSOLE.md`, `docs/planning/plan_CART2_LIFESIM.md` | changed by I only | the deltas of 2.8 and 2.9 (script order, `opts`, `ext.peek`, kinds `sprite` and `sprite-new`, the pinned surfaces table, keys), and the 2.1 rule for shipped carts in RC 2.6 and C2 4.G.6 |
 
 **Not touched:**
@@ -1078,9 +1108,23 @@ All of these are touched only in wave S1 (7), after C2 has landed.
 - `console/core/*`, `src/`, the generated modules `web/console/ember_console*.js` and `console/web_module_inputs.txt`;
 - `render.js`, `audio.js`, `ide_lex.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_md.js`;
 - `dev/mock_console.js` (it already implements `ec_palette_rgba`);
-- every cart; `.github/workflows/*`; `tools/check_console_web.sh` (its C2 gates are glob-based and will run
-  `ide_logic_test.cjs` once C2 4.E.12 lands; today the script runs only the ABI test, which is one reason S1
-  waits for C2); `tools/build_console_web.sh`.
+- every cart; `.github/workflows/*`; `console/tests/ide_logic_test.cjs` (its LOAD list keeps ending at
+  `ide_md.js`; the sprite sections stay in standalone files, which leaves it to the music core's one special
+  call); `tools/build_console_web.sh`.
+
+`tools/check_console_web.sh` is changed (listed above): two gate lines, stacked where the display build added
+`display_lut_test` (before the module checks), each grepping for its `PASS` line and printing its elapsed seconds
+(the S1.2 and S1.3 commit messages quote them under node 20; the whole script stays within the 6-minute budget of
+`docs/planning/plan_PHASE2.md`):
+
+- `node console/tests/ide_sprite_test.cjs "$ROOT" <both modules>`;
+- `node console/tests/ide_sprite_ui_test.cjs "$ROOT"`.
+
+Any time row in them prints a number and a `WARNING:` line, never a failure (CI runs this script). The script
+already runs the static gates, embed `--check`, `ide_logic_test`, `saves_logic_test`, the module stamp and
+`console_abi_test`. Running the existing editor checks with the sprite part registered is not pinned: the 5,890
+checks of `ide_logic_test.cjs` do not load `ide_sprite.js` and its `attach` passes none of the new `opts`;
+`sprite_check.mjs` covers the real page with both loaded.
 
 If S finds it needs one of these, it stops and reports.
 
@@ -1088,11 +1132,11 @@ If S finds it needs one of these, it stops and reports.
 
 ## 6. Test plan
 
-### 6.1 Node, pure (`console/tests/ide_logic_test.cjs`, new section `sprite`)
+### 6.1 Node, pure (`console/tests/ide_sprite_test.cjs`)
 
-The LOAD list gains `ide_sprite.js` and `ide_sprite_ui.js` after the last `ide_*.js` file it already loads
-(`ide_find.js` when C2 F7 landed as planned). The vm context still has no DOM.
-The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.IDE.parts` contains `sprite`.
+`ide_sprite_test.cjs` loads the page files in page order (`ide_lex.js` ... `ide_find.js`, `ide_sprite.js`,
+`ide_sprite_ui.js`; wave 0 omits `ide_md.js`, which registers no part). The vm context still has no DOM.
+The test checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.IDE.parts` contains `sprite`.
 
 1. **Round trip on every block of every shipped cart.**
    - It reads `console/carts/*.ember`; no block counts are hard-coded.
@@ -1122,7 +1166,10 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
    - Fixtures that return null: `// sprite(r"""..""", 0);`, `trace(r"""ab""");`, `x.sprite(r"""..""", 0);`,
      `sprite("..", 0);`, an unterminated `sprite(r"""` followed by rows, a block inside `/* ... */`,
      `load_sprites();`, `fn load_sprites() {`, `card_sprite(r"""..""", 0);`, `zsprite(r"""..""", 0);`, and a comment `// sprite(` more than
-     2 lines above the next `r"""` (null, and no window is built).
+     2 lines above the next `r"""` (null, and no window is built). Wave 0's test lacks the `zsprite(...)` fixture;
+     S1.2 adds it to `ide_sprite_test.cjs` (no chip, no `scanAll` block).
+   - Depth maps (`zsprite`, natives 33-39) use the same digit rows but are not edited by this panel; editing them
+     is a later question for the user (11).
    - Layout fixtures, each checked with the equivalence above at every offset:
      - the id on its own line (`""",` then `S_X);`): found on the closer line, null on the id line;
      - a closer sharing its line with the next opener (`""", 1); sprite(r"""`): each block found at its own
@@ -1196,7 +1243,7 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
     - `padRows` returns `null` for a body that parses, for a body that `rowsLoose` refuses, and for a body that
       fails with any other message (bad char, empty, too tall), so no repair is offered and nothing is written.
 
-### 6.2 Node, per module (the `module checks` part of `ide_logic_test.cjs`, both committed modules)
+### 6.2 Node, per module (the per-module part of `ide_sprite_test.cjs`, both committed modules)
 
 1. **Device parity.** For every block of every shipped cart plus 300 seeded fuzz bodies (uppercase, tabs, spaces
    inside rows, CR, blank rows, ragged, bad characters, 33 wide, 33 tall), build a probe cart that calls
@@ -1213,7 +1260,7 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
    error records, and three ticks must run without a trap.
    - LAST EMBER and HELLO run on both modules; HOMEFIRE runs on the wasm EH module only (time).
    - The prototype run took about 5 s (wasm EH) and 16 s (JS) for LAST EMBER plus HELLO, and 23 s for every
-     10th HOMEFIRE line plus its 55 anchors.
+     10th HOMEFIRE line plus its 58 anchors.
    - The test prints the number of lines accepted and refused per cart, so a future tightening that refuses
      far more lines shows up.
    - The 6.1 item 7 shape fixtures also run here, on both modules, comparing the verdict with the compile
@@ -1221,7 +1268,21 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
 3. **Lines match the native.** 200 random `line()` calls inside 32x32, drawn by the `line` native into the
    framebuffer, light the same pixels as `EP.Sprite.line`.
 
-### 6.3 Browser checks (integration; the Browser pane on `python3 -m http.server 8766 -d web/console`, run in the background from `REPO/`)
+### 6.3 Real-page checks (headless Chrome over CDP, `tools/page_check/sprite_check.mjs`)
+
+A script on the display build's `page_check.mjs` pattern drives the real page in a headless shell (the `HS`
+environment variable). It starts its own node `http` static server on HTTP port 9551 and the shell with CDP port
+9553 (overridable with `PORT` and `DBG`; in `page_check.mjs` 9541 is likewise the HTTP server and 9543 Chrome's
+CDP port), keeps the shell's profile in its own `OUT/.profile`, and runs every check twice: on `index.html` (the
+main wasm EH module) and on `index.html#js` (the wasm2js fallback, which the display build's own check never
+loads). Landing runs are made by the orchestrator one at a time; a worker pre-running it uses its own port pair
+and `OUT` (`docs/planning/plan_PHASE2.md` section 4). Never ports 8765-8768, never the user's browser or Browser
+pane.
+
+Each item below is a scripted check where it can be (open and close paths, drawing as synthetic Pointer Events,
+undo grouping, hot swap status, focus return, 375 px layout and `scrollWidth`, themes, console errors, bench S6).
+Items that need eyes or a real pointer (pen pressure, pinch feel, colour judgement) are listed as "for the user,
+in their own Browser pane, when they choose".
 
 - [ ] **Opening and closing.** The chip appears only inside a block; the chip, Alt+P and `#btnSprite` all open
       it, as does New with the caret outside a block. Esc, Close, a cart switch and Revert all close it, and
@@ -1263,6 +1324,10 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
   - [ ] The **Edit pixels** chip is never visible while the panel is open.
 - [ ] **Themes.** Dark, light and both `data-theme` overrides: every control uses tokens, focus rings are
       visible, and the checker is distinct from palette 5, 6 and 7.
+- [ ] **The quality ladder.** After 40 strokes on the largest HOMEFIRE sprite, `EP.App.renderer().ladder` is
+      unchanged (the display build exposes the renderer).
+- [ ] **The toolbar.** Screenshots of the toolbar at 980, 1100, 1272 px and 375 px with `#btnSprite` added, saved
+      for the user (decision U1 in 13), never judged by the script.
 - [ ] **Bench and console.** Bench S6 is within 4. No console errors. The C2 E browser checks still pass for
       typing, undo and find.
 - [ ] **Read-only.** The `#mock` page before a cart loads, or the no-console fallback, opens the panel with
@@ -1274,9 +1339,18 @@ The section checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.I
 
 | Wave | When | Who | Content |
 |---|---|---|---|
-| S0 | now (scratch only, `SW/`) | S | `ide_sprite.js` engine and its node tests against **copies** of the carts and modules (start from the evidence prototype `proto.cjs`, but rewrite cleanly); a scratch dev page that loads copies of the page files plus the UI prototype, for local Chromium trials if a browser is assigned to S; no repo writes |
-| S1 | after C2 E (step EZ) and C2 integration (section 6) have landed, including the real HOMEFIRE; the user has OK'd the start | S, sequential, in this order | 0. Check that every surface of the 2.8 "Surfaces this plan relies on" table exists, plus `console/tests/ide_logic_test.cjs`, `#docsKeys`, `#btnUndo`/`#btnRedo` and the C2 gates in `tools/check_console_web.sh`, and that neither `.editor-wrap` nor any ancestor of it sets a property that creates a containing block for fixed elements or a stacking context, using the 2.10 rule and property list. Note whether C2 F8 landed (`web/console/ide_md.js`, `ide_docs_data.js`, `tools/embed_console_docs.cjs`) and whether `#btnGoto` exists. A missing required item stops S1 and is reported. 1. `h.peek` + `ext.peek` + their tests; 2. `ide_sprite.js` + the script tag + `#btnSprite` + app.js `opts` + chip CSS; 3. `ide_sprite_ui.js` + panel CSS; 4. the `ide_logic_test.cjs` sections; 5. the guide part, README, Docs > Keys, and, only if F8 landed, `node tools/embed_console_docs.cjs`; 6. bench S6. After each step: `bash tools/check_console_web.sh .` |
-| S2 | after S1 | I | the browser checks of 6.3; the RC and C2 deltas (2.8, 2.9) and the 2.1 rule for shipped carts written into those plans; a results section appended here; Pages and artifact publish only if the user asks. The artifact must include the lazy `ide_sprite_ui.js`, which `index.html` does not name |
+| S0 | start of the sprite track | S | one docs commit: this delta into the plan (`docs/planning/plan_PHASE2.md`, commit S0) |
+| S1 step 0 | before S1.1 | S | check that every surface of the 2.8 "Surfaces this plan relies on" table exists, plus `#docsKeys`, `#btnUndo`/`#btnRedo` and `#btnGoto`, and that neither `.editor-wrap` nor any ancestor of it sets a property that creates a containing block for fixed elements or a stacking context (the 2.10 rule and property list). They all pass at `69974e9` and on the display build. A missing required item stops S1 and is reported |
+| S1.1 | after S0 | S | the `h.peek` and `ext.peek` patches re-cut on the landed files, and their tests |
+| S1.2 | after S1.1 | S | `ide_sprite.js` + the script tag + `#btnSprite` + app.js `opts` and `palette()` + memoised `loadSpriteUI` + chip CSS + `ide_sprite_test.cjs` and its gate line |
+| S1.3 | after S1.2 | S | `ide_sprite_ui.js` + panel CSS + `ide_sprite_ui_test.cjs` + `sprite_fake_dom.cjs` + its gate line + `sprite_check.mjs` |
+| S1.4 | after S1.3 and the music core commit | S | the guide part + the README pass + Docs > Keys + `node tools/embed_console_docs.cjs` |
+| S1.5 | after S1.4 | S | bench S6 and the budget numbers (4), on a quiet machine |
+| S2 | after S1 | I | the real-page checks of 6.3; the RC and C2 deltas (2.8, 2.9) and the 2.1 rule for shipped carts written into those plans; a results section appended here; Pages and artifact publish only if the user asks. The artifact must include the lazy `ide_sprite_ui.js`, which `index.html` does not name |
+
+Each S1 step ends in a small local commit (the commit rule at the top). After each step the common gates of
+`docs/planning/plan_PHASE2.md` run: both node versions, embed `--check`, and the page checks for steps that touch
+`app.js`, `index.html` or `console.css`.
 
 No module rebuild, no `console/web_module_inputs.txt` change, no golden change: the console core and the carts
 are untouched.
@@ -1288,6 +1362,7 @@ are untouched.
 | Risk | Mitigation |
 |---|---|
 | Collisions with C2's in-flight edits to the same page files | the start condition; S1 is one sequential agent |
+| The display build and the music core edit the same page files | one writer per shared file at a time; S1 is written on the rebased files (`docs/planning/plan_PHASE2.md`) |
 | A panel undo silently undoes hidden code edits | own-step rule through `ext.peek` (3.6); toolbar Undo unchanged |
 | Writes reformat or re-indent text the user did not touch | the canonical layout keeps each block's own indents; reformatting happens only on a real change of a non-canonical block; tests 6.1 items 1, 2, 4 |
 | The panel's parser disagrees with the device | 6.2 item 1 parity gate on both modules (prototype: 370 of 370; reviewer: 475 of 475) |
@@ -1296,7 +1371,7 @@ are untouched.
 | The symbol index (4-17 ms on HOMEFIRE) lands on an input path | it runs only after the first paint, at idle after foreign edits, and when the New form opens; own writes update `info` by exact deltas (2.7, 3.6); budgets in 4 |
 | A compile in the middle of a drag stalls drawing (HOMEFIRE on wasm2js about 100-350 ms) | strokes join samples with `line()`, so no pixels are lost; contingency 9.3 |
 | Long painting sessions push old code steps out of the 1,000-step history (C2 F2 caps) | one step per operation, minimal diffs; documented in the guide |
-| HOMEFIRE near its limits (the work copy was 159,128 bytes at 09:04 on 2026-12-08 against its 160,000-byte self-cap, and CART2 wave 1 is still editing it; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
+| HOMEFIRE near its limits (182,028 of its 190,000-byte limit (CART2 2.12) at `69974e9`; the music step after the tools may add about 1.2 KB; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
 | The scratch HOMEFIRE generator (`gen_sprites2.py`) would overwrite hand edits if re-run | after HOMEFIRE lands the repo cart is the truth; G is told in the S2 results |
 | Alt+P clashes on some browser or layout | consumed only inside the textarea; contingency 9.1 |
 | Phone gestures (draw vs pan vs pick) misfire | snapshot cancel on a second pointer or a long press; tested in 6.3 |
@@ -1346,12 +1421,12 @@ the tests of 6.1 (except item 12 when cut 5 is taken) and 6.2.
 
 ## 10. Done when
 
-- [ ] `bash tools/check_console_web.sh .` exits 0 with both committed modules, `ide_logic_test: PASS` included
-      (all of 6.1 and 6.2).
+- [ ] `bash tools/check_console_web.sh .` exits 0 under node 26.5.0 and 20.18.1, with `ide_sprite_test: PASS`,
+      `ide_sprite_ui_test: PASS` and `ide_logic_test: PASS` (the first covers all of 6.1 and 6.2).
 - [ ] 6.1 item 1 holds on every block of LAST EMBER, HELLO and the real HOMEFIRE; 6.2 item 1 agrees on every
       body on both modules.
-- [ ] Every 6.3 browser check passes. Without a browser tool, each one is reported as **deferred to
-      integration**.
+- [ ] `HS=<headless shell> OUT=<own folder> node tools/page_check/sprite_check.mjs .` passes on both modules (the
+      page and `index.html#js`; HTTP 9551, CDP 9553), and the display build's `page_check.mjs` still passes.
 - [ ] The budgets of 4 are met; the numbers are written into the S2 results.
 - [ ] Both C2 1.4 private-name commands print nothing for the files of section 5 (run by hand).
 - [ ] No commercial console, fantasy console, game or tool name appears in `web/console/ide_sprite.js`,
@@ -1360,9 +1435,8 @@ the tests of 6.1 (except item 12 when cut 5 is taken) and 6.2.
       nothing.
 - [ ] Every file written is ASCII (the RC 4.B.13 `tr` check).
 - [ ] `git status` shows only the section 5 files changed by S.
-- [ ] The guide part exists, and Docs > Keys lists 2.9. If C2 F8 landed, `ide_docs_data.js` is fresh
-      (`node tools/embed_console_docs.cjs --check` exits 0); if F8 was cut, this item is reported as not
-      applicable.
+- [ ] The guide part exists, and Docs > Keys lists 2.9. `ide_docs_data.js` is fresh
+      (`node tools/embed_console_docs.cjs --check` exits 0).
 
 ---
 
@@ -1432,9 +1506,16 @@ Each row has a recommended default; S1 proceeds on the defaults unless the user 
 | 3 | Open shortcut | Alt+P | no shortcut (chip and toolbar button only) |
 | 4 | New-sprite id | numeric literal, lowest free id | also insert a named `const S_<NAME>` at the top of the cart |
 | 5 | Sprite sheet view (11) | later | in this build (adds about one day of UI work and the tests of 11) |
-| 6 | Start | after C2 lands (required by the shared files) | none: starting earlier would collide with C2's group E |
+| 6 | Start | after the display build landed (it has: natives 40 and 41 on this branch); the music core lands mid-track at a hand-over | none: starting earlier would collide with the display build's edits to the shared files |
 | 7 | Where New puts a sprite by default | "with the other sprites": after the last sprite in the function that loads the most sprites, so the new art hot-swaps like the rest. When New is pressed on an open sprite, "after this sprite". "At the caret" is offered whenever the caret's line is a safe spot | "at the caret" by default (the earlier draft), with "with the other sprites" as the alternative |
 | 8 | The panel's Undo right after New | disabled; the code editor's Undo (toolbar or Ctrl/Cmd+Z) removes the new sprite, and the panel closes | enabled: the panel's Undo removes the new sprite and closes the panel |
+
+**U1 (open, phase 2): toolbar wrapping with the new Sprite button.** The display build already widens the toolbar
+("Screen: Soft LCD" is 16 characters), and `#btnSprite` adds one more button, so the toolbar wraps more between
+980 and 1,272 px and on phones. Default: ship the button as pinned (after `#btnGoto`) and show the user the S1.3
+screenshots at four widths (6.3). If they dislike the wrap, render two or three fixes on their real layout (for
+example a shorter Screen label, the Sprite button folded into the code chip only, or Find/Go to/Sprite grouped
+behind one control) and let them pick by eye.
 
 ---
 
@@ -1526,3 +1607,33 @@ deliberately refuses some lines that would compile; 6.1 item 7 lists them as exp
   action label says so (2.6, 3.1).
 - S1 step 0 (section 7) now uses the full 2.10 rule: `.editor-wrap` itself and its ancestors, and containing
   blocks for fixed elements.
+
+**Phase 2 delta (2026-12-09).** The edits of `sprite_editor_delta.md`, one line each, with the row of the phase 2
+tools map that raised it. The display build has landed on the branch, so S1 starts on its text.
+
+- E1: status line names this revision (no map row).
+- E2 (S-25): commit rule; node 26.5.0 and 20.18.1; python with `-I`.
+- E3 (no map row): start condition; the display build landed; the music core hand-over.
+- E4 (S-23): HOMEFIRE figures at `69974e9`; two new measured rows.
+- E5 (no map row): the music natives land between S1.3 and S1.4.
+- E6 (S-19): the F8 condition dropped from 1.2.
+- E7 (S-23, W-S6): 190,000-byte limit; file sizes 41 KB and 60 KB.
+- E8 (W-S7): test hooks are not API; Alt+P is ignored while composing.
+- E9 (S-10, S-11): no kind list in `editor.js`; `editor.diff` re-cut at S1.1.
+- E10 (S-4 to S-7, M-7): memoised `loadSpriteUI`; new `palette()`; the dev shim is not shipped.
+- E11 (S-1, D-S2): the landed script order.
+- E12 (W-S1): the sprite CSS is inlined into `console.css` between two fence comments.
+- E13 (S-20): one README pass in S1.4.
+- E14 (S-12): `ext.view` joins the surfaces table; the other new ext members.
+- E15 (S-3): the Keys rows go in `#docsKeysTable`.
+- E16 (S-13): `.ide-spr` at z-index 8; two rule-block checks in the UI test; swatches show the raw palette.
+- E17 (S-23): 5,343 lines and 58 anchors; budgets measured on a quiet machine in S1.5.
+- E18 (S-11, S-18, S-19, W-S2, W-S3): file table; the standalone test files; the two gate lines.
+- E19 (S-24, D-S1, D-S7): real-page checks, headless over CDP, both modules; ladder and toolbar checks.
+- E20 (S-17): the LOAD list moves to `ide_sprite_test.cjs`.
+- E21 (S-27): the `zsprite` null fixture; depth maps are not edited.
+- E22 (S-23, D-S8): the per-module part lives in `ide_sprite_test.cjs`; 58 anchors.
+- E23 (S-26): waves S0 to S2 as phase 2 commits; step 0 passes.
+- E24 (S-23): the HOMEFIRE risk row; a new risk row for shared page files.
+- E25 (no map row): done-when items for the new gates and checks.
+- E26 (no map row): decision 6 updated; open item U1.
