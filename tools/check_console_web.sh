@@ -59,6 +59,10 @@ t0=$SECONDS
 node "$ROOT/console/tests/ide_sprite_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_sprite.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test failed"; rc=1; }
 grep -q '^ide_sprite_test: PASS$' "$LOGDIR/ide_sprite.log" || { tail -20 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test printed no PASS line"; rc=1; }
 echo "ide_sprite_test: $((SECONDS - t0)) s"
+t0=$SECONDS
+node "$ROOT/console/tests/ide_sprite_ui_test.cjs" "$ROOT" > "$LOGDIR/ide_sprite_ui.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test failed"; rc=1; }
+grep -q '^ide_sprite_ui_test: PASS$' "$LOGDIR/ide_sprite_ui.log" || { tail -20 "$LOGDIR/ide_sprite_ui.log"; echo "::error::ide_sprite_ui_test printed no PASS line"; rc=1; }
+echo "ide_sprite_ui_test: $((SECONDS - t0)) s"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
