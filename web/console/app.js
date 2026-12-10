@@ -748,6 +748,7 @@
   function compiledSizeText() {
     return stat(14).toLocaleString('en-US') + ' ops, ' + stat(15).toLocaleString('en-US') + ' literal bytes';
   }
+  function compiledSizeLogSuffix() { return stat(14) > 0 ? ' ' + MID + ' ' + compiledSizeText() : ''; }
   function showCompiledSize() {
     const ops = stat(14);
     el.compiledSize.hidden = ops <= 0;
@@ -789,10 +790,10 @@
     }
     if (r.rc === 0) {
       setStatus(['restarted ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms']);
-      addLog('compiled ' + MID + ' build #' + id + ' ' + MID + ' ' + (mode === 'boot' ? 'loaded' : 'restarted') + ' ' + MID + ' ' + ms + ' ms ' + MID + ' ' + compiledSizeText(), 'ok');
+      addLog('compiled ' + MID + ' build #' + id + ' ' + MID + ' ' + (mode === 'boot' ? 'loaded' : 'restarted') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
     } else {
       const k = stat(7), a = stat(8), rs = stat(9);
-      addLog('hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' kept ' + k + (a > 0 ? ', new ' + a : '') + (rs > 0 ? ', reset ' + rs : '') + ' ' + MID + ' ' + ms + ' ms ' + MID + ' ' + compiledSizeText(), 'ok');
+      addLog('hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' kept ' + k + (a > 0 ? ', new ' + a : '') + (rs > 0 ? ', reset ' + rs : '') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
       const parts = ['hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms ' + MID + ' kept ' + k];
       if (a > 0) parts.push(' ' + MID + ' new ' + a);
       if (rs > 0) {

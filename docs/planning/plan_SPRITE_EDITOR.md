@@ -60,8 +60,8 @@ so treat ms as +-2x):
 | New-form open on HOMEFIRE (loaded machine) | p95 27, 44 and 61 ms in three runs (medians 7-13 ms); `describe` p95 4.6-19.5 ms; re-measured on a quiet machine in S1.5 |
 | Literal cap | `src/thin_lower.cpp` (F78): a function fails when its summed literal buffers exceed `MAX_STR_DECRYPT_BYTES` = 32,768 (the test is `>`, so exactly 32,768 compiles). Reviewer: 32,767 bytes of raw sprite bodies compiled, 32,777 failed, and the reported total equals the summed body lengths |
 
-**HOMEFIRE.** The cart is `console/carts/homefire.ember` at `69974e9`: **182,028 bytes of a 190,000-byte limit
-(CART2 2.12), 5,343 lines (`awk 'END{print NR}'`; the file ends in LF), 58 sprite blocks**, all canonical and
+**HOMEFIRE.** The cart is `console/carts/homefire.ember` at `69974e9`: **182,028 bytes (under the 190,000-byte limit
+CART2 2.12 had then; it now budgets compiled size), 5,343 lines (`awk 'END{print NR}'`; the file ends in LF), 58 sprite blocks**, all canonical and
 round-tripping. Re-measured on 2026-12-09: device parity 377 of 377 bodies on both modules (every shipped cart
 block plus the 300 fuzz bodies); placement 2,526 lines accepted, 2,818 refused, 58 of 58 anchors, 0 compile
 failures. The token-scan and symbol-index timings were not re-run.
@@ -1371,7 +1371,7 @@ are untouched.
 | The symbol index (4-17 ms on HOMEFIRE) lands on an input path | it runs only after the first paint, at idle after foreign edits, and when the New form opens; own writes update `info` by exact deltas (2.7, 3.6); budgets in 4 |
 | A compile in the middle of a drag stalls drawing (HOMEFIRE on wasm2js about 100-350 ms) | strokes join samples with `line()`, so no pixels are lost; contingency 9.3 |
 | Long painting sessions push old code steps out of the 1,000-step history (C2 F2 caps) | one step per operation, minimal diffs; documented in the guide |
-| HOMEFIRE near its limits (32,523 of its 45,000 ops (CART2 2.12) at `69974e9`; the music step after the tools may add about 1.2 KB; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
+| HOMEFIRE near its limits (32,523 of its 45,000 ops (CART2 2.12) at `3a76fc3`; the music step after the tools adds ops and literal bytes; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
 | The scratch HOMEFIRE generator (`gen_sprites2.py`) would overwrite hand edits if re-run | after HOMEFIRE lands the repo cart is the truth; G is told in the S2 results |
 | Alt+P clashes on some browser or layout | consumed only inside the textarea; contingency 9.1 |
 | Phone gestures (draw vs pan vs pick) misfire | snapshot cancel on a second pointer or a long press; tested in 6.3 |

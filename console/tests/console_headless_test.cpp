@@ -807,7 +807,7 @@ static void sec_errors() {
         check(ec_tick(0) == 0, "the previous program keeps ticking");
         check(ec_stat(14) == ops_before && ec_stat(15) == literal_before, "a refused load keeps the running build's compiled size");
     }
-    {   // a source of exactly kMaxSourceBytes loads, and its comment adds nothing to the compiled size
+    {
         const std::string tick_only = "@on_tick\nfn tick() {\n}\n";
         check(load(tick_only, 1) == 0, "the tick-only cart loads");
         const int ops_plain = ec_stat(14);
@@ -1031,8 +1031,7 @@ static void sec_sandbox() {
         check(rc == 0, "a 1,040,000-byte globals block loads (rc " + std::to_string(rc) + ")");
         check(ec_tick(0) == 0, "and ticks cleanly");
         { int64_t bv = 0; check(dbg::read_global_field_i64("big", 40, &bv) && bv == 1, "big[5] == 1 after one tick"); }
-        // sema rejects an initializer of the wrong length before the 1 MiB globals cap (defense in depth) can matter
-        {   // a source under the cap can still ask for more than the globals cap
+        {
             std::string over = "global big: i64[140000] = [";
             for (int i = 0; i < 139999; ++i) over += "0,";
             over += "0];\n@on_tick\nfn tick() {\n}\n";
@@ -1043,6 +1042,7 @@ static void sec_sandbox() {
             check(over_rc == -1 && !od.empty() && od[0].kind == "load" && contains(od[0].msg, "globals too large (1120000 bytes, max 1048576)"),
                   "a 1,120,000-byte globals block is refused with the globals cap record");
         }
+        // sema rejects an initializer of the wrong length before the 1 MiB globals cap (defense in depth) can matter
         check(load("global big: i64[200000] = [0];\n@on_tick\nfn tick() {\n}\n", 1) == -1, "a short initializer for a huge array is a sema error");
     }
     {   // no functions
@@ -3671,7 +3671,7 @@ static void sec_compiled_size(const std::string& ember_src) {
     check(load(with_second_text, 1) == 0, "the cart with a second literal loads");
     check(ec_stat(15) == short_literal + 5, "a string literal adds its bytes once per occurrence");
 
-    {   // failed loads, resets and hot swaps
+    {
         cold_start_defaults();
         check(load(ember_src, 1) == 0, "last_ember loads again");
         check(load("@on_tick\nfn tick() { backlight(; }\n", 0) == -1, "a broken hot swap fails");
