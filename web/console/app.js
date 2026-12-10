@@ -37,9 +37,19 @@
         }
       }
     },
+    durable: function (k) { return !store.ls() || !memOnly.has(k); },
     del: function (k) {
       mem.delete(k); memOnly.delete(k);
       try { const l = store.ls(); if (l) l.removeItem(k); } catch (e) { /* ignore */ }
+    },
+    keys: function (prefix) {
+      const out = new Set();
+      mem.forEach(function (v, k) { if (k.indexOf(prefix) === 0) out.add(k); });
+      try {
+        const l = store.ls();
+        if (l) for (let i = 0; i < l.length; i++) { const k = l.key(i); if (k && k.indexOf(prefix) === 0) out.add(k); }
+      } catch (e) { /* the in-memory keys stand */ }
+      return Array.from(out);
     }
   };
   const MOCK = HASH === '#mock' || HASH === '#mock-bl';   // #mock-bl: the mock also sweeps the backlight 100 -> 30 -> 100
@@ -50,6 +60,7 @@
   const K_COMPILING = NS + 'compiling';
   const keyStuck = function (id) { return NS + 'stuck:' + id; };
   const keyPrev = function (id) { return NS + 'prev:' + id; };
+  const cartStore = EP.CartStore.create(store, NS);
 
   // ---- hung-compile guard (spec 4.B.9) ----------------------------------------------------------------------
   // A marker (cart, byte length, FNV-1a of the source) exists exactly while ec_load runs. It is removed when the call
@@ -70,21 +81,19 @@
     const bytes = new TextEncoder().encode(draft);
     return bytes.length === marker.len && fnv1a(bytes) === marker.hash;
   }
-  // at boot: a leftover marker that matches the saved draft moves the draft to the stuck key. Returns { cart, text, replaced } or null.
-  function takeStuckDraft(validCart) {
+  // at boot: a leftover marker that matches the project saved in storage (bundled as a cold load bundles it) moves the whole
+  // draft set to the stuck keys. cartOf(id) -> the cart or null. Returns { cart, moved, notDurable, text, replaced, badKey, marker } or
+  // null; notDurable: storage did not take the stuck copy, so nothing was moved.
+  function takeStuckDraft(cartOf) {
     const raw = store.get(K_COMPILING);
     if (raw === null) return null;
     clearCompiling();                                 // removed either way
     let m = null;
     try { m = JSON.parse(raw); } catch (e) { return null; }
-    if (!m || typeof m.cart !== 'string' || !validCart(m.cart)) return null;
-    const draft = store.get(keyDraft(m.cart));
-    if (!markerMatches(m, draft)) return null;
-    const old = store.get(keyStuck(m.cart));          // an older stuck draft is never overwritten without a notice
-    const replaced = typeof old === 'string' && old !== draft;
-    store.set(keyStuck(m.cart), draft);               // never deleted silently
-    store.del(keyDraft(m.cart));
-    return { cart: m.cart, text: draft, replaced: replaced };
+    const c = m && typeof m.cart === 'string' ? cartOf(m.cart) : null;
+    if (!c) return null;
+    const moved = cartStore.moveToStuck(c.id, c.orig, function (text) { return markerMatches(m, text); });   // an older stuck draft is never overwritten without a notice
+    return moved ? { cart: c.id, moved: moved.moved, notDurable: !!moved.notDurable, text: moved.text, replaced: moved.replaced, badKey: moved.badKey, marker: raw } : null;
   }
   // status text for resets beyond the 32 records the core sends (spec 2.13)
   function resetMoreText(total, shown) {
@@ -114,7 +123,7 @@
     nosupport: $('ovNo'), noMsg: $('noMsg'),
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
     fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'),
-    revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'),
+    revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
@@ -137,10 +146,14 @@
   let paused = false, trapped = false, idle = false, crashed = false;
   let errCount = 0;
   const seam = EP.CartFiles.seam();
+  // the files of the open cart; the active file's live text is the editor's, texts[active] is only as fresh as the last switch or save
+  const session = { entry: EP.CartFiles.ENTRY, texts: {}, order: [], tabs: [], active: EP.CartFiles.ENTRY, view: {}, recovered: new Set() };
   let lastRebootAt = -1e9;
   let draftTimer = 0, compileTimer = 0;
   let restoredPending = false;          // a stuck draft was restored into the editor and has not been compiled yet
-  const restoredStuck = new Map();      // cart id -> the stuck text last restored this session (see heldByUndo)
+  let heldKeptProject = false;          // restoredPending holds a kept project that hung, not the cart's stuck copy
+  const restoredStuck = new Map();      // cart id -> the stuck text last restored this session
+  const holdsHungProject = function () { return restoredPending && heldKeptProject; };
   let lastErrKey = '', lastWarnKey = '';
   const enc = new TextEncoder();
   const hasFnNames = function () { return []; };
@@ -703,6 +716,172 @@
     });
   }
 
+  // ---- the files of the open cart ------------------------------------------------------------------------
+  const bufKey = function (path) { return cartId + '\n' + path; };
+  function cartOrig() { const c = carts.find(function (x) { return x.id === cartId; }); return c ? c.orig : null; }
+  function multi() { return session.order.length > 1; }
+  function textOf(path) { return path === session.active && editor ? editor.getValue() : session.texts[path]; }
+  function currentProject() {
+    const files = {};
+    session.order.forEach(function (p) { files[p] = textOf(p); });
+    return { id: cartId, entry: session.entry, files: files };
+  }
+  function saveView() {
+    const v = editor.getView();
+    session.view[session.active] = { sel: [v.start, v.end], scroll: [v.scrollLeft, v.scrollTop] };
+  }
+  function viewOf(path) {
+    const v = session.view[path];
+    return v ? { start: v.sel[0], end: v.sel[1], scrollLeft: v.scroll[0], scrollTop: v.scroll[1] } : undefined;
+  }
+  function manifestNow() {
+    saveView();
+    return { entry: session.entry, files: session.order.slice(), tabs: session.tabs.slice(), active: session.active, view: session.view };
+  }
+  // tabs, the active tab, caret and scroll: only a project of several files keeps them
+  function persistView() {
+    clearTimeout(viewTimer);
+    if (!cartReady || !editor || !multi()) return;
+    cartStore.writeManifest(cartId, manifestNow());
+  }
+  let viewTimer = 0;
+  function scheduleView() {
+    if (!multi()) return;
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(persistView, 800);
+  }
+  let fileUi = null;
+  function refreshFiles() {
+    if (!fileUi) return;
+    const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
+    const orig = cartOrig();
+    fileUi.render({
+      files: session.order.map(function (p) {
+        return { path: p, entry: p === session.entry, imported: reach.indexOf(p) >= 0, errors: 0, trap: false,
+          changed: p === session.entry && orig !== null && textOf(p) !== orig, recovered: session.recovered.has(p) };
+      }),
+      tabs: session.tabs, active: session.active
+    });
+  }
+  function showFile(path) {
+    session.active = path;
+    editor.setBuffer(bufKey(path), session.texts[path], viewOf(path));
+    lastCompiledSrc = null;
+  }
+  function switchTo(path) {
+    if (path === session.active || session.order.indexOf(path) < 0) return;
+    persistDraft();
+    session.texts[session.active] = editor.getValue();
+    saveView();
+    if (session.tabs.indexOf(path) < 0) session.tabs.push(path);
+    showFile(path);
+    persistView();
+    refreshFiles();
+    editor.focus();
+  }
+  function openStoredProject(c) {
+    const stored = cartStore.read(c.id, c.orig);
+    session.entry = stored.entry;
+    session.order = stored.order.slice();
+    session.texts = Object.assign({}, stored.files);
+    session.tabs = stored.tabs.slice();
+    session.view = stored.view;
+    session.recovered = new Set(stored.recovered);
+    showFile(stored.active);
+    refreshFiles();
+    return stored;
+  }
+  function logBadManifest() { addLog('the saved list of files could not be read: it was kept in browser storage and the files were found again', 'warn'); }
+  function reportStored(stored) {
+    if (stored.badKey) logBadManifest();
+    if (stored.badHeld) addLog('the saved list of files could not be read and browser storage has no room to set it aside, so it was left where it is: the files are shown as found, and the list is not rewritten until a reload finds room', 'err');
+    if (stored.recovered.length) addLog('recovered ' + stored.recovered.join(', ') + ': saved text that the list of files did not name, now files of this cart', 'warn');
+    if (stored.missing.length) addLog('the list of files named ' + stored.missing.join(', ') + ', whose text is no longer in browser storage', 'warn');
+    if (stored.skipped.length) addLog('browser storage holds text under a file name this page cannot show (' + stored.skipped.join(', ') + '); it was left alone', 'warn');
+    if (stored.badKey || stored.recovered.length) persistView();
+  }
+
+  // ---- Revert file, Revert cart and the kept project -----------------------------------------------------
+  // The cart's files become exactly `files` (path -> text, the entry among them). Text is written before the list names it,
+  // and removed files go last, so an interruption leaves a file too many, never one too few.
+  function applyFiles(files, kind) {
+    const entry = session.entry;
+    const names = Object.keys(files).filter(function (p) { return p !== entry; });
+    const gone = session.order.filter(function (p) { return p !== entry && names.indexOf(p) < 0; });
+    if (session.active !== entry) switchTo(entry);
+    names.forEach(function (p) { session.texts[p] = files[p]; cartStore.writeFile(cartId, p, files[p]); });
+    gone.forEach(function (p) { delete session.texts[p]; });
+    session.order = [entry].concat(names);
+    session.tabs = session.order.slice();
+    session.view = {};
+    session.recovered.clear();
+    cartStore.writeManifest(cartId, manifestNow());
+    gone.forEach(function (p) { store.del(cartStore.keys.fdraft(cartId, p)); });
+    editor.replaceAll(files[entry], { notify: false, kind: kind });   // one undo step
+    session.texts[entry] = files[entry];
+    draftDirty = true; persistDraft();
+    refreshFiles();
+  }
+  function revertCart() {
+    const c = carts.find(function (x) { return x.id === cartId; });
+    if (!c) return;
+    clearTimeout(compileTimer);
+    persistDraft();
+    const kept = cartStore.keepProject(cartId, currentProject().files, c.orig, holdsHungProject());
+    if (kept === 'failed') {
+      const m = 'browser storage did not take the project, so Revert cart left it as it is: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return;
+    }
+    const files = {};
+    files[session.entry] = c.orig;
+    restoredPending = false;                         // the original does not descend from a restored stuck text: its stuck copy stays
+    applyFiles(files, 'revert');
+    compile('reset');
+    if (kept === 'kept') offerKeptProjects(cartId, 'the project the revert replaced is kept in browser storage');
+  }
+  function restoreProject(id, key, bound) {
+    const entry = cartStore.keptProjects(id).find(function (e) { return e.key === key; });
+    if (!entry) { setStatus(['that project is no longer in browser storage']); return; }
+    if (entry.raw !== bound) { outOfDate(); return; }
+    clearTimeout(compileTimer);
+    persistDraft();
+    enterCart(id);
+    const c = carts.find(function (x) { return x.id === id; });
+    const tx = cartStore.journal();
+    const restoredEntry = entry.files[session.entry];
+    const stored = cartStore.swapKept(id, key, currentProject().files, c ? c.orig : '', tx, holdsHungProject()) &&
+      Object.keys(entry.files).every(function (p) { return p === session.entry || tx.set(cartStore.keys.fdraft(id, p), entry.files[p]); }) &&
+      tx.entry(id, restoredEntry, cartOrig());
+    if (!stored) {
+      tx.rollback();
+      const m = 'browser storage did not take the restored project and the one it replaces, so nothing was restored: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return;
+    }
+    restoredPending = false;
+    applyFiles(entry.files, 'restore');
+    if (entry.hung) holdKeptHung();
+    else compile('edit');
+    addLog('the kept project is back (a project it replaced is kept in its place; the plain original is not)', 'ok');
+    offerKeptProjects(id, 'a project is kept in browser storage');
+  }
+  // a restored project that hung the compiler is held only until the first edit, Ctrl+S, cart switch or reload; it is saved
+  // as the draft, so those compile it under the hung-compile guard
+  function holdKeptHung() {
+    restoredPending = true; heldKeptProject = true;
+    clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
+    setDiag([]); errCount = 0; refreshChip();
+    setStatus(['restored project held ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it hung the compiler earlier)']);
+  }
+  // every kept project of the cart, the newest first, each with Restore and Discard bound to its exact stored text
+  function offerKeptProjects(id, text) {
+    cartStore.keptProjects(id).forEach(function (e, i) {
+      const names = Object.keys(e.files).join(', ');
+      addStuckLog((e.hung ? 'a draft that hung the compiler earlier is kept in browser storage' : text) + (i ? ' (an older one: ' : ' (') + names + ').', id, function () { restoreProject(id, e.key, e.raw); }, e.key, e.raw, 'Restore the project', 'project');
+    });
+  }
+
   // ---- compile / load results (spec 4.B.9) --------------------------------------------------------------
   function logDiagnostics(diag) {
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
@@ -814,19 +993,23 @@
   function compile(mode) {
     if (!M || crashed) return;
     clearTimeout(compileTimer);
-    const wasRestored = restoredPending;
-    if (restoredPending) { restoredPending = false; draftDirty = true; }
-    persistDraft();                                  // the guard compares the marker with the saved draft: save it first
-    const src = editor.getValue();
-    lastCompiledSrc = src;
+    const wasRestored = restoredPending && !heldKeptProject;
+    if (restoredPending) { restoredPending = false; heldKeptProject = false; draftDirty = true; }
+    persistDraft();                                  // the guard rebuilds the project from storage and compares the marker with it: save it first
+    if (wasRestored && session.active !== session.entry) cartStore.writeEntry(cartId, session.texts[session.entry], cartOrig());
+    const proj = currentProject();
+    const src = proj.files[session.entry];
+    lastCompiledSrc = editor.getValue();
     const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
-    const r = ecLoad(EP.CartFiles.project(cartId, src), flags);
+    const r = ecLoad(proj, flags);
     if (!r) return;
     if (discardedStuck.get(cartId) === src) discardedStuck.delete(cartId);   // it compiled: a discard of its old copy must not hide it from the backup
     if (wasRestored) {
       if (restoredStuck.get(cartId) === src) restoredStuck.delete(cartId);   // this very text compiled: it is no longer suspect
-      store.del(keyStuck(cartId));
-      addLog('the restored stuck draft finished compiling (it no longer hangs), so its stuck copy was removed', 'ok');
+      if (cartStore.draftsDurable(cartId, session.order)) {
+        cartStore.dropStuck(cartId);
+        addLog('the restored stuck draft finished compiling (it no longer hangs), so its stuck copy was removed', 'ok');
+      } else addLog('the restored stuck draft finished compiling, but browser storage did not take all of its files, so the stuck copy is kept', 'warn');
     }
     if (r.rc === -1 && mode === 'reset' && loaded) {
       // Reset with a source that does not compile: restart the last good build and keep the errors shown.
@@ -847,6 +1030,7 @@
     handleLoad(r, mode);
   }
 
+  const heldBack = new Set();           // carts whose stored project hung the compiler but could not be set aside: the original runs once
   // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
   function coldLoadCart(id) {
     const c = carts.find(function (x) { return x.id === id; }) || carts[0];
@@ -858,15 +1042,14 @@
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
     safe(function () { writeSaves(cartId); });
     savesOnCartLoad();
-    const draft = store.get(keyDraft(cartId));
-    const src = (typeof draft === 'string' && draft.length) ? draft : c.orig;
-    editor.setBuffer(cartId, src);                   // switching back to a cart keeps its undo when the text matches
+    const stored = openStoredProject(c);             // switching back to a cart keeps each file's undo when its text matches
     if (musicHook) musicHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
-    let r = ecLoad(EP.CartFiles.project(cartId, src), 1);
+    reportStored(stored);
+    let r = ecLoad(heldBack.delete(c.id) ? EP.CartFiles.project(cartId, c.orig) : cartStore.projectOf(c.id, stored), 1);   // the text as stored, not as the editor normalised it
     if (!r) return;
-    if (r.rc === -1 && src !== c.orig) {
+    if (r.rc === -1 && (multi() || session.texts[session.entry] !== c.orig)) {
       const bad = r;
       r = ecLoad(EP.CartFiles.project(cartId, c.orig), 1);
       if (!r) return;
@@ -888,6 +1071,7 @@
   // the cart's stuck copy, or the stuck text restored earlier this session (its stuck copy may since have been removed by a
   // compile of an edited descendant): one predicate for backups, restores and undo
   function isStuckText(id, t) { return typeof t === 'string' && (t === store.get(keyStuck(id)) || t === restoredStuck.get(id)); }
+  // true when the text was kept, false when nothing needed keeping, null when storage did not take the copy (nothing was changed)
   function keepReplaced(id, cur, incoming) {
     const c = carts.find(function (x) { return x.id === id; });
     const known = function (s) { return s === incoming || (typeof s === 'string' && (s === store.get(keyStuck(id)) || s === discardedStuck.get(id))) || (c && s === c.orig); };   // recoverable elsewhere
@@ -896,29 +1080,41 @@
     // an older backup that is real user text is appended under the new one, so a second restore never overwrites it
     const keepOld = typeof old === 'string' && old.length && old !== cur && !known(old);
     store.set(keyPrev(id), keepOld ? cur + '\n// ---- older backup ----\n' + old : cur);
-    return true;
+    if (store.durable(keyPrev(id))) return true;
+    if (typeof old === 'string') store.set(keyPrev(id), old); else store.del(keyPrev(id));
+    return null;
   }
   function outOfDate() {
     const m = 'that Log line is out of date: the kept text has changed since it was written, so nothing was changed';
     addLog(m, 'warn'); setStatus([m]);
   }
+  function enterCart(id) {
+    if (cartId === id) return;
+    if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+    persistView();
+    el.cart.value = id; prefs.cart = id; savePrefs(); coldLoadCart(id);
+  }
   // puts stored text t in the editor for cart id (switching carts like the cart picker does); returns whether the text it
-  // replaced was kept. Stuck text is never compiled or saved as the draft until the user edits it or presses Ctrl+S.
+  // replaced was kept, or null when storage did not take that copy and nothing was restored. Stuck text is never compiled or
+  // saved as the draft until the user edits it or presses Ctrl+S.
   function putInEditor(id, t) {
     clearTimeout(compileTimer);
     persistDraft();                                  // unsaved keystrokes reach storage before anything is replaced
-    if (cartId !== id) {
-      if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
-      el.cart.value = id; prefs.cart = id; savePrefs(); coldLoadCart(id);
-    }
+    enterCart(id);
+    if (session.active !== session.entry) switchTo(session.entry);
     const cur = editor.getValue();                   // the draft (or the original) as the editor shows it, restored-uncompiled text included
     clearTimeout(draftTimer); draftDirty = false;    // a pending save of the old text must not overwrite the incoming text
     const kept = keepReplaced(id, cur, t);
+    if (kept === null) {
+      const m = 'browser storage did not take your edits, so nothing was restored: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return null;
+    }
     const isStuck = isStuckText(id, t);
     if (isStuck) { restoredStuck.set(id, t); if (discardedStuck.get(id) === t) discardedStuck.delete(id); ensureStuckKey(id, t); }
     errCount = 0; refreshChip();                     // the incoming text has not compiled: no error count applies yet
     editor.replaceAll(t, { notify: false, kind: 'restore' });   // one undo step; notify: false: nothing compiles until the next edit or Ctrl+S
-    restoredPending = isStuck;
+    restoredPending = isStuck; heldKeptProject = false;
     if (!restoredPending) { draftDirty = true; persistDraft(); }   // ordinary text is saved at once, not at the next timer
     editor.focus();
     return kept;
@@ -927,7 +1123,7 @@
   // this session, whose stuck copy a compile of an edited version may since have removed) is held exactly like a restore: it
   // never compiles by itself and is not written as the draft; any other text is ordinary and ends the restored state.
   // Returns true when held.
-  function holdsStuck(text) { return isStuckText(cartId, text); }
+  function holdsStuck(text) { return session.active === session.entry && isStuckText(cartId, text); }
   // held stuck text is made durable at once: a compile of an edited descendant may have removed its stuck key, and from this
   // moment nothing but the key may count as "recoverable elsewhere" (an explicit Discard of that very text is respected)
   const discardedStuck = new Map();     // cart id -> stuck text the user explicitly discarded
@@ -937,14 +1133,14 @@
     if (restoredStuck.get(id) === text) { store.set(keyStuck(id), text); addLog('the stuck draft is kept in browser storage again', 'ok'); }
   }
   function holdStuck(text) {
-    restoredPending = true; clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
+    restoredPending = true; heldKeptProject = false; clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
     ensureStuckKey(cartId, text);
     editor.setDiagnostics([]); errCount = 0; refreshChip();
     setStatus(['restored text held ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it may hang the compiler again)']);
   }
   function settleHistory(text) {
     if (holdsStuck(text)) { holdStuck(text); return true; }
-    restoredPending = false;
+    if (session.active === session.entry) restoredPending = false;
     return false;
   }
   function offerPrev(id, text) {
@@ -957,6 +1153,7 @@
     if (typeof t !== 'string') { setStatus(['the stuck draft is no longer in browser storage']); return; }
     if (t !== bound) { outOfDate(); return; }
     const kept = putInEditor(id, t);
+    if (kept === null) return;
     if (kept) offerPrev(id, 'your edits from before the restore were kept in browser storage.');
     setStatus(['restored your stuck draft ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it may hang the compiler again)']);
   }
@@ -966,6 +1163,7 @@
     if (typeof t !== 'string') { setStatus(['those earlier edits are no longer in browser storage']); return; }
     if (t !== bound) { outOfDate(); return; }
     const kept = putInEditor(id, t);                 // t is stored as the draft before the backup key is touched again
+    if (kept === null) return;
     if (!kept) store.del(keyPrev(id));
     const pending = restoredPending;
     addLog(kept ? 'your earlier edits are back in the editor; the text they replaced was kept (Restore my earlier edits swaps them back)'
@@ -974,7 +1172,7 @@
     setStatus(['restored your earlier edits ' + MID + ' not compiled yet: edit ' + (pending ? 'them (they match the stuck draft)' : 'them') + ' or press Ctrl+S to compile']);
   }
   // Log line with Restore and Discard; both act only on the exact text bound to the line (Discard asks once, in the page)
-  function addStuckLog(text, id, act, key, bound, label) {
+  function addStuckLog(text, id, act, key, bound, label, what) {
     key = key || keyStuck(id);
     addLogAction(text, 'warn', label || 'Restore stuck draft', act);
     const li = el.logList.lastElementChild;
@@ -992,19 +1190,25 @@
       clearTimeout(disarm);
       armed = 0; d.textContent = 'Discard';
       if (store.get(key) !== bound) { outOfDate(); d.remove(); return; }
+      const withFiles = key === keyStuck(id) ? stuckWith(id) : '';
       store.del(key);
-      if (key === keyStuck(id)) discardedStuck.set(id, bound);
+      if (key === keyStuck(id)) { store.del(cartStore.keys.fstuck(id)); discardedStuck.set(id, bound); }
       d.remove();
-      addLog('discarded the kept draft', 'ok');
+      addLog('discarded the kept ' + (what || 'draft') + withFiles, 'ok');
     });
     li.appendChild(document.createTextNode(' ')); li.appendChild(d);
+  }
+  function stuckWith(id) {
+    const s = cartStore.stuckFiles(id);
+    return s ? ' (with ' + Object.keys(s.files).join(', ') + ')' : '';
   }
   // a kept stuck draft from an earlier boot stays reachable: offered in the Log at every boot for that cart
   function showKeptStuck(id) {
     offerPrev(id, 'edits you made before an earlier restore are kept in browser storage.');
+    offerKeptProjects(id, 'a project is kept in browser storage');
     const t = store.get(keyStuck(id));
     if (typeof t !== 'string' || t === store.get(keyDraft(id))) return;
-    addStuckLog('a draft that hung the compiler earlier is kept in browser storage.', id, function () { restoreStuck(id, t); }, keyStuck(id), t);
+    addStuckLog('a draft that hung the compiler earlier is kept in browser storage' + stuckWith(id) + '.', id, function () { restoreStuck(id, t); }, keyStuck(id), t);
   }
   function showStuckNotice(id, replaced) {
     const c = carts.find(function (x) { return x.id === id; });
@@ -1012,8 +1216,20 @@
     const t = store.get(keyStuck(id));
     if (replaced) addLog('an older stuck draft for ' + name + ' was replaced by this one', 'warn');
     const act = function () { restoreStuck(id, t); };
-    addStuckLog('your last ' + name + ' draft seems to have hung the compiler, so it was set aside (kept in browser storage) and the original is running.', id, act, keyStuck(id), t);
+    addStuckLog('your last ' + name + ' draft seems to have hung the compiler, so it was set aside (kept in browser storage' + stuckWith(id) + ') and the original is running.', id, act, keyStuck(id), t);
     setStatus(['your last ' + name + ' draft seems to have hung the compiler: set aside, original running ' + MID + ' ', { link: 'Restore stuck draft', fn: act }]);
+  }
+
+  // the stored project hung the compiler but storage had no room for a stuck copy: nothing was moved, the original runs this
+  // time, and the marker is put back: a reload that finds it still there tries again, and any load of that project in this
+  // session marks it afresh
+  function showStuckHeld(id, marker) {
+    const c = carts.find(function (x) { return x.id === id; });
+    const name = c ? c.title : id;
+    store.set(K_COMPILING, marker);
+    const advice = store.durable(K_COMPILING) ? '; free some browser storage and reload' : '. The next load may hang again: free some browser storage, then reload';
+    const m = 'your last ' + name + ' draft seems to have hung the compiler, but browser storage has no room to set it aside: it is still stored and the original is running' + advice;
+    addLog(m, 'err'); setStatus([m]);
   }
 
   // ---- abort recovery (spec 4.B.10) -----------------------------------------------------------------------
@@ -1061,7 +1277,7 @@
       let src = seam.lastGood;
       if (src === null) { const c = carts.find(function (x) { return x.id === cartId; }); src = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, c ? c.orig : '')); }
       let rc = -1, how = 'last good build', badDiag = null;
-      const cur = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, editor.getValue()));
+      const cur = EP.CartFiles.bundleOf(currentProject());
       if (manual && cur.text !== src.text) {
         let r2 = null, threw = false;
         try {
@@ -1291,6 +1507,8 @@
   });
 
   window.addEventListener('pagehide', persistDraft);
+  window.addEventListener('pagehide', persistView);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) persistView(); });
 
   // ---- module loading (spec 4.B.2) ---------------------------------------------------------------------------
   function loadScript(src) {
@@ -1418,9 +1636,9 @@
     clearTimeout(draftTimer);
     if (!draftDirty || !cartReady || !editor || !editor.getValue) return;
     draftDirty = false;
-    const c = carts.find(function (x) { return x.id === cartId; });
     const v = editor.getValue();
-    if (c && v === c.orig) store.del(keyDraft(cartId)); else store.set(keyDraft(cartId), v);
+    session.texts[session.active] = v;
+    if (session.active === session.entry) cartStore.writeEntry(cartId, v, cartOrig()); else cartStore.writeFile(cartId, session.active, v);
   }
   let shownScreen = null;
   function applyScreen() {
@@ -1494,6 +1712,7 @@
   el.cart.addEventListener('change', function () {
     clearTimeout(compileTimer);
     persistDraft();
+    persistView();
     if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
     prefs.cart = el.cart.value;
     savePrefs();
@@ -1514,7 +1733,14 @@
   });
   el.revert.addEventListener('click', function () {
     const c = carts.find(function (x) { return x.id === cartId; });
-    el.popText.textContent = 'Replace your edits to ' + (c ? c.title : cartId) + ' with the original? Undo (Ctrl+Z) brings them back while this page stays open.';
+    const name = c ? c.title : cartId, onEntry = session.active === session.entry;
+    const keeps = ' Revert cart keeps the project it replaces in browser storage, and the Log offers it back.';
+    if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? Undo (Ctrl+Z) brings them back while this page stays open.';
+    else if (onEntry) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? Undo (Ctrl+Z) brings a file back while this page stays open.' + keeps;
+    else el.popText.textContent = session.active + ' has no original.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
+    el.popYes.textContent = multi() ? 'Revert file' : 'Replace';
+    el.popYes.hidden = !onEntry;
+    el.popCart.hidden = !multi();
     closeScreenPop(false);
     el.pop.hidden = false;
     el.popNo.focus();
@@ -1524,6 +1750,7 @@
     p[0].addEventListener('click', function () { if (editor) editor[p[1]](); });
   });
   el.popNo.addEventListener('click', function () { el.pop.hidden = true; el.revert.focus(); });
+  el.popCart.addEventListener('click', function () { el.pop.hidden = true; revertCart(); el.revert.focus(); });
   el.popYes.addEventListener('click', function () {
     el.pop.hidden = true;
     clearTimeout(compileTimer);
@@ -1783,7 +2010,9 @@
         if (released && text === lastCompiledSrc && !restoredPending) { draftDirty = true; return; }   // a forced compile already ran on this exact text
         if (extra && extra.stepKind === 'restore') {
           // an undo/redo across a Restore swaps whole texts: the replaced text is kept exactly like putInEditor keeps it
-          if (keepReplaced(cartId, extra.replaced, text)) offerPrev(cartId, 'the text that was replaced is kept in browser storage.');
+          const kept = keepReplaced(cartId, extra.replaced, text);
+          if (kept) offerPrev(cartId, 'the text that was replaced is kept in browser storage.');
+          else if (kept === null) addLog('browser storage did not take the text that was replaced, so it could not be kept', 'err');
         }
         if ((kind === 'undo' || kind === 'redo') && settleHistory(text)) return;   // stuck text is held like a restore
         if (kind === 'cmd' && holdsStuck(text)) { holdStuck(text); return; }           // so is a paste or an unknown native change onto it
@@ -1855,8 +2084,9 @@
       }
     });
     if (rv === ABORT) return;
-    const stuck = takeStuckDraft(function (id) { return carts.some(function (c) { return c.id === id; }); });
-    if (stuck) { prefs.cart = stuck.cart; savePrefs(); }
+    const stuck = takeStuckDraft(function (id) { return carts.find(function (c) { return c.id === id; }) || null; });
+    if (stuck && (stuck.moved || stuck.notDurable)) { prefs.cart = stuck.cart; savePrefs(); }
+    if (stuck && stuck.notDurable) heldBack.add(stuck.cart);
     el.cart.textContent = '';
     carts.forEach(function (c) {
       const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; el.cart.appendChild(o);
@@ -1864,11 +2094,14 @@
     if (!carts.some(function (c) { return c.id === prefs.cart; })) prefs.cart = carts.length ? carts[0].id : 'last_ember';
     el.cart.value = prefs.cart;
     coldLoadCart(prefs.cart);
-    if (stuck) {
+    if (stuck && stuck.notDurable) showStuckHeld(stuck.cart, stuck.marker);
+    else if (stuck && stuck.moved) {
       showStuckNotice(stuck.cart, stuck.replaced);
+      offerKeptProjects(stuck.cart, 'a project is kept in browser storage');
       const pv = store.get(keyPrev(stuck.cart));
       if (typeof pv === 'string' && pv.length) offerPrev(stuck.cart, 'edits you made before an earlier restore are kept in browser storage.');
     } else showKeptStuck(prefs.cart);
+    if (stuck && stuck.badKey) logBadManifest();
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
     last = performance.now(); acc = 0;
