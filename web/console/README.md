@@ -67,8 +67,8 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
-  the lazy `ide_md.js` and `ide_docs_data.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `app.js`,
+  the lazy `ide_md.js`, `ide_sprite_ui.js` and `ide_docs_data.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
   environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
@@ -103,6 +103,10 @@ Touch and mouse work on the on-screen buttons, several fingers at once.
 Editor: edits recompile 450 ms after you stop typing and hot-swap without a reload. Ctrl/Cmd+Enter compiles
 now, Ctrl/Cmd+S too, Ctrl/Cmd+Shift+Enter is Reset, Ctrl/Cmd+/ toggles a `//` comment.
 
+Sprite editor: put the caret in a `sprite(r"""...""", id)` call and press the **Edit pixels** chip, the Sprite button or Alt+P.
+The pixel editor (`ide_sprite.js` is the text engine, `ide_sprite_ui.js` the lazy panel) rewrites only that block's rows, one undo step per
+stroke. New adds a whole `sprite(...)` call. Keys are in the Docs panel under Keys, and the guide has a part on it.
+
 ## Browser floor
 
 Needs a browser from 2023 on: CSS `color-mix()` (Chrome 111, Safari 16.2, Firefox 113). The wasm module needs
@@ -112,8 +116,8 @@ renderer reads the same colour table and draws the cell grid and vignette as a C
 
 ## Files
 
-`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `saves.js`, `app.js`,
-plus the lazy `ide_md.js` and `ide_docs_data.js` (classic scripts, no external code;
+`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `app.js`,
+plus the lazy `ide_md.js`, `ide_sprite_ui.js` and `ide_docs_data.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by
 `node tools/embed_console_docs.cjs` (run it from the repo root). Run it again after editing any guide page and
