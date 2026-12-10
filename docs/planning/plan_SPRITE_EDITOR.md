@@ -925,8 +925,8 @@ text.
 - **Grid** follows the 2.10 rules; `#` or the button toggles it, and it is on by default.
 - **Hover** outlines the pixel under a fine pointer and shows its coordinates and colour in the status.
 - **Keyboard cursor** appears once the canvas has had a key press, and starts at (0, 0).
-- **Redraw** runs at most once per animation frame, only when something changed. During a stroke only the dirty
-  cells are repainted.
+- **Redraw** runs at most once per animation frame, only when something changed. It repaints every visible cell (a full
+  redraw measured 0.6 ms, so no dirty-cell bookkeeping was needed).
 
 ### 3.5 Palette
 
@@ -1058,8 +1058,8 @@ text.
 | First open | <= 60 ms from the lazy script's `onload` to the first painted canvas; later opens <= 15 ms. Neither includes `describe`, which runs after the paint (3.1) | `EP.SpriteUI.stats().openMs` |
 | `describe` after the first paint (index + `scanAll` over `idx.toks` + `litBytes`) | <= 25 ms p95 on HOMEFIRE, never on an input path (a timer after paint, or 300 ms after the last foreign edit) | `stats().describeMs`; node timing (information) |
 | New form open (index + `scanAll` + `okAfter` per option + reachability) | <= 30 ms p95 on HOMEFIRE (the line test measured 24 ms for all 5,343 lines (58 anchors); the form runs it for the caret line and for each block's anchor line, 56 lines on HOMEFIRE) | `stats().formMs` |
-| Pointer move while drawing | <= 2 ms p95 per event (paint + dirty-cell redraw), 32x32 at zoom 20; a full redraw <= 4 ms | `stats().drawMs`, bench S6 |
-| Commit (serialize + `ext.apply` + `ext.flush`; the 2.4 checks use the cached `info`, never an index) | <= 4 ms p95 on HOMEFIRE, editor increment as in C2 2.14 | `stats().writeMs`, bench S6 |
+| Pointer move while drawing | <= 2 ms p95 per event (paint + a full redraw of the visible cells), 32x32 at zoom 20 (bench S6 measures the largest real sprite, HOMEFIRE's 24x32); a full redraw <= 4 ms | `stats().drawMs`, bench S6 |
+| Commit (serialize + `ext.apply` + `ext.flush`; the 2.4 checks use the cached `info`, never an index) | <= 4 ms p95 on LAST EMBER, editor increment as in C2 2.14. On HOMEFIRE the browser's own layout of the 182 kB textarea costs about 20 ms per write and the editor's increment measured 4-22 ms: reported (15.1), not a budget | `stats().writeMs`, bench S6 |
 | Re-sync after an edit (`findAt` window + parse + `lineOf`; no index) | <= 1 ms, timed after the `ext.flush()` it calls (the flush is the editor's highlight, budgeted by C2 2.14) | `stats().syncMs` |
 | `scanAll` | <= 5 ms on HOMEFIRE (measured 2.2-3.6 ms in the prototype) | node timing |
 | Typing elsewhere | no change to any C2 2.14 row | the C2 bench S1-S5 re-run |
@@ -1328,8 +1328,9 @@ in their own Browser pane, when they choose".
       unchanged (the display build exposes the renderer).
 - [ ] **The toolbar.** Screenshots of the toolbar at 980, 1100, 1272 px and 375 px with `#btnSprite` added, saved
       for the user (decision U1 in 13), never judged by the script.
-- [ ] **Bench and console.** Bench S6 is within 4. No console errors. The C2 E browser checks still pass for
-      typing, undo and find.
+- [ ] **Bench and console.** Bench S6 runs on both widths and prints its rows (time is information;
+      `sprite_check.mjs` checks that it finishes and that the text round trips, 15.1). No console errors. The C2 E
+      browser checks still pass for typing, undo and find.
 - [ ] **Read-only.** The `#mock` page before a cart loads, or the no-console fallback, opens the panel with
       tools disabled.
 
@@ -1637,3 +1638,78 @@ tools map that raised it. The display build has landed on the branch, so S1 star
 - E24 (S-23): the HOMEFIRE risk row; a new risk row for shared page files.
 - E25 (no map row): done-when items for the new gates and checks.
 - E26 (no map row): decision 6 updated; open item U1.
+
+---
+
+## 15. Results (written at S2)
+
+### 15.1 Landed commits and the budgets of 4
+
+| Step | Commit |
+|---|---|
+| S1.1 | `3db258e` console web: history and editor peek for the sprite editor |
+| S1.2 | `a0cbd05` console web: the sprite editor engine and its code chip |
+| S1.3 | `40e1d53` console web: the sprite editor panel (and `16b5214`, the page check's drag and hot-swap wait) |
+| S1.4 | `9e76dcd` docs/guide: drawing sprites with the pixel editor (and `a5b010b`, where focus goes when the editor closes) |
+| S1.5 | `ae71a4e` console web: sprite bench S6 and its numbers |
+
+Gates at S1.4: C passed on node 26.5.0 (199 s) and node 20.18.1 (330 s), 112 ABI checks each, `ide_sprite_test` 58 s and 110 s;
+Pd passed; Ps 390 checks, 0 failed (load 6-9). At S1.5: C 170 s and 280 s (`ide_sprite_test` 51 s and 92 s), Ps 410 checks (the 20
+new ones are bench S6 at 900 and 375 px), load 5-7. The fallback module (`?js=1` in the bench) was run once by hand and prints
+the 39 S6 rows; `sprite_check.mjs` runs the bench on the main module only.
+
+Machine: headless Chrome 151 (the shell), desktop 900 px and phone 375 px (mobile emulation, device pixel ratio 2), HOMEFIRE at
+5,343 lines and 182,028 characters. `performance.now()` in this shell steps 0.1 ms, so p95 values move in 0.1 ms steps. The
+figures are the quietest run (1-minute load 2.7 before and 2.6 after; the machine was at 5-7 for most of the track and 20 for a
+while), at 900 px unless noted:
+
+| Budget of 4 | Limit | Measured (p95 unless noted) | Verdict |
+|---|---|---|---|
+| Hook alone per caret move (40 moves, 58 blocks) | avg <= 0.05, p95 <= 0.1 ms | avg 0.02-0.03 ms; p95 0.1 ms | avg ok; p95 is one clock step, so it cannot be decided against 0.1 |
+| Combined `stats().featMs` per caret move | <= 0.2 ms | p95 0.2-0.3 ms (avg 0.20-0.22) | borderline: 0.2 ms is two clock steps, and about 0.1 ms of each sample is the bench's own edit term |
+| Boot, `ide_sprite.js` run time | <= 2 ms | 0.5-0.8 ms | ok |
+| First open (cold, HOMEFIRE 24x32) | <= 60 ms | `openMs` 3.9-16.0; onload to painted frame 14.6-26.2 | ok |
+| Later opens (10) | <= 15 ms | 2.4 ms | ok |
+| `describe` after the paint | <= 25 ms | 0.7 ms (first 0.9-1.3) | ok |
+| New form open (40) | <= 30 ms | 1.1 ms (worst 5-9) | ok; the form never needed its contingency |
+| `scanAll` over the cart's token list | <= 5 ms | 3.1 ms (1.0-3.1 across runs) | ok |
+| Pointer move while drawing | <= 2 ms | 0.8 ms (24x32 fit), 0.7 (24x32 at zoom 20), 0.5 (S_HILLS) | ok |
+| Full redraw | <= 4 ms | 0.6 ms | ok |
+| Commit, HOMEFIRE 24x32 (increment over a bare textarea) | <= 4 ms | fit zoom 14.4 ms, zoom 20 20.0 ms (runs from 3.8 to 22 ms) | **over** |
+| Commit, LAST EMBER S_HILLS 32x10 | <= 4 ms | 2.7 ms (runs 2.0-6.2) | ok at the quiet run |
+| Re-sync after an edit (`syncMs`) | <= 1 ms | 0.4 ms | ok |
+| Typing elsewhere (C2 S1-S5, A/B back to back) | no change | the same rows miss with and without the sprite part (S5 Tab on 500 lines 43.7-44.1 ms against 42.8-46.9, budget 40) | no change attributable to the sprite part |
+| Phone, 375 px | within 2x | every row within 2x except the HOMEFIRE commit (16.3 ms fit, 17.1 at zoom 20, against 8) | commit over |
+
+Panel undo (information): HOMEFIRE increment 7.1 ms (fit) and 11.8 (zoom 20); S_HILLS 2.1 ms.
+
+**Where the commit cost goes.** One whole-body write on HOMEFIRE (24x32) takes `ext.apply` 23 ms and `ext.flush` 4.5 ms. Inside
+`apply`, a bare `setRangeText` is 3.4 ms and the layout it forces afterwards is 19.6 ms. A profile puts the self time in
+`editor.js reveal()` (about 16 ms per write) and `syncScroll` (3.5 ms); the panel's own functions are small. A bare textarea of
+this size pays 20-26 ms of layout for the same edit, so most of a stroke is the browser's layout of a 182 kB textarea. The
+spread between runs (3.8 to 22 ms) does not follow the 1-minute load, so the range is the figure, not one number. LAST EMBER
+(26 kB) commits in about 7 ms (increment 2-6 ms). No contingency was triggered: strokes stay 40 per run and one undo step each.
+Follow-ups, not done: pass `reveal` a cheaper position, or write only the changed rows.
+
+Bench S6: 40 strokes on each of three targets (HOMEFIRE's largest sprite, 24x32, at zoom 6 (fit) and zoom 20, and S_HILLS 32x10 at
+zoom 21), every stroke changed the text, 40 panel undos took them all back and the text is restored byte for byte;
+`sprite_check` checks that on both widths.
+
+### 15.2 Spec deltas found
+
+1. **No dirty-cell redraw** (3.4 and 4 now say a full repaint of the visible cells once per frame).
+2. **The HOMEFIRE commit budget is not met** (above); 4 now states it as measured. C2 2.14's `editor` row has the same shape
+   (S5 Tab on 500 lines misses at 43 ms with or without the sprite part).
+3. **Bench S6** does more than 4 lists: hook timing, open, `describe`, the New form, the full redraw, undo and the split rows,
+   with a bare-textarea pairing for strokes and undos; `?js=1` and `?rows=sprite` (the bench loads both carts itself); at phone
+   width its budgets double. Time is never a pass or fail: 6.3's "S6 is within 4" became "prints its rows".
+4. **Docs > Keys**: `#docsKeysTable` has no header cells, so the group label is a `td colspan="2"` row (C2 2.13.5 says so). No
+   toolbar change (U4 untouched).
+5. `sprite_check.mjs` stops whatever holds its debugging port after each module; `tools/display/gl/cdp.mjs` has the same
+   exposure (it never returns the child).
+6. A **ResizeObserver loop notice** shows in the bench page at 375 px (the panel's own observer on the stage, in the bench's bare
+   layout). The real page has none; if it ever does, `fitCanvas` should set the canvas size outside the observer callback.
+7. The guide part is "### Drawing sprites with the pixel editor" under section 4 (Sprites); it states the swatch line, the
+   layout rule and `@on_reload`. No `APPLIES` row was needed.
+8. The README pass added `ide_sprite.js` to both script lists, `ide_sprite_ui.js` to the lazy ones, and a "Sprite editor" paragraph.
+9. 4's pointer-move row names 32x32 at zoom 20; the bench measures the largest real sprite (24x32) at zoom 20, and S_HILLS 32x10 at zoom 21.

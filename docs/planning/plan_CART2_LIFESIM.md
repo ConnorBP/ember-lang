@@ -750,10 +750,12 @@ about 5.1 ms. When the two disagree, the ms rows decide.
 ### 2.13 Editor interfaces (pinned between E's files and the rest of the page)
 
 **2.13.1 Files and load order (RC 4.B.1 delta).** Static script tags at the end of `<body>`, in this order:
-`render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`,
-`ide_nav.js`, `ide_find.js`, `app.js`. Lazy files: `ide_md.js` and `ide_docs_data.js`, loaded by app.js's
-existing `loadScript()` the first time the Docs panel opens (its `toggle` event with `open === true`) or
-`openDocs()` is called. Every file is a classic script (an IIFE that attaches to `window.EP`), ASCII-only, with
+`display.js`, `display_presets.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`,
+`ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `app.js`. Lazy files:
+`ide_md.js` and `ide_docs_data.js`, loaded by app.js's existing `loadScript()` the first time the Docs panel opens
+(its `toggle` event with `open === true`) or `openDocs()` is called, and `ide_sprite_ui.js`, loaded the first time the
+sprite editor opens (`opts.loadSpriteUI()`). Every file is a classic script (an IIFE that attaches to `window.EP`),
+ASCII-only, with
 no `eval`, no `new Function`, no inline handlers, no `insertAdjacentHTML`, `outerHTML =` or `document.write`,
 and no `innerHTML` except the lexer-output sink, which carries the comment
 `// innerHTML: escaped lexer output` on the same line. Inline styles are set only through `el.style` with
@@ -775,7 +777,7 @@ was added for music.
 | `EP.Lex` | `ide_lex.js` (pure) | `lexLine(line, stIn, look) -> {html, st, br}` (states 0 code, 1 block comment, 2 raw string, 3 sprite raw string; `br` = `[[col, ch], ...]` for `()[]{}` in code only). `look = {text, lineStart}` is optional: with it, an opener with no closer anywhere below is marked `err` and an `r"""` opener picks state 3 when its whole body is a sprite body (4.E.5); without it (doc code blocks) nothing is marked `err` and raw strings use state 2. `Highlighter()` -> object with `update(text) -> {from, to}` (changed line range) and read-only `lines`, `stIn`, `html`, `br`, `unterm` (the first unterminated opener's line, or -1) and `untermCloser` (`'*/'` or `'"""'`); `ctxAt(hl, text, off) -> 'code'\|'com'\|'str'\|'raw'` (passes `look`); `esc(s)`; `shiftMarks(marks, edit, oldLineStarts) -> marks`; `CLASSES` (the fixed class list, 4.E.11) |
 | `EP.History` | `ide_history.js` (pure) | `diff(a, b, hint) -> {at, del, ins} \| null` (common prefix/suffix; the optional `hint` is the selection start saved at `beforeinput`: the diff checks `a.slice(0, lo) === b.slice(0, lo)` for `lo = hint - 64` and the matching suffix beyond the window with native string compares, scans only the window, and falls back to the full scan when a check fails, so the result always equals the full diff); `create(text, {maxSteps: 1000, maxChars: 4000000, gapMs: 700}) -> h` with `h.record(kind, newText, selBefore, selAfter, nowMs)`, `h.undo() -> step\|null`, `h.redo() -> step\|null`, `h.canUndo()`, `h.canRedo()`, `h.steps()`, `h.text` |
 | `EP.Editor` | `editor.js` | `create(root, cb)` (2.13.3); `highlight(text) -> html` (kept, now a wrapper over `EP.Lex`); `NATIVES` (the RC 2.5 table; the `save` row reads `store an int in slot 0..63 (LAST EMBER keeps its best score in slot 0)`); `MATH` (new: every `ext_math` native with its ember signature and one line); `hintFor(msg, fnNames)` (RC 4.B.8, unchanged) |
-| `EP.IDE` | `editor.js` | `{ parts: [], register(part), attach(editor, opts) }`; `part = { name, attach(ext, opts) }`; `attach` calls every registered part in registration order inside try/catch; a part that throws is skipped and `opts.log('editor feature <name> is off: <message>')` is called; `opts = { onNavigate, openDocs, log }` |
+| `EP.IDE` | `editor.js` | `{ parts: [], register(part), attach(editor, opts) }`; `part = { name, attach(ext, opts) }`; `attach` calls every registered part in registration order inside try/catch; a part that throws is skipped and `opts.log('editor feature <name> is off: <message>')` is called; `opts = { onNavigate, openDocs, log, palette, status, compileNow, loadSpriteUI }`: `palette() -> { rgba: Uint8Array(64) \| null, names: string[16] }` (a new `app.js` function), `status() -> { chip, text }`, `compileNow()` and `loadSpriteUI() -> Promise<void>` (memoised; a failed load is forgotten so the next call tries again) |
 | `EP.Sym` | `ide_sym.js` (pure) | `index(text) -> {syms, byName, bodies}` (kind `fn global const struct enum`, name, offset, line, params, return type, annotations, body range, doc comment); `locals(idx, text, off)`; `typeOf(idx, text, off, expr)`; `callAt(hl, text, off) -> {name, arg, open} \| null`; `defAt(idx, text, off) -> {off, line, kind} \| {native: name} \| null`; `lineStarts(text)`; `lineOf(starts, off)` |
 | `EP.Assist` | `ide_assist.js` | pure: `complete(ctx) -> items`, `SNIPPETS`, `expand(snippet, indent) -> {text, stops}`; registers UI part `assist` (popup, signature/hover card, phone strip) |
 | `EP.Nav` | `ide_nav.js` | pure: `autoClose(before, after, ch, ctx) -> action`, `matchBracket(hl, off)`, `moveLines(text, s, e, dir)`, `dupLines(text, s, e, dir)`, `parseGoto(q)`; registers UI part `nav` (picker, F12/click, brackets, line ops) |
@@ -812,6 +814,8 @@ editor.ext = {
   lineStarts(),                          // cached per version
   flush(),                               // run any pending highlight and mark update now (test hook: the bench
                                          // calls apply(), flush(), then reads offsetHeight)
+  peek(redo) -> { kind, at, delLen, insLen } | null,   // the step undo (or redo) would take, from h.peek; null while
+                                         // ta.value !== h.text; no side effects
   holdCompile(on),                       // while held, notify() still highlights and emits 'edit' but defers
                                          // cb.onChange; releasing calls cb.onChange once if anything changed.
                                          // Ctrl/Cmd+S and Ctrl/Cmd+Enter still compile at once
@@ -823,7 +827,8 @@ editor.ext = {
 
 Edit kinds: `type`, `del-back`, `del-fwd` (these coalesce, 4.E.4); single steps: `cmd` (paste, cut, drop, a
 native undo that slipped through), `indent`, `comment`, `newline`, `dedent`, `swatch`, `complete`, `snippet`,
-`pair`, `line`, `replace`, `revert`, `restore`, `music` (the Music panel's Insert and Update: one `ext.apply` call, one history
+`pair`, `line`, `replace`, `revert`, `restore`, `sprite` and `sprite-new` (the sprite editor's stroke and New form; `sprite-new` never
+enables the panel's Undo), `music` (the Music panel's Insert and Update: one `ext.apply` call, one history
 step; `editor.js` has no kind list, so no code changed), plus `undo` and `redo` in `edit` events.
 
 Handler priorities: `keydown` completion popup 100, snippet mode 90, nav 50, find 40, then editor.js's
@@ -866,7 +871,9 @@ editor, the find bar and the picker).
   swatches, natives) with every native row given `id="nat-<name>"`, adds the `MATH` rows, gains a static
   `<section id="docsKeys">` in `index.html` (the full 2.13.4 table plus the RC keys; static markup, so it needs
   no lazy load and works even when F8 is cut), and gains `<section id="docsGuide">`, filled on first open with
-  the guide viewer of 4.E.10 (a page nav and one guide page at a time).
+  the guide viewer of 4.E.10 (a page nav and one guide page at a time). `#docsKeysTable` has no header cells; the sprite editor's
+  keys sit in it as a group, a header row (`td colspan="2"`) and 13 rows (Alt+P, Tab and Shift+Tab, Esc, undo and redo, Ctrl/Cmd+S,
+  colours, `[` and `]`, tools, H V and T, M, arrows, Space and Enter, `#` `+` `-`), and `ide_sprite_ui_test.cjs` checks every group.
 - Keymap card (RC 4.B.9): it keeps the game keys and lists only Undo/Redo, Find and Go to from the editor keys,
   then the line `More keys: Docs > Keys` (a button that opens the Docs panel at `#docsKeys`). On
   `(pointer: coarse)` it lists the touch controls and the toolbar buttons instead of keyboard shortcuts.
@@ -1585,6 +1592,14 @@ limited by `WALL_CAP`.
   on alternate 8-tick phases; the music box lid bobs while it plays.
 
 #### 4.G.6 Sprites and sound
+
+**Canonical layout.** Every sprite block in `console/carts/*.ember` uses the canonical layout, and
+`ide_sprite_test.cjs` gates it (plan_SPRITE_EDITOR 2.1, 6.1 item 1): `r"""` ends the opener line; one row per line, no
+blank lines between rows; every row has the same indent and the same width (1 to 32 characters); rows hold only `0-9`,
+lowercase `a-f` and `.`, with no spaces inside; the file has LF line endings; the closing `"""` sits on its own line
+after only spaces or tabs. The device still accepts any body this section allows, and the pixel editor still opens it;
+only the shipped carts are gated. A block that is not canonical is rewritten by the first stroke on it (status
+`reformatted sprite <id> to one row per line`).
 
 **Budget** (RC 2.6 hex art in raw strings, lowercase digits; at most 60 of 64 ids, 2.12):
 
