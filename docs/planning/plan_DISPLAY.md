@@ -180,7 +180,7 @@ void n_light(int64_t level) {
 
 - **Declare and register.** Declare both in `console/core/ember_console.hpp` (2.15 block) and define them in `console_abi.cpp`. Append `_ec_display` (and later `_ec_light_plane`) to `EC_EXPORTS` (CMakeLists.txt:2391) and to plan 2.15. Fix the stale export list at plan :1047, which lacks `_ec_save_count`, in the same edit.
 - **ABI version.** `ec_abi_version` stays 1, because an added export does not break an old host.
-- **No `ec_stat` selector.** The headless test asserts `ec_stat(14) == 0`.
+- **No `ec_stat` selector.** The headless test asserts `ec_stat(14) == 0`. (Since 2026-12-10, 14 and 15 report compiled size and the asserts check 16.)
 - **app.js feature-detects** both exports the way `saveCount()` does (app.js:198):
 
 ```js

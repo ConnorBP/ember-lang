@@ -234,7 +234,7 @@ public and its history deliberately carries no coupling to that product. Therefo
 |---|---|---|
 | Save slots | 8 x int32 | **64 x int32** (`kSaveSlots = 64` in `console/core/ember_console.hpp`) |
 
-Everything else in RC 2.1 is unchanged (sprite bank 64 x 32x32, source cap 262,144 bytes, tick budget
+Everything else in RC 2.1 is unchanged (sprite bank 64 x 32x32, source cap 1,048,576 bytes (raised 2026-12-10), tick budget
 1,000,000 units, setup budget 10,000,000, depth 256, ...).
 
 `save(slot, v)`: slot 0..63 (others ignored), value clamped to int32, sets the dirty flag.
@@ -726,7 +726,8 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 
 | Limit | Value | How measured |
 |---|---|---|
-| Source size | at most 190,000 bytes (raised from 160,000 for wave 3 with the user's sign-off; measured 182,028), ASCII, LF line endings | `wc -c`; the RC 4.B.13 `tr` check |
+| Source text | ASCII, LF line endings. No size row: comments and whitespace are free, and the core's hard cap is 1,048,576 bytes (RC 2.1) | the RC 4.B.13 `tr` check |
+| Compiled size | at most **45,000 code ops** and **40,000 literal bytes** (measured 32,523 and 18,116 at `3a76fc3`). Comments, blank lines and identifier length do not count; raw-string indentation does | `ec_stat(14)` and `ec_stat(15)` after the FORCE_COLD load in `console_headless_test` section 3 (gate) and `console_abi_test` (both modules) |
 | Literals per function | at most 28,000 bytes of string literals (raw-string indentation included) in any one function; the hard cap is 32,768 | the cart compiles with zero records; sprite art is split over several `load_sprites_*()` functions (4.G.6) |
 | Compile time, node warm minimum of 5 | FORCE_COLD load and identical hot swap each at most **100 ms on wasm EH** (target 60) and **350 ms on wasm2js** (target 200) | `bench.cjs` (4.G.7) on copies of both committed modules; re-run once on a quiet machine before failing |
 | Units per `@on_tick`, native, `home` | gate (tests): `ec_stat(2) <= 500,000`. G's target: peak <= 250,000, mean <= 40,000 | `console_run --input home` (`max_units`, `avg_units`) |
@@ -1046,6 +1047,7 @@ and exits.
 | Pasting 200 lines (S4); Tab on a 500-line selection (S5) | editor increment <= 40 ms each | same |
 | Full render on a cart switch | <= 80 ms on HOMEFIRE | `stats().domMs` |
 | Undo or redo, including the highlight | editor increment: of one S1 keystroke <= 4 ms on LAST EMBER, <= 10 ms on HOMEFIRE; of the whole S5 change <= 40 ms (11.2 item 3) | bench: undo and redo after S1, and after S5 |
+| Editor design size | 262,144 bytes of source. The Find headroom check is scaled to it. Larger carts work, but regex Find can stop with `regex too slow` (measured at 4.4 MB) | `ide_logic_test.cjs` |
 | History record | <= 0.5 ms at 160 KB, and at about 180 KB, the size of HOMEFIRE since wave 3 (with the `diff` hint of 2.13.2; measured 0.006 ms, against 0.57 ms median for the full charCodeAt scan, which remains the fallback) | node |
 | Suggestions (compute + render) | <= 2 ms on HOMEFIRE | `stats().featMs` with the popup open in S1 |
 | Signature help, bracket match per caret move | <= 0.2 ms | `stats().featMs` |
@@ -1826,7 +1828,7 @@ cmp $G/homefire.ember console/carts/homefire.ember
       morning). Watch lines at real minutes 3, 10, 30 and 50 (ticks 10,800, 36,000, 108,000 and 180,000) print
       `g_day`, `g_level`, `g_beads`, `g_house` and `need[4]`. Record them next to the table; if a level arrives more
       than a factor of 2 earlier or later than the table says, retune consts only (8.G.8) and re-run.
-- [ ] Limits: `wc -c < G/homefire.ember` <= 190000;
+- [ ] Limits: `console_headless_test` section 3 prints HOMEFIRE within 45,000 ops and 40,000 literal bytes;
       `n=$(LC_ALL=C tr -d '\11\12\15\40-\176' < G/homefire.ember | wc -c); [ "$n" -eq 0 ]`;
       `grep -c $'\r' G/homefire.ember` prints 0; the pinned lines of 2.11 each appear exactly once
       (`grep -c '^const MIN_TICKS: i64 = 12;$'` and `grep -c '^const DECAY: i64\[5\] = \[600, 420, 720, 300, 0\];$'`
