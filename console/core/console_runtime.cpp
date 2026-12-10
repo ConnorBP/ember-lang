@@ -55,6 +55,8 @@ struct Module {
     int entry_slot = -1, tick_slot = -1, reload_slot = -1;
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
+    int64_t code_ops = 0;       // instructions plus one terminator per block
+    int64_t literal_bytes = 0;  // string literal bytes the lowered functions keep
 };
 
 // ------------------------------------------------------------------ diagnostics (2.14)
@@ -271,6 +273,11 @@ std::unique_ptr<Module> compile_inner(const std::string& src, DiagSink& d) {
         m->dispatch[fn.slot] = &m->thfs[idx];
     }
     if (d.failed()) return nullptr;
+    for (const ThinFunction& f : m->thfs) {
+        m->literal_bytes += int64_t(f.rodata.size());
+        m->code_ops += int64_t(f.blocks.size());
+        for (const ThinBlock& b : f.blocks) m->code_ops += int64_t(b.instrs.size());
+    }
 
     if (m->entry_slot >= 0) {
         const FuncDecl* fd = find_func_by_slot(m->prog, m->entry_slot);
@@ -744,6 +751,8 @@ int runtime_stat(int which) {
         case 11: return R.status == kTrapped ? R.trap_line : 0;
         case 12: return R.status == kTrapped ? R.trap_phase : 0;
         case 13: return sat(R.last_setup_units);
+        case 14: return R.mod ? sat(R.mod->code_ops) : 0;
+        case 15: return R.mod ? sat(R.mod->literal_bytes) : 0;
         default: return 0;
     }
 }

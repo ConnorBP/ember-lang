@@ -33,6 +33,7 @@
 #include <vector>
 
 namespace dbg = ember::console::debug;
+static constexpr int kMaxSourceBytes = ember::console::kMaxSourceBytes;
 
 // ------------------------------------------------------------------ harness
 static int g_fail = 0;
@@ -421,6 +422,7 @@ static void sec_nomodule() {
     const auto d = diag();
     check(d.size() == 1 && d[0].kind == "load" && contains(d[0].msg, "nothing to reset"), "ec_reset with no module: 'nothing to reset' record");
     check(ec_stat(6) == 2, "ec_stat(6) records the reset result");
+    check(ec_stat(14) == 0 && ec_stat(15) == 0, "compiled size is 0 / 0 before any load");
     check(ec_palette_rgba()[0] == 0x0b && ec_palette_rgba()[63] == 255, "palette bytes readable before any load");
     // the display block and the light plane on a fresh instance (the web crash-reboot path), before any load and
     // after a failed first compile (plan_DISPLAY.md 11.1)
@@ -437,6 +439,7 @@ static void sec_nomodule() {
         check(fresh_default(), "before any load: ec_display is {1, 100, 0, 0 ...} and the light plane is all 255");
         check(load("@on_tick\nfn tick() { backlight(; }\n", 1) == -1, "a failed first compile returns -1");
         check(fresh_default(), "after a failed first compile: the display block and the plane are still the defaults");
+        check(ec_stat(14) == 0 && ec_stat(15) == 0, "after a failed first compile: compiled size is still 0 / 0");
     }
 }
 
@@ -464,6 +467,8 @@ static void sec_compile(const std::string& ember_src, const std::string& hello_s
         const char* nm = c == &ember_src ? "last_ember" : "hello";
         check(rc == 0, std::string(nm) + " loads FRESH (got " + std::to_string(rc) + ")");
         check(error_count(d) == 0, std::string(nm) + " has zero error records");
+        check(ec_stat(14) > 0, std::string(nm) + ": ec_stat(14) reports code ops");
+        std::printf("  compiled size %s: %d ops, %d literal bytes\n", nm, ec_stat(14), ec_stat(15));
         for (const Rec& w : d)
             if (w.kind == "warn") std::printf("  warn %s %d:%d %s\n", nm, w.line, w.col, w.msg.c_str());
     }
@@ -474,6 +479,9 @@ static void sec_compile(const std::string& ember_src, const std::string& hello_s
         hcheck(rc == 0, "compile: loads FRESH (got " + std::to_string(rc) + ")");
         hcheck(d.empty(), "compile: zero records of any kind (got " + std::to_string(d.size()) + ")");
         for (const Rec& w : d) std::printf("  %s homefire %d:%d %s\n", w.kind.c_str(), w.line, w.col, w.msg.c_str());
+        std::printf("  compiled size homefire: %d ops, %d literal bytes\n", ec_stat(14), ec_stat(15));
+        hcheck(ec_stat(14) > 0 && ec_stat(14) <= 45000 && ec_stat(15) <= 40000,
+               "compiled size within 45,000 ops and 40,000 literal bytes (CART2 2.12)");
     }
 }
 
@@ -781,26 +789,34 @@ static void sec_errors() {
         check(ec_stat(4) == 0 && ec_stat(10) == builds, std::string(c.file) + ": status RUNNING, same build");
         check(ec_tick(0) == 0 && ec_stat(0) == 4 && gi("a") == a_before + 1, std::string(c.file) + ": the previous program keeps ticking");
     }
-    {   // 300,000-byte source: ec_src_buffer refuses it; the core's own check reports it
-        check(ec_src_buffer(300000) == nullptr, "ec_src_buffer(300000) returns 0");
+    {   // one byte over the cap: ec_src_buffer refuses it; the core's own check reports it
+        const size_t over = size_t(kMaxSourceBytes) + 1;
+        check(ec_src_buffer(int(over)) == nullptr, "ec_src_buffer(kMaxSourceBytes + 1) returns 0");
         cold_start_defaults();
         check(load(fx_swap_base, 1) == 0, "base loads");
+        const int ops_before = ec_stat(14), literal_before = ec_stat(15);
         std::string big = "// ";
-        big.append(300000 - big.size() - 1, 'x');
+        big.append(over - big.size() - 1, 'x');
         big += "\n";
         const int rc = dbg::load_source(big.data(), big.size(), 0);
         const auto d = diag();
         check(rc == -1 && !d.empty() && d[0].kind == "load" && d[0].line == 0 && contains(d[0].msg, "source too large"),
-              "300,000-byte source: load record at line 0 'source too large'");
-        check(contains(d.empty() ? "" : d[0].msg, "300000") && contains(d.empty() ? "" : d[0].msg, "262144"), "the message names the size and the cap");
+              "an over-cap source: load record at line 0 'source too large'");
+        check(contains(d.empty() ? "" : d[0].msg, std::to_string(over).c_str()) && contains(d.empty() ? "" : d[0].msg, std::to_string(kMaxSourceBytes).c_str()),
+              "the message names the size and the cap");
         check(ec_tick(0) == 0, "the previous program keeps ticking");
+        check(ec_stat(14) == ops_before && ec_stat(15) == literal_before, "a refused load keeps the running build's compiled size");
     }
-    {   // 262144 bytes is accepted by the buffer (and compiles: it is a comment plus a tick function)
-        std::string ok = "@on_tick\nfn tick() {\n}\n// ";
-        ok.append(262144 - ok.size() - 1, 'y');
+    {   // a source of exactly kMaxSourceBytes loads, and its comment adds nothing to the compiled size
+        const std::string tick_only = "@on_tick\nfn tick() {\n}\n";
+        check(load(tick_only, 1) == 0, "the tick-only cart loads");
+        const int ops_plain = ec_stat(14);
+        std::string ok = tick_only + "// ";
+        ok.append(size_t(kMaxSourceBytes) - ok.size() - 1, 'y');
         ok += "\n";
-        check(ok.size() == 262144, "source of exactly 262144 bytes built");
-        check(load(ok, 1) == 0, "a 262144-byte source loads");
+        check(ok.size() == size_t(kMaxSourceBytes), "source of exactly kMaxSourceBytes built");
+        check(load(ok, 1) == 0, "a source of exactly kMaxSourceBytes loads");
+        check(ec_stat(14) == ops_plain, "its comment adds no code ops");
     }
     {   // up to 50 error records, then one overflow record
         std::string many = "@on_tick\nfn tick() {\n";
@@ -1006,7 +1022,7 @@ static void sec_sandbox() {
         const int rc = load("global s: string = \"hi\";\n@on_tick\nfn tick() {\n}\n", 1);
         check(rc == -1 && !diag().empty() && diag()[0].kind == "sema", "a string global is a clean sema error (rc " + std::to_string(rc) + ")");
     }
-    {   // a near-1 MiB globals block (the largest the 262,144-byte source cap allows) loads and runs
+    {   // a near-1 MiB globals block loads and runs
         std::string big = "global big: i64[130000] = [";
         for (int i = 0; i < 129999; ++i) big += "0,";
         big += "0];\n@on_tick\nfn tick() {\n    big[5] += 1;\n}\n";
@@ -1016,6 +1032,17 @@ static void sec_sandbox() {
         check(ec_tick(0) == 0, "and ticks cleanly");
         { int64_t bv = 0; check(dbg::read_global_field_i64("big", 40, &bv) && bv == 1, "big[5] == 1 after one tick"); }
         // sema rejects an initializer of the wrong length before the 1 MiB globals cap (defense in depth) can matter
+        {   // a source under the cap can still ask for more than the globals cap
+            std::string over = "global big: i64[140000] = [";
+            for (int i = 0; i < 139999; ++i) over += "0,";
+            over += "0];\n@on_tick\nfn tick() {\n}\n";
+            check(over.size() < size_t(kMaxSourceBytes), "the 140,000-element source is under the source cap");
+            cold_start_defaults();
+            const int over_rc = load(over, 1);
+            const auto od = diag();
+            check(over_rc == -1 && !od.empty() && od[0].kind == "load" && contains(od[0].msg, "globals too large (1120000 bytes, max 1048576)"),
+                  "a 1,120,000-byte globals block is refused with the globals cap record");
+        }
         check(load("global big: i64[200000] = [0];\n@on_tick\nfn tick() {\n}\n", 1) == -1, "a short initializer for a huge array is a sema error");
     }
     {   // no functions
@@ -1401,7 +1428,7 @@ static void sec_display() {
         check(ec_reset() == 0 && lvl() == 100, "ec_reset on a running cart restores 100 (the entry does not set it)");
     }
     // shapes, and the selector that stays unused
-    check(ec_stat(14) == 0, "ec_stat(14) is still 0 (no selector for the display block)");
+    check(ec_stat(16) == 0, "ec_stat(16) is still 0 (no selector for the display block)");
     check(load("@on_tick\nfn tick() { let x: i64 = backlight(5); }\n", 1) == -1, "backlight returns void");
     check(load("@on_tick\nfn tick() { backlight(1, 2); }\n", 1) == -1, "backlight takes one argument");
     check(load("@on_tick\nfn tick() { backlight(); }\n", 1) == -1, "backlight takes exactly one argument");
@@ -1584,9 +1611,9 @@ static void sec_abi() {
               ec_light_plane() != nullptr && ec_light_plane() == ec_light_plane() && ec_light_plane() != ec_display(),
           "ec_display (layout 1) and ec_light_plane are stable, distinct pointers");
     check(ec_src_buffer(-1) == nullptr, "ec_src_buffer(-1) is null");
-    check(ec_src_buffer(262145) == nullptr, "ec_src_buffer(262145) is null");
+    check(ec_src_buffer(kMaxSourceBytes + 1) == nullptr, "ec_src_buffer(kMaxSourceBytes + 1) is null");
     check(ec_src_buffer(0) != nullptr, "ec_src_buffer(0) is not null");
-    check(ec_src_buffer(262144) != nullptr, "ec_src_buffer(262144) is not null");
+    check(ec_src_buffer(kMaxSourceBytes) != nullptr, "ec_src_buffer(kMaxSourceBytes) is not null");
     cold_start_defaults();
     check(load(fx_swap_base, 1) == 0, "base loads");
     char* p = ec_src_buffer(16);
@@ -1604,7 +1631,7 @@ static void sec_abi() {
           "ec_cart_* with index 3: empty");
     check(ec_cart_name_len(1000000) == 0 && ec_cart_src_len(0x7fffffff) == 0 && ec_cart_name_len(-0x7fffffff) == 0,
           "ec_cart_* with huge indices: empty");
-    check(ec_stat(-1) == 0 && ec_stat(14) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
+    check(ec_stat(-1) == 0 && ec_stat(16) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
     ec_set_limits(-5, 0, -1);
     check(ec_stat(5) == 1000000, "ec_set_limits keeps a value <= 0");
     ec_set_limits(1234, 0, 0);
@@ -2955,7 +2982,7 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
     // shapes
     check(load("@on_tick\nfn tick() { let x: i64 = light(5); }\n", 1) == -1, "light returns void");
     check(load("@on_tick\nfn tick() { light(1, 2); }\n", 1) == -1 && load("@on_tick\nfn tick() { light(); }\n", 1) == -1, "light takes exactly one argument");
-    check(ec_stat(14) == 0, "ec_stat(14) is still 0");
+    check(ec_stat(16) == 0, "ec_stat(16) is still 0");
     // the all-write-paths invariant: light(77) at @entry of the 3 shipped carts. Every cart clears the screen each frame
     // (so the plane is all 77 at every tick), and the framebuffer goldens do not move.
     {
@@ -3604,6 +3631,58 @@ static void sec_music(const std::string& ember_src, const std::string& home_src)
     std::printf("music: section 36 took %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - mu_t0).count());
 }
 
+static void sec_compiled_size(const std::string& ember_src) {
+    section(37, "compiled size: ec_stat(14) code ops, ec_stat(15) literal bytes");
+    cold_start_defaults();
+    check(load(ember_src, 1) == 0, "last_ember loads");
+    const int ops = ec_stat(14), literal_bytes = ec_stat(15);
+    check(ops > 0 && literal_bytes > 0, "last_ember reports ops and literal bytes");
+
+    std::string padded;
+    for (size_t at = 0, end; at < ember_src.size(); at = end) {
+        end = ember_src.find('\n', at);
+        end = end == std::string::npos ? ember_src.size() : end + 1;
+        padded += ember_src.substr(at, end - at);
+        if (ember_src.compare(at, 2, "}\n") == 0) padded += "\n// a comment line between functions\n\n   \n";
+    }
+    check(padded.size() > ember_src.size() + 1000, "the padded copy is larger");
+    cold_start_defaults();
+    check(load(padded, 1) == 0, "last_ember with comments and blank lines loads");
+    check(ec_stat(14) == ops && ec_stat(15) == literal_bytes, "comments and blank lines change neither figure");
+
+    const auto cart_with_names = [](const std::string& counter, const std::string& bump, const std::string& amount) {
+        return "global " + counter + ": i64 = 0;\nfn " + bump + "(" + amount + ": i64) { " + counter + " += " + amount +
+               "; }\n@on_tick\nfn tick() { " + bump + "(2); text(\"HI\"); }\n";
+    };
+    const std::string short_names = cart_with_names("n", "bump", "by");
+    const std::string long_names = cart_with_names("a_rather_long_global_name", "increase_the_counter_by_some_amount", "the_amount_to_add");
+    cold_start_defaults();
+    check(load(short_names, 1) == 0, "the short-name cart loads");
+    const int short_ops = ec_stat(14), short_literal = ec_stat(15);
+    check(load(long_names, 1) == 0, "the long-name cart loads");
+    check(ec_stat(14) == short_ops && ec_stat(15) == short_literal, "identifier length changes neither figure");
+
+    const std::string with_unused = short_names + "fn never_called() { n += 1; }\n";
+    cold_start_defaults();
+    check(load(with_unused, 1) == 0, "the cart with an unused function loads");
+    check(ec_stat(14) > short_ops && ec_stat(15) == short_literal, "an unused function adds ops and no literal bytes");
+    const std::string with_second_text = short_names + "fn more() { text(\"HELLO\"); }\n";
+    cold_start_defaults();
+    check(load(with_second_text, 1) == 0, "the cart with a second literal loads");
+    check(ec_stat(15) == short_literal + 5, "a string literal adds its bytes once per occurrence");
+
+    {   // failed loads, resets and hot swaps
+        cold_start_defaults();
+        check(load(ember_src, 1) == 0, "last_ember loads again");
+        check(load("@on_tick\nfn tick() { backlight(; }\n", 0) == -1, "a broken hot swap fails");
+        check(ec_stat(14) == ops && ec_stat(15) == literal_bytes, "a failed load keeps the running build's figures");
+        check(ec_reset() == 0, "reset succeeds");
+        check(ec_stat(14) == ops && ec_stat(15) == literal_bytes, "a reset keeps the figures");
+        check(load(short_names, 0) >= 0, "a hot swap to the small cart installs it");
+        check(ec_stat(14) == short_ops && ec_stat(15) == short_literal, "a hot swap reports the new module's figures");
+    }
+}
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
@@ -3658,6 +3737,7 @@ int main(int argc, char** argv) {
     sec_wave3(live_home);
     sec_light(live_ember, live_hello, live_home, dg, home);
     sec_music(live_ember, live_home);
+    sec_compiled_size(live_ember);
 
     // ---- golden (2.21) ----
     section(5, "golden");

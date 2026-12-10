@@ -26,7 +26,7 @@ constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call windo
 constexpr int kMusicEvents = 8;       // slots after them for the music sequencer (it queues at most 6 per tick)
 constexpr int kAudioFields = 5;
 constexpr int kSaveSlots = 64;
-constexpr int kMaxSourceBytes = 262144;
+constexpr int kMaxSourceBytes = 1048576;
 constexpr int64_t kMaxGlobalsBytes = 1048576;
 constexpr int64_t kDefaultTickBudget = 1000000;
 constexpr int64_t kDefaultSetupBudget = 10000000;
@@ -49,7 +49,7 @@ bool validate_native_shapes(std::string* why);
 // Every native name of the sandbox table (console natives plus ext_math) / the console natives only.
 std::vector<std::string> registered_native_names();
 std::vector<std::string> console_native_names();
-// Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the 262,144-byte limit).
+// Loads `len` bytes of `src` without the ec_src_buffer cap (so tests can exercise the core's own size check).
 int load_source(const char* src, size_t len, int flags);
 }  // namespace debug
 
