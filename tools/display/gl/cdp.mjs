@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const HS = process.env.HS;
-export async function launch(dir, port) {
+// extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio
+export async function launch(dir, port, extra = []) {
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-  const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
+  const p = spawn(HS, [...extra, '--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let ver = null;
   for (let i = 0; i < 100 && !ver; i++) {

@@ -1,6 +1,6 @@
 // node page_check.mjs : drives the REAL console page (web/console/index.html) in chrome-headless-shell over CDP.
-//   HS=/path/to/chrome-headless-shell OUT=/some/dir node tools/display/gl/page_check.mjs [repo_root]
-// Serves the repo on a local port (9541), then:
+//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9541 DBG=9543] node tools/display/gl/page_check.mjs [repo_root]
+// Serves the repo on a local port (PORT, default 9541; the browser's debugging port is DBG), then:
 //   - every preset renders on the real page with the real module (FBOs complete, no console errors), screenshots at
 //     dpr 1 and 3 and a 375 px phone layout (OUT/shots/A_*.png);
 //   - screen=off readPixels on the page's OWN canvas is byte-exact vs an independent (P * level + 50) / 100 formula over the
@@ -8,6 +8,9 @@
 //   - flashes do not bloom: with every index that blooms replaced, bloom on and off are byte-identical;
 //   - readPixels of Soft / Crisp / Glow at backlight 100 and 60 are dumped to OUT/gl/*.rgb for compare_page.py (vs ref.py);
 //   - the #no-webgl path shows the backlight (2D LUT) and the same bytes as GL off;
+//   - the cell grid (#no-webgl and GL), read back from screenshots in browsers started at a real dpr of 1, 2, 2.625 and 3:
+//     every cell s device pixels wide and high, one line on its first device column and row, nowhere else; the same with
+//     the screen on a half device pixel; and under DevTools' emulated dpr 3, the lines on the first column of each cell;
 //   - C: the real module's backlight() and light() reach the block and the plane; FX off with the plane is byte-exact vs the
 //     LUT (the real scene and a HOMEFIRE night frame at 100/60/30); the 2D path honours the plane; screenshots OUT/shots/C_*.png;
 //   - Calm (slew, rising-flash limiter), the quality ladder, redraw-on-change and the #mock-bl sweep.
@@ -16,10 +19,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './cdp.mjs';
+import { decodePng } from './png.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
-const PORT = 9541, DBG = 9543;
+const PORT = +(process.env.PORT || 9541), DBG = +(process.env.DBG || 9543);
 const shots = path.join(OUT, 'shots'), glDir = path.join(OUT, 'gl');
 fs.mkdirSync(shots, { recursive: true }); fs.mkdirSync(glDir, { recursive: true });
 
@@ -35,6 +39,105 @@ const URL0 = 'http://127.0.0.1:' + PORT + '/web/console/index.html';
 
 let fails = 0;
 function check(cond, msg) { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
+
+// ---------------------------------------------------------------- the cell grid, read back on device pixels
+// A cart of 1-game-pixel stripes (vertical, then horizontal), on the #no-webgl path and on GL. The screenshot (device
+// pixels) with the grid hidden (2D: the grid canvas and the vignette hidden; GL: the look off) gives each cell's device
+// columns (rows); with it shown, the grid must darken the first device column (row) of every cell by the shader's
+// factor against its neighbours, and nothing else.
+//   - Real dpr (a browser per ratio, --force-device-scale-factor): every cell exactly s device px. dpr 1 reaches scale
+//     3 (the grid's minimum) only in a wider shell. 'half' puts the screen on a half device pixel (a stack margin).
+//   - Emulated dpr 3 (Emulation.deviceScaleFactor, which the checks above use): it snaps boxes in CSS px and then
+//     scales the page, so a canvas whose box is not whole CSS px is resampled (1120 device px drawn into 1122, cells
+//     7 or 8 wide). No page can undo that; the grid must still sit on the first column (row) of each cell as drawn.
+async function gridRun(g, dpr, w, h, sw, path2d, half, emulated) {
+  const STRIPES = (dir) => '@on_tick\nfn tick() {\n    cls(15);\n    color(7);\n    let mut i: i64 = 1;\n    while (i < ' + (dir === 'v' ? 160 : 144) + ') {\n        ' +
+    (dir === 'v' ? 'rect(i, 0, 1, 144);' : 'rect(0, i, 160, 1);') + '\n        i += 2;\n    }\n}\n';
+  const lum = (im, x, y) => { const o = (y * im.w + x) * 3; return im.px[o] + im.px[o + 1] + im.px[o + 2]; };
+  const grab = async () => decodePng(Buffer.from((await g.send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+  const tag = (path2d ? 'no-webgl' : 'GL') + ' grid at ' + (emulated ? 'emulated ' : '') + 'dpr ' + dpr + ' (' + w + 'x' + h + (sw ? ', shell ' + sw : '') + (half ? ', on a half pixel' : '');
+  await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: emulated ? dpr : 0, mobile: w < 600 });
+  await g.nav(URL0 + '?first=1');
+  await g.ev("localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
+  await g.nav(URL0 + '?grid=' + dpr + (path2d ? '#no-webgl' : ''));
+  for (let i = 0; i < 200; i++) { if (await g.ev('!!(window.EP && EP.App && EP.App.state.loaded)')) break; await sleep(100); }
+  await sleep(400);
+  if (sw) { await g.ev("document.querySelector('.shell').style.setProperty('--sw', '" + sw + "px')"); await sleep(400); }
+  if (half) {                       // the screen's device origin onto x.5, y.5 exactly (a margin moves a centred box by half)
+    await g.ev(`(function () { const st = document.getElementById('stack'), d = devicePixelRatio; let mx = 0, my = 0;
+      for (let i = 0; i < 6; i++) {
+        const r = EP.App.renderer().canvas.getBoundingClientRect(), fx = r.left * d, fy = r.top * d;
+        const ex = Math.floor(fx) + 0.5 - fx, ey = Math.floor(fy) + 0.5 - fy;
+        if (Math.abs(ex) < 1e-6 && Math.abs(ey) < 1e-6) break;
+        mx += 2 * (ex < 0 ? ex + 1 : ex); my += 2 * (ey < 0 ? ey + 1 : ey);
+        st.style.marginLeft = (mx / d) + 'px'; st.style.marginTop = (my / d) + 'px';
+      } })()`);
+    await sleep(300);
+  }
+  const hide = (v) => g.ev(path2d ? "document.querySelectorAll('#stack .fx-grid, #fxOverlay').forEach(function (e) { e.style.visibility = '" + (v ? 'hidden' : '') + "'; })"
+    : "EP.App.renderer().setScreen('" + (v ? 'off' : 'soft') + "')");
+  for (const dir of ['v', 'h']) {
+    const rc = await g.ev(`(function () { const M = EP.App.M, e = new TextEncoder().encode(${JSON.stringify(STRIPES(dir))});
+      M.HEAPU8.set(e, M._ec_src_buffer(e.length)); return M._ec_load(e.length, 1); })()`);
+    await sleep(700);
+    const info = JSON.parse(await g.ev(`(function () { const r = EP.App.renderer(), c = r.canvas.getBoundingClientRect(), d = devicePixelRatio;
+      return JSON.stringify({ x: c.left * d, y: c.top * d, w: c.width * d, isGL: r.isGL, dpr: d }); })()`));
+    const B = await grab();
+    await hide(true); await sleep(300);
+    const A = await grab();
+    await hide(false); await sleep(200);
+    const s = Math.round(info.w / 160), N = dir === 'v' ? 160 : 144, ON = dir === 'v' ? 144 : 160;
+    const ge = await g.ev('EPD.gapEff(EPD_PRESETS.presets.soft.gap, ' + s + ')'), want = Math.sqrt(1 - ge);
+    const val = (im, a, o) => dir === 'v' ? lum(im, a, o) : lum(im, o, a);     // a: across the stripes, o: along them
+    const lo = Math.round(dir === 'v' ? info.x : info.y), olo = Math.round(dir === 'v' ? info.y : info.x);
+    const omid = olo + Math.floor((ON / 2) * s + s / 2);
+    // the cells: the runs of the two stripe colours across the middle of the grid-hidden shot
+    const c0 = val(A, lo + (s >> 1), omid), c1 = val(A, lo + s + (s >> 1), omid), runs = [];
+    for (let a = lo - 4, st = -1; a <= lo + N * s + 6; a++) {
+      const v = val(A, a, omid), inRun = v === c0 || v === c1;
+      if (st >= 0 && (!inRun || v !== val(A, a - 1, omid))) { runs.push([st, a - st]); st = -1; }
+      if (inRun && st < 0) st = a;
+    }
+    const starts = new Set(runs.map((r) => r[0])), first = runs.length ? runs[0][0] : lo, end = runs.length ? runs[runs.length - 1][0] + runs[runs.length - 1][1] : lo;
+    // the lines: per device column (row), the median over the stripe of shown / hidden, against its on-screen
+    // neighbours (the vignette changes slowly)
+    const f = new Map();
+    for (let a = first - 3; a < end + 3; a++) {
+      const r = [];
+      for (let o = olo + 2; o < olo + ON * s - 2; o++) r.push(val(B, a, o) / Math.max(1, val(A, a, o)));
+      r.sort((p, q) => p - q);
+      f.set(a, r[r.length >> 1]);
+    }
+    const ref = (a) => a >= first && a < end ? f.get(a) : 0;
+    let onFirst = 0, elsewhere = 0, weak = 0;
+    const away = [];
+    for (let a = first - 2; a < end + 2; a++) {
+      const q = f.get(a) / (Math.max(ref(a - 1), ref(a + 1)) || 1), dark = q < (1 + want) / 2;
+      if (dark && starts.has(a)) { onFirst++; if (Math.abs(q - want) > 0.03) weak++; } else if (dark) { elsewhere++; away.push([a - first, +q.toFixed(3)]); }
+    }
+    const widths = new Set(runs.map((r) => r[1])), okW = [...widths].every((x) => x === s || (emulated && x === s + 1));
+    const odd = runs.map((r, k) => [k, r[0] - first, r[1]]).filter((r) => r[2] !== s);
+    if (odd.length || elsewhere) console.log('     cells not ' + s + ' wide [index, offset, width]: ' + JSON.stringify(odd.slice(0, 8)) + '; lines elsewhere at ' + JSON.stringify(away.slice(0, 8)));
+    check(rc === 0 && info.dpr === dpr && info.isGL === !path2d && runs.length === N && okW && onFirst === N && elsewhere === 0 && weak === 0,
+      tag + ', scale ' + s + ', origin ' + (+info.x.toFixed(3)) + ',' + (+info.y.toFixed(3)) + ') ' + (dir === 'v' ? 'columns' : 'rows') + ': ' + runs.length + ' cells ' +
+      [...widths].join('/') + ' wide, a line on the first device ' + (dir === 'v' ? 'column' : 'row') + ' of ' + onFirst + ', ' + elsewhere + ' elsewhere, ' + weak + ' off the factor ' + want.toFixed(3));
+  }
+  if (dpr === 3 && !half) await g.shot(path.join(shots, 'A_grid_' + (path2d ? 'no-webgl' : 'gl') + (emulated ? '_emulated' : '') + '_dpr3_stripes.png'));
+  const errs = g.logs().filter((l) => /^(error|EXC)/.test(l));
+  check(errs.length === 0, tag + '): no console errors ' + (errs[0] || ''));
+}
+async function gridChecks() {
+  const real = [[1, 2200, 1900, 1150], [2, 1280, 900], [2, 1100, 850], [2.625, 412, 915], [3, 1280, 900]];
+  for (const [dpr, w, h, sw] of real) {
+    const g = await launch(path.join(OUT, '.profile_grid'), DBG, ['--force-device-scale-factor=' + dpr]);
+    try {
+      for (const path2d of [true, false]) await gridRun(g, dpr, w, h, sw, path2d, false, false);
+      if (dpr === 3 || dpr === 2.625) for (const path2d of [true, false]) await gridRun(g, dpr, w, h, sw, path2d, true, false);
+    } finally { g.close(); await sleep(300); }
+  }
+  const g = await launch(path.join(OUT, '.profile_grid'), DBG);
+  try { await gridRun(g, 3, 1280, 900, 0, true, false, true); } finally { g.close(); await sleep(300); }
+}
 
 const b = await launch(path.join(OUT, '.profile'), DBG);
 async function load(url, dpr, w, h, mobile) {
@@ -229,10 +332,12 @@ try {
   for (const sc of ['soft', 'glow', 'crisp']) {
     await setPrefs({ cart: 'last_ember', screen: sc, floor: 0 });
     await load(URL0 + '?nogl=' + sc + '#no-webgl', 3, 1280, 900, false);   // dpr 3: the scale is 3 or more, so the grid is on
-    const ov = JSON.parse(await b.ev(`(function () { const o = document.getElementById('fxOverlay'), cs = getComputedStyle(o);
-      return JSON.stringify({ cls: o.className, bg: cs.backgroundImage.slice(0, 60), gap: o.style.getPropertyValue('--gap-a') }); })()`));
+    const ov = JSON.parse(await b.ev(`(function () { const o = document.getElementById('fxOverlay'), cs = getComputedStyle(o), g = document.querySelector('#stack .fx-grid');
+      return JSON.stringify({ cls: o.className, bg: cs.backgroundImage.slice(0, 60), vig: o.style.getPropertyValue('--vig-a'),
+        grid: g && g.style.display !== 'none' ? g.width + 'x' + g.height : 'off', screen: Math.round(EP.App.renderer().canvas.getBoundingClientRect().width * devicePixelRatio) }); })()`));
     console.log('     no-webgl ' + sc + ' overlay ' + JSON.stringify(ov));
-    check(sc === 'crisp' ? !/ on/.test(ov.cls) : / grid/.test(ov.cls), 'no-webgl ' + sc + ': overlay state "' + ov.cls + '"');
+    check(sc === 'crisp' ? !/ on/.test(ov.cls) && ov.grid === 'off' : / on/.test(ov.cls) && !/gradient\(to /.test(ov.bg) && ov.grid === ov.screen + 'x' + (ov.screen * 0.9),
+      'no-webgl ' + sc + ': the vignette "' + ov.cls + '" and the grid canvas ' + ov.grid + ' on the ' + ov.screen + ' device px screen');
     await b.shot(path.join(shots, 'A_no-webgl_last_ember_' + sc + '.png'));
   }
 
@@ -372,6 +477,8 @@ try {
   await b.shot(path.join(shots, 'C_no-webgl_lamp_off.png'));
   const errs = b.logs().filter((l) => /^(error|EXC)/.test(l));
   check(errs.length === 0, 'no console errors in the whole run ' + (errs[0] || ''));
-} finally { b.close(); srv.close(); }
+} finally { b.close(); }
+await sleep(300);
+try { await gridChecks(); } finally { srv.close(); }
 console.log(fails ? 'page_check: ' + fails + ' FAILED' : 'page_check: PASS');
 process.exit(fails ? 1 : 0);
