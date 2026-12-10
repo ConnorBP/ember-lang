@@ -109,6 +109,11 @@
     h.canUndo = function () { return undoS.length > 0; };
     h.canRedo = function () { return redoS.length > 0; };
     h.steps = function () { return undoS.length; };       // number of undoable steps
+    // peek(redo): a copy of the top step of the undo stack (the redo stack when redo) without its text, or null.
+    h.peek = function (redo) {
+      var stack = redo ? redoS : undoS, s = stack[stack.length - 1];
+      return s ? { kind: s.kind, at: s.at, delLen: s.del.length, insLen: s.ins.length } : null;
+    };
     h.redoSteps = function () { return redoS.length; };
     h.chars = function () { return chars; };
     return h;

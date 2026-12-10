@@ -873,6 +873,8 @@
       rebubble: function () { if (bubble) renderBubble(); },   // re-place the error bubble after cardShown changed
       undo: function () { return stepHistory(false); }, redo: function () { return stepHistory(true); },
       canUndo: function () { return h.canUndo(); }, canRedo: function () { return h.canRedo(); },
+      // the top undo (or redo) step as { kind, at, delLen, insLen }, or null; also null while the textarea is ahead of the history
+      peek: function (redo) { return ta.value === h.text ? h.peek(!!redo) : null; },
       indent: indentSelection,                         // Tab / Shift+Tab from the phone strip
       topInset: 0,                                     // the find bar's height while it is open (EE); reveal keeps the caret line below it
       bottomInset: 0,                                  // the phone strip's height (EC); reveal keeps the caret line above it
