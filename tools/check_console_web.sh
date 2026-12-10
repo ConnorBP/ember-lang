@@ -74,6 +74,11 @@ t_audio=$SECONDS
 node "$ROOT/console/tests/audio_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/audio.log" 2>&1 || { tail -40 "$LOGDIR/audio.log"; echo "::error::audio_test failed"; rc=1; }
 grep -q '^audio_test: PASS$' "$LOGDIR/audio.log" || { tail -20 "$LOGDIR/audio.log"; echo "::error::audio_test printed no PASS line"; rc=1; }
 echo "== audio_test: $((SECONDS - t_audio)) s (time is information only)"
+# music_ui_test: the Music panel against a fake DOM, and the hook block cut from app.js (plan_MUSIC_KIT 2.7, 5.1); elapsed seconds are printed, never gated
+t_mui=$SECONDS
+node "$ROOT/console/tests/music_ui_test.cjs" "$ROOT" > "$LOGDIR/music_ui.log" 2>&1 || { tail -40 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test failed"; rc=1; }
+grep -q '^music_ui_test: PASS$' "$LOGDIR/music_ui.log" || { tail -20 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test printed no PASS line"; rc=1; }
+echo "== music_ui_test: $((SECONDS - t_mui)) s (time is information only)"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have

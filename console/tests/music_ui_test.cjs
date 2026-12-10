@@ -1,0 +1,918 @@
+#!/usr/bin/env node
+// music_ui_test.cjs <REPO>
+// Node tests of the Music panel (web/console/ide_music.js, plan_MUSIC_KIT 2.6, 2.7, 4.2 to 4.4, v2) against the fake DOM
+// in music_fake_dom.cjs. ide_lex.js, ide_sym.js, music_kit.js and ide_music.js are loaded into one vm context. The three hook
+// sections run the very text of web/console/app.js between its two Music panel hook marker lines (2.7), in a vm whose
+// globals are nothing but the language builtins, so a stray reference to an app.js variable fails here.
+// Each section prints `ok <name>` or `FAIL <name>: <detail>`; the last line is `music_ui_test: PASS` or `music_ui_test: FAIL`.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { createDom } = require('./music_fake_dom.cjs');
+
+const REPO = path.resolve(process.argv[2] || '.');
+const WEB = path.join(REPO, 'web', 'console');
+// the hook block of app.js, cut by its marker lines
+const APP = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+const HOOK_BEGIN = '// ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----', HOOK_END = '// ---- Music panel hook: end ----';
+function hookText() {
+  const a = APP.indexOf(HOOK_BEGIN), b = APP.indexOf(HOOK_END);
+  if (a < 0 || b < a || APP.indexOf(HOOK_BEGIN, a + 1) >= 0 || APP.indexOf(HOOK_END, b + 1) >= 0) throw new Error('app.js lacks exactly one pair of Music panel hook markers');
+  return APP.slice(a + HOOK_BEGIN.length, b);
+}
+// installMusicHook, compiled in a fresh context that holds only Promise and String besides the builtins
+function loadHook() {
+  const g = { Promise: Promise, String: String };
+  vm.createContext(g);
+  return vm.runInContext(hookText() + '\n;installMusicHook;', g, { filename: 'app.js (Music panel hook)' });
+}
+function fnv1a(str) { let h = 2166136261 >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i) & 255; h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
+const hex8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
+function eventsFnv(M, tune) {              // the eventsFnv of music_kit_test: 3600 ticks of the twin
+  let s = '';
+  for (const r of M.simulate(tune, 3600)) for (const e of r.ev) s += r.t + ',' + e[0] + ',' + e[1] + ',' + e[2] + ',' + e[3] + ',' + e[4] + '\n';
+  return hex8(fnv1a(s));
+}
+const PRESET_EVENTS = ['2fb99783', 'f36837b9', '9dc441b0', '4dd4b3a7', 'e6f4880c', 'ddf862d6'];   // MK 2.10
+let failures = 0;
+function section(name, fn) {
+  try { const r = fn(); console.log('ok ' + name + (typeof r === 'string' ? ' ' + r : '')); }
+  catch (e) { failures++; console.log('FAIL ' + name + ': ' + String((e && e.stack) || e).split('\n').slice(0, 4).join(' | ').slice(0, 900)); }
+}
+async function asection(name, fn) {
+  try { const r = await fn(); console.log('ok ' + name + (typeof r === 'string' ? ' ' + r : '')); }
+  catch (e) { failures++; console.log('FAIL ' + name + ': ' + String((e && e.stack) || e).split('\n').slice(0, 4).join(' | ').slice(0, 900)); }
+}
+function assert(c, what) { if (!c) throw new Error(what); }
+function eq(a, b, what) {
+  const x = JSON.stringify(a), y = JSON.stringify(b);
+  if (x !== y) throw new Error((what ? what + ': ' : '') + 'got ' + x.slice(0, 300) + ' want ' + y.slice(0, 300));
+}
+
+// ---- a page: fake DOM + the four files + editor ext + host ----
+const SRC_PLAIN = '@on_tick\nfn tick() {\n    cls(1);\n}\n';
+function page(opts) {
+  opts = opts || {};
+  const dom = createDom();
+  const win = dom.window;
+  vm.createContext(win);
+  win.window = win; win.console = console;
+  for (const f of ['ide_lex.js', 'ide_sym.js', 'music_kit.js']) vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), win, { filename: f });
+  const before = Object.keys(win).concat(Object.keys(win.EP)).sort();
+  vm.runInContext(fs.readFileSync(path.join(WEB, 'ide_music.js'), 'utf8'), win, { filename: 'ide_music.js' });
+  const after = Object.keys(win).concat(Object.keys(win.EP)).sort();
+  const added = after.filter((k) => !before.includes(k));
+  const ta = { value: opts.src === undefined ? SRC_PLAIN : opts.src, selectionStart: opts.caret || 0, readOnly: false };
+  const applied = [];
+  const ext = {
+    ta: ta, version: 1,
+    apply(start, end, text, s, e, kind) {
+      applied.push({ start: start, end: end, text: text, s: s, e: e, kind: kind });
+      ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+      ext.version++;
+    }
+  };
+  const rec = { played: [], hold: [], logs: [] };
+  const state = { muted: false, running: true, cart: 'cart_a', rgba: null };
+  const host = {
+    audio: { play(ev) { rec.played.push(ev); }, running() { return state.running; }, muted() { return state.muted; } },
+    hold(on) { rec.hold.push(on); },
+    readOnly() { return ta.readOnly; },
+    cartId() { return state.cart; },
+    log(m) { rec.logs.push(m); },
+    palette() { return { rgba: state.rgba, names: ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME', 'BLAZE', 'AMBER', 'GLOW', 'SPARK', 'TIDE'] }; }
+  };
+  const root = dom.document.createElement('div');
+  const copied = [];
+  win.navigator = { clipboard: { writeText(t) { copied.push(t); return Promise.resolve(); } } };
+  const P = { dom: dom, win: win, M: win.EP.Music, ta: ta, ext: ext, applied: applied, rec: rec, state: state, host: host, root: root, copied: copied, added: added,
+    Math: vm.runInContext('Math', win), ui: null, mount() { P.ui = win.EP.MusicUI.mount(root, ext, host); return P.ui; } };
+  return P;
+}
+const btn = (P, t) => { const b = P.dom.button(P.root, t); if (!b) throw new Error('no button ' + t); return b; };
+const click = (P, el) => P.dom.fire(el, 'click', {});
+const lane = (P, i) => P.dom.byClass(P.root, 'mk-lane-in')[i];
+const laneRows = (P) => [0, 1, 2, 3, 4].map((i) => lane(P, i).value);
+const rowsOf = (t) => [t.lead, t.bass, t.arp, t.drums.replace(/0/g, '.'), t.chords];
+const canvas = (P) => P.dom.find(P.root, (e) => e.tagName === 'CANVAS');
+const resultText = (P) => P.dom.byClass(P.root, 'mk-result')[0].textContent;
+const soundText = (P) => P.dom.byClass(P.root, 'mk-sound')[0].textContent;
+const sel = (P, label) => { const c = P.dom.labelled(P.root, label); if (!c) throw new Error('no control ' + label); return c; };
+function setSel(P, label, v) { const c = sel(P, label); c.value = String(v); P.dom.fire(c, 'change', {}); }
+function setCheck(P, label, v) { const c = P.dom.checkbox(P.root, label); c.checked = v; P.dom.fire(c, 'change', {}); }
+// the fills of the last full draw (a draw starts with the background rectangle at 0,0)
+function lastDraw(cv) { let i = cv.fills.length - 1; while (i > 0 && !(cv.fills[i].x === 0 && cv.fills[i].y === 0)) i--; return cv.fills.slice(i); }
+function flat(events) { const o = []; events.forEach((e) => o.push(e[0], e[1], e[2], e[3], e[4])); return o; }
+const HEARTH = (M, seed, extra) => M.generate(Object.assign({ name: 'town', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 4, seed: seed, drums: false, arp: true, lw: 1, lv: 7 }, extra || {}));
+
+// =============================================================================================================
+section('load_and_mount', () => {
+  const P = page();
+  eq(P.added, ['MusicUI'], 'keys added by loading ide_music.js');
+  assert(typeof P.win.EP.MusicUI.mount === 'function', 'mount is a function');
+  const keysBefore = Object.keys(P.win).sort(), epBefore = Object.keys(P.win.EP).sort();
+  const ui = P.mount();
+  eq(Object.keys(P.win).sort(), keysBefore, 'mount adds nothing to window');
+  eq(Object.keys(P.win.EP).sort(), epBefore, 'mount adds nothing to EP');
+  eq(Object.keys(ui).sort(), ['destroy', 'hide', 'show', 'stop'], 'returned object');
+  eq(P.dom.docListenerCount(), 0, 'no document listeners before show');
+  eq(P.dom.pendingFrames(), 0, 'no frame requested before show');
+  eq(P.rec.hold, [], 'no hold at mount');
+  eq(canvas(P)._ctx.fills.length, 0, 'nothing drawn before show');
+  ui.hide(); ui.stop();                                  // safe before show
+  eq(P.rec.hold, [], 'hide/stop before show do nothing');
+  ui.show();
+  assert(canvas(P)._ctx.fills.length > 0, 'show draws the roll');
+  eq(P.dom.docListenerCount(), 1, 'one document listener while shown');
+  ui.show();
+  eq(P.dom.docListenerCount(), 1, 'a second show adds no listener');
+  ui.hide();
+  eq(P.dom.docListenerCount(), 0, 'hide removes the document listener');
+  // MK 2.11: the roll is a focusable application region and the status line is a polite live region
+  const cv = canvas(P);
+  eq(cv.tabIndex, 0, 'the roll canvas is in the tab order');
+  eq(cv.getAttribute('role'), 'application', 'the roll canvas has role application');
+  assert((cv.getAttribute('aria-label') || '').length > 0, 'the roll canvas has an aria-label');
+  eq(P.dom.byClass(P.root, 'mk-live')[0].getAttribute('aria-live'), 'polite', 'the live region is polite');
+  // the DOM carries the pinned names
+  for (const t of ['Play', 'Generate', 'Insert into code', 'Copy', 'Fit voices', 'New seed']) btn(P, t);
+  eq(P.dom.checkbox(P.root, 'Start it when the game starts').checked, true, 'the start box is on by default');
+  eq(P.dom.byClass(P.root, 'mk-upgrade').length + P.dom.byClass(P.root, 'mk-playerline').length, 0, 'no Upgrade button and no player line in v2');
+  for (const l of ['Preset', 'Name', 'Key', 'Mode', 'Mood', 'Tempo', 'Bars', 'Seed', 'Lead wave', 'Lead volume']) sel(P, l);
+  eq(P.dom.byClass(P.root, 'mk-lane').length, 5, 'five lanes');
+  eq(sel(P, 'Tempo').children.map((o) => o.value).join(','), '5,6,7,8,9,10,11,12,13,14,15,16', 'tempo 5..16');
+  eq(sel(P, 'Tempo').children[2].textContent, '129 bpm (7 ticks)', 'tempo text');
+  P.ui.destroy();
+});
+
+section('generate_fills_the_roll', () => {
+  const P = page(), M = P.M;
+  P.Math.random = () => 0.123456;                    // New seed -> 123456
+  P.mount().show();
+  // the first tune is preset 0, seed 1
+  const t0 = HEARTH(M, 1);
+  eq(laneRows(P), rowsOf(t0), 'initial rows are generate() of the first preset');
+  eq(sel(P, 'Seed').value, '1', 'seed 1');
+  const cv = canvas(P)._ctx, n0 = cv.fills.length;
+  cv.reset();
+  click(P, btn(P, 'Generate'));
+  const t1 = HEARTH(M, 123456);
+  eq(laneRows(P), rowsOf(t1), 'Generate = generate() with the new seed');
+  eq(sel(P, 'Seed').value, '123456', 'seed field');
+  assert(cv.fills.length > 0 && n0 > 0, 'roll redrawn');
+  // the roll shows one lead cell per lead onset: count onset-width lead cells
+  const drawn = lastDraw(cv).filter((f) => f.alpha === 1 && f.w === 13 && f.h === 10 && f.y < 16 + 15 * 12).map((f) => f.x + ',' + f.y).sort();
+  const wantCells = [];
+  for (let st = 0; st < 64; st++) {
+    const ch = t1.lead.charAt(st + Math.floor(st / 16)), d = /[0-9]/.test(ch) ? +ch : (/[a-e]/.test(ch) ? ch.charCodeAt(0) - 87 : -1);
+    if (d >= 0) wantCells.push((56 + st * 14 + 1) + ',' + (16 + (14 - d) * 12 + 1));
+  }
+  assert(wantCells.length > 4, 'the generated lead has notes');
+  eq(drawn, wantCells.sort(), 'the lead cells of the roll sit at the generated step and degree');
+  // Copy writes exactly print(tune)
+  click(P, btn(P, 'Copy'));
+  eq(P.copied[0], M.print(t1), 'Copy text');
+  // a preset, with the seed kept
+  setSel(P, 'Preset', 2);
+  eq(sel(P, 'Seed').value, '1', 'a preset resets the Seed field to its own seed (2.10)');
+  const tp = M.generate(M.presetParams(2, { name: 'town' }));
+  eq(laneRows(P), rowsOf(tp), 'preset Trailhead then generate');
+  eq([sel(P, 'Key').value, sel(P, 'Mode').value, sel(P, 'Mood').value, sel(P, 'Tempo').value, sel(P, 'Bars').value, sel(P, 'Lead wave').value, sel(P, 'Lead volume').value],
+    ['7', '4', 'upbeat', '6', '4', '0', '6'], 'preset sets every control');
+  eq(P.dom.checkbox(P.root, 'Drums').checked && P.dom.checkbox(P.root, 'Arpeggio').checked, true, 'drums and arp on');
+  // revoice: key change keeps the rows and changes the numbers
+  setSel(P, 'Key', 2);
+  eq(laneRows(P), rowsOf(tp), 'rows kept on a key change');
+  eq(sel(P, 'Preset').value, '', 'Custom after a manual change');
+  click(P, btn(P, 'Copy'));
+  eq(P.copied[1], M.print(M.revoice(tp, { key: 2 })), 'revoiced print');
+  // mood, bars, drums go through generate
+  setSel(P, 'Bars', 2);
+  eq(laneRows(P), rowsOf(M.generate({ name: 'town', key: 2, mode: 4, mood: 'upbeat', tps: 6, bars: 2, seed: 1, drums: true, arp: true, lw: 0, lv: 6 })), 'bars 2');
+  setCheck(P, 'Drums', false);
+  eq(lane(P, 3).value.replace(/[.|]/g, ''), '', 'no drums');
+  P.ui.destroy();
+  return '(seed, preset, revoice, bars, drums)';
+});
+
+section('insert_one_apply_call', () => {
+  const P = page({ src: SRC_PLAIN, caret: 0 }), M = P.M;
+  P.Math.random = () => 0.5;
+  P.mount().show();
+  click(P, btn(P, 'Generate'));
+  const tune = HEARTH(M, 500000);
+  const sym = P.win.EP.Sym.index(SRC_PLAIN);
+  const plan = M.planInsert(SRC_PLAIN, 0, tune, { start: true, sym: sym });
+  assert(plan.ok, 'planInsert ok');
+  click(P, btn(P, 'Insert into code'));
+  eq(P.applied.length, 1, 'exactly one apply call');
+  const a = P.applied[0];
+  eq([a.start, a.end, a.text, a.s, a.e, a.kind], [plan.at, plan.at + plan.del.length, plan.ins, plan.caret, plan.caret, 'music'], 'apply arguments');
+  eq(P.ta.value, SRC_PLAIN.slice(0, plan.at) + plan.ins + SRC_PLAIN.slice(plan.at + plan.del.length), 'text after apply');
+  eq(resultText(P), plan.msg + '. Ctrl+Z undoes it.', 'result message: the case message, then the undo hint (4.2)');
+  assert(P.ta.value.indexOf('tune_town();') >= 0 && P.ta.value.indexOf('// @tune town begin') >= 0, 'call and block in the text');
+  eq(btn(P, 'Update in code').textContent, 'Update in code', 'button now says Update');
+  const items = P.dom.byClass(P.root, 'mk-item');
+  eq(items.length, 1, 'the new block is listed');
+  assert(/^town - 4 bars, 90 bpm/.test(items[0].textContent), 'list text: ' + items[0].textContent);
+  // Update after a chord change replaces only the block, one apply call
+  const before = P.ta.value;
+  const chordSel = P.dom.findAll(P.root, (e) => e.tagName === 'SELECT' && e.getAttribute('aria-label') === 'Chord of bar 2')[0];
+  chordSel.value = '3'; P.dom.fire(chordSel, 'change', {});
+  const t2 = M.setChord(tune, 1, 3);
+  P.applied.length = 0;
+  click(P, btn(P, 'Update in code'));
+  eq(P.applied.length, 1, 'update is one apply call');
+  const blk = M.findBlocks(before)[0];
+  eq([P.applied[0].start, P.applied[0].end, P.applied[0].kind], [blk.start, blk.end, 'music'], 'update range is the block');
+  eq(P.applied[0].text, M.print(t2), 'update text');
+  assert(/^Updated tune_town\. .* Ctrl\+Z undoes it\.$/.test(resultText(P)), 'update message: ' + resultText(P));
+  eq(P.ta.value.slice(0, blk.start), before.slice(0, blk.start), 'text before the block unchanged');
+  eq(P.ta.value.slice(blk.start + P.applied[0].text.length), before.slice(blk.end), 'text after the block unchanged');
+  P.ui.destroy();
+  // refusals make no edit
+  const Q = page({ src: 'fn tune_town() {}\n@on_tick\nfn tick() {}\n' });
+  Q.mount().show();
+  click(Q, btn(Q, 'Insert into code'));
+  eq(Q.applied.length, 0, 'name collision: no apply');
+  assert(/already used by your code/.test(resultText(Q)), 'collision message: ' + resultText(Q));
+  const nm = Q.dom.labelled(Q.root, 'Name');
+  nm.value = 'Bad Name'; Q.dom.fire(nm, 'input', {});
+  eq(nm.getAttribute('aria-invalid'), 'true', 'invalid name flagged');
+  click(Q, btn(Q, 'Insert into code'));
+  eq(Q.applied.length, 0, 'invalid name: no apply');
+  Q.ui.destroy();
+  const R = page({ src: SRC_PLAIN });
+  R.ta.readOnly = true;
+  R.mount().show();
+  eq(btn(R, 'Insert into code').disabled, true, 'read-only disables Insert');
+  click(R, btn(R, 'Insert into code'));
+  eq(R.applied.length, 0, 'read-only: no apply');
+  R.ui.destroy();
+  // checkbox off: case 3 (between declarations), still one call
+  const S = page({ src: SRC_PLAIN });
+  S.mount().show();
+  S.dom.checkbox(S.root, 'Start it when the game starts').checked = false;
+  click(S, btn(S, 'Insert into code'));
+  eq(S.applied.length, 1, 'case 3 one apply');
+  assert(S.ta.value.indexOf('fn tick() {\n    cls(1);\n}') >= 0 && !/^[ \t]+tune_town\(\);$/m.test(S.ta.value), 'no call is written when unticked (case 3)');
+  assert(/^Added tune_town\. Call tune_town\(\); where it should start\. Ctrl\+Z undoes it\.$/.test(resultText(S)), 'case 3 message: ' + resultText(S));
+  assert(S.ta.value.indexOf('// @tune town begin') < S.ta.value.indexOf('@on_tick'), 'the block lands before the @on_tick function');
+  S.ui.destroy();
+  return '(insert, update, collision, bad name, read-only, unticked)';
+});
+
+section('audition_matches_the_twin', () => {
+  const P = page(), M = P.M;
+  P.mount().show();
+  const tune = HEARTH(M, 1);
+  click(P, btn(P, 'Play'));
+  eq(P.rec.hold, [true], 'hold(true) once');
+  eq(btn(P, 'Stop').getAttribute('aria-pressed'), 'true', 'aria-pressed');
+  eq(P.dom.pendingFrames(), 1, 'one frame requested');
+  let t = 1000;
+  P.dom.frame(t);                                        // frame 1: the first tick plays at once
+  for (let f = 0; f < 40; f++) { t += 17; P.dom.frame(t); }
+  P.dom.frame(t + 1000);                                // a long gap: at most 4 ticks, the rest dropped
+  P.dom.frame(t + 1017);                                // and one more normal tick (the drop left no backlog)
+  const ticks = 1 + 40 + 4 + 1;
+  const want = [];
+  M.simulate(tune, ticks).forEach((r) => r.ev.forEach((e) => want.push(e[0], e[1], e[2], e[3], e[4])));
+  const got = [];
+  P.rec.played.forEach((a) => { assert(a.constructor.name === 'Int32Array', 'records are an Int32Array'); assert(a.length % 5 === 0 && a.length > 0, 'whole records'); got.push(...a); });
+  eq(got, want, 'records equal the twin for ' + ticks + ' ticks');
+  assert(got.length >= 40, 'enough events to mean something (' + got.length / 5 + ')');
+  assert(P.rec.played.length < ticks, 'one play call per tick with events');
+  // the cursor
+  assert(canvas(P)._ctx.fills.some((f) => f.alpha === 0.25 && f.h === 20 * 12), 'a play cursor column is drawn');
+  click(P, btn(P, 'Stop'));
+  eq(P.rec.hold, [true, false], 'hold(false) on Stop');
+  eq(P.dom.pendingFrames(), 0, 'no frame after Stop');
+  P.ui.destroy();
+
+  // mute: the muted lane is dropped, the others are untouched
+  const Q = page(); const QM = Q.M;
+  Q.mount().show();
+  const tuneQ = HEARTH(QM, 1);
+  Q.dom.findAll(Q.root, (e) => e.tagName === 'LABEL' && e.children.length === 2 && e.children[1].textContent === 'Mute')[0].children[0].checked = true;
+  Q.dom.fire(Q.dom.findAll(Q.root, (e) => e.tagName === 'LABEL' && e.children.length === 2 && e.children[1].textContent === 'Mute')[0].children[0], 'change', {});
+  click(Q, btn(Q, 'Play'));
+  let tq = 0; Q.dom.frame(tq);
+  for (let f = 0; f < 40; f++) { tq += 17; Q.dom.frame(tq); }
+  const wantQ = [];
+  QM.simulate(tuneQ, 41).forEach((r) => r.ev.filter((e) => e[5] !== 0).forEach((e) => wantQ.push(e[0], e[1], e[2], e[3], e[4])));
+  const gotQ = []; Q.rec.played.forEach((a) => gotQ.push(...a));
+  eq(gotQ, wantQ, 'lead muted');
+  assert(gotQ.length > 0, 'other lanes still sound');
+  Q.ui.destroy();
+  return '(' + ticks + ' ticks, ' + got.length / 5 + ' records; mute)';
+});
+
+section('audition_long_run_with_drums', () => {
+  const P = page(), M = P.M;
+  P.mount().show();
+  setSel(P, 'Preset', 2);                                   // Trailhead: 6 ticks per step, 4 bars (384 ticks per loop), drums and arpeggio
+  const tune = M.generate(M.presetParams(2, { name: 'town', id: 1, seed: 1 }));
+  eq(laneRows(P), rowsOf(tune), 'Trailhead rows');
+  click(P, btn(P, 'Play'));
+  P.dom.frame(0);                                           // tick 1
+  for (let f = 0; f < 200; f++) P.dom.frame(100 * (f + 1)); // 100 ms frames: the cap is 4 ticks, the rest of the time is dropped
+  const ticks = 1 + 4 * 200;
+  const want = [];
+  M.simulate(tune, ticks).forEach((r) => r.ev.forEach((e) => want.push(e[0], e[1], e[2], e[3], e[4])));
+  const got = [];
+  P.rec.played.forEach((a) => got.push(...a));
+  assert(want.length / 5 > 300, 'a loop and a half of dense music (' + want.length / 5 + ' records)');
+  eq(got, want, 'records equal the twin over ' + ticks + ' ticks (two loops and a bit)');
+  P.ui.destroy();
+  return '(' + ticks + ' ticks, ' + want.length / 5 + ' records)';
+});
+
+section('copy_fallback', () => {
+  let P = page(); P.win.navigator = { clipboard: null }; P.mount().show();
+  const area = P.dom.byClass(P.root, 'mk-copy')[0], M = P.M;
+  eq(area.hidden, true, 'the copy box starts hidden');
+  click(P, btn(P, 'Copy'));
+  eq(P.dom.document.execLog, ['copy'], 'execCommand copy used when there is no clipboard API');
+  eq(area._selected, true, 'text selected');
+  eq(area.value, M.print(HEARTH(M, 1)), 'the box holds the tune');
+  eq(area.hidden, true, 'hidden again after a successful copy');
+  eq(resultText(P), 'Copied the tune.', 'success message');
+  P.ui.destroy();
+  P = page(); P.win.navigator = { clipboard: null }; P.dom.document.execResult = false; P.mount().show();
+  const a2 = P.dom.byClass(P.root, 'mk-copy')[0];
+  click(P, btn(P, 'Copy'));
+  eq(a2.hidden, false, 'the box is shown when copying fails');
+  eq(a2._selected, true, 'with the text selected');
+  eq(a2.readOnly, true, 'read-only');
+  assert(a2.value.indexOf('// @tune town begin') === 0, 'it holds the tune text');
+  eq(resultText(P), 'Press Ctrl+C (Cmd+C on a Mac) to copy the selected text.', 'instruction');
+  P.ui.destroy();
+});
+
+section('chord_select_keeps_focus', () => {
+  const P = page(), M = P.M;
+  P.mount().show();
+  const get = () => P.dom.findAll(P.root, (e) => e.tagName === 'SELECT' && e.getAttribute('aria-label') === 'Chord of bar 1')[0];
+  const s1 = get();
+  s1.value = '4'; P.dom.fire(s1, 'change', {});
+  assert(get() === s1, 'the same select node stays in the tree after its own change');
+  assert(s1.parentNode !== null, 'still attached');
+  setSel(P, 'Key', 3);
+  assert(get() === s1, 'a key change keeps the chord selects');
+  setSel(P, 'Mode', 0);
+  assert(get() !== s1, 'a mode change rebuilds them (the numerals change)');
+  eq(get().children.map((o) => o.textContent).join(' '), 'I ii iii IV V vi viio', 'numerals of the major mode');
+  setSel(P, 'Bars', 2);
+  eq(P.dom.byClass(P.root, 'mk-chord').length, 2, 'two chord selects for two bars');
+  P.ui.destroy();
+});
+
+section('audition_stops_everywhere', () => {
+  function started() { const P = page(); P.mount().show(); click(P, btn(P, 'Play')); P.dom.frame(0); return P; }
+  // Esc
+  let P = started();
+  const esc = P.dom.fire(P.dom.find(P.root, (e) => e.className === 'mk-lane-in'), 'keydown', { key: 'Escape' });
+  eq(P.rec.hold, [true, false], 'Esc stops'); eq(btn(P, 'Play').getAttribute('aria-pressed'), 'false', 'button back to Play');
+  eq(esc.defaultPrevented, true, 'Esc handled');
+  eq(esc.propagationStopped, true, 'Esc stops propagation: the page\'s own Escape listeners do not also run (2.11)');
+  P.ui.destroy();
+  // Esc when not playing: still consumed (2.11), nothing held
+  P = page(); P.mount().show();
+  const e2 = P.dom.fire(P.root, 'keydown', { key: 'Escape' });
+  eq(P.rec.hold, [], 'Esc while idle: no hold'); eq(e2.defaultPrevented, true, 'Esc idle consumed'); eq(e2.propagationStopped, true, 'Esc idle stops propagation');
+  P.ui.destroy();
+  // hide
+  P = started(); P.ui.hide(); eq(P.rec.hold, [true, false], 'hide stops'); eq(P.dom.pendingFrames(), 0, 'no frame after hide'); P.ui.destroy();
+  // stop()
+  P = started(); P.ui.stop(); P.ui.stop(); eq(P.rec.hold, [true, false], 'stop() once'); P.ui.destroy();
+  // cart switch seen by the loop
+  P = started(); P.state.cart = 'cart_b'; P.dom.frame(17); eq(P.rec.hold, [true, false], 'cartId change stops'); eq(P.dom.pendingFrames(), 0, 'loop ended'); P.ui.destroy();
+  // document hidden (frame check and the visibilitychange event)
+  P = started(); P.dom.document.hidden = true; P.dom.frame(17); eq(P.rec.hold, [true, false], 'document.hidden stops'); P.ui.destroy();
+  P = started(); P.dom.document.hidden = true; P.dom.fire(P.dom.document, 'visibilitychange', {}); eq(P.rec.hold, [true, false], 'visibilitychange stops'); P.ui.destroy();
+  // destroy
+  P = started(); P.ui.destroy(); eq(P.rec.hold, [true, false], 'destroy stops'); eq(P.dom.listenerCount(), 0, 'destroy removes every listener'); eq(P.dom.pendingFrames(), 0, 'no frame after destroy');
+  // listeners are all gone after destroy even after rebuilds (chords, list)
+  P = page({ src: SRC_PLAIN }); P.mount().show(); click(P, btn(P, 'Insert into code')); setSel(P, 'Bars', 2); P.ui.destroy();
+  eq(P.dom.listenerCount(), 0, 'no listener left after rebuilds and destroy');
+  // Play refuses an invalid tune
+  P = page(); P.mount().show();
+  const l0 = lane(P, 0); l0.value = 'zz'; P.dom.fire(l0, 'input', {});
+  eq(l0.getAttribute('aria-invalid'), 'true', 'bad row flagged');
+  click(P, btn(P, 'Play')); eq(P.rec.hold, [true], 'the bad text never became the tune, so Play still runs the valid one'); P.ui.stop();
+  P.ui.destroy();
+  return '(Esc, hide, stop, cart, hidden, destroy)';
+});
+
+section('sound_notes', () => {
+  let P = page(); P.state.muted = true; P.mount().show(); click(P, btn(P, 'Play'));
+  assert(/^Sound is off\. Turn on Sound in the toolbar to hear the tune\.$/.test(soundText(P)), 'muted note');
+  P.dom.frame(0); P.dom.frame(17);
+  assert(/Sound is off/.test(soundText(P)), 'muted note stays'); assert(P.dom.pendingFrames() === 1, 'still running (the cursor moves)');
+  P.ui.destroy();
+  P = page(); P.state.running = false; P.mount().show(); click(P, btn(P, 'Play'));
+  eq(soundText(P), '', 'no note yet at the click');
+  P.dom.frame(0); eq(soundText(P), '', 'not yet on the first frame'); P.dom.frame(17);
+  eq(soundText(P), 'Tap to enable sound', 'note one frame after the click');
+  P.ui.destroy();
+  P = page(); P.mount().show(); click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.frame(17);
+  eq(soundText(P), '', 'sound ok: no note');
+  P.ui.destroy();
+});
+
+section('roll_edits_and_keys', () => {
+  const P = page(), M = P.M;
+  P.mount().show();
+  const t0 = HEARTH(M, 1), cv = canvas(P);
+  const pt = (step, r) => ({ clientX: 56 + step * 14 + 3, clientY: 16 + r * 12 + 3, pointerType: 'mouse' });
+  // click: lead degree 4 at step 2 (row 10)
+  P.dom.fire(cv, 'pointerdown', pt(2, 10)); P.dom.fire(cv, 'pointerup', pt(2, 10));
+  const e1 = M.editCell(t0, { row: 'lead', step: 2, deg: 4 }, 'note');
+  eq(laneRows(P), rowsOf(e1), 'click applies the Note tool');
+  assert(/^bar 1 step 3, lead degree 4 \([A-G]#?\), note$/.test(P.dom.byClass(P.root, 'mk-live')[0].textContent), 'live text: ' + P.dom.byClass(P.root, 'mk-live')[0].textContent);
+  // a drag does not edit
+  P.dom.fire(cv, 'pointerdown', pt(5, 10)); P.dom.fire(cv, 'pointerup', Object.assign(pt(5, 10), { clientX: 56 + 5 * 14 + 30 }));
+  eq(laneRows(P), rowsOf(e1), 'a drag scrolls, no edit');
+  // tool: hold, erase
+  const holdR = P.dom.findAll(P.root, (e) => e.tagName === 'INPUT' && e.type === 'radio' && e.value === 'hold')[0];
+  holdR.checked = true; P.dom.fire(holdR, 'change', {});
+  P.dom.fire(cv, 'pointerdown', pt(3, 0)); P.dom.fire(cv, 'pointerup', pt(3, 0));
+  const e2 = M.editCell(e1, { row: 'lead', step: 3, deg: 14 }, 'hold');
+  eq(laneRows(P), rowsOf(e2), 'Hold tool');
+  // drums toggle on the kick row (row 17) with the Note tool
+  const noteR = P.dom.findAll(P.root, (e) => e.tagName === 'INPUT' && e.type === 'radio' && e.value === 'note')[0];
+  noteR.checked = true; P.dom.fire(noteR, 'change', {});
+  P.dom.fire(cv, 'pointerdown', pt(4, 17)); P.dom.fire(cv, 'pointerup', pt(4, 17));
+  eq(laneRows(P), rowsOf(M.editCell(e2, { row: 'kick', step: 4, deg: 0 }, 'note')), 'kick toggled');
+  // keyboard: the cursor is on step 4, row 17 (the kick row) after the click above
+  const k = (key) => P.dom.fire(cv, 'keydown', { key: key });
+  const live = P.dom.byClass(P.root, 'mk-live')[0];
+  eq(k('ArrowRight').defaultPrevented, true, 'arrow handled');
+  k('ArrowDown');
+  eq(live.textContent, 'bar 1 step 6, snare, off', 'live text after moving to the snare row');
+  k('ArrowLeft'); k('ArrowUp');
+  eq(live.textContent, 'bar 1 step 5, kick, on', 'back on the kick cell');
+  const e3 = M.editCell(e2, { row: 'kick', step: 4, deg: 0 }, 'note');
+  k('Delete');
+  const e4 = M.editCell(e3, { row: 'kick', step: 4, deg: 0 }, 'erase');
+  eq(laneRows(P), rowsOf(e4), 'Delete clears the kick bit');
+  eq(live.textContent, 'bar 1 step 5, kick, off', 'live text after Delete');
+  // Enter at the top-left cell (step 0, lead degree 14)
+  for (let i = 0; i < 20; i++) { k('ArrowLeft'); k('ArrowUp'); }
+  k('Enter');
+  const e5 = M.editCell(e4, { row: 'lead', step: 0, deg: 14 }, 'note');
+  eq(laneRows(P), rowsOf(e5), 'Enter applies the Note tool at the cursor');
+  eq(lane(P, 0).value.charAt(0), 'e', 'lead degree 14 is the character e');
+  eq(live.textContent, 'bar 1 step 1, lead degree 14 (' + M.KEYS[(5 + M.deg(6, 14)) % 12] + '), note', 'live text for the cursor cell');
+  k('Backspace');
+  eq(lane(P, 0).value.charAt(0), '-', 'Backspace = erase');
+  // Ctrl+Z from the canvas undoes (one step each), Ctrl+Shift+Z redoes
+  P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true });
+  eq(lane(P, 0).value.charAt(0), 'e', 'undo');
+  P.dom.fire(cv, 'keydown', { key: 'z', ctrlKey: true, shiftKey: true });
+  eq(lane(P, 0).value.charAt(0), '-', 'redo');
+  // Ctrl+Z inside a text input is left alone
+  const evz = P.dom.fire(lane(P, 0), 'keydown', { key: 'z', ctrlKey: true });
+  eq(evz.defaultPrevented, false, 'text inputs keep their native undo');
+  P.ui.destroy();
+  return '(click, drag, tools, keys, live text, undo)';
+});
+
+section('lane_text_chords_reroll_fit', () => {
+  const P = page(), M = P.M;
+  P.mount().show();
+  const base = HEARTH(M, 1);
+  // a bad character: flagged, the tune is not changed
+  const l = lane(P, 1);
+  l.value = base.bass.slice(0, 3) + 'x' + base.bass.slice(4); P.dom.fire(l, 'input', {});
+  eq(l.getAttribute('aria-invalid'), 'true', 'flagged');
+  assert(/Bass, bar 1 step 4: 'x' is not a bass note/.test(P.dom.byClass(P.root, 'mk-lane-msg')[1].textContent), 'message: ' + P.dom.byClass(P.root, 'mk-lane-msg')[1].textContent);
+  click(P, btn(P, 'Copy'));
+  eq(P.copied[0], M.print(base), 'the tune kept the old row');
+  // a valid edit is used, and the typed text stays as typed
+  const good = base.bass.slice(0, 3) + 'f' + base.bass.slice(4);
+  l.value = good; P.dom.fire(l, 'input', {});
+  eq(l.getAttribute('aria-invalid'), 'false', 'valid');
+  eq(l.value, good, 'input text kept');
+  click(P, btn(P, 'Copy'));
+  eq(P.copied[1], M.print(M.setRow(base, 1, good)), 'valid text became the tune');
+  // a row of the wrong length is invalid
+  l.value = good.slice(0, 20); P.dom.fire(l, 'input', {});
+  eq(l.getAttribute('aria-invalid'), 'true', 'short row flagged');
+  // chords lane text with the wrong bar count is refused while the tune is valid
+  const c = lane(P, 4); c.value = '012'; P.dom.fire(c, 'input', {});
+  eq(c.getAttribute('aria-invalid'), 'true', 'a chord-count change is refused');
+  assert(/^Lead: the row has 67 characters/.test(P.dom.byClass(P.root, 'mk-lane-msg')[4].textContent), 'and says which row no longer fits: ' + P.dom.byClass(P.root, 'mk-lane-msg')[4].textContent);
+  click(P, btn(P, 'Copy'));
+  eq(P.copied[P.copied.length - 1], P.copied[1], 'the refused chord edit left the tune as it was');
+  // re-roll
+  const rr = P.dom.byClass(P.root, 'mk-reroll');
+  eq(rr.length, 5, 'five Re-roll buttons');
+  click(P, rr[0]);
+  const re = M.reroll(M.setRow(base, 1, good), 0);
+  eq(lane(P, 0).value, re.lead, 'Re-roll lead = EP.Music.reroll');
+  // the meter text is the pinned format
+  const meter = P.dom.byClass(P.root, 'mk-meter')[0].textContent;
+  const sim = M.voices(M.simulate(re, 4 * 16 * 10)).max;
+  eq(meter, 'Voices: ' + sim + ' of 5' + (sim > 5 ? ' (too many)' : ''), 'meter');
+  // fit: a tune with too many voices turns the meter amber and Fit works
+  P.ui.destroy();
+  const Q = page(); Q.mount().show();
+  setSel(Q, 'Preset', 2);                                   // upbeat, drums, arp
+  const dr = lane(Q, 3), ar = lane(Q, 2), bs = lane(Q, 1), ld = lane(Q, 0);
+  const all = (ch) => Array(4).fill(ch.repeat(16)).join('|');
+  ld.value = all('3'); Q.dom.fire(ld, 'input', {});
+  bs.value = all('r'); Q.dom.fire(bs, 'input', {});
+  ar.value = all('2'); Q.dom.fire(ar, 'input', {});
+  dr.value = all('7'); Q.dom.fire(dr, 'input', {});
+  const m2 = Q.dom.byClass(Q.root, 'mk-meter')[0];
+  assert(/too many/.test(m2.textContent) && /mk-meter-warn/.test(m2.className), 'meter warns in text and class: ' + m2.textContent);
+  eq(btn(Q, 'Fit voices').disabled, false, 'Fit enabled');
+  click(Q, btn(Q, 'Fit voices'));
+  assert(/Fit voices removed|Could not fit/.test(resultText(Q)), 'fit message: ' + resultText(Q));
+  Q.ui.destroy();
+  return '(bad char, valid edit, wrong length, re-roll, meter, fit)';
+});
+
+section('open_blocks_and_round_trip', () => {
+  const M0 = page().M;
+  // a cart holding: a 3-bar tune at tps 3 (re-roll unavailable, odd tempo), a short-row tune, a broken block and an HTML name
+  const base = M0.generate({ name: 'odd', key: 3, mode: 5, mood: 'tense', tps: 7, bars: 4, seed: 42, drums: true, arp: false });
+  const three = Object.assign({}, base, { tps: 3, lead: base.lead.slice(0, 50), bass: base.bass.slice(0, 50), arp: base.arp.slice(0, 50), drums: base.drums.slice(0, 50), chords: base.chords.slice(0, 3) });
+  assert(M0.validate(three).length === 0, 'three-bar tune is valid: ' + JSON.stringify(M0.validate(three)));
+  const shortTune = Object.assign({}, M0.generate({ name: 'brief', seed: 9, bars: 2 }));
+  const blkShort = M0.print(shortTune).replace('lead   ' + shortTune.lead + '\n', 'lead   ' + shortTune.lead.slice(1) + '\n');   // a ragged row: the core parser rejects a row of the wrong length
+  assert(blkShort !== M0.print(shortTune), 'the short row was cut');
+  const broken = '// @tune broken begin gen=1\nfn tune_broken() { oops }\n// @tune broken end\n';
+  const html = '// @tune <img_src=x> begin\nfn nope() {}\n// @tune <img_src=x> end\n';
+  const src = '@on_tick\nfn tick() {}\n\n' + M0.print(three) + '\n' + blkShort + '\n' + broken + html;
+  const P = page({ src: src, caret: 0 }), M = P.M;
+  P.mount().show();
+  const items = P.dom.byClass(P.root, 'mk-item');
+  eq(items.length, 4, 'four blocks listed');
+  assert(/^odd - 3 bars, 300 bpm/.test(items[0].textContent), 'odd listed: ' + items[0].textContent);
+  assert(/cannot be read: line \d+: lead: the row has/.test(items[1].textContent), 'short row listed as unreadable: ' + items[1].textContent);
+  assert(/cannot be read: line/.test(items[2].textContent), 'broken block: ' + items[2].textContent);
+  assert(items[3].textContent.indexOf('<img_src=x>') >= 0, 'markup is shown as text');
+  eq(P.dom.findAll(P.root, (e) => e.tagName === 'IMG').length, 0, 'no element made from a name');
+  const open = (i) => P.dom.byClass(items[i], 'mk-open')[0];
+  eq(open(2).disabled, true, 'an unreadable block cannot be opened');
+  // open the odd tune: tempo and bars options are added, re-roll is disabled, Update round trips the exact text
+  click(P, open(0));
+  eq(sel(P, 'Tempo').value, '3', 'tps 3 kept (option added)');
+  eq(sel(P, 'Bars').value, '3', 'bars 3 kept (option added)');
+  eq(sel(P, 'Name').value, 'odd', 'name');
+  eq(P.dom.byClass(P.root, 'mk-reroll').every((b) => b.disabled), true, 'Re-roll disabled for 3 bars (canReroll)');
+  eq(btn(P, 'Update in code').textContent, 'Update in code', 'Update label');
+  const before = P.ta.value;
+  click(P, btn(P, 'Update in code'));
+  eq(P.applied.length, 1, 'update: one apply');
+  eq(P.ta.value, before, 'an untouched Open then Update leaves the text identical');
+  // generate on a 3-bar selection is refused with a message
+  setSel(P, 'Mood', 'calm');
+  assert(/1, 2, 4 or 8 bars/.test(resultText(P)), 'generate refuses 3 bars: ' + resultText(P));
+  // the short-row block is one the core would reject: listed as unreadable, never opened, and never overwritten by Insert (2.8 case 1)
+  P.applied.length = 0;
+  eq(P.dom.byClass(P.root, 'mk-open')[1].disabled, true, 'an unreadable block cannot be opened');
+  const nm = P.dom.labelled(P.root, 'Name');
+  nm.value = 'brief'; P.dom.fire(nm, 'input', {});
+  click(P, btn(P, 'Insert into code'));
+  eq(P.applied.length, 0, 'Insert over an unreadable block refuses');
+  assert(/cannot be read/.test(resultText(P)), 'message: ' + resultText(P));
+  P.ui.destroy();
+  // caret inside a block opens it on show
+  const caretAt = src.indexOf('fn tune_odd') + 3;
+  const R = page({ src: src, caret: caretAt }); R.mount().show();
+  eq(lane(R, 4).value, three.chords, 'the block under the caret opened on show');
+  eq(sel(R, 'Name').value, 'odd', 'its name');
+  R.ui.destroy();
+  // a new tune in a cart that has "town" gets song2
+  const T = page({ src: '@on_tick\nfn tick() {}\n\n' + M0.print(M0.generate({ name: 'town' })) }); T.mount().show();
+  eq(sel(T, 'Name').value, 'song2', 'next free name');
+  T.ui.destroy();
+  return '(list, unreadable blocks, open, update, refusal, caret, names)';
+});
+
+section('preset_event_hashes', () => {
+  // 2.10: a preset is its seed too. Press New seed, then pick each preset: the panel's tune is the preset's frozen tune.
+  const P = page(), M = P.M;
+  P.Math.random = () => 0.987654;
+  P.mount().show();
+  const hashes = [];
+  for (let i = 0; i < M.PRESETS.length; i++) {
+    click(P, btn(P, 'New seed'));
+    assert(sel(P, 'Seed').value !== '1', 'New seed moved the seed before preset ' + i);
+    setSel(P, 'Preset', i);
+    eq(sel(P, 'Seed').value, '1', 'preset ' + i + ' puts its seed back');
+    eq(sel(P, 'Seed').getAttribute('aria-invalid'), 'false', 'and clears the seed flag');
+    // the tune the panel holds, read through Copy and EP.Music.parse (the same route the page check uses)
+    click(P, btn(P, 'Copy'));
+    const t = M.parse(P.copied[P.copied.length - 1]).tune;
+    assert(t, 'the copied block parses');
+    eq(M.printText(t), M.printText(M.generate(M.presetParams(i, { name: 'town' }))), 'preset ' + i + ' rows');
+    // and the same tune rebuilt from the preset and the panel's own wave and volume controls
+    const built = M.generate(Object.assign(M.presetParams(i, { name: 'town' }), { lw: +sel(P, 'Lead wave').value, lv: +sel(P, 'Lead volume').value }));
+    hashes.push(eventsFnv(M, t));
+    eq(eventsFnv(M, t), PRESET_EVENTS[i], 'preset ' + i + ' (' + M.PRESETS[i].slug + ') eventsFnv');
+    eq(eventsFnv(M, built), PRESET_EVENTS[i], 'preset ' + i + ' generate() with the panel\'s controls');
+  }
+  P.ui.destroy();
+  return '(' + hashes.join(' ') + ')';
+});
+
+section('palette_and_theme', () => {
+  let P = page(); P.mount().show();
+  const plain = canvas(P)._ctx.fills.map((f) => f.style);
+  assert(plain.indexOf('#d4401c') >= 0, 'rgba null: notes use the accent token');
+  assert(!plain.some((s) => /^rgb\(/.test(s)), 'rgba null: no palette colours');
+  P.ui.destroy();
+  P = page();
+  const rgba = new Uint8Array(64); for (let i = 0; i < 16; i++) { rgba[i * 4] = i * 10; rgba[i * 4 + 1] = i * 5; rgba[i * 4 + 2] = 200 - i; rgba[i * 4 + 3] = 255; }
+  P.state.rgba = rgba; P.mount().show();
+  const styles = canvas(P)._ctx.fills.map((f) => f.style);
+  assert(styles.indexOf('rgb(100,50,190)') >= 0, 'FLAME (index 10) from the palette bytes');
+  P.ui.destroy();
+  // coarse pointer: bigger cells, canvas size follows
+  P = page(); P.win._coarse = true; P.mount().show();
+  eq(canvas(P).style.width, (56 + 64 * 24) + 'px', 'coarse width');
+  P.ui.destroy();
+  P = page(); P.mount().show();
+  eq(canvas(P).style.width, (56 + 64 * 14) + 'px', 'fine width');
+  P.ui.destroy();
+});
+
+(async function main() {
+  // ---- the 2.7 hook: closing the panel during the lazy load never calls show() ----
+  await asection('lazy_load_race', async () => {
+    const install = loadHook();                          // the text cut from app.js between its markers
+    function env() {
+      const calls = { show: 0, hide: 0, stop: 0, mount: 0, loads: [] };
+      const pending = [];
+      const panel = { open: false, _l: [], addEventListener(t, f) { this._l.push(f); }, fire() { this._l.forEach((f) => f()); } };
+      const body = { textContent: '' };
+      let paused = false, chips = 0;
+      const EPfake = { MusicUI: { mount(b, e, h) { calls.mount++; return { show() { calls.show++; }, hide() { calls.hide++; }, stop() { calls.stop++; h.hold(false); }, destroy() {} }; } } };
+      const e = {
+        EP: EPfake, el: { musicPanel: panel, musicBody: body },
+        loadScript(s) { calls.loads.push(s); return new Promise((res, rej) => pending.push({ s: s, res: res, rej: rej })); },
+        getAudio: () => null, getPrefs: () => ({ muted: false }), getPaused: () => paused, setPaused: (v) => { paused = v; }, refreshChip: () => { chips++; },
+        editor: { ext: { ta: { readOnly: false } } }, getCartId: () => 'x', addLog() {}, palette: () => ({ rgba: null, names: [] })
+      };
+      return { e: e, calls: calls, pending: pending, panel: panel, body: body, h: install(e), paused: () => paused, chips: () => chips };
+    }
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // 1. closed during the load: mount happens, show does not
+    let E = env();
+    E.panel.open = true; E.panel.fire();
+    eq(E.calls.loads, ['music_kit.js'], 'music_kit.js first');
+    E.panel.open = false; E.panel.fire();
+    E.pending.shift().res(); await tick();
+    eq(E.calls.loads, ['music_kit.js', 'ide_music.js'], 'then ide_music.js');
+    E.pending.shift().res(); await tick();
+    eq([E.calls.mount, E.calls.show], [1, 0], 'mounted once, show() NOT called after a close during the load');
+    E.panel.open = true; E.panel.fire();
+    eq([E.calls.mount, E.calls.show, E.calls.loads.length], [1, 1, 2], 'reopen: show once, nothing loaded again');
+    E.panel.open = false; E.panel.fire();
+    eq(E.calls.hide, 1, 'close hides');
+    // 2. open and stay open: show after the load; a second toggle during the load loads nothing twice
+    E = env();
+    E.panel.open = true; E.panel.fire(); E.panel.fire();
+    E.pending.shift().res(); await tick(); E.pending.shift().res(); await tick();
+    eq([E.calls.loads.length, E.calls.mount, E.calls.show], [2, 1, 1], 'load once, show once');
+    // 3. a load failure shows the message and allows a retry
+    E = env();
+    E.panel.open = true; E.panel.fire();
+    E.pending.shift().rej(new Error('could not load music_kit.js')); await tick();
+    eq(E.body.textContent, 'The Music tool could not load: could not load music_kit.js', 'failure text');
+    E.panel.fire();
+    eq(E.calls.loads.length, 2, 'retry loads again');
+    // 4. the host: hold pauses and restores; the Run/Pause rule leaves the console running
+    E = env();
+    const hh = E.h.musicHost;
+    hh.hold(true); hh.hold(true);
+    eq([E.paused(), E.chips()], [true, 1], 'hold(true) once');
+    hh.hold(false); hh.hold(false);
+    eq([E.paused(), E.chips()], [false, 2], 'hold(false) restores');
+    E.paused(); E.e.setPaused(true);
+    hh.hold(true); hh.hold(false);
+    eq(E.paused(), true, 'a console paused before stays paused after');
+    E.e.setPaused(true); hh.hold(true);
+    eq(E.h.onRunPause({}), true, 'Run/Pause during an audition is consumed');
+    eq(E.paused(), false, 'and leaves the console running');
+    eq(E.h.onRunPause({}), false, 'a normal click is not consumed');
+    eq(hh.palette().rgba, null, 'palette getter shape');
+    return '(close during load, reopen, failure + retry, hold, Run/Pause)';
+  });
+
+  await asection('run_pause_with_the_panel', async () => {
+    const P = page(), install = loadHook();
+    let cid = 'a';
+    let paused = false; const panel = { open: true, _l: [], addEventListener(t, f) { this._l.push(f); } };
+    const H = install({
+      EP: P.win.EP, el: { musicPanel: panel, musicBody: P.root },
+      loadScript: () => Promise.resolve(), getAudio: () => ({ play(ev) { P.rec.played.push(ev); }, running: () => true }), getPrefs: () => ({ muted: false }),
+      getPaused: () => paused, setPaused: (v) => { paused = v; }, refreshChip() {},
+      editor: { ext: P.ext }, getCartId: () => cid, addLog() {}, palette: P.host.palette
+    });
+    panel._l[0]();
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    assert(H.ui(), 'the panel mounted through the hook');
+    click(P, btn(P, 'Play'));
+    eq([H.held(), paused], [true, true], 'Play pauses the console through host.hold');
+    P.dom.frame(0); P.dom.frame(17);
+    assert(P.rec.played.length > 0, 'events reached host.audio.play');
+    eq(H.onRunPause({}), true, 'Run/Pause consumed');
+    eq(paused, false, 'console left running');
+    eq(btn(P, 'Play').getAttribute('aria-pressed'), 'false', 'the panel stopped');
+    eq(P.dom.pendingFrames(), 0, 'no frame left');
+    // the host pass-throughs, through the real hook block
+    const hh = H.musicHost;
+    eq(hh.audio.running(), true, 'audio.running follows the audio');
+    eq(hh.audio.muted(), false, 'audio.muted follows the prefs');
+    eq(hh.cartId(), 'a', 'cartId follows getCartId');
+    cid = 'b';
+    eq(hh.cartId(), 'b', 'cartId follows getCartId when it changes');
+    eq(hh.readOnly(), false, 'readOnly follows the editor');
+    P.ta.readOnly = true;
+    eq(hh.readOnly(), true, 'readOnly follows the editor when it locks');
+    click(P, btn(P, 'Generate'));
+    assert(btn(P, 'Insert into code').disabled, 'Insert is disabled while the editor is read-only');
+    P.ta.readOnly = false;
+    const logged = [];
+    for (const [aud, mut, run] of [[null, true, false], [{ play() {}, running: () => false }, false, false], [{ play() {}, running: () => true }, true, true]]) {
+      const H2 = install({
+        EP: P.win.EP, el: { musicPanel: { open: false, addEventListener() {} }, musicBody: P.root }, loadScript: () => Promise.resolve(),
+        getAudio: () => aud, getPrefs: () => ({ muted: mut }), getPaused: () => false, setPaused() {}, refreshChip() {},
+        editor: { ext: P.ext }, getCartId: () => 'c', addLog: (m, c) => { logged.push([m, c]); }, palette: P.host.palette
+      });
+      eq([H2.musicHost.audio.running(), H2.musicHost.audio.muted()], [run, mut], 'running and muted follow the audio and prefs');
+    }
+    install({
+      EP: P.win.EP, el: { musicPanel: { open: false, addEventListener() {} }, musicBody: P.root }, loadScript: () => Promise.resolve(),
+      getAudio: () => null, getPrefs: () => ({}), getPaused: () => false, setPaused() {}, refreshChip() {},
+      editor: { ext: P.ext }, getCartId: () => 'c', addLog: (m, c) => { logged.push([m, c]); }, palette: P.host.palette
+    }).musicHost.log('m');
+    eq(logged, [['m', 'warn']], 'log goes to addLog as a warning');
+    H.ui().destroy();
+    return '(Play, frames, Run/Pause, host pass-throughs)';
+  });
+
+  // ---- fixes from the review of the first draft ----
+  await asection('review_fixes', async () => {
+    const M0 = page().M;
+    // (1) cart switch through the hook: the open panel follows the new cart
+    {
+      const P = page(), install = loadHook();
+      let paused = false, cart = 'a'; const panel = { open: true, _l: [], addEventListener(t, f) { this._l.push(f); } };
+      const H = install({
+        EP: P.win.EP, el: { musicPanel: panel, musicBody: P.root }, loadScript: () => Promise.resolve(),
+        getAudio: () => ({ play() {}, running: () => true }), getPrefs: () => ({ muted: false }),
+        getPaused: () => paused, setPaused: (v) => { paused = v; }, refreshChip() {}, editor: { ext: P.ext },
+        getCartId: () => cart, addLog() {}, palette: P.host.palette
+      });
+      panel._l[0]();
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+      const base = P.dom.listenerCount();
+      click(P, btn(P, 'Play')); P.dom.frame(0);
+      cart = 'b';
+      H.onCartSwitch();
+      eq(H.held(), false, 'the cart switch ended the audition');
+      assert(P.dom.listenerCount() >= base, 'the visibilitychange listener is back after the switch');
+      const cv = canvas(P)._ctx; cv.reset();
+      click(P, btn(P, 'New seed'));
+      assert(cv.fills.length > 100, 'the roll redraws after a cart switch with the panel open');
+      // a host that only calls hide() (the older rule): the next interaction re-shows the panel
+      H.ui().hide(); cv.reset();
+      P.dom.fire(btn(P, 'Generate'), 'focusin', {}); click(P, btn(P, 'Generate'));
+      assert(cv.fills.length > 100, 'hide() alone: the first interaction brings the panel back');
+      click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.document.hidden = true; P.dom.fire(P.dom.document, 'visibilitychange', {});
+      eq(H.held(), false, 'a hidden page stops the audition after that');
+      P.dom.document.hidden = false; H.ui().destroy();
+    }
+    // (2) the first click on Open after a code edit is not lost
+    {
+      const blk = M0.print(HEARTH(M0, 5, { name: 'town' }));
+      const P = page({ src: SRC_PLAIN + '\n' + blk, caret: 0 }); P.mount().show();
+      P.ta.value = P.ta.value + '\n// edit\n'; P.ext.version++;
+      const open = P.dom.byClass(P.root, 'mk-open')[0];
+      P.dom.fire(open, 'focusin', {});
+      eq(P.dom.byClass(P.root, 'mk-open')[0] === open, true, 'focusin on Open leaves the button in place');
+      click(P, open);
+      assert(/^Opened tune_town/.test(resultText(P)), 'the first click opened the tune: ' + resultText(P));
+      P.ui.destroy();
+    }
+    // (3) v2 text: the parser holds the numbers to their ranges, so a hand-edited block cannot reach the panel with a bad key, mode,
+    //     wave, volume or tempo. A block at the edge (tps 30) opens and shows its own tempo; blocks outside it are listed as unreadable.
+    {
+      const blk = M0.print(HEARTH(M0, 5, { name: 'town' }));
+      const edge = blk.replace('tps 10 ', 'tps 30 ');
+      assert(edge !== blk && M0.parse(edge).tune, 'the tps 30 block parses');
+      let src = SRC_PLAIN + '\n' + edge;
+      const P = page({ src: src, caret: SRC_PLAIN.length + 5 });
+      const t0 = Date.now(); P.mount().show();
+      assert(Date.now() - t0 < 5000, 'show() on a tps 30 block returned');
+      eq(sel(P, 'Tempo').value, '30', 'the tempo option for 30 was added');
+      const info = P.dom.byClass(P.root, 'mk-info')[0].textContent;
+      assert(/^30 bpm, loop \d/.test(info), 'info line: ' + info);
+      P.ui.destroy();
+      for (const [from, to, what] of [[/tps 10 /, 'tps 999999999 ', 'a huge tps'], [/key F /, 'key H ', 'a bad key'], [/mode [a-z_]+ /, 'mode swing ', 'a bad mode']]) {
+        const bad = blk.replace(from, to);
+        assert(bad !== blk, what + ': the Hearth header holds the word to corrupt');
+        assert(!M0.parse(bad).tune, what + ' is rejected by the parser');
+        const Q = page({ src: SRC_PLAIN + '\n' + bad, caret: SRC_PLAIN.length + 5 }); Q.mount().show();
+        const item = Q.dom.byClass(Q.root, 'mk-item')[0].textContent;
+        assert(/cannot be read: line \d+/.test(item), what + ' is listed as unreadable: ' + item);
+        eq(Q.dom.byClass(Q.root, 'mk-open')[0].disabled, true, what + ': it cannot be opened');
+        eq(laneRows(Q), rowsOf(HEARTH(Q.M, 1)), what + ': the panel keeps its own tune');
+        assert(!canvas(Q)._ctx.texts.some((x) => /undefined/.test(x.t)), 'no undefined label on the roll');
+        Q.ui.destroy();
+      }
+    }
+    // (4) the number-error line stays empty for every tune the panel can hold
+    {
+      const Q = page(); Q.mount().show();
+      eq(Q.dom.byClass(Q.root, 'mk-param-msg')[0].textContent, '', 'no number error for a generated tune');
+      setSel(Q, 'Tempo', 8);
+      eq(Q.dom.byClass(Q.root, 'mk-param-msg')[0].textContent, '', 'and none after a tempo change');
+      Q.ui.destroy();
+    }
+    // (5) names, classes, buttons
+    {
+      const P = page(); P.mount().show();
+      assert(P.dom.labelled(P.root, 'Mute Lead') || P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Mute Lead'), 'Mute checkbox names the lane');
+      eq(P.root.className, 'mk', 'class mk added once');
+      P.ui.destroy(); P.mount(); eq(P.root.className, 'mk', 'class mk once after a remount'); P.ui.destroy();
+    }
+    // (6) sound note clears when sound unlocks; right button does not edit
+    {
+      const P = page(); P.state.running = false; P.mount().show();
+      click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.frame(17);
+      eq(soundText(P), 'Tap to enable sound', 'note shown');
+      P.state.running = true; P.dom.frame(40);
+      eq(soundText(P), '', 'note cleared once sound runs');
+      P.ui.stop();
+      const cv = canvas(P); const before = P.ta.value;
+      const lead0 = lane(P, 0).value;
+      P.dom.fire(cv, 'pointerdown', { clientX: 70, clientY: 20, button: 2 }); P.dom.fire(cv, 'pointerup', { clientX: 70, clientY: 20, button: 2 });
+      eq(lane(P, 0).value, lead0, 'right click does not edit');
+      P.ui.destroy();
+    }
+    // (7) the keyboard cursor scrolls into view; undo restarts on Open
+    {
+      const P = page(); P.mount().show();
+      setSel(P, 'Bars', 8);
+      const sc = P.dom.byClass(P.root, 'mk-roll')[0]; sc.clientWidth = 400; sc.scrollLeft = 0;
+      for (let i = 0; i < 60; i++) P.dom.fire(canvas(P), 'keydown', { key: 'ArrowRight' });
+      assert(sc.scrollLeft > 0, 'box scrolled to the cursor: ' + sc.scrollLeft);
+      P.ui.destroy();
+    }
+    {
+      const blk = M0.print(HEARTH(M0, 5, { name: 'town' }));
+      const P = page({ src: SRC_PLAIN + '\n' + blk, caret: 0 }); P.mount().show();
+      click(P, btn(P, 'New seed')); click(P, btn(P, 'New seed'));
+      click(P, P.dom.byClass(P.root, 'mk-open')[0]);
+      const keep = laneRows(P).join('|');
+      P.dom.fire(P.root, 'keydown', { key: 'z', ctrlKey: true, target: P.root });
+      eq(laneRows(P).join('|'), keep, 'undo after Open does not return to the earlier tune');
+      P.ui.destroy();
+    }
+    // (8) glyphs are black or white by the lane colour
+    {
+      const P = page(); const rgba = new Uint8Array(64);
+      for (let i = 0; i < 16; i++) { rgba[i * 4] = 250; rgba[i * 4 + 1] = 250; rgba[i * 4 + 2] = 250; rgba[i * 4 + 3] = 255; }
+      P.state.rgba = rgba; P.mount().show(); setCheck(P, 'Drums', true);
+      const tx = canvas(P)._ctx.texts.filter((x) => x.t === 'K' || x.t === 'S' || x.t === 'H');
+      assert(tx.length > 0 && tx.every((x) => x.style === 'black'), 'dark glyphs on light cells');
+      P.ui.destroy();
+    }
+    return '(cart switch, Open click, tps 30, rejected blocks, names, sound note, right click, cursor scroll, undo, glyphs)';
+  });
+
+  // the hook block of app.js, the fenced Music panel rules of console.css, the panel file, the fake DOM and this file: ASCII, no forbidden API
+  section('source_hygiene', () => {
+    const js = path.join(WEB, 'ide_music.js');
+    const RE = /innerHTML|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function|alert\(|confirm\(|prompt\(|window\.open\(/;
+    const css = fs.readFileSync(path.join(WEB, 'console.css'), 'utf8');
+    const CB = '/* ---- Music panel (plan_MUSIC_KIT 2.11): begin ---- */', CE = '/* ---- Music panel: end ---- */';
+    const ca = css.indexOf(CB), cb = css.indexOf(CE);
+    if (ca < 0 || cb < ca || css.indexOf(CB, ca + 1) >= 0 || css.indexOf(CE, cb + 1) >= 0) throw new Error('console.css lacks exactly one pair of Music panel fence comments');
+    const pieces = [['ide_music.js', fs.readFileSync(js)], ['the app.js hook block', Buffer.from(hookText(), 'latin1')], ['the Music panel rules of console.css', Buffer.from(css.slice(ca, cb + CE.length), 'latin1')],
+      ['music_fake_dom.cjs', fs.readFileSync(path.join(__dirname, 'music_fake_dom.cjs'))], ['music_ui_test.cjs', fs.readFileSync(__filename)]];
+    for (const [label, b] of pieces) {
+      for (let i = 0; i < b.length; i++) if (b[i] > 126 || b[i] === 13 || (b[i] < 32 && b[i] !== 10 && b[i] !== 9)) throw new Error(label + ': bad byte at ' + i);
+      if (label !== 'music_ui_test.cjs' && label !== 'music_fake_dom.cjs') { const m = RE.exec(b.toString('latin1')); if (m) throw new Error(label + ': forbidden API ' + m[0]); }
+    }
+    const src = fs.readFileSync(js, 'latin1');
+    assert(/^\/\*[\s\S]*?\*\/\s*\(function \(\) \{\s*'use strict';/.test(src), 'classic IIFE with use strict');
+    assert(!/\bdocument\b/.test(src.replace(/ownerDocument/g, '')), 'no global document use');
+    assert(!/\bnavigator\b/.test(src.replace(/win\.navigator/g, '')), 'navigator only through win');
+    assert(!/#[0-9a-fA-F]{6}\b/.test(src), 'no hex colour table in ide_music.js');
+    assert(!/PLAYER|mu_wait|Upgrade/.test(src), 'no trace of the v1 player');
+    // the hook block reaches nothing of app.js: loadHook() compiles it in a context with no app.js variable (a stray one throws on use)
+    for (const g of ['// ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----', '// ---- Music panel hook: end ----']) assert(APP.split('\n').includes('  ' + g), 'marker line present: ' + g);
+  });
+  console.log(failures ? 'music_ui_test: FAIL' : 'music_ui_test: PASS');
+  process.exit(failures ? 1 : 0);
+})();

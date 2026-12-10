@@ -68,7 +68,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
   today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `app.js`,
-  the lazy `ide_md.js`, `ide_sprite_ui.js` and `ide_docs_data.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
   environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
@@ -117,8 +117,11 @@ renderer reads the same colour table and draws the cell grid and vignette as a C
 ## Files
 
 `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `app.js`,
-plus the lazy `ide_md.js`, `ide_sprite_ui.js` and `ide_docs_data.js` (classic scripts, no external code;
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
+**Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
+It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
+inserts it into the cart as a `// @tune` block and, when "Start it when the game starts" is ticked and the cart has no music of its own, the calls that start it. Nothing in it writes a cart's frames.
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by
 `node tools/embed_console_docs.cjs` (run it from the repo root). Run it again after editing any guide page and
 include the regenerated file in the same change: `tools/check_console_web.sh` runs
