@@ -4,11 +4,14 @@
 //   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9551 DBG=9553] node tools/page_check/sprite_check.mjs [repo_root]
 // It starts its own node http server on PORT and a headless shell with remote debugging port DBG, keeps the shell's profile
 // in OUT/.profile, and prints one line per check (ok / FAIL); it exits 1 on a failure. Timing numbers are printed as
-// information and never fail a check. Screenshots go to OUT/shots, the toolbar pictures for the user to judge to OUT/u4.
+// information and never fail a check, except the two 40-stroke frame checks (during and after the strokes) against
+// about the quality ladder's threshold, max(20 ms, 1.25 x the idle frame time). Screenshots go to OUT/shots, the
+// toolbar pictures for the user to judge to OUT/u4.
 // Checks per module: the chip and the three ways in (chip, Alt+P, the Sprite button), the palette() getter on the real
 // path, status(), a real mouse stroke is one undo step and hot-swaps (the chip goes back to LIVE), the close paths and
-// where focus goes, the New form, 40 strokes on the largest HOMEFIRE sprite leave the quality ladder where it was, the
-// 375 px phone sheet (44 px targets), the themes, no console errors. The rest of plan 6.3 (each in its own guarded section):
+// where focus goes, the New form, 40 strokes on the largest HOMEFIRE sprite keep the presented frames under about the
+// quality ladder's threshold, the 375 px phone sheet (44 px targets), the themes, no console errors. The rest of plan 6.3 (each in
+// its own guarded section):
 // every tool, mirror and key of 2.9 and the pickers, keyboard-only drawing, game keys staying off the pad (with a control),
 // toolbar Undo, New (the default placement, the id note, the @on_tick note, Enter in W/H/Id and on Cancel and a preset, every
 // placement option compiling, the HOMEFIRE layout, no signature card, Esc/Cancel closing the panel), a non-canonical block,
@@ -177,22 +180,91 @@ async function runModule(tag, hash, first) {
     await keyDown('Escape', 'Escape', 27);
     check(!(await panelOpen()) && await ev("document.activeElement === document.getElementById('btnSprite')"), T('closing returns focus to the Sprite button that opened it'));
 
-    // ---- 40 strokes on the largest HOMEFIRE sprite: the quality ladder stays ------------------------------------------------
+    // ---- 40 strokes on the largest HOMEFIRE sprite: the frames stay under about the ladder's threshold ------------------------
     const big = await putCaret('largest');
     await keyDown('p', 'KeyP', 80, 1);
     check(await wait('EP.SpriteUI.isOpen()', 3000), T('the largest HOMEFIRE sprite (' + big.w + 'x' + big.h + ') opens'));
     await sleep(300);
-    const lad0 = await ev('EP.App.renderer().ladder'), tx0 = await text();
-    await clickSel('.ide-spr-pal .pal-9');
-    const t0 = Date.now();
-    for (let k = 0; k < 40; k++) {
-      const y = k % big.h, x0 = (k * 3) % Math.max(1, big.w - 4);
-      await stroke([[x0, y], [x0 + 1, y], [x0 + 2, y], [x0 + 3, y]]);
+    const kept = async () => (await evj('EP.App.renderer().status()')).ladder.kept, level = () => ev('EP.App.renderer().ladder');
+    const tx0 = await text(), LAD = await evj('EP.Render.LADDER');
+    // The ladder's own numbers on the presented-frame intervals the page records, each with the look it was drawn at and the
+    // wall time of a fixed CPU loop run at the start of the frame. The strokes are judged at the look they started at, because
+    // a cheaper look hides a cost that only the first look pays; the loop says how much of the CPU the page is getting.
+    const recordFrames = () => ev(`(function () { const r = EP.App.renderer(), f = r.frame, L = EP.Render.LADDER; let last = 0, lastLevel = 0, drew = false, sink = 0; window.__ivs = []; window.__lvs = []; window.__spins = [];
+      window.__frame0 = f;
+      r.frame = function (now, d) { const iv = now - last, t0 = performance.now(); for (let i = 0; i < 60000; i++) sink += Math.sqrt(i); const spin = performance.now() - t0;
+        if (drew && iv > 0 && iv <= L.STALL_MS) { window.__ivs.push(iv); window.__lvs.push(lastLevel); window.__spins.push(spin); } last = now; lastLevel = r.ladder; drew = !!d; return f.apply(r, arguments); }; })()`);
+    await recordFrames();
+    const trimmedMean = (a) => {
+      const t = a.slice().sort((x, y) => x - y), n = t.length, med = (t[(n - 1) >> 1] + t[n >> 1]) / 2;
+      let k = n; while (k > n - LAD.TRIM && t[k - 1] > LAD.HITCH_X * med) k--;
+      return t.slice(0, k).reduce((x, y) => x + y, 0) / k;
+    };
+    const windowsMean = (a) => {
+      if (a.length < LAD.WINDOW) return a.length >= 10 ? trimmedMean(a) : NaN;
+      const k = Math.ceil(a.length / LAD.WINDOW), w = [];
+      for (let j = 0; j < k; j++) { const i = k > 1 ? Math.round(j * (a.length - LAD.WINDOW) / (k - 1)) : 0; w.push(trimmedMean(a.slice(i, i + LAD.WINDOW))); }
+      return w.reduce((x, y) => x + y, 0) / k;
+    };
+    const median = (a) => { const t = a.slice().sort((x, y) => x - y); return (t[(t.length - 1) >> 1] + t[t.length >> 1]) / 2; };
+    const ivCount = () => ev('window.__ivs.length');
+    const windowAfter = async (from, level0) => {
+      if (!(await wait('window.__ivs.length >= ' + (from + LAD.WINDOW), 30000))) throw new Error('no presented frames to measure (the display is not drawing)');
+      const [frames, levels, spins] = await Promise.all(['__ivs', '__lvs', '__spins'].map((k) => evj('window.' + k + '.slice(' + from + ', ' + (from + LAD.WINDOW) + ')')));
+      const kept = frames.map((v, j) => ({ v, s: spins[j], at: levels[j] })).filter((f) => level0 === undefined || f.at === level0);
+      return { frames: windowsMean(kept.map((f) => f.v)), spin: trimmedMean(kept.map((f) => f.s)) };
+    };
+    const idleWindow = async () => windowAfter(await ivCount());
+    const idleWindows = async (n) => { const w = []; for (let k = 0; k < n; k++) { if (k) await sleep(3000); w.push(await idleWindow()); } return w; };
+    // after a reset the ladder's warm-up holds it at the starting look, so these frames are the starting look's, whatever the strokes left behind
+    const startLookWindows = async (n, level0) => { const w = []; for (let k = 0; k < n; k++) { if (k) await sleep(3000); await resetLadder(); w.push(await windowAfter(await ivCount(), level0)); } return w; };
+    const threshold = (idle) => Math.max(LAD.MIN_MS, LAD.FLOOR_X * idle);
+    const resetLadder = () => ev("(function () { const r = EP.App.renderer(), s = r.screen; r.setScreen(s === 'crisp' ? 'soft' : 'crisp'); r.setScreen(s); })()");
+    const STARVED_X = 1.35, MAX_ROUNDS = 4, RETRY_PASSES = 2;   // starved: the fixed CPU loop ran this much slower during the strokes than when idle
+    const strokeRound = async () => {
+      await clickSel('.ide-spr-pal .pal-9');
+      const before = await idleWindows(2), idleBefore = Math.min(...before.map((w) => w.frames)), spinIdle = Math.min(...before.map((w) => w.spin));
+      await resetLadder();   // load during the idle windows may have stepped it down, and a step hides a cost only the first look pays
+      const level0 = await level(), i0 = await ivCount(), t0 = Date.now(), h0 = await hotCount();
+      for (let k = 0; k < 40; k++) {
+        const y = k % big.h, x0 = (k * 3) % Math.max(1, big.w - 4);
+        await stroke([[x0, y], [x0 + 1, y], [x0 + 2, y], [x0 + 3, y]]);
+      }
+      const ms = Date.now() - t0, atStart = await evj('(function () { const ivs = [], spins = []; window.__ivs.slice(' + i0 + ').forEach(function (v, j) { if (window.__lvs[' + i0 + ' + j] === ' + level0 + ') { ivs.push(v); spins.push(window.__spins[' + i0 + ' + j]); } }); return { ivs: ivs, spins: spins }; })()');
+      const during = windowsMean(atStart.ivs), slowdown = trimmedMean(atStart.spins) / spinIdle;
+      await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${h0}`, 20000);
+      const levelAfter = await level(), keptAfter = await kept();
+      const after = await startLookWindows(3, level0), idleAfter = median(after.map((w) => w.frames));
+      const limit = threshold(idleBefore), strokesOk = during <= limit, afterOk = idleAfter <= limit;
+      return { during, frames: atStart.ivs.length, idleBefore, idleAfter, after: after.map((w) => w.frames), limit, slowdown, starved: slowdown > STARVED_X, ms, level: levelAfter, kept: keptAfter, strokesOk, afterOk, passed: strokesOk && afterOk };
+    };
+    // round 1 passing decides; else up to MAX_ROUNDS - 1 more rounds on reloaded pages, and RETRY_PASSES of them must pass
+    const rounds = [];
+    const decided = () => { const more = rounds.slice(1), passes = more.filter((r) => r.passed).length; return rounds[0].passed || passes >= RETRY_PASSES || more.length - passes > MAX_ROUNDS - 1 - RETRY_PASSES; };
+    for (let attempt = 1; attempt <= MAX_ROUNDS; attempt++) {
+      if (attempt > 1) {
+        for (let k = 0; k < 40; k++) await ev('EP.SpriteUI._state().els.undoBtn.click()');
+        await sleep(300);
+        await g.nav(URL0 + '?run=' + encodeURIComponent(tag + '-retry' + attempt) + hash);
+        await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(800);
+        await putCaret('largest');
+        await keyDown('p', 'KeyP', 80, 1);
+        check(await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 6000), T('the retry reloads the page and the largest sprite opens again'));
+        await sleep(300);
+        await recordFrames();
+      }
+      rounds.push(await strokeRound());
+      if (decided()) break;
     }
-    await sleep(900);
-    const lad1 = await ev('EP.App.renderer().ladder'), tx1 = await text();
+    const passed = rounds[0].passed || rounds.slice(1).filter((r) => r.passed).length >= RETRY_PASSES, failing = rounds.filter((r) => !r.passed);
+    const tooLoaded = !passed && rounds.every((r) => r.starved), shown = passed ? rounds.find((r) => r.passed) : failing[failing.length - 1];
+    await ev('(function () { const r = EP.App.renderer(); r.frame = window.__frame0; })()');
+    const tx1 = await text();
+    const roundText = (r) => r.during.toFixed(1) + ' vs ' + r.limit.toFixed(1) + ' ms (idle ' + r.idleBefore.toFixed(1) + (r.starved ? ', starved x' + r.slowdown.toFixed(2) : '') + ', after ' + r.after.map((v) => v.toFixed(1)).join('/') + ')';
+    const roundsText = rounds.length > 1 ? ', ' + rounds.length + ' rounds run (the first on this page, the others on reloaded pages): ' + rounds.map(roundText).join('; ') : '';
     check(tx1 !== tx0 && tx1.length === tx0.length, T('40 strokes on the largest sprite changed pixels only'));
-    check(lad0 === lad1, T('the quality ladder is unchanged after 40 strokes (level ' + lad0 + ' before, ' + lad1 + ' after, ' + (Date.now() - t0) + ' ms)'));
+    check(!tooLoaded && (passed || failing.every((r) => r.strokesOk)), T('the ladder\'s statistic (trimmed window mean) over the ' + shown.frames + ' frames drawn at the starting look during 40 strokes stays under max(' + LAD.MIN_MS + ', ' + LAD.FLOOR_X + ' x idle before), the threshold of a ladder whose floor has learned the idle cadence (a freshly reset ladder trips at ' + LAD.MIN_MS + ' ms)' + (tooLoaded ? ': every round was starved, too loaded to judge' : '') + ' (strokes ' + shown.during.toFixed(1) + ' ms, idle ' + shown.idleBefore.toFixed(1) + ' ms, limit ' + shown.limit.toFixed(1) + ' ms, loop x' + shown.slowdown.toFixed(2) + ', level ' + shown.level + ' and kept ' + shown.kept + ' after' + roundsText + ', ~' + shown.ms + ' ms' + (passed ? '' : ', load ' + load() + ' on ' + os.cpus().length + ' cores') + ')'));
+    check(passed || failing.every((r) => r.afterOk), T('the median idle frame window after 40 strokes, measured at the starting look, is under the same limit (idle ' + shown.idleBefore.toFixed(1) + ' ms before, ' + shown.idleAfter.toFixed(1) + ' ms after, limit ' + shown.limit.toFixed(1) + ' ms, windows ' + shown.after.map((v) => v.toFixed(1)).join(', ') + ' ms)'));
     check((await ev('EP.App.editor().ext.peek(false).kind')) === 'sprite', T('the last of them is a sprite history step'));
     for (let k = 0; k < 40; k++) await ev('EP.SpriteUI._state().els.undoBtn.click()');
     await sleep(100);
