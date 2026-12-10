@@ -55,6 +55,10 @@ node "$ROOT/console/tests/saves_logic_test.cjs" "$ROOT" > "$LOGDIR/saves_logic.l
 grep -q '^saves_logic_test: PASS$' "$LOGDIR/saves_logic.log" || { tail -20 "$LOGDIR/saves_logic.log"; echo "::error::saves_logic_test printed no PASS line"; rc=1; }
 node "$ROOT/console/tests/display_lut_test.cjs" "$ROOT" > "$LOGDIR/display_lut.log" 2>&1 || { tail -40 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test failed"; rc=1; }
 grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { tail -20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; rc=1; }
+t0=$SECONDS
+node "$ROOT/console/tests/ide_sprite_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_sprite.log" 2>&1 || { tail -40 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test failed"; rc=1; }
+grep -q '^ide_sprite_test: PASS$' "$LOGDIR/ide_sprite.log" || { tail -20 "$LOGDIR/ide_sprite.log"; echo "::error::ide_sprite_test printed no PASS line"; rc=1; }
+echo "ide_sprite_test: $((SECONDS - t0)) s"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have

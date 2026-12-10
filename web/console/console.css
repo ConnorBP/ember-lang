@@ -678,3 +678,23 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   .doc-nav { display: block; grid-column: 1; grid-row: 1; max-height: 70vh; overflow-y: auto; }
   .doc-content { grid-column: 2; grid-row: 1; max-height: 70vh; overflow-y: auto; }
 }
+
+/* ---- sprite editor (plan_SPRITE_EDITOR 2.10): begin ---- */
+/* Chip and panel of the pixel editor. Colours come from the theme tokens only (--ed-bg, --ed-text, --text, --muted, --accent).
+   Every rule that sets a display also has a [hidden] rule, because the author display wins over the hidden attribute. */
+/* the panel is positioned against the editor area, so it needs a positioned parent */
+.editor-wrap { position: relative; }
+
+/* ---- the chip made by the hook part (ide_sprite.js); it lives in the editor layer and scrolls with the text ---- */
+.ide-spr-chip {
+  position: absolute; z-index: 3; pointer-events: auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 28px; min-width: 24px; padding: 0 10px; margin: 0;
+  font: 600 12px var(--sans, system-ui, sans-serif);
+  color: var(--ed-bg); background: var(--accent); border: 1px solid var(--ed-text); border-radius: 6px;
+  cursor: pointer; white-space: nowrap;
+}
+.ide-spr-chip[hidden] { display: none; }
+.ide-spr-chip:focus-visible { outline: 2px solid var(--ed-text); outline-offset: 2px; }
+@media (pointer: coarse) { .ide-spr-chip { height: 44px; min-width: 44px; } }
+/* ---- sprite editor: end ---- */
