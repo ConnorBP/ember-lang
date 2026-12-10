@@ -14,8 +14,15 @@
 //   - C: the real module's backlight() and light() reach the block and the plane; FX off with the plane is byte-exact vs the
 //     LUT (the real scene and a HOMEFIRE night frame at 100/60/30); the 2D path honours the plane; screenshots OUT/shots/C_*.png;
 //   - Calm (slew, rising-flash limiter), the quality ladder, redraw-on-change and the #mock-bl sweep;
-//   - the ladder on the real page: a steady 30 Hz display with cheap GPU work stays at level 0 (one reverted experiment
-//     at most), a GPU too slow from its first frame (a busy-wait injected into each draw) steps down, 60 Hz never steps.
+//   - the ladder's resets on a page renderer: a trial draws without bloom; a relayout at the same scale, the floor, Calm
+//     and a new palette keep what it learned; a new scale, a preset change and a context loss (WEBGL_lose_context) reset it;
+//   - the ladder on the real page, with a rAF hook that hands the app a virtual time (k vsyncs per callback, k by level):
+//     a 30 Hz display with cheap GPU work stays at level 0 after one reverted trial over 60 s of frames, a cart switch
+//     keeps that (and forgives a give-up), a tab hidden and shown again forgives, and a preset change resets it; a slow GPU with a flat bloom cost ends at level 2, one where level 1 is
+//     enough at 1; 60 Hz never trials. The machine's own rAF is printed as an observation, not checked;
+//   - three cold loads on the machine's own rAF (no virtual clock): 300 counted intervals each go to OUT/cold_N.json, the
+//     ladder's tried count and trimmed-mean window are reported, and each recording is replayed through createLadder
+//     (that replay is checked against an independent scan; the live numbers are not, the machine is loaded).
 // Prints one line per check and exits 1 on a failure.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -246,11 +253,9 @@ try {
         for (let i = 0; i < 23040; i++) if (P.w[f[i]] > 0) f[i] = 3;
         r.setScreen('${sc}'); r.draw(f);
         const on = T.px(r);
-        let t = 1000; r.frame(t, true);                     // the ladder to its last step: slow runs whose trials are fast
-        for (let k = 0; k < 2 && r.ladder < 2; k++) {
-          for (let i = 0; i < 30; i++) { t += 50; r.frame(t, true); }
-          for (let i = 0; i < 30; i++) { t += 16.7; r.frame(t, true); }
-        }
+        let t = 1000; r.frame(t, true);                     // the ladder to its last step: 60 warm-up frames, a slow window, a fast trial,
+        for (let i = 0; i < 60; i++) { t += 16.7; r.frame(t, true); }   // a slow check (kept), and a slow refine (level 1 gains nothing)
+        for (const d of [50, 16.7, 50, 50]) for (let i = 0; i < 30; i++) { t += d; r.frame(t, true); }
         const lad = r.ladder; r.draw(f); r.setLevel(100);
         const off = T.px(r); r.canvas.remove();
         return JSON.stringify({ same: on === off, lad });
@@ -287,21 +292,18 @@ try {
     r.setCalm(true); r.setLevel(100); r.draw(bright); r.setLevel(30);
     const lv = []; for (let i = 0; i < 12; i++) { r.draw(bright); lv.push(r.shown); } out.slew = lv;
     r.setCalm(false);
-    // the ladder (an experiment, spec 8), driven frame by frame; status().ladder shows its state
+    // the ladder (spec 8) on a page renderer, fed frame by frame; status().ladder shows its state. cost(level) is the
+    // interval after a frame at that level, so the renderer's own level changes drive the trace.
     r.setScreen('soft'); let t = 1000; r.frame(t, true);
-    const run = (n, d, drew) => { for (let i = 0; i < n; i++) { t += d; r.frame(t, drew === undefined ? true : drew); } return r.status().ladder; };
+    const run = (n, cost, drew) => { for (let i = 0; i < n; i++) { t += typeof cost === 'function' ? cost(r.ladder) : cost; r.frame(t, drew === undefined ? true : drew); } return r.status().ladder; };
     out.fast = run(300, 16.7);
-    out.l29 = run(29, 33.3); out.l30 = run(1, 33.3); out.lk30 = r.status().ladder.level === 1 && r.gl.getError() === 0;
-    out.rev = run(30, 33.3);
-    // a frame's interval is the one up to the next rAF, so the first of 100 skipped frames still closes a presented one
-    out.held = run(400, 33.3); run(100, 33.3, false); out.heldSkip = r.status().ladder;
-    r.setScreen('glow'); out.reset = r.status().ladder; run(1, 16.7);
-    out.keep1 = (run(30, 50), run(30, 33.3)); out.keep2 = (run(30, 33.3), run(30, 16.7)); out.floor = run(200, 50);
+    out.l5 = run(5, 33.3); out.l6 = run(1, 33.3); out.l6gl = r.gl.getError();     // (the 300 fast frames were the warm-up) 33.3 ms is no hitch (under 2.5 x the median), so the mean passes 20 ms on the 6th slow frame
+    out.rev = run(60, 33.3);                                       // the trial (30), then the check back at level 0 (30)
+    out.skip = (run(100, 33.3, false), r.status().ladder);         // a frame's interval is the one up to the next rAF
+    r.setScreen('glow'); out.reset = r.status().ladder;
+    out.flat = run(400, (l) => [33.3, 33.3, 16.7][l]);
+    r.setScreen('soft'); out.lvl1 = run(400, (l) => [33.3, 16.7, 16.7][l]);
     out.glErr = r.gl.getError(); r.canvas.remove();
-    // a steady 30 Hz display (every rAF interval 33.3 ms, the GPU cheap): one experiment, no gain, back to level 0
-    const q = T.mk(3); q.setScreen('soft'); let u = 5000; q.frame(u, true);
-    for (let i = 0; i < 400; i++) { u += 33.3; q.frame(u, true); }
-    out.hz30 = q.status().ladder; q.canvas.remove();
     return JSON.stringify(out);
   })()`));
   check(calm.redrawSame === false && calm.redrawChanged === true, 'redraw-on-change: an unchanged frame is not presented, a changed one is');
@@ -310,60 +312,181 @@ try {
   check(calm.calmStillDrawing === false && calm.gainOff === 1, 'Calm settles to no drawing; Calm off restores gain 1');
   check(calm.slew.join() === '92,84,76,68,60,52,44,36,30,30,30,30', 'Calm slew is 8 per presented frame: ' + calm.slew.join(','));
   const L = calm;
-  check(L.fast.level === 0 && L.fast.tried === 0 && L.l29.level === 0 && L.l29.run === 29 && L.l30.level === 1 && L.l30.state === 'trial' && L.lk30,
-    'ladder: 60 Hz never experiments; 29 slow frames wait; the 30th steps to level 1 for a trial');
-  check(L.rev.level === 0 && L.rev.state === 'watch' && L.rev.reverted === 1 && L.rev.wait === 600 && L.rev.backoff === 1200 && L.held.level === 0 && L.held.tried === 1 && L.held.wait === 200 && L.heldSkip.wait === 199 && L.heldSkip.counted === L.held.counted + 1,
-    'ladder: a trial without gain restores level 0 and backs off 600 presented frames (skipped ones do not count): ' + JSON.stringify(L.rev));
-  check(L.reset.level === 0 && L.reset.tried === 0 && L.reset.wait === 0 && L.reset.backoff === 600, 'ladder: a preset change resets everything');
-  check(L.keep1.level === 1 && L.keep1.kept === 1 && L.keep2.level === 2 && L.keep2.kept === 2 && L.floor.level === 2 && L.floor.tried === 2,
-    'ladder: a slow GPU keeps level 1 (50 -> 33.3 ms) and then level 2 (33.3 -> 16.7 ms), its floor: ' + JSON.stringify(L.keep2));
-  check(L.hz30.level === 0 && L.hz30.tried === 1 && L.hz30.reverted === 1 && L.hz30.kept === 0, 'ladder: a steady 30 Hz display ends at level 0 after one reverted experiment: ' + JSON.stringify(L.hz30));
+  check(L.fast.level === 0 && L.fast.tried === 0 && L.fast.counted === 300 && L.l5.state === 'watch' && L.l6.state === 'trial' && L.l6.level === 2 && L.l6gl === 0,
+    'ladder: 60 Hz never trials; after 300 fast frames the 30-frame mean (33.3 ms is no hitch, nothing dropped) passes 20 ms on the 6th 33.3 ms frame and a trial drops the bloom (level 2)');
+  check(L.rev.level === 0 && L.rev.state === 'watch' && L.rev.reverted === 1 && Math.abs(L.rev.F - 33.3) < 1e-6 && L.l6.base > 20 && L.l6.base < 22 && L.rev.wait === 600 && L.rev.backoff === 1200 &&
+    L.skip.counted === L.rev.counted + 1 && L.skip.wait === 599,
+    'ladder: a trial without gain (b = c) is checked at level 0, restores it, learns F = the check mean (' + (+L.rev.F.toFixed(2)) + ' ms; the base was ' + (+L.l6.base.toFixed(2)) + ') and backs off 600 counted frames; of 100 frames not presented only the first counts (it closes the last presented one)');
+  check(L.reset.level === 0 && L.reset.tried === 0 && L.reset.F === 0 && L.reset.wait === 0 && L.reset.counted === 0, 'ladder: a preset change resets it');
+  check(L.flat.level === 2 && L.flat.state === 'watch' && L.flat.tried === 1 && L.flat.kept === 1 && L.flat.refined === 0 && L.lvl1.level === 1 && L.lvl1.tried === 1 && L.lvl1.refined === 1,
+    'ladder: a slow GPU with a flat bloom cost ends at level 2 (refine goes back), one where level 1 is enough ends at 1: ' + JSON.stringify({ flat: L.flat.level, lvl1: L.lvl1.level }));
   check(calm.glErr === 0, 'no GL error after the Calm and ladder runs');
 
+  // ---------------------------------------------------------------- the ladder's resets on a page renderer
+  // A steady 30 Hz trace with cheap GPU work: one trial (whose frame shows bloom off), F learned, then what resets it.
+  const rs = JSON.parse(await b.ev(`(async function () {
+    const out = {}, f = T.fb('${frames.home_night.toString('base64')}'), q = T.mk(3);
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    q.setScreen('soft'); q.draw(f);
+    const p0 = T.px(q);
+    let u = 5000; q.frame(u, true);
+    const run = (n, d) => { for (let i = 0; i < n; i++) { u += d; q.frame(u, true); } return q.status().ladder; };
+    out.w29 = run(60 + 29, 33.3); out.w30 = run(1, 33.3); out.trialPx = T.px(q) !== p0;
+    out.mid = run(30, 33.3); out.midPx = T.px(q) === p0;           // the trial ends: the check runs at level 0 (the full look again)
+    out.rev = run(30, 33.3); out.revPx = T.px(q) === p0;
+    out.min1 = run(1650, 33.3);                                     // 60 s of 30 Hz frames in all
+    q.resize(160 * 3 + 40, 144 * 3 + 40); q.setFloor(55); q.setFloor(0); q.setCalm(true); q.setCalm(false);
+    q.setPalette(T.pal); q.draw(f); q.draw(f, { level: 60, plane: null }); q.setScreen('soft');
+    out.kept = run(300, 33.3);                                      // a relayout at the same scale, floor, Calm, a cart switch's palette and frames
+    q.resize(160 * 4, 144 * 4); out.scale = q.status().ladder;
+    run(60, 33.3); q.setScreen('glow'); out.preset = q.status().ladder;
+    run(150, 33.3);
+    const gl = q.gl, ext = gl.getExtension('WEBGL_lose_context'), cv = q.canvas;
+    // the event itself, after the renderer's own listener (added first, in create), resolved in the next task: Chrome
+    // takes the lost event's preventDefault (which allows a restore) only once its dispatch is over. The 10 s race only
+    // guards a hang.
+    const on = (type) => Promise.race([new Promise((res) => cv.addEventListener(type, () => setTimeout(() => res(type), 0), { once: true })), wait(10000).then(() => 'none')]);
+    out.learned = q.status().ladder;
+    const lost = on('webglcontextlost'); ext.loseContext(); out.lostEvt = await lost;
+    out.lost = Object.assign({ isGL: q.isGL }, q.status().ladder);
+    run(60, 33.3); out.lost2d = q.status().ladder;                  // the 2D path does not feed it
+    const back = on('webglcontextrestored'); ext.restoreContext(); out.restoredEvt = await back;
+    out.restored = Object.assign({ isGL: q.isGL }, q.status().ladder);
+    out.relearn = run(150, 33.3);
+    out.glErr = q.gl ? q.gl.getError() : -1; q.canvas.remove();
+    return JSON.stringify(out);
+  })()`));
+  const near = (a, x) => Math.abs(a - x) < 1e-6;
+  check(rs.w29.state === 'watch' && rs.w30.state === 'trial' && rs.w30.level === 2 && rs.trialPx && rs.mid.state === 'check' && rs.mid.level === 0 && rs.midPx && rs.rev.level === 0 && rs.rev.state === 'watch' && rs.revPx && near(rs.rev.F, 33.3) && rs.rev.wait === 600,
+    'ladder, 30 Hz: the trial starts on the 30th frame after the 60 of warm-up and draws without bloom, the check draws the full look again and, 30 frames later, learns F = 33.3 ms');
+  check(rs.min1.counted === 1800 && rs.min1.tried === 1 && rs.min1.level === 0 && near(rs.min1.T, 1.25 * 33.3), 'ladder, 30 Hz: one trial in 60 s of frames, T = ' + (+rs.min1.T.toFixed(3)) + ' ms after it');
+  check(rs.kept.tried === 1 && near(rs.kept.F, 33.3) && rs.kept.counted === 2100, 'ladder: a relayout at the same scale, the floor, Calm, a new palette and the same preset keep what it learned');
+  check(rs.scale.F === 0 && rs.scale.tried === 0 && rs.scale.counted === 0 && rs.preset.F === 0 && rs.preset.tried === 0 && rs.preset.counted === 0,
+    'ladder: a new scale and a preset change reset it');
+  check(rs.lostEvt === 'webglcontextlost' && rs.restoredEvt === 'webglcontextrestored' && rs.learned.tried === 1 && rs.lost.isGL === false && rs.lost.F === 0 && rs.lost.tried === 0 && rs.lost2d.counted === 0 &&
+    rs.restored.isGL === true && rs.restored.counted === 0 && rs.relearn.tried === 1 && near(rs.relearn.F, 33.3) && rs.glErr === 0,
+    'ladder: a context loss resets it (and the 2D path does not feed it); after the restore it learns again: ' + JSON.stringify({ lost: rs.lost.isGL, restored: rs.restored.isGL }));
+
   // ---------------------------------------------------------------- the ladder on the real page
-  // The real app loop, real rAF. 'hz30': rAF delivered every other vsync (a 30 Hz display) with the GPU cheap.
-  // 'slow': a GPU too slow for the look from its first frame (it never shows a fast interval): rAF throttled while the
-  // bloom is on, every third vsync with the full bloom, every other one with level 2 dropped, every vsync without
-  // bloom. (A busy-wait in each draw jitters instead: Chrome slips a 16.7 ms frame in every few, which restarts the
-  // 30-frame run.) 'hz60': nothing injected.
+  // The real app loop and its real rAF, with a hook that hands the app a virtual rAF time: each callback is k vsyncs of
+  // 1000/60 ms after the last, k = K[the renderer's ladder level]. So the trace the ladder sees is exact whatever the
+  // machine's load ("the GPU" answers each level change at once). If real time gets 200 ms ahead of the virtual clock,
+  // the clock jumps 300 ms past it: one interval over 250 ms, which the ladder does not count.
+  //   hz30  [2, 2, 2]  a 30 Hz display, cheap GPU work       flat  [2, 2, 1]  a slow GPU with a flat bloom cost
+  //   lvl1  [2, 1, 1]  a slow GPU where level 1 is enough      hz60  [1, 1, 1]  a 60 Hz display
+  // 'real' (no hook) is an observation of this machine's own rAF, printed and not checked.
   {
-    const HOOK = {
-      hz30: `(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => raf(() => raf(cb)); })();`,
-      slow: `(() => { const raf = window.requestAnimationFrame.bind(window);
-        window.requestAnimationFrame = (cb) => {
-          const r = window.EP && EP.App && EP.App.renderer && EP.App.renderer(), lv = r && r.screen !== 'off' ? r.ladder : 2;
-          let k = [3, 2, 1][lv];
-          const step = (t) => { if (--k > 0) raf(step); else cb(t); };
-          raf(step);
-        }; })();`,
-      hz60: null
-    };
+    const HOOK = (K) => `(() => {
+      const K = ${JSON.stringify(K)}, VS = 1000 / 60, raf = window.requestAnimationFrame.bind(window);
+      let vt = 0;
+      window.requestAnimationFrame = (cb) => {
+        const r = window.EP && EP.App && EP.App.renderer && EP.App.renderer(), k = K[r && r.screen !== 'off' ? r.ladder : 0];
+        return raf((now) => { vt = !vt || now - vt > 200 ? now + 300 : vt + k * VS; cb(vt); });
+      };
+    })();`;
+    const MODES = { hz30: [[2, 2, 2], 1800], flat: [[2, 2, 1], 600], lvl1: [[2, 1, 1], 600], hz60: [[1, 1, 1], 1800], real: [null, 600] };
+    const lad = async () => JSON.parse(await b.ev(`JSON.stringify(Object.assign({ isGL: EP.App.state.isGL, cart: EP.App.state.cartId, screen: EP.App.renderer().screen }, EP.App.renderer().status().ladder))`));
+    const until = async (cond, secs) => { let st = await lad(); for (let i = 0; i < secs * 10 && !cond(st); i++) { await sleep(100); st = await lad(); } return st; };
     const real = {};
-    for (const mode of ['hz30', 'slow', 'hz60']) {
+    for (const mode of Object.keys(MODES)) {
+      const [K, need] = MODES[mode];
       await setPrefs({ cart: 'last_ember', screen: 'soft', floor: 0 });
-      const id = HOOK[mode] ? (await b.send('Page.addScriptToEvaluateOnNewDocument', { source: HOOK[mode] })).result.identifier : null;
+      const id = K ? (await b.send('Page.addScriptToEvaluateOnNewDocument', { source: HOOK(K) })).result.identifier : null;
       await load(URL0 + '?ladder=' + mode, 1, 1280, 900, false);
       const seen = [];
-      for (let i = 0; i < 40; i++) {
-        const st = JSON.parse(await b.ev('JSON.stringify(EP.App.renderer().status().ladder || { level: EP.App.renderer().ladder })'));
-        seen.push(st.level);
-        if (mode === 'slow' && st.level === 2 && st.state === 'watch') break;
-        await sleep(250);
+      const st = await until((s) => { seen.push(s.level); return s.counted >= need; }, 240);
+      real[mode] = st;
+      if (mode === 'hz30') {                                         // then a cart switch (no reset), then a preset change (a reset)
+        await b.ev("(function(){var s=document.getElementById('cartPick'); s.value='homefire'; s.dispatchEvent(new Event('change'));})()");
+        real.hz30cart = await until((s) => s.counted >= st.counted + 300, 120);
+        real.hz30vis = JSON.parse(await b.ev(`(function () {                // the tab hidden, then visible again (a faked visibilityState + the event)
+          let vs = 'visible'; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vs });
+          vs = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+          const hid = EP.App.renderer().status().ladder.forgave;
+          vs = 'visible'; document.dispatchEvent(new Event('visibilitychange'));
+          return JSON.stringify(Object.assign({ whileHidden: hid }, EP.App.renderer().status().ladder)); })()`));
+        real.hz30preset = JSON.parse(await b.ev(`(function () {
+          const i = document.querySelector('input[name=scr][value=glow]'); i.click();
+          return JSON.stringify(Object.assign({ screen: EP.App.renderer().screen }, EP.App.renderer().status().ladder)); })()`));
+        real.hz30again = await until((s) => s.counted >= 300, 120);
       }
-      real[mode] = JSON.parse(await b.ev(`JSON.stringify(Object.assign({ isGL: EP.App.state.isGL, screen: EP.App.renderer().screen, level: EP.App.renderer().ladder,
-        counted: 0, tried: 0, kept: 0, reverted: 0, wait: 0, base: 0, last: 0 }, EP.App.renderer().status().ladder))`));
-      real[mode].seen = seen.join('');
+      real[mode].seen = seen.join('').replace(/(.)\1+/g, '$1');
       if (id) await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id });
       console.log('     ladder ' + mode + ': ' + JSON.stringify(real[mode]));
     }
-    const r30 = real.hz30, rs = real.slow, r60 = real.hz60;
-    check(r30.isGL && r30.counted >= 120 && r30.level === 0 && r30.tried <= 1 && r30.kept === 0 && r30.reverted === r30.tried && (r30.tried === 0 || r30.wait > 0),
-      'real page, 30 Hz display, cheap GPU: level 0 after ' + r30.counted + ' presented frames, ' + r30.tried + ' experiment(s), reverted (trial median ' + (+r30.last.toFixed(1)) + ' ms vs ' + (+r30.base.toFixed(1)) + ')');
-    check(rs.isGL && rs.level === 2 && rs.kept === 2 && rs.reverted === 0,
-      'real page, a GPU slow from the first frame: steps to level 2 (' + rs.seen + '), the last trial ' + (+rs.last.toFixed(1)) + ' ms against ' + (+rs.base.toFixed(1)));
-    check(r60.isGL && r60.counted >= 300 && r60.level === 0 && r60.tried === 0, 'real page, 60 Hz, cheap GPU: never experiments (' + r60.counted + ' presented frames)');
+    const brief = (s) => JSON.stringify({ level: s.level, state: s.state, F: +(+s.F).toFixed(2), tried: s.tried, kept: s.kept, reverted: s.reverted, refined: s.refined, counted: s.counted });
+    const r30 = real.hz30, rc = real.hz30cart, rv = real.hz30vis, rp = real.hz30preset, ra = real.hz30again, rf = real.flat, r1 = real.lvl1, r60 = real.hz60;
+    check(r30.isGL && r30.counted >= 1800 && r30.level === 0 && r30.tried === 1 && r30.reverted === 1 && r30.failedRun === 1 && near(r30.F, 2000 / 60),
+      'real page, 30 Hz display, cheap GPU: level 0 after 60 s of frames (' + r30.counted + '), one reverted trial, F = ' + (+r30.F.toFixed(2)) + ' ms: ' + brief(r30));
+    check(rc.cart === 'homefire' && rc.level === 0 && rc.tried === 1 && near(rc.F, 2000 / 60) && rc.counted >= r30.counted + 300,
+      'real page, 30 Hz: a cart switch keeps what the ladder learned, and 300 more frames bring no trial: ' + brief(rc));
+    check(rc.forgave === 'cart' && rc.failedRun === 0 && rv.whileHidden === 'cart' && rv.forgave === 'visible' && rv.failedRun === 0 && rv.tried === 1 && near(rv.F, 2000 / 60),
+      'real page: the cart switch forgave (reason cart, failedRun 1 -> 0), hiding the tab does not, showing it again does (reason visible); nothing else changed: ' + brief(rv));
+    check(rp.screen === 'glow' && rp.F === 0 && rp.tried === 0 && rp.counted === 0 && ra.tried === 1 && ra.level === 0 && near(ra.F, 2000 / 60),
+      'real page, 30 Hz: a preset change in the picker resets it, and it learns the rate again with one trial: ' + brief(ra));
+    check(rf.isGL && rf.level === 2 && rf.state === 'watch' && rf.tried === 1 && rf.kept === 1 && rf.refined === 0 && rf.probes === 0,
+      'real page, a slow GPU with a flat bloom cost: one trial, refine goes back, ends at level 2 (levels polled: ' + rf.seen + '): ' + brief(rf));
+    check(r1.isGL && r1.level === 1 && r1.state === 'watch' && r1.tried === 1 && r1.kept === 1 && r1.refined === 1 && r1.probes === 0,
+      'real page, a slow GPU where level 1 is enough: one trial, refine keeps level 1 (levels polled: ' + r1.seen + '): ' + brief(r1));
+    check(r60.isGL && r60.counted >= 1800 && r60.level === 0 && r60.tried === 0, 'real page, 60 Hz: never a trial in ' + r60.counted + ' frames');
+    console.log('     (observation, not a check) real rAF, no hook: ' + brief(real.real) + ' mean ' + (+(+real.real.mean).toFixed(2)) + ' ms');
     const errs = b.logs().filter((l) => /^(error|EXC)/.test(l));
     check(errs.length === 0, 'ladder runs: no console errors ' + (errs[0] || ''));
+  }
+
+  // ---------------------------------------------------------------- the ladder on cold loads (the real rAF, no virtual clock)
+  // Three loads of the real page with the machine's own timing. A hook on the renderer's frame() records the intervals the
+  // ladder is fed (what it counts: the interval after a presented frame, 0 < d <= 250), 300 per load, into OUT/cold_N.json.
+  // REPORTED, not checked, because the machine is loaded: ladder.tried and the trimmed-mean window (the 30 counted
+  // intervals without up to 3 hitches: the largest, each over 2.5 x the median). What is checked is deterministic: each recording, replayed through a fresh
+  // createLadder, trials exactly when an independent scan finds a post-warm-up window whose trimmed mean is over 20 ms.
+  {
+    const REC = `(() => {
+      const raf = window.requestAnimationFrame.bind(window); window.__log = []; let wrapped = false;
+      window.requestAnimationFrame = (cb) => raf((t) => {
+        const r = window.EP && EP.App && EP.App.renderer && EP.App.renderer();
+        if (r && !wrapped) { wrapped = true; const f = r.frame; r.frame = function (now, drew) { f(now, drew); const s = r.status().ladder; window.__log.push([now, s.counted]); }; }
+        cb(t);
+      });
+    })();`;
+    const trimmed = (a) => {                                      // the v3.1 statistic: drop up to 3 of the largest, each over 2.5 x the median
+      const q = [...a].sort((x, y) => x - y), med = (q[(q.length - 1) >> 1] + q[q.length >> 1]) / 2;
+      let k = q.length; while (k > q.length - 3 && q[k - 1] > 2.5 * med) k--;
+      return q.slice(0, k).reduce((p, c) => p + c, 0) / k;
+    };
+    const lad = async () => JSON.parse(await b.ev(`JSON.stringify(Object.assign({ isGL: EP.App.state.isGL }, EP.App.renderer().status().ladder))`));
+    const cold = [];
+    for (let run = 1; run <= 3; run++) {
+      await setPrefs({ cart: 'last_ember', screen: 'soft', floor: 0 });
+      const id = (await b.send('Page.addScriptToEvaluateOnNewDocument', { source: REC })).result.identifier;
+      await load(URL0 + '?cold=' + run, 1, 1280, 900, false);
+      for (let i = 0; i < 1200 && (await b.ev('window.__log && window.__log.length ? window.__log[window.__log.length - 1][1] : 0')) < 300; i++) await sleep(100);
+      const st = await lad();
+      const log = JSON.parse(await b.ev('JSON.stringify(window.__log)'));
+      await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id });
+      let fed = [];                                                 // the counted intervals since the last reset of the ladder
+      for (let i = 1; i < log.length; i++) {
+        if (log[i][1] < log[i - 1][1]) fed = [];
+        if (log[i][1] !== log[i - 1][1] && log[i][1] >= 1) fed.push(+(log[i][0] - log[i - 1][0]).toFixed(2));
+      }
+      fed = fed.slice(0, 300);
+      fs.writeFileSync(path.join(OUT, 'cold_' + run + '.json'), JSON.stringify(fed));
+      const rp = JSON.parse(await b.ev(`(function () {
+        const L = EP.Render.createLadder(EP.Render.ladderLevels(EPD_PRESETS.presets.soft)), v = ${JSON.stringify(fed)}, first = [];
+        for (let i = 0; i < v.length; i++) { const t = L.status().tried; L.frame(v[i], true); if (L.status().tried > t && !first.length) first.push(L.status().counted); }
+        return JSON.stringify({ tried: L.status().tried, first: first[0] || 0 });
+      })()`));
+      let scan = 0;                                                 // the first counted index whose window (after 60 of warm-up) trims to over 20 ms
+      for (let j = 60 + 29; j < fed.length && !scan; j++) if (trimmed(fed.slice(j - 29, j + 1)) > 20) scan = j + 1;
+      cold.push({ run, st, fed: fed.length, scan, rp });
+      console.log('     cold load ' + run + ' (reported): counted ' + st.counted + ', tried ' + st.tried + ', level ' + st.level + ', trimmed-mean window ' + (+(+st.mean).toFixed(2)) +
+        ' ms, F ' + (+(+st.F).toFixed(2)) + '; max interval ' + Math.max(...fed) + ' ms; intervals over 20 ms ' + fed.filter((x) => x > 20).length + ' of ' + fed.length);
+    }
+    check(cold.every((c) => c.fed === 300 && c.st.isGL), 'cold loads: 3 loads of the real page, 300 counted intervals each recorded to OUT/cold_N.json');
+    check(cold.every((c) => (c.scan === 0 && c.rp.tried === 0) || (c.scan > 0 && c.rp.first === c.scan)),
+      'cold loads: replaying each recording through createLadder agrees with an independent trimmed-mean scan: ' + cold.map((c) => 'tried ' + c.rp.tried + (c.scan ? ' at ' + c.scan : '')).join(', '));
+    const errs = b.logs().filter((l) => /^(error|EXC)/.test(l));
+    check(errs.length === 0, 'cold loads: no console errors ' + (errs[0] || ''));
   }
 
   // ---------------------------------------------------------------- the no-webgl path
