@@ -1324,8 +1324,13 @@ in their own Browser pane, when they choose".
   - [ ] The **Edit pixels** chip is never visible while the panel is open.
 - [ ] **Themes.** Dark, light and both `data-theme` overrides: every control uses tokens, focus rings are
       visible, and the checker is distinct from palette 5, 6 and 7.
-- [ ] **The quality ladder.** After 40 strokes on the largest HOMEFIRE sprite, `EP.App.renderer().ladder` is
-      unchanged (the display build exposes the renderer).
+- [ ] **The quality ladder.** During 40 strokes on the largest HOMEFIRE sprite the ladder's window statistic over the
+      frames drawn at the starting look stays under max(20 ms, 1.25 x the idle frame time), the ladder's threshold once
+      its floor has learned the idle cadence (a freshly reset ladder trips at 20 ms), and the idle frames afterwards,
+      at the starting look, are back under it. Under heavy load from other headless page checks (1-minute load 7-32)
+      it still false-fails about 3 runs in 10; the failing line prints the load.
+      The ladder's level itself is not the criterion: it moves with load from other processes (the display build
+      exposes the renderer).
 - [ ] **The toolbar.** Screenshots of the toolbar at 980, 1100, 1272 px and 375 px with `#btnSprite` added, saved
       for the user (decision U1 in 13), never judged by the script.
 - [ ] **Bench and console.** Bench S6 runs on both widths and prints its rows (time is information;
