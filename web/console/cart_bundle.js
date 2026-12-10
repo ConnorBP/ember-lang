@@ -10,7 +10,7 @@
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
 
-  var MAX_BYTES = 262144;          // kMaxSourceBytes (console/core/ember_console.hpp)
+  var MAX_BYTES = 1048576;         // kMaxSourceBytes (console/core/ember_console.hpp)
   var MAX_DEPTH = 64;              // MAX_IMPORT_DEPTH (src/import.cpp)
   var NAME_RE = /^[a-z0-9_-]+\.ember$/;
   // same class as the C++ regex's \s (ECMAScript std::regex: space, \t \n \v \f \r), not JS's wider \s
