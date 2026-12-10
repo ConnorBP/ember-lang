@@ -1338,8 +1338,8 @@ original pinned body; the committed script is the reference for the stamp lines.
   a single screen that never scrolls (`100dvh`, `overflow: hidden`, `overscroll-behavior: none`; the `<html>` class
   `ph`). The console fills it and the shell is sized from the height, not only the width:
   `--sw = min(width - 12 px, (area height - 12 px) / 1.5846)`, so on a short phone it is narrower than full width
-  (this replaces "full width at every viewport height"). The header, footer and Code chip are gone. Only inner
-  parts scroll: the code, the lists and the docs.
+  (with the bar top-aligned, see below; this replaces "full width at every viewport height"). The header, footer
+  and Code chip are gone. Only inner parts scroll: the code, the lists and the docs.
   - The editor is a full-height sheet that slides over the console (no animation under reduced motion). Its header
     has a close button, a slot for the file tabs (`.ph-slot`, showing the one file name for now), a Find button and
     an overflow menu (Find, Go to, Sprite, Music, Undo, Redo, Docs and Pause or Run; with the floating button the whole
@@ -1371,14 +1371,21 @@ original pinned body; the committed script is the reference for the stamp lines.
     not on a same-width resize (the soft keyboard) while the editor is open or a text field has focus; a change of
     chrome waits while the More sheet or the editor menu is open, so its controls stay in place; the console
     behind the menu takes the new shell size at once, and a bar that no longer fits is hidden):
-    - **bar**: Play, Code (with an error badge), Saves, Log and More; 58 px plus the bottom safe-area inset. Used when
-      the shell is at least 300 px wide and there are at least 40 px between SELECT's tap zone (16 px below its
-      drawn edge) and the bar (a shown bar stays down to 32 px). The menu is the More sheet: cart picker,
+    - **bar**: Play, Code (with an error badge), Saves, Log and More; 58 px plus the bottom safe-area inset. In
+      portrait the shell is centred above it when at least 40 px lie between SELECT's tap zone (16 px below its
+      drawn edge) and the bar. Otherwise it is top-aligned (`html[data-ph-place=above-top]`): at least `SHELL_MARGIN`
+      (6 px, shared by the script and, as `--ph-margin`, the style sheet) from the top, and it shrinks only as
+      far as that band needs. Once it is full width, the spare height eases it down (top offset `--ph-top`: most
+      of the spare height goes above the shell, a little stays between SELECT and the bar), so it meets the
+      centred layout at the same top offset, with no jump, at the height where centring starts to clear the band
+      (about 30 px at 393x740, about 50 px where centring starts). The bar needs a shell at least 300 px wide, a
+      shown bar keeps it down to 280 px, so a browser toolbar sliding in and out near the edge does not flip the
+      chrome (390 px wide: a bar from 590 px tall, kept down to 559 px). The menu is the More sheet: cart picker,
       Play/Pause, Reset, Keep state, Screen, Sound and volume, Docs, Music, Copy and Revert, under a header with
       the status light and the cart name.
-    - **float**: otherwise, and always in landscape: no bars, the console as large as it fits, and a floating Code
-      button that never overlaps the shell (beside the shell when the side gutter is at least 128 px, as in landscape
-      phones, otherwise a 68 px band under it).
+    - **float**: when even the top-aligned shell would be under 300 px wide, and always in landscape: no bars, the
+      console as large as it fits, and a floating Code button that never overlaps the shell (beside the shell when
+      the side gutter is at least 128 px, as in landscape phones, otherwise a 68 px band under it).
       The menu is inside the editor sheet's overflow menu, in the same groups with Saves and Log added.
   - The page uses `viewport-fit=cover`; the safe-area insets are read once per layout and applied to the page, the
     bar, the sheets and the floating button.
@@ -2340,7 +2347,9 @@ The owners fixed them, and integration then pinned these decisions (edited in pl
 - 1.4, 4.B.7 and risk 6: the wasm2js figure is corrected to about 400 ms per tick budget. The budgets stay the
   same on both builds, so a cart behaves the same on either.
 - 4.B.3: phones get the full-width console at any height. Superseded: phones are a single screen without page scroll
-  (the phone shell), and the shell is fitted to the height.
+  (the phone shell), and the shell is fitted to the height; in portrait it hugs the top above the bar when the
+  centred one would leave SELECT too little room (user pick, 2026-12-10), and on taller phones eases down from the
+  top with the spare height (user answer, 2026-12-10).
 - 4.B.8: the block-edit undo trade-off is accepted, and highlighting is coalesced per frame.
 - 4.B.9 and 4.B.10:
   - the `STOPPED` chip;
