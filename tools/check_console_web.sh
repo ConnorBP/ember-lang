@@ -69,6 +69,11 @@ node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_c
 grep -q '^music_kit_test: PASS$' "$LOGDIR/music_kit.log" || { tail -20 "$LOGDIR/music_kit.log"; echo "::error::music_kit_test printed no PASS line"; rc=1; }
 grep -E '^ +(budget:|WARNING:)' "$LOGDIR/music_kit.log" || true
 echo "== music_kit_test: $((SECONDS - t_music)) s (time is information only)"
+# audio_test pins the node calls of web/console/audio.js (plan_MUSIC_KIT 5.4); the elapsed seconds are printed, never gated
+t_audio=$SECONDS
+node "$ROOT/console/tests/audio_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/audio.log" 2>&1 || { tail -40 "$LOGDIR/audio.log"; echo "::error::audio_test failed"; rc=1; }
+grep -q '^audio_test: PASS$' "$LOGDIR/audio.log" || { tail -20 "$LOGDIR/audio.log"; echo "::error::audio_test printed no PASS line"; rc=1; }
+echo "== audio_test: $((SECONDS - t_audio)) s (time is information only)"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
