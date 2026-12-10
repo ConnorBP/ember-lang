@@ -1462,7 +1462,9 @@ async function moduleSections(modPath) {
     };
     // the shipped games that carry their own music: scripts that reach the title, play, a pause, game over and a restart (G1), and the
     // day, a jingle, design mode (G2); the longer scene scripts of plan_PHASE2 section 5 run in the local V gate
-    const GAME_SCRIPT = { last_ember: '30:64,31:0,200:64,201:0,320:64,321:0,700:16,701:0' };
+    const HOME_TAPS = [[30, 64], [90, 16], [100, 16], [400, 16], [430, 16], [460, 16], [490, 16], [520, 16], [550, 16], [580, 16], [640, 32], [700, 128],
+      [720, 32], [740, 16], [760, 16], [780, 8], [800, 8], [820, 16], [840, 128]];      // the pinned `home` script of audio_test (title, day, design mode)
+    const GAME_SCRIPT = { last_ember: '30:64,31:0,200:64,201:0,320:64,321:0,700:16,701:0', homefire: HOME_TAPS.map(([t, m]) => t + ':' + m + ',' + (t + 1) + ':0').join(',') };
     const TICKS = 1300;
     for (let i = 0; i < n; i++) {
       const name = R.cartName(i), src = R.cartSrc(i);

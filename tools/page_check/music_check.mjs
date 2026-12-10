@@ -744,7 +744,7 @@ async function runGames(tag, hash) {
   try {
     await g.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
     for (const [id, title] of GAME_LIST) {
-      const other = id === 'last_ember' ? 'hello' : 'last_ember';
+      const other = 'hello';                                         // a cart without music of its own, so "no music after the switch" is the cart's fact
       await sect(id, async () => {
         // 1. boot on the other cart, pick the game in the picker; music records reach audio.play within 2 s, and after START as well
         check(await bootPage(other), T(title + ': the page boots on ' + other + ' (load ' + load() + ')'));
