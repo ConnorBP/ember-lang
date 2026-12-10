@@ -115,12 +115,14 @@
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
-    consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo')
+    consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
+    musicPanel: $('musicPanel'), musicBody: $('musicBody')
   };
 
   // ---- app state ----------------------------------------------------------------------------------------
   let M = null, factory = null, factoryName = '', usingJS = false;
   let renderer = null, audio = null, editor = null;
+  let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
   let carts = [];                       // [{ id, title, orig }]
   let cartId = 'last_ember';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
@@ -830,6 +832,7 @@
     const draft = store.get(keyDraft(cartId));
     const src = (typeof draft === 'string' && draft.length) ? draft : c.orig;
     editor.setBuffer(cartId, src);                   // switching back to a cart keeps its undo when the text matches
+    if (musicHook) musicHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
     let r = ecLoad(src, 1);
@@ -1289,6 +1292,56 @@
     try { if (M && M._ec_palette_rgba) { const p = M._ec_palette_rgba(); rgba = M.HEAPU8.slice(p, p + 64); } } catch (e) { rgba = null; }
     return { rgba: rgba, names: PALETTE_NAMES.slice() };
   }
+  // ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----
+  function installMusicHook(env) {
+    // Everything the hook touches comes through env (music_ui_test runs this very text in a vm that holds only Promise and String).
+    // env = { EP, el: {musicPanel, musicBody}, loadScript(src) -> Promise, getAudio(), getPrefs(), getPaused(), setPaused(v),
+    //         refreshChip(), editor, getCartId(), addLog(m, cls), palette() }
+    var EP = env.EP, el = env.el;
+    var musicUI = null, musicLoading = false, musicHeld = false, musicWasPaused = false;
+    var musicHost = {
+      audio: {
+        play: function (ev) { var audio = env.getAudio(); if (audio) audio.play(ev); },
+        running: function () { var audio = env.getAudio(); return !!audio && audio.running(); },
+        muted: function () { return !!env.getPrefs().muted; }
+      },
+      hold: function (on) {
+        if (on && !musicHeld) { musicHeld = true; musicWasPaused = env.getPaused(); env.setPaused(true); env.refreshChip(); }
+        else if (!on && musicHeld) { musicHeld = false; env.setPaused(musicWasPaused); env.refreshChip(); }
+      },
+      readOnly: function () { return env.editor.ext.ta.readOnly; },
+      cartId: function () { return env.getCartId(); },
+      log: function (m) { env.addLog(m, 'warn'); },
+      palette: env.palette
+    };
+    el.musicPanel.addEventListener('toggle', function () {
+      if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
+      if (musicUI) { musicUI.show(); return; }
+      if (musicLoading) return;
+      musicLoading = true;
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+        musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
+        if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
+      }).catch(function (e) {
+        musicLoading = false;
+        el.musicBody.textContent = 'The Music tool could not load: ' + String((e && e.message) || e);
+      });
+    });
+    // the Run/Pause click rule: a click during an audition ends it and leaves the console running
+    function onRunPause() {
+      if (musicHeld) { musicHeld = false; if (musicUI) musicUI.stop(); env.setPaused(false); env.refreshChip(); return true; }
+      return false;
+    }
+    // a cart switch: call it after the new cart is loaded into the editor. Hide stops any audition; show() runs again at
+    // once if the panel is still open, so the panel follows the new cart (its tune list, roll and visibility listener)
+    function onCartSwitch() {
+      if (!musicUI) return;
+      musicUI.hide();
+      if (el.musicPanel.open) musicUI.show();
+    }
+    return { musicHost: musicHost, onCartSwitch: onCartSwitch, onRunPause: onRunPause, ui: function () { return musicUI; }, held: function () { return musicHeld; } };
+  }
+  // ---- Music panel hook: end ----
   function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
   function compileNow() { compile('edit'); }
   async function tryModule(file, name) {
@@ -1363,7 +1416,7 @@
 
   // a pointer click hands focus back to the shell so Space (the A key) reaches the game; keyboard activation keeps focus
   function handBack(ev) { if (ev && ev.detail > 0) { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }
-  el.run.addEventListener('click', function (ev) { paused = !paused; refreshChip(); handBack(ev); });
+  el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; refreshChip(); handBack(ev); });
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
   function closeConfirm() { el.pop.hidden = true; }
@@ -1656,6 +1709,10 @@
       onReset: function () { compile('reset'); },
       onEscape: function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     });
+    musicHook = installMusicHook({ EP: EP, el: el, loadScript: loadScript,
+      getAudio: function () { return audio; }, getPrefs: function () { return prefs; },
+      getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
+      editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette });
     EP.IDE.attach(editor, { onNavigate: onNavigate, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
       palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart

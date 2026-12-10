@@ -814,3 +814,62 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   .ide-spr-tools, .ide-spr-pal { flex-wrap: nowrap; overflow-x: auto; }
 }
 /* ---- sprite editor: end ---- */
+
+/* ---- Music panel (plan_MUSIC_KIT 2.11): begin ---- */
+.mk { padding: 6px 14px 14px; font: 400 13px/1.4 var(--sans); color: var(--text); }
+.mk-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin: 6px 0; }
+.mk-f { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mk-fl { font: 600 11px var(--sans); color: var(--muted); }
+.mk select, .mk input[type=text], .mk input[type=number] {
+  min-height: 28px; max-width: 100%; box-sizing: border-box; padding: 2px 6px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--text) 28%, transparent); background: var(--ed-bg); color: var(--ed-text); font: 400 13px var(--sans);
+}
+.mk input[type=number] { width: 90px; }
+.mk input[type=range] { width: 120px; min-height: 24px; accent-color: var(--accent); }
+.mk-out { font: 600 12px var(--mono); }
+.mk-chk { display: inline-flex; gap: 4px; align-items: center; min-height: 28px; }
+.mk-chk input { width: 18px; height: 18px; accent-color: var(--accent); }
+.mk-btn {
+  min-height: 28px; padding: 2px 12px; border-radius: 6px; cursor: pointer; font: 600 12px var(--sans);
+  border: 1px solid color-mix(in srgb, var(--text) 28%, transparent); background: var(--body-hi); color: var(--ink);
+}
+.mk-btn:disabled { opacity: .45; cursor: default; }
+.mk-btn[aria-pressed=true] { border-color: var(--accent); background: var(--text); color: var(--page); }
+.mk-transport { align-items: center; }
+.mk-meter { font: 600 12px var(--mono); padding: 2px 8px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--text) 28%, transparent); }
+.mk-meter-warn { border-color: var(--led-pause); background: color-mix(in srgb, var(--led-pause) 30%, transparent); }
+.mk-info { font: 400 12px var(--mono); color: var(--muted); }
+.mk-notes { min-height: 1.4em; }
+.mk-note { margin: 2px 0; font: 600 12px var(--sans); }
+.mk-sound, .mk-err { color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
+.mk-err:empty { display: none; }
+.mk-toolbox { display: inline-flex; gap: 10px; }
+.mk-chords { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-chord select { min-height: 26px; }
+.mk-roll { overflow-x: auto; max-width: 100%; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 6px; margin: 6px 0; }
+.mk-canvas { display: block; touch-action: pan-x; cursor: crosshair; }
+.mk-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mk-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.mk-lanes { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.mk-lane { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.mk-lane-t { width: 72px; font: 600 12px var(--sans); }
+/* higher specificity than the generic input rule above, so the 16 px mono font really applies (no iOS focus zoom) */
+.mk input.mk-lane-in[type=text] { flex: 1 1 280px; min-width: 0; font: 400 16px var(--mono); }
+.mk input.mk-lane-in[aria-invalid=true] { border-color: var(--accent); outline: 1px solid var(--accent); }
+.mk-lane-msg { flex-basis: 100%; margin: 0 0 0 80px; }
+.mk-h { margin: 12px 0 4px; font: 800 13px var(--sans); }
+.mk-list { list-style: none; margin: 4px 0; padding: 0; }
+.mk-item { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
+.mk-item-t { font: 600 12px var(--mono); overflow-wrap: anywhere; }
+.mk-badge { font: 600 11px var(--sans); padding: 1px 6px; border-radius: 6px; border: 1px solid var(--accent); color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
+.mk-none { color: var(--muted); }
+.mk-copy { display: block; width: 100%; box-sizing: border-box; height: 7em; margin: 6px 0; font: 400 16px var(--mono); background: var(--ed-bg); color: var(--ed-text); }
+.mk-copy[hidden] { display: none; }
+@media (pointer: coarse) {
+  .mk select, .mk input[type=text], .mk input[type=number], .mk-btn, .mk-chk { min-height: 44px; }
+  .mk select, .mk input[type=text], .mk input[type=number] { font-size: 16px; }      /* no page zoom when focused on a phone */
+  .mk-chk input { width: 28px; height: 28px; }
+  .mk-chord select { min-height: 44px; }
+  .mk input[type=range] { min-height: 44px; }
+}
+/* ---- Music panel: end ---- */
