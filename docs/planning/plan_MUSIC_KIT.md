@@ -695,7 +695,7 @@ the bench prints figures only).
 | Load and compile time | CART2 2.12: FORCE_COLD and hot swap <= 100 ms on wasm EH and <= 350 ms on wasm2js (warm minimum of 5); the delta against the source without music is printed and limited to 10 ms (above: the row gates only where the as-shipped load meets it; on wasm EH under node 20 HOMEFIRE as shipped takes 142-147 ms, so there only the delta gates) | local: `music_bench.cjs` case e (M1, G2) |
 | Voices | generated tunes: <= 5 in the voice model below, at the tune's own `tps`. A game with music: **no cart voice killed by a music start** in the real `audio.js` (5.4 section 5) at 1, 2 and 4 ticks per drain, over scene scripts that reach every scene of the game; otherwise the commit records the by-ear decision (option B, a `music_duck`, or accepted as heard) | CI: `music_kit_test.cjs` `presets`, `timing_generate`; local: `audio_test.cjs --voices` in the game commits |
 | Tune block size | <= 1,000 bytes for a worst-case 8-bar tune (24-character name, the longest key, mode and wave words); measured 344-851 for the 22 pinned tunes | CI: `print()` length in `music_kit_test.cjs` |
-| HOMEFIRE size | within 45,000 code ops and 40,000 literal bytes (CART2 2.12) after its music; 32,523 and 18,116 today; a tune is at most 4,096 literal bytes | `ec_stat(14)` and `(15)` in the headless test |
+| HOMEFIRE size | within 45,000 code ops and 40,000 literal bytes (CART2 2.12) after its music; 32,626 and 19,488 with its music (G2, 11.3); a tune is at most 4,096 literal bytes | `ec_stat(14)` and `(15)` in the headless test |
 | Page boot | nothing music-related loads or runs before the Music panel opens | `tools/page_check/music_check.mjs` (5.5) |
 | Generate + print | information only (wave 0 measured 23.6-26.4 ms worst case in node; re-measure on a quiet machine) | `music_kit_test.cjs` timing line |
 | Audition tick | <= 0.5 ms per 60 Hz tick in the page | `performance.now()` around the twin step (5.5) |
@@ -1507,6 +1507,15 @@ never a re-freeze.
 | `hot_swap` | an 8-bar tune at step 100 hot-swapped to the same name cut to 2 bars: no trap, the step wraps; to a source with the block deleted: music records stop from the next tick (ghost rule); to a source that fails to compile: unchanged stream; a tune name that appears only in a comment keeps the music; a tune started by `@on_reload`; a pause kept across a swap |
 | **`shipped_carts`** v2 | Three copies of each embedded cart (`ec_cart_*`), built in memory and loaded in the module only (never written to disk), each run 1,300 ticks with wave 0's scripted input (and, on the wasm EH module, also without input). **music**: before G1, the cart with Hearth inserted by `planInsert` case 2 (no shipped cart starts music of its own, so the test asserts case 2 and that the cart holds no `music` or `music_pos` token; G1 adds the second branch, case 3 with the 2.8 message, and narrows the token check to the rule below: no `music_pos`; `music(` only as a statement inside a tune block); from G1 on, the shipped cart itself. **muted**: the music copy with every `music(r"""tune ` replaced by `music(r"""tunx ` (same length; the test asserts the count equals `findBlocks(src).length`). The parser rejects each muted text at line 1, so the muted copy makes the same native calls with the same charges (`len >> 3` is charged before parsing; measured, top table) and never plays: `music_duck`, `music_pause`, `music_stop` and `music_volume` then change nothing (2.3). **bare**: the music copy with every tune block, every `tune_<name>();` statement and every music-native call statement removed. Checks: load rc 0, no trap, and no diagnostics except, in the muted copy, one `music: line 1: the first line must start with 'tune <name>'` log line per tune text. Against **muted**, on every tick (and for `@entry`, `ec_stat(13)`): `ec_stat(1)` equal, the framebuffer FNV equal, the cart records `[0, ec_audio_music())` equal. Against **bare**, on every tick: the framebuffer FNV and the cart records equal (units differ only by the calls). The music records equal the lifecycle model's for the calls the cart made. The comparison is valid only if the cart never branches on `music()`'s return value or on `music_pos()`; the test fails if the cart's code tokens (`sym.toks`) hold `music_pos` or use `music(` other than as a statement inside a tune block |
 
+**The scene scripts and `shipped_carts`** (as built, G1 and G2). The four scene scripts of `plan_PHASE2.md` section 5
+are fixtures in `console/tests/music/scenes.txt`, one line each (cart, `--input`, ticks, watched variables, what it
+reaches, the transitions); the voice gate V replays them through `console_run --audio` and `audio_test.cjs
+--voices`. `shipped_carts` is a different run: 1,300 ticks per cart, LAST EMBER through its title, play, pause,
+resume, game over and a restart, HOMEFIRE through its pinned `home` taps (title, day, a jingle, design mode). Both
+games are now their own music copy (case 3, the 2.8 message), the muted copy matches them on every tick, and the bare
+copy (tune blocks, tune calls and music-native statements removed) matches on the framebuffer and the cart records.
+A cart edit that moves a scene fails the V gate until its line in `scenes.txt` is re-derived (8, item 11).
+
 ### 5.3 Native checks: `sec_music` and `console_run --audio`
 
 **`sec_music`** (in `console/tests/console_headless_test.cpp`, fixtures in `console/tests/music/`):
@@ -1765,7 +1774,7 @@ adds one, and 2.7 then uses it, contingency 8.9); `palette()` is written once (b
 | 8 | Native numbers clash with another branch | natives are resolved by name; the numbers are the order of `reg()` and the docs. M1 is cut on the landed display build (contingency 8.6) |
 | 9 | Module drift: a core change without a rebuild | M1 commits the core, both modules and the stamp together; `check_console_web.sh` fails on a stale stamp |
 | 10 | Shared page files with the sprite editor | one writer per file at a time (6, `plan_PHASE2.md`) |
-| 11 | HOMEFIRE size | 32,523 of 45,000 ops, 18,116 of 40,000 literal bytes (2026-12-10: budgets are compiled size, not source bytes) |
+| 11 | HOMEFIRE size | 32,626 of 45,000 ops, 19,488 of 40,000 literal bytes with its music (G2, 2026-12-10: budgets are compiled size, not source bytes); it was 32,523 and 18,116 before |
 | 12 | Calling `music()` every tick costs units and time | about 100 units per call for 4 bars and about 0.02-0.03 ms per tick on wasm2js under node 20 (the literal), no change in sound; the guide says call where the scene starts; insert never adds a per-tick call |
 | 13 | The bad-text ring hides errors | each bad text logs once per build; more than 4 distinct bad texts in rotation log every call, which is visible |
 | 14 | Autoplay and mute make the audition silent with no reason | the 4.3 notes |
@@ -1884,13 +1893,76 @@ EH LAST EMBER 0.15-0.20 ms and HOMEFIRE 0.26-0.33 ms per tick; wasm2js under nod
 4.0 ms row; worst tick 11.6 ms). Gate Pd (the display page check) passed; `ec_stat(14) == 0` asserts pass. M2's
 module sections ran every tune set of 5.2 on both modules; M3's harness check reproduced the steal counts 18, 18, 0.
 
-The Music panel, the option switches and the game commits (M4-M7, G0-G3) add their own rows below.
+The Music panel, the option switches and the guide (M4-M7, 11.2) and the game commits (G1, G2, 11.3) add their own rows below.
 
 ### 11.2 M4 to M7: the Music panel, the guide and the options (landed)
 
 | Commit | Subject | Result |
 |---|---|---|
 | M5 | docs/guide: music in your cart | The guide's "### Music" (4.5): the quick start, the Hearth block with its two calls, how a tune plays, live editing, one tune for each scene, pausing, ducking and volume, the two tables of the tune text, and the six names the natives take. The old "To play a tune, keep a sequencer in globals" paragraph is kept as the lead-in (it now says it is for short sounds such as jingles) instead of being replaced. The four code examples were loaded through both committed modules inside a few lines of scaffolding and compile; the Hearth block plays in both modules once the cart has an `@on_tick` (music records from tick 1; the sequencer only steps after one, so the example carries an empty one and the guide says so). `?even=1` and `?mfirst=1` are not named: the plan does not ask for it. Embed version 3bfde780, `--check` passes. It also closes the two gaps M4 left: Esc with focus on the panel's summary line stops a running audition (with none running, it passes on to the page), and the coarse-pointer size sweep of `music_check.mjs` covers the `.mk-chk` labels. The panel's result note says "Ctrl+Z undoes it.", so right after an Insert or Update, until the tune or the code changes, Ctrl/Cmd+Z in the panel undoes that code change through the editor's own undo (Ctrl+Shift+Z redoes it); then Ctrl+Z is the tune undo again. An Update that changes no text is not applied, says "already up to date" and opens no such window. `music_ui_test` and `music_check` (the key, with focus on the panel's button) pin it. Gates: C rc 0 on node 26.5.0 (377 s, load 21-23) and node 20.18.1 (627 s, load 23-29), 116 ABI checks each, `music_ui_test` 1 s and 3 s; Pm: `music_check` full run (plain and the three option runs, both modules) on node 26.5.0, 856 checks, 0 failed (547 s, load 13-22) |
+
+### 11.3 G1 and G2, the games' music (landed)
+
+| Commit | Subject | Result |
+|---|---|---|
+| G1 `f118c1b` | last_ember: background music | the cart grows from 26,450 to 28,520 bytes; compiled 3,692 ops and 3,250 literal bytes; golden.txt untouched; the cart's own audio hash is as before (`audio_test` std `254cc43b:2568`) |
+| G2 `b988627` | homefire: background music | the cart grows from 182,028 to 184,736 bytes; compiled 32,626 ops and 19,488 literal bytes (it was 32,523 and 18,116 at `3a76fc3`) against the 45,000 and 40,000 budget; golden.txt untouched; cart audio hash as before (`audio_test` home `0ad31ea5:635`) |
+
+**What the user picked** (by title, each a shipped preset at seed 1): LAST EMBER plays Title Screen on the title and
+Danger in play, is silent in game over, and pauses the music with its in-game pause. HOMEFIRE plays Title Screen on
+the title, Hearth by day, at dusk and at dawn, and Night Walk at night; the dream panel keeps the night tune and
+design mode keeps the current one (neither makes a call). Both games write the blocks as `planInsert` does, before
+`@entry`. The calls sit where the scene changes (`music_scene()` in LAST EMBER, `music_phase()` in HOMEFIRE), in
+`@entry` and in `@on_reload`. Neither cart reads `music()` or `music_pos()`.
+
+**Ducks.** LAST EMBER's `play_seq()` ducks for the jingle's length and its thunder ducks 900 ms. HOMEFIRE's jingles
+duck for their length, and the duck is taken when a jingle starts to sound, not when it is queued: `jingle()` ducks
+when the sequencer is idle and `seq_tick()` ducks when it takes the next jingle from the queue (`jing_ms()` counts
+100 ms a note). This differs from the copy the user heard.
+
+**Voices and steals** (gate V: the four scene scripts of `console/tests/music/scenes.txt`, the real `audio.js`
+through `fake_audio.cjs`, K = 1, 2 and 4 ticks per drain; the table is `audio_test --voices`'s print, audible steals
+in brackets):
+
+| Script | Ticks | C<-M | M<-C | C<-C | M<-M at K = 1, 2, 4 | Most voices sounding |
+|---|---|---|---|---|---|---|
+| LAST EMBER `std` | 3,600 | 0 | 0 | 0 | 0, 0, 0 | 8 |
+| LAST EMBER pause script | 600 | 0 | 0 | 0 | 0, 0, 0 | 8 |
+| HOMEFIRE `home` | 1,300 | 0 | 0 | 0 | 1 (1), 3 (2), 2 (2) | 8 |
+| HOMEFIRE dusk, night, dream, dawn | 13,000 | 0 | 0 | 0 | 1 (1), 3 (2), 2 (2) | 8 |
+
+No cart voice is killed by a music start (`C<-M` is 0 everywhere at every K), so option B (`?mfirst=1`) was not
+needed. The user has not yet ruled on U1 (`?even=1`) or U2 (`?mfirst=1`); both ship off. HOMEFIRE's one to three
+`M<-M` steals are music voices only. `audio_test` section 5 pins the whole window of each game run with its music at K
+= 1, 2 and 4: LAST EMBER `44de3da3`, `e69356a0`, `355988d3` (12,980 node calls), HOMEFIRE `41c86693`, `a0f203f4`,
+`20ddfe74` (6,989 to 6,995 node calls).
+
+**Other gates on the final tree** (1-minute load in brackets): `console_headless_test` 1,656 checks, 0 failed [4.7-5.0];
+both module builds and their ctest pass, the stamp is current [7-13]; `check_console_web.sh` rc 0 on node 26.5.0
+[4.9-9] and node 20.18.1 [8-14], 116 ABI checks each; Pd 180 ok [9-16]; Ps 410 ok [6.5] (a first run at load 12-16
+missed only the two ladder-after-40-strokes checks, a known flake under headless GL load); Pm 816 ok [12-15]; Pg 49
+ok [15-22]; `audio_wake_check` 39 ok [8-22]; `audio_test` PASS on both nodes, no pin moved.
+
+**Timing** (gate T, `music_bench.cjs` case d, ms per tick, and case e for the HOMEFIRE load column; the music against
+the bare or muted copy; the quiet figures are the verdict, the loaded ones are noise of both signs):
+
+| Module / node | LAST EMBER delta | HOMEFIRE delta | HOMEFIRE load, FORCE_COLD / hot swap, music / bare (ms) | 1-minute load |
+|---|---|---|---|---|
+| wasm EH / 26.5.0 | -0.0001 | 0.0060 | 57.1 / 56.2 and 56.4 / 55.4 | 2.9-3.5 |
+| wasm2js / 26.5.0 | -0.0020 (load 6.9) | 0.0009 | 154.7 / 154.9 and 155.5 / 154.6 | 2.9-3.5 |
+| wasm EH / 20.18.1 | -0.0001 | 0.0045 | 144.1 / 142.5 and 144.7 / 143.6 | 3.3-4.3 (LAST EMBER 3.8-4.3) |
+| wasm2js / 20.18.1 | -0.0282 (load 7.0-8.2) | -0.0017 | 259.6 / 270.8 and 257.2 / 261.7 | 3.3-4.3 |
+
+The two wasm2js LAST EMBER figures come from that commit's own runs at the loads shown, not from quiet runs.
+The delta limit is 0.010 ms on wasm EH and 0.130 ms on wasm2js (2.5), and the case e delta limit is 10 ms: every
+quiet figure is inside both. The CART2 2.12 load rows (100 ms on wasm EH, 350 ms on wasm2js) hold under node 26 and
+for wasm2js under node 20. Under node 20 wasm EH the bare cart is already over the 100 ms row (142.5 ms), so there
+only the delta gates, as 2.5 says. Row means with the music in LAST EMBER, from the runs at load 4 to 8: wasm EH
+0.158 ms and wasm2js 0.623 ms on node 26, 0.255 and 2.683 on node 20 (rows 1.0 and 4.0). HOMEFIRE's per-tick row mean
+with its music has no quiet figure: the run at load 20 read 4.28 ms with the music and 4.31 muted on wasm2js under
+node 20, which is the load, not the music; M1's figure for it with Hearth, 3.27 ms, stands. Runs at loads of 9 to 36
+read deltas up to +0.0435 on EH and deltas of both signs elsewhere; seven interleaved runs of the same pair gave a
+minimum delta of 0.0001 ms.
 
 ---
 

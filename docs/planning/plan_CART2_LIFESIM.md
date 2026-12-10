@@ -736,6 +736,11 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | `@entry` units | at most 2,000,000 (setup budget 10,000,000) | `console_run` `entry_units` |
 | Sprite slots | at most 60 of 64 used by the shipped cart (4 kept free for creators); wave 3 uses 61, 62 and 63 for the dream, so 55..60 stay free | count of `sprite(` ids |
 
+With its music (G2): HOMEFIRE compiles to 32,626 code ops and 19,488 literal bytes (it was 32,523 and 18,116 before),
+LAST EMBER to 3,692 and 3,250; both are inside the budget. The music adds at most 0.006 ms per tick (the wasm2js LAST
+EMBER figures are from runs at load 7 to 8), and the music adds at most 1.6 ms to HOMEFIRE's load or hot swap
+(plan_MUSIC_KIT 11.3 has the table).
+
 Units do not convert to time at a fixed rate across workloads, so a cart can meet its unit target and still miss
 the ms rows. Measured on copies of the committed modules: LAST EMBER `std` 3.1 ns per unit (wasm EH) and 13.7
 (wasm2js); the iso prototype 19.6 (wasm EH) and 85-89 (wasm2js). At the prototype's rate the 40,000-unit mean is
