@@ -112,7 +112,7 @@
     }
     return out;
   }
-  const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal']);
+  const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal', 'import']);
 
   // ---- elements ---------------------------------------------------------------------------------------
   const el = {
@@ -629,14 +629,14 @@
 
   // ---- log panel ----------------------------------------------------------------------------------------
   let logN = 0;
-  function addLog(text, cls, line, col) {
+  function addLog(text, cls, line, col, path) {
     const li = document.createElement('li');
     if (cls) li.className = cls;
     const t = document.createElement('span'); t.textContent = text; li.appendChild(t);
     if (line > 0) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
-      b.textContent = 'line ' + line;
-      b.addEventListener('click', function () { editor.jumpTo(line, col || 0); });
+      b.textContent = placeText(path, line);
+      b.addEventListener('click', function () { openAt(path, line, col); });
       li.appendChild(document.createTextNode(' ')); li.appendChild(b);
     }
     const ul = el.logList;
@@ -711,7 +711,7 @@
       if (typeof p === 'string') { s.appendChild(document.createTextNode(p)); return; }
       const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
       b.textContent = p.link;
-      b.addEventListener('click', function () { if (p.fn) p.fn(); else editor.jumpTo(p.line, p.col); });
+      b.addEventListener('click', function () { if (p.fn) p.fn(); else openAt(p.path, p.line, p.col); });
       s.appendChild(b);
     });
   }
@@ -758,16 +758,40 @@
     const orig = cartOrig();
     fileUi.render({
       files: session.order.map(function (p) {
-        return { path: p, entry: p === session.entry, imported: reach.indexOf(p) >= 0, errors: 0, trap: false,
+        return { path: p, entry: p === session.entry, imported: reach.indexOf(p) >= 0, errors: errorRows(rowsFor(p)).length, trap: !!trapAt && trapAt.path === p,
           changed: p === session.entry && orig !== null && textOf(p) !== orig, recovered: session.recovered.has(p) };
       }),
       tabs: session.tabs, active: session.active
     });
   }
+  // diagnostics are kept for the whole project; the editor shows the rows of the file on screen
+  let lastDiag = [], trapAt = null;
+  function rowsFor(path) { return lastDiag.filter(function (d) { return (d.path || session.entry) === path; }); }
+  function applyMarks() {
+    editor.setDiagnostics(rowsFor(session.active));
+    if (trapAt && trapAt.path === session.active) editor.setTrap(trapAt.line, trapAt.msg); else editor.clearTrap();
+  }
+  function setDiag(rows) { lastDiag = rows; applyMarks(); refreshFiles(); }
+  function errorRows(rows) { return rows.filter(function (d) { return ERROR_KINDS.has(d.kind); }); }
+  function errorsText(rows) {
+    const errs = errorRows(rows), where = {};
+    errs.forEach(function (d) { where[d.path || session.entry] = true; });
+    const files = Object.keys(where);
+    return errs.length + (errs.length === 1 ? ' error' : ' errors') + (!multi() ? '' : files.length === 1 ? ' in ' + files[0] : ' in ' + files.length + ' files');
+  }
+  function openAt(path, line, col) {
+    if (path && path !== session.active) {
+      if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
+      switchTo(path);
+    }
+    editor.jumpTo(line, col || 0);
+  }
+  function placeText(path, line) { return multi() && path ? path + ':' + line : 'line ' + line; }
   function showFile(path) {
     session.active = path;
     editor.setBuffer(bufKey(path), session.texts[path], viewOf(path));
     lastCompiledSrc = null;
+    applyMarks();
   }
   function switchTo(path) {
     if (path === session.active || session.order.indexOf(path) < 0) return;
@@ -788,6 +812,7 @@
     session.tabs = stored.tabs.slice();
     session.view = stored.view;
     session.recovered = new Set(stored.recovered);
+    lastDiag = []; trapAt = null;
     showFile(stored.active);
     refreshFiles();
     return stored;
@@ -982,45 +1007,47 @@
   // ---- compile / load results (spec 4.B.9) --------------------------------------------------------------
   function logDiagnostics(diag) {
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
-    const key = errs.map(function (d) { return d.line + ':' + d.col + ':' + d.msg; }).join('|');
+    const key = errs.map(function (d) { return d.path + ':' + d.line + ':' + d.col + ':' + d.msg; }).join('|');
     if (key && key !== lastErrKey) {
-      errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col); });
+      errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col, d.path); });
       if (errs.length > 5) addLog('(' + (errs.length - 5) + ' more errors)', 'err');
     }
     lastErrKey = key;
     const warns = diag.filter(function (d) { return d.kind === 'warn'; });
-    const wkey = warns.map(function (d) { return d.line + ':' + d.msg; }).join('|');
-    if (wkey && wkey !== lastWarnKey) warns.forEach(function (d) { addLog('warning: ' + d.msg, 'warn', d.line, d.col); });
+    const wkey = warns.map(function (d) { return d.path + ':' + d.line + ':' + d.msg; }).join('|');
+    if (wkey && wkey !== lastWarnKey) warns.forEach(function (d) { addLog('warning: ' + d.msg, 'warn', d.line, d.col, d.path); });
     lastWarnKey = wkey;
   }
 
   function showTrap() {
     trapped = true;
     const phase = stat(12);
-    let line = seam.whereLive(stat(11)).line, msg = 'runtime trap';
+    let at = seam.whereLive(stat(11)), msg = 'runtime trap';
     const raw = safe(function () { return M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()); });
     if (raw !== ABORT) {
       const recs = parseDiag(raw).filter(function (d) { return d.kind === 'trap'; });
-      if (recs.length) { const r = recs[recs.length - 1]; msg = r.msg; if (r.line > 0) line = seam.whereLive(r.line).line; }
+      if (recs.length) { const r = recs[recs.length - 1]; msg = r.msg; if (r.line > 0) at = seam.whereLive(r.line); }
     }
-    editor.setTrap(line, msg);
+    const line = at.line;
+    trapAt = { path: at.path, line: line, msg: msg };
+    applyMarks(); refreshFiles();                    // the trap shows only in its own file; the active tab never changes by itself
     el.trapMsg.textContent = msg;
-    el.trapLine.textContent = line > 0 ? 'line ' + line : '';
+    el.trapLine.textContent = line > 0 ? placeText(at.path, line) : '';
     el.trapLine.hidden = !(line > 0);
-    el.trapLine.onclick = function () { editor.jumpTo(line, 0); };
+    el.trapLine.onclick = function () { openAt(at.path, line, 0); };
     const h = EP.Editor.hintFor(msg, []);
     el.trapHint.textContent = h || '';
     el.trapHint.hidden = !h;
     el.trapResume.hidden = !(phase === 2 || phase === 3);
     el.trap.hidden = false;
-    addLog('TRAP: ' + msg + (line > 0 ? '' : ''), 'err', line, 0);
+    addLog('TRAP: ' + msg, 'err', line, 0, at.path);
     setStatus(['trapped ' + MID + ' ' + msg]);
     refreshChip();
   }
   function hideTrap() {
     trapped = false;
     el.trap.hidden = true;
-    editor.clearTrap();
+    if (trapAt) { trapAt = null; editor.clearTrap(); refreshFiles(); }
   }
 
   function shortCount(n) { return n < 1000 ? String(n) : (Math.round(n / 100) / 10) + 'k'; }
@@ -1042,8 +1069,8 @@
     const id = stat(10);
     if (r.rc === -1) {
       errCount = errs.length;
-      editor.setDiagnostics(diag);
-      setStatus([errs.length + (errs.length === 1 ? ' error' : ' errors') + ' ' + MID + ' ' +
+      setDiag(diag);
+      setStatus([errorsText(diag) + ' ' + MID + ' ' +
         (loaded ? 'still running build #' + id : 'nothing running yet')]);
       refreshChip();
       return;
@@ -1051,7 +1078,7 @@
     // some program is now installed
     errCount = 0;
     loaded = true;
-    editor.setDiagnostics([]);
+    setDiag([]);
     hideTrap();
     idle = stat(4) === 2;
     const ms = Math.round(r.ms * 10) / 10;
@@ -1075,8 +1102,8 @@
         const recs = diag.filter(function (d) { return d.kind === 'reset'; });
         recs.forEach(function (d, i) {
           if (i) parts.push(', ');
-          parts.push({ link: d.msg, line: d.line, col: d.col });
-          addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col);
+          parts.push({ link: d.msg, line: d.line, col: d.col, path: d.path });
+          addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col, d.path);
         });
         const more = resetMoreText(rs, recs.length);
         if (more) { parts.push(more); addLog('reset by the hot swap: ' + (rs - recs.length) + ' more (not listed)', 'warn'); }
@@ -1120,8 +1147,7 @@
       hideTrap();
       idle = stat(4) === 2;
       if (rr === -2 && stat(12) !== 0) showTrap();
-      const n = r.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length;
-      setStatus([n + (n === 1 ? ' error' : ' errors') + ' ' + MID + ' restarted the last good build #' + stat(10)]);
+      setStatus([errorsText(r.diag) + ' ' + MID + ' restarted the last good build #' + stat(10)]);
       refreshChip();
       return;
     }
@@ -1154,8 +1180,8 @@
       loaded = true;
       handleLoad(r, 'boot');
       errCount = bad.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length;
-      editor.setDiagnostics(bad.diag);
-      setStatus([errCount + (errCount === 1 ? ' error' : ' errors') + ' ' + MID + ' your saved draft did not compile; running the original, build #' + stat(10)]);
+      setDiag(bad.diag);
+      setStatus([errorsText(bad.diag) + ' ' + MID + ' your saved draft did not compile; running the original, build #' + stat(10)]);
       refreshChip();
       return;
     }
@@ -1233,7 +1259,7 @@
   function holdStuck(text) {
     restoredPending = true; heldKeptProject = false; clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
     ensureStuckKey(cartId, text);
-    editor.setDiagnostics([]); errCount = 0; refreshChip();
+    setDiag([]); errCount = 0; refreshChip();
     setStatus(['restored text held ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it may hang the compiler again)']);
   }
   function settleHistory(text) {
@@ -1246,12 +1272,31 @@
     if (typeof p !== 'string' || !p.length) return;
     addStuckLog(text, id, function () { restorePrev(id, p); }, keyPrev(id), p, 'Restore my earlier edits');
   }
+  // the other files of the stuck project come back as files; one that clashes with a different file of the same name gets a -stuck name
+  function restoreStuckFiles(id) {
+    const stuck = cartStore.stuckFiles(id);
+    if (!stuck) return;
+    const added = [];
+    Object.keys(stuck.files).forEach(function (p) {
+      let name = p;
+      if (session.order.indexOf(name) >= 0) {
+        if (textOf(name) === stuck.files[p]) return;
+        name = freeName(p.replace(/\.ember$/, '') + '-stuck');
+      }
+      addFileTo(name, stuck.files[p]);
+      added.push(name);
+    });
+    if (!added.length) return;
+    refreshFiles();
+    addLog('restored ' + added.join(', ') + ' from the stuck project', 'ok');
+  }
   function restoreStuck(id, bound) {
     const t = store.get(keyStuck(id));
     if (typeof t !== 'string') { setStatus(['the stuck draft is no longer in browser storage']); return; }
     if (t !== bound) { outOfDate(); return; }
     const kept = putInEditor(id, t);
     if (kept === null) return;
+    restoreStuckFiles(id);
     if (kept) offerPrev(id, 'your edits from before the restore were kept in browser storage.');
     setStatus(['restored your stuck draft ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it may hang the compiler again)']);
   }
@@ -1401,9 +1446,9 @@
         lastErrKey = '';
         if (badDiag) {
           logDiagnostics(badDiag);
-          editor.setDiagnostics(badDiag);
-          setStatus([n + (n === 1 ? ' error' : ' errors') + ' ' + MID + ' rebooted after a crash, restarted the last good build #' + M._ec_stat(10)]);
-        } else editor.setDiagnostics([]);
+          setDiag(badDiag);
+          setStatus([errorsText(badDiag) + ' ' + MID + ' rebooted after a crash, restarted the last good build #' + M._ec_stat(10)]);
+        } else setDiag([]);
       }
       refreshChip();
     } catch (e) {

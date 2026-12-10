@@ -1,13 +1,12 @@
 // node files_check.mjs : drives the REAL console page (web/console/index.html) in chrome-headless-shell over CDP and checks
-// the files of a cart: tab strip, file list, storage, Revert file and Revert cart.
+// the files of a cart: tab strip, file list, per-file diagnostics, storage, the hung-compile guard, Revert file and Revert cart.
 //   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9561 DBG=9563] [SHOTS=/dir for the two pictures] node tools/page_check/files_check.mjs [repo_root]
 // It starts its own node http server on PORT and a headless shell with remote debugging port DBG, keeps the shell's profile in
 // OUT/.profile, prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser, never ports 8765-8768.
-// Both modules run (the wasm EH one, then wasm2js under #js; ONLYEH=1 for the first only). Sections: strip (one file looks as
-// before), make (a second file, imported), rename (the import offer, the undo history follows), reload (tabs, active tab, caret),
-// delete (with a confirm), revert (file and cart, the kept project is offered back), full (storage nearly full: a rename, the
-// set-aside and the set-aside of an unreadable list are refused, nothing is deleted), shipped (hello, last_ember, homefire: one
-// tab, no file keys), shots (1280x900 and 980x800).
+// Both modules run (the wasm EH one, then wasm2js under #js; ONLYEH=1 for the first only). Sections: strip (one file looks as before), make (a second file, imported), break (error badge on the
+// tab, status counts, the Log link and the jump), trap (a trap never switches tabs; its link opens the file), rename (the import
+// offer, the undo history follows), reload (tabs, active tab, caret), delete (with a confirm), revert (file and cart, the kept
+// project is offered back), stuck (a hung two-file project is set aside and restored), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), shipped (hello, last_ember, homefire: one tab, no file keys), shots (1280x900 and 980x800).
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -158,6 +157,54 @@ async function runModule(tag, hash) {
     check(await ev('(function () { const M = EP.App.M; return M._ec_stat(10) > 0; })()'), 'make: a build is installed');
   });
 
+  await sect('break', async () => {
+    await clickText('#fileTabs .ft-label', 'util.ember'); await sleep(150);
+    await selectAllAndType(UTIL_BAD); await settle();
+    const t = await tabs();
+    check(t.find((x) => x.name === 'util.ember').err === '1' && t.find((x) => x.name === 'main.ember').err === '', 'break: the util.ember tab has an error badge, main.ember has none ' + JSON.stringify(t.map((x) => x.name + ':' + x.err)));
+    check(/1 error in util\.ember/.test(await status()) && (await chip()) === 'ERRORS', 'break: the status counts the errors and names the file (' + await status() + ')');
+    await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(150);
+    check(await ev("EP.App.editor().getValue().indexOf('helper(') >= 0 && !document.querySelector('.ed-squiggle')"), 'break: the other file shows no squiggle while util.ember holds the error');
+    await ev("document.getElementById('logPanel').open = true"); await sleep(100);
+    const links = await logLinks();
+    check(links.some((l) => /^util\.ember:\d+$/.test(l)), 'break: the Log error carries the file: ' + JSON.stringify(links.filter((l) => /ember/.test(l))));
+    await clickText('#logList button.link', links.filter((l) => /^util\.ember:/.test(l))[0]); await sleep(250);
+    const caretLine = await ev("(function () { const e = EP.App.editor(), v = e.getValue(), o = e.getView().start; return v.slice(0, o).split('\\n').length; })()");
+    check((await activeName()) === 'util.ember' && caretLine === 1 && await ev("!!document.querySelector('.ed-squiggle, .ed-hl .err')"), 'break: a click on the link opens util.ember with the caret on the error line (' + caretLine + ')');
+    await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(150);
+    const goodMain = await text();
+    await selectAllAndType(goodMain.replace('helper();', 'helper( ;')); await settle();
+    check(/2 errors in 2 files/.test(await status()) && (await tabs()).every((x) => x.err === '1'), 'break: errors in two files are counted across files (' + await status() + ')');
+    await selectAllAndType(goodMain); await clickText('#fileTabs .ft-label', 'util.ember'); await sleep(150);
+    await selectAllAndType(UTIL_OK); await settle();
+    check((await chip()) === 'LIVE' && (await tabs()).every((x) => !x.err), 'break: fixed, the badge goes and the cart is LIVE');
+    const imp = mainWith(orig, 'gone.ember');
+    await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(150);
+    await selectAllAndType(imp); await settle();
+    const t2 = await tabs();
+    check(t2.find((x) => x.name === 'main.ember').err === '1' && /no such file/.test(await ev("document.getElementById('logList').textContent")), 'break: an import of a file that is not there is an error on the import line of main.ember');
+    check(await ev("(function () { const e = EP.App.editor(), o = e.getView().start; return !!document.querySelector('.ed-squiggle, .ed-hl .err'); })()"), 'break: the squiggle shows on main.ember');
+    await selectAllAndType(mainWith(orig)); await settle();
+    check((await chip()) === 'LIVE', 'break: main.ember fixed, LIVE again');
+  });
+
+  await sect('trap', async () => {
+    await clickText('#fileTabs .ft-label', 'util.ember'); await sleep(150);
+    await selectAllAndType(UTIL_TRAP); await settle();
+    await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(150);
+    check(await wait("EP.App.state.trapped", 5000), 'trap: the division by zero in util.ember traps the running cart');
+    const t = await tabs();
+    check((await activeName()) === 'main.ember', 'trap: a trap never switches tabs by itself');
+    check(t.find((x) => x.name === 'util.ember').trap && !t.find((x) => x.name === 'main.ember').trap, 'trap: util.ember carries the trap mark ' + JSON.stringify(t.map((x) => x.name + ':' + x.trap)));
+    const tl = await ev("document.getElementById('trapLine').textContent");
+    check(/^util\.ember:\d+$/.test(tl), 'trap: the overlay names the file and line (' + tl + ')');
+    check(await ev("!document.querySelector('.ed-tint-trap')"), 'trap: main.ember shows no trap line');
+    await clickSel('#trapLine'); await sleep(250);
+    check((await activeName()) === 'util.ember' && await ev("!!document.querySelector('.ed-tint-trap')"), 'trap: the line link opens util.ember with the trap marked');
+    await selectAllAndType(UTIL_OK); await settle();
+    check(await wait("!EP.App.state.trapped && EP.App.state.loaded", 5000), 'trap: fixed, the trap clears');
+  });
+
   await sect('rename', async () => {
     await clickText('#fileTabs .ft-label', 'util.ember'); await sleep(150);
     check(await ev('EP.App.editor().canUndo()'), 'rename: util.ember has undo history before the rename');
@@ -282,6 +329,29 @@ async function runModule(tag, hash) {
     check((await keys()).filter((k) => /^prev:/.test(k)).join() === 'prev:hello:cart' && /P1 PRECIOUS TEXT/.test(await stored()), 'revert: the other kept project is still there (what it replaced was the plain original) ' + JSON.stringify(await keys()));
     await revertCart();
     check((await keys()).filter((k) => /^prev:/.test(k)).join() === 'prev:hello:cart,prev:hello:cart.2' && /P1 PRECIOUS TEXT/.test(await stored()) && /lib-copy\.ember/.test(await stored()), 'revert: Revert cart again keeps both ' + JSON.stringify(await keys()));
+  });
+
+  await sect('stuck', async () => {
+    await pickCart('hello');
+    await ev(`Object.keys(localStorage).filter(function (k) { return /prev:/.test(k); }).forEach(function (k) { localStorage.removeItem(k); })`);
+    const files = { 'main.ember': mainWith(orig, 'lib.ember'), 'lib.ember': UTIL_OK };
+    await ev(`(function () { const f = ${JSON.stringify(files)}, b = EP.CartFiles.bundleOf({ id: 'hello', entry: 'main.ember', files: f }), bytes = new TextEncoder().encode(b.text), ns = ${JSON.stringify(NS)};
+      localStorage.setItem(ns + 'draft:hello', f['main.ember']); localStorage.setItem(ns + 'fdraft:hello:lib.ember', f['lib.ember']);
+      localStorage.setItem(ns + 'files:hello', JSON.stringify({ v: 1, entry: 'main.ember', files: ['main.ember', 'lib.ember'], tabs: ['main.ember', 'lib.ember'], active: 'lib.ember', view: {} }));
+      localStorage.setItem(ns + 'compiling', JSON.stringify({ cart: 'hello', len: bytes.length, hash: EP.App.fnv1a(bytes) })); })()`);
+    await g.nav(URL0);
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'stuck: the page reloads with a hung two-file project staged');
+    await sleep(500);
+    const k = await keys();
+    check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'stuck: the original runs as one file ' + JSON.stringify(await names()));
+    check(k.join() === ['stuck:hello', 'fstuck:hello'].sort().join(), 'stuck: every draft key moved to stuck keys ' + JSON.stringify(k));
+    await ev("document.getElementById('logPanel').open = true"); await sleep(100);
+    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
+    await clickText('#fileTabs .ft-label', 'lib.ember'); await sleep(150);
+    check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
+    await clickSel('#btnRevert'); await sleep(100); await clickSel('#confirmCart'); await settle();
+    await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
   });
 
   await sect('full', async () => {
