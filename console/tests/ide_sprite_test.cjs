@@ -46,7 +46,7 @@ const API = ['parse', 'rowsLoose', 'padRows', 'serialize', 'relayout', 'findAt',
   'okAfter', 'clauseHead', 'reachable', 'insertPlan', 'litBytes', 'utf8Len', 'make', 'clone', 'equal', 'get', 'paint', 'line', 'rect', 'flood',
   'flipH', 'flipV', 'rot90', 'shift', 'resize', 'mirror'];
 for (const k of API) check(typeof S[k] === 'function', 'EP.Sprite.' + k + ' is a function');
-eq([S.CLEAR, S.MAX_DIM, S.MAX_IDS, S.MAX_BODY, S.MAX_SRC, S.LIT_WARN, S.LIT_CAP], [255, 32, 64, 8192, 262144, 28000, 32768], 'EP.Sprite constants');
+eq([S.CLEAR, S.MAX_DIM, S.MAX_IDS, S.MAX_BODY, S.MAX_SRC, S.LIT_WARN, S.LIT_CAP], [255, 32, 64, 8192, 1048576, 28000, 32768], 'EP.Sprite constants');
 check(EP.IDE.parts.map((p) => p.name).join() === 'assist,nav,find,sprite', 'EP.IDE.parts is assist,nav,find,sprite in load order (the sprite part is registered last)');
 // EP.SpriteUI belongs to the lazy panel file (ide_sprite_ui.js): ide_sprite_ui_test.cjs checks it
 
@@ -508,11 +508,11 @@ async function pureChecks() {
     check(S._x.lowestFreeId(S.usedIds(b64, i64)) === -1 && S.insertPlan(all, h64.starts()[1], h64, i64, b64, null, 2, 2, null, 255, { where: 'with' }).error === 'pick a sprite id from 0 to 63', 'all 64 ids used: no free id, Create refused until one is typed');
     const dup = S.insertPlan(all, h64.starts()[1], h64, i64, b64, null, 2, 2, 5, 255, { where: 'with' });
     check(!!dup.options, 'a taken id still offers the option (the form only notes it)');
-    // cart over 262,144 bytes
-    const big = 'fn ls() {\n    trace("x");\n}\n// ' + 'z'.repeat(262144 - 40) + '\n' + TAIL, hb = fullLex(big), ib = EP.Sym.index(big);
-    check(S.utf8Len(big) > 262144 - 200 && S.utf8Len(big) < 262144 + 400, 'the oversize fixture is near the limit (' + S.utf8Len(big) + ')');
+    // cart over 1,048,576 bytes
+    const big = 'fn ls() {\n    trace("x");\n}\n// ' + 'z'.repeat(1048576 - 40) + '\n' + TAIL, hb = fullLex(big), ib = EP.Sym.index(big);
+    check(S.utf8Len(big) > 1048576 - 200 && S.utf8Len(big) < 1048576 + 400, 'the oversize fixture is near the limit (' + S.utf8Len(big) + ')');
     const pb = S.insertPlan(big, hb.starts()[1], hb, ib, [], null, 32, 32, 1, 255, { where: 'caret' });
-    check(pb.error === 'the cart would pass 262,144 bytes', 'insertPlan refuses a cart that would pass 262,144 bytes (' + (pb.error || 'offered') + ')');
+    check(pb.error === 'the cart would pass 1,048,576 bytes', 'insertPlan refuses a cart that would pass 1,048,576 bytes (' + (pb.error || 'offered') + ')');
     const fits = S.insertPlan(big.slice(0, big.length - 3000), hb.starts()[1], fullLex(big.slice(0, big.length - 3000)), EP.Sym.index(big.slice(0, big.length - 3000)), [], null, 2, 2, 1, 255, { where: 'caret' });
     check(!!fits.options, 'a cart below the limit still gets the option');
     // body over 8,192 bytes: a very deep indent
@@ -522,10 +522,10 @@ async function pureChecks() {
     const wide = 'fn ls() {\n' + ' '.repeat(300) + 'sprite(r"""\n' + (' '.repeat(300) + '.'.repeat(32) + '\n').repeat(2) + ' '.repeat(300) + '""", 0);\n}\n';
     const bw = S.scanAll(wide)[0], gw = S.make(32, 32, 1);
     eq(S.writeBack(wide, bw, gw), { error: 'the sprite text would pass 8,192 bytes' }, 'writeBack refuses a body over 8,192 bytes');
-    const bigCart = 'sprite(r"""\n    ..\n""", 0);\n// ' + 'z'.repeat(262144 - 35) + '\n';
+    const bigCart = 'sprite(r"""\n    ..\n""", 0);\n// ' + 'z'.repeat(1048576 - 35) + '\n';
     const bb = S.scanAll(bigCart)[0], g2 = S.make(2, 1, 4), g3 = S.make(20, 20, 4);
     check(S.writeBack(bigCart, bb, g2) !== null && !S.writeBack(bigCart, bb, g2).error, 'writeBack: a cart at the limit may still shrink or keep its size');
-    eq(S.writeBack(bigCart, bb, g3), { error: 'the cart would pass 262,144 bytes' }, 'writeBack refuses a write that takes the cart over 262,144 bytes');
+    eq(S.writeBack(bigCart, bb, g3), { error: 'the cart would pass 1,048,576 bytes' }, 'writeBack refuses a write that takes the cart over 1,048,576 bytes');
   }
 
   // ---- item 8: grid ops ------------------------------------------------------------------------------------------------------------------

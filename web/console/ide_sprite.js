@@ -13,7 +13,7 @@
   'use strict';
   var EP = (window.EP = window.EP || {});
 
-  var CLEAR = 255, MAX_DIM = 32, MAX_IDS = 64, MAX_BODY = 8192, MAX_SRC = 262144, LIT_WARN = 28000, LIT_CAP = 32768;
+  var CLEAR = 255, MAX_DIM = 32, MAX_IDS = 64, MAX_BODY = 8192, MAX_SRC = 1048576, LIT_WARN = 28000, LIT_CAP = 32768;
   var NO_SPOT = 'Put the caret on a line inside a function (one that @entry and @on_reload both call), then try again.';
 
   // ---- text helpers ---------------------------------------------------------------------------------------------
@@ -309,7 +309,7 @@
     if (srcMemo.text !== text) { srcMemo.text = text; srcMemo.n = utf8Len(text); }
     return srcMemo.n;
   }
-  // would text, with `removed` characters replaced by `added`, pass 262,144 UTF-8 bytes? (an ASCII replacement)
+  // would the cart pass MAX_SRC UTF-8 bytes once the body is replaced by `added`?
   function cartTooBig(text, removedLen, added) {
     var addLen = utf8Len(added);
     if ((text.length + addLen) * 3 <= MAX_SRC) return false;      // cannot pass the limit even at 3 bytes a char
@@ -322,7 +322,7 @@
     else { var lay = relayout(text, block); indent = lay.indent; closer = lay.closer; reformatted = true; }
     var nb = serialize(g, indent, closer);
     if (utf8Len(nb) > MAX_BODY) return { error: 'the sprite text would pass 8,192 bytes' };
-    if (cartTooBig(text, utf8Len(body), nb)) return { error: 'the cart would pass 262,144 bytes' };
+    if (cartTooBig(text, utf8Len(body), nb)) return { error: 'the cart would pass 1,048,576 bytes' };
     return { start: bs, end: be, text: nb, reformatted: reformatted };
   }
 
@@ -568,7 +568,7 @@
       }
       var bodyText = blockText.slice(blockText.indexOf('r"""') + 4, blockText.lastIndexOf('"""'));
       if (utf8Len(bodyText) > MAX_BODY) { firstErr = firstErr || 'the sprite text would pass 8,192 bytes'; continue; }
-      if (cartTooBig(text, 0, ins)) { firstErr = firstErr || 'the cart would pass 262,144 bytes'; continue; }
+      if (cartTooBig(text, 0, ins)) { firstErr = firstErr || 'the cart would pass 1,048,576 bytes'; continue; }
       var E = st[sp.L] + hl.lines[sp.L].length, fn = EP.Sym.fnAt(idx, E), notes = [];
       if (fn) {
         if (hasAnn(fn, '@on_tick')) notes.push(fn.name + ' runs every frame (@on_tick), so the sprite would be parsed 60 times a second; choose "with the other sprites" or move the call into your sprite loader');
