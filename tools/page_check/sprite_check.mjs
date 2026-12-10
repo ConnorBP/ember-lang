@@ -66,7 +66,17 @@ async function runModule(tag, hash, first) {
   const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
   const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
   const rect = (sel) => evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-  const mouse = (type, x, y, extra) => g.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mouseReleased' || type === 'mouseMoved' ? 0 : 1, clickCount: 1, pointerType: 'mouse' }, extra || {}));
+  // a move between mousePressed and mouseReleased is a drag move: it must say the left button is down (button 'left', buttons 1), like a real
+  // mouse. A move that says buttons 0 while the page holds a pointer capture makes Chrome drop the capture (lostpointercapture), which the
+  // panel rightly takes as a cancelled stroke: under load the first stroke then wrote nothing.
+  let held = false;
+  const mouse = (type, x, y, extra) => {
+    if (type === 'mousePressed') held = true;
+    const drag = type === 'mouseMoved' && held;
+    const p = g.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: type === 'mouseMoved' && !drag ? 'none' : 'left', buttons: type === 'mouseReleased' || (type === 'mouseMoved' && !drag) ? 0 : 1, clickCount: 1, pointerType: 'mouse' }, extra || {}));
+    if (type === 'mouseReleased') held = false;
+    return p;
+  };
   const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60); };
   const clickSel = async (sel) => { await ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30); const r = await rect(sel); if (!r) throw new Error('no element ' + sel); await click(r.cx, r.cy); };
   const keyDown = async (key, code, vk, modifiers) => {
@@ -143,7 +153,7 @@ async function runModule(tag, hash, first) {
     const afterStroke = await text();
     const pk = await evj('EP.App.editor().ext.peek(false)');
     check(afterStroke !== before && afterStroke.length === before.length && pk && pk.kind === 'sprite', T('a mouse stroke changes only pixels, as one history step of kind sprite (' + JSON.stringify(pk) + ')'));
-    await sleep(1800);
+    await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${hot0}`, 20000);   // the condition, not a sleep: the debounce and the compile take longer under load
     const chip2 = await ev("document.getElementById('statusChip').textContent"), st2 = await evj('EP.App.state');
     const hot1 = await hotCount();
     check(chip2 === 'LIVE' && st2.errCount === 0 && !st2.trapped && hot1 > hot0, T('hot swap: the cart recompiled after the stroke (' + hot0 + ' -> ' + hot1 + ' hot-swapped log lines) and is ' + chip2 + ' (' + st2.errCount + ' errors)'));
