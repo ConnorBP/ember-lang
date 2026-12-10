@@ -661,30 +661,54 @@ proxies suggest case a near 0.002-0.004 ms and case b near 0.03 ms on wasm2js un
 0.01 ms on wasm2js, or the case d delta is above 0.01 ms on wasm EH, M1 stops and profiles `device_music_tick`
 before pinning anything (contingency 8.3).
 
+**M1 pinned these limits** (`music_bench.cjs`, `LIMITS`; measured on this Mac at a 1-minute load of 4.6-5.5, warm
+minimum of 3, the cases a and b figures being the mean over the six presets; the measurements themselves are in
+11). Cases a and b are 2x the measurement rounded up to 0.001 ms. The case d delta came out under this machine's
+noise on every module (negative on 5 of the 8 game deltas, HOMEFIRE on three of the four module and node pairs), so
+2x would pin 0.000 on those and 0.002-0.127 ms on the three positive ones (all noise): the limit is the larger of
+that and a noise floor, 0.010 ms on wasm EH (the stop threshold above) and 0.130 ms on wasm2js (2x the largest delta
+seen, 0.063, rounded up to 0.01). Neither stop rule fired (case a on wasm2js was 0.0006 and 0.0011 ms; the wasm EH
+delta was under 0.01).
+
+| Module / node | a: once in `@entry` | b: every tick | d: delta, music against its muted copy |
+|---|---|---|---|
+| wasm EH / 26.5.0 | 0.001 | 0.006 | 0.010 |
+| wasm EH / 20.18.1 | 0.001 | 0.008 | 0.010 |
+| wasm2js / 26.5.0 | 0.002 | 0.012 | 0.130 |
+| wasm2js / 20.18.1 | 0.003 | 0.053 | 0.130 |
+
+Case e (load and hot swap) pins the delta at **10 ms**: with Hearth inserted the loads moved by 0-5 ms (noise).
+On wasm EH under node 20, HOMEFIRE **as shipped** (no music) loads in 142-147 ms at 1-minute loads of 4.4-5.7,
+while node 26 takes 56-58 ms at loads of 4.8-7.3. So the 100 ms row is not met under node 20 and the cause is not
+machine load (not re-measured on a quiet machine). The bench gates the with-Hearth load against the row only where
+the as-shipped load meets it on that machine and module; elsewhere (today wasm EH under node 20) the row is printed
+as information. The delta is gated at 10 ms on the four pinned module and node pairs (under any other node major
+the bench prints figures only).
+
 | Limit | Value | Where gated |
 |---|---|---|
 | Units per tick from the music | **0**: on every tick, `ec_stat(1)` of a cart with a tune equals that of its muted copy (5.2) | CI: headless `sec_music` (5.3); `shipped_carts` (5.2) on both modules |
 | Units per `music()` call | `len >> 3`: 45 for a 4-bar text, at most 512 for 4,096 bytes; a rejected text charges the same | CI: `sec_music` |
 | Records per tick from the music | <= 6, after the cart's; `ec_audio_music() <= 32` and `ec_audio_count() <= 40`; `tone`/`beep` still stop at 32 | CI: `sec_music` (full queue case), the ABI test, `module_equal` |
-| ms per tick, cases a and b | 2x M1's measurement (above) | local: `music_bench.cjs`; CI: `music_kit_test` `budget` prints the numbers and WARNING lines |
-| ms per tick, the games with their music | CART2 2.12's rows (wasm EH mean <= 1.0 ms; wasm2js mean <= 4.0 ms, worst tick <= 100 ms) under both node versions, **and** the case d delta within M1's limit. Today, under node 20 on wasm2js, HOMEFIRE is at 3.27 ms per tick (82% of its row); the bench prints the margin | local: `music_bench.cjs` case d (G1, G2) |
-| Load and compile time | CART2 2.12: FORCE_COLD and hot swap <= 100 ms on wasm EH and <= 350 ms on wasm2js (warm minimum of 5); the delta against the source without music is printed | local: `music_bench.cjs` case e (M1, G2) |
+| ms per tick, cases a and b | the limits M1 pinned (the table above; ms per tick, mean over the six presets) | local: `music_bench.cjs`; CI: `music_kit_test` `budget` prints the numbers and WARNING lines |
+| ms per tick, the games with their music | CART2 2.12's rows (wasm EH mean <= 1.0 ms; wasm2js mean <= 4.0 ms, worst tick <= 100 ms) under both node versions, **and** the case d delta within M1's limit. Today, under node 20 on wasm2js, HOMEFIRE is at 3.27 ms per tick (82% of its row), and still 3.27 ms with Hearth in (M1 case d; worst tick 11.6 ms); the bench prints the margin | local: `music_bench.cjs` case d (G1, G2) |
+| Load and compile time | CART2 2.12: FORCE_COLD and hot swap <= 100 ms on wasm EH and <= 350 ms on wasm2js (warm minimum of 5); the delta against the source without music is printed and limited to 10 ms (above: the row gates only where the as-shipped load meets it; on wasm EH under node 20 HOMEFIRE as shipped takes 142-147 ms, so there only the delta gates) | local: `music_bench.cjs` case e (M1, G2) |
 | Voices | generated tunes: <= 5 in the voice model below, at the tune's own `tps`. A game with music: **no cart voice killed by a music start** in the real `audio.js` (5.4 section 5) at 1, 2 and 4 ticks per drain, over scene scripts that reach every scene of the game; otherwise the commit records the by-ear decision (option B, a `music_duck`, or accepted as heard) | CI: `music_kit_test.cjs` `presets`, `timing_generate`; local: `audio_test.cjs --voices` in the game commits |
 | Tune block size | <= 1,000 bytes for a worst-case 8-bar tune (24-character name, the longest key, mode and wave words); measured 344-851 for the 22 pinned tunes | CI: `print()` length in `music_kit_test.cjs` |
 | HOMEFIRE size | <= 190,000 bytes (CART2 2.12) after its music; 182,028 today, so 7,972 spare; about 620 bytes per 4-bar tune and its two calls | the G2 commit's `wc -c`; CART2's size gate |
 | Page boot | nothing music-related loads or runs before the Music panel opens | `tools/page_check/music_check.mjs` (5.5) |
 | Generate + print | information only (wave 0 measured 23.6-26.4 ms worst case in node; re-measure on a quiet machine) | `music_kit_test.cjs` timing line |
 | Audition tick | <= 0.5 ms per 60 Hz tick in the page | `performance.now()` around the twin step (5.5) |
-| Gate run time | `check_console_web.sh` under node 20 on this Mac: 1 min 55 s today. After phase 2, **at most 6 minutes** on this Mac, so a CI runner at half its speed stays well inside the 15-minute job. Every new gate line prints its own elapsed seconds, and S1.2, S1.3, M2, M3 and M4 put them in their commit messages | by hand at those commits |
+| Gate run time | `check_console_web.sh` under node 20 on this Mac: 1 min 55 s today. After phase 2, **at most 6 minutes** on this Mac, so a CI runner at half its speed stays well inside the 15-minute job. Every new gate line prints its own elapsed seconds, and S1.2, S1.3, M2, M3 and M4 put them in their commit messages. After M3 the M3 commit message gives 176 s under node 20 (`music_kit_test` 55-60 s, `audio_test` 5 s) and 104 s under node 26; no log keeps a wall time for that run (the only logged wall times are 168 s under node 20 and 95 s under node 26, from a run before M3), so time gate C again at the next row. The ctest `console_headless` has `TIMEOUT 600` (M1 raised it from 300: the wasm2js module run of the whole test took 195-217 s at a load of 5-8, `sec_music` being 5.9 s of the 217 s run) | by hand at those commits |
 
 **Keeping the gate fast** (pinned from the start, not a contingency). Estimated from the proxies under node 20:
 `module_equal` on wasm2js for all 228 tunes is about 2 s with `music()` in `@entry` and about 9 s with it every
 tick (326,400 ticks each, plus 228 loads); `shipped_carts` costs about 2.8 ms per game tick on wasm2js (three
 copies of two games at 1,300 ticks: about 22 s on wasm2js, about 4 s on wasm EH with and without input). So on the
-**wasm2js module** `module_equal` runs the 22 pinned tunes, the 6 edge tunes and every fifth random tune (40 of
+**wasm2js module** `module_equal` runs the 22 pinned tunes, the 8 edge tunes and every fifth random tune (40 of
 200), and `shipped_carts` runs the scripted input only; on the **wasm EH module** both run in full. The C++ code
 is the same in both modules, and the ABI test's golden FNVs prove the two builds agree. If the 6-minute budget
-is still missed, the wasm2js random set drops to none (22 + 6 tunes); the wasm EH full set is never cut. CI's
+is still missed, the wasm2js random set drops to none (22 + 8 tunes); the wasm EH full set is never cut. CI's
 `wasm` job (it builds the wasm EH console module and runs `ctest -R '^console_'`, a 30-minute limit) also runs
 `sec_music` on that build.
 
@@ -1184,7 +1208,7 @@ M2-M3; **PW** (page worker) owns the shared page files in M4-M7. A file not list
 | `console/core/console_abi.cpp`, `console/core/ember_console.hpp`, `CMakeLists.txt` | `ec_audio_music` and its `EC_EXPORTS` entry; `kMusicEvents = 8` next to `kMaxAudioEvents` in `ember_console.hpp`; `debug::audio_music()` (the `debug` namespace is declared in `ember_console.hpp` and defined in `console_device.cpp`) if the C++ tests need it | M1 |
 | `console/tools/console_run.cpp` | `--audio FILE` (5.3), re-cut on the display build's file (it gained `--dump-lit` and 35 changed lines there; the prototype's `console_run_audio.diff` is cut against the file before it) | M1 |
 | `console/tests/console_headless_test.cpp` | `sec_music` (5.3); the per-tick audio asserts retargeted (2.3: `ec_audio_music() <= 32`, `ec_audio_count() <= 40`); the native count 41 becomes 47 with the six names in its set; the device probe's "40 calls queue 32" kept | M1 |
-| `console/tests/music/*.ember` | the fixture carts of 5.3 (22 tune carts, ragged texts, lifecycle carts) | M1 |
+| `console/tests/music/` | the fixtures of 5.3: the 22 pinned tune texts (`<name>.tune`) with `pinned.txt` (name and event FNV), and the 14 lifecycle carts `life_*.ember`; the ragged-text table and the pause, duck and ghost scenarios are generated in `sec_music` | M1 |
 | `console/tests/console_abi_test.cjs` (and whatever lists the exports) | `_ec_audio_music` present on both modules; its two per-tick `> 32` loops retargeted as in 2.3 | M1 |
 | `console/tests/music_bench.cjs` | new: the local time bench of 2.5 (cases a-e); not run by `check_console_web.sh` | M1 (G1, G2 add the games' own music) |
 | `web/console/ember_console.js`, `web/console/ember_console_js.js`, the module stamp | rebuilt once with `tools/build_console_web.sh` and `--fallback` | M1 (again at G1, G2 when a cart changes) |
@@ -1359,8 +1383,8 @@ Per commit:
       written into 2.5.
 - [ ] **M2**: `music_kit_test: PASS` on both modules, with `player_identity`, `parse_text`, `lifecycle_model`,
       `module_equal`, `budget` (exact rows only; its time lines print, and never fail) and `shipped_carts`
-      listed; the 16 re-frozen `printFnv` written into 5.1; the line's elapsed seconds on node 20 in the commit
-      message.
+      listed; the 16 `printFnv` confirmed and frozen in 5.1 (a different measurement would be written there); the
+      line's elapsed seconds on node 20 in the commit message.
 - [ ] **M3**: `audio_test: PASS` on the unchanged `audio.js`, in node's default heap (no `--max-old-space-size`);
       its harness check reproduces probe F's music-alone steal counts (18, 18 and 0 at 1, 2 and 4 ticks per
       drain over the 22 tunes).
@@ -1383,18 +1407,18 @@ exit 1). Wave 0's sections and their v2 changes:
 
 | Section | v2 |
 |---|---|
-| `player_text` | replaced by **`player_identity`**: the `createPlayer` source span (2.6) is 5,222 bytes, 128 lines, FNV-1a 32 `0x14cf697f` |
+| `player_text` | replaced by **`player_identity`**: the `createPlayer` source span (2.6) is 5,222 bytes, 128 lines, FNV-1a 32 `0x14cf697f` (confirmed at M2) |
 | `format_example` | the 2.2 Hearth block, printed from the Hearth preset, equals the fenced text of 2.2 byte for byte |
 | `determinism` | unchanged; `eventsFnv` must equal the table below; `printFnv` is the v2 value |
 | `format` | `parse(print(t))` and `parseText(printText(t))` round trips for the goldens, 200 random sets and the worst case (24-character name, seed 999999, rolls 999, key A#, `minor_pentatonic`, triangle 15, tps 16, 8 bars); every 8-bar block <= 1,000 bytes |
 | `music_rules`, `edits`, `fit_voices`, `reroll_revoice`, `presets`, `timing_generate` | unchanged (v1 text below for the first three); `presets` also checks that every `PRESETS` entry has `seed: 1` and that `generate(presetParams(i))`, with no extra fields, gives the 2.10 hashes |
 | `parse_rejects` | block-level errors: missing end marker; the name in the text differs from the marker; two `music(` calls; a body that is not one call; a non-raw string |
-| **`parse_text`** (new) | the 38 ragged texts of 5.3 and one text per template: `parseText` returns exactly the line the core logs (without `music: `), including both byte forms (`'x'` and `byte 0xHH`) for `chords` and for each lane; accepts exactly what the core accepts (CRLF, tabs, blank lines, any header word order, a repeated header word) |
+| **`parse_text`** (new) | the 38 ragged texts of 5.3 and one text per template: `parseText` returns exactly the line the core logs (without `music: `), including both byte forms (`'x'` and `byte 0xHH`) for `chords` and for each lane; accepts exactly what the core accepts (CRLF, tabs, blank lines, any header word order, a repeated header word). At M2 the section checks the 38 ragged and 60 template texts, the acceptance table and 3 lone surrogates (each parses like its `TextEncoder` bytes, `EF BF BD`) |
 | `validate_numbers` | the name in place of the id; the rest as wave 0 |
 | `insert` | v2's cases, as exact before/after strings: an empty cart (case 2 creates both hooks); `@entry` and `@on_reload` present, multi-line and one-line bodies; only `@entry` present (creates `reload_music`); `start_music` already taken (gets `start_music2`); a cart that calls `music_stop()` or a `tune_*` function (case 3 with its message); a namespaced hook (case 3); the box unticked (case 3 at the caret anchor); the caret in a function, a comment, a sprite raw string and a namespace; update (only the block changes); a name taken by another block, by `fn tune_town` outside a block and by a later `global tune_town` (refused), `namespace a { fn tune_town() {} }` (not a collision); markers in a comment and in a raw string (not blocks); HOMEFIRE itself (case 2 on a cart of its size, with its own hooks). For case 2 the test asserts one contiguous range |
 | `injection` | names `a"b`, `x(); evil`, `Town`, 25 characters, and rows containing `"`, `\`, a newline, `"""` or `/*` are refused by `print` and `printText`; `planInsert` returns `ok: false` |
 | `ui_load`, `source_hygiene` | unchanged (v1 text of `ui_load` below; hygiene also bans the strings `PLAYER` and `mu_wait`) |
-| **`lifecycle_model`** (new) | the model (2.6) on the scripted lifecycle of `DNS/life` (same name, edited rows, another name, stop, pause, a duck called while paused, a duck running when a pause starts, a duck called while stopped and then a new tune, a duck spanning a switch to another name, a stop during a duck then the same name, volume, `music_pos`) gives the stream hashes the core gives in `sec_music` 4 (5.3), copied into the test as literals |
+| **`lifecycle_model`** (new) | the model (2.6) on the scripted lifecycle of `DNS/life` (same name, edited rows, another name, stop, pause, a duck called while paused, a duck running when a pause starts, a duck called while stopped and then a new tune, a duck spanning a switch to another name, a stop during a duck then the same name, volume, `music_pos`) gives the stream hashes the core gives in `sec_music` 4 (5.3), copied into the test as literals. At M2 the model reproduces the ten hashes listed in 5.3 on the `life_*` tunes over 3,600 ticks, and a lane at volume 15 tells `music_volume(0)` from `music_volume(1)`. The core's scripted calls run **before** `ec_tick(t)`, so a swap "at 1800" takes effect in tick 1800 and the model's script for it is `[1800, ...]` |
 
 v1's text of four sections that v2 keeps unchanged (the numbers are v1's item numbers):
 
@@ -1445,7 +1469,7 @@ mood's lead wave and volume, 2.9; mode labels as in v1):
 | 15 | `g15` | wistful | G# (8) | minor pentatonic (7) | 2 | 3 | 10 | on | off |
 | 16 | `g16` | wistful | E (4) | phrygian (2) | 1 | 65535 | 10 | off | off |
 
-| # | `eventsFnv` (frozen in wave 0; unchanged) | `printFnv` v2 (design measurement; confirm and freeze at M2) |
+| # | `eventsFnv` (frozen in wave 0; unchanged) | `printFnv` v2 (frozen at M2) |
 |---|---|---|
 | g01 | `2fb99783` | `4b02a6d3` |
 | g02 | `f4206566` | `d025f339` |
@@ -1465,17 +1489,21 @@ mood's lead wave and volume, 2.9; mode labels as in v1):
 | g16 | `ba4afff3` | `95d80029` |
 
 `eventsFnv` is the FNV-1a 32 of `t,wave,f0,f1,ms,vol\n` for every event of `simulate(tune, 3600)`; it is the
-contract between the generator, the twin and the core. If M2 measures a different `printFnv`, M2 writes the
-measured value here and says so in its commit message; an `eventsFnv` change is a failure, never a re-freeze.
+contract between the generator, the twin and the core. M2 measured the 16 v2 `printFnv` (`determinism`, the print of
+each golden tune) and every one equals the column above, so nothing was re-frozen: both columns are the frozen set.
+A different `printFnv` would be written here with a note in its commit message; an `eventsFnv` change is a failure,
+never a re-freeze.
 
 ### 5.2 Module sections (run once per module argument)
 
 | Section | Contract |
 |---|---|
-| **`module_equal`** (replaces `twin_equal`) | For the 22 pinned tunes (16 goldens and 6 presets), 200 random tunes (seeded) and 6 edge tunes (tps 2 and 30, silent and absent lanes, arpeggio rate 4 at tps 5, rests, 16-step holds across `\|`, CRLF and tab indentation): a cart that calls `music(text)` once in `@entry`, 1,200 ticks (3,600 for the 22), and the same with `music(text)` every tick. Every tick's records `[ec_audio_music(), ec_audio_count())` equal the lifecycle model's events, in order; the 22 equal their pinned `eventsFnv`; `ec_audio_music()` equals the cart's own record count. On the wasm2js module the random set is every fifth tune (40 of 200; 2.5 "Keeping the gate fast"); on the wasm EH module all 200 |
-| `budget` | exact rows (fail): units 0 per tick (a music-only cart against its muted copy), <= 6 music records per tick, `ec_audio_music() <= 32`, `ec_audio_count() <= 40`. Time rows (print only): cases a and b of 2.5 on this module, warm minimum of 3, one line each, `budget: <case> <module> <ms> ms per tick (limit <L>)`, plus `WARNING: ...` when over M1's limit. They never fail the test |
-| `hot_swap` | an 8-bar tune at step 100 hot-swapped to the same name cut to 2 bars: no trap, the step wraps; to a source with the block deleted: music records stop from the next tick (ghost rule); to a source that fails to compile: unchanged stream |
-| **`shipped_carts`** v2 | Three copies of each embedded cart (`ec_cart_*`), built in memory and loaded in the module only (never written to disk), each run 1,300 ticks with wave 0's scripted input (and, on the wasm EH module, also without input). **music**: before G1, the cart with Hearth inserted by `planInsert` case 2 (or 3); from G1 on, the shipped cart itself. **muted**: the music copy with every `music(r"""tune ` replaced by `music(r"""tunx ` (same length; the test asserts the count equals `findBlocks(src).length`). The parser rejects each muted text at line 1, so the muted copy makes the same native calls with the same charges (`len >> 3` is charged before parsing; measured, top table) and never plays: `music_duck`, `music_pause`, `music_stop` and `music_volume` then change nothing (2.3). **bare**: the music copy with every tune block, every `tune_<name>();` statement and every music-native call statement removed. Checks: load rc 0, no trap, and no diagnostics except, in the muted copy, one `music: line 1: the first line must start with 'tune <name>'` log line per tune text. Against **muted**, on every tick (and for `@entry`, `ec_stat(13)`): `ec_stat(1)` equal, the framebuffer FNV equal, the cart records `[0, ec_audio_music())` equal. Against **bare**, on every tick: the framebuffer FNV and the cart records equal (units differ only by the calls). The music records equal the lifecycle model's for the calls the cart made. The comparison is valid only if the cart never branches on `music()`'s return value or on `music_pos()`; the test fails if the cart's code tokens (`sym.toks`) hold `music_pos` or use `music(` other than as a statement inside a tune block |
+| **`module_equal`** (replaces `twin_equal`) | For the 22 pinned tunes (16 goldens and 6 presets), 200 random tunes (seeded) and 8 edge tunes (tps 2 and 30, silent and absent lanes, arpeggio rate 4 at tps 5, rests, holds across `\|` of 8 and exactly 16 steps, a 17-step hold at tps 7, CRLF and tab indentation): a cart that calls `music(text)` once in `@entry`, 1,200 ticks (3,600 for the 22), and the same with `music(text)` every tick. Every tick's records `[ec_audio_music(), ec_audio_count())` equal the lifecycle model's events, in order; the 22 equal their pinned `eventsFnv`; `ec_audio_music()` equals the cart's own record count. On the wasm2js module the random set is every fifth tune (40 of 200; 2.5 "Keeping the gate fast"); on the wasm EH module all 200. The 17-step edge tune shows the hold cap in the record (1846 ms, not 1963: the note is cut at 16 steps and the next onset lands on step 17); a twin with a 17-step cap fails it on both modules |
+| **`parse_text`** (module) | the 5.1 texts (38 ragged, 60 template, 2 lone surrogates: 100) run against the module: for each of the 100 texts a cart calls `music(text)` in `@entry`; the core's one `music: ` log line equals the twin's error and the call returns 0 with no record for 20 ticks; an accepted text logs nothing and returns 1; a high byte in a text is echoed as `byte 0xHH` and the log line holds only bytes 0x20..0x7e |
+| **`lifecycle`** | 21 scenarios as carts (same name with new rows, another name, stop, pause, duck cases, volume and the others of 5.1 `lifecycle_model`): the records, `music_pos()` before the sequencer and the stream hash equal the model's, tick by tick. The ring of 4 (5.3 item 3): 1, 2 and 4 bad texts called every tick log 1, 2 and 4 lines; 5 cycling log on every call; a hot swap of the same source and a cold load each log once more |
+| `budget` | exact rows (fail): units 0 per tick (a music-only cart against its muted copy), <= 6 music records per tick, `ec_audio_music() <= 32`, `ec_audio_count() <= 40`. Time rows (print only): cases a and b of 2.5 on this module (the mean over the six presets, absolute ms per tick like the bench, and the bare floor printed beside them), warm minimum of 3, one line each, `budget: <case> <module> <ms> ms per tick (limit <L>)`, plus `WARNING: ...` when over M1's limit. They never fail the test |
+| `hot_swap` | an 8-bar tune at step 100 hot-swapped to the same name cut to 2 bars: no trap, the step wraps; to a source with the block deleted: music records stop from the next tick (ghost rule); to a source that fails to compile: unchanged stream; a tune name that appears only in a comment keeps the music; a tune started by `@on_reload`; a pause kept across a swap |
+| **`shipped_carts`** v2 | Three copies of each embedded cart (`ec_cart_*`), built in memory and loaded in the module only (never written to disk), each run 1,300 ticks with wave 0's scripted input (and, on the wasm EH module, also without input). **music**: before G1, the cart with Hearth inserted by `planInsert` case 2 (no shipped cart starts music of its own, so the test asserts case 2 and that the cart holds no `music` or `music_pos` token; G1 adds the second branch, case 3 with the 2.8 message, and narrows the token check to the rule below: no `music_pos`; `music(` only as a statement inside a tune block); from G1 on, the shipped cart itself. **muted**: the music copy with every `music(r"""tune ` replaced by `music(r"""tunx ` (same length; the test asserts the count equals `findBlocks(src).length`). The parser rejects each muted text at line 1, so the muted copy makes the same native calls with the same charges (`len >> 3` is charged before parsing; measured, top table) and never plays: `music_duck`, `music_pause`, `music_stop` and `music_volume` then change nothing (2.3). **bare**: the music copy with every tune block, every `tune_<name>();` statement and every music-native call statement removed. Checks: load rc 0, no trap, and no diagnostics except, in the muted copy, one `music: line 1: the first line must start with 'tune <name>'` log line per tune text. Against **muted**, on every tick (and for `@entry`, `ec_stat(13)`): `ec_stat(1)` equal, the framebuffer FNV equal, the cart records `[0, ec_audio_music())` equal. Against **bare**, on every tick: the framebuffer FNV and the cart records equal (units differ only by the calls). The music records equal the lifecycle model's for the calls the cart made. The comparison is valid only if the cart never branches on `music()`'s return value or on `music_pos()`; the test fails if the cart's code tokens (`sym.toks`) hold `music_pos` or use `music(` other than as a statement inside a tune block |
 
 ### 5.3 Native checks: `sec_music` and `console_run --audio`
 
@@ -1499,7 +1527,16 @@ measured value here and says so in its commit message; an `eventsFnv` change is 
    the new tune's arpeggio and drums play from its first step (the LAST EMBER thunder case); `music_stop()`
    during a duck, then the same name: no duck; a duck spanning `music()` of another name keeps counting (the new
    tune's lead and bass at once, its arpeggio and drums after the duck); the ghost rule during a duck clears it.
-   Each case's stream hash is copied into `lifecycle_model` (5.1).
+   Each case's stream hash is copied into `lifecycle_model` (5.1). Pinned at M1 (the stream hash over
+   `t,wave,f0,f1,ms,vol\n` of 3,600 ticks of `life_frame` and its siblings): the base (music in `@entry`, and every
+   tick) and the hot swap of the same source (`@entry`-only and every-tick) `2fb99783`; edited rows called at the
+   swap or every tick `c2e01887`; edited rows with no call `2fb99783` (the old rows keep playing); another name
+   `a85a3b59`; cold load or `ec_reset` at 1800 `b03b8ba6`; a trap at tick 100 then resume `d756425c`;
+   `music_volume(7)` `4b531766`; `music_duck(900)` at tick 200 `ff0ab16f`; `music_stop()` at 500 `d6f0334d` (this
+   one is from `console_run --audio`: `sec_music` pins only the `music_pos` values and record counts of its cart).
+   The pause, duck-while-paused or stopped, duck-spanning-a-switch and ghost cases are asserted structurally (tick
+   windows, the first drum or arpeggio tick) on the d and e test tunes; `lifecycle_model` reproduces those
+   expectations and pins no hash for them.
 5. The queue: a cart that calls `tone` 40 times per tick queues 32, and the music's records follow at 32..37;
    `ec_audio_count() <= 40`; `ec_audio_music()` is the cart's count; load and reset windows have
    `ec_audio_music() == ec_audio_count()`.
@@ -1547,9 +1584,12 @@ measured value here and says so in its commit message; an `eventsFnv` change is 
 **`console_run --audio FILE`** (in M1): writes one line per record, `t,wave,f0,f1,ms,vol,M` or `...,C` (music or
 cart, from `ec_audio_music`), with `t = 0` for the `@entry` window, `t = -T` for a `--swap` load at tick `T`, and
 `t >= 1` for ticks. At the end it prints one summary line, only with the flag: `audio music=N music_fnv=H
-cart=N cart_fnv=H max_tick=N max_music=N max_cart=N`, the hashes over `t,wave,f0,f1,ms,vol\n` for `t >= 1`.
-Without the flag the output is byte-identical to today's. The game work uses it twice: the G0 adapter turns
-dumps into the WAVs the user picks from (`plan_PHASE2.md` section 5), and `audio_test.cjs --voices` runs the
+cart=N cart_fnv=H max_tick=N max_music=N max_cart=N`, the hashes over `t,wave,f0,f1,ms,vol\n` for `t >= 1`. The
+music FNV of the 22 pinned tunes equals `pinned.txt`. The tool's final `ticks=... audio=N` line still counts every
+record of a tick, cart and music, so it differs from before only on carts that call `music()`. The audio file is also
+written when `@entry` traps.
+Without the flag the output is byte-identical to today's for carts that do not call `music()`. The game work uses
+it twice: the G0 adapter turns dumps into the WAVs the user picks from (`plan_PHASE2.md` section 5), and `audio_test.cjs --voices` runs the
 same dumps through the real `audio.js` for the voice gate (5.4).
 
 ### 5.4 `console/tests/audio_test.cjs` and `fake_audio.cjs` (M3)
@@ -1560,7 +1600,7 @@ log line is folded into a running FNV-1a 32 and a line count instead of being ke
 line in arrays and needed a 12 GB heap), and a source is dropped from the clock's list once its `onended` has
 fired. `audio_test.cjs` loads the real `web/console/audio.js` with it in a `vm` context (with a seeded
 `Math.random`, as the design's `loadAudio` did) and runs in node's default heap; its last line before the verdict
-prints `heapUsed`, which must stay under 512 MB.
+prints `heapUsed`, which must stay under 512 MB (11-17 MB at M3).
 
 **The clock** (pinned, copied from the design's probe F so its counts reproduce). A run feeds ticks `t = 1 .. T`
 with `K` ticks per drain (K = 1, 2 or 4; the page runs up to 4 ticks in one frame and every record of that frame
@@ -1583,9 +1623,21 @@ Sections:
 
 1. The six presets through the twin, 3,600 ticks, drained 1, 2 and 4 ticks at a time: 18 hashes, pinned at M3
    on the unchanged file. Harness check: over the 22 pinned tunes, music alone steals 18, 18 and 0 voices at
-   K = 1, 2 and 4 (probe F's counts on the same `audio.js`).
+   K = 1, 2 and 4 (probe F's counts on the same `audio.js`); at M3 every steal (18 at K = 1, 18 at K = 2) is
+   `M<-M` and none is audible.
+   Pinned (`<hash of every node call>:<node calls>`):
+
+   | Preset | K = 1 | K = 2 | K = 4 |
+   |---|---|---|---|
+   | hearth | `ae7fb378:18042` | `82e956a4:18042` | `7edaddc4:18042` |
+   | night_walk | `90c4763d:14720` | `8bc1b7a4:14720` | `607f826a:14720` |
+   | trailhead | `67094f17:45467` | `bee03f25:45464` | `407cde47:45464` |
+   | danger | `06ad90dd:14734` | `74e61a81:14728` | `e5bb0009:14728` |
+   | deep_cave | `b0a31f1b:12402` | `c9e30aa7:12402` | `bda79d55:12402` |
+   | title_screen | `4a342583:39028` | `b2df1d59:39022` | `c0335477:39022` |
 2. Both games' **cart windows** only, records `[0, ec_audio_music())` of the `std` (LAST EMBER, 3,600 ticks) and
-   `home` (HOMEFIRE, 1,300 ticks) runs, from the wasm EH module, K = 1: 2 hashes pinned at M3. Before G1 the cart
+   `home` (HOMEFIRE, 1,300 ticks) runs, from the wasm EH module, K = 1: 2 hashes pinned at M3 (`std`
+   `254cc43b:2568`, `home` `0ad31ea5:635`). Before G1 the cart
    window is the whole window; after G1 and G2 these hashes still hold, because the cart's own records do not
    change (5.2), so no game commit re-pins them.
 3. Mute, locked context and no context: no node calls.
@@ -1752,7 +1804,7 @@ adds one, and 2.7 then uses it, contingency 8.9); `palette()` is written once (b
    or ports 8765-8768.
 9. **The lazy hook conflicts with a helper that landed first** (v1 8.5): use it, keeping the 2.7 host members.
 10. **The gate script is over its 6-minute budget** after a commit: the wasm2js random set of `module_equal`
-    drops to none (the 22 pinned and 6 edge tunes stay), then `shipped_carts` on wasm2js drops to LAST EMBER
+    drops to none (the 22 pinned and 8 edge tunes stay), then `shipped_carts` on wasm2js drops to LAST EMBER
     only; the wasm EH full sets are never cut (2.5).
 11. **A scene script stops reaching its scene** (a later cart edit changes the game): re-derive it with the scan
     of `plan_PHASE2.md` section 5 and update the fixture in the same commit; the voice gate fails until it
@@ -1804,7 +1856,33 @@ Open, each with a default (nothing waits on them until the step named):
 
 ## 11. Results (filled in at integration)
 
-(empty)
+### 11.1 M1, M2 and M3 (landed)
+
+| Commit | Subject | Result |
+|---|---|---|
+| M1 `9ec419c` | console: music natives 42-47, the core sequencer | native headless 1,625 checks, 0 failed; both module builds; ABI test 112 checks on both modules and both node versions; `check_console_web.sh` passes on node 26.5 and 20.18 |
+| M2 `feb1b11` | console web: music kit v2, the twin of the core | `music_kit_test: PASS` on both modules; the 16 `printFnv` confirmed (5.1) |
+| M3 `4e97ad4` | console tests: pin the synth's node calls | `audio_test: PASS` in node's default heap; pins in 5.4; gate C: node 20.18.1 176 s, node 26.5.0 104 s |
+
+`music_bench.cjs`, M1, ms per tick (warm minimum of 3; the case a and b figures are the mean over the six presets;
+this Mac, 1-minute load 4.6-5.5). Case c is the bare floor, a is `music()` once in `@entry`, b is every tick, d is
+the delta with Hearth inserted against the muted copy of the same text:
+
+| Module / node | c floor | a once | b every tick | d delta LAST EMBER | d delta HOMEFIRE |
+|---|---|---|---|---|---|
+| wasm EH / 26.5.0 | 0.0004 | 0.0003 | 0.0026 | -0.006 | -0.001 |
+| wasm EH / 20.18.1 | 0.0004 | 0.0004 | 0.0040 | -0.006 | -0.020 |
+| wasm2js / 26.5.0 | 0.0010 | 0.0006 | 0.0057 | +0.033 | -0.063 |
+| wasm2js / 20.18.1 | 0.0013 | 0.0011 | 0.0262 | +0.001 | +0.063 |
+
+The limits pinned from these are in 2.5. Case e, `ec_load` of HOMEFIRE (warm minimum of 5), FORCE_COLD and an
+identical hot swap: wasm EH, node 26: 58 ms and 57 ms; node 20: 146 and 147 ms; wasm2js, node 26: 157-159 ms; node
+20: 255-263 ms. With Hearth inserted the loads moved by 0-5 ms. The games with their music (case d, absolute): wasm
+EH LAST EMBER 0.15-0.20 ms and HOMEFIRE 0.26-0.33 ms per tick; wasm2js under node 20 HOMEFIRE 3.27 ms (82% of its
+4.0 ms row; worst tick 11.6 ms). Gate Pd (the display page check) passed; `ec_stat(14) == 0` asserts pass. M2's
+module sections ran every tune set of 5.2 on both modules; M3's harness check reproduced the steal counts 18, 18, 0.
+
+The Music panel, the option switches and the game commits (M4-M7, G0-G3) add their own rows below.
 
 ---
 

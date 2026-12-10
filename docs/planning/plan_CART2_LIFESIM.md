@@ -2571,7 +2571,7 @@ Patched sources (22, 23) and the cart's own runs never touch the golden.
 
 `tools/build_console_web.sh` and `--fallback` run the same source in `build_wasm_console` (wasm EH) and
 `build_wasm_console_js` (wasm2js) under node, against the same golden, which proves native == WASM for HOMEFIRE.
-Time budget per tree: under 240 s for the whole test (the ctest TIMEOUT is 300 s); see contingency 8.H.1.
+Time budget per tree: under 240 s for the whole test (the ctest TIMEOUT is 600 s since the music core, M1; it was 300 s); see contingency 8.H.1.
 
 ### 5.3 Node ABI test additions (`console/tests/console_abi_test.cjs`)
 
