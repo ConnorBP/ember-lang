@@ -552,7 +552,6 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   .tb-sound input[type=range] { width: 56px; }
 }
 @media (max-width: 599px) {
-  .tb-btn .long { display: none; }
   .tb-check { gap: 4px; }
 }
 

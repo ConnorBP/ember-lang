@@ -177,8 +177,9 @@ try {
         await load(URL0, dpr, w, h, mobile);
         await b.ev("document.getElementById('btnFx').click()");   // open the picker: shows the control in the shot
         for (let i = 0; i < 3; i++) await sleep(400);
-        const label = await b.ev("document.getElementById('btnFx').textContent");
-        check(label === 'Screen: ' + { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' }[sc], tag + ' ' + cart + ' ' + sc + ': button reads "' + label + '"');
+        const label = await b.ev("document.getElementById('btnFx').getAttribute('aria-label')");
+        const text = await b.ev("document.getElementById('btnFx').textContent");
+        check(text === 'Screen' && label === 'Screen: ' + { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' }[sc], tag + ' ' + cart + ' ' + sc + ': button reads "' + text + '", named "' + label + '"');
         const errs = b.logs().filter((l) => /^(error|EXC)/.test(l));
         check(errs.length === 0, tag + ' ' + cart + ' ' + sc + ': no console errors ' + (errs[0] || ''));
         const clip = await b.ev('(function(){var r=document.getElementById("screenWell").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})()');
@@ -525,13 +526,13 @@ try {
   await load(URL0, 1, 1280, 900, false);
   await b.ev("localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({cart:'last_ember',keep:true,fx:false,muted:false,vol:0.7}))");
   await load(URL0, 1, 1280, 900, false);
-  check((await b.ev("document.getElementById('btnFx').textContent")) === 'Screen: Off', 'migration: fx:false becomes Off');
+  check((await b.ev("document.getElementById('btnFx').getAttribute('aria-label')")) === 'Screen: Off', 'migration: fx:false becomes Off');
   await b.ev("localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({cart:'last_ember',keep:true,fx:true,muted:false,vol:0.7}))");
   await load(URL0, 1, 1280, 900, false);
-  check((await b.ev("document.getElementById('btnFx').textContent")) === 'Screen: Soft LCD', 'migration: fx:true becomes Soft LCD (the default)');
+  check((await b.ev("document.getElementById('btnFx').getAttribute('aria-label')")) === 'Screen: Soft LCD', 'migration: fx:true becomes Soft LCD (the default)');
   await b.ev("localStorage.removeItem('ember-pocket:v1:prefs')");
   await load(URL0, 1, 1280, 900, false);
-  check((await b.ev("document.getElementById('btnFx').textContent")) === 'Screen: Soft LCD', 'no prefs: the default is Soft LCD');
+  check((await b.ev("document.getElementById('btnFx').getAttribute('aria-label')")) === 'Screen: Soft LCD', 'no prefs: the default is Soft LCD');
   await load(URL0 + '#mock-bl', 1, 1280, 900, false);
   await b.nav(URL0 + '#mock-bl');
   await sleep(300);

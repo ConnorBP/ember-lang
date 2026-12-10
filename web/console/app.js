@@ -1394,7 +1394,8 @@
   }
   let shownScreen = null;
   function applyScreen() {
-    el.fxBtn.textContent = 'Screen: ' + SCREEN_LABEL[prefs.screen];
+    el.fxBtn.textContent = 'Screen';                                  // short label (toolbar B); the look is in the name
+    el.fxBtn.setAttribute('aria-label', 'Screen: ' + SCREEN_LABEL[prefs.screen]);
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=scr]'), function (r) { r.checked = r.value === prefs.screen; });
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=flr]'), function (r) { r.checked = +r.value === prefs.floor; });
     el.calmChk.checked = prefs.calm;
@@ -1464,7 +1465,7 @@
   });
   el.copy.addEventListener('click', function () {
     const text = editor.getValue();
-    const done = function () { el.copy.textContent = 'Copied'; setTimeout(function () { el.copy.textContent = 'Copy code'; }, 1200); };
+    const done = function () { el.copy.textContent = 'Copied'; setTimeout(function () { el.copy.textContent = 'Copy'; }, 1200); };
     const fallback = function () {
       try { editor.selectAll(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
     };

@@ -113,7 +113,7 @@
         <button type="button" class="tb-btn" id="btnReset" aria-label="Reset">Reset</button>
         <label class="tb-check"><input type="checkbox" id="chkKeep" checked> <span>Keep state</span></label>
         <span class="tb-screen">
-          <button type="button" class="tb-btn tb-toggle" id="btnFx" aria-haspopup="dialog" aria-expanded="false" aria-controls="screenPop">Screen: Soft LCD</button>
+          <button type="button" class="tb-btn tb-toggle" id="btnFx" aria-haspopup="dialog" aria-expanded="false" aria-controls="screenPop" aria-label="Screen: Soft LCD">Screen</button>
           <div class="pop screen-pop" id="screenPop" hidden role="group" aria-label="Screen settings">
             <fieldset><legend>Look</legend>
               <label><input type="radio" name="scr" value="off"> Off <small>plain pixels</small></label>
@@ -135,9 +135,9 @@
           <input type="range" id="vol" min="0" max="100" value="70" aria-label="Volume">
           <span class="tb-note" id="soundNote" hidden>tap to enable sound</span>
         </span>
-        <button type="button" class="tb-btn" id="btnCopy">Copy code</button>
+        <button type="button" class="tb-btn" id="btnCopy" title="Copy code">Copy</button>
         <span class="tb-revert">
-          <button type="button" class="tb-btn" id="btnRevert" aria-label="Revert to original">Revert<span class="long"> to original</span></button>
+          <button type="button" class="tb-btn" id="btnRevert" aria-label="Revert to original">Revert</button>
           <div class="pop" id="confirmPop" hidden role="alertdialog" aria-label="Confirm revert">
             <p id="confirmText"></p>
             <div class="pop-actions">
