@@ -1,5 +1,36 @@
 # Ember Pocket display upgrade: final spec
 
+> **Status (built).** Commits A, B and C of section 12 are built on `claude/wasm-retro-console`:
+> - **A** (web): the lit pipeline, the three looks and Off, the `screen` / `floor` / `calm` prefs with the `fx`
+>   migration, redraw on change, the ladder and the 2D path. `web/console/display.js` is a byte copy of
+>   `tools/display/display.js` (kept in step by `tools/display/embed_web.cjs`; `display_lut_test.cjs` checks it).
+> - **B** (core): `backlight(level)` as native 40, `ec_display`, `console_run` `display` line and `--dump-lit`,
+>   `sec_display`, the IDE rows, guide section 2/3, the app chip and cheat tip, both web modules rebuilt.
+> - **C** (core): `light(level)` as native 41, the light plane (`lp`, `dl`, the 4 store sites), `ec_light_plane`,
+>   `sec_light` (a per-native cart, an edge/pal/flip/camera cart, and the invariant on the 3 shipped carts),
+>   `lp_fnv`, the IDE rows, guide `### Light`, the `u_lvl` upload, both modules rebuilt.
+> - **Not built:** D (HOMEFIRE `light()` night) and E (2D CPU bloom). The phone profile of section 8 is still open.
+> - **Differences from the text below:**
+>   - The quality ladder learns the screen's own rate (section 8): a trial with the bloom off, checked against a fresh
+>     window back at the start level (A/B/A), tells a slow GPU from a slow display or page; a failed trial raises a
+>     learned floor so that cadence never starts a trial again (the floor decays slowly, to the median of the last ten
+>     blocks, when the page is fast again), after three failed trials in a row it rests (no trial until a reset, a cart
+>     load or the page becoming visible again), and step-up probes undo a drop that a passing slowdown caused.
+>     Every window decision uses a trimmed mean (it drops up to 3 intervals of 30, each over 2.5 x the window's median),
+>     so a hitch decides nothing (a double vsync is still counted),
+>     and the first 60 intervals after a reset are ignored (the cold load). A steady 30 Hz display stays at full
+>     quality after one trial. `renderer.status().ladder` shows its state.
+>   - The 2D path's cell gap is a canvas of device pixels on the screen's box, not two CSS gradients (section 5).
+>   - `--dump-lit` writes `lit_N.ppm` next to `frame_N.ppm`. The LUT-vector check of section 11.4 runs in the
+>     headless test through the header-only `console/tools/lit.hpp` (`lit::frame`, `lit::display_line`), not through a
+>     `console_run` child process; the plane vector (`display_lut_vectors.json` key `plane`) is checked in both
+>     `display_lut_test.cjs` and the headless test.
+>   - `fixtures/display_probe.ember` was not extended in commit C; `sec_light` has its own carts.
+>   - The shipped-cart invariant injects `light(77)` at `@entry` only (every shipped cart clears the screen each
+>     frame, so the plane is all 77); the all-four-store-sites check is the synthetic per-native cart.
+>   - `u_gain` is now in `display.js`, so the 4.3 GLSL and 13.1 are superseded by display.js.
+>   - The "flashes do not bloom" check is stated on the blooming colours (section 11.6).
+
 **User decisions (2026-12-09).**
 - `light(level)` ships together with `backlight(level)`: commits B and C land in the same release (open question 2: yes).
 - The default look is **Soft LCD** (open question 1).
@@ -86,7 +117,7 @@ void n_backlight(int64_t level) { g_dev.disp[1] = uint8_t(clampi(level, 0, 100))
 |---|---|
 | Effect | Sets the **draw light**: every framebuffer pixel written from now on also stores `level` in a hidden light plane. A pixel with a light level shows at that level whatever the backlight. A pixel with the "ambient" level follows the backlight. |
 | Range | `level < 0` means ambient (stored as 255), the default. 0..100 is stored as given. Above 100 is clamped to 100. So `light(100)` means "this is a light", `light(60)` means "half lit", and `light(-1)` means "back to the room". |
-| Opt-in | The plane does not exist for a cart until its first `light()` call. That call `memset`s the plane to 255 (ambient), then sets `disp[2] = 1`. Carts that never call it run exactly today's code paths. |
+| Opt-in | The plane does not exist for a cart until its first `light()` call. That call `memset`s the plane to 255 (ambient), then sets `disp[2] = 1`. Carts that never call it run today's code paths with the same instruction charge; the time cost is one predictable branch per pixel write (about 3 percent of a HOMEFIRE tick, measured). |
 | Latching | Light is latched **at write time**, like `palmap`, at all **4** framebuffer store sites: <br>• `fill_screen`'s memset path (:135) and its depth loop (:139); <br>• `plot_cam` (:160); <br>• `n_cls` (:203), which fills the whole plane with the draw light. <br>A pixel the depth test rejects, or a depth-only draw (`zmode` bit 8), writes no colour and keeps its old light. |
 | Charge | Nothing beyond the call. The opt-in `memset` happens once per cold start and is not data-dependent. Draw charges are unchanged: the light byte rides on pixel writes that are already counted. |
 | Lifecycle | Same as the backlight. A cold start resets the plane to off, the draw light to ambient and the plane to all 255. A hot swap and a trap keep everything. |
@@ -353,9 +384,10 @@ Used for `#no-webgl`, a lost context, and browsers without WebGL.
   - Build `lut32 = Uint32Array(101 * 16)` from LUT rows 0..100 (`r | g<<8 | b<<16 | 0xff<<24`).
   - The draw loop becomes `px32[i] = lut32[L * 16 + fb[i]]`, with `L = bl`. In phase 2 it is `L = lvl[i] > 100 ? bl : lvl[i]`.
   - Same cost as today's loop, so the backlight and the plane work without WebGL.
-- **Cell gap.** The CSS overlay `#fxOverlay` (console.css:234-240) is rewritten to two `repeating-linear-gradient`s, one vertical and one horizontal.
-  - Each line is 1 device px (`1px / dpr` wide, pitch `--pitch`), in black at alpha `1 - sqrt(1 - gapEff)`. That is the same sRGB factor as GL.
-  - Plus `radial-gradient(ellipse, transparent 40%, rgba(0,0,0, 1 - sqrt(1 - vig/2)) 100%)`.
+- **Cell gap.** A canvas (`.fx-grid`) of `160s x 144s` device pixels, given the same CSS box as the screen canvas and stacked over it.
+  - It is drawn only when the size or the look changes: a 1 px line on the first device column and row of each game pixel, in black at alpha `1 - sqrt(1 - gapEff)`. That is the same sRGB factor as GL, and a crossing takes both, as in the shader.
+  - Not CSS gradients: a gradient lattice is laid out apart from the canvas, so when the browser maps the canvas box to something other than exactly `160s` device px (DevTools' emulated pixel ratio does: 1122 px at dpr 3, cells 7 or 8 px), the lattice drifts off the cells. A canvas with the same box is mapped the same way.
+  - The vignette stays in CSS on `#fxOverlay`: `radial-gradient(ellipse, transparent 40%, rgba(0,0,0, 1 - sqrt(1 - vig/2)) 100%)`.
   - The old 18% scanline goes.
 - **Bloom: none in phase 1** (2D is the robustness path).
 - **Phase 3 bloom, optional:**
@@ -509,7 +541,7 @@ All three count frames, not wall-clock time, so they are deterministic (engineer
 3. **Rising-flash limiter.**
    - Take a 16-bin histogram of the framebuffer (one pass over 23 KB, about 25 us) times row-0 luminance to get the frame's mean luminance `Y`.
    - If `Y` rises more than 0.015 above the last shown mean, apply the gain `(Yprev + 0.015) / Y` (2D: folded into `lut32`).
-   - **Not in the prototype.** The pasted GLSL has no gain. It enters as one `uniform float u_gain` that multiplies the light-space result in P6 before the final `sqrt`, and the FX-off branch (which returns the LUT colour early) multiplies by `sqrt(u_gain)`. At 1.0 both are exact no-ops, so FX off stays byte-exact outside Calm.
+   - **Not in the prototype (now it is).** `tools/display/display.js` carries `u_gain` since this was built, so the 4.3 GLSL pasted above predates it; display.js is the source. The pasted GLSL has no gain. It enters as one `uniform float u_gain` that multiplies the light-space result in P6 before the final `sqrt`, and the FX-off branch (which returns the LUT colour early) multiplies by `sqrt(u_gain)`. At 1.0 both are exact no-ops, so FX off stays byte-exact outside Calm.
    - The gain recovers at the same rate.
    - It also softens LAST EMBER's existing `cls(SLATE)` strobe and `cls(CINDER)` hit, which nothing limits today.
 
@@ -563,11 +595,154 @@ s=7  today 28.87  soft 34.92  glow 30.41  noglow 14.60  today 28.47  soft 27.65
   - So 3x parity is **not settled**. Treat SwiftShader as a smoke test and the phone profile below as the gate.
 - **Budget.** At most 2 ms of GPU time per frame at 7x on a low-end phone (Mali-G52 / Adreno 506 class), and no slower than today at 3x.
   - This is **unmeasured** on a phone. Profile one low-end Android phone at 3x and 7x before shipping (plan 5.5).
-- **Automatic ladder.** If 30 consecutive presented frames take longer than 20 ms:
-  1. drop level 2 (`k2 = 0`, which skips P4/P5);
-  2. then drop the bloom.
+- **Automatic ladder.** It learns the screen's own rate. `render.js` `createLadder` is a pure state machine fed one
+  presented frame's interval at a time; `display_lut_test.cjs` drives it with traces and `page_check.mjs` checks it on
+  the real page.
+  - **Levels.** 0 the full look, 1 without level 2 (`k2 = 0`, which skips P4/P5), 2 without the bloom. A level that
+    changes nothing is skipped (Crisp has `k2 = 0`, so its levels are 0 and 2). Off has no ladder.
+  - **What counts.** A frame's interval is the one that follows it, up to the next rAF (a slow GPU delays the next
+    rAF). Frames that were not presented (redraw on change) and intervals over 250 ms (stalls, a hidden tab) are not
+    counted and break no window.
+  - **Window statistic.** Every decision below (watch, trial, refine, probe, and "the level's last mean") uses the
+    trimmed mean of its 30 counted intervals: up to 3 of the largest are dropped, and only an interval over 2.5 x the
+    window's median (the mean of the 15th and 16th smallest) counts as a hitch and may be dropped; the rest are averaged.
+    So one hitch, or up to three in a window, can neither start nor decide anything, but a double vsync (33.3 ms at
+    60 Hz, under 2.5 x 16.7 = 41.7 ms) is a frame like any other. A plain "drop the 3 largest" would also drop the
+    doubles of a steady pipelined GPU just over the budget (1 frame in 4 doubled, a GPU of about 20.5 to 21.5 ms) and
+    never start a trial for it.
+  - **Warm-up.** After every reset (page load, preset change, scale, size or context change) the first 60 counted
+    intervals go to no window, and no clock counts them. A cold page load has an interval of 130 to 250 ms in its
+    first frames (headless Chrome with SwiftShader: all 12 loads recorded for this change), which the previous rule took
+    for a slow GPU.
+  - **Watch.** The trimmed mean of the last 30 counted intervals. A learned floor F starts at 0, and the threshold is
+    T = max(20 ms, 1.25 x F). A mean over T starts a trial unless a back-off wait runs. No trial starts at the cheapest
+    level (step-up probes do start there), and none starts after `GIVEUP` = 3 failed trials in a row (see Trial). Only a
+    failed trial raises F. F decays slowly: every 30 counted intervals in watch is a block (non-overlapping, same
+    trimmed mean), and when the last `DECAY_N` = 10 blocks are all below F / 1.25, F becomes the **median** of them (the
+    mean of the 5th and 6th smallest), so one block that straddles the end of a slowdown cannot leave a high floor. CPU
+    jank near F never decays it, a false floor from a passing slowdown is forgotten after about 300 to 330 fast
+    intervals (`DECAY_N` x 30, plus the block that straddles the slowdown), and a true 30 Hz screen (no block below
+    26.6 ms) keeps its floor. A level change clears the blocks.
+  - **Trial (A/B/A).** The window that starts a trial was chosen because it was slow, so it is biased high and is no
+    yardstick. The trial goes straight to the cheapest level (2, bloom off) for 30 counted intervals -> b. Then the
+    **check**: back at the level the trial started from for 30 counted intervals -> c, a fresh window nobody selected.
+    The cheaper level is kept when b <= c - max(`MARGIN_MS`, `MARGIN_X` x c), `MARGIN_MS` = 2.5 ms and `MARGIN_X` = 0.15,
+    i.e. a cheaper level must beat the start level by 2.5 ms or 15% of c, whichever is more: then the GPU was the limit
+    and the ladder refines (or stays at the cheapest level), and the step-up clock starts. The v3.1 clauses "b <= 0.8 x
+    the selected window" and "b < 18 ms" are gone. Otherwise the display or the page was: the start level stays,
+    F = max(F, c) so that cadence never starts a trial again (a 60 to 30 Hz drop learns 33.3 ms in one trial), and no
+    trial starts for 600 counted frames, doubling on each failed trial (the cap is 9600). **Give up:** the ladder counts
+    the failed trials in a row (`failedRun`; a kept trial or any reset sets it to 0). After `GIVEUP` = 3 in a row no further
+    trial starts until a reset (a preset, scale, size or context change) or a **forgive**; `status().resting` says so.
+    Step-up probes still run. So a steady 24, 30 or 48 Hz display with cheap GPU work tries once and stays at full quality.
+    The look changes a page that keeps failing trials can cost: each failed trial is 2 changes, so 6 for the three that
+    end in a give-up; a trial kept by chance costs 3 more and zeroes the count, which allows 3 more failures (6 more
+    changes), and each forgive (below) allows 3 more failed trials the same way. Failed step-up probes are not counted by `failedRun`
+    (a ladder that rests at a reduced level still probes upward: each failed probe is 2 changes, the clock doubling from
+    1800 to 14400 counted frames, so up to about 15 probes an hour at 60 Hz once doubled). So there is no per-session bound. It is
+    what the M3 bursty rows measure (7.7 changes per hour on the worst of the three rows) and what the back-off paces (600 counted frames
+    after the first failure, doubling to 9600). A trial costs 60 counted frames and two look changes
+    (three when kept).
+  - **Refine** (only when level 1 lies between the start level and 2). Level 1 for 30 counted intervals, kept if their
+    mean is <= 1.1 x b (the trial's mean) or under 18 ms, else back to 2.
+  - **Step-up probes.** Below level 0, every 1800 counted frames, one level up for 30 counted intervals, kept if their
+    mean is <= max(18 ms, 1.15 x the level's last 30-interval mean), else back down. The clock starts when a trial is
+    kept and restarts after a kept step; it doubles after each failed probe up to 14400. Level 0 stops the probes. A
+    kept step that returns to level 0 also starts the current back-off wait (not doubled), so a trial cannot follow it
+    at once. Neither wait shortens after a success.
+  - **Resets** to the start (level 0, F = 0, no waits, a new warm-up): a preset change, a change of the scale or the canvas size, a
+    WebGL context loss or restore. The floor, Calm and a relayout at the same size do not, and a cart switch does not reset it either.
+  - **Forgive.** `forgive(reason)` sets `failedRun` to 0 and changes nothing else (not F, not the back-off wait, not the
+    level, not a counter), so the ladder may try again once the wait is over. The page calls it on two events and
+    `status().forgave` reports the last reason (`cart` or `visible`, kept across resets): (a) a cart is loaded, cold or
+    by switching carts (`coldLoadCart` in `app.js`, one line; a hot swap of edited source does not), because the CPU
+    profile may differ; (b) the page becomes visible again after being hidden (`render.js` listens to
+    `visibilitychange`), because a GPU load that came from outside the page (heat, another app) may have passed or
+    arrived while the tab was away. Why only these: the console's GPU work is the same for every cart (fixed
+    post-process passes over a fixed framebuffer) and changes only with the size, the scale, the look or the context,
+    which already reset the ladder; so after giving up, the reasons to try again are a changed CPU profile or a change
+    outside the page.
+    `renderer.status().ladder` reports the level, the state (`watch`, `trial`, `check`, `refine`, `probe`, or `off`), F, T,
+    the means (`trialMean` = b, `checkMean` = c), the waits, the counts, `failedRun`, `resting` and `forgave`.
+  - **Acceptance matrix (rule v4.2: `MARGIN_MS` 2.5, `MARGIN_X` 0.15, `DECAY_N` 10, `GIVEUP` 3, two forgives).** Simulators
+    in the verification notes, 60 Hz unless noted, 1 h = 216000 frames, the same simulators, seeds and session lengths for
+    every version. v1 = 9eedb00, v2 = aecbda2, v3.1 = d77ce0c, v4 = e18551b, v4.1 = 1110688 (v4 with the decay to the median
+    and the give-up after 4), v4.2 = v4.1 with `GIVEUP` 3 and the forgive on a cart load and a visibility return. **Every
+    row passes** (v4.1 failed the two bursty q = 0.5 rows of M3). M6 passes except one cell, gpuq4 after a false floor at
+    20.5 ms with sd 0, which no version passes: it is a known gap (below), not a pass.
 
-  The ladder resets on a preset change.
+    | Row | Limit | v4.2 | v4.1 | v4 | v3.1 | v2 | v1 | Verdict |
+    |---|---|---|---|---|---|---|---|---|
+    | M1 cold loads: 15 recorded traces (the committed quiet x3 and loaded x3, the recorded quiet x3, loaded2 x3, and 3 page_check cold loads), not the 6-busy-loop pair (`loaded.json` = `loaded6.json`, 3 traces) | no trial | 0 of 15 tried | 0 of 15 | 0 of 15 | 0 of 15 | 15 of 15 | 0 | pass (the busy-loop pair: 2 of 3 start a trial at 301 and 325 in v4.2, v4.1, v4 and v3.1) |
+    | M2 regular 1 in 3, 4, 5 double vsync (jitter 0 and 1) | end reduced | 6 of 6 at level 2 (12 changes; 90, 68, 54 slow frames) | same | same | 6 of 6 | 6 of 6 | 0 | pass |
+    | M2 closed-loop pipelined GPU 20.5-25 ms, sd 0 / 0.5 / 1 / 2, 5 seeds, cold start | every run reduced | 24 of 24 cells | 24 of 24 | 24 of 24 | 24 of 24 | 24 of 24 | 0 of 24 | pass |
+    | M2 flat bloom / level 1 enough / slow at 5000 / Crisp | level 2 / 1 / right level / 2 | 2 / 1 / 2 / 2 | same | same | same | same | 0 / 1 / 0 / 2 | pass |
+    | M2 19 ms bimodal, seed 777 | <= 17 changes in 36000 | 4 (ends at level 0) | 4 | 4 | 11 | 17 | 0 | pass |
+    | M3 i.i.d. doubles, 1 h x 20 seeds: soft p = 0.03 (onset), 0.05-0.22 (8 rows), crisp p = 0.1, 0.15, 0.2, soft without jitter p = 0.1, 0.15, 0.2 (15 rows) | reduced <= 2%, <= 8 changes/h | 0.0-0.4%, 2.1-6.0 | 0.0-0.4%, 2.1-7.2 | 0.0-0.4%, 2.1-7.8 | 1.4-25%, 12.5-85.5 | 0.1-5.6%, 2.4-15.6 | 0 | pass |
+    | M3 bursty (Markov doubles, soft) p .15 q .3 / p .15 q .5 / p .2 q .5 | same | 0.1% 5.8 / 0.4% 7.5 / 1.0% 7.7 | 0.1% 7.2 / 0.7% 10.7 / 1.1% 9.9 | 0.4% 11.1 / 2.1% 29.7 / 2.4% 21.1 | 10.3% 68 / 26% 74 / 8% 66 | 1.9% 8.7 / 10.6% 21 / 6.0% 9.6 | 0 | pass (v4.1 failed the q = 0.5 rows on changes) |
+    | M4 bootstrapped loaded recording, 1 h x 20 | reduced <= 10%, <= 10 changes/h | 0.04%, 6.0 (3.0 failed trials) | 0.1%, 7.7 (3.9) | 0.1%, 12.0 (6.0) | 86.9%, 133.8 | 51.5%, 47.7 | 0 | pass |
+    | M5 24, 30, 48 Hz; 60 -> 30 Hz; 60, 90, 120 Hz and uncapped (200000 frames) | one trial then none; one; none | 1 / 1 / 1; 1; 0 | same | same | same | 1 / 1 / 1; 2; 0 | 24 trials each; 0 | pass |
+    | M6 false floor then a real GPU slowdown: scen4 (2 scenarios), sens4 (4), gpuq4 after a false floor (24 cells), the 6 traces of `m5x.cjs` | end reduced | 2 of 2; 4 of 4; 23 of 24; 6 of 6 | same | 2; 4; 23; 5 of 6 | 2; 4; 23; 6 of 6 | 0; 0; 0; 1 of 6 | 0 | pass except the gpuq4 cell 20.5 ms, sd 0 (gap) |
+    | M6 d77ce0c's three false-floor traces (13a, 13b, 13c; 36000 frames) | end reduced | 13a level 2, 13b level 2, 13c level 1 | same | 2, 2, **0** | 2, 2, 1 | 0, 2, 0 | 0, 0, 0 | pass (v4 missed 13c: F decayed to the largest block, 22.2 ms, so T = 27.8) |
+    | M7 recurring non-GPU bursts, second half of 1 h (3 rows) | <= 60 reduced frames per 9600 | 0.0 / 0.0 / 0.0 | 0.0 / 0.0 / 0.0 | 25.9 / 25.9 / 15.1 | 56.8 / 46.2 / 27.1 | 0.1 / 0.0 / 0.0 | 3876 / 3876 / 0 | pass |
+    | M8 61 scenarios (scen4) | none clearly worse than both v1 and v2 | 0 flagged by the harm test (v4.2 harm > 1.25 x max(v1, v2) + 1% of the frames; harm = slow frames for a GPU scenario, reduced frames otherwise) | 0 | 0 | | | | pass |
+    | M9 give up on CPU scenes (33 ms x 600 every 2400 frames, until frame 20000: the third failed trial ends at frame 4867), a cart load at frame 20000, then a real GPU slowdown (33.3, 33.3, 16.7 by level) at 21000; and the same with a visibility return in place of the cart load | reduced within 3000 frames of the slowdown | cart load: reduced after 8 frames, ends at level 2; visibility return: the same | no clear exists: never reduced | reduced after 788 frames (no give-up) | after 698 frames | never reduced (1 trial) | reduced once, after 810 frames, by a trial that is undone (ends at level 0) | pass with either clear; **without a clear it stays a known gap** (v4.2 with no clear: never reduced) |
+
+    A second M9 timing (scenes until 12000, the clear at 15000, the slowdown at 15500) gives the same: reduced after 8 frames
+    with either clear, never without. A clear changes nothing but `failedRun`, so the trial that follows waits out the back-off
+    wait that was running (2400 counted frames after the third failure of a first give-up; up to 9600 after a kept trial
+    or an earlier forgive, because the back-off never shortens); here the wait had long expired.
+
+    M8 lists, without failing the test, scenarios where v4.2 is worse than both v1 and v2 on one number only: the 19-25 ms
+    bimodal GPUs and the 120 Hz GPU (12 look changes against 0 and 11), the slow GPU where level 1 suffices and Crisp
+    (240 slow frames against 30 and 150: the warm-up plus the check), CPU jank 1 in 3 in scenes (90 reduced frames
+    against 0 and 30), and two scenarios whose harm is slow frames and where v4.2 is far better (a page slowdown followed
+    by a GPU slowdown: 348 slow frames against 34160, 213 against 8660) but reduces more frames than v1 and v2, and a 30 Hz
+    display with a GPU slowdown (36000 slow frames for all three: nothing to gain). Against v4.1, v4.2 differs in five
+    scenarios, all non-GPU (60/30 Hz toggling, two CPU-scene rows, CPU jank 1 in 3), each with 3 trials where v4.1 had 4.
+
+    Tunables: `MARGIN_X` 0.15 and `MARGIN_MS` 2.5 are the bounds of the v4 search: at `MARGIN_X` 0.10 the 19 ms bimodal flaps
+    (36 changes, 8 trials) and i.i.d. p = 0.2 is reduced 0.8% with 9 to 10 changes; at `MARGIN_X` 0.15 the margin is
+    0.15 x c >= 2.5 ms whenever c >= 16.7 ms, so every `MARGIN_MS` from 1.0 to 2.5 gives the same numbers at 60 Hz (it only
+    matters above 60 Hz: c = 12 ms, 2.5 ms against 1.8 ms). `DECAY_N` is 10: in v4 (decay to the largest block) 5 and
+    20 changed rows (20 left the four sens4 false-floor cells and 13a and 13b unreduced; 5 caught 13c); v4.1 and v4.2 were
+    not run at other values. `GIVEUP` is 3: with 4 (v4.1) the two bursty q = 0.5 rows gave 10.7 and 9.9 changes per hour,
+    because four failed trials cost 8 changes and a trial kept by chance (0.4 and 0.3 per hour) zeroes the count and
+    allows four more; dropping that zeroing at `GIVEUP` 4 still gave 9.9 and 9.2. With 3 the same rows give 5.8, 7.5 and
+    7.7. The cost of giving up is the gap below, which the two forgives address.
+  - **Known gaps.**
+    - **A real GPU slowdown after giving up is caught only after a clear.** Three failed trials (a page with a few heavy
+      scenes: 33 ms x 600 frames every 2400 frames, 20000 frames), no cart load and no visibility return, then a GPU
+      slowdown (33, 33, 16.7): v4.2 stays at level 0 (40000 slow frames in the next 40000; v4 and v3.1 reduce it after
+      about 2000). The same with scenes every 1200 frames until 6000. A cart load, the page visible again after hidden, or
+      a preset, scale, size or context change clears it (M9), and `status().resting` shows it. So a GPU that slows down
+      by itself (heat) in a tab that stays in front with the same cart is not reduced once the ladder has given up.
+    - **A GPU slowdown soon after a false floor is not caught.** A 160-frame page slowdown through a failed trial (F = 33.3 or
+      50), then a pipelined GPU (16.7 / 33.3 at level 0, 16.7 at the others) after N fast frames, 6000 frames, scanned in
+      steps of 10: v4.2 (and v4.1) stays at level 0 for good when N <= 160 (33 ms floor; 170 for 50 ms) and is caught from
+      N = 170 (33 ms) or 180 (50 ms); v4 needed N >= 320 (33 ms) or 310 (50 ms), v3.1 caught it from N = 20. The slowdown's own
+      blocks qualify for the decay and F settles on its cadence.
+    - **After a false floor, a steady GPU of 20.5 ms (sd 0) is not caught** (gpuq4: T = 1.25 x 16.7 = 20.8 ms once F has
+      decayed). This holds for every version, v1 to v4.2; with sd >= 0.5 it is caught.
+    - **A GPU about 14% over the budget is no longer reduced.** A 19 ms bimodal GPU (16.7 or 33.3, p = 0.14) ends at
+      level 0 after 4 look changes in 36000 frames (a gain of 2.3 ms is under the margin max(2.5 ms, 15%) = 2.85 ms; v3.1
+      and v2 reduced it, with 11 and 17 changes); at 19.5 ms it ends at level 1 and at 20 ms at level 2. The regular 1 in
+      6 double vsync (19.4 ms) never starts a trial (under T = 20 ms), as in every version.
+    - More than 3 hitches in one 30-interval window (a page that is stalling, not a cold load) still start a trial. With
+      6 busy CPU loops beside a headless Chrome, 2 of 3 cold loads did (29 and 31 of 620 intervals over 20 ms, a trial
+      at frame 301 and 325); the check restores level 0 when the load eases during the trial. With 2 loops (2 to 4
+      intervals over 20 ms) none did. A heavily loaded machine can also keep a cold-load trial on the real page.
+    - The 60-interval warm-up plus the first window (90 intervals) delay the first trial of a real slow GPU after a load
+      or a preset change: about 1.5 s at 60 Hz, about 3 s for a GPU that takes 30 ms a frame, about 4.5 s at 50 ms. The
+      check adds another 30 counted intervals before the cheaper level is kept (a trial is 60 frames, three look changes).
+    - After a failed trial no trial starts for 600 counted frames (up to 9600 after repeated failures, about 2.7 minutes
+      at 60 Hz), so a GPU slowdown inside that wait waits for it.
+    - A page or cart CPU slowdown that comes back (a heavy scene every minute, say) is not told from a slow GPU until a
+      trial has run: each one starts a trial, which fails and restores the look, two look changes each time, at the pace
+      of the back-off, until the third failure ends it (see above; a cart load or the page becoming visible again lets it start again).
+    - A rate that varies by itself (variable refresh, a display that drops between 60 and 30 Hz every few seconds)
+      tries once per change that raises the window above 1.25 x F, at the pace of the back-off, up to three failed trials in a row.
+    - A GPU with a flat bloom cost pays about 1 s of slow frames for each failed probe, every 4 minutes at the cap.
 
 ## 9. Docs and IDE lists
 
@@ -598,7 +773,7 @@ s=7  today 28.87  soft 34.92  glow 30.41  noglow 14.60  today 28.47  soft 27.65
   | 2.13 | `disp` (and `lp`, `dl`) go in both device-state lists |
   | 2.15 | Add `ec_display` (and `ec_light_plane`); fix the stale :1047 list |
   | 4.B.5 | Replace the one-pass shader with section 4 of this spec; update the :131 rationale ("one pass ... no framebuffer objects") |
-  | 5.5 item 5 | "FX on/off; the glow shows only around fire colours" becomes "each preset; bloom only where its weights say; Off = exact palette; `#no-webgl` shows the backlight and the CSS cell grid" |
+  | 5.5 item 5 | "FX on/off; the glow shows only around fire colours" becomes "each preset; bloom only where its weights say; Off = exact palette; `#no-webgl` shows the backlight and the cell grid" |
   | 5.5 item 9 | Calm mode |
   | Risks | GPU variance (no FX-on golden), the phone profile, flashes |
 
@@ -688,7 +863,7 @@ last_ember_a__today__L100__s4__fx            max   1  mean 0.0001  >2: 0.000%  e
    Proposed CI form, once CDP tooling is in the repo:
    - FX off must be **byte-exact** against the LUT on 3 frames x levels 100/60/30 (+ plane);
    - FX on must be within mean |d| < 0.05 and max <= 4 against committed `ref.py` crops;
-   - **"flashes do not bloom":** on `last_ember_flash` and `last_ember_hit`, glow-on minus glow-off must be 0 outside a 12-px neighbourhood of the flame;
+   - **"flashes do not bloom":** on `last_ember_flash` and `last_ember_hit`, with every index that blooms (w > 0) replaced by SLATE, bloom on minus bloom off must be 0 everywhere (checked in `page_check.mjs`). The original "0 outside 12 px of the flame" form cannot hold for Soft and Warm glow: the level-2 halo reaches 21 to 25 game px;
    - all FBOs complete and the console empty.
 
    Until then it is a manual item in plan 5.5, plus a 375 px phone check at dpr 3.
@@ -719,7 +894,7 @@ last_ember_a__today__L100__s4__fx            max   1  mean 0.0001  >2: 0.000%  e
 ### 13.1 Not built or verified in this round
 
 Only the renderer was built: `display.js` (LUT, GLSL, passes), its CPU port and the tuning page. Everything below is specified but **not built and not verified**:
-- **Calm:** the slew, the halved bloom in the real app, and the rising-flash limiter (`u_gain` is not in the GLSL).
+- **Calm:** the slew, the halved bloom in the real app, and the rising-flash limiter (`u_gain` is in `display.js`, not in the 4.3 GLSL).
 - The automatic quality ladder and redraw-on-change.
 - **The whole Canvas2D path** (section 5) and its CSS grid overlay.
 - **Every core change:** `backlight` and `light` natives, `ec_display`, `ec_light_plane`, `console_run --dump-lit`, the charge and lifecycle rules, and `light()` latching at the 4 store sites.
