@@ -189,7 +189,7 @@ section('lexer: incremental == full');
   const EDITS = Number(process.env.IDE_FUZZ_EDITS) || 3000;
   fuzz('LAST EMBER', LAST, EDITS, 101);
   fuzz('LAST EMBER with an unterminated /* on its own line 5', LAST, EDITS, 102, (t) => { const l = t.split('\n'); l.splice(4, 0, '/* open'); const o = l.join('\n'); check(fullLex(o).unterm === 4, 'fuzz setup 102 really has an unterminated /* at line index 4'); return o; });
-  fuzz('LAST EMBER with an unterminated /* on its own line 5 and an unterminated r""" on its own line 301 (below the last sprite)', LAST, EDITS, 103, (t) => { const l = t.split('\n'); l.splice(4, 0, '/* open'); l.splice(300, 0, 'r"""open'); const o = l.join('\n'); const f = fullLex(o); check(f.unterm === 4 && f.untermCloser === '*/' && f.utl.length === 2 && f.utk[1] === '"""', 'fuzz setup 103 really has two unterminated openers'); return o; });
+  fuzz('LAST EMBER with an unterminated /* on its own line 5 and an unterminated r""" on its own line 301, or below the last raw string when a cart has tunes there (below the last sprite)', LAST, EDITS, 103, (t) => { const l = t.split('\n'); l.splice(4, 0, '/* open'); let at = 300; for (let i = l.length - 1; i > at; i--) { if (l[i].indexOf('"""') >= 0) { at = i + 1; break; } } l.splice(at, 0, 'r"""open'); const o = l.join('\n'); const f = fullLex(o); check(f.unterm === 4 && f.untermCloser === '*/' && f.utl.length === 2 && f.utk[1] === '"""', 'fuzz setup 103 really has two unterminated openers'); return o; });
   fuzz('HELLO', HELLO, EDITS, 104);
   if (HOME) fuzz('HOMEFIRE', HOME, EDITS, 105); else console.log('   (homefire.ember is not in console/carts yet: its fuzz is skipped)');
   fuzz('stand-in', BIG, EDITS, 106);

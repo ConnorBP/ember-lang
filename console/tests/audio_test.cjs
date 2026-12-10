@@ -149,6 +149,12 @@ const PIN_GAMES = {
   std: '254cc43b:2568',
   home: '0ad31ea5:635'
 };
+// pinned by the game commits (G1: LAST EMBER; G2 adds HOMEFIRE): the whole window of the same runs with the music in, K = 1, 2, 4
+const PIN_GAME_MUSIC = {
+  'std@1': '44de3da3:12980',
+  'std@2': 'e69356a0:12980',
+  'std@4': '355988d3:12980'
+};
 // probe F of the synth design: node-call lines of the unchanged audio.js for the presets at K = 1, and the steals
 // over the 22 tunes (music alone) at K = 1, 2 and 4
 // pinned at M6: the presets with option A on (even tick timing), `<hash>:<node calls>`
@@ -326,6 +332,34 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
   return S;
 }
 
+// the same runs with the music in (section 5): the whole window [0, ec_audio_count()) of every tick, each record's class (the cart's,
+// then the music's) known, K ticks per drain
+async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
+  const M = await require(modulePath)();
+  const bytes = enc.encode(M.UTF8ToString(M._ec_cart_src_ptr(cartIndex), M._ec_cart_src_len(cartIndex)));
+  { const p = M._ec_saves() >> 2; const n = M._ec_save_count(); for (let i = 0; i < n; i++) M.HEAP32[p + i] = 0; M._ec_saves_dirty(); }
+  M._ec_set_limits(1000000, 10000000, 256);
+  M._ec_set_seed(0xC0FFEE);
+  const sp = M._ec_src_buffer(bytes.length);
+  M.HEAPU8.set(bytes, sp);
+  const rc = M._ec_load(bytes.length, 1);
+  if (rc !== 0) throw new Error('cart ' + cartIndex + ' did not load (rc ' + rc + ')');
+  if (saves) M._ec_saves_dirty();
+  const S = session(K, true);
+  const drainNow = (t) => {
+    const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count(), c = Math.min(M._ec_audio_music(), n);
+    S.drain(t, M.HEAP32.slice(p, p + n * 5), 'C'.repeat(c) + 'M'.repeat(n - c));
+  };
+  drainNow(0);                              // the @entry window, at time 0
+  for (let t = 1; t <= ticks; t++) {
+    const rc2 = M._ec_tick(mask[t]);
+    if (saves) M._ec_saves_dirty();
+    if (rc2 !== 0) throw new Error('cart ' + cartIndex + ': tick ' + t + ' returned ' + rc2);
+    drainNow(t);
+  }
+  return S;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 (async function main() {
   const kit = loadKit();
@@ -401,6 +435,29 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
       parts.push(key + ' ' + S.played + ' records, ' + S.env.lines + ' node calls, steals ' + S.steals());
     }
     return parts.join('; ');
+  });
+
+  await section('game_music', async () => {
+    // section 5 (MK 5.4): each game with its music, the whole window [0, ec_audio_count()) of the same runs, K = 1, 2 and 4. The steal
+    // table is printed; no cart voice may be killed by a music start (the local V gate replays the long scene scripts)
+    if (!fs.existsSync(modulePath)) throw new Error('the module ' + modulePath + ' does not exist');
+    const runs = [['std', 0, 3600, stdScript(), false]];
+    const parts = [];
+    for (const [key, idx, ticks, mask, sv] of runs) {
+      for (const K of KS) {
+        const S = await gameRunWhole(modulePath, idx, ticks, mask, sv, K);
+        const k = key + '@' + K;
+        got.gameMusic = got.gameMusic || {};
+        got.gameMusic[k] = pin(S);
+        console.log('     ' + k + ': ' + S.played + ' records, max sounding ' + S.maxSounding + ', steals ' + stealLine(S.tab));
+        if (printPins) { console.log(k + ': ' + got.gameMusic[k]); continue; }
+        assert(PIN_GAME_MUSIC[k] !== undefined, k + ' is not pinned');
+        assert(got.gameMusic[k] === PIN_GAME_MUSIC[k], k + ' node calls ' + got.gameMusic[k] + ' want ' + PIN_GAME_MUSIC[k]);
+        assert(S.tab['C<-M'].all === 0, k + ': ' + S.tab['C<-M'].all + ' cart voices were killed by a music start');
+        if (K === 1) parts.push(key + ' ' + S.played + ' records, ' + S.env.lines + ' node calls');
+      }
+    }
+    return parts.join('; ') + '; 3 hashes per game';
   });
 
   await section('silent', () => {

@@ -66,6 +66,19 @@ function withMusic(src, text, mute) {
   const t = mute ? 'tunx' + text.slice(4) : text;
   return src.slice(0, at + KEY.length) + '    music(' + lit(t) + ');\n' + src.slice(at + KEY.length);
 }
+// A cart that carries its own music (LAST EMBER from G1, HOMEFIRE from G2) is measured as shipped: its muted copy has every
+// `music(r"""tune ` made `music(r"""tunx ` (same length and charges, never plays) and its bare copy has the tune blocks, the
+// tune calls and the music native calls removed. A cart without tune blocks gets Hearth in @entry as before (withMusic).
+const ownMusic = (src) => src.indexOf('// @tune ') >= 0;
+const mutedOf = (src) => src.split('music(r"""tune ').join('music(r"""tunx ');
+function bareOf(src) {
+  for (let b = src.indexOf('// @tune '); b >= 0; b = src.indexOf('// @tune ')) {
+    const e = src.indexOf(' end\n', b);
+    if (e < 0) throw new Error('a tune block has no end line');
+    src = src.slice(0, b) + src.slice(e + 5);
+  }
+  return src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+}
 const upCeil = (x) => Math.ceil(x * 1000 - 1e-9) / 1000;
 const load1 = () => os.loadavg()[0].toFixed(1);
 
@@ -125,7 +138,8 @@ async function bench(modulePath) {
   const row = GAME_ROWS[kind];
   for (const [name, idx, mask, n] of games) {
     const src = cartSrc(idx);
-    const musicSrc = withMusic(src, hearth, false), mutedSrc = withMusic(src, hearth, true);
+    const own = ownMusic(src);
+    const musicSrc = own ? src : withMusic(src, hearth, false), mutedSrc = own ? mutedOf(src) : withMusic(src, hearth, true);
     let mus = null, mut = null;
     for (let i = 0; i < 3; i++) {
       const a = runCart(mutedSrc, mask, n); if (mut === null || a.mean < mut.mean) mut = a;
@@ -133,7 +147,7 @@ async function bench(modulePath) {
     }
     const delta = mus.mean - mut.mean;
     deltas[name] = delta;
-    say(label + ' case d ' + name + ' muted ' + mut.mean.toFixed(4) + ' ms per tick, with Hearth ' + mus.mean.toFixed(4) + ' (delta ' + delta.toFixed(4) + ', worst tick ' + mus.worst.toFixed(2) + ' ms); CART2 row mean <= ' + row.mean + (row.worst ? ', worst <= ' + row.worst : ''));
+    say(label + ' case d ' + name + ' muted ' + mut.mean.toFixed(4) + ' ms per tick, with ' + (own ? 'its own music' : 'Hearth') + ' ' + mus.mean.toFixed(4) + ' (delta ' + delta.toFixed(4) + ', worst tick ' + mus.worst.toFixed(2) + ' ms); CART2 row mean <= ' + row.mean + (row.worst ? ', worst <= ' + row.worst : ''));
     if (mus.mean > row.mean) { say('WARNING: ' + name + ' with music is over the CART2 2.12 mean row (' + row.mean + ' ms)'); bad++; }
     if (row.worst && mus.worst > row.worst) { say('WARNING: ' + name + ' worst tick over ' + row.worst + ' ms'); bad++; }
   }
@@ -141,7 +155,8 @@ async function bench(modulePath) {
   // e: load times of HOMEFIRE as shipped and with Hearth
   const home = cartSrc(2);
   const loads = {};
-  for (const [what, src] of [['as shipped', home], ['with Hearth', withMusic(home, hearth, false)]]) {
+  const homeOwn = ownMusic(home);   // from G2 the shipped cart is the with-music side and its bare copy is the baseline
+  for (const [what, src] of [['as shipped', homeOwn ? bareOf(home) : home], ['with Hearth', homeOwn ? home : withMusic(home, hearth, false)]]) {
     let cold = Infinity, hot = Infinity;
     for (let i = 0; i < 5; i++) {
       fresh();
@@ -149,7 +164,7 @@ async function bench(modulePath) {
       ticks(homeScript(), 30);
       a = process.hrtime.bigint(); load(src, 0); hot = Math.min(hot, Number(process.hrtime.bigint() - a) / 1e6);
     }
-    say(label + ' case e HOMEFIRE ' + what + ': FORCE_COLD ' + cold.toFixed(1) + ' ms, identical hot swap ' + hot.toFixed(1) + ' ms (limit ' + row.load + ' ms each)');
+    say(label + ' case e HOMEFIRE ' + (homeOwn ? (what === 'as shipped' ? 'bare (no music)' : 'with its own music') : what) + ': FORCE_COLD ' + cold.toFixed(1) + ' ms, identical hot swap ' + hot.toFixed(1) + ' ms (limit ' + row.load + ' ms each)');
     loads[what] = { cold, hot };
   }
   // The CART2 2.12 load rows gate the with-Hearth loads, but only when the as-shipped loads meet the row on this machine

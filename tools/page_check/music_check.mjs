@@ -40,7 +40,8 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
 
-const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
+const GAMES = process.argv.includes('--games');                       // the games mode (MK 5.5): the shipped games with their music, in the real page
+const root = path.resolve(process.argv.slice(2).filter((a) => !a.startsWith('--'))[0] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
 const PORT = +(process.env.PORT || 9561), DBG = +(process.env.DBG || 9563);
 const shots = path.join(OUT, 'shots');
@@ -77,6 +78,25 @@ const PRESET_EVENTS = ['2fb99783', 'f36837b9', '9dc441b0', '4dd4b3a7', 'e6f4880c
 // added to every new document: records audio.play calls (and swallows them), records the clipboard text, and gives the wrapper below
 // a place to log the per-tick audio counts. window.EP is a property the page assigns many times (EP = EP || {}); the accessor
 // lets this script wrap EP.Audio.create the moment audio.js defines it.
+// The shipped games carry music of their own (from G1). The panel checks below insert a tune into a cart with no music (MK 2.8 case 2),
+// listen for the audition alone and expect "No tunes" in HOMEFIRE, so each game with music is opened from its bare copy (the tune
+// blocks, the tune calls and the music native calls removed), seeded as its draft before the page loads. The games' own music is
+// checked by --games, from the shipped carts.
+function bareCart(src) {
+  for (let b = src.indexOf('// @tune '); b >= 0; b = src.indexOf('// @tune ')) {
+    const e = src.indexOf(' end\n', b);
+    if (e < 0) throw new Error('a tune block has no end line');
+    src = src.slice(0, b) + src.slice(e + 5);
+  }
+  return src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+}
+async function seedBareDrafts(ev) {
+  for (const id of ['last_ember', 'homefire']) {
+    const src = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8');
+    if (src.includes('// @tune ')) await ev(`localStorage.setItem('ember-pocket:v1:draft:${id}', ${JSON.stringify(bareCart(src))})`);
+  }
+}
+
 const STUB = `(function () {
   window.__plays = []; window.__copied = null; window.__ac = [];
   var real = null, hooked = false;
@@ -157,6 +177,7 @@ async function runModule(tag, hash, first, q) {
   const bootPage = async (extraUrl) => {
     await g.nav(URL0 + '?first=1');
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
+    await seedBareDrafts(ev);
     await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + (extraUrl || '') + q + hash);
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     await sleep(500);
@@ -683,6 +704,119 @@ async function runModule(tag, hash, first, q) {
   } catch (e) {
     check(false, T('threw ' + (e && e.message)));
   } finally { g.close(); await stopShell(); }
+}
+
+// ---- games mode (--games; MK 5.5, gate Pg) ---------------------------------------------------------------------------------------------
+// For each shipped game that carries its own music (a tune block in console/carts/<id>.ember), on both modules: pick it in the cart
+// picker, press START and see music records reach the stubbed audio.play; Run/Pause and a cart switch stop and restart the music; LAST
+// EMBER's in-game pause does what the user picked (U3: music_pause(1) on pause, music_pause(0) on resume, so no music records between two
+// START presses). The first music records after a cart switch back equal those of the first boot (the game starts its own tune again).
+// A music record is a record at or above ec_audio_music() in the window the page drains; the recorder below logs that split per drain.
+const GAME_LIST = [['last_ember', 'LAST EMBER'], ['homefire', 'HOMEFIRE']].filter(([id]) => fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8').includes('// @tune '));
+async function runGames(tag, hash) {
+  const g = await launch(path.join(OUT, '.profile'), DBG);
+  const T = (x) => tag + ': ' + x;
+  const ev = (e) => g.ev(e);
+  const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
+  const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+  const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
+  const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
+  const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
+  const clickSel = async (sel) => {
+    const r = await evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+    if (!r) throw new Error('no element ' + sel);
+    await mouse('mouseMoved', r.cx, r.cy); await mouse('mousePressed', r.cx, r.cy); await mouse('mouseReleased', r.cx, r.cy); await sleep(80);
+  };
+  const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await sleep(300); };
+  // the recorder: the split of every drain, [records, ec_audio_music(), tick units]; music records are those from the split on
+  const installRecorder = () => ev(`(function () { const M = EP.App.M; if (M.__wrapped) return; const oc = M._ec_audio_count; M._ec_audio_count = function () { const c = oc(); const m = M._ec_audio_music ? M._ec_audio_music() : -1; window.__ac.push([c, m, M._ec_stat(1)]); if (m >= 0 && m < c && M._ec_stat(0) === 1) { const p = M._ec_audio_ptr() >> 2; window.__f1 = Array.prototype.slice.call(M.HEAP32.subarray(p + m * 5, p + c * 5)); } if (window.__ac.length > 6000) window.__ac.splice(0, 3000); return c; }; M.__wrapped = 1; })()`);
+  const resetRecorders = () => ev('window.__plays = []; window.__ac = []; window.__f1 = null');
+  const musicDrains = () => ev('window.__ac.filter(function (x) { return x[1] >= 0 && x[1] < x[0]; }).length');
+  const press = async (k) => { await ev('document.activeElement && document.activeElement.blur && document.activeElement.blur()'); await g.key(k, 100); };
+  const bootPage = async (id) => {
+    await g.nav(URL0 + '?first=1');
+    await ev(`localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: ${JSON.stringify(id)}, screen: 'soft', floor: 0 }))`);
+    await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + hash);
+    const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+    await sleep(500);
+    return ok;
+  };
+  try {
+    await g.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
+    for (const [id, title] of GAME_LIST) {
+      const other = id === 'last_ember' ? 'hello' : 'last_ember';
+      await sect(id, async () => {
+        // 1. boot on the other cart, pick the game in the picker; music records reach audio.play within 2 s, and after START as well
+        check(await bootPage(other), T(title + ': the page boots on ' + other + ' (load ' + load() + ')'));
+        check(await ev('typeof EP.App.M._ec_audio_music === "function" && !!window.__plays && Array.isArray(window.__ac)'), T(title + ': the module exports ec_audio_music and the audio stub is installed'));
+        await installRecorder();
+        await resetRecorders();
+        await pickCart(id);
+        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000) && (await ev('window.__plays.length')) > 0, T(title + ': picked in the cart picker, music records reach audio.play within 2 s (title)'));
+        const bootF1 = await evj('window.__f1');
+        await clickSel('#screen');                                  // focus out of the editor, so the keys play
+        await resetRecorders();
+        await press('start');
+        const started = await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000);
+        const st = await evj('EP.App.state');
+        check(started && !st.trapped && st.errCount === 0, T(title + ': after START music records reach audio.play within 2 s (' + await musicDrains() + ' drains with music), no trap, no errors'));
+        // 2. LAST EMBER's in-game pause, as picked in U3 (music_pause(1) / music_pause(0) with the game)
+        if (id === 'last_ember') {
+          await sleep(400);
+          await resetRecorders();
+          await press('start');                                              // pause
+          await sleep(300);
+          await resetRecorders();
+          await sleep(1500);
+          const paused = await musicDrains(), carts = await ev('window.__ac.length');
+          check(carts > 30 && paused === 0, T(title + ': in-game pause (START): no music record in 1.5 s while paused (' + paused + ' of ' + carts + ' drains)'));
+          await press('start');                                              // resume
+          check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000), T(title + ': the second START resumes the game and the music records come back within 2 s'));
+        }
+        // 3. Run/Pause: no records while paused, music again after Run
+        await clickSel('#btnRun');
+        await wait('EP.App.state.paused === true', 2000);
+        await sleep(300);
+        await resetRecorders();
+        await sleep(1000);
+        check((await ev('window.__plays.length')) === 0, T(title + ': Run/Pause: no audio.play record while the console is paused'));
+        await clickSel('#btnRun');
+        await wait('EP.App.state.paused === false', 2000);
+        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 3000), T(title + ': Run after Pause: music records again within 3 s'));
+        // 4. a cart switch away and back: no music from the other cart, the game starts its own tune again from its first step
+        await pickCart(other);
+        await resetRecorders();
+        await sleep(1200);
+        const otherMusic = await musicDrains();
+        check(otherMusic === 0, T(title + ': after a switch to ' + other + ' no music record arrives (' + otherMusic + ')'));
+        await resetRecorders();
+        await pickCart(id);
+        check(await wait('window.__ac.some(function (x) { return x[1] >= 0 && x[1] < x[0]; })', 2000), T(title + ': after the switch back the game\'s music records come within 2 s'));
+        const backF1 = await evj('window.__f1');
+        check(Array.isArray(bootF1) && bootF1.length >= 5 && JSON.stringify(backF1) === JSON.stringify(bootF1), T(title + ': the tune restarts from its first step after the switch (the music records of frame 1: ' + (bootF1 ? bootF1.length / 5 : 0) + ' at the first pick, ' + (backF1 ? backF1.length / 5 : 0) + ' after the switch back, equal)'));
+        // 5. ten seconds of play (a hot cart runs through its scenes), no console errors
+        await press('start');
+        await sleep(10000);
+        const st2 = await evj('EP.App.state');
+        check(st2.errCount === 0 && !st2.trapped && (await ev('window.__plays.length')) > 0, T(title + ': ten more seconds: ' + (await ev('window.__plays.length')) + ' audio.play calls, errors ' + st2.errCount + ', trapped ' + st2.trapped));
+        const e = errs();
+        check(e.length === 0, T(title + ': no console errors or exceptions' + (e.length ? ': ' + e[0] : '')));
+      });
+    }
+  } catch (e) {
+    check(false, T('threw ' + (e && e.message)));
+  } finally { g.close(); await stopShell(); }
+}
+if (GAMES) {
+  await stopShell();
+  console.log('music_check --games: load ' + load() + ', games with music: ' + (GAME_LIST.map((x) => x[1]).join(', ') || 'none'));
+  check(GAME_LIST.length >= 1, 'at least one shipped game carries its own music');
+  await runGames('wasm EH', '');
+  if (!process.env.ONLYEH) await runGames('wasm2js', '#js');
+  console.log('music_check --games: ' + checks + ' checks, ' + fails + ' failed, load ' + load());
+  srv.close();
+  console.log(fails ? 'music_check --games: FAIL' : 'music_check --games: PASS');
+  process.exit(fails ? 1 : 0);
 }
 
 await stopShell();

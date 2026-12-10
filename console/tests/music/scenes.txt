@@ -1,0 +1,10 @@
+# Scene scripts for the voice gate (plan_PHASE2 section 5): what each script reaches, measured with console_run --watch.
+# One line per script: kind | cart | --input | --ticks | variables watched | what it reaches | transitions (a tick and the values from it on)
+# Music never changes a game's behaviour, so these stay valid with the music in. The V gate replays each line:
+#   console_run console/carts/<cart>.ember --input <input> --ticks <ticks> --quiet --audio <dump> --watch <vars> --watch-every 10
+# and then audio_test.cjs --voices <dumps>. If a cart edit moves a transition, find the dream tap again (one tap of mask 1 at
+# ticks 10450 to 10580 in steps of 10, the first that shows g_panel=10) and update the line.
+gate | last_ember | std | 3600 | g_mode,g_paused | title, play, game over twice, play again | t1 g_mode=0,g_paused=0 t30 g_mode=1,g_paused=0 t642 g_mode=2,g_paused=0 t700 g_mode=1,g_paused=0 t1541 g_mode=2,g_paused=0 t2400 g_mode=1,g_paused=0 t2901 g_mode=2,g_paused=0 t2950 g_mode=1,g_paused=0 t3352 g_mode=2,g_paused=0 t3400 g_mode=1,g_paused=0
+gate | last_ember | 30:64,31:0,200:64,201:0,320:64,321:0 | 600 | g_mode,g_paused | in-game pause, then game over | t1 g_mode=0,g_paused=0 t30 g_mode=1,g_paused=0 t200 g_mode=1,g_paused=1 t320 g_mode=1,g_paused=0 t474 g_mode=2,g_paused=0
+gate | homefire | home | 1300 | g_mode,g_night,g_panel | title, day, design mode | t1 g_mode=0,g_night=0,g_panel=0 t30 g_mode=1,g_night=0,g_panel=0 t90 g_mode=1,g_night=0,g_panel=1 t100 g_mode=1,g_night=0,g_panel=0 t117 g_mode=1,g_night=0,g_panel=4 t640 g_mode=1,g_night=0,g_panel=0 t700 g_mode=2,g_night=0,g_panel=0 t720 g_mode=2,g_night=0,g_panel=2 t740 g_mode=2,g_night=0,g_panel=0 t840 g_mode=1,g_night=0,g_panel=0
+gate | homefire | 30:64,31:0,10500:1,10501:0 | 13000 | g_mode,g_night,g_panel | dusk, night, the dream panel, dawn | t1 g_mode=0,g_night=0,g_panel=0 t30 g_mode=1,g_night=0,g_panel=0 t7950 g_mode=1,g_night=1,g_panel=0 t8670 g_mode=1,g_night=2,g_panel=0 t10650 g_mode=1,g_night=2,g_panel=10 t11322 g_mode=1,g_night=2,g_panel=0 t12806 g_mode=1,g_night=1,g_panel=0

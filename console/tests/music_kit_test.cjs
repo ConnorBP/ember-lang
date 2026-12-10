@@ -668,7 +668,13 @@ section('insert', () => {
   for (const cart of ['homefire', 'last_ember']) {
     const f = path.join(REPO, 'console', 'carts', cart + '.ember');
     if (!fs.existsSync(f)) throw new Error(f + ' is missing');
-    const src = fs.readFileSync(f, 'utf8');
+    let src = fs.readFileSync(f, 'utf8');
+    if (M.findBlocks(src).length) {                    // a cart with music of its own (G1, G2): the insert is tested on its bare copy
+      r = plan(src, 0, T, START);
+      assert(r.ok && r.kase === 3 && r.msg === UNSAFE, cart + ': with its own music the insert takes case 3 and says so: ' + JSON.stringify({ ok: r.ok, kase: r.kase, msg: r.msg }));
+      for (const b of M.findBlocks(src).slice().reverse()) src = src.slice(0, b.start) + src.slice(b.end);
+      src = src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+    }
     r = plan(src, 0, T, START);
     assert(r.ok && r.kase === 2, cart + ': ' + JSON.stringify({ ok: r.ok, kase: r.kase, msg: r.msg }));
     const out = apply(src, r);
@@ -1448,16 +1454,32 @@ async function moduleSections(modPath) {
       for (let t = 100; t <= ticks; t += 50) set(t, t + 12, [16, 32, 16, 128, 8, 16][Math.trunc(t / 50) % 6]);
       return m;
     };
+    // "tick:mask,..." as console_run --input takes it: a mask holds from its tick until the next entry
+    const scriptMask = (spec, ticks) => {
+      const m = new Array(ticks + 1).fill(0), ents = spec.split(',').map((x) => x.split(':').map(Number));
+      for (let k = 0; k < ents.length; k++) { const to = k + 1 < ents.length ? ents[k + 1][0] - 1 : ticks; for (let t = ents[k][0]; t <= to && t <= ticks; t++) m[t] = ents[k][1]; }
+      return m;
+    };
+    // the shipped games that carry their own music: scripts that reach the title, play, a pause, game over and a restart (G1), and the
+    // day, a jingle, design mode (G2); the longer scene scripts of plan_PHASE2 section 5 run in the local V gate
+    const GAME_SCRIPT = { last_ember: '30:64,31:0,200:64,201:0,320:64,321:0,700:16,701:0' };
     const TICKS = 1300;
     for (let i = 0; i < n; i++) {
       const name = R.cartName(i), src = R.cartSrc(i);
       const plan = M.planInsert(src, 0, hearth, { start: true, sym: EPX.Sym.index(src) });
       assert(plan.ok, name + ': planInsert refused: ' + plan.msg);
-      // before G1 no shipped cart starts music itself, so MK 5.2 case 2 (block, call in @entry, call in @on_reload) runs on the real carts.
-      // TODO(G1): from G1 on a shipped cart carries its own music and takes case 3; give this section its second branch then.
-      assert(plan.kase === 2, name + ': planInsert took case ' + plan.kase + ', want 2 (' + plan.msg + ')');
-      assert(/^[ \t]*tune_town\(\);/m.test(apply(src, plan)), name + ': case 2 inserted no tune_town(); call');
-      const music = apply(src, plan);
+      // MK 5.2: a cart with no music of its own takes case 2 (block, call in @entry, call in @on_reload), and the music copy is that insert.
+      // A cart that carries its own music (LAST EMBER from G1, HOMEFIRE from G2) takes case 3 (the block only, the cart already starts its
+      // own music) and is its own music copy.
+      const hasOwn = M.findBlocks(src).length > 0;
+      if (hasOwn) {
+        assert(plan.kase === 3 && /^This cart already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
+        assert(!/^[ \t]*tune_town\(\);/m.test(apply(src, plan)), name + ': case 3 inserted a tune_town(); call');
+      } else {
+        assert(plan.kase === 2, name + ': planInsert took case ' + plan.kase + ', want 2 (' + plan.msg + ')');
+        assert(/^[ \t]*tune_town\(\);/m.test(apply(src, plan)), name + ': case 2 inserted no tune_town(); call');
+      }
+      const music = hasOwn ? src : apply(src, plan);
       const blocks = M.findBlocks(music);
       assert(blocks.length >= 1, name + ': the music copy holds no tune block');
       let muted = music, count = 0;
@@ -1466,32 +1488,76 @@ async function moduleSections(modPath) {
       // bare: the tune blocks, the tune_<name>(); statements and the music-native call statements removed
       let bare = music;
       for (const b of M.findBlocks(bare).slice().reverse()) bare = bare.slice(0, b.start) + bare.slice(b.end);
-      bare = bare.replace(/^[ \t]*tune_[a-z][a-z0-9_]*\(\);[ \t]*\n/gm, '').replace(/^[ \t]*music_(stop|pause|volume|duck)\([^)]*\);[ \t]*\n/gm, '');
-      const toks = EPX.Sym.index(src).toks || [];
+      bare = bare.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
+      assert(!/\btune_[a-z]|\bmusic_(?:stop|pause|volume|duck)\(|\bmusic\(/.test(bare.replace(/\/\/[^\n]*/g, '')), name + ': the bare copy still holds a tune call or a music native');
+      // the comparison is valid only if the cart never branches on music() or music_pos(): no music_pos token, and music( only inside a tune block
+      const toks = EPX.Sym.index(music).toks || [];
       assert(toks.length > 0, name + ': the symbol index holds no tokens');
-      assert(!toks.some((t) => t.k === 'id' && (t.t === 'music_pos' || t.t === 'music')), name + ': the shipped cart reads music_pos() or calls music() itself');
+      assert(!toks.some((t) => t.k === 'id' && t.t === 'music_pos'), name + ': the cart reads music_pos()');
+      for (const t of toks) {
+        if (t.k !== 'id' || t.t !== 'music') continue;
+        const bl = blocks.find((b) => t.s >= b.start && t.e <= b.end);
+        assert(bl && /^\s*\(\s*r"""tune /.test(music.slice(t.e, t.e + 40)) && /(^|\n)\s*$/.test(music.slice(bl.start, t.s).split('\n').pop() || '') , name + ': music( outside a tune block, or not as a statement, at ' + t.s);
+      }
+      // the traced copy: every music call also writes a log line, so the lifecycle model can be fed the calls the cart really made
+      let traced = music;
+      traced = traced.replace(/\btune_([a-z][a-z0-9_]*)\(\);/g, (m0, n1) => m0 + ' trace("M tune ' + n1 + '");');
+      traced = traced.replace(/\bmusic_stop\(\);/g, (m0) => m0 + ' trace("M stop");');
+      traced = traced.replace(/\bmusic_pause\(([0-9]+)\);/g, (m0, a) => m0 + ' trace("M pause ' + a + '");');
+      traced = traced.replace(/\bmusic_duck\(((?:[^()]|\([^()]*\))*)\);/g, (m0, a) => 'trace("M duck"); tracen(' + a + '); ' + m0);
+      const tuneText = {};
+      for (const b of blocks) { const mt = /music\(r"""([\s\S]*?)"""\)/.exec(music.slice(b.start, b.end)); assert(mt, name + ': block ' + b.name + ' has no music call'); tuneText[b.name] = mt[1]; }
       const run = (text, inputs) => {
         R.fresh();
         const lr = R.load(text, 1);
         assert(lr.rc === 0 && lr.diag.length === 0, name + ': load rc ' + lr.rc + ' ' + JSON.stringify(lr.diag.slice(0, 3)));
         const e13 = M2._ec_stat(13), units = [], fbs = [], cartRecs = [], musicRecs = [], ids = [];
-        const logs = R.takeLog();
+        const logs = R.takeLog(), tl = { 0: logs.slice() }, all = logs.slice();
         for (let t = 1; t <= TICKS; t++) {
           const rc = M2._ec_tick(inputs ? inputs[t] : 0);
           assert(rc === 0, name + ': trap at tick ' + t + ' ' + JSON.stringify(R.diagNow().filter((x) => x.kind === 'trap')));
           const a = R.audio();
           units.push(M2._ec_stat(1)); fbs.push(M2._ec_stat(3)); cartRecs.push(a.cart); musicRecs.push(a.music);
+          const l = R.takeLog();
+          if (l.length) { tl[t] = l; for (const x of l) all.push(x); }
         }
-        return { e13, units, fbs, cartRecs, musicRecs, logs: logs.concat(R.takeLog()) };
+        return { e13, units, fbs, cartRecs, musicRecs, logs: all, tl };
       };
       const sim = M.simulate(hearth, TICKS), byTick = {};
       for (const r of sim) byTick[r.t] = r.ev.map((e) => e.slice(0, 5).join(','));
-      const passes = [['scripted input', scripted(TICKS)]].concat(fallback ? [] : [['no input', null]]);
+      // a cart with its own music is driven through its scenes (the title, play, a pause, game over, a restart): the games' own scripts
+      const passes = [['scripted input', hasOwn && GAME_SCRIPT[name] ? scriptMask(GAME_SCRIPT[name], TICKS) : scripted(TICKS)]].concat(fallback ? [] : [['no input', null]]);
+      // the lifecycle model fed with the calls the traced copy logged on each tick (the natives of a tick run first, then the sequencer)
+      const modelStream = (tr) => {
+        const model = MODEL.createModel(M), out = [];
+        const feed = (lines) => {
+          for (let i = 0; i < lines.length; i++) {
+            const l = lines[i]; let mm;
+            if ((mm = /^M tune (\S+)$/.exec(l))) { assert(tuneText[mm[1]] !== undefined, name + ': a call of tune ' + mm[1] + ', which has no block'); model.music(tuneText[mm[1]]); }
+            else if (l === 'M stop') model.stop();
+            else if ((mm = /^M pause (\d+)$/.exec(l))) model.pause(+mm[1]);
+            else if (l === 'M duck') { assert(/^\d+$/.test(lines[i + 1] || ''), name + ': the duck line is followed by ' + JSON.stringify(lines[i + 1])); model.duck(+lines[++i]); }
+          }
+        };
+        feed(tr.tl[0] || []);
+        for (let t = 1; t <= TICKS; t++) { feed(tr.tl[t] || []); out.push(model.tick(t).map((e) => e.slice(0, 5).join(',')).join('|')); }
+        return out;
+      };
+      const kinds = {};
       let own = 0;
       for (const [pn, inputs] of passes) {
         const mu = run(music, inputs), mt = run(muted, inputs), br = run(bare, inputs);
-        eq(mt.logs.filter((l) => l.startsWith('music: ')), blocks.length ? Array(mt.logs.filter((l) => l.startsWith('music: ')).length).fill("music: line 1: the first line must start with 'tune <name>'") : [], name + ' (' + pn + '): the muted copy logs only the line-1 rejection');
-        assert(mt.logs.filter((l) => l.startsWith('music: ')).length === blocks.length, name + ' (' + pn + '): the muted copy logged ' + mt.logs.filter((l) => l.startsWith('music: ')).length + ' lines, want one per tune text (' + blocks.length + ')');
+        let wantStream = null;
+        const called = new Set();                                      // the tunes the run called; each muted text logs its rejection once (the ring)
+        if (hasOwn) {
+          const tr = run(traced, inputs);
+          wantStream = modelStream(tr);
+          for (let t = 0; t < TICKS; t++) if (tr.cartRecs[t].join('|') !== mu.cartRecs[t].join('|') || tr.musicRecs[t].join('|') !== mu.musicRecs[t].join('|')) throw new Error(name + ' (' + pn + '): the traced copy differs from the cart at tick ' + (t + 1));
+          for (const l of tr.logs) { const m1 = /^M (tune|stop|pause|duck)\b/.exec(l); if (m1) kinds[m1[1]] = (kinds[m1[1]] || 0) + 1; const m2 = /^M tune (\S+)$/.exec(l); if (m2) called.add(m2[1]); }
+        }
+        const expectLines = hasOwn ? called.size : blocks.length;
+        eq(mt.logs.filter((l) => l.startsWith('music: ')), expectLines ? Array(mt.logs.filter((l) => l.startsWith('music: ')).length).fill("music: line 1: the first line must start with 'tune <name>'") : [], name + ' (' + pn + '): the muted copy logs only the line-1 rejection');
+        assert(mt.logs.filter((l) => l.startsWith('music: ')).length === expectLines, name + ' (' + pn + '): the muted copy logged ' + mt.logs.filter((l) => l.startsWith('music: ')).length + ' lines, want one per tune text the run called (' + expectLines + ')');
         assert(mu.logs.filter((l) => l.startsWith('music: ')).length === 0, name + ' (' + pn + '): the music copy logged ' + JSON.stringify(mu.logs.slice(0, 2)));
         assert(mu.e13 === mt.e13, name + ' (' + pn + '): @entry units ' + mu.e13 + ' against the muted copy\'s ' + mt.e13);
         for (let t = 0; t < TICKS; t++) {
@@ -1499,12 +1565,12 @@ async function moduleSections(modPath) {
           if (mu.fbs[t] !== mt.fbs[t] || mu.fbs[t] !== br.fbs[t]) throw new Error(name + ' (' + pn + '): the framebuffer differs at tick ' + (t + 1));
           if (mu.cartRecs[t].join('|') !== mt.cartRecs[t].join('|') || mu.cartRecs[t].join('|') !== br.cartRecs[t].join('|')) throw new Error(name + ' (' + pn + '): the cart records differ at tick ' + (t + 1));
           if (mt.musicRecs[t].length || br.musicRecs[t].length) throw new Error(name + ' (' + pn + '): a copy without music made a music record at tick ' + (t + 1));
-          const want = (byTick[t + 1] || []).join('|'), got = mu.musicRecs[t].join('|');
+          const want = hasOwn ? wantStream[t] : (byTick[t + 1] || []).join('|'), got = mu.musicRecs[t].join('|');
           if (got !== want) throw new Error(name + ' (' + pn + '): tick ' + (t + 1) + ' music ' + got + ' against the model ' + want);
           own += mu.cartRecs[t].length;
         }
       }
-      notes.push(name + ' (' + 'case 2: block and calls inserted' + ', +' + (music.length - src.length) + ' bytes, ' + own + ' cart records)');
+      notes.push(name + ' (' + (hasOwn ? 'its own music, ' + blocks.length + ' tunes, calls ' + JSON.stringify(kinds) : 'case 2: block and calls inserted, +' + (music.length - src.length) + ' bytes') + ', ' + own + ' cart records)');
     }
     return '(' + notes.join('; ') + ')';
   });
