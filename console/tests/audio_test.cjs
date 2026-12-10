@@ -149,11 +149,14 @@ const PIN_GAMES = {
   std: '254cc43b:2568',
   home: '0ad31ea5:635'
 };
-// pinned by the game commits (G1: LAST EMBER; G2 adds HOMEFIRE): the whole window of the same runs with the music in, K = 1, 2, 4
+// pinned by the game commits (G1: LAST EMBER; G2: HOMEFIRE): the whole window of the same runs with the music in, K = 1, 2, 4
 const PIN_GAME_MUSIC = {
   'std@1': '44de3da3:12980',
   'std@2': 'e69356a0:12980',
-  'std@4': '355988d3:12980'
+  'std@4': '355988d3:12980',
+  'home@1': '41c86693:6989',
+  'home@2': 'a0f203f4:6995',
+  'home@4': '20ddfe74:6992'
 };
 // probe F of the synth design: node-call lines of the unchanged audio.js for the presets at K = 1, and the steals
 // over the 22 tunes (music alone) at K = 1, 2 and 4
@@ -441,7 +444,7 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
     // section 5 (MK 5.4): each game with its music, the whole window [0, ec_audio_count()) of the same runs, K = 1, 2 and 4. The steal
     // table is printed; no cart voice may be killed by a music start (the local V gate replays the long scene scripts)
     if (!fs.existsSync(modulePath)) throw new Error('the module ' + modulePath + ' does not exist');
-    const runs = [['std', 0, 3600, stdScript(), false]];
+    const runs = [['std', 0, 3600, stdScript(), false], ['home', 2, 1300, homeScript(), true]];
     const parts = [];
     for (const [key, idx, ticks, mask, sv] of runs) {
       for (const K of KS) {

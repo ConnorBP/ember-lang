@@ -2042,6 +2042,7 @@ fn minute_step() {
   g_min += 1;
   if (g_min >= 1440) { g_min = 0; g_day += 1; }
   g_night = phase_of(g_min);
+  if (g_night != g_mph) { music_phase(); }
   if (g_min % 60 == 0) { g_cheers = 0; save_game(); }
   needs_step();
   warn_check();
@@ -4049,6 +4050,7 @@ fn load_game() -> bool {
   load_items(w[..]);
   load_ext(true);
   g_night = phase_of(g_min);
+  music_phase();
   g_lday = letter_day();
   g_ev = ev_of(g_lday);
   g_trk = 0; g_chd = 0; g_sulk = need[2] <= 0 ? 1 : 0;
@@ -4420,7 +4422,7 @@ fn draw_design() {
 }
 // ---- jingles: a step sequencer (one note per 6 ticks) ----
 fn jingle(p: i64) {
-  if (sq_p < 0) { sq_p = p; sq_t = 0; return; }
+  if (sq_p < 0) { sq_p = p; sq_t = 0; music_duck(jing_ms(p)); return; }
   if (sq_qn < 3) { sq_q[sq_qn] = p; sq_qn += 1; }
 }
 
@@ -4432,6 +4434,7 @@ fn seq_tick() {
   if (sq_p < 0) {
     if (sq_qn == 0) { return; }
     sq_p = sq_q[0]; sq_q[0] = sq_q[1]; sq_q[1] = sq_q[2]; sq_qn -= 1; sq_t = 0;
+    music_duck(jing_ms(sq_p));
   }
   if (sq_t > 0) { sq_t -= 1; return; }
   let f: i64 = JING[sq_p];
@@ -5269,13 +5272,14 @@ fn start_game() {
   new_home();
   g_has_save = 0;
   g_mode = 1;
+  music_phase();
   save_game();
 }
 
 fn tick_title() {
   if (g_panel == 7) { confirm_input(); return; }
   if (btnp(BTN_A) || btnp(START)) {
-    if (g_has_save != 0) { g_mode = 1; w_state = g_coal != 0 ? 6 : 0; w_act = 0; if (g_coal != 0) { g_cx = w_tx; g_cy = w_ty; toast(5, FLAME, 0); } ev_news(); } else { start_game(); }
+    if (g_has_save != 0) { g_mode = 1; w_state = g_coal != 0 ? 6 : 0; w_act = 0; if (g_coal != 0) { g_cx = w_tx; g_cy = w_ty; toast(5, FLAME, 0); } ev_news(); music_phase(); } else { start_game(); }
     snd_ok();
     return;
   }
@@ -5292,6 +5296,62 @@ fn settle_house() {
   calc_mood();
 }
 
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// C ionian, 129 bpm, 8 bars, lead square vol 6. Call tune_title(); to play it.
+fn tune_title() {
+    music(r"""tune title tps 7 key C mode major lead square 6
+lead   4.344.5.7.997.4.|4.4.457.8.8.656.|5.455.6.7.997.5.|3.2.000.0.1.000.|4.344.5.7.997.4.|5.5.568.a.a.767.|4.344.5.6.886.4.|4.5.768.7.8.977.
+bass   r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.62
+chords 04530340
+    """);
+}
+// @tune title end
+
+// @tune day begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// F major pentatonic, 90 bpm, 4 bars, lead pulse vol 7. Call tune_day(); to play it.
+fn tune_day() {
+    music(r"""tune day tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
+    """);
+}
+// @tune day end
+
+// @tune night begin  gen=1 mood=wistful seed=1 rolls=0.0.0.0.0
+// D dorian, 90 bpm, 4 bars, lead pulse vol 6. Call tune_night(); to play it.
+fn tune_night() {
+    music(r"""tune night tps 10 key D mode dorian lead pulse 6
+lead   4...4...7.9.7...|5..6..8.a...7...|5...5...7.9.7...|3..2..0.1...0...
+bass   r.......f...r...|r.......f...r...|r.......f...r...|r.......f...f.t.
+arp    3...............|-...............|3...............|-...............
+drums  5...4..4..5.24..|5...5..4..5.24..|5...4..4..5.24..|5...5..4..5.2422
+chords 0356
+    """);
+}
+// @tune night end
+
+// music: the tune that belongs to the state (called where the state changes, and from @on_reload);
+// g_mph is the phase it last chose for, so minute_step only calls it when the phase changes
+global g_mph: i64 = -1;
+
+fn music_phase() {
+  g_mph = g_night;
+  if (g_mode == 0) { tune_title(); return; }
+  if (g_night == 2) { tune_night(); } else { tune_day(); }
+}
+
+// the length in ms of the jingle that starts at JING[p] (6 ticks per note)
+fn jing_ms(p: i64) -> i64 {
+  let mut n: i64 = 0;
+  while (JING[p + n] != 0) { n += 1; }
+  return n * 100;
+}
+
 @entry
 fn boot() -> i64 {
   load_sprites();
@@ -5299,6 +5359,7 @@ fn boot() -> i64 {
   if (load_game()) { settle_house(); w_state = g_coal != 0 ? 6 : 2; w_act = g_coal != 0 ? 0 : V_WAVE; }
   else { w_state = 2; w_act = V_WAVE; }
   g_mode = 0;
+  music_phase();
   return 1;
 }
 
@@ -5307,6 +5368,7 @@ fn boot() -> i64 {
 @on_reload
 fn reloaded() {
   load_sprites();
+  music_phase();
   // the calendar and the extension block are not layout: recompute and re-read them (a swap from code without
   // them adds them at their defaults, and the next autosave must not write those over the saved block)
   g_ev = ev_of(g_lday);
