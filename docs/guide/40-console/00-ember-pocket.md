@@ -360,7 +360,7 @@ that text by hand at any time.
 **Open it.** Put the caret inside a `sprite(r"""...""", id)` call. An **Edit pixels** chip appears at the top
 right of the block. Press it, or press **Alt+P** in the code (on a Mac, Option+P), or press the **Sprite**
 button in the toolbar. With the caret outside any sprite, the button and Alt+P open the **New** form instead.
-**Close** or Esc shuts the editor and puts you back in the code.
+**Close** or Esc shuts the editor and puts focus back where you opened it: in the code, or on the Sprite button (on a touch screen always the button, so the keyboard stays down).
 
 **Draw.** Pick a colour from the 16 swatches (`0` to `f`) or the clear swatch (`.`), then paint on the canvas.
 Every stroke is written to the text when you lift the pen, and the game shows it at once if the cart loads
