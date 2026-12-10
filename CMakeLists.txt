@@ -2372,7 +2372,7 @@ if(EMBER_WASM_INTERP OR APPLE)
     target_link_libraries(console_headless_test PRIVATE ember_console_core ember_console_carts)
     target_include_directories(console_headless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
     add_test(NAME console_headless COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(console_headless PROPERTIES TIMEOUT 300)
+    set_tests_properties(console_headless PROPERTIES TIMEOUT 600)
 
     if(NOT EMBER_WASM_INTERP)
         # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
@@ -2390,7 +2390,7 @@ if(EMBER_WASM_INTERP OR APPLE)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

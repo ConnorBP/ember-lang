@@ -4,6 +4,7 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask,t:mask,..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
+//               [--audio FILE]
 //
 // Exit code: 0 ok, 70 trap, 2 compile error or bad usage.
 #include "ember_console.hpp"
@@ -169,7 +170,7 @@ void usage() {
                  "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask,...\"]\n"
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
-                 "                   [--saves-in PATH] [--saves-out PATH]\n");
+                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n");
 }
 
 // --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global.
@@ -256,6 +257,7 @@ int main(int argc, char** argv) {
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
+    std::string audio_out;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* what) -> const char* {
@@ -270,6 +272,7 @@ int main(int argc, char** argv) {
         else if (a == "--swap") { const char* v = need("--swap"); if (!v) return 2; swap_arg = v; }
         else if (a == "--watch") { const char* v = need("--watch"); if (!v) return 2; watch_arg = v; if (!split_names(watch_arg, &watch_names)) { usage(); return 2; } }
         else if (a == "--watch-every") { const char* v = need("--watch-every"); if (!v) return 2; watch_every = std::strtol(v, nullptr, 10); if (watch_every < 1) { usage(); return 2; } }
+        else if (a == "--audio") { const char* v = need("--audio"); if (!v) return 2; audio_out = v; }
         else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
         else if (a == "--dump-lit") dump_lit = true;
@@ -305,12 +308,52 @@ int main(int argc, char** argv) {
     std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
     print_log(0, quiet);
     if (rc == -1) return 2;
-    if (rc == -2 && ec_stat(12) != 0) {
+
+    // --audio: one line per record, "t,wave,f0,f1,ms,vol,M|C" (music or cart; t = 0 for the @entry window, -T for a
+    // --swap load at tick T). The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n".
+    std::string a_file, a_music, a_cart;
+    int a_max = 0, a_mmax = 0, a_cmax = 0;
+    long a_nm = 0, a_nc = 0;
+    auto audio_window = [&](int t) {
+        const int n = ec_audio_count(), mf = ec_audio_music();
+        const int32_t* q = ec_audio_ptr();
+        if (t >= 1) {
+            a_max = std::max(a_max, n);
+            a_mmax = std::max(a_mmax, n - mf);
+            a_cmax = std::max(a_cmax, mf);
+        }
+        for (int r = 0; r < n; ++r) {
+            char line[96];
+            const int len = std::snprintf(line, sizeof line, "%d,%d,%d,%d,%d,%d", t, q[r * 5], q[r * 5 + 1], q[r * 5 + 2],
+                                          q[r * 5 + 3], q[r * 5 + 4]);
+            a_file.append(line, size_t(len));
+            a_file += r >= mf ? ",M\n" : ",C\n";
+            if (t >= 1) {
+                (r >= mf ? a_music : a_cart).append(line, size_t(len));
+                (r >= mf ? a_music : a_cart) += '\n';
+                (r >= mf ? a_nm : a_nc) += 1;
+            }
+        }
+    };
+    auto write_audio = [&]() {
+        FILE* af = std::fopen(audio_out.c_str(), "wb");
+        if (!af || std::fwrite(a_file.data(), 1, a_file.size(), af) != a_file.size())
+            std::fprintf(stderr, "console_run: cannot write --audio %s\n", audio_out.c_str());
+        if (af) std::fclose(af);
+        std::printf("audio music=%ld music_fnv=%08x cart=%ld cart_fnv=%08x max_tick=%d max_music=%d max_cart=%d\n", a_nm,
+                    fnv(reinterpret_cast<const uint8_t*>(a_music.data()), a_music.size()), a_nc,
+                    fnv(reinterpret_cast<const uint8_t*>(a_cart.data()), a_cart.size()), a_max, a_mmax, a_cmax);
+    };
+    if (rc == -2 && ec_stat(12) != 0) {   // a trap in @entry: the audio file still holds the load window
         std::printf("TRAP t0 %s\n", last_trap_record().c_str());
         write_saves_out(saves_out);
+        if (!audio_out.empty()) {
+            audio_window(0);
+            write_audio();
+        }
         return 70;
     }
-
+    if (!audio_out.empty()) audio_window(0);
     int mask = 0;
     long long sum_units = 0, max_units = 0, audio_total = 0;
     int ran = 0, exit_code = 0;
@@ -326,6 +369,7 @@ int main(int argc, char** argv) {
             std::printf("SWAP t%d rc=%d kept=%d added=%d reset=%d\n", t, src_rc, ec_stat(7), ec_stat(8), ec_stat(9));
             std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
             print_log(t, quiet);
+            if (!audio_out.empty()) audio_window(-t);
             if (src_rc == -2 && ec_stat(12) != 0) {
                 std::printf("TRAP t%d %s\n", t, last_trap_record().c_str());
                 exit_code = 70;
@@ -339,6 +383,7 @@ int main(int argc, char** argv) {
         sum_units += u;
         max_units = std::max<long long>(max_units, u);
         audio_total += ec_audio_count();
+        if (!audio_out.empty()) audio_window(t);
         print_log(t, quiet);
         if (trc == 1) {
             std::printf("TRAP t%d %s\n", t, last_trap_record().c_str());
@@ -371,6 +416,7 @@ int main(int argc, char** argv) {
     }
     if (!watch_names.empty() && last_tick > 0 && last_watch != last_tick) print_watch(last_tick, watch_names);
     write_saves_out(saves_out);
+    if (!audio_out.empty()) write_audio();
     std::printf("ticks=%d max_units=%lld avg_units=%lld audio=%lld saves0=%d fnv=%08x\n", ran, max_units,
                 ran ? sum_units / ran : 0LL, audio_total, int(ec_saves()[0]),
                 fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())));

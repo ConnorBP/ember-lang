@@ -15,7 +15,7 @@
   // RC 2.5 console natives (the editor's NATIVES table names; the logic test checks they agree).
   var NATIVES = new Set(('cls color pset pget rect rectb line circ circb sprite spr cursor textscale text textw num ' +
     'numz pal palreset camera btn btnp voice tone beep rnd seed frame save load trace tracen ' +
-    'zmode zclear zdepth ztent zsprite zget zhidden backlight light').split(' '));
+    'zmode zclear zdepth ztent zsprite zget zhidden backlight light music music_stop music_pause music_volume music_duck music_pos').split(' '));
 
   var CLASSES = ['kw', 'decl', 'type', 'str', 'num', 'com', 'nat', 'ann', 'const', 'def', 'err', 'sw', 'sw-dot'];
   for (var ci = 0; ci < 16; ci++) CLASSES.push('sw-' + ci);

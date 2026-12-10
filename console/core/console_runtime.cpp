@@ -651,6 +651,7 @@ int runtime_load(const char* src, size_t len, int flags) {
         R.reset_n = st.reset;
     }
     R.mod = std::move(nm);   // the old module is destroyed after migration
+    if (!cold) device_music_hot_swap(src, len);   // the ring and the ghost rule, before @on_reload
     const int rc = start_module(cold);
     R.last_rc = rc;
     return rc;
@@ -687,8 +688,9 @@ int runtime_tick(int buttons) {
     R.max_tick_units = std::max(R.max_tick_units, o.used);
     if (o.trapped) {
         record_trap(o, 3);
-        return 1;
+        return 1;   // a trapped tick runs no sequencer step
     }
+    device_music_tick();
     return 0;
 }
 

@@ -14,9 +14,11 @@
 #include "ember_console.hpp"
 
 #include "../../extensions/math/ext_math.hpp"
+#include "../core/console_internal.hpp"
 #include "lit.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -309,8 +311,9 @@ static RunResult run_std(const std::string& src) {
         }
         if (!fb_all_valid()) bytes_ok = false;
         const int ac = ec_audio_count();
-        if (ac > 32 || ac < 0) audio_ok = false;
-        r.audio_total += ac;
+        const int acm = ec_audio_music();   // the cart's records are [0, acm); the music's follow
+        if (acm > 32 || ac > 40 || acm < 0 || acm > ac) audio_ok = false;
+        r.audio_total += acm;
         if (t == 40) check(gi("g_mode") == 1, "std: after tick 40 g_mode == 1 (got " + std::to_string(gi("g_mode")) + ")");
         if (t == 600) r.fnv[0] = fnv_fb();
         if (t == 1800) r.fnv[1] = fnv_fb();
@@ -324,7 +327,7 @@ static RunResult run_std(const std::string& src) {
     r.us_per_tick = std::chrono::duration<double, std::micro>(t1 - t0).count() / 3600.0;
     check(!trapped, "std: no trap in 3600 ticks");
     check(bytes_ok, "std: every framebuffer byte <= 15");
-    check(audio_ok, "std: every tick's audio count <= 32");
+    check(audio_ok, "std: every tick's cart audio count <= 32 and the whole window <= 40");
     check(r.audio_total >= 50, "std: total audio events >= 50 (got " + std::to_string(r.audio_total) + ")");
     r.max_units = ec_stat(2);
     r.saves0 = ec_saves()[0];
@@ -393,19 +396,19 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[41] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[47] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
-        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light"};
-    std::set<std::string> want(kConsole, kConsole + 41);
+        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause", "music_volume", "music_duck", "music_pos"};
+    std::set<std::string> want(kConsole, kConsole + 47);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 41 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 41 of 2.5");
+    check(cn.size() == 47 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 47 of 2.5 and the music kit");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 41 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 47 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -1742,8 +1745,9 @@ static HomeRun run_home(const std::string& src, int last, bool checks, const std
         r.sum_units += ec_stat(1);
         if (!fb_all_valid()) bytes_ok = false;
         const int ac = ec_audio_count();
-        if (ac > 32 || ac < 0) audio_ok = false;
-        r.audio_total += ac;
+        const int acm = ec_audio_music();
+        if (acm > 32 || ac > 40 || acm < 0 || acm > ac) audio_ok = false;
+        r.audio_total += acm;
         if (t == 600) r.fnv[0] = fnv_fb();
         if (t == 1800) r.fnv[1] = fnv_fb();
         if (t == 3600) r.fnv[2] = fnv_fb();
@@ -1806,7 +1810,7 @@ static HomeRun run_home(const std::string& src, int last, bool checks, const std
         hcheck(gi("g_auto") > r.auto850, tag + ": g_auto after 3600 (" + num(gi("g_auto")) + ") > g_auto after 850 (" + num(r.auto850) + ")");
         hcheck(gi("g_min") != r.min850, tag + ": g_min after 3600 (" + num(gi("g_min")) + ") != g_min after 850 (" + num(r.min850) + ")");
         hcheck(bytes_ok, tag + ": every framebuffer byte <= 15");
-        hcheck(audio_ok, tag + ": every tick's audio count <= 32");
+        hcheck(audio_ok, tag + ": every tick's cart audio count <= 32 and the whole window <= 40");
         hcheck(r.audio_total >= 3, tag + ": total audio events >= 3 (got " + std::to_string(r.audio_total) + ")");
     }
     r.ok = !trapped;
@@ -3000,6 +3004,606 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
     cold_start_defaults();
 }
 
+// ------------------------------------------------------------------ the music sequencer (plan_MUSIC_KIT 2.3, 2.4, 5.3)
+// Fixtures: console/tests/music/ (the 22 pinned tunes with their event FNVs, and the lifecycle carts).
+using MuRec = std::array<int, 5>;   // wave, f0, f1, ms, vol
+struct MuTape {
+    std::vector<std::vector<MuRec>> music, cart;   // by tick; slot 0 holds the @entry window
+    int max_cart = 0, max_music = 0, max_all = 0;
+    bool split_ok = true;   // 0 <= ec_audio_music() <= ec_audio_count() <= 40 and cart <= 32 in every window
+};
+static void mu_take(MuTape& tp, int t) {
+    if (int(tp.music.size()) <= t) { tp.music.resize(size_t(t) + 1); tp.cart.resize(size_t(t) + 1); }
+    const int n = ec_audio_count(), mf = ec_audio_music();
+    if (mf < 0 || mf > n || n > 40 || mf > 32) tp.split_ok = false;
+    const int32_t* q = ec_audio_ptr();
+    for (int r = 0; r < n; ++r) {
+        const MuRec rec = {q[r * 5], q[r * 5 + 1], q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]};
+        (r >= mf ? tp.music : tp.cart)[size_t(t)].push_back(rec);
+    }
+    if (t >= 1) {
+        tp.max_all = std::max(tp.max_all, n);
+        tp.max_cart = std::max(tp.max_cart, mf);
+        tp.max_music = std::max(tp.max_music, n - mf);
+    }
+}
+static uint32_t mu_hash(const MuTape& tp, int from = 1, int to = 1 << 30) {
+    uint32_t h = 2166136261u;
+    for (int t = std::max(from, 1); t <= to && t < int(tp.music.size()); ++t)
+        for (const MuRec& r : tp.music[size_t(t)]) {
+            const std::string s = std::to_string(t) + "," + std::to_string(r[0]) + "," + std::to_string(r[1]) + "," +
+                                  std::to_string(r[2]) + "," + std::to_string(r[3]) + "," + std::to_string(r[4]) + "\n";
+            for (char c : s) { h ^= uint8_t(c); h *= 16777619u; }
+        }
+    return h;
+}
+static int mu_count(const MuTape& tp, int from, int to) {
+    int n = 0;
+    for (int t = from; t <= to && t < int(tp.music.size()); ++t) n += int(tp.music[size_t(t)].size());
+    return n;
+}
+// The arpeggio (pulse) and the drums (kick: triangle at volume 12, snare and hat: noise) of the d and e test tunes.
+static bool mu_arpdrum(const MuRec& r) { return r[0] == 1 || r[0] == 4 || (r[0] == 2 && r[4] == 12); }
+static int mu_count_arpdrum(const MuTape& tp, int from, int to) {
+    int n = 0;
+    for (int t = from; t <= to && t < int(tp.music.size()); ++t)
+        for (const MuRec& r : tp.music[size_t(t)]) n += mu_arpdrum(r) ? 1 : 0;
+    return n;
+}
+static int mu_first_arpdrum(const MuTape& tp, int from) {
+    for (int t = from; t < int(tp.music.size()); ++t)
+        for (const MuRec& r : tp.music[size_t(t)])
+            if (mu_arpdrum(r)) return t;
+    return -1;
+}
+static bool mu_same_window(const MuTape& a, int ta, const MuTape& b, int tb) {
+    const std::vector<MuRec> empty;
+    const std::vector<MuRec>& x = ta < int(a.music.size()) ? a.music[size_t(ta)] : empty;
+    const std::vector<MuRec>& y = tb < int(b.music.size()) ? b.music[size_t(tb)] : empty;
+    return x == y;
+}
+static std::vector<std::string> mu_log() {   // drains the Log into lines
+    std::vector<std::string> out;
+    const int n = ec_log_len();
+    if (n > 0) {
+        const std::string l(ec_log_ptr(), size_t(n));
+        size_t i = 0;
+        while (i < l.size()) {
+            size_t e = l.find('\n', i);
+            if (e == std::string::npos) e = l.size();
+            out.push_back(l.substr(i, e - i));
+            i = e + 1;
+        }
+    }
+    ec_log_clear();
+    return out;
+}
+static std::string mu_file(const std::string& name) {
+    std::string s;
+    const std::string path = g_repo + "/console/tests/music/" + name;
+    if (!read_file(path, &s)) {
+        std::printf("FAIL cannot read fixture %s\n", path.c_str());
+        ++g_fail;
+        g_failed_sections.insert(g_section);
+    }
+    return s;
+}
+static std::string mu_lit(const std::string& text) { return "r\"\"\"" + text + "    \"\"\""; }
+// A cart whose @entry runs `entry` and whose @on_tick runs `every` and then the `at` statements on their frame.
+static std::string mu_cart(const std::string& entry, const std::string& every, const std::vector<std::pair<int, std::string>>& at) {
+    std::string s = "@entry\nfn boot() -> i64 {\n" + entry + "    return 1;\n}\n\n@on_tick\nfn tick() {\n" + every;
+    for (const auto& a : at) s += "    if (frame() == " + std::to_string(a.first) + ") { " + a.second + " }\n";
+    return s + "}\n";
+}
+static const char* const kMuD = "tune d tps 5 lead saw 9\nlead   0.0.0.0.0.0.0.0.\nbass   r.r.r.r.r.r.r.r.\narp    3...............\ndrums  5.5.5.5.5.5.5.5.\nchords 0\n";
+static const char* const kMuE = "tune e tps 5 lead saw 9\nlead   1.1.1.1.1.1.1.1.\nbass   r.r.r.r.r.r.r.r.\narp    3...............\ndrums  5.5.5.5.5.5.5.5.\nchords 0\n";
+static std::string mu_call(const char* text) { return "music(" + mu_lit(text) + ");"; }
+// Runs `src` cold, then ticks 1..n; `before(t)` runs ahead of tick t (a hot swap, a reset, a resume). Returns the tape.
+static MuTape mu_run(const std::string& src, int n, const std::function<void(int, MuTape&)>& before = nullptr, int* load_rc = nullptr) {
+    MuTape tp;
+    cold_start_defaults();
+    const int rc = load(src, 1);
+    if (load_rc) *load_rc = rc;
+    check(rc == 0 && ec_audio_music() == ec_audio_count(), "music: the cart loads, and its load window holds no music record (rc " + std::to_string(rc) + ")");
+    mu_take(tp, 0);
+    for (int t = 1; t <= n; ++t) {
+        if (before) before(t, tp);
+        ec_tick(0);
+        mu_take(tp, t);
+    }
+    return tp;
+}
+
+static void sec_music(const std::string& ember_src, const std::string& home_src) {
+    section(36, "the music sequencer, natives 42-47");
+    const auto mu_t0 = std::chrono::steady_clock::now();
+    // ---- 1. the 22 pinned tunes, music() in @entry and every tick
+    {
+        std::string pinned = mu_file("pinned.txt");
+        int n = 0;
+        size_t i = 0;
+        while (i < pinned.size()) {
+            size_t e = pinned.find('\n', i);
+            if (e == std::string::npos) e = pinned.size();
+            const std::string line = pinned.substr(i, e - i);
+            i = e + 1;
+            if (line.empty() || line[0] == '#') continue;
+            const size_t sp = line.find(' ');
+            const std::string name = line.substr(0, sp);
+            const uint32_t want = uint32_t(std::strtoul(line.c_str() + sp + 1, nullptr, 16));
+            const std::string text = mu_file(name + ".tune");
+            const MuTape a = mu_run(mu_cart("    " + mu_call(text.c_str()) + "\n", "", {}), 3600);
+            const MuTape b = mu_run(mu_cart("", "    " + mu_call(text.c_str()) + "\n", {}), 3600);
+            check(mu_hash(a) == want, "tune " + name + ": music() in @entry plays the pinned stream " + hx(want) + " (got " + hx(mu_hash(a)) + ")");
+            check(mu_hash(b) == want, "tune " + name + ": music() every tick plays the pinned stream " + hx(want) + " too (got " + hx(mu_hash(b)) + ")");
+            check(a.max_music <= 6 && b.max_music <= 6 && a.split_ok && b.split_ok, "tune " + name + ": at most 6 music records a tick, windows split");
+            ++n;
+        }
+        check(n == 22, "pinned.txt lists 22 tunes (got " + std::to_string(n) + ")");
+    }
+    // ---- 2. the ragged texts: the exact log line, r == 0, no records; the accepted ones play
+    {
+        struct Ragged { const char* what; std::string text; const char* line; };   // line == nullptr: accepted
+        const std::string row16 = "0...............";
+        const std::string head = "tune a\n";
+        auto longword = [](int n) { return std::string(size_t(n), '9'); };
+        std::string words18 = "tune a";
+        for (int k = 0; k < 16; ++k) words18 += " tps";
+        const std::vector<Ragged> cases = {
+            {"canonical", head + "lead   " + row16 + "\nchords 0\n", nullptr},
+            {"CRLF, tabs, blank lines", "tune a\r\n\r\n\tlead\t" + row16 + "\r\n\r\n  chords 0\r\n", nullptr},
+            {"no lane labels", head + row16 + "\nchords 0\n", "line 2: a line must start with lead, bass, arp, drums or chords"},
+            {"a row one short", head + "lead   " + row16.substr(1) + "\nchords 0\n", "lead: the row has 15 characters, need 16 for 1 bar"},
+            {"tps with no value", "tune a tps\nchords 0\n", "line 1: a header word needs a value"},
+            {"lead with no volume", "tune a lead pulse\nchords 0\n", "line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15"},
+            {"lead 4 7", "tune a lead 4 7\nchords 0\n", "line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15"},
+            {"lead volume 20", "tune a lead pulse 20\nchords 0\n", "line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15"},
+            {"header only", "tune a\n", "chords is missing (one digit 0-6 per bar)"},
+            {"empty", "", "empty tune"},
+            {"blank lines only", "\n \t\r\n\n", "empty tune"},
+            {"an extra line", "tune a\nchords 0\ntempo 5\n", "line 3: a line must start with lead, bass, arp, drums or chords"},
+            {"tps 99", "tune a tps 99\nchords 0\n", "line 1: tps must be 2..30 (ticks per step; 10 = 90 bpm)"},
+            {"tps 1", "tune a tps 1\nchords 0\n", "line 1: tps must be 2..30 (ticks per step; 10 = 90 bpm)"},
+            {"tps of 12 digits", "tune a tps " + longword(12) + "\nchords 0\n", "line 1: tps must be 2..30 (ticks per step; 10 = 90 bpm)"},
+            {"key 15", "tune a key 15\nchords 0\n", "line 1: key must be C C# D D# E F F# G G# A A# B (or 0..11)"},
+            {"key of 12 digits", "tune a key " + longword(12) + "\nchords 0\n", "line 1: key must be C C# D D# E F F# G G# A A# B (or 0..11)"},
+            {"mode 9", "tune a mode 9\nchords 0\n", "line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)"},
+            {"bass x", head + "bass   r..x............\nchords 0\n", "bass, bar 1 step 4: 'x' is not a bass note (use r, t, f, o, . or -)"},
+            {"a UTF-8 letter in lead", head + "lead   0.\xc3\xa9" + "............\nchords 0\n", "lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, . or -)"},
+            {"chords 0x", "tune a\nchords 0x\n", "line 2: chords: bar 2: 'x' is not a chord (use 0-6)"},
+            {"a UTF-8 letter in chords", "tune a\nchords 0\xc3\xa9\n", "line 2: chords: bar 2: byte 0xc3 is not a chord (use 0-6)"},
+            {"a 240-character row", head + "lead   " + std::string(240, '.') + "\nchords 0\n", "line 2: lead: the row is longer than 8 bars"},
+            {"tune Town", "tune Town\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
+            {"a 25-character name", "tune " + std::string(25, 'a') + "\nchords 0\n", "line 1: the name must be a lowercase letter then up to 23 letters, digits or _"},
+            {"song a", "song a\nchords 0\n", "line 1: the first line must start with 'tune <name>'"},
+            {"speed 5", "tune a speed 5\nchords 0\n", "line 1: unknown header word (use tps, key, mode, lead)"},
+            {"chords twice", "tune a\nchords 0\nchords 1\n", "line 3: chords is given twice"},
+            {"a space in a row", head + "lead   0... ...........\nchords 0\n", "line 2: lead needs one row with no spaces"},
+            {"9 chord digits", "tune a\nchords 012345601\n", "line 2: chords needs 1 to 8 digits, one per bar"},
+            {"chord 7", "tune a\nchords 07\n", "line 2: chords: bar 2: '7' is not a chord (use 0-6)"},
+            {"a bar separator replaced", head + "lead   0...............x0...............\nchords 00\n", "lead, bar 1: expected '|' between bars"},
+            {"18 words on the header", words18 + " tps\n", "line 1: too many words on the line"},
+            {"4097 bytes", "tune a\nchords 0\n" + std::string(4097 - 16, '\n'), "tune too large (max 4096 bytes)"},
+            {"drums 8", head + "drums  8...............\nchords 0\n", "drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)"},
+            {"arp 5", head + "arp    5...............\nchords 0\n", "arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)"},
+            {"lead f", head + "lead   f...............\nchords 0\n", "lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, . or -)"},
+        };
+        int bad_ok = 0;
+        for (const Ragged& c : cases) {
+            const std::string src = "@entry\nfn boot() -> i64 {\n    save(0, music(r\"\"\"" + c.text + "\"\"\"));\n    return 1;\n}\n\n@on_tick\nfn tick() { }\n";
+            cold_start_defaults();
+            const int rc = load(src, 1);
+            const std::vector<std::string> lines = mu_log();
+            std::vector<std::string> music_lines;
+            for (const std::string& l : lines) if (l.compare(0, 7, "music: ") == 0) music_lines.push_back(l);
+            MuTape tp;
+            mu_take(tp, 0);
+            for (int t = 1; t <= 60; ++t) { ec_tick(0); mu_take(tp, t); }
+            const std::string what = std::string("ragged '") + c.what + "'";
+            check(rc == 0, what + ": the cart loads");
+            if (c.line == nullptr) {
+                check(music_lines.empty() && ec_saves()[0] == 1, what + ": accepted (returns 1, no log line)");
+                check(mu_count(tp, 1, 60) > 0, what + ": and plays");
+            } else {
+                const std::string want = std::string("music: ") + c.line;
+                check(music_lines.size() == 1 && music_lines[0] == want && ec_saves()[0] == 0,
+                      what + ": the one log line '" + want + "' and r == 0 (got " + (music_lines.empty() ? std::string("none") : music_lines[0]) + " / " + num(ec_saves()[0]) + ")");
+                check(mu_count(tp, 0, 60) == 0, what + ": no music record");
+                ++bad_ok;
+            }
+        }
+        check(bad_ok == 35, "the ragged table has 35 rejected texts (got " + std::to_string(bad_ok) + ")");
+        // a log line never holds a byte outside 0x20..0x7e
+        cold_start_defaults();
+        load("@entry\nfn boot() -> i64 {\n    save(0, music(r\"\"\"tune a\nlead   0.\xe2\x82\xac...........\nchords 0\n\"\"\"));\n    return 1;\n}\n", 1);
+        {
+            const std::vector<std::string> l = mu_log();
+            bool ascii = true;
+            for (const std::string& s : l) for (char c : s) if (uint8_t(c) < 0x20 || uint8_t(c) > 0x7e) ascii = false;
+            check(ascii && !l.empty() && l[0] == "music: lead, bar 1 step 3: byte 0xe2 is not a degree (use 0-9, a-e, . or -)", "a high byte is echoed as byte 0xHH, so the log stays ASCII");
+        }
+    }
+    // ---- 3. the bad-text ring (4 entries; emptied by a hot swap and a cold load)
+    {
+        auto bad = [](int k) { return mu_call(("tune a tps " + std::to_string(90 + k) + "\nchords 0\n").c_str()); };
+        auto bad_cart = [&](int cycle) {   // calls bad text number (frame % cycle) every tick
+            std::string every;
+            for (int k = 0; k < cycle; ++k) every += "    if (frame() % " + std::to_string(cycle) + " == " + std::to_string(k) + ") { " + bad(k) + " }\n";
+            return mu_cart("", every, {});
+        };
+        auto count_music_lines = [&](const std::string& src, int ticks) {
+            cold_start_defaults();
+            load(src, 1);
+            int n = 0;
+            for (int t = 1; t <= ticks; ++t) { ec_tick(0); for (const std::string& l : mu_log()) n += l.compare(0, 7, "music: ") == 0 ? 1 : 0; }
+            return n;
+        };
+        check(count_music_lines(bad_cart(1), 20) == 1, "ring: one bad text called every tick logs once");
+        check(count_music_lines(bad_cart(2), 20) == 2, "ring: two bad texts alternating log 2 lines");
+        check(count_music_lines(bad_cart(4), 40) == 4, "ring: four bad texts cycling log 4 lines");
+        check(count_music_lines(bad_cart(5), 20) == 20, "ring: five bad texts cycling log on every call (20 in 20 ticks)");
+        const std::string once = mu_cart("", "    " + bad(0) + "\n", {});
+        cold_start_defaults();
+        load(once, 1);
+        int n = 0;
+        for (int t = 1; t <= 5; ++t) { ec_tick(0); n += int(mu_log().size()); }
+        check(n == 1, "ring: the call is logged once");
+        const int rcs = load(once, 0);
+        for (int t = 1; t <= 5; ++t) { ec_tick(0); n += int(mu_log().size()); }
+        check(rcs >= 0 && n == 2, "ring: a hot swap of the same source logs the text again once (total " + std::to_string(n) + ")");
+        load(once, 1);
+        for (int t = 1; t <= 5; ++t) { ec_tick(0); n += int(mu_log().size()); }
+        check(n == 3, "ring: a cold load logs the text again once (total " + std::to_string(n) + ")");
+    }
+    // ---- 3b. the ring counter wraps harmlessly (it is unsigned: 2^32 is a multiple of 4)
+    {
+        auto bad = [](int k) { return mu_call(("tune a tps " + std::to_string(90 + k) + "\nchords 0\n").c_str()); };
+        auto run_wrapped = [&](int cycle, int ticks, uint32_t start, int* lines) {
+            std::string every = "    " + mu_call(kMuD) + "\n";
+            for (int k = 0; k < cycle; ++k) every += "    if (frame() % " + std::to_string(cycle) + " == " + std::to_string(k) + ") { " + bad(k) + " }\n";
+            const std::string src = mu_cart("", every, {});
+            MuTape tp;
+            cold_start_defaults();
+            load(src, 1);
+            ember::console::device().mu.ring_n = start;   // the slot counter only; the fill count stays 0
+            *lines = 0;
+            mu_take(tp, 0);
+            for (int t = 1; t <= ticks; ++t) {
+                ec_tick(0);
+                mu_take(tp, t);
+                for (const std::string& l : mu_log()) *lines += l.compare(0, 7, "music: ") == 0 ? 1 : 0;
+            }
+            return tp;
+        };
+        int l0 = 0, l1 = 0, l2 = 0;
+        const MuTape clean = run_wrapped(4, 60, 0u, &l0);
+        const MuTape wrapped = run_wrapped(4, 60, 0xFFFFFFFEu, &l1);
+        const MuTape wrapped5 = run_wrapped(5, 60, 0xFFFFFFFFu, &l2);
+        check(l0 == 4 && l1 == 4, "ring: four texts log 4 lines, from a fresh ring and across the counter's wrap (" + std::to_string(l0) + ", " + std::to_string(l1) + ")");
+        check(l2 == 60, "ring: five texts log every call across the wrap (" + std::to_string(l2) + " in 60 ticks)");
+        check(mu_hash(wrapped) == mu_hash(clean) && mu_hash(wrapped5) == mu_hash(clean), "ring: the music stream is unchanged across the counter's wrap");
+    }
+    // ---- 4. lifecycle (fixture carts; the hashes come from the in-cart player the sequencer replaced)
+    {
+        const std::string entry = mu_file("life_entry.ember"), frame_c = mu_file("life_frame.ember");
+        const std::string frame_edit = mu_file("life_frame_edit.ember"), frame_cave = mu_file("life_frame_cave.ember");
+        const std::string entry_reload = mu_file("life_entry_reload.ember"), broken = mu_file("life_broken.ember");
+        const uint32_t base = 0x2fb99783u;
+        // the same rows without the @on_reload call: the old rows keep playing
+        std::string reload_tail = "\n@on_reload\nfn reloaded() {\n    tune_town();\n}\n";
+        std::string edited_no_call = entry_reload;
+        const size_t rt = edited_no_call.find(reload_tail);
+        check(rt != std::string::npos, "life fixtures: life_entry_reload ends with its @on_reload call");
+        if (rt != std::string::npos) edited_no_call.erase(rt, reload_tail.size());
+        auto swap_at = [&](const std::string& a, const std::string& b, int flags, int* rc_out) {
+            return mu_run(a, 3600, [&](int t, MuTape&) {
+                if (t == 1800) {
+                    const int rc = load(b, flags);
+                    if (rc_out) *rc_out = rc;
+                    check(rc != 0 || ec_audio_music() == ec_audio_count(), "a load window holds no music record (swap at 1800)");
+                }
+            });
+        };
+        check(mu_hash(mu_run(entry, 3600)) == base, "life: the town tune from @entry is the base stream 2fb99783");
+        check(mu_hash(swap_at(entry, entry, 0, nullptr)) == base, "life: a hot swap of the same source (music() in @entry only) leaves the stream unchanged");
+        check(mu_hash(swap_at(frame_c, frame_c, 0, nullptr)) == base, "life: a hot swap of the same source (music() every tick) leaves the stream unchanged");
+        check(mu_hash(swap_at(frame_c, frame_edit, 0, nullptr)) == 0xc2e01887u, "life: edited rows, same name, called every tick: the new rows from the current step");
+        check(mu_hash(swap_at(entry, entry_reload, 0, nullptr)) == 0xc2e01887u, "life: edited rows, the call in @on_reload: the new rows from the current step");
+        check(mu_hash(swap_at(entry, edited_no_call, 0, nullptr)) == base, "life: edited rows and no call: the old rows keep playing");
+        check(mu_hash(swap_at(frame_c, frame_cave, 0, nullptr)) == 0xa85a3b59u, "life: another name restarts at step 0");
+        {
+            int rc = 0;
+            const uint32_t h = mu_hash(swap_at(entry, broken, 0, &rc));
+            check(rc == -1 && h == base, "life: a failed compile leaves the music untouched (rc " + std::to_string(rc) + ")");
+        }
+        check(mu_hash(swap_at(entry, entry, 1, nullptr)) == 0xb03b8ba6u, "life: a cold load at 1800 stops the music, @entry starts it again");
+        check(mu_hash(mu_run(entry, 3600, [&](int t, MuTape&) { if (t == 1800) { ec_reset(); check(ec_audio_music() == ec_audio_count(), "a reset window holds no music record"); } })) == 0xb03b8ba6u,
+              "life: ec_reset at 1800 resets the music, @entry starts it again");
+        {   // a hot swap whose @on_reload queues a tone: that record is the cart's, the music stream is unchanged
+            const std::string rt_src = mu_file("life_reload_tone.ember");
+            int swapped = -1, cart_in_window = -1;
+            const MuTape tp = mu_run(entry, 3600, [&](int t, MuTape&) {
+                if (t == 1800) { swapped = load(rt_src, 0); cart_in_window = ec_audio_music(); check(ec_audio_count() == 1 && ec_audio_music() == 1, "the @on_reload tone is the one cart record of its window"); }
+            });
+            check(swapped >= 0 && cart_in_window == 1 && mu_hash(tp) == base, "life: an @on_reload tone is a cart record and the music stream is the base stream");
+        }
+        {   // a trap at tick 100: no sequencer step, then ec_resume; the stream is the base stream minus that tick
+            const std::string trap = mu_file("life_trap.ember");
+            MuTape tp;
+            cold_start_defaults();
+            check(load(trap, 1) == 0, "life: the trap cart loads");
+            mu_take(tp, 0);
+            for (int t = 1; t <= 3600; ++t) {
+                const int trc = ec_tick(0);
+                mu_take(tp, t);
+                if (t == 100) {
+                    check(trc == 1 && ec_audio_music() == ec_audio_count() && tp.music[100].empty(), "life: the trapped tick returns 1 and runs no sequencer step");
+                    ec_tick(0);
+                    check(ec_audio_count() == 0, "life: ec_tick while trapped queues nothing");
+                    check(ec_resume() == 0, "life: ec_resume returns 0");
+                }
+            }
+            check(mu_hash(tp) == 0xd756425cu, "life: trap at tick 100 then resume: the step does not advance on the trap tick (stream d756425c)");
+        }
+        check(mu_hash(mu_run(mu_file("life_vol.ember"), 3600)) == 0x4b531766u, "life: music_volume(7) scales every music record (stream 4b531766)");
+        {
+            const MuTape tp = mu_run(mu_file("life_duck.ember"), 3600);
+            check(mu_hash(tp) == 0xff0ab16fu, "life: music_duck(900) at tick 200: the arpeggio and drums rest 54 ticks (stream ff0ab16f)");
+        }
+        {
+            cold_start_defaults();
+            load(mu_file("life_stop.ember"), 1);
+            std::vector<std::string> pos;
+            MuTape tp;
+            for (int t = 1; t <= 600; ++t) { ec_tick(0); mu_take(tp, t); for (const std::string& l : mu_log()) pos.push_back(l); }
+            const std::vector<std::string> want = {"-1", "0", "0", "0", "1", "49", "-1"};
+            check(pos == want, "life: music_pos at t1 -1, t2 0, t3 0, t11 0, t12 1, t499 49, t501 -1 (stopped)");
+            check(mu_count(tp, 500, 600) == 0 && mu_count(tp, 490, 499) > 0, "life: music_stop() at 500 ends the records at once");
+        }
+        {   // the cart's 40 tone calls queue 32, the music's records follow
+            const MuTape tp = mu_run(mu_file("life_full.ember"), 600);
+            check(tp.max_cart == 32 && tp.max_music <= 6 && tp.max_all <= 40 && tp.max_all > 32 && tp.split_ok, "queue: 40 tone calls queue 32; the music's records follow at 32..37 and the window is at most 40");
+            const MuTape full = mu_run(mu_file("life_full.ember"), 3600);
+            check(mu_hash(full) == base, "queue: with the cart's 32 records every tick the music stream is still the base stream");
+            bool all32 = true;
+            for (int t = 1; t <= 600; ++t) all32 = all32 && tp.cart[size_t(t)].size() == 32;
+            check(all32, "queue: every tick holds the cart's 32 records first");
+        }
+        {   // a cart's sticky voice is not touched, with and without a tune
+            const std::string sticky = mu_file("life_sticky.ember");
+            std::string bare = sticky;
+            const size_t at = bare.find("    tune_town();\n");
+            check(at != std::string::npos, "sticky fixture calls tune_town()");
+            if (at != std::string::npos) bare.erase(at, 17);
+            const MuTape a = mu_run(sticky, 600), b = mu_run(bare, 600);
+            check(a.cart == b.cart && mu_count(b, 1, 600) == 0 && mu_hash(a, 1, 600) != mu_hash(b, 1, 600), "sticky voice: voice(3, 5) then tone gives identical cart records with and without a tune");
+            bool sticky_ok = true;
+            int seen = 0;
+            for (int t = 1; t <= 600; ++t) for (const MuRec& r : a.cart[size_t(t)]) { sticky_ok = sticky_ok && r[0] == 3 && r[4] == 5; ++seen; }
+            sticky_ok = sticky_ok && seen > 0;
+            check(sticky_ok, "sticky voice: the cart's records keep wave 3 and volume 5");
+        }
+        {   // an idle cart (no @on_tick) has no ticks and so no music
+            const MuTape tp = mu_run(mu_file("life_idle.ember"), 300);
+            check(mu_count(tp, 0, 300) == 0, "an idle cart (no @on_tick): no music record");
+        }
+    }
+    // ---- 5. the pause and duck rules, the volume, the ghost rule (test tunes d and e: both play on every step)
+    {
+        const std::string entry_d = "    " + mu_call(kMuD) + "\n";
+        auto rc_run = [&](const std::string& entry, const std::vector<std::pair<int, std::string>>& at, int n) { return mu_run(mu_cart(entry, "", at), n); };
+        const MuTape base = rc_run(entry_d, {}, 400);
+        check(mu_count(base, 1, 400) > 0 && mu_count_arpdrum(base, 1, 400) > 0 && base.max_music <= 6, "test tune d: lead, bass, arpeggio and drums all play");
+        // pause
+        {
+            const MuTape p = rc_run(entry_d, {{50, "music_pause(1);"}, {150, "music_pause(0);"}}, 400);
+            check(mu_count(p, 50, 149) == 0 && mu_count(p, 1, 49) == mu_count(base, 1, 49), "pause: no records from the pause tick to the tick before the resume");
+            bool shifted = true;
+            for (int j = 0; j <= 200; ++j) shifted = shifted && mu_same_window(p, 150 + j, base, 50 + j);
+            check(shifted, "pause: after the resume the stream continues from where it froze (the same step, tick and arpeggio counters)");
+        }
+        {
+            cold_start_defaults();
+            load(mu_cart(entry_d, "", {{49, "tracen(music_pos());"}, {50, "music_pause(1);"}, {100, "tracen(music_pos());"}, {149, "tracen(music_pos());"}, {150, "music_pause(0); tracen(music_pos());"}}), 1);
+            std::vector<std::string> pos;
+            for (int t = 1; t <= 160; ++t) { ec_tick(0); for (const std::string& l : mu_log()) pos.push_back(l); }
+            check(pos.size() == 4 && pos[0] == pos[1] && pos[1] == pos[2] && pos[2] == pos[3] && pos[0] == "9", "pause: music_pos is frozen at 9 for the whole pause");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{50, "music_pause(1);"}, {60, mu_call(kMuD)}, {70, mu_call(kMuE)}}, 120);
+            check(mu_count(p, 50, 69) == 0, "pause: music() of the same name keeps the pause");
+            check(!p.music[70].empty() && mu_count(p, 70, 80) > 0, "pause: music() of another name clears it and plays at once from step 0");
+        }
+        {
+            const MuTape p = rc_run("", {{5, "music_pause(1);"}, {10, mu_call(kMuD)}}, 40);
+            check(mu_count(p, 1, 9) == 0 && !p.music[10].empty(), "pause: music_pause(1) with no tune does nothing (a tune started later plays)");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{50, "music_pause(1);"}, {60, "music_stop();"}, {70, mu_call(kMuD)}}, 100);
+            check(mu_count(p, 50, 69) == 0 && !p.music[70].empty(), "pause: music_stop() clears the pause; the next music() plays");
+        }
+        // duck
+        {
+            const MuTape d = rc_run(entry_d, {{200, "music_duck(900);"}}, 400);
+            check(mu_count_arpdrum(d, 200, 253) == 0 && mu_first_arpdrum(d, 200) == 256, "duck: 900 ms silences the arpeggio and drums for 54 ticks counting the current one (the first step after is tick 256; got " + std::to_string(mu_first_arpdrum(d, 200)) + ")");
+            check(mu_count(d, 200, 253) > 0 && mu_same_window(d, 201, base, 201) == false && mu_same_window(d, 199, base, 199), "duck: lead and bass play on");
+            check(mu_same_window(d, 400, base, 400) || mu_count(d, 300, 400) == mu_count(base, 300, 400), "duck: the music is whole again after it");
+        }
+        {
+            const MuTape d = rc_run(entry_d, {{200, "music_duck(16);"}}, 400);
+            check(mu_hash(d) == mu_hash(base), "duck: music_duck(16) (under 17 ms) does nothing");
+            const MuTape d2 = rc_run(entry_d, {{200, "music_duck(900);"}, {210, "music_duck(100);"}}, 400);
+            const MuTape d1 = rc_run(entry_d, {{200, "music_duck(900);"}}, 400);
+            check(mu_hash(d1) == mu_hash(d2), "duck: a shorter duck does not shorten a longer one already running");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{50, "music_pause(1);"}, {60, "music_duck(900);"}, {100, "music_pause(0);"}}, 300);
+            bool shifted = true;
+            for (int j = 0; j <= 150; ++j) shifted = shifted && mu_same_window(p, 100 + j, base, 50 + j);
+            check(shifted, "duck: music_duck(900) while paused stores nothing (the arpeggio and drums play at once after the resume)");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{200, "music_duck(900);"}, {210, "music_pause(1);"}, {300, "music_pause(0);"}}, 400);
+            check(mu_count(p, 210, 299) == 0 && mu_count_arpdrum(p, 300, 345) == 0 && mu_first_arpdrum(p, 300) == 346,
+                  "duck: a duck running when the pause starts freezes and finishes after the resume (the first step after it is tick 346; got " + std::to_string(mu_first_arpdrum(p, 300)) + ")");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{100, "music_stop();"}, {110, "music_duck(900);"}, {120, mu_call(kMuD)}}, 160);
+            bool arp = false, hat = false;
+            for (const MuRec& r : p.music[120]) { arp = arp || r[0] == 1; hat = hat || r[0] == 4; }
+            check(mu_count(p, 100, 119) == 0 && arp && hat, "duck: music_duck(900) after music_stop() is not stored: the next tune's first step has its arpeggio and drums");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{200, "music_duck(900);"}, {210, "music_stop();"}, {220, mu_call(kMuD)}}, 260);
+            bool arp = false;
+            for (const MuRec& r : p.music[220]) arp = arp || r[0] == 1;
+            check(arp, "duck: music_stop() during a duck clears it (the same name started again has its arpeggio)");
+        }
+        {
+            const MuTape p = rc_run(entry_d, {{200, "music_duck(900);"}, {210, mu_call(kMuE)}}, 300);
+            check(!p.music[210].empty() && mu_count_arpdrum(p, 210, 253) == 0 && mu_first_arpdrum(p, 210) == 255,
+                  "duck: music() of another name keeps the duck counting (lead and bass at once, arpeggio and drums from the step at tick 255; got " + std::to_string(mu_first_arpdrum(p, 210)) + ")");
+            bool lead = false;
+            for (const MuRec& r : p.music[210]) lead = lead || r[0] == 3;
+            check(lead, "duck: the new tune's lead plays at step 0 during the duck");
+        }
+        // volume
+        {
+            const MuTape v = rc_run(entry_d, {{10, "music_volume(0);"}}, 100);
+            check(mu_count(v, 1, 9) > 0 && mu_count(v, 10, 100) == 0, "volume: music_volume(0) queues no music record");
+            const MuTape v2 = rc_run(entry_d, {{10, "music_volume(0);"}, {40, "music_stop();"}, {50, "music_volume(15); " + mu_call(kMuD)}}, 100);
+            check(mu_count(v2, 50, 100) > 0, "volume: the volume is kept across music_stop() and can be raised again");
+            const MuTape v3 = rc_run(entry_d, {{10, "music_volume(8);"}}, 40);
+            bool scaled = true;
+            for (int t = 10; t <= 40; ++t)
+                for (size_t k = 0; k < v3.music[size_t(t)].size(); ++k) {
+                    const MuRec& a = v3.music[size_t(t)][k];
+                    const MuRec& b = base.music[size_t(t)][k];
+                    scaled = scaled && a[4] == b[4] * 8 / 15 && a[0] == b[0] && a[1] == b[1];
+                }
+            check(scaled && !v3.music[11].empty(), "volume: every record's volume is vol * v / 15");
+        }
+        // the ghost rule (a hot swap whose source no longer names the playing tune)
+        {
+            auto ghost = [&](const std::string& next, int* rc) {
+                const MuTape p = mu_run(mu_cart(entry_d, "", {{200, "music_duck(900);"}}), 300, [&](int t, MuTape&) {
+                    if (t == 210) { *rc = load(next, 0); check(ec_audio_music() == ec_audio_count(), "ghost: the swap window holds no music record"); }
+                });
+                return p;
+            };
+            int rc = 0;
+            const std::string tick_only = "@on_tick\nfn tick() { }\n";
+            const MuTape g1 = ghost(tick_only, &rc);
+            check(rc >= 0 && mu_count(g1, 200, 209) > 0 && mu_count(g1, 210, 300) == 0, "ghost: the new source holds no tune: the music stops at the swap");
+            const MuTape g2 = ghost("// tune d is gone\n" + tick_only, &rc);
+            check(rc >= 0 && mu_count(g2, 211, 300) > 0 && mu_count_arpdrum(g2, 210, 253) == 0, "ghost: the name left in a comment keeps the music (and the duck)");
+            const MuTape g3 = ghost("// tune\td\r\n" + tick_only, &rc);
+            check(rc >= 0 && mu_count(g3, 211, 300) > 0, "ghost: a tab between tune and the name still names it");
+            const MuTape g4 = ghost("// tune\r d\n" + tick_only, &rc);
+            check(rc >= 0 && mu_count(g4, 211, 300) > 0, "ghost: a CR and a space between tune and the name still name it");
+            const MuTape g5 = ghost("// tune d2\n" + tick_only, &rc);
+            check(rc >= 0 && mu_count(g5, 210, 300) == 0, "ghost: a longer name (tune d2) does not name d");
+            const MuTape g6 = ghost("// xtune d\n" + tick_only, &rc);
+            check(rc >= 0 && mu_count(g6, 210, 300) == 0, "ghost: xtune d does not name d");
+            const MuTape g7 = ghost("// tuned\n" + tick_only, &rc);
+            check(rc >= 0 && mu_count(g7, 210, 300) == 0, "ghost: tuned (no space) does not name d");
+            // after the stop, @on_reload may start another tune; the duck is gone, so its arpeggio and drums play at once
+            const MuTape g8 = ghost("@on_reload\nfn re() { " + mu_call(kMuE) + " }\n" + tick_only, &rc);
+            bool arp = false;
+            for (const MuRec& r : g8.music[210]) arp = arp || r[0] == 1;
+            check(rc >= 0 && arp, "ghost: the ghost rule clears a running duck (the new tune from @on_reload has its arpeggio at once)");
+        }
+    }
+    // ---- 6. units: the music costs nothing per tick; music() costs len >> 3, accepted or rejected
+    {
+        auto entry_units = [&](const std::string& text) {
+            cold_start_defaults();
+            load(mu_cart("    " + mu_call(text.c_str()) + "\n", "", {}), 1);
+            return ec_stat(13);
+        };
+        // the literal is the text plus the four spaces mu_lit adds, and that is what the native receives
+        const std::string t1 = kMuD;
+        const std::string pad = t1 + std::string(4092 - t1.size(), ' ');
+        check(pad.size() + 4 == 4096, "unit test literal is 4096 bytes");
+        // building a literal costs units too, so each music() call is measured against a cart function taking the same literal
+        auto sink_units = [&](const std::string& text) {
+            cold_start_defaults();
+            load("fn sink(t: u8[]) -> i64 { return 1; }\n@entry\nfn boot() -> i64 {\n    sink(" + mu_lit(text) + ");\n    return 1;\n}\n\n@on_tick\nfn tick() { }\n", 1);
+            return ec_stat(13);
+        };
+        auto cost = [&](const std::string& text) { return entry_units(text) - sink_units(text); };
+        check(cost(pad) - cost(t1) == (4096 >> 3) - (int(t1.size() + 4) >> 3), "units: music() charges len >> 3 (accepted: 4096 bytes cost 512; got " + std::to_string(cost(pad) - cost(t1)) + ")");
+        const std::string junk1(800, 'x'), junk2(4000, 'x');
+        check(cost(junk2) - cost(junk1) == (4004 >> 3) - (804 >> 3), "units: a rejected text charges the same len >> 3 (got " + std::to_string(cost(junk2) - cost(junk1)) + ")");
+        // the music adds nothing per tick: a cart with a playing tune and its muted copy (tunx) use equal units on every tick
+        std::string muted = mu_file("life_frame.ember");
+        const size_t at = muted.find("music(r\"\"\"tune town");
+        check(at != std::string::npos, "muted fixture has a tune town text");
+        if (at != std::string::npos) muted.replace(at + 11, 4, "tunx");
+        const std::string live = mu_file("life_frame.ember");
+        cold_start_defaults();
+        load(live, 1);
+        const int eu_live = ec_stat(13);
+        std::vector<int> u_live;
+        for (int t = 1; t <= 600; ++t) { ec_tick(0); u_live.push_back(ec_stat(1)); }
+        cold_start_defaults();
+        load(muted, 1);
+        (void)mu_log();
+        const int eu_muted = ec_stat(13);
+        std::vector<int> u_muted;
+        MuTape mt;
+        for (int t = 1; t <= 600; ++t) { ec_tick(0); u_muted.push_back(ec_stat(1)); mu_take(mt, t); if (t == 1) { const std::vector<std::string> l = mu_log(); check(l.size() == 1 && l[0] == "music: line 1: the first line must start with 'tune <name>'", "muted copy: logs the one line (tunx)"); } }
+        check(u_live == u_muted && eu_live == eu_muted, "muted copy: music() every tick: identical ec_stat(1) on every tick and identical @entry units");
+        check(mu_count(mt, 1, 600) == 0, "muted copy: queues no music record");
+    }
+    // ---- 7. the shipped carts with a tune inserted: units, frames, cart records and saves equal to the muted and bare copies
+    {
+        const std::string tune = mu_file("preset_1.tune");
+        const std::string key = "@entry\nfn boot() -> i64 {\n";
+        auto with_music = [&](const std::string& src, bool mute) {
+            const size_t at = src.find(key);
+            if (at == std::string::npos) { check(false, "shipped cart has no @entry boot()"); return src; }
+            std::string t = tune;
+            if (mute) t.replace(0, 4, "tunx");
+            return src.substr(0, at + key.size()) + "    music(" + mu_lit(t) + ");\n" + src.substr(at + key.size());
+        };
+        struct Trace { std::vector<int> units; std::vector<uint32_t> fb; std::vector<std::vector<MuRec>> cart; int entry_units = 0, peak = 0, saves0 = 0; MuTape tape; };
+        auto run = [&](const std::string& src, const std::vector<int>& mask, int n) {
+            Trace tr;
+            cold_start_defaults();
+            const int rc = load(src, 1);
+            check(rc == 0, "shipped cart copy loads");
+            (void)ec_saves_dirty();
+            tr.entry_units = ec_stat(13);
+            for (int t = 1; t <= n; ++t) {
+                const int trc = ec_tick(mask[size_t(t)]);
+                (void)ec_saves_dirty();
+                if (trc != 0) { check(false, "shipped cart copy trapped at tick " + std::to_string(t)); break; }
+                mu_take(tr.tape, t);
+                tr.units.push_back(ec_stat(1));
+                tr.fb.push_back(fnv_fb());
+                tr.cart.push_back(tr.tape.cart[size_t(t)]);
+            }
+            tr.peak = ec_stat(2);
+            tr.saves0 = ec_saves()[0];
+            return tr;
+        };
+        const struct { const char* name; const std::string* src; std::vector<int> mask; } games[] = {{"last_ember", &ember_src, std_script()}, {"homefire", &home_src, home_script()}};
+        for (const auto& g : games) {
+            const int n = std::string(g.name) == "homefire" ? 1300 : 3600;   // the scripted runs in full
+            const Trace bare = run(*g.src, g.mask, n), muted = run(with_music(*g.src, true), g.mask, n), live = run(with_music(*g.src, false), g.mask, n);
+            const std::string nm = g.name;
+            check(live.units == muted.units && live.entry_units == muted.entry_units, nm + ": with a tune, ec_stat(1) on every tick and the @entry units equal the muted copy's");
+            check(live.fb == bare.fb && live.cart == bare.cart && live.fb == muted.fb, nm + ": the frame FNV and the cart's audio records on every tick equal the bare and muted copies'");
+            check(live.peak == muted.peak && live.saves0 == bare.saves0, nm + ": peak units and saves0 equal");
+            check(live.tape.split_ok && live.tape.max_cart <= 32 && live.tape.max_all <= 40 && live.tape.max_music <= 6 && mu_count(live.tape, 1, n) > 100,
+                  nm + ": every tick has ec_audio_music() <= 32 and ec_audio_count() <= 40, and the tune plays (" + std::to_string(mu_count(live.tape, 1, n)) + " records)");
+            check(mu_count(muted.tape, 0, n) == 0 && mu_count(bare.tape, 0, n) == 0, nm + ": the muted and bare copies queue no music record");
+        }
+    }
+    std::printf("music: section 36 took %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - mu_t0).count());
+}
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
@@ -3053,6 +3657,7 @@ int main(int argc, char** argv) {
     sec_furniture(live_home);
     sec_wave3(live_home);
     sec_light(live_ember, live_hello, live_home, dg, home);
+    sec_music(live_ember, live_home);
 
     // ---- golden (2.21) ----
     section(5, "golden");

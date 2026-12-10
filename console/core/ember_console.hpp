@@ -22,7 +22,8 @@ constexpr int kFbBytes = kScreenW * kScreenH;     // 23,040
 constexpr int kPaletteSize = 16;
 constexpr int kMaxSprites = 64;
 constexpr int kMaxSpriteDim = 32;
-constexpr int kMaxAudioEvents = 32;
+constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call window
+constexpr int kMusicEvents = 8;       // slots after them for the music sequencer (it queues at most 6 per tick)
 constexpr int kAudioFields = 5;
 constexpr int kSaveSlots = 64;
 constexpr int kMaxSourceBytes = 262144;
@@ -74,6 +75,7 @@ EC_API int ec_log_len(void);
 EC_API void ec_log_clear(void);
 EC_API const int32_t* ec_audio_ptr(void);
 EC_API int ec_audio_count(void);
+EC_API int ec_audio_music(void);   // cart records at the front of the current window; [ec_audio_music(), ec_audio_count()) are the music's
 EC_API int32_t* ec_saves(void);
 EC_API int ec_saves_dirty(void);
 EC_API int ec_save_count(void);   // number of int32 slots at ec_saves(): kSaveSlots (64)

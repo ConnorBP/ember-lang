@@ -64,6 +64,10 @@ EC_API void ec_log_clear(void) { ember::console::device_log_clear(); }
 
 EC_API const int32_t* ec_audio_ptr(void) { return ember::console::device().aq; }
 EC_API int ec_audio_count(void) { return ember::console::device().aq_n; }
+EC_API int ec_audio_music(void) {
+    const ember::console::Device& d = ember::console::device();
+    return d.aq_music < d.aq_n ? d.aq_music : d.aq_n;
+}
 EC_API int32_t* ec_saves(void) { return ember::console::device().saves; }
 EC_API int ec_saves_dirty(void) {
     ember::console::Device& d = ember::console::device();

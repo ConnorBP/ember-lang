@@ -16,6 +16,28 @@ struct Sprite {
     uint8_t px[kMaxSpriteDim * kMaxSpriteDim];   // palette index 0..15, or 255 = transparent
 };
 
+// Music (plan_MUSIC_KIT 2.3): one tune, copied out of the cart's string (a hot swap frees the string), and the
+// sequencer's position. The whole struct is value-reset by device_reset.
+constexpr int kMaxTuneBars = 8;
+constexpr int kTuneRow = kMaxTuneBars * 17 - 1;   // 135
+struct Tune {
+    char name[24];
+    int name_len = 0;
+    int tps = 8, key = 0, mode = 0, lw = 0, lv = 8, bars = 1;
+    uint8_t row[4][kTuneRow];   // lead, bass, arp, drums (the raw row bytes)
+    int len[4] = {0, 0, 0, 0};  // 0 = the lane is absent and plays as '-'
+    uint8_t chords[kMaxTuneBars];
+};
+struct Music {
+    bool on = false, paused = false;
+    Tune t;
+    int s = 0, k = 0, q = 0, mv = 15, ar = 0, a0 = 0, a1 = 0, a2 = 0, last = -1;   // q: ticks the arpeggio and drums rest
+    uint32_t ring_h[4] = {0, 0, 0, 0};    // the bad-text ring: FNV-1a 32 and length of the last 4 rejected texts
+    int32_t ring_len[4] = {0, 0, 0, 0};
+    int ring_fill = 0;                    // filled entries, 0..4
+    uint32_t ring_n = 0;                  // texts pushed so far, wrapping (2^32 is a multiple of 4); entry i % 4 is the oldest once it is full
+};
+
 struct Device {
     uint8_t fb[kFbBytes];
     int pen = 7;
@@ -25,8 +47,10 @@ struct Device {
     uint8_t palmap[kPaletteSize];
     Sprite bank[kMaxSprites];
     uint32_t btn_now = 0, btn_prev = 0;
-    int32_t aq[kMaxAudioEvents * kAudioFields];
+    int32_t aq[(kMaxAudioEvents + kMusicEvents) * kAudioFields];
     int aq_n = 0;
+    int aq_music = kMaxAudioEvents + kMusicEvents;   // index of the first sequencer record in this window (past the end: none)
+    Music mu;
     int vwave = 0, vvol = 8;
     int32_t saves[kSaveSlots] = {};
     int save_dirty = 0;
@@ -62,12 +86,17 @@ void device_reset(uint32_t seed);
 void device_clear_audio();
 // Latch one tick of input and advance the frame counter (2.4, 2.12).
 void device_begin_tick(uint32_t buttons);
+// One sequencer run, after a tick's @on_tick returned without a trap: appends 0..6 records after the cart's.
+void device_music_tick();
+// Hot swap, after migrate and before @on_reload: empties the bad-text ring and stops music whose tune the new
+// source no longer names (the ghost rule, plan_MUSIC_KIT 2.3).
+void device_music_hot_swap(const char* src, size_t len);
 // The interpreter context natives charge their pixel work to; set only while an interpreter call runs.
 void device_set_active_ctx(context_t* ctx);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
 
-// Registers the 41 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 47 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);

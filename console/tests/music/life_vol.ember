@@ -1,0 +1,23 @@
+// @tune town begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// F major pentatonic, 90 bpm, 4 bars, lead pulse vol 7. Call tune_town(); to play it.
+fn tune_town() {
+    music(r"""tune town tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
+    """);
+}
+// @tune town end
+
+@entry
+fn boot() -> i64 {
+    tune_town();
+    music_volume(7);
+    return 1;
+}
+
+@on_tick
+fn tick() {
+}

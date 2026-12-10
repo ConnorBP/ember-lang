@@ -1,5 +1,5 @@
 // console_device.cpp - the Ember Pocket virtual device: framebuffer, pen/camera/cursor/palette-map state,
-// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 41 natives and the native
+// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 47 natives and the native
 // shape validator. Contract: docs/planning/plan_RETRO_CONSOLE.md sections 2.2 to 2.11.
 //
 // Every native takes only int64_t (or a uint8_t* immediately followed by an int64_t length for a u8[]) and
@@ -45,6 +45,8 @@ void device_reset(uint32_t seed) {
     for (Sprite& s : d.bank) s.w = s.h = 0;
     d.btn_now = d.btn_prev = 0;
     d.aq_n = 0;
+    d.aq_music = kMaxAudioEvents + kMusicEvents;
+    d.mu = Music{};   // stopped, unpaused, music volume 15, no duck, empty bad-text ring
     d.vwave = 0;
     d.vvol = 8;
     d.rng = seed ? seed : 0x12345678u;
@@ -60,12 +62,16 @@ void device_reset(uint32_t seed) {
     d.dl = 255;
 }
 
-void device_clear_audio() { g_dev.aq_n = 0; }
+void device_clear_audio() {
+    g_dev.aq_n = 0;
+    g_dev.aq_music = kMaxAudioEvents + kMusicEvents;   // load and reset windows hold no music records
+}
 
 void device_begin_tick(uint32_t buttons) {
     g_dev.btn_prev = g_dev.btn_now;
     g_dev.btn_now = buttons & 0xFFu;
     g_dev.aq_n = 0;
+    g_dev.aq_music = kMaxAudioEvents + kMusicEvents;   // no sequencer record yet
     ++g_dev.frame_no;
 }
 
@@ -635,6 +641,8 @@ void n_light(int64_t level) {
 
 }  // namespace
 
+#include "console_music.inc"
+
 // ------------------------------------------------------------------ registration (2.5)
 namespace {
 
@@ -723,6 +731,12 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "zhidden", &n_zhidden, I, {});
     reg(m, "backlight", &n_backlight, V, {I});   // native 40
     reg(m, "light", &n_light, V, {I});           // native 41
+    reg(m, "music", &n_music, I, {U8S});         // native 42 (plan_MUSIC_KIT 2.4)
+    reg(m, "music_stop", &n_music_stop, V, {});  // 43
+    reg(m, "music_pause", &n_music_pause, V, {I});   // 44
+    reg(m, "music_volume", &n_music_volume, V, {I}); // 45
+    reg(m, "music_duck", &n_music_duck, V, {I}); // 46
+    reg(m, "music_pos", &n_music_pos, I, {});    // 47
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

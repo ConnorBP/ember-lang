@@ -249,12 +249,12 @@ async function main() {
       const rc = M._ec_tick(mask[t]);
       if (rc !== 0) { check(false, label + ': tick ' + t + ' returned ' + rc + ' ' + JSON.stringify(diagNow().filter((x) => x.kind === 'trap'))); trapped = true; break; }
       const a = audio();   // re-derived after the call
-      audioTotal += a.length / 5;
+      audioTotal += M._ec_audio_music();
       for (let i = 0; i < a.length; i += 5) {
         const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
         if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
       }
-      if (a.length / 5 > 32) audioOk = false;
+      if (M._ec_audio_music() > 32 || a.length / 5 > 40 || M._ec_audio_music() > a.length / 5) audioOk = false;
       if (t === 600 || t === 1800 || t === 3600) {
         const fb = framebuffer();
         for (let i = 0; i < fb.length; i++) if (fb[i] > 15) fbOk = false;
@@ -265,7 +265,7 @@ async function main() {
     }
     res.msPerTick = Number(process.hrtime.bigint() - t0) / 1e6 / 3600;
     check(!trapped, label + ': no trap in 3600 ticks');
-    check(audioOk, label + ': every audio record field is in the 2.8 ranges (at most 32 per tick)');
+    check(audioOk, label + ': every audio record field is in the 2.8 ranges (at most 32 from the cart and 40 in all per tick)');
     check(audioTotal >= 50, label + ': at least 50 audio events (got ' + audioTotal + ')');
     check(fbOk, label + ': framebuffer bytes <= 15');
     check(saves()[0] > 0, label + ': save slot 0 > 0 via HEAP32 (got ' + saves()[0] + ')');
@@ -379,6 +379,20 @@ async function main() {
     check(M2._ec_load(bad.length, 1) === -1 && fresh(), 'after a failed first compile the fresh instance is still at the default');
   }
 
+  // ---- the music sequencer (plan_MUSIC_KIT 2.3): _ec_audio_music, natives 42-47 ----
+  {
+    check(typeof M._ec_audio_music === 'function', '_ec_audio_music is exported');
+    M._ec_reset();
+    const tune = 'tune a tps 5 lead saw 9\nlead   4...............\nbass   r...............\narp    3...............\ndrums  5...............\nchords 0\n';
+    const lit = 'r"""' + tune + '"""';
+    const rc0 = load('@entry\nfn e() { music(' + lit + '); }\n@on_tick\nfn t() { tone(440, 440, 50); }\n', 1);
+    check(rc0.rc === 0 && M._ec_audio_music() === M._ec_audio_count(), 'a load window holds no music record');
+    check(M._ec_tick(0) === 0 && M._ec_audio_music() === 1 && M._ec_audio_count() === 6, 'tick 1: 1 cart record then the 5 music records of step 0 (lead, bass, arp, kick, hat)');
+    check(M._ec_tick(0) === 0 && M._ec_audio_music() === 1 && M._ec_audio_count() === 1, 'tick 2: the cart record only');
+    const rc1 = load('@on_tick\nfn t() { for (let mut n: i64 = 0; n < 40; n += 1) { tone(300, 300, 20); } }\n', 1);
+    check(rc1.rc === 0 && M._ec_tick(0) === 0 && M._ec_audio_music() === 32 && M._ec_audio_count() === 32, '40 tone calls queue 32 and a tick without music has count == music()');
+  }
+
   // ---- ABI bounds ----
   check(M._ec_src_buffer(-1) === 0 && M._ec_src_buffer(262145) === 0, 'ec_src_buffer refuses negative and over-cap lengths');
   check(M._ec_src_buffer(0) !== 0, 'ec_src_buffer(0) is never null');
@@ -407,13 +421,13 @@ async function main() {
       M._ec_saves_dirty();   // drained after every tick, as the page does
       if (rc !== 0) { hcheck(false, label + ': tick ' + t + ' returned ' + rc + ' ' + JSON.stringify(diagNow().filter((x) => x.kind === 'trap'))); trapped = true; break; }
       const a = audio();   // re-derived after the call
-      res.audioTotal += a.length / 5;
+      res.audioTotal += M._ec_audio_music();
       res.sumUnits += M._ec_stat(1);
       for (let i = 0; i < a.length; i += 5) {
         const w = a[i], f0 = a[i + 1], f1 = a[i + 2], ms = a[i + 3], v = a[i + 4];
         if (w < 0 || w > 4 || f0 < 20 || f0 > 20000 || f1 < 20 || f1 > 20000 || ms < 1 || ms > 2000 || v < 0 || v > 15) audioOk = false;
       }
-      if (a.length / 5 > 32) audioOk = false;
+      if (M._ec_audio_music() > 32 || a.length / 5 > 40 || M._ec_audio_music() > a.length / 5) audioOk = false;
       if (t === 600 || t === 1800 || t === 3600) {
         const fb = framebuffer();
         for (let i = 0; i < fb.length; i++) if (fb[i] > 15) fbOk = false;
@@ -428,7 +442,7 @@ async function main() {
         for (let i = 0; i < 64 && bad < 0; i++) if (sv[i] !== NEW_GAME_WORDS[i]) bad = i;
         hcheck(bad < 0, label + ': after tick 31 the 64 save words equal the 2.9 new-game words' + (bad < 0 ? '' : ': slot ' + bad + ' want ' + NEW_GAME_WORDS[bad] + ' got ' + sv[bad]));
       }
-      if (t === 760) hcheck(a.length / 5 >= 1, label + ': at least one audio record in tick 760 (got ' + a.length / 5 + ')');
+      if (t === 760) hcheck(M._ec_audio_music() >= 1, label + ': at least one cart audio record in tick 760 (got ' + M._ec_audio_music() + ')');
       if (t === 850) {
         const sv = Array.from(saves());
         hcheck(sv[17] === 2116, label + ': after tick 850 save slot 17 == 2116 (got ' + sv[17] + ')');
@@ -441,7 +455,7 @@ async function main() {
     if (withChecks && !trapped) {
       hcheck(res.peak <= 500000, label + ': ec_stat(2) <= 500000 (got ' + res.peak + ')');
       hcheck(fbOk, label + ': framebuffer bytes <= 15');
-      hcheck(audioOk, label + ': every audio record field is in the 2.8 ranges (at most 32 per tick)');
+      hcheck(audioOk, label + ': every audio record field is in the 2.8 ranges (at most 32 from the cart and 40 in all per tick)');
       hcheck(res.audioTotal >= 3, label + ': total audio events >= 3 (got ' + res.audioTotal + ')');
     }
     res.ok = !trapped;
