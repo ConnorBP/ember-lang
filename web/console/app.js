@@ -5,8 +5,8 @@
   'use strict';
   const EP = (window.EP = window.EP || {});
   const HASH = location.hash;                    // debug switches are read once, at boot
-  const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing)
-  const EVEN = QS.get('even') === '1';
+  const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing), ?mfirst=1 (music gives up voices first)
+  const EVEN = QS.get('even') === '1', MFIRST = QS.get('mfirst') === '1';
   const MID = '\u00b7';
   const $ = function (id) { return document.getElementById(id); };
   const TICK_MS = 1000 / 60;
@@ -113,7 +113,7 @@
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
-    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), copy: $('btnCopy'),
+    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
@@ -131,7 +131,7 @@
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
   // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
   let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
-  let prefs = { cart: 'last_ember', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7 };
+  let prefs = { cart: 'last_ember', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
   try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
@@ -201,11 +201,21 @@
     return M.HEAPU8.subarray(p, p + 160 * 144);
   }
   // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
+  // Option B reads the first music record and, with the toolbar's Music switch off, drops the music records.
   function drainAudio(tick) {
-    const p = M._ec_audio_ptr() >> 2, n = M._ec_audio_count();
+    const p = M._ec_audio_ptr() >> 2;
+    let n = M._ec_audio_count();
+    if (n <= 0) return;
+    const frame = EVEN && tick ? M._ec_stat(0) : undefined;
+    let mf;
+    if (MFIRST && typeof M._ec_audio_music === 'function') {
+      mf = Math.min(M._ec_audio_music(), n);
+      if (!prefs.music) n = mf;
+    }
     if (n <= 0) return;
     const recs = M.HEAP32.slice(p, p + n * 5);
-    if (EVEN && tick) audio.play(recs, M._ec_stat(0));
+    if (mf !== undefined) audio.play(recs, frame, mf);
+    else if (frame !== undefined) audio.play(recs, frame);
     else audio.play(recs);
   }
   function drainLog() {
@@ -1309,7 +1319,8 @@
       audio: {
         play: function (ev) { var audio = env.getAudio(); if (audio) audio.play(ev); },
         running: function () { var audio = env.getAudio(); return !!audio && audio.running(); },
-        muted: function () { return !!env.getPrefs().muted; }
+        muted: function () { return !!env.getPrefs().muted; },
+        musicOff: function () { return !!env.getMusicOff && !!env.getMusicOff(); }       // option B's toolbar switch is off (the audition plays anyway)
       },
       hold: function (on) {
         if (on && !musicHeld) { musicHeld = true; musicWasPaused = env.getPaused(); env.setPaused(true); env.refreshChip(); }
@@ -1370,7 +1381,7 @@
 
   // ---- toolbar -------------------------------------------------------------------------------------------------
   function savePrefs() {
-    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol }));
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
   }
   function loadPrefs() {
     try {
@@ -1383,6 +1394,7 @@
         if (typeof o.floor === 'number' && FLOORS.indexOf(o.floor) >= 0) prefs.floor = o.floor;
         if (typeof o.calm === 'boolean') { prefs.calm = o.calm; calmTouched = true; }
         if (typeof o.muted === 'boolean') prefs.muted = o.muted;
+        if (typeof o.music === 'boolean') prefs.music = o.music;
         if (typeof o.vol === 'number' && o.vol >= 0 && o.vol <= 1) prefs.vol = o.vol;
       }
     } catch (e) { /* defaults */ }
@@ -1413,6 +1425,11 @@
     el.sound.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
     el.sound.textContent = prefs.muted ? 'Muted' : 'Sound';
     audio.setMuted(prefs.muted);
+  }
+  function applyMusicButton() {                     // shown only with ?mfirst=1, until the user rules (plan_PHASE2 U2)
+    el.musicBtn.hidden = !MFIRST;
+    el.musicBtn.setAttribute('aria-pressed', prefs.music ? 'false' : 'true');
+    el.musicBtn.textContent = prefs.music ? 'Music' : 'Music off';
   }
   function powerCycle() {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1456,6 +1473,10 @@
   el.sound.addEventListener('click', function () {
     gesture();
     prefs.muted = !prefs.muted; applySoundButton(); savePrefs();
+  });
+  el.musicBtn.addEventListener('click', function () {
+    gesture();
+    prefs.music = !prefs.music; applyMusicButton(); savePrefs();
   });
   el.vol.addEventListener('input', function () { prefs.vol = (+el.vol.value) / 100; audio.setVolume(prefs.vol); });
   el.vol.addEventListener('change', savePrefs);
@@ -1689,7 +1710,7 @@
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
     renderer = EP.Render.create(el.screen, el.fx);
-    audio = EP.Audio.create({ onState: onAudioState, evenTicks: EVEN });
+    audio = EP.Audio.create({ onState: onAudioState, evenTicks: EVEN, musicFirst: MFIRST });
     editor = EP.Editor.create(el.editor, {
       onChange: function (text, kind, extra) {
         clearTimeout(compileTimer);
@@ -1717,7 +1738,7 @@
       onEscape: function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     });
     musicHook = installMusicHook({ EP: EP, el: el, loadScript: loadScript,
-      getAudio: function () { return audio; }, getPrefs: function () { return prefs; },
+      getAudio: function () { return audio; }, getPrefs: function () { return prefs; }, getMusicOff: function () { return MFIRST && !prefs.music; },
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette });
     EP.IDE.attach(editor, { onNavigate: onNavigate, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
@@ -1728,7 +1749,7 @@
     el.keep.checked = prefs.keep;
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
-    applyScreen(); applySoundButton();
+    applyScreen(); applySoundButton(); applyMusicButton();
     buildCheatSheet();
     refreshChip();
     if (window.ResizeObserver) new ResizeObserver(relayout).observe(el.well);

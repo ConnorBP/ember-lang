@@ -74,9 +74,9 @@ function page(opts) {
     }
   };
   const rec = { played: [], hold: [], logs: [] };
-  const state = { muted: false, running: true, cart: 'cart_a', rgba: null };
+  const state = { muted: false, running: true, cart: 'cart_a', rgba: null, musicOff: false };
   const host = {
-    audio: { play(ev) { rec.played.push(ev); }, running() { return state.running; }, muted() { return state.muted; } },
+    audio: { play(ev) { rec.played.push(ev); }, running() { return state.running; }, muted() { return state.muted; }, musicOff() { return state.musicOff; } },
     hold(on) { rec.hold.push(on); },
     readOnly() { return ta.readOnly; },
     cartId() { return state.cart; },
@@ -404,6 +404,26 @@ section('audition_stops_everywhere', () => {
   click(P, btn(P, 'Play')); eq(P.rec.hold, [true], 'the bad text never became the tune, so Play still runs the valid one'); P.ui.stop();
   P.ui.destroy();
   return '(Esc, hide, stop, cart, hidden, destroy)';
+});
+
+section('music_off_note', () => {
+  // option B's toolbar switch (plan_MUSIC_KIT 2.7): the audition plays anyway, and the panel says so
+  const NOTE = 'Music is off in the toolbar; the audition still plays.';
+  let P = page(); P.state.musicOff = true; P.mount().show(); click(P, btn(P, 'Play'));
+  eq(soundText(P), NOTE, 'note at the click');
+  P.dom.frame(0); P.dom.frame(17);
+  eq(soundText(P), NOTE, 'note stays');
+  assert(P.rec.played.length > 0, 'the audition plays with the switch off');
+  P.state.muted = true; P.dom.frame(34);
+  eq(soundText(P), 'Sound is off. Turn on Sound in the toolbar to hear the tune. ' + NOTE, 'both notes');
+  P.ui.destroy();
+  P = page(); P.state.musicOff = true; P.state.running = false; P.mount().show(); click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.frame(17);
+  eq(soundText(P), 'Tap to enable sound. ' + NOTE, 'locked context and switch off: the notes are joined');
+  P.ui.destroy();
+  P = page(); P.mount().show(); click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.frame(17);
+  eq(soundText(P), '', 'no note with the switch on');
+  P.ui.destroy();
+  return 'note with the switch off';
 });
 
 section('sound_notes', () => {

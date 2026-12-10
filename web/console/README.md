@@ -19,11 +19,12 @@ then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.
 | `#no-webgl` | force the Canvas2D renderer |
 | `#nostore` | behave as if localStorage were unavailable (in-memory only) |
 
-One more switch is a query parameter (also read once at load; it combines with the hash switches, e.g. `index.html?even=1#js`). It is off by default and the page then behaves exactly as before:
+Two more switches are query parameters (also read once at load; they combine with each other and with the hash switches, e.g. `index.html?even=1&mfirst=1#js`). Both are off by default and the page then behaves exactly as before:
 
 | query | effect |
 |---|---|
 | `?even=1` | even tick timing: the ticks the page runs in one frame start on the 60 Hz grid instead of all at once, so a throttled tab keeps the music's rhythm (`audio.play(records, frame)`); music alone then steals no voice |
+| `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch in the toolbar (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
 
 Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
 

@@ -79,9 +79,12 @@ function session(K, unlock, opts) {
     while (cls.length < base + n) { const c = new Uint8Array(cls.length * 2); c.set(cls); cls = c; }
     const one = typeof kinds === 'string' && kinds.length === 1;
     for (let j = 0; j < n; j++) cls[base + j] = (one ? kinds : (kinds ? kinds[j] : 'M')) === 'C' ? 1 : 2;
-    // the frame (option A) is always passed, as the page does when the option is on; audio.js ignores it while its option
-    // is off, and that is part of what the sections below pin
-    audio.play(recs instanceof Int32Array ? recs : Int32Array.from(recs), t >= 1 ? t : undefined);
+    // the frame (option A) and the index of the first music record (option B) are always passed, as the page does when the
+    // options are on; audio.js ignores them while its options are off, and that is part of what the sections below pin
+    let mf = n;
+    if (typeof kinds === 'string') mf = kinds.length === 1 ? (kinds === 'C' ? n : 0) : (kinds.indexOf('M') < 0 ? n : kinds.indexOf('M'));
+    else mf = 0;
+    audio.play(recs instanceof Int32Array ? recs : Int32Array.from(recs), t >= 1 ? t : undefined, mf);
     played += n;
     const s = env.sounding();
     if (s > maxSounding) maxSounding = s;
@@ -441,8 +444,8 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
     return '3 dumps';
   });
 
-  // ---- the options (plan_MUSIC_KIT 2.7): off in audio.js unless asked for by Audio.create({ evenTicks }) ----
-  const OPT_A = { evenTicks: true };
+  // ---- the options (plan_MUSIC_KIT 2.7): both are off in audio.js unless asked for by Audio.create({ evenTicks, musicFirst }) ----
+  const OPT_A = { evenTicks: true }, OPT_B = { musicFirst: true };
   function tuneSet() {
     const tunes = [];
     for (const g of GSETS) tunes.push(kit.generate({ name: g[0], mood: g[1], key: g[2], mode: g[3], bars: g[4], seed: g[5], tps: g[6] === null ? MTPS[g[1]] : g[6], drums: !!g[7], arp: !!g[8] }));
@@ -452,23 +455,23 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
   const offHashes = {};          // the 22 tunes at K = 1, 2, 4 with both options off: the reference of the sections below
 
   await section('options_off', () => {
-    // the option off, with the frame passed anyway (what the page passes when it is asked to): the
+    // both options off, with the frame and the music index passed anyway (what the page passes when it is asked to): the
     // pinned logs of the six presets, K = 1, 2 and 4, and the two games' own records
     const tunes = tuneSet();
     for (const K of KS) {
       for (let i = 0; i < 22; i++) {
-        const S = runTune(kit, tunes[i], K, { evenTicks: false });
+        const S = runTune(kit, tunes[i], K, { evenTicks: false, musicFirst: false });
         offHashes[i + '@' + K] = pin(S);
         if (i >= 16) {
           const key = kit.PRESETS[i - 16].slug + '@' + K;
-          assert(pin(S) === PIN_PRESETS[key], key + ' with the option off and the frame passed: ' + pin(S) + ' want ' + PIN_PRESETS[key]);
+          assert(pin(S) === PIN_PRESETS[key], key + ' with the options off and the arguments passed: ' + pin(S) + ' want ' + PIN_PRESETS[key]);
         }
       }
     }
-    return 'the 18 preset logs unchanged with the frame passed';
+    return 'the 18 preset logs unchanged with the arguments passed';
   });
 
-  await section('option_a', () => {
+  await section('option_a', async () => {
     // option A, even tick timing: pinned logs of the presets; music alone steals no voice; how many of the 22 tunes keep
     // exactly today's node calls (the synth design's probe F: 21, 8 and 4 at K = 1, 2 and 4)
     const tunes = tuneSet();
@@ -492,6 +495,19 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
       parts.push('K=' + K + ' ' + same + ' of 22 keep today\'s calls, ' + steals + ' steals');
       assert(steals === 0, 'K=' + K + ': music alone steals ' + steals + ' voices with option A');
       if (!printPins) assert(same === want[K], 'K=' + K + ': ' + same + ' tunes keep today\'s node calls, probe F has ' + want[K]);
+    }
+    if (fs.existsSync(modulePath)) {
+      // MK 5.4 item 4: option A on gets its own hashes for the two games' cart windows (section 2); they are the M6 pins of
+      // section 2 and equal today's (the games' tick records are spread, and no voice count reaches the cap)
+      const runs = [['std', 0, 3600, stdScript(), false], ['home', 2, 1300, homeScript(), true]];
+      for (const [key, idx, ticks, mask, sv] of runs) {
+        const S = await gameRun(modulePath, idx, ticks, mask, sv, OPT_A);
+        got.evenGames = got.evenGames || {};
+        got.evenGames[key] = pin(S);
+        if (printPins) console.log('even games ' + key + ': ' + pin(S));
+        else assert(pin(S) === PIN_GAMES[key], key + ' with option A: ' + pin(S) + ' want ' + PIN_GAMES[key]);
+      }
+      parts.push('both games\' cart windows with option A pinned');
     }
     return parts.join(', ');
   });
@@ -532,34 +548,153 @@ async function gameRun(modulePath, cartIndex, ticks, mask, saves, opts) {
     A3.play(Int32Array.from(burst), 10);
     A3.play(Int32Array.from([0, 500, 500, 100, 10]), 12);
     assert(E3.steals === 1, 'control: the same two plays steal one voice with the option off (' + E3.steals + ')');
-    return 'grid, re-anchors, no frame, cap';
+    // a frame that goes back is measured against the previous frame, not against the anchor
+    { const E4 = F.makeEnv(), A4 = F.loadAudio(AUDIO_JS, E4, OPT_A, true), st = trackStarts(E4);
+      E4.ctx.currentTime = 1;
+      A4.play(rec(), 100); A4.play(rec(), 105); A4.play(rec(), 102);
+      near(st, [1.012, 1.012 + 5 / 60, 1.012], 'frames 100, 105, 102: 102 re-anchors'); }
+    // the edges of the two thresholds: 6 frames ahead (112 ms) re-anchors, 5 frames (95 ms) does not; a start 5 ms in the
+    // past re-anchors
+    { const E5 = F.makeEnv(), A5 = F.loadAudio(AUDIO_JS, E5, OPT_A, true), st = trackStarts(E5);
+      E5.ctx.currentTime = 1;
+      A5.play(rec(), 100); st.length = 0; A5.play(rec(), 105);
+      near(st, [1.012 + 5 / 60], 'five frames (95 ms) ahead keeps the anchor');
+      st.length = 0; A5.play(rec(), 106);
+      near(st, [1.012], 'six frames (112 ms) ahead re-anchors');
+      const E6 = F.makeEnv(), A6 = F.loadAudio(AUDIO_JS, E6, OPT_A, true), st6 = trackStarts(E6);
+      E6.ctx.currentTime = 1;
+      A6.play(rec(), 100); st6.length = 0; E6.ctx.currentTime = 1.017;
+      A6.play(rec(), 100);
+      near(st6, [1.029], 'a start 5 ms in the past re-anchors'); }
+    // the victim is the oldest voice still sounding at the new start, not the head of the list: a 1 ms voice ended by then
+    { const E7 = F.makeEnv(), A7 = F.loadAudio(AUDIO_JS, E7, OPT_A, true), vict = [];
+      E7.onSteal = (v, s) => vict.push([v, s]);
+      E7.ctx.currentTime = 0;
+      const long = (n, k) => Array.from({ length: n }, (_, j) => [0, 300 + 10 * k + j, 300 + 10 * k + j, 2000, 10]).flat();
+      A7.play(Int32Array.from([0, 200, 200, 1, 10].concat(long(7, 0))), 10);   // the 1 ms voice (src 0) and seven long ones
+      A7.play(Int32Array.from(long(2, 1)), 12);                                // 33 ms past the short voice's end
+      assert(JSON.stringify(vict) === '[[1,9]]', 'the oldest sounding voice (src 1) is cut, not the ended head: ' + JSON.stringify(vict)); }
+    // the cap counts only voices that have started by the new start: voices scheduled ahead do not push a load window over
+    { const E8 = F.makeEnv(), A8 = F.loadAudio(AUDIO_JS, E8, OPT_A, true);
+      E8.ctx.currentTime = 1;
+      const long = (n) => Array.from({ length: n }, (_, j) => [0, 300 + j, 300 + j, 2000, 10]).flat();
+      A8.play(Int32Array.from(long(4)), 100);                  // four at 1.012
+      A8.play(Int32Array.from(long(1)), 105);                  // one at 1.0953
+      A8.play(Int32Array.from(long(4)));                       // a load window (no frame): four at 1.012
+      assert(E8.steals === 0, 'a voice scheduled after the new start is not counted (' + E8.steals + ' steals)'); }
+    return 'grid, re-anchors and their edges, no frame, cap, victim';
+    function trackStarts(E) {
+      const st = [], orig = E.ctx.createOscillator;
+      E.ctx.createOscillator = function () { const n = orig.call(E.ctx); const f = n.start; n.start = function (t) { st.push(t); return f.call(n, t); }; return n; };
+      return st;
+    }
     function near(got, want, what) {
       assert(got.length === want.length && got.every((x, i) => Math.abs(x - want[i]) < 1e-9), what + ': ' + JSON.stringify(got) + ' want ' + JSON.stringify(want));
     }
   });
 
+  await section('option_b', async () => {
+    // option B, music loses first: music alone and effects alone give today's logs (the pinned ones); a mixed run steals
+    // a music voice where today's rule takes the oldest voice
+    const parts = [];
+    for (const K of KS) {
+      for (let i = 0; i < 6; i++) {
+        const key = kit.PRESETS[i].slug + '@' + K;
+        const S = runTune(kit, kit.generate(kit.presetParams(i, { name: 'town' })), K, OPT_B);
+        assert(pin(S) === PIN_PRESETS[key], key + ' music alone with option B: ' + pin(S) + ' want ' + PIN_PRESETS[key]);
+      }
+    }
+    parts.push('18 music-alone logs equal today\'s');
+    if (fs.existsSync(modulePath)) {
+      const runs = [['std', 0, 3600, stdScript(), false], ['home', 2, 1300, homeScript(), true]];
+      for (const [key, idx, ticks, mask, sv] of runs) {
+        const S = await gameRun(modulePath, idx, ticks, mask, sv, OPT_B);
+        assert(pin(S) === PIN_GAMES[key], key + ' effects alone with option B: ' + pin(S) + ' want ' + PIN_GAMES[key]);
+      }
+      parts.push('both games\' effects-alone logs equal today\'s');
+    }
+    const longM = (n, at) => Array.from({ length: n }, (_, j) => at + ',2,' + (400 + j) + ',' + (400 + j) + ',2000,10,M').join('\n') + '\n';
+    const cartOld = '1,0,300,300,2000,10,C\n' + longM(8, 1);                     // an old cart note, then eight music notes: the ninth voice
+    const off = playDump(parseDump(cartOld), 1), on = playDump(parseDump(cartOld), 1, OPT_B);
+    assert(off.tab['C<-M'].all === 1 && off.steals() === 1, 'control, option off: the cart note dies (' + stealLine(off.tab) + ')');
+    assert(on.tab['C<-M'].all === 0 && on.tab['M<-M'].all === 1 && on.steals() === 1, 'option B: a music note dies instead (' + stealLine(on.tab) + ')');
+    const cartStealer = longM(8, 1) + '2,0,310,310,100,10,C\n';          // eight music notes, then a cart note: today's rule and B's agree
+    const off2 = playDump(parseDump(cartStealer), 1), on2 = playDump(parseDump(cartStealer), 1, OPT_B);
+    assert(off2.tab['M<-C'].all === 1 && on2.tab['M<-C'].all === 1 && on2.tab['C<-C'].all === 0, 'eight music notes and a cart stealer: a music voice dies either way (' + stealLine(on2.tab) + ')');
+    const cartFirst2 = '1,0,300,300,2000,10,C\n' + longM(7, 1) + '2,0,310,310,100,10,C\n2,0,320,320,100,10,C\n';
+    const off3 = playDump(parseDump(cartFirst2), 1), on3 = playDump(parseDump(cartFirst2), 1, OPT_B);
+    assert(off3.tab['C<-C'].all >= 1, 'control, option off: the oldest cart note is taken by a cart note (' + stealLine(off3.tab) + ')');
+    assert(on3.tab['C<-C'].all === 0 && on3.tab['M<-C'].all >= 1, 'option B: music is taken before the old cart note (' + stealLine(on3.tab) + ')');
+    parts.push('mixed: a music voice is the victim');
+    // which voice goes (driven straight into audio.js, with the music index as the page passes it). A new music note that
+    // finds eight effects sounding is dropped itself, an effect is never cut for it; the victim among music is the oldest;
+    // the record at the music index is music
+    for (const [label, o] of [['B', OPT_B], ['A+B', { evenTicks: true, musicFirst: true }]]) {
+      const run = (plays) => {
+        const E = F.makeEnv(), A = F.loadAudio(AUDIO_JS, E, o, true), vict = [];
+        E.onSteal = (v, s) => vict.push([v, s]);
+        E.ctx.currentTime = 0;
+        for (const [n, mf] of plays) A.play(Int32Array.from(Array.from({ length: n }, (_, j) => [0, 300 + j, 300 + j, 2000, 10]).flat()), 100, mf);
+        return JSON.stringify(vict);
+      };
+      let v = run([[8, 8], [1, 0]]);                                       // eight long effects, then one music note
+      assert(v === '[[8,8]]', label + ': a new music note is dropped when every sounding voice is an effect: ' + v);
+      v = run([[1, 1], [2, 0], [5, 5], [1, 1]]);                           // C, M_old, M_new, C x5, then a C stealer
+      assert(v === '[[1,8]]', label + ': the oldest music voice is cut: ' + v);
+      v = run([[8, 7], [1, 1]]);                                           // seven C and one M at the music index, then a C
+      assert(v === '[[7,8]]', label + ': the record at the music index is music: ' + v);
+    }
+    parts.push('victims: never an effect for new music, the oldest music, the record at the music index');
+    return parts.join('; ');
+  });
+
+  await section('option_ab', () => {
+    // both options at once: no steal in music alone (A), and the mixed run still takes music first (B)
+    const S = runTune(kit, kit.generate(kit.presetParams(5, { name: 'town' })), 4, { evenTicks: true, musicFirst: true });
+    assert(S.steals() === 0, 'title_screen at K = 4 with both options: ' + S.steals() + ' steals');
+    const mixed = '1,0,300,300,2000,10,C\n' + Array.from({ length: 8 }, (_, j) => '1,2,' + (400 + j) + ',' + (400 + j) + ',2000,10,M').join('\n') + '\n';
+    const r = playDump(parseDump(mixed), 4, { evenTicks: true, musicFirst: true });
+    assert(r.tab['C<-M'].all === 0 && r.steals() === 1, 'mixed: ' + stealLine(r.tab));
+    // music alone, B's rule is today's rule, so A+B must equal A alone
+    for (const K of KS) {
+      for (let i = 0; i < 6; i++) {
+        const key = kit.PRESETS[i].slug + '@' + K;
+        const h = pin(runTune(kit, kit.generate(kit.presetParams(i, { name: 'town' })), K, { evenTicks: true, musicFirst: true }));
+        assert(h === PIN_EVEN[key], 'A+B music alone ' + key + ' ' + h + ' want ' + PIN_EVEN[key]);
+      }
+    }
+    return 'both on';
+  });
+
   await section('drain_audio', () => {
-    // app.js's drainAudio, cut out and run in a vm: what the page hands audio.play with the option off and on
+    // app.js's drainAudio, cut out and run in a vm: what the page hands audio.play with the options off, A on, B on, and
+    // with B's Music switch off (the music records [ec_audio_music, ec_audio_count) are dropped)
     const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
     const a = app.indexOf('  function drainAudio(');
     const b = app.indexOf('\n  }\n', a);
     assert(a >= 0 && b > a, 'app.js has no drainAudio');
     const text = app.slice(a, b + 4);
-    function run(even, tick) {
+    function run(flags, musicOn, tick, hasMusicExport) {
       const calls = [];
       const heap = new Int32Array(64);
       for (let i = 0; i < 25; i++) heap[i] = i + 1;
       const M = { HEAP32: heap, _ec_audio_ptr: () => 0, _ec_audio_count: () => 5, _ec_stat: (k) => (k === 0 ? 777 : 0) };
-      const g = { M, EVEN: even, audio: { play: function () { calls.push(Array.prototype.slice.call(arguments).map((x) => (x && x.length !== undefined ? Array.from(x).length : x))); } } };
+      if (hasMusicExport) M._ec_audio_music = () => 2;
+      const g = { M, prefs: { music: musicOn }, EVEN: flags.even, MFIRST: flags.mfirst, audio: { play: function () { calls.push(Array.prototype.slice.call(arguments).map((x) => (x && x.length !== undefined ? Array.from(x).length : x))); } } };
       vm.createContext(g);
       vm.runInContext(text + '\n;drainAudio;', g);
       vm.runInContext('drainAudio(' + (tick ? 'true' : '') + ')', g);
       return JSON.stringify(calls);
     }
-    assert(run(false, true) === '[[25]]', 'option off: records only: ' + run(false, true));
-    assert(run(true, true) === '[[25,777]]', 'A, a tick: the frame: ' + run(true, true));
-    assert(run(true, false) === '[[25]]', 'A, a load or reset window: no frame: ' + run(true, false));
-    return 'flag, frame';
+    assert(run({}, true, true, true) === '[[25]]', 'both off: records only: ' + run({}, true, true, true));
+    assert(run({}, false, true, true) === '[[25]]', 'both off ignores the pref: ' + run({}, false, true, true));
+    assert(run({ even: true }, true, true, true) === '[[25,777]]', 'A, a tick: the frame: ' + run({ even: true }, true, true, true));
+    assert(run({ even: true }, true, false, true) === '[[25]]', 'A, a load or reset window: no frame: ' + run({ even: true }, true, false, true));
+    assert(run({ mfirst: true }, true, true, true) === '[[25,null,2]]', 'B on: the music index: ' + run({ mfirst: true }, true, true, true));
+    assert(run({ mfirst: true }, false, true, true) === '[[10,null,2]]', 'B, switch off: only [0, ec_audio_music) is played: ' + run({ mfirst: true }, false, true, true));
+    assert(run({ even: true, mfirst: true }, false, true, true) === '[[10,777,2]]', 'A and B, switch off: ' + run({ even: true, mfirst: true }, false, true, true));
+    assert(run({ mfirst: true }, true, true, false) === '[[25]]', 'B on a module without ec_audio_music: records only: ' + run({ mfirst: true }, true, true, false));
+    return 'flags, frame, music index, switch';
   });
 
   const used = Math.round(process.memoryUsage().heapUsed / 1048576);

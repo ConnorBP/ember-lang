@@ -668,11 +668,14 @@
       ctl.play.textContent = playing ? 'Stop' : 'Play';
       ctl.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
     }
-    function checkSound() {
-      if (host.audio.muted()) ctl.sound.textContent = 'Sound is off. Turn on Sound in the toolbar to hear the tune.';
-      else if (!host.audio.running()) ctl.sound.textContent = 'Tap to enable sound';
-      else ctl.sound.textContent = '';
+    var MUSIC_OFF_NOTE = 'Music is off in the toolbar; the audition still plays.';
+    function joinNotes(a, b) { return a ? a + (/\.$/.test(a) ? ' ' : '. ') + b : b; }
+    function soundNote() {
+      var s = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : !host.audio.running() ? 'Tap to enable sound' : '';
+      if (host.audio.musicOff && host.audio.musicOff()) s = joinNotes(s, MUSIC_OFF_NOTE);   // option B's switch (plan_MUSIC_KIT 2.7)
+      return s;
     }
+    function checkSound() { ctl.sound.textContent = soundNote(); }
     function tickOnce() {
       frame++;
       var ev = P.call(frame, tune), out = [];
@@ -716,7 +719,9 @@
       cartAtStart = host.cartId();
       playing = true;
       host.hold(true);
-      ctl.sound.textContent = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : '';
+      var note = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : '';
+      if (host.audio.musicOff && host.audio.musicOff()) note = joinNotes(note, MUSIC_OFF_NOTE);
+      ctl.sound.textContent = note;
       updatePlayButton();
       raf = win.requestAnimationFrame(loop);
     }

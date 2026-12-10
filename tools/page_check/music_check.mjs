@@ -4,7 +4,7 @@
 //   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9561 DBG=9563] node tools/page_check/music_check.mjs [repo_root]
 // It starts its own node http server on PORT and a headless shell with remote debugging port DBG, keeps the shell's profile in
 // OUT/.profile, and prints one line per check (ok / FAIL); it exits 1 on a failure. Timing numbers are printed as information
-// (a WARNING line when over a limit) and never fail a check. Screenshots go to OUT/shots. ONLYEH=1 runs the wasm EH module only, ONLYOPT=1 only the option runs.
+// (a WARNING line when over a limit) and never fail a check. Screenshots go to OUT/shots. ONLYEH=1 runs the wasm EH module only, ONLYOPT=1 only the option runs, ONLYQ='&mfirst=1' (say) only that option combination.
 // The page's audio is stubbed by this script (a script added to every new document, never part of the page): the stub records
 // the Int32Array of every audio.play call and plays nothing, so the checks never judge sound. Per module the sections are:
 //   boot      no music file is requested before the panel opens, each is loaded once after (also closed and reopened)
@@ -25,8 +25,11 @@
 //   touch     a tap on the roll edits, a horizontal drag does not, 44 px targets
 //   cartswitch a cart switch through the cart picker and through the stuck-draft restore (putInEditor) ends the audition and the
 //             panel lists the new cart's tunes
-//   options   the query switch (M6 ?even=1, also with #js): the frame number reaches audio.play only when asked for (the option
-//             also runs alone, on both modules, after the two full runs)
+//   options   the query switches (M6 ?even=1, M7 ?mfirst=1, both; each also with #js): the page hands them to EP.Audio.create, frame
+//             number and music index reach audio.play only when asked for (from step() and from the page's own frame loop), the
+//             Music switch is shown only with mfirst=1, drops exactly the music records, keeps its pref over a reload, and the
+//             audition ignores it. The whole script (every section above) also runs under each option combination, on both
+//             modules, after the two plain runs; ONLYOPT=1 runs only those.
 //   themes, presets (New seed then each preset gives the 2.10 eventsFnv), the ladder (10 s of audition), the audition tick time
 //   no console errors.
 // Never the user's browser, never ports 8765-8768.
@@ -82,7 +85,8 @@ const STUB = `(function () {
     var oc = a.create;
     a.create = function () {
       var x = oc.apply(this, arguments);
-      x.play = function (r, f) { window.__plays.push({ t: performance.now(), a: Array.prototype.slice.call(r), n: arguments.length, f: f }); };
+      window.__audioOpts = arguments[0];
+      x.play = function (r, f, m) { window.__plays.push({ t: performance.now(), a: Array.prototype.slice.call(r), n: arguments.length, f: f, m: m }); };
       return x;
     };
     a.__wrapped = true;
@@ -98,8 +102,8 @@ const STUB = `(function () {
   try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function (t) { window.__copied = String(t); return Promise.resolve(); } } }); } catch (e) { /* keep the real one */ }
 })();`;
 
-// q: the query switch of an options run ('&even=1'; plan_MUSIC_KIT 5.5 check 11); optsOnly: run that check alone
-async function runModule(tag, hash, first, q, optsOnly) {
+// q: the query switches of an options run ('&even=1', '&mfirst=1', both; plan_MUSIC_KIT 5.5 check 11); every section runs under it
+async function runModule(tag, hash, first, q) {
   q = q || '';
   const g = await launch(path.join(OUT, '.profile'), DBG);
   const T = (s) => tag + ': ' + s;
@@ -127,7 +131,7 @@ async function runModule(tag, hash, first, q, optsOnly) {
   const mkClick = async (label) => {
     await ev(`(function () { const b = ${mkBtn(label)}; if (b) b.scrollIntoView({ block: 'center', inline: 'center' }); })()`); await sleep(30);
     const r = await evj(`(function () { const b = ${mkBtn(label)}; if (!b) return null; const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
-    if (!r) throw new Error('no panel button ' + label);
+    if (!r) throw new Error('no panel button ' + label + ' (buttons: ' + (await ev("Array.prototype.map.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent; }).join('|')")) + ')');
     await click(r.cx, r.cy);
   };
   const mkSet = (label, v) => ev(`(function () { const c = ${mkField(label)}; if (!c) throw new Error('no field ${label}'); c.value = ${JSON.stringify(String(v))}; c.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -141,7 +145,7 @@ async function runModule(tag, hash, first, q, optsOnly) {
   const flatPlays = () => evj(`(function () { const o = []; window.__plays.forEach(function (p) { for (let i = 0; i < p.a.length; i++) o.push(p.a[i]); }); return o; })()`);
   const resetRecorders = () => ev('window.__plays = []; window.__ac = []');
   const installRecorder = () => ev(`(function () { const M = EP.App.M; if (M.__wrapped) return; const oc = M._ec_audio_count; M._ec_audio_count = function () { const c = oc(); window.__ac.push([c, M._ec_audio_music ? M._ec_audio_music() : -1, M._ec_stat(1)]); if (window.__ac.length > 6000) window.__ac.splice(0, 3000); return c; }; M.__wrapped = 1; })()`);
-  const sect = async (name, fn) => { if (optsOnly && name !== 'options') return; try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
+  const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, T(name + ' threw ' + String(e && e.message).slice(0, 200))); } };
   const frameHash = (n) => ev(`(function (n) { const A = EP.App, M = A.M; M._ec_set_seed(1); M._ec_reset(); const k = A.step(0, n); const p = M._ec_framebuffer(); return k + ':' + A.fnv1a(M.HEAPU8.subarray(p, p + 160 * 144)); })(${n})`);
   const setPause = async (want) => {                        // the Run/Pause toolbar button, through the page's own state
     const have = await ev('EP.App.state.paused');
@@ -571,7 +575,7 @@ async function runModule(tag, hash, first, q, optsOnly) {
       await ev(`(function () { const d = ${JSON.stringify(draft.replace(/\\n/g, '\n'))}, b = new TextEncoder().encode(d);
         localStorage.setItem('ember-pocket:v1:draft:homefire', d);
         localStorage.setItem('ember-pocket:v1:compiling', JSON.stringify({ cart: 'homefire', len: b.length, hash: EP.App.fnv1a(b) })); })()`);
-      await g.nav(URL0 + '?stuck=1' + hash);
+      await g.nav(URL0 + '?stuck=1' + q + hash);
       check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), T('cart switch: the page reloads with a stuck HOMEFIRE draft staged'));
       await sleep(500);
       await installRecorder();
@@ -601,7 +605,8 @@ async function runModule(tag, hash, first, q, optsOnly) {
 
     // ---- 17. the options (M6 even tick timing, M7 music gives up voices first; MK 2.7, 5.5 check 11) ----------------------------------------
     await sect('options', async () => {
-      const wantEven = /even=1/.test(q);
+      const wantEven = /even=1/.test(q), wantMf = /mfirst=1/.test(q);
+      await bootPage(); await installRecorder();             // a fresh page: the sections before leave carts and prefs of their own
       await mkOpen(); await sleep(300);
       const hot0 = await hotCount();
       await mkClick('Insert into code');
@@ -609,15 +614,67 @@ async function runModule(tag, hash, first, q, optsOnly) {
       await sleep(300);
       await resetRecorders();
       const k = await ev('EP.App.step(0, 600)');
-      const sm = () => evj(`(function () { var P = window.__plays, o = { plays: P.length, recs: 0, frames: 0, multi: 0, mono: true }, last = -1;
-        P.forEach(function (p) { o.recs += p.a.length / 5; if (typeof p.f === 'number') { o.frames++; if (p.f < last) o.mono = false; last = p.f; } if (p.n > 1) o.multi++; });
+      const sm = () => evj(`(function () { var P = window.__plays, o = { plays: P.length, recs: 0, frames: 0, mfs: 0, multi: 0, mono: true }, last = -1;
+        P.forEach(function (p) { o.recs += p.a.length / 5; if (typeof p.f === 'number') { o.frames++; if (p.f < last) o.mono = false; last = p.f; } if (typeof p.m === 'number') o.mfs++; if (p.n > 1) o.multi++; });
         var c = 0, m = 0; window.__ac.forEach(function (a) { c += a[0]; m += Math.min(a[1], a[0]); }); o.cart = m; o.all = c; return o; })()`);
       const a = await sm();
-      info('options ' + (q || '(none)') + ': ' + k + ' ticks, ' + a.plays + ' plays of ' + a.recs + ' records (cart ' + a.cart + ', cart + music ' + a.all + '), frame numbers on ' + a.frames + ', load ' + load());
+      info('options ' + (q || '(none)') + ': ' + k + ' ticks, ' + a.plays + ' plays of ' + a.recs + ' records (cart ' + a.cart + ', cart + music ' + a.all + '), frame numbers on ' + a.frames + ', music index on ' + a.mfs + ', load ' + load());
       check(k === 600 && a.plays > 0 && a.all > a.cart, T('options: 10 s of LAST EMBER with an inserted tune run (' + k + ' ticks) and music records exist (' + (a.all - a.cart) + ')'));
       check(wantEven ? (a.frames === a.plays && a.mono) : a.frames === 0, T(wantEven ? 'options: with even=1 every play of a tick carries a frame number, never going back (' + a.frames + ' of ' + a.plays + ')' : 'options: without even=1 audio.play receives no frame number'));
-      check(wantEven || a.multi === 0, T('options: with neither parameter audio.play is called with the records only'));
+      check(wantMf ? a.mfs === a.plays : a.mfs === 0, T(wantMf ? 'options: with mfirst=1 every play carries the index of the first music record (' + a.mfs + ' of ' + a.plays + ')' : 'options: without mfirst=1 audio.play receives no music index'));
+      const ao = await evj('window.__audioOpts || null');
+      check(!!ao && !!ao.evenTicks === wantEven && !!ao.musicFirst === wantMf, T('options: the page hands the options to EP.Audio.create (' + JSON.stringify(ao) + ')'));
+      // the page's own frame loop (no step call): its tick path passes the frame number only with even=1
+      await resetRecorders();
+      const live = await wait('window.__plays.length >= 30', 30000);
+      const lv = await sm();
+      check(live && (wantEven ? (lv.frames === lv.plays && lv.mono) : lv.frames === 0) && (wantMf ? lv.mfs === lv.plays : lv.mfs === 0), T('options: the frame loop\'s own ticks ' + (wantEven ? 'carry frame numbers' : 'carry none') + (wantMf ? ' and the music index' : '') + ' (' + lv.plays + ' plays, frames ' + lv.frames + ', music index ' + lv.mfs + ')'));
+      check(wantEven || wantMf || a.multi === 0, T('options: with neither parameter audio.play is called with the records only'));
       check(a.recs === a.all, T('options: every record of the queue reaches audio.play while the switch is on (' + a.recs + ' of ' + a.all + ')'));
+      const shown = await ev("!document.getElementById('btnMusic').hidden");
+      check(shown === wantMf, T('options: the Music switch is ' + (wantMf ? 'shown' : 'hidden') + ' (' + shown + ')'));
+      if (wantMf) {
+        await clickSel('#btnMusic'); await sleep(200);
+        const st = await evj("({ txt: document.getElementById('btnMusic').textContent, pressed: document.getElementById('btnMusic').getAttribute('aria-pressed'), pref: JSON.parse(localStorage.getItem('ember-pocket:v1:prefs')).music })");
+        check(st.txt === 'Music off' && st.pressed === 'true' && st.pref === false, T('options: the switch goes off and the pref is saved (' + JSON.stringify(st) + ')'));
+        const offProbe = async (what) => {
+          await resetRecorders();
+          await ev('EP.App.step(64, 2)'); await ev('EP.App.step(0, 20)'); await ev('EP.App.step(16, 2)');    // START, then A: the game makes sounds of its own
+          const k2 = await ev('EP.App.step(0, 300)');
+          const b = await sm();
+          info('options switch off' + what + ': ' + k2 + ' ticks, ' + b.recs + ' records delivered, cart ' + b.cart + ', cart + music ' + b.all);
+          check(b.recs === b.cart && b.all > b.cart && b.cart > 0, T('options: with the switch off' + what + ' exactly the music records [ec_audio_music, ec_audio_count) are dropped (' + b.recs + ' = ' + b.cart + ', dropped ' + (b.all - b.cart) + ')'));
+        };
+        await offProbe('');
+        await mkClick('Play');
+        await wait('EP.App.state.paused === true', 3000);         // the audition holds the console: from here only the panel plays
+        await resetRecorders();
+        check(await wait('window.__plays.length > 0', 5000), T('options: the audition still plays with the switch off'));
+        const note = await ev("document.querySelector('#musicBody .mk-sound').textContent");
+        const aud = await evj('window.__plays.map(function (p) { return p.n; })');
+        check(/Music is off in the toolbar; the audition still plays\./.test(note) && aud.every((n) => n === 1), T('options: the panel says so, and the audition does not go through the option path (' + JSON.stringify(note.slice(0, 80)) + ')'));
+        await mkClick('Stop');
+        // the pref is restored: a reload with the same query keeps the switch off, and the music records are still dropped
+        await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + q + hash);
+        check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), T('options: the page reloads with the switch off'));
+        await sleep(500); await installRecorder();
+        const rs = await evj("({ txt: document.getElementById('btnMusic').textContent, pressed: document.getElementById('btnMusic').getAttribute('aria-pressed') })");
+        check(rs.txt === 'Music off' && rs.pressed === 'true', T('options: after the reload the switch still reads off (' + JSON.stringify(rs) + ')'));
+        await mkOpen();
+        check(await wait('document.querySelector("#musicBody .mk-canvas")', 20000), T('options: the panel opens after the reload'));
+        await sleep(300);
+        // the draft the page kept may already hold the tune (the panel then offers Update, not Insert)
+        if (await ev(`!!${mkBtn('Insert into code')}`)) {
+          const hot1 = await hotCount();
+          await mkClick('Insert into code');
+          check(await waitHot(hot1, 25000), T('options: a tune inserted after the reload hot-swaps'));
+        } else check(await ev(`!!${mkBtn('Update in code')}`), T('options: after the reload the cart already holds the tune (the panel offers Update in code)'));
+        await sleep(300);
+        await offProbe(' after the reload');
+        await clickSel('#btnMusic'); await sleep(200);
+        const on = await ev("document.getElementById('btnMusic').textContent");
+        check(on === 'Music', T('options: the switch goes on again'));
+      }
     });
 
     const e = errs();
@@ -634,9 +691,9 @@ if (!process.env.ONLYOPT) {
   await runModule('wasm EH', '', true);
   if (!process.env.ONLYEH) await runModule('wasm2js', '#js', false);
 }
-for (const q of ['&even=1']) {       // the option (M6), on both modules
-  await runModule('wasm EH', '', false, q, true);
-  if (!process.env.ONLYEH) await runModule('wasm2js', '#js', false, q, true);
+for (const q of ['&even=1', '&mfirst=1', '&even=1&mfirst=1'].filter((x) => !process.env.ONLYQ || x === process.env.ONLYQ)) {       // the options (M6, M7), each on both modules
+  await runModule('wasm EH', '', false, q);
+  if (!process.env.ONLYEH) await runModule('wasm2js', '#js', false, q);
 }
 console.log('music_check: ' + checks + ' checks, ' + fails + ' failed, load ' + load());
 srv.close();
