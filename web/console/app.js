@@ -750,9 +750,10 @@
     clearTimeout(viewTimer);
     viewTimer = setTimeout(persistView, 800);
   }
-  let fileUi = null;
+  let fileUi = null, fileHost = null;
   function refreshFiles() {
     if (!fileUi) return;
+    fileHost.hidden = false;
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = cartOrig();
     fileUi.render({
@@ -799,6 +800,102 @@
     if (stored.missing.length) addLog('the list of files named ' + stored.missing.join(', ') + ', whose text is no longer in browser storage', 'warn');
     if (stored.skipped.length) addLog('browser storage holds text under a file name this page cannot show (' + stored.skipped.join(', ') + '); it was left alone', 'warn');
     if (stored.badKey || stored.recovered.length) persistView();
+  }
+
+  // ---- file operations: what the tab strip and the file list ask for --------------------------------------
+  function checkName(name, from) {
+    if (!EP.CartBundle.validName(name)) return 'A file name is lowercase letters, digits, _ and - followed by .ember (no folders).';
+    if (name !== from && session.order.indexOf(name) >= 0) return name + ' already exists.';
+    return '';
+  }
+  function freeName(base) {
+    let name = base + '.ember', n = 2;
+    while (session.order.indexOf(name) >= 0) name = base + n++ + '.ember';
+    return name;
+  }
+  function addFileTo(path, text) {
+    session.texts[path] = text;
+    session.order.push(path);
+    session.tabs.push(path);
+    cartStore.addFile(cartId, path, text, manifestNow());
+  }
+  function createFile(name) {
+    persistDraft();
+    addFileTo(name, '// ' + name + '\n');
+    switchTo(name);
+  }
+  function duplicateFile(path) {
+    persistDraft();
+    const text = textOf(path);
+    addFileTo(freeName(path.replace(/\.ember$/, '') + '-copy'), text);
+    switchTo(session.order[session.order.length - 1]);
+  }
+  function closeTab(path) {
+    const i = session.tabs.indexOf(path);
+    if (i < 0 || session.tabs.length < 2) return;
+    session.tabs.splice(i, 1);
+    if (path === session.active) switchTo(session.tabs[Math.min(i, session.tabs.length - 1)]);
+    else { persistView(); refreshFiles(); }
+  }
+  function removeFile(path) {
+    if (path === session.entry || session.order.indexOf(path) < 0) return;
+    persistDraft();
+    if (session.active === path) {
+      const i = session.tabs.indexOf(path);
+      switchTo(session.tabs[i + 1] || session.tabs[i - 1] || session.entry);
+    }
+    session.order = session.order.filter(function (p) { return p !== path; });
+    session.tabs = session.tabs.filter(function (p) { return p !== path; });
+    delete session.texts[path]; delete session.view[path]; session.recovered.delete(path);
+    cartStore.removeFile(cartId, path, manifestNow());
+    refreshFiles();
+    addLog('deleted ' + path, 'ok');
+    compile('edit');
+  }
+  function importersOf(path) {
+    return session.order.filter(function (p) { return p !== path; }).map(function (p) {
+      return { path: p, count: EP.CartBundle.importRefs(textOf(p)).filter(function (r) { return r.name === path; }).length };
+    }).filter(function (i) { return i.count > 0; });
+  }
+  // Each importer changed is one undo step in its own file; the renamed file keeps its history.
+  function renameFile(from, to, updateImports) {
+    persistDraft();
+    session.texts[session.active] = editor.getValue();
+    if (!cartStore.stageFile(cartId, to, textOf(from))) {
+      const m = 'browser storage did not take the renamed file, so ' + from + ' was not renamed: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return;
+    }
+    const back = session.active;
+    if (updateImports) {
+      importersOf(from).forEach(function (im) {
+        const changed = EP.CartBundle.retarget(textOf(im.path), from, to).text;
+        switchTo(im.path);
+        editor.replaceAll(changed, { notify: false, kind: 'rename', keepView: true });
+        draftDirty = true; persistDraft();
+      });
+      switchTo(back);
+    }
+    const text = textOf(from);
+    const move = function (p) { return p === from ? to : p; };
+    session.order = session.order.map(move);
+    session.tabs = session.tabs.map(move);
+    session.texts[to] = text; delete session.texts[from];
+    if (session.view[from]) { session.view[to] = session.view[from]; delete session.view[from]; }
+    if (session.recovered.delete(from)) session.recovered.add(to);
+    if (session.active === from) session.active = to;
+    editor.renameBuffer(bufKey(from), bufKey(to));
+    cartStore.renameFile(cartId, from, to, manifestNow());
+    refreshFiles();
+    compile('edit');
+  }
+  function installFilesUi() {
+    const host = $('fileTabs');
+    if (!host || !EP.FilesUi) return;
+    fileHost = host;
+    fileUi = EP.FilesUi.create(host, { select: switchTo, close: closeTab, check: checkName, create: createFile, importers: importersOf,
+      rename: renameFile, remove: removeFile, duplicate: duplicateFile });
+    ['keyup', 'click', 'scroll'].forEach(function (n) { el.editor.addEventListener(n, scheduleView, true); });
   }
 
   // ---- Revert file, Revert cart and the kept project -----------------------------------------------------
@@ -939,6 +1036,7 @@
   function handleLoad(r, mode) {
     // mode: 'edit' | 'reset' | 'boot'
     const diag = r.diag;
+    refreshFiles();
     logDiagnostics(diag);
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
     const id = stat(10);
@@ -2039,6 +2137,7 @@
       palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     audioWake.start();
+    installFilesUi();
     loadPrefs();
     el.keep.checked = prefs.keep;
     el.vol.value = String(Math.round(prefs.vol * 100));
@@ -2112,6 +2211,11 @@
     get M() { return M; },
     get state() { return { loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
     savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
+    session: function () {
+      const texts = Object.assign({}, session.texts);
+      if (editor) texts[session.active] = editor.getValue();
+      return { entry: session.entry, order: session.order.slice(), tabs: session.tabs.slice(), active: session.active, texts: texts };
+    },
     compile: compile, store: store, parseDiag: parseDiag, resetMoreText: resetMoreText, markerMatches: markerMatches, fnv1a: fnv1a, editor: function () { return editor; }, renderer: function () { return renderer; }
   };
 
