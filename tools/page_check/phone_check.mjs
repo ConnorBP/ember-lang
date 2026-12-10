@@ -10,6 +10,8 @@
 //             float: the floating button against the shell, D-pad, A, B, START and SELECT (with their tap zones) and the viewport
 //   controls  every bar and menu control: Play, Code, Saves, Log, More, Pause, Reset, Keep, Screen, Sound and volume, Docs, Music, Copy,
 //             Revert, the cart picker, the editor menu; and the game keeps running under a sheet
+//   editor    the editor sheet: open and close from the bar and the button, header, overflow menu, typing, the key strip, undo, the error line and its tap,
+//             a simulated soft keyboard (a visualViewport stub; a shrunk layout viewport): the sheet follows it and the caret line stays in view
 //   history   back closes a sheet, Esc closes it and focus returns to the shell, inner layers (the Screen row) go first
 //   links     a log link opens the editor on its line
 //   resize    a sheet stays open across a rotation; leaving app mode puts every control back
@@ -59,6 +61,13 @@ async function stopShell() {
 const SIZES = [[360, 640, 'float'], [375, 667, 'float'], [390, 844, 'bar'], [393, 852, 'bar'], [412, 915, 'bar'], [430, 932, 'bar'], [844, 390, 'float'], [667, 375, 'float']];
 const MIN_CLEAR = 32;                 // px under SELECT's tap zone (16 px below its drawn edge), whatever the history of the bar
 const TAP_REACH = 16;
+const VV_STUB = `(function () { const real = window.visualViewport; if (!real) return;
+  const ov = window.__vv = { h: null, top: null, scale: null }, ls = [];
+  const fake = { get width() { return real.width; }, get height() { return ov.h != null ? ov.h : real.height; }, get offsetTop() { return ov.top != null ? ov.top : real.offsetTop; },
+    get offsetLeft() { return real.offsetLeft; }, get pageTop() { return real.pageTop; }, get pageLeft() { return real.pageLeft; }, get scale() { return ov.scale != null ? ov.scale : real.scale; },
+    addEventListener: function (t, f, o) { ls.push([t, f]); real.addEventListener(t, f, o); }, removeEventListener: function (t, f, o) { real.removeEventListener(t, f, o); } };
+  window.__vvFire = function () { ['resize', 'scroll'].forEach(function (t) { ls.filter(function (x) { return x[0] === t; }).forEach(function (x) { x[1].call(fake, new Event(t)); }); }); };
+  Object.defineProperty(window, 'visualViewport', { configurable: true, get: function () { return fake; } }); })();`;
 const STUB = `(function () { window.__copied = null;
   try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function (t) { window.__copied = String(t); return Promise.resolve(); } } }); } catch (e) { /* keep the real one */ } })();`;
 
@@ -113,6 +122,7 @@ async function main() {
 
   try {
     await g.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
+    await g.send('Page.addScriptToEvaluateOnNewDocument', { source: VV_STUB });
     await g.send('Network.enable');
     await g.send('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] });
     console.log('     load ' + load());
@@ -269,6 +279,7 @@ async function main() {
         check(await ev("(function () { const b = document.getElementById('btnSavesExport'); const r = b.getBoundingClientRect(); return r.width > 0 && r.bottom <= innerHeight; })()"), T('the Saves buttons are on the screen'));
         await ev(`(function () { document.getElementById('savesKeepText').textContent = "Browsers may clear a page's data when space runs low."; document.getElementById('btnSavesKeep').hidden = false; document.getElementById('savesKeep').hidden = false; })()`);
         check(await ev("(function () { const t = document.getElementById('savesKeepText').getBoundingClientRect(), b = document.getElementById('btnSavesKeep').getBoundingClientRect(); return b.top >= t.bottom - 0.5 && b.right <= innerWidth; })()"), T('the keep-saves button sits on its own line under its text'));
+        check(await ev("(function () { const n = document.getElementById('savesKeepText').firstChild, r = document.createRange(), tops = []; const words = n.textContent.split(' '); let at = 0; words.forEach(function (x) { r.setStart(n, at); r.setEnd(n, at + x.length); tops.push(Math.round(r.getBoundingClientRect().top)); at += x.length + 1; }); return tops.filter(function (t) { return t === tops[tops.length - 1]; }).length > 1; })()"), T('the last line of the keep text holds more than one word'));
         await shot('c_' + w + 'x' + h + '_saves');
         await panelOpen('Log', 'logPanel', 'log');
         await panelOpen('Docs', 'apiPanel', 'docs');
@@ -375,6 +386,216 @@ async function main() {
       });
     }
 
+    // ---- the editor sheet: open and close, header, menu, typing, the error line, the soft keyboard ----
+    const CODE = '@entry fn entry() { cls(0); }\n@on_tick fn tick() { cls(0); }\n' + Array.from({ length: 150 }, (_, i) => '// line ' + (i + 3)).join('\n') + '\n';
+    for (const [w, h, kind] of [[390, 844, 'bar'], [375, 667, 'float'], [844, 390, 'float']]) {
+      const T = (x) => w + 'x' + h + ' (' + kind + '): ' + x;
+      if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
+      const openCode = async () => { await closeAll(); if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); await wait('EP.App.phone.stack().length === 1', 3000); await sleep(350); await still(); };
+      const shake = async () => { await ev('window.__vvFire()'); await sleep(450); await still(); };
+      const keyboard = async (kb, top = 0) => { await ev(`window.__vv.h = innerHeight - ${kb} - ${top}; window.__vv.top = ${top}`); await shake(); };
+      const noKeyboard = async () => { await ev('window.__vv.h = null; window.__vv.top = null'); await shake(); };
+      const caretLine = () => ev('(function () { const ta = EP.App.editor().textarea; return ta.value.slice(0, ta.selectionStart).split("\\n").length; })()');
+      await sect(T('editor sheet'), async () => {
+        await closeAll(); await shot('m3_' + w + 'x' + h + '_closed');
+        await openCode();
+        await shot('m3_' + w + 'x' + h + '_open');
+        const v = await vis('#workCol');
+        check(v.inView && v.w === w && v.h === h && !v.hid && (await evj('EP.App.phone.stack()'))[0] === 'code', T('Code opens a full-height sheet over the console (' + Math.round(v.w) + 'x' + Math.round(v.h) + ')'));
+        check(await ev("getComputedStyle(document.getElementById('workCol')).position === 'fixed' && getComputedStyle(document.getElementById('consoleCol')).visibility !== 'hidden'"), T('the sheet is fixed and the console stays rendered under it'));
+        await noScroll(T('editor sheet open'));
+        const hd = await evj(`(function () { const h = document.querySelector('#workCol > .ph-head'); return Array.prototype.filter.call(h.children, function (c) { return getComputedStyle(c).display !== 'none'; }).map(function (c) { const r = c.getBoundingClientRect(); return [c.className.split(' ')[0], c.getAttribute('aria-label') || c.textContent, r.width, r.height]; }); })()`);
+        check(hd.map((c) => c[0]).join(',') === 'ph-ibtn,ph-slot,ph-ibtn,ph-ibtn' && hd[0][1] === 'Close the editor' && hd[2][1] === 'Find and replace' && hd[3][1] === 'Editor menu' && hd.filter((c) => c[0] === 'ph-ibtn').every((c) => c[2] >= 44 && c[3] >= 44), T('header: close, tab slot, find, overflow, each button at least 44 px (' + JSON.stringify(hd.map((c) => c[1])) + ')'));
+        check((await ev("document.querySelector('.ph-slot .ph-title').textContent")) === 'last_ember.ember', T('the slot shows the single file name'));
+        await tapSel('.ph-head > .ph-ibtn:first-child'); await wait('EP.App.phone.stack().length === 0', 3000); await sleep(350); await still();
+        check(!(await vis('#workCol')).inView || (await ev("getComputedStyle(document.getElementById('workCol')).visibility")) === 'hidden', T('the chevron closes the sheet'));
+        await openCode();
+        await ev('history.back()'); await wait('EP.App.phone.stack().length === 0', 3000); await sleep(350); await still();
+        check((await stack()).length === 0 && (await ev("getComputedStyle(document.getElementById('workCol')).visibility")) === 'hidden', T('Back closes the sheet'));
+        await openCode();
+        await tapSel('.ph-head > .ph-ibtn:nth-last-child(2)'); await sleep(500);
+        check(await ev("(function () { const a = document.activeElement; return !!a && a.tagName === 'INPUT' && !!a.closest('.ide-find'); })()"), T('the header Find button opens the find bar with focus in its field'));
+        await esc(); await sleep(250);
+        await openCode(); await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
+        const items = await evj(`Array.prototype.filter.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null; }).map(function (b) { return b.textContent.trim(); })`);
+        const want = ['Find', 'Go to', 'Sprite', 'Music', 'Undo', 'Redo'].concat(kind === 'bar' ? ['Pause'] : ['Pause', 'Reset', 'Saves', 'Log', 'Docs']);
+        check(want.every((t) => items.includes(t)), T('the overflow menu has ' + want.join(', ') + (kind === 'bar' ? '' : ' and the rest of the menu') + (want.every((t) => items.includes(t)) ? '' : ' (got ' + items.join(', ') + ')')));
+        await tapText('.ph-edmenu', 'Pause'); await wait('EP.App.state.paused', 2000);
+        check(await ev("(function () { return Array.prototype.some.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null && b.textContent.trim() === 'Run'; }); })()"), T('Pause in the sheet menu pauses the cart and the item says Run'));
+        await tapText('.ph-edmenu', 'Run'); await wait('!EP.App.state.paused', 2000);
+        await shot('m3_' + w + 'x' + h + '_overflow');
+        await closeAll();
+        await openCode();
+        await ev("EP.App.editor().replaceAll(" + JSON.stringify(CODE) + ", { notify: true, kind: 'cmd' })");
+        await wait('EP.App.state.errCount === 0 && EP.App.state.loaded', 8000);
+        await ev('(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(0, 0); })()'); await sleep(250);
+        const before = await ev('EP.App.editor().getValue()');
+        await g.send('Input.insertText', { text: 'let' }); await sleep(200);
+        check((await ev('EP.App.editor().getValue()')) === 'let' + before, T('typing inserts text at the caret'));
+        const strip = await vis('.ide-strip');
+        check(strip && !strip.hid && strip.h === 44 && Math.abs(strip.b - h) < 1.5, T('the key strip is 44 px high and pinned to the bottom edge (' + (strip && Math.round(strip.b)) + ' of ' + h + ')'));
+        await tapText('.ide-strip', '{'); await sleep(200);
+        check((await ev('EP.App.editor().getValue()')).startsWith('let{'), T('a strip key inserts its character'));
+        await tapSel('.ide-strip button[aria-label=Undo]'); await sleep(200);
+        await tapSel('.ide-strip button[aria-label=Undo]'); await sleep(200);
+        check((await ev('EP.App.editor().getValue()')) === before, T('undo on the strip takes back the key and the typing'));
+        await tapSel('.ide-strip button[aria-label=Redo]'); await sleep(200);
+        check((await ev('EP.App.editor().getValue()')).startsWith('let'), T('redo on the strip puts the typing back'));
+        await noScroll(T('typing'));
+        await ev('EP.App.editor().replaceAll(' + JSON.stringify(CODE) + ", { notify: true, kind: 'cmd' })");
+        const kb = Math.round(h * 0.4);
+        const caretVisible = async (label) => {
+          const m = await evj(`(function () { const ta = EP.App.editor().textarea, cs = getComputedStyle(ta), r = ta.getBoundingClientRect(), lh = parseFloat(cs.lineHeight), pt = parseFloat(cs.paddingTop); const line = ta.value.slice(0, ta.selectionStart).split('\\n').length; const y = r.top + pt + (line - 1) * lh - ta.scrollTop; const st = document.querySelector('.ide-strip'); const top = st && !st.hidden ? st.getBoundingClientRect().top : r.bottom; return { y: y, lh: lh, line: line, floor: Math.min(top, r.bottom), ceil: r.top, sh: ta.scrollTop }; })()`);
+          check(m.y >= m.ceil - 0.5 && m.y + m.lh <= m.floor + 0.5, T(label + ': caret line ' + m.line + ' is in view (' + Math.round(m.y) + ' to ' + Math.round(m.y + m.lh) + ' between ' + Math.round(m.ceil) + ' and ' + Math.round(m.floor) + ')'));
+        };
+        await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); const at = ta.value.indexOf('// line 120'); ta.setSelectionRange(at, at); })()`); await sleep(300);
+        await keyboard(kb);
+        const sheet = await vis('#workCol'), sb = await vis('#statusbar'), st2 = await vis('.ide-strip');
+        check(Math.abs(sheet.h - (h - kb)) < 1 && Math.abs(sheet.y) < 1 && sb.b <= sheet.b + 0.5 && Math.abs(st2.b - (h - kb)) < 1.5, T('with a ' + kb + ' px keyboard the sheet is ' + Math.round(sheet.h) + ' px high and ends at the keyboard; the status line and the strip end there too (strip ' + Math.round(st2.b) + ')'));
+        check(await ev("document.documentElement.hasAttribute('data-ph-kb')"), T('the shell marks the keyboard'));
+        await caretVisible('keyboard up');
+        await noScroll(T('keyboard up'));
+        const landscape = w > h;
+        const sbk = await vis('#statusbar'), stk = await vis('.ide-strip');
+        if (landscape) check(sbk.hid, T('landscape with the key strip: the status line gives its row to the code'));
+        else {
+          const at = await ev(`(function () { const r = document.getElementById('statusbar').getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('#statusbar'); })()`);
+          check(!sbk.hid && at && sbk.b <= stk.y + 0.5 && stk.y - sbk.b < 1.5, T('portrait with the key strip: the status line sits right above it and is not covered (' + Math.round(sbk.y) + ' to ' + Math.round(sbk.b) + ', strip from ' + Math.round(stk.y) + ')'));
+        }
+        await ev(`(function () { const k = document.createElement('div'); k.id = 'fakeKb'; k.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:${kb}px;background:#c9ccd3;z-index:99;display:flex;align-items:center;justify-content:center;font:600 14px sans-serif;color:#555'; k.textContent = 'simulated keyboard'; document.body.appendChild(k); })()`);
+        await shot('m3_' + w + 'x' + h + '_keyboard');
+        await ev("document.getElementById('fakeKb').remove()");
+        await ev(`(function () { const ta = EP.App.editor().textarea; const at = ta.value.indexOf('// line 30'); ta.setSelectionRange(at, at); })()`); await sleep(200);
+        await g.send('Input.insertText', { text: 'x' }); await sleep(300);
+        await caretVisible('typing at line 30 with the keyboard up');
+        await ev(`(function () { const ta = EP.App.editor().textarea; const at = ta.value.indexOf('// line 140'); ta.setSelectionRange(at, at); })()`); await sleep(200);
+        await g.send('Input.insertText', { text: 'y' }); await sleep(300);
+        await caretVisible('typing at line 140 with the keyboard up');
+        await keyboard(kb, 40);                                 // iOS pans the visual viewport down when the keyboard opens
+        const pan = await vis('#workCol');
+        check(Math.abs(pan.y - 40) < 1 && Math.abs(pan.b - (h - kb)) < 1, T('a panned visual viewport (40 px down): the sheet sits at ' + Math.round(pan.y) + ' to ' + Math.round(pan.b)));
+        await noKeyboard();
+        const full = await vis('#workCol');
+        check(full.h === h && full.y === 0 && !(await ev("document.documentElement.hasAttribute('data-ph-kb')")) && !(await ev("document.documentElement.style.getPropertyValue('--ph-kb-b')")), T('the keyboard closing gives the sheet back its full height'));
+        await ev('EP.App.editor().textarea.blur()'); await sleep(200);
+        // the layout viewport shrinking (an engine that resizes the page for the keyboard, interactive-widget=resizes-content)
+        await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); const at = ta.value.indexOf('// line 150'); ta.setSelectionRange(at, at); ta.scrollTop = Math.max(0, ta.scrollHeight - ta.clientHeight); })()`); await sleep(250);
+        const lowY = await ev(`(function () { const ta = EP.App.editor().textarea, cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight), line = ta.value.slice(0, ta.selectionStart).split('\\n').length; return ta.getBoundingClientRect().top + parseFloat(cs.paddingTop) + (line - 1) * lh - ta.scrollTop; })()`);
+        check(lowY > h * 0.55, T('before the shrink the caret line sits low in the full-height sheet (y ' + Math.round(lowY) + ' of ' + h + ')'));
+        await setViewport(w, h - kb, { mobile: true }); await sleep(700); await still();
+        const rs = await vis('#workCol');
+        check(JSON.stringify(await stack()) === '["code"]' && Math.abs(rs.h - (h - kb)) < 1 && rs.y === 0, T('a layout viewport shrunk by the keyboard: the sheet follows it and stays open (' + Math.round(rs.h) + ' px)'));
+        await caretVisible('layout viewport shrunk');
+        await noScroll(T('layout viewport shrunk'));
+        await setViewport(w, h, { mobile: true }); await sleep(700); await still();
+        const back = await vis('#workCol');
+        check(back.h === h && JSON.stringify(await stack()) === '["code"]', T('restored: the sheet is full height again (' + Math.round(back.h) + ')'));
+        await ev('EP.App.editor().textarea.blur()');
+        await ev(`(function () { const ed = EP.App.editor(); ed.replaceAll('@entry fn entry() -> i32 {\\n  let a: i32 = ;\\n  return 1;\\n}\\n@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' }); const ta = ed.textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()`);
+        check(await wait('EP.App.state.errCount > 0', 10000), T('a syntax error is reported'));
+        await sleep(300);
+        await closeAll();
+        const badgeSel = kind === 'bar' ? '.ph-tab:nth-child(2) .ph-badge' : '.ph-fab .ph-badge';
+        check((await ev(`document.querySelector('${badgeSel}').textContent`)) === String(await ev('EP.App.state.errCount')) && (await vis(badgeSel)).w > 0, T('the Code button shows the error count'));
+        await openCode();
+        const status = await ev("document.getElementById('statusText').textContent");
+        check(/error/.test(status) && /#\d+/.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says the errors and the build number, and offers the jump (' + status + ')'));
+        await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
+        const fit = await evj(`(function () { const t = document.getElementById('statusText'); return { sw: t.scrollWidth, cw: t.clientWidth, chip: getComputedStyle(document.getElementById('statusChip')).display }; })()`);
+        check(fit.sw <= fit.cw && fit.chip === 'none', T('with errors the status line shows a three-digit build number whole (' + fit.sw + ' in ' + fit.cw + ', chip ' + fit.chip + ')'));
+        await shot('m3_' + w + 'x' + h + '_error');
+        if (landscape) {
+          await ev('(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await sleep(300);
+          const pill = await vis('.ph-herr');
+          check(pill && !pill.hid && pill.w > 40 && pill.inView && (await vis('#statusbar')).hid, T('landscape with the key strip: the header shows a Go to error pill (' + (pill ? Math.round(pill.w) : 0) + ' px wide)'));
+          await tapSel('.ph-herr'); await sleep(400);
+          check((await caretLine()) === 2 && (await ev('document.activeElement === EP.App.editor().textarea')), T('the pill puts the caret on the first error (line ' + await caretLine() + ')'));
+        }
+        const bubbleShown = () => ev("(function () { const b = document.querySelector('.ed-bubble'); const cs = b && getComputedStyle(b); return !!b && cs.display !== 'none' && cs.visibility !== 'hidden'; })()");
+        const bubbleVsLine = (n) => evj(`(function () { const ta = EP.App.editor().textarea, cs = getComputedStyle(ta), r = ta.getBoundingClientRect(), lh = parseFloat(cs.lineHeight), top = r.top + parseFloat(cs.paddingTop) + lh * (${n} - 1) - ta.scrollTop; const b = document.querySelector('.ed-bubble'), m = document.querySelector('.ed-bubble-msg'), br = b.getBoundingClientRect(); return { shown: getComputedStyle(b).visibility === 'visible', text: m.textContent, bt: br.top, bb: br.bottom, lt: top, lb: top + lh }; })()`);
+        if (w <= h) {
+          await ev('(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await sleep(300);
+          await keyboard(kb);
+          await tapSel('#statusbar'); await sleep(500);
+          check((await caretLine()) === 2 && (await ev('document.activeElement === EP.App.editor().textarea')), T('typing with the keyboard up: a tap on the status line goes to the first error (line ' + await caretLine() + ')'));
+          await ev(`EP.App.editor().replaceAll('@entry fn entry() -> i32 {\\n  let a: i32 = 1;\\n  return 1;\\n}\\n@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' })`);
+          check(await wait('EP.App.state.errCount === 0', 8000), T('the line is fixed: no errors'));
+          await ev('(function () { const ta = EP.App.editor().textarea; ta.focus(); const at = ta.value.indexOf(";", ta.value.indexOf("\\n") + 1); ta.setSelectionRange(at, at); })()');
+          await keyPress('Backspace', 'Backspace', 8);
+          check((await ev('EP.App.editor().textarea.value')).includes('i32 = ;'), T('the Backspace key press deleted the 1'));
+          check(await wait('EP.App.state.errCount > 0', 8000), T('the error is back'));
+          await sleep(700);
+          await tapSel('.ph-errjump'); await sleep(500);
+          const cover = await bubbleVsLine(2);
+          check(cover.shown && (cover.bt >= cover.lb - 0.5 || cover.bb <= cover.lt + 0.5), T('keyboard up, caret on the error line, tap Go to error: the message does not cover that line (message ' + Math.round(cover.bt) + ' to ' + Math.round(cover.bb) + ', line ' + Math.round(cover.lt) + ' to ' + Math.round(cover.lb) + ')'));
+          await g.send('Input.insertText', { text: ' ' }); await sleep(700);
+          check(!(await bubbleShown()), T('typing hid the message'));
+          await tapSel('.ed-dot'); await sleep(500);
+          const viaDot = await bubbleVsLine(2);
+          check(viaDot.shown && (viaDot.bt >= viaDot.lb - 0.5 || viaDot.bb <= viaDot.lt + 0.5), T('keyboard up, the message hidden: a tap on the error dot shows it clear of that line (message ' + Math.round(viaDot.bt) + ' to ' + Math.round(viaDot.bb) + ', line ' + Math.round(viaDot.lt) + ' to ' + Math.round(viaDot.lb) + ')'));
+          await noKeyboard();
+        }
+        await ev('(function () { const ta = EP.App.editor().textarea; ta.blur(); ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await sleep(250);
+        const sbv = await vis('#statusbar');
+        check(sbv.inView && sbv.h >= 44, T('the status line is in view above the bottom edge, 44 px high at least (' + Math.round(sbv.h) + ' px high)'));
+        await tapSel('#statusbar'); await sleep(500);
+        check((await caretLine()) === 2 && (await ev('document.activeElement === EP.App.editor().textarea')), T('a tap on the status line puts the caret on the first error (line ' + await caretLine() + ')'));
+        await noScroll(T('error jump'));
+        check(await bubbleShown(), T('the jump to an error opens its message'));
+        await g.send('Input.insertText', { text: ' ' }); await sleep(300);
+        check(!(await bubbleShown()), T('typing closes the message so it does not cover the next lines'));
+        await ev('EP.App.editor().jumpTo(2, 1)'); await sleep(200);
+        check(await bubbleShown(), T('the message opens again at the error line'));
+        await tapText('.ide-strip', '{'); await sleep(200);
+        check(!(await bubbleShown()), T('a strip key closes the message too'));
+        await ev('EP.App.editor().jumpTo(2, 1)'); await sleep(200);
+        check(await bubbleShown(), T('the message opens again before the strip Undo'));
+        await tapSel('.ide-strip button[aria-label=Undo]'); await sleep(200);
+        check(!(await bubbleShown()), T('the strip Undo closes the message too'));
+        await ev('EP.App.editor().replaceAll("@entry fn entry() {\\n  let a: i32 = true;\\n  cls(0);\\n  let b: i32 = true;\\n}\\n@on_tick fn tick() { cls(0); }\\n", { notify: true, kind: "cmd" })');
+        await wait('EP.App.state.errCount >= 2', 10000); await sleep(500);
+        await ev('EP.App.editor().jumpTo(2, 1)'); await sleep(200);
+        await tapSel('.ed-bubble-nav button[aria-label="Next error"]'); await sleep(300);
+        await ev('EP.App.editor().textarea.blur()'); await sleep(250);
+        await tapSel('.ph-errjump'); await sleep(500);
+        const again = await bubbleVsLine(2);
+        check((await caretLine()) === 2 && again.shown && /^line 2/.test(again.text) && (again.bt >= again.lb - 0.5 || again.bb <= again.lt + 0.5), T('after Next, Go to error shows the first error\'s message clear of its line (' + again.text.slice(0, 12) + ', message ' + Math.round(again.bt) + ' to ' + Math.round(again.bb) + ', line ' + Math.round(again.lt) + ' to ' + Math.round(again.lb) + ')'));
+        await g.send('Input.insertText', { text: ' ' }); await sleep(300);
+        await ev('EP.App.editor().jumpTo(3, 1)'); await sleep(300);
+        check(!(await bubbleShown()), T('a jump to a line without an error leaves the message closed'));
+        await ev('EP.App.editor().textarea.focus()'); await g.send('Input.insertText', { text: ' ' });
+        await wait('EP.App.state.errCount >= 2', 10000); await sleep(700);
+        await openSheet('log');
+        const logLinks = () => ev("Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; }).join(',')");
+        check(/line 4/.test(await logLinks()), T('the Log lists the second error with a line 4 link (' + await logLinks() + ')'));
+        await tapText('#logList', 'line 4'); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(500);
+        const viaLog = await bubbleVsLine(4);
+        check((await caretLine()) === 4 && viaLog.shown && /^line 4/.test(viaLog.text) && (viaLog.bt >= viaLog.lb - 0.5 || viaLog.bb <= viaLog.lt + 0.5), T('the Log link to line 4 shows that error\'s message clear of the line (' + viaLog.text.slice(0, 12) + ', message ' + Math.round(viaLog.bt) + ' to ' + Math.round(viaLog.bb) + ', line ' + Math.round(viaLog.lt) + ' to ' + Math.round(viaLog.lb) + ')'));
+        await ev('EP.App.editor().replaceAll(' + JSON.stringify(Array.from({ length: 1200 }, (_, i) => 'let v' + i + ': i32 = 1;').join('\n')) + ", { notify: false, kind: 'cmd' })"); await sleep(400);
+        const gut = await evj(`(function () { const g = document.querySelector('.ed-gutter'), n = document.querySelector('.ed-nums'), m = document.createElement('span'); m.style.cssText = 'font:inherit;white-space:pre;position:absolute;visibility:hidden'; m.textContent = '0000'; n.appendChild(m); const digit = m.getBoundingClientRect().width; m.remove(); return { w: g.clientWidth, digit: digit, pad: parseFloat(getComputedStyle(n).paddingRight), digits: g.style.getPropertyValue('--ed-digits') }; })()`);
+        check(gut.digits === '4' && gut.w >= gut.digit + gut.pad + 10, T('a four-digit line number has room beside the error dot (gutter ' + gut.w + ' px, digits ' + gut.digit.toFixed(1) + ' px, padding ' + gut.pad + ' px)'));
+        await ev('EP.App.editor().replaceAll(' + JSON.stringify(CODE) + ", { notify: true, kind: 'cmd' })");
+        await wait('EP.App.state.errCount === 0', 8000);
+        await closeAll();
+      });
+    }
+
+    // ---- reduced motion: the sheets appear without sliding ----
+    for (const [w, h, openers] of [[390, 844, ['.ph-tab:nth-child(2)', '.ph-tab:nth-child(5)']], [375, 667, ['.ph-fab']]]) {
+      if (!(await boot(w, h, { mobile: true }))) { check(false, w + 'x' + h + ': the page loads'); continue; }
+      await sect(w + 'x' + h + ' reduced motion', async () => {
+        await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await sleep(200);
+        const running = () => ev("document.getAnimations().filter(function (a) { return a instanceof CSSTransition && a.playState === 'running'; }).length");
+        for (const sel of openers) {
+          await closeAll();
+          await tapSel(sel); await wait('EP.App.phone.stack().length === 1', 3000);
+          check((await running()) === 0, w + 'x' + h + ': opening ' + (await stack()).join('') + ' from ' + sel + ' starts no transition under reduced motion');
+        }
+        await closeAll();
+      });
+    }
+
     // ---- the safe-area inset: a 34 px home indicator under the bar ----
     if (await boot(390, 844, { mobile: true })) {
       await sect('inset', async () => {
@@ -395,7 +616,7 @@ async function main() {
     }
 
     // ---- the menu bodies fit without scrolling in landscape, with and without iPhone landscape insets ----
-    for (const [w, h, ins] of [[844, 390, null], [844, 390, [0, 47, 21, 47]], [667, 375, null]]) {
+    for (const [w, h, ins] of [[844, 390, null], [844, 390, [0, 47, 21, 47]], [667, 375, null], [640, 360, null], [740, 360, null], [568, 320, null], [320, 568, null], [360, 640, null]]) {
       const T = (x) => w + 'x' + h + (ins ? ' with insets ' + ins.join('/') : '') + ': ' + x;
       if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
       await sect(T('menu fit'), async () => {
@@ -404,10 +625,27 @@ async function main() {
           await sleep(400);
         }
         await openSheet('code'); await openSheet('edmenu');
-        const m = await evj(`(function () { const b = document.querySelector('.ph-edmenu .ph-mbody'); const k = document.getElementById('chkKeep').parentNode.getBoundingClientRect(), t = document.querySelector('#chkKeep ~ span').getBoundingClientRect(); return { sh: b.scrollHeight, ch: b.clientHeight, keepH: k.height, textH: t.height }; })()`);
-        check(m.sh <= m.ch, T('the editor menu body does not scroll (' + m.sh + ' in ' + m.ch + ')'));
+        const m = await evj(`(function () { const b = document.querySelector('.ph-edmenu .ph-mbody'); const lab = document.getElementById('chkKeep').parentNode, lcs = getComputedStyle(lab), k = lab.getBoundingClientRect(), t = document.querySelector('#chkKeep ~ span').getBoundingClientRect(); return { sh: b.scrollHeight, ch: b.clientHeight, keepH: k.height, textH: t.height, sw: lab.scrollWidth, cw: lab.clientWidth, textR: t.right, boxR: k.right - parseFloat(lcs.borderRightWidth) - parseFloat(lcs.paddingRight) }; })()`);
+        if (w > h && h >= 360) check(m.sh <= m.ch, T('the editor menu body does not scroll (' + m.sh + ' in ' + m.ch + ')'));
         check(m.textH < 20, T('Keep state stays on one line (' + m.textH.toFixed(0) + ' px high)'));
+        check(m.sw <= m.cw && m.textR <= m.boxR + 0.5, T('Keep state fits its button across (' + m.sw + ' in ' + m.cw + ', text ends ' + (m.boxR - m.textR).toFixed(1) + ' px inside the padding box)'));
         await shot('menu_' + w + 'x' + h + (ins ? '_inset' : ''));
+        await closeAll();
+      });
+    }
+
+    // ---- the narrowest phone: the status line keeps a short Go to pill and the build number ----
+    if (await boot(320, 568, { mobile: true })) {
+      await sect('320x568 error pill', async () => {
+        await openSheet('code');
+        await ev(`EP.App.editor().replaceAll('@entry fn entry() -> i32 {\\n  let a: i32 = ;\\n  return 1;\\n}\\n@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' })`);
+        check(await wait('EP.App.state.errCount > 0', 10000), '320x568: a syntax error is reported');
+        await sleep(300);
+        await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
+        const n = await evj(`(function () { const p = document.querySelector('.ph-errjump'), t = document.getElementById('statusText'); return { w: p.getBoundingClientRect().width, label: p.getAttribute('aria-label'), fs: getComputedStyle(p).fontSize, sw: t.scrollWidth, cw: t.clientWidth }; })()`);
+        check(n.w <= 70 && n.fs === '0px' && n.label === 'Go to error', '320x568: the pill reads Go to and is short (' + n.w.toFixed(0) + ' px wide, font ' + n.fs + ', label ' + n.label + ')');
+        check(n.sw <= n.cw, '320x568: the status text shows whole beside the pill (' + n.sw + ' in ' + n.cw + ')');
+        await shot('m3_320x568_error');
         await closeAll();
       });
     }
@@ -479,6 +717,26 @@ async function main() {
           else for (let i = 0; i < a.px.length; i += 3) if (a.px[i] !== b.px[i] || a.px[i + 1] !== b.px[i + 1] || a.px[i + 2] !== b.px[i + 2]) { if (!first) first = 'first at pixel ' + ((i / 3) % a.w) + ',' + Math.floor(i / 3 / a.w); diff++; }
           check(diff === 0, w + 'x' + h + ': the page is pixel-identical to the tree before the shell (' + (diff < 0 ? 'sizes differ ' + a.w + 'x' + a.h + ' and ' + b.w + 'x' + b.h : diff + ' pixels differ of ' + a.w * a.h + (first ? ', ' + first : '')) + ')');
           if (diff) fs.writeFileSync(path.join(shots, 'desktop_' + w + '_new.png'), bBuf);
+        });
+      }
+    }
+
+    if (BASE) {
+      const typingRects = async (url, w, h) => {
+        await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+        await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] });
+        await g.nav(url + '?first=1');
+        await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
+        await g.nav(url + '?run=coarse');
+        await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await sleep(500);
+        await ev("EP.App.editor().textarea.focus()"); await sleep(500);
+        return evj(`(function () { const r = function (s) { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [b.top, b.height, getComputedStyle(e).display, getComputedStyle(e).marginBottom]; }; const st = document.querySelector('.ide-strip'); return { strip: !!st && !st.hidden, bar: r('#statusbar'), saves: r('#savesPanel') }; })()`);
+      };
+      for (const [w, h] of [[1024, 768], [768, 1024]]) {
+        await sect('desktop coarse ' + w, async () => {
+          const a = await typingRects(URL_BASE, w, h), b = await typingRects(URL0, w, h);
+          check(a.strip && JSON.stringify(a) === JSON.stringify(b), w + 'x' + h + ' desktop layout, coarse pointer, typing: the status bar and panels sit where they did before the shell (strip ' + a.strip + ', ' + JSON.stringify(b) + ')');
         });
       }
     }

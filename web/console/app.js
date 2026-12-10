@@ -790,7 +790,8 @@
         if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
         switchTo(path);
       }
-      editor.jumpTo(line, col || 0);
+      const k = inApp() ? editor.errorOn(line) : -1;       // the phone bubble must show the message of the line it lands on
+      if (k >= 0) editor.jumpToError(k); else editor.jumpTo(line, col || 0);
     };
     if (inApp()) phone.showCode(go); else go();      // in app mode the editor is a sheet: it has to be showing before it can take the caret
   }
@@ -2151,7 +2152,10 @@
   async function boot() {
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
-    if (EP.Phone && EP.Phone.create) phone = EP.Phone.create();
+    if (EP.Phone && EP.Phone.create) phone = EP.Phone.create({
+      jumpToFirstError: function () { if (editor.firstError()) phone.showCode(function () { editor.jumpToError(0); }); },
+      revealCaret: function () { editor.revealCaret(); }
+    });
     renderer = EP.Render.create(el.screen, el.fx);
     audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST });
     // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out

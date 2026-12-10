@@ -269,6 +269,7 @@
         let s = '';
         for (let i = 1; i <= n; i++) s += i + '\n';
         gNums.textContent = s;
+        gutter.style.setProperty('--ed-digits', String(Math.max(3, String(n).length)));
       }
       domMs = performance.now() - t1;
       self.lastHighlightMs = lexMs + domMs;
@@ -481,6 +482,7 @@
 
     function apply(start, end, text, selStart, selEnd, kind) {
       if (ta.readOnly) return;
+      root.classList.remove('ed-bubble-on');
       const before = sel();
       if (selStart === undefined) selStart = start + text.length;
       if (selEnd === undefined) selEnd = selStart;
@@ -494,6 +496,7 @@
 
     function stepHistory(redo) {
       if (ta.readOnly) return false;
+      root.classList.remove('ed-bubble-on');
       syncRecord();
       const s = redo ? h.redo() : h.undo();
       if (!s) return false;
@@ -741,6 +744,7 @@
     ta.addEventListener('compositionstart', function () { composing = true; pending = { start: ta.selectionStart, end: ta.selectionEnd, kind: 'type' }; });
     ta.addEventListener('compositionend', function () { composing = false; recordNative('insertCompositionText'); });
     ta.addEventListener('input', function (ev) {
+      root.classList.remove('ed-bubble-on');
       if (composing || ev.isComposing) {                // live feedback only: the step is recorded at compositionend
         touch(); scheduleHighlight();
         return;                                         // never onChange here: the step and its hold checks come from compositionend
@@ -823,6 +827,14 @@
       errIdx = 0;
       renderMarks();
     };
+    self.jumpToError = function (k) {
+      const e = errors[k];
+      if (!e) return;
+      errIdx = k; self.jumpTo(e.line, e.col); renderBubble();
+    };
+    self.errorOn = function (line) { for (let k = 0; k < errors.length; k++) if (errors[k].line === line) return k; return -1; };
+    self.firstError = function () { return errors.length ? { line: errors[0].line, col: errors[0].col, msg: errors[0].msg } : null; };
+    self.revealCaret = function () { reveal(ta.selectionStart); };
     self.setTrap = function (line, msg) { trap = { line: line | 0, msg: String(msg || '') }; renderMarks(); };
     self.clearTrap = function () { if (trap) { trap = null; renderMarks(); } };
     self.focus = function () { ta.focus(); };
@@ -834,6 +846,7 @@
       for (let i = 0; i < line - 1; i++) off += lines[i].length + 1;
       off += col > 0 ? byteColToIndex(lines[line - 1], col) : 0;
       ta.focus();
+      if (errors.some(function (e) { return e.line === line; }) || (trap && trap.line === line)) root.classList.add('ed-bubble-on');
       ta.setSelectionRange(off, off);
       const lh = lineH();
       const want = (line - 1) * lh - ta.clientHeight / 3;

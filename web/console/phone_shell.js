@@ -17,7 +17,8 @@
     FAB_H: 48,
     FAB_MARGIN: 12,
     FAB_GAP: 8,
-    FAB_SIDE: 128                 // free width beside the shell that fits the floating button (landscape)
+    FAB_SIDE: 128,                // free width beside the shell that fits the floating button (landscape)
+    KEYBOARD_MIN: 120             // a visual viewport this much shorter than the layout viewport (unzoomed) is a soft keyboard
   };
   T.FAB_BAND = T.FAB_H + T.FAB_MARGIN + T.FAB_GAP;
 
@@ -49,11 +50,21 @@
     return { chrome: 'float', sw: fit(availW, availH - T.FAB_BAND), gap: 0, barH: 0, padBottom: T.FAB_BAND, place: 'below' };
   }
 
-  EP.Phone = { T: T, appMode: appMode, layout: layout, create: create };
+  // The room a soft keyboard leaves: the sheets sit inside the visual viewport. vv: { offsetTop, height, scale } or null; innerH: the layout viewport's height.
+  function keyboardInset(vv, innerH) {
+    if (!vv) return null;
+    const scale = vv.scale || 1;
+    if (innerH - vv.height * scale < T.KEYBOARD_MIN) return null;
+    const top = Math.max(0, Math.round(vv.offsetTop || 0));
+    return { top: top, bottom: Math.max(0, Math.round(innerH - top - vv.height)) };
+  }
+
+  EP.Phone = { T: T, appMode: appMode, layout: layout, keyboardInset: keyboardInset, create: create };
 
   const SVGNS = 'http://www.w3.org/2000/svg';
   const ICONS = {
     down: 'M5 9l7 7 7-7',
+    find: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l5 5',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
     play: 'M7 4l13 8-13 8z',
@@ -66,6 +77,7 @@
   };
 
   function create(opts) {
+    opts = opts || {};
     const doc = document, root = doc.documentElement, $ = function (id) { return doc.getElementById(id); };
     const mqCoarse = window.matchMedia('(pointer: coarse)');
     const moves = [];                 // [{ node, host }]: what build() moved, replayed on each later entry
@@ -74,7 +86,7 @@
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
     let lastStatus = { errors: 0, label: '' };
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
-    let ui = {};
+    let ui = {}, viewportFrame = 0, keyboardKey = '';
 
     function make(tag, cls, parent, text) {
       const e = doc.createElement(tag);
@@ -187,6 +199,7 @@
       ui.fab.addEventListener('click', function () { open('code'); });
 
       buildHead(work);
+      buildStatusLine();
       buildPanelSheet();
       buildMenus();
       doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') innerOpen = innerLayerOpen(); }, true);
@@ -210,8 +223,28 @@
       ui.title = make('span', 'ph-title', ui.slot);
       ui.edLed = make('span', 'led st-off', ui.slot);
       ui.edLed.setAttribute('aria-hidden', 'true');
+      ui.headErr = make('button', 'ph-herr', ui.head, 'Go to error');
+      ui.headErr.type = 'button';
+      ui.headErr.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+      ui.headErr.addEventListener('click', function () { if (opts.jumpToFirstError) opts.jumpToFirstError(); });
+      const find = button('ph-ibtn', ui.head, 'Find and replace', 'find');
+      find.addEventListener('click', function () { $('btnFind').click(); });
       const more = button('ph-ibtn', ui.head, 'Editor menu', 'more');
       more.addEventListener('click', function () { open('edmenu'); });
+    }
+    function buildStatusLine() {
+      ui.statusbar = $('statusbar');
+      ui.errJump = make('button', 'ph-errjump', ui.statusbar, 'Go to error');
+      ui.errJump.type = 'button';
+      ui.errJump.setAttribute('aria-label', 'Go to error');
+      ['pointerdown', 'mousedown'].forEach(function (t) {                 // a tap here keeps the keyboard and the key strip (a blur would move the status line before the click lands)
+        ui.statusbar.addEventListener(t, function (e) { if (active) e.preventDefault(); });
+      });
+      ui.statusbar.addEventListener('click', function (e) {
+        const link = e.target.closest && e.target.closest('button');
+        if (!active || lastStatus.errors <= 0 || (link && link !== ui.errJump) || !opts.jumpToFirstError) return;
+        opts.jumpToFirstError();
+      });
     }
     function buildPanelSheet() {
       ui.panel = make('section', 'ph-sheet ph-full', doc.body);
@@ -265,6 +298,11 @@
         closeTop(function () { replaying = true; b.click(); replaying = false; });
       }, true);
       opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only');
+      const run = $('btnRun');
+      ui.pause = make('button', 'tb-btn ph-bar-only ph-pause', list, run.textContent);
+      ui.pause.type = 'button';
+      ui.pause.addEventListener('click', function () { run.click(); });
+      new MutationObserver(function () { ui.pause.textContent = run.textContent; }).observe(run, { childList: true, characterData: true, subtree: true });
 
       ui.ctl = make('div', 'ph-ctl', ui.edBody);
       let grp = group(ui.ctl, 'Cart', 'ph-cart');
@@ -388,6 +426,19 @@
       closeTop();
     }
 
+    // ---- the soft keyboard: sheets follow the visual viewport ----
+    function fitKeyboard() {
+      viewportFrame = 0;
+      if (!active) return;
+      const k = keyboardInset(window.visualViewport, window.innerHeight);
+      if (k) { px('--ph-kb-t', k.top); px('--ph-kb-b', k.bottom); } else { root.style.removeProperty('--ph-kb-t'); root.style.removeProperty('--ph-kb-b'); }
+      root.toggleAttribute('data-ph-kb', !!k);
+      const key = (k ? k.top + ',' + k.bottom : '') + '/' + window.innerHeight;
+      if (key !== keyboardKey && opts.revealCaret && topSheet() === 'code' && typing()) opts.revealCaret();
+      keyboardKey = key;
+    }
+    function scheduleKeyboardFit() { if (!viewportFrame) viewportFrame = requestAnimationFrame(fitKeyboard); }
+
     // ---- state shown on the chrome ----
     function syncLed() { const c = $('led').className; ui.menuLed.className = c; ui.edLed.className = c; }
     function status(errors, label) {
@@ -396,7 +447,9 @@
       const n = errors > 99 ? '99+' : errors > 0 ? String(errors) : '';
       ui.tabBadge.textContent = n; ui.fabBadge.textContent = n;
       const sel = $('cartPick'), o = sel.options[sel.selectedIndex], name = o ? o.textContent : '';
-      ui.title.textContent = name; ui.menuTitle.textContent = name;
+      ui.title.textContent = sel.value + '.ember'; ui.menuTitle.textContent = name;
+      ui.statusbar.classList.toggle('ph-has-errors', errors > 0);
+      ui.headErr.classList.toggle('ph-on', errors > 0);
       ui.menuState.textContent = label || '';
       const word = errors === 1 ? '1 error' : errors + ' errors';
       ui.tabs.code.setAttribute('aria-label', errors > 0 ? 'Code, ' + word : 'Code');
@@ -408,6 +461,7 @@
       if (!built) build(); else moves.forEach(function (m) { adopt(m.node, m.host); });
       status(lastStatus.errors, lastStatus.label);
       root.classList.add('ph');
+      fitKeyboard();
       chrome = ''; placeControls();
       render();
       if (doc.querySelector('.ide-spr:not([hidden])')) open('code');
@@ -417,8 +471,9 @@
       stack = [];
       active = false; chrome = ''; lastLayout = null;
       root.classList.remove('ph', 'ph-bar', 'ph-float', 'ph-sheet-open');
-      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone');
-      ['--ph-sw', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
+      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb');
+      keyboardKey = '';
+      ['--ph-kb-t', '--ph-kb-b', '--ph-sw', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = false; n.classList.remove('ph-open'); });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
       Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
@@ -431,6 +486,7 @@
     }
     window.addEventListener('resize', evaluate);
     window.addEventListener('orientationchange', evaluate);
+    if (window.visualViewport) { window.visualViewport.addEventListener('resize', scheduleKeyboardFit); window.visualViewport.addEventListener('scroll', scheduleKeyboardFit); }
     const mqNarrow = window.matchMedia('(max-width: ' + T.PORTRAIT_MAX_W + 'px)');
     [mqNarrow, mqCoarse].forEach(function (m) { if (m.addEventListener) m.addEventListener('change', evaluate); });
     evaluate();
