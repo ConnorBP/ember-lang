@@ -917,7 +917,8 @@ html.ph .page { display: flex; flex-direction: column; box-sizing: border-box; o
 html.ph .top, html.ph .foot, html.ph .code-chip { display: none; }
 html.ph .grid { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; max-width: none; margin: 0; }
 html.ph .console-col { position: static; flex: 1 1 0; min-height: 0; margin: 0; align-items: center; box-sizing: border-box; padding-bottom: var(--ph-pad-bottom, 0px); }
-html.ph .shell { --sw: var(--ph-sw, calc(100vw - 12px)); z-index: 1; }
+html.ph .shell { --sw: var(--ph-sw, calc(100vw - 2 * var(--ph-margin, 6px))); z-index: 1; }
+html[data-ph-place=above-top] .console-col { align-items: flex-start; padding-top: var(--ph-top, var(--ph-margin)); }
 html.ph .shell:focus:not(:focus-visible), html.ph .shell:focus-within:not(:has(:focus-visible)) { outline: none; }
 
 /* the bar, or the floating button */

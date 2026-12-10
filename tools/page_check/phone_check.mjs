@@ -3,7 +3,7 @@
 //   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9853 DBG=9855] [BASE=/path/to/a/tree/before/the/shell] node tools/page_check/phone_check.mjs [repo_root]
 // It serves the repo on PORT (and BASE, when given, under /__base/) and prints one line per check (ok / FAIL); exit 1 on a failure.
 // Screenshots go to OUT/shots. Sections:
-//   modes     the app-mode class and the chrome (bar or float) at 360x640, 375x667, 390x844, 393x852, 412x915, 430x932, 844x390, 667x375
+//   modes     the app-mode class and the chrome (bar or float) at 360x560, 375x548, 360x640, 375x667, 390x664, 393x740, 412x780, 390x844, 393x852, 412x915, 430x932, 844x390, 667x375
 //   fit       at each size and in every state (console, each sheet, the editor, its menu) the page does not scroll: scrollHeight equals the
 //             viewport, nothing sideways, scroll position 0
 //   geometry  bar: the gap from SELECT's bottom edge to the bar, and the bar against the viewport (also with a 34 px safe-area inset);
@@ -58,8 +58,10 @@ async function stopShell() {
   }
 }
 
-const SIZES = [[360, 640, 'float'], [375, 667, 'float'], [390, 844, 'bar'], [393, 852, 'bar'], [412, 915, 'bar'], [430, 932, 'bar'], [844, 390, 'float'], [667, 375, 'float']];
-const MIN_CLEAR = 32;                 // px under SELECT's tap zone (16 px below its drawn edge), whatever the history of the bar
+const SIZES = [[360, 560, 'float', 'below'], [375, 548, 'float', 'below'], [360, 640, 'bar', 'above-top'], [375, 667, 'bar', 'above-top'], [390, 664, 'bar', 'above-top'],
+  [393, 740, 'bar', 'above-top'], [412, 780, 'bar', 'above-top'], [390, 844, 'bar', 'above'], [393, 852, 'bar', 'above'], [412, 915, 'bar', 'above'], [430, 932, 'bar', 'above'],
+  [844, 390, 'float', 'side'], [667, 375, 'float', 'side']];
+const MIN_CLEAR = 40;                 // px under SELECT's tap zone (16 px below its drawn edge): the show band, whatever the history of the bar
 const TAP_REACH = 16;
 const VV_STUB = `(function () { const real = window.visualViewport; if (!real) return;
   const ov = window.__vv = { h: null, top: null, scale: null }, ls = [];
@@ -128,7 +130,7 @@ async function main() {
     console.log('     load ' + load());
 
     const modeTable = [];
-    for (const [w, h, want] of SIZES) {
+    for (const [w, h, want, place] of SIZES) {
       const T = (s) => w + 'x' + h + ': ' + s;
       const loaded = await boot(w, h, { mobile: true });
       if (!loaded) { check(false, T('the page loads' + (g.logs().length ? ' (' + g.logs().slice(0, 3).join(' | ').slice(0, 300) + ')' : ''))); continue; }
@@ -137,7 +139,7 @@ async function main() {
         const m = await evj(`(function () { const c = document.documentElement.classList; return { app: c.contains('ph'), bar: c.contains('ph-bar'), flt: c.contains('ph-float'), place: document.documentElement.getAttribute('data-ph-place'), coarse: matchMedia('(pointer: coarse)').matches, L: EP.App.phone.layout(), vw: innerWidth, vh: innerHeight }; })()`);
         const got = m.bar ? 'bar' : m.flt ? 'float' : 'none';
         modeTable.push([w + 'x' + h, got, m.place, m.L && m.L.sw.toFixed(1), m.L && m.L.gap.toFixed(1)]);
-        check(m.coarse && m.app && got === want && m.vw === w && m.vh === h, T('app mode, chrome ' + got + (got === want ? '' : ' (expected ' + want + ')') + ', pointer coarse ' + m.coarse));
+        check(m.coarse && m.app && got === want && m.place === place && m.vw === w && m.vh === h, T('app mode, chrome ' + got + ', placement ' + m.place + (got === want && m.place === place ? '' : ' (expected ' + want + ', ' + place + ')') + ', pointer coarse ' + m.coarse));
         // ---- fit: the console and every state ----
         await noScroll(T('console'));
         await shot('m_' + w + 'x' + h + '_console');
@@ -159,6 +161,9 @@ async function main() {
           const bar = await rect('.ph-bar-el'), sel = await rect('#btnSelect');
           const gap = bar.y - sel.b;
           check(gap - TAP_REACH >= MIN_CLEAR && Math.abs(bar.b - h) < 0.5 && shellR.b <= bar.y, T('bar: ' + gap.toFixed(1) + ' px from SELECT to the bar, ' + (gap - TAP_REACH).toFixed(1) + ' from its tap zone (at least ' + MIN_CLEAR + '), the bar ends at the bottom edge'));
+          const SHELL_MARGIN = await ev('EP.Phone.T.SHELL_MARGIN');
+          if (place === 'above-top') check(Math.abs(shellR.y - m.L.top) < 0.5 && shellR.y >= SHELL_MARGIN - 0.5 && m.L.top >= SHELL_MARGIN, T('the shell sits at the top offset the layout gives, never under ' + SHELL_MARGIN + ' px (at ' + shellR.y.toFixed(1) + ', layout ' + m.L.top.toFixed(1) + ')'));
+          else check(shellR.y > SHELL_MARGIN + 0.5, T('the shell is centred above the bar (at ' + shellR.y.toFixed(1) + ')'));
           const tabs = await evj(`Array.prototype.map.call(document.querySelectorAll('.ph-tab'), function (b) { const r = b.getBoundingClientRect(); return [b.textContent, r.width, r.height]; })`);
           check(tabs.map((t) => t[0]).join(',') === 'Play,Code,Saves,Log,More' && tabs.every((t) => t[1] >= 44 && t[2] >= 44), T('bar: Play, Code, Saves, Log, More, each at least 44 px'));
         } else {
@@ -176,7 +181,7 @@ async function main() {
     for (const r of modeTable) info(r.join('  '));
 
 
-    // ---- the controls, in a phone with a bar (390x844) and one without (375x667) ----
+    // ---- the controls, in a phone with a bar (390x844) and one without (375x548) ----
     const tapText = async (containerSel, text) => {
       await still();
       const r = await evj(`(function () { const c = document.querySelector(${JSON.stringify(containerSel)}); const b = Array.prototype.filter.call(c.querySelectorAll('button'), function (x) { return x.textContent.trim() === ${JSON.stringify(text)} && x.offsetParent !== null; })[0]; if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
@@ -189,7 +194,7 @@ async function main() {
       await sleep(350);
     };
     const menuSel = (kind) => kind === 'bar' ? '.ph-menu' : '.ph-edmenu';
-    for (const [w, h, kind] of [[390, 844, 'bar'], [375, 667, 'float']]) {
+    for (const [w, h, kind] of [[390, 844, 'bar'], [375, 548, 'float']]) {
       const T = (x) => w + 'x' + h + ' (' + kind + '): ' + x;
       if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
       const M = menuSel(kind);
@@ -388,7 +393,7 @@ async function main() {
 
     // ---- the editor sheet: open and close, header, menu, typing, the error line, the soft keyboard ----
     const CODE = '@entry fn entry() { cls(0); }\n@on_tick fn tick() { cls(0); }\n' + Array.from({ length: 150 }, (_, i) => '// line ' + (i + 3)).join('\n') + '\n';
-    for (const [w, h, kind] of [[390, 844, 'bar'], [375, 667, 'float'], [844, 390, 'float']]) {
+    for (const [w, h, kind] of [[390, 844, 'bar'], [375, 548, 'float'], [844, 390, 'float']]) {
       const T = (x) => w + 'x' + h + ' (' + kind + '): ' + x;
       if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
       const openCode = async () => { await closeAll(); if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); await wait('EP.App.phone.stack().length === 1', 3000); await sleep(350); await still(); };
@@ -581,7 +586,7 @@ async function main() {
     }
 
     // ---- reduced motion: the sheets appear without sliding ----
-    for (const [w, h, openers] of [[390, 844, ['.ph-tab:nth-child(2)', '.ph-tab:nth-child(5)']], [375, 667, ['.ph-fab']]]) {
+    for (const [w, h, openers] of [[390, 844, ['.ph-tab:nth-child(2)', '.ph-tab:nth-child(5)']], [375, 548, ['.ph-fab']]]) {
       if (!(await boot(w, h, { mobile: true }))) { check(false, w + 'x' + h + ': the page loads'); continue; }
       await sect(w + 'x' + h + ' reduced motion', async () => {
         await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
@@ -606,17 +611,37 @@ async function main() {
         await ev("document.documentElement.style.removeProperty('--ph-inset-b')");
       });
     }
-    if (await boot(375, 667, { mobile: true })) {
+    if (await boot(375, 548, { mobile: true })) {
       await sect('inset float', async () => {
         await ev("document.documentElement.style.setProperty('--ph-inset-b', '34px'); window.dispatchEvent(new Event('resize'))"); await sleep(400);
         const fab = await rect('.ph-fab'), sh = await rect('#shell');
-        check(await ev("document.documentElement.classList.contains('ph-float')") && fab.b <= 667 - 34 + 0.5 && fab.y >= sh.b, '375x667 with a 34 px inset: still no bar, the Code button sits above the indicator and under the shell');
-        await noScroll('375x667 with an inset');
+        check(await ev("document.documentElement.classList.contains('ph-float')") && fab.b <= 548 - 34 + 0.5 && fab.y >= sh.b, '375x548 with a 34 px inset: still no bar, the Code button sits above the indicator and under the shell');
+        await noScroll('375x548 with an inset');
+      });
+    }
+
+    // ---- the browser's toolbar sliding in and out near the bar/float edge: the chrome holds (390 wide: a bar from 590 px, kept down to 559) ----
+    if (await boot(390, 600, { mobile: true })) {
+      await sect('edge hysteresis', async () => {
+        await ev("window.__flips = 0; new MutationObserver(function () { window.__flips++; }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })");
+        const chrome = () => evj('EP.App.phone.chrome()');
+        const at = async (h) => { await setViewport(390, h, { mobile: true }); await sleep(450); await still(); return chrome(); };
+        check((await chrome()) === 'bar', '390x600: a bar');
+        const seen = [];
+        for (const h of [575, 600, 562, 595, 570]) seen.push(await at(h));
+        const flips = await ev('window.__flips');
+        check(seen.every((c) => c === 'bar') && flips === 0, 'toolbar sliding between 600 and 562 px tall keeps the bar and never touches the chrome classes (' + seen.join(',') + ', ' + flips + ' class changes)');
+        await noScroll('390x570 kept bar');
+        const sel = await rect('#btnSelect'), bar = await rect('.ph-bar-el');
+        check(bar.y - sel.b - TAP_REACH >= MIN_CLEAR, '390x570 kept bar: SELECT\'s tap zone is ' + (bar.y - sel.b - TAP_REACH).toFixed(1) + ' px above the bar (the show band is ' + MIN_CLEAR + ')');
+        check((await at(552)) === 'float', '390x552 is past the kept band: the floating button');
+        const back = [await at(575), await at(585)];
+        check(back.every((c) => c === 'float') && (await at(595)) === 'bar', 'back up, a float stays a float until 590 px (' + back.join(',') + ') and then becomes a bar');
       });
     }
 
     // ---- the menu bodies fit without scrolling in landscape, with and without iPhone landscape insets ----
-    for (const [w, h, ins] of [[844, 390, null], [844, 390, [0, 47, 21, 47]], [667, 375, null], [640, 360, null], [740, 360, null], [568, 320, null], [320, 568, null], [360, 640, null]]) {
+    for (const [w, h, ins] of [[844, 390, null], [844, 390, [0, 47, 21, 47]], [667, 375, null], [640, 360, null], [740, 360, null], [568, 320, null], [320, 568, null], [360, 560, null], [360, 640, null]]) {
       const T = (x) => w + 'x' + h + (ins ? ' with insets ' + ins.join('/') : '') + ': ' + x;
       if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
       await sect(T('menu fit'), async () => {
@@ -624,10 +649,11 @@ async function main() {
           await ev(`(function () { const s = document.documentElement.style; ['t', 'r', 'b', 'l'].forEach(function (k, i) { s.setProperty('--ph-inset-' + k, ${JSON.stringify(ins)}[i] + 'px'); }); window.dispatchEvent(new Event('resize')); })()`);
           await sleep(400);
         }
-        await openSheet('code'); await openSheet('edmenu');
-        const m = await evj(`(function () { const b = document.querySelector('.ph-edmenu .ph-mbody'); const lab = document.getElementById('chkKeep').parentNode, lcs = getComputedStyle(lab), k = lab.getBoundingClientRect(), t = document.querySelector('#chkKeep ~ span').getBoundingClientRect(); return { sh: b.scrollHeight, ch: b.clientHeight, keepH: k.height, textH: t.height, sw: lab.scrollWidth, cw: lab.clientWidth, textR: t.right, boxR: k.right - parseFloat(lcs.borderRightWidth) - parseFloat(lcs.paddingRight) }; })()`);
+        const bar = (await evj('EP.App.phone.chrome()')) === 'bar';
+        if (bar) await openSheet('menu'); else { await openSheet('code'); await openSheet('edmenu'); }
+        const m = await evj(`(function () { const b = document.querySelector('${bar ? '.ph-menu' : '.ph-edmenu'} .ph-mbody'); const lab = document.getElementById('chkKeep').parentNode, lcs = getComputedStyle(lab), k = lab.getBoundingClientRect(), t = document.querySelector('#chkKeep ~ span').getBoundingClientRect(); return { sh: b.scrollHeight, ch: b.clientHeight, keepH: k.height, textH: t.height, sw: lab.scrollWidth, cw: lab.clientWidth, textR: t.right, boxR: k.right - parseFloat(lcs.borderRightWidth) - parseFloat(lcs.paddingRight) }; })()`);
         if (w > h && h >= 360) check(m.sh <= m.ch, T('the editor menu body does not scroll (' + m.sh + ' in ' + m.ch + ')'));
-        check(m.textH < 20, T('Keep state stays on one line (' + m.textH.toFixed(0) + ' px high)'));
+        check(m.keepH > 20 && m.textH > 0 && m.textH < 20, T('Keep state is shown, on one line (' + m.textH.toFixed(0) + ' px high)'));
         check(m.sw <= m.cw && m.textR <= m.boxR + 0.5, T('Keep state fits its button across (' + m.sw + ' in ' + m.cw + ', text ends ' + (m.boxR - m.textR).toFixed(1) + ' px inside the padding box)'));
         await shot('menu_' + w + 'x' + h + (ins ? '_inset' : ''));
         await closeAll();
@@ -677,10 +703,10 @@ async function main() {
         await setViewport(390, 760, { mobile: true }); await sleep(600);
         check((await evj('EP.App.phone.chrome()')) === 'bar', '390x760 is a bar (setup for the shrink)');
         await openMenu('bar');
-        await setViewport(390, 700, { mobile: true }); await sleep(600);
-        check(JSON.stringify(await stack()) === '["menu"]' && (await holds('.ph-menu')), 'a same-width shrink to 390x700 with More open: the sheet keeps all its controls');
+        await setViewport(390, 540, { mobile: true }); await sleep(600);
+        check(JSON.stringify(await stack()) === '["menu"]' && (await holds('.ph-menu')), 'a same-width shrink to 390x540 with More open: the sheet keeps all its controls');
         await closeAll(); await sleep(500);
-        check((await evj('EP.App.phone.chrome()')) === 'float', 'after More closes the shrink takes effect (no bar at 390x700)');
+        check((await evj('EP.App.phone.chrome()')) === 'float', 'after More closes the shrink takes effect (no bar at 390x540)');
         await setViewport(390, 844, { mobile: true }); await sleep(600);
         await setViewport(1280, 900, { mobile: false }); await sleep(600);
         const off = await evj(`(function () { const c = document.documentElement.classList; return { ph: c.contains('ph') || c.contains('ph-bar') || c.contains('ph-float'), inert: document.querySelectorAll('[inert]').length, sh: document.scrollingElement.scrollHeight > innerHeight, style: document.documentElement.getAttribute('style') }; })()`);
