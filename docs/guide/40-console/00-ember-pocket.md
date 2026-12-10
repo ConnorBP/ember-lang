@@ -97,8 +97,13 @@ corner and y grows downward. Anything off screen is clipped, never an error.
 | 14 | SPARK | `#fff8e7` | yellow-white hottest core |
 | 15 | TIDE | `#4b9bc9` | water: drops, puddles |
 
-Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent. The fire colours
-(9 to 14) glow when the FX toggle is on.
+Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent.
+
+**The screen.** The player picks the look with the Screen button: Off, Crisp, Soft LCD (the default) or Warm
+glow. The presets add a faint LCD cell grid and a soft halo around the real lights (SPARK, and a little GLOW and
+AMBER); they never change a stored colour, so `pget` and the framebuffer are the same in every look. **Off is the
+exact palette above**, with nothing added. A cart cannot choose the look, but it can set the screen's
+**backlight** (see `backlight` in section 3), which dims every colour in every look.
 
 **The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
 cursor* (x, y and a newline-return x; default 0, 0, 0), a *text scale* (default 1) and a *palette remap*
@@ -135,6 +140,7 @@ plain function call; none is a method.
 | `pal(c: i64, to: i64)` | from now on, drawing colour `c` produces colour `to` |
 | `palreset()` | undo every `pal` |
 | `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
+| `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every colour on the screen; see Backlight below |
 
 ### Sprites
 
@@ -186,6 +192,39 @@ zdepth(40);  color(5);  rect(20, 60, 100, 12);          // the wall, far
 zdepth(90);  color(9);  rect(60, 40, 8, 40);            // the post, nearer: it stays in front whatever the order
 zdepth(60);  color(12); rect(40, 62, 60, 4);            // a bar between them: over the wall, behind the post
 zmode(0);                    // the HUD is drawn without depth
+```
+
+### Backlight
+
+`backlight(level)` is the screen's brightness, a number from 0 to 100 (anything outside is clamped; 100 is the
+default and shows the palette exactly). Each shown colour channel is `(c * level + 50) / 100`, so `backlight(50)`
+looks half as bright. The cart's pixels are not touched: `pget`, the stored colour indices and the frame hash are
+the same at every level, and `pal` and `backlight` compose (`pal` picks the colour, `backlight` dims it).
+
+- **The last call in a tick wins.** The screen has one backlight, read after the tick. Set it once per frame, or
+  when the scene changes. There is no getter; keep the level in a global if you need it.
+- **A hot swap and a trap keep it; a cold start resets it.** Reset, a forced cold load and a crash then Reset all
+  restore 100. So if you delete your `backlight` line, the screen stays dim until Reset: set it every frame, or in
+  `@on_reload`. The IDE shows a "backlight N%" chip while the level stays under 15.
+- **The text dims with the rest.** The HUD is part of the screen, so keep the level at 55 or more while text must
+  be read (the player's Floor setting does the same for them).
+- **It is a dimmer, not more colours.** At 30 the darkest steps of the ramp merge, and AMBER, GLOW and SPARK go
+  brown, olive and grey: 11 colours can be told apart, against 16 at 100. Use it for fades, dusk, storms and
+  lights out.
+- A cart function named `backlight` is no longer called, because the name is a native now: a draft of yours
+  with `fn backlight` either fails to compile (a different signature) or is replaced by the native.
+
+A worked storm fade for LAST EMBER: dim the screen as the storm builds and bring it back with the lightning.
+
+```ember
+global dim: i64 = 100;
+// in tick(): ease toward the target every frame, so a hot swap that removes this line cannot leave it dim
+fn fade_to(target: i64) {
+    if (dim > target) { dim -= 2; }
+    if (dim < target) { dim += 4; }
+    backlight(dim);
+}
+// storm building: fade_to(55);   after the strike: fade_to(100);
 ```
 
 ### Text
@@ -501,6 +540,9 @@ bigger flame scores more but is easier to hit. Everything is in one file; here i
 Ideas: add a new hazard kind (`K_HAIL`, falling hail, or `K_GUST`, a wind gust that pushes the flame) with its own sprite, spawn rule and hitbox; make the heat refill
 slowly; make puddles splash when you jump over them; add a second kind of kindling that grants a shield.
 
+For a storm, call `backlight(55)` as the lightning builds (see Backlight in section 3); keep it at 55 or more so
+the HUD stays readable.
+
 Because the game keeps its state across a hot swap, you can tune while playing: lower
 `SPEED_CAP` (try 400) and the night calms at once; raise it (try 1100) and the late game gets faster (the
 speed climbs slowly, so it shows after about a minute of play).
@@ -510,6 +552,9 @@ speed climbs slowly, so it shows after about a minute of play).
 HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an isometric cottage. It is about
 5,300 lines and uses the 64 save slots, so here is where things live. Press SELECT in the game for DESIGN mode
 (the clock pauses) to place furniture.
+
+**The screen.** HOMEFIRE never calls `backlight`. Try `backlight(60)` at the top of `draw_room` for a darker
+room (the HUD dims too, see Backlight in section 3).
 
 **Nights, work and events.** While Wick sleeps at night he dreams: the dream opens by itself if you are playing,
 or press A on Wick (or his bed) when it chimes; catch the falling stars and hop over the sleepy sheep for beads and

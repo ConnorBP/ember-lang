@@ -338,6 +338,23 @@ async function main() {
     clearSaves();
   }
 
+  // ---- the display block (docs/planning/plan_DISPLAY.md 2): _ec_display, the backlight native ----
+  {
+    check(typeof M._ec_display === 'function', '_ec_display is exported');
+    const blk = () => { const q = M._ec_display(); return M.HEAPU8.subarray(q, q + 16); };
+    M._ec_reset();
+    const b0 = blk();
+    check(b0[0] === 1 && b0[1] === 100 && b0[2] === 0 && Array.from(b0.subarray(3)).every((v) => v === 0), 'the default display block is {1, 100, 0, 0 ...}');
+    const rr = load('@on_tick\nfn t() { backlight(77); }\n', 1);
+    check(rr.rc === 0 && M._ec_tick(0) === 0 && blk()[1] === 77, 'a cart calling backlight(77) shows in the block (' + blk()[1] + ')');
+    check(M._ec_reset() === 0 && blk()[1] === 100, '_ec_reset() restores the backlight to 100');
+    load('@on_tick\nfn t() { backlight(0 - 5); }\n', 1);
+    M._ec_tick(0);
+    check(blk()[1] === 0, 'backlight(-5) clamps to 0');
+    load('@on_tick\nfn t() { }\n', 1);
+    check(blk()[1] === 100, 'a cold load restores 100');
+  }
+
   // ---- ABI bounds ----
   check(M._ec_src_buffer(-1) === 0 && M._ec_src_buffer(262145) === 0, 'ec_src_buffer refuses negative and over-cap lengths');
   check(M._ec_src_buffer(0) !== 0, 'ec_src_buffer(0) is never null');

@@ -44,12 +44,15 @@ struct Device {
     int64_t zax = 0, zhid = 0;
     uint8_t zmap[kMaxSprites][kMaxSpriteDim * kMaxSpriteDim];
     bool zmap_on[kMaxSprites];
+    // Display state (docs/planning/plan_DISPLAY.md 1.1, 2): the ec_display() block. The host applies it when the
+    // frame is shown, never to fb. [0] layout 1, [1] backlight 0..100, [2] light plane on, the rest 0.
+    uint8_t disp[16];
 };
 
 Device& device();
 // Cold-start reset (2.13): fb 0, pen 7, camera 0, cursor 0, text scale 1, identity palette map, all sprites
 // empty, input 0, voice (0, 8), frame 0, rng = seed (or 0x12345678), depth state cleared (zm 0, pen depth 0,
-// buffer 0, counter 0, every depth map gone). Saves, log and audio are untouched.
+// buffer 0, counter 0, every depth map gone), display block {1, 100, 0, ...}. Saves, log and audio are untouched.
 void device_reset(uint32_t seed);
 void device_clear_audio();
 // Latch one tick of input and advance the frame counter (2.4, 2.12).
@@ -59,7 +62,7 @@ void device_set_active_ctx(context_t* ctx);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
 
-// Registers the 39 console natives into `m` (every name must be new; aborts otherwise).
+// Registers the 40 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);

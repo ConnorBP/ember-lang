@@ -83,3 +83,4 @@ EC_API const char* ec_cart_name_ptr(int i);
 EC_API int ec_cart_name_len(int i);
 EC_API const char* ec_cart_src_ptr(int i);
 EC_API int ec_cart_src_len(int i);
+EC_API const uint8_t* ec_display(void);   // 16-byte block owned by the core: [0] layout 1, [1] backlight 0..100, [2] light plane on, rest 0

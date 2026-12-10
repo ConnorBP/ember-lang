@@ -113,7 +113,7 @@
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
     fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), copy: $('btnCopy'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'),
-    chip: $('statusChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
+    chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo')
   };
@@ -171,8 +171,23 @@
   }
   function stat(n) { const v = safe(function () { return M._ec_stat(n); }); return v === ABORT ? 0 : v; }
 
-  // the cart's backlight; fixed at 100 until the backlight native lands. The dev mock's #mock-bl sweeps it.
-  function cartLevel() { return M && M._mock_bl ? M._mock_bl() : 100; }
+  // The display block (docs/planning/plan_DISPLAY.md 2). null on an older cached module or a mock without it:
+  // backlight 100, no plane. HEAPU8 is re-read every call: memory growth can replace the buffer.
+  function display() {
+    if (!M || typeof M._ec_display !== 'function') return null;
+    const p = M._ec_display();
+    const b = M.HEAPU8.subarray(p, p + 16);
+    return { level: b[1], plane: null };
+  }
+  // The "backlight N%" chip (spec 7.3): shown once the cart's level has stayed under 15 for a second; Reset restores 100.
+  let blLowSince = 0, blChipOn = false;
+  function updateBlChip(d, now) {
+    const low = !!d && d.level < 15;
+    if (!low) blLowSince = 0; else if (!blLowSince) blLowSince = now;
+    const on = low && now - blLowSince > 1000;
+    if (on) el.blChip.textContent = 'backlight ' + d.level + '%';
+    if (on !== blChipOn) { blChipOn = on; el.blChip.hidden = !on; }
+  }
   function framebuffer() {
     const p = M._ec_framebuffer();
     return M.HEAPU8.subarray(p, p + 160 * 144);
@@ -1222,7 +1237,9 @@
     if (steps === 4) acc = 0;
     let drew = false;
     if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
-      const r = safe(function () { renderer.setLevel(cartLevel()); return renderer.draw(framebuffer()); });
+      const d0 = safe(display), d = d0 === ABORT ? null : d0;
+      const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }); });
+      if (d0 !== ABORT) updateBlChip(d, now);
       if (r === true) drew = true;
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
@@ -1546,6 +1563,7 @@
       'Sprites: sprite(r"""...""", id) takes rows of 0-9 a-f (palette) and . (clear), up to 32 x 32; draw them with spr(id, x, y, flags).',
       'A hot swap keeps non-const globals. Function bodies, consts and sprite art change at once; a changed global initializer needs Reset; changing a global\'s type or struct layout resets just that global.',
       'Keep state you want kept in plain values and fixed arrays (T[N]), never slices. LAST EMBER keeps its best score in save slot 0.',
+      'Screen: backlight(60) dims the whole screen (0..100, 100 is normal, the HUD dims too). A hot swap keeps it and Reset restores 100, so set it every frame or in @on_reload.',
       'Depth (opt-in): zmode(3) tests and writes a hidden depth buffer so nearer draws stay in front whatever the order. It is kept across hot swaps and traps, so start each frame with cls(c); zmode(0); zclear(0); and call zmode(0) before the HUD.',
       'Budget: 1,000,000 steps per tick (drawing is charged too), 10,000,000 for @entry and @on_reload, call depth 256. Going over traps once; edit the code, Resume or Reset.'
     ];

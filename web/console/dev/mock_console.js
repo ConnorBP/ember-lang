@@ -20,7 +20,7 @@
   const W = 160, H = 144;
   const FB = 0x1000, PAL = 0x8000, SRC = 0x10000, SRC_MAX = 262144;
   const DIAG = 0x60000, DIAG_MAX = 16384, LOG = 0x64000, LOG_MAX = 8192;
-  const AUD = 0x66000, SAVES = 0x67000, SAVE_N = 64, CARTS = 0x70000, CART_STRIDE = 0x2000;
+  const AUD = 0x66000, SAVES = 0x67000, DISP = 0x68000, SAVE_N = 64, CARTS = 0x70000, CART_STRIDE = 0x2000;
   const PALETTE = ['0b0e14', '151b27', '212a3a', '323e53', '4b5a70', '71819a', 'a5b2c4', 'dde5ee',
     '3e1316', '8e1d19', 'd4401c', 'f47b1b', 'ffb53d', 'ffe38b', 'fff8e7', '4b9bc9'];
 
@@ -124,6 +124,8 @@
       for (let y = 0; y < H; y++) { px(0, y, 7); px(W - 1, y, 7); }
     }
     draw();
+    HEAPU8[DISP] = 1; HEAPU8[DISP + 1] = 100;                                     // the display block: layout 1, backlight 100
+    const sweepBl = location.hash === '#mock-bl';
 
     const M = {
       HEAPU8, HEAP32, UTF8ToString,
@@ -131,9 +133,9 @@
       _ec_width() { return W; },
       _ec_height() { return H; },
       _ec_palette_rgba() { return PAL; },
-      // #mock-bl (the page reads it): a backlight sweep 100 -> 30 -> 100 over 240 ticks, so the shell can be checked
-      // without the backlight native (commit B replaces this with _ec_display)
-      _mock_bl: location.hash === '#mock-bl' ? function () { const t = (frame % 240) / 120; return Math.round(100 - 70 * (t < 1 ? t : 2 - t)); } : undefined,
+      // the 16-byte display block (docs/planning/plan_DISPLAY.md 2): [1] is the backlight. #mock-bl sweeps it 100 -> 30
+      // -> 100 over 240 ticks (a stand-in for a cart calling backlight()), so the shell can be checked without a cart.
+      _ec_display() { return DISP; },
       _ec_framebuffer() { return FB; },
       _ec_src_buffer(len) {
         if (len < 0 || len > SRC_MAX) return 0;
@@ -179,7 +181,7 @@
         }
         setDiag(out);
         if (cold) {
-          frame = 0; btnNow = btnPrev = 0; sqx = 76; sqy = 100; mod.trapAt = 60;
+          frame = 0; btnNow = btnPrev = 0; sqx = 76; sqy = 100; mod.trapAt = 60; HEAPU8[DISP + 1] = 100;
           if (src.indexOf('ENTRYTRAP') >= 0) {
             const ln = lineOf('ENTRYTRAP');
             status = 1; trapPhase = 1; trapLineNow = ln; mod.entryTrapped = true;
@@ -202,6 +204,7 @@
         if (status === 1) return 1;
         btnPrev = btnNow; btnNow = buttons & 255;
         frame++;
+        if (sweepBl) { const t = (frame % 240) / 120; HEAPU8[DISP + 1] = Math.round(100 - 70 * (t < 1 ? t : 2 - t)); }
         if (mod.crash && frame >= 30) throw new WebAssembly.RuntimeError('mock: unreachable executed');
         const pressed = btnNow & ~btnPrev;
         if (btnNow & 1) sqx -= 2;
@@ -239,7 +242,7 @@
       _ec_reset() {
         if (!mod) { setDiag(rec('load', 0, 0, 'nothing to reset')); return 2; }
         diag = '';
-        build++; frame = 0; btnNow = btnPrev = 0; sqx = 76; sqy = 100; mod.trapAt = 60;
+        build++; frame = 0; btnNow = btnPrev = 0; sqx = 76; sqy = 100; mod.trapAt = 60; HEAPU8[DISP + 1] = 100;
         status = mod.hasTick ? 0 : 2; trapPhase = 0; trapLineNow = 0; maxUnits = 0; kept = added = reset = 0;
         setDiag('');
         draw(); lastRc = 0; return 0;
