@@ -6,7 +6,7 @@
 // Both modules run (the wasm EH one, then wasm2js under #js; ONLYEH=1 for the first only). Sections: strip (one file looks as before), make (a second file, imported), break (error badge on the
 // tab, status counts, the Log link and the jump), trap (a trap never switches tabs; its link opens the file), rename (the import
 // offer, the undo history follows), reload (tabs, active tab, caret), delete (with a confirm), revert (file and cart, the kept
-// project is offered back), stuck (a hung two-file project is set aside and restored), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), shipped (hello, last_ember, homefire: one tab, no file keys), shots (1280x900 and 980x800).
+// project is offered back), stuck (a hung two-file project is set aside and restored), older-stuck (an older two-file stuck draft a newer hang sets aside: held on Restore, its hung tag kept through Revert cart, an edit of it compiles it and the stuck copy stays), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), full restore (a stuck restore whose backup does not fit changes nothing), crlf (a saved draft with CR reaches the compiler as stored), shipped (hello, last_ember, homefire: one tab, no file keys), shots (1280x900 and 980x800).
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -129,6 +129,7 @@ async function runModule(tag, hash) {
     await closeList();
     await selectAllAndType(orig + '\n// edited\n'); await settle();
     check((await tabs())[0].dot, 'strip: an edited entry shows the changed dot');
+    check((await keys()).join() === 'draft:hello', 'strip: an edited one-file cart writes only draft:hello ' + JSON.stringify(await keys()));
     await selectAllAndType(orig); await settle();
     check(!(await tabs())[0].dot, 'strip: back to the original, the dot goes');
   });
@@ -296,6 +297,10 @@ async function runModule(tag, hash) {
     await clickSel('#btnRevert'); await sleep(150);
     const pop2 = await evj(`{ yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
     check(!pop2.yesShown && pop2.cart, 'revert: on a file with no original only Revert cart is offered');
+    await ev(`(${byText('#fileTabs .ft-label', 'main.ember')}).click()`); await sleep(150);   // the question covers the strip, so no pointer click
+    check((await activeName()) === 'main.ember' && await ev("document.getElementById('confirmPop').hidden"), 'revert: switching tabs closes the question, which was about the other file');
+    await ev(`(${byText('#fileTabs .ft-label', 'lib.ember')}).click()`); await sleep(150);
+    await clickSel('#btnRevert'); await sleep(150);
     await clickSel('#confirmCart'); await settle();
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'revert: Revert cart is the original one-file cart');
     const k = await keys();
@@ -335,11 +340,8 @@ async function runModule(tag, hash) {
     await pickCart('hello');
     await ev(`Object.keys(localStorage).filter(function (k) { return /prev:/.test(k); }).forEach(function (k) { localStorage.removeItem(k); })`);
     const files = { 'main.ember': mainWith(orig, 'lib.ember'), 'lib.ember': UTIL_OK };
-    await ev(`(function () { const f = ${JSON.stringify(files)}, b = EP.CartFiles.bundleOf({ id: 'hello', entry: 'main.ember', files: f }), bytes = new TextEncoder().encode(b.text), ns = ${JSON.stringify(NS)};
-      localStorage.setItem(ns + 'draft:hello', f['main.ember']); localStorage.setItem(ns + 'fdraft:hello:lib.ember', f['lib.ember']);
-      localStorage.setItem(ns + 'files:hello', JSON.stringify({ v: 1, entry: 'main.ember', files: ['main.ember', 'lib.ember'], tabs: ['main.ember', 'lib.ember'], active: 'lib.ember', view: {} }));
-      localStorage.setItem(ns + 'compiling', JSON.stringify({ cart: 'hello', len: bytes.length, hash: EP.App.fnv1a(bytes) })); })()`);
-    await g.nav(URL0);
+    await stageHung(files, 'lib.ember');
+    await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'stuck: the page reloads with a hung two-file project staged');
     await sleep(500);
     const k = await keys();
@@ -350,6 +352,35 @@ async function runModule(tag, hash) {
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await sleep(150);
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
+    await clickSel('#btnRevert'); await sleep(100); await clickSel('#confirmCart'); await settle();
+    await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
+  });
+
+  await sect('older-stuck', async () => {
+    await pickCart('hello');
+    const older = orig + '// OLDER STUCK\n';
+    await ev(`localStorage.setItem(${JSON.stringify(NS + 'stuck:hello')}, ${JSON.stringify(older)})`);
+    await ev(`localStorage.setItem(${JSON.stringify(NS + 'fstuck:hello')}, ${JSON.stringify(JSON.stringify({ v: 1, files: { 'lib.ember': '// older lib\n' }, tabs: ['main.ember', 'lib.ember'], active: 'main.ember' }))})`);
+    await stageHung({ 'main.ember': mainWith(orig, 'lib.ember'), 'lib.ember': UTIL_OK }, 'lib.ember');
+    await reload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'older-stuck: the page loads with a hung project over an older stuck draft');
+    await sleep(500);
+    await ev("document.getElementById('logPanel').open = true"); await sleep(100);
+    check((await keys()).indexOf('prev:hello:cart') >= 0, 'older-stuck: the older draft is kept as a project ' + JSON.stringify(await keys()));
+    check(/a draft that hung the compiler earlier is kept in browser storage \((lib\.ember, main\.ember|main\.ember, lib\.ember)\)/.test(await ev("document.getElementById('logList').textContent")), 'older-stuck: the Log says it hung the compiler');
+    await clickText('#logList button.link', 'Restore the project'); await settle();
+    check((await text()) === older && /restored project held/.test(await status()), 'older-stuck: Restore holds it, not compiled yet (' + (await status()).slice(0, 60) + ')');
+    check((await keys()).indexOf('stuck:hello') >= 0, 'older-stuck: the new stuck draft stays while the held project is not compiled');
+    await clickSel('#btnRevert'); await sleep(100); await clickSel('#confirmCart'); await settle();
+    const keptHung = await ev(`(function () { const ns = ${JSON.stringify(NS + 'prev:hello:cart')}; return Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0; }).map(function (k) { return k.slice(${NS.length}) + ':' + JSON.parse(localStorage.getItem(k)).hung; }).join(' '); })()`);
+    check(/prev:hello:cart:true/.test(keptHung), 'older-stuck: Revert cart keeps the held project tagged as hung (' + keptHung + ')');
+    const stuckSet = () => ev(`localStorage.getItem(${JSON.stringify(NS + 'stuck:hello')}) + '|' + localStorage.getItem(${JSON.stringify(NS + 'fstuck:hello')})`);
+    const stuckBefore = await stuckSet();
+    const links = await logLinks();
+    await clickSel('#logList button.link', links.lastIndexOf('Restore the project')); await settle();
+    check((await text()) === older && /restored project held/.test(await status()), 'older-stuck: Restore of the tagged project holds it again (' + (await status()).slice(0, 60) + ')');
+    await selectAllAndType(older + '// edited\n'); await settle();
+    check(!/restored project held/.test(await status()) && (await stuckSet()) === stuckBefore, 'older-stuck: an edit compiles it, and the cart\'s own stuck copy stays (' + (await status()).slice(0, 60) + ')');
     await clickSel('#btnRevert'); await sleep(100); await clickSel('#confirmCart'); await settle();
     await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
   });
@@ -382,6 +413,7 @@ async function runModule(tag, hash) {
     check((await ev(`localStorage.getItem(${JSON.stringify(NS + 'fdraft:hello:lib.ember')})`)) === big, 'full: the big file is still in storage, whole');
     check(/no room to set it aside/.test(await ev("document.getElementById('logList').textContent")) && /original is running/.test(await status()), 'full: the page says so and runs the original (' + (await status()).slice(0, 80) + ')');
     check((await ev(`localStorage.getItem(${JSON.stringify(NS + 'compiling')})`)) !== null, 'full: the hung-compile marker is back for the next boot');
+    check(((await status()).match(/free some browser storage/g) || []).length === 1, 'full: the advice to free storage is given once');
     await unfillStorage();
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full: with room again the page loads');
@@ -407,9 +439,41 @@ async function runModule(tag, hash) {
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full: clean once more');
   });
 
+  await sect('full restore', async () => {
+    await pickCart('hello');
+    const lsGet = (key) => ev(`localStorage.getItem(${JSON.stringify(NS + key)})`);
+    const mine = orig + '\n// my edits\n', stuck = orig + '\n// stuck\n';
+    await ev(`localStorage.setItem(${JSON.stringify(NS + 'draft:hello')}, ${JSON.stringify(mine)}); localStorage.setItem(${JSON.stringify(NS + 'stuck:hello')}, ${JSON.stringify(stuck)})`);
+    await fillStorage(300);
+    await ev(`(function () { for (let n = 0; ; n++) { try { localStorage.setItem('zfill:t' + n, 'x'.repeat(100)); } catch (e) { break; } } })()`);   // under 100 characters free, whatever the filler left
+    await reload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: the page loads with a stuck draft, my edits and almost no room');
+    await ev("document.getElementById('logPanel').open = true"); await sleep(100);
+    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    const after = { editor: (await text()) === mine, draft: (await lsGet('draft:hello')) === mine, stuck: (await lsGet('stuck:hello')) === stuck, prev: await lsGet('prev:hello') };
+    check(after.editor && after.draft && after.stuck, 'full restore: a restore whose backup does not fit changes nothing ' + JSON.stringify(after));
+    check(after.prev === null && /did not take your edits/.test(await ev("document.getElementById('logList').textContent")), 'full restore: no backup is claimed, and the Log says why');
+    await unfillStorage();
+    await clickText('#logList button.link', 'Restore stuck draft'); await sleep(500);
+    check((await text()) === stuck && (await lsGet('prev:hello')) === mine, 'full restore: with room it restores and keeps my edits');
+    await wipeAndReload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: clean again');
+  });
+
   await sect('shipped', async () => {
+    // what ec_load receives on a cold load, on Reset and on a hot swap: the cart's own bytes, as before the files were added
+    const PIN = { hello: [1424, 1778042584], last_ember: [28520, 2325228573], homefire: [184736, 2083674829] };
+    await ev(`(function () { const M = EP.App.M; window.__loads = []; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
+      M._ec_src_buffer = function (n) { p = sb(n); return p; };
+      M._ec_load = function (n, f) { window.__loads.push([n, EP.App.fnv1a(M.HEAPU8.subarray(p, p + n))]); return ld(n, f); }; })()`);
     for (const id of ['hello', 'last_ember', 'homefire']) {
+      await ev('window.__loads = []');
       await pickCart(id);
+      const cold = await evj('window.__loads');
+      await ev('EP.App.compile("reset")'); await sleep(300);
+      await ev('EP.App.compile("edit")'); await sleep(300);
+      const all = await evj('window.__loads');
+      check(all.length === 3 && all.every((x) => x[0] === PIN[id][0] && x[1] === PIN[id][1]) && cold.length === 1, 'shipped: ' + id + ' sends ' + PIN[id][0] + ' bytes, FNV-1a ' + PIN[id][1] + ', on cold load, Reset and hot swap (' + JSON.stringify(all) + ')');
       const t = await tabs();
       const st = await evj('EP.App.state');
       check(t.length === 1 && t[0].name === 'main.ember' && st.loaded && st.errCount === 0, 'shipped: ' + id + ' is one file, main.ember, loaded without errors');
@@ -417,6 +481,20 @@ async function runModule(tag, hash) {
       check(k.length === 0, 'shipped: ' + id + ' leaves no file keys ' + JSON.stringify(k));
     }
     await pickCart('hello');
+  });
+
+  await sect('crlf', async () => {      // the load hook of the shipped section is still installed
+    await pickCart('hello');
+    const draft = orig.replace(/\n/g, '\r\n') + '// crlf';
+    await ev(`localStorage.setItem(${JSON.stringify(NS + 'draft:hello')}, ${JSON.stringify(draft)})`);
+    await pickCart('last_ember');
+    await ev('window.__loads = []');
+    await pickCart('hello');
+    const sent = await evj('window.__loads');
+    const bytes = await evj(`(function () { const b = new TextEncoder().encode(${JSON.stringify(draft)}); return [b.length, EP.App.fnv1a(b)]; })()`);
+    check(sent.length === 1 && sent[0][0] === bytes[0] && sent[0][1] === bytes[1], 'crlf: a cold load sends a saved draft with CR as stored (' + JSON.stringify(sent) + ' against ' + JSON.stringify(bytes) + ')');
+    await wipeAndReload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'crlf: clean again');
   });
 
   await sect('shots', async () => {

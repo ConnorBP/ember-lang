@@ -24,7 +24,7 @@
   }
 
   function create(host, hooks) {
-    var model = { files: [], tabs: [], active: '' };
+    var model = { files: [], tabs: [], active: '' }, shown = '', shownActive = '';
     var mode = null;                       // null | { kind: 'new' } | { kind: 'rename', path } | { kind: 'delete', path } | { kind: 'offer', from, to, importers }
     var message = '';
     var strip = el('div', 'file-tabs');
@@ -68,7 +68,11 @@
         scroll.appendChild(tab);
         if (on) activeTab = tab;
       });
-      if (activeTab && activeTab.scrollIntoView) { try { activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* older browsers */ } }
+      if (activeTab && model.active !== shownActive) {                     // only the strip's own scroller moves, and only for a new active tab
+        if (activeTab.offsetLeft < scroll.scrollLeft) scroll.scrollLeft = activeTab.offsetLeft;
+        else if (activeTab.offsetLeft + activeTab.offsetWidth > scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = activeTab.offsetLeft + activeTab.offsetWidth - scroll.clientWidth;
+      }
+      shownActive = model.active;
       var total = model.files.reduce(function (s, f) { return s + (f.errors > 0 ? f.errors : 0); }, 0);
       filesBtn.textContent = 'Files (' + model.files.length + ')' + (total > 0 ? ' !' : '');
     }
@@ -97,7 +101,7 @@
     function fail(m) { message = m; renderList(); }
 
     function renderList() {
-      var focusInput = null;
+      var focusInput = null, focusCancel = null;
       list.textContent = '';
       model.files.forEach(function (f) {
         var row = el('div', 'ft-row' + (f.imported ? '' : ' unused'));
@@ -129,7 +133,8 @@
           var del = el('div', 'ft-ask');
           del.appendChild(el('p', null, 'Delete ' + f.path + '? Its text is removed from this browser and cannot be brought back.'));
           var da = el('div', 'pop-actions');
-          da.appendChild(button('tb-btn', 'Cancel', null, endMode));
+          focusCancel = button('tb-btn', 'Cancel', null, endMode);
+          da.appendChild(focusCancel);
           da.appendChild(button('tb-btn tb-danger', 'Delete', null, function () { var p = f.path; mode = null; message = ''; hooks.remove(p); }));
           del.appendChild(da);
           list.appendChild(del);
@@ -139,7 +144,8 @@
           ask.appendChild(el('p', null, 'Rename ' + o.from + ' to ' + o.to + '. ' + count + (count === 1 ? ' import line in ' : ' import lines in ') +
             o.importers.map(function (i) { return i.path; }).join(', ') + ' name it. Update them too?'));
           var oa = el('div', 'pop-actions');
-          oa.appendChild(button('tb-btn', 'Cancel', null, endMode));
+          focusCancel = button('tb-btn', 'Cancel', null, endMode);
+          oa.appendChild(focusCancel);
           oa.appendChild(button('tb-btn', 'Leave them', null, function () { mode = null; hooks.rename(o.from, o.to, false); renderList(); }));
           oa.appendChild(button('tb-btn tb-danger', 'Update', null, function () { mode = null; hooks.rename(o.from, o.to, true); renderList(); }));
           ask.appendChild(oa);
@@ -158,6 +164,7 @@
       }
       if (message) { var m = el('p', 'ft-msg', message); m.setAttribute('role', 'alert'); list.appendChild(m); }
       if (focusInput) { focusInput.focus(); focusInput.select(); }
+      else if (focusCancel) focusCancel.focus();
     }
 
     function openList() {
@@ -180,7 +187,12 @@
     document.addEventListener('pointerdown', function (e) { if (!list.hidden && !wrap.contains(e.target)) closeList(false); });
 
     return {
-      render: function (m) { model = m; renderTabs(); if (!list.hidden && !(mode && (mode.kind === 'new' || mode.kind === 'rename'))) renderList(); },
+      render: function (m) {
+        var sig = JSON.stringify(m);
+        if (sig === shown) return;                                          // a compile that changed nothing here rebuilds no DOM
+        shown = sig; model = m; renderTabs();
+        if (!list.hidden && !(mode && (mode.kind === 'new' || mode.kind === 'rename'))) renderList();
+      },
       openList: openList, closeList: closeList, listOpen: function () { return !list.hidden; }
     };
   }

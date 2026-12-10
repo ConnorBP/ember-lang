@@ -799,6 +799,7 @@
     session.texts[session.active] = editor.getValue();
     saveView();
     if (session.tabs.indexOf(path) < 0) session.tabs.push(path);
+    closeConfirm();                                  // the Revert question was about the file that was on screen
     showFile(path);
     persistView();
     refreshFiles();
@@ -1063,7 +1064,6 @@
   function handleLoad(r, mode) {
     // mode: 'edit' | 'reset' | 'boot'
     const diag = r.diag;
-    refreshFiles();
     logDiagnostics(diag);
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
     const id = stat(10);
@@ -1896,6 +1896,7 @@
   el.popCart.addEventListener('click', function () { el.pop.hidden = true; revertCart(); el.revert.focus(); });
   el.popYes.addEventListener('click', function () {
     el.pop.hidden = true;
+    if (session.active !== session.entry) return;
     clearTimeout(compileTimer);
     const c = carts.find(function (x) { return x.id === cartId; });
     if (!c) return;
