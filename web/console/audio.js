@@ -25,26 +25,36 @@
     }
 
     function ensure() {
-      if (ctx) return true;
+      if (ctx && ctx.state !== 'closed') return true;
+      drop();                                                   // a closed context is never reused
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return false;
-        ctx = new AC();
+        const c = ctx = new AC();
         master = ctx.createGain();
         comp = ctx.createDynamicsCompressor();
         master.connect(comp);
         comp.connect(ctx.destination);
         applyGain();
-        ctx.addEventListener('statechange', function () { onState(ctx.state); });
+        c.addEventListener('statechange', function () { if (c === ctx) onState(c.state); });   // a dropped context is not heard
         return true;
-      } catch (e) { ctx = null; return false; }
+      } catch (e) { drop(); return false; }
+    }
+    function drop() {
+      while (voices.length) killVoice(voices[0]);
+      const c = ctx;
+      ctx = master = comp = pulseWave = noiseBuf = null;
+      anchored = false; lastF = 0;                              // a new context's clock starts near 0
+      if (c && c.state !== 'closed') { try { const p = c.close(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } }
     }
 
-    function unlock() {
+    // called only from user-activation handlers; fresh builds a new context
+    function unlock(fresh) {
+      if (fresh) drop();
       if (!ensure()) return false;
       try {
-        const p = ctx.resume();
-        if (p && p.then) p.then(function () { onState(ctx.state); }, function () { /* still locked */ });
+        const c = ctx, p = c.resume();
+        if (p && p.then) p.then(function () { if (c === ctx) onState(c.state); }, function () { /* still locked */ });
       } catch (e) { /* ignore */ }
       onState(ctx.state);
       return true;
@@ -153,8 +163,10 @@
     function suspend() { if (ctx) { try { const p = ctx.suspend(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
     function resume() { if (ctx) { try { const p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } } }
 
+    function clock() { return ctx ? ctx.currentTime : -1; }
+
     return { unlock: unlock, play: play, setMuted: setMuted, setVolume: setVolume, suspend: suspend, resume: resume,
-             state: state, running: running };
+             state: state, running: running, clock: clock };
   }
 
   EP.Audio = { create: create };

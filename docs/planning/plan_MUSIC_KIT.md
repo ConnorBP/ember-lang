@@ -1308,7 +1308,7 @@ that ran.
   close (`hide()`), a cart switch (`host.cartId()` changed), `document.hidden`, and `mount`'s `destroy()`.
 - If `host.audio.muted()`, the note says "Sound is off. Turn on Sound in the toolbar to hear the tune." Play still
   runs and moves the cursor. If `!host.audio.running()` one frame after the click (the app's global gesture
-  handlers try to unlock on the same click, RC 4.B.12), the note says "Tap to enable sound". The tool never
+  handlers try to unlock on the same click; they are on whenever the context is not running, RC 4.B.12), the note says "Tap to enable sound". The tool never
   unmutes or creates an AudioContext itself.
 - The loop restarts at step 0 when it ends; Play always starts at step 0 (v1).
 
