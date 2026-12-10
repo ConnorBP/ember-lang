@@ -351,6 +351,95 @@ Sprites persist across hot swaps and are cleared only by a cold start. Put your 
 function such as `fn load_sprites()` and call it from both `@entry` and `@on_reload`: then editing the art
 shows up on screen instantly, without a restart.
 
+### Drawing sprites with the pixel editor
+
+You do not have to type the rows. The pixel editor draws a sprite and writes the rows for you. The text stays
+the source: the editor only changes the text between the `r"""` and the closing `"""`, and you can still edit
+that text by hand at any time.
+
+**Open it.** Put the caret inside a `sprite(r"""...""", id)` call. An **Edit pixels** chip appears at the top
+right of the block. Press it, or press **Alt+P** in the code (on a Mac, Option+P), or press the **Sprite**
+button in the toolbar. With the caret outside any sprite, the button and Alt+P open the **New** form instead.
+**Close** or Esc shuts the editor and puts you back in the code.
+
+**Draw.** Pick a colour from the 16 swatches (`0` to `f`) or the clear swatch (`.`), then paint on the canvas.
+Every stroke is written to the text when you lift the pen, and the game shows it at once if the cart loads
+its sprites from `@on_reload` (see above). The tools:
+
+- **Pen** paints. **Erase** paints clear. **Fill** floods the area you press; hold Shift to replace every
+  pixel of that colour.
+- **Line** and **Rect** draw from where you press to where you let go (Shift or the **Filled** button
+  fills the rectangle).
+- **Pick** takes the colour under the pointer. You can also pick with the right mouse button, with
+  Alt+click, or with a long press on a touch screen.
+- **Mirror X** paints a second point mirrored across the middle column and **Mirror Y** across the middle
+  row; with both on, every point is painted four times.
+- **Flip H**, **Flip V**, **Rotate** (square sprites only) and the four **shift** arrows change the whole
+  sprite. Shifting wraps around the edges.
+- The two size boxes under the canvas (width x height) and **Resize** crop or extend the sprite from its top
+  left corner. **Clear** empties it.
+
+The canvas zooms with **+** and **-**, or with Ctrl+wheel and a two-finger pinch. When a sprite is bigger than
+the view, scroll or drag with two fingers to move around. **Grid** shows the pixel lines.
+
+**Undo.** The editor's **Undo** and **Redo** step through this sprite's own strokes, one stroke at a time.
+They never undo your code. The toolbar Undo still undoes everything, and the editor follows it. The history
+keeps the last 1,000 steps and every stroke is a step, so after a long painting session the oldest code edits
+are no longer in Undo.
+
+**Keys.** Click the canvas (or Tab to it) first. The single keys work only while the canvas has focus:
+
+| Keys | Action |
+|---|---|
+| `0`-`9`, `a`-`f` | pick that colour |
+| `.` | pick clear |
+| `[` and `]` | previous and next colour |
+| P, X, G, L, R, I | Pen, Erase, Fill, Line, Rect, Pick |
+| H, V, T | flip left-right, flip up-down, rotate |
+| M, Shift+M | mirror in x, mirror in y |
+| arrows | move the keyboard cursor |
+| Space or Enter | use the tool at the cursor |
+| Shift+arrows | shift the sprite one pixel |
+| `#` | grid on or off |
+| `+` and `-` | zoom in and out |
+
+These work anywhere in the editor panel, except inside a text box or a list:
+
+| Keys | Action |
+|---|---|
+| Ctrl/Cmd+Z | undo this sprite's last stroke |
+| Ctrl/Cmd+Shift+Z or Ctrl+Y | redo it |
+| Ctrl/Cmd+S | compile now |
+
+Esc works everywhere in the editor, in a text box or a list too: it cancels a line, a rectangle or a stroke in
+progress, otherwise closes the New form, otherwise closes the editor.
+
+**A new sprite.** **New** asks for a width, a height (1 to 32 each), an id and a fill. It picks the lowest id
+that no `sprite()` call uses yet. It then adds a whole new `sprite(...)` call. You choose where it goes:
+**after this sprite**, **with the other sprites** or **at the caret**. The form starts on the first place that
+fits: after this sprite when you press New while a sprite is open, otherwise with the other sprites. The form
+tells you when the place will not hot-swap: a call inside `@on_tick` is parsed 60 times a second, and a call that
+`@on_reload` does not reach shows new art only after Reset. The new call does not draw anything by itself. Add
+a `spr(id, x, y, 0)` call where you want to see it.
+
+**Editing text by hand.** The editor opens any sprite the game accepts. If you wrote it on one line, or with
+capital letters or spaces inside the rows, the first stroke rewrites it with one row per line and says so in
+the status line. If a row is too short, the editor offers **Pad rows** to fix it.
+
+**Keep the layout tidy.** The editor writes a sprite like this, and the sprites in `console/carts/` must keep
+exactly this layout:
+
+- `r"""` ends the opening line.
+- One row per line, with no blank lines between rows.
+- Every row has the same indent and the same width.
+- Rows hold only `0`-`9`, lowercase `a`-`f` and `.`, with no spaces inside.
+- The file uses plain line endings (LF).
+- The closing `"""` sits on its own line, after only spaces or tabs.
+
+**The swatches show the raw palette.** The colours in the editor, in its two previews and in its swatches are
+the palette as it is, not the screen's look. The Screen button (Off, Crisp, Soft LCD, Warm glow) and the
+backlight change how the game appears, never what the editor shows.
+
 ## 5. Text and the font
 
 The font is 3 x 5 pixels per glyph in a 4 x 6 cell, ASCII 32 to 126. Lowercase draws as uppercase and bytes
