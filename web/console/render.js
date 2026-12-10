@@ -9,9 +9,24 @@
   const W = 160, H = 144;
   const SLEW = 8;                 // Calm: the shown level moves toward the cart's by at most this much per presented frame
   const RISE = 0.015;             // Calm: the shown mean light may rise by at most this per presented frame
-  // the quality ladder (spec 8): slow = a rAF interval over SLOW_MS; RUN slow presented frames start an experiment of
-  // TRIAL frames, kept at KEEP x the slow median or under SLOW_MS; a failure waits WAIT presented frames, doubling to WAIT_MAX
-  const LADDER = { SLOW_MS: 20, RUN: 30, TRIAL: 30, KEEP: 0.8, STALL_MS: 250, WAIT: 600, WAIT_MAX: 9600 };
+  // the quality ladder's numbers (spec 8; createLadder says how they are used)
+  const LADDER = {
+    WINDOW: 30,                     // the watch window, and each measurement (trial, refine, probe), in counted intervals
+    TRIM: 3, HITCH_X: 2.5,          // a window's statistic: the mean without up to TRIM of its largest intervals, each
+                                    // over HITCH_X x the window's median (a hitch decides nothing; a double vsync does)
+    WARMUP: 60,                     // counted intervals after a reset that no window and no clock sees (the cold load)
+    MIN_MS: 20, FLOOR_X: 1.25,      // T = max(MIN_MS, FLOOR_X x F)
+    MARGIN_MS: 2.5, MARGIN_X: 0.15, // a trial is kept when the cheap level's window b <= c - max(MARGIN_MS, MARGIN_X x c),
+                                    // c = the fresh window back at the level the trial started from (the A/B/A check)
+    FAST_MS: 18,                    // refine and probe keep a mean < FAST_MS
+    DECAY_N: 10,                    // F decays to the median of the last DECAY_N watch blocks (WINDOW intervals each) when all are below F / FLOOR_X
+    GIVEUP: 3,                      // after GIVEUP failed trials in a row no trial starts until a reset or forgive (steps up still run)
+    REFINE_X: 1.1,                  // level 1 is kept at a mean <= REFINE_X x the trial's
+    PROBE_X: 1.15,                  // a step up is kept at a mean <= max(FAST_MS, PROBE_X x the level's last window)
+    STALL_MS: 250,                  // a longer interval (a stall, a hidden tab) is not counted
+    WAIT: 600, WAIT_MAX: 9600,      // the back-off after a failed trial, in counted frames
+    PROBE: 1800, PROBE_MAX: 14400   // the step-up clock, in counted frames
+  };
 
   function presets() { return window.EPD_PRESETS; }
   function lookOf(name) {
@@ -19,63 +34,171 @@
     return p.presets[name] || p.presets[p.default];
   }
 
-  function median(a, n) {
-    const b = Array.prototype.slice.call(a, 0, n).sort(function (x, y) { return x - y; });
-    return (b[(n - 1) >> 1] + b[n >> 1]) / 2;
-  }
-  // The quality ladder as a pure state machine, so the tests can drive it frame by frame. It needs no idea of the
-  // display's rate: it experiments. RUN consecutive presented frames slower than SLOW_MS step one level down, and the
-  // median interval of the next TRIAL presented frames decides. KEEP x the slow run's median or better (20% faster),
-  // or under SLOW_MS, keeps the step, and a further step may follow by the same rule. Otherwise the display or the
-  // page is the limit, not our GPU work: the level is restored and no experiment starts for `backoff` presented
-  // frames (WAIT, doubling on each failure up to WAIT_MAX). Frames that were not presented (redraw-on-change) and
-  // stalls over STALL_MS do not count. reset() (a preset change) clears everything.
-  function createLadder() {
-    const run = new Float64Array(LADDER.RUN), trial = new Float64Array(LADDER.TRIAL);
-    const L = {};
-    function reset() {
-      L.level = 0; L.state = 'watch'; L.run = 0; L.n = 0; L.from = 0; L.base = 0; L.last = 0;
-      L.wait = 0; L.backoff = LADDER.WAIT; L.tried = 0; L.kept = 0; L.reverted = 0; L.counted = 0;
+  // The quality ladder (spec 8) as a pure state machine, fed one presented frame's interval at a time, so the tests
+  // can drive it with traces. Levels: 0 the full look, 1 without the level-2 halo (k2 = 0, no P4/P5), 2 without the
+  // bloom; `levels` holds the ones that change the look (ladderLevels). It learns the screen's own rate:
+  //   Every window decision uses the window's TRIMMED mean: its WINDOW counted intervals without up to TRIM hitches (the
+  //   largest ones, each over HITCH_X x the window's median), so a hitch starts and decides nothing but a double vsync
+  //   (33 ms at 60 Hz) is a frame like any other. The first WARMUP counted intervals after a reset go to no
+  //   window and no clock.
+  //   watch   the last WINDOW counted intervals. Their trimmed mean over T = max(MIN_MS, FLOOR_X x F) starts a trial
+  //           unless a back-off wait runs. F, the learned floor, starts at 0 and only a failed trial raises it. It decays
+  //           slowly: every WINDOW counted intervals in watch is a block (non-overlapping), and when the last DECAY_N
+  //           blocks are ALL below F / FLOOR_X, F becomes their MEDIAN (so one block that straddles the end of a slowdown
+  //           cannot leave a high floor). CPU jank near F never decays it; a false floor from a passing slowdown is gone
+  //           after about DECAY_N x WINDOW fast intervals. No trial starts at the cheapest level (probes do start there),
+  //           and none after GIVEUP failed trials in a row (`failedRun`; a kept trial or any reset zeroes it): the
+  //           ladder rests (status.resting) until sync() resets it or forgive() is called. Probes (step ups) still run.
+  //   trial   the cheapest level for WINDOW intervals -> b. The window that started it was chosen because it was
+  //           slow, so it is no yardstick; the check below makes a fresh one.
+  //   check   back at the level the trial started from, for WINDOW intervals -> c, an unselected window. The cheaper
+  //           level is kept when b <= c - max(MARGIN_MS, MARGIN_X x c): refine (or watch at the cheapest level), and the
+  //           step-up clock starts. Otherwise the display or the page was the limit: the level stays, F = max(F, c) so
+  //           that cadence never starts a trial again, and no trial for `backoff` counted frames (WAIT, doubling on
+  //           each failed trial up to WAIT_MAX).
+  //   refine  level 1, when the look has it between the trial's start and the cheapest level, for WINDOW intervals:
+  //           kept at <= REFINE_X x b or < FAST_MS, else back to the cheapest level.
+  //   probe   below level 0, once `probe` counted frames have passed (the clock starts when a trial is kept and
+  //           restarts when a step up is kept; PROBE, doubling after each failed probe up to PROBE_MAX), one level up
+  //           for WINDOW intervals: kept at <= max(FAST_MS, PROBE_X x the level's last window mean), else one back. A
+  //           step up that reaches level 0 also starts the current back-off wait (not doubled), so no trial follows it at once.
+  // Each level change clears the window and the blocks. Frames not presented (redraw-on-change) and intervals over
+  // STALL_MS are not counted and break nothing. sync() resets it all when the look, the scale, the canvas size or the
+  // GL context changes; nothing else does (a cart switch only forgives). The waits only double; a success does not shorten them.
+  // forgive(reason) zeroes failedRun and nothing else (not F, not the back-off wait, not the level): the page calls it when
+  // a cart is cold loaded or switched (its CPU profile may differ) and when the tab becomes visible again (the GPU's
+  // load may have come from outside the page). The console's GPU work is the same for every cart, so nothing else is
+  // forgotten; status().forgave is the last reason.
+  function createLadder(levels) {
+    const N = LADDER.WINDOW, win = new Float64Array(N), tw = new Float64Array(N), tmp = new Float64Array(N), bw = new Float64Array(N), L = {};
+    let key = null;
+    L.forgave = '';
+    function reset(lv) {
+      L.levels = (lv || L.levels || [0]).slice();
+      L.level = L.levels[0]; L.state = L.levels.length > 1 ? 'watch' : 'off';
+      L.F = 0; L.n = 0; L.at = 0; L.mean = 0; L.m = 0; L.warm = LADDER.WARMUP;
+      L.base = 0; L.from = L.level; L.trialMean = 0; L.checkMean = 0; L.bn = 0; L.hist = []; L.refineMean = 0; L.probeBase = 0; L.probeMean = 0;
+      L.wait = 0; L.backoff = LADDER.WAIT; L.probe = 0; L.probeWait = LADDER.PROBE;
+      L.failedRun = 0; L.tried = 0; L.kept = 0; L.reverted = 0; L.refined = 0; L.probes = 0; L.raised = 0; L.counted = 0;
     }
-    // One frame: d = its rAF interval, drew = it was presented, next(level) = the next level down that changes the
-    // look (or -1). Returns true when the level changed.
-    function frame(d, drew, next) {
+    function threshold() { return Math.max(LADDER.MIN_MS, LADDER.FLOOR_X * L.F); }
+    function go(level, state) { L.level = level; L.state = state; L.n = 0; L.at = 0; L.m = 0; L.bn = 0; L.hist.length = 0; }
+    // a window's statistic: the mean of its N intervals without up to TRIM hitches (the largest, each over HITCH_X x the median)
+    function trimmed(a) {
+      tmp.set(a); tmp.sort();
+      const med = (tmp[(N - 1) >> 1] + tmp[N >> 1]) / 2;
+      let k = N;
+      while (k > N - LADDER.TRIM && tmp[k - 1] > LADDER.HITCH_X * med) k--;
+      let s = 0;
+      for (let i = 0; i < k; i++) s += tmp[i];
+      return s / k;
+    }
+    // One frame: d = the interval after it (ms), drew = it was presented. Returns true when the level changed.
+    function frame(d, drew) {
       if (!drew || !(d > 0) || d > LADDER.STALL_MS) return false;
       L.counted++;
-      if (L.state === 'trial') {
-        trial[L.n++] = d;
-        if (L.n < LADDER.TRIAL) return false;
-        L.last = median(trial, LADDER.TRIAL); L.state = 'watch'; L.run = 0; L.n = 0;
-        if (L.last < LADDER.SLOW_MS || L.last <= LADDER.KEEP * L.base) { L.kept++; return false; }
-        L.level = L.from; L.reverted++;
-        L.wait = L.backoff; L.backoff = Math.min(LADDER.WAIT_MAX, L.backoff * 2);
-        return true;
+      if (L.state === 'off') return false;
+      if (L.warm > 0) { L.warm--; return false; }
+      const was = L.level, top = L.levels[0], low = L.levels[L.levels.length - 1];
+      if (L.wait > 0) L.wait--;
+      if (L.level !== top && L.probe > 0) L.probe--;
+      if (L.state === 'watch') {
+        bw[L.bn++] = d;
+        if (L.bn === N) {                                                 // a watch block: F decays when the last DECAY_N all sit below it
+          L.bn = 0; L.hist.push(trimmed(bw));
+          if (L.hist.length > LADDER.DECAY_N) L.hist.shift();
+          if (L.F > 0 && L.hist.length === LADDER.DECAY_N) {
+            const h = L.hist.slice().sort(function (a, b) { return a - b; }), D = h.length;
+            if (h[D - 1] < L.F / LADDER.FLOOR_X) L.F = (h[(D - 1) >> 1] + h[D >> 1]) / 2;
+          }
+        }
+        win[L.at] = d; L.at = (L.at + 1) % N;
+        if (L.n < N) L.n++;
+        if (L.n < N) return false;
+        L.mean = trimmed(win);
+        if (L.mean > threshold() && L.wait === 0 && L.level !== low && L.failedRun < LADDER.GIVEUP) {
+          L.base = L.mean; L.from = L.level; L.tried++;
+          go(low, 'trial');
+        } else if (L.level !== top && L.probe === 0) {
+          L.probeBase = L.mean; L.from = L.level; L.probes++;
+          go(L.levels[L.levels.indexOf(L.level) - 1], 'probe');
+        }
+        return L.level !== was;
       }
-      if (L.wait > 0) { L.wait--; return false; }
-      if (d <= LADDER.SLOW_MS) { L.run = 0; return false; }
-      run[L.run++] = d;
-      if (L.run < LADDER.RUN) return false;
-      L.run = 0;
-      const to = next(L.level);
-      if (to < 0) return false;
-      L.base = median(run, LADDER.RUN); L.from = L.level; L.level = to; L.state = 'trial'; L.n = 0; L.tried++;
+      tw[L.m] = d;
+      if (++L.m < N) return false;
+      const m = trimmed(tw);
+      if (L.state === 'trial') {
+        L.trialMean = m;                                                  // b: the cheapest level's window; now the fresh check
+        go(L.from, 'check');
+      } else if (L.state === 'check') {
+        L.checkMean = m;
+        if (L.trialMean <= m - Math.max(LADDER.MARGIN_MS, LADDER.MARGIN_X * m)) {   // the GPU was the limit
+          L.kept++; L.failedRun = 0; L.probe = L.probeWait;
+          const mid = L.levels.filter(function (l) { return l > L.from && l < low; });
+          if (mid.length) go(mid[0], 'refine'); else go(low, 'watch');
+        } else {                                                          // the display or the page was
+          L.reverted++; L.failedRun++; L.F = Math.max(L.F, m);
+          L.wait = L.backoff; L.backoff = Math.min(LADDER.WAIT_MAX, L.backoff * 2);
+          go(L.from, 'watch');
+        }
+      } else if (L.state === 'refine') {
+        L.refineMean = m;
+        if (m <= LADDER.REFINE_X * L.trialMean || m < LADDER.FAST_MS) { L.refined++; go(L.level, 'watch'); }
+        else go(low, 'watch');
+      } else {                                                            // probe
+        L.probeMean = m;
+        if (m <= Math.max(LADDER.FAST_MS, LADDER.PROBE_X * L.probeBase)) {
+          L.raised++;
+          if (L.level === top) { L.probe = 0; L.wait = L.backoff; } else L.probe = L.probeWait;   // back at the top: no trial at once
+          go(L.level, 'watch');
+        } else {
+          L.probeWait = Math.min(LADDER.PROBE_MAX, L.probeWait * 2); L.probe = L.probeWait;
+          go(L.from, 'watch');
+        }
+      }
+      return L.level !== was;
+    }
+    // o: { look, levels, s, w, h, gen }: the look's name and levels, the scale, the canvas CSS size, the GL context's
+    // generation. A change of any resets the ladder (returns true).
+    function sync(o) {
+      const k = [o.look, o.levels.join(','), o.s, o.w, o.h, o.gen].join('|');
+      if (k === key) return false;
+      key = k; reset(o.levels);
       return true;
     }
+    function forgive(reason) { L.failedRun = 0; L.forgave = String(reason || ''); }
     function status() {
-      return { level: L.level, state: L.state, run: L.run, trial: L.n, from: L.from, base: L.base, last: L.last,
-               wait: L.wait, backoff: L.backoff, tried: L.tried, kept: L.kept, reverted: L.reverted, counted: L.counted };
+      return { level: L.level, state: L.state, levels: L.levels.slice(), F: L.F, T: threshold(), mean: L.mean, n: L.n,
+               base: L.base, from: L.from, trialMean: L.trialMean, checkMean: L.checkMean, refineMean: L.refineMean, probeBase: L.probeBase,
+               probeMean: L.probeMean, m: L.m, wait: L.wait, backoff: L.backoff, probe: L.probe, probeWait: L.probeWait,
+               tried: L.tried, kept: L.kept, reverted: L.reverted, refined: L.refined, probes: L.probes, raised: L.raised,
+               counted: L.counted, warm: L.warm, failedRun: L.failedRun, resting: L.failedRun >= LADDER.GIVEUP, forgave: L.forgave };
     }
-    reset();
-    return { frame: frame, reset: reset, status: status, get level() { return L.level; } };
+    reset(levels || [0]);
+    return { frame: frame, sync: sync, reset: reset, forgive: forgive, status: status, get level() { return L.level; } };
   }
-  // the ladder's levels for a look: 0 full, 1 level 2 dropped (k2 = 0), 2 bloom dropped; ladderNext skips a level that
-  // changes nothing (Crisp has k2 = 0 already, so its one step is 0 -> 2). No look (screen off): no ladder.
+  // the ladder's levels for a look: 0 full, 1 level 2 dropped (k2 = 0), 2 bloom dropped, each kept only when it changes
+  // the look (Crisp has k2 = 0 already, so its levels are 0 and 2). No look (screen off): level 0 only, no ladder.
   function ladderK(P, level) { return level === 0 ? [P.k1, P.k2] : level === 1 ? [P.k1, 0] : [0, 0]; }
-  function ladderNext(P, level) {
-    if (!P) return -1;
-    const a = ladderK(P, level);
-    for (let n = level + 1; n <= 2; n++) { const b = ladderK(P, n); if (b[0] !== a[0] || b[1] !== a[1]) return n; }
-    return -1;
+  function ladderLevels(P) {
+    const out = [0];
+    if (!P) return out;
+    for (let n = 1; n <= 2; n++) {
+      const a = ladderK(P, out[out.length - 1]), b = ladderK(P, n);
+      if (b[0] !== a[0] || b[1] !== a[1]) out.push(n);
+    }
+    return out;
+  }
+
+  // watchVisibility(doc, forgive): calls forgive('visible') when the page becomes visible again after being hidden
+  function watchVisibility(doc, forgive) {
+    let wasHidden = false;
+    if (!doc || !doc.addEventListener) return;
+    doc.addEventListener('visibilitychange', function () {
+      if (doc.visibilityState === 'hidden') wasHidden = true;
+      else if (doc.visibilityState === 'visible' && wasHidden) { wasHidden = false; forgive('visible'); }
+    });
   }
 
   function create(canvas, overlayEl) {
@@ -89,7 +212,7 @@
     let screen = presets().default, floor = 0, calm = false;
     let target = 100, shown = 100, gain = 1, prevY = 0, primed = false;     // backlight: the cart's level, the shown level; Calm gain
     const lad = createLadder();                             // the quality ladder (level 0 full, 1 level 2 dropped, 2 bloom dropped)
-    let lastRaf = 0, lastDrew = false;
+    let lastRaf = 0, lastDrew = false, ctxGen = 0;          // ctxGen: bumped on each context loss and restore
     let s = 1, dpr = 1, cssW = 160, cssH = 144;
     let pal = new Uint8Array(64);
     for (let i = 0; i < 16; i++) pal[i * 4 + 3] = 255;
@@ -106,7 +229,7 @@
     const hist = new Int32Array(16);
     const self = {
       isGL: false, setPalette: setPalette, draw: draw, resize: resize, invalidate: invalidate,
-      setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame,
+      setScreen: setScreen, setFloor: setFloor, setLevel: setLevel, setCalm: setCalm, frame: frame, forgive: forgive,
       get canvas() { return cur; }, get gl() { return pipe ? pipe.gl : null; }, get screen() { return screen; },
       get shown() { return shown; }, get plane() { return planeOn; }, get gain() { return gain; }, get ladder() { return lad.level; },
       status: function () {                                 // the GL state (none on the 2D path) and the ladder's
@@ -134,6 +257,14 @@
     function rebuildLut() {
       EPD.buildLut(pal, lookOf(screen), floor, lutBytes);
       if (pipe) pipe.setLook(effectiveLook(), floor);
+    }
+    // The ladder starts over when the look, the scale, the canvas size or the GL context changes (each can change
+    // the cost of a frame or the screen it is shown on); the palette, the floor, Calm and a cart switch do not.
+    // Returns true when that moved the level.
+    function syncLadder() {
+      const was = lad.level;
+      lad.sync({ look: screen, levels: fxOn() ? ladderLevels(lookOf(screen)) : [0], s: s, w: cssW, h: cssH, gen: ctxGen });
+      return lad.level !== was;
     }
 
     // ---- 2D --------------------------------------------------------------------------------------
@@ -254,6 +385,7 @@
       dpr = window.devicePixelRatio || 1;
       s = Math.max(1, Math.floor(Math.min(aw * dpr / W, ah * dpr / H)));
       cssW = W * s / dpr; cssH = H * s / dpr;
+      if (syncLadder()) rebuildLut();                       // a new scale or size starts the ladder over
       applySize();
       invalidate();
       return { s: s, cssW: cssW, cssH: cssH };
@@ -270,7 +402,7 @@
     }
     function setScreen(name) {
       screen = (name === 'off' || presets().presets[name]) ? name : presets().default;
-      lad.reset();                                           // the ladder resets on a preset change
+      syncLadder();                                          // a preset change starts the ladder over
       rebuildLut(); applyOverlay(); invalidate();
     }
     function setFloor(n) { floor = Math.max(0, Math.min(100, n | 0)); rebuildLut(); invalidate(); }
@@ -346,20 +478,27 @@
     // The app calls this on every animation frame: now = the rAF time, drew = draw() returned true. It feeds the
     // quality ladder (createLadder) while the GL path draws a look. A presented frame's interval is the one that
     // follows it (until this rAF): a slow GPU delays the frame after the work, so the interval after a skipped frame
-    // says nothing about the GPU even when the next frame is presented.
+    // says nothing about the GPU even when the next frame is presented, and it is not fed.
     function frame(now, drew) {
       const d = now - lastRaf, prev = lastDrew;
       lastRaf = now; lastDrew = drew;
       if (mode !== 'gl' || !fxOn()) return;
-      if (lad.frame(d, prev, function (l) { return ladderNext(lookOf(screen), l); })) { rebuildLut(); invalidate(); }
+      if (lad.frame(d, prev)) { rebuildLut(); invalidate(); }
     }
+
+    // forgive(reason): the ladder may try again after giving up (see createLadder). The app calls it when a cart is cold
+    // loaded or switched; the page calls it when the tab becomes visible again.
+    function forgive(reason) { lad.forgive(reason); }
+    if (typeof document !== 'undefined') watchVisibility(document, forgive);
 
     // ---- boot ------------------------------------------------------------------------------------
     glCanvas.addEventListener('webglcontextlost', function (ev) {
       ev.preventDefault();
+      ctxGen++; syncLadder();                                // a lost or restored context starts the ladder over
       use2d();
     });
     glCanvas.addEventListener('webglcontextrestored', function () {
+      ctxGen++; syncLadder();
       try {
         if (tryGL()) {
           glCanvas.style.display = '';
@@ -370,6 +509,7 @@
       } catch (e) { /* stay on 2D */ }
     });
 
+    syncLadder();
     rebuildLut();
     if (forceNoGL || !tryGL()) {
       if (!forceNoGL && glCanvas.__triedGL) {
@@ -389,7 +529,7 @@
     buildLut: function (pal, preset, floor, out) { return EPD.buildLut(pal, preset, floor, out); },
     gapEff: function (gap, s) { return EPD.gapEff(gap, s); },
     gauss9: function (sigma) { return EPD.gauss9(sigma); },
-    LADDER: LADDER, createLadder: createLadder, ladderNext: ladderNext,
+    LADDER: LADDER, createLadder: createLadder, ladderLevels: ladderLevels, watchVisibility: watchVisibility,
     presets: function () { return presets(); }
   };
 })();

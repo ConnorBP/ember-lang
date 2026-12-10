@@ -824,6 +824,7 @@
     restoredPending = false;
     cartReady = true;
     editor.setReadOnly(false);
+    if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
     safe(function () { writeSaves(cartId); });
     savesOnCartLoad();
     const draft = store.get(keyDraft(cartId));
