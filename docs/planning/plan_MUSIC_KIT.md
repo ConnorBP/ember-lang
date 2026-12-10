@@ -1,96 +1,137 @@
-# plan_MUSIC_KIT: the Music tool, a procedural chiptune kit for Ember Pocket
+# plan_MUSIC_KIT: the Music tool and the console's music natives (v2)
 
-Status: implementation spec, 2026-12-08. This document is **the contract** for the music-kit worker (called MK
-below) and the integrator I. It builds on `docs/planning/plan_RETRO_CONSOLE.md` (**RC**) and
-`docs/planning/plan_CART2_LIFESIM.md` (**CART2**). "RC 2.8" means section 2.8 of RC; plain numbers such as "2.3"
-mean sections of this plan. Every RC and CART2 rule stays in force unless a section here changes it.
+Status: implementation spec **v2**, 2026-12-09, revised the same day after an adversarial review (12.4 maps each
+of its 20 issues and 15 missing items to the section, test and commit that answer it). It replaces the v1 spec of
+2026-12-08 (git `69974e9`), whose in-cart player is retired before it ever shipped. This document is **the contract** for the music workers (the
+core worker **CW**, the page worker **PW**, the twin worker **MW**; section 6) and the integrator **I**. It builds
+on `docs/planning/plan_RETRO_CONSOLE.md` (**RC**) and `docs/planning/plan_CART2_LIFESIM.md` (**CART2**). "RC 2.8"
+means section 2.8 of RC; plain numbers such as "2.3" mean sections of this plan. Every RC and CART2 rule stays in
+force unless a section here changes it. The commit-by-commit order of phase 2 (the sprite editor, this plan and
+the game music) is `docs/planning/plan_PHASE2.md` (landed in commit S0); section 6 summarises it and I copies
+the landed commits into section 11.
 
-**The request.** The user asked to research ways of procedurally generating chiptunes in a given key, so the
-page's game-editor tools gain a music-making kit for background music. The kit must have a very simple way to
-add music to game code, and it must use no audio files. (The same message asked for a sprite editor for the
-palette system; that is `docs/planning/plan_SPRITE_EDITOR.md`, written separately. Section 6 covers the seams
-between the two plans.)
+**The request.** v1 (2026-12-08): research procedural chiptunes in a given key, add a music kit to the page's
+editor tools, give game code a very simple way to add music, and use no audio files. v2 (the user, 2026-12-09,
+verbatim): "we need to finish up the editor work and a music synth system (to avoid using audio files) for our
+console api. After that we can start adding music to both games." So playback moves into the console API (six
+natives), every sound the user approved stays exactly as it was, and the games get music after the tools.
+
+**How to read the v2 markers.** Every section heading carries one tag: **[kept]** (v1 text, unchanged),
+**[revised]** (v1 text with the edits listed under it), **[rewritten]** or **[new]**. The table "What changed
+from v1 and why" below lists each section with its reason.
 
 Paths written `$SCRATCH/...` or `$SESSION_FIXKIT/...` are the author's local scratch folders, which are
 not in the repository: set SCRATCH and SESSION_FIXKIT, or write the literal paths, before running a
 block that uses them.
 
-Repo root (`REPO/` below): the root of this repository
-(branch `claude/wasm-retro-console`). **Nobody commits, pushes, switches branches or runs `git stash`,
-`git checkout`, `git reset` or `git clean`.** **HARD RULE: never run `arch -x86_64` or any x86_64 binary.**
-`node` and `python3` are in `/opt/homebrew/bin` (run python with `-I`); macOS has no `timeout` command.
+Repo root (`REPO/` below): the root of this repository (branch `claude/wasm-retro-console`). **Commits:** each
+worker makes a small local commit as each piece passes its gates (the user's standing rule); pushing asks the user
+first. Nobody runs `git stash`, `git reset --hard`, `git clean`, or switches the shared worktree to another branch.
+**HARD RULE: never run `arch -x86_64` or any x86_64 binary.** node 26.5.0 and 20.18.1 are under
+`$HOME/.nvm/versions/node/`; run python with `-I`; macOS has no `timeout` command.
 
-**Start condition.** The page's editor files (`web/console/editor.js`, `app.js`, `index.html`, `console.css`,
-the `ide_*.js` parts) and `tools/check_console_web.sh` are being changed by CART2 right now. MK's wave 0
-(scratch only) may start at once. Wave 1, the repo edits, starts only after CART2's integration (CART2 section
-6, wave 2) has landed (section 6 of this plan).
+**Start condition.**
 
-**Scratch layout.** `W = $SCRATCH/musickit`. MK writes only
-`W/mk_work/`. The prototype files in `W` are read-only evidence. Shell variables do not survive between Bash
-calls, so write the literal paths in every command.
+1. The display build (natives 40 `backlight` and 41 `light`; its commits `0a2af9c` ... `c5222e0` at the time of
+   writing, still in review) has landed on the branch, rebased on the current HEAD with both modules rebuilt. The
+   music natives are numbered from 42 (contingency 8.6 otherwise).
+2. The sprite editor goes first (v1 decision 5, still the user's ruling). The core commit M1 is prepared in
+   parallel and lands between sprite commits, at a hand-over of the shared page files (section 6).
 
-**Evidence (read-only; it may vanish on a reboot, so nothing load-bearing lives only there).**
+**Evidence (read-only scratch; it may vanish on a reboot, so nothing load-bearing lives only there; phase 2
+step P2 copies it to the local branch `wip/editor-tools-wave0`).**
 
-- `W/music_demo.ember`, `W/compose.mjs`, `W/verify.mjs`, `W/verify_lib.mjs`, `W/render_wav.mjs`: the first
-  prototype. It has an in-cart generator (`music_start` / `music_tick`) and a 64-char-per-row text player, and
-  a node composer whose events matched the cart's exactly for four pieces. `W/out/*.wav` are listening aids
-  only; they are never shipped and never committed.
-- `W/review/player_tw.ember`: **the player pinned in 2.3**, byte for byte (4,442 bytes, 125 lines, ASCII,
-  FNV-1a 32 `0xa7e7be71`). It measures row length with the `textw` native (2.3).
-- `W/plan_probe/player_v1.ember`: the first draft of the player (4,405 bytes, 125 lines), which counted row
-  length with a `for (c in v)` loop. It is superseded (section 12, review item 4) and kept only as the "first
-  draft" rows of the measured table.
-- `W/plan_probe/twin.mjs`: a JS twin of the first draft. It builds a cart with three tunes and a 1,200-tick script
-  (tune switches, a second tune call in the same frame, `music_sfx` ducking, `music_volume` 6 / 0 / 15, a
-  deliberately malformed tune with short rows, junk characters, a bad chord, an out-of-range key and mode and
-  `tps` 1). It runs the cart through a copy of the committed module, reads every audio record through the ABI,
-  and compares them with the twin's events. Result: **605 events, identical, no trap.** `W/review/twin_tw.mjs`
-  is the same script on the pinned player: 605 of 605.
-- `W/planner_rev/twin_rev.mjs`: the twin as pinned in 2.3 and 2.6 (row length = the longest run without a
-  newline; the native clamps on every event, wave included), on the pinned player, 1,800 ticks at text scale 3.
-  It adds tune C with lead wave 7 and volume 40, and tune D with lead wave -1 and `\n` escapes inside every row.
-  Result: **794 of 794 events identical, no trap.** `W/planner_rev/sizes.py` (tune block sizes) and
-  `W/planner_rev/golden.py` (the 5.1 golden table, with its coverage asserts) are the other planning scripts.
-- `W/plan_probe/measure.mjs`, `conc.mjs`: units per tick, events per tick and voice concurrency in the
-  `audio.js` model. `W/plan_probe/cost_a.ember`, `cost_b.ember`, `swap_b4.ember`: the budget and hot-swap
-  carts. `W/plan_probe/shape.ember`: the exact printed block of 2.2, with comments, compiled and played.
-  `W/plan_probe/timing.cjs`, `lean_a.ember`, `lean_b.ember`: wall time per tick on copies of both committed
-  modules (`W/plan_probe/mods/`), first draft vs lean player; `measure.mjs` on the same two carts gives the lean
-  player's units. `W/review/tw_a.ember`, `tw_b.ember`: the budget carts on the pinned player.
-- Runner used for every number: `W/console_run` (arm64 Release build, a copy of the published CLI). MK's own
-  checks use the published runner itself (5.3).
+- `W = $SCRATCH/musickit` (also on `wip/editor-tools-wave0` under `wip/music_kit/`): wave 0 of v1:
+  `mk_work/web/console/music_kit.js` (generator, voice pass, twin `createPlayer`, print, parse, `planInsert`),
+  `ide_music.js`, `ide_music.css`, `console/tests/music_kit_test.cjs`, `music_ui_test.cjs`, `fake_dom.cjs`,
+  `dev/host_hook.js`, `goldens.json` (16 `printFnv` and `eventsFnv`), `render_mk.cjs` (an offline model of
+  `audio.js`, used for the WAVs the user heard), `renders/` (listening aids, never committed).
+- `DNS = $SCRATCH/phase2/design_native_sequencer`: the core prototype. `proto/music_core.diff` (the sequencer, the
+  parser and the natives), `proto/console_run_audio.diff` (`--audio FILE`), the arm64 runner
+  `proto/console_run_music`, the 22 tune carts (`carts/`), the random and edge tunes (`rand/`), the lifecycle
+  harness (`life/`), the game measurements (`games/`), the display-build check (`dcheck/`), the language probes
+  (`lang/`).
+- `$SCRATCH/phase2/design_synth_channels`: `fake_audio.cjs` (a recording `AudioContext`), `probe_f*.cjs`
+  (node-call logs of `audio.js`), `probe_g_wasm2js.cjs` (the timing method of 2.5).
+- `$SCRATCH/phase2/design_minimal_api`: the ragged-text list and the `--audio-out` time scheme (5.3).
+- `$SCRATCH/phase2/spec_work/ragged/`: 38 strict-format texts (the ragged list plus one text per log template)
+  run through `DNS/proto/console_run_music`; `out.txt` is the source of the 5.3 table.
+- `$SCRATCH/phase2/crit/probe_node20.cjs`: the reviewer's re-run of the synth design's wasm2js timing under node
+  20.18.1 and 26.5.0 (measured table).
+- `$SCRATCH/phase2/spec_work/rev2/`: the revision's probes: `floor.cjs` (the cost floor of a tune literal per tick
+  on today's two modules), `u_*.ember` and `v_*.ember` (a rejected same-length text charges what an accepted one
+  does), `cw_node20.log` (today's `check_console_web.sh` under node 20). Phase 2 step P2 copies them with the rest.
 
-**Measured while planning** (arm64 `console_run` and node on a copy of the committed wasm EH module; unit
-counts are exact and the same on both modules). Tune A: 4 bars, A aeolian, tense, 7 ticks per step, arpeggio
-in bars 1 and 3. Tune B: 8 bars, G major pentatonic, 6 ticks per step, arpeggio at 2 ticks, hand-written fills.
-Each runs 3,600 ticks with an `@on_tick` that does nothing else.
+**What changed from v1 and why.**
+
+| Section | v2 | What changed, and why |
+|---|---|---|
+| header | rewritten | commit as you go (user rule); start condition is the display build plus sprite-first; evidence is the phase 2 prototypes |
+| measured table | rewritten | v1's numbers describe the retired in-cart player; v2's come from the core prototype |
+| 1.1, 1.2, 1.4 | rewritten | playback moves from a 4,442-byte in-cart player to six natives (the 2026-12-09 request) |
+| 1.3 | kept | |
+| 1.5 | kept, one note | the MML row's reason now refers to a per-call core parser |
+| 2.1 | rewritten | no tune id, no player version, no reserved cart names; queue 32 + 8; native numbers |
+| 2.2 | rewritten | the tune is one raw-string text passed to `music()`; the marker line is byte-identical; the summary line changes its last sentence (12, deviation D1) |
+| 2.3 | rewritten | the core sequencer replaces the pinned player step for step; the accept path has no hash (must-fix 3); a 4-entry bad-text ring (must-fix 4); the ghost rule at hot swap (must-fix 1); no measurement code (must-fix 6); the 23 log templates with byte-safe echoes (must-fix 9); a duck needs a playing tune and a stop clears it (review) |
+| 2.4 | rewritten | natives 42-47 including `music_pause` (must-fix 2); the lifecycle table; cart rules; the per-tick call cost under node 20 (review) |
+| 2.5 | rewritten | 0 units per tick; CI gates only exact things and prints time as WARNING lines; time limits live in a local bench, pinned by M1 from its own measurement of this core (review); the voice gate runs the real `audio.js` (review); the gate run time |
+| 2.6 | revised | `PLAYER`, `findPlayer`, `planUpgradePlayer`, ids and reserved names removed; `parseText`, `printText` added; `createPlayer` byte-identical, pinned by hash; the lifecycle model carries `mv` and the duck exactly as the core does (review) |
+| 2.7 | revised | the hook is wave 0's `installMusicHook(env)` factory, inline in `app.js` between markers so a node test runs the shipped text; the cart-switch call site and the Run/Pause line pinned; options A and B behind query-parameter switches that combine with `#js` (review) |
+| 2.8 | rewritten | insert v2, cases 1-5 kept by number; calls in `@entry` and `@on_reload` only when the cart has no music calls (must-fix 5) |
+| 2.9 | kept, one note | the generator and the voice pass are the approved sound; `printFnv` is re-frozen |
+| 2.10 | kept, hashes and seeds added | the six preset `eventsFnv` are pinned; every preset pins seed 1 and rolls 0.0.0.0.0, and the panel resets them when a preset is picked (review) |
+| 2.11 | revised | Esc stops propagation; CSS lives in `console.css`; the injection rule names `"""` |
+| 2.12 | rewritten | RC 2.1, 2.5, 2.8, 2.12, 2.13, 2.15 deltas (must-fix 7) |
+| 3 | rewritten | core files, modules and (for the options) `audio.js` are now touched; files listed per commit |
+| 4.1, 4.5, 4.6 | rewritten | commits M1-M7; the guide's "### Music"; done-when per commit |
+| 4.2, 4.3 | revised | wording only (no player, no Upgrade button, no ids) |
+| 4.4 | kept | |
+| 5 | rewritten | headless `sec_music`, `console_run --audio`, `module_equal`, `parse_text`, `lifecycle_model`, `audio_test` (with a pinned clock), the muted-copy baseline for the games, the local bench `music_bench.cjs`, real-page checks in headless Chrome with one HTTP and one CDP port each |
+| 6 | rewritten | the phase 2 order and the shared-file hand-over |
+| 7, 8 | rewritten | risks and contingencies of the natives |
+| 9 | revised | instrument words wait until the user hears them; re-parse at hot swap added |
+| 10 | revised | v1 ruling status; three open choices for the user |
+| 11 | empty | |
+| 12 | appended | the phase 2 judge's must-fixes and grafts traced to sections, tests and commits; corrections; the adversarial review of this spec (12.4) |
+
+**Measured while planning (v2).** On the core prototype (`DNS`), arm64 native, unless a row says otherwise. The
+v1 table (the in-cart player) is in git history at `69974e9`.
 
 | What | Result |
 |---|---|
-| **Pinned player (2.3, `textw` row length)** + tune A | avg 399, p50 209, max 2,001 units/tick; `@entry` 3; max 5 events in one tick; max 5 voices sounding |
-| **Pinned player** + tune B | avg 495, p50 242, max 2,421 units/tick; max 4 events/tick; max 6 voices (back-to-back snare fills at 6 ticks per step; the 2.9 voice pass prevents this in generated tunes) |
-| First draft (`for (c in v)` row counting), same tunes | A: avg 613, max 3,495; B: avg 1,013, max 5,525; event streams identical to the pinned player's (1,337 and 2,013 events) |
-| The "lean" player (`W/plan_probe/lean_a.ember`, `lean_b.ember`): the first draft's shape with the bar count passed as an argument, and with no row-length check, no clamps, no 2,000 ms cap and no `music_volume` scaling | tune A: avg 315, p50 197, max 1,388; tune B: avg 385, p50 230, max 1,808; event streams identical to the pinned player's. It traps on a short row (`@on_tick: bounds check: index out of range`, tune C). Its saving over the pinned player (about 85 units on A, 110 on B) is an upper bound on what the row check costs, since the clamps and volume scaling are missing too |
-| Hot swap from tune B (8 bars) to the same tune cut to 4 bars, at tick 500 (step 83 of 128) | no trap; `kept=11 added=0 reset=0`; playback wraps to step 0 |
-| JS twin vs cart | 605 of 605 events identical on the 1,200-tick script (first draft and pinned player); **794 of 794** on `W/planner_rev/twin_rev.mjs` (pinned player, text scale 3, out-of-range lead wave and volume, `\n` inside rows) |
-| First prototype (in-cart generator, arrays) | generation at `@entry` 52,978 to 56,808 units; +60 to 110 units/tick average; a regeneration tick about +52,000 |
-| Wall time, node 26, warm minimum of 3 runs, load average about 5 (machine shared with other agents: treat as +-2x) | **pinned player, wasm2js: tune A mean 0.038 ms/tick (p99 0.25), tune B 0.044 (p99 0.27)**; wasm EH (one run): 0.017 (p99 0.13) and 0.023 (p99 0.22). First draft, wasm2js: 0.11 (p99 0.84) and 0.23 (p99 1.84). Worst single ticks ranged from 0.6 to 128 ms in the same runs: machine noise, so the worst tick is information only (2.5). An empty cart: 0.001 / 0.002 ms |
-| The same tunes on the lean player | wasm EH 0.012 to 0.013 ms mean; wasm2js 0.027 to 0.032 ms mean (p99 0.17 to 0.28). `for (c in v)` was the slow part of the first draft on wasm2js (about 170 to 200 ns per unit there, against about 14 for LAST EMBER, the same slice slowdown CART2 recorded); `textw` removes it |
-| Sizes | player 4,442 bytes; a tune block as printed by 2.2 (comments included): 1 bar 458 bytes, 2 bars 528, 4 bars 666, 8 bars 942; the longest possible 8-bar block (24-char name, id 999, seed 999999, roll counters 999, the longest key, mode and wave names) about 1,060 |
-| Ember facts found | forward references to functions defined later compile; a 9-parameter call with 5 `u8[]` slices works; string literals pass straight to `u8[]` params; `slice_length()` is **not** available on the console (no array natives); `for (c in v)` works and costs about 6 units per element; `textw(v)` returns `s * (4n - 1)` for an `n`-byte row without a newline at text scale `s` and charges about `n / 4` units; a string literal cannot initialise a fixed `u8[N]` (no compile-time length check) |
+| Six presets and 16 goldens, `music()` once in `@entry`, and `music()` every tick | 22 of 22 equal the pinned `eventsFnv` in both call styles; record counts equal the v1 player's |
+| Random and edge tunes, core against the twin, 1,200 ticks | 206 of 206 equal (200 random; edge: tps 2 and 30, silent and absent lanes, arpeggio rate 4 at tps 5, rests, 16-step holds across `\|`, CRLF and tab indentation) |
+| The same code on a copy of the display build's core (natives 40-41 present) | 22 of 22 equal; a cart calling `backlight`, `light` and `music` runs; `validate_native_shapes` passes |
+| Lifecycle probes (`DNS/life`) | 16 hash checks, the idle cart and log-once pass: hot swap with the same source (`@entry`-only and per tick), edited rows under the same name, another name, a failed compile, a cold load, `ec_reset`, a trap at tick 100 then resume, volume 7, duck 900, stop and `music_pos`, a full queue, the sticky voice untouched |
+| Units | 0 per tick: LAST EMBER and HOMEFIRE avg and max units, frame FNV, `saves0` and their own records are byte-identical with and without a tune. `music()` charges `len >> 3` (a 4-bar text is 359-364 bytes: 45 units); `@entry` with one call rose by 104 units; a call through `tune_x()` costs about 100 units in all (45 charge plus the two calls and the literal) |
+| A rejected text of the same length (`tunx` for `tune`) | charges exactly what the accepted text does: `music()` every tick, 1,200 ticks: `entry_units` 107 and 107, avg 1,616 and 1,616, max 1,617 and 1,617, frame FNV equal; the rejected one logs one line at t0 and queues no music (`$SCRATCH/phase2/spec_work/rev2/v_*.ember`). This is the baseline of the game gates (5.2); M1 confirms it per tick in `sec_music` |
+| Native time | 64-131 us per 3,600 ticks (18-36 ns per tick, timer included; the timer was prototype-only, 2.3) |
+| Sizes | a printed block is 344-851 bytes (about 105 less than v1's); HOMEFIRE + Hearth (block and two calls) +617 bytes, + Danger +604, + Title Screen (8 bars) +924; LAST EMBER + Hearth +621 |
+| Voices in the games' scripted runs (`std`, `home`; the 2.5 model, which ignores rAF batching) | LAST EMBER + Title Screen: at most 8 sounding (5 music, 3 cart), 0 starts over 8; HOMEFIRE + any preset: at most 6. The real `audio.js` was not run on these; the game commits do (2.5 voices row) |
+| Native load time, HOMEFIRE with and without a tune | about 142 ms both; wasm and wasm2js compile were not measured (M1 measures, 2.5) |
+| **Not measured: this core on wasm or wasm2js** | the native sequencer was only built natively. Every web number below is a proxy (another design's module, or a cart function standing in for the native); M1 measures the real core (2.5) |
+| Proxy 1: the synth design's `song()` native (its own text format, called every tick), wasm2js, warm minimum of 3 (`probe_g`; re-run by the reviewer, `crit/probe_node20.cjs`) | node 26.5.0: empty cart 0.0011 ms, a stub native that only takes the literal 0.0044, `song_title` 0.0062, `song_hearth` 0.0034. **node 20.18.1: empty 0.0013, stub 0.0269, `song_title` 0.0327, `song_hearth` 0.0208.** The synth design's own run (node 26): LAST EMBER 0.562-0.593 ms, HOMEFIRE 0.834-0.871 ms; the v1 in-cart player 0.0391 ms |
+| Proxy 2: today's modules (display build), a cart passing a 4-bar tune literal (360 bytes) to a cart function, warm, 40 carts x 1,200 ticks (`rev2/floor.cjs`) | literal every tick: wasm2js 0.0241 ms (node 20), 0.0040 (node 26); wasm EH 0.0051 (node 20), 0.0019 (node 26). Literal once in `@entry`: wasm2js 0.0030 / 0.0023; wasm EH 0.0015 / 0.0010. `ec_load` of that small cart: wasm2js 1.9-5.8 ms, wasm EH 0.2-1.2 ms. So under node 20 most of a per-tick call's cost is building the literal, not the native |
+| Today's games per tick in `console_abi_test` (display build, this Mac, node 20.18.1, load average about 3) | wasm EH: HOMEFIRE 0.343 ms, LAST EMBER 0.219; **wasm2js: HOMEFIRE 3.270 ms (82% of CART2 2.12's 4.0 ms row), LAST EMBER 2.389 ms** (the test's own 2 ms WARNING line fired) |
+| Today's `check_console_web.sh`, this Mac (arm64), node 20.18.1 | 1 min 55 s wall (119 s user) for the whole script; not a CI figure (`rev2/cw_node20.log`) |
+| `audio.js` node-call logs (synth design `probe_f`, `fake_audio.cjs`; its `audio_orig.js` is byte-identical to the display build's `audio.js`) | today's `play()` against a channel-aware copy with its new paths off: 22 of 22 tunes identical with 1, 2 and 4 ticks per drain. Music alone, over the 22 tunes: 18 steals at 1 tick per drain, 18 at 2, 0 at 4; all 18 in g10, each one 8 ms into its silent tail |
+| Scenes the scripted inputs reach (prototype runner, HEAD carts, `--watch`) | LAST EMBER `std`: title t1-29, play from t30, game over at about t650 and t1550 (a tap restarts at t700 and t2400). The input `30:64,31:0,200:64,201:0,320:64,321:0` (600 ticks): paused t200-319, game over at about t475. HOMEFIRE `home`: title t1-29, day t30-699, design mode t700-839. The input `30:64,31:0,10500:1,10501:0` (13,000 ticks): dusk t7950, night t8670, the dream panel (`g_panel` 10) t10650-11329, dawn t12810 |
+| Strict-format ragged texts (`$SCRATCH/phase2/spec_work/ragged`, 38 texts) | the lines of the 5.3 table; one prototype bug: a non-ASCII byte in `chords` printed as `'?'` (2.3 pins `byte 0x..`) |
+| Where a tune text may live (`DNS/lang`) | a raw literal at the call, or a `let` local, works; a `const` or `global` `u8[]` string ("slice global ... initializer must be an array literal") and a returned literal ("cannot return a slice/view derived from a stack local") are refused by the compiler |
 
 ---
 
 ## 0. Contents
 
 1. Overview: what ships, architecture, originality and source rules, decisions, research summary
-2. Pinned interfaces: constants, the tune block, the player (source pinned), the creator API and cart rules,
-   budgets, the JS surfaces, the app.js host hook, insert and round-trip rules, the generator, moods and
-   presets, DOM/CSS/keys/XSS, deltas to the RC and CART2 specs (2.12)
+2. Pinned interfaces: constants, the tune text and block, the core sequencer, the creator API and lifecycle,
+   budgets, the JS surfaces, the app.js host hook and the audio options, insert and round-trip rules, the
+   generator, moods and presets, DOM/CSS/keys/XSS, deltas to the RC and CART2 specs (2.12)
 3. Files and ownership
 4. Work spec: sequence, the tool UI, audition, manual edits, docs, done-when
 5. Test plan
-6. Sequencing and coordination (HOMEFIRE, the sprite editor)
+6. Sequencing and coordination (the display build, the sprite editor, the games)
 7. Risks and mitigations
 8. Pre-decided contingencies
 9. Deferred
@@ -102,64 +143,75 @@ Each runs 3,600 ticks with an `@on_tick` that does nothing else.
 
 ## 1. Overview
 
-### 1.1 What ships
+### 1.1 What ships [rewritten]
 
-- **The Music tool**: a new **Music** panel in the page, under the editor (next to Log and Docs). A creator picks
-  a preset or a key, mode, mood, tempo and length. **Generate** writes a short looping tune (lead, bass,
-  arpeggio, noise drums) from a seed. **Play** auditions it through the page's own synth (`audio.js`), so it
-  sounds exactly as it will in the game. The creator can re-roll one lane, change chords per bar, place and
-  erase notes on a small piano roll, or edit the lane text directly. **Insert into code** writes the tune into
-  the cart as plain ember text. On the first insert it also adds the player and, if the box is ticked, the call
-  from `@on_tick`. The whole insert is **one undo step**. Tunes already in the cart are listed and can be
-  opened back into the tool, edited and updated in place.
-- **The kit in the cart**: a fixed ember **player** of about 4.4 KB (2.3) plus one small **tune block** per tune
-  (2.2). The creator's whole integration is one line per frame:
+- **Six console natives** (42-47, 2.4): `music(tune)`, `music_stop()`, `music_pause(on)`, `music_volume(v)`,
+  `music_duck(ms)` and `music_pos()`. The core's sequencer plays one tune at a time. After every tick's
+  `@on_tick` it appends that tick's notes to the RC 2.8 queue, after the cart's own records, at 0 units. There
+  is no player code in the cart.
+- **The tune text** (2.2): one raw string with a `tune` header line, up to four 16th-step lane rows (lead, bass,
+  arpeggio, drums) and a chord row. The rows and their characters are v1's. A cart plays a tune with one line,
+  usually where a scene starts:
 
   ```ember
-  @on_tick
-  fn tick() {
-      tune_town();     // plays the tune "town"; call it every frame
-      ...
+  @entry
+  fn boot() -> i64 {
+      tune_town();     // starts the tune "town"; it loops until another tune, music_stop() or a Reset
+      return 1;
   }
   ```
 
-  Optional extras: `music_volume(v)`, `music_quiet(ticks)` and `music_sfx(wave, f0, f1, ms, vol)` (2.4).
-- **No audio files anywhere.** A tune is four short strings and a few numbers in the cart source. The player
-  turns them into `voice`/`tone` calls at run time. The page synthesises every sound with WebAudio
-  oscillators and noise (RC 4.B.12).
-- **Docs**: a "Background music" subsection in the creator guide (4.5) and the regenerated docs embed.
-- **Tests**: `console/tests/music_kit_test.cjs` (pure generator, format, parser and insert tests, plus
-  event-for-event checks of the JS twin against the real player on both committed modules), wired into
-  `tools/check_console_web.sh`.
+- **The Music tool** (as v1): a **Music** panel under the editor. Presets, key, mode, mood, tempo and length;
+  **Generate**; per-lane re-roll; chords per bar; a piano roll and the lane text; **Play** auditions through the
+  page's own synth (`audio.js`), exactly as the cart will sound; **Insert into code** writes the 2.2 block as one
+  undo step. For a cart that plays no music yet, Insert also adds `tune_<name>();` to `@entry` and `@on_reload`
+  (2.8). Tunes already in the cart are listed and can be opened, edited and updated in place.
+- **No audio files anywhere.** The page synthesises every sound with WebAudio oscillators and noise (RC 4.B.12).
+- **Docs**: six rows in the guide's natives list, a "### Music" subsection in "## 7. Sound", and the regenerated
+  docs embed.
+- **Tests**: headless `sec_music` (C++), `console_run --audio`, `music_kit_test.cjs` (pure sections and the module
+  against the twin on both modules), `music_ui_test.cjs` (with the app.js hook block itself), `audio_test.cjs`
+  (pins `audio.js`'s node calls before any change to it), and real-page checks in headless Chrome. CI gates only
+  exact things (records, units, hashes); time is printed there and gated by a local bench, `music_bench.cjs`
+  (2.5).
+- **Two options for the user, built but off until chosen by ear** (2.7): even tick timing, and "music loses
+  voices first" with a page Music on/off switch.
 
-No new natives, no core, interpreter or `audio.js` change, no module rebuild, and no change to a shipped cart
-(10, decision 2).
+v1 said: "No new natives, no core, interpreter or `audio.js` change, no module rebuild". v2 adds six natives and
+one export (`ec_audio_music`), rebuilds both modules once (commit M1) and again only when a cart changes (the game
+music), and changes `audio.js` only for the two options. The interpreter (`src/`) is unchanged.
 
-### 1.2 Architecture
+### 1.2 Architecture [rewritten]
 
 ```
- web/console/  (page)                                           the cart (ember text, any cart)
- +----------------------------------------------------------+   +-----------------------------------------+
- | index.html  + <details id="musicPanel"> (empty body)      |   | @on_tick fn tick() { tune_town(); ... } |
- | app.js      + lazy load on first open; host object (2.7) |   |                                         |
- | console.css + .mk-* styles (tokens only)                  |   | // @tune town begin ... end   (2.2)     |
- | music_kit.js  (lazy, pure: EP.Music)                      |   |   fn tune_town() { mu_wait; mu_play }  |
- |   generate / reroll / revoice / print / parse /           |   |                                         |
- |   findBlocks / planInsert / PLAYER text / JS twin /       |-->| // music kit player v1 begin ... end    |
- |   voices                                                  |   |   (2.3: mu_wait, mu_play, music_*)      |
- | ide_music.js  (lazy, UI: EP.MusicUI.mount)                |   +-----------------------------------------+
- |   panel DOM, roll canvas, audition loop --> audio.play()  |          |  voice()/tone() events
- |   Insert --> editor.ext.apply(..., 'music')  (1 undo)     |          v
- | audio.js (unchanged), editor.js (unchanged)               |   RC 2.8 queue -> app.js drainAudio -> audio.js
- +----------------------------------------------------------+
- console/tests/music_kit_test.cjs (node)   tools/check_console_web.sh (+1 line)   guide 7 (+subsection)
+ the cart (ember text)                              console core (C++; both web modules, console_run)
+ +--------------------------------------------+     +------------------------------------------------------+
+ | // @tune town begin ... (2.2)               |     | n_music: parse, copy into Device::mu (2.3)           |
+ | fn tune_town() { music(r"""tune town ...    | --> | runtime_tick: @on_tick, then device_music_tick()      |
+ |   lead ... bass ... arp ... drums ...       |     |   appends <= 6 records after the cart's (8 reserved)  |
+ |   chords 0534 """); }                       |     | runtime_load, hot: ring emptied, ghost rule, then     |
+ | @entry fn boot() { tune_town(); ... }       |     |   @on_reload                                          |
+ | @on_reload fn reloaded() { tune_town(); }   |     | ec_audio_ptr / ec_audio_count / ec_audio_music        |
+ +--------------------------------------------+     +------------------------------------------------------+
+                                                             | RC 2.8 records: the cart's first, then the music's
+ web/console/ (page)                                         v
+ +--------------------------------------------------------------------------------------------------------+
+ | app.js drainAudio -> audio.js play()   (unchanged by default; options A and B behind switches, 2.7)     |
+ | app.js Music panel hook (2.7, lazy) -> music_kit.js  EP.Music: generator, fitVoices, printText,         |
+ |                                                       parseText, print, parse, findBlocks, planInsert,  |
+ |                                                       createPlayer (the twin, unchanged from wave 0)    |
+ |                                      -> ide_music.js EP.MusicUI: panel DOM, roll, audition loop         |
+ |   audition: createPlayer at 60 Hz -> host.audio.play (the same records the core makes)                   |
+ |   Insert -> editor.ext.apply(..., 'music')  (one undo step)                                             |
+ +--------------------------------------------------------------------------------------------------------+
+ tests: console_headless_test sec_music; console_run --audio; music_kit_test (module_equal, parse_text,
+ lifecycle_model, shipped_carts); music_ui_test; audio_test (fake_audio); tools/page_check/music_check.mjs
 ```
 
-The audition path and the cart path end in the same `audio.play(Int32Array)` call with the same records. The
-JS twin (in `music_kit.js`) and the ember player (2.3) produce identical event streams; that equality is the
-first test (5.2).
+The core sequencer and the JS twin produce identical record streams. That equality is gated in C (5.3) and on
+both modules (5.2), and the twin's source is pinned by hash (2.6).
 
-### 1.3 Originality and source rules (binding)
+### 1.3 Originality and source rules (binding) [kept]
 
 - **Ideas only.** No code, data tables, melodies or patterns are copied from any source in 1.5. Every table in
   this plan (scales, chord loops, rhythm and bass templates, drum masks) was written for this project, either
@@ -173,29 +225,30 @@ first test (5.2).
   nothing from it is ported. This plan needs nothing from it.
 - Files are **ASCII only** (RC 4.B.1 `tr` check).
 
-### 1.4 Decisions (one line of why each)
+### 1.4 Decisions (one line of why each) [rewritten]
 
-| Topic | Decision | Why |
-|---|---|---|
-| Where generation runs | in the page (JS), at edit time; the cart holds only the result as text | the cart stays small and cheap (no 53k-unit generation, no 8 KB generator); the tune is visible and editable code |
-| Tune storage | one tune block per tune: four step rows (lead, bass, arpeggio, drums) as string literals, one char per 16th-note step, `\|` between bars, plus a chord string and four numbers (2.2) | tracker-like and readable; no parser in the cart; one position = one step; edits are plain text |
-| Notes | scale degrees, not pitches; key and mode are two numbers in the call | always in key; "same tune in minor" or a transpose is one number |
-| Grid | 16 steps per bar, 4/4, bars 1, 2, 4 or 8 | one fixed grid keeps the player and the text simple; 3/4 and swing deferred (9) |
-| Tempo | `tps` = ticks per 16th step; bpm = 900 / tps; the tool offers 5..16 | the console has only the 60 Hz tick (RC 2.12); integers only |
-| Integration | `tune_<name>();` once per frame; switching = calling another tune; pausing = not calling | the simplest thing a creator can type; no ids or handles in creator code |
-| Player robustness | the player measures every row's length with the `textw` native on each step and treats reads past the end as rests; all numbers are clamped | a hand-edited or damaged tune can never trap the game; it costs at most about 85 more units per tick on average than the lean player on the 4-bar tune (399 against 315) and 110 on the 8-bar tune (495 against 385), and the lean player also leaves out the clamps and volume scaling; it runs at about 0.04 ms per tick on wasm2js (the measured table at the top) |
-| Voice budget | music keeps <= 5 of the 8 synth voices sounding; drums and arpeggio duck during `music_sfx` | `audio.js` steals the oldest voice with no priority; 3 free voices keep sound effects whole |
-| Audition | the JS twin steps at 60 Hz in the page and feeds `audio.play`; the console is paused while auditioning | what you hear is what the cart plays; the game's own sounds do not mix in |
-| Insert | one `ext.apply(..., 'music')` covering one contiguous range; the player goes right after the new tune when missing | one undo step (CART2 4.E.3); a small diff range keeps the highlighter fast |
-| Page loading | `music_kit.js` and `ide_music.js` are lazy, loaded on the first open of the Music panel | zero boot cost (CART2 2.14 "Boot" row) |
-| Player in the cart | pinned source text (2.3), versioned by its marker line; the tool upgrades it only on request | the twin must match a known player; carts keep working if the tool changes later |
-| In-cart generator | not shipped in v1 (10, decision 1) | the prototype exists and works; it is 8 KB and 53k units per generation, and most carts want one fixed tune |
-| Audio files, WAV export | none, never | the user's requirement |
+| Topic | v2 decision | v1 | Why |
+|---|---|---|---|
+| Where playback runs | the core, after `@on_tick` (2.3) | a 4,442-byte ember player pasted into every cart | the user asked for it in the console API; 0 units per tick instead of 250-530 on average; 4.4 KB saved per cart (56% of HOMEFIRE's spare room); the cart's sticky `voice()` is never touched; no coupling to `textw` |
+| Where generation runs | in the page, at edit time; the cart holds the result as text | same | carts stay small; the tune is visible, editable code |
+| Tune storage | one raw-string text per tune: a header line of named words and five lane lines (2.2); rows and row characters unchanged | five strings and four integers in a `mu_play` call | a native takes one `u8[]` (RC 2.5 shape rule); the approved rows are reused byte for byte |
+| Identity | the tune's name; the same name keeps its step (live edits), another name restarts | a numeric id | names are already unique per cart; ids added nothing |
+| Integration | `tune_<name>();` once, where a scene starts; `music_stop()`; `music_pause(1)` / `music_pause(0)` | `tune_x();` every frame; pause by not calling | a stateful native needs one call; pause becomes explicit (must-fix 2) |
+| Robustness | a strict core parser: a bad text is rejected with one log line and the music plays on as it was; it never traps | the player read past a row's end as rests | exact, early errors; a typo never half-plays |
+| Same text again | parsed again; an identical text gives identical state, so it is a no-op by construction | (design draft) FNV-1a 32 plus length | must-fix 3: no hash ever decides what plays |
+| Voice budget | music keeps <= 5 of the 8 voices: the fitted rows, never re-fitted; `music_duck(ms)` frees the arpeggio and drums | the same, through `music_sfx` | the rows the user approved; effects keep 3 |
+| Queue | 32 cart records plus 8 slots for the sequencer per tick window | 32 shared | music never crowds out effects; the device probe's "40 calls queue 32" stays true |
+| Audition | the twin at 60 Hz in the page, console held paused | same | what you hear is what the cart plays |
+| Insert | one `ext.apply(..., 'music')`; the hook calls only when the cart has no music calls yet (2.8) | a call in `@on_tick` plus the player | one undo step; never fights a cart that manages its own music |
+| `audio.js` | unchanged by default; options A (even ticks) and B (music loses first, Music switch) built behind switches | unchanged | the user approved today's sound; changes go to the user by ear |
+| Gates | CI (`check_console_web.sh`, node 20) fails only on exact things; time limits live in the local bench `music_bench.cjs`, run by hand per core or cart commit with the quiet-machine rule | - | timing on a shared or loaded runner is noise; CART2 measured -8.3% to +4.2% for a near-zero change |
+| In-cart generator | not shipped (9) | same | |
+| Audio files, WAV export | none, never | same | the user's requirement |
 
-### 1.5 Research summary and what we port
+### 1.5 Research summary and what we port [kept, one note]
 
 Licences marked "fetched" were checked on the project page on 2026-12-08 during this planning pass. The two
-paper rows from Fernandez and Vico and from Voss and Clarke were added in the follow-up pass (section 12, F9),
+paper rows from Fernandez and Vico and from Voss and Clarke were added in the follow-up pass (v1 section 12, F9; in git history at `69974e9`),
 and their citations were checked by fetch on the same day. The others are as reported by the research pass and
 were not re-fetched. Wikipedia text is CC BY-SA. We cite it and port only facts and ideas; no text is copied.
 Papers are read only.
@@ -229,504 +282,650 @@ The search found little written about procedural chiptune specifically. The melo
 general practice, tuned by measurement in the prototype, and they still need a listening review by the user
 (7, risk 1).
 
+**v2 note.** The Music Macro Language row says MML "needs a parser and costs units every note". That was about a
+parser written in ember. v2's parser is in the core and runs once per `music()` call, never per note. MML stays
+rejected because the generator, the voice pass and the roll all work on fixed per-step rows.
+
 ---
 
 ## 2. Pinned interfaces
 
-### 2.1 Constants
+### 2.1 Constants [rewritten]
 
 | Name | Value |
 |---|---|
 | Steps per bar | 16 (16th notes, 4/4) |
-| Bars per tune | tool: 1, 2, 4 or 8; parser and player accept 1..8 |
-| Row length | `bars * 17 - 1` characters, with `\|` at offsets 16, 33, 50, ... |
-| Ticks per step `tps` | tool: 5..16 (bpm = 900 / tps: 5 = 180, 6 = 150, 7 = 129, 8 = 113, 9 = 100, 10 = 90, 12 = 75, 16 = 56); the player clamps to 2..30 |
-| Key | 0..11 = C, C#, D, D#, E, F, F#, G, G#, A, A#, B |
-| Mode | 0 ionian (major), 1 dorian, 2 phrygian, 3 lydian, 4 mixolydian, 5 aeolian (minor), 6 major pentatonic, 7 minor pentatonic |
-| Lead wave / volume | 0 square, 1 pulse, 2 triangle, 3 saw; volume 1..15 |
-| Tune id | 1..999, unique per cart (the tool assigns the smallest unused) |
-| Seed | 0..999999 (so `seed * 2654435` stays below 2^53 and JS arithmetic is exact before the 32-bit mask) |
-| Re-roll counters | 0..999 each; the tool wraps 999 to 0 |
-| Tune name | `^[a-z][a-z0-9_]{0,23}$`; the function is `tune_<name>` |
-| Music voice budget | at most **5** voices sounding at once in the `audio.js` model (2.5) |
-| Music events | at most 6 in one tick (lead, bass, arpeggio, kick, snare, hat) |
-| Longest note | 16 steps and 2,000 ms (whichever is shorter) |
-| Generator version | `gen=1` (written into every tune header) |
-| Player version | `v1` (in the player's marker lines) |
-| Reserved cart names | `MU_SC`, `MU_HZ`, every `mu_*`, `music_volume`, `music_quiet`, `music_sfx`, every `tune_*` that is not inside a tune block |
+| Bars per tune | tool: 1, 2, 4 or 8; parser: 1..8 (the length of the chord row) |
+| Row length | exactly `bars * 17 - 1` characters, with `\|` at offsets 16, 33, 50, ...; any other length is rejected |
+| Ticks per step `tps` | tool: 5..16 (bpm = 900 / tps, shown as `Math.round`); parser: 2..30; default 8 |
+| Key | `C C# D D# E F F# G G# A A# B` or 0..11; default C |
+| Mode | text names `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0..7; these are v1's modes 0..7 (ionian, dorian, phrygian, lydian, mixolydian, aeolian, major pentatonic, minor pentatonic); default `major` |
+| Lead wave and volume | `square pulse triangle saw` or 0..3; volume 1..15; default square 8 |
+| Tune name | `^[a-z][a-z0-9_]{0,23}$`; the block function is `tune_<name>` |
+| Tune text | 1..4,096 bytes; lines split on LF; CR, space and tab separate words; at most 16 words on a line |
+| Seed, re-roll counters, generator version | as v1: seed 0..999999, counters 0..999, `gen=1`; they live only in the block's marker line |
+| Music voice budget | at most 5 sounding at once in the 2.5 model |
+| Music records | at most 6 per tick (lead, bass, arpeggio, kick, snare, hat), in 8 slots after the cart's 32 (`kMaxAudioEvents` stays 32 in `ember_console.hpp`; M1 adds `kMusicEvents = 8`, and the queue holds `kMaxAudioEvents + kMusicEvents` records) |
+| Longest note | 16 steps and 2,000 ms, whichever is shorter |
+| Music volume | 0..15, default 15 |
+| Duck | `music_duck(ms)`: ms clamped to 0..10,000; the arpeggio and drums are silent for `ms * 3 / 50` ticks, counting the current one. It needs a playing, unpaused tune (otherwise nothing happens); `music_stop()` and the ghost rule clear it; a switch to another name keeps it |
+| Dev switches (options A and B, 2.7) | query parameters read once at boot: `even=1`, `mfirst=1`; they combine with each other and with the exact-match hash switches (`#js`, `#mock`, `#nostore`, `#no-webgl`), for example `index.html?even=1&mfirst=1#js` |
+| Natives | 42 `music`, 43 `music_stop`, 44 `music_pause`, 45 `music_volume`, 46 `music_duck`, 47 `music_pos` (40-45 if the display build has not landed, 8.6) |
+| Bad-text ring | 4 entries of (FNV-1a 32, length) |
+| Removed from v1 | the tune id, the player version, the reserved cart names (`MU_SC`, `MU_HZ`, `mu_*`, `music_quiet`, `music_sfx`); `music_volume` is now a native |
 
-### 2.2 The tune block (pinned format; printed by `EP.Music.print`, read by `EP.Music.parse`)
+### 2.2 The tune text and the tune block [rewritten]
 
-Exact printed form (LF line endings, 4-space indent, ASCII). Compiled and played as `W/plan_probe/shape_dot.ember`
-(its events are identical to `shape.ember`, which writes `0` for empty drum steps):
+**The tune text** is what `music()` takes:
 
-```ember
-// @tune town begin  gen=1 mood=tense seed=777 rolls=0.0.0.0.0
-// A aeolian, 129 bpm, 4 bars, lead saw vol 5. Call tune_town(); once per frame.
-fn tune_town() {
-    if (mu_wait(1, 7)) { return; }
-    mu_play(
-        "7...7.9.b...b.9.|2...2...2.3.5...|8...8.a.a...a.8.|4...4...4.5.6...",   // lead
-        "r..r..r.r..r..o.|r..r..r.r..r..o.|r..r..r.r..r..o.|r..r..r.r..r..o.",   // bass
-        "3...............|-...............|3...............|-...............",   // arpeggio
-        "5..524141.4.6.4.|5..52414114.6.4.|5..524141.4.6.4.|5..52414114.6.62",   // drums
-        "0564", 9, 5, 3, 5);   // chords, key, mode, lead wave, lead volume
-}
-// @tune town end
+```
+tune hearth tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
 ```
 
-The example shows the format only. Its rows are a fixed probe tune (tune A of the measured table, with `.` for
-empty drum steps), not output of the 2.9 generator, and its header fields are illustrative. A generated tense
-tune has no arpeggio (2.9) and walks the bass back in its last bar, so `generate` with these header fields
-cannot give these rows. Header fields never change playback (below), so the block parses and plays as shown.
+- **Lines.** Split on LF. CR, spaces and tabs separate words, so indentation and CRLF are fine. Blank lines
+  (nothing but separators) are skipped. A line has at most 16 words.
+- **First line:** `tune <name>`, then any of these header words, in any order; a repeated word takes its last
+  value:
 
-- **Line 1**: `// @tune <name> begin` then two spaces and `gen=<n> mood=<word> seed=<int> rolls=<a.b.c.d.e>`
-  (the five per-lane re-roll counters of 2.9, in lane order lead, bass, arpeggio, drums, chords). These fields
-  are information for "regenerate a variation". They never change playback. A missing, unreadable or
-  out-of-range field (2.1 ranges) takes its default (`mood=calm seed=1 rolls=0.0.0.0.0`).
-- **Line 2**: a human summary, rewritten on every print; the parser ignores it. Its exact template (it is
-  inside the golden `print()` hashes) is
-  `// <KEY> <MODE>, <BPM> bpm, <BARS> <bar|bars>, lead <WAVE> vol <LV>. Call tune_<name>(); once per frame.`
-  with `KEY` from `C C# D D# E F F# G G# A A# B`, `MODE` from `ionian dorian phrygian lydian mixolydian aeolian`,
-  `major pentatonic`, `minor pentatonic` (mode 0..7), `BPM = Math.round(900 / tps)`, the word `bar` when `BARS`
-  is 1 and `bars` otherwise, and `WAVE` from `square pulse triangle saw` (lead wave 0..3).
-- `mu_wait(<id>, <tps>)`, then `mu_play(` with five string literals and four integers, in this order: lead,
-  bass, arpeggio, drums, chords, key, mode, lead wave, lead volume. Line comments after an argument are allowed
-  and ignored. `print` writes plain decimal integers; `parse` accepts `-?[0-9]+` for every integer (the id and
-  `tps` too), so a hand-edited `-1` still opens and `validate` flags it.
-- Last line: `// @tune <name> end`.
+  | Word | Value | Default |
+  |---|---|---|
+  | `tps` | 2..30 | 8 |
+  | `key` | `C C# D D# E F F# G G# A A# B`, or 0..11 | C |
+  | `mode` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0..7 | `major` |
+  | `lead` | a wave (`square pulse triangle saw`, or 0..3) and a volume 1..15 | square 8 |
 
-Row characters (anything else plays as "nothing new on this step" in the player and is flagged by the tool):
+  A number is 1 to 4 decimal digits; a longer one is out of range.
+- **Lane lines:** `lead`, `bass`, `arp` or `drums`, then one row with no spaces; or `chords`, then 1 to 8 digits
+  0-6, one per bar. Each lane appears at most once. `chords` is required and sets the bar count. A missing lane
+  plays as `-` everywhere (silent). Every given row is exactly `bars * 17 - 1` characters.
+- **Row characters** (v1 2.2, unchanged):
 
-| Row | Characters |
-|---|---|
-| lead | `0`-`9`, `a`-`e`: scale degree 0..14 (0 = the tonic of the lead octave, 7 = one octave up) starts a note; `.` holds the previous note (or keeps a rest silent); `-` rest (ends a held note) |
-| bass | `r` root, `t` third, `f` fifth, `o` octave of the **bar's chord**; `.` hold; `-` rest |
-| arpeggio | `2`, `3`, `4`: arpeggio on, one chord tone every 2, 3 or 4 ticks, from this step until a `-`; `-` off; `.` no change |
-| drums | `1`-`7`: bits, 1 kick, 2 snare, 4 hat (so `5` = kick + hat); `.` or `0` nothing |
-| chords | one digit per bar, `0`-`6`: the scale degree the bar's triad is built on (0 = I or i, 4 = V or v, 5 = vi or VI, ...) |
+  | Row | Characters |
+  |---|---|
+  | lead | `0`-`9`, `a`-`e`: scale degree 0..14 (0 = the tonic of the lead octave, 7 = one octave up) starts a note; `.` holds the previous note (or keeps a rest silent); `-` rest (ends a held note) |
+  | bass | `r` root, `t` third, `f` fifth, `o` octave of the **bar's chord**; `.` hold; `-` rest |
+  | arp | `2`, `3`, `4`: arpeggio on, one chord tone every 2, 3 or 4 ticks, from this step until a `-`; `-` off; `.` no change |
+  | drums | `1`-`7`: bits, 1 kick, 2 snare, 4 hat (so `5` = kick + hat); `.` or `0` nothing |
+  | chords | one digit per bar, `0`-`6`: the scale degree the bar's triad is built on |
 
-`|` sits only at offsets 16, 33, ... and is skipped by holds. The printer writes `.` (not `0`) for an empty
-drum step. The parser accepts both.
+  `|` sits only at offsets 16, 33, ... and is skipped by holds.
+- A rejected text produces exactly one of the 23 log lines of 2.3.
 
-### 2.3 The player (pinned source; inserted by the tool, byte for byte `EP.Music.PLAYER`)
+**The block** the Music panel prints (exact; LF line endings; ASCII):
 
 ```ember
-// ======== music kit player v1 begin (added by the Music tool; do not edit) ========
-const MU_SC: u8[56] = [0, 2, 4, 5, 7, 9, 11, 0, 2, 3, 5, 7, 9, 10, 0, 1, 3, 5, 7, 8, 10, 0, 2, 4, 6, 7, 9, 11, 0, 2, 4, 5, 7, 9, 10, 0, 2, 3, 5, 7, 8, 10, 0, 2, 4, 5, 7, 9, 11, 0, 2, 3, 5, 7, 8, 10];
-const MU_HZ: i64[12] = [1047, 1109, 1175, 1245, 1319, 1397, 1480, 1568, 1661, 1760, 1865, 1976];
-global mu_id: i64 = 0;
-global mu_s: i64 = 0;
-global mu_k: i64 = 0;
-global mu_f: i64 = -1;
-global mu_q: i64 = 0;
-global mu_mv: i64 = 15;
-global mu_tps: i64 = 8;
-global mu_ar: i64 = 0;
-global mu_a0: i64 = 0;
-global mu_a1: i64 = 0;
-global mu_a2: i64 = 0;
-
-fn mu_len(v: u8[]) -> i64 {
-    let one: i64 = textw("a");
-    if (one <= 0) { return 0; }
-    return (textw(v) * 3 / one + 1) / 4;
+// @tune hearth begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// F major pentatonic, 90 bpm, 4 bars, lead pulse vol 7. Call tune_hearth(); to play it.
+fn tune_hearth() {
+    music(r"""tune hearth tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
+    """);
 }
-fn mu_at(v: u8[], n: i64, i: i64) -> i64 {
-    if (i >= 0 && i < n) { return v[i] as i64; }
-    return 45;
-}
-fn mu_run(v: u8[], n: i64, i: i64) -> i64 {
-    let mut r: i64 = 1;
-    let mut j: i64 = i + 1;
-    while (r < 16 && j < n) {
-        let c: i64 = v[j] as i64;
-        if (c == 46) { r += 1; } else if (c != 124) { break; }
-        j += 1;
-    }
-    return r;
-}
-fn mu_hz(m: i64) -> i64 { return ((MU_HZ[m % 12] << (m / 12)) + 64) >> 7; }
-fn mu_deg(mode: i64, d: i64) -> i64 { return (MU_SC[mode * 7 + d % 7] as i64) + 12 * (d / 7); }
-fn mu_ms(r: i64) -> i64 {
-    let ms: i64 = (r * mu_tps * 50) / 3 - 20;
-    if (ms < 30) { return 30; }
-    if (ms > 2000) { return 2000; }
-    return ms;
-}
-fn mu_tone(w: i64, v: i64, f0: i64, f1: i64, ms: i64) {
-    let vv: i64 = (v * mu_mv) / 15;
-    if (vv <= 0) { return; }
-    voice(w, vv); tone(f0, f1, ms);
-}
-fn mu_arp(j: i64) {
-    let mut f: i64 = mu_a0;
-    if (j % 3 == 1) { f = mu_a1; }
-    if (j % 3 == 2) { f = mu_a2; }
-    let mut ms: i64 = (mu_ar * 50) / 3 - 20;
-    if (ms < 10) { ms = 10; }
-    mu_tone(1, 4, f, f, ms);
-}
-fn music_volume(v: i64) { mu_mv = clamp_i64(v, 0, 15); }
-fn music_quiet(ticks: i64) { if (ticks > mu_q) { mu_q = ticks; } }
-fn music_sfx(wave: i64, f0: i64, f1: i64, ms: i64, vol: i64) {
-    voice(wave, vol); tone(f0, f1, ms);
-    music_quiet((ms * 3) / 50 + 1);
-}
-fn mu_wait(id: i64, tps: i64) -> bool {
-    let f: i64 = frame();
-    if (f == mu_f) { return true; }
-    let t: i64 = clamp_i64(tps, 2, 30);
-    if (id != mu_id) { mu_id = id; mu_s = 0; mu_k = 0; mu_ar = 0; }
-    mu_f = f;
-    mu_tps = t;
-    if (mu_q > 0) { mu_q -= 1; }
-    let k: i64 = mu_k % t;
-    mu_k = (k + 1) % t;
-    if (k == 0) { return false; }
-    if (mu_ar > 0 && mu_q == 0 && k % mu_ar == 0 && k + mu_ar <= t) { mu_arp(k / mu_ar); }
-    return true;
-}
-fn mu_play(mel: u8[], bas: u8[], arp: u8[], drm: u8[], chd: u8[], key: i64, mode: i64, lw: i64, lv: i64) {
-    let nb: i64 = clamp_i64(mu_len(chd), 1, 8);
-    let mut s: i64 = mu_s;
-    if (s >= nb * 16) { s = 0; }
-    mu_s = (s + 1) % (nb * 16);
-    let i: i64 = s + s / 16;
-    let md: i64 = clamp_i64(mode, 0, 7);
-    let k: i64 = clamp_i64(key, 0, 11);
-    let c: i64 = clamp_i64(mu_at(chd, mu_len(chd), s / 16) - 48, 0, 6);
-    let mut tm: i64 = 60 + k;
-    if (k >= 6) { tm = 48 + k; }
-    let nm: i64 = mu_len(mel);
-    let m: i64 = mu_at(mel, nm, i);
-    let mut dg: i64 = -1;
-    if (m >= 48 && m <= 57) { dg = m - 48; }
-    if (m >= 97 && m <= 101) { dg = m - 87; }
-    if (dg >= 0) {
-        let f: i64 = mu_hz(tm + mu_deg(md, dg));
-        mu_tone(lw, lv, f, f, mu_ms(mu_run(mel, nm, i)));
-    }
-    let nbs: i64 = mu_len(bas);
-    let b: i64 = mu_at(bas, nbs, i);
-    let mut off: i64 = -1;
-    if (b == 114) { off = 0; }
-    if (b == 116) { off = 2; }
-    if (b == 102) { off = 4; }
-    if (b == 111) { off = 7; }
-    if (off >= 0) {
-        let f: i64 = mu_hz(36 + k + mu_deg(md, c + off));
-        mu_tone(2, 10, f, f, mu_ms(mu_run(bas, nbs, i)));
-    }
-    let a: i64 = mu_at(arp, mu_len(arp), i);
-    if (a == 45) { mu_ar = 0; }
-    if (a >= 50 && a <= 52) { mu_ar = a - 48; }
-    if (mu_ar > 0) {
-        mu_a0 = mu_hz(tm + mu_deg(md, c));
-        mu_a1 = mu_hz(tm + mu_deg(md, c + 2));
-        mu_a2 = mu_hz(tm + mu_deg(md, c + 4));
-        if (mu_q == 0) { mu_arp(0); }
-    }
-    if (mu_q == 0) {
-        let d: i64 = mu_at(drm, mu_len(drm), i) - 48;
-        if (d > 0 && d < 8) {
-            if ((d & 1) != 0) { mu_tone(2, 12, 140, 45, 80); }
-            if ((d & 2) != 0) { mu_tone(4, 9, 1400, 500, 90); }
-            if ((d & 4) != 0) { mu_tone(4, 4, 9000, 9000, 25); }
-        }
-    }
-}
-// ======== music kit player v1 end ========
+// @tune hearth end
 ```
 
-**Semantics (what the JS twin reproduces; any change bumps the player version and the twin together):**
+- **Line 1**: v1's marker line, byte for byte: `// @tune <name> begin`, two spaces, `gen=<n> mood=<word>
+  seed=<int> rolls=<a.b.c.d.e>`. These fields never change playback; a missing or unreadable field takes its
+  default (`mood=calm seed=1 rolls=0.0.0.0.0`).
+- **Line 2**: v1's summary template, `// <KEY> <MODE>, <BPM> bpm, <BARS> <bar|bars>, lead <WAVE> vol <LV>.`, then
+  ` Call tune_<name>(); to play it.` (v1 ended with `once per frame.`). `MODE` uses v1's labels (`ionian` ...
+  `aeolian`, `major pentatonic`, `minor pentatonic`); `WAVE` is `square pulse triangle saw`. This is deviation D1
+  from the judge's graft 8 (byte-identical summary line), recorded in 12: the v1 sentence would tell creators to
+  call the tune every frame, which v2 does not need.
+- **Line 3**: `fn tune_<name>() {`. **Line 4**: four spaces, `music(r"""`, then the header line with all four
+  words in the order `tps key mode lead`: `tune <name> tps <tps> key <KEY> mode <MODE> lead <WAVE> <LV>`, with
+  `KEY` from `C C# ...`, `MODE` from the text names and `WAVE` from the wave names.
+- **Lines 5-9**: the five lanes in the order lead, bass, arp, drums, chords, each label padded with spaces to 7
+  columns (`lead   `, `bass   `, `arp    `, `drums  `, `chords `), then the row. All five are printed; an empty
+  drum step is `.`.
+- **Line 10**: four spaces and `""");`. **Line 11**: `}`. **Line 12**: `// @tune <name> end`.
+- The name in the text equals the block's name: `print` guarantees it and `parse` reports a mismatch.
+- Measured size: 344-851 bytes for the 22 pinned tunes; the gate is <= 1,000 bytes for the worst-case 8-bar tune
+  (2.5).
 
-- **Frame gate** (`mu_wait`): the first tune call in a frame does the work and any later call in the same frame
-  returns at once, even for a different tune. A call whose id differs from the playing id **switches**: step 0,
-  tick 0, arpeggio off, on that frame. Not calling pauses the position; the next call resumes it. `tps` is
-  clamped to 2..30. `mu_q` (quiet ticks) counts down once per called frame, before anything plays.
-- **Step ticks**: tick 0 of every `tps` is a step tick and runs `mu_play`; the other ticks may play an
-  arpeggio note only.
-- **Row length** (`mu_len`): the length of a row is the longest run of bytes in it that contains no newline
-  (byte 10). `textw` returns `s * (4n - 1)` for that longest run of `n` bytes at text scale `s` (1..4) and 0
-  for an empty row, and `textw("a")` is `3s`, so `(textw(v) * 3 / textw("a") + 1) / 4` is exactly `n` at
-  every scale. For a row without a newline (every row the tool prints) `n` is the row's byte length. A newline
-  can only make `n` smaller, so a read is never past the real end: the player cannot trap on any row. The
-  twin computes `n` the same way (longest newline-free run), not as the string length. This couples the
-  player to the pinned `textw` row of RC 2.5 ("widest line, no trailing gap; 0 if empty") and the RC 2.7
-  metrics (a 4-pixel advance and 3-pixel glyphs, times the scale; RC pins `textscale(2); textw("LAST EMBER")
-  == 78`). `twin_equal` (5.2) runs on both committed modules at text scales 1 to 4, so a change to `textw`
-  fails the gate.
-- **Position**: `nb` = the chord row's length (as above), clamped 1..8; the loop is `nb * 16` steps; a stored
-  step at or beyond the loop end (after a hot swap to a shorter tune) restarts at 0. Row index
-  `i = s + s / 16`. A read at or past a row's length is `-` (rest).
-- **Pitch**: lead base MIDI `tm = 60 + key` for keys C..F, `48 + key` for F#..B; bass base `36 + key`.
-  `deg(mode, d) = MU_SC[mode*7 + d%7] + 12*(d/7)`. The two pentatonic modes play the parent major and minor
-  tables; the masks only steer the generator (2.9). `hz(m) = ((MU_HZ[m%12] << (m/12)) + 64) >> 7`.
-- **Lengths**: a note lasts `r` steps (1 + the `.` after it, skipping `|`, at most 16); `ms = clamp(r * tps *
-  50 / 3 - 20, 30, 2000)`. The 20 ms gap equals `audio.js`'s stop tail, so consecutive notes of one lane do
-  not overlap.
-- **Event order in a step tick**: lead, bass, arpeggio note 0, kick, snare, hat. Lead: `voice(lw, lv')`
-  `tone(f, f, ms)`. Bass: triangle, volume 10, degree `c + {0, 2, 4, 7}` for `r t f o`. Arpeggio: pulse,
-  volume 4, chord tones `c, c+2, c+4` cycling, `ms = max(10, rate * 50 / 3 - 20)`; between steps a note plays
-  at step-tick `k` when `k % rate == 0` and `k + rate <= tps` (no arpeggio note spills into the next step).
-  Drums: kick triangle 140 to 45 Hz 80 ms vol 12; snare noise 1400 to 500 Hz 90 ms vol 9; hat noise 9000 Hz
-  25 ms vol 4.
-- **Volume**: every music event's volume is `v * mu_mv / 15` (integer, truncated); a result of 0 or less emits
-  nothing (no voice used). `music_sfx` is not scaled.
-- **Native clamps** (part of the semantics; the twin applies them to every event it emits, music and
-  `music_sfx` alike): `voice` clamps the wave to 0..4 and the volume to 0..15; `tone` clamps `f0` and `f1` to
-  20..20000 Hz and `ms` to 1..2000 (`console/core/console_device.cpp`, `n_voice` and `n_tone`). The player
-  passes the lead wave `lw` and volume `lv` through unchanged, so a hand-edited lead wave 7 plays noise (4)
-  and volume 40 plays at 15, in the game and in the audition alike. `validate` flags both (2.6). The queue
-  holds 32 records per tick and `tone` drops the rest; the twin does not model that limit, so every test cart
-  stays far below it (music queues at most 6 records per tick).
-- **Quiet**: while `mu_q > 0` (after the frame's decrement) the arpeggio and drums emit nothing; lead and bass
-  play on.
-- The player never calls `rnd`, `seed`, `save` or any drawing native. It calls `textw`, which only measures
-  text at the current text scale and changes no device state (no pixel, cursor, pen or scale). Adding music
-  never changes a cart's random sequence, saves or framebuffer.
+`printText(t)` is lines 4-9 without the leading `    music(r"""` (the header line and the five lane lines, each
+ending in LF); `print(t)` wraps it as above. The text `music()` receives therefore ends with a line of four
+spaces, which the parser skips.
 
-### 2.4 Creator API and cart rules (pinned; the guide says the same in plain words)
+### 2.3 The core sequencer [rewritten; replaces v1's pinned player]
 
-| Call | Meaning |
+**State** (`Device::mu`, in `console/core/console_internal.hpp`; about 650 bytes):
+
+```
+struct Tune  { char name[24]; int name_len; int tps, key, mode, lw, lv, bars;
+               uint8_t row[4][135]; int len[4];          // lead, bass, arp, drums; len 0 = lane absent
+               uint8_t chords[8]; };
+struct Music { bool on, paused; Tune t;
+               int s, k, q, mv, ar, a0, a1, a2, last;      // v1's mu_s mu_k mu_q mu_mv mu_ar mu_a0..2, last step
+               uint32_t ring_h[4]; int32_t ring_len[4]; int ring_n; };   // the bad-text ring
+Device: int32_t aq[(32 + 8) * 5]; int aq_n; int aq_music; Music mu;
+```
+
+Tables (the v1 player's `MU_SC` and `MU_HZ`, same values): `kSC[56] = {0,2,4,5,7,9,11, 0,2,3,5,7,9,10,
+0,1,3,5,7,8,10, 0,2,4,6,7,9,11, 0,2,4,5,7,9,10, 0,2,3,5,7,8,10, 0,2,4,5,7,9,11, 0,2,3,5,7,8,10}` and
+`kHZ[12] = {1047, 1109, 1175, 1245, 1319, 1397, 1480, 1568, 1661, 1760, 1865, 1976}`. Modes 6 and 7 play the
+parent major and minor tables, as in v1.
+
+**Where it runs.** `runtime_tick`: `device_clear_audio()`; the status checks; `device_begin_tick()` (latch input,
+`aq_n = 0`, `aq_music = 40`, `frame++`); `@on_tick`; if the hook trapped, record the trap and return (no music
+step on that tick); otherwise `device_music_tick()` and return. That is one added line in
+`console/core/console_runtime.cpp`.
+
+```
+device_music_tick():
+    aq_music = aq_n
+    if (!on || paused) return
+    if (q > 0) q--
+    kk = k % tps; k = (kk + 1) % tps
+    if (kk == 0) step()                                          // lead, bass, arpeggio note 0, kick, snare, hat
+    else if (ar > 0 && q == 0 && kk % ar == 0 && kk + ar <= tps) arp(kk / ar)
+```
+
+- `step()` is v1's `mu_play`: `p = s`, or 0 when `s` is at or past `bars * 16` (a shorter tune after a swap);
+  `s = (p + 1) % (bars * 16)`; `last = p`; row index `i = p + p / 16`; chord `c = chords[p / 16] - '0'`; lead base
+  MIDI `tm = 60 + key` for keys C..F and `48 + key` for F#..B; bass base `36 + key`;
+  `deg(mode, d) = kSC[mode * 7 + d % 7] + 12 * (d / 7)`; `hz(m) = ((kHZ[m % 12] << (m / 12)) + 64) >> 7`; a note
+  lasts `r` steps (1 plus the `.` after it, `|` skipped, at most 16) and `ms = clamp(r * tps * 50 / 3 - 20, 30,
+  2000)`. A read past a row's end (or in an absent lane) is `-`.
+- Event order and voices (v1): lead `(lw, lv)`; bass triangle volume 10, degree `c + {0, 2, 4, 7}` for `r t f o`;
+  arpeggio pulse volume 4, chord tones `c, c+2, c+4` cycling, `ms = max(10, rate * 50 / 3 - 20)`; kick
+  triangle 140 to 45 Hz 80 ms volume 12; snare noise 1400 to 500 Hz 90 ms volume 9; hat noise 9000 Hz 25 ms volume
+  4. While `q > 0` (after the decrement) the arpeggio and drums emit nothing; lead and bass play on.
+- `emit(w, v, f0, f1, ms)`: `vv = v * mv / 15`; nothing when `vv <= 0` or the queue holds 40 records; otherwise
+  one record `[clamp(w, 0, 4), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(ms, 1, 2000), clamp(vv, 0, 15)]`.
+- The sequencer never reads or writes the current voice (`vwave`, `vvol`), never calls `rnd`, never draws and
+  never saves.
+
+**`music(p, len)`** (native 42):
+
+```
+charge len >> 3 units (a Work object, as sprite() does)
+parse(p, len) -> ok, tune, line                          // never logs by itself
+if (!ok) {
+    h = fnv1a32(p, len)
+    if (!ring_has(h, len)) { log(line); ring_push(h, len) }   // the hash only decides whether a line is logged
+    return 0                                              // whatever was playing plays on, unchanged
+}
+same = on && tune.name == t.name                           // byte compare of the names
+t = tune
+if (!same) { s = 0; k = 0; ar = 0; last = -1; paused = false }
+on = true
+return 1
+```
+
+There is no hash and no text compare on the accept path (must-fix 3): an identical text parses to an identical
+`Tune` under the same name, so the state does not change. A text that differs in any byte is parsed and played
+from the current step. Several accepted calls in one tick: the last one wins.
+
+**The ring.** 4 entries, filled in order, the oldest replaced first. It is emptied by `device_reset` (cold start)
+and by every successful `ec_load`, hot or cold, before the hook runs, so each build logs each bad text once. Two
+bad texts alternating every frame give 2 lines; five cycling give a line every call (the ring size is visible in
+the test, 5.3).
+
+**The ghost rule** (must-fix 1). In `runtime_load`, on the hot path only: after a successful compile, after
+`migrate`, before `start_module(false)` runs `@on_reload`:
+
+```
+if (mu.on && !source_names_tune(src, len, t.name)) { on = false; paused = false; last = -1; q = 0; }   // = music_stop()
+```
+
+`source_names_tune` is true when the new source holds the bytes `tune`, preceded by the start of the source or a
+byte outside `[a-z0-9_]`, followed by one or more of space, tab or CR, then exactly the playing name, then the end
+of the source or a byte outside `[a-z0-9_]`. A comment that mentions it counts (the check keeps music rather than
+cut it). A failed compile returns before this point, so it never stops the music. A cold load resets everything
+anyway. As after `music_stop()`, the volume is kept and a running duck is cleared.
+
+**The parser.** It works on bytes. It logs nothing itself; `music()` logs the one line it returns. Check order:
+
+1. Length 0: `empty tune`. More than 4,096 bytes: `tune too large (max 4096 bytes)`.
+2. Lines in order (split on LF; words split on space, tab, CR; a line with no words is skipped). On each line, a
+   17th word fails first. The first line with words must be the header: the word `tune`, then the name, then the
+   header words left to right. Each later line: the lane word, then "given twice", then exactly two words, then
+   for `chords` the digit count and each digit left to right, for the other lanes the 135-byte cap.
+3. After the last line: no header at all is `empty tune`; no `chords` line is `chords is missing`.
+4. Lanes in the order lead, bass, arp, drums, each that was given: its length, then each byte left to right (a
+   `|` position first, then the character set).
+
+The 23 line templates (`N` a 1-based line number, `B` a bar, `S` a step within the bar, `<lane>` one of `lead bass
+arp drums chords`, `<help>` the lane's help text below):
+
+| # | Log line |
 |---|---|
-| `tune_<name>();` | play this tune; call it **once every frame** from `@on_tick` (anywhere in the tick) |
-| `music_volume(v)` | music loudness 0..15 (default 15; 0 = silent and uses no voices); sound effects are not affected |
-| `music_quiet(ticks)` | mute the music's drums and arpeggio for at least `ticks` frames (lead and bass keep playing); for jingles |
-| `music_sfx(wave, f0, f1, ms, vol)` | a sound effect: `voice(wave, vol); tone(f0, f1, ms);` plus `music_quiet(ms * 3 / 50 + 1)` |
+| 1 | `music: empty tune` |
+| 2 | `music: tune too large (max 4096 bytes)` |
+| 3 | `music: line N: too many words on the line` |
+| 4 | `music: line N: the first line must start with 'tune <name>'` |
+| 5 | `music: line N: the name must be a lowercase letter then up to 23 letters, digits or _` |
+| 6 | `music: line N: a header word needs a value` |
+| 7 | `music: line N: tps must be 2..30 (ticks per step; 10 = 90 bpm)` |
+| 8 | `music: line N: key must be C C# D D# E F F# G G# A A# B (or 0..11)` |
+| 9 | `music: line N: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)` |
+| 10 | `music: line N: lead needs a wave (square pulse triangle saw) and a volume 1..15` |
+| 11 | `music: line N: unknown header word (use tps, key, mode, lead)` |
+| 12 | `music: line N: a line must start with lead, bass, arp, drums or chords` |
+| 13 | `music: line N: <lane> is given twice` |
+| 14 | `music: line N: <lane> needs one row with no spaces` |
+| 15 | `music: line N: chords needs 1 to 8 digits, one per bar` |
+| 16 | `music: line N: chords: bar B: 'x' is not a chord (use 0-6)` (a printable byte 0x20..0x7e) |
+| 17 | `music: line N: chords: bar B: byte 0xHH is not a chord (use 0-6)` (any other byte; **new**, the prototype printed the raw byte) |
+| 18 | `music: line N: <lane>: the row is longer than 8 bars` |
+| 19 | `music: chords is missing (one digit 0-6 per bar)` |
+| 20 | `music: <lane>: the row has L characters, need R for B bar` / `bars` (`R = bars * 17 - 1`; `bar` when B is 1) |
+| 21 | `music: <lane>, bar B: expected '\|' between bars` |
+| 22 | `music: <lane>, bar B step S: 'x' <help>` (a printable byte) |
+| 23 | `music: <lane>, bar B step S: byte 0xHH <help>` (any other byte) |
 
-Rules:
+Help texts: lead `is not a degree (use 0-9, a-e, . or -)`; bass `is not a bass note (use r, t, f, o, . or -)`; arp
+`is not an arpeggio code (use 2, 3, 4, . or -)`; drums `is not a drum code (use 1-7, . or 0)`. `0xHH` is two
+lowercase hex digits. No template ever echoes a byte outside 0x20..0x7e, so the log stays ASCII. (The design
+draft said "21 error lines"; the prototype has 22 templates and v2 adds number 17.)
 
-1. **One tune at a time.** To switch, call a different `tune_*` (it starts from its first step). To pause,
-   stop calling it; held notes ring out (at most 2 s) and the next call resumes where it stopped. Two tune calls
-   in one frame: the first wins.
-2. **Every `tone` or `beep` in your own code needs its own `voice()` right before it.** The player changes the
-   current voice (it is sticky device state, RC 2.5). The carts do this today: in LAST EMBER, HELLO and the
-   HOMEFIRE work copy, every `tone` and `beep` call follows a `voice()` call in the same function (checked on
-   2026-12-08; section 12, row F3). The CART2 spec does not require it, so this plan's `shipped_carts` gate
-   (5.2) is the enforcement: it compares every sound the embedded carts make in its 1,300 ticks with no input,
-   with and without a tune. Sounds that need input are covered only by this rule and the check above.
-3. **Voices.** The synth has 8 voices and steals the oldest when a ninth starts (RC 4.B.12), with no priority
-   between music and effects. Generated music keeps at most 5 sounding, which leaves 3 for effects. `music_sfx`
-   ducks the drums and arpeggio (usually 1 to 3 voices) for the effect's length. More than 3 effects at once
-   steal the oldest voice, usually a held lead or bass note, which drops out early. The music never steals an
-   effect unless the effect is older than every music voice.
-4. **Jingles over music** (a level-up fanfare on a sequencer such as HOMEFIRE's): call `music_quiet(n)` for the
-   jingle's length, or stop calling the tune while it plays.
-5. **Hot swap.** Editing a tune or the cart keeps the position (globals migrate, RC 2.13). An edited tune
-   plays from the current step; a tune cut shorter wraps to step 0. Cold start resets everything.
-6. **Names.** Do not define the reserved names of 2.1 yourself.
-7. **Cost.** About 400 units per tick for a 4-bar tune and 500 for 8 bars on average, under 2,500 on a step
-   tick (2.5): about 0.05% of the 1,000,000-unit tick budget, or about 0.02 ms per tick on the main module and
-   0.04 ms on the wasm2js fallback. Stop calling the tune when you want no music: `music_volume(0)` silences it
-   but still costs the same units.
+**The other natives.** `music_stop()`: `on = false; paused = false; last = -1; q = 0` (the volume is kept; the
+next `music()` starts at step 0 with no duck). `music_pause(on)`: `paused = (on != 0) && mu.on`.
+`music_volume(v)`: `mv = clamp(v, 0, 15)`. `music_duck(ms)`: `if (!on || paused) return; n = clamp(ms, 0, 10000)
+* 3 / 50 + 1; if (n > q) q = n`. `music_pos()`: `on ? last : -1`.
 
-### 2.5 Budgets (pinned gates; MK measures, I re-measures and records)
+**Why a duck needs a playing tune** (review). In the prototype a duck called while nothing played was stored and
+never counted down (the decrement runs only inside the sequencer step), so the next tune started with its
+arpeggio and drums silent for the stale count: LAST EMBER's thunder (`music_duck(900)`) after a game-over
+`music_stop()` would have silenced the next title tune's drums for 54 ticks. Paused or stopped music sounds no
+voice, so a duck then has nothing to free. A duck running when a pause starts is frozen with the rest of the state
+and finishes after `music_pause(0)`. A duck running when `music()` switches to another name keeps counting: the
+effect it made room for is still sounding. The twin (`createPlayer`, pinned byte for byte) is not changed; the
+rule lives in the core and in the lifecycle model (2.6).
 
-| Limit | Value | How measured |
+**Queue.** `tone` and `beep` still stop at 32 records (`aq_n >= 32`), so a cart's 40 calls still queue 32. The
+sequencer appends up to 40. `ec_audio_count()` is at most 40 in a tick window; load and reset windows never hold
+music records.
+
+**The export `ec_audio_music()`** (`console_abi.cpp`, declared in `ember_console.hpp`, added to `EC_EXPORTS` in
+`CMakeLists.txt`): the number of cart records at the front of the current window, `aq_music < aq_n ? aq_music :
+aq_n`. Records `[ec_audio_music(), ec_audio_count())` are the sequencer's. It equals `ec_audio_count()` in every
+load and reset window and on every tick without music. `ec_abi_version()` stays 1; no `ec_stat` selector is
+added, so the display build's `ec_stat(14) == 0` asserts stay. C++ tests may also use a `debug::` twin of it (the
+`debug` namespace is declared in `ember_console.hpp` and defined in `console_device.cpp`).
+
+**Existing asserts retargeted in M1.** Four asserts check "at most 32 audio records per tick" on the shipped
+carts, which after the game music would also count music records and pass only by margin: `console_abi_test.cjs`
+(two `a.length / 5 > 32` loops, lines 257 and 416 in the display build) and `console_headless_test.cpp` (the
+`ac > 32` loops and their checks at lines 312/327 and 1745/1809). Each becomes two checks: the cart window
+`ec_audio_music() <= 32` and the whole window `ec_audio_count() <= 40`. The totals next to them ("at least 50
+audio events" for `std`, "at least 3" for HOMEFIRE) count the cart window, so they keep meaning "the game makes
+its own sounds". The headless "exactly the 41 natives of 2.5" check (line 402) becomes 47, with the six names
+added to its set. `console/tests/golden.txt` pins frame FNVs only, which the music never changes: a game commit
+that changes a golden line has a bug.
+
+**Removed from the prototype** (must-fix 6): `#include <time.h>`, `clock_gettime`, `g_music_ns` and
+`debug::music_ns()`. 4.6 greps for them.
+
+### 2.4 Creator API, lifecycle and cart rules [rewritten]
+
+| # | Native | Meaning | Ranges | Extra charge |
+|---|---|---|---|---|
+| 42 | `music(tune: u8[]) -> i64` | parse the text and copy it into the console. Returns 1 if this tune now plays, 0 if the text was rejected (one log line, 2.3; the music plays on as it was). The same name keeps its place with the new rows (a shorter tune wraps at its next step); another name, or nothing playing, starts at step 0 and clears a pause | 1..4,096 bytes, 2.2 | `len >> 3` |
+| 43 | `music_stop()` | stop and forget the tune and any running duck; queued notes ring out (2 s at most); the next `music()` starts at step 0 | - | 0 |
+| 44 | `music_pause(on: i64)` | `on != 0` freezes the sequencer: no records; step, tick, arpeggio and duck counter all kept; `music_pos()` frozen. `0` resumes on the next sequencer run. With no tune playing it does nothing. Kept by `music()` of the same name; cleared by another name, `music_stop()`, the ghost rule and a cold start. A `music_duck()` called while paused does nothing | - | 0 |
+| 45 | `music_volume(v: i64)` | music loudness: every music record's volume becomes `vol * v / 15`, and a record at 0 is not queued. Effects are not touched. Kept across `music()` and `music_stop()` | 0..15, default 15 | 0 |
+| 46 | `music_duck(ms: i64)` | the arpeggio and drums rest for `ms * 3 / 50` ticks counting this one (under 17 ms: nothing); lead and bass play on. A longer duck already running is kept. Frees up to 4 voices for an effect. Does nothing while no tune plays or the tune is paused (the music then sounds no voice); cleared by `music_stop()`; kept when `music()` switches to another name | 0..10,000 | 0 |
+| 47 | `music_pos() -> i64` | the step played last, 0 .. `bars * 16 - 1`, or -1 when stopped or before the first step. Inside `@on_tick` it is the step of an earlier tick (the sequencer runs after the hook). Measured at tps 10 with `music()` in `@entry`: t1 -1, t2 0, t11 0, t12 1, t499 49 | - | 0 |
+
+**When a call takes effect.** The sequencer runs after `@on_tick`, so any music native called in `@on_tick`
+affects that same tick's step. `music()` in `@entry` plays step 0 on tick 1; in `@on_reload`, on the next tick.
+
+**Lifecycle.**
+
+| Event | Music state (tune, step, pause, volume, duck, ring) | Records |
 |---|---|---|
-| Units per tick, music only | every tune of the 5.1 golden set, each at its pinned `tps`: avg <= 350 + 3,000 / tps (integer division: 950 at tps 5, 778 at tps 7, 537 at tps 16) and max <= 4,000 (measured: 399 and 495 avg, 2,001 and 2,421 max, on two hand-written tunes). MK0 measures all 16 golden tunes; if one exceeds a gate, the gate is re-pinned with the goldens (reported to I) rather than left unpassable | `music_kit_test.cjs` through `ec_stat(1)`, a cart whose `@on_tick` only calls the tune, 3,600 ticks |
-| ms per tick, music only (node, warm minimum of 3 runs) | wasm EH mean <= 0.1 ms; **wasm2js mean <= 0.25 ms and p99 <= 2 ms**; the worst single tick is printed as information only (machine noise reached 128 ms while planning) | `music_kit_test.cjs` timing lines (information in the test, a gate in 4.6; re-run once on a quiet machine before failing) |
-| Events per tick | <= 6 from the music | the same run, `ec_audio_count()` |
-| Voices sounding | generated tunes: <= 5 in the `audio.js` model, at the tune's own `tps` | the model below, two loops |
-| Player size | the 2.3 text exactly (4,442 bytes, 125 lines, FNV-1a 32 `0xa7e7be71`) | `EP.Music.PLAYER.length` and its hash (5.1 `player_text`) |
-| Tune block size | <= 1,100 bytes for 8 bars, including the comments of 2.2 (measured 942 typical; about 1,060 for the longest name, id, seed, roll counters, key, mode and wave names of 2.1 and 2.2) | `print()` length, for the golden 8-bar tunes and for a worst-case tune built in the test |
-| Page boot | nothing music-related loads or runs before the Music panel opens | browser network list (5.5) |
-| Generate + print | <= 20 ms per tune in node (information only) | `music_kit_test.cjs` timing line |
-| Audition tick | <= 0.5 ms per 60 Hz tick in the page | `performance.now()` around the twin step (5.5) |
+| Cold start (first load, FORCE_COLD edit, Reset, cart switch, crash reboot, Keep unchecked) | reset in `device_reset`: stopped, unpaused, volume 15, no duck, ring empty | none until a tick; `@entry` may call `music()` |
+| `ec_reset` (saves import, Reset on a broken source) | reset, then `@entry` | same |
+| Hot swap, the new source still names the tune (`tune <name>`) | kept; the ring is emptied; then `@on_reload` runs and may call `music()` (same text: no change; same name, new rows: they play from the current step; another name: restart) | the same stream as without the swap |
+| Hot swap, rows edited, nothing calls `music()` in `@on_reload` | kept: the **old** rows keep playing (the console holds its own copy) until something calls `music()` with the new text, or a Reset. The panel's case 1 message and the guide say so | the pre-swap stream |
+| Hot swap, the new source no longer names the tune (the ghost rule) | stopped, unpaused and the duck cleared before `@on_reload` (volume kept), as `music_stop()` | no music records after the swap unless `@on_reload` starts one |
+| Failed compile | untouched; the old program ticks on | unchanged |
+| A tick that traps | no sequencer step; the step does not advance | the cart's records queued before the trap |
+| `ec_tick` while trapped | nothing | none |
+| `ec_resume` | kept; the next tick plays the step that was due | the tune is one tick late from there, deterministically |
+| `music_pause(1)` | frozen until `music_pause(0)` | none from the music |
+| `music_stop()` | stopped; the duck cleared; volume kept | none until a `music()` |
+| `music_duck(ms)` while stopped or paused | nothing: no duck is stored, so the next tune starts with its arpeggio and drums | unchanged |
+| `music()` of another name while a duck runs | the new tune starts at step 0; the duck keeps counting down | the new tune's lead and bass at once, its arpeggio and drums after the duck |
+| Run/Pause button, hidden tab | no ticks, so the music halts; queued notes ring out | none |
+| Muted, or locked before a gesture | the core still ticks and the position advances; `audio.js` drops the records | unmuting resumes at the next note |
+| Idle cart (no `@on_tick`, or `@entry` declined) | no ticks, no music | none |
+| Music panel audition | the console is held paused; the cart's music halts and continues after Stop | the twin's records only |
+| Page reload | music state is not saved; `@entry` starts the music again | |
 
-**The voice model** (shared by the generator, the tool's meter and the tests): a record queued on tick `t`
-starts at `t / 60 + 0.012` s and ends at `start + ms / 1000 + 0.02` s. A voice is sounding at a new start time
-`st` if its end is later than `st + 0.001` (1 ms tolerance for float edges). This follows `audio.js` and
+**Rules** (the guide says the same in plain words):
+
+1. **One tune at a time.** `music()` with another name switches at step 0. The same name continues from its step
+   with the new rows, which is what makes live editing work; so two different tunes must have different names
+   (the panel enforces it).
+2. **Your sounds are unchanged.** The music never touches `voice()`; a cart's `tone`/`beep` calls queue exactly as
+   before (at most 32 per tick).
+3. **Voices.** The synth has 8 voices and steals the oldest when a ninth starts (RC 4.B.12). The music keeps at
+   most 5, so effects have 3. For a burst of effects or a long one, `music_duck(ms)` frees up to 4 more. Option B
+   (2.7) makes the music lose voices first.
+4. **Jingles over music.** `music_duck(ms)` for the jingle's length keeps lead and bass; `music_pause(1)` and
+   `music_pause(0)` around it give silence; `music_volume(n)` lowers the music under dialogue. A duck only acts
+   on a playing tune: called while the music is stopped or paused it does nothing, so it never carries into the
+   next tune.
+5. **Hot swap.** Put `tune_x();` in `@on_reload` as well as where the scene starts, so edited rows are heard at
+   once (the panel does this for a cart's first tune). Delete the tune's block and its calls, and the music stops
+   at the next hot swap (the ghost rule).
+6. **Names.** The six native names are taken. A cart function with one of these names is shadowed or fails to
+   compile, because natives resolve first.
+7. **Cost.** 0 units per tick. Each call costs `len >> 3` units (45 for 4 bars, about 100 with the call itself).
+   Calling every tick works and changes nothing in the sound, but it costs those units every tick, and time: on
+   the wasm2js module under node 20 about 0.02-0.03 ms per tick, mostly for building the literal each tick (a
+   cart function taking the same literal costs 0.024 ms per tick there; under node 26 about 0.004 ms). Call where
+   the scene starts.
+8. **Errors.** A rejected text logs one `music: ...` line (once per text per build; up to 4 different bad texts
+   are remembered) and returns 0. The music that was playing keeps playing.
+
+### 2.5 Budgets (the worker measures, I re-measures and records in 11) [rewritten]
+
+**Where limits live** (review). `tools/check_console_web.sh` runs on CI (job `console-web-modules`: ubuntu,
+node 20, a 15-minute limit) and before every Pages deploy, so it fails only on exact things: records, units,
+hashes, sizes. Every time it measures is printed as a number, with a `WARNING:` line when it is over the limit
+below, as `console_abi_test.cjs` already does; it never fails on time. The time limits are gated by
+**`console/tests/music_bench.cjs <REPO> <module.js> ...`**, a tracked local bench that the gate script does not
+run. The worker runs it by hand on both modules under node 26.5.0 and 20.18.1 for every commit that changes the
+core or a cart (M1, G1, G2), with nothing else heavy running. A miss is re-run once after `uptime` shows a
+1-minute load average below 4; a second miss fails the commit. The numbers go in the commit message and, for M1,
+G1 and G2, into 11.
+
+**M1 measures before any limit is pinned.** No web timing of this core exists (the measured table has only
+proxies). M1 runs `music_bench.cjs` on its two new modules under both node versions (warm minimum of 3 runs,
+`process.hrtime` around each `_ec_tick`) and records this matrix:
+
+| Case | What runs |
+|---|---|
+| a. music once | each preset's `music()` once in `@entry`, an empty `@on_tick`, 3,600 ticks |
+| b. music every tick | the same with `tune_x();` in `@on_tick` (the case rule 7 warns about) |
+| c. bare | the same cart with no music call (the floor) |
+| d. the games | LAST EMBER (`std`, 3,600 ticks) and HOMEFIRE (`home`, 1,300 ticks): with Hearth inserted (case 2) against the muted copy of the same text (5.2), runs interleaved (muted, music, muted, music, ...) so load drift hits both |
+| e. load | `ec_load` of HOMEFIRE as shipped and with Hearth: FORCE_COLD and an identical hot swap, warm minimum of 5 (the CART2 2.12 method) |
+
+M1 then writes the limits into this section: for cases a and b, and for the case d delta (with music minus the
+muted copy), **2x its own warm-minimum measurement, rounded up to 0.001 ms**, per module and node version. The
+proxies suggest case a near 0.002-0.004 ms and case b near 0.03 ms on wasm2js under node 20. If case a is above
+0.01 ms on wasm2js, or the case d delta is above 0.01 ms on wasm EH, M1 stops and profiles `device_music_tick`
+before pinning anything (contingency 8.3).
+
+| Limit | Value | Where gated |
+|---|---|---|
+| Units per tick from the music | **0**: on every tick, `ec_stat(1)` of a cart with a tune equals that of its muted copy (5.2) | CI: headless `sec_music` (5.3); `shipped_carts` (5.2) on both modules |
+| Units per `music()` call | `len >> 3`: 45 for a 4-bar text, at most 512 for 4,096 bytes; a rejected text charges the same | CI: `sec_music` |
+| Records per tick from the music | <= 6, after the cart's; `ec_audio_music() <= 32` and `ec_audio_count() <= 40`; `tone`/`beep` still stop at 32 | CI: `sec_music` (full queue case), the ABI test, `module_equal` |
+| ms per tick, cases a and b | 2x M1's measurement (above) | local: `music_bench.cjs`; CI: `music_kit_test` `budget` prints the numbers and WARNING lines |
+| ms per tick, the games with their music | CART2 2.12's rows (wasm EH mean <= 1.0 ms; wasm2js mean <= 4.0 ms, worst tick <= 100 ms) under both node versions, **and** the case d delta within M1's limit. Today, under node 20 on wasm2js, HOMEFIRE is at 3.27 ms per tick (82% of its row); the bench prints the margin | local: `music_bench.cjs` case d (G1, G2) |
+| Load and compile time | CART2 2.12: FORCE_COLD and hot swap <= 100 ms on wasm EH and <= 350 ms on wasm2js (warm minimum of 5); the delta against the source without music is printed | local: `music_bench.cjs` case e (M1, G2) |
+| Voices | generated tunes: <= 5 in the voice model below, at the tune's own `tps`. A game with music: **no cart voice killed by a music start** in the real `audio.js` (5.4 section 5) at 1, 2 and 4 ticks per drain, over scene scripts that reach every scene of the game; otherwise the commit records the by-ear decision (option B, a `music_duck`, or accepted as heard) | CI: `music_kit_test.cjs` `presets`, `timing_generate`; local: `audio_test.cjs --voices` in the game commits |
+| Tune block size | <= 1,000 bytes for a worst-case 8-bar tune (24-character name, the longest key, mode and wave words); measured 344-851 for the 22 pinned tunes | CI: `print()` length in `music_kit_test.cjs` |
+| HOMEFIRE size | <= 190,000 bytes (CART2 2.12) after its music; 182,028 today, so 7,972 spare; about 620 bytes per 4-bar tune and its two calls | the G2 commit's `wc -c`; CART2's size gate |
+| Page boot | nothing music-related loads or runs before the Music panel opens | `tools/page_check/music_check.mjs` (5.5) |
+| Generate + print | information only (wave 0 measured 23.6-26.4 ms worst case in node; re-measure on a quiet machine) | `music_kit_test.cjs` timing line |
+| Audition tick | <= 0.5 ms per 60 Hz tick in the page | `performance.now()` around the twin step (5.5) |
+| Gate run time | `check_console_web.sh` under node 20 on this Mac: 1 min 55 s today. After phase 2, **at most 6 minutes** on this Mac, so a CI runner at half its speed stays well inside the 15-minute job. Every new gate line prints its own elapsed seconds, and S1.2, S1.3, M2, M3 and M4 put them in their commit messages | by hand at those commits |
+
+**Keeping the gate fast** (pinned from the start, not a contingency). Estimated from the proxies under node 20:
+`module_equal` on wasm2js for all 228 tunes is about 2 s with `music()` in `@entry` and about 9 s with it every
+tick (326,400 ticks each, plus 228 loads); `shipped_carts` costs about 2.8 ms per game tick on wasm2js (three
+copies of two games at 1,300 ticks: about 22 s on wasm2js, about 4 s on wasm EH with and without input). So on the
+**wasm2js module** `module_equal` runs the 22 pinned tunes, the 6 edge tunes and every fifth random tune (40 of
+200), and `shipped_carts` runs the scripted input only; on the **wasm EH module** both run in full. The C++ code
+is the same in both modules, and the ABI test's golden FNVs prove the two builds agree. If the 6-minute budget
+is still missed, the wasm2js random set drops to none (22 + 6 tunes); the wasm EH full set is never cut. CI's
+`wasm` job (it builds the wasm EH console module and runs `ctest -R '^console_'`, a 30-minute limit) also runs
+`sec_music` on that build.
+
+**The voice model** (shared by the generator, the tool's meter and the generator tests): a record queued on tick
+`t` starts at `t / 60 + 0.012` s and ends at `start + ms / 1000 + 0.02` s. A voice is sounding at a new start
+time `st` if its end is later than `st + 0.001` (1 ms tolerance for float edges). This follows `audio.js` and
 ignores rAF batching (7, risk 5).
 
-### 2.6 JS surfaces (pinned)
+The model is what the generator was tuned against and what the user approved by ear. The page today batches up
+to 4 ticks into one frame, every record of which starts at the same `currentTime + 0.012`, and it counts a voice
+until its `onended` (7, risk 5); option A (2.7) makes the page follow the model. The game commits therefore do
+not gate on the model: their voice gate runs the real `audio.js` through `fake_audio.cjs` with the batching
+modelled (5.4 section 5).
 
-Both files are classic scripts: an IIFE that attaches to `window.EP`, ASCII only, `'use strict'`. Neither file
-touches the DOM at load time, and both are loadable by node `vm` (as CART2 2.13.1 requires of every page
-file). Neither file uses `eval`, `new Function`, `innerHTML`, `insertAdjacentHTML`, `outerHTML`,
-`document.write`, `alert`, `confirm`, `prompt` or `window.open`.
+### 2.6 JS surfaces (pinned) [revised]
 
-**`EP.Music`** (`web/console/music_kit.js`, pure, no DOM):
+The file rules are v1's: both files are classic scripts, an IIFE that attaches to `window.EP`, ASCII only,
+`'use strict'`. Neither touches the DOM at load time, and both are loadable by node `vm` (as CART2 2.13.1
+requires of every page file). Neither uses `eval`, `new Function`, `innerHTML`, `insertAdjacentHTML`,
+`outerHTML`, `document.write`, `alert`, `confirm`, `prompt` or `window.open`.
+
+**`EP.Music`** (`web/console/music_kit.js`, pure, no DOM). v2 edits to the wave 0 file, in this order:
+
+1. **Removed**: `PLAYER_VERSION`, `PLAYER`, `findPlayer`, `findPlayerIn`, `planUpgradePlayer`, the player-block
+   cases of `planInsert`, the `id` checks of `validate` and the reserved-name list.
+2. **Kept byte for byte**: `createPlayer` (the twin), from the line `  function createPlayer() {` through its
+   closing line `  }` and the LF after it: **5,222 bytes, 128 lines, FNV-1a 32 `0x14cf697f`**, pinned by the
+   test `player_identity` (5.1). Also kept: the generator (`generate`, `reroll`, `canReroll`, `revoice`,
+   `fitVoices` and their tables, 2.9), `simulate`, `voices`, `editCell`, `setChord`, `setRow`, `makeUndo`,
+   `presetParams`, `hz`, `deg`, `bpm`.
+3. **The tune object** keeps its fields `{name, id, gen, mood, seed, rolls, tps, key, mode, lw, lv, lead, bass,
+   arp, drums, chords}`, with **`id` always equal to `name`**. The twin restarts when `T.id` changes, so with
+   `id = name` it follows the core's "same name continues, another name restarts" rule with no change to its
+   code. A lane absent from a text is `''` (the twin reads past a row's end as `-`, like the core).
+4. **Added**: `printText`, `parseText`, and a new `print`/`parse` pair for the v2 block (2.2).
 
 | Member | Contract |
 |---|---|
-| `GEN`, `PLAYER_VERSION` | `1`, `1` |
-| `KEYS`, `MODES`, `MOODS`, `WAVES`, `PRESETS` | name tables of 2.1 and 2.10 (`MODES[i] = {id, name, label, minor, mask}`) |
-| `PLAYER` | the 2.3 source text, exactly, ending with one LF |
-| `generate(p) -> tune` | `p = {name, id, key, mode, mood, tps, bars, seed, drums, arp, lw, lv, rolls}` (every field defaulted); deterministic (2.9) |
+| `GEN` | `1` |
+| `KEYS`, `MODES`, `MOODS`, `WAVES`, `PRESETS` | name tables of 2.1 and 2.10 (`MODES[i] = {id, name, label, minor, mask}`); v2 adds `MODES[i].word`, the text name of 2.1 |
+| `generate(p) -> tune` | `p = {name, key, mode, mood, tps, bars, seed, drums, arp, lw, lv, rolls}` (every field defaulted; `id` is set to `name`); deterministic (2.9) |
 | `reroll(tune, lane) -> tune` | `lane` 0 lead, 1 bass, 2 arpeggio, 3 drums, 4 chords; bumps `rolls[lane]` and regenerates that lane only (chords also refit the lead's snapping) |
 | `revoice(tune, {key, mode, tps, lw, lv}) -> tune` | changes the numbers only; rows untouched (a mode change keeps the degrees: "same tune in minor") |
 | `fitVoices(tune, opts) -> {tune, ok, removed, msg}` | the 2.9 voice pass on the current rows and `tps`; `opts.maxRounds` (default 2,000) caps it; `removed` counts the deleted events; `ok` is false only when the pass stops early, and then `msg` is `Could not fit: <n> voices at bar <b> step <s>; remove a note there` (1-based bar and step) |
-| `validate(tune) -> [{lane, col, msg}]` | the 2.2 row rules (`lane` 0..4, `col` the 0-based character index), plus the numbers (`lane` = `'id'`, `'tps'`, `'key'`, `'mode'`, `'lw'` or `'lv'`, `col` -1): id 1..999, `tps` 2..30, key 0..11, mode 0..7, **lead wave 0..3 and lead volume 1..15**; empty array when valid |
+| `canReroll(tune) -> bool` | true when the tune has 1, 2, 4 or 8 bars (the bar counts the generator makes); the panel disables Re-roll otherwise |
+| `validate(tune) -> [{lane, col, msg}]` | the 2.2 row rules (`lane` 0..4, `col` the 0-based character index), plus the numbers (`lane` = `'name'`, `'tps'`, `'key'`, `'mode'`, `'lw'` or `'lv'`, `col` -1): name `^[a-z][a-z0-9_]{0,23}$`, `tps` 2..30, key 0..11, mode 0..7, lead wave 0..3, lead volume 1..15; empty when valid. A tune that validates is accepted by the core parser (`parse_text`, 5.1) |
 | `editCell(tune, cell, tool) -> tune` | the pure roll edit of 4.4: `cell = {row, step, deg}` with `row` one of `'lead'`, `'bass'`, `'arp'`, `'kick'`, `'snare'`, `'hat'`, `step` the logical step 0..bars*16-1 (the row index is `step + step / 16`, so `\|` is never touched), `deg` 0..14 for lead; `tool` one of `'note'`, `'hold'`, `'erase'`; returns a new tune (the table in 4.4) |
 | `setChord(tune, bar, deg) -> tune` | sets chord character `bar` (0-based) to the digit `deg` (0..6); rows untouched |
 | `setRow(tune, lane, text) -> tune` | replaces row `lane` (0..4) with `text` as typed; no checks (the panel runs `validate`) |
 | `makeUndo(limit) -> U` | the tool's snapshot stack: `U.push(tune)`, `U.undo() -> tune or null`, `U.redo() -> tune or null`, `U.size()`; it keeps at most `limit` (50 in the panel) snapshots and drops the oldest; a push after an undo clears the redo side |
-| `print(tune) -> string` | the 2.2 block; throws if `validate` is not empty or the name is invalid (the printer never emits a quote, backslash or newline inside a string) |
-| `parse(text) -> {tune, error}` | text = one block from `// @tune` to `// @tune ... end`; `error = {line, msg}` (1-based within the block) or `null`; whitespace and `//` comments are free, everything else must match 2.2 |
-| `findBlocks(src) -> [{name, id, start, end, line, ok, error}]` | every `// @tune <name> begin` ... `// @tune <name> end` pair; `end` is after the end line's LF; unmatched begins are listed with `ok: false`. **Marker rule** (also used by `findPlayer`): a marker counts only when it starts at column 0 of a line and `EP.Lex.ctxAt(hl, src, lineStart) === 'code'`, where `hl = EP.Lex.Highlighter(); hl.update(src)`. So a marker inside a block comment, a string or a raw string (sprite text included) is ignored |
-| `findPlayer(src) -> {found, version, start, end, damaged}` | the marker lines of 2.3 (any version number), under the same marker rule; `damaged` when the begin has no matching end |
-| `planInsert(src, caret, tune, opts) -> {ok, at, del, ins, caret, msg}` | 2.8; pure; `opts = {addCall: bool, sym}` where `sym = EP.Sym.index(src)` |
-| `createPlayer() -> P` | the JS twin of 2.3: `P.call(frame, tune) -> events`, `P.sfx(frame, w, f0, f1, ms, vol) -> events`, `P.quiet(n)`, `P.volume(v)`, `P.state`; an event is `[wave, f0, f1, ms, vol, lane]` with `lane` 0 lead, 1 bass, 2 arpeggio, 3 drums, 4 effect; the first five fields are exactly the RC 2.8 record. **Row length is the longest newline-free run** (2.3), never `string.length`, and **every event gets the native clamps of 2.3** (wave 0..4, volume 0..15, `f0`/`f1` 20..20000, `ms` 1..2000) after the `v * mu_mv / 15` scaling and its `<= 0` check |
+| `printText(tune) -> string` | the six text lines of 2.2 (header with all four words, five padded lanes), each ending in LF; throws if `validate` is not empty |
+| `parseText(text) -> {tune, error}` | the core parser in JS, on the UTF-8 bytes of `text` (the twin's `u8` helper): the same acceptance and, on rejection, `error` is exactly the core's log line without the `music: ` prefix (one of the 23 templates of 2.3). The tune gets `id = name`, absent lanes `''`, and `gen`, `mood`, `seed`, `rolls` defaulted |
+| `print(tune, meta) -> string` | the 2.2 block; `meta = {mood, seed, rolls}` defaults to the tune's own fields; throws if `validate` is not empty |
+| `parse(blockText) -> {tune, error}` | one block from `// @tune <name> begin` to `// @tune <name> end`: reads the marker fields (a bad field takes its default), finds the `music(r"""` ... `""")` literal and runs `parseText` on its content; `error = {line, msg}` (1-based within the block) or `null`. It also reports a block whose text names another tune, and a block whose body is not exactly one `music(r"""...""");` call plus whitespace and `//` comments |
+| `findBlocks(src) -> [{name, start, end, line, ok, error}]` | as v1, without `id`; the v1 marker rule (`EP.Lex.ctxAt(hl, src, lineStart) === 'code'`, column 0) unchanged |
+| `planInsert(src, caret, tune, opts) -> {ok, at, del, ins, caret, msg}` | 2.8; pure; `opts = {start: bool, sym}` where `sym = EP.Sym.index(src)` and `start` is the "Start it when the game starts" box |
+| `createPlayer() -> P` | the twin, unchanged: `P.call(frame, tune)`, `P.sfx(...)`, `P.quiet(n)`, `P.volume(v)`, `P.state`; an event is `[wave, f0, f1, ms, vol, lane]` |
 | `simulate(tune, ticks) -> [{t, ev}]` | a fresh player calling `tune` on frames 1..ticks |
 | `voices(sim) -> {max, at}` | the 2.5 model |
 | `hz(m)`, `deg(mode, d)`, `bpm(tps)` | as in 2.3; `bpm = Math.round(900 / tps)` |
+| `presetParams(i, extra) -> p` | the `generate` parameters of preset `i` (2.10), with the fields of `extra` laid over them |
 
-JS integer rule (from the prototype): every 32-bit PRNG step uses `>>> 0` and `>>>` (never `>>`) on unsigned
-values, and every division that ember does on `i64` is `Math.trunc` in JS.
+JS integer rule (v1): every 32-bit PRNG step uses `>>> 0` and `>>>` on unsigned values, and every division that
+the core does on integers is `Math.trunc` in JS.
 
-`music_kit.js` reads `EP.Lex` (`ide_lex.js`) and `EP.Sym` (`ide_sym.js`) when its functions run, never at
-load. Both are eager page files, so they are always loaded before the lazy kit; the node test loads them too.
+**The lifecycle model** (`console/tests/music_model.cjs`, test-only, never loaded by the page) wraps
+`createPlayer` to model the natives, with state `{P, on, paused, mv}`:
 
-**`EP.MusicUI`** (`web/console/ide_music.js`): `mount(root, ext, host) -> {show(), hide(), stop(), destroy()}`. `root`
-is the panel body element; `ext` is `editor.ext` (CART2 2.13.3); `host` is 2.7. `mount` builds the DOM once;
-`stop` ends any audition (calling `host.hold(false)`); `hide` stops and stops drawing; `destroy` removes every
-listener (used by tests and a future cart reload). Every tune change in the panel goes through the pure
-`EP.Music` functions above (`generate`, `reroll`, `revoice`, `fitVoices`, `editCell`, `setChord`, `setRow`,
-`makeUndo`), so `ide_music.js` holds only DOM, drawing, event wiring and the audition loop.
+- `music(text)`: `parseText`; on rejection nothing changes. On acceptance: if nothing plays (first call, or after
+  `music_stop()` or the ghost rule), make a **fresh** player, call `P.volume(mv)`, and start it (its duck is 0,
+  because a stop cleared it and a duck is never stored while stopped). If a tune plays, keep the same player:
+  the twin itself restarts on another name (`T.id` changes; it resets `s`, `k`, `ar` and keeps its `mv` and its
+  current duck count `P.state.q`), and continues on the same name. Another name clears `paused`.
+- `music_stop()`: `on = false; paused = false`; the player is dropped (the next `music()` makes a fresh one, so
+  the same name after a stop starts at step 0).
+- `music_pause(on)`: `paused = on != 0 && this.on`; `P.call` is skipped while paused (so the twin's tick, step,
+  arpeggio and duck counters freeze, as the core's do).
+- `music_volume(v)`: `mv = clamp(v, 0, 15)`, and `P.volume(mv)` when a player exists.
+- `music_duck(ms)`: nothing while `!on || paused`; otherwise `P.quiet(clamp(ms, 0, 10000) * 3 / 50 + 1)` (the twin
+  keeps the longer of the two counts, as the core does).
+- `music_pos()`: `-1` while stopped, else derived from `P.state.s` (the step played last).
 
-### 2.7 The app.js host hook (pinned)
+`lifecycle_model` (5.1) and `module_equal` (5.2) gate it against the core; `lifecycle_model` includes a duck that
+spans a switch to another name and a duck called while stopped.
 
-app.js gains one lazy panel hook (about 30 lines). The file names are string literals, so the CART2 4.E.12
-`loadScript` gate covers them:
+`music_kit.js` reads `EP.Lex` (`ide_lex.js`) and `EP.Sym` (`ide_sym.js`) when its functions run, never at load.
+
+**`EP.MusicUI`** (`web/console/ide_music.js`): as v1. `mount(root, ext, host) -> {show(), hide(), stop(),
+destroy()}`. It uses only `ext.ta`, `ext.version` and `ext.apply(start, end, text, selStart, selEnd, 'music')`,
+plus `EP.Sym.index`, and the host members of 2.7. Every tune change goes through the pure `EP.Music` functions,
+so `ide_music.js` holds only DOM, drawing, event wiring and the audition loop. v2 removes the Upgrade player
+button and the id field, and adds the "Start it when the game starts" box (2.8).
+
+### 2.7 The app.js host hook and the audio options [revised]
+
+**The hook** is wave 0's `installMusicHook(env)` factory (`dev/host_hook.js`, 56 lines), copied **inline into
+`app.js`** between two marker lines, so the page runs it and the node test (`music_ui_test.cjs`, 5.1) runs the very
+same text:
 
 ```js
-// ---- Music panel (plan_MUSIC_KIT 2.7): lazy, mounted on first open ----
-let musicUI = null, musicLoading = false, musicHeld = false, musicWasPaused = false;
-const musicHost = {
-  audio: {
-    play: function (ev) { if (audio) audio.play(ev); },          // ev: Int32Array of RC 2.8 records
-    running: function () { return !!audio && audio.running(); },
-    muted: function () { return !!prefs.muted; }
-  },
-  hold: function (on) {                                          // pause the console while auditioning
-    if (on && !musicHeld) { musicHeld = true; musicWasPaused = paused; paused = true; refreshChip(); }
-    else if (!on && musicHeld) { musicHeld = false; paused = musicWasPaused; refreshChip(); }
-  },
-  readOnly: function () { return editor.ext.ta.readOnly; },
-  cartId: function () { return cartId; },
-  log: function (m) { addLog(m, 'warn'); },
-  palette: palette                                               // shared with the sprite editor (below)
-};
-el.musicPanel.addEventListener('toggle', function () {
-  if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
-  if (musicUI) { musicUI.show(); return; }
-  if (musicLoading) return;
-  musicLoading = true;
-  loadScript('music_kit.js').then(function () { return loadScript('ide_music.js'); }).then(function () {
-    musicUI = EP.MusicUI.mount(el.musicBody, editor.ext, musicHost);
-    if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
-  }).catch(function (e) {
-    musicLoading = false;
-    el.musicBody.textContent = 'The Music tool could not load: ' + String((e && e.message) || e);
-  });
-});
+// ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----
+function installMusicHook(env) {
+  // the body of wave 0's dev/host_hook.js installMusicHook, unchanged: musicUI, musicLoading, musicHeld and
+  // musicWasPaused; musicHost {audio {play, running, muted}, hold, readOnly, cartId, log, palette}; the panel's
+  // 'toggle' listener (lazy loadScript('music_kit.js') then loadScript('ide_music.js'), mount, show only while
+  // open, the load-failure text and retry); onRunPause(); onCartSwitch(); returns
+  // { musicHost, onCartSwitch, onRunPause, ui(), held() }
+}
+// ---- Music panel hook: end ----
 ```
 
-Also in app.js:
+The block uses nothing but its `env` argument and the globals `Promise` and `String`; the test runs it in a `vm`
+context that holds only those, so a stray reference to an `app.js` variable fails in CI. `app.js` wires it once,
+right after `editor = EP.Editor.create(...)` (display `app.js:1618`; `env.editor` is read as a value, and `editor`
+is null before that line). The `let` sits with the other module-level `let`s (display `app.js:123`):
 
-- **One palette getter, shared with the sprite editor.** The sprite plan passes the same function to
-  `EP.IDE.attach` as `opts.palette()` (plan_SPRITE_EDITOR 2.8), with the same return shape. Whichever plan lands
-  first adds it to app.js; the other reuses it and adds no second copy:
+```js
+let musicHook = null;
+musicHook = installMusicHook({ EP: EP, el: el, loadScript: loadScript,
+  getAudio: function () { return audio; }, getPrefs: function () { return prefs; },
+  getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
+  editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette });
+```
 
-  ```js
-  function palette() {   // a copy of the module's 16 RGBA colours, or null before the module loads
-    const p = M ? M._ec_palette_rgba() : 0;
-    return { rgba: M ? M.HEAPU8.slice(p, p + 64) : null, names: PALETTE_NAMES };
-  }
-  ```
+Pinned call sites (display build line numbers, which move when S1.2 lands first):
 
-- `el` gains `musicPanel: $('musicPanel')` and `musicBody: $('musicBody')`.
-- The Run/Pause click handler begins with
+- **Run/Pause.** v1's prefix was the exact line
   `if (musicHeld) { musicHeld = false; if (musicUI) musicUI.stop(); paused = false; refreshChip(); handBack(ev); return; }`.
-  A click during an audition ends the audition and leaves the console **running**, whatever its state was
-  before (`stop()` then finds `musicHeld` false, so `hold(false)` does nothing).
-- A cart switch calls `musicUI.hide()` (which stops the audition) before the switch.
-- If CART2 or the sprite editor has already added a generic lazy-panel helper by then, use it with the same
-  file list and host instead of this block (section 6).
+  In v2 it lives in the factory as `onRunPause()` (without `handBack`, which belongs to `app.js`), and the
+  handler (display `app.js:1351`) becomes
+  `el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; refreshChip(); handBack(ev); });`.
+  A click during an audition ends it and leaves the console **running**, whatever its state was before.
+- **Cart switch.** In `coldLoadCart` (display `app.js:820`), the line right after
+  `editor.setBuffer(cartId, src);` is `if (musicHook) musicHook.onCartSwitch();`. Every cart switch goes through
+  `coldLoadCart` before its early returns: the cart picker (`el.cart` change listener, `:1387-1396`),
+  `putInEditor` for another cart (saves import and restore, draft restore, Log links; `:879`) and the boot load
+  (`:1700`, where `musicHook` is still null or the panel is not mounted). `onCartSwitch()` hides the panel (which
+  ends any audition and calls `hold(false)`) and shows it again when it is open, so it lists the new cart's
+  tunes. Revert and the stuck-draft restore replace the text of the same cart without a switch; the panel
+  follows `ext.version` for those (wave 0).
+- **`el`** gains `musicPanel: $('musicPanel')` and `musicBody: $('musicBody')`. `palette()` is the one getter shared
+  with the sprite editor (its plan lands first and adds it; this plan reuses it). The display build edits the
+  `el` literal, the `prefs` object and the listener below the Run handler, so M4 is written on the rebased file.
 
-**`audio.js` is not changed.** `play()` already takes a flat Int32Array of records. It drops events silently
-when muted, locked or without a context, so the tool reads `muted()` and `running()` to show its note (4.3).
-The cart's own voices are not cut when the audition starts: they ring out (at most 2 s) because the console is
-paused and queues nothing new.
+**`audio.js` by default: unchanged.** M1-M5 do not touch it. `audio_test.cjs` (5.4, commit M3) pins its node
+calls before any option is written, and both options must reproduce that log exactly while switched off.
 
-### 2.8 Insert and round-trip rules (pinned; all in the pure `planInsert`, so node tests cover them)
+**The dev switches** (review: the page's hash switches are exact strings, `app.js:7`, `:17`, `:43`, `:1289` and
+`render.js:23`, so `#even-ticks` could never be combined with `#js`). Options A and B are read from **query
+parameters**, once at boot, next to `HASH`: `const QS = new URLSearchParams(location.search);`, `even=1` for A and
+`mfirst=1` for B. `app.js` passes them where it creates the synth (display `app.js:1617`):
+`EP.Audio.create({ onState: onAudioState, evenTicks: QS.get('even') === '1', musicFirst: QS.get('mfirst') === '1' })`. They combine with each other and with every hash switch:
+`index.html?even=1#js`, `index.html?even=1&mfirst=1#js`. The hash switches and `render.js` are not touched. The
+display harness's static server drops the query when it maps a path (`page_check.mjs:28`), and so do the new
+checks' servers (5.5). The README's debug-switch lines gain the two parameters (M6, M7).
+
+**Option A, even tick timing** (commit M6; built off). Today each `drainAudio` starts every record at
+`now + 12 ms`, so the up to 4 ticks a frame can run land on the same instant. Option A:
+
+- `app.js` passes the frame: `audio.play(recs, M._ec_stat(0))` (`ec_stat(0)` is the frame counter). A load or reset
+  window passes no frame and keeps today's timing.
+- `audio.js`: `t = anchorT + (frame - anchorF) / 60`. Re-anchor (`anchorT = now + 0.012`, `anchorF = frame`) when
+  `t` is in the past, more than 100 ms ahead, or the frame went backwards.
+- The 8-voice cap counts only the voices still sounding at the new start `t`.
+- On only with `?even=1`. Measured (synth design probe F, 22 tunes) with 1, 2 and 4 ticks per drain: 21, 8 and 4
+  tunes give exactly today's node calls; the others move start times or, in g10, steals. Music alone then steals
+  no voice (today 18, all in g10, each 8 ms into a silent tail).
+- The A/B for the user: Trailhead and Title Screen in a throttled tab, with and without `?even=1`.
+
+**Option B, music loses first** (commit M7; built off):
+
+- `drainAudio` reads `ec_audio_music()` and tags records `[n, count)` as music.
+- When a ninth voice starts, the victim is the oldest **music** voice if one is sounding, else the oldest voice.
+  With only one class sounding this is exactly today's rule; `audio_test` proves music-alone and effects-alone
+  logs identical.
+- A **Music** on/off switch in the toolbar (pref `music` in `ember-pocket:v1:prefs`, default on; `savePrefs()`
+  writes a fixed field list, so M7 adds `music: prefs.music` to it). Off: `drainAudio` drops records
+  `[n, count)`; effects play.
+- **The audition is not affected by the switch**: it plays through `musicHost.audio.play`, not `drainAudio`, and
+  pressing Play in the Music panel is an explicit request to hear the tune. When the switch is off the panel's
+  note adds "Music is off in the toolbar; the audition still plays."
+- On only with `?mfirst=1`; the toolbar control appears only then, until the user rules (10).
+
+### 2.8 Insert and round-trip rules (pinned; all in the pure `planInsert`) [rewritten]
 
 The tool never edits the textarea directly. It computes the new text, takes the single changed range (common
-prefix and suffix, as `EP.History.diff` does) and calls
-`ext.apply(at, at + del.length, ins, caret, caret, 'music')` **once**. `apply` records one history step
-(CART2 4.E.3; `music` is a new single-step kind; `editor.js` needs no change because only `type`, `del-back`
-and `del-fwd` coalesce). The 450 ms compile and hot swap follow as for any edit. Insert is disabled while
-`host.readOnly()` is true.
+prefix and suffix) and calls `ext.apply(at, at + del.length, ins, caret, caret, 'music')` **once**. `apply`
+records one history step (CART2 4.E.3; `music` is a single-step kind; `editor.js` needs no change because only
+`type`, `del-back` and `del-fwd` coalesce). The 450 ms compile and hot swap follow as for any edit. Insert is
+disabled while `host.readOnly()` is true.
 
 Checks first (any failure: no edit, the message is shown in the panel):
 
-- the name is valid (2.1) and no symbol named exactly `tune_<name>` exists outside the block being updated.
-  The check scans every entry of `sym.syms`, never `sym.byName` (which keeps only the first symbol of each
-  name and also maps short names to namespaced symbols). A namespaced symbol (its name contains `::`, such as
-  `a::tune_town`) never collides;
-- no reserved name of 2.1 is defined outside a tune block or the player block (the same `sym.syms` scan,
-  exact names);
-- `findPlayer` is not `damaged`, and every `@tune` begin has its end (a broken block must be fixed or deleted
-  by hand first; the tool says which line). Both use the 2.6 marker rule, so a marker inside a comment block or
-  raw string is not a block;
-- the tune validates (2.2, 2.6).
+- **The name** (case 4; replaces v1's "new id"): valid (2.1); no other block has this name; and no symbol named
+  exactly `tune_<name>` exists outside the block being updated. The scan covers every entry of `sym.syms`,
+  never `sym.byName`, and skips names containing `::` (a namespaced `a::tune_town` never collides).
+- Every `@tune` begin has its end, under the v1 marker rule (a marker in a comment block or raw string is not a
+  block); a broken block must be fixed or deleted by hand first, and the tool names its line.
+- The tune validates (2.6).
 
-Cases:
+Cases (numbered as v1; old-to-new: 1 to 1, 2 to 2 with `@entry`/`@on_reload` in place of `@on_tick`, 3 to 3, 4
+"new id" to the name check above, 5 to 5):
 
 1. **Update** (a block with this name exists): replace exactly `[block.start, block.end)` with `print(tune)`.
-   The id is kept. Nothing else changes, not even when the player is an older version (the panel then offers
-   a separate **Upgrade player** button: one more undo step that replaces the old player block with `PLAYER`).
-2. **New tune, "Play it from @on_tick" ticked, exactly one top-level `@on_tick` function**: the call goes into
-   that function and the tune goes right after it, so the change is one contiguous range:
-   - the call line is `<indent>tune_<name>();` with the indent of the function's first non-blank body line (4
-     spaces if the body is empty);
-   - existing calls: a **tune call** is an `id` token matching `^tune_[a-z][a-z0-9_]*$`, followed by the tokens
-     `(`, `)`, `;` and preceded by `{`, `}` or `;`, anywhere between the body's braces (from `sym.toks`, so
-     comments and strings never count). Its depth is the number of unclosed `{` tokens from the body's opening
-     brace (1 = directly in the body).
-     - **None**: the call is inserted as the first body line; when the opening `{` has code after it on the
-       same line (a one-line body such as `fn tick() { step(); }`), the call goes right after the `{` on that
-       line as ` tune_<name>();`.
-     - **Exactly one, at depth 1**: that statement is replaced, and the Insert message names it
-       ("Replaced tune_old(); in tick() with tune_town();").
-     - **Otherwise** (two or more, or one nested inside an `if`, a loop or an inner block): the body is not
-       touched, and the panel says "tick() already calls a tune inside a block or in more than one place; add
-       tune_town(); where you want it". The tune and the player are still inserted;
-   - after the function's closing line: one blank line, `print(tune)`, and when `findPlayer` finds nothing, one
-     blank line and `PLAYER`.
-3. **New tune otherwise** (box unticked, or zero or several top-level `@on_tick`): the anchor is the start of
-   the first top-level declaration whose range ends at or after the caret. Its start is the first of the
-   contiguous lines directly above it that begin with `@` or `//` (annotations and doc comments). With no such
-   declaration, the anchor is the end of the text. Insert there `print(tune)`, plus `PLAYER` when missing,
-   each followed by one blank line. Declaration ranges come from `EP.Sym.index(src)` (`syms`, `toks`; read in
-   `web/console/ide_sym.js`): a `fn`, `struct` or `enum` ends at its `body[1]`; a `global` or `const` ends
-   after the first `;` token past its name (`toks` holds no comments, so a `;` in a comment or string never
-   counts). **Namespaces**: `EP.Sym` lists the symbols inside a namespace with `::` in their names and has no
-   symbol for the namespace itself. `planInsert` skips every symbol whose name contains `::` and adds one
-   declaration per top-level namespace, which it finds in `sym.toks`: an `id` token `namespace` at brace depth
-   0, followed by an `id` and `{`, ranging to the matching `}`. So a caret inside a namespace anchors before
-   the namespace, and the tune and the player never become `foo::tune_x` or `foo::mu_*`. The caret can sit
-   inside a function, a namespace, a comment or a raw string, and the anchor still lands between top-level
-   declarations. `@on_tick` is the `fn` whose `anns` contains `'@on_tick'`; one whose name contains `::` does
-   not count for case 2 (the panel then says "Add tune_town(); to your @on_tick function").
-4. **New id**: the smallest integer >= 1 not used by any `findBlocks` entry.
+   Nothing else changes. The message: "Updated tune_<name>. It plays at the next hot swap if @on_reload calls
+   tune_<name>(); otherwise press Reset."
+2. **New tune, "Start it when the game starts" ticked, and the cart is safe**: the cart is **safe** when
+   `sym.toks` (code only, so comments and strings never count) holds no call to any of the six music natives and
+   no call to a `tune_*` function outside tune blocks, and no top-level hook is namespaced (else case 3 with the
+   message "This cart already starts its own music; add tune_<name>(); where it should start").
+   - The block goes before the first top-level hook declaration (`@entry`, `@on_tick`, `@on_reload`, ...),
+     including the `@` and `//` lines directly above it; with no hook, at the end of the text.
+   - `tune_<name>();` becomes the first statement of the `@entry` function and of the `@on_reload` function:
+     a new line with the indent of the body's first non-blank line (4 spaces when the body is empty); in a
+     one-line body (`{` followed by code on its line) it goes right after the `{` as ` tune_<name>();`.
+   - A missing hook is created right after the block: `@entry` then `fn start_music() -> i64 {`,
+     `    tune_<name>();`, `    return 1;`, `}`; or `@on_reload` then `fn reload_music() {`, `    tune_<name>();`,
+     `}`, each followed by one blank line. A taken function name gets a digit (`start_music2`, ...).
+   - The whole change, block and both hook edits, is the one range from the first changed byte to the last, so
+     it is one `ext.apply` and one undo step. The message: "Added tune_<name> and started it in @entry and
+     @on_reload".
+3. **New tune otherwise** (box unticked, or not safe): the block only, at v1's caret anchor (the start of the
+   first top-level declaration whose range ends at or after the caret, with its `@` and `//` lines; the end of
+   the text when there is none; namespaces treated as one top-level declaration). The message: "Added
+   tune_<name>. Call tune_<name>(); where it should start".
+4. **The name check** (above).
 5. The caret after the edit is at the start of the tune block's first line, and `apply` reveals it.
 
-**Round trip.** The panel lists `findBlocks(src)` as "Tunes in this cart": name, bars, bpm and a warning badge
-when `ok` is false or `validate` fails. Each has an **Open** button. When the panel opens with the caret inside
-a block, that block opens automatically. Open parses the block: the five strings and four numbers are the tune,
-and the header gives mood, seed and rolls for "Generate a variation". A block the parser cannot read is shown
-with its error line and is never overwritten by Insert (case 1 refuses; the user fixes or deletes it). Re-print
-is stable: `print(parse(print(t)).tune) === print(t)` for every valid `t`.
+v1's rules for replacing an existing tune call inside `@on_tick`, and their depth counts, are dropped: v2 never
+edits a cart that already manages its music.
 
-**Copy** (a button next to Insert): puts `print(tune)` on the clipboard, plus `PLAYER` when the current cart
-has no player. It uses `navigator.clipboard.writeText` inside the click handler, with the RC 4.B.1
-select-all fallback (a read-only textarea in the panel, text selected).
+**Round trip** (as v1). The panel lists `findBlocks(src)` as "Tunes in this cart": name, bars, bpm and a warning
+badge when `ok` is false or `validate` fails. Each has an **Open** button; with the caret inside a block when the
+panel opens, that block opens. Open runs `parse`: the text is the tune, and the marker line gives mood, seed
+and rolls for "Generate a variation". A block the parser cannot read is shown with its error line and is never
+overwritten by Insert (case 1 refuses). Re-print is stable: `print(parse(print(t)).tune) === print(t)` and
+`printText(parseText(printText(t)).tune) === printText(t)` for every valid `t`.
 
-### 2.9 The generator, version 1 (pinned rules; golden checksums are written once at implementation, 5.1)
+**Copy** (a button next to Insert): puts `print(tune)` on the clipboard, with the RC 4.B.1 select-all fallback.
+
+### 2.9 The generator, version 1 (pinned rules; golden checksums in 5.1) [kept, one note]
 
 Integers only, deterministic, no `Math.random` (the page's **New seed** button is the only caller of
 `Math.random`, and only to pick a seed). The tables below were written for this project; the prototype's
@@ -858,7 +1057,7 @@ hand-edited rows too). Hand edits are otherwise only measured.
 | `MTPS` suggested `tps` (bpm) | **10** (90) | 7 (129) | 6 (150) | 10 (90) |
 
 These are the prototype's values, except calm `tps`: the prototype suggested 9; this plan uses 10, the Hearth
-preset's tempo (section 12, review item 2). Presets keep their own `tps` (2.10).
+preset's tempo (v1 section 12, review item 2; in git history). Presets keep their own `tps` (2.10).
 
 **Golden set** (5.1): the 16 parameter sets pinned in the 5.1 table: 4 moods x 4 sets, covering all 8 modes,
 1, 2, 4 and 8 bars in every mood, drums on and off in every mood, all four drums/arpeggio combinations, seeds
@@ -867,23 +1066,44 @@ each the test holds the FNV-1a 32 of `print(tune)` and the event-stream FNV, wri
 rule after the goldens are written needs `GEN` bumped to 2. Old blocks keep playing, because the text is the
 tune.
 
-### 2.10 Moods and presets (pinned names; UI text)
+**v2 note.** Everything above is the wave 0 generator the user approved by ear, and it is not changed: the same
+tables, draw order and voice pass, `GEN` stays 1, and the rows of every golden tune and preset are byte-identical
+(their `eventsFnv` are unchanged, 5.1). Where the text says "the player" it now means the core sequencer of 2.3,
+which plays the same events. The only frozen value that changes is each golden's `printFnv`, because the block of
+2.2 differs from v1's; it is re-frozen once at commit M2 (5.1). The fitted rows are never re-fitted for v2.
+"MK0" above is wave 0 of v1, which is done; its tables and measurements are the ones written here.
+
+### 2.10 Moods and presets (pinned names; UI text) [kept, hashes added]
 
 Moods: **Calm**, **Tense**, **Upbeat**, **Wistful**. Presets set every control and then Generate. Names are our
 own:
 
-| Preset | Key | Mode | Mood | tps (bpm) | Bars | Drums | Arpeggio |
-|---|---|---|---|---|---|---|---|
-| Hearth (cozy home) | F | major pentatonic | calm | 10 (90) | 4 | off | on |
-| Night Walk | D | dorian | wistful | 10 (90) | 4 | on | on |
-| Trailhead (adventure) | G | mixolydian | upbeat | 6 (150) | 4 | on | on |
-| Danger | E | phrygian | tense | 7 (129) | 4 | on | off |
-| Deep Cave | A | aeolian | wistful | 9 (100) | 8 | off | on |
-| Title Screen | C | ionian | upbeat | 7 (129) | 8 | on | on |
+| Preset | Key | Mode | Mood | tps (bpm) | Bars | Drums | Arpeggio | Seed | Rolls |
+|---|---|---|---|---|---|---|---|---|---|
+| Hearth (cozy home) | F | major pentatonic | calm | 10 (90) | 4 | off | on | 1 | 0.0.0.0.0 |
+| Night Walk | D | dorian | wistful | 10 (90) | 4 | on | on | 1 | 0.0.0.0.0 |
+| Trailhead (adventure) | G | mixolydian | upbeat | 6 (150) | 4 | on | on | 1 | 0.0.0.0.0 |
+| Danger | E | phrygian | tense | 7 (129) | 4 | on | off | 1 | 0.0.0.0.0 |
+| Deep Cave | A | aeolian | wistful | 9 (100) | 8 | off | on | 1 | 0.0.0.0.0 |
+| Title Screen | C | ionian | upbeat | 7 (129) | 8 | on | on | 1 | 0.0.0.0.0 |
 
-### 2.11 DOM, CSS, keys and XSS (pinned)
+**Seed and rolls are part of each preset** (review). The renders the user approved used seed 1 and rolls
+0.0.0.0.0 (`render_mk.cjs` calls `presetParams(i, { seed: 1 })`), but wave 0's `PRESETS` had no seed and the
+panel's preset handler left the Seed field as it was, so after **New seed** a preset gave a different tune. M2
+adds `seed: 1` to every `PRESETS` entry, and `presetParams(i)` returns it; rolls are always 0 on Generate (the
+panel's `readParams` passes none, and `generate` defaults them). M4's preset handler sets `ctl.seed.value =
+String(pr.seed)` (and clears the seed's `aria-invalid`) before it calls `generate()`. Tests: `presets` (5.1)
+checks `presetParams(i)` with no extra fields against the hashes below; `music_ui_test` presses New seed, then
+picks each preset, and checks the tune's `eventsFnv`.
 
-- **Markup in `index.html`** (static and empty, after the Docs panel `#apiPanel`):
+**Preset event hashes** (frozen; the `eventsFnv` of 5.1 for each preset with seed 1 and rolls 0.0.0.0.0; the twin
+and the native core prototype give the same values, and so did the synth design's wasm2js module): Hearth `2fb99783`, Night Walk `f36837b9`,
+Trailhead `9dc441b0`, Danger `4dd4b3a7`, Deep Cave `e6f4880c`, Title Screen `ddf862d6`.
+
+### 2.11 DOM, CSS, keys and XSS (pinned) [revised]
+
+- **Markup in `index.html`** (static and empty, after the Docs panel `#apiPanel`, so the panels below the
+  status bar are Saves, Log, Docs, Music):
   `<details class="panel" id="musicPanel"><summary>Music</summary><div class="mk" id="musicBody"></div></details>`.
   No script tag is added: both files are lazy.
 - **DOM** is built in `mount()` with `createElement`, `textContent`, `value`, `title` and `aria-*` only. There is
@@ -892,8 +1112,10 @@ own:
   copy of the module's `ec_palette_rgba()` bytes; no copy of the palette hex table is written into
   `ide_music.js`). Theme tokens are read once per draw with `getComputedStyle`. When `rgba` is null (no module
   loaded), the roll draws with theme tokens only.
-- **CSS** (`console.css`): `.mk`, `.mk-row`, `.mk-roll`, `.mk-lane`, `.mk-list`, `.mk-note`, `.mk-meter` and
-  their states. They use only existing tokens or black or white with alpha (RC 4.B.1). They add no `--hl-*`
+- **CSS** (`console.css`; wave 0's `ide_music.css` is inlined there, fenced by the comments `/* ---- Music panel
+  (plan_MUSIC_KIT 2.11): begin ---- */` and `/* ---- Music panel: end ---- */`, and no separate CSS file ships):
+  `.mk`, `.mk-row`, `.mk-roll`, `.mk-lane`, `.mk-list`, `.mk-note`, `.mk-meter` and their states. They use only
+  existing tokens or black or white with alpha (RC 4.B.1). They add no `--hl-*`
   token and widen nothing past 360 px: the roll sits in an `overflow-x: auto` box, and controls wrap. Lane text
   inputs use the mono font at `font-size: 16px` (no iOS zoom on focus).
 - **Keys** act only while focus is inside the panel. The tool adds no global shortcut and steals no editor or
@@ -902,7 +1124,7 @@ own:
   | Key | Where | Action |
   |---|---|---|
   | Space or Enter | Play button (native) | play / stop |
-  | Esc | anywhere in the panel | stop the audition (focus stays) |
+  | Esc | anywhere in the panel | stop the audition (focus stays); the handler calls `preventDefault()` and `stopPropagation()`, so the page's own Escape listeners (Revert popover, keymap card, Screen popover) do not also run |
   | Arrows | roll canvas | move the cell cursor (step, row) |
   | Enter or Space | roll canvas | apply the current roll tool (Note / Hold / Erase) at the cursor |
   | Delete or Backspace | roll canvas | Erase at the cursor |
@@ -914,79 +1136,113 @@ own:
   colour alone, WCAG 2.2 SC 1.4.1). Targets are at least 24 px on fine pointers and 44 px on
   `(pointer: coarse)`.
 - **Code-injection rule**: only `print()` writes cart text. It writes validated names (`^[a-z][a-z0-9_]{0,23}$`),
-  integers it formats itself and row strings made only of the 2.2 characters. A quote, backslash, newline or
-  any other byte never reaches a string literal.
+  integers and the fixed key, mode and wave words it formats itself, and row strings made only of the 2.2
+  characters, one lane per line inside one raw string. No row character is `"`, so the raw string's `"""`
+  can never close early; a quote, backslash, CR or any byte outside the 2.2 sets never reaches the literal
+  (`injection`, 5.1).
 
-### 2.12 Deltas to the RC and CART2 specs (written into those plans by I at integration; MK edits neither)
+v2 edits to 2.11, applied above: the panel order note, Esc's `stopPropagation`, the CSS file and the injection
+rule for the raw-string block.
 
-| Spec section | Delta |
-|---|---|
-| RC 4.B.1 and CART2 2.13.1 (files and load order) | the static script order is unchanged; the lazy files gain `music_kit.js` and `ide_music.js`, loaded by app.js's `loadScript()` the first time the Music panel opens (its `toggle` event with `open === true`), `music_kit.js` first. Both follow every 2.13.1 file rule (classic IIFE on `window.EP`, ASCII, no DOM at load, node `vm`-loadable, no `innerHTML`) |
-| CART2 2.13.2 (`window.EP` surfaces) | two rows: `EP.Music` (`music_kit.js`, pure; 2.6 of this plan) and `EP.MusicUI` (`ide_music.js`; `mount(root, ext, host)`) |
-| CART2 2.13.3 (`EP.Editor.create`, edit kinds) | the single-step edit kinds gain `music` (no code change: only `type`, `del-back` and `del-fwd` merge). The matching comment line in `editor.js` is section 6, rule 3 |
-| RC 4.B.3 (layout) | the panels below the status bar are **Log**, **Docs** (CART2's rename of Console API) and **Music**, in that order; Music is a `<details>` whose body the Music tool builds on first open (2.11, 4.2) |
-| CART2 2.14 ("Boot" row) | unchanged: nothing music-related loads before the panel opens (2.5 "Page boot") |
-| CART2 4.E.12 (page gates) | `tools/check_console_web.sh` gains the 5.4 step (`music_kit_test.cjs` on both committed modules) |
-| RC 2.5 (`textw` row) and RC 2.7 (font metrics) | no change, but both are now load-bearing for the music player (2.3 "Row length"); a note in RC 2.7 says so, pointing at `twin_equal` |
+### 2.12 Deltas to the RC and CART2 specs (written into those plans in the commit that makes them true) [rewritten]
 
-The sprite plan lists its own deltas to the same sections (its 2.8). When both plans land, I writes both sets,
-in the order the plans landed.
+| Spec section | Delta | Commit |
+|---|---|---|
+| RC 2.1 (constants) | "Audio events" row: at most 32 records from the cart per call window, plus at most 8 from the music sequencer in a tick window (2.3); load and reset windows hold cart records only | M1 |
+| RC 2.5 (natives) | rows 42-47 of 2.4 with their shapes, ranges and charges; the natives count becomes 47 | M1 |
+| RC 2.8 (audio queue) | the queue holds 40 records: the cart's first (at most 32; `tone`/`beep` drop the 33rd as today), then the sequencer's (at most 6, in 8 reserved slots). New export `ec_audio_music()`: records `[ec_audio_music(), ec_audio_count())` are music. The read recipe is unchanged | M1 |
+| RC 2.12 (timing, limits, traps) | the music sequencer charges 0 units; `music()` charges `len >> 3`; a tick that traps runs no sequencer step | M1 |
+| RC 2.13 (lifecycle, hot reload) | the 2.4 lifecycle table: music state resets with the device on a cold start; a hot swap keeps it, empties the bad-text ring and applies the ghost rule (a stop, duck cleared) before `@on_reload`; `music_duck` acts only on a playing tune | M1 |
+| (no RC text) the headless and ABI tests' per-tick audio asserts | "at most 32 audio records per tick" becomes `ec_audio_music() <= 32` and `ec_audio_count() <= 40`; the native count assert becomes 47 (2.3) | M1 |
+| RC 2.15 (C ABI) | `ec_audio_music` row (`int(void)`, 2.8); `EC_EXPORTS` gains `_ec_audio_music`; `ec_abi_version()` stays 1 | M1 |
+| RC 4.B.1 and CART2 2.13.1 (files and load order) | the static script order is the sprite plan's; the lazy files gain `music_kit.js` and `ide_music.js`, loaded by `loadScript()` the first time the Music panel opens, `music_kit.js` first | M4 |
+| CART2 2.13.2 (`window.EP` surfaces) | `EP.Music` (pure; 2.6) and `EP.MusicUI` (`mount(root, ext, host)`) | M4 |
+| CART2 2.13.3 (edit kinds) | the single-step edit kinds gain `music` (no code change: `editor.js` has no kind list to edit) | M4 |
+| RC 4.B.3 (layout) | the panels below the status bar are **Saves**, **Log**, **Docs** and **Music**, in that order | M4 |
+| RC 4.B.12 (synth) | options A and B of 2.7, each "off until the user rules", switched by the query parameters `even=1` and `mfirst=1` (combinable with the hash switches) | M6, M7 |
+| CART2 2.14 ("Boot" row) | unchanged: nothing music-related loads before the panel opens | - |
+| CART2 4.E.12 (page gates) | `check_console_web.sh` gains `music_kit_test.cjs` (M2), `audio_test.cjs` (M3) and `music_ui_test.cjs` (M4); its time rows print numbers and WARNING lines only; time limits live in the local `music_bench.cjs` (2.5); the script's run time under node 20 stays at most 6 minutes on this Mac | M2-M4 |
+| CART2 2.12 (HOMEFIRE size and time) | unchanged limits; the game commits record the new size and the with-music timing | G2 |
+| RC 2.5 `textw` row, RC 2.7 | v1's note ("load-bearing for the music player") is **not** added: the core never calls `textw` | - |
+
+The sprite plan writes its own deltas to RC 4.B.1 and CART2 2.13 first (it lands first); M4 adds the music rows
+after them.
 
 ---
 
-## 3. Files and ownership
+## 3. Files and ownership [rewritten]
 
-One worker, MK, owns every file below during waves 0 and 1 (section 6). A file not listed is read-only to MK.
+Ownership is per commit (section 6 and `plan_PHASE2.md`): one writer holds each shared file at a time. **CW**
+(core worker) owns the core and module files in M1; **MW** (twin worker) owns `music_kit.js` and its tests in
+M2-M3; **PW** (page worker) owns the shared page files in M4-M7. A file not listed is read-only.
 
-| File | Change |
-|---|---|
-| `web/console/music_kit.js` | new (2.6 `EP.Music`, the 2.3 `PLAYER` text, the JS twin, the generator) |
-| `web/console/ide_music.js` | new (2.6 `EP.MusicUI`, 4.2 to 4.4) |
-| `web/console/index.html` | the 2.11 panel markup only |
-| `web/console/app.js` | the 2.7 hook, the Run-button hold release and the cart-switch `hide()` only, plus the shared `palette()` getter of 2.7 when the sprite editor has not added it yet |
-| `web/console/console.css` | the 2.11 `.mk-*` rules only |
-| `web/console/README.md` | the two lazy files in its scripts list, one line on the Music panel |
-| `web/console/dev/mock_console.js` | nothing, unless the mock lacks `ec_audio_ptr`/`ec_audio_count` (check; the panel must open under `#mock`) |
-| `tools/check_console_web.sh` | one gate: `node console/tests/music_kit_test.cjs "$ROOT" <both modules>` prints `music_kit_test: PASS` |
-| `console/tests/music_kit_test.cjs` | new (5.1, 5.2) |
-| `docs/guide/40-console/00-ember-pocket.md` | the "Background music" subsection of 4.5 only |
-| `web/console/ide_docs_data.js` | regenerated with `node tools/embed_console_docs.cjs` after the guide edit (never by hand) |
-| `docs/planning/plan_MUSIC_KIT.md` | section 11 (results) only, at integration |
-| `docs/planning/plan_RETRO_CONSOLE.md`, `docs/planning/plan_CART2_LIFESIM.md` | changed by I only, at integration: the 2.12 deltas |
+| File | Change | Commit |
+|---|---|---|
+| `console/core/console_internal.hpp` | `Tune`, `Music`, `aq[(32 + 8) * 5]`, `aq_music`, `mu` in `Device` | M1 |
+| `console/core/console_device.cpp` (it holds `device_reset`, `device_clear_audio`, `n_tone` and `reg()`; there is no `console_natives.cpp`) | the parser, the sequencer, the six natives and their `reg()` lines; `device_clear_audio`/`device_begin_tick` set `aq_music = 40`; `device_reset` resets `mu`; `tone`/`beep` keep `aq_n >= kMaxAudioEvents` (32) | M1 |
+| `console/core/console_runtime.cpp` | `device_music_tick()` after the trap check in `runtime_tick`; the ring clear and the ghost rule in `runtime_load`'s hot path | M1 |
+| `console/core/console_abi.cpp`, `console/core/ember_console.hpp`, `CMakeLists.txt` | `ec_audio_music` and its `EC_EXPORTS` entry; `kMusicEvents = 8` next to `kMaxAudioEvents` in `ember_console.hpp`; `debug::audio_music()` (the `debug` namespace is declared in `ember_console.hpp` and defined in `console_device.cpp`) if the C++ tests need it | M1 |
+| `console/tools/console_run.cpp` | `--audio FILE` (5.3), re-cut on the display build's file (it gained `--dump-lit` and 35 changed lines there; the prototype's `console_run_audio.diff` is cut against the file before it) | M1 |
+| `console/tests/console_headless_test.cpp` | `sec_music` (5.3); the per-tick audio asserts retargeted (2.3: `ec_audio_music() <= 32`, `ec_audio_count() <= 40`); the native count 41 becomes 47 with the six names in its set; the device probe's "40 calls queue 32" kept | M1 |
+| `console/tests/music/*.ember` | the fixture carts of 5.3 (22 tune carts, ragged texts, lifecycle carts) | M1 |
+| `console/tests/console_abi_test.cjs` (and whatever lists the exports) | `_ec_audio_music` present on both modules; its two per-tick `> 32` loops retargeted as in 2.3 | M1 |
+| `console/tests/music_bench.cjs` | new: the local time bench of 2.5 (cases a-e); not run by `check_console_web.sh` | M1 (G1, G2 add the games' own music) |
+| `web/console/ember_console.js`, `web/console/ember_console_js.js`, the module stamp | rebuilt once with `tools/build_console_web.sh` and `--fallback` | M1 (again at G1, G2 when a cart changes) |
+| `web/console/editor.js` NATIVES table, `web/console/ide_lex.js` NATIVES set | the six natives, as the display build added its two: `['music', 'music(tune: u8[]) -> i64', 'play a tune text; 1 = playing, 0 = rejected (see Music)']`, `['music_stop', 'music_stop()', 'stop and forget the tune']`, `['music_pause', 'music_pause(on: i64)', 'freeze (1) or resume (0) the music']`, `['music_volume', 'music_volume(v: i64)', 'music loudness 0..15; effects unchanged']`, `['music_duck', 'music_duck(ms: i64)', 'rest the arpeggio and drums for ms']`, `['music_pos', 'music_pos() -> i64', 'the step played last, or -1']` | M1 |
+| `web/console/dev/mock_console.js` | `_ec_audio_music` returning `_ec_audio_count()` | M1 |
+| `console/tests/ide_logic_test.cjs` | one special call `music("tune a\nchords 0");` in the natives coverage (a plain string; a raw string would keep `\n` literally) | M1 |
+| the cheat line in `docs/guide/40-console/00-ember-pocket.md` "### Sound" and the "Notes per tick" row | the six natives; "32 + 8 for music" | M1 |
+| `web/console/ide_docs_data.js` | regenerated with `node tools/embed_console_docs.cjs` after every guide edit (never by hand) | M1, M5 |
+| `web/console/music_kit.js` | wave 0 file with the 2.6 v2 edits | M2 |
+| `console/tests/music_kit_test.cjs`, `console/tests/music_model.cjs` | wave 0 test with the 5.1/5.2 v2 sections; the lifecycle model | M2 |
+| `console/tests/audio_test.cjs`, `console/tests/fake_audio.cjs` | new (5.4) | M3 |
+| `web/console/ide_music.js` | wave 0 file with the 2.6/2.8 UI edits | M4 |
+| `console/tests/music_ui_test.cjs`, `console/tests/music_fake_dom.cjs` | wave 0 tests. The three hook sections (`lazy_load_race`, `run_pause_with_the_panel`, the cart switch of `review_fixes`) load the `installMusicHook` block cut from `app.js` by its two marker lines (2.7) instead of `dev/host_hook.js`; `source_hygiene` reads that block, the fenced Music panel block of `console.css` (2.11; the test slices between the two fence comments and fails if either is missing) instead of `ide_music.css`, and `music_fake_dom.cjs`, and drops wave 0's `dev/index.html`; a new case: New seed, then each preset, gives the 2.10 `eventsFnv`. The fake DOM is renamed so it cannot collide with the sprite editor's | M4 |
+| `web/console/index.html` | the 2.11 panel markup | M4 |
+| `web/console/app.js` | the 2.7 hook block between its markers, its wiring after `editor` is created, the Run/Pause line and the `coldLoadCart` call (M4); `QS`, `play(recs, frame)` behind `even=1` (M6); the music tag, `mfirst=1` and the Music switch with its `savePrefs` field (M7) | M4, M6, M7 |
+| `web/console/console.css` | the `.mk-*` rules (wave 0's `ide_music.css`, inlined) | M4 |
+| `web/console/audio.js` | option A (M6) and option B (M7), each behind its switch | M6, M7 |
+| `web/console/README.md` | the lazy files, one line on the Music panel (M4); the `even=1` and `mfirst=1` switches (M6, M7); the `music` pref (M7) | M4, M6, M7 |
+| `tools/check_console_web.sh` | one gate line per new test (M2, M3, M4), each printing its elapsed seconds; no line fails on time | M2-M4 |
+| `tools/page_check/music_check.mjs` | the real-page checks of 5.5 (headless Chrome over CDP); the option runs (M6, M7); the `--games` mode (G1) | M4, M6, M7, G1 |
+| `docs/guide/40-console/00-ember-pocket.md` | "### Music" (4.5) | M5 |
+| `docs/planning/plan_MUSIC_KIT.md` | this text (M0), section 11 (M5, G3) | M0, M5, G3 |
+| `docs/planning/plan_RETRO_CONSOLE.md`, `docs/planning/plan_CART2_LIFESIM.md` | the 2.12 deltas, in the commit that makes each true | M1, M4-M7, G2 |
 
-**Nobody touches** (under this plan): `src/`, `console/core/*`, `console/tools/*`, `CMakeLists.txt`, the
-generated modules `web/console/ember_console*.js`, `web/console/audio.js`, `web/console/render.js`,
-`web/console/editor.js` (except the one comment line of section 6, rule 3), the
-`ide_lex/history/sym/assist/nav/find/md.js` parts, the sprite plan's `ide_sprite*.js`, every cart in `console/carts/`,
-`console/tests/golden.txt`, `.github/workflows/*`. If MK finds it needs one of these, it stops and reports.
+**Nobody touches** (under this plan): `src/` (the interpreter), `web/console/render.js`, `display*.js`,
+`web/console/editor.js` beyond its NATIVES rows, the `ide_history/sym/assist/nav/find/md.js` parts, the sprite plan's files, the
+shipped carts (until G1 and G2), `console/tests/golden.txt` (until G1 and G2), `.github/workflows/*`. A worker
+that finds it needs one of these stops and reports.
 
 ---
 
 ## 4. Work spec
 
-### 4.1 Sequence
+### 4.1 Sequence [rewritten]
 
-- **MK0 (wave 0, now, scratch only, `W/mk_work`)**: write `music_kit.js` and `music_kit_test.cjs` there. Start
-  from the twin in `W/planner_rev/twin_rev.mjs` (the 2.3 and 2.6 twin semantics) and the generator in
-  `W/compose.mjs`, rewritten to the 2.6 API and the 2.9 rules (2.9 holds every table; scratch is only a
-  convenience). Run the tests against **copies** of the committed modules (`cp` them into `W/mk_work/`; never
-  write in `web/`). Tune the 2.9 tables by measurement: onset counts per mood, pitch ranges, voice maxima.
-  Every value MK0 changes is listed in its report, and I copies it into 2.9 at integration, so this plan stays
-  the record. Write the goldens. Optionally make listening renders with a scratch renderer such as
-  `W/render_wav.mjs` and offer them to the user. They are review aids in scratch only and are never
-  committed. Build and test `ide_music.js` against a copy of the page in `W/mk_work/page/` (served by
-  `python3 -m http.server` from there, outside the repo).
-- **MK1 (wave 1, after CART2 integration has landed and the sprite-editor order is settled, section 6)**: first
-  write a manifest of the paths MK may touch, which git does not track yet:
-  `find web/console console tools docs/guide/40-console -type f -not -path '*/build*' -print0 | xargs -0 shasum -a 256 | sort -k2 > W/mk_work/manifest_before.txt`
-  (from `REPO/`), plus `git diff --stat > W/mk_work/gitdiff_before.txt` for the tracked files. Then copy the
-  two JS files and the test into the repo, make the `index.html`, `app.js`, `console.css`, `README.md` and
-  `check_console_web.sh` edits of section 3, and run `bash tools/check_console_web.sh .`.
-- **MK2**: write the guide subsection (4.5), then `node tools/embed_console_docs.cjs` and `--check`.
-- **MK3**: browser checks (5.5), then report. Integration (section 6) re-runs the gates and publishes the
-  page.
+Commits, each small and local, each with its gates (4.6, `plan_PHASE2.md`):
 
-### 4.2 The tool UI
+- **M0** (docs only): this plan replaces `docs/planning/plan_MUSIC_KIT.md`.
+- **M1, the core commit** (CW): the core diff re-cut on the landed display build (the prototype diff applies to
+  pre-display HEAD; renumber the natives 42-47; drop the measurement code), `music_pause`, the ring, the ghost
+  rule, byte-safe chord echoes, the export, `console_run --audio`, `sec_music` and its fixtures, the ABI test,
+  the NATIVES lists of `editor.js` and `ide_lex.js`, the `ide_logic_test` special call, the mock, the guide's
+  natives rows and "Notes per tick" row, the docs embed, the RC deltas of M1, the retargeted audio asserts and the
+  native count 47 (2.3), `music_bench.cjs` with its first measurement and the limits it pins into 2.5, and both
+  modules with the stamp, all in one commit (as the display build did). CW prepares the core part in a separate
+  worktree while the sprite editor lands; it lands at a hand-over of the shared page files (section 6).
+- **M2** (MW): `music_kit.js` v2 (with `seed: 1` in every preset) and `music_kit_test.cjs` v2 (5.1, 5.2) with
+  `music_model.cjs`, plus the gate line. Lands right after M1 (it tests the new modules).
+- **M3** (MW): `audio_test.cjs` and `fake_audio.cjs` (5.4, with the pinned clock and bounded memory), passing on
+  the unchanged `audio.js`, plus the gate line. It must land before any `audio.js` edit.
+- **M4** (PW): the Music panel: `ide_music.js` (the preset handler resets the seed), the CSS, the markup, the
+  app.js hook block and its wiring (2.7), `music_ui_test.cjs` (running the hook block cut from `app.js`) and
+  `music_fake_dom.cjs`, the README lines, `tools/page_check/music_check.mjs`, the RC/CART2 deltas of M4.
+- **M5** (PW): the guide's "### Music" (4.5), the embed, section 11 of this plan.
+- **M6** (PW): option A behind `?even=1`, off. **M7** (PW): option B and the Music switch behind `?mfirst=1`, off.
+  Both are A/B'd by the user (10).
+
+### 4.2 The tool UI [revised]
 
 Top to bottom inside `#musicBody` (desktop; on phones every row stacks and wraps):
 
@@ -998,10 +1254,11 @@ Top to bottom inside `#musicBody` (desktop; on phones every row stacks and wraps
    - Key, Mode, Tempo, Lead wave and Lead volume call `revoice` (no regeneration; the notes stay).
    - Mood, Bars, Seed, Drums, Arpeggio and Preset call `generate`.
 2. **Transport row**: **Play/Stop**, **Generate** (New seed + generate), **Insert into code** (or **Update in
-   code** when the tune came from a block that still exists), **Copy**, **Fit voices**, and a status line: `Voices:
+   code** when the tune came from a block that still exists), **Copy**, **Fit voices**, the checkbox **Start it when the game starts** (2.8 case 2; on by
+   default), and a status line: `Voices:
    4 of 5` (it goes amber above 5), the bpm and the loop length in seconds. The note area shows "Sound is
-   off..." or "Tap to enable sound" (4.3), the last Insert result ("Inserted tune_town, the player and a call
-   in tick(). Ctrl+Z undoes it.") and, when Fit voices stops early, its "Could not fit" message (2.6).
+   off..." or "Tap to enable sound" (4.3), the last Insert result (the 2.8 case message, then "Ctrl+Z undoes
+   it.") and, when Fit voices stops early, its "Could not fit" message (2.6).
 3. **Roll** (canvas, horizontally scrollable): 15 lead rows (degrees 0..14, labelled with the note names of the
    current key and mode, tonic rows shaded), then one row each for bass, arpeggio, kick, snare and hat. Bar
    lines, a play cursor while auditioning, and the chord of each bar above it (a Roman numeral, upper case for
@@ -1011,9 +1268,13 @@ Top to bottom inside `#musicBody` (desktop; on phones every row stacks and wraps
    exactly as in code, a **Re-roll** button and a **Mute** checkbox (mutes apply to the audition only and are
    never written into code). Invalid characters set `aria-invalid` and show a one-line message
    ("Lead, bar 2 step 7: 'x' is not a degree (use 0-9, a-e, . or -)").
-5. **Tunes in this cart**: the 2.8 list with Open buttons, warnings and, when relevant, **Upgrade player**.
+5. **Tunes in this cart**: the 2.8 list with Open buttons and warnings.
 
-### 4.3 Audition
+v2 edits to 4.2, applied above: the **Upgrade player** button is gone; the transport row gains the checkbox
+**Start it when the game starts** (on by default; 2.8 case 2); the Insert note shows the message of the 2.8 case
+that ran.
+
+### 4.3 Audition [kept]
 
 - The twin (`createPlayer`) steps once per 60 Hz tick on a `requestAnimationFrame` accumulator: `TICK_MS =
   1000/60`, at most 4 ticks per frame, the extra time dropped (the RC 4.B.7 rule). Each tick's events (lanes not
@@ -1027,7 +1288,7 @@ Top to bottom inside `#musicBody` (desktop; on phones every row stacks and wraps
   unmutes or creates an AudioContext itself.
 - The loop restarts at step 0 when it ends; Play always starts at step 0 (v1).
 
-### 4.4 Manual edits
+### 4.4 Manual edits [kept]
 
 - **Roll**: every click, tap or Enter/Space/Delete key calls `EP.Music.editCell(tune, cell, tool)` (2.6) with
   the current roll tool (Delete and Backspace always use `'erase'`). The pinned result, where `c` is the
@@ -1054,91 +1315,89 @@ Top to bottom inside `#musicBody` (desktop; on phones every row stacks and wraps
   change above, Generate, Re-roll, Fit voices and a settings change push one snapshot. The code editor's undo
   covers each Insert as one step.
 
-### 4.5 Docs (`docs/guide/40-console/00-ember-pocket.md`)
+### 4.5 Docs (`docs/guide/40-console/00-ember-pocket.md`) [rewritten]
 
-The paragraph in "## 7. Sound" that starts "To play a tune, keep a sequencer in globals" is replaced by a
-subsection **"### Background music"** (no renumbering of later sections). It covers:
+M1 adds the six natives to the "### Sound" cheat lines and changes the "Notes per tick | 32" row to "32, plus 8
+for the music". M5 replaces the paragraph in "## 7. Sound" that starts "To play a tune, keep a sequencer in
+globals" with a subsection **"### Music"** (no renumbering of later sections):
 
-1. A three-step quick start: open **Music**, pick a preset, press **Insert into code**.
-2. The one-line integration and the 2.4 table and rules, in plain words (voices, `voice()` before your own
-   `tone`, switching, pausing, jingles).
-3. The 2.2 row characters as a table, with the `town` example (called a format example, as in 2.2), and how to
-   edit a row by hand. Rows must keep their length; a broken row plays rests instead of crashing.
-4. Costs in units and bytes (2.5), and that no audio files are involved.
+1. Quick start: open **Music**, pick a preset, press **Insert into code**. For a cart's first tune the music
+   starts with the game (`@entry`) and after every edit (`@on_reload`).
+2. The 2.4 table and the 8 rules in plain words: one tune at a time, your sounds unchanged, voices, jingles
+   (`music_duck`, `music_pause`, `music_volume`; a duck only acts on a playing tune), cost (call where the scene
+   starts, not every frame).
+3. **Live editing**: "Put `tune_x();` in `@on_reload` too, or press Reset, to hear edited rows. Delete a tune's
+   block and its calls, and the music stops at the next hot swap."
+4. The tune text: the header words and the row characters as tables, with the Hearth block as the example, and
+   what a rejected text logs.
+5. No audio files are involved; tunes are text in the cart.
 
-It contains no console brand names (1.3). Then regenerate `ide_docs_data.js`.
+It contains no console brand names (1.3). Then regenerate `ide_docs_data.js` and run `--check`.
 
-### 4.6 Done when (MK)
+### 4.6 Done when (per commit) [rewritten]
 
-- [ ] `node console/tests/music_kit_test.cjs "$PWD" "$PWD/web/console/ember_console.js" "$PWD/web/console/ember_console_js.js"`
-      prints `music_kit_test: PASS`, with every 5.1 and 5.2 section listed and the timing lines.
-- [ ] `bash tools/check_console_web.sh .` exits 0 (CART2's gates, the module checks and the new line).
-- [ ] The published runner `$SCRATCH/cart2/tools/console_run` (5.3) on a
-      cart built from each preset's output plus the player prints `load rc=0` and no records, and the swap run
-      of 5.3 prints no `TRAP`.
-- [ ] The 2.5 ms rows hold on copies of both committed modules (means and p99, warm minimum of 3 runs; re-run
-      once on a quiet machine before failing; the worst single tick is reported, not gated).
-- [ ] The ASCII check (RC 4.B.13 `tr` loop) passes on both new JS files, the test and the guide.
-- [ ] `grep -nE 'innerHTML|insertAdjacentHTML|outerHTML *=|document\.write|eval\(|new Function|alert\(|confirm\(|prompt\(|window\.open\(' web/console/music_kit.js web/console/ide_music.js`
-      prints nothing.
-- [ ] The originality grep (1.3) on the new files, the guide subsection and the panel markup prints nothing. The
-      grep pattern lives only in MK's task prompt, so no brand name is written into a repo script. The
-      private-name check of CART2 1.4 is run by hand with the name from the task prompt.
-- [ ] Every 5.5 browser check passes, or is reported as **deferred to integration** if no browser tool was
-      available.
-- [ ] The changed-file list equals section 3. `git status` cannot show it (`web/console/`, `console/`, `tools/`
-      and `docs/guide/40-console/` are untracked, so it prints whole `??` directories). After MK1 and MK2, MK
-      re-runs the 4.1 manifest command into `W/mk_work/manifest_after.txt` and
-      `diff W/mk_work/manifest_before.txt W/mk_work/manifest_after.txt` lists exactly the section 3 files MK
-      created or changed (new files appear as added lines). MK changes no tracked file, so any change in
-      `git diff --stat` against `W/mk_work/gitdiff_before.txt` belongs to another worker. Any such file, or
-      any manifest line outside section 3, is named in MK's report with the reason.
+Every commit (all of `plan_PHASE2.md`'s common gates):
+
+- [ ] `cmake --build build --target console_headless_test console_run && ./build/console_headless_test --repo .`
+      passes (M1 and every later commit that touches the core or a cart).
+- [ ] When the core or a cart changed: `tools/build_console_web.sh` and `tools/build_console_web.sh --fallback`
+      succeed (each runs the headless test on its module) and the module stamp matches.
+- [ ] `bash tools/check_console_web.sh .` exits 0 under node 26.5.0 **and** node 20.18.1 (each by PATH prefix,
+      `PATH="$HOME/.nvm/versions/node/v20.18.1/bin:$PATH"`).
+- [ ] `node tools/embed_console_docs.cjs --check` passes.
+- [ ] The ASCII check, the forbidden-API grep on the new page files, the originality grep and the private-name
+      check (by hand, the pattern from the task prompt only) print nothing.
+- [ ] `git status` shows only the commit's files (section 3); the commit is local; pushing asks the user.
+
+Per commit:
+
+- [ ] **M1**: `sec_music` passes in all three builds; `grep -nE 'clock_gettime|g_music_ns|music_ns|<time.h>'
+      console/core` prints nothing; the device probe still queues 32 of 40 calls; `console_run` without
+      `--audio` prints byte-identical output on the shipped carts; `ec_stat(14) == 0` asserts pass; the
+      retargeted audio asserts and the native count 47 pass; `music_bench.cjs` ran on both modules under node
+      26.5.0 and 20.18.1 (cases a-e of 2.5), its numbers are in the commit message, and the limits it pins are
+      written into 2.5.
+- [ ] **M2**: `music_kit_test: PASS` on both modules, with `player_identity`, `parse_text`, `lifecycle_model`,
+      `module_equal`, `budget` (exact rows only; its time lines print, and never fail) and `shipped_carts`
+      listed; the 16 re-frozen `printFnv` written into 5.1; the line's elapsed seconds on node 20 in the commit
+      message.
+- [ ] **M3**: `audio_test: PASS` on the unchanged `audio.js`, in node's default heap (no `--max-old-space-size`);
+      its harness check reproduces probe F's music-alone steal counts (18, 18 and 0 at 1, 2 and 4 ticks per
+      drain over the 22 tunes).
+- [ ] **M4**: `music_ui_test: PASS` (with the hook block cut from `app.js`); `node tools/page_check/music_check.mjs`
+      passes on both modules (the main module, then the same page with `#js`); the display build's
+      `page_check.mjs` still passes.
+- [ ] **M6, M7**: `audio_test: PASS` with the option off (logs identical to M3's) and its own sections with the
+      option on; `music_check.mjs` passes on both modules with the option off and with `?even=1` (M6) or
+      `?mfirst=1` (M7), and M7 also with `?even=1&mfirst=1`.
 
 ---
 
-## 5. Test plan
+## 5. Test plan [rewritten]
 
-### 5.1 `console/tests/music_kit_test.cjs <REPO> [module.js ...]`: pure sections (no module needed)
+### 5.1 `console/tests/music_kit_test.cjs <REPO> [module.js ...]`: pure sections
 
-It loads `web/console/ide_lex.js`, `web/console/ide_sym.js` and `web/console/music_kit.js`, in that order, with
-node `vm` into a fake `window`. Every section prints `ok <name>` or `FAIL <name>: <detail>`, and the last line
-is `music_kit_test: PASS` or `FAIL` (exit 1). Sections are named, and other parts of this plan cite them by name.
+As wave 0 (it loads `ide_lex.js`, `ide_sym.js`, `music_kit.js` and, from M2, `music_model.cjs` with node `vm`;
+every section prints `ok <name>` or `FAIL <name>: <detail>`; the last line is `music_kit_test: PASS` or `FAIL`,
+exit 1). Wave 0's sections and their v2 changes:
 
-1. **`player_text`**: `EP.Music.PLAYER` is 4,442 bytes and 125 lines, ASCII, ends with LF, and its FNV-1a 32 is
-   `0xa7e7be71` (the hash of `W/review/player_tw.ember`, which is the 2.3 text byte for byte).
-2. **`determinism`**: `generate(p)` twice gives identical `print()`; the 16 golden sets below match their two
-   FNV values; the generator never calls `Math.random` (temporarily replace it with a throwing function). The
-   event-stream FNV is the FNV-1a 32 of the text `t,wave,f0,f1,ms,vol\n` for every event of
-   `simulate(tune, 3600)`, in order.
+| Section | v2 |
+|---|---|
+| `player_text` | replaced by **`player_identity`**: the `createPlayer` source span (2.6) is 5,222 bytes, 128 lines, FNV-1a 32 `0x14cf697f` |
+| `format_example` | the 2.2 Hearth block, printed from the Hearth preset, equals the fenced text of 2.2 byte for byte |
+| `determinism` | unchanged; `eventsFnv` must equal the table below; `printFnv` is the v2 value |
+| `format` | `parse(print(t))` and `parseText(printText(t))` round trips for the goldens, 200 random sets and the worst case (24-character name, seed 999999, rolls 999, key A#, `minor_pentatonic`, triangle 15, tps 16, 8 bars); every 8-bar block <= 1,000 bytes |
+| `music_rules`, `edits`, `fit_voices`, `reroll_revoice`, `presets`, `timing_generate` | unchanged (v1 text below for the first three); `presets` also checks that every `PRESETS` entry has `seed: 1` and that `generate(presetParams(i))`, with no extra fields, gives the 2.10 hashes |
+| `parse_rejects` | block-level errors: missing end marker; the name in the text differs from the marker; two `music(` calls; a body that is not one call; a non-raw string |
+| **`parse_text`** (new) | the 38 ragged texts of 5.3 and one text per template: `parseText` returns exactly the line the core logs (without `music: `), including both byte forms (`'x'` and `byte 0xHH`) for `chords` and for each lane; accepts exactly what the core accepts (CRLF, tabs, blank lines, any header word order, a repeated header word) |
+| `validate_numbers` | the name in place of the id; the rest as wave 0 |
+| `insert` | v2's cases, as exact before/after strings: an empty cart (case 2 creates both hooks); `@entry` and `@on_reload` present, multi-line and one-line bodies; only `@entry` present (creates `reload_music`); `start_music` already taken (gets `start_music2`); a cart that calls `music_stop()` or a `tune_*` function (case 3 with its message); a namespaced hook (case 3); the box unticked (case 3 at the caret anchor); the caret in a function, a comment, a sprite raw string and a namespace; update (only the block changes); a name taken by another block, by `fn tune_town` outside a block and by a later `global tune_town` (refused), `namespace a { fn tune_town() {} }` (not a collision); markers in a comment and in a raw string (not blocks); HOMEFIRE itself (case 2 on a cart of its size, with its own hooks). For case 2 the test asserts one contiguous range |
+| `injection` | names `a"b`, `x(); evil`, `Town`, 25 characters, and rows containing `"`, `\`, a newline, `"""` or `/*` are refused by `print` and `printText`; `planInsert` returns `ok: false` |
+| `ui_load`, `source_hygiene` | unchanged (v1 text of `ui_load` below; hygiene also bans the strings `PLAYER` and `mu_wait`) |
+| **`lifecycle_model`** (new) | the model (2.6) on the scripted lifecycle of `DNS/life` (same name, edited rows, another name, stop, pause, a duck called while paused, a duck running when a pause starts, a duck called while stopped and then a new tune, a duck spanning a switch to another name, a stop during a duck then the same name, volume, `music_pos`) gives the stream hashes the core gives in `sec_music` 4 (5.3), copied into the test as literals |
 
-   **Golden sets** (pinned; built and coverage-checked by `W/planner_rev/golden.py`). Every set has `rolls`
-   `0.0.0.0.0` and the mood's lead wave and volume (`MW`, `MV`, 2.9). Tense sets with the arpeggio on still get
-   none (2.9). MK0 fills the two hash columns once and they then freeze (`GEN` rule, 2.9):
+v1's text of four sections that v2 keeps unchanged (the numbers are v1's item numbers):
 
-   | # | name (id) | mood | key | mode | bars | seed | tps | drums | arp | `print` FNV | events FNV |
-   |---|---|---|---|---|---|---|---|---|---|---|---|
-   | 1 | `g01` (1) | calm | F (5) | major pentatonic (6) | 4 | 1 | 10 | off | on | MK0 | MK0 |
-   | 2 | `g02` (2) | calm | C (0) | ionian (0) | 1 | 42 | 5 | on | on | MK0 | MK0 |
-   | 3 | `g03` (3) | calm | A (9) | minor pentatonic (7) | 8 | 777 | 10 | on | off | MK0 | MK0 |
-   | 4 | `g04` (4) | calm | D (2) | lydian (3) | 2 | 123456 | 16 | off | off | MK0 | MK0 |
-   | 5 | `g05` (5) | tense | E (4) | phrygian (2) | 4 | 777 | 7 | on | off | MK0 | MK0 |
-   | 6 | `g06` (6) | tense | A (9) | aeolian (5) | 8 | 31337 | 7 | on | on | MK0 | MK0 |
-   | 7 | `g07` (7) | tense | C# (1) | dorian (1) | 1 | 9 | 16 | off | on | MK0 | MK0 |
-   | 8 | `g08` (8) | tense | B (11) | mixolydian (4) | 2 | 2024 | 7 | on | off | MK0 | MK0 |
-   | 9 | `g09` (9) | upbeat | G (7) | mixolydian (4) | 4 | 5 | 6 | on | on | MK0 | MK0 |
-   | 10 | `g10` (10) | upbeat | C (0) | ionian (0) | 8 | 64 | 6 | on | on | MK0 | MK0 |
-   | 11 | `g11` (11) | upbeat | F# (6) | major pentatonic (6) | 2 | 999999 | 5 | off | on | MK0 | MK0 |
-   | 12 | `g12` (12) | upbeat | D# (3) | aeolian (5) | 1 | 0 | 6 | on | off | MK0 | MK0 |
-   | 13 | `g13` (13) | wistful | D (2) | dorian (1) | 4 | 11 | 10 | on | on | MK0 | MK0 |
-   | 14 | `g14` (14) | wistful | A (9) | aeolian (5) | 8 | 808 | 10 | off | on | MK0 | MK0 |
-   | 15 | `g15` (15) | wistful | G# (8) | minor pentatonic (7) | 2 | 3 | 10 | on | off | MK0 | MK0 |
-   | 16 | `g16` (16) | wistful | E (4) | phrygian (2) | 1 | 65535 | 10 | off | off | MK0 | MK0 |
-
-3. **`format`**: for every golden tune, 200 random parameter sets (seeded loop) and one worst-case tune (a
-   24-character name, id 999, seed 999999, roll counters 999, key A#, major pentatonic, lead triangle volume
-   15, `tps` 16, 8 bars): `validate` is empty, every row is `bars * 17 - 1` long with `|` at 16, 33, ...,
-   `parse(print(t)).tune` deep-equals `t`, the re-print is identical, and every 8-bar `print()` is at most
-   1,100 bytes (2.5).
 4. **`music_rules`**, on the golden and random tunes: lead pitch classes are in the mode's melody mask;
    strong-beat lead onsets are chord tones of their bar (unless no chord tone is in the mask within +-3),
    **except the loop's last onset**, where the cadence rule wins; bass pitch classes are in the parent scale;
@@ -1146,38 +1405,7 @@ is `music_kit_test: PASS` or `FAIL` (exit 1). Sections are named, and other part
    (steps = `bars * 16`) is in 8..48 for every tune and at least 10 for calm tunes of 2 bars or more (the 2.9
    templates give 8..16 for calm, 20..24 tense, 32..40 upbeat and 12..20 wistful; MK0 adjusts these limits
    with the tables if it retunes them); `voices(simulate(t, 2 loops)).max <= 5`; at most 6 events per tick.
-5. **`parse_rejects`**: a table of broken blocks gives a non-null error with the right line: missing end
-   marker; extra or missing argument; a name with a capital, a dash or a quote; a row containing `"`; `\n` in
-   a row; non-integer key; a different function name than the marker. Rows with wrong lengths or bad
-   characters parse but `validate` flags them, and so does an integer such as `-1` (it parses).
-6. **`validate_numbers`**: each of id 0 and 1000, `tps` 1 and 31, key -1 and 12, mode 8, lead wave -1 and 4,
-   lead volume 0 and 16 gives exactly one error with the right `lane`; lead wave 0..3 and volume 1..15 give
-   none.
-7. **`insert`**: `planInsert` expected-output cases, as exact before/after strings in the test:
-   - an empty cart;
-   - a cart with only `@on_tick` (the call is added and the tune and player go after it), and the same with a
-     one-line body `fn tick() { cls(1); }`;
-   - an `@on_tick` that already calls `tune_old();` at depth 1 (replaced, and `msg` names `tune_old();`); one
-     that calls a tune only inside an `if` (body untouched, with the message); one that calls two tunes
-     (untouched, with the message);
-   - the caret inside a function, inside a `/* */` comment and inside a sprite raw string (case 3 anchor);
-   - the caret inside `namespace foo { fn a() {} }` (the anchor is before the namespace and the inserted text
-     is outside it); a cart whose only `@on_tick` is inside a namespace (case 3, with the "Add tune_town();"
-     message);
-   - an update of an existing block (only that block changes);
-   - an existing v1 player (not duplicated) and a fake `v0` player (Upgrade path, a separate result);
-   - collisions: a user `fn music_sfx`, a user `global mu_s`, an existing `fn tune_town` outside a block, and
-     a user `global tune_town: i64 = 0;` placed after the block's own `fn tune_town` (refused, although
-     `sym.byName` holds only the first); `namespace a { fn tune_town() {} }` is **not** a collision;
-   - a damaged player (begin without end);
-   - markers that do not count (2.6 marker rule): a whole `// @tune x begin` ... `// @tune x end` pair inside
-     a `/* */` comment and inside a sprite raw string (`findBlocks` lists neither), and a player begin marker
-     inside a block comment (`findPlayer` finds nothing, so the player is inserted).
 
-   For each case, the applied result is `src.slice(0, at) + ins + src.slice(at + del.length)`, and that result
-   equals the expected text.
-8. **`injection`**: names `a"b`, `x(); evil`, `Town`, a 25-character name, and rows containing `"`, `\`, `\n` or
-   `/*` are refused by `print` (it throws), and `planInsert` returns `ok: false`.
 9. **`edits`**: `editCell` for every row and tool of the 4.4 table, starting from `.`, `-`, a digit and a junk
    character, against expected strings; five `'note'` clicks on a bass cell starting at `-` and on an
    arpeggio cell starting at `.` return to the start; two drum toggles restore the row; steps 15 and 16 edit
@@ -1194,248 +1422,383 @@ is `music_kit_test: PASS` or `FAIL` (exit 1). Sections are named, and other part
 11. **`ui_load`**: `vm`-load `web/console/ide_music.js` into a context whose `window` holds only `EP` (with
     `EP.Music`) and which has no `document`: loading throws nothing, defines `EP.MusicUI.mount`, and adds no
     other key to `window` or `window.EP` (key lists compared before and after).
-12. **Timing lines** (information): generate+print ms per tune, average and worst.
+
+**Golden sets.** The parameter table is v1's (block names `g01`..`g16`; every set has rolls `0.0.0.0.0` and the
+mood's lead wave and volume, 2.9; mode labels as in v1):
+
+| # | name | mood | key | mode | bars | seed | tps | drums | arp |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | `g01` | calm | F (5) | major pentatonic (6) | 4 | 1 | 10 | off | on |
+| 2 | `g02` | calm | C (0) | ionian (0) | 1 | 42 | 5 | on | on |
+| 3 | `g03` | calm | A (9) | minor pentatonic (7) | 8 | 777 | 10 | on | off |
+| 4 | `g04` | calm | D (2) | lydian (3) | 2 | 123456 | 16 | off | off |
+| 5 | `g05` | tense | E (4) | phrygian (2) | 4 | 777 | 7 | on | off |
+| 6 | `g06` | tense | A (9) | aeolian (5) | 8 | 31337 | 7 | on | on |
+| 7 | `g07` | tense | C# (1) | dorian (1) | 1 | 9 | 16 | off | on |
+| 8 | `g08` | tense | B (11) | mixolydian (4) | 2 | 2024 | 7 | on | off |
+| 9 | `g09` | upbeat | G (7) | mixolydian (4) | 4 | 5 | 6 | on | on |
+| 10 | `g10` | upbeat | C (0) | ionian (0) | 8 | 64 | 6 | on | on |
+| 11 | `g11` | upbeat | F# (6) | major pentatonic (6) | 2 | 999999 | 5 | off | on |
+| 12 | `g12` | upbeat | D# (3) | aeolian (5) | 1 | 0 | 6 | on | off |
+| 13 | `g13` | wistful | D (2) | dorian (1) | 4 | 11 | 10 | on | on |
+| 14 | `g14` | wistful | A (9) | aeolian (5) | 8 | 808 | 10 | off | on |
+| 15 | `g15` | wistful | G# (8) | minor pentatonic (7) | 2 | 3 | 10 | on | off |
+| 16 | `g16` | wistful | E (4) | phrygian (2) | 1 | 65535 | 10 | off | off |
+
+| # | `eventsFnv` (frozen in wave 0; unchanged) | `printFnv` v2 (design measurement; confirm and freeze at M2) |
+|---|---|---|
+| g01 | `2fb99783` | `4b02a6d3` |
+| g02 | `f4206566` | `d025f339` |
+| g03 | `56214cf7` | `a068eeab` |
+| g04 | `1f962eb6` | `6b3f3adf` |
+| g05 | `6b1532d5` | `ee87960d` |
+| g06 | `e5bb8d25` | `955e197b` |
+| g07 | `1401740c` | `e5669b05` |
+| g08 | `16460a29` | `058f1356` |
+| g09 | `aaf93ed9` | `ee20adb3` |
+| g10 | `da1fa944` | `ce8dc8df` |
+| g11 | `8d0ab2c7` | `06c4db8d` |
+| g12 | `69b5c837` | `1210e5b8` |
+| g13 | `088a0922` | `de524cf1` |
+| g14 | `52407849` | `1a0b7eaf` |
+| g15 | `7de0fa86` | `d1714299` |
+| g16 | `ba4afff3` | `95d80029` |
+
+`eventsFnv` is the FNV-1a 32 of `t,wave,f0,f1,ms,vol\n` for every event of `simulate(tune, 3600)`; it is the
+contract between the generator, the twin and the core. If M2 measures a different `printFnv`, M2 writes the
+measured value here and says so in its commit message; an `eventsFnv` change is a failure, never a re-freeze.
 
 ### 5.2 Module sections (run once per module argument)
 
-13. **`twin_equal`**: the `W/planner_rev/twin_rev.mjs` scheme, made permanent. One cart holds the player, the
-    16 golden tunes (ids 1..16) and the four probe tunes below (ids 17..20), copied into the test as literals.
-    A and B are the measured-table tunes; C is malformed (short rows, junk characters, chord `0x9`, key 15,
-    mode 9, `tps` 1, **lead wave 7 and volume 40**); D has **lead wave -1** and a `\n` escape inside every row
-    and the chord string. The test writes D's cart text with its own escaper, since `print` refuses such rows,
-    and gives the twin the same rows with a real newline (byte 10) where the cart text has `\n`. The probes'
-    scratch ids were 1 to 4; only the ids differ here.
+| Section | Contract |
+|---|---|
+| **`module_equal`** (replaces `twin_equal`) | For the 22 pinned tunes (16 goldens and 6 presets), 200 random tunes (seeded) and 6 edge tunes (tps 2 and 30, silent and absent lanes, arpeggio rate 4 at tps 5, rests, 16-step holds across `\|`, CRLF and tab indentation): a cart that calls `music(text)` once in `@entry`, 1,200 ticks (3,600 for the 22), and the same with `music(text)` every tick. Every tick's records `[ec_audio_music(), ec_audio_count())` equal the lifecycle model's events, in order; the 22 equal their pinned `eventsFnv`; `ec_audio_music()` equals the cart's own record count. On the wasm2js module the random set is every fifth tune (40 of 200; 2.5 "Keeping the gate fast"); on the wasm EH module all 200 |
+| `budget` | exact rows (fail): units 0 per tick (a music-only cart against its muted copy), <= 6 music records per tick, `ec_audio_music() <= 32`, `ec_audio_count() <= 40`. Time rows (print only): cases a and b of 2.5 on this module, warm minimum of 3, one line each, `budget: <case> <module> <ms> ms per tick (limit <L>)`, plus `WARNING: ...` when over M1's limit. They never fail the test |
+| `hot_swap` | an 8-bar tune at step 100 hot-swapped to the same name cut to 2 bars: no trap, the step wraps; to a source with the block deleted: music records stop from the next tick (ghost rule); to a source that fails to compile: unchanged stream |
+| **`shipped_carts`** v2 | Three copies of each embedded cart (`ec_cart_*`), built in memory and loaded in the module only (never written to disk), each run 1,300 ticks with wave 0's scripted input (and, on the wasm EH module, also without input). **music**: before G1, the cart with Hearth inserted by `planInsert` case 2 (or 3); from G1 on, the shipped cart itself. **muted**: the music copy with every `music(r"""tune ` replaced by `music(r"""tunx ` (same length; the test asserts the count equals `findBlocks(src).length`). The parser rejects each muted text at line 1, so the muted copy makes the same native calls with the same charges (`len >> 3` is charged before parsing; measured, top table) and never plays: `music_duck`, `music_pause`, `music_stop` and `music_volume` then change nothing (2.3). **bare**: the music copy with every tune block, every `tune_<name>();` statement and every music-native call statement removed. Checks: load rc 0, no trap, and no diagnostics except, in the muted copy, one `music: line 1: the first line must start with 'tune <name>'` log line per tune text. Against **muted**, on every tick (and for `@entry`, `ec_stat(13)`): `ec_stat(1)` equal, the framebuffer FNV equal, the cart records `[0, ec_audio_music())` equal. Against **bare**, on every tick: the framebuffer FNV and the cart records equal (units differ only by the calls). The music records equal the lifecycle model's for the calls the cart made. The comparison is valid only if the cart never branches on `music()`'s return value or on `music_pos()`; the test fails if the cart's code tokens (`sym.toks`) hold `music_pos` or use `music(` other than as a statement inside a tune block |
 
-    ```
-    A  id 17  tps 7  key 9  mode 5  lead wave 3  volume 5   chords "0564"
-       lead  "7...7.9.b...b.9.|2...2...2.3.5...|8...8.a.a...a.8.|4...4...4.5.6..."
-       bass  "r..r..r.r..r..o.|r..r..r.r..r..o.|r..r..r.r..r..o.|r..r..r.r..r..o."
-       arp   "3...............|-...............|3...............|-..............."
-       drums "5005241410406040|5005241411406040|5005241410406040|5005241411406062"
-    B  id 18  tps 6  key 7  mode 6  lead wave 1  volume 6   chords "03450314"
-       lead  "4...2...0...----|4.5.4...2.......|0...1...2...4...|5.......4.......|4...2...0...----|4.5.4...2.......|7...5...4...2...|0..............."
-       bass  "r...f...o...f...|r...f...o...f...|r...f...o...f...|r...t...f...r...|r...f...o...f...|r...f...o...f...|r...f...o...f...|r.......r......."
-       arp   "2...............|................|2...............|-...............|2...............|................|2...............|-..............."
-       drums "1040204010402044|1040204010402044|1040204010402044|1040204010402266|1040204010402044|1040204010402044|1040204010402044|1040204010426677"
-    C  id 19  tps 1  key 15  mode 9  lead wave 7  volume 40  chords "0x9"
-       lead "0..1..2zz|3"   bass "rqfo"   arp "4"   drums "7777|8"
-    D  id 20  tps 3  key 2  mode 1  lead wave -1  volume 9  chords "04\n5"
-       lead "0.2.\n4...5.6.7.|8.."   bass "r.f.\no...|t"   arp "2\n3...|-"   drums "5.\n2.4.7|1"
-    ```
+### 5.3 Native checks: `sec_music` and `console_run --audio`
 
-    With `N` tunes (20), the `@on_tick` script plays each tune for 120 frames in turn and then B for 300 more,
-    so it runs `120 * N + 300` ticks (2,700). It calls `textscale` 1, 2, 3, 4 in turn every 600 frames (the
-    2.3 row-length rule at every scale), makes a second tune call in the same frame every 50 frames, calls
-    `music_sfx` twice (once with wave 9 and volume 20, which the natives clamp), and `music_volume` 6 / 0 / 15.
-    Read every record after each `ec_tick` through the ABI and compare it with the twin's events for the same
-    script: identical, in order. Zero traps.
-14. **`budget`**: for each golden tune, a cart with only `tune_x();` in `@on_tick`, 3,600 ticks: the 2.5 avg,
-    max and events gates; `@entry` units <= 10; and on every tick the records equal the events of
-    `simulate(tune, 3600)` for that tick, in order. 3,600 ticks cover at least two whole loops of every golden
-    tune (the longest loop is 8 bars at `tps` 10, 1,280 ticks), so later bars, chord changes, cadences and loop
-    wraps are all compared. The 2.5 timing lines (mean, p99 and worst ms per tick, warm minimum of 3 runs)
-    come from the golden tune with the highest average units.
-15. **`hot_swap`**: load an 8-bar tune, tick to step 100, hot-swap (keep-state load) to the same tune cut to 2
-    bars, tick 300 more: no trap and events continue. Swap again to a version with one row cut short in the
-    middle: no trap.
-16. **`shipped_carts`**: for each cart embedded in the module (`ec_cart_*`), run `planInsert` (case 2 when it has
-    one top-level `@on_tick`, else case 3) with the "Hearth" preset tune and `addCall` on. Load the result **in
-    the module only** (nothing is written to disk) with the test seed, next to a baseline run of the
-    unmodified cart. Both runs get 1,300 ticks with no input (two Hearth loops: 4 bars at `tps` 10 is 640
-    ticks). Expect load rc 0, no diagnostics and no trap. On every tick, the modified cart's records must
-    equal, as a multiset, the baseline's records plus the twin's events for that tick (`simulate(tune,
-    1300)`). The framebuffer FNV after each tick must equal the baseline's. This proves the reserved names do
-    not collide with LAST EMBER, HELLO or HOMEFIRE. It also proves the music changes neither the cart's own
-    sounds (rule 2 of 2.4, sticky voice) nor its picture or random sequence.
+**`sec_music`** (in `console/tests/console_headless_test.cpp`, fixtures in `console/tests/music/`):
 
-### 5.3 `console_run` checks (MK's done-when and integration; scratch carts only)
+1. The 22 tune carts, `music()` in `@entry` and per tick: the eventsFnv of each equals the pinned value.
+2. The ragged texts, each in its own cart (`r = music(text)` in `@entry`, `log` of `r`): the exact log line
+   below, `r == 0`, no records. And the accepted ones play.
+3. The ring: one bad text called every tick logs once; two alternating log 2 lines; five cycling log on every
+   call; a hot swap of the same source logs again once; a cold load logs again once.
+4. Lifecycle (`DNS/life`, made permanent): same source hot swap (stream unchanged, `@entry`-only and per-tick
+   calls); edited rows under the same name with no `@on_reload` call (the old rows keep playing); edited rows
+   with the call (the new rows from the current step); another name (restart); the ghost rule (block deleted:
+   stop before `@on_reload`; the name left in a comment: kept; a CR or tab between `tune` and the name: kept); a
+   failed compile (unchanged); cold load, `ec_reset`, FORCE_COLD (reset); a trap at tick 100 then `ec_resume`
+   (the step not advanced on the trap tick); volume 7; duck 900 (arpeggio and drums silent for 54 ticks);
+   `music_duck(16)` (nothing); stop and `music_pos`; pause: no records, `music_pos` frozen, `music()` of the
+   same name keeps the pause, another name clears it. The duck rules of 2.3: `music_duck(900)` while paused
+   stores nothing (after `music_pause(0)` the arpeggio and drums play at once); a duck running when the pause
+   starts freezes and finishes after `music_pause(0)`; `music_duck(900)` after `music_stop()`, then `music()`:
+   the new tune's arpeggio and drums play from its first step (the LAST EMBER thunder case); `music_stop()`
+   during a duck, then the same name: no duck; a duck spanning `music()` of another name keeps counting (the new
+   tune's lead and bass at once, its arpeggio and drums after the duck); the ghost rule during a duck clears it.
+   Each case's stream hash is copied into `lifecycle_model` (5.1).
+5. The queue: a cart that calls `tone` 40 times per tick queues 32, and the music's records follow at 32..37;
+   `ec_audio_count() <= 40`; `ec_audio_music()` is the cart's count; load and reset windows have
+   `ec_audio_music() == ec_audio_count()`.
+6. The sticky voice: a cart that sets `voice()` once and then calls `beep` gets identical records with and
+   without a tune.
+7. Units: LAST EMBER and HOMEFIRE avg and max units, frame FNV and `saves0` identical with and without a tune.
+8. The muted copy (5.2): a cart calling `music()` with an accepted text every tick and its copy with `tunx`
+   give identical `ec_stat(1)` on every tick and identical `ec_stat(13)` (the `@entry` units); the copy logs one
+   line and queues no music record.
+9. The retargeted asserts of 2.3: on both shipped carts with a tune inserted, every tick has
+   `ec_audio_music() <= 32` and `ec_audio_count() <= 40`; the natives are exactly 47.
 
-The runner is CART2's published CLI, `$SCRATCH/cart2/tools/console_run`
-(arm64), which receives the CART2 11.1 item 7 fixes. `W/console_run` is a private copy used while planning and is
-not used for these checks.
+**The ragged lines** (pinned; from the 38-text probe):
 
-```
-# 1. each preset: a cart = PLAYER + the tune + "@on_tick fn tick() { tune_x(); }"
-$SCRATCH/cart2/tools/console_run W/mk_work/preset_<n>.ember --ticks 3600 --quiet      # load rc=0, no records, avg/max within 2.5
-# 2. hot swap to a shorter tune mid-loop
-$SCRATCH/cart2/tools/console_run W/mk_work/preset_6.ember --ticks 1200 --quiet --swap W/mk_work/preset_6_short.ember@500   # no TRAP line
-```
+| Text | `music:` log line |
+|---|---|
+| canonical, CRLF with tabs, blank lines between lanes | none (accepted, returns 1) |
+| no lane labels, no indentation | `line 2: a line must start with lead, bass, arp, drums or chords` |
+| a row one character short | `lead: the row has 15 characters, need 16 for 1 bar` |
+| `tps` with no value | `line 1: a header word needs a value` |
+| `lead pulse` with no volume; `lead 4 7`; volume 20 | `line 1: lead needs a wave (square pulse triangle saw) and a volume 1..15` |
+| header only | `chords is missing (one digit 0-6 per bar)` |
+| empty; only blank lines | `empty tune` |
+| an extra line `tempo 5` | `line 3: a line must start with lead, bass, arp, drums or chords` |
+| `tps 99`; `tps 1`; a 12-digit `tps` | `line 1: tps must be 2..30 (ticks per step; 10 = 90 bpm)` |
+| `key 15`; a 12-digit key | `line 1: key must be C C# D D# E F F# G G# A A# B (or 0..11)` |
+| `mode 9` | `line 1: mode must be major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic (or 0..7)` |
+| bass `x` | `bass, bar 1 step 4: 'x' is not a bass note (use r, t, f, o, . or -)` |
+| a UTF-8 letter in the lead row | `lead, bar 1 step 3: byte 0xc3 is not a degree (use 0-9, a-e, . or -)` |
+| chords `0x` | `line 2: chords: bar 2: 'x' is not a chord (use 0-6)` |
+| a UTF-8 letter in chords | `line 2: chords: bar 2: byte 0xc3 is not a chord (use 0-6)` (v2; the prototype echoed the raw byte) |
+| a 240-character row | `line 2: lead: the row is longer than 8 bars` |
+| `tune Town`; a 25-character name | `line 1: the name must be a lowercase letter then up to 23 letters, digits or _` |
+| `song a` | `line 1: the first line must start with 'tune <name>'` |
+| `speed 5` | `line 1: unknown header word (use tps, key, mode, lead)` |
+| `chords` twice | `line 3: chords is given twice` |
+| a space inside a row | `line 2: lead needs one row with no spaces` |
+| 9 chord digits | `line 2: chords needs 1 to 8 digits, one per bar` |
+| chord `7` | `line 2: chords: bar 2: '7' is not a chord (use 0-6)` |
+| a bar separator replaced | `lead, bar 1: expected '\|' between bars` |
+| 18 words on the header | `line 1: too many words on the line` |
+| 4,097 bytes | `tune too large (max 4096 bytes)` |
+| drums `8`; arp `5`; lead `f` | `drums, bar 1 step 1: '8' is not a drum code (use 1-7, . or 0)`; `arp, bar 1 step 1: '5' is not an arpeggio code (use 2, 3, 4, . or -)`; `lead, bar 1 step 1: 'f' is not a degree (use 0-9, a-e, . or -)` |
 
-### 5.4 Gates in `tools/check_console_web.sh`
+**`console_run --audio FILE`** (in M1): writes one line per record, `t,wave,f0,f1,ms,vol,M` or `...,C` (music or
+cart, from `ec_audio_music`), with `t = 0` for the `@entry` window, `t = -T` for a `--swap` load at tick `T`, and
+`t >= 1` for ticks. At the end it prints one summary line, only with the flag: `audio music=N music_fnv=H
+cart=N cart_fnv=H max_tick=N max_music=N max_cart=N`, the hashes over `t,wave,f0,f1,ms,vol\n` for `t >= 1`.
+Without the flag the output is byte-identical to today's. The game work uses it twice: the G0 adapter turns
+dumps into the WAVs the user picks from (`plan_PHASE2.md` section 5), and `audio_test.cjs --voices` runs the
+same dumps through the real `audio.js` for the voice gate (5.4).
 
-These are CART2's 4.E.12 gates, unchanged. They already cover the new files: `node --check`, ASCII, the
-forbidden-API grep, and `loadScript` targets exist. One new step runs before the module checks:
+### 5.4 `console/tests/audio_test.cjs` and `fake_audio.cjs` (M3)
 
-```bash
-node "$ROOT/console/tests/music_kit_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" \
-     "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/music.log" 2>&1 || rc=1
-cat "$LOGDIR/music.log"
-grep -q '^music_kit_test: PASS$' "$LOGDIR/music.log" || { echo '::error::music_kit_test failed'; rc=1; }
-```
+`fake_audio.cjs` is the synth design's recording `AudioContext` (oscillators, buffer sources, gains, filters, the
+compressor; every node call logged as text, numbers rounded to 1e-9), with two changes for bounded memory: each
+log line is folded into a running FNV-1a 32 and a line count instead of being kept (the design's probe held every
+line in arrays and needed a 12 GB heap), and a source is dropped from the clock's list once its `onended` has
+fired. `audio_test.cjs` loads the real `web/console/audio.js` with it in a `vm` context (with a seeded
+`Math.random`, as the design's `loadAudio` did) and runs in node's default heap; its last line before the verdict
+prints `heapUsed`, which must stay under 512 MB.
 
-### 5.5 Browser checks (Browser pane on `python3 -m http.server 8767 -d web/console`, run in the background from `REPO/`)
+**The clock** (pinned, copied from the design's probe F so its counts reproduce). A run feeds ticks `t = 1 .. T`
+with `K` ticks per drain (K = 1, 2 or 4; the page runs up to 4 ticks in one frame and every record of that frame
+starts at the same `currentTime + 0.012`, `app.js:1198-1209`). Before tick `t`'s records are played, the test calls
+`advance(floor((t - 1) / K) * K / 60)`: `currentTime` becomes that value, and every source whose scheduled stop
+time is at or before it gets its `onended` (earliest stop first), which runs `audio.js`'s own `killVoice`. The
+clock never moves inside a drain. Then `play()` gets tick `t`'s records as one `Int32Array`. The `@entry` window
+(t = 0) is played at `currentTime` 0 before tick 1.
 
-1. Boot: the network list shows no `music_kit.js` or `ide_music.js` before the Music panel opens. After the
-   first open, both are loaded exactly once (closing and reopening the panel loads nothing).
-2. `#mock` and the real module: the panel renders at desktop width and at 375 px, and
-   `document.documentElement.scrollWidth <= innerWidth`.
-3. With Sound on: Play changes the chip to PAUSED, and `audio.play` receives events. Check this with a
-   temporary wrapper installed from the Browser pane's JS console (never committed): about 4 to 6 records per
-   step at the preset's rate. Stop restores the previous run state. Pressing Run while auditioning wins. A cart
-   switch stops the audition.
-4. With Sound off: Play shows the "Sound is off" note, the cursor moves and no error appears.
-5. Insert on LAST EMBER (in the page only; the repo cart is never saved): one Ctrl+Z removes the tune, the
-   player and the call together; Ctrl+Shift+Z restores them. Within 2 s of the compile the cart queues music
-   records, checked by sampling `EP.App.M._ec_audio_count()` after ticks from the JS console. The game keeps
-   running at its usual units (perf readout up by under 2k).
-6. Round trip: with the caret in the inserted block, opening the panel opens that tune. Change a chord and
-   press Update: only the block changes, as one undo step. Edit a row by hand so it is too short: the list shows
-   a warning, the game keeps running (no trap) and Update refuses until the row is fixed.
-7. Roll: mouse and keyboard edits (arrows, Enter, Delete) and the live-region text. At 375 px on a coarse
-   pointer, taps edit, horizontal drags scroll, targets are at least 44 px, and focusing a lane input does not
-   zoom the page.
-8. Dark, light and both `data-theme` overrides: the panel uses the right tokens. No console errors anywhere.
-9. Audition timing: the worst twin step is <= 0.5 ms (`performance.now()` from the JS console).
+**Steals and classes.** `audio.js` creates exactly one source per record (`playOne`), in record order, so the
+test maps the n-th source created to the n-th record played and knows its class: music (`M`) for records
+`[ec_audio_music(), ec_audio_count())`, cart (`C`) for the rest, or as tagged in a dump (5.3). A steal is a
+`stop()` with no argument on a source whose scheduled stop time is later than `currentTime` (that is how
+`killVoice` cuts a voice; `onended` only fires after the stop time, so it never counts). The stealer is the
+record whose `playOne` is running at that moment. Each steal is reported as `C<-M`, `M<-C`, `C<-C` or `M<-M`,
+and as **audible** when the victim's `start + ms / 1000` is later than `currentTime` (otherwise it was in its
+silent 20 ms tail).
+
+Sections:
+
+1. The six presets through the twin, 3,600 ticks, drained 1, 2 and 4 ticks at a time: 18 hashes, pinned at M3
+   on the unchanged file. Harness check: over the 22 pinned tunes, music alone steals 18, 18 and 0 voices at
+   K = 1, 2 and 4 (probe F's counts on the same `audio.js`).
+2. Both games' **cart windows** only, records `[0, ec_audio_music())` of the `std` (LAST EMBER, 3,600 ticks) and
+   `home` (HOMEFIRE, 1,300 ticks) runs, from the wasm EH module, K = 1: 2 hashes pinned at M3. Before G1 the cart
+   window is the whole window; after G1 and G2 these hashes still hold, because the cart's own records do not
+   change (5.2), so no game commit re-pins them.
+3. Mute, locked context and no context: no node calls.
+4. From M6: option A off gives the hashes of sections 1-2; on, its own hashes (pinned at M6) and no steal in the
+   music-alone runs. From M7: option B off gives the pinned hashes; on, music-alone and effects-alone logs equal
+   the off logs; a mixed run steals music voices first; the Music switch off drops music records only.
+5. **From G1 (LAST EMBER) and G2 (HOMEFIRE): the game with its music.** The whole window `[0, ec_audio_count())`
+   of the same runs (the wasm EH module), K = 1, 2 and 4: 3 hashes per game, pinned by the game commit; the steal
+   table printed. (CI; no time limit; estimated at a few seconds per game under node 20.) The long scene scripts of
+   `plan_PHASE2.md` section 5 (up to 13,000 ticks) are not run here: they run only in `--voices`, locally.
+
+**`audio_test.cjs --voices <dump> ...`** (local, by hand, in the game commits; it needs `console_run`, which CI's
+web job does not build): reads `console_run --audio` dumps (5.3: `t,wave,f0,f1,ms,vol,M|C`) of the scene scripts
+of `plan_PHASE2.md` section 5, plays each at K = 1, 2 and 4 under the clock above, and prints per dump and K the
+steal table, the maximum sounding voices and the ticks of every `C<-M` steal. It exits 1 on any `C<-M` steal
+unless it is run with `--accept <file>`, a short text naming the scene, the steals and the user's by-ear decision,
+which the commit message quotes.
+
+### 5.5 Real-page checks (`tools/page_check/music_check.mjs`; headless Chrome over CDP)
+
+The harness follows the display build's `tools/display/gl/page_check.mjs`: the script starts its own node
+`http` static server on one port and a headless shell (the `HS` environment variable) whose CDP debugging port is
+a second port, and stops both at the end. (In `page_check.mjs`, 9541 is its HTTP server and 9543 Chrome's CDP
+port; neither is "a module".) Music check: **HTTP 9561, CDP 9563** by default, overridable with `PORT` and `DBG`
+as `page_check.mjs` allows; never 8765-8768; never the user's browser or the Browser pane. Each run writes under
+its own `OUT` directory, which also holds the shell's profile (`OUT/.profile`). The server maps a request path to
+a file and ignores the query string (as `page_check.mjs:28` does).
+
+**Both modules.** Every check below runs twice: on `web/console/index.html` (the main wasm EH module) and on
+`index.html#js` (the wasm2js fallback, which `app.js` loads when the hash is exactly `#js`). The options run on
+top: `?even=1` (M6 on), `?mfirst=1` (M7 on) and `?even=1&mfirst=1` (both), each also with `#js`.
+
+Checks:
+
+1. Boot: no `music_kit.js` or `ide_music.js` request before the panel opens; after the first open, each loaded
+   once (close and reopen: nothing loads). The lazy-load race (close the panel while loading) leaves no mount.
+2. Desktop width and 375 px: the panel renders and `scrollWidth <= innerWidth`.
+3. Play with a stubbed `audio.play` (installed by the script on the page, never committed): records at the
+   preset's rate; the chip shows PAUSED; Stop restores the run state; Run during an audition ends it and leaves
+   the console running; a cart switch through the cart picker ends the audition and the panel lists the new
+   cart's tunes; the same through a saves import of another cart (`putInEditor`).
+4. Insert on LAST EMBER in the page (the repo cart is never saved): one undo removes the block and the hook
+   calls together, one redo restores them; within 2 s of the compile `ec_audio_music() < ec_audio_count()` on
+   step ticks; the perf readout rises by less than 2k units. The same insert on HOMEFIRE prints the time of
+   `apply` and of the re-highlight that follows (risk 17; printed, no limit).
+5. Round trip: open the inserted block, change a chord, Update: one undo step, only the block changes; a row
+   made too short shows the warning and the game keeps running.
+6. Esc in the panel stops the audition and the Screen popover, the Revert popover and the keymap card stay as
+   they were.
+7. Themes and console errors: none.
+8. Audition tick <= 0.5 ms (printed; a WARNING line when over, like every time row).
+9. **The quality ladder** (the display build steps the Screen look down after 30 slow frames, `render.js:13`,
+   `:296`): with the panel open on the Soft look, 10 s of audition (the roll redraws every frame while the console
+   keeps drawing): `EP.App.renderer().ladder` is unchanged.
+10. Preset seeds: press New seed, then pick each preset: the panel's tune has the preset's 2.10 `eventsFnv`
+    (read through `EP.Music` on the page).
+11. The options (M6, M7): with `?even=1` the page boots, LAST EMBER with an inserted tune runs 10 s with no
+    console error and the stubbed `audio.play` receives a frame number; with `?mfirst=1` the Music switch is
+    shown, and off drops exactly the records `[ec_audio_music(), ec_audio_count())` while the audition still plays.
+    With `?even=1&mfirst=1` both hold at once. Without either parameter, no Music switch is shown and
+    `audio.play` receives no frame number.
+
+**Games mode** (`music_check.mjs --games`, added in G1 and run by G1 and G2 as gate Pg of `plan_PHASE2.md`; HTTP
+9571, CDP 9573), on both modules, for each game that has music:
+
+1. Pick the game in the cart picker, press START: the stubbed `audio.play` receives music records (indices at or
+   above `ec_audio_music()`) within 2 s, and no console error appears in 10 s.
+2. Run/Pause: no records while paused; after Run, music records again. Pick the other cart and back: the
+   music restarts from the game's own call (MK 2.4 cart switch).
+3. LAST EMBER's in-game pause, as the user picked it (U3): with the default (`music_pause(1)`/`(0)`), after a
+   START press during play no music records arrive until the next START press, then they resume; with another
+   pick, the check states that pick's behaviour.
+
+**Running the page checks.** The display check (Pd, `page_check.mjs`, defaults 9541/9543), the sprite check (Ps,
+9551/9553) and this one (Pm, 9561/9563) are run at landing by the orchestrator, one at a time. A worker that
+pre-runs a check in its own worktree sets its own pair (`PORT`/`DBG`, `plan_PHASE2.md` section 4) and its own
+`OUT`, so no two shells share a port or a profile. The display build's own `page_check.mjs` runs in every commit
+that touches `app.js`, `index.html` or `console.css`. Listening is the user's; the checks never judge sound.
 
 ---
 
-## 6. Sequencing and coordination
+## 6. Sequencing and coordination [rewritten]
 
-- **After HOMEFIRE.** MK1 starts only after CART2's wave 2 has landed. By then `editor.ext`, `EP.IDE`,
-  `EP.Sym`, the `loadScript` gate, the Docs panel and the docs embed exist and are stable. MK0 (scratch) can run
-  now.
-- **With the sprite editor** (`plan_SPRITE_EDITOR.md`, read on 2026-12-08). It adds an eager `ide_sprite.js`
-  (an `EP.IDE` part with a toolbar **Sprite** button and Alt+P), a lazy `ide_sprite_ui.js` overlay panel over
-  the editor box, the edit kind `sprite`, `ext.peek` in `editor.js` and `h.peek` in `ide_history.js`, and four
-  new `EP.IDE.attach` options. Its wave S1 starts after CART2 integration, as MK1 does. The two plans share
-  `index.html`, `app.js`, `console.css`, `README.md`, the guide and the docs embed, and touch nothing else of
-  each other's. Rules:
-  1. They never run wave 1 at the same time on those shared files. Either one worker owns the shared files
-     for both plans, or the plans run one after the other. The integrator picks the order (10, decision 5).
-     The suggested order is sprite editor first, because it replaces a daily pain (drawing sprites as text).
-  2. No shared loading helper is required: the sprite UI loads through its own memoised `loadSpriteUI()` option
-     and the Music panel through the 2.7 `toggle` hook. Each adds its own `loadScript('<file>')` literals, and
-     both are covered by the CART2 4.E.12 gate. MK does not use the `EP.IDE` options the sprite plan adds. The
-     one shared piece is the app.js `palette()` getter (2.7): the sprite plan passes it as `opts.palette` and
-     the Music panel as `musicHost.palette`. Whichever plan lands first writes it once.
-  3. Edit kinds: `music` here and `sprite` there. Both are single-step kinds. The sprite plan edits the kind-list
-     comment in `editor.js`. If it has landed, MK adds `music` to that comment (a comment-only edit, the one
-     exception to "MK does not touch editor.js"); if not, the integrator does.
-  4. Layout: the sprite panel overlays the editor box, and the Music panel is a `<details>` below the editor
-     after Docs (order: Log, Docs, Music). An Insert from the Music panel while the sprite overlay is open is an
-     ordinary edit, which the sprite panel already follows through its `edit` handler.
-- **Integration (one agent, after MK reports):** re-run 4.6 and 5.5. Run `node tools/embed_console_docs.cjs
-  --check`, `bash tools/check_console_web.sh .` and the 1.3 and CART2 1.4 greps. Fill in section 11 (measured
-  units, sizes, the golden FNVs, browser results), copy any 2.9 table values MK0 retuned into 2.9, and write
-  the 2.12 deltas into RC and CART2. Then, when the user asks, publish the page (Pages, Cloudflare
-  Pages and the claude.ai artifact, as RC and CART2 describe; the artifact must include both lazy files, which
-  `index.html` does not name). No module rebuild is needed, because no core or cart file
-  changed.
+The full commit table, the file locks and the gates are in `docs/planning/plan_PHASE2.md`; I copies the landed
+commits into section 11. In short:
+
+1. **Preconditions.** The display build lands first, rebased on the current HEAD, with both modules rebuilt
+   (natives 40-41). The phase 2 evidence (this plan's `DNS`, the ragged texts, the synth design's probes) is
+   copied to the local branch `wip/editor-tools-wave0` before anyone relies on it.
+2. **The sprite editor goes first** (the user's ruling): its commits S1.1-S1.5 own the shared page files
+   (`app.js`, `index.html`, `console.css`, `README.md`, `check_console_web.sh`, the guide, the embed,
+   `ide_logic_test.cjs`).
+3. **In parallel**, CW prepares M1's core part (`console/core`, `console_run`, `sec_music`, fixtures) in its own
+   worktree; it touches no shared page file until its turn.
+4. **M1 lands at a hand-over**: after S1.3 (the sprite UI) and before S1.4 (the sprite docs), the page worker
+   releases the shared files; CW adds the NATIVES rows, the `ide_logic_test` call, the guide rows, the embed and
+   both modules in one commit, then hands the files back. If the sprite track is already past S1.4, M1 lands
+   after it instead; the order of the two docs edits does not matter as long as each regenerates the embed.
+5. **M2 and M3** follow M1 (they test the new modules and the unchanged `audio.js`); they touch only their own
+   files plus one gate line each, under the lock.
+6. **M4-M7**, the page work, start after the sprite track has finished (its last commit S2), with PW owning the
+   shared files.
+7. **The games (G0-G3)** come after M5: renders of the candidate tunes for each scene, the user picks by ear,
+   then one commit per cart with its module rebuild and gates. Options A and B can be A/B'd before or alongside
+   G0; the games do not depend on them.
+
+Rules carried over from v1: no generic lazy-panel helper is invented here (the sprite plan's lands first if it
+adds one, and 2.7 then uses it, contingency 8.9); `palette()` is written once (by the sprite track).
 
 ---
 
-## 7. Risks and mitigations
+## 7. Risks and mitigations [rewritten]
 
 | # | Risk | Mitigation |
 |---|---|---|
-| 1 | Nobody in the automated loop can listen; the music may be dull (the prototype's calm and wistful pieces had 14 to 16 onsets in 64 steps; bars 1 and 3 nearly repeat) | the A B A C phrase plans, per-lane re-roll and manual edits; the 4.4 tools; a listening review by the user in the page before goldens freeze (MK0), and the 2.9 tables may be retuned until then |
-| 2 | Music and effects steal each other's voices (`audio.js` has no priority) | the 5-voice budget and `fitVoices`; `music_sfx` ducking; rule 3 of 2.4 tells creators what gets cut |
-| 3 | A hand-edited tune traps the game | the player measures row lengths with `textw` (a newline can only shorten the measured length) and clamps everything; tested with malformed tunes C and D, every text scale and a shorter hot swap (`twin_equal`, `hot_swap`) |
-| 4 | JS twin and ember player drift apart (for example `>>` vs `>>>`, `Math.floor` vs truncation, a missing native clamp) | `twin_equal` and the per-tick compare in `budget` on both modules in every gate run; the twin applies the native clamps to every event (2.3); the player text is pinned and compared with this plan (`player_text`) |
-| 5 | rAF batching: on a slow or throttled page several ticks drain in one frame, so their notes start together and concurrency briefly rises | the budget of 5 leaves 3 spare voices; the twin model ignores batching on purpose (same as the game) |
-| 6 | The sticky `voice()` changed by the player breaks a cart that sets a voice once and then only calls `beep` | rule 2 of 2.4 and the guide; the `shipped_carts` gate (5.2) on the embedded carts (1,300 ticks with no input, so sounds that need input are not exercised). Today every `tone` and `beep` call in LAST EMBER, HELLO and HOMEFIRE's work copy follows a `voice()` call in the same function (checked 2026-12-08); CART2 does not pin this |
-| 7 | Reserved-name collisions with a creator's code | `planInsert` refuses with the clashing name; `shipped_carts` test |
-| 8 | Insert lands inside a function or comment | the anchor rules of 2.8 use `EP.Sym` ranges from the lexer; insert tests cover comments and raw strings |
-| 9 | One-step undo across three places makes a large diff and a slow re-highlight | case 2 puts the tune right after `@on_tick`, so the range is the `@on_tick` body plus the new text; case 3 is one contiguous insert |
-| 10 | Cost in a tight cart. HOMEFIRE targets a 40,000-unit mean and, per CART2 2.12, a wasm2js mean <= 4.0 ms and worst <= 100 ms | music costs about 400 to 500 units on average and under 2,500 on a step tick; in time, about 0.02 ms (wasm EH) and **about 0.04 ms on wasm2js** (about 1% of HOMEFIRE's 4 ms row), p99 about 0.3 ms; the 2.5 ms gates; contingency 8.3 |
-| 11 | Source size: HOMEFIRE's work copy was 156,581 bytes at review time (the snapshot of section 12, row F4) and 159,128 bytes at 09:04 on 2026-12-08, and CART2 wave 1 is still editing it; its own cap is 160,000 bytes (CART2 2.12). The player plus one tune and its call is about 5.1 KB (4-bar) to 5.4 KB (8-bar), which would take the snapshot to about 161.7 KB and the 09:04 copy to about 164.2 KB | no shipped cart changes under this plan; decision 2 in section 10; the cap figure is re-derived from HOMEFIRE's final size at integration |
-| 12 | Shared page files with the sprite editor | section 6 rules |
-| 13 | Autoplay policy and mute: the audition is silent with no visible reason | the 4.3 notes; the app's gesture unlock runs on the Play click itself |
-| 14 | The player's row length depends on `textw` (2.3); a change to the font metrics or to `textw` would change it | RC 2.5 and 2.7 pin `textw`; `twin_equal` runs at text scales 1 to 4 on both modules in every gate run; the 2.12 delta adds a note to RC 2.7 |
+| 1 | Nobody in the automated loop can listen | the approved rows are byte-identical (`eventsFnv`); every new sound decision (options A and B, tunes in the games) goes to the user as rendered options (G0, 10) |
+| 2 | Music and effects steal each other's voices; the page steals more than the model, because it batches up to 4 ticks into one start time and counts a voice until `onended` | the 5-voice budget and the fitted rows; `music_duck`; the game commits' voice gate runs the real `audio.js` at 1, 2 and 4 ticks per drain over scene scripts that reach every scene, and fails on any cart voice killed by a music start unless the user decided by ear (2.5, 5.4); the G0 renders include a 2-ticks-per-drain variant; option B ready (must-fix 10) |
+| 3 | A hand-edited tune breaks the game | the strict parser rejects it with one exact log line and the music plays on; it never traps (`sec_music` 2) |
+| 4 | Twin and core drift | `player_identity`, `parse_text`, `lifecycle_model` and `module_equal` on both modules in every gate run; `sec_music` 1 on the native build |
+| 5 | rAF batching starts several ticks' notes together | as today (the approved sound); the voice gate and the G0 renders model it; option A fixes it if the user prefers it |
+| 6 | Ghost music: a deleted tune keeps playing after a hot swap | the ghost rule (2.3). Known limit: a block left in the source keeps the music alive (deferred re-parse, 9) |
+| 7 | Edited rows are not heard because only `@entry` calls the tune | insert case 2 puts the call in `@on_reload` too; the case 1 message and the guide say to add it or press Reset; `sec_music` 4 pins the behaviour |
+| 8 | Native numbers clash with another branch | natives are resolved by name; the numbers are the order of `reg()` and the docs. M1 is cut on the landed display build (contingency 8.6) |
+| 9 | Module drift: a core change without a rebuild | M1 commits the core, both modules and the stamp together; `check_console_web.sh` fails on a stale stamp |
+| 10 | Shared page files with the sprite editor | one writer per file at a time (6, `plan_PHASE2.md`) |
+| 11 | HOMEFIRE size | 182,028 of 190,000; about 620 bytes per 4-bar tune with its calls; the user decides the budget (10) |
+| 12 | Calling `music()` every tick costs units and time | about 100 units per call for 4 bars and about 0.02-0.03 ms per tick on wasm2js under node 20 (the literal), no change in sound; the guide says call where the scene starts; insert never adds a per-tick call |
+| 13 | The bad-text ring hides errors | each bad text logs once per build; more than 4 distinct bad texts in rotation log every call, which is visible |
+| 14 | Autoplay and mute make the audition silent with no reason | the 4.3 notes |
+| 15 | The Music panel's Esc also triggers the page's popovers | `stopPropagation` (2.11); page check 6 |
+| 16 | The scratch evidence vanishes | precondition P2 copies it to the wip branch; this plan pins every value the tests need (hashes, ragged lines, templates) |
+| 17 | Insert case 2 is one range from the new block to the `@on_reload` edit; in a large cart the hooks can be far apart, so the range (and the re-highlight after `apply`) covers much of the text | the block goes right before the first hook, so the range is the hooks' span; `insert` has a HOMEFIRE-sized case; page check 4 times the apply on HOMEFIRE and prints it. If it is slow, case 2 is still one undo step; the numbers go to the user |
+| 18 | Timing gates flake on CI or a loaded machine (CART2 measured -8.3% to +4.2% for a near-zero change) | CI fails only on exact things and prints time with WARNING lines; time limits live in the local `music_bench.cjs` with a re-run on a quiet machine (2.5) |
+| 19 | The new gate lines push the CI job toward its 15-minute limit | the 6-minute budget on this Mac under node 20; wasm2js runs reduced sets, wasm EH full sets (2.5); each line prints its seconds |
+| 20 | A stale duck silences the next tune's drums | a duck needs a playing tune and a stop clears it (2.3); `sec_music` 4 and `lifecycle_model` pin it |
+| 21 | The page hook is untested in CI once it is inline in `app.js` | the hook is a factory between markers, and `music_ui_test` runs the text cut from `app.js` (2.7) |
 
 ---
 
-## 8. Pre-decided contingencies
+## 8. Pre-decided contingencies [rewritten]
 
-1. **The arpeggio sounds harsh** (user review): set it off by default in every mood and preset. The lane, the
-   player and the format stay, so creators can still switch it on.
-2. **Roll editing runs late or misbehaves on phones**: ship the roll read-only (cursor and display), with the
-   lane text inputs, chord selects and Re-roll as the editing surface. Report the cut.
-3. **The player is too slow on wasm2js** (an integrated cart misses its CART2 2.12 ms rows because of the music,
-   or 2.5's wasm2js rows fail on a quiet machine). The pinned player already measures rows with `textw`, which
-   brings it within about 1.3 times the lean player's units (399 against 315 on tune A, 495 against 385 on
-   tune B; the lean player also has no clamps or volume scaling). Its `mu_play`
-   measures each row once per step tick, except the chord row (twice), and each `mu_len` makes two `textw`
-   calls (one for `"a"`), so a step tick makes 12. A v2 player would measure `textw("a")` and the chord row
-   once per step tick and pass them on (6 `textw` calls); `mu_run` is the other remaining cost. That needs the
-   player version bumped, a new pinned text and hash, the twin unchanged (same semantics), and `twin_equal`,
-   `budget` and `hot_swap` re-run. The lean player without any length check is **not** shipped, because it
-   traps on a broken row (decision 3 in section 10). The guide recommends 4-bar tunes, and stopping the tune
-   call when no music is wanted (`music_volume(0)` silences the music but costs the same units).
-4. **`fitVoices` cannot reach 5** for a generated tune or a preset: this should not happen, since lead, bass
-   and arpeggio sound at most one voice each in the tool's `tps` range (2.9). Treat it as a generator bug, and
-   MK fixes the rule before the goldens are written. For hand-edited rows the pass may stop early
-   (`opts.maxRounds` or nothing removable at the over-budget tick); the panel then shows the 2.6 "Could not
-   fit" message, and the user edits the named step.
-5. **The lazy hook conflicts with an app.js helper that landed first** (from CART2 or the sprite plan): use
-   that helper and adapt the 2.7 host object to it. The host members stay as pinned, and `palette` stays the
-   one shared getter of 2.7.
-6. **No browser tool is available to MK**: every 5.5 item is reported as deferred to integration, and node
-   tests and `console_run` still gate.
-7. **CART2 cut the docs embed** (`tools/embed_console_docs.cjs` or `ide_docs_data.js` absent at MK1): MK edits
-   only the guide and skips the regeneration step, and 4.6 drops that check.
+1. **The arpeggio sounds harsh** (user review): set it off by default in every mood and preset (v1 8.1).
+2. **Roll editing misbehaves on phones**: ship the roll read-only, with the lane inputs, chord selects and
+   Re-roll as the editing surface (v1 8.2).
+3. **M1's measurement looks wrong, or a later bench run misses a 2.5 limit.** Case a (`music()` once): the
+   sequencer is a few array reads per tick, so a case a time above 0.01 ms on wasm2js means a bug; profile
+   `device_music_tick` (and `emit`) before pinning anything. Case b (`music()` every tick): under node 20 its
+   cost is mostly building the literal in the interpreter (a cart function taking the same literal costs
+   0.024 ms per tick on wasm2js, the same as the synth design's stub native), so a core fast path (skipping the
+   parse when the bytes equal the last accepted text, a `memcmp`) would save only the parse; add it only if
+   M1's numbers show the parse matters. Either way rule 7 stays: call where the scene starts, and insert never
+   adds a per-tick call.
+4. **A game misses a time row in the bench** (CART2 2.12's absolute rows, or the case d delta): move its
+   `music()` calls out of `@on_tick` into scene changes; if it still misses, report the numbers to the user with
+   the tune left out. CI is not involved (it only prints the numbers).
+5. **`fitVoices` cannot reach 5** for a generated tune: a generator bug (v1 8.4).
+6. **The display build has not landed when M1 is ready**: M1 lands on HEAD with natives 40-45, and the display
+   build renumbers `backlight` and `light` to 46-47 when it rebases (its owner's call); every NATIVES list and
+   the guide are regenerated in that rebase.
+7. **The user rejects option A or B**: it stays off; a later commit removes its code if the user prefers no
+   dormant code.
+8. **No headless Chrome shell is available**: 5.5 is reported as not run; the node tests and `console_run` still
+   gate (the hook's logic is covered in CI by `music_ui_test`, 2.7). Workers never use the user's Browser pane
+   or ports 8765-8768.
+9. **The lazy hook conflicts with a helper that landed first** (v1 8.5): use it, keeping the 2.7 host members.
+10. **The gate script is over its 6-minute budget** after a commit: the wasm2js random set of `module_equal`
+    drops to none (the 22 pinned and 6 edge tunes stay), then `shipped_carts` on wasm2js drops to LAST EMBER
+    only; the wasm EH full sets are never cut (2.5).
+11. **A scene script stops reaching its scene** (a later cart edit changes the game): re-derive it with the scan
+    of `plan_PHASE2.md` section 5 and update the fixture in the same commit; the voice gate fails until it
+    does.
 
 ---
 
-## 9. Deferred (later work; not part of this build)
+## 9. Deferred (later work; not part of this build) [revised]
 
-- **Live generator in the cart** (MK-LIVE): the prototype's `music_start` / `music_tick` (about 8 KB of source,
-  53k units per generation, measured), producing the same rows at run time, for example a new tune every
-  in-game day from the day number as the seed. It needs the twin-equal test extended to the generator. This is
-  decision 1 in section 10.
-- **Swing** (odd steps longer by 1 or 2 ticks), **3/4 time** (12-step bars), and **tempo or key changes inside
-  a song**.
-- **Song form beyond 8 bars**: an order list of patterns (verse / chorus) and switching on a bar boundary.
-- **More voices per tune**: a counter-melody lane, per-tune drum volumes and kits, slides or vibrato from the
-  `tone` f0 to f1 sweep, an echo lane (repeat at a lower volume).
-- **An SFX maker** in the same panel family: presets for jump, coin, hit and explosion, with mutation, writing
-  `music_sfx` calls (the idea comes from jsfxr, 1.5).
-- **More moods and presets** (decision 4), such as Spooky or Heroic. Each needs its own 2.9 table rows and
-  golden tunes.
-- **An editor lint part** that marks a broken tune row in the gutter while typing.
-- **Markov melody tables** or a **1/f degree source** as a second melody engine (1.5).
-- **Background music in the shipped carts** (decision 2): a cozy tune for HOMEFIRE (Hearth preset) and a title
-  tune for LAST EMBER. It needs the carts' owners, the golden rules and the module rebuild.
+- **Live generator in the cart** (MK-LIVE; v1 decision 1).
+- **Instrument header words** (graft 6): optional `bass`/`arp`/`drums` wave and volume words in the header, only
+  after the user hears them; `GEN` 1 and every pinned hash stay free of them.
+- **Re-parse from source at hot swap**: so that edited rows play without an `@on_reload` call, and a block left
+  in the source no longer keeps the music alive.
+- **Music state in saves**.
+- **Swing, 3/4 time, tempo or key changes inside a song; song form beyond 8 bars; a counter-melody lane; slides
+  and vibrato.**
+- **An SFX maker** in the same panel family, writing `tone` calls with a `music_duck` (1.5).
+- **More moods and presets** (v1 decision 4).
+- **An editor lint part** that marks a broken tune text while typing (it can call `parseText`).
+- **Markov melody tables** or a **1/f degree source** (1.5).
 - Never: audio files, WAV or MIDI export, sample playback.
 
 ---
 
-## 10. Decisions for the user
+## 10. Decisions for the user [revised]
 
-**Ruling (user, 2026-12-08): use the defaults.** The generator runs in the tool only. No background music is
-added to the shipped carts this round. The player is the robust one of 2.3. The four moods and six presets of
-2.10 ship as they are, with more moods deferred (9). The sprite editor goes first: MK1 starts after its wave S1
-and S2 have landed. MK0 (scratch) may run now.
+**Status of the 2026-12-08 ruling ("use the defaults").** The generator stays in the tool only; the moods and
+presets ship as they are; the sprite editor goes first. "No background music in the shipped carts this round"
+is superseded by the 2026-12-09 request (the games get music after the tools, steps G0-G3). The player
+robustness choice is moot: the core parser rejects a broken tune and never traps.
 
-1. **Generator in the tool only (default), or also in the cart?** In the tool only, carts stay small and
-   cheap. In the cart as well, a game could make new tunes while it runs (about 8 KB more, and a 53k-unit spike
-   each time it generates).
-2. **Background music in the shipped carts this round?** Default: no; the tool ships first and the user
-   auditions. The player and a 4-bar tune add about 5.1 KB. HOMEFIRE's work copy was 156,581 bytes at review
-   time (about 161.7 KB with the tune) and 159,128 bytes at 09:04 on 2026-12-08 (about 164.2 KB), and CART2
-   wave 1 is still editing it. Either way it would pass its 160,000-byte self-cap, so the cap would rise or the
-   cart would be trimmed. The new cap figure is re-derived from HOMEFIRE's final size at integration, with room
-   for the tune. LAST EMBER and HOMEFIRE changes also mean new golden lines and rebuilt modules.
-3. **Player robustness (default: robust).** The pinned player never traps on a broken tune row. Since it now
-   measures rows with the existing `textw` native, it costs about 400 to 500 units per tick on average (about
-   0.04 ms on the wasm2js fallback, 0.02 ms on the main module). A lean player without the check (measured
-   without the clamps and volume scaling too) would save at most about 85 units per tick on a 4-bar tune and 110
-   on an 8-bar tune, and would trap the game on a miscounted row. The recommendation is to keep the robust
-   player; the choice now costs almost nothing.
-4. **Moods and presets.** Four moods (Calm, Tense, Upbeat, Wistful) and six presets (2.10). Add more, such as
-   Spooky or Heroic, now or later?
-5. **Order with the sprite editor.** Suggested: sprite editor first, then music. Alternatively one worker owns
-   the shared page files for both.
+Open, each with a default (nothing waits on them until the step named):
+
+1. **Even tick timing** (option A, M6). Default: built and off. Recommendation: turn it on if, in the A/B
+   (Trailhead and Title Screen in a throttled tab, `?even=1` against no parameter), it sounds closer to the
+   renders the user approved.
+2. **Music loses voices first, and a Music on/off switch** (option B, M7). Default: built and off. Recommendation:
+   turn it on after the A/B (`?mfirst=1`); with only music or only effects sounding it is identical to today, the
+   switch defaults to music on, and the Music panel's audition plays even with the switch off (2.7). Needed
+   before G2 if a game's voice gate shows cart voices cut by music.
+3. **Which tunes play where in the games, and how many HOMEFIRE bytes to spend** (G0; the scene table of
+   `plan_PHASE2.md` section 5). Defaults: LAST EMBER title Title Screen, play Danger, game over silent, the game's
+   pause also pauses the music; HOMEFIRE title and day Hearth, dusk keeps the day tune, night Night Walk, the
+   dream keeps the night tune, design mode keeps the current tune (about 1.2 KB of HOMEFIRE's 7,972 spare bytes).
+   The user picks by ear from rendered options per scene.
 
 ---
 
@@ -1447,47 +1810,99 @@ and S2 have landed. MK0 (scratch) may run now.
 
 ## 12. Review notes
 
-Independent review of 2026-12-08 (verdict "needs fixes"; its scratch evidence is in `W/review/`). Every blocker
-and major is fixed. The minors are fixed too, three of them in a different way from the review's suggestion,
-as noted below. The review text this planner received was cut off inside the evidence of the spec-document
-deltas minor (row 12). The two minors after it (stale or mis-attributed numbers, and implementer nits,
-numbered 12 and 13 in the text the follow-up received) were applied in a follow-up pass on 2026-12-08. Rows F1
-to F9 record them; the F labels avoid a clash with this table's own row 12. A second follow-up review on the
-same day led to the changes listed after the table.
+### 12.1 Phase 2 judge (2026-12-09): traceability
 
-| # | Severity | Item | What changed |
+The phase 2 design round compared three music designs; the judge picked the native sequencer, with 10
+must-fixes and 10 grafts. Each is traced to this plan:
+
+| Item | Where in this plan | Test | Commit |
 |---|---|---|---|
-| 1 | major | The 2.5 size gate (900 bytes for 8 bars) could never pass; the Sizes row was wrong | Gate set to 1,100 bytes for 8 bars, comments included. Measured sizes pinned (458 / 528 / 666 / 942 bytes for 1 / 2 / 4 / 8 bars; worst case about 1,060, `W/planner_rev/sizes.py`). To make the gate provable, the summary-line template is now pinned (2.2), seeds are bounded to 0..999999 and roll counters to 0..999 (2.1), and `format` checks a worst-case tune. Byte estimates in risk 11 and decision 2 corrected (about 5.1 to 5.4 KB for the player plus one tune) |
-| 2 | major | Generator data lived only in scratch | 2.9 now holds `RHY` (12 templates), `BPT` (8 patterns), `MASK` (55, 93), `MW`, `MV` and `MTPS`, and 5.1 holds the 16 golden parameter sets (coverage asserted by `W/planner_rev/golden.py`). Calm `tps` is **10** (the prototype's `MTPS` said 9); 10 is the Hearth preset's tempo, and the plan already used it. The four `twin_equal` probe tunes (A to D) are pinned in 5.2 as well |
-| 3 | major | The twin and the cart disagreed on an out-of-range lead wave | Fixed in the twin, not the player: the twin applies the native clamps to every event (2.3, 2.6). The twin must model the clamps anyway for `music_sfx`, whose wave and volume come from the creator, and leaving the player text alone keeps every measurement valid. `validate` flags lead wave outside 0..3 and volume outside 1..15 (and the other numbers). `twin_equal` gets tune C with wave 7 and volume 40, and tune D with wave -1. Probe: 794 of 794 events identical (`W/planner_rev/twin_rev.mjs`) |
-| 4 | major | `textw` gives a trap-free row length at a fraction of the cost | **Adopted** before freezing v1. 2.3 is now `W/review/player_tw.ember` (4,442 bytes, 125 lines, `0xa7e7be71`; checked by extracting the fenced text from this plan). The measured table, 1.4, 2.4 rule 7, 2.5 gates, decision 3, contingency 8.3 and risks 3 and 10 are updated, and risk 14 and the RC 2.7 note (2.12) record the coupling. The 2.3 "never calls a drawing native" sentence now says `textw` only measures. One addition the review did not spell out: the twin's row length must be the longest newline-free run, not the string length, or it would disagree with the cart on a row holding a `\n` escape; this is pinned in 2.3 and 2.6 and covered by tune D and by `twin_equal` at text scales 1 to 4 |
-| 5 | minor | Twin-vs-cart coverage was thin | `twin_equal` runs `120 * N + 300` ticks (N = 20 tunes, so 2,700) and steps through text scales 1 to 4. `budget` compares every tick with `simulate(tune, 3600)`, which covers at least two loops of every golden tune (no golden tune is 8 bars at `tps` 16; the longest golden loop is 1,280 ticks). `shipped_carts` runs 1,300 ticks |
-| 6 | minor | The wasm2js worst-tick gate measured machine noise | The gate is now wasm2js mean <= 0.25 ms and p99 <= 2 ms (warm minimum of 3 runs); the worst tick is information only. This planner's re-run (load about 5) saw worst ticks from 0.6 to 128 ms on the same carts |
-| 7 | minor | `fitVoices` could loop forever on hand-edited rows | The removal rule now removes an event **sounding at the over-budget tick** (hat, fill snare, arpeggio via the digit in effect, kick, any snare), so every round deletes an event; plus `opts.maxRounds` and a stop when nothing at that tick is removable, with the pinned "Could not fit" message (2.6, 2.9, 8.4). Different from the review's suggestion: it asked for a test with a row that cannot be fitted. Under the new rule no such row exists (lead plus bass sound at most 4 voices), so `fit_voices` tests the stop path with `opts.maxRounds = 1` and tests three hand-made rows that the first draft's rule could not fit |
-| 8 | minor | The lead rule order and the onset limits were not pinned | 2.9 pins the order: walk, mask step, drone fix (best effort), strong-beat snap, the `A'` re-draw (which re-runs the mask step, drone fix and snap), and the cadence last, together with the draw order. `music_rules` exempts the loop's last onset from the strong-beat check, because the cadence wins. The onset limits are normalised as `trunc(onsets * 64 / steps)`. The lower bound is 8, not 6, because that is the templates' true floor (a 1-bar calm tune on template 0); calm needs at least 10 from 2 bars up |
-| 9 | minor | Some `planInsert` details were ambiguous | (a) Only one tune call at depth 1 is replaced, and the message names it; a nested call or two calls leave the body untouched. (b) Collision checks scan `sym.syms` by exact name. (c) Symbols with `::` are skipped, and namespaces become top-level declarations found from `sym.toks`. Different from the review's suggestion: the anchor lands **before** the namespace rather than after its closing brace. That is the general case 3 rule (the declaration that contains the caret), and either way the text stays outside the namespace. A namespaced `@on_tick` does not count for case 2. (d) The marker rule uses `EP.Lex.ctxAt` at column 0 (2.6), so the test also loads `ide_lex.js`; a node `vm` probe (`W/planner_rev/ctx_probe.cjs`) confirmed it returns `code`, `com` and `raw` at the right line starts. Each has an `insert` case |
-| 10 | minor | `git status` cannot show the changed files | 4.1 and 4.6 use a `shasum` manifest of the untracked paths, taken before MK1 and diffed after MK2, plus a `git diff --stat` comparison |
-| 11 | minor | The UI edit rules had no node test | `editCell`, `setChord`, `setRow` and `makeUndo` moved into `EP.Music` (2.6), with the 4.4 table pinned; `edits` tests them; `ui_load` `vm`-loads `ide_music.js` and checks it adds nothing but `EP.MusicUI` |
-| 12 | minor | The spec-document deltas were not listed | New 2.12 lists them for RC 4.B.1, 4.B.3, 2.5 and 2.7 and for CART2 2.13.1, 2.13.2, 2.13.3, 2.14 and 4.E.12. I writes them at integration (section 3 row, section 6) |
-| F1 | minor (review 12) | The lean-player numbers came from probe p6, an older player shape | Re-measured with `W/plan_probe/measure.mjs`, 3,600 ticks: `lean_a.ember` avg 315, p50 197, max 1,388; `lean_b.ember` avg 385 (mean 384.7; the review's 384 truncates it), p50 230, max 1,808, the same on the wasm2js module copy. The pinned player's `W/review/tw_a.ember` and `tw_b.ember` re-measured at 399 / 209 / 2,001 and 495 / 242 / 2,421, and the event streams are identical. p6 (284 / 154 / 1,428) also played a sound effect at frame 300 and had 1,332 events, so it was a different cart. The lean carts also lack the clamps, the 2,000 ms cap and the `music_volume` scaling, so their saving (about 85 units on A, 110 on B) is an upper bound on the row check's cost. Updated: the measured table, 1.4 "Player robustness", 8.3 (about 1.3 times, was 1.4) and decision 3 (about 85 and 110, was 115). The trap was re-checked with the published runner: the lean player on tune C prints `TRAP t1 ... @on_tick: bounds check: index out of range` |
-| F2 | minor (review 12) | The 2.2 example says `mood=tense` but has an arpeggio, which 2.9 turns off for tense | Marked as a format example: a paragraph after it says the rows are a fixed probe tune (tune A), not generator output, and that the header fields are illustrative; 4.5 item 3 asks the guide to say so. The block is unchanged, so its 666-byte size, the `shape_dot.ember` match and 5.2 tune A stay valid. Not confirmed: whether tune A was first written by hand or by the prototype composer, so the plan does not say "hand-written" |
-| F3 | minor (review 12) | 2.4 rule 2 and risk 6 said the HOMEFIRE spec pairs `voice()` with `tone()`; CART2 4.G.6 does not pin that | Re-ran the check (a scratch script that strips comments and strings and finds top-level functions by brace matching). On the 156,581-byte snapshot of HOMEFIRE's work copy (`W/review_sprite/homefire_work_snapshot.ember`) it finds 34 `tone` and `beep` calls (32 and 2) on 27 lines in 12 functions, and every call follows a `voice()` call in the same function; the review's "27" counts lines. The live work copy is still being edited by CART2 wave 1 (row F4); at 09:04 on 2026-12-08 it had 35 calls (33 and 2) in 15 functions, and every one still followed a `voice()` call. LAST EMBER (10 calls) and HELLO (1) pass too. Rule 2 and risk 6 now cite this check and name the `shipped_carts` gate (5.2) as the enforcement |
-| F4 | minor (review 12) | Use HOMEFIRE's size consistently | The 156,581 bytes used in this plan are the snapshot `W/review_sprite/homefire_work_snapshot.ember` (`wc -c`, 2026-12-08). The live work copy, `$SCRATCH/cart2/g_work/homefire.ember`, is still being edited by CART2 wave 1: it was 159,128 bytes at 09:04 on 2026-12-08. Risk 11, decision 2 and the note below give the snapshot size as a review-time figure and the live size with its time; "about 161.7 KB" (156,581 plus about 5.1 KB) is the snapshot figure. The cap figure in decision 2 is re-derived from HOMEFIRE's final size at integration |
-| F5 | minor (review 13a) | If the panel closes while the lazy scripts load, the mount callback still calls `show()` | 2.7: after `mount`, `show()` runs only when `el.musicPanel.open` |
-| F6 | minor (review 13b) | The piano roll copied the 16 palette hex values | 2.7 adds one app.js `palette()` getter, a copy of the module's `ec_palette_rgba()` bytes plus `PALETTE_NAMES`, with the same name and return shape as the sprite plan's `opts.palette()` (its 2.8), so the two plans share one function. `musicHost.palette` is that getter; 2.11 draws from it and uses theme tokens only when `rgba` is null. Section 3 (app.js row), section 6 rule 2 and 8.5 updated |
-| F7 | minor (review 13c) | 4.6 and 5.3 pointed at the private runner copy `W/console_run` | Both now name the published runner `$SCRATCH/cart2/tools/console_run`, which receives the CART2 11.1 item 7 fixes. Checked: it is arm64, accepts `--quiet` and `--swap FILE@TICK`, and on `W/review/tw_a.ember` prints avg 399 and max 2,001. The evidence line still names `W/console_run`, because that copy produced the planning numbers |
-| F8 | minor (review 13d) | The 2.9 seed mix needs `>>> 0` after the 32-bit mask | Already there: 2.9 reads `(... & 0xFFFFFFFF) >>> 0`, then the zero check, as `W/compose.mjs` does. No change |
-| F9 | minor (review 13e) | The research table cited no algorithmic-composition survey and no 1/f melody method | 1.5 gains two rows: the Fernandez and Vico survey (JAIR, 2013) and Voss and Clarke on 1/f noise in music (JASA, 1978), with the Voss-McCartney generator as described on Wikipedia's "Pink noise" page. Each row says why v1 does not use it; section 9 names a 1/f source as a possible second melody engine. Checked on 2026-12-08 against the JAIR article page, the arXiv record (volume 48, pages 513-582), Crossref for DOI 10.1121/1.381721 (volume 63, issue 1, pages 258-263) and the Wikipedia article. Ideas only; nothing copied |
+| Must-fix 1: ghost music on hot swap | 2.3 ghost rule; 2.4 lifecycle | `sec_music` 4; `hot_swap` | M1, M2 |
+| Must-fix 2: no pause/resume | 2.4 native 44 `music_pause` | `sec_music` 4; `lifecycle_model` | M1, M2 |
+| Must-fix 3: exact compare, not FNV + length | 2.3 accept path (parse every call, no hash) | `sec_music` 4 (edited rows, same name); `module_equal` per-tick calls | M1, M2 |
+| Must-fix 4: the 4-entry bad-text ring, tested | 2.3 ring | `sec_music` 3 | M1 |
+| Must-fix 5: insert rule 2 only when safe; insert v2 tests | 2.8 cases 2-4 | `insert`; page check 4 | M2, M4 |
+| Must-fix 6: remove the measurement-only code | 2.3 "Removed from the prototype" | 4.6 M1 grep | M1 |
+| Must-fix 7: queue 32 + 8; RC 2.1, 2.8, 2.12; asserts; 40 calls queue 32 | 2.3 Queue; 2.12 | `sec_music` 5; ABI asserts | M1 |
+| Must-fix 8: re-cut after the display build; natives 42+; one rebuild; time against CART2 2.12 | 4.1 M1; 2.5 | `music_bench.cjs` (local gate, cases a-e, measured first at M1); CI's `budget` prints only | M1; G1, G2 |
+| Must-fix 9: twin drift (UTF-8 error lines, `module_equal` 22 + 200 + 6, `parse_text`, `createPlayer` unchanged) | 2.6; 5.1; 5.2 | `parse_text`; `module_equal`; `player_identity` | M2 |
+| Must-fix 10: voice headroom by ear; option B ready | 2.5 voices row; 2.7 option B; 5.4; 10.2 | `audio_test` 4, 5 and `--voices` (the real `audio.js`, K = 1, 2, 4); G0 renders at K = 1 and 2 | M7; G0-G2 |
+| Graft 1: the 4-entry ring | 2.3 | `sec_music` 3 | M1 |
+| Graft 2: even tick timing, off, A/B on Trailhead and Title Screen | 2.7 option A; 10.1 | `audio_test` 4 | M6 |
+| Graft 3: music loses first via `ec_audio_music()`; Music pref | 2.3 export; 2.7 option B | `audio_test` 4; page check | M1 (export), M7 |
+| Graft 4: `fake_audio.cjs` and `audio_test.cjs` (six presets, both games' one-shots, bounded memory) | 5.4 (pinned clock; lines folded into an FNV; ended sources dropped) | `audio_test` 1-3 | M3 |
+| Graft 5: the `probe_g` timing method as a gate after the rebuild | 2.5 (the method of `music_bench.cjs`; a local gate, since CI timing is noise) | `music_bench.cjs`; CI prints | M1; G1, G2 |
+| Graft 6: instrument header words later, `GEN` 1 free of them | 9 | - | - |
+| Graft 7: the minimal design's pause semantics | 2.4 native 44 | `sec_music` 4; `lifecycle_model` | M1, M2 |
+| Graft 8: `planInsert` cases 1-5; marker and summary lines byte-identical | 2.8; 2.2 (deviation D1 below) | `insert`; `format_example` | M2 |
+| Graft 9: ragged texts with exact log lines | 5.3 (38 texts) | `sec_music` 2; `parse_text` | M1, M2 |
+| Graft 10: the `console_run` audio dump and its time scheme | 5.3 | used by G0 | M1 |
 
-Also corrected from the review's notes: the first-draft player is 125 lines (not 124); HOMEFIRE's work copy was
-156,581 bytes at review time (row F4); and `music_volume(0)` saves no units (the old 8.3 advice), so the guide
-recommends not calling the tune instead.
+**Deviation D1 (graft 8).** The marker line is byte-identical to v1. The summary line keeps v1's template up to
+`vol <LV>.` and replaces the last sentence, "Call tune_<name>(); once per frame.", with "Call tune_<name>(); to
+play it.", because in v2 a per-frame call is unnecessary and costs units (2.4 rule 7).
 
-**Second follow-up review (2026-12-08).** It found stale HOMEFIRE figures and two layout problems. All are fixed:
+### 12.2 Corrections to the phase 2 design text
 
-- **HOMEFIRE figures.** CART2 wave 1 is still editing the live work copy, which was 159,128 bytes at 09:04.
-  Rows F3 and F4, risk 11 and decision 2 now name the 156,581-byte snapshot as the measured file and give the
-  live figures with their time. Decision 2 no longer names a new cap; it is re-derived at integration.
-- **Table cells.** Three rows (1.4 "Tune storage", 2.1 "Row length" and 2.6 `editCell`) had a bare pipe inside
-  a code span, which splits the cell in GitHub-flavoured Markdown. The pipe is now escaped.
-- **Wrapping.** The 1.5 and section 12 intros were re-wrapped to the file's width.
+- The parser has **23** log templates (the prototype's 22 plus the byte form for `chords`), not 21; the
+  prototype echoed a raw non-ASCII byte for `chords`, which v2 replaces with `byte 0xHH`.
+- The design's `ide_logic_test` special call `music(r"""tune a\nchords 0\n""")` would pass a literal backslash
+  and `n` (raw strings keep escapes as written). The call is `music("tune a\nchords 0");`.
+- The published `cart2/tools/console_run` predates natives 33-41 and cannot load today's HOMEFIRE; M1 builds the
+  runner from the repo (`cmake --build build --target console_run`) and every check uses that build.
+- HOMEFIRE is 182,028 of 190,000 bytes at `69974e9` (v1 said 156,581 of 160,000).
+- The shasum manifest of v1 4.1 and 4.6 is gone: the files are tracked, so `git status` and `git diff` list
+  changes.
+
+### 12.3 v1 review notes
+
+The v1 review of 2026-12-08 and its two follow-ups are in git history (`docs/planning/plan_MUSIC_KIT.md` at
+`69974e9`, section 12). They concern the in-cart player, which v2 retires; their generator items (the 2.9
+tables, the golden sets, `fitVoices` termination) still hold and are part of the kept sections above.
+
+### 12.4 Adversarial review of this spec (2026-12-09): where each item is answered
+
+Issues (in the review's order; "PH" is `plan_PHASE2.md`, "SD" the sprite delta, "Pm N" check N of 5.5):
+
+| # | Issue | Answer | Test | Commit |
+|---|---|---|---|---|
+| 1 | blocker: the G1/G2 units gate could never pass (music calls charge units) | the baseline is the **muted copy** (`tune` -> `tunx`, same length, same charges, never plays; measured equal on the prototype runner), compared on every tick for units, frame FNV and cart records; a **bare** copy (music removed) is compared for frame FNV and cart records (5.2; PH section 4) | `shipped_carts`; `sec_music` 8 | M1, M2, G1, G2 |
+| 2 | timing limits as hard failures in CI | CI prints numbers and WARNING lines only; limits live in the local `music_bench.cjs` with the quiet-machine re-run (2.5) | `budget` (print only); `music_bench.cjs` | M1, M2, G1, G2 |
+| 3 | limits taken from another design on node 26 | M1 measures this core on both modules and both node versions (cases a-e) and pins 2x its own numbers; rule 7 and 8.3 give the node 20 per-tick cost (0.02-0.03 ms, mostly the literal: `rev2/floor.cjs` 0.024 ms with a cart function) | `music_bench.cjs` | M1 |
+| 4 | presets pin no seed; the panel keeps a New seed | `seed: 1` (rolls 0) in every preset and in 2.10; the preset handler resets Seed (2.10) | `presets`; `music_ui_test`; Pm 10 | M2, M4 |
+| 5 | music can cut the games' effects unseen | the voice gate runs the real `audio.js` via `fake_audio` at K = 1, 2, 4 over scene scripts reaching every scene; any `C<-M` steal fails unless decided by ear (2.5, 5.4); G0 renders add K = 2 (PH section 5). Partly corrected: LAST EMBER's `std` does reach game over (about t650 and t1550, measured); the pause, HOMEFIRE's night and the dream need the scene scripts, now measured and pinned in PH | `audio_test --voices`; `audio_test` 5 | G0, G1, G2 |
+| 6 | dev switches cannot combine with `#js` | query parameters `even=1`, `mfirst=1`; hash switches and `render.js` untouched (2.7) | Pm 11 on both modules | M6, M7 |
+| 7 | a duck set while stopped waits for the next tune | a duck needs a playing, unpaused tune; `music_stop()` and the ghost rule clear it; a switch keeps it (2.3, 2.4) | `sec_music` 4; `lifecycle_model` | M1, M2 |
+| 8 | the model's "re-applies volume and duck" was unclear | the model text of 2.6: fresh player only after a stop (mv carried, duck 0); otherwise the twin keeps `mv` and `P.state.q` itself | `lifecycle_model` (duck across a switch) | M2 |
+| 9 | `console_natives.cpp` does not exist | `console/core/console_device.cpp` (3) | - | - |
+| 10 | the lock table missed shared files | PH section 2 adds `console_run.cpp`, `console_abi_test.cjs`, `mock_console.js`, `lit.hpp`, `ide_history.js`; `--audio` is re-cut on the display build's `console_run.cpp` (3) | - | P1, S1.1, M1 |
+| 11 | ports misread (9541 HTTP, 9543 CDP) | one HTTP and one CDP port per check, the fallback by `#js`, own `OUT`, landing runs serialised (5.5; PH section 4; SD E19) | Pm, Ps | M4, S1.3 |
+| 12 | the Run/Pause prefix and the cart-switch call site unpinned | the exact v1 line and the v2 handler line; `onCartSwitch()` after `editor.setBuffer` in `coldLoadCart` (2.7) | `music_ui_test` (hook block); Pm 3 | M4 |
+| 13 | SD E12/E16: the UI test reads a deleted CSS file, and its z-index check would match other rules | SD E12/E16/E18: the test reads `console.css` and checks the `.ide-spr` rule block for `z-index: 8` and the phone rule for 45 | `ide_sprite_ui_test` | S1.3 |
+| 14 | the `<= 32` asserts and the native count 41 | retargeted to `ec_audio_music() <= 32`, `ec_audio_count() <= 40`; 47 natives (2.3, 3) | ABI test; headless; `sec_music` 9 | M1 |
+| 15 | `audio_test` game hashes: which window | section 2 pins the cart window (unchanged by the games); section 5 pins the whole window at G1/G2 (5.4) | `audio_test` 2, 5 | M3, G1, G2 |
+| 16 | P0 restores the user's files after only telling them | PH: P0 asks the user first (decision U0), with what the patch holds | - | P0 |
+| 17 | no quality-ladder check during audition | Pm 9 (5.5) | Pm | M4 |
+| 18 | the hook loses CI coverage | the hook is the wave 0 factory between markers in `app.js`; `music_ui_test` runs that text in CI (2.7) | `music_ui_test` | M4 |
+| 19 | the G0 adapter is undefined | PH section 5: the dump reader, the K = 1 and K = 2 start-time mapping, peak, clipped samples, voices and steals per WAV, and the compressor note sent with the renders | - | G0 |
+| 20 | HOMEFIRE has 5,343 lines | SD E4, E17 | - | S0 |
+
+Missing items:
+
+| # | Missing item | Where |
+|---|---|---|
+| 1 | M1 times this core on both modules and node 20 and 26; limits from those runs | 2.5 (matrix a-e); 4.6 M1 |
+| 2 | where timing limits live | 2.5 "Where limits live"; 1.4 Gates row; 2.12 CART2 4.E.12 row |
+| 3 | preset seed and rolls, the handler reset, the UI test | 2.10; 5.1 `presets`; `music_ui_test` (3); Pm 10 |
+| 4 | a voice-steal gate with the real `audio.js`, and scene scripts that reach every scene | 2.5 voices row; 5.4 (clock, classes, `--voices`); PH section 5 (the scripts, measured) |
+| 5 | a G0 render variant with rAF batching | PH section 5 (K = 2 WAVs) |
+| 6 | combinable dev flags, Pm runs per module with each option | 2.1, 2.7 "The dev switches"; 5.5 check 11; 4.6 M6/M7 |
+| 7 | HOMEFIRE's title and design mode; LAST EMBER's pause | PH section 5 scene table; 10.3 |
+| 8 | the Run/Pause line and the cart-switch call sites | 2.7 |
+| 9 | retargeted audio asserts and the native count 47 | 2.3; 3; 4.6 M1; `sec_music` 9 |
+| 10 | the gate run time against CI's 15 minutes and the doubled local gate | 2.5 "Gate run time" and "Keeping the gate fast"; 8.10 (CI runs node 20 only; the two-node run is local) |
+| 11 | a node test of the inline hook | 2.7; 3 (`music_ui_test`) |
+| 12 | a quality-ladder check | 5.5 check 9 |
+| 13 | a pinned `fake_audio` clock | 5.4 "The clock" |
+| 14 | the Music switch and the audition; a duck set while stopped | 2.7 option B (the audition plays); 2.3 (no duck is stored) |
+| 15 | the dump-to-WAV adapter with peak and clip reporting | PH section 5 |
