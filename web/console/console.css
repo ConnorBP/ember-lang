@@ -697,4 +697,120 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .ide-spr-chip[hidden] { display: none; }
 .ide-spr-chip:focus-visible { outline: 2px solid var(--ed-text); outline-offset: 2px; }
 @media (pointer: coarse) { .ide-spr-chip { height: 44px; min-width: 44px; } }
+
+/* ---- the panel (z-index 8: above the go-to picker and the find bar, both 7 inside .ed) ---- */
+.ide-spr {
+  position: absolute; inset: 0; z-index: 8;
+  display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding: 8px;
+  background: var(--ed-bg); color: var(--ed-text);
+  border: 1px solid color-mix(in srgb, var(--ed-text) 30%, transparent);
+  font: 400 13px var(--sans, system-ui, sans-serif);
+  overflow: hidden;
+}
+.ide-spr[hidden] { display: none; }
+.ide-spr:focus { outline: none; }
+.ide-spr button, .ide-spr input, .ide-spr select { font: inherit; color: inherit; }
+
+.ide-spr-head { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.ide-spr-title { flex: 1 1 auto; min-width: 0; font: 600 13px var(--mono, ui-monospace, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ide-spr-btn {
+  min-width: 24px; min-height: 24px; padding: 2px 8px; margin: 0; cursor: pointer;
+  background: color-mix(in srgb, var(--ed-text) 8%, var(--ed-bg));
+  border: 1px solid color-mix(in srgb, var(--ed-text) 35%, transparent); border-radius: 5px;
+}
+.ide-spr-btn[hidden] { display: none; }
+.ide-spr-btn:hover { background: color-mix(in srgb, var(--ed-text) 16%, var(--ed-bg)); }
+.ide-spr-btn:disabled { opacity: 0.45; cursor: default; }
+/* the active tool or toggle: an inset border and a bar, not colour alone (WCAG 1.4.1) */
+.ide-spr-btn[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent), inset 0 -4px 0 var(--accent); }
+.ide-spr button:focus-visible, .ide-spr input:focus-visible, .ide-spr select:focus-visible, .ide-spr-cv:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px; box-shadow: 0 0 0 4px var(--ed-bg);
+}
+/* a focused pressed tool keeps its inset border and bar next to the focus ring (the pressed state is not colour alone) */
+.ide-spr-btn[aria-pressed=true]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent), inset 0 -4px 0 var(--accent), 0 0 0 4px var(--ed-bg); }
+/* the canvas fills its stage, which clips: draw the ring inside the canvas edge */
+.ide-spr .ide-spr-cv:focus-visible { outline-offset: -3px; box-shadow: none; }
+
+.ide-spr-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ide-spr-sep { width: 1px; align-self: stretch; margin: 0 4px; background: color-mix(in srgb, var(--ed-text) 30%, transparent); }
+.ide-spr-zoom { min-width: 3ch; text-align: center; color: var(--muted); font: 600 12px var(--mono, ui-monospace, monospace); }
+
+.ide-spr-main { display: flex; flex: 1 1 auto; gap: 8px; min-height: 0; }
+.ide-spr-stage {
+  position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden;
+  background: color-mix(in srgb, var(--ed-text) 6%, var(--ed-bg));
+}
+.ide-spr-cv {
+  display: block; width: 100%; height: 100%;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  cursor: crosshair;
+}
+.ide-spr-side { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; flex: 0 0 auto; max-width: 160px; overflow: auto; }
+.ide-spr-pv { display: block; max-width: 100%; image-rendering: pixelated; background: transparent; border: 1px solid color-mix(in srgb, var(--ed-text) 30%, transparent); }
+.ide-spr-sel, .ide-spr-num {
+  min-height: 24px; padding: 2px 6px; box-sizing: border-box;
+  background: var(--ed-bg); border: 1px solid color-mix(in srgb, var(--ed-text) 35%, transparent); border-radius: 5px;
+}
+.ide-spr-num { width: 5.5em; }
+
+/* the palette reuses .sw-btn and .pal-N from console.css */
+.ide-spr-pal { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; }
+.ide-spr-pal .sw-btn { min-width: 40px; min-height: 40px; flex: 0 0 auto; }
+.ide-spr-pal .sw-btn[aria-pressed=true] { outline: 3px solid var(--accent); outline-offset: 1px; box-shadow: inset 0 -6px 0 var(--accent); }
+/* the selected swatch with focus: a second, contrasting ring so focus is distinct from selection */
+.ide-spr-pal .sw-btn[aria-pressed=true]:focus-visible { outline: 3px solid var(--ed-text); outline-offset: 3px; box-shadow: inset 0 -6px 0 var(--accent), 0 0 0 2px var(--accent); }
+.ide-spr-clear {
+  color: var(--ed-text);
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, rgba(0,0,0,0.35) 25%, transparent 25%, transparent 75%, rgba(0,0,0,0.35) 75%),
+    linear-gradient(45deg, rgba(0,0,0,0.35) 25%, transparent 25%, transparent 75%, rgba(0,0,0,0.35) 75%);
+  background-size: 12px 12px; background-position: 0 0, 6px 6px;
+}
+.ide-spr-clear b, .ide-spr-clear small { background: rgba(255,255,255,0.85); color: #000000; padding: 0 3px; border-radius: 3px; }
+.ide-spr-cur { align-self: center; margin-left: 6px; font: 600 12px var(--mono, ui-monospace, monospace); color: var(--muted); }
+
+.ide-spr-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ide-spr-x { color: var(--muted); }
+.ide-spr-status { flex: 1 1 12em; min-width: 0; margin: 0; font: 400 12px var(--mono, ui-monospace, monospace); color: var(--muted); overflow-wrap: anywhere; }
+
+/* ---- the New form: it takes the place of the editing parts while it is open ---- */
+.ide-spr-new { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.ide-spr-new[hidden] { display: none; }
+.ide-spr-newh { margin: 0; font: 600 14px var(--sans, system-ui, sans-serif); }
+.ide-spr-field { display: flex; align-items: center; gap: 8px; }
+.ide-spr-presets, .ide-spr-formbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.ide-spr-where { margin: 0; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--ed-text) 30%, transparent); border-radius: 5px; min-width: 0; }
+.ide-spr-where:empty { display: none; }
+.ide-spr-opt { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.ide-spr-opt input { width: 18px; height: 18px; accent-color: var(--accent); }
+.ide-spr-notes { margin: 0; color: var(--muted); font-size: 12px; }
+.ide-spr-note { display: block; margin: 2px 0; overflow-wrap: anywhere; }
+.ide-spr-create { background: var(--accent); color: var(--ed-bg); border-color: var(--accent); font-weight: 600; }
+.ide-spr-create:disabled { background: color-mix(in srgb, var(--ed-text) 8%, var(--ed-bg)); color: var(--ed-text); border-color: color-mix(in srgb, var(--ed-text) 35%, transparent); }
+
+.ide-spr-formmode .ide-spr-tools, .ide-spr-formmode .ide-spr-main, .ide-spr-formmode .ide-spr-pal, .ide-spr-formmode .ide-spr-foot { display: none; }
+/* a body the device rejects: only the title, the message and the repair show */
+.ide-spr-badmode .ide-spr-tools, .ide-spr-badmode .ide-spr-main, .ide-spr-badmode .ide-spr-pal { display: none; }
+.ide-spr-badmode .ide-spr-foot > :not(.ide-spr-status):not(.ide-spr-pad) { display: none; }
+
+/* ---- touch: every target is at least 44 x 44 px ---- */
+@media (pointer: coarse) {
+  .ide-spr-btn, .ide-spr-sel, .ide-spr-num { min-height: 44px; min-width: 44px; }
+  .ide-spr-pal .sw-btn { min-width: 44px; min-height: 44px; }
+  .ide-spr-opt input { width: 24px; height: 24px; }
+  .ide-spr-opt { min-height: 44px; }
+}
+
+/* ---- phone: a full-screen sheet above the editor strip and the keymap card (z-index 40) ---- */
+@media (max-width: 599px) {
+  .ide-spr { position: fixed; inset: 0; z-index: 45; overscroll-behavior: contain; overflow: auto; }
+  .ide-spr-btn, .ide-spr-sel, .ide-spr-num { min-height: 44px; min-width: 44px; }
+  .ide-spr-pal .sw-btn { min-width: 44px; min-height: 44px; }
+  .ide-spr-main { flex-direction: column; flex: 1 1 auto; min-height: 200px; }
+  .ide-spr-stage { flex: 1 1 auto; min-height: 160px; }
+  .ide-spr-side { flex-direction: row; align-items: center; max-width: none; overflow: visible; }
+  .ide-spr-tools, .ide-spr-pal { flex-wrap: nowrap; overflow-x: auto; }
+}
 /* ---- sprite editor: end ---- */
