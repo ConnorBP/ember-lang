@@ -136,7 +136,7 @@
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
   let errCount = 0;
-  let lastGoodSrc = null;
+  const seam = EP.CartFiles.seam();
   let lastRebootAt = -1e9;
   let draftTimer = 0, compileTimer = 0;
   let restoredPending = false;          // a stuck draft was restored into the editor and has not been compiled yet
@@ -151,26 +151,29 @@
     try { return fn(); } catch (e) { onAbort(e); return ABORT; }
   }
 
-  function ecLoad(src, flags) {
+  function sendSource(text, flags) {
+    const bytes = enc.encode(text);
+    const p = M._ec_src_buffer(bytes.length);
+    if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
+    M.HEAPU8.set(bytes, p);
+    markCompiling(cartId, bytes);
+    try {
+      const rc = M._ec_load(bytes.length, flags);
+      return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
+    } finally { clearCompiling(); }
+  }
+
+  function ecLoad(proj, flags) {
     if (flags & 1) {
       const r0 = safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); });
       if (r0 === ABORT) return null;
     }
     const t0 = performance.now();
     const res = safe(function () {
-      const bytes = enc.encode(src);
-      const p = M._ec_src_buffer(bytes.length);
-      if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
-      M.HEAPU8.set(bytes, p);
-      markCompiling(cartId, bytes);
-      const rc = M._ec_load(bytes.length, flags);
-      clearCompiling();
-      return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
+      return seam.load(proj, function (text) { return sendSource(text, flags); });
     });
-    clearCompiling();                                // also on the throw path (safe() caught it)
     if (res === ABORT) return null;
     res.ms = performance.now() - t0;
-    if (res.rc === 0 || res.rc === 1) lastGoodSrc = src;
     afterCall();
     return res;
   }
@@ -718,11 +721,11 @@
   function showTrap() {
     trapped = true;
     const phase = stat(12);
-    let line = stat(11), msg = 'runtime trap';
+    let line = seam.whereLive(stat(11)).line, msg = 'runtime trap';
     const raw = safe(function () { return M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()); });
     if (raw !== ABORT) {
       const recs = parseDiag(raw).filter(function (d) { return d.kind === 'trap'; });
-      if (recs.length) { const r = recs[recs.length - 1]; msg = r.msg; if (r.line > 0) line = r.line; }
+      if (recs.length) { const r = recs[recs.length - 1]; msg = r.msg; if (r.line > 0) line = seam.whereLive(r.line).line; }
     }
     editor.setTrap(line, msg);
     el.trapMsg.textContent = msg;
@@ -817,7 +820,7 @@
     const src = editor.getValue();
     lastCompiledSrc = src;
     const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
-    const r = ecLoad(src, flags);
+    const r = ecLoad(EP.CartFiles.project(cartId, src), flags);
     if (!r) return;
     if (discardedStuck.get(cartId) === src) discardedStuck.delete(cartId);   // it compiled: a discard of its old copy must not hide it from the backup
     if (wasRestored) {
@@ -861,11 +864,11 @@
     if (musicHook) musicHook.onCartSwitch();
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
-    let r = ecLoad(src, 1);
+    let r = ecLoad(EP.CartFiles.project(cartId, src), 1);
     if (!r) return;
     if (r.rc === -1 && src !== c.orig) {
       const bad = r;
-      r = ecLoad(c.orig, 1);
+      r = ecLoad(EP.CartFiles.project(cartId, c.orig), 1);
       if (!r) return;
       loaded = true;
       handleLoad(r, 'boot');
@@ -1038,19 +1041,13 @@
     lastRebootAt = now;
     setTimeout(function () { reboot(false); }, 30);
   }
-  // manual: the Reboot button may first try the editor text; an automatic reboot loads lastGoodSrc only (4.B.10).
+  // manual: the Reboot button may first try the editor text; an automatic reboot loads the last good build only (4.B.10).
   async function reboot(manual) {
     lastRebootAt = performance.now();
     el.crashBtn.hidden = true;
     el.crashMsg.textContent = 'console crashed, rebooting';
-    let tooBig = false;
-    const loadSrc = function (t) {
-      const bytes = enc.encode(t);
-      const p = M._ec_src_buffer(bytes.length);
-      if (!p) { tooBig = true; return -1; }
-      M.HEAPU8.set(bytes, p);
-      markCompiling(cartId, bytes);
-      try { return M._ec_load(bytes.length, 1); } finally { clearCompiling(); }
+    const loadBuilt = function (built) {
+      return seam.loadBuilt(built, EP.CartFiles.ENTRY, function (text) { return sendSource(text, 1); });
     };
     const fresh = async function () {
       M = await factory();
@@ -1061,21 +1058,20 @@
     };
     try {
       await fresh();
-      let src = lastGoodSrc;
-      if (src === null) { const c = carts.find(function (x) { return x.id === cartId; }); src = c ? c.orig : ''; }
+      let src = seam.lastGood;
+      if (src === null) { const c = carts.find(function (x) { return x.id === cartId; }); src = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, c ? c.orig : '')); }
       let rc = -1, how = 'last good build', badDiag = null;
-      const cur = editor.getValue();
-      if (manual && cur !== src) {
-        let r2 = -1, threw = false;
+      const cur = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, editor.getValue()));
+      if (manual && cur.text !== src.text) {
+        let r2 = null, threw = false;
         try {
-          r2 = loadSrc(cur);
-          if (r2 === -1) badDiag = tooBig ? parseDiag('load\t0\t0\tsource too large\n') : parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+          r2 = loadBuilt(cur);
+          if (r2.rc === -1) badDiag = r2.diag;
         } catch (e) { threw = true; }
         if (threw) await fresh();                       // the aborted instance is unusable
-        if (r2 === 0 || r2 === 1) { lastGoodSrc = cur; rc = r2; how = 'your code'; }
-        else if (r2 === -2) { rc = r2; how = 'your code'; }
+        if (r2 && r2.rc !== -1) { rc = r2.rc; how = 'your code'; }
       }
-      if (rc === -1) rc = loadSrc(src);
+      if (rc === -1) rc = loadBuilt(src).rc;
       crashed = false;
       el.crash.hidden = true;
       hideTrap();
