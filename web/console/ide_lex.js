@@ -8,7 +8,7 @@
   var EP = (window.EP = window.EP || {});
 
   var KW = new Set(('if else while do for switch case default break continue return match in as try catch throw yield ' +
-    'sizeof offsetof static_assert link true false').split(' '));
+    'sizeof offsetof static_assert link import true false').split(' '));
   var DECL = new Set('let mut const global struct enum fn defer auto constexpr namespace priv'.split(' '));
   var TYPES = new Set('bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 void'.split(' '));
   var ANNS = new Set(['@entry', '@on_tick', '@on_reload', '@event']);

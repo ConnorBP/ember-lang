@@ -1,0 +1,5 @@
+import "u.ember";
+import "u.ember";
+import "u.ember";
+fn m() {
+}

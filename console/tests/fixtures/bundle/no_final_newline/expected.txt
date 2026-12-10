@@ -1,0 +1,5 @@
+fn fa() {
+}
+// only a comment
+fn m() {
+}

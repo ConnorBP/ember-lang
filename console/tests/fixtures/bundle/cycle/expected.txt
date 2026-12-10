@@ -1,0 +1,9 @@
+fn fb() {
+}
+fn fa() {
+  fb();
+}
+@on_tick
+fn tick() {
+  fa();
+}

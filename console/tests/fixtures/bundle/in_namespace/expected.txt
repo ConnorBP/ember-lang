@@ -1,0 +1,8 @@
+namespace a {
+fn f() {
+}
+}
+@on_tick
+fn tick() {
+  a::f();
+}

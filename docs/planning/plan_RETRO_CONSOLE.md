@@ -625,7 +625,7 @@ UTF-8 text, one record per line: `<kind>\t<line>\t<col>\t<message>\n`
   console registers no coroutine natives, so without this check such a cart compiles and then traps at run
   time with `native '__ember_coro_yield' not bound`. (A yielding `@on_tick` or `@entry` is already rejected by
   sema as `it is a coroutine body`, so the pipeline never reaches this check for it.)
-- `import` lines are not resolved (no `resolve_imports`); the parser reports them as a `parse` error.
+- `import` lines are not resolved by the core (no `resolve_imports`); the parser reports them as a `parse` error. Once multi-file carts land, the page resolves imports before `ec_load` (`web/console/cart_bundle.js`) and the core still sees one source.
 
 JS parsing (pinned, used by `editor.js`, `app.js` and `console_abi_test.cjs`):
 

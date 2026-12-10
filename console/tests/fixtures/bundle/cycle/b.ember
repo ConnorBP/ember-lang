@@ -1,0 +1,4 @@
+import "a.ember";
+import "main.ember";
+fn fb() {
+}

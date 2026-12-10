@@ -1,0 +1,7 @@
+// util
+fn helper() {
+}
+@on_tick
+fn tick() {
+  helper();
+}

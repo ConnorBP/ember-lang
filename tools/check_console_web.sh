@@ -79,6 +79,12 @@ t_mui=$SECONDS
 node "$ROOT/console/tests/music_ui_test.cjs" "$ROOT" > "$LOGDIR/music_ui.log" 2>&1 || { tail -40 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test failed"; rc=1; }
 grep -q '^music_ui_test: PASS$' "$LOGDIR/music_ui.log" || { tail -20 "$LOGDIR/music_ui.log"; echo "::error::music_ui_test printed no PASS line"; rc=1; }
 echo "== music_ui_test: $((SECONDS - t_mui)) s (time is information only)"
+# cart_bundle_test: the cart bundler (imports resolved on the page), its line map through both modules; node only, the
+# differential against the compiler's resolve_imports is a local check (see the test's header)
+t_cb=$SECONDS
+node "$ROOT/console/tests/cart_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_bundle.log" 2>&1 || { tail -40 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test failed"; rc=1; }
+grep -q '^cart_bundle_test: PASS$' "$LOGDIR/cart_bundle.log" || { tail -20 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test printed no PASS line"; rc=1; }
+echo "== cart_bundle_test: $((SECONDS - t_cb)) s (time is information only)"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
