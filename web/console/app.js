@@ -1276,6 +1276,20 @@
       document.head.appendChild(s);
     });
   }
+  // ---- sprite editor hooks (docs/planning/plan_SPRITE_EDITOR.md 2.8); the pixel panel itself loads on first use ----
+  let spriteUIp = null;
+  function loadSpriteUI() {                          // loadScript is not memoised: keep the promise, and forget it when the load fails
+    if (window.EP && EP.SpriteUI) return Promise.resolve();
+    if (!spriteUIp) spriteUIp = loadScript('ide_sprite_ui.js').catch(function (e) { spriteUIp = null; throw e; });
+    return spriteUIp;
+  }
+  function palette() {                               // the raw 16 colours (RGBA bytes) once a module is loaded, else rgba is null
+    let rgba = null;
+    try { if (M && M._ec_palette_rgba) { const p = M._ec_palette_rgba(); rgba = M.HEAPU8.slice(p, p + 64); } } catch (e) { rgba = null; }
+    return { rgba: rgba, names: PALETTE_NAMES.slice() };
+  }
+  function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
+  function compileNow() { compile('edit'); }
   async function tryModule(file, name) {
     await loadScript(file);
     const f = window[name];
@@ -1641,7 +1655,8 @@
       onReset: function () { compile('reset'); },
       onEscape: function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     });
-    EP.IDE.attach(editor, { onNavigate: onNavigate, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); } });   // 2.13.3: a part that throws is skipped and logged
+    EP.IDE.attach(editor, { onNavigate: onNavigate, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
+      palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     GESTURE_EVENTS.forEach(function (n) { window.addEventListener(n, gesture, { capture: true, passive: true }); });
     loadPrefs();
