@@ -536,7 +536,7 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Work per `@entry` or `@on_reload` | 10,000,000 units |
 | Call depth | 256 |
 | Source size | 1,048,576 bytes |
-| Compiled size | no limit; the status bar shows it (ops of code and bytes of string literals) |
+| Compiled size | no limit; the status bar shows the ops of code after a successful build, and its log line has the exact ops and string literal bytes |
 | Sprites | 64 slots, each up to 32 x 32 |
 | Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
 | Log buffer | 8,192 bytes; each line is cut at 200 bytes |
