@@ -695,7 +695,7 @@ the bench prints figures only).
 | Load and compile time | CART2 2.12: FORCE_COLD and hot swap <= 100 ms on wasm EH and <= 350 ms on wasm2js (warm minimum of 5); the delta against the source without music is printed and limited to 10 ms (above: the row gates only where the as-shipped load meets it; on wasm EH under node 20 HOMEFIRE as shipped takes 142-147 ms, so there only the delta gates) | local: `music_bench.cjs` case e (M1, G2) |
 | Voices | generated tunes: <= 5 in the voice model below, at the tune's own `tps`. A game with music: **no cart voice killed by a music start** in the real `audio.js` (5.4 section 5) at 1, 2 and 4 ticks per drain, over scene scripts that reach every scene of the game; otherwise the commit records the by-ear decision (option B, a `music_duck`, or accepted as heard) | CI: `music_kit_test.cjs` `presets`, `timing_generate`; local: `audio_test.cjs --voices` in the game commits |
 | Tune block size | <= 1,000 bytes for a worst-case 8-bar tune (24-character name, the longest key, mode and wave words); measured 344-851 for the 22 pinned tunes | CI: `print()` length in `music_kit_test.cjs` |
-| HOMEFIRE size | <= 190,000 bytes (CART2 2.12) after its music; 182,028 today, so 7,972 spare; about 620 bytes per 4-bar tune and its two calls | the G2 commit's `wc -c`; CART2's size gate |
+| HOMEFIRE size | within 45,000 code ops and 40,000 literal bytes (CART2 2.12) after its music; 32,523 and 18,116 today; a tune is at most 4,096 literal bytes | `ec_stat(14)` and `(15)` in the headless test |
 | Page boot | nothing music-related loads or runs before the Music panel opens | `tools/page_check/music_check.mjs` (5.5) |
 | Generate + print | information only (wave 0 measured 23.6-26.4 ms worst case in node; re-measure on a quiet machine) | `music_kit_test.cjs` timing line |
 | Audition tick | <= 0.5 ms per 60 Hz tick in the page | `performance.now()` around the twin step (5.5) |
@@ -1763,7 +1763,7 @@ adds one, and 2.7 then uses it, contingency 8.9); `palette()` is written once (b
 | 8 | Native numbers clash with another branch | natives are resolved by name; the numbers are the order of `reg()` and the docs. M1 is cut on the landed display build (contingency 8.6) |
 | 9 | Module drift: a core change without a rebuild | M1 commits the core, both modules and the stamp together; `check_console_web.sh` fails on a stale stamp |
 | 10 | Shared page files with the sprite editor | one writer per file at a time (6, `plan_PHASE2.md`) |
-| 11 | HOMEFIRE size | 182,028 of 190,000; about 620 bytes per 4-bar tune with its calls; the user decides the budget (10) |
+| 11 | HOMEFIRE size | 32,523 of 45,000 ops, 18,116 of 40,000 literal bytes (2026-12-10: budgets are compiled size, not source bytes) |
 | 12 | Calling `music()` every tick costs units and time | about 100 units per call for 4 bars and about 0.02-0.03 ms per tick on wasm2js under node 20 (the literal), no change in sound; the guide says call where the scene starts; insert never adds a per-tick call |
 | 13 | The bad-text ring hides errors | each bad text logs once per build; more than 4 distinct bad texts in rotation log every call, which is visible |
 | 14 | Autoplay and mute make the audition silent with no reason | the 4.3 notes |

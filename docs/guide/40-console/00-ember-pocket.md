@@ -535,10 +535,15 @@ copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_em
 | Work per `@on_tick` | 1,000,000 units |
 | Work per `@entry` or `@on_reload` | 10,000,000 units |
 | Call depth | 256 |
-| Source size | 262,144 bytes |
+| Source size | 1,048,576 bytes |
+| Compiled size | no limit; the status bar shows it (ops of code and bytes of string literals) |
 | Sprites | 64 slots, each up to 32 x 32 |
 | Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
 | Log buffer | 8,192 bytes; each line is cut at 200 bytes |
+
+Comments, blank lines and long names cost nothing: only compiled code and string literals count toward a
+cart's size. Spaces inside a sprite's raw string are string bytes, so start sprite rows at column 0 to keep the
+figure small.
 
 A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they touch
 (about one unit per 16 pixels, whether or not a depth test lets them through), and `text`, `textw`, `line`,

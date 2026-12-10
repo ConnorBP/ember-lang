@@ -1035,15 +1035,14 @@ section('find: regex VM');
     eq([j.res.error, j.res.matches.length], [E.slow, 0], 'VM: past STEPS_MAX steps the job ends with the too-slow message');
     check(j.steps <= VMK.STEPS_MAX + VMK.CHUNK + 35 * VMK.PROG_MAX, 'VM: the cap stops within one slice of STEPS_MAX (' + j.steps + ')');
     console.log('   VM step cap: ' + calls + ' slices, ' + (now() - t0).toFixed(0) + ' ms to the too-slow verdict');
-    // headroom: steps grow in proportion to the text (about 1.4 to 15 a character for these), so they are scaled to HOMEFIRE's
-    // 190,000-byte size budget (plan 2.12): there, ordinary patterns use a small part of the cap. Every pattern here stays under
-    // the 10,000-match limit, which would otherwise stop the job early and hide its real cost.
-    const AT_LIMIT = 190000 / BENCH_SRC.length;
+    // Find headroom at the editor design size (CART2 2.14); every pattern stays under the 10,000-match limit, which would stop the job early
+    const EDITOR_DESIGN_BYTES = 262144;
+    const AT_LIMIT = EDITOR_DESIGN_BYTES / BENCH_SRC.length;
     for (const q of ['\\b(?:rect|line)\\(\\w+', '^\\s*let\\b', '(\\w+)\\s*=\\s*(\\d+)', '\\bx\\b', '(\\w+)\\(\\d+', 'i64\\[\\d+\\]', '\\bspr\\(.*\\)', '\\w+$', '^.*$']) {
       const k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity); const at = Math.round(k.steps * AT_LIMIT);
-      check(k.res.error === '' && !k.res.truncated && at < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps, ' + at + ' at the size budget (< STEPS_MAX / 10)');
+      check(k.res.error === '' && !k.res.truncated && at < VMK.STEPS_MAX / 10, 'VM headroom: ' + q + ' takes ' + k.steps + ' steps, ' + at + ' at the editor design size (< STEPS_MAX / 10)');
     }
-    // the textbook backtracking trap is linear too: about 29 steps a character; 40 a character is 15% of the cap at the size budget
+    // the textbook backtracking trap is linear too: about 29 steps a character
     { const q = '(\\w+\\s?)+$', k = Find.job(BENCH_SRC, q, ro(CI)); k.run(Infinity); const per = k.steps / BENCH_SRC.length;
       check(k.res.error === '' && !k.res.truncated && per < 40, 'VM headroom: ' + q + ' takes ' + per.toFixed(1) + ' steps a character (< 40)'); }
   }

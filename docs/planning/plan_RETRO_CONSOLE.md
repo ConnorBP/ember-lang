@@ -150,7 +150,8 @@ not use Nintendo or Game Boy names or logos.
 | Sprite bank | 64 slots (`id` 0..63), each up to 32 x 32 |
 | Audio events | at most 32 records from the cart per call window (one `ec_tick`, `ec_load` or `ec_reset`), plus at most 8 slots for the music sequencer in a tick window (it queues at most 6); load and reset windows hold cart records only (2.8) |
 | Save slots | 64 x int32 (plan_CART2_LIFESIM 2.1) |
-| Source size cap | 262,144 bytes (UTF-8) |
+| Source size cap | 1,048,576 bytes (UTF-8) |
+| Compiled size | reported, not capped: `ec_stat(14)` code ops, `ec_stat(15)` literal bytes (2.15) |
 | Globals block cap | 1,048,576 bytes |
 | Tick budget (`@on_tick`) | 1,000,000 units |
 | Setup budget (`@entry`, `@on_reload`) | 10,000,000 units |
@@ -609,7 +610,7 @@ UTF-8 text, one record per line: `<kind>\t<line>\t<col>\t<message>\n`
 - `ec_diag_*` holds the records of the last `ec_load`/`ec_reset` plus a `trap` record appended by a later
   trap. `ec_resume()` removes `trap` records. A load is failed iff any blocking record is present.
 - Specific `load` messages: `link is not available in the console` (non-empty `prog.links`, at the first
-  link's loc), `no functions in the cart` (1,1), `source too large (<n> bytes, max 262144)` (0,0),
+  link's loc), `no functions in the cart` (1,1), `source too large (<n> bytes, max 1048576)` (0,0),
   `globals too large (<n> bytes, max 1048576)` (0,0).
 - **Host-call signatures.** Sema already rejects a bad `@entry`/`@on_tick` signature as
   `sema\t<l>\t<c>\t@<ann> function '<name>' cannot be called by the host: <why>` (`src/sema.cpp`, the TS6
@@ -661,7 +662,7 @@ frees.** JS calls every export directly as `M._ec_name(...)` (no ccall/cwrap).
 | `ec_width`, `ec_height` | `int(void)` | `160`, `144` (JS reads them; never hard-codes) |
 | `ec_palette_rgba` | `const uint8_t*(void)` | 64 bytes `{r,g,b,255}` x 16: `M.HEAPU8.slice(p, p + 64)` |
 | `ec_framebuffer` | `const uint8_t*(void)` | 23,040 bytes (2.3) |
-| `ec_src_buffer` | `char*(int len)` | core-owned writable buffer with room for `len` bytes, valid until the next `ec_src_buffer` call; returns 0 if `len < 0` or `len > 262144`, and is **never null for `0 <= len <= 262144`** (the backing store always holds at least 1 byte, e.g. `std::vector<char>` resized to `max(len, 1)`, so an emptied editor still loads and gets `no functions in the cart`). JS: `M.HEAPU8.set(utf8Bytes, p)` |
+| `ec_src_buffer` | `char*(int len)` | core-owned writable buffer with room for `len` bytes, valid until the next `ec_src_buffer` call; returns 0 if `len < 0` or `len > 1048576`, and is **never null for `0 <= len <= 1048576`** (the backing store always holds at least 1 byte, e.g. `std::vector<char>` resized to `max(len, 1)`, so an emptied editor still loads and gets `no functions in the cart`). JS: `M.HEAPU8.set(utf8Bytes, p)` |
 | `ec_load` | `int(int len, int flags)` | compile the first `len` bytes of that buffer. `flags` bit 0 = FORCE_COLD. Returns `0` FRESH, `1` PRESERVED, `-1` COMPILE_ERROR (old program untouched), `-2` SETUP_TRAP or declined. `len` greater than the buffer gives -1 with `load\t0\t0\tbad source length` |
 | `ec_tick` | `int(int buttons)` | one frame (2.12): `0` OK, `1` TRAPPED, `2` IDLE (no module, no `@on_tick`, or declined) |
 | `ec_resume` | `int(void)` | clear a tick or `@on_reload` trap and its `trap` records; returns the new status (`ec_stat(4)`) |
@@ -698,6 +699,10 @@ frees.** JS calls every export directly as `M._ec_name(...)` (no ccall/cwrap).
 | 11 | line of the current trap (0 if none or unknown) |
 | 12 | phase of the current trap: 0 none, 1 `@entry`, 2 `@on_reload`, 3 `@on_tick` |
 | 13 | units used by the last `@entry` / `@on_reload` call |
+| 14 | compiled code ops of the installed module: ThinIR instructions plus one terminator per block, over every function (comments, whitespace and names never count) |
+| 15 | string literal bytes the installed module keeps (sprite, tune and text literals; raw-string indentation included) |
+
+14 and 15 are read from the installed module: 0 before any load; a cold load, a hot swap and an `@entry` trap or decline (rc -2) report the new module; a failed load (rc -1, including `source too large`) and `ec_reset` leave them unchanged. An unknown selector (16 and up) is 0.
 
 Every name above, prefixed with `_`, goes into `-sEXPORTED_FUNCTIONS`. Runtime methods exported:
 `HEAPU8,HEAP32,UTF8ToString`.
@@ -1430,7 +1435,7 @@ max 0.55 ms) and 0.58 ms (wasm2js, max 2.7 ms), so it never reaches the cut-off.
 `document.hidden` stops ticking and suspends audio; on return `last = performance.now()`, audio gets one `resume()`
 (the gesture handlers go back on, 4.B.12). Pause stops ticking
 but keeps drawing (HTML "PAUSED" overlay). A perf readout on the right of the status bar shows
-`ec_stat(1)` units per tick (as `48k u`) and JS-measured ms per tick, updated 4 times a second.
+`ec_stat(1)` units per tick (as `48k u`) and JS-measured ms per tick, updated 4 times a second. A muted compiled-size readout (`#compiledSize`, `32.5k ops . 18.1 KB data`) sits before it: `ec_stat(14)` and `(15)`, set when a load installs a module, hidden while `ec_stat(14)` is 0.
 
 #### 4.B.8 Editor (`editor.js`)
 
@@ -2132,7 +2137,7 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
 | 12 | B has no real module early | A creates stub sources before the first configure and runs `tools/build_console_web.sh --no-test` as soon as the module links (it creates `web/console/` itself); B develops against the mock (4.B.11) |
 | 13 | Phone performance unmeasured | 0.2-0.3 ms per tick on desktop leaves a large margin; the perf readout shows units and ms per tick |
 | 14 | 1.2 MB (and 2.5 MB fallback) generated JS in the repo | marked `linguist-generated`, rebuilt only by the script |
-| 15 | Main-thread compile pauses | about 12 ms warm for the 720-line cart in WASM; 450 ms debounce; 256 KiB source cap |
+| 15 | Main-thread compile pauses | about 12 ms warm for the 720-line cart in WASM; 450 ms debounce; 1 MiB source cap. Compile time is linear in code ops, up to about 0.8 ops per source byte for generated code (5 to 12 s on node 20 for a dense 1 MiB cart), so untrusted embeds need their own bound |
 | 16 | `localStorage` missing in the artifact frame | `store` wrapper with an in-memory fallback |
 | 17 | Line/col are UTF-8 byte columns | the editor converts per line; carts are ASCII |
 | 18 | C's in-progress cart edits break A's build or tests (A embeds and tests the same files) | C edits a private copy and publishes only green carts by atomic rename (4.C.4); A's gating tests use frozen prototype copies until integration (2.21); `LIVE (info)` lines report live-cart problems without failing A; section 2 races are retried once (4.A.5) |

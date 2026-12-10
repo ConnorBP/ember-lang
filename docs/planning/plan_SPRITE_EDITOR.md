@@ -161,7 +161,7 @@ any sprite file.
 | Source of truth | the cart text; the panel's grid is always re-derived from it (on open, after every edit event) | one truth means undo, drafts, Revert, Copy code and hot swap all keep working unchanged |
 | When to write | after each finished operation (pointer up, key apply), never during a drag | live reload of the console screen, and one undo step per stroke |
 | Undo | the editor's history (C2 F2), not a second pixel stack; the panel's Undo/Redo act only on this sprite's own `sprite` steps (2.8, `ext.peek`) | two stacks would diverge from the text; a panel undo must never silently undo hidden code edits |
-| Text written | the canonical layout of 2.1, keeping the block's own row indent and closer indent | byte-identical round trip on every shipped block; HOMEFIRE's column-0 rows (kept small for its 190,000-byte limit (CART2 2.12)) are not re-indented |
+| Text written | the canonical layout of 2.1, keeping the block's own row indent and closer indent | byte-identical round trip on every shipped block; HOMEFIRE's column-0 rows (kept small for its 40,000-literal-byte budget (CART2 2.12)) are not re-indented |
 | Non-canonical blocks | opened normally; rewritten to the canonical layout only on the first real change, with a status note | never changes text the user did not change |
 | Block recognition | a token-level match of `sprite ( r"""..." , id )` through `EP.Sym.scan`, located by the lexer's line states over a window of about one block (2.2), memoised per text version | the lexer marks sprite bodies by content only and never checks for `sprite(`; a whole-file scan per caret move costs 3-5 ms on HOMEFIRE |
 | Symbol index | never on the caret path or the commit path. It is built once per open, after the first paint, and again at idle only after edits that are not the panel's own (2.7, 3.6) | `indexFor` costs 4-5 ms median and up to 17 ms p95 on HOMEFIRE |
@@ -325,7 +325,7 @@ rotate, shift, resize or clear, or a keyboard apply), the panel compares its gri
    rule of 2.1 when not.
 3. Pre-checks, which refuse the write and restore the grid from the text:
    - the UTF-8 length of `newBody` must be at most 8,192 (`the sprite text would pass 8,192 bytes`);
-   - the cart, after the change, must be at most 262,144 UTF-8 bytes (RC 2.1, `the cart would pass 262,144 bytes`).
+   - the cart, after the change, must be at most 1,048,576 UTF-8 bytes (RC 2.1, `the cart would pass 1,048,576 bytes`).
 4. Warnings, which do not refuse (the compiler is the authority and the last good build keeps running).
    - **The rule** (`src/thin_lower.cpp`, F78). Each string literal that a function uses as a slice gets a stack
      buffer of its content bytes: quotes excluded, the leading newline and row indents of a sprite body
@@ -475,7 +475,7 @@ no newline):
 <C>""", <id>);
 ```
 
-- **First** the pre-checks of 2.4 apply (body at most 8,192 bytes, cart at most 262,144 bytes). A failed
+- **First** the pre-checks of 2.4 apply (body at most 8,192 bytes, cart at most 1,048,576 bytes). A failed
   pre-check refuses Create with its message, and nothing is written.
 - **The write** is one `ext.apply(at, at, text, end, end, 'sprite-new')`, where `end` is the offset just after
   the inserted `;`. The textarea caret goes after the `;`, outside the call. The assist part arms its signature
@@ -501,7 +501,7 @@ no newline):
 
 ```
 EP.Sprite = {
-  CLEAR: 255, MAX_DIM: 32, MAX_IDS: 64, MAX_BODY: 8192, MAX_SRC: 262144, LIT_WARN: 28000, LIT_CAP: 32768,
+  CLEAR: 255, MAX_DIM: 32, MAX_IDS: 64, MAX_BODY: 8192, MAX_SRC: 1048576, LIT_WARN: 28000, LIT_CAP: 32768,
   parse(body) -> { ok, w, h, px, canon, indent, closer } | { ok: false, msg }        // 2.3
   rowsLoose(body) -> { ok: true, rows: string[], w } | { ok: false, msg }            // Pad rows (below, 3.1)
   padRows(body) -> g | null                         // Pad rows (below): null unless the repair is offered
@@ -1045,7 +1045,7 @@ text.
 | Hot swap fails (errors elsewhere) | the text is written anyway (it is the user's edit); the status mirrors `ERRORS` through `opts.status()`; closing shows the errors in the editor as usual |
 | Trap or crash recovery (RC 4.B.10) | the text is untouched; the panel stays open on the same text |
 | Module failed to load | the panel works on the text (it is read-only in that fallback, RC 4.B.2 step 4) |
-| Very large carts | write-back refuses above 262,144 bytes; function literal warnings (2.4), with the `will not compile` text above 32,768 |
+| Very large carts | write-back refuses above 1,048,576 bytes; function literal warnings (2.4), with the `will not compile` text above 32,768 |
 
 ---
 
@@ -1215,7 +1215,7 @@ The test checks that `EP.Sprite` and `EP.SpriteUI` are defined and that `EP.IDE.
      `@on_reload` each give the 2.5 note; `reachable` follows plain calls and method sugar and ignores calls
      inside comments and strings.
    - **Ids:** the chosen id is the lowest free one; all 64 ids used.
-   - **Refusals:** the 262,144-byte refusal.
+   - **Refusals:** the 1,048,576-byte refusal.
 8. **Grid ops:**
    - `flood`: 4-connected, versus a naive reference on 300 random grids; `global` mode.
    - `line`: both ends are included and every step moves to an 8-neighbour (the exact pixels are gated against
@@ -1371,7 +1371,7 @@ are untouched.
 | The symbol index (4-17 ms on HOMEFIRE) lands on an input path | it runs only after the first paint, at idle after foreign edits, and when the New form opens; own writes update `info` by exact deltas (2.7, 3.6); budgets in 4 |
 | A compile in the middle of a drag stalls drawing (HOMEFIRE on wasm2js about 100-350 ms) | strokes join samples with `line()`, so no pixels are lost; contingency 9.3 |
 | Long painting sessions push old code steps out of the 1,000-step history (C2 F2 caps) | one step per operation, minimal diffs; documented in the guide |
-| HOMEFIRE near its limits (182,028 of its 190,000-byte limit (CART2 2.12) at `69974e9`; the music step after the tools may add about 1.2 KB; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
+| HOMEFIRE near its limits (32,523 of its 45,000 ops (CART2 2.12) at `69974e9`; the music step after the tools may add about 1.2 KB; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
 | The scratch HOMEFIRE generator (`gen_sprites2.py`) would overwrite hand edits if re-run | after HOMEFIRE lands the repo cart is the truth; G is told in the S2 results |
 | Alt+P clashes on some browser or layout | consumed only inside the textarea; contingency 9.1 |
 | Phone gestures (draw vs pan vs pick) misfire | snapshot cancel on a second pointer or a long press; tested in 6.3 |

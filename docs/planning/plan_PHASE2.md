@@ -123,7 +123,7 @@ Gate letters refer to section 4. Every commit also runs **C** (the common gates)
 | M7 | `console web: music gives up voices first, off by default` | PW | MK 2.7 option B behind `?mfirst=1`; the Music switch (pref `music`, added to `savePrefs`); `audio_test` sections; README switch and pref lines | C, Pd, Pm |
 | G0 | (no commit; scratch) | GW | the scene scripts and the renders of section 5 for the user to pick from | - |
 | G1 | `last_ember: background music` | GW | the picked tunes in LAST EMBER (section 5); `audio_test` section 5 hashes; the scene scripts as fixtures; the `--games` mode of `music_check.mjs` (MK 5.5); both modules | C, N, B, T, V, Pd, Pm, Pg |
-| G2 | `homefire: background music` | GW | the picked tunes in HOMEFIRE (section 5); `audio_test` section 5 hashes; the scene scripts as fixtures; the 190,000-byte check; both modules | C, N, B, T, V, Pd, Pm, Pg |
+| G2 | `homefire: background music` | GW | the picked tunes in HOMEFIRE (section 5); `audio_test` section 5 hashes; the scene scripts as fixtures; the compiled-size check (CART2 2.12); both modules | C, N, B, T, V, Pd, Pm, Pg |
 | G3 | `docs/planning: game music results` | orchestrator | MK 11, CART2 2.12 (HOMEFIRE size and timing), RC rows | C |
 
 If the sprite track is already past S1.4 when M1 is ready, M1 lands after S1.5 instead; nothing else changes.
@@ -177,7 +177,7 @@ Extra gates per commit (beyond the table):
     `audio_test` section 5 the `std` and `home` runs on the wasm EH module); estimated under node 20 on this Mac:
     about 26 s for `shipped_carts` on both modules (it runs from M2) and a few seconds for section 5 (MK 2.5, 5.4). The long scene scripts of section 5 (up to 13,000 ticks) run only in the local V gate.
   - **Local**: V (voices over every scene), T (time, both nodes), N and B.
-  - **G2**: `wc -c console/carts/homefire.ember` <= 190,000.
+  - **G2**: HOMEFIRE within 45,000 code ops and 40,000 literal bytes (CART2 2.12).
 
 ---
 
@@ -248,7 +248,7 @@ mode changes (`play_seq(0)` jingles call `music_duck(ms)` for their length); the
 Measured on the prototype with Title Screen in the 2.5 model: at most 8 voices (5 music, 3 effects); the V gate
 decides with the real `audio.js`.
 
-**G2, HOMEFIRE** (182,028 of 190,000 bytes). Insert the picked blocks (about 620 bytes per 4-bar tune with its
+**G2, HOMEFIRE** (32,523 of 45,000 ops and 18,116 of 40,000 literal bytes). Insert the picked blocks (about 620 bytes per 4-bar tune with its
 calls; about 900 for 8 bars); call the day and night tunes where the phase changes (`minute_step`,
 `homefire.ember:2044`, and the load paths that set `g_night`); `@on_reload` calls the current one; jingles
 (`jingle()` / `seq_tick`) call `music_duck(ms)` for their length, or `music_pause(1)` and `(0)` around them if the
