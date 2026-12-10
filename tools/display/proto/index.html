@@ -171,13 +171,13 @@ window.EP_DATA = {"palette":"Cw4U/xUbJ/8hKjr/Mj5T/0tacP9xgZr/pbLE/93l7v8+Exb/jh0
   // P6 composite at 160s x 144s: 4 fetches (idx, LUT, level 1, level 2), 5 with the light plane; no pow.
   const FS_COMP = HEAD + CELL + [
     'uniform sampler2D u_b1, u_b2;',
-    'uniform float u_s, u_h, u_fx, u_gap, u_k1, u_k2, u_vig;',
+    'uniform float u_s, u_h, u_fx, u_gap, u_k1, u_k2, u_vig, u_gain;',
     'void main() {',
     '  vec2 dp = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y);',             // device px centre, y down
     '  vec2 gp = dp / u_s;',                                               // game px
     '  vec2 cell = floor(gp);',
     '  vec4 base = lut(idxAt(cell), levelAt(cell));',                      // shown colour (exact bytes), a = accept
-    '  if (u_fx < 0.5) { gl_FragColor = vec4(base.rgb, 1.0); return; }',  // FX off: the LUT, byte for byte
+    '  if (u_fx < 0.5) { gl_FragColor = vec4(base.rgb * (u_gain < 1.0 ? sqrt(u_gain) : 1.0), 1.0); return; }',   // FX off: the LUT, byte for byte (Calm gain only below 1)
     '  vec3 c = base.rgb * base.rgb;',                                     // to light (gamma 2)
     '  vec2 k = floor(dp) - cell * u_s;',                                  // device px inside the cell
     '  c *= (k.x < 0.5 ? 1.0 - u_gap : 1.0) * (k.y < 0.5 ? 1.0 - u_gap : 1.0);',   // the cell gap (u_gap 0 below 3x)
@@ -187,7 +187,7 @@ window.EP_DATA = {"palette":"Cw4U/xUbJ/8hKjr/Mj5T/0tacP9xgZr/pbLE/93l7v8+Exb/jh0
     '  c = 1.0 - (1.0 - c) * (1.0 - b);',                                 // screen in light: adds, never clips
     '  vec2 d = uv - 0.5;',
     '  c *= 1.0 - u_vig * dot(d, d);',
-    '  gl_FragColor = vec4(sqrt(c), 1.0);',
+    '  gl_FragColor = vec4(sqrt(c * u_gain), 1.0);',                       // u_gain: the Calm rising-flash limiter, 1.0 = exact no-op
     '}'].join('\n');
 
   // today's shader, verbatim from web/console/render.js:7-45 at 60ffd6a (the comparison toggle only)
@@ -234,7 +234,7 @@ window.EP_DATA = {"palette":"Cw4U/xUbJ/8hKjr/Mj5T/0tacP9xgZr/pbLE/93l7v8+Exb/jh0
 
   // ------------------------------------------------------------------ the pipeline
   // create(canvas, {preserve}) -> { draw(st), setPalette(pal64), setLook(P, floor), status(), gl }
-  //   st = { fb: Uint8Array(23040), level: 0..100, plane: Uint8Array(23040) | null, s, fx, glow (0..1), today }
+  //   st = { fb: Uint8Array(23040), level: 0..100, plane: Uint8Array(23040) | null, s, fx, glow (0..1), gain (0..1, default 1), today }
   EPD.create = function (canvas, opts) {
     opts = opts || {};
     const gl = canvas.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false,
@@ -344,6 +344,7 @@ window.EP_DATA = {"palette":"Cw4U/xUbJ/8hKjr/Mj5T/0tacP9xgZr/pbLE/93l7v8+Exb/jh0
       cellUniforms(pC, level, st.plane);
       gl.uniform1i(pC.u.u_b1, 3); gl.uniform1i(pC.u.u_b2, 4);
       gl.uniform1f(pC.u.u_s, s); gl.uniform1f(pC.u.u_h, H * s); gl.uniform1f(pC.u.u_fx, st.fx ? 1 : 0);
+      gl.uniform1f(pC.u.u_gain, st.gain === undefined ? 1 : st.gain);
       gl.uniform1f(pC.u.u_gap, gapEff(P.gap, s)); gl.uniform1f(pC.u.u_vig, P.vig);
       gl.uniform1f(pC.u.u_k1, bloom ? k1 : 0); gl.uniform1f(pC.u.u_k2, wide ? k2 : 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
