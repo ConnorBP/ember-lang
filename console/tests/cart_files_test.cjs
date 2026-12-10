@@ -108,6 +108,32 @@ section('cold load: the draft fails, the original runs; the draft rows show agai
   eq(CF.mapRows(bad.diag, good.map, 'main.ember')[0].path, 'main.ember', 'the original map would have put the row in the wrong file');
 });
 
+section('a bundle with an import error is not sent: rc -1, the bundler rows, nothing installed', () => {
+  const s = CF.seam(), sent = [];
+  const good = s.load(twoFiles('// c\nfn helper() {\n}\n'), sendWith(0, []));
+  const r = s.load({ id: 'c', entry: 'main.ember', files: { 'main.ember': 'import "gone.ember";\nfn a() {}\n', 'x.ember': '' } }, (t) => { sent.push(t); return { rc: 0, diag: [] }; });
+  eq(sent.length, 0, 'ec_load not called');
+  eq([r.rc, r.diag.length, r.diag[0].kind, r.diag[0].path, r.diag[0].line], [-1, 1, 'import', 'main.ember', 1], 'the row is on the import line');
+  assert(s.live === good.map && s.lastGood.map === good.map, 'live and lastGood untouched');
+});
+
+section('a cycle warning joins the rows of a sent result, in file coordinates', () => {
+  const proj = { id: 'c', entry: 'main.ember', files: { 'main.ember': 'import "a.ember";\n', 'a.ember': 'import "main.ember";\nfn f() {}\n' } };
+  const r = CF.seam().load(proj, sendWith(0, [row('warn', 1, 1, 'core warning')]));
+  eq(r.rc, 0, 'rc');
+  eq(r.diag.map((d) => d.kind + ':' + d.path + ':' + d.line), ['warn:main.ember:1', 'warn:a.ember:1'], 'core row mapped, bundler row appended');
+});
+
+section('importRefs and retarget: only imports that start in code, one line each', () => {
+  const t = 'import "a.ember";\n/* import "a.ember";\n*/\nlet s = "x";\n  import  "a.ember" ;\nimport "b.ember";\r\nimport "a.ember";\r\n';
+  eq(B.importRefs(t).map((r) => r.line + r.name), ['1a.ember', '5a.ember', '6b.ember', '7a.ember'], 'refs');
+  const r = B.retarget(t, 'a.ember', 'c-d.ember');
+  eq(r.count, 3, 'count');
+  eq(r.text, 'import "c-d.ember";\n/* import "a.ember";\n*/\nlet s = "x";\n  import  "c-d.ember" ;\nimport "b.ember";\r\nimport "c-d.ember";\r\n', 'text');
+  eq(B.retarget('fn a() {}\n', 'a.ember', 'b.ember'), { text: 'fn a() {}\n', count: 0 }, 'no match, same text');
+  eq(B.retarget('import "a.ember";', 'a.ember', 'b$&.ember').text, 'import "b$&.ember";', 'replacement is literal');
+});
+
 async function moduleSections(modPath) {
   const tag = ' [' + path.basename(modPath) + ']';
   const M = await require(modPath)();

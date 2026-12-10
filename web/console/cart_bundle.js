@@ -231,9 +231,31 @@
     return { files: files, entry: entry, split: true };
   }
 
+  // the import lines the bundler honours in one file: [{ line, name }], line 1-based
+  function importRefs(text) {
+    var lines = splitLines(text), st = newScan(), out = [], m;
+    for (var i = 0; i < lines.length; i++) {
+      m = st.mode === CODE ? IMPORT_RE.exec(lines[i]) : null;
+      if (m) out.push({ line: i + 1, name: m[1] });
+      else scanLine(lines[i], st);
+    }
+    return out;
+  }
+
+  // text with every honoured import of `from` pointing at `to`; { text, count }
+  function retarget(text, from, to) {
+    var refs = importRefs(text), lines = text.split('\n'), count = 0;
+    refs.forEach(function (r) {
+      if (r.name !== from) return;
+      lines[r.line - 1] = lines[r.line - 1].replace('"' + from + '"', function () { return '"' + to + '"'; });
+      count++;
+    });
+    return { text: count ? lines.join('\n') : text, count: count };
+  }
+
   EP.CartBundle = {
     MAX_BYTES: MAX_BYTES, MAX_DEPTH: MAX_DEPTH,
-    bundle: bundle, lookup: lookup, split: split, validName: validName,
+    bundle: bundle, lookup: lookup, split: split, validName: validName, importRefs: importRefs, retarget: retarget,
     newScan: newScan, scanLine: scanLine, splitLines: splitLines, utf8Len: utf8Len
   };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.CartBundle;
