@@ -7,6 +7,8 @@
 
   function create(opts) {
     const onState = (opts && opts.onState) || function () {};
+    const evenTicks = !!(opts && opts.evenTicks);       // option A (plan_MUSIC_KIT 2.7): ticks of one frame start on the 60 Hz grid
+    let anchorT = 0, anchorF = 0, anchored = false;     // option A: the context time at which frame anchorF starts
     let ctx = null, master = null, comp = null;
     let muted = false, volume = 0.7;
     let pulseWave = null, noiseBuf = null;
@@ -71,8 +73,7 @@
       if (i >= 0) voices.splice(i, 1);
     }
 
-    function playOne(wave, f0, f1, ms, vol) {
-      const t = ctx.currentTime + 0.012;
+    function playOne(wave, f0, f1, ms, vol, t) {
       const dur = Math.max(0.001, ms / 1000);
       const gain = ctx.createGain();
       let src, filter = null;
@@ -101,20 +102,42 @@
       gain.gain.setValueAtTime(peak, t + 0.7 * dur);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       gain.connect(master);
-      const v = { src: src, gain: gain, filter: filter };
+      const v = { src: src, gain: gain, filter: filter, end: t + dur + 0.02 };
       voices.push(v);
       src.onended = function () { killVoice(v); };
       src.start(t);
       src.stop(t + dur + 0.02);
-      while (voices.length > MAX_VOICES) killVoice(voices[0]);
+      if (!evenTicks) { while (voices.length > MAX_VOICES) killVoice(voices[0]); return; }
+      // option A: the cap counts only the voices still sounding at the new start; the victim is the oldest of them
+      for (;;) {
+        let n = 0, first = null;
+        for (let i = 0; i < voices.length; i++) {
+          const w = voices[i];
+          if (w.end <= t) continue;
+          n++;
+          if (!first) first = w;
+        }
+        if (n <= MAX_VOICES) break;
+        killVoice(first);
+      }
     }
 
-    function play(events) {
+    // play(events, frame): frame (the console's frame counter, option A) is optional; without it, or with the option off,
+    // every record starts at now + 12 ms, as before.
+    function startTime(frame) {
+      const now = ctx.currentTime;
+      if (!evenTicks || typeof frame !== 'number' || !(frame >= 0)) return now + 0.012;
+      let t = anchored ? anchorT + (frame - anchorF) / 60 : -1;
+      if (!anchored || frame < anchorF || t < now || t > now + 0.1) { anchorT = now + 0.012; anchorF = frame; anchored = true; t = anchorT; }
+      return t;
+    }
+    function play(events, frame) {
       if (!ctx || muted || ctx.state !== 'running' || !events) return;
+      const t = startTime(frame);
       for (let i = 0; i + 4 < events.length; i += 5) {
         try {
           playOne(events[i] | 0, Math.max(20, Math.min(20000, events[i + 1])), Math.max(20, Math.min(20000, events[i + 2])),
-            Math.max(1, Math.min(2000, events[i + 3])), Math.max(0, Math.min(15, events[i + 4])));
+            Math.max(1, Math.min(2000, events[i + 3])), Math.max(0, Math.min(15, events[i + 4])), t);
         } catch (e) { /* never let audio break the loop */ }
       }
     }
