@@ -1297,6 +1297,10 @@ original pinned body; the committed script is the reference for the stamp lines.
 - The only hashes used are plain names, all debug switches read once at boot: `#mock` (dev mock module),
   `#js` (skip the primary module and load the pure-JS fallback), `#no-webgl` (force the 2D renderer) and
   `#nostore` (make `store` behave as if localStorage threw: in-memory only).
+- Two dev query parameters are read once at boot, next to the hash (`QS = new URLSearchParams(location.search)` in
+  `app.js`): `?even=1` (even tick timing) and `?mfirst=1` (music gives up voices first; it also shows the toolbar's
+  Music switch). Both are off by default (plan_MUSIC_KIT 2.7). They combine with each other and with every hash:
+  `index.html?even=1&mfirst=1#js`. The README has a table of them below the hash table.
 - Nothing may widen a 360 px viewport: `*{box-sizing:border-box;min-width:0}`, `body{overflow-x:clip}`,
   the editor scrolls internally, toolbars wrap.
 
@@ -1328,6 +1332,9 @@ original pinned body; the committed script is the reference for the stamp lines.
   with signature and one-line description, the button table, the 16 palette swatches with index and name,
   and a six-line "how a cart works": `@entry`, `@on_tick`, `@on_reload`, sprites, hot-reload rules,
   budget). Clicking a swatch inserts its hex digit at the editor caret.
+- The panels below the status bar are now, in order, **Saves**, **Log**, **Docs** (`#apiPanel`) and **Music**
+  (`#musicPanel`, right after `#apiPanel`; plan_MUSIC_KIT 4.2). The Music panel builds nothing at boot: opening it
+  loads `music_kit.js` and then `ide_music.js`, each once.
 - Footer: one line, "Ember Pocket runs ember's ThinIR interpreter compiled to WebAssembly."
 
 #### 4.B.4 The shell (Ember Pocket EP-16)
@@ -1542,7 +1549,8 @@ jumpTo(line, col), insertAtCaret(text) }`.
   `ember-pocket:v1:saves:<cartId>` (2.10), `ember-pocket:v1:saves-prev` (a save file of what the last import, clear or
   put-back replaced, with a `change` field), `ember-pocket:v1:saves-stamp:<cartId>` (a token renewed whenever the
   panel replaces that cart's saves; the stale-tab guard), `ember-pocket:v1:prefs` =
-  `{"cart":"last_ember","keep":true,"fx":true,"muted":false,"vol":0.7}`.
+  `{"cart":"last_ember","keep":true,"fx":true,"muted":false,"vol":0.7}`. A boolean `music` (default true) is
+  saved with them; it belongs to `?mfirst=1` (the Music switch), and without that parameter it has no effect.
 - Boot order: create the module (4.B.2), read prefs, write the cart's saves into `ec_saves`,
   `ec_set_seed`, `load(draft || original, 1)`, start the loop. If the saved draft fails to compile, load the
   original cart and keep the draft text in the editor with its errors shown.
@@ -1631,7 +1639,14 @@ Interface: `EP.Audio.create(opts) -> { unlock(fresh), play(events: Int32Array, f
     the playback rate).
   - envelope: gain 0, linear ramp to `(vol/15) * 0.25` at `t + 0.003`, hold until `t + 0.7*dur`, then
     `exponentialRampToValueAtTime(0.0001, t + dur)`; `stop(t + dur + 0.02)`.
-  - at most 8 voices (stop the oldest).
+  - at most 8 voices (stop the oldest). Two options, off by default (plan_MUSIC_KIT 2.7, 11.2). `?even=1`: `app.js`
+    passes the console's frame counter for tick calls only, and a record starts at `anchorT + (frame - anchorF) / 60`
+    (re-anchored when that time is in the past, more than 100 ms ahead, or the frame went backwards); only the voices
+    still sounding at the new start count toward the 8. `?mfirst=1`: `app.js` passes `ec_audio_music()` as `musicFrom`;
+    when a ninth voice starts, the oldest music voice is stopped if one sounds (a new music note finding eight
+    effects is itself stopped), else the oldest voice; the toolbar's Music button (`#btnMusic`, hidden without the
+    parameter, text `Music` or `Music off`, `aria-pressed` true when off) drops the music records and leaves the
+    cart's own sounds. With neither option the calls are exactly those of the text above.
 - Tab hidden: `suspend()`; visible: one `resume()` and the gesture handlers on (4.B.12).
 
 #### 4.B.13 Done when (B)

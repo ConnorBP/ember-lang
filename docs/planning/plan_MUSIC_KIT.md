@@ -868,8 +868,9 @@ checks' servers (5.5). The README's debug-switch lines gain the two parameters (
 **Option A, even tick timing** (commit M6; built off). Today each `drainAudio` starts every record at
 `now + 12 ms`, so the up to 4 ticks a frame can run land on the same instant. Option A:
 
-- `app.js` passes the frame: `audio.play(recs, M._ec_stat(0))` (`ec_stat(0)` is the frame counter). A load or reset
-  window passes no frame and keeps today's timing.
+- `app.js` passes the frame (as built: `audio.play(records, frame, musicFrom)`; `frame` is `ec_stat(0)`, the frame counter,
+  passed only for tick calls and only with `?even=1`; `musicFrom` is option B's). A load or reset window passes no frame
+  and keeps today's timing. Without either option the call is `audio.play(records)`.
 - `audio.js`: `t = anchorT + (frame - anchorF) / 60`. Re-anchor (`anchorT = now + 0.012`, `anchorF = frame`) when
   `t` is in the past, more than 100 ms ahead, or the frame went backwards.
 - The 8-voice cap counts only the voices still sounding at the new start `t`.
@@ -883,9 +884,14 @@ checks' servers (5.5). The README's debug-switch lines gain the two parameters (
 - `drainAudio` reads `ec_audio_music()` and tags records `[n, count)` as music.
 - When a ninth voice starts, the victim is the oldest **music** voice if one is sounding, else the oldest voice.
   With only one class sounding this is exactly today's rule; `audio_test` proves music-alone and effects-alone
-  logs identical.
+  logs identical. A new music note is dropped when every sounding voice is an effect: when it would be the ninth voice
+  and the other eight are effects, the oldest music voice is the note itself, so `audio.js` stops it at once and cuts no
+  effect (`audio_test` `option_b` pins it). `musicFrom` is `ec_audio_music()` clamped to the record count, passed only
+  with `?mfirst=1`. The panel host's `audio` gains `musicOff()` (true when `?mfirst=1` is on and the Music switch is off;
+  the hook's `env` gains `getMusicOff()`), and the panel's sound note then adds "Music is off in the toolbar; the audition
+  still plays."
 - A **Music** on/off switch in the toolbar (pref `music` in `ember-pocket:v1:prefs`, default on; `savePrefs()`
-  writes a fixed field list, so M7 adds `music: prefs.music` to it). Off: `drainAudio` drops records
+  writes a fixed field list, so M7 adds `music: prefs.music` to it; it takes effect only with `?mfirst=1`). Off: `drainAudio` drops records
   `[n, count)`; effects play.
 - **The audition is not affected by the switch**: it plays through `musicHost.audio.play`, not `drainAudio`, and
   pressing Play in the Music panel is an explicit request to hear the tune. When the switch is off the panel's
@@ -1219,16 +1225,16 @@ M2-M3; **PW** (page worker) owns the shared page files in M4-M7. A file not list
 | `web/console/ide_docs_data.js` | regenerated with `node tools/embed_console_docs.cjs` after every guide edit (never by hand) | M1, M5 |
 | `web/console/music_kit.js` | wave 0 file with the 2.6 v2 edits | M2 |
 | `console/tests/music_kit_test.cjs`, `console/tests/music_model.cjs` | wave 0 test with the 5.1/5.2 v2 sections; the lifecycle model | M2 |
-| `console/tests/audio_test.cjs`, `console/tests/fake_audio.cjs` | new (5.4) | M3 |
-| `web/console/ide_music.js` | wave 0 file with the 2.6/2.8 UI edits | M4 |
-| `console/tests/music_ui_test.cjs`, `console/tests/music_fake_dom.cjs` | wave 0 tests. The three hook sections (`lazy_load_race`, `run_pause_with_the_panel`, the cart switch of `review_fixes`) load the `installMusicHook` block cut from `app.js` by its two marker lines (2.7) instead of `dev/host_hook.js`; `source_hygiene` reads that block, the fenced Music panel block of `console.css` (2.11; the test slices between the two fence comments and fails if either is missing) instead of `ide_music.css`, and `music_fake_dom.cjs`, and drops wave 0's `dev/index.html`; a new case: New seed, then each preset, gives the 2.10 `eventsFnv`. The fake DOM is renamed so it cannot collide with the sprite editor's | M4 |
-| `web/console/index.html` | the 2.11 panel markup | M4 |
-| `web/console/app.js` | the 2.7 hook block between its markers, its wiring after `editor` is created, the Run/Pause line and the `coldLoadCart` call (M4); `QS`, `play(recs, frame)` behind `even=1` (M6); the music tag, `mfirst=1` and the Music switch with its `savePrefs` field (M7) | M4, M6, M7 |
+| `console/tests/audio_test.cjs`, `console/tests/fake_audio.cjs` | new (5.4) | M3 (M6 and M7 add their sections to `audio_test.cjs`) |
+| `web/console/ide_music.js` | wave 0 file with the 2.6/2.8 UI edits | M4 `1eecb41`; M7 `3a76fc3` (the panel's sound note reads `host.audio.musicOff()`) |
+| `console/tests/music_ui_test.cjs`, `console/tests/music_fake_dom.cjs` | wave 0 tests. The three hook sections (`lazy_load_race`, `run_pause_with_the_panel`, the cart switch of `review_fixes`) load the `installMusicHook` block cut from `app.js` by its two marker lines (2.7) instead of `dev/host_hook.js`; `source_hygiene` reads that block, the fenced Music panel block of `console.css` (2.11; the test slices between the two fence comments and fails if either is missing) instead of `ide_music.css`, and `music_fake_dom.cjs`, and drops wave 0's `dev/index.html`; a new case: New seed, then each preset, gives the 2.10 `eventsFnv`. The fake DOM is renamed so it cannot collide with the sprite editor's | M4 (M7: the panel note; M5: the Esc case on the summary line) |
+| `web/console/index.html` | the 2.11 panel markup (M4 `1eecb41`); the hidden Music button `#btnMusic` in the toolbar's `tb-sound` span (M7 `3a76fc3`) | M4, M7 |
+| `web/console/app.js` | the 2.7 hook block between its markers, its wiring after `editor` is created, the Run/Pause line and the `coldLoadCart` call (M4 `1eecb41`); `QS` and `?even=1`: `audio.play(records, frame)` (M6 `b993459`); `?mfirst=1`, `musicFrom` for `audio.play`, the Music switch, the `music` pref in `savePrefs` and `getMusicOff` for the hook (M7 `3a76fc3`); a `keydown` listener on the panel so Esc on its summary line stops an audition (M5) | M4, M5, M6, M7 |
 | `web/console/console.css` | the `.mk-*` rules (wave 0's `ide_music.css`, inlined) | M4 |
-| `web/console/audio.js` | option A (M6) and option B (M7), each behind its switch | M6, M7 |
-| `web/console/README.md` | the lazy files, one line on the Music panel (M4); the `even=1` and `mfirst=1` switches (M6, M7); the `music` pref (M7) | M4, M6, M7 |
+| `web/console/audio.js` | option A (M6 `b993459`) and option B (M7 `3a76fc3`), each behind its switch (the options are `EP.Audio.create({ onState, evenTicks, musicFirst })`) | M6, M7 |
+| `web/console/README.md` | the lazy files, one line on the Music panel (M4); the `even=1` and `mfirst=1` switches (M6, M7); the `music` pref (M7) | M4 `1eecb41`, M6 `b993459`, M7 `3a76fc3` |
 | `tools/check_console_web.sh` | one gate line per new test (M2, M3, M4), each printing its elapsed seconds; no line fails on time | M2-M4 |
-| `tools/page_check/music_check.mjs` | the real-page checks of 5.5 (headless Chrome over CDP); the option runs (M6, M7); the `--games` mode (G1) | M4, M6, M7, G1 |
+| `tools/page_check/music_check.mjs` | the real-page checks of 5.5 (headless Chrome over CDP); the option runs (M6, M7); the `--games` mode (G1) | M4 `1eecb41`, M5 (Esc on the summary line, the `.mk-chk` labels in the coarse-pointer sweep), M6 `b993459`, M7 `3a76fc3`, G1 |
 | `docs/guide/40-console/00-ember-pocket.md` | "### Music" (4.5) | M5 |
 | `docs/planning/plan_MUSIC_KIT.md` | this text (M0), section 11 (M5, G3) | M0, M5, G3 |
 | `docs/planning/plan_RETRO_CONSOLE.md`, `docs/planning/plan_CART2_LIFESIM.md` | the 2.12 deltas, in the commit that makes each true | M1, M4-M7, G2 |
@@ -1899,7 +1905,40 @@ The Music panel, the option switches and the guide (M4-M7, 11.2) and the game co
 
 | Commit | Subject | Result |
 |---|---|---|
+| M4 `1eecb41` | console web: the Music panel | `music_ui_test: PASS` (1 s on node 20.18.1 and on node 26.5.0); `music_check.mjs` 176 checks (88 per module), 0 failed, both modules (load about 7). Audition rate 50.3 records per second measured, 48.9 modelled, the records exactly the first records of the twin's stream; twin tick 0.0005-0.0011 ms average over 3,600 ticks (limit 0.5), worst 0.1-0.3. Insert on LAST EMBER: 28,224 units per tick before, 28,214 after (limit +2,000), music records within 2 s of the compile, one Undo restores the exact text. Insert on HOMEFIRE (182,631 characters after), `ext.apply` / the whole Insert click / the second animation frame after it: 28.7-38.2 / 52.5-76.6 / 74.5-97.3 ms over five runs (load 2-7; printed, no limit). 10 s of audition left the renderer's ladder at 0. The framebuffer FNV after 240 ticks from a reset (1826759636 on LAST EMBER) is the same before the panel exists, with a tune inserted and playing, and after open, audition and close. New seed, then each preset, gives the six 2.10 `eventsFnv` |
 | M5 | docs/guide: music in your cart | The guide's "### Music" (4.5): the quick start, the Hearth block with its two calls, how a tune plays, live editing, one tune for each scene, pausing, ducking and volume, the two tables of the tune text, and the six names the natives take. The old "To play a tune, keep a sequencer in globals" paragraph is kept as the lead-in (it now says it is for short sounds such as jingles) instead of being replaced. The four code examples were loaded through both committed modules inside a few lines of scaffolding and compile; the Hearth block plays in both modules once the cart has an `@on_tick` (music records from tick 1; the sequencer only steps after one, so the example carries an empty one and the guide says so). `?even=1` and `?mfirst=1` are not named: the plan does not ask for it. Embed version 3bfde780, `--check` passes. It also closes the two gaps M4 left: Esc with focus on the panel's summary line stops a running audition (with none running, it passes on to the page), and the coarse-pointer size sweep of `music_check.mjs` covers the `.mk-chk` labels. The panel's result note says "Ctrl+Z undoes it.", so right after an Insert or Update, until the tune or the code changes, Ctrl/Cmd+Z in the panel undoes that code change through the editor's own undo (Ctrl+Shift+Z redoes it); then Ctrl+Z is the tune undo again. An Update that changes no text is not applied, says "already up to date" and opens no such window. `music_ui_test` and `music_check` (the key, with focus on the panel's button) pin it. Gates: C rc 0 on node 26.5.0 (377 s, load 21-23) and node 20.18.1 (627 s, load 23-29), 116 ABI checks each, `music_ui_test` 1 s and 3 s; Pm: `music_check` full run (plain and the three option runs, both modules) on node 26.5.0, 856 checks, 0 failed (547 s, load 13-22) |
+| M6 `b993459` | console web: even tick timing, off by default | `audio_test` PASS on both nodes (8-10 s, heap 23-68 MB), the 18 pinned preset logs unchanged with the option off; with it on, 21, 8 and 4 of the 22 tunes (K = 1, 2, 4) keep today's node calls and music alone steals 0 voices at every K (today 18, 18, 0). Pinned logs with the option on: at K = 1 the six presets give today's logs; at K = 2 hearth, night_walk, deep_cave and trailhead are unchanged; at K = 4 all six differ. Page: 600 ticks of LAST EMBER with the inserted tune gave 180-181 plays of 201-202 records, each tick play carrying the frame number |
+| M7 `3a76fc3` | console web: music gives up voices first, off by default | `audio_test` PASS on both nodes: music alone and effects alone with the option on give the pinned logs; in a mixed dump a music voice is cut where today's rule cuts the cart's. `music_check.mjs` runs every section on both modules under `?even=1`, `?mfirst=1` and both (2 plain runs and 6 option runs, 816 checks, 0 failed, load 4.7); with the switch off a game sound made 11 cart records of about 120, exactly the records before `ec_audio_music()`; the Music pref survives a reload |
+
+**Deviations from the text above, as built (M4, M6, M7).**
+
+- 5.5 check 1: the panel is mounted, not shown, when the files finish after a close (the hook of 2.7 says exactly that;
+  `music_check` pins it: mounted, roll blank, panel closed, drawn at the reopen). Check 3 names a saves import as a
+  `putInEditor` route, but in `app.js` only the Log's two Restore links (stuck draft, previous) call it, and it switches
+  carts only when the link belongs to another cart; `music_check` stages a stuck HOMEFIRE draft, picks LAST EMBER, plays
+  and presses Restore.
+- 2.7: the list "Tunes in this cart" follows the code at the panel's next interaction (focus into the panel, Open, Insert),
+  not at once; a restore into another cart goes through `coldLoadCart` first, so the list shows the restored text at the
+  next interaction. A panel that polled `ext.version` would show it at once and was not built (cost on a 182 kB cart).
+- 2.7 `audio.play`: the shape is `play(records, frame, musicFrom)` (option B needs a second number), and `app.js`'s
+  `drainAudio(tick)` gained its argument. Without either option the call is `play(records)`.
+- 2.11: the roll cells are 14 x 12 px on a fine pointer and 24 x 22 on a coarse one (the text says 24 and 44); every cell is
+  also editable as text in the lane inputs. Every other control, the Lead volume slider included, meets 24 px fine and 44 px
+  coarse. The coarse size is chosen when the roll is laid out (mount, show, any edit), not on a media-query change.
+- 4.2 item 4: Mute boxes exist for the four voices, lanes 0 to 3 (Lead, Bass, Arpeggio, Drums); the Chords lane has Re-roll
+  but no Mute, because the chord row is not a voice. (If five are wanted, it is a small follow-up.)
+- 2.8 and 4.2: the warning badge for a block that parses but fails `validate` cannot occur, because the v2 parser holds every
+  number and row to its range; a hand-edited block is valid or listed as unreadable with its error line, and Open and Insert
+  over it refuse. The badge code stays. Copy writes `print(tune)` only ("Copied the tune."); the Insert note is the 2.8 case
+  message followed by "Ctrl+Z undoes it.".
+- 5.4 section 4: the Music switch's drop of music records lives in `app.js`'s `drainAudio`, so `audio_test.cjs` cuts that
+  function out of `app.js` and runs it in a `vm` (`drain_audio`; the cut follows the text `  function drainAudio(`), and
+  `music_check` repeats the check on the real page.
+- 2.7 option A: the victim is the oldest voice among those sounding at the new start (a voice that ended by then, or starts after it,
+  is not counted or cut); under option B the oldest music voice among those. The re-anchor test is `t < now`, `t > now + 0.1` or
+  `frame < lastF` (the frame is lower than the previous one); a frame that is not a finite number >= 0 uses today's timing.
+- Node 20 has no global `WebSocket`, so `music_check.mjs` needs node 26; the module and audio tests run on both.
+- The audition keeps its own 60 Hz pacing and `audio.play(ev)`, so the A/B for `?even=1` needs a tune inserted into a cart.
 
 ### 11.3 G1 and G2, the games' music (landed)
 
