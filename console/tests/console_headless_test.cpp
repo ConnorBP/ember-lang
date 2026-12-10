@@ -3583,9 +3583,42 @@ static void sec_music(const std::string& ember_src, const std::string& home_src)
         check(u_live == u_muted && eu_live == eu_muted, "muted copy: music() every tick: identical ec_stat(1) on every tick and identical @entry units");
         check(mu_count(mt, 1, 600) == 0, "muted copy: queues no music record");
     }
-    // ---- 7. the shipped carts with a tune inserted: units, frames, cart records and saves equal to the muted and bare copies
+    // ---- 7. the shipped carts with music: units, frames, cart records and saves equal to the muted and bare copies.
+    // A cart with no tune block of its own gets preset 1 in @entry; a cart that carries its own music (LAST EMBER from G1,
+    // HOMEFIRE from G2) is the live copy as shipped, its bare copy has every tune block, tune call and music call removed.
     {
         const std::string tune = mu_file("preset_1.tune");
+        auto own_music = [](const std::string& src) { return src.find("// @tune ") != std::string::npos; };
+        auto id_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+        auto mute_all = [](std::string src) {
+            const std::string from = "music(r\"\"\"tune ";
+            for (size_t at = src.find(from); at != std::string::npos; at = src.find(from, at + from.size())) src.replace(at + 11, 4, "tunx");
+            return src;
+        };
+        auto strip_music = [&](std::string src) {
+            for (size_t b = src.find("// @tune "); b != std::string::npos; b = src.find("// @tune ")) {   // each block, begin line to end line
+                const size_t e = src.find(" end\n", b);
+                if (e == std::string::npos || src.compare(b, 9, "// @tune ") != 0) { check(false, "shipped cart: a tune block has no end line"); break; }
+                const size_t nl = src.find('\n', b);
+                const size_t beg_end = src.find(" begin", b);
+                if (beg_end == std::string::npos || beg_end > nl) { check(false, "shipped cart: a tune marker is not a begin line"); break; }
+                src.erase(b, e + 5 - b);
+            }
+            for (size_t i = 0; i < src.size();) {                                               // each music statement, inline or on its own line
+                if (i > 0 && id_char(src[i - 1])) { ++i; continue; }
+                size_t open = std::string::npos;
+                if (src.compare(i, 5, "tune_") == 0) { size_t j = i + 5; while (j < src.size() && id_char(src[j])) ++j; if (j < src.size() && src[j] == '(') open = j; }
+                else if (src.compare(i, 11, "music_stop(") == 0) open = i + 10;
+                else if (src.compare(i, 12, "music_pause(") == 0) open = i + 11;
+                else if (src.compare(i, 13, "music_volume(") == 0) open = i + 12;
+                else if (src.compare(i, 11, "music_duck(") == 0) open = i + 10;
+                if (open == std::string::npos) { ++i; continue; }
+                int depth = 0; size_t j = open;
+                for (; j < src.size(); ++j) { if (src[j] == '(') ++depth; else if (src[j] == ')' && --depth == 0) break; }
+                if (j + 1 < src.size() && src[j + 1] == ';') src.erase(i, j + 2 - i); else ++i;
+            }
+            return src;
+        };
         const std::string key = "@entry\nfn boot() -> i64 {\n";
         auto with_music = [&](const std::string& src, bool mute) {
             const size_t at = src.find(key);
@@ -3618,8 +3651,15 @@ static void sec_music(const std::string& ember_src, const std::string& home_src)
         const struct { const char* name; const std::string* src; std::vector<int> mask; } games[] = {{"last_ember", &ember_src, std_script()}, {"homefire", &home_src, home_script()}};
         for (const auto& g : games) {
             const int n = std::string(g.name) == "homefire" ? 1300 : 3600;   // the scripted runs in full
-            const Trace bare = run(*g.src, g.mask, n), muted = run(with_music(*g.src, true), g.mask, n), live = run(with_music(*g.src, false), g.mask, n);
             const std::string nm = g.name;
+            const bool own = own_music(*g.src);
+            const std::string bare_src = own ? strip_music(*g.src) : *g.src;
+            if (own) {
+                bool clean = true;
+                for (const char* w : {"music(", "music_stop(", "music_pause(", "music_volume(", "music_duck(", "music_pos(", "tune_", "@tune"}) clean = clean && bare_src.find(w) == std::string::npos;
+                check(clean, nm + ": the bare copy holds no tune block, tune call or music native call");
+            }
+            const Trace bare = run(bare_src, g.mask, n), muted = run(own ? mute_all(*g.src) : with_music(*g.src, true), g.mask, n), live = run(own ? *g.src : with_music(*g.src, false), g.mask, n);
             check(live.units == muted.units && live.entry_units == muted.entry_units, nm + ": with a tune, ec_stat(1) on every tick and the @entry units equal the muted copy's");
             check(live.fb == bare.fb && live.cart == bare.cart && live.fb == muted.fb, nm + ": the frame FNV and the cart's audio records on every tick equal the bare and muted copies'");
             check(live.peak == muted.peak && live.saves0 == bare.saves0, nm + ": peak units and saves0 equal");
