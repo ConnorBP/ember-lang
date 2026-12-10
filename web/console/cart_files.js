@@ -1,6 +1,8 @@
 /* EP.CartFiles: a cart is a project { id, entry, files }; every load keeps its own line map.
  * A one-file project is sent verbatim (the core judges its imports until the bundler takes over); its map is the identity.
  * load(project, send) builds the text (bundled only past one file), calls send(text) -> { rc, diag } | null, and returns { rc, diag, map, text }.
+ * A bundle with an import error is not sent: the result is rc -1 with the bundler's rows (already in file coordinates, kind 'import').
+ * The bundler's warnings (an import cycle) join the rows of a result that was sent.
  * rc 0 and 1 set lastGood = { text, map }; rc 0, 1 and -2 install a build, so they also set the live map. */
 (function () {
   'use strict';
@@ -38,15 +40,17 @@
       return { text: text, map: n ? [{ bundleLine: 1, path: proj.entry, fileLine: 1, count: n }] : [] };
     }
     var b = Bundle.bundle(proj);
-    return { text: b.text, map: b.map };
+    return { text: b.text, map: b.map, rows: b.rows, ok: b.ok, included: b.included };
   }
 
   function seam() {
     var live = null, good = null;
     function loadBuilt(built, entry, send) {
+      if (built.ok === false) return { rc: -1, diag: built.rows.slice(), map: built.map, text: built.text };
       var sent = send(built.text);
       if (!sent) return null;
       var res = { rc: sent.rc, diag: mapRows(sent.diag, built.map, entry), map: built.map, text: built.text };
+      if (built.rows && built.rows.length) res.diag = res.diag.concat(built.rows);
       if (res.rc === 0 || res.rc === 1) good = { text: built.text, map: built.map };
       if (res.rc === 0 || res.rc === 1 || res.rc === -2) live = built.map;
       return res;
