@@ -18,7 +18,7 @@
   'use strict';
 
   const W = 160, H = 144;
-  const FB = 0x1000, PAL = 0x8000, SRC = 0x10000, SRC_MAX = 262144;
+  const FB = 0x1000, PAL = 0x8000, SRC = 0x100000, SRC_MAX = 1048576;
   const DIAG = 0x60000, DIAG_MAX = 16384, LOG = 0x64000, LOG_MAX = 8192;
   const AUD = 0x66000, SAVES = 0x67000, DISP = 0x68000, LP = 0x69000, SAVE_N = 64, CARTS = 0x70000, CART_STRIDE = 0x2000;
   const PALETTE = ['0b0e14', '151b27', '212a3a', '323e53', '4b5a70', '71819a', 'a5b2c4', 'dde5ee',
@@ -56,7 +56,7 @@
   ];
 
   function make() {
-    const buf = new ArrayBuffer(1 << 21);
+    const buf = new ArrayBuffer(SRC + SRC_MAX);
     const HEAPU8 = new Uint8Array(buf);
     const HEAP32 = new Int32Array(buf);
     const enc = new TextEncoder();
@@ -88,7 +88,7 @@
     });
 
     let srcCap = 0, hostSeed = 0xC0FFEE;
-    let mod = null;            // { src, hasTick, trapLine, trapAt, crash, entryTrapLine }
+    let mod = null;            // { src, hasTick, codeOps, literalBytes, trapLine, trapAt, crash, entryTrapLine }
     let status = 2, trapPhase = 0, trapLineNow = 0;
     let frame = 0, btnNow = 0, btnPrev = 0;
     let build = 0, lastRc = 0, kept = 0, added = 0, reset = 0;
@@ -162,7 +162,9 @@
         const hasTick = /@on_tick/.test(src);
         const cold = (flags & 1) !== 0 || !mod || (mod.entryTrapped === true);
         const globals = lines.filter((l) => /^\s*global\s/.test(l)).length;
-        mod = { src, hasTick, trapLine: lineOf('TRAP'), trapAt: 60, crash: src.indexOf('CRASH') >= 0,
+        const codeLines = lines.filter((l) => /\S/.test(l) && !/^\s*\/\//.test(l));
+        const literalBytes = (src.match(/"[^"\n]*"/g) || []).reduce((n, lit) => n + lit.length - 2, 0);
+        mod = { src, hasTick, codeOps: 6 * codeLines.length, literalBytes, trapLine: lineOf('TRAP'), trapAt: 60, crash: src.indexOf('CRASH') >= 0,
                 entryTrapped: false };
         if (!hasTick) out += rec('warn', 0, 0, 'no @on_tick function: nothing runs each frame');
         build++;
@@ -281,6 +283,8 @@
           case 11: return trapLineNow;
           case 12: return trapPhase;
           case 13: return setupUnits;
+          case 14: return mod ? mod.codeOps : 0;
+          case 15: return mod ? mod.literalBytes : 0;
           default: return 0;
         }
       },
