@@ -43,6 +43,12 @@ running cart. **Copy or paste save text** is the same file as text. **Ask the br
 Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves_logic_test.cjs` (run by
 `tools/check_console_web.sh`).
 
+**On a phone** (below 600 px wide, or a landscape phone below 500 px tall) the page is one screen that does not scroll
+(`phone_shell.js`). The console fills it, the code editor slides over it, and Saves, Log, Docs, Music and the menu open as
+sheets; Back or Esc closes the top one. A phone tall enough gets a bottom bar (Play, Code, Saves, Log, More); a shorter one
+gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
+by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
+
 **Saves seem gone?** They are most likely still at the address where you played. Open that address (the same host
 name and port) and export from there. If it serves an older page without the Saves panel, open the browser's
 developer console there, run the line below (the guide has it too: Docs panel, section 8, "Saves seem gone?"),
@@ -74,7 +80,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `app.js`,
+  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `phone_shell.js`, `app.js`,
   the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -124,7 +130,7 @@ renderer reads the same colour table and draws the cell grid and vignette as a C
 
 ## Files
 
-`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `app.js`,
+`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `phone_shell.js`, `app.js`,
 plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.

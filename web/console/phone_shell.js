@@ -1,7 +1,4 @@
-/* EP.Phone: the phone shell. Below 600 px wide (or a coarse-pointer landscape phone) the page is a single screen with no page scroll:
- * the console fills it, the code editor is a sheet that slides over it, and the panels and the menu open as sheets.
- * Phones that are tall enough get a bottom bar (chrome "bar"); the rest get no bars and a floating Code button (chrome "float").
- * This part is the pure rules (vm-loadable, no DOM at load), tested in console/tests/phone_shell_test.cjs. */
+/* EP.Phone: the phone shell (app mode, bar or float chrome, sheets). The rules above create() are tested in console/tests/phone_shell_test.cjs. */
 (function () {
   'use strict';
   const EP = (window.EP = window.EP || {});
@@ -13,8 +10,9 @@
     SHELL_MARGIN: 6,
     SELECT_BOTTOM: 0.9876,        // the lowest pad control (SELECT) ends at this fraction of the shell's height
     BAR_H: 58,
-    MIN_GAP: 40,                  // px from SELECT's bottom edge to the bar; its tap zone reaches 14 px past the edge
-    GAP_HYSTERESIS: 8,            // a bar already shown stays until the gap drops this far under MIN_GAP
+    SELECT_TAP_REACH: 16,         // SELECT's tap zone (.pill::after, rotated with the pill) reaches this far below its drawn edge
+    SHOW_CLEAR: 40,               // px of clear band between SELECT's tap zone and the bar needed to show the bar
+    KEEP_CLEAR: 32,               // a bar already shown stays down to this band, which is the least it ever has
     MIN_SHELL_W: 300,
     FAB_H: 48,
     FAB_MARGIN: 12,
@@ -41,7 +39,8 @@
     if (w <= h) {
       const areaH = availH - T.BAR_H, sw = fit(availW, areaH), shellH = sw * T.SHELL_RATIO;
       const gap = (areaH - shellH) / 2 + (1 - T.SELECT_BOTTOM) * shellH;
-      if (sw >= T.MIN_SHELL_W && gap >= T.MIN_GAP - (prev === 'bar' ? T.GAP_HYSTERESIS : 0)) {
+      const clear = gap - T.SELECT_TAP_REACH;
+      if (sw >= T.MIN_SHELL_W && clear >= (prev === 'bar' ? T.KEEP_CLEAR : T.SHOW_CLEAR)) {
         return { chrome: 'bar', sw: sw, gap: gap, barH: T.BAR_H, padBottom: 0, place: 'above' };
       }
     }
@@ -50,5 +49,399 @@
     return { chrome: 'float', sw: fit(availW, availH - T.FAB_BAND), gap: 0, barH: 0, padBottom: T.FAB_BAND, place: 'below' };
   }
 
-  EP.Phone = { T: T, appMode: appMode, layout: layout };
+  EP.Phone = { T: T, appMode: appMode, layout: layout, create: create };
+
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    down: 'M5 9l7 7 7-7',
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+    play: 'M7 4l13 8-13 8z',
+    saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
+    log: 'M5 6h14M5 12h14M5 18h9'
+  };
+  const PANELS = {
+    saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
+    docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' }
+  };
+
+  function create(opts) {
+    const doc = document, root = doc.documentElement, $ = function (id) { return doc.getElementById(id); };
+    const mqCoarse = window.matchMedia('(pointer: coarse)');
+    const moves = [];                 // [{ node, host }]: what build() moved, replayed on each later entry
+    const homes = [];                 // [{ node, mark }]: where each moved node lives outside app mode
+    const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
+    let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
+    let lastStatus = { errors: 0, label: '' };
+    let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
+    let ui = {};
+
+    function make(tag, cls, parent, text) {
+      const e = doc.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      if (parent) parent.appendChild(e);
+      return e;
+    }
+    function icon(name, parent) {
+      const s = doc.createElementNS(SVGNS, 'svg'), p = doc.createElementNS(SVGNS, 'path');
+      s.setAttribute('class', 'ph-ico'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
+      p.setAttribute('d', ICONS[name]); s.appendChild(p);
+      if (parent) parent.appendChild(s);
+      return s;
+    }
+    function button(cls, parent, label, iconName, text) {
+      const b = make('button', cls, parent);
+      b.type = 'button';
+      if (label) b.setAttribute('aria-label', label);
+      if (iconName) icon(iconName, b);
+      if (text) make('span', '', b, text);
+      return b;
+    }
+
+    function adopt(node, host) {
+      if (!node) return;
+      if (!moves.some(function (m) { return m.node === node; })) moves.push({ node: node, host: host });
+      const rec = homes.find(function (h) { return h.node === node; });
+      if (!rec) {
+        const mark = doc.createComment('ph');
+        node.parentNode.insertBefore(mark, node);
+        homes.push({ node: node, mark: mark });
+      }
+      host.appendChild(node);
+    }
+    function restore() {
+      while (homes.length) {
+        const h = homes.pop();
+        h.mark.parentNode.insertBefore(h.node, h.mark);
+        h.mark.parentNode.removeChild(h.mark);
+      }
+    }
+
+    // ---- safe area and layout ----
+    function insets() {
+      if (!ui.probe) return NO_INSETS;
+      const cs = getComputedStyle(ui.probe);
+      return { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+    }
+    function px(name, v) { root.style.setProperty(name, (Math.round(v * 100) / 100) + 'px'); }
+    function applySize(L, ins) {
+      px('--ph-sw', L.sw); px('--ph-pad-bottom', L.padBottom + (L.chrome === 'float' ? ins.b : 0));
+      px('--ph-t', ins.t); px('--ph-r', ins.r); px('--ph-b', ins.b); px('--ph-l', ins.l);
+      root.setAttribute('data-ph-place', L.place);
+    }
+    function applyLayout() {
+      const w = window.innerWidth, h = window.innerHeight, ins = insets();
+      const L = layout(w, h, ins, chrome);
+      if (L.chrome !== chrome && isMenu(topSheet())) {   // the menu's controls live in the chrome: they stay put until the menu closes
+        pending = true;
+        applySize(L, ins);                               // the console under the scrim takes the new size; a bar that no longer fits is hidden
+        root.toggleAttribute('data-ph-bar-gone', chrome === 'bar');
+        return;
+      }
+      lastLayout = L; lastW = w; pending = false;
+      px('--ph-bar', L.barH);
+      applySize(L, ins);
+      root.removeAttribute('data-ph-bar-gone');
+      if (L.chrome !== chrome) {
+        chrome = L.chrome;
+        root.classList.toggle('ph-bar', chrome === 'bar'); root.classList.toggle('ph-float', chrome === 'float');
+        placeControls();
+        render();
+      }
+    }
+    function typing() {
+      const a = doc.activeElement;
+      return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|number|url|email)$/.test(a.type)));
+    }
+    function evaluate() {
+      const w = window.innerWidth, h = window.innerHeight;
+      const want = appMode(w, h, mqCoarse.matches);
+      if (want && !active) enter(); else if (!want && active) leave();
+      if (!active) return;
+      if (w === lastW && (stack.indexOf('code') >= 0 || typing())) { pending = true; return; }   // the keyboard resizes the viewport: keep the layout until it is gone
+      applyLayout();
+    }
+
+    // ---- building ----
+    function build() {
+      const page = doc.querySelector('.page'), work = $('workCol');
+      ui.page = page; ui.work = work; ui.consoleCol = $('consoleCol');
+      ui.probe = make('div', 'ph-probe', doc.body);
+      ui.scrim = make('div', 'ph-scrim', doc.body);
+      ui.scrim.addEventListener('click', function () { closeTop(); });
+
+      ui.bar = make('nav', 'ph-bar-el', page); ui.bar.setAttribute('aria-label', 'Console');
+      ui.tabs = {};
+      [{ key: 'play', label: 'Play', icon: 'play', onTap: function () { focusTop(); } },
+        { key: 'code', label: 'Code', icon: 'code', onTap: function () { open('code'); } },
+        { key: 'saves', label: 'Saves', icon: 'saves', onTap: function () { open('saves'); } },
+        { key: 'log', label: 'Log', icon: 'log', onTap: function () { open('log'); } },
+        { key: 'more', label: 'More', icon: 'more', onTap: function () { open('menu'); } }].forEach(function (tab) {
+        const b = button('ph-tab', ui.bar, null, tab.icon, tab.label);
+        b.addEventListener('click', tab.onTap); ui.tabs[tab.key] = b;
+      });
+      ui.tabBadge = make('span', 'ph-badge', ui.tabs.code);
+      ui.fab = button('ph-fab', page, null, 'code', 'Code');
+      ui.fabBadge = make('span', 'ph-badge', ui.fab);
+      ui.fab.addEventListener('click', function () { open('code'); });
+
+      buildHead(work);
+      buildPanelSheet();
+      buildMenus();
+      doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') innerOpen = innerLayerOpen(); }, true);
+      doc.addEventListener('keydown', onEscapeKey);
+      window.addEventListener('popstate', onPop);
+      new MutationObserver(function () {                      // a panel inside the editor sheet closed and its opener is out of reach (inert menu)
+        setTimeout(function () { if (active && topSheet() === 'code' && (!doc.activeElement || doc.activeElement === doc.body)) focusTop(); }, 60);   // the browser drops focus from a hidden node after the mutation
+      }).observe(doc.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      const led = $('led');
+      if (led && window.MutationObserver) new MutationObserver(syncLed).observe(led, { attributes: true, attributeFilter: ['class'] });
+      syncLed();
+      built = true;
+    }
+    function buildHead(work) {
+      ui.head = make('div', 'ph-head');
+      work.insertBefore(ui.head, work.firstChild);
+      const back = button('ph-ibtn', ui.head, 'Close the editor', 'down');
+      back.addEventListener('click', function () { closeTop(); });
+      ui.slot = make('div', 'ph-slot', ui.head);
+      ui.slot.setAttribute('data-slot', 'tabs');
+      ui.title = make('span', 'ph-title', ui.slot);
+      ui.edLed = make('span', 'led st-off', ui.slot);
+      ui.edLed.setAttribute('aria-hidden', 'true');
+      const more = button('ph-ibtn', ui.head, 'Editor menu', 'more');
+      more.addEventListener('click', function () { open('edmenu'); });
+    }
+    function buildPanelSheet() {
+      ui.panel = make('section', 'ph-sheet ph-full', doc.body);
+      ui.panel.setAttribute('role', 'dialog'); ui.panel.setAttribute('aria-modal', 'true');
+      const head = make('div', 'ph-head', ui.panel);
+      ui.panelBack = button('ph-ibtn', head, 'Close', 'down');
+      ui.panelBack.addEventListener('click', function () { closeTop(); });
+      ui.panelTitle = make('span', 'ph-ptitle', head);
+      ui.panelBody = make('div', 'ph-pbody', ui.panel);
+    }
+    function group(parent, title, cls) {
+      const section = make('div', 'ph-sec', parent);
+      make('h4', '', section, title);
+      return make('div', 'ph-grp' + (cls ? ' ' + cls : ''), section);
+    }
+    function opener(parent, label, name, cls) {
+      const b = make('button', 'tb-btn' + (cls ? ' ' + cls : ''), parent, label);
+      b.type = 'button';
+      b.addEventListener('click', function () { openFromMenu(name); });
+      return b;
+    }
+    function sheetFrame(cls, label) {
+      const s = make('section', 'ph-sheet ph-bottom ' + cls, doc.body);
+      s.setAttribute('role', 'dialog'); s.setAttribute('aria-modal', 'true'); s.setAttribute('aria-label', label);
+      make('div', 'ph-grab', s);
+      return s;
+    }
+    function buildMenus() {
+      ui.menu = sheetFrame('ph-menu', 'Menu');
+      const menuHead = make('div', 'ph-mhead', ui.menu);
+      ui.menuLed = make('span', 'led st-off', menuHead); ui.menuLed.setAttribute('aria-hidden', 'true');
+      ui.menuTitle = make('span', 'ph-mtitle', menuHead);
+      ui.menuState = make('span', 'ph-mstate', menuHead);
+      const done = button('ph-ibtn', menuHead, 'Close the menu', 'down');
+      done.addEventListener('click', function () { closeTop(); });
+      ui.menuBody = make('div', 'ph-mbody', ui.menu);
+
+      ui.edmenu = sheetFrame('ph-edmenu', 'Editor menu');
+      const edHead = make('div', 'ph-mhead', ui.edmenu);
+      make('span', 'ph-mtitle', edHead, 'Editor');
+      const edone = button('ph-ibtn', edHead, 'Close the menu', 'down');
+      edone.addEventListener('click', function () { closeTop(); });
+      ui.edBody = make('div', 'ph-mbody', ui.edmenu);
+      const list = make('div', 'ph-list', ui.edBody);
+      ['btnFind', 'btnGoto', 'btnSprite', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
+      let replaying = false;
+      list.addEventListener('click', function (e) {          // the action runs once the menu is gone: a field inside the covered editor cannot take focus
+        const b = e.target.closest && e.target.closest('button.tb-btn');
+        if (replaying || !b || topSheet() !== 'edmenu' || b.classList.contains('ph-bar-only')) return;
+        e.stopPropagation(); e.preventDefault();
+        closeTop(function () { replaying = true; b.click(); replaying = false; });
+      }, true);
+      opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only');
+
+      ui.ctl = make('div', 'ph-ctl', ui.edBody);
+      let grp = group(ui.ctl, 'Cart', 'ph-cart');
+      adopt($('cartPick'), grp);
+      grp = group(ui.ctl, 'Play', 'three');
+      adopt($('btnRun'), grp); adopt($('btnReset'), grp); adopt($('chkKeep').parentNode, grp);
+      grp = group(ui.ctl, 'Screen and sound');
+      const screenRow = doc.querySelector('.tb-screen'), revertRow = doc.querySelector('.tb-revert');
+      adopt(screenRow, grp); adopt(doc.querySelector('.tb-sound'), grp);
+      grp = group(ui.ctl, 'Panels', 'four');
+      opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log', 'ph-float-only');
+      opener(grp, 'Docs', 'docs'); opener(grp, 'Music', 'music');
+      grp = group(ui.ctl, 'Cart actions', 'two');
+      adopt($('btnCopy'), grp); adopt(revertRow, grp);
+      [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }].forEach(function (p) {
+        p.row.addEventListener('click', function () { if (!$(p.popId).hidden) $(p.popId).scrollIntoView({ block: 'nearest' }); });
+      });
+
+      Object.keys(PANELS).forEach(function (n) { adopt($(PANELS[n].id), ui.panelBody); });
+    }
+    function placeControls() {
+      (chrome === 'bar' ? ui.menuBody : ui.edBody).appendChild(ui.ctl);
+    }
+
+    // ---- sheets, history ----
+    function topSheet() { return stack.length ? stack[stack.length - 1] : ''; }
+    function isPanel(n) { return Object.prototype.hasOwnProperty.call(PANELS, n); }
+    function isMenu(n) { return n === 'menu' || n === 'edmenu'; }
+    function sheetOf(n) { return n === 'code' ? ui.work : n === 'menu' ? ui.menu : n === 'edmenu' ? ui.edmenu : ui.panel; }
+    function remember(replace) {
+      if (!canHistory) return;
+      const state = { epPhone: stack.slice(), epLoad: LOAD };
+      try { if (replace) history.replaceState(state, ''); else history.pushState(state, ''); } catch (e) { canHistory = false; }
+    }
+    function open(name, replace) {
+      if (!active || !name) return false;
+      const at = stack.indexOf(name);
+      if (at >= 0 && at === stack.length - 1) return true;
+      if (at >= 0) { closeDown(stack.length - 1 - at, null); return true; }
+      if (replace && stack.length) { stack[stack.length - 1] = name; remember(true); } else { stack.push(name); remember(false); }
+      render(); focusTop();
+      return true;
+    }
+    function openFromMenu(name) { return open(name, isMenu(topSheet()) || (isPanel(name) && isPanel(topSheet()))); }
+    function closeDown(n, then) {
+      n = Math.min(n, stack.length - popsPending);
+      if (n <= 0) {
+        if (popsPending > 0) { if (then) afterClose = then; return; }
+        if (then) then();
+        return;
+      }
+      afterClose = then || null;
+      if (canHistory) {
+        try {
+          popsPending = n;
+          clearTimeout(popTimer); popTimer = setTimeout(function () { popsPending = 0; }, 1500);
+          history.go(-n);
+          return;
+        } catch (e) { popsPending = 0; canHistory = false; }
+      }
+      stack.length -= n; render(); settle();
+    }
+    function closeTop(then) { closeDown(1, then); }
+    function closeAll(then) { closeDown(stack.length, then); }
+    function settle() {
+      const f = afterClose; afterClose = null;
+      if (f) f(); else focusTop();
+      if (pending && !isMenu(topSheet())) evaluate();
+    }
+    function onPop(e) {
+      popsPending = 0; clearTimeout(popTimer);
+      if (!active) { stack = []; afterClose = null; return; }
+      const own = e.state && e.state.epLoad === LOAD && Array.isArray(e.state.epPhone);
+      stack = own ? e.state.epPhone.slice() : [];
+      render(); settle();
+    }
+    function showCode(then) {
+      if (!active) return false;
+      const at = stack.indexOf('code');
+      if (at >= 0) { closeDown(stack.length - 1 - at, then); return true; }
+      open('code', isMenu(topSheet()) || isPanel(topSheet()));
+      if (then) then();
+      return true;
+    }
+    function render() {
+      const t = topSheet();
+      let panelName = '';
+      stack.forEach(function (n) { if (isPanel(n)) panelName = n; });
+      root.classList.toggle('ph-sheet-open', stack.length > 0);
+      ui.work.classList.toggle('ph-open', stack.indexOf('code') >= 0);
+      ui.menu.classList.toggle('ph-open', stack.indexOf('menu') >= 0);
+      ui.edmenu.classList.toggle('ph-open', stack.indexOf('edmenu') >= 0);
+      ui.panel.classList.toggle('ph-open', !!panelName);
+      ui.scrim.classList.toggle('ph-open', isMenu(t));
+      Object.keys(PANELS).forEach(function (n) {
+        const d = $(PANELS[n].id), on = n === panelName;
+        d.classList.toggle('on', on);
+        if (d.open !== on) d.open = on;
+      });
+      if (panelName) ui.panelTitle.textContent = PANELS[panelName].title;
+      const topEl = t ? sheetOf(t) : null;
+      [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = n !== topEl; });
+      [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = stack.length > 0; });
+      const cur = t === 'code' ? 'code' : t === 'saves' || t === 'log' ? t : t === 'menu' ? 'more' : stack.length ? '' : 'play';
+      Object.keys(ui.tabs).forEach(function (k) { ui.tabs[k].setAttribute('aria-current', k === cur ? 'true' : 'false'); });
+    }
+    function focusTop() {
+      const t = topSheet();
+      let f = null;
+      if (!t) f = $('shell');
+      else if (t === 'code') f = doc.querySelector('.ide-spr:not([hidden]) button') || ui.head.querySelector('button');
+      else f = sheetOf(t).querySelector('button');
+      if (f) { try { f.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    }
+    function innerLayerOpen() {
+      const spr = doc.querySelector('.ide-spr');
+      return !$('screenPop').hidden || !$('confirmPop').hidden || !$('savesAsk').hidden || !$('keymap').hidden || !!(spr && !spr.hidden);
+    }
+    function onEscapeKey(e) {
+      if (e.key !== 'Escape' || !active || !stack.length || e.defaultPrevented || innerOpen) return;
+      closeTop();
+    }
+
+    // ---- state shown on the chrome ----
+    function syncLed() { const c = $('led').className; ui.menuLed.className = c; ui.edLed.className = c; }
+    function status(errors, label) {
+      lastStatus = { errors: errors, label: label };
+      if (!built) return;
+      const n = errors > 99 ? '99+' : errors > 0 ? String(errors) : '';
+      ui.tabBadge.textContent = n; ui.fabBadge.textContent = n;
+      const sel = $('cartPick'), o = sel.options[sel.selectedIndex], name = o ? o.textContent : '';
+      ui.title.textContent = name; ui.menuTitle.textContent = name;
+      ui.menuState.textContent = label || '';
+      const word = errors === 1 ? '1 error' : errors + ' errors';
+      ui.tabs.code.setAttribute('aria-label', errors > 0 ? 'Code, ' + word : 'Code');
+      ui.fab.setAttribute('aria-label', errors > 0 ? 'Code, ' + word : 'Code');
+    }
+
+    function enter() {
+      active = true;
+      if (!built) build(); else moves.forEach(function (m) { adopt(m.node, m.host); });
+      status(lastStatus.errors, lastStatus.label);
+      root.classList.add('ph');
+      chrome = ''; placeControls();
+      render();
+      if (doc.querySelector('.ide-spr:not([hidden])')) open('code');
+    }
+    function leave() {
+      closeAll();
+      stack = [];
+      active = false; chrome = ''; lastLayout = null;
+      root.classList.remove('ph', 'ph-bar', 'ph-float', 'ph-sheet-open');
+      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone');
+      ['--ph-sw', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
+      [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = false; n.classList.remove('ph-open'); });
+      [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
+      Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
+      restore();
+    }
+
+    const bornState = history.state;
+    if (bornState && bornState.epPhone && bornState.epPhone.length) {
+      try { history.replaceState(Object.assign({}, bornState, { epPhone: [], epLoad: LOAD }), ''); } catch (e) { /* ignore */ }
+    }
+    window.addEventListener('resize', evaluate);
+    window.addEventListener('orientationchange', evaluate);
+    const mqNarrow = window.matchMedia('(max-width: ' + T.PORTRAIT_MAX_W + 'px)');
+    [mqNarrow, mqCoarse].forEach(function (m) { if (m.addEventListener) m.addEventListener('change', evaluate); });
+    evaluate();
+
+    return {
+      active: function () { return active; },
+      chrome: function () { return chrome; },
+      layout: function () { return lastLayout; },
+      stack: function () { return stack.slice(); },
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, evaluate: evaluate,
+      headerSlot: function () { return ui.slot || null; }
+    };
+  }
 })();

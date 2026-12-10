@@ -158,8 +158,16 @@ async function runModule(tag, hash, first, q) {
   const mkSet = (label, v) => ev(`(function () { const c = ${mkField(label)}; if (!c) throw new Error('no field ${label}'); c.value = ${JSON.stringify(String(v))}; c.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const lanes = () => evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-lane-in'), function (i) { return i.value; })`);
   const playing = () => ev(`!!(${mkBtn('Stop')})`);
-  const mkOpen = async () => { if (!(await ev("document.getElementById('musicPanel').open"))) await clickSel('#musicPanel > summary'); };
-  const mkShut = async () => { if (await ev("document.getElementById('musicPanel').open")) await clickSel('#musicPanel > summary'); };
+  const sheetsStill = () => wait("document.getAnimations().filter(function (a) { return a instanceof CSSTransition && a.playState === 'running'; }).length === 0", 6000);   // a taken rect is wrong while a sheet is still sliding in
+  const phoneApp = () => ev('!!(EP.App && EP.App.phone && EP.App.phone.active())');           // below 600 px the panel is a sheet of the phone shell: it opens through the shell
+  const mkOpen = async () => {
+    if (await phoneApp()) { if (!(await ev("document.getElementById('musicPanel').open"))) { await ev("EP.App.phone.open('music')"); await sleep(350); await sheetsStill(); } return; }
+    if (!(await ev("document.getElementById('musicPanel').open"))) await clickSel('#musicPanel > summary');
+  };
+  const mkShut = async () => {
+    if (await phoneApp()) { if (await ev("document.getElementById('musicPanel').open")) { await ev('EP.App.phone.closeAll()'); await wait("!document.getElementById('musicPanel').open", 3000); await sleep(350); await sheetsStill(); } return; }
+    if (await ev("document.getElementById('musicPanel').open")) await clickSel('#musicPanel > summary');
+  };
   const mounted = () => ev("!!document.querySelector('#musicBody .mk-canvas')");
   const copyText = async () => { await ev('window.__copied = null'); await mkClick('Copy'); await wait('window.__copied !== null', 3000); return ev('window.__copied'); };
   const plays = () => ev('window.__plays.length');

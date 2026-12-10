@@ -134,6 +134,8 @@
   let M = null, factory = null, factoryName = '', usingJS = false;
   let renderer = null, audio = null, editor = null, audioWake = null;
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
+  let phone = null;
+  const inApp = function () { return !!phone && phone.active(); };
   let carts = [];                       // [{ id, title, orig }]
   let cartId = 'last_ember';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
@@ -190,6 +192,7 @@
     afterCall();
     return res;
   }
+  function goToLine(line, col) { openAt(null, line, col); }
   function stat(n) { const v = safe(function () { return M._ec_stat(n); }); return v === ABORT ? 0 : v; }
 
   // The display block (docs/planning/plan_DISPLAY.md 2). null on an older cached module or a mock without it:
@@ -522,6 +525,7 @@
     sv.panel.addEventListener('toggle', function () { if (sv.panel.open) refreshSavesUi(); else closeAsk(true); });
 
     sv.btn.addEventListener('click', function () {
+      if (inApp()) { phone.open('saves'); return; }
       sv.panel.open = true;
       const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       sv.panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
@@ -693,6 +697,7 @@
     else { label = 'LIVE'; cls = 'chip-live'; }
     el.chip.textContent = label;
     el.chip.className = 'chip ' + cls;
+    if (phone) phone.status(errCount, label);
     let ls = crashed ? 'off' : trapped ? 'trap' : (!loaded || idle) ? 'off' : paused ? 'pause' : 'running';
     if (trapped && !loaded && !crashed) ls = 'trap';
     el.led.className = 'led st-' + ls + (errCount > 0 && !trapped && !paused && !crashed && loaded ? ' has-errors' : '');
@@ -780,11 +785,14 @@
     return errs.length + (errs.length === 1 ? ' error' : ' errors') + (!multi() ? '' : files.length === 1 ? ' in ' + files[0] : ' in ' + files.length + ' files');
   }
   function openAt(path, line, col) {
-    if (path && path !== session.active) {
-      if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
-      switchTo(path);
-    }
-    editor.jumpTo(line, col || 0);
+    const go = function () {
+      if (path && path !== session.active) {
+        if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
+        switchTo(path);
+      }
+      editor.jumpTo(line, col || 0);
+    };
+    if (inApp()) phone.showCode(go); else go();      // in app mode the editor is a sheet: it has to be showing before it can take the caret
   }
   function placeText(path, line) { return multi() && path ? path + ':' + line : 'line ' + line; }
   function showFile(path) {
@@ -1877,10 +1885,11 @@
   });
   el.revert.addEventListener('click', function () {
     const c = carts.find(function (x) { return x.id === cartId; });
+    const undo = document.documentElement.classList.contains('ph') ? "Undo in the editor's ... menu" : 'Undo (Ctrl+Z)';
     const name = c ? c.title : cartId, onEntry = session.active === session.entry;
     const keeps = ' Revert cart keeps the project it replaces in browser storage, and the Log offers it back.';
-    if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? Undo (Ctrl+Z) brings them back while this page stays open.';
-    else if (onEntry) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? Undo (Ctrl+Z) brings a file back while this page stays open.' + keeps;
+    if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? ' + undo + ' brings them back while this page stays open.';
+    else if (onEntry) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? ' + undo + ' brings a file back while this page stays open.' + keeps;
     else el.popText.textContent = session.active + ' has no original.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
     el.popYes.textContent = multi() ? 'Revert file' : 'Replace';
     el.popYes.hidden = !onEntry;
@@ -1925,6 +1934,7 @@
     el.logList.textContent = ''; el.logCount.textContent = '';
   });
   el.codeChip.addEventListener('click', function () {
+    if (inApp()) { phone.open('code'); return; }
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.editorWrap.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   });
@@ -2024,6 +2034,7 @@
   function openDocs(name) {
     const p = $('apiPanel');
     if (!p) return;
+    if (inApp()) phone.openFromMenu('docs');
     if (docHit) docHit.classList.remove('doc-hit');
     if (!name || name.charAt(0) === '#' || isNative(name)) {
       p.open = true;                                 // a closed panel fires `toggle`, which loads the guide; an open one is loaded here
@@ -2092,7 +2103,7 @@
   // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
   function onNavigate(fromLine, toLine, label) {
     setStatus(['jumped to ' + (label ? label + ' (line ' + toLine + ')' : 'line ' + toLine) + ' - ',
-      { link: 'Back to line ' + fromLine, fn: function () { editor.jumpTo(fromLine, 0); } }]);
+      { link: 'Back to line ' + fromLine, fn: function () { goToLine(fromLine, 0); } }]);
   }
   function buildCheatSheet() {
     const how = [
@@ -2140,6 +2151,7 @@
   async function boot() {
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
+    if (EP.Phone && EP.Phone.create) phone = EP.Phone.create();
     renderer = EP.Render.create(el.screen, el.fx);
     audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST });
     // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out
@@ -2174,7 +2186,7 @@
       onHistory: function (canUndo, canRedo) { el.undo.disabled = !canUndo; el.redo.disabled = !canRedo; },
       onCompileNow: function () { compile('edit'); },
       onReset: function () { compile('reset'); },
-      onEscape: function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+      onEscape: function () { if (inApp()) phone.closeAll(); else try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     });
     musicHook = installMusicHook({ EP: EP, el: el, loadScript: loadScript,
       getAudio: function () { return audio; }, getPrefs: function () { return prefs; }, getMusicOff: function () { return MFIRST && !prefs.music; },
@@ -2200,7 +2212,7 @@
       if (mq.addEventListener) mq.addEventListener('change', relayout);
     } catch (e) { /* ignore */ }
     if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (es) { el.codeChip.classList.toggle('hide', es[0].intersectionRatio >= 0.25); }, { threshold: [0, 0.25, 0.5, 1] }).observe(el.editorWrap);
+      new IntersectionObserver(function (es) { if (!inApp()) el.codeChip.classList.toggle('hide', es[0].intersectionRatio >= 0.25); }, { threshold: [0, 0.25, 0.5, 1] }).observe(el.editorWrap);
     }
     requestAnimationFrame(frame);
 
@@ -2256,6 +2268,7 @@
 
   EP.App = {
     get M() { return M; },
+    get phone() { return phone; },
     get state() { return { loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
     savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
     session: function () {

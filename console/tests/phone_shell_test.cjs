@@ -40,7 +40,7 @@ SIZES.forEach(function (s) {
   eq([L.chrome, L.place], [s[2], s[3]], s[0] + 'x' + s[1] + ' chrome and placement');
   const shellH = L.sw * T.SHELL_RATIO;
   if (L.chrome === 'bar') {
-    check(L.gap >= T.MIN_GAP && L.sw >= T.MIN_SHELL_W, s[0] + 'x' + s[1] + ' bar: gap ' + L.gap.toFixed(1) + ' and shell ' + L.sw.toFixed(1) + ' meet the thresholds');
+    check(L.gap - T.SELECT_TAP_REACH >= T.SHOW_CLEAR && L.sw >= T.MIN_SHELL_W, s[0] + 'x' + s[1] + ' bar: ' + (L.gap - T.SELECT_TAP_REACH).toFixed(1) + ' px under SELECT\'s tap zone and shell ' + L.sw.toFixed(1) + ' meet the thresholds');
     check(shellH + 2 * T.SHELL_MARGIN <= s[1] - T.BAR_H + 1e-6, s[0] + 'x' + s[1] + ' bar: the shell fits above the bar');
   } else if (L.place === 'below') {
     check(shellH + 2 * T.SHELL_MARGIN <= s[1] - T.FAB_BAND + 1e-6, s[0] + 'x' + s[1] + ' float: the shell leaves the floating button its band');
@@ -53,9 +53,9 @@ SIZES.forEach(function (s) {
 console.log('-- the safe area');
 eq(P.layout(390, 844, { t: 0, r: 0, b: 34, l: 0 }).chrome, 'bar', '390x844 with a 34 px home indicator stays a bar');
 eq(P.layout(375, 667, { t: 0, r: 0, b: 34, l: 0 }).chrome, 'float', '375x667 with an inset is still float');
-const tight = P.layout(390, 730, null);
-const tightIns = P.layout(390, 730, { t: 0, r: 0, b: 34, l: 0 });
-check(tight.chrome === 'bar' && tightIns.chrome === 'float', '390x730: the inset takes the gap below the threshold');
+const tight = P.layout(390, 760, null);
+const tightIns = P.layout(390, 760, { t: 0, r: 0, b: 34, l: 0 });
+check(tight.chrome === 'bar' && tightIns.chrome === 'float', '390x760: the inset takes the gap below the threshold');
 const withSide = P.layout(844, 390, { t: 0, r: 47, b: 21, l: 47 });
 check(withSide.chrome === 'float' && withSide.sw <= 844 - 94 - 12 && withSide.sw * T.SHELL_RATIO <= 390 - 21 - 12 + 1e-6, 'landscape notch insets shrink the usable area');
 
@@ -65,7 +65,10 @@ for (let h = 700; h < 780; h++) if (P.layout(390, h, null, '').chrome === 'bar')
 check(h0 > 700, 'the bar starts at some height (' + h0 + ')');
 const lower = P.layout(390, h0 - 4, null, 'bar'), none = P.layout(390, h0 - 4, null, 'float');
 check(lower.chrome === 'bar' && none.chrome === 'float', 'a shown bar survives a few px less height; a float does not become a bar there');
-check(P.layout(390, h0 - T.GAP_HYSTERESIS * 2 - 4, null, 'bar').chrome === 'float', 'a bar goes after the hysteresis is used up');
+check(P.layout(390, h0 - (T.SHOW_CLEAR - T.KEEP_CLEAR) * 2 - 4, null, 'bar').chrome === 'float', 'a bar goes after the hysteresis is used up');
+let keptLow = 1e9;
+for (let h = 560; h <= 1000; h++) { const L = P.layout(390, h, null, 'bar'); if (L.chrome === 'bar') keptLow = Math.min(keptLow, L.gap - T.SELECT_TAP_REACH); }
+check(keptLow >= T.KEEP_CLEAR - 1e-6 && T.KEEP_CLEAR < T.SHOW_CLEAR, 'a kept bar never has less than ' + T.KEEP_CLEAR + ' px under the tap zone (lowest ' + keptLow.toFixed(1) + ')');
 
 console.log('-- a sweep');
 let bad = 0, bars = 0;
@@ -75,7 +78,7 @@ for (let w = 280; w <= 599; w += 7) {
     if (!(L.sw > 0) || L.sw > w - 2 * T.SHELL_MARGIN + 1e-6) bad++;
     if (L.chrome === 'bar') {
       bars++;
-      if (L.gap < T.MIN_GAP || L.sw < T.MIN_SHELL_W || L.sw * T.SHELL_RATIO + 2 * T.SHELL_MARGIN > h - T.BAR_H + 1e-6) bad++;
+      if (L.gap - T.SELECT_TAP_REACH < T.SHOW_CLEAR - 1e-6 || L.sw < T.MIN_SHELL_W || L.sw * T.SHELL_RATIO + 2 * T.SHELL_MARGIN > h - T.BAR_H + 1e-6) bad++;
     } else if (L.place === 'below' && L.sw * T.SHELL_RATIO + 2 * T.SHELL_MARGIN > h - T.FAB_BAND + 1e-6) bad++;
   }
 }
