@@ -11,9 +11,10 @@
     SELECT_BOTTOM: 0.9876,        // the lowest pad control (SELECT) ends at this fraction of the shell's height
     BAR_H: 58,
     SELECT_TAP_REACH: 16,         // SELECT's tap zone (.pill::after, rotated with the pill) reaches this far below its drawn edge
+    EASE_TO_BAR: 0.25,            // at most this share of the spare height stays between SELECT and the bar instead of going above the shell (none at either end of the band)
     SHOW_CLEAR: 40,               // px of clear band between SELECT's tap zone and the bar needed to show the bar
-    KEEP_CLEAR: 32,               // a bar already shown stays down to this band, which is the least it ever has
-    MIN_SHELL_W: 300,
+    MIN_SHELL_W: 300,             // a narrower shell gives up the bar for the floating button
+    KEEP_SHELL_W: 280,            // a bar already shown stays down to this width: a toolbar sliding in and out near the edge does not flip the chrome
     FAB_H: 48,
     FAB_MARGIN: 12,
     FAB_GAP: 8,
@@ -34,15 +35,23 @@
 
   // w x h: the layout viewport; ins: safe-area insets; prev: the chrome shown now (gives the bar its hysteresis).
   // sw: the shell's width. padBottom: height kept free under the shell inside the console area (the floating button's band).
+  // The bar is centred above when SELECT's tap zone clears it by the show band. Below that height the shell hugs the top and shrinks only as far as the band needs;
+  // while it is still full size the spare height eases it down from the margin to where centring takes over (its top offset is continuous there).
   function layout(w, h, ins, prev) {
     ins = ins || NO_INSETS;
     const availW = w - ins.l - ins.r, availH = h - ins.t - ins.b;
     if (w <= h) {
       const areaH = availH - T.BAR_H, sw = fit(availW, areaH), shellH = sw * T.SHELL_RATIO;
+      const need = T.SHOW_CLEAR + T.SELECT_TAP_REACH, minW = prev === 'bar' ? T.KEEP_SHELL_W : T.MIN_SHELL_W;
       const gap = (areaH - shellH) / 2 + (1 - T.SELECT_BOTTOM) * shellH;
-      const clear = gap - T.SELECT_TAP_REACH;
-      if (sw >= T.MIN_SHELL_W && clear >= (prev === 'bar' ? T.KEEP_CLEAR : T.SHOW_CLEAR)) {
-        return { chrome: 'bar', sw: sw, gap: gap, barH: T.BAR_H, padBottom: 0, place: 'above' };
+      if (sw >= minW && gap >= need) return { chrome: 'bar', sw: sw, gap: gap, top: (areaH - shellH) / 2, barH: T.BAR_H, padBottom: 0, place: 'above' };
+      const swTop = Math.min(sw, (areaH - T.SHELL_MARGIN - need) / T.SELECT_BOTTOM / T.SHELL_RATIO);
+      if (swTop >= minW) {
+        const selectBottom = swTop * T.SHELL_RATIO * T.SELECT_BOTTOM;
+        const spare = areaH - T.SHELL_MARGIN - need - selectBottom, band = need - (1 - T.SELECT_BOTTOM) * swTop * T.SHELL_RATIO - T.SHELL_MARGIN;
+        const eased = spare <= 0 ? 0 : spare >= band ? band : spare - T.EASE_TO_BAR * spare * (band - spare) / band;
+        const top = T.SHELL_MARGIN + eased;
+        return { chrome: 'bar', sw: swTop, gap: areaH - top - selectBottom, top: top, barH: T.BAR_H, padBottom: 0, place: 'above-top' };
       }
     }
     const swSide = fit(availW, availH);
@@ -138,7 +147,7 @@
     }
     function px(name, v) { root.style.setProperty(name, (Math.round(v * 100) / 100) + 'px'); }
     function applySize(L, ins) {
-      px('--ph-sw', L.sw); px('--ph-pad-bottom', L.padBottom + (L.chrome === 'float' ? ins.b : 0));
+      px('--ph-sw', L.sw); px('--ph-margin', T.SHELL_MARGIN); px('--ph-top', L.top == null ? T.SHELL_MARGIN : L.top); px('--ph-pad-bottom', L.padBottom + (L.chrome === 'float' ? ins.b : 0));
       px('--ph-t', ins.t); px('--ph-r', ins.r); px('--ph-b', ins.b); px('--ph-l', ins.l);
       root.setAttribute('data-ph-place', L.place);
     }
@@ -473,7 +482,7 @@
       root.classList.remove('ph', 'ph-bar', 'ph-float', 'ph-sheet-open');
       root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb');
       keyboardKey = '';
-      ['--ph-kb-t', '--ph-kb-b', '--ph-sw', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
+      ['--ph-kb-t', '--ph-kb-b', '--ph-sw', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = false; n.classList.remove('ph-open'); });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
       Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
