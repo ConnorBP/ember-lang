@@ -785,7 +785,8 @@
       if (hist) { bufs.set(newKey, hist); bufs.delete(oldKey); }
     };
     self.setValue = function (src) { bufs.delete(curKey); self.setBuffer(curKey, src); };
-    // replaceAll(src, { notify, kind }): the whole text as one undoable step; notify: false skips onChange (no compile)
+    // replaceAll(src, { notify, kind, keepView }): the whole text as one undoable step; notify: false skips onChange (no compile);
+    // keepView leaves the caret and scroll where they were (clamped to the new text)
     self.replaceAll = function (src, opts) {
       opts = opts || {};
       if (ta.readOnly) return false;
@@ -793,12 +794,13 @@
       const before = sel(), old = ta.value;
       if (src === old) return false;
       ta.setRangeText(src, 0, old.length);
-      ta.setSelectionRange(0, 0);
+      const after = opts.keepView ? { start: Math.min(before.start, src.length), end: Math.min(before.end, src.length) } : { start: 0, end: 0 };
+      ta.setSelectionRange(after.start, after.end);
       touch();
       errors = []; trap = null; errIdx = 0; clearMarks();
-      ta.scrollTop = 0; ta.scrollLeft = 0;
+      if (!opts.keepView) { ta.scrollTop = 0; ta.scrollLeft = 0; }
       const kind = opts.kind || 'replace';
-      if (!h.record(kind, ta.value, before, { start: 0, end: 0 }, performance.now())) return false;
+      if (!h.record(kind, ta.value, before, after, performance.now())) return false;
       dropHold(); emit('buffer', null);
       notify(kind, h.lastDiff, opts.notify === false);
       flushHighlight();
