@@ -2888,16 +2888,18 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
                 else if (lp[i] != 5 && lp[i] != 41) ++bad;      // a glyph's own background pixels may be written too
             }
             check(changed > 100 && bad == 0, "textscale 3 text and num latch their light (" + std::to_string(changed) + " glyph pixels, " + std::to_string(bad) + " wrong)");
-            // light() is charged exactly like backlight(): nothing beyond the call
+            // light() is charged exactly like backlight(): nothing beyond the call. The @entry cost is stat 13
+            // (last_setup_units); stat 1 is the last tick's and still reads 0 straight after the load.
             const auto units = [&](const std::string& call) {
                 cold_start_defaults();
                 check(load("@entry\nfn boot() -> i64 {\n    " + call + "\n    return 1;\n}\n@on_tick\nfn tick() {\n    " + call + "\n    cls(1);\n    rect(1, 1, 20, 20);\n}\n", 1) == 0, "the charge cart loads");
-                const int boot_units = ec_stat(1);
+                const int boot_units = ec_stat(13);
                 check(ec_tick(0) == 0, "the charge cart ticks");
                 return std::make_pair(boot_units, ec_stat(1));
             };
             const auto ul = units("light(50);"), ub = units("backlight(50);");
-            check(ul == ub, "light(50) costs the same units as backlight(50) in @entry and in a tick (" + std::to_string(ul.second) + " vs " + std::to_string(ub.second) + ")");
+            check(ul.first > 0 && ul.first == ub.first, "light(50) costs the same units as backlight(50) in @entry (" + std::to_string(ul.first) + " vs " + std::to_string(ub.first) + ")");
+            check(ul.second > 0 && ul.second == ub.second, "light(50) costs the same units as backlight(50) in a tick (" + std::to_string(ul.second) + " vs " + std::to_string(ub.second) + ")");
         }
         // cls under a light fills the whole plane with it
         cold_start_defaults();
