@@ -393,19 +393,19 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[40] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[41] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
-        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight"};
-    std::set<std::string> want(kConsole, kConsole + 40);
+        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light"};
+    std::set<std::string> want(kConsole, kConsole + 41);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 40 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 40 of 2.5");
+    check(cn.size() == 41 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 41 of 2.5");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 40 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 41 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -2639,6 +2639,194 @@ static void sec_wave3(const std::string& src) {
     }
 }
 
+// ------------------------------------------------------------------ light plane (plan_DISPLAY.md 1.2, 11.2)
+static uint32_t fnv_bytes(const uint8_t* p, int n) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < n; ++i) { h ^= p[i]; h *= 16777619u; }
+    return h;
+}
+static bool plane_all(uint8_t v) {
+    const uint8_t* p = ec_light_plane();
+    for (int i = 0; i < ec_width() * ec_height(); ++i)
+        if (p[i] != v) return false;
+    return true;
+}
+// Injects `light(77);` as the first statement of @entry's boot().
+static std::string with_entry_light(const std::string& src, const std::string& tag) {
+    const std::string key = "fn boot() -> i64 {";
+    const size_t at = src.find(key);
+    if (at == std::string::npos) { check(false, tag + ": no boot() to inject light(77) into"); return src; }
+    return src.substr(0, at + key.size()) + "\n    light(77);" + src.substr(at + key.size());
+}
+
+static void sec_light(const std::string& ember_src, const std::string& hello_src, const std::string& home_src, const Digests& dg, const HomeRun& home) {
+    section(35, "light plane: light(level), ec_light_plane");
+    const int N = ec_width() * ec_height();
+    auto lvl = [&] { return int(ec_display()[1]); };
+    auto on = [&] { return int(ec_display()[2]); };
+    const uint8_t* const lp = ec_light_plane();
+    check(lp != nullptr && lp == ec_light_plane(), "ec_light_plane returns one stable pointer");
+    // opt-in: a cart that never calls light() leaves the plane off and all ambient
+    cold_start_defaults();
+    check(load("@on_tick\nfn tick() { cls(3); rect(4, 4, 20, 20); backlight(60); }\n", 1) == 0 && ec_tick(0) == 0, "a cart without light() runs");
+    check(on() == 0 && plane_all(255), "no light() call: the plane stays off and all 255");
+    // clamps and ambient
+    {
+        const std::string c =
+            "@on_tick\nfn tick() {\n    light(40);\n    cls(1);\n    color(9);\n    light(200);\n    rect(0, 0, 4, 4);\n    light(0 - 5);\n    rect(10, 0, 4, 4);\n"
+            "    light(0 - 1);\n    rect(20, 0, 4, 4);\n    light(0);\n    rect(30, 0, 4, 4);\n}\n";
+        cold_start_defaults();
+        check(load(c, 1) == 0 && ec_tick(0) == 0 && on() == 1, "light() opts in");
+        check(lp[1] == 100 && lp[11] == 255 && lp[21] == 255 && lp[31] == 0 && lp[100 * 160 + 80] == 40, "light(200) -> 100, light(-5) -> 255, light(-1) -> 255, light(0) -> 0; the rest holds the cls light 40");
+    }
+    // each drawing native latches the light it draws under: disjoint boxes, one native each, distinct levels
+    {
+        struct Call { const char* name; const char* body; };   // %X% %Y% are the box origin
+        static const Call calls[] = {
+            {"pset", "pset(%X%+3, %Y%+3, 9); pset(%X%+9, %Y%+5, 9);"},
+            {"line", "line(%X%+2, %Y%+2, %X%+25, %Y%+18);"},
+            {"rect", "rect(%X%+2, %Y%+2, 20, 10);"},
+            {"rectb", "rectb(%X%+2, %Y%+2, 20, 12);"},
+            {"circ", "circ(%X%+12, %Y%+12, 8);"},
+            {"circb", "circb(%X%+12, %Y%+12, 9);"},
+            {"spr", "spr(1, %X%+5, %Y%+5, 0);"},
+            {"text", "cursor(%X%+2, %Y%+2); text(\"HI\");"},
+            {"num", "cursor(%X%+2, %Y%+2); num(1234);"},
+            {"numz", "cursor(%X%+2, %Y%+2); numz(42, 5);"},
+            {"ztent", "zmode(1); ztent(%X%+2, 50, 4, 4); rect(%X%+2, %Y%+2, 20, 10); zmode(0);"},
+            {"zsprite", "zmode(1); zdepth(9); spr(2, %X%+5, %Y%+5, 0); zmode(0);"},
+            {"spr double", "spr(1, %X%+2, %Y%+2, 4);"},
+            {"rect clipped", "rect(%X%+0, %Y%+0, 9, 9);"},
+            {"pset camera", "camera(3, 2); pset(%X%+9, %Y%+9, 9); camera(0, 0);"}};
+        const int nc = int(sizeof calls / sizeof calls[0]);
+        std::string cart = "@entry\nfn boot() -> i64 {\n    sprite(\"2345\\n3452\\n4523\\n5234\", 1);\n    sprite(\"23\\n45\", 2);\n    zsprite(\"11\\n11\", 2);\n    return 1;\n}\n"
+                           "@on_tick\nfn tick() {\n    light(5);\n    cls(1);\n    color(9);\n    textscale(1);\n";
+        int bx[32], by[32];
+        for (int k = 0; k < nc; ++k) {
+            bx[k] = 5 + (k % 5) * 30;
+            by[k] = 8 + (k / 5) * 30;
+            std::string body = calls[k].body;
+            for (const char* key : {"%X%", "%Y%"}) {
+                const std::string kk = key, v = std::to_string(kk == "%X%" ? bx[k] : by[k]);
+                size_t p;
+                while ((p = body.find(kk)) != std::string::npos) body.replace(p, kk.size(), v);
+            }
+            cart += "    light(" + std::to_string(10 + k) + ");\n    " + body + "\n";
+        }
+        cart += "    light(0 - 1);\n}\n";
+        cold_start_defaults();
+        check(load(cart, 1) == 0 && ec_tick(0) == 0, "the per-native light cart loads and ticks");
+        const uint8_t* fb = ec_framebuffer();
+        for (int k = 0; k < nc; ++k) {
+            int changed = 0, wrong = 0;
+            for (int y = by[k]; y < by[k] + 28; ++y)
+                for (int x = bx[k]; x < bx[k] + 28; ++x) {
+                    const int i = y * 160 + x;
+                    if (fb[i] != 1) { ++changed; if (lp[i] != 10 + k) ++wrong; }
+                    else if (lp[i] != 5) ++wrong;
+                }
+            check(changed > 0 && wrong == 0, std::string("light latches at ") + calls[k].name + ": " + std::to_string(changed) + " changed pixels carry " + std::to_string(10 + k) +
+                                                 ", the rest keep 5 (" + std::to_string(wrong) + " wrong)");
+        }
+        // cls under a light fills the whole plane with it
+        cold_start_defaults();
+        check(load("@on_tick\nfn tick() {\n    light(20);\n    cls(2);\n    light(61);\n    cls(3);\n}\n", 1) == 0 && ec_tick(0) == 0 && plane_all(61), "cls fills the plane with the draw light");
+        check(load("@on_tick\nfn tick() {\n    light(20);\n    cls(2);\n    light(0 - 1);\n    cls(3);\n}\n", 1) == 0 && ec_tick(0) == 0 && plane_all(255), "light(-1) then cls fills the plane with 255");
+    }
+    // depth: rejected pixels and depth-only draws keep the old light
+    {
+        const std::string c =
+            "@on_tick\nfn tick() {\n    light(10);\n    cls(1);\n    zclear(100);\n    light(77);\n    color(9);\n"
+            "    zmode(2);\n    zdepth(50);\n    rect(10, 10, 20, 10);\n    zdepth(150);\n    rect(40, 10, 20, 10);\n"
+            "    zmode(9);\n    rect(70, 10, 20, 10);\n    zmode(0);\n}\n";
+        cold_start_defaults();
+        check(load(c, 1) == 0 && ec_tick(0) == 0, "the depth light cart ticks");
+        const uint8_t* fb = ec_framebuffer();
+        check(fb[12 * 160 + 15] == 1 && lp[12 * 160 + 15] == 10, "a depth-rejected pixel keeps the old light (and colour)");
+        check(fb[12 * 160 + 45] == 9 && lp[12 * 160 + 45] == 77, "a depth-passing pixel carries the draw light");
+        check(fb[12 * 160 + 75] == 1 && lp[12 * 160 + 75] == 10, "a depth-only draw (zmode bit 8) keeps the old light");
+    }
+    // pinned plane hash and lifecycle
+    {
+        const std::string c =
+            "@on_tick\nfn tick() {\n    light(10);\n    cls(1);\n    light(77);\n    color(9);\n    rect(10, 10, 30, 20);\n    light(0 - 1);\n    rect(50, 50, 10, 10);\n"
+            "    light(0);\n    rect(100, 100, 40, 30);\n    light(200);\n    rect(0, 0, 5, 5);\n}\n";
+        cold_start_defaults();
+        check(load(c, 1) == 0 && ec_tick(0) == 0, "the pinned-plane cart ticks");
+        const uint32_t h0 = fnv_bytes(lp, N);
+        check(h0 == 0x92699defu, "lp_fnv of the pinned scene is 92699def (got " + std::to_string(h0) + ")");
+        check(on() == 1 && lvl() == 100, "the block reads plane on, backlight 100");
+        // a hot swap keeps the plane and its on flag
+        check(load("@on_tick\nfn tick() {}\n", 0) == 1 && on() == 1 && fnv_bytes(lp, N) == h0, "a hot swap keeps the plane");
+        // a FORCE_COLD load resets it
+        check(load("@on_tick\nfn tick() {}\n", 1) == 0 && on() == 0 && plane_all(255), "a forced cold load turns the plane off and resets it to 255");
+        // ec_reset resets it
+        check(load(c, 1) == 0 && ec_tick(0) == 0 && on() == 1, "the scene again");
+        check(ec_reset() == 0 && on() == 0 && plane_all(255), "ec_reset resets the plane");
+        // after a reset the next light() starts a clean plane and the draw light is ambient again
+        check(load("@on_tick\nfn tick() { color(9); rect(0, 0, 4, 4); light(30); rect(10, 0, 4, 4); }\n", 1) == 0 && ec_tick(0) == 0 && lp[1] == 255 && lp[11] == 30,
+              "a cart that draws before its first light(): those pixels are ambient (255)");
+        // a trap keeps it
+        const std::string t =
+            "global a: i64[4] = [1, 2, 3, 4];\n@on_tick\nfn tick() {\n    if (frame() == 1) {\n        light(10);\n        cls(1);\n        light(77);\n        color(9);\n        rect(10, 10, 30, 20);\n"
+            "        let i: i64 = 100 + frame();\n        a[i] = 1;\n    }\n}\n";
+        cold_start_defaults();
+        check(load(t, 1) == 0 && ec_tick(0) == 1 && ec_stat(4) == 1, "the trap cart traps after drawing");
+        check(on() == 1 && lp[12 * 160 + 15] == 77 && lp[0] == 10, "a trap keeps the plane");
+        check(ec_resume() == 0 && ec_tick(0) == 0 && on() == 1 && lp[12 * 160 + 15] == 77, "ec_resume keeps it");
+    }
+    // shapes
+    check(load("@on_tick\nfn tick() { let x: i64 = light(5); }\n", 1) == -1, "light returns void");
+    check(load("@on_tick\nfn tick() { light(1, 2); }\n", 1) == -1 && load("@on_tick\nfn tick() { light(); }\n", 1) == -1, "light takes exactly one argument");
+    check(ec_stat(14) == 0, "ec_stat(14) is still 0");
+    // the all-write-paths invariant: light(77) at @entry of the 3 shipped carts. Every cart clears the screen each frame
+    // (so the plane is all 77 at every tick), and the framebuffer goldens do not move.
+    {
+        const auto pcheck = [&](const std::string& tag, int t, uint32_t got, uint32_t want, bool gate_fnv) {
+            if (gate_fnv) check(got == want, tag + ": the framebuffer at tick " + std::to_string(t) + " is unchanged by light(77) (" + std::to_string(got) + " vs " + std::to_string(want) + ")");
+            check(on() == 1 && plane_all(77), tag + ": the plane is all 77 at tick " + std::to_string(t));
+        };
+        {   // LAST EMBER
+            cold_start_defaults();
+            const std::string src = with_entry_light(ember_src, "last_ember");
+            check(load(src, 1) == 0, "last_ember + light(77) loads");
+            const std::vector<int> mask = std_script();
+            bool bad = false;
+            for (int t = 1; t <= 3600 && !bad; ++t) {
+                if (ec_tick(mask[t]) != 0) { check(false, "last_ember + light(77): tick " + std::to_string(t) + " trapped"); bad = true; break; }
+                if (t == 600) pcheck("last_ember", t, fnv_fb(), dg.ember.fnv[0], true);
+                else if (t == 1800) pcheck("last_ember", t, fnv_fb(), dg.ember.fnv[1], true);
+                else if (t == 3600) pcheck("last_ember", t, fnv_fb(), dg.ember.fnv[2], true);
+                else if (t % 100 == 0) pcheck("last_ember", t, 0, 0, false);
+            }
+        }
+        {   // HELLO
+            cold_start_defaults();
+            check(load(with_entry_light(hello_src, "hello"), 1) == 0, "hello + light(77) loads");
+            const std::vector<int> mask = hello_script();
+            for (int t = 1; t <= 120; ++t) {
+                if (ec_tick(mask[t]) != 0) { check(false, "hello + light(77): tick " + std::to_string(t) + " trapped"); break; }
+                if (t == 120) pcheck("hello", t, fnv_fb(), dg.hello.fnv[0], true);
+                else if (t % 20 == 0) pcheck("hello", t, 0, 0, false);
+            }
+        }
+        {   // HOMEFIRE
+            const std::string src = with_entry_light(home_src, "homefire");
+            if (home_start(src, "light(77)")) {
+                const std::vector<int> mask = home_script();
+                for (int t = 1; t <= 3600; ++t) {
+                    if (!home_tick(t, mask[size_t(t)], "light(77)")) break;
+                    if (t == 600) pcheck("homefire", t, fnv_fb(), home.fnv[0], true);
+                    else if (t == 1800) pcheck("homefire", t, fnv_fb(), home.fnv[1], true);
+                    else if (t == 3600) pcheck("homefire", t, fnv_fb(), home.fnv[2], true);
+                    else if (t % 100 == 0) pcheck("homefire", t, 0, 0, false);
+                }
+            }
+        }
+    }
+    cold_start_defaults();
+}
+
 int main(int argc, char** argv) {
     std::string golden_path;
     bool write_golden = false;
@@ -2691,6 +2879,7 @@ int main(int argc, char** argv) {
     sec_home_report(home);
     sec_furniture(live_home);
     sec_wave3(live_home);
+    sec_light(live_ember, live_hello, live_home, dg, home);
 
     // ---- golden (2.21) ----
     section(5, "golden");

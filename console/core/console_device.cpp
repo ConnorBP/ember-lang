@@ -1,5 +1,5 @@
 // console_device.cpp - the Ember Pocket virtual device: framebuffer, pen/camera/cursor/palette-map state,
-// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 40 natives and the native
+// sprites, the 3x5 font, input latch, audio queue, RNG, save slots, log, the depth buffer, the 41 natives and the native
 // shape validator. Contract: docs/planning/plan_RETRO_CONSOLE.md sections 2.2 to 2.11.
 //
 // Every native takes only int64_t (or a uint8_t* immediately followed by an int64_t length for a u8[]) and
@@ -56,6 +56,8 @@ void device_reset(uint32_t seed) {
     std::memset(d.disp, 0, sizeof d.disp);
     d.disp[0] = 1;
     d.disp[1] = 100;
+    std::memset(d.lp, 255, sizeof d.lp);
+    d.dl = 255;
 }
 
 void device_clear_audio() { g_dev.aq_n = 0; }
@@ -136,10 +138,16 @@ static void fill_screen(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint8_t 
     if (x1 <= x0 || y1 <= y0) return;
     if (!g_dev.zm) {
         for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.fb + y * kScreenW + x0, v, size_t(x1 - x0));
+        if (g_dev.disp[2])
+            for (int64_t y = y0; y < y1; ++y) std::memset(g_dev.lp + y * kScreenW + x0, g_dev.dl, size_t(x1 - x0));
     } else {
+        const bool lit = g_dev.disp[2] != 0;
         for (int y = int(y0); y < int(y1); ++y)
             for (int x = int(x0); x < int(x1); ++x)
-                if (zpass(x, y, off)) g_dev.fb[y * kScreenW + x] = v;
+                if (zpass(x, y, off)) {
+                    g_dev.fb[y * kScreenW + x] = v;
+                    if (lit) g_dev.lp[y * kScreenW + x] = g_dev.dl;
+                }
     }
     g_px += (x1 - x0) * (y1 - y0);
 }
@@ -161,6 +169,7 @@ static inline void plot_cam(int64_t x, int64_t y, int col, int off = 0) {
     ++g_px;
     if (g_dev.zm && !zpass(int(x), int(y), off)) return;
     g_dev.fb[y * kScreenW + x] = g_dev.palmap[col & 15];
+    if (g_dev.disp[2]) g_dev.lp[y * kScreenW + x] = g_dev.dl;
 }
 
 // Appends one line to the log (2.11): truncated to 200 bytes, control bytes and tabs/CR become spaces,
@@ -204,6 +213,7 @@ namespace {
 void n_cls(int64_t c) {
     Work w;
     std::memset(g_dev.fb, g_dev.palmap[c & 15], sizeof g_dev.fb);
+    if (g_dev.disp[2]) std::memset(g_dev.lp, g_dev.dl, sizeof g_dev.lp);
     g_px = kFbBytes;
 }
 void n_color(int64_t c) { g_dev.pen = int(c & 15); }
@@ -617,6 +627,11 @@ int64_t n_zhidden() { return g_dev.zhid; }
 
 // ---- display (plan_DISPLAY.md 1.1): one byte, no Work object; the host reads it after the tick ----
 void n_backlight(int64_t level) { g_dev.disp[1] = uint8_t(clampi(level, 0, 100)); }
+// light(level) (plan_DISPLAY.md 1.2): the first call opts in (the plane starts all ambient), later draws latch `level`.
+void n_light(int64_t level) {
+    if (!g_dev.disp[2]) { std::memset(g_dev.lp, 255, sizeof g_dev.lp); g_dev.disp[2] = 1; }
+    g_dev.dl = level < 0 ? 255 : uint8_t(std::min<int64_t>(level, 100));
+}
 
 }  // namespace
 
@@ -707,6 +722,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "zget", &n_zget, I, {I, I});
     reg(m, "zhidden", &n_zhidden, I, {});
     reg(m, "backlight", &n_backlight, V, {I});   // native 40
+    reg(m, "light", &n_light, V, {I});           // native 41
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {

@@ -177,7 +177,9 @@
     if (!M || typeof M._ec_display !== 'function') return null;
     const p = M._ec_display();
     const b = M.HEAPU8.subarray(p, p + 16);
-    return { level: b[1], plane: null };
+    let plane = null;                                    // the light plane, only while the cart has opted in (disp[2])
+    if (b[2] && typeof M._ec_light_plane === 'function') { const q = M._ec_light_plane(); plane = M.HEAPU8.subarray(q, q + 23040); }
+    return { level: b[1], plane: plane };
   }
   // The "backlight N%" chip (spec 7.3): shown once the cart's level has stayed under 15 for a second; Reset restores 100.
   let blLowSince = 0, blChipOn = false;
@@ -185,7 +187,7 @@
     const low = !!d && d.level < 15;
     if (!low) blLowSince = 0; else if (!blLowSince) blLowSince = now;
     const on = low && now - blLowSince > 1000;
-    if (on) el.blChip.textContent = 'backlight ' + d.level + '%';
+    if (on) el.blChip.textContent = 'backlight ' + d.level + '%' + (d.plane ? ' + light' : '');
     if (on !== blChipOn) { blChipOn = on; el.blChip.hidden = !on; }
   }
   function framebuffer() {
@@ -1563,7 +1565,7 @@
       'Sprites: sprite(r"""...""", id) takes rows of 0-9 a-f (palette) and . (clear), up to 32 x 32; draw them with spr(id, x, y, flags).',
       'A hot swap keeps non-const globals. Function bodies, consts and sprite art change at once; a changed global initializer needs Reset; changing a global\'s type or struct layout resets just that global.',
       'Keep state you want kept in plain values and fixed arrays (T[N]), never slices. LAST EMBER keeps its best score in save slot 0.',
-      'Screen: backlight(60) dims the whole screen (0..100, 100 is normal, the HUD dims too). A hot swap keeps it and Reset restores 100, so set it every frame or in @on_reload.',
+      'Screen: backlight(60) dims the whole screen (0..100, 100 is normal, the HUD dims too). A hot swap keeps it and Reset restores 100, so set it every frame or in @on_reload. light(100) before a draw keeps those pixels lit whatever the backlight; light(-1) goes back to following it (call it before cls).',
       'Depth (opt-in): zmode(3) tests and writes a hidden depth buffer so nearer draws stay in front whatever the order. It is kept across hot swaps and traps, so start each frame with cls(c); zmode(0); zclear(0); and call zmode(0) before the HUD.',
       'Budget: 1,000,000 steps per tick (drawing is charged too), 10,000,000 for @entry and @on_reload, call depth 256. Going over traps once; edit the code, Resume or Reset.'
     ];

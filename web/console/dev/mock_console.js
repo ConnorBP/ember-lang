@@ -11,7 +11,7 @@
  *   RESETG    -> a hot swap reports the first `global` as reset
  *   RESETMANY -> a hot swap reports 40 resets (32 records arrive; the status line adds "and 8 more")
  *   CRASH     -> ec_tick throws a wasm RuntimeError 30 ticks after the load
- *   #mock-bl  (location hash) -> the mock also sweeps the backlight 100 -> 30 -> 100 over 240 ticks
+ *   #mock-bl  (location hash) -> the mock also sweeps the backlight 100 -> 30 -> 100 over 240 ticks, with the palette bars lit (light plane on)
  * Controls: d-pad moves the square, A queues a tone, B saves (slot 0 += 1).
  */
 (function () {
@@ -20,7 +20,7 @@
   const W = 160, H = 144;
   const FB = 0x1000, PAL = 0x8000, SRC = 0x10000, SRC_MAX = 262144;
   const DIAG = 0x60000, DIAG_MAX = 16384, LOG = 0x64000, LOG_MAX = 8192;
-  const AUD = 0x66000, SAVES = 0x67000, DISP = 0x68000, SAVE_N = 64, CARTS = 0x70000, CART_STRIDE = 0x2000;
+  const AUD = 0x66000, SAVES = 0x67000, DISP = 0x68000, LP = 0x69000, SAVE_N = 64, CARTS = 0x70000, CART_STRIDE = 0x2000;
   const PALETTE = ['0b0e14', '151b27', '212a3a', '323e53', '4b5a70', '71819a', 'a5b2c4', 'dde5ee',
     '3e1316', '8e1d19', 'd4401c', 'f47b1b', 'ffb53d', 'ffe38b', 'fff8e7', '4b9bc9'];
 
@@ -124,8 +124,9 @@
       for (let y = 0; y < H; y++) { px(0, y, 7); px(W - 1, y, 7); }
     }
     draw();
-    HEAPU8[DISP] = 1; HEAPU8[DISP + 1] = 100;                                     // the display block: layout 1, backlight 100
+    HEAPU8[DISP] = 1; HEAPU8[DISP + 1] = 100; HEAPU8.fill(255, LP, LP + W * H);                                     // the display block: layout 1, backlight 100
     const sweepBl = location.hash === '#mock-bl';
+    if (sweepBl) { HEAPU8[DISP + 2] = 1; for (let y = 8; y < 48; y++) HEAPU8.fill(100, LP + y * W, LP + y * W + W); }   // #mock-bl: the palette bars are lights
 
     const M = {
       HEAPU8, HEAP32, UTF8ToString,
@@ -136,6 +137,7 @@
       // the 16-byte display block (docs/planning/plan_DISPLAY.md 2): [1] is the backlight. #mock-bl sweeps it 100 -> 30
       // -> 100 over 240 ticks (a stand-in for a cart calling backlight()), so the shell can be checked without a cart.
       _ec_display() { return DISP; },
+      _ec_light_plane() { return LP; },                   // 23,040 bytes; on only under #mock-bl
       _ec_framebuffer() { return FB; },
       _ec_src_buffer(len) {
         if (len < 0 || len > SRC_MAX) return 0;
