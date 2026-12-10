@@ -129,13 +129,9 @@ bool write_lit_ppm(const std::string& path, int level, const uint8_t* plane) {
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
     std::fprintf(f, "P6\n%d %d\n255\n", w * k, h * k);
-    std::vector<uint8_t> row(size_t(w) * k * 3);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x)
-            for (int dx = 0; dx < k; ++dx)
-                ember::console::lit::rgb(pal, fb[y * w + x], ember::console::lit::pixel_level(plane, y * w + x, level), &row[size_t(x * k + dx) * 3]);
-        for (int dy = 0; dy < k; ++dy) std::fwrite(row.data(), 1, row.size(), f);
-    }
+    std::vector<uint8_t> img(size_t(w) * k * size_t(h) * k * 3);
+    ember::console::lit::frame(fb, pal, plane, level, w, h, k, img.data());
+    std::fwrite(img.data(), 1, img.size(), f);
     std::fclose(f);
     return true;
 }
@@ -358,10 +354,10 @@ int main(int argc, char** argv) {
             // The display block (ec_display): printed only when it is not the default, so every existing dump is unchanged.
             const uint8_t* disp = ec_display();
             const uint8_t* plane = disp[2] ? ec_light_plane() : nullptr;
-            if (disp[1] != 100 || disp[2] != 0) {
-                std::printf("display t=%d bl=%d plane=%d", t, int(disp[1]), int(disp[2]));
-                if (plane) std::printf(" lp_fnv=%08x", fnv(plane, size_t(ec_width()) * size_t(ec_height())));
-                std::printf("\n");
+            {
+                const std::string line = ember::console::lit::display_line(
+                    t, disp, plane ? fnv(plane, size_t(ec_width()) * size_t(ec_height())) : 0u);
+                if (!line.empty()) std::printf("%s\n", line.c_str());
             }
             if (dump_lit && !write_lit_ppm(out_dir + "/lit_" + std::to_string(t) + ".ppm", disp[1], plane))
                 std::fprintf(stderr, "console_run: cannot write the lit frame to %s\n", out_dir.c_str());

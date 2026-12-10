@@ -419,6 +419,22 @@ static void sec_nomodule() {
     check(d.size() == 1 && d[0].kind == "load" && contains(d[0].msg, "nothing to reset"), "ec_reset with no module: 'nothing to reset' record");
     check(ec_stat(6) == 2, "ec_stat(6) records the reset result");
     check(ec_palette_rgba()[0] == 0x0b && ec_palette_rgba()[63] == 255, "palette bytes readable before any load");
+    // the display block and the light plane on a fresh instance (the web crash-reboot path), before any load and
+    // after a failed first compile (plan_DISPLAY.md 11.1)
+    {
+        const auto fresh_default = [&] {
+            const uint8_t* b = ec_display();
+            bool zeros = true;
+            for (int i = 3; i < 16; ++i) zeros = zeros && b[i] == 0;
+            bool amb = true;
+            const uint8_t* lp = ec_light_plane();
+            for (int i = 0; i < ec_width() * ec_height(); ++i) amb = amb && lp[i] == 255;
+            return b[0] == 1 && b[1] == 100 && b[2] == 0 && zeros && amb;
+        };
+        check(fresh_default(), "before any load: ec_display is {1, 100, 0, 0 ...} and the light plane is all 255");
+        check(load("@on_tick\nfn tick() { backlight(; }\n", 1) == -1, "a failed first compile returns -1");
+        check(fresh_default(), "after a failed first compile: the display block and the plane are still the defaults");
+    }
 }
 
 static void sec_embedded(const std::vector<std::string>& cart_names) {
@@ -1418,6 +1434,105 @@ static void sec_display() {
         ember::console::lit::rgb(pal, 7, 0, o);
         check(o[0] == 0 && o[1] == 0 && o[2] == 0, "level 0 is black");
     }
+    // lit::frame (what --dump-lit writes) on a plane-on frame at backlight 30 against the same vector rows: a pixel
+    // under light(100) reads row 100, light(55) row 55, ambient row 30, and the
+    // k x k scaling repeats the pixel
+    {
+        cold_start_defaults();
+        check(load("@on_tick\nfn tick() {\n    backlight(30);\n    cls(0);\n    color(7);\n    light(100);\n    rect(10, 10, 8, 8);\n"
+                   "    light(55);\n    color(13);\n    rect(30, 10, 8, 8);\n    light(0 - 1);\n    color(10);\n    rect(50, 10, 8, 8);\n}\n", 1) == 0 &&
+                  ec_tick(0) == 0 && lvl() == 30 && ec_display()[2] == 1, "the lit-frame cart runs: backlight 30, plane on");
+        std::string vj;
+        read_file(g_repo + "/console/tests/display_lut_vectors.json", &vj);
+        const size_t rows = vj.find("\"rows\"", vj.find("\"soft:0\""));
+        const auto vrow = [&](int r, int idx, uint8_t o[3]) {
+            const std::string k = "\"" + std::to_string(r) + "\": \"";
+            const size_t at = vj.find(k, rows);
+            const std::string hexs = at == std::string::npos ? std::string(128, '0') : vj.substr(at + k.size(), 128);
+            for (int c = 0; c < 3; ++c) o[c] = uint8_t(std::strtol(hexs.substr(size_t(idx) * 8 + size_t(c) * 2, 2).c_str(), nullptr, 16));
+        };
+        const int k = 3, w = ec_width(), h = ec_height();
+        std::vector<uint8_t> img(size_t(w) * k * size_t(h) * k * 3);
+        ember::console::lit::frame(ec_framebuffer(), ec_palette_rgba(), ec_light_plane(), lvl(), w, h, k, img.data());
+        const auto at = [&](int x, int y, int dx, int dy, uint8_t o[3]) {
+            const uint8_t* p = &img[(size_t(y * k + dy) * size_t(w * k) + size_t(x * k + dx)) * 3];
+            o[0] = p[0]; o[1] = p[1]; o[2] = p[2];
+        };
+        uint8_t got[3], want[3];
+        at(12, 12, 1, 2, got); vrow(100, 7, want);
+        check(std::memcmp(got, want, 3) == 0, "lit::frame: light(100) pixels read vector row 100 at backlight 30");
+        at(32, 12, 0, 0, got); vrow(55, 13, want);
+        check(std::memcmp(got, want, 3) == 0, "lit::frame: light(55) pixels read vector row 55");
+        at(52, 12, 2, 1, got); vrow(30, 10, want);
+        check(std::memcmp(got, want, 3) == 0, "lit::frame: ambient pixels read the backlight row (30)");
+        at(100, 100, 1, 1, got);
+        check(ec_light_plane()[100 * w + 100] == 255, "the cls before the first light() left 255 at an untouched pixel");
+        vrow(30, 0, want);
+        check(std::memcmp(got, want, 3) == 0, "lit::frame: an ambient background pixel reads row 30 of index 0");
+        // k x k scaling: the 9 sub-pixels of one game pixel are equal
+        bool same = true;
+        uint8_t first[3];
+        at(12, 12, 0, 0, first);
+        for (int dy = 0; dy < k; ++dy)
+            for (int dx = 0; dx < k; ++dx) { uint8_t o[3]; at(12, 12, dx, dy, o); same = same && std::memcmp(o, first, 3) == 0; }
+        check(same, "lit::frame scales each game pixel to a k x k block");
+        // the plane vector (the same cells the JS test checks): pixel_level + rgb give each expected colour
+        {
+            const auto ints = [&](const char* key, std::vector<int>* out) {
+                size_t at = vj.find(std::string("\"") + key + "\": [", vj.find("\"plane\": {"));
+                if (at == std::string::npos) return false;
+                at = vj.find('[', at) + 1;
+                const size_t end = vj.find(']', at);
+                for (size_t i = at; i < end;) {
+                    while (i < end && (vj[i] < '0' || vj[i] > '9')) ++i;
+                    if (i >= end) break;
+                    out->push_back(int(std::strtol(vj.c_str() + i, nullptr, 10)));
+                    while (i < end && vj[i] >= '0' && vj[i] <= '9') ++i;
+                }
+                return true;
+            };
+            std::vector<int> pfb, ppl;
+            const size_t pk = vj.find("\"plane\": {");
+            const bool parsed = ints("fb", &pfb) && ints("plane", &ppl) && pk != std::string::npos;
+            const size_t lk = parsed ? vj.find("\"level\": ", pk) : std::string::npos;
+            const int plevel = lk == std::string::npos ? -1 : int(std::strtol(vj.c_str() + lk + 9, nullptr, 10));
+            const size_t rk = parsed ? vj.find("\"rgb\": [", pk) : std::string::npos;
+            int bad = 0;
+            std::vector<uint8_t> plane(pfb.size());
+            for (size_t i = 0; i < ppl.size(); ++i) plane[i] = uint8_t(ppl[i]);
+            // the i-th quoted rgb string
+            std::vector<std::string> rgbs;
+            if (rk != std::string::npos) {
+                size_t i = rk + 8;
+                const size_t end = vj.find(']', i);
+                while (i < end) {
+                    const size_t a1 = vj.find('"', i);
+                    if (a1 == std::string::npos || a1 >= end) break;
+                    const size_t a2 = vj.find('"', a1 + 1);
+                    rgbs.push_back(vj.substr(a1 + 1, a2 - a1 - 1));
+                    i = a2 + 1;
+                }
+            }
+            check(parsed && plevel == 30 && pfb.size() == ppl.size() && rgbs.size() == pfb.size() && pfb.size() > 8, "the plane vector parses (" + std::to_string(pfb.size()) + " cells, level " + std::to_string(plevel) + ")");
+            for (size_t i = 0; i < pfb.size() && i < rgbs.size(); ++i) {
+                uint8_t o[3];
+                ember::console::lit::rgb(ec_palette_rgba(), pfb[i], ember::console::lit::pixel_level(plane.data(), int(i), plevel), o);
+                char hx[8];
+                std::snprintf(hx, sizeof hx, "%02x%02x%02x", o[0], o[1], o[2]);
+                if (rgbs[i] != hx) ++bad;
+            }
+            check(bad == 0, "lit::pixel_level + lit::rgb equal the plane vector (" + std::to_string(bad) + " cells differ)");
+        }
+        // the console_run display line, pinned
+        const uint8_t blk[16] = {1, 100, 0};
+        const uint8_t b37[16] = {1, 37, 0};
+        const uint8_t bpl[16] = {1, 60, 1};
+        check(ember::console::lit::display_line(5, blk, 0).empty(), "display line: not printed at the default block");
+        check(ember::console::lit::display_line(2, b37, 0) == "display t=2 bl=37 plane=0", "display line: 'display t=2 bl=37 plane=0'");
+        check(ember::console::lit::display_line(9, bpl, 0xf2b7a6u) == "display t=9 bl=60 plane=1 lp_fnv=00f2b7a6", "display line: the plane form carries lp_fnv");
+        const uint8_t pl_default[16] = {1, 100, 1};
+        check(ember::console::lit::display_line(1, pl_default, 0x1u) == "display t=1 bl=100 plane=1 lp_fnv=00000001", "display line: plane on at backlight 100 still prints");
+    }
     cold_start_defaults();
 }
 
@@ -1462,6 +1577,9 @@ static void sec_math() {
 static void sec_abi() {
     section(17, "ABI bounds");
     check(ec_abi_version() == 1 && ec_width() == 160 && ec_height() == 144, "version 1, 160 x 144");
+    check(ec_display() != nullptr && ec_display() == ec_display() && ec_display()[0] == 1 &&
+              ec_light_plane() != nullptr && ec_light_plane() == ec_light_plane() && ec_light_plane() != ec_display(),
+          "ec_display (layout 1) and ec_light_plane are stable, distinct pointers");
     check(ec_src_buffer(-1) == nullptr, "ec_src_buffer(-1) is null");
     check(ec_src_buffer(262145) == nullptr, "ec_src_buffer(262145) is null");
     check(ec_src_buffer(0) != nullptr, "ec_src_buffer(0) is not null");
@@ -2696,7 +2814,7 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
             {"ztent", "zmode(1); ztent(%X%+2, 50, 4, 4); rect(%X%+2, %Y%+2, 20, 10); zmode(0);"},
             {"zsprite", "zmode(1); zdepth(9); spr(2, %X%+5, %Y%+5, 0); zmode(0);"},
             {"spr double", "spr(1, %X%+2, %Y%+2, 4);"},
-            {"rect clipped", "rect(%X%+0, %Y%+0, 9, 9);"},
+            {"rect inset", "rect(%X%+0, %Y%+0, 9, 9);"},
             {"pset camera", "camera(3, 2); pset(%X%+9, %Y%+9, 9); camera(0, 0);"}};
         const int nc = int(sizeof calls / sizeof calls[0]);
         std::string cart = "@entry\nfn boot() -> i64 {\n    sprite(\"2345\\n3452\\n4523\\n5234\", 1);\n    sprite(\"23\\n45\", 2);\n    zsprite(\"11\\n11\", 2);\n    return 1;\n}\n"
@@ -2727,6 +2845,59 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
                 }
             check(changed > 0 && wrong == 0, std::string("light latches at ") + calls[k].name + ": " + std::to_string(changed) + " changed pixels carry " + std::to_string(10 + k) +
                                                  ", the rest keep 5 (" + std::to_string(wrong) + " wrong)");
+        }
+        // edges, pal, flips, text scale: regions with known levels. `want` regions must be all that level; the whole
+        // screen outside them keeps the cls light (5).
+        {
+            struct Reg { int x0, y0, x1, y1, lv; };   // inclusive-exclusive, already clipped to the screen
+            std::vector<Reg> regs;
+            const auto reg = [&](int x, int y, int w, int h, int lv) { regs.push_back({std::max(x, 0), std::max(y, 0), std::min(x + w, 160), std::min(y + h, 144), lv}); };
+            std::string e = "@entry\nfn boot() -> i64 {\n    sprite(\"2345\\n3452\\n4523\\n5234\", 1);\n    return 1;\n}\n@on_tick\nfn tick() {\n    light(5);\n    cls(1);\n    color(9);\n";
+            const auto add = [&](int lv, const std::string& body) { e += "    light(" + std::to_string(lv) + ");\n    " + body + "\n"; };
+            add(21, "rect(0 - 5, 0 - 5, 12, 12);");           reg(-5, -5, 12, 12, 21);      // top left corner
+            add(22, "rect(152, 136, 12, 12);");               reg(152, 136, 12, 12, 22);    // bottom right
+            add(23, "rect(150, 0 - 4, 12, 10);");             reg(150, -4, 12, 10, 23);     // top right
+            add(24, "rect(0 - 6, 138, 12, 10);");             reg(-6, 138, 12, 10, 24);     // bottom left
+            add(25, "rect(0 - 3996, 60, 4096, 4);");          reg(-3996, 60, 4096, 4, 25);  // starts far off-screen (w clamps at 4096)
+            add(26, "pal(9, 1); rect(40, 20, 10, 10); palreset();");  reg(40, 20, 10, 10, 26);   // pal to the background colour: still a write
+            add(27, "spr(1, 60, 20, 1);");                    reg(60, 20, 4, 4, 27);        // flip x
+            add(28, "spr(1, 70, 20, 2);");                    reg(70, 20, 4, 4, 28);        // flip y
+            add(29, "spr(1, 80, 20, 3);");                    reg(80, 20, 4, 4, 29);        // both
+            add(30, "camera(7, 3); rect(100, 40, 10, 10); camera(0, 0);");  reg(93, 37, 10, 10, 30);  // camera shifts the box
+            e += "    light(0 - 1);\n}\n";
+            cold_start_defaults();
+            check(load(e, 1) == 0 && ec_tick(0) == 0, "the edge/pal/flip light cart loads and ticks");
+            int wrong = 0;
+            std::string where;
+            for (int y = 0; y < 144; ++y)
+                for (int x = 0; x < 160; ++x) {
+                    int want = 5;
+                    for (const Reg& r : regs) if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) want = r.lv;   // later regions win
+                    if (lp[y * 160 + x] != want) { if (++wrong <= 3) where += " (" + std::to_string(x) + "," + std::to_string(y) + ": " + std::to_string(lp[y * 160 + x]) + " want " + std::to_string(want) + ")"; }
+                }
+            if (wrong) std::printf("  edge cart wrong:%s\n", where.c_str());
+            check(wrong == 0, "light latches at every screen edge, off-screen, under pal, flips and camera (" + std::to_string(wrong) + " wrong pixels)");
+            // text at scale 3: the changed pixels carry the light, the rest keep the old one
+            std::string t = "@on_tick\nfn tick() {\n    light(5);\n    cls(1);\n    color(9);\n    light(41);\n    textscale(3);\n    cursor(10, 10);\n    text(\"AB\");\n    cursor(10, 50);\n    num(1234);\n    light(0 - 1);\n}\n";
+            cold_start_defaults();
+            check(load(t, 1) == 0 && ec_tick(0) == 0, "the scaled text light cart ticks");
+            const uint8_t* fb = ec_framebuffer();
+            int changed = 0, bad = 0;
+            for (int i = 0; i < 160 * 144; ++i) {
+                if (fb[i] != 1) { ++changed; if (lp[i] != 41) ++bad; }
+                else if (lp[i] != 5 && lp[i] != 41) ++bad;      // a glyph's own background pixels may be written too
+            }
+            check(changed > 100 && bad == 0, "textscale 3 text and num latch their light (" + std::to_string(changed) + " glyph pixels, " + std::to_string(bad) + " wrong)");
+            // light() is charged exactly like backlight(): nothing beyond the call
+            const auto units = [&](const std::string& call) {
+                cold_start_defaults();
+                check(load("@entry\nfn boot() -> i64 {\n    " + call + "\n    return 1;\n}\n@on_tick\nfn tick() {\n    " + call + "\n    cls(1);\n    rect(1, 1, 20, 20);\n}\n", 1) == 0, "the charge cart loads");
+                const int boot_units = ec_stat(1);
+                check(ec_tick(0) == 0, "the charge cart ticks");
+                return std::make_pair(boot_units, ec_stat(1));
+            };
+            const auto ul = units("light(50);"), ub = units("backlight(50);");
+            check(ul == ub, "light(50) costs the same units as backlight(50) in @entry and in a tick (" + std::to_string(ul.second) + " vs " + std::to_string(ub.second) + ")");
         }
         // cls under a light fills the whole plane with it
         cold_start_defaults();
