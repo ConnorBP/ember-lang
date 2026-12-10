@@ -1,7 +1,7 @@
 /* EP.Render: the lit display (docs/planning/plan_DISPLAY.md). Classic script. Needs display.js (EPD: the LUT, the GLSL,
    the 6-pass WebGL1 pipeline; a byte copy of tools/display/display.js) and display_presets.js (EPD_PRESETS).
    WebGL path: EPD.create. Fallback: a Canvas2D path that reads the same integer LUT (so it is byte-exact with the
-   GL "off" look) plus a CSS cell grid (#fxOverlay). screen = off | crisp | soft | glow. */
+   GL "off" look), a device-pixel canvas for its cell grid and a CSS vignette (#fxOverlay). screen = off | crisp | soft | glow. */
 (function () {
   'use strict';
   const EP = (window.EP = window.EP || {});
@@ -38,6 +38,7 @@
     const lut32 = new Uint32Array(101 * 16);                // the 2D path with the plane: every level's colours
     let haveFb = false, dirty = true;
     let ctx2d = null, img = null, px32 = null;
+    let gridEl = null;                                      // the 2D path's cell grid: a canvas of device pixels over the screen
     const lutBytes = new Uint8Array(16 * 256 * 4);          // the CPU copy, also used for the 2D path and Calm
     const row32 = new Uint32Array(16);
     const lum = new Float64Array(16);
@@ -133,9 +134,10 @@
     }
 
     // ---- sizing ----------------------------------------------------------------------------------
+    function cssLen(n) { return (n / dpr) + 'px'; }        // n device px
     function applySize() {
-      const w = (W * s / dpr) + 'px', h = (H * s / dpr) + 'px';
-      [glCanvas, c2dCanvas].forEach(function (c) {
+      const w = cssLen(W * s), h = cssLen(H * s);
+      [glCanvas, c2dCanvas, gridEl].forEach(function (c) {
         if (!c) return;
         c.style.width = w; c.style.height = h;
       });
@@ -149,33 +151,38 @@
       }
       applyOverlay();
     }
-    // the 2D path's cell grid and vignette: the same sRGB factors as the shader (spec 5)
+    // The 2D path's cell gap and vignette, with the shader's sRGB factors (spec 5). The gap is drawn into a canvas of
+    // W*s x H*s device pixels with the same box as the screen canvas: whatever the browser does to that box (snap it,
+    // or resample it under an emulated pixel ratio), it does the same to both, so each line stays on the first device
+    // column and row of its cell. (A CSS gradient lattice is laid out on its own: under DevTools' emulated ratio the
+    // 160x144 canvas came out 1122 px wide at dpr 3, cells 7 or 8 px, and the 7-px lattice drifted off them.)
     function applyOverlay() {
       if (!overlayEl) return;
       const P = lookOf(screen), ge = EPD.gapEff(P.gap, s);
-      const on = fxOn() && mode !== 'gl' && (ge > 0 || P.vig > 0);
-      overlayEl.style.width = (W * s / dpr) + 'px'; overlayEl.style.height = (H * s / dpr) + 'px';
-      overlayEl.style.setProperty('--pitch', (s / dpr) + 'px');
-      overlayEl.style.setProperty('--line', (1 / dpr) + 'px');
-      overlayEl.style.setProperty('--gap-a', (1 - Math.sqrt(1 - ge)).toFixed(4));
+      const on = fxOn() && mode !== 'gl';
+      overlayEl.style.width = cssLen(W * s); overlayEl.style.height = cssLen(H * s);
       overlayEl.style.setProperty('--vig-a', (1 - Math.sqrt(1 - P.vig / 2)).toFixed(4));
-      overlayEl.classList.toggle('on', on);
-      overlayEl.classList.toggle('grid', on && ge > 0);
-      snapStack(on);
+      overlayEl.classList.toggle('on', on && P.vig > 0);
+      drawGrid(on ? ge : 0);
     }
-
-    // The CSS grid lines are device-pixel exact only if the stack sits on a whole device pixel: a fractional CSS x
-    // puts the vertical lines on the last device column of each cell (GL bakes the gap into the first). Nudge the
-    // stack by the fractional remainder (the 2D path only; the GL canvas is snapped by the browser anyway).
-    function snapStack(on) {
-      const st = overlayEl && overlayEl.parentNode;
-      if (!st || !st.style) return;
-      st.style.left = ''; st.style.top = '';
-      if (!on) return;
-      const r = st.getBoundingClientRect();
-      const dx = Math.round(r.left * dpr) / dpr - r.left, dy = Math.round(r.top * dpr) / dpr - r.top;
-      if (Math.abs(dx) > 1e-4) st.style.left = dx + 'px';
-      if (Math.abs(dy) > 1e-4) st.style.top = dy + 'px';
+    function drawGrid(ge) {
+      if (!gridEl && ge > 0) {
+        gridEl = document.createElement('canvas');
+        gridEl.className = 'fx-grid'; gridEl.setAttribute('aria-hidden', 'true');
+        overlayEl.parentNode.insertBefore(gridEl, overlayEl);
+      }
+      if (!gridEl) return;
+      gridEl.style.display = ge > 0 ? '' : 'none';
+      if (!(ge > 0)) return;
+      gridEl.style.width = cssLen(W * s); gridEl.style.height = cssLen(H * s);
+      const cw = W * s, ch = H * s, a = (1 - Math.sqrt(1 - ge)).toFixed(4);
+      if (gridEl.width === cw && gridEl.height === ch && gridEl.__a === a) return;
+      gridEl.width = cw; gridEl.height = ch; gridEl.__a = a;
+      const g = gridEl.getContext('2d');
+      g.clearRect(0, 0, cw, ch);
+      g.fillStyle = 'rgba(0,0,0,' + a + ')';
+      for (let x = 0; x < W; x++) g.fillRect(x * s, 0, 1, ch);
+      for (let y = 0; y < H; y++) g.fillRect(0, y * s, cw, 1);              // a crossing takes both, as in the shader
     }
 
     function resize(aw, ah) {
