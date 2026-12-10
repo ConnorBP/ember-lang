@@ -2134,7 +2134,7 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
    directory `web/console`, no build command). Turning Pages on and pushing are the user's call.
    **Also publish a claude.ai artifact (user decision, 2026-12-07).** Republish slug
    `<artifact-slug>` (title "Ember Pocket"; it currently holds the capability probe)
-   with `publish_files`, mode `replace`: `index.html`, `console.css`, `saves.js`, `cart_bundle.js`, `cart_files.js` (both before `app.js`), `app.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`,
+   with `publish_files`, mode `replace`: `index.html`, `console.css`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js` (all before `app.js`), `app.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`,
    the `ide_*.js` files, `editor.js`, `ember_console.js`, `ember_console_js.js` (not `dev/`, not the README), and update the
    `claude:search` meta for the real page. Then repeat the 5.5 checklist on the artifact URL and give the user
    the link. If the host reports that a file could not be reviewed (the generated modules are large minified

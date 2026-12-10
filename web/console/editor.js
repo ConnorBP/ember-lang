@@ -5,7 +5,7 @@
   'use strict';
   const EP = (window.EP = window.EP || {});
 
-  const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal']);
+  const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal', 'import']);
   const MID = '\u00b7';
 
   // Cheat-sheet table (spec 2.5), also used for highlighting and hints.
@@ -402,7 +402,7 @@
     }
 
     // ---- the single edit path, history and notification (spec 4.E.3, 4.E.4) ----
-    const bufs = new Map();      // cart id -> EP.History (page session only)
+    const bufs = new Map();      // buffer key (cart id and file) -> EP.History (page session only)
     let curKey = '';
     let h = EP.History.create('');
     bufs.set(curKey, h);
@@ -761,19 +761,28 @@
 
     // ---- API ----
     self.getValue = function () { return ta.value; };
-    // setBuffer(key, src): show src as buffer key (the cart id). The buffer's history is reused iff it describes exactly src.
-    self.setBuffer = function (key, src) {
+    // setBuffer(key, src, view): show src as buffer key (cart id and file). The buffer's history is reused iff it describes exactly src.
+    // view ({ start, end, scrollTop, scrollLeft }, from getView) puts the caret and scroll back; without it both go to the top.
+    self.setBuffer = function (key, src, view) {
       if (ta.value !== h.text) h.record('cmd', ta.value, null, null, performance.now());   // never leave a buffer behind its text
       curKey = key;
       h = EP.History.bufferFor(bufs, key, src);
       pending = null; composing = false;
       ta.value = src; touch();
-      ta.setSelectionRange(0, 0);
+      const n = src.length, v = view || { start: 0, end: 0, scrollTop: 0, scrollLeft: 0 };
+      ta.setSelectionRange(Math.min(v.start, n), Math.min(v.end, n));
       errors = []; trap = null; errIdx = 0;
       flushHighlight(); clearMarks();
       dropHold(); emit('buffer', null);
-      ta.scrollTop = 0; ta.scrollLeft = 0; syncScroll();
+      ta.scrollTop = v.scrollTop; ta.scrollLeft = v.scrollLeft; syncScroll();
       histState(true);
+    };
+    self.getView = function () { return { start: ta.selectionStart, end: ta.selectionEnd, scrollTop: ta.scrollTop, scrollLeft: ta.scrollLeft }; };
+    self.renameBuffer = function (oldKey, newKey) {
+      if (oldKey === newKey) return;
+      if (oldKey === curKey) { syncRecord(); curKey = newKey; }
+      const hist = bufs.get(oldKey);
+      if (hist) { bufs.set(newKey, hist); bufs.delete(oldKey); }
     };
     self.setValue = function (src) { bufs.delete(curKey); self.setBuffer(curKey, src); };
     // replaceAll(src, { notify, kind }): the whole text as one undoable step; notify: false skips onChange (no compile)

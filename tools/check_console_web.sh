@@ -93,6 +93,11 @@ t_cf=$SECONDS
 node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { tail -40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; rc=1; }
 grep -q '^cart_files_test: PASS$' "$LOGDIR/cart_files.log" || { tail -20 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test printed no PASS line"; rc=1; }
 echo "== cart_files_test: $((SECONDS - t_cf)) s (time is information only)"
+# cart_store_test: what a project keeps in storage (orphans, a bad manifest, interrupted writes, the guard over the bundle, the kept project); node only
+t_cs=$SECONDS
+node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { tail -40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; rc=1; }
+grep -q '^cart_store_test: PASS$' "$LOGDIR/cart_store.log" || { tail -20 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test printed no PASS line"; rc=1; }
+echo "== cart_store_test: $((SECONDS - t_cs)) s (time is information only)"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
