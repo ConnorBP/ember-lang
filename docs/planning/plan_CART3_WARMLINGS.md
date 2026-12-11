@@ -161,8 +161,9 @@ comments, the guide section, test names or commit text:
 - *A sparkling recoloured collectible called "a shiny"* is the Pokemon series' word, and other games use it too. Our
   merged keepsake is called AGLOW (searched in review round 5: no game or collectible variant of that name); the code
   names `shiny[]` and `KS_SHINY` stay, the save layout does not change.
-- *Combo and special names:* STOKED STOVE replaced BIG BAKE, the title of a baking competition show (found in review
-  round 5; searched as a title of any work, not only games, with no hit).
+- *Combo and special names:* STOVE BLOOM replaced BIG BAKE, the title of a baking competition show (found in review
+  round 5). STOKED STOVE, tried first, already named BELLOWS + POTBELLY. Stove Bloom was searched as a title of any
+  work, not only games, with no hit.
 
 Required: our own fiction and names (WARMLINGS, Cinder Close and its four streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, AGLOW, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
@@ -403,7 +404,7 @@ next move, clearing its kind from the whole board. Fire it early for less, or le
 |---|---|---|
 | BELLOWS + BELLOWS | CHIMNEY DRAFT | three full columns (the swap's column and both neighbours), hearth to ceiling |
 | BELLOWS + POTBELLY | STOKED STOVE | melts a 3-wide strip from the pot's row up to the ceiling into the pot's kind |
-| POTBELLY + POTBELLY | STOKED STOVE | melts the 5x5 into the kind; friends inside grow one size |
+| POTBELLY + POTBELLY | STOVE BLOOM | melts the 5x5 into the kind; friends inside grow one size |
 | SKY LANTERN + BELLOWS | FLARE | blasts the lantern's column, then lifts its kind from the whole board |
 | SKY LANTERN + POTBELLY | WARM ROW | melts the lantern's row into the pot's kind, then lifts that kind |
 | SKY LANTERN + SKY LANTERN | LANTERN NIGHT | every treat on the board lifts; every friend grows one size; every sleeper warms one step |
@@ -955,9 +956,9 @@ later; the plan's "5 hearts around the end of a campaign" was false at 600); the
 heart, so every house shows progress; Coalby has two AMBER eyes in all three sizes (his Tiny form read as a smaller coal
 treat on the board; the other options, a FOG body and a FLAME tuft, were rendered and are not used); the merged keepsake
 is AGLOW, not the Pokemon series' word (1.3); the goal card's Glint line reads `MOVES 18  2 GLINTS AT 10, 3 AT 14`; the
-lane's sleeper mark is a 5x5 z; STOKED STOVE replaced BIG BAKE, and 2.3 and 3.5 say a woken kindling leaves its cell in a
+lane's sleeper mark is a 5x5 z; STOVE BLOOM replaced BIG BAKE, and 2.3 and 3.5 say a woken kindling leaves its cell in a
 puff of sparks; 1.3 gained the Calcifer, bubble bear and win-streak neighbours. The originality gate now also lists the
-neighbour names of 1.3 and the self-check has a fixture for every form it lists; the section prints its ok line only
+neighbour names of 1.3 and the self-check has a fixture for each plural form; the section prints its ok line only
 when nothing failed. The pinned `warm` music script presses A at tick 95, not 90, because the goal card takes A only
 after 30 ticks (it opens at tick 60); at 90 the script never played a move.
 
