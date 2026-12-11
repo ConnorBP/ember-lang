@@ -128,6 +128,10 @@ const HOUSES: i64 = 10;
 const PITY: i64 = 3;
 const BEAT_TICKS: i64 = 70;
 const MANTEL_OPEN_GUARD: i64 = 20;
+const KS_NEW: i64 = 1;
+const KS_DUPLICATE: i64 = 2;
+const KS_SHINY: i64 = 3;
+const KS_ALL_SHINY: i64 = 4;
 const REVEAL_GUARD: i64 = 45;
 const BEFRIEND_WAIT: i64 = 60;
 const S_PARCEL: i64 = 32;
@@ -152,7 +156,7 @@ const LV_SLEEP: i64[10] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098,
 
 // ---- board state ----
 global bd: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-global ly: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global soot_layers: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global mark: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global off: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global pool: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -222,15 +226,15 @@ global g_chatter: i64 = 0;
 global g_chatter_t: i64 = 0;
 
 // ---- progress (what a save holds) ----
-global gl: i64[40] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global glints: i64[40] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global g_buttons: i64 = 0;
 global life_tricks: i64[6] = [0, 0, 0, 0, 0, 0];
 global stars: i64[6] = [0, 0, 0, 0, 0, 0];
 global own: i64[6] = [0, 0, 0, 0, 0, 0];
 global shiny: i64[6] = [0, 0, 0, 0, 0, 0];
 global dups: i64[6] = [0, 0, 0, 0, 0, 0];
-global man_w: i64[3] = [0, 0, 0];
-global man_h: i64[3] = [0, 0, 0];
+global mantel_wrap: i64[3] = [0, 0, 0];
+global mantel_warmth: i64[3] = [0, 0, 0];
 global g_pity: i64 = 0;
 global g_serial: i64 = 0;
 global g_salt: i64 = 0;
@@ -242,7 +246,7 @@ global g_has_save: bool = false;
 
 // ---- screens ----
 global g_mode: i64 = 0;
-global g_mt: i64 = 0;
+global g_screen_t: i64 = 0;
 global g_paused: bool = false;
 global g_pause_i: i64 = 0;
 global g_confirm: bool = false;
@@ -268,7 +272,7 @@ global g_taps: i64 = 0;
 global g_opening: bool = false;
 global g_pick: i64 = 0;
 global g_o_btn: i64 = 0;
-global g_o_ks: i64 = -1;
+global g_reveal_keepsake: i64 = -1;
 global g_o_state: i64 = 0;
 global g_o_page: bool = false;
 global g_o_show: bool = false;
@@ -586,7 +590,7 @@ fn movable(c: i64) -> bool { let k: i64 = (bd[c] as i64) & 7; return k >= 1 && k
 fn plain(c: i64) -> bool { return spc_of(c) == 0 && size_of(c) == 0 && movable(c); }
 fn add_mark(c: i64, bits: i64) { mark[c] = ((mark[c] as i64) | bits) as u8; }
 fn swap_cells(a: i64, b: i64) { let t: u8 = bd[a]; bd[a] = bd[b]; bd[b] = t; }
-fn soot_at(c: i64) -> i64 { return (ly[c] as i64) & 3; }
+fn soot_at(c: i64) -> i64 { return (soot_layers[c] as i64) & 3; }
 fn friend_bit(f: i64) -> i64 { return 1 << (f - 1); }
 
 fn brnd(n: i64) -> i64 {
@@ -633,7 +637,7 @@ fn mirrored_bit(mask: i64, x: i64, y: i64) -> i64 {
 fn apply_layout(h: i64) {
     for (let mut c: i64 = 0; c < NC; c += 1) {
         bd[c] = 0;
-        ly[c] = (mirrored_bit(LV_SOOT1[h], c % N, c / N) + mirrored_bit(LV_SOOT2[h], c % N, c / N)) as u8;
+        soot_layers[c] = (mirrored_bit(LV_SOOT1[h], c % N, c / N) + mirrored_bit(LV_SOOT2[h], c % N, c / N)) as u8;
     }
     let mut cells: i64 = LV_SLEEP[h];
     let mut i: i64 = 0;
@@ -875,8 +879,8 @@ fn feed_friends() {
 
 // ------------------------------------------------------------ popping
 fn warm_fixed(c: i64) {
-    if ((((ly[c] as i64)) & WARM_BIT) == 0) { ly[c] = ((ly[c] as i64) | WARM_BIT) as u8; return; }
-    ly[c] = ((ly[c] as i64) & (255 - WARM_BIT)) as u8;
+    if ((((soot_layers[c] as i64)) & WARM_BIT) == 0) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; return; }
+    soot_layers[c] = ((soot_layers[c] as i64) & (255 - WARM_BIT)) as u8;
     g_score += PTS_WAKE;
     if (spc_of(c) == SUB_SLEEPER) { bd[c] = piece(2, 0, 1); g_hosts |= friend_bit(2); }
     else { bd[c] = 0; g_woken += 1; }
@@ -896,7 +900,7 @@ fn warm_sleepers() {
 
 fn scrub(c: i64) {
     let s: i64 = soot_at(c);
-    if (s > 0) { ly[c] = ((ly[c] as i64) - 1) as u8; g_soot_left -= 1; g_score += PTS_SOOT; }
+    if (s > 0) { soot_layers[c] = ((soot_layers[c] as i64) - 1) as u8; g_soot_left -= 1; g_score += PTS_SOOT; }
 }
 
 fn resolve_marks() {
@@ -1053,7 +1057,7 @@ fn glints_for(moves_left: i64) -> i64 {
     return 1;
 }
 
-fn hosts_for(h: i64) -> i64 { return gl[h] > 0 ? (LV_HOSTS[h] | g_friends) : LV_HOSTS[h]; }
+fn hosts_for(h: i64) -> i64 { return glints[h] > 0 ? (LV_HOSTS[h] | g_friends) : LV_HOSTS[h]; }
 
 fn start_house(h: i64) {
     g_house = h;
@@ -1324,11 +1328,11 @@ fn draw_pop(x: i64, y: i64) {
 }
 
 fn blush(c: i64, x: i64, y: i64) {
-    if (((ly[c] as i64) & WARM_BIT) != 0) { pset(x + 2, y + 6, FLAME); pset(x + 7, y + 6, FLAME); }
+    if (((soot_layers[c] as i64) & WARM_BIT) != 0) { pset(x + 2, y + 6, FLAME); pset(x + 7, y + 6, FLAME); }
 }
 
 fn draw_fixed(v: i64, c: i64, x: i64, y: i64) {
-    if (((ly[c] as i64) & WARM_BIT) != 0) { pal(MIST, AMBER); }
+    if (((soot_layers[c] as i64) & WARM_BIT) != 0) { pal(MIST, AMBER); }
     if (((v >> 3) & 3) == SUB_SLEEPER) {
         spr(S_SLEEPER, x, y, 0);
         palreset();
@@ -1391,12 +1395,12 @@ fn draw_board() {
     let mut c: i64 = 0;
     for (let mut y: i64 = BY; y < BY + N * CELL; y += CELL) {
         for (let mut x: i64 = BX; x < BX + N * CELL; x += CELL) {
-            if (((ly[c] as i64) & 3) != 0) { draw_soot(c, x, y); }
+            if (((soot_layers[c] as i64) & 3) != 0) { draw_soot(c, x, y); }
             let v: i64 = bd[c] as i64;
             if (swapping && (c == g_sa || c == g_sb)) { c += 1; continue; }
             if (v != 0 && v < NON_TREAT && !special) { spr(v - 1, x + INSET, y + INSET + (off[c] as i64), 0); }
             else if (v != 0) { draw_piece(c, x + INSET, y + INSET + (off[c] as i64)); }
-            if (((ly[c] as i64) & 3) != 0) { draw_soot_smudge(c, x, y); }
+            if (((soot_layers[c] as i64) & 3) != 0) { draw_soot_smudge(c, x, y); }
             c += 1;
         }
     }
@@ -1506,10 +1510,10 @@ fn draw_panel_friend(f: i64, y: i64) {
 }
 
 fn draw_hud_parcel() {
-    let w: i64 = man_w[0];
+    let w: i64 = mantel_wrap[0];
     if (w == 0) { return; }
     let px: i64 = BX + N * CELL + 6;
-    let warmth: i64 = man_h[0] + g_warm_gain;
+    let warmth: i64 = mantel_warmth[0] + g_warm_gain;
     let need: i64 = WARM_AT[w - 1];
     let ready: bool = warmth >= need;
     draw_parcel(w, px + 1, 107, ready);
@@ -1580,7 +1584,7 @@ fn trace_board(tag: u8[]) {
     for (let mut y: i64 = 0; y < N; y += 1) {
         let mut row: i64 = 0;
         let mut mul: i64 = 1;
-        for (let mut x: i64 = 0; x < N; x += 1) { row += (ly[y * N + x] as i64) * mul; mul *= 256; }
+        for (let mut x: i64 = 0; x < N; x += 1) { row += (soot_layers[y * N + x] as i64) * mul; mul *= 256; }
         tracen(row);
     }
     tracen(g_cx + g_cy * N);
@@ -1607,24 +1611,24 @@ fn host_at(i: i64) -> i64 {
 
 fn mantel_add(w: i64) -> bool {
     for (let mut i: i64 = 0; i < 3; i += 1) {
-        if (man_w[i] == 0) { man_w[i] = w; man_h[i] = 0; return true; }
+        if (mantel_wrap[i] == 0) { mantel_wrap[i] = w; mantel_warmth[i] = 0; return true; }
     }
     return false;
 }
 
-fn front_warm() -> bool { return man_w[0] != 0 && man_h[0] >= WARM_AT[man_w[0] - 1]; }
+fn front_warm() -> bool { return mantel_wrap[0] != 0 && mantel_warmth[0] >= WARM_AT[mantel_wrap[0] - 1]; }
 
 fn warm_front(n: i64) {
-    if (man_w[0] != 0) { man_h[0] = min_i64(man_h[0] + n, 127); }
+    if (mantel_wrap[0] != 0) { mantel_warmth[0] = min_i64(mantel_warmth[0] + n, 127); }
 }
 
 fn cleared_count() -> i64 {
     let mut n: i64 = 0;
-    for (let mut h: i64 = 0; h < 40; h += 1) { if (gl[h] > 0) { n += 1; } }
+    for (let mut h: i64 = 0; h < 40; h += 1) { if (glints[h] > 0) { n += 1; } }
     return n;
 }
 
-fn house_open(h: i64) -> bool { return h == 0 || gl[h - 1] > 0; }
+fn house_open(h: i64) -> bool { return h == 0 || glints[h - 1] > 0; }
 
 // ------------------------------------------------------------ parcels and the album
 fn roll(i: i64) -> i64 {
@@ -1653,10 +1657,10 @@ fn add_pip(f: i64, j: i64) {
     if (d >= 3) {
         shiny[f - 1] = shiny[f - 1] | (1 << j);
         dups[f - 1] = dups[f - 1] & (4095 - (3 << (2 * j)));
-        g_o_state = 3;
+        g_o_state = KS_SHINY;
     } else {
         dups[f - 1] = (dups[f - 1] & (4095 - (3 << (2 * j)))) | (d << (2 * j));
-        g_o_state = 2;
+        g_o_state = KS_DUPLICATE;
     }
 }
 
@@ -1667,7 +1671,7 @@ fn bonus_pip() {
         let c: i64 = (s + t) % (nf * 6);
         let f: i64 = keep_friend(c / 6);
         let j: i64 = c % 6;
-        if (owned(f, j) && ((shiny[f - 1] >> j) & 1) == 0) { g_o_ks = (f - 1) * 6 + j; add_pip(f, j); return; }
+        if (owned(f, j) && ((shiny[f - 1] >> j) & 1) == 0) { g_reveal_keepsake = (f - 1) * 6 + j; add_pip(f, j); return; }
     }
 }
 
@@ -1682,14 +1686,14 @@ fn pick_keepsake() {
     }
     let f: i64 = keep_friend(s / 6);
     let j: i64 = s % 6;
-    g_o_ks = (f - 1) * 6 + j;
+    g_reveal_keepsake = (f - 1) * 6 + j;
     if (!owned(f, j)) {
         own[f - 1] = own[f - 1] | (1 << j);
         g_pity = 0;
-        g_o_state = 1;
+        g_o_state = KS_NEW;
     } else if (((shiny[f - 1] >> j) & 1) != 0) {
         g_o_btn += 5;
-        g_o_state = 4;
+        g_o_state = KS_ALL_SHINY;
         g_pity = min_i64(g_pity + 1, PITY);
     } else {
         g_pity = min_i64(g_pity + 1, PITY);
@@ -1705,21 +1709,21 @@ fn pick_keepsake() {
 fn no_keepsakes() -> bool { return own[0] == 0 && own[1] == 0; }
 
 fn open_front() {
-    let w: i64 = man_w[0];
+    let w: i64 = mantel_wrap[0];
     let chance: i64 = w == 1 ? 30 : (w == 2 ? 60 : 100);
     g_o_btn = (w == 1 ? 10 : (w == 2 ? 20 : 40)) + roll(0) % (w == 1 ? 11 : 21);
-    g_o_ks = -1;
+    g_reveal_keepsake = -1;
     g_o_state = 0;
     g_o_page = false;
     if (roll(1) % 100 < chance || g_pity >= PITY || no_keepsakes()) { pick_keepsake(); } else { g_pity = min_i64(g_pity + 1, PITY); bonus_pip(); }
     g_buttons = min_i64(g_buttons + g_o_btn, 999999);
-    let spare: i64 = max_i64(0, man_h[0] - WARM_AT[w - 1]);
-    man_w[0] = man_w[1]; man_h[0] = man_h[1];
-    man_w[1] = man_w[2]; man_h[1] = man_h[2];
-    man_w[2] = 0; man_h[2] = 0;
-    if (man_w[0] != 0) { man_h[0] = spare; }
+    let spare: i64 = max_i64(0, mantel_warmth[0] - WARM_AT[w - 1]);
+    mantel_wrap[0] = mantel_wrap[1]; mantel_warmth[0] = mantel_warmth[1];
+    mantel_wrap[1] = mantel_wrap[2]; mantel_warmth[1] = mantel_warmth[2];
+    mantel_wrap[2] = 0; mantel_warmth[2] = 0;
+    if (mantel_wrap[0] != 0) { mantel_warmth[0] = spare; }
     g_serial = (g_serial + 1) & 1048575;
-    if (g_o_state == 3) { play_seq(J_SHINY); } else { play_seq(J_PARCEL); }
+    if (g_o_state == KS_SHINY) { play_seq(J_SHINY); } else { play_seq(J_PARCEL); }
     save_all();
 }
 
@@ -1760,7 +1764,7 @@ fn begin_results() {
         for (let mut i: i64 = 0; i < g_r_hugs; i += 1) { give_hp(host_at(i % host_count()), HP_HUG); }
         g_r_btn += g_r_hugs;
         g_r_glints = glints_for(g_moves);
-        gl[g_house] = max_i64(gl[g_house], g_r_glints);
+        glints[g_house] = max_i64(glints[g_house], g_r_glints);
         g_r_star = pick_star();
         if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
         if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; warm_front(WARM_MANTEL_FULL); }
@@ -1804,13 +1808,13 @@ fn beat_animated(b: i64) -> bool { return b == 1 || b == 2 || b == 4 || (b == 5 
 fn beat_done() -> bool { return g_r_t >= BEAT_TICKS || !beat_animated(g_r_beat); }
 
 fn leave_results() {
-    if (g_r_befriend) { g_mode = M_BEFRIEND; g_mt = 0; play_seq(J_BEFRIEND); return; }
+    if (g_r_befriend) { g_mode = M_BEFRIEND; g_screen_t = 0; play_seq(J_BEFRIEND); return; }
     after_results();
 }
 
 fn after_results() {
     g_mode = M_LANE;
-    g_mt = 0;
+    g_screen_t = 0;
     if (g_r_won && g_house < HOUSES - 1) { g_sel_house = g_house + 1; }
     if (front_warm()) { enter_mantel(true); }
     music_scene();
@@ -1818,7 +1822,7 @@ fn after_results() {
 
 fn enter_mantel(opening: bool) {
     g_mode = M_MANTEL;
-    g_mt = 0;
+    g_screen_t = 0;
     g_pick = 0;
     g_taps = 0;
     g_o_show = false;
@@ -1845,42 +1849,42 @@ fn update_results() {
 }
 
 fn update_befriend() {
-    g_mt += 1;
-    if (g_mt == 45) { play_seq(J_COALBY); }
-    if (btnp(BTN_A) && g_mt > BEFRIEND_WAIT) { after_results(); }
+    g_screen_t += 1;
+    if (g_screen_t == 45) { play_seq(J_COALBY); }
+    if (btnp(BTN_A) && g_screen_t > BEFRIEND_WAIT) { after_results(); }
 }
 
 fn update_mantel() {
-    g_mt += 1;
+    g_screen_t += 1;
     if (g_o_show) {
-        if ((btnp(BTN_A) || btnp(BTN_B)) && g_mt >= REVEAL_GUARD) { g_o_show = false; g_taps = 0; if (!front_warm()) { g_mode = M_LANE; g_mt = 0; music_scene(); } }
+        if ((btnp(BTN_A) || btnp(BTN_B)) && g_screen_t >= REVEAL_GUARD) { g_o_show = false; g_taps = 0; if (!front_warm()) { g_mode = M_LANE; g_screen_t = 0; music_scene(); } }
         return;
     }
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_mt = 0; music_scene(); return; }
+    if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; music_scene(); return; }
     if (btnp(LEFT) && g_pick > 0) { g_pick -= 1; }
     if (btnp(RIGHT) && g_pick < 2) { g_pick += 1; }
-    if (btnp(BTN_A) && g_pick == 0 && front_warm() && (!g_opening || g_mt > MANTEL_OPEN_GUARD)) {
+    if (btnp(BTN_A) && g_pick == 0 && front_warm() && (!g_opening || g_screen_t > MANTEL_OPEN_GUARD)) {
         g_taps += 1;
         g_shake = 4 + g_taps * 2;
         voice(4, 8);
         tone(300 + g_taps * 100, 200, 60);
-        if (g_taps >= 3) { open_front(); g_o_show = true; g_mt = 0; }
+        if (g_taps >= 3) { open_front(); g_o_show = true; g_screen_t = 0; }
     }
 }
 
 fn update_album() {
-    g_mt += 1;
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_mt = 0; return; }
+    g_screen_t += 1;
+    if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; return; }
     if (btnp(LEFT) && g_album_page > 0) { g_album_page -= 1; }
     if (btnp(RIGHT) && g_album_page < keep_friends() - 1) { g_album_page += 1; }
 }
 
 // ------------------------------------------------------------ the title, the lane, the goal card
 fn new_game() {
-    for (let mut h: i64 = 0; h < 40; h += 1) { gl[h] = h < START_HOUSE ? 1 : 0; }
+    for (let mut h: i64 = 0; h < 40; h += 1) { glints[h] = h < START_HOUSE ? 1 : 0; }
     for (let mut f: i64 = 0; f < 6; f += 1) { hp[f] = 0; stars[f] = 0; life_tricks[f] = 0; own[f] = 0; shiny[f] = 0; dups[f] = 0; }
     hp[0] = HEART_AT[0];
-    for (let mut i: i64 = 0; i < 3; i += 1) { man_w[i] = 0; man_h[i] = 0; }
+    for (let mut i: i64 = 0; i < 3; i += 1) { mantel_wrap[i] = 0; mantel_warmth[i] = 0; }
     g_friends = 1;
     g_buttons = 0;
     g_pity = 0;
@@ -1897,13 +1901,13 @@ fn new_game() {
 
 fn enter_lane() {
     g_mode = M_LANE;
-    g_mt = 0;
+    g_screen_t = 0;
     g_wick_x = 8 + g_sel_house * 32 + 9;
     music_scene();
 }
 
 fn update_title() {
-    g_mt += 1;
+    g_screen_t += 1;
     if (g_confirm) {
         if (btnp(BTN_A)) { new_game(); g_confirm = false; enter_lane(); }
         else if (btnp(BTN_B)) { g_confirm = false; }
@@ -1918,30 +1922,30 @@ fn update_title() {
 }
 
 fn first_unlit() -> i64 {
-    for (let mut h: i64 = 0; h < HOUSES; h += 1) { if (gl[h] == 0) { return h; } }
+    for (let mut h: i64 = 0; h < HOUSES; h += 1) { if (glints[h] == 0) { return h; } }
     return HOUSES - 1;
 }
 
 fn update_lane() {
-    g_mt += 1;
+    g_screen_t += 1;
     if (btnp(LEFT) && g_sel_house > 0) { g_sel_house -= 1; voice(0, 3); tone(660, 660, 15); }
     if (btnp(RIGHT) && g_sel_house < HOUSES - 1 && house_open(g_sel_house + 1)) { g_sel_house += 1; voice(0, 3); tone(660, 660, 15); }
     let target: i64 = 8 + g_sel_house * 32 + 9;
     if (g_wick_x < target) { g_wick_x = min_i64(g_wick_x + 2, target); }
     else if (g_wick_x > target) { g_wick_x = max_i64(g_wick_x - 2, target); }
-    if (btnp(BTN_A) && house_open(g_sel_house)) { g_mode = M_CARD; g_mt = 0; voice(1, 6); tone(660, 880, 40); }
+    if (btnp(BTN_A) && house_open(g_sel_house)) { g_mode = M_CARD; g_screen_t = 0; voice(1, 6); tone(660, 880, 40); }
     if (btnp(UP)) { enter_mantel(false); }
-    if (btnp(DOWN)) { g_mode = M_ALBUM; g_mt = 0; g_album_page = 0; }
-    if (btnp(START)) { g_mode = M_TITLE; g_mt = 0; }
+    if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; }
+    if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
 }
 
 fn update_card() {
-    g_mt += 1;
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_mt = 0; return; }
+    g_screen_t += 1;
+    if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; return; }
     if (btnp(BTN_A)) {
         start_house(g_sel_house);
         g_mode = M_BOARD;
-        if (g_house == 0 && gl[0] == 0) { g_show_hint = 400; }
+        if (g_house == 0 && glints[0] == 0) { g_show_hint = 400; }
         music_scene();
     }
 }
@@ -1960,7 +1964,7 @@ fn update_pause() {
         g_buttons = min_i64(g_buttons + g_btn_house, 999999);
         set_paused(false);
         g_mode = M_LANE;
-        g_mt = 0;
+        g_screen_t = 0;
         music_scene();
         save_all();
     }
@@ -2015,7 +2019,7 @@ global sv: i64[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 
 fn glint_word(k: i64) -> i64 {
     let mut w: i64 = 0;
-    for (let mut i: i64 = 0; i < 15 && k * 15 + i < 40; i += 1) { w |= gl[k * 15 + i] << (2 * i); }
+    for (let mut i: i64 = 0; i < 15 && k * 15 + i < 40; i += 1) { w |= glints[k * 15 + i] << (2 * i); }
     return w;
 }
 
@@ -2026,7 +2030,7 @@ fn save_word(i: i64) -> i64 {
     if (i == 5) { return g_buttons; }
     if (i >= 7 && i <= 12) { return hp[i - 7] + stars[i - 7] * 4096 + life_tricks[i - 7] * 1048576; }
     if (i >= 13 && i <= 18) { return own[i - 13] + shiny[i - 13] * 64 + dups[i - 13] * 4096; }
-    if (i == 19) { return (man_w[0] + man_h[0] * 8) + (man_w[1] + man_h[1] * 8) * 1024 + (man_w[2] + man_h[2] * 8) * 1048576; }
+    if (i == 19) { return (mantel_wrap[0] + mantel_warmth[0] * 8) + (mantel_wrap[1] + mantel_warmth[1] * 8) * 1024 + (mantel_wrap[2] + mantel_warmth[2] * 8) * 1048576; }
     if (i == 21) { return g_pity * 262144; }
     if (i == 24) { return g_life_matches; }
     if (i == 25) { return g_best_chain_ever + g_serial * 32 + g_salt * 33554432; }
@@ -2055,7 +2059,7 @@ fn load_all() -> bool {
     g_friends = (sv[1] >> 6 & 63) | 1;
     g_music = (sv[1] >> 16 & 15) > 0 ? 1 : 0;
     g_flags = sv[1] >> 20 & 255;
-    for (let mut h: i64 = 0; h < 40; h += 1) { gl[h] = (sv[2 + h / 15] >> (2 * (h % 15))) & 3; }
+    for (let mut h: i64 = 0; h < 40; h += 1) { glints[h] = (sv[2 + h / 15] >> (2 * (h % 15))) & 3; }
     g_buttons = sv[5] % 1000000;
     for (let mut f: i64 = 0; f < 6; f += 1) {
         hp[f] = sv[7 + f] & 4095;
@@ -2067,8 +2071,8 @@ fn load_all() -> bool {
     }
     for (let mut i: i64 = 0; i < 3; i += 1) {
         let m: i64 = (sv[19] >> (10 * i)) & 1023;
-        man_w[i] = (m & 7) <= 3 ? (m & 7) : 0;
-        man_h[i] = (m >> 3) & 127;
+        mantel_wrap[i] = (m & 7) <= 3 ? (m & 7) : 0;
+        mantel_warmth[i] = (m >> 3) & 127;
     }
     g_pity = (sv[21] >> 18) & 7;
     g_life_matches = sv[24];
@@ -2256,16 +2260,16 @@ fn draw_befriend() {
     textscale(2);
     center_text("NEW FRIEND!", 6, AMBER, EMBER);
     textscale(1);
-    let rise: i64 = min_i64(g_mt, 24);
+    let rise: i64 = min_i64(g_screen_t, 24);
     draw_portrait(2, 70, 58 - rise);
-    if (g_mt < 24) { spr(S_SLEEPER, 70, 58, 4); }
-    else { spark_ring(80, 46, g_mt - 24); }
-    if (g_mt < 24) { return; }
+    if (g_screen_t < 24) { spr(S_SLEEPER, 70, 58, 4); }
+    else { spark_ring(80, 46, g_screen_t - 24); }
+    if (g_screen_t < 24) { return; }
     color(FROST); cursor(66, 62); friend_name(2);
     color(GLOW); cursor(40, 74); friend_voice(2);
     color(MIST); cursor(20, 88); text("BIG YAWN: POPS A WHOLE ROW.");
     color(MIST); cursor(20, 98); text("FEED HIM TO GLOW THEN AGAIN.");
-    if (g_mt > BEFRIEND_WAIT && (frame() / 20) % 2 == 0) { center_text("A: CONTINUE", 126, FROST, -1); }
+    if (g_screen_t > BEFRIEND_WAIT && (frame() / 20) % 2 == 0) { center_text("A: CONTINUE", 126, FROST, -1); }
 }
 
 // ------------------------------------------------------------ drawing: mantel, album
@@ -2275,11 +2279,11 @@ fn draw_mantel() {
     color(CINDER); rect(10, 80, 140, 6); color(EMBER); rect(10, 80, 140, 1);
     for (let mut i: i64 = 0; i < 3; i += 1) {
         let x: i64 = 30 + i * 42;
-        if (man_w[i] != 0) {
+        if (mantel_wrap[i] != 0) {
             let shake: i64 = (i == 0 && g_taps > 0 && g_shake > 0) ? rnd(3) - 1 : 0;
-            draw_parcel(man_w[i], x + shake, 64, i == 0 && front_warm());
+            draw_parcel(mantel_wrap[i], x + shake, 64, i == 0 && front_warm());
             color(SLATE); rect(x - 2, 88, 16, 3);
-            if (i == 0) { color(FLAME); rect(x - 2, 88, min_i64(16, man_h[0] * 16 / WARM_AT[man_w[0] - 1]), 3); }
+            if (i == 0) { color(FLAME); rect(x - 2, 88, min_i64(16, mantel_warmth[0] * 16 / WARM_AT[mantel_wrap[0] - 1]), 3); }
         } else {
             color(SLATE); rectb(x, 64, 12, 12);
         }
@@ -2288,7 +2292,7 @@ fn draw_mantel() {
     if (g_shake > 0) { g_shake -= 1; }
     if (g_o_show) { draw_opened(); return; }
     color(FROST); cursor(10, 106);
-    if (man_w[g_pick] == 0) { text("AN EMPTY SPOT"); }
+    if (mantel_wrap[g_pick] == 0) { text("AN EMPTY SPOT"); }
     else if (g_pick != 0) { text("IT WAITS ITS TURN"); }
     else if (front_warm()) { text("WARM! PRESS A THREE TIMES"); cursor(10, 116); color(MIST); text("TAPS "); num(g_taps); }
     else { text("STILL COOL: KEEP MATCHING"); }
@@ -2297,40 +2301,40 @@ fn draw_mantel() {
 }
 
 fn draw_reveal() {
-    if (g_mt < 20) { color(AMBER); rect(30, 64 - g_mt * 2, 12, 3); }
-    if (g_o_ks < 0) { return; }
-    let f: i64 = g_o_ks / 6 + 1;
-    let j: i64 = g_o_ks % 6;
-    if (g_o_state == 3 && g_mt < 30) {
-        let spread: i64 = 30 - g_mt;
+    if (g_screen_t < 20) { color(AMBER); rect(30, 64 - g_screen_t * 2, 12, 3); }
+    if (g_reveal_keepsake < 0) { return; }
+    let f: i64 = g_reveal_keepsake / 6 + 1;
+    let j: i64 = g_reveal_keepsake % 6;
+    if (g_o_state == KS_SHINY && g_screen_t < 30) {
+        let spread: i64 = 30 - g_screen_t;
         for (let mut k: i64 = -1; k <= 1; k += 1) { draw_keepsake(f, j, 76 + k * spread, 42, false); }
         return;
     }
-    let rise: i64 = min_i64(g_mt, 12);
+    let rise: i64 = min_i64(g_screen_t, 12);
     let top: i64 = 50 - rise;
-    if (g_o_state == 1 || g_o_state == 3) { draw_keepsake_big(f, j, 70, top, g_o_state == 3); }
+    if (g_o_state == KS_NEW || g_o_state == KS_SHINY) { draw_keepsake_big(f, j, 70, top, g_o_state == KS_SHINY); }
     else { draw_keepsake(f, j, 76, top + 6, false); }
-    spark_ring(80, top + 10, g_mt);
+    spark_ring(80, top + 10, g_screen_t);
 }
 
 fn draw_opened() {
     draw_reveal();
     color(VOID); rect(8, 96, 144, 40);
     color(AMBER); cursor(12, 99); text("+"); num(g_o_btn); text(" BUTTONS");
-    if (g_o_ks >= 0) {
-        let f: i64 = g_o_ks / 6 + 1;
-        let j: i64 = g_o_ks % 6;
-        draw_keepsake(f, j, 120, 98, g_o_state == 3);
+    if (g_reveal_keepsake >= 0) {
+        let f: i64 = g_reveal_keepsake / 6 + 1;
+        let j: i64 = g_reveal_keepsake % 6;
+        draw_keepsake(f, j, 120, 98, g_o_state == KS_SHINY);
         color(FROST); cursor(12, 110);
-        if (g_o_state == 1) { text("A NEW KEEPSAKE FOR "); friend_name(f); }
-        else if (g_o_state == 2) { text("A DUPLICATE. 3 MAKE A SHINY"); }
-        else if (g_o_state == 3) { color(SPARK); text("THREE MERGE INTO A SHINY!"); }
+        if (g_o_state == KS_NEW) { text("A NEW KEEPSAKE FOR "); friend_name(f); }
+        else if (g_o_state == KS_DUPLICATE) { text("A DUPLICATE. 3 MAKE A SHINY"); }
+        else if (g_o_state == KS_SHINY) { color(SPARK); text("THREE MERGE INTO A SHINY!"); }
         else { text("ALREADY SHINY: +5 BUTTONS"); }
     } else {
         color(MIST); cursor(12, 110); text("NO KEEPSAKE THIS TIME");
     }
     if (g_o_page) { color(GLOW); cursor(12, 120); text("PAGE DONE: +50 BUTTONS"); }
-    if (g_mt >= REVEAL_GUARD) { color(MIST); cursor(12, 128); text("A: CLOSE"); }
+    if (g_screen_t >= REVEAL_GUARD) { color(MIST); cursor(12, 128); text("A: CLOSE"); }
 }
 
 fn draw_album() {
@@ -2404,7 +2408,7 @@ fn draw_card() {
     for (let mut f: i64 = 1; f <= 6; f += 1) {
         if ((hosts_for(g_sel_house) & friend_bit(f)) != 0) { draw_portrait(f, x, 100); x += 26; }
     }
-    draw_glints_row(100, 104, gl[g_sel_house]);
+    draw_glints_row(100, 104, glints[g_sel_house]);
     color(MIST); cursor(100, 94); text("BEST");
     color(FROST); cursor(8, 134); text("A: LIGHT IT  B: BACK");
 }
@@ -2436,7 +2440,7 @@ fn draw_title() {
 
 fn draw_house(h: i64, hx: i64) {
     let open: bool = house_open(h);
-    let lit: i64 = gl[h];
+    let lit: i64 = glints[h];
     color(open ? SLATE : DUSK); rect(hx, 84, 24, 28);
     color(open ? EMBER : CINDER);
     for (let mut r: i64 = 0; r < 10; r += 1) { rect(hx + 11 - r, 75 + r, 2 * r + 3, 1); }
@@ -2464,11 +2468,11 @@ fn draw_lane() {
     color(CINDER); rect(0, 0, 160, 13);
     spr(S_ICON_BUTTON, 4, 4, 0); color(AMBER); cursor(12, 3); num(g_buttons);
     for (let mut i: i64 = 0; i < 3; i += 1) {
-        if (man_w[i] != 0) { draw_parcel(man_w[i], 110 + i * 16, 1, i == 0 && front_warm()); }
+        if (mantel_wrap[i] != 0) { draw_parcel(mantel_wrap[i], 110 + i * 16, 1, i == 0 && front_warm()); }
         else { color(SLATE); rectb(110 + i * 16, 1, 12, 11); }
     }
     color(AMBER); cursor(8, 18); text("NO. "); num(g_sel_house + 1); text(" "); street_name();
-    if (gl[HOUSES - 1] > 0) { center_text("THE NEXT STREET IS STILL DARK", 34, MIST, -1); }
+    if (glints[HOUSES - 1] > 0) { center_text("THE NEXT STREET IS STILL DARK", 34, MIST, -1); }
     color(MIST); cursor(4, 126); text("LEFT RIGHT: WALK  A: GO");
     cursor(4, 134); text("UP: MANTEL  DOWN: ALBUM  START: MENU");
 }
@@ -2525,7 +2529,7 @@ fn trace_loaded() {
     tracen(cleared_count());
     tracen(g_buttons);
     tracen(g_friends);
-    tracen(man_w[0]);
+    tracen(mantel_wrap[0]);
 }
 
 fn trace_end() {

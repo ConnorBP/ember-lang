@@ -658,7 +658,7 @@ async function main() {
   // ---- 10. the prize screens wait for their animations: A on the results finishes a beat, a tap on the mantel does not skip a reveal ----
   {
     const statusFields = ['mode', 'beat', 'rt', 'oshow', 'mt', 'hp0', 'hpb0'];
-    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_mt', hp0: 'hp[0]', hpb0: 'hp_before[0]' };
+    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_screen_t', hp0: 'hp[0]', hpb0: 'hp_before[0]' };
     const withStatus = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_status();\n}') + '\nfn dbg_status() {\n    trace("M");\n' + statusFields.map((f) => '    tracen(' + statusExpr[f] + ');').join('\n') + '\n}\n';
     const watch = (src, seed, saves) => {
       E.M._ec_set_limits(1000000, 10000000, 256);
