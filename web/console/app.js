@@ -1619,7 +1619,7 @@
   });
   $('kmMore').addEventListener('click', function () {   // 2.13.5: the Docs panel at its Keys tab; keyboard users land on that tab, not on BODY
     kmClose();
-    openDocs('#docsKeys').then(function () { const t = $('dxTab-keys'); if (t) t.focus({ preventScroll: true }); });
+    openDocs('#docsKeys').then(function () { const t = $('dxTab-keys'); if (t) t.focus({ preventScroll: true }); });   // openDocs brings the panel into view
   });
   el.info.addEventListener('click', function () {
     // a tap or click first opens through the hover or focus it just caused: that click pins it, the next one closes it
@@ -1696,6 +1696,17 @@
       s.onload = function () { resolve(); };
       s.onerror = function () { reject(new Error('could not load ' + src)); };
       document.head.appendChild(s);
+    });
+  }
+  function loadStyle(src) {                          // a stylesheet loaded on first use, stamped like the lazy scripts
+    return new Promise(function (resolve, reject) {
+      const l = document.createElement('link');
+      const stamp = document.querySelector('meta[name="ember-build"]');
+      l.rel = 'stylesheet';
+      l.href = stamp ? src + '?v=' + encodeURIComponent(stamp.content) : src;
+      l.onload = function () { resolve(); };
+      l.onerror = function () { reject(new Error('could not load ' + src)); };
+      document.head.appendChild(l);
     });
   }
   // ---- sprite editor hooks (docs/planning/plan_SPRITE_EDITOR.md 2.8); the pixel panel itself loads on first use ----
@@ -2033,12 +2044,12 @@
   // ---- audio wake: end ----
 
   // ---- Docs panel ------------------------------------------------------------------------------------------------
-  // The panel's interface lives in ide_docs_ui.js with the guide's data and the markdown viewer: three lazy files, loaded the first time the
+  // The panel's interface lives in ide_docs_ui.js with its styles, the guide's data and the markdown renderer: lazy files, loaded the first time the
   // panel opens. Go to definition on a native or keyword opens it at that entry (F5, spec 4.E.10); nothing here touches location.
   const PALETTE_NAMES = ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME',
     'BLAZE', 'AMBER', 'GLOW', 'SPARK', 'TIDE'];
   const K_DOCS = NS + 'docs';
-  let docsLoad = null, docsUi = null;
+  let docsLoad = null, docsUi = null, docsStyled = false;
   function copyDoc(text, codeEl) {                   // runs inside the Copy button's click handler (clipboard rule, RC 4.B.1)
     const box = codeEl.closest('.doc-code'), b = box ? box.querySelector('.doc-copy') : null;
     const done = function () { if (b) { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1200); } };
@@ -2050,8 +2061,22 @@
       else fallback();
     } catch (e) { fallback(); }
   }
+  function braceDepth(code) {
+    const bare = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '');
+    return (bare.match(/\{/g) || []).length - (bare.match(/\}/g) || []).length;
+  }
+  const DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
   function insertFromDocs(text, what) {              // on a phone the Docs sheet covers the editor: show the code first, then insert at the caret
     const go = function () {
+      const ta = editor.textarea;
+      if (what !== 'colour') {                         // code goes after any selection, and where it can compile: a call inside a function, a declaration outside
+        const at = ta.selectionEnd, inside = braceDepth(ta.value.slice(0, at)) > 0;
+        if (DECLARATION_START.test(text) === inside) {
+          setStatus([inside ? 'move the caret outside every function to insert a declaration' : 'put the caret inside a function to insert code']);
+          return;
+        }
+        ta.setSelectionRange(at, at);
+      }
       editor.insertAtCaret(what === 'example' && text.slice(-1) !== '\n' ? text + '\n' : text);
       setStatus([what === 'example' ? 'inserted an example from the docs - Undo takes it back' : 'inserted ' + text]);
     };
@@ -2071,14 +2096,17 @@
         if (!(EP.Md && EP.Md.render)) await loadScript('ide_md.js');
         file = 'ide_docs_data.js';
         if (!(EP.DOCS && EP.DOCS.pages)) await loadScript('ide_docs_data.js');
+        file = 'ide_docs.css';
+        if (!docsStyled) { await loadStyle('ide_docs.css'); docsStyled = true; }
         file = 'ide_docs_ui.js';
         if (!(EP.DocsUI && EP.DocsUI.create)) await loadScript('ide_docs_ui.js');
         file = '';
         const t0 = performance.now();
         docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
           palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, copy: copyDoc,
-          place: savedDocsPlace(), remember: rememberDocsPlace });
+          place: savedDocsPlace(), remember: rememberDocsPlace, log: function (m) { addLog(m, 'warn'); } });
         if (status) status.remove();
+        $('docsKeys').hidden = true;
         host.dataset.renderMs = (performance.now() - t0).toFixed(1);
       } catch (e) {
         docsLoad = null; docsUi = null;                                   // a later open tries again
@@ -2102,7 +2130,12 @@
     return ensureDocs().then(function () {
       const t = docsUi && name ? docsTarget(name) : null;
       if (t) docsUi.open(t);
+      if (!inApp()) showPanel();
     });
+  }
+  function showPanel() {                             // the panel sits below the editor: bring it into view when it opened out of sight
+    const r = $('apiPanel').getBoundingClientRect();
+    if (r.top > window.innerHeight - 120 || r.bottom < 120) $('apiPanel').scrollIntoView({ block: 'start' });
   }
   $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
   // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link

@@ -857,7 +857,7 @@
       syncScroll();
     };
     self.insertAtCaret = function (text) {
-      ta.focus();
+      ta.focus({ preventScroll: true });
       apply(ta.selectionStart, ta.selectionEnd, text, undefined, undefined, 'swatch');
     };
     self.hasText = function () { return ta.value.length > 0; };

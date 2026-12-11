@@ -86,6 +86,19 @@
     return { nat: nat, byName: byName, groups: groups, groupByName: gBy, ast: ast, title: title, data: data, md: md, topics: data.topics || {} };
   }
 
+  // Can this example go into a cart at the caret? Not a whole cart (it brings its own entry points), and every call is a native or something the example defines.
+  function insertable(m, lex, text) {
+    if (/@(?:entry|on_tick|on_reload|event)\b/.test(text)) return false;
+    var defined = Object.create(null), re = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)/g, hit;
+    while ((hit = re.exec(text))) defined[hit[1]] = true;
+    var bare = text.replace(/\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"/g, ''), call = /([A-Za-z_][A-Za-z0-9_]*)\s*\(/g, prior;
+    while ((hit = call.exec(bare))) {
+      prior = bare.slice(0, hit.index).match(/([A-Za-z_][A-Za-z0-9_]*)\s*$/);
+      if (prior && prior[1] === 'fn') continue;
+      if (!m.byName[hit[1]] && !defined[hit[1]] && lex.KEYWORDS.indexOf(hit[1]) < 0 && lex.TYPES.indexOf(hit[1]) < 0) return false;
+    }
+    return true;
+  }
   // the call a native inserts: its name and parameter names, no types, no semicolon
   function nativeTemplate(n) {
     var m = /\(([^)]*)\)/.exec(n.sig), names = !m ? [] : m[1].split(',').map(function (p) { return p.split(':')[0].trim(); }).filter(Boolean);
@@ -167,22 +180,35 @@
     var from = Math.max(0, at - 30), t = s.slice(from, from + 90);
     return (from > 0 ? '...' : '') + t + (from + 90 < s.length ? '...' : '');
   }
-  // search(index, query) -> { natives, heads, texts, keys }: each a list of { score, ... }, best first; an empty query gives empty lists
+  // A query word matches where a word of the text starts with it; up to three letters it must be the whole word, so 'if' does not find 'specific'.
+  // A word made only of symbols (like '#' or '+') is taken literally, and only for key rows.
+  function wordStart(w, symbolsToo) {
+    var c = w.replace(/[^a-z0-9_]/g, '');
+    if (!c) return symbolsToo ? new RegExp(w.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&')) : null;   // only symbols, like '#' or '+': for key rows alone
+    return new RegExp('(?:^|[^a-z0-9_])' + c + (c.length <= 3 ? '(?![a-z0-9_])' : ''));
+  }
+  // search(index, query) -> { topics, natives, heads, texts, keys }: each a list of { score, ... }, best first; an empty query gives empty lists
   function search(ix, query) {
-    var q = String(query || '').trim().toLowerCase(), res = { natives: [], heads: [], texts: [], keys: [] };
+    var q = String(query || '').trim().toLowerCase(), res = { topics: [], natives: [], heads: [], texts: [], keys: [] };
     if (!q) return res;
-    var words = q.split(/\s+/), starts = words.map(function (w) { var c = w.replace(/[^a-z0-9]/g, ''); return c ? new RegExp('(?:^|[^a-z0-9])' + c) : null; });
+    var words = q.split(/\s+/), starts = words.map(wordStart);
+    var keyStarts = words.map(function (w) { return wordStart(w, true); });
+    function matches(lower, forKeys) { return (forKeys ? keyStarts : starts).every(function (re) { return re && re.test(lower); }); }
+    var bare = q.replace(/^@/, '');
+    [q, '@' + bare].forEach(function (w) {
+      if (words.length === 1 && !ix.m.byName[w] && Object.prototype.hasOwnProperty.call(ix.m.topics, w) && !res.topics.some(function (t) { return t.word === w; })) res.topics.push({ score: 500, word: w });
+    });
     ix.m.nat.forEach(function (n) {
-      var nm = n.name.toLowerCase(), s = nm === q ? 400 : nm.indexOf(q) === 0 ? 300 : nm.indexOf(q) > 0 ? 150 : words.every(function (w) { return n.desc.toLowerCase().indexOf(w) >= 0; }) ? 60 : 0;
+      var nm = n.name.toLowerCase(), s = nm === q ? 400 : nm.indexOf(q) === 0 ? 300 : nm.indexOf(q) > 0 ? 150 : matches(n.desc.toLowerCase()) ? 60 : 0;
       if (s) res.natives.push({ score: s, native: n });
     });
     ix.heads.forEach(function (h) {
-      if (starts.every(function (re) { return re && re.test(h.lower); })) res.heads.push({ score: (h.none ? 40 : 100) + (h.lower.replace(/^\d+\.\s*/, '').indexOf(q) === 0 ? 30 : 0) - h.level, head: h });
+      if (matches(h.lower)) res.heads.push({ score: (h.none ? 40 : 100) + (h.lower.replace(/^\d+\.\s*/, '').indexOf(q) === 0 ? 30 : 0) - h.level, head: h });
     });
     ix.texts.forEach(function (t) {
-      if (words.every(function (w) { return t.lower.indexOf(w) >= 0; })) res.texts.push({ score: t.none ? 10 : 20, text: t, at: t.lower.indexOf(words[0]) });
+      if (matches(t.lower)) res.texts.push({ score: t.none ? 10 : 20, text: t, at: starts[0].exec(t.lower).index });
     });
-    ix.keys.forEach(function (k) { if (words.every(function (w) { return k.lower.indexOf(w) >= 0; })) res.keys.push({ score: 50, key: k }); });
+    ix.keys.forEach(function (k) { if (matches(k.lower, true)) res.keys.push({ score: 50, key: k }); });
     Object.keys(res).forEach(function (k) { res[k].sort(function (a, b) { return b.score - a.score; }); });
     return res;
   }
@@ -203,7 +229,7 @@
   function outline(ast) { return ast.filter(function (b) { return b.k === 'h' && b.level === 2; }); }
 
   var Pure = {
-    model: model, nativeTemplate: nativeTemplate, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
+    model: model, nativeTemplate: nativeTemplate, insertable: insertable, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet
   };
@@ -211,9 +237,10 @@
   // ---- DOM ---------------------------------------------------------------------------------------------------
   // create(host, o) -> { open(target), show(tab), state(), search(q), focusSearch(), root, model }
   //   o: { doc, md, lex, data, natives, math, palette() -> { rgba, names }, keysSource (the Keys table), keysNote, insert(text, what),
-  //        copy(text, codeEl), place: { tab, group, page } (where it opens), remember(place) }
+  //        copy(text, codeEl), log(message), place: { tab, group, page } (where it opens), remember(place) }
   function create(host, o) {
     var doc = o.doc || host.ownerDocument, win = doc.defaultView, md = o.md, lex = o.lex, data = o.data;
+    if (!data.pages.length) throw new Error('The guide has no pages.');
     var m = model({ natives: o.natives, math: o.math, data: data, md: md });
     var ui = {}, state = { tab: 'start', group: 'Screen', page: data.home }, index = null, hitTimer = 0, cardFor = null, cardTimer = 0, shownPage = '';
     var TABS = [['start', 'Start'], ['ref', 'Reference'], ['guide', 'Guide'], ['keys', 'Keys']];
@@ -276,7 +303,7 @@
       var row = el('div', 'dx-codeacts'), copyBtn = box.querySelector('.doc-copy');
       box.appendChild(row);
       if (copyBtn) row.appendChild(copyBtn);
-      if (info.inCart && o.insert) {
+      if (info.inCart && o.insert && insertable(m, lex, info.text)) {
         btn('doc-copy dx-act', 'Insert', row, function () { o.insert(info.text, 'example'); }).setAttribute('aria-label', 'Insert this example at the caret in the editor');
       }
       Array.prototype.forEach.call(info.code.querySelectorAll('.nat, .kw, .decl, .type, .ann'), function (s) {
@@ -286,18 +313,30 @@
 
     // ---- scrolling: the view scrolls itself in the bounded window; on a phone the sheet around it does
     function scrollsItself() { return win.getComputedStyle(ui.view).overflowY === 'auto'; }
+    function sheetScroller() {
+      for (var p = ui.root.parentNode; p && p.nodeType === 1; p = p.parentNode) {
+        var oy = win.getComputedStyle(p).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+      }
+      return null;
+    }
+    function pinnedBottom() { return ui.top.getBoundingClientRect().bottom + ui.rail.offsetHeight; }   // the sheet pins the tab row and the chip rail
     function scrollToEl(t) {
       if (!t) return;
+      var sc = scrollsItself() ? null : sheetScroller();
       if (scrollsItself()) ui.view.scrollTop += t.getBoundingClientRect().top - ui.view.getBoundingClientRect().top - 6;
+      else if (sc) sc.scrollTop += t.getBoundingClientRect().top - pinnedBottom() - 8;
       else if (t.scrollIntoView) t.scrollIntoView({ block: 'start' });
     }
     function scrollToTop() {
       if (scrollsItself()) { ui.view.scrollTop = 0; return; }
-      for (var p = ui.root.parentNode; p && p.nodeType === 1; p = p.parentNode) { if (p.scrollTop > 0) { p.scrollTop = 0; return; } }
+      var sc = sheetScroller();
+      if (sc) sc.scrollTop = 0;
     }
     function scrollToId(id) {
       var t = id && ui.view.querySelector('[id="' + id + '"]');
       if (t) { scrollToEl(t); flash(t); }
+      return t || null;
     }
     function flash(t) {
       Array.prototype.forEach.call(ui.root.querySelectorAll('.dx-hit'), function (x) { x.classList.remove('dx-hit'); });
@@ -323,6 +362,7 @@
         i = (i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
         e.preventDefault(); show(TABS[i][0]); ui.tabs.children[i].focus();
       });
+      if (md.stamp(data.pages) !== data.version) el('p', 'doc-stale', root, 'This copy of the guide does not match its version stamp (stale or partial copy). Regenerate it with node tools/embed_console_docs.cjs.');
       var sw = el('div', 'dx-search', top);
       ui.q = el('input', 'dx-q', sw); ui.q.type = 'search'; ui.q.id = 'dxSearch'; ui.q.placeholder = 'Search natives, guide and keys';
       ui.q.setAttribute('aria-label', 'Search the docs'); ui.q.setAttribute('autocomplete', 'off'); ui.q.setAttribute('autocapitalize', 'none'); ui.q.setAttribute('spellcheck', 'false');
@@ -345,7 +385,10 @@
     function measure() {
       var w = ui.root.clientWidth;
       if (w > 0) ui.root.classList.toggle('dx-narrow', w < 620);
-      if (ui.top.offsetHeight) doc.documentElement.style.setProperty('--dx-toph', ui.top.offsetHeight + 'px');
+      if (ui.top.offsetHeight) {
+        doc.documentElement.style.setProperty('--dx-toph', ui.top.offsetHeight + 'px');
+        doc.documentElement.style.setProperty('--dx-stick', ui.top.offsetHeight + ui.rail.offsetHeight + 'px');
+      }
     }
 
     function show(tab, keepScroll) {
@@ -357,9 +400,16 @@
         if (on) ui.view.setAttribute('aria-labelledby', b.id);
       });
       clear(ui.rail); clear(ui.view); stopSpy(); shownPage = '';
+      ui.rail.scrollLeft = 0;
       ui.rail.classList.remove('dx-pages-open');
       ui.root.setAttribute('data-tab', tab);
-      if (tab === 'ref') showRef(); else if (tab === 'guide') showGuide(); else if (tab === 'keys') showKeys(); else showStart();
+      try {
+        if (tab === 'ref') showRef(); else if (tab === 'guide') showGuide(); else if (tab === 'keys') showKeys(); else showStart();
+      } catch (e) {
+        clear(ui.view);
+        el('p', 'doc-status', ui.view, 'This page could not be shown.');
+        if (o.log) o.log('docs: ' + (tab === 'guide' ? state.page : tab) + ': ' + String((e && e.message) || e));
+      }
       if (!keepScroll) scrollToTop();
       measure();
       if (o.remember) o.remember({ tab: state.tab, group: state.group, page: state.page });
@@ -503,6 +553,7 @@
       var order = pageOrder(data), at = order.indexOf(path), pn = el('nav', 'dx-pn', ui.view); pn.setAttribute('aria-label', 'Previous and next page');
       if (at > 0) btn('dx-pn-prev', 'Previous: ' + m.title(order[at - 1]), pn, function () { open({ tab: 'guide', page: order[at - 1] }); });
       if (at < order.length - 1) btn('dx-pn-next', 'Next: ' + m.title(order[at + 1]), pn, function () { open({ tab: 'guide', page: order[at + 1] }); });
+      el('p', 'doc-foot', ui.view, 'Language guide: ' + data.pages.length + ' pages, version ' + data.version);
       spyOn = function (e) { if (e.target === ui.view || (e.target.contains && e.target.contains(ui.root))) { win.clearTimeout(spyTimer); spyTimer = win.setTimeout(spy, 60); } };
       doc.addEventListener('scroll', spyOn, true);
       spy();
@@ -510,7 +561,7 @@
     function spy() {
       var rows = ui.rail.querySelectorAll('.dx-orow');
       if (!rows.length) return;
-      var line = scrollsItself() ? ui.view.getBoundingClientRect().top + 90 : ui.top.getBoundingClientRect().bottom + 110, cur = rows[0];
+      var line = scrollsItself() ? ui.view.getBoundingClientRect().top + 90 : pinnedBottom() + 40, cur = rows[0];
       Array.prototype.forEach.call(rows, function (r) {
         var h = ui.view.querySelector('[id="' + r.getAttribute('data-id') + '"]');
         if (h && h.getBoundingClientRect().top <= line) cur = r;
@@ -612,6 +663,11 @@
           shown.push(go); row._go = go;
         });
       }
+      group('Keywords', res.topics, 2, function (row, it) {
+        var kind = termKind(m, lex, it.word);
+        el('span', 'dx-rest tk-' + (kind === 'annotation' ? 'ann' : kind === 'type' ? 'type' : 'kw'), row, it.word);
+        el('span', 'dx-resd', row, 'the guide: ' + m.title(topicTarget(m, it.word).path));
+      }, function (it) { return { topic: it.word }; });
       group('Natives', res.natives, 6, function (row, it) { signature(row, it.native); el('span', 'dx-resd', row, it.native.group + ' - ' + it.native.desc); }, function (it) { return { native: it.native.name }; });
       group('Guide headings', res.heads, 5, function (row, it) { el('span', 'dx-rest', row, it.head.text); el('span', 'dx-resd', row, m.title(it.head.path)); }, function (it) { return { tab: 'guide', page: it.head.path, id: it.head.id }; });
       group('Guide text', res.texts, 4, function (row, it) { el('span', 'dx-rest dx-rest-text', row, snippet(it.text.text, it.at)); el('span', 'dx-resd', row, m.title(it.text.path)); }, function (it) { return { tab: 'guide', page: it.text.path, id: it.text.id }; });
@@ -619,7 +675,8 @@
       if (!any) el('div', 'dx-resnone', r, 'Nothing found for "' + q + '".');
       else el('div', 'dx-reskeys', r, 'Up and Down to move, Enter to open, Esc to close');
       r.hidden = false;
-      if (phone()) r.style.top = ui.top.getBoundingClientRect().bottom + 6 + 'px';
+      var field = ui.q.getBoundingClientRect();
+      r.style.top = (phone() ? field.bottom + 6 : field.bottom - ui.root.getBoundingClientRect().top + 6) + 'px';
       ui.q.setAttribute('aria-expanded', 'true');
       select(0);
       ui.live.textContent = shown.length + (shown.length === 1 ? ' result' : ' results');
@@ -634,9 +691,14 @@
       });
     }
     function closeResults() { ui.results.hidden = true; ui.q.setAttribute('aria-expanded', 'false'); ui.q.removeAttribute('aria-activedescendant'); }
-    function choose(go) { closeResults(); ui.root.classList.remove('dx-searching'); open(go); measure(); }
+    function choose(go) {
+      closeResults(); ui.root.classList.remove('dx-searching');
+      var target = open(go);
+      measure();
+      if (target) { if (!target.hasAttribute('tabindex')) target.tabIndex = -1; target.focus({ preventScroll: true }); }
+    }
 
-    // ---- opening targets: { native } | { topic: word } | { tab, page?, id?, key? }
+    // ---- opening targets: { native } | { topic: word } | { tab, page?, id?, key? }; returns the element it scrolled to, or null
     function open(t) {
       t = t || {};
       if (t.topic) { var tt = topicTarget(m, t.topic); t = tt ? { tab: 'guide', page: tt.path, id: tt.id } : { tab: 'guide' }; }
@@ -649,20 +711,28 @@
         var a = ui.view.querySelector('[id="dx-n-' + n.name + '"]');
         scrollToEl(a); if (a) flash(a);
         if (o.remember) o.remember({ tab: 'ref', group: n.group, page: state.page });
-        return;
+        return a;
       }
       var tab = t.tab || state.tab;
       if (tab === 'guide') {
         var page = t.page && pageBy[t.page] ? t.page : state.page;
-        if (state.tab === 'guide' && shownPage === page) { if (t.id) scrollToId(t.id); return; }
-        state.page = page;
-        show('guide');
-        if (t.id) scrollToId(t.id);
-        return;
+        if (!(state.tab === 'guide' && shownPage === page)) { state.page = page; show('guide'); }
+        return t.id ? scrollToId(t.id) : null;
       }
       show(tab);
-      if (t.key !== undefined) { var kr = ui.view.querySelector('[id="dx-key-' + t.key + '"]'); scrollToEl(kr); if (kr) flash(kr); }
-      if (t.id) scrollToId(t.id);
+      if (t.key !== undefined) { var kr = ui.view.querySelector('[id="dx-key-' + t.key + '"]'); scrollToEl(kr); if (kr) flash(kr); return kr; }
+      return t.id ? scrollToId(t.id) : null;
+    }
+
+    function onOutsidePointer(e) {
+      if (!ui.results.hidden && !ui.results.contains(e.target) && e.target !== ui.q) closeResults();
+      if (!ui.card.hidden && !ui.card.contains(e.target) && !termAt(e.target)) closeCard();
+    }
+    function destroy() {
+      doc.removeEventListener('pointerdown', onOutsidePointer, true);
+      stopSpy();
+      if (ui.watch) ui.watch.disconnect();
+      if (ui.root && ui.root.parentNode) ui.root.parentNode.removeChild(ui.root);
     }
 
     function wireEvents() {
@@ -682,10 +752,7 @@
         if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); root.classList.add('dx-searching'); ui.q.focus(); }
         else if (e.key === 'Escape' && !ui.card.hidden) { e.stopPropagation(); closeCard(); }
       });
-      doc.addEventListener('pointerdown', function (e) {
-        if (!ui.results.hidden && !ui.results.contains(e.target) && e.target !== ui.q) closeResults();
-        if (!ui.card.hidden && !ui.card.contains(e.target) && !termAt(e.target)) closeCard();
-      }, true);
+      doc.addEventListener('pointerdown', onOutsidePointer, true);
       // a pointer that can hover opens a card after a short rest; a tap opens it on touch. The card holds buttons, so it stays while the pointer is on it.
       root.addEventListener('mouseover', function (e) {
         win.clearTimeout(cardTimer);
@@ -703,14 +770,16 @@
         var t = termAt(e.target);
         if (t) { e.preventDefault(); if (t === cardFor && !ui.card.hidden) closeCard(); else openCard(t); }
       });
-      if (win.ResizeObserver) new win.ResizeObserver(measure).observe(root); else win.addEventListener('resize', measure);
+      if (win.ResizeObserver) { ui.watch = new win.ResizeObserver(measure); ui.watch.observe(root); } else win.addEventListener('resize', measure);
     }
 
-    build();
-    var start = o.place || {};
-    if (start.group && m.groupByName[start.group]) state.group = start.group;
-    if (start.page && pageBy[start.page]) state.page = start.page;
-    show(start.tab && TABS.some(function (t) { return t[0] === start.tab; }) ? start.tab : 'start');
+    try {
+      build();
+      var start = o.place || {};
+      if (start.group && m.groupByName[start.group]) state.group = start.group;
+      if (start.page && pageBy[start.page]) state.page = start.page;
+      show(start.tab && TABS.some(function (t) { return t[0] === start.tab; }) ? start.tab : 'start');
+    } catch (e) { destroy(); throw e; }
     return { open: open, show: show, root: ui.root, model: m,
       state: function () { return { tab: state.tab, group: state.group, page: state.page }; },
       search: function (q) { ui.root.classList.add('dx-searching'); ui.q.value = q; renderResults(); },

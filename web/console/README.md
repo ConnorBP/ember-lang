@@ -87,7 +87,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
   today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `phone_shell.js`, `app.js`,
-  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
   environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
@@ -212,7 +212,7 @@ renderer reads the same colour table and draws the cell grid and vignette as a C
 ## Files
 
 `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `phone_shell.js`, `app.js`,
-plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
@@ -230,7 +230,7 @@ a static gate of `tools/check_console_web.sh` (reword that line), or the output 
 time it opens: Start, Reference, Guide and Keys tabs, search (`/`), coloured code, cards on terms (hover, or tap on touch),
 Insert and Copy on examples, and F12 in the editor opens the entry for the word at the caret. Its pure parts are tested by
 `console/tests/docs_ui_test.cjs` and the panel itself by `tools/page_check/docs_check.mjs` (see the top of that file for how
-to run it). The look is the `.dx[data-look=handbook]` block of `console.css`. Guide pages are listed in sections in the table
+to run it). Its styles are the lazy `ide_docs.css` (loaded with it, so the first page load does not carry them); the look is its `.dx[data-look=handbook]` block. Guide pages are listed in sections in the table
 at the top of `tools/embed_console_docs.cjs`; a page not named there stops the tool.
 
 `dev/mock_console.js` is for development only; the GitHub Pages workflow does not publish it.

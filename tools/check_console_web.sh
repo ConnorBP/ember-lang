@@ -31,7 +31,7 @@ for f in "${JSFILES[@]}"; do
   node --check "$f" > "$LOGDIR/check.out" 2>&1 || { cat "$LOGDIR/check.out"; echo "::error::node --check failed on ${f#$ROOT/}"; rc=1; }
 done
 # RC 4.B.13: page files are pure ASCII
-for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/dev/ide_bench.html"; do
+for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html"; do
   [ -f "$f" ] || { echo "::error::${f#$ROOT/} is missing"; rc=1; continue; }
   n="$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$f" | wc -c | tr -d ' ')"
   [ "$n" = 0 ] || { echo "::error::${f#$ROOT/} holds $n non-ASCII or control bytes (page files are ASCII only, RC 4.B.13)"; rc=1; }
@@ -47,7 +47,7 @@ fi
 while IFS= read -r lf; do
   [ -n "$lf" ] || continue
   [ -f "$ROOT/web/console/$lf" ] || { echo "::error::app.js loads '$lf', which does not exist under web/console/"; rc=1; }
-done < <(grep -o "loadScript('[^']*')" "$ROOT/web/console/app.js" | sed "s/^loadScript('//; s/')\$//")
+done < <(grep -oE "load(Script|Style)\('[^']*'\)" "$ROOT/web/console/app.js" | sed -E "s/^load(Script|Style)\('//; s/'\)\$//")
 node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
 node "$ROOT/console/tests/ide_logic_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_logic.log" 2>&1 || { tail -40 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test failed"; rc=1; }
 grep -q '^ide_logic_test: PASS$' "$LOGDIR/ide_logic.log" || { tail -20 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test printed no PASS line"; rc=1; }
