@@ -290,6 +290,7 @@ async function play(E, src, opt) {
         const friends = (x) => x.b.filter((v) => v >= 32 && (v & 7) !== 7).length;
         if (friends({ b }) < friends(prev)) fail('a friend vanished at ' + t);
         if (last && last.bad) {
+          if (cur !== last.from) fail('after a swap with no match the cursor is on cell ' + cur + ', not on the lifted cell ' + last.from + ' at ' + t);
           if (score !== prev.score || b.join() !== prev.b.join() || movesLeft !== prev.moves) fail('a swap with no match changed the board at ' + t);
         } else if (last) {
           if (movesLeft !== prev.moves - 1) fail('moves left fell by ' + (prev.moves - movesLeft) + ' at ' + t);
@@ -328,7 +329,7 @@ async function play(E, src, opt) {
         }
       }
       if (rand(2)) [a, c] = [c, a];
-      last = { bad };
+      last = { bad, from: a };
       res.swaps++;
       queue = moveQueue(cur, a, c);
     }
@@ -623,6 +624,110 @@ async function main() {
     const after = playMove(tunedRun);
     ok(after.board === plain.board && after.score > plain.score, 'hot swap: PTS_POP 25 applies to the next settle (score ' + plain.score + ' became ' + after.score + ', same board)');
     note('hot swap in house 3: board, score and screen kept, a changed const applies');
+  }
+
+  // ---- 9. a full album: the pity counter stays inside its three bits across Parcels (2.6 slot 21) ----
+  {
+    const wl = 1464598528 + 1;
+    const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+    const w = new Array(64).fill(0);
+    w[0] = wl; w[1] = 1 + 3 * 64 + 15 * 65536 + 3 * 1048576; w[2] = 1; w[7] = 10; w[8] = 10; w[13] = 63; w[14] = 63;
+    w[19] = (3 + 127 * 8) + (3 + 127 * 8) * 1024 + (3 + 127 * 8) * 1048576;
+    w[21] = 7 * 262144;
+    w[63] = sum(w);
+    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_seed(31);
+    E.setSaves(w);
+    ok(E.load(patched(SOURCE, { BOT_TRACE: 1 }), 1).rc === 0, 'pity: cold load');
+    const run = (mask, n) => { for (let t = 0; t < n; t++) E.tick(t === 0 ? mask : 0); };
+    run(0, 20); run(BTN.A, 4); run(0, 10); run(BTN.UP, 4); run(0, 30);
+    const slots = [];
+    for (let parcel = 0; parcel < 3; parcel++) {
+      for (let tap = 0; tap < 3; tap++) { run(BTN.A, 3); run(0, 5); }
+      run(0, 60); run(BTN.A, 3); run(0, 10);
+      slots.push(E.saves()[21]);
+    }
+    ok(slots.every((v) => v <= 3 * 262144), 'pity: slot 21 after three Parcels of a full album ' + slots.join(', ') + ' (at most ' + 3 * 262144 + ')');
+    ok(((E.saves()[25] >> 5) & 1048575) === 3, 'pity: three Parcels were opened, serial ' + ((E.saves()[25] >> 5) & 1048575));
+    note('pity stays clamped');
+  }
+
+  // ---- 10. the prize screens wait for their animations: A on the results finishes a beat, a tap on the mantel does not skip a reveal ----
+  {
+    const statusFields = ['mode', 'beat', 'rt', 'oshow', 'mt', 'hp0', 'hpb0'];
+    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_mt', hp0: 'hp[0]', hpb0: 'hp_before[0]' };
+    const withStatus = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_status();\n}') + '\nfn dbg_status() {\n    trace("M");\n' + statusFields.map((f) => '    tracen(' + statusExpr[f] + ');').join('\n') + '\n}\n';
+    const watch = (src, seed, saves) => {
+      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_seed(seed);
+      E.setSaves(saves || new Array(64).fill(0));
+      const r = E.load(src, 1);
+      ok(r.rc === 0, 'screens: cold load ' + r.diag.slice(0, 120));
+      const run = { lines: [], st: null };
+      run.pump = (mask) => {
+        E.tick(mask);
+        const ls = E.log().split('\n').filter((x) => x !== ''); E.logClear();
+        const at = ls.lastIndexOf('M');
+        if (at >= 0) { run.st = {}; statusFields.forEach((f, i) => { run.st[f] = +ls[at + 1 + i]; }); ls.splice(at); }
+        for (const x of ls) run.lines.push(x);
+        return run.st;
+      };
+      return run;
+    };
+    const intro = [].concat(new Array(29).fill(0), [BTN.START], new Array(29).fill(0), [BTN.A], new Array(29).fill(0), [BTN.A], [0]);
+
+    // the goal bot plays house 1 on the fast build until the results screen is up
+    const fast = { BOT_TRACE: 1, START_HOUSE: 0, SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0, END_HOLD: 1 };
+    const results = watch(withStatus(patched(SOURCE, fast)), 1000);
+    let queue = intro.slice(), rs = 31, st = null;
+    const rand = (n) => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return (rs >>> 8) % n; };
+    for (let t = 0; t < 6000 && !(st && st.mode === 4); t++) {
+      st = results.pump(queue.length ? queue.shift() : 0);
+      while (results.lines.length && !['S', 'R', 'E'].includes(results.lines[0])) results.lines.shift();
+      const need = results.lines[0] === 'E' ? END_LINES : SETTLE_LINES;
+      if (results.lines.length >= need) {
+        const blk = results.lines.splice(0, need);
+        if (blk[0] === 'S') {
+          const { b, l } = decodeBoard(blk, 5);
+          const m = chooseGoal(b, l, { house: 0, moves: +blk[2], left: [+blk[3], +blk[4]] }, false, rand);
+          if (m) queue = moveQueue(+blk[5 + 2 * N], m.a, m.c);
+        }
+      }
+    }
+    ok(st && st.mode === 4 && st.beat === 0, 'screens: the results screen came up at beat 0');
+    if (st && st.mode === 4) {
+      const tap = () => { results.pump(BTN.A); return results.pump(0); };
+      st = tap();
+      ok(st.beat === 1, 'screens: A on the summary goes to the cuddle beat, beat ' + st.beat);
+      for (let t = 0; t < 5; t++) st = results.pump(0);
+      st = tap();
+      ok(st.beat === 1 && st.rt >= 70, 'screens: A during the cuddle finishes it and stays on it: beat ' + st.beat + ' rt ' + st.rt);
+      st = tap();
+      ok(st.beat === 2 && st.rt < 5, 'screens: the next A moves to the Glints beat: beat ' + st.beat + ' rt ' + st.rt);
+      for (let t = 0; t < 6; t++) st = results.pump(0);
+      st = tap();
+      ok(st.beat === 2 && st.rt >= 70, 'screens: A at rt 8 finishes the Glints beat instead of skipping it: beat ' + st.beat + ' rt ' + st.rt);
+      ok(st.hpb0 === 10 && st.hp0 >= st.hpb0, 'screens: hearts are counted from the start of the house: before ' + st.hpb0 + ' now ' + st.hp0);
+    }
+
+    // the mantel: a warm Parcel opened by three taps stays open until its reveal has played
+    const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+    const w = new Array(64).fill(0);
+    w[0] = 1464598528 + 1; w[1] = 1 + 15 * 65536; w[2] = 1; w[7] = 10; w[19] = 3 + 100 * 8;
+    w[63] = sum(w);
+    const mantel = watch(withStatus(patched(SOURCE, { BOT_TRACE: 1 })), 9, w);
+    const pumpN = (n) => { for (let t = 0; t < n; t++) mantel.pump(0); return mantel.st; };
+    pumpN(20); mantel.pump(BTN.A); pumpN(10); mantel.pump(BTN.UP); pumpN(30);
+    ok(mantel.st.mode === 5, 'screens: UP on the lane opens the mantel');
+    for (let t = 0; t < 3; t++) { mantel.pump(BTN.A); pumpN(2); }
+    ok(mantel.st.oshow === 1, 'screens: three taps open the Parcel');
+    mantel.pump(BTN.A);
+    ok(pumpN(1).oshow === 1, 'screens: a fourth tap 3 ticks into the reveal does not close it');
+    mantel.pump(BTN.B);
+    ok(pumpN(1).oshow === 1, 'screens: B does not close it either');
+    pumpN(50); mantel.pump(BTN.A);
+    ok(pumpN(1).oshow === 0, 'screens: A after the reveal closes it');
+    note('results and mantel wait for their animations');
   }
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');

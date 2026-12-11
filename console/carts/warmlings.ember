@@ -6,7 +6,7 @@
 // Glowing); a Glowing friend that eats again fires its trick. Light every house on the close.
 //
 //   d-pad  move the cursor (hold to repeat)     A  lift a treat, then a direction swaps it     B  put it down
-//   SELECT  show a hint                          START  pause
+//   SELECT  lift the hinted treat                START  pause
 //
 // This is live code: edit anything and the console recompiles as you type and keeps the game running.
 //   1. Recolour a friend: tint_friend() holds one pal(...) line per friend.
@@ -126,6 +126,10 @@ const M_ALBUM: i64 = 6;
 const M_BEFRIEND: i64 = 7;
 const HOUSES: i64 = 10;
 const PITY: i64 = 3;
+const BEAT_TICKS: i64 = 70;
+const MANTEL_OPEN_GUARD: i64 = 20;
+const REVEAL_GUARD: i64 = 45;
+const BEFRIEND_WAIT: i64 = 60;
 const S_PARCEL: i64 = 32;
 const S_KEEPSAKE: i64 = 33;
 const S_ICON_BUTTON: i64 = 45;
@@ -166,6 +170,10 @@ global fx_y: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
 global fx_t: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global fx_c: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global fx_i: i64 = 0;
+global bt_x: u8[4] = [0, 0, 0, 0];
+global bt_y: u8[4] = [0, 0, 0, 0];
+global bt_t: u8[4] = [0, 0, 0, 0];
+global bt_i: i64 = 0;
 
 // ---- house state ----
 global g_house: i64 = 0;
@@ -343,18 +351,18 @@ e0e0....0e0e
 ............
 """, S_SPECIAL);
     sprite(r"""
-.9999999999.
-9..........9
-9..........9
-9..........9
-9..........9
-9..........9
-9..........9
-9..........9
-9..........9
-9..........9
-9..........9
-.999aaaa999.
+.aaaaaaaaaa.
+a..........a
+a..........a
+a..........a
+a..........a
+a..........a
+a..........a
+a..........a
+a..........a
+a..........a
+a..........a
+.aabbbbbbaa.
 """, S_SPECIAL + 1);
     sprite(r"""
 .cdcddcdcdc.
@@ -432,38 +440,38 @@ cdddddcb
 ...bbbbb..
 """, S_FRIEND + 2);
     sprite(r"""
-..6666..
-.674476.
-64044046
-6444a446
-644ab346
-6433a336
-.633336.
-..6666..
+..6644..
+.674474.
+64044044
+6444a444
+444ab344
+4433a334
+.433334.
+..4444..
 """, S_FRIEND + 3);
     sprite(r"""
-..666666..
-.64444446.
-6474447446
-6440444046
-64444a4446
-6444ab4446
-6434a43346
-.63333336.
-.63333336.
-..666666..
+..666644..
+.644444444
+6474447444
+6440444044
+44444a4444
+4444ab4434
+4434a43334
+.43333334.
+.44333344.
+..444444..
 """, S_FRIEND + 4);
     sprite(r"""
-..666666..
-.64444446.
-6474447446
-6440444046
-644aabd446
-64aabbdd46
-643abd3346
-.63333336.
-.63333336.
-..666666..
+..666644..
+.644444444
+6474447444
+6440444044
+444aabd444
+44aabbdd44
+443abd3344
+.43333334.
+.44333344.
+..444444..
 """, S_FRIEND + 5);
 }
 
@@ -587,11 +595,13 @@ fn brnd(n: i64) -> i64 {
 }
 
 // ------------------------------------------------------------ hearts
-fn hearts_of(f: i64) -> i64 {
+fn hearts_for(points: i64) -> i64 {
     let mut h: i64 = 0;
-    for (let mut i: i64 = 0; i < 5; i += 1) { if (hp[f - 1] >= HEART_AT[i]) { h = i + 1; } }
+    for (let mut i: i64 = 0; i < 5; i += 1) { if (points >= HEART_AT[i]) { h = i + 1; } }
     return h;
 }
+
+fn hearts_of(f: i64) -> i64 { return hearts_for(hp[f - 1]); }
 
 fn give_hp(f: i64, n: i64) { hp[f - 1] = min_i64(hp[f - 1] + n, 4095); }
 
@@ -868,7 +878,7 @@ fn warm_fixed(c: i64) {
     if ((((ly[c] as i64)) & WARM_BIT) == 0) { ly[c] = ((ly[c] as i64) | WARM_BIT) as u8; return; }
     ly[c] = ((ly[c] as i64) & (255 - WARM_BIT)) as u8;
     g_score += PTS_WAKE;
-    if (spc_of(c) == SUB_SLEEPER) { bd[c] = piece(2, 0, 1); }
+    if (spc_of(c) == SUB_SLEEPER) { bd[c] = piece(2, 0, 1); g_hosts |= friend_bit(2); }
     else { bd[c] = 0; g_woken += 1; }
     spark_burst(c, GLOW);
 }
@@ -1043,10 +1053,13 @@ fn glints_for(moves_left: i64) -> i64 {
     return 1;
 }
 
+fn hosts_for(h: i64) -> i64 { return gl[h] > 0 ? (LV_HOSTS[h] | g_friends) : LV_HOSTS[h]; }
+
 fn start_house(h: i64) {
     g_house = h;
     g_kinds = KINDS_EARLY;
-    g_hosts = gl[h] > 0 ? (LV_HOSTS[h] | g_friends) : LV_HOSTS[h];
+    g_hosts = hosts_for(h);
+    for (let mut f: i64 = 0; f < 6; f += 1) { hp_before[f] = hp[f]; }
     g_moves_total = LV_MOVES[h];
     g_moves = g_moves_total;
     g_score = 0;
@@ -1066,6 +1079,7 @@ fn start_house(h: i64) {
     g_chatter_t = 0;
     g_shake = 0;
     for (let mut i: i64 = 0; i < 24; i += 1) { fx_t[i] = 0; }
+    for (let mut i: i64 = 0; i < 4; i += 1) { bt_t[i] = 0; }
     g_btn_house = 0;
     g_dead_at = -1;
     latch = 0;
@@ -1102,7 +1116,7 @@ fn start_pop() {
     resolve_marks();
     set_phase(P_POP);
     if (g_chain >= 2) { g_call = 50; g_call_n = g_chain; }
-    if (g_chain >= 3) { g_btn_house += 1; }
+    if (g_chain >= 3) { g_btn_house += 1; fly_button(run_c[0] as i64); }
     g_best_chain = max_i64(g_best_chain, g_chain);
     voice(2, 9);
     let n: i64 = min_i64(g_chain - 1, 7);
@@ -1123,7 +1137,14 @@ fn on_settled() {
         if (lantern_lift()) { g_chain += 1; start_pop(); return; }
         if (climb_lanterns()) { set_phase(P_RISE); g_rise_v = 2; return; }
     }
-    if (check_end()) { set_phase(P_END); if (g_end == 1) { play_seq(J_GLINT); } return; }
+    if (check_end()) {
+        set_phase(P_END);
+        if (g_end == 1) {
+            play_seq(J_GLINT);
+            for (let mut i: i64 = 0; i < 8; i += 1) { spark_burst(rnd(NC), i % 2 == 0 ? AMBER : GLOW); }
+        }
+        return;
+    }
     if (DEAD_EVERY > 0 && g_moves % DEAD_EVERY == 0 && g_moves != g_dead_at) { dead_board(); }
     g_hint = find_move();
     if (g_hint < 0) {
@@ -1148,6 +1169,8 @@ fn end_swap() {
         return;
     }
     swap_cells(g_sa, g_sb);
+    g_cx = g_sa % N;
+    g_cy = g_sa / N;
     set_phase(P_BACK);
     voice(0, 5);
     tone(220, 160, 80);
@@ -1241,7 +1264,19 @@ fn spark_burst(c: i64, col: i64) {
     }
 }
 
+const BUTTON_X: i64 = BX + N * CELL + 6;
+const BUTTON_Y: i64 = 27;
+const BUTTON_FLIGHT: i64 = 24;
+
+fn fly_button(c: i64) {
+    bt_x[bt_i] = (BX + (c % N) * CELL + 2) as u8;
+    bt_y[bt_i] = (BY + (c / N) * CELL + 2) as u8;
+    bt_t[bt_i] = BUTTON_FLIGHT as u8;
+    bt_i = (bt_i + 1) % 4;
+}
+
 fn update_sparks() {
+    for (let mut i: i64 = 0; i < 4; i += 1) { if (bt_t[i] > 0) { bt_t[i] -= 1; } }
     for (let mut i: i64 = 0; i < 24; i += 1) {
         if (fx_t[i] > 0) {
             fx_t[i] -= 1;
@@ -1252,6 +1287,14 @@ fn update_sparks() {
 }
 
 fn draw_sparks() {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (bt_t[i] > 0) {
+            let k: i64 = BUTTON_FLIGHT - (bt_t[i] as i64);
+            let x: i64 = bt_x[i] as i64;
+            let y: i64 = bt_y[i] as i64;
+            spr(S_ICON_BUTTON, x + (BUTTON_X - x) * k / BUTTON_FLIGHT, y + (BUTTON_Y - y) * k / BUTTON_FLIGHT, 0);
+        }
+    }
     for (let mut i: i64 = 0; i < 24; i += 1) {
         if (fx_t[i] > 0) { pset(fx_x[i] as i64, fx_y[i] as i64, fx_t[i] > 6 ? (fx_c[i] as i64) : STEEL); }
     }
@@ -1280,17 +1323,22 @@ fn draw_pop(x: i64, y: i64) {
     circb(x + 5, y + 5, 1 + g_t / 2);
 }
 
+fn blush(c: i64, x: i64, y: i64) {
+    if (((ly[c] as i64) & WARM_BIT) != 0) { pset(x + 2, y + 6, FLAME); pset(x + 7, y + 6, FLAME); }
+}
+
 fn draw_fixed(v: i64, c: i64, x: i64, y: i64) {
+    if (((ly[c] as i64) & WARM_BIT) != 0) { pal(MIST, AMBER); }
     if (((v >> 3) & 3) == SUB_SLEEPER) {
-        if (((ly[c] as i64) & WARM_BIT) != 0) { pal(STEEL, FLAME); pal(MIST, AMBER); pal(FOG, GLOW); }
         spr(S_SLEEPER, x, y, 0);
         palreset();
+        blush(c, x, y);
         if ((frame() / 30) % 2 == 0) { for (let mut i: i64 = 0; i < 3; i += 1) { pset(x + i, y, FROST); pset(x + i, y + 2, FROST); } pset(x + 1, y + 1, FROST); }
         return;
     }
-    if (((ly[c] as i64) & WARM_BIT) != 0) { pal(STEEL, FLAME); pal(MIST, AMBER); pal(FOG, GLOW); }
     spr(S_KINDLING, x, y, 0);
     palreset();
+    blush(c, x, y);
 }
 
 fn draw_piece(c: i64, x: i64, y: i64) {
@@ -1407,6 +1455,10 @@ fn plate_text(s: u8[], y: i64, col: i64) {
 }
 
 fn draw_callout() {
+    if (g_phase == P_END) {
+        if (g_end == 1) { plate_text("HOUSE LIT!", BY + 40, AMBER); } else { plate_text("THE FIRE DIMS", BY + 40, FLAME); }
+        return;
+    }
     if (g_phase == P_STIR) { plate_text("STIR THE COALS", BY + 40, AMBER); return; }
     if (g_call <= 0) { return; }
     let y: i64 = BY + 40 - (50 - g_call) / 4;
@@ -1478,6 +1530,10 @@ fn draw_hud() {
     cursor(px, 11);
     num(g_moves);
     textscale(1);
+    spr(S_ICON_BUTTON, px, BUTTON_Y, 0);
+    color(AMBER);
+    cursor(px + 9, BUTTON_Y);
+    num(g_btn_house);
     let mut y: i64 = 34;
     for (let mut f: i64 = 1; f <= 6; f += 1) {
         if ((g_hosts & friend_bit(f)) != 0) { draw_panel_friend(f, y); y += 30; }
@@ -1592,6 +1648,29 @@ fn keep_friends() -> i64 { return (g_friends & 1) + ((g_friends >> 1) & 1); }
 
 fn owned(f: i64, j: i64) -> bool { return ((own[f - 1] >> j) & 1) != 0; }
 
+fn add_pip(f: i64, j: i64) {
+    let d: i64 = ((dups[f - 1] >> (2 * j)) & 3) + 1;
+    if (d >= 3) {
+        shiny[f - 1] = shiny[f - 1] | (1 << j);
+        dups[f - 1] = dups[f - 1] & (4095 - (3 << (2 * j)));
+        g_o_state = 3;
+    } else {
+        dups[f - 1] = (dups[f - 1] & (4095 - (3 << (2 * j)))) | (d << (2 * j));
+        g_o_state = 2;
+    }
+}
+
+fn bonus_pip() {
+    let nf: i64 = keep_friends();
+    let s: i64 = roll(4) % (nf * 6);
+    for (let mut t: i64 = 0; t < nf * 6; t += 1) {
+        let c: i64 = (s + t) % (nf * 6);
+        let f: i64 = keep_friend(c / 6);
+        let j: i64 = c % 6;
+        if (owned(f, j) && ((shiny[f - 1] >> j) & 1) == 0) { g_o_ks = (f - 1) * 6 + j; add_pip(f, j); return; }
+    }
+}
+
 fn pick_keepsake() {
     let nf: i64 = keep_friends();
     let mut s: i64 = (roll(2) % nf) * 6 + roll(3) % 6;
@@ -1611,18 +1690,10 @@ fn pick_keepsake() {
     } else if (((shiny[f - 1] >> j) & 1) != 0) {
         g_o_btn += 5;
         g_o_state = 4;
-        g_pity += 1;
+        g_pity = min_i64(g_pity + 1, PITY);
     } else {
-        let d: i64 = ((dups[f - 1] >> (2 * j)) & 3) + 1;
-        g_pity += 1;
-        if (d >= 3) {
-            shiny[f - 1] = shiny[f - 1] | (1 << j);
-            dups[f - 1] = dups[f - 1] & (4095 - (3 << (2 * j)));
-            g_o_state = 3;
-        } else {
-            dups[f - 1] = (dups[f - 1] & (4095 - (3 << (2 * j)))) | (d << (2 * j));
-            g_o_state = 2;
-        }
+        g_pity = min_i64(g_pity + 1, PITY);
+        add_pip(f, j);
     }
     if (own[f - 1] == 63 && ((g_flags >> (f - 1)) & 1) == 0) {
         g_flags = g_flags | (1 << (f - 1));
@@ -1640,7 +1711,7 @@ fn open_front() {
     g_o_ks = -1;
     g_o_state = 0;
     g_o_page = false;
-    if (roll(1) % 100 < chance || g_pity >= PITY || no_keepsakes()) { pick_keepsake(); } else { g_pity += 1; }
+    if (roll(1) % 100 < chance || g_pity >= PITY || no_keepsakes()) { pick_keepsake(); } else { g_pity = min_i64(g_pity + 1, PITY); bonus_pip(); }
     g_buttons = min_i64(g_buttons + g_o_btn, 999999);
     let spare: i64 = max_i64(0, man_h[0] - WARM_AT[w - 1]);
     man_w[0] = man_w[1]; man_h[0] = man_h[1];
@@ -1671,7 +1742,7 @@ fn begin_results() {
     g_r_t = 0;
     g_paused = false;
     g_r_won = g_end == 1;
-    for (let mut f: i64 = 0; f < 6; f += 1) { hp_before[f] = hp[f]; life_tricks[f] = min_i64(life_tricks[f] + tricks_f[f], 1023); }
+    for (let mut f: i64 = 0; f < 6; f += 1) { life_tricks[f] = min_i64(life_tricks[f] + tricks_f[f], 1023); }
     g_r_btn = g_btn_house;
     g_r_hugs = 0;
     g_r_pts = 0;
@@ -1712,11 +1783,25 @@ fn beat_applies(b: i64) -> bool {
     return true;
 }
 
+fn new_hearts(f: i64) -> i64 { return hearts_of(f) - hearts_for(hp_before[f - 1]); }
+
+fn hearts_popped() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < host_count(); i += 1) { n += new_hearts(host_at(i)); }
+    return n;
+}
+
+fn pop_start(n: i64) -> i64 { return 10 + n * 14; }
+
 fn beat_sound(b: i64) {
     if (b == 2) { play_seq(J_GLINT); }
     else if (b == 3) { play_seq(J_HEART); }
     else if (b == 4) { play_seq(J_PARCEL); }
 }
+
+fn beat_animated(b: i64) -> bool { return b == 1 || b == 2 || b == 4 || (b == 5 && hearts_popped() > 0); }
+
+fn beat_done() -> bool { return g_r_t >= BEAT_TICKS || !beat_animated(g_r_beat); }
 
 fn leave_results() {
     if (g_r_befriend) { g_mode = M_BEFRIEND; g_mt = 0; play_seq(J_BEFRIEND); return; }
@@ -1743,8 +1828,14 @@ fn enter_mantel(opening: bool) {
 
 fn update_results() {
     g_r_t += 1;
+    if (g_r_beat == 5) {
+        for (let mut n: i64 = 0; n < hearts_popped(); n += 1) {
+            if (g_r_t == pop_start(n)) { voice(1, 9); tone(PENTA[min_i64(n + 3, 7)], PENTA[min_i64(n + 3, 7)] * 2, 120); }
+        }
+    }
     if (btnp(BTN_B)) { g_r_t = 400; return; }
     if (!btnp(BTN_A)) { return; }
+    if (!beat_done()) { g_r_t = 400; return; }
     let mut b: i64 = g_r_beat + 1;
     while (b <= 5 && !beat_applies(b)) { b += 1; }
     if (b > 5) { leave_results(); return; }
@@ -1755,19 +1846,20 @@ fn update_results() {
 
 fn update_befriend() {
     g_mt += 1;
-    if (btnp(BTN_A) && g_mt > 30) { after_results(); }
+    if (g_mt == 45) { play_seq(J_COALBY); }
+    if (btnp(BTN_A) && g_mt > BEFRIEND_WAIT) { after_results(); }
 }
 
 fn update_mantel() {
     g_mt += 1;
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_mt = 0; music_scene(); return; }
     if (g_o_show) {
-        if (btnp(BTN_A)) { g_o_show = false; g_taps = 0; if (!front_warm()) { g_mode = M_LANE; g_mt = 0; music_scene(); } }
+        if ((btnp(BTN_A) || btnp(BTN_B)) && g_mt >= REVEAL_GUARD) { g_o_show = false; g_taps = 0; if (!front_warm()) { g_mode = M_LANE; g_mt = 0; music_scene(); } }
         return;
     }
+    if (btnp(BTN_B)) { g_mode = M_LANE; g_mt = 0; music_scene(); return; }
     if (btnp(LEFT) && g_pick > 0) { g_pick -= 1; }
     if (btnp(RIGHT) && g_pick < 2) { g_pick += 1; }
-    if (btnp(BTN_A) && g_pick == 0 && front_warm()) {
+    if (btnp(BTN_A) && g_pick == 0 && front_warm() && (!g_opening || g_mt > MANTEL_OPEN_GUARD)) {
         g_taps += 1;
         g_shake = 4 + g_taps * 2;
         voice(4, 8);
@@ -2060,7 +2152,7 @@ fn draw_results() {
     else if (b == 3) { draw_beat_star(); }
     else if (b == 4) { draw_beat_parcel(); }
     else { draw_beat_hearts(); }
-    if ((frame() / 20) % 2 == 0) { center_text("A: NEXT", 133, FROST, -1); }
+    if (beat_done() && (frame() / 20) % 2 == 0) { center_text("A: NEXT", 133, FROST, -1); }
 }
 
 fn draw_beat_summary() {
@@ -2122,25 +2214,58 @@ fn draw_beat_parcel() {
 
 fn draw_beat_hearts() {
     center_text("HEARTS", 34, GLOW, EMBER);
+    let mut popped: i64 = 0;
+    let mut grown: i64 = 0;
     for (let mut i: i64 = 0; i < host_count(); i += 1) {
         let f: i64 = host_at(i);
-        color(AMBER); cursor(20, 50 + i * 12); friend_name(f);
-        draw_hearts_row(70, 49 + i * 12, hearts_of(f));
-        color(MIST); cursor(110, 50 + i * 12); text("+"); num(hp[f - 1] - hp_before[f - 1]);
+        let y: i64 = 48 + i * 14;
+        let now: i64 = hearts_of(f);
+        let before: i64 = now - new_hearts(f);
+        color(AMBER); cursor(8, y + 1); friend_name(f);
+        draw_hearts_row(58, y, before);
+        for (let mut h: i64 = before; h < now; h += 1) {
+            let t: i64 = g_r_t - pop_start(popped);
+            popped += 1;
+            let x: i64 = 58 + h * 7;
+            if (t < 0) { continue; }
+            spr(S_ICON_HEART, t < 10 ? x - 2 : x, t < 10 ? y - 2 : y, t < 10 ? 4 : 0);
+            if (t < 20) { color(t % 4 < 2 ? SPARK : GLOW); circb(x + 2, y + 2, 3 + t / 5); }
+            if (h == 2 && t > 8) { grown = f; }
+        }
+        color(MIST); cursor(126, y + 1); text("+"); num(hp[f - 1] - hp_before[f - 1]);
     }
-    color(AMBER); cursor(20, 100); text("+"); num(g_r_btn); text(" BUTTONS");
-    spr(S_ICON_BUTTON, 14, 101, 0);
+    if (grown != 0) {
+        color(GLOW); cursor(8, 88); friend_name(grown); text(": 3 HEARTS! ");
+        text(grown == 1 ? "ZIGZAG GROWS" : "YAWN GROWS");
+    }
+    color(AMBER); cursor(20, 104); text("+"); num(g_r_btn); text(" BUTTONS");
+    spr(S_ICON_BUTTON, 12, 105, 0);
+}
+
+const SPARK_DX: i64[8] = [-1, 0, 1, -1, 1, -1, 0, 1];
+const SPARK_DY: i64[8] = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+fn spark_ring(x: i64, y: i64, t: i64) {
+    if (t >= 60) { return; }
+    let r: i64 = 8 + t / 2;
+    for (let mut i: i64 = 0; i < 8; i += 1) { pset(x + SPARK_DX[i] * r, y + SPARK_DY[i] * r, (t / 4 + i) % 2 == 0 ? SPARK : GLOW); }
 }
 
 fn draw_befriend() {
     cls(NIGHT);
-    center_text("A NEW FRIEND!", 12, AMBER, EMBER);
-    draw_portrait(2, 70, 36);
+    textscale(2);
+    center_text("NEW FRIEND!", 6, AMBER, EMBER);
+    textscale(1);
+    let rise: i64 = min_i64(g_mt, 24);
+    draw_portrait(2, 70, 58 - rise);
+    if (g_mt < 24) { spr(S_SLEEPER, 70, 58, 4); }
+    else { spark_ring(80, 46, g_mt - 24); }
+    if (g_mt < 24) { return; }
     color(FROST); cursor(66, 62); friend_name(2);
     color(GLOW); cursor(40, 74); friend_voice(2);
     color(MIST); cursor(20, 88); text("BIG YAWN: POPS A WHOLE ROW.");
     color(MIST); cursor(20, 98); text("FEED HIM TO GLOW THEN AGAIN.");
-    if (g_mt > 30 && (frame() / 20) % 2 == 0) { center_text("A: CONTINUE", 126, FROST, -1); }
+    if (g_mt > BEFRIEND_WAIT && (frame() / 20) % 2 == 0) { center_text("A: CONTINUE", 126, FROST, -1); }
 }
 
 // ------------------------------------------------------------ drawing: mantel, album
@@ -2171,9 +2296,6 @@ fn draw_mantel() {
     spr(S_ICON_BUTTON, 120, 4, 0); cursor(128, 3); color(AMBER); num(g_buttons);
 }
 
-const SPARK_DX: i64[8] = [-1, 0, 1, -1, 1, -1, 0, 1];
-const SPARK_DY: i64[8] = [-1, -1, -1, 0, 0, 1, 1, 1];
-
 fn draw_reveal() {
     if (g_mt < 20) { color(AMBER); rect(30, 64 - g_mt * 2, 12, 3); }
     if (g_o_ks < 0) { return; }
@@ -2188,10 +2310,7 @@ fn draw_reveal() {
     let top: i64 = 50 - rise;
     if (g_o_state == 1 || g_o_state == 3) { draw_keepsake_big(f, j, 70, top, g_o_state == 3); }
     else { draw_keepsake(f, j, 76, top + 6, false); }
-    if (g_mt < 60) {
-        let r: i64 = 8 + g_mt / 2;
-        for (let mut i: i64 = 0; i < 8; i += 1) { pset(80 + SPARK_DX[i] * r, top + 10 + SPARK_DY[i] * r, (g_mt / 4 + i) % 2 == 0 ? SPARK : GLOW); }
-    }
+    spark_ring(80, top + 10, g_mt);
 }
 
 fn draw_opened() {
@@ -2256,7 +2375,7 @@ fn goal_line(k: i64, t: i64) {
 fn draw_tip(h: i64, y: i64) {
     color(MIST);
     cursor(8, y);
-    if (h == 0) { text("PRESS A ON A TREAT, THEN A DIRECTION."); cursor(8, y + 10); text("LINE UP THREE OR MORE OF A KIND."); }
+    if (h == 0) { text("PRESS A ON A TREAT, THEN A DIRECTION."); cursor(8, y + 10); text("LINE UP THREE OR MORE OF A KIND."); cursor(8, y + 18); text("SELECT: LIFT THE HINTED TREAT."); }
     else if (h == 1) { text("A FRIEND NEXT TO A MATCH EATS AND"); cursor(8, y + 10); text("GROWS: TINY, PLUMP, GLOWING."); }
     else if (h == 2) { text("MATCHES SCRUB THE SOOT UNDER THEM."); cursor(8, y + 10); text("CLEAN EVERY SMUDGE TO LIGHT THE HOUSE."); }
     else if (h == 3) { text("A GLOWING FRIEND THAT EATS AGAIN"); cursor(8, y + 10); text("FIRES ITS TRICK: PIP ZIGZAGS DOWN."); }
@@ -2283,7 +2402,7 @@ fn draw_card() {
     color(MIST); cursor(8, 92); text("FRIENDS ON THE BOARD");
     let mut x: i64 = 8;
     for (let mut f: i64 = 1; f <= 6; f += 1) {
-        if ((LV_HOSTS[g_sel_house] & friend_bit(f)) != 0) { draw_portrait(f, x, 100); x += 26; }
+        if ((hosts_for(g_sel_house) & friend_bit(f)) != 0) { draw_portrait(f, x, 100); x += 26; }
     }
     draw_glints_row(100, 104, gl[g_sel_house]);
     color(MIST); cursor(100, 94); text("BEST");
