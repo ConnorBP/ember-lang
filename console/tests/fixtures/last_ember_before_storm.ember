@@ -1,0 +1,850 @@
+// LAST EMBER - an endless runner for the Ember Pocket.
+//
+// You are the last ember of a campfire, blown into a rainy night. Hop the
+// puddles and ice, dodge the rain and sleet, and eat kindling to burn
+// brighter. Your flame's size is your health (heat 1..3) and your score
+// multiplier: a bigger flame scores more, but it is a bigger target.
+//
+//   A / B / UP     jump (hold for height); press again in the air to FLARE
+//   DOWN           drop fast            START   pause
+//   SELECT         show hitboxes
+//
+// This is live code: edit anything and the console recompiles as you type
+// and keeps the game running. Three things to try right now:
+//   1. Change SPEED_CAP below: lower it (try 400) and the night calms at once;
+//      raise it (try 1100) for a faster late game.
+//   2. Recolour the flame: fill in tint_flame() with a pal(...) line.
+//   3. Redraw the ice shard: its pixels are the hex art under S_SHARD
+//      (one hex digit per pixel = palette index, '.' = see-through).
+// Sprites are re-read after every edit, so the new art shows up instantly.
+
+// ---- palette (fixed 16-colour console palette) ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_F3A: i64 = 0;
+const S_F3B: i64 = 1;
+const S_F2A: i64 = 2;
+const S_F2B: i64 = 3;
+const S_F1A: i64 = 4;
+const S_F1B: i64 = 5;
+const S_COAL: i64 = 6;
+const S_DROP: i64 = 7;
+const S_SHARD: i64 = 8;
+const S_FLAKE: i64 = 9;
+const S_KINDLE: i64 = 10;
+const S_HILLS: i64 = 11;
+const S_ICON: i64 = 12;     // little flame in the HUD
+
+// ---- tuning: change these while the game runs ----
+const SPEED_START: i64 = 384; // world scroll at the start (sub-pixels per frame)
+const SPEED_CAP: i64 = 768;   // the fastest it ever gets (try 1100!)
+const RAMP_EVERY: i64 = 10;   // frames between +1 speed
+const JUMP_V: i64 = 922;      // jump launch speed
+const FLARE_V: i64 = 742;     // mid-air flare launch speed
+const START_HEAT: i64 = 3;    // flame size at the start (1..3)
+
+// ---- world ----
+const FP: i64 = 256;          // fixed point: 1 pixel = 256 sub-pixels
+const GY: i64 = 120;          // ground line (player feet rest here)
+const PX: i64 = 24;           // player screen x
+const MAXH: i64 = 8;          // hazard slots
+const MAXP: i64 = 16;         // particle slots
+
+// hazard kinds
+const K_NONE: i64 = 0;
+const K_PUDDLE: i64 = 1;
+const K_SHARD: i64 = 2;
+const K_DROP: i64 = 3;
+const K_FLAKE: i64 = 4;
+const K_KINDLE: i64 = 5;
+
+// game modes
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_OVER: i64 = 2;
+
+struct Haz { kind: i64; x: i64; y: i64; vy: i64; w: i64; t: i64; }
+struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+
+global g_mode: i64 = 0;
+global g_t: i64 = 0;          // frames in the current mode
+global g_paused: bool = false;
+global g_debug: bool = false;
+
+global g_py: i64 = 0;         // player feet y (fixed point)
+global g_vy: i64 = 0;
+global g_ground: bool = true;
+global g_flared: bool = false;
+global g_heat: i64 = 3;       // 1..3: flame size and score multiplier
+global g_inv: i64 = 0;        // invulnerable frames after a hit
+
+global g_speed: i64 = 384;    // world scroll, sub-pixels per frame (SPEED_START..SPEED_CAP)
+global g_dist: i64 = 0;
+global g_next: i64 = 0;       // distance to the next spawn
+global g_kindle_next: i64 = 0;
+global g_hills: i64 = 0;
+global g_score: i64 = 0;
+global g_sacc: i64 = 0;
+global g_hi: i64 = 0;
+global g_newbest: bool = false;
+global g_shake: i64 = 0;
+global g_clouds: i64 = 0;
+global g_flash: i64 = 0;      // lightning frames left
+global g_hflash: i64 = 0;     // red flash frames left after a hit
+global g_land: i64 = 0;       // landing squash frames left
+global g_fx: i64 = 0;         // flare ring frames left
+global g_pop: i64 = 0;        // "+25" popup frames left
+global g_pop_v: i64 = 0;
+global g_pi: i64 = 0;         // next particle slot (a ring: the oldest spark is recycled)
+global g_bolt_next: i64 = 700;
+
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+// note sequences (Hz), -1 ends a jingle: START at 0, KINDLE at 5, BEST at 8
+const SEQ: i64[14] = [523, 659, 784, 1046, -1, 1046, 1568, -1, 784, 988, 1175, 1568, 2093, -1];
+
+global hz: Haz[8] = [
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }
+];
+global pt: Part[16] = [
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+global rain_x: i64[12] = [5, 19, 33, 47, 61, 75, 89, 103, 117, 131, 145, 159];
+global rain_y: i64[12] = [3, 71, 29, 103, 47, 11, 88, 59, 19, 97, 39, 77];
+
+// ------------------------------------------------------------ sprites
+fn load_sprites() {
+    sprite(r"""
+        ..a.....
+        ..a...a.
+        .ab...a.
+        .abb.ab.
+        .abcbab.
+        abccbcba
+        abcdccba
+        abcddcba
+        abdeedba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F3A);
+    sprite(r"""
+        ....a...
+        .a..a...
+        .a.ab...
+        .ab.bb..
+        .abcbba.
+        abcbccba
+        abccdcba
+        abcddcba
+        abdeedba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F3B);
+    sprite(r"""
+        ..a.....
+        .ab..a..
+        .abbab..
+        abccbba.
+        abcdcba.
+        abdedcba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F2A);
+    sprite(r"""
+        ....a...
+        .a..ab..
+        .abab...
+        .abcbba.
+        abccdcba
+        abdedcba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F2B);
+    sprite(r"""
+        ...a....
+        ..aba...
+        .abdcb..
+        .adeedb.
+        .abddba.
+        ..9889..
+    """, S_F1A);
+    sprite(r"""
+        ....a...
+        ...aba..
+        ..bcdba.
+        .adeedb.
+        .abddba.
+        ..9889..
+    """, S_F1B);
+    sprite(r"""
+        ....5...
+        ...5....
+        ....5...
+        ..8988..
+        .889a98.
+        ..8888..
+    """, S_COAL);
+    sprite(r"""
+        ..f..
+        .ff..
+        .f7f.
+        f77ff
+        f7fff
+        fffff
+        .fff.
+    """, S_DROP);
+    sprite(r"""
+        ....7....
+        ....76...
+        ...776...
+        ...766...
+        .7.766...
+        .76766.7.
+        .77665.6.
+        776665.66
+        7666556f6
+        766f55665
+        7666f5665
+        55555555f
+    """, S_SHARD);
+    sprite(r"""
+        ...7...
+        .7.6.7.
+        ..767..
+        7667667
+        ..767..
+        .7.6.7.
+        ...7...
+    """, S_FLAKE);
+    sprite(r"""
+        ...e...
+        ..dcd..
+        .dcecd.
+        edcecde
+        .dcecd.
+        ..dcd..
+        ...e...
+    """, S_KINDLE);
+    sprite(r"""
+        ................................
+        .........333....................
+        .......332223...................
+        ......32222223..................
+        .....3222222223.......333.......
+        ....322222222223.....32223......
+        ...322222222222233..32222233....
+        ..3222222222222222332222222233..
+        33222222222222222222222222222233
+        22222222222222222222222222222222
+    """, S_HILLS);
+    sprite(r"""
+        ..b..
+        .bcb.
+        bcdcb
+        bdedb
+        bddeb
+        .bbb.
+    """, S_ICON);
+}
+
+// ------------------------------------------------------------ sound
+fn play_seq(start: i64) { g_seq_i = start; g_seq_t = 0; music_duck(seq_ms(start)); }
+
+fn tick_seq() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let n: i64 = SEQ[g_seq_i];
+    if (n < 0) { g_seq_i = -1; return; }
+    voice(1, 9);
+    tone(n, n, 70);
+    g_seq_i += 1;
+    g_seq_t = 5;
+}
+
+// ------------------------------------------------------------ particles
+// Particles live in a ring: each new one takes the next slot, recycling the
+// oldest. (Scanning for a free slot cost far more than it was worth.)
+fn emit(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAXP;
+    pt[i].x = x; pt[i].y = y; pt[i].vx = vx; pt[i].vy = vy;
+    pt[i].life = life; pt[i].col = col;
+}
+
+fn burst(x: i64, y: i64, n: i64, col: i64, up: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        emit(x * FP, y * FP, rnd(384) - 192, -rnd(up) - 64, 10 + rnd(14), col);
+    }
+}
+
+fn update_parts() {
+    for (let mut i: i64 = 0; i < MAXP; i += 1) {
+        if (pt[i].life > 0) {
+            pt[i].x += pt[i].vx;
+            pt[i].y += pt[i].vy;
+            pt[i].life -= 1;
+        }
+    }
+}
+
+fn draw_parts() {
+    for (let mut i: i64 = 0; i < MAXP; i += 1) {
+        let life: i64 = pt[i].life;
+        if (life > 0) {
+            let mut c: i64 = pt[i].col;
+            if (c == GLOW) {
+                // a cooling spark walks down the fire ramp
+                if (life < 4) { c = EMBER; } else if (life < 8) { c = FLAME; } else if (life < 12) { c = AMBER; }
+            }
+            pset(pt[i].x / FP, pt[i].y / FP, c);
+        }
+    }
+}
+
+// ------------------------------------------------------------ scenery
+fn update_rain(wind: i64) {
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        rain_y[i] += 4;
+        rain_x[i] -= wind;
+        if (rain_y[i] > GY) { rain_y[i] -= GY + 8; rain_x[i] += 40 + rnd(24); }
+        if (rain_x[i] < -4) { rain_x[i] += 168; }
+        if (rain_x[i] > 168) { rain_x[i] -= 168; }
+    }
+}
+
+fn draw_clouds(c: i64) {
+    color(c);
+    let off: i64 = (g_clouds / FP) % 64;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let x: i64 = i * 64 - off;
+        circ(x + 10, 2, 9); circ(x + 26, 5, 10); circ(x + 44, 1, 8); circ(x + 56, 4, 7);
+        rect(x, 0, 64, 6);
+    }
+}
+
+fn update_sky() {
+    g_clouds += 40;
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_hflash > 0) { g_hflash -= 1; }
+    g_bolt_next -= 1;
+    if (g_bolt_next <= 0) {
+        g_flash = 5;
+        g_bolt_next = 600 + rnd(600);
+        voice(4, 11); tone(70, 40, 900);     // thunder
+        music_duck(900);
+    }
+}
+
+fn draw_world() {
+    let lit: bool = g_flash > 0 && g_flash != 3;
+    let mut sky: i64 = NIGHT;
+    if (lit) { sky = SLATE; } else if (g_hflash > 0 && !(g_mode == M_PLAY && g_paused)) { sky = CINDER; }   // hit: a brief red flash
+    cls(sky);
+    draw_clouds(lit ? MIST : DUSK);
+    // far hills, quarter speed
+    let off: i64 = (g_hills / FP) % 32;
+    for (let mut i: i64 = 0; i < 6; i += 1) { spr(S_HILLS, i * 32 - off, GY - 10, 0); }
+    // rain
+    color(STEEL);
+    for (let mut i: i64 = 0; i < 12; i += 1) { line(rain_x[i], rain_y[i], rain_x[i] + 1, rain_y[i] - 3); }
+    // ground
+    color(SLATE); rect(0, GY, 160, 24);
+    color(MIST); rect(0, GY, 160, 1);
+    let g: i64 = g_dist / FP;
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        pset(((i * 37 + 160) - (g % 160) + 160) % 160, GY + 3 + (i % 3) * 6, STEEL);
+        pset(((i * 23 + 80) - ((g / 2) % 160) + 160) % 160, GY + 14 + (i % 2) * 5, DUSK);
+    }
+}
+
+// ------------------------------------------------------------ player
+fn flame_h() -> i64 {
+    if (g_heat >= 3) { return 12; }
+    if (g_heat == 2) { return 9; }
+    return 6;
+}
+
+// Recolour the flame here. The sprites use FLAME, BLAZE, AMBER, GLOW and
+// SPARK; pal(from, to) swaps one colour for every sprite drawn after it.
+// Try (remove the //):   pal(BLAZE, TIDE); pal(AMBER, MIST); pal(GLOW, FROST);
+fn tint_flame() {
+    // pal(BLAZE, TIDE);
+}
+
+fn draw_player() {
+    // the flare ring: a quick expanding circle
+    if (g_fx > 0) {
+        color(g_fx > 3 ? GLOW : AMBER);
+        circb(PX + 4, g_py / FP - flame_h() / 2, 3 + (6 - g_fx) * 2);
+    }
+    if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }   // hit flicker
+    let fr: i64 = (frame() / 6) % 2;
+    let dip: i64 = g_land > 2 ? 2 : (g_land > 0 ? 1 : 0);  // squash on landing
+    let y: i64 = g_py / FP - flame_h() + dip;
+    let mut id: i64 = S_F1A;
+    if (g_heat >= 3) { id = S_F3A; } else if (g_heat == 2) { id = S_F2A; }
+    tint_flame();
+    spr(id + fr, PX, y, 0);
+    palreset();
+    if (dip > 0) {
+        // the squashed flame sinks into the ground line
+        color(SLATE); rect(PX - 1, GY, 10, dip);
+        color(MIST); rect(PX - 1, GY, 10, 1);
+    }
+}
+
+fn jump_pressed() -> bool { return btnp(BTN_A) || btnp(BTN_B) || btnp(UP); }
+fn jump_held() -> bool { return btn(BTN_A) || btn(BTN_B) || btn(UP); }
+
+fn update_player() {
+    if (g_ground) {
+        if (jump_pressed()) {
+            g_vy = -JUMP_V; g_ground = false; g_flared = false;
+            voice(0, 7); tone(330, 660, 90);
+        }
+    } else {
+        if (jump_pressed() && !g_flared) {
+            g_vy = -FLARE_V; g_flared = true; g_fx = 6;
+            burst(PX + 4, g_py / FP - 2, 8, GLOW, 256);
+            voice(2, 9); tone(520, 1040, 110);
+        }
+        let mut grav: i64 = 56;
+        if (g_vy < 0 && jump_held()) { grav = 33; }        // floaty while held
+        if (g_vy < -358 && !jump_held()) { g_vy = -358; }  // released early: short hop
+        if (btn(DOWN)) { grav = 120; }                      // drop fast
+        g_vy += grav;
+        g_py += g_vy;
+        if (g_py >= GY * FP) {
+            g_py = GY * FP; g_vy = 0; g_ground = true;
+            voice(4, 4); tone(180, 120, 30);
+            g_land = 5;
+            burst(PX + 4, GY - 1, 3, FOG, 128);
+        }
+    }
+    // trail of sparks
+    if (frame() % 3 == 0) {
+        emit((PX + 2 + rnd(4)) * FP, g_py - flame_h() * FP + FP * 2, -g_speed / 2 - rnd(128), -64 - rnd(160), 10 + rnd(8), GLOW);
+    }
+    if (g_inv > 0) { g_inv -= 1; }
+    if (g_land > 0) { g_land -= 1; }
+    if (g_fx > 0) { g_fx -= 1; }
+}
+
+// ------------------------------------------------------------ hazards
+fn free_slot() -> i64 {
+    for (let mut i: i64 = 0; i < MAXH; i += 1) { if (hz[i].kind == K_NONE) { return i; } }
+    return -1;
+}
+
+fn add_haz(kind: i64, x: i64, y: i64, w: i64) {
+    let i: i64 = free_slot();
+    if (i < 0) { return; }
+    hz[i].kind = kind; hz[i].x = x * FP; hz[i].y = y * FP; hz[i].vy = 0; hz[i].w = w; hz[i].t = 0;
+}
+
+fn tier() -> i64 {
+    let t: i64 = g_dist / (FP * 1400);
+    return t > 3 ? 3 : t;
+}
+
+fn spawn() {
+    let tr: i64 = tier();
+    let roll: i64 = rnd(10 + tr * 6);
+    if (roll < 5) {
+        add_haz(K_PUDDLE, 164, GY, 12 + rnd(8));
+    } else if (roll < 10) {
+        add_haz(K_SHARD, 164, GY - 12, 9);
+    } else if (roll < 13) {
+        add_haz(K_DROP, 120 + rnd(40) + (64 * (g_speed - SPEED_START)) / FP, -8, 5);   // lead the fall so it lands ahead of the flame
+    } else if (roll < 16) {
+        add_haz(K_PUDDLE, 164, GY, 10);
+        add_haz(K_PUDDLE, 196 + rnd(16), GY, 10);
+    } else if (roll < 19) {
+        add_haz(K_FLAKE, 164, 78 + rnd(26), 7);
+    } else {
+        add_haz(K_SHARD, 164, GY - 12, 9);
+        add_haz(K_DROP, 150 + rnd(20), -8, 5);
+    }
+    let gap: i64 = 70 + rnd(50) + (g_speed * 18) / FP;
+    g_next = gap * FP;
+}
+
+// hitbox of hazard i -> g_bx0..g_by1 (forgiving: a little inside the art)
+global g_bx0: i64 = 0;
+global g_by0: i64 = 0;
+global g_bx1: i64 = 0;
+global g_by1: i64 = 0;
+
+fn haz_box(i: i64) {
+    let x: i64 = hz[i].x / FP;
+    let y: i64 = hz[i].y / FP;
+    let k: i64 = hz[i].kind;
+    g_bx0 = x; g_by0 = y; g_bx1 = x; g_by1 = y;
+    if (k == K_PUDDLE) { g_bx0 = x + 2; g_bx1 = x + hz[i].w - 2; g_by0 = GY - 2; g_by1 = GY + 1; }
+    else if (k == K_SHARD) { g_bx0 = x + 2; g_bx1 = x + 7; g_by0 = y + 2; g_by1 = y + 12; }
+    else if (k == K_DROP) { g_bx0 = x + 1; g_bx1 = x + 4; g_by0 = y + 2; g_by1 = y + 7; }
+    else if (k == K_FLAKE) { g_bx0 = x + 1; g_bx1 = x + 6; g_by0 = y + 1; g_by1 = y + 6; }
+    else if (k == K_KINDLE) { g_bx0 = x - 2; g_bx1 = x + 9; g_by0 = y - 2; g_by1 = y + 9; }
+}
+
+fn haz_box_hit(i: i64, px0: i64, py0: i64, px1: i64, py1: i64) -> bool {
+    haz_box(i);
+    return px0 < g_bx1 && px1 > g_bx0 && py0 < g_by1 && py1 > g_by0;
+}
+
+// SELECT: outline every hitbox (drawn after the world, so it is visible)
+fn draw_debug() {
+    for (let mut i: i64 = 0; i < MAXH; i += 1) {
+        if (hz[i].kind != K_NONE) {
+            haz_box(i);
+            color(hz[i].kind == K_KINDLE ? AMBER : TIDE);
+            rectb(g_bx0, g_by0, g_bx1 - g_bx0, g_by1 - g_by0);
+        }
+    }
+    let top: i64 = g_py / FP - flame_h() + 2;
+    color(FROST);
+    rectb(PX + 1, top, 6, g_py / FP - top);
+}
+
+fn hurt() {
+    if (g_inv > 0) { return; }
+    g_heat -= 1;
+    g_shake = 8; g_hflash = 2;
+    burst(PX + 4, g_py / FP - 4, 6, MIST, 320);
+    burst(PX + 4, g_py / FP - 6, 4, FOG, 140);        // steam puff
+    voice(4, 10); tone(1800, 300, 260);
+    if (g_heat <= 0) {
+        g_heat = 0;
+        g_mode = M_OVER; g_t = 0; g_hflash = 4;
+        music_scene();
+        voice(0, 8); tone(392, 98, 600);
+        burst(PX + 4, g_py / FP - 3, 10, FOG, 200);
+        if (g_score > g_hi) { g_hi = g_score; g_newbest = true; save(0, g_hi); play_seq(8); }
+        return;
+    }
+    g_inv = 48;               // short grace period: a pile-up cannot kill you twice
+}
+
+fn update_hazards() {
+    let top: i64 = g_py / FP - flame_h() + 2;
+    let bot: i64 = g_py / FP;
+    for (let mut i: i64 = 0; i < MAXH; i += 1) {
+        let k: i64 = hz[i].kind;
+        if (k != K_NONE) {
+            hz[i].x -= g_speed;
+            hz[i].t += 1;
+            if (k == K_DROP) {
+                hz[i].vy += 10;
+                hz[i].y += hz[i].vy + 160;
+                if (hz[i].y >= (GY - 7) * FP) {
+                    // splash: the drop becomes a little puddle
+                    burst(hz[i].x / FP + 2, GY - 1, 5, TIDE, 300);
+                    hz[i].kind = K_PUDDLE; hz[i].y = GY * FP; hz[i].w = 8;
+                    voice(4, 3); tone(900, 500, 40);
+                }
+            } else if (k == K_FLAKE) {
+                hz[i].x -= 96;
+                let ph: i64 = hz[i].t % 64;
+                let bob: i64 = ph < 32 ? ph : 64 - ph;
+                hz[i].y += (bob - 16) * 3;
+            } else if (k == K_KINDLE) {
+                hz[i].y += ((hz[i].t / 8) % 2 == 0) ? 24 : -24;
+            }
+            if (hz[i].x < -32 * FP) { hz[i].kind = K_NONE; }
+            else if (g_mode == M_PLAY && haz_box_hit(i, PX + 1, top, PX + 7, bot)) {
+                if (hz[i].kind == K_KINDLE) {
+                    hz[i].kind = K_NONE;
+                    g_pop_v = 25 * g_heat; g_pop = 45;
+                    g_score += g_pop_v;
+                    if (g_heat < 3) { g_heat += 1; }
+                    burst(PX + 4, top, 8, GLOW, 384);
+                    play_seq(5);
+                } else {
+                    hurt();
+                }
+            }
+        }
+    }
+}
+
+fn draw_hazards() {
+    for (let mut i: i64 = 0; i < MAXH; i += 1) {
+        let k: i64 = hz[i].kind;
+        let x: i64 = hz[i].x / FP;
+        let y: i64 = hz[i].y / FP;
+        if (k == K_PUDDLE) {
+            let w: i64 = hz[i].w;
+            color(TIDE); rect(x + 1, GY, w - 2, 3); rect(x, GY, w, 1);
+            color(STEEL); rect(x + 2, GY + 3, w - 4, 1);
+            color(FROST); pset(x + 2 + (hz[i].t / 4) % (w - 4), GY, FROST);
+            if ((hz[i].t / 6) % 4 == 0) { pset(x + w / 2, GY + 1, MIST); }
+        } else if (k == K_SHARD) {
+            spr(S_SHARD, x, y, 0);
+        } else if (k == K_DROP) {
+            spr(S_DROP, x, y, 0);
+            // landing warning: a blinking ripple where it will hit
+            if (hz[i].t % 8 < 5) {
+                let lx: i64 = x - ((64 - hz[i].t) * g_speed) / FP;
+                color(FOG); rect(lx, GY - 1, 5, 1);
+            }
+        } else if (k == K_FLAKE) {
+            spr(S_FLAKE, x, y, ((hz[i].t / 12) % 2 == 0) ? 0 : 1);
+        } else if (k == K_KINDLE) {
+            spr(S_KINDLE, x, y, 0);
+        }
+    }
+}
+
+// ------------------------------------------------------------ hud
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = v;
+    while (r >= 10) { r = r / 10; n += 1; }
+    return n;
+}
+
+// Top-left: flame icon + score, heat pips below. Top-right: BEST.
+fn draw_hud() {
+    spr(S_ICON, 2, 2, 0);
+    color(VOID); cursor(10, 4); num(g_score);
+    color(FROST); cursor(9, 3); num(g_score);
+    color(VOID); cursor(160 - (19 + 4 * digits(g_hi)), 4); text("BEST "); num(g_hi);
+    color(FOG); cursor(159 - (19 + 4 * digits(g_hi)), 3); text("BEST "); num(g_hi);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(i < g_heat ? AMBER : DUSK);
+        rect(2 + i * 5, 11, 3, 4);
+        if (i < g_heat) { pset(3 + i * 5, 10, GLOW); }
+    }
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) { color(shadow); cursor(x + 1, y + 1); text(s); }
+    color(col); cursor(x, y); text(s);
+}
+
+// "LABEL 123", centred (the label ends with a space)
+fn center_num(s: u8[], v: i64, y: i64, col: i64) {
+    let x: i64 = (160 - (textw(s) + 4 * digits(v))) / 2;
+    color(col); cursor(x, y); text(s); num(v);
+}
+
+// ------------------------------------------------------------ game flow
+fn reset_run() {
+    for (let mut i: i64 = 0; i < MAXH; i += 1) { hz[i].kind = K_NONE; }
+    g_py = GY * FP; g_vy = 0; g_ground = true; g_flared = false;
+    g_heat = START_HEAT; g_inv = 0; g_land = 0; g_fx = 0; g_pop = 0;
+    g_speed = SPEED_START; g_dist = 0; g_next = 140 * FP; g_kindle_next = 600 * FP;
+    g_score = 0; g_sacc = 0; g_newbest = false; g_shake = 0;
+}
+
+fn update_play() {
+    g_dist += g_speed;
+    g_hills += g_speed / 4;
+    if (g_t % RAMP_EVERY == 0 && g_speed < SPEED_CAP) { g_speed += 1; }
+    if (g_speed > SPEED_CAP) { g_speed = SPEED_CAP; }     // lowering the cap takes effect at once
+    if (g_pop > 0) { g_pop -= 1; }
+    g_sacc += g_speed;
+    while (g_sacc >= 4 * FP) {
+        g_sacc -= 4 * FP;
+        let before: i64 = g_score / 500;
+        g_score += g_heat;
+        if (g_score / 500 != before) { voice(1, 6); tone(1568, 1568, 40); }
+    }
+    g_next -= g_speed;
+    if (g_next <= 0) { spawn(); }
+    g_kindle_next -= g_speed;
+    if (g_kindle_next <= 0) {
+        add_haz(K_KINDLE, 164, 80 + rnd(22), 5);
+        g_kindle_next = (900 + rnd(500)) * FP;
+    }
+    update_player();
+    update_hazards();
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// C ionian, 129 bpm, 8 bars, lead square vol 6. Call tune_title(); to play it.
+fn tune_title() {
+    music(r"""tune title tps 7 key C mode major lead square 6
+lead   4.344.5.7.997.4.|4.4.457.8.8.656.|5.455.6.7.997.5.|3.2.000.0.1.000.|4.344.5.7.997.4.|5.5.568.a.a.767.|4.344.5.6.886.4.|4.5.768.7.8.977.
+bass   r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.62
+chords 04530340
+    """);
+}
+// @tune title end
+
+// @tune play begin  gen=1 mood=tense seed=1 rolls=0.0.0.0.0
+// E phrygian, 129 bpm, 4 bars, lead saw vol 5. Call tune_play(); to play it.
+fn tune_play() {
+    music(r"""tune play tps 7 key E mode phrygian lead saw 5
+lead   4.3...4.7..7....|5...5.7.7...5.5.|6.5...6.8..8....|4...4.2.1...1.0.
+bass   r.r.r.r.r.r.o.r.|r.r.r.r.r.r.o.r.|r.r.r.r.r.r.o.r.|r.r.r.r.r.r.f.t.
+arp    -...............|-...............|-...............|-...............
+drums  5..524141.4.6.4.|5..534141.4.6.4.|5..524141.4.6.4.|5..534141.4.6.62
+chords 0564
+    """);
+}
+// @tune play end
+
+// music: which tune belongs to the mode (called where the mode changes, and from @on_reload)
+fn music_scene() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_play(); }
+    else { music_stop(); }
+}
+
+// the length in ms of the jingle that starts at SEQ[i] (6 ticks per note)
+fn seq_ms(i: i64) -> i64 {
+    let mut n: i64 = 0;
+    while (SEQ[i + n] >= 0) { n += 1; }
+    return n * 100;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    g_hi = load(0);
+    reset_run();
+    g_mode = M_TITLE;
+    music_scene();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();          // pick up edited pixel art without a reset
+    music_scene();
+}
+
+@on_tick
+fn tick() {
+    if (btnp(SELECT)) { g_debug = !g_debug; }
+    tick_seq();
+    if (!(g_mode == M_PLAY && g_paused)) { update_sky(); }
+    g_t += 1;
+
+    if (g_mode == M_TITLE) {
+        g_hills += 96; g_dist += 128;
+        update_rain(1);
+        update_parts();
+        draw_world();
+        let fr: i64 = (g_t / 8) % 2;
+        tint_flame();
+        spr(S_F3A + fr, 72, 58, 4);
+        palreset();
+        if (g_t % 4 == 0) { emit((76 + rnd(8)) * FP, 60 * FP, rnd(64) - 32, -96 - rnd(96), 16 + rnd(10), GLOW); }
+        draw_parts();
+        textscale(2);
+        center_text("LAST EMBER", 26, AMBER, EMBER);
+        textscale(1);
+        if ((g_t / 20) % 2 == 0) { center_text("PRESS A", 92, FROST, -1); }
+        center_num("BEST ", g_hi, 102, FOG);
+        center_text("A/B/UP JUMP, AGAIN TO FLARE", 127, MIST, -1);
+        center_text("DOWN DROP   START PAUSE", 135, MIST, -1);
+        if (btnp(BTN_A) || btnp(START)) {
+            reset_run();
+            g_mode = M_PLAY; g_t = 0;
+            music_scene();
+            play_seq(0);
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
+            voice(1, 6); tone(880, 440, 60);
+        }
+        if (!g_paused) {
+            update_play();
+            update_rain(1 + g_speed / 256);
+            update_parts();
+        }
+    } else {
+        // M_OVER: the world stops, smoke rises
+        update_rain(1);
+        update_parts();
+        if (g_t % 6 == 0 && g_t < 120) { emit((PX + 3 + rnd(3)) * FP, (GY - 5) * FP, rnd(64) - 32, -80 - rnd(60), 30, FOG); }
+    }
+
+    let frozen: bool = g_mode == M_PLAY && g_paused;
+    let sx: i64 = (g_shake > 0 && !frozen) ? rnd(3) - 1 : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+    camera(sx, 0);
+    draw_world();
+    draw_hazards();
+    if (g_mode == M_PLAY) { draw_player(); } else { spr(S_COAL, PX, GY - 6, 0); }
+    draw_parts();
+    if (g_mode == M_PLAY && g_pop > 0) {
+        color(g_pop % 8 < 4 ? GLOW : AMBER);
+        cursor(PX + 10, g_py / FP - 18 - (45 - g_pop) / 4);
+        text("+"); num(g_pop_v);
+    }
+    if (g_debug) { draw_debug(); }
+    camera(0, 0);
+    draw_hud();
+
+    if (g_mode == M_PLAY && g_paused) {
+        textscale(2); center_text("PAUSED", 56, FROST, VOID); textscale(1);
+    }
+    if (g_mode == M_OVER) {
+        color(VOID); rect(22, 34, 116, 64);
+        color(STEEL); rectb(22, 34, 116, 64);
+        textscale(2); center_text("SNUFFED OUT", 40, FLAME, CINDER); textscale(1);
+        center_num("SCORE ", g_score, 58, MIST);
+        center_num("BEST ", g_hi, 66, FOG);
+        if (g_newbest && (g_t / 10) % 2 == 0) { center_text("NEW BEST!", 76, GLOW, -1); }
+        if (g_t > 40) {
+            if ((g_t / 20) % 2 == 0) { center_text("A: RELIGHT", 87, FROST, -1); }
+            if (btnp(BTN_A) || btnp(START)) {
+                reset_run();
+                g_mode = M_PLAY; g_t = 0;
+                music_scene();
+                play_seq(0);
+            }
+        }
+    }
+}
