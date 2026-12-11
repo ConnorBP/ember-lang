@@ -127,5 +127,34 @@ eq(P.keyboardInset({ offsetTop: 0, height: 667 - T.KEYBOARD_MIN + 1, scale: 1 },
 eq(P.keyboardInset({ offsetTop: 100, height: 333.5, scale: 2 }, 667), null, 'a pinch zoom is not a keyboard');
 eq(P.keyboardInset(null, 667), null, 'no visualViewport');
 
+console.log('-- the height the page can use');
+eq(P.usableHeight(664, { offsetTop: 0, height: 664, scale: 1 }), 664, 'the two agree');
+eq(P.usableHeight(664, null), 664, 'no visualViewport');
+eq(P.usableHeight(664, { offsetTop: 0, height: 580, scale: 1 }), 580, 'iOS 26: innerHeight reaches under the open floating toolbar, the visual viewport stops above it');
+eq(P.usableHeight(664, { offsetTop: 0, height: 664 - T.VIEWPORT_NOISE, scale: 1 }), 664, 'a few px of slack is not a lost strip');
+eq(P.usableHeight(664, { offsetTop: 0, height: 664 - T.VIEWPORT_NOISE - 1, scale: 1 }), 660, 'one px past the slack is');
+eq(P.usableHeight(664, { offsetTop: 40, height: 624, scale: 1 }), 664, 'a page the browser panned down: the bottom edge is still the layout viewport');
+eq(P.usableHeight(664, { offsetTop: 50, height: 664, scale: 1 }), 664, 'an offsetTop left behind with the full height never exceeds innerHeight');
+eq(P.usableHeight(664, { offsetTop: 0, height: 664 - T.KEYBOARD_MIN, scale: 1 }), 664, 'under a keyboard innerHeight stands');
+eq(P.usableHeight(664, { offsetTop: 0, height: 300, scale: 2 }), 664, 'under a pinch zoom innerHeight stands');
+eq(P.landscapeInsets({ t: 20, r: 47, b: 21, l: 0 }, 844, 390), { t: 0, r: 47, b: 21, l: 0 }, 'a top inset in landscape (iOS 26.1) is dropped, the side and bottom insets stay');
+eq(P.landscapeInsets({ t: 59, r: 0, b: 34, l: 0 }, 390, 844), { t: 59, r: 0, b: 34, l: 0 }, 'a portrait top inset stays');
+const topped = P.layout(844, 390, { t: 0, r: 0, b: 21, l: 47 }, ''), bogus = P.layout(844, 390, P.landscapeInsets({ t: 20, r: 0, b: 21, l: 47 }, 844, 390), '');
+eq(bogus, topped, 'the bogus landscape top inset leaves the layout as it was');
+
+console.log('-- the home indicator in landscape');
+let reach = 0, sides = 0;
+for (let w = 568; w <= 932; w += 4) {
+  for (let h = 300; h <= 430; h += 5) {
+    const ins = { t: 0, r: 47, b: 21, l: 47 }, L = P.layout(w, h, ins, '');
+    if (L.place !== 'side') continue;
+    sides++;
+    const areaH = h - ins.b, shellH = L.sw * T.SHELL_RATIO, top = (areaH - shellH) / 2;
+    if (top + T.SELECT_BOTTOM * shellH + T.SELECT_TAP_REACH > areaH + 1e-6) reach++;
+  }
+}
+check(sides > 0 && reach === 0, 'with a home indicator inset SELECT\'s tap zone ends above it at every landscape size (' + sides + ' sizes, ' + reach + ' reach into it)');
+eq(P.layout(844, 390, { t: 0, r: 0, b: 0, l: 0 }, '').sw, P.layout(844, 390, null, '').sw, 'no bottom inset: the landscape shell keeps the size it had');
+
 if (failures) { console.log('phone_shell_test: FAILED ' + failures + ' of ' + checks); process.exit(1); }
 console.log('phone_shell_test: PASS (' + checks + ' checks)');

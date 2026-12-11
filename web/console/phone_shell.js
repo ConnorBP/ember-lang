@@ -19,7 +19,9 @@
     FAB_MARGIN: 12,
     FAB_GAP: 8,
     FAB_SIDE: 128,                // free width beside the shell that fits the floating button (landscape)
-    KEYBOARD_MIN: 120             // a visual viewport this much shorter than the layout viewport (unzoomed) is a soft keyboard
+    TIGHT_VISIBLE: 300,           // a visual viewport shorter than this (a keyboard up) leaves the editor too little room for the file tabs and the status line
+    KEYBOARD_MIN: 120,            // a visual viewport this much shorter than the layout viewport (unzoomed) is a soft keyboard
+    VIEWPORT_NOISE: 3             // a visual viewport this much shorter or less is rounding or a few px of slack (WebKit 300523), not a lost strip of the screen
   };
   T.FAB_BAND = T.FAB_H + T.FAB_MARGIN + T.FAB_GAP;
 
@@ -31,6 +33,11 @@
 
   function fit(areaW, areaH) {
     return Math.max(0, Math.min(areaW - 2 * T.SHELL_MARGIN, (areaH - 2 * T.SHELL_MARGIN) / T.SHELL_RATIO));
+  }
+
+  // Centred in availH, the shell's lowest tap zone (SELECT's) must not reach into the home indicator under it: a width for which it ends inside the area.
+  function fitClearOfIndicator(areaH) {
+    return Math.max(0, (areaH / 2 - T.SELECT_TAP_REACH) / (T.SELECT_BOTTOM - 0.5) / T.SHELL_RATIO);
   }
 
   // w x h: the layout viewport; ins: safe-area insets; prev: the chrome shown now (gives the bar its hysteresis).
@@ -54,7 +61,7 @@
         return { chrome: 'bar', sw: swTop, gap: areaH - top - selectBottom, top: top, barH: T.BAR_H, padBottom: 0, place: 'above-top' };
       }
     }
-    const swSide = fit(availW, availH);
+    const swSide = Math.min(fit(availW, availH), ins.b > 0 ? fitClearOfIndicator(availH) : Infinity);
     if ((availW - swSide) / 2 >= T.FAB_SIDE) return { chrome: 'float', sw: swSide, gap: 0, barH: 0, padBottom: 0, place: 'side' };
     return { chrome: 'float', sw: fit(availW, availH - T.FAB_BAND), gap: 0, barH: 0, padBottom: T.FAB_BAND, place: 'below' };
   }
@@ -68,7 +75,23 @@
     return { top: top, bottom: Math.max(0, Math.round(innerH - top - vv.height)) };
   }
 
-  EP.Phone = { T: T, appMode: appMode, layout: layout, keyboardInset: keyboardInset, create: create };
+  // The height the page can use. iOS 26 reports an innerHeight that includes the strip under the open floating toolbar while the visual viewport stops above it,
+  // and 100dvh can stay taller than the screen after a toolbar collapses; the visual viewport's bottom edge is the safer figure. Under a keyboard or a pinch zoom
+  // the visual viewport says nothing about the page, so innerH stands.
+  function usableHeight(innerH, vv) {
+    if (!vv) return innerH;
+    const scale = vv.scale || 1;
+    if (Math.abs(scale - 1) > 0.01 || innerH - vv.height >= T.KEYBOARD_MIN) return innerH;
+    const bottom = Math.floor(vv.height + Math.max(0, vv.offsetTop || 0));
+    return bottom > 0 && innerH - bottom > T.VIEWPORT_NOISE ? bottom : innerH;
+  }
+
+  // A landscape iPhone has its notch or island at a side and nothing at the top, but iOS 26.1 reported a 20 pt top inset there: it must not push the console down.
+  function landscapeInsets(ins, w, h) {
+    return w > h && ins.t ? { t: 0, r: ins.r, b: ins.b, l: ins.l } : ins;
+  }
+
+  EP.Phone = { T: T, appMode: appMode, layout: layout, keyboardInset: keyboardInset, usableHeight: usableHeight, landscapeInsets: landscapeInsets, create: create };
 
   const SVGNS = 'http://www.w3.org/2000/svg';
   const ICONS = {
@@ -96,7 +119,7 @@
     let lastStatus = { errors: 0, label: '' };
     let shownFile = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
-    let ui = {}, viewportFrame = 0, keyboardKey = '';
+    let ui = {}, viewportFrame = 0, keyboardKey = '', layoutKey = '';
 
     function make(tag, cls, parent, text) {
       const e = doc.createElement(tag);
@@ -141,29 +164,31 @@
     }
 
     // ---- safe area and layout ----
-    function insets() {
+    function pageHeight() { return usableHeight(window.innerHeight, window.visualViewport); }
+    function insets(w, h) {
       if (!ui.probe) return NO_INSETS;
       const cs = getComputedStyle(ui.probe);
-      return { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+      return landscapeInsets({ t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 }, w, h);
     }
     function px(name, v) { root.style.setProperty(name, (Math.round(v * 100) / 100) + 'px'); }
-    function applySize(L, ins) {
+    function applyInsets(ins) { px('--ph-t', ins.t); px('--ph-r', ins.r); px('--ph-b', ins.b); px('--ph-l', ins.l); }
+    function applySize(L, ins, h) {
+      px('--ph-h', h); px('--ph-vh', window.innerHeight);
       px('--ph-sw', L.sw); px('--ph-margin', T.SHELL_MARGIN); px('--ph-top', L.top == null ? T.SHELL_MARGIN : L.top); px('--ph-pad-bottom', L.padBottom + (L.chrome === 'float' ? ins.b : 0));
-      px('--ph-t', ins.t); px('--ph-r', ins.r); px('--ph-b', ins.b); px('--ph-l', ins.l);
+      applyInsets(ins);
       root.setAttribute('data-ph-place', L.place);
     }
-    function applyLayout() {
-      const w = window.innerWidth, h = window.innerHeight, ins = insets();
+    function applyLayout(w, h, ins, key) {
       const L = layout(w, h, ins, chrome);
       if (L.chrome !== chrome && isMenu(topSheet())) {   // the menu's controls live in the chrome: they stay put until the menu closes
-        pending = true;
-        applySize(L, ins);                               // the console under the scrim takes the new size; a bar that no longer fits is hidden
+        pending = true; lastW = -1;                         // the width the keyboard hold compares against is no longer the layout's
+        applySize(L, ins, h);                               // the console under the scrim takes the new size; a bar that no longer fits is hidden
         root.toggleAttribute('data-ph-bar-gone', chrome === 'bar');
         return;
       }
-      lastLayout = L; lastW = w; pending = false;
+      lastLayout = L; lastW = w; pending = false; layoutKey = key;
       px('--ph-bar', L.barH);
-      applySize(L, ins);
+      applySize(L, ins, h);
       root.removeAttribute('data-ph-bar-gone');
       if (L.chrome !== chrome) {
         chrome = L.chrome;
@@ -177,12 +202,16 @@
       return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|number|url|email)$/.test(a.type)));
     }
     function evaluate() {
-      const w = window.innerWidth, h = window.innerHeight;
+      const w = window.innerWidth, h = pageHeight();
       const want = appMode(w, h, mqCoarse.matches);
       if (want && !active) enter(); else if (!want && active) leave();
       if (!active) return;
-      if (w === lastW && (stack.indexOf('code') >= 0 || typing())) { pending = true; return; }   // the keyboard resizes the viewport: keep the layout until it is gone
-      applyLayout();
+      px('--ph-h', h);                                  // the page follows the viewport even while the layout waits for the keyboard
+      const ins = insets(w, h);
+      if (w === lastW && (stack.indexOf('code') >= 0 || typing())) { pending = true; applyInsets(ins); return; }   // the keyboard resizes the viewport: keep the layout until it is gone (a turn or a toolbar can still move the insets)
+      const key = [w, h, ins.t, ins.r, ins.b, ins.l].join(',');
+      if (key === layoutKey && !pending) return;
+      applyLayout(w, h, ins, key);
     }
 
     // ---- building ----
@@ -443,16 +472,39 @@
 
     // ---- the soft keyboard: sheets follow the visual viewport ----
     function fitKeyboard() {
-      viewportFrame = 0;
       if (!active) return;
       const k = keyboardInset(window.visualViewport, window.innerHeight);
-      if (k) { px('--ph-kb-t', k.top); px('--ph-kb-b', k.bottom); } else { root.style.removeProperty('--ph-kb-t'); root.style.removeProperty('--ph-kb-b'); }
+      const under = window.innerHeight - pageHeight();    // the strip of the layout viewport that lies under the browser's own toolbar: the sheets stop above it as above a keyboard
+      if (k) { px('--ph-kb-t', k.top); px('--ph-kb-b', k.bottom); }
+      else { root.style.removeProperty('--ph-kb-t'); if (under > 0) px('--ph-kb-b', under); else root.style.removeProperty('--ph-kb-b'); }
       root.toggleAttribute('data-ph-kb', !!k);
-      const key = (k ? k.top + ',' + k.bottom : '') + '/' + window.innerHeight;
-      if (key !== keyboardKey && opts.revealCaret && topSheet() === 'code' && typing()) opts.revealCaret();
+      root.toggleAttribute('data-ph-tight', !!k && window.innerHeight - k.top - k.bottom < T.TIGHT_VISIBLE);
+      const key = (k ? k.top + ',' + k.bottom : under) + '/' + window.innerHeight;
+      if (key !== keyboardKey && typing()) { if (topSheet() === 'code') { if (opts.revealCaret) opts.revealCaret(); } else revealField(); }
       keyboardKey = key;
     }
-    function scheduleKeyboardFit() { if (!viewportFrame) viewportFrame = requestAnimationFrame(fitKeyboard); }
+    // a field inside a panel or menu sheet, lower than the keyboard's top edge: the sheet's own scroller brings it up (the page itself is never scrolled)
+    function revealField() {
+      requestAnimationFrame(function () {
+        const field = doc.activeElement, box = field && typing() && field.closest('.ph-pbody, .ph-mbody');
+        if (!box) return;
+        const f = field.getBoundingClientRect(), b = box.getBoundingClientRect();
+        if (f.bottom > b.bottom - 8) box.scrollTop += f.bottom - b.bottom + 8;
+        else if (f.top < b.top) box.scrollTop -= b.top - f.top + 8;
+      });
+    }
+    function measure() { evaluate(); fitKeyboard(); }
+    function scheduleMeasure() { if (!viewportFrame) viewportFrame = requestAnimationFrame(function () { viewportFrame = 0; measure(); }); }
+    // iOS pans the page to show a focused field and has been seen leaving the visual viewport offset after the keyboard closes: back to the top, and measure again once the keyboard has gone
+    function onFocusOut() {
+      if (!active) return;
+      setTimeout(function () {
+        if (!active || typing()) return;
+        if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+        scheduleMeasure();
+      }, 50);
+      setTimeout(scheduleMeasure, 450);
+    }
 
     // ---- state shown on the chrome ----
     function syncLed() { const c = $('led').className; ui.menuLed.className = c; ui.edLed.className = c; }
@@ -483,18 +535,18 @@
       root.classList.add('ph');
       if (opts.onMode) opts.onMode(true, ui.filesHost);
       fitKeyboard();
-      chrome = ''; placeControls();
+      chrome = ''; layoutKey = ''; placeControls();
       render();
       if (doc.querySelector('.ide-spr:not([hidden])')) open('code');
     }
     function leave() {
       closeAll();
       stack = [];
-      active = false; chrome = ''; lastLayout = null;
+      active = false; chrome = ''; layoutKey = ''; lastLayout = null;
       root.classList.remove('ph', 'ph-bar', 'ph-float', 'ph-sheet-open');
-      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb');
+      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb'); root.removeAttribute('data-ph-tight');
       keyboardKey = '';
-      ['--ph-kb-t', '--ph-kb-b', '--ph-sw', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
+      ['--ph-kb-t', '--ph-kb-b', '--ph-h', '--ph-vh', '--ph-sw', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = false; n.classList.remove('ph-open'); });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
       Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
@@ -508,7 +560,10 @@
     }
     window.addEventListener('resize', evaluate);
     window.addEventListener('orientationchange', evaluate);
-    if (window.visualViewport) { window.visualViewport.addEventListener('resize', scheduleKeyboardFit); window.visualViewport.addEventListener('scroll', scheduleKeyboardFit); }
+    if (window.visualViewport) { window.visualViewport.addEventListener('resize', scheduleMeasure); window.visualViewport.addEventListener('scroll', scheduleMeasure); }
+    window.addEventListener('pageshow', scheduleMeasure);
+    doc.addEventListener('focusout', onFocusOut);
+    doc.addEventListener('focusin', function () { if (active && root.hasAttribute('data-ph-kb') && topSheet() !== 'code') revealField(); });
     const mqNarrow = window.matchMedia('(max-width: ' + T.PORTRAIT_MAX_W + 'px)');
     [mqNarrow, mqCoarse].forEach(function (m) { if (m.addEventListener) m.addEventListener('change', evaluate); });
     evaluate();

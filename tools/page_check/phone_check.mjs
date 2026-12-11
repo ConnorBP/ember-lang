@@ -1,6 +1,7 @@
 // node phone_check.mjs : drives the REAL console page (web/console/index.html) in chrome-headless-shell over CDP with a phone
 // emulated (mobile, touch, coarse pointer) and checks the phone shell (web/console/phone_shell.js, plan_RETRO_CONSOLE 4.B.3).
 //   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9853 DBG=9855] [BASE=/path/to/a/tree/before/the/shell] node tools/page_check/phone_check.mjs [repo_root]
+// ONLY=<regex> runs just the sections whose names match (each still boots its page).
 // It serves the repo on PORT (and BASE, when given, under /__base/) and prints one line per check (ok / FAIL); exit 1 on a failure.
 // Screenshots go to OUT/shots. Sections:
 //   modes     the app-mode class and the chrome (bar or float) at 360x560, 375x548, 360x640, 375x667, 390x664, 393x740, 412x780, 390x844, 393x852, 412x915, 430x932, 844x390, 667x375
@@ -15,6 +16,11 @@
 //   history   back closes a sheet, Esc closes it and focus returns to the shell, inner layers (the Screen row) go first
 //   links     a log link opens the editor on its line
 //   resize    a sheet stays open across a rotation; leaving app mode puts every control back
+//   ios       an iPhone user agent at DPR 3 with the safe-area insets emulated (Emulation.setSafeAreaInsetsOverride): portrait with the toolbar collapsed or
+//             standalone and expanded, landscape with the island left, right and both; every visible control and text inside the insets in the console and each
+//             sheet, the eased top offset, the bar colour on html and body, fields of at least 16 px, a visual viewport shorter than innerHeight (the iOS 26
+//             toolbar), the two-file strip, the Files list and the Log link with the keyboard up
+//             and, new inset values while a sheet is open and the soft keyboard against fields low in a sheet (the rename field, the Saves text)
 //   desktop   1280x900, 980x800 and 700x900 are pixel-identical to BASE (the game screen, the readout and animations are hidden in both)
 // Never the user's browser, never ports 8765-8768.
 import http from 'node:http';
@@ -70,6 +76,53 @@ const VV_STUB = `(function () { const real = window.visualViewport; if (!real) r
     addEventListener: function (t, f, o) { ls.push([t, f]); real.addEventListener(t, f, o); }, removeEventListener: function (t, f, o) { real.removeEventListener(t, f, o); } };
   window.__vvFire = function () { ['resize', 'scroll'].forEach(function (t) { ls.filter(function (x) { return x[0] === t; }).forEach(function (x) { x[1].call(fake, new Event(t)); }); }); };
   Object.defineProperty(window, 'visualViewport', { configurable: true, get: function () { return fake; } }); })();`;
+
+// every visible, live control and text on the page, clipped to the scroll containers around it, against the safe rectangle { l, t, r, b } (px from each edge)
+const WALK = `(function (lim) {
+  const W = innerWidth, H = innerHeight, bad = [], seen = [];
+  const INTERACTIVE = 'button, a[href], input, select, textarea, summary, [role=button], [tabindex]:not([tabindex="-1"])';
+  const SKIP = '.ph-probe, .sr, .ph-scrim, canvas, .led';
+  const clip = function (r, el) {
+    let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom, scrolls = false;
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const b = n.getBoundingClientRect();
+        if (cs.overflowX !== 'visible') { x0 = Math.max(x0, b.left); x1 = Math.min(x1, b.right); }
+        if (cs.overflowY !== 'visible') { y0 = Math.max(y0, b.top); y1 = Math.min(y1, b.bottom); }
+        if (/auto|scroll/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1 && parseFloat(cs.paddingBottom) >= lim.b - 0.5 && b.bottom > H - lim.b) scrolls = true;   // content that scrolls up clear of the home indicator
+      }
+    }
+    return x1 - x0 > 0.5 && y1 - y0 > 0.5 ? { x0: x0, y0: y0, x1: x1, y1: y1, scrolls: scrolls } : null;
+  };
+  const live = function (el) {
+    if (!el.getClientRects().length || el.closest(SKIP) || el.closest('[inert]')) return false;
+    return getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
+  };
+  const add = function (what, el, r, grow) {
+    const c = clip(r, el);
+    if (!c) return;
+    const g = grow || { x: 0, y: 0 };
+    seen.push(what);
+    if (c.x0 - g.x < lim.l - 0.5 || c.x1 + g.x > W - lim.r + 0.5 || c.y0 < lim.t - 0.5 || (!c.scrolls && c.y1 + g.y > H - lim.b + 0.5))
+      bad.push(what + ' [' + Math.round(c.x0) + ',' + Math.round(c.y0) + ',' + Math.round(c.x1) + ',' + Math.round(c.y1) + ']');
+  };
+  const name = function (el) { return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && el.className.baseVal === undefined && el.className ? '.' + String(el.className).split(' ')[0] : ''); };
+  document.querySelectorAll(INTERACTIVE).forEach(function (el) {
+    if (el.type === 'file' || !live(el)) return;
+    const pill = el.id === 'btnStart' || el.id === 'btnSelect';
+    add(name(el), el, el.getBoundingClientRect(), pill ? { x: 6, y: 16 } : null);
+  });
+  const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+    if (!n.nodeValue.trim() || !n.parentElement || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(n.parentElement.tagName) || !live(n.parentElement)) continue;
+    range.selectNodeContents(n);
+    const rs = range.getClientRects();
+    for (let i = 0; i < rs.length; i++) add('text "' + n.nodeValue.trim().slice(0, 18) + '" in ' + name(n.parentElement), n.parentElement, rs[i]);
+  }
+  return { bad: bad.slice(0, 6), n: seen.length };
+})`;
 const STUB = `(function () { window.__copied = null;
   try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function (t) { window.__copied = String(t); return Promise.resolve(); } } }); } catch (e) { /* keep the real one */ } })();`;
 
@@ -119,7 +172,7 @@ async function main() {
   const closeAll = async () => { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 3000); await sleep(300); await still(); };
   const openSheet = async (name) => { await ev(`EP.App.phone.open(${JSON.stringify(name)})`); await sleep(350); await still(); };
   const frame = () => ev('EP.App.M._ec_stat(0)');
-  const sect = async (name, fn) => { try { await fn(); } catch (e) { const msg = String(e && e.message), why = msg.match(/"description":"([^"]*)"/); check(false, name + ' threw ' + (why ? why[1] : msg).slice(0, 240)); } };
+  const sect = async (name, fn) => { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; try { await fn(); } catch (e) { const msg = String(e && e.message), why = msg.match(/"description":"([^"]*)"/); check(false, name + ' threw ' + (why ? why[1] : msg).slice(0, 240)); } };
   const vis = (sel) => evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); let n = e, hid = false; while (n && n !== document.body) { if (getComputedStyle(n).visibility === 'hidden' || getComputedStyle(n).display === 'none') hid = true; n = n.parentElement; } return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, hid: hid, inView: r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5, inert: !!e.closest('[inert]') }; })()`);
 
   try {
@@ -476,12 +529,34 @@ async function main() {
         await ev(`(function () { const ta = EP.App.editor().textarea; const at = ta.value.indexOf('// line 140'); ta.setSelectionRange(at, at); })()`); await sleep(200);
         await g.send('Input.insertText', { text: 'y' }); await sleep(300);
         await caretVisible('typing at line 140 with the keyboard up');
+        for (const kbEnd of [...new Set([kb, h === 548 ? 260 : h === 390 ? 200 : kb])]) {
+          await keyboard(kbEnd);
+          await ev(`(function () { const ta = EP.App.editor().textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()`); await sleep(200);
+          await g.send('Input.insertText', { text: '// one\n// two\n// three, typed at the end' }); await sleep(300);
+          await caretVisible('typing three lines at the end of the file with a ' + kbEnd + ' px keyboard');
+          const endHit = await ev(`(function () { const ta = EP.App.editor().textarea, cs = getComputedStyle(ta), r = ta.getBoundingClientRect(), lh = parseFloat(cs.lineHeight); const line = ta.value.slice(0, ta.selectionStart).split('\\n').length; const y = r.top + parseFloat(cs.paddingTop) + (line - 1) * lh - ta.scrollTop + lh / 2; const e = document.elementFromPoint(r.left + r.width / 2, y); return !!e && !e.closest('.ide-strip'); })()`);
+          check(endHit, T('with a ' + kbEnd + ' px keyboard the line typed at the end of the file is not under the key strip'));
+        }
+        await ev('EP.App.editor().replaceAll(' + JSON.stringify(CODE) + ", { notify: true, kind: 'cmd' })");
+        await keyboard(kb);
         await keyboard(kb, 40);                                 // iOS pans the visual viewport down when the keyboard opens
         const pan = await vis('#workCol');
         check(Math.abs(pan.y - 40) < 1 && Math.abs(pan.b - (h - kb)) < 1, T('a panned visual viewport (40 px down): the sheet sits at ' + Math.round(pan.y) + ' to ' + Math.round(pan.b)));
         await noKeyboard();
         const full = await vis('#workCol');
         check(full.h === h && full.y === 0 && !(await ev("document.documentElement.hasAttribute('data-ph-kb')")) && !(await ev("document.documentElement.style.getPropertyValue('--ph-kb-b')")), T('the keyboard closing gives the sheet back its full height'));
+        await keyboard(kb);
+        await ev("document.getElementById('btnFind').click()"); await sleep(500);
+        const fnd = await evj(`(function () { const f = document.querySelector('.ide-find'), r = f.getBoundingClientRect(), s = document.getElementById('statusbar'); return { h: r.height, sb: getComputedStyle(s).display, bottom: r.bottom, wb: document.getElementById('workCol').getBoundingClientRect().bottom }; })()`);
+        check(fnd.h <= 106 && fnd.sb === 'none' && fnd.bottom <= fnd.wb, T('Find with the keyboard up takes two rows (' + Math.round(fnd.h) + ' px) and the status line gives way'));
+        await esc(); await sleep(300);
+        await ev('EP.App.editor().replaceAll(' + JSON.stringify(Array.from({ length: 12 }, (_, i) => 'fn f' + i + '() {}\n').join('') + CODE) + ", { notify: true, kind: 'cmd' })");
+        await ev("document.getElementById('btnGoto').click()"); await sleep(500);
+        const pk = await evj(`(function () { const p = document.querySelector('.ide-pick').getBoundingClientRect(); return { b: p.bottom, wb: document.getElementById('workCol').getBoundingClientRect().bottom }; })()`);
+        check(pk.b <= pk.wb + 0.5, T('the Go to picker ends above the keyboard (' + Math.round(pk.b) + ' of ' + Math.round(pk.wb) + ')'));
+        await esc(); await sleep(300);
+        await ev('EP.App.editor().replaceAll(' + JSON.stringify(CODE) + ", { notify: true, kind: 'cmd' })");
+        await noKeyboard();
         await ev('EP.App.editor().textarea.blur()'); await sleep(200);
         // the layout viewport shrinking (an engine that resizes the page for the keyboard, interactive-widget=resizes-content)
         await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); const at = ta.value.indexOf('// line 150'); ta.setSelectionRange(at, at); ta.scrollTop = Math.max(0, ta.scrollHeight - ta.clientHeight); })()`); await sleep(250);
@@ -727,6 +802,258 @@ async function main() {
       });
     }
 
+
+    // ---- iOS Safari: the safe-area insets emulated through CDP (Emulation.setSafeAreaInsetsOverride, so env(safe-area-inset-*) is what the page reads), an iPhone user agent and DPR 3 ----
+    // Portrait: with the toolbar collapsed or standalone (a top inset and the 34 px home indicator) and with it expanded (no insets). Landscape: the island on the left, on the right, on both sides.
+    // The Dynamic Island, notch and home indicator are only simulated here: no WebKit and no device was available (see the notes in the plan, 4.B.3).
+    const IOS_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+    const setInsets = (t, r, b, l) => g.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: t, right: r, bottom: b, left: l } });
+    const IOS_CASES = [
+      [390, 664, [47, 0, 34, 0], 'collapsed', true], [393, 740, [59, 0, 34, 0], 'standalone', true], [412, 780, [59, 0, 34, 0], 'collapsed', true], [390, 844, [59, 0, 34, 0], 'standalone', true],
+      [375, 548, [47, 0, 34, 0], 'collapsed', true], [360, 560, [47, 0, 34, 0], 'collapsed', true],
+      [390, 664, [0, 0, 0, 0], 'expanded', false], [393, 740, [0, 0, 0, 0], 'expanded', false], [412, 780, [0, 0, 0, 0], 'expanded', false], [390, 844, [0, 0, 0, 0], 'expanded', false],
+      [375, 548, [0, 0, 0, 0], 'expanded', false], [360, 560, [0, 0, 0, 0], 'expanded', false],
+      [844, 390, [0, 0, 21, 59], 'island left', true], [844, 390, [0, 59, 21, 0], 'island right', true], [844, 390, [20, 47, 21, 47], 'both sides, the iOS 26.1 top inset', false],
+      [667, 375, [0, 0, 21, 47], 'notch left', true], [667, 375, [0, 47, 21, 0], 'notch right', false]];
+    const FIELDS = `Array.prototype.filter.call(document.querySelectorAll('input, textarea, select'), function (e) { return !/^(checkbox|radio|range|file|hidden|button)$/.test(e.type); }).map(function (e) { return [e.id || e.className || e.tagName, parseFloat(getComputedStyle(e).fontSize)]; })`;
+    await g.send('Emulation.setUserAgentOverride', { userAgent: IOS_UA });
+    for (const [w, h, ins, label, full] of IOS_CASES) {
+      const [it, ir, ib, il] = ins;
+      const land = w > h, lim = { t: land ? 0 : it, r: ir, b: ib, l: il };
+      const T = (x) => w + 'x' + h + ' iPhone ' + label + ' (insets ' + ins.join('/') + '): ' + x;
+      await setInsets(it, ir, ib, il);
+      await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
+      if (!(await boot(w, h, { mobile: true, dpr: 3 }))) { check(false, T('the page loads')); continue; }
+      await sect(T('section'), async () => {
+        const chrome = await evj('EP.App.phone.chrome()');
+        const probe = await evj(`(function () { const cs = getComputedStyle(document.querySelector('.ph-probe')); return [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(parseFloat); })()`);
+        check(probe.join() === [it, ir, ib, il].join(), T('the page reads the emulated insets through env() (' + probe.join('/') + ')'));
+        const v = await evj(`(function () { const cs = getComputedStyle(document.documentElement); return { t: parseFloat(cs.getPropertyValue('--ph-t')), h: parseFloat(cs.getPropertyValue('--ph-h')), ih: innerHeight, ua: navigator.userAgent.indexOf('iPhone') > 0 }; })()`);
+        check(v.t === lim.t && v.h === v.ih && v.ua, T('the shell uses a top inset of ' + lim.t + ' px (' + (land && it ? 'dropped in landscape' : 'as given') + ') and the page is ' + v.h + ' of ' + v.ih + ' px high'));
+        const L = await evj('EP.App.phone.layout()');
+        const shellR = await rect('#shell');
+        if (chrome === 'bar') {
+          const bar = await rect('.ph-bar-el'), tab = await rect('.ph-tab'), sel = await rect('#btnSelect');
+          check(Math.abs(bar.b - h) < 0.5 && Math.abs(bar.h - (58 + ib)) < 0.5 && tab.b <= h - ib + 0.5 && Math.abs(shellR.y - (lim.t + L.top)) < 0.5 && bar.y - sel.b - TAP_REACH >= MIN_CLEAR,
+            T('bar: 58 px plus the inset, its buttons above the indicator, the shell ' + shellR.y.toFixed(1) + ' px from the top = inset ' + lim.t + ' + the eased offset ' + L.top.toFixed(1) + ', ' + (bar.y - sel.b - TAP_REACH).toFixed(1) + ' px clear under SELECT'));
+          check(await ev("getComputedStyle(document.body).backgroundColor === getComputedStyle(document.querySelector('.ph-bar-el')).backgroundColor && getComputedStyle(document.documentElement).backgroundColor === getComputedStyle(document.body).backgroundColor && !/rgba\\(.*, 0\\)/.test(getComputedStyle(document.body).backgroundColor)"), T('bar: html and body paint the bar colour, opaque'));
+        } else {
+          const fab = await rect('.ph-fab');
+          check(fab.b <= h - ib + 0.5 && fab.r <= w - ir + 0.5 && fab.x >= il - 0.5 && shellR.x >= il - 0.5 && shellR.r <= w - ir + 0.5, T('float: the Code button and the shell inside the insets'));
+        }
+        await noScroll(T('console'));
+        const walk = async (what, over) => {
+          const r = await evj(WALK + '(' + JSON.stringify(Object.assign({}, lim, over || {})) + ')');
+          check(r.bad.length === 0 && r.n > 0, T(what + ': every visible control and text is inside the safe area (' + r.n + ' checked' + (r.bad.length ? ', outside: ' + r.bad.join(' | ') : '') + ')'));
+        };
+        await walk('console');
+        const kind = chrome === 'bar' ? 'bar' : 'float';
+        const states = kind === 'bar' ? [['menu'], ['code'], ['code', 'edmenu'], ['saves'], ['log'], ['docs'], ['music']] : [['code'], ['code', 'edmenu'], ['saves'], ['log'], ['docs'], ['music']];
+        for (const st of states) {
+          await closeAll();
+          for (const n of st) await openSheet(n);
+          await noScroll(T(st.join('+')));
+          await walk(st.join('+'));
+        }
+        await closeAll();
+        const bad = (await evj(FIELDS)).filter((f) => f[1] < 16);
+        check(bad.length === 0, T('on a coarse pointer every text field computes to at least 16 px' + (bad.length ? ', not: ' + JSON.stringify(bad) : '')));
+        // ---- the browser's own toolbar: innerHeight against the visual viewport ----
+        if (!land && full) {
+          const D = h < 740 ? 40 : 80;
+          await ev(`window.__vv.h = innerHeight - ${D}; window.__vv.top = 0; window.__vvFire()`); await sleep(500);
+          const u = await evj(`(function () { const r = function (s) { const e = document.querySelector(s); return e && e.getClientRects().length ? e.getBoundingClientRect().bottom : null; }; return { ph: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ph-h')), body: document.body.getBoundingClientRect().height, bar: r('.ph-bar-el'), fab: r('.ph-fab'), ih: innerHeight }; })()`);
+          check(u.ph === h - D && Math.abs(u.body - (h - D)) < 0.5 && (u.bar != null ? Math.abs(u.bar - (h - D)) < 0.5 : u.fab != null && u.fab <= h - D - ib + 0.5), T('a visual viewport ' + D + ' px shorter than innerHeight (iOS 26 floating toolbar): the page is ' + u.ph + ' px, the ' + (u.bar != null ? 'bar ends at ' + u.bar.toFixed(0) : 'Code button ends at ' + (u.fab && u.fab.toFixed(0)))));
+          await noScroll(T('with the toolbar strip'));
+          await openSheet('code'); await openSheet('edmenu'); await still();
+          const sb = await rect('.ph-edmenu');
+          check(Math.abs(sb.b - (h - D)) < 1, T('the editor menu rests on the visual viewport, not under the toolbar (bottom ' + sb.b.toFixed(0) + ' of ' + (h - D) + ')'));
+          await closeAll();
+          await ev('window.__vv.h = null; window.__vv.top = null; window.__vvFire()'); await sleep(450);
+          check((await evj("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ph-h'))")) === h, T('the toolbar strip gone, the page is the full height again'));
+          await ev(`window.__vv.h = innerHeight - ${D}; window.__vv.top = 0`); await ev("window.dispatchEvent(new Event('pageshow'))"); await sleep(400);
+          check((await evj("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ph-h'))")) === h - D, T('pageshow measures again'));
+          await ev('window.__vv.h = null; window.__vv.top = null; window.__vvFire()'); await sleep(450);
+          await ev('window.__vv.h = innerHeight - 300; window.__vv.top = 0; window.__vvFire()'); await sleep(400);
+          check((await evj("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ph-h'))")) === h, T('a soft keyboard (300 px) leaves the page at the full height'));
+          await ev('window.__vv.h = null; window.__vv.top = null; window.__vvFire()'); await sleep(400);
+          await openSheet('code');
+          await ev(`window.__scrolls = []; const so = window.scrollTo; window.scrollTo = function (x, y) { window.__scrolls.push([x, y]); }; Object.defineProperty(window, 'scrollY', { configurable: true, get: function () { return 37; } }); EP.App.editor().textarea.focus()`);
+          await sleep(200); await ev('EP.App.editor().textarea.blur()'); await sleep(300);
+          check((await evj('window.__scrolls')).some((x) => x[0] === 0 && x[1] === 0), T('a field losing focus sends a scrolled page back to the top'));
+          await ev("delete window.scrollY"); await closeAll();
+        }
+        if (!full) return;
+        // ---- the one-file editor, then two files ----
+        await openSheet('code');
+        check(await ev("getComputedStyle(document.getElementById('fileTabs')).display === 'none'"), T('the one-file case: no tab row'));
+        await walk('code sheet, one file');
+        const openFilesSheet = async () => {
+          await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
+          await tapText('.ph-edmenu', 'Files'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
+        };
+        const kb = land ? 150 : 300;
+        const keyboard = async (on) => { await ev(on ? `window.__vv.h = innerHeight - ${kb}; window.__vv.top = 0` : 'window.__vv.h = null; window.__vv.top = null'); await ev('window.__vvFire()'); await sleep(450); await still(); };
+        await openFilesSheet();
+        await tapText('#filesPanel', 'New file');
+        await keyboard(true);
+        const fi = await vis('#filesPanel .ft-input');
+        check(fi.inView && fi.b <= h - kb + 0.5 && fi.x >= il - 0.5 && fi.r <= w - ir + 0.5, T('Files list with the keyboard up: the name field is in view (bottom ' + Math.round(fi.b) + ' of ' + (h - kb) + ')'));
+        await walk('Files sheet, keyboard up', { b: kb });
+        const fsz = await evj("parseFloat(getComputedStyle(document.querySelector('#filesPanel .ft-input')).fontSize)");
+        check(fsz >= 16, T('the file name field is ' + fsz + ' px'));
+        await g.send('Input.insertText', { text: 'util' }); await keyPress('Enter', 'Enter', 13);
+        await wait("EP.App.phone.stack().join() === 'code'", 3000); await keyboard(false); await sleep(300); await still();
+        const strip = await vis('#fileTabs'), tl = await evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-name'), function (b) { const r = b.getBoundingClientRect(); return [b.textContent, r.height, r.left, r.right]; })`);
+        check(strip.inView && !strip.hid && tl.length === 2 && tl.every((x) => x[1] >= 40), T('two files: the tab strip shows both tabs, 40 px or taller'));
+        await walk('code sheet, two files');
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify(UTIL_BAD3)}, { notify: true, kind: 'cmd' })`);
+        await ev('EP.App.editor().textarea.blur()');
+        await tapText('#fileTabs', await ev('EP.App.session().entry'));
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify('import "util.ember";\n')} + EP.App.editor().getValue(), { notify: true, kind: 'cmd' })`);
+        check(await wait('EP.App.state.errCount >= 1', 10000), T('the import brings the error of util.ember into the cart'));
+        await sleep(500);
+        await openSheet('log');
+        await walk('Log with a file link');
+        await tapText('#logList', 'util.ember:3'); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(600); await still();
+        const lk = await evj(`(function () { const ta = EP.App.editor().textarea, b = document.querySelector('.ed-bubble'), m = document.querySelector('.ed-bubble-msg'); return { file: EP.App.session().active, line: ta.value.slice(0, ta.selectionStart).split('\\n').length, shown: getComputedStyle(b).visibility !== 'hidden', text: m ? m.textContent : '' }; })()`);
+        check(lk.file === 'util.ember' && lk.line === 3 && lk.shown && /^line 3/.test(lk.text), T('the Log link util.ember:3 opens that file at line 3 and shows its message (' + lk.file + ' ' + lk.line + ')'));
+        await walk('the bubble over util.ember');
+        await keyboard(true);
+        await ev('EP.App.editor().textarea.focus()'); await sleep(400);
+        await walk('typing in the editor, strip up', { b: kb });
+        const edf = await evj("parseFloat(getComputedStyle(EP.App.editor().textarea).fontSize)");
+        check(edf >= 16, T('the code input surface is ' + edf + ' px'));
+        await ev('EP.App.editor().textarea.blur()'); await keyboard(false);
+        for (const [btn, nm] of [['btnFind', 'Find'], ['btnGoto', 'Go to'], ['btnSprite', 'the sprite editor']]) {
+          await ev(`document.getElementById('${btn}').click()`); await sleep(500); await still();
+          await walk(nm + ' open');
+          const fz = (await evj(FIELDS)).filter((f) => f[1] < 16);
+          check(fz.length === 0, T('with ' + nm + ' open every field is at least 16 px' + (fz.length ? ': ' + JSON.stringify(fz) : '')));
+          await esc(); await sleep(250);
+          if (btn === 'btnSprite') await ev(`(function () { const s = document.querySelector('.ide-spr'); if (s && !s.hidden) { const b = s.querySelector('[aria-label=Close], .ide-spr-close'); if (b) b.click(); } })()`);
+        }
+        await closeAll();
+        await shot('ios_' + w + 'x' + h + '_' + label.replace(/[^a-z0-9]+/gi, '_'));
+      });
+    }
+    // ---- the insets move while a sheet is open (a turn between the two landscapes, the toolbar minimising), and the soft keyboard against fields low in a sheet ----
+    const UTIL_ZAP = 'fn helper() {\n  color(9);\n  let a: i64 = zip + zap;\n  nope();\n}\n';
+    const kbStub = async (kb) => { await ev(kb ? `window.__vv.h = innerHeight - ${kb}; window.__vv.top = 0` : 'window.__vv.h = null; window.__vv.top = null'); await ev('window.__vvFire()'); await sleep(450); await still(); };
+    const moveInsets = async (to) => { await setInsets(...to); await ev("window.dispatchEvent(new Event('resize'))"); await sleep(500); await still(); };
+    const walkAgainst = async (T, what, lim) => {
+      const r = await evj(WALK + '(' + JSON.stringify(lim) + ')');
+      check(r.bad.length === 0 && r.n > 0, T(what + ': every visible control and text is inside the safe area (' + r.n + ' checked' + (r.bad.length ? ', outside: ' + r.bad.join(' | ') : '') + ')'));
+    };
+    for (const [w, h, from, to, label] of [[844, 390, [0, 0, 21, 59], [0, 59, 21, 0], 'the island moves to the other side'], [390, 664, [0, 0, 0, 0], [47, 0, 34, 0], 'the toolbar minimises'], [390, 844, [0, 0, 0, 0], [59, 0, 34, 0], 'standalone insets appear']]) {
+      const T = (x) => w + 'x' + h + ' (' + label + '): ' + x;
+      await setInsets(...from);
+      await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
+      if (!(await boot(w, h, { mobile: true, dpr: 3 }))) { check(false, T('the page loads')); continue; }
+      await sect(T('insets change with a sheet open'), async () => {
+        const land = w > h, limOf = (i) => ({ t: land ? 0 : i[0], r: i[1], b: i[2], l: i[3] });
+        const modes = [
+          ['the editor sheet', async () => { await openSheet('code'); }],
+          ['the editor sheet with its menu', async () => { await openSheet('code'); await openSheet('edmenu'); }],
+          ['Find with focus', async () => { await openSheet('code'); await ev("document.getElementById('btnFind').click()"); await sleep(400); }],
+          ['the Saves text with focus', async () => { await openSheet('saves'); await ev("document.getElementById('savesText').open = true; document.getElementById('savesTextArea').focus()"); await sleep(300); }]];
+        for (const [what, setup] of modes) {
+          await closeAll(); await setInsets(...from); await sleep(200);
+          await setup();
+          await moveInsets(to);
+          const lim = limOf(to);
+          const got = await evj(`(function () { const cs = getComputedStyle(document.documentElement); return ['--ph-t', '--ph-r', '--ph-b', '--ph-l'].map(function (n) { return parseFloat(cs.getPropertyValue(n)); }); })()`);
+          check(got.join() === [lim.t, lim.r, lim.b, lim.l].join(), T(what + ': the shell takes the new insets at once (' + got.join('/') + ')'));
+          await walkAgainst(T, what + ' after the move', lim);
+          await moveInsets(from);
+          await ev('document.activeElement && document.activeElement.blur()');
+        }
+        await closeAll();
+      });
+    }
+
+    const keyboardCases = [
+      { w: 390, h: 700, ins: [47, 0, 34, 0], files: 6, kb: 336, what: 'six files, rename the last' },
+      { w: 375, h: 548, ins: [47, 0, 34, 0], files: 2, kb: 336, what: 'two files, rename util.ember' },
+      { w: 844, h: 390, ins: [0, 0, 21, 59], files: 2, kb: 200, what: 'two files, landscape, rename util.ember' },
+      { w: 390, h: 664, ins: [47, 0, 34, 0], files: 1, kb: 336, what: 'the Saves text' }];
+    for (const c of keyboardCases) {
+      const { w, h, ins, kb } = c;
+      const T = (x) => w + 'x' + h + ' (' + c.what + ', a ' + kb + ' px keyboard): ' + x;
+      await setInsets(...ins);
+      await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
+      if (!(await boot(w, h, { mobile: true, dpr: 3 }))) { check(false, T('the page loads')); continue; }
+      await sect(T('field in a sheet'), async () => {
+        const fieldInView = async (sel, what) => {
+          const f = await evj(`(function () { const e = ${sel}, r = e.getBoundingClientRect(), b = e.closest('.ph-pbody, .ph-mbody').getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { top: r.top, bottom: r.bottom, boxTop: b.top, boxBottom: b.bottom, hit: !!at && (at === e || e.contains(at)), y: scrollY }; })()`);
+          check(f.bottom <= h - kb + 0.5 && f.top >= f.boxTop - 0.5 && f.hit && f.y === 0, T(what + ' is in view above the keyboard, and it is what a touch there reaches (' + Math.round(f.top) + ' to ' + Math.round(f.bottom) + ' of ' + (h - kb) + ', page scrolled ' + f.y + ')'));
+        };
+        if (c.files === 1) {
+          await openSheet('saves');
+          await ev("document.getElementById('savesText').open = true"); await sleep(200);
+          await tapSel('#savesTextArea'); await sleep(200);
+          await kbStub(kb);
+          await fieldInView("document.getElementById('savesTextArea')", 'the Saves text area');
+          await noScroll(T('the Saves text'));
+          await ev('document.activeElement.blur()'); await kbStub(0); await closeAll();
+          return;
+        }
+        const openFiles = async () => { await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still(); await tapText('.ph-edmenu', 'Files'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still(); };
+        await openSheet('code');
+        const names = ['util', 'aa', 'bb', 'cc', 'dd'].slice(0, c.files - 1);
+        for (const n of names) {
+          await openFiles(); await tapText('#filesPanel', 'New file'); await sleep(200);
+          await g.send('Input.insertText', { text: n }); await keyPress('Enter', 'Enter', 13);
+          await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(300); await still();
+        }
+        const last = await ev('EP.App.session().order[EP.App.session().order.length - 1]');
+        await openFiles();
+        await tapSel('button[aria-label=' + JSON.stringify('Rename ' + last) + ']'); await sleep(250);
+        await kbStub(kb);
+        await fieldInView("document.querySelector('#filesPanel .ft-input')", 'the rename field');
+        await noScroll(T('the rename field'));
+        await g.send('Input.insertText', { text: 'zz' }); await keyPress('Enter', 'Enter', 13); await kbStub(0);
+        check((await ev('EP.App.session().order.join()')).indexOf('zz.ember') > 0, T('the rename went through (' + await ev('EP.App.session().order.join()') + ')'));
+        if (c.files !== 2) { await closeAll(); return; }
+        // two files and a small visual viewport: the tab row and the status line give way, the Log links still land with their own message
+        await openSheet('code');
+        const entry = await ev('EP.App.session().entry');
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify(UTIL_ZAP)}, { notify: true, kind: 'cmd' })`);
+        await ev('document.activeElement && document.activeElement.blur()');
+        await tapText('#fileTabs', entry);
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify('import "zz.ember";\n')} + EP.App.editor().getValue(), { notify: true, kind: 'cmd' })`);
+        check(await wait('EP.App.state.errCount >= 3', 10000), T('the import brings the errors of zz.ember into the cart'));
+        await sleep(400);
+        await openSheet('log');
+        const goTo = async (word) => {
+          await still();
+          const r = await evj(`(function () { const li = Array.prototype.filter.call(document.querySelectorAll('#logList li'), function (x) { return x.textContent.indexOf(${JSON.stringify(word)}) >= 0 && x.querySelector('button.link'); })[0]; if (!li) return null; const q = li.querySelector('button.link').getBoundingClientRect(); return { cx: q.left + q.width / 2, cy: q.top + q.height / 2, h: q.height }; })()`);
+          if (!r) throw new Error('no Log row with ' + word);
+          await tap(r.cx, r.cy); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(500); await still();
+          return r;
+        };
+        const row = await goTo("'zap'");
+        check(row.h >= 40, T('a Log link is at least 40 px tall (' + Math.round(row.h) + ')'));
+        const says = () => ev("document.querySelector('.ed-bubble-msg').textContent");
+        check(/^line 3.*zap/.test(await says()), T("the link of the second error on line 3 shows that error's message (" + (await says()) + ')'));
+        await openSheet('log'); await goTo("'zip'");
+        check(/^line 3.*zip/.test(await says()), T("the link of the first error on line 3 shows its own message (" + (await says()) + ')'));
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify(UTIL_ZAP.replace('zip + zap', 'zup'))}, { notify: true, kind: 'cmd' })`);
+        check(await wait("Array.prototype.some.call(document.querySelectorAll('#logList li'), function (x) { return x.textContent.indexOf(\"'zup'\") >= 0; })", 10000), T('the changed line logs its new error'));
+        await openSheet('log'); await goTo("'zap'");
+        check(/^line 3.*zup/.test(await says()), T("the link of a Log row whose error is gone shows the error now on that line (" + (await says()) + ')'));
+        await ev('EP.App.editor().textarea.focus()'); await sleep(200);
+        await kbStub(kb);
+        const t = await evj(`(function () { const ta = EP.App.editor().textarea.getBoundingClientRect(), b = document.querySelector('.ed-bubble'), d = document.getElementById('fileTabs'); return { tight: document.documentElement.hasAttribute('data-ph-tight'), tabs: getComputedStyle(d).display, ta: ta.height, bubble: getComputedStyle(b).visibility, pill: !!document.querySelector('.ph-herr.ph-on') && getComputedStyle(document.querySelector('.ph-herr')).display !== 'none', status: getComputedStyle(document.getElementById('statusbar')).display }; })()`);
+        check(t.tight && t.tabs === 'none' && t.status === 'none' && t.pill && t.ta >= 66 && t.bubble === 'visible', T('with the small visual viewport the tab row and the status line give way to the header pill, and ' + Math.round(t.ta) + ' px of code remain with the bubble showing (' + JSON.stringify(t) + ')'));
+        await walkAgainst(T, 'the editor in the small viewport', { t: w > h ? 0 : ins[0], r: ins[1], b: kb, l: ins[3] });
+        await ev('document.activeElement.blur()'); await kbStub(0); await closeAll();
+      });
+    }
+
+    await g.send('Emulation.setUserAgentOverride', { userAgent: '' });
+    await setInsets(0, 0, 0, 0);
+
     // ---- the browser's toolbar sliding in and out near the bar/float edge: the chrome holds (390 wide: a bar from 590 px, kept down to 559) ----
     if (await boot(390, 600, { mobile: true })) {
       await sect('edge hysteresis', async () => {
@@ -799,6 +1126,13 @@ async function main() {
         check(JSON.stringify(await stack()) === '["code","edmenu"]' && (await holds('.ph-edmenu')) && (await evj('EP.App.phone.chrome()')) === 'float', 'rotating to portrait with the editor menu open: the menu keeps its controls and the chrome waits');
         await closeTopAndWait();
         check((await evj('EP.App.phone.chrome()')) === 'bar' && !!(await ev("document.getElementById('btnRun').closest('.ph-menu')")), 'once the editor menu is closed the bar and the More sheet take the controls');
+        await closeAll(); await sleep(300);
+        await tapSel('.ph-tab:nth-child(2)'); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(350);
+        await tapSel('.ph-head > .ph-ibtn:last-child'); await wait("EP.App.phone.stack().join() === 'code,edmenu'", 3000); await sleep(350);
+        await setViewport(844, 390, { mobile: true }); await sleep(600);
+        await setViewport(390, 844, { mobile: true }); await sleep(600);
+        const back = await evj(`(function () { const h = document.documentElement, m = document.querySelector('.ph-edmenu').getBoundingClientRect(); return { place: h.getAttribute('data-ph-place'), gone: h.hasAttribute('data-ph-bar-gone'), w: m.width }; })()`);
+        check(back.place !== 'side' && !back.gone && back.w > 380 - 1 && back.w <= 390, 'turning to landscape and back with the editor menu open gives the portrait layout again (' + JSON.stringify(back) + ')');
         await closeAll(); await sleep(300);
         await openMenu('bar');
         await setViewport(844, 390, { mobile: true }); await sleep(600);
