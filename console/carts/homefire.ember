@@ -5214,7 +5214,7 @@ fn eyelids(t: i64) {
 fn dream_scene() {
   cls(NIGHT);
   draw_stars();
-  color(MIST); circ(132, 17, 11); color(NIGHT); circ(137, 13, 10);
+  color(MIST); circ(132, 21, 11); color(NIGHT); circ(137, 17, 10);
   let cx: i64 = 190 - (g_tick / 4) % 240;
   color(DUSK); circ(cx, 52, 6); circ(cx + 8, 49, 8); circ(cx + 17, 52, 6);
   let cx2: i64 = 230 - (g_tick / 6) % 280;
