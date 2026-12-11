@@ -1974,9 +1974,19 @@ points each. Everything below is gated on the score through `storm_tier()`; tier
   "THE STORM RISES"), drawn under the hazards. It uses no `rnd`.
 - **Measured (bots, `console/tests/last_ember_storm_test.cjs`):** identical screen and state on every tick below
   20,000 points (golden FNVs unchanged); every pattern repeated back to back at 1152 is cleared with no hit,
-  also with a 200 ms reaction time; a solver that sees only the screen reaches 100,000 with no hit; a bot
-  cruising on fixed distances dies at 20,600 to 22,300 (before the storm it reached 22,800 to 90,400), and a
-  longer-reach habit dies by about 49,000. How hard it is for a player who adapts is not measured: play it.
+  also with a 200 ms reaction time; a solver that sees only the screen reaches 100,000 with no hit. A bot
+  cruising on fixed distances from 20,000 (habit N2: jump 18 px out, hold 9 frames) is the measure of "little
+  effort". On 30 fresh seeds the base cart's N2 passed 40,000 on 17 and 77,000 on 6, median 45.7k; the storm's
+  passed 40,000 on 5 and 77,000 on 0, best 49.6k. The test gates N2 under 77,000. That gate does not tell the
+  storm from the old cart (the old cart's N2 dies earlier on the test's three seeds), so it guards against a
+  late game anyone can coast through. N1 (jump 10 px out) dies at 20,300 to 24,000 on the storm cart, but it
+  dies within 2,000 points of 20,000 on the base cart with only the speed cap raised to 832 or 896, so it
+  shows what a speed change alone does and nothing about the storm; the test prints it without a gate.
+  Giving N2 its timing in frames (distances scaled by speed over 768, row `N2_scaled`) it passes 40,000 on 15 of
+  30 seeds, 77,000 on none, best 51.5k. Up to about 45,000 the storm presses through speed and scarcer kindling:
+  per 1,000 points that bot is hit no more often in GALE and SLEET than on the base cart. The new patterns raise
+  its hit rate from SQUALL on. Whether GALE feels different enough is for play to say; the tiers are unchanged.
+  How hard it is for a player who adapts is not measured: play it.
 - **Soften if 20,000 feels abrupt:** `TIER_BOOST[1]` 1 instead of 2, or GALE drawing only the older patterns.
   Keep the new patterns at the later tiers.
 
