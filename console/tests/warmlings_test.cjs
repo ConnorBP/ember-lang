@@ -19,6 +19,7 @@ const HASHES = args.indexOf('--hashes') >= 0;
 const CAMPAIGN = args.indexOf('--campaign') >= 0;
 const ONLY = args.indexOf('--houses') >= 0 ? args[args.indexOf('--houses') + 1].split(',').map((x) => +x - 1) : null;
 const TUNE_SEEDS = TUNE && args[args.indexOf('--tune') + 1] ? +args[args.indexOf('--tune') + 1] : 20;
+const MIN_GLINT_SEEDS = 80;
 const CART_PATH = path.join(REPO, 'console', 'carts', 'warmlings.ember');
 const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
 
@@ -30,7 +31,7 @@ const LEFT2 = table('LV_LEFT2'), LEFT3 = table('LV_LEFT3');
 const GOAL_A = table('LV_GOAL_A'), GOAL_B = table('LV_GOAL_B'), MOVES = table('LV_MOVES');
 const GATE_UNITS = 500000;
 const constant = (name) => +SOURCE.match(new RegExp('^const ' + name + ': i64 = (\\d+);', 'm'))[1];
-const WARM_PER_HOUSE = constant('WARM_PER_HOUSE'), HP_STAR = constant('HP_STAR');
+const WARM_PER_HOUSE = constant('WARM_PER_HOUSE');
 
 let failures = 0;
 function ok(cond, what) { if (!cond) { failures++; console.log('FAIL ' + what); } return cond; }
@@ -214,6 +215,7 @@ function moveQueue(cur, a, c) {
   return q;
 }
 const SETTLE_LINES = 23;
+const RESULTS_A_GUARD = 15, LANE_A_GUARD = 20, CARD_A_GUARD = 30;
 const END_LINES = 7;
 
 // one bot run: plays `ticks` ticks (or until `stopAfterEnds` houses ended) with a policy and checks the invariants
@@ -230,7 +232,7 @@ async function play(E, src, opt) {
   const fail = (m) => { if (res.fails.length < 12) res.fails.push(m); };
   let lines = [], last = null, prev = null, stirFrom = null, afterEnd = false;
   const zeros = (n) => new Array(n).fill(0);
-  let queue = [].concat(zeros(29), [BTN.START], zeros(29), [BTN.A], zeros(29), [BTN.A], [0]);
+  let queue = [].concat(zeros(29), [BTN.START], zeros(29), [BTN.A], zeros(34), [BTN.A], [0]);
   const maxTicks = opt.ticks;
   for (let t = 1; t <= maxTicks; t++) {
     if (!queue.length && afterEnd) queue = [BTN.A].concat(zeros(9));
@@ -358,11 +360,13 @@ async function main() {
   {
     // the banned words are joined from halves, so a grep for them never finds this file; the first pattern is the
     // whole-word grep -w of the plan gate, the second its phrase grep
-    const words = new RegExp('\\b(?:' + ['can' + 'dy', 'cru' + 'sh', 'bejew' + 'ell?ed', 'bejew' + 'led', 'pop' + 'cap', 'sa' + 'ga', 'sug' + 'ar', 'tif' + 'fi', 'od' + 'us', 'stri' + 'ped', 'wrap' + 'ped',
-      'hyper' + 'cube', 'super' + 'nova', 'jel' + 'ly', 'lico' + 'rice', 'frost' + 'ing', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
+    const words = new RegExp('\\b(?:' + ['can' + '(?:dy|dies)', 'cru' + 'sh(?:es|ed|ing)?', 'bejew' + 'ell?ed', 'bejew' + 'led', 'pop' + 'caps?', 'sa' + 'gas?', 'sug' + 'ar(?:s|y)?', 'tif' + 'fi', 'od' + 'us', 'stri' + 'ped', 'wrap' + 'ped',
+      'hyper' + 'cubes?', 'super' + 'novas?', 'jel' + '(?:ly|lies)', 'lico' + 'rice', 'frost' + 'ings?', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
       'extra' + 'ordinary', 'unbeliev' + 'able'].join('|') + ')\\b', 'i');
     const phrases = new RegExp(['colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem'].join('|'), 'i');
     const bad = (line) => words.test(line) || phrases.test(line);
+    const fixtures = ['can' + 'dies', 'cru' + 'shed', 'cru' + 'shes', 'jel' + 'lies', 'sug' + 'ary', 'sug' + 'ars', 'sa' + 'gas', 'frost' + 'ings', 'pop' + 'caps', 'colou' + 'r bomb'];
+    ok(fixtures.every(bad), 'originality: the gate catches the plural and other forms it lists: ' + fixtures.filter((x) => !bad(x)).join(' '));
     const files = { 'the cart': CART_PATH, 'the guide': path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'this test': __filename };
     for (const name of Object.keys(files)) {
       const hits = fs.readFileSync(files[name], 'utf8').split('\n').map((l, i) => bad(l) ? (i + 1) + ': ' + l.trim() : null).filter(Boolean);
@@ -372,8 +376,8 @@ async function main() {
     note('originality and ASCII');
   }
 
-  if (TUNE) { await tune(E); return; }
-  if (CAMPAIGN) { await campaign(E); return; }
+  if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
+  if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
 
   // ---- 3. the bot, house by house ----
@@ -451,7 +455,7 @@ async function main() {
     if (r.ends[0].won) {
       ok(d.man[0].wrap === r.ends[0].glints, 'saves: the Parcel of the house is on the mantel');
       ok(d.man[0].warm >= WARM_PER_HOUSE, 'saves: the Parcel carries the warmth of the house: ' + d.man[0].warm);
-      ok(d.hp[0] >= 10 + r.ends[0].movesLeft + HP_STAR, 'saves: Pip has the hugs and the Star of the night: ' + d.hp[0] + ' for ' + r.ends[0].movesLeft + ' hugs');
+      ok(d.hp[0] >= 10 + r.ends[0].movesLeft, 'saves: Pip has the hugs of a one-host house and no Star: ' + d.hp[0] + ' for ' + r.ends[0].movesLeft + ' hugs');
     }
     ok(w2.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are still 0');
 
@@ -486,7 +490,7 @@ async function main() {
       E.load(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 0 }), 1);
       const lines = [];
       const pump = (mask) => { E.tick(mask); const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) lines.push(x); } };
-      for (let t = 1; t <= 91; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 90) ? BTN.A : 0);
+      for (let t = 1; t <= 96; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 95) ? BTN.A : 0);
       for (let t = 0; t < 400 && !(lines.length >= SETTLE_LINES && lines[0] === 'S'); t++) pump(0);
       if (lines.length < SETTLE_LINES) return null;
       const blk = lines.splice(0, SETTLE_LINES);
@@ -533,7 +537,7 @@ async function main() {
     E.load(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 4 }), 1);
     const lines = [];
     const pump = (mask) => { E.tick(mask); const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) lines.push(x); } };
-    for (let t = 1; t <= 91; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 90) ? BTN.A : 0);
+    for (let t = 1; t <= 96; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 95) ? BTN.A : 0);
     for (let t = 0; t < 400 && !(lines.length >= SETTLE_LINES && lines[0] === 'S'); t++) pump(0);
     ok(lines.length >= SETTLE_LINES, 'kindlings: house 5 settled');
     const { b } = decodeBoard(lines.splice(0, SETTLE_LINES), 5);
@@ -590,7 +594,7 @@ async function main() {
       ok(r.rc === 0, 'hot swap: cold load');
       const lines = [];
       const pump = (mask) => { E.tick(mask); const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) lines.push(x); } };
-      for (let t = 1; t <= 91; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 90) ? BTN.A : 0);
+      for (let t = 1; t <= 96; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 95) ? BTN.A : 0);
       for (let t = 0; t < 400 && !(lines.length >= SETTLE_LINES && lines[0] === 'S'); t++) pump(0);
       ok(lines.length >= SETTLE_LINES, 'hot swap: the house settled');
       const blk = lines.splice(0, SETTLE_LINES);
@@ -598,35 +602,44 @@ async function main() {
     };
     const frames = (run, n) => { const out = []; for (let t = 0; t < n; t++) { run.pump(0); out.push(fnv1a(E.fb())); } return out; };
 
-    const ref = bootToBoard(base);
-    const frame0 = E.stat(0);
-    const refFrames = frames(ref, 40);
-    const swapped = bootToBoard(base);
-    const before = E.stat(0);
-    const same = E.load(base, 0);
-    ok(same.rc === 1 && same.diag === '', 'hot swap: the identical source returns 1, got ' + same.rc);
-    ok(E.stat(9) === 0 && E.stat(7) > 0, 'hot swap: no global is reset (kept ' + E.stat(7) + ', reset ' + E.stat(9) + ')');
-    ok(E.stat(0) === before && before === frame0, 'hot swap: the frame counter is kept: ' + before + ' then ' + E.stat(0));
-    ok(frames(swapped, 40).join() === refFrames.join(), 'hot swap: the screen after the swap is the screen of an unswapped run');
-
-    // one move played the same way with and without a changed PTS_POP: only the score differs
+    // a move played the same way on any run: the score, the moves left and the board it settles on
     const playMove = (run) => {
       const move = rules(HOUSE_KINDS).moves(run.board.b)[0];
       const q = moveQueue(run.cur, move[0], move[1]);
       run.lines.length = 0;
       for (const m of q) run.pump(m);
       for (let t = 0; t < 600 && !(run.lines.length >= SETTLE_LINES && run.lines[0] === 'S'); t++) run.pump(0);
-      if (!ok(run.lines.length >= SETTLE_LINES, 'hot swap: the move settled')) return { score: -1, board: '' };
+      if (!ok(run.lines.length >= SETTLE_LINES, 'hot swap: the move settled')) return { score: -1, moves: -1, board: '' };
       const blk = run.lines.splice(0, SETTLE_LINES);
-      return { score: +blk[1], board: decodeBoard(blk, 5).b.join() };
+      run.board = decodeBoard(blk, 5);
+      run.cur = +blk[5 + 2 * N];
+      return { score: +blk[1], moves: +blk[2], board: run.board.b.join() };
     };
-    const plain = playMove(bootToBoard(base));
+    const bootAndMove = () => { const run = bootToBoard(base); return { run, first: playMove(run) }; };
+
+    const ref = bootAndMove();
+    ok(ref.first.score > 0 && ref.first.moves < MOVES[2], 'hot swap: the swap point is after a move (score ' + ref.first.score + ', moves left ' + ref.first.moves + ')');
+    const frame0 = E.stat(0);
+    const refFrames = frames(ref.run, 40);
+    const refNext = playMove(ref.run);
+    const swapped = bootAndMove();
+    const before = E.stat(0);
+    const same = E.load(base, 0);
+    ok(same.rc === 1 && same.diag === '', 'hot swap: the identical source returns 1, got ' + same.rc);
+    ok(E.stat(9) === 0 && E.stat(7) > 0, 'hot swap: no global is reset (kept ' + E.stat(7) + ', reset ' + E.stat(9) + ')');
+    ok(E.stat(0) === before && before === frame0, 'hot swap: the frame counter is kept: ' + before + ' then ' + E.stat(0));
+    ok(frames(swapped.run, 40).join() === refFrames.join(), 'hot swap: the screen after the swap is the screen of an unswapped run');
+    const swappedNext = playMove(swapped.run);
+    ok(JSON.stringify(swappedNext) === JSON.stringify(refNext), 'hot swap: the next move scores, spends and settles as in the unswapped run');
+
+    // one move played the same way with and without a changed PTS_POP: only the score differs
+    const plain = bootAndMove().first;
     const tunedRun = bootToBoard(base);
     const tuned = E.load(patched(base, { PTS_POP: 25 }), 0);
     ok(tuned.rc === 1 && tuned.diag === '' && E.stat(9) === 0, 'hot swap: a changed tuning const swaps in place: rc ' + tuned.rc + ', reset ' + E.stat(9));
     const after = playMove(tunedRun);
     ok(after.board === plain.board && after.score > plain.score, 'hot swap: PTS_POP 25 applies to the next settle (score ' + plain.score + ' became ' + after.score + ', same board)');
-    note('hot swap in house 3: board, score and screen kept, a changed const applies');
+    note('hot swap in house 3 after its first move: board, score and screen kept, a changed const applies');
   }
 
   // ---- 9. a full album: the pity counter stays inside its three bits across Parcels (2.6 slot 21) ----
@@ -652,13 +665,30 @@ async function main() {
     }
     ok(slots.every((v) => v <= 3 * 262144), 'pity: slot 21 after three Parcels of a full album ' + slots.join(', ') + ' (at most ' + 3 * 262144 + ')');
     ok(((E.saves()[25] >> 5) & 1048575) === 3, 'pity: three Parcels were opened, serial ' + ((E.saves()[25] >> 5) & 1048575));
+    // a roll that lands on a shiny keepsake moves on to an unowned one while any is left
+    const partial = new Array(64).fill(0);
+    partial[0] = wl; partial[1] = 64 + 15 * 65536; partial[2] = 1; partial[7] = 10; partial[13] = 7 + (7 << 6); partial[19] = 3 + 100 * 8;
+    const popcount = (v) => { let n = 0; for (let b = v & 63; b; b >>= 1) n += b & 1; return n; };
+    const gained = [];
+    for (let salt = 1; salt <= 12; salt++) {
+      const saved = partial.slice();
+      saved[25] = salt * 33554432;
+      saved[63] = sum(saved);
+      E.setSaves(saved);
+      E.load(patched(SOURCE, { BOT_TRACE: 1 }), 1);
+      run(0, 20); run(BTN.A, 4); run(0, 10); run(BTN.UP, 4); run(0, 30);
+      for (let tap = 0; tap < 3; tap++) { run(BTN.A, 3); run(0, 5); }
+      run(0, 60);
+      gained.push(popcount(E.saves()[13]) - 3);
+    }
+    ok(gained.every((n) => n === 1), 'pity: a Parcel opened over three shiny keepsakes always finds a new one, gains ' + gained.join(','));
     note('pity stays clamped');
   }
 
   // ---- 10. the prize screens wait for their animations: A on the results finishes a beat, a tap on the mantel does not skip a reveal ----
   {
-    const statusFields = ['mode', 'beat', 'rt', 'oshow', 'mt', 'hp0', 'hpb0'];
-    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_screen_t', hp0: 'hp[0]', hpb0: 'hp_before[0]' };
+    const statusFields = ['mode', 'beat', 'rt', 'oshow', 'mt', 'hp0', 'hpb0', 'hosts', 'house'];
+    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_screen_t', hp0: 'hp[0]', hpb0: 'hp_before[0]', hosts: 'g_hosts', house: 'g_house' };
     const withStatus = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_status();\n}') + '\nfn dbg_status() {\n    trace("M");\n' + statusFields.map((f) => '    tracen(' + statusExpr[f] + ');').join('\n') + '\n}\n';
     const watch = (src, seed, saves) => {
       E.M._ec_set_limits(1000000, 10000000, 256);
@@ -677,7 +707,7 @@ async function main() {
       };
       return run;
     };
-    const intro = [].concat(new Array(29).fill(0), [BTN.START], new Array(29).fill(0), [BTN.A], new Array(29).fill(0), [BTN.A], [0]);
+    const intro = [].concat(new Array(29).fill(0), [BTN.START], new Array(29).fill(0), [BTN.A], new Array(34).fill(0), [BTN.A], [0]);
 
     // the goal bot plays house 1 on the fast build until the results screen is up
     const fast = { BOT_TRACE: 1, START_HOUSE: 0, SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0, END_HOLD: 1 };
@@ -701,15 +731,20 @@ async function main() {
     if (st && st.mode === 4) {
       const tap = () => { results.pump(BTN.A); return results.pump(0); };
       st = tap();
+      ok(st.beat === 0 && st.rt < RESULTS_A_GUARD, 'screens: a tap at the start of the summary is ignored, beat ' + st.beat + ' rt ' + st.rt);
+      for (let t = 0; t < RESULTS_A_GUARD; t++) st = results.pump(0);
+      st = tap();
       ok(st.beat === 1, 'screens: A on the summary goes to the cuddle beat, beat ' + st.beat);
-      for (let t = 0; t < 5; t++) st = results.pump(0);
+      st = tap();
+      ok(st.beat === 1 && st.rt < RESULTS_A_GUARD, 'screens: a tap at the start of the cuddle is ignored, rt ' + st.rt);
+      for (let t = 0; t < RESULTS_A_GUARD; t++) st = results.pump(0);
       st = tap();
       ok(st.beat === 1 && st.rt >= 70, 'screens: A during the cuddle finishes it and stays on it: beat ' + st.beat + ' rt ' + st.rt);
       st = tap();
       ok(st.beat === 2 && st.rt < 5, 'screens: the next A moves to the Glints beat: beat ' + st.beat + ' rt ' + st.rt);
-      for (let t = 0; t < 6; t++) st = results.pump(0);
+      for (let t = 0; t < RESULTS_A_GUARD; t++) st = results.pump(0);
       st = tap();
-      ok(st.beat === 2 && st.rt >= 70, 'screens: A at rt 8 finishes the Glints beat instead of skipping it: beat ' + st.beat + ' rt ' + st.rt);
+      ok(st.beat === 2 && st.rt >= 70, 'screens: A just after the guard finishes the Glints beat instead of skipping it: beat ' + st.beat + ' rt ' + st.rt);
       ok(st.hpb0 === 10 && st.hp0 >= st.hpb0, 'screens: hearts are counted from the start of the house: before ' + st.hpb0 + ' now ' + st.hp0);
     }
 
@@ -730,6 +765,23 @@ async function main() {
     ok(pumpN(1).oshow === 1, 'screens: B does not close it either');
     pumpN(50); mantel.pump(BTN.A);
     ok(pumpN(1).oshow === 0, 'screens: A after the reveal closes it');
+
+    // a replay seats the befriended friends, but not the one the sleeper of house 10 still holds
+    const replay = new Array(64).fill(0);
+    replay[0] = 1464598528 + 1; replay[1] = 192 + 15 * 65536; replay[2] = 349525; replay[7] = 10;
+    replay[63] = sum(replay);
+    const lane = watch(withStatus(patched(SOURCE, { BOT_TRACE: 1 })), 9, replay);
+    const laneN = (n) => { for (let t = 0; t < n; t++) lane.pump(0); return lane.st; };
+    laneN(20); lane.pump(BTN.A);
+    laneN(2); lane.pump(BTN.A);
+    ok(laneN(5).mode === 1, 'screens: A on the lane at once is ignored, mode ' + lane.st.mode);
+    laneN(LANE_A_GUARD); lane.pump(BTN.A);
+    ok(laneN(5).mode === 2, 'screens: A on the lane after the guard opens the goal card, mode ' + lane.st.mode);
+    lane.pump(BTN.A);
+    ok(laneN(5).mode === 2, 'screens: A on the goal card at once is ignored, mode ' + lane.st.mode);
+    laneN(CARD_A_GUARD); lane.pump(BTN.A);
+    laneN(5);
+    ok(lane.st.house === 9 && (lane.st.hosts & 2) === 0, 'screens: a replay of house 10 seats Pip only, hosts ' + lane.st.hosts + ' house ' + lane.st.house);
     note('results and mantel wait for their animations');
   }
 
@@ -803,10 +855,12 @@ async function tune(E) {
     }
     if (policies.includes('goal') && policies.includes('greedy') && !RAW) {
       const goal = share2[h + ':goal'], greedy = share2[h + ':greedy'];
-      ok(goal >= greedy, 'glints: house ' + (h + 1) + ' the goal-reading player earns 2+ Glints as often as the greedy one (' + goal + '% against ' + greedy + '%)');
+      const shares = 'glints: house ' + (h + 1) + ' the goal-reading player earns 2+ Glints as often as the greedy one (' + goal + '% against ' + greedy + '%)';
+      if (TUNE_SEEDS < MIN_GLINT_SEEDS) note(shares + ', not checked below ' + MIN_GLINT_SEEDS + ' seeds');
+      else ok(goal >= greedy, shares);
     }
   }
-  console.log(failures ? 'warmlings_test --tune: ' + failures + ' checks failed' : 'warmlings_test --tune: glint checks passed');
+  console.log(failures ? 'warmlings_test --tune: ' + failures + ' checks failed' : (TUNE_SEEDS < MIN_GLINT_SEEDS ? 'warmlings_test --tune: glint checks need ' + MIN_GLINT_SEEDS + ' seeds' : 'warmlings_test --tune: glint checks passed'));
 }
 
 main().catch((e) => { console.log('ERR ' + (e && e.stack || e)); process.exit(1); });

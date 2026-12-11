@@ -133,6 +133,9 @@ const KS_DUPLICATE: i64 = 2;
 const KS_SHINY: i64 = 3;
 const KS_ALL_SHINY: i64 = 4;
 const REVEAL_GUARD: i64 = 45;
+const LANE_A_GUARD: i64 = 20;
+const CARD_A_GUARD: i64 = 30;
+const RESULTS_A_GUARD: i64 = 15;
 const BEFRIEND_WAIT: i64 = 60;
 const S_PARCEL: i64 = 32;
 const S_KEEPSAKE: i64 = 33;
@@ -1057,7 +1060,11 @@ fn glints_for(moves_left: i64) -> i64 {
     return 1;
 }
 
-fn hosts_for(h: i64) -> i64 { return glints[h] > 0 ? (LV_HOSTS[h] | g_friends) : LV_HOSTS[h]; }
+fn hosts_for(h: i64) -> i64 {
+    if (glints[h] == 0) { return LV_HOSTS[h]; }
+    let seated: i64 = h % 10 == 9 ? (g_friends & (63 - friend_bit(2))) : g_friends;
+    return LV_HOSTS[h] | seated;
+}
 
 fn start_house(h: i64) {
     g_house = h;
@@ -1675,14 +1682,23 @@ fn bonus_pip() {
     }
 }
 
+fn is_shiny(f: i64, j: i64) -> bool { return ((shiny[f - 1] >> j) & 1) != 0; }
+
+fn keepsake_from(start: i64, count: i64, skip_shiny: bool) -> i64 {
+    for (let mut t: i64 = 0; t < count; t += 1) {
+        let c: i64 = (start + t) % count;
+        let f: i64 = keep_friend(c / 6);
+        if (skip_shiny ? !is_shiny(f, c % 6) : !owned(f, c % 6)) { return c; }
+    }
+    return start;
+}
+
 fn pick_keepsake() {
     let nf: i64 = keep_friends();
     let mut s: i64 = (roll(2) % nf) * 6 + roll(3) % 6;
-    if (g_pity >= PITY) {
-        for (let mut t: i64 = 0; t < nf * 6; t += 1) {
-            let c: i64 = (s + t) % (nf * 6);
-            if (!owned(keep_friend(c / 6), c % 6)) { s = c; break; }
-        }
+    if (g_pity >= PITY || is_shiny(keep_friend(s / 6), s % 6)) {
+        s = keepsake_from(s, nf * 6, false);
+        if (is_shiny(keep_friend(s / 6), s % 6)) { s = keepsake_from(s, nf * 6, true); }
     }
     let f: i64 = keep_friend(s / 6);
     let j: i64 = s % 6;
@@ -1691,7 +1707,7 @@ fn pick_keepsake() {
         own[f - 1] = own[f - 1] | (1 << j);
         g_pity = 0;
         g_o_state = KS_NEW;
-    } else if (((shiny[f - 1] >> j) & 1) != 0) {
+    } else if (is_shiny(f, j)) {
         g_o_btn += 5;
         g_o_state = KS_ALL_SHINY;
         g_pity = min_i64(g_pity + 1, PITY);
@@ -1765,7 +1781,7 @@ fn begin_results() {
         g_r_btn += g_r_hugs;
         g_r_glints = glints_for(g_moves);
         glints[g_house] = max_i64(glints[g_house], g_r_glints);
-        g_r_star = pick_star();
+        g_r_star = host_count() > 1 ? pick_star() : 0;
         if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
         if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; warm_front(WARM_MANTEL_FULL); }
         warm_front(WARM_PER_HOUSE);
@@ -1783,7 +1799,7 @@ fn begin_results() {
 fn beat_applies(b: i64) -> bool {
     if (b == 0 || b == 5) { return true; }
     if (!g_r_won) { return false; }
-    if (b == 3) { return g_r_star != 0 && host_count() > 1; }
+    if (b == 3) { return g_r_star != 0; }
     return true;
 }
 
@@ -1838,7 +1854,7 @@ fn update_results() {
         }
     }
     if (btnp(BTN_B)) { g_r_t = 400; return; }
-    if (!btnp(BTN_A)) { return; }
+    if (!btnp(BTN_A) || g_r_t < RESULTS_A_GUARD) { return; }
     if (!beat_done()) { g_r_t = 400; return; }
     let mut b: i64 = g_r_beat + 1;
     while (b <= 5 && !beat_applies(b)) { b += 1; }
@@ -1933,7 +1949,7 @@ fn update_lane() {
     let target: i64 = 8 + g_sel_house * 32 + 9;
     if (g_wick_x < target) { g_wick_x = min_i64(g_wick_x + 2, target); }
     else if (g_wick_x > target) { g_wick_x = max_i64(g_wick_x - 2, target); }
-    if (btnp(BTN_A) && house_open(g_sel_house)) { g_mode = M_CARD; g_screen_t = 0; voice(1, 6); tone(660, 880, 40); }
+    if (btnp(BTN_A) && g_screen_t > LANE_A_GUARD && house_open(g_sel_house)) { g_mode = M_CARD; g_screen_t = 0; voice(1, 6); tone(660, 880, 40); }
     if (btnp(UP)) { enter_mantel(false); }
     if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; }
     if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
@@ -1942,7 +1958,7 @@ fn update_lane() {
 fn update_card() {
     g_screen_t += 1;
     if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; return; }
-    if (btnp(BTN_A)) {
+    if (btnp(BTN_A) && g_screen_t > CARD_A_GUARD) {
         start_house(g_sel_house);
         g_mode = M_BOARD;
         if (g_house == 0 && glints[0] == 0) { g_show_hint = 400; }
@@ -2381,11 +2397,11 @@ fn draw_tip(h: i64, y: i64) {
     cursor(8, y);
     if (h == 0) { text("PRESS A ON A TREAT, THEN A DIRECTION."); cursor(8, y + 10); text("LINE UP THREE OR MORE OF A KIND."); cursor(8, y + 18); text("SELECT: LIFT THE HINTED TREAT."); }
     else if (h == 1) { text("A FRIEND NEXT TO A MATCH EATS AND"); cursor(8, y + 10); text("GROWS: TINY, PLUMP, GLOWING."); }
-    else if (h == 2) { text("MATCHES SCRUB THE SOOT UNDER THEM."); cursor(8, y + 10); text("CLEAN EVERY SMUDGE TO LIGHT THE HOUSE."); }
+    else if (h == 2) { text("MATCHES SCRUB THE SOOT UNDER THEM."); cursor(8, y + 10); text("SCRUB 5 OF THE 6 SMUDGES TO LIGHT IT."); }
     else if (h == 3) { text("A GLOWING FRIEND THAT EATS AGAIN"); cursor(8, y + 10); text("FIRES ITS TRICK: PIP ZIGZAGS DOWN."); }
     else if (h == 4) { text("A MATCH NEXT TO A KINDLING WARMS IT."); cursor(8, y + 10); text("WARM IT TWICE TO WAKE IT."); }
     else if (h == 5) { text("FOUR IN A ROW MAKES A BELLOWS."); cursor(8, y + 10); text("A CROSS MAKES A POTBELLY."); }
-    else if (h == 6) { text("FIVE IN A ROW MAKES A SKY LANTERN."); cursor(8, y + 10); text("IT CLIMBS EACH MOVE AND LIFTS ITS KIND."); }
+    else if (h == 6) { text("FIVE IN A ROW MAKES A SKY LANTERN."); cursor(8, y + 10); text("IT CLIMBS EVERY MOVE, LIFTING ITS KIND"); }
     else if (h == 7) { text("SCRUB SOOT AND FIRE A TRICK"); cursor(8, y + 10); text("IN THE SAME HOUSE."); }
     else if (h == 8) { text("KINDLINGS STAY WHERE THEY ARE."); cursor(8, y + 10); text("THE TREATS RISE PAST THEM."); }
     else if (h == 9) { text("WAKE THE SLEEPER, THEN FEED IT"); cursor(8, y + 10); text("UNTIL IT GLOWS AND FIRES."); }
@@ -2395,6 +2411,7 @@ fn draw_card() {
     cls(NIGHT);
     color(AMBER); cursor(8, 6); text("NO. "); num(g_sel_house + 1); text(" "); street_name();
     color(FROST); cursor(8, 20); text("MOVES "); num(LV_MOVES[g_sel_house]);
+    text("  GLINTS 2:"); num(LV_LEFT2[g_sel_house]); text(" 3:"); num(LV_LEFT3[g_sel_house]);
     for (let mut i: i64 = 0; i < 2; i += 1) {
         let k: i64 = (i == 0 ? LV_GOAL_A[g_sel_house] : LV_GOAL_B[g_sel_house]) / 100000;
         if (k != G_NONE) {
@@ -2451,7 +2468,10 @@ fn draw_house(h: i64, hx: i64) {
     color(open ? FROST : STEEL);
     cursor(hx + (h < 9 ? 10 : 8), 64);
     num(h + 1);
-    if (h == 9) { color(MIST); cursor(hx + 4, 52); text("ZZ"); }
+    if (h == 9 && (g_friends & friend_bit(2)) == 0) {
+        for (let mut i: i64 = 0; i < 3; i += 1) { pset(hx + 6 + i, 52, MIST); pset(hx + 6 + i, 54, MIST); }
+        pset(hx + 7, 53, MIST);
+    }
 }
 
 fn draw_lane() {
