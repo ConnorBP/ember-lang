@@ -245,16 +245,31 @@
             <tr><td class="kk"><kbd>Alt</kbd>+<kbd>P</kbd> <em>focus in the code; Option+P on macOS</em></td><td>open the sprite editor on the sprite at the caret, or its New form when the caret is not in one</td></tr>
             <tr><td class="kk"><kbd>Tab</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Tab</kbd> <em>in the sprite editor</em></td><td>move through its buttons and the canvas; focus is never trapped</td></tr>
             <tr><td class="kk"><kbd>Esc</kbd> <em>in the sprite editor</em></td><td>cancel a line or rectangle or a drag in progress; otherwise close the New form; otherwise close the editor</td></tr>
-            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd> <em>in the sprite editor, not in a text box or list</em></td><td>undo / redo this sprite's own strokes</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> <em>in the sprite editor, not in a text box or list</em></td><td>undo this sprite's own strokes</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd> <em>in the sprite editor, not in a text box or list</em></td><td>redo this sprite's own strokes</td></tr>
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>S</kbd> <em>in the sprite editor, not in a text box or list</em></td><td>compile now</td></tr>
-            <tr><td class="kk"><kbd>0-9</kbd> <span class="kor">or</span> <kbd>a-f</kbd> <span class="kor">or</span> <kbd>.</kbd> <em>sprite canvas</em></td><td>pick that colour; pick clear</td></tr>
-            <tr><td class="kk"><kbd>[</kbd> <span class="kor">and</span> <kbd>]</kbd> <em>sprite canvas</em></td><td>previous / next colour, through clear</td></tr>
-            <tr><td class="kk"><kbd>P</kbd> <span class="kor">or</span> <kbd>X</kbd> <span class="kor">or</span> <kbd>G</kbd> <span class="kor">or</span> <kbd>L</kbd> <span class="kor">or</span> <kbd>R</kbd> <span class="kor">or</span> <kbd>I</kbd> <em>sprite canvas</em></td><td>Pen, Erase, Fill, Line, Rect, Pick</td></tr>
-            <tr><td class="kk"><kbd>H</kbd> <span class="kor">or</span> <kbd>V</kbd> <span class="kor">or</span> <kbd>T</kbd> <em>sprite canvas</em></td><td>flip left-right, flip up-down, rotate 90 degrees (square sprites only)</td></tr>
-            <tr><td class="kk"><kbd>M</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>M</kbd> <em>sprite canvas</em></td><td>mirror drawing in x, in y</td></tr>
-            <tr><td class="kk"><kbd>Arrows</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Arrows</kbd> <em>sprite canvas</em></td><td>move the keyboard cursor; shift the sprite one pixel, wrapping</td></tr>
-            <tr><td class="kk"><kbd>Space</kbd> <span class="kor">or</span> <kbd>Enter</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Space</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>click</kbd> <em>sprite canvas</em></td><td>use the tool at the cursor; the other form (filled rectangle, fill every pixel of that colour)</td></tr>
-            <tr><td class="kk"><kbd>#</kbd> <span class="kor">or</span> <kbd>+</kbd> <span class="kor">or</span> <kbd>=</kbd> <span class="kor">or</span> <kbd>-</kbd> <em>sprite canvas</em></td><td>grid on or off; zoom in; zoom out</td></tr>
+            <tr><td class="kk"><kbd>0-9</kbd> <span class="kor">or</span> <kbd>a-f</kbd> <em>sprite canvas</em></td><td>pick that colour</td></tr>
+            <tr><td class="kk"><kbd>.</kbd> <em>sprite canvas</em></td><td>pick clear</td></tr>
+            <tr><td class="kk"><kbd>[</kbd> <em>sprite canvas</em></td><td>previous colour, through clear</td></tr>
+            <tr><td class="kk"><kbd>]</kbd> <em>sprite canvas</em></td><td>next colour, through clear</td></tr>
+            <tr><td class="kk"><kbd>P</kbd> <em>sprite canvas</em></td><td>tool: Pen</td></tr>
+            <tr><td class="kk"><kbd>X</kbd> <em>sprite canvas</em></td><td>tool: Erase</td></tr>
+            <tr><td class="kk"><kbd>G</kbd> <em>sprite canvas</em></td><td>tool: Fill</td></tr>
+            <tr><td class="kk"><kbd>L</kbd> <em>sprite canvas</em></td><td>tool: Line</td></tr>
+            <tr><td class="kk"><kbd>R</kbd> <em>sprite canvas</em></td><td>tool: Rect</td></tr>
+            <tr><td class="kk"><kbd>I</kbd> <em>sprite canvas</em></td><td>tool: Pick</td></tr>
+            <tr><td class="kk"><kbd>H</kbd> <em>sprite canvas</em></td><td>flip left-right</td></tr>
+            <tr><td class="kk"><kbd>V</kbd> <em>sprite canvas</em></td><td>flip up-down</td></tr>
+            <tr><td class="kk"><kbd>T</kbd> <em>sprite canvas</em></td><td>rotate 90 degrees (square sprites only)</td></tr>
+            <tr><td class="kk"><kbd>M</kbd> <em>sprite canvas</em></td><td>mirror drawing in x</td></tr>
+            <tr><td class="kk"><kbd>Shift</kbd>+<kbd>M</kbd> <em>sprite canvas</em></td><td>mirror drawing in y</td></tr>
+            <tr><td class="kk"><kbd>Arrows</kbd> <em>sprite canvas</em></td><td>move the keyboard cursor</td></tr>
+            <tr><td class="kk"><kbd>Shift</kbd>+<kbd>Arrows</kbd> <em>sprite canvas</em></td><td>shift the sprite one pixel, wrapping</td></tr>
+            <tr><td class="kk"><kbd>Space</kbd> <span class="kor">or</span> <kbd>Enter</kbd> <em>sprite canvas</em></td><td>use the tool at the cursor</td></tr>
+            <tr><td class="kk"><kbd>Shift</kbd>+<kbd>Space</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>click</kbd> <em>sprite canvas</em></td><td>the other form (filled rectangle, fill every pixel of that colour)</td></tr>
+            <tr><td class="kk"><kbd>#</kbd> <em>sprite canvas</em></td><td>grid on or off</td></tr>
+            <tr><td class="kk"><kbd>+</kbd> <span class="kor">or</span> <kbd>=</kbd> <em>sprite canvas</em></td><td>zoom in</td></tr>
+            <tr><td class="kk"><kbd>-</kbd> <em>sprite canvas</em></td><td>zoom out</td></tr>
             </table>
           </section>
         </div>

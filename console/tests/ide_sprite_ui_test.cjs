@@ -33,13 +33,16 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
   // each row is a keycap cell and an action cell; compare the text with the tags taken out, as one pair
   const strip = (h) => h.replace(/<[^>]*>/g, '');
   const pairs = [...rows.matchAll(/<tr><td class="kk">(.*?)<\/td><td>(.*?)<\/td><\/tr>/g)].map((m) => [strip(m[1]), strip(m[2])]);
-  const row = (keys, action) => pairs.some(([k, a]) => keys.every((t) => k.indexOf(t) >= 0) && a.indexOf(action) === 0);
-  const groups = [['Alt+P', row(['Alt+P'], 'open the sprite editor')], ['Tab', row(['Tab/Shift+Tab', 'in the sprite editor'], 'move through')], ['Esc', row(['Esc', 'in the sprite editor'], 'cancel a line')],
-    ['undo and redo', row(['Ctrl/Cmd+Z', 'Ctrl/Cmd+Shift+Z', 'Ctrl+Y', 'in the sprite editor'], 'undo / redo')], ['Ctrl/Cmd+S', row(['Ctrl/Cmd+S', 'in the sprite editor'], 'compile now')],
-    ['colours 0-9', row(['0-9', 'a-f'], 'pick that colour')], ['[ and ]', row(['[ and ]'], 'previous / next colour')],
-    ['tools P X G L R I', row(['P', 'X', 'G', 'L', 'R', 'I'], 'Pen, Erase, Fill, Line, Rect, Pick')], ['flips H V T', row(['H', 'V', 'T'], 'flip left-right')], ['mirror M', row(['M', 'Shift+M'], 'mirror drawing')],
-    ['arrows', row(['Arrows', 'Shift+Arrows'], 'move the keyboard cursor')], ['Space', row(['Space', 'Enter', 'Shift+Space', 'Shift+Enter', 'Shift+click'], 'use the tool at the cursor')],
-    ['grid and zoom', row(['#', '+', '=', '-'], 'grid on or off')]];
+  // a row counts only when its own keys (the start of the cell) sit against its own action: no row may borrow another's
+  const row = (keys, action) => pairs.some(([k, a]) => k.indexOf(keys) === 0 && a.indexOf(action) === 0);
+  const groups = [['Alt+P', row('Alt+P', 'open the sprite editor')], ['Tab', row('Tab/Shift+Tab in the sprite editor', 'move through')], ['Esc', row('Esc in the sprite editor', 'cancel a line')],
+    ['undo', row('Ctrl/Cmd+Z in the sprite editor', 'undo')], ['redo', row('Ctrl/Cmd+Shift+Z or Ctrl+Y in the sprite editor', 'redo')], ['Ctrl/Cmd+S', row('Ctrl/Cmd+S in the sprite editor', 'compile now')],
+    ['colours 0-9', row('0-9 or a-f', 'pick that colour')], ['clear', row('.', 'pick clear')], ['[', row('[', 'previous colour')], [']', row(']', 'next colour')],
+    ['P', row('P', 'tool: Pen')], ['X', row('X', 'tool: Erase')], ['G', row('G', 'tool: Fill')], ['L', row('L', 'tool: Line')], ['R', row('R', 'tool: Rect')], ['I', row('I', 'tool: Pick')],
+    ['H', row('H', 'flip left-right')], ['V', row('V', 'flip up-down')], ['T', row('T', 'rotate 90 degrees')], ['M', row('M', 'mirror drawing in x')], ['Shift+M', row('Shift+M', 'mirror drawing in y')],
+    ['Arrows', row('Arrows', 'move the keyboard cursor')], ['Shift+Arrows', row('Shift+Arrows', 'shift the sprite')], ['Space', row('Space or Enter', 'use the tool at the cursor')],
+    ['Shift+Space', row('Shift+Space or Shift+Enter or Shift+click', 'the other form')],
+    ['grid', row('#', 'grid on or off')], ['zoom in', row('+ or =', 'zoom in')], ['zoom out', row('-', 'zoom out')]];
   for (const [name, ok] of groups) check(ok, 'Docs > Keys sprite group has the row: ' + name);
 }
 
