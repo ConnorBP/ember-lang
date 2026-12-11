@@ -224,13 +224,17 @@
     selectAll();
   }
 
+  var CALL_LABEL = { WARNING: 'Warning', TIP: 'Tip', NOTE: 'Note', STALENESS: 'Out of date', CORRECTED: 'Corrected' };
   var LEAD = { none: 'Not in carts:', some: 'In a cart:', swap: 'In a cart:', stale: 'Out of date:' };
   var RE_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
   // render(ast, doc, highlight, opts) -> DocumentFragment.  highlight(codeText) -> escaped lexer html (EP.Lex.lexBlock)
   // opts: { baseLevel: 3 (an md h1 becomes an h3), toc: true, scrollTo(id), copy(text, codeEl), lang: ['', 'ember'],
   //         page, paths, openPage(path, id)  (page links; without all three every non-anchor link is inert),
-  //         applies: {notes: [{s, note}], sections: [{id, s, note}]} | null }
+  //         applies: {notes: [{s, note}], sections: [{id, s, note}]} | null,
+  //         inlineCode(el, text)  (fills a `code` element; default textContent), callouts: true (a quote led by NOTE, WARNING, TIP,
+  //         STALENESS or CORRECTED becomes a labelled callout), codeActions(box, {text, lang, code, inCart})  (after each code block;
+  //         inCart is false inside a page or section that is not for carts) }
   function render(ast, doc, highlight, opts) {
     opts = opts || {};
     var base = opts.baseLevel || 3, frag = doc.createDocumentFragment();
@@ -254,7 +258,11 @@
       for (var i = 0; i < spans.length; i++) {
         var x = spans[i], el;
         if (x.s === 'p') parent.appendChild(doc.createTextNode(x.t));
-        else if (x.s === 'code') { el = doc.createElement('code'); el.textContent = x.t; parent.appendChild(el); }
+        else if (x.s === 'code') {
+          el = doc.createElement('code');
+          if (opts.inlineCode) opts.inlineCode(el, x.t); else el.textContent = x.t;
+          parent.appendChild(el);
+        }
         else if (x.s === 'b') { el = doc.createElement('strong'); inl(el, x.kids, inA); parent.appendChild(el); }
         else if (x.s === 'i') { el = doc.createElement('em'); inl(el, x.kids, inA); parent.appendChild(el); }
         else if (x.s === 'a' && inA) inl(parent, x.kids, true);
@@ -303,7 +311,25 @@
         nav.appendChild(ul); frag.appendChild(nav);
       }
     }
-    var codeN = 0;
+    var codeN = 0, pageInCart = !(applies && applies.notes && applies.notes.some(function (r) { return r.s === 'none' || r.s === 'swap'; }));
+    var blockedLevel = 0;                    // the level of the heading whose section note says it is not for carts; 0 = none
+    function callout(b, parent) {
+      var f = b.blocks[0], lead = f && f.k === 'p' && f.spans[0] && f.spans[0].s === 'b' ? plainText(f.spans[0].kids) : '';
+      var m = /^(WARNING|TIP|NOTE|STALENESS|CORRECTED)\b/.exec(lead);
+      if (!m) return false;
+      var kind = { WARNING: 'warn', TIP: 'tip', NOTE: 'note', STALENESS: 'stale', CORRECTED: 'stale' }[m[1]];
+      var el = doc.createElement('aside'), p = doc.createElement('p'), tag = doc.createElement('strong'), meta = /\(([^)]*)\)/.exec(lead);
+      el.className = 'doc-call doc-call-' + kind; el.setAttribute('role', 'note');
+      tag.className = 'doc-call-lead'; tag.textContent = CALL_LABEL[m[1]];
+      p.appendChild(tag);
+      if (meta) { var d = doc.createElement('span'); d.className = 'doc-call-meta'; d.textContent = meta[1]; p.appendChild(d); }
+      p.appendChild(doc.createTextNode(' '));
+      inl(p, f.spans.slice(1));
+      el.appendChild(p);
+      blocks(b.blocks.slice(1), el, false);
+      parent.appendChild(el);
+      return true;
+    }
     function blocks(list, parent, top) {
       var h1 = -1, k;
       if (top && applies && applies.notes && applies.notes.length) {      // page notes: right after the page's H1, or at the top
@@ -313,13 +339,16 @@
       list.forEach(function (b, idx) {
         var el, i;
         if (b.k === 'h') {
+          if (blockedLevel && b.level <= blockedLevel) blockedLevel = 0;
           parent.appendChild(heading(b));
+          if (secNotes[b.id] && secNotes[b.id].some(function (r) { return r.s === 'none' || r.s === 'stale'; })) blockedLevel = b.level;
           if (top && idx === h1) applies.notes.forEach(function (r) { parent.appendChild(note(r)); });
           if (secNotes[b.id]) secNotes[b.id].forEach(function (r) { parent.appendChild(note(r)); });
         }
         else if (b.k === 'p') { el = doc.createElement('p'); inl(el, b.spans); parent.appendChild(el); }
         else if (b.k === 'hr') parent.appendChild(doc.createElement('hr'));
         else if (b.k === 'quote') {
+          if (opts.callouts && callout(b, parent)) return;
           var f = b.blocks[0], warn = f && f.k === 'p' && f.spans[0] && f.spans[0].s === 'b' && plainText(f.spans[0].kids).indexOf('WARNING') === 0;
           el = doc.createElement('blockquote'); el.className = warn ? 'doc-q-warn' : 'doc-q-note';
           blocks(b.blocks, el, false);
@@ -359,6 +388,7 @@
             (opts.copy || function (t, c) { defaultCopy(doc, t, c); })(b.text, code);
           });
           box.appendChild(pre); box.appendChild(cp); parent.appendChild(box);
+          if (opts.codeActions) opts.codeActions(box, { text: b.text, lang: b.lang, code: code, inCart: pageInCart && !blockedLevel && b.lang === 'ember' });
         }
       });
     }

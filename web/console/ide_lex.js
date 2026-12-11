@@ -173,10 +173,28 @@
     return { html: o, st: 0, br: br, pu: pu, cx: cx, ut: ut };
   }
 
-  function lexBlock(text) {
-    var lines = String(text).split('\n'), st = 0, out = new Array(lines.length);
-    for (var i = 0; i < lines.length; i++) { var r = lexLine(lines[i], st, null); out[i] = r.html; st = r.st; }
+  // withLook: lex each line with the whole block as its look-ahead, so sprite art shows palette swatches as in the editor
+  function lexBlock(text, withLook) {
+    var src = String(text), lines = src.split('\n'), st = 0, off = 0, out = new Array(lines.length);
+    for (var i = 0; i < lines.length; i++) {
+      var r = lexLine(lines[i], st, withLook ? { text: src, lineStart: off } : null);
+      out[i] = r.html; st = r.st; off += lines[i].length + 1;
+    }
     return out.join('\n');
+  }
+
+  // tokens(line, stIn, look) -> { tokens: [[cls, text], ...], st }: the same scan as lexLine, as data instead of html.
+  // cls is '' for plain text. The tokens joined are the line; empty spans are dropped.
+  var RE_SPAN = /<span class="([^"]*)">([^<]*)<\/span>|([^<]+)/g;
+  function unesc(s) { return s.replace(/&lt;|&gt;|&amp;/g, function (m) { return m === '&lt;' ? '<' : m === '&gt;' ? '>' : '&'; }); }
+  function tokens(line, stIn, look) {
+    var r = lexLine(line, stIn, look), out = [], m;
+    RE_SPAN.lastIndex = 0;
+    while ((m = RE_SPAN.exec(r.html))) {
+      if (m[3] !== undefined) out.push(['', unesc(m[3])]);
+      else if (m[2]) out.push([m[1], unesc(m[2])]);
+    }
+    return { tokens: out, st: r.st };
   }
 
   // ---- incremental highlighter ----------------------------------------------------------------------------
@@ -333,7 +351,7 @@
   }
 
   EP.Lex = {
-    lexLine: lexLine, lexBlock: lexBlock, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
+    lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
     KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES)
   };
