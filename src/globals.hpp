@@ -200,7 +200,12 @@ inline bool global_fold_f64(const Expr& e, double& out, int depth) {
         } else if (from && from->is_int() && !from->is_fn_handle && from->struct_name.empty()) {
             int64_t v;
             if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
-            d = from->is_uint() && from->byte_size() >= 8 ? double(uint64_t(v)) : double(v);
+            const bool wide_unsigned = from->is_uint() && from->byte_size() >= 8;
+            if (to->prim == Prim::F32) {   // one rounding, like the hardware conversion
+                out = wide_unsigned ? double(float(uint64_t(v))) : double(float(v));
+                return true;
+            }
+            d = wide_unsigned ? double(uint64_t(v)) : double(v);
         } else {
             return false;
         }

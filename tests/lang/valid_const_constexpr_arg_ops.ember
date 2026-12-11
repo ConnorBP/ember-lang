@@ -1,0 +1,14 @@
+// expect: 42
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+const A: i64 = 3;
+const T: bool = true;
+const S1: i64 = sq(A / 1);
+const S2: i64 = sq(10 % 4);
+const S3: i64 = sq(T ? A : 1);
+const S4: i64 = sq(A as i64);
+global G: i64 = sq(A / 1);
+fn main() -> i64 {
+    if (S1 != 9 || S2 != 4 || S3 != 9 || S4 != 9) { return 1; }
+    if (G != 9) { return 2; }
+    return 42;
+}

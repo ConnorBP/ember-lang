@@ -4,6 +4,7 @@
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
 #include <cassert>
 #include <climits>
+#include <cmath>
 #include <cstring>
 #include <optional>
 #include <unordered_set>
@@ -7042,8 +7043,8 @@ struct ConstFolder {
 
     bool fail(const std::string& why) { if (failure.empty()) failure = why; return false; }
 
-    bool fold(const Expr& e, ConstValue& out, int depth = 0) {
-        if (depth > 64) return fail("is nested too deeply");
+    bool fold(const Expr& e, ConstValue& out) {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstFolder::fold");
         using K = ConstValue::Kind;
         const bool single = e.ty && e.ty->prim == Prim::F32;
         if (auto* lit = dynamic_cast<const IntLit*>(&e)) {
@@ -7057,7 +7058,7 @@ struct ConstFolder {
         if (auto* off = dynamic_cast<const OffsetofExpr*>(&e)) { out = make_int(int64_t(off->resolved)); return true; }
         if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
             ConstValue v;
-            if (!fold(*u->operand, v, depth + 1)) return false;
+            if (!fold(*u->operand, v)) return false;
             switch (u->op) {
             case UnaryExpr::Op::Neg:
                 if (v.kind == K::Int) { out = make_int(wrap_to_int_type(bit_cast_i64(uint64_t(0) - uint64_t(v.i)), e.ty)); return true; }
@@ -7074,14 +7075,14 @@ struct ConstFolder {
         }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
             ConstValue cond;
-            if (!fold(*t->cond, cond, depth + 1)) return false;
+            if (!fold(*t->cond, cond)) return false;
             if (cond.kind != K::Bool) return fail("has a non-boolean ternary condition");
-            return fold(cond.b ? *t->then_e : *t->else_e, out, depth + 1);
+            return fold(cond.b ? *t->then_e : *t->else_e, out);
         }
-        if (auto* c = dynamic_cast<const CastExpr*>(&e)) return fold_cast(*c, out, depth);
+        if (auto* c = dynamic_cast<const CastExpr*>(&e)) return fold_cast(*c, out);
         if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
             if (b->is_overload) return fail("calls an overloaded operator");
-            return fold_binary(*b, out, depth);
+            return fold_binary(*b, out);
         }
         if (auto* id = dynamic_cast<const Ident*>(&e))
             return fail("names '" + id->name + "', which is not a compile-time constant");
@@ -7090,14 +7091,14 @@ struct ConstFolder {
         return fail("is not a compile-time constant");
     }
 
-    bool fold_cast(const CastExpr& c, ConstValue& out, int depth) {
+    bool fold_cast(const CastExpr& c, ConstValue& out) {
         using K = ConstValue::Kind;
         const Type* to = c.to.get();
         if (!to || !c.operand || to->is_slice || to->array_len > 0 || !to->struct_name.empty() ||
             to->is_fn_handle || to->is_lambda)
             return fail("casts to a type that is not a scalar");
         ConstValue v;
-        if (!fold(*c.operand, v, depth + 1)) return false;
+        if (!fold(*c.operand, v)) return false;
         const Type* from = c.operand->ty;
         if (to->is_int()) {
             int64_t r;
@@ -7112,32 +7113,33 @@ struct ConstFolder {
             return true;
         }
         if (to->is_float()) {
-            double d;
-            if (v.kind == K::Float) d = v.d;
-            else if (v.kind == K::Int) d = is_unsigned_64(from) ? double(uint64_t(v.i)) : double(v.i);
+            const bool single = to->prim == Prim::F32;
+            if (v.kind == K::Float) out = make_float(v.d, single);
+            else if (v.kind == K::Int && single)   // one rounding, like the hardware conversion
+                out = make_float(is_unsigned_64(from) ? double(float(uint64_t(v.i))) : double(float(v.i)), true);
+            else if (v.kind == K::Int) out = make_float(is_unsigned_64(from) ? double(uint64_t(v.i)) : double(v.i), false);
             else return fail("casts a bool to a float");
-            out = make_float(d, to->prim == Prim::F32);
             return true;
         }
         if (to->is_bool() && v.kind == K::Bool) { out = v; return true; }
         return fail("uses a cast that is not a compile-time constant");
     }
 
-    bool fold_binary(const BinExpr& b, ConstValue& out, int depth) {
+    bool fold_binary(const BinExpr& b, ConstValue& out) {
         using K = ConstValue::Kind;
         using Op = BinExpr::Op;
         ConstValue l, r;
-        if (!fold(*b.lhs, l, depth + 1)) return false;
+        if (!fold(*b.lhs, l)) return false;
         // && and || short-circuit: the right side of a decided one never runs
         if (b.op == Op::LAnd || b.op == Op::LOr) {
             if (l.kind != K::Bool) return fail("has a non-boolean operand");
             if (b.op == Op::LAnd ? !l.b : l.b) { out = make_bool(l.b); return true; }
-            if (!fold(*b.rhs, r, depth + 1)) return false;
+            if (!fold(*b.rhs, r)) return false;
             if (r.kind != K::Bool) return fail("has a non-boolean operand");
             out = make_bool(r.b);
             return true;
         }
-        if (!fold(*b.rhs, r, depth + 1)) return false;
+        if (!fold(*b.rhs, r)) return false;
         if (l.kind != r.kind) {
             if (b.op == Op::Shl || b.op == Op::Shr) {}
             else return fail("mixes operand kinds");
@@ -7157,6 +7159,7 @@ struct ConstFolder {
             case Op::Sub: out = make_float(x - y, single); return true;
             case Op::Mul: out = make_float(x * y, single); return true;
             case Op::Div: out = make_float(x / y, single); return true;
+            case Op::Mod: out = make_float(std::fmod(x, y), single); return true;
             case Op::Eq:  out = make_bool(x == y); return true;
             case Op::Neq: out = make_bool(x != y); return true;
             case Op::Lt:  out = make_bool(x < y);  return true;
@@ -7200,7 +7203,7 @@ struct ConstFolder {
         case Op::Div: case Op::Mod:
             if (y == 0) { division_by_zero = true; return fail("divides by zero"); }
             if (uns) v = bit_cast_i64(b.op == Op::Div ? uint64_t(x) / uint64_t(y) : uint64_t(x) % uint64_t(y));
-            else if (x == INT64_MIN && y == -1) v = b.op == Op::Div ? INT64_MIN : 0;
+            else if (x == INT64_MIN && y == -1) return fail("overflows (INT64_MIN / -1)");
             else v = b.op == Op::Div ? x / y : x % y;
             break;
         default: return fail("uses an operator that is not a compile-time constant here");
@@ -7235,8 +7238,14 @@ struct ConstInitPass {
         return it != c.globals.end() ? it->second.ty : nullptr;
     }
 
+    static bool is_leaf_literal(const Expr& e) {
+        const std::type_info& t = typeid(e);
+        return t == typeid(IntLit) || t == typeid(FloatLit) || t == typeid(BoolLit) || t == typeid(StringLit);
+    }
+
     // Visits every child slot that can hold a foldable sub-expression.
     template <class F> static void for_each_child(Expr& e, F&& visit) {
+        if (is_leaf_literal(e)) return;
         if (auto* b = dynamic_cast<BinExpr*>(&e)) { visit(b->lhs); visit(b->rhs); }
         else if (auto* u = dynamic_cast<UnaryExpr*>(&e)) visit(u->operand);
         else if (auto* ca = dynamic_cast<CastExpr*>(&e)) visit(ca->operand);
@@ -7246,20 +7255,23 @@ struct ConstInitPass {
         else if (auto* al = dynamic_cast<ArrayLit*>(&e)) { for (auto& el : al->elements) visit(el); }
     }
 
-    void collect_names(Expr& e, std::vector<size_t>& deps, int depth = 0) {
-        if (depth > 64) return;
+    void collect_names(Expr& e, std::vector<size_t>& deps) {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::collect_names");
+        if (is_leaf_literal(e)) return;
         if (auto* id = dynamic_cast<Ident*>(&e)) {
             auto it = by_name.find(id->name);
             if (it != by_name.end()) deps.push_back(it->second);
             return;
         }
-        for_each_child(e, [&](ExprPtr& child) { if (child) collect_names(*child, deps, depth + 1); });
+        for_each_child(e, [&](ExprPtr& child) { if (child) collect_names(*child, deps); });
     }
 
     // Replaces each Ident naming a folded const with a literal of the const's
     // type. Sets `blocked` when it names a const that failed to fold.
-    void substitute(ExprPtr& slot, bool& changed, bool& blocked, int depth = 0) {
-        if (!slot || depth > 64) return;
+    void substitute(ExprPtr& slot, bool& changed, bool& blocked) {
+        if (!slot) return;
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::substitute");
+        if (is_leaf_literal(*slot)) return;
         if (auto* id = dynamic_cast<Ident*>(slot.get())) {
             auto it = by_name.find(id->name);
             if (it == by_name.end() || !prog.globals[it->second].is_const) return;
@@ -7271,7 +7283,23 @@ struct ConstInitPass {
             }
             return;
         }
-        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, changed, blocked, depth + 1); });
+        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, changed, blocked); });
+        if (auto* call = dynamic_cast<CallExpr*>(slot.get())) fold_constexpr_args(c.prepass_ns, *call, changed);
+    }
+
+    // The constexpr call folder only understands + - * and bit operators in
+    // its arguments, so fold the rest (/, %, casts, ternaries) to literals.
+    void fold_constexpr_args(const std::string& ns, CallExpr& call, bool& changed) {
+        if (call.is_indirect || call.receiver || !call.module_alias.empty()) return;
+        const FuncDecl* fn = c.ce_find_fn(c.resolve_script_call_key(call, ns));
+        if (!fn || !fn->is_constexpr) return;
+        for (ExprPtr& arg : call.args) {
+            if (!arg || is_plain_literal(*arg) || !is_foldable_scalar_type(arg->ty)) continue;
+            ConstFolder folder;
+            ConstValue v;
+            if (!folder.fold(*arg, v)) continue;
+            if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) { arg = std::move(lit); changed = true; }
+        }
     }
 
     static ExprPtr make_literal(const ConstValue& v, const Type* ty, Loc loc) {
@@ -7339,12 +7367,18 @@ struct ConstInitPass {
             for (auto& el : al->elements) ok = fold_slot(g, el, want->elem.get(), nullptr) && ok;
             return ok;
         }
-        const bool named_aggregate = !want->is_slice && (!want->struct_name.empty() || want->array_len > 0) &&
-                                     !want->is_fn_handle && !want->is_lambda;
-        if (g.is_const && named_aggregate) {
-            report(g, *slot, "must be a struct or array literal; naming another value is not baked "
-                             "and would start as zeros");
-            return false;
+        const bool by_value_struct = want->prim == Prim::Void && !want->struct_name.empty();
+        const bool opaque_handle = want->prim != Prim::Void && !want->struct_name.empty();
+        if (g.is_const && !want->is_slice && !want->is_fn_handle && !want->is_lambda) {
+            if (by_value_struct || want->array_len > 0) {
+                report(g, *slot, "must be a struct or array literal; naming another value is not baked "
+                                 "and would start as zeros");
+                return false;
+            }
+            if (opaque_handle && !is_leaf_literal(*slot)) {
+                report(g, *slot, "is not a compile-time constant");
+                return false;
+            }
         }
         return true;
     }

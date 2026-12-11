@@ -1,0 +1,4 @@
+// expect-error: is not a compile-time constant
+const A: string = "hello";
+const B: string = A;
+fn main() -> i64 { return string_length(B); }
