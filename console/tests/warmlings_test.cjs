@@ -4,7 +4,7 @@
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
 // copy of the board rules (2.3). Every section prints `ok <name>` or FAIL; --tune prints the 6.3 win table instead.
-// --hashes runs the compile, the originality gate and the first frame-hash run only (the slow wasm2js module).
+// --hashes runs the compile, the originality gate and the first frame-hash run only (what check_console_web.sh runs on both modules).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -357,15 +357,18 @@ async function main() {
   }
 
   // ---- 2. originality and ASCII (plan 1.3): the cart, the guide section and this file ----
+  const failuresBefore = failures;
   {
     // the banned words are joined from halves, so a grep for them never finds this file; the first pattern is the
     // whole-word grep -w of the plan gate, the second its phrase grep
     const words = new RegExp('\\b(?:' + ['can' + '(?:dy|dies)', 'cru' + 'sh(?:es|ed|ing)?', 'bejew' + 'ell?ed', 'bejew' + 'led', 'pop' + 'caps?', 'sa' + 'gas?', 'sug' + 'ar(?:s|y)?', 'tif' + 'fi', 'od' + 'us', 'stri' + 'ped', 'wrap' + 'ped',
       'hyper' + 'cubes?', 'super' + 'novas?', 'jel' + '(?:ly|lies)', 'lico' + 'rice', 'frost' + 'ings?', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
       'extra' + 'ordinary', 'unbeliev' + 'able'].join('|') + ')\\b', 'i');
-    const phrases = new RegExp(['colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem'].join('|'), 'i');
+    const phrases = new RegExp(['colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem', 'lolli' + 'pop', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'fl(?:y|ies)', 'lantern ' + 'alley',
+      'ghi' + 'bli', 'soot ' + 'sprites?', 'calci' + 'fer', 'bubble ' + 'bears?', 'butler.s ' + 'gift', 'chef.s ' + 'gift'].join('|'), 'i');
     const bad = (line) => words.test(line) || phrases.test(line);
-    const fixtures = ['can' + 'dies', 'cru' + 'shed', 'cru' + 'shes', 'jel' + 'lies', 'sug' + 'ary', 'sug' + 'ars', 'sa' + 'gas', 'frost' + 'ings', 'pop' + 'caps', 'colou' + 'r bomb'];
+    const fixtures = ['can' + 'dies', 'cru' + 'shed', 'cru' + 'shes', 'jel' + 'lies', 'sug' + 'ary', 'sug' + 'ars', 'sa' + 'gas', 'frost' + 'ings', 'pop' + 'caps', 'colou' + 'r bomb', 'cru' + 'shing', 'hyper' + 'cubes', 'super' + 'novas',
+      'lolli' + 'pop hammer', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'flies', 'lantern ' + 'alley', 'ghi' + 'bli', 'soot ' + 'sprites', 'calci' + 'fer', 'bubble ' + 'bears', 'butler' + "'s gift", 'chef' + "'s gift"];
     ok(fixtures.every(bad), 'originality: the gate catches the plural and other forms it lists: ' + fixtures.filter((x) => !bad(x)).join(' '));
     const files = { 'the cart': CART_PATH, 'the guide': path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'this test': __filename };
     for (const name of Object.keys(files)) {
@@ -373,7 +376,7 @@ async function main() {
       ok(hits.length === 0, 'originality, ' + name + ': ' + hits.join(' | '));
     }
     ok(/^[\x00-\x7f]*$/.test(SOURCE) && !SOURCE.includes('\r'), 'ASCII with LF line endings');
-    note('originality and ASCII');
+    if (failures === failuresBefore) { note('originality and ASCII'); }
   }
 
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }

@@ -62,7 +62,7 @@ const PTS_TRICK: i64 = 150;
 const PTS_WAKE: i64 = 200;
 const PTS_SOOT: i64 = 20;
 const PTS_HUG: i64 = 400;
-const HEART_AT: i64[5] = [10, 60, 160, 320, 600];
+const HEART_AT: i64[5] = [10, 50, 120, 240, 400];
 const HP_TRICK: i64 = 10;
 const HP_GROW: i64 = 1;
 const HP_HUG: i64 = 1;
@@ -449,7 +449,7 @@ cdddddcb
     sprite(r"""
 ..6644..
 .674474.
-64044044
+64c44c44
 6444a444
 444ab344
 4433a334
@@ -460,7 +460,7 @@ cdddddcb
 ..666644..
 .644444444
 6474447444
-6440444044
+644c444c44
 44444a4444
 4444ab4434
 4434a43334
@@ -472,7 +472,7 @@ cdddddcb
 ..666644..
 .644444444
 6474447444
-6440444044
+644c444c44
 444aabd444
 44aabbdd44
 443abd3344
@@ -2253,6 +2253,11 @@ fn draw_beat_hearts() {
             if (h == 2 && t > 8) { grown = f; }
         }
         color(MIST); cursor(126, y + 1); text("+"); num(hp[f - 1] - hp_before[f - 1]);
+        if (now < 5) {
+            let low: i64 = now == 0 ? 0 : HEART_AT[now - 1];
+            color(SLATE); rect(58, y + 7, 33, 2);
+            color(FLAME); rect(58, y + 7, (hp[f - 1] - low) * 33 / (HEART_AT[now] - low), 2);
+        }
     }
     if (grown != 0) {
         color(GLOW); cursor(8, 88); friend_name(grown); text(": 3 HEARTS! ");
@@ -2343,9 +2348,9 @@ fn draw_opened() {
         draw_keepsake(f, j, 120, 98, g_o_state == KS_SHINY);
         color(FROST); cursor(12, 110);
         if (g_o_state == KS_NEW) { text("A NEW KEEPSAKE FOR "); friend_name(f); }
-        else if (g_o_state == KS_DUPLICATE) { text("A DUPLICATE. 3 MAKE A SHINY"); }
-        else if (g_o_state == KS_SHINY) { color(SPARK); text("THREE MERGE INTO A SHINY!"); }
-        else { text("ALREADY SHINY: +5 BUTTONS"); }
+        else if (g_o_state == KS_DUPLICATE) { text("A DUPLICATE. 3 MAKE IT AGLOW"); }
+        else if (g_o_state == KS_SHINY) { color(SPARK); text("THREE MERGE: NOW IT IS AGLOW!"); }
+        else { text("ALREADY AGLOW: +5 BUTTONS"); }
     } else {
         color(MIST); cursor(12, 110); text("NO KEEPSAKE THIS TIME");
     }
@@ -2411,7 +2416,7 @@ fn draw_card() {
     cls(NIGHT);
     color(AMBER); cursor(8, 6); text("NO. "); num(g_sel_house + 1); text(" "); street_name();
     color(FROST); cursor(8, 20); text("MOVES "); num(LV_MOVES[g_sel_house]);
-    text("  GLINTS 2:"); num(LV_LEFT2[g_sel_house]); text(" 3:"); num(LV_LEFT3[g_sel_house]);
+    text("  2 GLINTS AT "); num(LV_LEFT2[g_sel_house]); text(", 3 AT "); num(LV_LEFT3[g_sel_house]);
     for (let mut i: i64 = 0; i < 2; i += 1) {
         let k: i64 = (i == 0 ? LV_GOAL_A[g_sel_house] : LV_GOAL_B[g_sel_house]) / 100000;
         if (k != G_NONE) {
@@ -2469,8 +2474,7 @@ fn draw_house(h: i64, hx: i64) {
     cursor(hx + (h < 9 ? 10 : 8), 64);
     num(h + 1);
     if (h == 9 && (g_friends & friend_bit(2)) == 0) {
-        for (let mut i: i64 = 0; i < 3; i += 1) { pset(hx + 6 + i, 52, MIST); pset(hx + 6 + i, 54, MIST); }
-        pset(hx + 7, 53, MIST);
+        for (let mut i: i64 = 0; i < 5; i += 1) { pset(hx + 5 + i, 50, MIST); pset(hx + 5 + i, 54, MIST); pset(hx + 9 - i, 50 + i, MIST); }
     }
 }
 
