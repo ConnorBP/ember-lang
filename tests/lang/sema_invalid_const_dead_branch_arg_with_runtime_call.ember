@@ -1,0 +1,6 @@
+// expect-error: calls 'tick'
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+fn tick(x: i64) -> i64 { return x + 1; }
+const A: i64 = 3;
+const S: i64 = sq(A > 5 ? 1 / 0 : 2) + tick(A);
+fn main() -> i64 { return S; }

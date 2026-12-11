@@ -3168,6 +3168,11 @@ struct Checker {
     int64_t ce_fold_steps = 0;
     int64_t ce_compile_steps = 0;
     int ce_eval_depth = 0;
+    // Outcome of every constexpr call evaluated so far, keyed by function and
+    // literal arguments (nullopt = the evaluation failed). Only const
+    // initializer folding reads it back, so earlier passes keep their budget.
+    std::map<std::pair<const FuncDecl*, std::vector<int64_t>>, std::optional<int64_t>> constexpr_results;
+    bool reuse_constexpr_results = false;
     // Per-compilation caches: name -> constexpr FuncDecl (the evaluator used
     // to scan prog->funcs linearly on every nested call) and each fn's value
     // range (computed once, not on every call of a recursive fold).
@@ -6785,13 +6790,23 @@ void Checker::try_fold_constexpr_call(ExprPtr& slot) {
         if (has_shr && (alo != INT64_MIN || ahi != INT64_MAX)) return;
         arg_vals.push_back(v);
     }
-    // evaluate (F107: one step budget shared by this whole fold)
-    if (ce_compile_steps > CE_MAX_COMPILE_STEPS) return;
-    ce_fold_steps = 0;
-    ce_eval_depth = 0;
-    int64_t result;
-    std::string eval_err;
-    if (!eval_constexpr_fn(*fn, arg_vals, result, eval_err, 0)) return; // eval failed — runtime call
+    const auto result_key = std::make_pair(fn, arg_vals);
+    std::optional<int64_t> folded;
+    const auto known = constexpr_results.find(result_key);
+    if (reuse_constexpr_results && known != constexpr_results.end()) {
+        folded = known->second;
+    } else {
+        // evaluate (F107: one step budget shared by this whole fold)
+        if (ce_compile_steps > CE_MAX_COMPILE_STEPS) return;
+        ce_fold_steps = 0;
+        ce_eval_depth = 0;
+        int64_t value;
+        std::string eval_err;
+        if (eval_constexpr_fn(*fn, arg_vals, value, eval_err, 0)) folded = value;
+        constexpr_results[result_key] = folded;
+    }
+    if (!folded) return; // eval failed — runtime call
+    const int64_t result = *folded;
     // replace the CallExpr with an IntLit carrying the folded result
     auto lit = std::make_unique<IntLit>();
     lit->loc = c->loc;
@@ -7034,6 +7049,7 @@ static bool is_foldable_scalar_type(const Type* t) {
 struct ConstFolder {
     std::string failure;     // why the last fold failed; empty = not a constant
     bool division_by_zero = false;
+    const CallExpr* failed_call = nullptr;   // the call that stopped the fold, if one did
 
     static ConstValue make_int(int64_t v) { ConstValue c; c.kind = ConstValue::Kind::Int; c.i = v; return c; }
     static ConstValue make_float(double v, bool single) {
@@ -7086,8 +7102,10 @@ struct ConstFolder {
         }
         if (auto* id = dynamic_cast<const Ident*>(&e))
             return fail("names '" + id->name + "', which is not a compile-time constant");
-        if (auto* call = dynamic_cast<const CallExpr*>(&e))
+        if (auto* call = dynamic_cast<const CallExpr*>(&e)) {
+            if (failure.empty()) failed_call = call;
             return fail("calls '" + call->name + "', which is not a constexpr call with constant arguments");
+        }
         return fail("is not a compile-time constant");
     }
 
@@ -7221,7 +7239,7 @@ struct ConstInitPass {
     std::vector<bool> failed;
     std::vector<std::optional<ConstValue>> value;
     std::vector<size_t> stack;
-    std::string arg_failure;   // why a constexpr call argument failed to fold (division, overflow)
+    std::unordered_map<const CallExpr*, std::string> arg_failures;   // why a call's argument failed to fold (division, overflow)
 
     ConstInitPass(Checker& checker, Program& p) : c(checker), prog(p) {
         for (size_t i = 0; i < prog.globals.size(); ++i) {
@@ -7284,12 +7302,13 @@ struct ConstInitPass {
             }
             return;
         }
-        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, changed, blocked); });
+        bool subtree_changed = false;
+        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, subtree_changed, blocked); });
         if (auto* call = dynamic_cast<CallExpr*>(slot.get())) {
-            fold_constexpr_args(c.prepass_ns, *call, changed);
-            c.try_fold_constexpr_call(slot);
-            if (!dynamic_cast<CallExpr*>(slot.get())) changed = true;
+            fold_constexpr_args(c.prepass_ns, *call, subtree_changed);
+            if (subtree_changed) c.try_fold_constexpr_call(slot);
         }
+        changed = changed || subtree_changed;
     }
 
     // The constexpr call folder only understands + - * and bit operators in
@@ -7303,8 +7322,8 @@ struct ConstInitPass {
             ConstFolder folder;
             ConstValue v;
             if (!folder.fold(*arg, v)) {
-                if (arg_failure.empty() && (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos))
-                    arg_failure = folder.failure;
+                if (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos)
+                    arg_failures.emplace(&call, folder.failure);
                 continue;
             }
             if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) { arg = std::move(lit); changed = true; }
@@ -7351,8 +7370,8 @@ struct ConstInitPass {
             ConstValue v;
             if (!folder.fold(*slot, v)) {
                 if (g.is_const) {
-                    const bool call_failed = folder.failure.rfind("calls '", 0) == 0;
-                    report(g, *slot, call_failed && !arg_failure.empty() ? arg_failure
+                    const auto argument_failure = arg_failures.find(folder.failed_call);
+                    report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
                                      : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
                 }
                 return false;
@@ -7388,7 +7407,8 @@ struct ConstInitPass {
                                  "and would start as zeros");
                 return false;
             }
-            if (opaque_handle && !leaf && dynamic_cast<StringLit*>(slot.get())) {
+            const auto* string_lit = dynamic_cast<StringLit*>(slot.get());
+            if (opaque_handle && !leaf && string_lit && !string_lit->s.empty()) {
                 report(g, *slot, "holds a string literal inside a struct or array, which is not baked; "
                                  "use a separate string const");
                 return false;
@@ -7407,7 +7427,6 @@ struct ConstInitPass {
         const Type* want = declared_type(g);
         c.prepass_ns = g.ns;
         bool changed = false, blocked = false;
-        arg_failure.clear();
         substitute(g.init, changed, blocked);
         if (blocked) { failed[idx] = true; c.prepass_ns.clear(); return; }
         if (changed) c.lower_constexpr_calls_expr(g.init);
@@ -7444,7 +7463,9 @@ struct ConstInitPass {
     }
 
     void run() {
+        c.reuse_constexpr_results = true;
         for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
+        c.reuse_constexpr_results = false;
     }
 };
 
