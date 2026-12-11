@@ -6,6 +6,7 @@
 // Controls (LIVE): d-pad moves the tile cursor, A acts on what is under it, B cancels, START pauses,
 // SELECT switches to DESIGN mode. Keys: arrows, Z (A), X (B), Enter (START), Shift (SELECT). While Wick sleeps
 // at night he dreams: the dream opens by itself if you are playing, or A on him (or his bed) opens it.
+// The four dreams (DR_ORDER picks one per night): catch the stars, count the sheep, light the fireflies, pile the pillows.
 // Controls (DESIGN, the clock is paused): A picks up the item under the cursor or places the held one, B opens the
 // catalogue (or puts the held item back), SELECT turns the held item (or goes back to LIVE), START opens the HOUSE
 // menu (or sells the held item). Hold UP or LEFT at the room's edge to reach the back walls.
@@ -168,7 +169,7 @@ const JING: i64[32] = [523, 659, 784, 1047, 0, 392, 523, 659, 784, 1047, 1319, 0
 
 // The dream (DREAM_ON 0 turns it off): once a night, after DREAM_AFTER game minutes of night sleep (20:00 to
 // 05:00), it opens by itself if a button was pressed in the last DREAM_SEEN ticks, else A on Wick opens it. The
-// title card waits DREAM_WAIT ticks for A; a round lasts DREAM_TICKS (30 s); after it the night runs at DREAM_DAWN.
+// title card waits DREAM_WAIT ticks for A; a round lasts DREAM_TICKS (stars) or DREAM_GAME_TICKS (the other games); after it the night runs at DREAM_DAWN.
 const DREAM_ON: i64 = 1;
 const DREAM_TICKS: i64 = 1800;
 const DREAM_GAME_TICKS: i64 = 1200;
@@ -183,8 +184,9 @@ const STAR_GAP: i64[2] = [40, 22];
 // +5 xp for a new best.
 const DREAM_DIV: i64 = 200;
 const DREAM_MAX: i64 = 40;
-// The dream game of night n is DR_ORDER[n % 12] (the next night's if that game was played last); game ids are saved:
+// The dream game of night n is DR_ORDER[n % DR_NIGHTS] (the next night's if that game was played last); game ids are saved:
 // 0 stars, 1 counting sheep, 2 fireflies, 3 the pillow pile. Stars rounds last DREAM_TICKS, the others DREAM_GAME_TICKS.
+const DR_NIGHTS: i64 = 12;
 const DR_ORDER: i64[12] = [1, 0, 2, 3, 1, 2, 3, 0, 1, 2, 0, 3];
 // Work ranks: merit per shift by his mood when he leaves (BRIGHT, STEADY, FLICKERY, DIM), merit to rise from
 // each rank, extra pay per shift at each rank (before the mood multiplier), xp for a promotion.
@@ -3989,8 +3991,8 @@ fn flush_save(force: bool) {
 }
 
 // Slots 38..47, the extension block: all zero while every field is at its default (so a new home's words are the
-// version 1 words), else HX_MAGIC, the day it was written, rank and merit, the dream's night and best, the xp, and
-// a checksum.
+// version 1 words), else HX_MAGIC, the day it was written, rank and merit, the dream's night, the stars best and the game played last, the xp, the other games' bests (slot
+// 42), and a checksum.
 fn ext_used() -> bool { return g_rank != 0 || g_merit != 0 || dr_best != 0 || dr_last != 0 || dr_bg[1] + dr_bg[2] + dr_bg[3] != 0; }
 
 fn sum31(w: i64[], n: i64) -> i64 {
@@ -4994,7 +4996,7 @@ fn rank_shift() {
   jingle(5);
 }
 
-// ---- the dream (g_panel 10): while Wick sleeps at night; catch the falling stars, hop the sleepy sheep ----
+// ---- the dream (g_panel 10): four games, picked by DR_ORDER ----
 // Phases: 1 eyes close on the room, 2 the dream opens (title card), 3 play, 4 result, 5 eyes close, 6 eyes open.
 // dr_last (the night of the last dream) is set when play starts or B declines; it is saved with the reward.
 fn dream_night() -> i64 { return g_min >= 720 ? g_day : g_day - 1; }
@@ -5006,8 +5008,8 @@ fn dream_ready() -> bool {
 
 fn dream_pick() -> i64 {
   let n: i64 = dream_night();
-  let g: i64 = DR_ORDER[n % 12];
-  return dr_last != 0 && g == dr_lg ? DR_ORDER[(n + 1) % 12] : g;
+  let g: i64 = DR_ORDER[n % DR_NIGHTS];
+  return dr_last != 0 && g == dr_lg ? DR_ORDER[(n + 1) % DR_NIGHTS] : g;
 }
 
 fn dr_len() -> i64 { return dr_game == 0 ? DREAM_TICKS : DREAM_GAME_TICKS; }
