@@ -1870,6 +1870,36 @@ Nothing in the repo history or the current `app.js` deletes a saves key. The pag
   it, because a save the cart rejects is zeroed by the next new game.
 - Out of scope: code drafts in the save file, cloud sync, saving HOMEFIRE progress since its last autosave.
 
+#### 4.B.15 Embed mode (2026-12-11)
+
+The page can be framed by another site (the portfolio's project card and project page). `embed=1` turns the mode on; `cart=<name>`,
+`view=game|code`, `muted=0`, `link=0` and `frame=WxH` are read only then (parameters and defaults: `web/console/README.md`, Embedding). `embed`
+is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the normal page opens that cart, which is what the open link uses.
+
+- **Parsing and layout are pure** (`web/console/embed.js`, tested by `console/tests/embed_test.cjs`). The cart is looked up in the list the
+  module reports, never in a list in the page, so a new cart needs no change here. An unknown name falls back to the first cart with a
+  visible note and a Log line.
+- **Nothing touches storage:** `store.ls()` returns null in embed mode, so prefs, drafts, saves and the compile marker live in memory only and the
+  page's own prefs and drafts are neither read nor changed.
+- **No phone shell:** `EP.Phone.create` is skipped, so a card-sized frame never enters app mode, and the boot-time focus on the shell is
+  skipped so the frame does not take focus from its parent. The width media rules of 4.B.3 would still apply to a narrow frame, so the embed
+  rules sit under `html.embed`, which outranks them where both set a property, and the shell width is set from `layoutEmbed()` in app.js.
+- **Layouts** (`html.embed-game`, `embed-side`, `embed-stack`): game only fills the frame; the code view puts the editor beside the screen
+  when the frame is at least 1.25 times as wide as tall, below it otherwise, and tries the other when the first has no room. Room means the
+  screen at one device pixel per cell plus an editor of 320 by 120 after about 130 px for the toolbar, tabs and status bar; with none the
+  frame shows the game only. The screen is a whole number of device pixels per cell, its box rounded up to a whole CSS pixel because the
+  renderer measures integers. The toolbar stays on one row, and drops Find, Undo, Redo and Revert when the editor is under 640 px wide.
+  The frame is always the iframe's own size (`frame=` only applies outside an iframe). The page never scrolls.
+- **Open link:** "Open in Ember Pocket" opens `?cart=<id>` on the full page in a new tab, over the screen on hover in the game view and in
+  the status bar in the code view; hidden in tiny frames and by `link=0`, since a sandbox without `allow-popups` blocks it.
+- **Sound:** off unless `muted=0`. In the game view the Sound button sits over the screen, hidden until hover (always shown on touch
+  screens) and not at all in a frame under 360 by 240.
+- **Check:** `tools/page_check/embed_check.mjs` frames the page from a same-origin parent with `sandbox="allow-scripts allow-same-origin"
+  tabindex="-1"` at 1280x720 scaled to a 320x180 card and at 320x180 and 400x225 unscaled, and with `allow="clipboard-write; fullscreen"` at
+  project sizes, including short, narrow and fractional-ratio frames. It seeds localStorage first and asserts it is unchanged afterwards, also
+  after typing in the editor, and that the keys still reach the console after a click on Sound.
+- Later, not built: embedding code directly (base64) and a share menu; embedding by market game id once a market backend exists.
+
 ### 4.C Group C: game, starter cart, docs
 
 #### 4.C.1 Start (first action, before reading anything else)

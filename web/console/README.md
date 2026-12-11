@@ -107,6 +107,39 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
   MIME type is needed.
 
+## Embedding
+
+Put the page in an iframe and add `embed=1`. Without `embed` the other parameters here are ignored, except that a plain `?cart=<name>` opens that cart on the normal page.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `embed` | `1`, `true`, `yes`, `on` or a bare `embed` turns the mode on; any other value leaves it off | off |
+| `cart` | a cart name, looked up in the cart list the module reports: `hello`, `LAST-EMBER` and `last ember` all work | the first cart |
+| `view` | `game` (the screen only) or `code` (the screen and the editor, also `full` or `both`) | `game` |
+| `muted` | `0` (or `false`, `no`, `off`) turns sound on, which a browser still allows only after a click or key press | sound off |
+| `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
+| `frame` | `WxH` (64 to 8192): lay the page out at that size when it is not in an iframe, for previewing a frame size; an iframe always uses its own size | the window |
+
+An unknown `cart` shows the default cart with a note over the screen (click it to dismiss). The page fills the iframe's own size and
+never scrolls. The screen is scaled to whole device pixels per cell, so the smallest frame that shows all of it is 160 by 144 CSS
+pixels (80 by 72 at a pixel ratio of 2); smaller frames crop it. The `code` view needs room for the screen and an editor of about
+320 by 120: from about 480 by 250 when wide (editor beside the screen), about 320 wide by 400 tall when narrow (editor below it);
+a smaller frame shows the game only. A frame under 360 by 240 hides the sound button and the link, which otherwise show over the
+screen on hover (in the code view the link sits in the status bar). The link opens the cart on the full page in a new tab; a
+sandboxed iframe without `allow-popups` cannot open it, so use `link=0` there.
+
+Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
+shell, and does not take focus from the page around the frame; click the screen to give it the keys.
+
+```html
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire" width="640" height="360" allow="clipboard-write; fullscreen"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire&link=0" width="1280" height="720" sandbox="allow-scripts allow-same-origin" tabindex="-1"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=hello&view=code" width="1000" height="600"></iframe>
+```
+
+`console/tests/embed_test.cjs` covers the parsing and layout rules; `tools/page_check/embed_check.mjs` loads the page in
+iframes with the portfolio's attributes, at the card's real sizes too.
+
 ## Controls
 
 | Console | Keyboard |
