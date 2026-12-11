@@ -26,6 +26,7 @@
   var uid = 0;
 
   function mount(root, ext, host) {
+    function readOnlyWhy() { var why = ext.ta.dataset && ext.ta.dataset.readOnlyReason; return 'The editor is read-only' + (why ? ': ' + why : '.'); }
     var M = EP.Music;
     var doc = root.ownerDocument, win = doc.defaultView;
     var myId = ++uid;
@@ -358,7 +359,7 @@
       ctl.insert.textContent = exists ? 'Update in code' : 'Insert into code';
       ctl.insert.disabled = ro;
       ctl.callBox.disabled = exists;
-      ctl.insert.title = ro ? 'The editor is read-only' : '';
+      ctl.insert.title = ro ? readOnlyWhy() : '';
     }
     function refreshAll(skipLane) {
       refreshLanes(skipLane);
@@ -774,7 +775,7 @@
     }
     function doInsert() {
       syncSource();
-      if (host.readOnly()) { setResult('The editor is read-only; the tune cannot be inserted.'); return; }
+      if (host.readOnly()) { setResult(readOnlyWhy() + ' The tune cannot be inserted.'); return; }
       if (!currentName()) { setResult('The tune name must be a lowercase letter followed by up to 23 lowercase letters, digits or _.'); return; }
       var src = ext.ta.value, caret = ext.ta.selectionStart | 0;
       var r = M.planInsert(src, caret, named(), { start: ctl.callBox.checked, sym: EP.Sym.indexFor(src) });

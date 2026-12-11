@@ -487,12 +487,13 @@
     }
     refreshUndo();
   }
+  function readOnlyText() { return 'read-only: ' + ((st.ext.ta.dataset && st.ext.ta.dataset.readOnlyReason) || 'no cart is loaded'); }
   function setReadOnly(on) {
     st.ro = !!on;
     st.editBtns.forEach(function (b) { b.disabled = st.ro; });
     st.els.newBtn.disabled = st.ro;
     st.els.wIn.disabled = st.ro; st.els.hIn.disabled = st.ro;
-    if (st.ro) say('read-only: no cart is loaded');
+    if (st.ro) say(readOnlyText());
   }
   function refreshUndo() {
     var E = st.els, ext = st.ext, b = st.block, u = false, r = false;
@@ -957,7 +958,7 @@
     var id = /^\d+$/.test(ids) ? Number(ids) : -1;
     clearKids(F.where);
     F.plan = null;
-    if (F.ro) { notes.push('read-only: no cart is loaded'); bad = true; }
+    if (F.ro) { notes.push(readOnlyText()); bad = true; }
     if (!(w >= 1 && w <= MAX_DIM && h >= 1 && h <= MAX_DIM)) { notes.push('W and H must be whole numbers from 1 to 32'); bad = true; }
     if (F.allUsed) notes.push('all 64 sprite ids are used');
     if (!(id >= 0 && id <= 63)) { notes.push('pick a sprite id from 0 to 63'); bad = true; }
@@ -1019,7 +1020,7 @@
   function createSprite() {
     var F = st.form, ext = st.ext, o = chosenOption();
     if (!o || F.create.disabled) return;
-    if (ext.ta.readOnly) { formNotes(['read-only: no cart is loaded']); return; }
+    if (ext.ta.readOnly) { formNotes([readOnlyText()]); return; }
     var text = ext.ta.value, t0 = now();
     if (text !== F.text) { replan(true); formNotes(['the cart changed; the placement was refreshed, press Create again']); return; }
     var fn = F.idx.byName.get(o.fn), litBase = fn && fn.kind === 'fn' ? S().litBytes(text, fn.body, F.idx.toks) : 0;
@@ -1145,7 +1146,7 @@
       if (st.g) draw();
       scheduleDescribe(0);
     } else showForm();
-    if (st.ro) say('read-only: no cart is loaded');
+    if (st.ro) say(readOnlyText());
     st.timers.tick = win.setInterval(tick, 250);
     tick();
     focusMain();

@@ -841,7 +841,7 @@
     self.setTrap = function (line, msg) { trap = { line: line | 0, msg: String(msg || '') }; renderMarks(); };
     self.clearTrap = function () { if (trap) { trap = null; renderMarks(); } };
     self.focus = function () { ta.focus(); };
-    self.setReadOnly = function (b) { ta.readOnly = !!b; };
+    self.setReadOnly = function (b, reason) { ta.readOnly = !!b; if (b && reason) ta.dataset.readOnlyReason = reason; else delete ta.dataset.readOnlyReason; };
     self.jumpTo = function (line, col) {
       const lines = ta.value.split('\n');
       line = Math.max(1, Math.min(lines.length, line | 0));

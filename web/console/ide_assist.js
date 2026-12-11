@@ -887,7 +887,7 @@
       window.addEventListener('resize', placeStrip);
     }
     function showStrip() {
-      if (!coarse()) return;
+      if (!coarse() || ta.readOnly) return;
       if (!strip) buildStrip();
       strip.hidden = false;
       ext.bottomInset = 44;
