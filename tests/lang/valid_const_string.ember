@@ -1,0 +1,9 @@
+// expect: 42
+const NAME: string = "hello";
+global GNAME: string = "world!";
+fn main() -> i64 {
+    if (string_length(NAME) != 5) { return 1; }
+    if (string_char_at(NAME, 1) != 101) { return 2; }
+    if (string_length(GNAME) != 6) { return 3; }
+    return 42;
+}
