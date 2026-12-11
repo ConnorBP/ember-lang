@@ -386,7 +386,7 @@
       b.appendChild(head);
       const cur = ta.value;
       if (fnCache.t !== cur) { fnCache.t = cur; fnCache.v = fnNames(cur); }       // once per text, not once per bubble render
-      const h = hintFor(it.kind === 'trap' ? it.raw : it.msg, fnCache.v);
+      const h = hintFor(it.kind === 'trap' ? it.raw : it.msg, cb.otherFnNames ? fnCache.v.concat(cb.otherFnNames()) : fnCache.v);
       if (h) { const hd = document.createElement('div'); hd.className = 'ed-bubble-hint'; hd.textContent = h; b.appendChild(hd); }
       marks.appendChild(b);
       bubble = b;
@@ -901,7 +901,7 @@
       cardRect: null,                                  // () -> {y, h} of the card in view coordinates (set by the assist part)
       // oh: the view's height (the client height loses a classic horizontal scrollbar)
       metrics: function () { return frameM || { sx: ta.scrollLeft, sy: ta.scrollTop, cw: ta.clientWidth, ch: ta.clientHeight, oh: ta.offsetHeight }; },
-      navigated: function (fromLine, toLine, label) { if (cb.onNavigate) cb.onNavigate(fromLine, toLine, label); },   // after a jump (F5): the page's status Back link
+      navigated: function (fromLine, toLine, label, fromPath, toPath) { if (cb.onNavigate) cb.onNavigate(fromLine, toLine, label, fromPath, toPath); },   // after a jump (F5): the page's status Back link
       cardShown: false,                                // set by the assist part while the signature or info card shows (2.13.5)
       rebubble: function () { if (bubble) renderBubble(); },   // re-place the error bubble after cardShown changed
       undo: function () { return stepHistory(false); }, redo: function () { return stepHistory(true); },

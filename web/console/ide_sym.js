@@ -156,16 +156,17 @@
     memoText = text; memoSnap = snap;
     return memoIdx;
   }
-  // the names of one kind from the files other than the active one, without the namespace
+  function shortName(name) { return name.slice(name.lastIndexOf('::') < 0 ? 0 : name.lastIndexOf('::') + 2); }
+  // the names of one kind in the given symbols, without the namespace
+  function namesOf(syms, kind) {
+    var out = [];
+    syms.forEach(function (s) { if (s.kind === kind) out.push(shortName(s.name)); });
+    return out;
+  }
+  // ... and from the files other than the active one
   function otherNames(kind) {
     var snap = snapshot(), out = [];
-    if (!snap) return out;
-    snap.files.forEach(function (f) {
-      if (f.path === snap.active) return;
-      fileIndex(f.path, f.text).syms.forEach(function (s) {
-        if (s.kind === kind) out.push(s.name.slice(s.name.lastIndexOf('::') < 0 ? 0 : s.name.lastIndexOf('::') + 2));
-      });
-    });
+    if (snap) snap.files.forEach(function (f) { if (f.path !== snap.active) out = out.concat(namesOf(fileIndex(f.path, f.text).syms, kind)); });
     return out;
   }
   function prewarm() {
@@ -605,7 +606,7 @@
   }
 
   EP.Sym = {
-    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, otherNames: otherNames, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
+    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, otherNames: otherNames, namesOf: namesOf, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
     lineOf: lineOf, fnAt: fnAt, recvExpr: recvExpr, wordAt: wordAt, stripIndex: stripIndex, baseType: baseType,
     natives: natives, findLocal: findLocal
   };

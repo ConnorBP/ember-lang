@@ -17,14 +17,14 @@
     var end = li + 1 < starts.length ? starts[li + 1] - 1 : textLen;
     return col > 1 ? Math.min(end, off + col - 1) : off;
   }
-  // the picker rows for a query: [{ sym, score, match, tag }]. Empty query: every symbol in file order.
+  // the picker rows for a query: [{ sym, score, match, tag }]. Empty query: every symbol of every file, in cart order.
   // A query starting with ':' is a line number (use parseGoto); no rows then.
   function pick(idx, q) {
     q = String(q || '');
     var rows = [];
     if (q.charAt(0) === ':') return rows;
     var A = EP.Assist;
-    idx.syms.forEach(function (s, k) {
+    (idx.all || idx.syms).forEach(function (s, k) {
       var tag = s.anns && s.anns.length ? s.anns[0] : '';
       if (!q.trim()) { rows.push({ sym: s, score: 0, match: [], tag: tag, k: k }); return; }
       var sc = A && A.score ? A.score(q.trim(), s.name) : (s.name.toLowerCase().indexOf(q.trim().toLowerCase()) >= 0 ? { score: 50, match: [] } : null);
@@ -289,7 +289,27 @@
       ta.focus({ preventScroll: true });
       ta.setSelectionRange(off, off);
       ext.reveal(off);
-      (opts.onNavigate || ext.navigated)(fromLine, lineNo(starts, off), label);
+      (opts.onNavigate || ext.navigated)(fromLine, lineNo(starts, off), label, index().path, index().path);
+    }
+    // a target in another file: the page opens that tab and puts the caret on the line; Back returns to this file
+    function jumpToFile(path, line, label, fromOff) {
+      ext.flush();
+      var fromLine = lineNo(ext.lineStarts(), fromOff), fromPath = index().path;
+      if (opts.openFile(path, line, 0) === false) return;
+      (opts.onNavigate || ext.navigated)(fromLine, line, label, fromPath, path);
+    }
+    function inOtherFile(path) { return !!path && !!opts.openFile && path !== index().path; }
+    function jumpToSym(sym, fromOff) {
+      if (inOtherFile(sym.path)) jumpToFile(sym.path, sym.line, sym.name, fromOff);
+      else jumpTo(sym.off, sym.name, fromOff);
+    }
+    // F12 or Ctrl/Cmd+click on an import line opens the file it names
+    function importTo(text, off) {
+      if (!opts.openFile || !EP.CartBundle) return false;
+      var line = lineNo(ext.lineStarts(), off), ref = EP.CartBundle.importRefs(text).filter(function (r) { return r.line === line; })[0];
+      if (!ref) return false;
+      jumpToFile(ref.name, 1, ref.name, off);
+      return true;
     }
     // F12 on a keyword, type or annotation that nothing in the cart defines: the app opens the guide section it names (4.E.7, optional)
     var ANNS = { entry: 1, on_tick: 1, on_reload: 1, event: 1 };
@@ -305,11 +325,14 @@
     }
     // go to definition of the identifier at off: true when something was resolved
     function defTo(off) {
-      var text = ta.value, d = EP.Sym.defAt(index(), text, off);
+      var text = ta.value;
+      if (importTo(text, off)) return true;
+      var d = EP.Sym.defAt(index(), text, off);
       if (!d) return keywordDocs(text, off);
       if (d.native) { if (opts.openDocs) opts.openDocs(d.native); return true; }
       var w = EP.Sym.wordAt(text, off);
-      jumpTo(d.off, w ? w.w : '', ta.selectionStart);
+      if (inOtherFile(d.path)) jumpToFile(d.path, d.line, w ? w.w : '', ta.selectionStart);
+      else jumpTo(d.off, w ? w.w : '', ta.selectionStart);
       return true;
     }
 
@@ -353,7 +376,7 @@
         mk('span', 'ide-opt-k', row).textContent = r.sym.kind.charAt(0);
         var lab = mk('span', 'ide-opt-l', row); addName(lab, p.name, r.match || []);
         if (p.rest) mk('span', 'ide-pick-rest', lab).textContent = p.rest;
-        mk('span', 'ide-opt-d', row).textContent = (r.tag ? r.tag + '  ' : '') + r.sym.line;
+        mk('span', 'ide-opt-d', row).textContent = (r.tag ? r.tag + '  ' : '') + (inOtherFile(r.sym.path) ? r.sym.path + ':' : '') + r.sym.line;
         (function (rr) { row.addEventListener('click', function () { chooseRow(rr); }); })(r);
       }
       spacer.textContent = '';
@@ -412,7 +435,7 @@
       input.setAttribute('aria-expanded', 'false');
       if (refocus) ta.focus({ preventScroll: true });
     }
-    function chooseRow(r) { var from = st.from; close(false); jumpTo(r.sym.off, r.sym.name, from); }
+    function chooseRow(r) { var from = st.from; close(false); jumpToSym(r.sym, from); }
     function accept() {
       var from = st.from;
       if (st.line) {

@@ -813,6 +813,18 @@
     });
   }
   function placeText(path, line) { return multi() && path ? path + ':' + line : 'line ' + line; }
+
+  // what the editor's tools know of the other files of the cart (EP.Sym) and how they open one
+  function openFile(path, line, col) {
+    if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart']); return false; }
+    openAt(path, line, col);
+    return true;
+  }
+  EP.Sym.setCartSource(function () {
+    if (!multi()) return null;
+    return { active: session.active, files: session.order.map(function (p) { return { path: p, text: p === session.active ? '' : session.texts[p] }; }) };
+  });
+  function cartFnNames() { return EP.Sym.namesOf(EP.Sym.indexFor(editor.getValue()).all, 'fn'); }
   function showFile(path) {
     session.active = path;
     if (phone) phone.fileName(path);
@@ -1072,7 +1084,7 @@
     el.trapLine.textContent = line > 0 ? placeText(at.path, line) : '';
     el.trapLine.hidden = !(line > 0);
     el.trapLine.onclick = function () { openAt(at.path, line, 0); };
-    const h = EP.Editor.hintFor(msg, []);
+    const h = EP.Editor.hintFor(msg, cartFnNames());
     el.trapHint.textContent = h || '';
     el.trapHint.hidden = !h;
     el.trapResume.hidden = !(phase === 2 || phase === 3);
@@ -2201,9 +2213,10 @@
   }
   $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
   // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
-  function onNavigate(fromLine, toLine, label) {
-    setStatus(['jumped to ' + (label ? label + ' (line ' + toLine + ')' : 'line ' + toLine) + ' - ',
-      { link: 'Back to line ' + fromLine, fn: function () { goToLine(fromLine, 0); } }]);
+  function onNavigate(fromLine, toLine, label, fromPath, toPath) {
+    const there = placeText(toPath, toLine);
+    setStatus(['jumped to ' + (label ? label + ' (' + there + ')' : there) + ' - ',
+      { link: 'Back to ' + placeText(fromPath, fromLine), fn: function () { openAt(fromPath || null, fromLine, 0); } }]);
   }
 
   // ---- layout helpers ------------------------------------------------------------------------------------------------
@@ -2312,6 +2325,7 @@
         draftDirty = true; clearTimeout(draftTimer); draftTimer = setTimeout(persistDraft, 1000);
       },   // snippet mode: a compile scheduled before the hold must not run on a half-filled snippet
       onNavigate: onNavigate,
+      otherFnNames: function () { return EP.Sym.otherNames('fn'); },
       onHistory: function (canUndo, canRedo) { el.undo.disabled = !canUndo; el.redo.disabled = !canRedo; },
       onCompileNow: function () { compile('edit'); },
       onReset: function () { compile('reset'); },
@@ -2321,7 +2335,7 @@
       getAudio: function () { return audio; }, getPrefs: function () { return prefs; }, getMusicOff: function () { return MFIRST && !prefs.music; },
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette });
-    EP.IDE.attach(editor, { onNavigate: onNavigate, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
+    EP.IDE.attach(editor, { onNavigate: onNavigate, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
       palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     audioWake.start();

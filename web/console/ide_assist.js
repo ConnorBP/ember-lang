@@ -122,13 +122,19 @@
     return { label: sig, params: params, ret: rm ? rm[1].trim() : '' };
   }
 
+  // the doc line of a symbol; one defined in another file of the cart says which
+  function docOf(idx, s) {
+    var d = s.doc || '';
+    return idx && idx.path && s.path && s.path !== idx.path ? 'in ' + s.path + (d ? ': ' + d : '') : d;
+  }
+
   function lookupCallee(idx, name) {
     var rows = nativeRows(), i;
     for (i = 0; i < rows.length; i++) {
       if (rows[i].name === name) return { kind: 'native', name: name, sig: rows[i].sig, doc: rows[i].desc, group: rows[i].group };
     }
     var s = idx && idx.byName.get(name);
-    if (s && s.kind === 'fn') return { kind: 'fn', name: s.name, sig: s.sig.replace(/^fn /, ''), doc: s.doc, sym: s };
+    if (s && s.kind === 'fn') return { kind: 'fn', name: s.name, sig: s.sig.replace(/^fn /, ''), doc: docOf(idx, s), sym: s };
     return null;
   }
 
@@ -170,7 +176,7 @@
     if (!wd) return null;
     var w = wd.w, before = text.slice(Math.max(0, wd.s - 2), wd.s), i, lines = [];
     function cardFor(s) {
-      var r = { name: s.name, kind: s.kind, title: s.sig, doc: s.doc || '', lines: [] };
+      var r = { name: s.name, kind: s.kind, title: s.sig, doc: docOf(idx, s), lines: [] };
       if (s.kind === 'global' || s.kind === 'const') {
         r.title = s.kind + ' ' + s.name + (s.type ? ': ' + s.type : '') + (s.value ? ' = ' + (s.value.length > 60 ? s.value.slice(0, 57) + '...' : s.value) : '');
       } else if (s.kind === 'struct') {
@@ -359,10 +365,10 @@
       });
     }
     function addSyms(kinds) {
-      IX().syms.forEach(function (s) {
+      IX().all.forEach(function (s) {
         if (kinds.indexOf(s.kind) < 0) return;
         var letter = s.kind === 'fn' ? 'f' : s.kind === 'global' ? 'g' : s.kind === 'const' ? 'c' : s.kind === 'struct' ? 's' : 'e';
-        add(s.name, letter, 'cart', s.sig, s.doc, s.kind === 'fn' ? { fn: true, params: s.params.length } : null);
+        add(s.name, letter, 'cart', s.sig, docOf(IX(), s), s.kind === 'fn' ? { fn: true, params: s.params.length } : null);
       });
     }
 
@@ -385,15 +391,15 @@
       if (st) {
         st.members.forEach(function (m) { add(m.name, 'g', 'member', st.name + '.' + m.name + ': ' + m.type, ''); });
       } else if (!ty) {
-        IX().syms.forEach(function (s) {
+        IX().all.forEach(function (s) {
           if (s.kind !== 'struct') return;
           s.members.forEach(function (m) { add(m.name, 'g', 'member', s.name + '.' + m.name + ': ' + m.type, '', { lowRank: true }); });
         });
         items.forEach(function (it) { if (it.lowRank) it.score -= 30; });
       }
       if (ty) {                    // method sugar: functions whose first parameter has the receiver's type
-        IX().syms.forEach(function (s) {
-          if (s.kind === 'fn' && s.params.length && s.params[0].type === ty) add(s.name, 'f', 'member', s.sig, s.doc, { fn: true, params: s.params.length - 1 });
+        IX().all.forEach(function (s) {
+          if (s.kind === 'fn' && s.params.length && s.params[0].type === ty) add(s.name, 'f', 'member', s.sig, docOf(IX(), s), { fn: true, params: s.params.length - 1 });
         });
       }
     } else if (!fnSym) {            // top level
