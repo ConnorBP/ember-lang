@@ -2112,16 +2112,28 @@ Shared parts: a search over natives, guide text and keys (`/` focuses it; Up, Do
 coloured with the editor's own lexer, with sprite swatches and hex chips; terms in code and inline code
 (natives, keywords, annotations) show a card on hover (a tap on touch) with Insert and "Open in guide";
 quotes led by NOTE, WARNING, TIP, STALENESS or CORRECTED become labelled callouts; examples that run in a cart
-get Insert (through the editor, so Undo takes it back; on a phone it closes Docs onto the code) and every example gets
-Copy; F12 in the editor opens a native in Reference or a keyword in its guide section; the last tab and page are
+get Insert and every example gets Copy. Insert goes through the editor (Undo takes it back; on a phone it closes Docs onto
+the code), after any selection, and only where the text can compile: a native call or a snippet goes inside a function,
+a declaration outside every function, and anywhere else the status line says where the caret has to be. An example is
+offered only when every call in it is a native or defined in it, and a whole cart (one with its own `@entry` or
+`@on_tick`) is offered Copy alone; F12 in the editor opens a native in Reference or a keyword in its guide section; the last tab and page are
 remembered. On a phone the tab row sticks to the top of the sheet, the rail is a row of chips (Pages opens the
 list), the search field is 16 px, targets are 44 px and the card sits above the bottom bar.
 
 The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs`;
 `tools/page_check/docs_check.mjs` drives the real panel on both modules, at 1280x900 and 390x844. The look is one
-block of `console.css` scoped by `data-look`, so another look can replace it. Document text still reaches the DOM only
+block of `ide_docs.css` scoped by `data-look`, so another look can replace it. That file is loaded with the panel's
+script the first time the panel opens, so the first page load carries none of the Docs styles. Document text still reaches the DOM only
 through `createTextNode`/`textContent` (`ide_md.js` keeps the one escaped lexer sink). Left for later: an F12 chip in
 the editor card, docking Docs beside the code, a quick-start page, one verified example per native, "Try in cart".
+
+The panel replaces the viewer of 4.E.10 (`EP.Md.viewer`, `#docsGuide`, the `#nat-<name>` ids and `opts.initial`); the
+rules that stay are kept in the panel: a guide whose pages do not match `EP.DOCS.version` (`EP.Md.stamp`) shows the
+stale line under the tabs, the version and page count end every guide page, a build that finds no pages stops with
+"The guide has no pages.", and a tab whose render throws shows "This page could not be shown.", calls `opts.log` with
+`docs: <path>: <message>` and keeps the rail working. A build that throws removes its half-built interface, and a
+later open starts clean and hides the plain Keys table again. F12 and More keys scroll the panel into view when it
+opened below the visible area; on a phone every jump lands below the pinned tab row and chip rail.
 
 #### 4.C.6 Done when (C)
 
