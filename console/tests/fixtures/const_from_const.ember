@@ -1,0 +1,10 @@
+const A: i64 = 3;
+const B: i64 = A + 1;
+const C: i64 = (1 << A) | (1 << 2);
+const B5: i64 = A;
+const B6: i64 = A * 4;
+const B7: i64 = 1 << A;
+const BUTTON_X: i64 = B + 2 * 10 + 6;
+global seen: i64 = 0;
+@on_tick
+fn tick() { seen = BUTTON_X; }
