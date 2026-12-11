@@ -156,6 +156,19 @@
     memoText = text; memoSnap = snap;
     return memoIdx;
   }
+  // the bytes of the bundle that are not the active text: the other files and the import markers. Kept while the other
+  // files stay the same (a change to the active file's own import lines is not followed until then).
+  var extraMemo = null;
+  function bundleExtra(activeText) {
+    var snap = snapshot();
+    if (!snap || !EP.CartBundle) return 0;
+    if (extraMemo && sameFiles(extraMemo.snap, snap)) return extraMemo.n;
+    var files = {};
+    snap.files.forEach(function (f) { files[f.path] = f.path === snap.active ? activeText : f.text; });
+    var b = EP.CartBundle.bundle({ files: files, entry: snap.entry }), n = b.bytes ? b.bytes - EP.CartBundle.utf8Len(activeText) : 0;
+    extraMemo = { snap: snap, n: n };
+    return n;
+  }
   function shortName(name) { return name.slice(name.lastIndexOf('::') < 0 ? 0 : name.lastIndexOf('::') + 2); }
   // the names of one kind in the given symbols, without the namespace
   function namesOf(syms, kind) {
@@ -606,7 +619,7 @@
   }
 
   EP.Sym = {
-    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, otherNames: otherNames, namesOf: namesOf, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
+    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, otherNames: otherNames, namesOf: namesOf, bundleExtra: bundleExtra, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
     lineOf: lineOf, fnAt: fnAt, recvExpr: recvExpr, wordAt: wordAt, stripIndex: stripIndex, baseType: baseType,
     natives: natives, findLocal: findLocal
   };

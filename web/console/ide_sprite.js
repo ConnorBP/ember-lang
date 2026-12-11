@@ -248,10 +248,36 @@
     if (sy && sy.kind === 'const') { n = litNum(String(sy.value).trim()); if (n >= 0) return { id: n, name: t }; }
     return { id: -1, name: '' };
   }
+  // the sprite blocks of the cart's other files: [{ path, block }], found once per file text
+  function otherBlocks(idx) {
+    var out = [];
+    ((idx && idx.others) || []).forEach(function (o) {
+      if (!o.idx.spriteBlocks) o.idx.spriteBlocks = scanAll(o.text, o.idx.toks);
+      o.idx.spriteBlocks.forEach(function (b) { out.push({ path: o.path, block: b }); });
+    });
+    return out;
+  }
   function usedIds(blocks, idx) {
     var u = new Int32Array(MAX_IDS), i = 0;
     for (; i < blocks.length; i++) { var r = resolveId(blocks[i], idx); if (r.id >= 0 && r.id < MAX_IDS) u[r.id]++; }
+    otherBlocks(idx).forEach(function (o) { var r2 = resolveId(o.block, idx); if (r2.id >= 0 && r2.id < MAX_IDS) u[r2.id]++; });
     return u;
+  }
+  // where `id` is defined besides `skip` (a block of this file, or null): { line, name, path? } for the last one in this file, else the first in another
+  function whereId(id, blocks, idx, skip) {
+    var at = null, i = 0, r;
+    for (; i < blocks.length; i++) {
+      if (skip && blocks[i].open === skip.open) continue;
+      r = resolveId(blocks[i], idx);
+      if (r.id === id) at = { line: blocks[i].line, name: r.name };
+    }
+    if (at) return at;
+    var others = otherBlocks(idx);
+    for (i = 0; i < others.length; i++) {
+      r = resolveId(others[i].block, idx);
+      if (r.id === id) return { line: others[i].block.line, name: r.name, path: others[i].path };
+    }
+    return null;
   }
   function lowestFreeId(used) { for (var i = 0; i < MAX_IDS; i++) if (!used[i]) return i; return -1; }
 
@@ -289,15 +315,16 @@
 
   // ---- 2.7 describe ---------------------------------------------------------------------------------------------------
   function describe(text, block, idx, blocks) {
-    var r = resolveId(block, idx), fn = EP.Sym.fnAt(idx, block.open), dupLine = 0, i = 0;
+    var r = resolveId(block, idx), fn = EP.Sym.fnAt(idx, block.open), dupLine = 0, dupPath = '', i = 0;
     if (r.id >= 0 && r.id < MAX_IDS) {
       for (; i < blocks.length; i++) {
         if (blocks[i].open === block.open) continue;
         if (resolveId(blocks[i], idx).id === r.id) { dupLine = blocks[i].line; break; }
       }
+      if (!dupLine) { var far = whereId(r.id, [], idx, null); if (far) { dupLine = far.line; dupPath = far.path; } }
     }
     return {
-      id: r.id, name: r.name, idText: block.idText, dupLine: dupLine,
+      id: r.id, name: r.name, idText: block.idText, dupLine: dupLine, dupPath: dupPath,
       fn: fn ? fn.name : '', fnRange: fn ? [fn.body[0], fn.body[1]] : [0, 0], fnAnns: fn ? fn.anns.slice() : [],
       line: block.line, lit: fn ? litBytes(text, fn.body, idx.toks) : 0, stale: false
     };
@@ -305,14 +332,16 @@
 
   // ---- 2.4 write-back --------------------------------------------------------------------------------------------------
   var srcMemo = { text: null, n: 0 };
+  // the bytes of the whole cart: the text plus, in a cart of several files, the rest of the bundle
   function cartBytes(text) {
     if (srcMemo.text !== text) { srcMemo.text = text; srcMemo.n = utf8Len(text); }
-    return srcMemo.n;
+    return srcMemo.n + bundleExtra(text);
   }
+  function bundleExtra(text) { return EP.Sym && EP.Sym.bundleExtra ? EP.Sym.bundleExtra(text) : 0; }
   // would the cart pass MAX_SRC UTF-8 bytes once the body is replaced by `added`?
   function cartTooBig(text, removedLen, added) {
     var addLen = utf8Len(added);
-    if ((text.length + addLen) * 3 <= MAX_SRC) return false;      // cannot pass the limit even at 3 bytes a char
+    if ((text.length + addLen) * 3 + bundleExtra(text) <= MAX_SRC) return false;      // cannot pass the limit even at 3 bytes a char
     return cartBytes(text) - removedLen + addLen > MAX_SRC;
   }
   function writeBack(text, block, g) {
@@ -688,7 +717,7 @@
   EP.Sprite = {
     CLEAR: CLEAR, MAX_DIM: MAX_DIM, MAX_IDS: MAX_IDS, MAX_BODY: MAX_BODY, MAX_SRC: MAX_SRC, LIT_WARN: LIT_WARN, LIT_CAP: LIT_CAP,
     parse: parse, rowsLoose: rowsLoose, padRows: padRows, serialize: serialize, relayout: relayout,
-    findAt: findAt, scanAll: scanAll, resolveId: resolveId, usedIds: usedIds, describe: describe, writeBack: writeBack,
+    findAt: findAt, scanAll: scanAll, resolveId: resolveId, usedIds: usedIds, whereId: whereId, describe: describe, writeBack: writeBack,
     newBlock: newBlock, okAfter: okAfter, clauseHead: clauseHead, reachable: reachable, insertPlan: insertPlan,
     litBytes: litBytes, utf8Len: utf8Len,
     make: make, clone: clone, equal: equal, get: get, paint: paint, line: line, rect: rect, flood: flood,

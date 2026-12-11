@@ -462,7 +462,7 @@
       if (info.id >= 64) t = 'sprite: id ' + info.id + ' out of range 0..63 ' + size + ' - line ' + lineText() + (info.fn ? ' in ' + info.fn : '');
       else t = 'sprite ' + idp + ' ' + size + ' - line ' + lineText() + (info.fn ? ' in ' + info.fn : '');
     }
-    if (info && info.dupLine) t += ' - also defined at line ' + info.dupLine;
+    if (info && info.dupLine) t += ' - also defined at ' + (info.dupPath ? info.dupPath + ' ' : '') + 'line ' + info.dupLine;
     E.title.textContent = t;
     var who = info && info.id >= 0 ? String(info.id) : st.idText;
     E.cv.setAttribute('aria-label', 'Sprite ' + who + ', ' + st.g.w + ' by ' + st.g.h + ' pixels. Arrows move, Space paints, 0-9 and a-f pick colours, Esc closes.');
@@ -870,7 +870,7 @@
     if (!own && st.info) st.info.stale = true;
     if (own && st.info && !st.info.stale) {              // the exact body-length delta (sprite bodies are ASCII), no index
       st.info.fnRange[1] += newLen - oldLen; st.info.lit += newLen - oldLen;
-      if (st.info.dupLine && st.info.dupLine > b.line) st.info.dupLine += newNl - st.bodyNl;
+      if (st.info.dupLine && !st.info.dupPath && st.info.dupLine > b.line) st.info.dupLine += newNl - st.bodyNl;
     }
     st.bodyNl = newNl;
     if (!own) scheduleDescribe(300);
@@ -962,9 +962,8 @@
     if (F.allUsed) notes.push('all 64 sprite ids are used');
     if (!(id >= 0 && id <= 63)) { notes.push('pick a sprite id from 0 to 63'); bad = true; }
     else if (F.used[id]) {
-      var at = null, i;
-      for (i = 0; i < F.blocks.length; i++) { var r = S().resolveId(F.blocks[i], F.idx); if (r.id === id) at = { line: F.blocks[i].line, name: r.name }; }
-      notes.push('id ' + id + ' is already defined at line ' + (at ? at.line : '?') + (at && at.name ? ' (' + at.name + ')' : '') + '; the later sprite() call wins');
+      var at = S().whereId(id, F.blocks, F.idx, null);
+      notes.push('id ' + id + ' is already defined at ' + (at && at.path ? at.path + ' ' : '') + 'line ' + (at ? at.line : '?') + (at && at.name ? ' (' + at.name + ')' : '') + '; the later sprite() call wins');
     }
     if (!bad) {
       var fill = Number(F.fill.value);
@@ -1025,11 +1024,14 @@
     if (text !== F.text) { replan(true); formNotes(['the cart changed; the placement was refreshed, press Create again']); return; }
     var fn = F.idx.byName.get(o.fn), litBase = fn && fn.kind === 'fn' ? S().litBytes(text, fn.body, F.idx.toks) : 0;
     var bodyLen = S().utf8Len(o.text.slice(o.text.indexOf('r"""') + 4, o.text.lastIndexOf('"""')));
-    var id = Number(F.id.value.trim()), dup = F.used[id] ? 1 : 0, dupLine = 0, i;
-    if (dup) for (i = 0; i < F.blocks.length; i++) if (S().resolveId(F.blocks[i], F.idx).id === id) {
-      dupLine = F.blocks[i].line;
-      if (F.blocks[i].call[0] >= o.at) dupLine += bodyNewlines(o.text);   // the other definition lies below the insertion
-      break;
+    var id = Number(F.id.value.trim()), dup = F.used[id] ? 1 : 0, dupLine = 0, dupPath = '', i;
+    if (dup) {
+      for (i = 0; i < F.blocks.length; i++) if (S().resolveId(F.blocks[i], F.idx).id === id) {
+        dupLine = F.blocks[i].line;
+        if (F.blocks[i].call[0] >= o.at) dupLine += bodyNewlines(o.text);   // the other definition lies below the insertion
+        break;
+      }
+      if (!dupLine) { var far = S().whereId(id, [], F.idx, null); if (far) { dupLine = far.line; dupPath = far.path; } }
     }
     var fnRange = fn && fn.kind === 'fn' ? [fn.body[0], fn.body[1] + (fn.body[1] >= o.at ? o.text.length : 0)] : [0, 0];
     st.writing = true;
@@ -1047,7 +1049,7 @@
     st.g = { w: p.w, h: p.h, px: p.px };
     st.bodyNl = bodyNewlines(ext.ta.value.slice(nb.body[0], nb.body[1]));
     var fnName = fn && fn.kind === 'fn' ? fn.name : '';
-    st.info = { id: id, name: '', idText: nb.idText, dupLine: dupLine, fn: fnName, fnRange: fnRange, fnAnns: fn && fn.anns ? fn.anns.slice() : [], line: st.line, lit: litBase + bodyLen, stale: false };
+    st.info = { id: id, name: '', idText: nb.idText, dupLine: dupLine, dupPath: dupPath, fn: fnName, fnRange: fnRange, fnAnns: fn && fn.anns ? fn.anns.slice() : [], line: st.line, lit: litBase + bodyLen, stale: false };
     fitCanvas(); fitZoom(); refreshButtons(); updateTitle(); schedule();
     say('sprite ' + id + ' added at line ' + st.line + '; Undo in the code removes it');
     var warn = S()._x.litNote(fnName, st.info.lit);

@@ -822,7 +822,7 @@
   }
   EP.Sym.setCartSource(function () {
     if (!multi()) return null;
-    return { active: session.active, files: session.order.map(function (p) { return { path: p, text: p === session.active ? '' : session.texts[p] }; }) };
+    return { active: session.active, entry: session.entry, files: session.order.map(function (p) { return { path: p, text: p === session.active ? '' : session.texts[p] }; }) };
   });
   function cartFnNames() { return EP.Sym.namesOf(EP.Sym.indexFor(editor.getValue()).all, 'fn'); }
   function showFile(path) {

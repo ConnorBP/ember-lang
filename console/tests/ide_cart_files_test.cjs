@@ -34,7 +34,7 @@ const { Sym, Assist, Nav } = EP;
 const MAIN = 'import "util.ember";\n\n@entry\nfn start() -> i64 {\n    let p: Pt = Pt { x: 1, y: 2 };\n    helper(p.x, 3);\n    return LIMIT;\n}\n';
 const UTIL = '// the limit\nconst LIMIT: i64 = 40;\nstruct Pt { x: i64, y: i64 }\nenum Mode { Calm, Wild = 5 }\n// draws a dot\nfn helper(a: i64, b: i64) -> i64 {\n    return a + b;\n}\n';
 function cart(active, files) {
-  return { active: active, files: Object.keys(files).map((p) => ({ path: p, text: files[p] })) };
+  return { active: active, entry: 'main.ember', files: Object.keys(files).map((p) => ({ path: p, text: files[p] })) };
 }
 function useCart(active, files) { Sym.setCartSource(() => cart(active, files)); }
 
@@ -144,6 +144,50 @@ section('an import line names the file F12 and Ctrl+click open', () => {
   eq(Nav.importAt(t, at('no.ember')), '', 'a commented import is no import');
   eq(Nav.importAt(t, at('fn f')), '');
   eq(Nav.importAt(t, at('z.ember')), '', 'inside a block comment');
+});
+const SPR = (id) => '    sprite(r"""\n    11\n    11\n    """, ' + id + ');\n';
+section('the sprite tool sees ids and consts of every file', () => {
+  const Sp = EP.Sprite;
+  const main = 'import "art.ember";\nconst HERO: i64 = 2;\n@on_reload\nfn art_main() {\n' + SPR('HERO') + SPR(0) + '    art_more();\n}\n';
+  const art = 'const GEM: i64 = 3;\nfn art_more() {\n' + SPR(1) + SPR('GEM') + '}\n';
+  useCart('main.ember', { 'main.ember': main, 'art.ember': art });
+  const idx = Sym.indexFor(main), blocks = Sp.scanAll(main, idx.toks);
+  eq(blocks.length, 2, 'two sprites in the active file');
+  eq(Array.from(Sp.usedIds(blocks, idx)).slice(0, 5), [1, 1, 1, 1, 0], 'ids 0 and 2 here, 1 and 3 in art.ember');
+  eq(Sp._x.lowestFreeId(Sp.usedIds(blocks, idx)), 4, 'the lowest free id skips the other file');
+  eq(Sp.whereId(3, blocks, idx, null), { line: 7, name: 'GEM', path: 'art.ember' }, 'a const defined in the other file resolves');
+  eq(Sp.resolveId({ idText: 'GEM' }, idx), { id: 3, name: 'GEM' }, 'resolveId finds a const of another file');
+  eq(Sp.whereId(2, blocks, idx, null), { line: 5, name: 'HERO' });
+  const clash = main.replace(SPR(0), SPR(1));
+  useCart('main.ember', { 'main.ember': clash, 'art.ember': art });
+  const idx2 = Sym.indexFor(clash), bl2 = Sp.scanAll(clash, idx2.toks);
+  const info = Sp.describe(clash, bl2[1], idx2, bl2);
+  eq([info.id, info.dupPath, info.dupLine], [1, 'art.ember', 3], 'a clash with a sprite of another file names the file');
+  const own = Sp.describe(main, blocks[0], Sym.indexFor(main), blocks);
+  eq([own.id, own.dupLine, own.dupPath], [2, 0, ''], 'no clash, no note');
+  Sym.setCartSource(null);
+  eq(Array.from(Sp.usedIds(Sp.scanAll(main, Sym.indexFor(main).toks), Sym.indexFor(main))).slice(0, 4), [1, 0, 1, 0], 'one file: only its own ids');
+});
+section('the sprite byte budget counts the bundle', () => {
+  const Sp = EP.Sprite, MAXB = 1048576;
+  const big = '// ' + 'x'.repeat(1000) + '\n';
+  const other = big.repeat(1000);                 // about 1,004,000 bytes in the other file
+  const main = 'import "big.ember";\n' + SPR(0).replace('    sprite', 'fn f() {\n    sprite') + '}\n';
+  useCart('main.ember', { 'main.ember': main, 'big.ember': other });
+  assert(Sp._x.cartBytes(main) > 1004000, 'cartBytes counts big.ember: ' + Sp._x.cartBytes(main));
+  const blk = Sp.scanAll(main, Sym.indexFor(main).toks)[0];
+  const g = Sp.make(32, 32, 7);
+  const r = Sp.writeBack(main, blk, g);
+  assert(r && !r.error, 'a 32x32 sprite still fits: ' + JSON.stringify(r && r.error));
+  const nearly = 'x'.repeat(MAXB - Sp._x.cartBytes(main) - 100);
+  const main2 = main.replace('fn f() {', '// ' + nearly + '\nfn f() {');
+  useCart('main.ember', { 'main.ember': main2, 'big.ember': other });
+  const blk2 = Sp.scanAll(main2, Sym.indexFor(main2).toks)[0];
+  const r2 = Sp.writeBack(main2, blk2, g);
+  assert(r2 && /1,048,576 bytes/.test(r2.error || ''), 'the same edit does not fit once the other file counts: ' + JSON.stringify(r2 && (r2.error || 'fits')));
+  Sym.setCartSource(null);
+  const r3 = Sp.writeBack(main2, Sp.scanAll(main2, Sym.indexFor(main2).toks)[0], g);
+  assert(r3 && !r3.error, 'without the other file it fits (' + Sp._x.cartBytes(main2) + ' bytes)');
 });
 section('the index of four files with 4,000 lines in all stays within 5 ms', () => {
   const files = {};
