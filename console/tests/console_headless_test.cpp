@@ -3363,7 +3363,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 187 && ec_stat(8) == 54 && ec_stat(9) == 2, "swap: kept 187, added 54 (34, the music phase, the 4 dream rotation globals, dr_y and the 14 family globals), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 187 && ec_stat(8) == 55 && ec_stat(9) == 2, "swap: kept 187, added 55 (34, the music phase, the 4 dream rotation globals, dr_y and the 15 family globals), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
