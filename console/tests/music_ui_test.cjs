@@ -274,7 +274,19 @@ section('ctrl_z_after_insert', () => {
   U.dom.fire(btn(U, 'Update in code'), 'keydown', { key: 'z', ctrlKey: true });
   eq(U.ta.value, uTyped, 'Ctrl+Z after a no-op Update does not touch the code');
   U.ui.destroy();
-  return '(insert then Ctrl+Z in the panel, redo, tune edit, code edit, redo with nothing, no-op Update)';
+  const V = page({ src: SRC_PLAIN, caret: 0 });
+  V.mount().show();
+  const vb = btn(V, 'Insert into code');
+  click(V, vb);
+  const vInserted = V.ta.value;
+  click(V, V.dom.byClass(V.root, 'mk-open')[0]);
+  eq(V.ta.value, vInserted, 'Open does not touch the code');
+  V.dom.fire(vb, 'keydown', { key: 'z', ctrlKey: true });
+  eq(V.ta.value, SRC_PLAIN, 'Ctrl+Z after Open still takes the insert back');
+  V.dom.fire(vb, 'keydown', { key: 'Z', ctrlKey: true, shiftKey: true });
+  eq(V.ta.value, vInserted, 'and Ctrl+Shift+Z puts it back');
+  V.ui.destroy();
+  return '(insert then Ctrl+Z in the panel, redo, tune edit, code edit, redo with nothing, no-op Update, Open keeps the window)';
 });
 
 section('insert_one_apply_call', () => {

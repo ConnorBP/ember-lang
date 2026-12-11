@@ -306,7 +306,7 @@ async function runModule(tag, hash, first, q) {
     });
 
     // ---- 6. insert into a real cart (LAST EMBER, in the page) ---------------------------------------------------------------------
-    let afterInsert = null;
+    let beforeInsert = null, afterInsert = null;
     await sect('insert', async () => {
       await mkOpen(); await sleep(200);
       await mkSet('Preset', 0);
@@ -314,6 +314,7 @@ async function runModule(tag, hash, first, q) {
       await sleep(1500);
       const base = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0, music: a.filter(function (x) { return x[1] < x[0]; }).length }; })()');
       const text0 = await text(), hot0 = await hotCount();
+      beforeInsert = text0;
       await clickSel('#editor');                                  // a caret in the code, as a user has it
       await mkClick('Insert into code');
       await sleep(300);
@@ -375,6 +376,13 @@ async function runModule(tag, hash, first, q) {
       const opened = await lanes();
       const parsed = await evj(`(function () { const src = EP.App.editor().getValue(), b = EP.Music.findBlocks(src)[0], p = EP.Music.parse(src.slice(b.start, b.end)).tune; return [p.lead, p.bass, p.arp, p.drums.replace(/0/g, '.'), p.chords]; })()`);
       check(JSON.stringify(opened) === JSON.stringify(parsed), T('round trip: Open shows the block\'s rows exactly'));
+      // Open edits neither the tune nor the code: the insert's Ctrl+Z window stays open
+      await keyDown('z', 'KeyZ', 90, 2); await sleep(200);
+      check((await text()) === beforeInsert, T('round trip: Ctrl+Z after Open takes the insert back exactly'));
+      await ev("Array.prototype.find.call(document.querySelectorAll('#musicBody button'), function (b) { return /^Insert into code/.test(b.textContent); }).focus()");   // the Open button left with the block
+      await keyDown('z', 'KeyZ', 90, 10); await sleep(300);
+      check((await text()) === afterInsert, T('round trip: Ctrl+Shift+Z puts the insert back exactly'));
+      await sleep(900);   // past the editor's 450 ms compile debounce: the redo's own hot-swap must not count for the Update
       const hot0 = await hotCount(), before = await text();
       await ev(`(function () { const s = document.querySelector('#musicBody select[aria-label="Chord of bar 2"]'); s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
       await mkClick('Update in code');

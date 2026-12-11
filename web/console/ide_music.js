@@ -419,7 +419,7 @@
         var p = M.parse(src.slice(blocks[k].start, blocks[k].end));
         if (!p.tune) { setResult('Line ' + p.error.line + ': ' + p.error.msg); return; }
         stop();
-        codeUndoAt = codeRedoAt = -1;
+        var undoAt = codeUndoAt, redoAt = codeRedoAt;     // Open changes neither the code nor its tune text: the code-undo window stays
         undo = M.makeUndo(UNDO_LIMIT);                 // the tool's undo history starts again with the opened tune
         openedFrom = name; nameTouched = true;
         ctl.name.value = name;
@@ -427,6 +427,7 @@
         ctl.preset.value = '';
         setControlsFromTune(p.tune);
         setTune(p.tune);
+        codeUndoAt = undoAt; codeRedoAt = redoAt;
         setResult('Opened tune_' + name + '.');
         return;
       }
