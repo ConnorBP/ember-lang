@@ -132,8 +132,9 @@ These are compile errors, each with the line and column of the const:
   not constant;
 - a struct, array or opaque-handle const initialized by naming another value (`const Q: P = O;`, a
   field or element that names an aggregate) instead of a literal. A top-level `string` const takes a
-  string literal; a string literal as a struct field or array element of a const is rejected, since
-  only the top-level string is baked.
+  string literal; a non-empty string literal as a struct field or array element of a const is
+  rejected, since only the top-level string is baked. An empty string `""` is allowed as a struct
+  field.
 
 A plain `global` that cannot fold still starts at zero.
 
