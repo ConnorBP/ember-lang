@@ -1980,19 +1980,22 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 - **Formats, one schema.** Project file `<slug>.cart.json` = `{ format: "ember-cart", v: 1, title, id?, entry: "main.ember", files: { path: text }, tabs?, active? }`;
   one `<slug>.ember` = the bundle the compiler is sent (a file nothing imports is left out; the project file keeps it); the link payload is the
   project without `id`, `tabs` and `active`. `readProject` is the one validator: 1 to 32 files, every name through `CartBundle.validName`, text
-  only, `main.ember` present, at most 1,048,576 bytes in all; unknown keys are dropped and the result is a fresh object.
+  only, `main.ember` present, at most 1,048,576 bytes and 65,536 lines in all (a link of newlines froze the editor, review round 1); unknown keys are
+  dropped and the result is a fresh object. A decoded link's `id` is blanked: a link never names a cart of this browser. The test for a link in
+  pasted text looks only at what stands before `#share=`, with groups that cannot overlap (the first version backtracked for seconds).
 - **The link.** `<base>#share=1.<z|p>.<bytes>.<fnv1a 8 hex>.<base64url>`. `z` is raw DEFLATE, `p` plain; `bytes` is the length of the UTF-8 JSON and
   the check is the FNV-1a of those bytes (it catches a link a chat app cut, it is no signature). The cart is in the **fragment**, which a browser
   never sends to a server. Reading is synchronous and capped before it decodes: the fragment at most 65,536 characters, the declared size at most
   1,179,648, the inflate output stops at the declared size (a bomb stops there), then fatal UTF-8, `JSON.parse`, `readProject`. Each failure has
   one plain reason and nothing of a failed link is used. A shipped cart without edits shares as `<base>?cart=<id>`: the visitor gets their own draft.
-- **iOS Safari 16.2.** `CompressionStream` arrived in Safari 16.4, so the page reads every link with its own `inflateRaw` (about 150 lines, tested
-  against node's zlib at every level, fixed and stored blocks included) and never needs `DecompressionStream`. `CompressionStream('deflate-raw')` is
+- **iOS Safari 16.2.** `CompressionStream` arrived in Safari 16.4, so the page reads every link with its own `inflateRaw` (about 110 lines, tested
+  against node's zlib at every level, fixed and stored blocks included) and never needs `DecompressionStream`. The no-compression path was run in
+  Chromium with `CompressionStream` and `DecompressionStream` deleted; it has not run on a real Safari 16.2. `CompressionStream('deflate-raw')` is
   feature-detected and only used to make a link; without it the link is plain, about 3.6 times longer, and holds about 22 KB of source, so on
   Safari 16.2 and 16.3 the menu says a large cart "cannot be packed" and offers the file. Safari's own URL limit (reported at 64,000 to
   80,000 characters by secondary sources) is **not verified**: it is an iOS Simulator check, not run in this phase.
 - **Size.** `LINK_MAX` is 32,000 characters for the whole link as made (base address included): up to 2,000 fits anywhere, up to 32,000 is a long link
-  (some chat apps cut past 2,000), above that Copy link and Copy embed code are disabled with the reason and the file actions lead. Measured: HELLO
+  (some chat apps cut past 2,000), above that Copy link is disabled with the reason, no embed code is offered, and the file actions lead. Measured: HELLO
   1,037 characters, LAST EMBER 12,886, HOMEFIRE edited 74,242 (too big). The reader accepts up to 65,536, so the cap can double later.
 - **Base address.** Top-level on http or https the page's own address, so a preview deploy shares preview links; framed (the claude.ai artifact) the
   constant `SITE` in `cart_share.js`.
@@ -2002,24 +2005,41 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   the phone's More sheet) offers **Save as my cart** and **Close preview**. Save as writes a new My cart (the slots saved while previewing go with
   it) and checks `store.durable` before registering; a name that clashes asks Replace (the old project is kept as `prev:<id>:cart` and offered back in
   the Log) or Save as a copy. The fragment is then removed with `history.replaceState` after the phone shell's sheets unwind, and the link is
-  remembered as consumed so Back or `hashchange` does not reopen it. A link pasted into an open tab opens a preview after the cart on screen is saved.
+  remembered as consumed so Back or `hashchange` does not reopen it; Back from the link closes the preview, and Forward back to a spent link clears
+  the address and says it was closed. A link pasted into an open tab opens a preview after the cart on screen is saved. A link with no tab list opens
+  a tab for every file (the first 8); the editor says why it is read-only (the Sprite and Music tools quote it), a key pressed in it pulses the
+  banner and sets the status line, and the phone key strip stays hidden. Clear in the Saves panel while previewing touches only memory: the
+  previous-saves copy is built from the visitor's own carts and left alone when the list is empty.
 - **A link that hung the compiler.** The marker for cart `#link` is not cleared at boot: when it matches the incoming bundle nothing compiles, and
-  the page offers **Run it anyway** and **Close preview**; `clearCompiling` puts the held marker back, so a reload shows the notice again.
+  the page offers **Run it anyway** and **Close preview**; `clearCompiling` puts the held marker back, so a reload shows the notice again. The
+  marker is `ember-pocket:v1:compiling` = `{ cart: '#link', len, hash }` in localStorage while a preview compiles (no source, a length and a hash);
+  the banner therefore says the preview's code is not kept, not that nothing is.
 - **My carts** (`web/console/my_carts.js`). Id `my_<slug>` (it passes the save file's `^[a-z][a-z0-9_]{0,31}$`; a clash gets `_2`), title free text through
   `cleanTitle` (controls, bidi, zero-width removed, 48 units), registry `ember-pocket:v1:mycarts`; stored by CartStore like any cart, whose original is
   the empty text (Revert is hidden, the changed dot is off, a My cart that does not compile shows its errors instead of running an original). The
   registry moves to `bad:mycarts` when it does not parse, keys with no entry are listed as recovered, files are written before the entry and the
   entry is removed first. New cart starts from HELLO's code or a copy of the cart on screen; Rename keeps the id; Delete asks, offers Download
-  project first, keeps the last deleted cart in `trash:my` and the Log offers Put back. Embed mode reads no storage, so My carts never show there.
-- **Import.** File input or Paste (a link, a project file or source); the size is checked before reading (2,097,152). A project file's `id` clashes with
-  the cart it names (shipped or mine), anything else by the slug of the title against My carts; the choice is Replace (the project it replaces is
-  kept) or Import as a copy, and saves are never touched.
+  project first, keeps the last deleted cart in `trash:my` and the Log and the status line offer Put back; only that cart can come back (`putBack(id)` checks the
+  trash), and an older Put back link is marked "no longer kept" when a newer delete replaces the trash. Embed mode reads no storage, so My carts never show there.
+- **Import.** File input or Paste (a link, a project file or source); the size is checked before reading (2,097,152). A project file's `id` clashes
+  only with a cart of mine (a shipped cart's id and a link's id are ignored), anything else by the slug of the title against My carts; a title that
+  equals a shipped cart's gets " copy". The choice is Import as a copy (listed first, with the focus) or Replace (an outline button): the project it
+  replaces is kept, and a copy of the cart's saves goes to Put back previous saves (change `replace`) because the new code can write to them at once.
+  The Log offers the kept project once, and the status line carries Restore the project. A refused file or paste is explained in the page's dialog.
+  Dialogs sit at z-index 90, above every phone layer, so they work from the More sheet; a name field must not be blank for the primary button.
 - **Embed code.** The iframe snippet is 480x432 (Game) or 1000x600 (Game and code) with `?embed=1&view=...[&muted=0][&link=0]` and the fragment; the title
   goes into an attribute escaped for `& < > "`. A cart too big for a link cannot be embedded (no server to fetch it from).
 - **Checks.** `cart_share_test.cjs`, `my_carts_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/share_check.mjs` (the real page, both
   modules, a second empty profile for the links: read-only preview with storage compared byte for byte, Save as, conflicts, no `CompressionStream`,
   too big, a cut link, hostile links, injection through a title and code, `hashchange`, embed, downloads and imports back, the hung marker, `?cart=`,
-  My carts, the phone sheets). Not run: Safari in the iOS Simulator, and the claude.ai artifact (downloads, file input, clipboard, `navigator.share`).
+  My carts, the phone sheets, review round 1: dialogs from the More sheet, hover contrast, put back after two deletes, Replace and the saves, Clear in a preview, a link
+  of newlines, Back and Forward). Not run: Safari in the iOS Simulator, and the claude.ai artifact (downloads, file input, clipboard, `navigator.share`).
+- **Toolbar bands (open).** Share is a new toolbar button. Compared with 8ee0d9d over a width sweep at 900 high, the toolbar wraps onto one more row, and
+  the editor moves down 52 px, at widths 660 to 710 and 1190 to 1240 (the bands move with the height); at every other width only the buttons after
+  Share shift right. Options: keep it, or let Share take Copy's slot with Copy code and Copy cart as the first rows of the Share menu, which keeps
+  the toolbar as it was. Not decided; share_check pins the two rows at 1280 and wider.
+- **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
+  8ee0d9d so the Docs rewrite merges; delete it after that lands.
 - **Known gap.** On a phone the Play tab shows no preview marker; the Code sheet and the More sheet do.
 
 ### 4.C Group C: game, starter cart, docs
