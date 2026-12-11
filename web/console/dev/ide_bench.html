@@ -593,25 +593,25 @@
     document.querySelector('[aria-label="Regular expression"]').click();
     inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await frame();
   }
-  // Docs rows (4.E.10, 2.14). 'Docs first open' = the stamp check, the nav and the parse and render of the first page (the console
-  // page), through EP.Md.viewer() on a fresh host, plus a forced layout. 'Docs page switch' opens every page once (a first visit:
-  // parse and render) and prints the average and the worst; a second sweep re-renders from the cached ASTs.
+  // Docs rows (4.E.10, 2.14). 'Docs first open' = building the Docs interface (the model, the rail and the first tab) through
+  // EP.DocsUI.create() on a fresh host, plus a forced layout. 'Docs page switch' opens every guide page once (a first visit: parse
+  // and render) and prints the average and the worst; a second sweep re-renders from the cached ASTs.
   async function DOCS() {
-    if (!(EP.Md && EP.Md.viewer && EP.DOCS && EP.DOCS.pages)) { log('docs rows: skipped (ide_md.js or ide_docs_data.js missing or not the whole guide)'); return; }
+    if (!(EP.Md && EP.DocsUI && EP.DOCS && EP.DOCS.pages)) { log('docs rows: skipped (ide_md.js, ide_docs_ui.js or ide_docs_data.js missing or not the whole guide)'); return; }
     var host = document.createElement('div'); document.body.appendChild(host);
-    var opts = { highlight: EP.Lex.lexBlock, log: function (m) { log(m); } };
+    var opts = { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [] };
     var runs = [], v = null;
     for (var i = 0; i < 6; i++) {
       while (host.firstChild) host.removeChild(host.firstChild);
       var t0 = performance.now();
-      v = EP.Md.viewer(host, document, EP.DOCS, opts); void host.offsetHeight;
+      v = EP.DocsUI.create(host, opts); void host.offsetHeight;
       runs.push(performance.now() - t0);
     }
     log(pad('Docs first open', 28) + ' first ' + runs[0].toFixed(1) + ' ms (budget 50 ' + (runs[0] <= 50 ? 'ok' : 'OVER') + '); later builds ' + runs.slice(1).map(function (x) { return x.toFixed(1); }).join(' / ') + ' ms; ' + EP.DOCS.pages.length + ' pages, version ' + EP.DOCS.version);
     results['docs first open'] = { first: runs[0] };
     var sw = [], again = [];
-    EP.DOCS.pages.forEach(function (p) { var t1 = performance.now(); v.open(p.path); void host.offsetHeight; sw.push([performance.now() - t1, p.path]); });
-    EP.DOCS.pages.forEach(function (p) { var t2 = performance.now(); v.open(p.path); void host.offsetHeight; again.push(performance.now() - t2); });
+    EP.DOCS.pages.forEach(function (p) { var t1 = performance.now(); v.open({ tab: 'guide', page: p.path }); void host.offsetHeight; sw.push([performance.now() - t1, p.path]); });
+    EP.DOCS.pages.forEach(function (p) { var t2 = performance.now(); v.open({ tab: 'guide', page: p.path }); void host.offsetHeight; again.push(performance.now() - t2); });
     var sum = sw.reduce(function (a, x) { return a + x[0]; }, 0), worst = sw.slice().sort(function (a, b) { return b[0] - a[0]; })[0];
     var avg2 = again.reduce(function (a, x) { return a + x; }, 0) / again.length;
     log(pad('Docs page switch', 28) + ' first visits: average ' + (sum / sw.length).toFixed(1) + ' ms, worst ' + worst[0].toFixed(1) + ' ms (' + worst[1] + '); budget 30 ' + (worst[0] <= 30 ? 'ok' : 'OVER') + '; cached revisits average ' + avg2.toFixed(1) + ' ms');
@@ -748,7 +748,7 @@
     // the page order of 2.13.1: files that later steps add are loaded only when present
     for (var f of ['ide_history.js']) { if (await present('../' + f)) await loadScript('../' + f); }
     await loadScript('../editor.js');
-    for (var g of ['ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_sprite.js', 'ide_md.js', 'ide_docs_data.js']) { if (await present('../' + g)) await loadScript('../' + g); }
+    for (var g of ['ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_sprite.js', 'ide_md.js', 'ide_docs_data.js', 'ide_docs_ui.js']) { if (await present('../' + g)) await loadScript('../' + g); }
     var useMock = Q.get('mock') === '1';
     try { if (Q.get('js') === '1') throw new Error('js fallback asked for'); await loadScript(useMock ? 'mock_console.js' : '../ember_console.js'); }
     catch (e) { await loadScript('../ember_console_js.js'); }

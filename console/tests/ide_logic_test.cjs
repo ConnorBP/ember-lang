@@ -1264,47 +1264,6 @@ section('markdown');
         bs.forEach((b) => b.listeners.click()); nClicks += bs.length;
         check(got.length === bs.length && got.every((g) => g.charAt(0) === '#' || paths.indexOf(g) >= 0), 'whole guide: every doc-link of ' + p.path + ' calls openPage with a page of the set or scrolls');
       });
-      // 10
-      {
-        const all = (root, pred) => { const o = []; walk(root, (n) => { if (pred(n)) o.push(n); }); return o; };
-        const mk = (opts) => { const d = fakeDoc(), root = d.createElement('section'); const v = GMd.viewer(root, d, DOCS, Object.assign({ highlight: Lex.lexBlock, log: () => {} }, opts || {})); return { d: d, root: root, v: v }; };
-        const x = mk();
-        eq(x.v.current(), DOCS.home, 'viewer: opens on the home page');
-        const rows = all(x.root, (n) => n.className === 'doc-navrow');
-        eq(rows.map((r) => r._text), DOCS.pages.map((p) => p.label), 'viewer: the nav lists every page once, in order');
-        const heads = all(x.root, (n) => n.className === 'doc-navhead').map((n) => n._text), want = []; DOCS.pages.forEach((p, i) => { if (p.group && (i === 0 || DOCS.pages[i - 1].group !== p.group)) want.push(p.group); });
-        eq(heads, want, 'viewer: one header per run of a non-empty group, none for root pages');
-        const cur = all(x.root, (n) => n.attrs && n.attrs['aria-current'] === 'page');
-        eq(cur.map((n) => n._text), [DOCS.pages.find((p) => p.path === DOCS.home).label], 'viewer: only the current row has aria-current');
-        const h2 = (pp) => ASTS[pp].filter((b) => b.k === 'h' && b.level === 2).map((b) => b.text);
-        eq(all(x.root, (n) => n.className === 'doc-subrow').map((n) => n._text), h2(DOCS.home), 'viewer: the sub-nav lists the current page H2s only');
-        const content = all(x.root, (n) => n.className === 'doc-content')[0];
-        x.d.log.scrolls.length = 0;
-        x.v.open('10-language/10-types.md', 'doc-string-literals-and-the-string-handle');
-        eq(x.v.current(), '10-language/10-types.md', 'viewer: open() switches the page');
-        check(all(content, (n) => n.id === 'doc-string-literals-and-the-string-handle').length === 1, 'viewer: the target heading is rendered');
-        eq(x.d.log.scrolls[x.d.log.scrolls.length - 1], 'doc-string-literals-and-the-string-handle', 'viewer: open(path, id) scrolls to that heading');
-        eq(content.scrollTop, 0, 'viewer: scrollTop is 0 after a page change');
-        eq(all(x.root, (n) => n.className === 'doc-subrow').map((n) => n._text), h2('10-language/10-types.md'), 'viewer: the sub-nav follows the page');
-        eq(all(x.root, (n) => n.attrs && n.attrs['aria-current'] === 'page').length, 1, 'viewer: still one aria-current');
-        x.v.open('10-language/10-types.md', 'doc-no-such-id'); check(x.v.current() === '10-language/10-types.md', 'viewer: a missing id leaves the page at the top');
-        x.v.open('nope.md'); eq(x.v.current(), '10-language/10-types.md', 'viewer: an unknown page is ignored');
-        eq(x.d.log.writes, 0, 'viewer: location is never written');
-        const y = mk({ initial: { path: '10-language/30-statements.md', id: 'doc-switch' } });
-        eq(y.v.current(), '10-language/30-statements.md', 'viewer: opts.initial renders that page first');
-        const sink = y.d.log.innerHTML.length, alone = rend('10-language/30-statements.md', null).d.log.innerHTML.length, homeSinks = rend(DOCS.home, null).d.log.innerHTML.length;
-        check(sink === alone && alone !== homeSinks + alone, 'viewer: with opts.initial the home page is never rendered (code sink calls ' + sink + ' = ' + alone + ')');
-        eq(y.d.log.writes, 0, 'viewer: location is never written (initial)');
-        // a page that throws
-        const logs = [], z = mk({ highlight: () => { throw new Error('boom'); }, log: (m) => logs.push(m) });
-        check(/^docs: .+\.md: boom$/.test(logs[0] || ''), 'viewer: a throwing render is logged as docs: <path>: <message>');
-        check(all(z.root, (n) => n.className === 'doc-navrow').length === DOCS.pages.length, 'viewer: the nav still works after a failed page');
-        const stale = mk(); eq(all(stale.root, (n) => n.className === 'doc-stale').length, 0, 'viewer: no stale line for a matching stamp');
-        const bad = fakeDoc(), br = bad.createElement('section'); GMd.viewer(br, bad, Object.assign({}, DOCS, { version: '00000000' }), {});
-        eq(all(br, (n) => n.className === 'doc-stale').length, 1, 'viewer: a stamp mismatch shows one line above the guide');
-        const none = fakeDoc(), nr = none.createElement('section'); GMd.viewer(nr, none, Object.assign({}, DOCS, { pages: [] }), {});
-        eq(all(nr, (n) => n.className === 'doc-status').map((n) => n._text), ['The guide has no pages.'], 'viewer: no pages');
-      }
       // 11
       {
         const cp = require('child_process'), os = require('os');
