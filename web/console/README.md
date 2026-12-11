@@ -45,7 +45,7 @@ Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves
 
 **On a phone** (below 600 px wide, or a landscape phone below 500 px tall) the page is one screen that does not scroll
 (`phone_shell.js`). The console fills it, the code editor slides over it, and Saves, Log, Docs, Music and the menu open as
-sheets; Back or Esc closes the top one. A phone tall enough gets a bottom bar (Play, Code, Saves, Log, More); a shorter one
+sheets; Back or Esc closes the top one. A phone tall enough gets a bottom bar (Play, Code, Saves, Docs, More); a shorter one
 gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
 by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
 
