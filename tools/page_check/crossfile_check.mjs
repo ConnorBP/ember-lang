@@ -3,7 +3,7 @@
 // into another file and the Back link that returns to the file, F12 and Ctrl+click on an import line, completion and the did-you-mean
 // hint with names of every file, the sprite form's ids and clash note over every file, the Music panel's tunes from every file,
 // and Copy cart.
-//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9571 DBG=9573] [SHOTS=/dir for the pictures] node tools/page_check/crossfile_check.mjs [repo_root]
+//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9751 DBG=9753] [SHOTS=/dir for the pictures] node tools/page_check/crossfile_check.mjs [repo_root]
 // It starts its own node http server on PORT and a headless shell with remote debugging port DBG, keeps the shell's profile in
 // OUT/.profile, prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser, never ports 8765-8768.
 // Runs on the wasm EH module (the page); JS=1 runs the wasm2js one too.
@@ -16,7 +16,7 @@ import { launch, sleep } from '../display/gl/cdp.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
-const PORT = +(process.env.PORT || 9561), DBG = +(process.env.DBG || 9563);
+const PORT = +(process.env.PORT || 9751), DBG = +(process.env.DBG || 9753);
 const SHOTS = process.env.SHOTS || path.join(OUT, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
