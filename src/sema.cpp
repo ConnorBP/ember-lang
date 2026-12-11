@@ -7221,6 +7221,7 @@ struct ConstInitPass {
     std::vector<bool> failed;
     std::vector<std::optional<ConstValue>> value;
     std::vector<size_t> stack;
+    std::string arg_failure;   // why a constexpr call argument failed to fold (division, overflow)
 
     ConstInitPass(Checker& checker, Program& p) : c(checker), prog(p) {
         for (size_t i = 0; i < prog.globals.size(); ++i) {
@@ -7284,7 +7285,11 @@ struct ConstInitPass {
             return;
         }
         for_each_child(*slot, [&](ExprPtr& child) { substitute(child, changed, blocked); });
-        if (auto* call = dynamic_cast<CallExpr*>(slot.get())) fold_constexpr_args(c.prepass_ns, *call, changed);
+        if (auto* call = dynamic_cast<CallExpr*>(slot.get())) {
+            fold_constexpr_args(c.prepass_ns, *call, changed);
+            c.try_fold_constexpr_call(slot);
+            if (!dynamic_cast<CallExpr*>(slot.get())) changed = true;
+        }
     }
 
     // The constexpr call folder only understands + - * and bit operators in
@@ -7297,7 +7302,11 @@ struct ConstInitPass {
             if (!arg || is_plain_literal(*arg) || !is_foldable_scalar_type(arg->ty)) continue;
             ConstFolder folder;
             ConstValue v;
-            if (!folder.fold(*arg, v)) continue;
+            if (!folder.fold(*arg, v)) {
+                if (arg_failure.empty() && (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos))
+                    arg_failure = folder.failure;
+                continue;
+            }
             if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) { arg = std::move(lit); changed = true; }
         }
     }
@@ -7341,7 +7350,11 @@ struct ConstInitPass {
             ConstFolder folder;
             ConstValue v;
             if (!folder.fold(*slot, v)) {
-                if (g.is_const) report(g, *slot, folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
+                if (g.is_const) {
+                    const bool call_failed = folder.failure.rfind("calls '", 0) == 0;
+                    report(g, *slot, call_failed && !arg_failure.empty() ? arg_failure
+                                     : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
+                }
                 return false;
             }
             if (!is_plain_literal(*slot)) {
@@ -7375,6 +7388,11 @@ struct ConstInitPass {
                                  "and would start as zeros");
                 return false;
             }
+            if (opaque_handle && !leaf && dynamic_cast<StringLit*>(slot.get())) {
+                report(g, *slot, "holds a string literal inside a struct or array, which is not baked; "
+                                 "use a separate string const");
+                return false;
+            }
             if (opaque_handle && !is_leaf_literal(*slot)) {
                 report(g, *slot, "is not a compile-time constant");
                 return false;
@@ -7389,6 +7407,7 @@ struct ConstInitPass {
         const Type* want = declared_type(g);
         c.prepass_ns = g.ns;
         bool changed = false, blocked = false;
+        arg_failure.clear();
         substitute(g.init, changed, blocked);
         if (blocked) { failed[idx] = true; c.prepass_ns.clear(); return; }
         if (changed) c.lower_constexpr_calls_expr(g.init);
