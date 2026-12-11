@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--tune [seeds]]
+// warmlings_test.cjs <module.js> <REPO> [--tune [seeds] [--raw] [--houses 3,6,8] [--policies greedy,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -13,6 +13,8 @@ if (args.length < 2) { console.error('usage: warmlings_test.cjs <module.js> <REP
 const MODULE = path.resolve(args[0]);
 const REPO = path.resolve(args[1]);
 const TUNE = args.indexOf('--tune') >= 0;
+const RAW = args.indexOf('--raw') >= 0;
+const ONLY = args.indexOf('--houses') >= 0 ? args[args.indexOf('--houses') + 1].split(',').map((x) => +x - 1) : null;
 const TUNE_SEEDS = TUNE && args[args.indexOf('--tune') + 1] ? +args[args.indexOf('--tune') + 1] : 20;
 const CART_PATH = path.join(REPO, 'console', 'carts', 'warmlings.ember');
 const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
@@ -20,7 +22,7 @@ const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
 const N = 8;
 const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, SELECT: 128 };
 const WAVE_BUDGET = { ops: 16000, literal: 16000 };
-const HOUSE_MOVES = [20, 20, 22, 22, 24, 24, 25, 26, 26, 30];
+const HOUSE_MOVES = [20, 20, 24, 24, 24, 28, 25, 30, 26, 30];
 const GATE_UNITS = 500000;
 
 let failures = 0;
@@ -294,7 +296,7 @@ async function main() {
     ok(r.settles > 20 && r.swaps > 20, 'house ' + (h + 1) + ' bot played: ' + r.settles + ' settles');
     for (const e of r.ends) {
       const per = e.score / HOUSE_MOVES[h];
-      if (e.won) ok(e.glints === (per >= 200 ? 3 : per >= 120 ? 2 : 1), 'house ' + (h + 1) + ' Glints ' + e.glints + ' for score ' + e.score);
+      if (e.won) ok(e.glints === (per >= 190 ? 3 : per >= 150 ? 2 : 1), 'house ' + (h + 1) + ' Glints ' + e.glints + ' for score ' + e.score);
       else ok(e.glints === 0, 'house ' + (h + 1) + ' a loss has no Glints');
     }
   }
@@ -368,6 +370,60 @@ async function main() {
     note('saves: pinned new game, Glints, Buttons, mantel, checksum, restore, corruption');
   }
 
+  // ---- 6b. held directions: a swap's own press never moves the cursor again; a press made during the cascade counts once ----
+  {
+    const R = rules(HOUSE_KINDS);
+    const cursorCells = () => {
+      const fb = E.fb(), hit = [];
+      for (let c = 0; c < N * N; c++) { const v = fb[(24 + ((c / N) | 0) * 12) * 160 + 4 + (c % N) * 12]; if (v === 6 || v === 7) hit.push(c); }
+      return hit;
+    };
+    const attempt = (seed, mode) => {
+      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_seed(seed);
+      E.setSaves(new Array(64).fill(0));
+      E.load(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 0 }), 1);
+      const lines = [];
+      const pump = (mask) => { E.tick(mask); const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) lines.push(x); } };
+      for (let t = 1; t <= 91; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 90) ? BTN.A : 0);
+      for (let t = 0; t < 400 && !(lines.length >= SETTLE_LINES && lines[0] === 'S'); t++) pump(0);
+      if (lines.length < SETTLE_LINES) return null;
+      const blk = lines.splice(0, SETTLE_LINES);
+      const { b } = decodeBoard(blk, 5);
+      const cur = +blk[5 + 2 * N];
+      const mv = R.moves(b).filter((m) => m[1] - m[0] === 1 && m[0] % N >= 1 && m[0] % N <= 4);
+      if (!mv.length) return null;
+      const [a, c] = mv[0];
+      const steps = (from, to) => { const f = (to - from + N) % N; return f <= N - f ? [f, 1] : [N - f, -1]; };
+      const [nx, dx] = steps(cur % N, a % N), [ny, dy] = steps(Math.floor(cur / N), Math.floor(a / N));
+      const q = [BTN.B, 0];
+      for (let i = 0; i < nx; i++) q.push(dx > 0 ? BTN.RIGHT : BTN.LEFT, 0);
+      for (let i = 0; i < ny; i++) q.push(dy > 0 ? BTN.DOWN : BTN.UP, 0);
+      q.push(BTN.A, 0);
+      for (const m of q) pump(m);
+      lines.length = 0;
+      pump(BTN.RIGHT);
+      let settled = -1;
+      for (let t = 1; t < 900 && settled < 0; t++) {
+        const held = mode === 'held' ? BTN.RIGHT : (t >= 20 ? BTN.RIGHT : 0);
+        pump(held);
+        if (lines.length >= SETTLE_LINES && lines[0] === 'S') settled = t;
+      }
+      if (settled < 0 || settled < 24) return null;
+      for (let t = 0; t < 8; t++) pump(BTN.RIGHT);
+      return { cells: cursorCells(), swapped: c, settled };
+    };
+    for (const mode of ['held', 'repressed']) {
+      let r = null;
+      for (let seed = 11; seed < 40 && !r; seed++) r = attempt(seed, mode);
+      ok(!!r, 'held: a seed with a swap and a long enough cascade (' + mode + ')');
+      if (!r) continue;
+      const want = mode === 'held' ? r.swapped : r.swapped + 1;
+      ok(r.cells.length === 1 && r.cells[0] === want, 'held (' + mode + '): the cursor is at cell ' + want + ', found ' + JSON.stringify(r.cells) + ' after the board settled at +' + r.settled);
+    }
+    note('held directions');
+  }
+
   // ---- 7. music: the rules music_kit_test applies to a shipped cart (plan 6.2 item 9) ----
   {
     const vm = require('vm');
@@ -407,21 +463,23 @@ async function main() {
     note('hot swap ' + f0);
   }
 
-  console.log(failures ? 'FAILED ' + failures : 'all ok');
+  console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
   process.exit(failures ? 1 : 0);
 }
 
 // ---- 6.3: the win table (not part of the default run) ----
 async function tune(E) {
   const fast = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
-  const policies = ['greedy', 'feeder', 'random'];
+  const policies = args.indexOf('--policies') >= 0 ? args[args.indexOf('--policies') + 1].split(',') : ['greedy', 'feeder', 'random'];
   for (let h = 0; h < 10; h++) {
+    if (ONLY ? !ONLY.includes(h) : (RAW && h !== 0 && h !== 1 && h !== 6)) continue;
     const row = [];
     for (const policy of policies) {
       let wins = 0, g = [0, 0, 0, 0], movesLeft = 0, n = 0, tricks = 0;
       const scores = [];
       for (let s = 0; s < TUNE_SEEDS; s++) {
-        const src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast));
+        let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast));
+        if (RAW) src = src.replace(/^const LV_GOAL_A: i64\[10\] = .*$/m, 'const LV_GOAL_A: i64[10] = [199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999];').replace(/^const LV_GOAL_B: i64\[10\] = .*$/m, 'const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];');
         const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 3000, badPct: 0, policy, stopAfterEnds: 1 });
         if (r.ends.length) {
           const e = r.ends[0]; n++; scores.push(e.score);
@@ -430,6 +488,7 @@ async function tune(E) {
       }
       scores.sort((p, q) => p - q);
       const at = (p) => scores.length ? scores[Math.min(scores.length - 1, Math.floor(scores.length * p))] : 0;
+      if (RAW) { row.push(policy + ' score p10/p25/p50/p75/p90 ' + [0.1, 0.25, 0.5, 0.75, 0.9].map(at).join('/')); continue; }
       row.push(policy + ' wins ' + wins + '/' + n + ' glints 1/2/3 ' + g[1] + '/' + g[2] + '/' + g[3] + ' score p10/p50/p90 ' + at(0.1) + '/' + at(0.5) + '/' + at(0.9));
     }
     console.log('house ' + (h + 1) + ': ' + row.join('  |  '));
