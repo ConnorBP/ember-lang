@@ -24,7 +24,12 @@ export async function launch(dir, port, extra = []) {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let id = 0; const pend = new Map(); const events = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } else if (d.method) events.push(d); };
-  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ANSWER_MS = 90000;
+  const send = (method, params = {}) => new Promise((r, j) => {
+    const i = ++id, timer = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer in ' + ANSWER_MS / 1000 + ' s')); }, ANSWER_MS);
+    pend.set(i, (d) => { clearTimeout(timer); r(d); });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
   await send('Page.enable'); await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
   const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result && r.result.exceptionDetails) throw new Error('eval: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 400)); return r.result && r.result.result ? r.result.result.value : undefined; };
