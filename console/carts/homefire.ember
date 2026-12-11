@@ -211,6 +211,7 @@ const FM_VERB_TICKS: i64 = 150;
 const FM_WARM: i64[3] = [3, 5, 7];
 const FM_XP: i64[3] = [2, 4, 4];
 // Cell offsets in the order of Wick's facings: down, right, left, up.
+const FM_BITS_VIS: i64 = 33554432;
 const FM_DC: i64[4] = [10, 1, -1, -10];
 
 // ---- verbs (what Wick can do) ----
@@ -535,6 +536,8 @@ global sp_ok: i64 = 0;
 // ---- state: the neighbour GLIM (the family, wave F1): warmth and the visit-today flag are saved in word 43 ----
 global fm_warm: i64 = 0;
 global fm_vis: i64 = 0;
+// Words 43..46 as loaded, without the bits this build owns (bits 0-6 and 25 of word 43), written back so a later wave's data survives.
+global ext_raw: i64[4] = [0, 0, 0, 0];
 // The visit (not saved): fm_on is 1 while he is here and 2 on the way out; fm_job is the verb in progress (40 CHAT,
 // 41 SHARE SNACK, 42 SIT BY LAMP) with the cell Wick stands on for it; he stands a little aside from Wick.
 global fm_on: i64 = 0;
@@ -4080,7 +4083,7 @@ fn flush_save(force: bool) {
 // Slots 38..47, the extension block: all zero while every field is at its default (so a new home's words are the
 // version 1 words), else HX_MAGIC, the day it was written, rank and merit, the dream's night, the stars best and the game played last, the xp, the other games' bests (slot
 // 42), and a checksum.
-fn ext_used() -> bool { return (g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] | fm_warm | fm_vis) != 0; }
+fn ext_used() -> bool { return (g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] | fm_warm | fm_vis | ext_raw[0] | ext_raw[1] | ext_raw[2] | ext_raw[3]) != 0; }
 
 fn sum31(w: i64[], n: i64) -> i64 {
   let mut c: i64 = 0;
@@ -4096,7 +4099,8 @@ fn pack_ext(x: i64[]) {
   x[2] = (dr_last & 65535) + min_i64(dr_best, 1023) * 65536 + dr_lg * 67108864;
   x[4] = min_i64(dr_bg[1], 1023) + min_i64(dr_bg[2], 1023) * 1024 + min_i64(dr_bg[3], 1023) * 1048576;
   x[3] = min_i64(g_xp, 999999);
-  x[5] = fm_warm + fm_vis * 33554432;
+  for (let mut i: i64 = 0; i < 4; i += 1) { x[5 + i] = ext_raw[i]; }
+  x[5] += fm_warm + fm_vis * FM_BITS_VIS;
   x[9] = sum31(x, 9);
 }
 
@@ -4113,6 +4117,8 @@ fn load_ext(say: bool, fam_only: bool) {
     if (say) { trace("save: extras not readable, using defaults"); }
     return;
   }
+  ext_raw[0] = x[5] & ~(127 + FM_BITS_VIS);
+  for (let mut i: i64 = 1; i < 4; i += 1) { ext_raw[i] = x[5 + i]; }
   fm_warm = clamp_i64(x[5] & 127, 0, 100);
   fm_vis = (x[1] & 65535) == g_day ? (x[5] >> 25) & 1 : 0;
   if (fam_only) { return; }
@@ -4126,7 +4132,7 @@ fn load_ext(say: bool, fam_only: bool) {
 
 fn ext_zero() {
   g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm = 0; fm_vis = 0;
-  for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; }
+  for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; ext_raw[i] = 0; }
 }
 
 fn zero_save() {
