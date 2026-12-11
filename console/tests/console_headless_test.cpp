@@ -2750,7 +2750,8 @@ static std::vector<int> dr_order_of(const std::string& src) {
 }
 
 // A scripted round, as in the stars round of section 30: RIGHT from 262, A at 268 starts play, LEFT/RIGHT every 70 ticks from
-// 282, a 1-tick A every 45 from 292; then `dismiss` ticks after the round A closes the result card.
+// 282, a 1-tick A every 45 from 292; 55 ticks after the round ends a 1-tick A closes the result card. The fireflies round
+// flies a square and swings every 14 ticks instead.
 static std::string round_spec(int play_ticks, int game) {
     std::string spec = "30:64,31:0";
     int p = -1;
@@ -2773,6 +2774,9 @@ static void sec_dream_rotation(const std::string& src) {
     section(39, "HOMEFIRE dream rotation");
     const std::vector<int> order = dr_order_of(src);
     const int N = int(order.size());
+    const size_t nights_at = src.find("const DR_NIGHTS: i64 = ");
+    const int nights = nights_at == std::string::npos ? -1 : std::atoi(src.c_str() + nights_at + 23);
+    hcheck(nights == N, "DR_NIGHTS (" + std::to_string(nights) + ") equals the size of DR_ORDER (" + std::to_string(N) + ")");
     hcheck(N >= 1 && order[size_t(1) % size_t(N)] == 0 && order[size_t(7) % size_t(N)] == 0, "DR_ORDER is declared and puts the stars game on nights 1 and 7");
     if (N < 1) return;
     const std::string wave3 = fixture("homefire_wave3.ember");
@@ -2844,7 +2848,7 @@ static void sec_dream_rotation(const std::string& src) {
         std::vector<int64_t> after;
         const bool ok = fx_ticks(m, 1, end + 700, tag, [&](int t) {
             if (t == 267) { beads0 = gi("g_beads"); xp0 = gi("g_xp"); }
-            if (t == end) { ph = gi("dr_ph"); pts = gi("dr_pts"); count = gi("dr_sheep"); pay = gi("dr_pay"); xp = gi("dr_xp"); beads1 = gi("g_beads"); xp1 = gi("g_xp"); game = gi("dr_game"); }
+            if (t == end) { ph = gi("dr_ph"); pts = gi("dr_pts"); count = gi("dr_count"); pay = gi("dr_pay"); xp = gi("dr_xp"); beads1 = gi("g_beads"); xp1 = gi("g_xp"); game = gi("dr_game"); }
             if (t == end + 700) after = save_words();
         });
         hcheck(ok && game == g && ph == 4 && pts > 0, tag + ": the round ends at t" + std::to_string(end) + " on the result card with points: got game " + num(game) + " ph " + num(ph) + " pts " + num(pts));
@@ -2893,17 +2897,17 @@ static void sec_dream_rotation(const std::string& src) {
 
     // (g') the tenth catch: with every swing catching every firefly, each 10th catch pays 5 more.
     {
-        const std::string swing = "if (dr_hop == 12 && ff_lit(i) && abs_i64(st_x[i] / 16 - dr_x / 16 - 6) < 10 && abs_i64(st_y[i] / 16 - dr_y / 16 + 7) < 10) {";
+        const std::string swing = "if (dr_act == 12 && ff_lit(i) && abs_i64(st_x[i] / 16 - dr_x / 16 - 6) < 10 && abs_i64(st_y[i] / 16 - dr_y / 16 + 7) < 10) {";
         std::string every = src;
         const size_t at = every.find(swing);
         hcheck(at != std::string::npos, "the firefly catch test is the line the tenth-catch patch replaces");
         const int n = 2;
         if (at != std::string::npos && order[size_t(n) % size_t(N)] == 2) {
-            every.replace(at, swing.size(), "if (dr_hop == 12) {");
+            every.replace(at, swing.size(), "if (dr_act == 12) {");
             if (furn_boot(every, nightfix(n), "tenth catch")) {
                 const int end = 268 + 1200;
                 int64_t pts = -1, count = -1;
-                const bool ok = fx_ticks(mask_script(round_spec(1200, 2), end + 1), 1, end + 1, "tenth catch", [&](int t) { if (t == end) { pts = gi("dr_pts"); count = gi("dr_sheep"); } });
+                const bool ok = fx_ticks(mask_script(round_spec(1200, 2), end + 1), 1, end + 1, "tenth catch", [&](int t) { if (t == end) { pts = gi("dr_pts"); count = gi("dr_count"); } });
                 hcheck(ok && count >= 30 && pts == count + 5 * (count / 10), "tenth catch: every catch is 1 point and every 10th pays 5 more: got " + num(count) + " catches, " + num(pts) + " points");
             }
         }
@@ -3234,20 +3238,20 @@ static void sec_wave3(const std::string& src) {
                 if (t == 268) last268 = gi("dr_last");
                 if (t == 2067) { beads0 = gi("g_beads"); xp0 = gi("g_xp"); }
                 if (t == 2068) {
-                    ph2068 = gi("dr_ph"); pts2068 = gi("dr_pts"); sheep = gi("dr_sheep"); beads1 = gi("g_beads"); xp1 = gi("g_xp");
+                    ph2068 = gi("dr_ph"); pts2068 = gi("dr_pts"); sheep = gi("dr_count"); beads1 = gi("g_beads"); xp1 = gi("g_xp");
                     pay = gi("dr_pay"); dxp = gi("dr_xp"); best = gi("dr_best"); mood = gi("g_mood"); ev = gi("g_ev");
                 }
                 if (t == 2100) slot40 = save_words()[40];
                 if (t == 2123) ph2123 = gi("dr_ph");
                 if (t == 2171) { pan2171 = gi("g_panel"); at2171 = save_words(); }
                 if (t == 2700) at2700 = save_words();
-                if (t >= 2068 && t <= 2123 && gi("dr_hop") != 0) hop_in_air = true;
+                if (t >= 2068 && t <= 2123 && gi("dr_act") != 0) hop_in_air = true;
             });
-            hcheck(ok && !hop_in_air, "dream play: dr_hop is 0 on the result card (Wick does not hang in the air after a mid-hop end)");
+            hcheck(ok && !hop_in_air, "dream play: dr_act is 0 on the result card (Wick does not hang in the air after a mid-hop end)");
             hcheck(ok && ph237 == 2, "dream play: dr_ph == 2 at t237: got " + num(ph237));
             hcheck(ok && last267 == 0 && last268 == 7, "dream play: dr_last is 0 at t267 and 7 at t268 (A starts the play): got " + num(last267) + " " + num(last268));
             hcheck(ok && ph2068 == 4 && pts2068 > 0, "dream play: dr_ph == 4 at t2068 with dr_pts > 0: got " + num(ph2068) + " " + num(pts2068));
-            hcheck(ok && pts2068 == 20 && sheep == 2, "dream play: C1 values dr_pts 20 and dr_sheep 2: got " + num(pts2068) + " " + num(sheep));
+            hcheck(ok && pts2068 == 20 && sheep == 2, "dream play: C1 values dr_pts 20 and dr_count 2: got " + num(pts2068) + " " + num(sheep));
             const int64_t x2 = ev == 2 ? 2 : 1;
             const int64_t want_pay = pts2068 > 0 ? x2 * std::min<int64_t>(40, std::max<int64_t>(1, pts2068 * MOOD_PCT[mood & 3] / 200)) : 0;
             hcheck(ok && ev == 2 && pay == want_pay && pay == 20, "dream play: dr_pay == 2 * min(40, max(1, dr_pts * MOOD_PCT[g_mood] / 200)) == 20 on a STARFALL night: got " + num(pay) + " want " + num(want_pay));
