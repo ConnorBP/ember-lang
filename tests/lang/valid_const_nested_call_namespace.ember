@@ -1,0 +1,12 @@
+// expect: 42
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+namespace ns {
+    const A: i64 = 3;
+    const S: i64 = sq(sq(A) / 3);
+    const T: i64 = sq(sq(ns::A) % 5);
+    global G: i64 = sq(sq(A) as i64);
+}
+fn main() -> i64 {
+    if (ns::S != 9 || ns::T != 16 || ns::G != 81) { return 1; }
+    return 42;
+}
