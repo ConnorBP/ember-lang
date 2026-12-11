@@ -3538,7 +3538,7 @@ static void sec_family_visit(const std::string& src) {
     for (int i = 0; i < 6000 && d.ok && gi("fm_on") != 0; ++i) {
         d.idle(1);
         if (g_leave < 0 && gi("fm_on") == 2) g_leave = gi("g_min");
-        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("glim_cell") == 14 && gi("glim_step") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0x0c1f9b1fu, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
+        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("glim_cell") == 14 && gi("glim_step") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0xda31c6ceu, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
         if (gi("fm_on") == 0) left_at = d.t;
     }
     hcheck(d.ok && left_at > 0 && g_leave >= 0, "visit: GLIM left");
@@ -3546,7 +3546,7 @@ static void sec_family_visit(const std::string& src) {
     hcheck(d.ok && wait_at_door > 0 && left_at - wait_at_door >= 89 && left_at - wait_at_door <= 91 && last_toast() == 59, "visit: he waves for 90 ticks, then toast 59: waited " + num(left_at - wait_at_door));
     hcheck(d.ok && gi("glim_cell") == 14 && gi("fm_warm") == 12, "visit: he left from the door cell, the warmth is still 12");
     d.idle(10);
-    hcheck(d.ok && fnv_fb() == 0xc6989ad5u, "visit: the room after GLIM left: " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0x865d0164u, "visit: the room after GLIM left: " + hx(fnv_fb()));
 
     // Once a day: the row stays hidden for the rest of the day.
     for (int i = 0; i < 20 && d.ok; ++i) {
@@ -3597,6 +3597,146 @@ static void sec_family_visit(const std::string& src) {
             r.tap(16);
             r.idle(30);
             hcheck(r.ok && gi("w_state") != 4 && gi("fm_on") == 1 && last_toast() == 58, "visit: WORK during a visit is refused with toast 58: state " + num(gi("w_state")) + " toast " + num(last_toast()));
+        }
+    }
+
+    // Warmth 100 reads CLOSE FRIEND like 99: nobody is a sweetheart before GO STEADY exists.
+    {
+        uint32_t panel_hash[2] = {0, 0};
+        const int64_t warmths[2] = {99, 100};
+        for (int n = 0; n < 2; ++n) {
+            if (!furn_boot(src, with_family(cot, warmths[n]), "stage word")) continue;
+            Driver r;
+            r.tag = "stage word";
+            r.idle(30); r.tap(64);
+            r.tap(2); r.tap(2); r.tap(16);
+            r.tap(4); r.tap(16);
+            for (int i = 0; i < 900 && r.ok; ++i) {
+                if (gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1) break;
+                r.idle(1);
+            }
+            const int64_t c = gi("glim_cell");
+            for (int i = 0; i < 20 && r.ok; ++i) {
+                if (gi("g_cx") < c % 10 - 1) r.tap(2); else if (gi("g_cx") > c % 10 - 1) r.tap(1);
+                else if (gi("g_cy") < c / 10 - 1) r.tap(8); else if (gi("g_cy") > c / 10 - 1) r.tap(4);
+                else break;
+            }
+            r.tap(16);
+            if (r.ok && gi("g_panel") == 1 && gi("menu_obj") == -2) panel_hash[n] = fnv_fb();
+        }
+        hcheck(panel_hash[0] != 0 && panel_hash[0] == panel_hash[1], "visit: GLIM's panel at warmth 100 is the one at 99 (CLOSE FRIEND, no SWEETHEART): " + hx(panel_hash[0]) + " " + hx(panel_hash[1]));
+    }
+
+    // The critical override covers GLIM's verbs: a starving Wick is not pulled away from his meal, and a second A forces the verb.
+    {
+        std::vector<int64_t> w = cot;
+        w[5] = (w[5] & ~int64_t(1023)) | 100;   // FUEL 1000
+        if (furn_boot(src, with_checksum(w), "crit")) {
+            Driver r;
+            r.tag = "crit";
+            r.idle(30); r.tap(64);
+            r.tap(2); r.tap(2); r.tap(16);
+            r.tap(4); r.tap(16);
+            bool at_rest = false;
+            for (int i = 0; i < 900 && r.ok && !at_rest; ++i) {
+                at_rest = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_on") == 1 && ga("need", 0) < 1500;
+                if (!at_rest) r.idle(1);
+            }
+            hcheck(r.ok && at_rest, "visit: a starving Wick (FUEL " + num(ga("need", 0)) + ") with GLIM settled in the room");
+            if (r.ok && at_rest) {
+                const int64_t c = gi("glim_cell");
+                for (int i = 0; i < 20 && r.ok; ++i) {
+                    if (gi("g_cx") < c % 10 - 1) r.tap(2); else if (gi("g_cx") > c % 10 - 1) r.tap(1);
+                    else if (gi("g_cy") < c / 10 - 1) r.tap(8); else if (gi("g_cy") > c / 10 - 1) r.tap(4);
+                    else break;
+                }
+                r.tap(16);
+                hcheck(r.ok && gi("g_panel") == 1 && gi("menu_obj") == -2, "visit: A on GLIM opens his panel while Wick is starving");
+                r.tap(16);
+                hcheck(r.ok && gi("g_panel") == 1 && gi("crit_row") == 0 && gi("fm_job") == 0, "visit: CHAT is refused while FUEL is critical (the panel stays, crit_row 0): got " + num(gi("g_panel")) + " " + num(gi("crit_row")));
+                r.tap(16);
+                hcheck(r.ok && gi("g_panel") == 0 && gi("fm_job") == 40, "visit: a second A forces CHAT: got " + num(gi("g_panel")) + " " + num(gi("fm_job")));
+            }
+        }
+    }
+
+    // After a verb on the door tile GLIM walks off it, so A on the door opens the door menu rather than hiding behind him.
+    {
+        if (furn_boot(src, cot, "door parking")) {
+            Driver r;
+            r.tag = "door parking";
+            r.idle(30); r.tap(64);
+            r.tap(2); r.tap(2); r.tap(16);
+            r.tap(4); r.tap(16);
+            bool at_rest = false;
+            for (int i = 0; i < 900 && r.ok && !at_rest; ++i) {
+                at_rest = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1;
+                if (!at_rest) r.idle(1);
+            }
+            const int64_t c = gi("glim_cell");
+            for (int i = 0; i < 20 && r.ok && at_rest; ++i) {
+                if (gi("g_cx") < c % 10 - 1) r.tap(2); else if (gi("g_cx") > c % 10 - 1) r.tap(1);
+                else if (gi("g_cy") < c / 10 - 1) r.tap(8); else if (gi("g_cy") > c / 10 - 1) r.tap(4);
+                else break;
+            }
+            r.tap(16);
+            r.tap(8); r.tap(8);
+            r.tap(16);
+            bool joined_lamp = false;
+            for (int i = 0; i < 1200 && r.ok && !joined_lamp; ++i) { joined_lamp = gi("glim_job_ticks") > 0; if (!joined_lamp) r.idle(1); }
+            hcheck(r.ok && joined_lamp && gi("fm_job") == 42, "visit: SIT BY LAMP starts for the door parking check");
+            const int64_t job_cell = gi("glim_job_cell");
+            for (int i = 0; i < 1600 && r.ok && gi("fm_job") != 0; ++i) r.idle(1);
+            int parked = 0;
+            for (int i = 0; i < 60 && r.ok; ++i) { r.idle(1); if (gi("glim_cell") == 14 && gi("glim_step") == 0) ++parked; }
+            hcheck(r.ok && parked <= 2, "visit: after SIT BY LAMP (job cell " + num(job_cell) + ") GLIM leaves the door tile at once: parked " + num(parked) + " of 60 ticks");
+        }
+    }
+
+    // Furniture set down on GLIM's tile moves him to the nearest free tile.
+    {
+        if (furn_boot(src, cot, "design over glim")) {
+            Driver r;
+            r.tag = "design over glim";
+            r.idle(30); r.tap(64);
+            r.tap(2); r.tap(2); r.tap(16);
+            r.tap(4); r.tap(16);
+            bool at_rest = false;
+            for (int i = 0; i < 900 && r.ok && !at_rest; ++i) {
+                at_rest = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1;
+                if (!at_rest) r.idle(1);
+            }
+            int64_t item = -1;
+            for (int64_t i = 0; i < gi("ob_n"); ++i) {
+                const int64_t k = ga("ob_k", int(i));
+                const bool one = k == 1 || k == 3 || k == 5 || k == 8 || k == 10 || k == 11 || k == 12 || k == 16 || k == 17 || k == 20;
+                if (one && ga("ob_y", int(i)) + 1 + (ga("ob_x", int(i)) + 1) * 10 != gi("glim_cell") && i != gi("w_obj")) { item = i; break; }
+            }
+            hcheck(r.ok && at_rest && item >= 0, "visit: a one-tile item to move onto GLIM");
+            if (r.ok && at_rest && item >= 0) {
+                const int64_t gc = gi("glim_cell");
+                auto cursor_to = [&](int64_t x, int64_t y) {
+                    for (int i = 0; i < 30 && r.ok; ++i) {
+                        if (gi("g_cx") < x) r.tap(2); else if (gi("g_cx") > x) r.tap(1);
+                        else if (gi("g_cy") < y) r.tap(8); else if (gi("g_cy") > y) r.tap(4);
+                        else break;
+                    }
+                };
+                r.tap(128);
+                cursor_to(ga("ob_x", int(item)), ga("ob_y", int(item)));
+                r.tap(16);
+                cursor_to(gc % 10 - 1, gc / 10 - 1);
+                r.tap(16);
+                const bool placed = r.ok && gi("g_hold_k") < 0;
+                hcheck(placed, "visit: the item is set down on GLIM's tile");
+                const int64_t moved_to = gi("glim_cell");
+                hcheck(r.ok && placed && moved_to != gc && gi("glim_goal") == moved_to && gi("glim_step") == 0,
+                       "visit: GLIM steps off the covered tile " + num(gc) + " to " + num(moved_to));
+                r.tap(128);
+                bool onto_item = false;
+                for (int i = 0; i < 250 && r.ok; ++i) { r.idle(1); onto_item = onto_item || gi("glim_cell") == gc || (gi("glim_step") > 0 && gi("glim_next") == gc); }
+                hcheck(r.ok && gi("fm_on") != 0 && !onto_item, "visit: and he never walks onto the furniture");
+            }
         }
     }
 
@@ -3724,6 +3864,23 @@ static void sec_family_saves(const std::string& src) {
             hcheck(after[43] == 0 && after[44] == 0 && after[45] == 0 && after[46] == 0, "saves: rollback: the wave 4 cart's autosave writes 43..46 = 0 (the family is lost): got " + words_str(after, 43, 47));
             hcheck(after[38] == fam[38] && after[39] > 0 && after[40] != 0 && after[47] == ext_sum31(after) && gi("g_rank") == 2, "saves: rollback: its own block fields survive (rank 2) with a valid slot 47");
             if (furn_boot(src, after, "after rollback")) hcheck(gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_rank") == 2, "saves: the family cart then loads that save with no family and rank 2");
+        }
+    }
+
+    // (f) Rollback of a home whose block holds only the family: wave 4 writes no block at all, so 38..47 are all 0 and the rest is what it writes for the same save with no family.
+    {
+        const std::vector<int64_t> fam = with_family(cot, 40 + (int64_t(1) << 25));
+        std::vector<int64_t> after;
+        if (family_save_after(wave4, fam, "rollback family only", &after, 900)) {
+            bool block_zero = true;
+            for (int i = 38; i <= 47; ++i) block_zero = block_zero && after[size_t(i)] == 0;
+            hcheck(block_zero, "saves: rollback of a family-only block: the wave 4 cart writes 38..47 = 0: got " + words_str(after, 38, 48));
+            std::vector<int64_t> plain;
+            const bool have_plain = family_save_after(wave4, cot, "rollback without the family", &plain, 900);
+            std::string diff;
+            for (int i = 0; i < 64; ++i) if ((i < 38 || i > 47) && have_plain && after[size_t(i)] != plain[size_t(i)]) diff += " " + std::to_string(i);
+            hcheck(have_plain && diff.empty(), "saves: rollback of a family-only block: slots 0..37 and 48..63 equal those of the same save with no family:" + diff);
+            if (furn_boot(src, after, "after family-only rollback")) hcheck(gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_day") == 4, "saves: the family cart then loads that save with fm_warm 0 and the day kept");
         }
     }
 }

@@ -2203,6 +2203,11 @@ fn fixer_exists(n: i64) -> bool {
 fn order_blocked(obj: i64, v: i64) -> bool {
   let c: i64 = crit_need();
   if (c < 0) { return false; }
+  if (v >= V_CHAT) {
+    if (v == V_SHARE && c == 0) { return false; }
+    bfs(w_tx, w_ty);
+    return fixer_exists(c);
+  }
   let k: i64 = obj >= 0 ? ob_k[obj] : -1;
   if (serves_need(k, v, c)) { return false; }
   bfs(w_tx, w_ty);
@@ -3131,19 +3136,33 @@ fn remove_wall(i: i64) {
   wall_n -= 1;
 }
 
-// If a placed item covers Wick he hops to the nearest tile the entry can reach.
-fn hop_wick() {
-  if ((occ[cell(w_tx, w_ty)] as i64) == 0) { return; }
+// The tile nearest (tx, ty) that the entry can reach.
+fn nearest_reachable(tx: i64, ty: i64) -> i64 {
   bfs(g_n - 2, 0);
   let mut best: i64 = cell(g_n - 2, 0);
   let mut bd: i64 = 9999;
   for (let mut y: i64 = 0; y < g_n; y += 1) {
     for (let mut x: i64 = 0; x < g_n; x += 1) {
-      let dd: i64 = abs_i64(x - w_tx) + abs_i64(y - w_ty);
+      let dd: i64 = abs_i64(x - tx) + abs_i64(y - ty);
       if ((dist[cell(x, y)] as i64) < 255 && dd < bd) { bd = dd; best = cell(x, y); }
     }
   }
+  return best;
+}
+
+// If a placed item covers Wick he hops to the nearest tile the entry can reach.
+fn hop_wick() {
+  if ((occ[cell(w_tx, w_ty)] as i64) == 0) { return; }
+  let best: i64 = nearest_reachable(w_tx, w_ty);
   w_tx = best % GW - 1; w_ty = best / GW - 1; w_nx = w_tx; w_ny = w_ty;
+}
+
+// The same for GLIM during a visit; a verb whose tile is now covered is dropped.
+fn hop_glim() {
+  if (walk[glim_job_cell] == 0) { fm_job = 0; glim_job_ticks = 0; }
+  if (walk[glim_cell] != 0 && (glim_step == 0 || walk[glim_next] != 0)) { return; }
+  glim_cell = nearest_reachable(fam_x(), fam_y());
+  glim_next = glim_cell; glim_goal = fm_on == 2 ? door_cell() : glim_cell; glim_step = 0;
 }
 
 // Is any tile still ahead on Wick's path covered now?
@@ -3173,6 +3192,7 @@ fn replan_wick(ed: i64, sold: i64) {
     end_action();
   }
   hop_wick();
+  if (fm_on != 0) { hop_glim(); }
 }
 
 fn commit_layout(ed: i64, sold: i64) {
@@ -3694,8 +3714,13 @@ fn on_wick() -> bool {
   return g_cx == w_tx && g_cy == w_ty;
 }
 
+fn glim_hint() -> bool {
+  if (fm_on == 1 && on_glim() && !at_door()) { text("GLIM  A:VISIT"); return true; }
+  return false;
+}
+
 fn hint_name(shadow: bool) {
-  if (fm_on == 1 && on_glim() && !at_door()) { text("GLIM  A:VISIT"); return; }
+  if (fm_on != 0) { if (glim_hint()) { return; } }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (on_wick() && (g_coal != 0 || !at_door())) { text("WICK  "); if (g_coal != 0) { text("A:RELIGHT"); } else { text(w_state != 3 ? "A:CHEER" : (dream_ready() ? "A:DREAM" : "ASLEEP")); } return; }
   if (o >= 0) { item_name(ob_k[o]); if (K_MENU[ob_k[o]] != 0) { text("  A:USE"); } return; }
@@ -3909,7 +3934,7 @@ fn menu_input() {
   if (btnp(BTN_A)) {
     let v: i64 = menu_v[menu_sel];
     let forced: bool = crit_row == menu_sel && g_tick - crit_t <= 60;
-    let free: bool = v == V_LETTER || v == V_SELL || v == V_LIGHT || v >= V_CHAT;
+    let free: bool = v == V_LETTER || v == V_SELL || v == V_LIGHT || v == V_INVITE;
     if (!forced && !free && order_blocked(menu_obj, v)) { refuse_order(menu_sel); return; }
     g_panel = 0;
     order_verb(menu_obj, v);
@@ -3952,7 +3977,7 @@ fn tick_live() {
   else if (g_panel == 7) { confirm_input(); }
   else if (g_panel == 8) { help_input(); }
   else if (g_panel == 10) { tick_dream(); }
-  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (fm_on != 0 && (g_panel == 0 || menu_obj != MENU_GLIM)) { fam_tick(); } }
+  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (fm_on != 0) { fam_tick(); } }
   if (g_panel == 0) { clock_tick(); tut_tick(); }
   if (g_panel == 0 || g_panel == 1) { pt_tick(); }
   toast_tick();
@@ -5494,12 +5519,11 @@ fn fam_y() -> i64 { return glim_cell / GW - 1; }
 fn on_glim() -> bool { return cell(g_cx, g_cy) == glim_cell || (glim_step > 0 && cell(g_cx, g_cy) == glim_next); }
 
 fn fam_stage() -> i64 {
-  switch (fm_warm / 25) {
+  switch (min_i64(fm_warm, 99) / 25) {
     case 0: return text("NEIGHBOUR");
     case 1: return text("FRIEND");
     case 2: return text("GOOD FRIEND");
-    case 3: return text("CLOSE FRIEND");
-    default: return text("SWEETHEART");
+    default: return text("CLOSE FRIEND");
   }
   return 0;
 }
@@ -5521,7 +5545,7 @@ fn fam_invite() {
 
 fn fam_leave() {
   fm_on = 2; fm_job = 0; glim_job_ticks = 0; glim_goal = door_cell(); fm_wait = 90;
-  if (need[4] >= FM_COZY_AT) { fam_warm_up(2); }
+  if (need[4] >= FM_COZY_AT && fm_gain < FM_CAP) { fam_warm_up(2); }
 }
 
 // Adds warmth, at most FM_CAP of the visit's allowance and 100 in all; false (with a toast) when the visit's allowance is spent.
@@ -5585,6 +5609,7 @@ fn fam_step() {
 }
 
 fn fam_tick() {
+  if (g_panel == 1 && menu_obj == MENU_GLIM) { return; }
   if (fm_job != 0) { w_idle = 0; }
   if (glim_step > 0) {
     glim_step += 1;
@@ -5595,6 +5620,7 @@ fn fam_tick() {
   if (fm_on == 2) { fm_wait -= 1; if (fm_wait <= 0) { fm_on = 0; toast(59, FOG, 0); } return; }
   if (glim_job_ticks > 0) { glim_job_ticks -= 1; if (glim_job_ticks == 0) { fm_job = 0; } return; }
   if (fm_job != 0) { fam_join(); return; }
+  if (glim_cell == door_cell()) { fm_wait = min_i64(fm_wait, 1); }
   fm_wait -= 1;
   if (fm_wait > 0) { return; }
   fm_wait = 150 + rnd(150);
