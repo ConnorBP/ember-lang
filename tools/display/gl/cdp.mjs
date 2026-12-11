@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const HS = process.env.HS;
-// extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio
+// extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio, or
+// ['--autoplay-policy=user-gesture-required'] (it comes last, so it wins) for a page that must wait for a click before it can make sound
 export async function launch(dir, port, extra = []) {
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-  const p = spawn(HS, [...extra, '--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
-    '--autoplay-policy=no-user-gesture-required', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
+    '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let ver = null;
   for (let i = 0; i < 100 && !ver; i++) {
     await new Promise((r) => setTimeout(r, 100));
@@ -35,6 +36,6 @@ export async function launch(dir, port, extra = []) {
   const shot = async (file, clip) => { const r = await send('Page.captureScreenshot', clip ? { format: 'png', clip: { ...clip, scale: 1 } } : { format: 'png' }); fs.writeFileSync(file, Buffer.from(r.result.data, 'base64')); };
   const logs = () => events.filter((e) => e.method === 'Runtime.consoleAPICalled' || e.method === 'Runtime.exceptionThrown').map((e) => e.method === 'Runtime.exceptionThrown' ? 'EXC ' + JSON.stringify(e.params.exceptionDetails).slice(0, 300) : e.params.type + ' ' + e.params.args.map((a) => a.value).join(' '));
   const close = () => { try { ws.close(); } catch (e) {} p.kill('SIGTERM'); };
-  return { send, ev, nav, key, shot, logs, close };
+  return { send, ev, nav, key, shot, logs, close, events };
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
