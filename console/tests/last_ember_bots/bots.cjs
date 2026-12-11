@@ -19,12 +19,14 @@ function makeNaive(opt = {}) {
   const KINDLE_AT = opt.kindleAt ?? 22;
   const DUCK_AT = opt.duckAt ?? 40;
   const DROP_AT = opt.dropAt ?? 0;
+  const SCALE_BY_SPEED = !!opt.scaleBySpeed;
   let holdLeft = 0;
   return {
     name: 'naive',
     act(s, ext) {
       let held = false, down = false;
       const prevHeld = !!s._prevHeld;
+      const reach = (px) => (SCALE_BY_SPEED ? Math.round(px * s.speed / 768) : px);
       const top = Mo.div(s.py, FP) - Mo.flameH(s.heat) + 2, bot = Mo.div(s.py, FP);
       if (s.ground) {
         let groundNear = false, kindleNear = false, dropOver = false, urgent = false;
@@ -34,8 +36,8 @@ function makeNaive(opt = {}) {
           const ahead = b[0] - PX1;
           if (b[2] <= PX0) continue;
           const low = b[3] > GY - 14;
-          if (isDamage(h.kind) && low && ahead <= JUMP_AT) { groundNear = true; if (ahead <= 2) urgent = true; }
-          if (h.kind === K_KINDLE && ahead <= KINDLE_AT && ahead >= 0) kindleNear = true;
+          if (isDamage(h.kind) && low && ahead <= reach(JUMP_AT)) { groundNear = true; if (ahead <= 2) urgent = true; }
+          if (h.kind === K_KINDLE && ahead <= reach(KINDLE_AT) && ahead >= 0) kindleNear = true;
           if (DROP_AT > 0 && h.kind === K_DROP && !low && ahead <= DROP_AT) dropOver = true;
         }
         if ((groundNear || kindleNear) && (!dropOver || urgent) && !prevHeld) { held = true; holdLeft = HOLD - 1; }
@@ -45,7 +47,7 @@ function makeNaive(opt = {}) {
           if (!isDamage(h.kind)) continue;
           const b = Mo.hazBox(h, ext);
           const ahead = b[0] - PX1;
-          if (b[2] <= PX0 || ahead > DUCK_AT) continue;
+          if (b[2] <= PX0 || ahead > reach(DUCK_AT)) continue;
           if (b[3] < GY - 14 && b[1] < bot + 4 && b[3] > top - 4) { down = true; held = false; holdLeft = 0; }
         }
       }
