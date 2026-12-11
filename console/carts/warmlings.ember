@@ -61,7 +61,7 @@ const PTS_GROW: i64 = 30;
 const PTS_TRICK: i64 = 150;
 const PTS_WAKE: i64 = 200;
 const PTS_SOOT: i64 = 20;
-const PTS_HUG: i64 = 100;
+const PTS_HUG: i64 = 400;
 const HEART_AT: i64[5] = [10, 60, 160, 320, 600];
 const HP_TRICK: i64 = 10;
 const HP_GROW: i64 = 1;
@@ -136,11 +136,11 @@ const S_WICK: i64 = 52;
 const PENTA: i64[8] = [523, 587, 659, 784, 880, 1047, 1175, 1319];
 
 // ---- house tables: street 1, Coal Cellar Row (a goal is kind * 100000 + target) ----
-const LV_MOVES: i64[10] = [18, 19, 21, 19, 18, 17, 20, 20, 17, 21];
-const LV_GOAL_A: i64[10] = [102200, 102800, 200006, 400001, 300004, 200008, 103500, 200008, 300005, 500001];
-const LV_GOAL_B: i64[10] = [0, 0, 0, 102000, 102500, 0, 300003, 400001, 103500, 103800];
-const LV_GLINT2: i64[10] = [3200, 4000, 4500, 3300, 3800, 4000, 4200, 3800, 4200, 4700];
-const LV_GLINT3: i64[10] = [4300, 5600, 6200, 4500, 5500, 6400, 5400, 6500, 5500, 6000];
+const LV_MOVES: i64[10] = [18, 18, 12, 15, 15, 14, 17, 16, 17, 17];
+const LV_GOAL_A: i64[10] = [102200, 102800, 200005, 400001, 300004, 200008, 103500, 200010, 300006, 500001];
+const LV_GOAL_B: i64[10] = [0, 0, 0, 102600, 102500, 0, 300003, 400001, 103500, 104800];
+const LV_LEFT2: i64[10] = [10, 9, 7, 7, 7, 7, 8, 7, 7, 7];
+const LV_LEFT3: i64[10] = [14, 13, 9, 10, 11, 10, 11, 10, 10, 11];
 const LV_HOSTS: i64[10] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 const LV_SOOT1: i64[10] = [0, 0, 2359808, 0, 0, 2371584, 0, 37749792, 0, 0];
 const LV_SOOT2: i64[10] = [0, 0, 0, 0, 0, 8192, 0, 67108896, 0, 0];
@@ -1037,9 +1037,9 @@ fn goal_left(i: i64) -> i64 {
 
 fn goals_met() -> bool { return goal_left(0) == 0 && goal_left(1) == 0; }
 
-fn glints_for(score: i64) -> i64 {
-    if (score >= LV_GLINT3[g_house]) { return 3; }
-    if (score >= LV_GLINT2[g_house]) { return 2; }
+fn glints_for(moves_left: i64) -> i64 {
+    if (moves_left >= LV_LEFT3[g_house]) { return 3; }
+    if (moves_left >= LV_LEFT2[g_house]) { return 2; }
     return 1;
 }
 
@@ -1688,7 +1688,7 @@ fn begin_results() {
         g_score += g_r_pts;
         for (let mut i: i64 = 0; i < g_r_hugs; i += 1) { give_hp(host_at(i % host_count()), HP_HUG); }
         g_r_btn += g_r_hugs;
-        g_r_glints = glints_for(g_score);
+        g_r_glints = glints_for(g_moves);
         gl[g_house] = max_i64(gl[g_house], g_r_glints);
         g_r_star = pick_star();
         if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
@@ -2079,7 +2079,7 @@ fn draw_beat_summary() {
 fn draw_beat_cuddle() {
     center_text("CUDDLE TIME", 34, GLOW, EMBER);
     color(FROST); cursor(30, 52); text("MOVES LEFT "); num(g_r_hugs);
-    color(AMBER); cursor(30, 64); text("+"); num(min_i64(g_r_pts, g_r_t * 100)); text(" POINTS");
+    color(AMBER); cursor(30, 64); text("+"); num(min_i64(g_r_pts, g_r_t * 200)); text(" POINTS");
     for (let mut i: i64 = 0; i < min_i64(g_r_hugs, g_r_t / 4); i += 1) {
         spr(S_ICON_HEART, 20 + (i % 15) * 8, 86 - (i / 15) * 10 - ((g_r_t + i * 3) % 12 < 6 ? 2 : 0), 0);
     }
@@ -2093,8 +2093,8 @@ fn draw_beat_glints() {
         if (i < shown) { spr(S_ICON_GLINT, 46 + i * 24, 60, 4); }
         else { color(SLATE); rectb(46 + i * 24, 60, 14, 14); }
     }
-    color(FROST); cursor(30, 96); text("SCORE "); num(g_score);
-    color(MIST); cursor(30, 108); text("2 GLINTS "); num(LV_GLINT2[g_house]); text("  3 GLINTS "); num(LV_GLINT3[g_house]);
+    color(FROST); cursor(30, 96); text("MOVES LEFT "); num(g_r_hugs);
+    color(MIST); cursor(30, 108); text("2 GLINTS AT "); num(LV_LEFT2[g_house]); text("  3 GLINTS AT "); num(LV_LEFT3[g_house]);
 }
 
 fn draw_beat_star() {
