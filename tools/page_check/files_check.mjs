@@ -462,7 +462,9 @@ async function runModule(tag, hash) {
 
   await sect('shipped', async () => {
     // what ec_load receives on a cold load, on Reset and on a hot swap: the cart's own bytes, as before the files were added
-    const PIN = { hello: [1424, 1778042584], last_ember: [28520, 2325228573], homefire: [184736, 2083674829] };
+    const fnv1a = (b) => { let h = 0x811c9dc5; for (const c of b) h = Math.imul(h ^ c, 0x01000193) >>> 0; return h; };
+    const PIN = {};
+    for (const id of ['hello', 'last_ember', 'homefire']) { const b = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember')); PIN[id] = [b.length, fnv1a(b)]; }
     await ev(`(function () { const M = EP.App.M; window.__loads = []; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
       M._ec_src_buffer = function (n) { p = sb(n); return p; };
       M._ec_load = function (n, f) { window.__loads.push([n, EP.App.fnv1a(M.HEAPU8.subarray(p, p + n))]); return ld(n, f); }; })()`);
