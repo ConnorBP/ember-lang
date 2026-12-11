@@ -226,4 +226,11 @@ include the regenerated file in the same change: `tools/check_console_web.sh` ru
 (re-read that page and update the table at the top of `tools/embed_console_docs.cjs`), or a guide line would fail
 a static gate of `tools/check_console_web.sh` (reword that line), or the output is over its size budget.
 
+**Docs panel interface.** The panel is built by the lazy `ide_docs_ui.js` from `ide_docs_data.js` (and `ide_md.js`) the first
+time it opens: Start, Reference, Guide and Keys tabs, search (`/`), coloured code, cards on terms (hover, or tap on touch),
+Insert and Copy on examples, and F12 in the editor opens the entry for the word at the caret. Its pure parts are tested by
+`console/tests/docs_ui_test.cjs` and the panel itself by `tools/page_check/docs_check.mjs` (see the top of that file for how
+to run it). The look is the `.dx[data-look=handbook]` block of `console.css`. Guide pages are listed in sections in the table
+at the top of `tools/embed_console_docs.cjs`; a page not named there stops the tool.
+
 `dev/mock_console.js` is for development only; the GitHub Pages workflow does not publish it.

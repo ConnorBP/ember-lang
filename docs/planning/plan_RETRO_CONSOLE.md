@@ -2097,6 +2097,32 @@ For script authors, accurate to this spec (copy tables from section 2, do not pa
 
 Add one line to `docs/guide/00-index.md` linking `40-console/00-ember-pocket.md`.
 
+#### 4.C.5b The Docs panel interface (`web/console/ide_docs_ui.js`)
+
+The Docs panel is a handbook with four tabs, built on first open (nothing is loaded or built before):
+
+- **Start**: the shape of a cart and a first cart, with Insert.
+- **Reference**: every native in groups (Screen, Sprites, Depth, Text, Input, Sound, Other, Math) with its signature,
+  a short description from the editor's own tables and the long text from the guide; Buttons and Palette widgets.
+- **Guide**: all pages of `docs/guide/` in sections (the section "Ember outside the console" starts folded), with
+  page titles, a rail of the open page's sections that follows the scroll, breadcrumbs, previous and next.
+- **Keys**: the editor's keys as keycaps, one row per key.
+
+Shared parts: a search over natives, guide text and keys (`/` focuses it; Up, Down, Enter and Esc work); code is
+coloured with the editor's own lexer, with sprite swatches and hex chips; terms in code and inline code
+(natives, keywords, annotations) show a card on hover (a tap on touch) with Insert and "Open in guide";
+quotes led by NOTE, WARNING, TIP, STALENESS or CORRECTED become labelled callouts; examples that run in a cart
+get Insert (through the editor, so Undo takes it back; on a phone it closes Docs onto the code) and every example gets
+Copy; F12 in the editor opens a native in Reference or a keyword in its guide section; the last tab and page are
+remembered. On a phone the tab row sticks to the top of the sheet, the rail is a row of chips (Pages opens the
+list), the search field is 16 px, targets are 44 px and the card sits above the bottom bar.
+
+The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs`;
+`tools/page_check/docs_check.mjs` drives the real panel on both modules, at 1280x900 and 390x844. The look is one
+block of `console.css` scoped by `data-look`, so another look can replace it. Document text still reaches the DOM only
+through `createTextNode`/`textContent` (`ide_md.js` keeps the one escaped lexer sink). Left for later: an F12 chip in
+the editor card, docking Docs beside the code, a quick-start page, one verified example per native, "Try in cart".
+
 #### 4.C.6 Done when (C)
 
 **Pre-publish (on the `$C_WORK` copies; all green before any publish of 4.C.4):**
