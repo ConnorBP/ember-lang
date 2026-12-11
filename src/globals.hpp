@@ -9,7 +9,9 @@
 // Non-const initializers (global g = some_fn(); or g = other_global;) are NOT
 // evaluable at load (the JIT'd fns don't exist yet, and other globals' values
 // aren't known) — those stay zero-initialized (the host or @entry seeds them,
-// same as before). Only what try_eval_const_* folds is baked here.
+// same as before). Only what try_eval_const_* folds is baked here. Sema has
+// already replaced every initializer that names a const (and every other
+// foldable one) with a literal, and rejects a const that cannot fold.
 //
 // Chunk c3: aggregate globals (struct / fixed-array / slice) are folded here
 // too. A struct global's StructLit initializer is const-folded field-by-field
