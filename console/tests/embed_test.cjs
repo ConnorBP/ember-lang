@@ -150,11 +150,10 @@ test('shell layout: the code view puts the handheld beside the editor when wide,
 });
 test('shell layout: the code view falls back to the bare screen when the handheld leaves no editor', () => {
   for (const [w, h] of [[400, 560], [600, 300], [330, 300], [320, 240], [300, 400]]) {
-    const p = at2(w, h);
+    const p = Embed.plan('code', w, h, 1, true);
     eq(p.shell, false, w + 'x' + h);
     eq(p, Embed.plan('code', w, h, 1), w + 'x' + h + ' is the bare plan');
   }
-  function at2(w, h) { return Embed.plan('code', w, h, 1, true); }
 });
 test('shell layout: the editor beside or below the handheld keeps its size', () => {
   const sizes = [[1280, 720], [1000, 600], [900, 700], [800, 1000], [700, 520], [1920, 1080], [760, 480], [640, 700]];

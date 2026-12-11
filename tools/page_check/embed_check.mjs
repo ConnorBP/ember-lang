@@ -10,8 +10,8 @@
 // localStorage (seeded beforehand with prefs and a draft that the page would otherwise use), even after typing in the editor.
 // With shell=1 the whole handheld is checked too: its size and place, the stripe, brand and controls, the d-pad and the A, B, START and
 // SELECT buttons pressing the console's input bits with a mouse and a touch, and the sound and link pills clear of the buttons.
-// The 'sound' section frames the page from another origin (a second server, PORT+1) in a sandboxed iframe, in a browser that lets
-// sound start only after a click, and reads the page through CDP: sound is on after the first click and off with muted=1.
+// The 'sound' section frames the page from another origin (a second server on PORT+1: another origin, though the same site) in a
+// sandboxed iframe, in a browser that lets sound start only after a click, and reads the page through CDP: sound is on after the first click and off with muted=1.
 // Never the user's browser, never ports 8765-8768.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -226,6 +226,8 @@ async function soundSection(first, second) {
       const before = await state();
       check(before.top === 'blocked' && before.origin === ORIGIN, 'sound ' + label + ': the frame really is another origin than its parent (' + before.top + ')');
       check(before.audio !== 'running', 'sound ' + label + ': nothing is running before a click (audio ' + before.audio + ')');
+      const probe = await inside("(function () { const c = new AudioContext(); const s = c.state; c.close(); return s; })()");
+      check(probe === 'suspended', 'sound ' + label + ': the browser really holds sound back until a click (a new audio context is ' + probe + ')');
       check(before.muted === muted && before.text === (muted ? 'Muted' : 'Sound'), 'sound ' + label + ': before the click it is ' + (muted ? 'muted' : 'on') + ' (' + before.text + ')');
       const spot = await inside("JSON.stringify((function () { const e = document.getElementById('shell'), r = e.getBoundingClientRect(); return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.3 }; })())");
       const p = JSON.parse(spot);
@@ -244,6 +246,23 @@ async function soundSection(first, second) {
         const on = await state();
         check(on.muted === false && on.text === 'Sound' && on.keys.length === 0, 'sound ' + label + ': the sound button turns it back on (' + on.text + ')');
       }
+    }
+    await g2.nav('http://127.0.0.1:' + parentPort + '/__parent?src=' + encodeURIComponent(PAGE + '?embed=1&shell=1&cart=' + second));
+    {
+      const frameId = (await g2.send('Page.getFrameTree')).result.frameTree.childFrames[0].frame.id;
+      const context = () => { const c = g2.events.filter((e) => e.method === 'Runtime.executionContextCreated' && e.params.context.auxData && e.params.context.auxData.frameId === frameId && e.params.context.auxData.isDefault); return c.length ? c[c.length - 1].params.context.id : null; };
+      const inside = async (expr) => { const r = await g2.send('Runtime.evaluate', { expression: expr, contextId: context(), returnByValue: true }); return r.result && r.result.result ? r.result.result.value : undefined; };
+      const state = async () => JSON.parse(await inside("JSON.stringify({ audio: EP.App.state.audio, muted: EP.App.state.muted, text: document.getElementById('btnSound').textContent, keys: Object.keys(localStorage).length })"));
+      let up = false;
+      for (let t = 0; t < 90000 && !up; t += 100) { up = context() !== null && (await inside('!!(window.EP && EP.App && EP.App.state.loaded)')) === true; if (!up) await sleep(100); }
+      check(up, 'sound pill: the handheld loads in the cross-origin frame');
+      await sleep(400);
+      const spot = JSON.parse(await inside("JSON.stringify((function () { const r = document.getElementById('btnSound').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())"));
+      const press = async () => { for (const type of ['mousePressed', 'mouseReleased']) await g2.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 }); await sleep(300); return state(); };
+      const first = await press();
+      check(first.muted === true && first.text === 'Muted' && first.keys === 0, 'sound pill: a real press on the pill in the handheld mutes it (' + first.text + ')');
+      const second = await press();
+      check(second.muted === false && second.text === 'Sound' && second.audio === 'running' && second.keys === 0, 'sound pill: a second press turns it back on and sound runs (' + second.text + ', ' + second.audio + ')');
     }
     const e = g2.logs().filter((l) => /^(error|EXC)/.test(l));
     check(e.length === 0, 'sound: no console errors in the cross-origin runs' + (e.length ? ': ' + e[0] : ''));
