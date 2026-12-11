@@ -147,6 +147,7 @@ async function frame(name, kind, o) {
       muted: EPA.state.muted, soundText: d.getElementById('btnSound').textContent, soundShown: shown(d.getElementById('btnSound')),
       note: shown(d.getElementById('embedNote')) ? d.getElementById('embedNote').textContent : '',
       active: d.activeElement && d.activeElement.tagName, ed: EPA.editor().getValue().slice(0, 60), dpr: this.devicePixelRatio,
+      docsPanel: shown(d.getElementById('apiPanel')), docsLoaded: !!(this.EP.DocsUI || this.EP.DOCS || d.getElementById('docsRoot').firstChild), docsFetched: this.performance.getEntriesByType('resource').some(function (e) { return /ide_docs|ide_md/.test(e.name); }),
       codeChip: shown(d.getElementById('codeChip')), top: shown(d.querySelector('.top')), controls: shown(d.getElementById('controls')),
       shellBox: box(d.getElementById('shell')), stripe: shown(d.querySelector('.stripe')), brand: shown(d.querySelector('.brand')), grille: shown(d.querySelector('.grille')),
       stripeName: shown(d.querySelector('.stripe-name')) ? { text: d.querySelector('.stripe-name').textContent, box: box(d.querySelector('.stripe-name')), stripe: box(d.querySelector('.stripe')) } : null,
@@ -232,6 +233,7 @@ async function frame(name, kind, o) {
   check((s.soundText === 'Muted') === wantMuted && s.muted === wantMuted, name + ': sound is ' + (wantMuted ? 'off' : 'on') + ' (button says ' + s.soundText + ')');
   if (o.layout === 'game') check(s.soundShown === !o.tiny, name + ': the sound button is ' + (o.tiny ? 'hidden at this size' : 'shown over the screen'));
   check(o.note ? s.note.indexOf(o.note) >= 0 : s.note === '', name + ': ' + (o.note ? 'the notice names the missing cart: ' + s.note : 'no notice'));
+  check(!s.docsPanel && !s.docsLoaded && !s.docsFetched, name + ': no Docs panel, and nothing of the Docs loaded or fetched ' + JSON.stringify({ shown: s.docsPanel, loaded: s.docsLoaded, fetched: s.docsFetched }));
   check(s.ed.indexOf('a draft the embed') < 0, name + ': the stored draft was not read');
   check(await ev('document.activeElement === document.body') && s.active === 'BODY', name + ': the page around the frame keeps the focus (inner ' + s.active + ')');
 

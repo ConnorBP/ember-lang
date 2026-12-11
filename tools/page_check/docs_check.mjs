@@ -1,7 +1,7 @@
 // node docs_check.mjs : drives the REAL console page (web/console/index.html) in chrome-headless-shell over CDP and checks the Docs panel
 // (web/console/ide_docs_ui.js, plan_RETRO_CONSOLE 4.E.10): its tabs, navigation, search, cards on terms, colour-coded code, example actions,
 // the editor's go to definition, keyboard reach and the phone sheet. Both modules run (the wasm EH one, then wasm2js under #js; ONLYEH=1 for the first only).
-//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9561 DBG=9563] [SHOTS=/dir] node tools/page_check/docs_check.mjs [repo_root]
+//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9561 DBG=9563] [SHOTS=/dir] [SCHEME=dark|light] node tools/page_check/docs_check.mjs [repo_root]
 // It starts its own node http server on PORT and a headless shell on DBG (profile in OUT/.profile), prints one line per check (ok / FAIL) and
 // exits 1 on a failure. Per module and per size (1280x900 with a mouse; 390x844 phone with touch) the sections are:
 //   open      nothing is built until the panel opens; then four tabs, no console error, the bounded window scrolls inside itself
@@ -87,7 +87,7 @@ async function setViewport(w, h, mobile) {
   touch = !!mobile;
   await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: !!mobile });
   await g.send('Emulation.setTouchEmulationEnabled', { enabled: !!mobile, maxTouchPoints: 5 });
-  await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: mobile ? 'coarse' : 'fine' }, { name: 'hover', value: mobile ? 'none' : 'hover' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: mobile ? 'coarse' : 'fine' }, { name: 'hover', value: mobile ? 'none' : 'hover' }, { name: 'prefers-reduced-motion', value: 'reduce' }, ...(process.env.SCHEME ? [{ name: 'prefers-color-scheme', value: process.env.SCHEME }] : [])] });
   await sleep(150);
 }
 async function boot(w, h, mobile, setup) {
