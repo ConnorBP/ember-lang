@@ -350,6 +350,7 @@
       new MutationObserver(function () { ui.pause.textContent = run.textContent; }).observe(run, { childList: true, characterData: true, subtree: true });
 
       ui.ctl = make('div', 'ph-ctl', ui.edBody);
+      adopt($('previewBarMore'), ui.ctl);
       let grp = group(ui.ctl, 'Cart', 'ph-cart');
       adopt($('cartPick'), grp);
       grp = group(ui.ctl, 'Play', 'three');
@@ -360,7 +361,7 @@
       grp = group(ui.ctl, 'Panels', 'four');
       opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log');
       opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music');
-      grp = group(ui.ctl, 'Cart actions', 'two');
+      grp = group(ui.ctl, 'Cart actions', 'three');
       const shareRow = doc.querySelector('.tb-share');
       adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); if (shareRow) adopt(shareRow, grp); adopt(revertRow, grp);
       [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }, { row: shareRow, popId: 'sharePop' }].filter(function (p) { return p.row; }).forEach(function (p) {

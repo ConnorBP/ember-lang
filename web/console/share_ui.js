@@ -236,6 +236,9 @@
     // ---- the bar of a shared preview ----
     // info: null (hidden), { title }, or { title, held } for a link that hung the compiler
     function setPreview(info) {
+      [bar].concat(env.moreBars || []).forEach(function (one) { fillBar(one, info); });
+    }
+    function fillBar(bar, info) {
       bar.textContent = '';
       bar.hidden = !info;
       if (!info) return;

@@ -2592,7 +2592,7 @@
   function installShareUi() {
     const button = $('btnShare');
     if (!button || !EP.ShareUi || !Share) return;
-    shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), fileInput: $('cartFile'), state: shareState, framed: framedPage,
+    shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), moreBars: [$('previewBarMore')], fileInput: $('cartFile'), state: shareState, framed: framedPage,
       copyOut: copyOut, textFallback: textCopyFallback, act: actions, closeOthers: function () { closeScreenPop(false); closeConfirm(); } });
     window.addEventListener('hashchange', function () {
       if (EMBED || !cartReady) return;

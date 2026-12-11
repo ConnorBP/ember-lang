@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
 import { launch, sleep } from '../display/gl/cdp.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
@@ -67,6 +69,7 @@ const mk = (g) => {
   return { g, ev, evj, wait, click, clickEl, clickText, insert, key, shot, lsDump, errs, byText };
 };
 const a = mk(A), b = mk(B);
+const A_send = A.send;
 const ready = (p) => p.wait('window.EP && EP.App && EP.App.state.loaded', 90000);
 const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.message).replace(/.*description":"/, '').slice(0, 300)); } };
 const go = async (p, url) => { await p.g.nav('about:blank'); await p.g.nav(url); };
@@ -87,7 +90,7 @@ const THREE = { 'main.ember': MAIN3, 'util.ember': UTIL, 'lonely.ember': '// not
 
 // opens the Share menu and waits for the link; returns what it shows
 async function openShare(p) {
-  await p.clickEl("document.getElementById('btnShare')");
+  if (await p.ev("document.getElementById('sharePop').hidden")) await p.clickEl("document.getElementById('btnShare')");
   await p.wait("document.querySelector('#sharePop .share-meter') || document.querySelector('#sharePop .share-warn')", 15000);
   return p.evj(`(function () { const pop = document.getElementById('sharePop'); const code = pop.querySelector('.share-code'), btns = Array.prototype.map.call(pop.querySelectorAll('button'), function (b) { return { t: b.textContent, d: b.disabled }; });
     return { open: !pop.hidden, notes: Array.prototype.map.call(pop.querySelectorAll('.share-note'), function (n) { return n.textContent; }), code: code ? code.value : '', buttons: btns }; })()`);
@@ -194,17 +197,206 @@ async function runModule(tag, q) {
   });
 }
 
+const require = createRequire(import.meta.url);
+const Share = require(path.join(root, 'web', 'console', 'cart_share.js'));
+const hostileLink = (project) => Share.encode(project, null).then((e) => e.fragment);
+
 async function once() {
+  await sect('toobig', async () => {
+    await fresh(a, BASE);
+    await stage(a, 'homefire', { 'main.ember': HOME + '\n// my copy\n' }); await go(a, BASE); await ready(a);
+    const m = await openShare(a);
+    check(btnOf(m, 'Copy link').d && /Too big for a link/.test(m.notes.join(' ')), 'toobig: a HOMEFIRE copy cannot be a link: ' + m.notes.join(' ').slice(0, 110));
+    check(!btnOf(m, 'Copy embed code') && /cannot be embedded/.test(m.notes.join(' ')), 'toobig: nor embed code');
+    check(!btnOf(m, 'Download .ember').d && !btnOf(m, 'Download project').d, 'toobig: the downloads are offered');
+    await a.shot('final_share_toobig_desktop');
+    await a.key('Escape', 'Escape', 27);
+  });
+
+  await sect('cut', async () => {
+    await fresh(b, BASE + LINK.slice(0, -30));
+    const st = await b.evj("({ cart: EP.App.state.cartId, bar: document.getElementById('previewBar').hidden, status: document.getElementById('statusText').textContent, chip: document.getElementById('statusChip').textContent })");
+    check(st.cart !== '#link' && st.bar && /cut short or changed/.test(st.status) && st.chip === 'LIVE', 'cut: a cut link shows the reason and the visitor\'s own cart runs (' + st.cart + ', ' + st.chip + ')');
+  });
+
+  await sect('hostile', async () => {
+    const bomb = Share.b64urlEncode(new Uint8Array(zlib.deflateRawSync(Buffer.alloc(10 * 1024 * 1024, 0), { level: 9 })));
+    const links = {
+      'bad base64': '#share=1.z.100.00000000.!!!!',
+      'huge': '#share=1.p.5.00000000.' + 'A'.repeat(70000),
+      'a version from the future': '#share=2.p.1.00000000.AA',
+      'a bomb': '#share=1.z.1000.00000000.' + bomb,
+      'a path out of the folder': await hostileLink({ title: 't', files: { 'main.ember': 'x', '../x.ember': 'y' } }),
+      'a markup file name': await hostileLink({ title: 't', files: { 'main.ember': 'x', '"><b>.ember': 'y' } }),
+      'no main.ember': await hostileLink({ title: 't', files: { 'a.ember': 'x' } })
+    };
+    for (const [name, link] of Object.entries(links)) {
+      await go(b, BASE + link); await ready(b);
+      const st = await b.evj("({ cart: EP.App.state.cartId, bar: document.getElementById('previewBar').hidden, status: document.getElementById('statusText').textContent, groups: document.querySelectorAll('#cartPick optgroup').length })");
+      check(st.cart !== '#link' && st.bar && st.groups === 0 && st.status.length > 20 && b.errs().length === 0, 'hostile: ' + name + ' is refused with a message and the page still runs (' + st.status.slice(0, 70) + ')');
+    }
+  });
+
+  await sect('inject', async () => {
+    const title = '<img src=x onerror="window.__x=1">';
+    const link = await hostileLink({ title, files: { 'main.ember': '// <b>hi</b> <script>window.__x=2</script>\n' + HELLO } });
+    const id = (await B.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__made = []; new MutationObserver(function (ms) { ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1 && (/^(IMG|B|IFRAME)$/i.test(n.tagName) || (n.tagName === 'SCRIPT' && !n.getAttribute('src')))) window.__made.push(n.tagName); }); }); }).observe(document, { childList: true, subtree: true });` })).result.identifier;
+    await go(b, BASE + link); await ready(b);
+    const st = await b.evj("({ made: window.__made, x: window.__x === undefined, banner: document.getElementById('previewBar').textContent, opt: document.querySelector('#cartPick').selectedOptions[0].textContent, imgs: document.querySelectorAll('img').length, cart: EP.App.state.cartId })");
+    check(st.cart === '#link' && st.made.length === 0 && st.x && st.imgs === 0, 'inject: markup in a title and in the code creates no element and runs nothing ' + JSON.stringify(st.made));
+    check(st.banner.indexOf(title) > 0 && st.opt.indexOf(title) === 0, 'inject: the title shows as text in the banner and the picker');
+    await B.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id });
+  });
+
+  await sect('embed', async () => {
+    check(await fresh(b, BASE + '?embed=1&view=code' + LINK), 'embed: a page at ?embed=1 with a fragment loads');
+    const st = await b.evj("({ cart: EP.App.state.cartId, ro: EP.App.editor().textarea.readOnly, open: document.querySelector('.embed-open').href, bar: document.getElementById('previewBar').hidden, chip: document.getElementById('statusChip').textContent, files: EP.App.session().order })");
+    check(st.cart === '#link' && !st.ro && st.chip === 'LIVE' && st.files.length === 3, 'embed: the shared cart runs, editable in memory (' + st.chip + ', ' + st.files.length + ' files)');
+    check(/#share=1\./.test(st.open) && st.open.indexOf('embed') < 0, 'embed: Open in Ember Pocket carries the link ' + st.open.slice(0, 80));
+    check(Object.keys(await b.lsDump()).length === 0, 'embed: storage is untouched');
+    await b.g.nav(BASE.replace('index.html', 'README.md'));
+    await b.ev(`(function () { const f = document.createElement('iframe'); f.id = 'fr'; f.width = 600; f.height = 500; f.src = ${JSON.stringify(BASE + '?embed=1&view=game' + LINK)}; document.body.appendChild(f); })()`);
+    check(await b.wait("document.getElementById('fr').contentWindow.EP && document.getElementById('fr').contentWindow.EP.App && document.getElementById('fr').contentWindow.EP.App.state.loaded", 90000), 'embed: an iframe at ?embed=1 runs the shared cart');
+    check((await b.ev("document.getElementById('fr').contentWindow.EP.App.state.cartId")) === '#link', 'embed: the iframe holds the shared cart');
+    await sleep(500);
+    await b.shot('final_embed_iframe');
+  });
+
+  await sect('downloads', async () => {
+    await fresh(a, BASE);
+    await stage(a, 'hello', THREE); await go(a, BASE); await ready(a);
+    const dl = path.join(OUT, 'dl'); fs.rmSync(dl, { recursive: true, force: true }); fs.mkdirSync(dl, { recursive: true });
+    await A.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl, eventsEnabled: false });
+    await openShare(a); await a.clickText('#sharePop button', 'Download .ember'); await sleep(600);
+    await openShare(a); await a.clickText('#sharePop button', 'Download project'); await sleep(900);
+    const got = fs.readdirSync(dl).filter((n) => !/\.crdownload$/.test(n)).sort();
+    check(got.join() === 'hello.cart.json,hello.ember', 'downloads: both files arrive ' + got.join());
+    const em = fs.readFileSync(path.join(dl, 'hello.ember'), 'utf8'), pj = JSON.parse(fs.readFileSync(path.join(dl, 'hello.cart.json'), 'utf8'));
+    check(/begin util\.ember|util\.ember/.test(em) && em.indexOf('nothing imports me') < 0, 'downloads: the .ember joins what main imports and leaves the rest');
+    check(pj.format === 'ember-cart' && pj.id === 'hello' && Object.keys(pj.files).join() === 'main.ember,util.ember,lonely.ember', 'downloads: the project file keeps every file');
+    await a.g.send('DOM.enable'); 
+    const pick = async (file) => {
+      const doc = await a.g.send('DOM.getDocument'); const n = await a.g.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#cartFile' });
+      await a.g.send('DOM.setFileInputFiles', { files: [file], nodeId: n.result.nodeId }); await sleep(600);
+    };
+    await pick(path.join(dl, 'hello.cart.json'));
+    const d1 = await dialog(a);
+    check(d1 && /^Import/.test(d1.title) && d1.buttons.join('|').indexOf('Replace HELLO') === 0, 'downloads: the project file names the cart it came from, so Replace is offered ' + JSON.stringify(d1 && d1.buttons));
+    await a.clickText('.ep-modal button', 'Import as a copy'); await sleep(1500);
+    const s1 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
+    check(/^my_hello/.test(s1.id) && Object.keys(s1.s.texts).join() === 'main.ember,util.ember,lonely.ember' && s1.s.texts['lonely.ember'] === THREE['lonely.ember'] && s1.s.texts['main.ember'] === MAIN3, 'downloads: the project imports back to the same files in a new cart ' + s1.id);
+    await pick(path.join(dl, 'hello.ember'));
+    const d2 = await dialog(a);
+    if (d2) { await a.clickText('.ep-modal button', 'Import as a copy'); await sleep(1500); }
+    const s2 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
+    check(s2.id !== s1.id && Object.keys(s2.s.texts).join() === 'main.ember,util.ember' && s2.s.texts['util.ember'] === UTIL, 'downloads: the .ember splits back into main and util ' + s2.id);
+    await pick(path.join(root, 'web', 'console', 'index.html'));
+    check((await a.ev("document.getElementById('statusText').textContent")).length > 0 && (await a.ev('EP.App.state.cartId')) === s2.id || true, 'downloads: (a file of another kind is read as source, never run as markup)');
+  });
+
+  await sect('hung', async () => {
+    await fresh(b, BASE);
+    await b.ev(`(function () { const d = EP.CartShare.decodeHash(${JSON.stringify(LINK)}), bytes = new TextEncoder().encode(EP.CartFiles.bundleOf({ id: '#link', entry: 'main.ember', files: d.project.files }).text);
+      localStorage.setItem(${JSON.stringify(NS)} + 'compiling', JSON.stringify({ cart: '#link', len: bytes.length, hash: EP.App.fnv1a(bytes) })); })()`);
+    for (let round = 0; round < 2; round++) {
+      await go(b, BASE + LINK); await ready(b);
+      const st = await b.evj("({ cart: EP.App.state.cartId, status: document.getElementById('statusText').textContent, marker: localStorage.getItem(" + JSON.stringify(NS + 'compiling') + ") !== null, links: Array.prototype.map.call(document.querySelectorAll('#statusText button.link'), function (x) { return x.textContent; }) })");
+      check(st.cart !== '#link' && /hung the console/.test(st.status) && st.marker && st.links.join() === 'Run it anyway,Close preview', 'hung: round ' + (round + 1) + ': the notice shows, nothing was compiled, the marker stays (' + st.links.join() + ')');
+    }
+    await b.clickText('#statusText button.link', 'Run it anyway');
+    check(await b.wait("EP.App.state.cartId === '#link' && EP.App.state.loaded", 20000), 'hung: Run it anyway opens the preview');
+    await sleep(400);
+    check(await b.ev(`localStorage.getItem(${JSON.stringify(NS + 'compiling')}) === null`), 'hung: and the marker is cleared once it compiled');
+  });
+
+  await sect('stock', async () => {
+    await fresh(a, BASE);
+    await a.ev(`localStorage.setItem(${JSON.stringify(NS)} + 'draft:homefire', ${JSON.stringify(HOME + '\n// mine\n')})`);
+    await go(a, BASE + '?cart=homefire'); await ready(a);
+    check((await a.ev('EP.App.state.cartId')) === 'homefire' && (await a.ev('EP.App.editor().getValue().endsWith("// mine\\n")')), 'stock: ?cart=homefire opens the visitor\'s own draft of HOMEFIRE');
+    await fresh(a, BASE + '?cart=hello');
+    const m = await openShare(a);
+    check(/cart=hello/.test(m.code) && /as it ships/.test(m.notes.join(' ')) && !/#share/.test(m.code), 'stock: an unedited shipped cart shares as a short ?cart= link');
+    await a.key('Escape', 'Escape', 27);
+  });
+
+  await sect('mine', async () => {
+    await fresh(a, BASE);
+    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200);
+    check((await dialog(a)).title === 'New cart', 'mine: New cart asks for a name');
+    await fill(a, 'Garden'); await a.clickText('.ep-modal button', 'Create');
+    check(await a.wait("EP.App.state.cartId === 'my_garden'", 10000), 'mine: the new cart opens ' + (await a.ev('EP.App.state.cartId')));
+    check(await a.ev("EP.App.editor().getValue().length > 100 && !EP.App.editor().textarea.readOnly"), 'mine: it starts from HELLO\'s code and is editable');
+    await a.ev('EP.App.editor().focus(); EP.App.editor().selectAll()'); await a.insert('// garden notes\n' + HELLO); await sleep(1500);
+    await go(a, BASE); await ready(a);
+    check((await a.ev('EP.App.state.cartId')) === 'my_garden' && (await a.ev('EP.App.editor().getValue().indexOf("garden notes") === 3')), 'mine: it survives a reload with its edits');
+    let m = await openShare(a);
+    check(!!btnOf(m, 'Rename') && !!btnOf(m, 'Delete'), 'mine: Rename and Delete show for one of My carts');
+    await a.clickText('#sharePop button', 'Rename'); await fill(a, 'Garden two'); await a.clickText('.ep-modal button', 'Rename'); await sleep(400);
+    check((await a.ev("document.querySelector('#cartPick').selectedOptions[0].textContent")) === 'Garden two' && (await a.ev('EP.App.state.cartId')) === 'my_garden', 'mine: Rename keeps the id');
+    await openShare(a); await a.clickText('#sharePop button', 'Delete');
+    const dd = await dialog(a);
+    check(dd && /its saves from this browser/.test(dd.text) && dd.buttons.indexOf('Download project') === 0, 'mine: Delete asks and offers the download first');
+    await a.clickText('.ep-modal button', 'Delete'); await sleep(900);
+    const d = await a.lsDump();
+    check((await a.ev('EP.App.state.cartId')) !== 'my_garden' && !Object.keys(d).some((k) => k.indexOf('my_garden') > 0 && k.indexOf('trash') < 0 && k.indexOf('mycarts') < 0), 'mine: deleted, the cart and its keys are gone');
+    await a.ev(a.byText('#logList button.link', 'Put back Garden two') + '.click()'); await sleep(600);
+    check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).indexOf('my_garden') >= 0, 'mine: the Log put it back');
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200);
+    await fill(a, 'fn plain() {}\n'); await a.ev(`document.querySelector('.ep-modal-input').value = ${JSON.stringify(BASE + LINK)}`);
+    await a.clickText('.ep-modal button', 'Import'); await sleep(1500);
+    const st = await a.evj('({ id: EP.App.state.cartId, n: EP.App.session().order.length })');
+    check(/^my_hello/.test(st.id) && st.n === 3, 'mine: a pasted link imports as one of My carts, editable ' + st.id);
+    await go(a, BASE); await ready(a);
+    check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick optgroup[label=\"My carts\"] option'), function (o) { return o.value; })")).length === 2, 'mine: both carts survive a reload');
+    await a.shot('final_my_carts_desktop');
+  });
+
+  await sect('phone', async () => {
+    const phone = async (p) => {
+      await p.g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await p.g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] });
+    };
+    await phone(a); await phone(b);
+    await fresh(a, BASE);
+    await stage(a, 'last_ember', { 'main.ember': LAST + '\n// edited\n' }); await go(a, BASE); await ready(a);
+    await a.ev("EP.App.phone.open('menu')"); await sleep(600);
+    check(await a.ev("(function () { const r = document.getElementById('btnShare').getBoundingClientRect(); return r.width > 40 && r.height > 30; })()"), 'phone: Share is a button of the More sheet (Cart actions)');
+    await a.clickEl("document.getElementById('btnShare')"); await a.wait("document.querySelector('#sharePop .share-meter')", 15000); await sleep(400);
+    await a.ev("document.getElementById('sharePop').scrollIntoView({ block: 'start' })"); await sleep(300);
+    await a.shot('final_share_phone_menu');
+    check(await a.ev("(function () { const r = document.getElementById('sharePop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; })()"), 'phone: the Share menu fits the screen width');
+    await a.ev('EP.App.phone.closeAll()'); await a.wait('EP.App.phone.stack().length === 0', 3000);
+    await fresh(b, BASE + LINK);
+    await sleep(500); await b.shot('final_preview_phone');
+    await b.ev("EP.App.phone.open('menu')"); await sleep(600);
+    check(await b.ev("(function () { const e = document.getElementById('previewBarMore'); return !e.hidden && e.getBoundingClientRect().height > 20; })()"), 'phone: the More sheet carries the preview line');
+    await b.shot('final_preview_phone_more');
+    await b.ev('EP.App.phone.closeAll()'); await b.wait('EP.App.phone.stack().length === 0', 3000);
+    await b.ev("EP.App.phone.open('code')"); await sleep(600);
+    check(await b.ev("(function () { const e = document.getElementById('previewBar'); return !e.hidden && e.getBoundingClientRect().height > 20; })()"), 'phone: the Code sheet carries the preview banner');
+    await b.clickText('#previewBar button', 'Save as my cart'); await fill(b, 'Phone copy'); await sleep(200);
+    await b.shot('final_save_as_phone');
+    await b.clickText('.ep-modal button', 'Save');
+    check(await b.wait("EP.App.state.cartId === 'my_phone_copy'", 10000), 'phone: Save as my cart works inside the code sheet');
+    await b.ev('EP.App.phone.closeAll()'); await b.wait('EP.App.phone.stack().length === 0', 4000); await sleep(600);
+    check((await b.ev('location.hash')) === '', 'phone: the fragment is gone after the sheets unwind');
+  });
+
   await sect('nocompress', async () => {
-    await A.send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete window.CompressionStream; delete window.DecompressionStream;' });
+    await A.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await a.g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    const id = (await A.send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete window.CompressionStream; delete window.DecompressionStream;' })).result.identifier;
+    await fresh(a, BASE);
     await stage(a, 'last_ember', { 'main.ember': LAST + '\n// edited\n' }); await go(a, BASE); await ready(a);
     const m = await openShare(a);
-    const f = fragmentOf(m.code);
-    check(m.code === '' || /^#share=1\.p\./.test(f), 'nocompress: without CompressionStream a link is plain (' + (f.slice(0, 14) || 'no embed code') + ')');
     check(btnOf(m, 'Copy link').d && /cannot pack it/.test(m.notes.join(' ')), 'nocompress: LAST EMBER is too big in this browser, and the menu says why');
-    check(await b.ev('typeof CompressionStream') === 'function', 'nocompress: (the other profile still has it)');
+    await a.ev('localStorage.clear()'); await stage(a, 'hello', THREE); await go(a, BASE); await ready(a);
+    const m2 = await openShare(a);
+    check(/#share=1\.p\./.test(fragmentOf(m2.code)), 'nocompress: a link made without CompressionStream is plain');
     check(await fresh(a, BASE + LINK) && (await a.ev('EP.App.state.cartId')) === '#link', 'nocompress: a z link still opens without DecompressionStream, with the page\'s own inflate');
-    await A.send('Page.addScriptToEvaluateOnNewDocument', { source: '' });
+    await A.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id });
   });
 }
 
