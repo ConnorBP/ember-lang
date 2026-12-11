@@ -1422,7 +1422,7 @@ original pinned body; the committed script is the reference for the stamp lines.
     not on a same-width resize (the soft keyboard) while the editor is open or a text field has focus; a change of
     chrome waits while the More sheet or the editor menu is open, so its controls stay in place; the console
     behind the menu takes the new shell size at once, and a bar that no longer fits is hidden):
-    - **bar**: Play, Code (with an error badge), Saves, Log and More; 58 px plus the bottom safe-area inset. In
+    - **bar**: Play, Code (with an error badge), Saves, Docs and More; 58 px plus the bottom safe-area inset. In
       portrait the shell is centred above it when at least 40 px lie between SELECT's tap zone (16 px below its
       drawn edge) and the bar. Otherwise it is top-aligned (`html[data-ph-place=above-top]`): at least `SHELL_MARGIN`
       (6 px, shared by the script and, as `--ph-margin`, the style sheet) from the top, and it shrinks only as
@@ -1432,12 +1432,12 @@ original pinned body; the committed script is the reference for the stamp lines.
       (about 30 px at 393x740, about 50 px where centring starts). The bar needs a shell at least 300 px wide, a
       shown bar keeps it down to 280 px, so a browser toolbar sliding in and out near the edge does not flip the
       chrome (390 px wide: a bar from 590 px tall, kept down to 559 px). The menu is the More sheet: cart picker,
-      Play/Pause, Reset, Keep state, Screen, Sound and volume, Docs, Music, Copy and Revert, under a header with
+      Play/Pause, Reset, Keep state, Screen, Sound and volume, Log, Music, Copy and Revert, under a header with
       the status light and the cart name.
     - **float**: when even the top-aligned shell would be under 300 px wide, and always in landscape: no bars, the
       console as large as it fits, and a floating Code button that never overlaps the shell (beside the shell when
       the side gutter is at least 128 px, as in landscape phones, otherwise a 68 px band under it).
-      The menu is inside the editor sheet's overflow menu, in the same groups with Saves and Log added.
+      The menu is inside the editor sheet's overflow menu, in the same groups with Saves and Docs added.
   - The page uses `viewport-fit=cover`; the safe-area insets are read once per layout and applied to the page, the
     bar, the sheets and the floating button.
 - Panels below the status bar, as `<details>`: **Saves** (4.B.14), then **Log** (trace lines plus compile and swap messages, newest

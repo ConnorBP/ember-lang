@@ -9,7 +9,7 @@
 //             viewport, nothing sideways, scroll position 0
 //   geometry  bar: the gap from SELECT's bottom edge to the bar, and the bar against the viewport (also with a 34 px safe-area inset);
 //             float: the floating button against the shell, D-pad, A, B, START and SELECT (with their tap zones) and the viewport
-//   controls  every bar and menu control: Play, Code, Saves, Log, More, Pause, Reset, Keep, Screen, Sound and volume, Docs, Music, Copy,
+//   controls  every bar and menu control: Play, Code, Saves, Docs, More, Log, Pause, Reset, Keep, Screen, Sound and volume, Docs, Music, Copy,
 //             Revert, the cart picker, the editor menu; and the game keeps running under a sheet
 //   editor    the editor sheet: open and close from the bar and the button, header, overflow menu, typing, the key strip, undo, the error line and its tap,
 //             a simulated soft keyboard (a visualViewport stub; a shrunk layout viewport): the sheet follows it and the caret line stays in view
@@ -218,7 +218,7 @@ async function main() {
           if (place === 'above-top') check(Math.abs(shellR.y - m.L.top) < 0.5 && shellR.y >= SHELL_MARGIN - 0.5 && m.L.top >= SHELL_MARGIN, T('the shell sits at the top offset the layout gives, never under ' + SHELL_MARGIN + ' px (at ' + shellR.y.toFixed(1) + ', layout ' + m.L.top.toFixed(1) + ')'));
           else check(shellR.y > SHELL_MARGIN + 0.5, T('the shell is centred above the bar (at ' + shellR.y.toFixed(1) + ')'));
           const tabs = await evj(`Array.prototype.map.call(document.querySelectorAll('.ph-tab'), function (b) { const r = b.getBoundingClientRect(); return [b.textContent, r.width, r.height]; })`);
-          check(tabs.map((t) => t[0]).join(',') === 'Play,Code,Saves,Log,More' && tabs.every((t) => t[1] >= 44 && t[2] >= 44), T('bar: Play, Code, Saves, Log, More, each at least 44 px'));
+          check(tabs.map((t) => t[0]).join(',') === 'Play,Code,Saves,Docs,More' && tabs.every((t) => t[1] >= 44 && t[2] >= 44), T('bar: Play, Code, Saves, Docs, More, each at least 44 px'));
         } else {
           const fab = await rect('.ph-fab');
           const hit = (a, b) => a.x < b.r && a.r > b.x && a.y < b.b && a.b > b.y;
@@ -322,10 +322,10 @@ async function main() {
         await ev(`(function () { const s = document.getElementById('cartPick'); s.value = 'last_ember'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
         await wait("EP.App.state.cartId === 'last_ember'", 8000); await sleep(300);
 
-        // panels: Docs and Music from the menu, Saves and Log from the bar (or the menu)
+        // panels: Log and Music from the menu, Saves and Docs from the bar (or the menu)
         const panelOpen = async (label, id, want) => {
           await openMenu(kind);
-          if (kind === 'bar' && (label === 'Saves' || label === 'Log')) { await closeAll(); await tapSel(label === 'Saves' ? '.ph-tab:nth-child(3)' : '.ph-tab:nth-child(4)'); }
+          if (kind === 'bar' && (label === 'Saves' || label === 'Docs')) { await closeAll(); await tapSel(label === 'Saves' ? '.ph-tab:nth-child(3)' : '.ph-tab:nth-child(4)'); }
           else await tapText(M, label);
           await sleep(500);
           const s = await stack(), pv = await vis('#' + id);
@@ -358,11 +358,12 @@ async function main() {
         await ev('history.back()'); await wait('EP.App.phone.stack().indexOf("saves") < 0', 3000); await sleep(250);
         check(!(await stack()).includes('saves') && (await ev('document.activeElement && document.activeElement.id')) !== 'btnSavesExport', T('Back closes the sheet'));
         await closeAll();
+        const second = kind === 'bar' ? 'docs' : 'log';
         if (kind === 'bar') await tapSel('.ph-tab:nth-child(4)'); else { await tapSel('.ph-fab'); await sleep(350); await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(350); await tapText('.ph-edmenu', 'Log'); }
         await sleep(400);
         await esc();
         const s2 = await stack();
-        check(!s2.includes('log') && s2.length === (kind === 'bar' ? 0 : 1), T('Esc closes the sheet (stack ' + s2.join('+') + ')'));
+        check(!s2.includes(second) && s2.length === (kind === 'bar' ? 0 : 1), T('Esc closes the ' + second + ' sheet (stack ' + s2.join('+') + ')'));
         await closeAll();
         check((await ev('document.activeElement && document.activeElement.id')) === 'shell', T('focus returns to the shell once every sheet is closed'));
         // the editor: Esc in the code closes the sheet
@@ -411,8 +412,7 @@ async function main() {
         check(await wait('EP.App.state.errCount > 0', 10000), T('a syntax error is reported (' + await ev('EP.App.state.errCount') + ')'));
         const badge = await ev(`document.querySelector('${kind === 'bar' ? '.ph-tab:nth-child(2) .ph-badge' : '.ph-fab .ph-badge'}').textContent`);
         check(badge === String(await ev('EP.App.state.errCount')), T('the Code button carries the error count (' + badge + ')'));
-        await closeAll();
-        if (kind === 'bar') await tapSel('.ph-tab:nth-child(4)'); else { await tapSel('.ph-fab'); await sleep(350); await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(350); await tapText('.ph-edmenu', 'Log'); }
+        await openMenu(kind); await tapText(menuSel(kind), 'Log');
         await sleep(500);
         const link = await rect('#logList li.err button.link, #logList button.link');
         if (!link) { check(false, T('the log has a line link')); return; }

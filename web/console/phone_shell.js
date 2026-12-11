@@ -101,7 +101,8 @@
     code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
     play: 'M7 4l13 8-13 8z',
     saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
-    log: 'M5 6h14M5 12h14M5 18h9'
+    log: 'M5 6h14M5 12h14M5 18h9',
+    docs: 'M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z'
   };
   const PANELS = {
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
@@ -227,7 +228,7 @@
       [{ key: 'play', label: 'Play', icon: 'play', onTap: function () { focusTop(); } },
         { key: 'code', label: 'Code', icon: 'code', onTap: function () { open('code'); } },
         { key: 'saves', label: 'Saves', icon: 'saves', onTap: function () { open('saves'); } },
-        { key: 'log', label: 'Log', icon: 'log', onTap: function () { open('log'); } },
+        { key: 'docs', label: 'Docs', icon: 'docs', onTap: function () { open('docs'); } },
         { key: 'more', label: 'More', icon: 'more', onTap: function () { open('menu'); } }].forEach(function (tab) {
         const b = button('ph-tab', ui.bar, null, tab.icon, tab.label);
         b.addEventListener('click', tab.onTap); ui.tabs[tab.key] = b;
@@ -357,8 +358,8 @@
       const screenRow = doc.querySelector('.tb-screen'), revertRow = doc.querySelector('.tb-revert');
       adopt(screenRow, grp); adopt(doc.querySelector('.tb-sound'), grp);
       grp = group(ui.ctl, 'Panels', 'four');
-      opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log', 'ph-float-only');
-      opener(grp, 'Docs', 'docs'); opener(grp, 'Music', 'music');
+      opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log');
+      opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music');
       grp = group(ui.ctl, 'Cart actions', 'two');
       adopt($('btnCopy'), grp); adopt(revertRow, grp);
       [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }].forEach(function (p) {
@@ -450,7 +451,7 @@
       const topEl = t ? sheetOf(t) : null;
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = n !== topEl; });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = stack.length > 0; });
-      const cur = t === 'code' ? 'code' : t === 'saves' || t === 'log' ? t : t === 'menu' ? 'more' : stack.length ? '' : 'play';
+      const cur = t === 'code' ? 'code' : t === 'saves' || t === 'docs' ? t : t === 'menu' ? 'more' : stack.length ? '' : 'play';
       Object.keys(ui.tabs).forEach(function (k) { ui.tabs[k].setAttribute('aria-current', k === cur ? 'true' : 'false'); });
     }
     function focusTop() {
