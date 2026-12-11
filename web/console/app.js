@@ -2065,23 +2065,64 @@
     const r = editor.textarea.getBoundingClientRect();
     return r.bottom > 40 && r.top < window.innerHeight - 40;
   }
-  // Puts an insert from the Docs into the code and answers { ok, message, caretVisible } for the Docs to show. Where it goes is decided
-  // before anything moves, so a refusal leaves the Docs open on a phone.
-  function insertFromDocs(text, what) {
-    const ta = editor.textarea, plan = EP.DocsUI.pure.planInsert(ta.value, ta.selectionStart, ta.selectionEnd, text, what);
+  // The compile check of an Insert runs in a second instance of the module, so the running game is never replaced or disturbed. It is made on the
+  // first Insert (or a little after the Docs open); if it cannot be made the Insert goes ahead on the placement rules alone.
+  let checkerLoad = null, checker = null;
+  function loadChecker() {
+    if (!checkerLoad) checkerLoad = Promise.resolve().then(function () { return factory(); }).then(function (m) { checker = { M: m, seam: EP.CartFiles.seam() }; return checker; }, function () { return null; });
+    return checkerLoad;
+  }
+  function checkerErrors(proj) {                       // the error messages of a project in the checker, or null when the checker failed
+    try {
+      const r = checker.seam.load(proj, function (text) {
+        const bytes = enc.encode(text), p = checker.M._ec_src_buffer(bytes.length);
+        if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
+        checker.M.HEAPU8.set(bytes, p);
+        return { rc: checker.M._ec_load(bytes.length, 1), diag: parseDiag(checker.M.UTF8ToString(checker.M._ec_diag_ptr(), checker.M._ec_diag_len())) };
+      });
+      return r.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).map(function (d) { return d.msg; });
+    } catch (e) { checker = null; checkerLoad = null; return null; }
+  }
+  // the first error the candidate text has that the cart as it is does not have, else null
+  function newErrorOf(file, candidate) {
+    const proj = currentProject(), trial = { id: proj.id, entry: proj.entry, files: Object.assign({}, proj.files) };
+    trial.files[file] = candidate;
+    const now = checkerErrors(trial);
+    if (!now || !now.length) return null;
+    const had = checkerErrors(proj) || [];
+    return now.filter(function (m) { const at = had.indexOf(m); if (at < 0) return true; had.splice(at, 1); return false; })[0] || null;
+  }
+  // Puts an insert from the Docs into the code and answers { ok, message, caretVisible } for the Docs to show, or a promise of it while the check
+  // is made ready. Where it goes is decided before anything moves, and the text is compiled there (probe: the same with placeholders filled in),
+  // so a refusal leaves the code, and on a phone the Docs, as they were.
+  function insertFromDocs(text, what, probe) {
+    const ta = editor.textarea, value = ta.value, plan = EP.DocsUI.pure.planInsert(value, ta.selectionStart, ta.selectionEnd, text, what);
     if (plan.error) return { ok: false, message: plan.error };
-    const inserted = ta.value.slice(0, plan.from) + plan.text + ta.value.slice(plan.to);   // while the text is still this, Undo takes back the insert and nothing else
-    docsInsertedText = inserted;
-    const go = function () {
-      ta.setSelectionRange(plan.from, plan.to);
-      editor.insertAtCaret(plan.text);
-      if (plan.select) ta.setSelectionRange(plan.select[0], plan.select[1]);
-      editor.revealCaret();
-      setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
+    const apply = function () {
+      const inserted = value.slice(0, plan.from) + plan.text + value.slice(plan.to);   // while the text is still this, Undo takes back the insert and nothing else
+      docsInsertedText = inserted;
+      const go = function () {
+        ta.setSelectionRange(plan.from, plan.to);
+        editor.insertAtCaret(plan.text);
+        if (plan.select) ta.setSelectionRange(plan.select[0], plan.select[1]);
+        editor.revealCaret();
+        setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
+      };
+      if (!(inApp() && phone.showCode(go))) go();
+      return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible(),
+        undo: function () { if (ta.value !== inserted) return false; editor.undo(); return true; } };
     };
-    if (!(inApp() && phone.showCode(go))) go();
-    return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible(),
-      undo: function () { if (ta.value !== inserted) return false; editor.undo(); return true; } };
+    if (what === 'colour' || !factory) return apply();
+    const checked = function () {
+      if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
+      if (!checker) return apply();
+      const trial = probe && probe !== text ? EP.DocsUI.pure.planInsert(value, plan.from, plan.to, probe, what) : plan;
+      const bad = trial.error ? null : newErrorOf(session.active, value.slice(0, trial.from) + trial.text + value.slice(trial.to));
+      if (!bad) return apply();
+      return { ok: false, message: 'This does not fit at the caret (' + (bad.length > 90 ? bad.slice(0, 87) + '...' : bad) + '). ' +
+        (plan.declaration ? 'A declaration fits at the top level, outside every function.' : 'A statement fits inside a function body, above any return.') };
+    };
+    return checker ? checked() : loadChecker().then(checked);
   }
   function showCodeFromDocs() {
     if (inApp() && phone.showCode()) return;
@@ -2112,6 +2153,7 @@
         if (status) status.remove();
         $('docsKeys').hidden = true;
         host.dataset.renderMs = (performance.now() - t0).toFixed(1);
+        if (factory) setTimeout(loadChecker, 1500);                     // the Insert check's module instance is made while the reader looks around
       } catch (e) {
         docsLoad = null; docsUi = null;                                   // a later open tries again
         const why = String((e && e.message) || e);

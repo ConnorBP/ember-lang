@@ -251,6 +251,10 @@ section('insert placement');
   const tabbed = '@on_tick fn tick() {\n\tif (a) {\n\t\tx();\n\t}\n}\n';
   eq(put(tabbed, tabbed.indexOf('if'), 'cls(c)', 'cls'), '@on_tick fn tick() {\n\tif (a) {\n\t\tcls(c);\n\t\tx();\n\t}\n}\n', 'inside a block of a cart that indents with tabs the call is indented with tabs');
   eq(put('@on_tick fn tick() {\n\tif (a) {\n\t}\n}\n', 22, 'cls(c)', 'cls'), '@on_tick fn tick() {\n\tif (a) {\n\t\tcls(c);\n\t}\n}\n', 'a cart that indents with tabs gets a tab, not four spaces');
+  eq(P.nativeProbe(M.byName.spr), 'spr(1, 1, 1, 1)', 'a native probe fills every parameter with a value of its type');
+  eq(P.nativeProbe(M.byName.text), 'text("x")', 'a text parameter gets a string');
+  eq(P.nativeProbe(M.byName.palreset), 'palreset()', 'a native without parameters probes as itself');
+  check(/^sprite\(r"""/.test(P.nativeProbe(M.byName.sprite)), 'sprite probes with art');
 
 }
 

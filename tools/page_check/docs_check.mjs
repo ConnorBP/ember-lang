@@ -11,6 +11,7 @@
 //   cards     hover (desktop) or tap (phone) on a native, a keyword and an annotation: the card, its buttons, Esc and an outside tap close it
 //   colour    coloured inline code, swatches in sprite art, hex chips, plain text staying plain, the h4 rule on the phone
 //   actions   Insert on a native and on an example, none where a page is not for carts, the status line, Undo takes it back
+//   insert check  a call that would not compile is refused with the reason, the game untouched; the message follows the panel closing; a match body is refused and the guide's match example inserts; the time of an Insert on HOMEFIRE
 //   placement Insert with the caret in sprite art, on a closing brace and on an annotation; typing closes the message; the Reference rail follows the scroll
 //   editor    F12 on a native and on a keyword, More keys in the ? card
 //   keyboard  Tab reaches the tabs, the search field, the rail and the actions; arrows move between tabs
@@ -76,6 +77,7 @@ const pressSel = async (sel, nth = 0) => {
   if (!c) throw new Error('no element ' + sel);
   await press(c.cx, c.cy);
 };
+const clickTimed = (sel) => ev(`(async function () { const b = document.querySelector(${JSON.stringify(sel)}); b.scrollIntoView({ block: 'center' }); await new Promise(function (r) { setTimeout(r, 150); }); const t = performance.now(); b.click(); while (document.querySelector('.dx-toast').hidden && performance.now() - t < 8000) await new Promise(function (r) { setTimeout(r, 0); }); return performance.now() - t; })()`);
 const key = async (name, code, vk, mods = 0) => {
   const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: mods };
   await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(120);
@@ -375,6 +377,53 @@ async function desktop(label) {
     await openPage('Fibonacci');
     check((await count('.dx-doc .doc-code .dx-act')) === 0, T('a page that runs only after swaps offers no Insert'));
   });
+  await section(T('insert check'), async () => {
+    const caretEnd = () => ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()");
+    const caretAt = (word, extra) => ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); const i = ta.value.indexOf(" + JSON.stringify(word) + ") + " + extra + "; ta.setSelectionRange(i, i); })()");
+    const toast = () => text('.dx-toast:not([hidden])');
+    const setCart = async (src) => { await ev("EP.App.editor().replaceAll(" + JSON.stringify(src) + ", { notify: true, kind: 'cmd' })"); await sleep(900); };
+    const logNow = () => text('#logList');
+    await showTab('ref'); await sleep(300);
+    const oneLine = '@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(0); return; }\n';
+    await setCart(oneLine);
+    const logBefore = await logNow(), runBefore = await ev('EP.App.state.loaded && EP.App.state.errCount');
+    await caretEnd();
+    await pressSel('#dx-n-rect .dx-act'); await sleep(600);
+    check((await editorText()) === oneLine, T('a call that would not compile is not inserted'));
+    check(/does not fit at the caret/.test((await toast()) || '') && /function body/.test((await toast()) || '') && /unreachable/.test((await toast()) || ''), T('the message says it does not fit and where it would: ' + String(await toast()).slice(0, 160)));
+    check((await logNow()) === logBefore && (await ev('EP.App.state.loaded && EP.App.state.errCount')) === runBefore, T('the running game was not touched (no new log line, still running)'));
+    await shot('desktop_insert_nofit');
+    await ev("document.getElementById('apiPanel').open = false"); await sleep(500);
+    check(await ev("document.querySelector('.dx-toast').hidden"), T('closing the Docs panel closes the message'));
+    await ev("document.getElementById('apiPanel').open = true"); await sleep(500);
+    check(await ev("document.querySelector('.dx-toast').hidden"), T('reopening the panel does not show an old message'));
+    const matchCart = '@entry fn boot() -> i64 { return 1; }\nfn size_word(n: i64) -> i64 {\n    match (n) {\n        0 => { return 10; },\n        _ => { return 12; }\n    }\n    return 0;\n}\n@on_tick fn tick() {\n    cls(0);\n}\n';
+    await setCart(matchCart);
+    await caretAt('0 =>', 1);
+    await pressSel('#dx-n-rect .dx-act'); await sleep(300);
+    check((await editorText()) === matchCart && /arm block or out of the match/.test((await toast()) || ''), T('a caret in a match body is refused: ' + String(await toast()).slice(0, 80)));
+    await showTab('guide'); await openPage('Statements');
+    const found = await ev("(function () { const bs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc .doc-code'), function (b) { return /match \\(n\\)/.test(b.textContent) && b.querySelector('.dx-act'); }); if (!bs[0]) return false; bs[0].scrollIntoView({ block: 'center' }); bs[0].setAttribute('data-probe', 'match'); return true; })()");
+    check(found, T('the guide match example has an Insert button'));
+    if (found) {
+      await setCart('@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n');
+      await caretEnd();
+      await pressSel('[data-probe=match] .dx-act'); await sleep(900);
+      const after = await editorText();
+      check(/fn size_word/.test(after) && /Inserted at line/.test((await toast()) || '') && !/error/.test(await logNow()), T('the match example inserts at the top level and compiles: ' + String(await toast()).slice(0, 60)));
+    }
+  });
+  await section(T('insert time'), async () => {
+    check(await boot(1280, 900, false, "localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'homefire', screen: 'soft', floor: 0 }))"), T('HOMEFIRE loads'));
+    await openDocs(false); await showTab('ref'); await sleep(2500);
+    const times = [];
+    for (let k = 0; k < 4; k++) {
+      await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('@on_tick'); ta.focus(); ta.setSelectionRange(i, i); })()");
+      times.push(Math.round(await clickTimed('#dx-n-rect .dx-act')));
+      await ev("document.getElementById('btnUndo').click()"); await sleep(600);
+    }
+    check(times.every((t) => t < 2000), T('Insert time on HOMEFIRE in ms (checked and compiled): ' + times.join(', ')));
+  });
   await section(T('placement'), async () => {
     const hello = await ev("fetch('/console/carts/hello.ember').then(function (r) { return r.text(); })");
     const reset = async () => { await ev("EP.App.editor().replaceAll(" + JSON.stringify(hello) + ", { notify: true, kind: 'cmd' })"); await sleep(900); await ev("document.getElementById('logClear').click()"); };
@@ -625,10 +674,17 @@ async function phone(label) {
     check(t3 === t1.replace('    cls(0);\n', '    cls(0);\n    circ(x, y, r);\n'), T('Insert puts the call on its own line in the editor'));
     check(st[st.length - 1] === 'code', T('on a phone Insert closes the Docs onto the code (stack ' + st.join('+') + ')'));
     check(/inserted at line 4/.test(said), T('the status line says where: ' + said.slice(0, 40)));
+    await shot('phone_insert_ok');
     await ev("document.getElementById('btnUndo').click()");
     await ev("EP.App.phone.open('docs')"); await sleep(700);
     check((await count('.dx-toast:not([hidden])')) === 0, T('back in the Docs after an Insert, no stale message waits over the page'));
     await noPageScroll(T('after Insert'));
+    await ev("EP.App.editor().replaceAll('@entry fn boot() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); return; }\\n', { notify: true, kind: 'cmd' })"); await sleep(900);
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()");
+    await pressSel('#dx-n-circ .dx-act'); await sleep(900);
+    const noFit = await stackNow();
+    check(noFit[noFit.length - 1] === 'docs' && /does not fit at the caret/.test((await text('.dx-toast:not([hidden])')) || '') && (await editorText()).indexOf('circ') < 0, T('a call that would not compile leaves the Docs open with the reason and the code as it was'));
+    await shot('phone_insert_nofit');
   });
   await section(T('editor'), async () => {
     await ev("EP.App.phone.closeAll()"); await sleep(500);

@@ -117,6 +117,14 @@
     return n.name + '(' + names.join(', ') + ')';
   }
 
+  // the same call with a value of the right type for every parameter, so that it compiles where the template's names do not
+  var PROBE_CALLS = { sprite: 'sprite(r"""\n..\n..\n""", 1)', zsprite: 'zsprite(r"""\n0\n""", 1)', backlight: 'backlight(50)', light: 'light(-1)', music: 'music("tune a\\nchords 0")' };
+  function nativeProbe(n) {
+    if (PROBE_CALLS[n.name]) return PROBE_CALLS[n.name];
+    var m = /\(([^)]*)\)/.exec(n.sig), params = !m ? [] : m[1].split(',').map(function (p) { return p.split(':')[1] || ''; }).filter(Boolean);
+    return n.name + '(' + params.map(function (t) { t = t.trim(); return t === 'u8[]' ? '"x"' : /^f(32|64)$/.test(t) ? '1.5' : '1'; }).join(', ') + ')';
+  }
+
   // ---- where an insert goes ------------------------------------------------------------------------------------
   var INDENT_UNIT = '    ', DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
   var SPANS = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
@@ -274,6 +282,11 @@
       return { from: f, to: t, text: body, select: sel, line: code.slice(0, f).split('\n').length + /^\n*/.exec(body)[0].length, declaration: isDecl };
     }
     function markIn(lead, body) { var k = /\(\s*/.exec(body); return what === 'example' || !k ? -1 : lead.length + k.index + k[0].length; }
+    function placeAbove(jump) {                // the statement goes on the line above a return, break or continue, where it can run
+      var pad = indentOf(code.slice(jump.start, jump.end));
+      return plan(jump.start, jump.start, (what === 'example' ? reindent(body, pad) : pad + body) + '\n', markIn(pad, body));
+    }
+    var isDecl, body;
     if (what === 'colour') return plan(from, to, text, -1);
     var masked = maskCode(code);
     isDecl = DECLARATION_START.test(text); body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
@@ -290,11 +303,6 @@
     var depthStart = depthAt(masked, b.start), depthEnd = depthAt(masked, b.end);
     if (isDecl) {
       if (depthStart > 0 && depthEnd > 0) return { error: 'move the caret outside every function to insert a declaration' };
-    function placeAbove(jump) {                // the statement goes on the line above a return, break or continue, where it can run
-      var pad = indentOf(code.slice(jump.start, jump.end));
-      return plan(jump.start, jump.start, (what === 'example' ? reindent(body, pad) : pad + body) + '\n', markIn(pad, body));
-    }
-    var isDecl, body;
       var have = topLevelNames(masked), mine = topLevelNames(maskCode(text)), clash = Object.keys(mine).filter(function (n) { return n in have; })[0];
       if (clash) return { error: 'this cart already declares ' + clash + ' (line ' + have[clash] + ')' };
       var out = what === 'example' ? reindent(body, '') : body;
@@ -556,7 +564,7 @@
   function outline(ast) { return ast.filter(function (b) { return b.k === 'h' && b.level === 2; }); }
 
   var Pure = {
-    model: model, nativeTemplate: nativeTemplate, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
+    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet
   };
@@ -879,7 +887,7 @@
       var top = el('div', 'dx-nat-top', a);
       signature(top, n);
       var acts = el('div', 'dx-acts', top), g = m.groupByName[n.group];
-      if (o.insert) btn('dx-act', 'Insert', acts, function (e) { doInsert(nativeTemplate(n), n.name, e.currentTarget); }).setAttribute('aria-label', 'Insert ' + n.name + ' at the caret');
+      if (o.insert) btn('dx-act', 'Insert', acts, function (e) { doInsert(nativeTemplate(n), n.name, e.currentTarget, null, nativeProbe(n)); }).setAttribute('aria-label', 'Insert ' + n.name + ' at the caret');
       if (!n.math) btn('dx-act', 'Guide', acts, function () { open({ tab: 'guide', page: data.home, id: g && g.headId }); }).setAttribute('aria-label', 'Open ' + n.name + ' in the guide');
       var d = el('p', 'dx-desc', a);
       if (n.detail) spansToDom(d, n.detail); else d.textContent = n.desc;
@@ -1042,8 +1050,11 @@
       }
       toastTimer = win.setTimeout(closeToast, res.ok ? 7000 : 12000);
     }
-    function doInsert(text, what, button, focusTarget) {
-      var res = o.insert(text, what);
+    function doInsert(text, what, button, focusTarget, probe) {
+      var res = o.insert(text, what, probe);
+      if (res && typeof res.then === 'function') res.then(function (r) { afterInsert(r, button, focusTarget); }); else afterInsert(res, button, focusTarget);
+    }
+    function afterInsert(res, button, focusTarget) {
       if (!res) return;
       if (res.ok && button && button.classList.contains('dx-act')) {
         var was = button.getAttribute('data-label') || button.textContent;
@@ -1075,7 +1086,7 @@
         var nat = c.native, g = m.groupByName[nat.group];
         btn('dx-act', 'Reference', acts, function () { open({ native: nat.name }); });
         if (!nat.math) btn('dx-act', 'Guide', acts, function () { open({ tab: 'guide', page: data.home, id: g && g.headId }); });
-        if (o.insert) btn('dx-act', 'Insert', acts, function () { var term = cardFor; closeCard(); doInsert(nativeTemplate(nat), nat.name, null, term); });
+        if (o.insert) btn('dx-act', 'Insert', acts, function () { var term = cardFor; closeCard(); doInsert(nativeTemplate(nat), nat.name, null, term, nativeProbe(nat)); });
       } else if (c.topic) btn('dx-act', 'Guide: ' + c.title, acts, function () { open({ tab: 'guide', page: c.topic.path, id: c.topic.id }); });
       box.hidden = false;
       placeCard(t);
@@ -1194,7 +1205,10 @@
       if (!ui.results.hidden && !ui.results.contains(e.target) && e.target !== ui.q) closeResults();
       if (!ui.card.hidden && !ui.card.contains(e.target) && !termAt(e.target)) closeCard();
     }
+    var panel = null;
+    function onPanelToggle() { if (!panel.open) closeToast(); }
     function destroy() {
+      if (panel) panel.removeEventListener('toggle', onPanelToggle);
       doc.removeEventListener('pointerdown', onOutsidePointer, true);
       stopSpy();
       if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading);
@@ -1221,6 +1235,8 @@
         else if (e.key === 'Escape' && !ui.card.hidden) { e.stopPropagation(); closeCard(); }
       });
       ui.view.addEventListener('scroll', followTerm, { passive: true });
+      panel = root.closest ? root.closest('details') : null;
+      if (panel) panel.addEventListener('toggle', onPanelToggle);
       doc.addEventListener('pointerdown', onOutsidePointer, true);
       // a pointer that can hover opens a card after a short rest; a tap opens it on touch. The card holds buttons, so it stays while the pointer is on it.
       root.addEventListener('mouseover', function (e) {
