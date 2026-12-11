@@ -1754,6 +1754,7 @@ fn new_game() {
     g_flags = 0;
     g_has_save = true;
     g_sel_house = START_HOUSE;
+    for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = -1; }
     save_all();
 }
 
@@ -1815,7 +1816,7 @@ fn update_pause() {
     if (btnp(START) || (btnp(BTN_A) && g_pause_i == 0) || btnp(BTN_B)) { set_paused(false); return; }
     if (!btnp(BTN_A)) { return; }
     if (g_pause_i == 1) { g_show_hint = 120; set_paused(false); }
-    else if (g_pause_i == 2) { g_music = 1 - g_music; music_volume(g_music == 1 ? 15 : 0); }
+    else if (g_pause_i == 2) { g_music = 1 - g_music; music_volume(g_music == 1 ? 15 : 0); save_all(); }
     else if (g_pause_i == 3) {
         g_life_matches = min_i64(g_life_matches + g_warm_gain, 2147483647);
         warm_front(g_warm_gain);
@@ -1869,7 +1870,76 @@ fn tick_seq() {
 
 fn music_scene() { }
 
-fn save_all() { }
+// ------------------------------------------------------------ saves (slots 0..25 and the checksum in 63)
+const WL_MAGIC: i64 = 1464598528;
+const WL_VERSION: i64 = 1;
+const SAVE_WORDS: i64 = 26;
+const SLOT_SUM: i64 = 63;
+global sv: i64[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+fn glint_word(k: i64) -> i64 {
+    let mut w: i64 = 0;
+    for (let mut i: i64 = 0; i < 15 && k * 15 + i < 40; i += 1) { w |= gl[k * 15 + i] << (2 * i); }
+    return w;
+}
+
+fn save_word(i: i64) -> i64 {
+    if (i == 0) { return WL_MAGIC + WL_VERSION; }
+    if (i == 1) { return cleared_count() + g_friends * 64 + (g_music == 1 ? 15 : 0) * 65536 + g_flags * 1048576; }
+    if (i >= 2 && i <= 4) { return glint_word(i - 2); }
+    if (i == 5) { return g_buttons; }
+    if (i >= 7 && i <= 12) { return hp[i - 7] + stars[i - 7] * 4096 + life_tricks[i - 7] * 1048576; }
+    if (i >= 13 && i <= 18) { return own[i - 13] + shiny[i - 13] * 64 + dups[i - 13] * 4096; }
+    if (i == 19) { return (man_w[0] + man_h[0] * 8) + (man_w[1] + man_h[1] * 8) * 1024 + (man_w[2] + man_h[2] * 8) * 1048576; }
+    if (i == 21) { return g_pity * 262144; }
+    if (i == 24) { return g_life_matches; }
+    if (i == 25) { return g_best_chain_ever + g_serial * 32; }
+    return 0;
+}
+
+fn save_all() {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < SAVE_WORDS; i += 1) {
+        let w: i64 = save_word(i);
+        sum = (sum * 31 + w) & 2147483647;
+        if (w != sv[i]) { save(i, w); sv[i] = w; }
+    }
+    if (sum != sv[SLOT_SUM]) { save(SLOT_SUM, sum); sv[SLOT_SUM] = sum; }
+}
+
+fn load_all() -> bool {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = load(i); }
+    for (let mut i: i64 = 0; i < SAVE_WORDS; i += 1) { sum = (sum * 31 + sv[i]) & 2147483647; }
+    if (sv[0] != WL_MAGIC + WL_VERSION || sv[SLOT_SUM] != sum) {
+        if (sv[0] != 0 && BOT_TRACE == 1) { trace("save: not readable, starting new"); }
+        for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = -1; }
+        return false;
+    }
+    g_friends = (sv[1] >> 6 & 63) | 1;
+    g_music = (sv[1] >> 16 & 15) > 0 ? 1 : 0;
+    g_flags = sv[1] >> 20 & 255;
+    for (let mut h: i64 = 0; h < 40; h += 1) { gl[h] = (sv[2 + h / 15] >> (2 * (h % 15))) & 3; }
+    g_buttons = sv[5] % 1000000;
+    for (let mut f: i64 = 0; f < 6; f += 1) {
+        hp[f] = sv[7 + f] & 4095;
+        stars[f] = (sv[7 + f] >> 12) & 255;
+        life_tricks[f] = (sv[7 + f] >> 20) & 1023;
+        own[f] = sv[13 + f] & 63;
+        shiny[f] = (sv[13 + f] >> 6) & 63;
+        dups[f] = (sv[13 + f] >> 12) & 4095;
+    }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let m: i64 = (sv[19] >> (10 * i)) & 1023;
+        man_w[i] = (m & 7) <= 3 ? (m & 7) : 0;
+        man_h[i] = (m >> 3) & 127;
+    }
+    g_pity = (sv[21] >> 18) & 7;
+    g_life_matches = sv[24];
+    g_best_chain_ever = sv[25] & 31;
+    g_serial = (sv[25] >> 5) & 1048575;
+    return true;
+}
 
 // ------------------------------------------------------------ drawing: text helpers and portraits
 fn friend_name(f: i64) {
@@ -2243,6 +2313,15 @@ fn draw_screen() {
     else { draw_befriend(); }
 }
 
+fn trace_loaded() {
+    if (BOT_TRACE == 0 || !g_has_save) { return; }
+    trace("L");
+    tracen(cleared_count());
+    tracen(g_buttons);
+    tracen(g_friends);
+    tracen(man_w[0]);
+}
+
 fn trace_end() {
     if (BOT_TRACE == 0) { return; }
     trace("E");
@@ -2257,6 +2336,9 @@ fn boot() -> i64 {
     load_sprites_board();
     load_sprites_friends();
     load_sprites_lane();
+    g_has_save = load_all();
+    music_volume(g_music == 1 ? 15 : 0);
+    trace_loaded();
     g_mode = M_TITLE;
     return 1;
 }

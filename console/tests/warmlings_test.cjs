@@ -133,6 +133,7 @@ const END_LINES = 5;
 async function play(E, src, opt) {
   E.M._ec_set_limits(1000000, 10000000, 256);
   E.M._ec_set_seed(opt.seed);
+  if (!opt.keepSaves) E.setSaves(new Array(64).fill(0));
   const r = E.load(src, 1);
   if (r.rc !== 0 || r.diag) return { fails: ['load rc=' + r.rc + ' ' + r.diag.slice(0, 200)], ends: [], settles: 0, stirs: 0, swaps: 0, bad: 0, peak: 0, sum: 0, ticks: 0, fnv: {}, scores: [], ms: 0, worstMs: 0, specials: 0, friendsFed: 0 };
   const R = rules(HOUSE_KINDS);
@@ -320,7 +321,54 @@ async function main() {
     note('units: mean ' + Math.round(a.sum / a.ticks) + ', peak ' + a.peak + ' (targets 40000 / 250000); ms/tick mean ' + (a.ms / a.ticks).toFixed(2) + ' worst ' + a.worstMs.toFixed(1));
   }
 
-  // ---- 6. hot swap ----
+  // ---- 6. saves (2.6, 6.4) ----
+  {
+    const WL = 1464598528 + 1;
+    const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+    const newGame = () => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 1 * 64 + 15 * 65536; w[7] = 10; w[63] = sum(w); return w; };
+    const decode = (w) => {
+      const gl = []; for (let h = 0; h < 40; h++) gl.push((w[2 + Math.floor(h / 15)] >> (2 * (h % 15))) & 3);
+      const man = []; for (let i = 0; i < 3; i++) { const m = (w[19] >> (10 * i)) & 1023; man.push({ wrap: m & 7, warm: m >> 3 }); }
+      return { cleared: w[1] & 63, friends: (w[1] >> 6) & 63, gl, buttons: w[5], hp: [0, 1, 2, 3, 4, 5].map((f) => w[7 + f] & 4095), man, checksum: w[63] === sum(w) };
+    };
+    const E2 = E;
+    E2.M._ec_set_limits(1000000, 10000000, 256);
+    E2.M._ec_set_seed(0xC0FFEE);
+    E2.setSaves(new Array(64).fill(0));
+    const cold = E2.load(patched(SOURCE, { BOT_TRACE: 1 }), 1);
+    ok(cold.rc === 0, 'saves: cold load');
+    for (let t = 1; t <= 70; t++) { const rc = E2.tick(t === 30 ? BTN.START : 0); if (rc !== 0) { ok(false, 'saves: tick ' + t + ' rc ' + rc + ' ' + E2.diag().slice(0, 200)); break; } }
+    const words = E2.saves();
+    const want = newGame();
+    ok(JSON.stringify(words) === JSON.stringify(want), 'saves: a new game writes the pinned words: ' + JSON.stringify(words.map((v, i) => v !== want[i] ? i + ':' + v + '/' + want[i] : null).filter(Boolean)));
+    ok(words.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are never written');
+
+    const house = 2;
+    const r = await play(E, patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: house }), { seed: 4242, botSeed: 3, ticks: 9000, badPct: 0, policy: 'greedy', stopAfterEnds: 1 });
+    ok(r.fails.length === 0 && r.ends.length === 1, 'saves: a house played: ' + r.fails.join(' | '));
+    const w2 = E.saves();
+    const d = decode(w2);
+    ok(d.checksum, 'saves: slot 63 holds the checksum of slots 0..25');
+    ok(d.cleared === house + (r.ends[0].won ? 1 : 0), 'saves: houses cleared ' + d.cleared);
+    for (let h = 0; h < house; h++) ok(d.gl[h] === 1, 'saves: house ' + (h + 1) + ' starts with 1 Glint');
+    ok(d.gl[house] === r.ends[0].glints, 'saves: Glints ' + d.gl[house] + ' agree with the trace ' + r.ends[0].glints);
+    ok(d.buttons >= r.ends[0].buttons, 'saves: Buttons ' + d.buttons + ' cover the ' + r.ends[0].buttons + ' of the house');
+    if (r.ends[0].won) ok(d.man[0].wrap === r.ends[0].glints, 'saves: the Parcel of the house is on the mantel');
+    ok(w2.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are still 0');
+
+    E.M._ec_reset();
+    E.tick(0);
+    ok(/(^|\n)L\n/.test(E.log()), 'saves: _ec_reset keeps the words and the next @entry reads them: ' + JSON.stringify(E.log().slice(0, 60)));
+    E.logClear();
+
+    const flip = (slot, bit) => { const w = E.saves(); w[slot] ^= 1 << bit; E.setSaves(w); E.M._ec_reset(); E.tick(0); const l = E.log(); E.logClear(); return l; };
+    ok(/save: not readable, starting new/.test(flip(5, 3)), 'saves: one flipped bit in slot 5 starts a new game');
+    E.setSaves(w2);
+    ok(!/save: not readable/.test(flip(40, 2)) , 'saves: a flipped bit in a slot above 25 changes nothing');
+    note('saves: pinned new game, Glints, Buttons, mantel, checksum, restore, corruption');
+  }
+
+  // ---- 7. hot swap ----
   {
     const r0 = E.load(SOURCE, 1);
     ok(r0.rc === 0, 'cold load');
