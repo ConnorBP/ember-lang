@@ -972,7 +972,7 @@
       else {
         F.plan = plan;
         var pick = plan.pick;
-        for (i = 0; i < plan.options.length; i++) if (plan.options[i].where === prev) pick = i;
+        for (var i = 0; i < plan.options.length; i++) if (plan.options[i].where === prev) pick = i;
         plan.options.forEach(function (o, k) {
           var lab = el('label', 'ide-spr-opt'), rad = el('input', '');
           rad.type = 'radio'; rad.name = 'ide-spr-where'; rad.value = o.where;
