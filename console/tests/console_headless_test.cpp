@@ -3836,9 +3836,6 @@ static void sec_family_saves(const std::string& src) {
 
     // (b) A home with warmth and nothing else writes its block (ext_used); the visited bit alone does too.
     {
-        std::vector<int64_t> s = with_family(cot, 0);
-        s[38] = 0; s[39] = 0; s[40] = 0; s[41] = 0; s[42] = 0; s[43] = 0; s[47] = 0;
-        s = with_checksum(s);
         std::vector<int64_t> after;
         if (family_save_after(src, with_family(cot, 40), "warmth only", &after)) {
             hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 0, "saves: warmth 40 loads from a block with no rank, merit or dream best");
@@ -3929,6 +3926,39 @@ static void sec_family_saves(const std::string& src) {
             hcheck(have_plain && diff.empty(), "saves: rollback of a family-only block: slots 0..37 and 48..63 equal those of the same save with no family:" + diff);
             if (furn_boot(src, after, "after family-only rollback")) hcheck(gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_day") == 4, "saves: the family cart then loads that save with fm_warm 0 and the day kept");
         }
+    }
+
+    // (g) Words 43..46 of a later wave: this build keeps every bit it does not own and replaces its own (bits 0-6 and 25 of word 43).
+    {
+        const int64_t later = (int64_t(0x3ffff) << 7) + (int64_t(31) << 26);
+        auto with_words = [&](std::vector<int64_t> w, int64_t w43) {
+            w = with_family(w, w43);
+            w[44] = 123456789; w[45] = 7; w[46] = 0x7fffffff;
+            w[47] = ext_sum31(w);
+            return with_checksum(w);
+        };
+        auto save_now_after = [&](const std::vector<int64_t>& w, const std::string& tag, std::vector<int64_t>* saved) {
+            if (!furn_boot(src, w, tag)) return false;
+            const std::vector<int> m = mask_script("30:64,31:0,60:64,61:0,70:4,71:0,80:4,81:0,90:16,91:0", 100);
+            const bool ok = fx_ticks(m, 1, 100, tag, nullptr);
+            *saved = save_words();
+            return ok;
+        };
+        const std::vector<int64_t> kept = with_words(e4, 40 + (int64_t(1) << 25) + later);
+        std::vector<int64_t> after;
+        if (family_save_after(src, kept, "later words", &after)) {
+            hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 1 && words_str(after, 38, 48) == words_str(kept, 38, 48), "saves: a block with later-wave bits in 43 and words 44..46 re-saves unchanged: got " + words_str(after, 38, 48));
+        }
+        if (save_now_after(kept, "later words, SAVE NOW", &after))
+            hcheck(words_str(after, 38, 48) == words_str(kept, 38, 48) && after[47] == ext_sum31(after), "saves: SAVE NOW writes the same words back: got " + words_str(after, 38, 48));
+        const std::vector<int64_t> forged = with_words(e4, 127 + later);
+        if (family_save_after(src, forged, "later words, forged warmth", &after)) {
+            hcheck(gi("fm_warm") == 100 && after[43] == (forged[43] & ~int64_t(127)) + 100 && after[44] == forged[44] && after[45] == forged[45] && after[46] == forged[46] && after[47] == ext_sum31(after),
+                   "saves: warmth 127 re-saves as 100 and every later bit stays: got " + words_str(after, 43, 48));
+        }
+        const std::vector<int64_t> only_later = with_words(cot, later);
+        if (family_save_after(src, only_later, "later words only", &after))
+            hcheck(words_str(after, 38, 48) == words_str(only_later, 38, 48), "saves: a block that holds only later-wave words is written back, not dropped: got " + words_str(after, 38, 48));
     }
 }
 
