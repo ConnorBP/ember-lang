@@ -119,6 +119,9 @@ t_sh=$SECONDS
 node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { tail -40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; rc=1; }
 grep -q '^cart_share_test: PASS$' "$LOGDIR/cart_share.log" || { tail -20 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test printed no PASS line"; rc=1; }
 echo "== cart_share_test: $((SECONDS - t_sh)) s (time is information only)"
+# my_carts_test: the registry of the visitor's own carts (ids, a broken registry, write order, delete with trash and put back); node only
+node "$ROOT/console/tests/my_carts_test.cjs" "$ROOT" > "$LOGDIR/my_carts.log" 2>&1 || { tail -40 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test failed"; rc=1; }
+grep -q '^my_carts_test: PASS$' "$LOGDIR/my_carts.log" || { tail -20 "$LOGDIR/my_carts.log"; echo "::error::my_carts_test printed no PASS line"; rc=1; }
 # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
 node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { tail -40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; rc=1; }
 grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; rc=1; }
