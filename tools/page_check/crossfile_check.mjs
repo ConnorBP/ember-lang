@@ -1,0 +1,326 @@
+// node crossfile_check.mjs : drives the REAL console page (web/console/index.html) in chrome-headless-shell over CDP and checks the
+// editor's tools across the files of a cart (plan_RETRO_CONSOLE phase F3): go to symbol with the file beside each row, go to definition
+// into another file and the Back link that returns to the file, F12 and Ctrl+click on an import line, completion and the did-you-mean
+// hint with names of every file, the sprite form's ids and clash note over every file, the Music panel's tunes from every file,
+// and Copy cart.
+//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9571 DBG=9573] [SHOTS=/dir for the pictures] node tools/page_check/crossfile_check.mjs [repo_root]
+// It starts its own node http server on PORT and a headless shell with remote debugging port DBG, keeps the shell's profile in
+// OUT/.profile, prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser, never ports 8765-8768.
+// Runs on the wasm EH module (the page); JS=1 runs the wasm2js one too.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { launch, sleep } from '../display/gl/cdp.mjs';
+
+const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
+const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
+const PORT = +(process.env.PORT || 9561), DBG = +(process.env.DBG || 9563);
+const SHOTS = process.env.SHOTS || path.join(OUT, 'shots');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown' };
+const srv = http.createServer((q, r) => {
+  let u = '/';
+  try { u = decodeURIComponent(q.url.split('?')[0]); } catch (e) { r.writeHead(400); r.end(); return; }
+  const f = path.join(root, u);
+  if (!(f === root || f.startsWith(root + path.sep)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
+  r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  r.end(fs.readFileSync(f));
+}).listen(PORT, '127.0.0.1');
+const BASE = 'http://127.0.0.1:' + PORT + '/web/console/index.html';
+let URL0 = BASE;
+
+let fails = 0, checks = 0;
+function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
+const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
+async function stopShell() {
+  for (let i = 0; i < 50; i++) {
+    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
+    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
+    await sleep(100);
+  }
+}
+
+
+
+const NS = 'ember-pocket:v1:';
+const g = await launch(path.join(OUT, '.profile'), DBG);
+const ev = (e) => g.ev(e);
+const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
+const wait = async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await ev('!!(' + expr + ')')) return true; await sleep(50); } return false; };
+const mouse = (type, x, y) => g.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
+const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(80); };
+const centre = (sel, nth = 0) => evj(`(function () { const e = document.querySelectorAll(${JSON.stringify(sel)})[${nth}]; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+const clickSel = async (sel, nth = 0) => { const c = await centre(sel, nth); if (!c) throw new Error('no element ' + sel); await click(c.cx, c.cy); };
+const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
+const clickText = async (sel, text) => {
+  const c = await evj(`(function () { const e = ${byText(sel, text)}; if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+  if (!c) throw new Error('no ' + sel + ' with text ' + text + ' (have ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)) + ')');
+  await click(c.cx, c.cy);
+};
+const insert = async (t) => { await g.send('Input.insertText', { text: t }); await sleep(60); };
+const key = async (name, code, vk) => {
+  const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+  await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(80);
+};
+const tabs = () => evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-tab'), function (t) { return { name: t.querySelector('.ft-label').textContent, active: t.classList.contains('active'), err: (t.querySelector('.ft-err') || {}).textContent || '', trap: !!t.querySelector('.ft-trap'), dot: !!t.querySelector('.ft-dot'), close: !!t.querySelector('.ft-close') }; })`);
+const activeName = async () => (await tabs()).filter((t) => t.active).map((t) => t.name)[0];
+const names = async () => (await tabs()).map((t) => t.name);
+const keys = () => evj(`Object.keys(localStorage).filter(function (k) { return k.indexOf(${JSON.stringify(NS)}) === 0 && k.indexOf('prefs') < 0 && k.indexOf('saves') < 0; }).map(function (k) { return k.slice(${NS.length}); }).sort()`);
+const text = () => ev('EP.App.editor().getValue()');
+const status = () => ev("document.getElementById('statusText').textContent");
+const chip = () => ev("document.getElementById('statusChip').textContent");
+const selectAllAndType = async (t) => { await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
+const settle = async () => { await sleep(900); };
+const openList = async () => { if (!(await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) await clickSel('#fileTabs .ft-files'); await sleep(100); };
+const closeList = async () => { if (await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')")) { await key('Escape', 'Escape', 27); await sleep(100); } };
+const logLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; })`);
+const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); await sleep(400); };
+const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
+const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.message).slice(0, 300)); } };
+const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
+
+
+const reload = async () => { await g.nav('about:blank'); await g.nav(URL0); };
+const wipeKeys = () => ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && k.indexOf('prefs') < 0 && k.indexOf('saves') < 0; }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
+const stage = (files, active) => ev(`(function () { const f = ${JSON.stringify(files)}, ns = ${JSON.stringify(NS)}, order = Object.keys(f);
+  localStorage.setItem(ns + 'draft:hello', f['main.ember']);
+  order.forEach(function (p) { if (p !== 'main.ember') localStorage.setItem(ns + 'fdraft:hello:' + p, f[p]); });
+  localStorage.setItem(ns + 'files:hello', JSON.stringify({ v: 1, entry: 'main.ember', files: order, tabs: order, active: ${JSON.stringify(active)}, view: {} })); })()`);
+const restage = async (files, active) => { await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0); await stage(files, active); await reload(); await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await pickCart('hello'); await sleep(500); };
+
+const UTIL = `// helpers shared by the whole cart
+const SPARK: i64 = 0;
+const GEM: i64 = 1;
+
+struct Pt { x: i64; y: i64; }
+
+// keeps v between lo and hi
+fn clamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+`;
+const ART = `fn load_sprites() {
+    sprite(r"""
+        ..dd..
+        .dccd.
+        dceecd
+        dceecd
+        .dccd.
+        ..dd..
+    """, SPARK);
+    sprite(r"""
+        ..77..
+        .7ff7.
+        7ffff7
+        .7ff7.
+        ..77..
+    """, GEM);
+}
+`;
+const MAIN = `import "util.ember";
+import "art.ember";
+
+global px: i64 = 76;
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+}
+
+@on_tick
+fn tick() {
+    if (btn(0)) { px -= 1; }
+    if (btn(1)) { px += 1; }
+    px = clamp(px, 0, 150);
+    let q: Pt = Pt { x: px, y: 60 };
+    cls(1);
+    spr(SPARK, q.x, q.y, 0);
+    spr(GEM, 20, 20, 0);
+}
+`;
+const lineOf = (t, needle, nth = 0) => { let at = -1; for (let i = 0; i <= nth; i++) at = t.indexOf(needle, at + 1); return t.slice(0, at).split('\n').length; };
+const placeCaret = (needle, delta = 0, nth = 0) => ev(`(function () { const e = EP.App.editor(), t = e.getValue(); let at = -1; for (let i = 0; i <= ${nth}; i++) at = t.indexOf(${JSON.stringify(needle)}, at + 1); e.focus(); e.textarea.setSelectionRange(at + ${delta}, at + ${delta}); return at; })()`);
+const caretLine = () => ev('(function () { const e = EP.App.editor(); return e.getValue().slice(0, e.textarea.selectionStart).split("\\n").length; })()');
+const statusLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#statusText button.link'), function (b) { return b.textContent; })`);
+const pickerRows = () => evj(`Array.prototype.map.call(document.querySelectorAll('.ide-pick-opt'), function (r) { return { k: r.querySelector('.ide-opt-k').textContent, name: r.querySelector('.ide-opt-l').textContent, at: r.querySelector('.ide-opt-d').textContent }; })`);
+const popRows = () => evj(`Array.prototype.map.call(document.querySelectorAll('#ide-pop-list .ide-opt'), function (r) { return r.querySelector('.ide-opt-l').textContent; })`);
+const ctrlClickAt = (off) => ev(`(function () { const e = EP.App.editor(), ta = e.textarea, r = ta.getBoundingClientRect(), c = e.ext.caretRect(${off}), lh = c.h, mac = /Mac|iPhone|iPad/.test(String(navigator.platform || navigator.userAgent || ''));
+  ta.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: !mac, metaKey: mac, clientX: r.left + c.x + 6, clientY: r.top + c.y + lh / 2 })); })()`);
+const keyMod = async (name, code, vk, modifiers) => {
+  const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+  await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(120);
+};
+
+console.log('== crossfile_check (load ' + load() + ')');
+URL0 = BASE;
+await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await reload();
+check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'boot: the console loads');
+await restage({ 'main.ember': MAIN, 'util.ember': UTIL, 'art.ember': ART }, 'main.ember');
+check(await wait('EP.App.state.loaded', 60000), 'staged: a three-file cart opens');
+check((await names()).join() === 'main.ember,util.ember,art.ember', 'staged: three tabs ' + (await names()).join());
+check((await ev("document.getElementById('statusChip').textContent")) === 'LIVE', 'staged: the cart compiles and runs (chip ' + (await chip()) + ', ' + (await status()) + ' ' + (await ev("(function () { const l = document.getElementById('logList'); return Array.prototype.map.call(l.querySelectorAll('li, div, p'), function (n) { return n.textContent; }).slice(0, 8).join(' / ').slice(0, 600); })()")) + ')');
+
+await sect('goto', async () => {
+  await ev('EP.App.editor().focus()');
+  await keyMod('O', 'KeyO', 79, 2 | 8);
+  check(await wait("document.querySelector('.ide-pick:not([hidden])')", 2000), 'goto: Ctrl+Shift+O opens the symbol picker');
+  const rows = await pickerRows();
+  const want = ['boot', 'reloaded', 'tick', 'px', 'SPARK', 'GEM', 'Pt', 'clamp', 'load_sprites'];
+  check(want.every((n) => rows.some((r) => r.name.indexOf(n) === 0)), 'goto: the picker lists the symbols of all three files: ' + rows.map((r) => r.name.split('(')[0]).join(' '));
+  const clampRow = rows.find((r) => r.name.indexOf('clamp') === 0), bootRow = rows.find((r) => r.name.indexOf('boot') === 0);
+  check(clampRow && /^util\.ember:\d+$/.test(clampRow.at), 'goto: a row of another file shows its file and line (' + (clampRow && clampRow.at) + ')');
+  check(bootRow && /^(@entry\s+)?\d+$/.test(bootRow.at), 'goto: a row of this file shows only the line (' + (bootRow && bootRow.at) + ')');
+  await shot('f3_goto_picker');
+  await insert('clamp'); await sleep(120);
+  check((await pickerRows()).length === 1, 'goto: typing filters across files');
+  await key('Enter', 'Enter', 13); await sleep(250);
+  check((await activeName()) === 'util.ember', 'goto: Enter on clamp opens util.ember (' + (await activeName()) + ')');
+  check((await caretLine()) === lineOf(UTIL, 'fn clamp'), 'goto: the caret is on the definition line ' + (await caretLine()));
+  const st = await status();
+  check(/jumped to clamp \(util\.ember:8\) - Back to main\.ember:/.test(st), 'goto: the status line names both files: ' + st);
+  await ev("document.getElementById('statusbar').scrollIntoView({ block: 'end' })"); await sleep(200);
+  await shot('f3_goto_after');
+  await ev('window.scrollTo(0, 0)');
+  const fromLine = +/Back to main\.ember:(\d+)/.exec(st)[1];
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(250);
+  check((await activeName()) === 'main.ember' && (await caretLine()) === fromLine, 'goto: Back returns to main.ember line ' + fromLine + ' (' + (await activeName()) + ':' + (await caretLine()) + ')');
+});
+
+await sect('definition', async () => {
+  await placeCaret('clamp(px', 2);
+  await key('F12', 'F12', 123); await sleep(250);
+  check((await activeName()) === 'util.ember' && (await caretLine()) === lineOf(UTIL, 'fn clamp'), 'definition: F12 on a call of clamp opens util.ember at its fn (' + (await activeName()) + ':' + (await caretLine()) + ')');
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(250);
+  check((await activeName()) === 'main.ember', 'definition: Back goes to main.ember');
+  await placeCaret('Pt = Pt', 0); await ev("(function () { const e = EP.App.editor(); const t = e.getValue(); const at = t.indexOf('Pt { x'); e.textarea.setSelectionRange(at + 1, at + 1); })()");
+  await key('F12', 'F12', 123); await sleep(250);
+  check((await activeName()) === 'util.ember' && (await caretLine()) === lineOf(UTIL, 'struct Pt'), 'definition: F12 on a struct literal opens the struct in util.ember');
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(200);
+  const off = await ev(`(function () { const t = EP.App.editor().getValue(); return t.indexOf('q.x') + 2; })()`);
+  await placeCaret('q.x', 2);
+  await key('F12', 'F12', 123); await sleep(250);
+  check((await activeName()) === 'util.ember' && (await caretLine()) === lineOf(UTIL, 'struct Pt'), 'definition: F12 on the field x of a Pt local opens its struct in util.ember');
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(200);
+  await ctrlClickAt(await ev("EP.App.editor().getValue().indexOf('SPARK, q.x') + 2"));
+  await sleep(250);
+  check((await activeName()) === 'util.ember' && (await caretLine()) === lineOf(UTIL, 'const SPARK'), 'definition: Ctrl+click on a const opens util.ember (' + (await activeName()) + ':' + (await caretLine()) + ')');
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(200);
+});
+
+await sect('import', async () => {
+  await placeCaret('import "art', 9);
+  await key('F12', 'F12', 123); await sleep(250);
+  check((await activeName()) === 'art.ember' && (await caretLine()) === 1, 'import: F12 on import "art.ember" opens art.ember (' + (await activeName()) + ')');
+  check(/jumped to art\.ember \(art\.ember:1\) - Back to main\.ember:2/.test(await status()), 'import: the status line has a Back link to main.ember:2 (' + (await status()) + ')');
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(250);
+  check((await activeName()) === 'main.ember', 'import: Back returns');
+  await ctrlClickAt(await ev("EP.App.editor().getValue().indexOf('util.ember') + 2"));
+  await sleep(250);
+  check((await activeName()) === 'util.ember', 'import: Ctrl+click on the name opens util.ember');
+  await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(200);
+  check((await activeName()) === 'main.ember', 'import: back on main.ember by its tab');
+  await placeCaret('global px', 2);
+  const before = await activeName();
+  await key('F12', 'F12', 123); await sleep(200);
+  check((await activeName()) === before, 'import: F12 on a line that is no import and no symbol stays put');
+});
+
+await sect('completion', async () => {
+  await placeCaret('    cls(1);', 0);
+  await insert('    cla'); await sleep(500);
+  await keyMod(' ', 'Space', 32, 2); await sleep(300);
+  const rows = await popRows();
+  check(rows.some((r) => r.indexOf('clamp') === 0), 'completion: typing cla offers clamp from util.ember (' + rows.join(', ') + ')');
+  const detail = await ev("(document.querySelector('.ide-pop-detail') || {}).textContent || ''");
+  check(/util\.ember/.test(detail), 'completion: the detail says where clamp comes from: ' + detail.slice(0, 100));
+  await shot('f3_completion');
+  await key('Escape', 'Escape', 27);
+  await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
+  await insert(MAIN);
+  await placeCaret('    cls(1);', 0);
+  await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await sleep(500);
+  await keyMod(' ', 'Space', 32, 2); await sleep(300);
+  const members = await popRows();
+  check(members.indexOf('x') >= 0 && members.indexOf('y') >= 0, 'completion: w. offers the fields of Pt, a struct of util.ember (' + members.join(', ') + ')');
+  await key('Escape', 'Escape', 27);
+  await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
+  await insert(MAIN); await sleep(300);
+});
+
+await sect('hint', async () => {
+  await placeCaret('    cls(1);', 0);
+  await insert('    clmp(1, 2, 3);\n'); await sleep(1500);
+  const hint = await ev("(document.querySelector('.ed-bubble-hint') || {}).textContent || ''");
+  const bad = await ev("(document.getElementById('statusText') || {}).textContent");
+  check(/Did you mean `clamp`\?/.test(hint) || /clamp/.test(hint), 'hint: an unknown clmp() suggests clamp from util.ember (' + hint + ' | ' + bad + ')');
+  await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
+  await insert(MAIN); await sleep(900);
+});
+
+await sect('sprite', async () => {
+  await placeCaret('    cls(1);', 0);
+  await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 3000); await sleep(250);
+  await clickText('.ide-spr-btn', 'New'); await sleep(250);
+  const id = await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); return i ? i.value : null; })()");
+  check(id === '2', 'sprite: the New form proposes id 2, since art.ember uses 0 and 1 (got ' + id + ')');
+  await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); i.value = '1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()"); await sleep(200);
+  const notes = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
+  check(/id 1 is already defined at art\.ember line \d+/.test(notes), 'sprite: id 1 is reported as defined in art.ember (' + notes.slice(0, 160) + ')');
+  await key('Escape', 'Escape', 27); await sleep(200);
+  if (await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) await key('Escape', 'Escape', 27);
+  await sleep(200);
+});
+
+await sect('music', async () => {
+  await ev("document.getElementById('musicPanel').open = true");
+  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item")', 8000), 'music: the panel loads');
+  const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
+  await ev("document.getElementById('musicPanel').open = false");
+  await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
+  await ev("document.getElementById('musicPanel').open = true");
+  await wait('document.querySelector("#musicBody .mk-item")', 8000); await sleep(300);
+  const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return li.textContent; })`);
+  check(rows.length === 1 && /^dusk - 2 bars/.test(rows[0]) && /util\.ember/.test(rows[0]), 'music: the list shows the tune of util.ember with its file (' + rows.join(' | ').slice(0, 120) + ')');
+  await shot('f3_music_list');
+  await clickSel('#musicBody .mk-open'); await sleep(400);
+  check((await activeName()) === 'util.ember', 'music: Open on it shows util.ember (' + (await activeName()) + ')');
+  const mrows = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return li.textContent; })`);
+  check(mrows.length === 1 && !/util\.ember/.test(mrows[0]), 'music: with util.ember on screen its tune carries no file name (' + mrows.join(' | ').slice(0, 100) + ')');
+  check((await ev("document.querySelector('#musicBody .mk-result').textContent")).indexOf('Opened tune_dusk') === 0, 'music: and the tune is loaded in the tool');
+  await ev("document.getElementById('musicPanel').open = false");
+  await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(200);
+});
+
+await sect('copy', async () => {
+  await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
+  check(await ev("!document.getElementById('btnCopyCart').hidden"), 'copy: the Copy cart button shows for a cart of three files');
+  await clickSel('#btnCopyCart'); await wait('window.__copied !== null', 2000);
+  const copied = await ev('window.__copied');
+  const same = await ev(`(function () { const s = EP.App.session(), want = EP.CartFiles.bundleOf({ id: 'hello', entry: 'main.ember', files: s.texts }).text; return window.__copied === want; })()`);
+  check(same && /^\/\/ --- begin import: util\.ember ---$/m.test(copied) && /^\/\/ --- begin import: art\.ember ---$/m.test(copied), 'copy: the clipboard holds the bundle with both begin markers');
+  const back = await ev(`(function () { const r = EP.CartBundle.split(window.__copied, 'main.ember'); const s = EP.App.session(); return r.split && Object.keys(s.texts).every(function (p) { return r.files[p] === s.texts[p]; }); })()`);
+  check(back, 'copy: pasted back, the markers split it into the same three files');
+  check((await ev("document.getElementById('btnCopyCart').textContent")) === 'Copied', 'copy: the button says Copied');
+  await clickSel('#btnCopy'); await wait('window.__copied !== null', 2000); await sleep(100);
+  check((await ev('window.__copied')) === (await text()), 'copy: Copy still copies only the file on screen');
+  await openList();
+  await shot('f3_files_open');
+  await closeList();
+});
+
+check(errs().length === 0, 'no console errors' + (errs().length ? ': ' + errs().slice(0, 3).join(' | ') : ''));
+console.log('checks: ' + checks + ', failures: ' + fails + ', load ' + load());
+g.close(); srv.close(); await stopShell();
+process.exit(fails ? 1 : 0);

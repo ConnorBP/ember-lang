@@ -103,6 +103,12 @@ t_cf=$SECONDS
 node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { tail -40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; rc=1; }
 grep -q '^cart_files_test: PASS$' "$LOGDIR/cart_files.log" || { tail -20 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test printed no PASS line"; rc=1; }
 echo "== cart_files_test: $((SECONDS - t_cf)) s (time is information only)"
+# ide_cart_files_test: the editor's tools across the files of a cart (symbol index, go to, completion, sprite, Music, import jump, Copy cart); node only
+t_cx=$SECONDS
+node "$ROOT/console/tests/ide_cart_files_test.cjs" "$ROOT" > "$LOGDIR/ide_cart_files.log" 2>&1 || { tail -40 "$LOGDIR/ide_cart_files.log"; echo "::error::ide_cart_files_test failed"; rc=1; }
+grep -q '^ide_cart_files_test: PASS$' "$LOGDIR/ide_cart_files.log" || { tail -20 "$LOGDIR/ide_cart_files.log"; echo "::error::ide_cart_files_test printed no PASS line"; rc=1; }
+grep -E '^ +index of ' "$LOGDIR/ide_cart_files.log" || true
+echo "== ide_cart_files_test: $((SECONDS - t_cx)) s (time is information only)"
 # cart_store_test: what a project keeps in storage (orphans, a bad manifest, interrupted writes, the guard over the bundle, the kept project); node only
 t_cs=$SECONDS
 node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { tail -40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; rc=1; }
