@@ -2169,25 +2169,34 @@
     return !framed && EMBED.frame ? EMBED.frame : { w: window.innerWidth, h: window.innerHeight };
   }
   function layoutEmbed() {
-    const f = embedFrame(), p = EP.Embed.plan(EMBED.view, f.w, f.h, window.devicePixelRatio || 1), root = document.documentElement;
+    const f = embedFrame(), p = EP.Embed.plan(EMBED.view, f.w, f.h, window.devicePixelRatio || 1, EMBED.shell), root = document.documentElement;
     root.classList.remove('embed-game', 'embed-side', 'embed-stack');
     root.classList.add('embed-' + p.layout);
+    root.classList.toggle('embed-shell', p.shell);
     root.classList.toggle('embed-tiny', p.tiny);
     root.classList.toggle('embed-compact', p.compact);
     root.style.setProperty('--ew', f.w + 'px');
     root.style.setProperty('--eh', f.h + 'px');
-    el.shell.style.setProperty('--sw', p.screenW + 'px');
+    el.shell.style.setProperty('--sw', (p.shell ? p.shellW : p.screenW) + 'px');
+    placeEmbedButtons(p);
+  }
+  // the sound button and the link to the full page: over the screen in the bare game view, in the handheld's controls when it is
+  // shown with no editor, otherwise in the editor's toolbar and status bar
+  function placeEmbedButtons(p) {
+    const soundHome = p.layout !== 'game' ? el.soundHome : p.shell ? $('controls') : el.well;
+    const linkHome = p.layout !== 'game' ? el.statusbar : p.shell ? $('controls') : el.well;
+    if (el.sound.parentNode !== soundHome) { if (soundHome === el.soundHome) soundHome.insertBefore(el.sound, soundHome.firstChild); else soundHome.appendChild(el.sound); }
+    if (el.embedOpen.parentNode !== linkHome) linkHome.appendChild(el.embedOpen);
+    el.embedOpen.textContent = linkHome === el.statusbar || !p.shell ? 'Open in Ember Pocket' : 'Full page';
   }
   function startEmbed() {
     document.documentElement.classList.add('embed');
     prefs.muted = EMBED.muted;
-    if (EMBED.view === 'game') el.well.appendChild(el.sound);
+    el.soundHome = el.sound.parentNode;
     el.well.addEventListener('pointerdown', function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } });
     el.embedNote.addEventListener('click', function () { el.embedNote.hidden = true; });
     document.documentElement.classList.toggle('embed-nolink', !EMBED.link);
     el.embedOpen.className = 'embed-open'; el.embedOpen.target = '_blank'; el.embedOpen.rel = 'noopener';
-    el.embedOpen.textContent = 'Open in Ember Pocket';
-    (EMBED.view === 'game' ? el.well : el.statusbar).appendChild(el.embedOpen);
     layoutEmbed();
   }
   function pickCartFromQuery() {
@@ -2346,7 +2355,7 @@
   EP.App = {
     get M() { return M; },
     get phone() { return phone; },
-    get state() { return { loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
+    get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
     savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
     session: function () {
       const texts = Object.assign({}, session.texts);
