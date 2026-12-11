@@ -145,12 +145,17 @@ plain function call; none is a method.
 | `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every ambient pixel on the screen (pixels drawn under `light` keep their own level); see Backlight below |
 | `light(level: i64)` | the light level of what you draw next, 0 to 100; pixels drawn under it show at that level whatever the backlight; -1 goes back to following the backlight; see Light below |
 
+> **TIP:** Draw the whole frame in `@on_tick`, starting with `cls(c)`.
+
 ### Sprites
 
 | Signature | What it does |
 |---|---|
 | `sprite(data: u8[], id: i64) -> i64` | define sprite `id` (0..63) from hex art; returns 1 if ok, 0 if rejected (the old sprite stays and one line goes to the log) |
 | `spr(id: i64, x: i64, y: i64, flags: i64)` | draw sprite `id` with its top-left at (x, y); flags: bit 0 flip-x (1), bit 1 flip-y (2), bit 2 double size (4); transparent pixels are skipped; an empty or bad id draws nothing |
+
+> **TIP:** Define your sprites in a function that both `@entry` and `@on_reload` call, so editing the art
+> shows on screen at once.
 
 ### Depth
 
@@ -196,6 +201,9 @@ zdepth(90);  color(9);  rect(60, 40, 8, 40);            // the post, nearer: it 
 zdepth(60);  color(12); rect(40, 62, 60, 4);            // a bar between them: over the wall, behind the post
 zmode(0);                    // the HUD is drawn without depth
 ```
+
+> **TIP:** Begin every frame with `cls(c); zmode(0); zclear(0);` and call `zmode(0)` again before the HUD:
+> depth state survives hot swaps and traps.
 
 ### Backlight
 
