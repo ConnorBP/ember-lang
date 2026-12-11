@@ -30,14 +30,17 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
   const tAt = page.indexOf('id="docsKeysTable"'), tEnd = tAt < 0 ? -1 : page.indexOf('</table>', tAt);
   check(tAt >= 0 && at > tAt && at < tEnd && end <= tEnd + 8, 'Docs > Keys: the sprite group is inside #docsKeysTable');
   const rows = tAt < 0 || tEnd < 0 ? '' : page.slice(Math.max(at, tAt), tEnd);
-  const cell = (k, v) => new RegExp('<td class="kk">' + k + '[^<]*</td><td>' + v);   // a key cell and its action cell, as a pair
-  const groups = [['Alt+P', cell('Alt\\+P', 'open the sprite editor')], ['Tab', cell('Tab / Shift\\+Tab', 'move through')], ['Esc', cell('Esc \\(in the sprite editor\\)', 'cancel a line')],
-    ['undo and redo', cell('Ctrl\\/Cmd\\+Z, Ctrl\\/Cmd\\+Shift\\+Z, Ctrl\\+Y', 'undo \\/ redo')], ['Ctrl/Cmd+S', cell('Ctrl\\/Cmd\\+S \\(in the sprite editor', 'compile now')],
-    ['colours 0-9', cell('0-9, a-f', 'pick that colour')], ['[ and ]', cell('\\[ and \\]', 'previous \\/ next colour')],
-    ['tools P X G L R I', cell('P, X, G, L, R, I', 'Pen, Erase, Fill, Line, Rect, Pick')], ['flips H V T', cell('H, V, T', 'flip left-right')], ['mirror M', cell('M, Shift\\+M', 'mirror drawing')],
-    ['arrows', cell('Arrows; Shift\\+Arrows', 'move the keyboard cursor')], ['Space', cell('Space or Enter; Shift\\+Space or Shift\\+Enter; Shift\\+click', 'use the tool at the cursor')],
-    ['grid and zoom', cell('# ; \\+ or = ; -', 'grid on or off')]];
-  for (const [name, re] of groups) check(re.test(rows), 'Docs > Keys sprite group has the row: ' + name);
+  // each row is a keycap cell and an action cell; compare the text with the tags taken out, as one pair
+  const strip = (h) => h.replace(/<[^>]*>/g, '');
+  const pairs = [...rows.matchAll(/<tr><td class="kk">(.*?)<\/td><td>(.*?)<\/td><\/tr>/g)].map((m) => [strip(m[1]), strip(m[2])]);
+  const row = (keys, action) => pairs.some(([k, a]) => keys.every((t) => k.indexOf(t) >= 0) && a.indexOf(action) === 0);
+  const groups = [['Alt+P', row(['Alt+P'], 'open the sprite editor')], ['Tab', row(['Tab/Shift+Tab', 'in the sprite editor'], 'move through')], ['Esc', row(['Esc', 'in the sprite editor'], 'cancel a line')],
+    ['undo and redo', row(['Ctrl/Cmd+Z', 'Ctrl/Cmd+Shift+Z', 'Ctrl+Y', 'in the sprite editor'], 'undo / redo')], ['Ctrl/Cmd+S', row(['Ctrl/Cmd+S', 'in the sprite editor'], 'compile now')],
+    ['colours 0-9', row(['0-9', 'a-f'], 'pick that colour')], ['[ and ]', row(['[ and ]'], 'previous / next colour')],
+    ['tools P X G L R I', row(['P', 'X', 'G', 'L', 'R', 'I'], 'Pen, Erase, Fill, Line, Rect, Pick')], ['flips H V T', row(['H', 'V', 'T'], 'flip left-right')], ['mirror M', row(['M', 'Shift+M'], 'mirror drawing')],
+    ['arrows', row(['Arrows', 'Shift+Arrows'], 'move the keyboard cursor')], ['Space', row(['Space', 'Enter', 'Shift+Space', 'Shift+Enter', 'Shift+click'], 'use the tool at the cursor')],
+    ['grid and zoom', row(['#', '+', '=', '-'], 'grid on or off')]];
+  for (const [name, ok] of groups) check(ok, 'Docs > Keys sprite group has the row: ' + name);
 }
 
 // ---- static rules (3.9, 6.1 item 10) ----------------------------------------------------------------------------------------

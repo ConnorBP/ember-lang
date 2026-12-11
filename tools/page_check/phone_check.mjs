@@ -341,7 +341,7 @@ async function main() {
         await shot('c_' + w + 'x' + h + '_saves');
         await panelOpen('Log', 'logPanel', 'log');
         await panelOpen('Docs', 'apiPanel', 'docs');
-        check(await wait("document.querySelector('#docsGuide .doc-content, #docsGuide h2, #docsGuide .doc-nav')", 20000), T('the Docs guide loads inside the sheet'));
+        check(await wait("document.querySelector('#docsRoot .dx-main')", 20000), T('the Docs load inside the sheet'));
         await noScroll(T('docs sheet, guide loaded'));
         await panelOpen('Music', 'musicPanel', 'music');
         check(await wait("document.querySelector('#musicBody .mk-canvas')", 30000), T('the Music panel mounts inside the sheet'));

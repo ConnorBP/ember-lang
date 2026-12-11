@@ -215,59 +215,47 @@
       <details class="panel" id="apiPanel">
         <summary>Docs</summary>
         <div class="api" id="apiBody">
-          <h3>How a cart works</h3>
-          <ol class="how" id="apiHow"></ol>
-          <h3>Buttons</h3>
-          <table class="api-table" id="apiButtons"></table>
-          <h3>Palette (click a swatch to insert its hex digit)</h3>
-          <div class="swatches" id="apiSwatches"></div>
-          <h3>Natives</h3>
-          <table class="api-table" id="apiNatives"></table>
-          <p class="api-note">Nothing else is available beyond the listed functions: no files, strings, arrays or maps.</p>
-          <section id="docsKeys" class="docs-keys" aria-labelledby="docsKeysH">
-            <h3 id="docsKeysH">Keys</h3>
-            <p class="api-note">Game keys (arrows or WASD, Z or J, X or K, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
+          <p class="doc-status" id="docsStatus" role="status">Loading the docs when this panel opens.</p>
+          <div id="docsRoot"></div>
+          <section id="docsKeys" class="docs-keys" hidden>
+            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
             <table class="api-table" id="docsKeysTable">
-            <tr><td class="kk">Ctrl/Cmd+Z</td><td>undo</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+Shift+Z, Ctrl+Y</td><td>redo</td></tr>
-            <tr><td class="kk">Ctrl+Space or Ctrl+I</td><td>open suggestions</td></tr>
-            <tr><td class="kk">Tab (popup open); Enter (popup open and the selection was moved, or opened on request)</td><td>accept the suggestion</td></tr>
-            <tr><td class="kk">Tab / Shift+Tab (snippet mode)</td><td>next / previous tab stop</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+Shift+Space</td><td>show the info card for the symbol at the caret</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+Shift+O, or the Go to button</td><td>go to symbol</td></tr>
-            <tr><td class="kk">Ctrl+G</td><td>go to line</td></tr>
-            <tr><td class="kk">F12; Cmd+click on macOS, Ctrl+click elsewhere</td><td>go to definition</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+Shift+\</td><td>jump to the matching bracket</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+F (focus in the editor)</td><td>find</td></tr>
-            <tr><td class="kk">Ctrl+H (Windows/Linux), Cmd+Alt+F (macOS)</td><td>replace</td></tr>
-            <tr><td class="kk">Enter / Shift+Enter in the find box; F3 / Shift+F3; Cmd+G / Cmd+Shift+G on macOS</td><td>next / previous match</td></tr>
-            <tr><td class="kk">Regular expression mode (the .* button)</td><td>searches one line at a time. With a Web Worker the pattern runs there, and one that takes longer than 250 ms stops with "regex too slow: simplify it". Without one (some sandboxed copies) a matcher on the page runs it in small slices, so the tab never stalls; it refuses lookarounds, backreferences and very large patterns</td></tr>
-            <tr><td class="kk">Alt+Up / Alt+Down</td><td>move the selected lines</td></tr>
-            <tr><td class="kk">Shift+Alt+Up / Shift+Alt+Down</td><td>duplicate the selected lines</td></tr>
-            <tr><td class="kk">Tab / Shift+Tab</td><td>indent / dedent</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+/</td><td>comment lines</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+S or Ctrl/Cmd+Enter</td><td>compile now</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+Shift+Enter</td><td>reset the cart</td></tr>
-            <tr><td class="kk">Esc</td><td>close, in order: suggestions, snippet mode, the find bar or go to box, the info card; otherwise back to the console</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>undo</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>redo</td></tr>
+            <tr><td class="kk"><kbd>Ctrl</kbd>+<kbd>Space</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>I</kbd></td><td>open suggestions</td></tr>
+            <tr><td class="kk"><kbd>Tab</kbd> <em>popup open</em> <span class="kor">or</span> <kbd>Enter</kbd> <em>popup open and the selection was moved, or opened on request</em></td><td>accept the suggestion</td></tr>
+            <tr><td class="kk"><kbd>Tab</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Tab</kbd> <em>snippet mode</em></td><td>next / previous tab stop</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd></td><td>show the info card for the symbol at the caret</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> <span class="kor">or the</span> Go to button</td><td>go to symbol</td></tr>
+            <tr><td class="kk"><kbd>Ctrl</kbd>+<kbd>G</kbd></td><td>go to line</td></tr>
+            <tr><td class="kk"><kbd>F12</kbd> <span class="kor">or</span> <kbd>Cmd</kbd>+<kbd>click</kbd> <em>on macOS</em> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>click</kbd> <em>elsewhere</em></td><td>go to definition</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd></td><td>jump to the matching bracket</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>F</kbd> <em>focus in the editor</em></td><td>find</td></tr>
+            <tr><td class="kk"><kbd>Ctrl</kbd>+<kbd>H</kbd> <em>Windows/Linux</em> <span class="kor">or</span> <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> <em>macOS</em></td><td>replace</td></tr>
+            <tr><td class="kk"><kbd>Enter</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Enter</kbd> <em>in the find box</em> <span class="kor">or</span> <kbd>F3</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>F3</kbd> <span class="kor">or</span> <kbd>Cmd</kbd>+<kbd>G</kbd><span class="kor">/</span><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> <em>on macOS</em></td><td>next / previous match</td></tr>
+            <tr><td class="kk">Regular expression mode <em>the .* button</em></td><td>searches one line at a time. With a Web Worker the pattern runs there, and one that takes longer than 250 ms stops with "regex too slow: simplify it". Without one (some sandboxed copies) a matcher on the page runs it in small slices, so the tab never stalls; it refuses lookarounds, backreferences and very large patterns</td></tr>
+            <tr><td class="kk"><kbd>Alt</kbd>+<kbd>Up</kbd><span class="kor">/</span><kbd>Alt</kbd>+<kbd>Down</kbd></td><td>move the selected lines</td></tr>
+            <tr><td class="kk"><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>Up</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>Down</kbd></td><td>duplicate the selected lines</td></tr>
+            <tr><td class="kk"><kbd>Tab</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>indent / dedent</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>/</kbd></td><td>comment lines</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>S</kbd> <span class="kor">or</span> <kbd>Ctrl/Cmd</kbd>+<kbd>Enter</kbd></td><td>compile now</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>reset the cart</td></tr>
+            <tr><td class="kk"><kbd>Esc</kbd></td><td>close, in order: suggestions, snippet mode, the find bar or go to box, the info card; otherwise back to the console</td></tr>
             <tr><td colspan="2"><strong>Sprite editor</strong> (the single-key rows work only while its canvas has focus)</td></tr>
-            <tr><td class="kk">Alt+P (focus in the code; Option+P on macOS)</td><td>open the sprite editor on the sprite at the caret, or its New form when the caret is not in one</td></tr>
-            <tr><td class="kk">Tab / Shift+Tab (in the sprite editor)</td><td>move through its buttons and the canvas; focus is never trapped</td></tr>
-            <tr><td class="kk">Esc (in the sprite editor)</td><td>cancel a line or rectangle or a drag in progress; otherwise close the New form; otherwise close the editor</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y (in the sprite editor, not in a text box or list)</td><td>undo / redo this sprite's own strokes</td></tr>
-            <tr><td class="kk">Ctrl/Cmd+S (in the sprite editor, not in a text box or list)</td><td>compile now</td></tr>
-            <tr><td class="kk">0-9, a-f; . (sprite canvas)</td><td>pick that colour; pick clear</td></tr>
-            <tr><td class="kk">[ and ] (sprite canvas)</td><td>previous / next colour, through clear</td></tr>
-            <tr><td class="kk">P, X, G, L, R, I (sprite canvas)</td><td>Pen, Erase, Fill, Line, Rect, Pick</td></tr>
-            <tr><td class="kk">H, V, T (sprite canvas)</td><td>flip left-right, flip up-down, rotate 90 degrees (square sprites only)</td></tr>
-            <tr><td class="kk">M, Shift+M (sprite canvas)</td><td>mirror drawing in x, in y</td></tr>
-            <tr><td class="kk">Arrows; Shift+Arrows (sprite canvas)</td><td>move the keyboard cursor; shift the sprite one pixel, wrapping</td></tr>
-            <tr><td class="kk">Space or Enter; Shift+Space or Shift+Enter; Shift+click (sprite canvas)</td><td>use the tool at the cursor; the other form (filled rectangle, fill every pixel of that colour)</td></tr>
-            <tr><td class="kk"># ; + or = ; - (sprite canvas)</td><td>grid on or off; zoom in; zoom out</td></tr>
+            <tr><td class="kk"><kbd>Alt</kbd>+<kbd>P</kbd> <em>focus in the code; Option+P on macOS</em></td><td>open the sprite editor on the sprite at the caret, or its New form when the caret is not in one</td></tr>
+            <tr><td class="kk"><kbd>Tab</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Tab</kbd> <em>in the sprite editor</em></td><td>move through its buttons and the canvas; focus is never trapped</td></tr>
+            <tr><td class="kk"><kbd>Esc</kbd> <em>in the sprite editor</em></td><td>cancel a line or rectangle or a drag in progress; otherwise close the New form; otherwise close the editor</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd> <em>in the sprite editor, not in a text box or list</em></td><td>undo / redo this sprite's own strokes</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>S</kbd> <em>in the sprite editor, not in a text box or list</em></td><td>compile now</td></tr>
+            <tr><td class="kk"><kbd>0-9</kbd> <span class="kor">or</span> <kbd>a-f</kbd> <span class="kor">or</span> <kbd>.</kbd> <em>sprite canvas</em></td><td>pick that colour; pick clear</td></tr>
+            <tr><td class="kk"><kbd>[</kbd> <span class="kor">and</span> <kbd>]</kbd> <em>sprite canvas</em></td><td>previous / next colour, through clear</td></tr>
+            <tr><td class="kk"><kbd>P</kbd> <span class="kor">or</span> <kbd>X</kbd> <span class="kor">or</span> <kbd>G</kbd> <span class="kor">or</span> <kbd>L</kbd> <span class="kor">or</span> <kbd>R</kbd> <span class="kor">or</span> <kbd>I</kbd> <em>sprite canvas</em></td><td>Pen, Erase, Fill, Line, Rect, Pick</td></tr>
+            <tr><td class="kk"><kbd>H</kbd> <span class="kor">or</span> <kbd>V</kbd> <span class="kor">or</span> <kbd>T</kbd> <em>sprite canvas</em></td><td>flip left-right, flip up-down, rotate 90 degrees (square sprites only)</td></tr>
+            <tr><td class="kk"><kbd>M</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>M</kbd> <em>sprite canvas</em></td><td>mirror drawing in x, in y</td></tr>
+            <tr><td class="kk"><kbd>Arrows</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Arrows</kbd> <em>sprite canvas</em></td><td>move the keyboard cursor; shift the sprite one pixel, wrapping</td></tr>
+            <tr><td class="kk"><kbd>Space</kbd> <span class="kor">or</span> <kbd>Enter</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Space</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> <span class="kor">or</span> <kbd>Shift</kbd>+<kbd>click</kbd> <em>sprite canvas</em></td><td>use the tool at the cursor; the other form (filled rectangle, fill every pixel of that colour)</td></tr>
+            <tr><td class="kk"><kbd>#</kbd> <span class="kor">or</span> <kbd>+</kbd> <span class="kor">or</span> <kbd>=</kbd> <span class="kor">or</span> <kbd>-</kbd> <em>sprite canvas</em></td><td>grid on or off; zoom in; zoom out</td></tr>
             </table>
-          </section>
-          <section id="docsGuide" aria-labelledby="docsGuideH">
-            <h3 id="docsGuideH">Guide</h3>
-            <p class="doc-status" id="docsStatus" role="status">Loading the guide when this panel opens.</p>
           </section>
         </div>
       </details>

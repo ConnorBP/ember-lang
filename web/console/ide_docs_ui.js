@@ -309,6 +309,7 @@
     // ---- shell
     function build() {
       var root = ui.root = el('div', 'dx', host);
+      root.setAttribute('data-look', o.look || 'handbook');
       root.setAttribute('role', 'region'); root.setAttribute('aria-label', 'Docs');
       var top = ui.top = el('div', 'dx-top', root);
       var tabs = ui.tabs = el('div', 'dx-tabs', top); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Docs sections');
@@ -343,7 +344,7 @@
     }
     function measure() {
       var w = ui.root.clientWidth;
-      if (w > 0) ui.root.classList.toggle('dx-narrow', w < 700);
+      if (w > 0) ui.root.classList.toggle('dx-narrow', w < 620);
       if (ui.top.offsetHeight) doc.documentElement.style.setProperty('--dx-toph', ui.top.offsetHeight + 'px');
     }
 
@@ -356,6 +357,7 @@
         if (on) ui.view.setAttribute('aria-labelledby', b.id);
       });
       clear(ui.rail); clear(ui.view); stopSpy(); shownPage = '';
+      ui.rail.classList.remove('dx-pages-open');
       ui.root.setAttribute('data-tab', tab);
       if (tab === 'ref') showRef(); else if (tab === 'guide') showGuide(); else if (tab === 'keys') showKeys(); else showStart();
       if (!keepScroll) scrollToTop();
@@ -476,6 +478,8 @@
     function showGuide() {
       var path = pageBy[state.page] ? state.page : data.home, p = pageBy[path], ast = m.ast(path), sections = guideSections(data);
       state.page = path; shownPage = path;
+      var pagesBtn = btn('dx-rrow dx-pages-btn', '', ui.rail, function () { pagesBtn.setAttribute('aria-expanded', String(ui.rail.classList.toggle('dx-pages-open'))); });
+      el('span', 'dx-rtxt', pagesBtn, 'Pages'); pagesBtn.setAttribute('aria-expanded', 'false');
       sections.forEach(function (sec) {
         var group = el('div', 'dx-rgroup' + (sec.folded && !sec.pages.some(function (q) { return q.path === path; }) ? ' dx-folded' : ''), ui.rail);
         var head = btn('dx-rhead dx-rhead-btn', '', group, function () { head.setAttribute('aria-expanded', String(!group.classList.toggle('dx-folded'))); });
@@ -493,7 +497,7 @@
       });
       var crumbs = el('div', 'dx-crumbs', ui.view), sec0 = sections.filter(function (s) { return s.pages.indexOf(p) >= 0; })[0];
       el('span', '', crumbs, 'Guide'); el('span', 'dx-sep', crumbs, '/');
-      if (sec0) { el('span', '', crumbs, sec0.name); el('span', 'dx-sep', crumbs, '/'); }
+      if (sec0 && sec0.pages.length > 1) { el('span', '', crumbs, sec0.name); el('span', 'dx-sep', crumbs, '/'); }
       el('span', 'dx-crumb-now', crumbs, m.title(path));
       renderBlocks(ast, el('article', 'dx-doc doc-guide', ui.view), path, 2);
       var order = pageOrder(data), at = order.indexOf(path), pn = el('nav', 'dx-pn', ui.view); pn.setAttribute('aria-label', 'Previous and next page');
@@ -615,6 +619,7 @@
       if (!any) el('div', 'dx-resnone', r, 'Nothing found for "' + q + '".');
       else el('div', 'dx-reskeys', r, 'Up and Down to move, Enter to open, Esc to close');
       r.hidden = false;
+      if (phone()) r.style.top = ui.top.getBoundingClientRect().bottom + 6 + 'px';
       ui.q.setAttribute('aria-expanded', 'true');
       select(0);
       ui.live.textContent = shown.length + (shown.length === 1 ? ' result' : ' results');

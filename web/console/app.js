@@ -1617,7 +1617,10 @@
   el.keymap.addEventListener('focusout', function (ev) {   // keyboard users can tab from the ? button into the card; leaving it closes a focus-opened card
     if (kmMode === 'focus' && ev.relatedTarget !== el.info && !(ev.relatedTarget && el.keymap.contains(ev.relatedTarget))) kmClose();
   });
-  $('kmMore').addEventListener('click', function () { kmClose(); openDocs('#docsKeys'); const h = $('docsKeysH'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } });   // keyboard users land in the Keys section, not on BODY   // 2.13.5: the Docs panel at its Keys section
+  $('kmMore').addEventListener('click', function () {   // 2.13.5: the Docs panel at its Keys tab; keyboard users land on that tab, not on BODY
+    kmClose();
+    openDocs('#docsKeys').then(function () { const t = $('dxTab-keys'); if (t) t.focus({ preventScroll: true }); });
+  });
   el.info.addEventListener('click', function () {
     // a tap or click first opens through the hover or focus it just caused: that click pins it, the next one closes it
     if (kmMode === 'pinned') kmClose(); else { clearTimeout(kmTimer); kmSet('pinned'); }
@@ -2029,60 +2032,13 @@
   }
   // ---- audio wake: end ----
 
-  // ---- cheat sheet (Console API panel) ------------------------------------------------------------------------------
+  // ---- Docs panel ------------------------------------------------------------------------------------------------
+  // The panel's interface lives in ide_docs_ui.js with the guide's data and the markdown viewer: three lazy files, loaded the first time the
+  // panel opens. Go to definition on a native or keyword opens it at that entry (F5, spec 4.E.10); nothing here touches location.
   const PALETTE_NAMES = ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME',
     'BLAZE', 'AMBER', 'GLOW', 'SPARK', 'TIDE'];
-  function row(table, cells, head, id) {
-    const tr = document.createElement('tr');
-    if (id) tr.id = id;
-    cells.forEach(function (c, i) {
-      const td = document.createElement(head ? 'th' : 'td');
-      if (i === 0 && !head) { const code = document.createElement('code'); code.textContent = c; td.appendChild(code); }
-      else td.textContent = c;
-      tr.appendChild(td);
-    });
-    table.appendChild(tr);
-  }
-  // F5: go to definition opens the Docs panel (spec 4.E.10). A native scrolls to its row (#nat-<name>) and does not wait for the
-  // lazy guide files; a name that starts with '#' (for example '#docsKeys') scrolls to that section; any other word is looked up
-  // in EP.DOCS.topics once the lazy files have loaded and opens that guide page. Nothing here touches location.
-  let docHit = null, docHitTimer = 0, guideLoad = null, guideView = null, wantTopic = null;
-  function isNative(name) {
-    return EP.Editor.NATIVES.concat(EP.Editor.MATH || []).some(function (n) { return n[0] === name; });
-  }
-  function topicTarget(name) {                       // { path, id } for a keyword the guide covers, else null
-    if (!(EP.DOCS && EP.DOCS.topics) || !Object.prototype.hasOwnProperty.call(EP.DOCS.topics, name)) return null;
-    const t = String(EP.DOCS.topics[name]), k = t.indexOf('#');
-    return k < 0 ? { path: t, id: null } : { path: t.slice(0, k), id: t.slice(k + 1) };
-  }
-  function openDocs(name) {
-    const p = $('apiPanel');
-    if (!p) return;
-    if (inApp()) phone.openFromMenu('docs');
-    if (docHit) docHit.classList.remove('doc-hit');
-    if (!name || name.charAt(0) === '#' || isNative(name)) {
-      p.open = true;                                 // a closed panel fires `toggle`, which loads the guide; an open one is loaded here
-      const firstLoad = !guideLoad, loading = ensureGuide();
-      const r = name ? document.getElementById(name.charAt(0) === '#' ? name.slice(1) : 'nat-' + name) : null;
-      if (r && name.charAt(0) !== '#') { r.classList.add('doc-hit'); docHit = r; clearTimeout(docHitTimer); docHitTimer = setTimeout(function () { r.classList.remove('doc-hit'); }, 2200); }
-      const go = function () { (r || p).scrollIntoView({ block: r && name.charAt(0) !== '#' ? 'center' : 'start' }); };   // a whole section (taller than the view) starts at the top
-      go();
-      if (firstLoad) loading.then(go);               // the page grows when the guide renders: settle on the target again
-      return;
-    }
-    const built = !!guideView;                       // false: the build below picks the topic up, so the home page is never rendered first
-    if (!built) wantTopic = name;
-    p.open = true;
-    ensureGuide().then(function () {
-      wantTopic = null;
-      if (!guideView) { p.scrollIntoView({ block: 'start' }); return; }          // a lazy file failed: the panel shows its error
-      const t = topicTarget(name);
-      if (t && built) guideView.open(t.path, t.id, true);   // focus stays in the editor, as on a first open and for a native
-      const content = $('docsGuide').querySelector('.doc-content');
-      if (t ? (!content || getComputedStyle(content).overflowY === 'auto') : !built) $('docsGuide').scrollIntoView({ block: 'start' });   // the two-column layout scrolls its own pane
-    });
-  }
-  // F8: the Guide section (ide_md.js and ide_docs_data.js load lazily, once; nothing here changes location.hash)
+  const K_DOCS = NS + 'docs';
+  let docsLoad = null, docsUi = null;
   function copyDoc(text, codeEl) {                   // runs inside the Copy button's click handler (clipboard rule, RC 4.B.1)
     const box = codeEl.closest('.doc-code'), b = box ? box.querySelector('.doc-copy') : null;
     const done = function () { if (b) { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1200); } };
@@ -2094,72 +2050,65 @@
       else fallback();
     } catch (e) { fallback(); }
   }
-  function ensureGuide() {
-    if (guideLoad) return guideLoad;
-    const host = $('docsGuide'), status = $('docsStatus');
+  function insertFromDocs(text, what) {              // on a phone the Docs sheet covers the editor: show the code first, then insert at the caret
+    const go = function () {
+      editor.insertAtCaret(what === 'example' && text.slice(-1) !== '\n' ? text + '\n' : text);
+      setStatus([what === 'example' ? 'inserted an example from the docs - Undo takes it back' : 'inserted ' + text]);
+    };
+    if (!(inApp() && phone.showCode(go))) go();
+  }
+  function rememberDocsPlace(place) { store.set(K_DOCS, JSON.stringify(place)); }
+  function savedDocsPlace() {
+    try { const o = JSON.parse(store.get(K_DOCS) || 'null'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  }
+  function ensureDocs() {
+    if (docsLoad) return docsLoad;
+    const host = $('docsRoot'), status = $('docsStatus');
     if (!host) return Promise.resolve();
-    guideLoad = (async function () {
+    docsLoad = (async function () {
       let file = 'ide_md.js';
       try {
-        if (!(EP.Md && EP.Md.viewer)) await loadScript('ide_md.js');
+        if (!(EP.Md && EP.Md.render)) await loadScript('ide_md.js');
         file = 'ide_docs_data.js';
         if (!(EP.DOCS && EP.DOCS.pages)) await loadScript('ide_docs_data.js');
+        file = 'ide_docs_ui.js';
+        if (!(EP.DocsUI && EP.DocsUI.create)) await loadScript('ide_docs_ui.js');
         file = '';
         const t0 = performance.now();
-        const body = document.createElement('div'); body.className = 'doc-guide';
-        const initial = wantTopic !== null ? topicTarget(wantTopic) : null;
-        wantTopic = null;
-        host.appendChild(body);                      // attached first, so the first page can scroll to its topic heading
-        try {
-          guideView = EP.Md.viewer(body, document, EP.DOCS, { highlight: EP.Lex.lexBlock, copy: copyDoc, initial: initial || undefined,
-            log: function (m) { addLog(m, 'warn'); } });
-        } catch (e) { body.remove(); throw e; }
+        docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
+          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, copy: copyDoc,
+          place: savedDocsPlace(), remember: rememberDocsPlace });
         if (status) status.remove();
         host.dataset.renderMs = (performance.now() - t0).toFixed(1);
       } catch (e) {
-        guideLoad = null; guideView = null; wantTopic = null;                // a later open tries again
-        if (status) status.textContent = file ? 'Guide not available: ' + file + ' did not load.' : 'This page could not be shown.';
+        docsLoad = null; docsUi = null;                                   // a later open tries again
+        if (status) status.textContent = file ? 'The docs are not available: ' + file + ' did not load.' : 'The docs could not be shown.';
+        if (!file) addLog('docs: ' + String((e && e.message) || e), 'warn');
+        $('docsKeys').hidden = false;                                     // the keys table still reads without the interface
       }
     })();
-    return guideLoad;
+    return docsLoad;
   }
-  $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureGuide(); });
+  function docsTarget(name) {                        // what a word asks for: a native, '#docsKeys', or a keyword or annotation of the guide
+    if (name === '#docsKeys') return { tab: 'keys' };
+    if (!name || name.charAt(0) === '#') return null;
+    return docsUi.model.byName[name] ? { native: name } : { topic: name };
+  }
+  function openDocs(name) {
+    const p = $('apiPanel');
+    if (!p) return Promise.resolve();
+    if (inApp()) phone.openFromMenu('docs');
+    p.open = true;
+    return ensureDocs().then(function () {
+      const t = docsUi && name ? docsTarget(name) : null;
+      if (t) docsUi.open(t);
+    });
+  }
+  $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
   // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
   function onNavigate(fromLine, toLine, label) {
     setStatus(['jumped to ' + (label ? label + ' (line ' + toLine + ')' : 'line ' + toLine) + ' - ',
       { link: 'Back to line ' + fromLine, fn: function () { goToLine(fromLine, 0); } }]);
-  }
-  function buildCheatSheet() {
-    const how = [
-      '@entry runs once on a cold start (return 1; 0 or less declines to start). @on_tick runs 60 times a second: draw the whole frame, starting with cls().',
-      '@on_reload runs after every hot swap: define your sprites in a function called from both @entry and @on_reload, so edited pixel art shows at once.',
-      'Sprites: sprite(r"""...""", id) takes rows of 0-9 a-f (palette) and . (clear), up to 32 x 32; draw them with spr(id, x, y, flags).',
-      'A hot swap keeps non-const globals. Function bodies, consts and sprite art change at once; a changed global initializer needs Reset; changing a global\'s type or struct layout resets just that global.',
-      'Keep state you want kept in plain values and fixed arrays (T[N]), never slices. LAST EMBER keeps its best score in save slot 0.',
-      'Screen: backlight(60) dims the whole screen (0..100, 100 is normal, the HUD dims too). A hot swap keeps it and Reset restores 100, so set it every frame or in @on_reload. light(100) before a draw keeps those pixels lit whatever the backlight; light(-1) goes back to following it (call it before cls).',
-      'Depth (opt-in): zmode(3) tests and writes a hidden depth buffer so nearer draws stay in front whatever the order. It is kept across hot swaps and traps, so start each frame with cls(c); zmode(0); zclear(0); and call zmode(0) before the HUD.',
-      'Budget: 1,000,000 steps per tick (drawing is charged too), 10,000,000 for @entry and @on_reload, call depth 256. Going over traps once; edit the code, Resume or Reset.'
-    ];
-    const ol = $('apiHow');
-    how.forEach(function (t) { const li = document.createElement('li'); li.textContent = t; ol.appendChild(li); });
-    const bt = $('apiButtons');
-    ['LEFT', 'RIGHT', 'UP', 'DOWN', 'A', 'B', 'START', 'SELECT'].forEach(function (n, i) {
-      const keys = ['ArrowLeft / A', 'ArrowRight / D', 'ArrowUp / W', 'ArrowDown / S', 'Z / J / Space', 'X / K', 'Enter', 'Shift'][i];
-      row(bt, ['btn(' + i + ')', n + '  (key: ' + keys + ')']);
-    });
-    const sw = $('apiSwatches');
-    PALETTE_NAMES.forEach(function (n, i) {
-      const b = document.createElement('button'); b.type = 'button';
-      b.className = 'sw-btn pal-' + i;
-      b.setAttribute('aria-label', 'Palette ' + i + ' ' + n + ': insert ' + i.toString(16));
-      const idx = document.createElement('b'); idx.textContent = i.toString(16);
-      const nm = document.createElement('small'); nm.textContent = n;
-      b.appendChild(idx); b.appendChild(nm);
-      b.addEventListener('click', function () { editor.insertAtCaret(i.toString(16)); });
-      sw.appendChild(b);
-    });
-    const nt = $('apiNatives');
-    EP.Editor.NATIVES.concat(EP.Editor.MATH || []).forEach(function (n) { row(nt, [n[1], n[2]], false, 'nat-' + n[0]); });
   }
 
   // ---- layout helpers ------------------------------------------------------------------------------------------------
@@ -2287,7 +2236,6 @@
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
     applyScreen(); applySoundButton(); applyMusicButton();
-    buildCheatSheet();
     refreshChip();
     if (window.ResizeObserver) new ResizeObserver(relayout).observe(el.well);
     window.addEventListener('resize', relayout);
