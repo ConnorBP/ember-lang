@@ -1874,7 +1874,7 @@ Nothing in the repo history or the current `app.js` deletes a saves key. The pag
 #### 4.B.15 Embed mode (2026-12-11)
 
 The page can be framed by another site (the portfolio's project card and project page). `embed=1` turns the mode on; `cart=<name>`,
-`view=game|code`, `muted=0`, `link=0` and `frame=WxH` are read only then (parameters and defaults: `web/console/README.md`, Embedding). `embed`
+`view=game|code`, `shell=1`, `muted=1`, `link=0` and `frame=WxH` are read only then (parameters and defaults: `web/console/README.md`, Embedding). `embed`
 is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the normal page opens that cart, which is what the open link uses.
 
 - **Parsing and layout are pure** (`web/console/embed.js`, tested by `console/tests/embed_test.cjs`). The cart is looked up in the list the
@@ -1893,12 +1893,24 @@ is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the norm
   The frame is always the iframe's own size (`frame=` only applies outside an iframe). The page never scrolls.
 - **Open link:** "Open in Ember Pocket" opens `?cart=<id>` on the full page in a new tab, over the screen on hover in the game view and in
   the status bar in the code view; hidden in tiny frames and by `link=0`, since a sandbox without `allow-popups` blocks it.
-- **Sound:** off unless `muted=0`. In the game view the Sound button sits over the screen, hidden until hover (always shown on touch
-  screens) and not at all in a frame under 360 by 240.
+- **Sound (2026-12-11, changed):** independent of the embed mode: on as on the normal page, `muted=1` (true, yes, on) starts it off, `muted=0`
+  still accepted. The existing audio wake starts it on the first click, tap or key inside the frame, also in a cross-origin sandboxed iframe.
+  In the bare game view the Sound button sits over the screen, hidden until hover (always shown on touch screens) and not at all in a frame
+  under 360 by 240.
+- **Whole handheld (`shell=1`, also full, true, yes, on):** `html.embed-shell` keeps the shell body, stripe, brand, controls and grille, and
+  drops the "?" keys button and its card (the card does not fit a frame). `EP.Embed.plan(view, w, h, dpr, shell)` sizes the handheld from the
+  screen: the most whole device pixels per cell such that the handheld (screen box / 0.792 wide, 1.585 times that tall, 12 px margins) fits;
+  game view centres it on the page's own background, code view puts it beside (wide) or above (tall) the editor. Frames too small for a
+  screen of 160 px, or a code view with no room for handheld and editor, fall back to the bare plan, so a card that asks for `shell=1` still
+  gets its screen. Sound and the open link sit in a row above the d-pad (the link reads "Full page"), or in the toolbar and status bar in the
+  code view.
 - **Check:** `tools/page_check/embed_check.mjs` frames the page from a same-origin parent with `sandbox="allow-scripts allow-same-origin"
   tabindex="-1"` at 1280x720 scaled to a 320x180 card and at 320x180 and 400x225 unscaled, and with `allow="clipboard-write; fullscreen"` at
   project sizes, including short, narrow and fractional-ratio frames. It seeds localStorage first and asserts it is unchanged afterwards, also
-  after typing in the editor, and that the keys still reach the console after a click on Sound.
+  after typing in the editor, and that the keys still reach the console after a click on Sound. Its shell frames check the handheld's size,
+  place and parts, the buttons holding the console's input bits with a mouse and a touch, and the pills clear of the buttons; its sound
+  section frames the page from a second origin in a browser that lets sound start only after a click and reads sound on after the first
+  click, off with `muted=1`, and no storage written.
 - Later, not built: embedding code directly (base64) and a share menu; embedding by market game id once a market backend exists.
 
 ### 4.C Group C: game, starter cart, docs
