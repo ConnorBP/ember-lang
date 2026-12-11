@@ -620,6 +620,7 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
   - a partner bit with no sweetheart drops the partner;
   - a little ember with stage 0 is cleared.
 - A block that is not readable leaves the family empty and never rejects the save, as today.
+- The visited bit counts only on the block's own day: a block from an earlier day than the core's gives warmth and no visit.
 
 **A new game.** A new home has no family, so `ext_used()` stays false and the new-game words stay the CART2 2.9 words.
 
@@ -789,10 +790,12 @@ Each wave's look is rendered and picked before it is committed.
 - The user has picked GLIM's look by eye.
 
 **F1 as built (2026-12-11).** Look B for GLIM.
-- Size: 36,394 code ops and 19,875 literal bytes, against 34,911 and 19,716 for the frozen wave 4 cart: +1,483 ops and +159 bytes, inside the 1,500-op budget. 0 records on both committed modules. The family globals are 14 (`fm_warm` and `fm_vis` saved).
+- Size: 36,562 code ops and 19,888 literal bytes after the review fixes, against 34,911 and 19,716 for the frozen wave 4 cart: +1,651 ops and +172 bytes, inside the 1,500-1,800 target. 0 records on both committed modules. The family globals are 14 (`fm_warm` and `fm_vis` saved).
 - Savings found to stay inside the budget: the dream globals were renamed with no cost, the GLIM draw reuses Wick's sprites through `pal()`, and one `use_tile` search serves SHARE SNACK and SIT BY LAMP.
 - Compile time against the frozen wave 4 cart, 7 rounds interleaved, minimum cold load, at load 4.9 to 6.0 (no verdicts): wasm EH node 26 63.3 to 66.4 ms; wasm2js node 26 171.5 to 172.3 ms; wasm EH node 20 154.5 to 161.5 ms; wasm2js node 20 271.6 to 284.9 ms (gate 350).
 - Deviations: GLIM has no x-ray, so he is hidden behind tall furniture (cut 3 of 11.1); he is not drawn while Wick works; the stage word reads NEIGHBOUR at warmth 0; and A on GLIM wins over A on Wick when they share a tile.
+- Measured cost on the home run (committed EH module, seed 0xC0FFEE, exact units, wave 4 to F1 after the fixes): entry 30,191 to 30,209 (+18), peak 58,514 to 58,551 (+37), average about +25 per tick. The family's toasts sit in their own switch (`glim_toast_text`) because four more cases in `toast_text` cost about +170 units on every frame with a toast up. Sections 11.1 and 12.1 still say the guard is +18 for the whole run; the measured average is about +25 and the peak +37, and rewording them waits for the user's OK.
+- Review fixes: WORK is refused during a visit; A on the door cell opens the door menu even with GLIM on it; the hint reads GLIM A:VISIT; his panel is clamped to the screen and he stops walking while it is open; during a shared verb he stands on the free side of Wick's tile (6 px right when the cell to the right is walkable, else 6 px left; the user can pick by eye from the renders); the visited bit is read only on the block's own day; a verb at warmth 100 shows no NO MORE WARMTH TODAY, and XP is paid for every verb until the visit's allowance (FM_CAP) is spent, which differs from 11.1 only above warmth 95.
 - Tests: s41 and s42 pass. The wave 3 swap check now counts 54 added globals (14 for the family). The goldens c2aa980c, 421b3331 and 717ee4b0 did not change, and no existing section re-pinned.
 
 ### 11.2 F2, three neighbours and courting

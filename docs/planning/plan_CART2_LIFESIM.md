@@ -466,7 +466,7 @@ inside tile `(N - 2, 0)` is the entry, is always walkable and never holds an ite
   never write a half-reset house over a good save. Otherwise `@on_reload` changes no contract global and no
   other non-cache global: after an identical swap every later frame is byte-identical (5.1 s20, 4.G.9 swap).
   `@on_reload` also recomputes `g_ev` (the calendar event of the letter day) and, when `ext_used()` is
-  false and slot 0 holds a v1 header, calls the quiet `load_ext(false)` (2.9.1). Without that call a live swap
+  false and slot 0 holds a v1 header, calls the quiet `load_ext(false)` (2.9.1); when the family is empty and `ext_used()` is true, it re-reads word 43 alone. Without that call a live swap
   from code that lacks the block globals would give them their defaults, and the next autosave would write
   zeros over a saved block. The layout-reload path also resets `dr_ph` and `dr_deep`.
 - TITLE: A or START = CONTINUE if `g_has_save == 1`, else NEW HOME. B = START OVER (confirm panel) only when a
@@ -581,13 +581,14 @@ Never while an item is held (none of these events can happen while holding).
 | 40 | Bits 0-15: `dr_last`, the night of the last dream. Bits 16-25: `dr_best`, the stars best, 0..1023. Bits 26-27: `dr_lg`, the game played last (0..3; 0 also reads as "none yet"). |
 | 41 | The XP when written (`min(g_xp, 999999)`). |
 | 42 | The other games' bests: game 1 in bits 0-9, game 2 in bits 10-19, game 3 in bits 20-29 (largest word 2^30 - 1). Written as 0 until one of them is set. |
-| 43..46 | 0. Reserved for later fields; written as 0 and included in the checksum. |
+| 43 | The family (plan_HOMEFIRE_FAMILY 9.2): bits 0-6 GLIM's warmth 0..100, bit 25 a visit happened today (counted only on the block's own day), other bits 0 until later waves. |
+| 44..46 | 0. Reserved for the family (F3, F4); written as 0 and included in the checksum. |
 | 47 | `sum31` of slots 38..46, the same formula as the checksum of slots 0..37. |
 
 The largest value slot 39 can hold is 65,535 + 7 x 65,536 + 63 x 524,288 = 33,554,431, which is below 2^31.
 
 1. **All zero while unused.** While `ext_used()` is false, `pack_ext` writes ten zeros. `ext_used()` is
-   `g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] != 0`. So a new home, and any v1 home that has not been promoted or
+   `g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] | fm_warm | fm_vis != 0`. So a new home, and any v1 home that has not been promoted or
    dreamt, produces exactly the v1 words (5.1 s26).
 2. **Written with the core.** `flush_save(force)` writes the changed core words, then slot 63, then the changed
    block words, in the same end-of-tick flush.
@@ -606,7 +607,7 @@ The largest value slot 39 can hold is 65,535 + 7 x 65,536 + 63 x 524,288 = 33,55
    `homefire_*` fixture, and the saves written by the wave 3 runs of the dream, SAVE NOW and promotions, load
    in the wave 2 cart (`homefire_wave2.ember`) with `g_has_save == 1` and the core's day, XP and `ob_n`.
 7. **Hot swap (2.8).** `reloaded()` recomputes `g_ev` from `g_lday`. If `!ext_used()` and slot 0 holds a v1
-   header, it calls `load_ext(false)`, which is quiet. The layout-reload path also resets `dr_ph` and `dr_deep`.
+   header, it calls `load_ext(false)`, which is quiet. When the family is empty and `ext_used()` is true, it re-reads word 43 alone (family plan 9.5). The layout-reload path also resets `dr_ph` and `dr_deep`.
 
 ### 2.10 HOMEFIRE catalog (pinned ids, names, footprints and tabs)
 
