@@ -110,12 +110,12 @@ const TOPICS = {
   "sizeof": "10-language/40-expressions-operators.md#doc-sizeof-and-offsetof",
   "offsetof": "10-language/40-expressions-operators.md#doc-sizeof-and-offsetof",
   "enum": "40-console/00-ember-pocket.md#doc-10-language-tips-for-carts",
-  "match": "40-console/00-ember-pocket.md#doc-10-language-tips-for-carts",
+  "match": "10-language/30-statements.md#doc-defer",
   "yield": "40-console/00-ember-pocket.md#doc-10-language-tips-for-carts",
   "@entry": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
   "@on_tick": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
   "@on_reload": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
-  "@event": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart"
+  "@event": "10-language/20-declarations.md#doc-built-in-annotations"
 };
 
 // SECTIONS: the guide's navigation, in order. The console pages come first; what the console does not run sits in the last
