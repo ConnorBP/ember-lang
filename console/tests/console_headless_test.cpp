@@ -3710,7 +3710,7 @@ static void sec_family_visit(const std::string& src) {
             for (int64_t i = 0; i < gi("ob_n"); ++i) {
                 const int64_t k = ga("ob_k", int(i));
                 const bool one = k == 1 || k == 3 || k == 5 || k == 8 || k == 10 || k == 11 || k == 12 || k == 16 || k == 17 || k == 20;
-                if (one && ga("ob_y", int(i)) + 1 + (ga("ob_x", int(i)) + 1) * 10 != gi("glim_cell") && i != gi("w_obj")) { item = i; break; }
+                if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("glim_cell") && i != gi("w_obj")) { item = i; break; }
             }
             hcheck(r.ok && at_rest && item >= 0, "visit: a one-tile item to move onto GLIM");
             if (r.ok && at_rest && item >= 0) {
@@ -3736,6 +3736,53 @@ static void sec_family_visit(const std::string& src) {
                 bool onto_item = false;
                 for (int i = 0; i < 250 && r.ok; ++i) { r.idle(1); onto_item = onto_item || gi("glim_cell") == gc || (gi("glim_step") > 0 && gi("glim_next") == gc); }
                 hcheck(r.ok && gi("fm_on") != 0 && !onto_item, "visit: and he never walks onto the furniture");
+            }
+        }
+    }
+
+    // Furniture set down on the tile GLIM is walking to: he stops short, and A on the tile opens the item's menu.
+    {
+        if (furn_boot(src, cot, "design over goal")) {
+            Driver r;
+            r.tag = "design over goal";
+            r.idle(30); r.tap(64);
+            r.tap(2); r.tap(2); r.tap(16);
+            r.tap(4); r.tap(16);
+            auto tiles_to_goal = [&] { return std::abs(gi("glim_cell") % 10 - gi("glim_goal") % 10) + std::abs(gi("glim_cell") / 10 - gi("glim_goal") / 10); };
+            bool walking = false;
+            for (int i = 0; i < 1500 && r.ok && !walking; ++i) {
+                walking = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("fm_on") == 1 && gi("fm_job") == 0 && gi("glim_goal") != 14 && tiles_to_goal() >= 2;
+                if (!walking) r.idle(1);
+            }
+            int64_t item = -1;
+            for (int64_t i = 0; walking && i < gi("ob_n"); ++i) {
+                const int64_t k = ga("ob_k", int(i));
+                const bool one = k == 1 || k == 3 || k == 5 || k == 8 || k == 10 || k == 11 || k == 12 || k == 16 || k == 17 || k == 20;
+                if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("glim_goal") && i != gi("w_obj")) { item = i; break; }
+            }
+            hcheck(r.ok && walking && item >= 0, "visit: GLIM is 2 or more tiles from his goal, and a one-tile item can move onto it");
+            if (r.ok && walking && item >= 0) {
+                const int64_t goal = gi("glim_goal");
+                auto cursor_to = [&](int64_t x, int64_t y) {
+                    for (int i = 0; i < 30 && r.ok; ++i) {
+                        if (gi("g_cx") < x) r.tap(2); else if (gi("g_cx") > x) r.tap(1);
+                        else if (gi("g_cy") < y) r.tap(8); else if (gi("g_cy") > y) r.tap(4);
+                        else break;
+                    }
+                };
+                r.tap(128);
+                cursor_to(ga("ob_x", int(item)), ga("ob_y", int(item)));
+                r.tap(16);
+                cursor_to(goal % 10 - 1, goal / 10 - 1);
+                r.tap(16);
+                hcheck(r.ok && gi("g_hold_k") < 0, "visit: the item is set down on GLIM's goal tile");
+                r.tap(128);
+                bool onto_goal = false;
+                for (int i = 0; i < 400 && r.ok && !onto_goal; ++i) { r.idle(1); onto_goal = gi("glim_cell") == goal || (gi("glim_step") > 0 && gi("glim_next") == goal); }
+                hcheck(r.ok && gi("fm_on") != 0 && !onto_goal, "visit: he never stands on, or steps onto, the covered goal tile");
+                cursor_to(goal % 10 - 1, goal / 10 - 1);
+                r.tap(16);
+                hcheck(r.ok && gi("g_panel") == 1 && gi("menu_obj") >= 0, "visit: A on the goal tile opens the item's menu, not GLIM's panel: got panel " + num(gi("g_panel")) + " obj " + num(gi("menu_obj")));
             }
         }
     }

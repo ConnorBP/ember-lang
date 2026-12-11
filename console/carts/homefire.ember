@@ -3160,6 +3160,7 @@ fn hop_wick() {
 // The same for GLIM during a visit; a verb whose tile is now covered is dropped.
 fn hop_glim() {
   if (walk[glim_job_cell] == 0) { fm_job = 0; glim_job_ticks = 0; }
+  if (walk[glim_goal] == 0) { glim_goal = glim_step > 0 ? glim_next : glim_cell; }
   if (walk[glim_cell] != 0 && (glim_step == 0 || walk[glim_next] != 0)) { return; }
   glim_cell = nearest_reachable(fam_x(), fam_y());
   glim_next = glim_cell; glim_goal = fm_on == 2 ? door_cell() : glim_cell; glim_step = 0;
