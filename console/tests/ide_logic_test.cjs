@@ -27,14 +27,14 @@ const now = () => performance.now();
 
 // ---- load the page files in page order -------------------------------------------------------------------------------
 const ctx = vm.createContext({ window: {}, performance: performance, console: console });
-const LOAD = ['ide_lex.js', 'ide_history.js', 'editor.js', 'ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_md.js'];
+const LOAD = ['ide_lex.js', 'ide_history.js', 'editor.js', 'ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_md.js', 'ide_docs_data.js', 'ide_docs_ui.js'];
 for (const f of LOAD) {
   const p = path.join(WEB, f);
   try { vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: f }); }
   catch (e) { console.log('FAIL loading ' + f + ': ' + (e && e.stack || e)); process.exit(1); }
 }
 const EP = ctx.window.EP;
-for (const g of ['Lex', 'History', 'Editor', 'IDE', 'Sym', 'Assist', 'Nav', 'Find', 'Md']) check(!!EP[g], 'EP.' + g + ' is defined');
+for (const g of ['Lex', 'History', 'Editor', 'IDE', 'Sym', 'Assist', 'Nav', 'Find', 'Md', 'DocsUI']) check(!!EP[g], 'EP.' + g + ' is defined');
 if (failures) process.exit(1);
 const { Lex, History, Sym, Assist, Nav, Find, Md, Editor } = EP;
 
@@ -1382,6 +1382,26 @@ async function moduleChecks(modPath) {
   const cartSnippet = Assist.expand(Assist.SNIPPETS.find((s) => s.name === 'cart'), '').text;
   report(load(cartSnippet), 'the cart skeleton is a complete cart');
   check(ticks(3) === 0, name + ': the cart skeleton runs');
+  // Docs Insert: a statement and a native call put at the start, the end and the middle of lines of the shipped carts must compile
+  const place = (code, at, text, what) => { const r = EP.DocsUI.pure.planInsert(code, at, at, text, what); return r.error ? null : code.slice(0, r.from) + r.text + code.slice(r.to); };
+  // (the wasm module only: the placement is the same text for both, and wasm2js compiles ten times slower)
+  for (const [label, code, step] of name === 'ember_console.js' ? [['HELLO', HELLO, 1], ['LAST EMBER', LAST, 3], ['HOMEFIRE', HOME, 17]] : []) {
+    if (!code) continue;
+    let at = 0, broken = [], tried = 0;
+    code.split('\n').forEach((text, i) => {
+      if (i % step === 0) for (const col of [0, text.length, Math.floor(text.length / 2)]) {
+        for (const [snippet, what] of [['cls(0);', 'example'], ['cls(0)', 'cls']]) {
+          const out = place(code, at + col, snippet, what);
+          if (out === null) continue;
+          tried++;
+          const res = load(out), errs = res.diag.filter((d) => ERR.has(d.kind));
+          if (res.rc !== 0 || errs.length) broken.push((i + 1) + ':' + col + ' ' + (errs[0] ? errs[0].msg : 'rc ' + res.rc));
+        }
+      }
+      at += text.length + 1;
+    });
+    check(tried > 0 && broken.length === 0, name + ': Docs Insert in ' + label + ' compiles at ' + tried + ' carets (broken: ' + broken.slice(0, 4).join('; ') + ')');
+  }
   // the real carts load too (sanity for the test harness)
   report(load(LAST), 'LAST EMBER loads');
   report(load(HELLO), 'HELLO loads');
