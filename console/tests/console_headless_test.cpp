@@ -3374,6 +3374,333 @@ static void sec_wave3(const std::string& src) {
     }
 }
 
+
+// ------------------------------------------------------------------ the neighbour (HOMEFIRE family, wave F1; plan_HOMEFIRE_FAMILY.md 12.2)
+// Word 43 of a save, bits 0-6 GLIM's warmth and bit 25 "a visit happened today"; the rest of the block is made if missing.
+static std::vector<int64_t> with_family(std::vector<int64_t> w, int64_t word43) {
+    if (w[38] == 0) {
+        w[38] = 1213726721; w[39] = w[1] & 65535; w[40] = 0; w[41] = w[3]; w[42] = 0;
+    }
+    w[43] = word43;
+    w[47] = ext_sum31(w);
+    return with_checksum(w);
+}
+static std::vector<int64_t> at_hour(std::vector<int64_t> w, int hour) {
+    w[1] = (w[1] & ~(int64_t(31) << 16)) | (int64_t(hour) << 16);
+    return with_checksum(w);
+}
+
+// START, the cursor to the door (the 5x5 room's door tile is (3, 0)), A: the door menu is open.
+static void open_door(Driver& d) {
+    d.idle(30);
+    d.tap(64);
+    d.tap(2);
+    d.tap(2);
+    d.tap(16);
+}
+
+// The number of rows of the door menu, and its last row, for a save.
+static void door_rows(const std::string& src, const std::vector<int64_t>& w, const std::string& tag, int64_t want_n, bool invite) {
+    if (!furn_boot(src, w, tag)) return;
+    Driver d;
+    d.tag = tag;
+    open_door(d);
+    const int64_t n = gi("menu_n");
+    hcheck(d.ok && gi("g_panel") == 1 && n == want_n, tag + ": the door menu has " + num(want_n) + " rows: got " + num(n));
+    hcheck(d.ok && ((n > 0 && ga("menu_v", int(n) - 1) == 43) == invite), tag + (invite ? ": the last row is INVITE GLIM (43)" : ": no INVITE GLIM row"));
+}
+
+static int64_t last_toast() { return gi("ts_n") > 0 ? ga("ts_id", int(gi("ts_n")) - 1) : -1; }
+
+static void sec_family_visit(const std::string& src) {
+    section(41, "HOMEFIRE family F1: the visit");
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    if (cot.size() != 64) { hcheck(false, "visit: the user's room fixture is missing"); return; }
+
+    // The INVITE row: level 2 or more, 09:00-18:00, once a day, not while Wick sulks.
+    door_rows(src, cot, "row at 15:00", 3, true);
+    door_rows(src, at_hour(cot, 8), "row at 08:00", 2, false);
+    door_rows(src, at_hour(cot, 9), "row at 09:00", 3, true);
+    door_rows(src, at_hour(cot, 17), "row at 17:00", 3, true);
+    door_rows(src, at_hour(cot, 18), "row at 18:00", 2, false);
+    {
+        std::vector<int64_t> w = cot;
+        w[3] = 0;
+        door_rows(src, with_checksum(w), "row at level 1", 2, false);
+        w = cot;
+        w[4] |= int64_t(3) << 7;   // 3 berries: SELL BERRIES comes before INVITE
+        door_rows(src, with_checksum(w), "row with berries", 4, true);
+        w = cot;
+        w[5] &= ~(int64_t(1023) << 20);   // no JOY: Wick sulks
+        door_rows(src, with_checksum(w), "row while he sulks", 2, false);
+    }
+    door_rows(src, with_family(cot, int64_t(1) << 25), "row after today's visit", 2, false);
+
+    if (!furn_boot(src, cot, "visit")) return;
+    Driver d;
+    d.tag = "visit";
+    const int64_t xp0 = gi("g_xp");
+    open_door(d);
+    d.tap(4);   // UP from the first row wraps to the last
+    hcheck(d.ok && gi("menu_sel") == 2, "visit: UP from row 0 reaches INVITE GLIM (row 2): got " + num(gi("menu_sel")));
+    hcheck(d.ok && fnv_fb() == 0xbc5d0076u, "visit: the door menu with INVITE GLIM selected: " + hx(fnv_fb()));
+    d.tap(16);
+    const int64_t m0 = gi("g_min");
+    hcheck(d.ok && gi("fm_on") == 1 && gi("fm_vis") == 1 && gi("g_panel") == 0 && gi("fm_warm") == 0, "visit: GLIM is in (fm_on 1, fm_vis 1, no warmth yet): got " + num(gi("fm_on")) + " " + num(gi("fm_vis")));
+    hcheck(d.ok && last_toast() == 58 && gi("fm_c") == 14 && gi("fm_left") == 180, "visit: toast 58, GLIM at the door cell 14, 180 minutes left: got " + num(last_toast()) + " " + num(gi("fm_c")) + " " + num(gi("fm_left")));
+    {
+        std::vector<int64_t> s = save_words();
+        hcheck(s[43] == 33554432 && s[47] == ext_sum31(s) && s[38] == 1213726721, "visit: the invite saved word 43 = bit 25 and a valid block: got " + num(s[43]));
+    }
+    d.idle(2);
+    hcheck(d.ok && fnv_fb() == 0x3382fffdu, "visit: GLIM at the door, the toast up: " + hx(fnv_fb()));
+
+    // Wait for him to cross the room: walking, depth-sorted against the cot and the armchair.
+    bool walked = false;
+    for (int i = 0; i < 400 && d.ok && !walked; ++i) {
+        d.idle(1);
+        if (gi("fm_p") == 7 && gi("fm_c") != 14) walked = true;
+    }
+    hcheck(walked, "visit: GLIM walks into the room");
+    hcheck(d.ok && fnv_fb() == 0x0ac3afe6u, "visit: GLIM walking (cell " + num(gi("fm_c")) + " to " + num(gi("fm_n")) + "): " + hx(fnv_fb()));
+
+    auto settle = [&]() {   // he sits at his goal with at least 40 ticks before he wanders off
+        for (int i = 0; i < 900 && d.ok; ++i) {
+            if (gi("g_panel") == 0 && gi("fm_p") == 0 && gi("fm_c") == gi("fm_t") && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("fm_jt") == 0 && gi("fm_on") == 1) return true;
+            d.idle(1);
+        }
+        return false;
+    };
+    auto tap_glim = [&](int row) {   // the cursor onto him, A, the row, A
+        const int64_t c = gi("fm_c");
+        const int64_t x = c % 10 - 1, y = c / 10 - 1;
+        for (int i = 0; i < 20 && d.ok; ++i) {
+            if (gi("g_cx") < x) d.tap(2); else if (gi("g_cx") > x) d.tap(1);
+            else if (gi("g_cy") < y) d.tap(8); else if (gi("g_cy") > y) d.tap(4);
+            else break;
+        }
+        d.tap(16);
+        if (gi("g_panel") != 1 || gi("menu_obj") != -2) return false;
+        for (int i = 0; i < row; ++i) d.tap(8);
+        return true;
+    };
+    auto finish = [&]() {   // the verb runs to its end
+        for (int i = 0; i < 1600 && d.ok; ++i) { if (gi("fm_job") == 0 && gi("w_state") != 1) return true; d.idle(1); }
+        return false;
+    };
+    auto joined = [&](int verb) {   // wait for both to be there: the verb starts
+        for (int i = 0; i < 1200 && d.ok; ++i) { if (gi("fm_jt") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
+        return false;
+    };
+
+    // A on GLIM: the panel with its three actions.
+    hcheck(settle() && tap_glim(0), "visit: A on GLIM opens the panel (g_panel 1, menu_obj -2)");
+    hcheck(d.ok && gi("menu_n") == 3 && ga("menu_v", 0) == 40 && ga("menu_v", 1) == 41 && ga("menu_v", 2) == 42, "visit: the panel has CHAT, SHARE SNACK and SIT BY LAMP (40, 41, 42)");
+    hcheck(d.ok && fnv_fb() == 0x631e878au, "visit: the panel: name, stage word and three actions: " + hx(fnv_fb()));
+
+    // CHAT +3 warmth and +2 xp.
+    d.tap(16);
+    hcheck(joined(40), "visit: CHAT starts once Wick and GLIM are together");
+    hcheck(d.ok && gi("fm_warm") == 3 && gi("g_xp") == xp0 + 2 && last_toast() == 60 && ga("ts_val", int(gi("ts_n")) - 1) == 3, "visit: CHAT: warmth 3, xp +2, toast 60 with 3: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
+    d.idle(30);
+    hcheck(d.ok && fnv_fb() == 0x3cfd6accu, "visit: Wick and GLIM chatting, the warmth toast up: " + hx(fnv_fb()));
+    hcheck(finish(), "visit: CHAT ends");
+
+    // SHARE SNACK +5, the crate's snack costs 2 beads.
+    const int64_t beads0 = gi("g_beads"), fuel0 = ga("need", 0);
+    hcheck(settle(), "visit: GLIM settles again");
+    hcheck(tap_glim(1), "visit: A on GLIM again");
+    d.tap(16);
+    hcheck(joined(41), "visit: SHARE SNACK starts at the crate, table or stove");
+    hcheck(d.ok && gi("fm_warm") == 8 && gi("g_xp") == xp0 + 6 && gi("g_beads") == beads0 - 2 && ga("need", 0) > fuel0, "visit: SHARE SNACK: warmth 8, xp +6 in all, 2 beads paid, fuel up: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(beads0 - gi("g_beads")));
+    hcheck(finish(), "visit: SHARE SNACK ends");
+
+    // SIT BY LAMP +5 and +2 for a lamp, which GLIM likes: 7, cut by the cap of 12 a visit to 4.
+    hcheck(settle() && tap_glim(2), "visit: A on GLIM a third time");
+    d.tap(16);
+    hcheck(joined(42), "visit: SIT BY LAMP starts at a lamp, the stove or the hearth");
+    hcheck(d.ok && gi("fm_warm") == 12 && gi("fm_gain") == 12 && gi("g_xp") == xp0 + 10, "visit: SIT BY LAMP: the cap of 12 cuts it to 4, warmth 12, xp +10 in all: got " + num(gi("fm_warm")) + " " + num(gi("fm_gain")) + " " + num(gi("g_xp") - xp0));
+    hcheck(finish(), "visit: SIT BY LAMP ends");
+
+    // The cap: a fourth verb adds nothing, gives no xp and says so.
+    hcheck(settle() && tap_glim(0), "visit: A on GLIM a fourth time");
+    d.tap(16);
+    hcheck(joined(40), "visit: CHAT again");
+    hcheck(d.ok && gi("fm_warm") == 12 && gi("g_xp") == xp0 + 10 && last_toast() == 61, "visit: at the cap CHAT adds no warmth and no xp and toasts 61: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
+    hcheck(finish(), "visit: CHAT ends at the cap");
+    {
+        const std::vector<int64_t> s = save_words();
+        hcheck(s[43] == 12 + 33554432 && s[47] == ext_sum31(s), "visit: slot 43 holds warmth 12 and the visited bit: got " + num(s[43]));
+    }
+
+    // The visit ends 180 game minutes after it began, GLIM leaves by the door and waves there.
+    int64_t g_leave = -1, wait_at_door = -1, left_at = -1;
+    for (int i = 0; i < 6000 && d.ok && gi("fm_on") != 0; ++i) {
+        d.idle(1);
+        if (g_leave < 0 && gi("fm_on") == 2) g_leave = gi("g_min");
+        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("fm_c") == 14 && gi("fm_p") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0xedf82140u, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
+        if (gi("fm_on") == 0) left_at = d.t;
+    }
+    hcheck(d.ok && left_at > 0 && g_leave >= 0, "visit: GLIM left");
+    hcheck(d.ok && g_leave == m0 + 180, "visit: he starts for the door at minute " + num(m0 + 180) + " (3 hours after the invite): got " + num(g_leave));
+    hcheck(d.ok && wait_at_door > 0 && left_at - wait_at_door >= 89 && left_at - wait_at_door <= 91 && last_toast() == 59, "visit: he waves for 90 ticks, then toast 59: waited " + num(left_at - wait_at_door));
+    hcheck(d.ok && gi("fm_c") == 14 && gi("fm_warm") == 12, "visit: he left from the door cell, the warmth is still 12");
+    d.idle(10);
+    hcheck(d.ok && fnv_fb() == 0xd0b3c303u, "visit: the room after GLIM left: " + hx(fnv_fb()));
+
+    // Once a day: the row stays hidden for the rest of the day.
+    d.tap(1);
+    d.tap(1);
+    d.tap(16);
+    hcheck(d.ok && gi("g_panel") == 1 && gi("menu_n") == 2, "visit: the door menu has no INVITE row for the rest of the day: got " + num(gi("menu_n")));
+    d.tap(32);
+
+    // Save and reload cold: the warmth and the visited bit come back, and so does slot 47.
+    {
+        const std::vector<int64_t> s = save_words();
+        if (furn_boot(src, s, "visit reload")) {
+            hcheck(gi("fm_warm") == 12 && gi("fm_vis") == 1 && gi("fm_on") == 0, "visit: a cold reload reads warmth 12, visited today, nobody here: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")) + " " + num(gi("fm_on")));
+            Driver r;
+            r.tag = "visit reload";
+            r.idle(30); r.tap(64); r.tap(128); r.idle(20); r.tap(128); r.idle(20);
+            const std::vector<int64_t> s2 = save_words();
+            hcheck(r.ok && s2[43] == s[43] && s2[47] == s[47], "visit: the reload re-saves slot 43 and slot 47 as they were");
+        }
+    }
+
+    // The next day: midnight clears the bit and the row is back at 09:00.
+    {
+        std::vector<int64_t> w = with_family(at_hour(cot, 23), 5 + (int64_t(1) << 25));
+        if (furn_boot(src, w, "midnight")) {
+            Driver r;
+            r.tag = "midnight";
+            r.idle(30); r.tap(64);
+            hcheck(r.ok && gi("fm_vis") == 1 && gi("fm_warm") == 5, "visit: 23:00 starts with the bit set and warmth 5");
+            for (int i = 0; i < 1500 && r.ok && gi("fm_vis") == 1; ++i) r.idle(1);
+            hcheck(r.ok && gi("fm_vis") == 0 && gi("g_day") == 5 && gi("fm_warm") == 5, "visit: midnight clears the bit and keeps the warmth (day 5): got " + num(gi("fm_vis")) + " " + num(gi("g_day")));
+        }
+    }
+
+    // GLIM is never here unless he was invited: the 3600-tick home run's frames are the goldens (section 18), checked there.
+    {
+        if (furn_boot(src, cot, "quiet")) {
+            Driver r;
+            r.tag = "quiet";
+            r.idle(30); r.tap(64);
+            r.idle(1800);
+            hcheck(r.ok && gi("fm_on") == 0 && gi("fm_warm") == 0 && gi("fm_vis") == 0, "visit: with no invite nobody comes in 1,800 ticks");
+        }
+    }
+}
+
+
+// The 16 save fixtures of the wave 4 plan 7.2 (every HOMEFIRE save the harness has).
+static const char* const kFamilyFixtures[] = {"homefire_v1_day2_localhost.txt", "homefire_v1_day4.txt", "homefire_v1_day4_badext.txt",
+    "homefire_ext_day4.txt", "homefire_ext_day4_otherhome.txt", "homefire_ext_day4_morexp.txt", "homefire_ext_day4_clamp.txt",
+    "homefire_v1_day6.txt", "homefire_v1_day7_h22.txt", "homefire_ext_day6_h8.txt", "homefire_v1_day9_h15.txt",
+    "homefire_v1_day5_h10.txt", "homefire_v1_day4_h9.txt", "homefire_v1_day4_cot.txt", "homefire_w4_full.txt", "homefire_w4_7x7_block.txt"};
+
+// A save booted, START at 30, SELECT at 60 and 90 (DESIGN in and out saves), then the words and the family globals.
+static bool family_save_after(const std::string& cart, const std::vector<int64_t>& w, const std::string& tag, std::vector<int64_t>* saved, int extra_ticks = 0) {
+    if (!furn_boot(cart, w, tag)) return false;
+    const std::vector<int> m = mask_script("30:64,31:0,60:128,61:0,90:128,91:0", 120 + extra_ticks);
+    const bool ok = fx_ticks(m, 1, 120 + extra_ticks, tag, nullptr);
+    *saved = save_words();
+    return ok;
+}
+
+static void sec_family_saves(const std::string& src) {
+    section(42, "HOMEFIRE family F1: the save rules");
+    const std::string wave4 = fixture("homefire_wave4.ember");
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    const std::vector<int64_t> e4 = fixture_words("homefire_ext_day4.txt");
+    if (wave4.empty() || cot.size() != 64 || e4.size() != 64) { hcheck(false, "saves: a fixture is missing"); return; }
+
+    // (a) Every existing save loads and re-saves slots 0..47 as the wave 4 cart does, with no family.
+    int same = 0;
+    for (const char* nm : kFamilyFixtures) {
+        const std::vector<int64_t> w = fixture_words(nm);
+        std::vector<int64_t> a, b;
+        const bool ok = w.size() == 64 && family_save_after(wave4, w, std::string("wave 4 ") + nm, &a) && family_save_after(src, w, std::string("family ") + nm, &b);
+        const bool eq = ok && std::equal(a.begin(), a.begin() + 48, b.begin()) && b[43] == 0 && b[44] == 0 && b[45] == 0 && b[46] == 0 && gi("fm_warm") == 0 && gi("fm_vis") == 0;
+        hcheck(eq, std::string("fixture ") + nm + ": the family cart re-saves slots 0..47 as the wave 4 cart does, 43..46 stay 0");
+        if (eq) ++same;
+    }
+    hcheck(same == 16, "saves: all 16 fixtures are identical (" + std::to_string(same) + ")");
+
+    // (b) A home with warmth and nothing else writes its block (ext_used); the visited bit alone does too.
+    {
+        std::vector<int64_t> s = with_family(cot, 0);
+        s[38] = 0; s[39] = 0; s[40] = 0; s[41] = 0; s[42] = 0; s[43] = 0; s[47] = 0;
+        s = with_checksum(s);
+        std::vector<int64_t> after;
+        if (family_save_after(src, with_family(cot, 40), "warmth only", &after)) {
+            hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 0, "saves: warmth 40 loads from a block with no rank, merit or dream best");
+            hcheck(after[38] == 1213726721 && after[43] == 40 && after[47] == ext_sum31(after) && after[39] == 4 && after[41] == after[3], "saves: it re-saves the block with word 43 = 40 and slot 47 valid: got " + words_str(after, 38, 48));
+        }
+        if (family_save_after(src, with_family(cot, int64_t(1) << 25), "bit only", &after))
+            hcheck(gi("fm_vis") == 1 && after[43] == 33554432 && after[47] == ext_sum31(after), "saves: the visited bit alone is kept and re-saved");
+        // a home with no family at all still writes no block
+        if (family_save_after(src, cot, "no family", &after))
+            hcheck(after[38] == 0 && after[43] == 0 && after[47] == 0, "saves: a home with no rank, merit, best or family writes no block (slots 38..47 stay 0)");
+    }
+
+    // (c) Forged blocks are ignored and the save is still accepted; warmth 127 clamps to 100.
+    {
+        const std::vector<int64_t> good = with_family(cot, 50);
+        const std::pair<const char*, std::vector<int64_t>> forged[] = {
+            {"a later day", [&] { auto w = good; w[39] = 5; w[47] = ext_sum31(w); return with_checksum(w); }()},
+            {"more xp", [&] { auto w = good; w[41] = w[3] + 1; w[47] = ext_sum31(w); return with_checksum(w); }()},
+            {"a bad checksum", [&] { auto w = good; w[47] += 1; return with_checksum(w); }()},
+            {"a bad magic", [&] { auto w = good; w[38] += 1; w[47] = ext_sum31(w); return with_checksum(w); }()},
+        };
+        if (furn_boot(src, good, "good block")) hcheck(gi("fm_warm") == 50 && gi("g_has_save") == 1, "saves: the unforged block gives warmth 50");
+        for (const auto& f : forged) {
+            if (furn_boot(src, f.second, std::string("forged ") + f.first))
+                hcheck(gi("g_has_save") == 1 && gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_day") == 4, std::string("saves: a block from ") + f.first + " is ignored and the save is still accepted: warmth " + num(gi("fm_warm")));
+        }
+        if (furn_boot(src, with_family(cot, 127 + (int64_t(1) << 25)), "clamp"))
+            hcheck(gi("fm_warm") == 100 && gi("fm_vis") == 1, "saves: warmth 127 clamps to 100: got " + num(gi("fm_warm")));
+        // bits of a later wave (7..24, 26..30) are not read
+        if (furn_boot(src, with_family(cot, 20 + (int64_t(0x1ffff) << 7) + (int64_t(31) << 26)), "later bits"))
+            hcheck(gi("fm_warm") == 20 && gi("fm_vis") == 0, "saves: the bits of later waves are not read: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")));
+    }
+
+    // (d) Hot swap before wave 4's first autosave: slot 43 is still there, the family cart reads it back.
+    {
+        std::vector<int64_t> fam = e4;
+        fam[43] = 40 + (int64_t(1) << 25);
+        fam[47] = ext_sum31(fam);
+        fam = with_checksum(fam);
+        if (furn_boot(wave4, fam, "swap old")) {
+            const std::vector<int> m = mask_script("30:64,31:0", 1000);
+            bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
+            hcheck(ok && save_words()[43] == fam[43] && gi("g_rank") == 2, "saves: before the swap slot 43 is still there (wave 4 has not saved) and its rank is 2");
+            const int rc = load(src, 0);
+            hcheck(rc == 1 && ec_stat(9) == 0, "saves: the family source over the wave 4 cart returns 1 PRESERVED and resets nothing: rc " + std::to_string(rc) + ", reset " + std::to_string(ec_stat(9)));
+            std::printf("information: swap from wave 4: kept %d, added %d, reset %d\n", ec_stat(7), ec_stat(8), ec_stat(9));
+            hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 1 && gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40, "saves: the family-only read brings warmth 40 and the visited bit back and keeps rank 2, merit 3, best 40: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")) + " " + num(gi("g_rank")));
+            ok = ok && fx_ticks(m, 101, 1000, "swap new", nullptr);
+            const std::vector<int64_t> now = save_words();
+            hcheck(ok && now[43] == fam[43] && now[47] == ext_sum31(now) && words_str(now, 38, 43) == words_str(fam, 38, 43), "saves: the autosave after the swap keeps the family (slot 43 and 47): got " + words_str(now, 38, 48));
+        }
+    }
+
+    // (e) Rollback: the wave 4 cart loads a family save, keeps its own fields, and its next autosave writes 43..46 = 0.
+    {
+        std::vector<int64_t> fam = e4;
+        fam[43] = 40 + (int64_t(1) << 25);
+        fam[47] = ext_sum31(fam);
+        fam = with_checksum(fam);
+        std::vector<int64_t> after;
+        if (family_save_after(wave4, fam, "rollback", &after, 900)) {
+            hcheck(after[43] == 0 && after[44] == 0 && after[45] == 0 && after[46] == 0, "saves: rollback: the wave 4 cart's autosave writes 43..46 = 0 (the family is lost): got " + words_str(after, 43, 47));
+            hcheck(after[38] == fam[38] && after[39] > 0 && after[40] != 0 && after[47] == ext_sum31(after) && gi("g_rank") == 2, "saves: rollback: its own block fields survive (rank 2) with a valid slot 47");
+            if (furn_boot(src, after, "after rollback")) hcheck(gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_rank") == 2, "saves: the family cart then loads that save with no family and rank 2");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ light plane (plan_DISPLAY.md 1.2, 11.2)
 static uint32_t fnv_bytes(const uint8_t* p, int n) {
     uint32_t h = 2166136261u;
@@ -4343,6 +4670,7 @@ int main(int argc, char** argv) {
     const std::string live_ember(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));
     const std::string live_hello(ec_cart_src_ptr(1), size_t(ec_cart_src_len(1)));
     const std::string live_home(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2)));
+    if (std::getenv("HF_ONLY")) { sec_family_visit(live_home); sec_family_saves(live_home); std::printf("%d checks, %d failed\n", g_checks, g_fail); return g_fail ? 1 : 0; }
     Digests dg;
     sec_gates(live_ember, live_hello, live_home, &dg);
     sec_migration();
@@ -4364,6 +4692,8 @@ int main(int argc, char** argv) {
     int64_t full_avg = 0, full_peak = 0;
     sec_wave4_furniture(live_home, &full_avg, &full_peak);
     sec_dream_rotation(live_home);
+    sec_family_visit(live_home);
+    sec_family_saves(live_home);
 #ifndef __EMSCRIPTEN__
     sec_wave4_life(live_home);
 #endif
