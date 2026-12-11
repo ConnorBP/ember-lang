@@ -249,6 +249,10 @@ const V_CHAT: i64 = 40;
 const V_SHARE: i64 = 41;
 const V_LAMP_SIT: i64 = 42;
 const V_INVITE: i64 = 43;
+// Sets of verbs and item kinds as bit masks, tested with (MASK >> value) & 1.
+const VM_SLEEPING: i64 = 16777222;
+const KM_BED: i64 = 2113664;
+const KM_SHARE_FOOD: i64 = 8450;
 // menu_obj while GLIM's panel is open (a furniture index, or -1 for the door's menu).
 const MENU_GLIM: i64 = -2;
 // Per verb: minutes it runs (0 = until its need is full, at most ACT_MAX_MIN), bead cost paid at the start,
@@ -1949,7 +1953,7 @@ fn snd_sell() { voice(1, 6); tone(784, 523, 80); }
 
 // What each verb sounds like when Wick starts it (a soft cue per action).
 fn snd_verb(v: i64) {
-  if (v == V_SLEEP || v == V_NAP || v == V_FNAP) { voice(2, 4); tone(440, 220, 260); }
+  if (((VM_SLEEPING >> v) & 1) != 0) { voice(2, 4); tone(440, 220, 260); }
   else if (v == V_SIT) { voice(2, 3); tone(330, 262, 60); }
   else if (v == V_SNACK || v == V_CRUMBS || v == V_BERRY || v == V_EATT) { voice(4, 4); tone(700, 300, 30); voice(2, 5); tone(520, 600, 50); }
   else if (v == V_BRUSH) { voice(4, 3); tone(2000, 1200, 80); }
@@ -2252,7 +2256,7 @@ fn begin_use() {
   let dur: i64 = VB_DUR[v];
   w_min = dur > 0 ? dur : ACT_MAX_MIN;
   if (v == V_SLEEP) { w_min = 1440; }
-  if (v == V_SLEEP || v == V_NAP || v == V_FNAP) { w_state = 3; }
+  if (((VM_SLEEPING >> v) & 1) != 0) { w_state = 3; }
   else if (v == V_WHITTLE) { w_state = 5; whittle_begin(); }
   else { w_state = 2; }
   if (v == V_COOK) { lm_dirty = 1; }
@@ -2448,7 +2452,7 @@ fn hunger_stop(v: i64) -> bool {
 
 fn activity_step() {
   if (g_coal != 0) { return; }
-  if (need[1] <= 0 && need[0] >= CRIT && w_p == 0 && w_act != V_FNAP && (w_state == 0 || w_state == 1 || w_state == 2)) {
+  if (need[1] <= 0 && need[0] >= CRIT && w_p == 0 && w_act != V_FNAP && w_state <= 2) {
     end_action();
     start_action(-1, V_FNAP, 1);
     return;
@@ -2752,7 +2756,7 @@ fn tint_wick() {
 fn bed_fl() -> i64 {
   if (w_seat == 0 || w_obj < 0) { return 0; }
   let k: i64 = ob_k[w_obj];
-  return (k == 7 || k == 14 || k == 21) ? c_fl[w_obj] as i64 : 0;
+  return ((KM_BED >> k) & 1) != 0 ? c_fl[w_obj] as i64 : 0;
 }
 
 fn wick_bob() -> i64 {
@@ -3743,7 +3747,7 @@ fn draw_toast_line(y: i64) {
 
 fn draw_message() {
   if (ts_n > 0) { draw_toast_line(126); return; }
-  if (g_panel == 4 || g_panel == 5 || g_panel == 6 || g_panel == 7 || g_panel == 8) { return; }
+  if (g_panel >= 4 && g_panel <= 8) { return; }
   if (w_state == 4) { color(VOID); cursor(centre_x(59) + 1, 127); text("WICK IS AT WORK"); color(AMBER); cursor(centre_x(59), 126); text("WICK IS AT WORK"); return; }
   if (g_panel != 10 && dream_ready() && !on_wick()) { color(VOID); cursor(31, 127); text("A ON WICK: JOIN HIS DREAM"); color(AMBER); cursor(30, 126); text("A ON WICK: JOIN HIS DREAM"); return; }
   color(VOID); cursor(3, 127); hint_name(true);
@@ -4161,11 +4165,7 @@ fn load_game() -> bool {
   g_level = level_of(g_xp);
   g_house = w[4] & 3; g_fstyle = (w[4] >> 2) & 3; g_wstyle = (w[4] >> 4) & 3;
   g_coal = (w[4] >> 6) & 1; g_berries = (w[4] >> 7) & 7;
-  need[0] = clamp_i64((w[5] & 1023) * 10, 0, 10000);
-  need[1] = clamp_i64(((w[5] >> 10) & 1023) * 10, 0, 10000);
-  need[2] = clamp_i64(((w[5] >> 20) & 1023) * 10, 0, 10000);
-  need[3] = clamp_i64((w[6] & 1023) * 10, 0, 10000);
-  need[4] = clamp_i64(((w[6] >> 10) & 1023) * 10, 0, 10000);
+  for (let mut i: i64 = 0; i < 5; i += 1) { need[i] = clamp_i64(((w[5 + i / 3] >> (i % 3 * 10)) & 1023) * 10, 0, 10000); }
   let gs: i64 = w[7] & 15;
   if (gs > 14) { gd_set(0, 0, 0, 0); } else { gd_set(gs, min_i64(12, (w[7] >> 4) & 15), (w[7] >> 8) & 1, min_i64(24, (w[7] >> 9) & 31)); }
   load_items(w[..]);
@@ -4984,7 +4984,7 @@ fn action_goal() {
   if (v == V_SLEEP && need[0] >= 1000 && w_ran >= 240) {
     goal_event(5);
     let k: i64 = w_obj >= 0 ? ob_k[w_obj] : -1;
-    if (k == 7 || k == 14 || k == 21) { goal_event(14); }
+    if (k >= 0 && ((KM_BED >> k) & 1) != 0) { goal_event(14); }
   } else if (v == V_BRUSH && w_ran >= 20) { goal_event(6); }
   else if (v == V_SCRUB && w_ran >= 20) { goal_event(10); }
 }
@@ -5578,7 +5578,7 @@ fn fam_order(v: i64) {
     bfs(w_tx, w_ty);
     for (let mut i: i64 = 0; i < ob_n; i += 1) {
       let k: i64 = ob_k[i];
-      if (item_ok(i) && (v == V_SHARE ? (k == 1 || k == 13 || k == 8) : K_LIGHT[k] != 0)) {
+      if (item_ok(i) && (v == V_SHARE ? ((KM_SHARE_FOOD >> k) & 1) != 0 : K_LIGHT[k] != 0)) {
         let u: i64 = use_tile(i);
         if (u >= 0 && (dist[u] as i64) < best) { best = dist[u] as i64; goal = u; }
       }
