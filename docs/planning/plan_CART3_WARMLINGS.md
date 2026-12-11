@@ -135,11 +135,14 @@ comments, the guide section, test names or commit text:
 - *A piece that climbs one row each move* is Bejeweled 3's Butterflies mode. Pinned: a SKY LANTERN only ever exists
   because the player made it; reaching the top is always a reward; nothing waits at the top and no loss is tied to a
   climbing piece; the lantern is never drawn with wings; Lulu, the moth friend, never gets a climbing rule.
-- *Boosters bought with a soft currency* are everywhere, and two are famous: the Lollipop Hammer of Candy Crush Saga
-  (smash the piece you tap) and its Striped Brush (turn a chosen piece into a line special). Ours (3.6) are built on
-  this cart's own systems and echo neither: SNUGGLE (swap two neighbours once, no move spent, the swap must still make
-  a match), WARM MILK, KETTLE and HEARTH BREATH. Pinned: no booster removes a piece by tapping it, and no booster
-  creates a special piece or turns one piece into another.
+- *Boosters bought with a soft currency* are everywhere, and four are famous: the Lollipop Hammer of Candy Crush Saga
+  (smash the piece you tap), its Striped Brush (turn a chosen piece into a line special), its Free Switch (swap two
+  neighbours without spending a move) and Extra Moves. Ours (3.6) are built on this cart's own systems and echo none
+  of them: WARM MILK, KETTLE and HEARTH BREATH. Pinned: no booster removes, swaps or moves a piece; none creates a
+  special piece or turns one piece into another; none adds, refunds or saves a move. A swap that still has to make a
+  match is a bought move, so it counts as a Free Switch. SNUGGLE, a swap without a move cost, was dropped after
+  review round 4 for that reason; a fourth booster needs its name and effect searched first and the search recorded
+  here.
 - *Lantern-lit maps with colour-charged heroines* exist ("Lantern Alley: Match 3"), hence the lane is called Cinder
   Close. Pinned: nothing on the lane is a lantern lit by Glints, and the lane never shows a row of lanterns to
   fill; Glints light the windows of the house they were earned in, and a finished page hangs that friend's keepsake
@@ -151,7 +154,7 @@ BELLOWS, POTBELLY, SKY LANTERN, Glints, Buttons, Parcels, Cuddle Time, Star of t
 List, Hearth Night, the Long Night Parade, the callouts COSY, SNUG, CRACKLING, ROARING and HEARTWARMING), the
 friends who live on the board, a side-on lane of houses instead of a path, and no lives.
 
-The gate (wave done-when): `grep -niwE 'candy|crush|bejewell?ed|bejewled|popcap|saga|sugar|tiffi|odus|striped|wrapped|hypercube|supernova|jelly|licorice|frosting|delicious|divine|tasty|excellent|awesome|spectacular|extraordinary|unbelievable' console/carts/warmlings.ember docs/guide/40-console/00-ember-pocket.md console/tests/warmlings_test.cjs`
+The gate (wave done-when): `grep -niwE 'cand(y|ies)|crush(es|ed|ing)?|bejewell?ed|bejewled|popcaps?|sagas?|sugar(s|y)?|tiffi|odus|striped|wrapped|hypercubes?|supernovas?|jell(y|ies)|licorice|frostings?|delicious|divine|tasty|excellent|awesome|spectacular|extraordinary|unbelievable' console/carts/warmlings.ember docs/guide/40-console/00-ember-pocket.md console/tests/warmlings_test.cjs`
 prints nothing, and so does `grep -niE 'colou?r bomb|flame gem|star gem'` over the same three files. The test file
 joins its own banned words from halves, so a plain grep never finds them there; `warmlings_test.cjs` section 2 runs the
 same patterns over all three files on every run. `KING`, `SWEET` and `YETI` are checked by eye (English words a comment
@@ -348,7 +351,7 @@ units) and cleared when the house ends.
 - **Fiction:** it is the coldest night of the year on Cinder Close. The warmlings, ember critters no bigger than a
   thimble, have curled up asleep in the sooty hearths, and every window on the lane is dark. You stoke each hearth
   with treats: the friends wake, eat, grow warm and bright, and the house lights up. Wick, the little candle from
-  HOMEFIRE, walks the lane with his lamp pole and lights each house you clear (decision 9.5).
+  HOMEFIRE, walks the lane and lights each house you clear (decision 9.5).
 - **Tone:** warm against cold. Treats, friends and lit windows are the fire ramp; the night, soot and frost are
   blue-greys; TIDE is the one cool accent (glass beads, frost, Lulu).
 - **Gentle by design:** no lives, energy or timers. Running out of moves dims the fire (`THE FIRE DIMS`); you keep
@@ -482,7 +485,7 @@ Hearts 3: their trick's upgrade (3.4). Hearts 4: their tune plays on their own h
 `pal()` look on the board, the lane and the album. All six at 5 hearts: the Long Night Parade (wave 3).
 
 **Buttons** (the one currency): chain links, hugs, Parcels, wishes, finished pages. Spent in Granny Grate's
-**Basket** (wave 2): SNUGGLE (swap two neighbours once for no move; the swap must still make a match, 30), WARM MILK (one
+**Basket** (wave 2): WARM MILK (one
 host starts the house Plump, 40), KETTLE (every sleeper on the board warms one step, 40), HEARTH BREATH (the next refill
 brings none of the kind you pick, 50), and eight lane
 decorations (80 to 300). Bought moves do not exist; the kindle streak already gives +2 moves at tier 5.
@@ -517,7 +520,7 @@ GROW (fire N tricks), MELT (thaw N frost, wave 2), GATHER (pop N of one kind, wa
 **House data** (const tables of 40 entries; read only when a house starts): `LV_MOVES`; `LV_GOALS` (goal kind 4 bits
 and target 8 bits, twice, plus kinds 3 bits); `LV_HOSTS` (6 friend bits); `LV_SOOT1`, `LV_SOOT2`, `LV_FROST`,
 `LV_HOLES` (32-bit masks of the left four columns, mirrored to the right, so every layout is symmetric and costs 4
-bytes per mask); `LV_SLEEP` (up to 4 sleeper cells, 6 bits each).
+bytes per mask); `LV_SLEEP` (up to 6 sleeper cells, 8 bits each, cell + 1).
 
 **Street 1 (wave 1; the bot tunes the numbers, 6.3):**
 
@@ -595,7 +598,7 @@ size; the side panel there is a placeholder.
 | 32 | Parcel (paper, string, ribbon, star by `pal`) | 12x12 |
 | 33..44 | keepsake shapes (three tints each and the shiny by `pal`) | 8x8 |
 | 45..49 | icons: Button, heart, Glint, candle, moves | 5x5 to 5x7 |
-| 50..53 | lane: house, lamp post, Wick front A and B | 24x28, 6x20, 7x8 |
+| 50..53 | lane: house, spare, Wick front A and B | 24x28, 6x20, 7x8 |
 | 54, 55 | sinking soot clump, the Basket counter | 10x10, 32x16 |
 | 56..59 | spare for WARMLINGS | |
 | 60..63 | free for creators | |
@@ -680,11 +683,13 @@ does), on copies of both committed modules, with node 26 and node 20.
 5. **Determinism:** two runs with one seed give the same frame hashes every 6,000 ticks and the same score at every
    settle, and play at least 100 settles; the hashes are printed so that `check_console_web.sh` can compare wasm EH with wasm2js.
 6. **Saves (6.4).** A Parcel is checked once there: it is on the mantel after a won house.
-7. **Hot swap:** in house 3 after its first settle, reloading the identical source returns 1, resets no global
-   (`ec_stat(9)` is 0) and the next 40 frames equal those of an unswapped run of the same seed and input; a changed
+7. **Hot swap:** in house 3 after its first move (a score above 0 and fewer moves left than the house starts with),
+   reloading the identical source returns 1, resets no global (`ec_stat(9)` is 0), the next 40 frames equal those of an
+   unswapped run of the same seed and input and so does the next move (score, moves left, board); a changed
    `PTS_POP` hot swaps in place (rc 1, nothing reset) and the next move scores more on the same board.
 8. **Originality** (the 1.3 greps over the cart, the guide section and this test file, which builds its pattern from
-   halves so a plain grep never finds it) and ASCII.
+   halves so a plain grep never finds it, and checks that the pattern matches a fixture of each plural and other form
+   it lists) and ASCII.
 9. **Music rules:** the static rules of `music_kit_test.cjs` shipped_carts (no `music_pos` token; `music(` only as a statement inside a tune block; every `music_pause(` has a literal 0 or 1, the form that test's traced copy recognises). Its lifecycle comparison runs once the cart is embedded, in `music_kit_test` itself.
 10. **Friends and stirs:** friend sizes, specials and fixed cells are unchanged across every stir; a held direction pressed during a cascade moves the cursor once the board is idle.
 11. **Prize screens:** the goal bot plays house 1 to its results screen; A during an animated beat finishes it and only
@@ -693,7 +698,7 @@ does), on copies of both committed modules, with node 26 and node 20.
 12. **Pity:** a full album with three warm Parcels and the counter saved at 7; slot 21 never exceeds `PITY` x 262144.
 
 `warmlings_test.cjs --hashes` runs only 1, the originality part of 8 and the first run of 5. `check_console_web.sh` and
-the ctest entry give it to the wasm2js module (the full test takes about 15 minutes there on node 20, the version CI
+the ctest entry give it to the wasm2js module (the full test takes about 19 minutes there on node 20, the version CI
 runs) and run the whole test on the wasm EH module.
 
 ### 6.3 Tuning with the bot
@@ -798,7 +803,7 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 | 4 | wasm2js on node 20 is 3-4x slower (6.2 ms per tick for the prototype) | the ms gates are pinned on node 26, as CART2's were; node 20 recorded; 5.4 rule 6 if a gate fails |
 | 5 | A dead-board scan spikes a tick | one stir try per tick (measured peak 139,422) |
 | 6 | Originality drift (callouts, special names, end-of-level fireworks) | the 1.3 list and greps at every wave and at landing |
-| 7 | A reload rerolls prizes | Parcel rolls from the saved night counter and serial; the wish list from the night counter (2.5) |
+| 7 | A reload rerolls prizes | Parcel rolls from the saved serial and salt (2.5); the wish list from the night counter (2.5) |
 | 8 | A broken suspended board costs the main save | separate magic and checksum (measured, 2.6) |
 | 9 | Renaming the cart orphans saves | the stem is pinned (2.1) |
 | 10 | Sprite slots run out | three sizes per friend are the big cost; tints and states by `pal`; 4 spare plus 4 for creators (5.1) |
@@ -855,9 +860,8 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 | v20.18.1 | wasm2js | 9.36 | 638.9 | 1,142 s (load 30/18/15 after) | 9.38/11.69/11.83 |
 
   The node 20 wasm2js run is the one CI uses and takes 19 minutes, which is why `check_console_web.sh` and ctest give
-  the wasm2js module only `--hashes` (section 6.2). The node 26 wasm2js worst tick, 143.7 ms, is above the 100 ms of 2.8: not met on this loaded machine, one tick of
-  12,000, and not yet re-run on a quiet one. The compile-time rows of 2.8 were not re-measured this round (the cart
-  grew 6 percent since they were taken: 146 ms cold on wasm2js, node 26, at 14,733 ops).
+  the wasm2js module only `--hashes` (section 6.2). The node 26 wasm2js worst tick of 143.7 ms was one tick of 12,000 on a loaded machine; the re-runs of round 4
+  are in the next subsection and meet the 100 ms of 2.8.
 - Native: `console_headless_test` 1,669 checks, 0 failed, `golden: matches` (the cart is not in the golden file, 6.5).
 - Not built in wave 1: a suspended board (leaving a house restarts it), friends other than Pip and Coalby, streets
   other than street 1.
@@ -890,8 +894,40 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
   `--tune`).
 - Campaigns (`--campaign 20 --policies goal`, houses 1 to 12 in a row on one save): 9 to 11 Parcels opened per 12
   houses, 3 to 6 keepsakes, Pip at 415 to 619 heart points (5 hearts at 600), 367 to 556 Buttons.
-- Red gates until landing: `cart_bundle_test` (it counts the shipped carts) and the stale-module check of
-  `check_console_web.sh` (`web/console/*.js is stale`: the cart is a build input of the committed modules), both from
-  the first cart commit until the modules are rebuilt and `console/web_module_inputs.txt` is committed with them.
+- Red gates: `cart_bundle_test` (it counts the shipped carts) from the first cart commit (0f69ddf) until the landing
+  commit, which updates its count. The stale-module check of `check_console_web.sh` (`web/console/*.js is stale`: the
+  cart is a build input of the committed modules) from the first cart commit, and `console_abi_test` (cart count and
+  names, stale embed) and `cart_files_test` (warmlings is not embedded) from the landing commit, all until the modules
+  are rebuilt and `console/web_module_inputs.txt` is committed with them.
 - The warmlings part of `check_console_web.sh` on node 20: 79 s for the full test on wasm EH and 87 s for `--hashes` on
-  wasm2js (about 170 s, load about 11); the whole script was not timed, since two of its gates are red until landing.
+  wasm2js (about 170 s, load about 11); round 4 timed the whole script (next subsection).
+
+### Review round 4
+
+Changes: a replay of the Sleepover seats Pip only, so the sleeper's wake brings Coalby in as on the first play; the goal
+card shows the Glint lines (`MOVES 18  GLINTS 2:10 3:14`); A is ignored for the first 20 ticks of the lane, 30 of the
+goal card and 15 of every results beat; a keepsake roll on a shiny one walks on to an unowned keepsake, then to one that
+is not shiny; the Star of the Night goes only to a house with more than one host; three text slips (house 3 and 7 tips,
+the lane's z mark); named globals and keepsake states. The originality gate lists plurals and other forms and checks
+that it matches a fixture of each; the hot swap test swaps after the first move and checks the next move; `--tune` and
+`--campaign` exit 1 on a failed check, and `--tune` checks the Glint shares only from 80 seeds (at 20 the shares of the
+goal and greedy players differ by sampling noise: houses 3 and 9 failed by 5 and 3 points). SNUGGLE left the plan (1.3,
+3.6).
+
+- Compiled size 15,841 ops and 6,277 literal bytes. Frame hashes at ticks 6,000 and 12,000: `51aa7baf`, `25d4f934` on
+  wasm EH and wasm2js, node 26 and node 20.
+- `--tune 80 --policies goal,greedy`: the Glint check passes in all ten houses; the win and Glint figures of the table
+  above are unchanged (no rule of play moved). Native `console_headless_test`: 1,669 checks, 0 failed, `golden: matches`.
+- Compile time of the final cart, warm minimum of 5, cold / identical hot swap, on a machine at load 13/26/25 (an upper
+  bound): node 26 wasm EH 50.2 / 46.0 ms (budget 100); node 26 wasm2js 154.2 / 135.9 (budget 350); node 20 wasm EH
+  100.6 / 95.1; node 20 wasm2js 286.0 / 184.3 (node 20 for information).
+- Worst tick (full test, 12,000 ticks of house 7): node 26 wasm2js mean 1.73 ms, worst 12.1 ms (load 9.4); node 20 wasm EH
+  mean 0.71, worst 17.1 (load 12.6). The 100 ms budget of 2.8 is met; the 143.7 ms above was scheduling noise (its units
+  were a third of the peak).
+- `check_console_web.sh` on node 20, run alone as far as the machine allows (load 19/20/15 before, 13/26/25 after), on this
+  branch with the committed three-cart modules: 696 s in total, of which `warmlings_test` 134 s (`--hashes` on both
+  modules, down from about 200 s for the full test on wasm EH plus `--hashes`), so 562 s without it; music_kit_test
+  129 s, audio_test 31 s, cart_bundle_test 6 s. It ran to the end past its expected red gates (`cart_files_test`,
+  `console_abi_test`, the stale embed and stamp). `plan_MUSIC_KIT` pins the script at 6 minutes on this Mac so that a CI
+  runner at half the speed stays inside the 15-minute job: the script was already over that pin at 562 s without
+  WARMLINGS on a loaded machine, and with it is at 696 s; the user decides whether the pin or the job limit moves.
