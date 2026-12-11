@@ -2613,12 +2613,19 @@ cleared slots and seed 0xC0FFEE:
     and loads in the wave 3 and wave 2 carts as 20 and 6 (their next save writes slots 8..10 = 17, 66, 99 and 34..37 = 0);
     four STOOLs and three wall items are placed past the old caps and a 25th floor item and a 10th wall item are refused
     (toasts 28, 29), also in the 5x5 room (10 and 3); a patched cap line past the array sizes still refuses at 24 and 12.
+    (c2) `homefire_w4_7x7_block.txt` (a 7x7 room with 20 floor items, 7 walls and an extension block that uses `dr_lg` and
+    slot 42) loads with `ob_n` 20, `wall_n` 7 and `dr_lg` 3, keeps slots 8..62 through a DESIGN round trip, and in the
+    wave 3 and wave 2 carts loads as 16 and 4 items and walls, writes the same house words and leaves slots 38..47 alone.
 39. **Dream rotation** (`plan_HOMEFIRE_WAVE4.md` 7.2; reads `DR_ORDER` from the cart): night n opens game `DR_ORDER[n % length]` (nights
     1..12); a game played last night is replaced by the next entry (nights 2..13); after a slip (B in the first second) the
     same game returns when A on Wick reopens the dream; each other game's scripted round (A at 268, a round of 1,200 ticks)
     pays what `dream_end` says and saves `dr_last`, the game in slot 40 bits 26-27 and its best in slot 42; the saved words
     load in the wave 3 cart, whose next save clears only those fields; `DREAM_ON` 0 opens nothing; an older block reads as
     `dr_lg` 0 with no other bests. Sections 29 and 30 (the stars round, byte for byte) are unchanged.
+40. **Wave 4 life run** (`plan_HOMEFIRE_WAVE4.md` 7.2; native only): from `homefire_w4_full.txt` at 15:00 on day 1, four
+    game days with a DESIGN edit each day (sell and re-buy a floor item, move a wall item); every tick returns 0, the
+    floor stays at 24 items and 9 walls, every night's dream follows `DR_ORDER`, all four games come up, and the peak
+    units stay within 400,000.
 
 Patched sources (22, 23) and the cart's own runs never touch the golden.
 
