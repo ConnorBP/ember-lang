@@ -291,13 +291,13 @@
     var masked = maskCode(code);
     isDecl = DECLARATION_START.test(text); body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
     var unit = indentUnitOf(code, masked), caret = spanEndAt(code, to), b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
-    var caretLineBlank = !line.trim(), ownJump = caretLineBlank ? null : jumpStatement(masked, b);
+    var noCode = !masked.slice(b.start, b.end).trim(), ownJump = noCode ? null : jumpStatement(masked, b);   // a line of comment alone holds no code
     if (!isDecl && !ownJump) {
       var chain = chainEnd(masked, b);
       if (chain !== b) {                     // the caret is on or above an if whose else branches follow: the statement goes after them all
-        var above = caretLineBlank && codeLineAbove(masked, b);
+        var above = noCode && codeLineAbove(masked, b);
         if (above) caret = above.start;
-        b = chain; line = code.slice(b.start, b.end); caretLineBlank = false;
+        b = chain; line = code.slice(b.start, b.end); noCode = false;
       }
     }
     var depthStart = depthAt(masked, b.start), depthEnd = depthAt(masked, b.end);
@@ -341,7 +341,7 @@
     }
     if (ownJump) return placeAbove(ownJump);
     var first = statementStart(masked, caret);
-    if (caretLineBlank) { var before = jumpStatement(masked, codeLineAbove(masked, b)); if (before) return placeAbove(before); }
+    if (noCode) { var before = jumpStatement(masked, codeLineAbove(masked, b)); if (before) return placeAbove(before); }
     var indent = line.trim() ? indentOf(code.slice(first.start, first.end)) : blankLineIndent(code, masked, b, unit);
     if (line.trim() && /\{\s*$/.test(masked.slice(b.start, b.end))) indent += unit;
     var stmt = what === 'example' ? reindent(body, indent) : indent + body;
