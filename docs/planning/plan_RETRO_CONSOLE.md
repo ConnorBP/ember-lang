@@ -2132,10 +2132,17 @@ Run at desktop width and at the mobile preset (375 x 812), in light and dark. Re
    Integration prepares the deploy but does not run it: a GitHub Actions Pages workflow that uploads
    `web/console/` minus `dev/`, plus README instructions for GitHub Pages and for Cloudflare Pages (output
    directory `web/console`, no build command). Turning Pages on and pushing are the user's call.
+   **Version-stamped URLs (2026-12-10).** The staging rule (`tools/stage_console_site.sh`, so also
+   `tools/build_pages_site.sh`) stamps every local script and stylesheet URL in the staged `index.html` with
+   `?v=<10 hex of a hash of the staged files>` and writes the same stamp to `<meta name="ember-build">`;
+   `loadScript` in `app.js` appends it to the lazily loaded files. A host that caches `.js` longer than `_headers`
+   asks (the zone's browser cache TTL on ember.segfault.site gave max-age=14400) can then never pair a new page
+   with old scripts. The staging script verifies that each reference carries the stamp and exists. The repo page and
+   the dev servers have no meta tag and load unstamped.
    **Also publish a claude.ai artifact (user decision, 2026-12-07).** Republish slug
    `<artifact-slug>` (title "Ember Pocket"; it currently holds the capability probe)
-   with `publish_files`, mode `replace`: `index.html`, `console.css`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js` (all before `app.js`), `app.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`,
-   the `ide_*.js` files, `editor.js`, `ember_console.js`, `ember_console_js.js` (not `dev/`, not the README), and update the
+   with `publish_files`, mode `replace`: every file `tools/stage_console_site.sh` selects from `web/console`, unstamped
+   (not `dev/`, not the README), and update the
    `claude:search` meta for the real page. Then repeat the 5.5 checklist on the artifact URL and give the user
    the link. If the host reports that a file could not be reviewed (the generated modules are large minified
    JS), the version cannot be opened outside the user's organization: say so plainly. The user reported that

@@ -83,14 +83,15 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   through Cloudflare's Git integration. Its build settings (Workers & Pages > ember-lang > Settings > Build):
   framework preset None, build command `bash tools/build_pages_site.sh _site`, build output directory `_site`, root
   directory blank, production branch `master`, environment variable `NODE_VERSION=20`. `tools/build_pages_site.sh`
-  runs the same `tools/check_console_web.sh` gate, stages the site with `tools/stage_console_site.sh` and adds a
+  runs the same `tools/check_console_web.sh` gate, stages the site with `tools/stage_console_site.sh` (which stamps every
+  script and stylesheet URL with `?v=<content hash>`, so no host cache setting can serve old scripts to a new page) and adds a
   `_headers` file (nosniff, referrer and permissions policy, always-revalidate for html/js/css); it compiles nothing.
   Pushes to master deploy to production; other pushed branches get previews at `<branch>.ember-lang.pages.dev`. A
   failed build leaves the live site as it was. To deploy a local build by hand: `bash tools/build_pages_site.sh
   <out-dir>`, then `npx wrangler pages deploy <out-dir> --project-name=ember-lang --branch=<name>` (wrangler 4 needs
   Node 22; `--branch=master` is production). Never set the output directory to `web/console` itself: that would also
   serve `dev/` and this README.
-- **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles). No special headers are needed: there are no threads,
+- **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles; it also stamps the script and stylesheet URLs with `?v=<content hash>`). No special headers are needed: there are no threads,
   so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
   MIME type is needed.
 

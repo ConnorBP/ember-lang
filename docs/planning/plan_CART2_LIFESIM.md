@@ -2864,9 +2864,7 @@ builds and tests the pure modules in `W/e_work` (4.E.1 step E0). H waits.
     except `dev/`, the README and dotfiles, so the `ide_*` files and `ide_docs_data.js` ship automatically; the
     `loadScript` gate covers the lazy ones). Turning Pages on and pushing are the user's call. **Artifact:**
     republish slug `<artifact-slug>` ("Ember Pocket") with `publish_files`, mode `replace`:
-    `index.html`, `console.css`, `app.js`, `render.js`, `audio.js`, `editor.js`, `ide_lex.js`, `ide_history.js`,
-    `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_md.js`, `ide_docs_data.js`,
-    `ember_console.js`, `ember_console_js.js` (not `dev/`, not the README). Then repeat 5.6 items 1, 2, 3, 5, 7 and
+    every file `tools/stage_console_site.sh` selects from `web/console`, unstamped (not `dev/`, not the README). Then repeat 5.6 items 1, 2, 3, 5, 7 and
     the Docs panel lazy load (then open one language page and follow one page link) on the artifact URL and give the user the link. Item 7 there: if the artifact frame has no
     usable localStorage, the `store` wrapper's in-memory fallback (RC 4.B.1) is the expected result; record that
     saves last only for the session there instead of failing the item. If the host reports that a file could

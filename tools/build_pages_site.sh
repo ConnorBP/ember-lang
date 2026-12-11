@@ -15,10 +15,12 @@
 #   1. tools/check_console_web.sh, the gate CI runs: static checks on the page files, then the node ABI test on
 #      both committed modules against console/tests/golden.txt, plus the stale-embed and build-input stamp
 #      checks. No Emscripten is needed: the generated modules are committed.
-#   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked.
+#   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked, and
+#      its script and stylesheet URLs stamped with ?v=<content hash>.
 #   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
 #      no CSP (the page loads Google Fonts and its inline handlers are not audited for one). The page and code
-#      files are always revalidated so a new deploy is never mixed with cached old files.
+#      files are always revalidated; the stamp (not these headers) keeps a new page from loading cached old scripts
+#      on a host whose cache TTL overrides max-age.
 set -euo pipefail
 
 if [ "$#" -gt 1 ]; then

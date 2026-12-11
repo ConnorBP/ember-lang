@@ -4,9 +4,10 @@
 # usage: tools/stage_console_site.sh <REPO_ROOT> <OUT_DIR>
 #
 # Copies everything under <REPO_ROOT>/web/console/ except dev/, README.md and dotfiles into <OUT_DIR>
-# (a new file is served automatically), then fails loudly if index.html points at a file that is not
-# staged (root-absolute refs and refs escaping the site included) or if a generated module is missing.
-# Prints the sorted list of staged files at the end. OUT_DIR must not exist or must be empty.
+# (a new file is served automatically), stamps its script and stylesheet URLs with ?v=<content hash> (a host's
+# cache TTL can then never pair a new page with old scripts), then fails loudly if index.html points at a file
+# that is not staged (root-absolute refs and refs escaping the site included) or if a generated module is
+# missing. Prints the sorted list of staged files at the end. OUT_DIR must not exist or must be empty.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -34,6 +35,82 @@ out=$(cd "$out" && pwd)
     mkdir -p "$out/$(dirname "$f")"
     cp "$src/$f" "$out/$f"
   done
+
+# Stamp every local script and stylesheet URL with a hash of the staged files. The hash also goes into
+# <meta name="ember-build">, which app.js's loadScript appends to the lazily loaded files.
+python3 - "$out" <<'PY'
+import hashlib, os, re, sys
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+
+LINK_RELS = {'stylesheet', 'preload', 'modulepreload'}
+
+def local(ref):
+    u = urlparse(ref)
+    return bool(ref) and not (u.scheme or u.netloc or ref.startswith(('/', '#')))
+
+class Refs(HTMLParser):
+    """Every script src and every stylesheet/preload/modulepreload link href, as (offset, raw tag, attribute, value)."""
+    def __init__(self, html):
+        super().__init__(convert_charrefs=False)
+        self.html = html
+        self.line_starts = [0] + [m.end() for m in re.finditer('\n', html)]
+        self.found = []
+        self.meta_build = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        name = None
+        if tag == 'script' and a.get('src') is not None:
+            name = 'src'
+        elif tag == 'link' and a.get('href') is not None and LINK_RELS & set((a.get('rel') or '').lower().split()):
+            name = 'href'
+        elif tag == 'meta' and a.get('name') == 'ember-build':
+            self.meta_build.append(a.get('content'))
+        if name:
+            line, col = self.getpos()
+            self.found.append((self.line_starts[line - 1] + col, self.get_starttag_text(), name, a[name]))
+
+site = os.path.abspath(sys.argv[1])
+index = os.path.join(site, 'index.html')
+h = hashlib.sha256()
+for dirpath, dirs, files in os.walk(site):
+    dirs.sort()
+    for name in sorted(files):
+        path = os.path.join(dirpath, name)
+        h.update(os.path.relpath(path, site).encode() + b'\0' + open(path, 'rb').read() + b'\0')
+stamp = h.hexdigest()[:10]
+
+html = open(index, encoding='utf-8').read()
+for offset, raw, name, value in sorted(Refs(html).found, reverse=True):
+    if local(value):
+        attr = re.compile(r'(?<![\w-])(' + name + r'\s*=\s*)(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)', re.I)
+        stamped = attr.sub(lambda m: m.group(1) + '"' + value + '?v=' + stamp + '"', raw, count=1)
+        html = html[:offset] + stamped + html[offset + len(raw):]
+html = re.sub(r'(<meta\s+charset\b[^>]*>)', lambda m: m.group(1) + '\n<meta name="ember-build" content="' + stamp + '">', html, count=1, flags=re.I)
+open(index, 'w', encoding='utf-8').write(html)
+
+# Verified with a fresh parse, not with the stamping code: every local reference is exactly <path>?v=<stamp> and exists.
+checked = Refs(open(index, encoding='utf-8').read())
+bad = []
+count = 0
+for _, _, _, value in checked.found:
+    if not local(value):
+        continue
+    count += 1
+    path, _, query = value.partition('?')
+    if query != 'v=' + stamp or not os.path.isfile(os.path.join(site, path)):
+        bad.append(value)
+if checked.meta_build != [stamp] or count == 0:
+    bad.append('(build stamp meta or script references missing)')
+if bad:
+    for b in bad:
+        print('::error::unstamped or missing script/style reference in the staged index.html: ' + b)
+    sys.exit(1)
+print('stamped ' + str(count) + ' script/style references with v=' + stamp, file=sys.stderr)
+PY
 
 # Fail loudly if index.html points at a file that is not staged, or a module is missing.
 python3 - "$out" <<'PY'

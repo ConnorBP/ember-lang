@@ -259,6 +259,8 @@ jobs:
       # index.html fails here on the pull request instead of in the deploy after merge.
       - name: Stage the site (dry run)
         run: bash tools/stage_console_site.sh . "$RUNNER_TEMP/site"
+      - name: Test the staging script
+        run: bash tools/test_stage_console_site.sh
 
   # ---- Sanitizer (execution gates): ASAN + UBSAN on Apple Silicon ----
   # Every check here runs JIT code, which only works on the Win64 x86-64 and
