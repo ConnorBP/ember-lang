@@ -119,6 +119,9 @@ t_ls=$SECONDS
 node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { tail -40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; rc=1; }
 grep -q '^last_ember_storm_test: PASS$' "$LOGDIR/last_ember_storm.log" || { tail -20 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test printed no PASS line"; rc=1; }
 echo "== last_ember_storm_test: $((SECONDS - t_ls)) s (time is information only)"
+# docs_ui_test: the Docs panel's pure parts (reference model, terms, search, guide navigation) and the lexer's token form; node only
+node "$ROOT/console/tests/docs_ui_test.cjs" "$ROOT" > "$LOGDIR/docs_ui.log" 2>&1 || { tail -40 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test failed"; rc=1; }
+grep -q '^docs_ui_test: PASS$' "$LOGDIR/docs_ui.log" || { tail -20 "$LOGDIR/docs_ui.log"; echo "::error::docs_ui_test printed no PASS line"; rc=1; }
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have

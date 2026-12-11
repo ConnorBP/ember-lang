@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+// docs_ui_test.cjs <REPO>
+// The pure parts of the Docs panel (web/console/ide_docs_ui.js) and the lexer's token form, against the real embedded guide and the
+// editor's natives tables: the reference model, term and card lookup, inline colour spans, search, guide navigation, and the safety
+// rules of the file. The DOM half is driven in a real browser by tools/page_check/docs_check.mjs. Prints `docs_ui_test: PASS`. ASCII only.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+if (process.argv.length < 3) { console.error('usage: docs_ui_test.cjs <REPO>'); process.exit(2); }
+const REPO = path.resolve(process.argv[2]);
+const WEB = path.join(REPO, 'web', 'console');
+let failures = 0, checks = 0;
+function check(ok, what) { checks++; if (!ok) { failures++; console.log('FAIL ' + what); } }
+function eq(a, b, what) {
+  checks++;
+  const x = JSON.stringify(a), y = JSON.stringify(b);
+  if (x !== y) { failures++; console.log('FAIL ' + what + '\n  got      ' + String(x).slice(0, 400) + '\n  expected ' + String(y).slice(0, 400)); }
+}
+function section(name) { console.log('-- ' + name); }
+
+const ctx = vm.createContext({ window: {}, performance: performance, console: console });
+['ide_lex.js', 'ide_history.js', 'editor.js', 'ide_md.js', 'ide_docs_data.js', 'ide_docs_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), ctx, { filename: f }));
+const EP = ctx.window.EP, Lex = EP.Lex, Md = EP.Md, DOCS = EP.DOCS, P = EP.DocsUI.pure;
+const mk = () => P.model({ natives: EP.Editor.NATIVES, math: EP.Editor.MATH, data: DOCS, md: Md });
+const M = mk();
+
+// ---- the lexer's token form ------------------------------------------------------------------------------------------
+section('lexer tokens');
+{
+  const lines = ['cls(1); // note <b>', 'let x: i64 = 0x1f + 3.5;', '@on_tick fn tick() { spr(0, x, 60, 0); }', 'sprite(r"""', '  ..dd..', '  dceecd', '""", 0);',
+    'say("a & b < c")', '/* open', 'still', 'close */ x', '', 'r"""raw', 'tail"""', 'a<b && c>d'];
+  let st = 0, st2 = 0, off = 0;
+  const src = lines.join('\n');
+  lines.forEach((line, i) => {
+    const look = { text: src, lineStart: off };
+    const t = Lex.tokens(line, st, look), r = Lex.lexLine(line, st2, look);
+    eq(t.tokens.map((x) => x[1]).join(''), line, 'tokens joined are the line: ' + JSON.stringify(line));
+    eq(t.st, r.st, 'tokens carry the same state: ' + JSON.stringify(line));
+    const spans = []; r.html.replace(/<span class="([^"]*)">([^<]*)<\/span>/g, (m, c, tx) => { if (tx) spans.push(c); return m; });
+    eq(t.tokens.filter((x) => x[0]).map((x) => x[0]), spans, 'token classes match the html spans: ' + JSON.stringify(line));
+    st = t.st; st2 = r.st; off += line.length + 1;
+  });
+  const art = 'sprite(r"""\n  ..dd..\n  dceecd\n""", 0);';
+  check(Lex.lexBlock(art, true).indexOf('sw sw-13') >= 0, 'lexBlock with look shows palette swatches for sprite art');
+  let plainSt = 0; const plain = art.split('\n').map((l) => { const r = Lex.lexLine(l, plainSt, null); plainSt = r.st; return r.html; }).join('\n');
+  eq(Lex.lexBlock(art), plain, 'lexBlock without look is the line-by-line output the page always had');
+  check(Lex.lexBlock(art).indexOf('sw sw-') < 0, 'lexBlock without look marks no swatches');
+}
+
+// ---- the reference model ---------------------------------------------------------------------------------------------
+section('reference model');
+{
+  const counts = {}; M.groups.forEach((g) => { counts[g.name] = g.items.length; });
+  eq(counts, { Screen: 14, Sprites: 2, Depth: 7, Text: 6, Input: 2, Sound: 9, Other: 7, Math: 36 }, 'natives per group');
+  eq(M.nat.length, EP.Editor.NATIVES.length + EP.Editor.MATH.length, 'every native is in the model');
+  const seen = {}; M.groups.forEach((g) => g.items.forEach((n) => { seen[n.name] = (seen[n.name] || 0) + 1; }));
+  check(M.nat.every((n) => seen[n.name] === 1), 'each native is in exactly one group');
+  // the editor's signature and the guide's table agree (single source for each fact)
+  const home = M.ast(DOCS.home); let inNat = false, h3 = '';
+  const tableSig = {};
+  home.forEach((b) => {
+    if (b.k === 'h' && b.level === 2) inNat = /The natives$/.test(b.text);
+    if (b.k === 'h' && b.level === 3) h3 = b.text;
+    if (b.k === 'table' && inNat && Md.plainText(b.head[0]) === 'Signature') b.rows.forEach((r) => { const s = Md.plainText(r[0]); (tableSig[s.split('(')[0]] = tableSig[s.split('(')[0]] || []).push([h3, s]); });
+  });
+  for (const n of EP.Editor.NATIVES) {
+    const rows = tableSig[n[0]] || [];
+    eq(rows.length, 1, 'guide section 3 lists ' + n[0] + ' once');
+    if (rows.length === 1) eq(rows[0][1], n[1], 'guide and editor agree on the signature of ' + n[0]);
+  }
+  M.groups.forEach((g) => {
+    if (!g.example) { check(g.name === 'Math' || g.name === 'Input' || g.name === 'Other' || g.name === 'Text' || g.name === 'Sound', 'group ' + g.name + ' has an example or is one that may lack it'); return; }
+    check(g.example.lang === 'ember' && g.example.text.split('\n').length <= 14, 'the example of ' + g.name + ' is an ember block of at most 14 lines');
+    check(g.items.some((n) => new RegExp('\\b' + n.name + '\\s*\\(').test(g.example.text)), 'the example of ' + g.name + ' calls one of its natives');
+  });
+  check(M.groupByName.Screen.example && M.groupByName.Sprites.example, 'Screen and Sprites have worked examples');
+  eq(P.nativeTemplate(M.byName.spr), 'spr(id, x, y, flags)', 'the call a native inserts');
+  eq(P.nativeTemplate(M.byName.palreset), 'palreset()', 'a native without parameters inserts empty parentheses');
+  check(M.groupByName.Sprites.tip && M.groupByName.Sprites.tip.k === 'quote', 'the Sprites group carries the guide\'s TIP callout');
+}
+
+// ---- terms, colour spans and cards -----------------------------------------------------------------------------------
+section('terms and spans');
+{
+  const spans = (t) => P.inlineSpans(M, Lex, t);
+  const joined = (t) => (spans(t) || []).map((s) => s[1]).join('');
+  eq(spans('spr'), [['nat', 'spr', 'spr']], 'a bare native is a coloured term');
+  eq(spans('sin_f64'), [['nat', 'sin_f64', 'sin_f64']], 'a math native is a term too');
+  eq(spans('@on_tick'), [['ann', '@on_tick', '@on_tick']], 'an annotation is a term');
+  eq(spans('return')[0].slice(0, 1), ['kw'], 'a keyword is coloured');
+  eq(spans('i64'), [['type', 'i64', 'i64']], 'a type is coloured');
+  eq(spans('42'), [['num', '42', '']], 'a number is coloured and is no term');
+  for (const t of ['cls()', 'spr(id, x, y, flags)', 'fn load_sprites()', 'global x: i64 = 76;', '@entry fn boot() -> i64', 'let mut a = pget(1, 2);']) {
+    check(spans(t) !== null, 'reads as ember: ' + t);
+    eq(joined(t), t, 'the spans joined are the text: ' + t);
+  }
+  for (const t of ['sprite 3: row 2 has 7 px', 'regex too slow: simplify it', 'docs/guide', 'main.ember', 'HELLO', 'the best score', '']) eq(spans(t), null, 'plain, not ember: ' + JSON.stringify(t));
+  check(spans('cls(0)').some((s) => s[2] === 'cls'), 'a native inside a call is a term');
+  check(spans('x + y') === null, 'arithmetic prose is plain');
+  const kw = P.card(M, Lex, 'if');
+  eq([kw.kind, !!kw.topic, !!kw.para], ['keyword', true, true], 'the card of a keyword has its topic and the first paragraph of the section');
+  eq(P.card(M, Lex, 'i64').kind, 'type', 'the card of a type');
+  eq(P.card(M, Lex, '@on_tick').kind, 'annotation', 'the card of an annotation');
+  const c = P.card(M, Lex, 'spr');
+  eq([c.kind, c.native.name, c.native.group], ['native', 'spr', 'Sprites'], 'the card of a native has its group');
+  eq(P.card(M, Lex, 'banana'), null, 'a word that is no term has no card');
+  eq(P.card(M, Lex, 'hasOwnProperty'), null, 'object names are no terms');
+  Lex.KEYWORDS.concat(Lex.TYPES).forEach((w) => { const k = P.termKind(M, Lex, w); check(k === '' || ['keyword', 'type'].indexOf(k) >= 0, 'term kind of ' + w); });
+  for (const w of Object.keys(DOCS.topics)) check(P.termKind(M, Lex, w) !== '', 'every guide topic is a term: ' + w);
+}
+
+// ---- search ----------------------------------------------------------------------------------------------------------
+section('search');
+{
+  const keys = [{ keys: 'Ctrl/Cmd+Z', action: 'undo', group: 'Editor' }, { keys: 'Ctrl/Cmd+F', action: 'find', group: 'Editor' }, { keys: 'Alt+P', action: 'open the sprite editor', group: 'Sprite editor' }];
+  const t0 = performance.now(), ix = P.searchIndex(M, keys), build = performance.now() - t0;
+  const s = (q) => P.search(ix, q);
+  eq(s('   '), { natives: [], heads: [], texts: [], keys: [] }, 'an empty query finds nothing');
+  eq(s('spr').natives[0].native.name, 'spr', 'an exact native name comes first');
+  eq(s('sp').natives.map((r) => r.native.name).slice(0, 2).sort(), ['spr', 'sprite'], 'a prefix finds natives by name');
+  check(s('backlight').natives.length >= 1 && s('light').natives.some((r) => r.native.name === 'light'), 'light finds light');
+  check(s('light').natives.map((r) => r.score).every((x, i, a) => !i || a[i - 1] >= x), 'results are best first');
+  check(s('palette').heads.some((r) => /palette/i.test(r.head.text)), 'a heading is found by a word that starts it');
+  check(s('hot swap').texts.length > 0, 'guide text is searched with every word required');
+  eq(s('zzzzqq'), { natives: [], heads: [], texts: [], keys: [] }, 'nothing found');
+  eq(s('undo').keys.map((r) => r.key.i), [0], 'keys are searched');
+  eq(s('SPRITE').natives.length, s('sprite').natives.length, 'search ignores case');
+  const none = s('vec3').heads.filter((r) => r.head.none), cart = s('vec3').heads.filter((r) => !r.head.none);
+  check(!none.length || !cart.length || none[0].score < cart[0].score, 'headings of pages that are not for carts rank lower');
+  check(s('(').heads.length === 0, 'a lone punctuation mark matches no heading');
+  check(s('a+b').natives.length >= 0, 'regex characters in a query are harmless');
+  console.log('   search index built in ' + build.toFixed(1) + ' ms');
+}
+
+// ---- guide navigation ------------------------------------------------------------------------------------------------
+section('guide navigation');
+{
+  const secs = P.guideSections(DOCS), flat = secs.reduce((a, x) => a.concat(x.pages.map((p) => p.path)), []);
+  eq(flat.slice().sort(), DOCS.pages.map((p) => p.path).slice().sort(), 'the navigation lists every page exactly once');
+  eq(secs.map((x) => x.name), ['Ember Pocket', 'Language', 'Examples', 'Ember outside the console'], 'the sections, in order');
+  eq(secs.map((x) => !!x.folded), [false, false, false, true], 'only the section outside the console is folded');
+  eq(P.pageOrder(DOCS), flat, 'previous and next follow the navigation order');
+  eq(DOCS.pages.every((p) => typeof p.title === 'string' && p.title), true, 'every page has a title');
+  eq(DOCS.pages.find((p) => p.path === '30-examples/10-fibonacci.md').title, 'Fibonacci', 'an example is titled by its algorithm');
+  eq(P.guideSections({ pages: [{ path: 'a.md' }, { path: 'b.md' }], sections: [{ name: 'S', pages: ['b.md'] }] }).map((x) => [x.name, x.pages.length]), [['S', 1], ['More', 1]], 'a page the table forgot goes last');
+  const ast = M.ast(DOCS.home), h2 = P.outline(ast);
+  check(h2.length === 13 && h2.every((h) => h.level === 2), 'the home page outline has its 13 sections');
+  const sec = P.sectionBlocks(ast, h2[0].id);
+  check(sec.length > 3 && !sec.some((b) => b.k === 'h' && b.level <= 2), 'a section holds its blocks up to the next H2');
+}
+
+// ---- callouts and example actions in ide_md ---------------------------------------------------------------------------
+section('markdown hooks');
+{
+  const els = [];
+  const doc = {
+    createDocumentFragment() { return mkEl('#frag'); }, createTextNode(t) { return { text: t, nodeType: 3 }; }, createElement(t) { return mkEl(t); }, getElementById() { return null; }
+  };
+  function mkEl(tag) { const e = { tag, children: [], className: '', attrs: {}, appendChild(c) { this.children.push(c); return c; }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, set textContent(v) { this._t = v; this.children = []; }, get textContent() { return this._t; }, style: {} }; els.push(e); return e; }
+  const text = (e) => (e.children || []).map((c) => c.text !== undefined ? c.text : text(c)).join('') + (e._t || '');
+  const render = (src, opts, applies) => { els.length = 0; return Md.render(Md.parse(src), doc, (t) => t, Object.assign({ toc: false, applies: applies || null }, opts)); };
+  const kinds = (src) => { render(src, { callouts: true }); return els.filter((e) => /doc-call /.test(e.className)).map((e) => e.className); };
+  eq(kinds('> **TIP:** do this\n'), ['doc-call doc-call-tip'], 'a TIP quote is a tip callout');
+  eq(kinds('> **WARNING:** careful\n'), ['doc-call doc-call-warn'], 'a WARNING quote is a warn callout');
+  eq(kinds('> **STALENESS NOTICE (2026-07-11):** old\n'), ['doc-call doc-call-stale'], 'a STALENESS quote is a stale callout');
+  eq(kinds('> **CORRECTED (2026-07-11):** new\n'), ['doc-call doc-call-stale'], 'a CORRECTED quote is a stale callout');
+  eq(kinds('> **NOTE:** x\n'), ['doc-call doc-call-note'], 'a NOTE quote is a note callout');
+  eq(kinds('> just a quote\n'), [], 'a plain quote stays a blockquote');
+  render('> **TIP:** x\n', {}); check(!els.some((e) => /doc-call/.test(e.className)), 'without the option a quote is not a callout');
+  let lead = null; render('> **STALENESS NOTICE (2026-07-11):** old\n', { callouts: true }); lead = els.find((e) => e.className === 'doc-call-lead');
+  eq(lead && lead._t, 'Out of date', 'the callout label is plain words');
+  eq(els.find((e) => e.className === 'doc-call-meta')._t, '2026-07-11', 'the date stays as a small tag');
+  const got = [];
+  const acts = (src, applies) => { got.length = 0; render(src, { codeActions: (box, info) => got.push(info.inCart) }, applies); return got.slice(); };
+  eq(acts('```ember\nx\n```\n```text\ny\n```\n```\nz\n```\n'), [true, false, false], 'only ember blocks can be inserted');
+  eq(acts('```ember\nx\n```\n', { notes: [{ s: 'none', note: 'n' }], sections: [] }), [false], 'a page that is not for carts offers no insert');
+  eq(acts('```ember\nx\n```\n', { notes: [{ s: 'swap', note: 'n' }], sections: [] }), [false], 'a page that works only after swaps offers no insert');
+  eq(acts('# T\n## A\n```ember\nx\n```\n## B\n```ember\ny\n```\n', { notes: [], sections: [{ id: 'doc-a', s: 'stale', note: 'n' }] }), [false, true], 'a stale section offers no insert, the next one does');
+  eq(acts('# T\n## A\n### Sub\n```ember\nx\n```\n## B\n```ember\ny\n```\n', { notes: [], sections: [{ id: 'doc-a', s: 'none', note: 'n' }] }), [false, true], 'a section note covers its sub-sections');
+  eq(acts('```ember\nx\n```\n', { notes: [{ s: 'some', note: 'n' }, { s: 'stale', note: 'n' }], sections: [] }), [true], 'a partial or stale page note still allows inserts');
+  const homeCode = []; Md.render(M.ast(DOCS.home), doc, (t) => t, { toc: false, applies: DOCS.pages.find((p) => p.path === DOCS.home).applies, codeActions: (b, i) => homeCode.push(i.inCart) });
+  check(homeCode.length >= 13 && homeCode.filter(Boolean).length >= 12, 'the Ember Pocket page has many examples that can be inserted');
+}
+
+// ---- file rules ------------------------------------------------------------------------------------------------------
+section('file rules');
+{
+  const src = fs.readFileSync(path.join(WEB, 'ide_docs_ui.js'), 'utf8');
+  check(/^[\x00-\x7f]*$/.test(src), 'ide_docs_ui.js is ASCII only');
+  for (const bad of ['innerHTML', 'insertAdjacentHTML', 'outerHTML', 'document.write', 'eval(', 'new Function', 'alert(', 'confirm(', 'prompt(', 'window.open', 'location', 'fetch(', 'XMLHttpRequest', 'href']) check(src.indexOf(bad) < 0, 'ide_docs_ui.js does not contain ' + bad);
+  check(!new RegExp(['pri', 'sm'].join(''), 'i').test(src), 'ide_docs_ui.js names no private editor');
+}
+
+console.log('checks: ' + checks + ', failures: ' + failures);
+if (failures) { console.log('docs_ui_test: FAIL'); process.exit(1); }
+console.log('docs_ui_test: PASS');
