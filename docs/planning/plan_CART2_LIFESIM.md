@@ -3266,3 +3266,15 @@ Notes for a reader of the 5.1 sections:
   characters, lexing 10.7 ms for the full file and 0.29 ms per incremental keystroke, symbol index 2.9 ms,
   suggestions 0.31 ms, find 0.09 ms literal and 0.31 ms regex. The rows that need a browser (`dev/ide_bench.html`:
   input to layout, render on a cart switch, the Docs rows) are re-run with the next deploy.
+
+### 11.4 Revision log: wave 4 (2026-12-11)
+
+Plan: `plan_HOMEFIRE_WAVE4.md`. The looks are P2 plump pillows, F2 soft-glow fireflies, S1 sheep and H2 an icon per game on the shared backdrop (B1).
+
+| # | Change | Measured |
+|---|---|---|
+| 1 | **More furniture.** Floor caps 10/15/20/24, wall caps 3/5/7/9; wall items 6..11 in bits 9-17 of slots 8..13; `floor_cap()` and `wall_cap()` clamp a tuned cap to 24 and 12; `HF_VERSION` stays 1 (2.9, 2.10). | Compiled 32,655 ops and 19,488 literal bytes (was 32,626 and 19,488). The 14 older fixtures load the same house as the wave 3 cart and write slots 0..47 alike after a DESIGN round trip; a 24-item, 9-wall house round-trips and loads in the wave 3 and wave 2 carts as 20 and 6 (their next save drops the rest: slots 8..10 = 17, 66, 99, slots 34..37 = 0). Idle DESIGN on the full 8x8 house: 26,248 units per tick, peak 26,316 (limit 250,000). The goldens are unchanged. |
+| 2 | **Dream rotation.** `dr_game`, `dr_lg` (slot 40 bits 26-27), `dr_bg` (slot 42), `DR_ORDER`, `DREAM_GAME_TICKS`; the stars round and its saves are as before (s29, s30 unchanged). | 32,888 ops. |
+| 3 | **Pillow pile, fireflies, counting sheep** (ids 3, 2, 1; the table grew `[3, 0]`, `[3, 0, 2]`, then 12 nights). | 33,460, 34,147 and 34,826 ops; 19,559, 19,645 and 19,716 literal bytes. Scripted rounds (s39): pillows 7 points, fireflies 2, sheep 2. The voice gate (`audio_test.cjs --voices`, nights 2, 3 and 4 at 1, 2 and 4 ticks per drain) passes: no cart voice killed by a music start. |
+
+Final cart: 34,826 code ops and 19,716 literal bytes against 45,000 and 40,000; the save block has slots 43..46 reserved and 48..62 free for remixes (15 slots). Headless 2,013 checks. Compile on a heavily loaded machine (1-minute load 28 to 35, so information only), cold and hot swap, wave 3 cart to wave 4 cart: wasm EH node 20 164/172 to 177/189 ms, wasm2js node 20 307/291 to 328/311 ms, wasm EH node 26 65/67 to 68/65 ms, wasm2js node 26 171/170 to 177/181 ms. The page checks, the timing gates and the web module rebuild are run at landing.
