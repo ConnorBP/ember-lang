@@ -193,6 +193,19 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.readImport('x'.repeat(S.MAX_IMPORT_BYTES + 1)).kind, 'none', 'too big');
     eq(S.readImport(S.SITE + '#share=1.p.2.00000000.AAAA').kind, 'none', 'a damaged link is refused');
   });
+  await test('hostile text stays fast and a link names no cart of this browser', async () => {
+    const t0 = Date.now();
+    eq(S.readImport('http://' + '?'.repeat(200000) + '#a#share=').kind, 'source', 'a long run of ? before the marker');
+    eq(S.readImport('?'.repeat(200000) + '#share=').kind, 'none', 'a bare run of ? with no link after it');
+    const took = Date.now() - t0;
+    if (took > 200) throw new Error('both finish in under 200 ms, took ' + took);
+    eq(S.readImport('https://a/b#c' + '#share=1.p.2.00000000.AAAA').kind, 'source', 'a second # puts the text back to source');
+    const e = await S.encode({ title: 'Id', id: 'hello', files: { 'main.ember': 'fn a() {}\n' } }, null);
+    eq(S.decodeHash(e.fragment).project.id, '', 'a link carries no id');
+    const lines = '\n'.repeat(S.MAX_LINES + 5);
+    eq(S.readProject({ format: S.FORMAT, v: 1, entry: 'main.ember', files: { 'main.ember': lines } }).ok, false, 'too many lines in a project');
+    eq(S.readImport(lines).kind, 'none', 'too many lines in source');
+  });
   await test('base64url round trips every length', () => {
     const r = rnd(3);
     for (let n = 0; n < 40; n++) {

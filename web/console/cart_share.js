@@ -14,7 +14,7 @@
   var SITE = 'https://ember.segfault.site/';
   var FORMAT = 'ember-cart', ENTRY = 'main.ember', TITLE_MAX = 48, DEFAULT_TITLE = 'Shared cart';
   var MAX_FILES = 32, MAX_SOURCE_BYTES = Bundle.MAX_BYTES, MAX_JSON_BYTES = MAX_SOURCE_BYTES + 131072;
-  var READ_FRAGMENT_MAX = 65536, LINK_MAX = 32000, FITS_ANYWHERE = 2000, MAX_IMPORT_BYTES = 2 * MAX_SOURCE_BYTES;
+  var READ_FRAGMENT_MAX = 65536, MAX_LINES = 65536, LINK_MAX = 32000, FITS_ANYWHERE = 2000, MAX_IMPORT_BYTES = 2 * MAX_SOURCE_BYTES;
   var ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
   var HASH_RE = /^#share=1\.([zp])\.(\d{1,7})\.([0-9a-f]{8})\.([A-Za-z0-9_-]+)$/;
 
@@ -182,6 +182,12 @@
   // ---- the project schema ----
   function bad(reason) { return { ok: false, reason: reason }; }
   function utf8(text) { return new TextEncoder().encode(text); }
+  function lineCount(text) {
+    var n = 1, at = -1;
+    while ((at = text.indexOf('\n', at + 1)) >= 0) n++;
+    return n;
+  }
+  var TOO_LONG = 'The cart is over ' + MAX_LINES + ' lines.';
 
   // One validator for a link payload, a project file and a pasted JSON. The result is a fresh object: nothing of the input is kept.
   function readProject(obj) {
@@ -190,13 +196,15 @@
     if (obj.entry !== ENTRY) return bad('The cart does not start from main.ember.');
     var raw = obj.files;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('The cart has no files.');
-    var names = Object.keys(raw), files = {}, total = 0, i;
+    var names = Object.keys(raw), files = {}, total = 0, lines = 0, i;
     if (names.length < 1 || names.length > MAX_FILES) return bad('A cart holds 1 to ' + MAX_FILES + ' files; this one holds ' + names.length + '.');
     for (i = 0; i < names.length; i++) {
       if (!Bundle.validName(names[i])) return bad('A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember).');
       if (typeof raw[names[i]] !== 'string') return bad('A file of the cart is not text.');
       total += utf8(raw[names[i]]).length;
       if (total > MAX_SOURCE_BYTES) return bad('The cart is over ' + MAX_SOURCE_BYTES + ' bytes.');
+      lines += lineCount(raw[names[i]]);
+      if (lines > MAX_LINES) return bad(TOO_LONG);
       files[names[i]] = raw[names[i]];
     }
     if (!Object.prototype.hasOwnProperty.call(files, ENTRY)) return bad('The cart has no main.ember.');
@@ -248,6 +256,7 @@
     try { obj = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json)); } catch (e) { return { ok: false, reason: cut }; }
     var r = readProject(obj);
     if (!r.ok) return r;
+    r.project.id = '';                                // a link names no cart of this browser, whatever its text claims
     r.codec = m[1]; r.check = m[3]; r.bytes = want;
     return r;
   }
@@ -277,6 +286,9 @@
       escapeAttr(cleanTitle(opts.title) + ' (Ember Pocket)') + '" allow="clipboard-write; fullscreen" loading="lazy"></iframe>';
   }
 
+  // what may stand before '#share=' in pasted text: an address (the query's groups cannot overlap, so matching stays linear) or nothing
+  var LINK_HEAD_RE = /^(?:https?:\/\/[^\s#?]*)?(?:\?[^\s#]*)?$/;
+
   // ---- text that was imported: a project file, a share link, or ember source ----
   // { kind: 'project'|'source'|'link', project } or { kind:'none', reason }. The size is checked before anything is parsed.
   function readImport(text) {
@@ -293,19 +305,21 @@
       }
     }
     var at = t.indexOf('#share=');
-    if (at >= 0 && !/\s/.test(t) && /^(https?:\/\/[^\s#]*)?(\?[^\s#]*)?#share=/.test(t)) {
+    if (at >= 0 && !/\s/.test(t) && LINK_HEAD_RE.test(t.slice(0, at))) {
       r = decodeHash(t.slice(at));
       return r.ok ? { kind: 'link', project: r.project } : { kind: 'none', reason: r.reason };
     }
     var s = Bundle.split(stripBom(text), ENTRY), names = Object.keys(s.files), total = 0, i;
-    for (i = 0; i < names.length; i++) total += utf8(s.files[names[i]]).length;
+    var lines = 0;
+    for (i = 0; i < names.length; i++) { total += utf8(s.files[names[i]]).length; lines += lineCount(s.files[names[i]]); }
     if (total > MAX_SOURCE_BYTES || names.length > MAX_FILES) return { kind: 'none', reason: 'This is larger than a cart can be.' };
+    if (lines > MAX_LINES) return { kind: 'none', reason: TOO_LONG };
     return { kind: 'source', project: { title: '', id: '', entry: ENTRY, files: s.files, tabs: [], active: ENTRY, bytes: total } };
   }
 
   EP.CartShare = {
     SITE: SITE, FORMAT: FORMAT, MAX_FILES: MAX_FILES, MAX_SOURCE_BYTES: MAX_SOURCE_BYTES, MAX_JSON_BYTES: MAX_JSON_BYTES,
-    READ_FRAGMENT_MAX: READ_FRAGMENT_MAX, LINK_MAX: LINK_MAX, FITS_ANYWHERE: FITS_ANYWHERE, MAX_IMPORT_BYTES: MAX_IMPORT_BYTES, ID_RE: ID_RE,
+    READ_FRAGMENT_MAX: READ_FRAGMENT_MAX, MAX_LINES: MAX_LINES, LINK_MAX: LINK_MAX, FITS_ANYWHERE: FITS_ANYWHERE, MAX_IMPORT_BYTES: MAX_IMPORT_BYTES, ID_RE: ID_RE,
     inflateRaw: inflateRaw, b64urlEncode: b64urlEncode, b64urlDecode: b64urlDecode, fnv1a: fnv1a,
     cleanTitle: cleanTitle, slug: slug, readProject: readProject, payloadOf: payloadOf, projectFileText: projectFileText,
     encode: encode, decodeHash: decodeHash, tier: tier, shareBase: shareBase, shippedLink: shippedLink,
