@@ -2110,20 +2110,27 @@ The Docs panel is a handbook with four tabs, built on first open (nothing is loa
 
 Shared parts: a search over natives, guide text and keys (`/` focuses it; Up, Down, Enter and Esc work); code is
 coloured with the editor's own lexer, with sprite swatches and hex chips; terms in code and inline code
-(natives, keywords, annotations) show a card on hover (a tap on touch): a native's has Reference, Guide and Insert, a keyword's, annotation's or type's has a short passage from its guide section (its table row, else the first paragraph that names it) and a link to that section, and the card follows its term while the view scrolls;
+(natives, keywords, annotations) show a card on hover (a tap on touch): a native's has Reference, Guide and Insert, a keyword's, annotation's or type's has a short passage from its guide section (its table row, else the first paragraph that names it, inside code for a word that is also plain English) and a link to that section, and the card follows its term while the view scrolls;
 quotes led by NOTE, WARNING, TIP, STALENESS or CORRECTED become labelled callouts; examples that run in a cart
 get Insert and every example gets Copy. Insert goes through the editor (Undo takes it back), on a line of its own below
-the caret's line with that line's indentation (a native gets its `;` and its first parameter selected), and only where the
-text can compile: a native call or a snippet goes inside a function (with the caret outside every function it joins the end
-of the `@on_tick` body), a declaration outside every function. The result shows in the Docs, as a message with Undo and Show
-in code; a refusal says where the caret has to be and offers Go to code, and on a phone it leaves the sheet open (a successful
-Insert closes it onto the code, and reopening it puts each tab back where it was scrolled). When the editor is out of sight
-the keys stay in the Docs. An example is offered only when every call in it is a native or defined in it and it is not a
-grammar schematic (`...`, `param`, `rettype`), and a whole cart (one with its own `@entry` or `@on_tick`) is offered Copy
-alone; search takes key chords with or without the plus (`ctrl+z`), finds the note about the game keys, and lists natives
+the end of the caret's statement with that line's indentation (a native gets its `;` and its first parameter selected), and
+only where the text can compile; the place is read from the code with strings and comments blanked. A native call or a
+snippet goes inside a function: a caret in a string, a comment or sprite art counts from its end, a call split over lines is
+finished first, a caret on the line that closes its function puts the statement above that line, one level in, and with the
+caret outside every function the statement joins the end of the `@on_tick` body. A declaration goes outside every function,
+below the caret's line, or above the whole group when the caret is on a function header, a bare annotation or a comment
+that belongs to the declaration below it; one whose name the cart already declares is refused with the line. The result shows
+in the Docs, as a message with Undo and Show in code; Undo takes back the insert only while the text is as the insert left it,
+and the message closes at the next edit and shows the error count of the next compile. A refusal says where the caret has to be
+and offers Go to code, and on a phone it leaves the sheet open (a successful Insert closes it onto the code, shows no message,
+and reopening the sheet puts each tab back where it was scrolled). When the editor is out of sight the keys stay in the Docs,
+also after Insert from a card. An example is offered only when every call in it is a native or defined in it, it is not a grammar
+schematic (`...`, `param`, `rettype`), its comments do not say it fails (`compile error`, `trap`) and it does not assign to a name
+it does not declare, and a whole cart (one with its own `@entry` or `@on_tick`) is offered Copy alone; no example shows under
+two groups of the Reference; search takes key chords with or without the plus (`ctrl+z`), finds the note about the game keys, and lists natives
 that match only by description after the guide; code in the Docs never shows ligatures, so `->` and `<=` read as typed; F12 in the editor opens a native in Reference or a keyword in its guide section; the last tab and page are
 remembered. On a phone the tab row sticks to the top of the sheet, the rail is a row of chips (Pages opens the
-list), the search field is 16 px, targets are 44 px and the card sits above the bottom bar.
+list), the Reference chip and the Guide outline row follow the scroll, the search field is 16 px, targets are 44 px and the card sits above the bottom bar.
 
 The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs`;
 `tools/page_check/docs_check.mjs` drives the real panel on both modules, at 1280x900 and 390x844. The look is one
@@ -2136,7 +2143,7 @@ The panel replaces the viewer of 4.E.10 (`EP.Md.viewer`, `#docsGuide`, the `#nat
 rules that stay are kept in the panel: a guide whose pages do not match `EP.DOCS.version` (`EP.Md.stamp`) shows the
 stale line under the tabs, the version and page count end every guide page, a build that finds no pages stops with
 "The guide has no pages." (the panel says "The docs could not be shown." and that line, and the Log gets `docs: ` and it), and a tab whose render throws shows "This page could not be shown.", calls `opts.log` with
-`docs: <path>: <message>` and keeps the rail working. A build that throws removes its half-built interface, and a
+`docs: <page path, or the tab>: <message>` and keeps the rail working. A build that throws removes its half-built interface, and a
 later open starts clean and hides the plain Keys table again. F12 and More keys scroll the panel into view when it
 opened below the visible area; on a phone every jump lands below the pinned tab row and chip rail.
 
