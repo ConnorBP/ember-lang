@@ -214,12 +214,45 @@
     });
     return names;
   }
-  function blankLineIndent(code, masked, b) {   // a blank line takes the indentation the line above it asks for
+  function indentUnitOf(code, masked) {    // the cart's own step: the smallest indent a line gains under a line that ends in '{'
+    var lines = masked.split('\n'), unit = 0, last = null;
+    lines.forEach(function (l) {
+      if (!l.trim()) return;
+      var width = indentOf(l).length;
+      if (last !== null && width > last && (!unit || width - last < unit)) unit = width - last;
+      last = /\{\s*$/.test(l) ? width : null;
+    });
+    return unit ? new Array(unit + 1).join(' ') : INDENT_UNIT;
+  }
+  function blankLineIndent(code, masked, b, unit) {   // a blank line takes the indentation the line above it asks for
     for (var p = lineAbove(code, b); p; p = lineAbove(code, p)) {
       var l = code.slice(p.start, p.end);
-      if (l.trim()) return indentOf(l) + (/\{\s*$/.test(masked.slice(p.start, p.end)) ? INDENT_UNIT : '');
+      if (l.trim()) return indentOf(l) + (/\{\s*$/.test(masked.slice(p.start, p.end)) ? unit : '');
     }
     return '';
+  }
+  var JUMP_LINE = /^\s*(?:return|break|continue)\b/, CONTINUES_LINE = /^\s*(?:else\b|\|\||&&|\?|:|\.)/;
+  function codeLineAbove(masked, b) {      // the nearest line above b that holds code (comments and strings are blanked in masked)
+    for (var p = lineAbove(masked, b); p; p = lineAbove(masked, p)) if (masked.slice(p.start, p.end).trim()) return p;
+    return null;
+  }
+  function jumpStatement(masked, b) {      // the line where the return, break or continue statement that ends line b begins, else null
+    var s = b && statementStart(masked, b.start);
+    return s && JUMP_LINE.test(masked.slice(s.start, s.end)) ? s : null;
+  }
+  function chainEnd(masked, b) {           // line b, or the last line of the else branch or expression continuation that follows it
+    for (;;) {
+      var n = b.end < masked.length ? lineBounds(masked, b.end + 1) : null;
+      while (n && !masked.slice(n.start, n.end).trim() && n.end < masked.length) n = lineBounds(masked, n.end + 1);
+      if (!n || !CONTINUES_LINE.test(masked.slice(n.start, n.end))) return b;
+      var e = lineBounds(masked, statementEnd(masked, n.start)), open = depthAt(masked, e.end) - depthAt(masked, n.start);
+      for (var i = e.end; open > 0 && i < masked.length; i++) {
+        var c = masked.charAt(i);
+        if (c === '{') open++; else if (c === '}') open--;
+        if (open === 0) e = lineBounds(masked, i);
+      }
+      b = e;
+    }
   }
   // planInsert(code, from, to, text, what) -> { from, to, text, select: [a, b] | null, line } | { error }: replace code[from..to] by text.
   // what: 'colour' goes in as typed; 'example' is a block of statements or declarations; any other word is the native whose call it is.
@@ -231,19 +264,24 @@
     function plan(f, t, body, mark) {      // mark: where in body the first parameter name sits, or -1
       var sel = null;
       if (mark >= 0) { var name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(body.slice(mark)); if (name) sel = [f + mark, f + mark + name[0].length]; }
-      return { from: f, to: t, text: body, select: sel, line: code.slice(0, f).split('\n').length + (body.charAt(0) === '\n' ? 1 : 0) };
+      return { from: f, to: t, text: body, select: sel, line: code.slice(0, f).split('\n').length + /^\n*/.exec(body)[0].length };
     }
     function markIn(lead, body) { var k = /\(\s*/.exec(body); return what === 'example' || !k ? -1 : lead.length + k.index + k[0].length; }
     if (what === 'colour') return plan(from, to, text, -1);
     var masked = maskCode(code), isDecl = DECLARATION_START.test(text), body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
-    var caret = spanEndAt(code, to), b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
+    var unit = indentUnitOf(code, masked), caret = spanEndAt(code, to), b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
+    var caretLineBlank = !line.trim();
+    if (!isDecl && !caretLineBlank) { b = chainEnd(masked, b); line = code.slice(b.start, b.end); }
     var depthStart = depthAt(masked, b.start), depthEnd = depthAt(masked, b.end);
     if (isDecl) {
       if (depthStart > 0 && depthEnd > 0) return { error: 'move the caret outside every function to insert a declaration' };
       var have = topLevelNames(masked), mine = topLevelNames(maskCode(text)), clash = Object.keys(mine).filter(function (n) { return n in have; })[0];
       if (clash) return { error: 'this cart already declares ' + clash + ' (line ' + have[clash] + ')' };
       var out = what === 'example' ? reindent(body, '') : body;
-      if (!line.trim()) return plan(b.start, b.end, out, markIn('', body));
+      if (!line.trim()) {
+        var over = lineAbove(code, b), gap = over && code.slice(over.start, over.end).trim() ? '\n' : '';
+        return plan(b.start, b.end, gap + out, markIn(gap, body));
+      }
       var run = leadEnd(code, b), after = run.end < code.length ? lineBounds(code, run.end + 1) : null;
       if (depthEnd > 0 || (LEAD_LINE.test(line) && after && DECLARATION_LINE.test(code.slice(after.start, after.end)))) {
         var at = leadStart(code, b);       // a header, an annotation or a comment that belongs to the declaration below it: go above the group
@@ -256,19 +294,34 @@
       var tick = tickBody(code);
       if (!tick) return { error: 'put the caret inside a function to insert code' };
       var kept = code.slice(tick.open, tick.close).replace(/\s+$/, ''), end = tick.open + kept.length;
-      var prior = kept.indexOf('\n') >= 0 ? code.slice(lineBounds(code, end - 1).start, end) : '', pad = prior.trim() ? indentOf(prior) : tick.fnIndent + INDENT_UNIT;
+      var prior = kept.indexOf('\n') >= 0 ? code.slice(lineBounds(code, end - 1).start, end) : '', pad = prior.trim() ? indentOf(prior) : tick.fnIndent + unit;
+      var lastLine = kept.indexOf('\n') >= 0 ? lineBounds(code, end - 1) : null, jump = lastLine && jumpStatement(masked, lastLine);
+      if (jump) {                            // the function ends in a return: the statement goes above it
+        var pad2 = indentOf(code.slice(jump.start, jump.end));
+        return plan(jump.start, jump.start, (what === 'example' ? reindent(body, pad2) : pad2 + body) + '\n', markIn(pad2, body));
+      }
       var placed = what === 'example' ? reindent(body, pad) : pad + body, lead = '\n' + placed;
       if (code.slice(end, tick.close).indexOf('\n') >= 0) return plan(end, end, lead, markIn('\n' + pad, body));
       return plan(end, tick.close, lead + '\n' + tick.fnIndent, markIn('\n' + pad, body));
     }
     var closing = depthStart > 0 && depthEnd === 0, headers = openHeaders(masked, closing ? b.start : b.end);
     if (!headers.some(function (h) { return /\bfn\b/.test(h); }) || /^(?:struct|enum)\b/.test(headers[headers.length - 1])) return { error: 'put the caret inside a function to insert code' };
+    if (/^switch\b/.test(headers[headers.length - 1])) return { error: 'move the caret into a case block or out of the switch' };
+    function placeAbove(jump) {                 // the statement goes on the line above a return, break or continue, where it can run
+      var pad = indentOf(code.slice(jump.start, jump.end));
+      return plan(jump.start, jump.start, (what === 'example' ? reindent(body, pad) : pad + body) + '\n', markIn(pad, body));
+    }
     if (closing) {                         // the caret's line ends the function: the statement goes above it, one level in
-      var inner = indentOf(line) + INDENT_UNIT;
+      var last = jumpStatement(masked, codeLineAbove(masked, b));
+      if (last) return placeAbove(last);
+      var inner = indentOf(line) + unit;
       return plan(b.start, b.start, (what === 'example' ? reindent(body, inner) : inner + body) + '\n', markIn(inner, body));
     }
-    var first = statementStart(masked, caret), indent = line.trim() ? indentOf(code.slice(first.start, first.end)) : blankLineIndent(code, masked, b);
-    if (line.trim() && /\{\s*$/.test(masked.slice(b.start, b.end))) indent += INDENT_UNIT;
+    var first = statementStart(masked, caret), ends = !caretLineBlank && JUMP_LINE.test(masked.slice(first.start, first.end));
+    if (ends) return placeAbove(first);
+    if (caretLineBlank) { var before = jumpStatement(masked, codeLineAbove(masked, b)); if (before) return placeAbove(before); }
+    var indent = line.trim() ? indentOf(code.slice(first.start, first.end)) : blankLineIndent(code, masked, b, unit);
+    if (line.trim() && /\{\s*$/.test(masked.slice(b.start, b.end))) indent += unit;
     var stmt = what === 'example' ? reindent(body, indent) : indent + body;
     if (!line.trim()) return plan(b.start, b.end, stmt, markIn(indent, body));
     return plan(b.end, b.end, '\n' + stmt, markIn('\n' + indent, body));
@@ -360,6 +413,7 @@
   // first paragraph when the heading is the word itself. The section's own blocks come first, its sub-sections after; a line of code that uses
   // the word, and the first paragraph, are the last resorts. Cut after a sentence or two.
   var PLAIN_ENGLISH = { 'in': true, as: true, 'do': true };   // words that also turn up in ordinary sentences: only code counts as naming them
+  var INTERNAL_NOTE = /\bdocs\/|not documented/;   // notes that point at repository files a cart writer cannot open
   function topicPassage(m, topic, word) {
     var md = m.md, plain = md.plainText, ast = m.ast(topic.path), all = sectionBlocks(ast, topic.id), head = ast.filter(function (b) { return b.id === topic.id; })[0];
     var own = all.slice(0, all.findIndex(function (b) { return b.k === 'h'; }) < 0 ? all.length : all.findIndex(function (b) { return b.k === 'h'; }));
@@ -387,6 +441,7 @@
             if (!example) b.text.split('\n').forEach(function (l) { if (!example && wordAt(l, word) >= 0 && l.replace(word, '').replace(/[\s:;{}()]/g, '')) example = [{ s: 'p', t: 'Example: ' }, { s: 'code', t: l.trim() }]; });
           } else {
             (b.k === 'p' ? [b.spans] : b.k === 'ul' || b.k === 'ol' ? b.items.map(function (it) { return it.spans; }) : []).forEach(function (sp) {
+              if (INTERNAL_NOTE.test(plain(sp))) return;
               if (inQuote) { aside = aside || (!colon(sp) && wordAt(plain(sp), word) >= 0 ? sp : null); return; }
               if (!first && !colon(sp)) first = sp;
               if (!firstOwn && !colon(sp)) firstOwn = sp;
@@ -652,6 +707,7 @@
       watchSheet();
       var shown = ui.root.clientHeight > 0;
       if (shown && !wasShown && ui.sheet && reading[state.tab] !== undefined) ui.sheet.scrollTop = reading[state.tab];
+      if (wasShown && !shown) closeToast();
       wasShown = shown;
       var w = ui.root.clientWidth;
       if (w > 0) { var was = ui.root.classList.contains('dx-narrow'); ui.root.classList.toggle('dx-narrow', w < 620); if (was !== (w < 620)) fitRail(); }
@@ -679,7 +735,7 @@
     }
     function show(tab, keepScroll) {
       state.tab = tab;
-      closeCard();
+      closeCard(); closeToast();
       Array.prototype.forEach.call(ui.tabs.children, function (b) {
         var on = b.getAttribute('data-tab') === tab;
         b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
@@ -772,7 +828,22 @@
     function keepInRail(row) {               // the chip stays in sight in a rail that scrolls (narrow and phone layouts), without moving anything around it
       var r = row.getBoundingClientRect(), R = ui.rail.getBoundingClientRect();
       if (r.left < R.left) ui.rail.scrollLeft -= R.left - r.left; else if (r.right > R.right) ui.rail.scrollLeft += r.right - R.right;
-      if (r.top < R.top) ui.rail.scrollTop -= R.top - r.top; else if (r.bottom > R.bottom) ui.rail.scrollTop += r.bottom - R.bottom;
+      if (r.top >= R.top && r.bottom <= R.bottom) return;
+      if (!ui.root.classList.contains('dx-narrow') || phone()) {
+        if (r.top < R.top) ui.rail.scrollTop -= R.top - r.top; else if (r.bottom > R.bottom) ui.rail.scrollTop += r.bottom - R.bottom;
+        return;
+      }
+      var rail = ui.rail, pad = parseFloat(win.getComputedStyle(rail).paddingTop) || 0, scrolled = rail.scrollTop, tops = [];
+      Array.prototype.forEach.call(rail.querySelectorAll('.dx-rrow, .dx-orow'), function (x) {
+        var t = Math.round(x.getBoundingClientRect().top - R.top + scrolled);
+        if (x.offsetHeight > 0 && tops.indexOf(t) < 0) tops.push(t);
+      });
+      var chipTop = r.top - R.top + scrolled, chipBottom = r.bottom - R.top + scrolled;
+      var rows = tops.sort(function (x, y) { return x - y; }).filter(function (t) { return t <= chipTop + 1; });
+      var rowTop = rows.length ? rows[rows.length - 1] : chipTop;
+      if (r.top < R.top) { rail.scrollTop = Math.max(0, rowTop - pad); return; }
+      var first = tops.filter(function (t) { return t + rail.clientHeight - pad >= chipBottom; })[0];   // the first row that, as the top row, still shows the chip
+      rail.scrollTop = first !== undefined ? Math.max(0, first - pad) : scrolled + r.bottom - R.bottom;
     }
     function groupSection(g) {
       var s = el('section', 'dx-group', ui.view); s.id = 'dx-g-' + g.name;
@@ -926,23 +997,28 @@
     function closeToast() {
       win.clearTimeout(toastTimer); win.clearTimeout(errorTimer);
       doc.removeEventListener('input', onEdit, true);
+      win.removeEventListener('scroll', placeToast);
       ui.toast.hidden = true; clear(ui.toast);
+    }
+    function placeToast() {                // along the foot of the part of the panel that shows; gone when the panel is out of sight
+      if (phone() || ui.toast.hidden) return;
+      var R = ui.root.getBoundingClientRect(), top = Math.max(0, R.top), foot = Math.min(win.innerHeight, R.bottom);
+      if (foot - top < 80) { closeToast(); return; }
+      ui.toast.style.left = Math.max(0, R.left) + 8 + 'px';
+      ui.toast.style.width = Math.min(R.width, win.innerWidth - Math.max(0, R.left)) - 16 + 'px';
+      ui.toast.style.bottom = win.innerHeight - foot + 8 + 'px';
     }
     function onEdit(e) { if (!ui.root.contains(e.target)) closeToast(); }
     function showToast(res) {
       closeToast();
       var said = el('span', 'dx-toast-msg', ui.toast, res.message);
       var acts = el('span', 'dx-toast-acts', ui.toast);
-      if (res.ok && res.undo) btn('dx-act', 'Undo', acts, function () { res.undo(); closeToast(); });
+      if (res.ok && res.undo) btn('dx-act', 'Undo', acts, function () { var done = res.undo(); closeToast(); if (done === false) showToast({ ok: false, message: 'The code changed since the insert; use Ctrl+Z to undo.' }); });
       if (o.showCode) btn('dx-act', res.ok ? 'Show in code' : 'Go to code', acts, function () { closeToast(); o.showCode(); });
       btn('dx-act dx-toast-x', 'Close', acts, closeToast).setAttribute('aria-label', 'Dismiss this message');
       ui.toast.hidden = false;
-      if (!phone()) {                                // along the foot of the panel as far as it shows
-        var R = ui.root.getBoundingClientRect();
-        ui.toast.style.left = Math.max(0, R.left) + 8 + 'px';
-        ui.toast.style.width = Math.min(R.width, win.innerWidth - Math.max(0, R.left)) - 16 + 'px';
-        ui.toast.style.bottom = Math.max(0, win.innerHeight - R.bottom) + 8 + 'px';
-      }
+      placeToast();
+      if (!ui.toast.hidden && !phone()) win.addEventListener('scroll', placeToast, { passive: true });
       if (res.ok) {
         doc.addEventListener('input', onEdit, true);
         if (o.errors) errorTimer = win.setTimeout(function () {
@@ -1078,7 +1154,7 @@
     function open(t) {
       t = t || {};
       if (t.topic) { var tt = topicTarget(m, t.topic); t = tt ? { tab: 'guide', page: tt.path, id: tt.id } : { tab: 'guide' }; }
-      closeCard();
+      closeCard(); closeToast();
       if (t.native && m.byName[t.native]) {
         var n = m.byName[t.native];
         state.group = n.group;
@@ -1108,8 +1184,7 @@
       doc.removeEventListener('pointerdown', onOutsidePointer, true);
       stopSpy();
       if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading);
-      win.clearTimeout(toastTimer); win.clearTimeout(errorTimer);
-      doc.removeEventListener('input', onEdit, true);
+      closeToast();
       if (ui.watch) ui.watch.disconnect();
       if (ui.root && ui.root.parentNode) ui.root.parentNode.removeChild(ui.root);
     }
@@ -1160,7 +1235,7 @@
       if (start.page && pageBy[start.page]) state.page = start.page;
       show(start.tab && TABS.some(function (t) { return t[0] === start.tab; }) ? start.tab : 'start');
     } catch (e) { destroy(); throw e; }
-    return { open: open, show: show, root: ui.root, model: m,
+    return { open: open, show: show, root: ui.root, model: m, codeChanged: closeToast,
       state: function () { return { tab: state.tab, group: state.group, page: state.page }; },
       search: function (q) { ui.root.classList.add('dx-searching'); ui.q.value = q; renderResults(); },
       focusSearch: function () { ui.root.classList.add('dx-searching'); ui.q.focus(); } };

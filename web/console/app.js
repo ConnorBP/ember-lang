@@ -2049,7 +2049,7 @@
   const PALETTE_NAMES = ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME',
     'BLAZE', 'AMBER', 'GLOW', 'SPARK', 'TIDE'];
   const K_DOCS = NS + 'docs';
-  let docsLoad = null, docsUi = null, docsStyled = false;
+  let docsLoad = null, docsUi = null, docsStyled = false, docsInsertedText = null;
   function copyDoc(text, codeEl) {                   // runs inside the Copy button's click handler (clipboard rule, RC 4.B.1)
     const box = codeEl.closest('.doc-code'), b = box ? box.querySelector('.doc-copy') : null;
     const done = function () { if (b) { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1200); } };
@@ -2071,6 +2071,7 @@
     const ta = editor.textarea, plan = EP.DocsUI.pure.planInsert(ta.value, ta.selectionStart, ta.selectionEnd, text, what);
     if (plan.error) return { ok: false, message: plan.error };
     const inserted = ta.value.slice(0, plan.from) + plan.text + ta.value.slice(plan.to);   // while the text is still this, Undo takes back the insert and nothing else
+    docsInsertedText = inserted;
     const go = function () {
       ta.setSelectionRange(plan.from, plan.to);
       editor.insertAtCaret(plan.text);
@@ -2080,7 +2081,7 @@
     };
     if (!(inApp() && phone.showCode(go))) go();
     return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible(),
-      undo: function () { if (ta.value === inserted) editor.undo(); } };
+      undo: function () { if (ta.value !== inserted) return false; editor.undo(); return true; } };
   }
   function showCodeFromDocs() {
     if (inApp() && phone.showCode()) return;
@@ -2232,6 +2233,7 @@
       renewOnReturn: iosWebKit });
     editor = EP.Editor.create(el.editor, {
       onChange: function (text, kind, extra) {
+        if (docsUi && text !== docsInsertedText) docsUi.codeChanged();
         clearTimeout(compileTimer);
         const released = holdSeen; holdSeen = false;
         if (released && text === lastCompiledSrc && !restoredPending) { draftDirty = true; return; }   // a forced compile already ran on this exact text

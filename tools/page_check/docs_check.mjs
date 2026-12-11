@@ -391,6 +391,14 @@ async function desktop(label) {
     await typeText('x');
     check(await ev("document.querySelector('.dx-toast').hidden"), T('typing in the editor closes the insert message'));
     await reset();
+    await caretAt('load_sprites();', 3);
+    await showTab('ref');
+    await pressSel('#dx-n-circ .dx-act'); await sleep(500);
+    check(!!(await toast()), T('Insert shows the message'));
+    await ev("EP.App.editor().textarea.focus()");
+    await key('Tab', 'Tab', 9); await sleep(300);
+    check(await ev("document.querySelector('.dx-toast').hidden"), T('a Tab in the editor, which fires no input event, closes the insert message too'));
+    await reset();
     await caretAt('sprite(', 2);
     await pressSel('#dx-n-sprite .dx-act'); await sleep(900);
     check((await editorText()).indexOf('""", 0);\n    sprite(data, id);') > 0 && !/bad char/.test(await logText()), T('F12 on sprite and Insert sprite puts the call after the whole call'));
