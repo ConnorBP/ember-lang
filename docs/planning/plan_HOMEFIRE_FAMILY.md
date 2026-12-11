@@ -788,6 +788,13 @@ Each wave's look is rendered and picked before it is committed.
 - The measured ops, literal bytes and load change are recorded.
 - The user has picked GLIM's look by eye.
 
+**F1 as built (2026-12-11).** Look B for GLIM.
+- Size: 36,394 code ops and 19,875 literal bytes, against 34,911 and 19,716 for the frozen wave 4 cart: +1,483 ops and +159 bytes, inside the 1,500-op budget. 0 records on both committed modules. The family globals are 14 (`fm_warm` and `fm_vis` saved).
+- Savings found to stay inside the budget: the dream globals were renamed with no cost, the GLIM draw reuses Wick's sprites through `pal()`, and one `use_tile` search serves SHARE SNACK and SIT BY LAMP.
+- Compile time against the frozen wave 4 cart, 7 rounds interleaved, minimum cold load, at load 4.9 to 6.0 (no verdicts): wasm EH node 26 63.3 to 66.4 ms; wasm2js node 26 171.5 to 172.3 ms; wasm EH node 20 154.5 to 161.5 ms; wasm2js node 20 271.6 to 284.9 ms (gate 350).
+- Deviations: GLIM has no x-ray, so he is hidden behind tall furniture (cut 3 of 11.1); he is not drawn while Wick works; the stage word reads NEIGHBOUR at warmth 0; and A on GLIM wins over A on Wick when they share a tile.
+- Tests: s41 and s42 pass. The wave 3 swap check now counts 54 added globals (14 for the family). The goldens c2aa980c, 421b3331 and 717ee4b0 did not change, and no existing section re-pinned.
+
 ### 11.2 F2, three neighbours and courting
 
 **Content.**
