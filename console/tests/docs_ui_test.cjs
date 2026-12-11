@@ -105,6 +105,12 @@ section('terms and spans');
   eq(P.card(M, Lex, '@on_tick').kind, 'annotation', 'the card of an annotation');
   const c = P.card(M, Lex, 'spr');
   eq([c.kind, c.native.name, c.native.group], ['native', 'spr', 'Sprites'], 'the card of a native has its group');
+  const said = (w) => { const k = P.card(M, Lex, w); return k.para ? Md.plainText(k.para) : ''; };
+  check(/^When it runs: after every hot swap/.test(said('@on_reload')) && said('@on_tick') !== said('@on_reload'), 'each annotation card has its own table row');
+  check(/^Size: 8 bytes\. Signed: yes/.test(said('i64')) && said('i64') !== said('i32'), 'a type card has its own table row');
+  check(/^No yield or coroutines/.test(said('yield')) && /^Enums:/.test(said('enum')), 'a keyword the section only lists gets its list item');
+  check(!/:\s*$/.test(said('const')) && said('const').length > 20, 'a paragraph that only introduces a table is skipped');
+  check(Object.keys(DOCS.topics).every((w) => said(w).length < 260), 'a card passage is a sentence or two');
   eq(P.card(M, Lex, 'banana'), null, 'a word that is no term has no card');
   eq(P.card(M, Lex, 'hasOwnProperty'), null, 'object names are no terms');
   Lex.KEYWORDS.concat(Lex.TYPES).forEach((w) => { const k = P.termKind(M, Lex, w); check(k === '' || ['keyword', 'type'].indexOf(k) >= 0, 'term kind of ' + w); });
@@ -126,6 +132,9 @@ section('search');
   check(s('hot swap').texts.length > 0, 'guide text is searched with every word required');
   eq(s('zzzzqq'), { topics: [], natives: [], heads: [], texts: [], keys: [] }, 'nothing found');
   eq(s('undo').keys.map((r) => r.key.i), [0], 'keys are searched');
+  const kix = P.searchIndex(M, [{ keys: 'Ctrl/Cmd + Z', action: 'undo', group: 'Editing' }, { id: 'note', keys: 'Game keys', action: 'arrows or WASD work while the console has focus', group: 'Keys' }]);
+  eq(['ctrl+z', 'cmd+z', 'ctrl z'].map((q) => P.search(kix, q).keys.length), [1, 1, 1], 'a key chord finds its row, typed with or without the plus');
+  eq(P.search(kix, 'game keys').keys.map((r) => r.key.i), ['note'], 'the note about the game keys is searchable');
   eq(s('SPRITE').natives.length, s('sprite').natives.length, 'search ignores case');
   const none = s('vec3').heads.filter((r) => r.head.none), cart = s('vec3').heads.filter((r) => !r.head.none);
   check(!none.length || !cart.length || none[0].score < cart[0].score, 'headings of pages that are not for carts rank lower');
@@ -151,6 +160,31 @@ section('insertable examples');
   eq(ok('print_string("hi");'), false, 'a call to something that is no native cannot');
   eq(ok('if (btn(0)) { cls(1); }'), true, 'keywords followed by a parenthesis are no calls');
   eq(ok('let x = sqrt(4.0);'), true, 'an ext_math function counts as a native');
+  eq(ok('fn name(param: type, param2: type) -> rettype {\n    // body\n}'), false, 'a grammar schematic cannot');
+  eq(ok('let buf: u8[SIZE] = ...;'), false, 'a placeholder cannot');
+  eq(ok('sprite(r"""\n......\n.dd...\n""", 0);'), true, 'dots inside sprite art are no placeholder');
+}
+
+// ---- where an insert goes ----------------------------------------------------------------------------------------------
+section('insert placement');
+{
+  const cart = 'global x: i64 = 1;\n\n@on_tick fn tick() {\n    cls(1); // night\n    circ(x, 2, 3);\n}\n';
+  const put = (code, at, text, what) => { const r = P.planInsert(code, at, at, text, what); return r.error ? r.error : code.slice(0, r.from) + r.text + code.slice(r.to); };
+  const word = cart.indexOf('cls') + 2;
+  eq(put(cart, word, 'rect(x, y, w, h)', 'rect'), cart.replace('    circ(', '    rect(x, y, w, h);\n    circ('), 'a native goes on its own line below the caret line, indented, with its semicolon');
+  const planned = P.planInsert(cart, word, word, 'rect(x, y, w, h)', 'rect');
+  eq([planned.line, (cart.slice(0, planned.from) + planned.text).slice(planned.select[0], planned.select[1])], [5, 'x'], 'the first parameter name is selected and the line is told');
+  eq(put(cart, cart.indexOf('() {') + 4, 'circ(x, y, r)', 'circ').split('\n')[3], '    circ(x, y, r);', 'after an opening brace the line is indented one level');
+  eq(put(cart, 0, 'cls(c)', 'cls').split('\n').slice(-4, -2), ['    circ(x, 2, 3);', '    cls(c);'], 'outside every function a statement joins the end of the @on_tick body');
+  eq(put('@on_tick fn tick() {}\n', 0, 'cls(c)', 'cls'), '@on_tick fn tick() {\n    cls(c);\n}\n', 'an empty @on_tick body takes it');
+  eq(put('fn a() {}\n', 0, 'cls(c)', 'cls'), 'put the caret inside a function to insert code', 'no @on_tick and no function: a refusal that names the fix');
+  eq(put(cart, word, 'fn helper() {}', 'example'), 'move the caret outside every function to insert a declaration', 'a declaration inside a function is refused');
+  eq(put(cart, 3, 'fn helper() {\n    cls(1);\n}', 'example').split('\n').slice(0, 6), ['global x: i64 = 1;', '', 'fn helper() {', '    cls(1);', '}', ''], 'a declaration goes below the caret line, after a blank line');
+  eq(put(cart, word, 'if (x) {\n    cls(1);\n}', 'example').split('\n').slice(3, 7), ['    cls(1); // night', '    if (x) {', '        cls(1);', '    }'], 'an example is re-indented to the caret line');
+  const art = 'sprite(r"""\n  ..dd..\n  dceecd\n""", 0);';
+  eq(put(cart, word, art, 'example').split('\n').slice(4, 8), ['    sprite(r"""', '  ..dd..', '  dceecd', '""", 0);'], 'the lines of a raw string stay as written');
+  eq(put('a', 1, 'f', 'colour'), 'af', 'a colour digit goes in as typed');
+  eq([P.braceDepth('fn a() { // }\n  "}" '), P.braceDepth('{ { }')], [1, 1], 'braces in comments and strings do not count');
 }
 
 // ---- guide navigation ------------------------------------------------------------------------------------------------
