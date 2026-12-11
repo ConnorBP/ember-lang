@@ -15,7 +15,8 @@ then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.
 |---|---|
 | `#mock` | use `dev/mock_console.js` (a fake module: test card, `ERROR`/`TRAP`/`CRASH` triggers, three placeholder carts including `homefire`, a 64-slot save area) instead of the real one |
 | `#mock-bl` | `#mock`, and the mock also sweeps the backlight 100 to 30 and back (light plane on) so the screen looks and the Calm limits can be checked without a cart |
-| `#js` | skip the wasm module and load the pure-JS fallback `ember_console_js.js` |
+| `#js` | skip the wasm module and load the pure-JS fallback `ember_console_js.js` (`?js=1` does the same, for a page that is opened with a `#share=` fragment: that fragment cannot be combined with a debug hash) |
+| `#share=1.<z or p>.<bytes>.<check>.<data>` | a shared cart, read at load and when the hash changes; opens a read-only preview (see Share and My carts) |
 | `#no-webgl` | force the Canvas2D renderer |
 | `#nostore` | behave as if localStorage were unavailable (in-memory only) |
 
@@ -38,6 +39,25 @@ sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists t
 **Copy** copies the file on screen; **Copy cart** (shown for two or more files) copies the whole cart as one source with import markers (a file that nothing imports is left out, as it is for the compiler).
 The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
 `music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
+
+## Share and My carts
+
+**Share** (beside Copy; on a phone in More > Cart actions) opens a menu: a link to the cart, an embed code, two downloads, and a "This browser" row.
+- **Link.** The whole cart is in the `#` fragment, which a browser never sends to a server; nothing is uploaded. Up to 2,000 characters fits anywhere,
+  up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link and Copy embed code are disabled and the files lead. A shipped cart you
+  have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links open on every browser the page runs on, Safari 16.2 included
+  (the page has its own decompressor); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
+- **Opening a link** shows a read-only preview with a banner: nothing is kept in this browser until **Save as my cart**, which asks for a name, never
+  overwrites a cart of yours without a Replace or copy choice, and keeps the project it replaces. **Close preview** leaves it. A link that hung the console
+  last time waits for "Run it anyway".
+- **Embed code** is an iframe for your own page (Game or Game and code, Sound on, Open link); the title is escaped for an attribute.
+- **Files.** Download .ember (one source; a file nothing imports is left out), Download project (`.cart.json`, every file, tabs and name), and Send the file
+  where the browser offers a share sheet for files.
+- **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
+  Import file or Paste (a link, a project file or source; Replace or Import as a copy when the name is taken), Rename and Delete (the last deleted cart
+  can be put back from the Log). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
+- The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
+  and `tools/page_check/share_check.mjs`. The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy cart is the text route there.
 
 ## Carts and saves
 
@@ -97,7 +117,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `phone_shell.js`, `app.js`,
+  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
   the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -130,6 +150,7 @@ Put the page in an iframe and add `embed=1`. Without `embed` the other parameter
 | `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, the stripe with the wordmark, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
 | `muted` | `1` (or `true`, `yes`, `on`) starts with sound off. Sound is otherwise on, as on the normal page: a browser starts it with the first click, tap or key press inside the frame. `muted=0` still works and means sound on | sound on |
 | `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
+| `#share=...` (the fragment, after the query) | a shared cart: it runs instead of `cart`, in memory only, and the open link carries the fragment to the full page | none |
 | `frame` | `WxH` (64 to 8192): lay the page out at that size when it is not in an iframe, for previewing a frame size; an iframe always uses its own size | the window |
 
 Sound does not depend on the embed mode: `embed=1` alone has sound on, and `muted=1` is the only way to start it off. Until the first
@@ -222,7 +243,7 @@ renderer reads the same colour table and draws the cell grid and vignette as a C
 
 ## Files
 
-`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `files_ui.js`, `phone_shell.js`, `app.js`,
+`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
 plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
 the only external request is the Google Fonts stylesheet, with system font fallbacks).
 **Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
