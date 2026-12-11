@@ -1341,10 +1341,19 @@ original pinned body; the committed script is the reference for the stamp lines.
   (with the bar top-aligned, see below; this replaces "full width at every viewport height"). The header, footer
   and Code chip are gone. Only inner parts scroll: the code, the lists and the docs.
   - The editor is a full-height sheet that slides over the console (no animation under reduced motion). Its header
-    has a close button, a slot for the file tabs (`.ph-slot`, showing the one file name for now), a Find button and
-    an overflow menu (Find, Go to, Sprite, Music, Undo, Redo, Docs and Pause or Run; with the floating button the whole
-    menu). The status line sits at the bottom of the sheet: a tap on it, or on its "Go to error" button, puts the
-    caret on the first error. The cart keeps running under the sheet.
+    has a close button, a slot for the name of the open file (`.ph-slot`, it follows the tabs), a Find button and an overflow menu (Find, Go to, Sprite,
+    Files, Music, Undo, Redo, Docs and Pause or Run; with the floating button the whole menu). The status line sits at
+    the bottom of the sheet: a tap on it, or on its "Go to error" button, puts the caret on the first error. The cart
+    keeps running under the sheet.
+  - Files (a cart of two or more files): one row of tabs under the sheet header, scrolling sideways, each tab at least
+    40 px tall, the active tab kept in view, with the changed dot and the error badge of the desktop strip but no close x (every file stays a tab); a cart of
+    one file spends no row on it. A tap on a tab shows that file and leaves the soft keyboard as it was. The file list
+    (open, New file, Rename, Duplicate, Delete) is the Files sheet, opened from the editor menu in both layouts; it
+    fits without page scroll and the name field being edited (New file or Rename) stays in view with the keyboard up.
+    A Log link with a file ("util.ember:3") switches to that tab, puts the caret on the line and shows that Log row's
+    message while that error is still current (else the line's current one), also for a second error on the same line; Go to error opens the file with the first error (the one
+    on screen if it has any); the n/m count of the bubble stays per file, as on the desktop. The Log's links and the
+    bubble's arrows have touch targets of 36 to 40 px; the error dot's reaches the width of the gutter.
   - The soft keyboard: when the visual viewport is at least 120 px shorter than the layout viewport (and the page is not
     pinch-zoomed), every sheet is placed inside the visual viewport (`--ph-kb-t`, `--ph-kb-b`, `html[data-ph-kb]`), so
     the header stays in reach (the editor, the panel sheets, the menus and the sprite editor). The editing key strip
@@ -1362,6 +1371,9 @@ original pinned body; the committed script is the reference for the stamp lines.
     it keeps its size and is placed clear of the error line even when it was never shown. In landscape with the strip
     shown, the header carries a "Go to error" pill in place of the hidden status line. The sprite editor follows the
     visual viewport like the other sheets. Below 340 px the status pill reads "Go to".
+  - iOS Safari, from field reports (no device here, so none of it is observed): `height: 100vh` precedes `100dvh`; the
+    menu sheet pads by the side insets of a notched landscape phone; the touch chrome has no text selection or
+    callout; text fields are 16 px (also the Files name field), since Safari zooms the page on focus below that.
   - Saves, Log, Docs and Music open as full-height sheets with their real panels; the menu opens as a bottom sheet
     (the Screen and Revert popovers are rows inside it). Opening a sheet pushes a history state (no URL change);
     Back or Esc closes the top sheet, and focus returns to the shell once none is open. Inner layers go first
