@@ -14,6 +14,7 @@ const MODULE = path.resolve(args[0]);
 const REPO = path.resolve(args[1]);
 const TUNE = args.indexOf('--tune') >= 0;
 const RAW = args.indexOf('--raw') >= 0;
+const CAMPAIGN = args.indexOf('--campaign') >= 0;
 const ONLY = args.indexOf('--houses') >= 0 ? args[args.indexOf('--houses') + 1].split(',').map((x) => +x - 1) : null;
 const TUNE_SEEDS = TUNE && args[args.indexOf('--tune') + 1] ? +args[args.indexOf('--tune') + 1] : 20;
 const CART_PATH = path.join(REPO, 'console', 'carts', 'warmlings.ember');
@@ -22,8 +23,11 @@ const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
 const N = 8;
 const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, SELECT: 128 };
 const WAVE_BUDGET = { ops: 16000, literal: 16000 };
-const HOUSE_MOVES = [20, 20, 24, 24, 24, 28, 25, 30, 26, 30];
+const table = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[10\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map(Number);
+const GLINT2 = table('LV_GLINT2'), GLINT3 = table('LV_GLINT3');
 const GATE_UNITS = 500000;
+const constant = (name) => +SOURCE.match(new RegExp('^const ' + name + ': i64 = (\\d+);', 'm'))[1];
+const WARM_PER_HOUSE = constant('WARM_PER_HOUSE'), HP_STAR = constant('HP_STAR');
 
 let failures = 0;
 function ok(cond, what) { if (!cond) { failures++; console.log('FAIL ' + what); } return cond; }
@@ -129,7 +133,7 @@ function decodeBoard(lines, offset) {
 // the street's friends and which house a trace belongs to are known from START_HOUSE
 const HOUSE_KINDS = 5;
 const SETTLE_LINES = 23;
-const END_LINES = 5;
+const END_LINES = 7;
 
 // one bot run: plays `ticks` ticks (or until `stopAfterEnds` houses ended) with a policy and checks the invariants
 async function play(E, src, opt) {
@@ -161,13 +165,14 @@ async function play(E, src, opt) {
     const log = E.log();
     if (log) { E.logClear(); for (const l of log.split('\n')) if (l) lines.push(l); if (log.includes('[log full]')) fail('log full at ' + t); }
     let settledNow = false;
+    while (lines.length && lines[0] !== 'S' && lines[0] !== 'R' && lines[0] !== 'E') lines.shift();
     while (lines.length && (lines[0] === 'S' || lines[0] === 'R' || lines[0] === 'E')) {
       const tag = lines[0];
       const need = tag === 'E' ? END_LINES : SETTLE_LINES;
       if (lines.length < need) break;
       const blk = lines.splice(0, need);
       if (tag === 'E') {
-        res.ends.push({ won: +blk[1], glints: +blk[2], score: +blk[3], buttons: +blk[4] });
+        res.ends.push({ won: +blk[1], glints: +blk[2], score: +blk[3], buttons: +blk[4], movesLeft: +blk[5], house: +blk[6] });
         last = null; prev = null; queue = []; stirFrom = null; afterEnd = true;
         if (res.ends.length >= (opt.stopAfterEnds || 1e9)) { res.ticks = t; return finish(res); }
         continue;
@@ -282,6 +287,7 @@ async function main() {
   }
 
   if (TUNE) { await tune(E); return; }
+  if (CAMPAIGN) { await campaign(E); return; }
 
   // ---- 3. the bot, house by house ----
   const SEEDS = 0xC0FFEE;
@@ -295,9 +301,8 @@ async function main() {
     ok(r.fails.length === 0, 'house ' + (h + 1) + ' bot: ' + r.fails.join(' | '));
     ok(r.settles > 20 && r.swaps > 20, 'house ' + (h + 1) + ' bot played: ' + r.settles + ' settles');
     for (const e of r.ends) {
-      const per = e.score / HOUSE_MOVES[h];
-      if (e.won) ok(e.glints === (per >= 190 ? 3 : per >= 150 ? 2 : 1), 'house ' + (h + 1) + ' Glints ' + e.glints + ' for score ' + e.score);
-      else ok(e.glints === 0, 'house ' + (h + 1) + ' a loss has no Glints');
+      if (e.won) ok(e.glints === (e.score >= GLINT3[e.house] ? 3 : e.score >= GLINT2[e.house] ? 2 : 1), 'house ' + (e.house + 1) + ' Glints ' + e.glints + ' for score ' + e.score);
+      else ok(e.glints === 0, 'house ' + (e.house + 1) + ' a loss has no Glints');
     }
   }
   ok(anyEnds > 0, 'the bot finished at least one house: ' + anyEnds);
@@ -318,8 +323,10 @@ async function main() {
     const a = await play(E, src, { seed: SEEDS, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' });
     const b = await play(E, src, { seed: SEEDS, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' });
     ok(a.fails.length === 0, 'long run: ' + a.fails.join(' | '));
+    ok(a.settles > 100 && b.settles === a.settles, 'long run played: ' + a.settles + ' and ' + b.settles + ' settles');
     ok(JSON.stringify(a.fnv) === JSON.stringify(b.fnv) && a.scores.join() === b.scores.join(), 'two runs with one seed give the same frames and scores');
     ok(a.peak <= GATE_UNITS, 'peak units ' + a.peak + ' (gate ' + GATE_UNITS + ')');
+    note('frame hashes ' + JSON.stringify(a.fnv));
     note('units: mean ' + Math.round(a.sum / a.ticks) + ', peak ' + a.peak + ' (targets 40000 / 250000); ms/tick mean ' + (a.ms / a.ticks).toFixed(2) + ' worst ' + a.worstMs.toFixed(1));
   }
 
@@ -327,11 +334,11 @@ async function main() {
   {
     const WL = 1464598528 + 1;
     const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
-    const newGame = () => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 1 * 64 + 15 * 65536; w[7] = 10; w[63] = sum(w); return w; };
+    const newGame = (salt) => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 1 * 64 + 15 * 65536; w[7] = 10; w[25] = salt * 33554432; w[63] = sum(w); return w; };
     const decode = (w) => {
       const gl = []; for (let h = 0; h < 40; h++) gl.push((w[2 + Math.floor(h / 15)] >> (2 * (h % 15))) & 3);
       const man = []; for (let i = 0; i < 3; i++) { const m = (w[19] >> (10 * i)) & 1023; man.push({ wrap: m & 7, warm: m >> 3 }); }
-      return { cleared: w[1] & 63, friends: (w[1] >> 6) & 63, gl, buttons: w[5], hp: [0, 1, 2, 3, 4, 5].map((f) => w[7 + f] & 4095), man, checksum: w[63] === sum(w) };
+      return { serial: (w[25] >> 5) & 1048575, cleared: w[1] & 63, friends: (w[1] >> 6) & 63, gl, buttons: w[5], hp: [0, 1, 2, 3, 4, 5].map((f) => w[7 + f] & 4095), man, checksum: w[63] === sum(w) };
     };
     const E2 = E;
     E2.M._ec_set_limits(1000000, 10000000, 256);
@@ -341,7 +348,7 @@ async function main() {
     ok(cold.rc === 0, 'saves: cold load');
     for (let t = 1; t <= 70; t++) { const rc = E2.tick(t === 30 ? BTN.START : 0); if (rc !== 0) { ok(false, 'saves: tick ' + t + ' rc ' + rc + ' ' + E2.diag().slice(0, 200)); break; } }
     const words = E2.saves();
-    const want = newGame();
+    const want = newGame(words[25] >>> 25);
     ok(JSON.stringify(words) === JSON.stringify(want), 'saves: a new game writes the pinned words: ' + JSON.stringify(words.map((v, i) => v !== want[i] ? i + ':' + v + '/' + want[i] : null).filter(Boolean)));
     ok(words.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are never written');
 
@@ -355,12 +362,20 @@ async function main() {
     for (let h = 0; h < house; h++) ok(d.gl[h] === 1, 'saves: house ' + (h + 1) + ' starts with 1 Glint');
     ok(d.gl[house] === r.ends[0].glints, 'saves: Glints ' + d.gl[house] + ' agree with the trace ' + r.ends[0].glints);
     ok(d.buttons >= r.ends[0].buttons, 'saves: Buttons ' + d.buttons + ' cover the ' + r.ends[0].buttons + ' of the house');
-    if (r.ends[0].won) ok(d.man[0].wrap === r.ends[0].glints, 'saves: the Parcel of the house is on the mantel');
+    if (r.ends[0].won) {
+      ok(d.man[0].wrap === r.ends[0].glints, 'saves: the Parcel of the house is on the mantel');
+      ok(d.man[0].warm >= WARM_PER_HOUSE, 'saves: the Parcel carries the warmth of the house: ' + d.man[0].warm);
+      ok(d.hp[0] >= 10 + r.ends[0].movesLeft + HP_STAR, 'saves: Pip has the hugs and the Star of the night: ' + d.hp[0] + ' for ' + r.ends[0].movesLeft + ' hugs');
+    }
     ok(w2.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are still 0');
 
     E.M._ec_reset();
     E.tick(0);
-    ok(/(^|\n)L\n/.test(E.log()), 'saves: _ec_reset keeps the words and the next @entry reads them: ' + JSON.stringify(E.log().slice(0, 60)));
+    const reloaded = E.log().split('\n');
+    const at = reloaded.indexOf('L');
+    ok(at >= 0 && +reloaded[at + 1] === d.gl.filter((g) => g > 0).length && +reloaded[at + 2] === d.buttons && +reloaded[at + 3] === (d.friends | 1) && +reloaded[at + 4] === d.man[0].wrap,
+      'saves: _ec_reset keeps the words and the next @entry reads the same lane, Buttons, friends and front Parcel: ' + JSON.stringify(reloaded.slice(0, 6)));
+    ok(JSON.stringify(E.saves()) === JSON.stringify(w2), 'saves: a reload writes nothing new');
     E.logClear();
 
     const flip = (slot, bit) => { const w = E.saves(); w[slot] ^= 1 << bit; E.setSaves(w); E.M._ec_reset(); E.tick(0); const l = E.log(); E.logClear(); return l; };
@@ -424,13 +439,40 @@ async function main() {
     note('held directions');
   }
 
-  // ---- 7. music: the rules music_kit_test applies to a shipped cart (plan 6.2 item 9) ----
+  // ---- 6c. a resting kindling is drawn as a kindling, not as the BELLOWS badge (SPARK chevrons) ----
+  {
+    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_seed(21);
+    E.setSaves(new Array(64).fill(0));
+    E.load(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 4 }), 1);
+    const lines = [];
+    const pump = (mask) => { E.tick(mask); const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) lines.push(x); } };
+    for (let t = 1; t <= 91; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 90) ? BTN.A : 0);
+    for (let t = 0; t < 400 && !(lines.length >= SETTLE_LINES && lines[0] === 'S'); t++) pump(0);
+    ok(lines.length >= SETTLE_LINES, 'kindlings: house 5 settled');
+    const { b } = decodeBoard(lines.splice(0, SETTLE_LINES), 5);
+    const kindlings = [];
+    for (let c = 0; c < N * N; c++) if (b[c] === 7) kindlings.push(c);
+    ok(kindlings.length >= 2, 'kindlings: house 5 has kindlings on its resting board: ' + kindlings.length);
+    const fb = E.fb();
+    for (const c of kindlings) {
+      const x0 = 4 + (c % N) * 12, y0 = 24 + ((c / N) | 0) * 12;
+      const seen = new Set();
+      for (let y = y0; y < y0 + 12; y++) for (let x = x0; x < x0 + 12; x++) seen.add(fb[y * 160 + x]);
+      ok(!seen.has(14) && seen.has(5), 'kindlings: cell ' + c + ' shows the bundle (FOG string, no SPARK chevrons): ' + Array.from(seen).join());
+    }
+    note('kindlings drawn at rest');
+  }
+
+  // ---- 7. music: the static rules of music_kit_test's shipped_carts section (plan 6.2 item 9); its lifecycle comparison needs the embedded module ----
   {
     const vm = require('vm');
     const ctx = vm.createContext({ window: {}, console });
     for (const f of ['ide_lex.js', 'music_kit.js']) vm.runInContext(fs.readFileSync(path.join(REPO, 'web', 'console', f), 'utf8'), ctx, { filename: f });
     const Music = ctx.window.EP.Music;
     ok(!/\bmusic_pos\b/.test(SOURCE.replace(/\/\/[^\n]*/g, '')), 'music: the cart never reads music_pos()');
+    const pauses = SOURCE.replace(/\/\/[^\n]*/g, '').match(/\bmusic_pause\([^)]*\)/g) || [];
+    ok(pauses.length > 0 && pauses.every((c) => /^music_pause\([01]\)$/.test(c)), 'music: every music_pause call has a literal 0 or 1, the form music_kit_test traces: ' + pauses.join(' '));
     const blocks = Music.findBlocks(SOURCE);
     ok(blocks.length === 3, 'music: three tune blocks, found ' + blocks.length);
     for (const b of blocks) {
@@ -455,16 +497,37 @@ async function main() {
     const r0 = E.load(SOURCE, 1);
     ok(r0.rc === 0, 'cold load');
     for (let i = 0; i < 200; i++) E.tick(0);
-    const f0 = E.M._ec_stat ? E.stat(0) : 0;
+    const f0 = E.stat(0);
     const same = E.load(SOURCE, 0);
-    ok(same.rc === 1 || same.rc === 0, 'identical hot swap returns ' + same.rc);
+    ok(same.rc === 1, 'identical hot swap returns 1, got ' + same.rc);
+    ok(E.stat(0) === f0, 'the frame counter is kept by a hot swap: ' + f0 + ' then ' + E.stat(0));
     for (let i = 0; i < 20; i++) E.tick(0);
-    ok(E.diag() === '', 'ticking after a hot swap');
-    note('hot swap ' + f0);
+    ok(E.diag() === '' && E.stat(0) === f0 + 20, 'ticking after a hot swap');
+    const tuned = E.load(patched(SOURCE, { END_HOLD: 77 }), 0);
+    ok(tuned.rc === 1 && tuned.diag === '', 'a changed tuning const hot swaps in place: rc ' + tuned.rc);
+    ok(E.stat(0) === f0 + 20, 'the frame counter survives the tuning swap');
+    note('hot swap at frame ' + f0);
   }
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
   process.exit(failures ? 1 : 0);
+}
+
+// ---- 6.3: whole campaigns (houses 1 to 10 in a row, one save): Parcels opened and hearts per 12 houses ----
+async function campaign(E) {
+  const seeds = args[args.indexOf('--campaign') + 1] && !args[args.indexOf('--campaign') + 1].startsWith('--') ? +args[args.indexOf('--campaign') + 1] : 6;
+  const policies = args.indexOf('--policies') >= 0 ? args[args.indexOf('--policies') + 1].split(',') : ['greedy'];
+  const fast = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0, END_HOLD: 1 };
+  for (const policy of policies) {
+    for (let s = 0; s < seeds; s++) {
+      const src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: 0 }, fast));
+      const r = await play(E, src, { seed: 500 + s * 13, botSeed: 9 + s, ticks: 60000, badPct: 0, policy, stopAfterEnds: 12 });
+      const w = E.saves();
+      const own = [13, 14].map((i) => w[i] & 63), hp = [7, 8].map((i) => w[i] & 4095);
+      const popc = (v) => v.toString(2).split('1').length - 1;
+      console.log(policy + ' campaign ' + s + ': ' + r.ends.length + ' ends, ' + r.ends.filter((e) => e.won).length + ' won, glints ' + r.ends.map((e) => e.glints).join('') + ', Parcels opened ' + ((w[25] >> 5) & 1048575) + ', keepsakes ' + (popc(own[0]) + popc(own[1])) + ', Pip hearts points ' + hp[0] + ', Buttons ' + w[5]);
+    }
+  }
 }
 
 // ---- 6.3: the win table (not part of the default run) ----
@@ -475,21 +538,23 @@ async function tune(E) {
     if (ONLY ? !ONLY.includes(h) : (RAW && h !== 0 && h !== 1 && h !== 6)) continue;
     const row = [];
     for (const policy of policies) {
-      let wins = 0, g = [0, 0, 0, 0], movesLeft = 0, n = 0, tricks = 0;
-      const scores = [];
+      let wins = 0, g = [0, 0, 0, 0], n = 0;
+      const scores = [], left = [];
       for (let s = 0; s < TUNE_SEEDS; s++) {
         let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast));
         if (RAW) src = src.replace(/^const LV_GOAL_A: i64\[10\] = .*$/m, 'const LV_GOAL_A: i64[10] = [199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999];').replace(/^const LV_GOAL_B: i64\[10\] = .*$/m, 'const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];');
         const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 3000, badPct: 0, policy, stopAfterEnds: 1 });
         if (r.ends.length) {
           const e = r.ends[0]; n++; scores.push(e.score);
-          if (e.won) { wins++; g[e.glints]++; }
+          if (e.won) { wins++; g[e.glints]++; left.push(e.movesLeft); }
         }
       }
       scores.sort((p, q) => p - q);
       const at = (p) => scores.length ? scores[Math.min(scores.length - 1, Math.floor(scores.length * p))] : 0;
       if (RAW) { row.push(policy + ' score p10/p25/p50/p75/p90 ' + [0.1, 0.25, 0.5, 0.75, 0.9].map(at).join('/')); continue; }
-      row.push(policy + ' wins ' + wins + '/' + n + ' glints 1/2/3 ' + g[1] + '/' + g[2] + '/' + g[3] + ' score p10/p50/p90 ' + at(0.1) + '/' + at(0.5) + '/' + at(0.9));
+      left.sort((p, q) => p - q);
+      const leftAt = (p) => left.length ? left[Math.min(left.length - 1, Math.floor(left.length * p))] : '-';
+      row.push(policy + ' wins ' + wins + '/' + n + ' left p20/p50/p80 ' + leftAt(0.2) + '/' + leftAt(0.5) + '/' + leftAt(0.8) + ' glints 1/2/3 ' + g[1] + '/' + g[2] + '/' + g[3] + ' score p20/p50/p80 ' + at(0.2) + '/' + at(0.5) + '/' + at(0.8));
     }
     console.log('house ' + (h + 1) + ': ' + row.join('  |  '));
   }

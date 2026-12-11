@@ -52,6 +52,7 @@ const KINDS_EARLY: i64 = 5;
 const SWAP_T: i64 = 6;
 const POP_T: i64 = 12;
 const RISE_MAX: i64 = 6;
+const END_HOLD: i64 = 45;
 const STIR_TRIES: i64 = 6;
 const HINT_IDLE: i64 = 600;
 const PTS_POP: i64 = 10;
@@ -61,14 +62,14 @@ const PTS_TRICK: i64 = 150;
 const PTS_WAKE: i64 = 200;
 const PTS_SOOT: i64 = 20;
 const PTS_HUG: i64 = 100;
-const GLINT2_PER_MOVE: i64 = 150;
-const GLINT3_PER_MOVE: i64 = 190;
-const HEART_AT: i64[5] = [10, 40, 100, 200, 350];
+const HEART_AT: i64[5] = [10, 60, 160, 320, 600];
 const HP_TRICK: i64 = 10;
 const HP_GROW: i64 = 1;
-const HP_HUG: i64 = 5;
+const HP_HUG: i64 = 1;
 const HP_STAR: i64 = 20;
-const WARM_AT: i64[4] = [20, 40, 70, 90];
+const WARM_AT: i64[4] = [12, 24, 40, 60];
+const WARM_PER_HOUSE: i64 = 8;
+const WARM_MANTEL_FULL: i64 = 8;
 
 // ---- cells and pieces ----
 const N: i64 = 8;
@@ -135,9 +136,11 @@ const S_WICK: i64 = 52;
 const PENTA: i64[8] = [523, 587, 659, 784, 880, 1047, 1175, 1319];
 
 // ---- house tables: street 1, Coal Cellar Row (a goal is kind * 100000 + target) ----
-const LV_MOVES: i64[10] = [20, 20, 24, 24, 24, 28, 25, 30, 26, 30];
-const LV_GOAL_A: i64[10] = [101500, 102000, 200006, 400001, 300003, 200007, 103500, 200008, 300005, 500001];
-const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 300002, 400001, 0, 0];
+const LV_MOVES: i64[10] = [18, 19, 21, 19, 18, 17, 20, 20, 17, 21];
+const LV_GOAL_A: i64[10] = [102200, 102800, 200006, 400001, 300004, 200008, 103500, 200008, 300005, 500001];
+const LV_GOAL_B: i64[10] = [0, 0, 0, 102000, 102500, 0, 300003, 400001, 103500, 103800];
+const LV_GLINT2: i64[10] = [3200, 4000, 4500, 3300, 3800, 4000, 4200, 3800, 4200, 4700];
+const LV_GLINT3: i64[10] = [4300, 5600, 6200, 4500, 5500, 6400, 5400, 6500, 5500, 6000];
 const LV_HOSTS: i64[10] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 const LV_SOOT1: i64[10] = [0, 0, 2359808, 0, 0, 2371584, 0, 37749792, 0, 0];
 const LV_SOOT2: i64[10] = [0, 0, 0, 0, 0, 8192, 0, 67108896, 0, 0];
@@ -174,6 +177,7 @@ global g_score: i64 = 0;
 global g_goal_k: i64[2] = [0, 0];
 global g_goal_t: i64[2] = [0, 0];
 global g_soot_left: i64 = 0;
+global g_soot_total: i64 = 0;
 global g_woken: i64 = 0;
 global g_tricks: i64 = 0;
 global g_befriended: bool = false;
@@ -221,6 +225,7 @@ global man_w: i64[3] = [0, 0, 0];
 global man_h: i64[3] = [0, 0, 0];
 global g_pity: i64 = 0;
 global g_serial: i64 = 0;
+global g_salt: i64 = 0;
 global g_life_matches: i64 = 0;
 global g_best_chain_ever: i64 = 0;
 global g_flags: i64 = 0;
@@ -324,10 +329,10 @@ bba99.....
 ...4444...
 """, S_TREAT + 4);
     sprite(r"""
-..e......e..
-.eee....eee.
-e.e......e.e
-............
+.0e0....0e0.
+0eee0..0eee0
+e0e0....0e0e
+0.0......0.0
 ............
 ............
 ............
@@ -338,18 +343,18 @@ e.e......e.e
 ............
 """, S_SPECIAL);
     sprite(r"""
-.4444444444.
-4..........4
-4..........4
-4..........4
-4..........4
-4..........4
-4..........4
-4..........4
-4..........4
-4..........4
-4..........4
-.444aaaa444.
+.9999999999.
+9..........9
+9..........9
+9..........9
+9..........9
+9..........9
+9..........9
+9..........9
+9..........9
+9..........9
+9..........9
+.999aaaa999.
 """, S_SPECIAL + 1);
     sprite(r"""
 .cdcddcdcdc.
@@ -366,26 +371,28 @@ c..........c
 .cdcddcdcdc.
 """, S_SPECIAL + 2);
     sprite(r"""
-...33...
-..3333..
-.344443.
-34544543
-34444443
-.344443.
-..3333..
-...22...
+...6..6...
+..646.46..
+.64466446.
+.64444446.
+.60044006.
+.64444446.
+6555555556
+.64444446.
+.64444446.
+..666666..
 """, S_KINDLING);
     sprite(r"""
-...3333...
-..344443..
-.34444443.
-3445444543
-3444444443
-3444444443
-.34444443.
-..344443..
-...3333...
-....22....
+......77..
+...88887..
+..8888888.
+.66666666.
+.64444446.
+.60044006.
+.64444446.
+.64444446.
+..644446..
+...6666...
 """, S_SLEEPER);
 }
 
@@ -426,8 +433,8 @@ cdddddcb
 """, S_FRIEND + 2);
     sprite(r"""
 ..6666..
-.644446.
-64844846
+.674476.
+64044046
 6444a446
 644ab346
 6433a336
@@ -437,8 +444,8 @@ cdddddcb
     sprite(r"""
 ..666666..
 .64444446.
-6444444446
-6448444846
+6474447446
+6440444046
 64444a4446
 6444ab4446
 6434a43346
@@ -449,8 +456,8 @@ cdddddcb
     sprite(r"""
 ..666666..
 .64444446.
-6444444446
-6448444846
+6474447446
+6440444046
 644aabd446
 64aabbdd46
 643abd3346
@@ -1021,7 +1028,7 @@ fn goal_left(i: i64) -> i64 {
     let k: i64 = g_goal_k[i];
     let t: i64 = g_goal_t[i];
     if (k == G_SCORE) { return max_i64(0, t - g_score); }
-    if (k == G_SWEEP) { return g_soot_left; }
+    if (k == G_SWEEP) { return max_i64(0, t - (g_soot_total - g_soot_left)); }
     if (k == G_WAKE) { return max_i64(0, t - g_woken); }
     if (k == G_GROW) { return max_i64(0, t - g_tricks); }
     if (k == G_FRIEND) { return g_befriended ? 0 : 1; }
@@ -1031,15 +1038,15 @@ fn goal_left(i: i64) -> i64 {
 fn goals_met() -> bool { return goal_left(0) == 0 && goal_left(1) == 0; }
 
 fn glints_for(score: i64) -> i64 {
-    if (score >= GLINT3_PER_MOVE * g_moves_total) { return 3; }
-    if (score >= GLINT2_PER_MOVE * g_moves_total) { return 2; }
+    if (score >= LV_GLINT3[g_house]) { return 3; }
+    if (score >= LV_GLINT2[g_house]) { return 2; }
     return 1;
 }
 
 fn start_house(h: i64) {
     g_house = h;
     g_kinds = KINDS_EARLY;
-    g_hosts = LV_HOSTS[h];
+    g_hosts = gl[h] > 0 ? (LV_HOSTS[h] | g_friends) : LV_HOSTS[h];
     g_moves_total = LV_MOVES[h];
     g_moves = g_moves_total;
     g_score = 0;
@@ -1055,6 +1062,10 @@ fn start_house(h: i64) {
     g_stirs = 0;
     g_best_chain = 0;
     g_end = 0;
+    g_call = 0;
+    g_chatter_t = 0;
+    g_shake = 0;
+    for (let mut i: i64 = 0; i < 24; i += 1) { fx_t[i] = 0; }
     g_btn_house = 0;
     g_dead_at = -1;
     latch = 0;
@@ -1063,6 +1074,7 @@ fn start_house(h: i64) {
     for (let mut f: i64 = 0; f < 6; f += 1) { tricks_f[f] = 0; grown_f[f] = 0; }
     apply_layout(h);
     g_soot_left = count_soot();
+    g_soot_total = g_soot_left;
     fill_board();
     seat_friends();
     let mut tries: i64 = 0;
@@ -1111,7 +1123,7 @@ fn on_settled() {
         if (lantern_lift()) { g_chain += 1; start_pop(); return; }
         if (climb_lanterns()) { set_phase(P_RISE); g_rise_v = 2; return; }
     }
-    if (check_end()) { set_phase(P_END); return; }
+    if (check_end()) { set_phase(P_END); if (g_end == 1) { play_seq(J_GLINT); } return; }
     if (DEAD_EVERY > 0 && g_moves % DEAD_EVERY == 0 && g_moves != g_dead_at) { dead_board(); }
     g_hint = find_move();
     if (g_hint < 0) {
@@ -1177,6 +1189,7 @@ fn tick_idle() {
     let u: bool = repeat_hit(UP);
     let d: bool = repeat_hit(DOWN);
     g_idle += 1;
+    if (btnp(SELECT) && g_hint >= 0) { g_sel = g_hint / 64; g_cx = g_sel % N; g_cy = g_sel / N; }
     if (btnp(SELECT) || (HINT_IDLE > 0 && g_idle == HINT_IDLE)) { g_show_hint = 120; }
     if (g_show_hint > 0) { g_show_hint -= 1; }
     if (btnp(BTN_B)) { g_sel = -1; }
@@ -1246,7 +1259,7 @@ fn draw_sparks() {
 
 // ------------------------------------------------------------ drawing the board
 fn tint_friend(f: i64) {
-    if (f == 2) { pal(AMBER, STEEL); pal(BLAZE, SLATE); pal(GLOW, FOG); }
+    // add `if (f == 2) { pal(GLOW, SPARK); }` here to recolour Coalby
 }
 
 fn draw_friend(v: i64, x: i64, y: i64) {
@@ -1256,6 +1269,7 @@ fn draw_friend(v: i64, x: i64, y: i64) {
     if (size == 1) { spr(id, x + 1, y + 2, 0); }
     else { spr(id, x, y, 0); }
     if (size == 3) {
+        palreset();
         color((frame() / 8) % 2 == 0 ? GLOW : AMBER);
         circb(x + 5, y + 5, 6);
     }
@@ -1268,13 +1282,14 @@ fn draw_pop(x: i64, y: i64) {
 
 fn draw_fixed(v: i64, c: i64, x: i64, y: i64) {
     if (((v >> 3) & 3) == SUB_SLEEPER) {
-        if (((ly[c] as i64) & WARM_BIT) != 0) { pal(STEEL, FLAME); pal(SLATE, EMBER); }
+        if (((ly[c] as i64) & WARM_BIT) != 0) { pal(STEEL, FLAME); pal(MIST, AMBER); pal(FOG, GLOW); }
         spr(S_SLEEPER, x, y, 0);
         palreset();
+        if ((frame() / 30) % 2 == 0) { for (let mut i: i64 = 0; i < 3; i += 1) { pset(x + i, y, FROST); pset(x + i, y + 2, FROST); } pset(x + 1, y + 1, FROST); }
         return;
     }
-    if (((ly[c] as i64) & WARM_BIT) != 0) { pal(STEEL, FLAME); pal(SLATE, EMBER); }
-    spr(S_KINDLING, x + 1, y + 1, 0);
+    if (((ly[c] as i64) & WARM_BIT) != 0) { pal(STEEL, FLAME); pal(MIST, AMBER); pal(FOG, GLOW); }
+    spr(S_KINDLING, x, y, 0);
     palreset();
 }
 
@@ -1303,11 +1318,17 @@ fn draw_swapping() {
 }
 
 fn draw_soot(c: i64, x: i64, y: i64) {
-    color(soot_at(c) == 1 ? SLATE : STEEL);
+    let layers: i64 = soot_at(c);
+    color(layers == 1 ? STEEL : SLATE);
     rect(x, y, CELL, CELL);
-    color(soot_at(c) == 1 ? STEEL : FOG);
-    pset(x + 2, y + 3, soot_at(c) == 1 ? STEEL : FOG);
-    pset(x + 8, y + 7, soot_at(c) == 1 ? STEEL : FOG);
+}
+
+fn draw_soot_smudge(c: i64, x: i64, y: i64) {
+    let layers: i64 = soot_at(c);
+    color(layers == 1 ? FOG : MIST);
+    rect(x, y, 3, 3);
+    rect(x + CELL - 3, y + CELL - 3, 3, 3);
+    if (layers == 2) { rect(x + CELL - 3, y, 3, 3); rect(x, y + CELL - 3, 3, 3); }
 }
 
 fn draw_board() {
@@ -1325,8 +1346,9 @@ fn draw_board() {
             if (((ly[c] as i64) & 3) != 0) { draw_soot(c, x, y); }
             let v: i64 = bd[c] as i64;
             if (swapping && (c == g_sa || c == g_sb)) { c += 1; continue; }
-            if (v != 0 && v < 8 && !special) { spr(v - 1, x + INSET, y + INSET + (off[c] as i64), 0); }
+            if (v != 0 && v < NON_TREAT && !special) { spr(v - 1, x + INSET, y + INSET + (off[c] as i64), 0); }
             else if (v != 0) { draw_piece(c, x + INSET, y + INSET + (off[c] as i64)); }
+            if (((ly[c] as i64) & 3) != 0) { draw_soot_smudge(c, x, y); }
             c += 1;
         }
     }
@@ -1401,7 +1423,7 @@ fn draw_callout() {
 
 fn goal_name(k: i64) {
     if (k == G_SCORE) { text("REACH "); }
-    else if (k == G_SWEEP) { text("SWEEP "); }
+    else if (k == G_SWEEP) { text("SCRUB "); }
     else if (k == G_WAKE) { text("WAKE "); }
     else if (k == G_GROW) { text("TRICKS "); }
     else { text("FRIEND "); }
@@ -1426,8 +1448,23 @@ fn draw_panel_friend(f: i64, y: i64) {
         rect(px + 24 + i * 5, y + 2, 4, 4);
     }
     color(MIST);
-    cursor(px + 24, y + 10);
+    cursor(px, y + 21);
+    text("TRICKS ");
     num(tricks_f[f - 1]);
+}
+
+fn draw_hud_parcel() {
+    let w: i64 = man_w[0];
+    if (w == 0) { return; }
+    let px: i64 = BX + N * CELL + 6;
+    let warmth: i64 = man_h[0] + g_warm_gain;
+    let need: i64 = WARM_AT[w - 1];
+    let ready: bool = warmth >= need;
+    draw_parcel(w, px + 1, 107, ready);
+    color(SLATE);
+    rect(px + 16, 111, 30, 4);
+    color(ready ? GLOW : FLAME);
+    rect(px + 16, 111, min_i64(30, warmth * 30 / need), 4);
 }
 
 fn draw_hud() {
@@ -1445,6 +1482,7 @@ fn draw_hud() {
     for (let mut f: i64 = 1; f <= 6; f += 1) {
         if ((g_hosts & friend_bit(f)) != 0) { draw_panel_friend(f, y); y += 30; }
     }
+    draw_hud_parcel();
 }
 
 fn draw_chatter() {
@@ -1534,7 +1572,7 @@ fn house_open(h: i64) -> bool { return h == 0 || gl[h - 1] > 0; }
 
 // ------------------------------------------------------------ parcels and the album
 fn roll(i: i64) -> i64 {
-    let mut x: i64 = (g_serial * 2654435761 + i * 40503 + 12345) & 2147483647;
+    let mut x: i64 = ((g_serial + g_salt * 1048576) * 2654435761 + i * 40503 + 12345) & 2147483647;
     x = ((x ^ (x >> 13)) * 1274126177) & 2147483647;
     return (x ^ (x >> 16)) >> 4;
 }
@@ -1593,6 +1631,8 @@ fn pick_keepsake() {
     }
 }
 
+fn no_keepsakes() -> bool { return own[0] == 0 && own[1] == 0; }
+
 fn open_front() {
     let w: i64 = man_w[0];
     let chance: i64 = w == 1 ? 30 : (w == 2 ? 60 : 100);
@@ -1600,7 +1640,7 @@ fn open_front() {
     g_o_ks = -1;
     g_o_state = 0;
     g_o_page = false;
-    if (roll(1) % 100 < chance || g_pity >= PITY) { pick_keepsake(); } else { g_pity += 1; }
+    if (roll(1) % 100 < chance || g_pity >= PITY || no_keepsakes()) { pick_keepsake(); } else { g_pity += 1; }
     g_buttons = min_i64(g_buttons + g_o_btn, 999999);
     let spare: i64 = max_i64(0, man_h[0] - WARM_AT[w - 1]);
     man_w[0] = man_w[1]; man_h[0] = man_h[1];
@@ -1652,7 +1692,8 @@ fn begin_results() {
         gl[g_house] = max_i64(gl[g_house], g_r_glints);
         g_r_star = pick_star();
         if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
-        if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; g_r_btn += 15; }
+        if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; warm_front(WARM_MANTEL_FULL); }
+        warm_front(WARM_PER_HOUSE);
         if (g_house % 10 == 9 && g_befriended && (g_friends & 2) == 0) {
             g_r_befriend = true;
             g_friends = g_friends | 2;
@@ -1667,7 +1708,7 @@ fn begin_results() {
 fn beat_applies(b: i64) -> bool {
     if (b == 0 || b == 5) { return true; }
     if (!g_r_won) { return false; }
-    if (b == 3) { return g_r_star != 0; }
+    if (b == 3) { return g_r_star != 0 && host_count() > 1; }
     return true;
 }
 
@@ -1685,6 +1726,7 @@ fn leave_results() {
 fn after_results() {
     g_mode = M_LANE;
     g_mt = 0;
+    if (g_r_won && g_house < HOUSES - 1) { g_sel_house = g_house + 1; }
     if (front_warm()) { enter_mantel(true); }
     music_scene();
 }
@@ -1701,7 +1743,7 @@ fn enter_mantel(opening: bool) {
 
 fn update_results() {
     g_r_t += 1;
-    if (btnp(BTN_B)) { g_r_beat = 5; g_r_t = 99; return; }
+    if (btnp(BTN_B)) { g_r_t = 400; return; }
     if (!btnp(BTN_A)) { return; }
     let mut b: i64 = g_r_beat + 1;
     while (b <= 5 && !beat_applies(b)) { b += 1; }
@@ -1751,6 +1793,7 @@ fn new_game() {
     g_buttons = 0;
     g_pity = 0;
     g_serial = 0;
+    g_salt = rnd(64);
     g_life_matches = 0;
     g_best_chain_ever = 0;
     g_flags = 0;
@@ -1834,7 +1877,7 @@ fn update_pause() {
 fn set_paused(p: bool) {
     g_paused = p;
     g_pause_i = 0;
-    music_pause(p ? 1 : 0);
+    if (p) { music_pause(1); } else { music_pause(0); }
 }
 
 // ------------------------------------------------------------ sound
@@ -1894,7 +1937,7 @@ fn save_word(i: i64) -> i64 {
     if (i == 19) { return (man_w[0] + man_h[0] * 8) + (man_w[1] + man_h[1] * 8) * 1024 + (man_w[2] + man_h[2] * 8) * 1048576; }
     if (i == 21) { return g_pity * 262144; }
     if (i == 24) { return g_life_matches; }
-    if (i == 25) { return g_best_chain_ever + g_serial * 32; }
+    if (i == 25) { return g_best_chain_ever + g_serial * 32 + g_salt * 33554432; }
     return 0;
 }
 
@@ -1939,6 +1982,7 @@ fn load_all() -> bool {
     g_life_matches = sv[24];
     g_best_chain_ever = sv[25] & 31;
     g_serial = (sv[25] >> 5) & 1048575;
+    g_salt = (sv[25] >> 25) & 63;
     return true;
 }
 
@@ -1977,11 +2021,20 @@ fn draw_parcel(w: i64, x: i64, y: i64, warm: bool) {
     if (warm && (frame() / 10) % 2 == 0) { color(GLOW); rectb(x - 1, y - 1, 14, 14); }
 }
 
-fn draw_keepsake(f: i64, j: i64, x: i64, y: i64, shiny_one: bool) {
-    let tint: i64 = j / 2;
+fn keepsake_pal(j: i64, shiny_one: bool) {
     if (shiny_one) { pal(AMBER, GLOW); pal(GLOW, SPARK); pal(BLAZE, AMBER); }
-    else if (tint == 1) { pal(AMBER, TIDE); pal(GLOW, FROST); pal(BLAZE, STEEL); }
-    else if (tint == 2) { pal(AMBER, FOG); pal(GLOW, FROST); pal(BLAZE, SLATE); }
+    else if (j / 2 == 1) { pal(AMBER, TIDE); pal(GLOW, FROST); pal(BLAZE, STEEL); }
+    else if (j / 2 == 2) { pal(AMBER, FOG); pal(GLOW, FROST); pal(BLAZE, SLATE); }
+}
+
+fn draw_keepsake_big(f: i64, j: i64, x: i64, y: i64, shiny_one: bool) {
+    keepsake_pal(j, shiny_one);
+    spr(S_KEEPSAKE + (f - 1) * 2 + j % 2, x, y, 4);
+    palreset();
+}
+
+fn draw_keepsake(f: i64, j: i64, x: i64, y: i64, shiny_one: bool) {
+    keepsake_pal(j, shiny_one);
     spr(S_KEEPSAKE + (f - 1) * 2 + j % 2, x, y, 0);
     palreset();
     if (shiny_one && (frame() / 7) % 2 == 0) { pset(x + 1, y + 1, SPARK); pset(x + 6, y + 5, SPARK); }
@@ -2041,7 +2094,7 @@ fn draw_beat_glints() {
         else { color(SLATE); rectb(46 + i * 24, 60, 14, 14); }
     }
     color(FROST); cursor(30, 96); text("SCORE "); num(g_score);
-    color(MIST); cursor(30, 108); text("2 GLINTS "); num(GLINT2_PER_MOVE * g_moves_total); text("  3 GLINTS "); num(GLINT3_PER_MOVE * g_moves_total);
+    color(MIST); cursor(30, 108); text("2 GLINTS "); num(LV_GLINT2[g_house]); text("  3 GLINTS "); num(LV_GLINT3[g_house]);
 }
 
 fn draw_beat_star() {
@@ -2053,7 +2106,7 @@ fn draw_beat_star() {
 }
 
 fn draw_beat_parcel() {
-    if (g_r_wrap == 9) { center_text("THE MANTEL IS FULL", 50, MIST, -1); center_text("+15 BUTTONS INSTEAD", 64, AMBER, -1); return; }
+    if (g_r_wrap == 9) { center_text("THE MANTEL IS FULL", 50, MIST, -1); center_text("+8 WARMTH INSTEAD", 64, AMBER, -1); return; }
     center_text("A PARCEL FOR THE MANTEL", 34, GLOW, EMBER);
     let drop: i64 = min_i64(g_r_t * 3, 56);
     wrap_pal(g_r_wrap);
@@ -2118,7 +2171,31 @@ fn draw_mantel() {
     spr(S_ICON_BUTTON, 120, 4, 0); cursor(128, 3); color(AMBER); num(g_buttons);
 }
 
+const SPARK_DX: i64[8] = [-1, 0, 1, -1, 1, -1, 0, 1];
+const SPARK_DY: i64[8] = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+fn draw_reveal() {
+    if (g_mt < 20) { color(AMBER); rect(30, 64 - g_mt * 2, 12, 3); }
+    if (g_o_ks < 0) { return; }
+    let f: i64 = g_o_ks / 6 + 1;
+    let j: i64 = g_o_ks % 6;
+    if (g_o_state == 3 && g_mt < 30) {
+        let spread: i64 = 30 - g_mt;
+        for (let mut k: i64 = -1; k <= 1; k += 1) { draw_keepsake(f, j, 76 + k * spread, 42, false); }
+        return;
+    }
+    let rise: i64 = min_i64(g_mt, 12);
+    let top: i64 = 50 - rise;
+    if (g_o_state == 1 || g_o_state == 3) { draw_keepsake_big(f, j, 70, top, g_o_state == 3); }
+    else { draw_keepsake(f, j, 76, top + 6, false); }
+    if (g_mt < 60) {
+        let r: i64 = 8 + g_mt / 2;
+        for (let mut i: i64 = 0; i < 8; i += 1) { pset(80 + SPARK_DX[i] * r, top + 10 + SPARK_DY[i] * r, (g_mt / 4 + i) % 2 == 0 ? SPARK : GLOW); }
+    }
+}
+
 fn draw_opened() {
+    draw_reveal();
     color(VOID); rect(8, 96, 144, 40);
     color(AMBER); cursor(12, 99); text("+"); num(g_o_btn); text(" BUTTONS");
     if (g_o_ks >= 0) {
@@ -2170,7 +2247,7 @@ fn street_name() { text("COAL CELLAR ROW"); }
 
 fn goal_line(k: i64, t: i64) {
     if (k == G_SCORE) { text("REACH "); num(t); text(" POINTS"); }
-    else if (k == G_SWEEP) { text("SCRUB ALL THE SOOT"); }
+    else if (k == G_SWEEP) { text("SCRUB "); num(t); text(" SOOT"); }
     else if (k == G_WAKE) { text("WAKE "); num(t); text(" KINDLINGS"); }
     else if (k == G_GROW) { text("FIRE "); num(t); text(t == 1 ? " TRICK" : " TRICKS"); }
     else { text("WAKE THE SLEEPER, FEED IT"); }
@@ -2300,7 +2377,7 @@ fn update_screen() {
         else {
             update_board();
             update_sparks();
-            if (g_phase == P_END) { begin_results(); }
+            if (g_phase == P_END && g_t >= END_HOLD) { begin_results(); }
         }
     }
     else if (g_mode == M_RESULTS) { update_results(); }
@@ -2339,6 +2416,8 @@ fn trace_end() {
     tracen(g_r_glints);
     tracen(g_score);
     tracen(g_r_btn);
+    tracen(g_moves);
+    tracen(g_house);
 }
 
 // ------------------------------------------------------------ music
