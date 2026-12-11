@@ -101,6 +101,9 @@ echo "== cart_store_test: $((SECONDS - t_cs)) s (time is information only)"
 # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
 node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { tail -40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; rc=1; }
 grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; rc=1; }
+# embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
+node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; rc=1; }
+grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; rc=1; }
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
