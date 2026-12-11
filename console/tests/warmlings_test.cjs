@@ -368,7 +368,33 @@ async function main() {
     note('saves: pinned new game, Glints, Buttons, mantel, checksum, restore, corruption');
   }
 
-  // ---- 7. hot swap ----
+  // ---- 7. music: the rules music_kit_test applies to a shipped cart (plan 6.2 item 9) ----
+  {
+    const vm = require('vm');
+    const ctx = vm.createContext({ window: {}, console });
+    for (const f of ['ide_lex.js', 'music_kit.js']) vm.runInContext(fs.readFileSync(path.join(REPO, 'web', 'console', f), 'utf8'), ctx, { filename: f });
+    const Music = ctx.window.EP.Music;
+    ok(!/\bmusic_pos\b/.test(SOURCE.replace(/\/\/[^\n]*/g, '')), 'music: the cart never reads music_pos()');
+    const blocks = Music.findBlocks(SOURCE);
+    ok(blocks.length === 3, 'music: three tune blocks, found ' + blocks.length);
+    for (const b of blocks) {
+      const text = SOURCE.slice(b.start, b.end);
+      const parsed = Music.parse(text.replace(/\n$/, ''));
+      ok(!parsed.error && Music.print(parsed.tune, null) === text.replace(/\n?$/, '\n'), 'music: block ' + b.name + ' is exactly what the Music panel writes' + (parsed.error ? ' (' + JSON.stringify(parsed.error) + ')' : ''));
+      ok(new RegExp('\\btune_' + b.name + '\\(\\);').test(SOURCE.replace(/\/\/[^\n]*/g, '')), 'music: ' + b.name + ' is called');
+    }
+    const outside = [];
+    const re = /\bmusic\(/g;
+    for (let m; (m = re.exec(SOURCE));) {
+      const inBlock = blocks.some((b) => m.index >= b.start && m.index < b.end);
+      const lineStart = SOURCE.lastIndexOf('\n', m.index) + 1;
+      if (!inBlock || SOURCE.slice(lineStart, m.index).trim() !== '') outside.push(m.index);
+    }
+    ok(outside.length === 0, 'music: music( only as a statement inside a tune block');
+    note('music: three tunes, rules of the shipped carts');
+  }
+
+  // ---- 8. hot swap ----
   {
     const r0 = E.load(SOURCE, 1);
     ok(r0.rc === 0, 'cold load');
