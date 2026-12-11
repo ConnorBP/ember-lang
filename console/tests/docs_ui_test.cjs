@@ -117,21 +117,40 @@ section('search');
   const keys = [{ keys: 'Ctrl/Cmd+Z', action: 'undo', group: 'Editor' }, { keys: 'Ctrl/Cmd+F', action: 'find', group: 'Editor' }, { keys: 'Alt+P', action: 'open the sprite editor', group: 'Sprite editor' }];
   const t0 = performance.now(), ix = P.searchIndex(M, keys), build = performance.now() - t0;
   const s = (q) => P.search(ix, q);
-  eq(s('   '), { natives: [], heads: [], texts: [], keys: [] }, 'an empty query finds nothing');
+  eq(s('   '), { topics: [], natives: [], heads: [], texts: [], keys: [] }, 'an empty query finds nothing');
   eq(s('spr').natives[0].native.name, 'spr', 'an exact native name comes first');
   eq(s('sp').natives.map((r) => r.native.name).slice(0, 2).sort(), ['spr', 'sprite'], 'a prefix finds natives by name');
   check(s('backlight').natives.length >= 1 && s('light').natives.some((r) => r.native.name === 'light'), 'light finds light');
   check(s('light').natives.map((r) => r.score).every((x, i, a) => !i || a[i - 1] >= x), 'results are best first');
   check(s('palette').heads.some((r) => /palette/i.test(r.head.text)), 'a heading is found by a word that starts it');
   check(s('hot swap').texts.length > 0, 'guide text is searched with every word required');
-  eq(s('zzzzqq'), { natives: [], heads: [], texts: [], keys: [] }, 'nothing found');
+  eq(s('zzzzqq'), { topics: [], natives: [], heads: [], texts: [], keys: [] }, 'nothing found');
   eq(s('undo').keys.map((r) => r.key.i), [0], 'keys are searched');
   eq(s('SPRITE').natives.length, s('sprite').natives.length, 'search ignores case');
   const none = s('vec3').heads.filter((r) => r.head.none), cart = s('vec3').heads.filter((r) => !r.head.none);
   check(!none.length || !cart.length || none[0].score < cart[0].score, 'headings of pages that are not for carts rank lower');
   check(s('(').heads.length === 0, 'a lone punctuation mark matches no heading');
   check(s('a+b').natives.length >= 0, 'regex characters in a query are harmless');
+  check(s('if').topics.length === 1 && s('if').topics[0].word === 'if', 'an exact keyword has its own result');
+  eq(s('on_reload').topics.map((r) => r.word), ['@on_reload'], 'an annotation is found with or without its @');
+  eq(s('spr').topics, [], 'a native is no keyword result');
+  check(s('if').texts.every((r) => /(^|[^a-z0-9_])if([^a-z0-9_]|$)/.test(r.text.lower)), 'a short word matches whole words only: if does not find specific');
+  check(s('light').texts.every((r) => /(^|[^a-z0-9_])light/.test(r.text.lower)), 'a longer word matches where a word starts');
+  eq(s('#').keys.length, 0, 'a symbol matches a key row only where the row has it');
+  eq(P.search(P.searchIndex(M, [{ keys: '# + =', action: 'grid', group: 'Sprite editor' }]), '#').keys.length, 1, 'a lone symbol finds the key row that holds it');
   console.log('   search index built in ' + build.toFixed(1) + ' ms');
+}
+
+// ---- insertable examples -----------------------------------------------------------------------------------------------
+section('insertable examples');
+{
+  const ok = (t) => P.insertable(M, Lex, t);
+  eq(ok('cls(0);\nrect(1, 2, 3, 4, 5);'), true, 'a few native calls can be inserted');
+  eq(ok('@on_tick fn tick() { cls(0); }'), false, 'a whole cart cannot');
+  eq(ok('fn helper(a: i64) -> i64 { return a + 1; }\nlet y = helper(2);'), true, 'a call to a function the example defines is fine');
+  eq(ok('print_string("hi");'), false, 'a call to something that is no native cannot');
+  eq(ok('if (btn(0)) { cls(1); }'), true, 'keywords followed by a parenthesis are no calls');
+  eq(ok('let x = sqrt(4.0);'), true, 'an ext_math function counts as a native');
 }
 
 // ---- guide navigation ------------------------------------------------------------------------------------------------

@@ -107,6 +107,8 @@ const openDocs = async (phoneMode) => {
   return ok;
 };
 const openPage = async (title) => { const ok = await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return x.querySelector('.dx-rtxt').textContent === ${JSON.stringify(title)}; })[0]; if (!b) return false; b.click(); return true; })()`); await sleep(450); return ok; };
+const SHEET_RULES = "(function (re) { let n = 0; Array.prototype.forEach.call(document.styleSheets, function (ss) { try { Array.prototype.forEach.call(ss.cssRules, function (r) { if (re.test(r.cssText)) n++; }); } catch (e) { /* a sheet from another origin */ } }); return n; })";
+const BELOW_RAIL = "(function () { const t = document.querySelector('.dx-hit'), r = document.querySelector('.dx-rail').getBoundingClientRect(); return !!t && t.getBoundingClientRect().top >= r.bottom - 1; })()";
 const tabBtn = (name) => `#dxTab-${name}`;
 const showTab = async (name) => { await pressSel(tabBtn(name)); await sleep(250); };
 const attr = (sel, a) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.getAttribute(${JSON.stringify(a)}) : null; })()`);
@@ -125,7 +127,9 @@ async function desktop(label) {
   const before = errs().length;
   await section(T('open'), async () => {
     check((await count('#docsRoot .dx')) === 0, T('nothing is built before the panel opens'));
+    check((await count('link[href*="ide_docs.css"]')) === 0 && (await ev(SHEET_RULES + '(/\\.dx[-\\s.\\[:{]/)')) === 0, T('the Docs styles are not part of the first load'));
     check(await openDocs(false), T('opening the panel builds the Docs'));
+    check((await count('link[href*="ide_docs.css"]')) === 1 && (await ev(SHEET_RULES + '(/\\.dx[-\\s.\\[:{]/)')) > 100, T('opening the panel loads the Docs styles'));
     check((await count('.dx-tab')) === 4 && (await ev("Array.prototype.map.call(document.querySelectorAll('.dx-tab'), function (b) { return b.textContent; }).join()")) === 'Start,Reference,Guide,Keys', T('four tabs: Start, Reference, Guide, Keys'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'start' && (await attr('.dx-tabs', 'role')) === 'tablist', T('Start is the first tab, in a tablist'));
     const h = await evj(`(function () { const r = document.querySelector('.dx').getBoundingClientRect(), v = document.querySelector('.dx-view'), rail = document.querySelector('.dx-rail'); return { h: r.height, vo: getComputedStyle(v).overflowY, vs: v.scrollHeight > v.clientHeight, ro: getComputedStyle(rail).overflowY, vh: innerHeight }; })()`);
@@ -153,7 +157,7 @@ async function desktop(label) {
     const titles = await evj("Array.prototype.map.call(document.querySelectorAll('.dx-prow .dx-rtxt'), function (b) { return b.textContent; })");
     check(titles.indexOf('Expressions and Operators') >= 0 && titles.indexOf('Fibonacci') >= 0 && !titles.some((t) => /\.md|\d\d-/.test(t)), T('pages carry their titles, not file names'));
     await showTab('keys');
-    check((await count('.dx-krow')) === 34 && (await count('.dx-kk kbd')) > 60, T('Keys: one row per key with keycaps (' + await count('.dx-krow') + ' rows, ' + await count('.dx-kk kbd') + ' keys)'));
+    check((await count('.dx-krow')) === 49 && (await count('.dx-kk kbd')) > 60, T('Keys: one row per key with keycaps (' + await count('.dx-krow') + ' rows, ' + await count('.dx-kk kbd') + ' keys)'));
     check((await count('.dx-view h3')) === 2 && (await text('.dx-view .dx-group:nth-of-type(2) h3')) === 'Sprite editor', T('Keys has the Editor and Sprite editor groups'));
     await showTab('start');
     check((await count('.dx-startsec')) === 2 && /shape of a cart/i.test(await text('.dx-startsec')), T('Start holds the shape of a cart and the first cart'));
@@ -181,7 +185,7 @@ async function desktop(label) {
     check((await count('.dx-rgroup:last-child .dx-tag')) === 9 || (await count('.dx-rgroup:last-child .dx-tag')) >= 5, T('pages that are not for carts carry a tag'));
     // links between pages stay inside the Docs
     await openPage('Ember Pocket');
-    check((await count('.dx-doc .doc-link')) > 0 || true, T('the home page renders'));
+    check((await count('.dx-doc h2')) > 0 && (await count('.dx-doc p')) > 3, T('the home page renders'));
     check((await count('.dx-doc .doc-call')) >= 3, T('callouts are labelled (' + await count('.dx-doc .doc-call') + ' on the home page)'));
     check(await ev("location.hash === '' && location.href.indexOf('#') < 0 || location.hash === '#js'"), T('nothing changed the address'));
     await shot('desktop_guide');
@@ -207,6 +211,15 @@ async function desktop(label) {
     check((await count('.dx-reshead')) >= 1 && /Guide text/.test(await text('.dx-results')), T('guide text is searched'));
     await key('Escape', 'Escape', 27);
     check(await ev("document.querySelector('.dx-results').hidden"), T('Esc closes the results'));
+    await ev("document.getElementById('dxSearch').select()"); await typeText('if'); await sleep(300);
+    check(/^Keywords/.test(await text('.dx-reshead')) && (await text('.dx-res.sel')).indexOf('if') === 0, T('an exact keyword is the first result'));
+    check((await ev("Array.prototype.every.call(document.querySelectorAll('.dx-results .dx-rest-text'), function (e) { return /(^|[^a-z0-9_])if([^a-z0-9_]|$)/i.test(e.textContent); })")), T('a short query matches whole words in the guide text'));
+    await ev("document.getElementById('dxSearch').select()"); await typeText('@on_reload'); await sleep(300);
+    check(/^Keywords/.test(await text('.dx-reshead')) && (await text('.dx-res.sel')).indexOf('@on_reload') === 0, T('an annotation is a keyword result'));
+    await ev("document.getElementById('dxSearch').select()"); await typeText('while'); await sleep(300);
+    await key('Enter', 'Enter', 13); await sleep(600);
+    check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'guide' && (await ev("(function () { const a = document.activeElement; return !!a && a.classList.contains('dx-hit'); })()")), T('choosing a result puts focus on its target'));
+    await showTab('ref');
     await ev("document.getElementById('dxSearch').select()"); await typeText('zzzzqq'); await sleep(300);
     check(/Nothing found/.test(await text('.dx-results')), T('a query with no match says so'));
     await ev("document.getElementById('dxSearch').select()"); await typeText('undo'); await sleep(300);
@@ -264,29 +277,52 @@ async function desktop(label) {
     await ev("(function () { const h = Array.prototype.filter.call(document.querySelectorAll('.dx-doc h3'), function (x) { return /The screen and the palette/.test(x.textContent); })[0]; h.scrollIntoView(); })()"); await sleep(300);
     check((await count('.dx-doc .dx-chip')) >= 10, T('hex colours in the guide show a chip (' + await count('.dx-doc .dx-chip') + ')'));
     const plain = await ev(`(function () { const cs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc code'), function (c) { return /^sprite \\d+: row/.test(c.textContent); }); return cs.length ? cs[0].querySelectorAll('span').length : -1; })()`);
-    check(plain === 0 || plain === -1, T('a log message in code stays plain text (' + plain + ')'));
-    check(await ev("!document.querySelector('.dx-doc .dx-ic[class*=tk-]') || true"), T('inline code is built from spans, not markup'));
-    check(await ev(`(function () { const h = document.querySelector('.dx-doc h4'); const cs = h && getComputedStyle(h); return !h || (cs.textTransform === 'none' && (cs.letterSpacing === 'normal' || parseFloat(cs.letterSpacing) === 0)); })()`), T('guide headings are not styled as sheet labels'));
+    check(plain === 0, T('a log message in code stays plain text (' + plain + ' spans; -1 means the message is missing)'));
+    check(await ev("(function () { const ics = document.querySelectorAll('.dx-doc .dx-ic'); return ics.length > 0 && Array.prototype.every.call(ics, function (c) { return Array.prototype.every.call(c.childNodes, function (n) { return n.nodeType === 3 || /^(SPAN|I)$/.test(n.tagName); }); }); })()"), T('inline code is built from spans and text, not markup'));
+    await openPage('Statements');
+    check(await ev("(function () { const c = function (k) { const e = document.querySelector('.dx-doc .doc-call-' + k); return e ? getComputedStyle(e).getPropertyValue('--cc').trim() : ''; }; const a = c('note'), b = c('warn'); return !!a && !!b && a !== b; })()"), T('a note and a warning callout have different colours'));
+    await openPage('Types');
+    check(await ev("(function () { const cs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc td .dx-ic'), function (c) { return /^(bool|void)$/.test(c.textContent); }); return cs.length >= 2 && cs.every(function (c) { return c.getBoundingClientRect().height < 24; }); })()"), T('type names in a table cell stay on one line'));
+    await openPage('Ember Pocket');
+    check(await ev(`(function () { const h = document.querySelector('.dx-doc h4'); const cs = h && getComputedStyle(h); return !!h && (cs.textTransform === 'none' && (cs.letterSpacing === 'normal' || parseFloat(cs.letterSpacing) === 0)); })()`), T('guide headings are not styled as sheet labels'));
   });
   await section(T('actions'), async () => {
-    await ev("EP.App.editor().replaceAll('@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' })");
-    await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()");
+    const cart = '@entry fn entry() -> i64 { return 1; }\n@on_tick fn tick() { cls(0); }\n';
+    const caretAt = (word, extra) => ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); const i = ta.value.indexOf(" + JSON.stringify(word) + ") + " + extra + "; ta.setSelectionRange(i, i); })()");
+    await ev("EP.App.editor().replaceAll(" + JSON.stringify(cart) + ", { notify: true, kind: 'cmd' })");
+    await caretAt('cls(0);', 7);
     await showTab('ref'); await sleep(300);
     const t0 = await editorText();
-    await pressSel('#dx-n-rect .dx-act'); await sleep(300);
+    await pressSel('#dx-n-rect .dx-act');
+    const said = await text('#statusText');
     const t1 = await editorText();
-    check(t1 === t0 + 'rect(x, y, w, h)', T('Insert on a native puts its call at the caret'));
-    check(/inserted rect/.test(await text('#statusText')), T('the status line says what was inserted: ' + (await text('#statusText')).slice(0, 50)));
+    check(t1 === t0.replace('cls(0);', 'cls(0);rect(x, y, w, h)'), T('Insert on a native puts its call at the caret'));
+    check(/inserted rect/.test(said), T('the status line says what was inserted: ' + said.slice(0, 50)));
     await ev("document.getElementById('btnUndo').click()"); await sleep(300);
     check((await editorText()) === t0, T('Undo takes the insert back'));
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('cls'), ta.value.indexOf('cls') + 7); })()");
+    await pressSel('#dx-n-rect .dx-act'); await sleep(100);
+    check((await editorText()) === t0.replace('cls(0);', 'cls(0);rect(x, y, w, h)'), T('Insert goes after a selection and does not replace it'));
+    await ev("document.getElementById('btnUndo').click()"); await sleep(800);
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()");
+    await pressSel('#dx-n-rect .dx-act'); await sleep(100);
+    check((await editorText()) === t0 && /inside a function/.test(await text('#statusText')), T('outside every function a native is not inserted, and the status says why: '));
+    await caretAt('cls(0);', 7);
     await pressSel('#dx-palette .dx-sw', 12); await sleep(300);
-    check((await editorText()) === t0 + 'c', T('a palette colour inserts its hex digit'));
+    check((await editorText()) === t0.replace('cls(0);', 'cls(0);c'), T('a palette colour inserts its hex digit'));
+    check(await ev("(function () { const a = document.querySelector('.dx-sw.pal-0'), b = document.querySelector('.dx-sw.pal-7'); const c = (e) => getComputedStyle(e).color; return c(a) !== c(b) && c(a).indexOf('255') >= 0 && c(b).indexOf('255') < 0; })()"), T('palette swatches carry their own text colour, light on dark and dark on light'));
     await ev("document.getElementById('btnUndo').click()");
     await showTab('start'); await sleep(300);
-    check((await count('.dx-doc .doc-code .dx-act')) >= 2, T('examples on the Start page have an Insert button'));
-    await pressSel('.dx-doc .doc-code .dx-act'); await sleep(300);
+    check((await count('.dx-doc .doc-code .dx-act')) >= 1, T('an example on the Start page has an Insert button'));
+    check(await ev("Array.prototype.every.call(document.querySelectorAll('.dx-doc .doc-code'), function (b) { return !/@on_tick|@entry/.test(b.textContent) || !b.querySelector('.dx-act'); })"), T('a whole cart has Copy but no Insert'));
+    await caretAt('cls(0);', 7);
+    await pressSel('.dx-doc .doc-code .dx-act'); await sleep(100);
+    check((await editorText()) === t0 && /outside every function/.test(await text('#statusText')), T('a declaration is not inserted inside a function'));
+    await sleep(800);
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); })()");
+    await pressSel('.dx-doc .doc-code .dx-act'); await sleep(100);
     const t2 = await editorText();
-    check(t2.length > t0.length + 80 && /global x: i64/.test(t2) && /inserted an example/.test(await text('#statusText')), T('Insert on an example puts it in the editor'));
+    check(t2.length > t0.length + 20 && /inserted an example/.test(await text('#statusText')), T('Insert on an example puts it in the editor'));
     await ev("document.getElementById('btnUndo').click()"); await sleep(300);
     check((await editorText()) === t0, T('Undo takes the example back'));
     await showTab('guide');
@@ -300,16 +336,20 @@ async function desktop(label) {
     await ev("EP.App.editor().replaceAll('@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); if (true) { } }\\n', { notify: true, kind: 'cmd' })");
     await ev("document.getElementById('apiPanel').open = false");
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('cls') + 1, ta.value.indexOf('cls') + 1); })()");
+    await ev('window.scrollTo(0, 0)');
     await key('F12', 'F12', 123);
     check(await wait("document.getElementById('apiPanel').open && document.getElementById('dx-n-cls')"), T('F12 on a native opens the Docs'));
-    await sleep(500);
+    await sleep(700);
+    check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after F12'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'ref' && (await ev("document.getElementById('dx-n-cls').classList.contains('dx-hit')")), T('F12 on cls lands on its Reference entry, highlighted'));
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('if (') + 1, ta.value.indexOf('if (') + 1); })()");
     await key('F12', 'F12', 123); await sleep(600);
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'guide' && /Statements/.test(await text('.dx-crumb-now')) && (await text('.dx-orow.on')).length > 0, T('F12 on a keyword opens its guide section: ' + await text('.dx-crumbs')));
     await ev("document.getElementById('apiPanel').open = false");
+    await ev('window.scrollTo(0, 0)');
     await pressSel('#infoBtn'); await sleep(300);
     await pressSel('#kmMore'); await sleep(900);
+    check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after More keys'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'keys' && (await ev("document.activeElement && document.activeElement.id === 'dxTab-keys'")), T('More keys opens the Keys tab and focuses it'));
   });
   await section(T('keyboard'), async () => {
@@ -342,6 +382,12 @@ async function desktop(label) {
       await setViewport(w, h, false); await sleep(400);
       const r = await evj("(function () { const d = document.querySelector('.dx'); return { n: d.classList.contains('dx-narrow'), w: d.clientWidth, so: document.scrollingElement.scrollWidth, iw: innerWidth, rail: getComputedStyle(document.querySelector('.dx-rail')).flexDirection }; })()");
       check(r.n === narrow && r.so <= r.iw, T(w + ' px page: the Docs is ' + (r.n ? 'narrow (the rail is a row)' : 'wide') + ', ' + r.w + ' px, no sideways scroll'));
+      if (!narrow) continue;
+      await showTab('ref');
+      check(await ev("(function () { const r = document.querySelector('.dx-rail'); return r.scrollWidth <= r.clientWidth + 1 && r.querySelectorAll('.dx-rrow').length >= 10; })()"), T(w + ' px: every chip of the row is reachable without sideways scrolling'));
+      await ev("(function () { const q = document.getElementById('dxSearch'); q.value = 'spr'; q.dispatchEvent(new Event('input', { bubbles: true })); })()"); await sleep(250);
+      check(await ev("(function () { const r = document.querySelector('.dx-results').getBoundingClientRect(), q = document.getElementById('dxSearch').getBoundingClientRect(); return r.top >= q.bottom - 1; })()"), T(w + ' px: the results open below the search field'));
+      await ev("(function () { const q = document.getElementById('dxSearch'); q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); })()");
     }
   });
   check(errs().length === before, T('no console errors' + (errs().length > before ? ': ' + errs().slice(before, before + 2).join(' | ') : '')));
@@ -374,7 +420,9 @@ async function phone(label) {
     const acts = await evj("Array.prototype.slice.call(document.querySelectorAll('.dx-nat .dx-act'), 0, 6).map(function (b) { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })");
     check(acts.every((a) => a[1] >= 44), T('the entry actions are at least 44 px tall'));
     await shot('phone_ref');
+    await ev("document.querySelector('.dx-rail').scrollLeft = 200");
     await showTab('guide');
+    check((await ev("document.querySelector('.dx-rail').scrollLeft")) === 0, T('a new tab starts with its chip row at the left'));
     const chips = await evj("Array.prototype.filter.call(document.querySelectorAll('.dx-rail .dx-rrow, .dx-rail .dx-orow'), function (b) { return b.getBoundingClientRect().height > 0; }).map(function (b) { return b.textContent; })");
     check(chips[0] === 'Pages' && chips.length >= 3 && chips.length <= 25, T('the guide shows Pages, the open page and its sections as chips: ' + chips.slice(0, 4).join(', ')));
     await pressSel('.dx-pages-btn'); await sleep(250);
@@ -385,7 +433,7 @@ async function phone(label) {
     await noPageScroll(T('Guide'));
     await shot('phone_guide');
     await showTab('keys');
-    check((await count('.dx-krow')) === 34, T('Keys on the phone'));
+    check((await count('.dx-krow')) === 49, T('Keys on the phone'));
     await noPageScroll(T('Keys'));
   });
   await section(T('search'), async () => {
@@ -399,6 +447,7 @@ async function phone(label) {
     await shot('phone_search');
     await pressSel('.dx-res'); await sleep(600);
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'ref' && (await ev("document.querySelector('.dx-results').hidden")), T('tapping a result opens it'));
+    check(await ev(BELOW_RAIL), T('the result it opened is not hidden under the chip rail'));
     await noPageScroll(T('after search'));
   });
   await section(T('cards'), async () => {
@@ -411,17 +460,21 @@ async function phone(label) {
     await shot('phone_card');
     await tap(200, 120); await sleep(300);
     check(await ev("document.querySelector('.dx-card').hidden"), T('a tap outside closes the card'));
+    await pressSel('.dx-example .nat.dx-term'); await sleep(300);
+    await pressSel('.dx-card .dx-act', 1); await sleep(700);
+    check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'guide' && (await ev(BELOW_RAIL)), T('the Guide button of a card lands below the chip rail'));
     await noPageScroll(T('cards'));
   });
   await section(T('actions'), async () => {
     await ev("EP.App.editor().replaceAll('@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' })");
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(0);') + 7; ta.setSelectionRange(i, i); })()");
     const t0 = await editorText();
     await showTab('ref'); await sleep(300);
     await pressSel('#dx-n-circ .dx-act');
     const said = await text('#statusText');
     await sleep(700);
     const t1 = await editorText(), st = await stackNow();
-    check(t1.indexOf('circ(x, y, r)') >= 0 && t1.length === t0.length + 'circ(x, y, r)'.length, T('Insert puts the call in the editor'));
+    check(t1 === t0.replace('cls(0);', 'cls(0);circ(x, y, r)'), T('Insert puts the call in the editor'));
     check(st[st.length - 1] === 'code', T('on a phone Insert closes the Docs onto the code (stack ' + st.join('+') + ')'));
     check(/inserted circ/.test(said), T('the status line says what was inserted: ' + said.slice(0, 40)));
     await ev("document.getElementById('btnUndo').click()");
@@ -435,15 +488,43 @@ async function phone(label) {
     await key('F12', 'F12', 123); await sleep(900);
     const s = await stackNow();
     check(s[s.length - 1] === 'docs' && (await ev("document.getElementById('dx-n-cls') && document.getElementById('dx-n-cls').classList.contains('dx-hit')")), T('F12 on a native opens the Docs sheet on its entry'));
+    check(await ev(BELOW_RAIL), T('the entry F12 opened is not hidden under the chip rail'));
     await noPageScroll(T('after F12'));
   });
   check(errs().length === before, T('no console errors' + (errs().length > before ? ': ' + errs().slice(before, before + 2).join(' | ') : '')));
+}
+
+async function failures(label) {
+  const T = (x) => label + ' failures: ' + x;
+  check(await boot(1280, 900, false), T('the page loads'));
+  await section(T('load and render errors'), async () => {
+    await ev(`(async function () {
+      for (const f of ['ide_md.js', 'ide_docs_data.js']) await new Promise(function (ok, no) { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+      EP.DOCS.version = 'stale'; EP.DocsUI = { create: function () { throw new Error('first build fails'); } };
+    })()`);
+    await ev("document.getElementById('apiPanel').open = true");
+    check(await wait("/could not be shown/.test(document.getElementById('docsStatus').textContent)", 10000), T('a build that throws says so in the panel'));
+    check(await ev("!document.getElementById('docsKeys').hidden && parseFloat(getComputedStyle(document.getElementById('docsKeys')).paddingLeft) >= 10"), T('the plain Keys table shows, padded like the status line'));
+    await ev("delete EP.DocsUI; document.getElementById('apiPanel').open = false; document.getElementById('apiPanel').open = true");
+    check(await wait("document.querySelector('#docsRoot .dx-main')", 15000), T('opening the panel again builds it'));
+    check((await count('.dx')) === 1 && (await count('#dxSearch')) === 1 && await ev("document.getElementById('docsKeys').hidden"), T('one interface, and the plain Keys table is hidden again'));
+    check((await count('.dx .doc-stale')) === 1, T('a guide that does not match its version stamp says so'));
+    await ev("window.__lex = EP.Lex.lexBlock; EP.Lex.lexBlock = function () { throw new Error('page boom'); }");
+    await showTab('guide'); await openPage('Fibonacci'); await sleep(300);
+    check(/could not be shown/.test((await text('.dx-view .doc-status')) || '') && (await count('.dx-prow')) === 17, T('a page that throws says so and the navigation stays'));
+    check(await ev("document.getElementById('logList') ? /docs: 30-examples\\/10-fibonacci.md: page boom/.test(document.getElementById('logList').textContent) : /page boom/.test(document.body.textContent)"), T('the failure is written to the Log'));
+    await ev("EP.Lex.lexBlock = window.__lex");
+    await openPage('Types'); await sleep(300);
+    check((await text('.dx-doc h2')) === 'Types', T('the next page shows normally'));
+    await sleep(100);
+  });
 }
 
 async function runModule(label, hash) {
   URL0 = BASE + hash;
   console.log('== ' + label + ' (load ' + load() + ')');
   await desktop(label);
+  await failures(label);
   await phone(label);
 }
 
