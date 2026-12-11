@@ -2789,6 +2789,7 @@ static void sec_dream_rotation(const std::string& src) {
     static const GamePin pins[] = {
         {3, 7, 5, 3, 6},   // the pillow pile
         {2, 2, 2, 1, 5},   // fireflies
+        {1, 2, 2, 1, 5},   // counting sheep
     };
     std::vector<int> seen;
     for (int g : order) {
