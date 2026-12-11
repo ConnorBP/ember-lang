@@ -2584,6 +2584,45 @@ static void sec_wave4_furniture(const std::string& src, int64_t* cost_avg, int64
         }
     }
 
+    // (c2) a 7x7 room with 20 floor items, 7 walls (item 6 in the upper half) and an extension block that uses dr_lg and slot 42.
+    const std::vector<int64_t> blk = fixture_words("homefire_w4_7x7_block.txt");
+    hcheck(blk.size() == 64 && checksum(blk) == blk[63] && ext_sum31(blk) == blk[47], "w4_7x7_block: 64 words, slot 63 and slot 47 verify");
+    if (blk.size() == 64) {
+        std::string l;
+        std::vector<int64_t> s;
+        const bool ok = design_round_trip(src, 12, blk, "w4_7x7_block", &l, &s);
+        hcheck(ok && gi("ob_n") == 20 && gi("wall_n") == 7 && gi("dr_lg") == 3 && ga("dr_bg", 1) == 1023 && ga("dr_bg", 2) == 1023 && ga("dr_bg", 3) == 1023,
+               "w4_7x7_block: loads with ob_n 20, wall_n 7, dr_lg 3 and the other bests 1023: got " + num(gi("ob_n")) + " " + num(gi("wall_n")) + " " + num(gi("dr_lg")));
+        bool same = ok;
+        for (size_t i = 8; i < 63 && same; ++i) same = s[i] == blk[i];
+        hcheck(same, "w4_7x7_block: after a DESIGN round trip slots 8..62 are unchanged");
+        const std::pair<const char*, const std::string*> olds[] = {{"wave 3", &wave3}, {"wave 2", &wave2}};
+        std::vector<int64_t> w3;
+        for (const auto& o : olds) {
+            const std::string tag = std::string("w4_7x7_block in the ") + o.first + " cart";
+            std::string l2;
+            std::vector<int64_t> s2;
+            const bool ok2 = design_round_trip(*o.second, 6, blk, tag, &l2, &s2);
+            if (!ok2) { hcheck(false, tag + ": round trip trapped"); continue; }
+            if (o.second == &wave3) {
+                w3 = s2;
+                hcheck(gi("ob_n") == 16 && gi("wall_n") == 4, tag + ": loads with ob_n 16 and wall_n 4: got " + num(gi("ob_n")) + " " + num(gi("wall_n")));
+                hcheck(s2[8] == 1 && s2[9] == 34 && s2[10] == 67 && s2[11] == 97 && s2[12] == 0 && s2[13] == 0,
+                       tag + ": slots 8..13 = 1 34 67 97 0 0: got " + words_str(s2, 8, 14));
+                hcheck(s2[40] == 67043342 && s2[42] == 0 && s2[47] == ext_sum31(s2) && s2[38] == blk[38] && s2[39] == blk[39] && s2[41] == blk[41],
+                       tag + ": slot 40 = 67043342, slot 42 = 0, slot 47 valid, slots 38, 39, 41 kept: got " + words_str(s2, 38, 43) + " / " + num(s2[47]));
+                bool rest = true;
+                for (size_t i = 48; i < 63; ++i) rest = rest && s2[i] == blk[i];
+                hcheck(rest, tag + ": slots 48..62 are kept");
+            } else {
+                bool sameHouse = w3.size() == 64, ext = true;
+                for (size_t i = 8; i < 38 && sameHouse; ++i) sameHouse = s2[i] == w3[i];
+                for (size_t i = 38; i < 48; ++i) ext = ext && s2[i] == blk[i];
+                hcheck(sameHouse && ext, tag + ": writes the same house words as the wave 3 cart and leaves slots 38..47 untouched");
+            }
+        }
+    }
+
     // (e) placing past the old caps, from the 20-item 8x8 house with 6 walls (day 9).
     const std::vector<int64_t> d9 = fixture_words("homefire_v1_day9_h15.txt");
     if (d9.size() == 64 && furn_boot(src, d9, "place past the caps")) {
@@ -2823,6 +2862,7 @@ static void sec_dream_rotation(const std::string& src) {
             bool never10 = true;
             const bool ok2 = fx_ticks(m2, 1, 2000, tag + " reload", [&](int) { if (gi("g_panel") == 10) never10 = false; });
             hcheck(ok2 && never10, tag + ": reloading the saved words never shows g_panel == 10 (the night is used)");
+            hcheck(gi("dr_lg") == g && ga("dr_bg", g) == pts && gi("dr_last") == n, tag + ": reloading keeps dr_lg, the game's best and dr_last: got " + num(gi("dr_lg")) + " " + num(ga("dr_bg", g)) + " " + num(gi("dr_last")));
         }
         // (f) rollback: the wave 3 cart reads the words (best, last), and its next save clears the new fields and nothing else
         std::string l;
@@ -2851,6 +2891,14 @@ static void sec_dream_rotation(const std::string& src) {
         }
     }
 
+    // (h') a block with a game played last and every best set loads whole.
+    for (const std::vector<int64_t>& bests : {std::vector<int64_t>{11, 222, 999}, std::vector<int64_t>{1023, 1, 512}}) {
+        const int n = 5;
+        if (!furn_boot(src, nightfix(n, n, 2, 37, bests[0], bests[1], bests[2]), "bests")) continue;
+        hcheck(gi("dr_best") == 37 && gi("dr_lg") == 2 && gi("dr_last") == n && ga("dr_bg", 1) == bests[0] && ga("dr_bg", 2) == bests[1] && ga("dr_bg", 3) == bests[2],
+               "bests: dr_best 37, dr_lg 2, dr_last 5 and the other bests " + num(bests[0]) + " " + num(bests[1]) + " " + num(bests[2]) + " load: got " + num(gi("dr_best")) + " " + num(gi("dr_lg")) + " " + num(ga("dr_bg", 1)) + " " + num(ga("dr_bg", 2)) + " " + num(ga("dr_bg", 3)));
+    }
+
     // (h) an older block (best 40, last 3, no game): loads with the stars as the last game and no other bests.
     {
         const std::vector<int64_t> e4 = fixture_words("homefire_ext_day4.txt");
@@ -2860,6 +2908,106 @@ static void sec_dream_rotation(const std::string& src) {
         }
     }
 }
+
+#ifndef __EMSCRIPTEN__
+// Walks the cursor to floor tile (x, y), then A picks up what lies there.
+static void pick_up_floor(Driver& d, int64_t x, int64_t y) {
+    for (int i = 0; i < 60 && d.ok && (gi("g_cx") != x || gi("g_cy") != y); ++i) {
+        if (gi("g_cx") < x) d.tap(2);
+        else if (gi("g_cx") > x) d.tap(1);
+        else d.tap(gi("g_cy") < y ? 8 : 4);
+    }
+    d.tap(16);
+}
+
+// Walks the cursor onto wall segment `seg` (0..15 on the left wall, 16.. on the right), then A picks up the item there.
+static void pick_up_wall(Driver& d, int64_t seg) {
+    if (gi("d_wall") < 0) {
+        const int64_t x = seg < 16 ? 0 : seg - 16, y = seg < 16 ? seg : 0;
+        for (int i = 0; i < 60 && d.ok && (gi("g_cx") != x || gi("g_cy") != y); ++i) {
+            if (gi("g_cx") < x) d.tap(2);
+            else if (gi("g_cx") > x) d.tap(1);
+            else d.tap(gi("g_cy") < y ? 8 : 4);
+        }
+        d.tap(seg < 16 ? 1 : 4);
+    }
+    d.tap(16);
+}
+
+static void sec_wave4_life(const std::string& src) {
+    section(40, "HOMEFIRE wave 4 life run");
+    std::vector<int64_t> w = fixture_words("homefire_w4_full.txt");
+    if (w.size() != 64) { hcheck(false, "life run: the w4_full fixture is missing"); return; }
+    w[1] = (w[1] & ~int64_t(65535)) | 1;   // nights 1..4 dream games 0, 2, 3, 1
+    const std::vector<int> order = dr_order_of(src);
+    const int N = int(order.size());
+    if (N < 1 || !furn_boot(src, with_checksum(w), "life run")) { hcheck(false, "life run: the cart did not start"); return; }
+    Driver d;
+    d.tag = "life run";
+    d.idle(30);
+    d.tap(64);
+    const int days = 4;
+    bool edited_day[days + 2] = {};
+    bool in_dream = false, order_ok = true, edits_ok = true, caps_ok = true;
+    int64_t max_units = 0;
+    std::vector<int> seen;
+    std::string why;
+    int dreams = 0;
+    const int stop = 160000;
+    while (d.ok && d.t < stop) {
+        const int64_t day = gi("g_day"), minute = gi("g_min"), panel = gi("g_panel");
+        if (day > days && minute >= 900) break;
+        if (day <= days && !edited_day[day] && panel == 0 && minute >= 540 && minute <= 1000 && gi("w_state") != 3) {
+            edited_day[day] = true;
+            const int64_t walls0 = gi("wall_n"), floor0 = gi("ob_n");
+            d.tap(128);
+            pick_up_floor(d, ga("ob_x", 0), ga("ob_y", 0));
+            d.tap(64);
+            d.tap(4);
+            d.tap(16);
+            bool refused = false;
+            const bool bought = buy_and_place_stool(d, &refused);
+            edits_ok = edits_ok && bought && gi("ob_n") == floor0;
+            const int64_t slot[4] = {2, 6, 8, 0};
+            const int64_t wi = slot[day - 1] % gi("wall_n");
+            const int64_t kind = ga("wall_k", int(wi));
+            pick_up_wall(d, ga("wall_s", int(wi)));
+            const bool held = gi("g_hold_k") == 100 + kind;
+            d.tap(64);
+            d.tap(4);
+            d.tap(16);
+            const bool sold = gi("wall_n") == walls0 - 1;
+            bool refused29 = false;
+            const bool rebought = buy_and_place_wall(d, int(kind - 1), &refused29);
+            edits_ok = edits_ok && held && sold && rebought && gi("wall_n") == walls0;
+            for (int i = 0; i < 4 && gi("g_mode") != 1; ++i) d.tap(gi("g_hold_k") >= 0 ? 32 : 128);
+            edits_ok = edits_ok && gi("g_mode") == 1;
+            caps_ok = caps_ok && gi("ob_n") <= 24 && gi("wall_n") <= 9;
+            if (!edits_ok && why.empty()) why = "day " + num(day) + ": bought " + num(bought) + " held " + num(held) + " sold " + num(sold) + " rebought " + num(rebought) + " ob_n " + num(gi("ob_n")) + " wall_n " + num(gi("wall_n")) + " mode " + num(gi("g_mode"));
+        }
+        if (panel == 10 && !in_dream) {
+            in_dream = true;
+            ++dreams;
+            const int64_t n = minute >= 720 ? day : day - 1;
+            int64_t g = order[size_t(n) % size_t(N)];
+            if (gi("dr_last") != 0 && g == gi("dr_lg")) g = order[size_t(n + 1) % size_t(N)];
+            const int64_t got = gi("dr_game");
+            if (got != g) { order_ok = false; why = "night " + num(n) + ": expected game " + num(g) + ", got " + num(got); }
+            if (std::find(seen.begin(), seen.end(), int(got)) == seen.end()) seen.push_back(int(got));
+        }
+        if (panel != 10) in_dream = false;
+        const bool night = minute >= 1140 || minute < 330;   // at night the cursor keys keep the dream on offer without disturbing him
+        if (d.t % 45 < 2) d.tap(panel != 10 && night ? ((d.t / 45) % 2 ? 1 : 2) : 16); else d.idle(1);
+        max_units = std::max<int64_t>(max_units, ec_stat(2));
+    }
+    hcheck(d.ok, "life run: every tick returns 0 over four game days (" + std::to_string(d.t) + " ticks)");
+    hcheck(edits_ok && caps_ok, "life run: the DESIGN edits (sell and re-buy a floor item, move a wall item) kept 24 floor items and 9 walls" + (why.empty() ? std::string() : ": " + why));
+    hcheck(order_ok && dreams >= days, "life run: every night's dream follows DR_ORDER (" + std::to_string(dreams) + " dreams)" + (why.empty() ? std::string() : ": " + why));
+    hcheck(seen.size() == 4, "life run: all four games came up (" + std::to_string(seen.size()) + ")");
+    hcheck(max_units <= 400000, "life run: the peak units stay within 400,000: got " + num(max_units));
+    std::printf("information: life run: %lld ticks, peak units %lld, %d dreams, floor %lld/24, walls %lld/9\n", (long long)d.t, (long long)max_units, dreams, (long long)gi("ob_n"), (long long)gi("wall_n"));
+}
+#endif
 
 static void sec_wave3(const std::string& src) {
     HomeGate gate;
@@ -4194,6 +4342,9 @@ int main(int argc, char** argv) {
     int64_t full_avg = 0, full_peak = 0;
     sec_wave4_furniture(live_home, &full_avg, &full_peak);
     sec_dream_rotation(live_home);
+#ifndef __EMSCRIPTEN__
+    sec_wave4_life(live_home);
+#endif
     sec_light(live_ember, live_hello, live_home, dg, home);
     sec_music(live_ember, live_home);
     sec_compiled_size(live_ember);
