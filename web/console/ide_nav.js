@@ -158,8 +158,16 @@
     return { start: b.le, end: b.le, text: '\n' + block, selStart: s + block.length + 1, selEnd: e + block.length + 1 };
   }
 
+  // the file named by the import on the line of off ('' when the line holds no import the bundler honours)
+  function importAt(text, off) {
+    if (!EP.CartBundle) return '';
+    var line = 1;
+    for (var i = text.indexOf('\n'); i >= 0 && i < off; i = text.indexOf('\n', i + 1)) line++;
+    var ref = EP.CartBundle.importRefs(text).filter(function (r) { return r.line === line; })[0];
+    return ref ? ref.name : '';
+  }
   EP.Nav = {
-    autoClose: autoClose, matchBracket: matchBracket, moveLines: moveLines, dupLines: dupLines, parseGoto: parseGoto,
+    importAt: importAt, autoClose: autoClose, matchBracket: matchBracket, moveLines: moveLines, dupLines: dupLines, parseGoto: parseGoto,
     offsetOfLine: offsetOfLine, pick: pick, MAX_BRACKETS: MAX_BRACKETS
   };
 
@@ -305,10 +313,9 @@
     }
     // F12 or Ctrl/Cmd+click on an import line opens the file it names
     function importTo(text, off) {
-      if (!opts.openFile || !EP.CartBundle) return false;
-      var line = lineNo(ext.lineStarts(), off), ref = EP.CartBundle.importRefs(text).filter(function (r) { return r.line === line; })[0];
-      if (!ref) return false;
-      jumpToFile(ref.name, 1, ref.name, off);
+      var name = opts.openFile ? EP.Nav.importAt(text, off) : '';
+      if (!name) return false;
+      jumpToFile(name, 1, name, off);
       return true;
     }
     // F12 on a keyword, type or annotation that nothing in the cart defines: the app opens the guide section it names (4.E.7, optional)

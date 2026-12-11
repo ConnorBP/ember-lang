@@ -134,6 +134,17 @@ section('the did-you-mean hint reads function names from every file', () => {
   eq(Sym.otherNames('fn'), ['start']);
   eq(Sym.namesOf(Sym.indexFor(UTIL).all, 'fn'), ['start', 'helper']);
 });
+section('an import line names the file F12 and Ctrl+click open', () => {
+  const t = '// import "no.ember";\nimport "util.ember";\nimport "a-b_1.ember";\n  import  "x.ember" ;\nfn f() { let s = "import \\"y.ember\\";"; }\n/* \nimport "z.ember";\n*/\n';
+  const at = (needle) => t.indexOf(needle);
+  eq(Nav.importAt(t, at('import "util')), 'util.ember');
+  eq(Nav.importAt(t, at('util.ember') + 3), 'util.ember');
+  eq(Nav.importAt(t, at('a-b_1')), 'a-b_1.ember');
+  eq(Nav.importAt(t, at('x.ember')), 'x.ember', 'spaces around the name');
+  eq(Nav.importAt(t, at('no.ember')), '', 'a commented import is no import');
+  eq(Nav.importAt(t, at('fn f')), '');
+  eq(Nav.importAt(t, at('z.ember')), '', 'inside a block comment');
+});
 section('the index of four files with 4,000 lines in all stays within 5 ms', () => {
   const files = {};
   const body = (k) => { let t = ''; for (let i = 0; i < 112; i++) t += '// doc ' + i + '\nfn f' + k + '_' + i + '(a: i64, b: i64) -> i64 {\n    let s: i64 = a + b;\n    return s * ' + i + ';\n}\nconst C' + k + '_' + i + ': i64 = ' + i + ';\nglobal g' + k + '_' + i + ': i64 = 0;\nstruct S' + k + '_' + i + ' { x: i64, y: i64 }\n\n'; return t; };
