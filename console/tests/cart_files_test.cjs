@@ -147,7 +147,7 @@ async function moduleSections(modPath) {
     const rc = M._ec_load(bytes.length, flags);
     return { rc, diag: diagNow() };
   };
-  for (const id of ['hello', 'last_ember', 'homefire']) {
+  for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) {
     await asection(id + ': ec_load receives exactly the cart source' + tag, () => {
       const file = fs.readFileSync(path.join(CARTS, id + '.ember'));
       let src = null;

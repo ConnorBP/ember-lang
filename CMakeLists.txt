@@ -2356,7 +2356,8 @@ if(EMBER_WASM_INTERP OR APPLE)
     set(EMBER_CONSOLE_CARTS
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/last_ember.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/hello.ember
-        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/homefire.ember)
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/homefire.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/warmlings.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
     add_custom_command(OUTPUT ${EMBER_CONSOLE_CARTS_CPP}
@@ -2410,6 +2411,16 @@ if(EMBER_WASM_INTERP OR APPLE)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/console_abi_test.cjs
                         $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(console_abi PROPERTIES TIMEOUT 300)
+            # on wasm2js the whole test takes about 19 minutes, so it checks only the frame hashes there
+            set(EC_WARMLINGS_ARGS "")
+            if(EMBER_CONSOLE_WASM2JS)
+                set(EC_WARMLINGS_ARGS --hashes)
+            endif()
+            add_test(NAME console_warmlings
+                COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/warmlings_test.cjs
+                        $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR} ${EC_WARMLINGS_ARGS})
+            set_tests_properties(console_warmlings PROPERTIES TIMEOUT 600)
         endif()
     endif()
 endif() # EMBER_WASM_INTERP OR APPLE (Ember Pocket console)

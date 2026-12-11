@@ -30,7 +30,7 @@ Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)`
 
 ## Carts and saves
 
-The page ships three carts: LAST EMBER, the HOMEFIRE life-sim and a small hello cart. Each cart has 64 save slots
+The page ships four carts: LAST EMBER, the HOMEFIRE life-sim, the WARMLINGS swap-and-merge puzzle and a small hello cart. Each cart has 64 save slots
 (int32, `save(slot, v)` / `load(slot)`), stored per cart in localStorage under `ember-pocket:v1:saves:<cart>`.
 A module built before the 64-slot change (no `ec_save_count` export) keeps 8 slots; the page then writes only those
 and never shrinks a longer stored array.
@@ -62,7 +62,7 @@ and paste the result into **Import pasted text** at the new address. Do not pres
 address first: if it cannot read the save, A on the title starts a new home and overwrites it.
 
 ```
-copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
+copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire', 'warmlings'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
 ```
 
 ## Rebuild the modules

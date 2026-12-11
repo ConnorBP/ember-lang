@@ -92,7 +92,7 @@ function bareCart(src) {
   return src.replace(/\btune_[a-z][a-z0-9_]*\(\);[ \t]*/g, '').replace(/\bmusic_(?:stop|pause|volume|duck)\((?:[^()]|\([^()]*\))*\);[ \t]*/g, '');
 }
 async function seedBareDrafts(ev) {
-  for (const id of ['last_ember', 'homefire']) {
+  for (const id of ['last_ember', 'homefire', 'warmlings']) {
     const src = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8');
     if (src.includes('// @tune ')) await ev(`localStorage.setItem('ember-pocket:v1:draft:${id}', ${JSON.stringify(bareCart(src))})`);
   }
@@ -741,7 +741,7 @@ async function runModule(tag, hash, first, q) {
 // EMBER's in-game pause does what the user picked (U3: music_pause(1) on pause, music_pause(0) on resume, so no music records between two
 // START presses). The first music records after a cart switch back equal those of the first boot (the game starts its own tune again).
 // A music record is a record at or above ec_audio_music() in the window the page drains; the recorder below logs that split per drain.
-const GAME_LIST = [['last_ember', 'LAST EMBER'], ['homefire', 'HOMEFIRE']].filter(([id]) => fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8').includes('// @tune '));
+const GAME_LIST = [['last_ember', 'LAST EMBER'], ['homefire', 'HOMEFIRE'], ['warmlings', 'WARMLINGS']].filter(([id]) => fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8').includes('// @tune '));
 async function runGames(tag, hash) {
   const g = await launch(path.join(OUT, '.profile'), DBG);
   const T = (x) => tag + ': ' + x;

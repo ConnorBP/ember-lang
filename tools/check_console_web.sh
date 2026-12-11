@@ -88,6 +88,16 @@ t_cb=$SECONDS
 node "$ROOT/console/tests/cart_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_bundle.log" 2>&1 || { tail -40 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test failed"; rc=1; }
 grep -q '^cart_bundle_test: PASS$' "$LOGDIR/cart_bundle.log" || { tail -20 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test printed no PASS line"; rc=1; }
 echo "== cart_bundle_test: $((SECONDS - t_cb)) s (time is information only)"
+# warmlings_test --hashes: the WARMLINGS cart played by a bot on both modules, the frame hashes compared; the whole test
+# runs as ctest console_warmlings on the wasm build (the whole test takes about 19 minutes on wasm2js under node 20);
+# plan_CART3_WARMLINGS 6.2
+t_wl=$SECONDS
+for m in ember_console ember_console_js; do
+  node "$ROOT/console/tests/warmlings_test.cjs" "$ROOT/web/console/$m.js" "$ROOT" --hashes > "$LOGDIR/warmlings_$m.log" 2>&1 || { tail -40 "$LOGDIR/warmlings_$m.log"; echo "::error::warmlings_test --hashes failed on $m.js"; rc=1; }
+  grep -q '^warmlings_test: PASS$' "$LOGDIR/warmlings_$m.log" || { tail -20 "$LOGDIR/warmlings_$m.log"; echo "::error::warmlings_test printed no PASS line on $m.js"; rc=1; }
+done
+[ "$(grep '^ok frame hashes' "$LOGDIR/warmlings_ember_console.log")" = "$(grep '^ok frame hashes' "$LOGDIR/warmlings_ember_console_js.log")" ] || { echo "::error::warmlings_test: the frame hashes of the two modules differ"; rc=1; }
+echo "== warmlings_test: $((SECONDS - t_wl)) s (time is information only)"
 # cart_files_test: the project seam in front of ec_load (one file for now): a line map per load result, the live map, byte-identical input
 t_cf=$SECONDS
 node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { tail -40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; rc=1; }

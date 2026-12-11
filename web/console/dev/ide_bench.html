@@ -18,7 +18,7 @@
 <!--
   Editor bench for spec 2.14 (dev only, never deployed). Serve web/console (python3 -m http.server 8765 -d web/console) and
   open /dev/ide_bench.html in Chromium at desktop width, then again at 375 px wide.
-    ?cart=last_ember | homefire | hello   which embedded cart to load (default last_ember)
+    ?cart=last_ember | homefire | hello | warmlings   which embedded cart to load (default last_ember)
     ?big=1       the HOMEFIRE stand-in: LAST EMBER five times with each copy's names suffixed _2 .. _5 (about 4,020 lines);
                  it is also used automatically when ?cart=homefire is shorter than 3,000 lines (2.14)
     ?mock=1      use dev/mock_console.js instead of the real module
@@ -38,7 +38,7 @@
 <div id="bar">
   <button id="run" type="button">Run S1-S5</button>
   <button id="runS1" type="button">S1 only</button>
-  <label>cart <select id="cartSel"><option>last_ember</option><option>homefire</option><option>hello</option></select></label>
+  <label>cart <select id="cartSel"><option>last_ember</option><option>homefire</option><option>hello</option><option>warmlings</option></select></label>
   <label><input type="checkbox" id="bigBox"> stand-in (?big=1)</label>
   <span id="info"></span>
 </div>

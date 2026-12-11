@@ -132,7 +132,8 @@ async function bench(modulePath) {
   say(label + ' case a (music once) mean over the presets ' + aMean.toFixed(4) + ' ms per tick, worst preset ' + aMax.toFixed(4) + '; over the floor ' + (aMean - c.mean).toFixed(4));
   say(label + ' case b (music every tick) mean over the presets ' + bMean.toFixed(4) + ' ms per tick, worst preset ' + bMax.toFixed(4) + '; over the floor ' + (bMean - c.mean).toFixed(4));
   say(label + ' pin: case a limit ' + upCeil(2 * aMean).toFixed(3) + ' ms, case b limit ' + upCeil(2 * bMean).toFixed(3) + ' ms (2x this run, rounded up to 0.001)');
-  // d: each game with its music (its own, or Hearth inserted) against the muted copy (interleaved)
+  // d: each game with its music (its own, or Hearth inserted) against the muted copy (interleaved); the two games the pins of
+  // plan_MUSIC_KIT were measured on, WARMLINGS carries its own music and has no pin there
   const hearth = tuneText('preset_1');
   const games = [['last_ember', 0, stdScript(), 3600], ['homefire', 2, homeScript(), 1300]];
   const deltas = {};

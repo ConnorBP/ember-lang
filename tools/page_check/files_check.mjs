@@ -6,7 +6,7 @@
 // Both modules run (the wasm EH one, then wasm2js under #js; ONLYEH=1 for the first only). Sections: strip (one file looks as before), make (a second file, imported), break (error badge on the
 // tab, status counts, the Log link and the jump), trap (a trap never switches tabs; its link opens the file), rename (the import
 // offer, the undo history follows), reload (tabs, active tab, caret), delete (with a confirm), revert (file and cart, the kept
-// project is offered back), stuck (a hung two-file project is set aside and restored), older-stuck (an older two-file stuck draft a newer hang sets aside: held on Restore, its hung tag kept through Revert cart, an edit of it compiles it and the stuck copy stays), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), full restore (a stuck restore whose backup does not fit changes nothing), crlf (a saved draft with CR reaches the compiler as stored), shipped (hello, last_ember, homefire: one tab, no file keys), shots (1280x900 and 980x800).
+// project is offered back), stuck (a hung two-file project is set aside and restored), older-stuck (an older two-file stuck draft a newer hang sets aside: held on Restore, its hung tag kept through Revert cart, an edit of it compiles it and the stuck copy stays), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), full restore (a stuck restore whose backup does not fit changes nothing), crlf (a saved draft with CR reaches the compiler as stored), shipped (hello, last_ember, homefire, warmlings: one tab, no file keys), shots (1280x900 and 980x800).
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -464,11 +464,11 @@ async function runModule(tag, hash) {
     // what ec_load receives on a cold load, on Reset and on a hot swap: the cart's own bytes, as before the files were added
     const fnv1a = (b) => { let h = 0x811c9dc5; for (const c of b) h = Math.imul(h ^ c, 0x01000193) >>> 0; return h; };
     const PIN = {};
-    for (const id of ['hello', 'last_ember', 'homefire']) { const b = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember')); PIN[id] = [b.length, fnv1a(b)]; }
+    for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) { const b = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember')); PIN[id] = [b.length, fnv1a(b)]; }
     await ev(`(function () { const M = EP.App.M; window.__loads = []; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
       M._ec_src_buffer = function (n) { p = sb(n); return p; };
       M._ec_load = function (n, f) { window.__loads.push([n, EP.App.fnv1a(M.HEAPU8.subarray(p, p + n))]); return ld(n, f); }; })()`);
-    for (const id of ['hello', 'last_ember', 'homefire']) {
+    for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) {
       await ev('window.__loads = []');
       await pickCart(id);
       const cold = await evj('window.__loads');
