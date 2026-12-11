@@ -56,7 +56,7 @@ struct Module {
     bool entry_returns_value = false;
     Loc entry_loc{0, 0};
     int64_t code_ops = 0;       // instructions plus one terminator per block
-    int64_t literal_bytes = 0;  // string literal bytes the lowered functions keep
+    int64_t literal_bytes = 0;
 };
 
 // ------------------------------------------------------------------ diagnostics (2.14)
