@@ -2125,8 +2125,8 @@ place (a native's parameters filled with simple values of their types) is compil
 the running game is never replaced; if that adds an error the cart did not already have, nothing is inserted and the message
 says it does not fit at the caret and where it would (a statement inside a function body, a declaration at the top level).
 If the second instance cannot be made the placement rules above decide alone. Insert refuses, with the code unchanged: a
-statement with no function to hold it, a caret in a struct or enum body, in a `switch` body or in a `match` body (an arm's
-own block is fine), a declaration inside a function, and a declaration of a name the cart has. A declaration goes outside every function,
+statement with no function to hold it, a caret in a struct or enum body, in a `switch` body or in a `match` body (inside
+an arm block that spans lines it is fine; an arm written on one line is refused), a declaration inside a function, and a declaration of a name the cart has. A declaration goes outside every function,
 below the caret's line, or above the whole group when the caret is on a function header, a bare annotation or a comment
 that belongs to the declaration below it; one whose name the cart already declares is refused with the line. The result shows
 in the Docs, as a message with Undo and Show in code; Undo takes back the insert only while the text is as the insert left it,
