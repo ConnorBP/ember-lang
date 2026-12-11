@@ -6,7 +6,10 @@
 //      the inputs a bot gave the old cart, replayed on the new one, give the same screen and state on every tick
 //   2. every pattern of every tier is cleared with no hit by a solver that sees only what is on screen
 //   3. the solver reaches 100,000 points with no hit and no model mismatch, also with a 200 ms reaction time
-//   4. a bot that cruises on fixed distances after 20,000 dies early (gated: before 40,000 and 77,000)
+//   4. bots that cruise on fixed distances after 20,000, on the storm cart and on the cart before it. Gated: the
+//      habit N2 does not pass 77,000. That gate does not tell the storm cart from the old one (the old cart's N2
+//      dies earlier); it guards against a late game that anyone can coast through. The other rows only inform.
+//      N1 dies about 2,000 points after 20,000 with a speed change alone, so it says nothing about the new hazards.
 // The model (last_ember_bots/model.cjs) is checked against the real cart on every tick of every run.
 // The default run takes about a minute; LAST_EMBER_FULL=1 plays more seeds and both reaction times everywhere.
 const fs = require('fs');
@@ -22,7 +25,13 @@ const newCart = fs.readFileSync(path.join(root, 'console/carts/last_ember.ember'
 const oldCart = fs.readFileSync(path.join(__dirname, 'fixtures/last_ember_before_storm.ember'), 'utf8');
 
 const STORM_SCORE = 20000;
-const NAIVE_HABITS = { N1: { jumpAt: 10, hold: 9, duckAt: 30 }, N2: { jumpAt: 18, hold: 9, duckAt: 30 } };
+const NAIVE_HABITS = {
+  N1: { jumpAt: 10, hold: 9, duckAt: 30 },
+  N2: { jumpAt: 18, hold: 9, duckAt: 30 },
+  N2_scaled: { jumpAt: 18, hold: 9, duckAt: 30, scaleBySpeed: true },
+};
+const GATED_HABIT = 'N2';
+const GATED_LIMIT = 77000;
 const FULL = process.env.LAST_EMBER_FULL === '1';
 const failures = [];
 const check = (ok, what) => { if (!ok) { failures.push(what); console.log('  FAIL ' + what); } };
@@ -100,22 +109,28 @@ function patch(src, from, to) {
   }
   lap('solver');
 
-  console.log('4. cruising on habit after 20,000 points: the storm ends it (before the cart, N1 reached 22,800 to 90,400)');
-  const limit = { N1: 40000, N2: 77000 };
-  const scores = { N1: [], N2: [] };
-  for (const seed of FULL ? [11, 12, 13, 14, 15, 16, 17, 18] : [11, 12, 13]) {
-    const snap = R.leadSnapshot(C, newCart, seed, { ext });
-    for (const [name, habit] of Object.entries(NAIVE_HABITS)) {
-      const nv = B.makeNaive(habit);
-      const r = R.fromSnapshot(C, snap, (x) => nv.act(x, ext), { ext }, 100000, name);
-      check(r.modelErrors === 0, `${name} seed ${seed}: model errors ${r.modelErrors}`);
-      scores[name].push(r.score);
+  console.log('4. cruising on habit after 20,000 points (gated: N2 stays under 77,000; the rest is information)');
+  const seeds = FULL ? [11, 12, 13, 14, 15, 16, 17, 18] : [11, 12, 13];
+  const cruise = (cart, cartExt) => {
+    const scores = {};
+    for (const name of Object.keys(NAIVE_HABITS)) scores[name] = [];
+    for (const seed of seeds) {
+      const snap = R.leadSnapshot(C, cart, seed, { ext: cartExt });
+      for (const [name, habit] of Object.entries(NAIVE_HABITS)) {
+        const nv = B.makeNaive(habit);
+        const r = R.fromSnapshot(C, snap, (x) => nv.act(x, cartExt), { ext: cartExt }, 100000, name);
+        check(r.modelErrors === 0, `${name} seed ${seed}: model errors ${r.modelErrors}`);
+        scores[name].push(r.score);
+      }
     }
+    return scores;
+  };
+  const stormScores = cruise(newCart, ext);
+  const beforeScores = cruise(oldCart, null);
+  for (const name of Object.keys(NAIVE_HABITS)) {
+    console.log(`  ${name}: storm cart died at ${stormScores[name].join(', ')}; before the storm ${beforeScores[name].join(', ')}`);
   }
-  for (const [name, habit] of Object.entries(NAIVE_HABITS)) {
-    console.log(`  ${name} (jump ${habit.jumpAt} px out, hold ${habit.hold}): died at ${scores[name].join(', ')}`);
-    check(Math.max(...scores[name]) < limit[name], `${name} cruises past ${limit[name]}: best ${Math.max(...scores[name])}`);
-  }
+  check(Math.max(...stormScores[GATED_HABIT]) < GATED_LIMIT, `${GATED_HABIT} cruises past ${GATED_LIMIT}: best ${Math.max(...stormScores[GATED_HABIT])}`);
   lap('cruise');
 
   if (failures.length) { console.log(`last_ember_storm_test: FAIL (${failures.length})`); process.exit(1); }
