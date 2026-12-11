@@ -435,7 +435,8 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   cast that does not fit, a non-constant ternary condition, an aggregate or
   opaque-handle const initialized by naming another value, or any other
   non-constant initializer is a sema error (a top-level `string` const takes a
-  string literal; one inside a struct or array const is rejected). A plain `global` that cannot fold still starts at zero.
+  string literal; a non-empty one inside a struct or array const is
+  rejected). A plain `global` that cannot fold still starts at zero.
 
 **`constexpr fn` — compile-time function evaluation (shipped 2026-07-11).**
 A function declared `constexpr fn name(...) -> i64 { ... }` **can** be
