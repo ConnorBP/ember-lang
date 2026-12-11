@@ -1,0 +1,6 @@
+// expect: 17
+struct P { x: i64; y: i64; }
+const A: i64 = 3;
+const Q: P = P { x: A + 1, y: A * 4 };
+const ROW: i64[3] = [A, A + A, 5];
+fn main() -> i64 { return Q.x + Q.y + ROW[1] - 5; }
