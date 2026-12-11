@@ -1,5 +1,5 @@
 /* EP.Sym (pure, no DOM): a symbol index of one cart source plus call-context, locals and definition lookup
- * (spec 2.13.2, 4.E.6, 4.E.7). The index is rebuilt on demand from the text (<= 5 ms at 4,000 lines, summed over the files).
+ * (spec 2.13.2, 4.E.6, 4.E.7). The index is rebuilt on demand from the text (about 2 to 6 ms at 4,000 lines, summed over the files; plan 4.B.16).
  * A cart of several files: setCartSource(fn) tells it the files (fn() -> { active, files: [{ path, text }] }, the active
  * file's text is the one indexFor() is given). The index of the active text then also carries
  *   all     the symbols of every file in cart order, each with its path (offsets and lines are in its own file)

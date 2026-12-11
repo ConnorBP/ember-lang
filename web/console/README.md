@@ -44,18 +44,19 @@ The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `
 
 **Share** (beside Copy; on a phone in More > Cart actions) opens a menu: a link to the cart, an embed code, two downloads, and a "This browser" row.
 - **Link.** The whole cart is in the `#` fragment, which a browser never sends to a server; nothing is uploaded. Up to 2,000 characters fits anywhere,
-  up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link and Copy embed code are disabled and the files lead. A shipped cart you
-  have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links open on every browser the page runs on, Safari 16.2 included
-  (the page has its own decompressor); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
-- **Opening a link** shows a read-only preview with a banner: nothing is kept in this browser until **Save as my cart**, which asks for a name, never
-  overwrites a cart of yours without a Replace or copy choice, and keeps the project it replaces. **Close preview** leaves it. A link that hung the console
+  up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and the files lead. A shipped cart you
+  have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links are meant to open on every browser the page runs on, Safari 16.2 included
+  (the page has its own decompressor; checked in Chromium without `DecompressionStream`, not yet on a real Safari 16.2); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
+- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my cart**, which asks for a name, never
+  overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close preview** leaves it. A link that hung the console
   last time waits for "Run it anyway".
 - **Embed code** is an iframe for your own page (Game or Game and code, Sound on, Open link); the title is escaped for an attribute.
 - **Files.** Download .ember (one source; a file nothing imports is left out), Download project (`.cart.json`, every file, tabs and name), and Send the file
   where the browser offers a share sheet for files.
 - **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
-  Import file or Paste (a link, a project file or source; Replace or Import as a copy when the name is taken), Rename and Delete (the last deleted cart
-  can be put back from the Log). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
+  Import file or Paste (a link, a project file or source; a copy or Replace when the name is taken), Rename and Delete (the last deleted cart
+  can be put back from the Log or the status line). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
+- Share adds a button to the toolbar: at widths of about 660 to 710 and 1190 to 1240 (at 900 high) the toolbar takes one more row (plan 4.B.17).
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
   and `tools/page_check/share_check.mjs`. The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy cart is the text route there.
 
