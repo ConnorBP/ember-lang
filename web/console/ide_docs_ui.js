@@ -193,16 +193,18 @@
     }
     return b.end;
   }
-  function statementStart(masked, at) {   // the first line of the statement that holds `at`: the line where no call or bracket is still open
+  function statementStart(masked, at) {   // the first line of the statement that holds `at`: no call or bracket still open, no operator left hanging above
     var b = lineBounds(masked, at);
     while (b.start > 0) {
-      var open = 0;
-      for (var i = 0; i < b.start; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
-      if (open <= 0) break;
-      b = lineBounds(masked, b.start - 1);
+      var open = 0, i;
+      for (i = 0; i < b.start; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
+      var above = open > 0 ? lineBounds(masked, b.start - 1) : codeLineAbove(masked, b);
+      if (!above || (open <= 0 && !HANGING_END.test(masked.slice(above.start, above.end)) && !LEADING_OPERATOR.test(masked.slice(b.start, b.end)))) break;
+      b = above;
     }
     return b;
   }
+  var HANGING_END = /[-+*\/%&|=.]\s*$/, LEADING_OPERATOR = /^\s*(?:\|\||&&|\?|:|\.)/;
   var LEAD_LINE = /^\s*(?:\/\/|@\w+(?:\([^)]*\))?\s*$)/, DECLARATION_LINE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)?(?:fn|struct|enum|global|const|constexpr|static_assert|namespace|priv)\b/;
   function lineAbove(code, b) { return b.start > 0 ? lineBounds(code, b.start - 1) : null; }
   function leadStart(code, b) {            // where the comment and annotation lines directly above line b begin (b itself when none)
