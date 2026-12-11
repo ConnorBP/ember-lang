@@ -1612,6 +1612,22 @@ static void sec_math() {
     check(gi("acc") != -123456789 && gi("acc") > 0, "the accumulated result is positive (got " + std::to_string(gi("acc")) + ")");
 }
 
+static void sec_consts() {
+    section(43, "consts built from consts");
+    cold_start_defaults();
+    const int rc = load(fixture("const_from_const.ember"), 1);
+    check(rc == 0, "const_from_const loads (rc " + std::to_string(rc) + ")");
+    check(diag().empty(), "const_from_const has zero diagnostics");
+    check(ec_tick(0) == 0, "const_from_const ticks");
+    const std::pair<const char*, int64_t> expected[] = {{"A", 3}, {"B", 4}, {"C", 12}, {"B5", 3}, {"B6", 12}, {"B7", 8}, {"BUTTON_X", 30}, {"seen", 30}};
+    for (const auto& e : expected)
+        check(gi(e.first) == e.second, std::string("const ") + e.first + " == " + std::to_string(e.second) + " (got " + std::to_string(gi(e.first)) + ")");
+    cold_start_defaults();
+    check(load("const A: i64 = B;\nconst B: i64 = A;\n@on_tick\nfn tick() { }\n", 1) == -1, "a const cycle fails to load");
+    const auto d = diag();
+    check(!d.empty() && contains(d[0].msg.c_str(), "depends on itself") && d[0].line == 1, "the cycle error names the const and its line");
+}
+
 static void sec_abi() {
     section(17, "ABI bounds");
     check(ec_abi_version() == 1 && ec_width() == 160 && ec_height() == 144, "version 1, 160 x 144");
@@ -4952,6 +4968,7 @@ int main(int argc, char** argv) {
     sec_lambda();
     sec_math();
     sec_abi();
+    sec_consts();
     HomeRun home;
     sec_home(live_home, &home);
     sec_home_report(home);
