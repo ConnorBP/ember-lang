@@ -5265,7 +5265,7 @@ fn dream_card_out() {
   color(dr_t > 30 ? FROST : STEEL); cursor(34, 83); text("A: SLEEP TILL MORNING");
 }
 
-// Dream game 3, the pillow pile. A drops the sliding pillow on the pile Wick sleeps on: within 2 px of the top one it
+// Dream game 3, the pillow pile. A drops the sliding pillow on the pile Wick sleeps on: within 3 px of the top one it
 // snuggles in (3 points), within 11 px it stays (1), else it tumbles off. st_x[n % 8] is pillow n's centre.
 fn pp_top() -> i64 { return dr_sheep == 0 ? 80 : st_x[(dr_sheep - 1) % 8]; }
 fn pp_yt() -> i64 { return 124 - 7 * min_i64(dr_sheep, 8); }
@@ -5283,16 +5283,17 @@ fn pp_play() {
   let t: i64 = pp_top();
   let a: i64 = abs_i64(dr_x / 16 - t);
   if (a > 11) {
+    dr_x = clamp_i64(dr_x + (dr_x / 16 > t ? 24 : -24), 224, 2336);
     if (30 + dr_hop * dr_hop / 8 < 117) { return; }
     dr_hop = 0; sp_d = 0; dr_stun = 24; voice(4, 5); tone(220, 110, 150);
     return;
   }
   dr_hop = 0; sp_d = 0;
-  st_x[dr_sheep % 8] = a < 3 ? t : dr_x / 16;
+  st_x[dr_sheep % 8] = a < 4 ? t : dr_x / 16;
   dr_sheep += 1;
-  dr_pts += a < 3 ? 3 : 1;
-  voice(2, 5); tone(a < 3 ? 1047 : 523, 784, 60);
-  if (a < 3) { fx_x = t; fx_y = pp_yt() + 3; fx_t = 8; }
+  dr_pts += a < 4 ? 3 : 1;
+  voice(2, 5); tone(a < 4 ? 1047 : 523, 784, 60);
+  if (a < 4) { fx_x = t; fx_y = pp_yt() + 3; fx_t = 8; }
 }
 
 fn pp_pillow(x: i64, y: i64, n: i64) {
@@ -5306,12 +5307,14 @@ fn pp_pillow(x: i64, y: i64, n: i64) {
 fn pp_draw() {
   let yt: i64 = pp_yt();
   let t: i64 = pp_top();
+  let x: i64 = dr_x / 16;
+  let py: i64 = 30 + dr_hop * dr_hop / 8;
+  if (py > yt - 7) { pp_pillow(x, py, dr_sheep); }
   for (let mut j: i64 = 0; j < min_i64(dr_sheep, 8); j += 1) { pp_pillow(st_x[(dr_sheep - 1 - j) % 8], yt + 7 * j, dr_sheep - 1 - j); }
   spr(S_WICK_SLEEP, t - 5, yt - 5, 0);
   spr(S_I_ZZZ, t + 4, yt - 12 - (g_tick / 20) % 3, 0);
-  let x: i64 = dr_x / 16;
   if (dr_hop + dr_stun == 0) { color(SLATE); rect(x - 10, yt - 7, 21, 1); }
-  pp_pillow(x, 30 + dr_hop * dr_hop / 8, dr_sheep);
+  if (py <= yt - 7) { pp_pillow(x, py, dr_sheep); }
 }
 
 // Dream game 2, fireflies. The d-pad flies Wick and A swings his jar: every lit firefly near it is 1 point, and every
@@ -5374,11 +5377,12 @@ fn cs_play() {
   }
   if (b < 0 || !btnp(BTN_A)) { return; }
   let d: i64 = 70 - st_x[b] / 16;
+  if (d > 24) { return; }
   if (d > 12) { cs_trip(b, 40); return; }
   let m: i64 = st_k[b] / 4 + 1;
   st_k[b] += 1; st_y[b] = 0; dr_sheep += 1;
   voice(1, 4); tone(392, 784, 60);
-  if (d < 3 || d > 7) { dr_pts += m; return; }
+  if (d < 2 || d > 8) { dr_pts += m; return; }
   dr_pts += 3 * m; fx_x = 84; fx_y = 104; fx_t = 8;
   voice(2, 6); tone(1568, 2093, 40);
 }
