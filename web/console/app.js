@@ -7,6 +7,7 @@
   const HASH = location.hash;                    // debug switches are read once, at boot
   const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing), ?mfirst=1 (music gives up voices first)
   const EVEN = QS.get('even') === '1', MFIRST = QS.get('mfirst') === '1';
+  const EMBED = EP.Embed ? EP.Embed.parse(location.search) : null;   // ?embed=1: framed in another site (embed.js); nothing is read or kept in browser storage
   const MID = '\u00b7';
   const $ = function (id) { return document.getElementById(id); };
   const TICK_MS = 1000 / 60;
@@ -16,7 +17,7 @@
   const memOnly = new Set();             // keys whose last localStorage write failed: memory is the newest copy
   const store = {
     ls: function () {
-      if (HASH === '#nostore') return null;
+      if (HASH === '#nostore' || EMBED) return null;
       try { return window.localStorage; } catch (e) { return null; }
     },
     get: function (k) {
@@ -127,7 +128,7 @@
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
-    musicPanel: $('musicPanel'), musicBody: $('musicBody')
+    musicPanel: $('musicPanel'), musicBody: $('musicBody'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
   };
 
   // ---- app state ----------------------------------------------------------------------------------------
@@ -1874,9 +1875,10 @@
     if (!el.screenPop.hidden && !ev.target.closest('.tb-screen')) closeScreenPop(false);
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
-  el.sound.addEventListener('click', function () {
+  el.sound.addEventListener('click', function (ev) {
     if (audioWake.soundClick()) { prefs.muted = !prefs.muted; applySoundButton(); savePrefs(); }
     audioWake.note();
+    handBack(ev);
   });
   el.musicBtn.addEventListener('click', function () {
     prefs.music = !prefs.music; applyMusicButton(); savePrefs();
@@ -2161,7 +2163,51 @@
   }
 
   // ---- layout helpers ------------------------------------------------------------------------------------------------
+  function embedFrame() {
+    let framed = true;
+    try { framed = window.top !== window; } catch (e) { /* a cross-origin parent: framed */ }
+    return !framed && EMBED.frame ? EMBED.frame : { w: window.innerWidth, h: window.innerHeight };
+  }
+  function layoutEmbed() {
+    const f = embedFrame(), p = EP.Embed.plan(EMBED.view, f.w, f.h, window.devicePixelRatio || 1), root = document.documentElement;
+    root.classList.remove('embed-game', 'embed-side', 'embed-stack');
+    root.classList.add('embed-' + p.layout);
+    root.classList.toggle('embed-tiny', p.tiny);
+    root.classList.toggle('embed-compact', p.compact);
+    root.style.setProperty('--ew', f.w + 'px');
+    root.style.setProperty('--eh', f.h + 'px');
+    el.shell.style.setProperty('--sw', p.screenW + 'px');
+  }
+  function startEmbed() {
+    document.documentElement.classList.add('embed');
+    prefs.muted = EMBED.muted;
+    if (EMBED.view === 'game') el.well.appendChild(el.sound);
+    el.well.addEventListener('pointerdown', function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } });
+    el.embedNote.addEventListener('click', function () { el.embedNote.hidden = true; });
+    document.documentElement.classList.toggle('embed-nolink', !EMBED.link);
+    el.embedOpen.className = 'embed-open'; el.embedOpen.target = '_blank'; el.embedOpen.rel = 'noopener';
+    el.embedOpen.textContent = 'Open in Ember Pocket';
+    (EMBED.view === 'game' ? el.well : el.statusbar).appendChild(el.embedOpen);
+    layoutEmbed();
+  }
+  function pickCartFromQuery() {
+    const asked = QS.get('cart');
+    if (!asked || !EP.Embed) return;
+    const r = EP.Embed.resolveCart(asked, carts.map(function (c) { return c.id; }));
+    if (r.found) prefs.cart = r.id;
+  }
+  function pickEmbedCart() {
+    const r = EP.Embed.resolveCart(EMBED.cart, carts.map(function (c) { return c.id; }));
+    prefs.cart = r.id;
+    el.embedOpen.href = location.origin + location.pathname + '?cart=' + encodeURIComponent(r.id);
+    if (r.found) return;
+    const known = carts.map(function (c) { return c.id; }).join(', ');
+    el.embedNote.textContent = 'No cart named ' + EMBED.cart + ' here, showing ' + r.id + '.';
+    el.embedNote.hidden = false;
+    addLog('embed: no cart named ' + EMBED.cart + ' (carts: ' + known + '), showing ' + r.id, 'warn');
+  }
   function relayout() {
+    if (EMBED) layoutEmbed();
     const cs = getComputedStyle(el.well);
     const w = el.well.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const h = el.well.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
@@ -2173,7 +2219,7 @@
   async function boot() {
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
-    if (EP.Phone && EP.Phone.create) phone = EP.Phone.create({
+    if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
       jumpToFirstError: goToFirstError,
       onMode: function (on, host) {
         filesHost = on ? host : null;
@@ -2227,6 +2273,7 @@
     audioWake.start();
     installFilesUi();
     loadPrefs();
+    if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
     el.vol.value = String(Math.round(prefs.vol * 100));
     audio.setVolume(prefs.vol);
@@ -2274,6 +2321,7 @@
     const stuck = takeStuckDraft(function (id) { return carts.find(function (c) { return c.id === id; }) || null; });
     if (stuck && (stuck.moved || stuck.notDurable)) { prefs.cart = stuck.cart; savePrefs(); }
     if (stuck && stuck.notDurable) heldBack.add(stuck.cart);
+    if (EMBED) pickEmbedCart(); else pickCartFromQuery();
     el.cart.textContent = '';
     carts.forEach(function (c) {
       const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; el.cart.appendChild(o);
@@ -2292,7 +2340,7 @@
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
     last = performance.now(); acc = 0;
-    try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    if (!EMBED) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
 
   EP.App = {
