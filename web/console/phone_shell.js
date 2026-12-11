@@ -361,8 +361,9 @@
       opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log');
       opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music');
       grp = group(ui.ctl, 'Cart actions', 'two');
-      adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); adopt(revertRow, grp);
-      [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }].forEach(function (p) {
+      const shareRow = doc.querySelector('.tb-share');
+      adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); if (shareRow) adopt(shareRow, grp); adopt(revertRow, grp);
+      [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }, { row: shareRow, popId: 'sharePop' }].filter(function (p) { return p.row; }).forEach(function (p) {
         p.row.addEventListener('click', function () { if (!$(p.popId).hidden) $(p.popId).scrollIntoView({ block: 'nearest' }); });
       });
 

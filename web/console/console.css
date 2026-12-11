@@ -1117,3 +1117,43 @@ html.embed-shell .btn-a { top: calc(var(--u) * 8); }
 html.embed-shell .btn-b { top: calc(var(--u) * 17); }
 html.embed-shell .pill-start { left: calc(var(--u) * 38); top: calc(var(--u) * 12); }
 html.embed-shell .pill-select { left: calc(var(--u) * 33.5); top: calc(var(--u) * 26); }
+
+/* ---- sharing, import and export, My carts (share_ui.js, plan 4.B.17): the look lives only here, tokens only ---- */
+.tb-share { position: relative; }
+.share-pop { width: min(380px, 92vw); max-height: min(78vh, 640px); overflow: auto; overscroll-behavior: contain; }
+.share-sec { padding: 0 0 10px; margin: 0 0 10px; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
+.share-sec:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.share-pop h3, .ep-modal-card h3 { margin: 0 0 6px; font: 800 11px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.ep-modal-card h3 { font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--text); }
+.share-note { margin: 6px 0 0; font: 500 12.5px/1.4 var(--sans); color: var(--muted); }
+.share-pop .share-note { font-size: 12.5px; }
+.share-warn { color: var(--text); }
+.share-primary { background: var(--accent); color: var(--page); border-color: var(--accent); font-weight: 700; }
+.share-pop .tb-btn:disabled { opacity: .55; cursor: not-allowed; }
+.share-meter { height: 8px; margin-top: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
+.share-fill { display: block; height: 100%; background: var(--accent); }
+.share-fill.share-fits { background: var(--hl-type); }
+.share-fill.share-big { background: var(--ab); }
+.share-scale { display: flex; justify-content: space-between; margin-top: 3px; font: 600 10.5px var(--sans); color: var(--muted); }
+.share-opts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 6px 0; }
+.share-opts select { min-height: 32px; font: 600 13px var(--sans); }
+.share-opt { display: inline-flex; align-items: center; gap: 4px; font: 600 13px var(--sans); }
+.share-code { box-sizing: border-box; width: 100%; margin: 0 0 6px; padding: 6px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 6px; background: var(--ed-bg); color: var(--ed-text); font: 500 11.5px/1.35 var(--mono); resize: vertical; }
+.share-row { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; margin: 0 0 8px; }
+.share-row.share-inline { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+.share-line { font: 500 12px/1.35 var(--sans); color: var(--muted); }
+.preview-bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 6px 10px; margin: 0 0 6px; border: 1px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, var(--page)); color: var(--text); font: 500 13px/1.35 var(--sans); }
+.preview-bar[hidden] { display: none; }
+.pv-msg { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.ep-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(0,0,0,.5); }
+.ep-modal-card { box-sizing: border-box; width: min(420px, 100%); max-height: 92vh; overflow: auto; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--page); color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.ep-modal-text { margin: 0 0 10px; font: 500 14px/1.4 var(--sans); overflow-wrap: anywhere; }
+.ep-modal-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; font: 700 12px var(--sans); color: var(--muted); }
+.ep-modal-input { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--text) 30%, transparent); border-radius: 6px; background: var(--ed-bg); color: var(--ed-text); font: 500 14px var(--mono); }
+.ep-modal-choice { display: flex; align-items: center; gap: 6px; min-height: 32px; font: 600 13px var(--sans); }
+.ep-modal .pop-actions { flex-wrap: wrap; margin-top: 8px; }
+html.previewing .tb-revert, html.no-original .tb-revert { display: none; }
+html.previewing .ft-new, html.previewing .ft-act { display: none; }
+.ph-grp .tb-share { display: contents; }
+.ph-grp .tb-share > .tb-btn { flex-basis: calc(50% - 8px); }
+html.embed .tb-share, html.embed .preview-bar { display: none; }

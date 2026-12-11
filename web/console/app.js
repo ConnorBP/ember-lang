@@ -14,6 +14,9 @@
 
   // ---- storage (always through try/catch, with an in-memory fallback) --------------------------------
   const mem = new Map();
+  const PREVIEW_ID = '#link';            // the id of an open shared cart: its keys never reach localStorage
+  const previewMem = new Map();
+  const isPreviewKey = function (k) { const at = k.indexOf(':' + PREVIEW_ID); return at > 0 && /^:#link(:.*|\.[0-9]+)?$/.test(k.slice(at)); };
   const memOnly = new Set();             // keys whose last localStorage write failed: memory is the newest copy
   const store = {
     ls: function () {
@@ -21,6 +24,7 @@
       try { return window.localStorage; } catch (e) { return null; }
     },
     get: function (k) {
+      if (isPreviewKey(k)) return previewMem.has(k) ? previewMem.get(k) : null;
       // memory wins only for keys whose write failed; otherwise localStorage may hold a newer copy from another tab
       if (memOnly.has(k) && mem.has(k)) return mem.get(k);
       try { const l = store.ls(); if (l) { const v = l.getItem(k); if (v !== null) return v; } } catch (e) { memOnly.add(k); }
@@ -28,6 +32,7 @@
     },
     warned: false,
     set: function (k, v) {
+      if (isPreviewKey(k)) { previewMem.set(k, v); return; }
       mem.set(k, v);
       try { const l = store.ls(); if (l) l.setItem(k, v); memOnly.delete(k); if (!l) memOnly.add(k); }
       catch (e) {
@@ -40,12 +45,14 @@
     },
     durable: function (k) { return !store.ls() || !memOnly.has(k); },
     del: function (k) {
+      if (isPreviewKey(k)) { previewMem.delete(k); return; }
       mem.delete(k); memOnly.delete(k);
       try { const l = store.ls(); if (l) l.removeItem(k); } catch (e) { /* ignore */ }
     },
     keys: function (prefix) {
       const out = new Set();
       mem.forEach(function (v, k) { if (k.indexOf(prefix) === 0) out.add(k); });
+      previewMem.forEach(function (v, k) { if (k.indexOf(prefix) === 0) out.add(k); });
       try {
         const l = store.ls();
         if (l) for (let i = 0; i < l.length; i++) { const k = l.key(i); if (k && k.indexOf(prefix) === 0) out.add(k); }
@@ -75,7 +82,8 @@
   function markCompiling(cart, bytes) {
     store.set(K_COMPILING, JSON.stringify({ cart: cart, len: bytes.length, hash: fnv1a(bytes) }));
   }
-  function clearCompiling() { store.del(K_COMPILING); }
+  let heldLinkMarker = null;            // the marker of a shared link that hung the compiler, kept until the visitor chooses
+  function clearCompiling() { if (heldLinkMarker) store.set(K_COMPILING, heldLinkMarker); else store.del(K_COMPILING); }
   // pure part (unit-checkable): does this marker describe that draft text?
   function markerMatches(marker, draft) {
     if (!marker || typeof marker !== 'object' || typeof draft !== 'string') return false;
@@ -88,9 +96,11 @@
   function takeStuckDraft(cartOf) {
     const raw = store.get(K_COMPILING);
     if (raw === null) return null;
-    clearCompiling();                                 // removed either way
     let m = null;
-    try { m = JSON.parse(raw); } catch (e) { return null; }
+    try { m = JSON.parse(raw); } catch (e) { m = null; }
+    if (m && m.cart === PREVIEW_ID) return { link: true, marker: raw, mark: m };   // a shared link: boot decides, the marker stays
+    store.del(K_COMPILING);                           // removed either way
+    if (!m) return null;
     const c = m && typeof m.cart === 'string' ? cartOf(m.cart) : null;
     if (!c) return null;
     const moved = cartStore.moveToStuck(c.id, c.orig, function (text) { return markerMatches(m, text); });   // an older stuck draft is never overwritten without a notice
@@ -137,7 +147,11 @@
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
   let phone = null;
   const inApp = function () { return !!phone && phone.active(); };
-  let carts = [];                       // [{ id, title, orig }]
+  let carts = [];                       // [{ id, title, orig, user? }]: the module's carts, then the visitor's own (user: true, orig '')
+  let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
+  const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
+  const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
+  const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'last_ember';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
@@ -300,7 +314,7 @@
   if (!SAVES_UI) { if (sv.btn) sv.btn.hidden = true; if (sv.panel) sv.panel.hidden = true; }
   let savesReady = false, savesDead = false, savesTouched = false, savesAsk = null;   // savesAsk: { yes, back } while asking
 
-  function titleOf(id) { const c = carts.find(function (x) { return x.id === id; }); return c ? c.title : id; }
+  function titleOf(id) { const c = cartById(id); return c ? c.title : id; }
   function slotsOf(id) { return SF.clean(storedSaves(id)); }
   function say(t) { sv.msg.textContent = t; }
   function shown(b) { return !!b && !b.disabled && b.getClientRects().length > 0; }
@@ -729,7 +743,7 @@
 
   // ---- the files of the open cart ------------------------------------------------------------------------
   const bufKey = function (path) { return cartId + '\n' + path; };
-  function cartOrig() { const c = carts.find(function (x) { return x.id === cartId; }); return c ? c.orig : null; }
+  function cartOrig() { const c = cartById(cartId); return c ? c.orig : null; }
   function multi() { return session.order.length > 1; }
   function textOf(path) { return path === session.active && editor ? editor.getValue() : session.texts[path]; }
   function currentProject() {
@@ -768,7 +782,7 @@
     fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
     el.copyCart.hidden = !multi();
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
-    const orig = cartOrig();
+    const orig = hasOriginal(cartById(cartId)) ? cartOrig() : null;
     fileUi.render({
       files: session.order.map(function (p) {
         return { path: p, entry: p === session.entry, imported: reach.indexOf(p) >= 0, errors: errorRows(rowsFor(p)).length, trap: !!trapAt && trapAt.path === p,
@@ -886,12 +900,14 @@
     cartStore.addFile(cartId, path, text, manifestNow());
   }
   function createFile(name) {
+    if (lockedCart()) return;
     persistDraft();
     addFileTo(name, '// ' + name + '\n');
     switchTo(name);
     if (inApp()) phone.showCode();
   }
   function duplicateFile(path) {
+    if (lockedCart()) return;
     persistDraft();
     const text = textOf(path);
     addFileTo(freeName(path.replace(/\.ember$/, '') + '-copy'), text);
@@ -907,7 +923,7 @@
     else { persistView(); refreshFiles(); }
   }
   function removeFile(path) {
-    if (path === session.entry || session.order.indexOf(path) < 0) return;
+    if (lockedCart() || path === session.entry || session.order.indexOf(path) < 0) return;
     persistDraft();
     if (session.active === path) {
       const i = session.tabs.indexOf(path);
@@ -928,6 +944,7 @@
   }
   // Each importer changed is one undo step in its own file; the renamed file keeps its history.
   function renameFile(from, to, updateImports) {
+    if (lockedCart()) return;
     persistDraft();
     session.texts[session.active] = editor.getValue();
     if (!cartStore.stageFile(cartId, to, textOf(from))) {
@@ -995,8 +1012,8 @@
     refreshFiles();
   }
   function revertCart() {
-    const c = carts.find(function (x) { return x.id === cartId; });
-    if (!c) return;
+    const c = cartById(cartId);
+    if (!hasOriginal(c)) return;
     clearTimeout(compileTimer);
     persistDraft();
     const kept = cartStore.keepProject(cartId, currentProject().files, c.orig, holdsHungProject());
@@ -1206,12 +1223,16 @@
   const heldBack = new Set();           // carts whose stored project hung the compiler but could not be set aside: the original runs once
   // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
   function coldLoadCart(id) {
-    const c = carts.find(function (x) { return x.id === id; }) || carts[0];
+    if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
+    const c = cartById(id) || carts[0];
     clearTimeout(compileTimer);
     cartId = c.id;
     restoredPending = false;
     cartReady = true;
-    editor.setReadOnly(false);
+    editor.setReadOnly(!!c.preview && !EMBED);
+    document.documentElement.classList.toggle('previewing', lockedCart());
+    document.documentElement.classList.toggle('no-original', !hasOriginal(c));
+    refreshPreviewBar();
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
     safe(function () { writeSaves(cartId); });
     savesOnCartLoad();
@@ -1222,7 +1243,7 @@
     reportStored(stored);
     let r = ecLoad(heldBack.delete(c.id) ? EP.CartFiles.project(cartId, c.orig) : cartStore.projectOf(c.id, stored), 1);   // the text as stored, not as the editor normalised it
     if (!r) return;
-    if (r.rc === -1 && (multi() || session.texts[session.entry] !== c.orig)) {
+    if (r.rc === -1 && hasOriginal(c) && (multi() || session.texts[session.entry] !== c.orig)) {
       const bad = r;
       r = ecLoad(EP.CartFiles.project(cartId, c.orig), 1);
       if (!r) return;
@@ -1246,8 +1267,8 @@
   function isStuckText(id, t) { return typeof t === 'string' && (t === store.get(keyStuck(id)) || t === restoredStuck.get(id)); }
   // true when the text was kept, false when nothing needed keeping, null when storage did not take the copy (nothing was changed)
   function keepReplaced(id, cur, incoming) {
-    const c = carts.find(function (x) { return x.id === id; });
-    const known = function (s) { return s === incoming || (typeof s === 'string' && (s === store.get(keyStuck(id)) || s === discardedStuck.get(id))) || (c && s === c.orig); };   // recoverable elsewhere
+    const c = cartById(id);
+    const known = function (s) { return s === incoming || (typeof s === 'string' && (s === store.get(keyStuck(id)) || s === discardedStuck.get(id))) || (hasOriginal(c) && s === c.orig); };   // recoverable elsewhere
     if (!cur || known(cur)) return false;
     const old = store.get(keyPrev(id));
     // an older backup that is real user text is appended under the new one, so a second restore never overwrites it
@@ -1265,7 +1286,9 @@
     if (cartId === id) return;
     if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
     persistView();
-    el.cart.value = id; prefs.cart = id; savePrefs(); coldLoadCart(id);
+    el.cart.value = id;
+    if (id !== PREVIEW_ID) { prefs.cart = id; savePrefs(); }
+    coldLoadCart(id);
   }
   // puts stored text t in the editor for cart id (switching carts like the cart picker does); returns whether the text it
   // replaced was kept, or null when storage did not take that copy and nothing was restored. Stuck text is never compiled or
@@ -1467,7 +1490,7 @@
     try {
       await fresh();
       let src = seam.lastGood;
-      if (src === null) { const c = carts.find(function (x) { return x.id === cartId; }); src = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, c ? c.orig : '')); }
+      if (src === null) { const c = cartById(cartId); src = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, c ? c.orig : '')); }
       let rc = -1, how = 'last good build', badDiag = null;
       const cur = EP.CartFiles.bundleOf(currentProject());
       if (manual && cur.text !== src.text) {
@@ -1810,7 +1833,7 @@
   }
   async function loadModule() {
     if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
-    if (HASH !== '#js') {
+    if (HASH !== '#js' && QS.get('js') !== '1') {
       try { return await tryModule('ember_console.js', 'createEmberConsole'); }
       catch (e) { addLog('primary module failed: ' + String((e && e.message) || e), 'warn'); }
     }
@@ -1919,17 +1942,19 @@
   });
   el.vol.addEventListener('input', function () { prefs.vol = (+el.vol.value) / 100; audio.setVolume(prefs.vol); });
   el.vol.addEventListener('change', savePrefs);
-  el.cart.addEventListener('change', function () {
+  // leaves the cart on screen for the cart with this id, which is not the shared preview
+  function pickCart(id) {
     clearTimeout(compileTimer);
     persistDraft();
     persistView();
     if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
-    prefs.cart = el.cart.value;
+    prefs.cart = id;
     savePrefs();
     powerCycle();
-    coldLoadCart(el.cart.value);
-    showKeptStuck(el.cart.value);
-  });
+    coldLoadCart(id);
+    showKeptStuck(id);
+  }
+  el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
   function copyOut(button, label, text, fallback) {
     const done = function () { button.textContent = 'Copied'; setTimeout(function () { button.textContent = label; }, 1200); };
@@ -1980,8 +2005,8 @@
     el.pop.hidden = true;
     if (session.active !== session.entry) return;
     clearTimeout(compileTimer);
-    const c = carts.find(function (x) { return x.id === cartId; });
-    if (!c) return;
+    const c = cartById(cartId);
+    if (!hasOriginal(c)) return;
     store.del(keyDraft(cartId));
     draftDirty = false;
     restoredPending = false;                         // the original does not descend from a restored stuck text: its stuck copy stays
@@ -2298,6 +2323,297 @@
     document.documentElement.style.setProperty('--console-h', el.consoleCol.offsetHeight + 'px');
   }
 
+  // ---- sharing, import and export, My carts and the shared preview (plan 4.B.17) ---------------------------------------------
+  // A shared link or imported file is untrusted: it is decoded and checked by EP.CartShare, opens as a read-only preview whose keys
+  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import.
+  const Share = EP.CartShare;
+  const myCarts = EP.MyCarts && !EMBED ? EP.MyCarts.create(store, NS) : null;
+  let shareUi = null;
+  let previewLink = null;               // { check } of the link the preview came from
+  const consumedLinks = new Set();      // checks of links saved or closed this session: going back to them opens nothing
+  const framedPage = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
+
+  function loadMyCarts() {
+    const found = myCarts.list();
+    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true }); });
+    if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn');
+    found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
+  }
+  function rebuildPicker() {
+    el.cart.textContent = '';
+    const mine = carts.filter(function (c) { return c.user; });
+    const group = function (label, list) {
+      if (!list.length) return;
+      const g = label ? document.createElement('optgroup') : el.cart;
+      if (label) g.label = label;
+      list.forEach(function (c) {
+        const o = document.createElement('option'); o.value = c.id; o.textContent = c.preview ? c.title + ' (preview)' : c.title; g.appendChild(o);
+      });
+      if (label) el.cart.appendChild(g);
+    };
+    const grouped = mine.length > 0 || !!previewCart;
+    group(grouped ? 'Carts' : '', carts.filter(function (c) { return !c.user; }));
+    group('My carts', mine);
+    if (previewCart) group('Shared link', [previewCart]);
+    const showing = cartReady ? cartId : prefs.cart;
+    el.cart.value = cartById(showing) ? showing : prefs.cart;
+  }
+  function refreshPreviewBar() { if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null); }
+
+  function bundleTextOf(project) { return EP.CartFiles.bundleOf({ id: PREVIEW_ID, entry: project.entry, files: project.files }).text; }
+  function startPreview(r) {
+    previewMem.clear();
+    const p = r.project, rest = Object.keys(p.files).filter(function (n) { return n !== p.entry; });
+    previewCart = { id: PREVIEW_ID, title: p.title, orig: '', preview: true };
+    previewLink = { check: r.check };
+    cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
+    rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
+    if (rest.length) cartStore.writeManifest(PREVIEW_ID, { entry: p.entry, files: [p.entry].concat(rest), tabs: p.tabs.length ? p.tabs : [p.entry], active: p.active, view: {} });
+    rebuildPicker();
+    el.cart.value = PREVIEW_ID;
+    coldLoadCart(PREVIEW_ID);
+  }
+  // opens a decoded link after the cart on screen is saved, as a cart switch does
+  function openPreview(r) {
+    if (cartReady) {
+      clearTimeout(compileTimer); persistDraft(); persistView();
+      if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+      if (previewLink) consumedLinks.add(previewLink.check);
+    }
+    powerCycle();
+    startPreview(r);
+  }
+  function refuseLink(reason) { addLog(reason, 'err'); setStatus([reason]); }
+  // the fragment goes once the link is consumed; the phone shell unwinds its own history entries first
+  function clearFragment() {
+    if (location.hash.indexOf('#share=') !== 0) return;
+    const go = function () { try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* ignore */ } };
+    const wait = function (n) { if (phone && phone.stack().length && n < 40) setTimeout(function () { wait(n + 1); }, 50); else go(); };
+    wait(0);
+  }
+  // the shared cart is no longer on screen (called as another cart loads): its memory goes and its link is spent
+  function dropPreview() {
+    if (previewLink) consumedLinks.add(previewLink.check);
+    previewCart = null; previewLink = null;
+    previewMem.clear();
+    rebuildPicker();
+    clearFragment();
+  }
+
+  function screenProject() {
+    const c = cartById(cartId), p = currentProject();
+    return { title: c ? c.title : cartId, files: p.files, tabs: session.tabs.slice(), active: session.active };
+  }
+  function shareState() {
+    const c = cartById(cartId), p = screenProject();
+    const stock = hasOriginal(c) && !multi() && textOf(session.entry) === c.orig;
+    return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', slug: Share.slug(p.title),
+      project: function () { return screenProject(); } };
+  }
+  function say2(text, cls) { addLog(text, cls || 'ok'); setStatus([text]); }
+  function download(name, text, mime) {
+    try {
+      const url = URL.createObjectURL(new Blob([text], { type: mime }));
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.hidden = true;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    } catch (e) { say2('Could not download here: ' + String((e && e.message) || e) + '. Copy cart puts the source on the clipboard instead.', 'warn'); return; }
+    say2('Downloading ' + name + (framedPage ? '. If nothing downloads, this framed copy of the page may block downloads: use Copy cart.' : '; check your downloads.'));
+  }
+  function emberFile() {
+    const p = screenProject(), b = EP.CartFiles.bundleOf(currentProject());
+    if (b.ok === false) addLog('Download .ember: an import in the cart is broken, so the file holds the files joined as far as they go', 'warn');
+    return { name: Share.slug(p.title) + '.ember', text: b.text };
+  }
+  function textCopyFallback(text) {
+    return function (done) {
+      const box = document.createElement('textarea');
+      box.value = text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(box);
+      try { box.select(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
+      box.remove();
+    };
+  }
+
+  // writes a project as the stored files of cart id (the entry as its draft against orig); false when storage did not take it
+  function writeProjectTo(id, orig, files, tabs, active) {
+    const names = Object.keys(files), entry = EP.CartFiles.ENTRY, rest = names.filter(function (n) { return n !== entry; });
+    rest.forEach(function (n) { cartStore.writeFile(id, n, files[n]); });
+    cartStore.writeEntry(id, files[entry], orig);
+    cartStore.writeManifest(id, { entry: entry, files: [entry].concat(rest), tabs: tabs && tabs.length ? tabs : [entry], active: active || entry, view: {} });
+    return cartStore.draftsDurable(id, names) && (!rest.length || store.durable(cartStore.keys.manifest(id)));
+  }
+  function forgetKeys(id) { myCarts.keysOf(id).forEach(function (k) { store.del(k); }); }
+  function openCart(id) {
+    if (cartId === id) { clearTimeout(draftTimer); draftDirty = false; powerCycle(); coldLoadCart(id); showKeptStuck(id); return; }
+    el.cart.value = id; pickCart(id);
+  }
+  const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' carts of your own here; delete one first.';
+  // a new My cart; returns its id, or null (nothing registered) when storage or the list had no room
+  function createUserCart(spec) {
+    const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
+    if (carts.filter(function (c) { return c.user; }).length >= EP.MyCarts.MAX_CARTS) { say2(TOO_MANY, 'err'); return null; }
+    const ok = writeProjectTo(id, '', spec.files, spec.tabs, spec.active) && (spec.saves === undefined || spec.saves === null || (store.set(keySaves(id), spec.saves), store.durable(keySaves(id))));
+    if (!ok || !myCarts.add({ id: id, title: spec.title, from: spec.from, at: Date.now() })) {
+      forgetKeys(id);
+      say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
+      return null;
+    }
+    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true });
+    rebuildPicker();
+    return id;
+  }
+  // an existing cart's files become project's, after the project it held is kept; false when that could not be done
+  function replaceCartWith(c, project) {
+    clearTimeout(compileTimer);
+    persistDraft();
+    const held = cartStore.read(c.id, c.orig), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, c.orig, false);
+    if (kept === 'failed') { say2('Browser storage did not take the project that would be replaced, so nothing was changed: free some browser storage and try again.', 'err'); return false; }
+    const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
+    const ok = writeProjectTo(c.id, c.orig, project.files, project.tabs, project.active);
+    held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) store.del(cartStore.keys.fdraft(c.id, p)); });
+    if (!ok) addLog('browser storage did not take every file of the new project', 'err');
+    openCart(c.id);
+    if (kept === 'kept') offerKeptProjects(c.id, 'the project that was replaced is kept in browser storage');
+    return true;
+  }
+
+  const unit = function (n, one, many) { return n + ' ' + (n === 1 ? one : many); };
+  function importProject(project, name, kind) {
+    const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
+    const title = Share.cleanTitle(project.title || stem || 'Imported cart');
+    const byId = project.id ? carts.filter(function (c) { return c.id === project.id; })[0] : null;
+    const bySlug = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
+    const clash = byId || bySlug || null, from = kind === 'link' ? 'link' : 'import';
+    const doNew = function (t) {
+      const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
+      if (!id) return;
+      openCart(id);
+      say2('Imported ' + t + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
+    };
+    if (!clash) { doNew(title); return; }
+    shareUi.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Replace it with this one (the project it holds is kept and the Log offers it back), or import this as a copy? Saves are not touched.',
+      buttons: [{ label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }, { label: 'Import as a copy', value: 'copy', kind: 'primary' }] }).then(function (res) {
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.'); }
+      else if (res.value === 'copy') doNew(Share.cleanTitle(title + ' 2'));
+    });
+  }
+  function importText(text, name) {
+    const r = Share.readImport(text);
+    if (r.kind === 'none') { say2(r.reason, 'err'); return; }
+    importProject(r.project, name, r.kind);
+  }
+
+  const actions = {
+    downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
+    downloadProject: function () {
+      const p = screenProject(), c = cartById(cartId);
+      download(Share.slug(p.title) + '.cart.json', Share.projectFileText(p, { id: c && !c.preview ? c.id : '', tabs: p.tabs, active: p.active }), 'application/json');
+    },
+    sendFile: function () {
+      const f = emberFile();
+      try { navigator.share({ files: [new File([f.text], f.name, { type: 'text/plain' })], title: screenProject().title }).catch(function () { /* cancelled */ }); }
+      catch (e) { say2('This browser could not open the share sheet.', 'warn'); }
+    },
+    newCart: function () {
+      const hello = carts.filter(function (c) { return c.id === 'hello'; })[0] || carts[0];
+      shareUi.ask({ title: 'New cart', input: { label: 'Name', value: 'My cart', max: 48 },
+        choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
+        buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'create') return;
+        const title = Share.cleanTitle(res.text), p = screenProject();
+        const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
+        const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? 'copy' : 'new' });
+        if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
+      });
+    },
+    pasteImport: function () {
+      shareUi.ask({ title: 'Paste a link or text', text: 'A share link, a project file (.cart.json) or ember source.', input: { label: 'Text', multiline: true, value: '' },
+        buttons: [{ label: 'Import', value: 'import', kind: 'primary' }] }).then(function (res) { if (res.value === 'import') importText(res.text, ''); });
+    },
+    importText: importText,
+    importRefused: function (m) { say2(m, 'err'); },
+    renameCart: function () {
+      const c = cartById(cartId);
+      if (!c || !c.user) return;
+      shareUi.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'rename') return;
+        const t = Share.cleanTitle(res.text);
+        if (!myCarts.rename(c.id, t)) { say2('Browser storage did not take the new name.', 'err'); return; }
+        c.title = t; rebuildPicker(); refreshSavesUi();
+      });
+    },
+    deleteCart: function () {
+      const c = cartById(cartId);
+      if (!c || !c.user) return;
+      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? Download the project first to keep a copy.',
+        buttons: [{ label: 'Download project', value: 'download' }, { label: 'Delete', value: 'delete', kind: 'danger' }] }).then(function (res) {
+        if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
+        if (res.value !== 'delete') return;
+        const back = carts.filter(function (x) { return !x.user; })[0].id;
+        pickCart(back);
+        if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
+        carts = carts.filter(function (x) { return x.id !== c.id; });
+        rebuildPicker(); refreshSavesUi();
+        addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, function () {
+          if (!myCarts.putBack()) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
+          const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
+          if (!again) return;
+          carts.push({ id: again.id, title: again.title, orig: '', user: true });
+          rebuildPicker(); refreshSavesUi();
+          say2('Put ' + again.title + ' back.');
+        });
+      });
+    },
+    closePreview: function () { if (previewCart) pickCart(prefs.cart); },
+    saveAs: function () {
+      if (!previewCart || !myCarts) return;
+      const shown = previewCart;
+      shareUi.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: shown.title, max: 48 },
+        buttons: [{ label: 'Save', value: 'save', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'save' || previewCart !== shown) return;
+        const title = Share.cleanTitle(res.text), clash = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
+        const finish = function (mode) {
+          if (previewCart !== shown) return;
+          clearTimeout(compileTimer);
+          if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+          const p = screenProject(), saves = store.get(keySaves(PREVIEW_ID));
+          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.'); return; }
+          const id = createUserCart({ title: mode === 'copy' ? Share.cleanTitle(title + ' 2') : title, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
+          if (id) { openCart(id); say2('Saved ' + title + ' as one of your carts.'); }
+        };
+        if (!clash) { finish('new'); return; }
+        shareUi.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a cart named ' + clash.title + '. Replacing keeps its project in browser storage (the Log offers it back) and leaves its saves as they are.',
+          buttons: [{ label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }, { label: 'Save as a copy', value: 'copy', kind: 'primary' }] }).then(function (r2) { if (r2.value === 'replace' || r2.value === 'copy') finish(r2.value); });
+      });
+    }
+  };
+  function installShareUi() {
+    const button = $('btnShare');
+    if (!button || !EP.ShareUi || !Share) return;
+    shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), fileInput: $('cartFile'), state: shareState, framed: framedPage,
+      copyOut: copyOut, textFallback: textCopyFallback, act: actions, closeOthers: function () { closeScreenPop(false); closeConfirm(); } });
+    window.addEventListener('hashchange', function () {
+      if (EMBED || !cartReady) return;
+      const r = Share.decodeHash(location.hash);
+      if (r.none) return;
+      if (!r.ok) { refuseLink(r.reason); return; }
+      if (consumedLinks.has(r.check) || (previewLink && previewLink.check === r.check)) return;
+      openPreview(r);
+    });
+  }
+
+  // a shared link whose bundle hung the compiler last time: nothing compiles until the visitor chooses; the marker stays meanwhile
+  function showHungLink(r) {
+    const run = function () { heldLinkMarker = null; store.del(K_COMPILING); openPreview(r); };
+    const close = function () { heldLinkMarker = null; store.del(K_COMPILING); consumedLinks.add(r.check); clearFragment(); setStatus(['shared cart closed']); };
+    addLogAction('this shared cart hung the console the last time it was opened, so it was not run.', 'warn', 'Run it anyway', run);
+    const li = el.logList.lastElementChild;
+    if (li) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Close preview'; b.addEventListener('click', close); li.appendChild(document.createTextNode(' ')); li.appendChild(b); }
+    setStatus(['this shared cart hung the console the last time it was opened, so it was not run: ', { link: 'Run it anyway', fn: run }, ' or ', { link: 'Close preview', fn: close }]);
+  }
+
   // ---- boot -----------------------------------------------------------------------------------------------------------
   async function boot() {
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
@@ -2359,6 +2675,7 @@
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     audioWake.start();
     installFilesUi();
+    if (!EMBED) installShareUi();
     loadPrefs();
     if (EMBED) startEmbed();
     el.keep.checked = prefs.keep;
@@ -2404,24 +2721,37 @@
       }
     });
     if (rv === ABORT) return;
-    const stuck = takeStuckDraft(function (id) { return carts.find(function (c) { return c.id === id; }) || null; });
+    if (myCarts) loadMyCarts();
+    let stuck = takeStuckDraft(cartById);
+    let linkStuck = null;
+    if (stuck && stuck.link) { linkStuck = stuck; stuck = null; }
+    const shared = Share ? Share.decodeHash(location.hash) : { none: true };
+    const bootLink = shared.ok ? shared : null;
+    if (linkStuck) {                                  // a shared link that hung the compiler is not compiled again unless the visitor says so
+      if (bootLink && !EMBED && markerMatches(linkStuck.mark, bundleTextOf(bootLink.project))) heldLinkMarker = linkStuck.marker;
+      else store.del(K_COMPILING);
+    }
     if (stuck && (stuck.moved || stuck.notDurable)) { prefs.cart = stuck.cart; savePrefs(); }
     if (stuck && stuck.notDurable) heldBack.add(stuck.cart);
     if (EMBED) pickEmbedCart(); else pickCartFromQuery();
-    el.cart.textContent = '';
-    carts.forEach(function (c) {
-      const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; el.cart.appendChild(o);
-    });
     if (!carts.some(function (c) { return c.id === prefs.cart; })) prefs.cart = carts.length ? carts[0].id : 'last_ember';
-    el.cart.value = prefs.cart;
-    coldLoadCart(prefs.cart);
+    rebuildPicker();
+    if (bootLink && !heldLinkMarker) {
+      startPreview(bootLink);
+      if (EMBED) el.embedOpen.href = Share.shareBase(location, false) + location.hash;
+    } else coldLoadCart(prefs.cart);
+    if (heldLinkMarker) showHungLink(bootLink);
+    else if (!shared.ok && !shared.none) {
+      if (EMBED) { el.embedNote.textContent = 'This shared cart could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
+      refuseLink(shared.reason);
+    }
     if (stuck && stuck.notDurable) showStuckHeld(stuck.cart, stuck.marker);
     else if (stuck && stuck.moved) {
       showStuckNotice(stuck.cart, stuck.replaced);
       offerKeptProjects(stuck.cart, 'a project is kept in browser storage');
       const pv = store.get(keyPrev(stuck.cart));
       if (typeof pv === 'string' && pv.length) offerPrev(stuck.cart, 'edits you made before an earlier restore are kept in browser storage.');
-    } else showKeptStuck(prefs.cart);
+    } else if (!bootLink || heldLinkMarker) showKeptStuck(prefs.cart);
     if (stuck && stuck.badKey) logBadManifest();
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
