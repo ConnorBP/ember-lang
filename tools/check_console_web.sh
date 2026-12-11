@@ -114,6 +114,11 @@ t_cs=$SECONDS
 node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { tail -40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; rc=1; }
 grep -q '^cart_store_test: PASS$' "$LOGDIR/cart_store.log" || { tail -20 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test printed no PASS line"; rc=1; }
 echo "== cart_store_test: $((SECONDS - t_cs)) s (time is information only)"
+# cart_share_test: the share link (the page's own inflate against zlib, every broken or hostile link), the project schema, the embed snippet, the import kinds; node only
+t_sh=$SECONDS
+node "$ROOT/console/tests/cart_share_test.cjs" "$ROOT" > "$LOGDIR/cart_share.log" 2>&1 || { tail -40 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test failed"; rc=1; }
+grep -q '^cart_share_test: PASS$' "$LOGDIR/cart_share.log" || { tail -20 "$LOGDIR/cart_share.log"; echo "::error::cart_share_test printed no PASS line"; rc=1; }
+echo "== cart_share_test: $((SECONDS - t_sh)) s (time is information only)"
 # phone_shell_test: the phone shell's pure rules (app mode, bar or no bar, the shell's size); node only
 node "$ROOT/console/tests/phone_shell_test.cjs" "$ROOT" > "$LOGDIR/phone_shell.log" 2>&1 || { tail -40 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test failed"; rc=1; }
 grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGDIR/phone_shell.log"; echo "::error::phone_shell_test printed no PASS line"; rc=1; }
