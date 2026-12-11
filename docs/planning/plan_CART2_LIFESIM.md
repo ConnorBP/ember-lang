@@ -739,6 +739,7 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | Units per `@on_tick`, native, any 20 minutes of play | peak <= 400,000 (a 2.5x margin to the trap) | G's long runs (4.G.9) |
 | ms per tick, node, `home` | **primary gate for G:** wasm EH mean <= 1.0 ms; wasm2js mean <= 4.0 ms and worst <= 100 ms | `bench.cjs` on both committed modules |
 | `@entry` units | at most 2,000,000 (setup budget 10,000,000) | `console_run` `entry_units` |
+| Full 8x8 house at its cap (information) | 24 floor items and 9 walls, idle DESIGN: 26,248 units per tick, peak 26,316 on native; ms per tick on both modules from the wave 4 bench at landing | `console_headless_test` section 38; `bench.cjs` |
 | Sprite slots | at most 60 of 64 used by the shipped cart (4 kept free for creators); wave 3 uses 61, 62 and 63 for the dream, so 55..60 stay free | count of `sprite(` ids |
 
 With its music (G2): HOMEFIRE compiles to 32,626 code ops and 19,488 literal bytes (it was 32,523 and 18,116 before),
@@ -1075,7 +1076,7 @@ and exits.
 | Full render on a cart switch | <= 80 ms on HOMEFIRE | `stats().domMs` |
 | Undo or redo, including the highlight | editor increment: of one S1 keystroke <= 4 ms on LAST EMBER, <= 10 ms on HOMEFIRE; of the whole S5 change <= 40 ms (11.2 item 3) | bench: undo and redo after S1, and after S5 |
 | Editor design size | 262,144 bytes of source. The Find headroom check is scaled to it. Larger carts work, but regex Find can stop with `regex too slow` (measured at 4.4 MB) | `ide_logic_test.cjs` |
-| History record | <= 0.5 ms at 160 KB, and at about 180 KB, the size of HOMEFIRE since wave 3 (with the `diff` hint of 2.13.2; measured 0.006 ms, against 0.57 ms median for the full charCodeAt scan, which remains the fallback) | node |
+| History record | <= 0.5 ms at 160 KB, and at about 195 KB, the size of HOMEFIRE since wave 4 (with the `diff` hint of 2.13.2; measured 0.006 ms, against 0.57 ms median for the full charCodeAt scan, which remains the fallback) | node |
 | Suggestions (compute + render) | <= 2 ms on HOMEFIRE | `stats().featMs` with the popup open in S1 |
 | Signature help, bracket match per caret move | <= 0.2 ms | `stats().featMs` |
 | Symbol index rebuild | <= 5 ms on HOMEFIRE, at most once per frame, only on demand | node + `stats()` |
@@ -2630,7 +2631,7 @@ Time budget per tree: under 240 s for the whole test (the ctest TIMEOUT is 600 s
 ### 5.3 Node ABI test additions (`console/tests/console_abi_test.cjs`)
 
 It reads no globals (the ABI has no reader), so its HOMEFIRE checks use save words, FNV, `ec_stat` and audio
-only, with the 2.7 gating:
+only, with the 2.7 gating. Its save decoder reads 12 wall items (two 9-bit halves of slots 8..13, wave 4):
 
 - `ec_save_count() === 64`; cart count 3, names in order, `cartName(3) === ''`; the stale-embed loop covers all
   three ids (keep the exact phrase `stale embed`; `tools/check_console_web.sh` greps it).
@@ -3275,6 +3276,8 @@ Plan: `plan_HOMEFIRE_WAVE4.md`. The looks are P2 plump pillows, F2 soft-glow fir
 |---|---|---|
 | 1 | **More furniture.** Floor caps 10/15/20/24, wall caps 3/5/7/9; wall items 6..11 in bits 9-17 of slots 8..13; `floor_cap()` and `wall_cap()` clamp a tuned cap to 24 and 12; `HF_VERSION` stays 1 (2.9, 2.10). | Compiled 32,655 ops and 19,488 literal bytes (was 32,626 and 19,488). The 14 older fixtures load the same house as the wave 3 cart and write slots 0..47 alike after a DESIGN round trip; a 24-item, 9-wall house round-trips and loads in the wave 3 and wave 2 carts as 20 and 6 (their next save drops the rest: slots 8..10 = 17, 66, 99, slots 34..37 = 0). Idle DESIGN on the full 8x8 house: 26,248 units per tick, peak 26,316 (limit 250,000). The goldens are unchanged. |
 | 2 | **Dream rotation.** `dr_game`, `dr_lg` (slot 40 bits 26-27), `dr_bg` (slot 42), `DR_ORDER`, `DREAM_GAME_TICKS`; the stars round and its saves are as before (s29, s30 unchanged). | 32,888 ops. |
-| 3 | **Pillow pile, fireflies, counting sheep** (ids 3, 2, 1; the table grew `[3, 0]`, `[3, 0, 2]`, then 12 nights). | 33,460, 34,147 and 34,826 ops; 19,559, 19,645 and 19,716 literal bytes. Scripted rounds (s39): pillows 7 points, fireflies 2, sheep 2. The voice gate (`audio_test.cjs --voices`, nights 2, 3 and 4 at 1, 2 and 4 ticks per drain) passes: no cart voice killed by a music start. |
+| 3 | **Pillow pile, fireflies, counting sheep** (ids 3, 2, 1; the table grew `[3, 0]`, `[3, 0, 2]`, then 12 nights). | 33,460, 34,147 and 34,826 ops; 19,559, 19,645 and 19,716 literal bytes. Scripted rounds (s39): pillows 11 points, fireflies 2, sheep 2. A leaping sheep covers at least 36 px, so it clears the fence from the earliest 1-point spot; a missed pillow falls to the ground beside the pile before the lock starts. The voice gate (`audio_test.cjs --voices`, nights 2, 3 and 4 at 1, 2 and 4 ticks per drain) passes: no cart voice killed by a music start. |
 
-Final cart: 34,826 code ops and 19,716 literal bytes against 45,000 and 40,000; the save block has slots 43..46 reserved and 48..62 free for remixes (15 slots). Headless 2,013 checks. Compile on a heavily loaded machine (1-minute load 28 to 35, so information only), cold and hot swap, wave 3 cart to wave 4 cart: wasm EH node 20 164/172 to 177/189 ms, wasm2js node 20 307/291 to 328/311 ms, wasm EH node 26 65/67 to 68/65 ms, wasm2js node 26 171/170 to 177/181 ms. The page checks, the timing gates and the web module rebuild are run at landing.
+Final cart: 34,860 code ops and 19,716 literal bytes against 45,000 and 40,000; the save block has slots 43..46 reserved and 48..62 free for remixes (15 slots). Headless checks: see below. Native cost, same harness, wave 3 cart to wave 4 cart: the goldens are unchanged; home average 19,215 to 19,216 units, peak 58,002 to 58,514, entry 29,339 to 30,191 (information; limit 250,000). Compile on a heavily loaded machine (1-minute load 28 to 35, so information only), cold and hot swap, wave 3 cart to wave 4 cart: wasm EH node 20 164/172 to 177/189 ms, wasm2js node 20 307/291 to 328/311 ms, wasm EH node 26 65/67 to 68/65 ms, wasm2js node 26 171/170 to 177/181 ms; the changes run from -1.5 to +21 ms. At landing, the quiet re-run covers wasm2js node 20 and the wasm EH node 20 change gate of 20 ms (+13/+17 measured here). The page checks, the timing gates and the web module rebuild are run at landing; until the modules are rebuilt, `cart_files_test` and `check_console_web.sh` report the stale embed.
+
+The wave 4 life run (`console_headless_test` section 40, native only): from `homefire_w4_full` at 15:00 on day 1, four game days (84,867 ticks, native): no trap, peak 162,979 units against the 400,000 limit; each day's DESIGN edits sell and re-buy a floor item and sell and re-buy a wall item picked from slots 2, 6, 8 and 0 (so items move between the two halves), the house stays at 24 floor items and 9 walls, and the four nights dream games 0, 2, 3 and 1 in the order DR_ORDER gives. `survive` and `starve` are unchanged.
