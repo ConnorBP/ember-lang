@@ -82,7 +82,7 @@
   };
   const PANELS = {
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
-    docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' }
+    docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' }, files: { id: 'filesPanel', title: 'Files' }
   };
 
   function create(opts) {
@@ -94,6 +94,7 @@
     const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
     let lastStatus = { errors: 0, label: '' };
+    let shownFile = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
     let ui = {}, viewportFrame = 0, keyboardKey = '';
 
@@ -229,7 +230,7 @@
       back.addEventListener('click', function () { closeTop(); });
       ui.slot = make('div', 'ph-slot', ui.head);
       ui.slot.setAttribute('data-slot', 'tabs');
-      ui.title = make('span', 'ph-title', ui.slot);
+      ui.title = make('span', 'ph-title', ui.slot, shownFile);
       ui.edLed = make('span', 'led st-off', ui.slot);
       ui.edLed.setAttribute('aria-hidden', 'true');
       ui.headErr = make('button', 'ph-herr', ui.head, 'Go to error');
@@ -263,6 +264,10 @@
       ui.panelBack.addEventListener('click', function () { closeTop(); });
       ui.panelTitle = make('span', 'ph-ptitle', head);
       ui.panelBody = make('div', 'ph-pbody', ui.panel);
+      ui.filesPanel = make('details', 'panel', ui.panelBody);          // the file list of the cart (the page docks its list in ui.filesHost)
+      ui.filesPanel.id = PANELS.files.id;
+      make('summary', '', ui.filesPanel, 'Files');
+      ui.filesHost = make('div', 'ph-files', ui.filesPanel);
     }
     function group(parent, title, cls) {
       const section = make('div', 'ph-sec', parent);
@@ -270,7 +275,7 @@
       return make('div', 'ph-grp' + (cls ? ' ' + cls : ''), section);
     }
     function opener(parent, label, name, cls) {
-      const b = make('button', 'tb-btn' + (cls ? ' ' + cls : ''), parent, label);
+      const b = make('button', 'tb-btn ph-opens' + (cls ? ' ' + cls : ''), parent, label);
       b.type = 'button';
       b.addEventListener('click', function () { openFromMenu(name); });
       return b;
@@ -302,10 +307,11 @@
       let replaying = false;
       list.addEventListener('click', function (e) {          // the action runs once the menu is gone: a field inside the covered editor cannot take focus
         const b = e.target.closest && e.target.closest('button.tb-btn');
-        if (replaying || !b || topSheet() !== 'edmenu' || b.classList.contains('ph-bar-only')) return;
+        if (replaying || !b || topSheet() !== 'edmenu' || b.classList.contains('ph-opens')) return;
         e.stopPropagation(); e.preventDefault();
         closeTop(function () { replaying = true; b.click(); replaying = false; });
       }, true);
+      opener(list, 'Files', 'files', 'ph-files-opener');
       opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only');
       const run = $('btnRun');
       ui.pause = make('button', 'tb-btn ph-bar-only ph-pause', list, run.textContent);
@@ -330,7 +336,7 @@
         p.row.addEventListener('click', function () { if (!$(p.popId).hidden) $(p.popId).scrollIntoView({ block: 'nearest' }); });
       });
 
-      Object.keys(PANELS).forEach(function (n) { adopt($(PANELS[n].id), ui.panelBody); });
+      Object.keys(PANELS).forEach(function (n) { if (n !== 'files') adopt($(PANELS[n].id), ui.panelBody); });
     }
     function placeControls() {
       (chrome === 'bar' ? ui.menuBody : ui.edBody).appendChild(ui.ctl);
@@ -456,7 +462,7 @@
       const n = errors > 99 ? '99+' : errors > 0 ? String(errors) : '';
       ui.tabBadge.textContent = n; ui.fabBadge.textContent = n;
       const sel = $('cartPick'), o = sel.options[sel.selectedIndex], name = o ? o.textContent : '';
-      ui.title.textContent = sel.value + '.ember'; ui.menuTitle.textContent = name;
+      ui.menuTitle.textContent = name;
       ui.statusbar.classList.toggle('ph-has-errors', errors > 0);
       ui.headErr.classList.toggle('ph-on', errors > 0);
       ui.menuState.textContent = label || '';
@@ -465,11 +471,17 @@
       ui.fab.setAttribute('aria-label', errors > 0 ? 'Code, ' + word : 'Code');
     }
 
+    function fileName(path) {
+      shownFile = path;
+      if (built) ui.title.textContent = path;
+    }
+
     function enter() {
       active = true;
       if (!built) build(); else moves.forEach(function (m) { adopt(m.node, m.host); });
       status(lastStatus.errors, lastStatus.label);
       root.classList.add('ph');
+      if (opts.onMode) opts.onMode(true, ui.filesHost);
       fitKeyboard();
       chrome = ''; placeControls();
       render();
@@ -487,6 +499,7 @@
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
       Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
       restore();
+      if (opts.onMode) opts.onMode(false, ui.filesHost);
     }
 
     const bornState = history.state;
@@ -505,7 +518,7 @@
       chrome: function () { return chrome; },
       layout: function () { return lastLayout; },
       stack: function () { return stack.slice(); },
-      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, evaluate: evaluate,
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, fileName: fileName, evaluate: evaluate,
       headerSlot: function () { return ui.slot || null; }
     };
   }

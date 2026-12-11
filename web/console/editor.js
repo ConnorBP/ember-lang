@@ -355,6 +355,7 @@
     }
 
     const fnCache = { t: null, v: null };
+    let pointed = null;       // a Log link to a second error on a line: the bubble shows that message, not the first one on the line
     function renderBubble() {
       if (bubble && bubble.parentNode) bubble.parentNode.removeChild(bubble);
       bubble = null;
@@ -367,7 +368,8 @@
       b.setAttribute('role', 'status');
       const head = document.createElement('div'); head.className = 'ed-bubble-head';
       const label = document.createElement('span'); label.className = 'ed-bubble-msg';
-      label.textContent = 'line ' + it.line + (it.col ? ':' + it.col : '') + ' ' + MID + ' ' + it.msg;
+      const said = pointed && pointed.k === errIdx && it.kind === 'error' ? pointed : it;
+      label.textContent = 'line ' + it.line + (said.col ? ':' + said.col : '') + ' ' + MID + ' ' + said.msg;
       head.appendChild(label);
       if (items.length > 1) {
         const nav = document.createElement('span'); nav.className = 'ed-bubble-nav';
@@ -376,8 +378,8 @@
         const next = document.createElement('button'); next.type = 'button'; next.textContent = '\u25b6';
         next.setAttribute('aria-label', 'Next error');
         const cnt = document.createElement('span'); cnt.textContent = (errIdx + 1) + '/' + items.length;
-        prev.addEventListener('click', function () { errIdx = (errIdx + items.length - 1) % items.length; renderBubble(); self.jumpTo(items[errIdx].line, items[errIdx].col); });
-        next.addEventListener('click', function () { errIdx = (errIdx + 1) % items.length; renderBubble(); self.jumpTo(items[errIdx].line, items[errIdx].col); });
+        prev.addEventListener('click', function () { pointed = null; errIdx = (errIdx + items.length - 1) % items.length; renderBubble(); self.jumpTo(items[errIdx].line, items[errIdx].col); });
+        next.addEventListener('click', function () { pointed = null; errIdx = (errIdx + 1) % items.length; renderBubble(); self.jumpTo(items[errIdx].line, items[errIdx].col); });
         nav.appendChild(prev); nav.appendChild(cnt); nav.appendChild(next);
         head.appendChild(nav);
       }
@@ -824,13 +826,14 @@
         errors.push({ line: r.line, col: r.col, idx: byteColToIndex(lines[r.line - 1] || '', r.col), msg: r.msg });
       });
       errors.sort(function (a, b) { return a.line - b.line; });
-      errIdx = 0;
+      errIdx = 0; pointed = null;
       renderMarks();
     };
-    self.jumpToError = function (k) {
+    self.jumpToError = function (k, said) {
       const e = errors[k];
       if (!e) return;
-      errIdx = k; self.jumpTo(e.line, e.col); renderBubble();
+      pointed = said && said.msg && said.msg !== e.msg ? { k: k, msg: said.msg, col: said.col } : null;
+      errIdx = k; self.jumpTo(e.line, said && said.msg ? said.col : e.col); renderBubble();
     };
     self.errorOn = function (line) { for (let k = 0; k < errors.length; k++) if (errors[k].line === line) return k; return -1; };
     self.firstError = function () { return errors.length ? { line: errors[0].line, col: errors[0].col, msg: errors[0].msg } : null; };

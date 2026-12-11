@@ -1021,7 +1021,7 @@ html.ph-bar .ph-float-only, html.ph-float .ph-bar-only { display: none !importan
 html.ph .keymap .km-ed.km-touch { display: none; }
 html.ph .keymap .km-ed.km-ph { display: grid; }
 html.ph-float .ph-edmenu .ph-list { flex-direction: row; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-html.ph-float .ph-edmenu .ph-list .tb-btn { flex: 1 1 calc(20% - 6px); width: auto; min-width: 0; justify-content: center; min-height: 44px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 8px; font-size: 13px; text-align: center; }
+html.ph-float .ph-edmenu .ph-list .tb-btn { flex: 1 1 calc((100% - 30px) / 6); width: auto; min-width: 0; justify-content: center; min-height: 44px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 8px; font-size: 13px; text-align: center; }
 @media (min-width: 560px) { html.ph .ph-bottom { max-width: 560px; margin: 0 auto; } }
 html[data-ph-place=side] .ph-bottom { max-width: min(760px, calc(100vw - 24px - 2 * max(var(--ph-l, 0px), var(--ph-r, 0px)))); max-height: calc(100dvh - 24px - var(--ph-t, 0px) - var(--ph-kb-b, 0px) - var(--ph-kb-t, 0px)); margin: 0 auto; }
 html[data-ph-place=side] .ph-ctl { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: start; }
@@ -1040,8 +1040,25 @@ html[data-ph-place=side] .ph-grp.three .tb-btn { flex-basis: 44px; }
 html.ph .saves-keep .tb-btn { display: block; margin: 6px 0 0; }
 html.ph .saves-keep { text-wrap: pretty; }
 
+/* the files of a cart: a row of tabs under the sheet header (two or more files), and the file list as a sheet of its own */
+html.ph .file-tabs-host { flex: none; }
+html.ph .file-tabs-host.ft-single, html.ph .ft-files-wrap, html.ph .ft-close { display: none; }   /* every file stays a tab: the Files sheet is no way back from a closed one */
+html.ph .file-tabs { align-items: stretch; gap: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: var(--page); }
+html.ph .ft-scroll { gap: 2px; padding: 4px 6px 0; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+html.ph .ft-scroll::-webkit-scrollbar { display: none; }
+html.ph .ft-name { min-height: 40px; font-size: 14px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+html.ph .ft-docked { position: static; width: auto; max-height: none; overflow: visible; padding: 0; border: 0; background: none; box-shadow: none; }
+html.ph .ft-docked .ft-pick { min-height: 44px; font-size: 15px; }
+html.ph .ft-docked .ft-act { min-height: 40px; padding: 2px 12px; font-size: 13px; touch-action: manipulation; }
+html.ph .ft-docked .tb-btn { min-height: 44px; }
+html.ph .ft-input { min-height: 44px; font-size: 16px; }
+html.ph .ft-docked .ft-edit .tb-btn { flex: none; }
+html.ph #logList .link { display: inline-block; min-height: 40px; line-height: 40px; padding: 0 8px; touch-action: manipulation; }
+html.ph .ed-dot::after { inset: -7px -20px -7px -2px; }   /* the gutter's width by one line: dots of neighbouring lines do not overlap */
+html.ph .ed-bubble-nav button { min-width: 40px; min-height: 36px; touch-action: manipulation; }
+
 /* iOS Safari: no callout or text selection on the touch chrome, and no page zoom when a field takes focus (it zooms below 16 px) */
-.ph-tab, .ph-fab, .ph-ibtn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.ph-tab, .ph-fab, .ph-ibtn, html.ph .ft-name, html.ph .ft-close { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 @supports (-webkit-touch-callout: none) { html.ph input[type=text], html.ph input[type=search], html.ph input[type=number], html.ph select, html.ph textarea { font-size: 16px; } }
 
 @media (prefers-reduced-motion: reduce) {
