@@ -2828,7 +2828,7 @@ static void sec_dream_rotation(const std::string& src) {
     static const GamePin pins[] = {
         {3, 11, 9, 5, 7},   // the pillow pile
         {2, 2, 2, 1, 5},   // fireflies
-        {1, 2, 2, 1, 5},   // counting sheep
+        {1, 17, 6, 8, 8},   // counting sheep
     };
     std::vector<int> seen;
     for (int g : order) {
@@ -2887,6 +2887,24 @@ static void sec_dream_rotation(const std::string& src) {
                 bool never10 = true;
                 const bool ok = fx_ticks(m, 1, 3000, "dream off", [&](int) { if (gi("g_panel") == 10) never10 = false; });
                 hcheck(ok && never10, "DREAM_ON 0: night " + std::to_string(n) + " never opens a dream in 3000 ticks");
+            }
+        }
+    }
+
+    // (g') the tenth catch: with every swing catching every firefly, each 10th catch pays 5 more.
+    {
+        const std::string swing = "if (dr_hop == 12 && ff_lit(i) && abs_i64(st_x[i] / 16 - dr_x / 16 - 6) < 10 && abs_i64(st_y[i] / 16 - dr_y / 16 + 7) < 10) {";
+        std::string every = src;
+        const size_t at = every.find(swing);
+        hcheck(at != std::string::npos, "the firefly catch test is the line the tenth-catch patch replaces");
+        const int n = 2;
+        if (at != std::string::npos && order[size_t(n) % size_t(N)] == 2) {
+            every.replace(at, swing.size(), "if (dr_hop == 12) {");
+            if (furn_boot(every, nightfix(n), "tenth catch")) {
+                const int end = 268 + 1200;
+                int64_t pts = -1, count = -1;
+                const bool ok = fx_ticks(mask_script(round_spec(1200, 2), end + 1), 1, end + 1, "tenth catch", [&](int t) { if (t == end) { pts = gi("dr_pts"); count = gi("dr_sheep"); } });
+                hcheck(ok && count >= 30 && pts == count + 5 * (count / 10), "tenth catch: every catch is 1 point and every 10th pays 5 more: got " + num(count) + " catches, " + num(pts) + " points");
             }
         }
     }
