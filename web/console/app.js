@@ -2116,8 +2116,8 @@
     const checked = function () {
       if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
       if (!checker) return apply();
-      const trial = probe && probe !== text ? EP.DocsUI.pure.planInsert(value, plan.from, plan.to, probe, what) : plan;
-      const bad = trial.error ? null : newErrorOf(session.active, value.slice(0, trial.from) + trial.text + value.slice(trial.to));
+      const trialText = probe && probe !== text ? plan.text.replace(text, function () { return probe; }) : plan.text;
+      const bad = newErrorOf(session.active, value.slice(0, plan.from) + trialText + value.slice(plan.to));
       if (!bad) return apply();
       return { ok: false, message: 'This does not fit at the caret (' + (bad.length > 90 ? bad.slice(0, 87) + '...' : bad) + '). ' +
         (plan.declaration ? 'A declaration fits at the top level, outside every function.' : 'A statement fits inside a function body, above any return.') };
