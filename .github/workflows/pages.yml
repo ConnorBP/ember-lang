@@ -9,10 +9,11 @@
 # No build step: the generated modules web/console/ember_console.js and ember_console_js.js are committed.
 # Before publishing, tools/check_console_web.sh (the same gate ci.yml runs) puts both committed modules through
 # the node ABI test (no Emscripten needed): a broken module, one whose frames no longer match
-# console/tests/golden.txt, or one whose embedded carts differ from console/carts/ ("stale embed"), or a stale build-input stamp (console/web_module_inputs.txt) blocks the
-# deploy. The site is staged by tools/stage_console_site.sh (web/console/ minus dev/, README.md and dotfiles; it also
-# checks that index.html's references resolve). The same script feeds the Cloudflare Pages build,
-# tools/build_pages_site.sh (ember.segfault.site).
+# console/tests/golden.txt, or one whose embedded carts differ from console/carts/ ("stale embed"), or a stale
+# build-input stamp (console/web_module_inputs.txt) blocks the deploy. The site is staged by
+# tools/stage_console_site.sh (web/console/ minus dev/, README.md and dotfiles; it also stamps the script and
+# stylesheet URLs with ?v=<content hash> and checks that index.html's references resolve). The same script feeds
+# the Cloudflare Pages build, tools/build_pages_site.sh (ember.segfault.site).
 name: pages
 
 on:

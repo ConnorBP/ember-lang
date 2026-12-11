@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Tests tools/stage_console_site.sh on small fake sites: every script and stylesheet tag form gets stamped, and a
+# broken reference fails the staging.
+#   tools/test_stage_console_site.sh
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+# fake_site <name> <body of index.html after the charset meta>
+fake_site() {
+  local dir="$work/$1/web/console"
+  mkdir -p "$dir"
+  touch "$dir/ember_console.js" "$dir/ember_console_js.js" "$dir/a.js" "$dir/b.js" "$dir/c.css" "$dir/d.css" "$dir/e.js"
+  printf '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n%s\n</head>\n<body></body>\n</html>\n' "$2" > "$dir/index.html"
+}
+
+# expect <name> <pass|fail> <stderr pattern>
+expect() {
+  local status=pass
+  bash "$here/stage_console_site.sh" "$work/$1" "$work/$1/out" > "$work/$1.out" 2> "$work/$1.err" || status=fail
+  if [ "$status" != "$2" ] || ! cat "$work/$1.out" "$work/$1.err" | grep -qF -- "$3"; then
+    echo "FAIL $1: expected $2 matching '$3'"
+    cat "$work/$1.out" "$work/$1.err"
+    failures=$((failures + 1))
+  fi
+}
+
+fake_site forms '<link href="c.css" rel="stylesheet">
+<link rel=preload as=script href=e.js>
+<link href=d.css rel="stylesheet preload">
+<script src=a.js></script>
+<script defer src='"'"'b.js'"'"'></script>
+<link rel="icon" href="a.js">
+<script src="https://example.com/x.js"></script>'
+expect forms pass 'stamped 5 script/style references'
+stamp=$(sed -n 's/.*name="ember-build" content="\([0-9a-f]*\)".*/\1/p' "$work/forms/out/index.html")
+for ref in 'href="c.css?v=' 'href="e.js?v=' 'href="d.css?v=' 'src="a.js?v=' 'src="b.js?v='; do
+  grep -q "$ref$stamp\"" "$work/forms/out/index.html" || { echo "FAIL forms: $ref$stamp not in the staged index.html"; failures=$((failures + 1)); }
+done
+grep -q 'rel="icon" href="a.js">' "$work/forms/out/index.html" || { echo "FAIL forms: an icon link was changed"; failures=$((failures + 1)); }
+grep -q 'src="https://example.com/x.js"' "$work/forms/out/index.html" || { echo "FAIL forms: a remote script was changed"; failures=$((failures + 1)); }
+grep -q '^<meta charset="utf-8">$' "$work/forms/out/index.html" && [ "$(sed -n 5p "$work/forms/out/index.html")" = "<meta name=\"ember-build\" content=\"$stamp\">" ] ||
+  { echo "FAIL forms: the build meta is not right after the charset meta"; failures=$((failures + 1)); }
+
+fake_site missing '<script src="nope.js"></script>'
+expect missing fail 'nope.js'
+
+fake_site query '<script src="a.js?x=1"></script>'
+expect query fail 'a.js?x=1'
+
+fake_site nocharset '<script src="a.js"></script>'
+sed -i.bak '/charset/d' "$work/nocharset/web/console/index.html"
+expect nocharset fail 'build stamp meta'
+
+[ "$failures" -eq 0 ] && echo "stage_console_site: all cases pass"
+exit "$failures"
