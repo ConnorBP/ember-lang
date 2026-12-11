@@ -721,7 +721,7 @@
       bCs.addEventListener('click', function () { flip('cs', bCs); });
       bWord.addEventListener('click', function () { flip('word', bWord); });
       bRe.addEventListener('click', function () { flip('re', bRe); });
-      tRep.addEventListener('click', function () { showRep(!st.rep); });
+      tRep.addEventListener('click', function () { showRep(!st.rep); revealCurrent(); });   // the taller or shorter bar must not hide the current match
       bPrev.addEventListener('click', function () { step(-1); });
       bNext.addEventListener('click', function () { step(1); });
       bClose.addEventListener('click', function () { close(true); });
@@ -737,6 +737,7 @@
       tRep.setAttribute('aria-expanded', on ? 'true' : 'false'); tRep.setAttribute('aria-label', on ? 'Hide replace' : 'Show replace');
       if (st.open) { st.barH = bar.offsetHeight; ext.topInset = st.low ? 0 : st.barH + 4; }
     }
+    function revealCurrent() { var cur = st.job && st.cur >= 0 ? shownRes().matches[st.cur] : null; if (cur) ext.reveal(cur[0], cur[1]); }
     function opts() { return { cs: st.cs, word: st.word, re: st.re }; }
 
     // ---- searching: a job per (query, flags, version); regex jobs run in a worker (or resume once per frame without one) ----

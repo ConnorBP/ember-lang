@@ -49,6 +49,12 @@ sheets; Back or Esc closes the top one. A phone tall enough gets a bottom bar (P
 gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
 by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
 
+**iOS Safari** needs iOS 16.2 or later (`color-mix`; `@container` and `overflow-x: clip` 16.0, `inert` 15.5, `:has` and `dvh`
+15.4). The page keeps controls out of the notch, the Dynamic Island and the home indicator (`viewport-fit=cover` and the safe-area
+insets), sizes itself from the visual viewport when Safari's toolbar makes `innerHeight` disagree with it, keeps text fields at
+16 px so focusing one does not zoom the page, and turns off double-tap zoom and overscroll. It is tested in Chromium with
+emulated insets and an iPhone user agent, not in WebKit.
+
 **Saves seem gone?** They are most likely still at the address where you played. Open that address (the same host
 name and port) and export from there. If it serves an older page without the Saves panel, open the browser's
 developer console there, run the line below (the guide has it too: Docs panel, section 8, "Saves seem gone?"),
