@@ -9,6 +9,10 @@
 //   DOWN           drop fast            START   pause
 //   SELECT         show hitboxes
 //
+// Past 20,000 points the storm rises in four steps (GALE, SLEET, SQUALL,
+// TEMPEST): the night speeds up, new hazards join the old ones, and kindling
+// gets scarcer. Scores below 20,000 play as they always did.
+//
 // This is live code: edit anything and the console recompiles as you type
 // and keeps the game running. Three things to try right now:
 //   1. Change SPEED_CAP below: lower it (try 400) and the night calms at once;
@@ -60,10 +64,11 @@ const S_FLAKE: i64 = 9;
 const S_KINDLE: i64 = 10;
 const S_HILLS: i64 = 11;
 const S_ICON: i64 = 12;     // little flame in the HUD
+const S_HAIL: i64 = 13;
 
 // ---- tuning: change these while the game runs ----
 const SPEED_START: i64 = 384; // world scroll at the start (sub-pixels per frame)
-const SPEED_CAP: i64 = 768;   // the fastest it ever gets (try 1100!)
+const SPEED_CAP: i64 = 768;   // top speed before the storm (try 1100!); the storm adds up to half again
 const RAMP_EVERY: i64 = 10;   // frames between +1 speed
 const JUMP_V: i64 = 922;      // jump launch speed
 const FLARE_V: i64 = 742;     // mid-air flare launch speed
@@ -83,6 +88,15 @@ const K_SHARD: i64 = 2;
 const K_DROP: i64 = 3;
 const K_FLAKE: i64 = 4;
 const K_KINDLE: i64 = 5;
+const K_HAIL: i64 = 6;
+
+// ---- the storm: past 20,000 points the night gets worse in four tiers ----
+const TIER_SCORE: i64[5] = [0, 20000, 30000, 45000, 60000];
+const TIER_BOOST: i64[5] = [0, 2, 4, 5, 6];        // twelfths of SPEED_CAP added to the cap
+const TIER_PATTERNS: i64[5] = [0, 8, 11, 14, 17];  // spawn_late() patterns unlocked
+const KINDLE_GAP: i64[5] = [900, 1600, 2400, 3200, 4000];
+const KINDLE_GAP_RND: i64[5] = [500, 600, 800, 1000, 1200];
+const HAIL_HOP: i64 = 700;
 
 // game modes
 const M_TITLE: i64 = 0;
@@ -123,6 +137,8 @@ global g_pop: i64 = 0;        // "+25" popup frames left
 global g_pop_v: i64 = 0;
 global g_pi: i64 = 0;         // next particle slot (a ring: the oldest spark is recycled)
 global g_bolt_next: i64 = 700;
+global g_tier: i64 = 0;       // storm tier 0..4
+global g_banner: i64 = 0;     // tier name frames left
 
 global g_seq_i: i64 = -1;
 global g_seq_t: i64 = 0;
@@ -285,6 +301,13 @@ fn load_sprites() {
         bddeb
         .bbb.
     """, S_ICON);
+    sprite(r"""
+        .777.
+        77766
+        77665
+        76655
+        .655.
+    """, S_HAIL);
 }
 
 // ------------------------------------------------------------ sound
@@ -509,6 +532,67 @@ fn spawn() {
     g_next = gap * FP;
 }
 
+fn storm_tier() -> i64 {
+    let mut t: i64 = 0;
+    while (t < 4 && g_score >= TIER_SCORE[t + 1]) { t += 1; }
+    return t;
+}
+
+fn speed_cap() -> i64 { return SPEED_CAP + (SPEED_CAP * TIER_BOOST[g_tier]) / 12; }
+
+// a flake that reaches the flame together with a ground hazard spawned at x 164
+fn flake_over(y: i64) {
+    add_haz(K_FLAKE, 164 + (140 * 96) / g_speed - 2 + rnd(8), y, 7);
+}
+
+fn add_hail(x: i64) {
+    add_haz(K_HAIL, x, GY - 30 + rnd(26), 4);
+}
+
+fn spawn_late() {
+    let p: i64 = rnd(TIER_PATTERNS[g_tier]);
+    let mut span: i64 = 10;
+    if (p == 0) { add_haz(K_PUDDLE, 164, GY, 12 + rnd(8)); span = 20; }
+    else if (p == 1) { add_haz(K_SHARD, 164, GY - 12, 9); }
+    else if (p == 2) { add_haz(K_DROP, 120 + rnd(40) + (64 * (g_speed - SPEED_START)) / FP, -8, 5); span = 0; }
+    else if (p == 3) { add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_PUDDLE, 196 + rnd(16), GY, 10); span = 58; }
+    else if (p == 4) { add_haz(K_FLAKE, 164, 78 + rnd(26), 7); span = 0; }
+    else if (p == 5) { add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_DROP, 150 + rnd(20), -8, 5); }
+    else if (p == 6) {
+        // two shards: one long jump, or two quick hops
+        let d: i64 = 34 + rnd(30);
+        add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 12, 9); span = d + 10;
+    }
+    else if (p == 7) { let w: i64 = 24 + rnd(11); add_haz(K_PUDDLE, 164, GY, w); span = w; }
+    else if (p == 8) { add_haz(K_SHARD, 164, GY - 12, 9); flake_over(82 + rnd(8)); }   // hop low, under the flake
+    else if (p == 9) { add_haz(K_PUDDLE, 164, GY, 14 + rnd(6)); flake_over(84 + rnd(10)); span = 20; }
+    else if (p == 10) { add_haz(K_FLAKE, 164, 78 + rnd(8), 7); add_haz(K_FLAKE, 184 + rnd(20), 94 + rnd(10), 7); span = 0; }
+    else if (p == 11) { add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164, GY - 24, 9); }   // ice spire
+    else if (p == 12) { add_hail(164); span = 0; }
+    else if (p == 13) {
+        let x: i64 = 120 + rnd(40) + (64 * (g_speed - SPEED_START)) / FP;
+        add_haz(K_DROP, x, -8, 5); add_haz(K_DROP, x + 28 + rnd(24), -8, 5); span = 30;
+    }
+    else if (p == 14) {
+        let d: i64 = 40 + rnd(16);
+        add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_PUDDLE, 164 + 2 * d + 4, GY, 10);
+        span = 2 * d + 14;
+    }
+    else if (p == 15) { let d: i64 = 44 + rnd(20); add_haz(K_SHARD, 164, GY - 12, 9); add_hail(164 + d); span = d; }
+    else { let d: i64 = 48 + rnd(16); add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 24, 9); span = d + 10; }
+    let gap: i64 = span + 60 + rnd(40 + 20 * g_tier) + (g_speed * 14) / FP;
+    g_next = gap * FP;
+}
+
+fn kindle_gap() -> i64 { return (KINDLE_GAP[g_tier] + rnd(KINDLE_GAP_RND[g_tier])) * FP; }
+
+fn storm_rises() {
+    g_banner = 120;
+    g_flash = 5;
+    voice(4, 11); tone(70, 40, 900);
+    music_duck(900);
+}
+
 // hitbox of hazard i -> g_bx0..g_by1 (forgiving: a little inside the art)
 global g_bx0: i64 = 0;
 global g_by0: i64 = 0;
@@ -525,6 +609,7 @@ fn haz_box(i: i64) {
     else if (k == K_DROP) { g_bx0 = x + 1; g_bx1 = x + 4; g_by0 = y + 2; g_by1 = y + 7; }
     else if (k == K_FLAKE) { g_bx0 = x + 1; g_bx1 = x + 6; g_by0 = y + 1; g_by1 = y + 6; }
     else if (k == K_KINDLE) { g_bx0 = x - 2; g_bx1 = x + 9; g_by0 = y - 2; g_by1 = y + 9; }
+    else if (k == K_HAIL) { g_bx0 = x + 1; g_bx1 = x + 4; g_by0 = y + 1; g_by1 = y + 4; }
 }
 
 fn haz_box_hit(i: i64, px0: i64, py0: i64, px1: i64, py1: i64) -> bool {
@@ -589,6 +674,11 @@ fn update_hazards() {
                 hz[i].y += (bob - 16) * 3;
             } else if (k == K_KINDLE) {
                 hz[i].y += ((hz[i].t / 8) % 2 == 0) ? 24 : -24;
+            } else if (k == K_HAIL) {
+                hz[i].x -= 64;
+                hz[i].vy += 36;
+                hz[i].y += hz[i].vy;
+                if (hz[i].y >= (GY - 5) * FP) { hz[i].y = (GY - 5) * FP; hz[i].vy = -HAIL_HOP; }
             }
             if (hz[i].x < -32 * FP) { hz[i].kind = K_NONE; }
             else if (g_mode == M_PLAY && haz_box_hit(i, PX + 1, top, PX + 7, bot)) {
@@ -631,6 +721,9 @@ fn draw_hazards() {
             spr(S_FLAKE, x, y, ((hz[i].t / 12) % 2 == 0) ? 0 : 1);
         } else if (k == K_KINDLE) {
             spr(S_KINDLE, x, y, 0);
+        } else if (k == K_HAIL) {
+            color(DUSK); rect(x + 1, GY, 3, 1);   // its shadow on the ground line
+            spr(S_HAIL, x, y, 0);
         }
     }
 }
@@ -657,6 +750,16 @@ fn draw_hud() {
     }
 }
 
+fn draw_banner() {
+    textscale(2);
+    if (g_tier == 1) { center_text("GALE", 24, FROST, VOID); }
+    else if (g_tier == 2) { center_text("SLEET", 24, FROST, VOID); }
+    else if (g_tier == 3) { center_text("SQUALL", 24, FROST, VOID); }
+    else { center_text("TEMPEST", 24, FROST, VOID); }
+    textscale(1);
+    center_text("THE STORM RISES", 40, AMBER, VOID);
+}
+
 fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
     let x: i64 = (160 - textw(s)) / 2;
     if (shadow >= 0) { color(shadow); cursor(x + 1, y + 1); text(s); }
@@ -676,13 +779,18 @@ fn reset_run() {
     g_heat = START_HEAT; g_inv = 0; g_land = 0; g_fx = 0; g_pop = 0;
     g_speed = SPEED_START; g_dist = 0; g_next = 140 * FP; g_kindle_next = 600 * FP;
     g_score = 0; g_sacc = 0; g_newbest = false; g_shake = 0;
+    g_tier = 0; g_banner = 0;
 }
 
 fn update_play() {
     g_dist += g_speed;
     g_hills += g_speed / 4;
-    if (g_t % RAMP_EVERY == 0 && g_speed < SPEED_CAP) { g_speed += 1; }
-    if (g_speed > SPEED_CAP) { g_speed = SPEED_CAP; }     // lowering the cap takes effect at once
+    let tier: i64 = storm_tier();
+    if (tier != g_tier) { g_tier = tier; if (tier > 0) { storm_rises(); } }
+    if (g_banner > 0) { g_banner -= 1; }
+    let cap: i64 = speed_cap();
+    if (g_t % RAMP_EVERY == 0 && g_speed < cap) { g_speed += 1; }
+    if (g_speed > cap) { g_speed = cap; }     // lowering the cap takes effect at once
     if (g_pop > 0) { g_pop -= 1; }
     g_sacc += g_speed;
     while (g_sacc >= 4 * FP) {
@@ -692,11 +800,11 @@ fn update_play() {
         if (g_score / 500 != before) { voice(1, 6); tone(1568, 1568, 40); }
     }
     g_next -= g_speed;
-    if (g_next <= 0) { spawn(); }
+    if (g_next <= 0) { if (g_tier > 0) { spawn_late(); } else { spawn(); } }
     g_kindle_next -= g_speed;
     if (g_kindle_next <= 0) {
         add_haz(K_KINDLE, 164, 80 + rnd(22), 5);
-        g_kindle_next = (900 + rnd(500)) * FP;
+        g_kindle_next = kindle_gap();
     }
     update_player();
     update_hazards();
@@ -815,6 +923,7 @@ fn tick() {
     if (g_shake > 0 && !frozen) { g_shake -= 1; }
     camera(sx, 0);
     draw_world();
+    if (g_mode == M_PLAY && g_banner > 0 && (g_banner > 40 || (g_banner / 5) % 2 == 0)) { draw_banner(); }   // under the hazards
     draw_hazards();
     if (g_mode == M_PLAY) { draw_player(); } else { spr(S_COAL, PX, GY - 6, 0); }
     draw_parts();
