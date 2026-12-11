@@ -248,10 +248,10 @@ const V_CHAT: i64 = 40;
 const V_SHARE: i64 = 41;
 const V_LAMP_SIT: i64 = 42;
 const V_INVITE: i64 = 43;
-// Sets of verbs and item kinds as bit masks (test with (MASK >> value) & 1).
-const VM_SLEEPING: i64 = 16777222;   // V_SLEEP, V_NAP, V_FNAP
-const KM_BED: i64 = 2113664;   // kinds 7, 14, 21
-const KM_SHARE_FOOD: i64 = 8450;   // kinds 1, 8, 13
+// Literal numbers: a const whose value names another const compiles to 0.
+const SLEEPING_VERBS_MASK: i64 = 16777222;   // V_SLEEP, V_NAP, V_FNAP
+const BED_KINDS_MASK: i64 = 2113664;   // kinds 7, 14, 21
+const SHARE_FOOD_KINDS_MASK: i64 = 8450;   // kinds 1, 8, 13
 // menu_obj while GLIM's panel is open (a furniture index, or -1 for the door's menu).
 const MENU_GLIM: i64 = -2;
 // Per verb: minutes it runs (0 = until its need is full, at most ACT_MAX_MIN), bead cost paid at the start,
@@ -1951,7 +1951,7 @@ fn snd_sell() { voice(1, 6); tone(784, 523, 80); }
 
 // What each verb sounds like when Wick starts it (a soft cue per action).
 fn snd_verb(v: i64) {
-  if (((VM_SLEEPING >> v) & 1) != 0) { voice(2, 4); tone(440, 220, 260); }
+  if (((SLEEPING_VERBS_MASK >> v) & 1) != 0) { voice(2, 4); tone(440, 220, 260); }
   else if (v == V_SIT) { voice(2, 3); tone(330, 262, 60); }
   else if (v == V_SNACK || v == V_CRUMBS || v == V_BERRY || v == V_EATT) { voice(4, 4); tone(700, 300, 30); voice(2, 5); tone(520, 600, 50); }
   else if (v == V_BRUSH) { voice(4, 3); tone(2000, 1200, 80); }
@@ -2254,7 +2254,7 @@ fn begin_use() {
   let dur: i64 = VB_DUR[v];
   w_min = dur > 0 ? dur : ACT_MAX_MIN;
   if (v == V_SLEEP) { w_min = 1440; }
-  if (((VM_SLEEPING >> v) & 1) != 0) { w_state = 3; }
+  if (((SLEEPING_VERBS_MASK >> v) & 1) != 0) { w_state = 3; }
   else if (v == V_WHITTLE) { w_state = 5; whittle_begin(); }
   else { w_state = 2; }
   if (v == V_COOK) { lm_dirty = 1; }
@@ -2754,7 +2754,7 @@ fn tint_wick() {
 fn bed_fl() -> i64 {
   if (w_seat == 0 || w_obj < 0) { return 0; }
   let k: i64 = ob_k[w_obj];
-  return ((KM_BED >> k) & 1) != 0 ? c_fl[w_obj] as i64 : 0;
+  return ((BED_KINDS_MASK >> k) & 1) != 0 ? c_fl[w_obj] as i64 : 0;
 }
 
 fn wick_bob() -> i64 {
@@ -3167,7 +3167,7 @@ fn hop_glim() {
   if (walk[glim_job_cell] == 0) { fm_job = 0; glim_job_ticks = 0; }
   if (walk[glim_goal] == 0) { glim_goal = glim_step > 0 ? glim_next : glim_cell; }
   if (walk[glim_cell] != 0 && (glim_step == 0 || walk[glim_next] != 0)) { return; }
-  glim_cell = nearest_reachable(fam_x(), fam_y());
+  glim_cell = nearest_reachable(glim_x(), glim_y());
   glim_next = glim_cell; glim_goal = fm_on == 2 ? door_cell() : glim_cell; glim_step = 0;
 }
 
@@ -3781,8 +3781,8 @@ fn draw_menu() {
   let mut bx: i64 = tsx(g_n - 2, 0) + 10;
   let mut by: i64 = tsy(g_n - 2, 0) + 2;
   if (o >= 0) { bx = (c_sx[o] as i64) + (c_w[o] as i64) + 2; by = (c_sy[o] as i64) + 4; }
-  if (o == MENU_GLIM) { bx = tsx(fam_x(), fam_y()) + 8; by = tsy(fam_x(), fam_y()) - 10; }
-  if (bx + pw > 158) { bx = (o >= 0 ? (c_sx[o] as i64) : (o == MENU_GLIM ? tsx(fam_x(), fam_y()) - 6 : tsx(g_n - 2, 0) - 8)) - pw - 2; }
+  if (o == MENU_GLIM) { bx = tsx(glim_x(), glim_y()) + 8; by = tsy(glim_x(), glim_y()) - 10; }
+  if (bx + pw > 158) { bx = (o >= 0 ? (c_sx[o] as i64) : (o == MENU_GLIM ? tsx(glim_x(), glim_y()) - 6 : tsx(g_n - 2, 0) - 8)) - pw - 2; }
   bx = max_i64(bx, 1);
   by = clamp_i64(by, 12, 124 - h);
   panel_box(bx, by, pw, h);
@@ -4981,7 +4981,7 @@ fn action_goal() {
   if (v == V_SLEEP && need[0] >= 1000 && w_ran >= 240) {
     goal_event(5);
     let k: i64 = w_obj >= 0 ? ob_k[w_obj] : -1;
-    if (k >= 0 && ((KM_BED >> k) & 1) != 0) { goal_event(14); }
+    if (k >= 0 && ((BED_KINDS_MASK >> k) & 1) != 0) { goal_event(14); }
   } else if (v == V_BRUSH && w_ran >= 20) { goal_event(6); }
   else if (v == V_SCRUB && w_ran >= 20) { goal_event(10); }
 }
@@ -5516,8 +5516,8 @@ fn cs_draw() {
 // ---- the neighbour GLIM (family wave F1) ----
 // Nothing here runs, and no rnd() is drawn, until the player invites GLIM at the door (fm_on is 0 until then).
 fn door_cell() -> i64 { return cell(g_n - 2, 0); }
-fn fam_x() -> i64 { return glim_cell % GW - 1; }
-fn fam_y() -> i64 { return glim_cell / GW - 1; }
+fn glim_x() -> i64 { return glim_cell % GW - 1; }
+fn glim_y() -> i64 { return glim_cell / GW - 1; }
 
 // Is the cursor on GLIM (his cell, or the one he is walking to)?
 fn on_glim() -> bool { return cell(g_cx, g_cy) == glim_cell || (glim_step > 0 && cell(g_cx, g_cy) == glim_next); }
@@ -5574,7 +5574,7 @@ fn fam_order(v: i64) {
     bfs(w_tx, w_ty);
     for (let mut i: i64 = 0; i < ob_n; i += 1) {
       let k: i64 = ob_k[i];
-      if (item_ok(i) && (v == V_SHARE ? ((KM_SHARE_FOOD >> k) & 1) != 0 : K_LIGHT[k] != 0)) {
+      if (item_ok(i) && (v == V_SHARE ? ((SHARE_FOOD_KINDS_MASK >> k) & 1) != 0 : K_LIGHT[k] != 0)) {
         let u: i64 = use_tile(i);
         if (u >= 0 && (dist[u] as i64) < best) { best = dist[u] as i64; goal = u; }
       }
@@ -5626,7 +5626,7 @@ fn fam_tick() {
   fm_wait -= 1;
   if (fm_wait > 0) { return; }
   fm_wait = 150 + rnd(150);
-  bfs(fam_x(), fam_y());
+  bfs(glim_x(), glim_y());
   for (let mut t: i64 = 0; t < 8; t += 1) {
     let c: i64 = cell(rnd(g_n), rnd(g_n));
     let d: i64 = dist[c] as i64;
@@ -5636,8 +5636,8 @@ fn fam_tick() {
 
 // GLIM, look B: grey-blue wax, twin blue flames.
 fn draw_glim() {
-  let x0: i64 = fam_x();
-  let y0: i64 = fam_y();
+  let x0: i64 = glim_x();
+  let y0: i64 = glim_y();
   let dx: i64 = glim_step > 0 ? glim_next % GW - 1 - x0 : 0;
   let dy: i64 = glim_step > 0 ? glim_next / GW - 1 - y0 : 0;
   let px: i64 = tsx(x0, y0) + (dx - dy) * 8 * glim_step / FM_STEP_TICKS + (glim_job_ticks > 0 ? (walk[glim_cell + 1] != 0 ? 6 : -6) : 0);
