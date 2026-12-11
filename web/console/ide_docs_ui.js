@@ -89,6 +89,7 @@
   // Can this example go into a cart at the caret? Not a whole cart (it brings its own entry points), and every call is a native or something the example defines.
   function insertable(m, lex, text) {
     if (/@(?:entry|on_tick|on_reload|event)\b/.test(text)) return false;
+    if (/\.\.\.|\brettype\b|\bparam2?\b|:\s*type\b|\bname\s*\(/.test(maskCode(text))) return false;   // a grammar schematic, not code
     var defined = Object.create(null), re = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)/g, hit;
     while ((hit = re.exec(text))) defined[hit[1]] = true;
     var bare = text.replace(/\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"/g, ''), call = /([A-Za-z_][A-Za-z0-9_]*)\s*\(/g, prior;
@@ -103,6 +104,75 @@
   function nativeTemplate(n) {
     var m = /\(([^)]*)\)/.exec(n.sig), names = !m ? [] : m[1].split(',').map(function (p) { return p.split(':')[0].trim(); }).filter(Boolean);
     return n.name + '(' + names.join(', ') + ')';
+  }
+
+  // ---- where an insert goes ------------------------------------------------------------------------------------
+  var INDENT_UNIT = '    ', DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
+  function maskCode(code) {                // comments and strings blanked, every offset and line break kept
+    return code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|r?"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, function (t) { return t.replace(/[^\n]/g, ' '); });
+  }
+  function braceDepth(code) {
+    var bare = maskCode(code);
+    return (bare.match(/\{/g) || []).length - (bare.match(/\}/g) || []).length;
+  }
+  function lineBounds(code, at) {
+    var a = code.lastIndexOf('\n', at - 1) + 1, b = code.indexOf('\n', at);
+    return { start: a, end: b < 0 ? code.length : b };
+  }
+  function indentOf(line) { return /^[ \t]*/.exec(line)[0]; }
+  function reindent(text, indent) {        // the example's own margin becomes indent; lines inside a triple-quoted string stay as written
+    var lines = text.split('\n'), inString = false, least = Infinity;
+    lines.forEach(function (l) {
+      if (!inString && l.trim()) least = Math.min(least, indentOf(l).length);
+      if ((l.match(/"""/g) || []).length % 2) inString = !inString;
+    });
+    inString = false;
+    return lines.map(function (l) {
+      var keep = inString;
+      if ((l.match(/"""/g) || []).length % 2) inString = !inString;
+      return keep || !l.trim() ? l : indent + l.slice(least === Infinity ? 0 : least);
+    }).join('\n');
+  }
+  // the @on_tick body: where a statement goes when the caret is outside every function
+  function tickBody(code) {
+    var bare = maskCode(code), head = /@on_tick\s+fn\s+\w+\s*\([^)]*\)\s*(?:->\s*\w+\s*)?\{/.exec(bare);
+    if (!head) return null;
+    var open = head.index + head[0].length;
+    for (var i = open, depth = 1; i < bare.length; i++) {
+      if (bare[i] === '{') depth++;
+      else if (bare[i] === '}' && --depth === 0) return { open: open, close: i, fnIndent: indentOf(code.slice(lineBounds(code, head.index).start)) };
+    }
+    return null;
+  }
+  // planInsert(code, from, to, text, what) -> { from, to, text, select: [a, b] | null, line } | { error }: replace code[from..to] by text.
+  // what: 'colour' goes in as typed; 'example' is a block of statements or declarations; any other word is the native whose call it is.
+  // Code goes on a line of its own below the caret's line, with that line's indentation (one more after a '{'), and a native gets its ';'.
+  function planInsert(code, from, to, text, what) {
+    function plan(f, t, body, mark) {      // mark: where in body the first parameter name sits, or -1
+      var sel = null;
+      if (mark >= 0) { var name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(body.slice(mark)); if (name) sel = [f + mark, f + mark + name[0].length]; }
+      return { from: f, to: t, text: body, select: sel, line: code.slice(0, f).split('\n').length + (body.charAt(0) === '\n' ? 1 : 0) };
+    }
+    function markIn(lead, body) { var k = /\(\s*/.exec(body); return what === 'example' || !k ? -1 : lead.length + k.index + k[0].length; }
+    if (what === 'colour') return plan(from, to, text, -1);
+    var isDecl = DECLARATION_START.test(text), inside = braceDepth(code.slice(0, to)) > 0;
+    var body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
+    if (isDecl && inside) return { error: 'move the caret outside every function to insert a declaration' };
+    if (!isDecl && !inside) {
+      var tick = tickBody(code);
+      if (!tick) return { error: 'put the caret inside a function to insert code' };
+      var kept = code.slice(tick.open, tick.close).replace(/\s+$/, ''), end = tick.open + kept.length;
+      var prior = kept.trim() ? code.slice(lineBounds(code, end - 1).start, end) : '', pad = prior.trim() ? indentOf(prior) : tick.fnIndent + INDENT_UNIT;
+      var placed = what === 'example' ? reindent(body, pad) : pad + body, lead = '\n' + placed;
+      if (code.slice(end, tick.close).indexOf('\n') >= 0) return plan(end, end, lead, markIn('\n' + pad, body));
+      return plan(end, tick.close, lead + '\n' + tick.fnIndent, markIn('\n' + pad, body));
+    }
+    var b = lineBounds(code, to), line = code.slice(b.start, b.end), indent = isDecl ? '' : indentOf(line);
+    if (!isDecl && /\{\s*$/.test(maskCode(line))) indent += INDENT_UNIT;
+    var out = what === 'example' ? reindent(body, indent) : indent + body;
+    if (!line.trim()) return plan(b.start, b.end, out, markIn(indent, body));
+    var gap = isDecl ? '\n\n' : '\n';
+    return plan(b.end, b.end, gap + out, markIn(gap + indent, body));
   }
 
   // ---- terms and spans -------------------------------------------------------------------------------------
@@ -143,17 +213,65 @@
     });
     return out.map(function (tk) { return [tk[0], tk[1], tk[0] && termKind(m, lex, tk[1]) ? tk[1] : '']; });
   }
+  // The short passage a card shows for a keyword, annotation or type: the table row that names it, else the first paragraph or list item of
+  // its guide section that mentions it (a paragraph that only introduces something with ':' does not count), cut after a sentence or two.
+  var CARD_MAX = 230;
+  function cutSpans(spans) {
+    var out = [], len = 0;
+    for (var i = 0; i < spans.length; i++) {
+      var sp = spans[i], text = sp.t !== undefined ? sp.t : '';
+      if (sp.kids) { len += sp.kids.reduce(function (n, k) { return n + (k.t || '').length; }, 0); out.push(sp); continue; }
+      if (len + text.length > CARD_MAX) {
+        var stop = -1, re = /[.!?](?=\s|$)/g, hit;
+        while ((hit = re.exec(text))) { if (len + hit.index + 1 >= 60 && len + hit.index + 1 <= CARD_MAX) stop = hit.index + 1; else if (len + hit.index + 1 > CARD_MAX) break; }
+        out.push({ s: sp.s, t: stop > 0 ? text.slice(0, stop) : text.slice(0, Math.max(0, CARD_MAX - len)).replace(/\s+\S*$/, '') + '...' });
+        return out;
+      }
+      len += text.length; out.push(sp);
+    }
+    return out;
+  }
+  function mentions(md, spans, word) {
+    var t = md.plainText(spans), at = t.indexOf(word);
+    while (at >= 0) {
+      if (!/[A-Za-z0-9_@]/.test(t.charAt(at - 1) || ' ') && !/[A-Za-z0-9_]/.test(t.charAt(at + word.length) || ' ')) return true;
+      at = t.indexOf(word, at + 1);
+    }
+    return false;
+  }
+  function topicPassage(m, topic, word) {
+    var a = m.ast(topic.path), md = m.md, i = 0, plain = md.plainText, rowHit = null, loose = null, tableHit = null;
+    for (; i < a.length; i++) if (a[i].id === topic.id) break;
+    for (i++; i < a.length && a[i].k !== 'h'; i++) {
+      var b = a[i];
+      if (b.k === 'table') {
+        b.rows.forEach(function (r) {
+          if (rowHit) return;
+          if (plain(r[0]).trim() === word) {
+            var spans = [];
+            r.slice(1).forEach(function (cell, c) {
+              if (!plain(cell).trim() || plain(cell).trim() === 'n/a') return;
+              if (spans.length) spans.push({ s: 'p', t: '. ' });
+              spans.push({ s: 'b', kids: [{ s: 'p', t: plain(b.head[c + 1]) + ': ' }] });
+              spans = spans.concat(cell);
+            });
+            rowHit = spans;
+          } else if (!tableHit && mentions(md, r[0], word)) tableHit = r;
+        });
+      } else if (!loose) {
+        var spansList = b.k === 'p' ? [b.spans] : b.k === 'ul' || b.k === 'ol' ? b.items.map(function (it) { return it.spans; }) : [];
+        spansList.forEach(function (sp) { if (!loose && !/:\s*$/.test(plain(sp).trim()) && mentions(md, sp, word)) loose = sp; });
+      }
+    }
+    return rowHit || (loose && cutSpans(loose)) || null;
+  }
   // everything a card shows for a word: { kind, word, native, topic, title, para }, or null when the word is not a term
   function card(m, lex, word) {
     var kind = termKind(m, lex, word);
     if (!kind) return null;
-    var topic = topicTarget(m, word), para = null;
-    if (topic && topic.id && kind !== 'native') {
-      var a = m.ast(topic.path), i = 0;
-      for (; i < a.length; i++) if (a[i].id === topic.id) break;
-      for (i++; i < a.length; i++) { if (a[i].k === 'p') { para = a[i].spans; break; } if (a[i].k === 'h') break; }
-    }
-    return { kind: kind, word: word, native: m.byName[word] || null, topic: topic, title: topic ? m.title(topic.path) : '', para: para };
+    var topic = topicTarget(m, word);
+    return { kind: kind, word: word, native: m.byName[word] || null, topic: topic, title: topic ? m.title(topic.path) : '',
+      para: topic && topic.id && kind !== 'native' ? topicPassage(m, topic, word) : null };
   }
 
   // ---- search ----------------------------------------------------------------------------------------------
@@ -174,11 +292,13 @@
         });
       })(m.ast(p.path));
     });
-    return { m: m, heads: heads, texts: texts, keys: (keyRows || []).map(function (r, i) { return { i: i, keys: r.keys, action: r.action, group: r.group, lower: (r.keys + ' ' + r.action).toLowerCase() }; }) };
+    return { m: m, heads: heads, texts: texts, keys: (keyRows || []).map(function (r, i) { return { i: r.id !== undefined ? r.id : i, keys: r.keys, action: r.action, group: r.group, lower: (r.keys + ' ' + r.action).toLowerCase() }; }) };
   }
-  function snippet(s, at) {
-    var from = Math.max(0, at - 30), t = s.slice(from, from + 90);
-    return (from > 0 ? '...' : '') + t + (from + 90 < s.length ? '...' : '');
+  function snippet(s, at) {                // about 90 characters around the match, cut between words
+    var from = Math.max(0, at - 30), to = Math.min(s.length, from + 90);
+    if (from > 0) { var sp = s.indexOf(' ', from); if (sp >= 0 && sp < at) from = sp + 1; }
+    if (to < s.length) { var back = s.lastIndexOf(' ', to); if (back > at) to = back; }
+    return (from > 0 ? '...' : '') + s.slice(from, to) + (to < s.length ? '...' : '');
   }
   // A query word matches where a word of the text starts with it; up to three letters it must be the whole word, so 'if' does not find 'specific'.
   // A word made only of symbols (like '#' or '+') is taken literally, and only for key rows.
@@ -191,7 +311,9 @@
   function search(ix, query) {
     var q = String(query || '').trim().toLowerCase(), res = { topics: [], natives: [], heads: [], texts: [], keys: [] };
     if (!q) return res;
-    var words = q.split(/\s+/), starts = words.map(wordStart);
+    var words = q.split(/[\s+\/]+/).filter(Boolean);                // 'ctrl+z' asks for the words ctrl and z, as 'ctrl z' does
+    if (!words.length) words = q.split(/\s+/);
+    var starts = words.map(wordStart);
     var keyStarts = words.map(function (w) { return wordStart(w, true); });
     function matches(lower, forKeys) { return (forKeys ? keyStarts : starts).every(function (re) { return re && re.test(lower); }); }
     var bare = q.replace(/^@/, '');
@@ -229,7 +351,7 @@
   function outline(ast) { return ast.filter(function (b) { return b.k === 'h' && b.level === 2; }); }
 
   var Pure = {
-    model: model, nativeTemplate: nativeTemplate, insertable: insertable, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
+    model: model, nativeTemplate: nativeTemplate, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet
   };
@@ -304,7 +426,7 @@
       box.appendChild(row);
       if (copyBtn) row.appendChild(copyBtn);
       if (info.inCart && o.insert && insertable(m, lex, info.text)) {
-        btn('doc-copy dx-act', 'Insert', row, function () { o.insert(info.text, 'example'); }).setAttribute('aria-label', 'Insert this example at the caret in the editor');
+        btn('doc-copy dx-act', 'Insert', row, function (e) { doInsert(info.text, 'example', e.currentTarget); }).setAttribute('aria-label', 'Insert this example at the caret in the editor');
       }
       Array.prototype.forEach.call(info.code.querySelectorAll('.nat, .kw, .decl, .type, .ann'), function (s) {
         if (termKind(m, lex, s.textContent)) { s.classList.add('dx-term'); s.setAttribute('data-term', s.textContent); }
@@ -380,9 +502,21 @@
       ui.card = el('div', 'dx-card', root); ui.card.hidden = true; ui.card.setAttribute('role', 'dialog'); ui.card.setAttribute('aria-label', 'Term card');
       ui.results = el('div', 'dx-results', root); ui.results.hidden = true; ui.results.id = 'dxResults'; ui.results.setAttribute('role', 'listbox'); ui.results.setAttribute('aria-label', 'Search results');
       ui.live = el('p', 'sr', root); ui.live.setAttribute('aria-live', 'polite');
+      ui.toast = el('div', 'dx-toast', root); ui.toast.hidden = true; ui.toast.setAttribute('role', 'status');
       wireEvents();
     }
+    // On a phone the sheet around the docs scrolls, and it forgets its place when it closes: each tab's place is kept here and put back when the sheet shows again.
+    var reading = {}, wasShown = false;
+    function rememberReading() { if (ui.root.clientHeight > 0 && ui.sheet) reading[state.tab] = ui.sheet.scrollTop; }
+    function watchSheet() {
+      var sc = ui.root.closest('.ph-pbody');
+      if (sc && sc !== ui.sheet) { if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading); ui.sheet = sc; sc.addEventListener('scroll', rememberReading, { passive: true }); }
+    }
     function measure() {
+      watchSheet();
+      var shown = ui.root.clientHeight > 0;
+      if (shown && !wasShown && ui.sheet && reading[state.tab] !== undefined) ui.sheet.scrollTop = reading[state.tab];
+      wasShown = shown;
       var w = ui.root.clientWidth;
       if (w > 0) ui.root.classList.toggle('dx-narrow', w < 620);
       if (ui.top.offsetHeight) {
@@ -488,7 +622,7 @@
       var top = el('div', 'dx-nat-top', a);
       signature(top, n);
       var acts = el('div', 'dx-acts', top), g = m.groupByName[n.group];
-      if (o.insert) btn('dx-act', 'Insert', acts, function () { o.insert(nativeTemplate(n), n.name); }).setAttribute('aria-label', 'Insert ' + n.name + ' at the caret');
+      if (o.insert) btn('dx-act', 'Insert', acts, function (e) { doInsert(nativeTemplate(n), n.name, e.currentTarget); }).setAttribute('aria-label', 'Insert ' + n.name + ' at the caret');
       if (!n.math) btn('dx-act', 'Guide', acts, function () { open({ tab: 'guide', page: data.home, id: g && g.headId }); }).setAttribute('aria-label', 'Open ' + n.name + ' in the guide');
       var d = el('p', 'dx-desc', a);
       if (n.detail) spansToDom(d, n.detail); else d.textContent = n.desc;
@@ -513,7 +647,7 @@
         var sws = el('div', 'dx-ramp-s', row);
         for (var i = r[1]; i < r[2]; i++) {
           (function (i) {
-            var b = btn('dx-sw pal-' + i, '', sws, function () { if (o.insert) o.insert(i.toString(16), 'colour'); });
+            var b = btn('dx-sw pal-' + i, '', sws, function (e) { if (o.insert) doInsert(i.toString(16), 'colour', e.currentTarget); });
             b.setAttribute('aria-label', 'Palette ' + i + ' ' + (pal.names[i] || '') + ': insert ' + i.toString(16));
             el('b', '', b, i.toString(16)); el('span', '', b, pal.names[i] || '');
             if (pal.rgba) el('small', '', b, '#' + hex2(pal.rgba[i * 4]) + hex2(pal.rgba[i * 4 + 1]) + hex2(pal.rgba[i * 4 + 2]));
@@ -580,7 +714,9 @@
       return groups;
     }
     function keyRows() {
-      return keyGroups().reduce(function (a, g) { return a.concat(g.rows.map(function (r) { return { keys: r.cell.textContent.trim(), action: r.action, group: g.name }; })); }, []);
+      var rows = keyGroups().reduce(function (a, g) { return a.concat(g.rows.map(function (r) { return { keys: r.cell.textContent.trim(), action: r.action, group: g.name }; })); }, []);
+      if (o.keysNote) rows.push({ id: 'note', keys: 'Game keys', action: o.keysNote, group: 'Keys' });
+      return rows;
     }
     function showKeys() {
       railHead('Keys');
@@ -589,7 +725,7 @@
         railRow(g.name, gi === 0, function () { scrollToEl(ui.view.querySelector('[id="dx-k-' + gi + '"]')); mark(ui.rail.querySelectorAll('.dx-rrow'), function (b) { return b.querySelector('.dx-rtxt').textContent === g.name; }); });
         var s = el('section', 'dx-group', ui.view); s.id = 'dx-k-' + gi;
         el('h3', '', el('header', 'dx-ghead', s), g.name);
-        if (gi === 0 && o.keysNote) el('p', 'dx-knote', s, o.keysNote);
+        if (gi === 0 && o.keysNote) el('p', 'dx-knote', s, o.keysNote).id = 'dx-key-note';
         var list = el('div', 'dx-keys', s);
         g.rows.forEach(function (r) {
           var row = el('div', 'dx-krow', list), kk = el('div', 'dx-kk', row);
@@ -598,6 +734,39 @@
           el('div', 'dx-kact', row, r.action);
         });
       });
+    }
+
+
+    // ---- inserting: o.insert(text, what) answers { ok, message, caretVisible }; the answer shows here, where the reader is looking
+    var toastTimer = 0;
+    function closeToast() { win.clearTimeout(toastTimer); ui.toast.hidden = true; clear(ui.toast); }
+    function showToast(res) {
+      closeToast();
+      el('span', 'dx-toast-msg', ui.toast, res.message);
+      var acts = el('span', 'dx-toast-acts', ui.toast);
+      if (res.ok && o.undo) btn('dx-act', 'Undo', acts, function () { o.undo(); closeToast(); });
+      if (o.showCode) btn('dx-act', res.ok ? 'Show in code' : 'Go to code', acts, function () { closeToast(); o.showCode(); });
+      btn('dx-act dx-toast-x', 'Close', acts, closeToast).setAttribute('aria-label', 'Dismiss this message');
+      ui.toast.hidden = false;
+      if (!phone()) {                                // along the foot of the panel as far as it shows
+        var R = ui.root.getBoundingClientRect();
+        ui.toast.style.left = Math.max(0, R.left) + 8 + 'px';
+        ui.toast.style.width = Math.min(R.width, win.innerWidth - Math.max(0, R.left)) - 16 + 'px';
+        ui.toast.style.bottom = Math.max(0, win.innerHeight - R.bottom) + 8 + 'px';
+      }
+      toastTimer = win.setTimeout(closeToast, res.ok ? 7000 : 12000);
+    }
+    function doInsert(text, what, button) {
+      var res = o.insert(text, what);
+      if (!res) return;
+      if (res.ok && button) {
+        var was = button.getAttribute('data-label') || button.textContent;
+        button.setAttribute('data-label', was);
+        if (button.classList.contains('dx-act')) { button.textContent = 'Inserted'; win.setTimeout(function () { button.textContent = was; button.removeAttribute('data-label'); }, 1200); }
+      }
+      showToast(res);
+      ui.live.textContent = res.message;
+      if (res.ok && res.caretVisible === false && button && button.isConnected) button.focus({ preventScroll: true });   // keys the reader types next stay in the docs
     }
 
     // ---- cards on terms
@@ -610,15 +779,15 @@
       var sg = el('div', 'dx-card-sig', box);
       if (c.native) signature(sg, c.native); else spansInto(sg, [[c.kind === 'annotation' ? 'ann' : c.kind === 'type' ? 'type' : 'kw', word, '']]);
       if (c.native) {
-        el('div', 'dx-card-doc', box, c.native.desc);
-        if (c.native.detail && c.native.detail.length) spansToDom(el('div', 'dx-card-more', box), c.native.detail);
-      } else if (c.para) spansToDom(el('div', 'dx-card-more', box), c.para);
+        if (c.native.detail && c.native.detail.length) spansToDom(el('div', 'dx-card-doc', box), c.native.detail);
+        else el('div', 'dx-card-doc', box, c.native.desc);
+      } else if (c.para) spansToDom(el('div', 'dx-card-doc', box), c.para);
       var acts = el('div', 'dx-card-acts', box);
       if (c.native) {
         var nat = c.native, g = m.groupByName[nat.group];
         btn('dx-act', 'Reference', acts, function () { open({ native: nat.name }); });
         if (!nat.math) btn('dx-act', 'Guide', acts, function () { open({ tab: 'guide', page: data.home, id: g && g.headId }); });
-        if (o.insert) btn('dx-act', 'Insert', acts, function () { o.insert(nativeTemplate(nat), nat.name); closeCard(); });
+        if (o.insert) btn('dx-act', 'Insert', acts, function (e) { var from = e.currentTarget; doInsert(nativeTemplate(nat), nat.name, from); closeCard(); });
       } else if (c.topic) btn('dx-act', 'Guide: ' + c.title, acts, function () { open({ tab: 'guide', page: c.topic.path, id: c.topic.id }); });
       box.hidden = false;
       placeCard(t);
@@ -634,6 +803,11 @@
       var top = r.bottom - R.top + 6;
       if (r.bottom + c.offsetHeight + 8 > win.innerHeight) top = r.top - R.top - c.offsetHeight - 6;
       c.style.top = Math.max(4, top) + 'px';
+    }
+    function followTerm() {                          // the card stays beside its term while the view scrolls, and goes when the term does
+      if (!cardFor || ui.card.hidden || phone()) return;
+      var r = cardFor.getBoundingClientRect(), v = ui.view.getBoundingClientRect();
+      if (r.bottom < v.top || r.top > v.bottom) closeCard(); else placeCard(cardFor);
     }
     function closeCard() {
       if (!ui.card || ui.card.hidden) return;
@@ -668,10 +842,14 @@
         el('span', 'dx-rest tk-' + (kind === 'annotation' ? 'ann' : kind === 'type' ? 'type' : 'kw'), row, it.word);
         el('span', 'dx-resd', row, 'the guide: ' + m.title(topicTarget(m, it.word).path));
       }, function (it) { return { topic: it.word }; });
-      group('Natives', res.natives, 6, function (row, it) { signature(row, it.native); el('span', 'dx-resd', row, it.native.group + ' - ' + it.native.desc); }, function (it) { return { native: it.native.name }; });
+      var byName = res.natives.filter(function (it) { return it.score >= 150; }), byDesc = res.natives.filter(function (it) { return it.score < 150; });
+      function drawNative(row, it) { signature(row, it.native); el('span', 'dx-resd', row, it.native.group + ' - ' + it.native.desc); }
+      function nativeGoto(it) { return { native: it.native.name }; }
+      group('Natives', byName, 6, drawNative, nativeGoto);
       group('Guide headings', res.heads, 5, function (row, it) { el('span', 'dx-rest', row, it.head.text); el('span', 'dx-resd', row, m.title(it.head.path)); }, function (it) { return { tab: 'guide', page: it.head.path, id: it.head.id }; });
-      group('Guide text', res.texts, 4, function (row, it) { el('span', 'dx-rest dx-rest-text', row, snippet(it.text.text, it.at)); el('span', 'dx-resd', row, m.title(it.text.path)); }, function (it) { return { tab: 'guide', page: it.text.path, id: it.text.id }; });
       group('Keys', res.keys, 4, function (row, it) { el('span', 'dx-rest dx-mono', row, it.key.keys.length > 44 ? it.key.keys.slice(0, 44) + '...' : it.key.keys); el('span', 'dx-resd', row, it.key.action); }, function (it) { return { tab: 'keys', key: it.key.i }; });
+      group('Guide text', res.texts, 4, function (row, it) { el('span', 'dx-rest dx-rest-text', row, snippet(it.text.text, it.at)); el('span', 'dx-resd', row, m.title(it.text.path)); }, function (it) { return { tab: 'guide', page: it.text.path, id: it.text.id }; });
+      group('Natives by description', byDesc, 4, drawNative, nativeGoto);
       if (!any) el('div', 'dx-resnone', r, 'Nothing found for "' + q + '".');
       else el('div', 'dx-reskeys', r, 'Up and Down to move, Enter to open, Esc to close');
       r.hidden = false;
@@ -731,6 +909,8 @@
     function destroy() {
       doc.removeEventListener('pointerdown', onOutsidePointer, true);
       stopSpy();
+      if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading);
+      win.clearTimeout(toastTimer);
       if (ui.watch) ui.watch.disconnect();
       if (ui.root && ui.root.parentNode) ui.root.parentNode.removeChild(ui.root);
     }
@@ -752,6 +932,7 @@
         if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); root.classList.add('dx-searching'); ui.q.focus(); }
         else if (e.key === 'Escape' && !ui.card.hidden) { e.stopPropagation(); closeCard(); }
       });
+      ui.view.addEventListener('scroll', followTerm, { passive: true });
       doc.addEventListener('pointerdown', onOutsidePointer, true);
       // a pointer that can hover opens a card after a short rest; a tap opens it on touch. The card holds buttons, so it stays while the pointer is on it.
       root.addEventListener('mouseover', function (e) {

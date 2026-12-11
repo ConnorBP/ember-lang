@@ -2061,26 +2061,29 @@
       else fallback();
     } catch (e) { fallback(); }
   }
-  function braceDepth(code) {
-    const bare = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '');
-    return (bare.match(/\{/g) || []).length - (bare.match(/\}/g) || []).length;
+  function editorCaretVisible() {
+    const r = editor.textarea.getBoundingClientRect();
+    return r.bottom > 40 && r.top < window.innerHeight - 40;
   }
-  const DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
-  function insertFromDocs(text, what) {              // on a phone the Docs sheet covers the editor: show the code first, then insert at the caret
+  // Puts an insert from the Docs into the code and answers { ok, message, caretVisible } for the Docs to show. Where it goes is decided
+  // before anything moves, so a refusal leaves the Docs open on a phone.
+  function insertFromDocs(text, what) {
+    const ta = editor.textarea, plan = EP.DocsUI.pure.planInsert(ta.value, ta.selectionStart, ta.selectionEnd, text, what);
+    if (plan.error) return { ok: false, message: plan.error };
     const go = function () {
-      const ta = editor.textarea;
-      if (what !== 'colour') {                         // code goes after any selection, and where it can compile: a call inside a function, a declaration outside
-        const at = ta.selectionEnd, inside = braceDepth(ta.value.slice(0, at)) > 0;
-        if (DECLARATION_START.test(text) === inside) {
-          setStatus([inside ? 'move the caret outside every function to insert a declaration' : 'put the caret inside a function to insert code']);
-          return;
-        }
-        ta.setSelectionRange(at, at);
-      }
-      editor.insertAtCaret(what === 'example' && text.slice(-1) !== '\n' ? text + '\n' : text);
-      setStatus([what === 'example' ? 'inserted an example from the docs - Undo takes it back' : 'inserted ' + text]);
+      ta.setSelectionRange(plan.from, plan.to);
+      editor.insertAtCaret(plan.text);
+      if (plan.select) ta.setSelectionRange(plan.select[0], plan.select[1]);
+      editor.revealCaret();
+      setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
     };
     if (!(inApp() && phone.showCode(go))) go();
+    return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible() };
+  }
+  function showCodeFromDocs() {
+    if (inApp() && phone.showCode()) return;
+    editor.textarea.scrollIntoView({ block: 'center' });
+    editor.focus();
   }
   function rememberDocsPlace(place) { store.set(K_DOCS, JSON.stringify(place)); }
   function savedDocsPlace() {
@@ -2091,27 +2094,26 @@
     const host = $('docsRoot'), status = $('docsStatus');
     if (!host) return Promise.resolve();
     docsLoad = (async function () {
-      let file = 'ide_md.js';
+      let file = '';
       try {
-        if (!(EP.Md && EP.Md.render)) await loadScript('ide_md.js');
-        file = 'ide_docs_data.js';
-        if (!(EP.DOCS && EP.DOCS.pages)) await loadScript('ide_docs_data.js');
-        file = 'ide_docs.css';
-        if (!docsStyled) { await loadStyle('ide_docs.css'); docsStyled = true; }
-        file = 'ide_docs_ui.js';
-        if (!(EP.DocsUI && EP.DocsUI.create)) await loadScript('ide_docs_ui.js');
-        file = '';
+        const loads = [EP.Md && EP.Md.render ? null : loadScript('ide_md.js'), EP.DOCS && EP.DOCS.pages ? null : loadScript('ide_docs_data.js'),
+          docsStyled ? null : loadStyle('ide_docs.css'), EP.DocsUI && EP.DocsUI.create ? null : loadScript('ide_docs_ui.js')];
+        const got = await Promise.allSettled(loads.map(function (p) { return p || Promise.resolve(); }));   // all four start together; none needs another to load
+        if (got[2].status === 'fulfilled') docsStyled = true;
+        const bad = got.findIndex(function (r) { return r.status === 'rejected'; });
+        if (bad >= 0) { file = ['ide_md.js', 'ide_docs_data.js', 'ide_docs.css', 'ide_docs_ui.js'][bad]; throw got[bad].reason; }
         const t0 = performance.now();
         docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
-          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, copy: copyDoc,
+          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, undo: function () { editor.undo(); }, showCode: showCodeFromDocs, copy: copyDoc,
           place: savedDocsPlace(), remember: rememberDocsPlace, log: function (m) { addLog(m, 'warn'); } });
         if (status) status.remove();
         $('docsKeys').hidden = true;
         host.dataset.renderMs = (performance.now() - t0).toFixed(1);
       } catch (e) {
         docsLoad = null; docsUi = null;                                   // a later open tries again
-        if (status) status.textContent = file ? 'The docs are not available: ' + file + ' did not load.' : 'The docs could not be shown.';
-        if (!file) addLog('docs: ' + String((e && e.message) || e), 'warn');
+        const why = String((e && e.message) || e);
+        if (status) status.textContent = file ? 'The docs are not available: ' + file + ' did not load.' : 'The docs could not be shown. ' + why;
+        if (!file) addLog('docs: ' + why, 'warn');
         $('docsKeys').hidden = false;                                     // the keys table still reads without the interface
       }
     })();
