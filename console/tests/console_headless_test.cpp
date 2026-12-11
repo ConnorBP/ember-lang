@@ -4670,7 +4670,6 @@ int main(int argc, char** argv) {
     const std::string live_ember(ec_cart_src_ptr(0), size_t(ec_cart_src_len(0)));
     const std::string live_hello(ec_cart_src_ptr(1), size_t(ec_cart_src_len(1)));
     const std::string live_home(ec_cart_src_ptr(2), size_t(ec_cart_src_len(2)));
-    if (std::getenv("HF_ONLY")) { sec_family_visit(live_home); sec_family_saves(live_home); std::printf("%d checks, %d failed\n", g_checks, g_fail); return g_fail ? 1 : 0; }
     Digests dg;
     sec_gates(live_ember, live_hello, live_home, &dg);
     sec_migration();
