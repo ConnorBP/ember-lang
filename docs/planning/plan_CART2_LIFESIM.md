@@ -661,6 +661,9 @@ TIN STOVE, HEARTH. 2 JOY: WORKBENCH, MUSIC BOX, BOOKSHELF, FISHBOWL, STARGAZER. 
 | Floor items allowed (`HOUSE_CAP`) | 8 | 12 | 16 | 20 |
 | Wall items allowed (`WALL_CAP`) | 2 | 3 | 4 | 6 |
 
+Wave 4 (`plan_HOMEFIRE_WAVE4.md`, sections 2 and 6) raises the limits to 10/15/20/24 floor items and 3/5/7/9 wall
+items; the table above changes in the commit that does it.
+
 Starter items (STRAW PILE, CRATE, WORKBENCH) can be moved and sold (refund 0) and bought again from the
 catalog. Other items sell for 60% of their price.
 
@@ -706,6 +709,7 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | `HOUSE_N`, `HOUSE_PRICE`, `HOUSE_LEVEL`, `HOUSE_CAP`, `WALL_CAP` | 2.10 | house sizes and limits |
 | `DREAM_ON` | 1 | 0 turns the dream off |
 | `DREAM_TICKS` | 1800 | dream round length (30 s) |
+| (wave 4) | | the dream becomes four games that take turns by a 12-night table; `DREAM_TICKS` stays the stars round and `DREAM_GAME_TICKS` and `DR_ORDER` are added (`plan_HOMEFIRE_WAVE4.md` 3.2 and 3.3). Rows change with the commits that do it |
 | `DREAM_AFTER` | 10 | game minutes of night sleep before the dream is ready |
 | `DREAM_DAWN` | 12 | clock divisor after a played dream (1 tick per minute) |
 | `DREAM_SEEN` | 300 | a press within this many ticks means "present": the dream opens by itself |
