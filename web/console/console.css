@@ -575,12 +575,12 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 @media (max-width: 979px) {   /* the right-anchored Revert popover clipped at 761-855 px when the toolbar wraps */
   .tb-revert, .tb-screen { position: static; }
   .toolbar { position: relative; }
-  .pop { left: 0; right: 0; width: auto; max-width: none; }
+  .toolbar .pop { left: 0; right: 0; width: auto; max-width: none; }
 }
 @media (max-width: 599px) {
   .toolbar { gap: 6px; }
   .tb-btn, .tb-field select { padding: 6px 8px; }
-  .pop { left: 0; right: 0; width: auto; max-width: none; }
+  .toolbar .pop { left: 0; right: 0; width: auto; max-width: none; }
   .tb-sound input[type=range] { width: 56px; }
 }
 @media (max-width: 599px) {
