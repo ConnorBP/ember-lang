@@ -84,7 +84,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   framework preset None, build command `bash tools/build_pages_site.sh _site`, build output directory `_site`, root
   directory blank, production branch `master`, environment variable `NODE_VERSION=20`. `tools/build_pages_site.sh`
   runs the same `tools/check_console_web.sh` gate, stages the site with `tools/stage_console_site.sh` (which stamps every
-  script and stylesheet URL with `?v=<content hash>`, so no host cache setting can serve old scripts to a new page) and adds a
+  script and stylesheet URL with `?v=<content hash>`, so a browser cache TTL longer than `_headers` asks cannot pair a new page with old scripts) and adds a
   `_headers` file (nosniff, referrer and permissions policy, always-revalidate for html/js/css); it compiles nothing.
   Pushes to master deploy to production; other pushed branches get previews at `<branch>.ember-lang.pages.dev`. A
   failed build leaves the live site as it was. To deploy a local build by hand: `bash tools/build_pages_site.sh

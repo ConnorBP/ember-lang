@@ -379,7 +379,7 @@ async function runModule(tag, hash, first, q) {
       // Open edits neither the tune nor the code: the insert's Ctrl+Z window stays open
       await keyDown('z', 'KeyZ', 90, 2); await sleep(200);
       check((await text()) === beforeInsert, T('round trip: Ctrl+Z after Open takes the insert back exactly'));
-      await ev("Array.prototype.find.call(document.querySelectorAll('#musicBody button'), function (b) { return /^Insert into code/.test(b.textContent); }).focus()");   // the Open button left with the block
+      check(await ev("document.getElementById('musicBody').contains(document.activeElement)"), T('round trip: focus stays in the panel after that Ctrl+Z'));
       await keyDown('z', 'KeyZ', 90, 10); await sleep(300);
       check((await text()) === afterInsert, T('round trip: Ctrl+Shift+Z puts the insert back exactly'));
       await sleep(900);   // past the editor's 450 ms compile debounce: the redo's own hot-swap must not count for the Update

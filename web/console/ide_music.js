@@ -477,6 +477,7 @@
         if (redo ? ext.redo() : ext.undo()) {
           codeUndoAt = redo ? ext.version : -1; codeRedoAt = redo ? -1 : ext.version;
           refreshBlocks();
+          if (!root.contains(doc.activeElement)) ctl.insert.focus();   // the clicked Open button went with its block
           return;
         }
       }
