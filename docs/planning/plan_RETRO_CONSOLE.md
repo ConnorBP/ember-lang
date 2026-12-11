@@ -77,7 +77,8 @@ burst frames); 159 audio events; hi-score saved. WASM with native wasm exception
   are the last ember of a campfire blown into a rainy night. Hop puddles and ice shards, dodge rain drops and
   sleet, eat kindling to burn brighter (heat 1..3 is your health and score multiplier). Variable-height jump,
   a mid-air flare (double jump), fast drop, speed ramp, score and best score (persistent), pause, game over
-  ("SNUFFED OUT") and restart ("RELIGHT"). Plus a short starter cart `console/carts/hello.ember`.
+  ("SNUFFED OUT") and restart ("RELIGHT"). Past 20,000 points the storm rises in four tiers (faster, more
+  kinds of hazard, scarcer kindling, 4.C.2a). Plus a short starter cart `console/carts/hello.ember`.
 
 ### 1.2 Architecture
 
@@ -1940,6 +1941,44 @@ help lines); pause on START; game-over panel with SNUFFED OUT, score, best, blin
 (jump square 330 to 660 Hz 90 ms; flare triangle 520 to 1040 Hz 110 ms; land noise 180 to 120 Hz 30 ms quiet;
 hit hiss noise 1800 to 300 Hz 260 ms; snuffed square 392 to 98 Hz 600 ms; splash noise 900 to 500 Hz 40 ms;
 thunder noise 70 to 40 Hz 900 ms; milestone pulse 1568 Hz 40 ms; pause pulse 880 to 440 Hz 60 ms).
+
+#### 4.C.2a The storm: LAST EMBER past 20,000 points (2026-12-11)
+
+Reason: a player who passed 20,000 reached 77,000 with little effort, because speed stopped at 768 after 64 s,
+the hazard mix stopped changing after about 25 s, and a kindling (+1 heat) came every 5.0 to 7.8 s, about 860
+points each. Everything below is gated on the score through `storm_tier()`; tier 0 is the old code with the same
+`rnd` calls in the same order, so a run is identical to the cart before the storm until its score passes 20,000.
+
+| Tier | From | Cue | Speed cap | Patterns drawn | Kindling every | In seconds at the cap |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0 | | 768 | the old `spawn()` | 900 + rnd(500) px | 5.0 to 7.8 |
+| 1 | 20,000 | GALE | 896 | 8 | 1600 + rnd(600) px | about 9 |
+| 2 | 30,000 | SLEET | 1024 | 11 | 2400 + rnd(800) px | about 11.7 |
+| 3 | 45,000 | SQUALL | 1088 | 14 | 3200 + rnd(1000) px | about 14.5 |
+| 4 | 60,000 | TEMPEST | 1152 | 17 | 4000 + rnd(1200) px | about 17 |
+
+- **Speed:** the cap is `SPEED_CAP + SPEED_CAP * TIER_BOOST / 12` (boost 0, 2, 4, 5, 6) with today's +1 per 10
+  frames, so each tier eases in, and the header's "try 400" and "try 1100" still work. At 1152 a hazard is in view
+  478 ms before it reaches the flame, and a full jump covers 225 px, more than the 160 px view: short and medium
+  hops become the skill.
+- **Variety:** `spawn_late()` draws one of the first N of 17 patterns (each tier keeps the old ones): puddle,
+  shard, drop, double puddle, flake, shard + drop, shard pair, wide puddle (tier 1); shard with a flake arriving
+  over it, puddle with a flake over it, flake pair (tier 2); ice spire (two stacked shards), hail, rain pair
+  (tier 3); puddle-shard-puddle run, shard then hail, puddle then spire (tier 4). The one new hazard is the
+  hail (`K_HAIL`, sprite `S_HAIL` 5x5, 3x3 hitbox): it bounces 27 px and its shadow marks the ground line.
+  Gap after a pattern: `span + 60 + rnd(40 + 20 * tier) + speed * 14 / 256` px.
+- **Taper:** kindling spacing in the table. In points at a full flame about 860 each today, about 3,400 at
+  TEMPEST. Tier 4's spacing is the floor and does not grow, so a careful player always climbs back
+  (heat 1 to 3 in 18 to 52 s of clean play at TEMPEST, 9 to 18 s before).
+- **Cue:** when a tier starts: lightning flash, thunder, and a 120-frame banner (the tier name at scale 2 and
+  "THE STORM RISES"), drawn under the hazards. It uses no `rnd`.
+- **Measured (bots, `console/tests/last_ember_storm_test.cjs`):** identical screen and state on every tick below
+  20,000 points (golden FNVs unchanged); every pattern repeated back to back at 1152 is cleared with no hit,
+  also with a 200 ms reaction time; a solver that sees only the screen reaches 100,000 with no hit; a bot
+  cruising on fixed distances dies at 20,600 to 22,300 (before the storm it reached 22,800 to 90,400), and a
+  longer-reach habit dies by about 49,000. How hard it is for a player who adapts is not measured: play it.
+- **Soften if 20,000 feels abrupt:** `TIER_BOOST[1]` 1 instead of 2, or GALE drawing only the older patterns.
+  Keep the new patterns at the later tiers.
 
 #### 4.C.3 Required changes
 
