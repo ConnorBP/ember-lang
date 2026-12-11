@@ -83,7 +83,7 @@ the sooty hearths of Cinder Close. Swap treats to make lines of three, watch the
 heat while new treats bubble up from the hearth, and feed the friends who live on the board: a friend who is caught
 in a match eats it and grows, Tiny to Plump to Glowing, and a Glowing friend fires its own trick. Light every house
 on the lane, wake new friends at the Sleepovers, open play-warmed Parcels, fill an album of keepsakes (three
-duplicates merge into a shiny one), and grow each friend's hearts until the Lantern Night Parade.
+duplicates merge into a shiny one), and grow each friend's hearts until the Long Night Parade.
 
 No new natives, no core change, no page change. One cart file, one test file, one guide section, and the landing
 commit of 7.
@@ -135,20 +135,27 @@ comments, the guide section, test names or commit text:
 - *A piece that climbs one row each move* is Bejeweled 3's Butterflies mode. Pinned: a SKY LANTERN only ever exists
   because the player made it; reaching the top is always a reward; nothing waits at the top and no loss is tied to a
   climbing piece; the lantern is never drawn with wings; Lulu, the moth friend, never gets a climbing rule.
-- *Boosters bought with a soft currency* are everywhere. Ours (3.6) are built on this cart's own systems: POKER (a
-  one-cell tool, in nearly every match-3), WARM MILK, KETTLE and MATCHSTICK.
+- *Boosters bought with a soft currency* are everywhere, and two are famous: the Lollipop Hammer of Candy Crush Saga
+  (smash the piece you tap) and its Striped Brush (turn a chosen piece into a line special). Ours (3.6) are built on
+  this cart's own systems and echo neither: SNUGGLE (swap two neighbours once, no move spent, the swap must still make
+  a match), WARM MILK, KETTLE and HEARTH BREATH. Pinned: no booster removes a piece by tapping it, and no booster
+  creates a special piece or turns one piece into another.
 - *Lantern-lit maps with colour-charged heroines* exist ("Lantern Alley: Match 3"), hence the lane is called Cinder
-  Close. Nothing is drawn as a dark fuzzy ball with large white eyes (the soot sprites of Studio Ghibli films): Puff
+  Close. Pinned: nothing on the lane is a lantern lit by Glints, and the lane never shows a row of lanterns to
+  fill; Glints light the windows of the house they were earned in, and a finished page hangs that friend's keepsake
+  in a window, never a lantern. Nothing is drawn as a dark fuzzy ball with large white eyes (the soot sprites of Studio Ghibli films): Puff
   is a smoke puff, kindlings are grey bundles, soot clumps are ash.
 
 Required: our own fiction and names (WARMLINGS, Cinder Close and its four streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
-List, Hearth Night, the Lantern Night Parade, the callouts COSY, SNUG, CRACKLING, ROARING and HEARTWARMING), the
+List, Hearth Night, the Long Night Parade, the callouts COSY, SNUG, CRACKLING, ROARING and HEARTWARMING), the
 friends who live on the board, a side-on lane of houses instead of a path, and no lives.
 
-The gate (wave done-when): `grep -niwE 'candy|crush|bejewell?ed|bejewled|popcap|saga|sugar|tiffi|odus|striped|wrapped|hypercube|supernova|jelly|licorice|frosting|delicious|divine|tasty|excellent|awesome|spectacular|extraordinary|unbelievable'`
-over the cart, the guide section and the test file prints nothing; `grep -niE 'colou?r bomb|flame gem|star gem'`
-prints nothing. `KING`, `SWEET` and `YETI` are checked by eye (English words a comment might use innocently).
+The gate (wave done-when): `grep -niwE 'candy|crush|bejewell?ed|bejewled|popcap|saga|sugar|tiffi|odus|striped|wrapped|hypercube|supernova|jelly|licorice|frosting|delicious|divine|tasty|excellent|awesome|spectacular|extraordinary|unbelievable' console/carts/warmlings.ember docs/guide/40-console/00-ember-pocket.md console/tests/warmlings_test.cjs`
+prints nothing, and so does `grep -niE 'colou?r bomb|flame gem|star gem'` over the same three files. The test file
+joins its own banned words from halves, so a plain grep never finds them there; `warmlings_test.cjs` section 2 runs the
+same patterns over all three files on every run. `KING`, `SWEET` and `YETI` are checked by eye (English words a comment
+might use innocently).
 
 ### 1.4 Decisions (one line of why each)
 
@@ -261,8 +268,8 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
 
 `g_rng` (31 bits) drives every board decision (fills, refills, stirs, Curl's random picks). At a house start it is
 seeded from `rnd(2147483647)`; it is saved in the suspended board. Cosmetics (sparks, shake, chatter) use `rnd()`.
-Parcel contents use a separate roll seeded from the night counter and the Parcel's serial (2.6), so a reload cannot
-change what is inside.
+Parcel contents use a separate roll seeded from the Parcel's serial and the game's salt (2.6; wave 2 adds the night
+counter), so a reload cannot change what is inside.
 
 ### 2.6 Save layout, version 1 (pinned)
 
@@ -279,11 +286,11 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | 13..18 | album pages 1..6: owned (6 bits) + shiny (6) x64 + duplicates (6 x 2 bits) x4096 |
 | 19 | the mantel: 3 Parcels x (wrap 3 bits: 0 empty, 1 paper, 2 string, 3 ribbon, 4 star; + warmth 7 bits), 10 bits each, the front one at bit 0 |
 | 20 | Wish List: 3 x (wish id 5 bits + progress 4 bits) |
-| 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3) x262144 + streak (4) x2097152 |
+| 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 |
 | 22 | boosters: 4 kinds x 5 bits |
 | 23 | lane decorations owned (8 bits) + shown (8) x256 |
 | 24 | lifetime matches |
-| 25 | best chain (5 bits) + Parcel serial (20) x32 |
+| 25 | best chain (5 bits) + Parcel serial (20) x32 + Parcel salt (6) x33554432 |
 | 26 | `SB_MAGIC` (1397882881) while a board is suspended, else 0 |
 | 27 | house (6 bits) + moves left (6) x64 + score (19) x4096 |
 | 28 | goal progress: 2 x 12 bits |
@@ -308,21 +315,21 @@ units) and cleared when the house ends.
 | `SWAP_T`, `POP_T`, `RISE_MAX` | 6, 12, 6 | swap ticks, pop ticks, top rise speed (px per tick; it starts at 1 and gains 1 per tick) |
 | `STIR_TRIES` | 6 | shuffles before a refill |
 | `HINT_IDLE` | 600 | ticks without input before the hint wiggles (0 turns it off) |
-| `PTS_POP`, `PTS_SPECIAL`, `PTS_GROW`, `PTS_TRICK`, `PTS_WAKE`, `PTS_SOOT`, `PTS_HUG` | 10, 60, 30, 150, 200, 20, 100 | score; a pop scores `PTS_POP * min(link, 6)` (one lucky cascade cannot decide a house; each SCORE target sits near the random bot's 25th percentile for the house's moves) |
-| `LV_GLINT2`, `LV_GLINT3` | per house (3,200 to 4,700 and 4,300 to 6,500 in street 1) | the score, hugs included, for 2 and 3 Glints; set from the bot's greedy score percentiles (about p40 and p75) |
+| `PTS_POP`, `PTS_SPECIAL`, `PTS_GROW`, `PTS_TRICK`, `PTS_WAKE`, `PTS_SOOT`, `PTS_HUG` | 10, 60, 30, 150, 200, 20, 400 | score; a pop scores `PTS_POP * min(link, 6)` (one lucky cascade cannot decide a house); `PTS_HUG` is the score of a leftover move and is at least what a played move earns |
+| `LV_LEFT2`, `LV_LEFT3` | per house (7 to 10 and 9 to 14 in street 1) | the moves left for 2 and 3 Glints; set from the goal-reading bot's moves left among its wins (about its p50 and p85), so Glints follow how early a house is finished and holding a move back never helps |
 | `HEART_AT` | `[10, 60, 160, 320, 600]` | heart points for 1..5 hearts (a 12-house campaign reaches 5 hearts around its end) |
 | `HP_TRICK`, `HP_GROW`, `HP_HUG`, `HP_STAR`, `HP_WISH` | 10, 1, 1, 20, 15 | heart points |
 | `WARM_AT` | `[12, 24, 40, 60]` | warmth steps (one per run and per chain link) to warm a paper, string, ribbon and star Parcel |
 | `WARM_PER_HOUSE`, `WARM_MANTEL_FULL` | 8, 8 | warmth a won house adds to the front Parcel; warmth a Parcel adds when the mantel is full |
-| `END_HOLD` | 45 | ticks the board stays up after the last goal is met |
-| `PITY` | 3 | Parcels without a new keepsake before one is guaranteed |
+| `END_HOLD` | 45 | ticks the board stays up after the last goal is met or the last move is played (HOUSE LIT! or THE FIRE DIMS shows on it) |
+| `PITY` | 3 | Parcels without a new keepsake before one is guaranteed (the counter stops there) |
 | `NIGHT_HOUSES` | 3 | houses cleared before a cold start begins a new night |
 
 ### 2.8 Cart limits (pinned; each wave measures, landing re-measures)
 
 | Limit | Value | How measured |
 |---|---|---|
-| Compiled size | wave 1 at most 16,000 ops and 16,000 literal bytes (measured 14,150 and 6,135; raised from 12,000 because the board, lane, results, saves and music landed together); wave 2 at most 17,000 and 17,000; wave 3 (the shipped cart) at most **20,000 ops and 20,000 literal bytes** (HOMEFIRE: 32,626 and 19,488) | `ec_stat(14)` and `ec_stat(15)` after a FORCE_COLD load on both modules |
+| Compiled size | wave 1 at most 16,000 ops and 16,000 literal bytes (measured 15,644 and 6,267; raised from 12,000 because the board, lane, results, saves and music landed together); wave 2 at most 17,000 and 17,000; wave 3 (the shipped cart) at most **20,000 ops and 20,000 literal bytes** (HOMEFIRE: 32,626 and 19,488) | `ec_stat(14)` and `ec_stat(15)` after a FORCE_COLD load on both modules |
 | Literals per function | at most 28,000 bytes (the hard cap is 32,768) | zero records; sprites split over `load_sprites_board()`, `load_sprites_friends()`, `load_sprites_lane()` |
 | Compile time, warm minimum of 5 | FORCE_COLD load and identical hot swap at most 100 ms on wasm EH (target 40) and 350 ms on wasm2js (target 150), node 26; node 20 recorded for information | `P/bench.cjs` on copies of both committed modules; re-run once on a quiet machine before failing |
 | Units per `@on_tick` under the bot (6.2) | gate 500,000 (the console traps at 1,000,000); target peak 250,000, mean 40,000 | the bot's `units` line (prototype: 104,013 / 22,603; 139,422 with dead boards) |
@@ -366,7 +373,7 @@ units) and cleared when the house ends.
 | Special | Made by | Fires when matched or blasted | Look |
 |---|---|---|---|
 | BELLOWS | a run of 4 | blasts its column from itself up to the ceiling: made low it clears most of a column, made high almost nothing | the treat with a little bellows badge (two SPARK up-arrows) |
-| POTBELLY | crossed runs (L or T) | melts its 3x3 into its own kind (nothing pops; the next cascade is almost sure) and scrubs one soot layer there | the treat inside a STEEL stove ring with a FLAME belly |
+| POTBELLY | crossed runs (L or T) | melts its 3x3 into its own kind (nothing pops; the next cascade is almost sure) and scrubs one soot layer there | the treat inside a FLAME stove ring with a BLAZE belly bar (the ring reads against both checker colours) |
 | SKY LANTERN | a run of 5+ | blasts every piece of its kind at or below its row | an AMBER paper lantern tinted with the kind's colour |
 
 The SKY LANTERN **climbs one row at the end of every move**; on the top row it lifts off by itself at the end of the
@@ -393,7 +400,7 @@ Their portraits are the Plump sprite at double size. Each has a four-note motif 
 | # | Friend | Treat | Look | Voice | Trick (hearts 3 upgrade) |
 |---|---|---|---|---|---|
 | 1 | **Pip** | SPARK | a hiccuping spark with dot eyes and a four-point spark tuft; GLOW and AMBER | "AGAIN!" | ZIGZAG: a bolt zigzags down from Pip to the hearth, popping 6 treats (8) |
-| 2 | **Coalby** | COALNUT | a grumpy-sweet coal lump whose glowing crack widens when he is happy, with a 1 px MIST rim so he shows on the dark board; STEEL, SLATE, FLAME | "HMPH. NICE." | BIG YAWN: stretches across his row, pops it and scrubs its soot (then the rows above and below too) |
+| 2 | **Coalby** | COALNUT | a grumpy-sweet coal lump whose glowing crack widens when he is happy, with a 1 px MIST highlight on the top-left arc only (no grey ring, so he never reads as a PUFFBALL) and the COALNUT's lumpy silhouette; STEEL, SLATE, FLAME | "HMPH. NICE." | BIG YAWN: stretches across his row, pops it and scrubs its soot (then the rows above and below too) |
 | 3 | **Curl** | TWIG | a wood-shaving curl with 2 px spectacles, a nervous list-maker; BLAZE and EMBER (one palette step darker than Pip, and a curl silhouette, so the two never read alike) | "NOTED!" | TICK IT OFF: pops the treat nearest him of every kind on the board (two of each) |
 | 4 | **Puff** | PUFFBALL | a shy smoke puff with a curl of smoke on top and small dot eyes; MIST and FOG | "...ACHOO" | SNEEZE: scrubs every soot layer and thaws every frost in the 5x5 (7x7) |
 | 5 | **Lulu** | GLASSBEAD | a dreamy lantern moth; TIDE and FROST | "SO GLOWY" | MOONBEAM: warms the farthest sleeper two steps; with none, lifts her column (both neighbours too) |
@@ -410,7 +417,7 @@ cells of their kind. There is no picking before a level.
 - **Soot** (wave 1): one or two layers on a cell (smudged bricks under the piece). A pop or blast on the cell scrubs a
   layer. It blocks nothing. Goal SWEEP.
 - **Kindlings** (wave 1): sleeping baby embers, grey 8x8 bundles fixed in their cells (the updraft passes them). A
-  run next to one or a blast next to it warms it a step (grey, rosy, awake); awake, it floats up and off the top with
+  run next to one or a blast next to it warms it a step (grey; rosy, an AMBER rim with two FLAME blush pixels under the eyes and a grey body; awake); awake, it floats up and off the top with
   a heart. Goal WAKE.
 - **The Sleepover friend** (wave 1): the street's new friend asleep and sooty, a 10x10 grey bundle with `Zz`. Two
   warm steps wake it; it becomes a Tiny friend; grow it to Glowing and fire its trick once to befriend it.
@@ -431,16 +438,21 @@ cells of their kind. There is no picking before a level.
 
 **Every house (2 to 3 minutes, 18 to 30 moves):** the results screen, one beat per A press (B skips the animation):
 
-1. **Glints:** 1 for meeting the goals, 2 at the house's `LV_GLINT2` points, 3 at its `LV_GLINT3`.
+1. **Glints:** 1 for meeting the goals, 2 with the house's `LV_LEFT2` moves left, 3 with its `LV_LEFT3` (the screen
+   shows both numbers).
    The house's windows light on the lane, brighter for each Glint (best result kept).
 2. **Cuddle Time:** each leftover move becomes a friend hopping out of the board to hug Wick: `PTS_HUG` points
-   (counted before the Glints are decided), 1 heart point to that friend (round-robin over the hosts), and a Button.
-   Nothing fires on the board.
+   (they no longer decide the Glints), 1 heart point to that friend (round-robin over the hosts), and a Button.
+   Nothing fires on the board. `PTS_HUG` is at least what a played move earns (400), so finishing early never costs
+   points either.
 3. **Star of the Night:** the host with the most tricks this house (ties: most growth) gets a rosette and 20 heart
    points.
 4. **A Parcel** drops onto the mantel: paper (1 Glint), string (2), ribbon (3). The mantel holds 3; a fourth adds
    `WARM_MANTEL_FULL` warmth to the front Parcel instead.
-5. **Wish ticks** (wave 2) and the hearts each host gained, with a heart pop for each new heart.
+5. **Wish ticks** (wave 2) and the hearts each host gained since the house began (the snapshot is taken at its start,
+   so growth and tricks count), with a heart pop and a chime for each new heart, and at 3 hearts the line `PIP: 3
+   HEARTS! ZIGZAG GROWS`. The friend woken in a Sleepover is a host from the moment he wakes, so he appears here.
+   A tap of A during an animated beat finishes it; the next tap moves on (B finishes it too).
 
 **Parcels open by play, not by time:** the front Parcel on the mantel warms one step per run, plus one per chain link you make in any house (cascades
 included; a move of a 3-link chain warms 3 steps);
@@ -454,20 +466,25 @@ mantel with three A taps, each shaking harder. Contents (the roll of 2.5):
 | ribbon | 40-60 | 100% | 40% |
 | star (7 candles, wave 2) | 100 | a new one, always | 100% |
 
+A Parcel whose roll gives no keepsake adds a bonus duplicate pip to a keepsake the player owns (three merge into a
+shiny), so every opening moves the album. Buttons flown to the counter on the board (one per chain link from the third
+on, counted under MOVES) are the same Buttons the results screen adds up.
+
 **Keepsakes and the album:** 36 keepsakes, six per friend (each friend's page has two shapes in three tints). Only
 befriended friends' keepsakes drop. A duplicate goes into the page's merge slot; **three duplicates merge** into
 the shiny version (GLOW and SPARK, a sparkle) with its own little ceremony. **Pity:** after `PITY` Parcels in a row
-with no new keepsake, the next keepsake is new. A finished page puts that friend's lantern on the lane (a
-decoration) and pays 50 Buttons.
+with no new keepsake, the next keepsake is new. A finished page hangs that friend's keepsake in a window of the lane
+(a doorstep charm) and pays 50 Buttons.
 
 **Hearts:** heart points per friend: growth +1, trick +10, hug +1, Star of the Night +20, a wish of theirs +15.
 Hearts at 10, 60, 160, 320, 600 points. Hearts 1: befriended (the Sleepover sets 10). Hearts 2: more chatter.
 Hearts 3: their trick's upgrade (3.4). Hearts 4: their tune plays on their own houses. Hearts 5: the Glow-up, a golden
-`pal()` look on the board, the lane and the album. All six at 5 hearts: the Lantern Night Parade (wave 3).
+`pal()` look on the board, the lane and the album. All six at 5 hearts: the Long Night Parade (wave 3).
 
 **Buttons** (the one currency): chain links, hugs, Parcels, wishes, finished pages. Spent in Granny Grate's
-**Basket** (wave 2): POKER (pop one treat, 30), WARM MILK (one host starts the house Plump, 40), KETTLE (every sleeper
-on the board warms one step, 40), MATCHSTICK (light one chosen treat into a BELLOWS, 50), and eight lane
+**Basket** (wave 2): SNUGGLE (swap two neighbours once for no move; the swap must still make a match, 30), WARM MILK (one
+host starts the house Plump, 40), KETTLE (every sleeper on the board warms one step, 40), HEARTH BREATH (the next refill
+brings none of the kind you pick, 50), and eight lane
 decorations (80 to 300). Bought moves do not exist; the kindle streak already gives +2 moves at tier 5.
 
 **Nights, not days** (wave 2; the console has no clock): a cold start begins a new night when `NIGHT_HOUSES` houses
@@ -488,11 +505,11 @@ SKY LANTERN. A loss drops one tier (8+ to 5, 5-7 to 3, 3-4 to 0), never to zero 
 | 1 Coal Cellar Row | 5 | Pip | Coalby | soot, kindlings, BELLOWS, POTBELLY, SKY LANTERN |
 | 2 Kindling Wood | 5 | Pip, Coalby | Curl | frost, holes, combos |
 | 3 Chimney Tops | 6 (TOASTIE) | + Curl | Puff | thick frost, GATHER |
-| 4 Lantern Bridge | 6 | + Puff | Lulu | sinking soot |
+| 4 Ember Bridge | 6 | + Puff | Lulu | sinking soot |
 
 Then: **Hearth Night** (Granny Grate joins; endless; 20 moves, +5 moves per 2,000 points; best score in slot 6;
-a Parcel every 3,000 points) and the **Lantern Night Parade** (all six at 5 hearts; the friends parade the lane with
-their lanterns to the `parade` tune; replayable from the title).
+a Parcel every 3,000 points) and the **Long Night Parade** (all six at 5 hearts; the friends parade the lane with
+their keepsakes held high to the `parade` tune; replayable from the title).
 
 **Goals** (one or two per house): SCORE (reach N points), SWEEP (scrub N soot layers), WAKE (wake N kindlings),
 GROW (fire N tricks), MELT (thaw N frost, wave 2), GATHER (pop N of one kind, wave 2).
@@ -507,15 +524,15 @@ bytes per mask); `LV_SLEEP` (up to 4 sleeper cells, 6 bits each).
 | House | Moves | Goals | Teaches |
 |---|---|---|---|
 | 1 | 18 | SCORE 2,200 | swapping (the tutorial points at a move) |
-| 2 | 19 | SCORE 2,800 | Pip eats a match and grows |
-| 3 | 21 | SWEEP 6 (every layer) | soot |
-| 4 | 19 | GROW 1 and SCORE 2,000 | Pip's ZIGZAG |
-| 5 | 18 | WAKE 4 and SCORE 2,500 | kindlings; the BELLOWS |
-| 6 | 17 | SWEEP 8 of the 10 layers | the POTBELLY |
-| 7 | 20 | SCORE 3,500 and WAKE 3 | the SKY LANTERN |
-| 8 | 20 | SWEEP 8 of the 12 layers and GROW 1 | |
-| 9 | 17 | WAKE 5 and SCORE 3,500 | |
-| 10 | 21 | Sleepover: wake Coalby, grow him, fire BIG YAWN, and SCORE 3,800 | befriending |
+| 2 | 18 | SCORE 2,800 | Pip eats a match and grows |
+| 3 | 12 | SWEEP 5 of the 6 layers | soot |
+| 4 | 16 | GROW 1 and SCORE 2,600 | Pip's ZIGZAG |
+| 5 | 15 | WAKE 4 (all) and SCORE 2,500 | kindlings; the BELLOWS |
+| 6 | 14 | SWEEP 8 of the 10 layers | the POTBELLY |
+| 7 | 17 | SCORE 3,500 and WAKE 3 (all) | the SKY LANTERN |
+| 8 | 17 | SWEEP 10 of the 12 layers and GROW 1 | |
+| 9 | 17 | WAKE 6 (all) and SCORE 3,500 | |
+| 10 | 17 | Sleepover: wake Coalby, grow him, fire BIG YAWN, and SCORE 4,800 | befriending |
 
 ---
 
@@ -656,45 +673,69 @@ does), on copies of both committed modules, with node 26 and node 20.
    into the test). Its own JS copy of the 2.3 rules checks after every settle: no standing run; the hint is a legal
    swap; at least one move exists; a stir only on a board with no move; a swap with no match changes nothing;
    friends never vanish (the count of friend pieces only grows, by wakings); the moves left fall by exactly one per
-   matching swap; the goal counts never rise. At an `E` it checks the Glints against the score thresholds and that
-   a Parcel was added when the mantel had room.
+   matching swap; the goal counts never rise; after a swap with no match the cursor is on the lifted cell. At an `E` it checks the
+   Glints against the moves-left thresholds.
 3. **Stir:** the patched `DEAD_EVERY` run; every `R` board has no move.
 4. **Budgets:** peak units at most 500,000 (gate), with the 250,000 / 40,000 targets reported; ms per tick reported.
-5. **Determinism:** two runs with one seed give the same frame hashes every 6,000 ticks and the same `S` lines, and
-   play at least 100 settles; the hashes are printed so that `check_console_web.sh` can compare wasm EH with wasm2js.
-6. **Saves (6.4).**
-7. **Hot swap:** reloading the identical source returns 1 and keeps the frame counter; a changed
-   tuning const hot swaps in place (rc 1) and keeps it too.
-8. **Originality** (1.3 greps) and ASCII.
+5. **Determinism:** two runs with one seed give the same frame hashes every 6,000 ticks and the same score at every
+   settle, and play at least 100 settles; the hashes are printed so that `check_console_web.sh` can compare wasm EH with wasm2js.
+6. **Saves (6.4).** A Parcel is checked once there: it is on the mantel after a won house.
+7. **Hot swap:** in house 3 after its first settle, reloading the identical source returns 1, resets no global
+   (`ec_stat(9)` is 0) and the next 40 frames equal those of an unswapped run of the same seed and input; a changed
+   `PTS_POP` hot swaps in place (rc 1, nothing reset) and the next move scores more on the same board.
+8. **Originality** (the 1.3 greps over the cart, the guide section and this test file, which builds its pattern from
+   halves so a plain grep never finds it) and ASCII.
 9. **Music rules:** the static rules of `music_kit_test.cjs` shipped_carts (no `music_pos` token; `music(` only as a statement inside a tune block; every `music_pause(` has a literal 0 or 1, the form that test's traced copy recognises). Its lifecycle comparison runs once the cart is embedded, in `music_kit_test` itself.
 10. **Friends and stirs:** friend sizes, specials and fixed cells are unchanged across every stir; a held direction pressed during a cascade moves the cursor once the board is idle.
+11. **Prize screens:** the goal bot plays house 1 to its results screen; A during an animated beat finishes it and only
+    the next A moves on; on a warm mantel the Parcel reveal ignores A and B until it has played; the hearts beat counts
+    from the start of the house.
+12. **Pity:** a full album with three warm Parcels and the counter saved at 7; slot 21 never exceeds `PITY` x 262144.
+
+`warmlings_test.cjs --hashes` runs only 1, the originality part of 8 and the first run of 5. `check_console_web.sh` and
+the ctest entry give it to the wasm2js module (the full test takes about 15 minutes there on node 20, the version CI
+runs) and run the whole test on the wasm EH module.
 
 ### 6.3 Tuning with the bot
 
-`warmlings_test.cjs --tune N` plays every house N times with different seeds and a greedy policy (the largest
-immediate match, ties at random, 15% random legal moves), a feeder policy and a random-legal-move policy, and prints,
-per policy and house: wins, moves left (p20/p50/p80 among wins), Glints 1/2/3 and the score p20/p50/p80.
-`--campaign N` plays houses 1 to 12 in a row on one save and prints, per run, the Glints, Parcels opened, keepsakes,
-Pip's heart points and Buttons. Gate every GROW and SCORE house on this table before tuning anything else. Targets: street 1 greedy wins 85-100% and random wins at least 70%, street 2 75-95%, streets 3-4 55-85%, Sleepovers at least 60%;
-among wins about 60% reach 2 Glints and about 25% reach 3. Parcels opened per house should be near 1. The table goes into section 11 at each wave.
+`warmlings_test.cjs --tune N [--houses 3,6] [--policies goal,greedy,stall,random]` plays every house N times
+with different seeds (80 for the table in section 11) and prints, per house and policy: wins with a 95% interval,
+the share of the house's moves a won house used (mean, 95% interval), Glints 1/2/3 and the share with 2 or more,
+the moves left at p50 and p85 among wins. The policies: `goal` (one-move lookahead that weighs the goals still open:
+soot under the run, kindlings and sleepers touched, friends fed, specials made, cascade height; it stands for a
+player who reads the goal chips), `stall` (the same, but it holds back whatever would finish a goal until 3 moves are
+left), `greedy` (the largest immediate match, ties at random, 15% random legal moves) and `random` (a random legal
+move). `--tune` also checks that the goal player's share of 2+ Glints is at least the greedy player's in every house
+(the check that Glints reward finishing well and not stalling or button-mashing). `--campaign N` plays houses 1 to
+12 in a row on one save (`--policies goal` for the goal player) and prints, per run, the Glints, Parcels opened,
+keepsakes, Pip's heart points and Buttons.
+Targets, street 1: the goal player wins at least 90% of every house and uses a share of the moves that rises across
+the street (about 45% at house 1 to about 60% at the Sleepover; how far it can rise is bounded by the win rate, since
+the spread of the moves needed is about a quarter of their mean); greedy wins fall from about 95% to about 60% at the
+Sleepover and random wins stay above 25%; the goal player's 2+ Glint share is about 55 to 65% and its 3 Glint share
+about 20%. Parcels opened per house should be near 1. The table goes into section 11 at each wave.
 
 ### 6.4 Saves
 
 - After a pinned start script (clear all 64 slots, cold load, START at tick 30) the 64 words equal the pinned
   new-game words (written at wave 1, like CART2's tick-31 check).
 - A JS decoder of 2.6 reads the words after the bot finishes a house: Glints, Buttons, heart points and the mantel
-  agree with the trace; slots 63 and 53 hold their checksums; slots 54..62 are 0.
-- Restore: `_ec_reset()` keeps the words; the next `@entry` shows the same lane, hearts and mantel.
-- A suspended board: leave the house partway, reset, continue: the next `S` lines equal the ones before the reset
-  (the board PRNG is saved).
-- A one-bit change in slot 40 drops only the suspended board (trace line); a one-bit change in slot 5 starts a new
-  game (trace line).
+  agree with the trace; slot 63 holds its checksum (slot 53 in wave 2); slots 26..62 are 0.
+- Restore: `_ec_reset()` keeps the words; the next `@entry` traces the same houses lit, Buttons, friends and front
+  Parcel wrap (the `L` line), and a reload writes no word.
+- A one-bit change in slot 5 starts a new game (trace line); a one-bit change above slot 25 changes nothing.
+- Wave 2 (the suspended board, slots 26 to 53, not built in wave 1): leave the house partway, reset, continue: the
+  next `S` lines equal the ones before the reset (the board PRNG is saved); a one-bit change in slot 40 drops only the
+  suspended board (trace line); slot 53 holds its checksum.
 
 ### 6.5 At landing (the commit of 7)
 
-Golden lines for `warmlings` at ticks 600, 1800 and 3600 under a pinned script `warm` (START at 30, A at 60 and 90 to
-open house 1, then a fixed list of cursor taps and swaps every 30 ticks), written by `console_headless_test
---write-golden`, with per-cart gating as in CART2 2.7.
+Golden lines for `warmlings` (ticks 600, 1800 and 3600 under a pinned script `warm`, with per-cart gating as in CART2
+2.7) are deferred to wave 2. The pinned `warm` script of the landing commit is the 1,301-tick music script (title, lane,
+goal card, the board, a pause); it cannot drive a 3,600-tick golden run, and `console_headless_test --write-golden`
+writes golden lines for `last_ember`, `hello` and `homefire` only. `golden.txt` therefore does not change at landing,
+and the headless test and `console_abi_test.cjs` gain no `warmlings@` golden lookups; the cart's frame hashes are
+pinned by `warmlings_test.cjs` section 5 on both modules instead.
 
 ---
 
@@ -715,7 +756,7 @@ looked at at 1x and 3x (Pip and Curl read apart, Coalby shows on the dark board)
 Wish List with nights and candles, the Basket (boosters and decorations), pity and shiny merges, the suspended
 board, `snooze` and `knitpurl`.
 
-**Wave 3: the finale.** Street 4 with sinking soot, Lulu and Granny Grate, Hearth Night, the Lantern Night Parade,
+**Wave 3: the finale.** Street 4 with sinking soot, Lulu and Granny Grate, Hearth Night, the Long Night Parade,
 the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight polish, and the guide section
 "Remix WARMLINGS" in `docs/guide/40-console/00-ember-pocket.md` (where things live, the save layout, adding a house).
 
@@ -723,22 +764,25 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 
 - `CMakeLists.txt`: append `console/carts/warmlings.ember` to the cart list (index 3).
 - `console/tests/console_abi_test.cjs`: `ec_cart_count() == 4`; the names check includes `warmlings` at 3; the
-  out-of-range check moves to index 4; the embedded-vs-file loop includes `[3, 'warmlings']`; a `warmlings` run with
-  its golden lines; wire `warmlings_test.cjs`.
+  out-of-range check moves to index 4; the embedded-vs-file loop includes `[3, 'warmlings']`.
 - `console/tests/console_headless_test.cpp`: `ec_cart_count() == 4` (line 448), the `i < 3` loop (449), the names vector
-  (3753, append `warmlings`), the out-of-range check at 1630 moves from index 3 to index 4 (message too), per-cart
-  gating for `warmlings`.
-- `console/tests/golden.txt`: the three `warmlings` lines (6.5).
-- `console/tests/cart_files_test.cjs` (the id list near line 150) and `tools/page_check/files_check.mjs` (near
-  line 469): add `warmlings`.
+  (3753, append `warmlings`), the out-of-range check at 1630 moves from index 3 to index 4 (message too), and the music section gains
+  `warm_script()` (6.5: no golden lines yet).
+- `console/tests/cart_files_test.cjs` (the id list near line 150): add `warmlings`.
 - `tools/page_check/music_check.mjs`: the cart lists near lines 95 and 744 (`GAME_LIST`) gain `warmlings`.
 - `docs/guide/40-console/00-ember-pocket.md`: "Three carts ship" becomes four (and the list of names); the recovery
   snippet's id list gains `warmlings`.
 - `console/tests/cart_bundle_test.cjs:50`: `names.length === 3` becomes 4. It counts the `.ember` files in
-  `console/carts/`, so it is the one known red gate from the first commit that adds `warmlings.ember` until landing
+  `console/carts/`, so it is red from the first commit that adds `warmlings.ember` until landing; so is the stale-module
+  check of `check_console_web.sh` (`web/console/*.js is stale`), because `console/carts/*.ember` is a build input of the
+  committed-module stamp, until the modules are rebuilt and `console/web_module_inputs.txt` is committed with them
   (recorded in section 11; the per-file identity check on `warmlings.ember` is run by hand in every wave).
 - `console/tests/music_kit_test.cjs:1467`: `GAME_SCRIPT` gains `warmlings`, the pinned `warm` script of 6.5.
-- `tools/check_console_web.sh` and ctest: run `warmlings_test.cjs`.
+- `tools/check_console_web.sh` and ctest: run `warmlings_test.cjs` in full on the wasm EH module and with `--hashes` on
+  wasm2js, comparing the frame-hash lines of the two.
+- `tools/page_check/files_check.mjs`: `warmlings` joins the two id lists of the shipped section (the pins are computed
+  from `console/carts/<id>.ember`, so there is no hand pin).
+- `web/console/index.html`: the page description names WARMLINGS beside the other games.
 - Already automatic: `ide_sprite_test.cjs` reads every `.ember` in `console/carts/` (the canonical layout gate
   applies from wave 1); the page lists carts from the module (title `WARMLINGS` from the stem).
 
@@ -775,7 +819,7 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 4. **Suspended board.** Default: **yes**, saved at every settle (28 slots, 7,495 units a write). Alternative: a house
    restarts after a reload (frees 28 slots for remixes).
 5. **Wick on the lane.** Default: **yes**, HOMEFIRE's Wick lights the houses (a cross-cart cameo, two sprites).
-   Alternative: a plain lantern cursor.
+   Alternative: a plain ring cursor.
 6. **Keepsake album instead of outfits.** Default: **the album** (outfits for friends sit near a known
    friends-with-outfits game, 1.3). Alternative: cosmetic hats with no effect on tricks (12 sprites).
 7. **Six kinds from street 3.** Default: **yes** (TOASTIE joins). Alternative: five kinds throughout (easier).
@@ -788,50 +832,66 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 - A "dirty cell" renderer (5.4 rule 6), unless a ms gate needs it.
 - More streets, a level editor in the cart, anything daily (there is no clock).
 - Sharing a Hearth Night score (no network).
-- Buttons have nothing to buy until the wave-2 Basket; the counter stays on the mantel and the results.
+- Buttons have nothing to buy until the wave-2 Basket; the counter stays on the mantel, the results and (for the house in play) under MOVES on the board, and every Parcel opening moves the album (a keepsake or a bonus pip).
 
 ## 11. Results
 
-### Wave 1 (as built, after the review fixes)
+### Wave 1 (as built, after review round 3)
 
-- Compiled size 14,733 ops and 6,171 literal bytes (gates 16,000 and 16,000; HOMEFIRE is 32,626 and 19,488). Units per
-  tick under the bot: peak 91,361, mean 32,542 (the same on every module and node), against the gates of 2.8.
-- Compile time (minimum of 5, FORCE_COLD / identical hot swap) and ms per tick under the bot (`warmlings_test.cjs`
-  section 5, 12,000 ticks of house 7), each row with the 1-minute / 5-minute / 15-minute load average before and
-  after its two measurements. Other jobs shared the machine, so every figure is an upper bound; the wasm2js worst
-  tick is a one-off stall under load and is re-run on a quiet machine before the landing gate is judged.
-
-| Node | Module | Compile ms (cold / hot) | ms per tick, mean | worst | Load before -> after |
-|---|---|---|---|---|---|
-| v26.5.0 | wasm EH | 39.2 / 28.9 | 0.48 | 16.9 | 7.92/9.16/12.28 -> 11.13/9.89/12.31 |
-| v26.5.0 | wasm2js | 146.0 / 121.6 | 3.25 | 196.2 | 11.13/9.89/12.31 -> 14.04/12.87/12.92 |
-| v20.18.1 | wasm EH | 76.2 / 71.8 | 0.65 | 9.4 | 13.64/12.81/12.90 -> 10.05/11.92/12.55 |
-| v20.18.1 | wasm2js | 159.0 / 143.5 | 8.65 | 143.0 | 10.05/11.92/12.55 -> 12.45/13.02/12.50 |
-
-- The frame hashes at ticks 6,000 and 12,000 are identical on wasm EH and wasm2js (`e9f0242a`, `b9b16d8b`);
+- Compiled size 15,644 ops and 6,267 literal bytes (gates 16,000 and 16,000, so 356 ops of room; HOMEFIRE is 32,626
+  and 19,488). Units per tick under the bot: peak 93,293, mean 32,214 (the same on every module and node), against
+  the gates of 2.8.
+- Frame hashes at ticks 6,000 and 12,000: `1efb21b7`, `f6172e8` on wasm EH and wasm2js, node 26 and node 20;
   `check_console_web.sh` compares the two modules' lines.
+- ms per tick under the bot (`warmlings_test.cjs` section 5, 12,000 ticks of house 7), each module run serially, one
+  node after the other, on a machine other jobs shared (load average 1/5/15 minutes before the run), so every figure is
+  an upper bound. Wall time is the whole test.
+
+| Node | Module | ms per tick, mean | worst | Wall time | Load before |
+|---|---|---|---|---|---|
+| v26.5.0 | wasm EH | 0.59 | 9.8 | 70 s | 8.22/10.81/11.38 |
+| v26.5.0 | wasm2js | 2.34 | 143.7 | 259 s | 11.55/11.48/11.60 |
+| v20.18.1 | wasm EH | 0.67 | 10.8 | 79 s | 11.67/12.72/12.18 |
+| v20.18.1 | wasm2js | 9.36 | 638.9 | 1,142 s (load 30/18/15 after) | 9.38/11.69/11.83 |
+
+  The node 20 wasm2js run is the one CI uses and takes 19 minutes, which is why `check_console_web.sh` and ctest give
+  the wasm2js module only `--hashes` (section 6.2). The node 26 wasm2js worst tick, 143.7 ms, is above the 100 ms of 2.8: not met on this loaded machine, one tick of
+  12,000, and not yet re-run on a quiet one. The compile-time rows of 2.8 were not re-measured this round (the cart
+  grew 6 percent since they were taken: 146 ms cold on wasm2js, node 26, at 14,733 ops).
+- Native: `console_headless_test` 1,669 checks, 0 failed, `golden: matches` (the cart is not in the golden file, 6.5).
 - Not built in wave 1: a suspended board (leaving a house restarts it), friends other than Pip and Coalby, streets
   other than street 1.
-- 6.3 table, street 1, 30 seeds per cell (`warmlings_test.cjs --tune 30`). Greedy: wins, moves left among wins
-  (p20/p50/p80), Glints 1/2/3 among wins, score p20/p50/p80. Random-legal-move: wins, moves left, Glints.
-  The bots do not read the goal chips, so a player who does should win more often.
+- 1.3 greps (the whole-word patterns of the gate over the cart, the guide and the test file) are clean at this commit;
+  the words KING, SWEET and YETI were checked by eye: none.
+- 6.3 table, street 1, 80 seeds per cell (`warmlings_test.cjs --tune 80`; houses 4 and 8 from the run after their
+  retune). Wins with 95% intervals. Used: the share of the house's moves a won house used by the goal player (mean,
+  95% interval). 2+ Glints: the share of wins with 2 or 3 Glints (goal / greedy / stall player). Left: the goal
+  player's moves left among wins, p50 / p85, which `LV_LEFT2` and `LV_LEFT3` follow.
 
-| House | Greedy wins | Left | Glints 1/2/3 | Score | Random wins | Left | Glints 1/2/3 |
+| House | Goal wins | Used | Greedy wins | Stall wins | Random wins | 2+ Glints | Left |
 |---|---|---|---|---|---|---|---|
-| 1 | 29/30 | 5/8/11 | 10/14/5 | 2860/3410/4230 | 26/30 | 3/6/9 | 13/10/3 |
-| 2 | 29/30 | 4/9/13 | 10/13/6 | 3700/4210/5690 | 20/30 | 3/5/9 | 15/4/1 |
-| 3 | 27/30 | 4/9/15 | 12/12/3 | 3330/4760/6140 | 20/30 | 4/8/11 | 15/2/3 |
-| 4 | 28/30 | 5/8/12 | 11/10/7 | 3000/3520/4550 | 20/30 | 5/7/11 | 14/3/3 |
-| 5 | 27/30 | 5/8/10 | 8/14/5 | 3530/3970/5600 | 25/30 | 2/6/7 | 13/9/3 |
-| 6 | 25/30 | 3/6/11 | 11/8/6 | 2830/4330/6460 | 23/30 | 2/4/6 | 12/5/6 |
-| 7 | 25/30 | 4/7/11 | 9/11/5 | 3610/4380/5300 | 15/30 | 3/8/13 | 3/7/5 |
-| 8 | 24/30 | 4/12/14 | 8/9/7 | 2960/4130/6760 | 23/30 | 4/7/10 | 13/9/1 |
-| 9 | 24/30 | 1/5/9 | 7/12/5 | 3750/4360/5490 | 15/30 | 2/5/8 | 4/9/2 |
-| 10 | 25/30 | 4/6/12 | 11/8/6 | 4330/4770/6250 | 18/30 | 4/7/14 | 7/7/4 |
+| 1 | 100% (95-100) | 42% +-4 | 96% (90-99) | 100% (95-100) | 85% (76-91) | 56% / 35% / 56% | 10 / 14 |
+| 2 | 99% (93-100) | 50% +-4 | 89% (80-94) | 99% (93-100) | 59% (48-69) | 57% / 42% / 57% | 9 / 13 |
+| 3 | 95% (88-98) | 46% +-4 | 79% (69-86) | 86% (77-92) | 61% (50-71) | 54% / 25% / 23% | 7 / 9 |
+| 4 | 98% (91-99) | 51% +-5 | 73% (62-81) | 96% (90-99) | 46% (36-57) | 55% / 26% / 52% | 8 / 11 |
+| 5 | 95% (88-98) | 52% +-4 | 75% (65-83) | 94% (86-97) | 69% (58-78) | 58% / 35% / 36% | 7 / 11 |
+| 6 | 98% (91-99) | 49% +-4 | 61% (50-71) | 83% (73-89) | 45% (35-56) | 68% / 41% / 24% | 7 / 10 |
+| 7 | 93% (85-97) | 57% +-5 | 75% (65-83) | 90% (81-95) | 48% (37-58) | 53% / 20% / 42% | 8 / 11 |
+| 8 | 99% (93-100) | 53% +-4 | 59% (48-69) | 98% (91-99) | 40% (30-51) | 62% / 40% / 28% | 8 / 11 |
+| 9 | 91% (83-96) | 57% +-4 | 71% (61-80) | 93% (85-97) | 45% (35-56) | 64% / 39% / 41% | 7 / 10 |
+| 10 | 91% (83-96) | 60% +-5 | 59% (48-69) | 78% (67-85) | 26% (18-37) | 56% / 28% / 48% | 7 / 11 |
 
-  Greedy wins 80 to 97 percent and random 50 to 87 percent (houses 7 and 9 are the hardest for random, at 50
-  percent), with a median of 5 to 12 moves left among greedy wins (9 to 22 before the review). 55 to 70 percent of greedy
-  wins reach 2 Glints or more and 10 to 30 percent reach 3.
-- Campaigns (`--campaign 4`, houses 1 to 12 in a row on one save, greedy): 9 to 10 Parcels opened per 12 houses,
-  3 to 5 keepsakes, Pip at 430 to 545 heart points (5 hearts at 600), 411 to 540 Buttons.
-- `cart_bundle_test` counts the shipped carts and is red from the first cart commit until the landing commit.
+  The review asked for a rise to about 80 percent of the moves used at houses 9 and 10. It is not met: the goal
+  player's share rises from 42 percent at house 1 to 60 percent at the Sleepover, while it wins 91 to 100 percent of
+  every house. The moves a house takes vary by about a quarter of their mean, so a share near 80 would cost the goal
+  player a quarter of its wins; the houses are tuned for 90 percent or more wins instead. Greedy wins fall from 96 to
+  59 percent (the Sleepover), with houses 4 and 8 at 73 and 59 percent; random wins fall from 85 to 26 percent. The
+  stalling player no longer gains: its 2+ Glint share is at or below the goal player's in every house (checked by
+  `--tune`).
+- Campaigns (`--campaign 20 --policies goal`, houses 1 to 12 in a row on one save): 9 to 11 Parcels opened per 12
+  houses, 3 to 6 keepsakes, Pip at 415 to 619 heart points (5 hearts at 600), 367 to 556 Buttons.
+- Red gates until landing: `cart_bundle_test` (it counts the shipped carts) and the stale-module check of
+  `check_console_web.sh` (`web/console/*.js is stale`: the cart is a build input of the committed modules), both from
+  the first cart commit until the modules are rebuilt and `console/web_module_inputs.txt` is committed with them.
+- The warmlings part of `check_console_web.sh` on node 20: 79 s for the full test on wasm EH and 87 s for `--hashes` on
+  wasm2js (about 170 s, load about 11); the whole script was not timed, since two of its gates are red until landing.
