@@ -201,6 +201,16 @@ const FLY_JOY: i64 = 1500;
 const RAIN_COZY: i64 = 1000;
 // The extension block of the save (slots 38..47; spec 2.9.1).
 const HX_MAGIC: i64 = 1213726721;
+// The neighbour: ticks per tile, game minutes of a visit, the most warmth a visit adds, the COZY that earns a parting
+// bonus, and per verb (CHAT, SHARE SNACK, SIT BY LAMP; the lamp is one GLIM likes) the warmth and the xp.
+const FM_STEP: i64 = 14;
+const FM_VISIT_MIN: i64 = 180;
+const FM_CAP: i64 = 12;
+const FM_COZY_AT: i64 = 7000;
+const FM_WARM: i64[3] = [3, 5, 7];
+const FM_XP: i64[3] = [2, 4, 4];
+// Cell offsets in the order of Wick's facings: down, right, left, up.
+const FM_DC: i64[4] = [10, 1, -1, -10];
 
 // ---- verbs (what Wick can do) ----
 const V_SLEEP: i64 = 1;
@@ -515,6 +525,25 @@ global sp_x: i64 = 0;
 global sp_dir: i64 = 0;
 global sp_t: i64 = 0;
 global sp_ok: i64 = 0;
+// ---- state: the neighbour GLIM (the family, wave F1): warmth and the visit-today flag are saved in word 43 ----
+global fm_warm: i64 = 0;
+global fm_vis: i64 = 0;
+// The visit (not saved): 1 here, 2 on the way out (waving once he is at the door); his cell, next cell and goal cell, the
+// progress to the next cell, his facing and the ticks he sits; the minutes left and the warmth this visit gave;
+// the verb in progress (40 CHAT, 41 SHARE SNACK, 42 SIT BY LAMP), the cell Wick stands on for it and its ticks left
+// (he stands a little aside from Wick, who is on his cell for the time).
+global fm_on: i64 = 0;
+global fm_c: i64 = 0;
+global fm_n: i64 = 0;
+global fm_t: i64 = 0;
+global fm_p: i64 = 0;
+global fm_face: i64 = 0;
+global fm_wait: i64 = 0;
+global fm_left: i64 = 0;
+global fm_gain: i64 = 0;
+global fm_job: i64 = 0;
+global fm_j: i64 = 0;
+global fm_jt: i64 = 0;
 global fx_x: i64 = 0;
 global fx_y: i64 = 0;
 global fx_t: i64 = 0;
@@ -1552,6 +1581,10 @@ fn verb_name(v: i64) -> i64 {
     case 28: return text("GO TO WORK");
     case 29: return text("SELL BERRIES");
     case 30: return text("READ LETTER");
+    case 40: return text("CHAT");
+    case 41: return text("SHARE SNACK");
+    case 42: return text("SIT BY LAMP");
+    case 43: return text("INVITE GLIM");
     default: return text("...");
   }
   return 0;
@@ -1657,6 +1690,10 @@ fn toast_text(id: i64, v: i64) -> i64 {
     case 55: return text("HAPPY SHIFTS EARN PROMOTIONS");
     case 56: text("PROMOTED: "); rank_name(v); return text("!");
     case 57: text("GOOD SHIFT! PROMOTION "); num(g_merit); text("/"); return num(RANK_PTS[g_rank]);
+    case 58: return text("GLIM IS VISITING: A ON GLIM");
+    case 59: return text("GLIM WENT HOME");
+    case 60: text("+"); num(v); return text(" WARMTH");
+    case 61: return text("NO MORE WARMTH TODAY");
     default: return 0;
   }
   return 0;
@@ -2052,7 +2089,8 @@ fn warn_check() {
 
 fn minute_step() {
   g_min += 1;
-  if (g_min >= 1440) { g_min = 0; g_day += 1; }
+  if (g_min >= 1440) { g_min = 0; g_day += 1; fm_vis = 0; }
+  if (fm_on == 1) { fm_left -= 1; if (fm_left <= 0) { fam_leave(); } }
   g_night = phase_of(g_min);
   if (g_night != g_mph) { music_phase(); }
   if (g_min % 60 == 0) { g_cheers = 0; save_game(); }
@@ -2297,6 +2335,8 @@ fn toggle_lamp(i: i64) {
 
 // An action-menu choice.
 fn order_verb(obj: i64, v: i64) {
+  if (v == 43) { fam_invite(); return; }
+  if (v >= 40) { fam_order(v); return; }
   if (v == V_LIGHT) { toggle_lamp(obj); return; }
   if (v == V_LETTER) { open_letter(); return; }
   if (v == V_SELL) { sell_berries(); return; }
@@ -2966,6 +3006,7 @@ fn draw_objects(dn: i64, show_wick: bool) {
       draw_wick(true);
     }
   } else { w_hold = 0; }
+  if (fm_on != 0) { draw_glim(); }
   zmode(0);
 }
 
@@ -3689,17 +3730,21 @@ fn panel_box(x: i64, y: i64, w: i64, h: i64) {
 
 fn draw_menu() {
   let n: i64 = menu_n;
-  let h: i64 = 3 + n * 8;
   let o: i64 = menu_obj;
+  let head: i64 = o == -2 ? 8 : 0;
+  let pw: i64 = o == -2 ? 76 : 64;
+  let h: i64 = 3 + head + n * 8;
   let mut bx: i64 = tsx(g_n - 2, 0) + 10;
   let mut by: i64 = tsy(g_n - 2, 0) + 2;
   if (o >= 0) { bx = (c_sx[o] as i64) + (c_w[o] as i64) + 2; by = (c_sy[o] as i64) + 4; }
-  if (bx + 64 > 158) { bx = (o >= 0 ? (c_sx[o] as i64) : tsx(g_n - 2, 0) - 8) - 66; }
+  if (o == -2) { bx = tsx(fam_x(), fam_y()) + 8; by = tsy(fam_x(), fam_y()) - 10; }
+  if (bx + pw > 158) { bx = (o >= 0 ? (c_sx[o] as i64) : (o == -2 ? tsx(fam_x(), fam_y()) - 6 : tsx(g_n - 2, 0) - 8)) - pw - 2; }
   by = clamp_i64(by, 12, 124 - h);
-  panel_box(bx, by, 64, h);
+  panel_box(bx, by, pw, h);
+  if (o == -2) { color(AMBER); cursor(bx + 3, by + 2); text("GLIM "); color(FROST); fam_stage(); }
   for (let mut r: i64 = 0; r < n; r += 1) {
     let sel: bool = r == menu_sel;
-    let y: i64 = by + 2 + r * 8;
+    let y: i64 = by + 2 + head + r * 8;
     if (r == crit_row && g_tick - crit_t <= 60) { color(FLAME); cursor(bx + 3, y); text("!"); }
     else if (sel) { color(AMBER); cursor(bx + 3, y); text(">"); }
     color(sel ? FROST : FOG);
@@ -3794,6 +3839,7 @@ fn open_menu(o: i64) {
 fn open_door_menu() {
   menu_v[0] = V_WORK; menu_v[1] = V_LETTER; menu_n = 2;
   if (g_berries > 0) { menu_v[2] = V_SELL; menu_n = 3; }
+  if (g_level >= 2 && g_min >= 540 && g_min < 1080 && fm_vis == 0 && fm_on == 0 && g_sulk == 0 && w_state != 4) { menu_v[menu_n] = 43; menu_n += 1; }
   menu_sel = 0; menu_obj = -1; crit_row = -1;
   g_panel = 1;
   snd_open();
@@ -3818,6 +3864,7 @@ fn walk_here() {
 fn live_action() {
   if (g_coal != 0) { relight(); return; }
   if (on_wick() && !at_door()) { if (w_state != 3) { cheer(); } else if (dream_ready()) { dream_open(); } else { toast(12, FOG, 0); snd_pop(); } return; }
+  if (fm_on == 1 && on_glim()) { fam_menu(); return; }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (o >= 0) { open_menu(o); return; }
   if (at_door()) { open_door_menu(); return; }
@@ -3848,7 +3895,7 @@ fn menu_input() {
   if (btnp(BTN_A)) {
     let v: i64 = menu_v[menu_sel];
     let forced: bool = crit_row == menu_sel && g_tick - crit_t <= 60;
-    let free: bool = v == V_LETTER || v == V_SELL || v == V_LIGHT;
+    let free: bool = v == V_LETTER || v == V_SELL || v == V_LIGHT || v >= 40;
     if (!forced && !free && order_blocked(menu_obj, v)) { refuse_order(menu_sel); return; }
     g_panel = 0;
     order_verb(menu_obj, v);
@@ -3891,7 +3938,7 @@ fn tick_live() {
   else if (g_panel == 7) { confirm_input(); }
   else if (g_panel == 8) { help_input(); }
   else if (g_panel == 10) { tick_dream(); }
-  if (g_panel == 0 || g_panel == 1) { wick_tick(); }
+  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (fm_on != 0) { fam_tick(); } }
   if (g_panel == 0) { clock_tick(); tut_tick(); }
   if (g_panel == 0 || g_panel == 1) { pt_tick(); }
   toast_tick();
@@ -3993,7 +4040,7 @@ fn flush_save(force: bool) {
 // Slots 38..47, the extension block: all zero while every field is at its default (so a new home's words are the
 // version 1 words), else HX_MAGIC, the day it was written, rank and merit, the dream's night, the stars best and the game played last, the xp, the other games' bests (slot
 // 42), and a checksum.
-fn ext_used() -> bool { return g_rank != 0 || g_merit != 0 || dr_best != 0 || dr_last != 0 || dr_bg[1] + dr_bg[2] + dr_bg[3] != 0; }
+fn ext_used() -> bool { return (g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] | fm_warm | fm_vis) != 0; }
 
 fn sum31(w: i64[], n: i64) -> i64 {
   let mut c: i64 = 0;
@@ -4009,14 +4056,16 @@ fn pack_ext(x: i64[]) {
   x[2] = (dr_last & 65535) + min_i64(dr_best, 1023) * 65536 + dr_lg * 67108864;
   x[4] = min_i64(dr_bg[1], 1023) + min_i64(dr_bg[2], 1023) * 1024 + min_i64(dr_bg[3], 1023) * 1048576;
   x[3] = min_i64(g_xp, 999999);
+  x[5] = fm_warm + fm_vis * 33554432;
   x[9] = sum31(x, 9);
 }
 
 // Read after the version 1 words loaded: a missing (all zero) or unreadable block leaves every field at its
 // default and never rejects the save. A block written on a later day or with more xp than the save's (another
 // home's) is ignored. say: trace when the block is not readable (the cold load; a hot swap stays quiet).
-fn load_ext(say: bool) {
-  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_zero();
+// fam_only: the hot swap's re-read of the family alone (word 43), leaving rank, merit and the dream bests as they are.
+fn load_ext(say: bool, fam_only: bool) {
+  if (!fam_only) { ext_zero(); }
   if (load(38) == 0) { return; }
   let mut x: i64[10];
   for (let mut i: i64 = 0; i < 10; i += 1) { x[i] = load(38 + i); }
@@ -4024,6 +4073,9 @@ fn load_ext(say: bool) {
     if (say) { trace("save: extras not readable, using defaults"); }
     return;
   }
+  fm_warm = clamp_i64(x[5] & 127, 0, 100);
+  fm_vis = (x[5] >> 25) & 1;
+  if (fam_only) { return; }
   g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
   g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
   dr_last = x[2] & 65535;
@@ -4032,7 +4084,10 @@ fn load_ext(say: bool) {
   for (let mut i: i64 = 1; i < 4; i += 1) { dr_bg[i] = (x[4] >> (10 * i - 10)) & 1023; }
 }
 
-fn dr_zero() { dr_lg = 0; for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; } }
+fn ext_zero() {
+  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm = 0; fm_vis = 0;
+  for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; }
+}
 
 fn zero_save() {
   for (let mut i: i64 = 0; i < 48; i += 1) { save(i, 0); }
@@ -4068,7 +4123,7 @@ fn load_game() -> bool {
   let gs: i64 = w[7] & 15;
   if (gs > 14) { gd_set(0, 0, 0, 0); } else { gd_set(gs, min_i64(12, (w[7] >> 4) & 15), (w[7] >> 8) & 1, min_i64(24, (w[7] >> 9) & 31)); }
   load_items(w[..]);
-  load_ext(true);
+  load_ext(true, false);
   g_night = phase_of(g_min);
   music_phase();
   g_lday = letter_day();
@@ -5413,6 +5468,153 @@ fn cs_draw() {
   color(FROST); cursor(116, 102); num(dr_count);
 }
 
+
+// ---- the neighbour GLIM (the family, wave F1): one visitor, a three hour visit, CHAT, SHARE SNACK and SIT BY LAMP ----
+// Nothing here runs, and no rnd() is drawn, until the player invites GLIM at the door (fm_on is 0 until then).
+fn door_cell() -> i64 { return cell(g_n - 2, 0); }
+fn fam_x() -> i64 { return fm_c % GW - 1; }
+fn fam_y() -> i64 { return fm_c / GW - 1; }
+
+// Is the cursor on GLIM (his cell, or the one he is walking to)?
+fn on_glim() -> bool { return cell(g_cx, g_cy) == fm_c || (fm_p > 0 && cell(g_cx, g_cy) == fm_n); }
+
+fn fam_stage() -> i64 {
+  switch (fm_warm / 25) {
+    case 0: return text("NEIGHBOUR");
+    case 1: return text("FRIEND");
+    case 2: return text("GOOD FRIEND");
+    case 3: return text("CLOSE FRIEND");
+    default: return text("SWEETHEART");
+  }
+  return 0;
+}
+
+fn fam_menu() {
+  menu_v[0] = 40; menu_v[1] = 41; menu_v[2] = 42; menu_n = 3;
+  menu_sel = 0; menu_obj = -2; crit_row = -1;
+  g_panel = 1;
+  snd_open();
+}
+
+fn fam_invite() {
+  fm_on = 1; fm_vis = 1; fm_c = door_cell(); fm_n = fm_c; fm_t = fm_c; fm_p = 0; fm_wait = 0;
+  fm_left = FM_VISIT_MIN; fm_gain = 0; fm_job = 0; fm_jt = 0;
+  toast(58, GLOW, 0);
+  snd_ok();
+  save_game();
+}
+
+fn fam_leave() {
+  fm_on = 2; fm_job = 0; fm_jt = 0; fm_t = door_cell(); fm_wait = 90;
+  if (need[4] >= FM_COZY_AT) { fam_warm_up(2); }
+}
+
+// Adds warmth, at most FM_CAP in a visit and 100 in all; false (with a toast) when none was added.
+fn fam_warm_up(n: i64) -> bool {
+  let g: i64 = min_i64(n, min_i64(FM_CAP - fm_gain, 100 - fm_warm));
+  if (g <= 0) { toast(61, FOG, 0); return false; }
+  fm_gain += g; fm_warm += g;
+  toast(60, GLOW, g);
+  save_game();
+  return true;
+}
+
+// A verb for Wick and GLIM. Wick goes to the use tile of the nearest crate, table or stove (SHARE SNACK) or lamp,
+// stove or hearth (SIT BY LAMP) and GLIM to the same tile; for CHAT GLIM stays and Wick comes to his tile. fam_join
+// starts the verb once both are there.
+fn fam_order(v: i64) {
+  let mut goal: i64 = -1;
+  if (v == 40) {
+    goal = fm_p > 0 ? fm_n : fm_c;
+  } else {
+    let mut best: i64 = 255;
+    bfs(w_tx, w_ty);
+    for (let mut i: i64 = 0; i < ob_n; i += 1) {
+      let k: i64 = ob_k[i];
+      if (item_ok(i) && (v == 41 ? (k == 1 || k == 13 || k == 8) : K_LIGHT[k] != 0)) {
+        let u: i64 = use_tile(i);
+        if (u >= 0 && (dist[u] as i64) < best) { best = dist[u] as i64; goal = u; }
+      }
+    }
+  }
+  if (goal < 0) { toast(14, FOG, 0); return; }
+  fm_t = goal; fm_job = v; fm_j = goal; fm_jt = 0;
+  issue_order(-1, -1, goal % GW - 1, goal / GW - 1);
+}
+
+// Both are there: Wick and GLIM stay together for 150 ticks, and the verb pays.
+fn fam_join() {
+  if (w_state != 0 || w_p != 0 || q_v != 0) { return; }
+  if (cell(w_tx, w_ty) != fm_j) { fm_job = 0; return; }
+  fm_jt = 150;
+  w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = 150; w_emote = 1; w_emt = 120; w_idle = 0;
+  snd_pop();
+  if (fm_job == 41) {
+    let paid: bool = g_beads >= 2;
+    g_beads -= paid ? 2 : 0;
+    need[0] = min_i64(10000, need[0] + (paid ? 2500 : 1200));
+  }
+  if (fam_warm_up(FM_WARM[fm_job - 40])) { add_xp(FM_XP[fm_job - 40]); }
+}
+
+// One step toward fm_t: the neighbour cell one nearer in the distance field of the goal. A cell that was built over
+// sends him back to the door.
+fn fam_step() {
+  bfs(fm_t % GW - 1, fm_t / GW - 1);
+  let d: i64 = dist[fm_c] as i64;
+  if (d == 255) { fm_c = door_cell(); fm_t = fm_c; return; }
+  for (let mut k: i64 = 0; k < 4; k += 1) {
+    if ((dist[fm_c + FM_DC[k]] as i64) == d - 1) { fm_n = fm_c + FM_DC[k]; fm_face = k; fm_p = 1; return; }
+  }
+}
+
+fn fam_tick() {
+  if (fm_job != 0) { w_idle = 0; }
+  if (fm_p > 0) {
+    fm_p += 1;
+    if (fm_p >= FM_STEP) { fm_c = fm_n; fm_p = 0; }
+    return;
+  }
+  if (fm_c != fm_t) { fam_step(); return; }
+  if (fm_on == 2) { fm_wait -= 1; if (fm_wait <= 0) { fm_on = 0; toast(59, FOG, 0); } return; }
+  if (fm_jt > 0) { fm_jt -= 1; if (fm_jt == 0) { fm_job = 0; } return; }
+  if (fm_job != 0) { fam_join(); return; }
+  fm_wait -= 1;
+  if (fm_wait > 0) { return; }
+  fm_wait = 150 + rnd(150);
+  bfs(fam_x(), fam_y());
+  for (let mut t: i64 = 0; t < 8; t += 1) {
+    let c: i64 = cell(rnd(g_n), rnd(g_n));
+    let d: i64 = dist[c] as i64;
+    if (d >= 2 && d <= 6) { fm_t = c; break; }
+  }
+}
+
+// GLIM, look B: grey-blue wax, twin blue flames. He sits whenever he is not walking.
+fn draw_glim() {
+  let x0: i64 = fam_x();
+  let y0: i64 = fam_y();
+  let dx: i64 = fm_p > 0 ? fm_n % GW - 1 - x0 : 0;
+  let dy: i64 = fm_p > 0 ? fm_n / GW - 1 - y0 : 0;
+  let px: i64 = tsx(x0, y0) + (dx - dy) * 8 * fm_p / FM_STEP + (fm_jt > 0 ? 6 : 0);
+  let py: i64 = tsy(x0, y0) + 4 + (dx + dy) * 4 * fm_p / FM_STEP;
+  let sit: bool = fm_p == 0 && fm_on == 1;
+  let top: i64 = py - (sit ? 7 : 8);
+  zdepth(8 * (x0 + y0 + 1) + 8 * (dx + dy) * fm_p / FM_STEP);
+  zmode(3);
+  color(DUSK); rect(px - 3, py - 1, 7, 2);
+  palreset();
+  pal(FROST, MIST); pal(MIST, STEEL); pal(FOG, SLATE);
+  if (sit) { spr(S_WICK_SIT, px - 3, top, 0); }
+  else { spr((fm_face >= 2 ? S_WICK_B0 : S_WICK_F0) + (fm_p / 5) % 2, px - 3, top, fm_face % 2); }
+  palreset();
+  pal(AMBER, MIST); pal(BLAZE, TIDE); pal(GLOW, FROST);
+  spr(S_FLAME_S0 + (g_tick / 7) % 2, px - 3, top - 4, 0);
+  spr(S_FLAME_S1 - (g_tick / 7) % 2, px + 1, top - 4, 1);
+  palreset();
+  if (fm_on == 2 && fm_p == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
+}
+
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----
 fn help_need(n: i64, y: i64) {
   spr(S_I_FUEL + n, 12, y, 0);
@@ -5469,7 +5671,7 @@ fn new_home() {
   g_coal = 0; g_hold_k = -1; g_auto = 0; g_tut = 0; g_tut_t = 0; g_cheers = 0; g_warned = 0; g_speed = 1;
   g_goals = 0; g_berries = 0; g_garden = 0; g_lday = 1; g_trk = 0; g_chd = 0; g_sulk = 0; w_ran = 0; w_work = 0;
   wh_res = 0; wh_min = 0; sq_p = -1; sq_qn = 0; ts_ref = 0; lamp_off = 0;
-  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_deep = 0; g_ev = 0; dr_zero();
+  ext_zero(); dr_deep = 0; g_ev = 0; fm_on = 0;
   w_tx = 2; w_ty = 2; w_nx = 2; w_ny = 2; w_p = 0; w_state = 0; w_face = 0; w_act = 0; w_obj = -1; w_min = 0;
   w_auto = 0; w_ord = 0; w_seat = 0; w_idle = 0; w_emote = 0; w_emt = 0; w_tt = 0;
   path_n = 0; path_i = 0; q_v = 0; dl_t = 0;
@@ -5585,14 +5787,14 @@ fn reloaded() {
   // the calendar and the extension block are not layout: recompute and re-read them (a swap from code without
   // them adds them at their defaults, and the next autosave must not write those over the saved block)
   g_ev = ev_of(g_lday);
-  if (!ext_used() && load(0) == HF_MAGIC + HF_VERSION) { load_ext(false); }
+  if (load(0) == HF_MAGIC + HF_VERSION && (!ext_used() || fm_warm + fm_vis == 0)) { load_ext(false, ext_used()); }
   if (layout_sum() != g_lsum) {
     d_hi = -1; d_hj = -1; g_hold_k = -1; g_panel = 0; d_wall = -1; dr_ph = 0; dr_deep = 0;
     if (!load_game()) { starter_layout(); }
     settle_house();
     w_act = 0; w_obj = -1; w_auto = 0; w_ord = 0; w_min = 0; w_tt = 0; w_ran = 0; w_work = 0; w_nn = 0; w_idle = 0; w_seat = 0;
     for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
-    w_state = g_coal != 0 ? 6 : 0; lm_dirty = 1;
+    w_state = g_coal != 0 ? 6 : 0; lm_dirty = 1; fm_on = 0;
     toast(20, FROST, 0);
     return;
   }
