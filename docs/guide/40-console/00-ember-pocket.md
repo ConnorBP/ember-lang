@@ -890,7 +890,7 @@ is not noticed: it just restarts the five needs at their new-game values.
 | 7 | the garden |
 | 8..13 | wall items, two per slot (bits 0-8 and bits 9-17) |
 | 14..37 | floor items |
-| 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night and best, 41 an XP check, 42..46 zero, 47 their checksum |
+| 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night, the stars best and the game dreamt last, 41 an XP check, 42 the other dream games' best scores, 43..46 zero, 47 their checksum |
 | 48..62 | free for you |
 | 63 | checksum of slots 0..37 |
 

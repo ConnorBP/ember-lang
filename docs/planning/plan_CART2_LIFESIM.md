@@ -418,7 +418,9 @@ count are 0.
 | `g_rank`, `g_merit` | `i64` | job rank 0..4 and merit toward the next rank (2.9.1, 2.11 `RANK_*`) |
 | `g_ev` | `i64` | the letter day's event bits: 1 MARKET DAY, 2 STARFALL, 4 FIREFLY, 8 RAIN (2.11) |
 | `dr_ph`, `dr_pts`, `dr_play`, `dr_deep` | `i64` | the dream: phase 0..6, points this round, 1 if the round was played, 1 while the rest of the night runs fast |
-| `dr_best`, `dr_last` | `i64` | the dream's best score (0..1023) and the night of the last dream (2.9.1) |
+| `dr_game` | `i64` | the dream game of tonight, 0..3: 0 stars, 1 counting sheep, 2 fireflies, 3 the pillow pile (the ids are saved data and never change) |
+| `dr_best`, `dr_last` | `i64` | the stars best score (0..1023) and the night of the last dream (2.9.1) |
+| `dr_bg` | `i64[4]` | the best score of each other game, index 1..3 (index 0 is unused; the stars best is `dr_best`) |
 | `w_wmood` | `i64` | Wick's mood index when he left for work |
 | `menu_sel` | `i64` | the pause menu's selected row 0..5 |
 | `ts_n` | `i64` | toasts queued; `ts_id[0..ts_n)` (`i64[4]`) are their ids |
@@ -576,15 +578,16 @@ Never while an item is held (none of these events can happen while holding).
 |---|---|
 | 38 | `HX_MAGIC` = 1,213,726,721 (0x48580001). 0 means "no block". |
 | 39 | Bits 0-15: the day the block was written (`min(g_day, 65535)`). Bits 16-18: rank, 0..4. Bits 19-24: merit (stored `& 63`; clamped to 0..9 on load). |
-| 40 | Bits 0-15: `dr_last`, the night of the last dream. Bits 16-25: `dr_best`, 0..1023. |
+| 40 | Bits 0-15: `dr_last`, the night of the last dream. Bits 16-25: `dr_best`, the stars best, 0..1023. Bits 26-27: `dr_lg`, the game played last (0..3; 0 also reads as "none yet"). |
 | 41 | The XP when written (`min(g_xp, 999999)`). |
-| 42..46 | 0. Reserved for later fields; written as 0 and included in the checksum. |
+| 42 | The other games' bests: game 1 in bits 0-9, game 2 in bits 10-19, game 3 in bits 20-29 (largest word 2^30 - 1). Written as 0 until one of them is set. |
+| 43..46 | 0. Reserved for later fields; written as 0 and included in the checksum. |
 | 47 | `sum31` of slots 38..46, the same formula as the checksum of slots 0..37. |
 
 The largest value slot 39 can hold is 65,535 + 7 x 65,536 + 63 x 524,288 = 33,554,431, which is below 2^31.
 
 1. **All zero while unused.** While `ext_used()` is false, `pack_ext` writes ten zeros. `ext_used()` is
-   `g_rank | g_merit | dr_best | dr_last != 0`. So a new home, and any v1 home that has not been promoted or
+   `g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] != 0`. So a new home, and any v1 home that has not been promoted or
    dreamt, produces exactly the v1 words (5.1 s26).
 2. **Written with the core.** `flush_save(force)` writes the changed core words, then slot 63, then the changed
    block words, in the same end-of-tick flush.
@@ -705,8 +708,9 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | `LEVEL_XP` | `[0, 80, 220, 450, 800, 1300, 1900, 2700]` | xp for hearth levels 1..8 (derived from the 4.G.3 pacing model: L4 on day 3, L6 on day 7, L8 on day 14) |
 | `HOUSE_N`, `HOUSE_PRICE`, `HOUSE_LEVEL`, `HOUSE_CAP`, `WALL_CAP` | 2.10 | house sizes and limits (wave 4: the cart keeps at most 24 floor and 12 wall items whatever these say) |
 | `DREAM_ON` | 1 | 0 turns the dream off |
-| `DREAM_TICKS` | 1800 | dream round length (30 s) |
-| (wave 4) | | the dream becomes four games that take turns by a 12-night table; `DREAM_TICKS` stays the stars round and `DREAM_GAME_TICKS` and `DR_ORDER` are added (`plan_HOMEFIRE_WAVE4.md` 3.2 and 3.3). Rows change with the commits that do it |
+| `DREAM_TICKS` | 1800 | the stars round length (30 s) |
+| `DREAM_GAME_TICKS` | 1200 | the round length of the other dream games (20 s) |
+| `DR_ORDER` | `[0]` (grows with each game: `[3, 0]`, `[3, 0, 2]`, then the 12-night table `[1, 0, 2, 3, 1, 2, 3, 0, 1, 2, 0, 3]`) | the dream game of night n is `DR_ORDER[n % length]`, or the next night's entry when that game was played last; nights 1 and 7 are always stars |
 | `DREAM_AFTER` | 10 | game minutes of night sleep before the dream is ready |
 | `DREAM_DAWN` | 12 | clock divisor after a played dream (1 tick per minute) |
 | `DREAM_SEEN` | 300 | a press within this many ticks means "present": the dream opens by itself |
@@ -1863,9 +1867,9 @@ cmp $G/homefire.ember console/carts/homefire.ember
       `n=$(LC_ALL=C tr -d '\11\12\15\40-\176' < G/homefire.ember | wc -c); [ "$n" -eq 0 ]`;
       `grep -c $'\r' G/homefire.ember` prints 0; the pinned lines of 2.11 each appear exactly once
       (`grep -c '^const MIN_TICKS: i64 = 12;$'` and `grep -c '^const DECAY: i64\[5\] = \[600, 420, 720, 300, 0\];$'`
-      print 1); `grep -cE '^global (g_mode|g_panel|g_has_save|g_day|g_min|g_beads|g_xp|g_level|g_house|ob_n|wall_n|g_coal|w_tx|w_ty|w_state|g_cx|g_cy|g_hold_k|g_auto|g_rank|g_merit|g_ev|dr_ph|dr_pts|dr_best|dr_last|dr_play|dr_deep|w_wmood|menu_sel|ts_n): i64 ' G/homefire.ember`
-      prints 31 and `grep -cE '^global (ob_k|ob_x|ob_y|ob_r): i64\[24\] |^global (wall_k|wall_s): i64\[12\] |^global need: i64\[5\] |^global ts_id: i64\[4\] ' G/homefire.ember`
-      prints 8.
+      print 1); `grep -cE '^global (g_mode|g_panel|g_has_save|g_day|g_min|g_beads|g_xp|g_level|g_house|ob_n|wall_n|g_coal|w_tx|w_ty|w_state|g_cx|g_cy|g_hold_k|g_auto|g_rank|g_merit|g_ev|dr_ph|dr_pts|dr_game|dr_best|dr_last|dr_play|dr_deep|w_wmood|menu_sel|ts_n): i64 ' G/homefire.ember`
+      prints 32 and `grep -cE '^global (ob_k|ob_x|ob_y|ob_r): i64\[24\] |^global (wall_k|wall_s): i64\[12\] |^global need: i64\[5\] |^global ts_id: i64\[4\] |^global dr_bg: i64\[4\] ' G/homefire.ember`
+      prints 9.
 - [ ] Originality (1.3): `grep -niwE 'sims?|simoleons?|simlish|plumbob|maxis|tamagotchi|tama|bandai|electronic arts' G/homefire.ember`
       and `grep -nw 'EA' G/homefire.ember` print nothing; `grep -ciE 'dino|cactus|cacti|pterodactyl' G/homefire.ember`
       prints 0; no sprite row contains `A`-`F`
@@ -2608,6 +2612,12 @@ cleared slots and seed 0xC0FFEE:
     and loads in the wave 3 and wave 2 carts as 20 and 6 (their next save writes slots 8..10 = 17, 66, 99 and 34..37 = 0);
     four STOOLs and three wall items are placed past the old caps and a 25th floor item and a 10th wall item are refused
     (toasts 28, 29), also in the 5x5 room (10 and 3); a patched cap line past the array sizes still refuses at 24 and 12.
+39. **Dream rotation** (`plan_HOMEFIRE_WAVE4.md` 7.2; reads `DR_ORDER` from the cart): night n opens game `DR_ORDER[n % length]` (nights
+    1..12); a game played last night is replaced by the next entry (nights 2..13); after a slip (B in the first second) the
+    same game returns when A on Wick reopens the dream; each other game's scripted round (A at 268, a round of 1,200 ticks)
+    pays what `dream_end` says and saves `dr_last`, the game in slot 40 bits 26-27 and its best in slot 42; the saved words
+    load in the wave 3 cart, whose next save clears only those fields; `DREAM_ON` 0 opens nothing; an older block reads as
+    `dr_lg` 0 with no other bests. Sections 29 and 30 (the stars round, byte for byte) are unchanged.
 
 Patched sources (22, 23) and the cart's own runs never touch the golden.
 

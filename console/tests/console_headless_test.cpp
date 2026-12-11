@@ -2684,6 +2684,177 @@ static void sec_wave4_furniture(const std::string& src, int64_t* cost_avg, int64
     }
 }
 
+// ------------------------------------------------------------------ HOMEFIRE dream rotation (plan_HOMEFIRE_WAVE4 3, 7.2)
+// The night fixture: the day 7 22:00 save with its day set to n; with `last` >= 0 also an extension block that says the dream of
+// night `last` was played, game `lg`, with the stars best `best` and the other games' bests `bg`.
+static std::vector<int64_t> nightfix(int n, int last = -1, int lg = 0, int best = 0, int64_t bg1 = 0, int64_t bg2 = 0, int64_t bg3 = 0) {
+    std::vector<int64_t> w = fixture_words("homefire_v1_day7_h22.txt");
+    if (w.size() != 64) return w;
+    w[1] = (w[1] & ~int64_t(65535)) | n;
+    if (last >= 0) {
+        w[38] = 1213726721; w[39] = n; w[40] = last + (int64_t(best) << 16) + (int64_t(lg) << 26); w[41] = w[3];
+        w[42] = bg1 + (bg2 << 10) + (bg3 << 20);
+        w[47] = ext_sum31(w);
+    }
+    return with_checksum(w);
+}
+
+// DR_ORDER as the cart declares it.
+static std::vector<int> dr_order_of(const std::string& src) {
+    std::vector<int> v;
+    const size_t at = src.find("const DR_ORDER: i64[");
+    if (at == std::string::npos) return v;
+    size_t i = src.find('[', src.find('=', at));
+    for (++i; i < src.size() && src[i] != ']'; ++i)
+        if (src[i] >= '0' && src[i] <= '9') v.push_back(src[i] - '0');
+    return v;
+}
+
+// A scripted round, as in the stars round of section 30: RIGHT from 262, A at 268 starts play, LEFT/RIGHT every 70 ticks from
+// 282, a 1-tick A every 45 from 292; then `dismiss` ticks after the round A closes the result card.
+static std::string round_spec(int play_ticks) {
+    std::string spec = "30:64,31:0";
+    int p = -1;
+    const int end = 268 + play_ticks;
+    for (int t = 262; t < end - 8; ++t) {
+        const int v = (t < 282 ? 2 : (((t - 282) / 70) % 2 == 0 ? 1 : 2)) + ((t == 268 || (t >= 292 && (t - 292) % 45 == 0)) ? 16 : 0);
+        if (v != p) { spec += "," + std::to_string(t) + ":" + std::to_string(v); p = v; }
+    }
+    spec += "," + std::to_string(end - 8) + ":0," + std::to_string(end + 55) + ":16," + std::to_string(end + 56) + ":0";
+    return spec;
+}
+
+struct GamePin { int game; int64_t pts, count, pay, xp; };
+
+static void sec_dream_rotation(const std::string& src) {
+    section(39, "HOMEFIRE dream rotation");
+    const std::vector<int> order = dr_order_of(src);
+    const int N = int(order.size());
+    hcheck(N >= 1 && order[size_t(1) % size_t(N)] == 0 && order[size_t(7) % size_t(N)] == 0, "DR_ORDER is declared and puts the stars game on nights 1 and 7");
+    if (N < 1) return;
+    const std::string wave3 = fixture("homefire_wave3.ember");
+
+    // (a) the pick: night n dreams DR_ORDER[n % N].
+    std::string picks;
+    for (int n = 1; n <= 12; ++n) {
+        if (!furn_boot(src, nightfix(n), "pick")) continue;
+        const std::vector<int> m = mask_script("30:64,31:0", 400);
+        int first10 = 0;
+        int64_t game = -1;
+        const bool ok = fx_ticks(m, 1, 400, "pick", [&](int t) { if (!first10 && gi("g_panel") == 10) { first10 = t; game = gi("dr_game"); } });
+        hcheck(ok && first10 > 0 && game == order[size_t(n) % size_t(N)], "pick: night " + std::to_string(n) + " opens with game " + std::to_string(order[size_t(n) % size_t(N)]) + ": got " + num(game) + " at t" + std::to_string(first10));
+        if (n == 7) hcheck(ok && first10 == 213, "pick: night 7 opens at t213 as in section 29: got t" + std::to_string(first10));
+    }
+
+    // (b) a game that was played is not offered the next night.
+    for (int n = 2; n <= 13; ++n) {
+        const int want = order[size_t(n + 1) % size_t(N)];
+        if (!furn_boot(src, nightfix(n, n - 1, order[size_t(n) % size_t(N)]), "no repeat")) continue;
+        const std::vector<int> m = mask_script("30:64,31:0", 400);
+        int64_t game = -1;
+        int first10 = 0;
+        const bool ok = fx_ticks(m, 1, 400, "no repeat", [&](int t) { if (!first10 && gi("g_panel") == 10) { first10 = t; game = gi("dr_game"); } });
+        hcheck(ok && first10 > 0 && game == want, "no repeat: night " + std::to_string(n) + " after game " + std::to_string(order[size_t(n) % size_t(N)]) + " dreams game " + std::to_string(want) + ": got " + num(game));
+    }
+
+    // (c) after a slip the same game comes back: A at 268 starts play, B at 280 slips, then A on Wick reopens the dream.
+    {
+        int other = -1;
+        for (int n = 2; n < 2 + N && other < 0; ++n) if (order[size_t(n) % size_t(N)] != 0) other = n;
+        for (int n : {7, other}) {
+            if (n < 0 || !furn_boot(src, nightfix(n), "sticky")) continue;
+            Driver d;
+            d.tag = "sticky";
+            d.t = 0;
+            const std::vector<int> m = mask_script("30:64,31:0,268:16,269:0,280:32,281:0,320:16,321:0", 400);
+            bool ok = fx_ticks(m, 1, 400, "sticky", nullptr);
+            d.t = 400;
+            const int64_t g1 = gi("dr_game"), last = gi("dr_last");
+            hcheck(ok && gi("g_panel") == 0 && last == n - 1 && g1 == order[size_t(n) % size_t(N)], "sticky: night " + std::to_string(n) + " after the slip the night is not spent (dr_last " + num(last) + ") and dr_game is " + num(g1));
+            const int64_t obj = gi("w_obj");   // asleep, the cursor must be on the bed he lies on
+            const int64_t tx = obj >= 0 ? ga("ob_x", int(obj)) : gi("w_tx"), ty = obj >= 0 ? ga("ob_y", int(obj)) : gi("w_ty");
+            for (int i = 0; i < 20 && d.ok && gi("g_cx") != tx; ++i) d.tap(gi("g_cx") < tx ? 2 : 1);
+            for (int i = 0; i < 20 && d.ok && gi("g_cy") != ty; ++i) d.tap(gi("g_cy") < ty ? 8 : 4);
+            d.tap(16);
+            d.idle(40);
+            hcheck(d.ok && gi("g_panel") == 10 && gi("dr_game") == g1 && gi("dr_last") == n - 1, "sticky: night " + std::to_string(n) + " A on Wick reopens the same game " + num(g1) + ": got panel " + num(gi("g_panel")) + " game " + num(gi("dr_game")));
+        }
+    }
+
+    // (d) each other game's scripted round, on the first night that dreams it.
+    static const GamePin pins[] = {
+        // game 1 (counting sheep), 2 (fireflies), 3 (pillow pile): added with each game
+    };
+    std::vector<int> seen;
+    for (int g : order) {
+        if (g == 0 || std::find(seen.begin(), seen.end(), g) != seen.end()) continue;
+        seen.push_back(g);
+        int n = 2;
+        while (order[size_t(n) % size_t(N)] != g) ++n;
+        const std::string tag = "game " + std::to_string(g) + " round (night " + std::to_string(n) + ")";
+        if (!furn_boot(src, nightfix(n), tag)) continue;
+        const int end = 268 + 1200;
+        const std::vector<int> m = mask_script(round_spec(1200), end + 700);
+        int64_t ph = -1, pts = -1, count = -1, pay = -1, xp = -1, beads0 = -1, beads1 = -1, xp0 = -1, xp1 = -1, game = -1;
+        std::vector<int64_t> after;
+        const bool ok = fx_ticks(m, 1, end + 700, tag, [&](int t) {
+            if (t == 267) { beads0 = gi("g_beads"); xp0 = gi("g_xp"); }
+            if (t == end) { ph = gi("dr_ph"); pts = gi("dr_pts"); count = gi("dr_sheep"); pay = gi("dr_pay"); xp = gi("dr_xp"); beads1 = gi("g_beads"); xp1 = gi("g_xp"); game = gi("dr_game"); }
+            if (t == end + 700) after = save_words();
+        });
+        hcheck(ok && game == g && ph == 4 && pts > 0, tag + ": the round ends at t" + std::to_string(end) + " on the result card with points: got game " + num(game) + " ph " + num(ph) + " pts " + num(pts));
+        hcheck(ok && beads1 - beads0 == pay && xp1 - xp0 == xp && pay > 0, tag + ": beads and XP paid equal dr_pay and dr_xp: got " + num(beads1 - beads0) + " " + num(xp1 - xp0));
+        std::printf("information: %s: points %lld, count %lld, pay %lld, xp %lld\n", tag.c_str(), (long long)pts, (long long)count, (long long)pay, (long long)xp);
+        for (const GamePin& p : pins)
+            if (p.game == g) hcheck(ok && pts == p.pts && count == p.count && pay == p.pay && xp == p.xp, tag + ": points " + num(p.pts) + ", count " + num(p.count) + ", pay " + num(p.pay) + ", XP " + num(p.xp) + ": got " + num(pts) + " " + num(count) + " " + num(pay) + " " + num(xp));
+        if (after.size() != 64) continue;
+        const int64_t bg_shift = 10 * (g - 1);
+        hcheck(ok && after[38] == 1213726721 && after[40] == n + (int64_t(g) << 26) && after[42] == (pts << bg_shift) && after[47] == ext_sum31(after),
+               tag + ": the saved block has dr_last " + std::to_string(n) + ", the game " + std::to_string(g) + " in slot 40 bits 26-27, its best in slot 42 and a valid slot 47: got " + words_str(after, 38, 43) + " / " + num(after[47]));
+        // the night is used: reloading the saved words never offers a dream again
+        if (furn_boot(src, after, tag + " reload")) {
+            const std::vector<int> m2 = mask_script("30:64,31:0", 2000);
+            bool never10 = true;
+            const bool ok2 = fx_ticks(m2, 1, 2000, tag + " reload", [&](int) { if (gi("g_panel") == 10) never10 = false; });
+            hcheck(ok2 && never10, tag + ": reloading the saved words never shows g_panel == 10 (the night is used)");
+        }
+        // (f) rollback: the wave 3 cart reads the words (best, last), and its next save clears the new fields and nothing else
+        std::string l;
+        std::vector<int64_t> back;
+        const bool ok3 = design_round_trip(wave3, 6, after, tag + " in the wave 3 cart", &l, &back);
+        hcheck(ok3 && gi("g_has_save") == 1 && gi("dr_last") == n && gi("dr_best") == 0, tag + ": loads in the wave 3 cart with dr_last " + std::to_string(n) + " and the stars best 0: got " + num(gi("dr_last")) + " " + num(gi("dr_best")));
+        hcheck(ok3 && back[38] == after[38] && back[39] == after[39] && back[40] == n && back[41] == after[41] && back[42] == 0 && back[47] == ext_sum31(back),
+               tag + ": its next save clears slot 40 bits 26-27 and slot 42 and nothing else in 38..41: got " + words_str(back, 38, 43));
+    }
+
+    // (g) DREAM_ON 0: no dream on nights 1-4.
+    {
+        const std::string on = "const DREAM_ON: i64 = 1;";
+        std::string off = src;
+        const size_t at = off.find(on);
+        hcheck(at != std::string::npos, "DREAM_ON is a const of 1 in the tuning block");
+        if (at != std::string::npos) {
+            off.replace(at, on.size(), "const DREAM_ON: i64 = 0;");
+            for (int n = 1; n <= 4; ++n) {
+                if (!furn_boot(off, nightfix(n), "dream off")) continue;
+                const std::vector<int> m = mask_script("30:64,31:0", 3000);
+                bool never10 = true;
+                const bool ok = fx_ticks(m, 1, 3000, "dream off", [&](int) { if (gi("g_panel") == 10) never10 = false; });
+                hcheck(ok && never10, "DREAM_ON 0: night " + std::to_string(n) + " never opens a dream in 3000 ticks");
+            }
+        }
+    }
+
+    // (h) an older block (best 40, last 3, no game): loads with the stars as the last game and no other bests.
+    {
+        const std::vector<int64_t> e4 = fixture_words("homefire_ext_day4.txt");
+        if (e4.size() == 64 && furn_boot(src, e4, "old block")) {
+            hcheck(gi("dr_best") == 40 && gi("dr_last") == 3 && gi("dr_lg") == 0 && ga("dr_bg", 1) == 0 && ga("dr_bg", 2) == 0 && ga("dr_bg", 3) == 0,
+                   "old block: ext_day4 loads best 40, last 3, dr_lg 0 and no other bests");
+        }
+    }
+}
+
 static void sec_wave3(const std::string& src) {
     HomeGate gate;
     const std::vector<int64_t> d4 = fixture_words("homefire_v1_day4.txt"), d2 = fixture_words("homefire_v1_day2_localhost.txt"),
@@ -3016,7 +3187,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 187 && ec_stat(8) == 35 && ec_stat(9) == 2, "swap: kept 187, added 35 (34 and the music phase), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 187 && ec_stat(8) == 39 && ec_stat(9) == 2, "swap: kept 187, added 39 (34, the music phase and the 4 dream rotation globals), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
@@ -4016,6 +4187,7 @@ int main(int argc, char** argv) {
     sec_wave3(live_home);
     int64_t full_avg = 0, full_peak = 0;
     sec_wave4_furniture(live_home, &full_avg, &full_peak);
+    sec_dream_rotation(live_home);
     sec_light(live_ember, live_hello, live_home, dg, home);
     sec_music(live_ember, live_home);
     sec_compiled_size(live_ember);
