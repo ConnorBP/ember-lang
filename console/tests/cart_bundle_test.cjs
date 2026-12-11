@@ -47,7 +47,7 @@ const errRows = (r) => r.rows.filter((x) => x.kind === 'import');
 section('identity: the shipped carts come out byte for byte', () => {
   const dir = path.join(REPO, 'console', 'carts');
   const names = fs.readdirSync(dir).filter((n) => n.endsWith('.ember')).sort();
-  assert(names.length === 3, 'expected 3 shipped carts, found ' + names.length);
+  assert(names.length === 4, 'expected 4 shipped carts, found ' + names.length);
   for (const n of names) {
     const buf = fs.readFileSync(path.join(dir, n));
     const r = bun({ 'main.ember': buf.toString('utf8') });

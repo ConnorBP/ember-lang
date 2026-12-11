@@ -187,6 +187,14 @@ static std::vector<int> home_script() {   // mask for ticks 1..3600 (2.6: 1-tick
     for (const auto& t : taps) { m[size_t(t[0])] = t[1]; m[size_t(t[0] + 1)] = 0; }
     return m;
 }
+// the music script of WARMLINGS (the same taps as GAME_SCRIPT.warmlings in music_kit_test.cjs): title, lane, goal card (it takes A after 30 ticks), the board, a pause
+static std::vector<int> warm_script() {
+    std::vector<int> m(1301, 0);
+    static const int taps[][2] = {{30, 64},  {60, 16},  {95, 16},  {400, 16}, {430, 2},  {460, 16}, {490, 4},
+                                  {520, 16}, {550, 64}, {610, 64}, {640, 8},  {670, 16}, {700, 1},  {730, 16}};
+    for (const auto& t : taps) { m[size_t(t[0])] = t[1]; m[size_t(t[0] + 1)] = 0; }
+    return m;
+}
 // 2.9: checksum of slots 0..37 (a missing slot counts as 0).
 static int64_t checksum(const std::vector<int64_t>& w) {
     int64_t c = 0;
@@ -445,8 +453,8 @@ static void sec_nomodule() {
 
 static void sec_embedded(const std::vector<std::string>& cart_names) {
     section(2, "embedded carts");
-    check(ec_cart_count() == 3, "ec_cart_count == 3");
-    for (int i = 0; i < 3; ++i) {
+    check(ec_cart_count() == 4, "ec_cart_count == 4");
+    for (int i = 0; i < 4; ++i) {
         const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
         check(name == cart_names[size_t(i)], "cart " + std::to_string(i) + " is '" + cart_names[size_t(i)] + "' (got '" + name + "')");
         const std::string src(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
@@ -1627,8 +1635,8 @@ static void sec_abi() {
           "an emptied editor loads and reports 'no functions in the cart'");
     check(ec_cart_name_ptr(-1)[0] == 0 && ec_cart_name_len(-1) == 0 && ec_cart_src_len(-1) == 0 && ec_cart_src_ptr(-1)[0] == 0,
           "ec_cart_* with index -1: empty");
-    check(ec_cart_name_ptr(3)[0] == 0 && ec_cart_name_len(3) == 0 && ec_cart_src_len(3) == 0 && ec_cart_src_ptr(3)[0] == 0,
-          "ec_cart_* with index 3: empty");
+    check(ec_cart_name_ptr(4)[0] == 0 && ec_cart_name_len(4) == 0 && ec_cart_src_len(4) == 0 && ec_cart_src_ptr(4)[0] == 0,
+          "ec_cart_* with index 4: empty");
     check(ec_cart_name_len(1000000) == 0 && ec_cart_src_len(0x7fffffff) == 0 && ec_cart_name_len(-0x7fffffff) == 0,
           "ec_cart_* with huge indices: empty");
     check(ec_stat(-1) == 0 && ec_stat(16) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
@@ -4157,7 +4165,7 @@ static void sec_light(const std::string& ember_src, const std::string& hello_src
     check(load("@on_tick\nfn tick() { let x: i64 = light(5); }\n", 1) == -1, "light returns void");
     check(load("@on_tick\nfn tick() { light(1, 2); }\n", 1) == -1 && load("@on_tick\nfn tick() { light(); }\n", 1) == -1, "light takes exactly one argument");
     check(ec_stat(16) == 0, "ec_stat(16) is still 0");
-    // the all-write-paths invariant: light(77) at @entry of the 3 shipped carts. Every cart clears the screen each frame
+    // the all-write-paths invariant: light(77) at @entry of LAST EMBER, HELLO and HOMEFIRE. Every cart clears the screen each frame
     // (so the plane is all 77 at every tick), and the framebuffer goldens do not move.
     {
         const auto pcheck = [&](const std::string& tag, int t, uint32_t got, uint32_t want, bool gate_fnv) {
@@ -4315,7 +4323,7 @@ static MuTape mu_run(const std::string& src, int n, const std::function<void(int
     return tp;
 }
 
-static void sec_music(const std::string& ember_src, const std::string& home_src) {
+static void sec_music(const std::string& ember_src, const std::string& home_src, const std::string& warm_src) {
     section(36, "the music sequencer, natives 42-47");
     const auto mu_t0 = std::chrono::steady_clock::now();
     // ---- 1. the 22 pinned tunes, music() in @entry and every tick
@@ -4822,9 +4830,9 @@ static void sec_music(const std::string& ember_src, const std::string& home_src)
             tr.saves0 = ec_saves()[0];
             return tr;
         };
-        const struct { const char* name; const std::string* src; std::vector<int> mask; } games[] = {{"last_ember", &ember_src, std_script()}, {"homefire", &home_src, home_script()}};
+        const struct { const char* name; const std::string* src; std::vector<int> mask; } games[] = {{"last_ember", &ember_src, std_script()}, {"homefire", &home_src, home_script()}, {"warmlings", &warm_src, warm_script()}};
         for (const auto& g : games) {
-            const int n = std::string(g.name) == "homefire" ? 1300 : 3600;   // the scripted runs in full
+            const int n = std::string(g.name) == "last_ember" ? 3600 : 1300;   // the scripted runs in full
             const std::string nm = g.name;
             const bool own = own_music(*g.src);
             const std::string bare_src = own ? strip_music(*g.src) : *g.src;
@@ -4923,7 +4931,7 @@ int main(int argc, char** argv) {
     std::printf(g_home_gates ? "carts: live\n" : "carts: live (homefire: info until golden)\n");
     if (golden_exists && !golden_parsed) { std::printf("FAIL cannot parse the golden file %s\n", golden_path.c_str()); return 1; }
 
-    const std::vector<std::string> names = {"last_ember", "hello", "homefire"};
+    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings"};
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);
@@ -4958,7 +4966,8 @@ int main(int argc, char** argv) {
     sec_wave4_life(live_home);
 #endif
     sec_light(live_ember, live_hello, live_home, dg, home);
-    sec_music(live_ember, live_home);
+    const std::string live_warm(ec_cart_src_ptr(3), size_t(ec_cart_src_len(3)));
+    sec_music(live_ember, live_home, live_warm);
     sec_compiled_size(live_ember);
 
     // ---- golden (2.21) ----

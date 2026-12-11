@@ -10,8 +10,9 @@ hot-swaps the new code into the running game without a page reload.
 - **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
   cannot freeze the page.
 
-This page is for people writing carts. Three carts ship with the console: `HELLO` (a short starter),
-`LAST EMBER` (a complete endless runner you can remix) and `HOMEFIRE` (a cosy house-and-pet game you can remix).
+This page is for people writing carts. Four carts ship with the console: `HELLO` (a short starter),
+`LAST EMBER` (a complete endless runner you can remix), `HOMEFIRE` (a cosy house-and-pet game you can remix) and
+`WARMLINGS` (a swap-and-merge puzzle with friends who live on the board, which you can remix).
 Pick any of them in the toolbar.
 
 ## 1. The shape of a cart
@@ -663,7 +664,7 @@ A tune can be up to 4,096 bytes. The Log line for a bad text says what is wrong,
   Do this before you press anything in the game there.
 
 ```
-copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
+copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire', 'warmlings'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
 ```
 
 ## 9. Limits and traps
