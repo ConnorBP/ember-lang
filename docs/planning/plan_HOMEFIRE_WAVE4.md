@@ -378,7 +378,7 @@ All four games share the B-to-wake rule, the slip rule, the reward formula and t
   - within 11 px: it stays where it fell, for 1 point, and the pile leans;
   - otherwise it tumbles off, drifting away from the pile and behind it as it falls, followed by a 24-tick lock after it lands (A does nothing meanwhile).
 - The pile sinks after 8 pillows, and Wick always sleeps on top (`S_WICK_SLEEP` with `S_I_ZZZ`).
-- An AMBER line marks where the pillow will land, and the sliding pillow is AMBER too, so it stays readable over the moon.
+- An AMBER line marks where the pillow will land. The moon sits above the sliding pillow's path, so it stays readable.
 - The result card says `PILLOWS n`.
 
 **No new sprite slots.** 58 of the 60 allowed stay used, and slots 55..60 stay free for creators (CART2 2.12).
