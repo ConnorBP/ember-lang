@@ -127,7 +127,8 @@ comments, the guide section, test names or commit text:
 
 - *Friends that grow by being fed and then fire* resemble the frog of Candy Crush Saga. Pinned: no friend's trick is
   a 3x3 clear around itself; friends are never picked up and placed; a friend never changes kind. What is ours:
-  three visible sizes, firing in place on their own, and a named cast with voices.
+  three visible sizes, firing in place on their own, and a named cast with voices. Also pinned: no friend's trick
+  creates a special piece (a trick of the Saga games' friends does); specials come only from the player's merges.
 - *Pieces that rise, with new ones entering from below* is the soda level of Candy Crush Soda Saga. Ours: the whole
   board, themed as heat, with the hearth strip, a BELLOWS that blows upward and soot that sinks against the draft.
   Never tint the rising area purple and never draw a liquid surface line.
@@ -253,7 +254,7 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
   (`x + 8 * y`), hint (`a * 64 + b`, or -1): 23 lines. A piece row is `sum(bd[c] * 128^x)`; a cell row is
   `sum(ly[c] * 256^x)`. Rows pass 2^53, so the JS side parses them with `BigInt` (the prototype's bot does).
 - Before a stir: `R` and the same 22 lines for the dead board.
-- At the end of a house: `E`, won (1 or 0), Glints, score, Buttons earned.
+- At the end of a house: `E`, won (1 or 0), Glints, score, Buttons earned, moves left, house (0 to 9).
 - When a Parcel opens: `P`, wrap (1..4), Buttons, keepsake (0..35, or -1), shiny made (0 or 1).
 
 ### 2.5 Board PRNG
@@ -308,10 +309,12 @@ units) and cleared when the house ends.
 | `STIR_TRIES` | 6 | shuffles before a refill |
 | `HINT_IDLE` | 600 | ticks without input before the hint wiggles (0 turns it off) |
 | `PTS_POP`, `PTS_SPECIAL`, `PTS_GROW`, `PTS_TRICK`, `PTS_WAKE`, `PTS_SOOT`, `PTS_HUG` | 10, 60, 30, 150, 200, 20, 100 | score; a pop scores `PTS_POP * min(link, 6)` (one lucky cascade cannot decide a house; each SCORE target sits near the random bot's 25th percentile for the house's moves) |
-| `GLINT2_PER_MOVE`, `GLINT3_PER_MOVE` | 120, 200 | score per allowed move for 2 and 3 Glints |
-| `HEART_AT` | `[10, 40, 100, 200, 350]` | heart points for 1..5 hearts |
-| `HP_TRICK`, `HP_GROW`, `HP_HUG`, `HP_STAR`, `HP_WISH` | 10, 1, 5, 20, 15 | heart points |
-| `WARM_AT` | `[20, 40, 70, 90]` | warmth steps (one per run and per chain link) to warm a paper, string, ribbon and star Parcel |
+| `LV_GLINT2`, `LV_GLINT3` | per house (3,200 to 4,700 and 4,300 to 6,500 in street 1) | the score, hugs included, for 2 and 3 Glints; set from the bot's greedy score percentiles (about p40 and p75) |
+| `HEART_AT` | `[10, 60, 160, 320, 600]` | heart points for 1..5 hearts (a 12-house campaign reaches 5 hearts around its end) |
+| `HP_TRICK`, `HP_GROW`, `HP_HUG`, `HP_STAR`, `HP_WISH` | 10, 1, 1, 20, 15 | heart points |
+| `WARM_AT` | `[12, 24, 40, 60]` | warmth steps (one per run and per chain link) to warm a paper, string, ribbon and star Parcel |
+| `WARM_PER_HOUSE`, `WARM_MANTEL_FULL` | 8, 8 | warmth a won house adds to the front Parcel; warmth a Parcel adds when the mantel is full |
+| `END_HOLD` | 45 | ticks the board stays up after the last goal is met |
 | `PITY` | 3 | Parcels without a new keepsake before one is guaranteed |
 | `NIGHT_HOUSES` | 3 | houses cleared before a cold start begins a new night |
 
@@ -391,7 +394,7 @@ Their portraits are the Plump sprite at double size. Each has a four-note motif 
 |---|---|---|---|---|---|
 | 1 | **Pip** | SPARK | a hiccuping spark with dot eyes and a four-point spark tuft; GLOW and AMBER | "AGAIN!" | ZIGZAG: a bolt zigzags down from Pip to the hearth, popping 6 treats (8) |
 | 2 | **Coalby** | COALNUT | a grumpy-sweet coal lump whose glowing crack widens when he is happy, with a 1 px MIST rim so he shows on the dark board; STEEL, SLATE, FLAME | "HMPH. NICE." | BIG YAWN: stretches across his row, pops it and scrubs its soot (then the rows above and below too) |
-| 3 | **Curl** | TWIG | a wood-shaving curl with 2 px spectacles, a nervous list-maker; BLAZE and EMBER (one palette step darker than Pip, and a curl silhouette, so the two never read alike) | "NOTED!" | TO-DO LIST: turns 3 random treats into BELLOWS (4) |
+| 3 | **Curl** | TWIG | a wood-shaving curl with 2 px spectacles, a nervous list-maker; BLAZE and EMBER (one palette step darker than Pip, and a curl silhouette, so the two never read alike) | "NOTED!" | TICK IT OFF: pops the treat nearest him of every kind on the board (two of each) |
 | 4 | **Puff** | PUFFBALL | a shy smoke puff with a curl of smoke on top and small dot eyes; MIST and FOG | "...ACHOO" | SNEEZE: scrubs every soot layer and thaws every frost in the 5x5 (7x7) |
 | 5 | **Lulu** | GLASSBEAD | a dreamy lantern moth; TIDE and FROST | "SO GLOWY" | MOONBEAM: warms the farthest sleeper two steps; with none, lifts her column (both neighbours too) |
 | 6 | **Granny Grate** | TOASTIE | a tiny iron stove in a shawl who runs the Basket; STEEL with a FLAME belly | "EAT UP, DEARS" | STOKE: every friend grows one size (and fires if Glowing) |
@@ -428,20 +431,20 @@ cells of their kind. There is no picking before a level.
 
 **Every house (2 to 3 minutes, 18 to 30 moves):** the results screen, one beat per A press (B skips the animation):
 
-1. **Glints:** 1 for meeting the goals, 2 at `GLINT2_PER_MOVE * moves` points, 3 at `GLINT3_PER_MOVE * moves`.
+1. **Glints:** 1 for meeting the goals, 2 at the house's `LV_GLINT2` points, 3 at its `LV_GLINT3`.
    The house's windows light on the lane, brighter for each Glint (best result kept).
 2. **Cuddle Time:** each leftover move becomes a friend hopping out of the board to hug Wick: `PTS_HUG` points
-   (counted before the Glints are decided), 5 heart points to that friend (round-robin over the hosts), and a Button.
+   (counted before the Glints are decided), 1 heart point to that friend (round-robin over the hosts), and a Button.
    Nothing fires on the board.
 3. **Star of the Night:** the host with the most tricks this house (ties: most growth) gets a rosette and 20 heart
    points.
-4. **A Parcel** drops onto the mantel: paper (1 Glint), string (2), ribbon (3). The mantel holds 3; a fourth becomes
-   15 Buttons.
+4. **A Parcel** drops onto the mantel: paper (1 Glint), string (2), ribbon (3). The mantel holds 3; a fourth adds
+   `WARM_MANTEL_FULL` warmth to the front Parcel instead.
 5. **Wish ticks** (wave 2) and the hearts each host gained, with a heart pop for each new heart.
 
 **Parcels open by play, not by time:** the front Parcel on the mantel warms one step per run, plus one per chain link you make in any house (cascades
 included; a move of a 3-link chain warms 3 steps);
-at `WARM_AT` (paper 20, string 40, ribbon 70, star 90) it is warm and opens on the next results screen or from the
+and each house won adds `WARM_PER_HOUSE`; at `WARM_AT` (paper 12, string 24, ribbon 40, star 60) it is warm and opens on the next results screen or from the
 mantel with three A taps, each shaking harder. Contents (the roll of 2.5):
 
 | Wrap | Buttons | Keepsake | Booster (wave 2) |
@@ -457,8 +460,8 @@ the shiny version (GLOW and SPARK, a sparkle) with its own little ceremony. **Pi
 with no new keepsake, the next keepsake is new. A finished page puts that friend's lantern on the lane (a
 decoration) and pays 50 Buttons.
 
-**Hearts:** heart points per friend: growth +1, trick +10, hug +5, Star of the Night +20, a wish of theirs +15.
-Hearts at 10, 40, 100, 200, 350 points. Hearts 1: befriended (the Sleepover sets 10). Hearts 2: more chatter.
+**Hearts:** heart points per friend: growth +1, trick +10, hug +1, Star of the Night +20, a wish of theirs +15.
+Hearts at 10, 60, 160, 320, 600 points. Hearts 1: befriended (the Sleepover sets 10). Hearts 2: more chatter.
 Hearts 3: their trick's upgrade (3.4). Hearts 4: their tune plays on their own houses. Hearts 5: the Glow-up, a golden
 `pal()` look on the board, the lane and the album. All six at 5 hearts: the Lantern Night Parade (wave 3).
 
@@ -491,7 +494,7 @@ Then: **Hearth Night** (Granny Grate joins; endless; 20 moves, +5 moves per 2,00
 a Parcel every 3,000 points) and the **Lantern Night Parade** (all six at 5 hearts; the friends parade the lane with
 their lanterns to the `parade` tune; replayable from the title).
 
-**Goals** (one or two per house): SCORE (reach N points), SWEEP (scrub every soot layer), WAKE (wake N kindlings),
+**Goals** (one or two per house): SCORE (reach N points), SWEEP (scrub N soot layers), WAKE (wake N kindlings),
 GROW (fire N tricks), MELT (thaw N frost, wave 2), GATHER (pop N of one kind, wave 2).
 
 **House data** (const tables of 40 entries; read only when a house starts): `LV_MOVES`; `LV_GOALS` (goal kind 4 bits
@@ -503,16 +506,16 @@ bytes per mask); `LV_SLEEP` (up to 4 sleeper cells, 6 bits each).
 
 | House | Moves | Goals | Teaches |
 |---|---|---|---|
-| 1 | 20 | SCORE 1,500 | swapping (the tutorial points at a move) |
-| 2 | 20 | SCORE 2,000 | Pip eats a match and grows |
-| 3 | 22 | SWEEP 8 | soot |
-| 4 | 22 | GROW 1 | Pip's ZIGZAG |
-| 5 | 24 | WAKE 3 | kindlings; the BELLOWS |
-| 6 | 24 | SWEEP 14 (two layers) | the POTBELLY |
-| 7 | 25 | SCORE 3,500 and WAKE 2 | the SKY LANTERN |
-| 8 | 26 | SWEEP 16 and GROW 1 | |
-| 9 | 26 | WAKE 5 | |
-| 10 | 30 | Sleepover: wake Coalby, grow him, fire BIG YAWN | befriending |
+| 1 | 18 | SCORE 2,200 | swapping (the tutorial points at a move) |
+| 2 | 19 | SCORE 2,800 | Pip eats a match and grows |
+| 3 | 21 | SWEEP 6 (every layer) | soot |
+| 4 | 19 | GROW 1 and SCORE 2,000 | Pip's ZIGZAG |
+| 5 | 18 | WAKE 4 and SCORE 2,500 | kindlings; the BELLOWS |
+| 6 | 17 | SWEEP 8 of the 10 layers | the POTBELLY |
+| 7 | 20 | SCORE 3,500 and WAKE 3 | the SKY LANTERN |
+| 8 | 20 | SWEEP 8 of the 12 layers and GROW 1 | |
+| 9 | 17 | WAKE 5 and SCORE 3,500 | |
+| 10 | 21 | Sleepover: wake Coalby, grow him, fire BIG YAWN, and SCORE 3,800 | befriending |
 
 ---
 
@@ -657,21 +660,23 @@ does), on copies of both committed modules, with node 26 and node 20.
    a Parcel was added when the mantel had room.
 3. **Stir:** the patched `DEAD_EVERY` run; every `R` board has no move.
 4. **Budgets:** peak units at most 500,000 (gate), with the 250,000 / 40,000 targets reported; ms per tick reported.
-5. **Determinism:** two runs with one seed give the same frame hashes every 6,000 ticks and the same `S` lines;
-   wasm EH and wasm2js agree.
+5. **Determinism:** two runs with one seed give the same frame hashes every 6,000 ticks and the same `S` lines, and
+   play at least 100 settles; the hashes are printed so that `check_console_web.sh` can compare wasm EH with wasm2js.
 6. **Saves (6.4).**
-7. **Hot swap:** reloading the identical source returns 1 and keeps the frame counter and the score; a changed
-   tuning const applies without a reset.
+7. **Hot swap:** reloading the identical source returns 1 and keeps the frame counter; a changed
+   tuning const hot swaps in place (rc 1) and keeps it too.
 8. **Originality** (1.3 greps) and ASCII.
-9. **Music rules:** the same rules as `music_kit_test.cjs` shipped_carts (no `music_pos` token; `music(` only as a statement inside a tune block).
+9. **Music rules:** the static rules of `music_kit_test.cjs` shipped_carts (no `music_pos` token; `music(` only as a statement inside a tune block; every `music_pause(` has a literal 0 or 1, the form that test's traced copy recognises). Its lifecycle comparison runs once the cart is embedded, in `music_kit_test` itself.
 10. **Friends and stirs:** friend sizes, specials and fixed cells are unchanged across every stir; a held direction pressed during a cascade moves the cursor once the board is idle.
 
 ### 6.3 Tuning with the bot
 
-The same bot plays every house 20 times with different seeds and a greedy policy (the largest immediate match, ties
-at random, 15% random legal moves) and prints, per house: wins, mean moves left, Glints 1/2/3, mean tricks per host,
-specials made, stirs. The policies are greedy, feeder and random-legal-move. Gate every GROW and SCORE house on this table before tuning anything else. Targets: street 1 greedy wins 85-100% and random wins at least 70%, street 2 75-95%, streets 3-4 55-85%, Sleepovers at least 60%;
-among wins about 60% reach 2 Glints and about 25% reach 3. Each row reports the p10-p90 spread of the score, and Parcels opened per house (at least 1 on average). The table goes into section 11 at each wave.
+`warmlings_test.cjs --tune N` plays every house N times with different seeds and a greedy policy (the largest
+immediate match, ties at random, 15% random legal moves), a feeder policy and a random-legal-move policy, and prints,
+per policy and house: wins, moves left (p20/p50/p80 among wins), Glints 1/2/3 and the score p20/p50/p80.
+`--campaign N` plays houses 1 to 12 in a row on one save and prints, per run, the Glints, Parcels opened, keepsakes,
+Pip's heart points and Buttons. Gate every GROW and SCORE house on this table before tuning anything else. Targets: street 1 greedy wins 85-100% and random wins at least 70%, street 2 75-95%, streets 3-4 55-85%, Sleepovers at least 60%;
+among wins about 60% reach 2 Glints and about 25% reach 3. Parcels opened per house should be near 1. The table goes into section 11 at each wave.
 
 ### 6.4 Saves
 
@@ -783,18 +788,50 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 - A "dirty cell" renderer (5.4 rule 6), unless a ms gate needs it.
 - More streets, a level editor in the cart, anything daily (there is no clock).
 - Sharing a Hearth Night score (no network).
+- Buttons have nothing to buy until the wave-2 Basket; the counter stays on the mantel and the results.
 
 ## 11. Results
 
-### Wave 1 (as built)
+### Wave 1 (as built, after the review fixes)
 
-- Compiled size 14,150 ops, 6,135 literal bytes. Units per tick under the bot: peak about 88,000, mean about 29,700.
-  Mean ms per tick 0.4 to 0.7 on wasm EH (node 20 and 26) and 2.2 on wasm2js (node 26).
+- Compiled size 14,733 ops and 6,171 literal bytes (gates 16,000 and 16,000; HOMEFIRE is 32,626 and 19,488). Units per
+  tick under the bot: peak 91,361, mean 32,542 (the same on every module and node), against the gates of 2.8.
+- Compile time (minimum of 5, FORCE_COLD / identical hot swap) and ms per tick under the bot (`warmlings_test.cjs`
+  section 5, 12,000 ticks of house 7), each row with the 1-minute / 5-minute / 15-minute load average before and
+  after its two measurements. Other jobs shared the machine, so every figure is an upper bound; the wasm2js worst
+  tick is a one-off stall under load and is re-run on a quiet machine before the landing gate is judged.
+
+| Node | Module | Compile ms (cold / hot) | ms per tick, mean | worst | Load before -> after |
+|---|---|---|---|---|---|
+| v26.5.0 | wasm EH | 39.2 / 28.9 | 0.48 | 16.9 | 7.92/9.16/12.28 -> 11.13/9.89/12.31 |
+| v26.5.0 | wasm2js | 146.0 / 121.6 | 3.25 | 196.2 | 11.13/9.89/12.31 -> 14.04/12.87/12.92 |
+| v20.18.1 | wasm EH | 76.2 / 71.8 | 0.65 | 9.4 | 13.64/12.81/12.90 -> 10.05/11.92/12.55 |
+| v20.18.1 | wasm2js | 159.0 / 143.5 | 8.65 | 143.0 | 10.05/11.92/12.55 -> 12.45/13.02/12.50 |
+
+- The frame hashes at ticks 6,000 and 12,000 are identical on wasm EH and wasm2js (`e9f0242a`, `b9b16d8b`);
+  `check_console_web.sh` compares the two modules' lines.
 - Not built in wave 1: a suspended board (leaving a house restarts it), friends other than Pip and Coalby, streets
   other than street 1.
-- 6.3 table, 12 to 24 seeds per cell, bot policies greedy and random: houses 1, 2, 5, 7, 9 and 10 are easy (greedy
-  and random at 90 percent or more); houses 3 and 4 sit at 70 to 90 percent; the sweep houses 6 and 8 are still
-  hard for both bots (about 50 percent greedy on house 6, 50 percent greedy and 25 percent random on house 8), below
-  the 6.3 targets. A bot does not read the goal chips, so this is an upper bound on difficulty; retune by hand
-  play before landing the street.
+- 6.3 table, street 1, 30 seeds per cell (`warmlings_test.cjs --tune 30`). Greedy: wins, moves left among wins
+  (p20/p50/p80), Glints 1/2/3 among wins, score p20/p50/p80. Random-legal-move: wins, moves left, Glints.
+  The bots do not read the goal chips, so a player who does should win more often.
+
+| House | Greedy wins | Left | Glints 1/2/3 | Score | Random wins | Left | Glints 1/2/3 |
+|---|---|---|---|---|---|---|---|
+| 1 | 29/30 | 5/8/11 | 10/14/5 | 2860/3410/4230 | 26/30 | 3/6/9 | 13/10/3 |
+| 2 | 29/30 | 4/9/13 | 10/13/6 | 3700/4210/5690 | 20/30 | 3/5/9 | 15/4/1 |
+| 3 | 27/30 | 4/9/15 | 12/12/3 | 3330/4760/6140 | 20/30 | 4/8/11 | 15/2/3 |
+| 4 | 28/30 | 5/8/12 | 11/10/7 | 3000/3520/4550 | 20/30 | 5/7/11 | 14/3/3 |
+| 5 | 27/30 | 5/8/10 | 8/14/5 | 3530/3970/5600 | 25/30 | 2/6/7 | 13/9/3 |
+| 6 | 25/30 | 3/6/11 | 11/8/6 | 2830/4330/6460 | 23/30 | 2/4/6 | 12/5/6 |
+| 7 | 25/30 | 4/7/11 | 9/11/5 | 3610/4380/5300 | 15/30 | 3/8/13 | 3/7/5 |
+| 8 | 24/30 | 4/12/14 | 8/9/7 | 2960/4130/6760 | 23/30 | 4/7/10 | 13/9/1 |
+| 9 | 24/30 | 1/5/9 | 7/12/5 | 3750/4360/5490 | 15/30 | 2/5/8 | 4/9/2 |
+| 10 | 25/30 | 4/6/12 | 11/8/6 | 4330/4770/6250 | 18/30 | 4/7/14 | 7/7/4 |
+
+  Greedy wins 80 to 97 percent and random 50 to 87 percent (houses 7 and 9 are the hardest for random, at 50
+  percent), with a median of 5 to 12 moves left among greedy wins (9 to 22 before the review). 55 to 70 percent of greedy
+  wins reach 2 Glints or more and 10 to 30 percent reach 3.
+- Campaigns (`--campaign 4`, houses 1 to 12 in a row on one save, greedy): 9 to 10 Parcels opened per 12 houses,
+  3 to 5 keepsakes, Pip at 430 to 545 heart points (5 hearts at 600), 411 to 540 Buttons.
 - `cart_bundle_test` counts the shipped carts and is red from the first cart commit until the landing commit.
