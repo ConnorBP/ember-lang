@@ -2113,11 +2113,20 @@ coloured with the editor's own lexer, with sprite swatches and hex chips; terms 
 (natives, keywords, annotations) show a card on hover (a tap on touch): a native's has Reference, Guide and Insert, a keyword's, annotation's or type's has a short passage from its guide section (its table row, else the first paragraph that names it, inside code for a word that is also plain English) and a link to that section, and the card follows its term while the view scrolls;
 quotes led by NOTE, WARNING, TIP, STALENESS or CORRECTED become labelled callouts; examples that run in a cart
 get Insert and every example gets Copy. Insert goes through the editor (Undo takes it back), on a line of its own below
-the end of the caret's statement with that line's indentation (a native gets its `;` and its first parameter selected), and
-only where the text can compile; the place is read from the code with strings and comments blanked. A native call or a
+the end of the caret's statement with that line's indentation, in the cart's own indent (a tab stays a tab; a native gets its `;`
+and its first parameter selected); the place is read from the code with strings and comments blanked. A native call or a
 snippet goes inside a function: a caret in a string, a comment or sprite art counts from its end, a call split over lines is
-finished first, a caret on the line that closes its function puts the statement above that line, one level in, and with the
-caret outside every function the statement joins the end of the `@on_tick` body. A declaration goes outside every function,
+finished first, a line that ends in a return, break or continue (even `x(); return; // note`, even with comment lines
+below it) gets the statement above it, the whole else chain after an `if` (any mix of `} else {` and `else if` on a line of
+its own, a blank line between) is passed before the statement goes in, a caret on the line that closes its function puts the
+statement above that line, one level in, and with the caret outside every function the statement joins the end of the
+`@on_tick` body. What Insert guarantees: it is compile-checked. Before anything moves, the cart with the text at its planned
+place (a native's parameters filled with simple values of their types) is compiled in a second instance of the module, so
+the running game is never replaced; if that adds an error the cart did not already have, nothing is inserted and the message
+says it does not fit at the caret and where it would (a statement inside a function body, a declaration at the top level).
+If the second instance cannot be made the placement rules above decide alone. Insert refuses, with the code unchanged: a
+statement with no function to hold it, a caret in a struct or enum body, in a `switch` body or in a `match` body (an arm's
+own block is fine), a declaration inside a function, and a declaration of a name the cart has. A declaration goes outside every function,
 below the caret's line, or above the whole group when the caret is on a function header, a bare annotation or a comment
 that belongs to the declaration below it; one whose name the cart already declares is refused with the line. The result shows
 in the Docs, as a message with Undo and Show in code; Undo takes back the insert only while the text is as the insert left it,
