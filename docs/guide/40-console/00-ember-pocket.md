@@ -716,7 +716,8 @@ compiles hot-swaps it in and clears the trap.
 - **Pools are fixed arrays of structs:** `struct Bullet { x: i64; y: i64; on: i64; }` and
   `global bullets: Bullet[8] = [ Bullet { x: 0, y: 0, on: 0 }, ... ];`. Initialise every element. Write
   array fields inline in a global's initializer: naming a `const` array there (`Out { arr: Z, ... }`)
-  currently gives zeros.
+  is a compile error in a `const` and gives zeros in a `global`. A scalar field or element may name a const
+  (`Out { x: A + 1 }`).
 - **Performance rules.** The work budget is a metering rule, not real time, and it is charged in particular
   ways:
   - A fixed array is charged its whole size on every index, so keep arrays small and typed (`u8`, `i16`)

@@ -107,7 +107,27 @@ Structs do not carry methods in the declaration itself; methods only come from h
 global name: type = literal;
 ```
 
-A global's initializer must be a compile-time constant literal, evaluated once at load time.
+A global's initializer is evaluated once at load time. Literals and constant expressions bake into the
+global; any other initializer (a call, another mutable global) leaves it starting at zero.
+
+A `const` is a global that cannot be assigned, and its initializer must fold to a constant. It may name
+other consts, declared before or after it, in any namespace or import, and use `+ - * / %`, the bit and
+shift operators, comparisons, `&&` and `||`, casts, a ternary with a constant condition, `sizeof`,
+`offsetof` and `constexpr` calls with constant arguments. Values are computed at the declared type, so a
+`u8` const wraps like a `u8` does at run time.
+
+```ember
+const A: i64 = 3;
+const B: i64 = A + 1;
+const MASK: i64 = (1 << A) | (1 << 2);
+```
+
+These are compile errors, each with the line and column of the const:
+
+- a cycle (`const A: i64 = B; const B: i64 = A;`, or `const A: i64 = A + 1;`);
+- an initializer that names a mutable `global`, calls a function that is not `constexpr` (or whose
+  arguments are not constant), or divides by zero;
+- a struct or array const whose field or element names another aggregate instead of a literal.
 
 ```ember
 global g_proc: i64 = 0;

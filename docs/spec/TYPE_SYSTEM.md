@@ -424,6 +424,16 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   enforcement, zero runtime cost - storage is identical to `let`, just with
   write-after-init rejected). `expr` is typechecked normally (implicit
   conversions per Section 6 apply).
+- A module-scope `const` is baked into the globals block at load, so its
+  initializer must fold. Sema folds it after type checking, in dependency
+  order, so a const may name other consts (forward references, namespaces
+  and imports included). Each value is computed at the const's declared
+  width. The folder covers `+ - * / %`, bit ops, shifts, comparisons,
+  `&&`/`||`, casts, a constant ternary, `sizeof`/`offsetof` and `constexpr`
+  calls with constant arguments. A cycle, a mutable global, a call that is
+  not constexpr, a division by zero, or a named aggregate in an aggregate
+  const is a sema error. A plain `global` that cannot fold still starts at
+  zero.
 
 **`constexpr fn` — compile-time function evaluation (shipped 2026-07-11).**
 A function declared `constexpr fn name(...) -> i64 { ... }` **can** be
