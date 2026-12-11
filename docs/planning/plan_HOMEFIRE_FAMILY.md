@@ -626,6 +626,8 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 
 **A new game.** A new home has no family, so `ext_used()` stays false and the new-game words stay the CART2 2.9 words.
 
+**Words this build does not own.** `load_ext` keeps words 43..46 as loaded, without bits 0-6 and 25 of word 43, in `ext_raw`. `pack_ext` writes them back and replaces only F1's own bits, so a build that knows less never wipes a later wave's family data. `ext_used()` counts them, so a block that holds only later words is still written. A forged value in a bit F1 reads is clamped as before. Words 44..46 are reserved for F3 and F4.
+
 **`zero_save`** clears 0..47 and 63 already, so NEW HOME clears the family with the rest of the home.
 
 ### 9.4 Existing saves
@@ -650,7 +652,7 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 
 ### 9.6 Rollback
 
-**What an older build does with a family save.**
+**What an older build does with a family save.** (An F1 build keeps what it does not understand, 9.3, so only builds older than F1 lose it.)
 - A wave 4 build (an old tab, or a draft based on it) loads a family save normally. The block passes its checksum, because the checksum covers 43..46 as stored.
 - It ignores the family. Its next autosave writes 43..46 = 0, which **erases the family**. All its own fields survive.
 - This is the same kind of loss as W4 R1, and it is pinned by a test (section 12).
@@ -784,7 +786,7 @@ Each wave's look is rendered and picked before it is committed.
 2. SHARE SNACK;
 3. the visitor's x-ray, so they are simply hidden behind tall furniture.
 
-**Cost per tick.** With no visit, +18 units (the guard). During a visit, +1,000 to +1,750 units.
+**Cost per tick.** With no visit, the guard costs a mean of +27.9 units a tick on the home run (median +28, largest single tick +267 at tick 90, entry 30,191 to 30,014), measured at the end of F1. The +18 of the first plan was the estimate; the first build measured a mean of +39.8. During a visit, +1,000 to +1,750 units.
 
 **Done when:**
 - The F1 tests of section 12 pass.
@@ -793,14 +795,15 @@ Each wave's look is rendered and picked before it is committed.
 - The user has picked GLIM's look by eye.
 
 **F1 as built (2026-12-11).** Look B for GLIM.
-- Size: 36,715 code ops and 19,878 literal bytes after the review fixes, against 34,911 and 19,716 for the frozen wave 4 cart: +1,804 ops and +162 bytes. That is over the 1,500 that the first as-built note called the budget and just over the 1,500-1,800 target of 11.1 (the cap is 2,000). Cutting at least 4 more ops reaches the target; the cut order of 11.1 (SIT BY LAMP first) is open if the user wants it. 0 records on both committed modules. The family globals are 14 (`fm_warm` and `fm_vis` saved). The F1-only functions cost: `draw_glim` 283, `fam_order` 178, `fam_tick` 174, `fam_join` 126, `fam_step` 72, `glim_toast_text` 58, `fam_stage` 56, `fam_warm_up` 48, `on_glim` 33, `fam_invite` 32, `fam_menu` 25, `fam_leave` 23 (measured before the last review fixes).
-- Savings found to stay inside the budget: the dream globals were renamed with no cost, the GLIM draw reuses Wick's sprites through `pal()`, and one `use_tile` search serves SHARE SNACK and SIT BY LAMP.
+- Size: 36,641 code ops and 19,878 literal bytes at the end of F1, against 34,911 and 19,716 for the frozen wave 4 cart: +1,730 ops and +162 bytes, inside the 1,500-1,800 target of 11.1 (the cap is 2,000), with every feature kept. The review fixes had left 36,715 (+1,804); the GLIM goal fix added 21 ops and the words kept for later waves 89, then 184 ops of savings brought it back. 0 records on both committed modules. The family globals are 15 (`fm_warm` and `fm_vis` saved, `ext_raw` the words kept for later waves). The F1-only functions cost: `draw_glim` 283, `fam_order` 178 (157 with the kind mask), `fam_tick` 174, `fam_join` 126, `fam_step` 72, `glim_toast_text` 58, `fam_stage` 56, `fam_warm_up` 48, `on_glim` 33, `fam_invite` 32, `fam_menu` 25, `fam_leave` 23 (measured before the last review fixes).
+- Savings found to stay inside the budget: the dream globals were renamed with no cost, the GLIM draw reuses Wick's sprites through `pal()`, and one `use_tile` search serves SHARE SNACK and SIT BY LAMP. At the end: or-chains of equal tests became bit masks (the sleeping verbs and the bed kinds, two sites each, about 90 ops together; the kinds SHARE SNACK uses, 21), the five need words load in one loop (25), a panel range test replaced five compares (36) and a state range test three (12). A `const` built from shifts compiles to 0 with no message, so the masks are literal numbers. Moving the family toasts into `toast_text` would have saved 10 ops and cost +32 units a tick on average, so they stay in `glim_toast_text`. Turning `bfs` into a loop over four offsets saves 112 ops and costs +9 units a tick and +2,400 at the peak; it was not done.
 - Compile time (measured on the 36,394-op cart before the review fixes; re-timed at landing) against the frozen wave 4 cart, 7 rounds interleaved, minimum cold load, at load 4.9 to 6.0 (no verdicts): wasm EH node 26 63.3 to 66.4 ms; wasm2js node 26 171.5 to 172.3 ms; wasm EH node 20 154.5 to 161.5 ms; wasm2js node 20 271.6 to 284.9 ms (gate 350).
 - Deviations: GLIM has no x-ray, so he is hidden behind tall furniture (cut 3 of 11.1); he is not drawn while Wick works; the stage word reads NEIGHBOUR at warmth 0; and A on GLIM wins over A on Wick when they share a tile.
-- Measured cost on the home run (committed EH module, seed 0xC0FFEE, exact units, per tick over the 3,600 ticks, frozen wave 4 cart to the final cart): entry 30,191 to 30,209 (+18), peak 58,514 to 58,457, average 19,216 to 19,256 (mean +39.8, median +40, largest single tick +279 at tick 90 with the menu open). The goldens did not move. The first version of this note said "about +25 per tick"; that was wrong. The cart before the last fixes measured mean +64 and median +72 per tick, of which the `hint_name` guard (it runs twice a frame, shadow and text) cost about +32, the `tick_live` guard about +16, the `draw_glim` guard about +9 and the `minute_step` guard about +1.5. The GLIM hint now sits in `glim_hint()` behind one `fm_on` test, and the panel-open pause moved to the top of `fam_tick`. The family's toasts sit in their own switch (`glim_toast_text`) because four more cases in `toast_text` cost about +170 units on every frame with a toast up. Sections 11.1 and 12.1 still say the guard is +18 for the whole run; the measured mean is +40 and the entry +18, and rewording them waits for the user's OK.
-- Review fixes: WORK is refused during a visit; A on the door cell opens the door menu even with GLIM on it; the hint reads GLIM A:VISIT; his panel is clamped to the screen and he stops walking while it is open; during a shared verb he stands on the free side of Wick's tile (6 px right when the cell to the right is walkable, else 6 px left; the user can pick by eye from the renders); the visited bit is read only on the block's own day; a verb at warmth 100 shows no NO MORE WARMTH TODAY, and XP is paid for every verb until the visit's allowance (FM_CAP) is spent, which differs from 11.1 only above warmth 95.
+- Measured cost on the home run (committed EH module, seed 0xC0FFEE, exact units, per tick over the 3,600 ticks, frozen wave 4 cart to the final cart): entry 30,191 to 30,014 (the build had been +18 at 7862fdf; the need loop is cheaper), peak 58,514 to 58,514, average 19,216 to 19,244 (mean +27.9, median +28, largest single tick +267 at tick 90 with the menu open). At 7862fdf it was mean +39.8, median +40, entry +18, largest tick +279 at tick 90. The goldens did not move. The first version of this note said "about +25 per tick"; that was wrong, and the +18 of 11.1 was the estimate. The cart before the last fixes measured mean +64 and median +72 per tick, of which the `hint_name` guard (it runs twice a frame, shadow and text) cost about +32, the `tick_live` guard about +16, the `draw_glim` guard about +9 and the `minute_step` guard about +1.5. The GLIM hint now sits in `glim_hint()` behind one `fm_on` test, and the panel-open pause moved to the top of `fam_tick`. The family's toasts sit in their own switch (`glim_toast_text`) because four more cases in `toast_text` cost about +170 units on every frame with a toast up. Compile time was not re-measured after the last fixes; it is measured at landing.
+- Review fixes: WORK is refused during a visit; A on the door cell opens the door menu even with GLIM on it; the hint reads GLIM A:VISIT; his panel is clamped to the screen and he stops walking while it is open; during a shared verb he stands on the free side of Wick's tile (6 px right when the cell to the right is walkable, else 6 px left; the user can pick by eye from the renders); the visited bit is read only on the block's own day; a verb at warmth 100 shows no NO MORE WARMTH TODAY, and XP is paid for every verb until the visit's allowance (FM_VISIT_WARMTH_CAP) is spent, which differs from 11.1 only above warmth 95.
 - Second review fixes: GLIM's three verbs obey the critical override (a refused row, a second A forces; SHARE SNACK is free while FUEL is the critical need); he walks off the door tile at once after a verb, so A on the door is never hidden behind him; furniture set down on his tile moves him to the nearest reachable tile and drops a verb whose tile was covered; the stage word stops at CLOSE FRIEND (3.4); his parting bonus is not tried once the allowance is spent, so no NO MORE WARMTH TODAY toast shows as he leaves.
-- Tests: s41 and s42 pass; s42 also pins the rollback of a block that holds only the family. The wave 3 swap check now counts 54 added globals (14 for the family). The goldens c2aa980c, 421b3331 and 717ee4b0 did not change, and no existing section re-pinned.
+- Third round: a covered goal tile retargets GLIM (s41 item 13; the check fails without the fix), and F1 keeps words 43..46 it does not own (9.3; s42 pins later bits in 43 and words 44..46 through a DESIGN save and SAVE NOW). Native headless: 2,398 checks, 0 failed; life run peak 163,066 units.
+- Tests: s41 and s42 pass; s42 also pins the rollback of a block that holds only the family. The wave 3 swap check now counts 55 added globals (15 for the family). The goldens c2aa980c, 421b3331 and 717ee4b0 did not change, and no existing section re-pinned.
 
 ### 11.2 F2, three neighbours and courting
 
@@ -856,7 +859,7 @@ Each wave's look is rendered and picked before it is committed.
 
 ### 12.1 What must not change (every wave)
 
-- `sec_home`: the goldens c2aa980c, 421b3331 and 717ee4b0, and the home run's units within the guard's +18.
+- `sec_home`: the goldens c2aa980c, 421b3331 and 717ee4b0, and the home run's units within the guard of 11.1 (mean +27.9, median +28, largest single tick +267 at tick 90 in F1; the +18 first planned was the estimate).
 - Every HOMEFIRE save fixture loads and re-saves slots 0..47 exactly as the wave 4 cart does.
 - The new-game words at tick 31 are unchanged.
 - `sec_wave4_furniture` (s38), `sec_dream_rotation` (s39), `sec_wave4_life` (s40) and the wave 3 sections are unchanged. The only allowed re-pins are frames with the door menu open, and those are listed in the commit.
@@ -877,6 +880,7 @@ Each wave's look is rendered and picked before it is committed.
 10. A starving Wick: CHAT on GLIM is refused and a second A forces it.
 11. After a verb on the door tile GLIM leaves it at once.
 12. Furniture set down on GLIM's tile moves him to the nearest reachable tile.
+13. Furniture set down on the tile he is walking to leaves him short of it, and A there opens the item's menu.
 
 **s42, the save rules (F1).**
 - A home with warmth but no rank, merit or dream best writes its block (`ext_used`).
@@ -884,7 +888,8 @@ Each wave's look is rendered and picked before it is committed.
 - Warmth 127 clamps to 100.
 - Hot swap: load a family save with rank set into the frozen wave 4 cart, then swap into family code before that cart's first autosave. Otherwise 43..46 are already zero and the test pins nothing. Check that the family is read (9.5).
 - Rollback: the frozen wave 4 cart loads a family save, keeps all its own fields, and writes 43..46 = 0. This is pinned so the loss is known (R1).
-- Rollback of a family-only block (no rank, merit or best): the frozen wave 4 cart writes the whole block 38..47 = 0 and leaves slots 0..37 and 48..63 as they were; the family cart then loads it with no family.
+- Rollback of a family-only block (no rank, merit or best): the frozen wave 4 cart writes the whole block 38..47 = 0 and writes slots 0..37 and 48..63 exactly as it does for the same home with no family; the family cart then loads it with no family.
+- Later words: a block with unknown bits in word 43 and non-zero words 44..46 re-saves unchanged except bits 0-6 and 25 of word 43, through a DESIGN save and through SAVE NOW; forged warmth re-saves clamped; a block of later words alone is written back; slot 47 stays valid.
 - The two swap tests need a frozen copy of today's cart as the fixture `homefire_wave4.ember`, about 195 KB and test only, like `homefire_wave2.ember` and `homefire_wave3.ember`.
 
 **s43, the household (F3, F4).**
