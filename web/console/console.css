@@ -1109,8 +1109,8 @@ html.embed-game .work-col { display: none; }
 html.embed-side .grid { flex-direction: row; }
 html.embed-side:not(.embed-shell) .console-col { width: var(--sw); height: 100%; background: #0b0e14; }
 html.embed-stack:not(.embed-shell) .console-col { width: 100%; background: #0b0e14; }
-html.embed-side.embed-shell .console-col { padding: 0 10px; height: 100%; }
-html.embed-stack.embed-shell .console-col { width: 100%; padding: 10px 0; }
+html.embed-side.embed-shell .console-col { padding: 0 12px; height: 100%; }
+html.embed-stack.embed-shell .console-col { width: 100%; padding: 12px 0; }
 html.embed-side .work-col, html.embed-stack .work-col { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; padding: 6px 8px; }
 html.embed .work-col .toolbar { flex-wrap: nowrap; gap: 6px; margin-bottom: 6px; }
 html.embed .work-col .tb-btn, html.embed .work-col .tb-field select { min-height: 34px; min-width: 0; padding: 4px 10px; }
@@ -1134,7 +1134,7 @@ html.embed-game:not(.embed-shell) .well:hover #btnSound, html.embed-game:not(.em
 @media (hover: none) { html.embed-game:not(.embed-shell) #btnSound { opacity: .7; } }
 html.embed-tiny #btnSound { display: none; }
 html.embed-shell .info-btn, html.embed-shell .keymap { display: none; }
-html.embed-shell .controls #btnSound, html.embed-shell .controls .embed-open { --pill-h: max(18px, calc(var(--u) * 6)); position: absolute; z-index: 2; opacity: 1; padding: 0 calc(var(--u) * 2); min-height: 0; height: var(--pill-h); border-radius: 999px; background: var(--dpad); color: var(--label); font: 800 max(10px, calc(var(--u) * 2.8))/var(--pill-h) var(--sans); box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
-html.embed-shell .controls #btnSound { right: calc(var(--u) * 2); top: calc(var(--u) * 1); }
-html.embed-shell .controls .embed-open { left: calc(var(--u) * 2); top: calc(var(--u) * 1); text-decoration: none; }
+html.embed-shell .controls #btnSound, html.embed-shell .controls .embed-open { --pill-h: max(16px, calc(var(--u) * 6)); position: absolute; z-index: 2; opacity: 1; padding: 0 calc(var(--u) * 2); min-height: 0; height: var(--pill-h); border-radius: 999px; background: var(--dpad); color: var(--label); font: 800 max(10px, calc(var(--u) * 2.8))/var(--pill-h) var(--sans); box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+html.embed-shell .controls #btnSound { right: calc(var(--u) * 2); top: calc(var(--u) * 0.5); }
+html.embed-shell .controls .embed-open { left: calc(var(--u) * 2); top: calc(var(--u) * 0.5); text-decoration: none; }
 html.embed-shell .controls #btnSound[aria-pressed=true] { filter: brightness(.8); }
