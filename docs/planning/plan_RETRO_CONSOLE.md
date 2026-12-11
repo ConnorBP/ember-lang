@@ -1919,7 +1919,46 @@ is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the norm
   nothing stored to assert that localStorage still has no key, with and without `shell=1`. Its sound section frames the page from a second
   origin in a browser that lets sound start only after a click and reads sound on after the first click, off with `muted=1`, and no
   storage written.
-- Later, not built: embedding code directly (base64) and a share menu; embedding by market game id once a market backend exists.
+- Later, not built: embedding code directly (base64) and a share menu (phase F4, constraints in 4.B.16); embedding by market game id once a market backend exists.
+
+#### 4.B.16 The editor's tools across the files of a cart (phase F3, 2026-12-11)
+
+A cart of two or more files (tabs, `cart_bundle.js`, `cart_files.js`) keeps the tools of the one-file editor, and each now looks at every file.
+`EP.Sym.setCartSource(fn)` is the one seam: `fn()` returns `{ active, entry, files: [{ path, text }] }` (null for one file; the active file's
+text is the editor's), and `app.js` supplies it from the session. A cart of one file takes the old code path unchanged.
+
+- **Symbol index.** `EP.Sym.indexFor(text)` indexes the active text as before (`syms`, `bodies`, `toks`, `starts` are the active file's, so
+  everything that works on offsets is untouched) and adds `all` (the symbols of every file in cart order, each with `path`), `byName` with
+  names from every file (the active file first) and `others` (`{ path, text, idx }`). Each other file is indexed once per text and kept per
+  path, so an edit re-indexes the active file only. Offsets and lines of a symbol are in its own file.
+- **Go to symbol, go to definition, Back.** The picker lists `all`, with the file beside the line for a row of another file (`util.ember:8`).
+  Enter on it, F12 or Ctrl/Cmd+click on a use opens that tab (`openAt`) and puts the caret on the line; the status line reads
+  `jumped to clamp (util.ember:8) - Back to main.ember:5` and the Back link returns to that file and line. `defAt` returns `path` and `line`
+  for a function, global, const, struct, enum, enum member or struct field defined in another file.
+- **Import lines.** F12 or Ctrl/Cmd+click on a line the bundler honours as an import (`EP.Nav.importAt`, the bundler's own `importRefs`)
+  opens the file it names, with the same Back link. A name that is no file of the cart says so in the status line and goes nowhere.
+- **Completion and hints.** Completion (names, types, struct fields after a dot, method sugar), signature help and the hover card use the
+  names of every file, and the doc line of one defined elsewhere starts "in util.ember: ". The did-you-mean hint of an unknown function (the
+  editor bubble and the trap card) reads function names from every file.
+- **Sprite tool.** `usedIds` counts the sprite ids of every file, so a New sprite gets the lowest id free in the whole cart; a const id
+  (`sprite(r"""...""", GEM)`) resolves through consts of every file; an id used twice names the other file (`also defined at art.ember line 10`).
+  The byte budget is the size of the whole bundle (`EP.Sym.bundleExtra`: the other files and the import markers, kept while the other files stay the
+  same), not the active text. Edits still go to the active file in one `ext.apply`.
+- **Music panel.** The tune list is the active file's tunes, then those of the other files with their file name. Open on one of those shows its
+  tab first, so Update in code writes into the file the tune lives in. A new tune name must be free in every file, and "start it" never adds a
+  second `@entry` or `@on_reload`: with a hook or a music call in another file it places the tune without them.
+- **Copy cart** (toolbar and the phone's More menu; only for two or more files) copies the bundle the compiler is sent, markers included, so it
+  runs as one `.ember` and a later import splits it again (`CartBundle.split`). Copy still copies the file on screen. Find stays per file.
+- **Cost.** The index of four files with 4,000 lines in all, every file re-indexed: 3 to 5 ms median at a machine load of 8 to 17 (best of 25
+  runs about 2 ms), an edit of one file about 1 ms; `ide_cart_files_test.cjs` gates the best of 25 runs at 5 ms and prints the median and the
+  load. A bundle byte count is computed once per change of the other files.
+- **Checks.** `console/tests/ide_cart_files_test.cjs` (one section per tool, in `tools/check_console_web.sh`) and
+  `tools/page_check/crossfile_check.mjs` (the real page on a three-file cart; pictures `f3_*.png`).
+- **Constraints for the sharing work (phase F4).** A shared link or an imported file is untrusted: its text reaches the DOM only through
+  `textContent`, file names go through `CartBundle.validName`, sizes are capped before decoding, nothing is sent anywhere, the cart is kept in the
+  URL fragment (never the query), and a shared cart opens as a read-only preview that never replaces the visitor's drafts or saves without a choice
+  ("Save as my cart"). The README names an iOS Safari 16.2 floor and `CompressionStream` arrived in Safari 16.4, so a share link must not depend on it:
+  the link holds a plain encoding (base64url of the JSON) or a small inflate written in the page, and the page feature-detects.
 
 ### 4.C Group C: game, starter cart, docs
 

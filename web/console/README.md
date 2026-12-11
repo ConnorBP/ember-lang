@@ -28,6 +28,17 @@ Two more switches are query parameters (also read once at load; they combine wit
 
 Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
 
+## Carts of several files
+
+A cart can have several files (tabs above the editor, a Files list; imports are resolved on the page by `cart_bundle.js`). The editor's tools
+look at every file: Go to lists the symbols of all files (the file name sits beside the line), go to definition (F12, Ctrl/Cmd+click) opens the
+file a name is defined in and the status line's Back link returns to the file you came from, F12 or Ctrl/Cmd+click on an `import "util.ember";`
+line opens that file, completion, signature help, the hover card and the did-you-mean hint use names from every file, the Sprite tool keeps
+sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists the tunes of every file (Open shows the file the tune is in).
+**Copy** copies the file on screen; **Copy cart** (shown for two or more files) copies the whole cart as one source with import markers.
+The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
+`music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
+
 ## Carts and saves
 
 The page ships four carts: LAST EMBER, the HOMEFIRE life-sim, the WARMLINGS swap-and-merge puzzle and a small hello cart. Each cart has 64 save slots
