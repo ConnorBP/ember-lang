@@ -1358,8 +1358,16 @@ original pinned body; the committed script is the reference for the stamp lines.
     pinch-zoomed), every sheet is placed inside the visual viewport (`--ph-kb-t`, `--ph-kb-b`, `html[data-ph-kb]`), so
     the header stays in reach (the editor, the panel sheets, the menus and the sprite editor). The editing key strip
     (pinned to the visual viewport, 44 px) sits above the keyboard, and the status line sits just above the strip; in
-    landscape the status line is hidden while the strip shows (the room is a few lines of code). The caret line is
-    revealed again each time the room changes. The viewport meta does not set `interactive-widget`; a layout viewport
+    landscape the status line is hidden while the strip shows (the room is a few lines of code), and then the editor
+    ends above the strip, so the last line of a file scrolls clear of it. With the keyboard up the status line keeps no
+    home-indicator padding, and it gives way to Find and Go to while their field has focus. Find takes two rows (the
+    field with Previous, Next and Close; then Replace, the options and the count) and Go to is as tall as the editor
+    area, never past the keyboard; showing Replace reveals the current match again. The caret line is
+    revealed again each time the room changes, and so is a field low in a panel or menu sheet (the Files name field being
+    renamed, the Saves text): the sheet's own scroller brings it above the keyboard and the page itself never scrolls. When
+    the visual viewport is under 300 px high (`html[data-ph-tight]`: a landscape keyboard, a small phone with its
+    toolbar) the file tab row and the status line give way to the header's "Go to error" pill; the Files sheet is one
+    tap away. The viewport meta does not set `interactive-widget`; a layout viewport
     that shrinks for the keyboard is followed by the fixed sheet. Documented, not observed here (no device): Chromium
     on Android honours `interactive-widget` (the default is `resizes-visual` since Chrome 108) and iOS Safari ignores
     it, so on an iPhone the keyboard only shrinks the visual viewport. Both paths are tested with a simulated visual
@@ -1371,9 +1379,40 @@ original pinned body; the committed script is the reference for the stamp lines.
     it keeps its size and is placed clear of the error line even when it was never shown. In landscape with the strip
     shown, the header carries a "Go to error" pill in place of the hidden status line. The sprite editor follows the
     visual viewport like the other sheets. Below 340 px the status pill reads "Go to".
-  - iOS Safari, from field reports (no device here, so none of it is observed): `height: 100vh` precedes `100dvh`; the
-    menu sheet pads by the side insets of a notched landscape phone; the touch chrome has no text selection or
-    callout; text fields are 16 px (also the Files name field), since Safari zooms the page on focus below that.
+  - iOS Safari, from field reports and WebKit bug reports (no WebKit and no device here, so none of it is observed;
+    `phone_check` runs an iPhone user agent at DPR 3 in Chromium, with `Emulation.setSafeAreaInsetsOverride` giving
+    `env(safe-area-inset-*)` real values: portrait with the toolbar collapsed or standalone (top inset, 34 px home
+    indicator) and expanded (none), landscape with the island on the left, on the right and on both sides):
+    - Safe area, also while it changes. The insets are read on every viewport change, including the ones the layout
+      waits out (a sheet open or a field focused), so a turn between the two landscapes, or Safari's toolbar
+      minimising, moves the header and the menus at once. Every control and label of the console and of each sheet, the editor with its key strip and the
+      sprite editor lies inside the insets (the check walks the DOM and clips to scroll containers; content that
+      scrolls clear of the indicator counts). The menu sheets pad by the side insets and end above the home indicator (the
+      inset is the sheet's own padding: the last row of a scrolling menu is cut at the band, not drawn under it); the
+      strip and the sprite editor pad by all of them, and a strip left up without a keyboard stays above the home indicator. A top inset in landscape is
+      dropped (iOS 26.1 reported 20 pt there; no control needs it). With a bottom inset the landscape shell is a few px
+      smaller so SELECT's tap zone ends above the indicator. The insets are read from a probe element (a custom
+      property holding `env()` can read 0, WebKit 274773).
+    - Tint. With the bar, `html` and `body` paint the bar's colour, opaque (Safari 26 tints its bars from them); the
+      page keeps its own background over them, so nothing on screen changes. The floating layout keeps the page
+      colour, and there is no `theme-color` (Safari 26 ignores it; older versions would tint the top as well).
+    - Heights. `100vh` precedes `100dvh` as a fallback, but the page height is `--ph-h`: `innerHeight`, or the visual
+      viewport's bottom edge when that is more than 3 px higher with no keyboard and no pinch zoom (iOS 26 reports an
+      `innerHeight` that reaches under the open floating toolbar). The sheets stop above that strip as above a
+      keyboard; their height cap is measured from the layout viewport (`--ph-vh`, `innerHeight`), so the strip is not
+      taken off twice. It is measured again on a visual viewport resize or scroll, `resize`, `orientationchange`, `pageshow`
+      and `focusout`; a page scrolled by iOS goes back to the top once focus leaves a field.
+    - Focus zoom and gestures. Every text field is 16 px on a coarse pointer (the code surface, Find, Go to, the
+      Files name field, Saves, the sprite fields, the selects); the viewport meta has no `maximum-scale`. The page has
+      `touch-action: manipulation` and `overscroll-behavior: none`, the touch chrome no callout or text selection,
+      and hover styles sit behind `(hover: hover)` so a tap leaves no sticky hover.
+    - Floor: iOS 16.2, from reading the CSS and JS (not a tool): `color-mix` (16.2, used on 88 lines; below it surfaces
+      lose their colour), `@container` and `overflow-x: clip` (16.0), `inert` (15.5), `:has`, `dvh`, `:focus-visible`
+      (15.4). The page JS uses no lookbehind, `at()`, `structuredClone` or `Object.hasOwn`; the wasm module needs legacy
+      wasm exceptions (15.2) and the pure-JS module takes over without them.
+    - Only a device settles: the Dynamic Island and home indicator zones as WebKit reports them, the Safari 26 tint, the
+      floating toolbar's `innerHeight`, `offsetTop` after the keyboard closes (reported not reset on 26.0), and that
+      focusing the code surface does not zoom. Not done: a `viewport` `interactive-widget` (iOS ignores it).
   - Saves, Log, Docs and Music open as full-height sheets with their real panels; the menu opens as a bottom sheet
     (the Screen and Revert popovers are rows inside it). Opening a sheet pushes a history state (no URL change);
     Back or Esc closes the top sheet, and focus returns to the shell once none is open. Inner layers go first
