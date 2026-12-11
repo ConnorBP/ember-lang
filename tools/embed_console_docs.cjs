@@ -110,7 +110,7 @@ const TOPICS = {
   "sizeof": "10-language/40-expressions-operators.md#doc-sizeof-and-offsetof",
   "offsetof": "10-language/40-expressions-operators.md#doc-sizeof-and-offsetof",
   "enum": "40-console/00-ember-pocket.md#doc-10-language-tips-for-carts",
-  "match": "10-language/30-statements.md#doc-defer",
+  "match": "10-language/30-statements.md#doc-match",
   "yield": "40-console/00-ember-pocket.md#doc-10-language-tips-for-carts",
   "@entry": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",
   "@on_tick": "40-console/00-ember-pocket.md#doc-1-the-shape-of-a-cart",

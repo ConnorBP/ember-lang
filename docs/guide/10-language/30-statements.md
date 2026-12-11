@@ -167,14 +167,24 @@ fn log_only(msg: string) {
 
 A void function (no `-> rettype`, or an explicit `-> void`) uses a bare `return;` with no expression, or may omit a final `return` entirely and just fall off the end of the block. A value-returning function must return a value of the declared return type on every possible path through its body, sema checks this exhaustively and rejects any function where a path exists that does not end in a `return expr;`. This is what drives the trailing-return-after-switch requirement described above.
 
-## defer
+## match
 
-> **Also shipped (not documented in this guide):** `match (expr) { pat =>
-> body, _ => default }` pattern matching (no fallthrough, integer/bool
-> literals + `_` wildcard + **struct destructure patterns + guards** —
-> `Point{x, y} if x > 0 =>`; see `docs/spec/CODEGEN_SPEC.md` §18), and
-> `try { ... } catch (name) { ... }` / `throw expr;` in-language exceptions
-> (see `docs/ROADMAP.md` Tier 4). This guide predates both.
+`match (expr) { pattern => body, ... }` picks the first arm whose pattern fits the value. There is no fallthrough. A pattern is an integer or bool literal, `_` for anything else, or a struct pattern such as `Point{x, y}`; `if cond` after a pattern makes the arm apply only when the condition holds.
+
+```ember
+fn size_word(n: i64) -> i64 {
+    match (n) {
+        0 => { return 10; },
+        1 if n > 0 => { return 11; },
+        _ => { return 12; }
+    }
+    return 0;
+}
+```
+
+> **Also shipped (not documented in this guide):** `try { ... } catch (name) { ... }` / `throw expr;` in-language exceptions (see `docs/ROADMAP.md` Tier 4). This guide predates them.
+
+## defer
 
 ```ember
 fn demo() {

@@ -8,6 +8,8 @@ default-parameter-values feature. For what can go inside a function body (statem
 
 ## Functions (`fn`)
 
+`fn` declares a function: a name, typed parameters in parentheses and an optional return type.
+
 ```ember
 fn name(param: type, param2: type) -> rettype {
     // body
