@@ -998,7 +998,7 @@
       win.clearTimeout(toastTimer); win.clearTimeout(errorTimer);
       doc.removeEventListener('input', onEdit, true);
       win.removeEventListener('scroll', placeToast);
-      ui.toast.hidden = true; clear(ui.toast);
+      if (ui.toast) { ui.toast.hidden = true; clear(ui.toast); }
     }
     function placeToast() {                // along the foot of the part of the panel that shows; gone when the panel is out of sight
       if (phone() || ui.toast.hidden) return;
