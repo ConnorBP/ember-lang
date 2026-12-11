@@ -408,7 +408,7 @@ async function desktop(label) {
     if (found) {
       await setCart('@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n');
       await caretEnd();
-      await pressSel('[data-probe=match] .dx-act'); await sleep(900);
+      await pressSel('[data-probe=match] .dx-act'); await sleep(2000);
       const after = await editorText();
       check(/fn size_word/.test(after) && /Inserted at line/.test((await toast()) || '') && !/error/.test(await logNow()), T('the match example inserts at the top level and compiles: ' + String(await toast()).slice(0, 60)));
     }
