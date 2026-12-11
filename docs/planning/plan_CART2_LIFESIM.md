@@ -710,7 +710,7 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | `DREAM_ON` | 1 | 0 turns the dream off |
 | `DREAM_TICKS` | 1800 | the stars round length (30 s) |
 | `DREAM_GAME_TICKS` | 1200 | the round length of the other dream games (20 s) |
-| `DR_ORDER` | `[3, 0]` (grows with each game: `[0]` before the pillow pile, `[3, 0, 2]` with fireflies, `[3, 0, 2]`, then the 12-night table `[1, 0, 2, 3, 1, 2, 3, 0, 1, 2, 0, 3]`) | the dream game of night n is `DR_ORDER[n % length]`, or the next night's entry when that game was played last; nights 1 and 7 are always stars |
+| `DR_ORDER` | `[3, 0, 2]` (grows with each game: `[0]` before the pillow pile, `[3, 0]` with it, `[3, 0, 2]`, then the 12-night table `[1, 0, 2, 3, 1, 2, 3, 0, 1, 2, 0, 3]`) | the dream game of night n is `DR_ORDER[n % length]`, or the next night's entry when that game was played last; nights 1 and 7 are always stars |
 | `DREAM_AFTER` | 10 | game minutes of night sleep before the dream is ready |
 | `DREAM_DAWN` | 12 | clock divisor after a played dream (1 tick per minute) |
 | `DREAM_SEEN` | 300 | a press within this many ticks means "present": the dream opens by itself |

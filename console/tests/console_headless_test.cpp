@@ -2712,12 +2712,16 @@ static std::vector<int> dr_order_of(const std::string& src) {
 
 // A scripted round, as in the stars round of section 30: RIGHT from 262, A at 268 starts play, LEFT/RIGHT every 70 ticks from
 // 282, a 1-tick A every 45 from 292; then `dismiss` ticks after the round A closes the result card.
-static std::string round_spec(int play_ticks) {
+static std::string round_spec(int play_ticks, int game) {
     std::string spec = "30:64,31:0";
     int p = -1;
     const int end = 268 + play_ticks;
     for (int t = 262; t < end - 8; ++t) {
-        const int v = (t < 282 ? 2 : (((t - 282) / 70) % 2 == 0 ? 1 : 2)) + ((t == 268 || (t >= 292 && (t - 292) % 45 == 0)) ? 16 : 0);
+        int v = (t < 282 ? 2 : (((t - 282) / 70) % 2 == 0 ? 1 : 2)) + ((t == 268 || (t >= 292 && (t - 292) % 45 == 0)) ? 16 : 0);
+        if (game == 2) {   // fireflies: fly a square (RIGHT, DOWN, LEFT, UP) and swing the jar every 14 ticks
+            static const int dirs[4] = {2, 8, 1, 4};
+            v = (t < 282 ? 0 : dirs[((t - 282) / 36) % 4]) + ((t >= 282 && (t - 282) % 14 == 0) ? 16 : 0) + (t == 268 ? 16 : 0);
+        }
         if (v != p) { spec += "," + std::to_string(t) + ":" + std::to_string(v); p = v; }
     }
     spec += "," + std::to_string(end - 8) + ":0," + std::to_string(end + 55) + ":16," + std::to_string(end + 56) + ":0";
@@ -2784,6 +2788,7 @@ static void sec_dream_rotation(const std::string& src) {
     // (d) each other game's scripted round, on the first night that dreams it.
     static const GamePin pins[] = {
         {3, 7, 5, 3, 6},   // the pillow pile
+        {2, 2, 2, 1, 5},   // fireflies
     };
     std::vector<int> seen;
     for (int g : order) {
@@ -2794,7 +2799,7 @@ static void sec_dream_rotation(const std::string& src) {
         const std::string tag = "game " + std::to_string(g) + " round (night " + std::to_string(n) + ")";
         if (!furn_boot(src, nightfix(n), tag)) continue;
         const int end = 268 + 1200;
-        const std::vector<int> m = mask_script(round_spec(1200), end + 700);
+        const std::vector<int> m = mask_script(round_spec(1200, g), end + 700);
         int64_t ph = -1, pts = -1, count = -1, pay = -1, xp = -1, beads0 = -1, beads1 = -1, xp0 = -1, xp1 = -1, game = -1;
         std::vector<int64_t> after;
         const bool ok = fx_ticks(m, 1, end + 700, tag, [&](int t) {
@@ -3187,7 +3192,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 187 && ec_stat(8) == 39 && ec_stat(9) == 2, "swap: kept 187, added 39 (34, the music phase and the 4 dream rotation globals), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 187 && ec_stat(8) == 40 && ec_stat(9) == 2, "swap: kept 187, added 40 (34, the music phase, the 4 dream rotation globals and dr_y), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
