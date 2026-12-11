@@ -312,6 +312,7 @@ async function desktop(label) {
     check((await editorText()) === withRect, T('Insert on a native puts its call on a line of its own, indented, with its semicolon'));
     check(/inserted at line 4/.test(said), T('the status line says where: ' + said.slice(0, 50)));
     check(/Inserted at line 4/.test((await toast()) || ''), T('the docs say it too, where the reader is looking'));
+    await shot('desktop_insert_message');
     check(await ev("(function () { const ta = EP.App.editor().textarea; return ta.value.slice(ta.selectionStart, ta.selectionEnd); })()") === 'x', T('the first parameter is selected, ready to type over'));
     await pressSel('.dx-toast .dx-act'); await sleep(300);
     check((await editorText()) === t0, T('Undo in the message takes the insert back'));
@@ -333,6 +334,7 @@ async function desktop(label) {
     await pressSel('#dx-n-rect .dx-act'); await sleep(100);
     check((await editorText()) === 'fn helper() {\n}\n' && /put the caret inside a function/.test((await toast()) || ''), T('with nowhere to put it, the docs say why and nothing changes'));
     check((await count('.dx-toast .dx-act')) >= 2 && /Go to code/.test(await text('.dx-toast')), T('the refusal offers Go to code'));
+    await shot('desktop_insert_refused');
     await ev("EP.App.editor().replaceAll(" + JSON.stringify(cart) + ", { notify: true, kind: 'cmd' })"); await sleep(300);
     await caretAt('cls(0);', 7);
     await pressSel('#dx-palette .dx-sw', 12); await sleep(300);
