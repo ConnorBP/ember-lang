@@ -2787,7 +2787,7 @@ static void sec_dream_rotation(const std::string& src) {
 
     // (d) each other game's scripted round, on the first night that dreams it.
     static const GamePin pins[] = {
-        {3, 7, 5, 3, 6},   // the pillow pile
+        {3, 11, 9, 5, 7},   // the pillow pile
         {2, 2, 2, 1, 5},   // fireflies
         {1, 2, 2, 1, 5},   // counting sheep
     };

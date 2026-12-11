@@ -5278,10 +5278,14 @@ fn pp_play() {
   }
   dr_hop += 1;
   if (30 + dr_hop * dr_hop / 8 < pp_yt() - 7) { return; }
-  dr_hop = 0; sp_d = 0;
   let t: i64 = pp_top();
   let a: i64 = abs_i64(dr_x / 16 - t);
-  if (a > 11) { dr_stun = 30; voice(4, 5); tone(220, 110, 150); return; }
+  if (a > 11) {
+    if (30 + dr_hop * dr_hop / 8 < 117) { return; }
+    dr_hop = 0; sp_d = 0; dr_stun = 24; voice(4, 5); tone(220, 110, 150);
+    return;
+  }
+  dr_hop = 0; sp_d = 0;
   st_x[dr_sheep % 8] = a < 3 ? t : dr_x / 16;
   dr_sheep += 1;
   dr_pts += a < 3 ? 3 : 1;
@@ -5361,7 +5365,7 @@ fn cs_play() {
     if (st_v[i] == 0) { continue; }
     let k: i64 = st_k[i] % 4;
     if (k == 2) { st_y[i] -= 1; if (st_y[i] <= 0) { st_v[i] = 0; } continue; }
-    st_x[i] += st_v[i];
+    st_x[i] += k == 1 ? max_i64(st_v[i], 24) : st_v[i];
     if (k == 1) { st_y[i] += 1; if (st_y[i] >= 24) { st_k[i] += 2; } }
     if (k == 0) { if (st_x[i] >= 1152) { cs_trip(i, 60); } else if (b < 0 || st_x[i] > st_x[b]) { b = i; } }
     if (st_x[i] > 2600) { st_v[i] = 0; }
