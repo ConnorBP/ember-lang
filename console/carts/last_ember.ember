@@ -567,7 +567,7 @@ fn spawn_late() {
     else if (p == 8) { add_haz(K_SHARD, 164, GY - 12, 9); flake_over(82 + rnd(8)); }   // hop low, under the flake
     else if (p == 9) { add_haz(K_PUDDLE, 164, GY, 14 + rnd(6)); flake_over(84 + rnd(10)); span = 20; }
     else if (p == 10) { add_haz(K_FLAKE, 164, 78 + rnd(8), 7); add_haz(K_FLAKE, 184 + rnd(20), 94 + rnd(10), 7); span = 0; }
-    else if (p == 11) { add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164, GY - 24, 9); }   // ice spire
+    else if (p == 11) { add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164, GY - 20, 9); }   // ice spire
     else if (p == 12) { add_hail(164); span = 0; }
     else if (p == 13) {
         let x: i64 = 120 + rnd(40) + (64 * (g_speed - SPEED_START)) / FP;
@@ -579,7 +579,7 @@ fn spawn_late() {
         span = 2 * d + 14;
     }
     else if (p == 15) { let d: i64 = 44 + rnd(20); add_haz(K_SHARD, 164, GY - 12, 9); add_hail(164 + d); span = d; }
-    else { let d: i64 = 48 + rnd(16); add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 24, 9); span = d + 10; }
+    else { let d: i64 = 48 + rnd(16); add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 20, 9); span = d + 10; }
     let gap: i64 = span + 60 + rnd(40 + 20 * g_tier) + (g_speed * 14) / FP;
     g_next = gap * FP;
 }
