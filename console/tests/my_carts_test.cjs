@@ -113,11 +113,11 @@ test('rename keeps the id; delete, trash and put back', () => {
   eq(f.mc.keysOf(a), [], 'its keys are gone');
   assert(f.m.has(NS + 'draft:' + b) && f.m.has(NS + 'draft:hello'), 'other carts untouched');
   eq(f.mc.trashed(), { id: a, title: 'Alpha two' }, 'in the trash');
-  assert(f.mc.putBack(), 'put back');
+  assert(f.mc.putBack(a), 'put back');
   eq(f.mc.keysOf(a).length, keysBefore, 'every key is back');
   eq(f.mc.list().carts.map((c) => c.id), [b, a], 'listed again');
   assert(f.mc.trashed() === null, 'the trash is empty');
-  assert(!f.mc.putBack(), 'nothing left to put back');
+  assert(!f.mc.putBack(a), 'nothing left to put back');
 });
 test('put back refuses when the id is taken now; another delete replaces the trash', () => {
   const f = fresh();
@@ -125,10 +125,13 @@ test('put back refuses when the id is taken now; another delete replaces the tra
   f.mc.remove(a);
   const again = addCart(f, 'Alpha');
   eq(again, a, 'the id is free again');
-  assert(!f.mc.putBack(), 'taken');
+  assert(!f.mc.putBack(a), 'taken');
   const b = addCart(f, 'Beta');
   f.mc.remove(b);
   eq(f.mc.trashed().id, b, 'only the last delete is kept');
+  assert(!f.mc.putBack(a), 'the first cart cannot come back once the trash holds the second');
+  eq(f.mc.trashed().id, b, 'and the trash still holds the second');
+  eq(f.mc.keysOf(b), [], 'a refused put back restores nothing');
 });
 test('keys of my_a are not mistaken for my_ab', () => {
   const f = fresh();

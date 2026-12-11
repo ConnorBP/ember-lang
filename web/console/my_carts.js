@@ -119,12 +119,12 @@
       try { o = JSON.parse(raw); } catch (e) { return null; }
       return o && o.v === 1 && o.entry && Share.ID_RE.test(o.entry.id) ? { id: o.entry.id, title: Share.cleanTitle(o.entry.title) } : null;
     }
-    // puts the trashed cart back; false when its id is taken now or storage did not take it
-    function putBack() {
+    // puts the trashed cart back; false when the trash holds another cart, its id is taken now or storage did not take it
+    function putBack(id) {
       var raw = kv.get(trashKey), o;
       if (!isText(raw)) return false;
       try { o = JSON.parse(raw); } catch (e) { return false; }
-      if (!o || o.v !== 1 || !o.entry || !Share.ID_RE.test(o.entry.id) || o.entry.id.indexOf(PREFIX) !== 0 || !o.keys) return false;
+      if (!o || o.v !== 1 || !o.entry || !Share.ID_RE.test(o.entry.id) || o.entry.id.indexOf(PREFIX) !== 0 || !o.keys || o.entry.id !== id) return false;
       if (registered().some(function (c) { return c.id === o.entry.id; }) || keysOf(o.entry.id).length) return false;
       var done = [], ok = Object.keys(o.keys).every(function (k) {
         var m = OWN_KEY.exec(k);
