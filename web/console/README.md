@@ -116,9 +116,15 @@ Put the page in an iframe and add `embed=1`. Without `embed` the other parameter
 | `embed` | `1`, `true`, `yes`, `on` or a bare `embed` turns the mode on; any other value leaves it off | off |
 | `cart` | a cart name, looked up in the cart list the module reports: `hello`, `LAST-EMBER` and `last ember` all work | the first cart |
 | `view` | `game` (the screen only) or `code` (the screen and the editor, also `full` or `both`) | `game` |
-| `muted` | `0` (or `false`, `no`, `off`) turns sound on, which a browser still allows only after a click or key press | sound off |
+| `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, stripe, brand, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
+| `muted` | `1` (or `true`, `yes`, `on`) starts with sound off. Sound is otherwise on, as on the normal page: a browser starts it with the first click, tap or key press inside the frame. `muted=0` still works and means sound on | sound on |
 | `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
 | `frame` | `WxH` (64 to 8192): lay the page out at that size when it is not in an iframe, for previewing a frame size; an iframe always uses its own size | the window |
+
+Sound does not depend on the embed mode: `embed=1` alone has sound on, and `muted=1` is the only way to start it off. Until the first
+click, tap or key press inside the frame a browser allows no sound at all, so the Sound button reads "Sound" while the page is still
+silent; no `allow="autoplay"` is needed, and it works in a sandboxed iframe on another site. The in-frame Sound button toggles it, and the
+choice is not stored.
 
 An unknown `cart` shows the default cart with a note over the screen (click it to dismiss). The page fills the iframe's own size and
 never scrolls. The screen is scaled to whole device pixels per cell, so the smallest frame that shows all of it is 160 by 144 CSS
@@ -128,14 +134,30 @@ a smaller frame shows the game only. A frame under 360 by 240 hides the sound bu
 screen on hover (in the code view the link sits in the status bar). The link opens the cart on the full page in a new tab; a
 sandboxed iframe without `allow-popups` cannot open it, so use `link=0` there.
 
+With `shell=1` the handheld is centred in the frame on the page's own background and scaled to the largest size that fits with its
+screen at whole device pixels per cell, so it steps in size rather than growing smoothly: at 1280 by 720 it is about 406 by 643, and at
+640 by 360 it is 204 by 323 with the screen at one pixel per cell. The buttons work with mouse and touch. The grille stays; the "?" keys
+button does not, because its card does not fit a frame. The Sound button and the link (reading "Full page" here) sit in a row above the
+d-pad. With `view=code` the handheld is beside the editor when the frame is wide, above it when tall, and the Sound button and the link
+sit in the editor's toolbar and status bar as without the shell. The smallest frame that holds the handheld is 228 by 348 at a pixel
+ratio of 1; below that, or in a code view with no room for the
+handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card thumbnail that asks for
+`shell=1` still gets its screen.
+
 Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
 shell, and does not take focus from the page around the frame; click the screen to give it the keys.
 
+A project page with the full console and sound, and a silent thumbnail for a card:
+
 ```html
 <iframe src="https://ember.segfault.site/?embed=1&cart=homefire" width="640" height="360" allow="clipboard-write; fullscreen"></iframe>
-<iframe src="https://ember.segfault.site/?embed=1&cart=homefire&link=0" width="1280" height="720" sandbox="allow-scripts allow-same-origin" tabindex="-1"></iframe>
-<iframe src="https://ember.segfault.site/?embed=1&cart=hello&view=code" width="1000" height="600"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire&shell=1&link=0" width="1280" height="720" sandbox="allow-scripts allow-same-origin" allow="clipboard-write; fullscreen"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire&link=0&muted=1" width="1280" height="720" sandbox="allow-scripts allow-same-origin" tabindex="-1"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=hello&view=code&shell=1" width="1000" height="600"></iframe>
 ```
+
+The first is the project page (full console, sound on after a click), the second the card thumbnail (bare screen, muted, out of the
+tab order), the third the handheld beside the editor.
 
 `console/tests/embed_test.cjs` covers the parsing and layout rules; `tools/page_check/embed_check.mjs` loads the page in
 iframes with the portfolio's attributes, at the card's real sizes too.
