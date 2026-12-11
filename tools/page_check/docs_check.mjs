@@ -11,6 +11,7 @@
 //   cards     hover (desktop) or tap (phone) on a native, a keyword and an annotation: the card, its buttons, Esc and an outside tap close it
 //   colour    coloured inline code, swatches in sprite art, hex chips, plain text staying plain, the h4 rule on the phone
 //   actions   Insert on a native and on an example, none where a page is not for carts, the status line, Undo takes it back
+//   placement Insert with the caret in sprite art, on a closing brace and on an annotation; typing closes the message; the Reference rail follows the scroll
 //   editor    F12 on a native and on a keyword, More keys in the ? card
 //   keyboard  Tab reaches the tabs, the search field, the rail and the actions; arrows move between tabs
 //   place     the last tab and page come back after a reload
@@ -374,6 +375,72 @@ async function desktop(label) {
     await openPage('Fibonacci');
     check((await count('.dx-doc .doc-code .dx-act')) === 0, T('a page that runs only after swaps offers no Insert'));
   });
+  await section(T('placement'), async () => {
+    const hello = await ev("fetch('/console/carts/hello.ember').then(function (r) { return r.text(); })");
+    const reset = async () => { await ev("EP.App.editor().replaceAll(" + JSON.stringify(hello) + ", { notify: true, kind: 'cmd' })"); await sleep(900); await ev("document.getElementById('logClear').click()"); };
+    const caretAt = (word, extra) => ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); const i = ta.value.indexOf(" + JSON.stringify(word) + ") + " + extra + "; ta.setSelectionRange(i, i); })()");
+    const logText = () => text('#logList');
+    const toast = () => text('.dx-toast:not([hidden])');
+    await reset();
+    await showTab('ref');
+    await caretAt('dceecd', 2);
+    await pressSel('#dx-n-rect .dx-act'); await sleep(1300);
+    check((await editorText()).indexOf('    """, 0);\n    rect(x, y, w, h);\n}') > 0 && !/bad char|parse error/.test(await logText()), T('a caret in the sprite art puts the call after the art, and the art still compiles: ' + (await logText()).slice(0, 120) + ' | ' + (await editorText()).slice(300, 420).replace(/\n/g, '/')));
+    await caretAt('rect(x, y, w, h);', 0);
+    await ev("EP.App.editor().textarea.focus()");
+    await typeText('x');
+    check(await ev("document.querySelector('.dx-toast').hidden"), T('typing in the editor closes the insert message'));
+    await reset();
+    await caretAt('sprite(', 2);
+    await pressSel('#dx-n-sprite .dx-act'); await sleep(900);
+    check((await editorText()).indexOf('""", 0);\n    sprite(data, id);') > 0 && !/bad char/.test(await logText()), T('F12 on sprite and Insert sprite puts the call after the whole call'));
+    await reset();
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); const i = ta.value.lastIndexOf('\\n}') + 1; ta.setSelectionRange(i, i); })()");
+    await pressSel('#dx-n-rect .dx-act'); await sleep(1300);
+    check((await editorText()).endsWith('    rect(x, y, w, h);\n}\n') && !/parse error/.test(await logText()), T('a caret on the closing brace of tick puts the call inside the function: ' + (await logText()).slice(0, 120) + ' | ' + (await editorText()).slice(-60).replace(/\n/g, '/')));
+    await reset();
+    await caretAt('@entry', 1);
+    await ev("EP.App.editor().textarea.focus()");
+    await pressSel('#dx-g-Sound .doc-code .dx-act'); await sleep(900);
+    const placed = await editorText();
+    check(placed.indexOf('fn jingle_start') > 0 && placed.indexOf('fn jingle_start') < placed.indexOf('@entry') && placed.indexOf('@entry\nfn boot') > 0 && !/cannot be called by the host/.test(await logText()), T('a caret on @entry and a declaration: it goes above the annotation, not between it and its function'));
+    check(/Inserted at line/.test((await toast()) || ''), T('the message says where'));
+    await reset();
+    await showTab('start'); await sleep(300);
+    await caretAt('global x', 3);
+    const before = await editorText();
+    await pressSel('.dx-doc .doc-code .dx-act'); await sleep(300);
+    check((await editorText()) === before && /already declares x \(line 6\)/.test((await toast()) || ''), T('on a fresh cart the Start example, which declares what HELLO has, is refused with the line: ' + String(await toast()).slice(0, 60)));
+  });
+  await section(T('rail follows'), async () => {
+    await showTab('ref'); await sleep(300);
+    await ev("document.getElementById('dx-g-Sound').scrollIntoView({ block: 'start' }); document.querySelector('.dx-view').scrollTop = document.querySelector('.dx-view').scrollTop;");
+    await ev("(function () { const v = document.querySelector('.dx-view'), s = document.getElementById('dx-g-Sound'); v.scrollTop += s.getBoundingClientRect().top - v.getBoundingClientRect().top - 10; })()");
+    await sleep(500);
+    await shot('desktop_ref_rail_follows');
+    check((await text('.dx-rrow.on .dx-rtxt')) === 'Sound', T('the Reference rail marks the group in view after a scroll: ' + await text('.dx-rrow.on .dx-rtxt')));
+    await ev("document.querySelector('.dx-view').scrollTop = 0"); await sleep(500);
+    check((await text('.dx-rrow.on .dx-rtxt')) === 'Screen', T('and back to Screen at the top'));
+  });
+  await section(T('keys and rails'), async () => {
+    await showTab('keys'); await sleep(300);
+    check(await ev("(function () { const rows = document.querySelectorAll('.dx-kk'); return rows.length > 10 && Array.prototype.every.call(rows, function (r) { return Array.prototype.every.call(r.querySelectorAll('.dx-combo'), function (c) { return c.getBoundingClientRect().height < 26; }); }); })()"), T('a key chord never breaks across lines'));
+    await shot('desktop_keys');
+    await showTab('guide'); await openPage('Types'); await sleep(300);
+    check(await ev("(function () { const rows = document.querySelectorAll('.dx-orow'); return rows.length > 3 && Array.prototype.every.call(rows, function (r) { return r.getBoundingClientRect().height < 34; }); })()"), T('every outline row is one line in the rail'));
+    await openPage('Expressions and Operators'); await sleep(300);
+    check(await ev("(function () { const rows = document.querySelectorAll('.dx-orow'); return rows.length > 3 && Array.prototype.every.call(rows, function (r) { return r.getBoundingClientRect().height < 34 && (r.scrollWidth <= r.clientWidth || !!r.title); }); })()"), T('a long outline row is cut with an ellipsis and keeps its full title'));
+    await shot('desktop_guide_outline');
+    await setViewport(980, 800, false); await sleep(600);
+    await showTab('guide'); await openPage('Expressions and Operators'); await sleep(400);
+    const straddling = await ev("(function () { const rail = document.querySelector('.dx-rail'), R = rail.getBoundingClientRect(); return Array.prototype.filter.call(rail.querySelectorAll('.dx-rrow, .dx-orow'), function (r) { const b = r.getBoundingClientRect(); return b.height > 0 && b.top < R.bottom - 1 && b.bottom > R.bottom + 1; }).map(function (r) { return r.textContent + ':' + Math.round(r.getBoundingClientRect().top - R.top) + '-' + Math.round(r.getBoundingClientRect().bottom - R.top) + ' of ' + Math.round(R.height); }).join(); })()");
+    check(straddling === '', T('the narrow rail ends between rows, not through one ' + straddling));
+    await ev("document.querySelector('.dx-toast .dx-toast-x') && document.querySelector('.dx-toast .dx-toast-x').click()");
+    await shot('desktop_980_guide');
+    await showTab('ref'); await sleep(300);
+    check(await ev("(function () { const d = document.querySelector('.dx-dot.sw-7'), c = getComputedStyle(d); return c.boxShadow !== 'none'; })()"), T('the dot of the Text group has an outline, so it shows on a light rail'));
+    await setViewport(1280, 900, false); await sleep(500);
+  });
   await section(T('editor'), async () => {
     await ev("EP.App.editor().replaceAll('@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); if (true) { } }\\n', { notify: true, kind: 'cmd' })");
     await ev("document.getElementById('apiPanel').open = false");
@@ -528,6 +595,7 @@ async function phone(label) {
     const back = await ev("document.querySelector('.ph-pbody').scrollTop");
     check(Math.abs(back - placed) < 40, T('the Docs sheet comes back where it was (' + placed + ' then ' + back + ')'));
     await ev("EP.App.editor().replaceAll('fn helper() {\\n}\\n', { notify: true, kind: 'cmd' })"); await sleep(300);
+    await ev("(function () { const ta = EP.App.editor().textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()");
     await ev("document.querySelector('#dx-n-tone .dx-act').scrollIntoView({ block: 'center' })"); await sleep(300);
     await pressSel('#dx-n-tone .dx-act'); await sleep(500);
     const stack = await stackNow();
@@ -550,6 +618,8 @@ async function phone(label) {
     check(st[st.length - 1] === 'code', T('on a phone Insert closes the Docs onto the code (stack ' + st.join('+') + ')'));
     check(/inserted at line 4/.test(said), T('the status line says where: ' + said.slice(0, 40)));
     await ev("document.getElementById('btnUndo').click()");
+    await ev("EP.App.phone.open('docs')"); await sleep(700);
+    check((await count('.dx-toast:not([hidden])')) === 0, T('back in the Docs after an Insert, no stale message waits over the page'));
     await noPageScroll(T('after Insert'));
   });
   await section(T('editor'), async () => {

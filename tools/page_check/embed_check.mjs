@@ -251,6 +251,13 @@ async function frame(name, kind, o) {
     await sleep(1800);
     check((await evj(inFrame('return this.EP.App.editor().getValue().indexOf("typed in the embed") >= 0;'))) === true, name + ': typing in the editor works');
   }
+  if (o.type && o.layout !== 'game') {
+    await ev(inFrame("const e = this.EP.App.editor(); e.replaceAll('@on_tick fn tick() { cls(0); }\\n', { notify: true, kind: 'cmd' }); e.focus(); const ta = e.textarea, i = ta.value.indexOf('cls') + 1; ta.setSelectionRange(i, i);"));
+    for (const type of ['rawKeyDown', 'keyUp']) await g.send('Input.dispatchKeyEvent', { type, key: 'F12', code: 'F12', windowsVirtualKeyCode: 123, nativeVirtualKeyCode: 123 });
+    await sleep(900);
+    const docs = await evj(inFrame("const d = this.document; return { loaded: !!(this.EP.DocsUI || this.EP.DOCS || d.getElementById('docsRoot').firstChild), fetched: this.performance.getEntriesByType('resource').some(function (e) { return /ide_docs|ide_md/.test(e.name); }), scroll: this.scrollY };"));
+    check(!docs.loaded && !docs.fetched && docs.scroll === 0, name + ': F12 on a native in a frame loads and shows nothing of the Docs ' + JSON.stringify(docs));
+  }
   check((await storageNow()) === before, name + ': localStorage is exactly as it was before the frame loaded');
   if (o.shot) await shot(o.shot);
   const e = errs();
