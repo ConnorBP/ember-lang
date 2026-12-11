@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--tune [seeds] [--raw] [--houses 3,6,8] [--policies greedy,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --campaign [seeds] | --tune [seeds] [--raw] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
 // copy of the board rules (2.3). Every section prints `ok <name>` or FAIL; --tune prints the 6.3 win table instead.
+// --hashes runs the compile, the originality gate and the first frame-hash run only (the slow wasm2js module).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +15,7 @@ const MODULE = path.resolve(args[0]);
 const REPO = path.resolve(args[1]);
 const TUNE = args.indexOf('--tune') >= 0;
 const RAW = args.indexOf('--raw') >= 0;
+const HASHES = args.indexOf('--hashes') >= 0;
 const CAMPAIGN = args.indexOf('--campaign') >= 0;
 const ONLY = args.indexOf('--houses') >= 0 ? args[args.indexOf('--houses') + 1].split(',').map((x) => +x - 1) : null;
 const TUNE_SEEDS = TUNE && args[args.indexOf('--tune') + 1] ? +args[args.indexOf('--tune') + 1] : 20;
@@ -24,7 +26,8 @@ const N = 8;
 const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, SELECT: 128 };
 const WAVE_BUDGET = { ops: 16000, literal: 16000 };
 const table = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[10\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map(Number);
-const GLINT2 = table('LV_GLINT2'), GLINT3 = table('LV_GLINT3');
+const LEFT2 = table('LV_LEFT2'), LEFT3 = table('LV_LEFT3');
+const GOAL_A = table('LV_GOAL_A'), GOAL_B = table('LV_GOAL_B'), MOVES = table('LV_MOVES');
 const GATE_UNITS = 500000;
 const constant = (name) => +SOURCE.match(new RegExp('^const ' + name + ': i64 = (\\d+);', 'm'))[1];
 const WARM_PER_HOUSE = constant('WARM_PER_HOUSE'), HP_STAR = constant('HP_STAR');
@@ -130,8 +133,86 @@ function decodeBoard(lines, offset) {
   return { b, l };
 }
 
-// the street's friends and which house a trace belongs to are known from START_HOUSE
 const HOUSE_KINDS = 5;
+const HASH_RUN = { seed: 0xC0FFEE, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' };
+
+// ---- the player who reads the goal chips: one-move lookahead that weighs what the house asks for (policies 'goal' and 'stall') ----
+const GOAL_SOOT = 2, GOAL_WAKE = 3, GOAL_GROW = 4, GOAL_FRIEND = 5;
+const neighbours = (c) => { const x = c % N, y = (c / N) | 0, o = []; if (x > 0) o.push(c - 1); if (x < N - 1) o.push(c + 1); if (y > 0) o.push(c - N); if (y < N - 1) o.push(c + N); return o; };
+function runsOf(t) {
+  const mk = (v) => { const k = v & 7; return k >= 1 && k <= HOUSE_KINDS ? k : 0; };
+  const runs = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N;) {
+    const k = mk(t[y * N + x]); let e = x + 1;
+    if (k) while (e < N && mk(t[y * N + e]) === k) e++;
+    if (k && e - x >= 3) { const cells = []; for (let i = x; i < e; i++) cells.push(y * N + i); runs.push(cells); }
+    x = e;
+  }
+  for (let x = 0; x < N; x++) for (let y = 0; y < N;) {
+    const k = mk(t[y * N + x]); let e = y + 1;
+    if (k) while (e < N && mk(t[e * N + x]) === k) e++;
+    if (k && e - y >= 3) { const cells = []; for (let i = y; i < e; i++) cells.push(i * N + x); runs.push(cells); }
+    y = e;
+  }
+  return runs;
+}
+function legalMoves(b) {
+  const out = [];
+  for (let c = 0; c < N * N; c++) for (const d of [1, N]) {
+    if ((d === 1 && c % N === N - 1) || (d === N && c + N >= N * N)) continue;
+    const t = b.slice(); [t[c], t[c + d]] = [t[c + d], t[c]];
+    if ((b[c] & 7) > HOUSE_KINDS || (b[c + d] & 7) > HOUSE_KINDS || !(b[c] & 7) || !(b[c + d] & 7)) continue;
+    const runs = runsOf(t);
+    if (runs.length) out.push({ a: c, c: c + d, runs, t });
+  }
+  return out;
+}
+// what the move does for the goals still open: scrub soot, warm kindlings, feed friends; a stalling player holds back whatever would finish a goal
+function goalValue(m, l, st, stalling) {
+  const cells = new Set(); let longest = 0; const seen = new Map();
+  for (const r of m.runs) { longest = Math.max(longest, r.length); for (const c of r) { cells.add(c); seen.set(c, (seen.get(c) || 0) + 1); } }
+  const crossed = [...seen.values()].some((v) => v > 1);
+  const kinds = [(GOAL_A[st.house] / 100000) | 0, (GOAL_B[st.house] / 100000) | 0];
+  const open = (k) => kinds.some((g, i) => g === k && st.left[i] > 0);
+  const closing = (k) => kinds.some((g, i) => g === k && st.left[i] > 0 && st.left[i] <= 2);
+  const asked = (k) => !stalling && open(k), nearly = (k) => stalling && closing(k);
+  let v = cells.size;
+  if (longest >= 5) v += 14; else if (crossed) v += 9; else if (longest === 4) v += 7;
+  for (const c of cells) if ((m.t[c] >> 3) & 3) v += 5;
+  let soot = 0; for (const c of cells) soot += l[c] & 3;
+  v += soot * (asked(GOAL_SOOT) ? 7 : nearly(GOAL_SOOT) ? -30 : 1);
+  const fixedNear = new Set(), friends = new Map();
+  for (const c of cells) for (const d of [c, ...neighbours(c)]) {
+    if ((m.t[d] & 7) === 7) fixedNear.add(d);
+    if (((m.t[d] >> 5) & 3) && (m.t[d] & 7) !== 7) friends.set(d, (m.t[d] >> 5) & 3);
+  }
+  let warm = 0; for (const d of fixedNear) if (l[d] & 32) warm++;
+  v += fixedNear.size * (asked(GOAL_WAKE) || asked(GOAL_FRIEND) ? 9 : 2) - (nearly(GOAL_WAKE) || nearly(GOAL_FRIEND) ? 30 * warm : 0);
+  for (const size of friends.values()) v += (asked(GOAL_GROW) || asked(GOAL_FRIEND) ? 8 : 3) + (size === 3 ? (asked(GOAL_GROW) || asked(GOAL_FRIEND) ? 25 : nearly(GOAL_GROW) || nearly(GOAL_FRIEND) ? -30 : 8) : 0);
+  let top = N; for (const c of cells) top = Math.min(top, (c / N) | 0);
+  return v + (N - 1 - top) * 0.4;
+}
+function chooseGoal(b, l, st, stalling, rand) {
+  const mv = legalMoves(b);
+  if (!mv.length) return null;
+  const careful = stalling && st.moves > 3;
+  for (const m of mv) m.value = goalValue(m, l, st, careful) + rand(100) / 1000;
+  mv.sort((p, q) => q.value - p.value);
+  return rand(100) < 8 && mv.length > 1 ? mv[1] : mv[0];
+}
+
+// the inputs that put the cursor on cell a, lift it and swap it toward cell c
+function moveQueue(cur, a, c) {
+  const steps = (from, to) => { const f = (to - from + N) % N; return f <= N - f ? [f, 1] : [N - f, -1]; };
+  const [nx, dx] = steps(cur % N, a % N), [ny, dy] = steps(Math.floor(cur / N), Math.floor(a / N));
+  const q = [BTN.B, 0];
+  for (let i = 0; i < nx; i++) q.push(dx > 0 ? BTN.RIGHT : BTN.LEFT, 0);
+  for (let i = 0; i < ny; i++) q.push(dy > 0 ? BTN.DOWN : BTN.UP, 0);
+  q.push(BTN.A, 0);
+  const d = c - a;
+  q.push(d === 1 ? BTN.RIGHT : d === -1 ? BTN.LEFT : d === N ? BTN.DOWN : BTN.UP, 0);
+  return q;
+}
 const SETTLE_LINES = 23;
 const END_LINES = 7;
 
@@ -207,7 +288,7 @@ async function play(E, src, opt) {
         if (score < prev.score) fail('score went down at ' + t);
         if (g1 > prev.g1 || g2 > prev.g2) fail('a goal count rose at ' + t);
         const friends = (x) => x.b.filter((v) => v >= 32 && (v & 7) !== 7).length;
-        if (friends({ b }) < friends(prev) - 0) fail('a friend vanished at ' + t);
+        if (friends({ b }) < friends(prev)) fail('a friend vanished at ' + t);
         if (last && last.bad) {
           if (score !== prev.score || b.join() !== prev.b.join() || movesLeft !== prev.moves) fail('a swap with no match changed the board at ' + t);
         } else if (last) {
@@ -231,6 +312,12 @@ async function play(E, src, opt) {
         res.bad++;
       } else if (opt.policy === 'random') {
         [a, c] = mv[rand(mv.length)];
+      } else if (opt.policy === 'goal' || opt.policy === 'stall') {
+        const lastEnd = res.ends[res.ends.length - 1];
+        const house = lastEnd ? Math.min(lastEnd.house + (lastEnd.won ? 1 : 0), 9) : opt.house;
+        const m = chooseGoal(b, l, { house, moves: movesLeft, left: [g1, g2] }, opt.policy === 'stall', rand);
+        if (!m) { last = null; continue; }
+        [a, c] = [m.a, m.c];
       } else {
         const feeders = opt.policy === 'feeder' ? mv.filter((m) => R.feedsFriend(b, m[0], m[1])) : [];
         if (feeders.length) { [a, c] = feeders[rand(feeders.length)]; res.friendsFed++; }
@@ -243,17 +330,7 @@ async function play(E, src, opt) {
       if (rand(2)) [a, c] = [c, a];
       last = { bad };
       res.swaps++;
-      let cx = cur % N, cy = Math.floor(cur / N);
-      const tx = a % N, ty = Math.floor(a / N);
-      const steps = (from, to) => { const f = (to - from + N) % N; return f <= N - f ? [f, 1] : [N - f, -1]; };
-      const [nx, dx] = steps(cx, tx), [ny, dy] = steps(cy, ty);
-      const q = [BTN.B, 0];
-      for (let i = 0; i < nx; i++) q.push(dx > 0 ? BTN.RIGHT : BTN.LEFT, 0);
-      for (let i = 0; i < ny; i++) q.push(dy > 0 ? BTN.DOWN : BTN.UP, 0);
-      q.push(BTN.A, 0);
-      const d = c - a;
-      q.push(d === 1 ? BTN.RIGHT : d === -1 ? BTN.LEFT : d === N ? BTN.DOWN : BTN.UP, 0);
-      queue = q;
+      queue = moveQueue(cur, a, c);
     }
     if (settledNow && u > (res.settleMax || 0)) res.settleMax = u;
     if (t % 6000 === 0) res.fnv[t] = fnv1a(E.fb()).toString(16);
@@ -276,18 +353,24 @@ async function main() {
     note('compile: ' + ops + ' ops, ' + lit + ' literal bytes');
   }
 
-  // ---- 2. originality and ASCII ----
+  // ---- 2. originality and ASCII (plan 1.3): the cart, the guide section and this file ----
   {
-    const bad = /candy|crush|bejewell?ed|bejewled|popcap|saga|sugar|tiffi|odus|striped|wrapped|hypercube|supernova|jelly|licorice|frosting|delicious|divine|tasty|excellent|awesome|spectacular|extraordinary|unbelievable|colou?r bomb|flame gem|star gem/i;
-    const lines = SOURCE.split('\n');
-    const hits = lines.map((l, i) => bad.test(l) ? (i + 1) + ': ' + l.trim() : null).filter(Boolean);
-    ok(hits.length === 0, 'originality: ' + hits.join(' | '));
+    // the banned words are joined from halves, so a grep for them never finds this file
+    const bad = new RegExp(['can' + 'dy', 'cru' + 'sh', 'bejew' + 'ell?ed', 'bejew' + 'led', 'pop' + 'cap', 'sa' + 'ga', 'sug' + 'ar', 'tif' + 'fi', 'od' + 'us', 'stri' + 'ped', 'wrap' + 'ped',
+      'hyper' + 'cube', 'super' + 'nova', 'jel' + 'ly', 'lico' + 'rice', 'frost' + 'ing', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
+      'extra' + 'ordinary', 'unbeliev' + 'able', 'colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem'].join('|'), 'i');
+    const files = { 'the cart': CART_PATH, 'the guide': path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'this test': __filename };
+    for (const name of Object.keys(files)) {
+      const hits = fs.readFileSync(files[name], 'utf8').split('\n').map((l, i) => bad.test(l) ? (i + 1) + ': ' + l.trim() : null).filter(Boolean);
+      ok(hits.length === 0, 'originality, ' + name + ': ' + hits.join(' | '));
+    }
     ok(/^[\x00-\x7f]*$/.test(SOURCE) && !SOURCE.includes('\r'), 'ASCII with LF line endings');
     note('originality and ASCII');
   }
 
   if (TUNE) { await tune(E); return; }
   if (CAMPAIGN) { await campaign(E); return; }
+  if (HASHES) { await hashesOnly(E); return; }
 
   // ---- 3. the bot, house by house ----
   const SEEDS = 0xC0FFEE;
@@ -301,7 +384,7 @@ async function main() {
     ok(r.fails.length === 0, 'house ' + (h + 1) + ' bot: ' + r.fails.join(' | '));
     ok(r.settles > 20 && r.swaps > 20, 'house ' + (h + 1) + ' bot played: ' + r.settles + ' settles');
     for (const e of r.ends) {
-      if (e.won) ok(e.glints === (e.score >= GLINT3[e.house] ? 3 : e.score >= GLINT2[e.house] ? 2 : 1), 'house ' + (e.house + 1) + ' Glints ' + e.glints + ' for score ' + e.score);
+      if (e.won) ok(e.glints === (e.movesLeft >= LEFT3[e.house] ? 3 : e.movesLeft >= LEFT2[e.house] ? 2 : 1), 'house ' + (e.house + 1) + ' Glints ' + e.glints + ' for ' + e.movesLeft + ' moves left');
       else ok(e.glints === 0, 'house ' + (e.house + 1) + ' a loss has no Glints');
     }
   }
@@ -320,8 +403,8 @@ async function main() {
   // ---- 5. budgets and determinism ----
   {
     const src = patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 6 });
-    const a = await play(E, src, { seed: SEEDS, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' });
-    const b = await play(E, src, { seed: SEEDS, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' });
+    const a = await play(E, src, HASH_RUN);
+    const b = await play(E, src, HASH_RUN);
     ok(a.fails.length === 0, 'long run: ' + a.fails.join(' | '));
     ok(a.settles > 100 && b.settles === a.settles, 'long run played: ' + a.settles + ' and ' + b.settles + ' settles');
     ok(JSON.stringify(a.fnv) === JSON.stringify(b.fnv) && a.scores.join() === b.scores.join(), 'two runs with one seed give the same frames and scores');
@@ -340,14 +423,13 @@ async function main() {
       const man = []; for (let i = 0; i < 3; i++) { const m = (w[19] >> (10 * i)) & 1023; man.push({ wrap: m & 7, warm: m >> 3 }); }
       return { serial: (w[25] >> 5) & 1048575, cleared: w[1] & 63, friends: (w[1] >> 6) & 63, gl, buttons: w[5], hp: [0, 1, 2, 3, 4, 5].map((f) => w[7 + f] & 4095), man, checksum: w[63] === sum(w) };
     };
-    const E2 = E;
-    E2.M._ec_set_limits(1000000, 10000000, 256);
-    E2.M._ec_set_seed(0xC0FFEE);
-    E2.setSaves(new Array(64).fill(0));
-    const cold = E2.load(patched(SOURCE, { BOT_TRACE: 1 }), 1);
+    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_seed(0xC0FFEE);
+    E.setSaves(new Array(64).fill(0));
+    const cold = E.load(patched(SOURCE, { BOT_TRACE: 1 }), 1);
     ok(cold.rc === 0, 'saves: cold load');
-    for (let t = 1; t <= 70; t++) { const rc = E2.tick(t === 30 ? BTN.START : 0); if (rc !== 0) { ok(false, 'saves: tick ' + t + ' rc ' + rc + ' ' + E2.diag().slice(0, 200)); break; } }
-    const words = E2.saves();
+    for (let t = 1; t <= 70; t++) { const rc = E.tick(t === 30 ? BTN.START : 0); if (rc !== 0) { ok(false, 'saves: tick ' + t + ' rc ' + rc + ' ' + E.diag().slice(0, 200)); break; } }
+    const words = E.saves();
     const want = newGame(words[25] >>> 25);
     ok(JSON.stringify(words) === JSON.stringify(want), 'saves: a new game writes the pinned words: ' + JSON.stringify(words.map((v, i) => v !== want[i] ? i + ':' + v + '/' + want[i] : null).filter(Boolean)));
     ok(words.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are never written');
@@ -492,21 +574,55 @@ async function main() {
     note('music: three tunes, rules of the shipped carts');
   }
 
-  // ---- 8. hot swap ----
+  // ---- 8. hot swap: a swap in the middle of a house keeps the board, the score and the screen, and a changed const applies at once ----
   {
-    const r0 = E.load(SOURCE, 1);
-    ok(r0.rc === 0, 'cold load');
-    for (let i = 0; i < 200; i++) E.tick(0);
-    const f0 = E.stat(0);
-    const same = E.load(SOURCE, 0);
-    ok(same.rc === 1, 'identical hot swap returns 1, got ' + same.rc);
-    ok(E.stat(0) === f0, 'the frame counter is kept by a hot swap: ' + f0 + ' then ' + E.stat(0));
-    for (let i = 0; i < 20; i++) E.tick(0);
-    ok(E.diag() === '' && E.stat(0) === f0 + 20, 'ticking after a hot swap');
-    const tuned = E.load(patched(SOURCE, { END_HOLD: 77 }), 0);
-    ok(tuned.rc === 1 && tuned.diag === '', 'a changed tuning const hot swaps in place: rc ' + tuned.rc);
-    ok(E.stat(0) === f0 + 20, 'the frame counter survives the tuning swap');
-    note('hot swap at frame ' + f0);
+    const SWAP_SEED = 777;
+    const base = patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 2 });
+    const bootToBoard = (src) => {
+      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_seed(SWAP_SEED);
+      E.setSaves(new Array(64).fill(0));
+      const r = E.load(src, 1);
+      ok(r.rc === 0, 'hot swap: cold load');
+      const lines = [];
+      const pump = (mask) => { E.tick(mask); const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) lines.push(x); } };
+      for (let t = 1; t <= 91; t++) pump(t === 30 ? BTN.START : (t === 60 || t === 90) ? BTN.A : 0);
+      for (let t = 0; t < 400 && !(lines.length >= SETTLE_LINES && lines[0] === 'S'); t++) pump(0);
+      ok(lines.length >= SETTLE_LINES, 'hot swap: the house settled');
+      const blk = lines.splice(0, SETTLE_LINES);
+      return { pump, lines, blk, board: decodeBoard(blk, 5), cur: +blk[5 + 2 * N] };
+    };
+    const frames = (run, n) => { const out = []; for (let t = 0; t < n; t++) { run.pump(0); out.push(fnv1a(E.fb())); } return out; };
+
+    const ref = bootToBoard(base);
+    const frame0 = E.stat(0);
+    const refFrames = frames(ref, 40);
+    const swapped = bootToBoard(base);
+    const before = E.stat(0);
+    const same = E.load(base, 0);
+    ok(same.rc === 1 && same.diag === '', 'hot swap: the identical source returns 1, got ' + same.rc);
+    ok(E.stat(9) === 0 && E.stat(7) > 0, 'hot swap: no global is reset (kept ' + E.stat(7) + ', reset ' + E.stat(9) + ')');
+    ok(E.stat(0) === before && before === frame0, 'hot swap: the frame counter is kept: ' + before + ' then ' + E.stat(0));
+    ok(frames(swapped, 40).join() === refFrames.join(), 'hot swap: the screen after the swap is the screen of an unswapped run');
+
+    // one move played the same way with and without a changed PTS_POP: only the score differs
+    const playMove = (run) => {
+      const move = rules(HOUSE_KINDS).moves(run.board.b)[0];
+      const q = moveQueue(run.cur, move[0], move[1]);
+      run.lines.length = 0;
+      for (const m of q) run.pump(m);
+      for (let t = 0; t < 600 && !(run.lines.length >= SETTLE_LINES && run.lines[0] === 'S'); t++) run.pump(0);
+      ok(run.lines.length >= SETTLE_LINES, 'hot swap: the move settled');
+      const blk = run.lines.splice(0, SETTLE_LINES);
+      return { score: +blk[1], board: decodeBoard(blk, 5).b.join() };
+    };
+    const plain = playMove(bootToBoard(base));
+    const tunedRun = bootToBoard(base);
+    const tuned = E.load(patched(base, { PTS_POP: 25 }), 0);
+    ok(tuned.rc === 1 && tuned.diag === '' && E.stat(9) === 0, 'hot swap: a changed tuning const swaps in place: rc ' + tuned.rc + ', reset ' + E.stat(9));
+    const after = playMove(tunedRun);
+    ok(after.board === plain.board && after.score > plain.score, 'hot swap: PTS_POP 25 applies to the next settle (score ' + plain.score + ' became ' + after.score + ', same board)');
+    note('hot swap in house 3: board, score and screen kept, a changed const applies');
   }
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
@@ -530,34 +646,59 @@ async function campaign(E) {
   }
 }
 
+async function hashesOnly(E) {
+  const r = await play(E, patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 6 }), HASH_RUN);
+  ok(r.fails.length === 0, 'hash run: ' + r.fails.join(' | '));
+  note('frame hashes ' + JSON.stringify(r.fnv));
+  console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
+  process.exit(failures ? 1 : 0);
+}
+
 // ---- 6.3: the win table (not part of the default run) ----
+// per house and policy: wins with a 95% interval, the share of the house's moves a won house used, Glints, score percentiles of the wins
+const wilson = (k, n) => {
+  if (!n) return [0, 0];
+  const z = 1.96, p = k / n, d = 1 + z * z / n, mid = (p + z * z / (2 * n)) / d, half = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d;
+  return [Math.round(100 * (mid - half)), Math.round(100 * (mid + half))];
+};
+const meanCi = (xs) => {
+  if (!xs.length) return [0, 0];
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) * (b - m), 0) / Math.max(1, xs.length - 1));
+  return [Math.round(100 * m), Math.round(196 * sd / Math.sqrt(xs.length))];
+};
 async function tune(E) {
   const fast = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
-  const policies = args.indexOf('--policies') >= 0 ? args[args.indexOf('--policies') + 1].split(',') : ['greedy', 'feeder', 'random'];
+  const policies = args.indexOf('--policies') >= 0 ? args[args.indexOf('--policies') + 1].split(',') : ['greedy', 'goal', 'stall', 'random'];
+  const share2 = {};
   for (let h = 0; h < 10; h++) {
     if (ONLY ? !ONLY.includes(h) : (RAW && h !== 0 && h !== 1 && h !== 6)) continue;
-    const row = [];
     for (const policy of policies) {
-      let wins = 0, g = [0, 0, 0, 0], n = 0;
-      const scores = [], left = [];
+      let wins = 0, n = 0;
+      const g = [0, 0, 0, 0], scores = [], used = [], won = [], left = [];
       for (let s = 0; s < TUNE_SEEDS; s++) {
         let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast));
         if (RAW) src = src.replace(/^const LV_GOAL_A: i64\[10\] = .*$/m, 'const LV_GOAL_A: i64[10] = [199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999];').replace(/^const LV_GOAL_B: i64\[10\] = .*$/m, 'const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];');
-        const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 3000, badPct: 0, policy, stopAfterEnds: 1 });
+        const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 4000, badPct: 0, policy, house: h, stopAfterEnds: 1 });
         if (r.ends.length) {
           const e = r.ends[0]; n++; scores.push(e.score);
-          if (e.won) { wins++; g[e.glints]++; left.push(e.movesLeft); }
+          if (e.won) { wins++; g[e.glints]++; used.push(1 - e.movesLeft / MOVES[h]); won.push(e.score); left.push(e.movesLeft); }
         }
       }
-      scores.sort((p, q) => p - q);
-      const at = (p) => scores.length ? scores[Math.min(scores.length - 1, Math.floor(scores.length * p))] : 0;
-      if (RAW) { row.push(policy + ' score p10/p25/p50/p75/p90 ' + [0.1, 0.25, 0.5, 0.75, 0.9].map(at).join('/')); continue; }
-      left.sort((p, q) => p - q);
-      const leftAt = (p) => left.length ? left[Math.min(left.length - 1, Math.floor(left.length * p))] : '-';
-      row.push(policy + ' wins ' + wins + '/' + n + ' left p20/p50/p80 ' + leftAt(0.2) + '/' + leftAt(0.5) + '/' + leftAt(0.8) + ' glints 1/2/3 ' + g[1] + '/' + g[2] + '/' + g[3] + ' score p20/p50/p80 ' + at(0.2) + '/' + at(0.5) + '/' + at(0.8));
+      const at = (xs, p) => { const v = xs.slice().sort((a, b) => a - b); return v.length ? v[Math.min(v.length - 1, Math.floor(v.length * p))] : 0; };
+      if (RAW) { console.log('house ' + (h + 1) + ' ' + policy + ' score p10/p25/p50/p75/p90 ' + [0.1, 0.25, 0.5, 0.75, 0.9].map((p) => at(scores, p)).join('/')); continue; }
+      const [lo, hi] = wilson(wins, n), [mu, ci] = meanCi(used);
+      const two = wins ? Math.round(100 * (g[2] + g[3]) / wins) : 0;
+      share2[h + ':' + policy] = two;
+      console.log('house ' + (h + 1) + ' ' + policy + ': wins ' + wins + '/' + n + ' (' + Math.round(100 * wins / Math.max(1, n)) + '%, ' + lo + '-' + hi + ') moves used ' + mu + '% +-' + ci +
+        ' | glints 1/2/3 ' + g[1] + '/' + g[2] + '/' + g[3] + ' (2+ ' + two + '%, 3 ' + (wins ? Math.round(100 * g[3] / wins) : 0) + '%) | won moves left p50/p85 ' + at(left, 0.5) + '/' + at(left, 0.85) + ', score p50 ' + at(won, 0.5));
     }
-    console.log('house ' + (h + 1) + ': ' + row.join('  |  '));
+    if (policies.includes('goal') && policies.includes('greedy') && !RAW) {
+      const goal = share2[h + ':goal'], greedy = share2[h + ':greedy'];
+      ok(goal >= greedy, 'glints: house ' + (h + 1) + ' the goal-reading player earns 2+ Glints as often as the greedy one (' + goal + '% against ' + greedy + '%)');
+    }
   }
+  console.log(failures ? 'warmlings_test --tune: ' + failures + ' checks failed' : 'warmlings_test --tune: glint checks passed');
 }
 
 main().catch((e) => { console.log('ERR ' + (e && e.stack || e)); process.exit(1); });
