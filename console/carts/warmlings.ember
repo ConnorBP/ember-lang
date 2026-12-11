@@ -61,8 +61,8 @@ const PTS_TRICK: i64 = 150;
 const PTS_WAKE: i64 = 200;
 const PTS_SOOT: i64 = 20;
 const PTS_HUG: i64 = 100;
-const GLINT2_PER_MOVE: i64 = 120;
-const GLINT3_PER_MOVE: i64 = 200;
+const GLINT2_PER_MOVE: i64 = 150;
+const GLINT3_PER_MOVE: i64 = 190;
 const HEART_AT: i64[5] = [10, 40, 100, 200, 350];
 const HP_TRICK: i64 = 10;
 const HP_GROW: i64 = 1;
@@ -135,12 +135,12 @@ const S_WICK: i64 = 52;
 const PENTA: i64[8] = [523, 587, 659, 784, 880, 1047, 1175, 1319];
 
 // ---- house tables: street 1, Coal Cellar Row (a goal is kind * 100000 + target) ----
-const LV_MOVES: i64[10] = [20, 20, 22, 22, 24, 24, 25, 26, 26, 30];
-const LV_GOAL_A: i64[10] = [101500, 102000, 200008, 400001, 300003, 200014, 103500, 200016, 300005, 500001];
+const LV_MOVES: i64[10] = [20, 20, 24, 24, 24, 28, 25, 30, 26, 30];
+const LV_GOAL_A: i64[10] = [101500, 102000, 200006, 400001, 300003, 200007, 103500, 200008, 300005, 500001];
 const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 300002, 400001, 0, 0];
 const LV_HOSTS: i64[10] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-const LV_SOOT1: i64[10] = [0, 0, 6292992, 0, 0, 421888, 0, 100733024, 0, 0];
-const LV_SOOT2: i64[10] = [0, 0, 0, 0, 0, 24576, 0, 69632, 0, 0];
+const LV_SOOT1: i64[10] = [0, 0, 2359808, 0, 0, 2371584, 0, 37749792, 0, 0];
+const LV_SOOT2: i64[10] = [0, 0, 0, 0, 0, 8192, 0, 67108896, 0, 0];
 const LV_SLEEP: i64[10] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098, 36];
 
 // ---- board state ----
@@ -1433,7 +1433,7 @@ fn draw_panel_friend(f: i64, y: i64) {
 fn draw_hud() {
     color(FROST); cursor(4, 4); text("SCORE "); num(g_score);
     draw_goal_chip(0, 4, 13);
-    draw_goal_chip(1, 82, 13);
+    draw_goal_chip(1, 54, 13);
     let px: i64 = BX + N * CELL + 6;
     color(MIST); cursor(px, 3); text("MOVES");
     textscale(2);
@@ -1964,10 +1964,14 @@ fn draw_hearts_row(x: i64, y: i64, n: i64) {
     }
 }
 
-fn draw_parcel(w: i64, x: i64, y: i64, warm: bool) {
-    if (w == 1) { pal(FOG, MIST); pal(AMBER, FROST); pal(GLOW, FROST); pal(BLAZE, FOG); }
+fn wrap_pal(w: i64) {
+    if (w == 1) { pal(AMBER, MIST); pal(GLOW, FROST); pal(BLAZE, FOG); }
     else if (w == 2) { pal(AMBER, EMBER); pal(GLOW, AMBER); pal(BLAZE, FROST); }
     else if (w == 3) { pal(AMBER, EMBER); pal(GLOW, BLAZE); pal(BLAZE, SPARK); }
+}
+
+fn draw_parcel(w: i64, x: i64, y: i64, warm: bool) {
+    wrap_pal(w);
     spr(S_PARCEL, x, y, 0);
     palreset();
     if (warm && (frame() / 10) % 2 == 0) { color(GLOW); rectb(x - 1, y - 1, 14, 14); }
@@ -2052,11 +2056,15 @@ fn draw_beat_parcel() {
     if (g_r_wrap == 9) { center_text("THE MANTEL IS FULL", 50, MIST, -1); center_text("+15 BUTTONS INSTEAD", 64, AMBER, -1); return; }
     center_text("A PARCEL FOR THE MANTEL", 34, GLOW, EMBER);
     let drop: i64 = min_i64(g_r_t * 3, 56);
-    draw_parcel(g_r_wrap, 74, 20 + drop, false);
+    wrap_pal(g_r_wrap);
+    spr(S_PARCEL, 68, 20 + drop, 4);
+    palreset();
     color(MIST);
     cursor(40, 102);
-    text(g_r_wrap == 1 ? "PAPER" : (g_r_wrap == 2 ? "STRING" : "RIBBON"));
-    text(" WRAP. IT WARMS AS YOU PLAY.");
+    text(g_r_wrap == 1 ? "A PAPER" : (g_r_wrap == 2 ? "A STRING" : "A RIBBON"));
+    text(" PARCEL. IT WARMS");
+    cursor(40, 112);
+    text("AS YOU PLAY.");
 }
 
 fn draw_beat_hearts() {
@@ -2171,15 +2179,16 @@ fn goal_line(k: i64, t: i64) {
 fn draw_tip(h: i64, y: i64) {
     color(MIST);
     cursor(8, y);
-    if (h == 0) { text("PRESS A ON A TREAT, THEN A DIRECTION. MAKE 3 IN A LINE."); }
-    else if (h == 1) { text("A FRIEND BESIDE A MATCH EATS AND GROWS."); }
-    else if (h == 2) { text("MATCHES SCRUB THE SOOT UNDER THEM."); }
-    else if (h == 3) { text("A GLOWING FRIEND THAT EATS AGAIN FIRES A TRICK."); }
-    else if (h == 4) { text("A MATCH NEXT TO A KINDLING WARMS IT. TWICE WAKES IT."); }
-    else if (h == 5) { text("4 IN A ROW MAKES A BELLOWS. A CROSS MAKES A POTBELLY."); }
-    else if (h == 6) { text("5 IN A ROW MAKES A SKY LANTERN. IT CLIMBS EACH MOVE."); }
-    else if (h == 7) { text("WARM A SLEEPER TWICE AND IT WAKES AS A TINY FRIEND."); }
-    else if (h == 9) { text("WAKE THE SLEEPER, THEN FEED IT UNTIL IT GLOWS AND FIRES."); }
+    if (h == 0) { text("PRESS A ON A TREAT, THEN A DIRECTION."); cursor(8, y + 10); text("LINE UP THREE OR MORE OF A KIND."); }
+    else if (h == 1) { text("A FRIEND NEXT TO A MATCH EATS AND"); cursor(8, y + 10); text("GROWS: TINY, PLUMP, GLOWING."); }
+    else if (h == 2) { text("MATCHES SCRUB THE SOOT UNDER THEM."); cursor(8, y + 10); text("CLEAN EVERY SMUDGE TO LIGHT THE HOUSE."); }
+    else if (h == 3) { text("A GLOWING FRIEND THAT EATS AGAIN"); cursor(8, y + 10); text("FIRES ITS TRICK: PIP ZIGZAGS DOWN."); }
+    else if (h == 4) { text("A MATCH NEXT TO A KINDLING WARMS IT."); cursor(8, y + 10); text("WARM IT TWICE TO WAKE IT."); }
+    else if (h == 5) { text("FOUR IN A ROW MAKES A BELLOWS."); cursor(8, y + 10); text("A CROSS MAKES A POTBELLY."); }
+    else if (h == 6) { text("FIVE IN A ROW MAKES A SKY LANTERN."); cursor(8, y + 10); text("IT CLIMBS EACH MOVE AND LIFTS ITS KIND."); }
+    else if (h == 7) { text("SCRUB SOOT AND FIRE A TRICK"); cursor(8, y + 10); text("IN THE SAME HOUSE."); }
+    else if (h == 8) { text("KINDLINGS STAY WHERE THEY ARE."); cursor(8, y + 10); text("THE TREATS RISE PAST THEM."); }
+    else if (h == 9) { text("WAKE THE SLEEPER, THEN FEED IT"); cursor(8, y + 10); text("UNTIL IT GLOWS AND FIRES."); }
 }
 
 fn draw_card() {
