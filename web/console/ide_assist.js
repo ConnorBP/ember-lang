@@ -463,21 +463,22 @@
     ta.setAttribute('aria-autocomplete', 'list'); ta.setAttribute('aria-expanded', 'false'); ta.setAttribute('aria-controls', 'ide-pop-list');
 
     // ---- the symbol index: keyed on ext.version, rebuilt lazily (4.E.6; the wave-0 cost advice) ----
-    var ix = { idx: null, version: -1, structural: true, drift: 0 }, ixWanted = false, ixTimer = 0, prewarmed = false;
-    function rebuild(text) { ix.idx = EP.Sym.indexFor(text); ix.version = ext.version; ix.structural = false; ix.drift = 0; return ix.idx; }
+    var ix = { idx: null, version: -1, key: -1, structural: true, drift: 0 }, ixWanted = false, ixTimer = 0, prewarmed = false;
+    function rebuild(text) { ix.idx = EP.Sym.indexFor(text); ix.version = ext.version; ix.key = EP.Sym.cartKey(); ix.structural = false; ix.drift = 0; return ix.idx; }
     // allowStale: reuse the index of an older text while only identifier characters changed (at most 64 of them, and not
     // within that distance of a closing brace, where the stale body ranges would be off by the typed length)
     // allowStale === 'any' (signature help: only names and signatures are read) reuses whatever index exists; the idle rebuild catches up
     function getIndex(text, off, allowStale) {
       ixWanted = true;
-      if (ix.idx && ix.version === ext.version) return ix.idx;
+      var sameCart = ix.key === EP.Sym.cartKey();
+      if (ix.idx && ix.version === ext.version && sameCart) return ix.idx;
       if (ix.idx && allowStale === 'any') { kickIdle(); return ix.idx; }
-      if (ix.idx && allowStale && !ix.structural && ix.drift <= 64 && text.slice(off, off + ix.drift + 1).indexOf('}') < 0) return ix.idx;
+      if (ix.idx && allowStale && sameCart && !ix.structural && ix.drift <= 64 && text.slice(off, off + ix.drift + 1).indexOf('}') < 0) return ix.idx;
       return rebuild(text);
     }
     function idleRebuild() {
       ixTimer = 0;
-      if (ixWanted && ix.version !== ext.version) rebuild(ta.value);
+      if (ixWanted && (ix.version !== ext.version || ix.key !== EP.Sym.cartKey())) rebuild(ta.value);
     }
     function kickIdle() {
       if (!ixWanted) return;

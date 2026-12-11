@@ -148,10 +148,21 @@
     m.all = all; m.byName = byName; m.path = snap.active; m.others = others;
     return m;
   }
+  // a number that changes when the set of files or the text of a file other than the active one changes; callers that
+  // keep an index next to the editor's text version also compare it
+  var stamp = 0, stampSnap = null;
+  function cartKey() {
+    var snap = snapshot();
+    if (!sameFiles(stampSnap, snap)) { stampSnap = snap; stamp++; }
+    return stamp;
+  }
+  var ownTagged = false;
   function indexFor(text) {
     var snap = snapshot();
     if (memoIdx && memoText === text && sameFiles(memoSnap, snap)) return memoIdx;
-    if (!ownIdx || ownText !== text) { ownIdx = index(text); ownText = text; }
+    if (!ownIdx || ownText !== text) { ownIdx = index(text); ownText = text; ownTagged = false; }
+    if (!snap && ownTagged) { ownIdx.syms.forEach(function (s) { delete s.path; }); ownTagged = false; }   // back to one file
+    if (snap) ownTagged = true;
     memoIdx = snap ? mergeCart(ownIdx, snap) : ownIdx;
     memoText = text; memoSnap = snap;
     return memoIdx;
@@ -619,7 +630,7 @@
   }
 
   EP.Sym = {
-    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, otherNames: otherNames, namesOf: namesOf, bundleExtra: bundleExtra, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
+    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, cartKey: cartKey, otherNames: otherNames, namesOf: namesOf, bundleExtra: bundleExtra, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
     lineOf: lineOf, fnAt: fnAt, recvExpr: recvExpr, wordAt: wordAt, stripIndex: stripIndex, baseType: baseType,
     natives: natives, findLocal: findLocal
   };

@@ -1947,11 +1947,14 @@ text is the editor's), and `app.js` supplies it from the session. A cart of one 
 - **Music panel.** The tune list is the active file's tunes, then those of the other files with their file name. Open on one of those shows its
   tab first, so Update in code writes into the file the tune lives in. A new tune name must be free in every file, and "start it" never adds a
   second `@entry` or `@on_reload`: with a hook or a music call in another file it places the tune without them.
-- **Copy cart** (toolbar and the phone's More menu; only for two or more files) copies the bundle the compiler is sent, markers included, so it
+- **Copy cart** (toolbar and the phone's More menu; only for two or more files) copies the bundle the compiler is sent, markers included (a file no
+  import reaches is not in it), so it
   runs as one `.ember` and a later import splits it again (`CartBundle.split`). Copy still copies the file on screen. Find stays per file.
-- **Cost.** The index of four files with 4,000 lines in all, every file re-indexed: 3 to 5 ms median at a machine load of 8 to 17 (best of 25
-  runs about 2 ms), an edit of one file about 1 ms; `ide_cart_files_test.cjs` gates the best of 25 runs at 5 ms and prints the median and the
-  load. A bundle byte count is computed once per change of the other files.
+- **Cost.** The index of four files with 4,000 lines in all, every file re-indexed (the worst case; an edit re-indexes one file): the median was
+  3.2 to 8.3 ms and the best of 25 runs 2.1 to 3.2 ms, at a machine load of 8 to 17 shared with other jobs, so the 5 ms of the plan is met by the
+  best runs and not by the median under load; an edit of one file takes about 1 ms. `ide_cart_files_test.cjs` prints the minimum, median and
+  maximum with the load and, like every timing in `tools/check_console_web.sh`, does not gate on 5 ms (it guards only against 50 ms). The bundle
+  byte count is computed once per change of the other files.
 - **Checks.** `console/tests/ide_cart_files_test.cjs` (one section per tool, in `tools/check_console_web.sh`) and
   `tools/page_check/crossfile_check.mjs` (the real page on a three-file cart; pictures `f3_*.png`).
 - **Constraints for the sharing work (phase F4).** A shared link or an imported file is untrusted: its text reaches the DOM only through

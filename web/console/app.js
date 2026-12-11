@@ -2229,7 +2229,7 @@
     if (r.top > window.innerHeight - 120 || r.bottom < 120) $('apiPanel').scrollIntoView({ block: 'start' });
   }
   $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
-  // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
+  // after a jump: jumped to <name> (line <n>, or <file>:<n> in a cart of several files) - Back to <the same for where it started>   (ASCII, like every page file); Back is a status link
   function onNavigate(fromLine, toLine, label, fromPath, toPath) {
     const there = placeText(toPath, toLine);
     setStatus(['jumped to ' + (label ? label + ' (' + there + ')' : there) + ' - ',

@@ -35,7 +35,7 @@ look at every file: Go to lists the symbols of all files (the file name sits bes
 file a name is defined in and the status line's Back link returns to the file you came from, F12 or Ctrl/Cmd+click on an `import "util.ember";`
 line opens that file, completion, signature help, the hover card and the did-you-mean hint use names from every file, the Sprite tool keeps
 sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists the tunes of every file (Open shows the file the tune is in).
-**Copy** copies the file on screen; **Copy cart** (shown for two or more files) copies the whole cart as one source with import markers.
+**Copy** copies the file on screen; **Copy cart** (shown for two or more files) copies the whole cart as one source with import markers (a file that nothing imports is left out, as it is for the compiler).
 The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
 `music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
 

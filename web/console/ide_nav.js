@@ -280,10 +280,10 @@
 
     // the symbol index, keyed on the editor's text version (EP.Sym.indexFor memoises on the text, so the suggestion part
     // and this part share one build); the first idle runs the scanner once so the first picker open is not a cold call
-    var ix = { idx: null, v: -1 };
+    var ix = { idx: null, v: -1, k: -1 };
     function index() {
-      if (ix.idx && ix.v === ext.version) return ix.idx;
-      ix.idx = EP.Sym.indexFor(ta.value); ix.v = ext.version;
+      if (ix.idx && ix.v === ext.version && ix.k === EP.Sym.cartKey()) return ix.idx;
+      ix.idx = EP.Sym.indexFor(ta.value); ix.v = ext.version; ix.k = EP.Sym.cartKey();
       return ix.idx;
     }
     if (window.requestIdleCallback) window.requestIdleCallback(function () { try { EP.Sym.prewarm(); } catch (e) { /* ignore */ } }, { timeout: 4000 });

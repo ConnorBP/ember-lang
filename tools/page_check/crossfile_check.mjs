@@ -320,6 +320,27 @@ await sect('copy', async () => {
   await closeList();
 });
 
+await sect('phone', async () => {
+  await g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await restage({ 'main.ember': MAIN, 'util.ember': UTIL, 'art.ember': ART }, 'main.ember');
+  await clickSel('.ph-tab:nth-child(5)'); await sleep(450);
+  const geo = () => evj(`(function () { const b = document.getElementById('btnCopyCart'), m = document.querySelector('.ph-menu'), r = b.getBoundingClientRect(), mr = m.getBoundingClientRect(); return { display: getComputedStyle(b).display, inMenu: m.contains(b), w: r.width, h: r.height, inside: r.left >= mr.left - 1 && r.right <= mr.right + 1 && r.top >= mr.top - 1 && r.bottom <= mr.bottom + 1 }; })()`);
+  const three = await geo();
+  check(three.display !== 'none' && three.inMenu && three.inside && three.h >= 36, 'phone: Copy cart shows in the More menu for three files, inside it and a tap target ' + JSON.stringify(three));
+  await shot('f3_phone_more');
+  await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
+  await clickSel('#btnCopyCart'); await wait('window.__copied !== null', 2000);
+  check((await ev('window.__copied || ""')).indexOf('// --- begin import: util.ember ---') >= 0, 'phone: a tap on Copy cart copies the bundle');
+  await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0); await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+  await pickCart('hello'); await sleep(400);
+  await clickSel('.ph-tab:nth-child(5)'); await sleep(450);
+  const one = await geo();
+  check(one.display === 'none', 'phone: Copy cart is not displayed for a cart of one file ' + JSON.stringify(one));
+  await g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+});
+
 check(errs().length === 0, 'no console errors' + (errs().length ? ': ' + errs().slice(0, 3).join(' | ') : ''));
 console.log('checks: ' + checks + ', failures: ' + fails + ', load ' + load());
 g.close(); srv.close(); await stopShell();

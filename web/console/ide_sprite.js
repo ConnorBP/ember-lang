@@ -495,12 +495,18 @@
 
   // ---- 2.5 reachability, anchors, newBlock, insertPlan ------------------------------------------------------------------
   function hasAnn(sym, a) { return sym.anns && sym.anns.indexOf(a) >= 0; }
+  // the tokens a function's body offsets belong to: the active text, or the file the function was found in
+  function tokensOf(idx, f) {
+    if (!f.path || !idx.path || f.path === idx.path) return idx.toks;
+    for (var i = 0; i < idx.others.length; i++) if (idx.others[i].path === f.path) return idx.others[i].idx.toks;
+    return idx.toks;
+  }
+  // the names of the functions that @on_reload reaches, in every file of the cart
   function reachable(idx) {
-    var seen = new Set(), work = [], i = 0;
-    for (; i < idx.syms.length; i++) { var sy = idx.syms[i]; if (sy.kind === 'fn' && hasAnn(sy, '@on_reload')) { seen.add(sy.name); work.push(sy); } }
-    var toks = idx.toks;
+    var seen = new Set(), work = [], all = idx.all || idx.syms, i = 0;
+    for (; i < all.length; i++) { var sy = all[i]; if (sy.kind === 'fn' && hasAnn(sy, '@on_reload')) { seen.add(sy.name); work.push(sy); } }
     while (work.length) {
-      var f = work.pop();
+      var f = work.pop(), toks = tokensOf(idx, f);
       if (f.body[0] < 0) continue;
       for (var k = firstTokAt(toks, f.body[0]); k < toks.length && toks[k].s < f.body[1]; k++) {
         var t = toks[k];
@@ -570,7 +576,8 @@
     if (!specs.length) return { error: NO_SPOT };
 
     var reach = null, hasReload = false, litMemo = new Map(), col0 = null;
-    for (k = 0; k < idx.syms.length; k++) if (idx.syms[k].kind === 'fn' && hasAnn(idx.syms[k], '@on_reload')) { hasReload = true; break; }
+    var everySym = idx.all || idx.syms;
+    for (k = 0; k < everySym.length; k++) if (everySym[k].kind === 'fn' && hasAnn(everySym[k], '@on_reload')) { hasReload = true; break; }
     function allCol0() {                                   // every canonical block of the cart has its rows at column 0
       if (col0 === null) {
         var any = false, all = true, q = 0;
