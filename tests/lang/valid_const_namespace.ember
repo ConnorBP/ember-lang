@@ -1,0 +1,8 @@
+// expect: 63
+namespace ns {
+    const A: i64 = 5;
+    const B: i64 = ns::A + 1;
+    const C: i64 = A * 2;
+}
+const D: i64 = ns::A + ns::B + ns::C;
+fn main() -> i64 { return D * 3; }

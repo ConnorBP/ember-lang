@@ -1,0 +1,2 @@
+const LIB_BASE: i64 = 7;
+const LIB_DOUBLE: i64 = LIB_BASE * 2;

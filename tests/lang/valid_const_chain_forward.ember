@@ -1,0 +1,5 @@
+// expect: 9
+const C: i64 = B * 2 + 1;
+const B: i64 = A + 1;
+const A: i64 = 3;
+fn main() -> i64 { return C; }

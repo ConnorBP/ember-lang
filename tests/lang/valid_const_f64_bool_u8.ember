@@ -1,0 +1,14 @@
+// expect: 111
+const PI: f64 = 3.0;
+const TAU: f64 = PI * 2.0;
+const T: bool = true;
+const U: bool = T;
+const X8: u8 = 200;
+const Y8: u8 = X8 + 1;
+fn main() -> i64 {
+    let mut r: i64 = 0;
+    if (TAU == 6.0) { r += 1; }
+    if (U) { r += 10; }
+    if (Y8 == 201) { r += 100; }
+    return r;
+}

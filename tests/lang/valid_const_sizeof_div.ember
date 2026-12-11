@@ -1,0 +1,5 @@
+// expect: 21
+struct E { id: u64; h: f32; f: u32; }
+const SZ: u64 = sizeof(E);
+const H: i64 = 10 / 2;
+fn main() -> i64 { return (SZ as i64) + H; }

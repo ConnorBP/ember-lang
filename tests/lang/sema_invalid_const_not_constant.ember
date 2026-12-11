@@ -1,0 +1,4 @@
+// expect-error: is not a compile-time constant
+global g: i64 = 3;
+const B: i64 = g + 1;
+fn main() -> i64 { return B; }

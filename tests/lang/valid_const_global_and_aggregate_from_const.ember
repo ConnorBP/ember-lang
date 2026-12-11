@@ -1,0 +1,7 @@
+// expect: 73
+struct P { x: i64; y: i64; }
+const A: i64 = 3;
+global g: i64 = A + 1;
+global arr: i64[2] = [A, 9];
+global p: P = P { x: A, y: 4 };
+fn main() -> i64 { return g * 10 + arr[0] + p.x * 10 + (arr[1] - 9) + p.y - 4; }

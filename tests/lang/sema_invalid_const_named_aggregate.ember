@@ -1,0 +1,5 @@
+// expect-error: must be a struct or array literal
+const Z: i64[2] = [1, 2];
+struct Out { arr: i64[2]; }
+const O: Out = Out { arr: Z };
+fn main() -> i64 { return O.arr[0]; }

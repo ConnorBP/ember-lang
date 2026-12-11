@@ -1,0 +1,4 @@
+// expect-error: divides by zero
+const Z: i64 = 0;
+const B: i64 = 10 / Z;
+fn main() -> i64 { return B; }

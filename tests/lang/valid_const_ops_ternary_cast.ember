@@ -1,0 +1,16 @@
+// expect: 137
+struct E { id: u64; h: f32; f: u32; }
+const OFF: u64 = offsetof(E, f);
+const A: i64 = 7;
+const MOD: i64 = 10 % 4;
+const PICK: i64 = A > 5 ? 100 : 200;
+const NEG: i64 = -A;
+const NOT: i64 = ~0;
+const AS32: i32 = A as i32;
+const ASF: f64 = A as f64;
+fn main() -> i64 {
+    let mut r: i64 = PICK + (OFF as i64) + MOD + NEG + NOT + 1;
+    if (AS32 == 7) { r += 10; }
+    if (ASF == 7.0) { r += 20; }
+    return r;
+}
