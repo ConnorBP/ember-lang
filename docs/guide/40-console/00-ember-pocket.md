@@ -830,11 +830,12 @@ HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an is
 room (the HUD dims too, see Backlight in section 3).
 
 **Nights, work and events.** While Wick sleeps at night he dreams: the dream opens by itself if you are playing,
-or press A on Wick (or his bed) when it chimes; catch the falling stars and hop over the sleepy sheep for beads and
-XP. A happy Wick earns merit at work and rises through five ranks, each paying more per shift. A calendar of
+or press A on Wick (or his bed) when it chimes; four dreams take turns by a 12-night table (`DR_ORDER`), and the one just played is never offered the next night:
+catch the falling stars and hop over the sleepy sheep, count sheep over a fence, catch lit fireflies in a jar, or drop
+pillows on a pile, for beads and XP. Each game keeps its own best. A happy Wick earns merit at work and rises through five ranks, each paying more per shift. A calendar of
 events (a market day with cheaper furniture, a starfall night, a firefly visit and rain) comes round every few
 days, and the pause menu shows the next one. Tuning names for remixers: `DREAM_ON` (0 turns the dream off),
-`DREAM_TICKS` (the round length), `RANK_PTS` (merit needed for each rank) and `MARKET_PCT` (the market price in
+`DREAM_TICKS` (the stars round), `DREAM_GAME_TICKS` (the other rounds), `RANK_PTS` (merit needed for each rank) and `MARKET_PCT` (the market price in
 percent; keep it above `SELL_PCT`).
 
 | Want to change | Where |
