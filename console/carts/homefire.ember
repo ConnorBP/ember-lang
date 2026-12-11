@@ -145,8 +145,9 @@ const LEVEL_XP: i64[8] = [0, 80, 220, 450, 800, 1300, 1900, 2700];
 const HOUSE_N: i64[4] = [5, 6, 7, 8];
 const HOUSE_PRICE: i64[4] = [0, 250, 600, 1200];
 const HOUSE_LEVEL: i64[4] = [1, 2, 4, 6];
-const HOUSE_CAP: i64[4] = [8, 12, 16, 20];
-const WALL_CAP: i64[4] = [2, 3, 4, 6];
+// Items allowed per room size: at most 24 floor items and 12 wall items are kept (floor_cap, wall_cap).
+const HOUSE_CAP: i64[4] = [10, 15, 20, 24];
+const WALL_CAP: i64[4] = [3, 5, 7, 9];
 // Styles: floor FLAGSTONE, OAK PLANK, SLATE CHECK, HEARTH TILE; wall PLASTER, TIMBER, LIMEWASH, EMBERGLOW.
 const FLOOR_PRICE: i64[4] = [0, 80, 200, 400];
 const FLOOR_LEVEL: i64[4] = [1, 2, 4, 6];
@@ -291,8 +292,8 @@ global ob_x: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 global ob_y: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global ob_r: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global wall_n: i64 = 0;
-global wall_k: i64[6] = [0, 0, 0, 0, 0, 0];
-global wall_s: i64[6] = [0, 0, 0, 0, 0, 0];
+global wall_k: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global wall_s: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global need: i64[5] = [8000, 8000, 7000, 9000, 1000];
 global g_coal: i64 = 0;
 global w_tx: i64 = 2;
@@ -1726,7 +1727,7 @@ fn rebuild() {
       }
     }
   }
-  let wc: i64 = clamp_i64(wall_n, 0, 6);
+  let wc: i64 = clamp_i64(wall_n, 0, 12);
   for (let mut i: i64 = 0; i < 8; i += 1) { sg_l[i] = 0; sg_r[i] = 0; }
   for (let mut i: i64 = 0; i < wc; i += 1) {
     let k: i64 = wall_k[i];
@@ -1797,7 +1798,7 @@ fn layout_sum() -> i64 {
   for (let mut i: i64 = 0; i < 24; i += 1) {
     s = (s * 31 + ob_k[i] * 7 + ob_x[i] * 3 + ob_y[i] * 5 + ob_r[i]) & 2147483647;
   }
-  for (let mut i: i64 = 0; i < 6; i += 1) { s = (s * 31 + wall_k[i] * 11 + wall_s[i]) & 2147483647; }
+  for (let mut i: i64 = 0; i < 12; i += 1) { s = (s * 31 + wall_k[i] * 11 + wall_s[i]) & 2147483647; }
   return s;
 }
 
@@ -3444,15 +3445,18 @@ fn nearest_wall_seg() -> i64 {
 
 fn refuse(id: i64, v: i64) { ts_n = 0; toast(id, FLAME, v); ts_ref = 1; snd_buzz(); }
 
+fn floor_cap() -> i64 { return min_i64(HOUSE_CAP[g_house], 24); }
+fn wall_cap() -> i64 { return min_i64(WALL_CAP[g_house], 12); }
+
 fn buy_card() {
   let k: i64 = card_kind(cat_tab, cat_sel);
   if (k < 0) { return; }
   let price: i64 = buy_price(k);
   if (g_level < kind_level(k)) { refuse(30, kind_level(k)); return; }
   if (g_beads < price) { refuse(11, 0); return; }
-  if (k >= 100) { if (wall_n >= WALL_CAP[g_house]) { refuse(29, 0); return; } }
+  if (k >= 100) { if (wall_n >= wall_cap()) { refuse(29, 0); return; } }
   else {
-    if (ob_n >= HOUSE_CAP[g_house]) { refuse(28, 0); return; }
+    if (ob_n >= floor_cap()) { refuse(28, 0); return; }
     if (k == 9 && kind_placed(9)) { refuse(27, 0); return; }
   }
   g_beads -= price;
@@ -3952,7 +3956,7 @@ fn pack_words(w: i64[]) {
   w[5] = need[0] / 10 + (need[1] / 10) * 1024 + (need[2] / 10) * 1048576;
   w[6] = need[3] / 10 + (need[4] / 10) * 1024;
   w[7] = g_garden & 16383;
-  for (let mut i: i64 = 0; i < wall_n; i += 1) { w[8 + i] = wall_k[i] + wall_s[i] * 16; }
+  for (let mut i: i64 = 0; i < wall_n; i += 1) { w[8 + i % 6] += (wall_k[i] + wall_s[i] * 16) << (9 * (i / 6)); }
   for (let mut i: i64 = 0; i < ob_n; i += 1) {
     w[14 + i] = (ob_k[i] + 1) + ob_x[i] * 64 + ob_y[i] * 1024 + (ob_r[i] != 0 ? 16384 : 0);
   }
@@ -4060,10 +4064,10 @@ fn load_game() -> bool {
 // Floor and wall items from the decoded words; scratch occupancy lives in occ/occf (rebuild() redoes them).
 fn load_items(w: i64[]) {
   let n: i64 = clamp_i64(HOUSE_N[clamp_i64(g_house, 0, 3)], 1, 8);
-  let cap: i64 = HOUSE_CAP[g_house];
+  let cap: i64 = floor_cap();
   for (let mut c: i64 = 0; c < CELLS; c += 1) { occ[c] = 0; occf[c] = 0; }
   for (let mut i: i64 = 0; i < 24; i += 1) { ob_k[i] = 0; ob_x[i] = 0; ob_y[i] = 0; ob_r[i] = 0; }
-  for (let mut i: i64 = 0; i < 6; i += 1) { wall_k[i] = 0; wall_s[i] = 0; }
+  for (let mut i: i64 = 0; i < 12; i += 1) { wall_k[i] = 0; wall_s[i] = 0; }
   ob_n = 0;
   wall_n = 0;
   for (let mut i: i64 = 0; i < 24; i += 1) {
@@ -4071,15 +4075,15 @@ fn load_items(w: i64[]) {
     let k: i64 = (v & 63) - 1;
     if (k >= 0 && k < 32 && K_SPR[k] != 0 && ob_n < cap) { try_floor_item(k, (v >> 6) & 15, (v >> 10) & 15, (v >> 14) & 1, n); }
   }
-  for (let mut i: i64 = 0; i < 6; i += 1) {
-    let v: i64 = w[8 + i];
+  for (let mut i: i64 = 0; i < 12; i += 1) {
+    let v: i64 = (w[8 + i % 6] >> (9 * (i / 6))) & 511;
     let k: i64 = v & 15;
     let s: i64 = (v >> 4) & 31;
     let ok: bool = (s < n) || (s >= 16 && s - 16 < n);
     let door: bool = s == 16 + n - 2;
     let mut dup: bool = false;
     for (let mut j: i64 = 0; j < wall_n; j += 1) { if (wall_s[j] == s) { dup = true; } }
-    if (k >= 1 && k <= 3 && ok && !door && !dup && wall_n < WALL_CAP[g_house]) {
+    if (k >= 1 && k <= 3 && ok && !door && !dup && wall_n < wall_cap()) {
       wall_k[wall_n] = k; wall_s[wall_n] = s; wall_n += 1;
     }
   }
@@ -4191,7 +4195,7 @@ fn draw_design_topbar() {
   color(AMBER); cursor(2, 2); text("DESIGN");
   let cnt: i64 = ob_n + ((holding_floor() && d_hi < 0) ? 1 : 0);
   color(FOG); cursor(32, 2); text("ITEMS ");
-  color(FROST); num(cnt); text("/"); num(HOUSE_CAP[g_house]);
+  color(FROST); num(cnt); text("/"); num(floor_cap());
   spr(S_I_COZY, 80, 2, 0);
   let gain: i64 = held_gain();
   color(FROST); cursor(87, 2); num(cozy_pct(g_cozy_pts));
@@ -5237,7 +5241,7 @@ fn draw_help() {
 // ---- a new home (the 2.8 new-game state) ----
 fn starter_layout() {
   for (let mut i: i64 = 0; i < 24; i += 1) { ob_k[i] = 0; ob_x[i] = 0; ob_y[i] = 0; ob_r[i] = 0; }
-  for (let mut i: i64 = 0; i < 6; i += 1) { wall_k[i] = 0; wall_s[i] = 0; }
+  for (let mut i: i64 = 0; i < 12; i += 1) { wall_k[i] = 0; wall_s[i] = 0; }
   ob_n = 3;
   ob_k[0] = 1; ob_x[0] = 0; ob_y[0] = 0;
   ob_k[1] = 2; ob_x[1] = 1; ob_y[1] = 0;

@@ -95,8 +95,8 @@ function decodeSave(w) {
     need: [(W(5) & 1023) * 10, ((W(5) >> 10) & 1023) * 10, ((W(5) >> 20) & 1023) * 10, (W(6) & 1023) * 10, ((W(6) >> 10) & 1023) * 10],
     obN: 0, obK: [], obX: [], obY: [], obR: [], wallN: 0, wallK: [], wallS: [],
   };
-  for (let i = 0; i < 6; i++) {
-    const s = W(8 + i);
+  for (let i = 0; i < 12; i++) {   // item i sits in slot 8 + i % 6, bits 9 * (i / 6) and up (two 9-bit halves)
+    const s = (W(8 + (i % 6)) >> (9 * Math.floor(i / 6))) & 511;
     if ((s & 15) === 0) continue;
     v.wallK.push(s & 15); v.wallS.push((s >> 4) & 31); v.wallN++;
   }

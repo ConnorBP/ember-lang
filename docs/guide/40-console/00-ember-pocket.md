@@ -888,7 +888,7 @@ is not noticed: it just restarts the five needs at their new-game values.
 | 4 | house size, floor and wall style, coal, pantry berries |
 | 5, 6 | the five needs (stored divided by 10) |
 | 7 | the garden |
-| 8..13 | wall items |
+| 8..13 | wall items, two per slot (bits 0-8 and bits 9-17) |
 | 14..37 | floor items |
 | 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night and best, 41 an XP check, 42..46 zero, 47 their checksum |
 | 48..62 | free for you |
@@ -896,8 +896,8 @@ is not noticed: it just restarts the five needs at their new-game values.
 
 On load the cart checks the magic and version in slot 0 and the checksum in slot 63; if either differs it
 starts a new home (and, unless slot 0 is empty, logs `save: not readable, starting a new home`). Bump
-`HF_VERSION` when you change what slots 1..37 mean (a new field, a wider bit range): old saves are then
-ignored rather than misread. A new furniture kind does not need a bump, because items are saved by kind id.
+`HF_VERSION` when an older build would misread the words (a field that changes meaning, a wider bit range that older builds read as part of another field): old saves are then
+ignored rather than misread. A new furniture kind does not need a bump, because items are saved by kind id. A field added in bits that older builds write as 0 and mask on read, like the second wall item in each of slots 8..13, needs no bump either: old saves load as they are, and an older build drops only what it cannot hold.
 
 **Saving.** HOMEFIRE saves by itself every game hour (12 seconds at normal speed), when Wick goes to bed, after you
 place or move an item, after a sale, a style change or a house extension, when you leave DESIGN mode, when a work

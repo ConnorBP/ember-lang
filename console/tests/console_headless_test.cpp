@@ -198,7 +198,7 @@ struct SaveView {
     int64_t day, hour, goals, tut, beads, xp, house, floor_style, wall_style, coal, berries;
     int64_t need[5];                       // restored values (the stored value x 10)
     int64_t ob_n, ob_k[24], ob_x[24], ob_y[24], ob_r[24];
-    int64_t wall_n, wall_k[6], wall_s[6];
+    int64_t wall_n, wall_k[12], wall_s[12];
 };
 // 2.9 decode of the raw words, without the load-time validation (no item is dropped); items in array order, no gaps.
 static SaveView decode_save(const std::vector<int64_t>& w) {
@@ -211,8 +211,8 @@ static SaveView decode_save(const std::vector<int64_t>& w) {
     v.coal = (W(4) >> 6) & 1; v.berries = (W(4) >> 7) & 7;
     v.need[0] = (W(5) & 1023) * 10; v.need[1] = ((W(5) >> 10) & 1023) * 10; v.need[2] = ((W(5) >> 20) & 1023) * 10;
     v.need[3] = (W(6) & 1023) * 10; v.need[4] = ((W(6) >> 10) & 1023) * 10;
-    for (size_t i = 0; i < 6; ++i) {
-        const int64_t s = W(8 + i);
+    for (size_t i = 0; i < 12; ++i) {   // item i sits in slot 8 + i % 6, bits 9 * (i / 6) and up (two 9-bit halves)
+        const int64_t s = (W(8 + i % 6) >> (9 * (i / 6))) & 511;
         if ((s & 15) == 0) continue;
         v.wall_k[v.wall_n] = s & 15; v.wall_s[v.wall_n] = (s >> 4) & 31; ++v.wall_n;
     }
@@ -1911,7 +1911,7 @@ static void sec_home(const std::string& src, HomeRun* out) {
         for (int i = 0; i < 24; ++i)
             arrays = arrays && ga("ob_k", i) == (i < v.ob_n ? v.ob_k[i] : 0) && ga("ob_x", i) == (i < v.ob_n ? v.ob_x[i] : 0) &&
                      ga("ob_y", i) == (i < v.ob_n ? v.ob_y[i] : 0) && ga("ob_r", i) == (i < v.ob_n ? v.ob_r[i] : 0);
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 12; ++i)
             arrays = arrays && ga("wall_k", i) == (i < v.wall_n ? v.wall_k[i] : 0) && ga("wall_s", i) == (i < v.wall_n ? v.wall_s[i] : 0);
         hcheck(arrays, "restore: every ob_k/ob_x/ob_y/ob_r and wall_k/wall_s entry equals decode_save(words)");
         // CONTINUE: 30 ticks with A at tick 10
@@ -2164,7 +2164,7 @@ static void sec_furniture(const std::string& src) {
     static const char* const names[] = {"homefire_v1_day2_localhost.txt", "homefire_v1_day4.txt", "homefire_v1_day4_badext.txt",
         "homefire_ext_day4.txt", "homefire_ext_day4_otherhome.txt", "homefire_ext_day4_morexp.txt", "homefire_ext_day4_clamp.txt",
         "homefire_v1_day6.txt", "homefire_v1_day7_h22.txt", "homefire_ext_day6_h8.txt", "homefire_v1_day9_h15.txt",
-        "homefire_v1_day5_h10.txt", "homefire_v1_day4_h9.txt", "homefire_v1_day4_cot.txt"};
+        "homefire_v1_day5_h10.txt", "homefire_v1_day4_h9.txt", "homefire_v1_day4_cot.txt", "homefire_w4_full.txt"};
     for (const char* nm : names) {
         const std::vector<int64_t> w = fixture_words(nm);
         const bool ok = w.size() == 64 && checksum(w) == w[63];
@@ -2443,6 +2443,245 @@ static int64_t ext_sum31(const std::vector<int64_t>& w) {   // slot 47: the chec
     int64_t c = 0;
     for (size_t i = 38; i < 47; ++i) c = (c * 31 + w[i]) & 0x7fffffff;
     return c;
+}
+
+// ------------------------------------------------------------------ HOMEFIRE wave 4: furniture (plan_HOMEFIRE_WAVE4 2, 7.2)
+static const char* const kOldFixtures[] = {"homefire_v1_day2_localhost.txt", "homefire_v1_day4.txt", "homefire_v1_day4_badext.txt",
+    "homefire_ext_day4.txt", "homefire_ext_day4_otherhome.txt", "homefire_ext_day4_morexp.txt", "homefire_ext_day4_clamp.txt",
+    "homefire_v1_day6.txt", "homefire_v1_day7_h22.txt", "homefire_ext_day6_h8.txt", "homefire_v1_day9_h15.txt",
+    "homefire_v1_day5_h10.txt", "homefire_v1_day4_h9.txt", "homefire_v1_day4_cot.txt"};
+
+// What a freshly loaded cart holds of the house: the counts, every item and the block values, as one string.
+static std::string house_state(int walls) {
+    std::string r;
+    for (const char* g : {"g_has_save", "g_house", "ob_n", "wall_n", "g_beads", "g_xp", "g_rank", "g_merit", "dr_best", "dr_last"}) r += num(gi(g)) + " ";
+    for (int i = 0; i < 24; ++i) r += num(ga("ob_k", i)) + "," + num(ga("ob_x", i)) + "," + num(ga("ob_y", i)) + "," + num(ga("ob_r", i)) + " ";
+    for (int i = 0; i < walls; ++i) r += num(ga("wall_k", i)) + "," + num(ga("wall_s", i)) + " ";
+    return r;
+}
+
+// Loads `w` into `cart`, records the loaded house, then CONTINUE and a DESIGN round trip (a save). Returns false on a trap.
+static bool design_round_trip(const std::string& cart, int walls, const std::vector<int64_t>& w, const std::string& tag, std::string* loaded, std::vector<int64_t>* saved) {
+    if (!furn_boot(cart, w, tag)) return false;
+    *loaded = house_state(walls);
+    const std::vector<int> m = mask_script("30:64,31:0,60:128,61:0,90:128,91:0", 120);
+    const bool ok = fx_ticks(m, 1, 120, tag, nullptr);
+    *saved = save_words();
+    return ok;
+}
+
+// A tap: the button for one tick, then a release tick.
+struct Driver {
+    int t = 0;
+    bool ok = true;
+    std::string tag;
+    void tap(int mask) {
+        for (int m : {mask, 0}) { if (ok) ok = home_tick(++t, m, tag); }
+    }
+    void idle(int n) { for (int i = 0; i < n; ++i) { if (ok) ok = home_tick(++t, 0, tag); } }
+    int64_t toast0() { return ga("ts_id", 0); }
+};
+
+// B opens the catalogue, then the d-pad walks to card `sel` of tab `tab`.
+static void open_card(Driver& d, int tab, int sel) {
+    d.tap(32);
+    for (int i = 0; i < 60 && d.ok; ++i) {
+        const int64_t t = gi("cat_tab"), c = gi("cat_sel");
+        if (t != tab) { d.tap(1); continue; }
+        if (c == sel) break;
+        if (c / 3 > sel / 3) d.tap(4);
+        else if (c / 3 < sel / 3) d.tap(8);
+        else d.tap(c < sel ? 2 : 1);
+    }
+}
+
+// Buys the first card of the floor tab (the STOOL) and places it on the first tile the room accepts.
+static bool buy_and_place_stool(Driver& d, bool* refused28) {
+    const int64_t n0 = gi("ob_n");
+    open_card(d, 0, 0);              // card 0 of the floor tab is the STOOL
+    d.tap(16);                       // A: buy
+    if (gi("g_hold_k") != 3) { *refused28 = d.toast0() == 28; d.tap(32); return false; }
+    int dir = 2;
+    for (int i = 0; i < 90 && d.ok && gi("ob_n") == n0; ++i) {
+        d.tap(16);
+        if (gi("ob_n") != n0) break;
+        const int64_t x = gi("g_cx");
+        if (dir == 2 && x < gi("g_n") - 1) d.tap(2);
+        else if (dir == 1 && x > 0) d.tap(1);
+        else { d.tap(8); dir = dir == 2 ? 1 : 2; }
+    }
+    return d.ok && gi("ob_n") == n0 + 1;
+}
+
+// Buys the wall card at `sel` of the wall tab (tab 5: WINDOW, CLOCK, PAINTING) and walks the wall segments until A places it.
+static bool buy_and_place_wall(Driver& d, int sel, bool* refused29) {
+    const int64_t w0 = gi("wall_n");
+    open_card(d, 5, sel);
+    d.tap(16);
+    if (gi("g_hold_k") < 100) { *refused29 = d.toast0() == 29; d.tap(32); return false; }
+    const int64_t n = gi("g_n");
+    bool leftward = false;   // the right wall is walked to its end, then back toward the left wall
+    for (int i = 0; i < 90 && d.ok && gi("wall_n") == w0; ++i) {
+        d.tap(16);
+        if (gi("wall_n") != w0) break;
+        const int64_t s = gi("d_wall");
+        if (s >= 16) {
+            if (s == 16 + n - 1) leftward = true;
+            d.tap(leftward ? 1 : 2);
+        } else {
+            d.tap(s < n - 1 ? 8 : 4);
+        }
+    }
+    return d.ok && gi("wall_n") == w0 + 1;
+}
+
+static void sec_wave4_furniture(const std::string& src, int64_t* cost_avg, int64_t* cost_peak) {
+    section(38, "HOMEFIRE wave 4: furniture and saves in both directions");
+    const std::string wave3 = fixture("homefire_wave3.ember");
+    const std::string wave2 = fixture("homefire_wave2.ember");
+
+    // (a) every older save: the new cart loads the same house, rank, best and last as the wave 3 cart, and a DESIGN round trip writes slots 0..47 alike.
+    for (const char* nm : kOldFixtures) {
+        const std::vector<int64_t> w = fixture_words(nm);
+        const std::string tag = std::string("old save ") + nm;
+        std::string ln, lo;
+        std::vector<int64_t> sn, so;
+        const bool a = design_round_trip(src, 6, w, tag + " (wave 4)", &ln, &sn);
+        const bool b = design_round_trip(wave3, 6, w, tag + " (wave 3)", &lo, &so);
+        hcheck(a && b && ln == lo && ln.rfind("1 ", 0) == 0, tag + ": loads the same house, beads, XP, rank, merit, best and last as the wave 3 cart");
+        bool same = a && b;
+        for (size_t i = 0; i < 48 && same; ++i) same = sn[i] == so[i];
+        hcheck(same, tag + ": a DESIGN round trip writes slots 0..47 as the wave 3 cart does");
+        hcheck(a && sn[63] == checksum(sn), tag + ": slot 63 equals the checksum of slots 0..37");
+    }
+
+    // (c) 24 floor items and 9 walls: loaded whole, and a round trip leaves slots 8..47 as they were.
+    const std::vector<int64_t> full = fixture_words("homefire_w4_full.txt");
+    hcheck(full.size() == 64 && checksum(full) == full[63], "w4_full: 64 words and slot 63 == checksum of slots 0..37");
+    if (full.size() == 64) {
+        const SaveView v = decode_save(full);
+        hcheck(v.valid && v.ob_n == 24 && v.wall_n == 9, "w4_full: decode_save reads 24 floor items and 9 walls: got " + num(v.ob_n) + " " + num(v.wall_n));
+        std::string l;
+        std::vector<int64_t> s;
+        const bool ok = design_round_trip(src, 12, full, "w4_full", &l, &s);
+        hcheck(ok && gi("ob_n") == 24 && gi("wall_n") == 9, "w4_full: loads with ob_n 24 and wall_n 9: got " + num(gi("ob_n")) + " " + num(gi("wall_n")));
+        bool same = ok;
+        for (size_t i = 8; i < 48 && same; ++i) same = s[i] == full[i];
+        hcheck(same, "w4_full: after a DESIGN round trip slots 8..47 are unchanged");
+        const SaveView back = decode_save(s);
+        hcheck(ok && back.ob_n == 24 && back.wall_n == 9 && back.valid, "w4_full: the saved words decode to 24 floor items and 9 walls");
+
+        // (d) the new save in older carts: both load it and keep what they can hold; their next save drops the rest (the rollback loss).
+        const std::pair<const char*, const std::string*> olds[] = {{"wave 3", &wave3}, {"wave 2", &wave2}};
+        for (const auto& o : olds) {
+            const std::string tag = std::string("w4_full in the ") + o.first + " cart";
+            std::string l2;
+            std::vector<int64_t> s2;
+            const bool ok2 = design_round_trip(*o.second, 6, full, tag, &l2, &s2);
+            hcheck(ok2 && gi("g_has_save") == 1 && gi("ob_n") == 20 && gi("wall_n") == 6, tag + ": loads with ob_n 20 and wall_n 6: got " + num(gi("g_has_save")) + " " + num(gi("ob_n")) + " " + num(gi("wall_n")));
+            hcheck(ok2 && s2[8] == 17 && s2[9] == 66 && s2[10] == 99 && s2[34] == 0 && s2[35] == 0 && s2[36] == 0 && s2[37] == 0,
+                   tag + ": its next save drops the upper wall halves and the last four floor items (slots 8..10 = 17 66 99, 34..37 = 0): got " + words_str(s2, 8, 11) + " / " + words_str(s2, 34, 38));
+        }
+    }
+
+    // (e) placing past the old caps, from the 20-item 8x8 house with 6 walls (day 9).
+    const std::vector<int64_t> d9 = fixture_words("homefire_v1_day9_h15.txt");
+    if (d9.size() == 64 && furn_boot(src, d9, "place past the caps")) {
+        Driver d;
+        d.tag = "place past the caps";
+        d.tap(64);
+        d.idle(30);
+        d.tap(128);
+        d.idle(5);
+        bool refused28 = false, refused29 = false;
+        bool stools = true;
+        for (int i = 0; i < 4; ++i) stools = stools && buy_and_place_stool(d, &refused28);
+        hcheck(d.ok && stools && gi("ob_n") == 24, "place: four STOOLs go down on free tiles of the 8x8 room (ob_n 24): got " + num(gi("ob_n")));
+        std::vector<int64_t> s = save_words();
+        hcheck(d.ok && (s[34] != 0 || s[35] != 0 || s[36] != 0 || s[37] != 0), "place: slots 34..37 now hold floor items: got " + words_str(s, 34, 38));
+        const int64_t beads = gi("g_beads");
+        const bool fifth = buy_and_place_stool(d, &refused28);
+        hcheck(d.ok && !fifth && refused28 && gi("ob_n") == 24 && gi("g_beads") == beads, "place: a 25th floor item is refused with toast 28 and no beads are taken: got toast " + num(d.toast0()));
+        bool walls = true;
+        for (int i = 0; i < 3; ++i) walls = walls && buy_and_place_wall(d, i, &refused29);
+        hcheck(d.ok && walls && gi("wall_n") == 9, "place: a WINDOW, a CLOCK and a PAINTING go on free segments (wall_n 9): got " + num(gi("wall_n")));
+        s = save_words();
+        hcheck(d.ok && ((s[8] >> 9) != 0 || (s[9] >> 9) != 0 || (s[10] >> 9) != 0), "place: bits 9-17 of slots 8..10 now hold the upper wall items: got " + words_str(s, 8, 11));
+        const bool tenth = buy_and_place_wall(d, 0, &refused29);
+        hcheck(d.ok && !tenth && refused29 && gi("wall_n") == 9, "place: a 10th wall item is refused with toast 29: got toast " + num(d.toast0()));
+        const std::string before = house_state(12);
+        const std::vector<int64_t> saved = save_words();
+        hcheck(furn_boot(src, saved, "place reload") && house_state(12) == before && gi("ob_n") == 24 && gi("wall_n") == 9,
+               "place: a cold reload of the new save brings back 24 floor items and 9 walls: got " + num(gi("ob_n")) + " " + num(gi("wall_n")));
+    }
+
+    // The user's own 5x5 room (7 floor items, 2 walls): the caps there are 10 and 3. 2,000 beads, so the caps are what refuses.
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    if (cot.size() == 64) {
+        std::vector<int64_t> rich = cot;
+        rich[2] = 2000;
+        rich = with_checksum(rich);
+        if (furn_boot(src, rich, "5x5 caps")) {
+            Driver d;
+            d.tag = "5x5 caps";
+            d.tap(64);
+            d.idle(30);
+            d.tap(128);
+            d.idle(5);
+            bool r28 = false, r29 = false;
+            for (int i = 0; i < 3; ++i) buy_and_place_stool(d, &r28);
+            hcheck(d.ok && gi("g_house") == 0 && gi("ob_n") == 10, "5x5: three more floor items fit under the new cap of 10 (ob_n 10): got " + num(gi("ob_n")));
+            const bool more = buy_and_place_stool(d, &r28);
+            hcheck(d.ok && !more && r28 && gi("ob_n") == 10, "5x5: the 11th floor item is refused (toast 28)");
+            buy_and_place_wall(d, 0, &r29);
+            hcheck(d.ok && gi("wall_n") == 3, "5x5: a third wall item fits under the new cap of 3: got " + num(gi("wall_n")));
+            const bool wmore = buy_and_place_wall(d, 1, &r29);
+            hcheck(d.ok && !wmore && r29 && gi("wall_n") == 3, "5x5: a fourth wall item is refused (toast 29)");
+        }
+    }
+
+    // (f) the guard: a creator who sets the caps past the arrays still gets refused at 24 floor items and 12 wall items, with no trap.
+    if (full.size() == 64) {
+        std::string patched = src;
+        const std::string cap1 = "const HOUSE_CAP: i64[4] = [10, 15, 20, 24];";
+        const std::string cap2 = "const WALL_CAP: i64[4] = [3, 5, 7, 9];";
+        const size_t p1 = patched.find(cap1), p2 = patched.find(cap2);
+        hcheck(p1 != std::string::npos && p2 != std::string::npos, "guard: the caps lines are present");
+        if (p1 != std::string::npos && p2 != std::string::npos) {
+            patched.replace(p2, cap2.size(), "const WALL_CAP: i64[4] = [3, 5, 7, 20];");
+            patched.replace(p1, cap1.size(), "const HOUSE_CAP: i64[4] = [10, 15, 20, 40];");
+            if (furn_boot(patched, full, "guard")) {
+                Driver d;
+                d.tag = "guard";
+                d.tap(64);
+                d.idle(30);
+                d.tap(128);
+                d.idle(5);
+                bool r28 = false, r29 = false;
+                const bool floor25 = buy_and_place_stool(d, &r28);
+                hcheck(d.ok && !floor25 && r28 && gi("ob_n") == 24, "guard: with HOUSE_CAP 40 the 25th floor item is still refused (toast 28), no trap");
+                bool w = true;
+                for (int i = 0; i < 3; ++i) w = w && buy_and_place_wall(d, i, &r29);
+                const int64_t want = gi("wall_n");
+                hcheck(d.ok && w && want == 12, "guard: with WALL_CAP 20 three more walls reach 12: got " + num(want));
+                const bool wall13 = buy_and_place_wall(d, 0, &r29);
+                hcheck(d.ok && !wall13 && r29 && gi("wall_n") == 12, "guard: the 13th wall item is refused (toast 29), no trap");
+            }
+        }
+    }
+
+    // (g) cost (information): idle DESIGN on the full house.
+    if (full.size() == 64 && furn_boot(src, full, "cost")) {
+        const std::vector<int> m = mask_script("30:64,31:0,60:128,61:0", 560);
+        int64_t sum = 0, peak = 0, n = 0;
+        const bool ok = fx_ticks(m, 1, 560, "cost", [&](int t) {
+            if (t >= 61) { const int64_t u = ec_stat(1); sum += u; peak = std::max(peak, u); ++n; }
+        });
+        *cost_avg = n ? sum / n : 0;
+        *cost_peak = peak;
+        std::printf("information: full 8x8 house at its cap, idle DESIGN: %lld units per tick on average, peak %lld\n", (long long)*cost_avg, (long long)peak);
+        hcheck(ok && peak <= 250000, "cost: the peak of 500 idle DESIGN ticks on the full house is at most 250,000 units: got " + num(peak));
+    }
 }
 
 static void sec_wave3(const std::string& src) {
@@ -2777,7 +3016,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 189 && ec_stat(8) == 35 && ec_stat(9) == 0, "swap: kept 189, added 35 (34 and the music phase), reset 0: got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 187 && ec_stat(8) == 35 && ec_stat(9) == 2, "swap: kept 187, added 35 (34 and the music phase), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
@@ -3775,6 +4014,8 @@ int main(int argc, char** argv) {
     sec_home_report(home);
     sec_furniture(live_home);
     sec_wave3(live_home);
+    int64_t full_avg = 0, full_peak = 0;
+    sec_wave4_furniture(live_home, &full_avg, &full_peak);
     sec_light(live_ember, live_hello, live_home, dg, home);
     sec_music(live_ember, live_home);
     sec_compiled_size(live_ember);

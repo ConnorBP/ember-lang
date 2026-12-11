@@ -406,8 +406,8 @@ count are 0.
 | `g_house` | `i64` | 0..3 = room 5x5, 6x6, 7x7, 8x8 |
 | `ob_n` | `i64` | floor items placed, 0..24 |
 | `ob_k`, `ob_x`, `ob_y`, `ob_r` | `i64[24]` | kind id (2.10), anchor x, anchor y, turned (0/1) of item i |
-| `wall_n` | `i64` | wall items placed, 0..6 |
-| `wall_k`, `wall_s` | `i64[6]` | wall kind (1..3) and segment code (2.9) of wall item i |
+| `wall_n` | `i64` | wall items placed, 0..12 |
+| `wall_k`, `wall_s` | `i64[12]` | wall kind (1..3) and segment code (2.9) of wall item i |
 | `need` | `i64[5]` | 0..10000 each: FUEL, REST, JOY, TIDY, COZY |
 | `g_coal` | `i64` | 1 while Wick is a coal, else 0 |
 | `w_tx`, `w_ty` | `i64` | Wick's tile |
@@ -520,7 +520,7 @@ Every slot holds a non-negative value below 2^31. Fields never cross slots. `HF_
 | 5 | FUEL / 10 (bits 0-9); REST / 10 (bits 10-19); JOY / 10 (bits 20-29) |
 | 6 | TIDY / 10 (bits 0-9); COZY / 10 (bits 10-19) |
 | 7 | garden: stage (bits 0-3: 0 empty, 1..12 growing, 13 ripe, 14 wilted); watered hours left (bits 4-7, 0..12); half-step (bit 8); dry hours (bits 9-13, 0..24) |
-| 8..13 | wall item i = slot - 8: kind (bits 0-3; 0 = empty) and segment code (bits 4-8): left wall segment y is code y (0..7), right wall segment x is code 16 + x (16..23) |
+| 8..13 | two wall items per slot: item i (0..11) is in slot 8 + i % 6, bits 9 * (i / 6) to 9 * (i / 6) + 8. Each item is its kind (bits 0-3; 0 = empty) and segment code (bits 4-8): left wall segment y is code y (0..7), right wall segment x is code 16 + x (16..23). Items 0..5 sit in bits 0-8 as in earlier versions; items 6..11 (wave 4) sit in bits 9-17. The largest word is 262,143. Every earlier writer left bits 9-30 at 0 and every earlier reader masks them, so the layout stays version 1: old saves load as they are, and an older build keeps only the items it can hold (its next save drops the rest) |
 | 14..37 | floor item i = slot - 14: kind + 1 (bits 0-5; 0 = empty), x (bits 6-9), y (bits 10-13), turned (bit 14) |
 | 38..47 | the extension block (2.9.1): written and read only through it; all zero until the first merit or dream |
 | 48..62 | free for remixes (a creator's `save()`/`load()`, e.g. a best score): HOMEFIRE never writes, reads or checksums them |
@@ -543,8 +543,8 @@ mismatch, all zeros, or an older 8-slot module, whose slots 8..63 read 0); when 
 is invalid, `trace("save: not readable, starting a new home")` once. A valid save is decoded with validation:
 every field clamped to its range; a floor item is dropped if its kind is not a defined floor kind, its
 footprint leaves the room, it overlaps an earlier item in its layer, it covers the entry tile, or the house
-capacity (`HOUSE_CAP`) is already reached; a wall item is dropped if its kind is not 1..3, its segment is not
-on the room's back walls, it is the door segment or a duplicate. Wick is placed on the entry tile; the clock
+capacity (`min(HOUSE_CAP, 24)`) is already reached; a wall item is dropped if its kind is not 1..3, its segment is not
+on the room's back walls, it is the door segment, a duplicate, or `min(WALL_CAP, 12)` is already reached. Wick is placed on the entry tile; the clock
 resumes at the saved hour, minute 0.
 
 **Save (`save_game()`):** builds words 0..37 in a local `i64[38]`, computes the checksum, and calls
@@ -658,11 +658,8 @@ TIN STOVE, HEARTH. 2 JOY: WORKBENCH, MUSIC BOX, BOOKSHELF, FISHBOWL, STARGAZER. 
 | Floor style | FLAGSTONE (free) | OAK PLANK 80 beads, L2 | SLATE CHECK 200, L4 | HEARTH TILE 400, L6 |
 | Wall style | PLASTER (free) | TIMBER 100, L3 | LIMEWASH 200, L5 | EMBERGLOW 400, L7 |
 | House (`g_house`) | 5x5 (start) | 6x6: 250 beads, L2 | 7x7: 600, L4 | 8x8: 1,200, L6 |
-| Floor items allowed (`HOUSE_CAP`) | 8 | 12 | 16 | 20 |
-| Wall items allowed (`WALL_CAP`) | 2 | 3 | 4 | 6 |
-
-Wave 4 (`plan_HOMEFIRE_WAVE4.md`, sections 2 and 6) raises the limits to 10/15/20/24 floor items and 3/5/7/9 wall
-items; the table above changes in the commit that does it.
+| Floor items allowed (`HOUSE_CAP`) | 10 | 15 | 20 | 24 |
+| Wall items allowed (`WALL_CAP`) | 3 | 5 | 7 | 9 |
 
 Starter items (STRAW PILE, CRATE, WORKBENCH) can be moved and sold (refund 0) and bought again from the
 catalog. Other items sell for 60% of their price.
@@ -706,7 +703,7 @@ defaults for the rest (G may retune values; names are what the creator guide doc
 | `WHITTLE_MIN` | 30 | game minutes one trinket takes |
 | `FULL_TRINKETS` | 8 | trinkets per game day paid in full; later ones that day pay half (rounded down, at least 1) |
 | `LEVEL_XP` | `[0, 80, 220, 450, 800, 1300, 1900, 2700]` | xp for hearth levels 1..8 (derived from the 4.G.3 pacing model: L4 on day 3, L6 on day 7, L8 on day 14) |
-| `HOUSE_N`, `HOUSE_PRICE`, `HOUSE_LEVEL`, `HOUSE_CAP`, `WALL_CAP` | 2.10 | house sizes and limits |
+| `HOUSE_N`, `HOUSE_PRICE`, `HOUSE_LEVEL`, `HOUSE_CAP`, `WALL_CAP` | 2.10 | house sizes and limits (wave 4: the cart keeps at most 24 floor and 12 wall items whatever these say) |
 | `DREAM_ON` | 1 | 0 turns the dream off |
 | `DREAM_TICKS` | 1800 | dream round length (30 s) |
 | (wave 4) | | the dream becomes four games that take turns by a 12-night table; `DREAM_TICKS` stays the stars round and `DREAM_GAME_TICKS` and `DR_ORDER` are added (`plan_HOMEFIRE_WAVE4.md` 3.2 and 3.3). Rows change with the commits that do it |
@@ -1867,7 +1864,7 @@ cmp $G/homefire.ember console/carts/homefire.ember
       `grep -c $'\r' G/homefire.ember` prints 0; the pinned lines of 2.11 each appear exactly once
       (`grep -c '^const MIN_TICKS: i64 = 12;$'` and `grep -c '^const DECAY: i64\[5\] = \[600, 420, 720, 300, 0\];$'`
       print 1); `grep -cE '^global (g_mode|g_panel|g_has_save|g_day|g_min|g_beads|g_xp|g_level|g_house|ob_n|wall_n|g_coal|w_tx|w_ty|w_state|g_cx|g_cy|g_hold_k|g_auto|g_rank|g_merit|g_ev|dr_ph|dr_pts|dr_best|dr_last|dr_play|dr_deep|w_wmood|menu_sel|ts_n): i64 ' G/homefire.ember`
-      prints 31 and `grep -cE '^global (ob_k|ob_x|ob_y|ob_r): i64\[24\] |^global (wall_k|wall_s): i64\[6\] |^global need: i64\[5\] |^global ts_id: i64\[4\] ' G/homefire.ember`
+      prints 31 and `grep -cE '^global (ob_k|ob_x|ob_y|ob_r): i64\[24\] |^global (wall_k|wall_s): i64\[12\] |^global need: i64\[5\] |^global ts_id: i64\[4\] ' G/homefire.ember`
       prints 8.
 - [ ] Originality (1.3): `grep -niwE 'sims?|simoleons?|simlish|plumbob|maxis|tamagotchi|tama|bandai|electronic arts' G/homefire.ember`
       and `grep -nw 'EA' G/homefire.ember` print nothing; `grep -ciE 'dino|cactus|cacti|pterodactyl' G/homefire.ember`
@@ -2605,6 +2602,12 @@ cleared slots and seed 0xC0FFEE:
     `ext_day4` (rc 1, kept 192, added 34) keeping the block through the 19:00 autosave.
 32. **Furniture fixes** (wave 3, Part 1): the 14 fixtures load, the F1-F4 repros (F4: the x-ray shape does not flicker
     behind a tall item), the straw pile frame, and the hearth placement rule.
+38. **Wave 4 furniture and saves in both directions** (`plan_HOMEFIRE_WAVE4.md` 7.2): the 14 older fixtures load the
+    same house, beads, XP, rank, merit, best and last as the wave 3 cart (`homefire_wave3.ember`) and a DESIGN round trip
+    writes slots 0..47 alike; `homefire_w4_full.txt` (24 floor items, 9 walls) keeps slots 8..47 through the round trip
+    and loads in the wave 3 and wave 2 carts as 20 and 6 (their next save writes slots 8..10 = 17, 66, 99 and 34..37 = 0);
+    four STOOLs and three wall items are placed past the old caps and a 25th floor item and a 10th wall item are refused
+    (toasts 28, 29), also in the 5x5 room (10 and 3); a patched cap line past the array sizes still refuses at 24 and 12.
 
 Patched sources (22, 23) and the cart's own runs never touch the golden.
 
@@ -2927,7 +2930,7 @@ builds and tests the pure modules in `W/e_work` (4.E.1 step E0). H waits.
    fits, measuring after each: (a) per-tile night lighting becomes one dim palette for the whole room plus lit pools
    only around Wick and the hearth; (b) the x-ray silhouette goes (Wick is drawn last when hidden); (c) particles 16
    -> 8; (d) the room is redrawn every second tick (`frame() % 2`; the HUD every tick; the framebuffer persists);
-   (e) autonomy scores one object per tick across several ticks; (f) `HOUSE_CAP` at 8x8 drops to 16.
+   (e) autonomy scores one object per tick across several ticks; (f) `HOUSE_CAP` at 8x8 drops to 20.
 3. **An edit tick is over 250k** (place + `rebuild` + BFS): split it: `rebuild()` on the tick of the change, the
    reachability BFS on the next tick (the ghost stays FLAME until it finishes).
 4. **Compile time over 2.12:** smaller furniture sprites first, then fewer free-time variants and HELP text; last,
