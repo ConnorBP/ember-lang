@@ -248,6 +248,18 @@ section('inserting a tune is refused when another file already has that name, an
   const alone = M.planInsert(main, main.length, t, { start: true, sym: Sym.indexFor(main) });
   assert(alone.ok && alone.kase === 2 && /@entry/.test(alone.ins), 'in a one-file cart the same call adds @entry');
 });
+section('Copy whole cart is the bundle: every file, with markers a later import can split again', () => {
+  const proj = { id: 'c', entry: 'main.ember', files: { 'main.ember': MAIN, 'util.ember': UTIL } };
+  const b = EP.CartFiles.bundleOf(proj);
+  assert(b.text.indexOf('// --- begin import: util.ember ---') >= 0 && b.text.indexOf('fn helper') > 0 && b.text.indexOf('fn start') > 0, 'both files are in it');
+  const back = EP.CartBundle.split(b.text, 'main.ember');
+  assert(back.split, 'the markers balance');
+  eq([back.files['main.ember'], back.files['util.ember']], [MAIN, UTIL], 'splitting gives the files back');
+  const one = EP.CartFiles.bundleOf({ id: 'c', entry: 'main.ember', files: { 'main.ember': MAIN } });
+  eq(one.text, MAIN, 'one file: the text itself');
+  const bad = EP.CartFiles.bundleOf({ id: 'c', entry: 'main.ember', files: { 'main.ember': 'import "nope.ember";\nfn a() {}\n', 'util.ember': UTIL } });
+  assert(bad.ok === false && bad.text.indexOf('fn a') > 0, 'a broken import still yields text, flagged not ok');
+});
 section('the index of four files with 4,000 lines in all stays within 5 ms', () => {
   const files = {};
   const body = (k) => { let t = ''; for (let i = 0; i < 112; i++) t += '// doc ' + i + '\nfn f' + k + '_' + i + '(a: i64, b: i64) -> i64 {\n    let s: i64 = a + b;\n    return s * ' + i + ';\n}\nconst C' + k + '_' + i + ': i64 = ' + i + ';\nglobal g' + k + '_' + i + ': i64 = 0;\nstruct S' + k + '_' + i + ' { x: i64, y: i64 }\n\n'; return t; };

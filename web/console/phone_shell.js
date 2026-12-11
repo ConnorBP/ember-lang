@@ -361,7 +361,7 @@
       opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log');
       opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music');
       grp = group(ui.ctl, 'Cart actions', 'two');
-      adopt($('btnCopy'), grp); adopt(revertRow, grp);
+      adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); adopt(revertRow, grp);
       [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }].forEach(function (p) {
         p.row.addEventListener('click', function () { if (!$(p.popId).hidden) $(p.popId).scrollIntoView({ block: 'nearest' }); });
       });

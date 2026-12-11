@@ -123,7 +123,7 @@
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
     dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
-    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'),
+    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
     revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
     logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
@@ -766,6 +766,7 @@
     if (!fileUi) return;
     fileHost.hidden = false;
     fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
+    el.copyCart.hidden = !multi();
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = cartOrig();
     fileUi.render({
@@ -1929,16 +1930,30 @@
     coldLoadCart(el.cart.value);
     showKeptStuck(el.cart.value);
   });
-  el.copy.addEventListener('click', function () {
-    const text = editor.getValue();
-    const done = function () { el.copy.textContent = 'Copied'; setTimeout(function () { el.copy.textContent = 'Copy'; }, 1200); };
-    const fallback = function () {
-      try { editor.selectAll(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
-    };
+  // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
+  function copyOut(button, label, text, fallback) {
+    const done = function () { button.textContent = 'Copied'; setTimeout(function () { button.textContent = label; }, 1200); };
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
-      else fallback();
-    } catch (e) { fallback(); }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(done); });
+      else fallback(done);
+    } catch (e) { fallback(done); }
+  }
+  el.copy.addEventListener('click', function () {
+    copyOut(el.copy, 'Copy', editor.getValue(), function (done) {
+      try { editor.selectAll(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
+    });
+  });
+  // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
+  el.copyCart.addEventListener('click', function () {
+    const bundle = EP.CartFiles.bundleOf(currentProject());
+    copyOut(el.copyCart, 'Copy cart', bundle.text, function (done) {
+      const box = document.createElement('textarea');
+      box.value = bundle.text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(box);
+      try { box.select(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
+      box.remove();
+    });
+    if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
   });
   el.revert.addEventListener('click', function () {
     const c = carts.find(function (x) { return x.id === cartId; });
