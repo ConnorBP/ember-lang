@@ -3863,8 +3863,8 @@ fn walk_here() {
 
 fn live_action() {
   if (g_coal != 0) { relight(); return; }
-  if (on_wick() && !at_door()) { if (w_state != 3) { cheer(); } else if (dream_ready()) { dream_open(); } else { toast(12, FOG, 0); snd_pop(); } return; }
   if (fm_on == 1 && on_glim()) { fam_menu(); return; }
+  if (on_wick() && !at_door()) { if (w_state != 3) { cheer(); } else if (dream_ready()) { dream_open(); } else { toast(12, FOG, 0); snd_pop(); } return; }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (o >= 0) { open_menu(o); return; }
   if (at_door()) { open_door_menu(); return; }
