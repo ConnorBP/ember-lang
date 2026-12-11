@@ -230,6 +230,28 @@ section('insert placement');
   eq(put('struct P {\n    x: i64,\n}\n@on_tick fn tick() {\n}\n', 12, 'cls(c)', 'cls'), 'put the caret inside a function to insert code', 'a statement does not go inside a struct');
   eq(put('@on_tick fn tick() {\n    rect(1,\n        2);\n}\n', 30, 'cls(c)', 'cls'), '@on_tick fn tick() {\n    rect(1,\n        2);\n    cls(c);\n}\n', 'a call split over two lines is finished first');
   eq(put('@on_tick fn tick() {\n    cls(1);\n\n    cls(2);\n}\n', 33, 'rect(x, y, w, h)', 'rect'), '@on_tick fn tick() {\n    cls(1);\n    rect(x, y, w, h);\n    cls(2);\n}\n', 'a blank line inside a function takes the call at the indentation above it');
+  // mixed else chains, jumps with comments, match, tabs
+  const mixed = '@on_tick fn tick() {\n    if (a) {\n        x();\n    }\n    else if (b) {\n        y();\n    } else if (c) {\n        z();\n    } else {\n        w();\n    }\n    done();\n}\n';
+  const mixedAfter = '@on_tick fn tick() {\n    if (a) {\n        x();\n    }\n    else if (b) {\n        y();\n    } else if (c) {\n        z();\n    } else {\n        w();\n    }\n    cls(c);\n    done();\n}\n';
+  eq(put(mixed, mixed.indexOf('}\n    else') + 1, 'cls(c)', 'cls'), mixedAfter, 'a mixed else chain: the call goes after the whole chain, not at the top of a later branch');
+  eq(put(mixed, mixed.indexOf('x();'), 'cls(c)', 'cls'), mixed.replace('        x();\n', '        x();\n        cls(c);\n'), 'a call inside the first branch stays in that branch');
+  const gap = '@on_tick fn tick() {\n    if (a) {\n        x();\n    }\n\n    else {\n        z();\n    }\n    done();\n}\n';
+  eq(put(gap, gap.indexOf('\n\n') + 1, 'cls(c)', 'cls'), '@on_tick fn tick() {\n    if (a) {\n        x();\n    }\n\n    else {\n        z();\n    }\n    cls(c);\n    done();\n}\n', 'a blank line between an if and its else: the call still goes after the chain');
+  eq(put('@on_tick fn tick() {\n    x(); return;\n}\n', 30, 'cls(c)', 'cls'), '@on_tick fn tick() {\n    cls(c);\n    x(); return;\n}\n', 'two statements on a line that ends in a return: the call goes above the line');
+  const endTick = '@on_tick fn tick() {\n    x();\n    return; // done\n    // the end\n}\n';
+  eq(put(endTick, endTick.length, 'cls(c)', 'cls'), '@on_tick fn tick() {\n    x();\n    cls(c);\n    return; // done\n    // the end\n}\n', 'a tick that ends in "return; // note" and a comment line takes the call above the return');
+  eq(put('fn f() {\n    return 1; // one\n    // after\n}\n', 21, 'cls(c)', 'cls'), 'fn f() {\n    cls(c);\n    return 1; // one\n    // after\n}\n', 'a comment-only line counts as blank when looking for the return above');
+  const allman = '@on_tick fn tick() {\n    if (a)\n    {\n        x();\n    }\n    else\n    {\n        y();\n    }\n    done();\n}\n';
+  eq(put(allman, allman.indexOf('}\n    else') + 1, 'cls(c)', 'cls').split('\n').slice(8, 11), ['    }', '    cls(c);', '    done();'], 'braces on lines of their own: the call goes after the whole chain, not between else and its brace');
+  eq(put(allman, allman.indexOf('if (a)') + 3, 'cls(c)', 'cls').split('\n').slice(8, 11), ['    }', '    cls(c);', '    done();'], 'a caret on a header whose brace is on the next line goes after its block and the else that follows');
+  const matchCode = 'fn size_word(n: i64) -> i64 {\n    match (n) {\n        0 => { return 10; },\n        _ => { return 12; }\n    }\n    return 0;\n}\n';
+  eq(put(matchCode, matchCode.indexOf('0 =>'), 'cls(c)', 'cls'), 'move the caret into an arm block or out of the match', 'a caret in a match body is refused');
+  eq(put(matchCode, matchCode.indexOf('match'), 'cls(c)', 'cls'), 'move the caret into an arm block or out of the match', 'so is a caret on the match line');
+  eq(put(matchCode, matchCode.indexOf('    }\n    return 0') + 5, 'cls(c)', 'cls').split('\n').slice(4, 7), ['    }', '    cls(c);', '    return 0;'], 'a caret on the closing brace of the match goes below the match');
+  const tabbed = '@on_tick fn tick() {\n\tif (a) {\n\t\tx();\n\t}\n}\n';
+  eq(put(tabbed, tabbed.indexOf('if'), 'cls(c)', 'cls'), '@on_tick fn tick() {\n\tif (a) {\n\t\tcls(c);\n\t\tx();\n\t}\n}\n', 'inside a block of a cart that indents with tabs the call is indented with tabs');
+  eq(put('@on_tick fn tick() {\n\tif (a) {\n\t}\n}\n', 22, 'cls(c)', 'cls'), '@on_tick fn tick() {\n\tif (a) {\n\t\tcls(c);\n\t}\n}\n', 'a cart that indents with tabs gets a tab, not four spaces');
+
 }
 
 // ---- guide navigation ------------------------------------------------------------------------------------------------

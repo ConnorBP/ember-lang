@@ -1385,12 +1385,15 @@ async function moduleChecks(modPath) {
   // Docs Insert: a statement and a native call put at the start, the end and the middle of lines of the shipped carts must compile
   const place = (code, at, text, what) => { const r = EP.DocsUI.pure.planInsert(code, at, at, text, what); return r.error ? null : code.slice(0, r.from) + r.text + code.slice(r.to); };
   // (the wasm module only: the placement is the same text for both, and wasm2js compiles ten times slower)
-  for (const [label, code, step] of name === 'ember_console.js' ? [['HELLO', HELLO, 1], ['LAST EMBER', LAST, 11], ['HOMEFIRE', HOME, 61]] : []) {
+  // every line of HELLO and LAST EMBER (LAST EMBER with one caret column and one snippet per line, taking turns), every 61st line of HOMEFIRE
+  for (const [label, code, step, turns] of name === 'ember_console.js' ? [['HELLO', HELLO, 1, false], ['LAST EMBER', LAST, 1, true], ['HOMEFIRE', HOME, 61, false]] : []) {
     if (!code) continue;
     let at = 0, broken = [], tried = 0;
     code.split('\n').forEach((text, i) => {
-      if (i % step === 0) for (const col of [0, text.length, Math.floor(text.length / 2)]) {
-        for (const [snippet, what] of [['cls(0);', 'example'], ['cls(0)', 'cls']]) {
+      const cols = [0, text.length, Math.floor(text.length / 2)];
+      if (i % step === 0) for (const col of turns ? [cols[i % 3]] : cols) {
+        const both = [['cls(0);', 'example'], ['cls(0)', 'cls']];
+        for (const [snippet, what] of turns ? [both[i % 2]] : both) {
           const out = place(code, at + col, snippet, what);
           if (out === null) continue;
           tried++;
