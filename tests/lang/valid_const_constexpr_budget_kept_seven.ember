@@ -1,0 +1,18 @@
+// expect: 42
+constexpr fn fib(n: i64) -> i64 { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+const A: i64 = 3;
+global F1: i64 = fib(40);
+global F2: i64 = fib(40);
+global F3: i64 = fib(40);
+global F4: i64 = fib(40);
+global F5: i64 = fib(40);
+global F6: i64 = fib(40);
+global F7: i64 = fib(40);
+global Z: i64 = sq(3 + A);
+const CZ: i64 = sq(3 + A);
+fn main() -> i64 {
+    if (Z != 36) { return 1; }
+    if (CZ != 36) { return 2; }
+    return 42;
+}
