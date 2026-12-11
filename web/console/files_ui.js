@@ -1,6 +1,7 @@
 /* EP.FilesUi: the tab strip and the file list of a multi-file cart. It owns no cart state: the page hands in a model and hooks,
  * so the same component can sit above the desktop editor or inside a phone editor sheet.
- *   create(host, hooks) -> { render(model), openList(), closeList(), listOpen() }
+ *   create(host, hooks) -> { render(model), openList(), closeList(), listOpen(), dock(node), undock() }
+ * dock(node) moves the file list out of the strip into `node` (the phone's Files sheet), where it stays open until undock().
  *   model = { files: [{ path, entry, imported, errors, trap, changed, recovered }], tabs: [path], active }
  *   hooks = { select(path), close(path), check(name, from) -> '' | message, create(name), importers(path) -> [{ path, count }],
  *             rename(from, to, updateImports), remove(path), duplicate(path) }
@@ -38,13 +39,19 @@
     list.hidden = true;
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Files of this cart');
+    var docked = null;
     var wrap = el('span', 'ft-files-wrap');
     wrap.appendChild(filesBtn); wrap.appendChild(list);
     strip.appendChild(scroll); strip.appendChild(wrap);
     host.appendChild(strip);
 
+    function inside(node) { return wrap.contains(node) || (!!docked && docked.contains(node)); }
     function fileOf(path) { return model.files.filter(function (f) { return f.path === path; })[0]; }
 
+    function revealTab(tab) {
+      if (tab.offsetLeft < scroll.scrollLeft) scroll.scrollLeft = tab.offsetLeft;
+      else if (tab.offsetLeft + tab.offsetWidth > scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = tab.offsetLeft + tab.offsetWidth - scroll.clientWidth;
+    }
     function renderTabs() {
       scroll.textContent = '';
       var activeTab = null;
@@ -68,10 +75,7 @@
         scroll.appendChild(tab);
         if (on) activeTab = tab;
       });
-      if (activeTab && model.active !== shownActive) {                     // only the strip's own scroller moves, and only for a new active tab
-        if (activeTab.offsetLeft < scroll.scrollLeft) scroll.scrollLeft = activeTab.offsetLeft;
-        else if (activeTab.offsetLeft + activeTab.offsetWidth > scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = activeTab.offsetLeft + activeTab.offsetWidth - scroll.clientWidth;
-      }
+      if (activeTab && model.active !== shownActive) revealTab(activeTab);   // only the strip's own scroller moves, and only for a new active tab
       shownActive = model.active;
       var total = model.files.reduce(function (s, f) { return s + (f.errors > 0 ? f.errors : 0); }, 0);
       filesBtn.textContent = 'Files (' + model.files.length + ')' + (total > 0 ? ' !' : '');
@@ -168,6 +172,7 @@
     }
 
     function openList() {
+      if (docked) return;
       mode = null; message = '';
       list.hidden = false; filesBtn.setAttribute('aria-expanded', 'true');
       renderList();
@@ -175,16 +180,25 @@
       if (first) first.focus();
     }
     function closeList(focus) {
-      if (list.hidden) return;
+      if (list.hidden || docked) return;
       list.hidden = true; filesBtn.setAttribute('aria-expanded', 'false'); mode = null; message = '';
       if (focus) filesBtn.focus();
     }
     wrap.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !list.hidden) { e.stopPropagation(); closeList(true); } });
     wrap.addEventListener('focusout', function (e) {
       var to = e.relatedTarget;
-      if (to && !wrap.contains(to)) closeList(false);
+      if (to && !inside(to)) closeList(false);
     });
-    document.addEventListener('pointerdown', function (e) { if (!list.hidden && !wrap.contains(e.target)) closeList(false); });
+    document.addEventListener('pointerdown', function (e) { if (!list.hidden && !inside(e.target)) closeList(false); });
+    if (window.ResizeObserver) {                                            // a strip that was out of the layout (one file on a phone) shows its active tab once it is back
+      var shownWidth = 0;
+      new ResizeObserver(function () {
+        var w = scroll.clientWidth, back = shownWidth === 0 && w > 0;
+        shownWidth = w;
+        var on = back && scroll.querySelector('.ft-tab.active');
+        if (on) revealTab(on);
+      }).observe(scroll);
+    }
 
     return {
       render: function (m) {
@@ -193,7 +207,15 @@
         shown = sig; model = m; renderTabs();
         if (!list.hidden && !(mode && (mode.kind === 'new' || mode.kind === 'rename'))) renderList();
       },
-      openList: openList, closeList: closeList, listOpen: function () { return !list.hidden; }
+      openList: openList, closeList: closeList, listOpen: function () { return !list.hidden; },
+      dock: function (node) {
+        closeList(false);
+        docked = node; node.appendChild(list); list.classList.add('ft-docked'); list.hidden = false; renderList();
+      },
+      undock: function () {
+        if (!docked) return;
+        docked = null; mode = null; message = ''; list.classList.remove('ft-docked'); list.hidden = true; wrap.appendChild(list);
+      }
     };
   }
 

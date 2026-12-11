@@ -633,14 +633,14 @@
 
   // ---- log panel ----------------------------------------------------------------------------------------
   let logN = 0;
-  function addLog(text, cls, line, col, path) {
+  function addLog(text, cls, line, col, path, msg) {
     const li = document.createElement('li');
     if (cls) li.className = cls;
     const t = document.createElement('span'); t.textContent = text; li.appendChild(t);
     if (line > 0) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
       b.textContent = placeText(path, line);
-      b.addEventListener('click', function () { openAt(path, line, col); });
+      b.addEventListener('click', function () { openAt(path, line, col, msg); });
       li.appendChild(document.createTextNode(' ')); li.appendChild(b);
     }
     const ul = el.logList;
@@ -759,6 +759,7 @@
   function refreshFiles() {
     if (!fileUi) return;
     fileHost.hidden = false;
+    fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = cartOrig();
     fileUi.render({
@@ -784,20 +785,31 @@
     const files = Object.keys(where);
     return errs.length + (errs.length === 1 ? ' error' : ' errors') + (!multi() ? '' : files.length === 1 ? ' in ' + files[0] : ' in ' + files.length + ' files');
   }
-  function openAt(path, line, col) {
+  function openAt(path, line, col, msg) {
     const go = function () {
       if (path && path !== session.active) {
         if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
         switchTo(path);
       }
       const k = inApp() ? editor.errorOn(line) : -1;       // the phone bubble must show the message of the line it lands on
-      if (k >= 0) editor.jumpToError(k); else editor.jumpTo(line, col || 0);
+      const stillCurrent = !!msg && errorRows(rowsFor(session.active)).some(function (d) { return d.line === line && d.msg === msg; });   // an older Log row may name an error that is gone
+      if (k >= 0) editor.jumpToError(k, stillCurrent ? { msg: msg, col: col } : null); else editor.jumpTo(line, col || 0);
     };
     if (inApp()) phone.showCode(go); else go();      // in app mode the editor is a sheet: it has to be showing before it can take the caret
+  }
+  // the file with the first error is the one on screen if it has any, else the first in the cart's order
+  function goToFirstError() {
+    const path = [session.active].concat(session.order).find(function (p) { return errorRows(rowsFor(p)).length > 0; });
+    if (!path) return;
+    phone.showCode(function () {
+      if (path !== session.active) switchTo(path);
+      if (editor.firstError()) editor.jumpToError(0);
+    });
   }
   function placeText(path, line) { return multi() && path ? path + ':' + line : 'line ' + line; }
   function showFile(path) {
     session.active = path;
+    if (phone) phone.fileName(path);
     editor.setBuffer(bufKey(path), session.texts[path], viewOf(path));
     lastCompiledSrc = null;
     applyMarks();
@@ -812,7 +824,7 @@
     showFile(path);
     persistView();
     refreshFiles();
-    editor.focus();
+    if (!inApp() || document.activeElement === editor.textarea) editor.focus();   // a phone's keyboard comes up only when the caret already had it
   }
   function openStoredProject(c) {
     const stored = cartStore.read(c.id, c.orig);
@@ -858,13 +870,16 @@
     persistDraft();
     addFileTo(name, '// ' + name + '\n');
     switchTo(name);
+    if (inApp()) phone.showCode();
   }
   function duplicateFile(path) {
     persistDraft();
     const text = textOf(path);
     addFileTo(freeName(path.replace(/\.ember$/, '') + '-copy'), text);
     switchTo(session.order[session.order.length - 1]);
+    if (inApp()) phone.showCode();
   }
+  function selectFile(path) { if (inApp()) phone.showCode(function () { switchTo(path); }); else switchTo(path); }
   function closeTab(path) {
     const i = session.tabs.indexOf(path);
     if (i < 0 || session.tabs.length < 2) return;
@@ -918,7 +933,7 @@
     session.texts[to] = text; delete session.texts[from];
     if (session.view[from]) { session.view[to] = session.view[from]; delete session.view[from]; }
     if (session.recovered.delete(from)) session.recovered.add(to);
-    if (session.active === from) session.active = to;
+    if (session.active === from) { session.active = to; if (phone) phone.fileName(to); }
     editor.renameBuffer(bufKey(from), bufKey(to));
     cartStore.renameFile(cartId, from, to, manifestNow());
     refreshFiles();
@@ -928,10 +943,16 @@
     const host = $('fileTabs');
     if (!host || !EP.FilesUi) return;
     fileHost = host;
-    fileUi = EP.FilesUi.create(host, { select: switchTo, close: closeTab, check: checkName, create: createFile, importers: importersOf,
+    fileUi = EP.FilesUi.create(host, { select: selectFile, close: closeTab, check: checkName, create: createFile, importers: importersOf,
       rename: renameFile, remove: removeFile, duplicate: duplicateFile });
     ['keyup', 'click', 'scroll'].forEach(function (n) { el.editor.addEventListener(n, scheduleView, true); });
+    ['pointerdown', 'mousedown'].forEach(function (t) {                  // a tap on a tab keeps the soft keyboard up, as on the status line
+      host.addEventListener(t, function (e) { if (inApp() && e.target.closest('.ft-name, .ft-close')) e.preventDefault(); });
+    });
+    dockFiles();
   }
+  let filesHost = null;
+  function dockFiles() { if (fileUi && filesHost) fileUi.dock(filesHost); }
 
   // ---- Revert file, Revert cart and the kept project -----------------------------------------------------
   // The cart's files become exactly `files` (path -> text, the entry among them). Text is written before the list names it,
@@ -1019,7 +1040,7 @@
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
     const key = errs.map(function (d) { return d.path + ':' + d.line + ':' + d.col + ':' + d.msg; }).join('|');
     if (key && key !== lastErrKey) {
-      errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col, d.path); });
+      errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col, d.path, d.msg); });
       if (errs.length > 5) addLog('(' + (errs.length - 5) + ' more errors)', 'err');
     }
     lastErrKey = key;
@@ -2153,7 +2174,11 @@
     const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
     if (fonts) fonts.media = 'all';
     if (EP.Phone && EP.Phone.create) phone = EP.Phone.create({
-      jumpToFirstError: function () { if (editor.firstError()) phone.showCode(function () { editor.jumpToError(0); }); },
+      jumpToFirstError: goToFirstError,
+      onMode: function (on, host) {
+        filesHost = on ? host : null;
+        if (on) dockFiles(); else if (fileUi) fileUi.undock();
+      },
       revealCaret: function () { editor.revealCaret(); }
     });
     renderer = EP.Render.create(el.screen, el.fx);
