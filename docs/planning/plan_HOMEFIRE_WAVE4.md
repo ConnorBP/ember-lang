@@ -352,9 +352,10 @@ All four games share the B-to-wake rule, the slip rule, the reward formula and t
 - Sheep trot in from the left toward a fence at x 82-92. Their speed rises over the round from 12 to 27.
 - They arrive 20-94 ticks apart; one gap in four is short, so pairs come.
 - **A** leaps the front-most trotting sheep:
-  - nose 3-7 px before the fence, at the AMBER mark: a **perfect leap**, 3 points, a GLOW ring and a chime;
+  - nose 2-8 px before the fence, at the AMBER mark: a **perfect leap**, 3 points, a GLOW ring and a chime;
   - 0-12 px: 1 point;
-  - sooner: the sheep trips and dozes (Zzz) with a low two-note sound.
+  - 13-24 px: the sheep trips and dozes (Zzz) with a low two-note sound;
+  - farther than 24 px: A does nothing.
 - A sheep nobody leaps bumps the fence and dozes.
 - One sheep in 8 is golden (palette FROST to GLOW, MIST to AMBER) and counts double.
 - Wick stands right of the fence with the count above him. The result card says `SHEEP n`.
@@ -373,9 +374,9 @@ All four games share the B-to-wake rule, the slip rule, the reward formula and t
 **Game 3, pillow pile:**
 - A pillow slides across the sky at y 30, turning at the sides. Its speed is `min(16 + 2 x pillows, 44)`.
 - **A** drops it. It falls (y = 30 + t^2/8) onto the pile Wick sleeps on:
-  - within 2 px of the top pillow: it **snuggles** in, exactly on top, for 3 points and a GLOW ring;
+  - within 3 px of the top pillow: it **snuggles** in, exactly on top, for 3 points and a GLOW ring;
   - within 11 px: it stays where it fell, for 1 point, and the pile leans;
-  - otherwise it tumbles off, followed by a 30-tick pause.
+  - otherwise it tumbles off, drifting away from the pile and behind it as it falls, followed by a 30-tick pause.
 - The pile sinks after 8 pillows, and Wick always sleeps on top (`S_WICK_SLEEP` with `S_I_ZZZ`).
 - A SLATE shadow marks where the pillow will land.
 - The result card says `PILLOWS n`.
