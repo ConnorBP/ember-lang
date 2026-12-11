@@ -1275,7 +1275,7 @@ fn spark_burst(c: i64, col: i64) {
     }
 }
 
-const BUTTON_X: i64 = BX + N * CELL + 6;
+const BUTTON_X: i64 = 106;   // BX + N * CELL + 6, the MOVES column; a const naming consts compiles to 0 here
 const BUTTON_Y: i64 = 27;
 const BUTTON_FLIGHT: i64 = 24;
 
