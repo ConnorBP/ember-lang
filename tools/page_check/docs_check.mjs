@@ -146,6 +146,7 @@ async function desktop(label) {
     check((await count('#dx-palette .dx-sw small')) === 16, T('each palette colour shows its hex'));
     const before2 = await ev("document.querySelector('.dx-view').scrollTop");
     await pressSel('.dx-rail .dx-rrow:nth-child(4)');
+    await shot('desktop_ref');
     check((await ev("document.querySelector('.dx-view').scrollTop")) > before2 && (await attr('.dx-rail .dx-rrow.on', 'aria-current')) === 'true' && /Depth/.test(await text('.dx-rail .dx-rrow.on')), T('a group in the rail scrolls the list to it and marks it'));
     await showTab('guide');
     check((await count('.dx-prow')) === 17, T('the guide rail lists 17 pages (' + await count('.dx-prow') + ')'));
