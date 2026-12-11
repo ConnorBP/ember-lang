@@ -684,10 +684,11 @@
     }
     // the name: no symbol is named exactly tune_<name> outside the block being updated (every symbol, never
     // by name; a namespaced name never collides)
-    for (i = 0; i < sym.syms.length; i++) {
-      var sy = sym.syms[i];
+    var every = sym.all || sym.syms;           // a cart of several files: the names of every file count
+    for (i = 0; i < every.length; i++) {
+      var sy = every[i];
       if (sy.name.indexOf('::') >= 0 || sy.name !== tn) continue;
-      if (existing && inRange(sy.off, existing.start, existing.end)) continue;
+      if (existing && sy.path === sym.path && inRange(sy.off, existing.start, existing.end)) continue;
       return fail("The name '" + tn + "' is already used by your code (line " + sy.line + '). Pick another tune name.');
     }
     var printed = print(tune);
@@ -705,13 +706,22 @@
     // a cart is safe for case 2 when its code (comments, strings and tune blocks never count) calls no music native
     // and no tune_ function, and no hook is namespaced
     var safe = !nsHook;
-    for (k = 0; safe && k < toks.length; k++) {
-      var tk = toks[k], inBlock = false;
-      if (tk.k !== 'id') continue;
-      for (i = 0; i < blocks.length; i++) if (inRange(tk.s, blocks[i].start, blocks[i].end)) inBlock = true;
-      if (inBlock || (k > 0 && toks[k - 1].t === 'fn')) continue;
-      if (MUSIC_NATIVES[tk.t] === 1) safe = false;
-      else if (TUNE_CALL_RE.test(tk.t) && toks[k + 1] && toks[k + 1].t === '(') safe = false;
+    function callsMusic(ts, bl) {
+      for (var q = 0; q < ts.length; q++) {
+        var tk = ts[q], inBlock = false, z;
+        if (tk.k !== 'id') continue;
+        for (z = 0; z < bl.length; z++) if (inRange(tk.s, bl[z].start, bl[z].end)) inBlock = true;
+        if (inBlock || (q > 0 && ts[q - 1].t === 'fn')) continue;
+        if (MUSIC_NATIVES[tk.t] === 1 || (TUNE_CALL_RE.test(tk.t) && ts[q + 1] && ts[q + 1].t === '(')) return true;
+      }
+      return false;
+    }
+    if (safe) safe = !callsMusic(toks, blocks);
+    // another file with a hook or a music call is no cart this can add an @entry to
+    if (safe && sym.others) {
+      sym.others.forEach(function (o) {
+        if (safe && (o.idx.syms.some(function (f) { return f.kind === 'fn' && f.anns && f.anns.length; }) || callsMusic(o.idx.toks, findBlocks(o.text)))) safe = false;
+      });
     }
     var byOff = {};
     for (k = 0; k < toks.length; k++) if (toks[k].k === 'id') byOff[toks[k].s] = k;
@@ -737,7 +747,7 @@
     if (opts.start && safe) {
       var anchor2 = firstHook ? pickAnchor(anchorBefore(src, starts, fnStart(firstHook))) : src.length;
       var taken = {};
-      for (i = 0; i < sym.syms.length; i++) taken[sym.syms[i].name] = true;
+      for (i = 0; i < every.length; i++) taken[every[i].name] = true;
       var freeName = function (base) { var nm = base, d = 2; while (taken[nm]) nm = base + (d++); return nm; };
       var call = tn + '();', created = '';
       if (!entry) created += '@entry\nfn ' + freeName('start_music') + '() -> i64 {\n    ' + call + '\n    return 1;\n}\n\n';

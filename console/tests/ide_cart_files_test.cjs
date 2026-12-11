@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
+const { createDom } = require('./music_fake_dom.cjs');
 
 const REPO = path.resolve(process.argv[2] || '.');
 const WEB = path.join(REPO, 'web', 'console');
@@ -188,6 +189,64 @@ section('the sprite byte budget counts the bundle', () => {
   Sym.setCartSource(null);
   const r3 = Sp.writeBack(main2, Sp.scanAll(main2, Sym.indexFor(main2).toks)[0], g);
   assert(r3 && !r3.error, 'without the other file it fits (' + Sp._x.cartBytes(main2) + ' bytes)');
+});
+const tuneName = (P) => P.dom.find(P.root, (e) => e.tagName === 'INPUT' && e.maxLength === 24).value;
+function musicPage(files, active) {
+  const dom = createDom(), win = dom.window;
+  vm.createContext(win);
+  win.window = win; win.console = console;
+  for (const f of ['ide_lex.js', 'ide_sym.js', 'cart_bundle.js', 'music_kit.js', 'ide_music.js']) vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), win, { filename: f });
+  const M = win.EP.Music, ta = { value: files[active], selectionStart: 0, readOnly: false };
+  const P = { dom, win, M, ta, files, active, opened: [], applied: [] };
+  const ext = { ta, version: 1, apply(a, b, text) { P.applied.push({ path: P.active, a, b, text }); ta.value = ta.value.slice(0, a) + text + ta.value.slice(b); files[P.active] = ta.value; ext.version++; }, undo() { return false; }, redo() { return false; } };
+  const host = {
+    audio: { play() {}, running() { return true; }, muted() { return false; } }, hold() {}, readOnly() { return false; }, cartId() { return 'c'; }, log() {},
+    palette() { return { rgba: null, names: [] }; },
+    otherFiles() { return Object.keys(files).filter((p) => p !== P.active).map((p) => ({ path: p, text: files[p] })); },
+    openFile(p, then) { P.opened.push(p); files[P.active] = ta.value; P.active = p; ta.value = files[p]; ext.version++; then(); }
+  };
+  win.EP.Sym.setCartSource(() => ({ active: P.active, entry: 'main.ember', files: Object.keys(files).map((p) => ({ path: p, text: p === P.active ? '' : files[p] })) }));
+  P.root = dom.document.createElement('div');
+  P.ui = win.EP.MusicUI.mount(P.root, ext, host);
+  P.M = M; P.ext = ext;
+  return P;
+}
+section('the Music panel lists the tunes of every file and picking one opens its tab', () => {
+  const probe = musicPage({ 'main.ember': '@on_tick\nfn tick() {\n}\n', 'util.ember': '' }, 'main.ember');
+  const M = probe.M;
+  const tune = (name, seed) => M.print(M.generate({ name: name, key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: seed, drums: false, arp: true, lw: 1, lv: 7 }));
+  const util = 'const K: i64 = 1;\n' + tune('dusk', 3) + '\n' + tune('dawn', 4);
+  const main = 'import "util.ember";\n' + tune('town', 1) + '\n@on_tick\nfn tick() {\n}\n';
+  const P = musicPage({ 'main.ember': main, 'util.ember': util }, 'main.ember');
+  P.ui.show();
+  const rows = () => P.dom.byClass(P.root, 'mk-item').map((li) => P.dom.byClass(li, 'mk-item-t')[0].textContent.split(' - ')[0] + '@' + (P.dom.byClass(li, 'mk-item-file')[0] || { textContent: '' }).textContent);
+  eq(rows(), ['town@', 'dusk@util.ember', 'dawn@util.ember'], 'this file first, then the others with their file');
+  const open = (i) => P.dom.byClass(P.root, 'mk-open')[i];
+  P.dom.fire(open(1), 'click', {});
+  eq(P.opened, ['util.ember'], 'Open on a tune of another file opens its tab');
+  eq(P.active, 'util.ember');
+  eq(tuneName(P), 'dusk', 'and loads the tune');
+  eq(rows(), ['dusk@', 'dawn@', 'town@main.ember'], 'the list follows the file now in the editor');
+  P.dom.fire(open(2), 'click', {});
+  eq([P.opened.length, P.active, tuneName(P)], [2, 'main.ember', 'town']);
+  assert(P.applied.length === 0, 'listing and opening change no file');
+});
+section('inserting a tune is refused when another file already has that name, and never adds a second @entry', () => {
+  const probe = musicPage({ 'main.ember': '', 'util.ember': '' }, 'main.ember');
+  const M = probe.M, Sym = probe.win.EP.Sym;
+  const t = M.parse(M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 }))).tune;
+  const util = 'fn tune_dusk() {\n}\n@entry\nfn boot() -> i64 {\n    return 1;\n}\n';
+  const main = 'import "util.ember";\n@on_tick\nfn tick() {\n}\n';
+  Sym.setCartSource(() => ({ active: 'main.ember', entry: 'main.ember', files: [{ path: 'main.ember', text: '' }, { path: 'util.ember', text: util }] }));
+  const clash = M.planInsert(main, main.length, t, { start: false, sym: Sym.indexFor(main) });
+  assert(!clash.ok && /already used/.test(clash.msg), 'name clash across files: ' + JSON.stringify(clash).slice(0, 200));
+  const util2 = '@entry\nfn boot() -> i64 {\n    return 1;\n}\n';
+  Sym.setCartSource(() => ({ active: 'main.ember', entry: 'main.ember', files: [{ path: 'main.ember', text: '' }, { path: 'util.ember', text: util2 }] }));
+  const started = M.planInsert(main, main.length, t, { start: true, sym: Sym.indexFor(main) });
+  assert(started.ok && started.kase !== 2 && !/@entry/.test(started.ins), 'with @entry in another file the tune is placed without a second @entry: ' + JSON.stringify(started).slice(0, 300));
+  Sym.setCartSource(null);
+  const alone = M.planInsert(main, main.length, t, { start: true, sym: Sym.indexFor(main) });
+  assert(alone.ok && alone.kase === 2 && /@entry/.test(alone.ins), 'in a one-file cart the same call adds @entry');
 });
 section('the index of four files with 4,000 lines in all stays within 5 ms', () => {
   const files = {};

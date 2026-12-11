@@ -1742,7 +1742,7 @@
   function installMusicHook(env) {
     // Everything the hook touches comes through env (music_ui_test runs this very text in a vm that holds only Promise and String).
     // env = { EP, el: {musicPanel, musicBody}, loadScript(src) -> Promise, getAudio(), getPrefs(), getPaused(), setPaused(v),
-    //         refreshChip(), editor, getCartId(), addLog(m, cls), palette() }
+    //         refreshChip(), editor, getCartId(), addLog(m, cls), palette(), otherFiles() -> [{ path, text }], openFile(path, then) }
     var EP = env.EP, el = env.el;
     var musicUI = null, musicLoading = false, musicHeld = false, musicWasPaused = false;
     var musicHost = {
@@ -1759,7 +1759,9 @@
       readOnly: function () { return env.editor.ext.ta.readOnly; },
       cartId: function () { return env.getCartId(); },
       log: function (m) { env.addLog(m, 'warn'); },
-      palette: env.palette
+      palette: env.palette,
+      otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); }
     };
     el.musicPanel.addEventListener('toggle', function () {
       if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
@@ -2334,7 +2336,9 @@
     musicHook = installMusicHook({ EP: EP, el: el, loadScript: loadScript,
       getAudio: function () { return audio; }, getPrefs: function () { return prefs; }, getMusicOff: function () { return MFIRST && !prefs.music; },
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
-      editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette });
+      editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
+      otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
+      openFile: function (path, then) { switchTo(path); then(); } });
     EP.IDE.attach(editor, { onNavigate: onNavigate, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
       palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart

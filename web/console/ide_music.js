@@ -2,7 +2,8 @@
  * mount(root, ext, host) builds the DOM once and returns {show, hide, stop, destroy}.
  *   root  the panel body element
  *   ext   the editor's ext object (ta, apply, version, undo, redo)
- *   host  the app.js host object of plan 2.7 {audio, hold, readOnly, cartId, log, palette}
+ *   host  the app.js host object of plan 2.7 {audio, hold, readOnly, cartId, log, palette}, and for a cart of several files
+ *         otherFiles() -> [{ path, text }] (the files besides the one in the editor) and openFile(path, then) (shows that file, then calls then)
  * This file holds DOM, drawing, event wiring and the audition loop only. Every change to the tune goes through
  * the pure EP.Music functions. All cart-derived text (tune names, parse errors) is set with textContent; no
  * markup string is ever parsed. Nothing here touches the DOM at load time. */
@@ -41,7 +42,7 @@
     var tool = 'note';
     var mutes = [false, false, false, false];
     var cursor = { step: 0, row: 0 };
-    var blocks = [];
+    var blocks = [], elsewhere = [];   // the tunes of the file in the editor, then those of the other files
     var openedFrom = null, nameTouched = false, lastCart = null, seenVersion = null;
     var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, cartAtStart = null, playStep = -1;
     var cw = 14, rh = 12, dpr = 1, drawnStep = -2;
@@ -369,43 +370,61 @@
     }
 
     // ---- the tunes in this cart -------------------------------------------------------------------------------
+    function otherFiles() { return host.otherFiles ? host.otherFiles() : []; }
     function nextFreeName() {
       var used = {};
       for (var k = 0; k < blocks.length; k++) used[blocks[k].name] = true;
+      for (var f = 0; f < elsewhere.length; f++) used[elsewhere[f].name] = true;
       if (!used.town) return 'town';
       for (var n = 2; n < 1000; n++) if (!used['song' + n]) return 'song' + n;
       return 'town';
+    }
+    // the list line of a tune: its name, then the bars and the tempo
+    function describeBlock(b, src) {
+      var text = b.name, warn = '';
+      if (!b.ok) warn = 'cannot be read: line ' + (b.error ? b.error.line : '?') + ': ' + (b.error ? b.error.msg : 'unknown');
+      else {
+        var p = M.parse(src.slice(b.start, b.end));
+        if (p.tune) {
+          var nb = p.tune.chords.length;
+          text += ' - ' + nb + (nb === 1 ? ' bar, ' : ' bars, ') + M.bpm(p.tune.tps) + ' bpm';
+          var errs = M.validate(p.tune);
+          if (errs.length) warn = 'warning: ' + errs[0].msg;
+        }
+      }
+      return { text: text, warn: warn };
     }
     function refreshBlocks() {
       var src = ext.ta.value;
       seenVersion = ext.version !== undefined ? ext.version : src;
       blocks = M.findBlocks(src);
+      elsewhere = [];
+      otherFiles().forEach(function (f) {
+        M.findBlocks(f.text).forEach(function (b) { b.path = f.path; b.src = f.text; elsewhere.push(b); });
+      });
       if (!nameTouched && openedFrom === null) ctl.name.value = nextFreeName();
       offAll(listL);
       clear(ctl.list);
-      blocks.forEach(function (b) {
-        var li = h('li', 'mk-item');
-        var text = b.name, warn = '';
-        if (!b.ok) warn = 'cannot be read: line ' + (b.error ? b.error.line : '?') + ': ' + (b.error ? b.error.msg : 'unknown');
-        else {
-          var p = M.parse(src.slice(b.start, b.end));
-          if (p.tune) {
-            var nb = p.tune.chords.length;
-            text += ' - ' + nb + (nb === 1 ? ' bar, ' : ' bars, ') + M.bpm(p.tune.tps) + ' bpm';
-            var errs = M.validate(p.tune);
-            if (errs.length) warn = 'warning: ' + errs[0].msg;
-          }
-        }
-        li.appendChild(h('span', 'mk-item-t', text));
-        if (warn) li.appendChild(h('span', 'mk-badge', warn));
+      function addRow(b, text, path) {
+        var d = describeBlock(b, text), li = h('li', 'mk-item');
+        li.appendChild(h('span', 'mk-item-t', d.text));
+        if (path) li.appendChild(h('span', 'mk-item-file', path));
+        if (d.warn) li.appendChild(h('span', 'mk-badge', d.warn));
         var ob = button(li, 'Open', 'mk-btn mk-open');
-        ob.setAttribute('aria-label', 'Open ' + b.name);
+        ob.setAttribute('aria-label', 'Open ' + b.name + (path ? ' in ' + path : ''));
         ob.disabled = !b.ok;
-        onList(listL, ob, 'click', function () { openBlock(b.name); });
+        onList(listL, ob, 'click', function () { if (path) openElsewhere(path, b.name); else openBlock(b.name); });
         ctl.list.appendChild(li);
-      });
-      if (!blocks.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this cart yet.'));
+      }
+      blocks.forEach(function (b) { addRow(b, src, ''); });
+      elsewhere.forEach(function (b) { addRow(b, b.src, b.path); });
+      if (!blocks.length && !elsewhere.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this cart yet.'));
       updateButtons();
+    }
+    // a tune of another file: that file comes into the editor first, so Update in code writes where the tune lives
+    function openElsewhere(path, name) {
+      if (!host.openFile) return;
+      host.openFile(path, function () { openBlock(name); });
     }
     function syncSource() {
       var v = ext.version !== undefined ? ext.version : ext.ta.value;
@@ -758,7 +777,7 @@
       if (host.readOnly()) { setResult('The editor is read-only; the tune cannot be inserted.'); return; }
       if (!currentName()) { setResult('The tune name must be a lowercase letter followed by up to 23 lowercase letters, digits or _.'); return; }
       var src = ext.ta.value, caret = ext.ta.selectionStart | 0;
-      var r = M.planInsert(src, caret, named(), { start: ctl.callBox.checked, sym: EP.Sym.index(src) });
+      var r = M.planInsert(src, caret, named(), { start: ctl.callBox.checked, sym: EP.Sym.indexFor(src) });
       if (!r.ok) { setResult(r.msg); return; }
       if (r.del === r.ins) { setResult('tune_' + currentName() + ' is already up to date.'); return; }
       applyPlan(r);

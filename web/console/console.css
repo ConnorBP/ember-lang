@@ -855,6 +855,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .mk-list { list-style: none; margin: 4px 0; padding: 0; }
 .mk-item { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
 .mk-item-t { font: 600 12px var(--mono); overflow-wrap: anywhere; }
+.mk-item-file { font: 12px var(--mono); color: color-mix(in srgb, var(--text) 60%, transparent); }
 .mk-badge { font: 600 11px var(--sans); padding: 1px 6px; border-radius: 6px; border: 1px solid var(--accent); color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
 .mk-none { color: var(--muted); }
 .mk-copy { display: block; width: 100%; box-sizing: border-box; height: 7em; margin: 6px 0; font: 400 16px var(--mono); background: var(--ed-bg); color: var(--ed-text); }
