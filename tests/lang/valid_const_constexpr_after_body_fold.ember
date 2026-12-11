@@ -1,0 +1,11 @@
+// expect: 42
+constexpr fn fib(n: i64) -> i64 { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+constexpr fn g(x: i64) -> i64 { return fib(22) + fib(22) + x; }
+const A: i64 = 1;
+const C: i64 = g(5) + A - 1;
+global G: i64 = g(5) + A - 1;
+fn main() -> i64 {
+    if (C != 35427) { return 1; }
+    if (G != 35427) { return 2; }
+    return 42;
+}

@@ -3168,11 +3168,11 @@ struct Checker {
     int64_t ce_fold_steps = 0;
     int64_t ce_compile_steps = 0;
     int ce_eval_depth = 0;
-    // Outcome of every constexpr call evaluated so far, keyed by function and
-    // literal arguments (nullopt = the evaluation failed). Only const
-    // initializer folding reads it back, so earlier passes keep their budget.
-    std::map<std::pair<const FuncDecl*, std::vector<int64_t>>, std::optional<int64_t>> constexpr_results;
-    bool reuse_constexpr_results = false;
+    // A call whose evaluation failed, with the arguments it failed on.
+    // Constexpr bodies are folded before global initializers and do not
+    // change until ConstInitPass, so the same call with the same arguments
+    // would fail again: it is not evaluated (or charged) a second time.
+    std::unordered_map<const CallExpr*, std::vector<int64_t>> failed_constexpr_calls;
     // Per-compilation caches: name -> constexpr FuncDecl (the evaluator used
     // to scan prog->funcs linearly on every nested call) and each fn's value
     // range (computed once, not on every call of a recursive fold).
@@ -6790,23 +6790,18 @@ void Checker::try_fold_constexpr_call(ExprPtr& slot) {
         if (has_shr && (alo != INT64_MIN || ahi != INT64_MAX)) return;
         arg_vals.push_back(v);
     }
-    const auto result_key = std::make_pair(fn, arg_vals);
-    std::optional<int64_t> folded;
-    const auto known = constexpr_results.find(result_key);
-    if (reuse_constexpr_results && known != constexpr_results.end()) {
-        folded = known->second;
-    } else {
-        // evaluate (F107: one step budget shared by this whole fold)
-        if (ce_compile_steps > CE_MAX_COMPILE_STEPS) return;
-        ce_fold_steps = 0;
-        ce_eval_depth = 0;
-        int64_t value;
-        std::string eval_err;
-        if (eval_constexpr_fn(*fn, arg_vals, value, eval_err, 0)) folded = value;
-        constexpr_results[result_key] = folded;
+    const auto failed_before = failed_constexpr_calls.find(c);
+    if (failed_before != failed_constexpr_calls.end() && failed_before->second == arg_vals) return;
+    // evaluate (F107: one step budget shared by this whole fold)
+    if (ce_compile_steps > CE_MAX_COMPILE_STEPS) return;
+    ce_fold_steps = 0;
+    ce_eval_depth = 0;
+    int64_t result;
+    std::string eval_err;
+    if (!eval_constexpr_fn(*fn, arg_vals, result, eval_err, 0)) {   // eval failed: runtime call
+        failed_constexpr_calls[c] = arg_vals;
+        return;
     }
-    if (!folded) return; // eval failed — runtime call
-    const int64_t result = *folded;
     // replace the CallExpr with an IntLit carrying the folded result
     auto lit = std::make_unique<IntLit>();
     lit->loc = c->loc;
@@ -7287,7 +7282,7 @@ struct ConstInitPass {
 
     // Replaces each Ident naming a folded const with a literal of the const's
     // type. Sets `blocked` when it names a const that failed to fold.
-    void substitute(ExprPtr& slot, bool& changed, bool& blocked) {
+    void substitute(ExprPtr& slot, bool& blocked) {
         if (!slot) return;
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::substitute");
         if (is_leaf_literal(*slot)) return;
@@ -7296,24 +7291,20 @@ struct ConstInitPass {
             if (it == by_name.end() || !prog.globals[it->second].is_const) return;
             if (failed[it->second]) { blocked = true; return; }
             if (!value[it->second]) return;
-            if (ExprPtr lit = make_literal(*value[it->second], declared_type(prog.globals[it->second]), id->loc)) {
+            if (ExprPtr lit = make_literal(*value[it->second], declared_type(prog.globals[it->second]), id->loc))
                 slot = std::move(lit);
-                changed = true;
-            }
             return;
         }
-        bool subtree_changed = false;
-        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, subtree_changed, blocked); });
+        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, blocked); });
         if (auto* call = dynamic_cast<CallExpr*>(slot.get())) {
-            fold_constexpr_args(c.prepass_ns, *call, subtree_changed);
-            if (subtree_changed) c.try_fold_constexpr_call(slot);
+            fold_constexpr_args(c.prepass_ns, *call);
+            c.try_fold_constexpr_call(slot);
         }
-        changed = changed || subtree_changed;
     }
 
     // The constexpr call folder only understands + - * and bit operators in
     // its arguments, so fold the rest (/, %, casts, ternaries) to literals.
-    void fold_constexpr_args(const std::string& ns, CallExpr& call, bool& changed) {
+    void fold_constexpr_args(const std::string& ns, CallExpr& call) {
         if (call.is_indirect || call.receiver || !call.module_alias.empty()) return;
         const FuncDecl* fn = c.ce_find_fn(c.resolve_script_call_key(call, ns));
         if (!fn || !fn->is_constexpr) return;
@@ -7326,7 +7317,7 @@ struct ConstInitPass {
                     arg_failures.emplace(&call, folder.failure);
                 continue;
             }
-            if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) { arg = std::move(lit); changed = true; }
+            if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) arg = std::move(lit);
         }
     }
 
@@ -7426,11 +7417,10 @@ struct ConstInitPass {
         if (!g.init) return;
         const Type* want = declared_type(g);
         c.prepass_ns = g.ns;
-        bool changed = false, blocked = false;
-        substitute(g.init, changed, blocked);
-        if (blocked) { failed[idx] = true; c.prepass_ns.clear(); return; }
-        if (changed) c.lower_constexpr_calls_expr(g.init);
+        bool blocked = false;
+        substitute(g.init, blocked);
         c.prepass_ns.clear();
+        if (blocked) { failed[idx] = true; return; }
         std::optional<ConstValue> leaf;
         if (!fold_slot(g, g.init, want, &leaf)) { failed[idx] = g.is_const; return; }
         if (g.is_const) value[idx] = leaf;
@@ -7463,9 +7453,7 @@ struct ConstInitPass {
     }
 
     void run() {
-        c.reuse_constexpr_results = true;
         for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
-        c.reuse_constexpr_results = false;
     }
 };
 
@@ -7615,6 +7603,13 @@ SemaResult sema(Program& prog,
     // all-constant i64 args is evaluated and replaced with an IntLit. If the
     // eval fails (non-const arg, too-deep recursion, unsupported node), the
     // CallExpr is left as-is — the fn is still callable at runtime.
+    // Constexpr bodies first, so a global initializer's call runs against
+    // the folded bodies; the other bodies keep their place after globals.
+    for (auto& f : prog.funcs) {
+        if (!f.is_constexpr) continue;
+        c.prepass_ns = f.ns;
+        c.lower_constexpr_calls_block(f.body);
+    }
     for (auto& g : prog.globals) {
         c.prepass_ns = g.ns;
         if (g.init) c.lower_constexpr_calls_expr(g.init);
@@ -7624,6 +7619,7 @@ SemaResult sema(Program& prog,
         if (sa.cond) c.lower_constexpr_calls_expr(sa.cond);
     }
     for (auto& f : prog.funcs) {
+        if (f.is_constexpr) continue;
         c.prepass_ns = f.ns;
         c.lower_constexpr_calls_block(f.body);
     }

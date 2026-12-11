@@ -1,0 +1,12 @@
+// expect: 77
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+constexpr fn c32() -> i32 { return 7; }
+struct P { n: i32; m: u8; }
+const P0: P = P { n: sq(3), m: sq(2) };
+const ARR: i32[2] = [sq(3), sq(4)];
+global GA: u8[2] = [sq(5), c32()];
+const N: i32 = sq(3);
+const N8: i8 = c32();
+fn main() -> i64 {
+    return P0.n as i64 + P0.m as i64 + ARR[1] as i64 + GA[0] as i64 + GA[1] as i64 + N as i64 + N8 as i64;
+}

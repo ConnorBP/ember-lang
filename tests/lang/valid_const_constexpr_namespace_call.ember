@@ -1,0 +1,9 @@
+// expect: 42
+namespace m { constexpr fn sq(x: i64) -> i64 { return x * x; } }
+global G: i64 = m::sq(5);
+const C: i64 = m::sq(6);
+fn main() -> i64 {
+    if (G != 25) { return 1; }
+    if (C != 36) { return 2; }
+    return 42;
+}
