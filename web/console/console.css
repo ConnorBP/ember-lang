@@ -908,6 +908,7 @@ html.ph .work-col > .statusbar { flex: none; flex-wrap: nowrap; gap: 8px; margin
 html.ph .work-col > .statusbar .status-text { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.ph .work-col > .statusbar .status-text.with-note { white-space: normal; overflow: visible; text-overflow: clip; }
 html.ph .work-col > .statusbar .perf { display: none; }
+html.ph .work-col > .statusbar .status-text:has(.link) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 html.ph[data-ph-kb] .work-col > .statusbar { padding-bottom: 6px; }   /* the home indicator is under the keyboard */
 html.ph[data-ph-kb]:has(.ide-find:focus-within, .ide-pick:focus-within) .work-col > .statusbar { display: none; }   /* Find and Go to take the rows the keyboard left */
 .ph-errjump { display: none; }
@@ -1146,7 +1147,7 @@ html.embed-shell .pill-select { left: calc(var(--u) * 33.5); top: calc(var(--u) 
 .preview-bar[hidden] { display: none; }
 html:not(.ph) .preview-bar-more { display: none; }
 .pv-msg { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.ep-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(0,0,0,.5); }
+.ep-modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(0,0,0,.5); }
 .ep-modal-card { box-sizing: border-box; width: min(420px, 100%); max-height: 92vh; overflow: auto; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--page); color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
 .ep-modal-text { margin: 0 0 10px; font: 500 14px/1.4 var(--sans); overflow-wrap: anywhere; }
 .ep-modal-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; font: 700 12px var(--sans); color: var(--muted); }
@@ -1159,3 +1160,13 @@ html.previewing .ft-new, html.previewing .ft-act { display: none; }
 html.embed .tb-share, html.embed .preview-bar { display: none; }
 .ph-grp .share-pop { max-height: none; overflow: visible; }
 html[data-ph-place=side] .preview-bar-more { grid-area: 4 / 1 / auto / span 2; }
+@media (hover: hover) {
+  .tb-btn.share-primary:hover, .tb-btn.tb-danger:hover { background: color-mix(in srgb, var(--accent) 82%, var(--text)); border-color: var(--accent); color: var(--page); }
+  .ep-modal .tb-btn.tb-danger:hover, .share-pop .tb-btn.tb-danger:hover { background: color-mix(in srgb, var(--accent) 18%, var(--page)); color: var(--text); }
+}
+.ep-modal .tb-danger, .share-pop .tb-danger { background: transparent; color: var(--text); }
+.preview-bar.pv-pulse { animation: pv-pulse .9s ease-out; }
+@keyframes pv-pulse { 0% { box-shadow: 0 0 0 0 var(--accent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+@media (prefers-reduced-motion: reduce) { .preview-bar.pv-pulse { animation: none; outline: 2px solid var(--accent); } }
+html.ph .share-opts select, html.ph .share-opt { min-height: 44px; }
+html.ph .share-opt input { width: 20px; height: 20px; accent-color: var(--accent); }

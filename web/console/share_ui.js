@@ -92,8 +92,9 @@
       scale.setAttribute('aria-hidden', 'true');
       ['0', count(Share.FITS_ANYWHERE) + ' fits anywhere', count(Share.LINK_MAX) + ' limit'].forEach(function (t) { scale.appendChild(h('span', '', t)); });
       secLink.appendChild(scale);
-      secLink.appendChild(h('p', 'share-note' + (big ? ' share-warn' : ''), (l.kind === 'stock' ? '' : count(l.chars) + ' characters. ') + tierText(l)));
+      secLink.appendChild(h('p', 'share-note' + (big ? ' share-warn' : ''), (l.kind === 'stock' || big ? '' : count(l.chars) + ' characters. ') + tierText(l)));
 
+      if (big) { secEmbed.appendChild(h('p', 'share-note share-warn', 'A cart this big cannot be embedded: the embed code carries the cart in its address, and there is no server to fetch it from.')); return; }
       var opt = h('div', 'share-opts');
       var view = h('select', ''); view.setAttribute('aria-label', 'Embed view');
       [['game', 'Game'], ['code', 'Game and code']].forEach(function (o) { var op = h('option', '', o[1]); op.value = o[0]; view.appendChild(op); });
@@ -106,7 +107,6 @@
       var lab = function (input, text) { var x = h('label', 'share-opt'); x.appendChild(input); x.appendChild(document.createTextNode(' ' + text)); return x; };
       opt.appendChild(view); opt.appendChild(lab(sound, 'Sound on')); opt.appendChild(lab(open, 'Open link'));
       secEmbed.appendChild(opt);
-      if (big) { secEmbed.appendChild(h('p', 'share-note share-warn', 'A cart this big cannot be embedded: the embed code carries the cart in its address, and there is no server to fetch it from.')); return; }
       var url = Share.embedUrl(l.base, l.kind === 'stock' ? '' : l.fragment, { view: opts.view, sound: opts.sound, openLink: opts.openLink, cart: l.kind === 'stock' ? env.state().stockId : '' });
       if (url.length > Share.LINK_MAX) {
         secEmbed.appendChild(h('p', 'share-note share-warn', 'The embed address is over ' + count(Share.LINK_MAX) + ' characters, so it cannot be embedded.'));
@@ -161,9 +161,17 @@
       closeOthers();
       build();
       pop.hidden = false; button.setAttribute('aria-expanded', 'true');
+      fitHeight();
       var mine = ++gen, st = env.state();
       linkNow = null; renderLink();
       makeLink(st, function (l) { if (mine === gen && !pop.hidden) { linkNow = l; renderLink(); } });
+    }
+    // the popover scrolls inside the window instead of running past its bottom edge
+    function fitHeight() {
+      pop.style.maxHeight = '';
+      if (pop.closest('.ph-grp')) return;
+      var room = window.innerHeight - button.getBoundingClientRect().bottom - 18;
+      pop.style.maxHeight = Math.max(160, Math.min(room, 0.78 * window.innerHeight, 640)) + 'px';
     }
     function close(focus) {
       if (pop.hidden) return;
@@ -176,7 +184,8 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden && !document.querySelector('.ep-modal')) close(true); });
 
     // ---- dialogs ----
-    // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], buttons: [{ label, value, kind }] }
+    // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], buttons: [{ label, value, kind }], notice }
+    // kind 'danger' buttons never take the first focus; a primary button waits for text in the field; notice: one OK button, no Cancel
     // resolves { value (the button), text (the field), choice } ; { value: 'cancel' } for Escape
     function ask(spec) {
       return new Promise(function (resolve) {
@@ -201,6 +210,8 @@
           l.appendChild(r); l.appendChild(document.createTextNode(' ' + c.label)); card.appendChild(l);
         });
         var acts = h('div', 'pop-actions');
+        var primaries = [];
+        var blank = function () { return !!field && !field.value.trim(); };
         var done = function (value) {
           shade.remove();
           document.removeEventListener('keydown', onKey, true);
@@ -209,14 +220,22 @@
         };
         function onKey(e) {
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done('cancel'); }
-          else if (e.key === 'Enter' && field && !spec.input.multiline && e.target === field) { e.preventDefault(); done(spec.buttons[0].value); }
+          else if (e.key === 'Enter' && field && !spec.input.multiline && e.target === field) { e.preventDefault(); if (!blank()) done(spec.buttons[0].value); }
         }
-        spec.buttons.concat([{ label: 'Cancel', value: 'cancel' }]).forEach(function (b) { acts.appendChild(btn(b.label, b.kind === 'danger' ? 'tb-danger' : b.kind === 'primary' ? 'share-primary' : '', function () { done(b.value); })); });
+        var buttons = spec.notice ? [{ label: 'OK', value: 'ok', kind: 'primary' }] : spec.buttons.concat([{ label: 'Cancel', value: 'cancel' }]);
+        buttons.forEach(function (b) {
+          var one = btn(b.label, b.kind === 'danger' ? 'tb-danger' : b.kind === 'primary' ? 'share-primary' : '', function () { done(b.value); });
+          if (b.kind === 'primary') primaries.push(one);
+          one.dataset.kind = b.kind || '';
+          acts.appendChild(one);
+        });
+        var syncPrimaries = function () { primaries.forEach(function (one) { one.disabled = blank(); }); };
+        if (field) { field.addEventListener('input', syncPrimaries); syncPrimaries(); }
         card.appendChild(acts);
         shade.appendChild(card);
         document.body.appendChild(shade);
         document.addEventListener('keydown', onKey, true);
-        var first = field || acts.querySelector('button');
+        var first = field || acts.querySelector('button:not([data-kind=danger])');
         if (first) first.focus();
         if (field && !spec.input.multiline) field.select();
       });
@@ -244,7 +263,7 @@
       if (!info) return;
       var msg = h('span', 'pv-msg');
       msg.appendChild(h('strong', '', 'Shared cart: ' + info.title + '. '));
-      msg.appendChild(document.createTextNode('A read-only preview: nothing is kept in this browser. Save it to keep it and edit.'));
+      msg.appendChild(document.createTextNode('A read-only preview: its code is not kept in this browser. Save it to keep it and edit.'));
       bar.appendChild(msg);
       bar.appendChild(btn('Save as my cart', 'share-primary', function () { env.act.saveAs(); }));
       bar.appendChild(btn('Close preview', '', function () { env.act.closePreview(); }));

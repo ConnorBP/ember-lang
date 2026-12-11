@@ -151,6 +151,7 @@
   let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
   const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
   const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
+  const PREVIEW_READ_ONLY = 'a shared preview. Save as my cart to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'last_ember';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
@@ -321,7 +322,7 @@
   // saves are durable when localStorage works and no saves key fell back to memory (a failed draft write does not count)
   function savesDurable() { return !!store.ls() && carts.every(function (c) { return !memOnly.has(keySaves(c.id)); }); }
   function blockedNote() { return savesDurable() ? '' : ' Browser storage is blocked here, so they last only until this page closes.'; }
-  function changeWords(c) { return c === 'import' ? 'the import' : c === 'clear' ? 'clearing' : c === 'put-back' ? 'putting back' : 'the last change'; }
+  function changeWords(c) { return c === 'import' ? 'the import' : c === 'clear' ? 'clearing' : c === 'put-back' ? 'putting back' : c === 'replace' ? 'the replacement' : 'the last change'; }
   function prevFile() { const r = SF.read(store.get(K_SAVES_PREV) || ''); return r.ok && r.file.carts.length ? r.file : null; }
 
   function refreshSavesUi() {
@@ -409,8 +410,8 @@
   // each cart's whole array and a new stamp, then the running cart restarts if it is listed. The heap is never written
   // back first: the module's slots are older than the new ones.
   function applySaves(list, change) {
-    const before = list.map(function (r) { return { id: r.id, title: titleOf(r.id), slots: slotsOf(r.id) }; });
-    store.set(K_SAVES_PREV, SF.build(before, { saved: new Date().toISOString(), change: change }, { keepBlank: true }).text);
+    const before = list.filter(function (r) { return r.id !== PREVIEW_ID; }).map(function (r) { return { id: r.id, title: titleOf(r.id), slots: slotsOf(r.id) }; });
+    if (before.length) store.set(K_SAVES_PREV, SF.build(before, { saved: new Date().toISOString(), change: change }, { keepBlank: true }).text);
     list.forEach(function (r) {
       store.set(keySaves(r.id), JSON.stringify(SF.clean(r.slots)));
       store.set(keyStamp(r.id), newStamp());
@@ -609,7 +610,7 @@
       const id = cartId, t = titleOf(id);
       if (!slotsOf(id).length) { say('Nothing to clear: ' + t + ' has no saves here.'); return; }
       openAsk('Clear the saves for ' + t + ' in this browser? ' + t + ' restarts with nothing saved, and play since its last save is lost. ' +
-        'Put back previous saves undoes this. Close or reload any other tab of this page first.', null, false, 'Clear', function () {
+        (id === PREVIEW_ID ? '' : 'Put back previous saves undoes this. ') + 'Close or reload any other tab of this page first.', null, false, 'Clear', function () {
         const res = applySaves([{ id: id, slots: [] }], 'clear');
         say('Cleared the saves for ' + t + '.' + (res.restarted ? ' ' + t + ' restarted with nothing saved.' : restartNote(res)));
         addLog('saves: cleared ' + t, 'ok');
@@ -689,10 +690,11 @@
   function addLogAction(text, cls, label, fn) {
     addLog(text, cls);
     const li = el.logList.lastElementChild;
-    if (!li) return;
+    if (!li) return null;
     const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label;
     b.addEventListener('click', fn);
     li.appendChild(document.createTextNode(' ')); li.appendChild(b);
+    return b;
   }
 
   // ---- status line, chip and LED -------------------------------------------------------------------------
@@ -828,6 +830,12 @@
     });
   }
   function placeText(path, line) { return multi() && path ? path + ':' + line : 'line ' + line; }
+  // after a jump: jumped to <name> (<file>:<n>) - Back to <file>:<m>; Back is a status link (the editor's callback; onNavigate above is the one-file original)
+  function onNavigateFiles(fromLine, toLine, label, fromPath, toPath) {
+    const there = placeText(toPath, toLine);
+    setStatus(['jumped to ' + (label ? label + ' (' + there + ')' : there) + ' - ',
+      { link: 'Back to ' + placeText(fromPath, fromLine), fn: function () { openAt(fromPath || null, fromLine, 0); } }]);
+  }
 
   // what the editor's tools know of the other files of the cart (EP.Sym) and how they open one
   function openFile(path, line, col) {
@@ -1229,7 +1237,7 @@
     cartId = c.id;
     restoredPending = false;
     cartReady = true;
-    editor.setReadOnly(!!c.preview && !EMBED);
+    editor.setReadOnly(!!c.preview && !EMBED, PREVIEW_READ_ONLY);
     document.documentElement.classList.toggle('previewing', lockedCart());
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
     refreshPreviewBar();
@@ -2254,11 +2262,10 @@
     if (r.top > window.innerHeight - 120 || r.bottom < 120) $('apiPanel').scrollIntoView({ block: 'start' });
   }
   $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
-  // after a jump: jumped to <name> (line <n>, or <file>:<n> in a cart of several files) - Back to <the same for where it started>   (ASCII, like every page file); Back is a status link
-  function onNavigate(fromLine, toLine, label, fromPath, toPath) {
-    const there = placeText(toPath, toLine);
-    setStatus(['jumped to ' + (label ? label + ' (' + there + ')' : there) + ' - ',
-      { link: 'Back to ' + placeText(fromPath, fromLine), fn: function () { openAt(fromPath || null, fromLine, 0); } }]);
+  // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
+  function onNavigate(fromLine, toLine, label) {
+    setStatus(['jumped to ' + (label ? label + ' (line ' + toLine + ')' : 'line ' + toLine) + ' - ',
+      { link: 'Back to line ' + fromLine, fn: function () { goToLine(fromLine, 0); } }]);
   }
 
   // ---- layout helpers ------------------------------------------------------------------------------------------------
@@ -2329,6 +2336,7 @@
   const Share = EP.CartShare;
   const myCarts = EP.MyCarts && !EMBED ? EP.MyCarts.create(store, NS) : null;
   let shareUi = null;
+  let lastPutBack = null;               // the Log button that puts the last deleted cart back
   let previewLink = null;               // { check } of the link the preview came from
   const consumedLinks = new Set();      // checks of links saved or closed this session: going back to them opens nothing
   const framedPage = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
@@ -2347,7 +2355,7 @@
       const g = label ? document.createElement('optgroup') : el.cart;
       if (label) g.label = label;
       list.forEach(function (c) {
-        const o = document.createElement('option'); o.value = c.id; o.textContent = c.preview ? c.title + ' (preview)' : c.title; g.appendChild(o);
+        const o = document.createElement('option'); o.value = c.id; o.textContent = c.preview && !EMBED ? c.title + ' (preview)' : c.title; g.appendChild(o);
       });
       if (label) el.cart.appendChild(g);
     };
@@ -2358,8 +2366,17 @@
     const showing = cartReady ? cartId : prefs.cart;
     el.cart.value = cartById(showing) ? showing : prefs.cart;
   }
+  function refusePreviewEdit() {
+    setStatus(['This is a read-only shared preview. ', { link: 'Save as my cart', fn: function () { actions.saveAs(); } }, ' to edit it.']);
+    [$('previewBar'), $('previewBarMore')].forEach(function (bar) {
+      bar.classList.remove('pv-pulse'); void bar.offsetWidth; bar.classList.add('pv-pulse');
+    });
+  }
   function refreshPreviewBar() { if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null); }
 
+  const MAX_OPEN_TABS = 8;
+  // a cart that says nothing of its tabs opens its entry and the first files after it, so a visitor sees there is more than main.ember
+  function openTabsOf(entry, rest) { return [entry].concat(rest).slice(0, MAX_OPEN_TABS); }
   function bundleTextOf(project) { return EP.CartFiles.bundleOf({ id: PREVIEW_ID, entry: project.entry, files: project.files }).text; }
   function startPreview(r) {
     previewMem.clear();
@@ -2368,7 +2385,7 @@
     previewLink = { check: r.check };
     cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
     rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
-    if (rest.length) cartStore.writeManifest(PREVIEW_ID, { entry: p.entry, files: [p.entry].concat(rest), tabs: p.tabs.length ? p.tabs : [p.entry], active: p.active, view: {} });
+    if (rest.length) cartStore.writeManifest(PREVIEW_ID, { entry: p.entry, files: [p.entry].concat(rest), tabs: p.tabs.length ? p.tabs : openTabsOf(p.entry, rest), active: p.active, view: {} });
     rebuildPicker();
     el.cart.value = PREVIEW_ID;
     coldLoadCart(PREVIEW_ID);
@@ -2410,7 +2427,9 @@
     return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', slug: Share.slug(p.title),
       project: function () { return screenProject(); } };
   }
-  function say2(text, cls) { addLog(text, cls || 'ok'); setStatus([text]); }
+  function say2(text, cls, more) { addLog(text, cls || 'ok'); setStatus([text].concat(more || [])); }
+  // a refusal the visitor must see: the Log and status line sit below the fold on a desktop
+  function refuse(title, text) { say2(text, 'err'); shareUi.ask({ title: title, text: text, notice: true }); }
   function download(name, text, mime) {
     try {
       const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -2441,7 +2460,7 @@
     const names = Object.keys(files), entry = EP.CartFiles.ENTRY, rest = names.filter(function (n) { return n !== entry; });
     rest.forEach(function (n) { cartStore.writeFile(id, n, files[n]); });
     cartStore.writeEntry(id, files[entry], orig);
-    cartStore.writeManifest(id, { entry: entry, files: [entry].concat(rest), tabs: tabs && tabs.length ? tabs : [entry], active: active || entry, view: {} });
+    cartStore.writeManifest(id, { entry: entry, files: [entry].concat(rest), tabs: tabs && tabs.length ? tabs : openTabsOf(entry, rest), active: active || entry, view: {} });
     return cartStore.draftsDurable(id, names) && (!rest.length || store.durable(cartStore.keys.manifest(id)));
   }
   function forgetKeys(id) { myCarts.keysOf(id).forEach(function (k) { store.del(k); }); }
@@ -2464,26 +2483,45 @@
     rebuildPicker();
     return id;
   }
-  // an existing cart's files become project's, after the project it held is kept; false when that could not be done
+  // a copy of a cart's saves goes to Put back previous saves: code that replaces the cart can write to them at once
+  function setAsideSaves(id) {
+    if (id === cartId && M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+    const slots = slotsOf(id);
+    if (!SAVES_UI || !slots.length) return;
+    store.set(K_SAVES_PREV, SF.build([{ id: id, title: titleOf(id), slots: slots }], { saved: new Date().toISOString(), change: 'replace' }, { keepBlank: true }).text);
+    refreshSavesUi();
+  }
+  // the status line's way back to the project a Replace kept
+  function restoreLink(id) {
+    const newest = cartStore.keptProjects(id)[0];
+    return newest ? [' ', { link: 'Restore the project', fn: function () { restoreProject(id, newest.key, newest.raw); } }] : [];
+  }
+  // an existing cart's files become project's, after the project it held is kept and its saves are set aside; false when that could not be done
   function replaceCartWith(c, project) {
     clearTimeout(compileTimer);
     persistDraft();
     const held = cartStore.read(c.id, c.orig), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, c.orig, false);
     if (kept === 'failed') { say2('Browser storage did not take the project that would be replaced, so nothing was changed: free some browser storage and try again.', 'err'); return false; }
+    setAsideSaves(c.id);
     const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
     const ok = writeProjectTo(c.id, c.orig, project.files, project.tabs, project.active);
     held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) store.del(cartStore.keys.fdraft(c.id, p)); });
     if (!ok) addLog('browser storage did not take every file of the new project', 'err');
     openCart(c.id);
-    if (kept === 'kept') offerKeptProjects(c.id, 'the project that was replaced is kept in browser storage');
     return true;
   }
 
   const unit = function (n, one, many) { return n + ' ' + (n === 1 ? one : many); };
+  // a title that is a shipped cart's gets ' copy', so the picker never lists two carts of one name
+  function ownTitle(text) {
+    const t = Share.cleanTitle(text), same = t.toLowerCase();
+    return carts.some(function (c) { return !c.user && !c.preview && c.title.toLowerCase() === same; }) ? Share.cleanTitle(t + ' copy') : t;
+  }
+  const REPLACE_NOTE = 'Replacing keeps its project in browser storage (the Log and the status line offer it back) and keeps a copy of its saves for Put back previous saves, because the new code can write to them at once.';
   function importProject(project, name, kind) {
     const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
-    const title = Share.cleanTitle(project.title || stem || 'Imported cart');
-    const byId = project.id ? carts.filter(function (c) { return c.id === project.id; })[0] : null;
+    const title = ownTitle(project.title || stem || 'Imported cart');
+    const byId = kind !== 'link' && project.id ? carts.filter(function (c) { return c.user && c.id === project.id; })[0] : null;
     const bySlug = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
     const clash = byId || bySlug || null, from = kind === 'link' ? 'link' : 'import';
     const doNew = function (t) {
@@ -2493,15 +2531,15 @@
       say2('Imported ' + t + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
     };
     if (!clash) { doNew(title); return; }
-    shareUi.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Replace it with this one (the project it holds is kept and the Log offers it back), or import this as a copy? Saves are not touched.',
-      buttons: [{ label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }, { label: 'Import as a copy', value: 'copy', kind: 'primary' }] }).then(function (res) {
-      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.'); }
+    shareUi.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
+      buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.', 'ok', restoreLink(clash.id)); }
       else if (res.value === 'copy') doNew(Share.cleanTitle(title + ' 2'));
     });
   }
   function importText(text, name) {
     const r = Share.readImport(text);
-    if (r.kind === 'none') { say2(r.reason, 'err'); return; }
+    if (r.kind === 'none') { refuse('Cannot import this', r.reason); return; }
     importProject(r.project, name, r.kind);
   }
 
@@ -2522,7 +2560,7 @@
         choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
         buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'create') return;
-        const title = Share.cleanTitle(res.text), p = screenProject();
+        const title = ownTitle(res.text), p = screenProject();
         const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? 'copy' : 'new' });
         if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
@@ -2533,13 +2571,13 @@
         buttons: [{ label: 'Import', value: 'import', kind: 'primary' }] }).then(function (res) { if (res.value === 'import') importText(res.text, ''); });
     },
     importText: importText,
-    importRefused: function (m) { say2(m, 'err'); },
+    importRefused: function (m) { refuse('Cannot import this', m); },
     renameCart: function () {
       const c = cartById(cartId);
       if (!c || !c.user) return;
       shareUi.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'rename') return;
-        const t = Share.cleanTitle(res.text);
+        const t = ownTitle(res.text);
         if (!myCarts.rename(c.id, t)) { say2('Browser storage did not take the new name.', 'err'); return; }
         c.title = t; rebuildPicker(); refreshSavesUi();
       });
@@ -2547,7 +2585,7 @@
     deleteCart: function () {
       const c = cartById(cartId);
       if (!c || !c.user) return;
-      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? Download the project first to keep a copy.',
+      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? Download the project first to keep a copy. Only the last cart you delete can be put back.',
         buttons: [{ label: 'Download project', value: 'download' }, { label: 'Delete', value: 'delete', kind: 'danger' }] }).then(function (res) {
         if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
         if (res.value !== 'delete') return;
@@ -2556,36 +2594,44 @@
         if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
         carts = carts.filter(function (x) { return x.id !== c.id; });
         rebuildPicker(); refreshSavesUi();
-        addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, function () {
-          if (!myCarts.putBack()) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
+        const putBack = function () {
+          const kept = myCarts.trashed();
+          if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last cart you delete can be put back.', 'warn'); return; }
+          if (!myCarts.putBack(c.id)) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
           const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
           if (!again) return;
-          carts.push({ id: again.id, title: again.title, orig: '', user: true });
+          if (!carts.some(function (x) { return x.id === again.id; })) carts.push({ id: again.id, title: again.title, orig: '', user: true });
           rebuildPicker(); refreshSavesUi();
           say2('Put ' + again.title + ' back.');
-        });
+          if (logButton) { logButton.disabled = true; logButton.textContent = 'put back'; }
+        };
+        let logButton = null;
+        if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
+        lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
+        setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
       });
     },
     closePreview: function () { if (previewCart) pickCart(prefs.cart); },
     saveAs: function () {
       if (!previewCart || !myCarts) return;
       const shown = previewCart;
-      shareUi.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: shown.title, max: 48 },
+      shareUi.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
         buttons: [{ label: 'Save', value: 'save', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'save' || previewCart !== shown) return;
-        const title = Share.cleanTitle(res.text), clash = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
+        const title = ownTitle(res.text), clash = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
         const finish = function (mode) {
           if (previewCart !== shown) return;
           clearTimeout(compileTimer);
           if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
           const p = screenProject(), saves = store.get(keySaves(PREVIEW_ID));
-          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.'); return; }
-          const id = createUserCart({ title: mode === 'copy' ? Share.cleanTitle(title + ' 2') : title, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
-          if (id) { openCart(id); say2('Saved ' + title + ' as one of your carts.'); }
+          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.', 'ok', restoreLink(clash.id)); return; }
+          const saved = mode === 'copy' ? Share.cleanTitle(title + ' 2') : title;
+          const id = createUserCart({ title: saved, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
+          if (id) { openCart(id); say2('Saved ' + saved + ' as one of your carts.'); }
         };
         if (!clash) { finish('new'); return; }
-        shareUi.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a cart named ' + clash.title + '. Replacing keeps its project in browser storage (the Log offers it back) and leaves its saves as they are.',
-          buttons: [{ label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }, { label: 'Save as a copy', value: 'copy', kind: 'primary' }] }).then(function (r2) { if (r2.value === 'replace' || r2.value === 'copy') finish(r2.value); });
+        shareUi.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a cart named ' + clash.title + '. Save this as a copy, or replace it? ' + REPLACE_NOTE,
+          buttons: [{ label: 'Save as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (r2) { if (r2.value === 'replace' || r2.value === 'copy') finish(r2.value); });
       });
     }
   };
@@ -2594,12 +2640,20 @@
     if (!button || !EP.ShareUi || !Share) return;
     shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), moreBars: [$('previewBarMore')], fileInput: $('cartFile'), state: shareState, framed: framedPage,
       copyOut: copyOut, textFallback: textCopyFallback, act: actions, closeOthers: function () { closeScreenPop(false); closeConfirm(); } });
-    window.addEventListener('hashchange', function () {
+    window.addEventListener('hashchange', function (ev) {
       if (EMBED || !cartReady) return;
       const r = Share.decodeHash(location.hash);
-      if (r.none) return;
+      if (r.none) {
+        if (previewLink && cartId === PREVIEW_ID && ev && String(ev.oldURL).indexOf('#share=') >= 0) actions.closePreview();   // Back from the link
+        return;
+      }
       if (!r.ok) { refuseLink(r.reason); return; }
-      if (consumedLinks.has(r.check) || (previewLink && previewLink.check === r.check)) return;
+      if (previewLink && previewLink.check === r.check) return;
+      if (consumedLinks.has(r.check)) {
+        clearFragment();
+        setStatus(['That shared cart was closed. Reload the page to open it again.']);
+        return;
+      }
       openPreview(r);
     });
   }
@@ -2657,7 +2711,7 @@
       onHeldEdit: function () {                  // edits made while a snippet is held are still draft text: save them (and Ctrl+S saves them first)
         draftDirty = true; clearTimeout(draftTimer); draftTimer = setTimeout(persistDraft, 1000);
       },   // snippet mode: a compile scheduled before the hold must not run on a half-filled snippet
-      onNavigate: onNavigate,
+      onNavigate: onNavigateFiles,
       otherFnNames: function () { return EP.Sym.otherNames('fn'); },
       onHistory: function (canUndo, canRedo) { el.undo.disabled = !canUndo; el.redo.disabled = !canRedo; },
       onCompileNow: function () { compile('edit'); },
@@ -2670,7 +2724,11 @@
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
       openFile: function (path, then) { switchTo(path); then(); } });
-    EP.IDE.attach(editor, { onNavigate: onNavigate, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
+    editor.ext.ta.addEventListener('keydown', function (ev) {
+      if (!lockedCart() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key.length === 1 || ev.key === 'Backspace' || ev.key === 'Delete' || ev.key === 'Enter') refusePreviewEdit();
+    });
+    EP.IDE.attach(editor, { onNavigate: onNavigateFiles, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
       palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     audioWake.start();
