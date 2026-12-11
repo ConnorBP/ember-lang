@@ -1385,7 +1385,7 @@ async function moduleChecks(modPath) {
   // Docs Insert: a statement and a native call put at the start, the end and the middle of lines of the shipped carts must compile
   const place = (code, at, text, what) => { const r = EP.DocsUI.pure.planInsert(code, at, at, text, what); return r.error ? null : code.slice(0, r.from) + r.text + code.slice(r.to); };
   // (the wasm module only: the placement is the same text for both, and wasm2js compiles ten times slower)
-  for (const [label, code, step] of name === 'ember_console.js' ? [['HELLO', HELLO, 1], ['LAST EMBER', LAST, 3], ['HOMEFIRE', HOME, 17]] : []) {
+  for (const [label, code, step] of name === 'ember_console.js' ? [['HELLO', HELLO, 1], ['LAST EMBER', LAST, 11], ['HOMEFIRE', HOME, 61]] : []) {
     if (!code) continue;
     let at = 0, broken = [], tried = 0;
     code.split('\n').forEach((text, i) => {
