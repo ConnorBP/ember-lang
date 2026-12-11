@@ -7313,8 +7313,12 @@ struct ConstInitPass {
             ConstFolder folder;
             ConstValue v;
             if (!folder.fold(*arg, v)) {
+                std::string reason;
                 if (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos)
-                    arg_failures.emplace(&call, folder.failure);
+                    reason = folder.failure;
+                else if (const auto inner = arg_failures.find(folder.failed_call); inner != arg_failures.end())
+                    reason = inner->second;
+                if (!reason.empty()) arg_failures.emplace(&call, reason);
                 continue;
             }
             if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) arg = std::move(lit);

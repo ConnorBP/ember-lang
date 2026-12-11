@@ -1,0 +1,5 @@
+// expect-error: divides by zero
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+const A: i64 = 3;
+const S: i64 = sq(sq(A / 0));
+fn main() -> i64 { return S; }
