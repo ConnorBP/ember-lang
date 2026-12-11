@@ -2070,6 +2070,7 @@
   function insertFromDocs(text, what) {
     const ta = editor.textarea, plan = EP.DocsUI.pure.planInsert(ta.value, ta.selectionStart, ta.selectionEnd, text, what);
     if (plan.error) return { ok: false, message: plan.error };
+    const inserted = ta.value.slice(0, plan.from) + plan.text + ta.value.slice(plan.to);   // while the text is still this, Undo takes back the insert and nothing else
     const go = function () {
       ta.setSelectionRange(plan.from, plan.to);
       editor.insertAtCaret(plan.text);
@@ -2078,7 +2079,8 @@
       setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
     };
     if (!(inApp() && phone.showCode(go))) go();
-    return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible() };
+    return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible(),
+      undo: function () { if (ta.value === inserted) editor.undo(); } };
   }
   function showCodeFromDocs() {
     if (inApp() && phone.showCode()) return;
@@ -2104,7 +2106,7 @@
         if (bad >= 0) { file = ['ide_md.js', 'ide_docs_data.js', 'ide_docs.css', 'ide_docs_ui.js'][bad]; throw got[bad].reason; }
         const t0 = performance.now();
         docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
-          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, undo: function () { editor.undo(); }, showCode: showCodeFromDocs, copy: copyDoc,
+          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, errors: function () { return errCount; }, showCode: showCodeFromDocs, copy: copyDoc,
           place: savedDocsPlace(), remember: rememberDocsPlace, log: function (m) { addLog(m, 'warn'); } });
         if (status) status.remove();
         $('docsKeys').hidden = true;
@@ -2126,7 +2128,7 @@
   }
   function openDocs(name) {
     const p = $('apiPanel');
-    if (!p) return Promise.resolve();
+    if (!p || EMBED) return Promise.resolve();       // a frame never loads the Docs
     if (inApp()) phone.openFromMenu('docs');
     p.open = true;
     return ensureDocs().then(function () {

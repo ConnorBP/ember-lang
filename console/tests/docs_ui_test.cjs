@@ -185,6 +185,28 @@ section('insert placement');
   eq(put(cart, word, art, 'example').split('\n').slice(4, 8), ['    sprite(r"""', '  ..dd..', '  dceecd', '""", 0);'], 'the lines of a raw string stay as written');
   eq(put('a', 1, 'f', 'colour'), 'af', 'a colour digit goes in as typed');
   eq([P.braceDepth('fn a() { // }\n  "}" '), P.braceDepth('{ { }')], [1, 1], 'braces in comments and strings do not count');
+  // the shipped HELLO cart: the carets that used to land where the text could not compile
+  const hello = fs.readFileSync(path.join(REPO, 'console', 'carts', 'hello.ember'), 'utf8');
+  const after = (needle, text, what, plus) => put(hello, hello.indexOf(needle) + (plus || 0), text, what);
+  const lineOf = (code, n) => code.split('\n')[n - 1];
+  const around = (code, needle, count) => { const l = code.split('\n'); return l.slice(l.findIndex((x) => x.indexOf(needle) === 0), l.findIndex((x) => x.indexOf(needle) === 0) + count); };
+  const sprite = after('dceecd', 'rect(x, y, w, h)', 'rect');
+  eq(lineOf(sprite, 20), '    rect(x, y, w, h);', 'a caret in the sprite art puts the call after the call that holds the art');
+  eq(lineOf(sprite, 19), '    """, 0);', 'the art is left whole');
+  eq(lineOf(after('sprite(', 'sprite(data, id)', 'sprite', 2), 20), '    sprite(data, id);', 'a caret on the word sprite puts the call after the whole call');
+  eq(lineOf(after('HELLO, EMBER!', 'rect(x, y, w, h)', 'rect', 3), 44), '    rect(x, y, w, h);', 'a caret inside a string goes below its statement');
+  eq(lineOf(after('// LEFT', 'cls(c)', 'cls', 3), 36), '    cls(c);', 'a caret inside a comment goes below its line');
+  const closed = put(hello, hello.lastIndexOf('\n}') + 1, 'rect(x, y, w, h)', 'rect').split('\n');
+  eq(closed.slice(-3, -1), ['    rect(x, y, w, h);', '}'], 'a caret on the closing brace of a function puts the statement inside it, above the brace');
+  eq(around(after('@entry', 'fn jingle_start() {\n    beep(440, 80);\n}', 'example'), 'fn jingle_start', 5), ['fn jingle_start() {', '    beep(440, 80);', '}', '', '@entry'], 'a caret on an annotation line puts a declaration above the annotation, not between it and its function');
+  eq(around(after('fn reloaded() {', 'fn lit() {\n    cls(1);\n}', 'example', 3), 'fn lit', 6), ['fn lit() {', '    cls(1);', '}', '', '@on_reload', 'fn reloaded() {'], 'a caret on a function header puts a declaration above the function and its annotation');
+  eq(after('hello', 'global speed: i64 = 1;', 'example', 3).split('\n').slice(0, 7), ['// HELLO - your first Ember Pocket cart.', '// Edit anything here and the console updates as you type.', '//   ARROWS move the spark   A beeps   B changes its colour', '// Try: change the pixel art below, a number, or a colour.', '', 'global speed: i64 = 1;', ''], 'a caret in the header comment puts a declaration after the whole comment');
+  eq(after('global y', 'global x: i64 = 3;', 'example'), 'this cart already declares x (line 6)', 'a declaration of a name the cart has is refused, with the line');
+  eq(after('global y', 'fn tick() {\n}', 'example'), 'this cart already declares tick (line 34)', 'so is a function that exists');
+  eq(put('@on_tick fn tick() { cls(0); }\n', 3, 'rect(x, y, w, h)', 'rect'), '@on_tick fn tick() { cls(0);\n    rect(x, y, w, h);\n}\n', 'a one-line function takes the call in its body');
+  eq(put('struct P {\n    x: i64,\n}\n@on_tick fn tick() {\n}\n', 12, 'cls(c)', 'cls'), 'put the caret inside a function to insert code', 'a statement does not go inside a struct');
+  eq(put('@on_tick fn tick() {\n    rect(1,\n        2);\n}\n', 30, 'cls(c)', 'cls'), '@on_tick fn tick() {\n    rect(1,\n        2);\n    cls(c);\n}\n', 'a call split over two lines is finished first');
+  eq(put('@on_tick fn tick() {\n    cls(1);\n\n    cls(2);\n}\n', 33, 'rect(x, y, w, h)', 'rect'), '@on_tick fn tick() {\n    cls(1);\n    rect(x, y, w, h);\n    cls(2);\n}\n', 'a blank line inside a function takes the call at the indentation above it');
 }
 
 // ---- guide navigation ------------------------------------------------------------------------------------------------

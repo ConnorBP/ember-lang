@@ -72,24 +72,35 @@
     nat.forEach(function (n) { if (!n.math && !n.group) { n.group = 'Other'; gBy.Other.items.push(n); } });
     gBy.Math = { name: 'Math', items: nat.filter(function (n) { return n.math; }), headId: null, tip: null, example: null };
     var groups = GROUP_ORDER.concat(['Math']).map(function (name) { return gBy[name]; });
-    var blocks = emberBlocks(home);
+    var blocks = emberBlocks(home), shownAlready = [];
     groups.forEach(function (g) {
       if (g.headId) g.tip = tipOf(sectionBlocks(home, g.headId), md);
       var names = g.items.map(function (n) { return n.name; }), best = null, bestIn = false;
       blocks.forEach(function (e) {
-        if (e.block.text.split('\n').length > MAX_EXAMPLE_LINES || !callsAny(e.block.text, names)) return;
+        if (e.block.text.split('\n').length > MAX_EXAMPLE_LINES || !callsAny(e.block.text, names) || shownAlready.indexOf(e.block) >= 0) return;
         var inside = !!g.headId && e.h3 === g.headId;
         if (!best || (inside && !bestIn) || (inside === bestIn && e.block.text.length < best.text.length)) { best = e.block; bestIn = inside; }
       });
       g.example = best;
+      if (best) shownAlready.push(best);
     });
     return { nat: nat, byName: byName, groups: groups, groupByName: gBy, ast: ast, title: title, data: data, md: md, topics: data.topics || {} };
   }
 
   // Can this example go into a cart at the caret? Not a whole cart (it brings its own entry points), and every call is a native or something the example defines.
+  // A name the example assigns to (at the start of a statement) without declaring it: it would need a variable of the cart.
+  function assignsUndeclared(bare) {
+    var declared = Object.create(null), hit, re = /\b(?:let|mut|const|global|auto|constexpr)\s+(?:mut\s+)?([A-Za-z_]\w*)|\bfor\s*\(\s*([A-Za-z_]\w*)|\b([A-Za-z_]\w*)\s*:(?!:)/g;
+    while ((hit = re.exec(bare))) declared[hit[1] || hit[2] || hit[3]] = true;
+    var assign = /(?:^|[;{}])\s*([A-Za-z_]\w*)(?:\s*(?:\[[^\]]*\]|\.\w+))*\s*(?:[-+*\/%&|^]|<<|>>)?=(?!=)/g;
+    while ((hit = assign.exec(bare))) if (!declared[hit[1]]) return true;
+    return false;
+  }
   function insertable(m, lex, text) {
-    if (/@(?:entry|on_tick|on_reload|event)\b/.test(text)) return false;
-    if (/\.\.\.|\brettype\b|\bparam2?\b|:\s*type\b|\bname\s*\(/.test(maskCode(text))) return false;   // a grammar schematic, not code
+    var masked = maskCode(text);
+    if (/@(?:entry|on_tick|on_reload|event)\b/.test(masked)) return false;
+    if (/\.\.\.|\brettype\b|\bparam2?\b|:\s*type\b|\bname\s*\(/.test(masked)) return false;   // a grammar schematic, not code
+    if (/compile error|\btraps?\b/i.test(text) || assignsUndeclared(masked)) return false;     // an example that says it fails, or needs a variable the reader has to have
     var defined = Object.create(null), re = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)/g, hit;
     while ((hit = re.exec(text))) defined[hit[1]] = true;
     var bare = text.replace(/\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"/g, ''), call = /([A-Za-z_][A-Za-z0-9_]*)\s*\(/g, prior;
@@ -108,8 +119,9 @@
 
   // ---- where an insert goes ------------------------------------------------------------------------------------
   var INDENT_UNIT = '    ', DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
+  var SPANS = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
   function maskCode(code) {                // comments and strings blanked, every offset and line break kept
-    return code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|r?"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, function (t) { return t.replace(/[^\n]/g, ' '); });
+    return code.replace(new RegExp(SPANS, 'g'), function (t) { return t.replace(/[^\n]/g, ' '); });
   }
   function braceDepth(code) {
     var bare = maskCode(code);
@@ -144,9 +156,77 @@
     }
     return null;
   }
+  function depthAt(masked, at) {           // how many braces are open at offset `at` of masked code
+    var n = 0;
+    for (var i = 0; i < at; i++) { var c = masked.charAt(i); if (c === '{') n++; else if (c === '}') n--; }
+    return n;
+  }
+  function openHeaders(masked, at) {       // the text before each brace still open at `at`, outermost first
+    var stack = [], from = 0;
+    for (var i = 0; i < at; i++) {
+      var c = masked.charAt(i);
+      if (c === '{') { stack.push(masked.slice(from, i).trim()); from = i + 1; }
+      else if (c === '}') { stack.pop(); from = i + 1; }
+      else if (c === ';') from = i + 1;
+    }
+    return stack;
+  }
+  function spanEndAt(code, at) {           // the end of the string or comment that holds offset `at`, else `at`
+    var re = new RegExp(SPANS, 'g'), hit;
+    while ((hit = re.exec(code)) && hit.index < at) if (at < hit.index + hit[0].length) return hit.index + hit[0].length;
+    return at;
+  }
+  function statementEnd(masked, at) {      // the end of the line where the statement holding `at` stops: calls and brackets closed, no operator left hanging
+    var b = lineBounds(masked, at), open = 0, i;
+    for (i = 0; i < b.end; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
+    while (b.end < masked.length && (open > 0 || /[-+*\/%&|=.]\s*$/.test(masked.slice(b.start, b.end)))) {
+      b = lineBounds(masked, b.end + 1);
+      for (i = b.start; i < b.end; i++) { var d = masked.charAt(i); if (d === '(' || d === '[') open++; else if (d === ')' || d === ']') open--; }
+    }
+    return b.end;
+  }
+  function statementStart(masked, at) {   // the first line of the statement that holds `at`: the line where no call or bracket is still open
+    var b = lineBounds(masked, at);
+    while (b.start > 0) {
+      var open = 0;
+      for (var i = 0; i < b.start; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
+      if (open <= 0) break;
+      b = lineBounds(masked, b.start - 1);
+    }
+    return b;
+  }
+  var LEAD_LINE = /^\s*(?:\/\/|@\w+(?:\([^)]*\))?\s*$)/, DECLARATION_LINE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)?(?:fn|struct|enum|global|const|constexpr|static_assert|namespace|priv)\b/;
+  function lineAbove(code, b) { return b.start > 0 ? lineBounds(code, b.start - 1) : null; }
+  function leadStart(code, b) {            // where the comment and annotation lines directly above line b begin (b itself when none)
+    for (var p = lineAbove(code, b); p && LEAD_LINE.test(code.slice(p.start, p.end)); p = lineAbove(code, b)) b = p;
+    return b.start;
+  }
+  function leadEnd(code, b) {              // the last line of the run of comment and annotation lines that starts at b
+    for (var n = b.end < code.length ? lineBounds(code, b.end + 1) : null; n && LEAD_LINE.test(code.slice(n.start, n.end)); n = b.end < code.length ? lineBounds(code, b.end + 1) : null) b = n;
+    return b;
+  }
+  function topLevelNames(masked) {         // { name: line } of the functions, structs, enums, globals and consts declared outside every block
+    var names = Object.create(null), depth = 0;
+    masked.split('\n').forEach(function (l, i) {
+      var hit = depth === 0 && /^\s*(?:@\w+(?:\([^)]*\))?\s+)?(?:fn|struct|enum|global|const|constexpr)\s+(?:mut\s+)?([A-Za-z_]\w*)/.exec(l);
+      if (hit && !(hit[1] in names)) names[hit[1]] = i + 1;
+      depth += (l.match(/\{/g) || []).length - (l.match(/\}/g) || []).length;
+    });
+    return names;
+  }
+  function blankLineIndent(code, masked, b) {   // a blank line takes the indentation the line above it asks for
+    for (var p = lineAbove(code, b); p; p = lineAbove(code, p)) {
+      var l = code.slice(p.start, p.end);
+      if (l.trim()) return indentOf(l) + (/\{\s*$/.test(masked.slice(p.start, p.end)) ? INDENT_UNIT : '');
+    }
+    return '';
+  }
   // planInsert(code, from, to, text, what) -> { from, to, text, select: [a, b] | null, line } | { error }: replace code[from..to] by text.
   // what: 'colour' goes in as typed; 'example' is a block of statements or declarations; any other word is the native whose call it is.
-  // Code goes on a line of its own below the caret's line, with that line's indentation (one more after a '{'), and a native gets its ';'.
+  // The place is read from the code with strings and comments blanked. A statement goes on a line of its own below the line where the caret's
+  // statement ends (a caret in a string or comment counts from its end), with that line's indentation (one more after a '{'), and a native gets its ';'.
+  // Where that line closes its function the statement goes above it. A declaration goes outside every function, below the line or, from a
+  // function header, an annotation or the comment above one, above that whole group.
   function planInsert(code, from, to, text, what) {
     function plan(f, t, body, mark) {      // mark: where in body the first parameter name sits, or -1
       var sel = null;
@@ -155,24 +235,43 @@
     }
     function markIn(lead, body) { var k = /\(\s*/.exec(body); return what === 'example' || !k ? -1 : lead.length + k.index + k[0].length; }
     if (what === 'colour') return plan(from, to, text, -1);
-    var isDecl = DECLARATION_START.test(text), inside = braceDepth(code.slice(0, to)) > 0;
-    var body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
-    if (isDecl && inside) return { error: 'move the caret outside every function to insert a declaration' };
-    if (!isDecl && !inside) {
+    var masked = maskCode(code), isDecl = DECLARATION_START.test(text), body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
+    var caret = spanEndAt(code, to), b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
+    var depthStart = depthAt(masked, b.start), depthEnd = depthAt(masked, b.end);
+    if (isDecl) {
+      if (depthStart > 0 && depthEnd > 0) return { error: 'move the caret outside every function to insert a declaration' };
+      var have = topLevelNames(masked), mine = topLevelNames(maskCode(text)), clash = Object.keys(mine).filter(function (n) { return n in have; })[0];
+      if (clash) return { error: 'this cart already declares ' + clash + ' (line ' + have[clash] + ')' };
+      var out = what === 'example' ? reindent(body, '') : body;
+      if (!line.trim()) return plan(b.start, b.end, out, markIn('', body));
+      var run = leadEnd(code, b), after = run.end < code.length ? lineBounds(code, run.end + 1) : null;
+      if (depthEnd > 0 || (LEAD_LINE.test(line) && after && DECLARATION_LINE.test(code.slice(after.start, after.end)))) {
+        var at = leadStart(code, b);       // a header, an annotation or a comment that belongs to the declaration below it: go above the group
+        return plan(at, at, out + '\n\n', markIn('', body));
+      }
+      if (LEAD_LINE.test(line)) b = run;
+      return plan(b.end, b.end, '\n\n' + out, markIn('\n\n', body));
+    }
+    if (depthStart === 0 && depthEnd === 0) {
       var tick = tickBody(code);
       if (!tick) return { error: 'put the caret inside a function to insert code' };
       var kept = code.slice(tick.open, tick.close).replace(/\s+$/, ''), end = tick.open + kept.length;
-      var prior = kept.trim() ? code.slice(lineBounds(code, end - 1).start, end) : '', pad = prior.trim() ? indentOf(prior) : tick.fnIndent + INDENT_UNIT;
+      var prior = kept.indexOf('\n') >= 0 ? code.slice(lineBounds(code, end - 1).start, end) : '', pad = prior.trim() ? indentOf(prior) : tick.fnIndent + INDENT_UNIT;
       var placed = what === 'example' ? reindent(body, pad) : pad + body, lead = '\n' + placed;
       if (code.slice(end, tick.close).indexOf('\n') >= 0) return plan(end, end, lead, markIn('\n' + pad, body));
       return plan(end, tick.close, lead + '\n' + tick.fnIndent, markIn('\n' + pad, body));
     }
-    var b = lineBounds(code, to), line = code.slice(b.start, b.end), indent = isDecl ? '' : indentOf(line);
-    if (!isDecl && /\{\s*$/.test(maskCode(line))) indent += INDENT_UNIT;
-    var out = what === 'example' ? reindent(body, indent) : indent + body;
-    if (!line.trim()) return plan(b.start, b.end, out, markIn(indent, body));
-    var gap = isDecl ? '\n\n' : '\n';
-    return plan(b.end, b.end, gap + out, markIn(gap + indent, body));
+    var closing = depthStart > 0 && depthEnd === 0, headers = openHeaders(masked, closing ? b.start : b.end);
+    if (!headers.some(function (h) { return /\bfn\b/.test(h); }) || /^(?:struct|enum)\b/.test(headers[headers.length - 1])) return { error: 'put the caret inside a function to insert code' };
+    if (closing) {                         // the caret's line ends the function: the statement goes above it, one level in
+      var inner = indentOf(line) + INDENT_UNIT;
+      return plan(b.start, b.start, (what === 'example' ? reindent(body, inner) : inner + body) + '\n', markIn(inner, body));
+    }
+    var first = statementStart(masked, caret), indent = line.trim() ? indentOf(code.slice(first.start, first.end)) : blankLineIndent(code, masked, b);
+    if (line.trim() && /\{\s*$/.test(masked.slice(b.start, b.end))) indent += INDENT_UNIT;
+    var stmt = what === 'example' ? reindent(body, indent) : indent + body;
+    if (!line.trim()) return plan(b.start, b.end, stmt, markIn(indent, body));
+    return plan(b.end, b.end, '\n' + stmt, markIn('\n' + indent, body));
   }
 
   // ---- terms and spans -------------------------------------------------------------------------------------
@@ -213,8 +312,6 @@
     });
     return out.map(function (tk) { return [tk[0], tk[1], tk[0] && termKind(m, lex, tk[1]) ? tk[1] : '']; });
   }
-  // The short passage a card shows for a keyword, annotation or type: the table row that names it, else the first paragraph or list item of
-  // its guide section that mentions it (a paragraph that only introduces something with ':' does not count), cut after a sentence or two.
   var CARD_MAX = 230;
   function cutSpans(spans) {
     var out = [], len = 0;
@@ -231,39 +328,78 @@
     }
     return out;
   }
-  function mentions(md, spans, word) {
-    var t = md.plainText(spans), at = t.indexOf(word);
+  function wordAt(text, word) {            // where `word` stands in text as a whole word, else -1
+    var at = text.indexOf(word);
     while (at >= 0) {
-      if (!/[A-Za-z0-9_@]/.test(t.charAt(at - 1) || ' ') && !/[A-Za-z0-9_]/.test(t.charAt(at + word.length) || ' ')) return true;
-      at = t.indexOf(word, at + 1);
+      if (!/[A-Za-z0-9_@]/.test(text.charAt(at - 1) || ' ') && !/[A-Za-z0-9_]/.test(text.charAt(at + word.length) || ' ')) return at;
+      at = text.indexOf(word, at + 1);
     }
-    return false;
+    return -1;
   }
-  function topicPassage(m, topic, word) {
-    var a = m.ast(topic.path), md = m.md, i = 0, plain = md.plainText, rowHit = null, loose = null, tableHit = null;
-    for (; i < a.length; i++) if (a[i].id === topic.id) break;
-    for (i++; i < a.length && a[i].k !== 'h'; i++) {
-      var b = a[i];
-      if (b.k === 'table') {
-        b.rows.forEach(function (r) {
-          if (rowHit) return;
-          if (plain(r[0]).trim() === word) {
-            var spans = [];
-            r.slice(1).forEach(function (cell, c) {
-              if (!plain(cell).trim() || plain(cell).trim() === 'n/a') return;
-              if (spans.length) spans.push({ s: 'p', t: '. ' });
-              spans.push({ s: 'b', kids: [{ s: 'p', t: plain(b.head[c + 1]) + ': ' }] });
-              spans = spans.concat(cell);
-            });
-            rowHit = spans;
-          } else if (!tableHit && mentions(md, r[0], word)) tableHit = r;
-        });
-      } else if (!loose) {
-        var spansList = b.k === 'p' ? [b.spans] : b.k === 'ul' || b.k === 'ol' ? b.items.map(function (it) { return it.spans; }) : [];
-        spansList.forEach(function (sp) { if (!loose && !/:\s*$/.test(plain(sp).trim()) && mentions(md, sp, word)) loose = sp; });
+  function codeMentions(spans, word) { return spans.some(function (x) { return x.s === 'code' ? wordAt(x.t, word) >= 0 : !!x.kids && codeMentions(x.kids, word); }); }
+  function sliceSpans(md, spans, from) {   // the spans from plain-text offset `from` on; a code span is kept whole
+    var out = [], pos = 0;
+    spans.forEach(function (x) {
+      var len = md.plainText([x]).length;
+      if (pos + len > from) {
+        if (x.kids) out.push({ s: x.s, kids: sliceSpans(md, x.kids, from - pos) });
+        else if (x.s === 'code' || pos >= from) out.push(x);
+        else out.push({ s: x.s, t: x.t.slice(from - pos) });
       }
+      pos += len;
+    });
+    return out;
+  }
+  function fromSentenceOf(md, spans, word) {   // the paragraph, or from the sentence that first names the word when the card's room would end before it
+    var text = md.plainText(spans), at = wordAt(text, word), start = 0, re = /[.!?]\s+/g, hit;
+    while (at > CARD_MAX - 60 && (hit = re.exec(text)) && hit.index < at) start = hit.index + hit[0].length;
+    return start > 0 ? sliceSpans(md, spans, start) : spans;
+  }
+  // The short passage a card shows for a keyword, annotation or type, from its guide section: the table row that names it, else the first
+  // paragraph or list item that names it inside code, else in words (a paragraph that only introduces something with ':' comes last), else the
+  // first paragraph when the heading is the word itself. The section's own blocks come first, its sub-sections after; a line of code that uses
+  // the word, and the first paragraph, are the last resorts. Cut after a sentence or two.
+  var PLAIN_ENGLISH = { 'in': true, as: true, 'do': true };   // words that also turn up in ordinary sentences: only code counts as naming them
+  function topicPassage(m, topic, word) {
+    var md = m.md, plain = md.plainText, ast = m.ast(topic.path), all = sectionBlocks(ast, topic.id), head = ast.filter(function (b) { return b.id === topic.id; })[0];
+    var own = all.slice(0, all.findIndex(function (b) { return b.k === 'h'; }) < 0 ? all.length : all.findIndex(function (b) { return b.k === 'h'; }));
+    var example = null, first = null;
+    function colon(sp) { return /:\s*$/.test(plain(sp).trim()); }
+    function find(blocks, headIsWord) {
+      var row = null, form = null, mention = null, codeColon = null, firstOwn = null, aside = null;
+      (function walk(list, inQuote) {
+        list.forEach(function (b) {
+          if (b.k === 'quote') { walk(b.blocks, true); return; }
+          if (b.k === 'table') {
+            b.rows.forEach(function (r) {
+              if (!row && plain(r[0]).trim().replace(/\(.*$/, '') === word) {
+                var spans = [];
+                r.slice(1).forEach(function (cell, c) {
+                  if (!plain(cell).trim() || plain(cell).trim() === 'n/a') return;
+                  if (spans.length) spans.push({ s: 'p', t: '. ' });
+                  spans.push({ s: 'b', kids: [{ s: 'p', t: plain(b.head[c + 1]) + ': ' }] });
+                  spans = spans.concat(cell);
+                });
+                row = spans;
+              } else if (!form && codeMentions(r[0], word)) form = r[0].concat([{ s: 'p', t: ' - ' + r.slice(1).map(plain).filter(Boolean).join(', ') }]);
+            });
+          } else if (b.k === 'code') {
+            if (!example) b.text.split('\n').forEach(function (l) { if (!example && wordAt(l, word) >= 0 && l.replace(word, '').replace(/[\s:;{}()]/g, '')) example = [{ s: 'p', t: 'Example: ' }, { s: 'code', t: l.trim() }]; });
+          } else {
+            (b.k === 'p' ? [b.spans] : b.k === 'ul' || b.k === 'ol' ? b.items.map(function (it) { return it.spans; }) : []).forEach(function (sp) {
+              if (inQuote) { aside = aside || (!colon(sp) && wordAt(plain(sp), word) >= 0 ? sp : null); return; }
+              if (!first && !colon(sp)) first = sp;
+              if (!firstOwn && !colon(sp)) firstOwn = sp;
+              if (colon(sp)) { if (codeMentions(sp, word)) codeColon = codeColon || sp; }
+              else if (codeMentions(sp, word) || (!PLAIN_ENGLISH[word] && wordAt(plain(sp), word) >= 0)) mention = mention || sp;
+            });
+          }
+        });
+      })(blocks, false);
+      var named = headIsWord && head && head.text.replace(/`/g, '').trim() === word ? firstOwn : null, pick = mention || codeColon || named || aside;
+      return row || (form && cutSpans(form)) || (pick && cutSpans(fromSentenceOf(md, pick, word))) || null;
     }
-    return rowHit || (loose && cutSpans(loose)) || null;
+    return find(own, true) || find(all, false) || example || (first && cutSpans(first)) || null;
   }
   // everything a card shows for a word: { kind, word, native, topic, title, para }, or null when the word is not a term
   function card(m, lex, word) {
@@ -359,7 +495,7 @@
   // ---- DOM ---------------------------------------------------------------------------------------------------
   // create(host, o) -> { open(target), show(tab), state(), search(q), focusSearch(), root, model }
   //   o: { doc, md, lex, data, natives, math, palette() -> { rgba, names }, keysSource (the Keys table), keysNote, insert(text, what),
-  //        copy(text, codeEl), log(message), place: { tab, group, page } (where it opens), remember(place) }
+  //        errors() -> how many errors the cart has now, copy(text, codeEl), log(message), place: { tab, group, page } (where it opens), remember(place) }
   function create(host, o) {
     var doc = o.doc || host.ownerDocument, win = doc.defaultView, md = o.md, lex = o.lex, data = o.data;
     if (!data.pages.length) throw new Error('The guide has no pages.');
@@ -518,13 +654,29 @@
       if (shown && !wasShown && ui.sheet && reading[state.tab] !== undefined) ui.sheet.scrollTop = reading[state.tab];
       wasShown = shown;
       var w = ui.root.clientWidth;
-      if (w > 0) ui.root.classList.toggle('dx-narrow', w < 620);
+      if (w > 0) { var was = ui.root.classList.contains('dx-narrow'); ui.root.classList.toggle('dx-narrow', w < 620); if (was !== (w < 620)) fitRail(); }
       if (ui.top.offsetHeight) {
         doc.documentElement.style.setProperty('--dx-toph', ui.top.offsetHeight + 'px');
         doc.documentElement.style.setProperty('--dx-stick', ui.top.offsetHeight + ui.rail.offsetHeight + 'px');
       }
     }
 
+    function fitRail() {                     // the narrow window's rail wraps and scrolls: it ends below a whole row, never through one
+      var rail = ui.rail;
+      rail.style.maxHeight = '';
+      if (phone() || !ui.root.classList.contains('dx-narrow') || rail.scrollHeight <= rail.clientHeight) return;
+      var cs = win.getComputedStyle(rail), top = rail.getBoundingClientRect().top, room = parseFloat(cs.maxHeight), fit = 0, next = Infinity;
+      var frame = parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth), content = cs.boxSizing === 'border-box' ? 0 : parseFloat(cs.paddingTop) + frame;
+      if (!(room > 0)) return;
+      var edge = rail.scrollTop; rail.scrollTop = 0;
+      Array.prototype.forEach.call(rail.querySelectorAll('.dx-rrow, .dx-orow'), function (r) {
+        var b = r.getBoundingClientRect();
+        if (b.height > 0 && b.bottom - top + frame <= room) fit = Math.max(fit, b.bottom - top);
+      });
+      Array.prototype.forEach.call(rail.querySelectorAll('.dx-rrow, .dx-orow'), function (r) { var t = r.getBoundingClientRect().top - top; if (r.offsetHeight > 0 && t >= fit) next = Math.min(next, t); });
+      rail.scrollTop = edge;
+      if (fit > 0) rail.style.maxHeight = Math.min(fit + frame, next) - content + 'px';
+    }
     function show(tab, keepScroll) {
       state.tab = tab;
       closeCard();
@@ -533,7 +685,7 @@
         b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
         if (on) ui.view.setAttribute('aria-labelledby', b.id);
       });
-      clear(ui.rail); clear(ui.view); stopSpy(); shownPage = '';
+      clear(ui.rail); clear(ui.view); stopSpy(); shownPage = ''; picked = '';
       ui.rail.scrollLeft = 0;
       ui.rail.classList.remove('dx-pages-open');
       ui.root.setAttribute('data-tab', tab);
@@ -546,6 +698,7 @@
       }
       if (!keepScroll) scrollToTop();
       measure();
+      fitRail();
       if (o.remember) o.remember({ tab: state.tab, group: state.group, page: state.page });
     }
 
@@ -593,15 +746,34 @@
     function showRef() {
       railHead('Natives');
       m.groups.forEach(function (g) {
-        railRow(g.name, g.name === state.group, function () { state.group = g.name; scrollToEl(ui.view.querySelector('[id="dx-g-' + g.name + '"]')); markGroup(g.name); }, { colour: GROUP_COLOUR[g.name], count: g.items.length });
+        railRow(g.name, g.name === state.group, function () { state.group = picked = g.name; scrollToEl(ui.view.querySelector('[id="dx-g-' + g.name + '"]')); markGroup(g.name); }, { colour: GROUP_COLOUR[g.name], count: g.items.length });
       });
       railHead('Console');
-      railRow('Buttons', false, function () { scrollToEl(ui.view.querySelector('#dx-buttons')); });
-      railRow('Palette', false, function () { scrollToEl(ui.view.querySelector('#dx-palette')); });
+      railRow('Buttons', false, function () { picked = 'Buttons'; scrollToEl(ui.view.querySelector('#dx-buttons')); markGroup('Buttons'); });
+      railRow('Palette', false, function () { picked = 'Palette'; scrollToEl(ui.view.querySelector('#dx-palette')); markGroup('Palette'); });
       m.groups.forEach(groupSection);
       buttonsWidget(); paletteWidget();
+      startSpy(refSpy);
     }
-    function markGroup(name) { mark(ui.rail.querySelectorAll('.dx-rrow'), function (b) { return b.querySelector('.dx-rtxt').textContent === name; }); }
+    var picked = '';
+    function markGroup(name) {
+      mark(ui.rail.querySelectorAll('.dx-rrow'), function (b) { return b.querySelector('.dx-rtxt').textContent === name; });
+      var row = ui.rail.querySelector('.dx-rrow.on');
+      if (row) keepInRail(row);
+    }
+    function sectionName(sec) { return sec.id === 'dx-buttons' ? 'Buttons' : sec.id === 'dx-palette' ? 'Palette' : sec.id.replace(/^dx-g-/, ''); }
+    function refSpy() {                      // the chip of the section at the reading line; at the very end the one just picked, which may never reach the line
+      var secs = Array.prototype.slice.call(ui.view.querySelectorAll('.dx-group')), line = readingLine(), cur = 0, sc = scrollsItself() ? ui.view : sheetScroller();
+      secs.forEach(function (g, i) { if (g.getBoundingClientRect().top <= line) cur = i; });
+      var want = secs.map(sectionName).indexOf(picked);
+      if (want > cur && sc && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) cur = want;
+      if (secs[cur]) markGroup(sectionName(secs[cur]));
+    }
+    function keepInRail(row) {               // the chip stays in sight in a rail that scrolls (narrow and phone layouts), without moving anything around it
+      var r = row.getBoundingClientRect(), R = ui.rail.getBoundingClientRect();
+      if (r.left < R.left) ui.rail.scrollLeft -= R.left - r.left; else if (r.right > R.right) ui.rail.scrollLeft += r.right - R.right;
+      if (r.top < R.top) ui.rail.scrollTop -= R.top - r.top; else if (r.bottom > R.bottom) ui.rail.scrollTop += r.bottom - R.bottom;
+    }
     function groupSection(g) {
       var s = el('section', 'dx-group', ui.view); s.id = 'dx-g-' + g.name;
       var h = el('header', 'dx-ghead', s);
@@ -676,7 +848,7 @@
           if (q.path !== path) return;
           rb.setAttribute('aria-current', 'page');
           var sub = el('div', 'dx-outline', group);
-          outline(ast).forEach(function (h) { btn('dx-orow', h.text.replace(/^\d+\.\s*/, ''), sub, function () { scrollToId(h.id); }).setAttribute('data-id', h.id); });
+          outline(ast).forEach(function (h) { var label = h.text.replace(/^\d+\.\s*/, ''), row = btn('dx-orow', label, sub, function () { scrollToId(h.id); }); row.setAttribute('data-id', h.id); row.title = label; });
         });
       });
       var crumbs = el('div', 'dx-crumbs', ui.view), sec0 = sections.filter(function (s) { return s.pages.indexOf(p) >= 0; })[0];
@@ -688,19 +860,24 @@
       if (at > 0) btn('dx-pn-prev', 'Previous: ' + m.title(order[at - 1]), pn, function () { open({ tab: 'guide', page: order[at - 1] }); });
       if (at < order.length - 1) btn('dx-pn-next', 'Next: ' + m.title(order[at + 1]), pn, function () { open({ tab: 'guide', page: order[at + 1] }); });
       el('p', 'doc-foot', ui.view, 'Language guide: ' + data.pages.length + ' pages, version ' + data.version);
-      spyOn = function (e) { if (e.target === ui.view || (e.target.contains && e.target.contains(ui.root))) { win.clearTimeout(spyTimer); spyTimer = win.setTimeout(spy, 60); } };
-      doc.addEventListener('scroll', spyOn, true);
-      spy();
+      startSpy(spy);
     }
+    function startSpy(run) {                 // run() now and after each scroll of the view (or of the sheet around it) has settled
+      spyOn = function (e) { if (e.target === ui.view || (e.target.contains && e.target.contains(ui.root))) { win.clearTimeout(spyTimer); spyTimer = win.setTimeout(run, 60); } };
+      doc.addEventListener('scroll', spyOn, true);
+      run();
+    }
+    function readingLine() { return scrollsItself() ? ui.view.getBoundingClientRect().top + 90 : pinnedBottom() + 40; }
     function spy() {
       var rows = ui.rail.querySelectorAll('.dx-orow');
       if (!rows.length) return;
-      var line = scrollsItself() ? ui.view.getBoundingClientRect().top + 90 : pinnedBottom() + 40, cur = rows[0];
+      var line = readingLine(), cur = rows[0];
       Array.prototype.forEach.call(rows, function (r) {
         var h = ui.view.querySelector('[id="' + r.getAttribute('data-id') + '"]');
         if (h && h.getBoundingClientRect().top <= line) cur = r;
       });
       mark(rows, function (r) { return r === cur; });
+      keepInRail(cur);
     }
 
     // ---- Keys: the page's own table (index.html), drawn as keycaps
@@ -729,7 +906,13 @@
         var list = el('div', 'dx-keys', s);
         g.rows.forEach(function (r) {
           var row = el('div', 'dx-krow', list), kk = el('div', 'dx-kk', row);
-          Array.prototype.forEach.call(r.cell.childNodes, function (c) { kk.appendChild(c.cloneNode(true)); });
+          var combo = null;                       // a chord (keys joined by '+') stays on one line: lines break only between chords and words
+          Array.prototype.forEach.call(r.cell.childNodes, function (c) {
+            var plus = c.nodeType === 3 && c.textContent.trim() === '+';
+            if (c.tagName === 'KBD' || (plus && combo)) { combo = combo || el('span', 'dx-combo', kk); combo.appendChild(c.cloneNode(true)); return; }
+            combo = null;
+            if (c.nodeType !== 3 || c.textContent.trim()) kk.appendChild(c.cloneNode(true));
+          });
           row.id = 'dx-key-' + (n++);
           el('div', 'dx-kact', row, r.action);
         });
@@ -737,14 +920,20 @@
     }
 
 
-    // ---- inserting: o.insert(text, what) answers { ok, message, caretVisible }; the answer shows here, where the reader is looking
-    var toastTimer = 0;
-    function closeToast() { win.clearTimeout(toastTimer); ui.toast.hidden = true; clear(ui.toast); }
+    // ---- inserting: o.insert(text, what) answers { ok, message, caretVisible, undo }; the answer shows here, where the reader is looking.
+    // The message goes at the first edit of the cart, so its Undo never takes back anything but the insert; o.errors() says how the cart compiled.
+    var toastTimer = 0, errorTimer = 0;
+    function closeToast() {
+      win.clearTimeout(toastTimer); win.clearTimeout(errorTimer);
+      doc.removeEventListener('input', onEdit, true);
+      ui.toast.hidden = true; clear(ui.toast);
+    }
+    function onEdit(e) { if (!ui.root.contains(e.target)) closeToast(); }
     function showToast(res) {
       closeToast();
-      el('span', 'dx-toast-msg', ui.toast, res.message);
+      var said = el('span', 'dx-toast-msg', ui.toast, res.message);
       var acts = el('span', 'dx-toast-acts', ui.toast);
-      if (res.ok && o.undo) btn('dx-act', 'Undo', acts, function () { o.undo(); closeToast(); });
+      if (res.ok && res.undo) btn('dx-act', 'Undo', acts, function () { res.undo(); closeToast(); });
       if (o.showCode) btn('dx-act', res.ok ? 'Show in code' : 'Go to code', acts, function () { closeToast(); o.showCode(); });
       btn('dx-act dx-toast-x', 'Close', acts, closeToast).setAttribute('aria-label', 'Dismiss this message');
       ui.toast.hidden = false;
@@ -754,19 +943,27 @@
         ui.toast.style.width = Math.min(R.width, win.innerWidth - Math.max(0, R.left)) - 16 + 'px';
         ui.toast.style.bottom = Math.max(0, win.innerHeight - R.bottom) + 8 + 'px';
       }
+      if (res.ok) {
+        doc.addEventListener('input', onEdit, true);
+        if (o.errors) errorTimer = win.setTimeout(function () {
+          var n = o.errors();
+          if (n > 0) { said.textContent = res.message + ' - ' + n + (n === 1 ? ' error' : ' errors'); ui.live.textContent = said.textContent; }
+        }, 1100);
+      }
       toastTimer = win.setTimeout(closeToast, res.ok ? 7000 : 12000);
     }
-    function doInsert(text, what, button) {
+    function doInsert(text, what, button, focusTarget) {
       var res = o.insert(text, what);
       if (!res) return;
-      if (res.ok && button) {
+      if (res.ok && button && button.classList.contains('dx-act')) {
         var was = button.getAttribute('data-label') || button.textContent;
         button.setAttribute('data-label', was);
-        if (button.classList.contains('dx-act')) { button.textContent = 'Inserted'; win.setTimeout(function () { button.textContent = was; button.removeAttribute('data-label'); }, 1200); }
+        button.textContent = 'Inserted'; win.setTimeout(function () { button.textContent = was; button.removeAttribute('data-label'); }, 1200);
       }
-      showToast(res);
+      if (res.ok && phone()) closeToast(); else showToast(res);    // on a phone the insert shows the code: a message left here would be stale when the sheet returns
       ui.live.textContent = res.message;
-      if (res.ok && res.caretVisible === false && button && button.isConnected) button.focus({ preventScroll: true });   // keys the reader types next stay in the docs
+      var keep = focusTarget || button;
+      if (res.ok && res.caretVisible === false && keep && keep.isConnected) { if (!keep.hasAttribute('tabindex') && keep.tagName !== 'BUTTON') keep.tabIndex = -1; keep.focus({ preventScroll: true }); }   // keys the reader types next stay in the docs
     }
 
     // ---- cards on terms
@@ -774,6 +971,7 @@
       var word = t.getAttribute('data-term'), c = card(m, lex, word);
       if (!c) return;
       var box = ui.card; clear(box);
+      closeToast();
       cardFor = t;
       el('div', 'dx-kind', box, c.native ? 'native: ' + c.native.group : c.kind);
       var sg = el('div', 'dx-card-sig', box);
@@ -787,7 +985,7 @@
         var nat = c.native, g = m.groupByName[nat.group];
         btn('dx-act', 'Reference', acts, function () { open({ native: nat.name }); });
         if (!nat.math) btn('dx-act', 'Guide', acts, function () { open({ tab: 'guide', page: data.home, id: g && g.headId }); });
-        if (o.insert) btn('dx-act', 'Insert', acts, function (e) { var from = e.currentTarget; doInsert(nativeTemplate(nat), nat.name, from); closeCard(); });
+        if (o.insert) btn('dx-act', 'Insert', acts, function () { var term = cardFor; closeCard(); doInsert(nativeTemplate(nat), nat.name, null, term); });
       } else if (c.topic) btn('dx-act', 'Guide: ' + c.title, acts, function () { open({ tab: 'guide', page: c.topic.path, id: c.topic.id }); });
       box.hidden = false;
       placeCard(t);
@@ -910,7 +1108,8 @@
       doc.removeEventListener('pointerdown', onOutsidePointer, true);
       stopSpy();
       if (ui.sheet) ui.sheet.removeEventListener('scroll', rememberReading);
-      win.clearTimeout(toastTimer);
+      win.clearTimeout(toastTimer); win.clearTimeout(errorTimer);
+      doc.removeEventListener('input', onEdit, true);
       if (ui.watch) ui.watch.disconnect();
       if (ui.root && ui.root.parentNode) ui.root.parentNode.removeChild(ui.root);
     }
