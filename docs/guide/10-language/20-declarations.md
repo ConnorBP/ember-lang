@@ -126,8 +126,15 @@ These are compile errors, each with the line and column of the const:
 
 - a cycle (`const A: i64 = B; const B: i64 = A;`, or `const A: i64 = A + 1;`);
 - an initializer that names a mutable `global`, calls a function that is not `constexpr` (or whose
-  arguments are not constant), or divides by zero;
-- a struct or array const whose field or element names another aggregate instead of a literal.
+  arguments are not constant), or is not otherwise a constant;
+- a division or remainder by zero, or `INT64_MIN / -1` (which traps at run time);
+- a float-to-integer cast whose value does not fit the target type, or a ternary whose condition is
+  not constant;
+- a struct, array or opaque-handle const initialized by naming another value (`const Q: P = O;`, a
+  field or element that names an aggregate) instead of a literal. A `string` const takes a string
+  literal.
+
+A plain `global` that cannot fold still starts at zero.
 
 ```ember
 global g_proc: i64 = 0;
