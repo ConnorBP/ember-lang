@@ -1086,3 +1086,46 @@ html.ph .ed-bubble-nav button { min-width: 40px; min-height: 36px; touch-action:
   html.ph .work-col, html.ph .work-col.ph-open, html.ph .ph-sheet, html.ph .ph-sheet.ph-open, html.ph .ph-scrim { transition: none; }
 }
 /* ---- phone shell: end ---- */
+
+/* ---- embed mode (?embed=1, embed.js): rules sit under html.embed so they outrank the width rules above where both set a property ---- */
+html.embed, html.embed body { margin: 0; padding: 0; overflow: hidden; }
+html.embed-game body { background: #0b0e14; }
+html.embed body { width: var(--ew, 100vw); height: var(--eh, 100vh); }
+html.embed .top, html.embed .foot, html.embed .code-chip, html.embed .stripe, html.embed .brand, html.embed .controls { display: none; }
+html.embed .page { padding: 0; max-width: none; width: 100%; height: 100%; margin: 0; }
+html.embed .grid { display: flex; align-items: stretch; flex-direction: column; max-width: none; height: 100%; margin: 0; gap: 0; }
+html.embed .console-col { position: static; display: flex; justify-content: center; align-items: center; flex: none; margin: 0; }
+html.embed .shell { width: var(--sw); outline: none; }
+html.embed .shell:focus, html.embed .shell:focus-within { outline: none; }
+html.embed .shell-body, html.embed .bezel { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+html.embed .well { border-radius: 0; box-shadow: none; }
+
+html.embed-game .console-col, html.embed-game .shell, html.embed-game .shell-body, html.embed-game .bezel, html.embed-game .well { width: 100%; height: 100%; }
+html.embed-game .well { aspect-ratio: auto; }
+html.embed-game .work-col { display: none; }
+
+html.embed-side .grid { flex-direction: row; }
+html.embed-side .console-col { width: var(--sw); height: 100%; background: #0b0e14; }
+html.embed-stack .console-col { width: 100%; background: #0b0e14; }
+html.embed-side .work-col, html.embed-stack .work-col { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; padding: 6px 8px; }
+html.embed .work-col .toolbar { flex-wrap: nowrap; gap: 6px; margin-bottom: 6px; }
+html.embed .work-col .tb-btn, html.embed .work-col .tb-field select { min-height: 34px; min-width: 0; padding: 4px 10px; }
+html.embed .work-col .tb-field { flex: 0 1 auto; min-width: 0; }
+html.embed .work-col .tb-field select { max-width: 100%; }
+html.embed-compact #btnFind, html.embed-compact #btnUndo, html.embed-compact #btnRedo, html.embed-compact #btnRevert { display: none; }
+html.embed .work-col .editor-wrap { flex: 1 1 0; height: auto; min-height: 0; }
+html.embed .work-col .statusbar { flex-wrap: nowrap; gap: 8px; margin: 6px 0 0; }
+html.embed .work-col .status-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.embed .work-col .perf { display: none; }
+html.embed .embed-open { flex: none; color: var(--accent); font: 600 12px var(--sans); white-space: nowrap; }
+html.embed-game .embed-open { position: absolute; right: 6px; top: 6px; z-index: 3; padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.7); color: #ffe38b; opacity: 0; }
+html.embed-game .well:hover .embed-open, html.embed-game .embed-open:focus-visible { opacity: 1; }
+@media (hover: none) { html.embed-game .embed-open { opacity: .7; } }
+html.embed-tiny .embed-open, html.embed-nolink .embed-open { display: none; }
+html.embed .work-col .panel, html.embed .work-col .ed-hint, html.embed #btnSaves, html.embed #btnCopy, html.embed #btnGoto, html.embed #btnSprite, html.embed .tb-screen, html.embed .tb-check, html.embed #vol { display: none; }
+
+html.embed .embed-note { position: absolute; left: 0; right: 0; top: 0; z-index: 3; margin: 0; padding: 4px 6px; border: 0; background: rgba(0,0,0,.8); color: #ffe38b; font: 600 11px/1.3 var(--mono); text-align: left; cursor: pointer; }
+html.embed-game #btnSound { position: absolute; right: 6px; bottom: 6px; z-index: 3; opacity: 0; }
+html.embed-game .well:hover #btnSound, html.embed-game #btnSound:focus-visible { opacity: 1; }
+@media (hover: none) { html.embed-game #btnSound { opacity: .7; } }
+html.embed-tiny #btnSound { display: none; }
