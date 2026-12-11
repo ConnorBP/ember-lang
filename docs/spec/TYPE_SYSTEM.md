@@ -431,9 +431,11 @@ pass 1, COMPILER_PIPELINE.md Section 4).
   width. The folder covers `+ - * / %`, bit ops, shifts, comparisons,
   `&&`/`||`, casts, a constant ternary, `sizeof`/`offsetof` and `constexpr`
   calls with constant arguments. A cycle, a mutable global, a call that is
-  not constexpr, a division by zero, or a named aggregate in an aggregate
-  const is a sema error. A plain `global` that cannot fold still starts at
-  zero.
+  not constexpr, a division by zero or `INT64_MIN / -1`, a float-to-integer
+  cast that does not fit, a non-constant ternary condition, an aggregate or
+  opaque-handle const initialized by naming another value, or any other
+  non-constant initializer is a sema error (a `string` const takes a string
+  literal). A plain `global` that cannot fold still starts at zero.
 
 **`constexpr fn` — compile-time function evaluation (shipped 2026-07-11).**
 A function declared `constexpr fn name(...) -> i64 { ... }` **can** be
