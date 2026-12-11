@@ -140,11 +140,11 @@ const S_WICK: i64 = 52;
 const PENTA: i64[8] = [523, 587, 659, 784, 880, 1047, 1175, 1319];
 
 // ---- house tables: street 1, Coal Cellar Row (a goal is kind * 100000 + target) ----
-const LV_MOVES: i64[10] = [18, 18, 12, 15, 15, 14, 17, 16, 17, 17];
+const LV_MOVES: i64[10] = [18, 18, 12, 16, 15, 14, 17, 17, 17, 17];
 const LV_GOAL_A: i64[10] = [102200, 102800, 200005, 400001, 300004, 200008, 103500, 200010, 300006, 500001];
 const LV_GOAL_B: i64[10] = [0, 0, 0, 102600, 102500, 0, 300003, 400001, 103500, 104800];
-const LV_LEFT2: i64[10] = [10, 9, 7, 7, 7, 7, 8, 7, 7, 7];
-const LV_LEFT3: i64[10] = [14, 13, 9, 10, 11, 10, 11, 10, 10, 11];
+const LV_LEFT2: i64[10] = [10, 9, 7, 8, 7, 7, 8, 8, 7, 7];
+const LV_LEFT3: i64[10] = [14, 13, 9, 11, 11, 10, 11, 11, 10, 11];
 const LV_HOSTS: i64[10] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 const LV_SOOT1: i64[10] = [0, 0, 2359808, 0, 0, 2371584, 0, 37749792, 0, 0];
 const LV_SOOT2: i64[10] = [0, 0, 0, 0, 0, 8192, 0, 67108896, 0, 0];
@@ -1116,7 +1116,7 @@ fn start_pop() {
     resolve_marks();
     set_phase(P_POP);
     if (g_chain >= 2) { g_call = 50; g_call_n = g_chain; }
-    if (g_chain >= 3) { g_btn_house += 1; fly_button(run_c[0] as i64); }
+    if (g_chain >= 3) { g_btn_house += 1; fly_button(run_n > 0 ? (run_c[0] as i64) : 27); }
     g_best_chain = max_i64(g_best_chain, g_chain);
     voice(2, 9);
     let n: i64 = min_i64(g_chain - 1, 7);
@@ -2330,7 +2330,7 @@ fn draw_opened() {
         color(MIST); cursor(12, 110); text("NO KEEPSAKE THIS TIME");
     }
     if (g_o_page) { color(GLOW); cursor(12, 120); text("PAGE DONE: +50 BUTTONS"); }
-    color(MIST); cursor(12, 128); text("A: CLOSE");
+    if (g_mt >= REVEAL_GUARD) { color(MIST); cursor(12, 128); text("A: CLOSE"); }
 }
 
 fn draw_album() {
@@ -2398,7 +2398,7 @@ fn draw_card() {
             goal_line(k, (i == 0 ? LV_GOAL_A[g_sel_house] : LV_GOAL_B[g_sel_house]) % 100000);
         }
     }
-    draw_tip(g_sel_house, 66);
+    draw_tip(g_sel_house, 58);
     color(MIST); cursor(8, 92); text("FRIENDS ON THE BOARD");
     let mut x: i64 = 8;
     for (let mut f: i64 = 1; f <= 6; f += 1) {

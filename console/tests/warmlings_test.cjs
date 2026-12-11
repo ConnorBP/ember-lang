@@ -356,13 +356,16 @@ async function main() {
 
   // ---- 2. originality and ASCII (plan 1.3): the cart, the guide section and this file ----
   {
-    // the banned words are joined from halves, so a grep for them never finds this file
-    const bad = new RegExp(['can' + 'dy', 'cru' + 'sh', 'bejew' + 'ell?ed', 'bejew' + 'led', 'pop' + 'cap', 'sa' + 'ga', 'sug' + 'ar', 'tif' + 'fi', 'od' + 'us', 'stri' + 'ped', 'wrap' + 'ped',
+    // the banned words are joined from halves, so a grep for them never finds this file; the first pattern is the
+    // whole-word grep -w of the plan gate, the second its phrase grep
+    const words = new RegExp('\\b(?:' + ['can' + 'dy', 'cru' + 'sh', 'bejew' + 'ell?ed', 'bejew' + 'led', 'pop' + 'cap', 'sa' + 'ga', 'sug' + 'ar', 'tif' + 'fi', 'od' + 'us', 'stri' + 'ped', 'wrap' + 'ped',
       'hyper' + 'cube', 'super' + 'nova', 'jel' + 'ly', 'lico' + 'rice', 'frost' + 'ing', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
-      'extra' + 'ordinary', 'unbeliev' + 'able', 'colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem'].join('|'), 'i');
+      'extra' + 'ordinary', 'unbeliev' + 'able'].join('|') + ')\\b', 'i');
+    const phrases = new RegExp(['colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem'].join('|'), 'i');
+    const bad = (line) => words.test(line) || phrases.test(line);
     const files = { 'the cart': CART_PATH, 'the guide': path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'this test': __filename };
     for (const name of Object.keys(files)) {
-      const hits = fs.readFileSync(files[name], 'utf8').split('\n').map((l, i) => bad.test(l) ? (i + 1) + ': ' + l.trim() : null).filter(Boolean);
+      const hits = fs.readFileSync(files[name], 'utf8').split('\n').map((l, i) => bad(l) ? (i + 1) + ': ' + l.trim() : null).filter(Boolean);
       ok(hits.length === 0, 'originality, ' + name + ': ' + hits.join(' | '));
     }
     ok(/^[\x00-\x7f]*$/.test(SOURCE) && !SOURCE.includes('\r'), 'ASCII with LF line endings');
@@ -613,7 +616,7 @@ async function main() {
       run.lines.length = 0;
       for (const m of q) run.pump(m);
       for (let t = 0; t < 600 && !(run.lines.length >= SETTLE_LINES && run.lines[0] === 'S'); t++) run.pump(0);
-      ok(run.lines.length >= SETTLE_LINES, 'hot swap: the move settled');
+      if (!ok(run.lines.length >= SETTLE_LINES, 'hot swap: the move settled')) return { score: -1, board: '' };
       const blk = run.lines.splice(0, SETTLE_LINES);
       return { score: +blk[1], board: decodeBoard(blk, 5).b.join() };
     };
