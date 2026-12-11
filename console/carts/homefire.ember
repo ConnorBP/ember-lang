@@ -207,6 +207,7 @@ const FM_STEP: i64 = 14;
 const FM_VISIT_MIN: i64 = 180;
 const FM_CAP: i64 = 12;
 const FM_COZY_AT: i64 = 7000;
+const FM_VERB_TICKS: i64 = 150;
 const FM_WARM: i64[3] = [3, 5, 7];
 const FM_XP: i64[3] = [2, 4, 4];
 // Cell offsets in the order of Wick's facings: down, right, left, up.
@@ -243,6 +244,12 @@ const V_EATT: i64 = 27;
 const V_WORK: i64 = 28;
 const V_SELL: i64 = 29;
 const V_LETTER: i64 = 30;
+const V_CHAT: i64 = 40;
+const V_SHARE: i64 = 41;
+const V_LAMP_SIT: i64 = 42;
+const V_INVITE: i64 = 43;
+// menu_obj while GLIM's panel is open (a furniture index, or -1 for the door's menu).
+const MENU_GLIM: i64 = -2;
 // Per verb: minutes it runs (0 = until its need is full, at most ACT_MAX_MIN), bead cost paid at the start,
 // 1 = its gain is a one-off total spread over the minutes (a snack) instead of a rate per hour,
 // the default need and gain (kinds override them below), and soot added when it starts.
@@ -528,22 +535,20 @@ global sp_ok: i64 = 0;
 // ---- state: the neighbour GLIM (the family, wave F1): warmth and the visit-today flag are saved in word 43 ----
 global fm_warm: i64 = 0;
 global fm_vis: i64 = 0;
-// The visit (not saved): 1 here, 2 on the way out (waving once he is at the door); his cell, next cell and goal cell, the
-// progress to the next cell, his facing and the ticks he sits; the minutes left and the warmth this visit gave;
-// the verb in progress (40 CHAT, 41 SHARE SNACK, 42 SIT BY LAMP), the cell Wick stands on for it and its ticks left
-// (he stands a little aside from Wick, who is on his cell for the time).
+// The visit (not saved): fm_on is 1 while he is here and 2 on the way out; fm_job is the verb in progress (40 CHAT,
+// 41 SHARE SNACK, 42 SIT BY LAMP) with the cell Wick stands on for it; he stands a little aside from Wick.
 global fm_on: i64 = 0;
-global fm_c: i64 = 0;
-global fm_n: i64 = 0;
-global fm_t: i64 = 0;
-global fm_p: i64 = 0;
+global glim_cell: i64 = 0;
+global glim_next: i64 = 0;
+global glim_goal: i64 = 0;
+global glim_step: i64 = 0;
 global fm_face: i64 = 0;
 global fm_wait: i64 = 0;
 global fm_left: i64 = 0;
 global fm_gain: i64 = 0;
 global fm_job: i64 = 0;
-global fm_j: i64 = 0;
-global fm_jt: i64 = 0;
+global glim_job_cell: i64 = 0;
+global glim_job_ticks: i64 = 0;
 global fx_x: i64 = 0;
 global fx_y: i64 = 0;
 global fx_t: i64 = 0;
@@ -1690,6 +1695,13 @@ fn toast_text(id: i64, v: i64) -> i64 {
     case 55: return text("HAPPY SHIFTS EARN PROMOTIONS");
     case 56: text("PROMOTED: "); rank_name(v); return text("!");
     case 57: text("GOOD SHIFT! PROMOTION "); num(g_merit); text("/"); return num(RANK_PTS[g_rank]);
+    default: return glim_toast_text(id, v);
+  }
+  return 0;
+}
+
+fn glim_toast_text(id: i64, v: i64) -> i64 {
+  switch (id) {
     case 58: return text("GLIM IS VISITING: A ON GLIM");
     case 59: return text("GLIM WENT HOME");
     case 60: text("+"); num(v); return text(" WARMTH");
@@ -2335,8 +2347,8 @@ fn toggle_lamp(i: i64) {
 
 // An action-menu choice.
 fn order_verb(obj: i64, v: i64) {
-  if (v == 43) { fam_invite(); return; }
-  if (v >= 40) { fam_order(v); return; }
+  if (v == V_INVITE) { fam_invite(); return; }
+  if (v >= V_CHAT) { fam_order(v); return; }
   if (v == V_LIGHT) { toggle_lamp(obj); return; }
   if (v == V_LETTER) { open_letter(); return; }
   if (v == V_SELL) { sell_berries(); return; }
@@ -3683,6 +3695,7 @@ fn on_wick() -> bool {
 }
 
 fn hint_name(shadow: bool) {
+  if (fm_on == 1 && on_glim() && !at_door()) { text("GLIM  A:VISIT"); return; }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (on_wick() && (g_coal != 0 || !at_door())) { text("WICK  "); if (g_coal != 0) { text("A:RELIGHT"); } else { text(w_state != 3 ? "A:CHEER" : (dream_ready() ? "A:DREAM" : "ASLEEP")); } return; }
   if (o >= 0) { item_name(ob_k[o]); if (K_MENU[ob_k[o]] != 0) { text("  A:USE"); } return; }
@@ -3731,17 +3744,18 @@ fn panel_box(x: i64, y: i64, w: i64, h: i64) {
 fn draw_menu() {
   let n: i64 = menu_n;
   let o: i64 = menu_obj;
-  let head: i64 = o == -2 ? 8 : 0;
-  let pw: i64 = o == -2 ? 76 : 64;
+  let head: i64 = o == MENU_GLIM ? 8 : 0;
+  let pw: i64 = o == MENU_GLIM ? 76 : 64;
   let h: i64 = 3 + head + n * 8;
   let mut bx: i64 = tsx(g_n - 2, 0) + 10;
   let mut by: i64 = tsy(g_n - 2, 0) + 2;
   if (o >= 0) { bx = (c_sx[o] as i64) + (c_w[o] as i64) + 2; by = (c_sy[o] as i64) + 4; }
-  if (o == -2) { bx = tsx(fam_x(), fam_y()) + 8; by = tsy(fam_x(), fam_y()) - 10; }
-  if (bx + pw > 158) { bx = (o >= 0 ? (c_sx[o] as i64) : (o == -2 ? tsx(fam_x(), fam_y()) - 6 : tsx(g_n - 2, 0) - 8)) - pw - 2; }
+  if (o == MENU_GLIM) { bx = tsx(fam_x(), fam_y()) + 8; by = tsy(fam_x(), fam_y()) - 10; }
+  if (bx + pw > 158) { bx = (o >= 0 ? (c_sx[o] as i64) : (o == MENU_GLIM ? tsx(fam_x(), fam_y()) - 6 : tsx(g_n - 2, 0) - 8)) - pw - 2; }
+  bx = max_i64(bx, 1);
   by = clamp_i64(by, 12, 124 - h);
   panel_box(bx, by, pw, h);
-  if (o == -2) { color(AMBER); cursor(bx + 3, by + 2); text("GLIM "); color(FROST); fam_stage(); }
+  if (o == MENU_GLIM) { color(AMBER); cursor(bx + 3, by + 2); text("GLIM "); color(FROST); fam_stage(); }
   for (let mut r: i64 = 0; r < n; r += 1) {
     let sel: bool = r == menu_sel;
     let y: i64 = by + 2 + head + r * 8;
@@ -3839,7 +3853,7 @@ fn open_menu(o: i64) {
 fn open_door_menu() {
   menu_v[0] = V_WORK; menu_v[1] = V_LETTER; menu_n = 2;
   if (g_berries > 0) { menu_v[2] = V_SELL; menu_n = 3; }
-  if (g_level >= 2 && g_min >= 540 && g_min < 1080 && fm_vis == 0 && fm_on == 0 && g_sulk == 0 && w_state != 4) { menu_v[menu_n] = 43; menu_n += 1; }
+  if (g_level >= 2 && g_min >= 540 && g_min < 1080 && fm_vis == 0 && fm_on == 0 && g_sulk == 0 && w_state != 4) { menu_v[menu_n] = V_INVITE; menu_n += 1; }
   menu_sel = 0; menu_obj = -1; crit_row = -1;
   g_panel = 1;
   snd_open();
@@ -3863,7 +3877,7 @@ fn walk_here() {
 
 fn live_action() {
   if (g_coal != 0) { relight(); return; }
-  if (fm_on == 1 && on_glim()) { fam_menu(); return; }
+  if (fm_on == 1 && on_glim() && !at_door()) { if (night_locked()) { snd_buzz(); } else { fam_menu(); } return; }
   if (on_wick() && !at_door()) { if (w_state != 3) { cheer(); } else if (dream_ready()) { dream_open(); } else { toast(12, FOG, 0); snd_pop(); } return; }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (o >= 0) { open_menu(o); return; }
@@ -3895,7 +3909,7 @@ fn menu_input() {
   if (btnp(BTN_A)) {
     let v: i64 = menu_v[menu_sel];
     let forced: bool = crit_row == menu_sel && g_tick - crit_t <= 60;
-    let free: bool = v == V_LETTER || v == V_SELL || v == V_LIGHT || v >= 40;
+    let free: bool = v == V_LETTER || v == V_SELL || v == V_LIGHT || v >= V_CHAT;
     if (!forced && !free && order_blocked(menu_obj, v)) { refuse_order(menu_sel); return; }
     g_panel = 0;
     order_verb(menu_obj, v);
@@ -3938,7 +3952,7 @@ fn tick_live() {
   else if (g_panel == 7) { confirm_input(); }
   else if (g_panel == 8) { help_input(); }
   else if (g_panel == 10) { tick_dream(); }
-  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (fm_on != 0) { fam_tick(); } }
+  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (fm_on != 0 && (g_panel == 0 || menu_obj != MENU_GLIM)) { fam_tick(); } }
   if (g_panel == 0) { clock_tick(); tut_tick(); }
   if (g_panel == 0 || g_panel == 1) { pt_tick(); }
   toast_tick();
@@ -4074,7 +4088,7 @@ fn load_ext(say: bool, fam_only: bool) {
     return;
   }
   fm_warm = clamp_i64(x[5] & 127, 0, 100);
-  fm_vis = (x[5] >> 25) & 1;
+  fm_vis = (x[1] & 65535) == g_day ? (x[5] >> 25) & 1 : 0;
   if (fam_only) { return; }
   g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
   g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
@@ -4828,6 +4842,7 @@ fn draw_whittle() {
 fn work_ok() -> bool {
   if (g_min < 480 || g_min >= 780) { toast(40, FLAME, 0); snd_buzz(); return false; }
   if (g_sulk != 0) { w_emote = 7; w_emt = 90; snd_buzz(); return false; }
+  if (fm_on == 1) { toast(58, GLOW, 0); snd_buzz(); return false; }
   return true;
 }
 
@@ -5472,11 +5487,11 @@ fn cs_draw() {
 // ---- the neighbour GLIM (the family, wave F1): one visitor, a three hour visit, CHAT, SHARE SNACK and SIT BY LAMP ----
 // Nothing here runs, and no rnd() is drawn, until the player invites GLIM at the door (fm_on is 0 until then).
 fn door_cell() -> i64 { return cell(g_n - 2, 0); }
-fn fam_x() -> i64 { return fm_c % GW - 1; }
-fn fam_y() -> i64 { return fm_c / GW - 1; }
+fn fam_x() -> i64 { return glim_cell % GW - 1; }
+fn fam_y() -> i64 { return glim_cell / GW - 1; }
 
 // Is the cursor on GLIM (his cell, or the one he is walking to)?
-fn on_glim() -> bool { return cell(g_cx, g_cy) == fm_c || (fm_p > 0 && cell(g_cx, g_cy) == fm_n); }
+fn on_glim() -> bool { return cell(g_cx, g_cy) == glim_cell || (glim_step > 0 && cell(g_cx, g_cy) == glim_next); }
 
 fn fam_stage() -> i64 {
   switch (fm_warm / 25) {
@@ -5490,31 +5505,32 @@ fn fam_stage() -> i64 {
 }
 
 fn fam_menu() {
-  menu_v[0] = 40; menu_v[1] = 41; menu_v[2] = 42; menu_n = 3;
-  menu_sel = 0; menu_obj = -2; crit_row = -1;
+  menu_v[0] = V_CHAT; menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_n = 3;
+  menu_sel = 0; menu_obj = MENU_GLIM; crit_row = -1;
   g_panel = 1;
   snd_open();
 }
 
 fn fam_invite() {
-  fm_on = 1; fm_vis = 1; fm_c = door_cell(); fm_n = fm_c; fm_t = fm_c; fm_p = 0; fm_wait = 0;
-  fm_left = FM_VISIT_MIN; fm_gain = 0; fm_job = 0; fm_jt = 0;
+  fm_on = 1; fm_vis = 1; glim_cell = door_cell(); glim_next = glim_cell; glim_goal = glim_cell; glim_step = 0; fm_wait = 0;
+  fm_left = FM_VISIT_MIN; fm_gain = 0; fm_job = 0; glim_job_ticks = 0;
   toast(58, GLOW, 0);
   snd_ok();
   save_game();
 }
 
 fn fam_leave() {
-  fm_on = 2; fm_job = 0; fm_jt = 0; fm_t = door_cell(); fm_wait = 90;
+  fm_on = 2; fm_job = 0; glim_job_ticks = 0; glim_goal = door_cell(); fm_wait = 90;
   if (need[4] >= FM_COZY_AT) { fam_warm_up(2); }
 }
 
-// Adds warmth, at most FM_CAP in a visit and 100 in all; false (with a toast) when none was added.
+// Adds warmth, at most FM_CAP of the visit's allowance and 100 in all; false (with a toast) when the visit's allowance is spent.
 fn fam_warm_up(n: i64) -> bool {
-  let g: i64 = min_i64(n, min_i64(FM_CAP - fm_gain, 100 - fm_warm));
+  let g: i64 = min_i64(n, FM_CAP - fm_gain);
   if (g <= 0) { toast(61, FOG, 0); return false; }
-  fm_gain += g; fm_warm += g;
-  toast(60, GLOW, g);
+  let before: i64 = fm_warm;
+  fm_gain += g; fm_warm = min_i64(100, fm_warm + g);
+  if (fm_warm > before) { toast(60, GLOW, fm_warm - before); }
   save_game();
   return true;
 }
@@ -5524,60 +5540,60 @@ fn fam_warm_up(n: i64) -> bool {
 // starts the verb once both are there.
 fn fam_order(v: i64) {
   let mut goal: i64 = -1;
-  if (v == 40) {
-    goal = fm_p > 0 ? fm_n : fm_c;
+  if (v == V_CHAT) {
+    goal = glim_step > 0 ? glim_next : glim_cell;
   } else {
     let mut best: i64 = 255;
     bfs(w_tx, w_ty);
     for (let mut i: i64 = 0; i < ob_n; i += 1) {
       let k: i64 = ob_k[i];
-      if (item_ok(i) && (v == 41 ? (k == 1 || k == 13 || k == 8) : K_LIGHT[k] != 0)) {
+      if (item_ok(i) && (v == V_SHARE ? (k == 1 || k == 13 || k == 8) : K_LIGHT[k] != 0)) {
         let u: i64 = use_tile(i);
         if (u >= 0 && (dist[u] as i64) < best) { best = dist[u] as i64; goal = u; }
       }
     }
   }
   if (goal < 0) { toast(14, FOG, 0); return; }
-  fm_t = goal; fm_job = v; fm_j = goal; fm_jt = 0;
+  glim_goal = goal; fm_job = v; glim_job_cell = goal; glim_job_ticks = 0;
   issue_order(-1, -1, goal % GW - 1, goal / GW - 1);
 }
 
 // Both are there: Wick and GLIM stay together for 150 ticks, and the verb pays.
 fn fam_join() {
   if (w_state != 0 || w_p != 0 || q_v != 0) { return; }
-  if (cell(w_tx, w_ty) != fm_j) { fm_job = 0; return; }
-  fm_jt = 150;
-  w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = 150; w_emote = 1; w_emt = 120; w_idle = 0;
+  if (cell(w_tx, w_ty) != glim_job_cell) { fm_job = 0; return; }
+  glim_job_ticks = FM_VERB_TICKS;
+  w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = FM_VERB_TICKS; w_emote = 1; w_emt = 120; w_idle = 0;
   snd_pop();
-  if (fm_job == 41) {
+  if (fm_job == V_SHARE) {
     let paid: bool = g_beads >= 2;
     g_beads -= paid ? 2 : 0;
     need[0] = min_i64(10000, need[0] + (paid ? 2500 : 1200));
   }
-  if (fam_warm_up(FM_WARM[fm_job - 40])) { add_xp(FM_XP[fm_job - 40]); }
+  if (fam_warm_up(FM_WARM[fm_job - V_CHAT])) { add_xp(FM_XP[fm_job - V_CHAT]); }
 }
 
-// One step toward fm_t: the neighbour cell one nearer in the distance field of the goal. A cell that was built over
+// One step toward glim_goal: the neighbour cell one nearer in the distance field of the goal. A cell that was built over
 // sends him back to the door.
 fn fam_step() {
-  bfs(fm_t % GW - 1, fm_t / GW - 1);
-  let d: i64 = dist[fm_c] as i64;
-  if (d == 255) { fm_c = door_cell(); fm_t = fm_c; return; }
+  bfs(glim_goal % GW - 1, glim_goal / GW - 1);
+  let d: i64 = dist[glim_cell] as i64;
+  if (d == 255) { glim_cell = door_cell(); glim_goal = glim_cell; return; }
   for (let mut k: i64 = 0; k < 4; k += 1) {
-    if ((dist[fm_c + FM_DC[k]] as i64) == d - 1) { fm_n = fm_c + FM_DC[k]; fm_face = k; fm_p = 1; return; }
+    if ((dist[glim_cell + FM_DC[k]] as i64) == d - 1) { glim_next = glim_cell + FM_DC[k]; fm_face = k; glim_step = 1; return; }
   }
 }
 
 fn fam_tick() {
   if (fm_job != 0) { w_idle = 0; }
-  if (fm_p > 0) {
-    fm_p += 1;
-    if (fm_p >= FM_STEP) { fm_c = fm_n; fm_p = 0; }
+  if (glim_step > 0) {
+    glim_step += 1;
+    if (glim_step >= FM_STEP) { glim_cell = glim_next; glim_step = 0; }
     return;
   }
-  if (fm_c != fm_t) { fam_step(); return; }
+  if (glim_cell != glim_goal) { fam_step(); return; }
   if (fm_on == 2) { fm_wait -= 1; if (fm_wait <= 0) { fm_on = 0; toast(59, FOG, 0); } return; }
-  if (fm_jt > 0) { fm_jt -= 1; if (fm_jt == 0) { fm_job = 0; } return; }
+  if (glim_job_ticks > 0) { glim_job_ticks -= 1; if (glim_job_ticks == 0) { fm_job = 0; } return; }
   if (fm_job != 0) { fam_join(); return; }
   fm_wait -= 1;
   if (fm_wait > 0) { return; }
@@ -5586,7 +5602,7 @@ fn fam_tick() {
   for (let mut t: i64 = 0; t < 8; t += 1) {
     let c: i64 = cell(rnd(g_n), rnd(g_n));
     let d: i64 = dist[c] as i64;
-    if (d >= 2 && d <= 6) { fm_t = c; break; }
+    if (d >= 2 && d <= 6 && c != door_cell()) { glim_goal = c; break; }
   }
 }
 
@@ -5594,25 +5610,25 @@ fn fam_tick() {
 fn draw_glim() {
   let x0: i64 = fam_x();
   let y0: i64 = fam_y();
-  let dx: i64 = fm_p > 0 ? fm_n % GW - 1 - x0 : 0;
-  let dy: i64 = fm_p > 0 ? fm_n / GW - 1 - y0 : 0;
-  let px: i64 = tsx(x0, y0) + (dx - dy) * 8 * fm_p / FM_STEP + (fm_jt > 0 ? 6 : 0);
-  let py: i64 = tsy(x0, y0) + 4 + (dx + dy) * 4 * fm_p / FM_STEP;
-  let sit: bool = fm_p == 0 && fm_on == 1;
+  let dx: i64 = glim_step > 0 ? glim_next % GW - 1 - x0 : 0;
+  let dy: i64 = glim_step > 0 ? glim_next / GW - 1 - y0 : 0;
+  let px: i64 = tsx(x0, y0) + (dx - dy) * 8 * glim_step / FM_STEP + (glim_job_ticks > 0 ? (walk[glim_cell + 1] != 0 ? 6 : -6) : 0);
+  let py: i64 = tsy(x0, y0) + 4 + (dx + dy) * 4 * glim_step / FM_STEP;
+  let sit: bool = glim_step == 0 && fm_on == 1;
   let top: i64 = py - (sit ? 7 : 8);
-  zdepth(8 * (x0 + y0 + 1) + 8 * (dx + dy) * fm_p / FM_STEP);
+  zdepth(8 * (x0 + y0 + 1) + 8 * (dx + dy) * glim_step / FM_STEP);
   zmode(3);
   color(DUSK); rect(px - 3, py - 1, 7, 2);
   palreset();
   pal(FROST, MIST); pal(MIST, STEEL); pal(FOG, SLATE);
   if (sit) { spr(S_WICK_SIT, px - 3, top, 0); }
-  else { spr((fm_face >= 2 ? S_WICK_B0 : S_WICK_F0) + (fm_p / 5) % 2, px - 3, top, fm_face % 2); }
+  else { spr((fm_face >= 2 ? S_WICK_B0 : S_WICK_F0) + (glim_step / 5) % 2, px - 3, top, fm_face % 2); }
   palreset();
   pal(AMBER, MIST); pal(BLAZE, TIDE); pal(GLOW, FROST);
   spr(S_FLAME_S0 + (g_tick / 7) % 2, px - 3, top - 4, 0);
   spr(S_FLAME_S1 - (g_tick / 7) % 2, px + 1, top - 4, 1);
   palreset();
-  if (fm_on == 2 && fm_p == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
+  if (fm_on == 2 && glim_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
 }
 
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----

@@ -3447,7 +3447,7 @@ static void sec_family_visit(const std::string& src) {
     d.tap(16);
     const int64_t m0 = gi("g_min");
     hcheck(d.ok && gi("fm_on") == 1 && gi("fm_vis") == 1 && gi("g_panel") == 0 && gi("fm_warm") == 0, "visit: GLIM is in (fm_on 1, fm_vis 1, no warmth yet): got " + num(gi("fm_on")) + " " + num(gi("fm_vis")));
-    hcheck(d.ok && last_toast() == 58 && gi("fm_c") == 14 && gi("fm_left") == 180, "visit: toast 58, GLIM at the door cell 14, 180 minutes left: got " + num(last_toast()) + " " + num(gi("fm_c")) + " " + num(gi("fm_left")));
+    hcheck(d.ok && last_toast() == 58 && gi("glim_cell") == 14 && gi("fm_left") == 180, "visit: toast 58, GLIM at the door cell 14, 180 minutes left: got " + num(last_toast()) + " " + num(gi("glim_cell")) + " " + num(gi("fm_left")));
     {
         std::vector<int64_t> s = save_words();
         hcheck(s[43] == 33554432 && s[47] == ext_sum31(s) && s[38] == 1213726721, "visit: the invite saved word 43 = bit 25 and a valid block: got " + num(s[43]));
@@ -3459,20 +3459,20 @@ static void sec_family_visit(const std::string& src) {
     bool walked = false;
     for (int i = 0; i < 400 && d.ok && !walked; ++i) {
         d.idle(1);
-        if (gi("fm_p") == 7 && gi("fm_c") != 14) walked = true;
+        if (gi("glim_step") == 7 && gi("glim_cell") != 14) walked = true;
     }
     hcheck(walked, "visit: GLIM walks into the room");
-    hcheck(d.ok && fnv_fb() == 0x0ac3afe6u, "visit: GLIM walking (cell " + num(gi("fm_c")) + " to " + num(gi("fm_n")) + "): " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0x0ac3afe6u, "visit: GLIM walking (cell " + num(gi("glim_cell")) + " to " + num(gi("glim_next")) + "): " + hx(fnv_fb()));
 
-    auto settle = [&]() {   // he sits at his goal with at least 40 ticks before he wanders off
+    auto settle = [&]() {   // he sits at his goal, off the door tile where A opens the door menu, with at least 40 ticks before he wanders off
         for (int i = 0; i < 900 && d.ok; ++i) {
-            if (gi("g_panel") == 0 && gi("fm_p") == 0 && gi("fm_c") == gi("fm_t") && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("fm_jt") == 0 && gi("fm_on") == 1) return true;
+            if (gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("glim_job_ticks") == 0 && gi("fm_on") == 1) return true;
             d.idle(1);
         }
         return false;
     };
     auto tap_glim = [&](int row) {   // the cursor onto him, A, the row, A
-        const int64_t c = gi("fm_c");
+        const int64_t c = gi("glim_cell");
         const int64_t x = c % 10 - 1, y = c / 10 - 1;
         for (int i = 0; i < 20 && d.ok; ++i) {
             if (gi("g_cx") < x) d.tap(2); else if (gi("g_cx") > x) d.tap(1);
@@ -3489,21 +3489,21 @@ static void sec_family_visit(const std::string& src) {
         return false;
     };
     auto joined = [&](int verb) {   // wait for both to be there: the verb starts
-        for (int i = 0; i < 1200 && d.ok; ++i) { if (gi("fm_jt") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
+        for (int i = 0; i < 1200 && d.ok; ++i) { if (gi("glim_job_ticks") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
         return false;
     };
 
     // A on GLIM: the panel with its three actions.
     hcheck(settle() && tap_glim(0), "visit: A on GLIM opens the panel (g_panel 1, menu_obj -2)");
     hcheck(d.ok && gi("menu_n") == 3 && ga("menu_v", 0) == 40 && ga("menu_v", 1) == 41 && ga("menu_v", 2) == 42, "visit: the panel has CHAT, SHARE SNACK and SIT BY LAMP (40, 41, 42)");
-    hcheck(d.ok && fnv_fb() == 0x631e878au, "visit: the panel: name, stage word and three actions: " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0x91ebdde3u, "visit: the panel: name, stage word and three actions: " + hx(fnv_fb()));
 
     // CHAT +3 warmth and +2 xp.
     d.tap(16);
     hcheck(joined(40), "visit: CHAT starts once Wick and GLIM are together");
     hcheck(d.ok && gi("fm_warm") == 3 && gi("g_xp") == xp0 + 2 && last_toast() == 60 && ga("ts_val", int(gi("ts_n")) - 1) == 3, "visit: CHAT: warmth 3, xp +2, toast 60 with 3: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
     d.idle(30);
-    hcheck(d.ok && fnv_fb() == 0x3cfd6accu, "visit: Wick and GLIM chatting, the warmth toast up: " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0x7b82c4abu, "visit: Wick and GLIM chatting, the warmth toast up: " + hx(fnv_fb()));
     hcheck(finish(), "visit: CHAT ends");
 
     // SHARE SNACK +5, the crate's snack costs 2 beads.
@@ -3538,19 +3538,22 @@ static void sec_family_visit(const std::string& src) {
     for (int i = 0; i < 6000 && d.ok && gi("fm_on") != 0; ++i) {
         d.idle(1);
         if (g_leave < 0 && gi("fm_on") == 2) g_leave = gi("g_min");
-        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("fm_c") == 14 && gi("fm_p") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0xedf82140u, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
+        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("glim_cell") == 14 && gi("glim_step") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0x0c1f9b1fu, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
         if (gi("fm_on") == 0) left_at = d.t;
     }
     hcheck(d.ok && left_at > 0 && g_leave >= 0, "visit: GLIM left");
     hcheck(d.ok && g_leave == m0 + 180, "visit: he starts for the door at minute " + num(m0 + 180) + " (3 hours after the invite): got " + num(g_leave));
     hcheck(d.ok && wait_at_door > 0 && left_at - wait_at_door >= 89 && left_at - wait_at_door <= 91 && last_toast() == 59, "visit: he waves for 90 ticks, then toast 59: waited " + num(left_at - wait_at_door));
-    hcheck(d.ok && gi("fm_c") == 14 && gi("fm_warm") == 12, "visit: he left from the door cell, the warmth is still 12");
+    hcheck(d.ok && gi("glim_cell") == 14 && gi("fm_warm") == 12, "visit: he left from the door cell, the warmth is still 12");
     d.idle(10);
-    hcheck(d.ok && fnv_fb() == 0xd0b3c303u, "visit: the room after GLIM left: " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0xc6989ad5u, "visit: the room after GLIM left: " + hx(fnv_fb()));
 
     // Once a day: the row stays hidden for the rest of the day.
-    d.tap(1);
-    d.tap(1);
+    for (int i = 0; i < 20 && d.ok; ++i) {
+        if (gi("g_cx") < 3) d.tap(2); else if (gi("g_cx") > 3) d.tap(1);
+        else if (gi("g_cy") > 0) d.tap(4);
+        else break;
+    }
     d.tap(16);
     hcheck(d.ok && gi("g_panel") == 1 && gi("menu_n") == 2, "visit: the door menu has no INVITE row for the rest of the day: got " + num(gi("menu_n")));
     d.tap(32);
@@ -3578,6 +3581,22 @@ static void sec_family_visit(const std::string& src) {
             hcheck(r.ok && gi("fm_vis") == 1 && gi("fm_warm") == 5, "visit: 23:00 starts with the bit set and warmth 5");
             for (int i = 0; i < 1500 && r.ok && gi("fm_vis") == 1; ++i) r.idle(1);
             hcheck(r.ok && gi("fm_vis") == 0 && gi("g_day") == 5 && gi("fm_warm") == 5, "visit: midnight clears the bit and keeps the warmth (day 5): got " + num(gi("fm_vis")) + " " + num(gi("g_day")));
+        }
+    }
+
+    // WORK is refused while he visits: Wick stays, GLIM stays, and the toast says who is here.
+    {
+        if (furn_boot(src, at_hour(cot, 10), "work during a visit")) {
+            Driver r;
+            r.tag = "work during a visit";
+            open_door(r);
+            r.tap(4);
+            r.tap(16);
+            r.tap(16);
+            hcheck(r.ok && gi("fm_on") == 1 && gi("g_panel") == 1 && gi("menu_obj") == -1 && gi("menu_n") == 2 && ga("menu_v", 0) == 28, "visit: A at the door while GLIM stands there opens the door menu (WORK, LETTER)");
+            r.tap(16);
+            r.idle(30);
+            hcheck(r.ok && gi("w_state") != 4 && gi("fm_on") == 1 && last_toast() == 58, "visit: WORK during a visit is refused with toast 58: state " + num(gi("w_state")) + " toast " + num(last_toast()));
         }
     }
 
@@ -3661,6 +3680,14 @@ static void sec_family_saves(const std::string& src) {
         }
         if (furn_boot(src, with_family(cot, 127 + (int64_t(1) << 25)), "clamp"))
             hcheck(gi("fm_warm") == 100 && gi("fm_vis") == 1, "saves: warmth 127 clamps to 100: got " + num(gi("fm_warm")));
+        // the visited bit counts only on the block's own day
+        {
+            auto w = with_family(cot, 5 + (int64_t(1) << 25));
+            w[39] = 3; w[47] = ext_sum31(w); w = with_checksum(w);
+            if (furn_boot(src, w, "bit from an earlier day"))
+                hcheck(gi("fm_vis") == 0 && gi("fm_warm") == 5, "saves: a visited bit written on an earlier day is not read, the warmth is: got " + num(gi("fm_vis")) + " " + num(gi("fm_warm")));
+            door_rows(src, w, "row with a visited bit from an earlier day", 3, true);
+        }
         // bits of a later wave (7..24, 26..30) are not read
         if (furn_boot(src, with_family(cot, 20 + (int64_t(0x1ffff) << 7) + (int64_t(31) << 26)), "later bits"))
             hcheck(gi("fm_warm") == 20 && gi("fm_vis") == 0, "saves: the bits of later waves are not read: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")));
