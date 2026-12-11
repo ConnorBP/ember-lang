@@ -2614,8 +2614,10 @@ cleared slots and seed 0xC0FFEE:
     four STOOLs and three wall items are placed past the old caps and a 25th floor item and a 10th wall item are refused
     (toasts 28, 29), also in the 5x5 room (10 and 3); a patched cap line past the array sizes still refuses at 24 and 12.
     (c2) `homefire_w4_7x7_block.txt` (a 7x7 room with 20 floor items, 7 walls and an extension block that uses `dr_lg` and
-    slot 42) loads with `ob_n` 20, `wall_n` 7 and `dr_lg` 3, keeps slots 8..62 through a DESIGN round trip, and in the
-    wave 3 and wave 2 carts loads as 16 and 4 items and walls, writes the same house words and leaves slots 38..47 alone.
+    slot 42) loads with `ob_n` 20, `wall_n` 7 and `dr_lg` 3 and keeps slots 8..62 through a DESIGN round trip. The wave 3
+    cart loads it as 16 items and 4 walls, writes slots 8..13 = 1, 34, 67, 97, 0, 0, rewrites slot 40 (67043342) and
+    zeroes slot 42 with a valid slot 47, and keeps slots 38, 39, 41 and 48..62. The wave 2 cart writes the same house
+    words and leaves slots 38..47 untouched.
 39. **Dream rotation** (`plan_HOMEFIRE_WAVE4.md` 7.2; reads `DR_ORDER` from the cart): night n opens game `DR_ORDER[n % length]` (nights
     1..12); a game played last night is replaced by the next entry (nights 2..13); after a slip (B in the first second) the
     same game returns when A on Wick reopens the dream; each other game's scripted round (A at 268, a round of 1,200 ticks)
