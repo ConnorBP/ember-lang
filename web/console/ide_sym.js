@@ -1,5 +1,11 @@
 /* EP.Sym (pure, no DOM): a symbol index of one cart source plus call-context, locals and definition lookup
- * (spec 2.13.2, 4.E.6, 4.E.7). The index is rebuilt on demand from the text (<= 5 ms at 4,000 lines). */
+ * (spec 2.13.2, 4.E.6, 4.E.7). The index is rebuilt on demand from the text (<= 5 ms at 4,000 lines, summed over the files).
+ * A cart of several files: setCartSource(fn) tells it the files (fn() -> { active, files: [{ path, text }] }, the active
+ * file's text is the one indexFor() is given). The index of the active text then also carries
+ *   all     the symbols of every file in cart order, each with its path (offsets and lines are in its own file)
+ *   byName  names from every file, the active file first
+ *   path    the active file, others: [{ path, text, idx }] the index of each other file (kept per path and text)
+ * syms, bodies, toks and starts stay those of the active text, so everything that works on offsets is unchanged. */
 (function () {
   'use strict';
   var EP = (window.EP = window.EP || {});
@@ -103,8 +109,65 @@
   // when the caller passes the same string). Callers should key on the editor text version and rebuild lazily
   // (idle or on popup open), reusing the stale index while only the caret identifier changes; prewarm() runs
   // the scanner once on a small text so the first real call is not a cold-JIT call (measured 8-16 ms cold).
-  var memoText = null, memoIdx = null;
-  function indexFor(text) { if (memoIdx && memoText === text) return memoIdx; memoIdx = index(text); memoText = text; return memoIdx; }
+  var memoText = null, memoSnap = null, memoIdx = null, ownText = null, ownIdx = null;
+  var cartSource = null, fileMemo = new Map();
+  function setCartSource(fn) { cartSource = fn; memoIdx = null; }
+  function snapshot() {
+    var s = cartSource ? cartSource() : null;
+    return s && s.files && s.files.length > 1 ? s : null;
+  }
+  function sameFiles(a, b) {
+    if (!a || !b) return a === b;
+    if (a.active !== b.active || a.files.length !== b.files.length) return false;
+    for (var i = 0; i < a.files.length; i++) {
+      if (a.files[i].path !== b.files[i].path) return false;
+      if (a.files[i].path !== a.active && a.files[i].text !== b.files[i].text) return false;
+    }
+    return true;
+  }
+  function fileIndex(path, text) {
+    var m = fileMemo.get(path);
+    if (m && m.text === text) return m.idx;
+    var idx = index(text);
+    idx.syms.forEach(function (s) { s.path = path; });
+    fileMemo.set(path, { text: text, idx: idx });
+    return idx;
+  }
+  function mergeCart(own, snap) {
+    var all = [], byName = new Map(own.byName), others = [], keep = new Set();
+    snap.files.forEach(function (f) {
+      keep.add(f.path);
+      if (f.path === snap.active) { own.syms.forEach(function (s) { s.path = f.path; all.push(s); }); return; }
+      var fi = fileIndex(f.path, f.text);
+      fi.syms.forEach(function (s) { all.push(s); });
+      fi.byName.forEach(function (s, k) { if (!byName.has(k)) byName.set(k, s); });
+      others.push({ path: f.path, text: f.text, idx: fi });
+    });
+    fileMemo.forEach(function (v, k) { if (!keep.has(k)) fileMemo.delete(k); });
+    var m = Object.assign({}, own);
+    m.all = all; m.byName = byName; m.path = snap.active; m.others = others;
+    return m;
+  }
+  function indexFor(text) {
+    var snap = snapshot();
+    if (memoIdx && memoText === text && sameFiles(memoSnap, snap)) return memoIdx;
+    if (!ownIdx || ownText !== text) { ownIdx = index(text); ownText = text; }
+    memoIdx = snap ? mergeCart(ownIdx, snap) : ownIdx;
+    memoText = text; memoSnap = snap;
+    return memoIdx;
+  }
+  // the names of one kind from the files other than the active one, without the namespace
+  function otherNames(kind) {
+    var snap = snapshot(), out = [];
+    if (!snap) return out;
+    snap.files.forEach(function (f) {
+      if (f.path === snap.active) return;
+      fileIndex(f.path, f.text).syms.forEach(function (s) {
+        if (s.kind === kind) out.push(s.name.slice(s.name.lastIndexOf('::') < 0 ? 0 : s.name.lastIndexOf('::') + 2));
+      });
+    });
+    return out;
+  }
   function prewarm() {
     var w = 'const A: i64 = 1;\nstruct P { x: i64, y: i64 }\nfn f(a: i64) -> i64 { let b: i64 = a + 1; return b; }\nfn tick() { let mut i: i64 = 0; while (i < 3) { i = i + f(i); } }\n';
     for (var k = 0; k < 40; k++) index(w + w + w);
@@ -215,7 +278,7 @@
       if (sh >= 0 && !byName.has(sy.name.slice(sh + 2))) byName.set(sy.name.slice(sh + 2), sy);
       if (sy.kind === 'fn' && sy.body[0] >= 0) bodies.push({ s: sy.body[0], e: sy.body[1], sym: sy });
     }
-    return { syms: syms, byName: byName, bodies: bodies, toks: toks, starts: starts, text: text };
+    return { syms: syms, all: syms, byName: byName, bodies: bodies, toks: toks, starts: starts, text: text };
   }
 
   function labelOf(s) {      // the picker row: fn emit(x, y, vx, vy, life, col)  /  global hz: Haz[8]
@@ -497,15 +560,19 @@
   function defAt(idx, text, off) {
     var wd = wordAt(text, off); if (!wd) return null;
     var w = wd.w, starts = idx.starts;
-    function res(o, kind) { return { off: o, line: lineOf(starts, o) + 1, kind: kind }; }
+    // a hit in another file carries that file's path and line; owner is the symbol (or struct, enum) it was found in
+    function res(o, kind, owner, line) {
+      if (owner && owner.path && idx.path && owner.path !== idx.path) return { off: o, line: line || owner.line, kind: kind, path: owner.path };
+      return { off: o, line: lineOf(starts, o) + 1, kind: kind };
+    }
     var before = text.slice(Math.max(0, wd.s - 2), wd.s);
     if (before === '::') {                                  // Enum::Member
       var qe = wordAt(text, wd.s - 3);
       var en = qe && idx.byName.get(qe.w);
       if (en && en.kind === 'enum') {
-        for (var i = 0; i < en.members.length; i++) if (en.members[i].name === w) return res(en.members[i].off, 'member');
+        for (var i = 0; i < en.members.length; i++) if (en.members[i].name === w) return res(en.members[i].off, 'member', en, en.members[i].line);
       }
-      if (qe) { var nsf = idx.byName.get(qe.w + '::' + w); if (nsf) return res(nsf.off, nsf.kind); }
+      if (qe) { var nsf = idx.byName.get(qe.w + '::' + w); if (nsf) return res(nsf.off, nsf.kind, nsf); }
       return null;
     }
     if (text.charAt(wd.s - 1) === '.') {                    // receiver.field or receiver.method(...)
@@ -513,10 +580,10 @@
       var ty = baseType(typeOf(idx, text, off, rx));
       var st = idx.byName.get(ty);
       if (st && st.kind === 'struct') {
-        for (var q = 0; q < st.members.length; q++) if (st.members[q].name === w) return res(st.members[q].off, 'field');
+        for (var q = 0; q < st.members.length; q++) if (st.members[q].name === w) return res(st.members[q].off, 'field', st, st.members[q].line);
       }
       var mf = idx.byName.get(w);
-      if (mf && mf.kind === 'fn') return res(mf.off, 'fn');
+      if (mf && mf.kind === 'fn') return res(mf.off, 'fn', mf);
       return null;
     }
     var loc = findLocal(locals(idx, text, off), w);
@@ -532,13 +599,13 @@
       }
     }
     var sy = idx.byName.get(w);
-    if (sy) return res(sy.off, sy.kind);
+    if (sy) return res(sy.off, sy.kind, sy);
     if (natives().has(w)) return { native: w };
     return null;
   }
 
   EP.Sym = {
-    scan: scan, index: index, indexFor: indexFor, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
+    scan: scan, index: index, indexFor: indexFor, setCartSource: setCartSource, otherNames: otherNames, prewarm: prewarm, locals: locals, typeOf: typeOf, callAt: callAt, defAt: defAt, lineStarts: lineStarts,
     lineOf: lineOf, fnAt: fnAt, recvExpr: recvExpr, wordAt: wordAt, stripIndex: stripIndex, baseType: baseType,
     natives: natives, findLocal: findLocal
   };
