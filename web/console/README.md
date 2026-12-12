@@ -135,29 +135,32 @@ screen on hover (in the code view the link sits in the status bar). The link ope
 sandboxed iframe without `allow-popups` cannot open it, so use `link=0` there.
 
 With `shell=1` the handheld is centred in the frame on the page's own background and scaled to the largest size that fits with its
-screen at whole device pixels per cell, so it steps in size rather than growing smoothly: at 1280 by 720 it is about 406 by 643, and at
-640 by 360 it is 204 by 323 with the screen at one pixel per cell. The buttons work with mouse and touch. The grille stays; the "?" keys
-button does not, because its card does not fit a frame. The Sound button and the link (reading "Full page" here) sit in a row above the
-d-pad. With `view=code` the handheld is beside the editor when the frame is wide, above it when tall, and the Sound button and the link
-sit in the editor's toolbar and status bar as without the shell. The smallest frame that holds the handheld is 228 by 348 at a pixel
-ratio of 1; below that, or in a code view with no room for the
-handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card thumbnail that asks for
-`shell=1` still gets its screen.
+screen at whole device pixels per cell, so it steps in size rather than growing smoothly: at 1280 by 720 it is about 406 by 643, and
+below about 668 CSS pixels tall (at a pixel ratio of 1) it is 204 by 323 with the screen at one pixel per cell, often a third of
+the size of the bare screen's at the same frame. Use 1280 by 720 or larger for `shell=1`. The buttons work with mouse and touch. The grille
+stays; the "?" keys button does not, because its card does not fit a frame. The Sound button and the link (reading "Full page" here)
+sit in a row above the d-pad; the under-360-by-240 rule above applies to the bare screen only. With `view=code` the handheld is beside
+the editor when the frame is wide, above it when tall, and the Sound button and the link sit in the editor's toolbar and status bar as
+without the shell. The smallest frame that holds the handheld is 228 by 348 at a pixel ratio of 1 or 2. At a fractional pixel ratio
+(Windows display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels per cell need more room, up to about 350 by
+540, so a 640 by 360 frame shows the bare screen there; 1280 by 720 keeps the handheld at every ratio. Below the minimum, or in a code
+view with no room for the handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card
+thumbnail that asks for `shell=1` still gets its screen.
 
 Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
 shell, and does not take focus from the page around the frame; click the screen to give it the keys.
 
-A project page with the full console and sound, and a silent thumbnail for a card:
+A bare game, a project page with the full console and sound, a silent thumbnail for a card, and the code view with the handheld:
 
 ```html
 <iframe src="https://ember.segfault.site/?embed=1&cart=homefire" width="640" height="360" allow="clipboard-write; fullscreen"></iframe>
 <iframe src="https://ember.segfault.site/?embed=1&cart=homefire&shell=1&link=0" width="1280" height="720" sandbox="allow-scripts allow-same-origin" allow="clipboard-write; fullscreen"></iframe>
 <iframe src="https://ember.segfault.site/?embed=1&cart=homefire&link=0&muted=1" width="1280" height="720" sandbox="allow-scripts allow-same-origin" tabindex="-1"></iframe>
-<iframe src="https://ember.segfault.site/?embed=1&cart=hello&view=code&shell=1" width="1000" height="600"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=hello&view=code&shell=1" width="1280" height="720"></iframe>
 ```
 
-The first is the project page (full console, sound on after a click), the second the card thumbnail (bare screen, muted, out of the
-tab order), the third the handheld beside the editor.
+In order: a bare game embed with sound; the project page (full console, sound on after a click); the card thumbnail (bare screen,
+muted, out of the tab order); the handheld beside the editor.
 
 `console/tests/embed_test.cjs` covers the parsing and layout rules; `tools/page_check/embed_check.mjs` loads the page in
 iframes with the portfolio's attributes, at the card's real sizes too.
