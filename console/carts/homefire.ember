@@ -222,7 +222,7 @@ const FM_VERB_LACK: i64[9] = [0, 0, 0, 0, 8, 0, 12, 8, 13];
 const FM_WARM_CLOSE: i64 = 75;
 const FM_WARM_GOOD: i64 = 50;
 const FM_WARM_FRIEND: i64 = 25;
-const FM_KNOCK_FIRST: i64 = 600;
+const FM_KNOCK_FROM: i64 = 960;
 const FM_VISITED_BIT: i64 = 1 << 25;
 const FM_FAMDAY_BIT: i64 = 1 << 26;
 // Word 43 bits this build owns: 0-22 (warmth, sweetheart), 25, 26.
@@ -5676,11 +5676,14 @@ fn fam_arrive(who: i64, knocked: bool) {
 
 fn fam_invite() { fam_arrive(fm_pick, false); }
 
-// Once a day, at a minute set by the day, the first friend (from a start set by the day) knocks if Wick is free.
+// On about half the days, in the hour from 16:00 and at a minute set by the day, the sweetheart (else the first
+// friend from a start set by the day) knocks if Wick is free. The INVITE row stays free until 16:00 and the visit
+// runs past 19:00.
 fn fam_knock() {
-  if (fm_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || night_locked() || g_min != FM_KNOCK_FIRST + g_day * 37 % 420) { return; }
+  if (fm_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || night_locked() || ((g_day * 2654435761) >> 7) % 2 == 0 || g_min != FM_KNOCK_FROM + g_day * 37 % 60) { return; }
+  let first: i64 = fm_sweet > 0 ? fm_sweet - 1 : g_day % 3;
   for (let mut k: i64 = 0; k < 3; k += 1) {
-    if (fm_warm[(g_day + k) % 3] >= FM_WARM_FRIEND) { fam_arrive((g_day + k) % 3, true); return; }
+    if (fm_warm[(first + k) % 3] >= FM_WARM_FRIEND) { fam_arrive((first + k) % 3, true); return; }
   }
 }
 
