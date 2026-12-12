@@ -795,6 +795,7 @@ async function once() {
     await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(300);
     const del = await dialog(a);
     check(!!del && /^Delete Longy/.test(del.title) && del.buttons.indexOf('Download project') < 0 && /rename it to download/.test(del.text) && (await a.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'round32: Delete of a cart with a long file name offers no download and says why ' + JSON.stringify(del));
+    await a.shot('r3_fix2_delete_long_name');
     await a.clickText('.ep-modal button', 'Cancel'); await sleep(300);
 
     await fresh(a, BASE);
@@ -805,6 +806,7 @@ async function once() {
 
     await fresh(b, BASE + LINK.slice(0, -30));
     const boot = await b.evj("({ modal: !!document.querySelector('.ep-modal'), active: document.activeElement && document.activeElement.textContent })");
+    await b.shot('r3_fix2_boot_cut_link_focus');
     check(boot.modal && boot.active === 'OK', 'round32: a link that cannot be read leaves the focus on the dialog\'s OK, not the game ' + JSON.stringify(boot));
   });
 
