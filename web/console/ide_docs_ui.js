@@ -548,6 +548,15 @@
     recentScans.length = Math.min(recentScans.length, 2);
     return recentScans[0];
   }
+  // where the same example fits on its own: a statement in a new function at the end of the cart, a declaration at the end. taken: the text of
+  // the whole project, so that the function's name is new. Used to tell an example that fits nowhere from one that does not fit at the caret.
+  function planProbe(code, text, what, taken) {
+    var body = what === 'example' ? text.replace(/\n$/, '') : text + ';', n = code.length;
+    if (DECLARATION_START.test(text)) return { from: n, to: n, text: '\n\n' + body + '\n', declaration: true };
+    var name = 'docs_probe', k = 1;
+    while (new RegExp('\\b' + name + '\\b').test(taken)) name = 'docs_probe' + (++k);
+    return { from: n, to: n, text: '\n\nfn ' + name + '() {\n' + reindent(body, indentUnitOf(code, maskCode(code))) + '\n}\n', declaration: false };
+  }
   // planInsert(code, from, to, text, what) -> { from, to, text, select: [a, b] | null, line, declaration } | { error }: replace code[from..to] by text.
   // what: 'colour' goes in as typed; 'example' is a block of statements or declarations; any other word is the native whose call it is.
   // The place is read from the code with strings and comments blanked. A statement goes on a line of its own below the line where the caret's
@@ -912,7 +921,7 @@
   function outline(ast) { return ast.filter(function (b) { return b.k === 'h' && b.level === 2; }); }
 
   var Pure = {
-    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
+    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, planProbe: planProbe, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet,
     maskCode: maskCode, scanCode: scanCode, misplacement: misplacement, braceKinds: braceKinds, warmScan: warmScan

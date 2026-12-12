@@ -2123,10 +2123,10 @@
       if (!checker) return apply();
       const known = { errors: null }, found = newErrorOf(session.active, trialOf(plan), known), bad = found.bad;
       if (!bad) return apply(found.blind ? ' - not compiled: the cart has a syntax error' : '');
-      const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, end = EP.DocsUI.pure.planInsert(value, value.length, value.length, text, what);
-      if (!end.error && (end.from === plan.from || newErrorOf(session.active, trialOf(end), known).bad === bad)) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
-      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' +
-        (plan.declaration ? 'A declaration fits at the top level, outside every function.' : 'A statement fits inside a function body, above any return.') };
+      const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, taken = Object.values(currentProject().files).join('\n');
+      const alone = EP.DocsUI.pure.planProbe(value, text, what, taken);
+      if (newErrorOf(session.active, trialOf(alone), known).bad) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
+      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' + (alone.declaration ? 'It does compile at the end of the cart.' : 'It does compile in a function of its own.') };
     };
     return checker ? checked() : loadChecker().then(checked);
   }

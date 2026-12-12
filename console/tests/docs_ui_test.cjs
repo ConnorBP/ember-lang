@@ -446,6 +446,13 @@ section('insert guard');
     check(!P.planInsert(fixture, tick, tick, 'let i: u32 = 3u;', 'example').error, 'an example with a sized integer still reaches the compile check');
   }
 
+  {
+    const cart = 'fn a() {\n  x();\n}\n';
+    eq(P.planProbe(cart, 'cls(c)', 'cls', cart), { from: cart.length, to: cart.length, text: '\n\nfn docs_probe() {\n  cls(c);\n}\n', declaration: false }, 'a statement probes in a function of its own, in the cart\'s indent step');
+    eq(P.planProbe(cart, 'cls(c)', 'cls', cart + 'docs_probe(); docs_probe2();').text.split('\n')[2], 'fn docs_probe3() {', 'the probe function takes a name no file uses');
+    eq(P.planProbe(cart, 'if (a) {\n    b();\n}', 'example', cart).text, '\n\nfn docs_probe() {\n  if (a) {\n      b();\n  }\n}\n', 'an example block is reindented');
+    eq(P.planProbe(cart, 'fn g() {\n}\n', 'example', cart), { from: cart.length, to: cart.length, text: '\n\nfn g() {\n}\n', declaration: true }, 'a declaration probes at the end of the cart');
+  }
   const kinds = (code) => P.braceKinds(code);
   eq(kinds('fn f()\n{ x(); }\n'), ['fn'], 'an Allman fn brace reads as a function');
   eq(kinds('fn f(a: i64,\n b: i64) { x(); }\n'), ['fn'], 'a function with parameters over two lines');
