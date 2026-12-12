@@ -83,6 +83,8 @@ const TRACE_BODIES = {
     }
     tracen(g_cx + g_cy * N);
     tracen(g_hint);
+    tracen(g_ptr);
+    tracen(g_tip);
 }`,
   'fn trace_loaded()': `fn trace_loaded() {
     if (BOT_TRACE == 0 || !g_has_save) { return; }
@@ -293,7 +295,7 @@ function moveQueue(cur, a, c) {
   q.push(d === 1 ? BTN.RIGHT : d === -1 ? BTN.LEFT : d === N ? BTN.DOWN : BTN.UP, 0);
   return q;
 }
-const SETTLE_LINES = 23;
+const SETTLE_LINES = 25;
 const RESULTS_A_GUARD = 15, LANE_A_GUARD = 20, CARD_A_GUARD = 30;
 const END_LINES = 7;
 
@@ -344,7 +346,8 @@ async function play(E, src, opt) {
       afterEnd = false;
       const score = +blk[1], movesLeft = +blk[2], g1 = +blk[3], g2 = +blk[4];
       const { b, l } = decodeBoard(blk, 5);
-      const cur = +blk[5 + 2 * N], hint = +blk[6 + 2 * N];
+      const cur = +blk[5 + 2 * N], hint = +blk[6 + 2 * N], pointer = +blk[7 + 2 * N], tipOn = +blk[8 + 2 * N] >= 0;
+      let pointed = false;
       if (tag === 'R') {
         res.stirs++;
         if (R.moves(b, l).length) fail('stir at ' + t + ' on a board with moves');
@@ -403,8 +406,9 @@ async function play(E, src, opt) {
         if (!cand.length) { last = null; continue; }
         [a, c] = cand[rand(cand.length)];
         res.bad++;
-      } else if (opt.firstMove !== undefined && res.settles === 1) {
-        [a, c] = [Math.floor(opt.firstMove / 64), opt.firstMove % 64];
+      } else if (opt.followTip && tipOn && pointer >= 0) {
+        [a, c] = [Math.floor(pointer / 64), pointer % 64];
+        pointed = true;
       } else if (opt.policy === 'random') {
         [a, c] = mv[rand(mv.length)];
       } else if (opt.policy === 'goal' || opt.policy === 'stall') {
@@ -422,10 +426,11 @@ async function play(E, src, opt) {
           [a, c] = pick[rand(pick.length)];
         }
       }
-      if (rand(2)) [a, c] = [c, a];
+      if (!pointed && rand(2)) [a, c] = [c, a];
       last = { bad, from: a };
       res.swaps++;
       queue = moveQueue(cur, a, c);
+      if (opt.followTip && tipOn) queue = queue.slice(2);
     }
     if (settledNow && u > (res.settleMax || 0)) res.settleMax = u;
     if (t % 6000 === 0) res.fnv[t] = fnv1a(E.fb()).toString(16);
@@ -1387,7 +1392,7 @@ async function tune(E) {
         const tipHere = FIRST_PLAY ? tipTable('TIP_HOUSE').findIndex((x) => Number(x) === h) : -1;
         if (FIRST_PLAY && tipHere >= 0 && TIP_SEED_OVERRIDE[tipHere] !== undefined) src = src.replace(/^const TIP_SEED: i64\[15\] = \[([^\]]*)\];/m, (m0, list) => 'const TIP_SEED: i64[15] = [' + list.split(',').map((x, i) => i === tipHere ? TIP_SEED_OVERRIDE[tipHere] : x.trim()).join(', ') + '];');
         if (RAW) src = src.replace(/^const LV_GOAL_A: i64\[10\] = .*$/m, 'const LV_GOAL_A: i64[10] = [199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999];').replace(/^const LV_GOAL_B: i64\[10\] = .*$/m, 'const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];');
-        const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 4000, badPct: 0, policy, house: h, stopAfterEnds: 1, firstMove: tipHere >= 0 ? Number(tipTable('TIP_MOVE')[tipHere]) : undefined });
+        const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 4000, badPct: 0, policy, house: h, stopAfterEnds: 1, followTip: FIRST_PLAY });
         if (r.ends.length) {
           const e = r.ends[0]; n++; scores.push(e.score);
           if (e.won) { wins++; g[e.glints]++; used.push(1 - e.movesLeft / MOVES[h]); won.push(e.score); left.push(e.movesLeft); }
