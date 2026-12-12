@@ -622,7 +622,7 @@ async function main() {
     const R = rules(HOUSE_KINDS);
     const cursorCells = () => {
       const fb = E.fb(), hit = [];
-      for (let c = 0; c < N * N; c++) { const v = fb[(24 + ((c / N) | 0) * 12) * 160 + 4 + (c % N) * 12]; if (v === 6 || v === 7) hit.push(c); }
+      for (let c = 0; c < N * N; c++) { const row = (c / N) | 0, col = c % N, corner = (dx, dy) => fb[(23 + row * 12 + dy) * 160 + 3 + col * 12 + dx]; if ([corner(0, 0), corner(13, 13)].every((v) => v === 6 || v === 7)) hit.push(c); }
       return hit;
     };
     const attempt = (seed, mode) => {
