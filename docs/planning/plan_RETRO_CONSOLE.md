@@ -2129,18 +2129,27 @@ What Insert guarantees: its place is checked by a guard, then its text is compil
 the way `src/lexer.cpp` does in one scan (continued and f-strings, raw strings only where a token starts, comments that never close,
 no char literals; one scan of HOMEFIRE is 1.3 to 2 ms in node, and the Docs warm it twice 1.5 s after they build, so the first
 Insert on a phone is not the slow one) and requires that the text lands in live code, at a statement boundary of the
-caret's own named function (the `@on_tick` fallbacks stay: a caret outside every function, or in data braces only, goes to the tick; a
-caret on a function's header goes to the top of its body; a caret right after a function's `}` on its line goes into that
-function), or for a declaration between two top-level items. A plan that fails is re-placed in the caret's innermost statement block, then
-in its function, and refused with advice that is true for the caret when that fails too; an exception in the guard refuses the Insert, so
-nothing unchecked goes through. This holds in a cart that stops at a lex or parse error as well. The compile check covers types, names and
+caret's own innermost function, or for a declaration between two top-level items. A lambda body is a function, with or without a
+capture list (`fn(...)`, `fn[](...)`, `fn[&k](...)`), so a caret in one keeps its statement in that lambda; a lambda's header lines belong to
+the function around it. A named function owns its header lines: its annotations, the `fn` line, parameter lines, the return type, comments
+between the header and its brace, and the part of `} fn b1() {` after the brace. A caret on any of them goes to the top of that function's
+body, never to another function (this also holds with the caret between a header's lines in an Allman or split header); the `@on_tick`
+fallback stays only for a caret between top-level items, or in data braces only, and a caret right after a function's `}` on its line goes
+at the end of that function. A plan that fails is re-placed once inside that same function, in the caret's innermost statement block, then
+in its body (a header caret: at the top of the function), and refused with advice that is true for the caret when that fails too (a one-line
+lambda or function body: "open its body onto lines"); an exception in the guard refuses the Insert, so nothing unchecked goes through. A
+block's kind is read from its header with the insides of brackets dropped, so a lambda in a condition does not make the `if` a function. In a
+cart with a `{` that never closes, Insert refuses ("the cart has a syntax error: close the { on line N, then Insert"), as it does for a
+comment or string that never closes, because the compile check cannot see a new error there; in a cart with a lex error, every refusal the
+guard makes says "the cart has a syntax error". The compile check covers types, names and
 scopes; in a cart that already stops at a lex or parse error it can miss a new error (the parser recovers at the top level only, so some
 new parse errors are still caught), and Insert then goes ahead with the message `not compiled: the cart has a syntax error`. The note stays in
-the status line until the text is edited, Undo included, so that it outlives the compile result on a phone. The guard's limits: it does not
+the status line until the text is edited, Undo included, so that it outlives the compile result on a phone; while it shows, the phone's status
+line wraps so that every word of it can be read. The guard's limits: it does not
 choose the nicest line (inside the right function the place comes from the text rules, or from the end of the statement that holds the
 caret; an Allman `try` caret goes after the whole try and catch), it does not re-place a declaration (it refuses, with "move the caret to an
-empty line between two declarations" or "outside every function"), it does not type-check, and its structure is the scan's braces: in a
-cart with unbalanced braces it is right for the structure the compiler will see once the brace being typed is closed at the end. Its cost
+empty line between two declarations" or "outside every function"), it does not type-check, and its structure is the scan's braces, which it trusts only
+when they balance. Its cost
 is one scan of the cart per Insert, node 1.3 to 2 ms on HOMEFIRE and, in a headless shell at 6x CPU throttle, 2 to 16 ms from the third
 scan in a page on (the first two take 14 to 26 ms, hence the warm-up); `planInsert` itself is memoized per cart text and takes about 0.3 ms
 on HOMEFIRE. Before anything moves, the cart with the text at its planned
@@ -2177,7 +2186,10 @@ list), the Reference chip and the Guide outline row follow the scroll, the searc
 
 The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs` (and
 `docs_examples_test.cjs` for the examples, and `docs_insert_fuzz_test.cjs` for Insert: every caret of every shipped cart and of the
-fixtures in `console/tests/fixtures/docs_insert/` is placed, judged by a separate model of the cart, and the fixtures' placements are compiled with a marker call);
+fixtures in `console/tests/fixtures/docs_insert/` is placed, judged by two separate models of the cart (one reads it as `src/lexer.cpp` does and
+checks live code, statement boundary and the caret's own function, lambdas and header lines included; the other checks where in the block the
+statement went), and the placements of the fixtures whose baseline compiles are compiled with a marker call; it takes many minutes, so CI runs it as
+the job `console-docs-insert-fuzz` (45 minutes) and `tools/check_console_web.sh` runs it unless `CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ` is set);
 `tools/page_check/docs_check.mjs` drives the real panel on both modules, at 1280x900 and 390x844. The look is one
 block of `ide_docs.css` scoped by `data-look`, so another look can replace it. That file is loaded with the panel's
 script the first time the panel opens, so the first page load carries none of the Docs styles. Document text still reaches the DOM only
