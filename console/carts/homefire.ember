@@ -5635,11 +5635,12 @@ fn fam_find(v: i64) -> i64 {
 }
 
 // The rows: CHAT first; a neighbour who is not the sweetheart offers the usual four (and PAIR FLAMES from CLOSE
-// FRIEND while nobody is the sweetheart); the sweetheart offers the courting verbs this house allows.
+// FRIEND while nobody is the sweetheart); the sweetheart offers the courting verbs, and a house that lacks a piece
+// says which when one is asked for (fam_order).
 fn fam_menu() {
   menu_v[0] = V_CHAT; menu_n = 1;
   if (fm_sweet == fm_who + 1) {
-    for (let mut v: i64 = V_COUNT_STARS; v <= V_SIT_CLOSE; v += 1) { if (fam_find(v) >= 0) { menu_v[menu_n] = v; menu_n += 1; } }
+    menu_v[1] = V_COUNT_STARS; menu_v[2] = V_SWAY; menu_v[3] = V_SIT_CLOSE; menu_n = 4;
   } else {
     menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_v[3] = V_PLAY_TUNE_WITH; menu_n = 4;
     if (fm_warm[fm_who] >= FM_WARM_CLOSE && fm_sweet == 0) { menu_v[4] = V_PAIR_FLAMES; menu_n = 5; }
