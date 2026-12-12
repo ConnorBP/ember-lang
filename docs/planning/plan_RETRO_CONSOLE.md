@@ -2134,9 +2134,12 @@ the running game is never replaced; if that adds an error the cart did not alrea
 says it does not fit at the caret and where it would (a statement inside a function body, a declaration at the top level);
 when the same text fails the same way at the end of the cart the caret is not the reason, and the message says the text does
 not compile in this cart. If the second instance cannot be made the placement rules above decide alone. The check is a
-compile of the whole cart on the main thread, a stall in the page and the game of about 100 to 230 ms for HOMEFIRE with the
-wasm module and 0.4 to 0.8 s with wasm2js (two compiles when the cart already has errors), and the second instance holds
-another 32 MB; a worker would need its own file and the cart seam in it, so the check stays on the main thread. Insert refuses, with the code unchanged: a
+compile of the whole cart on the main thread: one compile (a second one only when the text adds errors, to tell the cart's
+own from the text's; a third when the refusal is tested at the end of the cart), a stall in the page of about 110 to 160 ms for
+HOMEFIRE with the wasm module and 0.35 to 0.7 s with wasm2js (measured by `docs_check`), and the second instance holds another 32 MB. A worker is possible (the find
+panel makes one from a Blob) but not cheap: it would import `cart_bundle.js`, `cart_files.js` and the module by absolute
+URL, which can fail on `file:` pages and under a strict CSP, so the main-thread path would have to stay as the fallback, with a
+message protocol and a second 32 MB instance in the worker; the stall is one task, so the check stays on the main thread. Insert refuses, with the code unchanged: a
 statement with no function to hold it, a caret in a struct or enum body, in a `switch` body or in a `match` body (inside
 an arm block that spans lines it is fine; an arm written on one line is refused), a declaration inside a function, and a declaration of a name the cart has. A declaration goes outside every function,
 below the caret's line, or above the whole group when the caret is on a function header, a bare annotation or a comment
@@ -2145,8 +2148,9 @@ in the Docs, as a message with Undo and Show in code; Undo takes back the insert
 and the message closes at the next edit and shows the error count of the next compile. A refusal says where the caret has to be
 and offers Go to code, and on a phone it leaves the sheet open (a successful Insert closes it onto the code, shows no message,
 and reopening the sheet puts each tab back where it was scrolled). When the editor is out of sight the keys stay in the Docs,
-also after Insert from a card. An example is offered only when it compiles in a console cart (20 guide examples show sized integers, `string`,
-`@obf_keyed` or `f32` fields; `docs_examples_test` compiles each example in a fixture cart and fails with the fitting list
+also after Insert from a card. An example is offered only when it compiles in a console cart (13 of the 44 that would otherwise have Insert show sized
+integers, `string`, `@obf_keyed`, `f32` fields, or a declaration with a statement after it, which has no place in a
+cart; `docs_examples_test` compiles each example in a fixture cart, where Insert would put it, and fails with the fitting list
 kept in `ide_docs_ui.js`, so nothing is compiled to decide it at run time), every call in it is a native or defined in it, it is not a grammar
 schematic (`...`, `param`, `rettype`), its comments do not say it fails (`compile error`, `trap`) and it does not assign to a name
 it does not declare, and a whole cart (one with its own `@entry` or `@on_tick`) is offered Copy alone; no example shows under
@@ -2155,7 +2159,8 @@ that match only by description after the guide; code in the Docs never shows lig
 remembered. On a phone the tab row sticks to the top of the sheet, the rail is a row of chips (Pages opens the
 list), the Reference chip and the Guide outline row follow the scroll, the search field is 16 px, targets are 44 px and the card sits above the bottom bar.
 
-The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs`;
+The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs` (and
+`docs_examples_test.cjs` for the examples);
 `tools/page_check/docs_check.mjs` drives the real panel on both modules, at 1280x900 and 390x844. The look is one
 block of `ide_docs.css` scoped by `data-look`, so another look can replace it. That file is loaded with the panel's
 script the first time the panel opens, so the first page load carries none of the Docs styles. Document text still reaches the DOM only
