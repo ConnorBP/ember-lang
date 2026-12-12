@@ -52,6 +52,7 @@
       var p = st.project(), key = keyOf(p);
       if (linkCache.key === key && linkCache.value) { then(linkCache.value); return; }
       Share.encode(p, deflate).then(function (e) {
+        if (e.tooBig) { then({ kind: 'link', url: '', fragment: '', base: base, chars: Share.LINK_MAX + 1, tier: 'big', codec: e.codec, tooBig: true }); return; }
         var url = base + e.fragment, v = { kind: 'link', url: url, fragment: e.fragment, base: base, chars: url.length, tier: Share.tier(url.length), codec: e.codec };
         linkCache = { key: key, value: v };
         then(v);
@@ -62,12 +63,14 @@
       if (l.kind === 'stock') return 'A link to the cart as it ships: whoever opens it sees their own copy.';
       if (l.tier === 'fits') return 'Fits anywhere.';
       if (l.tier === 'long') return 'A long link. Email and most messengers keep it whole; some chat apps cut links past ' + count(Share.FITS_ANYWHERE) + ' characters.';
+      if (l.tooBig) return 'Too big for a link: written out for a link, this cart is larger than a cart can be (quotes and backslashes take extra room). Download the .ember or the project and send the file.';
       return 'Too big for a link: ' + count(l.chars) + ' characters, and a link holds ' + count(Share.LINK_MAX) + '.' +
         (l.codec === 'p' ? ' This browser cannot pack it (Safari before 16.4 has no compression), so a link here is about 3.6 times longer; the file always works.' : '') +
         ' Download the .ember or the project and send the file.';
     }
 
-    function renderLink() {
+    function renderLink() { fillLink(); markScrollable(); }
+    function fillLink() {
       secLink.textContent = ''; secEmbed.textContent = '';
       secLink.appendChild(h('h3', '', 'Share a link'));
       secEmbed.appendChild(h('h3', '', 'Embed code'));
@@ -82,6 +85,8 @@
       var copy = btn('Copy link', 'share-primary', function () { env.copyOut(copy, 'Copy link', l.url, env.textFallback(l.url)); });
       copy.disabled = big;
       secLink.appendChild(copy);
+      var errors = env.state().errors;
+      if (errors > 0) secLink.appendChild(h('p', 'share-note share-warn', 'This cart has ' + (errors === 1 ? '1 error' : errors + ' errors') + ': whoever opens the link sees that, not the game.'));
       var meter = h('div', 'share-meter');
       meter.setAttribute('aria-hidden', 'true');
       var fill = h('span', 'share-fill share-' + l.tier);
@@ -134,13 +139,11 @@
       pop.textContent = '';
       var st = env.state();
       secLink = h('div', 'share-sec'); secEmbed = h('div', 'share-sec');
-      pop.appendChild(secLink); pop.appendChild(secEmbed);
       var files = h('div', 'share-sec');
       files.appendChild(h('h3', '', 'Files'));
       files.appendChild(row('Download .ember', 'One source. Files nothing imports are left out; Download project keeps them.', function () { env.act.downloadEmber(); }));
       files.appendChild(row('Download project', 'Every file, tabs and the cart name, as ' + (st.slug || 'cart') + '.cart.json.', function () { env.act.downloadProject(); }));
       if (canSendFile()) files.appendChild(row('Send the file', 'Opens the share sheet with the .ember file.', function () { env.act.sendFile(); }));
-      pop.appendChild(files);
       var mine = h('div', 'share-sec');
       mine.appendChild(h('h3', '', 'This browser'));
       var r1 = h('div', 'share-row share-inline');
@@ -154,14 +157,14 @@
         r2.appendChild(btn('Delete', 'tb-danger', function () { close(false); env.act.deleteCart(); }));
         mine.appendChild(r2);
       }
-      pop.appendChild(mine);
+      pop.appendChild(secLink); pop.appendChild(mine); pop.appendChild(secEmbed); pop.appendChild(files);
       renderLink();
     }
     function open() {
       closeOthers();
       build();
       pop.hidden = false; button.setAttribute('aria-expanded', 'true');
-      fitHeight();
+      fitHeight(); markScrollable();
       var mine = ++gen, st = env.state();
       linkNow = null; renderLink();
       makeLink(st, function (l) { if (mine === gen && !pop.hidden) { linkNow = l; renderLink(); } });
@@ -172,8 +175,12 @@
       if (pop.closest('.ph-grp')) return;
       var room = window.innerHeight - button.getBoundingClientRect().bottom - 18;
       if (room < 320) return;                       // the button is low on the page: let the page scroll instead of squeezing the menu
-      pop.style.maxHeight = Math.max(160, Math.min(room, 0.78 * window.innerHeight, 640)) + 'px';
+      pop.style.maxHeight = Math.max(160, Math.min(room, 0.78 * window.innerHeight)) + 'px';
     }
+    function markScrollable() {
+      pop.classList.toggle('share-more', pop.scrollHeight > pop.clientHeight + 1 && pop.scrollTop + pop.clientHeight < pop.scrollHeight - 1);
+    }
+    pop.addEventListener('scroll', markScrollable);
     function close(focus) {
       if (pop.hidden) return;
       pop.hidden = true; button.setAttribute('aria-expanded', 'false'); gen++;

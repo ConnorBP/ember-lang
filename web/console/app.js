@@ -1399,7 +1399,7 @@
     key = key || keyStuck(id);
     const restore = addLogAction(text, 'warn', label || 'Restore stuck draft', function () {
       act();
-      if (store.get(key) !== bound) { restore.remove(); d.remove(); }   // used: the kept text is no longer what this line offers
+      if (store.get(key) !== bound) { restore.remove(); d.remove(); li.textContent = text.trim() + ' (restored)'; }   // used: the kept text is no longer what this line offers
     });
     const li = el.logList.lastElementChild;
     if (!li) return;
@@ -2358,7 +2358,7 @@
       const g = label ? document.createElement('optgroup') : el.cart;
       if (label) g.label = label;
       list.forEach(function (c) {
-        const o = document.createElement('option'); o.value = c.id; o.textContent = c.preview && !EMBED ? c.title + ' (preview)' : c.title; g.appendChild(o);
+        const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; g.appendChild(o);
       });
       if (label) el.cart.appendChild(g);
     };
@@ -2368,6 +2368,7 @@
     if (previewCart) group('Shared link', [previewCart]);
     const showing = cartReady ? cartId : prefs.cart;
     el.cart.value = cartById(showing) ? showing : prefs.cart;
+    if (phone) phone.refreshTitle();
   }
   function refusePreviewEdit() {
     setStatus(['This is a read-only shared preview. ', { link: 'Save as my cart', fn: function () { actions.saveAs(); } }, ' to edit it.']);
@@ -2375,7 +2376,10 @@
       bar.classList.remove('pv-pulse'); void bar.offsetWidth; bar.classList.add('pv-pulse');
     });
   }
-  function refreshPreviewBar() { if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null); }
+  function refreshPreviewBar() {
+    if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null);
+    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : '');
+  }
 
   const MAX_OPEN_TABS = 8;
   // a cart that says nothing of its tabs opens its entry and the first files after it, so a visitor sees there is more than main.ember
@@ -2427,7 +2431,7 @@
   function shareState() {
     const c = cartById(cartId), p = screenProject();
     const stock = hasOriginal(c) && !multi() && textOf(session.entry) === c.orig;
-    return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', slug: Share.slug(p.title),
+    return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', errors: errCount, slug: Share.slug(p.title),
       project: function () { return screenProject(); } };
   }
   function say2(text, cls, more) { addLog(text, cls || 'ok'); setStatus([text].concat(more || [])); }
@@ -2520,29 +2524,46 @@
     const t = Share.cleanTitle(text), same = t.toLowerCase();
     return carts.some(function (c) { return !c.user && !c.preview && c.title.toLowerCase() === same; }) ? Share.cleanTitle(t + ' copy') : t;
   }
+  // the cart, shipped or mine, that already has this title (compared without case); a cart does not clash with itself
+  function titleClash(title, exceptId) {
+    const same = title.toLowerCase();
+    return carts.filter(function (c) { return !c.preview && c.id !== exceptId && c.title.toLowerCase() === same; })[0] || null;
+  }
+  // a title no other cart has: " 2", " 3" ... follow it until it is free
+  function freeTitle(text, exceptId) {
+    const base = ownTitle(text);
+    let t = base, n = 2;
+    while (titleClash(t, exceptId)) { const tail = ' ' + n++; t = Share.cleanTitle(base.slice(0, 48 - tail.length).trim() + tail); }
+    return t;
+  }
   const REPLACE_NOTE = 'Replacing keeps its project in browser storage (the Log and the status line offer it back) and keeps a copy of its saves for Put back previous saves, because the new code can write to them at once.';
   function importProject(project, name, kind) {
     const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
     const title = ownTitle(project.title || stem || 'Imported cart');
     const byId = kind !== 'link' && project.id ? carts.filter(function (c) { return c.user && c.id === project.id; })[0] : null;
-    const bySlug = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
-    const clash = byId || bySlug || null, from = kind === 'link' ? 'link' : 'import';
+    const byTitle = titleClash(title, '');
+    const clash = byId || (byTitle && byTitle.user ? byTitle : null), from = kind === 'link' ? 'link' : 'import';
     const doNew = function (t) {
       const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
       if (!id) return;
       openCart(id);
-      say2('Imported ' + t + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
+      say2((project.title || stem ? 'Imported ' + t : 'Imported a new cart') + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
     };
     if (!clash) { doNew(title); return; }
     shareUi.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
       buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
       if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.', 'ok', restoreLink(clash.id)); }
-      else if (res.value === 'copy') doNew(Share.cleanTitle(title + ' 2'));
+      else if (res.value === 'copy') doNew(freeTitle(title));
     });
   }
   function importText(text, name) {
     const r = Share.readImport(text);
     if (r.kind === 'none') { refuse('Cannot import this', r.reason); return; }
+    if (r.unlikely) {
+      shareUi.ask({ title: 'Import this text?', text: 'This does not look like ember code: it has no fn, struct or global. Import it anyway?', buttons: [{ label: 'Import anyway', value: 'import', kind: 'primary' }] })
+        .then(function (res) { if (res.value === 'import') importProject(r.project, name, r.kind); });
+      return;
+    }
     importProject(r.project, name, r.kind);
   }
 
@@ -2563,7 +2584,7 @@
         choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
         buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'create') return;
-        const title = ownTitle(res.text), p = screenProject();
+        const title = freeTitle(res.text), p = screenProject();
         const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? 'copy' : 'new' });
         if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
@@ -2580,9 +2601,10 @@
       if (!c || !c.user) return;
       shareUi.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'rename') return;
-        const t = ownTitle(res.text);
+        const asked = Share.cleanTitle(res.text), t = freeTitle(asked, c.id);
         if (!myCarts.rename(c.id, t)) { say2('Browser storage did not take the new name.', 'err'); return; }
         c.title = t; rebuildPicker(); refreshSavesUi();
+        say2(t === asked ? 'Renamed to ' + t + '.' : 'Renamed to ' + t + ' (' + asked + ' was taken).');
       });
     },
     deleteCart: function () {
@@ -2593,6 +2615,7 @@
         if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
         if (res.value !== 'delete') return;
         const back = carts.filter(function (x) { return !x.user; })[0].id;
+        el.cart.value = back;
         pickCart(back);
         if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
         carts = carts.filter(function (x) { return x.id !== c.id; });
@@ -2612,6 +2635,8 @@
         if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
         lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
         setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
+        if (inApp()) shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or it stays deleted: only the last cart you delete is kept.',
+          buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
       });
     },
     closePreview: function () { if (previewCart) pickCart(prefs.cart); },
@@ -2621,14 +2646,14 @@
       shareUi.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
         buttons: [{ label: 'Save', value: 'save', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'save' || previewCart !== shown) return;
-        const title = ownTitle(res.text), clash = carts.filter(function (c) { return c.user && c.id === 'my_' + Share.slug(title); })[0];
+        const title = ownTitle(res.text), same = titleClash(title, ''), clash = same && same.user ? same : null;
         const finish = function (mode) {
           if (previewCart !== shown) return;
           clearTimeout(compileTimer);
           if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
           const p = screenProject(), saves = store.get(keySaves(PREVIEW_ID));
           if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.', 'ok', restoreLink(clash.id)); return; }
-          const saved = mode === 'copy' ? Share.cleanTitle(title + ' 2') : title;
+          const saved = mode === 'copy' ? freeTitle(title) : title;
           const id = createUserCart({ title: saved, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
           if (id) { openCart(id); say2('Saved ' + saved + ' as one of your carts.'); }
         };
@@ -2677,6 +2702,7 @@
     if (fonts) fonts.media = 'all';
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
       jumpToFirstError: goToFirstError,
+      onPreviewChip: function () { actions.saveAs(); },
       onMode: function (on, host) {
         filesHost = on ? host : null;
         if (on) dockFiles(); else if (fileUi) fileUi.undock();

@@ -1121,7 +1121,8 @@ html.embed-shell .pill-select { left: calc(var(--u) * 33.5); top: calc(var(--u) 
 
 /* ---- sharing, import and export, My carts (share_ui.js, plan 4.B.17): the look lives only here, tokens only ---- */
 .tb-share { position: relative; }
-.share-pop { width: min(380px, 92vw); max-height: min(78vh, 640px); overflow: auto; overscroll-behavior: contain; }
+.share-pop { width: min(380px, 92vw); max-height: 78vh; overflow: auto; overscroll-behavior: contain; }
+.share-pop.share-more::after { content: ''; display: block; position: sticky; bottom: -12px; height: 26px; margin: 0 -12px -12px; background: linear-gradient(transparent, var(--page)); pointer-events: none; }
 .share-sec { padding: 0 0 10px; margin: 0 0 10px; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
 .share-sec:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
 .share-pop h3, .ep-modal-card h3 { margin: 0 0 6px; font: 800 11px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
@@ -1170,3 +1171,6 @@ html[data-ph-place=side] .preview-bar-more { grid-area: 4 / 1 / auto / span 2; }
 @media (prefers-reduced-motion: reduce) { .preview-bar.pv-pulse { animation: none; outline: 2px solid var(--accent); } }
 html.ph .share-opts select, html.ph .share-opt { min-height: 44px; }
 html.ph .share-opt input { width: 20px; height: 20px; accent-color: var(--accent); }
+#cartPick { max-width: 14em; text-overflow: ellipsis; }
+.ph-chip { display: none; }
+html.ph .ph-chip:not([hidden]) { display: inline-flex; align-items: center; position: fixed; z-index: 30; left: calc(12px + var(--ph-l, 0px)); bottom: calc(var(--ph-bar, 0px) + var(--ph-b, 0px) + 12px); max-width: calc(100vw - 150px); height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: #d4401c; color: #fff8e7; font: 800 13px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.45); touch-action: manipulation; }

@@ -117,7 +117,7 @@
     const homes = [];                 // [{ node, mark }]: where each moved node lives outside app mode
     const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
-    let lastStatus = { errors: 0, label: '' };
+    let lastStatus = { errors: 0, label: '' }, chipTitle = '';
     let shownFile = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
     let ui = {}, viewportFrame = 0, keyboardKey = '', layoutKey = '';
@@ -237,6 +237,9 @@
       ui.fab = button('ph-fab', page, null, 'code', 'Code');
       ui.fabBadge = make('span', 'ph-badge', ui.fab);
       ui.fab.addEventListener('click', function () { open('code'); });
+      ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
+      ui.chip.addEventListener('click', function () { if (opts.onPreviewChip) opts.onPreviewChip(); });
+      showChip();
 
       buildHead(work);
       buildStatusLine();
@@ -526,6 +529,14 @@
       ui.fab.setAttribute('aria-label', errors > 0 ? 'Code, ' + word : 'Code');
     }
 
+    function showChip() {
+      if (!ui.chip) return;
+      ui.chip.hidden = !chipTitle;
+      ui.chip.textContent = chipTitle ? 'Shared: ' + chipTitle + ' \u00b7 Save' : '';
+    }
+    function setPreviewChip(title) { chipTitle = title || ''; showChip(); }
+    function refreshTitle() { status(lastStatus.errors, lastStatus.label); }
+
     function fileName(path) {
       shownFile = path;
       if (built) ui.title.textContent = path;
@@ -576,7 +587,7 @@
       chrome: function () { return chrome; },
       layout: function () { return lastLayout; },
       stack: function () { return stack.slice(); },
-      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, fileName: fileName, evaluate: evaluate,
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, fileName: fileName, evaluate: evaluate,
       headerSlot: function () { return ui.slot || null; }
     };
   }

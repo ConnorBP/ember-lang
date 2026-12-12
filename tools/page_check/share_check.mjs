@@ -5,7 +5,12 @@
 // opens the shared links), prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser.
 // Both modules run: the wasm EH one, then the wasm2js one (?js=1, because a #js hash would take the place of the share fragment);
 // ONLYEH=1 for the first only. Sections: menu, preview (read-only, storage untouched), save-as, conflicts, nocompress, toobig, cut,
-// hostile, inject, hashchange, embed, downloads, hung, stock, mine, phone.
+// hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, phone.
+const NODE_MAJOR = +process.versions.node.split('.')[0];
+if (NODE_MAJOR < 22) {
+  console.log('share_check: SKIPPED on node ' + process.versions.node + ': it needs node 22 or later (WebSocket built in). On node 20 the DevTools link of a browser stops answering after one of the hostile links; page_check and phone_check stall the same way there.');
+  process.exit(0);
+}
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -238,7 +243,7 @@ async function once() {
     };
     for (const [name, link] of Object.entries(links)) {
       const t0 = Date.now();
-      // a 70,000-character address or command stalls the DevTools connection of node 20 for good: that link is made inside the page and handed to its reader
+      // a 70,000-character address is made inside the page: it is a long command to send, and the reader is what is being tested
       if (name === 'huge') {
         await go(b, BASE); await ready(b);
         const r = await b.evj("(function () { const r = EP.CartShare.decodeHash('#share=1.p.5.00000000.' + 'A'.repeat(70000)); return { ok: r.ok, reason: r.reason }; })()");
@@ -307,12 +312,15 @@ async function once() {
     check(s2.id !== s1.id && Object.keys(s2.s.texts).join() === 'main.ember,util.ember' && s2.s.texts['util.ember'] === UTIL, 'downloads: the .ember splits back into main and util ' + s2.id);
     await a.ev("window.__made = []; new MutationObserver(function (ms) { ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1 && (/^(IMG|B|IFRAME|SCRIPT|STYLE|LINK)$/i.test(n.tagName))) window.__made.push(n.tagName); }); }); }).observe(document, { childList: true, subtree: true })");
     const html = fs.readFileSync(path.join(root, 'web', 'console', 'index.html'), 'utf8');
-    await pick(path.join(root, 'web', 'console', 'index.html')); await sleep(1200);
+    await pick(path.join(root, 'web', 'console', 'index.html')); await sleep(600);
+    check((await dialog(a) || {}).title === 'Import this text?', 'downloads: a file with no fn, struct or global asks before it is imported');
+    await a.clickText('.ep-modal button', 'Import anyway'); await sleep(900);
     const s3 = await a.evj('({ id: EP.App.state.cartId, main: EP.App.session().texts["main.ember"], made: window.__made })');
     check(s3.id !== s2.id && /^my_/.test(s3.id) && s3.main === html && s3.made.length === 0, 'downloads: a file of another kind is read as source into a new cart and creates no element ' + s3.id + ' ' + JSON.stringify(s3.made));
     const slow = path.join(OUT, 'slow.ember'); fs.writeFileSync(slow, 'http://' + '?'.repeat(48000) + '#a#share=');
-    const t0 = Date.now(); await pick(slow); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s3.id), 5000);
-    check(Date.now() - t0 < 2500, 'downloads: text with 48,000 ? and a #share= marker is read in ' + (Date.now() - t0) + ' ms, not seconds');
+    const t0 = Date.now(); await pick(slow); await a.wait("document.querySelector('.ep-modal')", 5000);
+    check(Date.now() - t0 < 2500 && /web address/.test((await dialog(a) || {}).text || ''), 'downloads: text with 48,000 ? and a #share= marker is refused as a web address in ' + (Date.now() - t0) + ' ms, not seconds');
+    await a.clickText('.ep-modal button', 'OK'); await sleep(200);
     const bad = path.join(OUT, 'bad.cart.json'); fs.writeFileSync(bad, JSON.stringify({ format: 'ember-cart', v: 1, title: 'x', entry: 'main.ember', files: { 'main.ember': 'x', '../evil.ember': 'y' } }));
     await pick(bad);
     const dn = await dialog(a);
@@ -402,18 +410,20 @@ async function once() {
     check(await a.ev("document.getElementById('sharePop').getBoundingClientRect().bottom <= innerHeight + 1"), 'review1: at 980 x 800 the Share menu ends inside the window');
     await a.shot('fix1_share_980x800');
     await a.key('Escape', 'Escape', 27);
-    // the Share button may cost the toolbar a row only in the two documented bands (plan 4.B.17); everywhere else the layout is what it is without it
+    // the Share button costs the toolbar a row in the bands plan 4.B.17 lists: 660 to 710, and either a band near 1100 to 1240 (below 950 high) or every width from 1240 up (950 high and above)
     const dims = "(function () { const t = document.getElementById('toolbar').getBoundingClientRect(), e = document.getElementById('editorWrap').getBoundingClientRect(); return Math.round(t.height) + '/' + Math.round(e.top + scrollY); })()";
-    const inBand = (w) => (w >= 650 && w <= 720) || (w >= 1180 && w <= 1250);
-    const moved = [], inBands = [];
-    for (let w = 600; w <= 1920; w += 20) {
-      await desk(a, w, 900); await a.ev("document.querySelector('.tb-share').style.display = ''"); await sleep(120);
-      const withShare = await a.ev(dims);
-      await a.ev("document.querySelector('.tb-share').style.display = 'none'"); await sleep(120);
-      if (withShare !== await a.ev(dims)) (inBand(w) ? inBands : moved).push(w);
+    const inBand = (w, h) => (w >= 650 && w <= 720) || (h < 950 ? w >= 1050 && w <= 1250 : w >= 1220);
+    for (const h of [820, 900, 1080]) {
+      const moved = [], inBands = [];
+      for (let w = 600; w <= 1920; w += h === 900 ? 20 : 40) {
+        await desk(a, w, h); await a.ev("document.querySelector('.tb-share').style.display = ''"); await sleep(120);
+        const withShare = await a.ev(dims);
+        await a.ev("document.querySelector('.tb-share').style.display = 'none'"); await sleep(120);
+        if (withShare !== await a.ev(dims)) (inBand(w, h) ? inBands : moved).push(w);
+      }
+      await a.ev("document.querySelector('.tb-share').style.display = ''");
+      check(moved.length === 0, 'review1: at ' + h + ' high, outside the documented bands the toolbar and the editor sit where they do without Share (differs at: ' + moved.join(',') + '; inside the bands at: ' + inBands.length + ' widths)');
     }
-    await a.ev("document.querySelector('.tb-share').style.display = ''");
-    check(moved.length === 0, 'review1: outside the two documented bands the toolbar and the editor sit where they do without Share (differs at: ' + moved.join(',') + '; inside the bands at: ' + inBands.join(',') + ')');
     await desk(a, 1280, 900);
 
     // the trash holds one cart: an older Put back says so and restores nothing
@@ -475,6 +485,72 @@ async function once() {
     check((await b.ev('EP.App.state.cartId')) !== '#link' && (await b.ev('location.hash')) === '' && /closed/.test(await b.ev("document.getElementById('statusText').textContent")), 'review1: Forward says the shared cart was closed and clears the address');
   });
 
+  await sect('review2', async () => {
+    const desk = async (p, w, h) => { await p.g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await p.g.send('Emulation.setEmulatedMedia', { features: [] }); };
+    await desk(a, 1280, 900);
+    const picker = () => a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })");
+    const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Create'); await sleep(700); };
+    const renameTo = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'Rename'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Rename'); await sleep(500); };
+    const saveAs = async (name) => {
+      await go(a, BASE + (LINK || await hostileLink({ title: 'HELLO', files: { 'main.ember': HELLO } }))); await ready(a);
+      await a.clickText('#previewBar button', 'Save as my cart'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Save'); await sleep(500);
+    };
+    const status = () => a.ev("document.getElementById('statusText').textContent");
+    await fresh(a, BASE);
+    await makeCart('Second'); await renameTo('Racer');
+    check((await picker()).indexOf('my_second=Racer') >= 0, 'review2: Rename keeps the id and shows the new name');
+    check(/Renamed to Racer/.test(await status()), 'review2: Rename says what it did: ' + (await status()));
+    await saveAs('Second');
+    check(!(await dialog(a)) && (await a.ev('EP.App.state.cartId')) === 'my_second_2', 'review2: Save as the old name of a renamed cart makes a new cart without a dialog');
+    await saveAs('Racer');
+    const d1 = await dialog(a);
+    check(d1 && d1.title === 'Replace Racer?', 'review2: Save as the new name of a renamed cart asks to replace it ' + JSON.stringify(d1 && d1.title));
+    await a.clickText('.ep-modal button', 'Cancel'); await sleep(300);
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200);
+    await fill(a, JSON.stringify({ format: 'ember-cart', v: 1, title: 'Racer', entry: 'main.ember', files: { 'main.ember': 'fn tick() {}\n' } }));
+    await a.clickText('.ep-modal button', 'Import'); await sleep(500);
+    const d2 = await dialog(a);
+    check(d2 && d2.title === 'Import Racer' && /Racer/.test(d2.text), 'review2: importing a project with the new name asks too ' + JSON.stringify(d2 && d2.title));
+    await a.clickText('.ep-modal button', 'Cancel'); await sleep(300);
+    await makeCart('Third'); await renameTo('racer');
+    const names = (await picker()).filter((x) => /=(racer|racer 2)$/i.test(x));
+    check(names.length === 2 && new Set(names.map((x) => x.split('=')[1].toLowerCase())).size === 2, 'review2: Rename onto an existing title never makes two of one name ' + names.join('|'));
+    check(/was taken/.test(await status()), 'review2: Rename says the name was taken: ' + (await status()));
+
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200);
+    await fill(a, 'https://example.com/some/page');
+    await a.clickText('.ep-modal button', 'Import'); await sleep(400);
+    const d3 = await dialog(a);
+    check(d3 && d3.title === 'Cannot import this' && /web address/.test(d3.text), 'review2: a pasted web address is refused ' + JSON.stringify(d3 && d3.title));
+    await a.clickText('.ep-modal button', 'OK'); await sleep(200);
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200);
+    await fill(a, 'just some words');
+    await a.clickText('.ep-modal button', 'Import'); await sleep(400);
+    const d4 = await dialog(a);
+    check(d4 && d4.title === 'Import this text?', 'review2: text with no fn, struct or global asks first ' + JSON.stringify(d4 && d4.title));
+    await a.clickText('.ep-modal button', 'Cancel'); await sleep(300);
+
+    // the Share menu: This browser comes second and the last row of the menu is reachable at desktop heights
+    for (const [w, h] of [[1280, 900], [980, 800]]) {
+      await desk(a, w, h); await openShare(a);
+      const m = await a.evj(`(function () { const pop = document.getElementById('sharePop'), pr = pop.getBoundingClientRect(), rn = Array.prototype.filter.call(pop.querySelectorAll('button'), function (b) { return b.textContent === 'Rename'; })[0].getBoundingClientRect();
+        pop.scrollTop = pop.scrollHeight; const last = pop.lastElementChild.getBoundingClientRect(); const more = pop.classList.contains('share-more');
+        pop.scrollTop = 0; return { renameInside: rn.bottom <= pr.bottom + 1, lastInside: last.bottom <= pr.bottom + 1, scrolls: pop.scrollHeight > pop.clientHeight + 1, fadeAtTop: pop.classList.contains('share-more') || pop.scrollHeight <= pop.clientHeight + 1, more: more }; })()`);
+      check(m.renameInside && m.lastInside && m.fadeAtTop, 'review2: at ' + w + ' x ' + h + ' a My cart sees Rename and Delete without scrolling and the last row by scrolling ' + JSON.stringify(m));
+      if (h === 800) await a.shot('fix2_share_menu_mycart_980x800');
+      await a.key('Escape', 'Escape', 27);
+    }
+    await desk(a, 1280, 900);
+
+    // a long title does not widen the picker or the toolbar
+    const bar = () => a.evj("({ w: Math.round(document.getElementById('cartPick').getBoundingClientRect().width), top: Math.round(document.getElementById('editorWrap').getBoundingClientRect().top + scrollY) })");
+    const shortBar = await bar();
+    await makeCart('W'.repeat(48));
+    const longBar = await bar();
+    check(longBar.w <= 14 * 16 + 40 && longBar.top === shortBar.top, 'review2: a 48 character title keeps the picker and the toolbar where they were ' + JSON.stringify([shortBar, longBar]));
+    await a.shot('fix2_long_title_toolbar');
+  });
+
   await sect('phone', async () => {
     const phone = async (p) => {
       await p.g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -493,6 +569,8 @@ async function once() {
     await a.ev('EP.App.phone.closeAll()'); await a.wait('EP.App.phone.stack().length === 0', 3000);
     await fresh(b, BASE + LINK);
     await sleep(500); await b.shot('final_preview_phone');
+    check(await b.ev("(function () { const c = document.querySelector('.ph-chip'); return !!c && !c.hidden && c.getBoundingClientRect().height > 20 && /^Shared: HELLO/.test(c.textContent); })()"), 'phone: the Play view carries a Shared chip');
+    await b.shot('fix2_phone_preview_chip');
     await b.ev("EP.App.phone.open('menu')"); await sleep(600);
     check(await b.ev("(function () { const e = document.getElementById('previewBarMore'); return !e.hidden && e.getBoundingClientRect().height > 20; })()"), 'phone: the More sheet carries the preview line');
     await b.shot('final_preview_phone_more');
@@ -533,8 +611,22 @@ async function once() {
     await moreAction(a, 'Delete');
     check(await topmost(a), 'phone: Delete from the More sheet opens above the sheet');
     await a.clickText('.ep-modal button', 'Cancel');
+    const sheetTitle = () => a.ev("document.querySelector('.ph-menu .ph-mtitle').textContent + '|' + document.querySelector('#cartPick').selectedOptions[0].textContent");
+    await moreAction(a, 'Rename'); await fill(a, 'Phone racer'); await a.clickText('.ep-modal button', 'Rename'); await sleep(500);
+    await unwind(a); await a.ev("EP.App.phone.open('menu')"); await sleep(500);
+    check(await sheetTitle() === 'Phone racer|Phone racer', 'phone: the More sheet title follows Rename ' + await sheetTitle());
+    await moreAction(a, 'Delete'); await a.clickText('.ep-modal button', 'Delete'); await sleep(900);
+    const gone = await dialog(a);
+    check(gone && gone.title === 'Deleted Phone racer' && gone.buttons.indexOf('Put back Phone racer') === 0, 'phone: Delete says so in a dialog with Put back ' + JSON.stringify(gone));
+    await a.shot('fix2_phone_deleted_notice');
+    await a.clickText('.ep-modal button', 'Put back Phone racer'); await sleep(700);
+    check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).indexOf('my_phone_mine') >= 0, 'phone: Put back from that dialog brings the cart back');
+    await unwind(a); await a.ev("EP.App.phone.open('menu')"); await sleep(500);
+    const afterDelete = await sheetTitle();
+    check(afterDelete.split('|')[0] === afterDelete.split('|')[1], 'phone: the More sheet title matches the picker after Put back ' + afterDelete);
+    await unwind(a);
     await moreAction(a, 'Paste a link or text');
-    await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(JSON.stringify({ format: 'ember-cart', v: 1, title: 'Phone mine', entry: 'main.ember', files: { 'main.ember': '// x\n' } }))}; i.dispatchEvent(new Event('input')); })()`);
+    await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(JSON.stringify({ format: 'ember-cart', v: 1, title: 'Phone racer', entry: 'main.ember', files: { 'main.ember': '// x\n' } }))}; i.dispatchEvent(new Event('input')); })()`);
     await a.clickText('.ep-modal button', 'Import'); await sleep(500);
     check((await dialog(a)) && /^Import/.test((await dialog(a)).title) && await topmost(a), 'phone: the import conflict opens above the sheet');
     await a.clickText('.ep-modal button', 'Cancel');
