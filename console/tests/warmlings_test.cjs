@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --campaign [seeds] | --tune [seeds] [--raw] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -15,6 +15,9 @@ const MODULE = path.resolve(args[0]);
 const REPO = path.resolve(args[1]);
 const TUNE = args.indexOf('--tune') >= 0;
 const RAW = args.indexOf('--raw') >= 0;
+const FIRST_PLAY = args.indexOf('--first-play') >= 0;
+const TIP_SEED_OVERRIDE = {};
+if (args.indexOf('--tip-seed') >= 0) { for (const pair of args[args.indexOf('--tip-seed') + 1].split(',')) { const [t, v] = pair.split('='); TIP_SEED_OVERRIDE[+t] = +v; } }
 const HASHES = args.indexOf('--hashes') >= 0;
 const CAMPAIGN = args.indexOf('--campaign') >= 0;
 const ONLY = args.indexOf('--houses') >= 0 ? args[args.indexOf('--houses') + 1].split(',').map((x) => +x - 1) : null;
@@ -400,6 +403,8 @@ async function play(E, src, opt) {
         if (!cand.length) { last = null; continue; }
         [a, c] = cand[rand(cand.length)];
         res.bad++;
+      } else if (opt.firstMove !== undefined && res.settles === 1) {
+        [a, c] = [Math.floor(opt.firstMove / 64), opt.firstMove % 64];
       } else if (opt.policy === 'random') {
         [a, c] = mv[rand(mv.length)];
       } else if (opt.policy === 'goal' || opt.policy === 'stall') {
@@ -1378,9 +1383,11 @@ async function tune(E) {
       let wins = 0, n = 0;
       const g = [0, 0, 0, 0], scores = [], used = [], won = [], left = [];
       for (let s = 0; s < TUNE_SEEDS; s++) {
-        let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast));
+        let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast, FIRST_PLAY ? { TIPS: 1 } : {}));
+        const tipHere = FIRST_PLAY ? tipTable('TIP_HOUSE').findIndex((x) => Number(x) === h) : -1;
+        if (FIRST_PLAY && tipHere >= 0 && TIP_SEED_OVERRIDE[tipHere] !== undefined) src = src.replace(/^const TIP_SEED: i64\[15\] = \[([^\]]*)\];/m, (m0, list) => 'const TIP_SEED: i64[15] = [' + list.split(',').map((x, i) => i === tipHere ? TIP_SEED_OVERRIDE[tipHere] : x.trim()).join(', ') + '];');
         if (RAW) src = src.replace(/^const LV_GOAL_A: i64\[10\] = .*$/m, 'const LV_GOAL_A: i64[10] = [199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999];').replace(/^const LV_GOAL_B: i64\[10\] = .*$/m, 'const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];');
-        const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 4000, badPct: 0, policy, house: h, stopAfterEnds: 1 });
+        const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 4000, badPct: 0, policy, house: h, stopAfterEnds: 1, firstMove: tipHere >= 0 ? Number(tipTable('TIP_MOVE')[tipHere]) : undefined });
         if (r.ends.length) {
           const e = r.ends[0]; n++; scores.push(e.score);
           if (e.won) { wins++; g[e.glints]++; used.push(1 - e.movesLeft / MOVES[h]); won.push(e.score); left.push(e.movesLeft); }
