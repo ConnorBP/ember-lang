@@ -707,11 +707,6 @@
     el.run.setAttribute('aria-label', paused ? 'Run' : 'Pause');
   }
   let insertNote = null;                   // { text, value }: what an Insert says about its check, kept in the status line until the text is edited
-  function dropInsertNote() {
-    const last = el.status.lastChild;
-    if (last && last.nodeType === 3 && last.data === insertNote.text) el.status.removeChild(last);
-    insertNote = null;
-  }
   // parts: array of strings or { link, line, col }
   function setStatus(parts) {
     const s = el.status;
@@ -2293,7 +2288,6 @@
       renewOnReturn: iosWebKit });
     editor = EP.Editor.create(el.editor, {
       onChange: function (text, kind, extra) {
-        if (insertNote && text !== insertNote.value) dropInsertNote();
         if (docsUi && text !== docsInsertedText) docsUi.codeChanged();
         clearTimeout(compileTimer);
         const released = holdSeen; holdSeen = false;
