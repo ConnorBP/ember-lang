@@ -1158,7 +1158,8 @@ size; the side panel there is a placeholder.
 | 45..49 | icons: Button, heart, Glint, candle, moves | 5x5 to 5x7 |
 | 50..53 | lane: house, spare, Wick front A and B | 24x28, 6x20, 7x8 |
 | 54, 55 | sinking soot clump, the Basket counter | 10x10, 32x16 |
-| 56..59 | spare for WARMLINGS | |
+| 56 | the MELT goal icon, a frost flake (wave 2) | 5x5 |
+| 57..59 | spare for WARMLINGS | |
 | 60..63 | free for creators | |
 
 Colours: treats and friends in the fire ramp plus TIDE and MIST; soot SLATE and DUSK; frost MIST, FROST and TIDE;
@@ -1174,8 +1175,8 @@ art (`P/proto.tmpl.ember`).
 | `warmhands` | the board | C pentatonic, pulse 6, tps 10 | 1 |
 | `lastcoals` | the last 5 moves (switched at once on the five-moves-left event; the cart never reads `music_pos()`, which `music_kit_test` forbids in a shipped cart) | A minor_pentatonic, square 5, tps 7 | 1 |
 | `snooze` | Sleepovers | D dorian, triangle 5, tps 12 | 2 |
-| `knitpurl` | the Basket and the album | G mixolydian, pulse 5, tps 9 | 2 |
-| `parade` | results, the Parade | A major, square 6, tps 8 | 3 |
+| `knitpurl` | the Basket and the album | G mixolydian, pulse 5, tps 9 | 3 |
+| `parade` | results, the Parade | A major, square 6, tps 8 | 4 |
 
 Jingles (a step sequencer like LAST EMBER's `tick_seq`, under `music_duck`): a Glint, a heart, a Parcel opening,
 an aglow merge, befriending, each friend's four-note motif. Cues: cursor move square 880 Hz 12 ms vol 2; lift pulse
@@ -1191,8 +1192,9 @@ pentatonic step; stir noise 300 to 120 Hz 400 ms.
 4. State globals: board arrays (`bd`, `ly`, `mark`, `rise` as `u8[64]`; runs `u8[32]`), the phase machine, UI,
    progress, prizes; no struct arrays.
 5. Sprite functions (5.1), split.
-6. Text tables (`friend_name(f)`, `goal_text(g)`, `wish_text(w)`, `house_name(h)`) as `switch` statements of
-   `text("...")` calls.
+6. Text tables (`friend_name(f)`, `goal_text(g)`, `wish_text(w)`, `house_name(h)`, and in wave 2 `tip_text(id)` and
+   `tip_title(t)`) as `switch` statements of `text("...")` calls (a probe measured a `switch` at half the ops of an
+   `if` chain); the tip tables of 3.8 sit with the house tables.
 7. Board rules (2.3): runs, specials, friends, blockers, rise, cascade, lanterns, the move scan, the stir.
 8. Phases: IDLE, SWAP, BACK, POP, RISE, STIR, TRICK, END (one step per tick).
 9. Prizes: results, Cuddle Time, Parcels, album, hearts, wishes, streak.
@@ -1254,6 +1256,32 @@ does), on copies of both committed modules, with node 26 and node 20.
     the next A moves on; on a warm mantel the Parcel reveal ignores A and B until it has played; the hearts beat counts
     from the start of the house.
 12. **Pity:** a full album with three warm Parcels and the counter saved at 7; slot 21 never exceeds `PITY` x 262144.
+13. **Tips** (wave 2; the only section run with `TIPS` 1): every line of every `tip_text` and `tip_title` case is at
+    most 139 px by `textw` in a probe cart built from the cart's own switch; for each tip, a new game at
+    `START_HOUSE` = its house (that house without Glints) shows the scripted board (the first `S` record's piece rows
+    equal `TIP_ROWS` and `TIP_PIECES` over the layout) with the cursor on the move's first cell; a bot that plays the
+    pointer's move while a pointer shows sees the `T` records of every step in order and step 99 at the end, and slot
+    23 gains the tip's bit; B with nothing lifted ends a tip (step 99, bit set) and B with a piece lifted drops it
+    and the tip stays; a replay of the house (Glints > 0) shows no `T` record and its first board is the seeded one;
+    no swap waits more than `TIP_LOOK` ticks; a sighting (house 1 with a BELLOWS formed by luck) shows once, sets
+    its bit and never shows again; `SHOW ME AGAIN` replays the scripted board and leaves slot 23 as it was; the TIPS
+    book's pages are exactly the tips that count seen.
+14. **Version-1 save** (6.4): the fixture of 2.6 loads with every field it holds and the tip rules of 2.6.
+15. **Houses 11 to 30:** the layout checks of 3.7 (mirrored masks, nothing fixed or frozen on a gap, each goal within
+    what the board holds, a Sleepover's sleeper first in `LV_SLEEP`), and a start of each house settles with a move
+    and no standing run.
+16. **Frost, gaps and combos in the bot's rules copy:** after every settle, gaps hold no piece and keep `ly` bit 4;
+    frozen pieces never move and their frost never grows; MELT's count equals the thaw steps seen; GATHER's count
+    equals the pops of its kind; a swap of two movable specials always spends a move and is never a no-match swap.
+17. **Six kinds and three hosts:** street 3 boards use kinds 1 to 6 (`HOUSE_KINDS` becomes the house's kinds) and seat
+    three hosts; no house seats more than three.
+
+Wave 2 changes the existing sections as follows (found by reading the `8fa6193` test): `table()` reads
+`i64\[\d+\]`; `WAVE_BUDGET` becomes 19,500 and 14,000; every run but section 13 patches `TIPS` to 0 (the move queue
+starts with B, which ends a tip); the goal bot's next-house cap (`Math.min(..., 9)`) and the `h < 10` loop of `--tune` take the
+house count from the tables; the rules copy and the swap-with-no-match generator
+learn combos, frost and gaps (2.3 rules 1 and 10); the goal policy also weighs frost thawed, pops of a GATHER kind and
+combos. The pinned new-game words of 6.4 do not change (a new game writes slot 23 as 0).
 
 `warmlings_test.cjs --hashes` runs only 1, the originality part of 8 and the first run of 5. `check_console_web.sh` runs
 `--hashes` on both committed modules and compares their hash lines; the ctest entry runs the whole test on a wasm EH build
@@ -1278,6 +1306,12 @@ the spread of the moves needed is about a quarter of their mean); greedy wins fa
 Sleepover and random wins stay above 25%; the goal player's 2+ Glint share is about 55 to 65% and its 3 Glint share
 about 20%. Parcels opened per house should be near 1. The table goes into section 11 at each wave.
 
+Wave 2: `--tune` measures replays (`TIPS` 0, seeded boards), which is what a player meets after the first try. The
+first play of a tip house starts from its scripted board instead, so `--first-play` (with `--tune N`) plays each tip
+house from its scripted board with `TIPS` 1 and the bot's seed varied, the bot playing the pointer's move whenever a
+pointer shows and its own policy otherwise; the goal player must win at least 95% there. Streets 2 and 3 are tuned
+by the procedure and targets of 3.7.
+
 ### 6.4 Saves
 
 - After a pinned start script (clear all 64 slots, cold load, START at tick 30) the 64 words equal the pinned
@@ -1287,7 +1321,13 @@ about 20%. Parcels opened per house should be near 1. The table goes into sectio
 - Restore: `_ec_reset()` keeps the words; the next `@entry` traces the same houses lit, Buttons, friends and front
   Parcel wrap (the `L` line), and a reload writes no word.
 - A one-bit change in slot 5 starts a new game (trace line); a one-bit change above slot 25 changes nothing.
-- Wave 2 (the suspended board, slots 26 to 53, not built in wave 1): leave the house partway, reset, continue: the
+- Wave 2, version-1 saves (2.6): the fixture's 64 words loaded with no input read as the fixture says (7 houses lit
+  with Glints `2232122`, 347 Buttons, Pip's 259 heart points and 14 tricks, his album page, matches 212, best chain
+  20, Parcel serial 7, salt 11), tips T0 to T6 and the GROW, TRICK, BELLOWS and POTBELLY sightings count seen and
+  nothing else does, the lane opens at house 8 with no tip on houses 1 to 7, and a reload writes no word; then house
+  8 is played with `TIPS` 1: T7 runs, slot 23 becomes 128 (bit 7), slots 26 to 62 stay 0 and slot 63 holds the
+  checksum. The same fixture with slot 23 = 2^21 - 1 and its checksum fixed shows no tip anywhere.
+- Wave 3 (the suspended board, slots 26 to 53, not built in waves 1 and 2): leave the house partway, reset, continue: the
   next `S` lines equal the ones before the reset (the board PRNG is saved); a one-bit change in slot 40 drops only the
   suspended board (trace line); slot 53 holds its checksum.
 
