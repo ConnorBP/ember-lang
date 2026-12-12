@@ -19,6 +19,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import { SHAPES_IN_PAGE, clearances } from './shell_outline.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -93,6 +94,7 @@ function overlapDepth(p, q) {
   return depth;
 }
 const SHELL_ASPECT = 1.33;
+const GRILLE_MARGIN_U = 0.5;
 const buttonsNow = () => evj(inFrame('return this.EP.App.state.buttons;'));
 // parent-page coordinates of a point on an element of the frame; fx and fy are fractions of its box
 const framePoint = (selector, fx, fy, scale) => evj(`(function () { const r = document.getElementById('f').getBoundingClientRect(), b = ${inFrame(`const r = this.document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width * ${fx}, y: r.top + r.height * ${fy} };`)}; return { x: r.left + b.x * ${scale}, y: r.top + b.y * ${scale} }; })()`);
@@ -202,6 +204,11 @@ async function frame(name, kind, o) {
     check(labelsApart, name + ': the SELECT and START labels clear every other control');
     check(s.well.l >= sb.l && s.well.r <= sb.r && s.well.t >= sb.t && s.well.b <= sb.b && s.canvas.w >= 160 / s.dpr, name + ': the screen is inside the handheld');
     check(s.grille && !s.info && !s.keymap, name + ': the grille stays and the "?" keys button is gone');
+    const painted = await evj(inFrame(SHAPES_IN_PAGE)), margins = clearances(painted), edge = painted.u * GRILLE_MARGIN_U;
+    const tightest = (list) => list.reduce((a, b) => (a.clear <= b.clear ? a : b)), worst = (group) => tightest(margins.filter((m) => m.group === group)), tight = tightest(margins);
+    check(margins.filter((m) => m.group === 'grille').length === 6 && margins.every((m) => m.clear >= 0),
+      name + ': every painted control, with its rounded ends, is inside the handheld outline and its corner arcs (tightest: ' + tight.name + ' ' + tight.clear.toFixed(2) + ' px)');
+    check(worst('grille').clear >= edge, name + ': the six grille bars keep ' + GRILLE_MARGIN_U + 'u (' + edge.toFixed(2) + ' px) from the outline (tightest: ' + worst('grille').name + ' ' + worst('grille').clear.toFixed(2) + ' px)');
     check(s.pads.length === 5 && s.pads.every((b) => b.w > 8 && b.h > 8 && b.l >= sb.l && b.r <= sb.r && b.t >= sb.t && b.b <= sb.b), name + ': the d-pad, A, B, START and SELECT are inside the handheld');
     const apart = (p) => !p || s.pads.every((b) => p.r <= b.l || p.l >= b.r || p.b <= b.t || p.t >= b.b);
     check(apart(s.soundBox) && apart(s.linkBox), name + ': the sound and link pills do not sit on a button');
@@ -246,6 +253,31 @@ async function frame(name, kind, o) {
   if (o.shot) await shot(o.shot);
   const e = errs();
   check(e.length === 0, name + ': no console errors or exceptions' + (e.length ? ': ' + e[0] : ''));
+}
+
+// a load with nothing stored beforehand, then every way of using the embed: it must leave localStorage with no key at all
+async function emptyStorageLoad(name, o) {
+  await viewport(o.w + 40, o.h + 60);
+  await g.nav(ORIGIN + '/web/console/README.md');
+  await ev('localStorage.clear()');
+  await g.nav(ORIGIN + '/__parent?kind=project&w=' + o.w + '&h=' + o.h + '&scale=1&src=' + encodeURIComponent(PAGE + '?embed=1' + o.query));
+  const up = await wait(inFrame('return !!(this.EP && this.EP.App && this.EP.App.state.loaded);'));
+  await sleep(700);
+  if (o.shell) {
+    for (let i = 0; i < 2; i++) {
+      const at = await framePoint('#btnSound', 0.5, 0.5, 1);
+      for (const type of ['mousePressed', 'mouseReleased']) await g.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await sleep(150);
+    }
+    await pressButtons(name, { scale: 1 });
+  }
+  if (o.layout === 'side') {
+    await ev(inFrame('const e = this.EP.App.editor(); e.focus(); e.selectAll();'));
+    await g.send('Input.insertText', { text: '// typed in the embed\n' });
+    await sleep(1800);
+  }
+  const keys = await evj(inFrame('return Object.keys(this.localStorage);'));
+  check(up && keys.length === 0, name + ': the page loads and localStorage still has 0 keys (' + keys.join(',') + ')');
 }
 
 async function soundSection(first, second) {
@@ -384,6 +416,9 @@ try {
     await frame('shell game 640x833 is the smallest 3x handheld', 'project', { w: 640, h: 833, layout: 'game', shell: true, press: true, query: q, cart: second });
     await frame('shell game 860x1101 at dpr 1 is the 4x handheld', 'project', { w: 860, h: 1101, layout: 'game', shell: true, press: true, query: q, cart: second });
     await frame('shell game 430x564 at dpr 2', 'project', { w: 430, h: 564, dpr: 2, layout: 'game', shell: true, press: true, query: q, cart: second });
+    check(carts.includes('warmlings'), 'warmlings is one of the carts the page lists');
+    await frame('shell warmlings game 1280x720', 'project', { w: 1280, h: 720, layout: 'game', shell: true, press: true, query: '&shell=1&cart=warmlings', cart: 'warmlings', shot: 'shell_warmlings_game_1280x720' });
+    await frame('shell warmlings code 1100x585', 'project', { w: 1100, h: 585, layout: 'side', shell: true, type: true, press: true, query: '&shell=1&view=code&cart=warmlings', cart: 'warmlings', shot: 'shell_warmlings_code_1100x585' });
     await frame('shell game 1280x720 muted and no link', 'project', { w: 1280, h: 720, layout: 'game', shell: true, link: false, muted: true, query: '&shell=1&muted=1&link=0&cart=' + second, cart: second });
     await frame('shell=full is the same as shell=1', 'project', { w: 640, h: 360, layout: 'game', shell: true, query: '&shell=full&cart=' + second, cart: second });
     await frame('shell game 320x180 is too small: the bare screen', 'project', { w: 320, h: 180, layout: 'game', tiny: true, query: q, cart: second });
@@ -406,6 +441,16 @@ try {
   await sect('sound', async () => {
     console.log('== sound: on after the first click, in a sandboxed iframe on another origin');
     await soundSection(first, second);
+  });
+
+  await sect('empty storage', async () => {
+    console.log('== an embed never writes to an empty localStorage, with and without the handheld');
+    for (const cart of [first, second, 'warmlings']) for (const shell of [false, true]) {
+      const query = (shell ? '&shell=1' : '') + '&cart=' + cart, label = cart + (shell ? ' with the handheld' : ' bare');
+      await emptyStorageLoad('empty storage, game 640x360, ' + label, { w: 640, h: 360, layout: 'game', shell: shell, query: query });
+      await emptyStorageLoad('empty storage, code 1100x585, ' + label, { w: 1100, h: 585, layout: 'side', shell: shell, query: query + '&view=code' });
+    }
+    await emptyStorageLoad('empty storage, muted code 1100x585 with the handheld', { w: 1100, h: 585, layout: 'side', shell: true, query: '&shell=1&view=code&muted=1&cart=' + second });
   });
 
   await sect('cart names', async () => {
