@@ -208,7 +208,7 @@ const FM_PARTING_COZY_AT: i64 = 7000;
 const FM_VERB_TICKS: i64 = 150;
 // Indexed by verb - V_CHAT: CHAT, SHARE SNACK, SIT BY LAMP, (INVITE), PLAY A TUNE, PAIR FLAMES, WATCH STARS, SWAY, SIT CLOSE.
 const FM_VERB_WARMTH: i64[9] = [3, 5, 5, 0, 5, 0, 6, 6, 6];
-const FM_VERB_XP: i64[9] = [2, 4, 4, 0, 4, 20, 4, 4, 4];
+const FM_VERB_XP: i64[9] = [2, 4, 4, 0, 4, 4, 4, 4, 4];
 // The furniture kinds each verb uses, as a mask of kind numbers: crate, stove and table; tin lamp, stove, floor lamp
 // and hearth; music box; stargazer (or a window).
 const FM_VERB_KINDS: i64[9] = [0, 8450, 590112, 0, 4096, 0, 1048576, 4096, 0];
@@ -5667,7 +5667,7 @@ fn fam_arrive(who: i64, knocked: bool) {
   fm_who = who; fm_on = 1; fm_visited = 1; vis_cell = door_cell(); vis_next = vis_cell; vis_goal = vis_cell; vis_step = 0; fm_wait = 0;
   fm_left = FM_VISIT_MINUTES + (fm_warm[who] >= FM_WARM_GOOD ? 60 : 0); fm_gain = 0; fm_job = 0; vis_job_ticks = 0;
   fm_heart = 0;
-  if (fm_sweet == who + 1) { fm_heart = 120; w_emote = 9; w_emt = 120; }
+  if (fm_sweet == who + 1) { fm_heart = g_tick + 120; w_emote = 9; w_emt = 120; }
   toast(knocked ? 65 : 58, GLOW, 0);
   if (knocked) { snd_knock(); } else { snd_ok(); }
   goal_event(16);
@@ -5718,7 +5718,7 @@ fn fam_join() {
   let i: i64 = fm_job - V_CHAT;
   vis_job_ticks = FM_VERB_TICKS;
   w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = FM_VERB_TICKS; w_emote = fm_job >= V_STEADY ? 9 : 1; w_emt = 120; w_idle = 0;
-  fm_heart = fm_job >= V_STEADY ? 120 : 0;
+  fm_heart = fm_job >= V_STEADY ? g_tick + 120 : 0;
   if (fm_job == V_SIT_CLOSE) { w_seat = 1; w_obj = fm_seat; }
   snd_pop();
   if (fm_job == V_SHARE) {
@@ -5748,7 +5748,6 @@ fn fam_step() {
 fn fam_tick() {
   if (g_panel == 1 && menu_obj == MENU_VISITOR) { return; }
   if (fm_job != 0) { w_idle = 0; }
-  if (fm_heart > 0) { fm_heart -= 1; }
   if (vis_step > 0) {
     vis_step += 1;
     if (vis_step >= FM_STEP_TICKS) { vis_cell = vis_next; vis_step = 0; }
@@ -5800,7 +5799,7 @@ fn draw_visitor() {
     spr(S_FLAME0 + (g_tick / 7) % 2, px - 2, top - 5, 0);
   }
   if (fm_on == 2 && vis_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
-  if (fm_heart > 0) { emote_bubble(px + 3, top - 11, 9); }
+  if (fm_heart > g_tick) { emote_bubble(px + 3, top - 11, 9); }
 }
 
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----
