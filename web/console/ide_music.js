@@ -356,10 +356,13 @@
       for (var k = 0; k < elsewhere.length; k++) if (elsewhere[k].name === name && elsewhere[k].ok) return elsewhere[k];
       return null;
     }
+    function tuneHere(name) {
+      for (var k = 0; k < blocks.length; k++) if (blocks[k].name === name && blocks[k].ok) return true;
+      return false;
+    }
     function updateButtons() {
       var ro = !!host.readOnly();
-      var exists = false;
-      for (var k = 0; k < blocks.length; k++) if (blocks[k].name === ctl.name.value && blocks[k].ok) exists = true;
+      var exists = tuneHere(ctl.name.value);
       var away = exists ? null : tuneElsewhere(ctl.name.value);
       ctl.insert.textContent = exists ? 'Update in code' : away ? 'Open ' + away.name + ' (' + away.path + ')' : 'Insert into code';
       ctl.insert.disabled = ro && !away;
@@ -780,7 +783,7 @@
     }
     function doInsert() {
       syncSource();
-      var away = tuneElsewhere(ctl.name.value);
+      var away = tuneHere(ctl.name.value) ? null : tuneElsewhere(ctl.name.value);
       if (away) { openElsewhere(away.path, away.name); return; }
       if (host.readOnly()) { setResult(readOnlyWhy() + ' The tune cannot be inserted.'); return; }
       if (!currentName()) { setResult('The tune name must be a lowercase letter followed by up to 23 lowercase letters, digits or _.'); return; }

@@ -257,19 +257,28 @@
     });
     return out;
   }
-  // where the other files load their sprites: the function holding most of their sprite calls, as ' (your sprites are in util.ember, fn load_sprites)'
-  function loaderElsewhere(idx) {
+  // where the other files load their sprites: the function holding most of their sprite calls, { path, fn, line } or null
+  function loaderRecord(idx) {
     var by = new Map(), best = null;
     ((idx && idx.others) || []).forEach(function (o) {
       otherBlocks({ others: [o] }).forEach(function (ob) {
         var fn = EP.Sym.fnAt(o.idx, ob.block.open);
         if (!fn) return;
-        var key = o.path + '\n' + fn.name, rec = by.get(key) || { n: 0, path: o.path, fn: fn.name };
+        var key = o.path + '\n' + fn.name, rec = by.get(key) || { n: 0, path: o.path, fn: fn.name, line: fn.line };
         rec.n++; by.set(key, rec);
       });
     });
     by.forEach(function (rec) { if (!best || rec.n > best.n) best = rec; });
-    return best ? ' (your sprites are in ' + best.path + ', fn ' + best.fn + ': open that file to add one there)' : '';
+    return best;
+  }
+  function loaderElsewhere(idx) {
+    var best = loaderRecord(idx);
+    return best ? ' (your sprites are in ' + best.path + ', fn ' + best.fn + ')' : '';
+  }
+  // the caret has no function to stand in: the error says where the other files load their sprites, and names that place for the form to open
+  function noSpot(idx) {
+    var home = loaderRecord(idx);
+    return home ? { error: NO_SPOT.replace(/[.]$/, '') + '; your sprites are in ' + home.path + ', fn ' + home.fn + '.', elsewhere: { path: home.path, fn: home.fn, line: home.line } } : { error: NO_SPOT };
   }
   function usedIds(blocks, idx) {
     var u = new Int32Array(MAX_IDS), i = 0;
@@ -587,7 +596,7 @@
     var cl = lineIdx(st, off), cr = okAfterX(hl, idx, cl);
     if (cr.ok) specs.push({ where: 'caret', L: cl, ind: cr.ind, anchor: null });
     if (opts.where) specs = specs.filter(function (sp) { return sp.where === opts.where; });
-    if (!specs.length) return { error: NO_SPOT + loaderElsewhere(idx) };
+    if (!specs.length) return noSpot(idx);
 
     var home = loaderElsewhere(idx);
     var reach = null, hasReload = false, litMemo = new Map(), col0 = null;
@@ -635,7 +644,7 @@
       }
       options.push({ where: sp.where, label: WHERE_LABEL[sp.where], at: at, text: ins, end: end, line: sp.L + 1, fn: fn ? fn.name : '', notes: notes });
     }
-    if (!options.length) return { error: firstErr || NO_SPOT + loaderElsewhere(idx) };
+    if (!options.length) return firstErr ? { error: firstErr } : noSpot(idx);
     return { options: options, pick: 0 };
   }
 

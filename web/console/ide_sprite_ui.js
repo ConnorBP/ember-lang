@@ -957,7 +957,7 @@
     var w = /^\d+$/.test(ws) ? Number(ws) : -1, h = /^\d+$/.test(hs) ? Number(hs) : -1;
     var id = /^\d+$/.test(ids) ? Number(ids) : -1;
     clearKids(F.where);
-    F.plan = null;
+    F.plan = null; F.elsewhere = null;
     if (F.ro) { notes.push(readOnlyText()); bad = true; }
     if (!(w >= 1 && w <= MAX_DIM && h >= 1 && h <= MAX_DIM)) { notes.push('W and H must be whole numbers from 1 to 32'); bad = true; }
     if (F.allUsed) notes.push('all 64 sprite ids are used');
@@ -969,7 +969,7 @@
     if (!bad) {
       var fill = Number(F.fill.value);
       var plan = S().insertPlan(F.text, F.off, st.ext.lex, F.idx, F.blocks, st.block, w, h, id, fill, {});
-      if (plan.error) { notes.push(plan.error); bad = true; }
+      if (plan.error) { notes.push(plan.error); bad = true; F.elsewhere = plan.elsewhere || null; }
       else {
         F.plan = plan;
         var pick = plan.pick;
@@ -992,6 +992,12 @@
     }
     F.where_ = '';
     formNotes(notes);
+    if (F.elsewhere && st.opts && st.opts.openFile) {
+      var there = F.elsewhere, go = el('button', 'link', 'Open ' + there.path + ' at ' + there.fn);
+      go.type = 'button';
+      go.addEventListener('click', function () { st.opts.openFile(there.path, there.line, 0); });
+      st.form.notes.appendChild(go);
+    }
     F.create.disabled = true;
   }
   function chosenOption() {
