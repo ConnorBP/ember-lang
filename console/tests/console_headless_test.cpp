@@ -3387,7 +3387,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 186 && ec_stat(8) == 63 && ec_stat(9) == 3, "swap: kept 186, added 63 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 8 of F2: fm_who, fm_pick, fm_heart, fm_wick_goal, fm_goal2, fm_seat, fm_sweet, fm_famday), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 186 && ec_stat(8) == 64 && ec_stat(9) == 3, "swap: kept 186, added 64 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 9 of F2: fm_who, fm_pick, fm_heart_until, fm_wick_goal, fm_visitor_tile, fm_seat, fm_sweet, fm_famday, fm_dearday), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
@@ -3896,8 +3896,8 @@ static void sec_family_saves(const std::string& src) {
                 hcheck(gi("fm_visited") == 0 && ga("fm_warm", 0) == 5, "saves: a visited bit written on an earlier day is not read, the warmth is: got " + num(gi("fm_visited")) + " " + num(ga("fm_warm", 0)));
             door_rows(src, w, "row with a visited bit from an earlier day", 3, true);
         }
-        // bits of a later wave (23, 24, 27..30) are not read
-        if (furn_boot(src, with_family(cot, 20 + (int64_t(3) << 23) + (int64_t(15) << 27)), "later bits"))
+        // bits of a later wave (23, 24) are not read
+        if (furn_boot(src, with_family(cot, 20 + (int64_t(3) << 23)), "later bits"))
             hcheck(ga("fm_warm", 0) == 20 && gi("fm_visited") == 0, "saves: the bits of later waves are not read: got " + num(ga("fm_warm", 0)) + " " + num(gi("fm_visited")));
     }
 
@@ -3952,9 +3952,9 @@ static void sec_family_saves(const std::string& src) {
         }
     }
 
-    // (g) Words 43..46 of a later wave: this build keeps every bit it does not own and replaces its own (bits 0-22, 25 and 26 of word 43).
+    // (g) Words 43..46 of a later wave: this build keeps every bit it does not own and replaces its own (bits 0-22 and 25-30 of word 43).
     {
-        const int64_t later = (int64_t(3) << 23) + (int64_t(15) << 27);
+        const int64_t later = int64_t(3) << 23;
         auto with_words = [&](std::vector<int64_t> w, int64_t w43) {
             w = with_family(w, w43);
             w[44] = 123456789; w[45] = 7; w[46] = 0x7fffffff;

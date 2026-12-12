@@ -225,8 +225,10 @@ const FM_WARM_FRIEND: i64 = 25;
 const FM_KNOCK_FROM: i64 = 960;
 const FM_VISITED_BIT: i64 = 1 << 25;
 const FM_FAMDAY_BIT: i64 = 1 << 26;
-// Word 43 bits this build owns: 0-22 (warmth, sweetheart), 25, 26.
-const FM_OWNED_BITS: i64 = 109051903;
+// Word 43 bits this build owns: 0-22 (warmth, sweetheart), 25, 26 (family day), 27-29 (the letter day's low 3 bits,
+// which tell a family-day flag a build that does not know it left behind from a fresh one), 30 (a dear one that day).
+const FM_OWNED_BITS: i64 = ((1 << 23) - 1) | (63 << 25);
+const FM_DEARDAY_BIT: i64 = 1 << 30;
 // Cell offsets in the order of Wick's facings: down, right, left, up.
 const FM_FACING_STEP: i64[4] = [10, 1, -1, -10];
 
@@ -557,12 +559,13 @@ global sp_dir: i64 = 0;
 global sp_t: i64 = 0;
 global sp_ok: i64 = 0;
 // ---- state: the neighbours GLIM, TAPER and STUB (family waves F1, F2); saved in word 43 ----
-// Warmth per neighbour, the sweetheart (0 none, else 1 + the neighbour), the visited-today and family-day flags.
+// Warmth per neighbour, the sweetheart (0 none, else 1 + the neighbour), the visited-today, family-day and dear-one-day flags.
 global fm_warm: i64[3] = [0, 0, 0];
 global fm_sweet: i64 = 0;
 global fm_visited: i64 = 0;
 global fm_famday: i64 = 0;
-// Words 43..46 as loaded without this build's bits (0-6 and 25 of word 43), written back so a later wave's data survives.
+global fm_dearday: i64 = 0;
+// Words 43..46 as loaded without this build's bits (0-22, 25-30 of word 43), written back so a later wave's data survives.
 global ext_raw: i64[4] = [0, 0, 0, 0];
 // The visit (not saved). fm_on: 1 while the visitor is here, 2 on the way out. fm_who: which neighbour. fm_pick: the
 // neighbour the INVITE row names. fm_job: the verb in progress, at vis_job_cell (Wick's tile is fm_wick_goal).
@@ -4144,7 +4147,8 @@ fn pack_ext(x: i64[]) {
   x[4] = min_i64(dr_bg[1], 1023) + min_i64(dr_bg[2], 1023) * 1024 + min_i64(dr_bg[3], 1023) * 1048576;
   x[3] = min_i64(g_xp, 999999);
   for (let mut i: i64 = 0; i < 4; i += 1) { x[5 + i] = ext_raw[i]; }
-  x[5] += fm_warm[0] + (fm_warm[1] << 7) + (fm_warm[2] << 14) + (fm_sweet << 21) + fm_visited * FM_VISITED_BIT + fm_famday * FM_FAMDAY_BIT;
+  x[5] += fm_warm[0] + (fm_warm[1] << 7) + (fm_warm[2] << 14) + (fm_sweet << 21) + fm_visited * FM_VISITED_BIT;
+  if (fm_famday != 0) { x[5] += FM_FAMDAY_BIT + ((g_lday & 7) << 27) + fm_dearday * FM_DEARDAY_BIT; }
   x[9] = sum31(x, 9);
 }
 
@@ -4167,7 +4171,9 @@ fn load_ext(say: bool, fam_only: bool) {
   fm_sweet = (x[5] >> 21) & 3;
   if (fm_sweet > 0 && fm_warm[fm_sweet - 1] < FM_WARM_CLOSE) { fm_sweet = 0; }
   fm_visited = (x[1] & 65535) == g_day ? (x[5] >> 25) & 1 : 0;
-  fm_famday = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 ? (x[5] >> 26) & 1 : 0;
+  let today: bool = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 && ((x[5] >> 26) & 1) == 1 && ((x[5] >> 27) & 7) == (letter_day() & 7);
+  fm_famday = today ? 1 : 0;
+  fm_dearday = today ? (x[5] >> 30) & 1 : 0;
   if (fam_only) { return; }
   g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
   g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
@@ -4178,7 +4184,7 @@ fn load_ext(say: bool, fam_only: bool) {
 }
 
 fn ext_zero() {
-  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm[0] = 0; fm_warm[1] = 0; fm_warm[2] = 0; fm_sweet = 0; fm_visited = 0; fm_famday = 0; fm_pick = 0;
+  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm[0] = 0; fm_warm[1] = 0; fm_warm[2] = 0; fm_sweet = 0; fm_visited = 0; fm_famday = 0; fm_dearday = 0; fm_pick = 0;
   for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; ext_raw[i] = 0; }
 }
 
@@ -4620,10 +4626,11 @@ fn letter_day() -> i64 {
 // Goal ids: 0 CARVE A TRINKET, 1 EAT A SNACK, 2 BUY SOMETHING NEW, 3 GO TO WORK, 4 CHEER WICK 3 TIMES,
 // 5 SLEEP A FULL NIGHT, 6 BRUSH OFF THE SOOT (the starter pool); from day 4 also 7 CARVE A FINE TRINKET,
 // 8 COOK A MEAL, 9 EAT AT THE TABLE, 10 SCRUB UP, 11 PLAY A TUNE, 12 READ A BOOK, 13 WATER THE PLANTER,
-// 14 SLEEP IN A REAL BED, 15 COZY ABOVE 60% AT 19:00.
+// 14 SLEEP IN A REAL BED, 15 COZY ABOVE 60% AT 19:00. On a family day slot 2 is one of the neighbour goals instead:
+// 16 INVITE A NEIGHBOUR, 17 CHAT WITH A NEIGHBOUR, 18 SNACK WITH A NEIGHBOUR, 19 COUNT STARS TOGETHER (a dear one that day).
 fn goal_of(day: i64, s: i64) -> i64 {
   if (day == 1) { return s == 0 ? 0 : (s == 1 ? 2 : 5); }
-  let p: i64 = day <= 3 ? 7 : (fm_famday != 0 ? 20 : 16);
+  let p: i64 = day <= 3 ? 7 : 16;
   let h: i64 = day * 2654435761 % 2147483648;
   let i0: i64 = h % p;
   if (s == 0) { return i0; }
@@ -4633,6 +4640,7 @@ fn goal_of(day: i64, s: i64) -> i64 {
   let mut r2: i64 = (h / (p * (p - 1))) % (p - 2);
   if (r2 >= min_i64(i0, i1)) { r2 += 1; }
   if (r2 >= max_i64(i0, i1)) { r2 += 1; }
+  if (day > 3 && fm_famday != 0) { return 16 + (h / (16 * 15 * 14)) % (fm_dearday != 0 ? 4 : 3); }
   return r2;
 }
 
@@ -4677,7 +4685,7 @@ fn goal_lack(g: i64) -> i64 {
     case 12: return kind_placed(15) ? 0 : 9;
     case 13: return kind_placed(9) ? 0 : 10;
     case 14: return bed_placed() ? 0 : 11;
-    case 19: return fm_sweet == 0 ? 14 : ((kind_placed(20) || kind_placed(101)) ? 0 : 12);
+    case 19: return (kind_placed(20) || kind_placed(101)) ? 0 : 12;
     default: return 0;
   }
   return 0;
@@ -4697,8 +4705,7 @@ fn lack_text(id: i64) -> i64 {
     case 10: return text("NEEDS A PLANTER");
     case 11: return text("NEEDS A REAL BED");
     case 12: return text("NEEDS A STARGAZER");
-    case 13: return text("NEEDS TWO SEATS");
-    default: return text("NEEDS A DEAR ONE");
+    default: return text("NEEDS TWO SEATS");
   }
   return 0;
 }
@@ -4728,6 +4735,7 @@ fn new_letter() {
   g_lday = g_day;
   g_ev = ev_of(g_lday);
   fm_famday = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 ? 1 : 0;
+  fm_dearday = fm_famday != 0 && fm_sweet != 0 ? 1 : 0;
   g_goals = 0;
   g_trk = 0;
   g_chd = 0;
