@@ -6,10 +6,10 @@
 // Both modules run: the wasm EH one, then the wasm2js one (?js=1, because a #js hash would take the place of the share fragment);
 // ONLYEH=1 for the first only. Sections: menu, preview (read-only, storage untouched), save-as, conflicts, nocompress, toobig, cut,
 // hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, phone.
-const NODE_MAJOR = +process.versions.node.split('.')[0];
-if (NODE_MAJOR < 22) {
-  console.log('share_check: SKIPPED on node ' + process.versions.node + ': it needs node 22 or later (WebSocket built in). On node 20 the DevTools link of a browser stops answering after one of the hostile links; page_check and phone_check stall the same way there.');
-  process.exit(0);
+if (typeof WebSocket === 'undefined') {   // node 20 has the WebSocket client behind a flag: run again with it
+  const { spawnSync } = await import('node:child_process');
+  const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
+  process.exit(again.status === null ? 1 : again.status);
 }
 import http from 'node:http';
 import fs from 'node:fs';
