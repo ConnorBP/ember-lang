@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--hashes | --campaign [seeds] | --tune [seeds] [--raw] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --campaign [seeds] | --tune [seeds] [--raw] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -25,8 +25,8 @@ const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
 
 const N = 8;
 const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, SELECT: 128 };
-const WAVE_BUDGET = { ops: 16000, literal: 16000 };
-const table = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[10\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map(Number);
+const WAVE_BUDGET = { ops: 19500, literal: 14000 };
+const table = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map(Number);
 const LEFT2 = table('LV_LEFT2'), LEFT3 = table('LV_LEFT3');
 const GOAL_A = table('LV_GOAL_A'), GOAL_B = table('LV_GOAL_B'), MOVES = table('LV_MOVES');
 const GATE_UNITS = 500000;
@@ -43,7 +43,8 @@ function patch(src, name, value) {
   if (!found || found.length !== 1) throw new Error('pinned line ' + name + ' not found once');
   return src.replace(re, 'const ' + name + ': i64 = ' + value + ';');
 }
-function patched(src, map) { for (const k of Object.keys(map)) src = patch(src, k, map[k]); return src; }
+// every run but the tutorial section plays with TIPS 0: the bot's move queue starts with B, which ends a tip, and a scripted board would replace the seeded one
+function patched(src, map) { map = Object.assign({ TIPS: 0 }, map); for (const k of Object.keys(map)) src = patch(src, k, map[k]); return src; }
 
 function fnv1a(bytes) {
   let h = 2166136261 >>> 0;
@@ -379,6 +380,7 @@ async function main() {
     if (failures === failuresBefore) { note('originality and ASCII'); }
   }
 
+  if (args.indexOf('--tips') >= 0) { await tutorials(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
@@ -788,8 +790,240 @@ async function main() {
     note('results and mantel wait for their animations');
   }
 
+  await tutorials(E);
+
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
   process.exit(failures ? 1 : 0);
+}
+
+// ---- 13. tutorials (3.8): the only section run with TIPS 1 ----
+const tipTable = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map((x) => BigInt(x.trim()));
+function tipSession(E, src, seed, saves) {
+  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_seed(seed);
+  E.setSaves(saves || new Array(64).fill(0));
+  const r = E.load(src, 1);
+  const s = { rc: r.rc, diag: r.diag, lines: [], blocks: [], tips: [], tick: 0 };
+  s.pump = (mask) => {
+    const rc = E.tick(mask); s.tick++;
+    if (rc !== 0 && !s.trapped) { s.trapped = true; ok(false, 'tips: tick ' + s.tick + ' rc ' + rc + ' ' + E.diag().slice(0, 200)); }
+    const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) s.lines.push(x); }
+    for (;;) {
+      if (!s.lines.length) break;
+      const tag = s.lines[0];
+      if (tag === 'T') { if (s.lines.length < 2) break; s.lines.shift(); s.tips.push({ code: +s.lines.shift(), tick: s.tick }); continue; }
+      if (tag !== 'S' && tag !== 'R' && tag !== 'E') { s.lines.shift(); continue; }
+      const need = tag === 'E' ? END_LINES : SETTLE_LINES;
+      if (s.lines.length < need) break;
+      s.blocks.push(s.lines.splice(0, need));
+    }
+  };
+  s.intro = () => { for (let t = 1; t <= 96; t++) s.pump(t === 30 ? BTN.START : (t === 60 || t === 95) ? BTN.A : 0); };
+  s.settle = (limit) => { for (let t = 0; t < (limit || 3000); t++) { const i = s.blocks.findIndex((b) => b[0] === 'S'); if (i >= 0) return s.blocks.splice(0, i + 1).pop(); s.pump(0); } return null; };
+  s.play = (blk, a, c) => { s.blocks.length = 0; for (const m of moveQueue(+blk[5 + 2 * N], a, c).slice(2)) s.pump(m); };
+  return s;
+}
+const FAST = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
+const withTips = (extra) => patched(SOURCE, Object.assign({ TIPS: 1, BOT_TRACE: 1 }, FAST, extra || {}));
+const glintSave = (houses, friends) => {
+  const w = new Array(64).fill(0); let g = 0;
+  for (let h = 0; h < houses; h++) g += 1 << (2 * h);
+  w[0] = 1464598528 + 1; w[1] = houses + (friends || 1) * 64 + 15 * 65536; w[2] = g; w[7] = 10;
+  let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; w[63] = c;
+  return w;
+};
+
+// opens the pause menu's TIPS book on a save and reports its page count, the page RIGHT stops on and whether B closes it
+function bookOpen(E, saves, seed) {
+  const src = withTips().replace('    draw_screen();\n}', '    draw_screen();\n    dbg_book();\n}') + '\nfn dbg_book() {\n    trace("M");\n    tracen(g_book ? 1 : 0);\n    tracen(book_pages());\n    tracen(g_book_page);\n}\n';
+  const s = tipSession(E, src, seed, saves);
+  let st = null;
+  const pump = (m) => { E.tick(m); const ls = E.log().split('\n').filter(Boolean); E.logClear(); const at = ls.lastIndexOf('M'); if (at >= 0) st = { open: +ls[at + 1], pages: +ls[at + 2], page: +ls[at + 3] }; };
+  for (let i = 0; i < 30; i++) pump(0);
+  pump(BTN.A); for (let i = 0; i < 6; i++) pump(0);
+  for (let i = 0; i < 25; i++) pump(0);
+  pump(BTN.A); for (let i = 0; i < 40; i++) pump(0);
+  pump(BTN.A); for (let i = 0; i < 100; i++) pump(0);
+  pump(BTN.START); pump(0); pump(BTN.DOWN); pump(0); pump(BTN.DOWN); pump(0); pump(BTN.A); pump(0); pump(0);
+  const opened = { open: st.open, pages: st.pages };
+  for (let i = 0; i < 20; i++) { pump(BTN.RIGHT); pump(0); }
+  const last = st.page;
+  pump(BTN.B); pump(0);
+  return { open: opened.open, pages: opened.pages, last, closed: st.open };
+}
+
+async function tutorials(E) {
+  const HOUSE = tipTable('TIP_HOUSE').map(Number), MOVE = tipTable('TIP_MOVE').map(Number), PIECES = tipTable('TIP_PIECES'), ROWS = tipTable('TIP_ROWS'), EVENTS = tipTable('TIP_EVENTS').map(Number);
+  const houseCount = +SOURCE.match(/^const HOUSES: i64 = (\d+);/m)[1];
+  const tipsHere = HOUSE.map((h, t) => t).filter((t) => HOUSE[t] < houseCount);
+  const waits = (t) => [0, 1, 2].filter((i) => ((EVENTS[t] >> (5 * i)) & 31) !== 0).length;
+
+  // every caption line fits the plate: 139 px by textw in a probe cart made from the cart's own switches
+  {
+    const body = SOURCE.slice(SOURCE.indexOf('fn tip_text('), SOURCE.indexOf('fn combo_list()'));
+    const lines = [...body.matchAll(/text\("([^"]*)"\)/g)].flatMap((m) => m[1].split('\\n'));
+    const probe = '@entry\nfn boot() -> i64 {\n' + lines.map((l) => '    tracen(textw("' + l + '"));').join('\n') + '\n    return 1;\n}\n@on_tick\nfn tick() { }\n';
+    const r = E.load(probe, 1);
+    E.tick(0);
+    const widths = E.log().split('\n').filter(Boolean).map(Number); E.logClear();
+    ok(r.rc === 0 && widths.length === lines.length && widths.every((w) => w <= 139), 'tips: every caption and title line is at most 139 px wide (widest ' + Math.max(...widths) + ', ' + lines.length + ' lines)');
+  }
+
+  for (const t of tipsHere) {
+    const h = HOUSE[t];
+    const src = withTips({ START_HOUSE: h });
+    const s = tipSession(E, src, 5000 + t);
+    ok(s.rc === 0 && !s.diag, 'tip ' + t + ': compiles');
+    s.intro();
+    let blk = s.settle();
+    ok(!!blk, 'tip ' + t + ': the house settled');
+    if (!blk) continue;
+    const { b } = decodeBoard(blk, 5);
+    const bad = [];
+    for (let c = 0; c < N * N; c++) {
+      if ((b[c] & 7) === 7) continue;
+      let want = Number((ROWS[t * 4 + Math.floor(c / 16)] >> BigInt(3 * (c % 16))) & 7n);
+      for (let i = 0; i < 4; i++) { const v = Number((PIECES[t] >> BigInt(13 * i)) & 8191n); if (v > 0 && (v & 63) === c) want = v >> 6; }
+      if (b[c] !== want) bad.push(c + ':' + b[c] + '/' + want);
+    }
+    ok(bad.length === 0, 'tip ' + t + ': the first board is the scripted board: ' + bad.join(' '));
+    ok(+blk[5 + 2 * N] === (MOVE[t] >> 6) && +blk[6 + 2 * N] === MOVE[t], 'tip ' + t + ': the cursor and the hint are on the scripted move');
+    ok(s.tips.length === 1 && s.tips[0].code === t * 10000, 'tip ' + t + ': its first caption shows at once: ' + JSON.stringify(s.tips));
+    // the pointer's move, then the pointer after every settle, until the tip ends
+    let moves = 0;
+    while (moves < 14 && !s.tips.some((x) => x.code === t * 10000 + 9900) && blk) {
+      const hint = +blk[6 + 2 * N];
+      s.play(blk, hint >> 6, hint & 63);
+      blk = s.settle();
+      moves++;
+    }
+    if (!blk && process.env.WL_DEBUG) console.log('DEBUG tip ' + t + ' lines ' + JSON.stringify(s.lines.slice(0, 12)) + ' blocks ' + s.blocks.map((b) => b[0]).join() + ' tick ' + s.tick);
+    const steps = s.tips.map((x) => x.code).filter((c) => c < 150000);
+    const want = [t * 10000];
+    for (let i = 1; i <= waits(t); i++) want.push(t * 10000 + i * 100);
+    want.push(t * 10000 + 9900);
+    ok(steps.length === want.length && steps.every((c, i) => i === 0 || i === steps.length - 1 ? c === want[i] : Math.floor(c / 100) === want[i] / 100), 'tip ' + t + ': every step shows in order and the tip ends: ' + JSON.stringify(steps) + ' after ' + moves + ' moves');
+    ok(moves <= 3 + waits(t), 'tip ' + t + ': following the pointer finishes it within ' + (3 + waits(t)) + ' moves, took ' + moves);
+    ok(((E.saves()[23] >> t) & 1) === 1, 'tip ' + t + ': slot 23 has its bit');
+  }
+  note('tips: ' + tipsHere.length + ' scripted boards, steps, pointer and slot 23');
+
+  // B with nothing lifted ends a tip; B with a piece lifted drops it and the tip stays; the start of a tip never takes a swap away
+  {
+    const t = 3, h = HOUSE[t];
+    const s = tipSession(E, withTips({ START_HOUSE: h }), 77);
+    s.intro();
+    const blk = s.settle();
+    s.pump(BTN.A); s.pump(0); s.pump(BTN.B); s.pump(0); s.pump(0);
+    ok(!s.tips.some((x) => x.code === t * 10000 + 9900) && ((E.saves()[23] >> t) & 1) === 0, 'tip skip: B with a piece lifted only drops it');
+    s.pump(BTN.B); s.pump(0); s.pump(0);
+    ok(s.tips.some((x) => x.code === t * 10000 + 9900) && ((E.saves()[23] >> t) & 1) === 1, 'tip skip: B with nothing lifted ends the tip and marks it seen');
+    ok(!!blk && true, 'tip skip: ran');
+  }
+
+  // a replay (the house has Glints) shows no tip and does not start from the scripted board; SELECT on the goal card plays it again and leaves slot 23 alone
+  {
+    const t = 3, h = HOUSE[t];
+    const w = glintSave(h + 1);
+    const s = tipSession(E, withTips(), 88, w);
+    for (let i = 0; i < 30; i++) s.pump(0);
+    s.pump(BTN.A); for (let i = 0; i < 6; i++) s.pump(0);
+    s.pump(BTN.LEFT); for (let i = 0; i < 25; i++) s.pump(0);
+    s.pump(BTN.A); for (let i = 0; i < 35; i++) s.pump(0);
+    s.pump(BTN.A);
+    const blk = s.settle();
+    ok(!!blk && s.tips.length === 0, 'tip replay: a house with Glints shows no tip: ' + JSON.stringify(s.tips));
+    const { b } = decodeBoard(blk, 5);
+    const scripted = [];
+    for (let c = 0; c < N * N; c++) scripted.push(Number((ROWS[t * 4 + Math.floor(c / 16)] >> BigInt(3 * (c % 16))) & 7n));
+    ok(b.filter((v, c) => (v & 7) !== 7 && (v & 7) !== scripted[c]).length > 10, 'tip replay: its board is a seeded board, not the scripted one');
+    const again = tipSession(E, withTips(), 89, w);
+    for (let i = 0; i < 30; i++) again.pump(0);
+    again.pump(BTN.A); for (let i = 0; i < 6; i++) again.pump(0);
+    again.pump(BTN.LEFT); for (let i = 0; i < 25; i++) again.pump(0);
+    again.pump(BTN.A); for (let i = 0; i < 35; i++) again.pump(0);
+    again.pump(BTN.SELECT); for (let i = 0; i < 40; i++) again.pump(0);
+    const first = again.settle();
+    ok(!!first && again.tips.length >= 1 && again.tips[0].code === t * 10000, 'tip replay: SELECT on the goal card plays the tip again: ' + JSON.stringify(again.tips));
+    ok(E.saves()[23] === 0, 'tip replay: slot 23 is untouched by a replay');
+  }
+
+  // a lucky GROW, BELLOWS or POTBELLY in a replay of house 1 shows its caption once and sets its bit
+  {
+    const w = glintSave(1);
+    const seen = new Set();
+    let after = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = tipSession(E, withTips(), 300 + seed, w);
+      for (let i = 0; i < 30; i++) s.pump(0);
+      s.pump(BTN.A); for (let i = 0; i < 6; i++) s.pump(0);
+      s.pump(BTN.LEFT); for (let i = 0; i < 25; i++) s.pump(0);
+      s.pump(BTN.A); for (let i = 0; i < 35; i++) s.pump(0);
+      s.pump(BTN.A);
+      let blk = s.settle(), moves = 0;
+      while (blk && moves < 12) {
+        const hint = +blk[6 + 2 * N];
+        s.play(blk, hint >> 6, hint & 63);
+        blk = s.settle(); moves++;
+      }
+      for (const x of s.tips) { ok(x.code >= 150000, 'sighting: only sightings show in a replay: ' + x.code); }
+      const codes = s.tips.map((x) => x.code);
+      ok(new Set(codes).size === codes.length, 'sighting: each shows once: ' + codes.join());
+      ok(codes.length <= 2, 'sighting: at most two a house: ' + codes.join());
+      for (const c of codes) { seen.add(c); ok(((E.saves()[23] >> (c / 10000 - 15 + 15)) & 1) === 1, 'sighting ' + c + ': its bit is set'); }
+      after += codes.length;
+    }
+    ok(after > 0, 'sighting: at least one lucky event was captioned in eight plays: ' + [...seen].join());
+  }
+
+  // the TIPS book pages through the tips that count seen, plus the combos
+  {
+    const seenTips = HOUSE.filter((h) => h < 4).length;
+    const st = bookOpen(E, glintSave(4), 91);
+    ok(st && st.open === 1 && st.pages === seenTips + 1, 'tips book: opens from the pause menu with one page per tip counted seen and the combos: ' + JSON.stringify(st) + ' want ' + (seenTips + 1));
+    ok(st.last === seenTips, 'tips book: RIGHT stops on the last page, page ' + st.last);
+    ok(st.closed === 0, 'tips book: B closes it');
+  }
+  note('tips: skip, replay, SELECT, sightings and the book');
+
+  // ---- 14. a version-1 save: a real save of the wave-1 cart (houses 1 to 7 won) loads with its progress and the tip rules of 2.6 ----
+  {
+    const fixture = new Array(64).fill(0);
+    [1464598529, 983111, 10682, 0, 0, 347, 0, 14680323, 0, 0, 0, 0, 0, 103, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 212, 369098996].forEach((v, i) => { fixture[i] = v; });
+    fixture[63] = 2043844625;
+    const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+    ok(sum(fixture) === fixture[63], 'version 1: the pinned fixture has its checksum');
+    const s = tipSession(E, withTips(), 500, fixture);
+    s.pump(0);
+    ok(JSON.stringify(E.saves()) === JSON.stringify(fixture), 'version 1: loading writes no word');
+    for (let i = 0; i < 40; i++) s.pump(0);
+    ok(JSON.stringify(E.saves()) === JSON.stringify(fixture), 'version 1: 40 idle ticks write no word');
+    s.lines.length = 0;
+    E.M._ec_reset(); E.tick(0);
+    const l = E.log().split('\n'); E.logClear();
+    const at = l.indexOf('L');
+    ok(at >= 0 && l.slice(at + 1, at + 5).join(' ') === '7 347 1 0', 'version 1: the lane line is 7 houses, 347 Buttons, Pip, no Parcel: ' + l.slice(at, at + 5).join(' '));
+    // the lane opens at house 8, which runs T7 first; T0 to T6 count seen (their houses have Glints)
+    const t = tipSession(E, withTips(), 501, fixture);
+    t.intro();
+    let blk = t.settle();
+    ok(!!blk && t.tips.length === 1 && t.tips[0].code === 70000, 'version 1: house 8 opens on tip 7: ' + JSON.stringify(t.tips));
+    let moves = 0;
+    while (blk && moves < 12 && !t.tips.some((x) => x.code === 79900)) { const hint = +blk[6 + 2 * N]; t.play(blk, hint >> 6, hint & 63); blk = t.settle(); moves++; }
+    const w2 = E.saves();
+    ok(w2[23] === 128, 'version 1: slot 23 becomes bit 7 only: ' + w2[23]);
+    ok(w2.slice(26, 63).every((v) => v === 0) && w2[63] === sum(w2), 'version 1: slots 26..62 stay 0 and slot 63 holds the checksum');
+    for (const h of [0, 3, 6]) ok(((w2[2] >> (2 * h)) & 3) === ((fixture[2] >> (2 * h)) & 3), 'version 1: the Glints of house ' + (h + 1) + ' survive');
+    ok(w2[5] === 347 || w2[5] > 347, 'version 1: the Buttons survive');
+    // every tip bit set (and its checksum fixed): no tip anywhere
+    const all = fixture.slice(); all[23] = 2097151; all[63] = sum(all);
+    const u = tipSession(E, withTips(), 502, all);
+    u.intro();
+    ok(!!u.settle() && u.tips.length === 0, 'version 1: with every tip bit set nothing shows: ' + JSON.stringify(u.tips));
+    const book = bookOpen(E, fixture, 503, 8);
+    ok(book.open === 1 && book.pages === 8, 'version 1: the TIPS book has tips 0 to 6 and the combos, 8 pages: ' + JSON.stringify(book));
+    note('version 1: progress, tip bits, no extra writes, the book');
+  }
 }
 
 // ---- 6.3: whole campaigns (houses 1 to 10 in a row, one save): Parcels opened and hearts per 12 houses ----
