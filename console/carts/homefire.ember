@@ -5731,8 +5731,8 @@ fn fam_join() {
     toast(64, GLOW, 0); jingle(12); add_xp(FM_VERB_XP[i]); save_game();
   } else if (fam_warm_up(FM_VERB_WARMTH[i] + ((FM_LIKES[fm_who] >> i) & 1) * 2)) {
     add_xp(FM_VERB_XP[i]);
-    if (fm_job == V_CHAT) { goal_event(17); } else if (fm_job == V_SHARE) { goal_event(18); } else if (fm_job == V_COUNT_STARS) { goal_event(19); }
   }
+  if (fm_job == V_CHAT) { goal_event(17); } else if (fm_job == V_SHARE) { goal_event(18); } else if (fm_job == V_COUNT_STARS) { goal_event(19); }
 }
 
 // A cell with no way to the goal (built over) sends the visitor back to the door.
