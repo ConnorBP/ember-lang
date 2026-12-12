@@ -76,11 +76,13 @@ async function openModule() {
   };
 }
 
-// ---- the board rules, a second copy (2.2, 2.3) ----
+// ---- the board rules, a second copy (2.2, 2.3); `l` is the cell array (soot bits 0-1, frost 2-3, gap 4, warmth 5) ----
 function rules(kinds) {
   const kindOf = (v) => v & 7;
   const mk = (v) => { const k = v & 7; return k >= 1 && k <= kinds ? k : 0; };
-  const movable = (v) => mk(v) !== 0;
+  const frozen = (l, c) => !!l && (l[c] & 12) !== 0;
+  const movableAt = (b, l, c) => mk(b[c]) !== 0 && !frozen(l, c);
+  const special = (v) => mk(v) !== 0 && ((v >> 3) & 3) !== 0;
   function runsAt(b, c) {
     const k = mk(b[c]); if (!k) return 0;
     const x = c % N, y = (c / N) | 0;
@@ -89,21 +91,22 @@ function rules(kinds) {
     return (h >= 3 ? h : 0) + (v >= 3 ? v : 0);
   }
   function standing(b) { for (let c = 0; c < N * N; c++) if (runsAt(b, c)) return c; return -1; }
-  function swapGain(b, a, c) {
-    if (!movable(b[a]) || !movable(b[c])) return 0;
+  function swapGain(b, l, a, c) {
+    if (!movableAt(b, l, a) || !movableAt(b, l, c)) return 0;
+    if (special(b[a]) && special(b[c])) return 1000;
     const t = b.slice(); [t[a], t[c]] = [t[c], t[a]];
     return runsAt(t, a) + runsAt(t, c);
   }
-  function moves(b) {
+  function moves(b, l) {
     const out = [];
     for (let c = 0; c < N * N; c++) {
-      if (c % N < N - 1) { const g = swapGain(b, c, c + 1); if (g) out.push([c, c + 1, g]); }
-      if (((c / N) | 0) < N - 1) { const g = swapGain(b, c, c + N); if (g) out.push([c, c + N, g]); }
+      if (c % N < N - 1) { const g = swapGain(b, l, c, c + 1); if (g) out.push([c, c + 1, g]); }
+      if (((c / N) | 0) < N - 1) { const g = swapGain(b, l, c, c + N); if (g) out.push([c, c + N, g]); }
     }
     return out;
   }
   // the cells of every run of the board after a swap, and whether one reaches or touches a friend
-  function feedsFriend(b, a, c) {
+  function feedsFriend(b, l, a, c) {
     const t = b.slice(); [t[a], t[c]] = [t[c], t[a]];
     const inRun = new Set();
     for (let i = 0; i < N * N; i++) {
@@ -121,7 +124,7 @@ function rules(kinds) {
     }
     return false;
   }
-  return { kindOf, mk, movable, runsAt, standing, swapGain, moves, feedsFriend };
+  return { kindOf, mk, movableAt, special, runsAt, standing, swapGain, moves, feedsFriend };
 }
 
 function decodeBoard(lines, offset) {
@@ -135,11 +138,13 @@ function decodeBoard(lines, offset) {
   return { b, l };
 }
 
-const HOUSE_KINDS = 5;
+const HOUSE_COUNT = +SOURCE.match(/^const HOUSES: i64 = (\d+);/m)[1];
+const kindsOf = (house) => (house >= 20 ? 6 : 5);
+let HOUSE_KINDS = 5;
 const HASH_RUN = { seed: 0xC0FFEE, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' };
 
 // ---- the player who reads the goal chips: one-move lookahead that weighs what the house asks for (policies 'goal' and 'stall') ----
-const GOAL_SOOT = 2, GOAL_WAKE = 3, GOAL_GROW = 4, GOAL_FRIEND = 5;
+const GOAL_SOOT = 2, GOAL_WAKE = 3, GOAL_GROW = 4, GOAL_FRIEND = 5, GOAL_MELT = 6, GOAL_GATHER = 7;
 const neighbours = (c) => { const x = c % N, y = (c / N) | 0, o = []; if (x > 0) o.push(c - 1); if (x < N - 1) o.push(c + 1); if (y > 0) o.push(c - N); if (y < N - 1) o.push(c + N); return o; };
 function runsOf(t) {
   const mk = (v) => { const k = v & 7; return k >= 1 && k <= HOUSE_KINDS ? k : 0; };
@@ -158,18 +163,20 @@ function runsOf(t) {
   }
   return runs;
 }
-function legalMoves(b) {
+function legalMoves(b, l) {
   const out = [];
+  const R = rules(HOUSE_KINDS);
   for (let c = 0; c < N * N; c++) for (const d of [1, N]) {
     if ((d === 1 && c % N === N - 1) || (d === N && c + N >= N * N)) continue;
+    if (!R.movableAt(b, l, c) || !R.movableAt(b, l, c + d)) continue;
     const t = b.slice(); [t[c], t[c + d]] = [t[c + d], t[c]];
-    if ((b[c] & 7) > HOUSE_KINDS || (b[c + d] & 7) > HOUSE_KINDS || !(b[c] & 7) || !(b[c + d] & 7)) continue;
+    if (R.special(b[c]) && R.special(b[c + d])) { out.push({ a: c, c: c + d, runs: runsOf(t), t, combo: true }); continue; }
     const runs = runsOf(t);
     if (runs.length) out.push({ a: c, c: c + d, runs, t });
   }
   return out;
 }
-// what the move does for the goals still open: scrub soot, warm kindlings, feed friends; a stalling player holds back whatever would finish a goal
+// what the move does for the goals still open: scrub soot, warm kindlings, feed friends, thaw frost, gather a kind; a stalling player holds back whatever would finish a goal
 function goalValue(m, l, st, stalling) {
   const cells = new Set(); let longest = 0; const seen = new Map();
   for (const r of m.runs) { longest = Math.max(longest, r.length); for (const c of r) { cells.add(c); seen.set(c, (seen.get(c) || 0) + 1); } }
@@ -181,8 +188,12 @@ function goalValue(m, l, st, stalling) {
   let v = cells.size;
   if (longest >= 5) v += 14; else if (crossed) v += 9; else if (longest === 4) v += 7;
   for (const c of cells) if ((m.t[c] >> 3) & 3) v += 5;
-  let soot = 0; for (const c of cells) soot += l[c] & 3;
+  if (m.combo) v += 18;
+  let soot = 0, thaw = 0; for (const c of cells) { soot += l[c] & 3; thaw += (l[c] >> 2) & 3; }
   v += soot * (asked(GOAL_SOOT) ? 7 : nearly(GOAL_SOOT) ? -30 : 1);
+  v += thaw * (asked(GOAL_MELT) ? 7 : nearly(GOAL_MELT) ? -30 : 1);
+  const gather = [GOAL_A[st.house], GOAL_B[st.house]].map((g) => ((g / 100000) | 0) === GOAL_GATHER ? Math.floor((g % 100000) / 1000) : 0).find((x) => x) || 0;
+  if (gather) { let n = 0; for (const c of cells) if ((m.t[c] & 7) === gather && !((l[c] >> 2) & 3)) n++; v += n * (asked(GOAL_GATHER) ? 5 : 0.5); }
   const fixedNear = new Set(), friends = new Map();
   for (const c of cells) for (const d of [c, ...neighbours(c)]) {
     if ((m.t[d] & 7) === 7) fixedNear.add(d);
@@ -195,7 +206,7 @@ function goalValue(m, l, st, stalling) {
   return v + (N - 1 - top) * 0.4;
 }
 function chooseGoal(b, l, st, stalling, rand) {
-  const mv = legalMoves(b);
+  const mv = legalMoves(b, l);
   if (!mv.length) return null;
   const careful = stalling && st.moves > 3;
   for (const m of mv) m.value = goalValue(m, l, st, careful) + rand(100) / 1000;
@@ -226,6 +237,7 @@ async function play(E, src, opt) {
   if (!opt.keepSaves) E.setSaves(new Array(64).fill(0));
   const r = E.load(src, 1);
   if (r.rc !== 0 || r.diag) return { fails: ['load rc=' + r.rc + ' ' + r.diag.slice(0, 200)], ends: [], settles: 0, stirs: 0, swaps: 0, bad: 0, peak: 0, sum: 0, ticks: 0, fnv: {}, scores: [], ms: 0, worstMs: 0, specials: 0, friendsFed: 0 };
+  HOUSE_KINDS = kindsOf(opt.house !== undefined ? opt.house : (opt.startHouse || 0));
   const R = rules(HOUSE_KINDS);
   let rs = (opt.botSeed >>> 0) || 1;
   const rand = (n) => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return (rs >>> 8) % n; };
@@ -268,7 +280,7 @@ async function play(E, src, opt) {
       const cur = +blk[5 + 2 * N], hint = +blk[6 + 2 * N];
       if (tag === 'R') {
         res.stirs++;
-        if (R.moves(b).length) fail('stir at ' + t + ' on a board with moves');
+        if (R.moves(b, l).length) fail('stir at ' + t + ' on a board with moves');
         stirFrom = { b, l };
         continue;
       }
@@ -276,18 +288,26 @@ async function play(E, src, opt) {
       res.scores.push(score);
       const st = R.standing(b);
       if (st >= 0) fail('standing run at cell ' + st + ' after settle ' + res.settles + ' (tick ' + t + ')');
-      const mv = R.moves(b);
+      const mv = R.moves(b, l);
       if (!mv.length) fail('settled board without a move at ' + t);
       const ha = Math.floor(hint / 64), hb = hint % 64;
-      if (hint < 0 || !R.swapGain(b, ha, hb) || !((hb - ha === 1 && ha % N < N - 1) || hb - ha === N)) fail('bad hint ' + hint + ' at ' + t);
+      if (hint < 0 || !R.swapGain(b, l, ha, hb) || !((hb - ha === 1 && ha % N < N - 1) || hb - ha === N)) fail('bad hint ' + hint + ' at ' + t);
       if (stirFrom) {
         const keep = (x) => x.b.filter((v) => v >= 8 || (v & 7) === 7).sort((p, q) => p - q).join();
         if (keep(stirFrom) !== keep({ b, l })) fail('a stir changed friends, specials or fixed pieces at ' + t);
         if (stirFrom.l.join() !== l.join()) fail('a stir changed the cells at ' + t);
-        for (let c = 0; c < N * N; c++) if ((stirFrom.b[c] & 7) === 7 && b[c] !== stirFrom.b[c]) fail('a fixed piece moved in a stir at ' + t);
+        for (let c = 0; c < N * N; c++) if (((stirFrom.b[c] & 7) === 7 || (stirFrom.l[c] & 12)) && (b[c] & 7) !== (stirFrom.b[c] & 7)) fail('a fixed or frozen piece moved in a stir at ' + t);
         stirFrom = null;
       }
+      for (let c = 0; c < N * N; c++) {
+        if (l[c] & 16 && b[c] !== 0) fail('a piece sits in a gap at cell ' + c + ' at ' + t);
+        if (prev && ((l[c] ^ prev.l[c]) & 16)) fail('a gap changed at cell ' + c + ' at ' + t);
+        if (prev && ((l[c] >> 2) & 3) > ((prev.l[c] >> 2) & 3) ) fail('frost grew at cell ' + c + ' at ' + t);
+        if (prev && (prev.l[c] & 12) && (l[c] & 12) && (b[c] & 7) !== (prev.b[c] & 7)) fail('a frozen piece moved at cell ' + c + ' at ' + t);
+      }
+      const frostNow = l.reduce((a, v) => a + ((v >> 2) & 3), 0);
       if (prev) {
+        if (frostNow > prev.frost) fail('frost grew at ' + t);
         if (score < prev.score) fail('score went down at ' + t);
         if (g1 > prev.g1 || g2 > prev.g2) fail('a goal count rose at ' + t);
         const friends = (x) => x.b.filter((v) => v >= 32 && (v & 7) !== 7).length;
@@ -301,15 +321,15 @@ async function play(E, src, opt) {
         }
       }
       for (const v of b) if (v >= 8 && v < 32 && (v & 7) !== 7) { res.specials++; break; }
-      prev = { b, score, g1, g2, moves: movesLeft };
+      prev = { b, l, score, g1, g2, moves: movesLeft, frost: frostNow };
       // choose the next action
       const bad = rand(100) < (opt.badPct || 0);
       let a, c;
       if (bad) {
         const cand = [];
         for (let i = 0; i < N * N; i++) {
-          if (i % N < N - 1 && R.movable(b[i]) && R.movable(b[i + 1]) && !R.swapGain(b, i, i + 1)) cand.push([i, i + 1]);
-          if (((i / N) | 0) < N - 1 && R.movable(b[i]) && R.movable(b[i + N]) && !R.swapGain(b, i, i + N)) cand.push([i, i + N]);
+          if (i % N < N - 1 && R.movableAt(b, l, i) && R.movableAt(b, l, i + 1) && !R.swapGain(b, l, i, i + 1)) cand.push([i, i + 1]);
+          if (((i / N) | 0) < N - 1 && R.movableAt(b, l, i) && R.movableAt(b, l, i + N) && !R.swapGain(b, l, i, i + N)) cand.push([i, i + N]);
         }
         if (!cand.length) { last = null; continue; }
         [a, c] = cand[rand(cand.length)];
@@ -318,12 +338,12 @@ async function play(E, src, opt) {
         [a, c] = mv[rand(mv.length)];
       } else if (opt.policy === 'goal' || opt.policy === 'stall') {
         const lastEnd = res.ends[res.ends.length - 1];
-        const house = lastEnd ? Math.min(lastEnd.house + (lastEnd.won ? 1 : 0), 9) : opt.house;
+        const house = lastEnd ? Math.min(lastEnd.house + (lastEnd.won ? 1 : 0), HOUSE_COUNT - 1) : opt.house;
         const m = chooseGoal(b, l, { house, moves: movesLeft, left: [g1, g2] }, opt.policy === 'stall', rand);
         if (!m) { last = null; continue; }
         [a, c] = [m.a, m.c];
       } else {
-        const feeders = opt.policy === 'feeder' ? mv.filter((m) => R.feedsFriend(b, m[0], m[1])) : [];
+        const feeders = opt.policy === 'feeder' ? mv.filter((m) => R.feedsFriend(b, l, m[0], m[1])) : [];
         if (feeders.length) { [a, c] = feeders[rand(feeders.length)]; res.friendsFed++; }
         else {
           mv.sort((p, q) => q[2] - p[2]);
@@ -389,9 +409,10 @@ async function main() {
   const SEEDS = 0xC0FFEE;
   let anyEnds = 0;
   const houseStats = [];
-  for (const h of [0, 2, 3, 4, 5, 6, 7, 8, 9]) {
+  const botHouses = [0, 2, 3, 4, 5, 6, 7, 8, 9].concat(Array.from({ length: HOUSE_COUNT - 10 }, (x, i) => i + 10));
+  for (const h of botHouses) {
     const src = patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: h });
-    const r = await play(E, src, { seed: SEEDS + h, botSeed: 77 + h, ticks: 9000, badPct: 8, policy: 'greedy' });
+    const r = await play(E, src, { seed: SEEDS + h, botSeed: 77 + h, ticks: 9000, badPct: 8, policy: 'greedy', house: h });
     houseStats.push(r);
     anyEnds += r.ends.length;
     ok(r.fails.length === 0, 'house ' + (h + 1) + ' bot: ' + r.fails.join(' | '));
@@ -402,12 +423,12 @@ async function main() {
     }
   }
   ok(anyEnds > 0, 'the bot finished at least one house: ' + anyEnds);
-  note('bot: nine houses, ' + houseStats.reduce((a, r) => a + r.settles, 0) + ' settles, ' + anyEnds + ' houses ended');
+  note('bot: ' + botHouses.length + ' houses, ' + houseStats.reduce((a, r) => a + r.settles, 0) + ' settles, ' + anyEnds + ' houses ended');
 
   // ---- 4. stirs ----
   {
     const src = patched(SOURCE, { BOT_TRACE: 1, DEAD_EVERY: 5, START_HOUSE: 2 });
-    const r = await play(E, src, { seed: SEEDS, botSeed: 5, ticks: 9000, badPct: 0, policy: 'greedy' });
+    const r = await play(E, src, { seed: SEEDS, botSeed: 5, ticks: 9000, badPct: 0, policy: 'greedy', house: 2 });
     ok(r.fails.length === 0, 'stir run: ' + r.fails.join(' | '));
     ok(r.stirs >= 8, 'stir run stirred ' + r.stirs + ' times');
     note('stirs: ' + r.stirs);
@@ -569,7 +590,7 @@ async function main() {
     const pauses = SOURCE.replace(/\/\/[^\n]*/g, '').match(/\bmusic_pause\([^)]*\)/g) || [];
     ok(pauses.length > 0 && pauses.every((c) => /^music_pause\([01]\)$/.test(c)), 'music: every music_pause call has a literal 0 or 1, the form music_kit_test traces: ' + pauses.join(' '));
     const blocks = Music.findBlocks(SOURCE);
-    ok(blocks.length === 3, 'music: three tune blocks, found ' + blocks.length);
+    ok(blocks.length === 4, 'music: four tune blocks, found ' + blocks.length);
     for (const b of blocks) {
       const text = SOURCE.slice(b.start, b.end);
       const parsed = Music.parse(text.replace(/\n$/, ''));
@@ -584,7 +605,7 @@ async function main() {
       if (!inBlock || SOURCE.slice(lineStart, m.index).trim() !== '') outside.push(m.index);
     }
     ok(outside.length === 0, 'music: music( only as a statement inside a tune block');
-    note('music: three tunes, rules of the shipped carts');
+    note('music: four tunes, rules of the shipped carts');
   }
 
   // ---- 8. hot swap: a swap in the middle of a house keeps the board, the score and the screen, and a changed const applies at once ----
@@ -778,7 +799,7 @@ async function main() {
     const lane = watch(withStatus(patched(SOURCE, { BOT_TRACE: 1 })), 9, replay);
     const laneN = (n) => { for (let t = 0; t < n; t++) lane.pump(0); return lane.st; };
     laneN(20); lane.pump(BTN.A);
-    laneN(2); lane.pump(BTN.A);
+    laneN(2); lane.pump(BTN.LEFT); laneN(2); lane.pump(BTN.A);
     ok(laneN(5).mode === 1, 'screens: A on the lane at once is ignored, mode ' + lane.st.mode);
     laneN(LANE_A_GUARD); lane.pump(BTN.A);
     ok(laneN(5).mode === 2, 'screens: A on the lane after the guard opens the goal card, mode ' + lane.st.mode);
@@ -1068,7 +1089,7 @@ async function tune(E) {
   const fast = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
   const policies = args.indexOf('--policies') >= 0 ? args[args.indexOf('--policies') + 1].split(',') : ['greedy', 'goal', 'stall', 'random'];
   const share2 = {};
-  for (let h = 0; h < 10; h++) {
+  for (let h = 0; h < HOUSE_COUNT; h++) {
     if (ONLY ? !ONLY.includes(h) : (RAW && h !== 0 && h !== 1 && h !== 6)) continue;
     for (const policy of policies) {
       let wins = 0, n = 0;
