@@ -778,13 +778,16 @@
     viewTimer = setTimeout(persistView, 800);
   }
   let fileUi = null, fileHost = null;
+  function fitPhoneActions() {
+    const group = el.copyCart.closest('.ph-grp');   // four buttons sit two by two, three in a row
+    if (group) { group.classList.toggle('two', multi()); group.classList.toggle('three', !multi()); }
+  }
   function refreshFiles() {
     if (!fileUi) return;
     fileHost.hidden = false;
     fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
     el.copyCart.hidden = !multi();
-    const phoneActions = el.copyCart.closest('.ph-grp');   // four buttons sit two by two, three in a row
-    if (phoneActions) { phoneActions.classList.toggle('two', multi()); phoneActions.classList.toggle('three', !multi()); }
+    fitPhoneActions();
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = hasOriginal(cartById(cartId)) ? cartOrig() : null;
     fileUi.render({
@@ -1239,6 +1242,7 @@
   const heldBack = new Set();           // carts whose stored project hung the compiler but could not be set aside: the original runs once
   // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
   function coldLoadCart(id) {
+    if (shareUi) shareUi.closePop(false);
     if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
     const c = cartById(id) || carts[0];
     clearTimeout(compileTimer);
@@ -1975,16 +1979,23 @@
   }
   el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
-  function copyOut(button, label, text, fallback) {
-    const done = function () {
-      button.style.minWidth = button.offsetWidth + 'px';
-      button.textContent = 'Copied';
-      setTimeout(function () { button.textContent = label; button.style.minWidth = ''; }, 1200);
+  // `manualTitle`: when the browser refuses the clipboard, a dialog shows the text selected under this title
+  function copyOut(button, label, text, fallback, manualTitle) {
+    const show = function (word, ms) {
+      button.style.minWidth = button.getBoundingClientRect().width + 'px';
+      button.textContent = word;
+      setTimeout(function () { button.textContent = label; button.style.minWidth = ''; }, ms);
+    };
+    const done = function () { show('Copied', 1200); };
+    const failed = function () {
+      show('Not copied', 1400);
+      addLog('Copy: this browser refused the clipboard; select the text and press Ctrl+C', 'warn');
+      if (manualTitle && shareUi) shareUi.ask({ title: manualTitle, text: 'Select the text and press Ctrl+C.', input: { label: 'Text', multiline: true, value: text }, notice: true });
     };
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(done); });
-      else fallback(done);
-    } catch (e) { fallback(done); }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(done, failed); });
+      else fallback(done, failed);
+    } catch (e) { fallback(done, failed); }
   }
   function copyCode(button, label) {
     const text = editor.getValue();
@@ -1993,7 +2004,7 @@
   // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
   function copyWholeCart(button, label) {
     const bundle = EP.CartFiles.bundleOf(currentProject());
-    copyOut(button, label, bundle.text, textCopyFallback(bundle.text));
+    copyOut(button, label, bundle.text, textCopyFallback(bundle.text), 'Copy whole cart');
     if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
   }
   el.copy.addEventListener('click', function () { copyCode(el.copy, 'Copy'); });
@@ -2465,12 +2476,14 @@
     return { name: Share.slug(p.title) + '.ember', text: b.text };
   }
   function textCopyFallback(text) {
-    return function (done) {
+    return function (done, failed) {
       const back = document.activeElement;
       const box = document.createElement('textarea');
       box.value = text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
       document.body.appendChild(box);
-      try { box.select(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
+      let copied = false;
+      try { box.select(); copied = document.execCommand('copy'); } catch (e) { /* refused */ }
+      if (copied) done(); else if (failed) failed();
       box.remove();
       if (back && back.isConnected) back.focus({ preventScroll: true });
     };
@@ -2743,7 +2756,7 @@
       onPreviewChip: function () { actions.saveAs(); },
       onMode: function (on, host) {
         filesHost = on ? host : null;
-        if (on) dockFiles(); else if (fileUi) fileUi.undock();
+        if (on) { dockFiles(); fitPhoneActions(); } else if (fileUi) fileUi.undock();
       },
       revealCaret: function () { editor.revealCaret(); }
     });

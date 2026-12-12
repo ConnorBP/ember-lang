@@ -48,13 +48,13 @@
 
     function makeLink(st, then) {
       var base = Share.shareBase(window.location, env.framed);
-      if (st.stock) { then({ kind: 'stock', url: Share.shippedLink(base, st.stockId), base: base, chars: Share.shippedLink(base, st.stockId).length, tier: 'fits' }); return; }
+      if (st.stock) { then({ kind: 'stock', cart: st.stockId, title: st.title, url: Share.shippedLink(base, st.stockId), base: base, chars: Share.shippedLink(base, st.stockId).length, tier: 'fits' }); return; }
       var p = st.project(), key = keyOf(p), problem = Share.nameProblem(p);
       if (problem) { then({ kind: 'refused', reason: problem + ': rename it to share this cart.' }); return; }
       if (linkCache.key === key && linkCache.value) { then(linkCache.value); return; }
       Share.encode(p, deflate).then(function (e) {
-        if (e.tooBig) { then({ kind: 'link', url: '', fragment: '', base: base, chars: Share.LINK_MAX + 1, tier: 'big', codec: e.codec, tooBig: true }); return; }
-        var url = base + e.fragment, v = { kind: 'link', url: url, fragment: e.fragment, base: base, chars: url.length, tier: Share.tier(url.length), codec: e.codec };
+        if (e.tooBig) { then({ kind: 'link', title: p.title, url: '', fragment: '', base: base, chars: Share.LINK_MAX + 1, tier: 'big', codec: e.codec, tooBig: true }); return; }
+        var url = base + e.fragment, v = { kind: 'link', title: p.title, url: url, fragment: e.fragment, base: base, chars: url.length, tier: Share.tier(url.length), codec: e.codec };
         linkCache = { key: key, value: v };
         then(v);
       }, function () { then({ kind: 'error' }); });
@@ -70,7 +70,12 @@
         ' Download the .ember or the project and send the file.';
     }
 
-    function renderLink() { fillLink(); markScrollable(); }
+    function renderLink() {
+      var was = pop.contains(document.activeElement) ? document.activeElement.getAttribute('data-k') : null;
+      fillLink(); markScrollable();
+      var again = was && pop.querySelector('[data-k="' + was + '"]');
+      if (again) again.focus({ preventScroll: true });
+    }
     function fillLink() {
       secLink.textContent = ''; secEmbed.textContent = '';
       secLink.appendChild(h('h3', '', 'Share a link'));
@@ -89,7 +94,7 @@
       }
       if (l.kind === 'error') { secLink.appendChild(h('p', 'share-note', 'This cart could not be packed into a link here. Use a file instead.')); return; }
       var big = l.tier === 'big';
-      var copy = btn('Copy link', 'share-primary', function () { env.copyOut(copy, 'Copy link', l.url, env.textFallback(l.url)); });
+      var copy = btn('Copy link', 'share-primary', function () { env.copyOut(copy, 'Copy link', l.url, env.textFallback(l.url), 'Copy link'); });
       copy.disabled = big;
       secLink.appendChild(copy);
       var errors = env.state().errors;
@@ -108,25 +113,25 @@
 
       if (big) { secEmbed.appendChild(h('p', 'share-note share-warn', 'A cart this big cannot be embedded: the embed code carries the cart in its address, and there is no server to fetch it from.')); return; }
       var opt = h('div', 'share-opts');
-      var view = h('select', ''); view.setAttribute('aria-label', 'Embed view');
+      var view = h('select', ''); view.setAttribute('aria-label', 'Embed view'); view.setAttribute('data-k', 'view');
       [['game', 'Game'], ['code', 'Game and code']].forEach(function (o) { var op = h('option', '', o[1]); op.value = o[0]; view.appendChild(op); });
       view.value = opts.view;
       view.addEventListener('change', function () { opts.view = view.value; renderLink(); });
-      var sound = h('input'); sound.type = 'checkbox'; sound.checked = opts.sound;
+      var sound = h('input'); sound.type = 'checkbox'; sound.setAttribute('data-k', 'sound'); sound.checked = opts.sound;
       sound.addEventListener('change', function () { opts.sound = sound.checked; renderLink(); });
-      var shell = h('input'); shell.type = 'checkbox'; shell.checked = opts.shell;
+      var shell = h('input'); shell.type = 'checkbox'; shell.setAttribute('data-k', 'shell'); shell.checked = opts.shell;
       shell.addEventListener('change', function () { opts.shell = shell.checked; renderLink(); });
-      var open = h('input'); open.type = 'checkbox'; open.checked = opts.openLink;
+      var open = h('input'); open.type = 'checkbox'; open.setAttribute('data-k', 'open'); open.checked = opts.openLink;
       open.addEventListener('change', function () { opts.openLink = open.checked; renderLink(); });
       var lab = function (input, text) { var x = h('label', 'share-opt'); x.appendChild(input); x.appendChild(document.createTextNode(' ' + text)); return x; };
       opt.appendChild(view); opt.appendChild(lab(sound, 'Sound on')); opt.appendChild(lab(shell, 'Whole console')); opt.appendChild(lab(open, 'Open link'));
       secEmbed.appendChild(opt);
-      var url = Share.embedUrl(l.base, l.kind === 'stock' ? '' : l.fragment, { view: opts.view, sound: opts.sound, shell: opts.shell, openLink: opts.openLink, cart: l.kind === 'stock' ? env.state().stockId : '' });
+      var url = Share.embedUrl(l.base, l.kind === 'stock' ? '' : l.fragment, { view: opts.view, sound: opts.sound, shell: opts.shell, openLink: opts.openLink, cart: l.kind === 'stock' ? l.cart : '' });
       if (url.length > Share.LINK_MAX) {
         secEmbed.appendChild(h('p', 'share-note share-warn', 'The embed address is over ' + count(Share.LINK_MAX) + ' characters, so it cannot be embedded.'));
         return;
       }
-      var code = Share.embedSnippet(url, { view: opts.view, shell: opts.shell, title: env.state().title });
+      var code = Share.embedSnippet(url, { view: opts.view, shell: opts.shell, title: l.title });
       var box = h('textarea', 'share-code'); box.readOnly = true; box.rows = 3; box.value = code; box.setAttribute('aria-label', 'Embed code');
       box.addEventListener('focus', function () { box.select(); });
       secEmbed.appendChild(box);
@@ -182,10 +187,18 @@
       closeOthers();
       build();
       pop.hidden = false; button.setAttribute('aria-expanded', 'true');
-      fitHeight(); markScrollable();
       var mine = ++gen, st = env.state();
-      linkNow = null; renderLink();
-      makeLink(st, function (l) { if (mine === gen && !pop.hidden) { linkNow = l; renderLink(); } });
+      linkNow = null; renderLink(); revealMenu();
+      makeLink(st, function (l) { if (mine === gen && !pop.hidden) { linkNow = l; renderLink(); revealMenu(); } });
+    }
+    // below 980 px the menu opens under the toolbar: scroll it into the window, keeping Share visible
+    function revealMenu() {
+      if (!pop.closest('.ph-grp')) {
+        pop.style.maxHeight = '';
+        var below = pop.getBoundingClientRect().bottom - window.innerHeight + 12;
+        if (below > 0) window.scrollBy(0, Math.min(below, button.getBoundingClientRect().top - 8));
+      }
+      fitHeight(); markScrollable();
     }
     // the popover scrolls inside the window instead of running past its bottom edge
     function fitHeight() {
@@ -207,6 +220,9 @@
     function closeOthers() { if (env.closeOthers) env.closeOthers(); }
     button.addEventListener('click', function () { if (pop.hidden) open(); else close(true); });
     document.addEventListener('pointerdown', function (ev) { if (!pop.hidden && !ev.target.closest('.tb-share') && !ev.target.closest('.ep-modal')) close(false); });
+    document.addEventListener('focusin', function (e) {
+      if (!pop.hidden && !e.target.closest('.tb-share, .ep-modal') && e.target.getAttribute('aria-hidden') !== 'true') close(false);
+    });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden && !document.querySelector('.ep-modal')) close(true); });
 
     // ---- dialogs ----
@@ -265,7 +281,7 @@
         openAsk = done;
         var first = field || acts.querySelector('button:not([data-kind=danger])');
         if (first) first.focus();
-        if (field && !spec.input.multiline) field.select();
+        if (field) field.select();
       });
     }
 
