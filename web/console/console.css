@@ -1134,7 +1134,9 @@ html.embed-game:not(.embed-shell) .well:hover #btnSound, html.embed-game:not(.em
 @media (hover: none) { html.embed-game:not(.embed-shell) #btnSound { opacity: .7; } }
 html.embed-tiny #btnSound { display: none; }
 html.embed-shell .info-btn, html.embed-shell .keymap { display: none; }
-html.embed-shell .controls #btnSound, html.embed-shell .controls .embed-open { --pill-h: max(16px, calc(var(--u) * 6)); position: absolute; z-index: 2; opacity: 1; padding: 0 calc(var(--u) * 2); min-height: 0; height: var(--pill-h); border-radius: 999px; background: var(--dpad); color: var(--label); font: 800 max(10px, calc(var(--u) * 2.8))/var(--pill-h) var(--sans); box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+html.embed-shell .controls #btnSound, html.embed-shell .controls .embed-open { --pill-h: max(12px, calc(var(--u) * 6)); position: absolute; z-index: 2; opacity: 1; padding: 0 calc(var(--u) * 2); min-height: 0; height: var(--pill-h); border-radius: 999px; background: var(--dpad); color: var(--label); font: 800 max(8px, calc(var(--u) * 2.8))/var(--pill-h) var(--sans); box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
 html.embed-shell .controls #btnSound { right: calc(var(--u) * 2); top: calc(var(--u) * 0.5); }
 html.embed-shell .controls .embed-open { left: calc(var(--u) * 2); top: calc(var(--u) * 0.5); text-decoration: none; }
 html.embed-shell .controls #btnSound[aria-pressed=true] { filter: brightness(.8); }
+html.embed-shell .pill::after { inset: calc(-1 * min(14px, var(--u) * 3.5)) -6px; }
+html.embed-shell .stripe-label { font-size: calc(var(--u) * 2.4); }

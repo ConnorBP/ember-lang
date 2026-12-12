@@ -85,7 +85,7 @@ const framePoint = (selector, fx, fy, scale) => evj(`(function () { const r = do
 async function pressButtons(name, o) {
   const scale = o.scale || 1;
   const wants = [['#btnA', 0.5, 0.5, 1 << 4, 'A'], ['#btnB', 0.5, 0.5, 1 << 5, 'B'], ['#btnStart', 0.5, 0.5, 1 << 6, 'START'], ['#btnSelect', 0.5, 0.5, 1 << 7, 'SELECT'],
-    ['#dpad', 0.9, 0.5, 1 << 1, 'd-pad right'], ['#dpad', 0.1, 0.5, 1 << 0, 'd-pad left'], ['#dpad', 0.5, 0.1, 1 << 2, 'd-pad up'], ['#dpad', 0.5, 0.9, 1 << 3, 'd-pad down']];
+    ['#dpad', 0.9, 0.5, 1 << 1, 'd-pad right'], ['#dpad', 0.1, 0.5, 1 << 0, 'd-pad left'], ['#dpad', 0.5, 0.1, 1 << 2, 'd-pad up'], ['#dpad', 0.5, 0.9, 1 << 3, 'd-pad down'], ['#dpad', 0.6, 0.95, 1 << 3, 'd-pad down at its tip, beside SELECT']];
   for (const [sel, fx, fy, bit, label] of wants) {
     const at = await framePoint(sel, fx, fy, scale);
     await g.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
@@ -325,6 +325,8 @@ try {
     await frame('shell game 375x667 at dpr 3', 'project', { w: 375, h: 667, dpr: 3, layout: 'game', shell: true, press: true, query: q, cart: second, shot: 'shell_game_375x667' });
     await frame('shell game 375x667 at dpr 1', 'project', { w: 375, h: 667, layout: 'game', shell: true, query: q, cart: second });
     await frame('shell game 640x360 at dpr 2', 'project', { w: 640, h: 360, dpr: 2, layout: 'game', shell: true, query: q, cart: second });
+    await frame('shell game 640x360 at dpr 1.5 has no room for a handheld: the bare screen', 'project', { w: 640, h: 360, dpr: 1.5, layout: 'game', query: q, cart: second });
+    await frame('shell game 640x360 at dpr 1.25 has no room for a handheld: the bare screen', 'project', { w: 640, h: 360, dpr: 1.25, layout: 'game', query: q, cart: second });
     await frame('shell game 960x540 at dpr 1.5', 'project', { w: 960, h: 540, dpr: 1.5, layout: 'game', shell: true, query: q, cart: second });
     await frame('shell game 228x348, the smallest handheld', 'project', { w: 228, h: 348, layout: 'game', shell: true, query: q, cart: second });
     await frame('shell game 1280x720 muted and no link', 'project', { w: 1280, h: 720, layout: 'game', shell: true, link: false, muted: true, query: '&shell=1&muted=1&link=0&cart=' + second, cart: second });

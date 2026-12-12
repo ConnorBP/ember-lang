@@ -136,6 +136,15 @@ test('shell layout: a frame too small for a playable handheld falls back to the 
   eq(Embed.plan('game', 227, 348, 1, true).shell, false, 'one pixel too narrow');
   eq(Embed.plan('game', 639, 339, 1, true).shell, false, 'one pixel short of the 204x323 handheld and its margins');
 });
+test('shell layout: at a fractional pixel ratio the handheld needs whole device pixels per cell, so it needs a larger frame', () => {
+  for (const dpr of [1.25, 1.5, 1.75, 2.25, 2.5]) {
+    eq(Embed.plan('game', 640, 360, dpr, true).shell, false, '640x360 at ' + dpr + ' is the bare screen');
+    eq(Embed.plan('game', 1280, 720, dpr, true).shell, true, '1280x720 at ' + dpr + ' holds the handheld');
+    eq(Embed.plan('code', 1280, 720, dpr, true).shell, true, 'the code view at 1280x720 and ' + dpr);
+  }
+  eq(Embed.plan('game', 349, 540, 1.25, true).shell, true, 'the smallest frame at 1.25');
+  eq(Embed.plan('game', 296, 456, 1.5, true).shell, true, 'the smallest frame at 1.5');
+});
 test('shell layout: the code view puts the handheld beside the editor when wide, above it when tall', () => {
   const at = function (w, h, dpr) { return Embed.plan('code', w, h, dpr || 1, true); };
   eq(at(1280, 720).layout, 'side', '1280x720');
