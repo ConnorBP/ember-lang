@@ -429,7 +429,7 @@ async function once() {
     // the trash holds one cart: an older Put back says so and restores nothing
     await fresh(a, BASE);
     const newCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Create'); await sleep(600); };
-    const delCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700); };
+    const delCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700); await a.clickText('.ep-modal button', 'Keep it deleted'); await sleep(200); };
     await newCart('First one'); await delCart();
     check(/Deleted First one/.test(await a.ev("document.getElementById('statusText').textContent")) && !!(await a.ev("document.querySelector('#statusText button.link')")), 'review1: Delete says what happened on the status line, with Put back');
     await newCart('Second one'); await delCart();
@@ -556,7 +556,7 @@ async function once() {
     await a.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     const picker = () => a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })");
     const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Create'); await sleep(700); };
-    const deleteCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700); };
+    const deleteCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700); await a.clickText('.ep-modal button', 'Keep it deleted'); await sleep(200); };
     const pasteText = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await fill(a, text); await a.clickText('.ep-modal button', 'Import'); await sleep(600); };
     const status = () => a.ev("document.getElementById('statusText').textContent");
     await fresh(a, BASE);

@@ -2647,6 +2647,7 @@
         carts = carts.filter(function (x) { return x.id !== c.id; });
         rebuildPicker(); refreshSavesUi();
         const putBack = function () {
+          shareUi.closeAsk();
           const kept = myCarts.trashed();
           if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last cart you delete can be put back.', 'warn'); return; }
           if (!myCarts.putBack(c.id)) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }

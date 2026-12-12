@@ -204,6 +204,7 @@
     // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], buttons: [{ label, value, kind }], dismiss (the label of the last button, default Cancel), notice }
     // kind 'danger' buttons never take the first focus; a primary button waits for text in the field; notice: one OK button, no Cancel
     // resolves { value (the button), text (the field), choice } ; { value: 'cancel' } for Escape
+    var openAsk = null;
     function ask(spec) {
       return new Promise(function (resolve) {
         var back = document.activeElement;
@@ -230,7 +231,7 @@
         var primaries = [];
         var blank = function () { return !!field && !field.value.trim(); };
         var done = function (value) {
-          shade.remove();
+          shade.remove(); openAsk = null;
           document.removeEventListener('keydown', onKey, true);
           try { if (back && back.focus) back.focus(); } catch (e) { /* ignore */ }
           resolve({ value: value, text: field ? field.value : '', choice: chosen });
@@ -252,6 +253,7 @@
         shade.appendChild(card);
         document.body.appendChild(shade);
         document.addEventListener('keydown', onKey, true);
+        openAsk = done;
         var first = field || acts.querySelector('button:not([data-kind=danger])');
         if (first) first.focus();
         if (field && !spec.input.multiline) field.select();
@@ -286,7 +288,7 @@
       bar.appendChild(btn('Close preview', '', function () { env.act.closePreview(); }));
     }
 
-    return { closePop: close, setPreview: setPreview, ask: ask };
+    return { closePop: close, setPreview: setPreview, ask: ask, closeAsk: function () { if (openAsk) openAsk('cancel'); } };
   }
 
   EP.ShareUi = { create: create };
