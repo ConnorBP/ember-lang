@@ -513,7 +513,7 @@ async function main() {
       const differing = tail.map((x, i) => (off + i < 0 || x !== ours[off + i] ? m[1] + '[' + (off + i) + '] ' + x + ' != ' + ours[off + i] : '')).filter(Boolean);
       stale.push(...differing);
     }
-    ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '));
+    if (ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '))) { note('plan tables equal the cart\'s (' + seen + ' tables)'); }
   }
 
   if (args.indexOf('--tips') >= 0) { await tutorials(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
