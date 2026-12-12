@@ -279,6 +279,13 @@ async function once() {
     const pick = await b.evj("(function () { const p = document.getElementById('cartPick').getBoundingClientRect(), f = document.getElementById('cartPick').closest('.tb-field').getBoundingClientRect(), run = document.getElementById('btnRun').getBoundingClientRect(); return { inField: p.right <= f.right + 0.5, clear: p.right <= run.left + 0.5 }; })()");
     check(pick.inField && pick.clear, 'round41: in the embed code view at 640 x 360 the cart picker stays inside its field and clear of Pause ' + JSON.stringify(pick));
     await b.g.send('Emulation.clearDeviceMetricsOverride');
+    const longTitle = 'Long cart title '.padEnd(48, 'x');
+    const longLink = await b.ev(`(async function () { const e = await EP.CartShare.encode({ title: ${JSON.stringify(longTitle)}, files: { 'main.ember': ${JSON.stringify(MAIN3)}, 'util.ember': ${JSON.stringify(UTIL)}, 'third_long_file_name.ember': '// c\\n' } }, null); return e.fragment; })()`);
+    check(await fresh(b, BASE + '?embed=1&view=code' + longLink), 'round42: an embed with a long cart title loads');
+    await b.g.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 360, deviceScaleFactor: 1, mobile: false }); await sleep(300);
+    const squeezed = await b.evj("(function () { const bad = Array.from(document.querySelectorAll('#toolbar .tb-btn')).filter((k) => k.offsetParent && k.scrollWidth > k.clientWidth + 1).map((k) => k.id); return { bad: bad, wide: document.body.scrollWidth > innerWidth }; })()");
+    check(squeezed.bad.length === 0 && !squeezed.wide, 'round42: in the embed code view at 640 x 360 a long cart title does not squeeze the toolbar buttons ' + JSON.stringify(squeezed));
+    await b.g.send('Emulation.clearDeviceMetricsOverride');
     await b.g.nav(BASE.replace('index.html', 'README.md'));
     await b.ev(`(function () { document.body.textContent = ''; const f = document.createElement('iframe'); f.id = 'fr'; f.width = 600; f.height = 500; f.src = ${JSON.stringify(BASE + '?embed=1&view=game' + LINK)}; document.body.appendChild(f); })()`);
     check(await b.wait("document.getElementById('fr').contentWindow.EP && document.getElementById('fr').contentWindow.EP.App && document.getElementById('fr').contentWindow.EP.App.state.loaded", 90000), 'embed: an iframe at ?embed=1 runs the shared cart');
@@ -464,9 +471,12 @@ async function once() {
     await a.key('Escape', 'Escape', 27);
     for (const w of [700, 860]) {
       await desk(a, w, 800); await sleep(200);
+      await a.ev("(function () { const r = document.getElementById('btnShare').getBoundingClientRect(); window.scrollBy(0, r.bottom - (innerHeight - 4)); })()"); await sleep(100);
       await openShare(a);
+      const shown = await a.evj("(function () { const r = document.getElementById('sharePop').getBoundingClientRect(), s = document.getElementById('btnShare').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, ih: innerHeight, shareTop: s.top }; })()");
+      check(shown.top >= 0 && shown.bottom <= shown.ih && shown.shareTop >= 0, 'round42: at ' + w + ' x 800 a click on Share with the button at the window\'s bottom edge shows the whole menu, no scrolling by hand ' + JSON.stringify(shown));
       const m = await a.evj("(function () { const r = document.getElementById('sharePop').getBoundingClientRect(), last = Array.from(document.querySelectorAll('#sharePop button')).pop(); last.scrollIntoView({ block: 'nearest' }); const c = last.getBoundingClientRect(), hit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2); return { w: r.width, l: r.left, r: r.right, b: r.bottom, ih: innerHeight, iw: innerWidth, hit: last.contains(hit) }; })()");
-      check(m.w >= 280 && m.l >= 0 && m.r <= m.iw && m.hit, 'round41: at ' + w + ' x 800 the Share menu is ' + Math.round(m.w) + ' px wide, inside the window, and its last button can be clicked ' + JSON.stringify(m));
+      check(m.w >= 280 && m.l >= 0 && m.r <= m.iw && m.hit, 'round41: at ' + w + ' x 800 the Share menu is ' + Math.round(m.w) + ' px wide, within the window width, and its last button can be clicked ' + JSON.stringify(m));
       if (w === 700) await a.shot('r41_share_700x800');
       await a.key('Escape', 'Escape', 27);
     }
@@ -478,13 +488,30 @@ async function once() {
     const copyFocus = await a.evj('window.__cf');
     check(copyFocus.active && copyFocus.sel === 0 && copyFocus.open, 'round41: with the clipboard refused, Copy code leaves the focus on its button and the editor selection alone ' + JSON.stringify(copyFocus));
     await a.key('Escape', 'Escape', 27);
+
+    await a.ev("Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) }, configurable: true }); document.execCommand = () => false");
+    await openShare(a);
+    await a.clickText('#sharePop button', 'Copy link'); await sleep(400);
+    check((await a.ev("document.querySelector('#sharePop .share-primary').textContent")) === 'Not copied' && !!(await a.ev("document.querySelector('.ep-modal textarea')")), 'round42: with the clipboard and the fallback refused, Copy link says Not copied and shows the link to copy by hand');
+    await a.clickText('.ep-modal button', 'OK'); await sleep(200);
+    await a.key('Escape', 'Escape', 27);
+
+    // the menu follows the keyboard: focus stays on the choice just changed, leaving the menu closes it, a cart switch closes it
+    await fresh(a, BASE + LINK); await desk(a, 1280, 900);
+    await openShare(a);
+    await a.ev("(function () { const c = document.querySelector('#sharePop [data-k=sound]'); c.focus(); c.click(); })()"); await sleep(150);
+    check((await a.ev("document.activeElement.getAttribute('data-k')")) === 'sound', 'round42: toggling Sound on keeps the focus on that checkbox');
+    await a.ev("document.getElementById('btnFind').focus()"); await sleep(100);
+    check(await a.ev("document.getElementById('sharePop').hidden"), 'round42: moving the focus out of the menu closes it');
+    await fresh(a, BASE); await desk(a, 1280, 900);
+    await openShare(a);
+    await a.ev("(function () { const p = document.getElementById('cartPick'); p.value = 'last_ember'; p.dispatchEvent(new Event('change')); })()"); await sleep(600);
+    check(await a.ev("document.getElementById('sharePop').hidden"), 'round42: switching the cart closes the menu');
     await fresh(a, BASE);
     // Share takes Copy's slot: every toolbar item sits on the row it sits on with Copy there, at every width
     const slotLayout = "(function () { const tb = document.getElementById('toolbar'), items = [], tops = []; Array.from(tb.querySelectorAll('.tb-btn, .tb-field, .tb-check, input[type=range]')).forEach((k) => { if (k.closest('.pop')) return; const b = k.getBoundingClientRect(); if (!(b.width > 0 && b.height > 0)) return; let row = tops.findIndex((t) => Math.abs(t - b.top) < 12); if (row < 0) { row = tops.length; tops.push(b.top); } items.push((k.id === 'btnShare' || k.id === 'btnCopy' ? 'slot' : k.id || k.className) + '@' + row); }); return items.join(' ') + ' h' + Math.round(tb.getBoundingClientRect().height); })()";
     const withCopy = "(function () { const st = document.createElement('style'); st.textContent = '.tb-share { display: none !important; } .toolbar > #btnCopy { display: inline-flex !important; }'; document.head.appendChild(st); const r = LAYOUT; st.remove(); return r; })()".replace('LAYOUT', slotLayout);
-    const archivo = await a.ev("document.fonts.check('600 13px Archivo')");
-    if (!archivo) console.log('skipped round4 toolbar rows: the Archivo web font is not loaded');
-    for (const h of archivo ? [800, 1000] : []) {
+    for (const h of [800, 1000]) {
       const moved = [];
       for (let w = 600; w <= 1600; w++) {
         await desk(a, w, h); await sleep(30);
