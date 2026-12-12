@@ -238,9 +238,14 @@ async function once() {
     };
     for (const [name, link] of Object.entries(links)) {
       const t0 = Date.now();
-      // a 70,000-character address stalls the DevTools connection of node 20: that link is set on an open page instead
-      if (name === 'huge') { await go(b, BASE); await ready(b); await b.ev('location.hash = ' + JSON.stringify(link)); await sleep(1500); }
-      else { await go(b, BASE + link); await ready(b); }
+      // a 70,000-character address or command stalls the DevTools connection of node 20 for good: that link is made inside the page and handed to its reader
+      if (name === 'huge') {
+        await go(b, BASE); await ready(b);
+        const r = await b.evj("(function () { const r = EP.CartShare.decodeHash('#share=1.p.5.00000000.' + 'A'.repeat(70000)); return { ok: r.ok, reason: r.reason }; })()");
+        check(!r.ok && /too long/.test(r.reason) && b.errs().length === 0, 'hostile: ' + name + ' is refused by the reader before it decodes (' + r.reason.slice(0, 70) + ')');
+        continue;
+      }
+      await go(b, BASE + link); await ready(b);
       if (name === 'too many lines') check(Date.now() - t0 < 6000, 'hostile: a link of 400,000 newlines is refused before the editor sees it (' + (Date.now() - t0) + ' ms)');
       const st = await b.evj("({ cart: EP.App.state.cartId, bar: document.getElementById('previewBar').hidden, status: document.getElementById('statusText').textContent, groups: document.querySelectorAll('#cartPick optgroup').length })");
       check(st.cart !== '#link' && st.bar && st.groups === 0 && st.status.length > 20 && b.errs().length === 0, 'hostile: ' + name + ' is refused with a message and the page still runs (' + st.status.slice(0, 70) + ')');
