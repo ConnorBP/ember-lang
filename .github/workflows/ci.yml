@@ -14,6 +14,9 @@
 #                  (tools/check_console_web.sh) and a dry run of the site staging
 #                  (tools/stage_console_site.sh); pages.yml and the Cloudflare Pages
 #                  build (tools/build_pages_site.sh) run the same two scripts.
+#   console-docs-insert-fuzz - every caret of every cart through Docs Insert
+#                  (console/tests/docs_insert_fuzz_test.cjs), the one gate of
+#                  check_console_web.sh that the job above leaves out for its time.
 #   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
 #                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
 #                  verified on a runner; see the job comment.
@@ -254,6 +257,8 @@ jobs:
         with:
           node-version: 20
       - name: Check the committed console modules
+        env:
+          CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ: "1"
         run: bash tools/check_console_web.sh .
       # The deploy workflows stage the site with the same script; a broken or root-absolute reference in
       # index.html fails here on the pull request instead of in the deploy after merge.
@@ -261,6 +266,21 @@ jobs:
         run: bash tools/stage_console_site.sh . "$RUNNER_TEMP/site"
       - name: Test the staging script
         run: bash tools/test_stage_console_site.sh
+
+  # ---- Ember Pocket: every caret of every cart through Docs Insert ----
+  # docs_insert_fuzz_test.cjs puts every caret position of the shipped carts and the fixtures through the Insert
+  # placement and judges each plan apart from the code. It is part of tools/check_console_web.sh (which pages.yml
+  # runs), skipped in the job above because it takes many minutes on a hosted runner.
+  console-docs-insert-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Fuzz Docs Insert
+        run: node console/tests/docs_insert_fuzz_test.cjs . web/console/ember_console.js
 
   # ---- Sanitizer (execution gates): ASAN + UBSAN on Apple Silicon ----
   # Every check here runs JIT code, which only works on the Win64 x86-64 and
