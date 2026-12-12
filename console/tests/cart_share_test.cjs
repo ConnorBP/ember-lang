@@ -192,6 +192,16 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.readImport('{"format":"ember-cart","v":1,"entry":"main.ember","files":{"x":"y"}}').kind, 'none', 'a broken project is refused, not run as source');
     eq(S.readImport('x'.repeat(S.MAX_IMPORT_BYTES + 1)).kind, 'none', 'too big');
     eq(S.readImport(S.SITE + '#share=1.p.2.00000000.AAAA').kind, 'none', 'a damaged link is refused');
+    const marked = (n) => Bundle.bundle({ entry: 'main.ember', files: { 'main.ember': 'import "' + n + '";\nfn a() {}\n', [n]: 'fn b() {}\n' } }).text;
+    eq(S.readImport(marked('a'.repeat(58) + '.ember')).kind, 'source', 'a 64 character name in a marked bundle');
+    const long = S.readImport(marked('a'.repeat(59) + '.ember'));
+    eq(long.kind, 'none', 'a 65 character name in a marked bundle is refused');
+    assert(/at most 64 characters/.test(long.reason), long.reason);
+    eq(S.readImport(S.SITE + '?cart=hello').shipped, 'hello', 'this site stock link');
+    eq(S.readImport('https://evil.example/?cart=hello').shipped, '', 'a foreign address vouches for nothing');
+    eq(S.readImport('HTTPS://EMBER.SEGFAULT.SITE/' + e.fragment).kind, 'link', 'an uppercase scheme and host');
+    eq(S.nameProblem({ files: { 'main.ember': '', ['a'.repeat(59) + '.ember']: '' } }).indexOf('rename it') > 0, true, 'a legacy long name is named');
+    eq(S.nameProblem({ files: { 'main.ember': '' } }), '', 'short names pass');
   });
   await test('hostile text stays fast and a link names no cart of this browser', async () => {
     const t0 = Date.now();
@@ -242,7 +252,7 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.readProject(mixed).project.tabs, ['util.ember', 'main.ember'], 'a long run of copies after the real tabs keeps each once');
     if (Date.now() - t1 > 200) throw new Error('copies of one tab finish in under 200 ms, took ' + (Date.now() - t1));
     eq(S.readImport(S.SITE + '?cart=hello').shipped, 'hello', 'the stock link of a shipped cart names its id');
-    eq(S.readImport('https://example.com/?x=1&cart=last_ember#top').shipped, 'last_ember', 'in any query position');
+    eq(S.readImport(S.SITE + '?x=1&cart=last_ember#top').shipped, 'last_ember', 'in any query position');
     eq(S.readImport('https://example.com/?cart=%E0%A4%A').shipped, '', 'a broken escape names nothing');
     eq(S.readImport('https://example.com/?cart=Not%20An%20Id').shipped, '', 'a bad id names nothing');
     eq(S.readImport('https://example.com/some/page').shipped, '', 'a plain address names nothing');

@@ -190,6 +190,7 @@
   var TOO_LONG = 'The cart is over ' + MAX_LINES + ' lines.';
 
   // One validator for a link payload, a project file and a pasted JSON. The result is a fresh object: nothing of the input is kept.
+  var BAD_NAME = 'A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).';
   function readProject(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return bad('This is not an Ember Pocket cart.');
     if (obj.format !== FORMAT || obj.v !== 1) return bad('This is not an Ember Pocket cart of a version this page reads.');
@@ -199,7 +200,7 @@
     var names = Object.keys(raw), files = {}, total = 0, lines = 0, i;
     if (names.length < 1 || names.length > MAX_FILES) return bad('A cart holds 1 to ' + MAX_FILES + ' files; this one holds ' + names.length + '.');
     for (i = 0; i < names.length; i++) {
-      if (!Bundle.shareableName(names[i])) return bad('A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).');
+      if (!Bundle.shareableName(names[i])) return bad(BAD_NAME);
       if (typeof raw[names[i]] !== 'string') return bad('A file of the cart is not text.');
       total += utf8(raw[names[i]]).length;
       if (total > MAX_SOURCE_BYTES) return bad('The cart is over ' + MAX_SOURCE_BYTES + ' bytes.');
@@ -222,6 +223,16 @@
 
   function payloadOf(project) {
     return { format: FORMAT, v: 1, title: cleanTitle(project.title), entry: ENTRY, files: project.files };
+  }
+  // '' when every file name could travel in a link, else which file to rename (names of stored carts may be older than the cap)
+  function nameProblem(project) {
+    var names = Object.keys(project.files), i, shown;
+    for (i = 0; i < names.length; i++) {
+      if (Bundle.shareableName(names[i])) continue;
+      shown = names[i].length > 40 ? names[i].slice(0, 40) + '...' : names[i];
+      return shown + ' is not a name a link can carry (lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters): rename it to share this cart.';
+    }
+    return '';
   }
   // the project file: the payload plus where it came from and which tabs were open
   function projectFileText(project, extra) {
@@ -294,9 +305,9 @@
   }
 
   // the id a stock link (shippedLink) names, or '' for any other address
-  function shippedIdOf(address) {
+  function shippedIdOf(address, base) {
     var q = address.indexOf('?');
-    if (q < 0) return '';
+    if (q < 0 || (address.slice(0, q) !== base && address.slice(0, q) !== SITE)) return '';
     var parts = address.slice(q + 1).split('#')[0].split('&'), id;
     for (var i = 0; i < parts.length; i++) {
       if (parts[i].slice(0, 5) !== 'cart=') continue;
@@ -306,12 +317,18 @@
     return '';
   }
 
+  function countLinesUpTo(text, limit) {
+    var n = 1, at = -1;
+    while (n <= limit && (at = text.indexOf('\n', at + 1)) >= 0) n++;
+    return n;
+  }
+
   // what may stand before '#share=' in pasted text: an address (the query's groups cannot overlap, so matching stays linear) or nothing
-  var LINK_HEAD_RE = /^(?:https?:\/\/[^\s#?]*)?(?:\?[^\s#]*)?$/;
+  var LINK_HEAD_RE = /^(?:https?:\/\/[^\s#?]*)?(?:\?[^\s#]*)?$/i;
 
   // ---- text that was imported: a project file, a share link, or ember source ----
   // { kind: 'project'|'source'|'link', project } or { kind:'none', reason }. The size is checked before anything is parsed.
-  function readImport(text) {
+  function readImport(text, base) {
     if (typeof text !== 'string') return { kind: 'none', reason: 'Nothing to read.' };
     if (text.length > MAX_IMPORT_BYTES) return { kind: 'none', reason: 'This is larger than a cart can be (' + MAX_IMPORT_BYTES + ' characters at most).' };
     var t = stripBom(text).trim(), r;
@@ -329,11 +346,13 @@
       r = decodeHash(t.slice(at));
       return r.ok ? { kind: 'link', project: r.project } : { kind: 'none', reason: r.reason };
     }
-    if (/^https?:\/\/\S+$/i.test(t)) return { kind: 'none', shipped: shippedIdOf(t), reason: 'That is a web address, not an Ember Pocket link: a share link ends in #share= and a long run of letters.' };
+    if (/^https?:\/\/\S+$/i.test(t)) return { kind: 'none', shipped: shippedIdOf(t, base || SITE), reason: 'That is a web address, not an Ember Pocket link: a share link ends in #share= and a long run of letters.' };
+    if (countLinesUpTo(text, MAX_LINES + MAX_FILES) > MAX_LINES + MAX_FILES) return { kind: 'none', reason: TOO_LONG };
     var s = Bundle.split(stripBom(text), ENTRY), names = Object.keys(s.files), total = 0, i;
     var lines = 0;
     for (i = 0; i < names.length; i++) { total += utf8(s.files[names[i]]).length; lines += lineCount(s.files[names[i]]); }
     if (total > MAX_SOURCE_BYTES || names.length > MAX_FILES) return { kind: 'none', reason: 'This is larger than a cart can be.' };
+    for (i = 0; i < names.length; i++) if (!Bundle.shareableName(names[i])) return { kind: 'none', reason: BAD_NAME };
     if (lines > MAX_LINES) return { kind: 'none', reason: TOO_LONG };
     return { kind: 'source', unlikely: !/\b(fn|struct|global|static_assert)\b/.test(text), project: { title: '', id: '', entry: ENTRY, files: s.files, tabs: [], active: ENTRY, bytes: total } };
   }
@@ -342,7 +361,7 @@
     SITE: SITE, FORMAT: FORMAT, MAX_FILES: MAX_FILES, MAX_SOURCE_BYTES: MAX_SOURCE_BYTES, MAX_JSON_BYTES: MAX_JSON_BYTES,
     READ_FRAGMENT_MAX: READ_FRAGMENT_MAX, MAX_LINES: MAX_LINES, LINK_MAX: LINK_MAX, FITS_ANYWHERE: FITS_ANYWHERE, MAX_IMPORT_BYTES: MAX_IMPORT_BYTES, ID_RE: ID_RE,
     inflateRaw: inflateRaw, b64urlEncode: b64urlEncode, b64urlDecode: b64urlDecode, fnv1a: fnv1a,
-    cleanTitle: cleanTitle, slug: slug, readProject: readProject, payloadOf: payloadOf, projectFileText: projectFileText,
+    cleanTitle: cleanTitle, slug: slug, readProject: readProject, payloadOf: payloadOf, projectFileText: projectFileText, nameProblem: nameProblem,
     encode: encode, decodeHash: decodeHash, tier: tier, shareBase: shareBase, shippedLink: shippedLink,
     embedUrl: embedUrl, embedSnippet: embedSnippet, escapeAttr: escapeAttr, readImport: readImport
   };
