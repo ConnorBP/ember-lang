@@ -366,7 +366,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 
 /* ---- file tabs and the file list (files_ui.js): above the editor, Files button at the right end ---- */
 .file-tabs { display: flex; align-items: flex-end; gap: 8px; }
-.ft-scroll { flex: 1 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.ft-scroll { position: relative; flex: 1 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
 .ft-tab { flex: none; display: inline-flex; align-items: center; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-bottom: 0; border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--text) 6%, var(--page)); }
 @media (hover: hover) { .ft-tab:hover { background: color-mix(in srgb, var(--text) 12%, var(--page)); } }
 .ft-tab.active { background: var(--ed-bg); border-color: var(--accent); }
@@ -1081,6 +1081,7 @@ html.embed .work-col .toolbar { flex-wrap: nowrap; gap: 6px; margin-bottom: 6px;
 html.embed .work-col .tb-btn, html.embed .work-col .tb-field select { min-height: 34px; min-width: 0; padding: 4px 10px; }
 html.embed .work-col .tb-field { flex: 0 1 auto; min-width: 0; }
 html.embed .work-col .tb-field select { max-width: 100%; }
+html.embed .work-col .tb-field { max-width: 130px; }
 html.embed-compact #btnFind, html.embed-compact #btnUndo, html.embed-compact #btnRedo, html.embed-compact #btnRevert { display: none; }
 html.embed .work-col .editor-wrap { flex: 1 1 0; height: auto; min-height: 0; }
 html.embed .work-col .statusbar { flex-wrap: nowrap; gap: 8px; margin: 6px 0 0; }
@@ -1124,7 +1125,10 @@ html.embed-shell .pill-select { left: calc(var(--u) * 33.5); top: calc(var(--u) 
 @media (max-width: 979px) { .toolbar > .tb-share { position: static; } }   /* with Revert and Screen, the menu anchors to the toolbar */
 .toolbar > #btnCopy, .toolbar > #btnCopyCart { display: none; }   /* Share takes Copy's slot: both copies are the first section of the Share menu */
 html.ph .share-copy { display: none; }   /* the phone sheet keeps its own Copy buttons */
-.toolbar #btnShare { padding-left: 10.19px; padding-right: 10.19px; }   /* as wide as the Copy it replaces, so the toolbar wraps where it did */
+.toolbar #btnShare { display: inline-grid; justify-items: center; align-items: center; }
+#btnShare > span { grid-area: 1 / 1; }
+#btnShare .share-size { visibility: hidden; }   /* a hidden Copy gives Share Copy's box in any font, so the toolbar wraps where it did */
+#btnShare .share-label { width: 0; display: flex; justify-content: center; white-space: nowrap; }
 .share-pop { width: min(380px, 92vw); max-height: 78vh; overflow: auto; overscroll-behavior: contain; }
 .share-pop.share-more::after { content: ''; display: block; position: sticky; bottom: -12px; height: 0; margin: 0 -12px; box-shadow: 0 0 16px 14px var(--page); pointer-events: none; }   /* a fade that adds no height */
 .share-sec { padding: 0 0 10px; margin: 0 0 10px; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
@@ -1163,7 +1167,8 @@ html.previewing .tb-revert, html.no-original .tb-revert { display: none; }
 html.previewing .ft-new, html.previewing .ft-act { display: none; }
 .ph-grp .tb-share { display: contents; }
 html.embed .tb-share, html.embed .preview-bar { display: none; }
-.ph-grp .share-pop { max-height: none; overflow: visible; }
+.ph-grp .share-pop { max-height: none; overflow: visible; order: 1; }
+.ph-grp .share-pop .tb-btn { flex: 1 1 auto; }
 html[data-ph-place=side] .preview-bar-more { grid-area: 4 / 1 / auto / span 2; }
 @media (hover: hover) {
   .tb-btn.share-primary:hover, .tb-btn.tb-danger:hover { background: color-mix(in srgb, var(--accent) 82%, var(--text)); border-color: var(--accent); color: var(--page); }
