@@ -669,25 +669,173 @@ their keepsakes held high to the `parade` tune; replayable from the title).
 **Goals** (one or two per house): SCORE (reach N points), SWEEP (scrub N soot layers), WAKE (wake N kindlings),
 GROW (fire N tricks), MELT (thaw N frost, wave 2), GATHER (pop N of one kind, wave 2).
 
-**House data** (const tables of 40 entries; read only when a house starts): `LV_MOVES`; `LV_GOALS` (goal kind 4 bits
-and target 8 bits, twice, plus kinds 3 bits); `LV_HOSTS` (6 friend bits); `LV_SOOT1`, `LV_SOOT2`, `LV_FROST`,
-`LV_HOLES` (32-bit masks of the left four columns, mirrored to the right, so every layout is symmetric and costs 4
-bytes per mask); `LV_SLEEP` (up to 6 sleeper cells, 8 bits each, cell + 1).
+**House data** (const `i64` tables, one entry per house, read only when a house starts; wave 1 built them with 10
+entries, wave 2 grows them to 30 and wave 4 to 40): `LV_MOVES`; `LV_GOAL_A` and `LV_GOAL_B` (goal kind x 100000 +
+target, 0 for none; kinds SCORE 1, SWEEP 2, WAKE 3, GROW 4, FRIEND 5, and in wave 2 MELT 6 and GATHER 7, whose target
+is treat x 1000 + count); `LV_LEFT2`, `LV_LEFT3`; `LV_HOSTS` (friend bits, Pip 1, Coalby 2, Curl 4); `LV_SOOT1` and
+`LV_SOOT2` (wave 1), `LV_FROST1` and `LV_FROST2` and `LV_HOLES` (wave 2): 32-bit masks of the left four columns, bit
+`y * 4 + x`, mirrored to the right, so every layout is symmetric (a cell in both masks of a pair has two layers);
+`LV_SLEEP` (up to 6 fixed cells, 8 bits each, cell + 1; in house 10 of a street the first is the sleeper, the rest
+kindlings). The treat kinds come from the street: `KINDS_EARLY` in streets 1-2, `KINDS_LATE` in 3-4. Consts are
+written as literal numbers: a const whose initializer names another const compiles to 0 on the committed modules.
 
 **Street 1 (wave 1; the bot tunes the numbers, 6.3):**
 
 | House | Moves | Goals | Teaches |
 |---|---|---|---|
-| 1 | 18 | SCORE 2,200 | swapping (the tutorial points at a move) |
-| 2 | 18 | SCORE 2,800 | Pip eats a match and grows |
-| 3 | 12 | SWEEP 5 of the 6 layers | soot |
-| 4 | 16 | GROW 1 and SCORE 2,600 | Pip's ZIGZAG |
-| 5 | 15 | WAKE 4 (all) and SCORE 2,500 | kindlings; the BELLOWS |
-| 6 | 14 | SWEEP 8 of the 10 layers | the POTBELLY |
-| 7 | 17 | SCORE 3,500 and WAKE 3 (all) | the SKY LANTERN |
-| 8 | 17 | SWEEP 10 of the 12 layers and GROW 1 | |
+| 1 | 18 | SCORE 2,200 | swapping and the updraft (tip T0, 3.8) |
+| 2 | 18 | SCORE 2,800 | Pip eats a match and grows (T1) |
+| 3 | 12 | SWEEP 5 of the 6 layers | soot (T2) |
+| 4 | 16 | GROW 1 and SCORE 2,600 | Pip's ZIGZAG (T3) |
+| 5 | 15 | WAKE 4 (all) and SCORE 2,500 | kindlings (T4) |
+| 6 | 14 | SWEEP 8 of the 10 layers | the BELLOWS (T5) |
+| 7 | 17 | SCORE 3,500 and WAKE 3 (all) | the POTBELLY (T6) |
+| 8 | 17 | SWEEP 10 of the 12 layers and GROW 1 | the SKY LANTERN (T7) |
 | 9 | 17 | WAKE 6 (all) and SCORE 3,500 | |
-| 10 | 17 | Sleepover: wake Coalby, grow him, fire BIG YAWN, and SCORE 4,800 | befriending |
+| 10 | 17 | Sleepover: wake Coalby, grow him, fire BIG YAWN, and SCORE 4,800 | befriending (T8) |
+
+**Streets 2 and 3 (wave 2; starting values, which the bot tunes by the procedure below).** Street 2, Kindling Wood:
+five kinds, hosts Pip and Coalby, Curl asleep at the Sleepover. Street 3, Chimney Tops: six kinds (TOASTIE joins),
+hosts Pip, Coalby and Curl, Puff asleep at the Sleepover. A first play seats the house's `LV_HOSTS`; a replay adds
+befriended friends to them in friend order up to three hosts (wave 1 adds every befriended friend, which street 3
+would push past the three portraits of 3.4).
+
+| House | Moves | Goals | Hosts | Board | Note |
+|---|---|---|---|---|---|
+| 11 | 16 | MELT 6 | Pip + Coalby | frost 6 layers | frost (tip T9); tutorial: wins 95%+ |
+| 12 | 18 | SWEEP 8 and MELT 4 | Pip + Coalby | soot 8 layers, frost 4 layers | soot and frost together |
+| 13 | 16 | SCORE 2,800 | Pip + Coalby | 12 gaps | gaps (tip T10); tutorial: wins 95%+ |
+| 14 | 18 | SCORE 4,000 | Pip + Coalby | open | combos (tip T11); tutorial: wins 95%+ |
+| 15 | 18 | WAKE 4 and MELT 6 | Pip + Coalby | frost 6 layers, 4 kindlings | kindlings behind frost |
+| 16 | 19 | GROW 2 and SWEEP 12 | Pip + Coalby | soot 16 layers | two hosts' tricks; double soot |
+| 17 | 20 | MELT 4 and WAKE 3 | Pip + Coalby | frost 4 layers, 8 gaps, 3 kindlings | gaps, frost and kindlings |
+| 18 | 20 | SCORE 4,000 | Pip + Coalby | 16 gaps | a heart of 48 cells; breather |
+| 19 | 21 | SWEEP 12 and MELT 4 | Pip + Coalby | soot 14 layers, frost 4 layers | the street's hardest board |
+| 20 | 22 | FRIEND (befriend the sleeper) and MELT 4 | Pip + Coalby | frost 4 layers, sleeper at (3, 4) | Sleepover: Curl; wins 85%+ |
+
+| House | Moves | Goals | Hosts | Board | Note |
+|---|---|---|---|---|---|
+| 21 | 18 | SCORE 3,000 | Pip + Coalby + Curl | open | TOASTIE, six kinds (tip T12); tutorial: wins 95%+ |
+| 22 | 18 | MELT 8 | Pip + Coalby + Curl | frost 8 layers | thick frost (tip T13); tutorial: wins 95%+ |
+| 23 | 19 | SWEEP 8 | Pip + Coalby + Curl | soot 8 layers, 8 gaps | a chimney-shaped board |
+| 24 | 18 | GATHER 20 GLASSBEAD | Pip + Coalby + Curl | open | GATHER (tip T14); tutorial: wins 95%+ |
+| 25 | 21 | WAKE 4 and MELT 8 | Pip + Coalby + Curl | frost 8 layers, 4 kindlings | kindlings in thick frost |
+| 26 | 21 | GATHER 24 TWIG and SWEEP 10 | Pip + Coalby + Curl | soot 14 layers | GATHER Curl's treat |
+| 27 | 20 | GROW 3 and SCORE 3,500 | Pip + Coalby + Curl | 10 gaps | three hosts' tricks; a notch; breather |
+| 28 | 22 | MELT 8 and WAKE 3 | Pip + Coalby + Curl | frost 8 layers, 4 gaps, 3 kindlings | all the blockers |
+| 29 | 23 | SWEEP 14 and GATHER 24 SPARK | Pip + Coalby + Curl | soot 18 layers | double soot, GATHER |
+| 30 | 24 | FRIEND (befriend the sleeper) and MELT 10 | Pip + Curl | frost 12 layers, sleeper at (3, 4) | Sleepover: Puff; wins 80%+ |
+
+Each new blocker or goal comes in a tutorial house with a light goal (wins 95%+), then returns in harder company,
+with a breather (houses 18 and 27) before each street's last stretch: a sawtooth, not a ramp.
+
+Layouts (verified: every mask mirrors the left four columns, no soot, frost, kindling or sleeper sits on a gap, each
+goal's target is at most what the board holds, and a Sleepover's first `LV_SLEEP` byte is its sleeper). Legend:
+`.` a plain cell, `s` soot, `S` soot x2, `f` frost, `F` thick frost, `#` a gap (hole), `k` a kindling, `z` the
+sleeper. Houses 14, 21 and 24 are open boards.
+
+```
+H11        H12        H13        H14        H15     
+........   ........   ##....##   ........   ........
+........   .s....s.   #......#   ........   ........
+........   ..s..s..   ........   ........   ..f..f..
+.ff..ff.   ...ff...   ........   ........   .fk..kf.
+...ff...   ...ff...   ........   ........   ..f..f..
+........   ..s..s..   ........   ........   ........
+........   .s....s.   #......#   ........   ...kk...
+........   ........   ##....##   ........   ........
+
+H16        H17        H18        H19        H20     
+........   ........   #..##..#   ........   ........
+.S....S.   ...k....   ........   .S....S.   ........
+........   f......f   ........   ..s..s..   ........
+..ssss..   ##....##   ........   .f.ff.f.   ..f..f..
+..ssss..   ##....##   ........   s......s   ...z....
+........   f......f   #......#   ..s..s..   ..f..f..
+.S....S.   ...kk...   ##....##   .S....S.   ........
+........   ........   ###..###   ........   ........
+
+H21        H22        H23        H24        H25     
+........   ........   ##....##   ........   ........
+........   ........   ##....##   ........   ........
+........   ........   ........   ........   ..F..F..
+........   ..F..F..   .s....s.   ........   ..k..k..
+........   ..F..F..   ..ssss..   ........   ........
+........   ........   .s....s.   ........   .F.kk.F.
+........   ........   ........   ........   ........
+........   ........   ........   ........   ........
+
+H26        H27        H28        H29        H30     
+........   ...##...   #..k...#   .S....S.   ........
+.s....s.   ...##...   #......#   ........   ........
+.s....s.   ........   .f....f.   ..s..s..   .f....f.
+..S..S..   ........   ..F..F..   s.S..S.s   ..F..F..
+........   ........   ........   ..s..s..   ...z....
+..S..S..   ........   ...kk...   ........   ..F..F..
+.s....s.   #......#   .f....f.   .S....S.   .f....f.
+........   ##....##   ........   ........   ........
+```
+
+The same houses as `LV_` entries 10..29 (entries 0..9 stay as wave 1 shipped them; wave 1's tables are `i64[10]`, so
+`warmlings_test.cjs`'s `table()` reads `i64\[\d+\]`):
+
+```
+const LV_MOVES: i64[30] = [..., 16, 18, 16, 18, 18, 19, 20, 20, 21, 22, 18, 18, 19, 18, 21, 21, 20, 22, 23, 24];
+const LV_GOAL_A: i64[30] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600004, 104000, 200012, 500001, 103000, 600008, 200008, 705020, 300004, 703024, 400003, 600008, 200014, 500001];
+const LV_GOAL_B: i64[30] = [..., 0, 600004, 0, 0, 600006, 200012, 300003, 0, 600004, 600004, 0, 0, 0, 0, 600008, 200010, 103500, 300003, 701024, 600010];
+const LV_HOSTS: i64[30] = [..., 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5];
+const LV_SOOT1: i64[30] = [..., 0, 37749792, 0, 0, 0, 34390048, 0, 0, 37815328, 0, 0, 0, 2891776, 0, 0, 37765664, 0, 0, 33838082, 0];
+const LV_SOOT2: i64[30] = [..., 0, 0, 0, 0, 0, 33554464, 0, 0, 33554464, 0, 0, 0, 0, 0, 0, 4210688, 0, 0, 33570818, 0];
+const LV_FROST1: i64[30] = [..., 548864, 557056, 0, 0, 271360, 0, 1048832, 0, 40960, 4210688, 0, 278528, 0, 0, 2098176, 0, 0, 33571328, 0, 37765632];
+const LV_FROST2: i64[30] = [..., 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 278528, 0, 0, 2098176, 0, 0, 16384, 0, 4210688];
+const LV_HOLES: i64[30] = [..., 0, 0, 822083603, 0, 0, 0, 208896, 1930428425, 0, 0, 0, 0, 51, 0, 0, 0, 822083720, 17, 0, 0];
+const LV_SLEEP: i64[30] = [..., 0, 0, 0, 0, 892608027, 0, 3486732, 0, 0, 36, 0, 0, 0, 0, 757866011, 0, 0, 2960388, 0, 36];
+```
+
+`LV_LEFT2` and `LV_LEFT3` start at the house's moves x 0.38 and x 0.55, rounded, and are then set from the tuning
+run (6.3: the goal player's moves left among wins, about its p50 and p85).
+
+**Points a move, for the SCORE goals** (measured: the wave-1 cart patched to 5 or 6 kinds and the hosts named, 24
+moves on house 1's open board with a goal it cannot reach, the goal player, 16 seeds; score after N moves, p25 / p50):
+
+| Board | 6 moves | 9 | 12 | 15 | 18 | 21 |
+|---|---|---|---|---|---|---|
+| 5 kinds, Pip | 1,380 / 1,770 | 2,400 / 2,790 | 2,830 / 3,450 | 3,990 / 4,670 | 4,430 / 5,750 | 5,120 / 6,980 |
+| 5 kinds, Pip + Coalby | 1,440 / 1,840 | 2,540 / 3,500 | 3,600 / 5,570 | 4,710 / 6,640 | 5,410 / 11,420 | 6,490 / 13,540 |
+| 6 kinds, Pip | 720 / 1,100 | 1,160 / 1,790 | 1,670 / 2,290 | 2,680 / 2,890 | 3,100 / 3,670 | 3,640 / 4,680 |
+| 6 kinds, Pip + Coalby | 1,210 / 1,500 | 1,690 / 2,290 | 2,220 / 3,090 | 3,230 / 3,660 | 3,900 / 4,940 | 4,340 / 5,230 |
+
+A sixth kind cuts the points of a move by about a third (fewer lucky cascades), so the street 3 SCORE goals sit
+lower than street 2's for the same moves, and a house with gaps scores roughly in proportion to its cells. Each
+SCORE target starts below the p25 of its board at its moves; GATHER has no wave-1 counter to measure and starts at
+about one popped treat of its kind per move.
+
+**Targets** (`--tune 80`, the policies of 6.3; Glints and the stall check as in street 1):
+
+| Street | Goal player wins | Moves used, won houses (goal player) | Greedy wins | Random wins |
+|---|---|---|---|---|
+| 2 | 88%+ every house (tutorial houses 95%+, the Sleepover 85%+) | rising from about 55% to about 65% | about 70% falling to about 45% | about 40% falling to about 15% |
+| 3 | 85%+ every house (tutorial houses 95%+, the Sleepover 80%+) | rising from about 58% to about 70% | about 60% falling to about 35% | about 30% falling to about 10% |
+
+The win floor binds; the moves-used share is reported and nudged, since a share much above 65% costs wins (street
+1's note in section 11).
+
+**Tuning procedure (wave 2; one pass is one `--tune 80 --houses 11,...,30` run on the built cart):**
+
+1. Build with the starting values. Run `--tune 20` first to catch a house that is far off, then `--tune 80`.
+2. For each house below its win floor: add one move, or lower a target by about 10% (SCORE, GATHER) or by one
+   (SWEEP, MELT, WAKE); above the floor with a moves-used share well under the street's curve: take one move away.
+   Moves first, targets second; never change a layout to tune (layouts are the house's identity).
+3. Re-run until every house meets its floor and the shares rise across the street, a breather sitting about 5 points
+   below its neighbours.
+4. Set `LV_LEFT2` and `LV_LEFT3` from the final run's moves left (p50, p85) and re-run once with `--policies
+   goal,greedy,stall` to check that the goal player's 2+ Glint share is at least the greedy and stall players' in
+   every house.
+5. The first plays: `--tune 80 --first-play` (6.3) plays each tip house from its scripted board, the bot following
+   the tip's pointer while a tip shows; the floor there is 95%.
+6. `--campaign 8 --houses 11-30` (one save from house 11 with houses 1 to 10 cleared): Parcels opened near 1 a
+   house, Curl and Puff befriended on every seed.
+7. Record the table in section 11.
 
 ---
 
