@@ -56,9 +56,9 @@ The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `
 - **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
   Import file or Paste (a link, a project file or source; a copy or Replace when the name is taken), Rename and Delete (the last deleted cart
   can be put back from the Log or the status line). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
-- Share adds a button to the toolbar: at widths of about 660 to 710 and 1190 to 1240 (at 900 high) the toolbar takes one more row (plan 4.B.17).
+- Share adds a button to the toolbar. The toolbar takes one more row at 660 to 710 px wide, in a band near 1060 to 1240 px wide below 950 px of window height, and from 950 px high at every width from about 1240 up (plan 4.B.17). The cart picker is at most 14em wide; a cart's name is unique among your carts and the shipped ones.
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
-  and `tools/page_check/share_check.mjs`. The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy cart is the text route there.
+  and `tools/page_check/share_check.mjs` (node 22 or later; it skips itself on older node). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy cart is the text route there.
 
 ## Carts and saves
 

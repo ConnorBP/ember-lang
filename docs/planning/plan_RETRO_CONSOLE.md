@@ -2032,15 +2032,30 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 - **Checks.** `cart_share_test.cjs`, `my_carts_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/share_check.mjs` (the real page, both
   modules, a second empty profile for the links: read-only preview with storage compared byte for byte, Save as, conflicts, no `CompressionStream`,
   too big, a cut link, hostile links, injection through a title and code, `hashchange`, embed, downloads and imports back, the hung marker, `?cart=`,
-  My carts, the phone sheets, review round 1: dialogs from the More sheet, hover contrast, put back after two deletes, Replace and the saves, Clear in a preview, a link
+  My carts, the phone sheets, review rounds 1 and 2 (conflicts after Rename, the menu at 980 x 800, a long title, a web address, the phone chip and notice): dialogs from the More sheet, hover contrast, put back after two deletes, Replace and the saves, Clear in a preview, a link
   of newlines, Back and Forward). Not run: Safari in the iOS Simulator, and the claude.ai artifact (downloads, file input, clipboard, `navigator.share`).
-- **Toolbar bands (open).** Share is a new toolbar button. Compared with 8ee0d9d over a width sweep at 900 high, the toolbar wraps onto one more row, and
-  the editor moves down 52 px, at widths 660 to 710 and 1190 to 1240 (the bands move with the height); at every other width only the buttons after
-  Share shift right. Options: keep it, or let Share take Copy's slot with Copy code and Copy cart as the first rows of the Share menu, which keeps
-  the toolbar as it was. Not decided; share_check sweeps 600 to 1920 at 900 high and fails on any difference outside those bands.
+- **Toolbar rows (open).** Share is a new toolbar button, and the toolbar wraps onto one more row, moving the editor down 52 px, in these places (measured
+  against 8ee0d9d, widths 600 to 2560): at 660 to 710 at every height; and, below 950 px of window height, in a band that moves with the height (about 1060
+  to 1110 at 700 high, 1190 to 1240 at 900 high); from 950 px high upward at every width from about 1240 up, so a maximised desktop window shows the extra
+  row with Sprite alone on it. Options: keep it, or let Share take Copy's slot with Copy code and Copy cart as the first rows of the Share menu, which keeps
+  the toolbar as it was at every height. Not decided; share_check sweeps 820, 900 and 1080 high against the Share-less toolbar of the same build and fails
+  on a difference outside these places.
+- **Picker width.** `#cartPick` is capped at 14em with an ellipsis, so one long My cart title does not widen the toolbar; the shared preview no longer adds
+  " (preview)" to its option (the banner says it). Rendered widths 130 to 180 px; this touches the same toolbar rows as the item above.
+- **Titles.** One helper compares lower-cased titles across shipped and My carts. Save as and Import ask Replace or copy when a My cart already has that
+  title (whatever id it was first given); a copy, a new cart and Rename never make two carts of one title (" 2", " 3"), and Rename says so on the status line.
+- **Review round 2, smaller.** The More sheet title follows Rename, Delete and Put back; on a phone Delete opens a dialog with Put back, and a shared preview
+  shows a "Shared: X - Save" chip over the Play view. The Share menu lists This browser second, loses its 640 px cap and fades at the bottom when it scrolls.
+  A bare web address is refused as an import, and text with no fn, struct or global asks first. A link's tab list keeps each file once, file names are at most
+  64 characters, and a cart whose JSON passes the cap gets no link (the file works). The New sprite form and the Music Insert name the file when the
+  sprites or the tune of that name are in another file (the form does not yet apply its edit to another file). A used Restore line in the Log ends with "(restored)".
+  Left as they were: the status line after Restore the project, and a link closed in the same tab (it asks for a reload).
+- **Node floor.** share_check needs node 22 or later and says SKIPPED on older node. On node 20 the DevTools link of the second browser stops answering
+  at a hostile link (2,198 characters; a 209,665-character command went through first), and page_check and phone_check stall the same way on 8ee0d9d, so the
+  stall is not from this branch and its cause is not isolated. The earlier notes blaming a 70,000-character command were wrong. `cdp.mjs` now waits
+  `CDP_ANSWER_MS` (default 300 s) and names the method and the 1-minute load when a call gets no answer. To accept: a node 22 floor for the page checks.
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
   8ee0d9d so the Docs rewrite merges; delete it after that lands.
-- **Known gap.** On a phone the Play tab shows no preview marker; the Code sheet and the More sheet do.
 
 ### 4.C Group C: game, starter cart, docs
 
