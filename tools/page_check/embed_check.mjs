@@ -85,7 +85,7 @@ const framePoint = (selector, fx, fy, scale) => evj(`(function () { const r = do
 async function pressButtons(name, o) {
   const scale = o.scale || 1;
   const wants = [['#btnA', 0.5, 0.5, 1 << 4, 'A'], ['#btnB', 0.5, 0.5, 1 << 5, 'B'], ['#btnStart', 0.5, 0.5, 1 << 6, 'START'], ['#btnSelect', 0.5, 0.5, 1 << 7, 'SELECT'],
-    ['#dpad', 0.9, 0.5, 1 << 1, 'd-pad right'], ['#dpad', 0.1, 0.5, 1 << 0, 'd-pad left'], ['#dpad', 0.5, 0.1, 1 << 2, 'd-pad up'], ['#dpad', 0.5, 0.9, 1 << 3, 'd-pad down'], ['#dpad', 0.6, 0.95, 1 << 3, 'd-pad down at its tip, beside SELECT']];
+    ['#dpad', 0.9, 0.5, 1 << 1, 'd-pad right'], ['#dpad', 0.1, 0.5, 1 << 0, 'd-pad left'], ['#dpad', 0.5, 0.1, 1 << 2, 'd-pad up'], ['#dpad', 0.5, 0.9, 1 << 3, 'd-pad down'], ['#dpad', 0.6, 0.95, 1 << 3, 'd-pad down at its tip, beside SELECT'], ['#dpad', 0.85, 0.85, (1 << 3) | (1 << 1), 'd-pad down-right corner, beside SELECT']];
   for (const [sel, fx, fy, bit, label] of wants) {
     const at = await framePoint(sel, fx, fy, scale);
     await g.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
@@ -93,7 +93,7 @@ async function pressButtons(name, o) {
     const down = await buttonsNow();
     await g.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
     await sleep(60);
-    check(down === bit && (await buttonsNow()) === 0, name + ': a mouse press on ' + label + ' holds input bit ' + Math.log2(bit) + ' and lets go (held ' + down + ')');
+    check(down === bit && (await buttonsNow()) === 0, name + ': a mouse press on ' + label + ' holds input mask ' + bit + ' and lets go (held ' + down + ')');
   }
   const at = await framePoint('#btnA', 0.5, 0.5, scale);
   await g.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
