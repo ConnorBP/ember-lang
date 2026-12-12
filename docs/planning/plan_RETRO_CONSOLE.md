@@ -1897,9 +1897,10 @@ is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the norm
   still accepted. The existing audio wake starts it on the first click, tap or key inside the frame, also in a cross-origin sandboxed iframe.
   In the bare game view the Sound button sits over the screen, hidden until hover (always shown on touch screens) and not at all in a frame
   under 360 by 240.
-- **Whole handheld (`shell=1`, also full, true, yes, on):** `html.embed-shell` keeps the shell body, stripe, brand, controls and grille, and
-  drops the "?" keys button and its card (the card does not fit a frame). `EP.Embed.plan(view, w, h, dpr, shell)` sizes the handheld from the
-  screen: the most whole device pixels per cell such that the handheld (screen box / 0.792 wide, 1.585 times that tall, 12 px margins) fits;
+- **Whole handheld (`shell=1`, also full, true, yes, on):** `html.embed-shell` keeps the shell body, stripe, controls and grille, and
+  drops the "?" keys button and its card (the card does not fit a frame) and the brand block: the Ember Pocket wordmark moves into the
+  bezel stripe, and the controls block is shorter (Sound and Full page above the d-pad, START and SELECT between the d-pad and A and B). `EP.Embed.plan(view, w, h, dpr, shell)` sizes the handheld from the
+  screen: the most whole device pixels per cell such that the handheld (screen box / 0.792 wide, 1.33 times that tall, 12 px margins: the 2x step needs a 564 px frame, the 1x handheld 296) fits;
   game view centres it on the page's own background, code view puts it beside (wide) or above (tall) the editor. Frames too small for a
   screen of 160 px, or a code view with no room for handheld and editor, fall back to the bare plan, so a card that asks for `shell=1` still
   gets its screen. Sound and the open link sit in a row above the d-pad (the link reads "Full page"), or in the toolbar and status bar in the
@@ -1908,7 +1909,7 @@ is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the norm
   tabindex="-1"` at 1280x720 scaled to a 320x180 card and at 320x180 and 400x225 unscaled, and with `allow="clipboard-write; fullscreen"` at
   project sizes, including short, narrow and fractional-ratio frames. It seeds localStorage first and asserts it is unchanged afterwards, also
   after typing in the editor, and that the keys still reach the console after a click on Sound. Its shell frames check the handheld's size,
-  place and parts, the buttons holding the console's input bits with a mouse and a touch, and the pills clear of the buttons; its sound
+  place and parts, the buttons holding the console's input bits with a mouse and a touch, and no two hit areas overlapping, the START and SELECT labels clear of the shell's edge; its sound
   section frames the page from a second origin in a browser that lets sound start only after a click and reads sound on after the first
   click, off with `muted=1`, and no storage written.
 - Later, not built: embedding code directly (base64) and a share menu; embedding by market game id once a market backend exists.
