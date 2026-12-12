@@ -137,7 +137,7 @@ if (!isMainThread) {
       }
     });
     console.log('wall ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s, load ' + require('os').loadavg()[0].toFixed(1));
-    console.log(failures ? 'docs_insert_fuzz_test: FAIL' : 'docs_insert_fuzz_test: PASS');
+    console.log(failures ? 'docs_insert_fuzz_test: FAIL' : only ? 'docs_insert_fuzz_test: narrowed run, not the gate' : 'docs_insert_fuzz_test: PASS');
     process.exit(failures ? 1 : 0);
   });
 }
