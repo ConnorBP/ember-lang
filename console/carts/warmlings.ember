@@ -81,6 +81,7 @@ const WARM_MANTEL_FULL: i64 = 8;
 const TIP_LOOK: i64 = 24;
 const TIP_AFTER: i64 = 600;
 const TIP_PATIENCE: i64 = 4;
+const EVENTS_NOT_MADE: i64 = 262031;   // every event bit but 4 to 6, a bellows, a potbelly or a sky lantern made
 const COMBO_CALL: i64 = 100;
 
 // ---- cells and pieces ----
@@ -186,7 +187,7 @@ const LV_SLEEP: i64[30] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098,
 // TIP_ROWS holds the treat kind of each cell, 3 bits each, 16 cells to a word
 const TIP_HOUSE: i64[15] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23];
 const TIP_MOVE: i64[15] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819];
-const TIP_SEED: i64[15] = [1001, 1101, 1201, 1314, 1401, 1501, 1601, 1701, 1803, 1901, 2001, 2101, 2209, 2301, 2401];
+const TIP_SEED: i64[15] = [1001, 1101, 1201, 1314, 1401, 1501, 1659, 1701, 1820, 1901, 2001, 2101, 2209, 2301, 2401];
 const TIP_PIECES: i64[15] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573];
 const TIP_ROWS: i64[60] = [
     151548112516205, 59129388374091, 90324597517002, 182608358363757,
@@ -822,6 +823,7 @@ fn swap_cells(a: i64, b: i64) { let t: u8 = bd[a]; bd[a] = bd[b]; bd[b] = t; }
 fn soot_at(c: i64) -> i64 { return (soot_layers[c] as i64) & 3; }
 fn warm_at(c: i64) -> bool { return ((soot_layers[c] as i64) & WARM_BIT) != 0; }
 fn friend_bit(f: i64) -> i64 { return 1 << (f - 1); }
+fn street_friend(h: i64) -> i64 { return 2 + h / 10; }
 
 fn brnd(n: i64) -> i64 {
     g_rng = (g_rng * 1103515245 + 12345) & 2147483647;
@@ -929,16 +931,15 @@ fn swap_matches(a: i64, b: i64) -> bool {
     return ok;
 }
 
-// the first legal swap as a * 64 + b, or -1 when the board has none
-// the first move whose swap matches; with a tip's focus, the first whose matches show that event
-fn find_move(want: i64, only_warm: bool) -> i64 {
+// the first legal swap as a * 64 + b whose swap matches, or -1 when the board has none; with a tip's event, the first whose matches show it
+fn find_move(want: i64) -> i64 {
     for (let mut c: i64 = 0; c < NC; c += 1) {
         if (!movable(c)) { continue; }
         for (let mut d: i64 = 1; d <= N; d += N - 1) {
             if ((d == 1 && c % N == N - 1) || c + d >= NC || !movable(c + d) || !swap_matches(c, c + d)) { continue; }
             if (want < 0) { return c * 64 + c + d; }
             swap_cells(c, c + d);
-            let hit: bool = find_matches() > 0 && focus_hit(want, only_warm);
+            let hit: bool = find_matches() > 0 && focus_hit(want);
             swap_cells(c, c + d);
             if (hit) { return c * 64 + c + d; }
         }
@@ -1129,7 +1130,7 @@ fn trick(c: i64) {
     give_hp(f, HP_TRICK);
     g_score += PTS_TRICK;
     g_shake = 8;
-    if (f == 2 + g_house / 10) { g_befriended = true; }
+    if (f == street_friend(g_house)) { g_befriended = true; }
     g_chatter = f;
     g_chatter_t = 90;
     ev(3, c);
@@ -1164,10 +1165,10 @@ fn feed_friends() {
 // ------------------------------------------------------------ popping
 fn warm_fixed(c: i64) {
     let sleeper: i64 = spc_of(c) == SUB_SLEEPER ? 2 : 0;
-    if ((((soot_layers[c] as i64)) & WARM_BIT) == 0) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; ev(11 + sleeper, c); return; }
-    soot_layers[c] = ((soot_layers[c] as i64) & (255 - WARM_BIT)) as u8;
+    if (!warm_at(c)) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; ev(11 + sleeper, c); return; }
+    soot_layers[c] = ((soot_layers[c] as i64) - WARM_BIT) as u8;
     g_score += PTS_WAKE;
-    if (sleeper != 0) { bd[c] = piece(2 + g_house / 10, 0, 1); g_hosts |= friend_bit(2 + g_house / 10); }
+    if (sleeper != 0) { bd[c] = piece(street_friend(g_house), 0, 1); g_hosts |= friend_bit(street_friend(g_house)); }
     else { bd[c] = 0; g_woken += 1; }
     ev(12 + sleeper, c);
     spark_burst(c, GLOW);
@@ -1317,7 +1318,7 @@ fn refill_plain() {
 // one try per tick, so a dead board never costs more than one scan in a tick
 fn stir_step() {
     if (g_t <= STIR_TRIES) { stir_once(); } else { refill_plain(); }
-    if (find_matches() == 0 && find_move(-1, false) >= 0) { end_stir(); }
+    if (find_matches() == 0 && find_move(-1) >= 0) { end_stir(); }
 }
 
 fn lift_all() {
@@ -1362,7 +1363,7 @@ fn hosts_for(h: i64) -> i64 {
     let sleepover: bool = h % 10 == 9;
     let mut n: i64 = friends_in(hosts);
     for (let mut f: i64 = 1; f <= 6; f += 1) {
-        if (n < (sleepover ? 2 : 3) && (g_friends & friend_bit(f)) != 0 && (hosts & friend_bit(f)) == 0 && !(sleepover && f == 2 + h / 10)) { hosts |= friend_bit(f); n += 1; }
+        if (n < (sleepover ? 2 : 3) && (g_friends & friend_bit(f)) != 0 && (hosts & friend_bit(f)) == 0 && !(sleepover && f == street_friend(h))) { hosts |= friend_bit(f); n += 1; }
     }
     return hosts;
 }
@@ -1418,7 +1419,7 @@ fn start_house(h: i64) {
         fill_board();
         seat_friends();
         let mut tries: i64 = 0;
-        while (find_move(-1, false) < 0 && tries < 20) { fill_board(); seat_friends(); tries += 1; }
+        while (find_move(-1) < 0 && tries < 20) { fill_board(); seat_friends(); tries += 1; }
     }
     g_force_tip = -1;
     lift_all();
@@ -1456,6 +1457,23 @@ fn check_end() -> bool {
     return true;
 }
 
+// whether the scripted move of the running tip still makes what the tip's first step waits for
+fn scripted_move_ok() -> bool {
+    let a: i64 = TIP_MOVE[g_tip] / 64;
+    let b: i64 = TIP_MOVE[g_tip] % 64;
+    let want: i64 = tip_event(g_tip, 0);
+    let both: bool = spc_of(a) != 0 && spc_of(b) != 0;
+    swap_cells(a, b);
+    find_matches();
+    ns_n = 0;
+    for (let mut r: i64 = 0; r < run_n; r += 1) { plan_special(r); }
+    swap_cells(a, b);
+    let made: i64 = g_ev;
+    g_ev = 0;
+    if (want == 16) { return both; }
+    return run_n > 0 && (((made | EVENTS_NOT_MADE) >> want) & 1) != 0;
+}
+
 fn on_settled() {
     if (tip_events()) { set_phase(P_LOOK); return; }
     if (find_matches() > 0) { g_chain += 1; start_pop(); return; }
@@ -1473,11 +1491,11 @@ fn on_settled() {
         return;
     }
     dead_board_hook();
-    g_hint = find_move(-1, false);
+    g_hint = find_move(-1);
     if (g_tip >= 0) {
         if (g_tip_wait >= TIP_PATIENCE) { tip_end(0, false); }
         else if (g_tip_step > 0) { g_ptr = tip_pointer(); }
-        else if (swap_matches(TIP_MOVE[g_tip] / 64, TIP_MOVE[g_tip] % 64)) { g_ptr = TIP_MOVE[g_tip]; }
+        else if (scripted_move_ok()) { g_ptr = TIP_MOVE[g_tip]; }
         else { tip_end(0, false); }
     }
     if (g_ptr >= 0) { g_hint = g_ptr; }
@@ -1526,7 +1544,6 @@ fn start_combo() {
         blast_kind(kind_of(g_sa));
         blast_kind(kind_of(g_sb));
         feed_near(0, N);
-        warm_sleepers();
     }
     g_call = 50;
     g_call_n = COMBO_CALL + id;
@@ -1757,23 +1774,20 @@ fn tip_advance() {
 }
 
 // whether the runs found by the last find_matches() touch what the step waits for
-fn focus_hit(want: i64, only_warm: bool) -> bool {
+fn focus_hit(want: i64) -> bool {
     let friend: i64 = g_tip == 8 ? 2 : 1;
     for (let mut c: i64 = 0; c < NC; c += 1) {
         if (want == 3 || want == 2) {
             if (size_of(c) != 0 && kind_of(c) == friend && touches_run(c)) { return true; }
         } else if (want == 12 || want == 14) {
-            if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && (!only_warm || warm_at(c)) && touches_run(c)) { return true; }
+            if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && warm_at(c) && touches_run(c)) { return true; }
         } else if (spc_of(c) == want - 6 && kind_of(c) != NON_TREAT && ((mark[c] as i64) & M_RUN) != 0) { return true; }
     }
     return false;
 }
 
 fn tip_pointer() -> i64 {
-    let want: i64 = tip_event(g_tip, g_tip_step);
-    let mut only_warm: bool = false;
-    for (let mut c: i64 = 0; c < NC; c += 1) { if (fixed(c) && warm_at(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING)) { only_warm = true; } }
-    return find_move(want, only_warm);
+    return find_move(tip_event(g_tip, g_tip_step));
 }
 
 fn look_cursor() {
@@ -1803,7 +1817,12 @@ fn draw_look() {
     let mut x1: i64 = x;
     let mut y0: i64 = y;
     let mut y1: i64 = y;
-    if (g_look_ev == 7) { y0 = 0; }
+    if (g_look_ev == 1) {
+        let last: i64 = g_look_c + ((run_l[0] as i64) - 1) * (run_d[0] as i64);
+        x1 = last % N;
+        y1 = last / N;
+    }
+    else if (g_look_ev == 7) { y0 = 0; }
     else if (g_look_ev == 8) { x0 = max_i64(x - 1, 0); x1 = min_i64(x + 1, N - 1); y0 = max_i64(y - 1, 0); y1 = min_i64(y + 1, N - 1); }
     else if (g_look_ev == 9) { x0 = 0; x1 = N - 1; y1 = N - 1; }
     color(AMBER);
@@ -1868,41 +1887,41 @@ fn draw_book() {
 
 fn tip_text(id: i64) {
     switch (id) {
-        case 0: text("A LIFTS THE BLINKING TREAT. PUSH\nIT LEFT TO LINE UP THREE ALIKE."); return;
+        case 0: text("PRESS A TO LIFT THE BLINKING TREAT.\nTHEN PUSH IT LEFT: THREE ALIKE POP."); return;
         case 1: text("POP! THE REST FLOAT UP IN THE HEAT\nAND NEW TREATS BUBBLE UP BELOW."); return;
         case 4: text("PIP EATS ANY MATCH BESIDE HIM.\nMAKE ONE NEXT TO HIM: TRY HERE!"); return;
-        case 5: text("YUM! PIP GREW. FED FRIENDS GROW:\nTINY, PLUMP, THEN GLOWING."); return;
+        case 5: text("PIP EATS AND GROWS. FRIENDS GO FROM\nTINY TO PLUMP TO GLOWING."); return;
         case 8: text("SOOT! A POP ON A SMUDGED CELL\nSCRUBS ONE LAYER. POP ONE HERE."); return;
-        case 9: text("SCRUBBED! TREATS FLOAT OVER SOOT;\nONLY A POP ON TOP CLEANS IT."); return;
+        case 9: text("SOOT SCRUBS OFF ONE LAYER PER POP.\nTREATS FLOAT OVER IT; POP ON TOP."); return;
         case 12: text("PIP IS PLUMP. FEED HIM TWICE MORE\nAND HE FIRES HIS TRICK."); return;
         case 13: text("GLOWING! ONE MORE BITE AND PIP\nFIRES HIS TRICK. FEED HIM AGAIN."); return;
-        case 14: text("ZIGZAG! A GLOWING FRIEND WHO EATS\nAGAIN FIRES A TRICK, THEN SHRINKS."); return;
+        case 14: text("A GLOWING FRIEND WHO EATS AGAIN\nFIRES A TRICK, THEN SHRINKS BACK."); return;
         case 16: text("A KINDLING NAPS HERE. A MATCH\nBESIDE IT WARMS IT UP."); return;
         case 17: text("ROSY CHEEKS! ONE MORE MATCH\nBESIDE IT AND IT WAKES UP."); return;
-        case 18: text("AWAKE! IT SPARKS AWAY HOME.\nTREATS FLOAT PAST KINDLINGS."); return;
+        case 18: text("A WOKEN KINDLING HEADS HOME. TREATS\nFLOAT PAST THOSE THAT STAY."); return;
         case 20: text("FOUR ALIKE IN A LINE MAKE A\nBELLOWS. LINE UP FOUR HERE!"); return;
         case 21: text("FOUR ALIKE MADE A BELLOWS! MATCH IT\nTO BLOW AWAY ALL ABOVE IT."); return;
-        case 22: text("WHOOSH! MADE LOW, A BELLOWS\nCLEARS MORE OF ITS COLUMN."); return;
+        case 22: text("A BELLOWS BLOWS ITS COLUMN CLEAR\nABOVE IT. MADE LOW, IT CLEARS MORE."); return;
         case 24: text("AN L OR A T OF ONE KIND MAKES A\nPOTBELLY. MAKE ONE HERE!"); return;
         case 25: text("AN L OR T MADE A POTBELLY! MATCH IT\nAND ITS NEIGHBOURS BECOME ITS KIND."); return;
-        case 26: text("MELTED! NOW THEY LINE UP ON THEIR\nOWN. IT SCRUBS SOOT THERE TOO."); return;
+        case 26: text("A POTBELLY MELTS NEIGHBOURS TO ITS\nKIND. IT SCRUBS SOOT THERE TOO."); return;
         case 28: text("FIVE ALIKE IN A LINE MAKE A SKY\nLANTERN. LINE UP FIVE HERE!"); return;
         case 29: text("FIVE ALIKE MADE A SKY LANTERN! IT\nRISES EACH MOVE. MATCH IT ANY TIME."); return;
-        case 30: text("UP AND AWAY! THE HIGHER IT FLIES,\nTHE MORE OF ITS KIND IT TAKES."); return;
-        case 32: text("COALBY SLEEPS UNDER THE SOOT. A\nMATCH BESIDE HIM WARMS HIM UP."); return;
+        case 30: text("A SKY LANTERN TAKES ITS KIND FROM\nITS ROW DOWN. THE HIGHER, THE MORE."); return;
+        case 32: text("COALBY IS FAST ASLEEP. A MATCH\nBESIDE HIM WARMS HIM UP."); return;
         case 33: text("ROSY! ONE MORE MATCH BESIDE HIM\nAND COALBY WAKES UP."); return;
         case 34: text("HE'S UP! FEED COALBY TO GLOWING,\nTHEN ONCE MORE FOR HIS BIG YAWN."); return;
-        case 35: text("THERE IT IS! LIGHT THE HOUSE AND\nCOALBY BECOMES YOUR FRIEND."); return;
+        case 35: text("LIGHT THE WHOLE HOUSE AND COALBY\nBECOMES YOUR FRIEND."); return;
         case 36: text("FROST! A FROZEN TREAT CAN'T MOVE,\nBUT IT STILL MATCHES. TRY HERE!"); return;
-        case 37: text("THAWED! A MATCH THROUGH IT OR A\nBLAST ON IT MELTS THE FROST."); return;
-        case 40: text("THIS HOUSE HAS GAPS. NOTHING CAN\nLIVE THERE; TREATS FLOAT PAST."); return;
-        case 41: text("SEE? NEW TREATS HOP OVER THE GAP\nON THEIR WAY UP."); return;
+        case 37: text("A MATCH THROUGH FROST, OR A BLAST\nON IT, MELTS IT AWAY."); return;
+        case 40: text("THIS HOUSE HAS GAPS: EMPTY SPOTS.\nTREATS FLOAT PAST THEM. TRY HERE!"); return;
+        case 41: text("TREATS FLOAT PAST A GAP, AND NEW\nONES HOP OVER IT ON THE WAY UP."); return;
         case 44: text("TWO SPECIALS SIDE BY SIDE? PUSH\nONE INTO THE OTHER. TRY HERE!"); return;
-        case 45: text("TWO SPECIALS AT ONCE! EVERY PAIR\nHAS ITS OWN BLAST: SEE PAUSE, TIPS."); return;
+        case 45: text("TWO SPECIALS MAKE A BIG BLAST.\nEVERY PAIR IS IN THE TIPS BOOK."); return;
         case 48: text("A NEW TREAT: THE TOASTIE. SIX KINDS\nNOW, SO LINES TAKE MORE LOOKING."); return;
-        case 49: text("MORE KINDS, FEWER FREE POPS.\nSPECIALS HELP!"); return;
+        case 49: text("MORE KINDS MEAN FEWER LUCKY\nMATCHES. SPECIALS HELP A LOT!"); return;
         case 52: text("THICK FROST NEEDS TWO MATCHES.\nMATCH THROUGH IT HERE!"); return;
-        case 53: text("HALF THAWED: ONLY THE CORNERS STAY.\nONE MORE MATCH OR BLAST FREES IT."); return;
+        case 53: text("THICK FROST TAKES TWO MATCHES. HALF\nTHAWED, ONLY ITS CORNERS STAY."); return;
         case 56: text("GATHER: POP THE TREAT BY THE GOAL.\nEVERY ONE YOU POP COUNTS."); return;
         case 57: text("SPECIALS GATHER FAST: A SKY LANTERN\nOF THAT KIND LIFTS A LOT AT ONCE."); return;
     }
@@ -2445,7 +2464,7 @@ fn begin_results() {
         if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
         if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; warm_front(WARM_MANTEL_FULL); }
         warm_front(WARM_PER_HOUSE);
-        g_r_friend = 2 + g_house / 10;
+        g_r_friend = street_friend(g_house);
         if (g_house % 10 == 9 && g_befriended && (g_friends & friend_bit(g_r_friend)) == 0) {
             g_r_befriend = true;
             g_friends = g_friends | friend_bit(g_r_friend);
@@ -3105,12 +3124,14 @@ fn goal_line(k: i64, t: i64, y: i64) {
 
 fn goal_of(h: i64, i: i64) -> i64 { return i == 0 ? LV_GOAL_A[h] : LV_GOAL_B[h]; }
 
+const GOAL_TIP: i64[8] = [-1, -1, 2, 4, 3, -1, 9, 14];
+
 // the last caption of the tip that teaches the house's goal; -1 when no tip does
 fn card_caption(h: i64) -> i64 {
     let mut t: i64 = tip_of_house(h);
     for (let mut i: i64 = 0; t < 0 && i < 2; i += 1) {
-        let k: i64 = goal_of(h, i) / 100000;
-        t = k == G_SWEEP ? 2 : (k == G_WAKE ? 4 : (k == G_GROW ? 3 : (k == G_GATHER ? 14 : (k == G_MELT ? (h < 20 ? 9 : 13) : -1))));
+        t = GOAL_TIP[goal_of(h, i) / 100000];
+        if (t == 9 && h >= 20) { t = 13; }
     }
     return t < 0 ? -1 : t * 4 + tip_waits(t);
 }
@@ -3173,7 +3194,7 @@ fn draw_house(h: i64, hx: i64) {
     if (lit > 0) { color(AMBER); rectb(hx + 2, 89, 8, 8); rectb(hx + 14, 89, 8, 8); }
     at(hx + (h < 9 ? 10 : 8), 64, open ? FROST : STEEL);
     num(h + 1);
-    if (h % 10 == 9 && (g_friends & friend_bit(2 + h / 10)) == 0) {
+    if (h % 10 == 9 && (g_friends & friend_bit(street_friend(h))) == 0) {
         for (let mut i: i64 = 0; i < 5; i += 1) { pset(hx + 5 + i, 50, MIST); pset(hx + 5 + i, 54, MIST); pset(hx + 9 - i, 50 + i, MIST); }
     }
 }

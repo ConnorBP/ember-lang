@@ -1009,12 +1009,15 @@ async function tutorials(E) {
     ok(s.tips.length === 1 && s.tips[0].code === t * 10000, 'tip ' + t + ': its first caption shows at once: ' + JSON.stringify(s.tips));
     // the pointer's move, then the pointer after every settle, until the tip ends
     let moves = 0;
+    const unpointed = [];
     while (moves < 14 && !s.tips.some((x) => x.code === t * 10000 + 9900) && blk) {
-      const hint = +blk[6 + 2 * N];
+      const hint = +blk[6 + 2 * N], pointer = +blk[7 + 2 * N];
+      if (+blk[8 + 2 * N] >= 0 && pointer < 0) unpointed.push(moves);
       s.play(blk, hint >> 6, hint & 63);
       blk = s.settle();
       moves++;
     }
+    ok(unpointed.length === 0, 'tip ' + t + ': while the pointer is followed, a settle with the tip running always has a pointer: after move ' + unpointed.join());
     if (!blk && process.env.WL_DEBUG) console.log('DEBUG tip ' + t + ' lines ' + JSON.stringify(s.lines.slice(0, 12)) + ' blocks ' + s.blocks.map((b) => b[0]).join() + ' tick ' + s.tick);
     const steps = s.tips.map((x) => x.code).filter((c) => c < 150000);
     const want = [t * 10000];
@@ -1039,28 +1042,40 @@ async function tutorials(E) {
     ok(!!blk && true, 'tip skip: ran');
   }
 
-  // another matching move while a tip waits on its first step: the brackets come back while the scripted move still matches, otherwise the tip ends at once
+  // another matching move while a tip waits on its first step: the brackets come back only while the scripted move still makes the step's event, and following them shows it; otherwise the tip ends at once
   {
     const bad = [];
+    let followed = 0;
     for (const t of tipsHere) {
-      for (const pick of ['first', 'last']) {
-        HOUSE_KINDS = kindsOf(HOUSE[t]);
+      const makes = [4, 5, 6, 16].includes(EVENTS[t] & 31);
+      HOUSE_KINDS = kindsOf(HOUSE[t]);
+      const first = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
+      first.intro();
+      const start = first.settle();
+      if (!start) { bad.push(t + ' no board'); continue; }
+      const { b, l } = decodeBoard(start, 5);
+      const others = legalMoves(b, l).filter((m) => m.a * 64 + m.c !== MOVE[t]);
+      for (const m of makes ? others : others.slice(0, 1).concat(others.slice(-1))) {
         const s = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
         s.intro();
         const blk = s.settle();
-        if (!blk) { bad.push(t + ' no board'); continue; }
-        const { b, l } = decodeBoard(blk, 5);
-        const others = legalMoves(b, l).filter((m) => m.a * 64 + m.c !== MOVE[t]);
-        if (!others.length) continue;
-        const m = pick === 'first' ? others[0] : others[others.length - 1];
         s.play(blk, m.a, m.c);
-        const next = s.settle();
-        const advanced = s.tips.some((x) => x.code > t * 10000 && x.code < t * 10000 + 9900);
+        let next = s.settle();
+        const stepCode = (x) => x.code > t * 10000 && x.code < t * 10000 + 9900;
         const ended = s.tips.some((x) => x.code === t * 10000 + 9900);
-        if (!advanced && !ended && !(next && +next[6 + 2 * N] === MOVE[t])) { bad.push(t + ' ' + pick); }
+        const advanced = s.tips.some(stepCode);
+        const label = t + ' ' + m.a + '-' + m.c;
+        if (!advanced && !ended) {
+          if (!next || +next[6 + 2 * N] !== MOVE[t]) { bad.push(label + ' no brackets'); continue; }
+          s.play(next, MOVE[t] >> 6, MOVE[t] & 63);
+          next = s.settle();
+          followed++;
+          if (!s.tips.some(stepCode)) bad.push(label + ' the restored brackets show no ' + (EVENTS[t] & 31));
+        }
       }
     }
-    ok(bad.length === 0, 'tip pointer: after another matching move the brackets return or the tip ends: ' + bad.join(', '));
+    ok(bad.length === 0, 'tip pointer: after another matching move the brackets return only while they make the first event, or the tip ends: ' + bad.join(', '));
+    ok(followed > 0, 'tip pointer: some restored brackets were followed');
   }
 
   // a replay (the house has Glints) shows no tip and does not start from the scripted board; SELECT on the goal card plays it again and leaves slot 23 alone
@@ -1209,6 +1224,8 @@ async function probes(E) {
     { setup: [[C(3, 3), piece(4, 0, 1)]], layers: [[C(2, 2), 2], [C(5, 5), 2 + 8], [C(7, 7), 2], [C(0, 3), 4], [C(1, 1), 1 + 4]], call: 'sneeze(27, 2);' },
     // 9: gather counts popped treats of the goal's kind
     { setup: [], marks: [[C(1, 1), 4], [C(2, 2), 4], [C(3, 3), 4], [C(4, 4), 4], [C(5, 1), 4], [C(6, 6), 4]], call: 'g_gather_kind = 2; g_goal_k[0] = G_GATHER; g_goal_t[0] = 2020; resolve_pop();' },
+    // 10: LANTERN NIGHT through the pop: a kindling beside a lifted treat warms one step and stays asleep
+    { setup: [[C(2, 6), piece(2, SPECIAL.LANTERN, 0)], [C(3, 6), piece(5, SPECIAL.LANTERN, 0)], [C(5, 1), 7]], call: 'g_sa = 50; g_sb = 51; start_combo(); resolve_pop();' },
   ];
   const cell = (c) => `bd[${c[0]}] = ${c[1]};`;
   const lines = [];
@@ -1290,6 +1307,8 @@ async function probes(E) {
     const kinds = new Set(got.filter((c) => c !== C(2, 6) && c !== C(3, 6)).map((c) => bd(d, c) & 7));
     ok([...kinds].every((k) => k === 2 || k === 5) && got.length > 2 && got.length < 40, 'combo LANTERN NIGHT: only the two lantern kinds lift, not the whole board: ' + got.length + ' cells');
     ok(bd(d, C(0, 0)) === piece(1, 0, 2), 'combo LANTERN NIGHT: a friend grows one size: ' + bd(d, C(0, 0)));
+    const popped = dumps[10];
+    ok(bd(popped, C(5, 1)) === 7 && (lay(popped, C(5, 1)) & 32) !== 0, 'combo LANTERN NIGHT: a kindling beside a lifted treat warms one step and stays asleep: ' + bd(popped, C(5, 1)) + '/' + lay(popped, C(5, 1)));
   }
   // TICK IT OFF: the nearest treat of every kind, two of each with the upgrade, never the friend itself
   for (const [n, per] of [[6, 1], [7, 2]]) {
