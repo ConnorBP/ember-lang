@@ -897,9 +897,10 @@
     if (name !== from && session.order.indexOf(name) >= 0) return name + ' already exists.';
     return '';
   }
+  const NAME_ROOM = EP.CartBundle.MAX_NAME_CHARS - '.ember'.length;
   function freeName(base) {
-    let name = base + '.ember', n = 2;
-    while (session.order.indexOf(name) >= 0) name = base + n++ + '.ember';
+    let name = base.slice(0, NAME_ROOM) + '.ember', n = 2;
+    while (session.order.indexOf(name) >= 0) { const num = String(n++); name = base.slice(0, NAME_ROOM - num.length) + num + '.ember'; }
     return name;
   }
   function addFileTo(path, text) {
@@ -919,7 +920,8 @@
     if (lockedCart()) return;
     persistDraft();
     const text = textOf(path);
-    addFileTo(freeName(path.replace(/\.ember$/, '') + '-copy'), text);
+    const copy = '-copy';
+    addFileTo(freeName(path.replace(/\.ember$/, '').slice(0, NAME_ROOM - copy.length - 2) + copy), text);
     switchTo(session.order[session.order.length - 1]);
     if (inApp()) phone.showCode();
   }
@@ -2411,7 +2413,12 @@
     powerCycle();
     startPreview(r);
   }
-  function refuseLink(reason) { addLog(reason, 'err'); setStatus([reason]); }
+  // a link that cannot be read must be seen: the status line is below the fold on a desktop and inside the closed sheet on a phone
+  function refuseLink(reason) {
+    if (EMBED || !shareUi) { addLog(reason, 'err'); setStatus([reason]); return; }
+    refuse('Cannot open this link', reason);
+    clearFragment();
+  }
   // the fragment goes once the link is consumed; the phone shell unwinds its own history entries first
   function clearFragment() {
     if (location.hash.indexOf('#share=') !== 0) return;
@@ -2535,9 +2542,9 @@
   }
   // a title no other cart has: " 2", " 3" ... follow it until it is free
   function freeTitle(text, exceptId) {
-    const base = ownTitle(text);
-    let t = base, n = 2;
-    while (titleClash(t, exceptId)) { const tail = ' ' + n++; t = Share.cleanTitle(base.slice(0, 48 - tail.length).trim() + tail); }
+    const base = ownTitle(text), numbered = /^(.*\S) (\d+)$/.exec(base), stem = numbered ? numbered[1] : base;
+    let t = base, n = numbered ? +numbered[2] + 1 : 2;
+    while (titleClash(t, exceptId)) { const tail = ' ' + n++; t = Share.cleanTitle(stem.slice(0, 48 - tail.length).trim() + tail); }
     return t;
   }
   const REPLACE_NOTE = 'Replacing keeps its project in browser storage (the Log and the status line offer it back) and keeps a copy of its saves for Put back previous saves, because the new code can write to them at once.';
@@ -2562,10 +2569,13 @@
     });
   }
   function importText(text, name) {
-    const r = Share.readImport(text);
+    const r = Share.readImport(text, Share.shareBase(location, framedPage));
     if (r.kind === 'none') {
       const shipped = r.shipped ? cartById(r.shipped) : null;
-      if (shipped && !shipped.user && !shipped.preview) { openCart(shipped.id); say2('That is the link to ' + shipped.title + ': opened it.'); return; }
+      if (shipped && !shipped.user && !shipped.preview) {
+        if (shipped.id === cartId) { say2('That is the link to ' + shipped.title + ', which is open now.'); return; }
+        openCart(shipped.id); say2('That is the link to ' + shipped.title + ': opened it.'); return;
+      }
       refuse('Cannot import this', r.reason);
       return;
     }
@@ -2580,7 +2590,8 @@
   const actions = {
     downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
     downloadProject: function () {
-      const p = screenProject(), c = cartById(cartId);
+      const p = screenProject(), c = cartById(cartId), problem = Share.nameProblem(p);
+      if (problem) { refuse('Cannot download the project', problem); return; }
       download(Share.slug(p.title) + '.cart.json', Share.projectFileText(p, { id: c && !c.preview ? c.id : '', tabs: p.tabs, active: p.active }), 'application/json');
     },
     sendFile: function () {
@@ -2650,7 +2661,7 @@
         if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
         lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
         setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
-        if (inApp()) shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or keep it deleted: Put back stays in the Log until you delete another cart.',
+        shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or keep it deleted: Put back stays in the Log until you delete another cart.',
           dismiss: 'Keep it deleted', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
       });
     },

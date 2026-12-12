@@ -49,7 +49,8 @@
     function makeLink(st, then) {
       var base = Share.shareBase(window.location, env.framed);
       if (st.stock) { then({ kind: 'stock', url: Share.shippedLink(base, st.stockId), base: base, chars: Share.shippedLink(base, st.stockId).length, tier: 'fits' }); return; }
-      var p = st.project(), key = keyOf(p);
+      var p = st.project(), key = keyOf(p), problem = Share.nameProblem(p);
+      if (problem) { then({ kind: 'refused', reason: problem }); return; }
       if (linkCache.key === key && linkCache.value) { then(linkCache.value); return; }
       Share.encode(p, deflate).then(function (e) {
         if (e.tooBig) { then({ kind: 'link', url: '', fragment: '', base: base, chars: Share.LINK_MAX + 1, tier: 'big', codec: e.codec, tooBig: true }); return; }
@@ -78,6 +79,12 @@
       if (!l) {
         secLink.appendChild(btn('packing...', '', null)).disabled = true;
         secEmbed.appendChild(h('p', 'share-note', 'Packing the cart...'));
+        return;
+      }
+      if (l.kind === 'refused') {
+        secLink.appendChild(btn('Copy link', 'share-primary', null)).disabled = true;
+        secLink.appendChild(h('p', 'share-note share-warn', l.reason));
+        secEmbed.appendChild(h('p', 'share-note share-warn', 'No embed code until the file is renamed.'));
         return;
       }
       if (l.kind === 'error') { secLink.appendChild(h('p', 'share-note', 'This cart could not be packed into a link here. Use a file instead.')); return; }
@@ -142,7 +149,9 @@
       var files = h('div', 'share-sec');
       files.appendChild(h('h3', '', 'Files'));
       files.appendChild(row('Download .ember', 'One source. Files nothing imports are left out; Download project keeps them.', function () { env.act.downloadEmber(); }));
-      files.appendChild(row('Download project', 'Every file, tabs and the cart name, as ' + (st.slug || 'cart') + '.cart.json.', function () { env.act.downloadProject(); }));
+      var nameProblem = Share.nameProblem(st.project());
+      files.appendChild(row('Download project', nameProblem || 'Every file, tabs and the cart name, as ' + (st.slug || 'cart') + '.cart.json.', function () { env.act.downloadProject(); }));
+      if (nameProblem) files.lastChild.firstChild.disabled = true;
       if (canSendFile()) files.appendChild(row('Send the file', 'Opens the share sheet with the .ember file.', function () { env.act.sendFile(); }));
       var mine = h('div', 'share-sec');
       mine.appendChild(h('h3', '', 'This browser'));
