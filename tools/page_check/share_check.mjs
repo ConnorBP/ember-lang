@@ -238,7 +238,9 @@ async function once() {
     };
     for (const [name, link] of Object.entries(links)) {
       const t0 = Date.now();
-      await go(b, BASE + link); await ready(b);
+      // a 70,000-character address stalls the DevTools connection of node 20: that link is set on an open page instead
+      if (name === 'huge') { await go(b, BASE); await ready(b); await b.ev('location.hash = ' + JSON.stringify(link)); await sleep(1500); }
+      else { await go(b, BASE + link); await ready(b); }
       if (name === 'too many lines') check(Date.now() - t0 < 6000, 'hostile: a link of 400,000 newlines is refused before the editor sees it (' + (Date.now() - t0) + ' ms)');
       const st = await b.evj("({ cart: EP.App.state.cartId, bar: document.getElementById('previewBar').hidden, status: document.getElementById('statusText').textContent, groups: document.querySelectorAll('#cartPick optgroup').length })");
       check(st.cart !== '#link' && st.bar && st.groups === 0 && st.status.length > 20 && b.errs().length === 0, 'hostile: ' + name + ' is refused with a message and the page still runs (' + st.status.slice(0, 70) + ')');
@@ -263,7 +265,7 @@ async function once() {
     check(/#share=1\./.test(st.open) && st.open.indexOf('embed') < 0, 'embed: Open in Ember Pocket carries the link ' + st.open.slice(0, 80));
     check(Object.keys(await b.lsDump()).length === 0, 'embed: storage is untouched');
     await b.g.nav(BASE.replace('index.html', 'README.md'));
-    await b.ev(`(function () { const f = document.createElement('iframe'); f.id = 'fr'; f.width = 600; f.height = 500; f.src = ${JSON.stringify(BASE + '?embed=1&view=game' + LINK)}; document.body.appendChild(f); })()`);
+    await b.ev(`(function () { document.body.textContent = ''; const f = document.createElement('iframe'); f.id = 'fr'; f.width = 600; f.height = 500; f.src = ${JSON.stringify(BASE + '?embed=1&view=game' + LINK)}; document.body.appendChild(f); })()`);
     check(await b.wait("document.getElementById('fr').contentWindow.EP && document.getElementById('fr').contentWindow.EP.App && document.getElementById('fr').contentWindow.EP.App.state.loaded", 90000), 'embed: an iframe at ?embed=1 runs the shared cart');
     check((await b.ev("document.getElementById('fr').contentWindow.EP.App.state.cartId")) === '#link', 'embed: the iframe holds the shared cart');
     await sleep(500);
@@ -395,10 +397,18 @@ async function once() {
     check(await a.ev("document.getElementById('sharePop').getBoundingClientRect().bottom <= innerHeight + 1"), 'review1: at 980 x 800 the Share menu ends inside the window');
     await a.shot('fix1_share_980x800');
     await a.key('Escape', 'Escape', 27);
-    for (const w of [1280, 1440, 1600, 1920]) {
-      await desk(a, w, 900); await sleep(200);
-      check(await a.ev("document.getElementById('toolbar').getBoundingClientRect().height <= 104"), 'review1: at ' + w + ' x 900 the toolbar keeps the two rows of the page without Share');
+    // the Share button may cost the toolbar a row only in the two documented bands (plan 4.B.17); everywhere else the layout is what it is without it
+    const dims = "(function () { const t = document.getElementById('toolbar').getBoundingClientRect(), e = document.getElementById('editorWrap').getBoundingClientRect(); return Math.round(t.height) + '/' + Math.round(e.top + scrollY); })()";
+    const inBand = (w) => (w >= 650 && w <= 720) || (w >= 1180 && w <= 1250);
+    const moved = [], inBands = [];
+    for (let w = 600; w <= 1920; w += 20) {
+      await desk(a, w, 900); await a.ev("document.querySelector('.tb-share').style.display = ''"); await sleep(120);
+      const withShare = await a.ev(dims);
+      await a.ev("document.querySelector('.tb-share').style.display = 'none'"); await sleep(120);
+      if (withShare !== await a.ev(dims)) (inBand(w) ? inBands : moved).push(w);
     }
+    await a.ev("document.querySelector('.tb-share').style.display = ''");
+    check(moved.length === 0, 'review1: outside the two documented bands the toolbar and the editor sit where they do without Share (differs at: ' + moved.join(',') + '; inside the bands at: ' + inBands.join(',') + ')');
     await desk(a, 1280, 900);
 
     // the trash holds one cart: an older Put back says so and restores nothing

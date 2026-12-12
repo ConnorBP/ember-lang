@@ -200,8 +200,10 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     const took = Date.now() - t0;
     if (took > 200) throw new Error('both finish in under 200 ms, took ' + took);
     eq(S.readImport('https://a/b#c' + '#share=1.p.2.00000000.AAAA').kind, 'source', 'a second # puts the text back to source');
-    const e = await S.encode({ title: 'Id', id: 'hello', files: { 'main.ember': 'fn a() {}\n' } }, null);
-    eq(S.decodeHash(e.fragment).project.id, '', 'a link carries no id');
+    const json = new TextEncoder().encode(JSON.stringify({ format: S.FORMAT, v: 1, title: 'Id', id: 'hello', entry: 'main.ember', files: { 'main.ember': 'fn a() {}\n' } }));
+    const fragment = '#share=1.p.' + json.length + '.' + ('00000000' + S.fnv1a(json).toString(16)).slice(-8) + '.' + S.b64urlEncode(json);
+    eq(S.readProject(JSON.parse(new TextDecoder().decode(json))).project.id, 'hello', 'the project reader keeps an id');
+    eq(S.decodeHash(fragment).project.id, '', 'a link carries no id');
     const lines = '\n'.repeat(S.MAX_LINES + 5);
     eq(S.readProject({ format: S.FORMAT, v: 1, entry: 'main.ember', files: { 'main.ember': lines } }).ok, false, 'too many lines in a project');
     eq(S.readImport(lines).kind, 'none', 'too many lines in source');
