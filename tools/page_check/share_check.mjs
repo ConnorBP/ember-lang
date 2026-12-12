@@ -5,7 +5,7 @@
 // opens the shared links), prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser.
 // Both modules run: the wasm EH one, then the wasm2js one (?js=1, because a #js hash would take the place of the share fragment);
 // ONLYEH=1 for the first only. Sections: menu, preview (read-only, storage untouched), save-as, conflicts, nocompress, toobig, cut,
-// hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, round3, phone.
+// hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, round3, round31, phone.
 if (typeof WebSocket === 'undefined') {   // node 20 has the WebSocket client behind a flag: run again with it
   const { spawnSync } = await import('node:child_process');
   const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
@@ -699,6 +699,69 @@ async function once() {
     await b.clickText('.ep-modal button', 'Cancel');
     await unwind(b);
     for (const p of [a, b]) { await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await p.g.send('Emulation.setEmulatedMedia', { features: [] }); await p.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); }
+  });
+
+  await sect('round31', async () => {
+    const desk = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
+    const cutLink = LINK.slice(0, -30);
+    const dialogSeen = (p) => p.evj(`(function () { const m = document.querySelector('.ep-modal'); if (!m) return null; const r = m.getBoundingClientRect();
+      return { title: m.querySelector('h3').textContent, text: m.textContent, inView: r.width > 100 && r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1, hash: location.hash }; })()`);
+    for (const [label, metrics] of [['1280x900', desk], ['390x844', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }]]) {
+      await b.g.send('Emulation.setDeviceMetricsOverride', metrics);
+      await fresh(b, BASE + cutLink); await sleep(500);
+      const d = await dialogSeen(b);
+      check(!!d && d.title === 'Cannot open this link' && /cut short or changed/.test(d.text) && d.inView, 'round31: a cut link opens a dialog in view at ' + label + ' ' + JSON.stringify(d && d.title));
+      check(!!d && d.hash === '', 'round31: and the fragment is gone, so a reload does not repeat it at ' + label);
+    }
+    await b.g.send('Emulation.setDeviceMetricsOverride', desk);
+
+    const timeOpen = async (hash, until) => { const t0 = Date.now(); await go(b, BASE + hash); await b.wait(until || 'EP.App.state.loaded', 90000); await b.ev('1'); return Date.now() - t0; };
+    const link = (files, extra) => {
+      const json = Buffer.from(JSON.stringify(Object.assign({ format: Share.FORMAT, v: 1, title: 't', entry: 'main.ember', files }, extra || {})));
+      return '#share=1.z.' + json.length + '.' + ('00000000' + Share.fnv1a(json).toString(16)).slice(-8) + '.' + Share.b64urlEncode(new Uint8Array(zlib.deflateRawSync(json)));
+    };
+    const comments = (n) => '// x\n'.repeat(n);
+    const control = link({ 'main.ember': 'import "a.ember";\n' + HELLO, 'a.ember': comments(19000) });
+    const cycles = await link({ 'main.ember': 'import "a.ember";\n' + HELLO, 'a.ember': 'import "a.ember";\n'.repeat(19000) });
+    const base = await timeOpen(control);
+    const slow = await timeOpen(cycles);
+    check(slow < base + 1000, 'round31: 19,000 import cycle lines open as fast as 19,000 comment lines (' + slow + ' ms against ' + base + ' ms)');
+    const logRows = await b.ev("document.querySelectorAll('#logList > *').length");
+    check(logRows < 40, 'round31: the Log holds a few rows of them, not one per line (' + logRows + ')');
+    const tabs = { tabs: ['main.ember', 'a.ember'], active: 'a.ember' };
+    const bigControl = await link({ 'main.ember': 'import "a.ember";\n' + HELLO, 'a.ember': comments(55000) }, tabs);
+    const broken = await link({ 'main.ember': 'import "a.ember";\n' + HELLO, 'a.ember': 'import "n.ember";\n'.repeat(55000) }, tabs);
+    const baseTab = await timeOpen(bigControl);
+    const slowTab = await timeOpen(broken, 'EP.App.state.errCount > 0');
+    const marks = await b.ev("document.querySelectorAll('.ed-tint, .ed-dot, .ed-squiggle').length");
+    check(slowTab < baseTab + 1000 && marks > 0 && marks < 700, 'round31: 55,000 broken import lines in the open tab cost about what the plain file does (' + slowTab + ' ms against ' + baseTab + ' ms, ' + marks + ' marks)');
+
+    const LONG = 'a'.repeat(58) + '.ember', LEGACY = 'a'.repeat(63) + '.ember';
+    await fresh(a, BASE);
+    await stage(a, 'hello', { 'main.ember': 'import "' + LONG + '";\n' + HELLO, [LONG]: 'fn long_one() {}\n' }); await go(a, BASE); await ready(a);
+    await a.clickEl("document.querySelector('#fileTabs .ft-files')"); await sleep(200);
+    await a.clickEl(`document.querySelector('#fileTabs .ft-act[aria-label="Duplicate ${LONG}"]')`); await sleep(300);
+    const order = await a.evj('EP.App.session().order');
+    check(order.length === 3 && order.every((n) => n.length <= 64), 'round31: Duplicate of a 64 character name stays within 64 characters ' + JSON.stringify(order.map((n) => n.length)));
+    const m = await openShare(a);
+    check(!btnOf(m, 'Copy link').d && !!btnOf(m, 'Copy embed code'), 'round31: so the copy can be shared');
+    const dup = fragmentOf(m.code);
+    await a.key('Escape', 'Escape', 27);
+    check(await fresh(b, BASE + dup) && (await b.ev('EP.App.state.cartId')) === '#link', 'round31: and its link opens');
+
+    await fresh(a, BASE);
+    await stage(a, 'hello', { 'main.ember': 'import "' + LEGACY + '";\n' + HELLO, [LEGACY]: 'fn legacy() {}\n' }); await go(a, BASE); await ready(a);
+    const legacy = await openShare(a);
+    check(btnOf(legacy, 'Copy link').d && !btnOf(legacy, 'Copy embed code') && btnOf(legacy, 'Download project').d && /rename it/.test(legacy.notes.join(' ')), 'round31: a stored name over 64 characters gets no link, embed code or project download, and the menu says to rename ' + legacy.notes.join(' ').slice(0, 80));
+    check(!btnOf(legacy, 'Download .ember').d, 'round31: Download .ember still works');
+    await a.shot('r3_fix1_share_menu_long_name');
+    await a.key('Escape', 'Escape', 27);
+
+    await fresh(a, BASE);
+    const clip = 'fn a() {}\n// --- begin import: ' + 'a'.repeat(59) + '.ember ---\nfn b() {}\n// --- end import: ' + 'a'.repeat(59) + '.ember ---\n';
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await fill(a, clip); await a.clickText('.ep-modal button', 'Import'); await sleep(600);
+    const refused = await dialog(a);
+    check(!!refused && refused.title === 'Cannot import this' && /at most 64 characters/.test(refused.text), 'round31: pasted source with a 65 character file name is refused ' + JSON.stringify(refused && refused.text.slice(0, 60)));
   });
 
   await sect('nocompress', async () => {
