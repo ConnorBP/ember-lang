@@ -706,10 +706,18 @@
     el.run.textContent = paused ? 'Run' : 'Pause';
     el.run.setAttribute('aria-label', paused ? 'Run' : 'Pause');
   }
+  let insertNote = null;                   // { text, value }: what an Insert says about its check, kept in the status line until the text is edited
+  function dropInsertNote() {
+    const last = el.status.lastChild;
+    if (last && last.nodeType === 3 && last.data === insertNote.text) el.status.removeChild(last);
+    insertNote = null;
+  }
   // parts: array of strings or { link, line, col }
   function setStatus(parts) {
     const s = el.status;
     s.textContent = '';
+    if (insertNote && editor.textarea.value !== insertNote.value) insertNote = null;
+    if (insertNote && parts.length) { parts = parts.slice(); parts.push(insertNote.text); }
     if (usingJS && M && parts.length && !parts.some(function (q) { return typeof q === 'string' && q.indexOf('pure-JS') >= 0; })) {
       parts = parts.slice(); parts.push(' ' + MID + ' pure-JS console (slower)');
     }
@@ -2110,7 +2118,8 @@
         editor.insertAtCaret(plan.text);
         if (plan.select) ta.setSelectionRange(plan.select[0], plan.select[1]);
         editor.revealCaret();
-        setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back' + (note || '')]);
+        insertNote = note ? { text: note, value: inserted } : null;
+        setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
       };
       if (!(inApp() && phone.showCode(go))) go();
       return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line + (note || ''), caretVisible: inApp() || editorCaretVisible(),
@@ -2284,6 +2293,7 @@
       renewOnReturn: iosWebKit });
     editor = EP.Editor.create(el.editor, {
       onChange: function (text, kind, extra) {
+        if (insertNote && text !== insertNote.value) dropInsertNote();
         if (docsUi && text !== docsInsertedText) docsUi.codeChanged();
         clearTimeout(compileTimer);
         const released = holdSeen; holdSeen = false;
