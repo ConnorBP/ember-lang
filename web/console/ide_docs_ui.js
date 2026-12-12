@@ -147,6 +147,24 @@
     }
     return sc.mask;
   }
+  // what is read from a masked text more than once: the braces and brackets open before each offset, the indent step, the @on_tick body, the names
+  var recentMasked = [];
+  function derived(masked) {
+    for (var i = 0; i < recentMasked.length; i++) if (recentMasked[i].masked === masked) return recentMasked[i];
+    recentMasked.unshift({ masked: masked, braces: null, brackets: null, unit: null, tick: undefined, names: null });
+    recentMasked.length = Math.min(recentMasked.length, 3);
+    return recentMasked[0];
+  }
+  function prefixCounts(masked, up, down) {   // counts[i]: the characters of `up` minus those of `down` before offset i
+    var counts = new Int32Array(masked.length + 1), n = 0;
+    for (var i = 0; i < masked.length; i++) { var c = masked.charAt(i); if (up.indexOf(c) >= 0) n++; else if (down.indexOf(c) >= 0) n--; counts[i + 1] = n; }
+    return counts;
+  }
+  function bracketsBefore(masked, at) {
+    var d = derived(masked);
+    if (!d.brackets) d.brackets = prefixCounts(masked, '([', ')]');
+    return d.brackets[Math.min(at, masked.length)];
+  }
   function braceDepth(code) {
     var bare = maskCode(code);
     return (bare.match(/\{/g) || []).length - (bare.match(/\}/g) || []).length;
@@ -171,6 +189,11 @@
   }
   // the @on_tick body: where a statement goes when the caret is outside every function
   function tickBody(code) {
+    var d = derived(maskCode(code));
+    if (d.tick === undefined) d.tick = findTickBody(code);
+    return d.tick;
+  }
+  function findTickBody(code) {
     var bare = maskCode(code), head = /@on_tick\s+fn\s+\w+\s*\([^)]*\)\s*(?:->\s*\w+\s*)?\{/.exec(bare);
     if (!head) return null;
     var open = head.index + head[0].length;
@@ -181,9 +204,9 @@
     return null;
   }
   function depthAt(masked, at) {           // how many braces are open at offset `at` of masked code
-    var n = 0;
-    for (var i = 0; i < at; i++) { var c = masked.charAt(i); if (c === '{') n++; else if (c === '}') n--; }
-    return n;
+    var d = derived(masked);
+    if (!d.braces) d.braces = prefixCounts(masked, '{', '}');
+    return d.braces[Math.min(at, masked.length)];
   }
   function openHeaders(masked, at) {       // the text before each brace still open at `at`, outermost first
     var stack = [], from = 0;
@@ -200,23 +223,21 @@
     return span ? span.end : at;
   }
   function statementEnd(masked, at) {      // the end of the line where the statement holding `at` stops: calls and brackets closed, no operator left hanging or leading the next line
-    var b = lineBounds(masked, at), open = 0, i;
-    for (i = 0; i < b.end; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
+    var b = lineBounds(masked, at), open = bracketsBefore(masked, b.end);
     function goesOn() {
       var next = b.end < masked.length && lineBounds(masked, b.end + 1);
       return open > 0 || HANGING_END.test(masked.slice(b.start, b.end)) || (next && LEADING_OPERATOR.test(masked.slice(next.start, next.end)));
     }
     while (b.end < masked.length && goesOn()) {
       b = lineBounds(masked, b.end + 1);
-      for (i = b.start; i < b.end; i++) { var d = masked.charAt(i); if (d === '(' || d === '[') open++; else if (d === ')' || d === ']') open--; }
+      open = bracketsBefore(masked, b.end);
     }
     return b.end;
   }
   function statementStart(masked, at) {   // the first line of the statement that holds `at`: no call or bracket still open, no operator left hanging above
     var b = lineBounds(masked, at);
     while (b.start > 0) {
-      var open = 0, i;
-      for (i = 0; i < b.start; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
+      var open = bracketsBefore(masked, b.start);
       var above = open > 0 ? lineBounds(masked, b.start - 1) : codeLineAbove(masked, b);
       if (!above || (open <= 0 && !HANGING_END.test(masked.slice(above.start, above.end)) && !LEADING_OPERATOR.test(masked.slice(b.start, b.end)))) break;
       b = above;
@@ -235,6 +256,11 @@
     return b;
   }
   function topLevelNames(masked) {         // { name: line } of the functions, structs, enums, globals and consts declared outside every block
+    var d = derived(masked);
+    if (!d.names) d.names = findTopLevelNames(masked);
+    return d.names;
+  }
+  function findTopLevelNames(masked) {
     var names = Object.create(null), depth = 0;
     masked.split('\n').forEach(function (l, i) {
       var hit = depth === 0 && /^\s*(?:@\w+(?:\([^)]*\))?\s+)?(?:fn|struct|enum|global|const|constexpr)\s+(?:mut\s+)?([A-Za-z_]\w*)/.exec(l);
@@ -244,6 +270,11 @@
     return names;
   }
   function indentUnitOf(code, masked) {    // the cart's own step as written: the shortest indent a line gains under a line that ends in '{'
+    var d = derived(masked);
+    if (d.unit === null) d.unit = findIndentUnit(masked);
+    return d.unit;
+  }
+  function findIndentUnit(masked) {
     var unit = '', last = null;
     masked.split('\n').forEach(function (l) {
       if (!l.trim()) return;
