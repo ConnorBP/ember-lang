@@ -558,7 +558,8 @@
     if (places.fn >= 0) return places.fn === fq ? '' : 'another function';
     if (places.header >= 0) return fq !== places.header ? 'another function' : topOfFunction(sc, fq, q) ? '' : 'below the top of the function whose header holds the caret';
     if (fq === places.headed && fq !== places.tick) return topOfFunction(sc, fq, q) ? '' : 'below the top of the function whose header holds the caret';
-    return places.closedAll.indexOf(fq) >= 0 || fq === places.tick ? '' : 'another function';
+    if (places.closedAll.indexOf(fq) >= 0) return statementsIn(sc, fq).some(function (st) { return st.start >= q && !st.jump; }) ? 'not at the end of the function closed on the caret line' : '';
+    return fq === places.tick ? '' : 'another function';
   }
   function topOfFunction(sc, f, q) { return !statementsIn(sc, f).some(function (st) { return st.end <= q; }); }
   function braceKinds(code) { var sc = scanOf(code); return sc.open.map(function (o, b) { return headerOf(sc, b).kind; }); }
