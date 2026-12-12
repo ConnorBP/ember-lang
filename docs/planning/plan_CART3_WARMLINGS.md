@@ -1,6 +1,8 @@
 # plan_CART3_WARMLINGS: WARMLINGS (a swap-and-merge puzzle cart with friends who live on the board) for Ember Pocket
 
-Status: implementation spec, 2026-12-11. This document is **the contract** for the third Ember Pocket game cart.
+Status: implementation spec, 2026-12-11. Wave 1 is built and embedded (`8fa6193`). The wave 2 design (tutorials
+in 3.8, streets 2 and 3 in 3.7, budgets in 2.8, the save migration in 2.6) was added on branch `p4/warm2` the same
+day. This document is **the contract** for the third Ember Pocket game cart.
 It builds on `docs/planning/plan_RETRO_CONSOLE.md` (**RC** below) and follows the shape of
 `docs/planning/plan_CART2_LIFESIM.md` (**CART2** below; "CART2 2.12" means section 2.12 of that plan). Plain
 numbers such as "2.9" mean sections of this plan. Every RC and CART2 rule about carts stays in force unless a
@@ -14,9 +16,10 @@ sounds, level layouts, special-piece names or UI of Bejeweled, Candy Crush or an
 Paths written `$SCRATCH/...` are the author's local scratch folder, which is not in the repository. Repo root
 (`REPO/` below): the root of this repository. **HARD RULE: never run `arch -x86_64` or any x86_64 binary.**
 
-**Rules for every wave (binding).** Work only in the cart's own worktree on branch `p4/cart3`. Commit small, as
+**Rules for every wave (binding).** Work only in the cart's own worktree, on the wave's branch (`p4/cart3` for wave 1,
+`p4/warm2` for wave 2). Commit small, as
 each piece finishes; stage by path; never stage `.claude/`; never `git stash`. Never rebuild or commit
-`web/console/ember_console.js` or `web/console/ember_console_js.js` (they are rebuilt once, at landing). Test the
+`web/console/ember_console.js` or `web/console/ember_console_js.js` (the integrator rebuilds them after each wave). Test the
 cart source by feeding it to copies of the committed modules from node (6.1). No page checks (`sprite_check`,
 `music_check`, `phone_check`, `files_check`, `page_check`) and no Browser pane: they run at landing. The cart joins
 the embedded list only at landing, in a commit of its own (7).
@@ -62,6 +65,7 @@ the machine was shared, so each timing row gives the 1-minute load average; unit
 2. Pinned interfaces: the cart id, cell encoding, board rules, the bot channel and test hooks, the board PRNG, the
    save layout, tunable constants, cart limits
 3. The game: fiction, the board, specials, friends, blockers, the prize loop with numbers, levels and goals
+   (streets 2 and 3 in 3.7), tutorials (3.8)
 4. Screens and controls (d-pad and touch)
 5. Art, sound, code structure and performance rules
 6. Tests
@@ -164,6 +168,32 @@ comments, the guide section, test names or commit text:
 - *Combo and special names:* STOVE BLOOM replaced BIG BAKE, the title of a baking competition show (found in review
   round 5). STOKED STOVE, tried first, already named BELLOWS + POTBELLY. Stove Bloom was searched as a title of any
   work, not only games, with no hit.
+- *A piece that is held in place and freed by a match through it* is a genre-wide blocker: Candy Crush Saga's
+  Liquorice Lock and Marmalade, Homescapes' ice and chains, Farm Heroes' frozen pieces. Frost (3.5) is pinned apart:
+  it always holds a piece and never sits on an empty cell; it thaws only from a run through the piece or a blast on
+  it, never from a match beside it; it never spreads; at most two layers; it is drawn as rime in the cell's
+  corners, never as a lock, a chain, a cage, a swirl or a band across the piece. "Frosting" is banned (it names a
+  Saga blocker); the player-facing word is "frost", and the MELT goal reads `THAW 6 FROST` on screen.
+- *TOASTIE* (searched, wave 2 design): a character called "Toasty" (also "Toastie"), a bread-loaf pet, is in
+  MultiVersus, and "Toasty!" is a famous Mortal Kombat easter egg. Pinned: TOASTIE stays a treat (a toasted
+  marshmallow), never a character, a callout or a voice line, never bread, and the word "toasty" is never shown.
+  Renaming it is decision 9.11.
+- *Chimney Tops* (street 3) is a real trail in the Great Smoky Mountains and a phrase in a well-known song; no game
+  or level of that name was found. It stays a street name only, never a title, a tune name or a sung line.
+- *A board clear made by swapping two of the strongest specials* is genre-level (the double colour-clear of the
+  Saga games). LANTERN NIGHT keeps its own look: the lanterns rise off the top of the board, there is no sparkle
+  burst and no whole-board flash.
+- *Tutorials* in the genre walk the player with a guide character, a pointing hand and a dimmed board that allows
+  one move. Ours (3.8) has no hand pointer, no dimmed board, no forced move and no mascot speech bubble: a caption
+  sits in the hearth strip, a blinking corner bracket marks a move, and any legal move still plays. Every caption is
+  this plan's own wording (3.8).
+- *Collect-N goals* are genre-wide ("orders" in the Saga games). GATHER and MELT are our names; neither was found as
+  a goal name in a match-3 game.
+- Searched for the wave 2 design, none found as a game, a level, a special or a booster: Lantern Night, Chimney
+  Draft, Stoked Stove, Warm Row, Flare (as a special), Kindling Wood, Tick It Off, a bespectacled character named
+  Curl. Nearest: "Out of Chimney", an indie game whose smoke hero escapes a chimney (no shared names or mechanics).
+  Puff, Pip and Wick are common words that other works also use (for example the song "Puff the Magic Dragon");
+  pinned: Puff is never a dragon and never sings.
 
 Required: our own fiction and names (WARMLINGS, Cinder Close and its four streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, AGLOW, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
@@ -171,7 +201,7 @@ List, Hearth Night, the Long Night Parade, the callouts COSY, SNUG, CRACKLING, R
 friends who live on the board, a side-on lane of houses instead of a path, and no lives.
 
 The gate (wave done-when): `grep -niwE 'cand(y|ies)|crush(es|ed|ing)?|bejewell?ed|bejewled|popcaps?|sagas?|sugar(s|y)?|tiffi|odus|striped|wrapped|hypercubes?|supernovas?|jell(y|ies)|licorice|frostings?|delicious|divine|tasty|excellent|awesome|spectacular|extraordinary|unbelievable' console/carts/warmlings.ember docs/guide/40-console/00-ember-pocket.md console/tests/warmlings_test.cjs`
-prints nothing, and so does `grep -niE 'colou?r bomb|flame gem|star gem|lollipop|free switch|soda saga|butterfl(y|ies)|lantern alley|ghibli|soot sprites?|calcifer|bubble bears?|butler.s gift|chef.s gift'` over the same three files. The test file
+prints nothing, and so does `grep -niE 'colou?r bomb|flame gem|star gem|lollipop|free switch|soda saga|butterfl(y|ies)|lantern alley|ghibli|soot sprites?|calcifer|bubble bears?|butler.s gift|chef.s gift|liquorice|marmalade|toasty'` over the same three files (wave 2 adds the last three; the test's halves and its fixtures gain them too). The test file
 joins its own banned words from halves, so a plain grep never finds them there; `warmlings_test.cjs` section 2 runs the
 same patterns over all three files on every run. `KING`, `SWEET` and `YETI` are checked by eye (English words a comment
 might use innocently).
@@ -189,7 +219,7 @@ might use innocently).
 | Randomness | the board uses its own PRNG seeded at a house start; cosmetics use `rnd()` | a suspended board resumes exactly; reloading cannot reroll a prize |
 | Saves | main block 0..25 with its checksum in 63; a suspended board in 26..53 with its own magic and checksum; 54..62 free for remixes | a damaged suspend never costs the main save (measured, 2.6) |
 | Natives | none added | the prototype needs nothing new |
-| Size | far below HOMEFIRE: at most 20,000 ops and 20,000 literal bytes at the end of wave 3 (2.8) | the user's limit; the prototype's core loop is 4,648 ops |
+| Size | far below HOMEFIRE: wave 2 at most 19,500 ops and 14,000 literal bytes; the final cap stays 20,000 ops and 20,000 literal bytes until decision 9.9 moves it (2.8) | the user's limit; the prototype's core loop is 4,648 ops; wave 2 is estimated at about 18,400 ops, so the later waves do not fit under 20,000 (2.8) |
 
 ---
 
@@ -224,15 +254,22 @@ match). It is **movable** (it can be swapped and it rises) when it is matchable 
 the Sleepover friend, frozen pieces and holes are **fixed**: the updraft passes them (2.3). A soot clump is not
 matchable and not movable; it sinks one row at the end of every move (3.5).
 
+Wave 2 (the cart's `soot_layers` array is `ly`): frost is set only on a cell whose piece is a treat, a friend or a
+special when the house starts, never on a hole or a fixed cell; a hole has `bd` 0 and `ly` bit 4, so every test for
+"an empty cell to fill" must also test bit 4 (in wave 1 `bd` 0 always meant a cell to refill).
+
 **Save code of a cell** (2.6; 10 bits): a 6-bit piece code + soot layers x64 + frost x256. Piece code: 0 empty;
 1..24 a treat, `(kind - 1) * 4 + special + 1`; 25..42 a friend, `24 + (kind - 1) * 3 + size`; 43 and 44 a kindling
 grey and rosy; 45 and 46 the Sleepover friend grey and rosy; 47 a soot clump; 48..63 unused. Holes are rebuilt from
 the house data.
 
-### 2.3 Board rules (pinned; the prototype implements every rule except frost, holes and sleepers)
+### 2.3 Board rules (pinned; wave 1 implements every rule except frost, holes and combos, which wave 2 adds)
 
-1. **Swap.** The cursor's piece and a 4-neighbour swap when both are movable. If neither ends in a run of 3+ of
-   one matchable kind, they swap back and no move is spent.
+1. **Swap.** The cursor's piece and a 4-neighbour swap when both are movable. Two specials always play: the swap
+   is a combo (3.3), spends a move, and fires both as one, centred on the cell the lifted special lands on; any run
+   the swap also makes resolves after the combo, in the cascade. Otherwise, if neither ends in a run of 3+ of one
+   matchable kind, they swap back and no move is spent. A frozen special cannot be swapped, so it never combos; it
+   still fires when a run or a blast reaches it.
 2. **Runs.** Every horizontal and vertical run of 3+ is found at once; a cell in a row run and a column run is
    *crossed*.
 3. **Specials form** on one cell of the run, chosen in this order: a crossed plain cell, the swapped cell, the run's
@@ -249,16 +286,22 @@ the house data.
 6. **Pop.** Every marked cell that is not a friend is emptied; each popped or blasted cell scrubs one soot layer;
    a kindling or the Sleepover friend next to a run (4-neighbour) or to a blast warms one step per resolve step; a
    frozen piece in a run or a blast thaws one step (thick frost becomes frost, frost becomes none; the piece stays);
-   a soot clump in or next to a run or a blast is scrubbed away (it scores as soot).
+   a soot clump in or next to a run or a blast is scrubbed away (it scores as soot). A match beside a frozen piece
+   does not thaw it. MELT counts thaw steps (thick frost gives two); GATHER counts popped or blasted treats and
+   specials of its kind (friends never pop, so they never count).
 7. **Rise.** In each column, the non-fixed pieces move to the highest free non-fixed cells in order; new pieces
    fill the cells left at the bottom and enter from below the board. A woken kindling leaves its cell at once in a
-   puff of sparks; the woken Sleepover friend becomes a Tiny friend in its cell (3.5).
+   puff of sparks; the woken Sleepover friend becomes a Tiny friend in its cell (3.5). A frozen piece stays where it
+   is (it is fixed, so `settle_column` treats it as a kindling); a hole is never filled and is not a free cell, and
+   pieces rising past it are drawn crossing the gap.
 8. **Cascade.** Steps 2-7 repeat while runs exist; each repeat is one link of the chain.
 9. **End of the move.** Once, after the cascade: every SKY LANTERN on the top row lifts off (it fires, and the chain
    continues), else every SKY LANTERN climbs one row (it swaps with the piece above when that piece is movable and
    not a lantern); then every soot clump sinks one row (it swaps with the piece below when that piece is movable; on
    the bottom row it stays). Then the move scan runs.
-10. **No move.** If no swap makes a run, the board **stirs**: one shuffle of the movable pieces per tick until there
+10. **No move.** A move is a swap of two movable pieces that makes a run, or a swap of two neighbouring movable
+    specials (wave 2: `find_move`, the hint, the stir condition and the test's JS copy of these rules all count
+    special pairs, and the test's swap-with-no-match generator never picks one). If no move exists, the board **stirs**: one shuffle of the movable pieces per tick until there
     is no standing run and at least one move; the stir re-places the movable pieces cell by cell, skipping any piece that would complete a run, so the first try nearly always works; if a refill is still needed it replaces plain treats only (friends, specials and fixed cells stay, and a bot check proves it).
 
 ### 2.4 Bot channel and test hooks (pinned lines; the tests patch them the way `patchPinned` in `console/tests/console_abi_test.cjs` does)
@@ -271,6 +314,7 @@ Each pinned line occurs once, alone on its line, near the top of the cart:
 | `const DEAD_EVERY: i64 = 0;` | `5` | every 5th move the settled board is replaced by the dead pattern `kind = (x + 2y) % 5 + 1` (no standing run, no move), so the stir runs |
 | `const START_HOUSE: i64 = 0;` | `0..39` | a new game starts at that house with every earlier house cleared (1 Glint each) |
 | `const ANIM: i64 = 1;` | `1` | durations are multiplied by `ANIM` (kept at 1 by the tests; a remixer can slow the board) |
+| `const TIPS: i64 = 1;` (wave 2) | `0`, except 6.2 section 13 | 1 shows the tips and sightings of 3.8 on first plays; 0 never shows them (every other section patches 0: the bot's move queue starts with B, which ends a tip, and a scripted board would replace the seeded board the hashes pin) |
 
 **Trace protocol** (`trace` and `tracen` lines in the console log, read through `_ec_log_ptr` and `_ec_log_len`,
 which both committed modules export; the test calls `_ec_log_clear` after every tick, because the log holds
@@ -280,15 +324,20 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
   (`x + 8 * y`), hint (`a * 64 + b`, or -1): 23 lines. A piece row is `sum(bd[c] * 128^x)`; a cell row is
   `sum(ly[c] * 256^x)`. Rows pass 2^53, so the JS side parses them with `BigInt` (the prototype's bot does).
 - Before a stir: `R` and the same 22 lines for the dead board.
-- At the end of a house: `E`, won (1 or 0), Glints, score, Buttons earned, moves left, house (0 to 9).
+- At the end of a house: `E`, won (1 or 0), Glints, score, Buttons earned, moves left, house (0 to 39).
 - When a Parcel opens: `P`, wrap (1..4), Buttons, keepsake (0..35, or -1), shiny made (0 or 1).
+- Wave 2, when a tip or sighting changes step (3.8): `T`, then `tip * 10000 + step * 100 + event` (a sighting is tip
+  15 + its number; step 99 means it ended: B, the last caption timed out, or the house ended). The bot already
+  skips lines it does not know, so these 2-line records need no bot change.
 
 ### 2.5 Board PRNG
 
 `g_rng` (31 bits) drives every board decision (fills, refills, stirs, Curl's random picks). At a house start it is
 seeded from `rnd(2147483647)`; it is saved in the suspended board. Cosmetics (sparks, shake, chatter) use `rnd()`.
-Parcel contents use a separate roll seeded from the Parcel's serial and the game's salt (2.6; wave 2 adds the night
-counter), so a reload cannot change what is inside.
+Parcel contents use a separate roll seeded from the Parcel's serial and the game's salt (2.6; wave 3 adds the night
+counter), so a reload cannot change what is inside. A tip's scripted board (3.8) sets `g_rng` to the tip's pinned
+`TIP_SEED` instead, so the refills of a first play are the same for every player and the tip's later steps are
+proven reachable.
 
 ### 2.6 Save layout, version 1 (pinned)
 
