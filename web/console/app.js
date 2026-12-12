@@ -1091,7 +1091,10 @@
     lastErrKey = key;
     const warns = diag.filter(function (d) { return d.kind === 'warn'; });
     const wkey = warns.map(function (d) { return d.path + ':' + d.line + ':' + d.msg; }).join('|');
-    if (wkey && wkey !== lastWarnKey) warns.forEach(function (d) { addLog('warning: ' + d.msg, 'warn', d.line, d.col, d.path); });
+    if (wkey && wkey !== lastWarnKey) {
+      warns.slice(0, 5).forEach(function (d) { addLog('warning: ' + d.msg, 'warn', d.line, d.col, d.path); });
+      if (warns.length > 5) addLog('(' + (warns.length - 5) + ' more warnings)', 'warn');
+    }
     lastWarnKey = wkey;
   }
 

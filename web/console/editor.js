@@ -301,13 +301,14 @@
       const d = document.createElement('div'); d.className = cls; parent.appendChild(d); return d;
     }
 
+    const MAX_MARKED_ERRORS = 200;
     function renderMarks() {
       clearMarks();
       const lh = lineH(), pt = padTop(), pl = padLeft();
       const lines = ta.value.split('\n');
       const seen = new Set();
       errors.forEach(function (e, k) {
-        if (seen.has(e.line)) return;
+        if (k >= MAX_MARKED_ERRORS || seen.has(e.line)) return;
         seen.add(e.line);
         const tint = mk('ed-tint', marks); tint.style.top = (pt + (e.line - 1) * lh) + 'px'; tint.style.height = lh + 'px';
         const dot = mk('ed-dot', gMarks); dot.style.top = (pt + (e.line - 1) * lh + lh / 2 - 4) + 'px';
