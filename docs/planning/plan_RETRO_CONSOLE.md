@@ -2119,12 +2119,24 @@ snippet goes inside a function: a caret in a string, a comment or sprite art cou
 finished first, a line that ends in a return, break or continue (even `x(); return; // note`, even with comment lines
 below it) gets the statement above it, the whole else chain after an `if` (any mix of `} else {` and `else if` on a line of
 its own, a blank line between) is passed before the statement goes in, a caret on the line that closes its function puts the
-statement above that line, one level in, and with the caret outside every function the statement joins the end of the
-`@on_tick` body. What Insert guarantees: it is compile-checked. Before anything moves, the cart with the text at its planned
+statement above that line, one level in, a caret before the brace of `} else {` goes at the end of the branch that closes
+there, a next line that opens with an operator (or `catch`) continues the statement above it, and with the caret outside
+every function the statement joins the end of the `@on_tick` body. A function that shares a line with its header (a one-line
+function, a one-line `@entry`, a one-line `@on_tick` that ends in `return`) keeps the statement in itself, never in another
+function: it goes on a line of its own after the caret's statement, or above the first `return`, `break` or `continue` up to
+it, and a caret in a block inside such a function is refused ("put the caret on a line of its own inside the function").
+What Insert guarantees: it is compile-checked, with one limit. The compiler stops at the first lex or parse error, so a cart
+that has one shows the same errors with the text in it; Insert then goes ahead on the placement rules alone and the message
+says the cart does not compile now, so the placement was not checked (a mistake that only a later compile stage would catch,
+a statement after a `return` among them, is not seen then, unless a placement rule excludes it). Before anything moves, the cart with the text at its planned
 place (a native's parameters filled with simple values of their types) is compiled in a second instance of the module, so
 the running game is never replaced; if that adds an error the cart did not already have, nothing is inserted and the message
-says it does not fit at the caret and where it would (a statement inside a function body, a declaration at the top level).
-If the second instance cannot be made the placement rules above decide alone. Insert refuses, with the code unchanged: a
+says it does not fit at the caret and where it would (a statement inside a function body, a declaration at the top level);
+when the same text fails the same way at the end of the cart the caret is not the reason, and the message says the text does
+not compile in this cart. If the second instance cannot be made the placement rules above decide alone. The check is a
+compile of the whole cart on the main thread, a stall in the page and the game of about 100 to 230 ms for HOMEFIRE with the
+wasm module and 0.4 to 0.8 s with wasm2js (two compiles when the cart already has errors), and the second instance holds
+another 32 MB; a worker would need its own file and the cart seam in it, so the check stays on the main thread. Insert refuses, with the code unchanged: a
 statement with no function to hold it, a caret in a struct or enum body, in a `switch` body or in a `match` body (inside
 an arm block that spans lines it is fine; an arm written on one line is refused), a declaration inside a function, and a declaration of a name the cart has. A declaration goes outside every function,
 below the caret's line, or above the whole group when the caret is on a function header, a bare annotation or a comment
@@ -2133,7 +2145,9 @@ in the Docs, as a message with Undo and Show in code; Undo takes back the insert
 and the message closes at the next edit and shows the error count of the next compile. A refusal says where the caret has to be
 and offers Go to code, and on a phone it leaves the sheet open (a successful Insert closes it onto the code, shows no message,
 and reopening the sheet puts each tab back where it was scrolled). When the editor is out of sight the keys stay in the Docs,
-also after Insert from a card. An example is offered only when every call in it is a native or defined in it, it is not a grammar
+also after Insert from a card. An example is offered only when it compiles in a console cart (20 guide examples show sized integers, `string`,
+`@obf_keyed` or `f32` fields; `docs_examples_test` compiles each example in a fixture cart and fails with the fitting list
+kept in `ide_docs_ui.js`, so nothing is compiled to decide it at run time), every call in it is a native or defined in it, it is not a grammar
 schematic (`...`, `param`, `rettype`), its comments do not say it fails (`compile error`, `trap`) and it does not assign to a name
 it does not declare, and a whole cart (one with its own `@entry` or `@on_tick`) is offered Copy alone; no example shows under
 two groups of the Reference; search takes key chords with or without the plus (`ctrl+z`), finds the note about the game keys, and lists natives
