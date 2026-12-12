@@ -29,7 +29,7 @@
       seen[m.files[i]] = true;
     }
     if (!seen[m.entry]) return null;
-    var tabs = Array.isArray(m.tabs) ? m.tabs.filter(function (t) { return seen[t] === true; }) : [];
+    var tabs = Array.isArray(m.tabs) ? m.tabs.filter(function (t, i, all) { return seen[t] === true && all.indexOf(t) === i; }) : [];
     var view = {};
     if (m.view && typeof m.view === 'object') {
       Object.keys(m.view).forEach(function (p) {
@@ -110,7 +110,7 @@
         if (!Bundle.validName(p) || p === Files.ENTRY) { skipped.push(p); return; }
         files[p] = t; order.push(p); recovered.push(p); hasDraft = true;
       });
-      var tabs = man ? man.tabs.filter(function (t) { return files[t] !== undefined; }) : [];
+      var tabs = man ? man.tabs.filter(function (t, i, all) { return files[t] !== undefined && all.indexOf(t) === i; }) : [];
       recovered.forEach(function (p) { if (tabs.indexOf(p) < 0) tabs.push(p); });
       if (tabs.indexOf(Files.ENTRY) < 0) tabs.unshift(Files.ENTRY);
       var active = man && files[man.active] !== undefined ? man.active : Files.ENTRY;

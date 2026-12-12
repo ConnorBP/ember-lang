@@ -12,7 +12,7 @@
 
   var MAX_BYTES = 1048576;         // kMaxSourceBytes (console/core/ember_console.hpp)
   var MAX_DEPTH = 64;              // MAX_IMPORT_DEPTH (src/import.cpp)
-  var NAME_RE = /^[a-z0-9_-]+\.ember$/;
+  var NAME_RE = /^[a-z0-9_-]{1,58}\.ember$/;
   // same class as the C++ regex's \s (ECMAScript std::regex: space, \t \n \v \f \r), not JS's wider \s
   var IMPORT_RE = /^[ \t\n\v\f\r]*import[ \t\n\v\f\r]+"([^"]+)"[ \t\n\v\f\r]*;[ \t\n\v\f\r]*$/;
   var BEGIN_RE = /^\/\/ --- begin import: (.+) ---$/;

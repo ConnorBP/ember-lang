@@ -195,11 +195,11 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
   });
   await test('hostile text stays fast and a link names no cart of this browser', async () => {
     const t0 = Date.now();
-    eq(S.readImport('http://' + '?'.repeat(200000) + '#a#share=').kind, 'source', 'a long run of ? before the marker');
+    eq(S.readImport('http://' + '?'.repeat(200000) + '#a#share=').kind, 'none', 'a long run of ? before the marker is a web address and is refused fast');
     eq(S.readImport('?'.repeat(200000) + '#share=').kind, 'none', 'a bare run of ? with no link after it');
     const took = Date.now() - t0;
     if (took > 200) throw new Error('both finish in under 200 ms, took ' + took);
-    eq(S.readImport('https://a/b#c' + '#share=1.p.2.00000000.AAAA').kind, 'source', 'a second # puts the text back to source');
+    eq(S.readImport('https://a/b#c' + '#share=1.p.2.00000000.AAAA').kind, 'none', 'a second # leaves a web address, which is refused');
     const json = new TextEncoder().encode(JSON.stringify({ format: S.FORMAT, v: 1, title: 'Id', id: 'hello', entry: 'main.ember', files: { 'main.ember': 'fn a() {}\n' } }));
     const fragment = '#share=1.p.' + json.length + '.' + ('00000000' + S.fnv1a(json).toString(16)).slice(-8) + '.' + S.b64urlEncode(json);
     eq(S.readProject(JSON.parse(new TextDecoder().decode(json))).project.id, 'hello', 'the project reader keeps an id');
@@ -216,6 +216,22 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     }
     eq(S.b64urlDecode('A'), null, 'a lone character');
     eq(S.b64urlDecode('A+B/'), null, 'the standard alphabet');
+  });
+
+  await test('review round 2: tab repeats, long names, web addresses, stray text, oversize JSON', async () => {
+    const proj = (files, tabs) => ({ format: S.FORMAT, v: 1, title: 't', entry: 'main.ember', files, tabs });
+    const base = { 'main.ember': 'fn a() {}\n', 'util.ember': 'fn b() {}\n' };
+    eq(S.readProject(proj(base, Array(40).fill('util.ember'))).project.tabs, ['util.ember'], 'forty copies of one tab decode to one');
+    eq(S.readProject(proj(base, ['main.ember', 'util.ember', 'main.ember'])).project.tabs, ['main.ember', 'util.ember'], 'a repeated tab is kept once, in order');
+    eq(S.readProject(proj({ 'main.ember': 'x', ['x'.repeat(5000) + '.ember']: 'y' })).ok, false, 'a 5000 character file name is refused');
+    eq(S.readProject(proj({ 'main.ember': 'x', ['x'.repeat(58) + '.ember']: 'y' })).ok, true, 'a 64 character file name is allowed');
+    const url = S.readImport('https://example.com/some/page');
+    eq(url.kind, 'none', 'a bare web address is not importable'); eq(/web address/.test(url.reason), true, 'and says so');
+    eq(S.readImport('hello there').unlikely, true, 'text with no fn, struct or global is flagged');
+    eq(!!S.readImport('fn tick() {}\n').unlikely, false, 'ember code is not flagged');
+    const quotes = { title: 't', files: { 'main.ember': '"'.repeat(S.MAX_SOURCE_BYTES) } };
+    const e = await S.encode(quotes, null);
+    eq(e.tooBig === true && e.fragment === '', true, 'a cart whose JSON passes the cap gets no link');
   });
 
   console.log(failures ? 'cart_share_test: FAIL (' + failures + ')' : 'cart_share_test: PASS');

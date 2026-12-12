@@ -208,7 +208,7 @@
       files[names[i]] = raw[names[i]];
     }
     if (!Object.prototype.hasOwnProperty.call(files, ENTRY)) return bad('The cart has no main.ember.');
-    var tabs = Array.isArray(obj.tabs) ? obj.tabs.filter(function (p) { return typeof p === 'string' && Object.prototype.hasOwnProperty.call(files, p); }).slice(0, MAX_FILES) : [];
+    var tabs = Array.isArray(obj.tabs) ? obj.tabs.filter(function (p, i, all) { return typeof p === 'string' && Object.prototype.hasOwnProperty.call(files, p) && all.indexOf(p) === i; }).slice(0, MAX_FILES) : [];
     return { ok: true, project: {
       title: cleanTitle(obj.title), id: typeof obj.id === 'string' && ID_RE.test(obj.id) ? obj.id : '', entry: ENTRY, files: files,
       tabs: tabs, active: typeof obj.active === 'string' && tabs.indexOf(obj.active) >= 0 ? obj.active : ENTRY, bytes: total } };
@@ -231,6 +231,7 @@
   // Resolves { fragment, codec, bytes, check } with fragment '#share=...'.
   function encode(project, deflate) {
     var json = utf8(JSON.stringify(payloadOf(project))), check = hex8(fnv1a(json));
+    if (json.length > MAX_JSON_BYTES) return Promise.resolve({ fragment: '', codec: 'big', bytes: json.length, check: check, tooBig: true });
     var make = function (codec, data) {
       return { fragment: '#share=1.' + codec + '.' + json.length + '.' + check + '.' + b64urlEncode(data), codec: codec, bytes: json.length, check: check };
     };
@@ -309,12 +310,13 @@
       r = decodeHash(t.slice(at));
       return r.ok ? { kind: 'link', project: r.project } : { kind: 'none', reason: r.reason };
     }
+    if (/^https?:\/\/\S+$/i.test(t)) return { kind: 'none', reason: 'That is a web address, not an Ember Pocket link: a share link ends in #share= and a long run of letters.' };
     var s = Bundle.split(stripBom(text), ENTRY), names = Object.keys(s.files), total = 0, i;
     var lines = 0;
     for (i = 0; i < names.length; i++) { total += utf8(s.files[names[i]]).length; lines += lineCount(s.files[names[i]]); }
     if (total > MAX_SOURCE_BYTES || names.length > MAX_FILES) return { kind: 'none', reason: 'This is larger than a cart can be.' };
     if (lines > MAX_LINES) return { kind: 'none', reason: TOO_LONG };
-    return { kind: 'source', project: { title: '', id: '', entry: ENTRY, files: s.files, tabs: [], active: ENTRY, bytes: total } };
+    return { kind: 'source', unlikely: !/\b(fn|struct|global|static_assert)\b/.test(text), project: { title: '', id: '', entry: ENTRY, files: s.files, tabs: [], active: ENTRY, bytes: total } };
   }
 
   EP.CartShare = {
