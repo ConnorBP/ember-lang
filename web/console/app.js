@@ -1397,7 +1397,10 @@
   // Log line with Restore and Discard; both act only on the exact text bound to the line (Discard asks once, in the page)
   function addStuckLog(text, id, act, key, bound, label, what) {
     key = key || keyStuck(id);
-    addLogAction(text, 'warn', label || 'Restore stuck draft', act);
+    const restore = addLogAction(text, 'warn', label || 'Restore stuck draft', function () {
+      act();
+      if (store.get(key) !== bound) { restore.remove(); d.remove(); }   // used: the kept text is no longer what this line offers
+    });
     const li = el.logList.lastElementChild;
     if (!li) return;
     const d = document.createElement('button'); d.type = 'button'; d.className = 'link'; d.textContent = 'Discard';
