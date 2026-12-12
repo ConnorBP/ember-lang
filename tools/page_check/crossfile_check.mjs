@@ -371,6 +371,8 @@ await sect('phone', async () => {
   const three = await geo();
   check(three.display !== 'none' && three.inMenu && three.inside && three.h >= 36, 'phone: Copy cart shows in the More menu for three files, inside it and a tap target ' + JSON.stringify(three));
   await shot('f3_phone_more');
+  const rows = await evj("(function () { const g = document.getElementById('btnCopyCart').closest('.ph-grp'), tops = []; Array.from(g.querySelectorAll('.tb-btn')).forEach((k) => { const b = k.getBoundingClientRect(); if (b.width > 0 && tops.indexOf(Math.round(b.top)) < 0) tops.push(Math.round(b.top)); }); return { rows: tops.length, last: Array.from(g.querySelectorAll('.tb-btn')).filter((k) => k.getBoundingClientRect().width > 0).pop().getBoundingClientRect().width, grp: g.getBoundingClientRect().width }; })()");
+  check(rows.rows === 2 && rows.last < rows.grp * 0.7, 'phone: four cart action buttons sit two by two, Revert not stretched across ' + JSON.stringify(rows));
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
   await clickSel('#btnCopyCart'); await wait('window.__copied !== null', 2000);
   check((await ev('window.__copied || ""')).indexOf('// --- begin import: util.ember ---') >= 0, 'phone: a tap on Copy cart copies the bundle');
