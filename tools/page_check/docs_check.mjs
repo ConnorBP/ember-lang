@@ -401,7 +401,7 @@ async function desktop(label) {
     await setCart(brokenCart);
     await caretEnd();
     await pressSel('#dx-n-rect .dx-act'); await sleep(900);
-    check(/Inserted at line/.test((await toast()) || '') && /does not compile now, so the placement was not checked/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
+    check(/Inserted at line/.test((await toast()) || '') && /not compiled: the cart has a syntax error/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
     const clash = 'fn other() {\n    let a: i64 = 1;\n    cls(1);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(clash);
     await showTab('guide'); await openPage('Types');

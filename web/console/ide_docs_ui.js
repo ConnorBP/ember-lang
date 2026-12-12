@@ -394,13 +394,122 @@
       else if (PUNCT.indexOf(code.charAt(i)) < 0) fail(i, 'character');
       i++;
     }
-    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed };
+    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed, headers: [] };
   }
   function spanAt(sc, x) {                  // the span strictly around offset x: { start, end, kind }, else null
     var lo = 0, hi = sc.spans.length / 3 - 1, k = -1;
     while (lo <= hi) { var mid = (lo + hi) >> 1; if (sc.spans[mid * 3] < x) { k = mid; lo = mid + 1; } else hi = mid - 1; }
     return k >= 0 && x < sc.spans[k * 3 + 1] ? { start: sc.spans[k * 3], end: sc.spans[k * 3 + 1], kind: sc.spans[k * 3 + 2] } : null;
   }
+  function braceAround(sc, x) {             // the innermost '{' (index) whose body holds offset x: open < x <= close, else -1
+    var lo = 0, hi = sc.open.length - 1, b = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (sc.open[mid] < x) { b = mid; lo = mid + 1; } else hi = mid - 1; }
+    while (b >= 0 && sc.close[b] < x) b = sc.parent[b];
+    return b;
+  }
+  function codeText(sc, a, b) { var s = ''; for (var i = a; i < b; i++) s += sc.kind[i] ? (sc.code.charAt(i) === '\n' ? '\n' : ' ') : sc.code.charAt(i); return s; }
+  var BLOCK_KINDS = [['fn', /\bfn\s+[A-Za-z_]\w*\s*\(/], ['lambda', /\bfn\s*\(/], ['ctl', /^(?:else\s+)?if\b|^else$|^while\b|^for\b|^do$|^try$|^catch\b/], ['arm', /=>$/],
+    ['case', /^(?:case\b[\s\S]*|default\s*):$/], ['match', /\bmatch\b/], ['switch', /^switch\b/], ['decl', /^(?:@\w+(?:\([^)]*\))?\s+)*(?:priv\s+)?(?:struct|enum|namespace)\b/], ['block', /^$/]];
+  var STATEMENT_BLOCKS = { fn: true, lambda: true, ctl: true, arm: true, case: true, block: true };
+  function headerOf(sc, b) {                // { text, start, kind } of brace b: the code before it back to a ';', '{' or '}' outside brackets
+    if (sc.headers[b]) return sc.headers[b];
+    var j = sc.open[b] - 1, depth = 0, code = sc.code;
+    for (; j >= 0; j--) {
+      if (sc.kind[j]) continue;
+      var c = code.charAt(j);
+      if (c === ')' || c === ']') depth++;
+      else if ((c === '(' || c === '[') && depth > 0) depth--;
+      else if (depth === 0 && (c === ';' || c === '{' || c === '}')) break;
+    }
+    var text = codeText(sc, j + 1, sc.open[b]).trim().replace(/^,\s*/, ''), kind = 'expr';
+    for (var k = 0; k < BLOCK_KINDS.length; k++) if (BLOCK_KINDS[k][1].test(text)) { kind = BLOCK_KINDS[k][0]; break; }
+    return (sc.headers[b] = { text: text, start: j + 1, kind: kind });
+  }
+  function functionAround(sc, x) {          // the innermost named function (brace index) whose body holds x, else -1
+    for (var b = braceAround(sc, x); b >= 0; b = sc.parent[b]) if (headerOf(sc, b).kind === 'fn') return b;
+    return -1;
+  }
+  function codeBefore(sc, x) { for (var i = x - 1; i >= 0; i--) if (!sc.kind[i] && !/\s/.test(sc.code.charAt(i))) return i; return -1; }
+  function codeAfter(sc, x) { for (var i = x; i < sc.code.length; i++) if (!sc.kind[i] && !/\s/.test(sc.code.charAt(i))) return i; return -1; }
+  // the statements at the top of block b: [{ start, end, jump }], a compound statement ending at its '}' unless an else or catch follows
+  function statementsIn(sc, b) {
+    var code = sc.code, out = [], cur = -1, depth = 0, i, end = sc.close[b];
+    for (i = sc.open[b] + 1; i < end; i++) {
+      if (sc.kind[i]) continue;
+      var c = code.charAt(i);
+      if (/\s/.test(c)) continue;
+      if (cur < 0) cur = i;
+      if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth--;
+      else if (c === '{' && depth === 0) {
+        var inner = braceAround(sc, i + 1), head = codeText(sc, cur, i).trim();
+        i = sc.close[inner];
+        if (/^(?:if|else|while|for|match|switch|try|catch)\b/.test(head) || head === '' || /^(?:case\b[\s\S]*|default\s*):$/.test(head)) {
+          var next = codeAfter(sc, i + 1), word = next >= 0 ? /^[A-Za-z_]\w*/.exec(code.slice(next, next + 8)) : null;
+          if (!(word && (word[0] === 'else' || word[0] === 'catch'))) { out.push({ start: cur, end: i + 1 }); cur = -1; }
+        }
+      }
+      else if (c === ';' && depth === 0) { out.push({ start: cur, end: i + 1 }); cur = -1; }
+    }
+    if (cur >= 0) out.push({ start: cur, end: end, open: true });
+    out.forEach(function (s) { s.jump = /^(?:return|break|continue)\b/.test(code.slice(s.start, s.end)); });
+    return out;
+  }
+  function lineOf(code, x) { return code.lastIndexOf('\n', x - 1); }
+  // where a statement from caret point `at` may go: { fn: the function whose body holds it, closed: the function whose body closes on its line before it,
+  // headed: the function whose header holds it, tick: the @on_tick function when no brace is open at it } (each a brace index or -1)
+  function caretPlaces(sc, at) {
+    var out = { fn: functionAround(sc, at), closed: -1, closedAll: [], headed: -1, tick: -1 }, line = lineOf(sc.code, at), b;
+    if (out.fn >= 0) return out;
+    for (b = 0; b < sc.open.length; b++) {
+      if (sc.close[b] < at && sc.close[b] > line && headerOf(sc, b).kind === 'fn') { out.closed = b; out.closedAll.push(b); }
+      if (sc.parent[b] < 0 && out.tick < 0 && headerOf(sc, b).kind === 'fn' && /@on_tick\b/.test(headerOf(sc, b).text)) out.tick = b;
+    }
+    var next = braceAround(sc, at) + 1;
+    while (next < sc.open.length && sc.open[next] < at) next++;
+    if (next < sc.open.length && headerOf(sc, next).kind === 'fn' && headerOf(sc, next).start <= at) out.headed = next;
+    for (b = braceAround(sc, at); b >= 0; b = sc.parent[b]) if (!/^(?:decl|expr)$/.test(headerOf(sc, b).kind)) out.tick = -1;   // only data braces (struct, enum, namespace, an initializer) may stand around it
+    return out;
+  }
+  // '' when the plan is sound, else why not: only blank code is replaced, every comment and string reads as before, a statement is at a statement
+  // boundary of the caret's function (the @on_tick body from outside every function), a declaration between top-level items
+  function misplacement(sc, to, p, isDecl) {
+    var code = sc.code, n = code.length, q = p.from, t = p.text, i;
+    var caret = spanAt(sc, to), at = caret ? caret.end : to;
+    if (sc.unclosed && (at >= sc.unclosed.at || q >= sc.unclosed.at)) return 'unclosed';
+    for (i = p.from; i < p.to; i++) if (sc.kind[i] || !/\s/.test(code.charAt(i))) return 'replaces code';
+    if (spanAt(sc, q)) return 'inside a comment or string';
+    if (q > 0 && sc.kind[q - 1] === LINE_COMMENT && t.charAt(0) !== '\n') return 'joins a line comment';
+    if (q > 0 && !/\s/.test(code.charAt(q - 1)) && !/^\s/.test(t)) return 'joins the token before it';
+    if (p.to < n && !/\s/.test(code.charAt(p.to)) && !/\s$/.test(t)) return 'joins the token after it';
+    var own = scanCode(t), last = own.spans.length - 3;
+    if (own.unclosed) return 'the text opens a comment or string it does not close';
+    if (last >= 0 && own.spans[last + 1] === t.length && own.spans[last + 2] === LINE_COMMENT && p.to < n && code.charAt(p.to) !== '\n') return 'its last comment swallows code';
+    var bq = braceAround(sc, q);
+    if (isDecl) {
+      if (bq >= 0) return 'a declaration inside braces';
+      var before = codeBefore(sc, q), after = codeAfter(sc, p.to);
+      if (before >= 0 && !/[;}]/.test(code.charAt(before))) return 'a declaration inside a top-level item';
+      if (after >= 0 && !/[A-Za-z_@]/.test(code.charAt(after))) return 'a declaration inside a top-level item';
+      return '';
+    }
+    var fq = functionAround(sc, q);
+    if (fq < 0) return 'outside every function';
+    if (!STATEMENT_BLOCKS[headerOf(sc, bq).kind]) return 'inside ' + headerOf(sc, bq).kind + ' braces';
+    var all = statementsIn(sc, bq), prev = null;
+    for (i = 0; i < all.length; i++) {
+      var s = all[i];
+      if (s.start < q && q < s.end && codeText(sc, s.start, q).trim() && codeText(sc, q, s.end).trim()) return 'inside a statement';
+      if (s.end <= q) prev = s;
+    }
+    if (prev && prev.jump) return 'after a return, break or continue';
+    var places = caretPlaces(sc, at);
+    if (places.fn >= 0) return places.fn === fq ? '' : 'another function';
+    if (fq === places.headed && fq !== places.tick) return statementsIn(sc, fq).some(function (st) { return st.end <= q; }) ? 'below the top of the function whose header holds the caret' : '';
+    return places.closedAll.indexOf(fq) >= 0 || fq === places.tick ? '' : 'another function';
+  }
+  function braceKinds(code) { var sc = scanOf(code); return sc.open.map(function (o, b) { return headerOf(sc, b).kind; }); }
+  function warmScan(code) { scanCode(code); scanOf(code); }
   var recentScans = [];
   function scanOf(code) {                  // the cart and the example text alternate, so two are kept
     for (var i = 0; i < recentScans.length; i++) if (recentScans[i].code === code) return recentScans[i];
@@ -435,9 +544,58 @@
     }
     var isDecl, body, masked, unit;
     if (what === 'colour') return plan(from, to, text, -1);
-    masked = maskCode(code);
-    isDecl = DECLARATION_START.test(text); body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
-    unit = indentUnitOf(code, masked);
+    return guarded();
+    function prepare() {
+      masked = maskCode(code);
+      isDecl = DECLARATION_START.test(text); body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
+      unit = indentUnitOf(code, masked);
+    }
+    function guarded() {
+      var out, sc, at, places, why;
+      try {
+        prepare();
+        out = byRules();
+        sc = scanOf(code); var caretSpan = spanAt(sc, to); at = caretSpan ? caretSpan.end : to; places = caretPlaces(sc, at);
+        if (out.error && (isDecl || places.fn < 0 || !/inside a function to insert code/.test(out.error))) return out;
+        why = out.error ? 'refused' : misplacement(sc, to, out, isDecl);
+        if (!why) return out;
+        if (why === 'unclosed') return { error: 'line ' + code.slice(0, sc.unclosed.at).split('\n').length + ' opens a ' + sc.unclosed.what + ' that never closes: close it, then Insert' };
+        if (isDecl) return { error: braceAround(sc, at) >= 0 ? 'move the caret outside every function to insert a declaration' : 'move the caret to an empty line between two declarations' };
+        var f = places.fn >= 0 ? places.fn : /^below the top/.test(why) ? places.headed : places.closed >= 0 ? places.closed : places.headed >= 0 ? places.headed : places.tick;
+        if (f < 0) return { error: 'put the caret inside a function to insert code' };
+        var lineStart = lineBounds(code, at).start, lead = codeAfter(sc, lineStart);
+        if (places.fn >= 0 && lead > at && lead < lineBounds(code, at).end) at = lead;      // a caret in the indent counts from the code it stands before
+        var blocks = [];
+        if (places.fn >= 0) for (var k = braceAround(sc, at); k >= 0 && k !== f; k = sc.parent[k]) if (STATEMENT_BLOCKS[headerOf(sc, k).kind]) { blocks.push(k); break; }
+        blocks.push(f);
+        for (var i = 0; i < blocks.length; i++) {
+          var from = places.fn >= 0 ? at : f === places.headed ? -1 : Infinity;
+          var again = placeAfter(sc, blocks[i], from), whyAgain = again ? misplacement(sc, to, again, false) : 'no statement';
+          if (!whyAgain) return again;
+        }
+        var name = /\bfn\s+([A-Za-z_]\w*)/.exec(headerOf(sc, f).text)[1], first = codeAfter(sc, headerOf(sc, f).start);
+        return { error: 'Insert found no safe place in ' + name + ' (line ' + code.slice(0, first).split('\n').length + '): put the caret on an empty line in its body' };
+      } catch (e) {
+        return { error: 'Insert could not check where this goes (' + e.message + ')' };
+      }
+    }
+    // the statement on a line of its own after the statement of block b that holds `from` (and a comment that trails it), or above the first jump up to it
+    function placeAfter(sc, b, from) {
+      var all = statementsIn(sc, b), open = sc.open[b], close = sc.close[b], k = -1, jump = -1;
+      all.forEach(function (st, i) { if (st.start <= from) k = i; if (st.jump && jump < 0) jump = i; });
+      var anchor = k >= 0 ? all[k].end : open + 1;
+      if (jump >= 0 && jump <= k) anchor = jump > 0 ? all[jump - 1].end : open + 1;
+      for (;;) {                             // a comment that starts on the anchor's line stays with its statement
+        var j = anchor;
+        while (j < close && (code.charAt(j) === ' ' || code.charAt(j) === '\t')) j++;
+        if (j >= close || (sc.kind[j] !== LINE_COMMENT && sc.kind[j] !== BLOCK_COMMENT)) break;
+        anchor = spanAt(sc, j + 1).end;
+      }
+      var gap = /^\s*/.exec(code.slice(anchor, close))[0].length, last = anchor + gap === close;
+      var first = codeAfter(sc, headerOf(sc, b).start), outer = indentOf(code.slice(lineBounds(code, first).start)), pad = outer + unit;
+      return plan(anchor, anchor + gap, '\n' + (what === 'example' ? reindent(body, pad) : pad + body) + '\n' + (last ? outer : pad), markIn('\n' + pad, body));
+    }
+    function byRules() {
     var caret = spanEndAt(code, to), here = isDecl ? null : oneLineFunction(masked, caret);
     if (here) {
       var inner = caret > here.open ? openHeaders(masked, caret) : [];
@@ -505,6 +663,7 @@
     var stmt = what === 'example' ? reindent(body, indent) : indent + body;
     if (!line.trim()) return plan(b.start, b.end, stmt, markIn(indent, body));
     return plan(b.end, b.end, '\n' + stmt, markIn('\n' + indent, body));
+  }
   }
 
   // ---- terms and spans -------------------------------------------------------------------------------------
@@ -725,7 +884,7 @@
     model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet,
-    maskCode: maskCode, scanCode: scanCode
+    maskCode: maskCode, scanCode: scanCode, misplacement: misplacement, braceKinds: braceKinds, warmScan: warmScan
   };
 
   // ---- DOM ---------------------------------------------------------------------------------------------------

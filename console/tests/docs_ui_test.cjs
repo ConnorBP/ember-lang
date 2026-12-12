@@ -386,6 +386,114 @@ section('insert scan');
   shipped.forEach((f) => { const code = fs.readFileSync(f, 'utf8'); check(P.maskCode(code) === maskR6(code), 'maskCode equals the round 6 mask on ' + path.basename(f)); check(!P.scanCode(code).lexError, path.basename(f) + ' has no lex error'); });
 }
 
+// ---- the guard that every Insert plan passes ---------------------------------------------------------------------------
+section('insert guard');
+{
+  const put = (code, at, text, what) => { const r = P.planInsert(code, at, at, text, what); return r.error ? r.error : code.slice(0, r.from) + r.text + code.slice(r.to); };
+  const cls = (code, at) => put(code, at, 'cls(c)', 'cls');
+  const tail = '@on_tick fn tick() {\n    y();\n}\n';
+  const after = (code, word, k) => code.indexOf(word) + (k === undefined ? word.length : k);
+  let c;
+  c = 'fn f()\n{ x(); }\n' + tail;
+  eq(cls(c, after(c, 'x')), 'fn f()\n{ x();\n    cls(c);\n}\n' + tail, 'an Allman one-line body takes the call in its own function');
+  c = 'fn f() -> i64\n{ return 1; }\n' + tail;
+  eq(cls(c, after(c, 'return', 2)), 'fn f() -> i64\n{\n    cls(c);\n    return 1; }\n' + tail, 'an Allman one-line return takes it above the return');
+  c = 'fn f(a: i64,\n     b: i64) { x(); }\n' + tail;
+  eq(cls(c, after(c, 'x')), 'fn f(a: i64,\n     b: i64) { x();\n    cls(c);\n}\n' + tail, 'parameters over two lines');
+  c = 'fn a1() {\n    x();\n} fn b1() { y(); }\n' + tail;
+  eq(cls(c, after(c, 'y')), 'fn a1() {\n    x();\n} fn b1() { y();\n    cls(c);\n}\n' + tail, 'a function that opens on another one\'s closing line holds its own caret');
+  eq(cls(c, after(c, '} fn') + 1), 'fn a1() {\n    x();\n    cls(c);\n} fn b1() { y(); }\n' + tail, 'a caret right after the first function\'s brace goes into it');
+  c = 'fn f() {\n    let m: u8[] = r"""\n##\n""";\n    x();\n}\n' + tail;
+  eq(cls(c, after(c, 'let', 1)), 'fn f() {\n    let m: u8[] = r"""\n##\n""";\n    cls(c);\n    x();\n}\n' + tail, 'a raw string let keeps its art');
+  c = 'fn f() {\n    x(); /* a note\n    goes on */\n    z();\n}\n' + tail;
+  eq(cls(c, after(c, 'x')), 'fn f() {\n    x(); /* a note\n    goes on */\n    cls(c);\n    z();\n}\n' + tail, 'a block comment opened after code stays whole');
+  c = 'fn f(n: i64) {\n    if (n > 0) {\n        x(); /* a note\n        goes on */\n        z();\n    }\n    w();\n}\n' + tail;
+  eq(cls(c, 41), 'fn f(n: i64) {\n    if (n > 0) {\n        x(); /* a note\n        goes on */\n        cls(c);\n        z();\n    }\n    w();\n}\n' + tail, 'the same inside an if keeps the call in the if');
+  c = 'fn f(n: i64) {\n    if (n > 0) {\n        let m: u8[] = r"""\n##\n""";\n        text(m);\n    }\n    w();\n}\n' + tail;
+  eq(cls(c, 42), 'fn f(n: i64) {\n    if (n > 0) {\n        let m: u8[] = r"""\n##\n""";\n        cls(c);\n        text(m);\n    }\n    w();\n}\n' + tail, 'a raw string let inside an if');
+  c = 'fn f() {\n    try\n    {\n        x();\n    }\n    catch (e)\n    {\n        z();\n    }\n    w();\n}\n' + tail;
+  eq(cls(c, 14), 'fn f() {\n    try\n    {\n        x();\n    }\n    catch (e)\n    {\n        z();\n    }\n    cls(c);\n    w();\n}\n' + tail, 'a caret on an Allman try goes after the whole try and catch');
+  c = 'fn f(n: i64)\n{\n    x();\n    z();\n}\n' + tail;
+  eq(cls(c, 3), 'fn f(n: i64)\n{\n    cls(c);\n    x();\n    z();\n}\n' + tail, 'a caret on an Allman fn header goes to the top of its body');
+  c = 'global a: i64 = 0;\nnamespace snd {\n    fn pop() { a = 3; }\n}\n' + tail;
+  eq(cls(c, after(c, 'a = 3', 1)), 'global a: i64 = 0;\nnamespace snd {\n    fn pop() { a = 3;\n        cls(c);\n    }\n}\n' + tail, 'a one-line function in a namespace takes the call');
+  c = 'fn f() {\n    text("a \\\nb { ");\n    x();\n}\n' + tail;
+  eq(cls(c, after(c, 'text', 1)), 'fn f() {\n    text("a \\\nb { ");\n    cls(c);\n    x();\n}\n' + tail, 'a string continued over a line break');
+  c = 'fn f() {\n    x(); /* open\n}\n' + tail;
+  eq(cls(c, after(c, 'x')), 'line 2 opens a comment that never closes: close it, then Insert', 'a comment that never closes is named');
+  c = 'struct P { x: i64; y: i64; }\n' + tail;
+  eq(cls(c, 20), 'struct P { x: i64; y: i64; }\n@on_tick fn tick() {\n    y();\n    cls(c);\n}\n', 'a caret in a one-line struct falls back to the tick');
+  c = 'fn f(n: i64)\n{\n    x();\n}\n' + tail;
+  eq(put(c, 3, 'fn g() {\n}', 'example'), 'move the caret to an empty line between two declarations', 'a declaration is not put between an Allman header and its brace');
+  c = 'global MAP: u8[] = r"""\n##\n""";\n' + tail;
+  eq(put(c, 3, 'fn g() {\n}', 'example'), 'move the caret to an empty line between two declarations', 'a declaration on a global line is refused');
+  eq(put(c, 19, 'fn g() {\n}', 'example'), 'move the caret to an empty line between two declarations', 'so is one just before the raw string');
+  eq(put(c, c.indexOf('##') + 1, 'fn g() {\n}', 'example'), 'global MAP: u8[] = r"""\n##\n""";\n\nfn g() {\n}\n' + tail, 'a caret in the art goes after the global');
+  c = 'fn f() {\n    let g = fn(v: i64) -> i64 {\n        x();\n        return v;\n    };\n}\n' + tail;
+  eq(cls(c, 50), 'fn f() {\n    let g = fn(v: i64) -> i64 {\n        x();\n        cls(c);\n        return v;\n    };\n}\n' + tail, 'a caret in a lambda body stays in the lambda');
+  c = 'fn f() {\n    let s = "ab\n    x(); /* never closed\n}\n' + tail;
+  eq(cls(c, after(c, 'x')), 'line 3 opens a comment that never closes: close it, then Insert', 'a bad string, then a comment that never closes');
+  {
+    const fresh = 'fn fresh_for_this_test() {\n    x();\n}\n';
+    ctx.Uint8Array = function () { throw new Error('scan failed'); };
+    let got;
+    try { got = P.planInsert(fresh, 30, 30, 'cls(c)', 'cls'); } finally { delete ctx.Uint8Array; }
+    eq(got, { error: 'Insert could not check where this goes (scan failed)' }, 'a failing scan refuses the Insert');
+    check(!P.planInsert(fresh, 30, 30, 'cls(c)', 'cls').error, 'the scan works again once the failure is gone');
+  }
+  {
+    const fixture = fs.readFileSync(path.join(REPO, 'console', 'tests', 'fixtures', 'docs_example_cart.ember'), 'utf8'), tick = fixture.indexOf('cls(0)') + 2;
+    check(!P.planInsert(fixture, tick, tick, 'let i: u32 = 3u;', 'example').error, 'an example with a sized integer still reaches the compile check');
+  }
+
+  const kinds = (code) => P.braceKinds(code);
+  eq(kinds('fn f()\n{ x(); }\n'), ['fn'], 'an Allman fn brace reads as a function');
+  eq(kinds('fn f(a: i64,\n b: i64) { x(); }\n'), ['fn'], 'a function with parameters over two lines');
+  eq(kinds('fn a1() {\n} fn b1() { y(); }\n'), ['fn', 'fn'], 'a function that opens after a closing brace');
+  eq(kinds('fn f() { let g = fn(v: i64) -> i64 { return v; }; }\n'), ['fn', 'lambda'], 'a lambda');
+  eq(kinds('fn f() { do { x(); } while (a); if (a) { } else if (b) { } else { } }\n'), ['fn', 'ctl', 'ctl', 'ctl', 'ctl'], 'do, if, else if and else');
+  eq(kinds('fn f() { switch (n) { case 1: { x(); } } }\n'), ['fn', 'switch', 'case'], 'a switch and a case block');
+  eq(kinds('fn f(n: i64) { match n { 0 => { x(); } } }\n'), ['fn', 'match', 'arm'], 'a match and an arm');
+  eq(kinds('struct P { x: i64; }\nglobal p: P = P { x: 1 };\n'), ['decl', 'expr'], 'a struct and a struct literal');
+
+  const bad = (code, to, plan, isDecl) => P.misplacement(P.scanCode(code), to, plan, !!isDecl);
+  const caret = (code, word, k) => code.indexOf(word) + (k === undefined ? word.length : k);
+  const base = 'fn f() {\n    x();\n}\n' + tail;
+  const plan = (from, text, to) => ({ from: from, to: to === undefined ? from : to, text: text });
+  let u = 'fn f() {\n    x(); /* open\n}\n';
+  eq(bad(u, caret(u, 'x'), plan(u.indexOf('}'), '\n    cls(c);\n')), 'unclosed', 'a plan in a comment that never closes');
+  eq(bad(base, 14, plan(base.indexOf('x'), 'cls(c);', base.indexOf('x') + 1)), 'replaces code', 'a plan over code');
+  u = 'fn f() {\n    /* note */\n}\n';
+  eq(bad(u, 12, plan(u.indexOf('note'), '\ncls(c);\n')), 'inside a comment or string', 'a plan inside a comment');
+  u = 'fn f() {\n    x(); // note\n}\n';
+  eq(bad(u, 14, plan(u.indexOf('note') + 4, 'cls(c);')), 'joins a line comment', 'a plan that continues a line comment');
+  eq(bad(base, 14, plan(base.indexOf('x();') + 4, 'b()')), 'joins the token before it', 'a plan that joins the word before it');
+  eq(bad(base, 14, plan(base.indexOf('x'), 'cls(c)', base.indexOf('x'))), 'joins the token after it', 'a plan that joins the word after it');
+  eq(bad(base, 14, plan(base.indexOf('x();') + 4, '\ncls(1); /* note')), 'the text opens a comment or string it does not close', 'text that opens a comment');
+  u = 'fn f() {\n    x();\n    y();\n}\n';
+  eq(bad(u, 14, plan(u.indexOf('x();') + 4, ' cls(c); // note', u.indexOf('x();') + 5)), 'its last comment swallows code', 'text that ends in a line comment above code');
+  eq(bad(base, 2, plan(0, 'cls(c);\n')), 'outside every function', 'a statement at the top level');
+  u = 'fn f() {\n    struct P {\n        x: i64;\n    }\n}\n';
+  eq(bad(u, 30, plan(u.indexOf('x:'), '\ncls(c);\n')), 'inside decl braces', 'a statement in a struct');
+  u = 'fn f() { let p = P { x: 1, y: 2 }; }\n' + tail;
+  eq(bad(u, 24, plan(u.indexOf('x: 1') + 1, ' cls(c); ')), 'inside expr braces', 'a statement in a struct literal');
+  u = 'fn f(n: i64) {\n    match n {\n        0 => { x(); }\n    }\n}\n';
+  eq(bad(u, 30, plan(u.indexOf('0 =>') + 1, ' cls(c); ')), 'inside match braces', 'a statement in a match body');
+  u = 'fn f(n: i64) {\n    switch (n) {\n        case 1: { x(); }\n    }\n}\n';
+  eq(bad(u, 30, plan(u.indexOf('case') + 1, ' cls(c); ')), 'inside switch braces', 'a statement in a switch body');
+  u = 'fn f() {\n    if (a) {\n        x();\n    }\n    else {\n        y();\n    }\n}\n';
+  eq(bad(u, 40, plan(u.indexOf('}\n    else') + 1, '\n    cls(c);\n   ')), 'inside a statement', 'a statement between a block and its else');
+  u = 'fn f() {\n    return 1;\n    z();\n}\n';
+  eq(bad(u, 20, plan(u.indexOf('return 1;') + 9, '\n    cls(c);\n')), 'after a return, break or continue', 'a statement after a return');
+  eq(bad(base, 14, plan(base.indexOf('y();') + 4, '\n    cls(c);')), 'another function', 'a plan in the tick for a caret in f');
+  u = 'fn f(n: i64)\n{\n    x();\n}\n' + tail;
+  eq(bad(u, 3, plan(u.indexOf('x();') + 4, '\n    cls(c);')), 'below the top of the function whose header holds the caret', 'a plan below the top for a header caret');
+  eq(bad(base, 2, plan(0, 'fn g() {\n}\n', 0), true), '', 'a declaration at the start is fine');
+  eq(bad(base, 14, plan(base.indexOf('x();') + 4, '\nfn g() {\n}\n'), true), 'a declaration inside braces', 'a declaration inside a function');
+  u = 'global a: i64 =\n    5;\n' + tail;
+  eq(bad(u, 10, plan(u.indexOf('=') + 1, '\nfn g() {\n}\n'), true), 'a declaration inside a top-level item', 'a declaration after an unfinished global');
+}
+
 // ---- file rules ------------------------------------------------------------------------------------------------------
 section('file rules');
 {

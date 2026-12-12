@@ -2122,7 +2122,7 @@
       if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
       if (!checker) return apply();
       const known = { errors: null }, found = newErrorOf(session.active, trialOf(plan), known), bad = found.bad;
-      if (!bad) return apply(found.blind ? ' - the cart does not compile now, so the placement was not checked' : '');
+      if (!bad) return apply(found.blind ? ' - not compiled: the cart has a syntax error' : '');
       const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, end = EP.DocsUI.pure.planInsert(value, value.length, value.length, text, what);
       if (!end.error && (end.from === plan.from || newErrorOf(session.active, trialOf(end), known).bad === bad)) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
       return { ok: false, message: 'This does not fit at the caret (' + said + '). ' +
@@ -2159,7 +2159,10 @@
         if (status) status.remove();
         $('docsKeys').hidden = true;
         host.dataset.renderMs = (performance.now() - t0).toFixed(1);
-        if (factory) setTimeout(loadChecker, 1500);                     // the Insert check's module instance is made while the reader looks around
+        setTimeout(function () {                                          // the Insert check's module instance and the first two scans happen while the reader looks around
+          if (factory) loadChecker();
+          try { EP.DocsUI.pure.warmScan(editor.textarea.value); } catch (e) { /* the first Insert scans instead */ }
+        }, 1500);
       } catch (e) {
         docsLoad = null; docsUi = null;                                   // a later open tries again
         const why = String((e && e.message) || e);
