@@ -2,7 +2,7 @@
 // docs_insert_fuzz_test.cjs <REPO> [ember_console.js]
 // Every caret of every shipped cart and every cart in fixtures/docs_insert goes through planInsert with a call and a declaration (and, in the
 // fixtures, a three-line block). docs_insert_judge.cjs says where each plan is wrong: the inserted text must be live code, at a statement
-// boundary, in the caret's own function (a lambda body is a function, a named function owns its header lines and takes the top of its body).
+// boundary, in the caret's own function (a lambda body is a function, a named function owns its header lines).
 // The fixtures whose baseline compiles without a lex or parse error also get a marker call compiled at every distinct plan: the compiler must
 // report the marker as unknown, which only live code does. A fixture named *_chars.ember is judged reading 'x' as a character literal.
 // One worker per shipped cart (HOMEFIRE in four) and one per fixture.
@@ -13,15 +13,16 @@ const path = require('path');
 const vm = require('vm');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
-// What Insert refused on each shipped cart before the guard knew lambdas and header lines, at every caret; HOMEFIRE's is also pinned at stride 3
-// (at % 3 === 0). The guard adds no refusal on a shipped cart, and every refusal is one of these two messages.
+// What Insert refuses on each shipped cart, at every caret; HOMEFIRE's is also pinned at stride 3 (at % 3 === 0). A statement is refused for a caret on
+// a function header, after a closing brace, or between the braces of data; a declaration for a caret in a function. A shipped cart has no lambda.
 const SHIPPED_REFUSALS = {
-  'hello.ember': { call: 0, decl: 887 },
-  'last_ember.ember': { call: 0, decl: 23085 },
-  'warmlings.ember': { call: 0, decl: 66401 },
-  'homefire.ember': { call: 8761, decl: 145273, call3: 2920, decl3: 48420, callRefusal: 'move the caret into a case block or out of the switch' },
+  'hello.ember': { call: 94, decl: 887 },
+  'last_ember.ember': { call: 2372, decl: 23085 },
+  'warmlings.ember': { call: 5350, decl: 66401 },
+  'homefire.ember': { call: 18745, decl: 145273, call3: 6227, decl3: 48420, callRefusal: 'move the caret into a case block or out of the switch' },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
+const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
 
 function loadPure(web) {
   const ctx = vm.createContext({ window: {}, performance: performance, console: console });
@@ -122,11 +123,11 @@ if (!isMainThread) {
       const pin = SHIPPED_REFUSALS[c.name];
       if (pin) {
         const callRefusal = pin.callRefusal ? 'call: ' + pin.callRefusal : null;
-        if (s.call.refused !== pin.call) fail(c.name + ': ' + s.call.refused + ' refused calls, round 6 refused ' + pin.call);
-        if (s.declaration.refused !== pin.decl) fail(c.name + ': ' + s.declaration.refused + ' refused declarations, round 6 refused ' + pin.decl);
-        if (pin.call3 !== undefined && s.call.refused3 !== pin.call3) fail(c.name + ': ' + s.call.refused3 + ' refused calls at stride 3, round 6 refused ' + pin.call3);
-        if (pin.decl3 !== undefined && s.declaration.refused3 !== pin.decl3) fail(c.name + ': ' + s.declaration.refused3 + ' refused declarations at stride 3, round 6 refused ' + pin.decl3);
-        Object.keys(c.refusals).forEach((k) => { if (k !== callRefusal && k !== 'declaration: ' + DECLARATION_REFUSAL) fail(c.name + ': ' + k); });
+        if (s.call.refused !== pin.call) fail(c.name + ': ' + s.call.refused + ' refused calls, the pin is ' + pin.call);
+        if (s.declaration.refused !== pin.decl) fail(c.name + ': ' + s.declaration.refused + ' refused declarations, the pin is ' + pin.decl);
+        if (pin.call3 !== undefined && s.call.refused3 !== pin.call3) fail(c.name + ': ' + s.call.refused3 + ' refused calls at stride 3, the pin is ' + pin.call3);
+        if (pin.decl3 !== undefined && s.declaration.refused3 !== pin.decl3) fail(c.name + ': ' + s.declaration.refused3 + ' refused declarations at stride 3, the pin is ' + pin.decl3);
+        Object.keys(c.refusals).forEach((k) => { if (k !== callRefusal && k !== 'call: ' + NOT_IN_BODY_REFUSAL && k !== 'declaration: ' + DECLARATION_REFUSAL) fail(c.name + ': ' + k); });
       }
     });
     console.log('wall ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s, load ' + require('os').loadavg()[0].toFixed(1));

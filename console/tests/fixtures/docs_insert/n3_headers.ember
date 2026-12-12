@@ -1,0 +1,57 @@
+// headers: annotations with arguments, block comments inside headers, odd spacing, functions in namespaces
+global a: i64 = 0;
+
+@event("hit { fn x() {", 3)
+fn hit() {
+    a = 1;
+}
+@obf("mba") @obf("opaque")
+fn ob(x: i64) -> i64 {
+    return x + 1;
+}
+@obf("mba")
+// a comment between the annotation and the fn
+/* and a block } one { */
+fn ob2(x: i64) -> i64
+{
+    return x * 2;
+}
+fn /* c */ cm /* d */ (/* e */ x: i64 /* { */) /* } */ -> /* f */ i64 /* g */ {
+    return x;
+}
+fn	sp	(	x	:	i64	)	->	i64	{
+	return	x;
+}
+fn   wide   (
+        x  :  i64 ,   // first
+        y  :  i64     /* second ) { */
+    )   ->   i64
+
+{
+    return x + y;
+}
+priv fn pv() {
+    a = 7;
+}
+namespace g2 {
+    global n: i64 = 0;
+    @on_reload
+    fn rl() {
+        n = 0;
+    }
+    fn two(x: i64,
+           y: i64) -> i64 {
+        return x + y;
+    }
+    fn one() { n = 1; } fn three() { n = 3; }
+}
+fn ch1() {
+    a = 1;
+} @obf("mba") fn ch2() {
+    a = 2;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    hit(); a = ob(1) + ob2(2) + cm(3) + sp(4) + wide(5, 6); pv(); g2::rl(); a = g2::two(1, 2); g2::one(); g2::three(); ch1(); ch2();
+}

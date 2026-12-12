@@ -1,0 +1,71 @@
+// lambdas in lambdas: three deep with captures, odd spacing, a lambda argument inside a lambda, two lambda arguments in one call
+global a: i64 = 0;
+fn run(cb: fn(i64) -> i64) -> i64 { return cb(1); }
+fn run2(x: fn(i64) -> i64, y: fn(i64) -> i64) -> i64 { return x(1) + y(2); }
+fn deep() {
+    let k: i64 = 2;
+    let g = fn[&k](v: i64) -> i64 {
+        k = v;
+        let h = fn [ &k ] ( w : i64 ) -> i64 {
+            k = w;
+            let z = fn(q: i64) -> i64 {
+                a = q;
+
+                return q;
+            };
+            return z(w);
+        };
+        return h(v);
+    };
+    a = g(3);
+}
+fn argin() {
+    let g = fn(v: i64) -> i64 {
+        a = v;
+        return run(fn(w: i64) -> i64 {
+            a = w;
+            return w + 1;
+        });
+    };
+    a = g(1);
+}
+fn twoargs() {
+    a = run2(fn(v: i64) -> i64 {
+        a = v;
+        return v;
+    }, fn(w: i64) -> i64 {
+        a = w;
+        return w;
+    });
+}
+fn oneliners() {
+    let g = fn(v: i64) -> i64 { let h = fn(w: i64) -> i64 { return w; }; return h(v); };
+    let t = a > 0 ? fn(v: i64) -> i64 {
+        a = v;
+        return v;
+    } : fn(v: i64) -> i64 { return 0; };
+    a = g(1) + t(2);
+}
+fn any(cb: fn(i64) -> bool) -> bool { return cb(1); }
+fn conds() {
+    if (any(fn(v: i64) -> bool {
+        a = v;
+        return v > 0;
+    })) {
+        let g = fn(v: i64) -> i64 {
+            if (v > 0) {
+                a = v;
+            }
+            while (a > 9) {
+                a = a - 1;
+            }
+            return v;
+        };
+        a = g(1);
+    }
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    deep(); argin(); twoargs(); oneliners(); conds();
+}

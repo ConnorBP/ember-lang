@@ -1,0 +1,21 @@
+// a char literal the compiler reads as an error character and a closing brace: '}'
+global a: i64 = 0;
+fn chars() {
+    let c: i64 = '}';
+    a = 1;
+    a = 2;
+}
+fn pair() {
+    let o: i64 = '{';
+    a = 4;
+    let c: i64 = '}';
+    a = 5;
+}
+fn other() {
+    a = 3;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    chars();
+}
