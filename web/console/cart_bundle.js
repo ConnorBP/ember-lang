@@ -11,6 +11,7 @@
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
 
   var MAX_BYTES = 1048576;         // kMaxSourceBytes (console/core/ember_console.hpp)
+  var MAX_ROWS_PER_KIND = 50;      // the core stops at 50 errors too
   var MAX_DEPTH = 64;              // MAX_IMPORT_DEPTH (src/import.cpp)
   var NAME_RE = /^[a-z0-9_-]+\.ember$/;
   var MAX_NAME_CHARS = 64;         // the longest name a link, an import or a new file may carry; stored carts keep what they have
@@ -120,7 +121,16 @@
     var rows = [], out = [], map = [], perFile = {}, included = [], matches = 0;
     var seen = {}, onStack = {};
 
-    function row(kind, path, line, col, msg) { rows.push({ kind: kind, path: path, line: line, col: col, msg: msg }); }
+    var shown = { import: 0, warn: 0 }, dropped = { import: 0, warn: 0 };
+    function row(kind, path, line, col, msg) {
+      if (shown[kind] >= MAX_ROWS_PER_KIND) { dropped[kind]++; return; }
+      shown[kind]++;
+      rows.push({ kind: kind, path: path, line: line, col: col, msg: msg });
+    }
+    function closingRows(entryPath) {
+      if (dropped.import) rows.push({ kind: 'import', path: entryPath, line: 1, col: 1, msg: 'and ' + dropped.import + ' more import problems' });
+      if (dropped.warn) rows.push({ kind: 'warn', path: entryPath, line: 1, col: 1, msg: 'and ' + dropped.warn + ' more import cycles' });
+    }
     function emit(text, path, fileLine) {
       var bl = out.length + 1, last = map.length ? map[map.length - 1] : null;
       out.push(text);
@@ -187,8 +197,9 @@
     if (bytes > MAX_BYTES) {
       var parts = [], k;
       for (k in perFile) if (has(perFile, k)) parts.push(k + ' ' + perFile[k]);
-      row('import', entry, 1, 1, 'the bundle is ' + bytes + ' bytes, over the ' + MAX_BYTES + ' byte limit (' + parts.join(', ') + ')');
+      rows.push({ kind: 'import', path: entry, line: 1, col: 1, msg: 'the bundle is ' + bytes + ' bytes, over the ' + MAX_BYTES + ' byte limit (' + parts.join(', ') + ')' });
     }
+    closingRows(entry);
     var ok = true;
     for (var r = 0; r < rows.length; r++) if (rows[r].kind === 'import') ok = false;
     return { text: text, bytes: bytes, map: map, rows: rows, ok: ok, included: included, perFile: perFile };

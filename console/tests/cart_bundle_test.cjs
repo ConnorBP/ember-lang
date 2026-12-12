@@ -117,6 +117,15 @@ section('cycles are skipped with a warning row on the import line', () => {
   eq(r.rows.map((x) => [x.kind, x.path, x.line]), [['warn', 'a.ember', 2], ['warn', 'a.ember', 3]], 'warning rows');
   eq(r.text, '// --- begin import: a.ember ---\nx\n// --- import skipped (already included): main.ember ---\n// --- import skipped (already included): a.ember ---\ny\n// --- end import: a.ember ---\n');
 });
+section('rows: at most 50 of each kind, then one closing row with the count', () => {
+  const cycles = bun({ 'main.ember': 'import "a.ember";\n', 'a.ember': 'import "a.ember";\n'.repeat(15000) });
+  assert(cycles.ok, 'cycles stay warnings');
+  assert(cycles.rows.length === 51, 'rows ' + cycles.rows.length);
+  eq(cycles.rows[50].msg, 'and 14950 more import cycles', 'closing row');
+  const broken = bun({ 'main.ember': 'import "n.ember";\n'.repeat(30000) });
+  assert(!broken.ok, 'a dropped import row still fails the bundle');
+  assert(broken.rows.length === 51 && broken.rows[50].kind === 'import', 'broken rows ' + broken.rows.length);
+});
 section('depth: 64 nested imports are allowed, 65 are an error', () => {
   const chain = (n) => { const f = { 'main.ember': 'import "f1.ember";\n' }; for (let i = 1; i <= n; i++) f['f' + i + '.ember'] = i < n ? 'import "f' + (i + 1) + '.ember";\n' : 'x\n'; return f; };
   const r64 = bun(chain(64));
