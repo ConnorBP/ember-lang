@@ -2420,7 +2420,7 @@ if(EMBER_WASM_INTERP OR APPLE)
                 COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/warmlings_test.cjs
                         $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR} ${EC_WARMLINGS_ARGS})
-            set_tests_properties(console_warmlings PROPERTIES TIMEOUT 600)
+            set_tests_properties(console_warmlings PROPERTIES TIMEOUT 1500)
         endif()
     endif()
 endif() # EMBER_WASM_INTERP OR APPLE (Ember Pocket console)

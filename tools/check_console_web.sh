@@ -89,7 +89,7 @@ node "$ROOT/console/tests/cart_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember
 grep -q '^cart_bundle_test: PASS$' "$LOGDIR/cart_bundle.log" || { tail -20 "$LOGDIR/cart_bundle.log"; echo "::error::cart_bundle_test printed no PASS line"; rc=1; }
 echo "== cart_bundle_test: $((SECONDS - t_cb)) s (time is information only)"
 # warmlings_test --hashes: the WARMLINGS cart played by a bot on both modules, the frame hashes compared; the whole test
-# runs as ctest console_warmlings on the wasm build (the whole test takes about 19 minutes on wasm2js under node 20);
+# runs as ctest console_warmlings on the wasm build (the bot plays 29 houses: 6 to 10 minutes on wasm EH and over an hour on wasm2js under node 20, measured on a loaded machine);
 # plan_CART3_WARMLINGS 6.2
 t_wl=$SECONDS
 for m in ember_console ember_console_js; do
