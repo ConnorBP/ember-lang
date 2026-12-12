@@ -2033,13 +2033,14 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 - **Checks.** `cart_share_test.cjs`, `my_carts_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/share_check.mjs` (the real page, both
   modules, a second empty profile for the links: read-only preview with storage compared byte for byte, Save as, conflicts, no `CompressionStream`,
   too big, a cut link, hostile links, injection through a title and code, `hashchange`, embed, the embed code (each choice's address and size, and the Whole console snippet loaded in a frame on another origin), downloads and imports back, the hung marker, `?cart=`,
-  My carts, the phone sheets, review rounds 1 and 2 (conflicts after Rename, the menu at 980 x 800, a long title, a web address, the phone chip and notice): dialogs from the More sheet, hover contrast, put back after two deletes, Replace and the saves, Clear in a preview, a link
+  My carts, the phone sheets, review rounds 1 and 2 (conflicts after Rename, the menu at 980 x 800 and at 700 and 860 wide, a long title, a web address, the phone chip and notice): dialogs from the More sheet, hover contrast, put back after two deletes, Replace and the saves, Clear in a preview, a link
   of newlines, Back and Forward). Not run: Safari in the iOS Simulator, and the claude.ai artifact (downloads, file input, clipboard, `navigator.share`).
 - **Toolbar layout B (decided 2026-12-12).** Share takes Copy's slot: `#btnCopy` and `#btnCopyCart` stay in the page (the phone's More sheet adopts them) and
   are not displayed in the desktop toolbar, and Copy code and, for several files, Copy whole cart are the first section of the Share menu (hidden on a phone,
-  where the sheet keeps its own buttons). Both give the toolbar's "Copied" on their button. The toolbar wraps exactly where it did on the build before Share:
-  `share_check` compares rows and height at every width from 600 to 1600 px in 10 px steps at 800 and 1000 px high with the numbers measured on that build.
-- **Picker width.** `#cartPick` is capped at 14em with an ellipsis on the desktop toolbar (the phone More sheet picker fills its row), so one long My cart title does not widen the toolbar; the shared preview no longer adds
+  where the sheet keeps its own buttons). Both give the toolbar's "Copied" on their button. Share's button is padded to Copy's width, so the toolbar wraps
+  where it did on the build before Share: `share_check` puts Copy back in Share's slot on the same page and compares the row of every item at every width from 600 to
+  1600 px in 1 px steps at 800 and 1000 px high (skipped when the Archivo web font is not loaded). Below 980 px the menu anchors to the toolbar and spans its width.
+- **Picker width.** `#cartPick` is capped at 14em with an ellipsis on the desktop toolbar, not in the embed (the phone More sheet picker fills its row), so one long My cart title does not widen the toolbar; the shared preview no longer adds
   " (preview)" to its option (the banner says it). Rendered widths 130 to 180 px; this touches the same toolbar rows as the item above.
 - **Titles.** One helper compares lower-cased titles across shipped and My carts. Save as and Import ask Replace or copy when a My cart already has that
   title (whatever id it was first given); a copy, a new cart and Rename never make two carts of one title (" 2", " 3"), and Rename says so on the status line.
