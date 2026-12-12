@@ -721,7 +721,7 @@ would push past the three portraits of 3.4).
 
 | House | Moves | Goals | Hosts | Board | Note |
 |---|---|---|---|---|---|
-| 11 | 17 | MELT 6 | Pip + Coalby | frost 6 layers | frost (tip T9); tutorial: wins 95%+ |
+| 11 | 19 | MELT 6 | Pip + Coalby | frost 6 layers | frost (tip T9); tutorial: wins 95%+ |
 | 12 | 18 | SWEEP 8 and MELT 4 | Pip + Coalby | soot 8 layers, frost 4 layers | soot and frost together |
 | 13 | 15 | SCORE 2,800 | Pip + Coalby | 12 gaps | gaps (tip T10); tutorial: wins 95%+ |
 | 14 | 16 | SCORE 4,000 | Pip + Coalby | open | combos (tip T11); tutorial: wins 95%+ |
@@ -734,12 +734,12 @@ would push past the three portraits of 3.4).
 
 | House | Moves | Goals | Hosts | Board | Note |
 |---|---|---|---|---|---|
-| 21 | 18 | SCORE 3,000 | Pip + Coalby + Curl | open | TOASTIE, six kinds (tip T12); tutorial: wins 95%+ |
+| 21 | 19 | SCORE 3,000 | Pip + Coalby + Curl | open | TOASTIE, six kinds (tip T12); tutorial: wins 95%+ |
 | 22 | 18 | MELT 6 | Pip + Coalby + Curl | frost 8 layers | thick frost (tip T13); tutorial: wins 95%+ |
 | 23 | 19 | SWEEP 8 | Pip + Coalby + Curl | soot 8 layers, 8 gaps | a chimney-shaped board |
 | 24 | 19 | GATHER 17 GLASSBEAD | Pip + Coalby + Curl | open | GATHER (tip T14); tutorial: wins 95%+ |
 | 25 | 20 | WAKE 4 and MELT 6 | Pip + Coalby + Curl | frost 8 layers, 4 kindlings | kindlings in thick frost |
-| 26 | 22 | GATHER 24 TWIG and SWEEP 10 | Pip + Coalby + Curl | soot 14 layers | GATHER Curl's treat |
+| 26 | 23 | GATHER 24 TWIG and SWEEP 10 | Pip + Coalby + Curl | soot 14 layers | GATHER Curl's treat |
 | 27 | 21 | GROW 3 and SCORE 2,900 | Pip + Coalby + Curl | 10 gaps | three hosts' tricks; a notch; breather |
 | 28 | 19 | MELT 6 and WAKE 3 | Pip + Coalby + Curl | frost 8 layers, 4 gaps, 3 kindlings | all the blockers |
 | 29 | 23 | SWEEP 14 and GATHER 24 SPARK | Pip + Coalby + Curl | soot 18 layers | double soot, GATHER |
@@ -799,7 +799,7 @@ The same houses as `LV_` entries 10..29 (entries 0..9 stay as wave 1 shipped the
 `warmlings_test.cjs`'s `table()` reads `i64\[\d+\]`):
 
 ```
-const LV_MOVES: i64[30] = [..., 17, 18, 15, 17, 18, 14, 24, 22, 19, 14, 18, 20, 19, 19, 20, 22, 21, 19, 23, 18];
+const LV_MOVES: i64[30] = [..., 19, 18, 15, 17, 18, 14, 24, 22, 19, 14, 19, 20, 19, 19, 20, 23, 21, 19, 23, 18];
 const LV_GOAL_A: i64[30] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600003, 103700, 200012, 500001, 103000, 600006, 200008, 705017, 300004, 703024, 400003, 600006, 200014, 500001];
 const LV_GOAL_B: i64[30] = [..., 0, 600004, 0, 0, 600006, 200014, 300002, 0, 600004, 600004, 0, 0, 0, 0, 600006, 200010, 102900, 300003, 701024, 600010];
 const LV_HOSTS: i64[30] = [..., 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5];
@@ -956,8 +956,8 @@ glyphs, ASCII, no callout word of 1.3, a direction ("PUSH IT LEFT") only on the 
 reading on its own.
 
 ```
-0.0   PRESS A TO LIFT THE BLINKING TREAT.
-      THEN PUSH IT LEFT: THREE ALIKE POP.
+0.0   PRESS A TO LIFT THE TREAT UNDER THE
+      CURSOR. PUSH LEFT: THREE ALIKE POP.
 0.1   WHEN TREATS POP, THE REST FLOAT UP
       IN THE HEAT; NEW ONES BUBBLE UP.
 1.0   PIP EATS ANY MATCH BESIDE HIM.
@@ -996,7 +996,7 @@ reading on its own.
       LANTERN. LINE UP FIVE HERE!
 7.1   FIVE ALIKE MADE A SKY LANTERN! IT
       RISES EACH MOVE. MATCH IT ANY TIME.
-7.2   A SKY LANTERN TAKES ITS KIND FROM
+7.2   A SKY LANTERN LIFTS ITS KIND FROM
       ITS ROW DOWN. THE HIGHER, THE MORE.
 8.0   COALBY IS FAST ASLEEP. A MATCH
       BESIDE HIM WARMS HIM UP.
@@ -1004,7 +1004,7 @@ reading on its own.
       AND COALBY WAKES UP.
 8.2   HE'S UP! FEED COALBY TO GLOWING,
       THEN ONCE MORE FOR HIS BIG YAWN.
-8.3   LIGHT THE WHOLE HOUSE AND COALBY
+8.3   LIGHT THE HOUSE AND COALBY
       BECOMES YOUR FRIEND.
 9.0   FROST! A FROZEN TREAT CAN'T MOVE,
       BUT IT STILL MATCHES. TRY HERE!
@@ -1341,6 +1341,9 @@ does), on copies of both committed modules, with node 26 and node 20.
     14.1); a cascade of ten keeps its chain callout, a showing combo plate survives the next link. Section 14 also
     runs a second wave-1 save (ten houses, two friends, a Parcel): it loads with no write, house 11 opens on T9 with
     both friends seated, and only slot 23 and the checksum change.
+19. **Plan tables** (the test's section 2b, printed as one `ok plan tables` line): every `const NAME: i64[n] = [...];`
+    line of this plan (a line may start with `...` and then holds the tail of the table) equals the cart's table of that
+    name in size and values, so a retuned house cannot leave the plan stale.
 
 Wave 2 changes the existing sections as follows (found by reading the `8fa6193` test): `table()` reads
 `i64\[\d+\]`; `WAVE_BUDGET` becomes 19,500 and 14,000; every run but section 13 patches `TIPS` to 0 (the move queue
@@ -1512,7 +1515,7 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
 | 13 | A rule change breaks a scripted board | 6.2 section 13 replays every board through the module on every run; the regeneration procedure of 3.8 rebuilds one in minutes |
 | 14 | A tip that cannot finish (the player plays elsewhere) | `TIP_PATIENCE` ends it quietly and leaves it for the next first play; the pointer re-targets after every settle |
 | 15 | Frost reads as a lock or a known blocker | rime in the corners only, never across the piece; 1.3 pins its rules; frames looked at at 1x and 3x |
-| 16 | The size cap (wave 2 at 19,488 of 19,500 ops; waves 3 and 4 need about 5,000 more) | decision 9.9 before wave 3; the per-function costs of 2.8 show where to trim; captions are a `switch` at about 11 ops each |
+| 16 | The size cap (wave 2 at 19,478 of 19,500 ops; waves 3 and 4 need about 5,000 more) | decision 9.9 before wave 3; the per-function costs of 2.8 show where to trim; captions are a `switch` at about 11 ops each |
 | 17 | Six kinds make street 3 too dry | measured: a sixth kind cuts points a move by about a third (3.7); targets start below p25; `--tune` floors per house; decision 9.7 keeps five kinds as the fallback |
 
 ---
@@ -1693,18 +1696,18 @@ after 30 ticks (it opens at tick 60); at 90 the script never played a move.
 Tutorials (tips T0 to T14, sightings, the TIPS book, slot 23), street 2 (frost, gaps, combos, Curl, the THAW goal) and
 street 3 (the sixth treat, the GATHER goal, Puff), thirty houses in all.
 
-- Compiled size 19,488 ops and 10,185 literal bytes, inside the gate of 19,500 and 14,000 (review round 7 moved the
+- Compiled size 19,478 ops and 10,180 literal bytes, inside the gate of 19,500 and 14,000 (review round 7 moved the
   test channel out of the shipped cart; round 8 shared the draw helpers; round 9 turned the goal-to-tip chain of
   `card_caption` into the `GOAL_TIP` table, dropped `focus_hit`'s warm-only mode, which no step ever needed, and spent
   the ops on the bracket check and the look box of a match; round 10 added a net 15: the capped pointer search, the migration of
   2.6 and the hidden caption, less the signature check, the shared cursor step and the hint box). Compile time (round 8), warm minimum of 5, node 26 wasm
   EH: 43.6 ms at a machine load of about 15 (budget 100).
-- Units per tick under the bot: mean 33,208, peak 103,590, under the gate of 500,000 (targets 250,000 and 40,000; the
+- Units per tick under the bot (round 12 run, the same on both node versions): mean 34,094, peak 201,652, under the gate of 500,000 (targets 250,000 and 40,000; the
   mean is a little over its target, which the section 2.8 gate does not bind). Machine load 3 to 19 during the run.
 - Native `console_headless_test` (Homebrew llvm, load 6 to 12): 2,424 checks, 0 failed. Full `warmlings_test` passes
   on wasm EH under node 26 (3 min) and node 20 (5 min); `--hashes` passes on wasm2js under node 20; `--tips` passes
   under both. The ctest limit of `console_warmlings` and `console_headless` is 1,500 s.
-- Frame hashes at ticks 6,000 and 12,000 (tutorials off): `66bfa8be`, `5af7ebae`, equal on wasm EH and wasm2js, node 26
+- Frame hashes at ticks 6,000 and 12,000 (tutorials off): `311fc79e`, `20bc27`, equal on wasm EH and wasm2js, node 26
   and node 20. They were `cdb96eee`, `a18a2b91` until review round 9 retuned houses 11, 18, 24, 26 and 27, then
   `66bfa8be`, `c8449cf3` until round 10 retuned houses 13, 14, 16, 19, 20, 22 and 30, which the hash run's bot plays
   through; the cart's code alone, on the old tables, still gives the old pair.
@@ -1729,6 +1732,13 @@ street 3 (the sixth treat, the GATHER goal, Puff), thirty houses in all.
   1119; the plan's T10 row says the bracketed move is the one beside a gap (a match that touches no gap column also
   advances the tip: 12 of 19 off moves in house 13; a column check needed about 30 ops the wave did not have). The
   frame hash at tick 12,000 is `5af7ebae`.
+- Review round 12 (the verify of round 11): house 11, the frost tutorial, won 91% on bases tuning never used, and
+  houses 21 and 26 were just under their floors there, so houses 11 and 21 have 19 moves and house 26 23, with
+  `LV_LEFT2` and `LV_LEFT3` of the three at the goal player's p50 and p85 over the three bases (the seed bases
+  paragraph below has the figures); every tutorial house is now at 95% or more on both independent bases. The captions
+  say the lantern lifts a kind, no longer call a house "whole" and name the treat under the cursor; two names changed
+  in the cart (`sight_event`, `COALBY_TIP`). Frame hashes `311fc79e` and `20bc27`: the hash run's bot plays the three
+  houses.
 
 6.3 table, houses 11 to 30, `--tune 80 --policies goal,greedy,stall` on the final tables (wins with a 95% interval,
 the share of its moves the goal player used among won houses, 2+ Glints, moves left of the goal player's wins). Rows
@@ -1741,7 +1751,7 @@ player's.
 
 | House | Moves | Goal | Greedy | Stall | Used | 2+ Glints (goal / greedy / stall) | Left p50 / p85 | `LV_LEFT2` / `LV_LEFT3` |
 |---|---|---|---|---|---|---|---|---|
-| 11 | 17 | 95% (88-98) | 70% (59-79) | 76% (66-84) | 54% +-5 | 50% / 34% / 43% | 8 / 13 | 8 / 13 |
+| 11 | 19 | 96% (90-99) | 75% (65-83) | 81% (71-88) | 49% +-5 | 49% / 32% / 40% | 9 / 15 | 10 / 13 |
 | 12 | 18 | 90% (81-95) | 61% (50-71) | 78% (67-85) | 61% +-5 | 57% / 47% / 39% | 7 / 11 | 7 / 11 |
 | 13 | 15 | 95% (88-98) | 83% (73-89) | 95% (88-98) | 61% +-5 | 51% / 48% / 51% | 6 / 9 | 6 / 9 |
 | 14 | 17 | 98% (91-99) | 86% (77-92) | 98% (91-99) | 54% +-5 | 55% / 43% / 55% | 8 / 11 | 8 / 12 |
@@ -1751,23 +1761,24 @@ player's.
 | 18 | 22 | 99% (93-100) | 75% (65-83) | 99% (93-100) | 54% +-4 | 54% / 45% / 54% | 10 / 14 | 10 / 14 |
 | 19 | 19 | 95% (88-98) | 74% (63-82) | 84% (74-90) | 58% +-4 | 58% / 41% / 33% | 8 / 12 | 8 / 12 |
 | 20 | 14 | 93% (85-97) | 64% (53-73) | 65% (54-75) | 59% +-5 | 58% / 43% / 35% | 6 / 9 | 6 / 9 |
-| 21 | 18 | 98% (91-99) | 59% (48-69) | 98% (91-99) | 65% +-4 | 54% / 53% / 54% | 6 / 10 | 6 / 10 |
+| 21 | 19 | 98% (91-99) | 65% (54-75) | 98% (91-99) | 62% +-4 | 54% / 48% / 54% | 7 / 11 | 7 / 12 |
 | 22 | 20 | 98% (91-99) | 68% (57-77) | 96% (90-99) | 48% +-4 | 54% / 37% / 35% | 11 / 15 | 11 / 15 |
 | 23 | 19 | 86% (77-92) | 56% (45-67) | 71% (61-80) | 54% +-5 | 51% / 20% / 28% | 10 / 13 | 10 / 13 |
 | 24 | 19 | 96% (90-99) | 84% (74-90) | 94% (86-97) | 56% +-5 | 53% / 31% / 44% | 9 / 12 | 9 / 12 |
 | 25 | 20 | 95% (88-98) | 63% (52-72) | 81% (71-88) | 55% +-4 | 61% / 34% / 29% | 9 / 13 | 9 / 13 |
-| 26 | 22 | 88% (78-93) | 61% (50-71) | 95% (88-98) | 70% +-4 | 54% / 33% / 39% | 7 / 11 | 7 / 11 |
+| 26 | 23 | 94% (86-97) | 66% (55-76) | 95% (88-98) | 69% +-4 | 51% / 30% / 39% | 8 / 11 | 8 / 12 |
 | 27 | 21 | 93% (85-97) | 54% (43-64) | 74% (63-82) | 68% +-4 | 51% / 35% / 36% | 7 / 11 | 7 / 11 |
 | 28 | 19 | 86% (77-92) | 66% (55-76) | 90% (81-95) | 56% +-5 | 62% / 23% / 26% | 9 / 12 | 9 / 12 |
 | 29 | 23 | 86% (77-92) | 66% (55-76) | 81% (71-88) | 69% +-4 | 55% / 42% / 43% | 7 / 11 | 7 / 11 |
 | 30 | 18 | 86% (77-92) | 45% (35-56) | 55% (44-65) | 59% +-5 | 52% / 39% / 25% | 8 / 12 | 8 / 12 |
 
-Floors (3.7): every tutorial house (11, 13, 14, 21, 22, 24) is at 95% or more; street 2 is at 88% or more (house 17 at
+Floors (3.7): every tutorial house (11, 13, 14, 21, 22, 24) is at 95% or more on the test's base and on both
+independent bases of the seed bases paragraph below (96.3%, 97.5%, 96.9%, 95.6%, 95.6% and 98.1% of 160 plays); street 2 is at 88% or more (house 17 at
 89%) and street 3 at 85% or more (house 23 at 86%); the Sleepovers 20 and 30 are at 93% and 86% against 85% and 80%; the
 breathers 18 and 27 win more often than the houses beside them (99% against 89% and 95%, 93% against 88% and 86%).
 The curve targets of 3.7 are met only in part, because the floors bind: the goal player's moves used are 52% to 62% in
-the houses of round 10 and 47% to 70% overall, and the greedy player's wins run 70% to 64% over street 2 (house 11 to
-20) and 59% to 45% over street 3 (house 21 to 30) with dips and a rise at houses 13, 14 and 24; random play still wins
+the houses of round 10 and 47% to 70% overall, and the greedy player's wins run 75% to 64% over street 2 (house 11 to
+20) and 65% to 45% over street 3 (house 21 to 30) with dips and a rise at houses 13, 14 and 24; random play still wins
 19% to 64% of the houses.
 
 Seed bases. The table above and every tuning pass use the test's base (game seed `1000 + 7 s + h`, bot seed `31 + s`,
@@ -1775,9 +1786,14 @@ s = 0 to 79). A change is accepted on bases tuning never used: `61000 + 11 s + h
 `90001 + 17 s + h` with bot seed `777 + 3 s`, both 80 plays a house, and only when the independent point estimate
 meets the floor. Round 11 gave houses 14 and 22 a move back (17 and 20 moves). Independent wins: house 14 155 of 160
 (96.9%; with 16 moves 93.8%), house 22 153 of 160 (95.6%; with 18 moves 93.1%, with 19 moves 93.8%; MELT 5 in
-house 22 won 98% but used 37% of its moves). `LV_LEFT2` and `LV_LEFT3` of houses 12, 14, 15, 17, 22, 23, 25 and 29
+house 22 won 98% but used 37% of its moves). Round 12 held the three houses the verify of round 11 found under their
+floors on the independent bases to that rule: house 11 (the frost tutorial) has 19 moves and wins 154 of 160 (96.3%;
+with 17 moves 91.3%, with 18 moves 92.5%; MELT 5 with 17 moves won 98.1% but used 40% of its moves), house 21 has 19
+moves and wins 153 of 160 (95.6%; with 18 moves 93.1%), house 26 has 23 moves and wins 142 of 160 (88.8%; with 22
+moves 84.4%, under its 85%). The other tutorial houses win 156 of 160 (house 13) and 157 of 160 (house 24).
+`LV_LEFT2` and `LV_LEFT3` of houses 11, 12, 14, 15, 17, 21, 22, 23, 25, 26 and 29
 follow the goal player's p50 and p85 over the three bases, so the table's column of the test's base can differ from
-them by one. The goal player's 2+ Glint share in these houses is 51% to 61% on the test's base and 40% to 66% on the
+them by one. The goal player's 2+ Glint share in these houses is 49% to 61% on the test's base and 40% to 66% on the
 two others; before it ranged 31% to 78%.
 
 First plays, `--tune 80 --first-play --policies goal` on each tip house, the bot playing the pointer's move while a
@@ -1792,8 +1808,8 @@ and one off move on the second step all reach 2+ Glints in about 40% or more, wi
 55% and 39% in T8; one off move 73% in T2 and 59% in T4). Round 11 re-seeded T1 (1101 to 1119, from a scan of seeds
 1101 to 1124 at 80 plays: 1119 wins 100% with 50% used and 2+ Glints in 63%, as the seeded house 2 does with 48% and
 61%; on the two other bases 100%, 52%, 63% and 100%, 51%, 63%, where 1101 had won 95% and 89% with 68% and 67% used
-and 2+ Glints in 22% and 27%). A first play earns 3 Glints in none of 80 in most tip houses and in 72 and 73 of 80
-in houses 6 and 13 (about a third of the moves used), whose scripted boards give most of their match away: the
+and 2+ Glints in 22% and 27%). A first play earns 3 Glints in none of 80 in most tip houses, in 37 of 80 in house 21 and
+in 72 and 73 of 80 in houses 6 and 13 (about a third of the moves used), whose scripted boards give most of their match away: the
 thresholds follow the replays of a house, not its first play, and a first play of those two houses is the
 exception.
 
@@ -1808,9 +1824,9 @@ exception.
 | 7 | T6 | 100% (95-100) | 55% +-3 | 31% |
 | 8 | T7 | 100% (95-100) | 59% +-3 | 60% |
 | 10 | T8 | 100% (95-100) | 49% +-1 | 96% |
-| 11 | T9 | 99% (93-100) | 55% +-3 | 72% |
+| 11 | T9 | 100% (95-100) | 49% +-3 | 71% |
 | 13 | T10 | 99% (93-100) | 30% +-3 | 97% |
 | 14 | T11 | 100% (95-100) | 58% +-4 | 49% |
-| 21 | T12 | 100% (95-100) | 49% +-4 | 73% |
+| 21 | T12 | 100% (95-100) | 47% +-4 | 73% |
 | 22 | T13 | 99% (93-100) | 49% +-3 | 67% |
 | 24 | T14 | 100% (95-100) | 57% +-2 | 38% |
