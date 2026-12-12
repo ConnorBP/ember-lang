@@ -1,0 +1,31 @@
+// lexer edges for the Insert guard: every string and comment here hides braces, quotes or comment marks
+global a: i64 = 0;
+fn joined() {
+    text("one \
+two { } fn x() {");
+    a = 1;
+}
+fn quoted() {
+    text("CAN'T \" { // /* ");
+    a = 2; // a note with "quotes" and /* a start
+    a = 3;
+}
+fn raw_braces() {
+    let s: u8[] = r"""
+} fn y() { " // /*
+""";
+    text(s);
+}
+fn strings_in_a_row() {
+    text("{"); text("}"); text("/*");
+    a = 4;
+}
+fn odd_comment() {
+    a = 5; /*/ still a comment } { */
+    a = 6; /* a /* b */
+    a = 7;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+}
