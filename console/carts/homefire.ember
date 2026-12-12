@@ -211,7 +211,7 @@ const FM_VERB_WARMTH: i64[9] = [3, 5, 5, 0, 5, 0, 6, 6, 6];
 const FM_VERB_XP: i64[9] = [2, 4, 4, 0, 4, 4, 4, 4, 4];
 // The furniture kinds each verb uses, as a mask of kind numbers: crate, stove and table; tin lamp, stove, floor lamp
 // and hearth; music box; stargazer (or a window).
-const FM_VERB_KINDS: i64[9] = [0, 8450, 590112, 0, 4096, 0, 1048576, 4096, 0];
+const FM_VERB_KINDS: i64[9] = [0, (1 << 1) | (1 << 8) | (1 << 13), (1 << 5) | (1 << 8) | (1 << 16) | (1 << 19), 0, 1 << 12, 0, 1 << 20, 1 << 12, 0];
 // The verbs each neighbour likes (+2 warmth), as a mask of verb - V_CHAT: GLIM the lamp and the stars, TAPER the
 // tune and the sway, STUB the snack.
 const FM_LIKES: i64[3] = [68, 144, 2];
@@ -223,8 +223,8 @@ const FM_WARM_CLOSE: i64 = 75;
 const FM_WARM_GOOD: i64 = 50;
 const FM_WARM_FRIEND: i64 = 25;
 const FM_KNOCK_FIRST: i64 = 600;
-const FM_VISITED_BIT: i64 = 33554432;
-const FM_FAMDAY_BIT: i64 = 67108864;
+const FM_VISITED_BIT: i64 = 1 << 25;
+const FM_FAMDAY_BIT: i64 = 1 << 26;
 // Word 43 bits this build owns: 0-22 (warmth, sweetheart), 25, 26.
 const FM_OWNED_BITS: i64 = 109051903;
 // Cell offsets in the order of Wick's facings: down, right, left, up.
@@ -265,15 +265,14 @@ const V_CHAT: i64 = 40;
 const V_SHARE: i64 = 41;
 const V_LAMP_SIT: i64 = 42;
 const V_INVITE: i64 = 43;
-const V_TUNE_WITH: i64 = 44;
-const V_STEADY: i64 = 45;
+const V_PLAY_TUNE_WITH: i64 = 44;
+const V_PAIR_FLAMES: i64 = 45;
 const V_COUNT_STARS: i64 = 46;
 const V_SWAY: i64 = 47;
 const V_SIT_CLOSE: i64 = 48;
 const SLEEPING_VERBS_MASK: i64 = (1 << V_SLEEP) | (1 << V_NAP) | (1 << V_FNAP);
 const BED_KINDS_MASK: i64 = (1 << 7) | (1 << 14) | (1 << 21);   // COT, QUILT BED, CANOPY BED
-const SHARE_FOOD_KINDS_MASK: i64 = (1 << 1) | (1 << 8) | (1 << 13);   // CRATE, STOVE, TABLE
-// menu_obj while GLIM's panel is open (a furniture index, or -1 for the door's menu).
+// menu_obj while the visitor's panel is open (a furniture index, or -1 for the door's menu).
 const MENU_VISITOR: i64 = -2;
 // Per verb: minutes it runs (0 = until its need is full, at most ACT_MAX_MIN), bead cost paid at the start,
 // 1 = its gain is a one-off total spread over the minutes (a snack) instead of a rate per hour,
@@ -570,9 +569,9 @@ global ext_raw: i64[4] = [0, 0, 0, 0];
 global fm_on: i64 = 0;
 global fm_who: i64 = 0;
 global fm_pick: i64 = 0;
-global fm_heart: i64 = 0;
+global fm_heart_until: i64 = 0;
 global fm_wick_goal: i64 = 0;
-global fm_goal2: i64 = 0;
+global fm_visitor_tile: i64 = 0;
 global fm_seat: i64 = 0;
 global vis_cell: i64 = 0;
 global vis_next: i64 = 0;
@@ -3204,7 +3203,7 @@ fn hop_wick() {
   w_tx = best % GW - 1; w_ty = best / GW - 1; w_nx = w_tx; w_ny = w_ty;
 }
 
-// The same for GLIM during a visit; a verb whose tile is now covered is dropped.
+// The same for the visitor during a visit; a verb whose tile is now covered is dropped.
 fn hop_visitor() {
   if (walk[vis_job_cell] == 0) { fm_job = 0; vis_job_ticks = 0; }
   if (walk[vis_goal] == 0) { vis_goal = vis_step > 0 ? vis_next : vis_cell; }
@@ -4145,7 +4144,7 @@ fn pack_ext(x: i64[]) {
   x[4] = min_i64(dr_bg[1], 1023) + min_i64(dr_bg[2], 1023) * 1024 + min_i64(dr_bg[3], 1023) * 1048576;
   x[3] = min_i64(g_xp, 999999);
   for (let mut i: i64 = 0; i < 4; i += 1) { x[5 + i] = ext_raw[i]; }
-  x[5] += fm_warm[0] + fm_warm[1] * 128 + fm_warm[2] * 16384 + fm_sweet * 2097152 + fm_visited * FM_VISITED_BIT + fm_famday * FM_FAMDAY_BIT;
+  x[5] += fm_warm[0] + (fm_warm[1] << 7) + (fm_warm[2] << 14) + (fm_sweet << 21) + fm_visited * FM_VISITED_BIT + fm_famday * FM_FAMDAY_BIT;
   x[9] = sum31(x, 9);
 }
 
@@ -5598,12 +5597,12 @@ fn fam_stage() -> i64 {
   return 0;
 }
 
-// The tile Wick walks to for verb v, or -1 when the house lacks what it needs. fm_goal2 is the visitor's tile: the
+// The tile Wick walks to for verb v, or -1 when the house lacks what it needs. fm_visitor_tile is the visitor's tile: the
 // same, except for SIT CLOSE (Wick's seat is fm_seat, the visitor takes the seat beside it).
 fn fam_find(v: i64) -> i64 {
   let kinds: i64 = FM_VERB_KINDS[v - V_CHAT];
-  fm_goal2 = vis_step > 0 ? vis_next : vis_cell;
-  if (kinds == 0 && v != V_SIT_CLOSE) { return fm_goal2; }
+  fm_visitor_tile = vis_step > 0 ? vis_next : vis_cell;
+  if (kinds == 0 && v != V_SIT_CLOSE) { return fm_visitor_tile; }
   bfs(w_tx, w_ty);
   let mut best: i64 = 255;
   let mut goal: i64 = -1;
@@ -5621,7 +5620,7 @@ fn fam_find(v: i64) -> i64 {
       if (mate < 0) { continue; }
       fm_seat = i;
     }
-    best = dist[u] as i64; goal = u; fm_goal2 = mate;
+    best = dist[u] as i64; goal = u; fm_visitor_tile = mate;
   }
   // a window: the tile in front of it, or the one either side along its wall
   for (let mut i: i64 = 0; v == V_COUNT_STARS && i < wall_n; i += 1) {
@@ -5629,7 +5628,7 @@ fn fam_find(v: i64) -> i64 {
     let along: i64 = left ? wall_s[i] : wall_s[i] - 16;
     for (let mut d: i64 = max_i64(along - 1, 0); d <= min_i64(along + 1, g_n - 1); d += 1) {
       let c: i64 = left ? cell(0, d) : cell(d, 0);
-      if (wall_k[i] == 1 && i != d_hj && (dist[c] as i64) < best) { best = dist[c] as i64; goal = c; fm_goal2 = c; }
+      if (wall_k[i] == 1 && i != d_hj && (dist[c] as i64) < best) { best = dist[c] as i64; goal = c; fm_visitor_tile = c; }
     }
   }
   return goal;
@@ -5642,8 +5641,8 @@ fn fam_menu() {
   if (fm_sweet == fm_who + 1) {
     for (let mut v: i64 = V_COUNT_STARS; v <= V_SIT_CLOSE; v += 1) { if (fam_find(v) >= 0) { menu_v[menu_n] = v; menu_n += 1; } }
   } else {
-    menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_v[3] = V_TUNE_WITH; menu_n = 4;
-    if (fm_warm[fm_who] >= FM_WARM_CLOSE && fm_sweet == 0) { menu_v[4] = V_STEADY; menu_n = 5; }
+    menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_v[3] = V_PLAY_TUNE_WITH; menu_n = 4;
+    if (fm_warm[fm_who] >= FM_WARM_CLOSE && fm_sweet == 0) { menu_v[4] = V_PAIR_FLAMES; menu_n = 5; }
   }
   menu_sel = 0; menu_obj = MENU_VISITOR; crit_row = -1;
   g_panel = 1;
@@ -5666,8 +5665,8 @@ fn snd_knock() { voice(0, 6); beep(220, 40); dtone(0, 220, 220, 40, 6, 6); }
 fn fam_arrive(who: i64, knocked: bool) {
   fm_who = who; fm_on = 1; fm_visited = 1; vis_cell = door_cell(); vis_next = vis_cell; vis_goal = vis_cell; vis_step = 0; fm_wait = 0;
   fm_left = FM_VISIT_MINUTES + (fm_warm[who] >= FM_WARM_GOOD ? 60 : 0); fm_gain = 0; fm_job = 0; vis_job_ticks = 0;
-  fm_heart = 0;
-  if (fm_sweet == who + 1) { fm_heart = g_tick + 120; w_emote = 9; w_emt = 120; }
+  fm_heart_until = 0;
+  if (fm_sweet == who + 1) { fm_heart_until = g_tick + 120; w_emote = 9; w_emt = 120; }
   toast(knocked ? 65 : 58, GLOW, 0);
   if (knocked) { snd_knock(); } else { snd_ok(); }
   goal_event(16);
@@ -5707,7 +5706,7 @@ fn fam_order(v: i64) {
   let goal: i64 = fam_find(v);
   if (goal < 0) { toast(FM_VERB_LACK[v - V_CHAT] != 0 ? 62 : 14, FOG, FM_VERB_LACK[v - V_CHAT]); return; }
   if (v == V_COUNT_STARS && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); return; }
-  vis_goal = fm_goal2; fm_job = v; vis_job_cell = fm_goal2; fm_wick_goal = goal; vis_job_ticks = 0;
+  vis_goal = fm_visitor_tile; fm_job = v; vis_job_cell = fm_visitor_tile; fm_wick_goal = goal; vis_job_ticks = 0;
   issue_order(-1, -1, goal % GW - 1, goal / GW - 1);
 }
 
@@ -5717,8 +5716,8 @@ fn fam_join() {
   if (cell(w_tx, w_ty) != fm_wick_goal) { fm_job = 0; return; }
   let i: i64 = fm_job - V_CHAT;
   vis_job_ticks = FM_VERB_TICKS;
-  w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = FM_VERB_TICKS; w_emote = fm_job >= V_STEADY ? 9 : 1; w_emt = 120; w_idle = 0;
-  fm_heart = fm_job >= V_STEADY ? g_tick + 120 : 0;
+  w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = FM_VERB_TICKS; w_emote = fm_job >= V_PAIR_FLAMES ? 9 : 1; w_emt = 120; w_idle = 0;
+  fm_heart_until = fm_job >= V_PAIR_FLAMES ? g_tick + 120 : 0;
   if (fm_job == V_SIT_CLOSE) { w_seat = 1; w_obj = fm_seat; }
   snd_pop();
   if (fm_job == V_SHARE) {
@@ -5726,7 +5725,7 @@ fn fam_join() {
     g_beads -= paid ? 2 : 0;
     need[0] = min_i64(10000, need[0] + (paid ? 2500 : 1200));
   }
-  if (fm_job == V_STEADY) {
+  if (fm_job == V_PAIR_FLAMES) {
     fm_sweet = fm_who + 1;
     toast(64, GLOW, 0); jingle(12); add_xp(FM_VERB_XP[i]); save_game();
   } else if (fam_warm_up(FM_VERB_WARMTH[i] + ((FM_LIKES[fm_who] >> i) & 1) * 2)) {
@@ -5799,7 +5798,7 @@ fn draw_visitor() {
     spr(S_FLAME0 + (g_tick / 7) % 2, px - 2, top - 5, 0);
   }
   if (fm_on == 2 && vis_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
-  if (fm_heart > g_tick) { emote_bubble(px + 3, top - 11, 9); }
+  if (fm_heart_until > g_tick) { emote_bubble(px + 3, top - 11, 9); }
 }
 
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----
