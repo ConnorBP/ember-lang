@@ -44,7 +44,71 @@ function patch(src, name, value) {
   return src.replace(re, 'const ' + name + ': i64 = ' + value + ';');
 }
 // every run but the tutorial section plays with TIPS 0: the bot's move queue starts with B, which ends a tip, and a scripted board would replace the seeded one
-function patched(src, map) { map = Object.assign({ TIPS: 0 }, map); for (const k of Object.keys(map)) src = patch(src, k, map[k]); return src; }
+// the cart ships four empty trace functions (2.4); a run with BOT_TRACE 1 gets these bodies in their place
+const TRACE_BODIES = {
+  'fn dead_board_hook()': `fn dead_board_hook() {
+    if (DEAD_EVERY > 0 && g_moves % DEAD_EVERY == 0 && g_moves != g_dead_at) {
+        g_dead_at = g_moves;
+        for (let mut c: i64 = 0; c < NC; c += 1) {
+            if (movable(c)) { bd[c] = ((bd[c] as i64) - kind_of(c) + (c % N + 2 * (c / N)) % g_kinds + 1) as u8; }
+        }
+    }
+}`,
+  'fn trace_tip(code: i64)': `fn trace_tip(code: i64) {
+    if (BOT_TRACE == 0) { return; }
+    trace("T");
+    tracen(code);
+}`,
+  'fn trace_board(tag: u8[])': `fn trace_board(tag: u8[]) {
+    if (BOT_TRACE == 0) { return; }
+    trace(tag);
+    tracen(g_score);
+    tracen(g_moves);
+    tracen(goal_left(0));
+    tracen(goal_left(1));
+    for (let mut y: i64 = 0; y < N; y += 1) {
+        let mut row: i64 = 0;
+        let mut mul: i64 = 1;
+        for (let mut x: i64 = 0; x < N; x += 1) { row += (bd[y * N + x] as i64) * mul; mul *= 128; }
+        tracen(row);
+    }
+    for (let mut y: i64 = 0; y < N; y += 1) {
+        let mut row: i64 = 0;
+        let mut mul: i64 = 1;
+        for (let mut x: i64 = 0; x < N; x += 1) { row += (soot_layers[y * N + x] as i64) * mul; mul *= 256; }
+        tracen(row);
+    }
+    tracen(g_cx + g_cy * N);
+    tracen(g_hint);
+}`,
+  'fn trace_loaded()': `fn trace_loaded() {
+    if (BOT_TRACE == 0 || !g_has_save) { return; }
+    trace("L");
+    tracen(cleared_count());
+    tracen(g_buttons);
+    tracen(g_friends);
+    tracen(mantel_wrap[0]);
+}`,
+  'fn trace_end()': `fn trace_end() {
+    if (BOT_TRACE == 0) { return; }
+    trace("E");
+    tracen(g_r_won ? 1 : 0);
+    tracen(g_r_glints);
+    tracen(g_score);
+    tracen(g_r_btn);
+    tracen(g_moves);
+    tracen(g_house);
+}`,
+};
+function withTrace(src) {
+  for (const sig of Object.keys(TRACE_BODIES)) {
+    const stub = sig + ' { }';
+    if (src.split('\n').filter((l) => l === stub).length !== 1) throw new Error('pinned ' + sig);
+    src = src.replace(stub, TRACE_BODIES[sig]);
+  }
+  return src;
+}
+function patched(src, map) { map = Object.assign({ TIPS: 0 }, map); for (const k of Object.keys(map)) src = patch(src, k, map[k]); return map.BOT_TRACE === 1 ? withTrace(src) : src; }
 
 function fnv1a(bytes) {
   let h = 2166136261 >>> 0;
