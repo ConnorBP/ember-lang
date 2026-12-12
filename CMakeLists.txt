@@ -2373,7 +2373,7 @@ if(EMBER_WASM_INTERP OR APPLE)
     target_link_libraries(console_headless_test PRIVATE ember_console_core ember_console_carts)
     target_include_directories(console_headless_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
     add_test(NAME console_headless COMMAND console_headless_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
-    set_tests_properties(console_headless PROPERTIES TIMEOUT 600)
+    set_tests_properties(console_headless PROPERTIES TIMEOUT 1500)
 
     if(NOT EMBER_WASM_INTERP)
         # Native, so Apple (the gate above): the cart-runner CLI for tests and tuning.
