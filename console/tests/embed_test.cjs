@@ -108,7 +108,7 @@ test('layout: the code screen is a whole number of device pixels per cell, fits,
   }
 });
 
-const SHELL_ASPECT = 1.585, SHELL_SCREEN_SHARE = 0.792;
+const SHELL_ASPECT = 1.33, SHELL_SCREEN_SHARE = 0.792;
 test('shell layout: the game view centres a handheld that fits the frame, with whole device pixels per cell', () => {
   eq(Embed.plan('game', 1280, 720, 1, true), { layout: 'game', tiny: false, compact: false, screenW: 320, shell: true, shellW: 406 }, '1280x720');
   eq(Embed.plan('game', 640, 360, 1, true).shell, true, '640x360 holds the handheld at one pixel per cell');
@@ -127,23 +127,25 @@ test('shell layout: the game view centres a handheld that fits the frame, with w
   }
 });
 test('shell layout: a frame too small for a playable handheld falls back to the bare screen', () => {
-  for (const [w, h] of [[320, 180], [400, 225], [200, 300], [160, 144], [80, 72], [300, 200]]) {
+  for (const [w, h] of [[320, 180], [400, 225], [200, 300], [160, 144], [80, 72], [300, 200], [600, 250]]) {
     eq(Embed.plan('game', w, h, 1, true).shell, false, w + 'x' + h);
     eq(Embed.plan('game', w, h, 1, true), Embed.plan('game', w, h, 1), w + 'x' + h + ' is the bare plan');
   }
-  eq(Embed.plan('game', 228, 348, 1, true).shell, true, 'the smallest frame with a handheld');
-  eq(Embed.plan('game', 228, 347, 1, true).shell, false, 'one pixel too short');
-  eq(Embed.plan('game', 227, 348, 1, true).shell, false, 'one pixel too narrow');
-  eq(Embed.plan('game', 639, 339, 1, true).shell, false, 'one pixel short of the 204x323 handheld and its margins');
+  eq(Embed.plan('game', 228, 296, 1, true).shell, true, 'the smallest frame with a handheld');
+  eq(Embed.plan('game', 228, 295, 1, true).shell, false, 'one pixel too short');
+  eq(Embed.plan('game', 227, 296, 1, true).shell, false, 'one pixel too narrow');
+  eq(Embed.plan('game', 430, 563, 1, true).shellW, 204, 'one pixel short of the 406x540 handheld and its margins');
+  eq(Embed.plan('game', 430, 564, 1, true).shellW, 406, 'the smallest frame with the 2x handheld');
 });
 test('shell layout: at a fractional pixel ratio the handheld needs whole device pixels per cell, so it needs a larger frame', () => {
-  for (const dpr of [1.25, 1.5, 1.75, 2.25, 2.5]) {
+  for (const dpr of [1.25, 1.5, 2.25]) {
     eq(Embed.plan('game', 640, 360, dpr, true).shell, false, '640x360 at ' + dpr + ' is the bare screen');
     eq(Embed.plan('game', 1280, 720, dpr, true).shell, true, '1280x720 at ' + dpr + ' holds the handheld');
     eq(Embed.plan('code', 1280, 720, dpr, true).shell, true, 'the code view at 1280x720 and ' + dpr);
   }
-  eq(Embed.plan('game', 349, 540, 1.25, true).shell, true, 'the smallest frame at 1.25');
-  eq(Embed.plan('game', 296, 456, 1.5, true).shell, true, 'the smallest frame at 1.5');
+  for (const dpr of [1.75, 2.5]) eq(Embed.plan('game', 640, 360, dpr, true).shell, true, '640x360 at ' + dpr + ' holds the smallest handheld');
+  eq(Embed.plan('game', 349, 457, 1.25, true).shell, true, 'the smallest frame at 1.25');
+  eq(Embed.plan('game', 296, 386, 1.5, true).shell, true, 'the smallest frame at 1.5');
 });
 test('shell layout: the code view puts the handheld beside the editor when wide, above it when tall', () => {
   const at = function (w, h, dpr) { return Embed.plan('code', w, h, dpr || 1, true); };
@@ -151,14 +153,20 @@ test('shell layout: the code view puts the handheld beside the editor when wide,
   eq(at(1280, 720).shell, true, '1280x720 holds the handheld');
   eq(at(1000, 600).layout, 'side', '1000x600');
   eq(at(1000, 600).shell, true, '1000x600 holds the handheld');
-  eq(at(1000, 600).screenW, 160, '1000x600: one pixel per cell, the handheld is 580 px tall at most');
+  eq(at(1000, 600).screenW, 320, '1000x600: two pixels per cell, the handheld is 540 px tall');
+  eq(at(1100, 585).screenW, 320, "1100x585, the portfolio's frame on a smaller screen: two pixels per cell");
+  eq(at(1280, 617).screenW, 320, "1280x617, the portfolio's frame on a 1080p screen: two pixels per cell");
+  eq(at(1100, 564).screenW, 320, 'the 2x handheld from 564 px tall');
+  eq(at(1100, 563).screenW, 160, 'one pixel short of it: one pixel per cell');
+  eq(at(1920, 833, 1).screenW, 480, 'three pixels per cell from 833 px tall');
+  eq(at(1100, 585, 2).screenW, 320, '1100x585 at a pixel ratio of 2: 640 device pixels wide, four per cell');
   eq(at(800, 1000).layout, 'stack', 'tall');
   eq(at(800, 1000).shell, true, 'tall holds the handheld');
   eq(at(1280, 720).compact, false, '856 px of editor');
   eq(at(700, 520).compact, true, 'a narrow editor beside the handheld');
 });
 test('shell layout: the code view falls back to the bare screen when the handheld leaves no editor', () => {
-  for (const [w, h] of [[400, 560], [600, 300], [330, 300], [320, 240], [300, 400]]) {
+  for (const [w, h] of [[330, 300], [320, 240], [300, 400], [500, 500], [420, 380]]) {
     const p = Embed.plan('code', w, h, 1, true);
     eq(p.shell, false, w + 'x' + h);
     eq(p, Embed.plan('code', w, h, 1), w + 'x' + h + ' is the bare plan');
