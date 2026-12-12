@@ -719,8 +719,8 @@ async function phone(label) {
     await shot('phone_insert_nofit');
     const twoFns = 'fn helper() { cls(1); }\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await ev("EP.App.editor().replaceAll(" + JSON.stringify(twoFns) + ", { notify: true, kind: 'cmd' })"); await sleep(900);
-    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(1)') + 2; ta.setSelectionRange(i, i); })()");
     await showTab('ref');
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(1)') + 2; ta.setSelectionRange(i, i); })()");
     await pressSel('#dx-n-circ .dx-act'); await sleep(900);
     check((await editorText()) === 'fn helper() { cls(1);\n    circ(x, y, r);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n', T('a caret in a one-line function keeps the call in that function: ' + (await editorText()).replace(/\n/g, '/')));
     await shot('phone_insert_oneline');
