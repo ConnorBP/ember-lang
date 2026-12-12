@@ -4627,7 +4627,8 @@ fn letter_day() -> i64 {
 // 5 SLEEP A FULL NIGHT, 6 BRUSH OFF THE SOOT (the starter pool); from day 4 also 7 CARVE A FINE TRINKET,
 // 8 COOK A MEAL, 9 EAT AT THE TABLE, 10 SCRUB UP, 11 PLAY A TUNE, 12 READ A BOOK, 13 WATER THE PLANTER,
 // 14 SLEEP IN A REAL BED, 15 COZY ABOVE 60% AT 19:00. On a family day slot 2 is one of the neighbour goals instead:
-// 16 INVITE A NEIGHBOUR, 17 CHAT WITH A NEIGHBOUR, 18 SNACK WITH A NEIGHBOUR, 19 COUNT STARS TOGETHER (a dear one that day).
+// 16 HAVE A NEIGHBOUR OVER (an invite or a knock), 17 CHAT WITH A NEIGHBOUR, 18 SNACK WITH A NEIGHBOUR,
+// 19 COUNT STARS TOGETHER (a dear one that day).
 fn goal_of(day: i64, s: i64) -> i64 {
   if (day == 1) { return s == 0 ? 0 : (s == 1 ? 2 : 5); }
   let p: i64 = day <= 3 ? 7 : 16;
@@ -4661,7 +4662,7 @@ fn goal_text(g: i64) -> i64 {
     case 12: return text("READ A BOOK");
     case 13: return text("WATER THE PLANTER");
     case 14: return text("SLEEP IN A REAL BED");
-    case 16: return text("INVITE A NEIGHBOUR");
+    case 16: return text("HAVE A NEIGHBOUR OVER");
     case 17: return text("CHAT WITH A NEIGHBOUR");
     case 18: return text("SNACK WITH A NEIGHBOUR");
     case 19: return text("COUNT STARS TOGETHER");
@@ -5654,12 +5655,12 @@ fn fam_find(v: i64) -> i64 {
 }
 
 // The rows: CHAT first; a neighbour who is not the sweetheart offers the usual four (and PAIR FLAMES from CLOSE
-// FRIEND while nobody is the sweetheart); the sweetheart offers the courting verbs, and a house that lacks a piece
-// says which when one is asked for (fam_order).
+// FRIEND while nobody is the sweetheart); the sweetheart offers the courting verbs and SHARE SNACK; a house that lacks
+// a piece says which when one is asked for (fam_order).
 fn fam_menu() {
   menu_v[0] = V_CHAT; menu_n = 1;
   if (fm_sweet == fm_who + 1) {
-    menu_v[1] = V_COUNT_STARS; menu_v[2] = V_SWAY; menu_v[3] = V_SIT_CLOSE; menu_n = 4;
+    menu_v[1] = V_COUNT_STARS; menu_v[2] = V_SWAY; menu_v[3] = V_SIT_CLOSE; menu_v[4] = V_SHARE; menu_n = 5;
   } else {
     menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_v[3] = V_PLAY_TUNE_WITH; menu_n = 4;
     if (fm_warm[fm_who] >= FM_WARM_CLOSE && fm_sweet == 0) { menu_v[4] = V_PAIR_FLAMES; menu_n = 5; }
@@ -5689,7 +5690,7 @@ fn fam_arrive(who: i64, knocked: bool) {
   if (fm_sweet == who + 1) { fm_heart_until = g_tick + 120; w_emote = 9; w_emt = 120; }
   toast(knocked ? 65 : 58, GLOW, 0);
   if (knocked) { snd_knock(); } else { snd_ok(); }
-  if (!knocked) { goal_event(16); }
+  goal_event(16);
   save_game();
 }
 

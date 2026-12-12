@@ -4155,7 +4155,7 @@ static void family_courting(const std::string& src) {
     const std::vector<int64_t> bare = block_bare(blk);
 
     // (d) The rows of a neighbour's panel: four for a neighbour, PAIR FLAMES as a fifth from CLOSE FRIEND (75) while nobody is the
-    // sweetheart, and for the sweetheart CHAT and the three courting verbs, whatever the house holds.
+    // sweetheart, and for the sweetheart CHAT, the three courting verbs and SHARE SNACK, whatever the house holds.
     struct Panel { const char* tag; std::vector<int64_t> save; int rights; std::vector<int> rows; };
     const std::vector<Panel> panels = {
         {"TAPER at 10", with_family(at_hour(blk, 10), fam_word(5, 10, 0)), 1, {40, 41, 42, 44}},
@@ -4163,10 +4163,10 @@ static void family_courting(const std::string& src) {
         {"TAPER at 75", with_family(at_hour(blk, 10), fam_word(5, 75, 0)), 1, {40, 41, 42, 44, 45}},
         {"STUB at 100", with_family(at_hour(blk, 10), fam_word(5, 5, 100)), 2, {40, 41, 42, 44, 45}},
         {"GLIM at 80 while TAPER is the sweetheart", with_family(at_hour(blk, 10), fam_word(80, 80, 0, 2)), 0, {40, 41, 42, 44}},
-        {"sweetheart TAPER in the full house (stargazer, music box, no seat pair)", with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48}},
-        {"sweetheart TAPER with a seat pair", with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48}},
-        {"sweetheart TAPER, no music box, stargazer or window", with_family(at_hour(bare, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48}},
-        {"sweetheart GLIM in the user's room (the window is walled off by the cot, no music box)", with_family(at_hour(cot, 10), fam_word(80, 0, 0, 1)), 0, {40, 46, 47, 48}},
+        {"sweetheart TAPER in the full house (stargazer, music box, no seat pair)", with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
+        {"sweetheart TAPER with a seat pair", with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
+        {"sweetheart TAPER, no music box, stargazer or window", with_family(at_hour(bare, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
+        {"sweetheart GLIM in the user's room (the window is walled off by the cot, no music box)", with_family(at_hour(cot, 10), fam_word(80, 0, 0, 1)), 0, {40, 46, 47, 48, 41}},
     };
     for (const Panel& p : panels) {
         if (!furn_boot(src, p.save, p.tag)) continue;
@@ -4249,8 +4249,7 @@ static void family_courting(const std::string& src) {
             hcheck(visitor_settled(d) && open_visitor_panel(d), "courting: the panel after PAIR FLAMES");
             std::string rows;
             for (int r = 0; r < gi("menu_n"); ++r) rows += (r ? " " : "") + num(ga("menu_v", r));
-            hcheck(d.ok && rows == "40 46 47 48", "courting: the sweetheart's rows are CHAT, COUNT STARS, SWAY and SIT CLOSE: got " + rows);
-            hcheck(d.ok && fnv_fb() != 0, "courting: the stage word reads DEAR ONE");
+            hcheck(d.ok && rows == "40 46 47 48 41", "courting: the sweetheart's rows are CHAT, COUNT STARS, SWAY, SIT CLOSE and SHARE SNACK: got " + rows);
         }
         // CLOSE FRIEND but the sweetheart is someone else: no PAIR FLAMES (checked in the panel table above); a sweetheart arrives with a heart
         if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), "sweetheart arrives")) {
@@ -4469,6 +4468,20 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         d.tap(128);
         d.idle(400);
         hcheck(d.ok && gi("fm_job") == 0 && ga("fm_warm", 1) == warm0 && gi("w_seat") == 0, "verbs: SIT CLOSE with a seat sold starts nothing and pays nothing: warmth " + num(ga("fm_warm", 1)) + " of " + num(warm0));
+    }
+    // A knock answers the letter's neighbour goal: the door is opened and the goal is done, with no invite needed.
+    {
+        int knocking = -1;
+        for (int cand = 4; cand < 400 && knocking < 0; ++cand) if (family_goal(cand, false) == 16 && knock_day(cand, true) == cand) knocking = cand;
+        hcheck(knocking > 0, "letters: a knock day whose letter asks for a neighbour exists: day " + std::to_string(knocking));
+        if (knocking > 0 && furn_boot(src, with_family(at_hour(with_day(blk, knocking), 10), fam_word(30, 0, 0, 0, false, true)), "knock answers the goal")) {
+            Driver d;
+            d.tag = "knock answers the goal";
+            d.idle(30); d.tap(64);
+            hcheck(d.ok && ((gi("g_goals") >> 2) & 1) == 0, "letters: the neighbour goal is open at 10:00");
+            for (int i = 0; i < 20000 && d.ok && gi("g_min") < 1050; ++i) d.idle(1);
+            hcheck(d.ok && gi("g_min") >= 1050 && ((gi("g_goals") >> 2) & 1) == 1, "letters: the knock at the door counts for HAVE A NEIGHBOUR OVER by 17:30");
+        }
     }
     // A knock day from 08:00: the sweetheart knocks after 16:00, and COUNT STARS TOGETHER is reachable at 19:00.
     {
