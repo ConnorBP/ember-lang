@@ -2368,7 +2368,7 @@ static void sec_furniture(const std::string& src) {
     }
 
     // The turned STRAW PILE (kind 0, no pillow) keeps today's pose. On the wave 2 cart (fixture) the t3000 frame is 2bddb2c0, HEAD's.
-    // The wave 3 cart adds only the "A ON WICK: JOIN HIS DREAM" prompt on the message line (Wick is asleep on night 2 and
+    // The wave 3 cart adds only the "A ON WICK: JOIN THE DREAM" prompt (JOIN HIS DREAM before F2) on the message line (Wick is asleep on night 2 and
     // nobody pressed a button), so every row above the message line is identical once both carts draw the same sprite art
     // (the room holds the crate and the bench, redrawn since wave 2): the reference is the wave 2 cart with every sprite()
     // body replaced by the current cart's.
@@ -2394,7 +2394,7 @@ static void sec_furniture(const std::string& src) {
                 for (int y = 0; y < fh && ref.size() == size_t(fw) * size_t(fh); ++y)
                     for (int x = 0; x < fw; ++x)
                         if (ec_framebuffer()[y * fw + x] != ref[size_t(y) * size_t(fw) + size_t(x)]) { if (first_diff < 0) first_diff = y; last_diff = y; }
-                hcheck(ok && f == 0xfb03cb32u, "straw: the wave 3 frame at t3000 is fb03cb32 (401fef80 before the audit redraws of the crate and bench): got " + hx(f));
+                hcheck(ok && f == 0x695e253eu, "straw: the frame at t3000 is 695e253e (fb03cb32 before F2 changed the prompt to JOIN THE DREAM; 401fef80 before the audit redraws of the crate and bench): got " + hx(f));
                 hcheck(ok && first_diff >= 124 && last_diff < 132, "straw: the wave 3 frame differs from the wave 2 frame (same sprite art) only on the message line (rows 124..131): got rows " + std::to_string(first_diff) + ".." + std::to_string(last_diff));
             }
         }

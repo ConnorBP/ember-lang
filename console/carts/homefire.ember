@@ -3788,7 +3788,7 @@ fn draw_message() {
   if (ts_n > 0) { draw_toast_line(126); return; }
   if (g_panel >= 4 && g_panel <= 8) { return; }
   if (w_state == 4) { color(VOID); cursor(centre_x(59) + 1, 127); text("WICK IS AT WORK"); color(AMBER); cursor(centre_x(59), 126); text("WICK IS AT WORK"); return; }
-  if (g_panel != 10 && dream_ready() && !on_wick()) { color(VOID); cursor(31, 127); text("A ON WICK: JOIN HIS DREAM"); color(AMBER); cursor(30, 126); text("A ON WICK: JOIN HIS DREAM"); return; }
+  if (g_panel != 10 && dream_ready() && !on_wick()) { color(VOID); cursor(31, 127); text("A ON WICK: JOIN THE DREAM"); color(AMBER); cursor(30, 126); text("A ON WICK: JOIN THE DREAM"); return; }
   color(VOID); cursor(3, 127); hint_name(true);
   color(FOG); cursor(2, 126); hint_name(false);
   if (g_beads >= 15) {
@@ -5409,7 +5409,7 @@ fn dream_card_in() {
   dr_rules();
   if ((g_ev & 2) != 0) { color(GLOW); cursor(centre_x(99), 74); text("STARFALL: BEADS AND XP X2"); }
   else { color(STEEL); cursor(22, 74); text("BEST "); num(dr_bst()); }
-  color(dr_t > 30 ? FROST : STEEL); cursor(centre_x(103), 84); text("A: START  B: LET HIM SLEEP");
+  color(dr_t > 30 ? FROST : STEEL); cursor(centre_x(103), 84); text("A: START  B: LET WICK SLEEP");
 }
 
 fn dream_card_out() {
