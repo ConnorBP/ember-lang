@@ -4168,7 +4168,7 @@ fn load_ext(say: bool, fam_only: bool) {
   fm_sweet = (x[5] >> 21) & 3;
   if (fm_sweet > 0 && fm_warm[fm_sweet - 1] < FM_WARM_CLOSE) { fm_sweet = 0; }
   fm_visited = (x[1] & 65535) == g_day ? (x[5] >> 25) & 1 : 0;
-  fm_famday = (x[5] >> 26) & 1;
+  fm_famday = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 ? (x[5] >> 26) & 1 : 0;
   if (fam_only) { return; }
   g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
   g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
@@ -4179,7 +4179,7 @@ fn load_ext(say: bool, fam_only: bool) {
 }
 
 fn ext_zero() {
-  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm[0] = 0; fm_warm[1] = 0; fm_warm[2] = 0; fm_sweet = 0; fm_visited = 0; fm_famday = 0;
+  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm[0] = 0; fm_warm[1] = 0; fm_warm[2] = 0; fm_sweet = 0; fm_visited = 0; fm_famday = 0; fm_pick = 0;
   for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; ext_raw[i] = 0; }
 }
 
@@ -5974,6 +5974,7 @@ fn reloaded() {
   music_phase();
   // the calendar and the extension block are not layout: recompute and re-read them (a swap from code without
   // them adds them at their defaults, and the next autosave must not write those over the saved block)
+  if (vis_cell == 0) { fm_on = 0; }
   g_ev = ev_of(g_lday);
   if (load(0) == HF_MAGIC + HF_VERSION && (!ext_used() || (fm_warm[0] | fm_warm[1] | fm_warm[2] | fm_visited) == 0)) { load_ext(false, ext_used()); }
   if (layout_sum() != g_lsum) {
