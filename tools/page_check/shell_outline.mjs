@@ -11,21 +11,28 @@ export const SHAPES_IN_PAGE = `
     return Math.atan2(m.b, m.a);
   };
   const shapes = [];
-  const add = (name, group, e, w, h, r, dx, dy) => {
+  // layout size before transforms, unrounded (offsetWidth rounds to whole px); inline boxes have no used width, so they fall back
+  const size = (e) => {
+    const cs = this.getComputedStyle(e), w = parseFloat(cs.width), h = parseFloat(cs.height);
+    if (!(w > 0 && h > 0)) return { w: e.offsetWidth, h: e.offsetHeight };
+    const extra = (a, b) => cs.boxSizing === 'border-box' ? 0 : parseFloat(cs['padding' + a]) + parseFloat(cs['padding' + b]) + parseFloat(cs['border' + a + 'Width']) + parseFloat(cs['border' + b + 'Width']);
+    return { w: w + extra('Left', 'Right'), h: h + extra('Top', 'Bottom') };
+  };
+  const add = (name, group, e, w, h, r) => {
     const b = e.getBoundingClientRect(), a = turned(e);
     shapes.push({ name: name, group: group, cx: b.left + b.width / 2, cy: b.top + b.height / 2, w: w, h: h, r: r, angle: a });
   };
-  const capsule = (name, group, e) => add(name, group, e, e.offsetWidth, e.offsetHeight, Math.min(e.offsetWidth, e.offsetHeight) / 2);
+  const capsule = (name, group, e) => { const z = size(e); add(name, group, e, z.w, z.h, Math.min(z.w, z.h) / 2); };
   Array.prototype.forEach.call(d.querySelectorAll('.grille i'), (e, i) => capsule('grille bar ' + (i + 1), 'grille', e));
   [['START', '#btnStart'], ['SELECT', '#btnSelect'], ['Sound', '#btnSound'], ['link', 'a.embed-open']].forEach((n) => {
     const e = d.querySelector(n[1]);
     if (shown(e) && (n[0] === 'START' || n[0] === 'SELECT' || e.closest('.controls'))) capsule(n[0], 'control', e);
   });
-  [['A', '#btnA'], ['B', '#btnB']].forEach((n) => { const e = d.querySelector(n[1]); add(n[0], 'control', e, e.offsetWidth, e.offsetHeight, e.offsetWidth / 2); });
-  [['START label', '#btnStart span'], ['SELECT label', '#btnSelect span']].forEach((n) => { const e = d.querySelector(n[1]); add(n[0], 'control', e, e.offsetWidth, e.offsetHeight, 0); });
-  const pad = d.querySelector('#dpad'), arm = parseFloat(this.getComputedStyle(pad, '::before').borderTopLeftRadius);
-  add('d-pad across', 'control', pad, pad.offsetWidth, pad.offsetHeight / 3, arm);
-  add('d-pad down', 'control', pad, pad.offsetWidth / 3, pad.offsetHeight, arm);
+  [['A', '#btnA'], ['B', '#btnB']].forEach((n) => { const e = d.querySelector(n[1]), z = size(e); add(n[0], 'control', e, z.w, z.h, z.w / 2); });
+  [['START label', '#btnStart span'], ['SELECT label', '#btnSelect span']].forEach((n) => { const e = d.querySelector(n[1]), z = size(e); add(n[0], 'control', e, z.w, z.h, 0); });
+  const pad = d.querySelector('#dpad'), pz = size(pad), arm = parseFloat(this.getComputedStyle(pad, '::before').borderTopLeftRadius);
+  add('d-pad across', 'control', pad, pz.w, pz.h / 3, arm);
+  add('d-pad down', 'control', pad, pz.w / 3, pz.h, arm);
   const body = d.querySelector('.shell-body'), br = body.getBoundingClientRect(), cs = this.getComputedStyle(body);
   const radius = (side) => parseFloat(cs[side]);
   return { body: { l: br.left, t: br.top, r: br.right, b: br.bottom, tl: radius('borderTopLeftRadius'), tr: radius('borderTopRightRadius'),

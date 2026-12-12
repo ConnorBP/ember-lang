@@ -1909,16 +1909,16 @@ is on for 1, true, yes, on or a bare `embed`. A plain `?cart=<name>` on the norm
   gets its screen. Sound and the open link sit in a row above the d-pad (the link reads "Full page"), or in the toolbar and status bar in the
   code view.
 - **Check:** `tools/page_check/embed_check.mjs` frames the page from a same-origin parent with `sandbox="allow-scripts allow-same-origin"
-  tabindex="-1"` at 1280x720 scaled to a 320x180 card and at 320x180 and 400x225 unscaled, and with `allow="clipboard-write; fullscreen"` at
-  project sizes, including short, narrow and fractional-ratio frames. It seeds localStorage first and asserts it is unchanged afterwards, also
-  after typing in the editor, and that the keys still reach the console after a click on Sound. Its shell frames check the handheld's size,
-  place and parts, the buttons holding the console's input bits with a mouse and a touch, no two hit areas overlapping, the START and
-  SELECT labels clear of the shell's edge, and every painted control (each grille bar as a rotated rectangle with rounded ends, the
-  pills, A, B, the d-pad arms, the labels) inside the shell body's rounded outline, corner arcs included, the grille bars with 0.5u to
-  spare (`tools/page_check/shell_outline.mjs`); it also runs WARMLINGS in the handheld and loads each embed with nothing stored to assert
-  that localStorage still has no key, with and without `shell=1`. Its sound
-  section frames the page from a second origin in a browser that lets sound start only after a click and reads sound on after the first
-  click, off with `muted=1`, and no storage written.
+  tabindex="-1"` at 1280x720 scaled to a 320x180 card and at 320x180 and 400x225 unscaled, and with `allow="clipboard-write; fullscreen"`
+  at project sizes, including short, narrow and fractional-ratio frames. It seeds localStorage first and asserts it is unchanged
+  afterwards, also after typing in the editor, and that the keys still reach the console after a click on Sound. Its shell frames check
+  the handheld's size, place and parts, the buttons holding the console's input bits with a mouse and a touch, no two hit areas
+  overlapping, the START and SELECT labels clear of the shell's edge, and every painted control (each grille bar as a rotated rectangle
+  with rounded ends, the pills, A, B, the d-pad arms, the labels) inside the shell body's rounded outline, corner arcs included, the
+  grille bars with 0.5u to spare (`tools/page_check/shell_outline.mjs`); it also runs WARMLINGS in the handheld and loads each embed with
+  nothing stored to assert that localStorage still has no key, with and without `shell=1`. Its sound section frames the page from a second
+  origin in a browser that lets sound start only after a click and reads sound on after the first click, off with `muted=1`, and no
+  storage written.
 - Later, not built: embedding code directly (base64) and a share menu; embedding by market game id once a market backend exists.
 
 ### 4.C Group C: game, starter cart, docs
