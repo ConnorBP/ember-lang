@@ -174,9 +174,9 @@ Slot 41 (the xp) is compared whole by `load_ext`, so it has no spare bits.
    - The rows are CHAT, SHARE SNACK (at the crate, table or stove) and SIT BY LAMP (at any lamp, the stove or the hearth). All three work in the user's 5x5 room. Wick walks over and they do it together.
    - Warmth rises, more when the house is cozy or the activity is one GLIM likes.
 3. **After three game hours**, GLIM waves at the door and walks home. Tomorrow the row can be used again.
-4. **A few days later,** GLIM is a FRIEND. TAPER and STUB can now be invited too: LEFT/RIGHT on the INVITE row picks who. A friend sometimes knocks on their own. PLAY A TUNE (music box) joins the rows.
-5. **A CLOSE FRIEND** can be asked to GO STEADY. That neighbour becomes Wick's sweetheart, and there is only ever one.
-   - Courting verbs appear: STARGAZE (stargazer or window), SLOW DANCE (music box) and SIT CLOSE (two seats side by side).
+4. **A few days later,** GLIM is a FRIEND. TAPER and STUB can now be invited too: LEFT/RIGHT on the INVITE row picks who. A friend sometimes knocks on their own, late in the afternoon. PLAY A TUNE (music box) joins the rows.
+5. **A CLOSE FRIEND** can be asked to PAIR FLAMES. That neighbour becomes Wick's sweetheart, and there is only ever one.
+   - Courting verbs appear: COUNT STARS (stargazer or window), SWAY (music box) and SIT CLOSE (two seats side by side).
 6. **At full warmth, with a 7x7 house (level 4) and a free bed,** MOVE IN appears.
    - The next morning the partner arrives through the door with a toast and lives at home from then on.
 7. **The partner lives like Wick.** They eat, nap in their own bed, read, tidy and warm up at the lamps.
@@ -204,6 +204,11 @@ Slot 41 (the xp) is compared whole by `load_ext`, so it has no spare bits.
 
 - **No text uses pronouns or gender.** Any neighbour can be courted (D9).
 - **The names are original.** They are plain words for candles and flames.
+- **Names checked.** Each F2 name was searched against The Sims, Tamagotchi, Tomodachi Life, Animal Crossing and Stardew Valley by the F2 review (2026-12-12).
+  - Dropped, because another game uses the same words in the same role: GO STEADY and SLOW DANCE (Sims interactions), STARGAZE for the courting verb (the Sims 4 telescope), SWEETHEART (a Tomodachi Life status), and GOOD FRIEND (the rung above FRIEND in The Sims, Tamagotchi Connection and Tomodachi Life).
+  - Kept, with no hit found: PAIR FLAMES, COUNT STARS, SWAY, DEAR ONE and FAST FRIEND (FIRM FRIEND was also clear). The ladder is NEIGHBOUR, FRIEND, FAST FRIEND, CLOSE FRIEND, DEAR ONE.
+  - Open for the user: GLIM is the currency name in Spiritfarer (a different kind of thing, released in F1), and Wick's own stargazer verb STARGAZE matches the Sims 4 telescope verb (released before F2; LOOK UP is one candidate). Neither was renamed.
+  - To search and rename before F3 and F4: MOVE IN, TUCK IN, CUDDLE, and PARTNER if it is shown as a stage word.
 
 ### 3.2 Meeting: always started by the player
 
@@ -230,7 +235,7 @@ Whether any section re-pins is **unmeasured**. The headless test embeds the cart
 
 **Arriving.**
 - The visitor enters at the door tile, takes a path like Wick's, and picks what to do from the house: sit, warm at a lamp, look at the window or a painting, or wander.
-- A visit lasts 3 game hours (4 from GOOD FRIEND). The visitor then walks to the door, waves and leaves.
+- A visit lasts 3 game hours (4 from FAST FRIEND). The visitor then walks to the door, waves and leaves.
 - Leaving after a visit is a visit ending, not a departure: the visitor is never "gone".
 - Visitors have no saved needs. Their flame shows how they like the house: BRIGHT when COZY is at least 7,000, DIM below 3,000.
 
@@ -240,7 +245,7 @@ Whether any section re-pins is **unmeasured**. The headless test embeds the cart
 
 **Joint verbs.** A verb is an order: Wick walks to a tile next to the visitor, and both play the use pose for the verb's time.
 
-**Labels.** Every new verb label is 12 characters or fewer, like today's longest (SELL BERRIES), so the panel keeps its width. Examples: INVITE TAPER, SHARE SNACK, SIT BY LAMP, PLAY A TUNE, GO STEADY, MOVE IN, WISH A SPARK, TUCK IN.
+**Labels.** Every new verb label is 12 characters or fewer, like today's longest (SELL BERRIES), so the panel keeps its width. Examples: INVITE TAPER, SHARE SNACK, SIT BY LAMP, PLAY A TUNE, PAIR FLAMES, MOVE IN, WISH A SPARK, TUCK IN.
 
 ### 3.4 Warmth and stages
 
@@ -249,11 +254,11 @@ Whether any section re-pins is **unmeasured**. The headless test embeds the cart
 | 0 | (not met) | - |
 | 1-24 | NEIGHBOUR | CHAT, SHARE SNACK, SIT BY LAMP; PLAY A TUNE from F2 |
 | 25-49 | FRIEND | knocks on their own sometimes (F2); family letters (section 6) |
-| 50-74 | GOOD FRIEND | 4-hour visits |
-| 75-100 | CLOSE FRIEND | GO STEADY (when nobody is Wick's sweetheart yet) |
-| 100, after GO STEADY | SWEETHEART | MOVE IN (section 3.6) |
+| 50-74 | FAST FRIEND | 4-hour visits |
+| 75-100 | CLOSE FRIEND | PAIR FLAMES (when nobody is Wick's sweetheart yet) |
+| 100, after PAIR FLAMES | DEAR ONE | MOVE IN (section 3.6) |
 
-Warmth 100 stays in the save, but the panel reads CLOSE FRIEND until a neighbour has been chosen with GO STEADY (F2), so warmth alone never makes a sweetheart. F1 has no GO STEADY, so it never shows SWEETHEART.
+Warmth 100 stays in the save, but the panel reads CLOSE FRIEND until a neighbour has been chosen with PAIR FLAMES (F2), so warmth alone never makes a sweetheart. F1 has no PAIR FLAMES, so it never shows DEAR ONE.
 
 **Gains** (tuning constants in the tuning block):
 - CHAT +3.
@@ -270,12 +275,12 @@ At +12 a day, CLOSE FRIEND takes about 7 visits and warmth 100 about 9.
 
 ### 3.5 Courting
 
-- **GO STEADY** is a verb at CLOSE FRIEND. That neighbour becomes the sweetheart (2 bits), and the other neighbours stay friends.
+- **PAIR FLAMES** is a verb at CLOSE FRIEND. That neighbour becomes the sweetheart (2 bits), and the other neighbours stay friends.
 - **The courting verbs** each need the furniture they name:
-  - STARGAZE: the stargazer or a window, at night;
-  - SLOW DANCE: the music box;
+  - COUNT STARS: the stargazer or a window, at night;
+  - SWAY: the music box;
   - SIT CLOSE: two free seats side by side.
-- A panel shows at most 4 rows (`menu_v`). For the sweetheart they are CHAT and the courting verbs this house allows.
+- A panel shows at most 4 rows (`menu_v`). For the sweetheart they are always CHAT, COUNT STARS, SWAY and SIT CLOSE; asking for one the house cannot do toasts what it lacks (NEEDS A STARGAZER, A MUSIC BOX or TWO SEATS), and a verb is checked again when it starts, so selling the furniture on the way cancels it.
 - **The sweetheart's visit** is shown with a short heart emote beside both flames when it starts, held for at most 120 ticks (CART2 1.3).
 
 ### 3.6 Moving in
@@ -451,11 +456,14 @@ Every tie below runs only when a family exists. The guard is `fam_on`: some warm
 | REST | each ember needs its own bed; without one it naps on the floor at half rate | small |
 | Home | moving in needs a 7x7 house and a free bed; a spark needs a TIN LAMP; the toys gain users; the furniture caps are unchanged, so the family competes for floor space | - |
 | XP | through `add_xp`: CHAT +2, a shared verb +4, moving in +50, a spark +50, a little ember grown +100 | tiny |
-| Letters | family goals join the `goal_of` pool (16 becomes 22): INVITE A NEIGHBOUR, CHAT WITH A FRIEND, SHARE SNACK, STARGAZE TOGETHER, HUM TO THE SPARK, PLAY WITH A KINDLING | small |
+| Letters | on a family day one neighbour goal takes slot 2 of the letter: INVITE A NEIGHBOUR, CHAT WITH A NEIGHBOUR, SNACK WITH A NEIGHBOUR, and COUNT STARS TOGETHER on a day that began with a dear one (HUM TO THE SPARK and PLAY WITH A KINDLING join in F4) | small |
 | Dreams | the dream title card shows the household's head flames; the pay is unchanged | small |
 | Work and money | unchanged; a partner who works some mornings is an F3 stretch item, cut first | - |
 
-**The letter pool is fixed for the whole day.** It is decided by a bit saved at the day roll (bit 26 of word 43): "this day started with a family". Goals already shown never change in the middle of a day, and a reload mid-day keeps them. Homes without a family keep the 16-goal pool, so their letters are unchanged.
+**The letter is fixed for the whole day.** It is decided by bits saved at the day roll (word 43): bit 26 "this day started with a family", bit 30 "and with a dear one", and bits 27-29, the low 3 bits of the letter day. Goals already shown never change in the middle of a day, and a reload mid-day keeps them. Homes without a family keep the 16-goal letter, so their letters are unchanged.
+- **Slots 0 and 1 are the 16-goal letter's.** Only slot 2 changes, so a build that does not know the flag (F1) draws the same first two goals.
+- **The stamp tells a fresh flag from a stale one.** A build that does not know bit 26 keeps it and rolls its own letter at 07:00. F2 reads the flag only when the stamp is the letter day's, so after F2, F1, F2 it shows the letter F1 rolled. One day in eight a stamp matches by chance (F1 played exactly a multiple of 8 days).
+- **COUNT STARS TOGETHER needs a dear one,** so it is drawn only on a day that began with one, and the letter never asks for a goal the player cannot reach.
 
 ---
 
@@ -565,9 +573,9 @@ The measured probe (969 ops for up to 4 embers) is the starting point.
 
 ### 9.2 The layout
 
-Each word holds 31 bits, the same as every other word of the block. In total, 116 of 124 bits are used.
+Each word holds 31 bits, the same as every other word of the block. In total, 120 of 124 bits are used.
 
-**Word 43, the lane** (F1 uses bits 0-6 and 25):
+**Word 43, the lane** (F1 uses bits 0-6 and 25; F2 bits 0-22 and 25-30):
 
 | Bits | Field | Range |
 |---|---|---|
@@ -578,8 +586,9 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 | 23 | the partner lives here | 0/1 |
 | 24 | a spark is wished for | 0/1 |
 | 25 | a visit happened today | 0/1 |
-| 26 | this day started with a family (letter pool) | 0/1 |
-| 27-30 | spare | - |
+| 26 | this day started with a family (letter) | 0/1 |
+| 27-29 | the letter day's low 3 bits (the stamp of bit 26) | 0..7 |
+| 30 | that day also began with a dear one | 0/1 |
 
 **Word 44, the partner** (F3):
 
@@ -626,7 +635,7 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 
 **A new game.** A new home has no family, so `ext_used()` stays false and the new-game words stay the CART2 2.9 words.
 
-**Words this build does not own.** `load_ext` keeps words 43..46 as loaded, without bits 0-6 and 25 of word 43, in `ext_raw`. `pack_ext` writes them back and replaces only F1's own bits, so a build that knows less never wipes a later wave's family data. `ext_used()` counts them, so a block that holds only later words is still written. A forged value in a bit F1 reads is clamped as before. Words 44..46 are reserved for F3 and F4.
+**Words this build does not own.** `load_ext` keeps words 43..46 as loaded, without the bits this build owns (F1: bits 0-6 and 25 of word 43; F2: bits 0-22 and 25-30), in `ext_raw`. `pack_ext` writes them back and replaces only the build's own bits, so a build that knows less never wipes a later wave's family data. `ext_used()` counts them, so a block that holds only later words is still written. A forged value in a bit F1 reads is clamped as before. Words 44..46 are reserved for F3 and F4.
 
 **`zero_save`** clears 0..47 and 63 already, so NEW HOME clears the family with the rest of the home.
 
@@ -652,7 +661,11 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 
 ### 9.6 Rollback
 
-**What an older build does with a family save.** (An F1 build keeps what it does not understand, 9.3, so only builds older than F1 lose it.)
+**What an F1 build does with an F2 save.** It keeps every bit and word it does not read (9.3), through autosaves, DESIGN saves and SAVE NOW. It loses nothing, and what it gets wrong is the letter:
+- On a family day (bit 26 set) F1 draws the day's letter from its 16 goals, as it always does. Slots 0 and 1 are the goals F2 shows. Slot 2 is a neighbour goal in F2 and another goal in F1, and its done bit stays with the slot, so a goal F2 paid in slot 2 can show as open in F1, and the other way round. F2 alone pays what F2 asks for.
+- F1 rolls its own letter at 07:00 and leaves bit 26 and the stamp as they were. F2 then ignores the stale flag (9.3, section 6), so F2, F1, F2 reads the letter F1 rolled.
+
+**What an older build does with a family save.** (Builds older than F1 do not keep the family.)
 - A wave 4 build (an old tab, or a draft based on it) loads a family save normally. The block passes its checksum, because the checksum covers 43..46 as stored.
 - It ignores the family. Its next autosave writes 43..46 = 0, which **erases the family**. All its own fields survive.
 - This is the same kind of loss as W4 R1, and it is pinned by a test (section 12).
@@ -678,7 +691,7 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 | Wave | Content | Ops | Literal bytes | Ops after the wave |
 |---|---|---|---|---|
 | F1 | the engine for one ember; the INVITE row; the visit; CHAT, SHARE SNACK, SIT BY LAMP; warmth; the panel; word 43; one look | 1,500-1,800 (cap 2,000) | about 250 | about 36,700 |
-| F2 | all three neighbours; stage effects; knocks; PLAY A TUNE; GO STEADY and the courting verbs; the family letter pool | about 1,500 | about 250 | about 38,400 |
+| F2 | all three neighbours; stage effects; knocks; PLAY A TUNE; PAIR FLAMES and the courting verbs; the family letter pool | about 1,500 | about 250 | about 38,400 |
 | F3 | the partner at home (needs, choices, own bed, busy seats); bond; FLICKER with its fade and card; word 44 | about 3,000 | about 200 | about 41,400 |
 | F4 | sparks, kindlings and grown embers; care verbs; names; the COZY, TIDY and meal ties; the dream card; words 45 and 46 | about 2,500 | about 250 | about 43,900 |
 
@@ -799,10 +812,10 @@ Each wave's look is rendered and picked before it is committed.
 - Size: 36,641 code ops and 19,878 literal bytes at the end of F1, against 34,911 and 19,716 for the frozen wave 4 cart: +1,730 ops and +162 bytes, inside the 1,500-1,800 target of 11.1 (the cap is 2,000), with every feature kept. The review fixes had left 36,715 (+1,804); the GLIM goal fix added 21 ops and the words kept for later waves 89, then 184 ops of savings brought it back. 0 records on both committed modules. The family globals are 15 (`fm_warm` and `fm_vis` saved, `ext_raw` the words kept for later waves). The F1-only functions cost: `draw_glim` 283, `fam_order` 178 (157 with the kind mask), `fam_tick` 174, `fam_join` 126, `fam_step` 72, `glim_toast_text` 58, `fam_stage` 56, `fam_warm_up` 48, `on_glim` 33, `fam_invite` 32, `fam_menu` 25, `fam_leave` 23 (measured before the last review fixes).
 - Savings found to stay inside the budget: the dream globals were renamed with no cost, the GLIM draw reuses Wick's sprites through `pal()`, and one `use_tile` search serves SHARE SNACK and SIT BY LAMP. At the end: or-chains of equal tests became bit masks (the sleeping verbs 48 and the bed kinds 30, two sites each; the kinds SHARE SNACK uses, 21), the five need words load in one loop (25), a panel range test replaced five compares (36) and a state range test three (24). A `const` whose value names another `const` compiled to 0 with no message (a compiler bug, since fixed), so the masks are literal numbers. Moving the family toasts into `toast_text` would have saved 10 ops and cost +32 units a tick on average, so they stay in `glim_toast_text`. Turning `bfs` into a loop over four offsets saves 112 ops and costs +9 units a tick and +2,400 at the peak; it was not done.
 - Compile time (measured on the 36,394-op cart before the review fixes; re-timed at landing) against the frozen wave 4 cart, 7 rounds interleaved, minimum cold load, at load 4.9 to 6.0 (no verdicts): wasm EH node 26 63.3 to 66.4 ms; wasm2js node 26 171.5 to 172.3 ms; wasm EH node 20 154.5 to 161.5 ms; wasm2js node 20 271.6 to 284.9 ms (gate 350).
-- Deviations: GLIM has no x-ray, so he is hidden behind tall furniture (cut 3 of 11.1); he is not drawn while Wick works; the stage word reads NEIGHBOUR at warmth 0; and A on GLIM wins over A on Wick when they share a tile.
+- Deviations: GLIM has no x-ray, so GLIM is hidden behind tall furniture (cut 3 of 11.1); GLIM is not drawn while Wick works; the stage word reads NEIGHBOUR at warmth 0; and A on GLIM wins over A on Wick when they share a tile.
 - Measured cost on the home run (committed EH module, seed 0xC0FFEE, exact units, per tick over the 3,600 ticks, frozen wave 4 cart to the final cart): entry 30,191 to 30,014 (the build had been +18 at 7862fdf; the need loop is cheaper), peak 58,514 to 58,514, average 19,216 to 19,244 (mean +27.9, median +28, largest single tick +267 at tick 90 with the menu open). At 7862fdf it was mean +39.8, median +40, entry +18, largest tick +279 at tick 90. The goldens did not move. The first version of this note said "about +25 per tick"; that was wrong, and the +18 of 11.1 was the estimate. The cart before the last fixes measured mean +64 and median +72 per tick, of which the `hint_name` guard (it runs twice a frame, shadow and text) cost about +32, the `tick_live` guard about +16, the `draw_glim` guard about +9 and the `minute_step` guard about +1.5. The GLIM hint now sits in `glim_hint()` behind one `fm_on` test, and the panel-open pause moved to the top of `fam_tick`. The family's toasts sit in their own switch (`glim_toast_text`) because four more cases in `toast_text` cost about +170 units on every frame with a toast up. Compile time was not re-measured after the last fixes; it is measured at landing.
-- Review fixes: WORK is refused during a visit; A on the door cell opens the door menu even with GLIM on it; the hint reads GLIM A:VISIT; his panel is clamped to the screen and he stops walking while it is open; during a shared verb he stands on the free side of Wick's tile (6 px right when the cell to the right is walkable, else 6 px left; the user can pick by eye from the renders); the visited bit is read only on the block's own day; a verb at warmth 100 shows no NO MORE WARMTH TODAY, and XP is paid for every verb until the visit's allowance (FM_VISIT_WARMTH_CAP) is spent, which differs from 11.1 only above warmth 95.
-- Second review fixes: GLIM's three verbs obey the critical override (a refused row, a second A forces; SHARE SNACK is free while FUEL is the critical need); he walks off the door tile at once after a verb, so A on the door is never hidden behind him; furniture set down on his tile moves him to the nearest reachable tile and drops a verb whose tile was covered; the stage word stops at CLOSE FRIEND (3.4); his parting bonus is not tried once the allowance is spent, so no NO MORE WARMTH TODAY toast shows as he leaves.
+- Review fixes: WORK is refused during a visit; A on the door cell opens the door menu even with GLIM on it; the hint reads GLIM A:VISIT; GLIM's panel is clamped to the screen and GLIM stops walking while it is open; during a shared verb GLIM stands on the free side of Wick's tile (6 px right when the cell to the right is walkable, else 6 px left; the user can pick by eye from the renders); the visited bit is read only on the block's own day; a verb at warmth 100 shows no NO MORE WARMTH TODAY, and XP is paid for every verb until the visit's allowance (FM_VISIT_WARMTH_CAP) is spent, which differs from 11.1 only above warmth 95.
+- Second review fixes: GLIM's three verbs obey the critical override (a refused row, a second A forces; SHARE SNACK is free while FUEL is the critical need); GLIM walks off the door tile at once after a verb, so A on the door is never hidden behind GLIM; furniture set down on GLIM's tile moves GLIM to the nearest reachable tile and drops a verb whose tile was covered; the stage word stops at CLOSE FRIEND (3.4); GLIM's parting bonus is not tried once the allowance is spent, so no NO MORE WARMTH TODAY toast shows as he leaves.
 - Third round: a covered goal tile retargets GLIM (s41 item 13; the check fails without the fix), and F1 keeps words 43..46 it does not own (9.3; s42 pins later bits in 43 and words 44..46 through a DESIGN save and SAVE NOW). Native headless: 2,398 checks, 0 failed; life run peak 163,066 units.
 - Tests: s41 and s42 pass; s42 also pins the rollback of a block that holds only the family. The wave 3 swap check now counts 55 added globals (15 for the family). The goldens c2aa980c, 421b3331 and 717ee4b0 did not change, and no existing section re-pinned.
 
@@ -811,15 +824,19 @@ Each wave's look is rendered and picked before it is committed.
 **Content.**
 - TAPER and STUB.
 - LEFT/RIGHT on the INVITE row.
-- Friends knock on their own: at most once a day, from FRIEND, and only after the first invite.
+- Friends knock on their own: on about half the days (a hash bit of the day), once, in the hour from 16:00 (so the INVITE row is free until then and the visit runs past 19:00), the sweetheart first, from FRIEND, and only after the first invite.
 - PLAY A TUNE.
-- 4-hour visits from GOOD FRIEND.
-- GO STEADY, STARGAZE, SLOW DANCE and SIT CLOSE.
-- The family letter pool, with bit 26.
+- 4-hour visits from FAST FRIEND.
+- PAIR FLAMES, COUNT STARS, SWAY and SIT CLOSE.
+- The family letter: a neighbour goal in slot 2, with bits 26-30 of word 43.
 
 **Size.** About 1,500 ops.
 
 **Needs:** D9 and D13 (defaults), and D11 (decided 2026-12-12: the larger-cart rows, 10.4 g).
+
+**F2 as built (2026-12-12).** homefire.ember bytes=214507 rc=0 records=0 ops=38413 lit=20082
+- Review round 1 fixes: the heart lasts 120 ticks, a shared verb pays 4, letter goals count past the warmth cap, a swap from F1 mid-visit ends the visit, a courting verb is checked again at the join, PLAY A TUNE, SWAY and SHARE SNACK tick their goals, the dear one's panel always lists four rows, knocks come late and now and then, and the letter keeps slot 2 for a neighbour goal with a stamp in word 43 (9.2). Stage word GOOD FRIEND became FAST FRIEND (3.1). The door menu is 72 px wide when INVITE is the last row, to fit the cycle marker.
+- Not measured: per-tick units for TAPER and STUB visits. Not done: STUB's walk cycle and a two-heart emote (nits). Look renders are in the review folder for the user to pick by eye.
 
 ### 11.3 F3, the partner moves in, and the moment
 
@@ -880,8 +897,8 @@ Each wave's look is rendered and picked before it is committed.
 9. Save, FORCE_COLD reload, and check the warmth and slot 47.
 10. A starving Wick: CHAT on GLIM is refused and a second A forces it.
 11. After a verb on the door tile GLIM leaves it at once.
-12. Furniture set down on GLIM's tile moves him to the nearest reachable tile.
-13. Furniture set down on the tile he is walking to leaves him short of it, and A there opens the item's menu.
+12. Furniture set down on GLIM's tile moves GLIM to the nearest reachable tile.
+13. Furniture set down on the tile GLIM is walking to leaves GLIM short of it, and A there opens the item's menu.
 
 **s42, the save rules (F1).**
 - A home with warmth but no rank, merit or dream best writes its block (`ext_used`).
@@ -890,8 +907,12 @@ Each wave's look is rendered and picked before it is committed.
 - Hot swap: load a family save with rank set into the frozen wave 4 cart, then swap into family code before that cart's first autosave. Otherwise 43..46 are already zero and the test pins nothing. Check that the family is read (9.5).
 - Rollback: the frozen wave 4 cart loads a family save, keeps all its own fields, and writes 43..46 = 0. This is pinned so the loss is known (R1).
 - Rollback of a family-only block (no rank, merit or best): the frozen wave 4 cart writes the whole block 38..47 = 0 and writes slots 0..37 and 48..63 exactly as it does for the same home with no family; the family cart then loads it with no family.
-- Later words: a block with unknown bits in word 43 and non-zero words 44..46 re-saves unchanged except bits 0-6 and 25 of word 43, through a DESIGN save and through SAVE NOW; forged warmth re-saves clamped; a block of later words alone is written back; slot 47 stays valid.
+- Later words: a block with unknown bits in word 43 and non-zero words 44..46 re-saves unchanged except the bits the build owns (F1: 0-6 and 25 of word 43), through a DESIGN save and through SAVE NOW; forged warmth re-saves clamped; a block of later words alone is written back; slot 47 stays valid.
 - The two swap tests need a frozen copy of today's cart as the fixture `homefire_wave4.ember`, about 195 KB and test only, like `homefire_wave2.ember` and `homefire_wave3.ember`.
+
+**s45, the neighbours (F2).** The panel rows by stage and by furniture; the INVITE row's cycle; the visit lengths; the knocks (the day's hash bit, the minute from 16:00, the sweetheart first, the cases that must not knock); PLAY A TUNE, SWAY, SIT CLOSE and COUNT STARS with their warmth, xp and likes; PAIR FLAMES; the heart (set, held 120 ticks, gone even with the panel open); a seat sold while Wick walks to it; the letter goals (INVITE, CHAT, SNACK, COUNT STARS, PLAY A TUNE and EAT A SNACK from the shared verbs, and after the warmth allowance is spent); a play from 08:00 through the knock to COUNT STARS TOGETHER; the day roll (flags, stamp, reload); the letter frame equal to F1's without the flag and different with it.
+
+**s46, the save rules (F2).** All 16 fixtures re-save as in F1 with no family words; the layout of word 43 (three warmths, sweetheart, visited, family day with its stamp, dear one) with its repairs; later-wave bits and words 44..46 through a DESIGN save and SAVE NOW, in F2 and in the frozen F1 cart (`homefire_f1.ember`); an F2 save in F1 and back; a hot swap from F1 during a visit; F2, F1 across 07:00, F2 (the stamp); F1's 16-goal letter on a family day; the wave 4 rollback. They are numbered 45 and 46 because s43 and s44 are the F3 and F4 sections below.
 
 **s43, the household (F3, F4).**
 - The fixtures `homefire_fam_partner.txt` and `homefire_fam_kids.txt` are made by driving the cart, never by writing words by hand.
