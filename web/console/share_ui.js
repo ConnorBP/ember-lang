@@ -191,7 +191,7 @@
     function fitHeight() {
       pop.style.maxHeight = '';
       if (pop.closest('.ph-grp')) return;
-      var room = window.innerHeight - button.getBoundingClientRect().bottom - 18;
+      var room = window.innerHeight - pop.getBoundingClientRect().top - 12;
       if (room < 320) return;                       // the button is low on the page: let the page scroll instead of squeezing the menu
       pop.style.maxHeight = Math.max(160, Math.min(room, 0.78 * window.innerHeight)) + 'px';
     }
