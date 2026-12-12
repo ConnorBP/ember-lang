@@ -5591,7 +5591,7 @@ fn fam_stage() -> i64 {
   switch (min_i64(fm_warm[fm_who], 99) / 25) {
     case 0: return text("NEIGHBOUR");
     case 1: return text("FRIEND");
-    case 2: return text("GOOD FRIEND");
+    case 2: return text("FAST FRIEND");
     default: return text("CLOSE FRIEND");
   }
   return 0;
