@@ -3387,7 +3387,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 187 && ec_stat(8) == 55 && ec_stat(9) == 2, "swap: kept 187, added 55 (34, the music phase, the 4 dream rotation globals, dr_y and the 15 family globals), reset 2 (the wall arrays grow to 12): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 186 && ec_stat(8) == 63 && ec_stat(9) == 3, "swap: kept 186, added 63 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 8 of F2: fm_who, fm_pick, fm_heart, fm_wick_goal, fm_goal2, fm_seat, fm_sweet, fm_famday), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
@@ -3467,11 +3467,11 @@ static void sec_family_visit(const std::string& src) {
     open_door(d);
     d.tap(4);   // UP from the first row wraps to the last
     hcheck(d.ok && gi("menu_sel") == 2, "visit: UP from row 0 reaches INVITE GLIM (row 2): got " + num(gi("menu_sel")));
-    hcheck(d.ok && fnv_fb() == 0xbc5d0076u, "visit: the door menu with INVITE GLIM selected: " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0x62326e6eu, "visit: the door menu with INVITE GLIM selected: " + hx(fnv_fb()));
     d.tap(16);
     const int64_t m0 = gi("g_min");
-    hcheck(d.ok && gi("fm_on") == 1 && gi("fm_vis") == 1 && gi("g_panel") == 0 && gi("fm_warm") == 0, "visit: GLIM is in (fm_on 1, fm_vis 1, no warmth yet): got " + num(gi("fm_on")) + " " + num(gi("fm_vis")));
-    hcheck(d.ok && last_toast() == 58 && gi("glim_cell") == 14 && gi("fm_left") == 180, "visit: toast 58, GLIM at the door cell 14, 180 minutes left: got " + num(last_toast()) + " " + num(gi("glim_cell")) + " " + num(gi("fm_left")));
+    hcheck(d.ok && gi("fm_on") == 1 && gi("fm_visited") == 1 && gi("g_panel") == 0 && ga("fm_warm", 0) == 0, "visit: GLIM is in (fm_on 1, fm_visited 1, no warmth yet): got " + num(gi("fm_on")) + " " + num(gi("fm_visited")));
+    hcheck(d.ok && last_toast() == 58 && gi("vis_cell") == 14 && gi("fm_left") == 180, "visit: toast 58, GLIM at the door cell 14, 180 minutes left: got " + num(last_toast()) + " " + num(gi("vis_cell")) + " " + num(gi("fm_left")));
     {
         std::vector<int64_t> s = save_words();
         hcheck(s[43] == 33554432 && s[47] == ext_sum31(s) && s[38] == 1213726721, "visit: the invite saved word 43 = bit 25 and a valid block: got " + num(s[43]));
@@ -3483,20 +3483,20 @@ static void sec_family_visit(const std::string& src) {
     bool walked = false;
     for (int i = 0; i < 400 && d.ok && !walked; ++i) {
         d.idle(1);
-        if (gi("glim_step") == 7 && gi("glim_cell") != 14) walked = true;
+        if (gi("vis_step") == 7 && gi("vis_cell") != 14) walked = true;
     }
     hcheck(walked, "visit: GLIM walks into the room");
-    hcheck(d.ok && fnv_fb() == 0x0ac3afe6u, "visit: GLIM walking (cell " + num(gi("glim_cell")) + " to " + num(gi("glim_next")) + "): " + hx(fnv_fb()));
+    hcheck(d.ok && fnv_fb() == 0x0ac3afe6u, "visit: GLIM walking (cell " + num(gi("vis_cell")) + " to " + num(gi("vis_next")) + "): " + hx(fnv_fb()));
 
     auto settle = [&]() {   // he sits at his goal, off the door tile where A opens the door menu, with at least 40 ticks before he wanders off
         for (int i = 0; i < 900 && d.ok; ++i) {
-            if (gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("glim_job_ticks") == 0 && gi("fm_on") == 1) return true;
+            if (gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("vis_job_ticks") == 0 && gi("fm_on") == 1) return true;
             d.idle(1);
         }
         return false;
     };
     auto tap_glim = [&](int row) {   // the cursor onto him, A, the row, A
-        const int64_t c = gi("glim_cell");
+        const int64_t c = gi("vis_cell");
         const int64_t x = c % 10 - 1, y = c / 10 - 1;
         for (int i = 0; i < 20 && d.ok; ++i) {
             if (gi("g_cx") < x) d.tap(2); else if (gi("g_cx") > x) d.tap(1);
@@ -3513,19 +3513,19 @@ static void sec_family_visit(const std::string& src) {
         return false;
     };
     auto joined = [&](int verb) {   // wait for both to be there: the verb starts
-        for (int i = 0; i < 1200 && d.ok; ++i) { if (gi("glim_job_ticks") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
+        for (int i = 0; i < 1200 && d.ok; ++i) { if (gi("vis_job_ticks") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
         return false;
     };
 
     // A on GLIM: the panel with its three actions.
     hcheck(settle() && tap_glim(0), "visit: A on GLIM opens the panel (g_panel 1, menu_obj -2)");
-    hcheck(d.ok && gi("menu_n") == 3 && ga("menu_v", 0) == 40 && ga("menu_v", 1) == 41 && ga("menu_v", 2) == 42, "visit: the panel has CHAT, SHARE SNACK and SIT BY LAMP (40, 41, 42)");
-    hcheck(d.ok && fnv_fb() == 0x91ebdde3u, "visit: the panel: name, stage word and three actions: " + hx(fnv_fb()));
+    hcheck(d.ok && gi("menu_n") == 4 && ga("menu_v", 0) == 40 && ga("menu_v", 1) == 41 && ga("menu_v", 2) == 42 && ga("menu_v", 3) == 44, "visit: the panel has CHAT, SHARE SNACK, SIT BY LAMP and PLAY A TUNE (40, 41, 42, 44)");
+    hcheck(d.ok && fnv_fb() == 0x88b80fb6u, "visit: the panel: name, stage word and four actions: " + hx(fnv_fb()));
 
     // CHAT +3 warmth and +2 xp.
     d.tap(16);
     hcheck(joined(40), "visit: CHAT starts once Wick and GLIM are together");
-    hcheck(d.ok && gi("fm_warm") == 3 && gi("g_xp") == xp0 + 2 && last_toast() == 60 && ga("ts_val", int(gi("ts_n")) - 1) == 3, "visit: CHAT: warmth 3, xp +2, toast 60 with 3: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
+    hcheck(d.ok && ga("fm_warm", 0) == 3 && gi("g_xp") == xp0 + 2 && last_toast() == 60 && ga("ts_val", int(gi("ts_n")) - 1) == 3, "visit: CHAT: warmth 3, xp +2, toast 60 with 3: got " + num(ga("fm_warm", 0)) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
     d.idle(30);
     hcheck(d.ok && fnv_fb() == 0x7b82c4abu, "visit: Wick and GLIM chatting, the warmth toast up: " + hx(fnv_fb()));
     hcheck(finish(), "visit: CHAT ends");
@@ -3536,21 +3536,21 @@ static void sec_family_visit(const std::string& src) {
     hcheck(tap_glim(1), "visit: A on GLIM again");
     d.tap(16);
     hcheck(joined(41), "visit: SHARE SNACK starts at the crate, table or stove");
-    hcheck(d.ok && gi("fm_warm") == 8 && gi("g_xp") == xp0 + 6 && gi("g_beads") == beads0 - 2 && ga("need", 0) > fuel0, "visit: SHARE SNACK: warmth 8, xp +6 in all, 2 beads paid, fuel up: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(beads0 - gi("g_beads")));
+    hcheck(d.ok && ga("fm_warm", 0) == 8 && gi("g_xp") == xp0 + 6 && gi("g_beads") == beads0 - 2 && ga("need", 0) > fuel0, "visit: SHARE SNACK: warmth 8, xp +6 in all, 2 beads paid, fuel up: got " + num(ga("fm_warm", 0)) + " " + num(gi("g_xp") - xp0) + " " + num(beads0 - gi("g_beads")));
     hcheck(finish(), "visit: SHARE SNACK ends");
 
     // SIT BY LAMP +5 and +2 for a lamp, which GLIM likes: 7, cut by the cap of 12 a visit to 4.
     hcheck(settle() && tap_glim(2), "visit: A on GLIM a third time");
     d.tap(16);
     hcheck(joined(42), "visit: SIT BY LAMP starts at a lamp, the stove or the hearth");
-    hcheck(d.ok && gi("fm_warm") == 12 && gi("fm_gain") == 12 && gi("g_xp") == xp0 + 10, "visit: SIT BY LAMP: the cap of 12 cuts it to 4, warmth 12, xp +10 in all: got " + num(gi("fm_warm")) + " " + num(gi("fm_gain")) + " " + num(gi("g_xp") - xp0));
+    hcheck(d.ok && ga("fm_warm", 0) == 12 && gi("fm_gain") == 12 && gi("g_xp") == xp0 + 10, "visit: SIT BY LAMP: the cap of 12 cuts it to 4, warmth 12, xp +10 in all: got " + num(ga("fm_warm", 0)) + " " + num(gi("fm_gain")) + " " + num(gi("g_xp") - xp0));
     hcheck(finish(), "visit: SIT BY LAMP ends");
 
     // The cap: a fourth verb adds nothing, gives no xp and says so.
     hcheck(settle() && tap_glim(0), "visit: A on GLIM a fourth time");
     d.tap(16);
     hcheck(joined(40), "visit: CHAT again");
-    hcheck(d.ok && gi("fm_warm") == 12 && gi("g_xp") == xp0 + 10 && last_toast() == 61, "visit: at the cap CHAT adds no warmth and no xp and toasts 61: got " + num(gi("fm_warm")) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
+    hcheck(d.ok && ga("fm_warm", 0) == 12 && gi("g_xp") == xp0 + 10 && last_toast() == 61, "visit: at the cap CHAT adds no warmth and no xp and toasts 61: got " + num(ga("fm_warm", 0)) + " " + num(gi("g_xp") - xp0) + " " + num(last_toast()));
     hcheck(finish(), "visit: CHAT ends at the cap");
     {
         const std::vector<int64_t> s = save_words();
@@ -3562,13 +3562,13 @@ static void sec_family_visit(const std::string& src) {
     for (int i = 0; i < 6000 && d.ok && gi("fm_on") != 0; ++i) {
         d.idle(1);
         if (g_leave < 0 && gi("fm_on") == 2) g_leave = gi("g_min");
-        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("glim_cell") == 14 && gi("glim_step") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0xda31c6ceu, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
+        if (wait_at_door < 0 && gi("fm_on") == 2 && gi("vis_cell") == 14 && gi("vis_step") == 0) { wait_at_door = d.t; hcheck(fnv_fb() == 0xda31c6ceu, "visit: GLIM waves at the door: " + hx(fnv_fb())); }
         if (gi("fm_on") == 0) left_at = d.t;
     }
     hcheck(d.ok && left_at > 0 && g_leave >= 0, "visit: GLIM left");
     hcheck(d.ok && g_leave == m0 + 180, "visit: he starts for the door at minute " + num(m0 + 180) + " (3 hours after the invite): got " + num(g_leave));
     hcheck(d.ok && wait_at_door > 0 && left_at - wait_at_door >= 89 && left_at - wait_at_door <= 91 && last_toast() == 59, "visit: he waves for 90 ticks, then toast 59: waited " + num(left_at - wait_at_door));
-    hcheck(d.ok && gi("glim_cell") == 14 && gi("fm_warm") == 12, "visit: he left from the door cell, the warmth is still 12");
+    hcheck(d.ok && gi("vis_cell") == 14 && ga("fm_warm", 0) == 12, "visit: he left from the door cell, the warmth is still 12");
     d.idle(10);
     hcheck(d.ok && fnv_fb() == 0x865d0164u, "visit: the room after GLIM left: " + hx(fnv_fb()));
 
@@ -3586,7 +3586,7 @@ static void sec_family_visit(const std::string& src) {
     {
         const std::vector<int64_t> s = save_words();
         if (furn_boot(src, s, "visit reload")) {
-            hcheck(gi("fm_warm") == 12 && gi("fm_vis") == 1 && gi("fm_on") == 0, "visit: a cold reload reads warmth 12, visited today, nobody here: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")) + " " + num(gi("fm_on")));
+            hcheck(ga("fm_warm", 0) == 12 && gi("fm_visited") == 1 && gi("fm_on") == 0, "visit: a cold reload reads warmth 12, visited today, nobody here: got " + num(ga("fm_warm", 0)) + " " + num(gi("fm_visited")) + " " + num(gi("fm_on")));
             Driver r;
             r.tag = "visit reload";
             r.idle(30); r.tap(64); r.tap(128); r.idle(20); r.tap(128); r.idle(20);
@@ -3602,9 +3602,9 @@ static void sec_family_visit(const std::string& src) {
             Driver r;
             r.tag = "midnight";
             r.idle(30); r.tap(64);
-            hcheck(r.ok && gi("fm_vis") == 1 && gi("fm_warm") == 5, "visit: 23:00 starts with the bit set and warmth 5");
-            for (int i = 0; i < 1500 && r.ok && gi("fm_vis") == 1; ++i) r.idle(1);
-            hcheck(r.ok && gi("fm_vis") == 0 && gi("g_day") == 5 && gi("fm_warm") == 5, "visit: midnight clears the bit and keeps the warmth (day 5): got " + num(gi("fm_vis")) + " " + num(gi("g_day")));
+            hcheck(r.ok && gi("fm_visited") == 1 && ga("fm_warm", 0) == 5, "visit: 23:00 starts with the bit set and warmth 5");
+            for (int i = 0; i < 1500 && r.ok && gi("fm_visited") == 1; ++i) r.idle(1);
+            hcheck(r.ok && gi("fm_visited") == 0 && gi("g_day") == 5 && ga("fm_warm", 0) == 5, "visit: midnight clears the bit and keeps the warmth (day 5): got " + num(gi("fm_visited")) + " " + num(gi("g_day")));
         }
     }
 
@@ -3624,7 +3624,7 @@ static void sec_family_visit(const std::string& src) {
         }
     }
 
-    // Warmth 100 reads CLOSE FRIEND like 99: nobody is a sweetheart before GO STEADY exists.
+    // Warmth 100 reads CLOSE FRIEND like 99: nobody is the dear one before PAIR FLAMES.
     {
         uint32_t panel_hash[2] = {0, 0};
         const int64_t warmths[2] = {99, 100};
@@ -3636,10 +3636,10 @@ static void sec_family_visit(const std::string& src) {
             r.tap(2); r.tap(2); r.tap(16);
             r.tap(4); r.tap(16);
             for (int i = 0; i < 900 && r.ok; ++i) {
-                if (gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1) break;
+                if (gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1) break;
                 r.idle(1);
             }
-            const int64_t c = gi("glim_cell");
+            const int64_t c = gi("vis_cell");
             for (int i = 0; i < 20 && r.ok; ++i) {
                 if (gi("g_cx") < c % 10 - 1) r.tap(2); else if (gi("g_cx") > c % 10 - 1) r.tap(1);
                 else if (gi("g_cy") < c / 10 - 1) r.tap(8); else if (gi("g_cy") > c / 10 - 1) r.tap(4);
@@ -3648,7 +3648,7 @@ static void sec_family_visit(const std::string& src) {
             r.tap(16);
             if (r.ok && gi("g_panel") == 1 && gi("menu_obj") == -2) panel_hash[n] = fnv_fb();
         }
-        hcheck(panel_hash[0] != 0 && panel_hash[0] == panel_hash[1], "visit: GLIM's panel at warmth 100 is the one at 99 (CLOSE FRIEND, no SWEETHEART): " + hx(panel_hash[0]) + " " + hx(panel_hash[1]));
+        hcheck(panel_hash[0] != 0 && panel_hash[0] == panel_hash[1], "visit: GLIM's panel at warmth 100 is the one at 99 (CLOSE FRIEND, not DEAR ONE): " + hx(panel_hash[0]) + " " + hx(panel_hash[1]));
     }
 
     // The critical override covers GLIM's verbs: a starving Wick is not pulled away from his meal, and a second A forces the verb.
@@ -3663,12 +3663,12 @@ static void sec_family_visit(const std::string& src) {
             r.tap(4); r.tap(16);
             bool at_rest = false;
             for (int i = 0; i < 900 && r.ok && !at_rest; ++i) {
-                at_rest = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_on") == 1 && ga("need", 0) < 1500;
+                at_rest = gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != 14 && gi("fm_on") == 1 && ga("need", 0) < 1500;
                 if (!at_rest) r.idle(1);
             }
             hcheck(r.ok && at_rest, "visit: a starving Wick (FUEL " + num(ga("need", 0)) + ") with GLIM settled in the room");
             if (r.ok && at_rest) {
-                const int64_t c = gi("glim_cell");
+                const int64_t c = gi("vis_cell");
                 for (int i = 0; i < 20 && r.ok; ++i) {
                     if (gi("g_cx") < c % 10 - 1) r.tap(2); else if (gi("g_cx") > c % 10 - 1) r.tap(1);
                     else if (gi("g_cy") < c / 10 - 1) r.tap(8); else if (gi("g_cy") > c / 10 - 1) r.tap(4);
@@ -3694,10 +3694,10 @@ static void sec_family_visit(const std::string& src) {
             r.tap(4); r.tap(16);
             bool at_rest = false;
             for (int i = 0; i < 900 && r.ok && !at_rest; ++i) {
-                at_rest = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1;
+                at_rest = gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1;
                 if (!at_rest) r.idle(1);
             }
-            const int64_t c = gi("glim_cell");
+            const int64_t c = gi("vis_cell");
             for (int i = 0; i < 20 && r.ok && at_rest; ++i) {
                 if (gi("g_cx") < c % 10 - 1) r.tap(2); else if (gi("g_cx") > c % 10 - 1) r.tap(1);
                 else if (gi("g_cy") < c / 10 - 1) r.tap(8); else if (gi("g_cy") > c / 10 - 1) r.tap(4);
@@ -3707,12 +3707,12 @@ static void sec_family_visit(const std::string& src) {
             r.tap(8); r.tap(8);
             r.tap(16);
             bool joined_lamp = false;
-            for (int i = 0; i < 1200 && r.ok && !joined_lamp; ++i) { joined_lamp = gi("glim_job_ticks") > 0; if (!joined_lamp) r.idle(1); }
+            for (int i = 0; i < 1200 && r.ok && !joined_lamp; ++i) { joined_lamp = gi("vis_job_ticks") > 0; if (!joined_lamp) r.idle(1); }
             hcheck(r.ok && joined_lamp && gi("fm_job") == 42, "visit: SIT BY LAMP starts for the door parking check");
-            const int64_t job_cell = gi("glim_job_cell");
+            const int64_t job_cell = gi("vis_job_cell");
             for (int i = 0; i < 1600 && r.ok && gi("fm_job") != 0; ++i) r.idle(1);
             int parked = 0;
-            for (int i = 0; i < 60 && r.ok; ++i) { r.idle(1); if (gi("glim_cell") == 14 && gi("glim_step") == 0) ++parked; }
+            for (int i = 0; i < 60 && r.ok; ++i) { r.idle(1); if (gi("vis_cell") == 14 && gi("vis_step") == 0) ++parked; }
             hcheck(r.ok && parked <= 2, "visit: after SIT BY LAMP (job cell " + num(job_cell) + ") GLIM leaves the door tile at once: parked " + num(parked) + " of 60 ticks");
         }
     }
@@ -3727,18 +3727,18 @@ static void sec_family_visit(const std::string& src) {
             r.tap(4); r.tap(16);
             bool at_rest = false;
             for (int i = 0; i < 900 && r.ok && !at_rest; ++i) {
-                at_rest = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("glim_cell") == gi("glim_goal") && gi("glim_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1;
+                at_rest = gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_on") == 1;
                 if (!at_rest) r.idle(1);
             }
             int64_t item = -1;
             for (int64_t i = 0; i < gi("ob_n"); ++i) {
                 const int64_t k = ga("ob_k", int(i));
                 const bool one = k == 1 || k == 3 || k == 5 || k == 8 || k == 10 || k == 11 || k == 12 || k == 16 || k == 17 || k == 20;
-                if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("glim_cell") && i != gi("w_obj")) { item = i; break; }
+                if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("vis_cell") && i != gi("w_obj")) { item = i; break; }
             }
             hcheck(r.ok && at_rest && item >= 0, "visit: a one-tile item to move onto GLIM");
             if (r.ok && at_rest && item >= 0) {
-                const int64_t gc = gi("glim_cell");
+                const int64_t gc = gi("vis_cell");
                 auto cursor_to = [&](int64_t x, int64_t y) {
                     for (int i = 0; i < 30 && r.ok; ++i) {
                         if (gi("g_cx") < x) r.tap(2); else if (gi("g_cx") > x) r.tap(1);
@@ -3753,12 +3753,12 @@ static void sec_family_visit(const std::string& src) {
                 r.tap(16);
                 const bool placed = r.ok && gi("g_hold_k") < 0;
                 hcheck(placed, "visit: the item is set down on GLIM's tile");
-                const int64_t moved_to = gi("glim_cell");
-                hcheck(r.ok && placed && moved_to != gc && gi("glim_goal") == moved_to && gi("glim_step") == 0,
+                const int64_t moved_to = gi("vis_cell");
+                hcheck(r.ok && placed && moved_to != gc && gi("vis_goal") == moved_to && gi("vis_step") == 0,
                        "visit: GLIM steps off the covered tile " + num(gc) + " to " + num(moved_to));
                 r.tap(128);
                 bool onto_item = false;
-                for (int i = 0; i < 250 && r.ok; ++i) { r.idle(1); onto_item = onto_item || gi("glim_cell") == gc || (gi("glim_step") > 0 && gi("glim_next") == gc); }
+                for (int i = 0; i < 250 && r.ok; ++i) { r.idle(1); onto_item = onto_item || gi("vis_cell") == gc || (gi("vis_step") > 0 && gi("vis_next") == gc); }
                 hcheck(r.ok && gi("fm_on") != 0 && !onto_item, "visit: and he never walks onto the furniture");
             }
         }
@@ -3772,21 +3772,21 @@ static void sec_family_visit(const std::string& src) {
             r.idle(30); r.tap(64);
             r.tap(2); r.tap(2); r.tap(16);
             r.tap(4); r.tap(16);
-            auto tiles_to_goal = [&] { return std::abs(gi("glim_cell") % 10 - gi("glim_goal") % 10) + std::abs(gi("glim_cell") / 10 - gi("glim_goal") / 10); };
+            auto tiles_to_goal = [&] { return std::abs(gi("vis_cell") % 10 - gi("vis_goal") % 10) + std::abs(gi("vis_cell") / 10 - gi("vis_goal") / 10); };
             bool walking = false;
             for (int i = 0; i < 1500 && r.ok && !walking; ++i) {
-                walking = gi("g_panel") == 0 && gi("glim_step") == 0 && gi("fm_on") == 1 && gi("fm_job") == 0 && gi("glim_goal") != 14 && tiles_to_goal() >= 2;
+                walking = gi("g_panel") == 0 && gi("vis_step") == 0 && gi("fm_on") == 1 && gi("fm_job") == 0 && gi("vis_goal") != 14 && tiles_to_goal() >= 2;
                 if (!walking) r.idle(1);
             }
             int64_t item = -1;
             for (int64_t i = 0; walking && i < gi("ob_n"); ++i) {
                 const int64_t k = ga("ob_k", int(i));
                 const bool one = k == 1 || k == 3 || k == 5 || k == 8 || k == 10 || k == 11 || k == 12 || k == 16 || k == 17 || k == 20;
-                if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("glim_goal") && i != gi("w_obj")) { item = i; break; }
+                if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("vis_goal") && i != gi("w_obj")) { item = i; break; }
             }
             hcheck(r.ok && walking && item >= 0, "visit: GLIM is 2 or more tiles from his goal, and a one-tile item can move onto it");
             if (r.ok && walking && item >= 0) {
-                const int64_t goal = gi("glim_goal");
+                const int64_t goal = gi("vis_goal");
                 auto cursor_to = [&](int64_t x, int64_t y) {
                     for (int i = 0; i < 30 && r.ok; ++i) {
                         if (gi("g_cx") < x) r.tap(2); else if (gi("g_cx") > x) r.tap(1);
@@ -3802,7 +3802,7 @@ static void sec_family_visit(const std::string& src) {
                 hcheck(r.ok && gi("g_hold_k") < 0, "visit: the item is set down on GLIM's goal tile");
                 r.tap(128);
                 bool onto_goal = false;
-                for (int i = 0; i < 400 && r.ok && !onto_goal; ++i) { r.idle(1); onto_goal = gi("glim_cell") == goal || (gi("glim_step") > 0 && gi("glim_next") == goal); }
+                for (int i = 0; i < 400 && r.ok && !onto_goal; ++i) { r.idle(1); onto_goal = gi("vis_cell") == goal || (gi("vis_step") > 0 && gi("vis_next") == goal); }
                 hcheck(r.ok && gi("fm_on") != 0 && !onto_goal, "visit: he never stands on, or steps onto, the covered goal tile");
                 cursor_to(goal % 10 - 1, goal / 10 - 1);
                 r.tap(16);
@@ -3818,7 +3818,7 @@ static void sec_family_visit(const std::string& src) {
             r.tag = "quiet";
             r.idle(30); r.tap(64);
             r.idle(1800);
-            hcheck(r.ok && gi("fm_on") == 0 && gi("fm_warm") == 0 && gi("fm_vis") == 0, "visit: with no invite nobody comes in 1,800 ticks");
+            hcheck(r.ok && gi("fm_on") == 0 && ga("fm_warm", 0) == 0 && gi("fm_visited") == 0, "visit: with no invite nobody comes in 1,800 ticks");
         }
     }
 }
@@ -3852,7 +3852,7 @@ static void sec_family_saves(const std::string& src) {
         const std::vector<int64_t> w = fixture_words(nm);
         std::vector<int64_t> a, b;
         const bool ok = w.size() == 64 && family_save_after(wave4, w, std::string("wave 4 ") + nm, &a) && family_save_after(src, w, std::string("family ") + nm, &b);
-        const bool eq = ok && std::equal(a.begin(), a.begin() + 48, b.begin()) && b[43] == 0 && b[44] == 0 && b[45] == 0 && b[46] == 0 && gi("fm_warm") == 0 && gi("fm_vis") == 0;
+        const bool eq = ok && std::equal(a.begin(), a.begin() + 48, b.begin()) && b[43] == 0 && b[44] == 0 && b[45] == 0 && b[46] == 0 && ga("fm_warm", 0) == 0 && gi("fm_visited") == 0;
         hcheck(eq, std::string("fixture ") + nm + ": the family cart re-saves slots 0..47 as the wave 4 cart does, 43..46 stay 0");
         if (eq) ++same;
     }
@@ -3862,11 +3862,11 @@ static void sec_family_saves(const std::string& src) {
     {
         std::vector<int64_t> after;
         if (family_save_after(src, with_family(cot, 40), "warmth only", &after)) {
-            hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 0, "saves: warmth 40 loads from a block with no rank, merit or dream best");
+            hcheck(ga("fm_warm", 0) == 40 && gi("fm_visited") == 0, "saves: warmth 40 loads from a block with no rank, merit or dream best");
             hcheck(after[38] == 1213726721 && after[43] == 40 && after[47] == ext_sum31(after) && after[39] == 4 && after[41] == after[3], "saves: it re-saves the block with word 43 = 40 and slot 47 valid: got " + words_str(after, 38, 48));
         }
         if (family_save_after(src, with_family(cot, int64_t(1) << 25), "bit only", &after))
-            hcheck(gi("fm_vis") == 1 && after[43] == 33554432 && after[47] == ext_sum31(after), "saves: the visited bit alone is kept and re-saved");
+            hcheck(gi("fm_visited") == 1 && after[43] == 33554432 && after[47] == ext_sum31(after), "saves: the visited bit alone is kept and re-saved");
         // a home with no family at all still writes no block
         if (family_save_after(src, cot, "no family", &after))
             hcheck(after[38] == 0 && after[43] == 0 && after[47] == 0, "saves: a home with no rank, merit, best or family writes no block (slots 38..47 stay 0)");
@@ -3881,24 +3881,24 @@ static void sec_family_saves(const std::string& src) {
             {"a bad checksum", [&] { auto w = good; w[47] += 1; return with_checksum(w); }()},
             {"a bad magic", [&] { auto w = good; w[38] += 1; w[47] = ext_sum31(w); return with_checksum(w); }()},
         };
-        if (furn_boot(src, good, "good block")) hcheck(gi("fm_warm") == 50 && gi("g_has_save") == 1, "saves: the unforged block gives warmth 50");
+        if (furn_boot(src, good, "good block")) hcheck(ga("fm_warm", 0) == 50 && gi("g_has_save") == 1, "saves: the unforged block gives warmth 50");
         for (const auto& f : forged) {
             if (furn_boot(src, f.second, std::string("forged ") + f.first))
-                hcheck(gi("g_has_save") == 1 && gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_day") == 4, std::string("saves: a block from ") + f.first + " is ignored and the save is still accepted: warmth " + num(gi("fm_warm")));
+                hcheck(gi("g_has_save") == 1 && ga("fm_warm", 0) == 0 && gi("fm_visited") == 0 && gi("g_day") == 4, std::string("saves: a block from ") + f.first + " is ignored and the save is still accepted: warmth " + num(ga("fm_warm", 0)));
         }
         if (furn_boot(src, with_family(cot, 127 + (int64_t(1) << 25)), "clamp"))
-            hcheck(gi("fm_warm") == 100 && gi("fm_vis") == 1, "saves: warmth 127 clamps to 100: got " + num(gi("fm_warm")));
+            hcheck(ga("fm_warm", 0) == 100 && gi("fm_visited") == 1, "saves: warmth 127 clamps to 100: got " + num(ga("fm_warm", 0)));
         // the visited bit counts only on the block's own day
         {
             auto w = with_family(cot, 5 + (int64_t(1) << 25));
             w[39] = 3; w[47] = ext_sum31(w); w = with_checksum(w);
             if (furn_boot(src, w, "bit from an earlier day"))
-                hcheck(gi("fm_vis") == 0 && gi("fm_warm") == 5, "saves: a visited bit written on an earlier day is not read, the warmth is: got " + num(gi("fm_vis")) + " " + num(gi("fm_warm")));
+                hcheck(gi("fm_visited") == 0 && ga("fm_warm", 0) == 5, "saves: a visited bit written on an earlier day is not read, the warmth is: got " + num(gi("fm_visited")) + " " + num(ga("fm_warm", 0)));
             door_rows(src, w, "row with a visited bit from an earlier day", 3, true);
         }
-        // bits of a later wave (7..24, 26..30) are not read
-        if (furn_boot(src, with_family(cot, 20 + (int64_t(0x1ffff) << 7) + (int64_t(31) << 26)), "later bits"))
-            hcheck(gi("fm_warm") == 20 && gi("fm_vis") == 0, "saves: the bits of later waves are not read: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")));
+        // bits of a later wave (23, 24, 27..30) are not read
+        if (furn_boot(src, with_family(cot, 20 + (int64_t(3) << 23) + (int64_t(15) << 27)), "later bits"))
+            hcheck(ga("fm_warm", 0) == 20 && gi("fm_visited") == 0, "saves: the bits of later waves are not read: got " + num(ga("fm_warm", 0)) + " " + num(gi("fm_visited")));
     }
 
     // (d) Hot swap before wave 4's first autosave: slot 43 is still there, the family cart reads it back.
@@ -3912,9 +3912,9 @@ static void sec_family_saves(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             hcheck(ok && save_words()[43] == fam[43] && gi("g_rank") == 2, "saves: before the swap slot 43 is still there (wave 4 has not saved) and its rank is 2");
             const int rc = load(src, 0);
-            hcheck(rc == 1 && ec_stat(9) == 0, "saves: the family source over the wave 4 cart returns 1 PRESERVED and resets nothing: rc " + std::to_string(rc) + ", reset " + std::to_string(ec_stat(9)));
+            hcheck(rc == 1 && ec_stat(9) == 1, "saves: the family source over the wave 4 cart returns 1 PRESERVED and resets one global, menu_v (i64[4] to i64[5] for the 5-row panel): rc " + std::to_string(rc) + ", reset " + std::to_string(ec_stat(9)));
             std::printf("information: swap from wave 4: kept %d, added %d, reset %d\n", ec_stat(7), ec_stat(8), ec_stat(9));
-            hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 1 && gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40, "saves: the family-only read brings warmth 40 and the visited bit back and keeps rank 2, merit 3, best 40: got " + num(gi("fm_warm")) + " " + num(gi("fm_vis")) + " " + num(gi("g_rank")));
+            hcheck(ga("fm_warm", 0) == 40 && gi("fm_visited") == 1 && gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40, "saves: the family-only read brings warmth 40 and the visited bit back and keeps rank 2, merit 3, best 40: got " + num(ga("fm_warm", 0)) + " " + num(gi("fm_visited")) + " " + num(gi("g_rank")));
             ok = ok && fx_ticks(m, 101, 1000, "swap new", nullptr);
             const std::vector<int64_t> now = save_words();
             hcheck(ok && now[43] == fam[43] && now[47] == ext_sum31(now) && words_str(now, 38, 43) == words_str(fam, 38, 43), "saves: the autosave after the swap keeps the family (slot 43 and 47): got " + words_str(now, 38, 48));
@@ -3931,7 +3931,7 @@ static void sec_family_saves(const std::string& src) {
         if (family_save_after(wave4, fam, "rollback", &after, 900)) {
             hcheck(after[43] == 0 && after[44] == 0 && after[45] == 0 && after[46] == 0, "saves: rollback: the wave 4 cart's autosave writes 43..46 = 0 (the family is lost): got " + words_str(after, 43, 47));
             hcheck(after[38] == fam[38] && after[39] > 0 && after[40] != 0 && after[47] == ext_sum31(after) && gi("g_rank") == 2, "saves: rollback: its own block fields survive (rank 2) with a valid slot 47");
-            if (furn_boot(src, after, "after rollback")) hcheck(gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_rank") == 2, "saves: the family cart then loads that save with no family and rank 2");
+            if (furn_boot(src, after, "after rollback")) hcheck(ga("fm_warm", 0) == 0 && gi("fm_visited") == 0 && gi("g_rank") == 2, "saves: the family cart then loads that save with no family and rank 2");
         }
     }
 
@@ -3948,13 +3948,13 @@ static void sec_family_saves(const std::string& src) {
             std::string diff;
             for (int i = 0; i < 64; ++i) if ((i < 38 || i > 47) && have_plain && after[size_t(i)] != plain[size_t(i)]) diff += " " + std::to_string(i);
             hcheck(have_plain && diff.empty(), "saves: rollback of a family-only block: slots 0..37 and 48..63 equal those of the same save with no family:" + diff);
-            if (furn_boot(src, after, "after family-only rollback")) hcheck(gi("fm_warm") == 0 && gi("fm_vis") == 0 && gi("g_day") == 4, "saves: the family cart then loads that save with fm_warm 0 and the day kept");
+            if (furn_boot(src, after, "after family-only rollback")) hcheck(ga("fm_warm", 0) == 0 && gi("fm_visited") == 0 && gi("g_day") == 4, "saves: the family cart then loads that save with fm_warm 0 and the day kept");
         }
     }
 
-    // (g) Words 43..46 of a later wave: this build keeps every bit it does not own and replaces its own (bits 0-6 and 25 of word 43).
+    // (g) Words 43..46 of a later wave: this build keeps every bit it does not own and replaces its own (bits 0-22, 25 and 26 of word 43).
     {
-        const int64_t later = (int64_t(0x3ffff) << 7) + (int64_t(31) << 26);
+        const int64_t later = (int64_t(3) << 23) + (int64_t(15) << 27);
         auto with_words = [&](std::vector<int64_t> w, int64_t w43) {
             w = with_family(w, w43);
             w[44] = 123456789; w[45] = 7; w[46] = 0x7fffffff;
@@ -3971,13 +3971,13 @@ static void sec_family_saves(const std::string& src) {
         const std::vector<int64_t> kept = with_words(e4, 40 + (int64_t(1) << 25) + later);
         std::vector<int64_t> after;
         if (family_save_after(src, kept, "later words", &after)) {
-            hcheck(gi("fm_warm") == 40 && gi("fm_vis") == 1 && words_str(after, 38, 48) == words_str(kept, 38, 48), "saves: a block with later-wave bits in 43 and words 44..46 re-saves unchanged: got " + words_str(after, 38, 48));
+            hcheck(ga("fm_warm", 0) == 40 && gi("fm_visited") == 1 && words_str(after, 38, 48) == words_str(kept, 38, 48), "saves: a block with later-wave bits in 43 and words 44..46 re-saves unchanged: got " + words_str(after, 38, 48));
         }
         if (save_now_after(kept, "later words, SAVE NOW", &after))
             hcheck(words_str(after, 38, 48) == words_str(kept, 38, 48) && after[47] == ext_sum31(after), "saves: SAVE NOW writes the same words back: got " + words_str(after, 38, 48));
         const std::vector<int64_t> forged = with_words(e4, 127 + later);
         if (family_save_after(src, forged, "later words, forged warmth", &after)) {
-            hcheck(gi("fm_warm") == 100 && after[43] == (forged[43] & ~int64_t(127)) + 100 && after[44] == forged[44] && after[45] == forged[45] && after[46] == forged[46] && after[47] == ext_sum31(after),
+            hcheck(ga("fm_warm", 0) == 100 && after[43] == (forged[43] & ~int64_t(127)) + 100 && after[44] == forged[44] && after[45] == forged[45] && after[46] == forged[46] && after[47] == ext_sum31(after),
                    "saves: warmth 127 re-saves as 100 and every later bit stays: got " + words_str(after, 43, 48));
         }
         const std::vector<int64_t> only_later = with_words(cot, later);
