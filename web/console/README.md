@@ -158,11 +158,11 @@ The buttons work with mouse and touch. The grille stays; the "?" keys button doe
 The under-360-by-240 rule above applies to the bare screen only. With `view=code` the handheld is beside the editor when the
 frame is wide, above it when tall, and the Sound button and the link sit in the editor's toolbar and status bar as without the
 shell. The smallest frame that holds the handheld is 228 by 296 at a pixel ratio of 1 or 2. At a fractional pixel ratio (Windows
-display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels per cell need more room, up to about 350 by 460,
-so a 640 by 360 frame shows the bare screen at 125, 150 or 225 percent and a handheld 233 or 244 wide at 175 or 250 percent (204 wide at 100, 200 and 300);
-1280 by 720 keeps a handheld at every ratio. Below the
-minimum, or in a code view with no room for the handheld and an editor of about 320 by 120, the page shows the bare screen as
-without `shell`, so a card thumbnail that asks for `shell=1` still gets its screen.
+display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels per cell need more room, up to about 350 by
+460, so a 640 by 360 frame shows the bare screen at 125, 150 or 225 percent and a handheld 233 or 244 wide at 175 or 250 percent
+(204 wide at 100, 200 and 300); 1280 by 720 keeps a handheld at every ratio. Below the minimum, or in a code view with no room
+for the handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card thumbnail that
+asks for `shell=1` still gets its screen.
 
 Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
 shell, and does not take focus from the page around the frame; click the screen to give it the keys.
