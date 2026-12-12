@@ -81,7 +81,7 @@ const WARM_MANTEL_FULL: i64 = 8;
 const TIP_LOOK: i64 = 24;
 const TIP_AFTER: i64 = 600;
 const TIP_PATIENCE: i64 = 4;
-const EVENTS_NOT_MADE: i64 = 262031;   // every event bit but 4 to 6, a bellows, a potbelly or a sky lantern made
+const MOVE_TRIES: i64 = 24;
 const COMBO_CALL: i64 = 100;
 
 // ---- cells and pieces ----
@@ -187,6 +187,8 @@ const LV_SLEEP: i64[30] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098,
 // TIP_ROWS holds the treat kind of each cell, 3 bits each, 16 cells to a word
 const TIP_HOUSE: i64[15] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23];
 const TIP_MOVE: i64[15] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819];
+// the first run of the scripted swap: (mark of the lifted cell * 4 + mark of the cell it goes to) * 100000 + its first cell * 1000 + its kind * 10 + its length; 0 when two specials swap
+const TIP_RUN: i64[15] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053];
 const TIP_SEED: i64[15] = [1001, 1101, 1201, 1314, 1401, 1501, 1659, 1706, 1820, 1901, 2001, 2101, 2209, 2301, 2401];
 const TIP_PIECES: i64[15] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573];
 const TIP_ROWS: i64[60] = [
@@ -323,6 +325,7 @@ global g_life_matches: i64 = 0;
 global g_best_chain_ever: i64 = 0;
 global g_flags: i64 = 0;
 global tips_seen: i64 = 0;
+const TIPS_MIGRATED: i64 = 2097152;
 global g_music: i64 = 1;
 global g_has_save: bool = false;
 
@@ -931,17 +934,21 @@ fn swap_matches(a: i64, b: i64) -> bool {
     return ok;
 }
 
-// the first legal swap as a * 64 + b whose swap matches, or -1 when the board has none; with a tip's event, the first whose matches show it
+// the first legal swap as a * 64 + b whose swap matches, or -1 when the board has none; with a tip's event, the first of MOVE_TRIES swaps whose matches show it (a longer search overruns the tick budget)
 fn find_move(want: i64) -> i64 {
+    let mut tries: i64 = 0;
     for (let mut c: i64 = 0; c < NC; c += 1) {
         if (!movable(c)) { continue; }
         for (let mut d: i64 = 1; d <= N; d += N - 1) {
-            if ((d == 1 && c % N == N - 1) || c + d >= NC || !movable(c + d) || !swap_matches(c, c + d)) { continue; }
-            if (want < 0) { return c * 64 + c + d; }
-            swap_cells(c, c + d);
+            let e: i64 = c + d;
+            if ((d == 1 && c % N == N - 1) || e >= NC || !movable(e) || !swap_matches(c, e)) { continue; }
+            if (want < 0) { return c * 64 + e; }
+            tries += 1;
+            if (tries > MOVE_TRIES) { return -1; }
+            swap_cells(c, e);
             let hit: bool = find_matches() > 0 && focus_hit(want);
-            swap_cells(c, c + d);
-            if (hit) { return c * 64 + c + d; }
+            swap_cells(c, e);
+            if (hit) { return c * 64 + e; }
         }
     }
     return -1;
@@ -1457,21 +1464,16 @@ fn check_end() -> bool {
     return true;
 }
 
-// whether the scripted move of the running tip still makes what the tip's first step waits for
+// whether the scripted move of the running tip still makes the runs it made on the scripted board, through the same swapped cells
 fn scripted_move_ok() -> bool {
     let a: i64 = TIP_MOVE[g_tip] / 64;
     let b: i64 = TIP_MOVE[g_tip] % 64;
-    let want: i64 = tip_event(g_tip, 0);
-    let both: bool = spc_of(a) != 0 && spc_of(b) != 0;
+    if (TIP_RUN[g_tip] == 0) { return spc_of(a) != 0 && spc_of(b) != 0; }
     swap_cells(a, b);
     find_matches();
-    ns_n = 0;
-    for (let mut r: i64 = 0; r < run_n; r += 1) { plan_special(r); }
+    let signature: i64 = ((mark[a] as i64) * 4 + (mark[b] as i64)) * 100000 + (run_c[0] as i64) * 1000 + kind_of(run_c[0] as i64) * 10 + (run_l[0] as i64);
     swap_cells(a, b);
-    let made: i64 = g_ev;
-    g_ev = 0;
-    if (want == 16) { return both; }
-    return run_n > 0 && (((made | EVENTS_NOT_MADE) >> want) & 1) != 0;
+    return signature == TIP_RUN[g_tip];
 }
 
 fn on_settled() {
@@ -1494,7 +1496,10 @@ fn on_settled() {
     g_hint = find_move(-1);
     if (g_tip >= 0) {
         if (g_tip_wait >= TIP_PATIENCE) { tip_end(0, false); }
-        else if (g_tip_step > 0) { g_ptr = tip_pointer(); }
+        else if (g_tip_step > 0) {
+            g_ptr = tip_pointer();
+            g_cap = g_ptr < 0 ? -1 : g_tip * 4 + g_tip_step;
+        }
         else if (scripted_move_ok()) { g_ptr = TIP_MOVE[g_tip]; }
         else { tip_end(0, false); }
     }
@@ -1606,6 +1611,11 @@ fn try_swap(dx: i64, dy: i64) {
     tone(660, 880, 40);
 }
 
+fn step_cursor(dx: i64, dy: i64) {
+    g_cx = (g_cx + dx + N) % N;
+    g_cy = (g_cy + dy + N) % N;
+}
+
 fn tick_idle() {
     let l: bool = repeat_hit(LEFT);
     let r: bool = repeat_hit(RIGHT);
@@ -1629,8 +1639,7 @@ fn tick_idle() {
     if (dx == 0 && dy == 0) { return; }
     g_idle = 0;
     if (g_sel >= 0) { try_swap(dx, dy); return; }
-    g_cx = (g_cx + dx + N) % N;
-    g_cy = (g_cy + dy + N) % N;
+    step_cursor(dx, dy);
     voice(0, 2);
     tone(880, 880, 12);
 }
@@ -1672,7 +1681,7 @@ fn look_cell(code: i64) -> i64 {
     return best;
 }
 
-fn tip_seen(t: i64) -> bool { return ((tips_seen >> t) & 1) != 0 || glints[TIP_HOUSE[t]] > 0; }
+fn tip_seen(t: i64) -> bool { return ((tips_seen >> t) & 1) != 0; }
 
 fn sight_seen(s: i64) -> bool { return ((tips_seen >> (15 + s)) & 1) != 0 || tip_seen(SIGHT_TIP[s]); }
 
@@ -1745,9 +1754,10 @@ fn tip_events() -> bool {
     }
     if (!g_sight_ok || g_sights >= 2) { return false; }
     for (let mut s: i64 = 0; s < 6; s += 1) {
-        if (((events >> SIGHT_EVENT[s]) & 1) != 0 && !sight_seen(s)) {
-            g_look_ev = SIGHT_EVENT[s];
-            g_look_c = look_cell(g_look_ev);
+        let seen_event: i64 = SIGHT_EVENT[s];
+        if (((events >> seen_event) & 1) != 0 && !sight_seen(s)) {
+            g_look_ev = seen_event;
+            g_look_c = look_cell(seen_event);
             g_look_sight = s;
             g_sight_ok = false;
             return true;
@@ -1793,8 +1803,7 @@ fn tip_pointer() -> i64 {
 fn look_cursor() {
     let dx: i64 = (repeat_hit(RIGHT) ? 1 : 0) - (repeat_hit(LEFT) ? 1 : 0);
     let dy: i64 = (repeat_hit(DOWN) ? 1 : 0) - (repeat_hit(UP) ? 1 : 0);
-    g_cx = (g_cx + dx + N) % N;
-    g_cy = (g_cy + dy + N) % N;
+    step_cursor(dx, dy);
 }
 
 fn draw_bracket(c: i64) {
@@ -1888,7 +1897,7 @@ fn draw_book() {
 fn tip_text(id: i64) {
     switch (id) {
         case 0: text("PRESS A TO LIFT THE BLINKING TREAT.\nTHEN PUSH IT LEFT: THREE ALIKE POP."); return;
-        case 1: text("POP! THE REST FLOAT UP IN THE HEAT\nAND NEW TREATS BUBBLE UP BELOW."); return;
+        case 1: text("WHEN TREATS POP, THE OTHERS FLOAT\nUP AND NEW ONES BUBBLE UP BELOW."); return;
         case 4: text("PIP EATS ANY MATCH BESIDE HIM.\nMAKE ONE NEXT TO HIM: TRY HERE!"); return;
         case 5: text("PIP EATS AND GROWS. FRIENDS GO FROM\nTINY TO PLUMP TO GLOWING."); return;
         case 8: text("SOOT! A POP ON A SMUDGED CELL\nSCRUBS ONE LAYER. POP ONE HERE."); return;
@@ -2112,25 +2121,20 @@ fn draw_hearth() {
     }
 }
 
+fn draw_hint_box(c: i64) { rectb(BX + (c % N) * CELL + 2, BY + (c / N) * CELL + 2, CELL - 4, CELL - 4); }
+
 fn draw_cursor() {
     if (g_phase != P_IDLE && g_phase != P_LOOK) { return; }
     let x: i64 = BX + g_cx * CELL;
     let y: i64 = BY + g_cy * CELL;
-    if (g_sel >= 0) {
-        color(GLOW);
-        rectb(x - 1, y - 1, CELL + 2, CELL + 2);
-        rectb(x, y, CELL, CELL);
-    } else {
-        color((frame() / 12) % 2 == 0 ? FROST : MIST);
-        rectb(x, y, CELL, CELL);
-    }
+    color(g_sel >= 0 ? GLOW : (frame() / 12) % 2 == 0 ? FROST : MIST);
+    rectb(x - 1, y - 1, CELL + 2, CELL + 2);
+    if (g_sel >= 0) { rectb(x, y, CELL, CELL); }
     if (g_ptr >= 0 && g_phase == P_IDLE && frame() % 30 < 20) { draw_bracket(g_ptr / 64); draw_bracket(g_ptr % 64); }
     if (g_show_hint > 0 && g_hint >= 0 && (frame() / 8) % 2 == 0) {
         color(AMBER);
-        let a: i64 = g_hint / 64;
-        let b: i64 = g_hint % 64;
-        rectb(BX + (a % N) * CELL + 2, BY + (a / N) * CELL + 2, CELL - 4, CELL - 4);
-        rectb(BX + (b % N) * CELL + 2, BY + (b / N) * CELL + 2, CELL - 4, CELL - 4);
+        draw_hint_box(g_hint / 64);
+        draw_hint_box(g_hint % 64);
     }
 }
 
@@ -2221,7 +2225,10 @@ fn draw_panel_friend(f: i64, y: i64, tight: bool) {
 fn draw_hud_parcel() {
     let w: i64 = mantel_wrap[0];
     let px: i64 = BX + N * CELL + 6;
-    if (g_tip >= 0) { at(px, 109, AMBER); text("B: SKIP"); return; }
+    if (g_tip >= 0) {
+        if (g_cap >= 0) { at(px, 109, AMBER); text("B: SKIP"); }
+        return;
+    }
     if (w == 0) { return; }
     let warmth: i64 = mantel_warmth[0] + g_warm_gain;
     let need: i64 = WARM_AT[w - 1];
@@ -2589,7 +2596,7 @@ fn new_game() {
     g_life_matches = 0;
     g_best_chain_ever = 0;
     g_flags = 0;
-    tips_seen = 0;
+    tips_seen = TIPS_MIGRATED;
     g_has_save = true;
     g_sel_house = START_HOUSE;
     for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = -1; }
@@ -2775,7 +2782,11 @@ fn load_all() -> bool {
         mantel_warmth[i] = (m >> 3) & 127;
     }
     g_pity = (sv[21] >> 18) & 7;
-    tips_seen = sv[23] & 2097151;
+    tips_seen = sv[23] & 4194303;
+    if (tips_seen < TIPS_MIGRATED) {
+        for (let mut t: i64 = 0; t < 15; t += 1) { if (glints[TIP_HOUSE[t]] > 0) { tips_seen |= 1 << t; } }
+        tips_seen |= TIPS_MIGRATED;
+    }
     g_life_matches = sv[24];
     g_best_chain_ever = sv[25] & 31;
     g_serial = (sv[25] >> 5) & 1048575;

@@ -85,6 +85,8 @@ const TRACE_BODIES = {
     tracen(g_hint);
     tracen(g_ptr);
     tracen(g_tip);
+    tracen(g_tip_step);
+    tracen(g_cap);
 }`,
   'fn trace_loaded()': `fn trace_loaded() {
     if (BOT_TRACE == 0 || !g_has_save) { return; }
@@ -295,7 +297,7 @@ function moveQueue(cur, a, c) {
   q.push(d === 1 ? BTN.RIGHT : d === -1 ? BTN.LEFT : d === N ? BTN.DOWN : BTN.UP, 0);
   return q;
 }
-const SETTLE_LINES = 25;
+const SETTLE_LINES = 27;
 const RESULTS_A_GUARD = 15, LANE_A_GUARD = 20, CARD_A_GUARD = 30;
 const END_LINES = 7;
 
@@ -921,9 +923,10 @@ function tipSession(E, src, seed, saves) {
   E.M._ec_set_seed(seed);
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
-  const s = { rc: r.rc, diag: r.diag, lines: [], blocks: [], tips: [], tick: 0 };
+  const s = { rc: r.rc, diag: r.diag, lines: [], blocks: [], tips: [], tick: 0, peak: 0 };
   s.pump = (mask) => {
     const rc = E.tick(mask); s.tick++;
+    s.peak = Math.max(s.peak, E.stat(1));
     if (rc !== 0 && !s.trapped) { s.trapped = true; ok(false, 'tips: tick ' + s.tick + ' rc ' + rc + ' ' + E.diag().slice(0, 200)); }
     const l = E.log(); if (l) { E.logClear(); for (const x of l.split('\n')) if (x) s.lines.push(x); }
     for (;;) {
@@ -1078,6 +1081,99 @@ async function tutorials(E) {
     ok(followed > 0, 'tip pointer: some restored brackets were followed');
   }
 
+  // off the pointer's path: the tip is run with one to three moves of the player's own, then the pointer is followed
+  {
+    const TICK_CAP = 900000;
+    const done = (s, t) => s.tips.some((x) => x.code === t * 10000 + 9900);
+    const stepShown = (s, t) => s.tips.some((x) => x.code > t * 10000 && x.code < t * 10000 + 9900);
+    const offPath = (t, seq) => {
+      HOUSE_KINDS = kindsOf(HOUSE[t]);
+      const s = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
+      s.intro();
+      let blk = s.settle();
+      const bare = [];
+      for (const [a, c] of seq) { if (!blk || done(s, t) || stepShown(s, t)) break; s.play(blk, a, c); blk = s.settle(); }
+      const restored = !!blk && !done(s, t) && !stepShown(s, t) && +blk[7 + 2 * N] === MOVE[t];
+      let moves = 0;
+      while (blk && moves < 14 && !done(s, t)) {
+        if (+blk[8 + 2 * N] >= 0 && +blk[9 + 2 * N] > 0 && +blk[10 + 2 * N] >= 0 && +blk[7 + 2 * N] < 0) bare.push(moves);
+        const hint = +blk[6 + 2 * N];
+        s.play(blk, hint >> 6, hint & 63);
+        blk = s.settle();
+        moves++;
+      }
+      return { s, restored, bare, event: stepShown(s, t) };
+    };
+    const firstMoves = (t) => {
+      HOUSE_KINDS = kindsOf(HOUSE[t]);
+      const s = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
+      s.intro();
+      const { b, l } = decodeBoard(s.settle(), 5);
+      return legalMoves(b, l).filter((m) => m.a * 64 + m.c !== MOVE[t]).map((m) => [m.a, m.c]);
+    };
+    const heavy = [], bareCaptions = [];
+    let runs = 0;
+    for (const t of [5, 6, 8].filter((x) => tipsHere.includes(x))) {
+      for (const move of firstMoves(t)) {
+        const r = offPath(t, [move]);
+        runs++;
+        if (r.s.peak >= TICK_CAP) heavy.push(t + ' ' + move.join('-') + ' ' + r.s.peak);
+        if (r.bare.length) bareCaptions.push(t + ' ' + move.join('-'));
+      }
+    }
+    const crash = offPath(6, [[9, 17], [12, 13], [36, 44]]);
+    if (crash.s.peak >= TICK_CAP) heavy.push('6 9-17 12-13 36-44 ' + crash.s.peak);
+    ok(heavy.length === 0, 'tip pointer: the search after off moves stays under ' + TICK_CAP + ' units in a tick (' + runs + ' one-move paths on tips 5, 6 and 8, and the three-move path that once trapped): ' + heavy.join(', '));
+    ok(bareCaptions.length === 0, 'tip pointer: a later step shows its caption only while a move makes its event: ' + bareCaptions.join(', '));
+
+    // every restored bracket leads to the step's event: the restored move makes the runs of the scripted board through the same cells
+    const strided = (list, every) => list.filter((_, i) => i % every === 0);
+    const KNOWN = { 1: [[[44, 52], [35, 43]], [[51, 52], [35, 43]]], 9: [[[21, 22], [10, 18]], [[21, 22], [41, 49]], [[48, 56], [41, 49]], [[50, 58], [43, 51]], [[51, 59], [42, 50]]] };
+    const misleading = [];
+    let restoredPairs = 0;
+    for (const t of [1, 9].filter((x) => tipsHere.includes(x))) {
+      const pairs = KNOWN[t].slice();
+      for (const first of strided(firstMoves(t), 3)) {
+        const s = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
+        s.intro();
+        s.play(s.settle(), first[0], first[1]);
+        const cur = s.settle();
+        if (!cur || done(s, t) || stepShown(s, t) || +cur[7 + 2 * N] !== MOVE[t]) continue;
+        const { b, l } = decodeBoard(cur, 5);
+        for (const m of strided(legalMoves(b, l).filter((x) => x.a * 64 + x.c !== MOVE[t]), 3)) pairs.push([first, [m.a, m.c]]);
+      }
+      for (const pair of pairs) {
+        const r = offPath(t, pair);
+        if (!r.restored) continue;
+        restoredPairs++;
+        if (!r.event) misleading.push(t + ' ' + pair.map((m) => m.join('-')).join(' then '));
+      }
+    }
+    ok(misleading.length === 0, 'tip pointer: after two off moves every restored bracket leads to the step\'s event: ' + misleading.join(', '));
+    ok(restoredPairs > 0, 'tip pointer: some two-move paths were restored (' + restoredPairs + ')');
+  }
+
+  // a tip that ended without finishing runs again on the next play of its house, a house won in wave 1 does not run its tip, and slot 23 keeps its migration bit
+  {
+    const t = 3, h = HOUSE[t];
+    const sumOf = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+    const ends = (word) => {
+      const w = glintSave(h + 1);
+      w[23] = word; w[63] = sumOf(w);
+      const s = tipSession(E, withTips({}), 7000 + t, w);
+      for (let i = 0; i < 30; i++) s.pump(0);
+      s.pump(BTN.A); for (let i = 0; i < 6; i++) s.pump(0);
+      s.pump(BTN.LEFT); for (let i = 0; i < 25; i++) s.pump(0);
+      s.pump(BTN.A); for (let i = 0; i < 35; i++) s.pump(0);
+      s.pump(BTN.A);
+      s.settle();
+      return s.tips.length > 0 && s.tips[0].code === t * 10000;
+    };
+    ok(!ends(0), 'tip rerun: a save without the migration bit counts a house with Glints as seen');
+    ok(ends(2097152), 'tip rerun: a save with the migration bit and no tip bit runs the tip of a house with Glints');
+    ok(!ends(2097152 + (1 << t)), 'tip rerun: with its bit set the tip does not run');
+  }
+
   // a replay (the house has Glints) shows no tip and does not start from the scripted board; SELECT on the goal card plays it again and leaves slot 23 alone
   {
     const t = 3, h = HOUSE[t];
@@ -1168,7 +1264,7 @@ async function tutorials(E) {
     let moves = 0;
     while (blk && moves < 12 && !t.tips.some((x) => x.code === 79900)) { const hint = +blk[6 + 2 * N]; t.play(blk, hint >> 6, hint & 63); blk = t.settle(); moves++; }
     const w2 = E.saves();
-    ok(w2[23] === 128, 'version 1: slot 23 becomes bit 7 only: ' + w2[23]);
+    ok(w2[23] === 2097152 + 255, 'version 1: slot 23 holds the migration bit, tips 0 to 6 (their houses have Glints) and bit 7: ' + w2[23]);
     ok(w2.slice(26, 63).every((v) => v === 0) && w2[63] === sum(w2), 'version 1: slots 26..62 stay 0 and slot 63 holds the checksum');
     for (const h of [0, 3, 6]) ok(((w2[2] >> (2 * h)) & 3) === ((fixture[2] >> (2 * h)) & 3), 'version 1: the Glints of house ' + (h + 1) + ' survive');
     ok(w2[5] === 347 || w2[5] > 347, 'version 1: the Buttons survive');
@@ -1197,7 +1293,7 @@ async function tutorials(E) {
       while (b2 && n2 < 12 && !v.tips.some((x) => x.code === 99900)) { const hint = +b2[6 + 2 * N]; v.play(b2, hint >> 6, hint & 63); b2 = v.settle(); n2++; }
       const after = E.saves();
       const changed = after.map((x, i) => x !== ten[i] ? i : -1).filter((i) => i >= 0);
-      ok(changed.join() === '23,63' && after[23] === 512, 'version 1 (ten houses): only slot 23 (bit 9) and the checksum change: ' + changed.join() + ' slot 23 ' + after[23]);
+      ok(changed.join() === '23,63' && after[23] === 2097152 + 1023, 'version 1 (ten houses): only slot 23 (the migration bit, tips 0 to 8 and bit 9) and the checksum change: ' + changed.join() + ' slot 23 ' + after[23]);
     }
     note('version 1: progress, tip bits, no extra writes, the book');
   }
