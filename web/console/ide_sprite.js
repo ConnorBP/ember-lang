@@ -257,6 +257,20 @@
     });
     return out;
   }
+  // where the other files load their sprites: the function holding most of their sprite calls, as ' (your sprites are in util.ember, fn load_sprites)'
+  function loaderElsewhere(idx) {
+    var by = new Map(), best = null;
+    ((idx && idx.others) || []).forEach(function (o) {
+      otherBlocks({ others: [o] }).forEach(function (ob) {
+        var fn = EP.Sym.fnAt(o.idx, ob.block.open);
+        if (!fn) return;
+        var key = o.path + '\n' + fn.name, rec = by.get(key) || { n: 0, path: o.path, fn: fn.name };
+        rec.n++; by.set(key, rec);
+      });
+    });
+    by.forEach(function (rec) { if (!best || rec.n > best.n) best = rec; });
+    return best ? ' (your sprites are in ' + best.path + ', fn ' + best.fn + ': open that file to add one there)' : '';
+  }
   function usedIds(blocks, idx) {
     var u = new Int32Array(MAX_IDS), i = 0;
     for (; i < blocks.length; i++) { var r = resolveId(blocks[i], idx); if (r.id >= 0 && r.id < MAX_IDS) u[r.id]++; }
@@ -573,8 +587,9 @@
     var cl = lineIdx(st, off), cr = okAfterX(hl, idx, cl);
     if (cr.ok) specs.push({ where: 'caret', L: cl, ind: cr.ind, anchor: null });
     if (opts.where) specs = specs.filter(function (sp) { return sp.where === opts.where; });
-    if (!specs.length) return { error: NO_SPOT };
+    if (!specs.length) return { error: NO_SPOT + loaderElsewhere(idx) };
 
+    var home = loaderElsewhere(idx);
     var reach = null, hasReload = false, litMemo = new Map(), col0 = null;
     var everySym = idx.all || idx.syms;
     for (k = 0; k < everySym.length; k++) if (everySym[k].kind === 'fn' && hasAnn(everySym[k], '@on_reload')) { hasReload = true; break; }
@@ -607,7 +622,7 @@
       if (cartTooBig(text, 0, ins)) { firstErr = firstErr || 'the cart would pass 1,048,576 bytes'; continue; }
       var E = st[sp.L] + hl.lines[sp.L].length, fn = EP.Sym.fnAt(idx, E), notes = [];
       if (fn) {
-        if (hasAnn(fn, '@on_tick')) notes.push(fn.name + ' runs every frame (@on_tick), so the sprite would be parsed 60 times a second; choose "with the other sprites" or move the call into your sprite loader');
+        if (hasAnn(fn, '@on_tick')) notes.push(fn.name + ' runs every frame (@on_tick), so the sprite would be parsed 60 times a second; ' + (anchors.length || !home ? 'choose "with the other sprites" or ' : '') + 'move the call into your sprite loader' + (anchors.length ? '' : home));
         if (!hasReload) notes.push('this cart has no @on_reload function, so sprite changes show only after Reset');
         else {
           if (!reach) reach = reachable(idx);
@@ -620,7 +635,7 @@
       }
       options.push({ where: sp.where, label: WHERE_LABEL[sp.where], at: at, text: ins, end: end, line: sp.L + 1, fn: fn ? fn.name : '', notes: notes });
     }
-    if (!options.length) return { error: firstErr || NO_SPOT };
+    if (!options.length) return { error: firstErr || NO_SPOT + loaderElsewhere(idx) };
     return { options: options, pick: 0 };
   }
 

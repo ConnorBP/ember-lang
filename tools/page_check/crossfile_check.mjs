@@ -275,6 +275,8 @@ await sect('sprite', async () => {
   await clickText('.ide-spr-btn', 'New'); await sleep(250);
   const id = await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); return i ? i.value : null; })()");
   check(id === '2', 'sprite: the New form proposes id 2, since art.ember uses 0 and 1 (got ' + id + ')');
+  const tickNotes = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
+  check(/your sprites are in art\.ember, fn load_sprites/.test(tickNotes), 'sprite: from tick() the form names where the sprites are loaded (' + tickNotes.slice(0, 200) + ')');
   await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); i.value = '1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()"); await sleep(200);
   const notes = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
   check(/id 1 is already defined at art\.ember line \d+/.test(notes), 'sprite: id 1 is reported as defined in art.ember (' + notes.slice(0, 160) + ')');
