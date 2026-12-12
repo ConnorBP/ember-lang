@@ -36,13 +36,14 @@ look at every file: Go to lists the symbols of all files (the file name sits bes
 file a name is defined in and the status line's Back link returns to the file you came from, F12 or Ctrl/Cmd+click on an `import "util.ember";`
 line opens that file, completion, signature help, the hover card and the did-you-mean hint use names from every file, the Sprite tool keeps
 sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists the tunes of every file (Open shows the file the tune is in).
-**Copy** copies the file on screen; **Copy cart** (shown for two or more files) copies the whole cart as one source with import markers (a file that nothing imports is left out, as it is for the compiler).
+**Copy code** copies the file on screen; **Copy whole cart** (for two or more files) copies the whole cart as one source with import markers (a file that nothing imports is left out, as it is for the compiler). On the desktop both are the first section of the Share menu; on a phone they are the Copy and Copy cart buttons of the More sheet.
 The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
 `music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
 
 ## Share and My carts
 
-**Share** (beside Copy; on a phone in More > Cart actions) opens a menu: a link to the cart, an embed code, two downloads, and a "This browser" row.
+**Share** (it takes Copy's place in the toolbar; on a phone it is in More > Cart actions) opens a menu: Copy, a link to the cart, an embed code, two downloads, and a "This browser" row.
+- **Copy** is the first section of the menu on the desktop: Copy code, and Copy whole cart when the cart has several files (the same text the toolbar's Copy buttons copied, with the same "Copied" on the button). The phone's More sheet keeps its own Copy buttons and the menu has no Copy section there.
 - **Link.** The whole cart is in the `#` fragment, which a browser never sends to a server; nothing is uploaded. Up to 2,000 characters fits anywhere,
   up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and the files lead. A shipped cart you
   have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links are meant to open on every browser the page runs on, Safari 16.2 included
@@ -51,16 +52,16 @@ The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `
   overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close preview** leaves it. A link that hung the console
   last time waits for "Run it anyway". A link that cannot be read (cut short by a chat app, say) opens a "Cannot open this link" dialog and your own cart keeps running.
   A file name in a link is at most 64 characters; a cart that holds a longer one (an older stored cart) gets no link, embed code or project download, and the menu says which file to rename.
-  A link or imported file whose JSON nests deeper than 8 levels or holds far more items than a cart can is refused as not a cart before it is parsed. Delete's Download project is left out for such a cart, and Put back opens the cart it restored.
-- **Embed code** is an iframe for your own page (Game or Game and code, Sound on, Open link); the title is escaped for an attribute.
+  A link or imported file whose JSON nests deeper than 8 levels or holds far more items than a cart can is refused as not a cart before it is parsed. Delete's Download project is left out for a cart that holds a file name over 64 characters, and Put back opens the cart it restored.
+- **Embed code** is an iframe for your own page: Game or Game and code, Sound on (checked: it writes nothing; unchecked writes `&muted=1`), Whole console (unchecked; checked writes `&shell=1` and makes the frame 1280 x 720, the size the Embedding section recommends for the handheld, in either view) and Open link (unchecked writes `&link=0`). Without Whole console the frame is 480 x 432 (Game) or 1000 x 600 (Game and code). The title is escaped for an attribute; the snippet has no `sandbox` or `tabindex`.
 - **Files.** Download .ember (one source; a file nothing imports is left out), Download project (`.cart.json`, every file, tabs and name), and Send the file
   where the browser offers a share sheet for files.
 - **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
   Import file or Paste (a link, a project file or source; a copy or Replace when the name is taken), Rename and Delete (the last deleted cart
   can be put back from the Log or the status line). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
-- Share adds a button to the toolbar. The toolbar takes one more row at 660 to 710 px wide, in a band near 1060 to 1240 px wide below 950 px of window height, and from 950 px high at every width from about 1240 up (plan 4.B.17). On the desktop toolbar the cart picker is at most 14em wide; a cart's name is unique among your carts and the shipped ones.
+- Share takes the place of the toolbar's Copy and Copy cart buttons, so the toolbar wraps at the same window widths as it did before Share existed (`share_check` compares rows and height at every width from 600 to 1600 px in 10 px steps, at 800 and 1000 px high). On the desktop toolbar the cart picker is at most 14em wide; a cart's name is unique among your carts and the shipped ones.
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
-  and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy cart is the text route there.
+  and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy whole cart is the text route there.
 
 ## Carts and saves
 

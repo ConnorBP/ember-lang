@@ -1955,7 +1955,7 @@ text is the editor's), and `app.js` supplies it from the session. A cart of one 
 - **Music panel.** The tune list is the active file's tunes, then those of the other files with their file name. Open on one of those shows its
   tab first, so Update in code writes into the file the tune lives in. A new tune name must be free in every file, and "start it" never adds a
   second `@entry` or `@on_reload`: with a hook or a music call in another file it places the tune without them.
-- **Copy cart** (toolbar and the phone's More menu; only for two or more files) copies the bundle the compiler is sent, markers included (a file no
+- **Copy cart** (the Share menu's Copy section on the desktop, see 4.B.17; the phone's More menu; only for two or more files) copies the bundle the compiler is sent, markers included (a file no
   import reaches is not in it), so it
   runs as one `.ember` and a later import splits it again (`CartBundle.split`). Copy still copies the file on screen. Find stays per file.
 - **Cost.** The index of four files with 4,000 lines in all, every file re-indexed (the worst case; an edit re-indexes one file): the median was
@@ -2027,19 +2027,18 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   replaces is kept, and a copy of the cart's saves goes to Put back previous saves (change `replace`) because the new code can write to them at once.
   The Log offers the kept project once, and the status line carries Restore the project. A refused file or paste is explained in the page's dialog.
   Dialogs sit at z-index 90, above every phone layer, so they work from the More sheet; a name field must not be blank for the primary button.
-- **Embed code.** The iframe snippet is 480x432 (Game) or 1000x600 (Game and code) with `?embed=1&view=...[&muted=0][&link=0]` and the fragment; the title
-  goes into an attribute escaped for `& < > "`. A cart too big for a link cannot be embedded (no server to fetch it from).
+- **Embed code.** The iframe snippet is 480x432 (Game) or 1000x600 (Game and code) with `?embed=1&view=...[&muted=1][&shell=1][&link=0]` and the fragment; the title
+  goes into an attribute escaped for `& < > "`. Sound on is checked by default and writes nothing (`muted=0` is never written), sound off writes `&muted=1`; Whole console
+  (off by default) writes `&shell=1` and makes the frame 1280x720, the size the README recommends for the handheld in either view. No `sandbox`, no `tabindex`. A cart too big for a link cannot be embedded (no server to fetch it from).
 - **Checks.** `cart_share_test.cjs`, `my_carts_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/share_check.mjs` (the real page, both
   modules, a second empty profile for the links: read-only preview with storage compared byte for byte, Save as, conflicts, no `CompressionStream`,
-  too big, a cut link, hostile links, injection through a title and code, `hashchange`, embed, downloads and imports back, the hung marker, `?cart=`,
+  too big, a cut link, hostile links, injection through a title and code, `hashchange`, embed, the embed code (each choice's address and size, and the Whole console snippet loaded in a frame on another origin), downloads and imports back, the hung marker, `?cart=`,
   My carts, the phone sheets, review rounds 1 and 2 (conflicts after Rename, the menu at 980 x 800, a long title, a web address, the phone chip and notice): dialogs from the More sheet, hover contrast, put back after two deletes, Replace and the saves, Clear in a preview, a link
   of newlines, Back and Forward). Not run: Safari in the iOS Simulator, and the claude.ai artifact (downloads, file input, clipboard, `navigator.share`).
-- **Toolbar rows (open).** Share is a new toolbar button, and the toolbar wraps onto one more row, moving the editor down 52 px, in these places (measured
-  against 8ee0d9d, widths 600 to 2560): at 660 to 710 at every height; and, below 950 px of window height, in a band that moves with the height (about 1060
-  to 1110 at 700 high, 1190 to 1240 at 900 high); from 950 px high upward at every width from about 1240 up, so a maximised desktop window shows the extra
-  row with Sprite alone on it. Options: keep it, or let Share take Copy's slot with Copy code and Copy cart as the first rows of the Share menu, which keeps
-  the toolbar as it was at every height. Not decided; share_check sweeps 820, 900 and 1080 high against the Share-less toolbar of the same build and fails
-  on a difference outside these places.
+- **Toolbar layout B (decided 2026-12-12).** Share takes Copy's slot: `#btnCopy` and `#btnCopyCart` stay in the page (the phone's More sheet adopts them) and
+  are not displayed in the desktop toolbar, and Copy code and, for several files, Copy whole cart are the first section of the Share menu (hidden on a phone,
+  where the sheet keeps its own buttons). Both give the toolbar's "Copied" on their button. The toolbar wraps exactly where it did on the build before Share:
+  `share_check` compares rows and height at every width from 600 to 1600 px in 10 px steps at 800 and 1000 px high with the numbers measured on that build.
 - **Picker width.** `#cartPick` is capped at 14em with an ellipsis on the desktop toolbar (the phone More sheet picker fills its row), so one long My cart title does not widen the toolbar; the shared preview no longer adds
   " (preview)" to its option (the banner says it). Rendered widths 130 to 180 px; this touches the same toolbar rows as the item above.
 - **Titles.** One helper compares lower-cased titles across shipped and My carts. Save as and Import ask Replace or copy when a My cart already has that
@@ -2077,6 +2076,9 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   never read it, the pipe filled with console messages and Chrome blocked in write(). It drains the pipe now, and share_check passes on node 20.18.1
   (node 20 has the WebSocket client behind `--experimental-websocket`, so share_check runs itself again with that flag). `cdp.mjs` waits
   `CDP_ANSWER_MS` (default 300 s; anything but a positive number a timer can hold gives the default) and names the method and the 1-minute load when a call gets no answer.
+- **Review round 4.** The branch is rebased on the released embed series (compact handheld `shell=1`, sound on by default, `muted=1`). A project file whose JSON
+  is too deep or too busy is refused as "not an Ember Pocket cart" like a link, instead of being read as source. The embed code follows the released parameters (above),
+  and the toolbar takes layout B.
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
   8ee0d9d so the Docs rewrite merges; delete it after that lands.
 
