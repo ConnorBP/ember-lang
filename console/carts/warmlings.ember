@@ -49,7 +49,7 @@ const ANIM: i64 = 1;
 const TIPS: i64 = 1;
 
 // ---- tuning (a hot swap applies these at once) ----
-const KINDS_EARLY: i64 = 5;
+const KINDS_EARLY: i64 = 5; // six kinds from house 21
 const SWAP_T: i64 = 6;
 const POP_T: i64 = 12;
 const RISE_MAX: i64 = 6;
@@ -134,7 +134,7 @@ const M_RESULTS: i64 = 4;
 const M_MANTEL: i64 = 5;
 const M_ALBUM: i64 = 6;
 const M_BEFRIEND: i64 = 7;
-const HOUSES: i64 = 20;
+const HOUSES: i64 = 30;
 const PITY: i64 = 3;
 const BEAT_TICKS: i64 = 70;
 const MANTEL_OPEN_GUARD: i64 = 20;
@@ -922,11 +922,17 @@ fn swap_matches(a: i64, b: i64) -> bool {
 }
 
 // the first legal swap as a * 64 + b, or -1 when the board has none
-fn find_move() -> i64 {
+// the first move whose swap matches; with a tip's focus, the first whose matches show that event
+fn find_move(want: i64, only_warm: bool) -> i64 {
     for (let mut c: i64 = 0; c < NC; c += 1) {
-        if (movable(c)) {
-            if (c % N < N - 1 && movable(c + 1) && swap_matches(c, c + 1)) { return c * 64 + c + 1; }
-            if (c / N < N - 1 && movable(c + N) && swap_matches(c, c + N)) { return c * 64 + c + N; }
+        if (!movable(c)) { continue; }
+        for (let mut d: i64 = 1; d <= N; d += N - 1) {
+            if ((d == 1 && c % N == N - 1) || c + d >= NC || !movable(c + d) || !swap_matches(c, c + d)) { continue; }
+            if (want < 0) { return c * 64 + c + d; }
+            swap_cells(c, c + d);
+            let hit: bool = find_matches() > 0 && focus_hit(want, only_warm);
+            swap_cells(c, c + d);
+            if (hit) { return c * 64 + c + d; }
         }
     }
     return -1;
@@ -1301,11 +1307,11 @@ fn refill_plain() {
 fn stir_step() {
     if (g_t <= STIR_TRIES) {
         stir_once();
-        if (find_matches() == 0 && find_move() >= 0) { end_stir(); }
+        if (find_matches() == 0 && find_move(-1, false) >= 0) { end_stir(); }
         return;
     }
     refill_plain();
-    if (find_matches() == 0 && find_move() >= 0) { end_stir(); }
+    if (find_matches() == 0 && find_move(-1, false) >= 0) { end_stir(); }
 }
 
 fn end_stir() {
@@ -1352,7 +1358,7 @@ fn hosts_for(h: i64) -> i64 {
 
 fn start_house(h: i64) {
     g_house = h;
-    g_kinds = KINDS_EARLY;
+    g_kinds = h >= 20 ? 6 : KINDS_EARLY;
     g_hosts = hosts_for(h);
     for (let mut f: i64 = 0; f < 6; f += 1) { hp_before[f] = hp[f]; }
     g_moves_total = LV_MOVES[h];
@@ -1403,7 +1409,7 @@ fn start_house(h: i64) {
         fill_board();
         seat_friends();
         let mut tries: i64 = 0;
-        while (find_move() < 0 && tries < 20) { fill_board(); seat_friends(); tries += 1; }
+        while (find_move(-1, false) < 0 && tries < 20) { fill_board(); seat_friends(); tries += 1; }
     }
     g_force_tip = -1;
     for (let mut c: i64 = 0; c < NC; c += 1) { off[c] = (N * CELL) as u8; }
@@ -1459,7 +1465,7 @@ fn on_settled() {
         return;
     }
     if (DEAD_EVERY > 0 && g_moves % DEAD_EVERY == 0 && g_moves != g_dead_at) { dead_board(); }
-    g_hint = find_move();
+    g_hint = find_move(-1, false);
     if (g_tip >= 0) {
         if (g_tip_wait >= TIP_PATIENCE) { tip_end(0, false); }
         else if (g_tip_step > 0) { g_ptr = tip_pointer(); }
@@ -1757,17 +1763,7 @@ fn tip_pointer() -> i64 {
     let want: i64 = tip_event(g_tip, g_tip_step);
     let mut only_warm: bool = false;
     for (let mut c: i64 = 0; c < NC; c += 1) { if (fixed(c) && ((soot_layers[c] as i64) & WARM_BIT) != 0 && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING)) { only_warm = true; } }
-    for (let mut c: i64 = 0; c < NC; c += 1) {
-        if (!movable(c)) { continue; }
-        for (let mut d: i64 = 1; d <= N; d += N - 1) {
-            if ((d == 1 && c % N == N - 1) || c + d >= NC || !movable(c + d) || !swap_matches(c, c + d)) { continue; }
-            swap_cells(c, c + d);
-            let hit: bool = find_matches() > 0 && focus_hit(want, only_warm);
-            swap_cells(c, c + d);
-            if (hit) { return c * 64 + c + d; }
-        }
-    }
-    return -1;
+    return find_move(want, only_warm);
 }
 
 fn look_cursor() {
@@ -1934,6 +1930,7 @@ fn kind_color(k: i64) -> i64 {
     if (k == 2) { return FLAME; }
     if (k == 3) { return BLAZE; }
     if (k == 4) { return MIST; }
+    if (k == 6) { return AMBER; }
     return TIDE;
 }
 

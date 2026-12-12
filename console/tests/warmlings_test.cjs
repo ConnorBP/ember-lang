@@ -79,7 +79,7 @@ async function openModule() {
 // ---- the board rules, a second copy (2.2, 2.3); `l` is the cell array (soot bits 0-1, frost 2-3, gap 4, warmth 5) ----
 function rules(kinds) {
   const kindOf = (v) => v & 7;
-  const mk = (v) => { const k = v & 7; return k >= 1 && k <= kinds ? k : 0; };
+  const mk = (v) => { const k = v & 7; return k >= 1 && k <= HOUSE_KINDS ? k : 0; };
   const frozen = (l, c) => !!l && (l[c] & 12) !== 0;
   const movableAt = (b, l, c) => mk(b[c]) !== 0 && !frozen(l, c);
   const special = (v) => mk(v) !== 0 && ((v >> 3) & 3) !== 0;
@@ -286,6 +286,8 @@ async function play(E, src, opt) {
       }
       res.settles++;
       res.scores.push(score);
+      const endNow = res.ends[res.ends.length - 1];
+      HOUSE_KINDS = kindsOf(endNow ? Math.min(endNow.house + (endNow.won ? 1 : 0), HOUSE_COUNT - 1) : (opt.house !== undefined ? opt.house : 0));
       const st = R.standing(b);
       if (st >= 0) fail('standing run at cell ' + st + ' after settle ' + res.settles + ' (tick ' + t + ')');
       const mv = R.moves(b, l);
