@@ -2483,9 +2483,9 @@
       document.body.appendChild(box);
       let copied = false;
       try { box.select(); copied = document.execCommand('copy'); } catch (e) { /* refused */ }
-      if (copied) done(); else if (failed) failed();
       box.remove();
       if (back && back.isConnected) back.focus({ preventScroll: true });
+      if (copied) done(); else if (failed) failed();
     };
   }
 

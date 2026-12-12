@@ -493,6 +493,16 @@ async function once() {
     await openShare(a);
     await a.clickText('#sharePop button', 'Copy link'); await sleep(400);
     check((await a.ev("document.querySelector('#sharePop .share-primary').textContent")) === 'Not copied' && !!(await a.ev("document.querySelector('.ep-modal textarea')")), 'round42: with the clipboard and the fallback refused, Copy link says Not copied and shows the link to copy by hand');
+    const manual = await a.evj("(function () { const t = document.activeElement; return { box: t.matches('.ep-modal textarea'), from: t.selectionStart, to: t.selectionEnd, n: (t.value || '').length }; })()");
+    check(manual.box && manual.n > 0 && manual.from === 0 && manual.to === manual.n, 'round43: the focus is in that dialog\'s text, all of it selected ' + JSON.stringify(manual));
+    const tab = async (modifiers) => {
+      const k = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers };
+      await a.g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, k)); await a.g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, k)); await sleep(80);
+      return a.ev("(document.activeElement.closest('.ep-modal') ? '' : 'out:') + document.activeElement.tagName");
+    };
+    const tabbed = [];
+    for (const shift of [0, 0, 0, 8, 8, 8]) tabbed.push(await tab(shift));
+    check(tabbed.every((x) => !x.startsWith('out:')), 'round43: Tab and Shift+Tab stay in the dialog (' + tabbed.join(' ') + ')');
     await a.clickText('.ep-modal button', 'OK'); await sleep(200);
     await a.key('Escape', 'Escape', 27);
 

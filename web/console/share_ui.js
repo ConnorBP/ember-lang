@@ -264,6 +264,11 @@
         function onKey(e) {
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done('cancel'); }
           else if (e.key === 'Enter' && field && !spec.input.multiline && e.target === field) { e.preventDefault(); if (!blank()) done(spec.buttons[0].value); }
+          else if (e.key === 'Tab') {
+            var stops = Array.prototype.filter.call(card.querySelectorAll('input, textarea, button'), function (x) { return !x.disabled && (x.type !== 'radio' || x.checked); });
+            var at = stops.indexOf(document.activeElement);
+            if (stops.length && (at < 0 || at === (e.shiftKey ? 0 : stops.length - 1))) { e.preventDefault(); stops[e.shiftKey ? stops.length - 1 : 0].focus(); }
+          }
         }
         var buttons = spec.notice ? [{ label: 'OK', value: 'ok', kind: 'primary' }] : spec.buttons.concat([{ label: spec.dismiss || 'Cancel', value: 'cancel' }]);
         buttons.forEach(function (b) {
