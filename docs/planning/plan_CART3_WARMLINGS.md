@@ -297,7 +297,9 @@ the house data.
 8. **Cascade.** Steps 2-7 repeat while runs exist; each repeat is one link of the chain.
 9. **End of the move.** Once, after the cascade: every SKY LANTERN on the top row lifts off (it fires, and the chain
    continues), else every SKY LANTERN climbs one row (it swaps with the piece above when that piece is movable and
-   not a lantern); then every soot clump sinks one row (it swaps with the piece below when that piece is movable; on
+   not a lantern). Wave 2: "the top row" and "above" skip gaps: a lantern lifts off from its column's highest
+   cell that is not a gap (houses 13, 18, 23, 27 and 28 have gaps in row 0), and climbs to the next cell up that is
+   not a gap; then every soot clump sinks one row (it swaps with the piece below when that piece is movable; on
    the bottom row it stays). Then the move scan runs.
 10. **No move.** A move is a swap of two movable pieces that makes a run, or a swap of two neighbouring movable
     specials (wave 2: `find_move`, the hint, the stir condition and the test's JS copy of these rules all count
@@ -384,10 +386,10 @@ version-1 save loads into wave 2 with all its progress, and `WL_VERSION` stays 1
 - A tip counts as seen when its bit is set **or** its house has Glints (`glints[TIP_HOUSE[t]] > 0`), so a player who
   cleared houses in wave 1 never sees those houses' tips (decision 9.10); a sighting counts as seen when its bit is
   set or its tip counts as seen. The derived part is never written back, so slot 23 holds only what was shown.
-- Version 1 read on a later cart: the shipped wave-1 cart (`8fa6193`) ignores slots 22 and 23 and rewrites them as 0
-  on its next save, so going back loses only the tip bits (measured: the fixture below with slot 22 = 2^31 - 1 and
-  slot 23 = 2^21 - 1 and its checksum fixed loads into the wave-1 cart with the same lane line, `L 7 347 1 0`, and
-  40 idle ticks write no word).
+- Version 1 read on a later cart: the shipped wave-1 cart (`8fa6193`) ignores slots 22 and 23 when it loads
+  (measured: the fixture below with slot 22 = 2^31 - 1 and slot 23 = 2^21 - 1 and its checksum fixed loads into the
+  wave-1 cart with the same lane line, `L 7 347 1 0`, and 40 idle ticks write no word), and by its code (`save_word`
+  returns 0 for them) its next save writes them as 0, so going back loses only the tip bits.
 - A later layout that cannot fit in zero bits bumps `WL_VERSION` and adds a step in `load_all` that rewrites the old
   words before the masks run; the fixture below stays in 6.4 as the version-1 case.
 
@@ -426,7 +428,7 @@ and T6 (SKY LANTERN and COMBO not), slot 23 still 0, and the lane opens at house
 | `NIGHT_HOUSES` | 3 | houses cleared before a cold start begins a new night |
 | `PTS_COMBO` (wave 2) | 180 | score of a combo, on top of what it pops |
 | `TIP_LOOK`, `TIP_AFTER` (wave 2) | 24, 180 | ticks the board holds on a tip's event while the highlight blinks; ticks the last caption of a tip stays up (the next swap or B ends it sooner) |
-| `TIP_PATIENCE` (wave 2) | 4 | moves a tip step waits for its event before the tip ends without being marked seen (3.8) |
+| `TIP_PATIENCE` (wave 2) | 4 | moves a tip step waits for its event before the tip ends without being marked seen (3.8; following the pointer, no step of a street-1 tip takes more than 3) |
 
 ### 2.8 Cart limits (pinned; each wave measures, landing re-measures)
 
@@ -478,7 +480,7 @@ with one function removed at a time, and from probes on copies of the committed 
   tick; LANTERN NIGHT and TICK IT OFF about 15,000 each on the tick they fire. Expected under the bot: peak about
   130,000, mean about 35,000 (wave 1: 93,293 and 29,650), inside the 500,000 gate and the 250,000 / 40,000 targets.
 - Sprite slots: wave 1 uses 26; wave 2 adds TOASTIE (5), Curl (15..17), Puff (18..20), the frost cap (31), the MELT
-  icon (56) and four keepsake shapes for Curl's and Puff's pages (37..40): 38 of 56. Tips draw existing sprites.
+  icon (56) and four keepsake shapes for Curl's and Puff's pages (37..40): 13 more, 39 of 56. Tips draw existing sprites.
 - `@entry`: unchanged (no new work at load; the tip tables are consts).
 
 ---
@@ -721,7 +723,7 @@ would push past the three portraits of 3.4).
 | 24 | 18 | GATHER 20 GLASSBEAD | Pip + Coalby + Curl | open | GATHER (tip T14); tutorial: wins 95%+ |
 | 25 | 21 | WAKE 4 and MELT 8 | Pip + Coalby + Curl | frost 8 layers, 4 kindlings | kindlings in thick frost |
 | 26 | 21 | GATHER 24 TWIG and SWEEP 10 | Pip + Coalby + Curl | soot 14 layers | GATHER Curl's treat |
-| 27 | 20 | GROW 3 and SCORE 3,500 | Pip + Coalby + Curl | 10 gaps | three hosts' tricks; a notch; breather |
+| 27 | 20 | GROW 3 and SCORE 3,200 | Pip + Coalby + Curl | 10 gaps | three hosts' tricks; a notch; breather |
 | 28 | 22 | MELT 8 and WAKE 3 | Pip + Coalby + Curl | frost 8 layers, 4 gaps, 3 kindlings | all the blockers |
 | 29 | 23 | SWEEP 14 and GATHER 24 SPARK | Pip + Coalby + Curl | soot 18 layers | double soot, GATHER |
 | 30 | 24 | FRIEND (befriend the sleeper) and MELT 10 | Pip + Curl | frost 12 layers, sleeper at (3, 4) | Sleepover: Puff; wins 80%+ |
@@ -782,7 +784,7 @@ The same houses as `LV_` entries 10..29 (entries 0..9 stay as wave 1 shipped the
 ```
 const LV_MOVES: i64[30] = [..., 16, 18, 16, 18, 18, 19, 20, 20, 21, 22, 18, 18, 19, 18, 21, 21, 20, 22, 23, 24];
 const LV_GOAL_A: i64[30] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600004, 104000, 200012, 500001, 103000, 600008, 200008, 705020, 300004, 703024, 400003, 600008, 200014, 500001];
-const LV_GOAL_B: i64[30] = [..., 0, 600004, 0, 0, 600006, 200012, 300003, 0, 600004, 600004, 0, 0, 0, 0, 600008, 200010, 103500, 300003, 701024, 600010];
+const LV_GOAL_B: i64[30] = [..., 0, 600004, 0, 0, 600006, 200012, 300003, 0, 600004, 600004, 0, 0, 0, 0, 600008, 200010, 103200, 300003, 701024, 600010];
 const LV_HOSTS: i64[30] = [..., 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5];
 const LV_SOOT1: i64[30] = [..., 0, 37749792, 0, 0, 0, 34390048, 0, 0, 37815328, 0, 0, 0, 2891776, 0, 0, 37765664, 0, 0, 33838082, 0];
 const LV_SOOT2: i64[30] = [..., 0, 0, 0, 0, 0, 33554464, 0, 0, 33554464, 0, 0, 0, 0, 0, 0, 4210688, 0, 0, 33570818, 0];
@@ -832,7 +834,7 @@ The win floor binds; the moves-used share is reported and nudged, since a share 
    goal,greedy,stall` to check that the goal player's 2+ Glint share is at least the greedy and stall players' in
    every house.
 5. The first plays: `--tune 80 --first-play` (6.3) plays each tip house from its scripted board, the bot following
-   the tip's pointer while a tip shows; the floor there is 95%.
+   the tip's pointer while a tip shows; the floor there is 95% for the tutorial houses of 3.7.
 6. `--campaign 8 --houses 11-30` (one save from house 11 with houses 1 to 10 cleared): Parcels opened near 1 a
    house, Curl and Puff befriended on every seed.
 7. Record the table in section 11.
@@ -1047,10 +1049,14 @@ T10 H13    T11 H14    T12 H21    T13 H22    T14 H24
 33>32      44>43      28>27      17>18      28>27
 ```
 
-T0 to T8 are verified through the module on the `8fa6193` cart: each board injected after its house's layout, the
-move played as input, the step's event seen in the trace, no standing run, and every later step's move present
-after the seeded refill (T3 step 2 at cells 4 and 12, T4 at 26 and 34, T5 at 32 and 33, T6 at 28 and 36, T8 at 49 and
-50). T9 to T14 need rules that cart does not have (frost, gaps, combos, a sixth kind), so they are checked with JS
+T0 to T8 are verified through the module on the `8fa6193` cart, which has every mechanic they teach: each board
+injected after its house's layout with `g_rng = TIP_SEED`, no standing run, the scripted move played as input and
+its event seen in the next `S` record, then every later step played to its event by the pointer rule of item 5
+(the first legal move in `find_move`'s order whose run touches the friend, kindling or sleeper, or runs through the
+special), with the cart's hint when there is no pointer. Moves each later step took, all of them pointer moves: T3
+TRICK 1; T4 WAKE 1; T5 FIRE_BELLOWS 1; T6 FIRE_POTBELLY 3; T7 FIRE_LANTERN 1 (matched, long before it could lift
+off); T8 WAKE_SLEEPER 1, then Coalby's TRICK 2. So a player who follows the pointer finishes every tip, and
+`TIP_PATIENCE` 4 leaves room above the longest step. T9 to T14 need rules that cart does not have (frost, gaps, combos, a sixth kind), so they are checked with JS
 copies of the 2.3 rules: no standing run; the move makes exactly the one intended run (through the frozen cell for
 T9 and T13) or, for T11, no run at all (it is the combo); hosts Tiny on cells of their kind, away from the move and
 its run; at least 12 legal moves. Their seeds are placeholders until the build runs them through the module (6.2
@@ -1309,7 +1315,8 @@ about 20%. Parcels opened per house should be near 1. The table goes into sectio
 Wave 2: `--tune` measures replays (`TIPS` 0, seeded boards), which is what a player meets after the first try. The
 first play of a tip house starts from its scripted board instead, so `--first-play` (with `--tune N`) plays each tip
 house from its scripted board with `TIPS` 1 and the bot's seed varied, the bot playing the pointer's move whenever a
-pointer shows and its own policy otherwise; the goal player must win at least 95% there. Streets 2 and 3 are tuned
+pointer shows and its own policy otherwise; the goal player must win at least the house's own floor there (90% for
+the street-1 tip houses, as wave 1 tuned their replays; 95% for the tutorial houses of streets 2 and 3). Streets 2 and 3 are tuned
 by the procedure and targets of 3.7.
 
 ### 6.4 Saves
@@ -1375,6 +1382,16 @@ to 2), `keep_friends`, `no_keepsakes`, `draw_befriend`, `J_COALBY`, `draw_title`
 `friend_voice` and `draw_chatter` (two friends), the HEARTS beat's `ZIGZAG/YAWN GROWS` line, and `draw_house`'s
 `z` mark on house 10; `seat_friends` and the `find_move` retry loop (skipped on a tip board); the panel's 30 px host
 pitch (3.4).
+
+**Other tests that run the embedded cart unpatched.** The pinned `warm` script (`WARM_TAPS` in
+`console/tests/music_kit_test.cjs`, `warm_script()` in `console/tests/console_headless_test.cpp`) runs WARMLINGS with
+`TIPS` 1 on a cleared save. In wave 2 house 1 opens on T0's board with the cursor on (4, 3) and the caption up, so
+the script's board taps from tick 400 act on that board. Measured on the wave-1 cart with T0's board injected and
+the cursor on (4, 3): the taps still play one move (moves left 18 to 17), as they do on the shipped house 1. Both
+tests compare the cart with its own muted and bare copies under the same taps, so they stay valid; the builder
+re-checks on the built cart (the caption box and the pointer must not change what the taps do) and, if no move
+plays, moves the board taps in both files together (the two lists must stay equal). The pause
+taps (START at 550, START at 610) are unaffected: START closes the pause from any item, and TIPS sits after HINT.
 
 **Wave 3: the Basket, wishes and resuming.** The Basket (boosters and decorations, slot 22), the Wish List with
 nights and candles, the suspended board (slots 26 to 53), `knitpurl`, and golden lines for the `warm` script (6.5).
