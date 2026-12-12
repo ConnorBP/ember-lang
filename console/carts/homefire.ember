@@ -206,7 +206,7 @@ const FM_VISIT_MINUTES: i64 = 180;
 const FM_VISIT_WARMTH_CAP: i64 = 12;
 const FM_PARTING_COZY_AT: i64 = 7000;
 const FM_VERB_TICKS: i64 = 150;
-// Indexed by verb - V_CHAT: CHAT, SHARE SNACK, SIT BY LAMP, (INVITE), PLAY A TUNE, PAIR FLAMES, WATCH STARS, SWAY, SIT CLOSE.
+// Indexed by verb - V_CHAT: CHAT, SHARE SNACK, SIT BY LAMP, (INVITE), PLAY A TUNE, PAIR FLAMES, COUNT STARS, SWAY, SIT CLOSE.
 const FM_VERB_WARMTH: i64[9] = [3, 5, 5, 0, 5, 0, 6, 6, 6];
 const FM_VERB_XP: i64[9] = [2, 4, 4, 0, 4, 4, 4, 4, 4];
 // The furniture kinds each verb uses, as a mask of kind numbers: crate, stove and table; tin lamp, stove, floor lamp
@@ -267,7 +267,7 @@ const V_LAMP_SIT: i64 = 42;
 const V_INVITE: i64 = 43;
 const V_TUNE_WITH: i64 = 44;
 const V_STEADY: i64 = 45;
-const V_STARGAZE: i64 = 46;
+const V_COUNT_STARS: i64 = 46;
 const V_SWAY: i64 = 47;
 const V_SIT_CLOSE: i64 = 48;
 const SLEEPING_VERBS_MASK: i64 = (1 << V_SLEEP) | (1 << V_NAP) | (1 << V_FNAP);
@@ -1628,7 +1628,7 @@ fn verb_name(v: i64) -> i64 {
     case 43: text("INVITE "); return fam_name(fm_pick);
     case 44: return text("PLAY A TUNE");
     case 45: return text("PAIR FLAMES");
-    case 46: return text("WATCH STARS");
+    case 46: return text("COUNT STARS");
     case 47: return text("SWAY");
     case 48: return text("SIT CLOSE");
     default: return text("...");
@@ -4657,7 +4657,7 @@ fn goal_text(g: i64) -> i64 {
     case 16: return text("INVITE A NEIGHBOUR");
     case 17: return text("CHAT WITH A NEIGHBOUR");
     case 18: return text("SNACK WITH A NEIGHBOUR");
-    case 19: return text("WATCH STARS TOGETHER");
+    case 19: return text("COUNT STARS TOGETHER");
     default: return text("COZY ABOVE 60% AT 19:00");
   }
   return 0;
@@ -5624,7 +5624,7 @@ fn fam_find(v: i64) -> i64 {
     best = dist[u] as i64; goal = u; fm_goal2 = mate;
   }
   // a window: the tile in front of it, or the one either side along its wall
-  for (let mut i: i64 = 0; v == V_STARGAZE && i < wall_n; i += 1) {
+  for (let mut i: i64 = 0; v == V_COUNT_STARS && i < wall_n; i += 1) {
     let left: bool = wall_s[i] < 16;
     let along: i64 = left ? wall_s[i] : wall_s[i] - 16;
     for (let mut d: i64 = max_i64(along - 1, 0); d <= min_i64(along + 1, g_n - 1); d += 1) {
@@ -5640,7 +5640,7 @@ fn fam_find(v: i64) -> i64 {
 fn fam_menu() {
   menu_v[0] = V_CHAT; menu_n = 1;
   if (fm_sweet == fm_who + 1) {
-    for (let mut v: i64 = V_STARGAZE; v <= V_SIT_CLOSE; v += 1) { if (fam_find(v) >= 0) { menu_v[menu_n] = v; menu_n += 1; } }
+    for (let mut v: i64 = V_COUNT_STARS; v <= V_SIT_CLOSE; v += 1) { if (fam_find(v) >= 0) { menu_v[menu_n] = v; menu_n += 1; } }
   } else {
     menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_v[3] = V_TUNE_WITH; menu_n = 4;
     if (fm_warm[fm_who] >= FM_WARM_CLOSE && fm_sweet == 0) { menu_v[4] = V_STEADY; menu_n = 5; }
@@ -5706,7 +5706,7 @@ fn fam_warm_up(n: i64) -> bool {
 fn fam_order(v: i64) {
   let goal: i64 = fam_find(v);
   if (goal < 0) { toast(FM_VERB_LACK[v - V_CHAT] != 0 ? 62 : 14, FOG, FM_VERB_LACK[v - V_CHAT]); return; }
-  if (v == V_STARGAZE && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); return; }
+  if (v == V_COUNT_STARS && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); return; }
   vis_goal = fm_goal2; fm_job = v; vis_job_cell = fm_goal2; fm_wick_goal = goal; vis_job_ticks = 0;
   issue_order(-1, -1, goal % GW - 1, goal / GW - 1);
 }
@@ -5731,7 +5731,7 @@ fn fam_join() {
     toast(64, GLOW, 0); jingle(12); add_xp(FM_VERB_XP[i]); save_game();
   } else if (fam_warm_up(FM_VERB_WARMTH[i] + ((FM_LIKES[fm_who] >> i) & 1) * 2)) {
     add_xp(FM_VERB_XP[i]);
-    if (fm_job == V_CHAT) { goal_event(17); } else if (fm_job == V_SHARE) { goal_event(18); } else if (fm_job == V_STARGAZE) { goal_event(19); }
+    if (fm_job == V_CHAT) { goal_event(17); } else if (fm_job == V_SHARE) { goal_event(18); } else if (fm_job == V_COUNT_STARS) { goal_event(19); }
   }
 }
 
