@@ -11,6 +11,7 @@ export async function launch(dir, port, extra = []) {
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
     '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  p.stderr.resume();   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser
   let ver = null;
   for (let i = 0; i < 100 && !ver; i++) {
     await new Promise((r) => setTimeout(r, 100));
