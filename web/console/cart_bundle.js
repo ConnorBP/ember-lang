@@ -12,7 +12,8 @@
 
   var MAX_BYTES = 1048576;         // kMaxSourceBytes (console/core/ember_console.hpp)
   var MAX_DEPTH = 64;              // MAX_IMPORT_DEPTH (src/import.cpp)
-  var NAME_RE = /^[a-z0-9_-]{1,58}\.ember$/;
+  var NAME_RE = /^[a-z0-9_-]+\.ember$/;
+  var MAX_NAME_CHARS = 64;         // the longest name a link, an import or a new file may carry; stored carts keep what they have
   // same class as the C++ regex's \s (ECMAScript std::regex: space, \t \n \v \f \r), not JS's wider \s
   var IMPORT_RE = /^[ \t\n\v\f\r]*import[ \t\n\v\f\r]+"([^"]+)"[ \t\n\v\f\r]*;[ \t\n\v\f\r]*$/;
   var BEGIN_RE = /^\/\/ --- begin import: (.+) ---$/;
@@ -20,6 +21,7 @@
   var SKIP_RE = /^\/\/ --- import skipped \(already included\): (.+) ---$/;
 
   function validName(n) { return typeof n === 'string' && NAME_RE.test(n); }
+  function shareableName(n) { return validName(n) && n.length <= MAX_NAME_CHARS; }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
   // ---- the scanner (src/import.cpp ScanState / scan_line) ----
@@ -255,7 +257,7 @@
 
   EP.CartBundle = {
     MAX_BYTES: MAX_BYTES, MAX_DEPTH: MAX_DEPTH,
-    bundle: bundle, lookup: lookup, split: split, validName: validName, importRefs: importRefs, retarget: retarget,
+    bundle: bundle, lookup: lookup, split: split, validName: validName, shareableName: shareableName, MAX_NAME_CHARS: MAX_NAME_CHARS, importRefs: importRefs, retarget: retarget,
     newScan: newScan, scanLine: scanLine, splitLines: splitLines, utf8Len: utf8Len
   };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.CartBundle;

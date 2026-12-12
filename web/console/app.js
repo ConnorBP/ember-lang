@@ -893,6 +893,7 @@
   // ---- file operations: what the tab strip and the file list ask for --------------------------------------
   function checkName(name, from) {
     if (!EP.CartBundle.validName(name)) return 'A file name is lowercase letters, digits, _ and - followed by .ember (no folders).';
+    if (name.length > EP.CartBundle.MAX_NAME_CHARS) return 'A file name is at most ' + EP.CartBundle.MAX_NAME_CHARS + ' characters.';
     if (name !== from && session.order.indexOf(name) >= 0) return name + ' already exists.';
     return '';
   }
