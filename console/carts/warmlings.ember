@@ -846,10 +846,9 @@ fn give_hp(f: i64, n: i64) { hp[f - 1] = min_i64(hp[f - 1] + n, 4095); }
 
 // ------------------------------------------------------------ making a board
 fn makes_run_back(c: i64, k: i64) -> bool {
-    let x: i64 = c % N;
-    let y: i64 = c / N;
-    if (x >= 2 && matchable(c - 1) == k && matchable(c - 2) == k) { return true; }
-    if (y >= 2 && matchable(c - N) == k && matchable(c - 2 * N) == k) { return true; }
+    for (let mut d: i64 = 1; d <= N; d += N - 1) {
+        if ((d == 1 ? c % N : c / N) >= 2 && matchable(c - d) == k && matchable(c - 2 * d) == k) { return true; }
+    }
     return false;
 }
 
@@ -910,20 +909,16 @@ fn count_soot() -> i64 {
 fn run_at(c: i64) -> bool {
     let k: i64 = matchable(c);
     if (k == 0) { return false; }
-    let x: i64 = c % N;
-    let y: i64 = c / N;
-    let mut n: i64 = 1;
-    let mut i: i64 = x - 1;
-    while (i >= 0 && matchable(c - x + i) == k) { n += 1; i -= 1; }
-    i = x + 1;
-    while (i < N && matchable(c - x + i) == k) { n += 1; i += 1; }
-    if (n >= 3) { return true; }
-    n = 1;
-    i = y - 1;
-    while (i >= 0 && matchable(x + i * N) == k) { n += 1; i -= 1; }
-    i = y + 1;
-    while (i < N && matchable(x + i * N) == k) { n += 1; i += 1; }
-    return n >= 3;
+    for (let mut d: i64 = 1; d <= N; d += N - 1) {
+        let p: i64 = d == 1 ? c % N : c / N;
+        let mut n: i64 = 1;
+        let mut i: i64 = p - 1;
+        while (i >= 0 && matchable(c + (i - p) * d) == k) { n += 1; i -= 1; }
+        i = p + 1;
+        while (i < N && matchable(c + (i - p) * d) == k) { n += 1; i += 1; }
+        if (n >= 3) { return true; }
+    }
+    return false;
 }
 
 fn swap_matches(a: i64, b: i64) -> bool {
@@ -946,7 +941,7 @@ fn find_move(want: i64) -> i64 {
             tries += 1;
             if (tries > MOVE_TRIES) { return -1; }
             swap_cells(c, e);
-            let hit: bool = find_matches() > 0 && focus_hit(want);
+            let hit: bool = find_matches_at(c, e) > 0 && focus_hit(want);
             swap_cells(c, e);
             if (hit) { return c * 64 + e; }
         }
@@ -980,9 +975,22 @@ fn clear_marks() {
     run_n = 0;
 }
 
+fn scan_cross(c: i64) {
+    scan_line(c - c % N, 1);
+    scan_line(c % N, N);
+}
+
+// the runs a swap of a with its right or lower neighbour e made on a settled board: only the lines through the two cells can have changed
+fn find_matches_at(a: i64, e: i64) -> i64 {
+    clear_marks();
+    scan_cross(a);
+    if (e - a == 1) { scan_line(e % N, N); } else { scan_line(e - e % N, 1); }
+    return run_n;
+}
+
 fn find_matches() -> i64 {
     clear_marks();
-    for (let mut r: i64 = 0; r < N; r += 1) { scan_line(r * N, 1); scan_line(r, N); }
+    for (let mut r: i64 = 0; r < N; r += 1) { scan_cross(r * (N + 1)); }
     return run_n;
 }
 
@@ -1026,6 +1034,8 @@ fn plan_special(r: i64) {
 
 fn on_board(x: i64, y: i64) -> bool { return x >= 0 && x < N && y >= 0 && y < N; }
 
+fn apart(a: i64, b: i64) -> i64 { return abs_i64(a % N - b % N) + abs_i64(a / N - b / N); }
+
 fn within(d: i64, c: i64, reach: i64) -> bool { return abs_i64(d % N - c % N) <= reach && abs_i64(d / N - c / N) <= reach; }
 
 fn blast(x: i64, y: i64) {
@@ -1058,7 +1068,7 @@ fn fire(c: i64) {
     } else if (s == SP_POT) {
         block(x - 1, y - 1, x + 1, y + 1, k);
     } else {
-        for (let mut d: i64 = y * N; d < NC; d += 1) { if (matchable(d) == k) { add_mark(d, M_BLAST); } }
+        blast_kind(k, y * N);
         g_shake = 10;
     }
 }
@@ -1108,7 +1118,7 @@ fn tick_off(c: i64, per_kind: i64) {
             let mut best: i64 = -1;
             let mut near: i64 = 99;
             for (let mut d: i64 = 0; d < NC; d += 1) {
-                let dist: i64 = abs_i64(d % N - c % N) + abs_i64(d / N - c / N);
+                let dist: i64 = apart(d, c);
                 if (matchable(d) == k && size_of(d) == 0 && ((mark[d] as i64) & M_BLAST) == 0 && dist < near) { best = d; near = dist; }
             }
             if (best >= 0) { add_mark(best, M_BLAST); }
@@ -1159,12 +1169,10 @@ fn marked_near(c: i64, bits: i64) -> bool {
         || (y > 0 && ((mark[c - N] as i64) & bits) != 0) || (y < N - 1 && ((mark[c + N] as i64) & bits) != 0);
 }
 
-fn touches_run(c: i64) -> bool { return marked_near(c, M_RUN); }
-
 fn feed_friends() {
     let mut fed: i64 = 0;
     for (let mut c: i64 = 0; c < NC; c += 1) {
-        if (size_of(c) != 0 && touches_run(c)) { fed |= 1 << c; }
+        if (size_of(c) != 0 && marked_near(c, M_RUN)) { fed |= 1 << c; }
     }
     for (let mut c: i64 = 0; c < NC; c += 1) { if (((fed >> c) & 1) != 0) { feed(c); } }
 }
@@ -1384,8 +1392,9 @@ fn start_house(h: i64) {
     g_score = 0;
     g_gather_kind = 0;
     for (let mut i: i64 = 0; i < 2; i += 1) {
-        g_goal_k[i] = goal_of(h, i) / 100000;
-        g_goal_t[i] = goal_of(h, i) % 100000;
+        let goal: i64 = goal_of(h, i);
+        g_goal_k[i] = goal / 100000;
+        g_goal_t[i] = goal % 100000;
         if (g_goal_k[i] == G_GATHER) { g_gather_kind = g_goal_t[i] / 1000; }
     }
     g_woken = 0;
@@ -1518,8 +1527,9 @@ fn feed_near(c: i64, reach: i64) {
     for (let mut d: i64 = 0; d < NC; d += 1) { if (size_of(d) != 0 && within(d, c, reach)) { feed(d); } }
 }
 
-fn blast_kind(k: i64) {
-    for (let mut d: i64 = 0; d < NC; d += 1) { if (matchable(d) == k) { add_mark(d, M_BLAST); } }
+// blasts every treat of kind k from cell first on
+fn blast_kind(k: i64, first: i64) {
+    for (let mut d: i64 = first; d < NC; d += 1) { if (matchable(d) == k) { add_mark(d, M_BLAST); } }
 }
 
 // two specials swapped together fire as one, centred on the cell the lifted one lands on
@@ -1541,13 +1551,13 @@ fn start_combo() {
         feed_near(g_sb, 2);
     } else if (id == 3) {
         block(lantern % N, 0, lantern % N, N - 1, 0);
-        blast_kind(kind_of(lantern));
+        blast_kind(kind_of(lantern), 0);
     } else if (id == 4) {
         block(0, lantern / N, N - 1, lantern / N, kind_of(pot));
-        blast_kind(kind_of(pot));
+        blast_kind(kind_of(pot), 0);
     } else {
-        blast_kind(kind_of(g_sa));
-        blast_kind(kind_of(g_sb));
+        blast_kind(kind_of(g_sa), 0);
+        blast_kind(kind_of(g_sb), 0);
         feed_near(0, N);
     }
     g_call = 50;
@@ -1675,7 +1685,7 @@ fn look_cell(code: i64) -> i64 {
     if (code < 2 || code > 6) { return c0; }
     for (let mut d: i64 = 0; d < NC; d += 1) {
         let hit: bool = code <= 3 ? size_of(d) != 0 : spc_of(d) == code - 3;
-        let dist: i64 = abs_i64(d % N - c0 % N) + abs_i64(d / N - c0 / N);
+        let dist: i64 = apart(d, c0);
         if (hit && kind_of(d) == k && dist < near) { best = d; near = dist; }
     }
     return best;
@@ -1785,12 +1795,19 @@ fn tip_advance() {
 // whether the runs found by the last find_matches() touch what the step waits for
 fn focus_hit(want: i64) -> bool {
     let friend: i64 = g_tip == 8 ? 2 : 1;
+    if (want != 2 && want != 3 && want != 12 && want != 14) {
+        for (let mut r: i64 = 0; r < run_n; r += 1) {
+            for (let mut i: i64 = 0; i < (run_l[r] as i64); i += 1) {
+                let c: i64 = (run_c[r] as i64) + i * (run_d[r] as i64);
+                if (spc_of(c) == want - 6 && kind_of(c) != NON_TREAT) { return true; }
+            }
+        }
+        return false;
+    }
     for (let mut c: i64 = 0; c < NC; c += 1) {
-        if (want == 3 || want == 2) {
-            if (size_of(c) != 0 && kind_of(c) == friend && touches_run(c)) { return true; }
-        } else if (want == 12 || want == 14) {
-            if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && warm_at(c) && touches_run(c)) { return true; }
-        } else if (spc_of(c) == want - 6 && kind_of(c) != NON_TREAT && ((mark[c] as i64) & M_RUN) != 0) { return true; }
+        if (want < 5) {
+            if (size_of(c) != 0 && kind_of(c) == friend && marked_near(c, M_RUN)) { return true; }
+        } else if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && warm_at(c) && marked_near(c, M_RUN)) { return true; }
     }
     return false;
 }

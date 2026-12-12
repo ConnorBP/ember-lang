@@ -1104,7 +1104,7 @@ async function tutorials(E) {
 
   // off the pointer's path: the tip is run with one to three moves of the player's own, then the pointer is followed
   {
-    const TICK_CAP = 900000;
+    const TICK_CAP = 550000;
     const done = (s, t) => s.tips.some((x) => x.code === t * 10000 + 9900);
     const stepShown = (s, t) => s.tips.some((x) => x.code > t * 10000 && x.code < t * 10000 + 9900);
     const offPath = (t, seq) => {
