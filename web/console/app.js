@@ -783,6 +783,8 @@
     fileHost.hidden = false;
     fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
     el.copyCart.hidden = !multi();
+    const phoneActions = el.copyCart.closest('.ph-grp');   // four buttons sit two by two, three in a row
+    if (phoneActions) { phoneActions.classList.toggle('two', multi()); phoneActions.classList.toggle('three', !multi()); }
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = hasOriginal(cartById(cartId)) ? cartOrig() : null;
     fileUi.render({
@@ -1974,27 +1976,24 @@
   el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
   function copyOut(button, label, text, fallback) {
-    const done = function () { button.textContent = 'Copied'; setTimeout(function () { button.textContent = label; }, 1200); };
+    const done = function () {
+      button.style.minWidth = button.offsetWidth + 'px';
+      button.textContent = 'Copied';
+      setTimeout(function () { button.textContent = label; button.style.minWidth = ''; }, 1200);
+    };
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(done); });
       else fallback(done);
     } catch (e) { fallback(done); }
   }
   function copyCode(button, label) {
-    copyOut(button, label, editor.getValue(), function (done) {
-      try { editor.selectAll(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
-    });
+    const text = editor.getValue();
+    copyOut(button, label, text, textCopyFallback(text));
   }
   // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
   function copyWholeCart(button, label) {
     const bundle = EP.CartFiles.bundleOf(currentProject());
-    copyOut(button, label, bundle.text, function (done) {
-      const box = document.createElement('textarea');
-      box.value = bundle.text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
-      document.body.appendChild(box);
-      try { box.select(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
-      box.remove();
-    });
+    copyOut(button, label, bundle.text, textCopyFallback(bundle.text));
     if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
   }
   el.copy.addEventListener('click', function () { copyCode(el.copy, 'Copy'); });
@@ -2467,11 +2466,13 @@
   }
   function textCopyFallback(text) {
     return function (done) {
+      const back = document.activeElement;
       const box = document.createElement('textarea');
       box.value = text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
       document.body.appendChild(box);
       try { box.select(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
       box.remove();
+      if (back && back.isConnected) back.focus({ preventScroll: true });
     };
   }
 
