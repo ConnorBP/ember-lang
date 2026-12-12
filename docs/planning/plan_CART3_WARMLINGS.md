@@ -579,7 +579,7 @@ third would cover the Parcel at y 107. With three hosts the trick count moves be
 - **Holes** (wave 2): cells outside the board, for shaped houses (masks in 3.7). The updraft passes them: pieces
   below a hole rise through it to the next cell above. Drawn as the frame colour (DUSK) with no checker and no
   piece; a rising piece is drawn crossing it. Nothing is ever placed in a hole: no soot, frost, kindling or sleeper.
-- **Sinking soot** (wave 3, street 4 only): a soot clump piece that sinks one row per move against the updraft and
+- **Sinking soot** (wave 4, street 4 only): a soot clump piece that sinks one row per move against the updraft and
   scrubs to ash when a run touches it. Cold things sink, warm things rise.
 
 ### 3.6 The prize loop (numbers are defaults; the bot tunes them, 6.3)
@@ -604,7 +604,7 @@ third would cover the Parcel at y 107. With three hosts the trick count moves be
    points (a house with more than one host only).
 4. **A Parcel** drops onto the mantel: paper (1 Glint), string (2), ribbon (3). The mantel holds 3; a fourth adds
    `WARM_MANTEL_FULL` warmth to the front Parcel instead.
-5. **Wish ticks** (wave 2) and the hearts each host gained since the house began (the snapshot is taken at its start,
+5. **Wish ticks** (wave 3) and the hearts each host gained since the house began (the snapshot is taken at its start,
    so growth and tricks count), with a heart pop and a chime for each new heart, and at 3 hearts the line `PIP: 3
    HEARTS! ZIGZAG GROWS`. The friend woken in a Sleepover is a host from the moment he wakes, so he appears here.
    A tap of A during an animated beat finishes it; the next tap moves on (B finishes it too).
@@ -614,12 +614,12 @@ included; a move of a 3-link chain warms 3 steps);
 and each house won adds `WARM_PER_HOUSE`; at `WARM_AT` (paper 12, string 24, ribbon 40, star 60) it is warm and opens on the next results screen or from the
 mantel with three A taps, each shaking harder. Contents (the roll of 2.5):
 
-| Wrap | Buttons | Keepsake | Booster (wave 2) |
+| Wrap | Buttons | Keepsake | Booster (wave 3) |
 |---|---|---|---|
 | paper | 10-20 | 30% | 10% |
 | string | 20-40 | 60% | 20% |
 | ribbon | 40-60 | 100% | 40% |
-| star (7 candles, wave 2) | 100 | a new one, always | 100% |
+| star (7 candles, wave 3) | 100 | a new one, always | 100% |
 
 A Parcel whose roll gives no keepsake adds a bonus duplicate pip to a keepsake the player owns (three merge into an
 aglow one), so every opening moves the album. Buttons flown to the counter on the board (one per chain link from the third
@@ -634,21 +634,21 @@ with no new keepsake, the next keepsake is new. A finished page hangs that frien
 **Hearts:** heart points per friend: growth +1, trick +10, hug +1, Star of the Night +20, a wish of theirs +15.
 Hearts at 10, 50, 120, 240, 400 points. Hearts 1: befriended (the Sleepover sets 10). Hearts 2: more chatter.
 Hearts 3: their trick's upgrade (3.4). Hearts 4: their tune plays on their own houses. Hearts 5: the Glow-up, a golden
-`pal()` look on the board, the lane and the album. All six at 5 hearts: the Long Night Parade (wave 3).
+`pal()` look on the board, the lane and the album. All six at 5 hearts: the Long Night Parade (wave 4).
 
 **Buttons** (the one currency): chain links, hugs, Parcels, wishes, finished pages. Spent in Granny Grate's
-**Basket** (wave 2): WARM MILK (one
+**Basket** (wave 3): WARM MILK (one
 host starts the house Plump, 40), KETTLE (every sleeper on the board warms one step, 40), HEARTH BREATH (the next refill
 brings none of the kind you pick, 50), and eight lane
 decorations (80 to 300). Bought moves do not exist; the kindle streak already gives +2 moves at tier 5.
 
-**Nights, not days** (wave 2; the console has no clock): a cold start begins a new night when `NIGHT_HOUSES` houses
+**Nights, not days** (wave 3; the console has no clock): a cold start begins a new night when `NIGHT_HOUSES` houses
 were cleared since the last one began. Each night draws a **Wish List** of 3 wishes from a table of 24, voiced by
 befriended friends (`COALBY: FIRE TWO BELLOWS`, `PIP: A ROARING CHAIN`, `CURL: THREE GLINTS ON A HOUSE`), seeded by
 the night counter so a reload cannot reroll it. A wish done pays 10 Buttons and 15 heart points to its speaker; all
 three pay a ribbon Parcel and a **candle**; 7 candles make a star Parcel.
 
-**Kindle streak** (wave 3): houses won in a row. 3: start with a BELLOWS on the board; 5: +2 moves; 8: start with a
+**Kindle streak** (wave 4): houses won in a row. 3: start with a BELLOWS on the board; 5: +2 moves; 8: start with a
 SKY LANTERN. A loss drops one tier (8+ to 5, 5-7 to 3, 3-4 to 0), never to zero from the top.
 
 ### 3.7 Levels and goals
@@ -1129,13 +1129,13 @@ size; the side panel there is a placeholder.
 | Screen | Controls | Content |
 |---|---|---|
 | TITLE | A or START: play | `WARMLINGS` at scale 2 (AMBER, EMBER shadow), the subtitle, your befriended friends bobbing on a mantel, `A: CONTINUE` or `A: NEW HEARTH`; B on a save: START OVER (confirm) |
-| LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 2); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, candles and the mantel's three Parcels |
+| LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 3); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, candles and the mantel's three Parcels |
 | GOAL CARD | A: light it; B: back; SELECT (wave 2, a house whose tip was seen): show me again | the house name (`NO. 4 COAL CELLAR ROW`), its goals with icons, moves, hosts' portraits, best Glints; wave 2: the first caption of the house's tip in place of wave 1's `draw_tip` text (a house without a tip shows the last caption of the tip for its first goal that has one: SWEEP T2, WAKE T4, GROW T3, MELT T9 or T13, GATHER T14; SCORE and FRIEND have none, since T8 names Coalby), and `SELECT: SHOW ME AGAIN` under it once that tip was seen |
 | TIPS BOOK (wave 2, from pause) | LEFT and RIGHT turn pages; B back | one page per tip counted seen (3.8): its sprite, title and its captions in order; a last page lists the six combos (3.3) |
 | RESULTS | A: next beat; B: skip animations | 3.6 |
 | MANTEL | LEFT and RIGHT pick a Parcel; A taps to open a warm one; B back | the three Parcels with warmth bars; the opening ceremony |
 | ALBUM | LEFT and RIGHT turn pages; B back | one page per befriended friend: portrait, hearts, six keepsake frames, the merge slot (0-2 duplicates) |
-| BASKET (wave 2) | UP and DOWN pick; A buy; B back | Granny Grate behind the counter; prices in Buttons |
+| BASKET (wave 3) | UP and DOWN pick; A buy; B back | Granny Grate behind the counter; prices in Buttons |
 | SLEEPOVER card | A | the sleeping friend and `WAKE <NAME>!`; after it, the befriend card with their portrait, trick and voice line |
 
 ---
@@ -1317,7 +1317,7 @@ by the procedure and targets of 3.7.
 - After a pinned start script (clear all 64 slots, cold load, START at tick 30) the 64 words equal the pinned
   new-game words (written at wave 1, like CART2's tick-31 check).
 - A JS decoder of 2.6 reads the words after the bot finishes a house: Glints, Buttons, heart points and the mantel
-  agree with the trace; slot 63 holds its checksum (slot 53 in wave 2); slots 26..62 are 0.
+  agree with the trace; slot 63 holds its checksum (slot 53 in wave 3); slots 26..62 are 0.
 - Restore: `_ec_reset()` keeps the words; the next `@entry` traces the same houses lit, Buttons, friends and front
   Parcel wrap (the `L` line), and a reload writes no word.
 - A one-bit change in slot 5 starts a new game (trace line); a one-bit change above slot 25 changes nothing.
@@ -1334,7 +1334,7 @@ by the procedure and targets of 3.7.
 ### 6.5 At landing (the commit of 7)
 
 Golden lines for `warmlings` (ticks 600, 1800 and 3600 under a pinned script `warm`, with per-cart gating as in CART2
-2.7) are deferred to wave 2. The pinned `warm` script of the landing commit is the 1,301-tick music script (title, lane,
+2.7) are deferred to wave 3. The pinned `warm` script of the landing commit is the 1,301-tick music script (title, lane,
 goal card, the board, a pause); it cannot drive a 3,600-tick golden run, and `console_headless_test --write-golden`
 writes golden lines for `last_ember`, `hello` and `homefire` only. `golden.txt` therefore does not change at landing,
 and the headless test and `console_abi_test.cjs` gain no `warmlings@` golden lookups; the cart's frame hashes are
@@ -1355,13 +1355,37 @@ Done when: 6.2 green on both modules and both node versions; the 6.3 table for s
 1.3 greps clean; frames of every screen looked at; a gallery frame of every friend at every size beside its treat,
 looked at at 1x and 3x (Pip and Curl read apart, Coalby shows on the dark board).
 
-**Wave 2: the lane fills.** Streets 2 and 3, Curl and Puff, TOASTIE, frost, holes, MELT and GATHER, combos, the
-Wish List with nights and candles, the Basket (boosters and decorations), pity and aglow merges, the suspended
-board, `snooze` and `knitpurl`.
+**Wave 2: tutorials and the lane fills** (re-split by the wave 2 design: the tutorials joined, and the Basket, the
+Wish List and the suspended board moved to wave 3 so the wave fits its size gate). The tutorials of 3.8 (tips,
+sightings, the TIPS book, the goal card's replay, the `TIPS` line and the `T` record); streets 2 and 3 (3.7); Curl
+and Puff (sprites, tricks, voices, chatter, album pages and keepsakes); TOASTIE and six kinds; frost and thick frost,
+gaps, MELT and GATHER; combos; the Sleepover for any friend and three hosts on the panel; `snooze`. Pity and aglow
+merges were already built in wave 1. Done when: 6.2 sections 1 to 17 green on both modules and both node versions;
+the 6.3 table for streets 2 and 3 and the first-play table; the wave 2 budgets of 2.8; 1.3 greps clean; frames of a
+caption over the hearth, a look, the TIPS book, frost and thick frost, a shaped board, every combo and the three-host
+panel looked at at 1x and 3x; a gallery frame of Curl and Puff at every size beside their treats.
 
-**Wave 3: the finale.** Street 4 with sinking soot, Lulu and Granny Grate, Hearth Night, the Long Night Parade,
+**Code in the `8fa6193` cart that assumes street 1** (each must take the house, the street or the friend):
+`HOUSES = 10`; the single `street_name()`; `first_unlit()`; the lane's last-house message at `glints[HOUSES - 1]`;
+`update_card` setting `g_show_hint = 400` for house 0 only (the tips replace it); `draw_tip(h)` (replaced by the
+caption table); `KINDS_EARLY` read everywhere; `apply_layout` placing the sleeper at `h % 10 == 9`; friend 2 (Coalby)
+as the only Sleepover friend in `warm_fixed` (`piece(2, 0, 1)`, `friend_bit(2)`), `trick` (`f == 1` zigzag else yawn;
+`f == 2` befriends), `begin_results` (`g_friends | 2`), `hosts_for` (`63 - friend_bit(2)`), `keep_friend` (its loop
+to 2), `keep_friends`, `no_keepsakes`, `draw_befriend`, `J_COALBY`, `draw_title` (friends 1 to 2), `friend_name`,
+`friend_voice` and `draw_chatter` (two friends), the HEARTS beat's `ZIGZAG/YAWN GROWS` line, and `draw_house`'s
+`z` mark on house 10; `seat_friends` and the `find_move` retry loop (skipped on a tip board); the panel's 30 px host
+pitch (3.4).
+
+**Wave 3: the Basket, wishes and resuming.** The Basket (boosters and decorations, slot 22), the Wish List with
+nights and candles, the suspended board (slots 26 to 53), `knitpurl`, and golden lines for the `warm` script (6.5).
+
+**Wave 4: the finale.** Street 4 with sinking soot, Lulu and Granny Grate, Hearth Night, the Long Night Parade,
 the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight polish, and the guide section
-"Remix WARMLINGS" in `docs/guide/40-console/00-ember-pocket.md` (where things live, the save layout, adding a house).
+"Remix WARMLINGS" in `docs/guide/40-console/00-ember-pocket.md` (where things live, the save layout, adding a house,
+adding a tip).
+
+The landing commit below was made after wave 1 (`8fa6193` rebuilt both modules with WARMLINGS embedded). Each later
+wave ends with the integrator rebuilding both modules in a commit of its own; a wave never commits them.
 
 **The landing commit (one commit of its own, last; made by the integrator, who also rebuilds the modules):**
 
@@ -1406,6 +1430,12 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 | 9 | Renaming the cart orphans saves | the stem is pinned (2.1) |
 | 10 | Sprite slots run out | three sizes per friend are the big cost; tints and states by `pal`; 4 spare plus 4 for creators (5.1) |
 | 11 | Timings on a loaded machine | unit counts gate; ms rows re-run once on a quiet machine before failing |
+| 12 | Tips nag (wave 2) | one beat per house where a thing first matters; B ends it at once; a replay never shows one; at most two sightings a house; veterans skip the houses they cleared (2.6) |
+| 13 | A rule change breaks a scripted board | 6.2 section 13 replays every board through the module on every run; the regeneration procedure of 3.8 rebuilds one in minutes |
+| 14 | A tip that cannot finish (the player plays elsewhere) | `TIP_PATIENCE` ends it quietly and leaves it for the next first play; the pointer re-targets after every settle |
+| 15 | Frost reads as a lock or a known blocker | rime in the corners only, never across the piece; 1.3 pins its rules; frames looked at at 1x and 3x |
+| 16 | The size cap (wave 2 at about 18,400 of 19,500 ops; waves 3 and 4 need about 5,000 more) | decision 9.9 before wave 3; the per-function costs of 2.8 show where to trim; captions are a `switch` at about 11 ops each |
+| 17 | Six kinds make street 3 too dry | measured: a sixth kind cuts points a move by about a third (3.7); targets start below p25; `--tune` floors per house; decision 9.7 keeps five kinds as the fallback |
 
 ---
 
@@ -1427,6 +1457,25 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
    friends-with-outfits game, 1.3). Alternative: cosmetic hats with no effect on tricks (12 sprites).
 7. **Six kinds from street 3.** Default: **yes** (TOASTIE joins). Alternative: five kinds throughout (easier).
 8. **The idle hint.** Default: **on after 10 s** (`HINT_IDLE = 600`). Alternative: only on SELECT.
+9. **The final size cap** (wave 2 design). Default: **keep 20,000 ops through wave 2 (its gate is 19,500), and raise
+   the final cap to 28,000 ops and 24,000 literal bytes before wave 3**, since waves 3 and 4 need about 5,000 more
+   ops; 28,000 ops compile in about 180 ms on node 26 wasm2js, inside the 350 ms gate (HOMEFIRE: 36,641 ops).
+   Alternative: keep 20,000 and cut from waves 3 and 4 (the Basket's decorations, the Parade, Hearth Night).
+10. **What wave-1 players see** (wave 2 design). Default: **a tip counts as seen when its house has Glints**, so
+    a player who cleared street 1 sees no street-1 tips (they stay readable in the TIPS book). Alternative: everyone
+    sees every tip once on the next first play of its house, or on their next visit to it.
+11. **TOASTIE** (wave 2 design). Default: **keep the name** as a treat only, with the pins of 1.3 (a character named
+    Toasty, or Toastie, is in MultiVersus). Alternative: rename it, for example to TOASTCAP (no game hit when
+    searched); the treat's art and kind number do not change.
+12. **Sightings and their tips** (wave 2 design). Default: **separate bits**: a lucky BELLOWS in house 1 shows its
+    sighting, and house 6's BELLOWS beat still runs (it teaches making one on purpose, and the column blast). Alternative:
+    a sighting also marks its tip seen, so the house beat is skipped (fewer interruptions, less teaching).
+13. **The goal card's replay** (wave 2 design). Default: **yes**, `SELECT: SHOW ME AGAIN` replays a house's tip from
+    its scripted board (one more play of the house). Alternative: the TIPS book only.
+14. **`snooze` in wave 2** (wave 2 design). Default: **yes**, the Sleepovers of houses 20 and 30 get their tune with
+    them (a tune block costs literal bytes, not ops). Alternative: move it to wave 3 with `knitpurl`.
+15. **Chimney Tops** (wave 2 design). Default: **keep it** as the name of street 3 (a real trail and a phrase in a
+    well-known song, no game; 1.3). Alternative: CHIMNEY ROW.
 
 ---
 
@@ -1435,6 +1484,8 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 - A "dirty cell" renderer (5.4 rule 6), unless a ms gate needs it.
 - More streets, a level editor in the cart, anything daily (there is no clock).
 - Sharing a Hearth Night score (no network).
+- Tips for the mechanics of waves 3 and 4 (the Basket, wishes, sinking soot, Hearth Night): each wave adds its tips
+  to the tables of 3.8 when its mechanic lands (slot 23 has bits 21 to 30 free).
 - Buttons have nothing to buy until the wave-2 Basket; the counter stays on the mantel, the results and (for the house in play) under MOVES on the board, and every Parcel opening moves the album (a keepsake or a bonus pip).
 
 ## 11. Results
