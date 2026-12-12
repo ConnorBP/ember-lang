@@ -355,8 +355,8 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | 19 | the mantel: 3 Parcels x (wrap 3 bits: 0 empty, 1 paper, 2 string, 3 ribbon, 4 star; + warmth 7 bits), 10 bits each, the front one at bit 0 |
 | 20 | Wish List: 3 x (wish id 5 bits + progress 4 bits) |
 | 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 |
-| 22 | boosters: 4 kinds x 5 bits |
-| 23 | lane decorations owned (8 bits) + shown (8) x256 |
+| 22 | the Basket (wave 3): boosters, 3 kinds x 5 bits + lane decorations owned (8) x32768 + shown (8) x8388608 |
+| 23 | tips seen (wave 2, 3.8): tips T0..T14, one bit each (bits 0..14) + sightings GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO (bits 15..20) |
 | 24 | lifetime matches |
 | 25 | best chain (5 bits) + Parcel serial (20) x32 + Parcel salt (6) x33554432 |
 | 26 | `SB_MAGIC` (1397882881) while a board is suspended, else 0 |
@@ -375,11 +375,43 @@ readable`) and the house starts fresh. Writes go only on events (a house ends, a
 done, leaving a screen), and only words that changed; the suspended board is written after every settle (7,495
 units) and cleared when the house ends.
 
+**Wave 2 keeps version 1 (no migration step).** Every field wave 2 adds lives in bits that version 1 always wrote as 0
+and never read: slot 23 (tips) and, for wave 3, slot 22 (the Basket, re-planned from 4 boosters to the 3 that 3.6
+keeps, with the decorations moved in from slot 23). The Glints of houses 11 to 30 sit in slots 2 and 3, which
+version 1 already reads and writes for all 40 houses (`glints: i64[40]`). `load_all` masks every field on read (HOMEFIRE's rule), so a
+version-1 save loads into wave 2 with all its progress, and `WL_VERSION` stays 1. Rules:
+
+- A tip counts as seen when its bit is set **or** its house has Glints (`glints[TIP_HOUSE[t]] > 0`), so a player who
+  cleared houses in wave 1 never sees those houses' tips (decision 9.10); a sighting counts as seen when its bit is
+  set or its tip counts as seen. The derived part is never written back, so slot 23 holds only what was shown.
+- Version 1 read on a later cart: the shipped wave-1 cart (`8fa6193`) ignores slots 22 and 23 and rewrites them as 0
+  on its next save, so going back loses only the tip bits (measured: the fixture below with slot 22 = 2^31 - 1 and
+  slot 23 = 2^21 - 1 and its checksum fixed loads into the wave-1 cart with the same lane line, `L 7 347 1 0`, and
+  40 idle ticks write no word).
+- A later layout that cannot fit in zero bits bumps `WL_VERSION` and adds a step in `load_all` that rewrites the old
+  words before the masks run; the fixture below stays in 6.4 as the version-1 case.
+
+**The version-1 fixture** (pinned for 6.4; a real save from the `8fa6193` cart: a new game, then the goal bot,
+seed 500 and bot seed 9, plays houses 1 to 7 on one save, wins all seven, and the lane comes up):
+
+```
+slots 0..25: 1464598529, 983111, 10682, 0, 0, 347, 0, 14680323, 0, 0, 0, 0, 0, 103, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+             212, 369098996
+slots 26..62: 0           slot 63: 2043844625
+```
+
+Decoded: houses cleared 7; friends 1 (Pip); music volume 15; flags 0; Glints by house `2232122` then 0; Buttons
+347; Pip 259 heart points, 0 Stars of the Night, 14 lifetime tricks; Pip's album page owns 39 (bits) with 1 aglow;
+the mantel is empty; pity 0; lifetime matches 212; best chain 20, Parcel serial 7, salt 11; slots 6, 20, 22 and 23
+are 0; the checksum is right. Wave 2 must read it as: 7 houses lit with those Glints, tips T0 to T6 seen (their
+houses have Glints), T7 and later not seen, the GROW, TRICK, BELLOWS and POTBELLY sightings seen through T1, T3, T5
+and T6 (SKY LANTERN and COMBO not), slot 23 still 0, and the lane opens at house 8.
+
 ### 2.7 Tunable constants (top of the cart, `const`, so a hot swap applies them)
 
 | Name | Default | Meaning |
 |---|---|---|
-| `KINDS_EARLY`, `KINDS_LATE` | 5, 6 | treat kinds in streets 1-2 and 3-4 |
+| `KINDS_EARLY`, `KINDS_LATE` | 5, 6 | treat kinds in streets 1-2 and 3-4 (wave 1 reads only `KINDS_EARLY`; wave 2 picks by street) |
 | `SWAP_T`, `POP_T`, `RISE_MAX` | 6, 12, 6 | swap ticks, pop ticks, top rise speed (px per tick; it starts at 1 and gains 1 per tick) |
 | `STIR_TRIES` | 6 | shuffles before a refill |
 | `HINT_IDLE` | 600 | ticks without input before the hint wiggles (0 turns it off) |
@@ -392,12 +424,15 @@ units) and cleared when the house ends.
 | `END_HOLD` | 45 | ticks the board stays up after the last goal is met or the last move is played (HOUSE LIT! or THE FIRE DIMS shows on it) |
 | `PITY` | 3 | Parcels without a new keepsake before one is guaranteed (the counter stops there) |
 | `NIGHT_HOUSES` | 3 | houses cleared before a cold start begins a new night |
+| `PTS_COMBO` (wave 2) | 180 | score of a combo, on top of what it pops |
+| `TIP_LOOK`, `TIP_AFTER` (wave 2) | 24, 180 | ticks the board holds on a tip's event while the highlight blinks; ticks the last caption of a tip stays up (the next swap or B ends it sooner) |
+| `TIP_PATIENCE` (wave 2) | 4 | moves a tip step waits for its event before the tip ends without being marked seen (3.8) |
 
 ### 2.8 Cart limits (pinned; each wave measures, landing re-measures)
 
 | Limit | Value | How measured |
 |---|---|---|
-| Compiled size | wave 1 at most 16,000 ops and 16,000 literal bytes (measured 15,902 and 6,289 after review round 5; raised from 12,000 because the board, lane, results, saves and music landed together); wave 2 at most 17,000 and 17,000; wave 3 (the shipped cart) at most **20,000 ops and 20,000 literal bytes** (HOMEFIRE: 32,626 and 19,488) | `ec_stat(14)` and `ec_stat(15)` after a FORCE_COLD load on both modules |
+| Compiled size | wave 1 at most 16,000 ops and 16,000 literal bytes (measured 15,902 and 6,289 after review round 5; raised from 12,000 because the board, lane, results, saves and music landed together); wave 2 at most **19,500 ops and 14,000 literal bytes** (estimate below; it was 17,000 and 17,000 before the tutorials joined the wave); the last wave at most **20,000 ops and 20,000 literal bytes** until decision 9.9 moves it (HOMEFIRE today: 36,641 and 19,878) | `ec_stat(14)` and `ec_stat(15)` after a FORCE_COLD load on both modules |
 | Literals per function | at most 28,000 bytes (the hard cap is 32,768) | zero records; sprites split over `load_sprites_board()`, `load_sprites_friends()`, `load_sprites_lane()` |
 | Compile time, warm minimum of 5 | FORCE_COLD load and identical hot swap at most 100 ms on wasm EH (target 40) and 350 ms on wasm2js (target 150), node 26; node 20 recorded for information | `P/bench.cjs` on copies of both committed modules; re-run once on a quiet machine before failing |
 | Units per `@on_tick` under the bot (6.2) | gate 500,000 (the console traps at 1,000,000); target peak 250,000, mean 40,000 | the bot's `units` line (prototype: 104,013 / 22,603; 139,422 with dead boards) |
@@ -405,6 +440,46 @@ units) and cleared when the house ends.
 | `@entry` | at most 2,000,000 units | `ec_stat(13)` |
 | Sprite slots | at most 56 used (5.1); 60..63 free for creators | count of `sprite(` ids |
 | Save slots | 0..53 and 63; 54..62 never written | 6.4 |
+
+**Wave 2 budget estimate** (bottom-up, from the per-function costs of the `8fa6193` cart measured by compiling it
+with one function removed at a time, and from probes on copies of the committed modules):
+
+| Part | Ops | Literal bytes | Basis |
+|---|---|---|---|
+| Tips (3.8): engine, event hooks, caption box, pointer scan, TIPS book, goal-card replay; minus `draw_tip` (278 ops, 641 bytes) | +950 | +2,500 | 37 two-line captions as one `switch` of `text("a\nb")` cases measured at about 11 ops each (an `if` chain cost twice the ops); the tip tables are `const i64` arrays, which cost 0 ops and 0 literal bytes |
+| 30 houses (the `LV_` tables grow from 10 to 30 entries, house names, street names) | +150 | +400 | const arrays are free; the names are text |
+| Frost and thick frost (movable, thaw, draw, MELT) | +250 | +150 | |
+| Holes (mask, rise, refill, draw) | +100 | 0 | |
+| Combos (six effects, the swap rule, `find_move` pairs) | +500 | +150 | |
+| TOASTIE and six kinds | +30 | +111 | one 10x10 sprite measured at +18 ops and +111 bytes |
+| GATHER | +80 | +40 | |
+| Curl and Puff (6 sprites, two tricks, voices, album pages, chatter) | +420 | +900 | `zigzag` 138 and `yawn` 64 ops for scale |
+| The Sleepover for any friend, `snooze`, three host portraits | +50 | +350 | |
+| **Total** | **about +2,500 (18,400 +-600)** | **about +4,600 (about 11,000)** | |
+
+- The 19,500 gate leaves about 1,100 ops of room. Waves 3 and 4 (the Basket, the Wish List, nights and candles, the
+  suspended board, street 4, Lulu, Granny Grate, Hearth Night, the Parade) are estimated at about 5,000 more ops, so
+  the final 20,000 cap of 1.4 cannot hold them; decision 9.9 (default: raise it to 28,000 ops and 24,000 literal
+  bytes before wave 3 starts).
+- Compile time grows about linearly with ops. Warm minimum of 5, cold load / identical hot swap, on copies of the
+  committed modules, machine load 8.8 to 9.8 (an upper bound): the wave-1 cart (15,902 ops), the same cart with
+  twelve large functions copied under new names as a stand-in for wave 2 (19,301 ops, 6,828 literal bytes), and
+  HOMEFIRE (36,641 ops):
+
+| Node, module | wave 1 | stand-in, 19,301 ops | HOMEFIRE | Budget (2.8 row above) |
+|---|---|---|---|---|
+| 26, wasm EH | 35.8 / 37.3 ms | 40.4 / 41.7 | 80.7 / 81.6 | 100 |
+| 26, wasm2js | 104.8 / 110.2 | 121.4 / 123.2 | 244.6 / 267.4 | 350 |
+| 20, wasm EH | 93.7 / 96.7 | 117.8 / 121.6 | 205.7 / 210.2 | information |
+| 20, wasm2js | 204.8 / 222.4 | 217.0 / 222.4 | 408.3 / 410.7 | information |
+
+  At about 7 ms per 1,000 ops on node 26 wasm2js, 28,000 ops would compile in about 180 ms, inside the 350 ms gate.
+- Units per tick: the caption box adds about 600 a tick while it shows; the tip pointer scan about 12,000 on a settle
+  tick; LANTERN NIGHT and TICK IT OFF about 15,000 each on the tick they fire. Expected under the bot: peak about
+  130,000, mean about 35,000 (wave 1: 93,293 and 29,650), inside the 500,000 gate and the 250,000 / 40,000 targets.
+- Sprite slots: wave 1 uses 26; wave 2 adds TOASTIE (5), Curl (15..17), Puff (18..20), the frost cap (31), the MELT
+  icon (56) and four keepsake shapes for Curl's and Puff's pages (37..40): 38 of 56. Tips draw existing sprites.
+- `@entry`: unchanged (no new work at load; the tip tables are consts).
 
 ---
 
@@ -447,7 +522,9 @@ units) and cleared when the house ends.
 The SKY LANTERN **climbs one row at the end of every move**; on the top row it lifts off by itself at the end of the
 next move, clearing its kind from the whole board. Fire it early for less, or let it climb (2.3 item 9).
 
-**Combos** (wave 2): swapping two specials fires both as one:
+**Combos** (wave 2): swapping two movable specials fires both as one (2.3 rule 1), centred on the cell the lifted
+special lands on; the pair always plays and spends a move, scores `PTS_COMBO` plus what it pops, and its name shows
+on the callout plate for 50 ticks. The pause menu's TIPS book lists all six (3.8):
 
 | Pair | Name | Effect |
 |---|---|---|
@@ -478,7 +555,12 @@ Pip is there from the first house. Coalby, Curl, Puff and Lulu join at the Sleep
 joins when every house on the lane is lit (any Glints) and hosts Hearth Night.
 
 **Who is on the board:** each house's data names its hosts (1 to 3 befriended friends); they start Tiny on random
-cells of their kind. There is no picking before a level.
+cells of their kind. There is no picking before a level. A Sleepover has at most two hosts, so the friend who wakes
+there takes the third portrait; a replay of a Sleepover seats its hosts without the friend it befriended, who sleeps
+on the board again (wave 1 hard-codes this for Coalby; wave 2 takes the friend from the street: Coalby, Curl, Puff,
+Lulu for streets 1 to 4). Wave 1 draws each portrait with its `TRICKS n` line under it, 30 px apart from y 34, so a
+third would cover the Parcel at y 107. With three hosts the trick count moves beside the portrait, under the hearts
+(`x3` at x + 24, y + 10), and the pitch drops to 24 (y 34, 58, 82): the third portrait ends at y 102.
 
 ### 3.5 Blockers and sleepers
 
@@ -490,8 +572,13 @@ cells of their kind. There is no picking before a level.
 - **The Sleepover friend** (wave 1): the street's new friend asleep and sooty, a 10x10 grey bundle with `Zz`. Two
   warm steps wake it; it becomes a Tiny friend; grow it to Glowing and fire its trick once to befriend it.
 - **Frost** (wave 2): a frozen piece hangs in place and cannot be swapped; it still matches. A run through it or a
-  blast on it thaws it (it stays). Thick frost (streets 3-4) takes two. Goal MELT.
-- **Holes** (wave 2): cells outside the board, for shaped houses. The updraft passes them.
+  blast on it thaws it (it stays). Thick frost (streets 3-4) takes two. Goal MELT (shown as `THAW 6 FROST`). Drawn
+  as rime: the frost cap sprite (31) puts FROST and MIST ticks in the four corners of the cell over the piece; thick
+  frost adds a TIDE inner tick at each corner. It never covers the piece's middle, so the kind always reads (1.3
+  pins the rest).
+- **Holes** (wave 2): cells outside the board, for shaped houses (masks in 3.7). The updraft passes them: pieces
+  below a hole rise through it to the next cell above. Drawn as the frame colour (DUSK) with no checker and no
+  piece; a rising piece is drawn crossing it. Nothing is ever placed in a hole: no soot, frost, kindling or sleeper.
 - **Sinking soot** (wave 3, street 4 only): a soot clump piece that sinks one row per move against the updraft and
   scrubs to ash when a run touches it. Cold things sink, warm things rise.
 
@@ -618,7 +705,10 @@ is enough (no chord is required).
   again or B drops it. Holding A and pressing a direction does the same in one motion.
 - **Hint:** SELECT jumps the cursor to the hinted piece and lifts it, so one press of the shown direction plays the
   hint; after `HINT_IDLE` ticks without input the hinted pair wiggles.
-- **Pause:** START: RESUME, HINT, MUSIC (on, off), LEAVE HOUSE (the suspended board keeps the house as it is).
+- **Pause:** START: RESUME, HINT, TIPS (wave 2: the tips book of 3.8), MUSIC (on, off), LEAVE HOUSE (the suspended
+  board, wave 3, keeps the house as it is).
+- **During a tip** (3.8): B with nothing lifted ends the tip; B with a piece lifted drops the piece, as always, and the
+  tip stays; SELECT plays the hint as always, so it jumps to the tip's move when the pointer shows one.
 
 ### 4.2 The board screen
 
@@ -626,8 +716,8 @@ is enough (no chord is required).
 |---|---|---|
 | Top bar | y 0..21 | the score (FROST) at (4, 3); goal chips at y 12 (an icon and the count left, up to two) |
 | Board | (4, 24) to (99, 119) | 2.2 and 3.2 |
-| Side panel | x 104..159 | MOVES label at y 3, the moves left at text scale 2 at y 10 (AMBER; FLAME for the last 5); up to three host portraits (20x20, three size pips, a heart bar) at y 26, 56 and 86; the front Parcel's warmth bar at y 112 |
-| Hearth | y 122..143 | CINDER with an EMBER rim and flickering embers (new treats rise out of it); the chatter line at y 133 (`PIP: AGAIN!`, the friend's name in its colour) |
+| Side panel | x 104..159 | MOVES label at y 3, the moves left at text scale 2 at y 10 (AMBER; FLAME for the last 5); up to three host portraits (20x20, five heart pips, the trick count) from y 34 (as built: 30 px apart; with three hosts 24 px apart, 3.4); the front Parcel and its warmth bar at y 107..114, replaced by `B: SKIP` in AMBER while a tip shows (3.8) |
+| Hearth | y 122..143 | CINDER with an EMBER rim and flickering embers (new treats rise out of it); the chatter line at y 133 (`PIP: AGAIN!`, the friend's name in its colour); while a tip shows, the caption box of 3.8 covers the strip and the chatter waits |
 
 The prototype's frames (`renders/bot_sheet.png`) show the board, the callouts, the specials and the friends at this
 size; the side panel there is a placeholder.
@@ -638,7 +728,8 @@ size; the side panel there is a placeholder.
 |---|---|---|
 | TITLE | A or START: play | `WARMLINGS` at scale 2 (AMBER, EMBER shadow), the subtitle, your befriended friends bobbing on a mantel, `A: CONTINUE` or `A: NEW HEARTH`; B on a save: START OVER (confirm) |
 | LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 2); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, candles and the mantel's three Parcels |
-| GOAL CARD | A: light it; B: back | the house name (`NO. 4 COAL CELLAR ROW`), its goals with icons, moves, hosts' portraits, best Glints |
+| GOAL CARD | A: light it; B: back; SELECT (wave 2, a house whose tip was seen): show me again | the house name (`NO. 4 COAL CELLAR ROW`), its goals with icons, moves, hosts' portraits, best Glints; wave 2: the first caption of the house's tip in place of wave 1's `draw_tip` text (a house without a tip shows the last caption of the tip for its first goal that has one: SWEEP T2, WAKE T4, GROW T3, MELT T9 or T13, GATHER T14; SCORE and FRIEND have none, since T8 names Coalby), and `SELECT: SHOW ME AGAIN` under it once that tip was seen |
+| TIPS BOOK (wave 2, from pause) | LEFT and RIGHT turn pages; B back | one page per tip counted seen (3.8): its sprite, title and its captions in order; a last page lists the six combos (3.3) |
 | RESULTS | A: next beat; B: skip animations | 3.6 |
 | MANTEL | LEFT and RIGHT pick a Parcel; A taps to open a warm one; B back | the three Parcels with warmth bars; the opening ceremony |
 | ALBUM | LEFT and RIGHT turn pages; B back | one page per befriended friend: portrait, hearts, six keepsake frames, the merge slot (0-2 duplicates) |
