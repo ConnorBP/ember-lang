@@ -2037,12 +2037,15 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   of newlines, Back and Forward). Not run: Safari in the iOS Simulator, and the claude.ai artifact (downloads, file input, clipboard, `navigator.share`).
 - **Toolbar layout B (decided 2026-12-12).** Share takes Copy's slot: `#btnCopy` and `#btnCopyCart` stay in the page (the phone's More sheet adopts them) and
   are not displayed in the desktop toolbar, and Copy code and, for several files, Copy whole cart are the first section of the Share menu (hidden on a phone,
-  where the sheet keeps its own buttons). Both give the toolbar's "Copied" on their button. Share's button holds a hidden "Copy", so its box is Copy's in any font and the toolbar wraps
+  where the sheet keeps its own buttons). Both give the toolbar's "Copied" on their button. In the desktop toolbar Share's button holds a hidden "Copy", so its box is Copy's in any font and the toolbar wraps
   where it did on the build before Share: `share_check` puts Copy back in Share's slot on the same page and compares the row of every item at every width from 600 to
-  1600 px in 1 px steps at 800 and 1000 px high (with the web font and with the system fallback). Below 980 px the menu anchors to the toolbar and spans its width, and opening it
-  scrolls the page so the whole menu is in the window with Share still visible (on a phone the menu opens after the whole button row). Focus stays on an embed
+  1600 px in 1 px steps at 800 and 1000 px high, in the font the page loads (the web font when online); the same comparison with the system fallback font, against the
+  build before Share, was run by hand on 2026-12-12 with no differences. The phone sheet's Share holds only its label, centred (`phone_check`, More and the landscape
+  editor menu, light and dark). Below 980 px the menu anchors to the toolbar and spans its width. The menu is capped to the room below it and scrolls inside; opening it
+  scrolls the page only when under 320 px is left below it and the menu is taller than that, so the whole menu is in the window with Share still visible (on a phone the menu opens after the whole button row). Focus stays on an embed
   choice just changed; moving focus out of the menu, or switching the cart, closes it; the link and the embed code keep the cart the menu was opened on.
-  When the browser refuses the clipboard, the button says "Not copied", the Log says why, and Copy link and Copy whole cart show the text selected in a dialog.
+  When the browser refuses the clipboard, the button says "Not copied", the Log says why, and Copy link and Copy whole cart show the text in a dialog with the
+  focus in it and all of it selected. Tab and Shift+Tab stay inside any of the menu's dialogs.
 - **Picker width.** `#cartPick` is capped at 14em with an ellipsis on the desktop toolbar, not in the embed (the phone More sheet picker fills its row), so one long My cart title does not widen the toolbar; the shared preview no longer adds
   " (preview)" to its option (the banner says it). Rendered widths 129 to 182 px, and 130 px at most in an embed's code view, so a long shared title does not squeeze Pause, Reset and Sound; this touches the same toolbar rows as the item above.
 - **Titles.** One helper compares lower-cased titles across shipped and My carts. Save as and Import ask Replace or copy when a My cart already has that
