@@ -288,6 +288,7 @@
   }
   function oneLineFunction(masked, at) {  // { open, close } of the function that a line holds whole (header and braces) when offset `at` is in it, else null
     var line = lineBounds(masked, at), item = line.start, depth = 0, open = -1;
+    if (depthAt(masked, line.start) !== 0) return null;
     for (var i = line.start; i < line.end; i++) {
       var c = masked.charAt(i);
       if (c === '{' && depth++ === 0) open = i;
