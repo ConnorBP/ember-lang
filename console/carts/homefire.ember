@@ -220,12 +220,12 @@ const FM_WAX: i64[9] = [6, 4, 3, 13, 12, 9, 15, 4, 3];
 // The lack text a missing piece of furniture toasts, per verb - V_CHAT (0: toast NOTHING TO DO HERE).
 const FM_VERB_LACK: i64[9] = [0, 0, 0, 0, 8, 0, 12, 8, 13];
 const FM_WARM_CLOSE: i64 = 75;
-const FM_WARM_GOOD: i64 = 50;
+const FM_WARM_FAST: i64 = 50;
 const FM_WARM_FRIEND: i64 = 25;
 const FM_KNOCK_FROM: i64 = 960;
 const FM_VISITED_BIT: i64 = 1 << 25;
 const FM_FAMDAY_BIT: i64 = 1 << 26;
-// Word 43 bits this build owns: 0-22 (warmth, sweetheart), 25, 26 (family day), 27-29 (the letter day's low 3 bits,
+// Word 43 bits this build owns: 0-22 (warmth, dear one), 25, 26 (family day), 27-29 (the letter day's low 3 bits,
 // which tell a family-day flag a build that does not know it left behind from a fresh one), 30 (a dear one that day).
 const FM_OWNED_BITS: i64 = ((1 << 23) - 1) | (63 << 25);
 const FM_DEARDAY_BIT: i64 = 1 << 30;
@@ -559,7 +559,7 @@ global sp_dir: i64 = 0;
 global sp_t: i64 = 0;
 global sp_ok: i64 = 0;
 // ---- state: the neighbours GLIM, TAPER and STUB (family waves F1, F2); saved in word 43 ----
-// Warmth per neighbour, the sweetheart (0 none, else 1 + the neighbour), the visited-today, family-day and dear-one-day flags.
+// Warmth per neighbour, the dear one (0 none, else 1 + the neighbour), the visited-today, family-day and dear-one-day flags.
 global fm_warm: i64[3] = [0, 0, 0];
 global fm_sweet: i64 = 0;
 global fm_visited: i64 = 0;
@@ -2929,17 +2929,21 @@ fn emote_spr(e: i64) -> i64 {
 // A FROST bubble beside the head flame (never centred above it), its tail pointing at the flame.
 fn draw_emote() {
   if (w_emote == 0 || g_coal != 0 || w_state == 4) { return; }
-  emote_bubble(wick_x() + 3 + (w_state == 3 ? bed_fl() * 4 : 0), wick_y() - 19 - wick_bob(), w_emote);
+  let visitor_right: bool = vis_job_ticks > 0 && vis_cell == cell(w_tx, w_ty) && walk[vis_cell + 1] != 0;
+  if (visitor_right) { emote_bubble(wick_x() - 11, wick_y() - 19 - wick_bob(), w_emote, true); return; }
+  emote_bubble(wick_x() + 3 + (w_state == 3 ? bed_fl() * 4 : 0), wick_y() - 19 - wick_bob(), w_emote, false);
 }
 
-// Emote 9 is the sweetheart heart, in FLAME.
-fn emote_bubble(ex: i64, ey: i64, e: i64) {
+// Emote 9 is the dear-one heart, in FLAME.
+fn emote_bubble(ex: i64, ey: i64, e: i64, tail_right: bool) {
   color(FROST);
   rect(ex, ey + 1, 9, 8);
   rect(ex + 1, ey, 7, 10);
-  pset(ex - 1, ey + 8, FROST);
-  pset(ex - 2, ey + 10, FROST);
-  pset(ex - 1, ey + 9, FROST);
+  let tx: i64 = tail_right ? ex + 9 : ex - 1;
+  let step: i64 = tail_right ? 1 : -1;
+  pset(tx, ey + 8, FROST);
+  pset(tx + step, ey + 10, FROST);
+  pset(tx, ey + 9, FROST);
   let id: i64 = emote_spr(e);
   if (e == 7) {
     pset(ex + 2, ey + 6, VOID); pset(ex + 4, ey + 6, VOID); pset(ex + 6, ey + 6, VOID);
@@ -5654,8 +5658,8 @@ fn fam_find(v: i64) -> i64 {
   return goal;
 }
 
-// The rows: CHAT first; a neighbour who is not the sweetheart offers the usual four (and PAIR FLAMES from CLOSE
-// FRIEND while nobody is the sweetheart); the sweetheart offers the courting verbs and SHARE SNACK; a house that lacks
+// The rows: CHAT first; a neighbour who is not the dear one offers the usual four (and PAIR FLAMES from CLOSE
+// FRIEND while nobody is the dear one); the dear one offers the courting verbs and SHARE SNACK; a house that lacks
 // a piece says which when one is asked for (fam_order).
 fn fam_menu() {
   menu_v[0] = V_CHAT; menu_n = 1;
@@ -5685,7 +5689,7 @@ fn snd_knock() { voice(0, 6); beep(220, 40); dtone(0, 220, 220, 40, 6, 6); }
 // who comes in through the door: asked in (INVITE) or knocking on their own.
 fn fam_arrive(who: i64, knocked: bool) {
   fm_who = who; vis_on = 1; fm_visited = 1; vis_cell = door_cell(); vis_next = vis_cell; vis_goal = vis_cell; vis_step = 0; fm_wait = 0;
-  fm_left = FM_VISIT_MINUTES + (fm_warm[who] >= FM_WARM_GOOD ? 60 : 0); fm_gain = 0; fm_job = 0; vis_job_ticks = 0;
+  fm_left = FM_VISIT_MINUTES + (fm_warm[who] >= FM_WARM_FAST ? 60 : 0); fm_gain = 0; fm_job = 0; vis_job_ticks = 0;
   fm_heart_until = 0;
   if (fm_sweet == who + 1) { fm_heart_until = g_tick + 120; w_emote = 9; w_emt = 120; }
   toast(knocked ? 65 : 58, GLOW, 0);
@@ -5696,11 +5700,11 @@ fn fam_arrive(who: i64, knocked: bool) {
 
 fn fam_invite() { fam_arrive(fm_pick, false); }
 
-// On about half the days, in the hour from 16:00 and at a minute set by the day, the sweetheart (else the first
+// On about half the days, in the hour from 16:00 and at a minute set by the day, the dear one (else the first
 // friend from a start set by the day) knocks if Wick is free. The INVITE row stays free until 16:00 and the visit
 // runs past 19:00.
 fn fam_knock() {
-  if (vis_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || night_locked() || ((g_day * 2654435761) >> 7) % 2 == 0 || g_min != FM_KNOCK_FROM + g_day * 37 % 60) { return; }
+  if (vis_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || g_coal != 0 || night_locked() || ((g_day * 2654435761) >> 7) % 2 == 0 || g_min != FM_KNOCK_FROM + g_day * 37 % 60) { return; }
   let first: i64 = fm_sweet > 0 ? fm_sweet - 1 : g_day % 3;
   for (let mut k: i64 = 0; k < 3; k += 1) {
     if (fm_warm[(first + k) % 3] >= FM_WARM_FRIEND) { fam_arrive((first + k) % 3, true); return; }
@@ -5740,9 +5744,10 @@ fn fam_join() {
   if (cell(w_tx, w_ty) != fm_wick_goal) { fm_job = 0; return; }
   let i: i64 = fm_job - V_CHAT;
   if (FM_VERB_KINDS[i] != 0 || fm_job == V_SIT_CLOSE) {
-    if (fam_find(fm_job) != fm_wick_goal) {
+    let found: i64 = fam_find(fm_job);
+    if (found != fm_wick_goal) {
       fm_job = 0;
-      toast(FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, fam_lack(V_CHAT + i));
+      toast(found < 0 && FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, fam_lack(V_CHAT + i));
       return;
     }
     if (fm_visitor_tile != vis_job_cell) { vis_goal = fm_visitor_tile; vis_job_cell = fm_visitor_tile; return; }
@@ -5832,7 +5837,7 @@ fn draw_visitor() {
     spr(S_FLAME0 + (g_tick / 7) % 2, px - 2, top - 5, 0);
   }
   if (vis_on == 2 && vis_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
-  if (fm_heart_until > g_tick) { emote_bubble(px + 3, top - 11, 9); }
+  if (fm_heart_until > g_tick) { emote_bubble(px + 3, top - 11, 9, false); }
 }
 
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----

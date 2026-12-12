@@ -3400,7 +3400,6 @@ static void sec_wave3(const std::string& src) {
 
 
 // ------------------------------------------------------------------ the neighbour (HOMEFIRE family, wave F1; plan_HOMEFIRE_FAMILY.md 12.2)
-// Word 43 of a save, bits 0-6 GLIM's warmth and bit 25 "a visit happened today"; the rest of the block is made if missing.
 // The day the save's letter is for: the day from 07:00, the day before until then.
 static int64_t letter_day_of(const std::vector<int64_t>& w) {
     const int64_t day = w[1] & 65535;
@@ -3414,6 +3413,7 @@ static std::vector<int64_t> stamped(std::vector<int64_t> w) {
     }
     return with_checksum(w);
 }
+// Word 43 of a save, bits 0-6 GLIM's warmth and bit 25 "a visit happened today"; the rest of the block is made if missing.
 static std::vector<int64_t> with_family(std::vector<int64_t> w, int64_t word43, bool stamp = true) {
     if (w[38] == 0) {
         w[38] = 1213726721; w[39] = w[1] & 65535; w[40] = 0; w[41] = w[3]; w[42] = 0;
@@ -3530,7 +3530,7 @@ static void sec_family_visit(const std::string& src) {
         return false;
     };
 
-    // A on GLIM: the panel with its three actions.
+    // A on GLIM: the panel with its four actions.
     hcheck(settle() && tap_glim(0), "visit: A on GLIM opens the panel (g_panel 1, menu_obj -2)");
     hcheck(d.ok && gi("menu_n") == 4 && ga("menu_v", 0) == 40 && ga("menu_v", 1) == 41 && ga("menu_v", 2) == 42 && ga("menu_v", 3) == 44, "visit: the panel has CHAT, SHARE SNACK, SIT BY LAMP and PLAY A TUNE (40, 41, 42, 44)");
     hcheck(d.ok && fnv_fb() == 0x88b80fb6u, "visit: the panel: name, stage word and four actions: " + hx(fnv_fb()));
@@ -4006,7 +4006,7 @@ static std::vector<int64_t> with_day(std::vector<int64_t> w, int day) {
     if (w[38] != 0) { w[39] = day; w[47] = ext_sum31(w); }
     return stamped(w);
 }
-// Word 43 as F2 lays it out: three warmths, the sweetheart (0 none, 1..3), the visited-today and family-day flags, and the
+// Word 43 as F2 lays it out: three warmths, the dear one (0 none, 1..3), the visited-today and family-day flags, and the
 // dear-one-day flag. The letter-day stamp (bits 27-29) comes from with_family, with_day and at_hour.
 static int64_t fam_word(int64_t glim, int64_t taper, int64_t stub, int64_t sweet = 0, bool visited = false, bool famday = false, bool dear = false) {
     return glim + (taper << 7) + (stub << 14) + (sweet << 21) + (visited ? int64_t(1) << 25 : 0) + (famday ? int64_t(1) << 26 : 0) + (dear ? int64_t(1) << 30 : 0);
@@ -4155,18 +4155,18 @@ static void family_courting(const std::string& src) {
     const std::vector<int64_t> bare = block_bare(blk);
 
     // (d) The rows of a neighbour's panel: four for a neighbour, PAIR FLAMES as a fifth from CLOSE FRIEND (75) while nobody is the
-    // sweetheart, and for the sweetheart CHAT, the three courting verbs and SHARE SNACK, whatever the house holds.
+    // dear one, and for the dear one CHAT, the three courting verbs and SHARE SNACK, whatever the house holds.
     struct Panel { const char* tag; std::vector<int64_t> save; int rights; std::vector<int> rows; };
     const std::vector<Panel> panels = {
         {"TAPER at 10", with_family(at_hour(blk, 10), fam_word(5, 10, 0)), 1, {40, 41, 42, 44}},
         {"TAPER at 74", with_family(at_hour(blk, 10), fam_word(5, 74, 0)), 1, {40, 41, 42, 44}},
         {"TAPER at 75", with_family(at_hour(blk, 10), fam_word(5, 75, 0)), 1, {40, 41, 42, 44, 45}},
         {"STUB at 100", with_family(at_hour(blk, 10), fam_word(5, 5, 100)), 2, {40, 41, 42, 44, 45}},
-        {"GLIM at 80 while TAPER is the sweetheart", with_family(at_hour(blk, 10), fam_word(80, 80, 0, 2)), 0, {40, 41, 42, 44}},
-        {"sweetheart TAPER in the full house (stargazer, music box, no seat pair)", with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
-        {"sweetheart TAPER with a seat pair", with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
-        {"sweetheart TAPER, no music box, stargazer or window", with_family(at_hour(bare, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
-        {"sweetheart GLIM in the user's room (the window is walled off by the cot, no music box)", with_family(at_hour(cot, 10), fam_word(80, 0, 0, 1)), 0, {40, 46, 47, 48, 41}},
+        {"GLIM at 80 while TAPER is the dear one", with_family(at_hour(blk, 10), fam_word(80, 80, 0, 2)), 0, {40, 41, 42, 44}},
+        {"dear one TAPER in the full house (stargazer, music box, no seat pair)", with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
+        {"dear one TAPER with a seat pair", with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
+        {"dear one TAPER, no music box, stargazer or window", with_family(at_hour(bare, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48, 41}},
+        {"dear one GLIM in the user's room (the window is walled off by the cot, no music box)", with_family(at_hour(cot, 10), fam_word(80, 0, 0, 1)), 0, {40, 46, 47, 48, 41}},
     };
     for (const Panel& p : panels) {
         if (!furn_boot(src, p.save, p.tag)) continue;
@@ -4226,7 +4226,7 @@ static void family_courting(const std::string& src) {
         }
     }
 
-    // (g) PAIR FLAMES at CLOSE FRIEND: the neighbour becomes the sweetheart, the others stay friends, nobody else can be asked.
+    // (g) PAIR FLAMES at CLOSE FRIEND: the neighbour becomes the dear one, the others stay friends, nobody else can be asked.
     {
         if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(75, 75, 0)), "pair flames")) {
             Driver d;
@@ -4238,25 +4238,25 @@ static void family_courting(const std::string& src) {
             hcheck(d.ok && ga("menu_v", int(gi("menu_sel"))) == 45, "courting: UP from the first row reaches PAIR FLAMES (45)");
             d.tap(16);
             hcheck(verb_joined(d, 45), "courting: PAIR FLAMES starts once both are together");
-            hcheck(d.ok && gi("fm_sweet") == 2 && last_toast() == 64 && gi("g_xp") == xp0 + 4 && ga("fm_warm", 1) == 75, "courting: TAPER is the sweetheart (fm_sweet 2), toast 64, xp +4, warmth unchanged: got " + num(gi("fm_sweet")) + " " + num(last_toast()));
-            hcheck(d.ok && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick") && gi("fm_heart_until") <= gi("g_tick") + 120, "courting: the sweetheart heart emote shows beside Wick and TAPER, for at most 120 ticks");
+            hcheck(d.ok && gi("fm_sweet") == 2 && last_toast() == 64 && gi("g_xp") == xp0 + 4 && ga("fm_warm", 1) == 75, "courting: TAPER is the dear one (fm_sweet 2), toast 64, xp +4, warmth unchanged: got " + num(gi("fm_sweet")) + " " + num(last_toast()));
+            hcheck(d.ok && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick") && gi("fm_heart_until") <= gi("g_tick") + 120, "courting: the dear one heart emote shows beside Wick and TAPER, for at most 120 ticks");
             const std::vector<int64_t> s = save_words();
-            hcheck(((s[43] >> 21) & 3) == 2 && s[47] == ext_sum31(s), "courting: the sweetheart is saved in word 43 bits 21-22");
+            hcheck(((s[43] >> 21) & 3) == 2 && s[47] == ext_sum31(s), "courting: the dear one is saved in word 43 bits 21-22");
             hcheck(verb_over(d), "courting: the verb ends");
             d.idle(130);
             hcheck(d.ok && gi("w_emote") != 9 && gi("fm_heart_until") <= gi("g_tick"), "courting: the heart is gone 130 ticks later");
-            // the panel now shows the sweetheart's rows, and a second neighbour cannot be asked
+            // the panel now shows the dear one's rows, and a second neighbour cannot be asked
             hcheck(visitor_settled(d) && open_visitor_panel(d), "courting: the panel after PAIR FLAMES");
             std::string rows;
             for (int r = 0; r < gi("menu_n"); ++r) rows += (r ? " " : "") + num(ga("menu_v", r));
-            hcheck(d.ok && rows == "40 46 47 48 41", "courting: the sweetheart's rows are CHAT, COUNT STARS, SWAY, SIT CLOSE and SHARE SNACK: got " + rows);
+            hcheck(d.ok && rows == "40 46 47 48 41", "courting: the dear one's rows are CHAT, COUNT STARS, SWAY, SIT CLOSE and SHARE SNACK: got " + rows);
         }
-        // CLOSE FRIEND but the sweetheart is someone else: no PAIR FLAMES (checked in the panel table above); a sweetheart arrives with a heart
-        if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), "sweetheart arrives")) {
+        // CLOSE FRIEND but the dear one is someone else: no PAIR FLAMES (checked in the panel table above); a dear one arrives with a heart
+        if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), "dear one arrives")) {
             Driver d;
-            d.tag = "sweetheart arrives";
+            d.tag = "dear one arrives";
             invite_neighbour(d, 1);
-            hcheck(d.ok && gi("fm_who") == 1 && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick"), "courting: the sweetheart's visit starts with the heart emote beside both flames");
+            hcheck(d.ok && gi("fm_who") == 1 && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick"), "courting: the dear one's visit starts with the heart emote beside both flames");
             d.idle(125);
             hcheck(d.ok && gi("fm_heart_until") <= gi("g_tick") && gi("w_emote") != 9, "courting: and it is gone 125 ticks later");
         }
@@ -4264,7 +4264,7 @@ static void family_courting(const std::string& src) {
             Driver d;
             d.tag = "other arrives";
             invite_neighbour(d, 1);
-            hcheck(d.ok && gi("fm_who") == 1 && gi("fm_heart_until") <= gi("g_tick") && gi("w_emote") != 9, "courting: a friend who is not the sweetheart arrives with no heart");
+            hcheck(d.ok && gi("fm_who") == 1 && gi("fm_heart_until") <= gi("g_tick") && gi("w_emote") != 9, "courting: a friend who is not the dear one arrives with no heart");
         }
     }
 }
@@ -4280,7 +4280,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         d.tag = "sway";
         invite_neighbour(d, 1);
         const int64_t xp0 = gi("g_xp");
-        hcheck(visitor_settled(d) && open_visitor_panel(d, 2) && ga("menu_v", 2) == 47, "verbs: the sweetheart's panel, row SWAY");
+        hcheck(visitor_settled(d) && open_visitor_panel(d, 2) && ga("menu_v", 2) == 47, "verbs: the dear one's panel, row SWAY");
         d.tap(16);
         hcheck(verb_joined(d, 47), "verbs: SWAY starts once both are at the music box");
         hcheck(d.ok && ga("fm_warm", 1) == 88 && gi("fm_gain") == 8 && gi("g_xp") == xp0 + 4 && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick"),
@@ -4288,7 +4288,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         hcheck(verb_over(d), "verbs: SWAY ends");
         hcheck(visitor_settled(d) && open_visitor_panel(d, 3) && ga("menu_v", 3) == 48, "verbs: row SIT CLOSE");
         d.tap(16);
-        hcheck(verb_joined(d, 48), "verbs: SIT CLOSE starts once Wick is on his seat and the visitor at the seat beside it");
+        hcheck(verb_joined(d, 48), "verbs: SIT CLOSE starts once Wick is on a seat and the visitor at the seat beside it");
         const int64_t seat = gi("fm_seat");
         const int64_t kind = ga("ob_k", int(seat));
         int64_t mate = -1;
@@ -4306,7 +4306,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         hcheck(d.ok && last_toast() == 15 && gi("fm_job") == 0, "verbs: COUNT STARS by day toasts STARS COME OUT AT 19:00 (15): got " + num(last_toast()));
     }
     {
-        // COUNT STARS at night, GLIM the sweetheart (likes it: 6 + 2), on a day whose letter asks for it
+        // COUNT STARS at night, GLIM the dear one (likes it: 6 + 2), on a day whose letter asks for it
         const int64_t slot = 2;
         const int day = day_with_goal(19, true);
         hcheck(day > 0, "verbs: a day whose letter has COUNT STARS TOGETHER exists");
@@ -4386,7 +4386,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         }
         hcheck(tried == 4 && refused == 0, "verbs: SIT CLOSE joins from every start tile: " + num(refused) + " refused of " + num(tried));
     }
-    // Three stools in a row: the visitor's stool is sold while Wick walks to his seat, and the visitor goes beside a stool that is still there.
+    // Three stools in a row: the visitor's stool is sold while Wick walks to a seat, and the visitor goes beside a stool that is still there.
     if (furn_boot(src, with_family(at_hour(with_checksum(put_item(put_item(put_item(drop_kind(drop_kind(blk, 10), 13), 3, 2, 3), 3, 3, 3), 3, 4, 3)), 10), fam_word(5, 80, 0, 2)), "three stools")) {
         Driver d;
         d.tag = "three stools";
@@ -4419,7 +4419,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         struct Goal { const char* tag; int goal; int64_t word; int rights; int row; int verb; const std::vector<int64_t>* house; };
         const Goal goals[] = {
             {"PLAY A TUNE with TAPER", 11, fam_word(5, 10, 0), 1, 3, 44, &blk},
-            {"SWAY with the sweetheart", 11, fam_word(5, 80, 0, 2), 1, 2, 47, &blk},
+            {"SWAY with the dear one", 11, fam_word(5, 80, 0, 2), 1, 2, 47, &blk},
             {"SHARE SNACK with GLIM", 1, fam_word(10, 0, 0), 0, 1, 41, &blk},
         };
         for (const Goal& g : goals) {
@@ -4483,7 +4483,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
             hcheck(d.ok && gi("g_min") >= 1050 && ((gi("g_goals") >> 2) & 1) == 1, "letters: the knock at the door counts for HAVE A NEIGHBOUR OVER by 17:30");
         }
     }
-    // A knock day from 08:00: the sweetheart knocks after 16:00, and COUNT STARS TOGETHER is reachable at 19:00.
+    // A knock day from 08:00: the dear one knocks after 16:00, and COUNT STARS TOGETHER is reachable at 19:00.
     {
         int knocking = -1;
         for (int cand = 4; cand < 400 && knocking < 0; ++cand) if (family_goal(cand, true) == 19 && knock_day(cand, true) == cand) knocking = cand;
@@ -4548,7 +4548,7 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
             hcheck(verb_joined(d, 40) && last_toast() != 60 && ((gi("g_goals") >> slot) & 1) == 1, "letters: CHAT with no warmth left still completes the goal");
         }
         // the letter is chosen at 07:00 by whether the home has a family: GLIM at 30 and the flag clear at 06:00, set at 07:00 with
-        // the letter day's stamp, kept by a reload; with a sweetheart the dear-one-day flag is set too
+        // the letter day's stamp, kept by a reload; with a dear one the dear-one-day flag is set too
         for (int dear = 0; dear < 2; ++dear) {
             std::vector<int64_t> early = at_hour(with_family(blk, dear ? fam_word(80, 0, 0, 1) : fam_word(30, 0, 0)), 6);
             if (!furn_boot(src, early, "07:00")) continue;
@@ -4654,7 +4654,7 @@ static void sec_family_neighbours(const std::string& src, const std::string& f1)
         }
     }
 
-    // (c) Knocks: on about half the days (a hash bit of the day), a friend (25 or more) knocks in the hour from 16:00, the sweetheart
+    // (c) Knocks: on about half the days (a hash bit of the day), a friend (25 or more) knocks in the hour from 16:00, the dear one
     // first, only in a home that began the day with a family.
     {
         struct Case { const char* tag; std::vector<int64_t> save; bool knock; int who; };
@@ -4666,7 +4666,7 @@ static void sec_family_neighbours(const std::string& src, const std::string& f1)
         const Case cases[] = {
             {"two friends: the first from day % 3", at15(fam_word(30, 30, 0, 0, false, true), knocks1), true, 1},
             {"day % 3 picks STUB", at15(fam_word(30, 0, 30, 0, false, true), knocks2), true, 2},
-            {"the sweetheart first, whatever the day", at15(fam_word(30, 80, 0, 2, false, true), knocks0), true, 1},
+            {"the dear one first, whatever the day", at15(fam_word(30, 80, 0, 2, false, true), knocks0), true, 1},
             {"a day with no knock", at15(fam_word(30, 30, 0, 0, false, true), quiet), false, 0},
             {"no family flag (a home that began the day without one)", at15(fam_word(30, 30, 0), knocks1), false, 0},
             {"warmth 24 is not a friend", at15(fam_word(24, 24, 24, 0, false, true), knocks1), false, 0},
@@ -4745,7 +4745,7 @@ static void sec_family_saves_f2(const std::string& src, const std::string& f1) {
         hcheck(same == total && total == 16, "saves F2: all 16 fixtures are identical (" + std::to_string(same) + " of " + std::to_string(total) + ")");
     }
 
-    // (b) The layout: three warmths, the sweetheart, the visited bit, the family-day flag with its letter-day stamp and the dear-one flag;
+    // (b) The layout: three warmths, the dear one, the visited bit, the family-day flag with its letter-day stamp and the dear-one flag;
     // each reads back and re-saves as it was. The stamp is added by with_family; `raw` cases keep the word as written.
     {
         struct Case { const char* tag; int64_t word; int64_t want; int64_t w0, w1, w2, sweet, famday; int64_t dear = 0; bool raw = false; };
@@ -4753,16 +4753,16 @@ static void sec_family_saves_f2(const std::string& src, const std::string& f1) {
         const int64_t stale = ((letter_day_of(cot) + 1) & 7) << 27;
         const Case cases[] = {
             {"three warmths", fam_word(10, 20, 30), fam_word(10, 20, 30), 10, 20, 30, 0, 0},
-            {"a sweetheart at 75", fam_word(5, 75, 0, 2), fam_word(5, 75, 0, 2), 5, 75, 0, 2, 0},
-            {"STUB the sweetheart at 100, both flags", fam_word(1, 2, 100, 3) + v + f, fam_word(1, 2, 100, 3) + v + f, 1, 2, 100, 3, 1},
-            {"a sweetheart below 75 is dropped", fam_word(5, 74, 0, 2), fam_word(5, 74, 0), 5, 74, 0, 0, 0},
-            {"a sweetheart with no warmth is dropped", fam_word(40, 0, 0, 3), fam_word(40, 0, 0), 40, 0, 0, 0, 0},
+            {"a dear one at 75", fam_word(5, 75, 0, 2), fam_word(5, 75, 0, 2), 5, 75, 0, 2, 0},
+            {"STUB the dear one at 100, both flags", fam_word(1, 2, 100, 3) + v + f, fam_word(1, 2, 100, 3) + v + f, 1, 2, 100, 3, 1},
+            {"a dear one below 75 is dropped", fam_word(5, 74, 0, 2), fam_word(5, 74, 0), 5, 74, 0, 0, 0},
+            {"a dear one with no warmth is dropped", fam_word(40, 0, 0, 3), fam_word(40, 0, 0), 40, 0, 0, 0, 0},
             {"each warmth 127 clamps to 100", fam_word(127, 127, 127), fam_word(100, 100, 100), 100, 100, 100, 0, 0},
             {"the family flag with no warmth is dropped", fam_word(0, 0, 0, 0, false, true, true), 0, 0, 0, 0, 0, 0},
             {"the family flag with warmth is kept", fam_word(0, 30, 0, 0, false, true), fam_word(0, 30, 0, 0, false, true), 0, 30, 0, 0, 1},
             {"the dear-one flag is kept beside the family flag", fam_word(0, 80, 0, 2, false, true, true), fam_word(0, 80, 0, 2, false, true, true), 0, 80, 0, 2, 1, 1},
-            {"a dear-one flag with no sweetheart is dropped", fam_word(30, 30, 30, 0, false, true, true), fam_word(30, 30, 30, 0, false, true), 30, 30, 30, 0, 1, 0},
-            {"a dear-one flag with a sweetheart below 75 is dropped", fam_word(5, 74, 0, 2, false, true, true), fam_word(5, 74, 0, 0, false, true), 5, 74, 0, 0, 1, 0},
+            {"a dear-one flag with no dear one is dropped", fam_word(30, 30, 30, 0, false, true, true), fam_word(30, 30, 30, 0, false, true), 30, 30, 30, 0, 1, 0},
+            {"a dear-one flag with a dear one below 75 is dropped", fam_word(5, 74, 0, 2, false, true, true), fam_word(5, 74, 0, 0, false, true), 5, 74, 0, 0, 1, 0},
             {"a dear-one flag with no family flag is dropped", fam_word(0, 30, 0, 0, false, false, true), fam_word(0, 30, 0), 0, 30, 0, 0, 0},
             {"a family flag stamped for another letter day is dropped", fam_word(0, 30, 0, 0, false, true, true) + stale, fam_word(0, 30, 0), 0, 30, 0, 0, 0, 0, true},
             {"stamp bits with no family flag are dropped", fam_word(0, 30, 0) + (int64_t(5) << 27), fam_word(0, 30, 0), 0, 30, 0, 0, 0, 0, true},
@@ -4804,12 +4804,12 @@ static void sec_family_saves_f2(const std::string& src, const std::string& f1) {
         const std::vector<int64_t> forged = with_words(e4, fam_word(127, 127, 127, 3, false, true) + later);
         if (family_save_after(src, forged, "later words, forged", &after))
             hcheck(ga("fm_warm", 2) == 100 && after[43] == with_family(e4, fam_word(100, 100, 100, 3, false, true) + later)[43] && after[44] == forged[44] && after[45] == forged[45] && after[46] == forged[46] && after[47] == ext_sum31(after),
-                   "saves F2: three warmths 127 re-save as 100 with a sweetheart kept and every later bit: got " + words_str(after, 43, 48));
+                   "saves F2: three warmths 127 re-save as 100 with a dear one kept and every later bit: got " + words_str(after, 43, 48));
         const std::vector<int64_t> only_later = with_words(cot, later);
         if (family_save_after(src, only_later, "later words only", &after))
             hcheck(words_str(after, 38, 48) == words_str(only_later, 38, 48), "saves F2: a block that holds only later-wave words is written back: got " + words_str(after, 38, 48));
 
-        // (d) An F2 save in the released F1 cart: it keeps every bit it does not read (TAPER, STUB, the sweetheart, the flags), and
+        // (d) An F2 save in the released F1 cart: it keeps every bit it does not read (TAPER, STUB, the dear one, the flags), and
         // the F2 cart reads the F1 cart's save back whole.
         const std::vector<int64_t> f2save = with_words(e4, fam_word(40, 80, 60, 2, true, true) + later);
         std::vector<int64_t> f1after;
