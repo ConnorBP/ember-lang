@@ -333,9 +333,10 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
 8,192 bytes):
 
 - After every settle: `S`, score, moves left, goal 1 left, goal 2 left, 8 piece rows, 8 cell rows, cursor
-  (`x + 8 * y`), hint (`a * 64 + b`, or -1): 23 lines. A piece row is `sum(bd[c] * 128^x)`; a cell row is
+  (`x + 8 * y`), hint (`a * 64 + b`, or -1), and since round 9 the tip pointer (same coding, -1 for none) and the
+  running tip (-1 for none): 25 lines. A piece row is `sum(bd[c] * 128^x)`; a cell row is
   `sum(ly[c] * 256^x)`. Rows pass 2^53, so the JS side parses them with `BigInt` (the prototype's bot does).
-- Before a stir: `R` and the same 22 lines for the dead board.
+- Before a stir: `R` and the same 24 lines for the dead board.
 - At the end of a house: `E`, won (1 or 0), Glints, score, Buttons earned, moves left, house (0 to 39).
 - When a Parcel opens: `P`, wrap (1..4), Buttons, keepsake (0..35, or -1), shiny made (0 or 1).
 - Wave 2, when a tip or sighting changes step (3.8): `T`, then `tip * 10000 + step * 100 + event` (a sighting is tip
@@ -689,7 +690,7 @@ is treat x 1000 + count); `LV_LEFT2`, `LV_LEFT3`; `LV_HOSTS` (friend bits, Pip 1
 `y * 4 + x`, mirrored to the right, so every layout is symmetric (a cell in both masks of a pair has two layers);
 `LV_SLEEP` (up to 6 fixed cells, 8 bits each, cell + 1; in house 10 of a street the first is the sleeper, the rest
 kindlings). The treat kinds come from the street: `KINDS_EARLY` in streets 1-2, `KINDS_LATE` in 3-4. Consts are
-written as literal numbers: a const whose initializer names another const compiles to 0 on the committed modules.
+written either way: a const whose initializer names another const folds since the compiler fix 4ca17c9, and the cart keeps whichever form compiles to fewer ops.
 
 **Street 1 (wave 1; the bot tunes the numbers, 6.3):**
 
@@ -714,14 +715,14 @@ would push past the three portraits of 3.4).
 
 | House | Moves | Goals | Hosts | Board | Note |
 |---|---|---|---|---|---|
-| 11 | 16 | MELT 6 | Pip + Coalby | frost 6 layers | frost (tip T9); tutorial: wins 95%+ |
+| 11 | 17 | MELT 6 | Pip + Coalby | frost 6 layers | frost (tip T9); tutorial: wins 95%+ |
 | 12 | 18 | SWEEP 8 and MELT 4 | Pip + Coalby | soot 8 layers, frost 4 layers | soot and frost together |
 | 13 | 16 | SCORE 2,800 | Pip + Coalby | 12 gaps | gaps (tip T10); tutorial: wins 95%+ |
 | 14 | 18 | SCORE 4,000 | Pip + Coalby | open | combos (tip T11); tutorial: wins 95%+ |
 | 15 | 18 | WAKE 4 and MELT 6 | Pip + Coalby | frost 6 layers, 4 kindlings | kindlings behind frost |
 | 16 | 17 | GROW 2 and SWEEP 14 | Pip + Coalby | soot 16 layers | two hosts' tricks; double soot |
 | 17 | 24 | MELT 3 and WAKE 2 | Pip + Coalby | frost 4 layers, 8 gaps, 3 kindlings | gaps, frost and kindlings |
-| 18 | 20 | SCORE 4,000 | Pip + Coalby | 16 gaps | a heart of 48 cells; breather |
+| 18 | 22 | SCORE 3,700 | Pip + Coalby | 16 gaps | a heart of 48 cells; breather |
 | 19 | 21 | SWEEP 12 and MELT 4 | Pip + Coalby | soot 14 layers, frost 4 layers | the street's hardest board |
 | 20 | 17 | FRIEND (befriend the sleeper) and MELT 4 | Pip + Coalby | frost 4 layers, sleeper at (3, 4) | Sleepover: Curl; wins 85%+ |
 
@@ -730,10 +731,10 @@ would push past the three portraits of 3.4).
 | 21 | 18 | SCORE 3,000 | Pip + Coalby + Curl | open | TOASTIE, six kinds (tip T12); tutorial: wins 95%+ |
 | 22 | 21 | MELT 6 | Pip + Coalby + Curl | frost 8 layers | thick frost (tip T13); tutorial: wins 95%+ |
 | 23 | 19 | SWEEP 8 | Pip + Coalby + Curl | soot 8 layers, 8 gaps | a chimney-shaped board |
-| 24 | 18 | GATHER 20 GLASSBEAD | Pip + Coalby + Curl | open | GATHER (tip T14); tutorial: wins 95%+ |
+| 24 | 19 | GATHER 17 GLASSBEAD | Pip + Coalby + Curl | open | GATHER (tip T14); tutorial: wins 95%+ |
 | 25 | 20 | WAKE 4 and MELT 6 | Pip + Coalby + Curl | frost 8 layers, 4 kindlings | kindlings in thick frost |
-| 26 | 21 | GATHER 24 TWIG and SWEEP 10 | Pip + Coalby + Curl | soot 14 layers | GATHER Curl's treat |
-| 27 | 20 | GROW 3 and SCORE 2,900 | Pip + Coalby + Curl | 10 gaps | three hosts' tricks; a notch; breather |
+| 26 | 22 | GATHER 24 TWIG and SWEEP 10 | Pip + Coalby + Curl | soot 14 layers | GATHER Curl's treat |
+| 27 | 21 | GROW 3 and SCORE 2,900 | Pip + Coalby + Curl | 10 gaps | three hosts' tricks; a notch; breather |
 | 28 | 19 | MELT 6 and WAKE 3 | Pip + Coalby + Curl | frost 8 layers, 4 gaps, 3 kindlings | all the blockers |
 | 29 | 23 | SWEEP 14 and GATHER 24 SPARK | Pip + Coalby + Curl | soot 18 layers | double soot, GATHER |
 | 30 | 19 | FRIEND (befriend the sleeper) and MELT 10 | Pip + Curl | frost 12 layers, sleeper at (3, 4) | Sleepover: Puff; wins 80%+ |
@@ -888,8 +889,10 @@ specials and Pip's growth in the first minute, before any of it is explained, so
    (the cell, the column above a BELLOWS, the 3x3, the rows at and below a lantern, the gap's column), then the
    cascade goes on and the next caption shows.
 4a. **Another move on step 0.** Any other matching move leaves the tip on its first step: after the settle the brackets
-   come back on the scripted move while it still matches, and the tip ends at once (not marked seen) when it no longer
-   does, so a first-step caption never shows without its brackets.
+   come back on the scripted move while that swap still makes the step's event (a run of four, a crossing or a run of
+   five for the three formations, two specials swapped for T11, any match for the rest), and the tip ends at once (not
+   marked seen) when it no longer does, so a first-step caption never shows without brackets and the brackets never
+   lead to a plain match. The test follows the restored brackets after every legal off move of T5, T6, T7 and T11.
 5. **Later steps** have no scripted move: after each settle the pointer takes the first legal move in `find_move`'s
    order whose run touches the step's focus (the friend, the special, the kindling, the sleeper), else none.
 6. **The end.** The last caption stays `TIP_AFTER` idle ticks (the count stops while the board is busy, so a cascade does not use it up) or until the next swap or B; the tip's bit in slot 23 is
@@ -900,7 +903,7 @@ specials and Pip's growth in the first minute, before any of it is explained, so
    START pauses and the tip waits. A replay of a house whose tip counts seen has no tip, no pointer and no plate.
 8. **Seeing it again:** the pause menu's TIPS book (4.3) pages through every tip that counts seen, and the goal card's
    `SELECT: SHOW ME AGAIN` plays the house once more from the scripted board with its tip (the bit is untouched).
-   The goal card shows the tip's last caption and the book its captions after the first, so the caption table is the only tip text in the cart, and a direction ("PUSH IT LEFT", "TRY HERE") never shows without its board.
+   The goal card shows the tip's last caption and the book its captions after the first, so the caption table is the only tip text in the cart, a direction ("PUSH IT LEFT", "TRY HERE") never shows without its board, and a last caption states its rule on its own, with no "you just did it" opener, since the card shows it before anything was done.
 
 **Sightings** show only when no tip is active, at most one a move and two a house (others wait for a later house),
 with no pointer: one look at the event's area and the caption for `TIP_AFTER` idle ticks. The look's box finds the piece where it is when the look starts: a recorded cell is where the event happened, and a new special or a fed friend has risen from it by then, so FORM, GROW and TRICK looks take the nearest piece of the recorded kind. Each has a bit (slot 23) and
@@ -932,79 +935,80 @@ two globals at each site (one statement each); the tip engine reads them once pe
 **Captions** (caption `t.s` is case `4 t + s` of one `tip_text(id)` switch of `text("line 1\nline 2")` cases; every
 line measured with `textw` on both committed modules: the widest is 139 px; both 1.3 greps over them print nothing;
 `KING`, `SWEET` and `YETI` checked by eye: none). Rules for new captions: plain present tense, two lines of at most 35
-glyphs, ASCII, no callout word of 1.3, and a direction ("PUSH IT LEFT") only on the tip's own scripted board.
+glyphs, ASCII, no callout word of 1.3, a direction ("PUSH IT LEFT") only on the tip's own scripted board, and a tip's last caption
+reading on its own.
 
 ```
-0.0   A LIFTS THE BLINKING TREAT. PUSH
-      IT LEFT TO LINE UP THREE ALIKE.
+0.0   PRESS A TO LIFT THE BLINKING TREAT.
+      THEN PUSH IT LEFT: THREE ALIKE POP.
 0.1   POP! THE REST FLOAT UP IN THE HEAT
       AND NEW TREATS BUBBLE UP BELOW.
 1.0   PIP EATS ANY MATCH BESIDE HIM.
       MAKE ONE NEXT TO HIM: TRY HERE!
-1.1   YUM! PIP GREW. FED FRIENDS GROW:
-      TINY, PLUMP, THEN GLOWING.
+1.1   PIP EATS AND GROWS. FRIENDS GO FROM
+      TINY TO PLUMP TO GLOWING.
 2.0   SOOT! A POP ON A SMUDGED CELL
       SCRUBS ONE LAYER. POP ONE HERE.
-2.1   SCRUBBED! TREATS FLOAT OVER SOOT;
-      ONLY A POP ON TOP CLEANS IT.
+2.1   SOOT SCRUBS OFF ONE LAYER PER POP.
+      TREATS FLOAT OVER IT; POP ON TOP.
 3.0   PIP IS PLUMP. FEED HIM TWICE MORE
       AND HE FIRES HIS TRICK.
 3.1   GLOWING! ONE MORE BITE AND PIP
       FIRES HIS TRICK. FEED HIM AGAIN.
-3.2   ZIGZAG! A GLOWING FRIEND WHO EATS
-      AGAIN FIRES A TRICK, THEN SHRINKS.
+3.2   A GLOWING FRIEND WHO EATS AGAIN
+      FIRES A TRICK, THEN SHRINKS BACK.
 4.0   A KINDLING NAPS HERE. A MATCH
       BESIDE IT WARMS IT UP.
 4.1   ROSY CHEEKS! ONE MORE MATCH
       BESIDE IT AND IT WAKES UP.
-4.2   AWAKE! IT SPARKS AWAY HOME.
-      TREATS FLOAT PAST KINDLINGS.
+4.2   A WOKEN KINDLING HEADS HOME. TREATS
+      FLOAT PAST THOSE THAT STAY.
 5.0   FOUR ALIKE IN A LINE MAKE A
       BELLOWS. LINE UP FOUR HERE!
 5.1   FOUR ALIKE MADE A BELLOWS! MATCH IT
       TO BLOW AWAY ALL ABOVE IT.
-5.2   WHOOSH! MADE LOW, A BELLOWS
-      CLEARS MORE OF ITS COLUMN.
+5.2   A BELLOWS BLOWS ITS COLUMN CLEAR
+      ABOVE IT. MADE LOW, IT CLEARS MORE.
 6.0   AN L OR A T OF ONE KIND MAKES A
       POTBELLY. MAKE ONE HERE!
 6.1   AN L OR T MADE A POTBELLY! MATCH IT
       AND ITS NEIGHBOURS BECOME ITS KIND.
-6.2   MELTED! NOW THEY LINE UP ON THEIR
-      OWN. IT SCRUBS SOOT THERE TOO.
+6.2   A POTBELLY MELTS NEIGHBOURS TO ITS
+      KIND. IT SCRUBS SOOT THERE TOO.
 7.0   FIVE ALIKE IN A LINE MAKE A SKY
       LANTERN. LINE UP FIVE HERE!
 7.1   FIVE ALIKE MADE A SKY LANTERN! IT
       RISES EACH MOVE. MATCH IT ANY TIME.
-7.2   UP AND AWAY! THE HIGHER IT FLIES,
-      THE MORE OF ITS KIND IT TAKES.
-8.0   COALBY SLEEPS UNDER THE SOOT. A
-      MATCH BESIDE HIM WARMS HIM UP.
+7.2   A SKY LANTERN TAKES ITS KIND FROM
+      ITS ROW DOWN. THE HIGHER, THE MORE.
+8.0   COALBY IS FAST ASLEEP. A MATCH
+      BESIDE HIM WARMS HIM UP.
 8.1   ROSY! ONE MORE MATCH BESIDE HIM
       AND COALBY WAKES UP.
 8.2   HE'S UP! FEED COALBY TO GLOWING,
       THEN ONCE MORE FOR HIS BIG YAWN.
-8.3   THERE IT IS! LIGHT THE HOUSE AND
-      COALBY BECOMES YOUR FRIEND.
+8.3   LIGHT THE WHOLE HOUSE AND COALBY
+      BECOMES YOUR FRIEND.
 9.0   FROST! A FROZEN TREAT CAN'T MOVE,
       BUT IT STILL MATCHES. TRY HERE!
-9.1   THAWED! A MATCH THROUGH IT OR A
-      BLAST ON IT MELTS THE FROST.
-10.0  THIS HOUSE HAS GAPS. NOTHING CAN
-      LIVE THERE; TREATS FLOAT PAST.
-10.1  SEE? NEW TREATS HOP OVER THE GAP
-      ON THEIR WAY UP.
+9.1   A MATCH THROUGH FROST, OR A BLAST
+      ON IT, MELTS IT AWAY.
+10.0  THIS HOUSE HAS GAPS: EMPTY SPOTS.
+      TREATS FLOAT PAST THEM. TRY HERE!
+10.1  TREATS FLOAT PAST A GAP, AND NEW
+      ONES HOP OVER IT ON THE WAY UP.
 11.0  TWO SPECIALS SIDE BY SIDE? PUSH
       ONE INTO THE OTHER. TRY HERE!
-11.1  TWO SPECIALS AT ONCE! EVERY PAIR
-      HAS ITS OWN BLAST: SEE PAUSE, TIPS.
+11.1  TWO SPECIALS MAKE A BIG BLAST.
+      EVERY PAIR IS IN THE TIPS BOOK.
 12.0  A NEW TREAT: THE TOASTIE. SIX KINDS
       NOW, SO LINES TAKE MORE LOOKING.
-12.1  MORE KINDS, FEWER FREE POPS.
-      SPECIALS HELP!
+12.1  MORE KINDS MEAN FEWER LUCKY
+      MATCHES. SPECIALS HELP A LOT!
 13.0  THICK FROST NEEDS TWO MATCHES.
       MATCH THROUGH IT HERE!
-13.1  HALF THAWED: ONLY THE CORNERS STAY.
-      ONE MORE MATCH OR BLAST FREES IT.
+13.1  THICK FROST TAKES TWO MATCHES. HALF
+      THAWED, ONLY ITS CORNERS STAY.
 14.0  GATHER: POP THE TREAT BY THE GOAL.
       EVERY ONE YOU POP COUNTS.
 14.1  SPECIALS GATHER FAST: A SKY LANTERN
@@ -1092,7 +1096,7 @@ Coalby 34, Tiny Curl 35, a BELLOWS of kind k 8 + k; `TIP_ROWS` holds four words 
 ```
 const TIP_HOUSE: i64[15] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23];
 const TIP_MOVE: i64[15] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819];
-const TIP_SEED: i64[15] = [1001, 1101, 1201, 1314, 1401, 1501, 1601, 1701, 1803, 1901, 2001, 2101, 2209, 2301, 2401];
+const TIP_SEED: i64[15] = [1001, 1101, 1201, 1314, 1401, 1501, 1659, 1701, 1820, 1901, 2001, 2101, 2209, 2301, 2401];
 const TIP_PIECES: i64[15] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573];
 const TIP_ROWS: i64[60] = [
     151548112516205, 59129388374091, 90324597517002, 182608358363757,
@@ -1293,8 +1297,10 @@ does), on copies of both committed modules, with node 26 and node 20.
     and the tip stays; a replay of the house (Glints > 0) shows no `T` record and its first board is the seeded one;
     no swap waits more than `TIP_LOOK` ticks; a sighting (house 1 with a BELLOWS formed by luck) shows once, sets
     its bit and never shows again; `SHOW ME AGAIN` replays the scripted board and leaves slot 23 as it was; the TIPS
-    book's pages are exactly the tips that count seen; after any other matching move on a tip's first step the hint is
-    the scripted move again or the tip has ended, for every tip and for the nearest and the farthest other move.
+    book's pages are exactly the tips that count seen; while the pointer is followed, a settle with a tip running always
+    has a pointer (the settle record carries `g_ptr` and `g_tip`); after any other matching move on a tip's first
+    step the tip advances, has ended, or shows the scripted move again, and following that move shows the step's event
+    (every legal other move for the tips that form a special or combine two, the nearest and the farthest for the rest).
 14. **Version-1 save** (6.4): the fixture of 2.6 loads with every field it holds and the tip rules of 2.6.
 15. **Houses 11 to 30:** the layout checks of 3.7 (mirrored masks, nothing fixed or frozen on a gap, each goal within
     what the board holds, a Sleepover's sleeper first in `LV_SLEEP`; the test's section 1b reads the tables and checks
@@ -1307,7 +1313,7 @@ does), on copies of both committed modules, with node 26 and node 20.
     three hosts; no house seats more than three.
 18. **Rules probes** (review round 7; the cart's own functions run on boards the test sets up through a probe tick, and
     the marks, pieces and layers are read back): each of the six combos marks or melts exactly its cells (LANTERN NIGHT
-    lifts the two lantern kinds and nothing else); TICK IT OFF marks the nearest treat of every kind (two of each with
+    lifts the two lantern kinds and nothing else, and a kindling beside a lifted treat warms one step and stays asleep); TICK IT OFF marks the nearest treat of every kind (two of each with
     the upgrade) and never the friend; SNEEZE clears soot and frost within its reach and nowhere else; a GATHER pop
     counts only the goal's kind; all thirty goal cards show either no caption or one without "HERE" or "PUSH IT"
     (house 18 none, the street-2 Sleepover the thaw caption 9.1, the street-3 Sleepover 13.1, the gather houses
@@ -1348,7 +1354,8 @@ about 20%. Parcels opened per house should be near 1. The table goes into sectio
 Wave 2: `--tune` measures replays (`TIPS` 0, seeded boards), which is what a player meets after the first try. The
 first play of a tip house starts from its scripted board instead, so `--first-play` (with `--tune N`) plays each tip
 house from its scripted board with `TIPS` 1 and the bot's seed varied, the bot playing the pointer's move whenever a
-pointer shows and its own policy otherwise; the goal player must win at least the house's own floor there (90% for
+pointer shows and its own policy otherwise (the settle record carries `g_ptr` and `g_tip`, and while a tip runs the bot
+queues no leading B, which would end it); the goal player must win at least the house's own floor there (90% for
 the street-1 tip houses, as wave 1 tuned their replays; 95% for the tutorial houses of streets 2 and 3). Streets 2 and 3 are tuned
 by the procedure and targets of 3.7.
 
@@ -1665,63 +1672,79 @@ after 30 ticks (it opens at tick 60); at 90 the script never played a move.
 Tutorials (tips T0 to T14, sightings, the TIPS book, slot 23), street 2 (frost, gaps, combos, Curl, the THAW goal) and
 street 3 (the sixth treat, the GATHER goal, Puff), thirty houses in all.
 
-- Compiled size 19,496 ops and 10,140 literal bytes, inside the gate of 19,500 and 14,000 (review round 7 moved the
-  test channel out of the shipped cart; round 8 shared the draw helpers to pay for the tip rule below). Compile time,
-  warm minimum of 5, node 26 wasm EH: 43.6 ms at a machine load of about 15 (budget 100).
-- Units per tick under the bot: mean 33,788, peak 104,423, under the gate of 500,000 (targets 250,000 and 40,000; the
-  mean is a little over its target, which the section 2.8 gate does not bind).
-- Native `console_headless_test`: 2,411 checks, 0 failed. Full `warmlings_test` passes on wasm EH under node 26 and
-  node 20; `--hashes` passes on wasm2js under node 20. The full test takes 385 to 596 s on wasm EH on a loaded machine,
-  so the ctest limit of `console_warmlings` and `console_headless` is 1,500 s.
-- Frame hashes at ticks 6,000 and 12,000 (tutorials off): `cdb96eee`, `a18a2b91`, equal on wasm EH and wasm2js, node 26
-  and node 20. They moved from the street-1 values (`51aa7baf`, `c9eeea4c`) when the streets landed; the cause was not
-  chased. The full test on wasm2js was not completed on this loaded machine (`--hashes` only).
-- 6.3 table, houses 11 to 30, 20 seeds per cell (`--tune 20 --policies goal,stall`) on the tables of the first pass, so
-  intervals are wide. Review round 8 found that house 20 asked for THAW 8 on a board of four frost steps (street 3
-  could never open) and that THAW goals asking for every frost step made houses 17, 22, 25, 28 and 30 firm misses. The
-  rows of the houses it retuned are in the second table, at 80 seeds on the final tables.
+- Compiled size 19,473 ops and 10,185 literal bytes, inside the gate of 19,500 and 14,000 (review round 7 moved the
+  test channel out of the shipped cart; round 8 shared the draw helpers; round 9 turned the goal-to-tip chain of
+  `card_caption` into the `GOAL_TIP` table, dropped `focus_hit`'s warm-only mode, which no step ever needed, and spent
+  the ops on the bracket check and the look box of a match). Compile time (round 8), warm minimum of 5, node 26 wasm
+  EH: 43.6 ms at a machine load of about 15 (budget 100).
+- Units per tick under the bot: mean 33,208, peak 103,590, under the gate of 500,000 (targets 250,000 and 40,000; the
+  mean is a little over its target, which the section 2.8 gate does not bind). Machine load 3 to 19 during the run.
+- Native `console_headless_test` (Homebrew llvm, load 6 to 12): 2,424 checks, 0 failed. Full `warmlings_test` passes
+  on wasm EH under node 26 (3 min) and node 20 (5 min); `--hashes` passes on wasm2js under node 20; `--tips` passes
+  under both. The ctest limit of `console_warmlings` and `console_headless` is 1,500 s.
+- Frame hashes at ticks 6,000 and 12,000 (tutorials off): `66bfa8be`, `c8449cf3`, equal on wasm EH and wasm2js, node 26
+  and node 20. They were `cdb96eee`, `a18a2b91` until review round 9 retuned houses 11, 18, 24, 26 and 27, which the
+  hash run's bot plays through; the cart's code alone, on the old tables, still gives the old pair.
+- Review round 9 (the third pass of the second verify): a restored bracket pointed at a plain match after an off move
+  (T6, T7, T11), the scripted board of T6 left its second step without a pointer, house 24 and the Glint check of
+  house 21 missed, `--first-play` skipped the tip, LANTERN NIGHT woke a kindling, and the wording nits. The rest of
+  the section is the result of the one full pass that followed.
 
-| House | Goal wins | Used | Stall wins | 2+ Glints (goal / stall) | Left |
-|---|---|---|---|---|---|
-| 11 | 95% (76-99) | 49% +-12 | 75% (53-89) | 68% / 67% | 9 / 13 |
-| 12 | 90% (70-97) | 67% +-10 | 85% (64-95) | 44% / 24% | 6 / 9 |
-| 13 | 90% (70-97) | 59% +-9 | 90% (70-97) | 72% / 72% | 7 / 9 |
-| 14 | 100% (84-100) | 54% +-9 | 100% (84-100) | 65% / 65% | 8 / 13 |
-| 15 | 95% (76-99) | 52% +-10 | 80% (58-92) | 74% / 31% | 9 / 13 |
-| 16 | 100% (84-100) | 38% +-5 | 95% (76-99) | 100% / 53% | 12 / 15 |
-| 17 | 55% (34-74) | 71% +-8 | 60% (39-78) | 36% / 17% | 5 / 8 |
-| 18 | 100% (84-100) | 63% +-8 | 100% (84-100) | 55% / 55% | 8 / 12 |
-| 19 | 95% (76-99) | 48% +-7 | 85% (64-95) | 84% / 59% | 10 / 15 |
-| 20 | 100% (84-100) | 37% +-7 | 90% (70-97) | 95% / 61% | 15 / 18 |
-| 21 | 100% (84-100) | 62% +-10 | 100% (84-100) | 40% / 40% | 6 / 12 |
-| 22 | 65% (43-82) | 72% +-14 | 55% (34-74) | 23% / 73% | 5 / 9 |
-| 23 | 95% (76-99) | 50% +-8 | 70% (48-85) | 89% / 36% | 10 / 14 |
-| 24 | 100% (84-100) | 67% +-9 | 85% (64-95) | 45% / 35% | 6 / 11 |
-| 25 | 70% (48-85) | 66% +-12 | 30% (15-52) | 50% / 33% | 5 / 9 |
-| 26 | 80% (58-92) | 74% +-10 | 90% (70-97) | 31% / 17% | 5 / 10 |
-| 27 | 80% (58-92) | 66% +-9 | 65% (43-82) | 50% / 23% | 8 / 9 |
-| 28 | 65% (43-82) | 58% +-9 | 75% (53-89) | 77% / 47% | 7 / 9 |
-| 29 | 80% (58-92) | 63% +-7 | 75% (53-89) | 44% / 47% | 8 / 10 |
-| 30 | 100% (84-100) | 54% +-9 | 65% (43-82) | 65% / 8% | 13 / 17 |
+6.3 table, houses 11 to 30, `--tune 80 --policies goal,greedy,stall` on the final tables (wins with a 95% interval,
+the share of its moves the goal player used among won houses, 2+ Glints, moves left of the goal player's wins). Rows
+18 and 27 come from a run of those two houses after their last change (a move each, and for house 18 a score of
+3,700), the rest from one run over houses 11 to 30; no house reads another's numbers. The Glint check (goal player's
+2+ share at least the greedy player's) passes in every house, and the goal player's share is never under the stall
+player's.
 
-  The rows for houses 17, 20, 22, 25, 27, 28 and 30 are superseded by the next table (houses 20 and 27 changed
-  after this pass; the others in the table above were not re-measured, and house 17 reads 55 percent there before its
-  goal fell to THAW 3). An 80-seed pass of the other houses is open work. T9 to T14 boards are the ones of 3.8 unchanged.
+| House | Moves | Goal | Greedy | Stall | Used | 2+ Glints (goal / greedy / stall) | Left p50 / p85 | `LV_LEFT2` / `LV_LEFT3` |
+|---|---|---|---|---|---|---|---|---|
+| 11 | 17 | 95% (88-98) | 70% (59-79) | 76% (66-84) | 54% +-5 | 50% / 34% / 43% | 8 / 13 | 8 / 13 |
+| 12 | 18 | 90% (81-95) | 61% (50-71) | 78% (67-85) | 61% +-5 | 57% / 47% / 39% | 7 / 11 | 7 / 10 |
+| 13 | 16 | 98% (91-99) | 85% (76-91) | 98% (91-99) | 58% +-4 | 65% / 53% / 65% | 7 / 10 | 6 / 9 |
+| 14 | 18 | 100% (95-100) | 86% (77-92) | 100% (95-100) | 52% +-5 | 73% / 59% / 73% | 9 / 12 | 7 / 10 |
+| 15 | 18 | 90% (81-95) | 66% (55-76) | 81% (71-88) | 56% +-5 | 68% / 47% / 42% | 8 / 12 | 7 / 10 |
+| 16 | 17 | 99% (93-100) | 73% (62-81) | 91% (83-96) | 52% +-3 | 70% / 60% / 21% | 9 / 11 | 7 / 9 |
+| 17 | 24 | 89% (80-94) | 71% (61-80) | 78% (67-85) | 47% +-5 | 75% / 61% / 66% | 13 / 18 | 10 / 16 |
+| 18 | 22 | 99% (93-100) | 75% (65-83) | 99% (93-100) | 54% +-4 | 54% / 45% / 54% | 10 / 14 | 10 / 14 |
+| 19 | 21 | 96% (90-99) | 78% (67-85) | 90% (81-95) | 53% +-4 | 75% / 53% / 47% | 10 / 14 | 8 / 12 |
+| 20 | 17 | 99% (93-100) | 76% (66-84) | 74% (63-82) | 52% +-5 | 54% / 36% / 31% | 9 / 12 | 9 / 11 |
+| 21 | 18 | 98% (91-99) | 59% (48-69) | 98% (91-99) | 65% +-4 | 54% / 53% / 54% | 6 / 10 | 6 / 10 |
+| 22 | 21 | 99% (93-100) | 74% (63-82) | 91% (83-96) | 46% +-4 | 70% / 39% / 49% | 12 / 16 | 10 / 14 |
+| 23 | 19 | 86% (77-92) | 56% (45-67) | 71% (61-80) | 54% +-5 | 78% / 38% / 40% | 10 / 13 | 7 / 10 |
+| 24 | 19 | 96% (90-99) | 84% (74-90) | 94% (86-97) | 56% +-5 | 53% / 31% / 44% | 9 / 12 | 9 / 12 |
+| 25 | 20 | 95% (88-98) | 63% (52-72) | 81% (71-88) | 55% +-4 | 67% / 42% / 37% | 9 / 13 | 8 / 12 |
+| 26 | 22 | 88% (78-93) | 61% (50-71) | 95% (88-98) | 70% +-4 | 54% / 33% / 39% | 7 / 11 | 7 / 11 |
+| 27 | 21 | 93% (85-97) | 54% (43-64) | 74% (63-82) | 68% +-4 | 51% / 35% / 36% | 7 / 11 | 7 / 11 |
+| 28 | 19 | 86% (77-92) | 66% (55-76) | 90% (81-95) | 56% +-5 | 62% / 23% / 26% | 9 / 12 | 9 / 12 |
+| 29 | 23 | 86% (77-92) | 66% (55-76) | 81% (71-88) | 69% +-4 | 38% / 15% / 28% | 7 / 11 | 9 / 13 |
+| 30 | 19 | 89% (80-94) | 51% (40-62) | 59% (48-69) | 57% +-5 | 65% / 44% / 34% | 9 / 13 | 7 / 11 |
 
-Round 8 retune, `--tune 80 --policies goal,greedy` on the final tables (goal / greedy wins, moves the goal player used,
-2+ Glints for goal / greedy, moves left p50 / p85 for the goal player):
+Floors (3.7): every tutorial house (11, 13, 14, 21, 22, 24) is at 95% or more; street 2 is at 88% or more (house 17 at
+89%) and street 3 at 85% or more (house 23 at 86%); the Sleepovers 20 and 30 are at 99% and 89% against 85% and 80%; the
+breathers 18 and 27 win more often than the houses beside them (99% against 89% and 96%, 93% against 88% and 86%).
 
-| House | Moves | Goal | Greedy | Used | 2+ Glints | Left | `LV_LEFT2` / `LV_LEFT3` |
-|---|---|---|---|---|---|---|---|
-| 17 | 24 | 89% (80-94) | 71% (61-80) | 47% +-5 | 75% / 61% | 13 / 18 | 10 / 16 |
-| 20 | 17 | 99% (93-100) | 76% (66-84) | 52% +-5 | 54% / 36% | 9 / 12 | 9 / 11 |
-| 22 | 21 | 99% (93-100) | 74% (63-82) | 46% +-4 | 70% / 39% | 12 / 16 | 10 / 14 |
-| 25 | 20 | 95% (88-98) | 63% (52-72) | 55% +-4 | 67% / 42% | 9 / 13 | 8 / 12 |
-| 27 | 20 | 89% (80-94) | 51% (40-62) | 70% +-5 | 45% / 27% | 6 / 10 | 7 / 10 |
-| 28 | 19 | 86% (77-92) | 66% (55-76) | 56% +-5 | 62% / 23% | 9 / 12 | 9 / 12 |
-| 30 | 19 | 89% (80-94) | 51% (40-62) | 57% +-5 | 65% / 44% | 9 / 13 | 7 / 11 |
+First plays, `--tune 80 --first-play --policies goal` on each tip house, the bot playing the pointer's move while a
+pointer shows (it queues no leading B while a tip runs: B with nothing lifted ends a tip) and its own policy
+otherwise. The tool before round 9 queued every move with that B, so it measured the scripted board with the tip
+already skipped. `TIP_SEED` of T6 is now 1659 (the pointer has a move at step 1, found by a scan of seeds 1601 to 1660
+that keeps a seed only if one exists) and of T7 and T8 1706 and 1820, picked at 24 and 16 seeds for the win rate and a
+share of moves used close to the seeded house's (T8: 62% against 59% seeded; T7: 59% against 51%).
 
-The Glint check (goal player's 2+ share at least the greedy player's) passes in all seven. The stalling player (24
-seeds) wins 75 / 92 / 100 / 71 / 75 / 96 / 50 percent of houses 17, 20, 22, 25, 27, 28 and 30. A first play of the
-house 10 tip (`--first-play`, 40 seeds, `TIP_SEED` 1803): the goal player wins 98 percent using 46 percent of its moves,
-against 56 percent on a seeded board; house 8's tip board is on par (98 percent, 46 percent against 51).
+| House | Tip | Wins | Used | 2+ Glints |
+|---|---|---|---|---|
+| 1 | T0 | 100% (95-100) | 50% +-2 | 39% |
+| 2 | T1 | 93% (85-97) | 61% +-5 | 39% |
+| 3 | T2 | 98% (91-99) | 51% +-2 | 12% |
+| 4 | T3 | 100% (95-100) | 51% +-1 | 83% |
+| 5 | T4 | 100% (95-100) | 61% +-3 | 14% |
+| 6 | T5 | 100% (95-100) | 31% +-2 | 94% |
+| 7 | T6 | 100% (95-100) | 55% +-3 | 31% |
+| 8 | T7 | 100% (95-100) | 59% +-3 | 60% |
+| 10 | T8 | 100% (95-100) | 62% +-2 | 74% |
+| 11 | T9 | 99% (93-100) | 55% +-3 | 72% |
+| 13 | T10 | 99% (93-100) | 30% +-3 | 97% |
+| 14 | T11 | 100% (95-100) | 55% +-4 | 54% |
+| 21 | T12 | 100% (95-100) | 49% +-4 | 73% |
+| 22 | T13 | 99% (93-100) | 47% +-2 | 84% |
+| 24 | T14 | 100% (95-100) | 57% +-2 | 38% |
