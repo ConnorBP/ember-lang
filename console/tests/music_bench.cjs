@@ -39,6 +39,9 @@ const LIMITS = {
 };
 // CART2 2.12 rows for the games and the load times (ms), checked when LIMITS has an entry for the module.
 const GAME_ROWS = { wasm: { mean: 1.0, worst: null, load: 100 }, wasm2js: { mean: 4.0, worst: 100, load: 350 } };
+// a cart over LARGE_CART_OPS compiled ops gets the larger load rows (CART2 2.12)
+const LARGE_CART_OPS = 30000;
+const LARGE_LOAD = { wasm: 130, wasm2js: 450 };
 
 function readCart(rel) { return fs.readFileSync(path.join(repo, rel), 'utf8'); }
 function stdScript() {
@@ -160,6 +163,9 @@ async function bench(modulePath) {
   const homeOwn = ownMusic(home);   // from G2 the shipped cart is the with-music side and its bare copy is the baseline
   const sideName = homeOwn ? { base: 'bare (no music)', music: 'with its own music' } : { base: 'as shipped', music: 'with Hearth' };
   const sideDelta = homeOwn ? 'own music minus bare' : 'with Hearth minus as shipped';
+  fresh(); load(home, 1);
+  const homeOps = M._ec_stat(14);
+  const loadRow = homeOps > LARGE_CART_OPS ? LARGE_LOAD[kind] : row.load;
   for (const [what, src] of [['base', homeOwn ? bareOf(home) : home], ['music', homeOwn ? home : withMusic(home, hearth, false)]]) {
     let cold = Infinity, hot = Infinity;
     for (let i = 0; i < 5; i++) {
@@ -168,15 +174,15 @@ async function bench(modulePath) {
       ticks(homeScript(), 30);
       a = process.hrtime.bigint(); load(src, 0); hot = Math.min(hot, Number(process.hrtime.bigint() - a) / 1e6);
     }
-    say(label + ' case e HOMEFIRE ' + sideName[what] + ': FORCE_COLD ' + cold.toFixed(1) + ' ms, identical hot swap ' + hot.toFixed(1) + ' ms (limit ' + row.load + ' ms each)');
+    say(label + ' case e HOMEFIRE ' + sideName[what] + ': FORCE_COLD ' + cold.toFixed(1) + ' ms, identical hot swap ' + hot.toFixed(1) + ' ms (limit ' + loadRow + ' ms each, ' + homeOps + ' ops)');
     loads[what] = { cold, hot };
   }
   // The CART2 2.12 load rows gate the music side's loads, but only when the bare side's loads meet the row on this machine
   // and module (the row is a quiet-machine figure: wasm EH under node 20 is over 100 ms with no music at all).
   for (const what of ['cold', 'hot']) {
     const base = loads.base[what], musicLoad = loads.music[what];
-    if (base > row.load) say(label + ' case e ' + what + ': the ' + sideName.base + ' load (' + base.toFixed(1) + ' ms) is already over the ' + row.load + ' ms row on this machine; the row is information here, the delta is gated');
-    else if (musicLoad > row.load) { say('WARNING: case e ' + what + ' load ' + sideName.music + ' ' + musicLoad.toFixed(1) + ' ms is over the CART2 2.12 row of ' + row.load + ' ms'); bad++; }
+    if (base > loadRow) say(label + ' case e ' + what + ': the ' + sideName.base + ' load (' + base.toFixed(1) + ' ms) is already over the ' + loadRow + ' ms row on this machine; the row is information here, the delta is gated');
+    else if (musicLoad > loadRow) { say('WARNING: case e ' + what + ' load ' + sideName.music + ' ' + musicLoad.toFixed(1) + ' ms is over the CART2 2.12 row of ' + loadRow + ' ms'); bad++; }
   }
   say(label + ' case e delta (' + sideDelta + '): FORCE_COLD ' + (loads.music.cold - loads.base.cold).toFixed(1) + ' ms, hot swap ' + (loads.music.hot - loads.base.hot).toFixed(1) + ' ms');
   if (lim) {

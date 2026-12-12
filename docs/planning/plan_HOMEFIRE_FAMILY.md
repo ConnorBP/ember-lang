@@ -1,6 +1,6 @@
 # HOMEFIRE late game: neighbours, a partner and little embers
 
-Status: proposed, awaiting decisions, 2026-12-11. Nothing here is built. Section 13 lists the decisions, each with a recommended default. Wave F1 (section 11) can start once D1 and D3 are taken; D11 is needed before F2.
+Status: F1 is built and released (11.1, 2026-12-11); F2 to F4 are proposed. Section 13 lists the decisions, each with a recommended default. D11 was decided by the user on 2026-12-12: a larger game gets a larger limit (CART2 2.12: a cart over 30,000 ops may take 130 ms on wasm EH and 450 ms on wasm2js).
 
 **Baseline.**
 - Branch `p4/homefire` at ff5f880: wave 4 and its review fixes.
@@ -39,7 +39,7 @@ Status: proposed, awaiting decisions, 2026-12-11. Nothing here is built. Section
 - The whole design is about 9,000 code ops in four waves. The ops row (45,000) has 10,089 left, so about 1,100 would remain afterwards.
 - Compile time is the binding limit (section 10.2):
   - Wasm2js on node 20 has about 15 ms of headroom at the load measured here, which is about 2,000 ops. W4's quieter figure gives about 65 ms, which is about 9,000 ops.
-  - **The whole design therefore needs a gate decision (D11)** before F2.
+  - **The whole design therefore needed a gate decision (D11)** before F2. The user decided it on 2026-12-12: a cart over 30,000 ops may take 450 ms on wasm2js and 130 ms on wasm EH (CART2 2.12), so the whole design fits on node 20 with about 45 ms to spare at this load.
   - Wave F1 (at most 2,000 ops) is estimated at +14 to +16 ms there. That is about 349-351 ms at this measurement's load, on the 350 row, and near 300 ms on W4's quiet figure. A 1,500-op F1 would keep room even at this load.
 - Per tick, each extra ember costs about 1,000 units (home) to 1,750 units (a full 8x8 house).
 - Up to 3 extra embers can be on screen. On a full 8x8 house that puts wasm EH under node 20 at about 1.0 ms per tick, at load 10 (section 10.3).
@@ -701,14 +701,14 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 
 | Module, node | At this plan's load | On the quieter figures (W4, MK) | Row |
 |---|---|---|---|
-| wasm EH, node 26 | about 93-97 ms (load 17.7) | about 81-84 ms (W4 5.1: 66.8) | 100 |
-| wasm2js, node 26 | about 238 ms (load 15.2) | about 213 ms (W4 5.1: 180.4) | 350 |
-| wasm2js, node 20 | about 396-405 ms (load 8.9) | about 346-355 ms (W4 5.1: about 285) | 350 |
+| wasm EH, node 26 | about 93-97 ms (load 17.7) | about 81-84 ms (W4 5.1: 66.8) | 130 (was 100) |
+| wasm2js, node 26 | about 238 ms (load 15.2) | about 213 ms (W4 5.1: 180.4) | 450 (was 350) |
+| wasm2js, node 20 | about 396-405 ms (load 8.9) | about 346-355 ms (W4 5.1: about 285) | 450 (was 350) |
 
 **What that means for each wave.**
 - **F1** is estimated at 349-351 ms at this measurement's load, which is on the 350 row, and near 300 ms on W4's quiet figure. A 1,500-op F1 would be about 345 ms at this load.
 - Each wave's estimate on wasm EH under node 20 is under the 20 ms change gate. F3 is the largest, at about 15 ms.
-- **F2 onwards** need D11 decided, or room made with 10.4.
+- **F2 onwards** needed D11 decided, or room made with 10.4. D11 is decided (2026-12-12): the larger-cart rows of CART2 2.12 apply.
 
 ### 10.3 Per tick
 
@@ -734,7 +734,8 @@ Each word holds 31 bits, the same as every other word of the block. In total, 11
 
 | Option | Room it makes | What it takes | Recommendation |
 |---|---|---|---|
-| a. Gate wasm2js on node 26; record node 20 as information, as wasm EH under node 20 is today | the whole design lands near 238 ms against 350 | a gate change only; the user decides (D11) | **recommended** |
+| a. Gate wasm2js on node 26; record node 20 as information, as wasm EH under node 20 is today | the whole design lands near 238 ms against 350 | a gate change only; the user decides (D11) | recommended, not taken |
+| g. Larger rows for larger carts: over 30,000 ops, 450 ms on wasm2js and 130 ms on wasm EH, still gated on node 20 | the whole design lands near 396-405 ms under load against 450 | a gate change only | **taken: the user's choice for D11 (2026-12-12)** |
 | b. A compiler or runtime speed-up | each 10% on wasm2js under node 20 is about 28-33 ms, or 4,000-5,000 ops | core work under RC, with its own plan and gates | later; it helps every cart |
 | c. A diet of the cart | unmeasured. The text tables total 1,720 ops, about 12.8 ops per toast case; merging toasts and sharing helpers might recover about 1,000 ops | cart work, with re-pins wherever text or frames change | only if a and b are refused |
 | d. A lazy-loaded family part | none for players with a family, who compile all of it anyway | a cart is one source and imports are refused; it needs page and core work | not recommended |
@@ -818,7 +819,7 @@ Each wave's look is rendered and picked before it is committed.
 
 **Size.** About 1,500 ops.
 
-**Needs:** D9 and D13, and D11 (10.2).
+**Needs:** D9 and D13 (defaults), and D11 (decided 2026-12-12: the larger-cart rows, 10.4 g).
 
 ### 11.3 F3, the partner moves in, and the moment
 
@@ -936,7 +937,7 @@ Each wave's look is rendered and picked before it is committed.
 | D8 | What grown embers do | stay home and help; move next door and visit (reads as a departure, CART2 1.3); stay little forever | **stay home and help** |
 | D9 | Who can be courted | any of the three, with no gender or pronouns in text; one fixed sweetheart | **any of the three** |
 | D10 | When a spark comes | only after WISH A SPARK; after any FLICKER once the rule holds | **only after a wish** |
-| D11 | The compile-time gate that binds (wasm2js under node 20) | a. gate wasm2js on node 26 and record node 20, as for wasm EH under node 20 today; b. keep the 350 ms row and stop the family at about F2, or fund a compiler speed-up first; c. keep the row and diet the cart | **a**, decided before F2. F1 is estimated near 300 ms quiet, and on the row at this plan's load |
+| D11 | The compile-time gate that binds (wasm2js under node 20) | a. gate wasm2js on node 26 and record node 20, as for wasm EH under node 20 today; b. keep the 350 ms row and stop the family at about F2, or fund a compiler speed-up first; c. keep the row and diet the cart | **Decided by the user on 2026-12-12: "Just increase the limit for larger games"** (10.4 g: a cart over 30,000 ops gets 450 ms on wasm2js and 130 ms on wasm EH, gated on node 20 as before) |
 | D12 | What moving in needs | a 7x7 house (level 4) and a free bed; any house with a free bed | **7x7 and a free bed** |
 | D13 | Warmth and bond decay | none; slow decay after 7 days without a visit, never below the stage floor | **none** |
 
@@ -947,7 +948,7 @@ Each wave's look is rendered and picked before it is committed.
 | # | Risk | Mitigation or contingency |
 |---|---|---|
 | R1 | A wave 4 build (an old tab or a draft based on it) saves a family home and erases the family | Pinned in s42. D1's mirror is the only fix, and it breaks the remix promise. The W4 note on drafts applies: a tab with a saved HOMEFIRE draft runs that draft |
-| R2 | Compile time: the whole design lands near 346-355 ms quiet on wasm2js under node 20, against 350 | D11 before F2; F1 is estimated near 300 ms quiet, but on the row at load 8.9, so it targets 1,500-1,800 ops; 10.4 b and c |
+| R2 | Compile time: the whole design lands near 346-355 ms quiet on wasm2js under node 20, against 350 | D11 decided (10.4 g: 450 ms for a cart over 30,000 ops); F1 targeted 1,500-1,800 ops; 10.4 b and c stay open |
 | R3 | Per tick: a full 8x8 with 3 extra embers is about 1.0 ms on wasm EH under node 20 at load 10 | The mitigations of 10.3, in order, with each wave measured quietly |
 | R4 | About 1,100 ops left after F4 | 10.4; the ops row is not the binding limit (f) |
 | R5 | The door row re-pins a frame or an UP wrap in an existing section | Unmeasured here; the F1 commit lists every re-pin and its cause |
