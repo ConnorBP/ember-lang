@@ -2125,17 +2125,33 @@ every function the statement joins the end of the `@on_tick` body. A function th
 function, a one-line `@entry`, a one-line `@on_tick` that ends in `return`) keeps the statement in itself, never in another
 function: it goes on a line of its own after the caret's statement, or above the first `return`, `break` or `continue` up to
 it, and a caret in a block inside such a function is refused ("put the caret on a line of its own inside the function").
-What Insert guarantees: it is compile-checked, with one limit. The compiler stops at the first lex or parse error, so a cart
-that has one shows the same errors with the text in it; Insert then goes ahead on the placement rules alone and the message
-says the cart does not compile now, so the placement was not checked (a mistake that only a later compile stage would catch,
-a statement after a `return` among them, is not seen then, unless a placement rule excludes it). Before anything moves, the cart with the text at its planned
+What Insert guarantees: its place is checked by a guard, then its text is compile-checked. The guard reads the cart
+the way `src/lexer.cpp` does in one scan (continued and f-strings, raw strings only where a token starts, comments that never close,
+no char literals; one scan of HOMEFIRE is 1.3 to 2 ms in node, and the Docs warm it twice 1.5 s after they build, so the first
+Insert on a phone is not the slow one) and requires that the text lands in live code, at a statement boundary of the
+caret's own named function (the `@on_tick` fallbacks stay: a caret outside every function, or in data braces only, goes to the tick; a
+caret on a function's header goes to the top of its body; a caret right after a function's `}` on its line goes into that
+function), or for a declaration between two top-level items. A plan that fails is re-placed in the caret's innermost statement block, then
+in its function, and refused with advice that is true for the caret when that fails too; an exception in the guard refuses the Insert, so
+nothing unchecked goes through. This holds in a cart that stops at a lex or parse error as well. The compile check covers types, names and
+scopes; in a cart that already stops at a lex or parse error it can miss a new error (the parser recovers at the top level only, so some
+new parse errors are still caught), and Insert then goes ahead with the message `not compiled: the cart has a syntax error`. The note stays in
+the status line until the text is edited, Undo included, so that it outlives the compile result on a phone. The guard's limits: it does not
+choose the nicest line (inside the right function the place comes from the text rules, or from the end of the statement that holds the
+caret; an Allman `try` caret goes after the whole try and catch), it does not re-place a declaration (it refuses, with "move the caret to an
+empty line between two declarations" or "outside every function"), it does not type-check, and its structure is the scan's braces: in a
+cart with unbalanced braces it is right for the structure the compiler will see once the brace being typed is closed at the end. Its cost
+is one scan of the cart per Insert, node 1.3 to 2 ms on HOMEFIRE and, in a headless shell at 6x CPU throttle, 2 to 16 ms from the third
+scan in a page on (the first two take 14 to 26 ms, hence the warm-up); `planInsert` itself is memoized per cart text and takes about 0.3 ms
+on HOMEFIRE. Before anything moves, the cart with the text at its planned
 place (a native's parameters filled with simple values of their types) is compiled in a second instance of the module, so
 the running game is never replaced; if that adds an error the cart did not already have, nothing is inserted and the message
-says it does not fit at the caret and where it would (a statement inside a function body, a declaration at the top level);
-when the same text fails the same way at the end of the cart the caret is not the reason, and the message says the text does
-not compile in this cart. If the second instance cannot be made the placement rules above decide alone. The check is a
-compile of the whole cart on the main thread: one compile (a second one only when the text adds errors, to tell the cart's
-own from the text's; a third when the refusal is tested at the end of the cart), a stall in the page of about 110 to 160 ms for
+says it does not fit at the caret; the same text is then compiled in a function of its own at the end of the cart (a declaration at
+its end) under a name no file uses, and when that works the message says so ("It does compile in a function of its own"), and when it
+fails too the caret is not the reason and the message says the text does not compile in this cart (a probe function returns nothing,
+so an example that returns a value fails there as in a void caret function; no curated example does). If the second instance cannot be
+made the placement rules above decide alone. The check is a compile of the whole cart on the main thread: one compile (a second one for
+any cart that already has errors, to tell the cart's own from the text's; one more when a refusal is tested in the probe function), a stall in the page of about 110 to 160 ms for
 HOMEFIRE with the wasm module and 0.35 to 0.7 s with wasm2js (measured by `docs_check`), and the second instance holds another 32 MB. A worker is possible (the find
 panel makes one from a Blob) but not cheap: it would import `cart_bundle.js`, `cart_files.js` and the module by absolute
 URL, which can fail on `file:` pages and under a strict CSP, so the main-thread path would have to stay as the fallback, with a
@@ -2148,8 +2164,8 @@ in the Docs, as a message with Undo and Show in code; Undo takes back the insert
 and the message closes at the next edit and shows the error count of the next compile. A refusal says where the caret has to be
 and offers Go to code, and on a phone it leaves the sheet open (a successful Insert closes it onto the code, shows no message,
 and reopening the sheet puts each tab back where it was scrolled). When the editor is out of sight the keys stay in the Docs,
-also after Insert from a card. An example is offered only when it compiles in a console cart (13 of the 44 that would otherwise have Insert show sized
-integers, `string`, `@obf_keyed`, `f32` fields, or a declaration with a statement after it, which has no place in a
+also after Insert from a card. An example is offered only when it compiles in a console cart (13 of the 45 that would otherwise have Insert show sized
+integers, `string`, `@obf_keyed`, or a declaration with a statement after it, which has no place in a
 cart; `docs_examples_test` compiles each example in a fixture cart, where Insert would put it, and fails with the fitting list
 kept in `ide_docs_ui.js`, so nothing is compiled to decide it at run time), every call in it is a native or defined in it, it is not a grammar
 schematic (`...`, `param`, `rettype`), its comments do not say it fails (`compile error`, `trap`) and it does not assign to a name
@@ -2160,7 +2176,8 @@ remembered. On a phone the tab row sticks to the top of the sheet, the rail is a
 list), the Reference chip and the Guide outline row follow the scroll, the search field is 16 px, targets are 44 px and the card sits above the bottom bar.
 
 The pure parts (model, search, cards, outline) are `EP.DocsUI.pure` and tested by `console/tests/docs_ui_test.cjs` (and
-`docs_examples_test.cjs` for the examples);
+`docs_examples_test.cjs` for the examples, and `docs_insert_fuzz_test.cjs` for Insert: every caret of every shipped cart and of the
+fixtures in `console/tests/fixtures/docs_insert/` is placed, judged by a separate model of the cart, and the fixtures' placements are compiled with a marker call);
 `tools/page_check/docs_check.mjs` drives the real panel on both modules, at 1280x900 and 390x844. The look is one
 block of `ide_docs.css` scoped by `data-look`, so another look can replace it. That file is loaded with the panel's
 script the first time the panel opens, so the first page load carries none of the Docs styles. Document text still reaches the DOM only
