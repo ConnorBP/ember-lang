@@ -7293,7 +7293,9 @@ struct ConstInitPass {
     }
 
     // Replaces each Ident naming a folded const with a literal of the const's
-    // type. Sets `blocked` when it names a const that failed to fold.
+    // type. Sets `blocked` when it names a const that failed to fold. In the
+    // retry pass it also folds each constexpr call once its arguments are
+    // literals.
     void substitute(ExprPtr& slot, bool& changed, bool& blocked) {
         if (!slot) return;
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::substitute");
