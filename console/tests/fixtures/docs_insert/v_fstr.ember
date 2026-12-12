@@ -1,0 +1,17 @@
+// f-strings: escaped braces, nested strings with braces, a line break inside
+global a: i64 = 0;
+fn fs1() {
+    let s: string = f"{a} {{ fn x() {{
+} fn y() {
+{"}"} end";
+    a = 1;
+}
+fn fs2() {
+    let t: string = f"{a + 1} }} {"{ fn z() {"}";
+    a = 2;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    fs1(); fs2();
+}

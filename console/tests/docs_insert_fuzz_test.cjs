@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // docs_insert_fuzz_test.cjs <REPO> [ember_console.js]
 // Every caret of every shipped cart and every cart in fixtures/docs_insert goes through planInsert with a call and a declaration (and, in the
-// fixtures, a three-line block). docs_insert_judge.cjs says where each plan is wrong, and a lexical check says the inserted text is live code.
-// The fixtures that compile also get a marker call compiled at every distinct plan: the compiler must report the marker as unknown, which only
-// live code does. hard_parse.ember fails to compile on purpose, so it is judged only. One worker per shipped cart and one for the fixtures.
+// fixtures, a three-line block). docs_insert_judge.cjs says where each plan is wrong: the inserted text must be live code, at a statement
+// boundary, in the caret's own function (a lambda body is a function, a named function owns its header lines and takes the top of its body).
+// The fixtures whose baseline compiles without a lex or parse error also get a marker call compiled at every distinct plan: the compiler must
+// report the marker as unknown, which only live code does. A fixture named *_chars.ember is judged reading 'x' as a character literal.
+// One worker per shipped cart (HOMEFIRE in four) and one per fixture.
 // DOCS_FUZZ_ONLY=hello,fixtures narrows a development run to the carts whose path holds one of the words; the gate sets nothing. Prints `docs_insert_fuzz_test: PASS`. ASCII only.
 'use strict';
 const fs = require('fs');
@@ -11,8 +13,8 @@ const path = require('path');
 const vm = require('vm');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
-// What Insert refused on each shipped cart in round 6, at every caret; HOMEFIRE's is also pinned at stride 3 (at % 3 === 0), where round 6 was
-// measured. The guard adds no refusal, and every refusal is one of these two messages.
+// What Insert refused on each shipped cart before the guard knew lambdas and header lines, at every caret; HOMEFIRE's is also pinned at stride 3
+// (at % 3 === 0). The guard adds no refusal on a shipped cart, and every refusal is one of these two messages.
 const SHIPPED_REFUSALS = {
   'hello.ember': { call: 0, decl: 887 },
   'last_ember.ember': { call: 0, decl: 23085 },
@@ -29,20 +31,11 @@ function loadPure(web) {
 
 async function judgeCart(repo, file, withBlock, moduleFile, range) {
   const web = path.join(repo, 'web', 'console'), P = loadPure(web), J = require('./docs_insert_judge.cjs');
-  const code = fs.readFileSync(file, 'utf8'), name = path.basename(file), model = J.model(code), maskedBefore = J.mask(code).masked;
+  const code = fs.readFileSync(file, 'utf8'), name = path.basename(file), model = J.model(code, /_chars\.ember$/.test(name) ? { chars: true } : undefined);
   const snippets = [{ id: 'call', text: 'cls(c)', what: 'cls' }, { id: 'declaration', text: 'fn zz_probe() {\n}', what: 'example', decl: true }];
   if (withBlock) snippets.push({ id: 'block', text: 'if (btn(0)) {\n    cls(1);\n}', what: 'example' });
-  const stats = {}, refusals = {}, wrong = [], liveCache = new Map();
+  const stats = {}, refusals = {}, wrong = [];
   snippets.forEach((s) => { stats[s.id] = { carets: 0, refused: 0, placed: 0, misplaced: 0, refused3: 0 }; });
-  function live(plan) {
-    const key = plan.from + '|' + plan.to + '|' + plan.text;
-    if (!liveCache.has(key)) {
-      const out = code.slice(0, plan.from) + plan.text + code.slice(plan.to), now = J.mask(out).masked, own = J.mask(plan.text).masked;
-      liveCache.set(key, now.slice(plan.from, plan.from + plan.text.length) !== own ? 'NOT LIVE: the inserted text is not live code'
-        : now.slice(plan.from + plan.text.length) !== maskedBefore.slice(plan.to) ? 'NOT LIVE: the code after the insert changed lexically' : null);
-    }
-    return liveCache.get(key);
-  }
   const plans = new Map();
   for (let at = range ? range[0] : 0; at <= (range ? range[1] : code.length); at++) {
     for (const s of snippets) {
@@ -54,7 +47,7 @@ async function judgeCart(repo, file, withBlock, moduleFile, range) {
         continue;
       }
       st.placed++;
-      const why = (s.decl ? J.judgeDeclaration(model, at, plan) : J.judgeStatement(model, at, plan)) || live(plan);
+      const why = (s.decl ? J.judgeDeclaration : J.judgeStatement)(model, at, plan);
       if (why && !/^AMBIG/.test(why)) { st.misplaced++; if (wrong.length < 12) wrong.push(name + ' ' + s.id + ' caret ' + at + ' line ' + (model.lineAt(at) + 1) + ': ' + why); }
     }
     if (moduleFile) {
@@ -63,16 +56,16 @@ async function judgeCart(repo, file, withBlock, moduleFile, range) {
     }
   }
   let dead = [];
-  if (moduleFile && name !== 'hard_parse.ember') {
-    const M = await require(moduleFile)(), enc = new TextEncoder(), KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal', 'import']);
-    const errorsOf = (src) => {
-      const bytes = enc.encode(src), at = M._ec_src_buffer(bytes.length);
-      M.HEAPU8.set(bytes, at); M._ec_load(bytes.length, 1);
-      return M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()).split('\n').filter(Boolean).map((r) => r.split('\t')).filter((a) => KINDS.has(a[0])).map((a) => a.slice(3).join(' '));
-    };
+  const M = moduleFile ? await require(moduleFile)() : null, enc = new TextEncoder(), KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal', 'import']);
+  const errorsOf = (src) => {
+    const bytes = enc.encode(src), at = M._ec_src_buffer(bytes.length);
+    M.HEAPU8.set(bytes, at); M._ec_load(bytes.length, 1);
+    return M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()).split('\n').filter(Boolean).map((r) => r.split('\t')).filter((a) => KINDS.has(a[0])).map((a) => ({ kind: a[0], message: a.slice(3).join(' ') }));
+  };
+  if (M && !errorsOf(code).some((e) => e.kind === 'lex' || e.kind === 'parse')) {
     plans.forEach((marked, key) => {
       const errors = errorsOf(code.slice(0, marked.from) + marked.text + code.slice(marked.to));
-      if (!errors.some((e) => /zz_live_marker/.test(e))) dead.push(name + ' plan ' + key.split('|').slice(0, 2).join('-') + ': the marker is not live code');
+      if (!errors.some((e) => /zz_live_marker/.test(e.message))) dead.push(name + ' plan ' + key.split('|').slice(0, 2).join('-') + ': the marker is not live code');
     });
     stats.liveness = { distinctPlans: plans.size, notLive: dead.length };
   }
@@ -99,7 +92,7 @@ if (!isMainThread) {
     const n = fs.readFileSync(c.file, 'utf8').length;
     for (let k = 0; k < HOMEFIRE_WORKERS; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / HOMEFIRE_WORKERS) + (k ? 1 : 0), Math.floor(n * (k + 1) / HOMEFIRE_WORKERS)] }]);
   });
-  const only = process.env.DOCS_FUZZ_ONLY, jobs = split.concat([fixtures]).filter((files) => !only || files.some((f) => only.split(',').some((n) => f.file.indexOf(n) >= 0)));
+  const only = process.env.DOCS_FUZZ_ONLY, jobs = split.concat(fixtures.map((f) => [f])).filter((files) => !only || files.some((f) => only.split(',').some((n) => f.file.indexOf(n) >= 0)));
   let failures = 0;
   const fail = (what) => { failures++; console.log('FAIL ' + what); };
   const t0 = Date.now();

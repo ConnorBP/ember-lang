@@ -1,0 +1,57 @@
+// struct literals and patterns in statements, defer, nested blocks, a stray-looking brace in a match arm
+struct P { x: i64; y: i64; }
+struct Q {
+    p: P;
+    n: i64;
+}
+global a: i64 = 0;
+global gp: P = P {
+    x: 1,
+    y: 2
+};
+
+fn lits() -> i64 {
+    let p: P = P { x: 1, y: 2 };
+    let q: Q = Q {
+        p: P {
+            x: 3,
+            y: 4
+        },
+        n: 5
+    };
+    defer cls(0);
+    a = p.x + q.p.y;
+    if (a > 0) {
+        let r: P = P
+        {
+            x: a,
+            y: a
+        };
+        a = r.x;
+    }
+    return a;
+}
+
+fn pats(p: P) -> i64 {
+    match (p.x) {
+        0 => {
+            a = 1;
+        },
+        _ => {
+            a = 2;
+        }
+    }
+    {
+        let inner: i64 = 1;
+        {
+            a = a + inner;
+        }
+    }
+    return a;
+}
+
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    a = lits() + pats(P { x: 1, y: 2 });
+}

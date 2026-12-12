@@ -1,0 +1,50 @@
+// braces, fn and quotes inside strings and comments
+global a: i64 = 0;
+
+fn str1() {
+    let map: u8[] = r"""
+} fn ghost() {
+  { a = 1; }
+""";
+    let s: u8[] = "{ fn x() { } }";
+    let t: u8[] = "a \" } { \" b";
+    let u: u8[] = "line one \
+} fn cont() {";
+    let m: u8[] = r"""
+    fn raw() {
+        a = 2;
+    }
+""";
+    a = 1; /* a note { } fn c() {
+    that goes on */
+    a = 2;
+    text("} fn y() { \"{\""); // trailing "quote { and /* opener
+    a = 3; // { fn d() {
+}
+
+fn str2() -> i64 {
+    let s: u8[] = "/* not a comment";
+    let t: u8[] = "// not a comment either }";
+    /* a block
+       } fn e() { */ a = 4;
+    let r: u8[] = r"""{"""; let q: u8[] = r"""}""";
+    a = 5; /*/ still a comment } */ a = 6;
+    return a;
+}
+
+fn str3() {
+    let lvl: u8[] = r"""
+########
+#  {   #
+#   }  #
+########
+""";
+    a = 7;
+}
+
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    str1(); str3();
+    a = str2();
+}

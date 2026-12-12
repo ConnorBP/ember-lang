@@ -1,0 +1,25 @@
+global a: i64 = 0;
+fn run(cb: fn(i64) -> i64) -> i64 { return cb(1); }
+fn f() {
+    let k: i64 = 2;
+    let g = fn[&k](v: i64) -> i64 {
+        k = v;
+        return v;
+    };
+    a = g(3);
+}
+fn h() {
+    a = run(fn(v: i64) -> i64 {
+        a = v;
+        return v + 1;
+    });
+}
+fn m() {
+    let g = fn(v: i64) -> i64 {
+        a = v;
+        return v;
+    };
+    a = g(2);
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { cls(0); }
