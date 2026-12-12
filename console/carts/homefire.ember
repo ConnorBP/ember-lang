@@ -248,10 +248,9 @@ const V_CHAT: i64 = 40;
 const V_SHARE: i64 = 41;
 const V_LAMP_SIT: i64 = 42;
 const V_INVITE: i64 = 43;
-// Literal numbers: a const whose value names another const compiles to 0.
-const SLEEPING_VERBS_MASK: i64 = 16777222;   // V_SLEEP, V_NAP, V_FNAP
-const BED_KINDS_MASK: i64 = 2113664;   // kinds 7, 14, 21
-const SHARE_FOOD_KINDS_MASK: i64 = 8450;   // kinds 1, 8, 13
+const SLEEPING_VERBS_MASK: i64 = (1 << V_SLEEP) | (1 << V_NAP) | (1 << V_FNAP);
+const BED_KINDS_MASK: i64 = (1 << 7) | (1 << 14) | (1 << 21);   // COT, QUILT BED, CANOPY BED
+const SHARE_FOOD_KINDS_MASK: i64 = (1 << 1) | (1 << 8) | (1 << 13);   // CRATE, STOVE, TABLE
 // menu_obj while GLIM's panel is open (a furniture index, or -1 for the door's menu).
 const MENU_GLIM: i64 = -2;
 // Per verb: minutes it runs (0 = until its need is full, at most ACT_MAX_MIN), bead cost paid at the start,
