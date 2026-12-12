@@ -463,6 +463,13 @@ async function once() {
       await a.key('Escape', 'Escape', 27);
     }
     await a.g.send('Emulation.setEmulatedMedia', { features: [] });
+    for (const [w, h] of [[1280, 900], [980, 700]]) {
+      await desk(a, w, h); await a.ev('window.scrollTo(0, 0)'); await sleep(100);
+      await openShare(a);
+      const scrolled = await a.ev('scrollY');
+      check(scrolled === 0, 'round43: at ' + w + ' x ' + h + ' with the page at the top, opening Share leaves the page where it was (scrolled ' + scrolled + ' px)');
+      await a.key('Escape', 'Escape', 27);
+    }
 
     await desk(a, 980, 800);
     await openShare(a);

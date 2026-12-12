@@ -191,14 +191,12 @@
       linkNow = null; renderLink(); revealMenu();
       makeLink(st, function (l) { if (mine === gen && !pop.hidden) { linkNow = l; renderLink(); revealMenu(); } });
     }
-    // below 980 px the menu opens under the toolbar: scroll it into the window, keeping Share visible
+    // the page scrolls only when the capped menu still runs past the window, and never so far that Share leaves it
     function revealMenu() {
-      if (!pop.closest('.ph-grp')) {
-        pop.style.maxHeight = '';
-        var below = pop.getBoundingClientRect().bottom - window.innerHeight + 12;
-        if (below > 0) window.scrollBy(0, Math.min(below, button.getBoundingClientRect().top - 8));
-      }
-      fitHeight(); markScrollable();
+      fitHeight();
+      var below = pop.getBoundingClientRect().bottom - window.innerHeight + 12;
+      if (below > 0 && !pop.closest('.ph-grp')) { window.scrollBy(0, Math.min(below, button.getBoundingClientRect().top - 8)); fitHeight(); }
+      markScrollable();
     }
     // the popover scrolls inside the window instead of running past its bottom edge
     function fitHeight() {
