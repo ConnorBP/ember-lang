@@ -2,6 +2,7 @@
 // usage: node cdp.mjs <scenario.json>   (scenario: { origin, port, steps: [...] }, see run.mjs)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const HS = process.env.HS;
@@ -24,9 +25,9 @@ export async function launch(dir, port, extra = []) {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let id = 0; const pend = new Map(); const events = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } else if (d.method) events.push(d); };
-  const ANSWER_MS = 90000;
+  const ANSWER_MS = +(process.env.CDP_ANSWER_MS || 300000);
   const send = (method, params = {}) => new Promise((r, j) => {
-    const i = ++id, timer = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer in ' + ANSWER_MS / 1000 + ' s')); }, ANSWER_MS);
+    const i = ++id, timer = setTimeout(() => { pend.delete(i); j(new Error(method + ' got no answer in ' + ANSWER_MS / 1000 + ' s (1-minute load ' + os.loadavg()[0].toFixed(1) + ')')); }, ANSWER_MS);
     pend.set(i, (d) => { clearTimeout(timer); r(d); });
     ws.send(JSON.stringify({ id: i, method, params }));
   });
