@@ -712,7 +712,9 @@
     const s = el.status;
     s.textContent = '';
     if (insertNote && editor.textarea.value !== insertNote.value) insertNote = null;
-    if (insertNote && parts.length) { parts = parts.slice(); parts.push(insertNote.text); }
+    const noted = !!insertNote && parts.length > 0;
+    s.classList.toggle('with-note', noted);
+    if (noted) { parts = parts.slice(); parts.push(insertNote.text); }
     if (usingJS && M && parts.length && !parts.some(function (q) { return typeof q === 'string' && q.indexOf('pure-JS') >= 0; })) {
       parts = parts.slice(); parts.push(' ' + MID + ' pure-JS console (slower)');
     }

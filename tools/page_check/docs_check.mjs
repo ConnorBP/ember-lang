@@ -755,6 +755,7 @@ async function phone(label) {
     check(await wait("!/inserted at line/.test(document.getElementById('statusText').textContent)", 15000), T('the compile status replaces the Inserted line'));
     const stNote = await stackNow();
     check(stNote[stNote.length - 1] === 'code' && noteRe.test((await text('#statusText')) || ''), T('on a phone the note is still in the status line after the compile status: ' + String(await text('#statusText')).slice(0, 120)));
+    check(await ev("(function () { const e = document.getElementById('statusText'), box = e.getBoundingClientRect(), n = document.createRange(), t = Array.prototype.filter.call(e.childNodes, function (c) { return c.nodeType === 3 && c.data.indexOf('not compiled') >= 0; })[0]; if (!t) return false; const at = t.data.indexOf('not compiled'); n.setStart(t, at); n.setEnd(t, t.data.length); const rs = Array.prototype.slice.call(n.getClientRects()); return rs.length > 0 && e.scrollWidth <= e.clientWidth + 1 && rs.every(function (r) { return r.left >= box.left - 1 && r.right <= box.right + 1 && r.right <= innerWidth && r.left >= 0; }); })()"), T('on a phone every word of the note lies inside the visible status line'));
     await shot('phone_insert_note');
     await ev("document.getElementById('btnUndo').click()");
     check(await wait(noteGone, 15000), T('Undo takes the note away at the next status'));

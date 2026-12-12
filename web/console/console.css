@@ -905,6 +905,7 @@ html.ph #editor { position: absolute; inset: 0; height: auto; }
 html.ph .work-col .ed { border-radius: 0; border-width: 0; }
 html.ph .work-col > .statusbar { flex: none; flex-wrap: nowrap; gap: 8px; margin: 0; padding: 6px 10px calc(6px + var(--ph-b, 0px)); border-top: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
 html.ph .work-col > .statusbar .status-text { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.ph .work-col > .statusbar .status-text.with-note { white-space: normal; overflow: visible; text-overflow: clip; }
 html.ph .work-col > .statusbar .perf { display: none; }
 html.ph[data-ph-kb] .work-col > .statusbar { padding-bottom: 6px; }   /* the home indicator is under the keyboard */
 html.ph[data-ph-kb]:has(.ide-find:focus-within, .ide-pick:focus-within) .work-col > .statusbar { display: none; }   /* Find and Go to take the rows the keyboard left */
