@@ -15,6 +15,8 @@
     SHOW_CLEAR: 40,               // px of clear band between SELECT's tap zone and the bar needed to show the bar
     MIN_SHELL_W: 300,             // a narrower shell gives up the bar for the floating button
     KEEP_SHELL_W: 280,            // a bar already shown stays down to this width: a toolbar sliding in and out near the edge does not flip the chrome
+    CHIP_H: 44,                   // the 'Shared: X . Save' chip of a shared preview
+    CHIP_BAND: 52,                // in bar chrome the chip sits in a band of this height above the bar, and the shell centres above it
     FAB_H: 48,
     FAB_MARGIN: 12,
     FAB_GAP: 8,
@@ -44,21 +46,22 @@
   // sw: the shell's width. padBottom: height kept free under the shell inside the console area (the floating button's band).
   // The bar is centred above when SELECT's tap zone clears it by the show band. Below that height the shell hugs the top and shrinks only as far as the band needs;
   // while it is still full size the spare height eases it down from the margin to where centring takes over (its top offset is continuous there).
-  function layout(w, h, ins, prev) {
+  function layout(w, h, ins, prev, reserve) {
     ins = ins || NO_INSETS;
+    reserve = reserve || 0;
     const availW = w - ins.l - ins.r, availH = h - ins.t - ins.b;
     if (w <= h) {
-      const areaH = availH - T.BAR_H, sw = fit(availW, areaH), shellH = sw * T.SHELL_RATIO;
+      const areaH = availH - T.BAR_H - reserve, sw = fit(availW, areaH), shellH = sw * T.SHELL_RATIO;
       const need = T.SHOW_CLEAR + T.SELECT_TAP_REACH, minW = prev === 'bar' ? T.KEEP_SHELL_W : T.MIN_SHELL_W;
       const gap = (areaH - shellH) / 2 + (1 - T.SELECT_BOTTOM) * shellH;
-      if (sw >= minW && gap >= need) return { chrome: 'bar', sw: sw, gap: gap, top: (areaH - shellH) / 2, barH: T.BAR_H, padBottom: 0, place: 'above' };
+      if (sw >= minW && gap >= need) return { chrome: 'bar', sw: sw, gap: gap, top: (areaH - shellH) / 2, barH: T.BAR_H, padBottom: reserve, place: 'above' };
       const swTop = Math.min(sw, (areaH - T.SHELL_MARGIN - need) / T.SELECT_BOTTOM / T.SHELL_RATIO);
       if (swTop >= minW) {
         const selectBottom = swTop * T.SHELL_RATIO * T.SELECT_BOTTOM;
         const spare = areaH - T.SHELL_MARGIN - need - selectBottom, band = need - (1 - T.SELECT_BOTTOM) * swTop * T.SHELL_RATIO - T.SHELL_MARGIN;
         const eased = spare <= 0 ? 0 : spare >= band ? band : spare - T.EASE_TO_BAR * spare * (band - spare) / band;
         const top = T.SHELL_MARGIN + eased;
-        return { chrome: 'bar', sw: swTop, gap: areaH - top - selectBottom, top: top, barH: T.BAR_H, padBottom: 0, place: 'above-top' };
+        return { chrome: 'bar', sw: swTop, gap: areaH - top - selectBottom, top: top, barH: T.BAR_H, padBottom: reserve, place: 'above-top' };
       }
     }
     const swSide = Math.min(fit(availW, availH), ins.b > 0 ? fitClearOfIndicator(availH) : Infinity);
@@ -180,7 +183,7 @@
       root.setAttribute('data-ph-place', L.place);
     }
     function applyLayout(w, h, ins, key) {
-      const L = layout(w, h, ins, chrome);
+      const L = layout(w, h, ins, chrome, chipTitle ? T.CHIP_BAND : 0);
       if (L.chrome !== chrome && isMenu(topSheet())) {   // the menu's controls live in the chrome: they stay put until the menu closes
         pending = true; lastW = -1;                         // the width the keyboard hold compares against is no longer the layout's
         applySize(L, ins, h);                               // the console under the scrim takes the new size; a bar that no longer fits is hidden
@@ -210,7 +213,7 @@
       px('--ph-h', h);                                  // the page follows the viewport even while the layout waits for the keyboard
       const ins = insets(w, h);
       if (w === lastW && (stack.indexOf('code') >= 0 || typing())) { pending = true; applyInsets(ins); return; }   // the keyboard resizes the viewport: keep the layout until it is gone (a turn or a toolbar can still move the insets)
-      const key = [w, h, ins.t, ins.r, ins.b, ins.l].join(',');
+      const key = [w, h, ins.t, ins.r, ins.b, ins.l, chipTitle ? 1 : 0].join(',');
       if (key === layoutKey && !pending) return;
       applyLayout(w, h, ins, key);
     }
@@ -238,6 +241,8 @@
       ui.fabBadge = make('span', 'ph-badge', ui.fab);
       ui.fab.addEventListener('click', function () { open('code'); });
       ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
+      ui.chipTitle = make('span', 'ph-chip-t', ui.chip);
+      make('span', 'ph-chip-s', ui.chip).textContent = '\u00b7 Save';
       ui.chip.addEventListener('click', function () { if (opts.onPreviewChip) opts.onPreviewChip(); });
       showChip();
 
@@ -532,9 +537,13 @@
     function showChip() {
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
-      ui.chip.textContent = chipTitle ? 'Shared: ' + chipTitle + ' \u00b7 Save' : '';
+      ui.chipTitle.textContent = chipTitle ? 'Shared: ' + chipTitle : '';
     }
-    function setPreviewChip(title) { chipTitle = title || ''; showChip(); }
+    function setPreviewChip(title) {
+      const was = chipTitle;
+      chipTitle = title || ''; showChip();
+      if (active && !!was !== !!chipTitle) evaluate();
+    }
     function refreshTitle() { status(lastStatus.errors, lastStatus.label); }
 
     function fileName(path) {
