@@ -688,8 +688,8 @@
     for (i = 0; i < every.length; i++) {
       var sy = every[i];
       if (sy.name.indexOf('::') >= 0 || sy.name !== tn) continue;
-      if (existing && sy.path === sym.path && inRange(sy.off, existing.start, existing.end)) continue;
-      return fail("The name '" + tn + "' is already used by your code (line " + sy.line + '). Pick another tune name.');
+      if (existing && (sy.path !== sym.path || inRange(sy.off, existing.start, existing.end))) continue;
+      return fail("The name '" + tn + "' is already used by your code (" + (sy.path && sy.path !== sym.path ? 'in ' + sy.path + ', ' : '') + 'line ' + sy.line + '). Pick another tune name.');
     }
     var printed = print(tune);
     // case 1: update in place
