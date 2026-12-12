@@ -1,0 +1,14 @@
+// The cart every Docs example is compiled in (docs_examples_test.cjs): the globals the guide examples read, nothing else.
+global x: i64 = 76;
+global y: i64 = 62;
+global hue: i64 = 12;
+
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+
+@on_tick
+fn tick() {
+    cls(0);
+}

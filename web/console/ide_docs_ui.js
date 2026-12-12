@@ -111,6 +111,17 @@
     }
     return true;
   }
+  // Examples that show a feature the console's compiler does not have (sized integers, string, @obf_keyed, f32 fields): keyed by exampleKey of the
+  // text. docs_examples_test.cjs compiles every example in a fixture cart and fails, printing the list, when this one differs.
+  var NOT_IN_A_CART = [
+    '25fda4f2', '49058355', '573076c1', '61543e14', '646cc74f', '6b25670f', '6b80f4ed', '7c6abdd3', '7fafa8d9', '87338846',
+    '95227ea4', 'a06ec159', 'a12090c0', 'a2c058da', 'b1b78121', 'b39ce63e', 'b602f9e3', 'b77c15ba', 'c909c5f3', 'd2b97f5c'];
+  function exampleKey(text) {              // 32-bit FNV-1a of the trimmed text, in hex
+    var h = 0x811c9dc5, t = text.trim();
+    for (var i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193) >>> 0;
+    return ('0000000' + h.toString(16)).slice(-8);
+  }
+  function offersInsert(m, lex, text) { return insertable(m, lex, text) && NOT_IN_A_CART.indexOf(exampleKey(text)) < 0; }
   // the call a native inserts: its name and parameter names, no types, no semicolon
   function nativeTemplate(n) {
     var m = /\(([^)]*)\)/.exec(n.sig), names = !m ? [] : m[1].split(',').map(function (p) { return p.split(':')[0].trim(); }).filter(Boolean);
@@ -616,7 +627,7 @@
   function outline(ast) { return ast.filter(function (b) { return b.k === 'h' && b.level === 2; }); }
 
   var Pure = {
-    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
+    model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
     GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet
   };
@@ -690,7 +701,7 @@
       var row = el('div', 'dx-codeacts'), copyBtn = box.querySelector('.doc-copy');
       box.appendChild(row);
       if (copyBtn) row.appendChild(copyBtn);
-      if (info.inCart && o.insert && insertable(m, lex, info.text)) {
+      if (info.inCart && o.insert && offersInsert(m, lex, info.text)) {
         btn('doc-copy dx-act', 'Insert', row, function (e) { doInsert(info.text, 'example', e.currentTarget); }).setAttribute('aria-label', 'Insert this example at the caret in the editor');
       }
       Array.prototype.forEach.call(info.code.querySelectorAll('.nat, .kw, .decl, .type, .ann'), function (s) {
