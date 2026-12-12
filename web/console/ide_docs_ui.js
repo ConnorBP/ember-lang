@@ -358,7 +358,7 @@
   function isHexDigit(c) { return isDigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
   var PUNCT = '(){}[],;:?~.-+*/%=!<>&|^@';
   // scanCode(code) -> { kind: Uint8Array (0 for code), spans: [start, end, kind, ...], open, close, parent (one entry per '{' in code),
-  //   lexError: the first error, unclosed: the first comment or string that runs to the end }
+  //   lexError: the first error, unclosed: the first comment or string that runs to the end, unclosedBrace: the outermost '{' (index) that never closes, else -1 }
   function scanCode(code) {
     var n = code.length, kind = new Uint8Array(n), spans = [], open = [], close = [], parent = [], stack = [], lexError = null, unclosed = null, i = 0, j, e, c;
     function fail(at, what, toEnd) {
@@ -425,7 +425,7 @@
       else if (PUNCT.indexOf(code.charAt(i)) < 0) fail(i, 'character');
       i++;
     }
-    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed, headers: [] };
+    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed, unclosedBrace: stack.length ? stack[0] : -1, headers: [] };
   }
   function spanAt(sc, x) {                  // the span strictly around offset x: { start, end, kind }, else null
     var lo = 0, hi = sc.spans.length / 3 - 1, k = -1;
@@ -439,9 +439,19 @@
     return b;
   }
   function codeText(sc, a, b) { var s = ''; for (var i = a; i < b; i++) s += sc.kind[i] ? (sc.code.charAt(i) === '\n' ? '\n' : ' ') : sc.code.charAt(i); return s; }
-  var BLOCK_KINDS = [['fn', /\bfn\s+[A-Za-z_]\w*\s*\(/], ['lambda', /\bfn\s*\(/], ['ctl', /^(?:else\s+)?if\b|^else$|^while\b|^for\b|^do$|^try$|^catch\b/], ['arm', /=>$/],
+  var BLOCK_KINDS = [['fn', /\bfn\s+[A-Za-z_]\w*\s*\(/], ['lambda', /\bfn\s*(?:\[\]\s*)?\(\)(?:\s*->[^=;]*)?$/], ['ctl', /^(?:else\s+)?if\b|^else$|^while\b|^for\b|^do$|^try$|^catch\b/], ['arm', /=>$/],
     ['case', /^(?:case\b[\s\S]*|default\s*):$/], ['match', /\bmatch\b/], ['switch', /^switch\b/], ['decl', /^(?:@\w+(?:\([^)]*\))?\s+)*(?:priv\s+)?(?:struct|enum|namespace)\b/], ['block', /^$/]];
   var STATEMENT_BLOCKS = { fn: true, lambda: true, ctl: true, arm: true, case: true, block: true };
+  function withoutBracketContents(text) {   // the inside of every balanced () and [] dropped, so a call, a capture list or a condition cannot pose as the header
+    var out = [], opens = [];
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charAt(i);
+      if (c === '(' || c === '[') opens.push(out.length);
+      else if ((c === ')' || c === ']') && opens.length) out.length = opens.pop() + 1;
+      out.push(c);
+    }
+    return out.join('');
+  }
   function headerOf(sc, b) {                // { text, start, kind } of brace b: the code before it back to a ';', '{' or '}' outside brackets
     if (sc.headers[b]) return sc.headers[b];
     var j = sc.open[b] - 1, depth = 0, code = sc.code;
@@ -453,12 +463,20 @@
       else if (depth === 0 && (c === ';' || c === '{' || c === '}')) break;
     }
     var text = codeText(sc, j + 1, sc.open[b]).trim().replace(/^,\s*/, ''), kind = 'expr';
-    for (var k = 0; k < BLOCK_KINDS.length; k++) if (BLOCK_KINDS[k][1].test(text)) { kind = BLOCK_KINDS[k][0]; break; }
+    var shape = withoutBracketContents(text);
+    for (var k = 0; k < BLOCK_KINDS.length; k++) if (BLOCK_KINDS[k][1].test(shape)) { kind = BLOCK_KINDS[k][0]; break; }
     return (sc.headers[b] = { text: text, start: j + 1, kind: kind });
   }
-  function functionAround(sc, x) {          // the innermost named function (brace index) whose body holds x, else -1
-    for (var b = braceAround(sc, x); b >= 0; b = sc.parent[b]) if (headerOf(sc, b).kind === 'fn') return b;
+  function functionAround(sc, x) {          // the innermost function, named or a lambda, (brace index) whose body holds x, else -1
+    for (var b = braceAround(sc, x); b >= 0; b = sc.parent[b]) if (/^(?:fn|lambda)$/.test(headerOf(sc, b).kind)) return b;
     return -1;
+  }
+  function headerFunctionAt(sc, x) {        // the named function (brace index) whose header holds x: its annotations, fn line, parameters, return type and the comments before its '{', else -1
+    var lo = 0, hi = sc.open.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (sc.open[mid] < x) lo = mid + 1; else hi = mid; }
+    if (lo >= sc.open.length || headerOf(sc, lo).kind !== 'fn') return -1;
+    var head = codeAfter(sc, headerOf(sc, lo).start), lineStart = lineBounds(sc.code, head).start;
+    return x >= (/^[ \t]*$/.test(sc.code.slice(lineStart, head)) ? lineStart : head) ? lo : -1;
   }
   function codeBefore(sc, x) { for (var i = x - 1; i >= 0; i--) if (!sc.kind[i] && !/\s/.test(sc.code.charAt(i))) return i; return -1; }
   function codeAfter(sc, x) { for (var i = x; i < sc.code.length; i++) if (!sc.kind[i] && !/\s/.test(sc.code.charAt(i))) return i; return -1; }
@@ -487,11 +505,13 @@
     return out;
   }
   function lineOf(code, x) { return code.lastIndexOf('\n', x - 1); }
-  // where a statement from caret point `at` may go: { fn: the function whose body holds it, closed: the function whose body closes on its line before it,
-  // headed: the function whose header holds it, tick: the @on_tick function when no brace is open at it } (each a brace index or -1)
+  // where a statement from caret point `at` may go: { fn: the function, named or a lambda, whose body holds it, header: the named function whose header holds it,
+  // closed: the function whose body closes on its line before it, headed: the function whose header, or the blank and comment lines above it, hold it,
+  // tick: the @on_tick function when no brace is open at it } (each a brace index or -1)
   function caretPlaces(sc, at) {
-    var out = { fn: functionAround(sc, at), closed: -1, closedAll: [], headed: -1, tick: -1 }, line = lineOf(sc.code, at), b;
+    var out = { fn: functionAround(sc, at), header: -1, closed: -1, closedAll: [], headed: -1, tick: -1 }, line = lineOf(sc.code, at), b;
     if (out.fn >= 0) return out;
+    out.header = headerFunctionAt(sc, at);
     for (b = 0; b < sc.open.length; b++) {
       if (sc.close[b] < at && sc.close[b] > line && headerOf(sc, b).kind === 'fn') { out.closed = b; out.closedAll.push(b); }
       if (sc.parent[b] < 0 && out.tick < 0 && headerOf(sc, b).kind === 'fn' && /@on_tick\b/.test(headerOf(sc, b).text)) out.tick = b;
@@ -536,9 +556,11 @@
     if (prev && prev.jump) return 'after a return, break or continue';
     var places = caretPlaces(sc, at);
     if (places.fn >= 0) return places.fn === fq ? '' : 'another function';
-    if (fq === places.headed && fq !== places.tick) return statementsIn(sc, fq).some(function (st) { return st.end <= q; }) ? 'below the top of the function whose header holds the caret' : '';
+    if (places.header >= 0) return fq !== places.header ? 'another function' : topOfFunction(sc, fq, q) ? '' : 'below the top of the function whose header holds the caret';
+    if (fq === places.headed && fq !== places.tick) return topOfFunction(sc, fq, q) ? '' : 'below the top of the function whose header holds the caret';
     return places.closedAll.indexOf(fq) >= 0 || fq === places.tick ? '' : 'another function';
   }
+  function topOfFunction(sc, f, q) { return !statementsIn(sc, f).some(function (st) { return st.end <= q; }); }
   function braceKinds(code) { var sc = scanOf(code); return sc.open.map(function (o, b) { return headerOf(sc, b).kind; }); }
   function warmScan(code) { scanCode(code); scanOf(code); }
   var recentScans = [];
@@ -590,31 +612,36 @@
       isDecl = DECLARATION_START.test(text); body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
       unit = indentUnitOf(code, masked);
     }
+    function lineNumber(x) { return code.slice(0, x).split('\n').length; }
     function guarded() {
       var out, sc, at, places, why;
+      function refuse(sc, advice) { return { error: sc.lexError ? 'the cart has a syntax error (line ' + lineNumber(sc.lexError.at) + '): fix it, then Insert' : advice }; }
       try {
         prepare();
+        sc = scanOf(code);
+        if (sc.unclosedBrace >= 0 && !sc.unclosed) return { error: 'the cart has a syntax error: close the { on line ' + lineNumber(sc.open[sc.unclosedBrace]) + ', then Insert' };
         out = byRules();
-        sc = scanOf(code); var caretSpan = spanAt(sc, to); at = caretSpan ? caretSpan.end : to; places = caretPlaces(sc, at);
-        if (out.error && (isDecl || places.fn < 0 || !/inside a function to insert code/.test(out.error))) return out;
+        var caretSpan = spanAt(sc, to); at = caretSpan ? caretSpan.end : to; places = caretPlaces(sc, at);
+        if (out.error && (isDecl || (places.fn < 0 && places.header < 0) || !/inside a function to insert code/.test(out.error))) return out;
         why = out.error ? 'refused' : misplacement(sc, to, out, isDecl);
         if (!why) return out;
-        if (why === 'unclosed') return { error: 'line ' + code.slice(0, sc.unclosed.at).split('\n').length + ' opens a ' + sc.unclosed.what + ' that never closes: close it, then Insert' };
-        if (isDecl) return { error: braceAround(sc, at) >= 0 ? 'move the caret outside every function to insert a declaration' : 'move the caret to an empty line between two declarations' };
-        var f = places.fn >= 0 ? places.fn : /^below the top/.test(why) ? places.headed : places.closed >= 0 ? places.closed : places.headed >= 0 ? places.headed : places.tick;
-        if (f < 0) return { error: 'put the caret inside a function to insert code' };
+        if (why === 'unclosed') return { error: 'line ' + lineNumber(sc.unclosed.at) + ' opens a ' + sc.unclosed.what + ' that never closes: close it, then Insert' };
+        if (isDecl) return refuse(sc, braceAround(sc, at) >= 0 ? 'move the caret outside every function to insert a declaration' : 'move the caret to an empty line between two declarations');
+        var f = places.fn >= 0 ? places.fn : places.header >= 0 ? places.header : /^below the top/.test(why) ? places.headed : places.closed >= 0 ? places.closed : places.headed >= 0 ? places.headed : places.tick;
+        if (f < 0) return refuse(sc, 'put the caret inside a function to insert code');
         var lineStart = lineBounds(code, at).start, lead = codeAfter(sc, lineStart);
         if (places.fn >= 0 && lead > at && lead < lineBounds(code, at).end) at = lead;      // a caret in the indent counts from the code it stands before
         var blocks = [];
         if (places.fn >= 0) for (var k = braceAround(sc, at); k >= 0 && k !== f; k = sc.parent[k]) if (STATEMENT_BLOCKS[headerOf(sc, k).kind]) { blocks.push(k); break; }
         blocks.push(f);
         for (var i = 0; i < blocks.length; i++) {
-          var from = places.fn >= 0 ? at : f === places.headed ? -1 : Infinity;
+          var from = places.fn >= 0 ? at : f === places.headed || f === places.header ? -1 : Infinity;
           var again = placeAfter(sc, blocks[i], from), whyAgain = again ? misplacement(sc, to, again, false) : 'no statement';
           if (!whyAgain) return again;
         }
-        var name = /\bfn\s+([A-Za-z_]\w*)/.exec(headerOf(sc, f).text)[1], first = codeAfter(sc, headerOf(sc, f).start);
-        return { error: 'Insert found no safe place in ' + name + ' (line ' + code.slice(0, first).split('\n').length + '): put the caret on an empty line in its body' };
+        var named = headerOf(sc, f).kind === 'fn', first = codeAfter(sc, headerOf(sc, f).start);
+        var where = named ? /\bfn\s+([A-Za-z_]\w*)/.exec(headerOf(sc, f).text)[1] + ' (line ' + lineNumber(first) + ')' : 'the lambda on line ' + lineNumber(first);
+        return refuse(sc, 'Insert found no safe place in ' + where + ': ' + (lineOf(code, sc.open[f]) === lineOf(code, sc.close[f]) ? 'open its body onto lines, then Insert' : 'put the caret on an empty line in its body'));
       } catch (e) {
         return { error: 'Insert could not check where this goes (' + e.message + ')' };
       }
