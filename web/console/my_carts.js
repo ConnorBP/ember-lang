@@ -69,11 +69,13 @@
     }
     function registered() { var r = kv.get(regKey), p = r === null ? [] : parseRegistry(r); return p || []; }
 
-    // the id a new My cart gets: my_<slug>, then my_<slug>_2, _3 ... (a clash is with any id in taken, or with stored keys)
+    // the id a new My cart gets: my_<slug>, then my_<slug>_2, _3 ... (a clash is with any id in taken, with stored keys, or with the id the trash can put back)
     function freeId(title, taken) {
       var base = Share.slug(title), used = {}, id, n = 1, tail;
       taken.forEach(function (t) { used[t] = true; });
       storedIds().forEach(function (t) { used[t] = true; });
+      var kept = trashed();
+      if (kept) used[kept.id] = true;
       id = PREFIX + base;
       while (used[id]) { n++; tail = '_' + n; id = PREFIX + base.slice(0, 29 - tail.length + 0).replace(/_+$/, '') + tail; }
       return id;

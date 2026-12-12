@@ -293,6 +293,19 @@
       escapeAttr(cleanTitle(opts.title) + ' (Ember Pocket)') + '" allow="clipboard-write; fullscreen" loading="lazy"></iframe>';
   }
 
+  // the id a stock link (shippedLink) names, or '' for any other address
+  function shippedIdOf(address) {
+    var q = address.indexOf('?');
+    if (q < 0) return '';
+    var parts = address.slice(q + 1).split('#')[0].split('&'), id;
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].slice(0, 5) !== 'cart=') continue;
+      try { id = decodeURIComponent(parts[i].slice(5)); } catch (e) { return ''; }
+      return ID_RE.test(id) ? id : '';
+    }
+    return '';
+  }
+
   // what may stand before '#share=' in pasted text: an address (the query's groups cannot overlap, so matching stays linear) or nothing
   var LINK_HEAD_RE = /^(?:https?:\/\/[^\s#?]*)?(?:\?[^\s#]*)?$/;
 
@@ -316,7 +329,7 @@
       r = decodeHash(t.slice(at));
       return r.ok ? { kind: 'link', project: r.project } : { kind: 'none', reason: r.reason };
     }
-    if (/^https?:\/\/\S+$/i.test(t)) return { kind: 'none', reason: 'That is a web address, not an Ember Pocket link: a share link ends in #share= and a long run of letters.' };
+    if (/^https?:\/\/\S+$/i.test(t)) return { kind: 'none', shipped: shippedIdOf(t), reason: 'That is a web address, not an Ember Pocket link: a share link ends in #share= and a long run of letters.' };
     var s = Bundle.split(stripBom(text), ENTRY), names = Object.keys(s.files), total = 0, i;
     var lines = 0;
     for (i = 0; i < names.length; i++) { total += utf8(s.files[names[i]]).length; lines += lineCount(s.files[names[i]]); }

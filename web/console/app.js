@@ -2540,7 +2540,8 @@
   const REPLACE_NOTE = 'Replacing keeps its project in browser storage (the Log and the status line offer it back) and keeps a copy of its saves for Put back previous saves, because the new code can write to them at once.';
   function importProject(project, name, kind) {
     const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
-    const title = ownTitle(project.title || stem || 'Imported cart');
+    const untitled = !project.title && !stem;
+    const title = untitled ? freeTitle('Imported cart') : ownTitle(project.title || stem);
     const byId = kind !== 'link' && project.id ? carts.filter(function (c) { return c.user && c.id === project.id; })[0] : null;
     const byTitle = titleClash(title, '');
     const clash = byId || (byTitle && byTitle.user ? byTitle : null), from = kind === 'link' ? 'link' : 'import';
@@ -2559,7 +2560,12 @@
   }
   function importText(text, name) {
     const r = Share.readImport(text);
-    if (r.kind === 'none') { refuse('Cannot import this', r.reason); return; }
+    if (r.kind === 'none') {
+      const shipped = r.shipped ? cartById(r.shipped) : null;
+      if (shipped && !shipped.user && !shipped.preview) { openCart(shipped.id); say2('That is the link to ' + shipped.title + ': opened it.'); return; }
+      refuse('Cannot import this', r.reason);
+      return;
+    }
     if (r.unlikely) {
       shareUi.ask({ title: 'Import this text?', text: 'This does not look like ember code: it has no fn, struct or global. Import it anyway?', buttons: [{ label: 'Import anyway', value: 'import', kind: 'primary' }] })
         .then(function (res) { if (res.value === 'import') importProject(r.project, name, r.kind); });
@@ -2628,16 +2634,21 @@
           const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
           if (!again) return;
           if (!carts.some(function (x) { return x.id === again.id; })) carts.push({ id: again.id, title: again.title, orig: '', user: true });
+          const title = freeTitle(again.title, again.id);
+          if (title !== again.title && myCarts.rename(again.id, title)) {
+            carts.filter(function (x) { return x.id === again.id; })[0].title = title;
+            again.title = title;
+          }
           rebuildPicker(); refreshSavesUi();
-          say2('Put ' + again.title + ' back.');
+          say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another cart has the name).');
           if (logButton) { logButton.disabled = true; logButton.textContent = 'put back'; }
         };
         let logButton = null;
         if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
         lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
         setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
-        if (inApp()) shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or it stays deleted: only the last cart you delete is kept.',
-          buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
+        if (inApp()) shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or keep it deleted: Put back stays in the Log until you delete another cart.',
+          dismiss: 'Keep it deleted', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
       });
     },
     closePreview: function () { if (previewCart) pickCart(prefs.cart); },

@@ -192,7 +192,7 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden && !document.querySelector('.ep-modal')) close(true); });
 
     // ---- dialogs ----
-    // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], buttons: [{ label, value, kind }], notice }
+    // spec: { title, text, input: { label, value, multiline, max }, choices: [{ value, label }], buttons: [{ label, value, kind }], dismiss (the label of the last button, default Cancel), notice }
     // kind 'danger' buttons never take the first focus; a primary button waits for text in the field; notice: one OK button, no Cancel
     // resolves { value (the button), text (the field), choice } ; { value: 'cancel' } for Escape
     function ask(spec) {
@@ -230,7 +230,7 @@
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done('cancel'); }
           else if (e.key === 'Enter' && field && !spec.input.multiline && e.target === field) { e.preventDefault(); if (!blank()) done(spec.buttons[0].value); }
         }
-        var buttons = spec.notice ? [{ label: 'OK', value: 'ok', kind: 'primary' }] : spec.buttons.concat([{ label: 'Cancel', value: 'cancel' }]);
+        var buttons = spec.notice ? [{ label: 'OK', value: 'ok', kind: 'primary' }] : spec.buttons.concat([{ label: spec.dismiss || 'Cancel', value: 'cancel' }]);
         buttons.forEach(function (b) {
           var one = btn(b.label, b.kind === 'danger' ? 'tb-danger' : b.kind === 'primary' ? 'share-primary' : '', function () { done(b.value); });
           if (b.kind === 'primary') primaries.push(one);
