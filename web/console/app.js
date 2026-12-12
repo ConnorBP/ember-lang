@@ -1980,15 +1980,15 @@
       else fallback(done);
     } catch (e) { fallback(done); }
   }
-  el.copy.addEventListener('click', function () {
-    copyOut(el.copy, 'Copy', editor.getValue(), function (done) {
+  function copyCode(button, label) {
+    copyOut(button, label, editor.getValue(), function (done) {
       try { editor.selectAll(); if (document.execCommand('copy')) done(); } catch (e) { /* ignore */ }
     });
-  });
+  }
   // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
-  el.copyCart.addEventListener('click', function () {
+  function copyWholeCart(button, label) {
     const bundle = EP.CartFiles.bundleOf(currentProject());
-    copyOut(el.copyCart, 'Copy cart', bundle.text, function (done) {
+    copyOut(button, label, bundle.text, function (done) {
       const box = document.createElement('textarea');
       box.value = bundle.text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
       document.body.appendChild(box);
@@ -1996,7 +1996,9 @@
       box.remove();
     });
     if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
-  });
+  }
+  el.copy.addEventListener('click', function () { copyCode(el.copy, 'Copy'); });
+  el.copyCart.addEventListener('click', function () { copyWholeCart(el.copyCart, 'Copy cart'); });
   el.revert.addEventListener('click', function () {
     const c = carts.find(function (x) { return x.id === cartId; });
     const undo = document.documentElement.classList.contains('ph') ? "Undo in the editor's ... menu" : 'Undo (Ctrl+Z)';
@@ -2442,7 +2444,7 @@
   function shareState() {
     const c = cartById(cartId), p = screenProject();
     const stock = hasOriginal(c) && !multi() && textOf(session.entry) === c.orig;
-    return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', errors: errCount, slug: Share.slug(p.title),
+    return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', errors: errCount, slug: Share.slug(p.title), multi: multi(),
       project: function () { return screenProject(); } };
   }
   function say2(text, cls, more) { addLog(text, cls || 'ok'); setStatus([text].concat(more || [])); }
@@ -2591,6 +2593,8 @@
   }
 
   const actions = {
+    copyCode: function (b) { copyCode(b, 'Copy code'); },
+    copyCart: function (b) { copyWholeCart(b, 'Copy whole cart'); },
     downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
     downloadProject: function () {
       const p = screenProject(), c = cartById(cartId), problem = Share.nameProblem(p);

@@ -339,16 +339,24 @@ await sect('music_same_name', async () => {
 
 await sect('copy', async () => {
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
-  check(await ev("!document.getElementById('btnCopyCart').hidden"), 'copy: the Copy cart button shows for a cart of three files');
-  await clickSel('#btnCopyCart'); await wait('window.__copied !== null', 2000);
+  const copyBtns = () => ev("Array.prototype.map.call(document.querySelectorAll('#sharePop .share-copy button'), function (b) { return b.textContent; }).join('|')");
+  await clickSel('#btnShare'); await sleep(200);
+  check((await copyBtns()) === 'Copy code|Copy whole cart', 'copy: the Share menu opens with Copy code and Copy whole cart for a cart of three files (' + await copyBtns() + ')');
+  check(await ev("getComputedStyle(document.getElementById('btnCopy')).display === 'none' && getComputedStyle(document.getElementById('btnCopyCart')).display === 'none'"), 'copy: the toolbar itself has no Copy buttons on the desktop');
+  await clickText('#sharePop .share-copy button', 'Copy whole cart'); await wait('window.__copied !== null', 2000);
   const copied = await ev('window.__copied');
   const same = await ev(`(function () { const s = EP.App.session(), want = EP.CartFiles.bundleOf({ id: 'hello', entry: 'main.ember', files: s.texts }).text; return window.__copied === want; })()`);
   check(same && /^\/\/ --- begin import: util\.ember ---$/m.test(copied) && /^\/\/ --- begin import: art\.ember ---$/m.test(copied), 'copy: the clipboard holds the bundle with both begin markers');
   const back = await ev(`(function () { const r = EP.CartBundle.split(window.__copied, 'main.ember'); const s = EP.App.session(); return r.split && Object.keys(s.texts).every(function (p) { return r.files[p] === s.texts[p]; }); })()`);
   check(back, 'copy: pasted back, the markers split it into the same three files');
-  check((await ev("document.getElementById('btnCopyCart').textContent")) === 'Copied', 'copy: the button says Copied');
-  await clickSel('#btnCopy'); await wait('window.__copied !== null', 2000); await sleep(100);
-  check((await ev('window.__copied')) === (await text()), 'copy: Copy still copies only the file on screen');
+  check((await ev("document.querySelectorAll('#sharePop .share-copy button')[1].textContent")) === 'Copied', 'copy: the button says Copied');
+  await sleep(1400);
+  check((await copyBtns()) === 'Copy code|Copy whole cart', 'copy: and goes back to its label');
+  await ev('window.__copied = null');
+  await clickText('#sharePop .share-copy button', 'Copy code'); await wait('window.__copied !== null', 2000); await sleep(100);
+  check((await ev('window.__copied')) === (await text()), 'copy: Copy code still copies only the file on screen');
+  check((await ev("document.querySelectorAll('#sharePop .share-copy button')[0].textContent")) === 'Copied', 'copy: Copy code says Copied');
+  await clickSel('#btnShare'); await sleep(150);
   await openList();
   await shot('f3_files_open');
   await closeList();

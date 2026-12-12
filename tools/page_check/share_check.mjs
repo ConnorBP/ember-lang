@@ -117,6 +117,7 @@ async function runModule(tag, q) {
     await stage(a, 'hello', THREE); await go(a, U); await ready(a);
     check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-tab .ft-label'), function (l) { return l.textContent; })")).length === 3, tag + ' menu: a three-file cart is staged');
     const m = await openShare(a);
+    check(m.buttons.slice(0, 2).map((x) => x.t).join('|') === 'Copy code|Copy whole cart', tag + ' menu: Copy is the first section of the menu (' + m.buttons.slice(0, 3).map((x) => x.t).join('|') + ')');
     check(m.open && btnOf(m, 'Copy link') && !btnOf(m, 'Copy link').d, tag + ' menu: Copy link is ready ' + JSON.stringify(m.notes[0]));
     check(m.buttons.map((x) => x.t).join('|').indexOf('Download .ember|Download project') > 0 && !!btnOf(m, 'New cart') && !!btnOf(m, 'Import file') && !!btnOf(m, 'Paste a link or text'), tag + ' menu: downloads and the browser section are there');
     check(!btnOf(m, 'Rename') && !btnOf(m, 'Delete'), tag + ' menu: a shipped cart cannot be renamed or deleted');
@@ -457,19 +458,21 @@ async function once() {
     check(await a.ev("document.getElementById('sharePop').getBoundingClientRect().bottom <= innerHeight + 1"), 'review1: at 980 x 800 the Share menu ends inside the window');
     await a.shot('fix1_share_980x800');
     await a.key('Escape', 'Escape', 27);
-    // the Share button costs the toolbar a row in the bands plan 4.B.17 lists: 660 to 710, and either a band near 1100 to 1240 (below 950 high) or every width from 1240 up (950 high and above)
-    const dims = "(function () { const t = document.getElementById('toolbar').getBoundingClientRect(), e = document.getElementById('editorWrap').getBoundingClientRect(); return Math.round(t.height) + '/' + Math.round(e.top + scrollY); })()";
-    const inBand = (w, h) => (w >= 650 && w <= 720) || (h < 950 ? w >= 1050 && w <= 1250 : w >= 1220);
-    for (const h of [820, 900, 1080]) {
-      const moved = [], inBands = [];
-      for (let w = 600; w <= 1920; w += h === 900 ? 20 : 40) {
-        await desk(a, w, h); await a.ev("document.querySelector('.tb-share').style.display = ''"); await sleep(120);
-        const withShare = await a.ev(dims);
-        await a.ev("document.querySelector('.tb-share').style.display = 'none'"); await sleep(120);
-        if (withShare !== await a.ev(dims)) (inBand(w, h) ? inBands : moved).push(w);
+    // Share takes Copy's slot, so the toolbar wraps where it did before Share existed: rows/height measured on that build, as runs of widths
+    const BEFORE_SHARE = {
+      800: '600-650:3/152 660-970:2/100 980-1120:3/152 1130-1600:2/100',
+      1000: '600-650:3/152 660-970:2/100 980-1230:3/152 1240-1600:2/100'
+    };
+    const rowsAndHeight = "(function () { const tb = document.getElementById('toolbar'), tops = []; Array.from(tb.querySelectorAll('.tb-btn, .tb-field, .tb-check, input[type=range]')).forEach((k) => { if (k.closest('.pop')) return; const b = k.getBoundingClientRect(); if (b.width > 0 && b.height > 0 && !tops.some((t) => Math.abs(t - b.top) < 12)) tops.push(b.top); }); return tops.length + '/' + Math.round(tb.getBoundingClientRect().height); })()";
+    for (const h of [800, 1000]) {
+      const want = {}, moved = [];
+      for (const run of BEFORE_SHARE[h].split(' ')) { const [span, dims] = run.split(':'), [w0, w1] = span.split('-').map(Number); for (let w = w0; w <= w1; w += 10) want[w] = dims; }
+      for (let w = 600; w <= 1600; w += 10) {
+        await desk(a, w, h); await sleep(100);
+        const got = await a.ev(rowsAndHeight);
+        if (got !== want[w]) moved.push(w + ' ' + got + ' not ' + want[w]);
       }
-      await a.ev("document.querySelector('.tb-share').style.display = ''");
-      check(moved.length === 0, 'review1: at ' + h + ' high, outside the documented bands the toolbar and the editor sit where they do without Share (differs at: ' + moved.join(',') + '; inside the bands at: ' + inBands.length + ' widths)');
+      check(moved.length === 0, 'round4: at ' + h + ' high the toolbar has the rows and height it had before Share at every width from 600 to 1600 in steps of 10 (' + moved.slice(0, 5).join(', ') + ')');
     }
     await desk(a, 1280, 900);
 
@@ -652,6 +655,7 @@ async function once() {
     await a.ev("document.getElementById('sharePop').scrollIntoView({ block: 'start' })"); await sleep(300);
     await a.shot('final_share_phone_menu');
     check(await a.ev("(function () { const r = document.getElementById('sharePop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; })()"), 'phone: the Share menu fits the screen width');
+    check(await a.ev("getComputedStyle(document.querySelector('#sharePop .share-copy')).display === 'none' && document.getElementById('btnCopy').getBoundingClientRect().height > 30"), 'phone: the sheet keeps its own Copy button and the menu has no Copy section');
     await a.ev('EP.App.phone.closeAll()'); await a.wait('EP.App.phone.stack().length === 0', 3000);
     await fresh(b, BASE + LINK);
     await sleep(500); await b.shot('final_preview_phone');

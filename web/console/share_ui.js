@@ -168,7 +168,14 @@
         r2.appendChild(btn('Delete', 'tb-danger', function () { close(false); env.act.deleteCart(); }));
         mine.appendChild(r2);
       }
-      pop.appendChild(secLink); pop.appendChild(mine); pop.appendChild(secEmbed); pop.appendChild(files);
+      var copy = h('div', 'share-sec share-copy');
+      copy.appendChild(h('h3', '', 'Copy'));
+      var rc = h('div', 'share-row share-inline');
+      var cc = btn('Copy code', '', function () { env.act.copyCode(cc); });
+      rc.appendChild(cc);
+      if (st.multi) { var cw = btn('Copy whole cart', '', function () { env.act.copyCart(cw); }); rc.appendChild(cw); }
+      copy.appendChild(rc);
+      pop.appendChild(copy); pop.appendChild(secLink); pop.appendChild(mine); pop.appendChild(secEmbed); pop.appendChild(files);
       renderLink();
     }
     function open() {
