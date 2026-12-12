@@ -3387,7 +3387,7 @@ static void sec_wave3(const std::string& src) {
             bool ok = fx_ticks(m, 1, 100, "swap old", nullptr);
             const int rc = load(src, 0);
             hcheck(rc == 1, "swap: the wave 3 source over the wave 2 cart returns 1 PRESERVED (got " + std::to_string(rc) + ")");
-            hcheck(ec_stat(7) == 186 && ec_stat(8) == 64 && ec_stat(9) == 3, "swap: kept 186, added 64 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 9 of F2: fm_who, fm_pick, fm_heart_until, fm_wick_goal, fm_visitor_tile, fm_seat, fm_sweet, fm_famday, fm_dearday), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
+            hcheck(ec_stat(7) == 186 && ec_stat(8) == 65 && ec_stat(9) == 3, "swap: kept 186, added 65 (34, the music phase, the 4 dream rotation globals, dr_y, the 15 family globals and the 10 of F2: fm_who, fm_pick, fm_heart_until, fm_wick_goal, fm_visitor_tile, fm_seat, fm_sweet, fm_famday, fm_dearday, letter_stars_lack), reset 3 (the wall arrays grow to 12, menu_v to 5): got " + std::to_string(ec_stat(7)) + " " + std::to_string(ec_stat(8)) + " " + std::to_string(ec_stat(9)));
             hcheck(gi("g_rank") == 2 && gi("g_merit") == 3 && gi("dr_best") == 40 && gi("dr_last") == 3 && gi("g_ev") == 8,
                    "swap: the block comes back (rank 2, merit 3, best 40, last 3, g_ev 8): got " + num(gi("g_rank")) + " " + num(gi("g_merit")) + " " + num(gi("dr_best")) + " " + num(gi("dr_last")) + " " + num(gi("g_ev")));
             ok = ok && fx_ticks(m, 101, 900, "swap new", nullptr);
@@ -4097,11 +4097,6 @@ static bool verb_joined(Driver& d, int verb) {
 static bool verb_over(Driver& d) {
     for (int i = 0; i < 2000 && d.ok; ++i) { if (gi("fm_job") == 0 && gi("w_state") != 1) return true; d.idle(1); }
     return false;
-}
-// The row of the panel that holds verb v, or -1.
-static int panel_row_of(int v) {
-    for (int r = 0; r < gi("menu_n"); ++r) if (ga("menu_v", r) == v) return r;
-    return -1;
 }
 // The pause panel's LETTER row: START, START, DOWN, A. The frame hash of the open letter, 0 when the letter did not open.
 static uint32_t letter_frame(Driver& d) {

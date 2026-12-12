@@ -565,6 +565,8 @@ global fm_sweet: i64 = 0;
 global fm_visited: i64 = 0;
 global fm_famday: i64 = 0;
 global fm_dearday: i64 = 0;
+// What COUNT STARS TOGETHER lacks, worked out once when the letter opens (the house cannot change while it is open).
+global letter_stars_lack: i64 = 0;
 // Words 43..46 as loaded without this build's bits (0-22, 25-30 of word 43), written back so a later wave's data survives.
 global ext_raw: i64[4] = [0, 0, 0, 0];
 // The visit (not saved). vis_on: 1 while the visitor is here, 2 on the way out. fm_who: which neighbour. fm_pick: the
@@ -4700,7 +4702,7 @@ fn goal_lack(g: i64) -> i64 {
     case 12: return kind_placed(15) ? 0 : 9;
     case 13: return kind_placed(9) ? 0 : 10;
     case 14: return bed_placed() ? 0 : 11;
-    case 19: return stars_lack();
+    case 19: return letter_stars_lack;
     default: return 0;
   }
   return 0;
@@ -4762,6 +4764,7 @@ fn new_letter() {
 
 fn open_letter() {
   g_panel = 5;
+  letter_stars_lack = stars_lack();
   ts_n = 0;
   tut_done(5);
   snd_open();
