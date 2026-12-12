@@ -119,13 +119,22 @@ test('rename keeps the id; delete, trash and put back', () => {
   assert(f.mc.trashed() === null, 'the trash is empty');
   assert(!f.mc.putBack(a), 'nothing left to put back');
 });
-test('put back refuses when the id is taken now; another delete replaces the trash', () => {
+test('a new cart never takes the id the trash holds, so Put back still works', () => {
   const f = fresh();
   const a = addCart(f, 'Alpha');
   f.mc.remove(a);
   const again = addCart(f, 'Alpha');
-  eq(again, a, 'the id is free again');
+  eq(again, a + '_2', 'the id of the trashed cart is not reused');
+  assert(f.mc.putBack(a), 'put back works with a cart of the same name');
+  eq(f.mc.list().carts.map((c) => c.id), [again, a], 'both are listed');
+});
+test('put back refuses when the id is taken now; another delete replaces the trash', () => {
+  const f = fresh();
+  const a = addCart(f, 'Alpha');
+  f.mc.remove(a);
+  f.m.set(NS + 'draft:' + a, 'x');
   assert(!f.mc.putBack(a), 'taken');
+  f.m.delete(NS + 'draft:' + a);
   const b = addCart(f, 'Beta');
   f.mc.remove(b);
   eq(f.mc.trashed().id, b, 'only the last delete is kept');

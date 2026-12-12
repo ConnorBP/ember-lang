@@ -283,6 +283,16 @@ await sect('sprite', async () => {
   await key('Escape', 'Escape', 27); await sleep(200);
   if (await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) await key('Escape', 'Escape', 27);
   await sleep(200);
+  await placeCaret('global px', 0);
+  await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 3000); await sleep(250);
+  await clickText('.ide-spr-btn', 'New'); await sleep(250);
+  const spot = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
+  check(/then try again; your sprites are in art\.ember, fn load_sprites\.$/.test(spot), 'sprite: with no function under the caret the hint is one sentence naming art.ember (' + spot.slice(0, 220) + ')');
+  check(await ev("Array.prototype.some.call(document.querySelectorAll('.ide-spr-note button'), function (b) { return b.textContent === 'Open art.ember at load_sprites'; })"), 'sprite: and offers a link to open it');
+  await ev("Array.prototype.filter.call(document.querySelectorAll('.ide-spr-note button'), function (b) { return /^Open art/.test(b.textContent); })[0].click()"); await sleep(400);
+  check((await activeName()) === 'art.ember', 'sprite: the link shows art.ember (' + (await activeName()) + ')');
+  if (await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) await key('Escape', 'Escape', 27);
+  await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(200);
 });
 
 await sect('music', async () => {
@@ -303,6 +313,23 @@ await sect('music', async () => {
   check((await ev("document.querySelector('#musicBody .mk-result').textContent")).indexOf('Opened tune_dusk') === 0, 'music: and the tune is loaded in the tool');
   await ev("document.getElementById('musicPanel').open = false");
   await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(200);
+});
+
+await sect('music_same_name', async () => {
+  await ev("document.getElementById('musicPanel').open = false");
+  const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
+  await restage({ 'main.ember': MAIN + '\n' + tune, 'util.ember': UTIL, 'art.ember': ART, 'spare.ember': tune }, 'main.ember');
+  await ev("document.getElementById('musicPanel').open = true");
+  await wait('document.querySelector("#musicBody .mk-item")', 8000); await sleep(300);
+  const here = await evj(`(function () { const lis = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return !li.querySelector('.mk-item-file'); }); return lis.length; })()`);
+  check(here === 1, 'music: a tune of the open file and one of the same name in spare.ember are both listed (' + here + ' without a file name)');
+  await ev(`(function () { const lis = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return !li.querySelector('.mk-item-file'); }); lis[0].querySelector('.mk-open').click(); })()`); await sleep(300);
+  const label = await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return /code|Open /.test(b.textContent) && /Update|Insert|Open /.test(b.textContent); }).map(function (b) { return b.textContent; }).join('|')");
+  check(/Update in code/.test(label), 'music: with the tune in the open file the button reads Update in code (' + label + ')');
+  await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Update in code'; })[0].click()"); await sleep(400);
+  check((await activeName()) === 'main.ember', 'music: Update in code stays in main.ember and does not open the tune of spare.ember (' + (await activeName()) + ')');
+  check(/already up to date/.test(await ev("document.querySelector('#musicBody .mk-result').textContent")), 'music: and it updates this file (' + (await ev("document.querySelector('#musicBody .mk-result').textContent")).slice(0, 80) + ')');
+  await ev("document.getElementById('musicPanel').open = false");
 });
 
 await sect('copy', async () => {

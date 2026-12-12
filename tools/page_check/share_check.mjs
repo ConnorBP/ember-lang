@@ -5,7 +5,7 @@
 // opens the shared links), prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser.
 // Both modules run: the wasm EH one, then the wasm2js one (?js=1, because a #js hash would take the place of the share fragment);
 // ONLYEH=1 for the first only. Sections: menu, preview (read-only, storage untouched), save-as, conflicts, nocompress, toobig, cut,
-// hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, phone.
+// hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, round3, phone.
 if (typeof WebSocket === 'undefined') {   // node 20 has the WebSocket client behind a flag: run again with it
   const { spawnSync } = await import('node:child_process');
   const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
@@ -534,9 +534,10 @@ async function once() {
     for (const [w, h] of [[1280, 900], [980, 800]]) {
       await desk(a, w, h); await openShare(a);
       const m = await a.evj(`(function () { const pop = document.getElementById('sharePop'), pr = pop.getBoundingClientRect(), rn = Array.prototype.filter.call(pop.querySelectorAll('button'), function (b) { return b.textContent === 'Rename'; })[0].getBoundingClientRect();
+        const withFade = pop.scrollHeight, wasMore = pop.classList.contains('share-more'); pop.classList.remove('share-more'); const fadeHeight = withFade - pop.scrollHeight; if (wasMore) pop.classList.add('share-more');
         pop.scrollTop = pop.scrollHeight; const last = pop.lastElementChild.getBoundingClientRect(); const more = pop.classList.contains('share-more');
-        pop.scrollTop = 0; return { renameInside: rn.bottom <= pr.bottom + 1, lastInside: last.bottom <= pr.bottom + 1, scrolls: pop.scrollHeight > pop.clientHeight + 1, fadeAtTop: pop.classList.contains('share-more') || pop.scrollHeight <= pop.clientHeight + 1, more: more }; })()`);
-      check(m.renameInside && m.lastInside && m.fadeAtTop, 'review2: at ' + w + ' x ' + h + ' a My cart sees Rename and Delete without scrolling and the last row by scrolling ' + JSON.stringify(m));
+        pop.scrollTop = 0; return { renameInside: rn.bottom <= pr.bottom + 1, lastInside: last.bottom <= pr.bottom + 1, fadeHeight: fadeHeight, scrolls: pop.scrollHeight > pop.clientHeight + 1, fadeAtTop: pop.classList.contains('share-more') || pop.scrollHeight <= pop.clientHeight + 1, more: more }; })()`);
+      check(m.renameInside && m.lastInside && m.fadeAtTop && m.fadeHeight === 0, 'review2: at ' + w + ' x ' + h + ' a My cart sees Rename and Delete without scrolling and the last row by scrolling ' + JSON.stringify(m));
       if (h === 800) await a.shot('fix2_share_menu_mycart_980x800');
       await a.key('Escape', 'Escape', 27);
     }
@@ -549,6 +550,44 @@ async function once() {
     const longBar = await bar();
     check(longBar.w <= 14 * 16 + 40 && longBar.top === shortBar.top, 'review2: a 48 character title keeps the picker and the toolbar where they were ' + JSON.stringify([shortBar, longBar]));
     await a.shot('fix2_long_title_toolbar');
+  });
+
+  await sect('round3', async () => {
+    await a.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    const picker = () => a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })");
+    const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, name); await a.clickText('.ep-modal button', 'Create'); await sleep(700); };
+    const deleteCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700); };
+    const pasteText = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await fill(a, text); await a.clickText('.ep-modal button', 'Import'); await sleep(600); };
+    const status = () => a.ev("document.getElementById('statusText').textContent");
+    await fresh(a, BASE);
+    await makeCart('Trashy'); await deleteCart();
+    await makeCart('Other');
+    await openShare(a); await a.clickText('#sharePop button', 'Rename'); await sleep(200); await fill(a, 'Trashy'); await a.clickText('.ep-modal button', 'Rename'); await sleep(500);
+    await a.ev(a.byText('#logList button.link', 'Put back Trashy') + '.click()'); await sleep(700);
+    const titles = (await picker()).filter((o) => /^my_/.test(o)).map((o) => o.split('=')[1]);
+    check(titles.length === 2 && titles.indexOf('Trashy') >= 0 && titles.indexOf('Trashy 2') >= 0, 'round3: Put back under a name another cart took restores it as Trashy 2 ' + JSON.stringify(titles));
+    check(/back as Trashy 2/.test(await status()), 'round3: and the status line says so (' + (await status()) + ')');
+
+    await fresh(a, BASE);
+    await makeCart('Alpha'); await deleteCart();
+    await makeCart('Alpha');
+    check((await a.ev('EP.App.state.cartId')) === 'my_alpha_2', 'round3: a new cart named like the trashed one does not take its id (' + await a.ev('EP.App.state.cartId') + ')');
+    await a.ev(a.byText('#logList button.link', 'Put back Alpha') + '.click()'); await sleep(700);
+    const alphas = (await picker()).filter((o) => /^my_alpha/.test(o));
+    check(alphas.length === 2 && /^my_alpha=Alpha 2$/.test(alphas.join('|').split('|').filter((o) => o.indexOf('my_alpha=') === 0)[0] || ''), 'round3: and Put back then works ' + JSON.stringify(alphas));
+
+    await pasteText('https://ember.segfault.site/?cart=hello');
+    check(!(await dialog(a)) && (await a.ev('EP.App.state.cartId')) === 'hello', 'round3: pasting the stock link of a shipped cart opens that cart (' + await a.ev('EP.App.state.cartId') + ')');
+    await pasteText('http://example.com/?cart=nosuchcart');
+    const refusal = await dialog(a);
+    check(refusal && /web address/.test(refusal.text), 'round3: a stock link for a cart this page does not ship is still refused as a web address');
+    await a.clickText('.ep-modal button', 'OK'); await sleep(300);
+
+    await fresh(a, BASE);
+    await pasteText('fn tick() {}\n');
+    check(!(await dialog(a)) && (await picker()).some((o) => o === 'my_imported_cart=Imported cart'), 'round3: a first untitled paste is Imported cart ' + JSON.stringify((await picker()).filter((o) => /^my_/.test(o))));
+    await pasteText('fn tick() { cls(2); }\n');
+    check(!(await dialog(a)) && (await picker()).some((o) => /=Imported cart 2$/.test(o)), 'round3: a second untitled paste is Imported cart 2 and asks nothing ' + JSON.stringify((await picker()).filter((o) => /^my_/.test(o))));
   });
 
   await sect('phone', async () => {
@@ -571,6 +610,27 @@ async function once() {
     await sleep(500); await b.shot('final_preview_phone');
     check(await b.ev("(function () { const c = document.querySelector('.ph-chip'); return !!c && !c.hidden && c.getBoundingClientRect().height > 20 && /^Shared: HELLO/.test(c.textContent); })()"), 'phone: the Play view carries a Shared chip');
     await b.shot('fix2_phone_preview_chip');
+    const chipGeometry = (title) => b.evj(`(function () {
+      EP.App.phone.setPreviewChip(${JSON.stringify(title)});
+      const c = document.querySelector('.ph-chip').getBoundingClientRect(), s = document.querySelector('.ph-chip-s').getBoundingClientRect();
+      const hit = ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'infoBtn'].filter(function (id) {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return c.left < r.right + 16 && c.right > r.left - 16 && c.top < r.bottom + 16 && c.bottom > r.top - 16;
+      });
+      const bar = document.querySelector('.ph-bar-el'), fab = document.querySelector('.ph-fab');
+      const barTop = bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().top : innerHeight;
+      const fabLeft = fab && getComputedStyle(fab).display !== 'none' ? fab.getBoundingClientRect().left : innerWidth;
+      return { height: Math.round(c.height), hit: hit, saveShown: s.left >= c.left && s.right <= c.right + 0.5 && s.right <= innerWidth, clearOfBar: c.bottom <= barTop, clearOfFab: c.right <= fabLeft };
+    })()`);
+    for (const [w, h] of [[390, 844], [375, 667], [375, 548], [844, 390]]) {
+      await b.g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+      for (const title of ['HELLO', 'A very long shared cart title that goes on and on for ever']) {
+        const m = await chipGeometry(title); await sleep(150);
+        check(m.height === 44 && m.hit.length === 0 && m.saveShown && m.clearOfBar && m.clearOfFab, 'phone: at ' + w + 'x' + h + ' the chip (' + title.length + ' characters) is 44 px tall, shows Save and covers no control ' + JSON.stringify(m));
+      }
+    }
+    await b.g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(400);
+    await b.ev("EP.App.phone.setPreviewChip('HELLO')");
     await b.ev("EP.App.phone.open('menu')"); await sleep(600);
     check(await b.ev("(function () { const e = document.getElementById('previewBarMore'); return !e.hidden && e.getBoundingClientRect().height > 20; })()"), 'phone: the More sheet carries the preview line');
     await b.shot('final_preview_phone_more');
@@ -617,7 +677,7 @@ async function once() {
     check(await sheetTitle() === 'Phone racer|Phone racer', 'phone: the More sheet title follows Rename ' + await sheetTitle());
     await moreAction(a, 'Delete'); await a.clickText('.ep-modal button', 'Delete'); await sleep(900);
     const gone = await dialog(a);
-    check(gone && gone.title === 'Deleted Phone racer' && gone.buttons.indexOf('Put back Phone racer') === 0, 'phone: Delete says so in a dialog with Put back ' + JSON.stringify(gone));
+    check(gone && gone.title === 'Deleted Phone racer' && gone.buttons.join('|') === 'Put back Phone racer|Keep it deleted' && /Put back stays in the Log until you delete another cart/.test(gone.text), 'phone: Delete says so in a dialog with Put back and Keep it deleted ' + JSON.stringify(gone));
     await a.shot('fix2_phone_deleted_notice');
     await a.clickText('.ep-modal button', 'Put back Phone racer'); await sleep(700);
     check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).indexOf('my_phone_mine') >= 0, 'phone: Put back from that dialog brings the cart back');

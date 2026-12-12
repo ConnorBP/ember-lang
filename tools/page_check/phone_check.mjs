@@ -315,6 +315,8 @@ async function main() {
         await ev('window.__copied = null'); await tapSel('#btnCopy'); await wait('window.__copied !== null', 2000);
         check((await ev('window.__copied')) === (await ev('EP.App.editor().getValue()')), T('Copy puts the code on the clipboard'));
         // the cart picker
+        const pickGap = await ev(`(function () { const s = document.getElementById('cartPick'); return Math.round(s.parentElement.getBoundingClientRect().right - s.getBoundingClientRect().right); })()`);
+        check(pickGap >= 0 && pickGap <= 20, T('the cart picker fills its row of the sheet (' + pickGap + ' px short of the row end)'));
         await ev(`(function () { const s = document.getElementById('cartPick'); s.value = s.options[1].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
         await wait("EP.App.state.cartId !== 'last_ember'", 8000);
         const title = await ev(`document.querySelector('${M} .ph-mtitle').textContent`);

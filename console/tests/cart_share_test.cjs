@@ -241,6 +241,11 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     const t1 = Date.now();
     eq(S.readProject(mixed).project.tabs, ['util.ember', 'main.ember'], 'a long run of copies after the real tabs keeps each once');
     if (Date.now() - t1 > 200) throw new Error('copies of one tab finish in under 200 ms, took ' + (Date.now() - t1));
+    eq(S.readImport(S.SITE + '?cart=hello').shipped, 'hello', 'the stock link of a shipped cart names its id');
+    eq(S.readImport('https://example.com/?x=1&cart=last_ember#top').shipped, 'last_ember', 'in any query position');
+    eq(S.readImport('https://example.com/?cart=%E0%A4%A').shipped, '', 'a broken escape names nothing');
+    eq(S.readImport('https://example.com/?cart=Not%20An%20Id').shipped, '', 'a bad id names nothing');
+    eq(S.readImport('https://example.com/some/page').shipped, '', 'a plain address names nothing');
     const url = S.readImport('https://example.com/some/page');
     eq(url.kind, 'none', 'a bare web address is not importable'); eq(/web address/.test(url.reason), true, 'and says so');
     eq(S.readImport('hello there').unlikely, true, 'text with no fn, struct or global is flagged');
