@@ -834,7 +834,7 @@ Each wave's look is rendered and picked before it is committed.
 
 **Needs:** D9 and D13 (defaults), and D11 (decided 2026-12-12: the larger-cart rows, 10.4 g).
 
-**F2 as built (2026-12-12).** homefire.ember bytes=214507 rc=0 records=0 ops=38413 lit=20082
+**F2 as built (2026-12-12).** 38,413 code ops and 20,082 literal bytes, 0 records on the committed modules (F1 36,641; 0df4fbd 38,169), within the F2 wave figure plus the raised cart limit (11.2).
 - Review round 1 fixes: the heart lasts 120 ticks, a shared verb pays 4, letter goals count past the warmth cap, a swap from F1 mid-visit ends the visit, a courting verb is checked again at the join, PLAY A TUNE, SWAY and SHARE SNACK tick their goals, the dear one's panel always lists four rows, knocks come late and now and then, and the letter keeps slot 2 for a neighbour goal with a stamp in word 43 (9.2). Stage word GOOD FRIEND became FAST FRIEND (3.1). The door menu is 72 px wide when INVITE is the last row, to fit the cycle marker.
 - Not measured: per-tick units for TAPER and STUB visits. Not done: STUB's walk cycle and a two-heart emote (nits). Look renders are in the review folder for the user to pick by eye.
 
