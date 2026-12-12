@@ -116,7 +116,7 @@ Put the page in an iframe and add `embed=1`. Without `embed` the other parameter
 | `embed` | `1`, `true`, `yes`, `on` or a bare `embed` turns the mode on; any other value leaves it off | off |
 | `cart` | a cart name, looked up in the cart list the module reports: `hello`, `LAST-EMBER` and `last ember` all work | the first cart |
 | `view` | `game` (the screen only) or `code` (the screen and the editor, also `full` or `both`) | `game` |
-| `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, stripe, brand, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
+| `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, the stripe with the wordmark, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
 | `muted` | `1` (or `true`, `yes`, `on`) starts with sound off. Sound is otherwise on, as on the normal page: a browser starts it with the first click, tap or key press inside the frame. `muted=0` still works and means sound on | sound on |
 | `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
 | `frame` | `WxH` (64 to 8192): lay the page out at that size when it is not in an iframe, for previewing a frame size; an iframe always uses its own size | the window |
@@ -134,18 +134,34 @@ a smaller frame shows the game only. A frame under 360 by 240 hides the sound bu
 screen on hover (in the code view the link sits in the status bar). The link opens the cart on the full page in a new tab; a
 sandboxed iframe without `allow-popups` cannot open it, so use `link=0` there.
 
-With `shell=1` the handheld is centred in the frame on the page's own background and scaled to the largest size that fits with its
-screen at whole device pixels per cell, so it steps in size rather than growing smoothly: at 1280 by 720 it is about 406 by 643, and
-below about 668 CSS pixels tall (at a pixel ratio of 1) it is 204 by 323 with the screen at one pixel per cell, often a third of
-the size of the bare screen's at the same frame. Use 1280 by 720 or larger for `shell=1`. The buttons work with mouse and touch. The grille
-stays; the "?" keys button does not, because its card does not fit a frame. The Sound button and the link (reading "Full page" here)
-sit in a row above the d-pad; the under-360-by-240 rule above applies to the bare screen only. With `view=code` the handheld is beside
-the editor when the frame is wide, above it when tall, and the Sound button and the link sit in the editor's toolbar and status bar as
-without the shell. The smallest frame that holds the handheld is 228 by 348 at a pixel ratio of 1 or 2. At a fractional pixel ratio
-(Windows display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels per cell need more room, up to about 350 by
-540, so a 640 by 360 frame shows the bare screen there; 1280 by 720 keeps the handheld at every ratio. Below the minimum, or in a code
-view with no room for the handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card
-thumbnail that asks for `shell=1` still gets its screen.
+With `shell=1` the handheld is centred in the frame on the page's own background. It is a compact handheld, 1.33 times as tall as
+it is wide: the Ember Pocket wordmark sits in the bezel stripe above the screen, the Sound button and the link (reading "Full page"
+here) in a row above the d-pad, and START and SELECT between the d-pad and A and B. It is scaled to the largest size that fits
+with its screen at whole device pixels per cell, so it steps in size rather than growing smoothly. The frame heights at which it
+steps, in a frame wide enough for it (at a pixel ratio of 1; the screen is 160 by 144 CSS pixels per step of one):
+
+| Frame height | Handheld | Screen |
+|---|---|---|
+| 296 to 563 | 204 by 271 | 160 by 144 (1 pixel per cell) |
+| 564 to 832 | 406 by 540 | 320 by 288 (2 pixels per cell) |
+| 833 to 1101 | 608 by 809 | 480 by 432 (3 pixels per cell) |
+| 1102 to 1369 | 810 by 1077 | 640 by 576 (4 pixels per cell) |
+
+A frame needs 24 pixels of margin around the handheld, which the heights above include. At a pixel ratio of 2 the steps are finer,
+because a device pixel is half a CSS pixel: 296 (204 wide, screen 160 by 144), 430 (305, 240 by 216), 564 (406, 320 by 288),
+699 (507, 400 by 360), 833 (608, 480 by 432), and so on about every 134 pixels. The code view has the same heights, and the handheld
+takes at most half the frame's width beside the editor: the 2x handheld needs a frame 860 wide, the 3x 1264. The portfolio's
+frame, 65vh tall with a 420 minimum, is 585 in a 900 pixel tall window and 617 in a 950 pixel one: both hold the 2x handheld,
+and any frame under 564 tall gets the 1x one.
+
+The buttons work with mouse and touch. The grille stays; the "?" keys button does not, because its card does not fit a frame.
+The under-360-by-240 rule above applies to the bare screen only. With `view=code` the handheld is beside the editor when the
+frame is wide, above it when tall, and the Sound button and the link sit in the editor's toolbar and status bar as without the
+shell. The smallest frame that holds the handheld is 228 by 296 at a pixel ratio of 1 or 2. At a fractional pixel ratio (Windows
+display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels per cell need more room, up to about 350 by 460,
+so a 640 by 360 frame shows the bare screen at 125 or 150 percent; 1280 by 720 keeps the handheld at every ratio. Below the
+minimum, or in a code view with no room for the handheld and an editor of about 320 by 120, the page shows the bare screen as
+without `shell`, so a card thumbnail that asks for `shell=1` still gets its screen.
 
 Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
 shell, and does not take focus from the page around the frame; click the screen to give it the keys.
