@@ -51,6 +51,7 @@ The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `
   overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close preview** leaves it. A link that hung the console
   last time waits for "Run it anyway". A link that cannot be read (cut short by a chat app, say) opens a "Cannot open this link" dialog and your own cart keeps running.
   A file name in a link is at most 64 characters; a cart that holds a longer one (an older stored cart) gets no link, embed code or project download, and the menu says which file to rename.
+  A link or imported file whose JSON nests deeper than 8 levels or holds far more items than a cart can is refused as not a cart before it is parsed. Delete's Download project is left out for such a cart, and Put back opens the cart it restored.
 - **Embed code** is an iframe for your own page (Game or Game and code, Sound on, Open link); the title is escaped for an attribute.
 - **Files.** Download .ember (one source; a file nothing imports is left out), Download project (`.cart.json`, every file, tabs and name), and Send the file
   where the browser offers a share sheet for files.

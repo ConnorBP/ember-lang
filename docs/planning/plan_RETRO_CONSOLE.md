@@ -2065,9 +2065,14 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   and clears its fragment, on a desktop and on a phone. Duplicate and New file stay within 64 characters; a stored cart with a longer name gets no link,
   embed code or project download, and the Share menu names the file to rename (Download .ember still works). Source imports with a long name are refused,
   long text is refused before it is split, and `?cart=` only counts on this site's own address. Delete shows the Put back notice on a desktop too. A title
-  that ends in a number counts on from it ("HELLO copy 3"). Music Update works when another file holds a tune of that name, and a new tune that clashes
+  that ends in a number of up to 6 digits counts on from it ("HELLO copy 3"; a longer number is part of the name, and the tries are bounded by the number of carts). Music Update works when another file holds a tune of that name, and a new tune that clashes
   names the file. The sprite hint link is a 44 px button and closes the editor quietly. On a phone the chip drops "Shared:" before it cuts the title, and
   the New cart choices are 44 px.
+- **Review round 3.2.** A shared or imported title with a huge trailing number can no longer hang the page when it is copied twice. JSON text of a link or an
+  import is scanned once before it is parsed (depth over 8, or more than about 450 separators, is "not an Ember Pocket cart"), so nested or swarming JSON is
+  refused in a few milliseconds. A cart with a file name over 64 characters offers no Download project in the Delete dialog, which says to rename the file.
+  The file-name message ends with what to do: "rename it to share this cart" in the link section, "rename it to download the project" in the Files row and the
+  refusal. Put back from the notice, the Log or the status line opens the cart it restored. A link that cannot be read at boot leaves the focus on the dialog.
 - **Node 20.** The earlier rounds saw the DevTools link of a browser stop answering on node 20 at a hostile link. The cause was Chrome's stderr: `cdp.mjs`
   never read it, the pipe filled with console messages and Chrome blocked in write(). It drains the pipe now, and share_check passes on node 20.18.1
   (node 20 has the WebSocket client behind `--experimental-websocket`, so share_check runs itself again with that flag). `cdp.mjs` waits

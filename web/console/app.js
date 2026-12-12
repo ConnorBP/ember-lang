@@ -2447,7 +2447,7 @@
   }
   function say2(text, cls, more) { addLog(text, cls || 'ok'); setStatus([text].concat(more || [])); }
   // a refusal the visitor must see: the Log and status line sit below the fold on a desktop
-  function refuse(title, text) { say2(text, 'err'); shareUi.ask({ title: title, text: text, notice: true }); }
+  function refuse(title, text) { say2(text, 'err'); return shareUi.ask({ title: title, text: text, notice: true }); }
   function download(name, text, mime) {
     try {
       const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -2540,11 +2540,14 @@
     const same = title.toLowerCase();
     return carts.filter(function (c) { return !c.preview && c.id !== exceptId && c.title.toLowerCase() === same; })[0] || null;
   }
-  // a title no other cart has: " 2", " 3" ... follow it until it is free
+  // a title no other cart has: " 2", " 3" ... follow it until it is free (a number of up to 6 digits is counted on from; the tries cannot outnumber the carts)
   function freeTitle(text, exceptId) {
-    const base = ownTitle(text), numbered = /^(.*\S) (\d+)$/.exec(base), stem = numbered ? numbered[1] : base;
+    const base = ownTitle(text), numbered = /^(.*\S) (\d{1,6})$/.exec(base), stem = numbered ? numbered[1] : base;
     let t = base, n = numbered ? +numbered[2] + 1 : 2;
-    while (titleClash(t, exceptId)) { const tail = ' ' + n++; t = Share.cleanTitle(stem.slice(0, 48 - tail.length).trim() + tail); }
+    for (let tries = 0; titleClash(t, exceptId) && tries <= carts.length + 1; tries++) {
+      const tail = ' ' + n++;
+      t = Share.cleanTitle(stem.slice(0, 48 - tail.length).trim() + tail);
+    }
     return t;
   }
   const REPLACE_NOTE = 'Replacing keeps its project in browser storage (the Log and the status line offer it back) and keeps a copy of its saves for Put back previous saves, because the new code can write to them at once.';
@@ -2591,7 +2594,7 @@
     downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
     downloadProject: function () {
       const p = screenProject(), c = cartById(cartId), problem = Share.nameProblem(p);
-      if (problem) { refuse('Cannot download the project', problem); return; }
+      if (problem) { return refuse('Cannot download the project', problem + ': rename it to download the project.'); }
       download(Share.slug(p.title) + '.cart.json', Share.projectFileText(p, { id: c && !c.preview ? c.id : '', tabs: p.tabs, active: p.active }), 'application/json');
     },
     sendFile: function () {
@@ -2631,8 +2634,10 @@
     deleteCart: function () {
       const c = cartById(cartId);
       if (!c || !c.user) return;
-      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? Download the project first to keep a copy. Only the last cart you delete can be put back.',
-        buttons: [{ label: 'Download project', value: 'download' }, { label: 'Delete', value: 'delete', kind: 'danger' }] }).then(function (res) {
+      const nameProblem = Share.nameProblem(screenProject());
+      const keepCopy = nameProblem ? nameProblem + ': rename it to download the project first.' : 'Download the project first to keep a copy.';
+      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? ' + keepCopy + ' Only the last cart you delete can be put back.',
+        buttons: (nameProblem ? [] : [{ label: 'Download project', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
         if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
         if (res.value !== 'delete') return;
         const back = carts.filter(function (x) { return !x.user; })[0].id;
@@ -2654,6 +2659,7 @@
             again.title = title;
           }
           rebuildPicker(); refreshSavesUi();
+          openCart(again.id);
           say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another cart has the name).');
           if (logButton) { logButton.disabled = true; logButton.textContent = 'put back'; }
         };
@@ -2869,7 +2875,7 @@
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
     last = performance.now(); acc = 0;
-    if (!EMBED) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
+    if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
 
   EP.App = {

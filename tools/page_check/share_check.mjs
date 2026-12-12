@@ -762,6 +762,50 @@ async function once() {
     await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await fill(a, clip); await a.clickText('.ep-modal button', 'Import'); await sleep(600);
     const refused = await dialog(a);
     check(!!refused && refused.title === 'Cannot import this' && /at most 64 characters/.test(refused.text), 'round31: pasted source with a 65 character file name is refused ' + JSON.stringify(refused && refused.text.slice(0, 60)));
+
+    // round 3.2: titles that never count up, a delete that cannot offer a download, Put back that shows the cart
+    const importTwice = async (title) => {
+      const text = Share.projectFileText({ title: title, files: { 'main.ember': HELLO } });
+      for (let i = 0; i < 2; i++) {
+        await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await sleep(200); await fill(a, text); await a.clickText('.ep-modal button', 'Import'); await sleep(600);
+      }
+      await a.clickText('.ep-modal button', 'Import as a copy');
+      const t0 = Date.now();
+      const answered = await Promise.race([a.ev('1 + 1').then(() => true), sleep(8000).then(() => false)]);
+      await sleep(500);
+      return { answered: answered, ms: Date.now() - t0, titles: (await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })")).filter((o) => /^my_/.test(o)).map((o) => o.split('=')[1]) };
+    };
+    for (const title of ['Run 9007199254740992', 'Level 100000000000000000000', 'Num 99999999999999999999999']) {
+      await fresh(a, BASE);
+      const r = await importTwice(title);
+      check(r.answered && r.ms < 3000 && r.titles.length === 2 && r.titles.every((t) => !/e\+/.test(t)) && r.titles[0] !== r.titles[1], 'round32: Import as a copy of "' + title + '" finishes with a free title ' + JSON.stringify(r));
+    }
+    await fresh(a, BASE);
+    const run7 = await importTwice('Run 7');
+    check(run7.titles.indexOf('Run 8') >= 0, 'round32: a short number still counts on: Run 7 -> Run 8 ' + JSON.stringify(run7.titles));
+
+    await fresh(a, BASE);
+    await stage(a, 'hello', { 'main.ember': 'import "' + LEGACY + '";\n' + HELLO, [LEGACY]: 'fn legacy() {}\n' }); await go(a, BASE); await ready(a);
+    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, 'Longy');
+    await a.ev("document.querySelectorAll('.ep-modal input[type=radio]')[1].click()");
+    await a.clickText('.ep-modal button', 'Create'); await sleep(700);
+    const longy = await openShare(a);
+    check(btnOf(longy, 'Download project').d, 'round32: the Longy cart has the long name and no project download');
+    await a.key('Escape', 'Escape', 27);
+    await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(300);
+    const del = await dialog(a);
+    check(!!del && /^Delete Longy/.test(del.title) && del.buttons.indexOf('Download project') < 0 && /rename it to download/.test(del.text) && (await a.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'round32: Delete of a cart with a long file name offers no download and says why ' + JSON.stringify(del));
+    await a.clickText('.ep-modal button', 'Cancel'); await sleep(300);
+
+    await fresh(a, BASE);
+    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await sleep(200); await fill(a, 'Trashy'); await a.clickText('.ep-modal button', 'Create'); await sleep(700);
+    await openShare(a); await a.clickText('#sharePop button', 'Delete'); await sleep(200); await a.clickText('.ep-modal button', 'Delete'); await sleep(700);
+    await a.clickText('.ep-modal button', 'Put back Trashy'); await sleep(700);
+    check((await a.ev('EP.App.state.cartId')) === 'my_trashy' && (await a.ev("document.getElementById('cartPick').value")) === 'my_trashy', 'round32: Put back from the notice opens the cart it restored (' + await a.ev('EP.App.state.cartId') + ')');
+
+    await fresh(b, BASE + LINK.slice(0, -30));
+    const boot = await b.evj("({ modal: !!document.querySelector('.ep-modal'), active: document.activeElement && document.activeElement.textContent })");
+    check(boot.modal && boot.active === 'OK', 'round32: a link that cannot be read leaves the focus on the dialog\'s OK, not the game ' + JSON.stringify(boot));
   });
 
   await sect('nocompress', async () => {
