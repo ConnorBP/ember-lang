@@ -802,9 +802,9 @@ async function phone(label) {
     await noPageScroll(T('after Insert'));
     const clash = 'fn other() {\n    let a: i64 = 1;\n    cls(1);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await ev("EP.App.editor().replaceAll(" + JSON.stringify(clash) + ", { notify: true, kind: 'cmd' })"); await sleep(900);
-    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(1)') + 2; ta.setSelectionRange(i, i); })()");
     await showTab('guide'); await openPage('Types');
     check(await ev("(function () { const bs = Array.prototype.filter.call(document.querySelectorAll('.dx-doc .doc-code'), function (b) { return /let b: i64 = a;/.test(b.textContent) && b.querySelector('.dx-act'); }); if (!bs[0]) return false; bs[0].setAttribute('data-probe', 'clash'); return true; })()"), T('the guide has an example that declares a local'));
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(1)') + 2; ta.setSelectionRange(i, i); })()");
     await pressSel('[data-probe=clash] .dx-act'); await sleep(900);
     const noFit = await stackNow();
     check(noFit[noFit.length - 1] === 'docs' && /does not fit at the caret/.test((await text('.dx-toast:not([hidden])')) || '') && (await editorText()) === clash, T('an example that would not compile at the caret leaves the Docs open with the reason and the code as it was'));
