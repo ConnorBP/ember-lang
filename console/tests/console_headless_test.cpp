@@ -3456,7 +3456,7 @@ static void sec_family_visit(const std::string& src) {
         door_rows(src, with_checksum(w), "row with berries", 4, true);
         w = cot;
         w[5] &= ~(int64_t(1023) << 20);   // no JOY: Wick sulks
-        door_rows(src, with_checksum(w), "row while he sulks", 2, false);
+        door_rows(src, with_checksum(w), "row while Wick sulks", 2, false);
     }
     door_rows(src, with_family(cot, int64_t(1) << 25), "row after today's visit", 2, false);
 
@@ -3479,7 +3479,7 @@ static void sec_family_visit(const std::string& src) {
     d.idle(2);
     hcheck(d.ok && fnv_fb() == 0x3382fffdu, "visit: GLIM at the door, the toast up: " + hx(fnv_fb()));
 
-    // Wait for him to cross the room: walking, depth-sorted against the cot and the armchair.
+    // Wait for GLIM to cross the room: walking, depth-sorted against the cot and the armchair.
     bool walked = false;
     for (int i = 0; i < 400 && d.ok && !walked; ++i) {
         d.idle(1);
@@ -3488,14 +3488,14 @@ static void sec_family_visit(const std::string& src) {
     hcheck(walked, "visit: GLIM walks into the room");
     hcheck(d.ok && fnv_fb() == 0x0ac3afe6u, "visit: GLIM walking (cell " + num(gi("vis_cell")) + " to " + num(gi("vis_next")) + "): " + hx(fnv_fb()));
 
-    auto settle = [&]() {   // he sits at his goal, off the door tile where A opens the door menu, with at least 40 ticks before he wanders off
+    auto settle = [&]() {   // GLIM sits at the goal, off the door tile where A opens the door menu, with at least 40 ticks before wandering off
         for (int i = 0; i < 900 && d.ok; ++i) {
             if (gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != 14 && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("vis_job_ticks") == 0 && gi("fm_on") == 1) return true;
             d.idle(1);
         }
         return false;
     };
-    auto tap_glim = [&](int row) {   // the cursor onto him, A, the row, A
+    auto tap_glim = [&](int row) {   // the cursor onto GLIM, A, the row, A
         const int64_t c = gi("vis_cell");
         const int64_t x = c % 10 - 1, y = c / 10 - 1;
         for (int i = 0; i < 20 && d.ok; ++i) {
@@ -3566,9 +3566,9 @@ static void sec_family_visit(const std::string& src) {
         if (gi("fm_on") == 0) left_at = d.t;
     }
     hcheck(d.ok && left_at > 0 && g_leave >= 0, "visit: GLIM left");
-    hcheck(d.ok && g_leave == m0 + 180, "visit: he starts for the door at minute " + num(m0 + 180) + " (3 hours after the invite): got " + num(g_leave));
-    hcheck(d.ok && wait_at_door > 0 && left_at - wait_at_door >= 89 && left_at - wait_at_door <= 91 && last_toast() == 59, "visit: he waves for 90 ticks, then toast 59: waited " + num(left_at - wait_at_door));
-    hcheck(d.ok && gi("vis_cell") == 14 && ga("fm_warm", 0) == 12, "visit: he left from the door cell, the warmth is still 12");
+    hcheck(d.ok && g_leave == m0 + 180, "visit: GLIM starts for the door at minute " + num(m0 + 180) + " (3 hours after the invite): got " + num(g_leave));
+    hcheck(d.ok && wait_at_door > 0 && left_at - wait_at_door >= 89 && left_at - wait_at_door <= 91 && last_toast() == 59, "visit: GLIM waves for 90 ticks, then toast 59: waited " + num(left_at - wait_at_door));
+    hcheck(d.ok && gi("vis_cell") == 14 && ga("fm_warm", 0) == 12, "visit: GLIM left from the door cell, the warmth is still 12");
     d.idle(10);
     hcheck(d.ok && fnv_fb() == 0x865d0164u, "visit: the room after GLIM left: " + hx(fnv_fb()));
 
@@ -3608,7 +3608,7 @@ static void sec_family_visit(const std::string& src) {
         }
     }
 
-    // WORK is refused while he visits: Wick stays, GLIM stays, and the toast says who is here.
+    // WORK is refused while GLIM visits: Wick stays, GLIM stays, and the toast says who is here.
     {
         if (furn_boot(src, at_hour(cot, 10), "work during a visit")) {
             Driver r;
@@ -3651,7 +3651,7 @@ static void sec_family_visit(const std::string& src) {
         hcheck(panel_hash[0] != 0 && panel_hash[0] == panel_hash[1], "visit: GLIM's panel at warmth 100 is the one at 99 (CLOSE FRIEND, not DEAR ONE): " + hx(panel_hash[0]) + " " + hx(panel_hash[1]));
     }
 
-    // The critical override covers GLIM's verbs: a starving Wick is not pulled away from his meal, and a second A forces the verb.
+    // The critical override covers GLIM's verbs: a starving Wick is not pulled away from the meal, and a second A forces the verb.
     {
         std::vector<int64_t> w = cot;
         w[5] = (w[5] & ~int64_t(1023)) | 100;   // FUEL 1000
@@ -3675,7 +3675,7 @@ static void sec_family_visit(const std::string& src) {
                     else break;
                 }
                 r.tap(16);
-                hcheck(r.ok && gi("g_panel") == 1 && gi("menu_obj") == -2, "visit: A on GLIM opens his panel while Wick is starving");
+                hcheck(r.ok && gi("g_panel") == 1 && gi("menu_obj") == -2, "visit: A on GLIM opens the panel while Wick is starving");
                 r.tap(16);
                 hcheck(r.ok && gi("g_panel") == 1 && gi("crit_row") == 0 && gi("fm_job") == 0, "visit: CHAT is refused while FUEL is critical (the panel stays, crit_row 0): got " + num(gi("g_panel")) + " " + num(gi("crit_row")));
                 r.tap(16);
@@ -3684,7 +3684,7 @@ static void sec_family_visit(const std::string& src) {
         }
     }
 
-    // After a verb on the door tile GLIM walks off it, so A on the door opens the door menu rather than hiding behind him.
+    // After a verb on the door tile GLIM walks off it, so A on the door opens the door menu rather than hiding behind GLIM.
     {
         if (furn_boot(src, cot, "door parking")) {
             Driver r;
@@ -3717,7 +3717,7 @@ static void sec_family_visit(const std::string& src) {
         }
     }
 
-    // Furniture set down on GLIM's tile moves him to the nearest free tile.
+    // Furniture set down on GLIM's tile moves GLIM to the nearest free tile.
     {
         if (furn_boot(src, cot, "design over glim")) {
             Driver r;
@@ -3759,12 +3759,12 @@ static void sec_family_visit(const std::string& src) {
                 r.tap(128);
                 bool onto_item = false;
                 for (int i = 0; i < 250 && r.ok; ++i) { r.idle(1); onto_item = onto_item || gi("vis_cell") == gc || (gi("vis_step") > 0 && gi("vis_next") == gc); }
-                hcheck(r.ok && gi("fm_on") != 0 && !onto_item, "visit: and he never walks onto the furniture");
+                hcheck(r.ok && gi("fm_on") != 0 && !onto_item, "visit: and GLIM never walks onto the furniture");
             }
         }
     }
 
-    // Furniture set down on the tile GLIM is walking to: he stops short, and A on the tile opens the item's menu.
+    // Furniture set down on the tile GLIM is walking to: GLIM stops short, and A on the tile opens the item's menu.
     {
         if (furn_boot(src, cot, "design over goal")) {
             Driver r;
@@ -3784,7 +3784,7 @@ static void sec_family_visit(const std::string& src) {
                 const bool one = k == 1 || k == 3 || k == 5 || k == 8 || k == 10 || k == 11 || k == 12 || k == 16 || k == 17 || k == 20;
                 if (one && (ga("ob_y", int(i)) + 1) * 10 + ga("ob_x", int(i)) + 1 != gi("vis_goal") && i != gi("w_obj")) { item = i; break; }
             }
-            hcheck(r.ok && walking && item >= 0, "visit: GLIM is 2 or more tiles from his goal, and a one-tile item can move onto it");
+            hcheck(r.ok && walking && item >= 0, "visit: GLIM is 2 or more tiles from the goal, and a one-tile item can move onto it");
             if (r.ok && walking && item >= 0) {
                 const int64_t goal = gi("vis_goal");
                 auto cursor_to = [&](int64_t x, int64_t y) {
@@ -3803,7 +3803,7 @@ static void sec_family_visit(const std::string& src) {
                 r.tap(128);
                 bool onto_goal = false;
                 for (int i = 0; i < 400 && r.ok && !onto_goal; ++i) { r.idle(1); onto_goal = gi("vis_cell") == goal || (gi("vis_step") > 0 && gi("vis_next") == goal); }
-                hcheck(r.ok && gi("fm_on") != 0 && !onto_goal, "visit: he never stands on, or steps onto, the covered goal tile");
+                hcheck(r.ok && gi("fm_on") != 0 && !onto_goal, "visit: GLIM never stands on, or steps onto, the covered goal tile");
                 cursor_to(goal % 10 - 1, goal / 10 - 1);
                 r.tap(16);
                 hcheck(r.ok && gi("g_panel") == 1 && gi("menu_obj") >= 0, "visit: A on the goal tile opens the item's menu, not GLIM's panel: got panel " + num(gi("g_panel")) + " obj " + num(gi("menu_obj")));
@@ -3811,7 +3811,7 @@ static void sec_family_visit(const std::string& src) {
         }
     }
 
-    // GLIM is never here unless he was invited: the 3600-tick home run's frames are the goldens (section 18), checked there.
+    // GLIM is never here unless invited: the 3600-tick home run's frames are the goldens (section 18), checked there.
     {
         if (furn_boot(src, cot, "quiet")) {
             Driver r;
