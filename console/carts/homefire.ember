@@ -4670,6 +4670,16 @@ fn goal_text(g: i64) -> i64 {
   return 0;
 }
 
+// COUNT STARS needs a reachable stargazer or window; the stargazer is out of reach until its level, so then the hint is a window.
+fn stars_lack() -> i64 {
+  if (vis_on == 0 ? fam_find(V_COUNT_STARS) >= 0 : (kind_placed(20) || kind_placed(101))) { return 0; }
+  return fam_lack(V_COUNT_STARS);
+}
+
+fn fam_lack(v: i64) -> i64 {
+  return v == V_COUNT_STARS && K_LEVEL[20] > g_level ? 14 : FM_VERB_LACK[v - V_CHAT];
+}
+
 // What the house still lacks for a goal: 0 nothing, else the id of its hint (the object it needs).
 fn goal_lack(g: i64) -> i64 {
   switch (g) {
@@ -4685,7 +4695,7 @@ fn goal_lack(g: i64) -> i64 {
     case 12: return kind_placed(15) ? 0 : 9;
     case 13: return kind_placed(9) ? 0 : 10;
     case 14: return bed_placed() ? 0 : 11;
-    case 19: return (kind_placed(20) || kind_placed(101)) ? 0 : 12;
+    case 19: return stars_lack();
     default: return 0;
   }
   return 0;
@@ -4705,6 +4715,7 @@ fn lack_text(id: i64) -> i64 {
     case 10: return text("NEEDS A PLANTER");
     case 11: return text("NEEDS A REAL BED");
     case 12: return text("NEEDS A STARGAZER");
+    case 14: return text("NEEDS A CLEAR WINDOW");
     default: return text("NEEDS TWO SEATS");
   }
   return 0;
@@ -5716,7 +5727,7 @@ fn fam_warm_up(n: i64) -> bool {
 // furniture they need; SIT CLOSE to two seats side by side.
 fn fam_order(v: i64) {
   let goal: i64 = fam_find(v);
-  if (goal < 0) { toast(FM_VERB_LACK[v - V_CHAT] != 0 ? 62 : 14, FOG, FM_VERB_LACK[v - V_CHAT]); return; }
+  if (goal < 0) { toast(FM_VERB_LACK[v - V_CHAT] != 0 ? 62 : 14, FOG, fam_lack(v)); return; }
   if (v == V_COUNT_STARS && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); return; }
   vis_goal = fm_visitor_tile; fm_job = v; vis_job_cell = fm_visitor_tile; fm_wick_goal = goal; vis_job_ticks = 0;
   issue_order(-1, -1, goal % GW - 1, goal / GW - 1);
@@ -5730,7 +5741,7 @@ fn fam_join() {
   if (FM_VERB_KINDS[i] != 0 || fm_job == V_SIT_CLOSE) {
     if (fam_find(fm_job) != fm_wick_goal) {
       fm_job = 0;
-      toast(FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, FM_VERB_LACK[i]);
+      toast(FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, fam_lack(V_CHAT + i));
       return;
     }
     if (fm_visitor_tile != vis_job_cell) { vis_goal = fm_visitor_tile; vis_job_cell = fm_visitor_tile; return; }

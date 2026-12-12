@@ -4343,6 +4343,28 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         hcheck(verb_joined(d, 46) && ga("fm_warm", 0) == 88, "verbs: COUNT STARS at a window: warmth 88");
     }
 
+    // The letter's COUNT STARS TOGETHER line says what is missing in a room whose window is blocked, and the line goes when the cot moves.
+    {
+        std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+        cot[1] &= ~(int64_t(7) << 21);
+        const int day = day_with_goal(19, true);
+        const std::vector<int64_t> blocked = with_family(at_hour(with_day(cot, day), 10), fam_word(80, 30, 30, 1, false, true, true));
+        const std::vector<int64_t> clear = with_checksum(put_item(drop_kind(blocked, 7), 7, 3, 3));
+        auto lack_pixels = [&](const std::vector<int64_t>& w, const char* tag) {
+            int64_t n = -1;
+            if (!furn_boot(src, w, tag)) return n;
+            Driver d;
+            d.tag = tag;
+            letter_frame(d);
+            n = 0;
+            const uint8_t* p = ec_framebuffer();
+            for (int i = 0; i < ec_width() * ec_height(); ++i) n += p[i] == 4 ? 1 : 0;
+            return n;
+        };
+        const int64_t with_lack = lack_pixels(blocked, "letter, window blocked"), without = lack_pixels(clear, "letter, window clear");
+        hcheck(day > 0 && with_lack > without && without >= 0, "letters: COUNT STARS TOGETHER shows a lack line while the cot hides the window, and none once it is moved: " + num(with_lack) + " against " + num(without));
+    }
+
     // SIT CLOSE is ordered from anywhere in the house: the visitor's tile beside the second seat is the one the join expects, wherever
     // Wick started. Two stools in the middle of the open room, Wick walked to a far corner first.
     {
