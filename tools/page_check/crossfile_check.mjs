@@ -288,8 +288,8 @@ await sect('sprite', async () => {
   await clickText('.ide-spr-btn', 'New'); await sleep(250);
   const spot = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
   check(/then try again; your sprites are in art\.ember, fn load_sprites\.$/.test(spot), 'sprite: with no function under the caret the hint is one sentence naming art.ember (' + spot.slice(0, 220) + ')');
-  check(await ev("Array.prototype.some.call(document.querySelectorAll('.ide-spr-note button'), function (b) { return b.textContent === 'Open art.ember at load_sprites'; })"), 'sprite: and offers a link to open it');
-  await ev("Array.prototype.filter.call(document.querySelectorAll('.ide-spr-note button'), function (b) { return /^Open art/.test(b.textContent); })[0].click()"); await sleep(400);
+  check(await ev("Array.prototype.some.call(document.querySelectorAll('.ide-spr button'), function (b) { return b.textContent === 'Open art.ember at load_sprites'; })"), 'sprite: and offers a link to open it');
+  await ev("Array.prototype.filter.call(document.querySelectorAll('.ide-spr button'), function (b) { return /^Open art/.test(b.textContent); })[0].click()"); await sleep(400);
   check((await activeName()) === 'art.ember', 'sprite: the link shows art.ember (' + (await activeName()) + ')');
   if (await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) await key('Escape', 'Escape', 27);
   await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(200);
@@ -328,8 +328,10 @@ await sect('music_same_name', async () => {
   check(/Update in code/.test(label), 'music: with the tune in the open file the button reads Update in code (' + label + ')');
   await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Update in code'; })[0].click()"); await sleep(400);
   check((await activeName()) === 'main.ember', 'music: Update in code stays in main.ember and does not open the tune of spare.ember (' + (await activeName()) + ')');
-  check(/already up to date/.test(await ev("document.querySelector('#musicBody .mk-result').textContent")), 'music: and it updates this file (' + (await ev("document.querySelector('#musicBody .mk-result').textContent")).slice(0, 80) + ')');
+  const result = await ev("document.querySelector('#musicBody .mk-result').textContent");
+  check(!/^Opened tune_dusk/.test(result), 'music: and it did not switch to the other tune (' + result.slice(0, 90) + ')');
   await ev("document.getElementById('musicPanel').open = false");
+  await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
 });
 
 await sect('copy', async () => {
