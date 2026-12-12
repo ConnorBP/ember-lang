@@ -277,6 +277,15 @@ function mask(code, spans) {
   for (const [a, b] of spans) for (let k = a; k < b; k++) if (out[k] !== '\n') out[k] = ' ';
   return { masked: out.join(''), spans };
 }
+function hollow(text) {                  // text with the inside of every balanced () and [] dropped
+  const out = [], opens = [];
+  for (const c of text) {
+    if (c === '(' || c === '[') opens.push(out.length);
+    else if ((c === ')' || c === ']') && opens.length) out.length = opens.pop() + 1;
+    out.push(c);
+  }
+  return out.join('');
+}
 function blockModel(code, spans) {
   const { masked } = mask(code, spans);
   const pairs = [], parens = new Map(), stack = [], pstack = [], pairAt = new Map();
@@ -297,7 +306,7 @@ function blockModel(code, spans) {
       j--;
     }
     p.header = masked.slice(j + 1, p.open).trim().replace(/^,\s*/, '');
-    const h = p.header;
+    const h = hollow(p.header);          // a lambda inside a condition or an argument list does not make the block around it a lambda
     p.kind = /\bfn\s+[A-Za-z_]\w*\s*\(/.test(h) ? 'fn'
       : /\bfn\s*(?:\[[^\]]*\]\s*)?\(/.test(h) ? 'lambda'
       : /^(?:else\s+)?if\b|^else$|^while\b|^for\b|^do$|^loop$|^try$|^catch\b/.test(h) ? 'ctl'

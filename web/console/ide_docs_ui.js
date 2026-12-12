@@ -359,9 +359,9 @@
   var PUNCT = '(){}[],;:?~.-+*/%=!<>&|^@';
   // scanCode(code) -> { kind: Uint8Array (0 for code), spans: [start, end, kind, ...], open, close, parent (one entry per '{' in code),
   //   lexError: the first error, unclosed: the first comment or string that runs to the end, unclosedBrace: the outermost '{' (index) that never closes, else -1,
-  //   strayClose: the offset of the first '}' that closes nothing, else -1 }
+  //   strayClose: the offset of the first '}' that closes nothing, else -1, badBracket: the offset of the first ( or [ that a closing bracket or a brace passes unclosed, else -1 }
   function scanCode(code) {
-    var n = code.length, kind = new Uint8Array(n), spans = [], open = [], close = [], parent = [], stack = [], strayClose = -1, lexError = null, unclosed = null, i = 0, j, e, c;
+    var n = code.length, kind = new Uint8Array(n), spans = [], open = [], close = [], parent = [], stack = [], strayClose = -1, badBracket = -1, round = [], roundAtOpen = [], roundOpen = [], roundClose = [], roundParent = [], lexError = null, unclosed = null, i = 0, j, e, c;
     function fail(at, what, toEnd) {
       if (!lexError) lexError = { at: at, what: what };
       if (toEnd && !unclosed) unclosed = { at: at, what: what };
@@ -421,12 +421,22 @@
         if (code.charCodeAt(j) === 10) { fail(i, 'string'); span(i, j, STRING); i = j; continue; }
         span(i, j + 1, STRING); i = j + 1; continue;
       }
-      if (c === 123) { parent.push(stack.length ? stack[stack.length - 1] : -1); stack.push(open.length); open.push(i); close.push(n); }
-      else if (c === 125) { if (stack.length) close[stack.pop()] = i; else if (strayClose < 0) strayClose = i; }
+      if (c === 40 || c === 91) { roundParent.push(round.length ? round[round.length - 1] : -1); round.push(roundOpen.length); roundOpen.push(i); roundClose.push(n); }
+      else if (c === 41 || c === 93) { if (round.length > (roundAtOpen.length ? roundAtOpen[roundAtOpen.length - 1] : 0)) roundClose[round.pop()] = i; else if (badBracket < 0) badBracket = i; }
+      else if (c === 123) { parent.push(stack.length ? stack[stack.length - 1] : -1); stack.push(open.length); open.push(i); close.push(n); roundAtOpen.push(round.length); }
+      else if (c === 125) {
+        if (stack.length) {
+          close[stack.pop()] = i;
+          var base = roundAtOpen.pop();
+          if (round.length > base && badBracket < 0) badBracket = roundOpen[round[base]];
+          round.length = base;
+        } else if (strayClose < 0) strayClose = i;
+      }
       else if (PUNCT.indexOf(code.charAt(i)) < 0) fail(i, 'character');
       i++;
     }
-    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed, unclosedBrace: stack.length ? stack[0] : -1, strayClose: strayClose, headers: [] };
+    if (round.length && badBracket < 0) badBracket = roundOpen[round[0]];
+    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed, unclosedBrace: stack.length ? stack[0] : -1, strayClose: strayClose, badBracket: badBracket, roundOpen: roundOpen, roundClose: roundClose, roundParent: roundParent, headers: [] };
   }
   function spanAt(sc, x) {                  // the span strictly around offset x: { start, end, kind }, else null
     var lo = 0, hi = sc.spans.length / 3 - 1, k = -1;
@@ -518,6 +528,20 @@
     }
     return out;
   }
+  function roundAround(sc, x) {             // the innermost ( or [ (index) whose contents hold offset x: open < x <= close, else -1
+    var lo = 0, hi = sc.roundOpen.length - 1, r = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (sc.roundOpen[mid] < x) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+    while (r >= 0 && sc.roundClose[r] < x) r = sc.roundParent[r];
+    return r;
+  }
+  function inLambdaCall(sc, x) {            // x is inside a ( or [ that holds a lambda, outside the lambda's own body: where the statement of the call ends is not clear
+    for (var r = roundAround(sc, x); r >= 0; r = sc.roundParent[r]) {
+      var lo = 0, hi = sc.open.length;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (sc.open[mid] < sc.roundOpen[r]) lo = mid + 1; else hi = mid; }
+      for (; lo < sc.open.length && sc.open[lo] < sc.roundClose[r]; lo++) if (headerOf(sc, lo).kind === 'lambda') return true;
+    }
+    return false;
+  }
   function inLambda(sc, x) { for (var b = braceAround(sc, x); b >= 0; b = sc.parent[b]) if (headerOf(sc, b).kind === 'lambda') return true; return false; }
   // '' when the plan is sound, else why not: only blank code is replaced, every comment and string reads as before, a statement is at a statement
   // boundary of the caret's function (the @on_tick body from outside every function), a declaration between top-level items
@@ -543,7 +567,7 @@
     }
     var fq = functionAround(sc, q);
     if (fq < 0) return 'outside every function';
-    if (inLambda(sc, q) || inLambda(sc, at)) return 'inside a lambda';
+    if (inLambda(sc, q) || inLambda(sc, at) || inLambdaCall(sc, q) || inLambdaCall(sc, at)) return 'inside a lambda';
     if (!STATEMENT_BLOCKS[headerOf(sc, bq).kind]) return 'inside ' + headerOf(sc, bq).kind + ' braces';
     var all = statementsIn(sc, bq), prev = null;
     for (i = 0; i < all.length; i++) {
@@ -616,9 +640,11 @@
         if (sc.lexError && !(sc.unclosed && sc.unclosed.at === sc.lexError.at)) return { error: 'the cart has a syntax error (line ' + lineNumber(sc.lexError.at) + '): fix it, then Insert' };
         if (sc.unclosed) return { error: 'line ' + lineNumber(sc.unclosed.at) + ' opens a ' + sc.unclosed.what + ' that never closes: close it, then Insert' };
         if (sc.unclosedBrace >= 0) return { error: 'the cart has a syntax error: a { on line ' + lineNumber(sc.open[sc.unclosedBrace]) + ' never closes, fix it, then Insert' };
+        if (sc.badBracket >= 0) return { error: 'the cart has a syntax error: the bracket on line ' + lineNumber(sc.badBracket) + ' does not pair, fix it, then Insert' };
         if (sc.strayClose >= 0) return { error: 'the cart has a syntax error: the } on line ' + lineNumber(sc.strayClose) + ' closes nothing, fix it, then Insert' };
         var caretSpan = spanAt(sc, to); at = caretSpan ? caretSpan.end : to; places = caretPlaces(sc, at);
         if (!isDecl && inLambda(sc, at)) return { error: 'the caret is inside a lambda: put the caret on an empty line inside a named function\'s body' };
+        if (!isDecl && inLambdaCall(sc, at)) return { error: 'the caret is in a call that holds a lambda: put the caret on an empty line inside a named function\'s body' };
         if (!isDecl && places.fn < 0 && (places.attached || braceAround(sc, at) >= 0)) return { error: 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body' };
         out = byRules();
         if (out.error && (isDecl || places.fn < 0 || !/inside a function to insert code/.test(out.error))) return out;
