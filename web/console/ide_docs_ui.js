@@ -639,7 +639,7 @@
         sc = scanOf(code);
         if (sc.lexError && !(sc.unclosed && sc.unclosed.at === sc.lexError.at)) return { error: 'the cart has a syntax error (line ' + lineNumber(sc.lexError.at) + '): fix it, then Insert' };
         if (sc.unclosed) return { error: 'line ' + lineNumber(sc.unclosed.at) + ' opens a ' + sc.unclosed.what + ' that never closes: close it, then Insert' };
-        if (sc.unclosedBrace >= 0) return { error: 'the cart has a syntax error: a { on line ' + lineNumber(sc.open[sc.unclosedBrace]) + ' never closes, fix it, then Insert' };
+        if (sc.unclosedBrace >= 0) return { error: 'the cart has a syntax error: a { on or after line ' + lineNumber(sc.open[sc.unclosedBrace]) + ' never closes, fix it, then Insert' };
         if (sc.badBracket >= 0) return { error: 'the cart has a syntax error: the bracket on line ' + lineNumber(sc.badBracket) + ' does not pair, fix it, then Insert' };
         if (sc.strayClose >= 0) return { error: 'the cart has a syntax error: the } on line ' + lineNumber(sc.strayClose) + ' closes nothing, fix it, then Insert' };
         var caretSpan = spanAt(sc, to); at = caretSpan ? caretSpan.end : to; places = caretPlaces(sc, at);
@@ -652,6 +652,7 @@
         if (!why) return out;
         if (isDecl) return { error: braceAround(sc, at) >= 0 ? 'move the caret outside every function to insert a declaration' : 'move the caret to an empty line between two declarations' };
         var f = places.fn >= 0 ? places.fn : places.tick;
+        if (f < 0) return { error: 'put the caret inside a function to insert code' };
         var lineStart = lineBounds(code, at).start, lead = codeAfter(sc, lineStart);
         if (places.fn >= 0 && lead > at && lead < lineBounds(code, at).end) at = lead;      // a caret in the indent counts from the code it stands before
         var blocks = [];

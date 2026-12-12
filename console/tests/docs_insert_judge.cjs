@@ -2,7 +2,8 @@
 // docs_insert_judge.cjs: a judge for Docs Insert plans that shares no code with ide_docs_ui.js. Used by docs_insert_fuzz_test.cjs.
 // It has two models of a cart. The token model reads the cart as src/lexer.cpp does and classifies every brace from the tokens (src/parser.cpp);
 // it says whether the inserted text is live code, at a statement boundary, and in the caret's own function. A lambda body is a function; a named
-// function owns its header, from its annotations to its '{', and a plan for a caret there goes to the top of its body. The block model reads
+// function owns its header, from its annotations to its '{', and a plan for a caret there must go to the top of its body (the guard refuses
+// such a caret, so it never plans one). The block model reads
 // masked text and says where in the block the statement went (after the caret's statement, above a jump, not past the next statement); it
 // judges only carts the lexer reads without error.
 const KW = new Set(['fn', 'if', 'else', 'while', 'for', 'do', 'try', 'catch', 'switch', 'match', 'case', 'default', 'struct', 'enum', 'namespace',

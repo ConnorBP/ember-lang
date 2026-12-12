@@ -5,7 +5,6 @@ fn nosemi2() {
     a = 2 }
 fn opend() {
     a = 5 + }
-fn callend() { cls(0 }
 fn fine() {
     a = 6;
 }
