@@ -993,9 +993,9 @@
     F.where_ = '';
     formNotes(notes);
     if (F.elsewhere && st.opts && st.opts.openFile) {
-      var there = F.elsewhere, go = el('button', 'link', 'Open ' + there.path + ' at ' + there.fn);
+      var there = F.elsewhere, go = el('button', 'ide-spr-btn', 'Open ' + there.path + ' at ' + there.fn);
       go.type = 'button';
-      go.addEventListener('click', function () { st.opts.openFile(there.path, there.line, 0); });
+      go.addEventListener('click', function () { close('user'); st.opts.openFile(there.path, there.line, 0); });
       st.form.notes.appendChild(go);
     }
     F.create.disabled = true;
