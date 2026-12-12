@@ -567,9 +567,9 @@ global fm_famday: i64 = 0;
 global fm_dearday: i64 = 0;
 // Words 43..46 as loaded without this build's bits (0-22, 25-30 of word 43), written back so a later wave's data survives.
 global ext_raw: i64[4] = [0, 0, 0, 0];
-// The visit (not saved). fm_on: 1 while the visitor is here, 2 on the way out. fm_who: which neighbour. fm_pick: the
+// The visit (not saved). vis_on: 1 while the visitor is here, 2 on the way out. fm_who: which neighbour. fm_pick: the
 // neighbour the INVITE row names. fm_job: the verb in progress, at vis_job_cell (Wick's tile is fm_wick_goal).
-global fm_on: i64 = 0;
+global vis_on: i64 = 0;
 global fm_who: i64 = 0;
 global fm_pick: i64 = 0;
 global fm_heart_until: i64 = 0;
@@ -2149,7 +2149,7 @@ fn warn_check() {
 fn minute_step() {
   g_min += 1;
   if (g_min >= 1440) { g_min = 0; g_day += 1; fm_visited = 0; }
-  if (fm_on == 1) { fm_left -= 1; if (fm_left <= 0) { fam_leave(); } }
+  if (vis_on == 1) { fm_left -= 1; if (fm_left <= 0) { fam_leave(); } }
   if (fm_famday != 0) { fam_knock(); }
   g_night = phase_of(g_min);
   if (g_night != g_mph) { music_phase(); }
@@ -3072,7 +3072,7 @@ fn draw_objects(dn: i64, show_wick: bool) {
       draw_wick(true);
     }
   } else { w_hold = 0; }
-  if (fm_on != 0) { draw_visitor(); }
+  if (vis_on != 0) { draw_visitor(); }
   zmode(0);
 }
 
@@ -3212,7 +3212,7 @@ fn hop_visitor() {
   if (walk[vis_goal] == 0) { vis_goal = vis_step > 0 ? vis_next : vis_cell; }
   if (walk[vis_cell] != 0 && (vis_step == 0 || walk[vis_next] != 0)) { return; }
   vis_cell = nearest_reachable(vis_x(), vis_y());
-  vis_next = vis_cell; vis_goal = fm_on == 2 ? door_cell() : vis_cell; vis_step = 0;
+  vis_next = vis_cell; vis_goal = vis_on == 2 ? door_cell() : vis_cell; vis_step = 0;
 }
 
 // Is any tile still ahead on Wick's path covered now?
@@ -3242,7 +3242,7 @@ fn replan_wick(ed: i64, sold: i64) {
     end_action();
   }
   hop_wick();
-  if (fm_on != 0) { hop_visitor(); }
+  if (vis_on != 0) { hop_visitor(); }
 }
 
 fn commit_layout(ed: i64, sold: i64) {
@@ -3765,12 +3765,12 @@ fn on_wick() -> bool {
 }
 
 fn visitor_hint() -> bool {
-  if (fm_on == 1 && on_visitor() && !at_door()) { fam_name(fm_who); text("  A:VISIT"); return true; }
+  if (vis_on == 1 && on_visitor() && !at_door()) { fam_name(fm_who); text("  A:VISIT"); return true; }
   return false;
 }
 
 fn hint_name(shadow: bool) {
-  if (fm_on != 0) { if (visitor_hint()) { return; } }
+  if (vis_on != 0) { if (visitor_hint()) { return; } }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (on_wick() && (g_coal != 0 || !at_door())) { text("WICK  "); if (g_coal != 0) { text("A:RELIGHT"); } else { text(w_state != 3 ? "A:CHEER" : (dream_ready() ? "A:DREAM" : "ASLEEP")); } return; }
   if (o >= 0) { item_name(ob_k[o]); if (K_MENU[ob_k[o]] != 0) { text("  A:USE"); } return; }
@@ -3929,7 +3929,7 @@ fn open_menu(o: i64) {
 fn open_door_menu() {
   menu_v[0] = V_WORK; menu_v[1] = V_LETTER; menu_n = 2;
   if (g_berries > 0) { menu_v[2] = V_SELL; menu_n = 3; }
-  if (g_level >= 2 && g_min >= 540 && g_min < 1080 && fm_visited == 0 && fm_on == 0 && g_sulk == 0 && w_state != 4) { menu_v[menu_n] = V_INVITE; menu_n += 1; }
+  if (g_level >= 2 && g_min >= 540 && g_min < 1080 && fm_visited == 0 && vis_on == 0 && g_sulk == 0 && w_state != 4) { menu_v[menu_n] = V_INVITE; menu_n += 1; }
   menu_sel = 0; menu_obj = -1; crit_row = -1;
   g_panel = 1;
   snd_open();
@@ -3953,7 +3953,7 @@ fn walk_here() {
 
 fn live_action() {
   if (g_coal != 0) { relight(); return; }
-  if (fm_on == 1 && on_visitor() && !at_door()) { if (night_locked()) { snd_buzz(); } else { fam_menu(); } return; }
+  if (vis_on == 1 && on_visitor() && !at_door()) { if (night_locked()) { snd_buzz(); } else { fam_menu(); } return; }
   if (on_wick() && !at_door()) { if (w_state != 3) { cheer(); } else if (dream_ready()) { dream_open(); } else { toast(12, FOG, 0); snd_pop(); } return; }
   let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
   if (o >= 0) { open_menu(o); return; }
@@ -4029,7 +4029,7 @@ fn tick_live() {
   else if (g_panel == 7) { confirm_input(); }
   else if (g_panel == 8) { help_input(); }
   else if (g_panel == 10) { tick_dream(); }
-  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (fm_on != 0) { fam_tick(); } }
+  if (g_panel == 0 || g_panel == 1) { wick_tick(); if (vis_on != 0) { fam_tick(); } }
   if (g_panel == 0) { clock_tick(); tut_tick(); }
   if (g_panel == 0 || g_panel == 1) { pt_tick(); }
   toast_tick();
@@ -4173,7 +4173,7 @@ fn load_ext(say: bool, fam_only: bool) {
   fm_visited = (x[1] & 65535) == g_day ? (x[5] >> 25) & 1 : 0;
   let today: bool = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 && ((x[5] >> 26) & 1) == 1 && ((x[5] >> 27) & 7) == (letter_day() & 7);
   fm_famday = today ? 1 : 0;
-  fm_dearday = today ? (x[5] >> 30) & 1 : 0;
+  fm_dearday = today && fm_sweet != 0 ? (x[5] >> 30) & 1 : 0;
   if (fam_only) { return; }
   g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
   g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
@@ -4934,7 +4934,7 @@ fn draw_whittle() {
 fn work_ok() -> bool {
   if (g_min < 480 || g_min >= 780) { toast(40, FLAME, 0); snd_buzz(); return false; }
   if (g_sulk != 0) { w_emote = 7; w_emt = 90; snd_buzz(); return false; }
-  if (fm_on == 1) { toast(58, GLOW, 0); snd_buzz(); return false; }
+  if (vis_on == 1) { toast(58, GLOW, 0); snd_buzz(); return false; }
   return true;
 }
 
@@ -5577,7 +5577,7 @@ fn cs_draw() {
 
 
 // ---- the neighbours (family waves F1, F2) ----
-// Nothing here runs, and no rnd() is drawn, until the player invites a neighbour at the door (fm_on is 0 until then).
+// Nothing here runs, and no rnd() is drawn, until the player invites a neighbour at the door (vis_on is 0 until then).
 fn door_cell() -> i64 { return cell(g_n - 2, 0); }
 fn vis_x() -> i64 { return vis_cell % GW - 1; }
 fn vis_y() -> i64 { return vis_cell / GW - 1; }
@@ -5672,7 +5672,7 @@ fn snd_knock() { voice(0, 6); beep(220, 40); dtone(0, 220, 220, 40, 6, 6); }
 
 // who comes in through the door: asked in (INVITE) or knocking on their own.
 fn fam_arrive(who: i64, knocked: bool) {
-  fm_who = who; fm_on = 1; fm_visited = 1; vis_cell = door_cell(); vis_next = vis_cell; vis_goal = vis_cell; vis_step = 0; fm_wait = 0;
+  fm_who = who; vis_on = 1; fm_visited = 1; vis_cell = door_cell(); vis_next = vis_cell; vis_goal = vis_cell; vis_step = 0; fm_wait = 0;
   fm_left = FM_VISIT_MINUTES + (fm_warm[who] >= FM_WARM_GOOD ? 60 : 0); fm_gain = 0; fm_job = 0; vis_job_ticks = 0;
   fm_heart_until = 0;
   if (fm_sweet == who + 1) { fm_heart_until = g_tick + 120; w_emote = 9; w_emt = 120; }
@@ -5688,7 +5688,7 @@ fn fam_invite() { fam_arrive(fm_pick, false); }
 // friend from a start set by the day) knocks if Wick is free. The INVITE row stays free until 16:00 and the visit
 // runs past 19:00.
 fn fam_knock() {
-  if (fm_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || night_locked() || ((g_day * 2654435761) >> 7) % 2 == 0 || g_min != FM_KNOCK_FROM + g_day * 37 % 60) { return; }
+  if (vis_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || night_locked() || ((g_day * 2654435761) >> 7) % 2 == 0 || g_min != FM_KNOCK_FROM + g_day * 37 % 60) { return; }
   let first: i64 = fm_sweet > 0 ? fm_sweet - 1 : g_day % 3;
   for (let mut k: i64 = 0; k < 3; k += 1) {
     if (fm_warm[(first + k) % 3] >= FM_WARM_FRIEND) { fam_arrive((first + k) % 3, true); return; }
@@ -5696,7 +5696,7 @@ fn fam_knock() {
 }
 
 fn fam_leave() {
-  fm_on = 2; fm_job = 0; vis_job_ticks = 0; vis_goal = door_cell(); fm_wait = 90;
+  vis_on = 2; fm_job = 0; vis_job_ticks = 0; vis_goal = door_cell(); fm_wait = 90;
   if (need[4] >= FM_PARTING_COZY_AT && fm_gain < FM_VISIT_WARMTH_CAP) { fam_warm_up(2); }
 }
 
@@ -5772,7 +5772,7 @@ fn fam_tick() {
     return;
   }
   if (vis_cell != vis_goal) { fam_step(); return; }
-  if (fm_on == 2) { fm_wait -= 1; if (fm_wait <= 0) { fm_on = 0; toast(59, FOG, 0); } return; }
+  if (vis_on == 2) { fm_wait -= 1; if (fm_wait <= 0) { vis_on = 0; toast(59, FOG, 0); } return; }
   if (vis_job_ticks > 0) { vis_job_ticks -= 1; if (vis_job_ticks == 0) { fm_job = 0; } return; }
   if (fm_job != 0) { fam_join(); return; }
   if (vis_cell == door_cell()) { fm_wait = min_i64(fm_wait, 1); }
@@ -5796,7 +5796,7 @@ fn draw_visitor() {
   let dy: i64 = vis_step > 0 ? vis_next / GW - 1 - y0 : 0;
   let px: i64 = tsx(x0, y0) + (dx - dy) * 8 * vis_step / FM_STEP_TICKS + (vis_job_ticks > 0 && vis_cell == cell(w_tx, w_ty) ? (walk[vis_cell + 1] != 0 ? 6 : -6) : 0);
   let py: i64 = tsy(x0, y0) + 4 + (dx + dy) * 4 * vis_step / FM_STEP_TICKS;
-  let sit: bool = (vis_step == 0 && fm_on == 1) || fm_who == 2;
+  let sit: bool = (vis_step == 0 && vis_on == 1) || fm_who == 2;
   let tall: i64 = fm_who == 1 ? 2 : 0;
   let top: i64 = py - (sit ? 7 : 8) - tall;
   zdepth(8 * (x0 + y0 + 1) + 8 * (dx + dy) * vis_step / FM_STEP_TICKS);
@@ -5816,7 +5816,7 @@ fn draw_visitor() {
   } else {
     spr(S_FLAME0 + (g_tick / 7) % 2, px - 2, top - 5, 0);
   }
-  if (fm_on == 2 && vis_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
+  if (vis_on == 2 && vis_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
   if (fm_heart_until > g_tick) { emote_bubble(px + 3, top - 11, 9); }
 }
 
@@ -5876,7 +5876,7 @@ fn new_home() {
   g_coal = 0; g_hold_k = -1; g_auto = 0; g_tut = 0; g_tut_t = 0; g_cheers = 0; g_warned = 0; g_speed = 1;
   g_goals = 0; g_berries = 0; g_garden = 0; g_lday = 1; g_trk = 0; g_chd = 0; g_sulk = 0; w_ran = 0; w_work = 0;
   wh_res = 0; wh_min = 0; sq_p = -1; sq_qn = 0; ts_ref = 0; lamp_off = 0;
-  ext_zero(); dr_deep = 0; g_ev = 0; fm_on = 0;
+  ext_zero(); dr_deep = 0; g_ev = 0; vis_on = 0;
   w_tx = 2; w_ty = 2; w_nx = 2; w_ny = 2; w_p = 0; w_state = 0; w_face = 0; w_act = 0; w_obj = -1; w_min = 0;
   w_auto = 0; w_ord = 0; w_seat = 0; w_idle = 0; w_emote = 0; w_emt = 0; w_tt = 0;
   path_n = 0; path_i = 0; q_v = 0; dl_t = 0;
@@ -5991,7 +5991,6 @@ fn reloaded() {
   music_phase();
   // the calendar and the extension block are not layout: recompute and re-read them (a swap from code without
   // them adds them at their defaults, and the next autosave must not write those over the saved block)
-  if (vis_cell == 0) { fm_on = 0; }
   g_ev = ev_of(g_lday);
   if (load(0) == HF_MAGIC + HF_VERSION && (!ext_used() || (fm_warm[0] | fm_warm[1] | fm_warm[2] | fm_visited) == 0)) { load_ext(false, ext_used()); }
   if (layout_sum() != g_lsum) {
@@ -6000,7 +5999,7 @@ fn reloaded() {
     settle_house();
     w_act = 0; w_obj = -1; w_auto = 0; w_ord = 0; w_min = 0; w_tt = 0; w_ran = 0; w_work = 0; w_nn = 0; w_idle = 0; w_seat = 0;
     for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
-    w_state = g_coal != 0 ? 6 : 0; lm_dirty = 1; fm_on = 0;
+    w_state = g_coal != 0 ? 6 : 0; lm_dirty = 1; vis_on = 0;
     toast(20, FROST, 0);
     return;
   }
