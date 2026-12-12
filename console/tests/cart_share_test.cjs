@@ -200,8 +200,29 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.readImport(S.SITE + '?cart=hello').shipped, 'hello', 'this site stock link');
     eq(S.readImport('https://evil.example/?cart=hello').shipped, '', 'a foreign address vouches for nothing');
     eq(S.readImport('HTTPS://EMBER.SEGFAULT.SITE/' + e.fragment).kind, 'link', 'an uppercase scheme and host');
-    eq(S.nameProblem({ files: { 'main.ember': '', ['a'.repeat(59) + '.ember']: '' } }).indexOf('rename it') > 0, true, 'a legacy long name is named');
+    eq(/at most 64 characters\)$/.test(S.nameProblem({ files: { 'main.ember': '', ['a'.repeat(59) + '.ember']: '' } })), true, 'a legacy long name is named, and the caller says what to do');
     eq(S.nameProblem({ files: { 'main.ember': '' } }), '', 'short names pass');
+  });
+  await test('nested or swarming JSON is refused before it is parsed', async () => {
+    const cpuMs = (fn) => { const t = process.cpuUsage(); const v = fn(); return { v: v, ms: process.cpuUsage(t).user / 1000 }; };
+    const nested = '['.repeat(1e6) + ']'.repeat(1e6);
+    const swarm = '[' + '{},'.repeat(650000) + '{}]';
+    for (const text of ['{"a":' + nested + '}', '{"format":"' + S.FORMAT + '","a":' + nested + '}', '{"a":' + swarm + '}']) {
+      assert(text.length <= S.MAX_IMPORT_BYTES, 'the text is under the import cap');
+      const r = cpuMs(() => S.readImport(text));
+      assert(r.v.kind !== 'project', 'it is not a cart');
+      assert(r.ms < 50, 'an import of ' + text.length + ' characters takes ' + r.ms + ' ms of CPU');
+    }
+    const json = Buffer.from('{"a":' + nested.slice(0, 500000) + nested.slice(1e6, 1e6 + 500000) + '}');
+    const hex = ('00000000' + (S.fnv1a(json) >>> 0).toString(16)).slice(-8);
+    const link = '#share=1.z.' + json.length + '.' + hex + '.' + S.b64urlEncode(new Uint8Array(zlib.deflateRawSync(json, { level: 9 })));
+    assert(link.length < S.READ_FRAGMENT_MAX, 'the hostile link is short enough to be read');
+    const d = cpuMs(() => S.decodeHash(link));
+    eq(d.v.ok, false, 'a nested link is refused'); eq(d.v.reason, 'This is not an Ember Pocket cart.', 'as not a cart');
+    assert(d.ms < 50, 'a nested link takes ' + d.ms + ' ms of CPU');
+    const real = await S.encode({ title: 'T', files: { 'main.ember': 'fn a() {}\n', 'util.ember': 'fn b() {}\n' } }, deflate);
+    eq(S.decodeHash(real.fragment).ok, true, 'a real link still reads');
+    eq(S.readImport(S.projectFileText({ title: 'T', files: { 'main.ember': 'fn a() {}\n' } }, { tabs: ['main.ember'], active: 'main.ember' })).kind, 'project', 'a real project file still reads');
   });
   await test('hostile text stays fast and a link names no cart of this browser', async () => {
     const t0 = Date.now();

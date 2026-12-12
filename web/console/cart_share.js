@@ -192,7 +192,7 @@
   // One validator for a link payload, a project file and a pasted JSON. The result is a fresh object: nothing of the input is kept.
   var BAD_NAME = 'A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).';
   function readProject(obj) {
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return bad('This is not an Ember Pocket cart.');
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return bad(NOT_A_CART);
     if (obj.format !== FORMAT || obj.v !== 1) return bad('This is not an Ember Pocket cart of a version this page reads.');
     if (obj.entry !== ENTRY) return bad('The cart does not start from main.ember.');
     var raw = obj.files;
@@ -224,13 +224,13 @@
   function payloadOf(project) {
     return { format: FORMAT, v: 1, title: cleanTitle(project.title), entry: ENTRY, files: project.files };
   }
-  // '' when every file name could travel in a link, else which file to rename (names of stored carts may be older than the cap)
+  // '' when every file name could travel in a link or a project file, else which file to rename (names of stored carts may be older than the cap); the caller adds what to do
   function nameProblem(project) {
     var names = Object.keys(project.files), i, shown;
     for (i = 0; i < names.length; i++) {
       if (Bundle.shareableName(names[i])) continue;
       shown = names[i].length > 40 ? names[i].slice(0, 40) + '...' : names[i];
-      return shown + ' is not a name a link can carry (lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters): rename it to share this cart.';
+      return shown + ' is not a file name a cart can carry (lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters)';
     }
     return '';
   }
@@ -257,6 +257,23 @@
   }
 
   // hash is location.hash. { ok:false, none:true } when it is no share link at all.
+  // one pass over JSON text before it is parsed: a cart is shallow and has few separators, hostile nesting or swarms of tiny items are not worth parsing
+  var MAX_JSON_DEPTH = 8, MAX_JSON_TOKENS = 4 * MAX_FILES + 2 * MAX_TAB_ENTRIES + 64;
+  function jsonShapeOk(text) {
+    var depth = 0, tokens = 0, inString = false, i, c;
+    for (i = 0; i < text.length; i++) {
+      c = text.charCodeAt(i);
+      if (inString) { if (c === 92) i++; else if (c === 34) inString = false; continue; }
+      if (c === 34) inString = true;
+      else if (c === 123 || c === 91) { if (++depth > MAX_JSON_DEPTH) return false; tokens++; }
+      else if (c === 125 || c === 93) depth--;
+      else if (c === 44 || c === 58) tokens++;
+      if (tokens > MAX_JSON_TOKENS) return false;
+    }
+    return true;
+  }
+  var NOT_A_CART = 'This is not an Ember Pocket cart.';
+
   function decodeHash(hash) {
     if (typeof hash !== 'string' || hash.indexOf('#share=') !== 0) return { ok: false, none: true, reason: '' };
     var cut = 'This link was cut short or changed on the way, so its cart does not check out. Ask for the link again, or for the .ember file.';
@@ -271,7 +288,11 @@
     } else json = data;
     if (json.length !== want || hex8(fnv1a(json)) !== m[3]) return { ok: false, reason: cut };
     var obj;
-    try { obj = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json)); } catch (e) { return { ok: false, reason: cut }; }
+    try {
+      var jsonText = new TextDecoder('utf-8', { fatal: true }).decode(json);
+      if (!jsonShapeOk(jsonText)) return { ok: false, reason: NOT_A_CART };
+      obj = JSON.parse(jsonText);
+    } catch (e) { return { ok: false, reason: cut }; }
     var r = readProject(obj);
     if (!r.ok) return r;
     r.project.id = '';                                // a link names no cart of this browser, whatever its text claims
@@ -335,7 +356,7 @@
     if (!t) return { kind: 'none', reason: 'There is nothing to import: the text is empty.' };
     if (t.charAt(0) === '{') {
       var obj = null;
-      try { obj = JSON.parse(t); } catch (e) { obj = null; }
+      try { obj = jsonShapeOk(t) ? JSON.parse(t) : null; } catch (e) { obj = null; }
       if (obj && typeof obj === 'object' && obj.format === FORMAT) {
         r = readProject(obj);
         return r.ok ? { kind: 'project', project: r.project } : { kind: 'none', reason: r.reason };
