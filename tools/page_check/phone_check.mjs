@@ -1096,6 +1096,26 @@ async function main() {
       });
     }
 
+    // ---- Share in Cart actions: More on a phone with a bar, the editor menu in landscape ----
+    for (const [w, h] of [[390, 844], [844, 390], [667, 375]]) {
+      if (!(await boot(w, h, { mobile: true }))) { check(false, w + 'x' + h + ': the page loads'); continue; }
+      for (const scheme of ['light', 'dark']) {
+        const T = (x) => w + 'x' + h + ' ' + scheme + ': ' + x;
+        await sect(T('share label'), async () => {
+          await g.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }, { name: 'prefers-color-scheme', value: scheme }] });
+          const bar = (await evj('EP.App.phone.chrome()')) === 'bar';
+          if (bar) await openSheet('menu'); else { await openSheet('code'); await openSheet('edmenu'); }
+          const s = await evj(`(function () { const b = document.getElementById('btnShare'); b.scrollIntoView({ block: 'nearest' });
+            const r = b.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(b.querySelector('.share-label')); const t = range.getBoundingClientRect();
+            return { menu: !!b.closest(${JSON.stringify(bar ? '.ph-menu' : '.ph-edmenu')}), dx: (t.left + t.right - r.left - r.right) / 2, dy: (t.top + t.bottom - r.top - r.bottom) / 2,
+              inside: t.left >= r.left && t.right <= r.right && t.top >= r.top && t.bottom <= r.bottom, text: [t.left, t.top, t.right, t.bottom].map(Math.round), button: [r.left, r.top, r.right, r.bottom].map(Math.round) }; })()`);
+          check(s.menu && s.inside && Math.abs(s.dx) <= 2 && Math.abs(s.dy) <= 2, T('Share\'s label is inside its button in ' + (bar ? 'More' : 'the editor menu') + ' and centred (' + s.dx.toFixed(1) + ', ' + s.dy.toFixed(1) + ' px off; text ' + s.text.join(',') + ' in ' + s.button.join(',') + ')'));
+          if (scheme === 'light') await shot('share_label_' + w + 'x' + h);
+          await closeAll();
+        });
+      }
+    }
+
     // ---- the narrowest phone: the status line keeps a short Go to pill and the build number ----
     if (await boot(320, 568, { mobile: true })) {
       await sect('320x568 error pill', async () => {
