@@ -291,7 +291,7 @@ await sect('sprite', async () => {
   check(await ev("Array.prototype.some.call(document.querySelectorAll('.ide-spr button'), function (b) { return b.textContent === 'Open art.ember at load_sprites'; })"), 'sprite: and offers a link to open it');
   await ev("Array.prototype.filter.call(document.querySelectorAll('.ide-spr button'), function (b) { return /^Open art/.test(b.textContent); })[0].click()"); await sleep(400);
   check((await activeName()) === 'art.ember', 'sprite: the link shows art.ember (' + (await activeName()) + ')');
-  if (await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) await key('Escape', 'Escape', 27);
+  check(!(await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) && !(await ev("/the cart text was replaced/.test(document.getElementById('logList').textContent)")), 'sprite: the link closes the editor without logging that the text was replaced');
   await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(200);
 });
 
@@ -326,10 +326,13 @@ await sect('music_same_name', async () => {
   await ev(`(function () { const lis = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return !li.querySelector('.mk-item-file'); }); lis[0].querySelector('.mk-open').click(); })()`); await sleep(300);
   const label = await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return /code|Open /.test(b.textContent) && /Update|Insert|Open /.test(b.textContent); }).map(function (b) { return b.textContent; }).join('|')");
   check(/Update in code/.test(label), 'music: with the tune in the open file the button reads Update in code (' + label + ')');
+  await clickText('#musicBody button', 'New seed'); await sleep(300);
+  const before = await ev('EP.App.session().texts["main.ember"]');
   await ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (b) { return b.textContent === 'Update in code'; })[0].click()"); await sleep(400);
   check((await activeName()) === 'main.ember', 'music: Update in code stays in main.ember and does not open the tune of spare.ember (' + (await activeName()) + ')');
   const result = await ev("document.querySelector('#musicBody .mk-result').textContent");
   check(!/^Opened tune_dusk/.test(result), 'music: and it did not switch to the other tune (' + result.slice(0, 90) + ')');
+  check(/^Updated tune_dusk/.test(result) && !/already used/.test(result) && (await ev('EP.App.session().texts["main.ember"]')) !== before, 'music: the update works and changes main.ember although spare.ember holds a tune of that name (' + result.slice(0, 90) + ')');
   await ev("document.getElementById('musicPanel').open = false");
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
 });
