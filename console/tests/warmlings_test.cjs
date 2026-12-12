@@ -498,6 +498,24 @@ async function main() {
     if (failures === failuresBefore) { note('originality and ASCII'); }
   }
 
+  // ---- 2b. the plan's const tables are the cart's: a plan line may start with `...` and then holds the tail of the table ----
+  {
+    const plan = fs.readFileSync(path.join(REPO, 'docs', 'planning', 'plan_CART3_WARMLINGS.md'), 'utf8');
+    const stale = [];
+    let seen = 0;
+    for (const m of plan.matchAll(/^const (\w+): i64\[(\d+)\] = \[([^\]]*)\];/gm)) {
+      const mine = SOURCE.match(new RegExp('^const ' + m[1] + ': i64\\[(\\d+)\\] = \\[([^\\]]*)\\];', 'm'));
+      seen++;
+      if (!mine || mine[1] !== m[2]) { stale.push(m[1] + ' size'); continue; }
+      const theirs = m[3].split(',').map((x) => x.trim()), ours = mine[2].split(',').map((x) => x.trim());
+      const tail = theirs[0] === '...' ? theirs.slice(1) : theirs;
+      const off = ours.length - tail.length;
+      const differing = tail.map((x, i) => (off + i < 0 || x !== ours[off + i] ? m[1] + '[' + (off + i) + '] ' + x + ' != ' + ours[off + i] : '')).filter(Boolean);
+      stale.push(...differing);
+    }
+    ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '));
+  }
+
   if (args.indexOf('--tips') >= 0) { await tutorials(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
@@ -549,7 +567,7 @@ async function main() {
   {
     const WL = 1464598528 + 1;
     const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
-    const newGame = (salt) => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 1 * 64 + 15 * 65536; w[7] = 10; w[25] = salt * 33554432; w[63] = sum(w); return w; };
+    const newGame = (salt) => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 1 * 64 + 15 * 65536; w[7] = 10; w[23] = 2097152; w[25] = salt * 33554432; w[63] = sum(w); return w; };
     const decode = (w) => {
       const gl = []; for (let h = 0; h < 40; h++) gl.push((w[2 + Math.floor(h / 15)] >> (2 * (h % 15))) & 3);
       const man = []; for (let i = 0; i < 3; i++) { const m = (w[19] >> (10 * i)) & 1023; man.push({ wrap: m & 7, warm: m >> 3 }); }
