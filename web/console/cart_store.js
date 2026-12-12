@@ -15,6 +15,12 @@
   var Files = typeof module === 'object' && module && module.exports ? require('./cart_files.js') : EP.CartFiles;
   var Bundle = typeof module === 'object' && module && module.exports ? require('./cart_bundle.js') : EP.CartBundle;
 
+  // each entry once, in order, in one pass (a stored list is read as untrusted)
+  function onceEach(list, keep) {
+    var seen = Object.create(null), out = [];
+    list.forEach(function (t) { if (isText(t) && keep(t) && !seen[t]) { seen[t] = true; out.push(t); } });
+    return out;
+  }
   function isText(v) { return typeof v === 'string'; }
   function isPair(a) { return Array.isArray(a) && a.length === 2 && typeof a[0] === 'number' && typeof a[1] === 'number' && a[0] >= 0 && a[1] >= 0; }
 
@@ -29,7 +35,7 @@
       seen[m.files[i]] = true;
     }
     if (!seen[m.entry]) return null;
-    var tabs = Array.isArray(m.tabs) ? m.tabs.filter(function (t, i, all) { return seen[t] === true && all.indexOf(t) === i; }) : [];
+    var tabs = Array.isArray(m.tabs) ? onceEach(m.tabs, function (t) { return seen[t] === true; }) : [];
     var view = {};
     if (m.view && typeof m.view === 'object') {
       Object.keys(m.view).forEach(function (p) {
@@ -110,7 +116,7 @@
         if (!Bundle.validName(p) || p === Files.ENTRY) { skipped.push(p); return; }
         files[p] = t; order.push(p); recovered.push(p); hasDraft = true;
       });
-      var tabs = man ? man.tabs.filter(function (t, i, all) { return files[t] !== undefined && all.indexOf(t) === i; }) : [];
+      var tabs = man ? onceEach(man.tabs, function (t) { return files[t] !== undefined; }) : [];
       recovered.forEach(function (p) { if (tabs.indexOf(p) < 0) tabs.push(p); });
       if (tabs.indexOf(Files.ENTRY) < 0) tabs.unshift(Files.ENTRY);
       var active = man && files[man.active] !== undefined ? man.active : Files.ENTRY;

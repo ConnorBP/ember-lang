@@ -129,6 +129,25 @@ section('a manifest naming a file whose text is gone: reported, not invented', (
   eq([r.order, r.missing, r.tabs, r.active], [['main.ember', 'util.ember'], ['gone.ember'], ['main.ember'], 'main.ember'], 'read');
 });
 
+section('a stored manifest with repeated tabs reads each once, fast', () => {
+  const { st, m } = fresh();
+  const repeats = ['main.ember', 'util.ember', 'util.ember', 'main.ember', 'util.ember', 7, 'nope.ember'].concat(Array(100000).fill('util.ember'));
+  m.set(NS + 'files:c', JSON.stringify(mf(['util.ember'], { tabs: repeats })));
+  m.set(NS + 'fdraft:c:util.ember', UTIL);
+  const t0 = Date.now();
+  const r = st.read('c', ORIG);
+  eq(r.tabs, ['main.ember', 'util.ember'], 'each tab once, in order');
+  assert(Date.now() - t0 < 200, 'under 200 ms');
+});
+
+section('a stored file name over 64 characters still loads', () => {
+  const { st, m } = fresh();
+  const long = 'a'.repeat(70) + '.ember';
+  st.addFile('c', long, UTIL, mf([long], { tabs: ['main.ember', long] }));
+  const r = st.read('c', ORIG);
+  eq([r.order, r.tabs, r.skipped, r.badKey], [['main.ember', long], ['main.ember', long], [], null], 'a long stored name is kept');
+});
+
 section('a manifest may carry an empty file', () => {
   const { st } = fresh();
   st.addFile('c', 'empty.ember', '', mf(['empty.ember']));

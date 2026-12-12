@@ -225,6 +225,22 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.readProject(proj(base, ['main.ember', 'util.ember', 'main.ember'])).project.tabs, ['main.ember', 'util.ember'], 'a repeated tab is kept once, in order');
     eq(S.readProject(proj({ 'main.ember': 'x', ['x'.repeat(5000) + '.ember']: 'y' })).ok, false, 'a 5000 character file name is refused');
     eq(S.readProject(proj({ 'main.ember': 'x', ['x'.repeat(58) + '.ember']: 'y' })).ok, true, 'a 64 character file name is allowed');
+    eq(S.readProject(proj({ 'main.ember': 'x', ['x'.repeat(59) + '.ember']: 'y' })).ok, false, 'a 65 character file name is refused');
+    eq(/at most 64/.test(S.readProject(proj({ 'main.ember': 'x', ['x'.repeat(59) + '.ember']: 'y' })).reason), true, 'and the reason says the limit');
+    const hostile = (junk, copies) => ({ format: S.FORMAT, v: 1, title: 't', entry: 'main.ember', files: { 'main.ember': 'fn a() {}\n' }, tabs: Array(junk).fill(0).concat(Array(copies).fill('main.ember')) });
+    for (const [junk, copies] of [[150000, 30000], [250000, 45000]]) {
+      const json = new TextEncoder().encode(JSON.stringify(hostile(junk, copies)));
+      const t0 = Date.now();
+      const r = S.readProject(JSON.parse(new TextDecoder().decode(json)));
+      const took = Date.now() - t0;
+      eq(r.ok, true, 'a link with ' + junk + ' junk tabs and ' + copies + ' copies still reads');
+      eq(r.project.tabs, [], 'the junk fills the scanned part, so no tab is kept');
+      if (took > 200) throw new Error('reading ' + junk + ' junk tabs finishes in under 200 ms, took ' + took);
+    }
+    const mixed = { format: S.FORMAT, v: 1, title: 't', entry: 'main.ember', files: { 'main.ember': 'x', 'util.ember': 'y' }, tabs: ['util.ember', 'main.ember'].concat(Array(200000).fill('util.ember')) };
+    const t1 = Date.now();
+    eq(S.readProject(mixed).project.tabs, ['util.ember', 'main.ember'], 'a long run of copies after the real tabs keeps each once');
+    if (Date.now() - t1 > 200) throw new Error('copies of one tab finish in under 200 ms, took ' + (Date.now() - t1));
     const url = S.readImport('https://example.com/some/page');
     eq(url.kind, 'none', 'a bare web address is not importable'); eq(/web address/.test(url.reason), true, 'and says so');
     eq(S.readImport('hello there').unlikely, true, 'text with no fn, struct or global is flagged');

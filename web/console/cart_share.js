@@ -13,7 +13,7 @@
 
   var SITE = 'https://ember.segfault.site/';
   var FORMAT = 'ember-cart', ENTRY = 'main.ember', TITLE_MAX = 48, DEFAULT_TITLE = 'Shared cart';
-  var MAX_FILES = 32, MAX_SOURCE_BYTES = Bundle.MAX_BYTES, MAX_JSON_BYTES = MAX_SOURCE_BYTES + 131072;
+  var MAX_FILES = 32, MAX_SOURCE_BYTES = Bundle.MAX_BYTES, MAX_JSON_BYTES = MAX_SOURCE_BYTES + 131072, MAX_TAB_ENTRIES = 4 * MAX_FILES;
   var READ_FRAGMENT_MAX = 65536, MAX_LINES = 65536, LINK_MAX = 32000, FITS_ANYWHERE = 2000, MAX_IMPORT_BYTES = 2 * MAX_SOURCE_BYTES;
   var ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
   var HASH_RE = /^#share=1\.([zp])\.(\d{1,7})\.([0-9a-f]{8})\.([A-Za-z0-9_-]+)$/;
@@ -199,7 +199,7 @@
     var names = Object.keys(raw), files = {}, total = 0, lines = 0, i;
     if (names.length < 1 || names.length > MAX_FILES) return bad('A cart holds 1 to ' + MAX_FILES + ' files; this one holds ' + names.length + '.');
     for (i = 0; i < names.length; i++) {
-      if (!Bundle.validName(names[i])) return bad('A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember).');
+      if (!Bundle.shareableName(names[i])) return bad('A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).');
       if (typeof raw[names[i]] !== 'string') return bad('A file of the cart is not text.');
       total += utf8(raw[names[i]]).length;
       if (total > MAX_SOURCE_BYTES) return bad('The cart is over ' + MAX_SOURCE_BYTES + ' bytes.');
@@ -208,7 +208,13 @@
       files[names[i]] = raw[names[i]];
     }
     if (!Object.prototype.hasOwnProperty.call(files, ENTRY)) return bad('The cart has no main.ember.');
-    var tabs = Array.isArray(obj.tabs) ? obj.tabs.filter(function (p, i, all) { return typeof p === 'string' && Object.prototype.hasOwnProperty.call(files, p) && all.indexOf(p) === i; }).slice(0, MAX_FILES) : [];
+    var tabs = [], seenTab = Object.create(null);
+    if (Array.isArray(obj.tabs)) {
+      for (i = 0; i < obj.tabs.length && i < MAX_TAB_ENTRIES && tabs.length < MAX_FILES; i++) {
+        var tab = obj.tabs[i];
+        if (typeof tab === 'string' && Object.prototype.hasOwnProperty.call(files, tab) && !seenTab[tab]) { seenTab[tab] = true; tabs.push(tab); }
+      }
+    }
     return { ok: true, project: {
       title: cleanTitle(obj.title), id: typeof obj.id === 'string' && ID_RE.test(obj.id) ? obj.id : '', entry: ENTRY, files: files,
       tabs: tabs, active: typeof obj.active === 'string' && tabs.indexOf(obj.active) >= 0 ? obj.active : ENTRY, bytes: total } };
