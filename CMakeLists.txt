@@ -2411,7 +2411,7 @@ if(EMBER_WASM_INTERP OR APPLE)
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/console_abi_test.cjs
                         $<TARGET_FILE:ember_console_web> ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(console_abi PROPERTIES TIMEOUT 300)
-            # on wasm2js the whole test takes about 19 minutes, so it checks only the frame hashes there
+            # on wasm2js the whole test takes 26 to 62 minutes, so it checks only the frame hashes there
             set(EC_WARMLINGS_ARGS "")
             if(EMBER_CONSOLE_WASM2JS)
                 set(EC_WARMLINGS_ARGS --hashes)
