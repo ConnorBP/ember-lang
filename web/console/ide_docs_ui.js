@@ -111,7 +111,7 @@
     }
     return true;
   }
-  // Examples that no cart compiles (sized integers, string, @obf_keyed, f32 fields, a declaration with a statement after it): keyed by exampleKey of the
+  // Examples that no cart compiles (sized integers, string, @obf_keyed, a declaration with a statement after it): keyed by exampleKey of the
   // text. docs_examples_test.cjs compiles every example in a fixture cart and fails, printing the list, when this one differs.
   var NOT_IN_A_CART = [
     '49058355', '573076c1', '646cc74f', '6b80f4ed', '7c6abdd3', '87338846', 'a06ec159',

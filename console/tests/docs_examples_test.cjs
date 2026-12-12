@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // docs_examples_test.cjs <REPO> [module.js]
 // Every guide example that the Docs offers Insert on is placed in a fixture cart where the Docs would put it and compiled by the console's
-// compiler. The examples that cannot compile in any cart (sized integers, string, @obf_keyed, f32 fields) are the list ide_docs_ui.js keeps
+// compiler. The examples that cannot compile in any cart (sized integers, string, @obf_keyed, a declaration with a statement after it) are the list ide_docs_ui.js keeps
 // (NOT_IN_A_CART); this test fails, and prints the list that fits, when the guide and the list disagree. Prints `docs_examples_test: PASS`. ASCII only.
 'use strict';
 const fs = require('fs');
