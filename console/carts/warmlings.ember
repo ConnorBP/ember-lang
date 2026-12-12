@@ -205,10 +205,10 @@ const TIP_ROWS: i64[60] = [
     40873572553325, 128312452666467, 182780573685043, 97424055678116,
     110649953568170, 157605614152420, 223525630764116, 183255872386161];
 const TIP_EVENTS: i64[15] = [1, 2, 10, 98, 395, 228, 261, 294, 3533, 15, 1, 16, 1, 15, 17];
-// a lucky event shows its tip's caption once: GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO
 // the sprite on a tip's caption: a base sprite (-1 soot, -2 a gap) and one drawn over it (a special's frame or the frost cap)
 const TIP_ICON: i64[15] = [0, 9, -1, 11, 28, 0, 0, 0, 27, 4, -2, 0, 5, 4, 4];
 const TIP_ICON_OVER: i64[15] = [-1, -1, -1, -1, -1, 6, 7, 8, -1, 31, -1, 6, -1, 31, -1];
+// a lucky event shows its tip's caption once: GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO
 const SIGHT_EVENT: i64[6] = [2, 3, 4, 5, 6, 16];
 const SIGHT_CAPTION: i64[6] = [5, 14, 21, 25, 29, 45];
 const SIGHT_TIP: i64[6] = [1, 3, 5, 6, 7, 11];
@@ -820,6 +820,7 @@ fn plain(c: i64) -> bool { return spc_of(c) == 0 && size_of(c) == 0 && movable(c
 fn add_mark(c: i64, bits: i64) { mark[c] = ((mark[c] as i64) | bits) as u8; }
 fn swap_cells(a: i64, b: i64) { let t: u8 = bd[a]; bd[a] = bd[b]; bd[b] = t; }
 fn soot_at(c: i64) -> i64 { return (soot_layers[c] as i64) & 3; }
+fn warm_at(c: i64) -> bool { return ((soot_layers[c] as i64) & WARM_BIT) != 0; }
 fn friend_bit(f: i64) -> i64 { return 1 << (f - 1); }
 
 fn brnd(n: i64) -> i64 {
@@ -1289,7 +1290,7 @@ fn climb_lanterns() -> bool {
 }
 
 // ------------------------------------------------------------ stirring a dead board
-// the tests splice the body of the hook in when DEAD_EVERY is set (2.4)
+// the test splices a body in when it sets BOT_TRACE to 1 (2.4)
 fn dead_board_hook() { }
 
 // puts the movable pieces back in a new order, never completing a run behind a cell
@@ -1476,6 +1477,8 @@ fn on_settled() {
     if (g_tip >= 0) {
         if (g_tip_wait >= TIP_PATIENCE) { tip_end(0, false); }
         else if (g_tip_step > 0) { g_ptr = tip_pointer(); }
+        else if (swap_matches(TIP_MOVE[g_tip] / 64, TIP_MOVE[g_tip] % 64)) { g_ptr = TIP_MOVE[g_tip]; }
+        else { tip_end(0, false); }
     }
     if (g_ptr >= 0) { g_hint = g_ptr; }
     if (g_hint < 0) {
@@ -1760,7 +1763,7 @@ fn focus_hit(want: i64, only_warm: bool) -> bool {
         if (want == 3 || want == 2) {
             if (size_of(c) != 0 && kind_of(c) == friend && touches_run(c)) { return true; }
         } else if (want == 12 || want == 14) {
-            if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && (!only_warm || ((soot_layers[c] as i64) & WARM_BIT) != 0) && touches_run(c)) { return true; }
+            if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && (!only_warm || warm_at(c)) && touches_run(c)) { return true; }
         } else if (spc_of(c) == want - 6 && kind_of(c) != NON_TREAT && ((mark[c] as i64) & M_RUN) != 0) { return true; }
     }
     return false;
@@ -1769,7 +1772,7 @@ fn focus_hit(want: i64, only_warm: bool) -> bool {
 fn tip_pointer() -> i64 {
     let want: i64 = tip_event(g_tip, g_tip_step);
     let mut only_warm: bool = false;
-    for (let mut c: i64 = 0; c < NC; c += 1) { if (fixed(c) && ((soot_layers[c] as i64) & WARM_BIT) != 0 && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING)) { only_warm = true; } }
+    for (let mut c: i64 = 0; c < NC; c += 1) { if (fixed(c) && warm_at(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING)) { only_warm = true; } }
     return find_move(want, only_warm);
 }
 
@@ -1784,10 +1787,12 @@ fn draw_bracket(c: i64) {
     let x: i64 = BX + (c % N) * CELL;
     let y: i64 = BY + (c / N) * CELL;
     color(AMBER);
-    rect(x, y, 3, 1); rect(x, y, 1, 3);
-    rect(x + CELL - 3, y, 3, 1); rect(x + CELL - 1, y, 1, 3);
-    rect(x, y + CELL - 1, 3, 1); rect(x, y + CELL - 3, 1, 3);
-    rect(x + CELL - 3, y + CELL - 1, 3, 1); rect(x + CELL - 1, y + CELL - 3, 1, 3);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let fx: i64 = (i % 2) * (CELL - 1);
+        let fy: i64 = (i / 2) * (CELL - 1);
+        rect(x + fx - (i % 2) * 2, y + fy, 3, 1);
+        rect(x + fx, y + fy - (i / 2) * 2, 1, 3);
+    }
 }
 
 fn draw_look() {
@@ -1876,13 +1881,13 @@ fn tip_text(id: i64) {
         case 17: text("ROSY CHEEKS! ONE MORE MATCH\nBESIDE IT AND IT WAKES UP."); return;
         case 18: text("AWAKE! IT SPARKS AWAY HOME.\nTREATS FLOAT PAST KINDLINGS."); return;
         case 20: text("FOUR ALIKE IN A LINE MAKE A\nBELLOWS. LINE UP FOUR HERE!"); return;
-        case 21: text("A BELLOWS! MATCH IT AND IT BLOWS\nAWAY EVERYTHING ABOVE IT."); return;
+        case 21: text("FOUR ALIKE MADE A BELLOWS! MATCH IT\nTO BLOW AWAY ALL ABOVE IT."); return;
         case 22: text("WHOOSH! MADE LOW, A BELLOWS\nCLEARS MORE OF ITS COLUMN."); return;
         case 24: text("AN L OR A T OF ONE KIND MAKES A\nPOTBELLY. MAKE ONE HERE!"); return;
-        case 25: text("A POTBELLY! MATCH IT AND THE TREATS\nAROUND IT TURN INTO ITS KIND."); return;
+        case 25: text("AN L OR T MADE A POTBELLY! MATCH IT\nAND ITS NEIGHBOURS BECOME ITS KIND."); return;
         case 26: text("MELTED! NOW THEY LINE UP ON THEIR\nOWN. IT SCRUBS SOOT THERE TOO."); return;
         case 28: text("FIVE ALIKE IN A LINE MAKE A SKY\nLANTERN. LINE UP FIVE HERE!"); return;
-        case 29: text("A SKY LANTERN! IT CLIMBS EACH MOVE.\nMATCH IT NOW, OR LET IT RISE FIRST."); return;
+        case 29: text("FIVE ALIKE MADE A SKY LANTERN! IT\nRISES EACH MOVE. MATCH IT ANY TIME."); return;
         case 30: text("UP AND AWAY! THE HIGHER IT FLIES,\nTHE MORE OF ITS KIND IT TAKES."); return;
         case 32: text("COALBY SLEEPS UNDER THE SOOT. A\nMATCH BESIDE HIM WARMS HIM UP."); return;
         case 33: text("ROSY! ONE MORE MATCH BESIDE HIM\nAND COALBY WAKES UP."); return;
@@ -1987,11 +1992,11 @@ fn draw_pop(x: i64, y: i64) {
 }
 
 fn blush(c: i64, x: i64, y: i64) {
-    if (((soot_layers[c] as i64) & WARM_BIT) != 0) { pset(x + 2, y + 6, FLAME); pset(x + 7, y + 6, FLAME); }
+    if (warm_at(c)) { pset(x + 2, y + 6, FLAME); pset(x + 7, y + 6, FLAME); }
 }
 
 fn draw_fixed(v: i64, c: i64, x: i64, y: i64) {
-    if (((soot_layers[c] as i64) & WARM_BIT) != 0) { pal(MIST, AMBER); }
+    if (warm_at(c)) { pal(MIST, AMBER); }
     if (((v >> 3) & 3) == SUB_SLEEPER) {
         spr(S_SLEEPER, x, y, 0);
         palreset();
@@ -2044,7 +2049,7 @@ fn draw_soot_smudge(c: i64, x: i64, y: i64) {
 
 fn draw_frost(c: i64, x: i64, y: i64) {
     spr(S_FROST, x, y, 0);
-    if (frost_at(c) == 2) { color(FROST); rectb(x, y, CELL, CELL); }
+    if (frost_at(c) == 2) { color(TIDE); rectb(x + 1, y + 1, 10, 10); }
 }
 
 fn draw_board() {
@@ -2063,13 +2068,13 @@ fn draw_board() {
     let mut c: i64 = 0;
     for (let mut y: i64 = BY; y < BY + N * CELL; y += CELL) {
         for (let mut x: i64 = BX; x < BX + N * CELL; x += CELL) {
-            if (((soot_layers[c] as i64) & 3) != 0) { draw_soot(c, x, y); }
+            if (soot_at(c) != 0) { draw_soot(c, x, y); }
             let v: i64 = bd[c] as i64;
             if (swapping && (c == g_sa || c == g_sb)) { c += 1; continue; }
             if (v != 0 && v < NON_TREAT && !special) { spr(v - 1, x + INSET, y + INSET + (off[c] as i64), 0); }
             else if (v != 0) { draw_piece(c, x + INSET, y + INSET + (off[c] as i64)); }
-            if (((soot_layers[c] as i64) & 3) != 0) { draw_soot_smudge(c, x, y); }
-            if (((soot_layers[c] as i64) & 12) != 0) { draw_frost(c, x, y); }
+            if (soot_at(c) != 0) { draw_soot_smudge(c, x, y); }
+            if (frost_at(c) != 0) { draw_frost(c, x, y); }
             c += 1;
         }
     }
@@ -2255,7 +2260,7 @@ fn draw_board_screen() {
     if (g_cap >= 0) { draw_caption(); }
 }
 
-// ------------------------------------------------------------ bot channel: the tests splice the bodies of these four empty functions in (2.4)
+// ------------------------------------------------------------ bot channel: empty here; the test splices the bodies in (2.4)
 fn trace_board(tag: u8[]) { }
 
 // ------------------------------------------------------------ hosts, hearts and the mantel

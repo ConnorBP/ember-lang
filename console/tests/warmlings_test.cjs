@@ -44,7 +44,7 @@ function patch(src, name, value) {
   return src.replace(re, 'const ' + name + ': i64 = ' + value + ';');
 }
 // every run but the tutorial section plays with TIPS 0: the bot's move queue starts with B, which ends a tip, and a scripted board would replace the seeded one
-// the cart ships four empty trace functions (2.4); a run with BOT_TRACE 1 gets these bodies in their place
+// the cart ships five empty functions (four traces and the dead-board hook, 2.4); a run with BOT_TRACE 1 gets these bodies in their place
 const TRACE_BODIES = {
   'fn dead_board_hook()': `fn dead_board_hook() {
     if (DEAD_EVERY > 0 && g_moves % DEAD_EVERY == 0 && g_moves != g_dead_at) {
@@ -441,6 +441,26 @@ async function main() {
     const bloated = E.load(SOURCE + '\n// ' + 'x'.repeat(100000) + '\n', 1);
     ok(bloated.rc === 0 && E.stat(14) === ops && E.stat(15) === lit, 'a 100,000 byte comment changes neither figure');
     note('compile: ' + ops + ' ops, ' + lit + ' literal bytes');
+  }
+
+  // ---- 1b. every goal fits its board: a target the layers cannot supply makes the house unwinnable ----
+  {
+    const popcount = (v) => { let n = 0; for (let b = BigInt(v); b > 0n; b >>= 1n) { n += Number(b & 1n); } return n; };
+    const SOOT1 = table('LV_SOOT1'), SOOT2 = table('LV_SOOT2'), FROST1 = table('LV_FROST1'), FROST2 = table('LV_FROST2'), SLEEP = table('LV_SLEEP');
+    const kindlings = (h) => { let n = 0; for (let v = BigInt(SLEEP[h]); v > 0n; v >>= 8n) { n += 1; } return h % 10 === 9 ? n - 1 : n; };
+    const problems = [];
+    for (let h = 0; h < GOAL_A.length; h++) {
+      for (const goal of [GOAL_A[h], GOAL_B[h]]) {
+        const kind = Math.floor(goal / 100000), target = goal % 100000;
+        if (kind === 2 && target > 2 * (popcount(SOOT1[h]) + popcount(SOOT2[h]))) { problems.push('house ' + (h + 1) + ' sweeps ' + target); }
+        if (kind === 6 && target > 2 * (popcount(FROST1[h]) + popcount(FROST2[h]))) { problems.push('house ' + (h + 1) + ' thaws ' + target); }
+        if (kind === 3 && target > kindlings(h)) { problems.push('house ' + (h + 1) + ' wakes ' + target); }
+        if (kind === 7 && Math.floor(target / 1000) > (h < 20 ? 5 : 6)) { problems.push('house ' + (h + 1) + ' gathers a missing kind'); }
+        if (kind === 5 && h % 10 !== 9) { problems.push('house ' + (h + 1) + ' asks for a friend'); }
+      }
+    }
+    ok(problems.length === 0, 'goals fit their boards: ' + problems.join(', '));
+    if (problems.length === 0) { note('goals fit their boards'); }
   }
 
   // ---- 2. originality and ASCII (plan 1.3): the cart, the guide section and this file ----
@@ -1007,6 +1027,30 @@ async function tutorials(E) {
     s.pump(BTN.B); s.pump(0); s.pump(0);
     ok(s.tips.some((x) => x.code === t * 10000 + 9900) && ((E.saves()[23] >> t) & 1) === 1, 'tip skip: B with nothing lifted ends the tip and marks it seen');
     ok(!!blk && true, 'tip skip: ran');
+  }
+
+  // another matching move while a tip waits on its first step: the brackets come back while the scripted move still matches, otherwise the tip ends at once
+  {
+    const bad = [];
+    for (const t of tipsHere) {
+      for (const pick of ['first', 'last']) {
+        HOUSE_KINDS = kindsOf(HOUSE[t]);
+        const s = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
+        s.intro();
+        const blk = s.settle();
+        if (!blk) { bad.push(t + ' no board'); continue; }
+        const { b, l } = decodeBoard(blk, 5);
+        const others = legalMoves(b, l).filter((m) => m.a * 64 + m.c !== MOVE[t]);
+        if (!others.length) continue;
+        const m = pick === 'first' ? others[0] : others[others.length - 1];
+        s.play(blk, m.a, m.c);
+        const next = s.settle();
+        const advanced = s.tips.some((x) => x.code > t * 10000 && x.code < t * 10000 + 9900);
+        const ended = s.tips.some((x) => x.code === t * 10000 + 9900);
+        if (!advanced && !ended && !(next && +next[6 + 2 * N] === MOVE[t])) { bad.push(t + ' ' + pick); }
+      }
+    }
+    ok(bad.length === 0, 'tip pointer: after another matching move the brackets return or the tip ends: ' + bad.join(', '));
   }
 
   // a replay (the house has Glints) shows no tip and does not start from the scripted board; SELECT on the goal card plays it again and leaves slot 23 alone
