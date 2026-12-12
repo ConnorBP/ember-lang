@@ -3401,17 +3401,30 @@ static void sec_wave3(const std::string& src) {
 
 // ------------------------------------------------------------------ the neighbour (HOMEFIRE family, wave F1; plan_HOMEFIRE_FAMILY.md 12.2)
 // Word 43 of a save, bits 0-6 GLIM's warmth and bit 25 "a visit happened today"; the rest of the block is made if missing.
-static std::vector<int64_t> with_family(std::vector<int64_t> w, int64_t word43) {
+// The day the save's letter is for: the day from 07:00, the day before until then.
+static int64_t letter_day_of(const std::vector<int64_t>& w) {
+    const int64_t day = w[1] & 65535;
+    return ((w[1] >> 16) & 31) >= 7 ? day : std::max<int64_t>(1, day - 1);
+}
+// A family-day flag (bit 26) carries the low 3 bits of its letter day in bits 27-29; a save built for a day and hour has them.
+static std::vector<int64_t> stamped(std::vector<int64_t> w) {
+    if (w[38] != 0 && ((w[43] >> 26) & 1) != 0) {
+        w[43] = (w[43] & ~(int64_t(7) << 27)) | ((letter_day_of(w) & 7) << 27);
+        w[47] = ext_sum31(w);
+    }
+    return with_checksum(w);
+}
+static std::vector<int64_t> with_family(std::vector<int64_t> w, int64_t word43, bool stamp = true) {
     if (w[38] == 0) {
         w[38] = 1213726721; w[39] = w[1] & 65535; w[40] = 0; w[41] = w[3]; w[42] = 0;
     }
     w[43] = word43;
     w[47] = ext_sum31(w);
-    return with_checksum(w);
+    return stamp ? stamped(w) : with_checksum(w);
 }
 static std::vector<int64_t> at_hour(std::vector<int64_t> w, int hour) {
     w[1] = (w[1] & ~(int64_t(31) << 16)) | (int64_t(hour) << 16);
-    return with_checksum(w);
+    return stamped(w);
 }
 
 // START, the cursor to the door (the 5x5 room's door tile is (3, 0)), A: the door menu is open.
@@ -3983,6 +3996,794 @@ static void sec_family_saves(const std::string& src) {
         const std::vector<int64_t> only_later = with_words(cot, later);
         if (family_save_after(src, only_later, "later words only", &after))
             hcheck(words_str(after, 38, 48) == words_str(only_later, 38, 48), "saves: a block that holds only later-wave words is written back, not dropped: got " + words_str(after, 38, 48));
+    }
+}
+
+
+// ------------------------------------------------------------------ three neighbours and courting (HOMEFIRE family, wave F2)
+static std::vector<int64_t> with_day(std::vector<int64_t> w, int day) {
+    w[1] = (w[1] & ~int64_t(65535)) | day;
+    if (w[38] != 0) { w[39] = day; w[47] = ext_sum31(w); }
+    return stamped(w);
+}
+// Word 43 as F2 lays it out: three warmths, the sweetheart (0 none, 1..3), the visited-today and family-day flags, and the
+// dear-one-day flag. The letter-day stamp (bits 27-29) comes from with_family, with_day and at_hour.
+static int64_t fam_word(int64_t glim, int64_t taper, int64_t stub, int64_t sweet = 0, bool visited = false, bool famday = false, bool dear = false) {
+    return glim + (taper << 7) + (stub << 14) + (sweet << 21) + (visited ? int64_t(1) << 25 : 0) + (famday ? int64_t(1) << 26 : 0) + (dear ? int64_t(1) << 30 : 0);
+}
+static std::vector<int64_t> drop_kind(std::vector<int64_t> w, int kind) {
+    for (int i = 14; i < 38; ++i) if ((w[size_t(i)] & 63) - 1 == kind) w[size_t(i)] = 0;
+    return w;
+}
+static std::vector<int64_t> put_item(std::vector<int64_t> w, int kind, int x, int y) {
+    for (int i = 14; i < 38; ++i) if (w[size_t(i)] == 0) { w[size_t(i)] = (kind + 1) + x * 64 + y * 1024; break; }
+    return w;
+}
+static std::vector<int64_t> no_windows(std::vector<int64_t> w) {
+    for (int i = 8; i < 14; ++i) w[size_t(i)] = 0;
+    return with_checksum(w);
+}
+// The full 8x8 house (level 6) with two stools at (4,6) and (5,6) in place of its ferns: two seats side by side that leave
+// the door column free (stools at (6,3) and (6,4) seal the door pocket in).
+static std::vector<int64_t> block_with_seat_pair(const std::vector<int64_t>& blk) { return with_checksum(put_item(put_item(drop_kind(blk, 10), 3, 4, 6), 3, 5, 6)); }
+// The full house without a music box, a stargazer or a window.
+static std::vector<int64_t> block_bare(const std::vector<int64_t>& blk) { return no_windows(with_checksum(drop_kind(drop_kind(blk, 12), 20))); }
+
+static void cursor_to(Driver& d, int64_t x, int64_t y) {
+    for (int i = 0; i < 30 && d.ok; ++i) {
+        if (gi("g_cx") < x) d.tap(2); else if (gi("g_cx") > x) d.tap(1);
+        else if (gi("g_cy") < y) d.tap(8); else if (gi("g_cy") > y) d.tap(4);
+        else break;
+    }
+}
+static int64_t door_cell_now() { return gi("g_n") + 9; }
+static void open_door_menu_at(Driver& d) {
+    d.idle(30);
+    d.tap(64);
+    cursor_to(d, gi("g_n") - 2, 0);
+    d.tap(16);
+}
+// INVITE: the door menu, UP to the INVITE row (the last), RIGHT `rights` times, A.
+static void invite_neighbour(Driver& d, int rights) {
+    open_door_menu_at(d);
+    d.tap(4);
+    for (int i = 0; i < rights; ++i) d.tap(2);
+    d.tap(16);
+}
+// The visitor sits at rest off the door tile with at least 40 ticks before they wander.
+static bool visitor_settled(Driver& d) {
+    for (int i = 0; i < 1500 && d.ok; ++i) {
+        if (gi("g_panel") == 0 && gi("vis_step") == 0 && gi("vis_cell") == gi("vis_goal") && gi("vis_cell") != door_cell_now() && gi("fm_wait") >= 40 && gi("fm_job") == 0 && gi("vis_job_ticks") == 0 && gi("fm_on") == 1) return true;
+        d.idle(1);
+    }
+    return false;
+}
+// The cursor on the visitor, A: the panel (menu_obj -2). `rows` DOWN presses select a row.
+static bool open_visitor_panel(Driver& d, int rows = 0) {
+    const int64_t c = gi("vis_cell");
+    cursor_to(d, c % 10 - 1, c / 10 - 1);
+    d.tap(16);
+    if (gi("g_panel") != 1 || gi("menu_obj") != -2) return false;
+    for (int i = 0; i < rows; ++i) d.tap(8);
+    return true;
+}
+static bool verb_joined(Driver& d, int verb) {
+    for (int i = 0; i < 2000 && d.ok; ++i) { if (gi("vis_job_ticks") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
+    return false;
+}
+static bool verb_over(Driver& d) {
+    for (int i = 0; i < 2000 && d.ok; ++i) { if (gi("fm_job") == 0 && gi("w_state") != 1) return true; d.idle(1); }
+    return false;
+}
+// The row of the panel that holds verb v, or -1.
+static int panel_row_of(int v) {
+    for (int r = 0; r < gi("menu_n"); ++r) if (ga("menu_v", r) == v) return r;
+    return -1;
+}
+// The pause panel's LETTER row: START, START, DOWN, A. The frame hash of the open letter, 0 when the letter did not open.
+static uint32_t letter_frame(Driver& d) {
+    d.idle(30); d.tap(64); d.tap(64); d.tap(8); d.tap(16); d.idle(2);
+    hcheck(d.ok && gi("g_panel") == 5, "letters: the letter panel is open (g_panel 5): got " + num(gi("g_panel")));
+    return d.ok && gi("g_panel") == 5 ? fnv_fb() : 0;
+}
+// The neighbour goal that takes slot 2 of the letter on a family day (the cart's goal_of): 16..18, 16..19 with a dear one.
+static int64_t family_goal(int64_t day, bool dear) {
+    const int64_t h = day * 2654435761LL % 2147483648LL;
+    return 16 + (h / (16 * 15 * 14)) % (dear ? 4 : 3);
+}
+// The goal slot s of an ordinary letter shows on a day from 4 (the 16-goal letter that F1 draws, and F2 in slots 0 and 1).
+static int64_t base_goal(int64_t day, int64_t s) {
+    const int64_t p = 16;
+    const int64_t h = day * 2654435761LL % 2147483648LL;
+    const int64_t i0 = h % p;
+    if (s == 0) return i0;
+    const int64_t r1 = (h / p) % (p - 1);
+    const int64_t i1 = r1 >= i0 ? r1 + 1 : r1;
+    if (s == 1) return i1;
+    int64_t r2 = (h / (p * (p - 1))) % (p - 2);
+    if (r2 >= std::min(i0, i1)) ++r2;
+    if (r2 >= std::max(i0, i1)) ++r2;
+    return r2;
+}
+// The first day from 4 on which slot `slot` of an ordinary letter is goal g (and slot 2 of a family-day letter is not).
+static int day_with_base_goal(int64_t goal, int64_t slot) {
+    for (int day = 4; day < 400; ++day) if (base_goal(day, slot) == goal) return day;
+    return -1;
+}
+// The first day from 4 whose family-day letter has neighbour goal g in slot 2.
+static int day_with_goal(int64_t goal, bool dear) {
+    for (int day = 4; day < 400; ++day) if (family_goal(day, dear) == goal) return day;
+    return -1;
+}
+// The first day from `from` on which a friend may knock (the cart's hash bit), or on which none does.
+static int knock_day(int from, bool knocks, int mod3 = -1) {
+    for (int day = from; day < from + 400; ++day) {
+        const bool bit = ((int64_t(day) * 2654435761LL) >> 7) % 2 != 0;
+        if (bit == knocks && (mod3 < 0 || day % 3 == mod3)) return day;
+    }
+    return -1;
+}
+
+// The panel rows by stage and furniture, the verbs, PAIR FLAMES and the courting verbs.
+static void family_courting(const std::string& src) {
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    const std::vector<int64_t> blk = fixture_words("homefire_w4_full.txt");
+    const std::vector<int64_t> pair = block_with_seat_pair(blk);
+    const std::vector<int64_t> bare = block_bare(blk);
+
+    // (d) The rows of a neighbour's panel: four for a neighbour, PAIR FLAMES as a fifth from CLOSE FRIEND (75) while nobody is the
+    // sweetheart, and for the sweetheart CHAT and the three courting verbs, whatever the house holds.
+    struct Panel { const char* tag; std::vector<int64_t> save; int rights; std::vector<int> rows; };
+    const std::vector<Panel> panels = {
+        {"TAPER at 10", with_family(at_hour(blk, 10), fam_word(5, 10, 0)), 1, {40, 41, 42, 44}},
+        {"TAPER at 74", with_family(at_hour(blk, 10), fam_word(5, 74, 0)), 1, {40, 41, 42, 44}},
+        {"TAPER at 75", with_family(at_hour(blk, 10), fam_word(5, 75, 0)), 1, {40, 41, 42, 44, 45}},
+        {"STUB at 100", with_family(at_hour(blk, 10), fam_word(5, 5, 100)), 2, {40, 41, 42, 44, 45}},
+        {"GLIM at 80 while TAPER is the sweetheart", with_family(at_hour(blk, 10), fam_word(80, 80, 0, 2)), 0, {40, 41, 42, 44}},
+        {"sweetheart TAPER in the full house (stargazer, music box, no seat pair)", with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48}},
+        {"sweetheart TAPER with a seat pair", with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48}},
+        {"sweetheart TAPER, no music box, stargazer or window", with_family(at_hour(bare, 10), fam_word(5, 80, 0, 2)), 1, {40, 46, 47, 48}},
+        {"sweetheart GLIM in the user's room (the window is walled off by the cot, no music box)", with_family(at_hour(cot, 10), fam_word(80, 0, 0, 1)), 0, {40, 46, 47, 48}},
+    };
+    for (const Panel& p : panels) {
+        if (!furn_boot(src, p.save, p.tag)) continue;
+        Driver d;
+        d.tag = p.tag;
+        invite_neighbour(d, p.rights);
+        hcheck(d.ok && visitor_settled(d) && open_visitor_panel(d), std::string("courting: ") + p.tag + ": A on the visitor opens the panel");
+        std::string got;
+        for (int r = 0; r < gi("menu_n"); ++r) got += (r ? " " : "") + num(ga("menu_v", r));
+        std::string want;
+        for (size_t r = 0; r < p.rows.size(); ++r) want += (r ? " " : "") + std::to_string(p.rows[r]);
+        hcheck(d.ok && got == want, std::string("courting: ") + p.tag + ": the rows are " + want + ": got " + got);
+    }
+
+    // (e) PLAY A TUNE at the music box (TAPER likes it: 5 + 2), and the lack toast when the house has none.
+    {
+        if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(5, 10, 0)), "tune")) {
+            Driver d;
+            d.tag = "tune";
+            invite_neighbour(d, 1);
+            const int64_t xp0 = gi("g_xp");
+            hcheck(visitor_settled(d) && open_visitor_panel(d, 3), "courting: TAPER's panel, row PLAY A TUNE");
+            hcheck(d.ok && ga("menu_v", 3) == 44, "courting: row 3 is PLAY A TUNE");
+            d.tap(16);
+            hcheck(verb_joined(d, 44), "courting: PLAY A TUNE starts once both are at the music box");
+            hcheck(d.ok && ga("fm_warm", 1) == 17 && gi("g_xp") == xp0 + 4 && gi("fm_gain") == 7, "courting: PLAY A TUNE: TAPER 10 + 5 + 2 for a liked verb = 17, xp +4: got " + num(ga("fm_warm", 1)) + " " + num(gi("g_xp") - xp0));
+            hcheck(d.ok && ga("fm_warm", 0) == 5 && ga("fm_warm", 2) == 0, "courting: the other neighbours' warmth did not move");
+        }
+        if (furn_boot(src, with_family(at_hour(bare, 10), fam_word(5, 10, 0)), "tune lack")) {
+            Driver d;
+            d.tag = "tune lack";
+            invite_neighbour(d, 1);
+            hcheck(visitor_settled(d) && open_visitor_panel(d, 3), "courting: TAPER's panel in a house without a music box");
+            d.tap(16);
+            d.idle(2);
+            hcheck(d.ok && gi("fm_job") == 0 && last_toast() == 62 && ga("ts_val", int(gi("ts_n")) - 1) == 8, "courting: PLAY A TUNE with no music box toasts NEEDS A MUSIC BOX (62, lack 8): got " + num(last_toast()));
+        }
+    }
+
+    // (f) Likes: each neighbour's liked verb adds 2 (GLIM the lamp, TAPER the tune, STUB the snack); a verb nobody likes adds none.
+    {
+        struct Like { const char* tag; int64_t word; int rights; int row; int64_t before; int64_t want; int who; };
+        const Like likes[] = {
+            {"GLIM SIT BY LAMP (liked)", fam_word(10, 0, 0), 0, 2, 10, 17, 0},
+            {"TAPER SIT BY LAMP (not liked)", fam_word(5, 10, 0), 1, 2, 10, 15, 1},
+            {"STUB SHARE SNACK (liked)", fam_word(5, 5, 10), 2, 1, 10, 17, 2},
+            {"GLIM CHAT", fam_word(10, 0, 0), 0, 0, 10, 13, 0},
+        };
+        for (const Like& l : likes) {
+            if (!furn_boot(src, with_family(at_hour(blk, 10), l.word), l.tag)) continue;
+            Driver d;
+            d.tag = l.tag;
+            invite_neighbour(d, l.rights);
+            hcheck(visitor_settled(d) && open_visitor_panel(d, l.row), std::string("courting: likes: ") + l.tag + ": the panel");
+            d.tap(16);
+            hcheck(verb_joined(d, int(ga("menu_v", l.row))) && ga("fm_warm", l.who) == l.want, std::string("courting: likes: ") + l.tag + ": warmth " + num(l.before) + " -> " + num(l.want) + ": got " + num(ga("fm_warm", l.who)));
+        }
+    }
+
+    // (g) PAIR FLAMES at CLOSE FRIEND: the neighbour becomes the sweetheart, the others stay friends, nobody else can be asked.
+    {
+        if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(75, 75, 0)), "pair flames")) {
+            Driver d;
+            d.tag = "pair flames";
+            invite_neighbour(d, 1);
+            const int64_t xp0 = gi("g_xp");
+            hcheck(visitor_settled(d) && open_visitor_panel(d), "courting: TAPER at 75, the panel");
+            d.tap(4);
+            hcheck(d.ok && ga("menu_v", int(gi("menu_sel"))) == 45, "courting: UP from the first row reaches PAIR FLAMES (45)");
+            d.tap(16);
+            hcheck(verb_joined(d, 45), "courting: PAIR FLAMES starts once both are together");
+            hcheck(d.ok && gi("fm_sweet") == 2 && last_toast() == 64 && gi("g_xp") == xp0 + 4 && ga("fm_warm", 1) == 75, "courting: TAPER is the sweetheart (fm_sweet 2), toast 64, xp +4, warmth unchanged: got " + num(gi("fm_sweet")) + " " + num(last_toast()));
+            hcheck(d.ok && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick") && gi("fm_heart_until") <= gi("g_tick") + 120, "courting: the sweetheart heart emote shows beside Wick and TAPER, for at most 120 ticks");
+            const std::vector<int64_t> s = save_words();
+            hcheck(((s[43] >> 21) & 3) == 2 && s[47] == ext_sum31(s), "courting: the sweetheart is saved in word 43 bits 21-22");
+            hcheck(verb_over(d), "courting: the verb ends");
+            d.idle(130);
+            hcheck(d.ok && gi("w_emote") != 9 && gi("fm_heart_until") <= gi("g_tick"), "courting: the heart is gone 130 ticks later");
+            // the panel now shows the sweetheart's rows, and a second neighbour cannot be asked
+            hcheck(visitor_settled(d) && open_visitor_panel(d), "courting: the panel after PAIR FLAMES");
+            std::string rows;
+            for (int r = 0; r < gi("menu_n"); ++r) rows += (r ? " " : "") + num(ga("menu_v", r));
+            hcheck(d.ok && rows == "40 46 47 48", "courting: the sweetheart's rows are CHAT, COUNT STARS, SWAY and SIT CLOSE: got " + rows);
+            hcheck(d.ok && fnv_fb() != 0, "courting: the stage word reads DEAR ONE");
+        }
+        // CLOSE FRIEND but the sweetheart is someone else: no PAIR FLAMES (checked in the panel table above); a sweetheart arrives with a heart
+        if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), "sweetheart arrives")) {
+            Driver d;
+            d.tag = "sweetheart arrives";
+            invite_neighbour(d, 1);
+            hcheck(d.ok && gi("fm_who") == 1 && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick"), "courting: the sweetheart's visit starts with the heart emote beside both flames");
+            d.idle(125);
+            hcheck(d.ok && gi("fm_heart_until") <= gi("g_tick") && gi("w_emote") != 9, "courting: and it is gone 125 ticks later");
+        }
+        if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(80, 5, 0, 1)), "other arrives")) {
+            Driver d;
+            d.tag = "other arrives";
+            invite_neighbour(d, 1);
+            hcheck(d.ok && gi("fm_who") == 1 && gi("fm_heart_until") <= gi("g_tick") && gi("w_emote") != 9, "courting: a friend who is not the sweetheart arrives with no heart");
+        }
+    }
+}
+
+// SWAY, SIT CLOSE and COUNT STARS, the cap, and the letter goals the neighbours complete.
+static void family_verbs_and_letters(const std::string& src, const std::string& f1) {
+    const std::vector<int64_t> blk = fixture_words("homefire_w4_full.txt");
+    const std::vector<int64_t> pair = block_with_seat_pair(blk);
+
+    // (h) SWAY (liked by TAPER: 6 + 2), then SIT CLOSE on two seats side by side (6, cut to 4 by the cap of 12 a visit).
+    if (furn_boot(src, with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), "sway")) {
+        Driver d;
+        d.tag = "sway";
+        invite_neighbour(d, 1);
+        const int64_t xp0 = gi("g_xp");
+        hcheck(visitor_settled(d) && open_visitor_panel(d, 2) && ga("menu_v", 2) == 47, "verbs: the sweetheart's panel, row SWAY");
+        d.tap(16);
+        hcheck(verb_joined(d, 47), "verbs: SWAY starts once both are at the music box");
+        hcheck(d.ok && ga("fm_warm", 1) == 88 && gi("fm_gain") == 8 && gi("g_xp") == xp0 + 4 && gi("w_emote") == 9 && gi("fm_heart_until") > gi("g_tick"),
+               "verbs: SWAY: warmth 80 + 6 + 2 = 88, xp +4, the heart emote: got " + num(ga("fm_warm", 1)) + " " + num(gi("g_xp") - xp0));
+        hcheck(verb_over(d), "verbs: SWAY ends");
+        hcheck(visitor_settled(d) && open_visitor_panel(d, 3) && ga("menu_v", 3) == 48, "verbs: row SIT CLOSE");
+        d.tap(16);
+        hcheck(verb_joined(d, 48), "verbs: SIT CLOSE starts once Wick is on his seat and the visitor at the seat beside it");
+        const int64_t seat = gi("fm_seat");
+        const int64_t kind = ga("ob_k", int(seat));
+        int64_t mate = -1;
+        for (int64_t j = 0; j < gi("ob_n"); ++j) {
+            const int64_t kj = ga("ob_k", int(j));
+            if (j != seat && (kj == 3 || kj == 11) && std::abs(ga("ob_x", int(j)) - ga("ob_x", int(seat))) + std::abs(ga("ob_y", int(j)) - ga("ob_y", int(seat))) == 1) mate = j;
+        }
+        hcheck(d.ok && (kind == 3 || kind == 11) && mate >= 0 && gi("w_seat") == 1 && gi("w_obj") == seat, "verbs: SIT CLOSE: Wick sits on a stool or armchair (item " + num(seat) + ") with another beside it (" + num(mate) + ")");
+        hcheck(d.ok && ga("fm_warm", 1) == 92 && gi("fm_gain") == 12, "verbs: SIT CLOSE: the cap of 12 cuts 6 to 4, warmth 92: got " + num(ga("fm_warm", 1)) + " " + num(gi("fm_gain")));
+        hcheck(verb_over(d) && gi("w_seat") == 0 && gi("w_obj") == -1, "verbs: SIT CLOSE ends and Wick stands up");
+        // COUNT STARS before 19:00 is refused with the stars toast, and starts nothing
+        hcheck(visitor_settled(d) && open_visitor_panel(d, 1) && ga("menu_v", 1) == 46, "verbs: row COUNT STARS");
+        d.tap(16);
+        d.idle(2);
+        hcheck(d.ok && last_toast() == 15 && gi("fm_job") == 0, "verbs: COUNT STARS by day toasts STARS COME OUT AT 19:00 (15): got " + num(last_toast()));
+    }
+    {
+        // COUNT STARS at night, GLIM the sweetheart (likes it: 6 + 2), on a day whose letter asks for it
+        const int64_t slot = 2;
+        const int day = day_with_goal(19, true);
+        hcheck(day > 0, "verbs: a day whose letter has COUNT STARS TOGETHER exists");
+        if (day > 0 && furn_boot(src, with_family(at_hour(with_day(pair, day), 17), fam_word(80, 0, 0, 1, false, true, true)), "stars")) {
+            Driver d;
+            d.tag = "stars";
+            invite_neighbour(d, 0);
+            hcheck(d.ok && gi("fm_on") == 1 && gi("g_lday") == day && gi("fm_famday") == 1 && gi("fm_dearday") == 1 && ((gi("g_goals") >> slot) & 1) == 0, "verbs: stars: day " + num(day) + ", the goal not done yet");
+            for (int i = 0; i < 12 * 60 * 3 && d.ok && gi("g_min") < 1140; ++i) d.idle(1);
+            hcheck(d.ok && gi("g_min") >= 1140 && gi("fm_on") == 1, "verbs: stars: 19:00 and the visit goes on (4 hours from FAST FRIEND)");
+            hcheck(visitor_settled(d) && open_visitor_panel(d, 1) && ga("menu_v", 1) == 46, "verbs: stars: row COUNT STARS");
+            d.tap(16);
+            hcheck(verb_joined(d, 46), "verbs: COUNT STARS starts at night at the stargazer");
+            hcheck(d.ok && ga("fm_warm", 0) == 88 && gi("w_emote") == 9, "verbs: COUNT STARS: warmth 80 + 6 + 2 = 88, the heart emote: got " + num(ga("fm_warm", 0)));
+            hcheck(d.ok && ((gi("g_goals") >> slot) & 1) == 1, "verbs: the letter goal COUNT STARS TOGETHER is done");
+            const int64_t at = gi("fm_wick_goal");
+            bool near_star = false;
+            for (int64_t j = 0; j < gi("ob_n"); ++j) if (ga("ob_k", int(j)) == 20) {
+                const int64_t x = at % 10 - 1, y = at / 10 - 1, sx = ga("ob_x", int(j)), sy = ga("ob_y", int(j));
+                near_star = std::abs(x - sx) + std::abs(y - sy) == 1;
+            }
+            hcheck(near_star, "verbs: Wick stands beside the stargazer");
+        }
+    }
+    // COUNT STARS at a window when there is no stargazer: the tile in front of it or beside it along the wall
+    if (furn_boot(src, with_family(at_hour(drop_kind(pair, 20), 17), fam_word(80, 0, 0, 1)), "window stars")) {
+        Driver d;
+        d.tag = "window stars";
+        invite_neighbour(d, 0);
+        d.idle(12 * 60 * 2 + 30);
+        hcheck(d.ok && gi("g_min") >= 1140 && gi("fm_on") == 1 && visitor_settled(d) && open_visitor_panel(d, 1) && ga("menu_v", 1) == 46, "verbs: a window alone offers COUNT STARS");
+        d.tap(16);
+        hcheck(verb_joined(d, 46) && ga("fm_warm", 0) == 88, "verbs: COUNT STARS at a window: warmth 88");
+    }
+
+    // The letter goals that share their words with a solo verb: PLAY A TUNE (11) from PLAY A TUNE and SWAY with a neighbour, EAT A SNACK (1)
+    // from SHARE SNACK.
+    {
+        struct Goal { const char* tag; int goal; int64_t word; int rights; int row; int verb; const std::vector<int64_t>* house; };
+        const Goal goals[] = {
+            {"PLAY A TUNE with TAPER", 11, fam_word(5, 10, 0), 1, 3, 44, &blk},
+            {"SWAY with the sweetheart", 11, fam_word(5, 80, 0, 2), 1, 2, 47, &blk},
+            {"SHARE SNACK with GLIM", 1, fam_word(10, 0, 0), 0, 1, 41, &blk},
+        };
+        for (const Goal& g : goals) {
+            const int day = day_with_base_goal(g.goal, 0);
+            hcheck(day > 0, std::string("letters: a day whose letter has goal ") + std::to_string(g.goal) + " in slot 0 exists");
+            if (day <= 0 || !furn_boot(src, with_family(at_hour(with_day(*g.house, day), 10), g.word), g.tag)) continue;
+            Driver d;
+            d.tag = g.tag;
+            invite_neighbour(d, g.rights);
+            hcheck(d.ok && (gi("g_goals") & 1) == 0, std::string("letters: ") + g.tag + ": the goal is not done yet");
+            hcheck(visitor_settled(d) && open_visitor_panel(d, g.row) && ga("menu_v", g.row) == g.verb, std::string("letters: ") + g.tag + ": the row");
+            d.tap(16);
+            hcheck(verb_joined(d, g.verb) && (gi("g_goals") & 1) == 1, std::string("letters: ") + g.tag + ": the letter goal is done when the verb starts");
+        }
+    }
+    // The heart bubble of a dear one lasts 120 ticks even while the visitor's panel is open.
+    if (furn_boot(src, with_family(at_hour(blk, 10), fam_word(5, 80, 0, 2)), "heart with the panel open")) {
+        Driver d;
+        d.tag = "heart with the panel open";
+        invite_neighbour(d, 1);
+        hcheck(d.ok && gi("fm_who") == 1 && gi("fm_heart_until") > gi("g_tick"), "verbs: the dear one arrives with the heart");
+        const int64_t arrived = gi("g_tick");
+        hcheck(visitor_settled(d) && open_visitor_panel(d), "verbs: the panel opens on the dear one");
+        d.idle(int(arrived + 125 - gi("g_tick")));
+        hcheck(d.ok && gi("g_panel") == 1 && gi("fm_heart_until") <= gi("g_tick"), "verbs: with the panel open the heart is still over 120 ticks after the arrival");
+    }
+    // A seat sold while Wick walks to it: SIT CLOSE does not start on another item and pays nothing.
+    if (furn_boot(src, with_family(at_hour(pair, 10), fam_word(5, 80, 0, 2)), "seat sold")) {
+        Driver d;
+        d.tag = "seat sold";
+        invite_neighbour(d, 1);
+        hcheck(visitor_settled(d) && open_visitor_panel(d, 3) && ga("menu_v", 3) == 48, "verbs: row SIT CLOSE");
+        d.tap(16);
+        d.idle(2);
+        const int64_t seat = gi("fm_seat");
+        const int64_t n0 = gi("ob_n");
+        const int64_t warm0 = ga("fm_warm", 1);
+        hcheck(d.ok && gi("fm_job") == 48 && gi("w_state") == 1, "verbs: Wick is walking to the pair of seats");
+        d.tap(128);
+        cursor_to(d, ga("ob_x", int(seat)), ga("ob_y", int(seat)));
+        d.tap(16);
+        d.tap(64);
+        d.tap(4);
+        d.tap(16);
+        hcheck(d.ok && gi("ob_n") == n0 - 1, "verbs: the seat is sold: " + num(gi("ob_n")) + " items of " + num(n0));
+        d.tap(128);
+        d.idle(400);
+        hcheck(d.ok && gi("fm_job") == 0 && ga("fm_warm", 1) == warm0 && gi("w_seat") == 0, "verbs: SIT CLOSE with a seat sold starts nothing and pays nothing: warmth " + num(ga("fm_warm", 1)) + " of " + num(warm0));
+    }
+    // A knock day from 08:00: the sweetheart knocks after 16:00, and COUNT STARS TOGETHER is reachable at 19:00.
+    {
+        int knocking = -1;
+        for (int cand = 4; cand < 400 && knocking < 0; ++cand) if (family_goal(cand, true) == 19 && knock_day(cand, true) == cand) knocking = cand;
+        hcheck(knocking > 0, "verbs: a knock day with COUNT STARS TOGETHER exists: day " + std::to_string(knocking));
+        if (knocking > 0 && furn_boot(src, with_family(at_hour(with_day(pair, knocking), 8), fam_word(80, 0, 0, 1, false, true, true)), "knock to stars")) {
+            Driver d;
+            d.tag = "knock to stars";
+            d.idle(30); d.tap(64);
+            int64_t knocked_at = -1;
+            for (int i = 0; i < 20000 && d.ok && knocked_at < 0 && gi("g_min") < 1140; ++i) { d.idle(1); if (gi("fm_on") == 1) knocked_at = gi("g_min"); }
+            hcheck(d.ok && knocked_at >= 960 && knocked_at < 1020 && gi("fm_who") == 0, "verbs: the dear one knocks between 16:00 and 17:00: " + num(knocked_at));
+            for (int i = 0; i < 12 * 60 * 3 && d.ok && gi("g_min") < 1140; ++i) d.idle(1);
+            hcheck(d.ok && gi("g_min") >= 1140 && gi("fm_on") == 1, "verbs: the knock-visit is still on at 19:00");
+            hcheck(visitor_settled(d) && open_visitor_panel(d, 1) && ga("menu_v", 1) == 46, "verbs: row COUNT STARS");
+            d.tap(16);
+            hcheck(verb_joined(d, 46) && ((gi("g_goals") >> 2) & 1) == 1, "verbs: COUNT STARS TOGETHER is done in the visit the knock began");
+        }
+    }
+
+    // (i) The letter goals: INVITE A NEIGHBOUR (16), CHAT WITH A NEIGHBOUR (17), SNACK WITH A NEIGHBOUR (18), each on a day whose
+    // letter has it, in a home that began the day with a family; the same days in a home without the flag have the 16-goal letters.
+    {
+        const int goals[3] = {16, 17, 18};
+        for (int g : goals) {
+            const int64_t slot = 2;
+            const int day = day_with_goal(g, false);
+            hcheck(day > 0, "letters: a day whose letter has goal " + std::to_string(g) + " exists: day " + std::to_string(day));
+            if (day <= 0) continue;
+            for (int fam = 1; fam >= 0; --fam) {
+                if (!furn_boot(src, with_family(at_hour(with_day(blk, day), 10), fam_word(5, 0, 0, 0, false, fam != 0)), "letters")) continue;
+                Driver d;
+                d.tag = "letters";
+                invite_neighbour(d, 0);
+                bool done = ((gi("g_goals") >> slot) & 1) != 0;
+                if (g == 16) {
+                    hcheck(d.ok && done == (fam != 0), "letters: goal 16 on day " + num(day) + (fam ? " with the family flag: done by the invite" : " without it: not in the pool, not done"));
+                    continue;
+                }
+                hcheck(d.ok && !done, "letters: goal " + std::to_string(g) + ": not done by the invite alone");
+                hcheck(visitor_settled(d) && open_visitor_panel(d, g == 17 ? 0 : 1), "letters: the panel");
+                d.tap(16);
+                hcheck(verb_joined(d, g == 17 ? 40 : 41), "letters: the verb starts");
+                done = ((gi("g_goals") >> slot) & 1) != 0;
+                hcheck(d.ok && done == (fam != 0), "letters: goal " + std::to_string(g) + " on day " + num(day) + (fam ? " with the family flag: done" : " without it: not done"));
+            }
+        }
+        // the goal counts even when the visit's warmth is spent
+        const int64_t slot = 2;
+        const int day = day_with_goal(17, false);
+        if (day > 0 && furn_boot(src, with_family(at_hour(with_day(blk, day), 10), fam_word(5, 0, 0, 0, false, true)), "letters at the cap")) {
+            Driver d;
+            d.tag = "letters at the cap";
+            invite_neighbour(d, 0);
+            hcheck(visitor_settled(d) && open_visitor_panel(d, 1), "letters: SHARE SNACK first");
+            d.tap(16);
+            hcheck(verb_joined(d, 41) && verb_over(d), "letters: SHARE SNACK ends");
+            hcheck(visitor_settled(d) && open_visitor_panel(d, 2), "letters: SIT BY LAMP");
+            d.tap(16);
+            hcheck(verb_joined(d, 42) && gi("fm_gain") == 12 && ga("fm_warm", 0) == 17, "letters: SHARE SNACK 5 and SIT BY LAMP 5 + 2 use up the allowance of 12: got " + num(gi("fm_gain")));
+            hcheck(verb_over(d) && visitor_settled(d) && open_visitor_panel(d, 0), "letters: CHAT at the cap");
+            d.tap(16);
+            hcheck(verb_joined(d, 40) && last_toast() != 60 && ((gi("g_goals") >> slot) & 1) == 1, "letters: CHAT with no warmth left still completes the goal");
+        }
+        // the letter is chosen at 07:00 by whether the home has a family: GLIM at 30 and the flag clear at 06:00, set at 07:00 with
+        // the letter day's stamp, kept by a reload; with a sweetheart the dear-one-day flag is set too
+        for (int dear = 0; dear < 2; ++dear) {
+            std::vector<int64_t> early = at_hour(with_family(blk, dear ? fam_word(80, 0, 0, 1) : fam_word(30, 0, 0)), 6);
+            if (!furn_boot(src, early, "07:00")) continue;
+            Driver d;
+            d.tag = "07:00";
+            d.idle(30); d.tap(64);
+            hcheck(d.ok && gi("fm_famday") == 0 && gi("fm_dearday") == 0, "letters: the family flag is clear before 07:00");
+            for (int i = 0; i < 12 * 60 * 2 && d.ok && gi("g_min") < 421; ++i) d.idle(1);
+            hcheck(d.ok && gi("fm_famday") == 1 && gi("fm_dearday") == dear && gi("g_lday") == gi("g_day"), "letters: at 07:00 a home with warmth starts the day with the family flag (dear one " + num(dear) + "): got " + num(gi("fm_famday")) + " " + num(gi("fm_dearday")));
+            d.idle(40);
+            const std::vector<int64_t> sv = save_words();
+            hcheck(((sv[43] >> 26) & 1) == 1 && ((sv[43] >> 27) & 7) == (gi("g_day") & 7) && ((sv[43] >> 30) & 1) == dear && sv[47] == ext_sum31(sv),
+                   "letters: the flag is saved in word 43 bit 26 with the letter day's stamp in 27-29 and the dear-one flag in bit 30");
+            if (furn_boot(src, sv, "07:00 reload")) hcheck(gi("fm_famday") == 1 && gi("fm_dearday") == dear, "letters: a reload keeps both flags");
+        }
+        if (furn_boot(src, with_checksum(at_hour(blk, 6)), "07:00 none")) {
+            Driver d;
+            d.tag = "07:00 none";
+            d.idle(30); d.tap(64);
+            for (int i = 0; i < 12 * 60 * 2 && d.ok && gi("g_min") < 421; ++i) d.idle(1);
+            hcheck(d.ok && gi("fm_famday") == 0, "letters: a home with no warmth keeps the 16-goal letter at 07:00");
+        }
+        // a home with no family flag shows the same letter as the released F1 cart; with the flag the same day's letter has a
+        // neighbour goal in slot 2 and differs
+        const int day16 = day_with_goal(16, false);
+        uint32_t f1_hash = 0, f2_plain = 0, f2_flag = 0;
+        for (int variant = 0; variant < 3; ++variant) {
+            const std::string& cart = variant == 0 ? f1 : src;
+            if (!furn_boot(cart, with_family(at_hour(with_day(blk, day16), 10), fam_word(5, 0, 0, 0, false, variant == 2)), "letter frame")) continue;
+            Driver d;
+            d.tag = "letter frame";
+            const uint32_t h = letter_frame(d);
+            (variant == 0 ? f1_hash : (variant == 1 ? f2_plain : f2_flag)) = h;
+        }
+        hcheck(f1_hash != 0 && f1_hash == f2_plain, "letters: with no family flag the letter on day " + num(day16) + " is the released F1 cart's: " + hx(f1_hash) + " " + hx(f2_plain));
+        hcheck(f2_flag != 0 && f2_flag != f2_plain, "letters: with the family flag the same day's letter differs (slot 2 is INVITE A NEIGHBOUR): " + hx(f2_flag));
+    }
+}
+
+static void sec_family_neighbours(const std::string& src, const std::string& f1) {
+    section(45, "HOMEFIRE family F2: neighbours, knocks, visits, courting");
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    const std::vector<int64_t> blk = fixture_words("homefire_w4_full.txt");
+    if (cot.size() != 64 || blk.size() != 64) { hcheck(false, "neighbours: a fixture is missing"); return; }
+
+    // (a) The INVITE row cycles the neighbours met so far, then the next one not met yet.
+    {
+        struct Case { const char* tag; int64_t word; int start; int step; int want; };
+        const Case cases[] = {
+            {"nobody met: RIGHT stays on GLIM", 0, 0, 2, 0},
+            {"nobody met: LEFT stays on GLIM", 0, 0, 1, 0},
+            {"GLIM met: RIGHT reaches TAPER (the next unmet)", fam_word(5, 0, 0), 0, 2, 1},
+            {"GLIM met: LEFT reaches TAPER", fam_word(5, 0, 0), 0, 1, 1},
+            {"GLIM met, at TAPER: RIGHT wraps to GLIM (STUB is not offered yet)", fam_word(5, 0, 0), 1, 2, 0},
+            {"GLIM and TAPER met, at TAPER: RIGHT reaches STUB", fam_word(5, 5, 0), 1, 2, 2},
+            {"GLIM and TAPER met, at STUB: RIGHT wraps to GLIM", fam_word(5, 5, 0), 2, 2, 0},
+            {"GLIM and TAPER met, at GLIM: LEFT reaches STUB", fam_word(5, 5, 0), 0, 1, 2},
+            {"all met, at GLIM: LEFT reaches STUB", fam_word(5, 5, 5), 0, 1, 2},
+        };
+        for (const Case& c : cases) {
+            if (!furn_boot(src, c.word ? with_family(cot, c.word) : cot, c.tag)) continue;
+            Driver d;
+            d.tag = c.tag;
+            open_door_menu_at(d);
+            d.tap(4);
+            for (int i = 0; i < c.start; ++i) d.tap(2);
+            const int before = int(gi("fm_pick"));
+            d.tap(c.step);
+            hcheck(d.ok && before == c.start && gi("fm_pick") == c.want && gi("fm_on") == 0 && ga("menu_v", int(gi("menu_n")) - 1) == 43, std::string("neighbours: ") + c.tag + ": got " + num(gi("fm_pick")));
+        }
+        if (furn_boot(src, with_family(cot, fam_word(5, 0, 0)), "row label")) {
+            Driver d;
+            d.tag = "row label";
+            open_door_menu_at(d);
+            d.tap(4);
+            hcheck(d.ok && fnv_fb() != 0, "neighbours: the INVITE row with GLIM met shows the arrows");
+            const uint32_t glim = fnv_fb();
+            d.tap(2);
+            hcheck(d.ok && gi("fm_pick") == 1 && fnv_fb() != glim, "neighbours: RIGHT changes the row to INVITE TAPER");
+        }
+    }
+
+    // (b) A visit by TAPER: a 3 hour visit for a neighbour, 4 hours from FAST FRIEND (50), STUB likewise.
+    {
+        struct Case { const char* tag; int64_t word; int rights; int who; int minutes; };
+        const Case cases[] = {
+            {"TAPER at 49", fam_word(5, 49, 0), 1, 1, 180},
+            {"TAPER at 50", fam_word(5, 50, 0), 1, 1, 240},
+            {"STUB at 80", fam_word(5, 5, 80), 2, 2, 240},
+            {"GLIM at 50", fam_word(50, 0, 0), 0, 0, 240},
+        };
+        for (const Case& c : cases) {
+            if (!furn_boot(src, with_family(cot, c.word), c.tag)) continue;
+            Driver d;
+            d.tag = c.tag;
+            invite_neighbour(d, c.rights);
+            const int64_t m0 = gi("g_min");
+            hcheck(d.ok && gi("fm_on") == 1 && gi("fm_who") == c.who && last_toast() == 58 && gi("fm_left") == c.minutes && ga("fm_warm", c.who) > 0,
+                   std::string("neighbours: ") + c.tag + ": the invite brings neighbour " + num(c.who) + " for " + num(c.minutes) + " minutes: got who " + num(gi("fm_who")) + " left " + num(gi("fm_left")));
+            int64_t left_at = -1;
+            for (int i = 0; i < 60000 && d.ok && left_at < 0; ++i) { d.idle(1); if (gi("fm_on") == 2) left_at = gi("g_min"); }
+            hcheck(d.ok && left_at == m0 + c.minutes, std::string("neighbours: ") + c.tag + ": they start for the door at minute " + num(m0 + c.minutes) + ": got " + num(left_at));
+        }
+    }
+
+    // (c) Knocks: on about half the days (a hash bit of the day), a friend (25 or more) knocks in the hour from 16:00, the sweetheart
+    // first, only in a home that began the day with a family.
+    {
+        struct Case { const char* tag; std::vector<int64_t> save; bool knock; int who; };
+        auto at15 = [&](int64_t word, int day) { return with_day(at_hour(with_family(cot, word), 15), day); };
+        const int knocks0 = knock_day(4, true, 0), knocks1 = knock_day(4, true, 1), knocks2 = knock_day(4, true, 2), quiet = knock_day(4, false);
+        std::vector<int64_t> sulk = at15(fam_word(30, 30, 0, 0, false, true), knocks1);
+        sulk[5] &= ~(int64_t(1023) << 20);
+        sulk = with_checksum(sulk);
+        const Case cases[] = {
+            {"two friends: the first from day % 3", at15(fam_word(30, 30, 0, 0, false, true), knocks1), true, 1},
+            {"day % 3 picks STUB", at15(fam_word(30, 0, 30, 0, false, true), knocks2), true, 2},
+            {"the sweetheart first, whatever the day", at15(fam_word(30, 80, 0, 2, false, true), knocks0), true, 1},
+            {"a day with no knock", at15(fam_word(30, 30, 0, 0, false, true), quiet), false, 0},
+            {"no family flag (a home that began the day without one)", at15(fam_word(30, 30, 0), knocks1), false, 0},
+            {"warmth 24 is not a friend", at15(fam_word(24, 24, 24, 0, false, true), knocks1), false, 0},
+            {"already visited today", at15(fam_word(30, 30, 0, 0, true, true), knocks1), false, 0},
+            {"Wick is sulking", sulk, false, 0},
+        };
+        for (const Case& c : cases) {
+            if (!furn_boot(src, c.save, c.tag)) continue;
+            Driver d;
+            d.tag = c.tag;
+            d.idle(30); d.tap(64);
+            const int64_t day = gi("g_day");
+            const int64_t minute = 960 + day * 37 % 60;
+            int64_t knocked_at = -1;
+            for (int i = 0; i < 20000 && d.ok && knocked_at < 0 && gi("g_day") == day && gi("g_min") < 1200; ++i) { d.idle(1); if (gi("fm_on") == 1) knocked_at = gi("g_min"); }
+            if (c.knock) {
+                hcheck(d.ok && knocked_at == minute && gi("fm_who") == c.who && last_toast() == 65 && gi("fm_visited") == 1 && gi("fm_left") >= 180,
+                       std::string("neighbours: knock: ") + c.tag + ": at minute " + num(minute) + " neighbour " + num(c.who) + ": got " + num(knocked_at) + " " + num(gi("fm_who")) + " toast " + num(last_toast()));
+                const std::vector<int64_t> sv = save_words();
+                hcheck(((sv[43] >> 25) & 3) == 3 && sv[47] == ext_sum31(sv), "neighbours: knock: the visited bit and the family-day bit are saved");
+            } else {
+                hcheck(d.ok && knocked_at < 0, std::string("neighbours: knock: ") + c.tag + ": nobody knocks before 20:00 (got " + num(knocked_at) + ")");
+            }
+        }
+        // once a day: after the knock-visit ends nobody else knocks until midnight
+        if (furn_boot(src, at15(fam_word(30, 30, 30, 0, false, true), knocks1), "knock once")) {
+            Driver d;
+            d.tag = "knock once";
+            d.idle(30); d.tap(64);
+            const int64_t day = gi("g_day");
+            int arrivals = 0;
+            int64_t prev = 0;
+            for (int i = 0; i < 20000 && d.ok && gi("g_day") == day && gi("g_min") < 1200; ++i) { d.idle(1); if (gi("fm_on") == 1 && prev != 1) ++arrivals; prev = gi("fm_on"); }
+            hcheck(d.ok && arrivals == 1, "neighbours: knock: one knock between 15:00 and 20:00: " + num(arrivals));
+        }
+        // a knock is only the neighbour at the door: the first INVITE never needs one
+        if (furn_boot(src, at_hour(with_family(cot, fam_word(0, 0, 0, 0, false, true)), 12), "no knock without a friend")) {
+            Driver d;
+            d.tag = "no knock without a friend";
+            d.idle(30); d.tap(64);
+            d.idle(12 * 60 * 5);
+            hcheck(d.ok && gi("fm_on") == 0, "neighbours: knock: no neighbour has been met, so none knocks");
+        }
+        // the INVITE row is free through the morning of a knock day: the knock comes after 16:00
+        if (furn_boot(src, with_day(at_hour(with_family(cot, fam_word(30, 0, 0, 0, false, true)), 9), knocks1), "invite before the knock")) {
+            Driver d;
+            d.tag = "invite before the knock";
+            d.idle(30); d.tap(64);
+            for (int i = 0; i < 12 * 60 * 5 && d.ok; ++i) d.idle(1);
+            hcheck(d.ok && gi("fm_on") == 0 && gi("g_min") >= 14 * 60, "neighbours: knock: nobody knocks before 16:00 (14:00 and nobody is here)");
+        }
+    }    family_courting(src);
+    family_verbs_and_letters(src, f1);
+}
+
+static void sec_family_saves_f2(const std::string& src, const std::string& f1) {
+    section(46, "HOMEFIRE family F2: the save rules");
+    const std::string wave4 = fixture("homefire_wave4.ember");
+    const std::vector<int64_t> cot = fixture_words("homefire_v1_day4_cot.txt");
+    const std::vector<int64_t> e4 = fixture_words("homefire_ext_day4.txt");
+    if (f1.empty() || wave4.empty() || cot.size() != 64 || e4.size() != 64) { hcheck(false, "saves F2: a fixture is missing"); return; }
+    const int64_t later = int64_t(3) << 23;
+
+    // (a) Every committed save fixture loads whole: the F2 cart re-saves slots 0..47 as the released F1 cart does, with no family words.
+    {
+        int same = 0, total = 0;
+        for (const char* nm : kFamilyFixtures) {
+            const std::vector<int64_t> w = fixture_words(nm);
+            std::vector<int64_t> a, b;
+            const bool ok = w.size() == 64 && family_save_after(f1, w, std::string("f1 ") + nm, &a) && family_save_after(src, w, std::string("f2 ") + nm, &b);
+            const bool eq = ok && std::equal(a.begin(), a.begin() + 48, b.begin()) && b[43] == 0 && b[44] == 0 && b[45] == 0 && b[46] == 0 && ga("fm_warm", 0) == 0 && ga("fm_warm", 1) == 0 && ga("fm_warm", 2) == 0 && gi("fm_sweet") == 0;
+            hcheck(eq, std::string("saves F2: fixture ") + nm + ": the F2 cart re-saves slots 0..47 as the F1 cart does, 43..46 stay 0");
+            ++total;
+            same += eq ? 1 : 0;
+        }
+        hcheck(same == total && total == 16, "saves F2: all 16 fixtures are identical (" + std::to_string(same) + " of " + std::to_string(total) + ")");
+    }
+
+    // (b) The layout: three warmths, the sweetheart, the visited bit, the family-day flag with its letter-day stamp and the dear-one flag;
+    // each reads back and re-saves as it was. The stamp is added by with_family; `raw` cases keep the word as written.
+    {
+        struct Case { const char* tag; int64_t word; int64_t want; int64_t w0, w1, w2, sweet, famday; int64_t dear = 0; bool raw = false; };
+        const int64_t v = int64_t(1) << 25, f = int64_t(1) << 26;
+        const int64_t stale = ((letter_day_of(cot) + 1) & 7) << 27;
+        const Case cases[] = {
+            {"three warmths", fam_word(10, 20, 30), fam_word(10, 20, 30), 10, 20, 30, 0, 0},
+            {"a sweetheart at 75", fam_word(5, 75, 0, 2), fam_word(5, 75, 0, 2), 5, 75, 0, 2, 0},
+            {"STUB the sweetheart at 100, both flags", fam_word(1, 2, 100, 3) + v + f, fam_word(1, 2, 100, 3) + v + f, 1, 2, 100, 3, 1},
+            {"a sweetheart below 75 is dropped", fam_word(5, 74, 0, 2), fam_word(5, 74, 0), 5, 74, 0, 0, 0},
+            {"a sweetheart with no warmth is dropped", fam_word(40, 0, 0, 3), fam_word(40, 0, 0), 40, 0, 0, 0, 0},
+            {"each warmth 127 clamps to 100", fam_word(127, 127, 127), fam_word(100, 100, 100), 100, 100, 100, 0, 0},
+            {"the family flag with no warmth is dropped", fam_word(0, 0, 0, 0, false, true, true), 0, 0, 0, 0, 0, 0},
+            {"the family flag with warmth is kept", fam_word(0, 30, 0, 0, false, true), fam_word(0, 30, 0, 0, false, true), 0, 30, 0, 0, 1},
+            {"the dear-one flag is kept beside the family flag", fam_word(0, 30, 0, 0, false, true, true), fam_word(0, 30, 0, 0, false, true, true), 0, 30, 0, 0, 1, 1},
+            {"a dear-one flag with no family flag is dropped", fam_word(0, 30, 0, 0, false, false, true), fam_word(0, 30, 0), 0, 30, 0, 0, 0},
+            {"a family flag stamped for another letter day is dropped", fam_word(0, 30, 0, 0, false, true, true) + stale, fam_word(0, 30, 0), 0, 30, 0, 0, 0, 0, true},
+            {"stamp bits with no family flag are dropped", fam_word(0, 30, 0) + (int64_t(5) << 27), fam_word(0, 30, 0), 0, 30, 0, 0, 0, 0, true},
+        };
+        for (const Case& c : cases) {
+            std::vector<int64_t> after;
+            const std::vector<int64_t> w = with_family(cot, c.word, !c.raw);
+            if (!family_save_after(src, w, c.tag, &after)) continue;
+            hcheck(ga("fm_warm", 0) == c.w0 && ga("fm_warm", 1) == c.w1 && ga("fm_warm", 2) == c.w2 && gi("fm_sweet") == c.sweet && gi("fm_famday") == c.famday && gi("fm_dearday") == c.dear,
+                   std::string("saves F2: ") + c.tag + ": reads " + num(c.w0) + " " + num(c.w1) + " " + num(c.w2) + " sweet " + num(c.sweet) + " flag " + num(c.famday) + " dear " + num(c.dear) + ": got " + num(ga("fm_warm", 0)) + " " + num(ga("fm_warm", 1)) + " " + num(ga("fm_warm", 2)) + " " + num(gi("fm_sweet")) + " " + num(gi("fm_famday")) + " " + num(gi("fm_dearday")));
+            const int64_t want43 = with_family(cot, c.want)[43];
+            if (c.want != 0) hcheck(after[43] == want43 && after[47] == ext_sum31(after), std::string("saves F2: ") + c.tag + ": re-saves word 43 = " + num(want43) + ": got " + num(after[43]));
+            else hcheck(after[38] == 0 && after[43] == 0 && after[47] == 0, std::string("saves F2: ") + c.tag + ": nothing to write, slots 38..47 stay 0");
+        }
+        // the visited bit still counts only on the block's own day
+        std::vector<int64_t> w = with_family(cot, fam_word(5, 0, 0, 0, true));
+        w[39] = 3; w[47] = ext_sum31(w); w = with_checksum(w);
+        if (furn_boot(src, w, "bit from an earlier day")) hcheck(gi("fm_visited") == 0 && ga("fm_warm", 0) == 5, "saves F2: a visited bit from an earlier day is not read");
+    }
+
+    // (c) Bits of a later wave (23, 24, 27..30) and words 44..46 survive a DESIGN save and SAVE NOW; forged warmth clamps beside them.
+    {
+        auto with_words = [&](std::vector<int64_t> w, int64_t w43) {
+            w = with_family(w, w43);
+            w[44] = 123456789; w[45] = 7; w[46] = 0x7fffffff;
+            w[47] = ext_sum31(w);
+            return with_checksum(w);
+        };
+        std::vector<int64_t> after;
+        const std::vector<int64_t> good = with_words(e4, fam_word(40, 80, 60, 2, true, true) + later);
+        if (family_save_after(src, good, "later words kept", &after))
+            hcheck(gi("fm_sweet") == 2 && words_str(after, 38, 48) == words_str(good, 38, 48), "saves F2: later-wave bits in word 43 and words 44..46 re-save unchanged: got " + words_str(after, 38, 48));
+        const std::vector<int> m = mask_script("30:64,31:0,60:64,61:0,70:4,71:0,80:4,81:0,90:16,91:0", 100);
+        if (furn_boot(src, good, "later words, SAVE NOW")) {
+            const bool ok = fx_ticks(m, 1, 100, "later words, SAVE NOW", nullptr);
+            const std::vector<int64_t> now = save_words();
+            hcheck(ok && words_str(now, 38, 48) == words_str(good, 38, 48), "saves F2: SAVE NOW writes the same words back: got " + words_str(now, 38, 48));
+        }
+        const std::vector<int64_t> forged = with_words(e4, fam_word(127, 127, 127, 3, false, true) + later);
+        if (family_save_after(src, forged, "later words, forged", &after))
+            hcheck(ga("fm_warm", 2) == 100 && after[43] == with_family(e4, fam_word(100, 100, 100, 3, false, true) + later)[43] && after[44] == forged[44] && after[45] == forged[45] && after[46] == forged[46] && after[47] == ext_sum31(after),
+                   "saves F2: three warmths 127 re-save as 100 with a sweetheart kept and every later bit: got " + words_str(after, 43, 48));
+        const std::vector<int64_t> only_later = with_words(cot, later);
+        if (family_save_after(src, only_later, "later words only", &after))
+            hcheck(words_str(after, 38, 48) == words_str(only_later, 38, 48), "saves F2: a block that holds only later-wave words is written back: got " + words_str(after, 38, 48));
+
+        // (d) An F2 save in the released F1 cart: it keeps every bit it does not read (TAPER, STUB, the sweetheart, the flags), and
+        // the F2 cart reads the F1 cart's save back whole.
+        const std::vector<int64_t> f2save = with_words(e4, fam_word(40, 80, 60, 2, true, true) + later);
+        std::vector<int64_t> f1after;
+        if (family_save_after(f1, f2save, "F2 save in F1", &f1after)) {
+            hcheck(words_str(f1after, 38, 48) == words_str(f2save, 38, 48), "saves F2: the F1 cart re-saves an F2 block unchanged (DESIGN save): got " + words_str(f1after, 38, 48));
+            std::vector<int64_t> viaf2;
+            if (family_save_after(src, f1after, "F1 save in F2", &viaf2))
+                hcheck(words_str(viaf2, 38, 48) == words_str(f2save, 38, 48) && gi("fm_sweet") == 2 && ga("fm_warm", 1) == 80, "saves F2: and the F2 cart reads it back whole: got " + words_str(viaf2, 38, 48));
+        }
+        if (furn_boot(f1, f2save, "F2 save in F1, SAVE NOW")) {
+            const bool ok = fx_ticks(m, 1, 100, "F2 save in F1, SAVE NOW", nullptr);
+            hcheck(ok && words_str(save_words(), 38, 48) == words_str(f2save, 38, 48), "saves F2: the F1 cart's SAVE NOW keeps them too: got " + words_str(save_words(), 38, 48));
+        }
+    }
+
+    // (e) Hot swap from the released F1 cart into the F2 cart: the family comes back from the save, and a visit in progress ends cleanly.
+    {
+        const std::vector<int64_t> fam = with_family(at_hour(cot, 10), fam_word(40, 30, 20, 0, false, true) + later);
+        if (furn_boot(f1, fam, "swap from F1")) {
+            Driver d;
+            d.tag = "swap from F1";
+            invite_neighbour(d, 0);
+            hcheck(d.ok && gi("fm_on") == 1, "swap F1: GLIM is visiting in the F1 cart");
+            const int rc = load(src, 0);
+            hcheck(rc == 1, "swap F1: the F2 source over the running F1 cart returns 1 PRESERVED: rc " + std::to_string(rc));
+            std::printf("information: swap from F1: kept %d, added %d, reset %d\n", ec_stat(7), ec_stat(8), ec_stat(9));
+            hcheck(ga("fm_warm", 0) == 40 && ga("fm_warm", 1) == 30 && ga("fm_warm", 2) == 20 && gi("fm_famday") == 1 && gi("fm_visited") == 1, "swap F1: the three warmths, the family flag and the visited bit come back from the save: got " + num(ga("fm_warm", 0)) + " " + num(ga("fm_warm", 1)) + " " + num(ga("fm_warm", 2)));
+            hcheck(gi("fm_on") == 0, "swap F1: the visit in progress ends (the visitor's cell did not survive the swap)");
+            d.idle(300);
+            hcheck(d.ok && gi("fm_on") == 0, "swap F1: 300 ticks later no trap and nobody is here");
+        }
+    }
+
+    // (g) F2, then F1 across 07:00, then F2 again: F1 rolls the next letter and leaves bit 26 as it was, so the stamp no longer matches
+    // and F2 reads the letter F1 showed (the 16-goal letter) instead of drawing the day's goals again from a family day.
+    {
+        const std::vector<int64_t> fam = with_family(at_hour(with_day(fixture_words("homefire_w4_full.txt"), 10), 6), fam_word(30, 0, 0, 0, false, true));
+        std::vector<int64_t> rolled;
+        if (furn_boot(f1, fam, "F1 rolls the letter")) {
+            Driver d;
+            d.tag = "F1 rolls the letter";
+            d.idle(30); d.tap(64);
+            for (int i = 0; i < 12 * 60 * 4 && d.ok && gi("g_min") < 430; ++i) d.idle(1);
+            hcheck(d.ok && gi("g_lday") == 10, "saves F2: the F1 cart rolls the letter for day 10 at 07:00: g_lday " + num(gi("g_lday")));
+            d.tap(128); d.idle(20); d.tap(128); d.idle(5);
+            rolled = save_words();
+            hcheck(d.ok && ((rolled[43] >> 26) & 1) == 1 && ((rolled[43] >> 27) & 7) == 1 && rolled[47] == ext_sum31(rolled), "saves F2: F1 keeps the flag and the old stamp as they were: word 43 " + num(rolled[43]));
+        }
+        uint32_t via_f1 = 0, via_f2 = 0;
+        if (!rolled.empty() && furn_boot(f1, rolled, "letter in F1")) { Driver d; d.tag = "letter in F1"; via_f1 = letter_frame(d); }
+        if (!rolled.empty() && furn_boot(src, rolled, "letter in F2")) {
+            Driver d;
+            d.tag = "letter in F2";
+            hcheck(gi("fm_famday") == 0 && gi("fm_dearday") == 0, "saves F2: the stale flag is not read: got " + num(gi("fm_famday")));
+            via_f2 = letter_frame(d);
+        }
+        hcheck(via_f1 != 0 && via_f1 == via_f2, "saves F2: F2 shows the letter F1 rolled, goals and ticks alike: " + hx(via_f1) + " " + hx(via_f2));
+    }
+
+    // (h) An F2 save with a family-day letter in the F1 cart: F1 does not know the flag and draws the day's letter from its 16 goals,
+    // the same letter as without the flag. Slots 0 and 1 are the same goals in both carts; only slot 2 differs, and its done bit stays.
+    {
+        const std::vector<int64_t> day = with_day(at_hour(cot, 10), 10);
+        uint32_t f1_with = 0, f1_without = 0, f2_with = 0;
+        const int64_t family = fam_word(30, 0, 0, 0, false, true);
+        if (furn_boot(f1, with_family(day, family), "F1 family day")) { Driver d; d.tag = "F1 family day"; f1_with = letter_frame(d); }
+        if (furn_boot(f1, with_family(day, fam_word(30, 0, 0)), "F1 plain day")) { Driver d; d.tag = "F1 plain day"; f1_without = letter_frame(d); }
+        if (furn_boot(src, with_family(day, family), "F2 family day")) { Driver d; d.tag = "F2 family day"; f2_with = letter_frame(d); }
+        hcheck(f1_with != 0 && f1_with == f1_without, "saves F2: F1 draws the same 16-goal letter with or without the family flag: " + hx(f1_with) + " " + hx(f1_without));
+        hcheck(f2_with != 0 && f2_with != f1_with, "saves F2: F2 draws a neighbour goal in slot 2 on the same save: " + hx(f2_with));
+    }
+
+    // (f) Rollback: the wave 4 cart loads an F2 save, keeps its own fields and writes 43..46 = 0, as it does for an F1 save.
+    {
+        std::vector<int64_t> fam = e4;
+        fam[43] = fam_word(40, 80, 60, 2, true, true) + later;
+        fam[47] = ext_sum31(fam);
+        fam = with_checksum(fam);
+        std::vector<int64_t> after;
+        if (family_save_after(wave4, fam, "rollback F2", &after, 900)) {
+            hcheck(after[43] == 0 && after[44] == 0 && after[45] == 0 && after[46] == 0, "saves F2: rollback: the wave 4 cart writes 43..46 = 0 for an F2 save (the family is lost): got " + words_str(after, 43, 47));
+            hcheck(after[38] == fam[38] && gi("g_rank") == 2 && after[47] == ext_sum31(after), "saves F2: rollback: its own block fields survive (rank 2) with a valid slot 47");
+        }
     }
 }
 
@@ -4979,6 +5780,9 @@ int main(int argc, char** argv) {
     sec_dream_rotation(live_home);
     sec_family_visit(live_home);
     sec_family_saves(live_home);
+    const std::string f1_cart = fixture("homefire_f1.ember");
+    sec_family_neighbours(live_home, f1_cart);
+    sec_family_saves_f2(live_home, f1_cart);
 #ifndef __EMSCRIPTEN__
     sec_wave4_life(live_home);
 #endif
