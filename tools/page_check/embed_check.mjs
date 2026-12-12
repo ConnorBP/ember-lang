@@ -79,13 +79,27 @@ const seedStorage = async () => {
   await ev('localStorage.clear(); Object.entries(' + JSON.stringify(SEED) + ').forEach(function (e) { localStorage.setItem(e[0], e[1]); })');
 };
 
+// how deep two convex polygons overlap (0 when they do not): the smallest overlap of their shadows over the edge normals
+function overlapDepth(p, q) {
+  let depth = Infinity;
+  for (const poly of [p, q]) for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], nx = b[1] - a[1], ny = a[0] - b[0], len = Math.hypot(nx, ny);
+    if (!len) continue;
+    const span = (pts) => { const v = pts.map((c) => (c[0] * nx + c[1] * ny) / len); return [Math.min(...v), Math.max(...v)]; };
+    const [a0, a1] = span(p), [b0, b1] = span(q), overlap = Math.min(a1, b1) - Math.max(a0, b0);
+    if (overlap <= 0) return 0;
+    depth = Math.min(depth, overlap);
+  }
+  return depth;
+}
+const SHELL_ASPECT = 1.33;
 const buttonsNow = () => evj(inFrame('return this.EP.App.state.buttons;'));
 // parent-page coordinates of a point on an element of the frame; fx and fy are fractions of its box
 const framePoint = (selector, fx, fy, scale) => evj(`(function () { const r = document.getElementById('f').getBoundingClientRect(), b = ${inFrame(`const r = this.document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width * ${fx}, y: r.top + r.height * ${fy} };`)}; return { x: r.left + b.x * ${scale}, y: r.top + b.y * ${scale} }; })()`);
 async function pressButtons(name, o) {
   const scale = o.scale || 1;
   const wants = [['#btnA', 0.5, 0.5, 1 << 4, 'A'], ['#btnB', 0.5, 0.5, 1 << 5, 'B'], ['#btnStart', 0.5, 0.5, 1 << 6, 'START'], ['#btnSelect', 0.5, 0.5, 1 << 7, 'SELECT'],
-    ['#dpad', 0.9, 0.5, 1 << 1, 'd-pad right'], ['#dpad', 0.1, 0.5, 1 << 0, 'd-pad left'], ['#dpad', 0.5, 0.1, 1 << 2, 'd-pad up'], ['#dpad', 0.5, 0.9, 1 << 3, 'd-pad down'], ['#dpad', 0.6, 0.95, 1 << 3, 'd-pad down at its tip, beside SELECT'], ['#dpad', 0.85, 0.85, (1 << 3) | (1 << 1), 'd-pad down-right corner, beside SELECT']];
+    ['#dpad', 0.9, 0.5, 1 << 1, 'd-pad right'], ['#dpad', 0.1, 0.5, 1 << 0, 'd-pad left'], ['#dpad', 0.5, 0.1, 1 << 2, 'd-pad up'], ['#dpad', 0.5, 0.9, 1 << 3, 'd-pad down'], ['#dpad', 0.5, 0.97, 1 << 3, 'd-pad down at its tip'], ['#dpad', 0.97, 0.5, 1 << 1, 'd-pad right at its tip, beside START and SELECT'], ['#dpad', 0.85, 0.85, (1 << 3) | (1 << 1), 'd-pad down-right corner'], ['#dpad', 0.97, 0.9, (1 << 3) | (1 << 1), 'd-pad down-right corner beside SELECT'], ['#dpad', 0.97, 0.1, (1 << 2) | (1 << 1), 'd-pad up-right corner beside START']];
   for (const [sel, fx, fy, bit, label] of wants) {
     const at = await framePoint(sel, fx, fy, scale);
     await g.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
@@ -133,6 +147,27 @@ async function frame(name, kind, o) {
       active: d.activeElement && d.activeElement.tagName, ed: EPA.editor().getValue().slice(0, 60), dpr: this.devicePixelRatio,
       codeChip: shown(d.getElementById('codeChip')), top: shown(d.querySelector('.top')), controls: shown(d.getElementById('controls')),
       shellBox: box(d.getElementById('shell')), stripe: shown(d.querySelector('.stripe')), brand: shown(d.querySelector('.brand')), grille: shown(d.querySelector('.grille')),
+      stripeName: shown(d.querySelector('.stripe-name')) ? { text: d.querySelector('.stripe-name').textContent, box: box(d.querySelector('.stripe-name')), stripe: box(d.querySelector('.stripe')) } : null,
+      stripeLabel: shown(d.querySelector('.stripe-label')),
+      labels: [d.querySelector('#btnSelect span'), d.querySelector('#btnStart span')].map(box),
+      hits: (function () {
+        const out = {};
+        const polygon = function (name, e) {
+          if (!shown(e)) return;
+          const r = e.getBoundingClientRect(), after = this.getComputedStyle(e, '::after');
+          let corners = [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]];
+          if (e.classList.contains('pill')) {
+            const m = new this.DOMMatrix(this.getComputedStyle(e).transform), turn = Math.atan2(m.b, m.a);
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            const x0 = parseFloat(after.left) - e.offsetWidth / 2, y0 = parseFloat(after.top) - e.offsetHeight / 2;
+            const x1 = x0 + parseFloat(after.width), y1 = y0 + parseFloat(after.height);
+            corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(function (c) { return [cx + c[0] * Math.cos(turn) - c[1] * Math.sin(turn), cy + c[0] * Math.sin(turn) + c[1] * Math.cos(turn)]; });
+          }
+          out[name] = corners;
+        }.bind(this);
+        [['d-pad', '#dpad'], ['A', '#btnA'], ['B', '#btnB'], ['SELECT', '#btnSelect'], ['START', '#btnStart'], ['Sound', '#btnSound'], ['link', 'a.embed-open']].forEach(function (n) { polygon(n[0], d.querySelector(n[1])); });
+        return out;
+      }.bind(this))(),
       info: shown(d.getElementById('infoBtn')), keymap: shown(d.getElementById('keymap')), soundBox: box(d.getElementById('btnSound')),
       linkBox: (function () { const a = d.querySelector('a.embed-open'); return a && shown(a) ? box(a) : null; })(),
       pads: Array.prototype.map.call(d.querySelectorAll('[data-bit]'), function (b) { return box(b); }).concat([box(d.getElementById('dpad'))]) };`));
@@ -142,7 +177,7 @@ async function frame(name, kind, o) {
   check(s.cls.indexOf('embed-' + o.layout) >= 0, name + ': the ' + o.layout + ' layout is chosen: "' + s.cls + '"');
   check(s.rsw <= s.inner.w && s.sh <= s.inner.h && s.bw <= s.inner.w && s.bh <= s.inner.h && s.scrollX === 0 && s.scrollY === 0, name + ': the page does not scroll ' + JSON.stringify({ sw: s.rsw, sh: s.sh, bw: s.bw, bh: s.bh }));
   check(!s.codeChip && !s.top, name + ': no page header or Code chip');
-  check(s.controls === !!o.shell && s.stripe === !!o.shell && s.brand === !!o.shell, name + ': the stripe, brand and controls are ' + (o.shell ? 'shown' : 'hidden') + ' (controls ' + s.controls + ', stripe ' + s.stripe + ', brand ' + s.brand + ')');
+  check(s.controls === !!o.shell && s.stripe === !!o.shell && !s.brand && (s.stripeName !== null) === !!o.shell && !s.stripeLabel, name + ': the stripe with the wordmark and the controls are ' + (o.shell ? 'shown' : 'hidden') + ', the brand block and the stripe label never (controls ' + s.controls + ', stripe ' + s.stripe + ', brand ' + s.brand + ', wordmark ' + (s.stripeName !== null) + ', label ' + s.stripeLabel + ')');
   check(/\bembed-shell\b/.test(s.cls) === !!o.shell, name + ': the embed-shell class is ' + (o.shell ? 'on' : 'off') + ': "' + s.cls + '"');
   check(s.cart === o.cart && !s.trapped && !s.crashed, name + ': runs ' + o.cart + ' (is ' + s.cart + ')');
   check(inside(s.well) && inside(s.canvas), name + ': the screen is inside the frame ' + JSON.stringify(s.canvas));
@@ -151,7 +186,20 @@ async function frame(name, kind, o) {
   if (o.shell) {
     const sb = s.shellBox, ratio = sb.h / sb.w;
     check(inside(sb) && sb.w <= s.sw + 0.6 && sb.w >= s.sw - 0.6, name + ': the handheld is inside the frame and as wide as planned (' + sb.w.toFixed(1) + ' of ' + s.sw + ')');
-    check(ratio > 1.55 && ratio < 1.62, name + ': the handheld keeps its proportions (' + ratio.toFixed(3) + ')');
+    check(ratio > 1.30 && ratio <= SHELL_ASPECT, name + ': the compact handheld keeps its proportions (' + ratio.toFixed(3) + ' of at most ' + SHELL_ASPECT + ')');
+    const clear = 0.03 * sb.w, nm = s.stripeName;
+    check(nm && /Ember\s*POCKET/.test(nm.text) && nm.box.l >= nm.stripe.l - 0.5 && nm.box.r <= nm.stripe.r + 0.5 && nm.box.t >= nm.stripe.t - 0.5 && nm.box.b <= nm.stripe.b + 0.5 && nm.box.h > 6,
+      name + ': the Ember Pocket wordmark sits in the stripe, whole and readable ' + JSON.stringify(nm && nm.box));
+    check(s.labels.every((b) => b && b.l >= sb.l + clear && b.r <= sb.r - clear && b.t >= sb.t + clear && b.b <= sb.b - clear), name + ': the SELECT and START labels sit inside the handheld with clear space (' + clear.toFixed(1) + ' px): ' + JSON.stringify(s.labels.map((b) => b && [Math.round(b.l - sb.l), Math.round(sb.r - b.r), Math.round(b.t - sb.t), Math.round(sb.b - b.b)])));
+    const hits = Object.entries(s.hits), names = hits.map((h) => h[0]);
+    check(['d-pad', 'A', 'B', 'SELECT', 'START', 'Sound'].every((n) => names.includes(n)), name + ': every control has a hit area (' + names.join(', ') + ')');
+    for (let i = 0; i < hits.length; i++) for (let j = i + 1; j < hits.length; j++) {
+      const depth = overlapDepth(hits[i][1], hits[j][1]);
+      check(depth <= 0.25, name + ': the hit areas of ' + hits[i][0] + ' and ' + hits[j][0] + ' do not overlap (' + depth.toFixed(2) + ' px deep)');
+    }
+    check(hits.filter((h) => o.layout === 'game' || !/^(Sound|link)$/.test(h[0])).every((h) => h[1].every((c) => c[0] >= sb.l && c[0] <= sb.r && c[1] >= sb.t && c[1] <= sb.b)), name + ': every hit area is inside the handheld');
+    const labelsApart = s.labels.every((b) => hits.every((h) => h[0] === 'SELECT' || h[0] === 'START' || overlapDepth([[b.l, b.t], [b.r, b.t], [b.r, b.b], [b.l, b.b]], h[1]) <= 0.25));
+    check(labelsApart, name + ': the SELECT and START labels clear every other control');
     check(s.well.l >= sb.l && s.well.r <= sb.r && s.well.t >= sb.t && s.well.b <= sb.b && s.canvas.w >= 160 / s.dpr, name + ': the screen is inside the handheld');
     check(s.grille && !s.info && !s.keymap, name + ': the grille stays and the "?" keys button is gone');
     check(s.pads.length === 5 && s.pads.every((b) => b.w > 8 && b.h > 8 && b.l >= sb.l && b.r <= sb.r && b.t >= sb.t && b.b <= sb.b), name + ': the d-pad, A, B, START and SELECT are inside the handheld');
@@ -328,18 +376,30 @@ try {
     await frame('shell game 640x360 at dpr 1.5 has no room for a handheld: the bare screen', 'project', { w: 640, h: 360, dpr: 1.5, layout: 'game', query: q, cart: second });
     await frame('shell game 640x360 at dpr 1.25 has no room for a handheld: the bare screen', 'project', { w: 640, h: 360, dpr: 1.25, layout: 'game', query: q, cart: second });
     await frame('shell game 960x540 at dpr 1.5', 'project', { w: 960, h: 540, dpr: 1.5, layout: 'game', shell: true, query: q, cart: second });
-    await frame('shell game 228x348, the smallest handheld', 'project', { w: 228, h: 348, layout: 'game', shell: true, query: q, cart: second });
+    await frame('shell game 228x296, the smallest handheld', 'project', { w: 228, h: 296, layout: 'game', shell: true, press: true, query: q, cart: second, shot: 'shell_game_228x296' });
+    await frame('shell game 227x296 is one pixel narrow: the bare screen', 'project', { w: 227, h: 296, layout: 'game', tiny: true, query: q, cart: second });
+    await frame('shell game 800x560 is the 1x handheld', 'project', { w: 800, h: 560, layout: 'game', shell: true, query: q, cart: second, shot: 'shell_game_800x560' });
+    await frame('shell game 430x563 is one pixel short of the 2x handheld', 'project', { w: 430, h: 563, layout: 'game', shell: true, query: q, cart: second });
+    await frame('shell game 430x564 is the smallest 2x handheld', 'project', { w: 430, h: 564, layout: 'game', shell: true, press: true, query: q, cart: second });
+    await frame('shell game 640x833 is the smallest 3x handheld', 'project', { w: 640, h: 833, layout: 'game', shell: true, press: true, query: q, cart: second });
+    await frame('shell game 860x1101 at dpr 1 is the 4x handheld', 'project', { w: 860, h: 1101, layout: 'game', shell: true, press: true, query: q, cart: second });
+    await frame('shell game 430x564 at dpr 2', 'project', { w: 430, h: 564, dpr: 2, layout: 'game', shell: true, press: true, query: q, cart: second });
     await frame('shell game 1280x720 muted and no link', 'project', { w: 1280, h: 720, layout: 'game', shell: true, link: false, muted: true, query: '&shell=1&muted=1&link=0&cart=' + second, cart: second });
     await frame('shell=full is the same as shell=1', 'project', { w: 640, h: 360, layout: 'game', shell: true, query: '&shell=full&cart=' + second, cart: second });
     await frame('shell game 320x180 is too small: the bare screen', 'project', { w: 320, h: 180, layout: 'game', tiny: true, query: q, cart: second });
-    await frame('shell game 639x339 is one pixel short: the bare screen', 'project', { w: 639, h: 339, layout: 'game', query: q, cart: second });
     await frame('shell=0 keeps the bare screen', 'project', { w: 640, h: 360, layout: 'game', query: '&shell=0&cart=' + second, cart: second });
     await frame('shell code 1280x720', 'project', { w: 1280, h: 720, layout: 'side', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second, type: true, press: true, shot: 'shell_code_1280x720' });
     await frame('shell code 1000x600', 'project', { w: 1000, h: 600, layout: 'side', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second, type: true, shot: 'shell_code_1000x600' });
+    await frame('shell code 1100x585 muted, the portfolio frame on a small screen', 'project', { w: 1100, h: 585, layout: 'side', shell: true, muted: true, press: true, query: '&shell=1&view=code&muted=1&cart=' + second, cart: second, shot: 'shell_code_1100x585' });
+    await frame('shell code 1100x585 at dpr 2', 'project', { w: 1100, h: 585, dpr: 2, layout: 'side', shell: true, muted: true, press: true, query: '&shell=1&view=code&muted=1&cart=' + second, cart: second, shot: 'shell_code_1100x585_dpr2' });
+    await frame('shell code 1280x617 with muted=0, the portfolio frame on a 1080p screen', 'project', { w: 1280, h: 617, layout: 'side', shell: true, press: true, query: '&shell=1&view=code&muted=0&cart=' + second, cart: second, shot: 'shell_code_1280x617' });
+    await frame('shell code 1100x564 holds the 2x handheld', 'project', { w: 1100, h: 564, layout: 'side', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second });
+    await frame('shell code 1100x563 is one pixel short of it', 'project', { w: 1100, h: 563, layout: 'side', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second });
     await frame('shell code 1000x600 at dpr 2', 'project', { w: 1000, h: 600, dpr: 2, layout: 'side', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second });
     await frame('shell code 800x1000 stacked', 'project', { w: 800, h: 1000, layout: 'stack', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second, shot: 'shell_code_800x1000' });
     await frame('shell code 700x520 is beside the editor', 'project', { w: 700, h: 520, layout: 'side', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second });
-    await frame('shell code 400x560 has no room: the bare screen over the editor', 'project', { w: 400, h: 560, layout: 'stack', query: '&shell=1&view=code&cart=' + second, cart: second });
+    await frame('shell code 400x560 holds the 1x handheld above a compact editor', 'project', { w: 400, h: 560, layout: 'stack', shell: true, query: '&shell=1&view=code&cart=' + second, cart: second });
+    await frame('shell code 500x500 has no room for both: the bare screen over the editor', 'project', { w: 500, h: 500, layout: 'stack', query: '&shell=1&view=code&cart=' + second, cart: second });
     await frame('shell code 320x240 has no room: the bare screen', 'project', { w: 320, h: 240, layout: 'game', tiny: true, query: '&shell=1&view=code', cart: first });
   });
 
