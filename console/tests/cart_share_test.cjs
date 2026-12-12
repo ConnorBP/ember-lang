@@ -220,6 +220,8 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     const d = cpuMs(() => S.decodeHash(link));
     eq(d.v.ok, false, 'a nested link is refused'); eq(d.v.reason, 'This is not an Ember Pocket cart.', 'as not a cart');
     assert(d.ms < 50, 'a nested link takes ' + d.ms + ' ms of CPU');
+    const small = '{"a":' + '['.repeat(9) + ']'.repeat(9) + '}';
+    eq(S.readImport(small), { kind: 'none', reason: 'This is not an Ember Pocket cart.' }, 'a small project file nested 9 deep is not a cart, and is not read as source');
     const real = await S.encode({ title: 'T', files: { 'main.ember': 'fn a() {}\n', 'util.ember': 'fn b() {}\n' } }, deflate);
     eq(S.decodeHash(real.fragment).ok, true, 'a real link still reads');
     eq(S.readImport(S.projectFileText({ title: 'T', files: { 'main.ember': 'fn a() {}\n' } }, { tabs: ['main.ember'], active: 'main.ember' })).kind, 'project', 'a real project file still reads');

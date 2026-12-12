@@ -256,7 +256,6 @@
     return deflate(json).then(function (z) { return z.length < json.length ? make('z', z) : make('p', json); }, function () { return make('p', json); });
   }
 
-  // hash is location.hash. { ok:false, none:true } when it is no share link at all.
   // one pass over JSON text before it is parsed: a cart is shallow and has few separators, hostile nesting or swarms of tiny items are not worth parsing
   var MAX_JSON_DEPTH = 8, MAX_JSON_TOKENS = 4 * MAX_FILES + 2 * MAX_TAB_ENTRIES + 64;
   function jsonShapeOk(text) {
@@ -274,6 +273,7 @@
   }
   var NOT_A_CART = 'This is not an Ember Pocket cart.';
 
+  // hash is location.hash. { ok:false, none:true } when it is no share link at all.
   function decodeHash(hash) {
     if (typeof hash !== 'string' || hash.indexOf('#share=') !== 0) return { ok: false, none: true, reason: '' };
     var cut = 'This link was cut short or changed on the way, so its cart does not check out. Ask for the link again, or for the .ember file.';
@@ -355,8 +355,9 @@
     var t = stripBom(text).trim(), r;
     if (!t) return { kind: 'none', reason: 'There is nothing to import: the text is empty.' };
     if (t.charAt(0) === '{') {
+      if (!jsonShapeOk(t)) return { kind: 'none', reason: NOT_A_CART };
       var obj = null;
-      try { obj = jsonShapeOk(t) ? JSON.parse(t) : null; } catch (e) { obj = null; }
+      try { obj = JSON.parse(t); } catch (e) { obj = null; }
       if (obj && typeof obj === 'object' && obj.format === FORMAT) {
         r = readProject(obj);
         return r.ok ? { kind: 'project', project: r.project } : { kind: 'none', reason: r.reason };
