@@ -2138,10 +2138,10 @@ that fails is re-placed once inside the caret's function, in its innermost state
 lambda or function body: "open its body onto lines"); an exception in the guard refuses the Insert, so nothing unchecked goes through. A
 block's kind is read from its header with the insides of brackets dropped, so a lambda in a condition does not make the `if` a function. In a
 cart with a lex error, a `{` that never closes, a `}` that closes nothing or a `(` or `[` that does not pair inside its braces, Insert refuses a statement and a declaration alike ("the cart has a
-syntax error (line N): fix it, then Insert"; "a { on line N never closes"; "the } on line N closes nothing"; "the bracket on line N does not pair"), as it does for a comment or string
+syntax error (line N): fix it, then Insert"; "a { on or after line N never closes"; "the } on line N closes nothing"; "the bracket on line N does not pair"), as it does for a comment or string
 that never closes, because the compile check cannot see a new error there and the scan's braces cannot be trusted. A statement is never put
 inside or right after a statement that has no `;` (`a = 2 }`). The compile check covers types, names and
-scopes; in a cart that already stops at a lex or parse error it can miss a new error (the parser recovers at the top level only, so some
+scopes; in a cart that already stops at a parse error, with its brackets paired, it can miss a new error (the parser recovers at the top level only, so some
 new parse errors are still caught), and Insert then goes ahead with the message `not compiled: the cart has a syntax error`. The note stays in
 the status line until the text is edited, Undo included, so that it outlives the compile result on a phone; while it shows, the phone's status
 line wraps so that every word of it can be read. The guard's limits: it does not
