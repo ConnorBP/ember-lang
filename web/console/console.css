@@ -1144,7 +1144,8 @@ html.embed-shell .stripe-label, html.embed-shell .brand { display: none; }
 html.embed-shell .stripe-name { display: flex; flex: none; align-items: baseline; gap: calc(var(--u) * 1.2); color: var(--label); white-space: nowrap; }
 html.embed-shell .stripe-name b { font: italic 800 max(10px, calc(var(--u) * 4.6))/1 var(--sans); letter-spacing: -.01em; color: #ffb53d; }
 html.embed-shell .stripe-name span { font: 800 max(6px, calc(var(--u) * 2.2))/1 var(--sans); letter-spacing: .22em; }
-html.embed-shell .grille { right: 0; bottom: calc(var(--u) * -0.5); }
+html.embed-shell .grille { right: calc(var(--u) * 2); bottom: calc(var(--u) * 0.75); }
+html.embed-shell .grille i { height: calc(var(--u) * 9); }
 html.embed-shell .shell-body { padding-top: calc(var(--u) * 5); padding-bottom: calc(var(--u) * 3.5); }
 html.embed-shell .controls { height: calc(var(--u) * 39); }
 html.embed-shell .dpad { top: calc(var(--u) * 8); }
