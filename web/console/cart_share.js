@@ -310,18 +310,19 @@
     return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
   // the address an iframe loads. fragment is '' for a stock cart, which names itself with cart=.
-  // opts: { view: 'game'|'code', sound, openLink, cart }
+  // opts: { view: 'game'|'code', sound, shell, openLink, cart }; sound on is the page's default, so only sound off is written
   function embedUrl(base, fragment, opts) {
     var q = 'embed=1&view=' + (opts.view === 'code' ? 'code' : 'game');
-    if (opts.sound) q += '&muted=0';
+    if (opts.sound === false) q += '&muted=1';
+    if (opts.shell) q += '&shell=1';
     if (opts.openLink === false) q += '&link=0';
     if (!fragment && opts.cart) q += '&cart=' + encodeURIComponent(opts.cart);
     return base + '?' + q + (fragment || '');
   }
-  // the iframe a visitor pastes into their own page; opts: { view, title }
+  // the iframe a visitor pastes into their own page; opts: { view, shell, title }
   function embedSnippet(url, opts) {
-    var code = opts.view === 'code';
-    return '<iframe src="' + escapeAttr(url) + '" width="' + (code ? 1000 : 480) + '" height="' + (code ? 600 : 432) + '" title="' +
+    var code = opts.view === 'code', size = opts.shell ? '1280" height="720' : code ? '1000" height="600' : '480" height="432';
+    return '<iframe src="' + escapeAttr(url) + '" width="' + size + '" title="' +
       escapeAttr(cleanTitle(opts.title) + ' (Ember Pocket)') + '" allow="clipboard-write; fullscreen" loading="lazy"></iframe>';
   }
 

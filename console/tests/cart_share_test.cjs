@@ -167,13 +167,25 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     eq(S.shareBase({ protocol: 'https:', origin: 'https://x.test', pathname: '/c/' }, true), S.SITE, 'framed');
     eq(S.shareBase({ protocol: 'file:', origin: 'null', pathname: '/c' }, false), S.SITE, 'file');
     eq(S.shippedLink(BASE, 'homefire'), BASE + '?cart=homefire', 'stock link');
-    const url = S.embedUrl(BASE, '#share=1.p.1.00000000.AA', { view: 'code', sound: true, openLink: false });
-    eq(url, BASE + '?embed=1&view=code&muted=0&link=0#share=1.p.1.00000000.AA', 'embed url');
+    const frag = '#share=1.p.1.00000000.AA';
+    const url = S.embedUrl(BASE, frag, { view: 'code', sound: false, openLink: false });
+    eq(url, BASE + '?embed=1&view=code&muted=1&link=0' + frag, 'embed url');
     eq(S.embedUrl(BASE, '', { view: 'game', cart: 'homefire' }), BASE + '?embed=1&view=game&cart=homefire', 'stock embed');
     const evil = S.embedSnippet(url, { view: 'game', title: '"><script>alert(1)</script>' });
     assert(evil.indexOf('"><script>') < 0 && evil.indexOf('<script') < 0, 'the title cannot leave its attribute: ' + evil);
     assert(/^<iframe src="[^"]*" width="480" height="432" title="[^"]*" allow="clipboard-write; fullscreen" loading="lazy"><\/iframe>$/.test(evil), 'one tag');
     assert(S.embedSnippet(url, { view: 'code', title: 'x' }).indexOf('width="1000" height="600"') > 0, 'code size');
+    // every combination of view, sound and Whole console, with Open link on: the address and the frame size
+    for (const view of ['game', 'code']) for (const sound of [true, false]) for (const shell of [false, true]) {
+      const u = S.embedUrl(BASE, frag, { view: view, sound: sound, shell: shell, openLink: true });
+      eq(u, BASE + '?embed=1&view=' + view + (sound ? '' : '&muted=1') + (shell ? '&shell=1' : '') + frag, 'url ' + [view, sound, shell]);
+      assert(u.indexOf('muted=0') < 0 && u.indexOf('link=0') < 0, 'never muted=0, link left on');
+      const size = shell ? 'width="1280" height="720"' : view === 'code' ? 'width="1000" height="600"' : 'width="480" height="432"';
+      assert(S.embedSnippet(u, { view: view, shell: shell, title: 'T' }).indexOf(' ' + size + ' ') > 0, 'size ' + [view, sound, shell] + ' is ' + size);
+    }
+    eq(S.embedUrl(BASE, '', { view: 'game', sound: true, shell: true, openLink: false, cart: 'homefire' }), BASE + '?embed=1&view=game&shell=1&link=0&cart=homefire', 'stock cart, Whole console, link off');
+    eq(S.embedUrl(BASE, '', { view: 'game' }), BASE + '?embed=1&view=game', 'no options leave sound on');
+    assert(!/sandbox|tabindex/.test(S.embedSnippet(url, { view: 'game', shell: true, title: 'x' })), 'no sandbox or tabindex');
   });
   await test('import kinds', async () => {
     const e = await S.encode(proj({ 'main.ember': 'fn a() {}\n', 'b.ember': 'fn b() {}\n' }, 'Two'), deflate);

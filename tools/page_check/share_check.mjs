@@ -5,7 +5,7 @@
 // opens the shared links), prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser.
 // Both modules run: the wasm EH one, then the wasm2js one (?js=1, because a #js hash would take the place of the share fragment);
 // ONLYEH=1 for the first only. Sections: menu, preview (read-only, storage untouched), save-as, conflicts, nocompress, toobig, cut,
-// hostile, inject, hashchange, embed, downloads, hung, stock, mine, review1, review2, round3, round31, phone.
+// hostile, inject, hashchange, embed, embedcode, downloads, hung, stock, mine, review1, review2, round3, round31, phone.
 if (typeof WebSocket === 'undefined') {   // node 20 has the WebSocket client behind a flag: run again with it
   const { spawnSync } = await import('node:child_process');
   const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
@@ -280,6 +280,53 @@ async function once() {
     check((await b.ev("document.getElementById('fr').contentWindow.EP.App.state.cartId")) === '#link', 'embed: the iframe holds the shared cart');
     await sleep(500);
     await b.shot('final_embed_iframe');
+  });
+
+  await sect('embedcode', async () => {
+    const stateOfBoxes = () => a.evj("Array.prototype.map.call(document.querySelectorAll('#sharePop .share-opt'), function (l) { return l.textContent.trim() + '=' + l.querySelector('input').checked; })");
+    const snippet = () => a.ev("document.querySelector('#sharePop .share-code').value");
+    const flip = async (label) => { await a.clickEl(`Array.prototype.filter.call(document.querySelectorAll('#sharePop .share-opt'), function (l) { return l.textContent.trim() === ${JSON.stringify(label)}; })[0].querySelector('input')`, label); await sleep(150); };
+    const src = (code) => (/src="([^"]*)"/.exec(code) || [])[1].replace(/&amp;/g, '&');
+    const sizeOf = (code) => (/width="(\d+)" height="(\d+)"/.exec(code) || []).slice(1).join('x');
+    await stage(a, 'hello', THREE); await go(a, BASE); await ready(a);
+    await openShare(a);
+    check((await stateOfBoxes()).join() === 'Sound on=true,Whole console=false,Open link=true', 'embedcode: Sound on is checked, Whole console and the rest as before ' + (await stateOfBoxes()).join());
+    let code = await snippet();
+    check(/\?embed=1&view=game#share=/.test(src(code)) && sizeOf(code) === '480x432', 'embedcode: by default sound on writes nothing (' + src(code).slice(0, 70) + ', ' + sizeOf(code) + ')');
+    await flip('Sound on'); code = await snippet();
+    check(/\?embed=1&view=game&muted=1#share=/.test(src(code)) && src(code).indexOf('muted=0') < 0, 'embedcode: sound off writes muted=1');
+    await flip('Sound on'); await flip('Whole console'); code = await snippet();
+    check(/\?embed=1&view=game&shell=1#share=/.test(src(code)) && sizeOf(code) === '1280x720', 'embedcode: Whole console writes shell=1 and 1280x720 (' + sizeOf(code) + ')');
+    const SHELL_CODE = code;
+    await a.shot('final_embed_whole_console');
+    await a.ev("document.querySelector('#sharePop select').value = 'code'; document.querySelector('#sharePop select').dispatchEvent(new Event('change'))"); await sleep(150); code = await snippet();
+    check(/\?embed=1&view=code&shell=1#share=/.test(src(code)) && sizeOf(code) === '1280x720', 'embedcode: the code view with Whole console is 1280x720 too (' + sizeOf(code) + ')');
+    await flip('Whole console'); code = await snippet();
+    check(/\?embed=1&view=code#share=/.test(src(code)) && sizeOf(code) === '1000x600', 'embedcode: the code view without it keeps 1000x600');
+    await flip('Open link'); await flip('Sound on'); await flip('Whole console'); code = await snippet();
+    check(/\?embed=1&view=code&muted=1&shell=1&link=0#share=/.test(src(code)) && sizeOf(code) === '1280x720' && !/sandbox|tabindex/.test(code), 'embedcode: everything off or on together, and no sandbox or tabindex (' + src(code).slice(0, 80) + ')');
+    await a.key('Escape', 'Escape', 27);
+
+    const parentPort = PORT + 1;
+    const parentSrv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!DOCTYPE html><html><body style="margin:0;background:#ccd">' + decodeURIComponent(q.url.slice(q.url.indexOf('?') + 1)) + '</body></html>'); }).listen(parentPort, '127.0.0.1');
+    try {
+      await B.send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 740, deviceScaleFactor: 1, mobile: false });
+      await b.g.nav('http://127.0.0.1:' + parentPort + '/__parent?' + encodeURIComponent(SHELL_CODE));
+      const frameId = (await B.send('Page.getFrameTree')).result.frameTree.childFrames[0].frame.id;
+      const context = () => { const c = b.g.events.filter((e) => e.method === 'Runtime.executionContextCreated' && e.params.context.auxData && e.params.context.auxData.frameId === frameId && e.params.context.auxData.isDefault); return c.length ? c[c.length - 1].params.context.id : null; };
+      const inside = async (expr) => { const r = await B.send('Runtime.evaluate', { expression: expr, contextId: context(), returnByValue: true }); return r.result && r.result.result ? r.result.result.value : undefined; };
+      let up = false;
+      for (let t = 0; t < 90000 && !up; t += 100) { up = context() !== null && (await inside('!!(window.EP && EP.App && EP.App.state.loaded)')) === true; if (!up) await sleep(100); }
+      check(up, 'embedcode: the generated Whole console snippet loads in an iframe on another origin');
+      if (up) {
+        await sleep(600);
+        const st = JSON.parse(await inside(`JSON.stringify((function () { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+          return { shell: document.documentElement.classList.contains('embed-shell'), body: r('.shell-body'), dpad: r('.dpad'), a: r('.btn-a'), screen: r('#screen'), top: (function () { try { return window.top.location.href; } catch (e) { return 'blocked'; } })(), keys: Object.keys(localStorage).length }; })())`));
+        check(st.top === 'blocked' && st.shell && st.body && st.body[0] > 150 && st.dpad && st.dpad[0] > 20 && st.a && st.a[0] > 10 && st.screen && st.screen[0] >= 160, 'embedcode: the handheld shows in it: ' + JSON.stringify(st));
+        check(st.keys === 0, 'embedcode: and the embed stores nothing');
+        await b.shot('final_embed_whole_console_frame');
+      }
+    } finally { parentSrv.close(); }
   });
 
   await sect('downloads', async () => {

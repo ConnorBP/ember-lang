@@ -38,7 +38,7 @@
   function create(env) {
     var pop = env.pop, button = env.button, bar = env.bar;
     var deflate = deflateFn();
-    var opts = { view: 'game', sound: false, openLink: true };
+    var opts = { view: 'game', sound: true, shell: false, openLink: true };
     var linkNow = null, linkCache = { key: '', value: null }, gen = 0;
     var secLink, secEmbed;
 
@@ -114,17 +114,19 @@
       view.addEventListener('change', function () { opts.view = view.value; renderLink(); });
       var sound = h('input'); sound.type = 'checkbox'; sound.checked = opts.sound;
       sound.addEventListener('change', function () { opts.sound = sound.checked; renderLink(); });
+      var shell = h('input'); shell.type = 'checkbox'; shell.checked = opts.shell;
+      shell.addEventListener('change', function () { opts.shell = shell.checked; renderLink(); });
       var open = h('input'); open.type = 'checkbox'; open.checked = opts.openLink;
       open.addEventListener('change', function () { opts.openLink = open.checked; renderLink(); });
       var lab = function (input, text) { var x = h('label', 'share-opt'); x.appendChild(input); x.appendChild(document.createTextNode(' ' + text)); return x; };
-      opt.appendChild(view); opt.appendChild(lab(sound, 'Sound on')); opt.appendChild(lab(open, 'Open link'));
+      opt.appendChild(view); opt.appendChild(lab(sound, 'Sound on')); opt.appendChild(lab(shell, 'Whole console')); opt.appendChild(lab(open, 'Open link'));
       secEmbed.appendChild(opt);
-      var url = Share.embedUrl(l.base, l.kind === 'stock' ? '' : l.fragment, { view: opts.view, sound: opts.sound, openLink: opts.openLink, cart: l.kind === 'stock' ? env.state().stockId : '' });
+      var url = Share.embedUrl(l.base, l.kind === 'stock' ? '' : l.fragment, { view: opts.view, sound: opts.sound, shell: opts.shell, openLink: opts.openLink, cart: l.kind === 'stock' ? env.state().stockId : '' });
       if (url.length > Share.LINK_MAX) {
         secEmbed.appendChild(h('p', 'share-note share-warn', 'The embed address is over ' + count(Share.LINK_MAX) + ' characters, so it cannot be embedded.'));
         return;
       }
-      var code = Share.embedSnippet(url, { view: opts.view, title: env.state().title });
+      var code = Share.embedSnippet(url, { view: opts.view, shell: opts.shell, title: env.state().title });
       var box = h('textarea', 'share-code'); box.readOnly = true; box.rows = 3; box.value = code; box.setAttribute('aria-label', 'Embed code');
       box.addEventListener('focus', function () { box.select(); });
       secEmbed.appendChild(box);
