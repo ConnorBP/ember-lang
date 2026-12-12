@@ -2037,7 +2037,7 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 - **Toolbar bands (open).** Share is a new toolbar button. Compared with 8ee0d9d over a width sweep at 900 high, the toolbar wraps onto one more row, and
   the editor moves down 52 px, at widths 660 to 710 and 1190 to 1240 (the bands move with the height); at every other width only the buttons after
   Share shift right. Options: keep it, or let Share take Copy's slot with Copy code and Copy cart as the first rows of the Share menu, which keeps
-  the toolbar as it was. Not decided; share_check pins the two rows at 1280 and wider.
+  the toolbar as it was. Not decided; share_check sweeps 600 to 1920 at 900 high and fails on any difference outside those bands.
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
   8ee0d9d so the Docs rewrite merges; delete it after that lands.
 - **Known gap.** On a phone the Play tab shows no preview marker; the Code sheet and the More sheet do.
