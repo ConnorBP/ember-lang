@@ -1914,7 +1914,7 @@ fn draw_book() {
 
 fn tip_text(id: i64) {
     switch (id) {
-        case 0: text("PRESS A TO LIFT THE BLINKING TREAT.\nTHEN PUSH IT LEFT: THREE ALIKE POP."); return;
+        case 0: text("PRESS A TO LIFT THE TREAT UNDER THE\nCURSOR. PUSH LEFT: THREE ALIKE POP."); return;
         case 1: text("WHEN TREATS POP, THE REST FLOAT UP\nIN THE HEAT; NEW ONES BUBBLE UP."); return;
         case 4: text("PIP EATS ANY MATCH BESIDE HIM.\nMAKE ONE NEXT TO HIM: TRY HERE!"); return;
         case 5: text("PIP EATS AND GROWS. FRIENDS GO FROM\nTINY TO PLUMP TO GLOWING."); return;
@@ -1934,11 +1934,11 @@ fn tip_text(id: i64) {
         case 26: text("A POTBELLY MELTS NEIGHBOURS TO ITS\nKIND. IT SCRUBS SOOT THERE TOO."); return;
         case 28: text("FIVE ALIKE IN A LINE MAKE A SKY\nLANTERN. LINE UP FIVE HERE!"); return;
         case 29: text("FIVE ALIKE MADE A SKY LANTERN! IT\nRISES EACH MOVE. MATCH IT ANY TIME."); return;
-        case 30: text("A SKY LANTERN TAKES ITS KIND FROM\nITS ROW DOWN. THE HIGHER, THE MORE."); return;
+        case 30: text("A SKY LANTERN LIFTS ITS KIND FROM\nITS ROW DOWN. THE HIGHER, THE MORE."); return;
         case 32: text("COALBY IS FAST ASLEEP. A MATCH\nBESIDE HIM WARMS HIM UP."); return;
         case 33: text("ROSY! ONE MORE MATCH BESIDE HIM\nAND COALBY WAKES UP."); return;
         case 34: text("HE'S UP! FEED COALBY TO GLOWING,\nTHEN ONCE MORE FOR HIS BIG YAWN."); return;
-        case 35: text("LIGHT THE WHOLE HOUSE AND COALBY\nBECOMES YOUR FRIEND."); return;
+        case 35: text("LIGHT THE HOUSE AND COALBY\nBECOMES YOUR FRIEND."); return;
         case 36: text("FROST! A FROZEN TREAT CAN'T MOVE,\nBUT IT STILL MATCHES. TRY HERE!"); return;
         case 37: text("A MATCH THROUGH FROST, OR A BLAST\nON IT, MELTS IT AWAY."); return;
         case 40: text("THIS HOUSE HAS GAPS: EMPTY SPOTS.\nTREATS FLOAT PAST THEM. TRY HERE!"); return;
