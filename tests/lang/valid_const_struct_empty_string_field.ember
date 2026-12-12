@@ -1,4 +1,7 @@
 // expect: 42
 struct Label { name: string; n: i64; }
 const L: Label = Label { name: "", n: 42 };
-fn main() -> i64 { return L.n; }
+fn main() -> i64 {
+    if (string_length(L.name) != 0) { return 1; }
+    return L.n;
+}
