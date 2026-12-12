@@ -1171,11 +1171,15 @@ html[data-ph-place=side] .preview-bar-more { grid-area: 4 / 1 / auto / span 2; }
 @media (prefers-reduced-motion: reduce) { .preview-bar.pv-pulse { animation: none; outline: 2px solid var(--accent); } }
 html.ph .share-opts select, html.ph .share-opt { min-height: 44px; }
 html.ph .share-opt input { width: 20px; height: 20px; accent-color: var(--accent); }
+html.ph .ep-modal-choice { min-height: 44px; }
+html.ph .ep-modal-choice input { width: 20px; height: 20px; accent-color: var(--accent); }
 html:not(.ph) #cartPick { max-width: 14em; text-overflow: ellipsis; }
 .ph-chip { display: none; }
 html.ph .ph-chip:not([hidden]) { display: flex; align-items: center; position: fixed; z-index: 30; box-sizing: border-box; left: calc(12px + var(--ph-l, 0px)); bottom: calc(var(--ph-bar, 0px) + var(--ph-b, 0px) + 4px); max-width: calc(100vw - 24px - var(--ph-l, 0px) - var(--ph-r, 0px)); height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--ink); color: var(--page); font: 800 13px var(--sans); cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.45); touch-action: manipulation; }
 html.ph-float .ph-chip:not([hidden]) { bottom: calc(14px + var(--ph-b, 0px)); }
 html.ph-float[data-ph-place=below] .ph-chip:not([hidden]) { max-width: calc(100vw - 150px); }
 html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100vw - var(--ph-l, 0px) - var(--ph-r, 0px) - var(--ph-sw)) / 2 - 24px); }
+.ph-chip-p { flex: none; white-space: pre; }
+.ph-chip-p[hidden] { display: none; }
 .ph-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-chip-s { flex: none; margin-left: 6px; white-space: nowrap; }

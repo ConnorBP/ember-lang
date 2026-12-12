@@ -193,6 +193,7 @@
       lastLayout = L; lastW = w; pending = false; layoutKey = key;
       px('--ph-bar', L.barH);
       applySize(L, ins, h);
+      fitChip();
       root.removeAttribute('data-ph-bar-gone');
       if (L.chrome !== chrome) {
         chrome = L.chrome;
@@ -241,6 +242,8 @@
       ui.fabBadge = make('span', 'ph-badge', ui.fab);
       ui.fab.addEventListener('click', function () { open('code'); });
       ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
+      ui.chipPrefix = make('span', 'ph-chip-p', ui.chip);
+      ui.chipPrefix.textContent = 'Shared: ';
       ui.chipTitle = make('span', 'ph-chip-t', ui.chip);
       make('span', 'ph-chip-s', ui.chip).textContent = '\u00b7 Save';
       ui.chip.addEventListener('click', function () { if (opts.onPreviewChip) opts.onPreviewChip(); });
@@ -537,7 +540,15 @@
     function showChip() {
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
-      ui.chipTitle.textContent = chipTitle ? 'Shared: ' + chipTitle : '';
+      ui.chipTitle.textContent = chipTitle;
+      ui.chip.setAttribute('aria-label', chipTitle ? 'Shared cart: ' + chipTitle + '. Save' : '');
+      fitChip();
+    }
+    // the fixed word gives way before the cart's title does
+    function fitChip() {
+      if (!ui.chip || ui.chip.hidden) return;
+      ui.chipPrefix.hidden = false;
+      ui.chipPrefix.hidden = ui.chipTitle.scrollWidth > ui.chipTitle.clientWidth;
     }
     function setPreviewChip(title) {
       const was = chipTitle;
