@@ -14,7 +14,7 @@
 # Steps, all of which must pass:
 #   1. tools/check_console_web.sh, the gate CI runs: static checks on the page files, then the node ABI test on
 #      both committed modules against console/tests/golden.txt, plus the stale-embed and build-input stamp
-#      checks. No Emscripten is needed: the generated modules are committed.
+#      checks, without the Docs Insert fuzz (ci.yml runs it). No Emscripten is needed: the generated modules are committed.
 #   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked, and
 #      its script and stylesheet URLs stamped with ?v=<content hash>.
 #   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
@@ -30,7 +30,8 @@ fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-_site}
 
-bash "$root/tools/check_console_web.sh" "$root"
+# the Docs Insert fuzz takes longer than a Pages build may; the console-docs-insert-fuzz job in ci.yml gates every push and pull request
+CONSOLE_WEB_SKIP_DOCS_INSERT_FUZZ=1 bash "$root/tools/check_console_web.sh" "$root"
 bash "$root/tools/stage_console_site.sh" "$root" "$out"
 
 cat > "$out/_headers" <<'HEADERS'
