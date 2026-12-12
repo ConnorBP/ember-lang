@@ -184,10 +184,14 @@
     while ((hit = re.exec(code)) && hit.index < at) if (at < hit.index + hit[0].length) return hit.index + hit[0].length;
     return at;
   }
-  function statementEnd(masked, at) {      // the end of the line where the statement holding `at` stops: calls and brackets closed, no operator left hanging
+  function statementEnd(masked, at) {      // the end of the line where the statement holding `at` stops: calls and brackets closed, no operator left hanging or leading the next line
     var b = lineBounds(masked, at), open = 0, i;
     for (i = 0; i < b.end; i++) { var c = masked.charAt(i); if (c === '(' || c === '[') open++; else if (c === ')' || c === ']') open--; }
-    while (b.end < masked.length && (open > 0 || /[-+*\/%&|=.]\s*$/.test(masked.slice(b.start, b.end)))) {
+    function goesOn() {
+      var next = b.end < masked.length && lineBounds(masked, b.end + 1);
+      return open > 0 || HANGING_END.test(masked.slice(b.start, b.end)) || (next && LEADING_OPERATOR.test(masked.slice(next.start, next.end)));
+    }
+    while (b.end < masked.length && goesOn()) {
       b = lineBounds(masked, b.end + 1);
       for (i = b.start; i < b.end; i++) { var d = masked.charAt(i); if (d === '(' || d === '[') open++; else if (d === ')' || d === ']') open--; }
     }
@@ -204,7 +208,7 @@
     }
     return b;
   }
-  var HANGING_END = /[-+*\/%&|=.]\s*$/, LEADING_OPERATOR = /^\s*(?:\|\||&&|\?|:|\.)/;
+  var HANGING_END = /[-+*\/%&|=.]\s*$/, OPERATOR_LEAD = '\\|\\||&&|<<|>>|[<>]=?|[=!]=|\\?|:|\\.|[+*\\/%&|^]', LEADING_OPERATOR = new RegExp('^\\s*(?:' + OPERATOR_LEAD + ')');
   var LEAD_LINE = /^\s*(?:\/\/|@\w+(?:\([^)]*\))?\s*$)/, DECLARATION_LINE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)?(?:fn|struct|enum|global|const|constexpr|static_assert|namespace|priv)\b/;
   function lineAbove(code, b) { return b.start > 0 ? lineBounds(code, b.start - 1) : null; }
   function leadStart(code, b) {            // where the comment and annotation lines directly above line b begin (b itself when none)
@@ -241,7 +245,7 @@
     }
     return '';
   }
-  var JUMP_LINE = /^\s*(?:return|break|continue)\b/, CONTINUES_LINE = /^\s*(?:else\b|\|\||&&|\?|:|\.)/;
+  var JUMP_LINE = /^\s*(?:return|break|continue)\b/, CONTINUES_LINE = new RegExp('^\\s*(?:else\\b|catch\\b|' + OPERATOR_LEAD + ')');
   function codeLineAbove(masked, b) {      // the nearest line above b that holds code (comments and strings are blanked in masked)
     for (var p = lineAbove(masked, b); p; p = lineAbove(masked, p)) if (masked.slice(p.start, p.end).trim()) return p;
     return null;
@@ -271,6 +275,33 @@
       b = e;
     }
   }
+  function oneLineFunction(masked, at) {  // { open, close } of the function that a line holds whole (header and braces) when offset `at` is in it, else null
+    var line = lineBounds(masked, at), item = line.start, depth = 0, open = -1;
+    for (var i = line.start; i < line.end; i++) {
+      var c = masked.charAt(i);
+      if (c === '{' && depth++ === 0) open = i;
+      else if (c === '}' && --depth === 0) {
+        if (at <= i && /\bfn\b/.test(masked.slice(item, open))) return { open: open, close: i };
+        item = i + 1;
+      }
+    }
+    return null;
+  }
+  function bodyStatements(masked, open, close) {   // [{ start, end, jump }] of the statements at the top of the body between braces `open` and `close`
+    var out = [], from = -1, depth = 0, parens = 0;
+    function finish(end) { if (from >= 0) out.push({ start: from, end: end, jump: JUMP_LINE.test(masked.slice(from, end)) }); from = -1; }
+    for (var i = open + 1; i < close; i++) {
+      var c = masked.charAt(i);
+      if (from < 0 && /\S/.test(c) && c !== ';') from = i;
+      if (c === '(' || c === '[') parens++;
+      else if (c === ')' || c === ']') parens--;
+      else if (c === '{') depth++;
+      else if (c === '}' && --depth === 0 && !/^\s*(?:else\b|catch\b|[;),.\]])/.test(masked.slice(i + 1, close))) finish(i + 1);
+      else if (c === ';' && depth === 0 && parens === 0) finish(i + 1);
+    }
+    if (from >= 0) finish(from + masked.slice(from, close).replace(/\s+$/, '').length);
+    return out;
+  }
   // planInsert(code, from, to, text, what) -> { from, to, text, select: [a, b] | null, line, declaration } | { error }: replace code[from..to] by text.
   // what: 'colour' goes in as typed; 'example' is a block of statements or declarations; any other word is the native whose call it is.
   // The place is read from the code with strings and comments blanked. A statement goes on a line of its own below the line where the caret's
@@ -288,13 +319,31 @@
       var pad = indentOf(code.slice(jump.start, jump.end));
       return plan(jump.start, jump.start, (what === 'example' ? reindent(body, pad) : pad + body) + '\n', markIn(pad, body));
     }
-    var isDecl, body;
+    function placeInBody(open, close, at, fnIndent) {   // a function whose body shares lines with its header: the statement goes on a line of its own after the caret's statement, or above the first jump up to it
+      var all = bodyStatements(masked, open, close), k = -1, jump = -1;
+      all.forEach(function (st, i) { if (st.start <= at) k = i; if (st.jump && jump < 0) jump = i; });
+      var anchor = k >= 0 ? all[k].end : open + 1;
+      if (jump >= 0 && jump <= k) anchor = jump > 0 ? all[jump - 1].end : open + 1;
+      var gap = /^\s*/.exec(code.slice(anchor, close))[0].length, pad = fnIndent + unit, last = anchor + gap === close;
+      return plan(anchor, anchor + gap, '\n' + (what === 'example' ? reindent(body, pad) : pad + body) + '\n' + (last ? fnIndent : pad), markIn('\n' + pad, body));
+    }
+    var isDecl, body, masked, unit;
     if (what === 'colour') return plan(from, to, text, -1);
-    var masked = maskCode(code);
+    masked = maskCode(code);
     isDecl = DECLARATION_START.test(text); body = what === 'example' ? text.replace(/\n$/, '') : text + ';';
-    var unit = indentUnitOf(code, masked), caret = spanEndAt(code, to), b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
+    unit = indentUnitOf(code, masked);
+    var caret = spanEndAt(code, to), here = isDecl ? null : oneLineFunction(masked, caret);
+    if (here) {
+      var inner = caret > here.open ? openHeaders(masked, caret) : [];
+      if (/^switch\b/.test(inner[inner.length - 1] || '')) return { error: 'move the caret into a case block or out of the switch' };
+      if (/^match\b/.test(inner[inner.length - 1] || '')) return { error: 'move the caret into an arm block or out of the match' };
+      if (inner.length > 1) return { error: 'put the caret on a line of its own inside the function' };
+      return placeInBody(here.open, here.close, caret > here.open ? caret : Infinity, indentOf(code.slice(lineBounds(code, caret).start)));
+    }
+    var b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
+    var reopens = !isDecl && lineBounds(code, caret).start === b.start && caret <= b.start + indentOf(line).length && /^\s*\}[^{}]*\{\s*$/.test(masked.slice(b.start, b.end));
     var noCode = !masked.slice(b.start, b.end).trim(), ownJump = noCode ? null : jumpStatement(masked, b);   // a line of comment alone holds no code
-    if (!isDecl && !ownJump) {
+    if (!isDecl && !ownJump && !reopens) {
       var chain = chainEnd(masked, b);
       if (chain !== b) {                     // the caret is on or above an if whose else branches follow: the statement goes after them all
         var above = noCode && codeLineAbove(masked, b);
@@ -327,19 +376,20 @@
       var prior = kept.indexOf('\n') >= 0 ? code.slice(lineBounds(code, end - 1).start, end) : '', pad = prior.trim() ? indentOf(prior) : tick.fnIndent + unit;
       var codeEnd = tick.open + masked.slice(tick.open, tick.close).replace(/\s+$/, '').length, jump = codeEnd > tick.open && jumpStatement(masked, lineBounds(masked, codeEnd - 1), codeEnd);
       if (jump && jump.start > tick.open) return placeAbove(jump);     // the function ends in a return, even one with a comment after it: the statement goes above
+      if (jump) return placeInBody(tick.open, tick.close, Infinity, tick.fnIndent);   // the return shares its line with the function header
       var placed = what === 'example' ? reindent(body, pad) : pad + body, lead = '\n' + placed;
       if (code.slice(end, tick.close).indexOf('\n') >= 0) return plan(end, end, lead, markIn('\n' + pad, body));
       return plan(end, tick.close, lead + '\n' + tick.fnIndent, markIn('\n' + pad, body));
     }
-    var closing = depthStart > 0 && depthEnd === 0, headers = openHeaders(masked, closing ? b.start : b.end);
+    var closing = reopens || (depthStart > 0 && depthEnd === 0), headers = openHeaders(masked, closing ? b.start : b.end);
     if (!headers.some(function (h) { return /\bfn\b/.test(h); }) || /^(?:struct|enum)\b/.test(headers[headers.length - 1])) return { error: 'put the caret inside a function to insert code' };
     if (/^switch\b/.test(headers[headers.length - 1])) return { error: 'move the caret into a case block or out of the switch' };
     if (/^match\b/.test(headers[headers.length - 1])) return { error: 'move the caret into an arm block or out of the match' };
     if (closing) {                         // the caret's line ends the function: the statement goes above it, one level in
       var last = jumpStatement(masked, codeLineAbove(masked, b));
       if (last) return placeAbove(last);
-      var inner = indentOf(line) + unit;
-      return plan(b.start, b.start, (what === 'example' ? reindent(body, inner) : inner + body) + '\n', markIn(inner, body));
+      var innerPad = indentOf(line) + unit;
+      return plan(b.start, b.start, (what === 'example' ? reindent(body, innerPad) : innerPad + body) + '\n', markIn(innerPad, body));
     }
     if (ownJump) return placeAbove(ownJump);
     var first = statementStart(masked, caret);
