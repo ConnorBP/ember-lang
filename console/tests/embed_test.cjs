@@ -134,7 +134,7 @@ test('shell layout: a frame too small for a playable handheld falls back to the 
   eq(Embed.plan('game', 228, 296, 1, true).shell, true, 'the smallest frame with a handheld');
   eq(Embed.plan('game', 228, 295, 1, true).shell, false, 'one pixel too short');
   eq(Embed.plan('game', 227, 296, 1, true).shell, false, 'one pixel too narrow');
-  eq(Embed.plan('game', 430, 563, 1, true).shellW, 204, 'one pixel short of the 406x540 handheld and its margins');
+  eq(Embed.plan('game', 430, 563, 1, true).shellW, 204, 'one pixel short of the 406 wide handheld and its margins');
   eq(Embed.plan('game', 430, 564, 1, true).shellW, 406, 'the smallest frame with the 2x handheld');
 });
 test('shell layout: at a fractional pixel ratio the handheld needs whole device pixels per cell, so it needs a larger frame', () => {
@@ -143,7 +143,7 @@ test('shell layout: at a fractional pixel ratio the handheld needs whole device 
     eq(Embed.plan('game', 1280, 720, dpr, true).shell, true, '1280x720 at ' + dpr + ' holds the handheld');
     eq(Embed.plan('code', 1280, 720, dpr, true).shell, true, 'the code view at 1280x720 and ' + dpr);
   }
-  for (const dpr of [1.75, 2.5]) eq(Embed.plan('game', 640, 360, dpr, true).shell, true, '640x360 at ' + dpr + ' holds the smallest handheld');
+  for (const [dpr, shellW] of [[1.75, 233], [2.5, 244]]) eq(Embed.plan('game', 640, 360, dpr, true).shellW, shellW, '640x360 at ' + dpr + ' holds a handheld wider than the smallest');
   eq(Embed.plan('game', 349, 457, 1.25, true).shell, true, 'the smallest frame at 1.25');
   eq(Embed.plan('game', 296, 386, 1.5, true).shell, true, 'the smallest frame at 1.5');
 });
@@ -153,7 +153,7 @@ test('shell layout: the code view puts the handheld beside the editor when wide,
   eq(at(1280, 720).shell, true, '1280x720 holds the handheld');
   eq(at(1000, 600).layout, 'side', '1000x600');
   eq(at(1000, 600).shell, true, '1000x600 holds the handheld');
-  eq(at(1000, 600).screenW, 320, '1000x600: two pixels per cell, the handheld is 540 px tall');
+  eq(at(1000, 600).screenW, 320, '1000x600: two pixels per cell, the handheld is 406 px wide');
   eq(at(1100, 585).screenW, 320, "1100x585, the portfolio's frame on a smaller screen: two pixels per cell");
   eq(at(1280, 617).screenW, 320, "1280x617, the portfolio's frame on a 1080p screen: two pixels per cell");
   eq(at(1100, 564).screenW, 320, 'the 2x handheld from 564 px tall');
