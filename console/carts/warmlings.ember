@@ -180,6 +180,8 @@ const LV_FROST2: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 const LV_HOLES: i64[30] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 822083603, 0, 0, 0, 208896, 1930428425, 0, 0, 0, 0, 51, 0, 0, 0, 822083720, 17, 0, 0];
 const LV_SLEEP: i64[30] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098, 36, 0, 0, 0, 0, 892608027, 0, 3486732, 0, 0, 36, 0, 0, 0, 0, 757866011, 0, 0, 2960388, 0, 36];
 
+const COALBY_TIP: i64 = 8;
+
 // ---- tutorials: where each tip runs, its scripted board and the events its steps wait for ----
 // event codes: 1 match, 2 grow, 3 trick, 4..6 form bellows, potbelly, lantern, 7..9 fire them, 10 scrub, 11 warm,
 // 12 wake, 13 warm sleeper, 14 wake sleeper, 15 thaw, 16 combo, 17 gather
@@ -1764,10 +1766,10 @@ fn tip_events() -> bool {
     }
     if (!g_sight_ok || g_sights >= 2) { return false; }
     for (let mut s: i64 = 0; s < 6; s += 1) {
-        let seen_event: i64 = SIGHT_EVENT[s];
-        if (((events >> seen_event) & 1) != 0 && !sight_seen(s)) {
-            g_look_ev = seen_event;
-            g_look_c = look_cell(seen_event);
+        let sight_event: i64 = SIGHT_EVENT[s];
+        if (((events >> sight_event) & 1) != 0 && !sight_seen(s)) {
+            g_look_ev = sight_event;
+            g_look_c = look_cell(sight_event);
             g_look_sight = s;
             g_sight_ok = false;
             return true;
@@ -1794,7 +1796,7 @@ fn tip_advance() {
 
 // whether the runs found by the last find_matches() touch what the step waits for
 fn focus_hit(want: i64) -> bool {
-    let friend: i64 = g_tip == 8 ? 2 : 1;
+    let friend: i64 = g_tip == COALBY_TIP ? 2 : 1;
     if (want != 2 && want != 3 && want != 12 && want != 14) {
         for (let mut r: i64 = 0; r < run_n; r += 1) {
             for (let mut i: i64 = 0; i < (run_l[r] as i64); i += 1) {
