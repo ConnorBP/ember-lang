@@ -2040,7 +2040,7 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   row with Sprite alone on it. Options: keep it, or let Share take Copy's slot with Copy code and Copy cart as the first rows of the Share menu, which keeps
   the toolbar as it was at every height. Not decided; share_check sweeps 820, 900 and 1080 high against the Share-less toolbar of the same build and fails
   on a difference outside these places.
-- **Picker width.** `#cartPick` is capped at 14em with an ellipsis, so one long My cart title does not widen the toolbar; the shared preview no longer adds
+- **Picker width.** `#cartPick` is capped at 14em with an ellipsis on the desktop toolbar (the phone More sheet picker fills its row), so one long My cart title does not widen the toolbar; the shared preview no longer adds
   " (preview)" to its option (the banner says it). Rendered widths 130 to 180 px; this touches the same toolbar rows as the item above.
 - **Titles.** One helper compares lower-cased titles across shipped and My carts. Save as and Import ask Replace or copy when a My cart already has that
   title (whatever id it was first given); a copy, a new cart and Rename never make two carts of one title (" 2", " 3"), and Rename says so on the status line.
@@ -2050,10 +2050,19 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   64 characters, and a cart whose JSON passes the cap gets no link (the file works). The New sprite form and the Music Insert name the file when the
   sprites or the tune of that name are in another file (the form does not yet apply its edit to another file). A used Restore line in the Log ends with "(restored)".
   Left as they were: the status line after Restore the project, and a link closed in the same tab (it asks for a reload).
-- **Node floor.** share_check needs node 22 or later and says SKIPPED on older node. On node 20 the DevTools link of the second browser stops answering
-  at a hostile link (2,198 characters; a 209,665-character command went through first), and page_check and phone_check stall the same way on 8ee0d9d, so the
-  stall is not from this branch and its cause is not isolated. The earlier notes blaming a 70,000-character command were wrong. `cdp.mjs` now waits
-  `CDP_ANSWER_MS` (default 300 s) and names the method and the 1-minute load when a call gets no answer. To accept: a node 22 floor for the page checks.
+- **Review round 3.** A link's tab list is read in one pass with a seen set, and only its first 128 entries are looked at, so a hostile list decodes in
+  under 200 ms (cart_share_test and cart_store_test pin it for links and stored manifests). The 64-character name cap is for links, imports and New file
+  (`Bundle.shareableName`; the New file error says the limit); a stored cart keeps any name the old rule allowed. The phone "Shared: X - Save" chip is 44 px,
+  in token colours, and keeps "Save" whole: in bar chrome the layout reserves a 52 px band above the bar and the shell centres over it, in float chrome the
+  chip sits left of the Code button (below) or in the side column (side); share_check pins that it covers no pad control at four sizes. Put back restores a
+  title another cart has taken as "X 2" and says so, and a new cart never takes the id the trash holds. Pasting the stock link `?cart=<shipped id>` opens that
+  cart; an untitled import is "Imported cart", "Imported cart 2" and asks nothing; the phone delete notice's second button reads "Keep it deleted". The Music
+  Insert button looks in the open file first; the New sprite hint is one sentence and an "Open util.ember at load_sprites" link follows it; the Share menu fade is
+  a shadow that adds no height.
+- **Node 20.** The earlier rounds saw the DevTools link of a browser stop answering on node 20 at a hostile link. The cause was Chrome's stderr: `cdp.mjs`
+  never read it, the pipe filled with console messages and Chrome blocked in write(). It drains the pipe now, and share_check passes on node 20.18.1
+  (node 20 has the WebSocket client behind `--experimental-websocket`, so share_check runs itself again with that flag). `cdp.mjs` waits
+  `CDP_ANSWER_MS` (default 300 s; anything but a positive number gives the default) and names the method and the 1-minute load when a call gets no answer.
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
   8ee0d9d so the Docs rewrite merges; delete it after that lands.
 
