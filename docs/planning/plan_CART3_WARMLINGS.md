@@ -837,6 +837,260 @@ The win floor binds; the moves-used share is reported and nudged, since a share 
    house, Curl and Puff befriended on every seed.
 7. Record the table in section 11.
 
+
+### 3.8 Tutorials (wave 2)
+
+**What street 1 shows a player today, with no word of explanation** (measured on the `8fa6193` cart: the goal
+player, 12 seeds a house; "first at" is the median move at which it first happens):
+
+| House | Happens by itself |
+|---|---|
+| 1 | a BELLOWS in 10 of 12 plays (first at move 2), a POTBELLY in 8 (move 3), a SKY LANTERN in 5 (move 1), a special fired in 7; Pip grows in 8 (move 2); a trick in 5 (move 5) |
+| 2 | a BELLOWS, Pip growing: 12 of 12; a trick in 9 |
+| 3 | soot scrubbed in 11 of 12 |
+| 5 | kindlings warmed and woken in 12 of 12 |
+| 10 | the sleeper wakes in 12 of 12 |
+
+Wave 1 points at a move only in house 1 (its hint) and gives each goal card one line of text. A player meets the
+specials and Pip's growth in the first minute, before any of it is explained, so wave 2 teaches in two ways:
+
+- **Scripted tips** T0 to T14: a short guided beat on the first play of the house where the thing first matters.
+- **Sightings:** the first time GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN or COMBO happens by luck before its
+  scripted tip has run, the cart shows that tip's "what just happened" caption once, at that moment.
+
+**A tip's beat** (all of it pinned):
+
+1. **The board.** A first play of the house while its tip counts unseen (2.6) starts from the tip's scripted board
+   instead of a seeded fill: the house layout as usual (soot, frost, gaps, kindlings, sleeper), every other cell's
+   treat from `TIP_ROWS`, friends and specials from `TIP_PIECES`, then `g_rng = TIP_SEED`. `fill_board`,
+   `seat_friends` and the `find_move` retry loop are skipped (each board is proven to have no standing run and many
+   moves). The goals and moves are the house's own; a tip changes no rule.
+2. **The pointer.** The cursor starts on the move's first cell. A blinking AMBER corner bracket (2 px arms, 20
+   ticks on, 10 off) marks both cells. Nothing is lifted, nothing is dimmed, and every legal move still plays. While
+   a pointer shows, the hint (SELECT and the idle wiggle) is the pointer's move.
+3. **The caption.** A VOID plate covers the hearth strip at y 123..142 under an AMBER rule at y 122; the tip's
+   sprite sits at (4, 127) and two lines of MIST text at (17, 126) and (17, 132). A line is at most 139 px wide
+   (35 glyphs, measured with `textw`). The chatter waits until the plate goes.
+4. **The event.** Each step but the last waits for an event. When it happens, the step in which it happened finishes
+   (the pop or the merge shows), then the board holds for `TIP_LOOK` ticks while a blinking AMBER box marks the area
+   (the cell, the column above a BELLOWS, the 3x3, the rows at and below a lantern, the gap's column), then the
+   cascade goes on and the next caption shows.
+5. **Later steps** have no scripted move: after each settle the pointer takes the first legal move in `find_move`'s
+   order whose run touches the step's focus (the friend, the special, the kindling, the sleeper), else none.
+6. **The end.** The last caption stays `TIP_AFTER` ticks or until the next swap or B; the tip's bit in slot 23 is
+   set. A step that waits `TIP_PATIENCE` moves without its event ends the tip quietly and leaves the bit clear, so the
+   next first play shows it again; so does leaving the house or losing it mid-tip.
+7. **Input is never taken away.** B with nothing lifted ends the tip at once (bit set); B with a piece lifted drops
+   it, as always, and the tip stays; during a look the cursor still moves and an A waits at most `TIP_LOOK` ticks;
+   START pauses and the tip waits. A replay of a house whose tip counts seen has no tip, no pointer and no plate.
+8. **Seeing it again:** the pause menu's TIPS book (4.3) pages through every tip that counts seen, and the goal card's
+   `SELECT: SHOW ME AGAIN` plays the house once more from the scripted board with its tip (the bit is untouched).
+   The goal card shows the tip's first caption, so the caption table is the only tip text in the cart.
+
+**Sightings** show only when no tip is active, at most one a move and two a house (others wait for a later house),
+with no pointer: one look at the event's area and the caption for `TIP_AFTER` ticks. Each has a bit (slot 23) and
+counts seen when its tip does.
+
+| Tip | House | Sprite | Captions in order, each waiting for the event after the arrow | Sighting |
+|---|---|---|---|---|
+| T0 | 1 | SPARK | 0.0 -> MATCH; 0.1 | |
+| T1 | 2 | Pip, Tiny | 1.0 -> GROW; 1.1 | GROW shows 1.1 |
+| T2 | 3 | soot | 2.0 -> SCRUB; 2.1 | |
+| T3 | 4 | Pip, Glowing | 3.0 -> GROW; 3.1 -> TRICK; 3.2 | TRICK shows 3.2 |
+| T4 | 5 | kindling | 4.0 -> WARM; 4.1 -> WAKE; 4.2 | |
+| T5 | 6 | BELLOWS | 5.0 -> FORM_BELLOWS; 5.1 -> FIRE_BELLOWS; 5.2 | BELLOWS formed shows 5.1 |
+| T6 | 7 | POTBELLY | 6.0 -> FORM_POTBELLY; 6.1 -> FIRE_POTBELLY; 6.2 | POTBELLY formed shows 6.1 |
+| T7 | 8 | SKY LANTERN | 7.0 -> FORM_LANTERN; 7.1 -> FIRE_LANTERN (matched, blasted or lifting off); 7.2 | SKY LANTERN formed shows 7.1 |
+| T8 | 10 | the sleeper | 8.0 -> WARM_SLEEPER; 8.1 -> WAKE_SLEEPER; 8.2 -> TRICK (by the woken friend); 8.3 | |
+| T9 | 11 | frost cap | 9.0 -> THAW; 9.1 | |
+| T10 | 13 | a DUSK gap square | 10.0 -> MATCH (in a column with a gap); 10.1 | |
+| T11 | 14 | BELLOWS | 11.0 -> COMBO; 11.1 | COMBO shows 11.1 |
+| T12 | 21 | TOASTIE | 12.0 -> MATCH; 12.1 | |
+| T13 | 22 | frost cap | 13.0 -> THAW; 13.1 | |
+| T14 | 24 | the goal's treat | 14.0 -> GATHER (a pop of the goal's kind); 14.1 | |
+
+House 9 has no tip (it mixes what came before). Event codes (the `T` trace record, 2.4): MATCH 1, GROW 2, TRICK 3,
+FORM_BELLOWS 4, FORM_POTBELLY 5, FORM_LANTERN 6, FIRE_BELLOWS 7, FIRE_POTBELLY 8, FIRE_LANTERN 9, SCRUB 10, WARM 11,
+WAKE 12, WARM_SLEEPER 13, WAKE_SLEEPER 14, THAW 15, COMBO 16, GATHER 17. The rules set the event's bit and cell in
+two globals at each site (one statement each); the tip engine reads them once per resolve step.
+
+**Captions** (caption `t.s` is case `4 t + s` of one `tip_text(id)` switch of `text("line 1\nline 2")` cases; every
+line measured with `textw` on both committed modules: the widest is 139 px; both 1.3 greps over them print nothing;
+`KING`, `SWEET` and `YETI` checked by eye: none). Rules for new captions: plain present tense, two lines of at most 35
+glyphs, ASCII, no callout word of 1.3, and a direction ("PUSH IT LEFT") only on the tip's own scripted board.
+
+```
+0.0   A LIFTS THE BLINKING TREAT. PUSH
+      IT LEFT TO LINE UP THREE ALIKE.
+0.1   POP! THE REST FLOAT UP IN THE HEAT
+      AND NEW TREATS BUBBLE UP BELOW.
+1.0   PIP EATS ANY MATCH BESIDE HIM.
+      MAKE ONE NEXT TO HIM: TRY HERE!
+1.1   YUM! PIP GREW. FED FRIENDS GROW:
+      TINY, PLUMP, THEN GLOWING.
+2.0   SOOT! A POP ON A SMUDGED CELL
+      SCRUBS ONE LAYER. POP ONE HERE.
+2.1   SCRUBBED! TREATS FLOAT OVER SOOT;
+      ONLY A POP ON TOP CLEANS IT.
+3.0   PIP IS PLUMP. FEED HIM TWICE MORE
+      AND HE FIRES HIS TRICK.
+3.1   GLOWING! ONE MORE BITE AND PIP
+      FIRES HIS TRICK. FEED HIM AGAIN.
+3.2   ZIGZAG! A GLOWING FRIEND WHO EATS
+      AGAIN FIRES A TRICK, THEN SHRINKS.
+4.0   A KINDLING NAPS HERE. A MATCH
+      BESIDE IT WARMS IT UP.
+4.1   ROSY CHEEKS! ONE MORE MATCH
+      BESIDE IT AND IT WAKES UP.
+4.2   AWAKE! IT SPARKS AWAY HOME.
+      TREATS FLOAT PAST KINDLINGS.
+5.0   FOUR ALIKE IN A LINE MAKE A
+      BELLOWS. LINE UP FOUR HERE!
+5.1   FOUR ALIKE MADE A BELLOWS! MATCH
+      IT TO BLOW ITS COLUMN CLEAR, UP.
+5.2   WHOOSH! MADE LOW, A BELLOWS
+      CLEARS MORE OF ITS COLUMN.
+6.0   AN L OR A T OF ONE KIND MAKES A
+      POTBELLY. MAKE ONE HERE!
+6.1   AN L OR T MADE A POTBELLY! MATCH
+      IT TO MELT ITS 3X3 INTO ITS KIND.
+6.2   MELTED! NOW THEY LINE UP ON THEIR
+      OWN. IT SCRUBS SOOT THERE TOO.
+7.0   FIVE ALIKE IN A LINE MAKE A SKY
+      LANTERN. LINE UP FIVE HERE!
+7.1   FIVE ALIKE MADE A SKY LANTERN! IT
+      CLIMBS; MATCH IT TO LIFT ITS KIND.
+7.2   UP AND AWAY! THE HIGHER IT FLIES,
+      THE MORE OF ITS KIND IT TAKES.
+8.0   COALBY SLEEPS UNDER THE SOOT. A
+      MATCH BESIDE HIM WARMS HIM UP.
+8.1   ROSY! ONE MORE MATCH BESIDE HIM
+      AND COALBY WAKES UP.
+8.2   HE'S UP! FEED COALBY TO GLOWING,
+      THEN ONCE MORE FOR HIS BIG YAWN.
+8.3   THERE IT IS! LIGHT THE HOUSE AND
+      COALBY BECOMES YOUR FRIEND.
+9.0   FROST! A FROZEN TREAT CAN'T MOVE,
+      BUT IT STILL MATCHES. TRY HERE!
+9.1   THAWED! A MATCH THROUGH IT OR A
+      BLAST ON IT MELTS THE FROST.
+10.0  THIS HOUSE HAS GAPS. NOTHING CAN
+      LIVE THERE; TREATS FLOAT PAST.
+10.1  SEE? NEW TREATS HOP OVER THE GAP
+      ON THEIR WAY UP.
+11.0  TWO SPECIALS SIDE BY SIDE? PUSH
+      ONE INTO THE OTHER. TRY HERE!
+11.1  TWO SPECIALS AT ONCE! EVERY PAIR
+      HAS ITS OWN BLAST: SEE PAUSE, TIPS.
+12.0  A NEW TREAT: THE TOASTIE. SIX KINDS
+      NOW, SO LINES TAKE MORE LOOKING.
+12.1  THE MORE KINDS, THE FEWER LUCKY
+      CASCADES. SPECIALS HELP!
+13.0  THICK FROST TAKES TWO THAWS.
+      MATCH THROUGH BOTH HERE!
+13.1  HALF THAWED: NOW IT'S THIN FROST.
+      ONE MORE MATCH OR BLAST FREES IT.
+14.0  GATHER: POP THE KIND THE GOAL
+      SHOWS. EVERY ONE YOU POP COUNTS.
+14.1  SPECIALS GATHER FAST: A SKY LANTERN
+      OF THAT KIND LIFTS A LOT AT ONCE.
+```
+
+Book titles: T0 SWAPPING, T1 FRIENDS EAT, T2 SOOT, T3 TRICKS, T4 KINDLINGS, T5 BELLOWS, T6 POTBELLY, T7 SKY LANTERN, T8 THE SLEEPOVER, T9 FROST, T10 GAPS, T11 PAIRS OF SPECIALS, T12 TOASTIE, T13 THICK FROST, T14 GATHER. The book's last page lists the combos:
+
+```
+BELLOWS + BELLOWS: CHIMNEY DRAFT
+BELLOWS + POTBELLY: STOKED STOVE
+POTBELLY + POTBELLY: STOVE BLOOM
+SKY LANTERN + BELLOWS: FLARE
+SKY LANTERN + POTBELLY: WARM ROW
+TWO SKY LANTERNS: LANTERN NIGHT
+```
+
+**The scripted boards.** Legend: `1` to `6` a treat (SPARK, COALNUT, TWIG, PUFFBALL, GLASSBEAD, TOASTIE); `a` to `f`
+the same treat frozen (frost or thick frost, as the layout says); `p` Tiny Pip, `P` Plump Pip, `c` Tiny Coalby, `u`
+Tiny Curl; `B` a BELLOWS; `k` a kindling, `z` the sleeper, `#` a gap. Under each board, the move as `cell>cell`
+(cell = y x 8 + x): T0 (4, 3) to (3, 3); T1 (3, 4) to (3, 3); T2 (2, 5) to (2, 4); T3 (4, 4) to (4, 3); T4 (1, 5) to (1, 4); T5 (1, 7) to (1, 6); T6 (5, 4) to (4, 4); T7 (2, 7) to (2, 6); T8 (3, 6) to (3, 5); T9 (2, 5) to (2, 4); T10 (1, 4) to (0, 4); T11 (4, 5) to (3, 5); T12 (4, 3) to (3, 3); T13 (1, 2) to (2, 2); T14 (4, 3) to (3, 3).
+
+```
+T0 H1      T1 H2      T2 H3      T3 H4      T4 H5   
+55123323   32145512   552112p4   41453212   15134411
+31425324   22523152   35532243   11332343   24413341
+31141141   114p5431   53355345   2354P142   51422144
+24434351   31313133   11341132   25534325   2k1p45k2
+21352134   52534521   15454354   15243224   51531435
+52p32442   43324552   34514142   52524415   153kk313
+55115252   15441214   42321335   22153415   51313532
+22321415   33515543   33443114   51525221   32135515
+28>27      35>27      42>34      36>28      41>33   
+
+T5 H6      T6 H7      T7 H8      T8 H10     T9 H11  
+43244524   51225522   25452212   42123233   45p54415
+534p3441   p1522533   3p321344   31241235   41452441
+25512244   55k15k25   22423133   32352553   15233132
+44545411   11434335   54135545   442415p4   2eb53ea2
+32125214   51553511   52345443   451z4251   331db251
+13543424   354k5455   21242252   31545231   c4212554
+34335155   13345125   33533453   21153345   35521123
+13144554   21124313   44325515   53221334   52355355
+57>49      37>36      58>50      51>43      42>34   
+
+T10 H13    T11 H14    T12 H21    T13 H22    T14 H24 
+##53p2##   22144122   35p13625   55115316   25624c31
+#434221#   52115324   44241145   63262211   36212113
+35322315   23512334   44124533   u4125221   44356215
+35414223   45531151   56616144   22d13a53   25535634
+43244234   43155145   53115325   36d21e21   42126346
+541c5443   244BB4c3   45126645   35363415   53654626
+#153454#   33434544   24563u11   44223661   16p2u231
+##1431##   45p24134   465c1635   6p55116c   52652515
+33>32      44>43      28>27      17>18      28>27
+```
+
+T0 to T8 are verified through the module on the `8fa6193` cart: each board injected after its house's layout, the
+move played as input, the step's event seen in the trace, no standing run, and every later step's move present
+after the seeded refill (T3 step 2 at cells 4 and 12, T4 at 26 and 34, T5 at 32 and 33, T6 at 28 and 36, T8 at 49 and
+50). T9 to T14 need rules that cart does not have (frost, gaps, combos, a sixth kind), so they are checked with JS
+copies of the 2.3 rules: no standing run; the move makes exactly the one intended run (through the frozen cell for
+T9 and T13) or, for T11, no run at all (it is the combo); hosts Tiny on cells of their kind, away from the move and
+its run; at least 12 legal moves. Their seeds are placeholders until the build runs them through the module (6.2
+section 13); a board that fails is regenerated with the procedure below and the next seed.
+
+The data, as the cart's consts (`TIP_MOVE` is `a * 64 + b`, the lifted cell and where it goes; `TIP_PIECES` holds up
+to four pieces of 13 bits, piece i at bit `13 i`, each `cell + 64 * bd` with Tiny Pip 33, Plump Pip 65, Tiny
+Coalby 34, Tiny Curl 35, a BELLOWS of kind k 8 + k; `TIP_ROWS` holds four words a tip, word w carrying cells 16 w to
+16 w + 15 at 3 bits each, the cell's treat kind, 0 for a fixed cell or a gap):
+
+```
+const TIP_HOUSE: i64[15] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23];
+const TIP_MOVE: i64[15] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819];
+const TIP_SEED: i64[15] = [1001, 1101, 1201, 1301, 1401, 1501, 1601, 1701, 1801, 1901, 2001, 2101, 2201, 2301, 2401];
+const TIP_PIECES: i64[15] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573];
+const TIP_ROWS: i64[60] = [
+    151548112516205, 59129388374091, 90324597517002, 182608358363757,
+    93137746188371, 119515168789257, 95403507369813, 126252099115305,
+    124414121546413, 84219102616285, 88800119606057, 145930568176852,
+    124961155267340, 186673947253082, 182816718010537, 45446351698514,
+    54645441840745, 73402107864333, 111604350719821, 183439450878669,
+    55195120355484, 42165381178218, 151978919679059, 165787242649315,
+    121656178300045, 191070372123181, 200459732564813, 111893740574937,
+    160068251495210, 196633894368530, 93632609802453, 183433296230235,
+    190320930010196, 147990152391379, 49861537120364, 155669440346698,
+    55160477207148, 77767535015593, 165625250261083, 199951487898987,
+    5673114998592, 115737216001259, 125706806577308, 791348954952,
+    151536466970706, 57824965927770, 116922476714588, 154775263037211,
+    194169644200555, 159307675911268, 197243901170269, 192506677804386,
+    40873572553325, 128312452666467, 182780573685043, 97424055678116,
+    110649953568170, 157605614152420, 223525630764116, 183255872386161];
+
+```
+
+**Regenerating a board:** start from the house's layout; place the cells that the move completes into the intended
+run; fill every other free cell from a pinned per-tip seed with a kind that makes no run, never the run's kind
+beside the pattern; seat each host Tiny on a cell of its kind away from the move and its run; reject the board
+unless the move makes exactly the intended run (or the combo) and there are at least 12 legal moves; then play it
+through the module with `g_rng = TIP_SEED` and keep it only if every later step's focus has a move after the refill.
+
 ---
 
 ## 4. Screens and controls
