@@ -138,9 +138,14 @@
 
   // ---- where an insert goes ------------------------------------------------------------------------------------
   var INDENT_UNIT = '    ', DECLARATION_START = /^\s*(?:\/\/[^\n]*\n\s*)*(?:@\w+\s+)?(?:fn|struct|enum|global|const)\b/;
-  var SPANS = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
   function maskCode(code) {                // comments and strings blanked, every offset and line break kept
-    return code.replace(new RegExp(SPANS, 'g'), function (t) { return t.replace(/[^\n]/g, ' '); });
+    var sc = scanOf(code);
+    if (sc.mask == null) {
+      var out = '', from = 0;
+      for (var k = 0; k < sc.spans.length; k += 3) { out += code.slice(from, sc.spans[k]) + code.slice(sc.spans[k], sc.spans[k + 1]).replace(/[^\n]/g, ' '); from = sc.spans[k + 1]; }
+      sc.mask = out + code.slice(from);
+    }
+    return sc.mask;
   }
   function braceDepth(code) {
     var bare = maskCode(code);
@@ -191,9 +196,8 @@
     return stack;
   }
   function spanEndAt(code, at) {           // the end of the string or comment that holds offset `at`, else `at`
-    var re = new RegExp(SPANS, 'g'), hit;
-    while ((hit = re.exec(code)) && hit.index < at) if (at < hit.index + hit[0].length) return hit.index + hit[0].length;
-    return at;
+    var span = spanAt(scanOf(code), at);
+    return span ? span.end : at;
   }
   function statementEnd(masked, at) {      // the end of the line where the statement holding `at` stops: calls and brackets closed, no operator left hanging or leading the next line
     var b = lineBounds(masked, at), open = 0, i;
@@ -313,6 +317,96 @@
     }
     if (from >= 0) finish(from + masked.slice(from, close).replace(/\s+$/, '').length);
     return out;
+  }
+  // ---- the cart as the compiler's lexer reads it ---------------------------------------------------------------------------------
+  // scanCode follows src/lexer.cpp tokenize(): the same comments, strings, raw strings and f-strings, the same token starts (an r""" or f" only
+  // where a token begins, numbers with their suffixes), no char literals ('\'' is a lex error there too).
+  var LINE_COMMENT = 1, BLOCK_COMMENT = 2, STRING = 3, RAW_STRING = 4, F_STRING = 5;
+  function isWordChar(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95; }
+  function isDigit(c) { return c >= 48 && c <= 57; }
+  function isHexDigit(c) { return isDigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
+  var PUNCT = '(){}[],;:?~.-+*/%=!<>&|^@';
+  // scanCode(code) -> { kind: Uint8Array (0 for code), spans: [start, end, kind, ...], open, close, parent (one entry per '{' in code),
+  //   lexError: the first error, unclosed: the first comment or string that runs to the end }
+  function scanCode(code) {
+    var n = code.length, kind = new Uint8Array(n), spans = [], open = [], close = [], parent = [], stack = [], lexError = null, unclosed = null, i = 0, j, e, c;
+    function fail(at, what, toEnd) {
+      if (!lexError) lexError = { at: at, what: what };
+      if (toEnd && !unclosed) unclosed = { at: at, what: what };
+    }
+    function span(a, b, k) { spans.push(a, b, k); kind.fill(k, a, b); }
+    while (i < n) {
+      c = code.charCodeAt(i);
+      if (c === 32 || c === 9 || c === 13 || c === 10) { i++; continue; }
+      if (c === 47 && code.charCodeAt(i + 1) === 47) { e = code.indexOf('\n', i); if (e < 0) e = n; span(i, e, LINE_COMMENT); i = e; continue; }
+      if (c === 47 && code.charCodeAt(i + 1) === 42) {
+        e = code.indexOf('*/', i + 2);
+        if (e < 0) { fail(i, 'comment', true); span(i, n, BLOCK_COMMENT); break; }
+        span(i, e + 2, BLOCK_COMMENT); i = e + 2; continue;
+      }
+      if (c === 102 && code.charCodeAt(i + 1) === 34) {
+        var depth = 0, done = false;
+        for (j = i + 2; j < n && !done;) {
+          var ch = code.charCodeAt(j);
+          if (depth === 0 && ch === 34) { done = true; break; }
+          if (depth === 0 && (ch === 123 || ch === 125) && code.charCodeAt(j + 1) === ch) { j += 2; continue; }
+          if (depth > 0 && ch === 34) {
+            for (j++; j < n && code.charCodeAt(j) !== 34;) j += code.charCodeAt(j) === 92 && j + 1 < n ? 2 : 1;
+            j++; continue;
+          }
+          if (ch === 123) depth++; else if (ch === 125 && depth > 0) depth--;
+          j++;
+        }
+        if (!done) { fail(i, 'f-string', true); span(i, n, F_STRING); break; }
+        span(i, j + 1, F_STRING); i = j + 1; continue;
+      }
+      if (c === 114 && i + 3 < n && code.charCodeAt(i + 1) === 34 && code.charCodeAt(i + 2) === 34 && code.charCodeAt(i + 3) === 34) {
+        e = code.indexOf('"""', i + 4);
+        if (e < 0) { fail(i, 'raw string', true); span(i, n, RAW_STRING); break; }
+        span(i, e + 3, RAW_STRING); i = e + 3; continue;
+      }
+      if (isWordChar(c) && !isDigit(c)) { for (i++; i < n && isWordChar(code.charCodeAt(i)); i++); continue; }
+      if (isDigit(c)) {
+        if (c === 48 && (code.charCodeAt(i + 1) | 32) === 120) {
+          for (i += 2; i < n && isHexDigit(code.charCodeAt(i)); i++);
+          if (i < n && isWordChar(code.charCodeAt(i))) { fail(i, 'number'); for (; i < n && isWordChar(code.charCodeAt(i)); i++); }
+          continue;
+        }
+        var isFloat = false;
+        for (; i < n && isDigit(code.charCodeAt(i)); i++);
+        if (code.charCodeAt(i) === 46 && code.charCodeAt(i + 1) !== 46) { isFloat = true; for (i++; i < n && isDigit(code.charCodeAt(i)); i++); }
+        if (!isFloat && (code.charCodeAt(i) | 32) === 101) {
+          j = i + 1; if (code.charCodeAt(j) === 43 || code.charCodeAt(j) === 45) j++;
+          if (isDigit(code.charCodeAt(j))) { isFloat = true; for (i = j; i < n && isDigit(code.charCodeAt(i)); i++); }
+        }
+        if (!isFloat && (code.charCodeAt(i) === 117 || code.charCodeAt(i) === 105)) { fail(i, 'number'); for (; i < n && isWordChar(code.charCodeAt(i)); i++); continue; }
+        if ((code.charCodeAt(i) | 32) === 102) i++;
+        continue;
+      }
+      if (c === 34) {
+        for (j = i + 1; j < n && code.charCodeAt(j) !== 34 && code.charCodeAt(j) !== 10;) j += code.charCodeAt(j) === 92 ? 2 : 1;
+        if (j >= n) { fail(i, 'string', true); span(i, n, STRING); break; }
+        if (code.charCodeAt(j) === 10) { fail(i, 'string'); span(i, j, STRING); i = j; continue; }
+        span(i, j + 1, STRING); i = j + 1; continue;
+      }
+      if (c === 123) { parent.push(stack.length ? stack[stack.length - 1] : -1); stack.push(open.length); open.push(i); close.push(n); }
+      else if (c === 125) { if (stack.length) close[stack.pop()] = i; }
+      else if (PUNCT.indexOf(code.charAt(i)) < 0) fail(i, 'character');
+      i++;
+    }
+    return { code: code, kind: kind, spans: spans, open: open, close: close, parent: parent, lexError: lexError, unclosed: unclosed };
+  }
+  function spanAt(sc, x) {                  // the span strictly around offset x: { start, end, kind }, else null
+    var lo = 0, hi = sc.spans.length / 3 - 1, k = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (sc.spans[mid * 3] < x) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+    return k >= 0 && x < sc.spans[k * 3 + 1] ? { start: sc.spans[k * 3], end: sc.spans[k * 3 + 1], kind: sc.spans[k * 3 + 2] } : null;
+  }
+  var recentScans = [];
+  function scanOf(code) {                  // the cart and the example text alternate, so two are kept
+    for (var i = 0; i < recentScans.length; i++) if (recentScans[i].code === code) return recentScans[i];
+    recentScans.unshift(scanCode(code));
+    recentScans.length = Math.min(recentScans.length, 2);
+    return recentScans[0];
   }
   // planInsert(code, from, to, text, what) -> { from, to, text, select: [a, b] | null, line, declaration } | { error }: replace code[from..to] by text.
   // what: 'colour' goes in as typed; 'example' is a block of statements or declarations; any other word is the native whose call it is.
@@ -630,7 +724,8 @@
   var Pure = {
     model: model, nativeTemplate: nativeTemplate, nativeProbe: nativeProbe, planInsert: planInsert, braceDepth: braceDepth, insertable: insertable, offersInsert: offersInsert, exampleKey: exampleKey, notInACart: NOT_IN_A_CART, inlineSpans: inlineSpans, readsAsEmber: readsAsEmber, card: card, termKind: termKind, topicTarget: topicTarget,
     searchIndex: searchIndex, search: search, guideSections: guideSections, pageOrder: pageOrder, outline: outline, sectionBlocks: sectionBlocks,
-    GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet
+    GROUP_ORDER: GROUP_ORDER, GROUP_COLOUR: GROUP_COLOUR, snippet: snippet,
+    maskCode: maskCode, scanCode: scanCode
   };
 
   // ---- DOM ---------------------------------------------------------------------------------------------------

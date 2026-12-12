@@ -355,6 +355,37 @@ section('markdown hooks');
   check(homeCode.length >= 13 && homeCode.filter(Boolean).length >= 12, 'the Ember Pocket page has many examples that can be inserted');
 }
 
+// ---- the scan that reads a cart as the compiler's lexer does -----------------------------------------------------------
+section('insert scan');
+{
+  const KIND = ['code', 'line comment', 'block comment', 'string', 'raw string', 'f-string'];
+  const scan = (src) => { const sc = P.scanCode(src), out = []; for (let k = 0; k < sc.spans.length; k += 3) out.push([KIND[sc.spans[k + 2]], src.slice(sc.spans[k], sc.spans[k + 1])]); return { spans: out, lex: sc.lexError && sc.lexError.what, unclosed: sc.unclosed }; };
+  const nl = '\n';
+  eq(scan('x("ab\\' + nl + 'cd"); y();').spans, [['string', '"ab\\' + nl + 'cd"']], 'a backslash and a line break continue a string');
+  eq(scan('x("a\\"b"); y();').spans, [['string', '"a\\"b"']], 'an escaped quote stays in the string');
+  eq(scan('x(f"{g("}")} {{"); y();').spans, [['f-string', 'f"{g("}")} {{"']], 'an f-string holds nested strings and escaped braces');
+  eq(scan('x(f"a' + nl + 'b");').spans, [['f-string', 'f"a' + nl + 'b"']], 'an f-string may span lines');
+  eq(scan("x('a');"), { spans: [], lex: 'character', unclosed: null }, 'a quote mark is a lex error, not a literal');
+  eq(scan('text("CAN\'T");').spans, [['string', '"CAN\'T"']], 'a quote mark inside a string is data');
+  eq(scan('f(1r"""q""");').spans, [['raw string', 'r"""q"""']], 'a raw string starts where a token starts, also after a number');
+  eq(scan('bar"""q"""').spans, [['string', '""'], ['string', '"q"'], ['string', '""']], 'r""" inside a name is not a raw string');
+  eq(scan('x("""q""");').spans, [['string', '""'], ['string', '"q"'], ['string', '""']], 'triple quotes without r are three strings');
+  eq(scan('a; /*/ b */ c;').spans, [['block comment', '/*/ b */']], '/*/ does not close itself');
+  eq(scan('/* a /* b */ c */').spans, [['block comment', '/* a /* b */']], 'block comments do not nest');
+  eq(scan('a; /* b' + nl + 'c;'), { spans: [['block comment', '/* b' + nl + 'c;']], lex: 'comment', unclosed: { at: 3, what: 'comment' } }, 'a comment that never closes runs to the end');
+  eq(scan('a = r"""' + nl + 'xyz').unclosed, { at: 4, what: 'raw string' }, 'so does a raw string');
+  eq(scan('x("ab' + nl + 'y"); z();'), { spans: [['string', '"ab'], ['string', '"); z();']], lex: 'string', unclosed: { at: 7, what: 'string' } }, 'a plain string ends at the line break, as an error');
+  const both = scan("a = 'x'; /* b" + nl + 'c;');
+  eq([both.lex, both.unclosed, both.spans[0][0]], ['character', { at: 9, what: 'comment' }, 'block comment'], 'the first error and the first unclosed span are kept apart');
+  eq(P.scanCode("a = 'x'; /* b" + nl + 'c;').lexError, { at: 4, what: 'character' }, 'the first lex error says where');
+  eq(scan('a = 1.5e3 + 2f;').spans, [], 'numbers with exponent and suffix hold no span');
+  const shipped = ['hello.ember', 'last_ember.ember', 'warmlings.ember', 'homefire.ember'].map((f) => path.join(REPO, 'console', 'carts', f)).filter((f) => fs.existsSync(f));
+  const SPANS_R6 = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
+  const maskR6 = (code) => code.replace(new RegExp(SPANS_R6, 'g'), (t) => t.replace(/[^\n]/g, ' '));
+  check(shipped.length === 4, 'the four shipped carts are found');
+  shipped.forEach((f) => { const code = fs.readFileSync(f, 'utf8'); check(P.maskCode(code) === maskR6(code), 'maskCode equals the round 6 mask on ' + path.basename(f)); check(!P.scanCode(code).lexError, path.basename(f) + ' has no lex error'); });
+}
+
 // ---- file rules ------------------------------------------------------------------------------------------------------
 section('file rules');
 {
