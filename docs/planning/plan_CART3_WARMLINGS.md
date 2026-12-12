@@ -1626,3 +1626,45 @@ after 30 ticks (it opens at tick 60); at 90 the script never played a move.
   at 371 to 489 heart points (5 hearts at 400 in 5 of 8 seeds), 415 to 544 Buttons.
 - Native `console_headless_test`: 1,669 checks, 0 failed.
 - `--tune 80 --policies goal,greedy`: the Glint check passes (no rule of play moved).
+
+### Wave 2 (as built)
+
+Tutorials (tips T0 to T14, sightings, the TIPS book, slot 23), street 2 (frost, gaps, combos, Curl, the THAW goal) and
+street 3 (the sixth treat, the GATHER goal, Puff), thirty houses in all.
+
+- Compiled size 20,574 ops and 10,125 literal bytes. The ops gate of 19,500 is red: the cart is 1,074 ops over and the
+  gate was not raised (trimming is open work). Compile time, warm minimum of 5, node 26 wasm EH: 43.6 ms at a machine
+  load of about 15 (budget 100).
+- Units per tick under the bot: mean 33,039, peak 103,195 (gates 40,000 and 250,000).
+- Frame hashes at ticks 6,000 and 12,000 (tutorials off): `cdb96eee`, `a18a2b91`, equal on wasm EH and wasm2js, node 26
+  and node 20. They moved from the street-1 values (`51aa7baf`, `c9eeea4c`) when the streets landed; the cause was not
+  chased. The full test on wasm2js was not completed on this loaded machine (`--hashes` only).
+- 6.3 table, houses 11 to 30, 20 seeds per cell (`--tune 20 --policies goal,stall`), so intervals are wide. Houses 17,
+  22, 25 and 28 gained two moves after a first pass; `LV_LEFT2` and `LV_LEFT3` for these houses are first guesses
+  (0.38 and 0.55 of the moves) that the left column only roughly follows.
+
+| House | Goal wins | Used | Stall wins | 2+ Glints (goal / stall) | Left |
+|---|---|---|---|---|---|
+| 11 | 95% (76-99) | 49% +-12 | 75% (53-89) | 68% / 67% | 9 / 13 |
+| 12 | 90% (70-97) | 67% +-10 | 85% (64-95) | 44% / 24% | 6 / 9 |
+| 13 | 90% (70-97) | 59% +-9 | 90% (70-97) | 72% / 72% | 7 / 9 |
+| 14 | 100% (84-100) | 54% +-9 | 100% (84-100) | 65% / 65% | 8 / 13 |
+| 15 | 95% (76-99) | 52% +-10 | 80% (58-92) | 74% / 31% | 9 / 13 |
+| 16 | 100% (84-100) | 38% +-5 | 95% (76-99) | 100% / 53% | 12 / 15 |
+| 17 | 55% (34-74) | 71% +-8 | 60% (39-78) | 36% / 17% | 5 / 8 |
+| 18 | 100% (84-100) | 63% +-8 | 100% (84-100) | 55% / 55% | 8 / 12 |
+| 19 | 95% (76-99) | 48% +-7 | 85% (64-95) | 84% / 59% | 10 / 15 |
+| 20 | 100% (84-100) | 37% +-7 | 90% (70-97) | 95% / 61% | 15 / 18 |
+| 21 | 100% (84-100) | 62% +-10 | 100% (84-100) | 40% / 40% | 6 / 12 |
+| 22 | 65% (43-82) | 72% +-14 | 55% (34-74) | 23% / 73% | 5 / 9 |
+| 23 | 95% (76-99) | 50% +-8 | 70% (48-85) | 89% / 36% | 10 / 14 |
+| 24 | 100% (84-100) | 67% +-9 | 85% (64-95) | 45% / 35% | 6 / 11 |
+| 25 | 70% (48-85) | 66% +-12 | 30% (15-52) | 50% / 33% | 5 / 9 |
+| 26 | 80% (58-92) | 74% +-10 | 90% (70-97) | 31% / 17% | 5 / 10 |
+| 27 | 80% (58-92) | 66% +-9 | 65% (43-82) | 50% / 23% | 8 / 9 |
+| 28 | 65% (43-82) | 58% +-9 | 75% (53-89) | 77% / 47% | 7 / 9 |
+| 29 | 80% (58-92) | 63% +-7 | 75% (53-89) | 44% / 47% | 8 / 10 |
+| 30 | 100% (84-100) | 54% +-9 | 65% (43-82) | 65% / 8% | 13 / 17 |
+
+  Houses 17, 22, 25 and 28 are the hardest (goal wins 55 to 70 percent); an 80-seed tuning pass of all thirty houses is
+  open work. T9 to T14 boards are the ones of 3.8 unchanged.
