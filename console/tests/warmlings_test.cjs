@@ -388,10 +388,10 @@ async function main() {
       'hyper' + 'cubes?', 'super' + 'novas?', 'jel' + '(?:ly|lies)', 'lico' + 'rice', 'frost' + 'ings?', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
       'extra' + 'ordinary', 'unbeliev' + 'able'].join('|') + ')\\b', 'i');
     const phrases = new RegExp(['colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem', 'lolli' + 'pop', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'fl(?:y|ies)', 'lantern ' + 'alley',
-      'ghi' + 'bli', 'soot ' + 'sprites?', 'calci' + 'fer', 'bubble ' + 'bears?', 'butler.s ' + 'gift', 'chef.s ' + 'gift'].join('|'), 'i');
+      'ghi' + 'bli', 'soot ' + 'sprites?', 'calci' + 'fer', 'bubble ' + 'bears?', 'butler.s ' + 'gift', 'chef.s ' + 'gift', 'liquo' + 'rice', 'marma' + 'lade', 'toas' + 'ty'].join('|'), 'i');
     const bad = (line) => words.test(line) || phrases.test(line);
     const fixtures = ['can' + 'dies', 'cru' + 'shed', 'cru' + 'shes', 'jel' + 'lies', 'sug' + 'ary', 'sug' + 'ars', 'sa' + 'gas', 'frost' + 'ings', 'pop' + 'caps', 'colou' + 'r bomb', 'cru' + 'shing', 'hyper' + 'cubes', 'super' + 'novas',
-      'lolli' + 'pop hammer', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'flies', 'lantern ' + 'alley', 'ghi' + 'bli', 'soot ' + 'sprites', 'calci' + 'fer', 'bubble ' + 'bears', 'butler' + "'s gift", 'chef' + "'s gift"];
+      'lolli' + 'pop hammer', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'flies', 'lantern ' + 'alley', 'ghi' + 'bli', 'soot ' + 'sprites', 'calci' + 'fer', 'bubble ' + 'bears', 'butler' + "'s gift", 'chef' + "'s gift", 'liquo' + 'rice lock', 'marma' + 'lade', 'toas' + 'ty'];
     ok(fixtures.every(bad), 'originality: the gate catches the plural and other forms it lists: ' + fixtures.filter((x) => !bad(x)).join(' '));
     const files = { 'the cart': CART_PATH, 'the guide': path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'this test': __filename };
     for (const name of Object.keys(files)) {
@@ -402,7 +402,7 @@ async function main() {
     if (failures === failuresBefore) { note('originality and ASCII'); }
   }
 
-  if (args.indexOf('--tips') >= 0) { await tutorials(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--tips') >= 0) { await tutorials(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
@@ -814,6 +814,7 @@ async function main() {
   }
 
   await tutorials(E);
+  await probes(E);
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
   process.exit(failures ? 1 : 0);
@@ -1045,8 +1046,180 @@ async function tutorials(E) {
     ok(!!u.settle() && u.tips.length === 0, 'version 1: with every tip bit set nothing shows: ' + JSON.stringify(u.tips));
     const book = bookOpen(E, fixture, 503, 8);
     ok(book.open === 1 && book.pages === 8, 'version 1: the TIPS book has tips 0 to 6 and the combos, 8 pages: ' + JSON.stringify(book));
+    // a second real wave-1 save: ten houses won, Pip and Coalby, a Parcel; the lane opens at house 11, which runs the frost tip with both friends seated
+    {
+      const ten = new Array(64).fill(0);
+      [1464598529, 983242, 616890, 0, 0, 480, 0, 23073169, 8396965, 0, 0, 0, 0, 4276335, 0, 0, 0, 0, 0, 66, 0, 0, 0, 0, 393, 369099124].forEach((v, i) => { ten[i] = v; });
+      ten[63] = 743310295;
+      ok(sum(ten) === ten[63], 'version 1 (ten houses): the pinned fixture has its checksum');
+      const v = tipSession(E, withTips(), 504, ten);
+      v.pump(0);
+      ok(JSON.stringify(E.saves()) === JSON.stringify(ten), 'version 1 (ten houses): loading writes no word');
+      v.intro();
+      let b2 = v.settle();
+      ok(!!b2 && v.tips.length === 1 && v.tips[0].code === 90000, 'version 1 (ten houses): house 11 opens on tip 9: ' + JSON.stringify(v.tips));
+      const seated = b2 ? decodeBoard(b2, 5).b.filter((x) => x >= 32 && (x & 7) !== 7).map((x) => x & 7).sort().join() : '';
+      ok(seated === '1,2', 'version 1 (ten houses): Pip and Coalby are seated: ' + seated);
+      let n2 = 0;
+      while (b2 && n2 < 12 && !v.tips.some((x) => x.code === 99900)) { const hint = +b2[6 + 2 * N]; v.play(b2, hint >> 6, hint & 63); b2 = v.settle(); n2++; }
+      const after = E.saves();
+      const changed = after.map((x, i) => x !== ten[i] ? i : -1).filter((i) => i >= 0);
+      ok(changed.join() === '23,63' && after[23] === 512, 'version 1 (ten houses): only slot 23 (bit 9) and the checksum change: ' + changed.join() + ' slot 23 ' + after[23]);
+    }
     note('version 1: progress, tip bits, no extra writes, the book');
   }
+}
+
+
+// ---- 15. rules probes: the cart's own functions run on boards the probe sets up, and the result is read back ----
+async function probes(E) {
+  const SPECIAL = { BELLOWS: 1, POT: 2, LANTERN: 3 };
+  const piece = (k, s, w) => k + s * 8 + w * 32;
+  const C = (x, y) => y * N + x;
+  const scenes = [
+    // 0..5: the six pairs, sa then sb after the swap
+    { setup: [[C(3, 4), piece(2, SPECIAL.BELLOWS, 0)], [C(4, 4), piece(3, SPECIAL.BELLOWS, 0)]], call: 'g_sa = 35; g_sb = 36; start_combo();' },
+    { setup: [[C(3, 5), piece(2, SPECIAL.BELLOWS, 0)], [C(4, 5), piece(4, SPECIAL.POT, 0)]], call: 'g_sa = 43; g_sb = 44; start_combo();' },
+    { setup: [[C(3, 4), piece(2, SPECIAL.POT, 0)], [C(4, 4), piece(3, SPECIAL.POT, 0)], [C(5, 5), piece(1, 0, 1)]], call: 'g_sa = 35; g_sb = 36; start_combo();' },
+    { setup: [[C(2, 6), piece(2, SPECIAL.LANTERN, 0)], [C(3, 6), piece(3, SPECIAL.BELLOWS, 0)]], call: 'g_sa = 50; g_sb = 51; start_combo();' },
+    { setup: [[C(2, 6), piece(2, SPECIAL.LANTERN, 0)], [C(3, 6), piece(4, SPECIAL.POT, 0)]], call: 'g_sa = 50; g_sb = 51; start_combo();' },
+    { setup: [[C(2, 6), piece(2, SPECIAL.LANTERN, 0)], [C(3, 6), piece(5, SPECIAL.LANTERN, 0)], [C(0, 0), piece(1, 0, 1)], [C(6, 6), 7 + 0 * 8], [C(0, 7), 7]], call: 'g_sa = 50; g_sb = 51; start_combo();' },
+    // 6: tick it off, one of each kind, and two of each with the upgrade
+    { setup: [[C(3, 3), piece(3, 0, 1)]], call: 'tick_off(27, 1);' },
+    { setup: [[C(3, 3), piece(3, 0, 1)]], call: 'tick_off(27, 2);' },
+    // 8: sneeze scrubs soot and thaws frost within reach and nowhere else
+    { setup: [[C(3, 3), piece(4, 0, 1)]], layers: [[C(2, 2), 2], [C(5, 5), 2 + 8], [C(7, 7), 2], [C(0, 3), 4], [C(1, 1), 1 + 4]], call: 'sneeze(27, 2);' },
+    // 9: gather counts popped treats of the goal's kind
+    { setup: [], marks: [[C(1, 1), 4], [C(2, 2), 4], [C(3, 3), 4], [C(4, 4), 4], [C(5, 1), 4], [C(6, 6), 4]], call: 'g_gather_kind = 2; g_goal_k[0] = G_GATHER; g_goal_t[0] = 2020; resolve_pop();' },
+  ];
+  const cell = (c) => `bd[${c[0]}] = ${c[1]};`;
+  const lines = [];
+  lines.push('global dbg_n: i64 = 0;');
+  lines.push('fn dbg_dump() {\n    trace("D");\n    for (let mut c: i64 = 0; c < NC; c += 1) { tracen(mark[c] as i64); tracen(bd[c] as i64); tracen(soot_layers[c] as i64); }\n    tracen(g_gathered);\n    tracen(goal_left(0));\n}');
+  lines.push('fn dbg_clear() {\n    g_kinds = 5;\n    g_house = 0;\n    g_chain = 1;\n    g_gathered = 0;\n    run_n = 0;\n    ns_n = 0;\n    for (let mut c: i64 = 0; c < NC; c += 1) { bd[c] = ((c % 8 + 2 * (c / 8)) % 5 + 1) as u8; soot_layers[c] = 0; mark[c] = 0; off[c] = 0; }\n}');
+  lines.push('fn dbg_run() {\n    if (dbg_n >= ' + scenes.length + ') { return; }\n    dbg_clear();');
+  scenes.forEach((sc, i) => {
+    lines.push('    if (dbg_n == ' + i + ') {');
+    for (const c of sc.setup) lines.push('        ' + cell(c));
+    for (const [c, v] of sc.layers || []) lines.push('        soot_layers[' + c + '] = ' + v + ';');
+    for (const [c, v] of sc.marks || []) lines.push('        mark[' + c + '] = ' + v + ';');
+    lines.push('        ' + sc.call);
+    lines.push('        dbg_dump();\n    }');
+  });
+  lines.push('    dbg_n += 1;\n}');
+  const cardProbe = 'fn dbg_cards() {\n    trace("K");\n    for (let mut h: i64 = 0; h < HOUSES; h += 1) { tracen(card_caption(h)); }\n    g_call = 0;\n    g_chain = 10;\n    start_pop();\n    tracen(g_call_n);\n    g_call = 40;\n    g_call_n = COMBO_CALL + 3;\n    g_chain = 2;\n    start_pop();\n    tracen(g_call_n);\n    g_call = 0;\n    start_pop();\n    tracen(g_call_n);\n}';
+  const src = patched(SOURCE, { BOT_TRACE: 1 }).replace('    draw_screen();\n}', '    draw_screen();\n    dbg_run();\n    if (dbg_n == ' + scenes.length + ') { dbg_cards(); dbg_n += 1; }\n}') + '\n' + lines.join('\n') + '\n' + cardProbe + '\n';
+  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_seed(31);
+  E.setSaves(new Array(64).fill(0));
+  const r = E.load(src, 1);
+  ok(r.rc === 0 && !r.diag, 'probes: compile ' + r.diag.slice(0, 200));
+  const dumps = [];
+  let cards = null;
+  for (let t = 0; t < scenes.length + 3; t++) {
+    E.tick(0);
+    const ls = E.log().split('\n').filter(Boolean); E.logClear();
+    for (let i = 0; i < ls.length; i++) {
+      if (ls[i] === 'D') { dumps.push(ls.slice(i + 1, i + 1 + 64 * 3 + 2).map(Number)); i += 64 * 3 + 2; }
+      else if (ls[i] === 'K') { cards = ls.slice(i + 1, i + 1 + HOUSE_COUNT + 3).map(Number); i += HOUSE_COUNT + 3; }
+    }
+  }
+  ok(dumps.length === scenes.length && !!cards, 'probes: every scene reported, ' + dumps.length + ' of ' + scenes.length);
+  if (dumps.length !== scenes.length || !cards) return;
+  const mark = (d, c) => d[c * 3], bd = (d, c) => d[c * 3 + 1], lay = (d, c) => d[c * 3 + 2];
+  const kindAt = (c) => ((c % 8) + 2 * Math.floor(c / 8)) % 5 + 1;
+  const marked = (d) => { const o = []; for (let c = 0; c < 64; c++) if (mark(d, c) & 4) o.push(c); return o; };
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const cols = (x0, x1, y0, y1) => { const o = []; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) o.push(C(x, y)); return o.sort((a, b) => a - b); };
+  // CHIMNEY DRAFT: the swap's column and both neighbours, floor to ceiling
+  ok(same(marked(dumps[0]), cols(3, 5, 0, 7)), 'combo CHIMNEY DRAFT: three full columns: ' + marked(dumps[0]).join());
+  // STOKED STOVE: a 3-wide strip from the pot's row up melts into the pot's kind, nothing is blasted but the pair
+  {
+    const d = dumps[1];
+    ok(same(marked(d), [C(3, 5), C(4, 5)]), 'combo STOKED STOVE: only the pair is blasted: ' + marked(d).join());
+    const bad = cols(3, 5, 0, 5).filter((c) => c !== C(3, 5) && c !== C(4, 5) && (bd(d, c) & 31) !== 4);
+    ok(bad.length === 0, 'combo STOKED STOVE: the strip melts into the pot kind: ' + bad.join());
+    ok(bd(d, C(2, 0)) === kindAt(C(2, 0)) && bd(d, C(4, 6)) === kindAt(C(4, 6)), 'combo STOKED STOVE: nothing outside the strip melts');
+  }
+  // STOVE BLOOM: the 5x5 melts into the kind, a friend inside grows one size
+  {
+    const d = dumps[2];
+    const bad = cols(2, 6, 2, 6).filter((c) => c !== C(3, 4) && c !== C(4, 4) && c !== C(5, 5) && (bd(d, c) & 31) !== 3);
+    ok(bad.length === 0, 'combo STOVE BLOOM: the 5x5 melts into the kind: ' + bad.join());
+    ok(bd(d, C(5, 5)) === piece(1, 0, 2), 'combo STOVE BLOOM: a friend inside grows from Tiny to Plump: ' + bd(d, C(5, 5)));
+  }
+  // FLARE: the lantern's column and every treat of its kind
+  {
+    const d = dumps[3];
+    const want = new Set(cols(2, 2, 0, 7));
+    for (let c = 0; c < 64; c++) if (kindAt(c) === 2) want.add(c);
+    want.add(C(3, 6));
+    const got = marked(d);
+    ok(got.includes(C(2, 6)) && cols(2, 2, 0, 7).every((c) => got.includes(c)) && [...want].every((c) => got.includes(c)), 'combo FLARE: the column and the whole kind: ' + got.length + ' cells');
+    ok(got.every((c) => want.has(c) || c === C(3, 6)), 'combo FLARE: nothing else is blasted');
+  }
+  // WARM ROW: the lantern's row melts into the pot's kind, then the pot's kind is lifted
+  {
+    const d = dumps[4];
+    const bad = cols(0, 7, 6, 6).filter((c) => c !== C(2, 6) && c !== C(3, 6) && !(mark(d, c) & 4) && (bd(d, c) & 31) !== 4);
+    ok(bad.length === 0, 'combo WARM ROW: the row melts into the pot kind: ' + bad.join());
+    ok(marked(d).filter((c) => c !== C(2, 6) && c !== C(3, 6)).every((c) => (bd(d, c) & 7) === 4), 'combo WARM ROW: only the pot kind is lifted');
+  }
+  // LANTERN NIGHT: both kinds lift, friends grow, a sleeper next to the blast warms; the rest of the board stays
+  {
+    const d = dumps[5];
+    const got = marked(d);
+    const kinds = new Set(got.filter((c) => c !== C(2, 6) && c !== C(3, 6)).map((c) => bd(d, c) & 7));
+    ok([...kinds].every((k) => k === 2 || k === 5) && got.length > 2 && got.length < 40, 'combo LANTERN NIGHT: only the two lantern kinds lift, not the whole board: ' + got.length + ' cells');
+    ok(bd(d, C(0, 0)) === piece(1, 0, 2), 'combo LANTERN NIGHT: a friend grows one size: ' + bd(d, C(0, 0)));
+  }
+  // TICK IT OFF: the nearest treat of every kind, two of each with the upgrade, never the friend itself
+  for (const [n, per] of [[6, 1], [7, 2]]) {
+    const d = dumps[n];
+    const want = [];
+    for (let k = 1; k <= 5; k++) {
+      const used = new Set();
+      for (let i = 0; i < per; i++) {
+        let best = -1, near = 99;
+        for (let c = 0; c < 64; c++) {
+          if (c === C(3, 3) || used.has(c) || kindAt(c) !== k) continue;
+          const dist = Math.abs(c % 8 - 3) + Math.abs(Math.floor(c / 8) - 3);
+          if (dist < near) { best = c; near = dist; }
+        }
+        if (best >= 0) { used.add(best); want.push(best); }
+      }
+    }
+    want.sort((a, b) => a - b);
+    ok(same(marked(d), want), 'tick it off, ' + per + ' of each kind: marked ' + marked(d).join() + ' want ' + want.join());
+  }
+  // SNEEZE: soot and frost go within reach 2 and stay beyond it
+  {
+    const d = dumps[8];
+    ok(lay(d, C(2, 2)) === 0 && lay(d, C(5, 5)) === 0 && lay(d, C(1, 1)) === 0, 'sneeze: soot and frost within reach are gone: ' + [lay(d, C(2, 2)), lay(d, C(5, 5)), lay(d, C(1, 1))].join());
+    ok(lay(d, C(7, 7)) === 2 && lay(d, C(0, 3)) === 4, 'sneeze: soot and frost beyond reach stay: ' + [lay(d, C(7, 7)), lay(d, C(0, 3))].join());
+  }
+  // GATHER: only popped treats of the goal's kind count
+  {
+    const d = dumps[9], n = d[64 * 3];
+    let want = 0;
+    for (const c of [C(1, 1), C(2, 2), C(3, 3), C(4, 4), C(5, 1), C(6, 6)]) if (kindAt(c) === 2) want++;
+    ok(n === want && want > 0, 'gather: ' + n + ' of the kind counted, want ' + want);
+    ok(d[64 * 3 + 1] === Math.max(0, 20 - want), 'gather: the goal has ' + (20 - want) + ' left, reads ' + d[64 * 3 + 1]);
+  }
+  // goal cards: no house shows a caption that points at a board that is not there; a goal with no tip shows none
+  {
+    const tipText = {};
+    for (const m of SOURCE.matchAll(/case (\d+): text\("([^"]*)"\)/g)) if (+m[1] < 60) tipText[+m[1]] = m[2];
+    const caps = cards.slice(0, HOUSE_COUNT);
+    const bad = caps.map((id, h) => id >= 0 && (!tipText[id] || /\bHERE\b|PUSH IT|TRY HERE/.test(tipText[id])) ? 'house ' + (h + 1) + ' caption ' + id : '').filter(Boolean);
+    ok(bad.length === 0 && caps.every((id) => id !== 0), 'goal cards: no card shows a pointing caption or the first tip: ' + bad.join(' | '));
+    ok(caps[17] === -1, 'goal cards: house 18 (points only) shows no caption: ' + caps[17]);
+    ok(caps[19] === 37 && caps[29] === 53, 'goal cards: the Sleepovers show the thaw captions of their streets: ' + caps[19] + ' ' + caps[29]);
+    ok(caps[23] === 57 && caps[25] === 57, 'goal cards: the gather houses show the gather caption: ' + caps[23] + ' ' + caps[25]);
+    const chain = cards.slice(HOUSE_COUNT);
+    ok(chain[0] === 10 && chain[1] === 103 && chain[2] === 2, 'callouts: a 10-chain stays a chain, a showing combo plate survives a link, a plain link shows the chain: ' + chain.join());
+  }
+  note('probes: six combos, tick it off, sneeze, gather and the goal cards');
 }
 
 // ---- 6.3: whole campaigns (houses 1 to 10 in a row, one save): Parcels opened and hearts per 12 houses ----
