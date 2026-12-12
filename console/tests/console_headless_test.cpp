@@ -4067,6 +4067,29 @@ static bool open_visitor_panel(Driver& d, int rows = 0) {
     for (int i = 0; i < rows; ++i) d.tap(8);
     return true;
 }
+// WALK HERE: the cursor on a free tile, A, and wait until Wick stands on it.
+static bool walk_wick_to(Driver& d, int64_t x, int64_t y) {
+    cursor_to(d, x, y);
+    d.tap(16);
+    for (int i = 0; i < 900 && d.ok; ++i) {
+        if (gi("w_tx") == x && gi("w_ty") == y && gi("w_state") == 0 && gi("w_p") == 0) return true;
+        d.idle(1);
+    }
+    return false;
+}
+// DESIGN: pick the item up and sell it (START, A on the confirm panel), then back to the room.
+static bool sell_item_at(Driver& d, int64_t item) {
+    const int64_t n = gi("ob_n");
+    d.tap(128);
+    cursor_to(d, ga("ob_x", int(item)), ga("ob_y", int(item)));
+    d.tap(16);
+    d.tap(64);
+    d.tap(4);
+    d.tap(16);
+    const bool sold = d.ok && gi("ob_n") == n - 1;
+    d.tap(128);
+    return sold;
+}
 static bool verb_joined(Driver& d, int verb) {
     for (int i = 0; i < 2000 && d.ok; ++i) { if (gi("vis_job_ticks") > 0 && gi("fm_job") == verb) return true; d.idle(1); }
     return false;
@@ -4318,6 +4341,55 @@ static void family_verbs_and_letters(const std::string& src, const std::string& 
         hcheck(d.ok && gi("g_min") >= 1140 && gi("vis_on") == 1 && visitor_settled(d) && open_visitor_panel(d, 1) && ga("menu_v", 1) == 46, "verbs: a window alone offers COUNT STARS");
         d.tap(16);
         hcheck(verb_joined(d, 46) && ga("fm_warm", 0) == 88, "verbs: COUNT STARS at a window: warmth 88");
+    }
+
+    // SIT CLOSE is ordered from anywhere in the house: the visitor's tile beside the second seat is the one the join expects, wherever
+    // Wick started. Two stools in the middle of the open room, Wick walked to a far corner first.
+    {
+        const std::vector<int64_t> open_pair = with_checksum(put_item(put_item(drop_kind(drop_kind(blk, 10), 13), 3, 3, 3), 3, 4, 3));
+        int refused = 0, tried = 0;
+        const int64_t starts[][2] = {{0, 4}, {7, 7}, {6, 1}, {4, 6}};
+        for (const auto& st : starts) {
+            if (!furn_boot(src, with_family(at_hour(open_pair, 10), fam_word(5, 80, 0, 2)), "sit close start")) continue;
+            Driver d;
+            d.tag = "sit close start";
+            invite_neighbour(d, 1);
+            const bool placed = visitor_settled(d) && walk_wick_to(d, st[0], st[1]);
+            if (!placed) continue;
+            ++tried;
+            const int64_t before = ga("fm_warm", 1);
+            const bool opened = visitor_settled(d) && open_visitor_panel(d, 3) && ga("menu_v", 3) == 48;
+            if (opened) d.tap(16);
+            const bool joined = opened && verb_joined(d, 48) && ga("fm_warm", 1) == before + 6;
+            refused += joined ? 0 : 1;
+        }
+        hcheck(tried == 4 && refused == 0, "verbs: SIT CLOSE joins from every start tile: " + num(refused) + " refused of " + num(tried));
+    }
+    // Three stools in a row: the visitor's stool is sold while Wick walks to his seat, and the visitor goes beside a stool that is still there.
+    if (furn_boot(src, with_family(at_hour(with_checksum(put_item(put_item(put_item(drop_kind(drop_kind(blk, 10), 13), 3, 2, 3), 3, 3, 3), 3, 4, 3)), 10), fam_word(5, 80, 0, 2)), "three stools")) {
+        Driver d;
+        d.tag = "three stools";
+        invite_neighbour(d, 1);
+        hcheck(visitor_settled(d) && walk_wick_to(d, 3, 1) && visitor_settled(d) && open_visitor_panel(d, 3) && ga("menu_v", 3) == 48, "verbs: three stools: the SIT CLOSE row");
+        d.tap(16);
+        d.idle(2);
+        const int64_t seat = gi("fm_seat"), mark = gi("vis_job_cell");
+        int64_t beside = -1;
+        for (int64_t j = 0; j < gi("ob_n"); ++j) {
+            if (j == seat || ga("ob_k", int(j)) != 3) continue;
+            const int64_t x = mark % 10 - 1, y = mark / 10 - 1;
+            if (std::abs(ga("ob_x", int(j)) - x) + std::abs(ga("ob_y", int(j)) - y) == 1) beside = j;
+        }
+        hcheck(d.ok && gi("fm_job") == 48 && beside >= 0, "verbs: three stools: SIT CLOSE ordered, the visitor's tile is beside a second stool");
+        hcheck(d.ok && beside >= 0 && sell_item_at(d, beside), "verbs: three stools: that stool is sold");
+        hcheck(verb_joined(d, 48), "verbs: three stools: SIT CLOSE still joins once the visitor has moved to a stool that is left");
+        const int64_t v = gi("vis_cell");
+        bool beside_left = false;
+        for (int64_t j = 0; j < gi("ob_n"); ++j) {
+            if (j == gi("fm_seat") || ga("ob_k", int(j)) != 3) continue;
+            beside_left = beside_left || std::abs(ga("ob_x", int(j)) - (v % 10 - 1)) + std::abs(ga("ob_y", int(j)) - (v / 10 - 1)) == 1;
+        }
+        hcheck(d.ok && beside_left, "verbs: three stools: the visitor sits beside a stool that is still there");
     }
 
     // The letter goals that share their words with a solo verb: PLAY A TUNE (11) from PLAY A TUNE and SWAY with a neighbour, EAT A SNACK (1)

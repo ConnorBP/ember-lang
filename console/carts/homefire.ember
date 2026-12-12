@@ -5727,10 +5727,13 @@ fn fam_join() {
   if (w_state != 0 || w_p != 0 || q_v != 0) { return; }
   if (cell(w_tx, w_ty) != fm_wick_goal) { fm_job = 0; return; }
   let i: i64 = fm_job - V_CHAT;
-  if ((FM_VERB_KINDS[i] != 0 || fm_job == V_SIT_CLOSE) && (fam_find(fm_job) != fm_wick_goal || fm_visitor_tile != vis_job_cell)) {
-    fm_job = 0;
-    toast(FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, FM_VERB_LACK[i]);
-    return;
+  if (FM_VERB_KINDS[i] != 0 || fm_job == V_SIT_CLOSE) {
+    if (fam_find(fm_job) != fm_wick_goal) {
+      fm_job = 0;
+      toast(FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, FM_VERB_LACK[i]);
+      return;
+    }
+    if (fm_visitor_tile != vis_job_cell) { vis_goal = fm_visitor_tile; vis_job_cell = fm_visitor_tile; return; }
   }
   vis_job_ticks = FM_VERB_TICKS;
   w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = FM_VERB_TICKS; w_emote = fm_job >= V_PAIR_FLAMES ? 9 : 1; w_emt = 120; w_idle = 0;
