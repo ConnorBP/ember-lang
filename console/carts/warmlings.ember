@@ -1626,7 +1626,7 @@ fn tick_idle() {
     if (btnp(SELECT) || (HINT_IDLE > 0 && g_idle == HINT_IDLE)) { g_show_hint = 120; }
     if (g_show_hint > 0) { g_show_hint -= 1; }
     if (btnp(BTN_B)) {
-        if (g_sel < 0 && g_tip >= 0) { tip_end(0, true); }
+        if (g_sel < 0 && g_tip >= 0) { tip_end(0, g_cap >= 0); }
         g_sel = -1;
     }
     if (btnp(BTN_A)) {
@@ -1733,10 +1733,10 @@ fn tip_begin(t: i64) {
 fn tip_end(hold: i64, mark_seen: bool) {
     if (mark_seen && !g_tip_replay) { tips_seen = tips_seen | (1 << g_tip); save_all(); }
     trace_tip(g_tip * 10000 + 9900);
+    g_cap = hold == 0 ? -1 : g_tip * 4 + g_tip_step;
     g_tip = -1;
     g_ptr = -1;
     g_cap_t = hold;
-    if (hold == 0) { g_cap = -1; }
 }
 
 // the events of this resolve step; true when the board should hold for a look
@@ -1778,7 +1778,6 @@ fn tip_advance() {
     }
     g_tip_step += 1;
     g_tip_wait = 0;
-    g_cap = g_tip * 4 + g_tip_step;
     trace_tip(g_tip * 10000 + g_tip_step * 100 + g_look_ev);
     if (g_tip_step >= tip_waits(g_tip)) { tip_end(TIP_AFTER, true); }
 }
@@ -1897,7 +1896,7 @@ fn draw_book() {
 fn tip_text(id: i64) {
     switch (id) {
         case 0: text("PRESS A TO LIFT THE BLINKING TREAT.\nTHEN PUSH IT LEFT: THREE ALIKE POP."); return;
-        case 1: text("WHEN TREATS POP, THE OTHERS FLOAT\nUP AND NEW ONES BUBBLE UP BELOW."); return;
+        case 1: text("WHEN TREATS POP, THE REST FLOAT UP\nIN THE HEAT; NEW ONES BUBBLE UP."); return;
         case 4: text("PIP EATS ANY MATCH BESIDE HIM.\nMAKE ONE NEXT TO HIM: TRY HERE!"); return;
         case 5: text("PIP EATS AND GROWS. FRIENDS GO FROM\nTINY TO PLUMP TO GLOWING."); return;
         case 8: text("SOOT! A POP ON A SMUDGED CELL\nSCRUBS ONE LAYER. POP ONE HERE."); return;

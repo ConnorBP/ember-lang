@@ -951,6 +951,7 @@ function tipSession(E, src, seed, saves) {
       if (!s.lines.length) break;
       const tag = s.lines[0];
       if (tag === 'T') { if (s.lines.length < 2) break; s.lines.shift(); s.tips.push({ code: +s.lines.shift(), tick: s.tick }); continue; }
+      if (tag === 'V') { s.flashes = (s.flashes || 0) + 1; s.lines.shift(); continue; }
       if (tag !== 'S' && tag !== 'R' && tag !== 'E') { s.lines.shift(); continue; }
       const need = tag === 'E' ? END_LINES : SETTLE_LINES;
       if (s.lines.length < need) break;
@@ -962,6 +963,8 @@ function tipSession(E, src, seed, saves) {
   s.play = (blk, a, c) => { s.blocks.length = 0; for (const m of moveQueue(+blk[5 + 2 * N], a, c).slice(2)) s.pump(m); };
   return s;
 }
+// a frame-by-frame probe: it traces V on every frame that newly shows the caption of a later step the tip has no pointer for
+const withFlashProbe = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_flash();\n}') + '\nglobal dbg_cap: i64 = -1;\nfn dbg_flash() {\n    if (g_cap != dbg_cap && g_tip >= 0 && g_tip_step > 0 && g_ptr < 0 && g_cap == g_tip * 4 + g_tip_step) { trace("V"); }\n    dbg_cap = g_cap;\n}\n';
 const FAST = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
 const withTips = (extra) => patched(SOURCE, Object.assign({ TIPS: 1, BOT_TRACE: 1 }, FAST, extra || {}));
 const glintSave = (houses, friends) => {
@@ -1106,7 +1109,7 @@ async function tutorials(E) {
     const stepShown = (s, t) => s.tips.some((x) => x.code > t * 10000 && x.code < t * 10000 + 9900);
     const offPath = (t, seq) => {
       HOUSE_KINDS = kindsOf(HOUSE[t]);
-      const s = tipSession(E, withTips({ START_HOUSE: HOUSE[t] }), 6000 + t);
+      const s = tipSession(E, withFlashProbe(withTips({ START_HOUSE: HOUSE[t] })), 6000 + t);
       s.intro();
       let blk = s.settle();
       const bare = [];
@@ -1120,7 +1123,7 @@ async function tutorials(E) {
         blk = s.settle();
         moves++;
       }
-      return { s, restored, bare, event: stepShown(s, t) };
+      return { s, restored, bare, event: stepShown(s, t), flashes: s.flashes || 0 };
     };
     const firstMoves = (t) => {
       HOUSE_KINDS = kindsOf(HOUSE[t]);
@@ -1129,7 +1132,7 @@ async function tutorials(E) {
       const { b, l } = decodeBoard(s.settle(), 5);
       return legalMoves(b, l).filter((m) => m.a * 64 + m.c !== MOVE[t]).map((m) => [m.a, m.c]);
     };
-    const heavy = [], bareCaptions = [];
+    const heavy = [], bareCaptions = [], flashed = [];
     let runs = 0;
     for (const t of [5, 6, 8].filter((x) => tipsHere.includes(x))) {
       for (const move of firstMoves(t)) {
@@ -1137,12 +1140,28 @@ async function tutorials(E) {
         runs++;
         if (r.s.peak >= TICK_CAP) heavy.push(t + ' ' + move.join('-') + ' ' + r.s.peak);
         if (r.bare.length) bareCaptions.push(t + ' ' + move.join('-'));
+        if (r.flashes) flashed.push(t + ' ' + move.join('-'));
       }
     }
     const crash = offPath(6, [[9, 17], [12, 13], [36, 44]]);
     if (crash.s.peak >= TICK_CAP) heavy.push('6 9-17 12-13 36-44 ' + crash.s.peak);
     ok(heavy.length === 0, 'tip pointer: the search after off moves stays under ' + TICK_CAP + ' units in a tick (' + runs + ' one-move paths on tips 5, 6 and 8, and the three-move path that once trapped): ' + heavy.join(', '));
     ok(bareCaptions.length === 0, 'tip pointer: a later step shows its caption only while a move makes its event: ' + bareCaptions.join(', '));
+    ok(flashed.length === 0, 'tip pointer: no frame shows a later step\'s caption while the tip has no pointer for it, the cascade included: ' + flashed.join(', '));
+
+    // B with the caption hidden skips nothing the player was shown: the tip ends for this visit and its bit stays clear
+    if (tipsHere.includes(5)) {
+      HOUSE_KINDS = kindsOf(HOUSE[5]);
+      const s = tipSession(E, withTips({ START_HOUSE: HOUSE[5] }), 6005);
+      s.intro();
+      let blk = s.settle();
+      s.play(blk, 5, 13);
+      blk = s.settle();
+      const hidden = +blk[8 + 2 * N] === 5 && +blk[9 + 2 * N] > 0 && +blk[7 + 2 * N] < 0 && +blk[10 + 2 * N] < 0;
+      ok(hidden, 'tip skip: the off move 5-13 on tip 5 reaches a later step with no pointer and no caption');
+      s.pump(BTN.B); s.pump(0); s.pump(0);
+      ok(s.tips.some((x) => x.code === 5 * 10000 + 9900) && ((E.saves()[23] >> 5) & 1) === 0, 'tip skip: B with the caption hidden ends the tip for this visit and leaves its bit clear');
+    }
 
     // every restored bracket leads to the step's event: the restored move makes the runs of the scripted board through the same cells
     const strided = (list, every) => list.filter((_, i) => i % every === 0);
