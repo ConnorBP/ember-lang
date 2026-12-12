@@ -1474,8 +1474,9 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
    friends-with-outfits game, 1.3). Alternative: cosmetic hats with no effect on tricks (12 sprites).
 7. **Six kinds from street 3.** Default: **yes** (TOASTIE joins). Alternative: five kinds throughout (easier).
 8. **The idle hint.** Default: **on after 10 s** (`HINT_IDLE = 600`). Alternative: only on SELECT.
-9. **The final size cap** (wave 2 design). Default: **keep 20,000 ops through wave 2 (its gate is 19,500), and raise
-   the final cap to 28,000 ops and 24,000 literal bytes before wave 3**, since waves 3 and 4 need about 5,000 more
+9. **The final size cap** (wave 2 design; 1.4 calls 20,000 the user's limit, so this one waits for the user's yes
+   before wave 3 starts instead of proceeding on the default). Default: **keep 20,000 ops through wave 2 (its gate
+   is 19,500), and raise the final cap to 28,000 ops and 24,000 literal bytes before wave 3**, since waves 3 and 4 need about 5,000 more
    ops; 28,000 ops compile in about 180 ms on node 26 wasm2js, inside the 350 ms gate (HOMEFIRE: 36,641 ops).
    Alternative: keep 20,000 and cut from waves 3 and 4 (the Basket's decorations, the Parade, Hearth Night).
 10. **What wave-1 players see** (wave 2 design). Default: **a tip counts as seen when its house has Glints**, so
@@ -1493,6 +1494,10 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
     them (a tune block costs literal bytes, not ops). Alternative: move it to wave 3 with `knitpurl`.
 15. **Chimney Tops** (wave 2 design). Default: **keep it** as the name of street 3 (a real trail and a phrase in a
     well-known song, no game; 1.3). Alternative: CHIMNEY ROW.
+16. **The suspended board in wave 3** (wave 2 design). Default: **yes**, it moves from wave 2 to wave 3 with the
+    Basket and the Wish List, so wave 2 fits its size gate; until then leaving a house restarts it, as in wave 1.
+    Alternative: keep it in wave 2 (about +600 ops by the wave-1 cost of `load_all` and `save_all`, past the 19,500
+    gate unless something else moves).
 
 ---
 
