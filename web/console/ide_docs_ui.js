@@ -111,11 +111,11 @@
     }
     return true;
   }
-  // Examples that show a feature the console's compiler does not have (sized integers, string, @obf_keyed, f32 fields): keyed by exampleKey of the
+  // Examples that no cart compiles (sized integers, string, @obf_keyed, f32 fields, a declaration with a statement after it): keyed by exampleKey of the
   // text. docs_examples_test.cjs compiles every example in a fixture cart and fails, printing the list, when this one differs.
   var NOT_IN_A_CART = [
-    '25fda4f2', '49058355', '573076c1', '61543e14', '646cc74f', '6b25670f', '6b80f4ed', '7c6abdd3', '7fafa8d9', '87338846',
-    '95227ea4', 'a06ec159', 'a12090c0', 'a2c058da', 'b1b78121', 'b39ce63e', 'b602f9e3', 'b77c15ba', 'c909c5f3', 'd2b97f5c'];
+    '49058355', '573076c1', '646cc74f', '6b80f4ed', '7c6abdd3', '87338846', 'a06ec159',
+    'a12090c0', 'a2c058da', 'b39ce63e', 'b602f9e3', 'b77c15ba', 'c909c5f3']
   function exampleKey(text) {              // 32-bit FNV-1a of the trimmed text, in hex
     var h = 0x811c9dc5, t = text.trim();
     for (var i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193) >>> 0;
@@ -350,7 +350,7 @@
       if (/^switch\b/.test(inner[inner.length - 1] || '')) return { error: 'move the caret into a case block or out of the switch' };
       if (/^match\b/.test(inner[inner.length - 1] || '')) return { error: 'move the caret into an arm block or out of the match' };
       if (inner.length > 1) return { error: 'put the caret on a line of its own inside the function' };
-      return placeInBody(here.open, here.close, caret > here.open ? caret : Infinity, indentOf(code.slice(lineBounds(code, caret).start)));
+      return placeInBody(here.open, here.close, caret > here.open ? caret : -1, indentOf(code.slice(lineBounds(code, caret).start)));
     }
     var b = lineBounds(code, statementEnd(masked, caret)), line = code.slice(b.start, b.end);
     var reopens = !isDecl && lineBounds(code, caret).start === b.start && caret <= b.start + indentOf(line).length && /^\s*\}[^{}]*\{\s*$/.test(masked.slice(b.start, b.end));

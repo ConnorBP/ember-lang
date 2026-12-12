@@ -2084,15 +2084,17 @@
     } catch (e) { checker = null; checkerLoad = null; return null; }
   }
   // { bad, blind }: the first error the candidate text has that the cart as it is does not have (or null), and whether the cart as it is stops at a
-  // lex or parse error, where the compiler never gets far enough to see a new one
-  function newErrorOf(file, candidate) {
+  // lex or parse error, where the compiler never gets far enough to see a new one. known: { errors } holds the cart's own errors once they are
+  // compiled, so one Insert compiles the cart at most once.
+  function newErrorOf(file, candidate, known) {
     const proj = currentProject(), trial = { id: proj.id, entry: proj.entry, files: Object.assign({}, proj.files) };
     trial.files[file] = candidate;
     const now = checkerErrors(trial);
     if (!now || !now.length) return { bad: null, blind: false };
-    const had = checkerErrors(proj) || [], left = had.slice();
+    if (!known.errors) known.errors = checkerErrors(proj) || [];
+    const left = known.errors.slice();
     const fresh = now.filter(function (d) { const at = left.findIndex(function (h) { return h.msg === d.msg; }); if (at < 0) return true; left.splice(at, 1); return false; })[0];
-    return { bad: fresh ? fresh.msg : null, blind: had.some(function (d) { return d.kind === 'lex' || d.kind === 'parse'; }) };
+    return { bad: fresh ? fresh.msg : null, blind: known.errors.some(function (d) { return d.kind === 'lex' || d.kind === 'parse'; }) };
   }
   // Puts an insert from the Docs into the code and answers { ok, message, caretVisible } for the Docs to show, or a promise of it while the check
   // is made ready. Where it goes is decided before anything moves, and the text is compiled there (probe: the same with placeholders filled in),
@@ -2119,10 +2121,10 @@
     const checked = function () {
       if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
       if (!checker) return apply();
-      const found = newErrorOf(session.active, trialOf(plan)), bad = found.bad;
+      const known = { errors: null }, found = newErrorOf(session.active, trialOf(plan), known), bad = found.bad;
       if (!bad) return apply(found.blind ? ' - the cart does not compile now, so the placement was not checked' : '');
       const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, end = EP.DocsUI.pure.planInsert(value, value.length, value.length, text, what);
-      if (!end.error && newErrorOf(session.active, trialOf(end)).bad === bad) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
+      if (!end.error && (end.from === plan.from || newErrorOf(session.active, trialOf(end), known).bad === bad)) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
       return { ok: false, message: 'This does not fit at the caret (' + said + '). ' +
         (plan.declaration ? 'A declaration fits at the top level, outside every function.' : 'A statement fits inside a function body, above any return.') };
     };

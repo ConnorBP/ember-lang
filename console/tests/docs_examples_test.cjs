@@ -18,16 +18,19 @@ const model = P.model({ natives: EP.Editor.NATIVES, math: EP.Editor.MATH, data: 
 const fixture = fs.readFileSync(path.join(REPO, 'console', 'tests', 'fixtures', 'docs_example_cart.ember'), 'utf8');
 const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal', 'import']);
 
-function exampleBlocks() {
+const fakeDoc = (() => {
+  const el = () => ({ children: [], className: '', attrs: {}, appendChild(c) { this.children.push(c); return c; }, setAttribute() {}, addEventListener() {}, set textContent(v) { this._t = v; }, get textContent() { return this._t; }, style: {} });
+  return { createDocumentFragment: el, createTextNode: (t) => ({ text: t, nodeType: 3 }), createElement: el, getElementById: () => null };
+})();
+
+function exampleBlocks() {                 // the ember examples of every page that the Docs shows with Insert room (pages and sections that are not for carts leave out)
   const out = [];
   EP.DOCS.pages.forEach((page) => {
     let n = 0;
-    (function walk(list) {
-      list.forEach((b) => {
-        if (b.k === 'code' && b.lang === 'ember') { n++; out.push({ where: page.path + ' #' + n, text: b.text }); }
-        else if (b.k === 'quote') walk(b.blocks);
-      });
-    })(EP.Md.parse(page.text));
+    EP.Md.render(EP.Md.parse(page.text), fakeDoc, (t) => t, { toc: false, applies: page.applies, codeActions: (box, info) => {
+      n++;
+      if (info.inCart) out.push({ where: page.path + ' #' + n, text: info.text });
+    } });
   });
   return out;
 }

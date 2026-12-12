@@ -692,9 +692,9 @@ async function phone(label) {
     await pressSel('.dx-toast .dx-act'); await sleep(900);
     check((await stackNow()).slice(-1)[0] === 'code', T('Go to code shows the code'));
     await ev("EP.App.editor().replaceAll(" + JSON.stringify(cart) + ", { notify: true, kind: 'cmd' })");
-    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(0);') + 7; ta.setSelectionRange(i, i); })()");
     await ev("EP.App.phone.open('docs')"); await sleep(700);
     await showTab('ref'); await sleep(300);
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(0);') + 7; ta.setSelectionRange(i, i); })()");
     const t1 = await editorText();
     await pressSel('#dx-n-circ .dx-act');
     const said = await text('#statusText');
@@ -717,6 +717,13 @@ async function phone(label) {
     const noFit = await stackNow();
     check(noFit[noFit.length - 1] === 'docs' && /does not fit at the caret/.test((await text('.dx-toast:not([hidden])')) || '') && (await editorText()) === clash, T('an example that would not compile at the caret leaves the Docs open with the reason and the code as it was'));
     await shot('phone_insert_nofit');
+    const twoFns = 'fn helper() { cls(1); }\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
+    await ev("EP.App.editor().replaceAll(" + JSON.stringify(twoFns) + ", { notify: true, kind: 'cmd' })"); await sleep(900);
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('cls(1)') + 2; ta.setSelectionRange(i, i); })()");
+    await showTab('ref');
+    await pressSel('#dx-n-circ .dx-act'); await sleep(900);
+    check((await editorText()) === 'fn helper() { cls(1);\n    circ(x, y, r);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n', T('a caret in a one-line function keeps the call in that function: ' + (await editorText()).replace(/\n/g, '/')));
+    await shot('phone_insert_oneline');
   });
   await section(T('editor'), async () => {
     await ev("EP.App.phone.closeAll()"); await sleep(500);
