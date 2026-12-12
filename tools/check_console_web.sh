@@ -125,6 +125,11 @@ grep -q '^docs_ui_test: PASS$' "$LOGDIR/docs_ui.log" || { tail -20 "$LOGDIR/docs
 # docs_examples_test: every guide example the Docs offers Insert on, compiled in a fixture cart; the examples no cart can compile are kept out
 node "$ROOT/console/tests/docs_examples_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_examples.log" 2>&1 || { tail -40 "$LOGDIR/docs_examples.log"; echo "::error::docs_examples_test failed"; rc=1; }
 grep -q '^docs_examples_test: PASS$' "$LOGDIR/docs_examples.log" || { tail -20 "$LOGDIR/docs_examples.log"; echo "::error::docs_examples_test printed no PASS line"; rc=1; }
+# docs_insert_fuzz_test: every caret of every cart through Docs Insert, judged apart from the code, and the compiler's own liveness check on the fixtures
+t_df=$SECONDS
+node "$ROOT/console/tests/docs_insert_fuzz_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/docs_insert_fuzz.log" 2>&1 || { tail -40 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test failed"; rc=1; }
+grep -q '^docs_insert_fuzz_test: PASS$' "$LOGDIR/docs_insert_fuzz.log" || { tail -20 "$LOGDIR/docs_insert_fuzz.log"; echo "::error::docs_insert_fuzz_test printed no PASS line"; rc=1; }
+echo "== docs_insert_fuzz_test: $((SECONDS - t_df)) s (time is information only)"
 
 check_module() {
   local m="$1" rebuild="$2" factory="$3" mode="$4" log="$LOGDIR/$1.log" status=0 want have
