@@ -2072,7 +2072,7 @@
     if (!checkerLoad) checkerLoad = Promise.resolve().then(function () { return factory(); }).then(function (m) { checker = { M: m, seam: EP.CartFiles.seam() }; return checker; }, function () { return null; });
     return checkerLoad;
   }
-  function checkerErrors(proj) {                       // the error messages of a project in the checker, or null when the checker failed
+  function checkerErrors(proj) {                       // the errors of a project in the checker as { kind, msg }, or null when the checker failed
     try {
       const r = checker.seam.load(proj, function (text) {
         const bytes = enc.encode(text), p = checker.M._ec_src_buffer(bytes.length);
@@ -2080,17 +2080,19 @@
         checker.M.HEAPU8.set(bytes, p);
         return { rc: checker.M._ec_load(bytes.length, 1), diag: parseDiag(checker.M.UTF8ToString(checker.M._ec_diag_ptr(), checker.M._ec_diag_len())) };
       });
-      return r.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).map(function (d) { return d.msg; });
+      return r.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
     } catch (e) { checker = null; checkerLoad = null; return null; }
   }
-  // the first error the candidate text has that the cart as it is does not have, else null
+  // { bad, blind }: the first error the candidate text has that the cart as it is does not have (or null), and whether the cart as it is stops at a
+  // lex or parse error, where the compiler never gets far enough to see a new one
   function newErrorOf(file, candidate) {
     const proj = currentProject(), trial = { id: proj.id, entry: proj.entry, files: Object.assign({}, proj.files) };
     trial.files[file] = candidate;
     const now = checkerErrors(trial);
-    if (!now || !now.length) return null;
-    const had = checkerErrors(proj) || [];
-    return now.filter(function (m) { const at = had.indexOf(m); if (at < 0) return true; had.splice(at, 1); return false; })[0] || null;
+    if (!now || !now.length) return { bad: null, blind: false };
+    const had = checkerErrors(proj) || [], left = had.slice();
+    const fresh = now.filter(function (d) { const at = left.findIndex(function (h) { return h.msg === d.msg; }); if (at < 0) return true; left.splice(at, 1); return false; })[0];
+    return { bad: fresh ? fresh.msg : null, blind: had.some(function (d) { return d.kind === 'lex' || d.kind === 'parse'; }) };
   }
   // Puts an insert from the Docs into the code and answers { ok, message, caretVisible } for the Docs to show, or a promise of it while the check
   // is made ready. Where it goes is decided before anything moves, and the text is compiled there (probe: the same with placeholders filled in),
@@ -2098,7 +2100,7 @@
   function insertFromDocs(text, what, probe) {
     const ta = editor.textarea, value = ta.value, plan = EP.DocsUI.pure.planInsert(value, ta.selectionStart, ta.selectionEnd, text, what);
     if (plan.error) return { ok: false, message: plan.error };
-    const apply = function () {
+    const apply = function (note) {
       const inserted = value.slice(0, plan.from) + plan.text + value.slice(plan.to);   // while the text is still this, Undo takes back the insert and nothing else
       docsInsertedText = inserted;
       const go = function () {
@@ -2106,20 +2108,22 @@
         editor.insertAtCaret(plan.text);
         if (plan.select) ta.setSelectionRange(plan.select[0], plan.select[1]);
         editor.revealCaret();
-        setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
+        setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back' + (note || '')]);
       };
       if (!(inApp() && phone.showCode(go))) go();
-      return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line, caretVisible: inApp() || editorCaretVisible(),
+      return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line + (note || ''), caretVisible: inApp() || editorCaretVisible(),
         undo: function () { if (ta.value !== inserted) return false; editor.undo(); return true; } };
     };
     if (what === 'colour' || !factory) return apply();
+    const trialOf = function (p) { return value.slice(0, p.from) + (probe && probe !== text ? p.text.replace(text, function () { return probe; }) : p.text) + value.slice(p.to); };
     const checked = function () {
       if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
       if (!checker) return apply();
-      const trialText = probe && probe !== text ? plan.text.replace(text, function () { return probe; }) : plan.text;
-      const bad = newErrorOf(session.active, value.slice(0, plan.from) + trialText + value.slice(plan.to));
-      if (!bad) return apply();
-      return { ok: false, message: 'This does not fit at the caret (' + (bad.length > 90 ? bad.slice(0, 87) + '...' : bad) + '). ' +
+      const found = newErrorOf(session.active, trialOf(plan)), bad = found.bad;
+      if (!bad) return apply(found.blind ? ' - the cart does not compile now, so the placement was not checked' : '');
+      const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, end = EP.DocsUI.pure.planInsert(value, value.length, value.length, text, what);
+      if (!end.error && newErrorOf(session.active, trialOf(end)).bad === bad) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
+      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' +
         (plan.declaration ? 'A declaration fits at the top level, outside every function.' : 'A statement fits inside a function body, above any return.') };
     };
     return checker ? checked() : loadChecker().then(checked);
