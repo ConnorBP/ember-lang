@@ -19,7 +19,7 @@ const SHIPPED_REFUSALS = {
   'hello.ember': { call: 94, decl: 887 },
   'last_ember.ember': { call: 2372, decl: 23085 },
   'warmlings.ember': { call: 12062, decl: 84004, callRefusal: 'move the caret into a case block or out of the switch' },
-  'homefire.ember': { call: 20071, decl: 151958, call3: 6668, decl3: 50652, callRefusal: 'move the caret into a case block or out of the switch' },
+  'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';

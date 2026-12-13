@@ -184,7 +184,7 @@ async function runModule(tag, hash, first, q) {
   const waitHot = async (n0, ms = 25000) => wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${n0}`, ms);
   const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await sleep(300); };
   const bootPage = async (extraUrl) => {
-    await g.nav(URL0 + '?first=1');
+    await g.nav(URL0 + '?first=1&embed=1');                     // an embedded page keeps nothing on unload, so it cannot write a file list over the drafts seeded next
     await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
     await seedBareDrafts(ev);
     await g.nav(URL0 + '?run=' + encodeURIComponent(tag) + (extraUrl || '') + q + hash);
@@ -623,6 +623,7 @@ async function runModule(tag, hash, first, q) {
       const blockSrc = await ev(`(function () { const M = EP.Music; return M.print(M.generate(M.presetParams(3, { name: 'restored' }))); })()`);
       const draft = '// a draft kept by the stuck-draft guard\\n' + blockSrc + '\\n@entry\\nfn boot() -> i64 { return 1; }\\n@on_tick\\nfn tick() { cls(1); }\\n';
       await ev(`(function () { const d = ${JSON.stringify(draft.replace(/\\n/g, '\n'))}, b = new TextEncoder().encode(d);
+        Object.keys(localStorage).filter(function (k) { return k.indexOf('ember-pocket:v1:files:homefire') === 0 || k.indexOf('ember-pocket:v1:fdraft:homefire:') === 0; }).forEach(function (k) { localStorage.removeItem(k); });   // HOMEFIRE ships as several files: drop the list of files and the part drafts, so the staged draft is a one-file project
         localStorage.setItem('ember-pocket:v1:draft:homefire', d);
         localStorage.setItem('ember-pocket:v1:compiling', JSON.stringify({ cart: 'homefire', len: b.length, hash: EP.App.fnv1a(b) })); })()`);
       await g.nav(URL0 + '?stuck=1' + q + hash);
@@ -649,7 +650,7 @@ async function runModule(tag, hash, first, q) {
       await ev("document.querySelector('#musicBody .mk-lane-in').focus()");
       await sleep(200);
       const l3 = await list();
-      check(l3.length === 1 && /^restored - 4 bars/.test(l3[0]), T('cart switch: and, at the next interaction, the panel lists that cart\'s tunes (' + JSON.stringify(l3) + ')'));
+      check(l3.length >= 1 && /^restored - 4 bars/.test(l3[0]) && l3.slice(1).every((x) => /\.emberOpen$/.test(x)), T('cart switch: and, at the next interaction, the panel lists the restored tune first, then the tunes of the cart\'s other files (' + JSON.stringify(l3) + ')'));
       await ev("document.getElementById('logPanel').open = false");
     });
 

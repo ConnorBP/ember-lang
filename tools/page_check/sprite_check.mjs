@@ -89,6 +89,11 @@ async function runModule(tag, hash, first) {
     await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base)); await g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base)); await sleep(80);
   };
   const text = () => ev('EP.App.editor().getValue()');
+  // HOMEFIRE ships as several files and the editor tools work on the open one: open the part that holds the sprites
+  const openPart = async (name) => {
+    await ev(`(function () { const f = document.querySelector('#fileTabs .ft-files'); if (f && f.offsetParent) f.click(); const p = Array.prototype.filter.call(document.querySelectorAll('.ft-pick'), function (b) { return b.textContent.indexOf(${JSON.stringify(name)}) === 0; })[0]; if (p) p.click(); })()`);
+    return wait(`EP.App.session().active === ${JSON.stringify(name)}`, 5000);
+  };
   const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
   const hotCount = () => ev(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length`);
   const panelOpen = () => ev('!!(EP.SpriteUI && EP.SpriteUI.isOpen())');
@@ -124,6 +129,7 @@ async function runModule(tag, hash, first) {
     const st0 = await evj('EP.App.state');
     check(loaded && st0.cartId === 'homefire' && st0.usingJS === (hash === '#js'), T('HOMEFIRE loads on the ' + (hash === '#js' ? 'wasm2js fallback' : 'wasm EH module') + ' (usingJS ' + st0.usingJS + ')'));
     await sleep(500);
+    check(await openPart('sprites_wick_ui.ember'), T('the sprite part (sprites_wick_ui.ember) opens in the editor'));
     check(await ev("!!document.getElementById('btnSprite') && !!EP.Sprite && EP.IDE.parts.map(function (p) { return p.name; }).indexOf('sprite') >= 0"), T('the Sprite button, EP.Sprite and the sprite part are in the page'));
     check(await ev("!EP.SpriteUI && !Array.prototype.some.call(document.scripts, function (s) { return /ide_sprite_ui/.test(s.src); })"), T('the panel file is not loaded before first use'));
 
@@ -408,7 +414,7 @@ async function runModule(tag, hash, first) {
       check(f.open && def && /other sprites/.test(def.label) && f.opts.length >= 1, T('New: the form is open and the default placement is "with the other sprites" (' + (def && def.label) + '; ' + f.opts.map((o) => o.label).join(' | ') + ')'));
       await ev(`(function () { const F = EP.SpriteUI._state().form; F.id.value = '0'; F.id.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       f = await formState();
-      check(/id 0 is already defined at line \d+/.test(f.notes), T('New: a reused id shows the id note (' + f.notes.slice(0, 70) + ')'));
+      check(/id 0 is already defined at (?:[a-z0-9_-]+\.ember )?line \d+/.test(f.notes), T('New: a reused id shows the id note (' + f.notes.slice(0, 70) + ')'));
       await ev(`(function () { const F = EP.SpriteUI._state().form; F.id.value = ${JSON.stringify(free)}; F.id.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       // Enter in W creates once, laid out like HOMEFIRE's own blocks
       const n0 = await nBlocks(), t0 = await text();
@@ -549,6 +555,7 @@ async function runModule(tag, hash, first) {
       await ev("(function () { const s = document.getElementById('cartPick'); s.value = 'last_ember'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
       check(await wait("EP.App.state.cartId === 'last_ember' && EP.App.state.loaded", 30000), T('LAST EMBER loads'));
       await sleep(2500);
+      check(await openPart('sprites.ember'), T('LAST EMBER: its sprite part (sprites.ember) opens in the editor'));
       const lorig = await text();
       for (const name of ['S_ICON', 'S_KINDLE', 'S_HILLS']) {
         const at = await ev(`(function () { const t = EP.App.editor().getValue(), ix = EP.Sym.indexFor(t), bs = EP.Sprite.scanAll(t, ix.toks); for (const b of bs) if (EP.Sprite.resolveId(b, ix).name === ${JSON.stringify(name)}) return b.body[0] + 3; return -1; })()`);
@@ -821,6 +828,7 @@ async function runModule(tag, hash, first) {
         await ev("EP.App.phone && EP.App.phone.open('code')"); await sleep(500);   // the editor is a sheet of the phone shell
         const touch = (type, pts) => g.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, i) => ({ x: p.x, y: p.y, id: p.id === undefined ? i : p.id, radiusX: 2, radiusY: 2, force: 1 })) });
         const st = (e) => ev('EP.SpriteUI._state().' + e);
+        check(await openPart('sprites_items.ember'), T('touch: the part with the largest sprite (sprites_items.ember) opens'));   // the part with the largest sprite (24x32): the pan needs one larger than the stage
         await putCaret('largest');
         await wait("document.querySelector('.ide-spr-chip') && !document.querySelector('.ide-spr-chip').hidden", 3000);
         const chipR = await evj("(function () { const c = document.querySelector('.ide-spr-chip'); if (!c || c.hidden) return null; const r = c.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
