@@ -248,6 +248,13 @@ comments, the guide section, test names or commit text:
   Parcels, wishes), not names; no game's wording is copied. A screen tip only teaches, never asks anything of a child,
   has no clock that costs anything (it goes away by itself after ten seconds), and a dismissed tip is never lost
   progress.
+- Searched for the wave 3 sprites and tune (2026-12-13): `knitpurl` (the tune's name, written the way the Music panel
+  writes a tune name; nothing found but knitting terms, a Portland yarn shop's pattern source and teaching pages),
+  Lulu's look (a round TIDE lantern moth, see 5.1), Granny Grate's look (a stove with a shawl), the two keepsakes (a
+  dewdrop and a wing charm), the candle, the clump and the three helper icons. Nothing found as a character, a tune or
+  an item; the neighbours are the ones already recorded in this section (Frosmoth, Volcarona, Lunala, League of
+  Legends' Lulu, Bejeweled 3's Butterflies, Tamagotchi's milk bottle). Pinned in 5.1; no new player-visible name is
+  added, since keepsakes and tunes have no names on screen.
 - Searched for nights, wishes and candles (2026-12-12 and 2026-12-13), none found as a game, a message or a mechanic:
   WISH LIST, `NAME: WISH DONE!`, STAR PARCEL and the candles (nearby: The Sims 3's Wishes panel with its Lifetime Wish
   and Lifetime Happiness points; Pokemon's move Wish, which Jirachi learns; Pokemon Cafe ReMix's customer orders;
@@ -1535,6 +1542,23 @@ Colours: treats and friends in the fire ramp plus TIDE and MIST; soot SLATE and 
 the lane NIGHT and DUSK with GLOW and AMBER windows. Every sprite block uses the canonical layout (2.1). Literal
 budget: about 4,500 bytes of sprite rows. The prototype's five treat sprites and its friend body are the starting
 art (`P/proto.tmpl.ember`).
+
+Wave 3's art (every block is authored in the console Sprite panel's canonical layout: `sprite(r"""`, the rows at column 0,
+`.` clear, the hex digit of the palette index; the wreath is rects in `DECOR_ART` and takes no id):
+
+- **Lulu** (21, 22, 23): a round TIDE body with a FROST face and dot eyes (VOID), two soft rounded wings behind it with
+  an AMBER edge and a GLOW fill (her own warm glow), two 1 px feathery antennae in FROST. Glowing adds SPARK specks on the
+  antenna tips and wings. She never has a crescent or moon wing, a night-purple wing, ice-crystal or white-blue wings, six
+  wings, a hat, a staff or a fairy companion (1.3).
+- **Granny Grate Plump** (25): a STEEL iron stove with a MIST shawl over its top, dot eyes and a small smile on the iron,
+  and a FLAME belly window with a BLAZE heart; the flame has no face. She is never scary.
+- **Keepsakes** (41, 42): a GLASSBEAD-blue dewdrop with a FROST glint and an AMBER rim light at its foot (the one slot that
+  `keepsake_pal` retints), and a wing charm in the AMBER, BLAZE and GLOW slots, so its three tints are amber, TIDE and FOG
+  and its aglow one is GLOW (never a pale blue-white wing). No crescent, moon or snowflake; a keepsake has no name on screen.
+- **Candle** (48, 5x7): AMBER wax in the 3x5 footprint `draw_candles` leaves SLATE when unlit, a GLOW flame with a SPARK core.
+- **Clump** (54): a lumpy SLATE and DUSK ash rock with STEEL flecks; no eyes, no face, no wings, not a round fuzzy ball.
+- **Helper icons** (57..59): a MIST mug with a FROST steam curl and a FROST milk top; a STEEL kettle with a handle arc and a
+  spout on an EMBER base; two EMBER and FLAME chevrons.
 
 ### 5.2 Music and sound (tune blocks written as the Music panel writes them; RC music natives only)
 
