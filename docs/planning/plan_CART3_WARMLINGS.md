@@ -236,6 +236,18 @@ comments, the guide section, test names or commit text:
   game; the nearest are plain pause menus (restart, quit, continue) and save-for-later help pages. They are plain
   phrases, not names, and no game's wording is copied. Nothing about the board waiting asks anything of a child: no
   clock, no cost, no loss beyond the board position.
+- Searched for the screen tips (2026-12-13): the nine two-line captions of T22 to T30 (`GRANNY GRATE SELLS HELPERS FOR
+  BUTTONS. USE ONE FROM PAUSE.`, `NIGHT FALLS! YOUR FRIENDS MADE WISHES. B ON THE LANE SHOWS THEM.`, `PICK A FRIEND WITH
+  A. WARM MILK GROWS IT ONE SIZE, NO TRICK.`, `KETTLE! EVERY SLEEPY ONE IS ROSY. ONE MORE MATCH BESIDE ONE WAKES IT.`,
+  `PICK A TREAT WITH A. FOR 3 MOVES, NO NEW ONES OF ITS KIND BUBBLE UP.`, `LANE THINGS YOU BUY STAND THERE. A ON ONE YOU
+  OWN SHOWS OR HIDES IT.`, `ALL THREE WISHES: A CANDLE! SEVEN CANDLES BRING A STAR PARCEL.`, `A NEW NIGHT! A WISH NOT DONE
+  YET STAYS ONE MORE NIGHT TO FINISH.`, `YOUR BOARD WAITED FOR YOU. A CARRIES ON; START IS A NEW BOARD.`). None found as a
+  message, a tip or a line of dialogue in any game; the nearest were a Steam game titled "Night Falls" (a social
+  deduction game with no wishes), generic grow-and-shrink puzzle games, and a bakery game's market lane where helpers
+  are hired by letter. They are plain instructions built from our own words (Granny Grate, helpers, Buttons, candles,
+  Parcels, wishes), not names; no game's wording is copied. A screen tip only teaches, never asks anything of a child,
+  has no clock that costs anything (it goes away by itself after ten seconds), and a dismissed tip is never lost
+  progress.
 - Searched for nights, wishes and candles (2026-12-12 and 2026-12-13), none found as a game, a message or a mechanic:
   WISH LIST, `NAME: WISH DONE!`, STAR PARCEL and the candles (nearby: The Sims 3's Wishes panel with its Lifetime Wish
   and Lifetime Happiness points; Pokemon's move Wish, which Jirachi learns; Pokemon Cafe ReMix's customer orders;
@@ -408,7 +420,9 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
   `code < 150000 || code >= 210000` as a tip record and 150000..209999 as a sighting. A tip's seen bit is its
   `tip_bit` in slot 23 for T0..T14; T15 is seen in slot 1's flags (bit 6 of the 8-bit flags, so bit 26 of the slot),
   because slot 23's bit 21 is the migration bit of 2.6 and its bits 22..30 are the screen tips. Wave 3 adds two more
-  records, `N` for screen tips and `W` for wishes, with the features that write them.
+  records, `N` for screen tips and `W` for wishes, with the features that write them. An `N` record is
+  `screen tip number * 100 + event` (event 0: it shows; event 99: it was marked seen, by B or by its 600 ticks); no `T`
+  record ever carries a screen tip, and a screen tip dropped by a mode change leaves no record.
 
 ### 2.5 Board PRNG
 
@@ -467,6 +481,9 @@ version-1 save loads into wave 2 with all its progress, and `WL_VERSION` stays 1
   tips (decision 9.10), while a tip that ended quietly (3.8 step 6) runs again on the next play of its house even
   after the house has Glints. A new game starts with bit 21 set (slot 23 = 2^21), and the next save writes the
   migrated word. A sighting counts as seen when its bit is set or its tip counts as seen.
+- Wave 3's screen tips T22..T30 are bits 22..30 of slot 23 (`1 << t`). `load_all` keeps all 31 low bits of slot 23
+  (`sv[23] & 2147483647`; the wave 2 mask of 22 bits would drop the screen tips on every reload) and tests the
+  migration with a bit test, `(tips_seen & TIPS_MIGRATED) == 0`.
 - Version 1 read on a later cart: the shipped wave-1 cart (`8fa6193`) ignores slots 22 and 23 when it loads
   (measured: the fixture below with slot 22 = 2^31 - 1 and slot 23 = 2^21 - 1 and its checksum fixed loads into the
   wave-1 cart with the same lane line, `L 7 347 1 0`, and 40 idle ticks write no word), and by its code (`save_word`
@@ -1393,6 +1410,41 @@ run; fill every other free cell from a pinned per-tip seed with a kind that make
 beside the pattern; seat each host Tiny on a cell of its kind away from the move and its run; reject the board
 unless the move makes exactly the intended run (or the combo) and there are at least 12 legal moves; then play it
 through the module with `g_rng = TIP_SEED` and keep it only if every later step's focus has a move after the refill.
+
+### Screen tips (wave 3)
+
+Nine more tips, T22..T30, teach the screens and moments that have no scripted board: the Basket (T22, T27), the lane
+(T23, T28, T29), the three helpers on the board (T24, T25, T26) and the waiting board's card (T30). Their bits are
+22..30 of slot 23. Captions are two lines of at most 35 glyphs in MIST on a VOID plate with an AMBER rule above it,
+and a blinking AMBER corner bracket (the wave 2 one: 3 px arms, 20 ticks on, 10 off) shows what the tip is about.
+
+| Tip | Raised | Plate y | Icon | Bracket |
+|---|---|---|---|---|
+| T22 | lane entry with a helper in the basket; Basket entry | 122 (Basket: 114) | Button | the three helper shelves |
+| T23 | lane entry on a night | 122 | candle | the candle count |
+| T24, T25, T26 | WARM MILK armed, KETTLE used, HEARTH BREATH armed | 122 | the helper's icon | the cursor cell; the first warmed cell; the cursor cell |
+| T27 | a decoration bought; Basket entry with a decoration owned | 122 (Basket: 114) | Button | the picked decoration's owned mark |
+| T28 | lane entry with a candle | 122 | candle | none |
+| T29 | lane entry on night 2 or later | 122 | candle | the candle count |
+| T30 | each card of the waiting board's house | 54 | Button | `A: CARRY ON` |
+
+- **One at a time, raised from state.** `screen_tip_show(t)` does nothing when `TIPS` is 0, the bit is set, or another
+  screen tip shows on the same screen. `enter_lane` raises T22, T23, T28, T29 after the night begins, in that order, the
+  first unseen one winning; the others come on later entries. A change of screen drops the tip unmarked, so it comes
+  back at the next chance.
+- **600 ticks** (`SCREEN_TIP_TICKS`) count only while the plate is drawn and the game is not paused; on the board the
+  count waits while a wave 2 caption covers the strip and while the card's question is up. At 600 the tip is marked.
+- **B** marks the tip when it shows and does nothing else, except on the lane, where it also opens the Wish List, the
+  action T23 teaches. The Basket, the card and the board keep their B for the next press.
+- **Marking** sets the bit and writes slot 23 at once off the board; on the board the next settle writes it (3.6.1).
+- **The plate and the Basket.** The Basket's layout puts Granny's name at y 96 and the control line at y 134, so the
+  Basket's plates sit at y 114 (19 rows high): the item's name and its state line stay readable above it and the
+  control line below it, and only the item's description line at y 108 to 112 is covered. The wave 2 caption plate
+  and the screen tips share `draw_plate(y, height)`.
+- **Book.** The TIPS book lists each screen tip once seen, after T15's page: pages 16.. show the tip's text from
+  y 30.
+- **Wish call timer.** A `WISH DONE!` call does not count down while a screen tip's plate covers the strip, so it is
+  not lost under the plate.
 
 ---
 

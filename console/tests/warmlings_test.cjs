@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --resume | --basket | --helpers | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --screen | --resume | --basket | --helpers | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -99,6 +99,11 @@ const TRACE_BODIES = {
   'fn trace_wish(code: i64)': `fn trace_wish(code: i64) {
     if (BOT_TRACE == 0) { return; }
     trace("W");
+    tracen(code);
+}`,
+  'fn trace_screen_tip(code: i64)': `fn trace_screen_tip(code: i64) {
+    if (BOT_TRACE == 0) { return; }
+    trace("N");
     tracen(code);
 }`,
   'fn trace_end()': `fn trace_end() {
@@ -566,8 +571,9 @@ async function main() {
   if (args.indexOf('--helpers') >= 0) { await helpers(E); console.log(failures ? 'warmlings_test --helpers: FAIL (' + failures + ')' : 'warmlings_test --helpers: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--basket') >= 0) { await basket(E); console.log(failures ? 'warmlings_test --basket: FAIL (' + failures + ')' : 'warmlings_test --basket: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--wishes') >= 0) { await wishes(E); await routingNights(E); console.log(failures ? 'warmlings_test --wishes: FAIL (' + failures + ')' : 'warmlings_test --wishes: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--screen') >= 0) { await screenTips(E); console.log(failures ? 'warmlings_test --screen: FAIL (' + failures + ')' : 'warmlings_test --screen: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--resume') >= 0) { await suspendedBoard(E); console.log(failures ? 'warmlings_test --resume: FAIL (' + failures + ')' : 'warmlings_test --resume: PASS'); process.exit(failures ? 1 : 0); }
-  if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await suspendedBoard(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--tips') >= 0) { await tutorials(E); await screenTips(E); await saveDiscipline(E); await suspendedBoard(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
@@ -1017,6 +1023,7 @@ async function main() {
   }
 
   await tutorials(E);
+  await screenTips(E);
   await saveDiscipline(E);
   await suspendedBoard(E);
   await basket(E);
@@ -1042,7 +1049,7 @@ function tipSession(E, src, seed, saves) {
   E.M._ec_set_seed(seed);
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
-  const s = { rc: r.rc, diag: r.diag, lines: [], blocks: [], tips: [], tick: 0, peak: 0 };
+  const s = { rc: r.rc, diag: r.diag, lines: [], blocks: [], tips: [], screen: [], tick: 0, peak: 0 };
   s.pump = (mask) => {
     const rc = E.tick(mask); s.tick++;
     s.peak = Math.max(s.peak, E.stat(1));
@@ -1052,6 +1059,7 @@ function tipSession(E, src, seed, saves) {
       if (!s.lines.length) break;
       const tag = s.lines[0];
       if (tag === 'T') { if (s.lines.length < 2) break; s.lines.shift(); s.tips.push({ code: +s.lines.shift(), tick: s.tick }); continue; }
+      if (tag === 'N') { if (s.lines.length < 2) break; s.lines.shift(); s.screen.push({ code: +s.lines.shift(), tick: s.tick }); continue; }
       if (tag === 'V') { s.flashes = (s.flashes || 0) + 1; s.lines.shift(); continue; }
       if (tag !== 'S' && tag !== 'R' && tag !== 'E') { s.lines.shift(); continue; }
       const need = tag === 'E' ? END_LINES : SETTLE_LINES;
@@ -1078,7 +1086,7 @@ const glintSave = (houses, friends) => {
 };
 
 // opens the pause menu's TIPS book on a save and reports its page count, the page RIGHT stops on and whether B closes it
-function bookOpen(E, saves, seed) {
+function bookOpen(E, saves, seed, framesAt) {
   const src = withTips().replace('    draw_screen();\n}', '    draw_screen();\n    dbg_book();\n}') + '\nfn dbg_book() {\n    trace("M");\n    tracen(g_book ? 1 : 0);\n    tracen(book_pages());\n    tracen(g_book_page);\n    tracen(g_paused ? 1 : 0);\n}\n';
   const s = tipSession(E, src, seed, saves);
   let st = null;
@@ -1091,10 +1099,11 @@ function bookOpen(E, saves, seed) {
   pump(BTN.START); for (let i = 0; i < 400 && !st.paused; i++) pump(0);
   pump(BTN.DOWN); pump(0); pump(BTN.DOWN); pump(0); pump(BTN.A); pump(0); pump(0);
   const opened = { open: st.open, pages: st.pages };
-  for (let i = 0; i < 20; i++) { pump(BTN.RIGHT); pump(0); }
+  const frames = {};
+  for (let i = 0; i < 20; i++) { pump(BTN.RIGHT); pump(0); if ((framesAt || []).includes(st.page)) frames[st.page] = Array.from(E.fb()); }
   const last = st.page;
   pump(BTN.B); pump(0);
-  return { open: opened.open, pages: opened.pages, last, closed: st.open };
+  return { open: opened.open, pages: opened.pages, last, closed: st.open, frames };
 }
 
 async function tutorials(E) {
@@ -1118,7 +1127,7 @@ async function tutorials(E) {
 
   // every caption line fits the plate: 139 px by textw in a probe cart made from the cart's own switches
   {
-    const body = SOURCE.slice(SOURCE.indexOf('fn tip_text('), SOURCE.indexOf('fn combo_list()'));
+    const body = SOURCE.slice(SOURCE.indexOf('fn tip_text('), SOURCE.indexOf('fn combo_list()')) + SOURCE.slice(SOURCE.indexOf('fn screen_tip_text('), SOURCE.indexOf('fn screen_tip_bracket()'));
     const lines = [...body.matchAll(/text\("([^"]*)"\)/g)].flatMap((m) => m[1].split('\\n'));
     const probe = '@entry\nfn boot() -> i64 {\n' + lines.map((l) => '    tracen(textw("' + l + '"));').join('\n') + '\n    return 1;\n}\n@on_tick\nfn tick() { }\n';
     const r = E.load(probe, 1);
@@ -1435,7 +1444,7 @@ async function tutorials(E) {
     const u = tipSession(E, withTips(), 502, all);
     u.intro();
     ok(!!u.settle() && u.tips.length === 0, 'version 1: with every tip bit set nothing shows: ' + JSON.stringify(u.tips));
-    const book = bookOpen(E, fixture, 503, 8);
+    const book = bookOpen(E, fixture, 503);
     ok(book.open === 1 && book.pages === 8, 'version 1: the TIPS book has tips 0 to 6 and the combos, 8 pages: ' + JSON.stringify(book));
     // slot 23's bit 21 is the migration bit and never T15; T15 is seen in slot 1's flag bit 26 alone
     {
@@ -1652,12 +1661,12 @@ function plannedCode(v, l) {
   return size ? 24 + (k - 1) * 3 + size : (k - 1) * 4 + spc + 1;
 }
 
-const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score', 'pick', 'sayLeft', 'h0', 'h1', 'h2', 'own', 'show', 'panel', 'armed', 'hpick', 'lift', 'cursor', 'pausei'];
+const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score', 'pick', 'sayLeft', 'h0', 'h1', 'h2', 'own', 'show', 'panel', 'armed', 'hpick', 'lift', 'cursor', 'pausei', 'screenTip', 'screenT'];
 const Q_PROBE = '\nfn dbg_q() {\n    trace("Q");\n' + [
   'g_mode', 'g_phase', 'g_paused ? 1 : 0', 'g_moves', 'g_tip', 'g_sel_house', 'g_card_ask ? 1 : 0', 'g_house', 'g_breath_moves', 'g_breath_kind', 'g_used',
   'g_buttons', 'g_life_matches', 'mantel_warmth[0]', 'g_btn_house', 'g_warm_gain', 'g_befriended ? 1 : 0', 'g_hosts', 'board_waits() ? 1 : 0', 'g_score',
   'g_basket_i', 'g_basket_say_t', 'helpers[0]', 'helpers[1]', 'helpers[2]', 'g_decor_own', 'g_decor_show',
-  'g_helper_panel ? 1 : 0', 'g_armed_helper', 'g_helper_i', 'g_sel', 'g_cx + g_cy * N', 'g_pause_i',
+  'g_helper_panel ? 1 : 0', 'g_armed_helper', 'g_helper_i', 'g_sel', 'g_cx + g_cy * N', 'g_pause_i', 'g_screen_tip', 'g_screen_tip_t',
 ].map((x) => '    tracen(' + x + ');\n').join('') + '}\n';
 const withQ = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_q();\n}') + Q_PROBE;
 
@@ -1668,7 +1677,7 @@ function sbSession(E, src, seed, saves) {
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
   ok(r.rc === 0 && !r.diag, 'suspended board: compiles ' + r.diag.slice(0, 160));
-  const s = { q: null, y: null, wishes: [], blocks: [], stirs: 0, ends: [], tips: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
+  const s = { q: null, y: null, wishes: [], blocks: [], stirs: 0, ends: [], tips: [], screen: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
   const take = () => {
     const ls = E.log().split('\n').filter(Boolean); E.logClear();
     for (let i = 0; i < ls.length;) {
@@ -1676,6 +1685,7 @@ function sbSession(E, src, seed, saves) {
       if (tag === 'Q') { s.q = {}; Q_FIELDS.forEach((k, j) => { s.q[k] = +ls[i + 1 + j]; }); i += 1 + Q_FIELDS.length; }
       else if (tag === 'Y') { s.y = {}; Y_FIELDS.forEach((k, j) => { s.y[k] = +ls[i + 1 + j]; }); i += 1 + Y_FIELDS.length; }
       else if (tag === 'W') { s.wishes.push(+ls[i + 1]); i += 2; }
+      else if (tag === 'N') { s.screen.push({ code: +ls[i + 1], tick: s.tick }); i += 2; }
       else if (tag === 'Z') { s.z = ls.slice(i + 1, i + 1 + Z_LINES).map(Number); i += 1 + Z_LINES; }
       else if (tag === 'S') { s.blocks.push(ls.slice(i, i + SETTLE_LINES)); i += SETTLE_LINES; }
       else if (tag === 'R') { s.stirs++; i += SETTLE_LINES; }
@@ -2725,7 +2735,7 @@ async function wishes(E, rollsOnly) {
     shot(lineOf(13, 1), 8, 84, AMBER, 'the second of three wish lines');
     shot('FRIENDS ON THE BOARD', 8, 92, MIST, 'the third wish line is left out');
     ok(!palette(Array.from(E.fb()), 8, 150, 92, 99).has(AMBER), 'wishes: no third wish line is drawn over FRIENDS ON THE BOARD');
-    const again = sbSession(E, nightCart('', '', { TIPS: 1 }), 5305, nightFixture(3, { friends: 7, night: 1, rows: rows3w, tips: 4194303 }));
+    const again = sbSession(E, nightCart('', '', { TIPS: 1 }), 5305, nightFixture(3, { friends: 7, night: 1, rows: rows3w, tips: 2147483647 }));
     again.wait(29); again.pump(BTN.START); again.wait(LANE_A_GUARD + 3); again.pump(BTN.A); again.wait(3);
     shot('SELECT: SHOW ME AGAIN', 8, 76, AMBER, 'the card offers SHOW ME AGAIN when the tip was seen');
     shot(lineOf(3, 1), 8, 84, AMBER, 'under SHOW ME AGAIN the first wish line starts at y 84');
@@ -2952,6 +2962,281 @@ async function routingNights(E) {
     ok(s.q.mode === MODE.lane && s.y.night === mid + 1 && s.y.since === 0, 'routing: closing the opening\'s reveal comes back through the lane and begins the night: ' + JSON.stringify({ mode: s.q.mode, night: s.y.night, mid }));
   }
   note('routing: every way back to the lane begins a due night: the title, the card, the album, the mantel, the Basket, the Wish List, LEAVE HOUSE, the results, the befriending screen and a mantel opening');
+}
+
+// ---- 12. screen tips (3.9.3): T22..T30 on the lane, in the Basket, on the card and on the board ----
+const BOARD_TIPS_SEEN = 4194303;
+const tipBitOf = (t) => 2 ** t;
+async function screenTips(E) {
+  const TICKS = constant('SCREEN_TIP_TICKS');
+  const AMBER = 12, MIST = 6, GLOW = 13, FROST = 7;
+  const MODE = { lane: 1, card: 2, board: 3, results: 4, mantel: 5, album: 6, basket: 8, wishes: 9 };
+  const shots = [];
+  const cart = (extra, put, each) => nightCart(put || '', each || '', Object.assign({ TIPS: 1 }, extra || {}));
+  const fixture = (lit, o, slots) => { const w = nightFixture(lit, Object.assign({ tips: BOARD_TIPS_SEEN }, o)); for (const k of Object.keys(slots || {})) w[+k] = slots[k]; w[63] = mainSum(w); return w; };
+  const toLane = (s) => { s.wait(29); s.pump(BTN.START); s.wait(1); };
+  const codes = (s) => s.screen.map((x) => x.code).join();
+  const seenBit = (t) => Math.floor(E.saves()[23] / tipBitOf(t)) % 2;
+  const plateAt = (frame, y) => { for (let x = 0; x < 160; x++) if (frame[y * 160 + x] !== AMBER) return false; return true; };
+  // how many ticks of a 30 tick window show every one of `pixels` in AMBER, and how many do not
+  const blinks = (s, pixels) => {
+    let on = 0, off = 0;
+    for (let i = 0; i < 30; i++) { s.pump(0); const f = E.fb(); if (pixels.every(([x, y]) => f[y * 160 + x] === AMBER)) on++; else off++; }
+    return { on, off };
+  };
+  const amberIn = (f, x0, x1, y0, y1) => { let n = 0; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (f[y * 160 + x] === AMBER) n++; return n; };
+  const cornersOf = (x, y, w, h) => [[x, y], [x + w - 1, y], [x, y + h - 1], [x + w - 1, y + h - 1]];
+  const lines = (frame, y, a, b, x) => { shots.push({ frame, text: a, x: x || 17, y: y + 4, colour: MIST, label: 'the plate at ' + y + ': ' + a }); shots.push({ frame, text: b, x: x || 17, y: y + 10, colour: MIST, label: 'the plate at ' + y + ': ' + b }); };
+  ok(TICKS === 600, 'screen tips: a tip counts 600 ticks (ten seconds): ' + TICKS);
+
+  // raised from state in the order T22, T23, T28, T29, each marked once; each mark writes slots 23 and 63 and nothing else
+  {
+    const s = sbSession(E, cart({ SCREEN_TIP_TICKS: 60 }), 6100, fixture(3, { night: 2, candles: 1 }, { 22: 1 }));
+    toLane(s);
+    const first = Array.from(E.fb());
+    ok(plateAt(first, 122), 'screen tips: the lane\'s plate sits at y 122');
+    lines(first, 122, 'GRANNY GRATE SELLS HELPERS FOR', 'BUTTONS. USE ONE FROM PAUSE.');
+    for (let i = 0; i < 5; i++) { s.wait(70); s.pump(BTN.START); s.wait(2); s.pump(BTN.START); s.wait(2); }
+    ok(codes(s) === '2200,2299,2300,2399,2800,2899,2900,2999', 'screen tips: the lane raises T22, T23, T28 and T29 in turn, each marked once, then nothing: ' + codes(s));
+    ok(s.tips.length === 0, 'screen tips: no T record carries a screen tip: ' + s.tips.length);
+    const marks = s.writes.filter((x) => x.slots.includes(23));
+    ok(marks.length === 4 && s.writes.every((x) => x.slots.join() === '23,63'), 'screen tips: each mark writes slots 23 and 63 and nothing else: ' + JSON.stringify(s.writes.map((x) => x.slots)));
+    ok(E.saves()[23] === BOARD_TIPS_SEEN + tipBitOf(22) + tipBitOf(23) + tipBitOf(28) + tipBitOf(29), 'screen tips: slot 23 holds bits 22, 23, 28 and 29: ' + E.saves()[23]);
+  }
+
+  // 600 counted ticks, the candle count's bracket, and a reload keeps the mark
+  {
+    const s = sbSession(E, cart(), 6101, fixture(3, { night: 1 }));
+    toLane(s);
+    const shown = s.screen[0].tick;
+    const frame = Array.from(E.fb());
+    lines(frame, 122, 'NIGHT FALLS! YOUR FRIENDS MADE', 'WISHES. B ON THE LANE SHOWS THEM.');
+    ok(palette(frame, 5, 10, 129, 135).size > 1, 'screen tips: T23\'s plate carries the candle');
+    const bl = blinks(s, cornersOf(58, 1, 28, 11));
+    ok(bl.on >= 15 && bl.off >= 5, 'screen tips: T23\'s bracket on the candle count blinks 20 ticks on and 10 off: ' + JSON.stringify(bl));
+    s.wait(TICKS - 4 - 30);
+    ok(codes(s) === '2300' && s.q.screenTip === 23, 'screen tips: T23 is still up one tick before its 600th: ' + codes(s) + ' t ' + s.q.screenT);
+    s.wait(8);
+    ok(codes(s) === '2300,2399' && s.screen[1].tick - shown === TICKS - 1 && seenBit(23) === 1 && s.q.screenTip === -1, 'screen tips: T23 is marked on its 600th counted tick: ' + JSON.stringify(s.screen));
+    s.reset(); toLane(s); s.wait(5);
+    ok(codes(s) === '2300,2399' && s.q.screenTip === -1 && seenBit(23) === 1, 'screen tips: after a reset the marked tip does not come back: ' + codes(s));
+  }
+
+  // leaving the screen clears a tip unmarked, and the next entry shows it again
+  {
+    const s = sbSession(E, cart(), 6102, fixture(3, { night: 1 }));
+    toLane(s); s.wait(58);
+    const before = E.saves()[23];
+    s.pump(BTN.DOWN); s.wait(2);
+    ok(s.q.mode === MODE.album && s.q.screenTip === -1 && codes(s) === '2300' && E.saves()[23] === before, 'screen tips: leaving the lane at tick 60 clears T23 unmarked: ' + JSON.stringify({ mode: s.q.mode, tip: s.q.screenTip, codes: codes(s) }));
+    s.pump(BTN.B); s.wait(2);
+    ok(s.q.mode === MODE.lane && s.q.screenTip === 23 && s.q.screenT <= 3 && codes(s) === '2300,2300', 'screen tips: coming back shows T23 again from zero: ' + JSON.stringify({ tip: s.q.screenTip, t: s.q.screenT, codes: codes(s) }));
+  }
+
+  // B marks the tip; on the lane B also opens the Wish List, elsewhere it does nothing else
+  {
+    const s = sbSession(E, cart(), 6103, fixture(3, { night: 1 }));
+    toLane(s); s.wait(5); s.pump(BTN.B); s.wait(2);
+    ok(s.q.mode === MODE.wishes && codes(s) === '2300,2399' && seenBit(23) === 1, 'screen tips: B on the lane marks T23 and opens the Wish List: ' + JSON.stringify({ mode: s.q.mode, codes: codes(s) }));
+    const b = sbSession(E, cart(), 6104, fixture(2, {}));
+    toLane(b); b.wait(LANE_A_GUARD + 2); b.pump(BTN.SELECT); b.wait(3);
+    ok(b.q.mode === MODE.basket && codes(b) === '2200', 'screen tips: the Basket raises T22 on entry: ' + codes(b) + ' mode ' + b.q.mode);
+    const frame = Array.from(E.fb());
+    ok(plateAt(frame, 114), 'screen tips: in the Basket the plate sits at y 114, between the item\'s lines and the control line');
+    shots.push({ frame, text: 'WARM MILK', x: 4, y: 96, colour: GLOW, label: 'the Basket\'s T22 plate leaves the picked name readable' });
+    shots.push({ frame, text: 'D-PAD: PICK  A: BUY  B: BACK', x: 4, y: 134, colour: FROST, label: 'the Basket\'s T22 plate leaves the control line readable' });
+    shots.push({ frame, text: 'WHAT CAN I FIND YOU?', x: 4, y: 108, colour: MIST, label: 'the Basket\'s T22 plate leaves Granny\'s line readable' });
+    lines(frame, 114, 'GRANNY GRATE SELLS HELPERS FOR', 'BUTTONS. USE ONE FROM PAUSE.');
+    const bl = blinks(b, cornersOf(2, 27, 104, 15));
+    ok(bl.on >= 15 && bl.off >= 5, 'screen tips: T22\'s bracket stands on the three helpers in the Basket: ' + JSON.stringify(bl));
+    b.pump(BTN.B); b.wait(2);
+    ok(b.q.mode === MODE.basket && codes(b) === '2200,2299' && seenBit(22) === 1, 'screen tips: B in the Basket marks T22 and stays: ' + JSON.stringify({ mode: b.q.mode, codes: codes(b) }));
+    b.pump(BTN.B); b.wait(2);
+    ok(b.q.mode === MODE.lane, 'screen tips: the next B leaves the Basket: mode ' + b.q.mode);
+  }
+
+  // decorations: T27 comes after T22, on entry when one is owned and at once when one is bought; its bracket stands on the owned item's mark
+  {
+    const owned = 32768 + 8388608;
+    const a = sbSession(E, cart(), 6105, fixture(2, { buttons: 200 }, { 22: owned }));
+    toLane(a); a.wait(LANE_A_GUARD + 2); a.pump(BTN.SELECT); a.wait(3);
+    ok(codes(a) === '2200', 'screen tips: with a decoration owned and T22 unseen the Basket raises T22 first: ' + codes(a));
+    a.pump(BTN.B); a.wait(2); a.pump(BTN.B); a.wait(2); a.pump(BTN.SELECT); a.wait(3);
+    ok(a.q.mode === MODE.basket && codes(a) === '2200,2299,2700', 'screen tips: the next entry raises T27: ' + codes(a));
+    let mostly = 0;
+    for (let i = 0; i < 30; i++) { a.pump(0); mostly += amberIn(E.fb(), 20, 26, 50, 56); }
+    ok(mostly === 0, 'screen tips: no bracket while the pick is on a helper: ' + mostly);
+    a.pump(BTN.DOWN); a.wait(1);
+    const lit = [];
+    for (let i = 0; i < 30; i++) { a.pump(0); lit.push(amberIn(E.fb(), 20, 26, 50, 56)); }
+    ok(Math.max(...lit) >= 6 && Math.min(...lit) === 0, 'screen tips: on the owned WOODPILE the bracket stands on its mark and blinks: ' + Math.max(...lit) + ' ' + Math.min(...lit));
+    a.pump(BTN.B); a.wait(2);
+    ok(a.q.mode === MODE.basket && codes(a) === '2200,2299,2700,2799' && seenBit(27) === 1, 'screen tips: B marks T27 and stays: ' + codes(a));
+    let after = 0;
+    for (let i = 0; i < 30; i++) { a.pump(0); after += amberIn(E.fb(), 20, 26, 50, 56); }
+    ok(after === 0, 'screen tips: the bracket is gone with the tip: ' + after);
+
+    const b = sbSession(E, cart(), 6106, fixture(2, { buttons: 200 }, { 23: BOARD_TIPS_SEEN + tipBitOf(22) }));
+    toLane(b); b.wait(LANE_A_GUARD + 2); b.pump(BTN.SELECT); b.wait(3);
+    ok(codes(b) === '', 'screen tips: with T22 seen and nothing owned the Basket raises nothing: ' + codes(b));
+    b.pump(BTN.DOWN); b.wait(LANE_A_GUARD); b.pump(BTN.A); b.wait(3);
+    ok(codes(b) === '2700' && E.saves()[22] >> 15 === 1 + 256, 'screen tips: buying a decoration raises T27: ' + codes(b) + ' slot 22 ' + E.saves()[22]);
+    const win = [];
+    for (let i = 0; i < 30; i++) { b.pump(0); win.push(amberIn(E.fb(), 20, 26, 50, 56)); }
+    ok(Math.max(...win) >= 6 && Math.min(...win) === 0, 'screen tips: the bought decoration\'s mark carries the bracket: ' + Math.max(...win) + ' ' + Math.min(...win));
+    const frame = Array.from(E.fb());
+    lines(frame, 114, 'LANE THINGS YOU BUY STAND THERE. A', 'ON ONE YOU OWN SHOWS OR HIDES IT.');
+  }
+
+  // a Parcel that holds a helper: T22 at the next lane entry, before any visit to the Basket
+  {
+    const table100 = SOURCE.replace(/^const WRAP_BOOSTER: i64\[5\] = \[[^\]]*\];/m, 'const WRAP_BOOSTER: i64[5] = [0, 100, 100, 100, 100];');
+    const w = sbFixture(2, { tips: BOARD_TIPS_SEEN }); w[19] = 1 + 100 * 8; w[63] = mainSum(w);
+    const s = sbSession(E, withQ(patched(table100, { BOT_TRACE: 1, TIPS: 1 })), 6107, w);
+    s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.UP); s.wait(30);
+    for (let t = 0; t < 3; t++) { s.pump(BTN.A); s.wait(2); }
+    s.wait(110);
+    ok(codes(s) === '' && s.q.mode === MODE.mantel && (E.saves()[22] & 32767) > 0, 'screen tips: the opened Parcel holds a helper and no tip has shown: ' + codes(s) + ' slot 22 ' + E.saves()[22]);
+    s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === MODE.lane && codes(s) === '2200', 'screen tips: T22 shows at the lane entry after the opening: ' + codes(s) + ' mode ' + s.q.mode);
+  }
+
+  // a list finished on a board: T28 at the lane entry after the results
+  {
+    const rows3 = '    wish_id[0] = 3; wish_id[1] = 14; wish_id[2] = 22;\n    wish_n[0] = 5; wish_n[1] = 15; wish_n[2] = 6;\n';
+    const put = '    bd[0] = piece(1, 0, 2);\n' + rows3 + '    ev(2, 0);\n    g_end = 1;\n    g_moves = 3;\n    begin_results();\n';
+    const s = sbSession(E, cart({}, put), 6108, fixture(3, { night: 1 }, { 23: BOARD_TIPS_SEEN + tipBitOf(23) }));
+    s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.A); s.wait(CARD_A_GUARD + 4); s.pump(BTN.A);
+    for (let i = 0; i < 900 && !s.notes.includes('P'); i++) s.pump(0);
+    s.pump(0);
+    ok(s.y.candles === 1 && s.q.mode === MODE.results && codes(s) === '', 'screen tips: the list is done at the results, a candle lit, and no tip shows yet: ' + JSON.stringify({ c: s.y.candles, mode: s.q.mode, codes: codes(s) }));
+    for (let i = 0; i < 60 && s.q.mode === MODE.results; i++) { s.wait(90); s.pump(BTN.A); s.wait(2); }
+    ok(s.q.mode === MODE.lane && codes(s) === '2800', 'screen tips: T28 shows at the next lane entry: ' + codes(s) + ' mode ' + s.q.mode);
+    lines(Array.from(E.fb()), 122, 'ALL THREE WISHES: A CANDLE! SEVEN', 'CANDLES BRING A STAR PARCEL.');
+  }
+
+  // the waiting board's card: T30, hidden while START asks its question
+  {
+    const k = sbSession(E, withQ(patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 2 })), 61, null);
+    k.toBoard();
+    let blk = k.settle();
+    const bot = sbBot(2, 5);
+    HOUSE_KINDS = kindsOf(2);
+    k.move(blk, ...bot.decide(blk)); blk = k.settle();
+    const kept = E.saves();
+    ok(kept[26] === SB_MAGIC, 'screen tips: a board is kept for the card test');
+    const s = sbSession(E, cart({ START_HOUSE: 2 }), 6109, kept.slice());
+    s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === MODE.card && codes(s) === '3000', 'screen tips: the waiting board\'s card raises T30: ' + codes(s) + ' mode ' + s.q.mode);
+    const frame = Array.from(E.fb());
+    ok(plateAt(frame, 54), 'screen tips: the card\'s plate sits at y 54');
+    lines(frame, 54, 'YOUR BOARD WAITED FOR YOU. A', 'CARRIES ON; START IS A NEW BOARD.');
+    const bl = blinks(s, cornersOf(7, 132, 44, 9));
+    ok(bl.on >= 15 && bl.off >= 5, 'screen tips: T30\'s bracket stands on A: CARRY ON: ' + JSON.stringify(bl));
+    s.pump(BTN.START); s.wait(2);
+    ok(s.q.ask === 1 && !plateAt(Array.from(E.fb()), 54), 'screen tips: the question hides the plate: ask ' + s.q.ask);
+    const t0 = s.q.screenT;
+    s.wait(20);
+    ok(s.q.screenT === t0, 'screen tips: the tip does not count while the question shows: ' + t0 + ' ' + s.q.screenT);
+    s.pump(BTN.B); s.wait(2);
+    ok(s.q.ask === 0 && codes(s) === '3000' && s.q.mode === MODE.card, 'screen tips: B answers the question and marks nothing: ' + codes(s));
+    s.pump(BTN.B); s.wait(2);
+    ok(s.q.mode === MODE.card && codes(s) === '3000,3099' && seenBit(30) === 1, 'screen tips: B on the card marks T30 and stays: ' + JSON.stringify({ mode: s.q.mode, codes: codes(s) }));
+    s.pump(BTN.B); s.wait(2);
+    ok(s.q.mode === MODE.lane, 'screen tips: the next B leaves the card');
+  }
+
+  // on the board: T24 and T26 at arming, T25 at use; B marks the tip and the pick stays armed; a wave 2 caption or a pause stops the count
+  {
+    const FASTBOARD = { SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
+    const seenAll = { 23: BOARD_TIPS_SEEN + tipBitOf(22) + tipBitOf(23) };
+    const start = (lit, put, seed, slots) => {
+      const s = sbSession(E, cart(FASTBOARD, put), seed, fixture(lit, { night: 1 }, Object.assign({}, seenAll, slots || {})));
+      s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.A); s.wait(CARD_A_GUARD + 4); s.pump(BTN.A);
+      for (let i = 0; i < 900 && !s.notes.includes('P'); i++) s.pump(0);
+      ok(s.notes.includes('P') && s.q.mode === MODE.board, 'screen tips: the probe ran on a board: mode ' + s.q.mode);
+      s.pump(0);
+      return s;
+    };
+    const s = start(2, '    use_helper(0);\n', 6110);
+    ok(codes(s) === '2400' && s.q.armed === 0 && s.q.screenTip === 24, 'screen tips: arming WARM MILK raises T24: ' + codes(s) + ' armed ' + s.q.armed);
+    const frame = Array.from(E.fb());
+    ok(plateAt(frame, 122), 'screen tips: the board\'s plate sits at y 122');
+    lines(frame, 122, 'PICK A FRIEND WITH A. WARM MILK', 'GROWS IT ONE SIZE, NO TRICK.');
+    const cell = s.q.cursor, cx = 4 + (cell % N) * 12, cy = 24 + Math.floor(cell / N) * 12;
+    const bl = blinks(s, cornersOf(cx, cy, 12, 12));
+    ok(bl.on >= 15 && bl.off >= 5, 'screen tips: T24\'s bracket stands on the cursor cell: ' + JSON.stringify(bl));
+    s.pump(BTN.B); s.wait(2);
+    ok(codes(s) === '2400,2499' && s.q.armed === 0 && seenBit(24) === 0, 'screen tips: B marks T24 and WARM MILK stays armed: ' + JSON.stringify({ codes: codes(s), armed: s.q.armed }));
+    s.pump(BTN.B); s.wait(2);
+    ok(s.q.armed === -1, 'screen tips: the next B puts WARM MILK down: armed ' + s.q.armed);
+    // a board's mark is written by the settle after the next move, not before
+    s.wait(30);
+    ok(seenBit(24) === 0, 'screen tips: a mark made on the board is not written at once');
+    const blk = s.blocks[s.blocks.length - 1];
+    HOUSE_KINDS = kindsOf(2);
+    s.taken = s.blocks.length;
+    s.move(blk, ...sbBot(2, 9).decide(blk));
+    ok(!!s.settle() && seenBit(24) === 1, 'screen tips: the settle after a move writes it');
+
+    const h = start(2, '    use_helper(2);\n', 6111);
+    ok(codes(h) === '2600', 'screen tips: arming HEARTH BREATH raises T26: ' + codes(h));
+    lines(Array.from(E.fb()), 122, 'PICK A TREAT WITH A. FOR 3 MOVES,', 'NO NEW ONES OF ITS KIND BUBBLE UP.');
+    h.pump(BTN.B); h.wait(2);
+    ok(codes(h) === '2600,2699' && h.q.armed === 2, 'screen tips: B marks T26 and HEARTH BREATH stays armed: ' + codes(h));
+
+    const k = start(4, '    use_helper(1);\n    g_wish_call_t = 60;\n    trace("K");\n    tracen(ev_cell[19] % 64);\n', 6112, { 22: 32 });
+    const at = k.notes.indexOf('K');
+    const warmed = at >= 0 ? +k.notes[at + 1] : -1;
+    ok(codes(k) === '2500' && warmed >= 0 && k.q.h1 === 0, 'screen tips: using KETTLE raises T25: ' + codes(k) + ' cell ' + warmed + ' helpers ' + k.q.h1);
+    lines(Array.from(E.fb()), 122, 'KETTLE! EVERY SLEEPY ONE IS ROSY.', 'ONE MORE MATCH BESIDE ONE WAKES IT.');
+    const wx = 4 + (warmed % N) * 12, wy = 24 + Math.floor(warmed / N) * 12;
+    const kb = blinks(k, cornersOf(wx, wy, 12, 12));
+    ok(kb.on >= 15 && kb.off >= 5, 'screen tips: T25\'s bracket stands on the first warmed cell: ' + JSON.stringify(kb));
+    ok(k.y.callT === 60, 'screen tips: a WISH DONE! call waits while the plate covers the strip: ' + k.y.callT);
+    k.pump(BTN.B); k.wait(5);
+    ok(codes(k) === '2500,2599' && k.y.callT < 60, 'screen tips: B marks T25 and the call goes on: ' + codes(k) + ' ' + k.y.callT);
+
+    // a wave 2 caption hides the plate and the count waits; so does a pause
+    const c = start(2, '    g_cap = 4;\n    g_cap_t = 150;\n    use_helper(0);\n', 6113);
+    c.wait(100);
+    ok(codes(c) === '2400' && c.q.screenT === 0, 'screen tips: while a caption covers the strip the tip does not count: ' + c.q.screenT);
+    c.wait(80);
+    ok(c.q.screenT > 20 && c.q.screenT < 80, 'screen tips: once the caption goes the count starts: ' + c.q.screenT);
+    c.pump(BTN.START);
+    for (let i = 0; i < 400 && !c.q.paused; i++) c.pump(0);
+    const frozen = c.q.screenT;
+    c.wait(60);
+    ok(c.q.paused === 1 && c.q.screenT === frozen, 'screen tips: a paused game does not count: ' + frozen + ' ' + c.q.screenT);
+    c.pump(BTN.START); c.wait(40);
+    ok(c.q.paused === 0 && c.q.screenT > frozen, 'screen tips: the count goes on after the pause: ' + c.q.screenT);
+  }
+
+  // TIPS 0 shows none
+  {
+    const s = sbSession(E, nightCart('', '', {}), 6114, fixture(3, { night: 2, candles: 1 }, { 22: 1, 23: 2097152 }));
+    toLane(s); s.wait(40);
+    ok(codes(s) === '' && s.q.screenTip === -1 && !plateAt(Array.from(E.fb()), 122), 'screen tips: with TIPS 0 none shows: ' + codes(s));
+  }
+
+  // the TIPS book: one page for each screen tip seen, after the board tips
+  {
+    const w = glintSave(4); w[23] = BOARD_TIPS_SEEN + tipBitOf(22) + tipBitOf(30); w[63] = mainSum(w);
+    const book = bookOpen(E, w, 6115, [15, 16]);
+    ok(book.open === 1 && book.pages === 15 + 2 + 1 && book.last === 17 && book.closed === 0, 'screen tips: the TIPS book has T0..T14, the two screen tips seen and the combos, 18 pages: ' + JSON.stringify({ open: book.open, pages: book.pages, last: book.last }));
+    lines(book.frames[15] || [], 26, 'GRANNY GRATE SELLS HELPERS FOR', 'BUTTONS. USE ONE FROM PAUSE.', 8);
+    lines(book.frames[16] || [], 26, 'YOUR BOARD WAITED FOR YOU. A', 'CARRIES ON; START IS A NEW BOARD.', 8);
+    const w0 = glintSave(4); w0[23] = BOARD_TIPS_SEEN; w0[63] = mainSum(w0);
+    const none = bookOpen(E, w0, 6116);
+    ok(none.pages === 15 + 1, 'screen tips: with no screen tip seen the book has 16 pages: ' + none.pages);
+  }
+
+  for (const sh of shots) {
+    if (!sh.frame.length) { ok(false, 'screen tips: ' + sh.label + ': no frame'); continue; }
+    const r = overlay(E, sh.frame, sh.text, sh.x, sh.y, sh.colour);
+    ok(r.lit > 0 && r.bad === 0, 'screen tips: ' + sh.label + ': ' + r.bad + ' of ' + r.lit + ' pixels differ');
+  }
+  note('screen tips: T22..T30 raised from state, 600 counted ticks, B, brackets, the plates, the book and a reload');
 }
 
 async function probes(E) {
@@ -3513,7 +3798,7 @@ async function helpers(E) {
 
   // the cart ships with tips on: with every tip seen, spending two helpers and playing a move raises no tip, no sighting and no trap
   {
-    const w = sbFixture(2, { tips: 4194303 });
+    const w = sbFixture(2, { tips: 2147483647 });
     w[22] = slot22([1, 0, 1]); w[63] = mainSum(w);
     const s = sbSession(E, helperCart('', '', { TIPS: 1 }), 4600, w);
     s.toBoard();
