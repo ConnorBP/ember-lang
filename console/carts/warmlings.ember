@@ -69,6 +69,7 @@ const HP_TRICK: i64 = 10;
 const HP_GROW: i64 = 1;
 const HP_HUG: i64 = 1;
 const HP_STAR: i64 = 20;
+const HP_WISH: i64 = 15;
 const WARM_AT: i64[4] = [12, 24, 40, 60];
 // by wrap (none, paper, string, ribbon, and the fourth wrap the way the ribbon goes): the chance of a new keepsake, the Buttons found, and the spread added to them
 const WRAP_CHANCE: i64[5] = [0, 30, 60, 100, 100];
@@ -77,6 +78,11 @@ const WRAP_SPREAD: i64[5] = [1, 11, 21, 21, 21];
 // the window colour of a house by Glints: CINDER, AMBER, GLOW, SPARK
 const PRICE: i64[11] = [40, 40, 50, 160, 200, 240, 300, 360, 440, 520, 600];
 const BOOST_MAX: i64 = 9;
+const NIGHT_HOUSES: i64 = 3;
+const WISH_OPEN_HOUSE: i64 = 2;
+const WISHES: i64 = 22;
+const WISH_BUTTONS: i64 = 10;
+const STAR_CANDLES: i64 = 7;
 const BREATH_MOVES: i64 = 3;
 const WRAP_BOOSTER: i64[5] = [0, 10, 20, 40, 100];
 const WINDOW_COLOR: i64[4] = [8, 12, 13, 14];
@@ -149,6 +155,7 @@ const M_MANTEL: i64 = 5;
 const M_ALBUM: i64 = 6;
 const M_BEFRIEND: i64 = 7;
 const M_BASKET: i64 = 8;
+const M_WISHES: i64 = 9;
 const HOUSES: i64 = 50;
 const PITY: i64 = 3;
 const BEAT_TICKS: i64 = 70;
@@ -170,6 +177,7 @@ const S_ICON_GLINT: i64 = 47;
 const S_WICK: i64 = 52;
 const S_GRANNY_PLUMP: i64 = 25;
 const S_HELPER: i64 = 57;
+const S_CANDLE: i64 = 48;
 
 // pairs of specials, indexed low * 4 + high: BELLOWS 1, POTBELLY 2, SKY LANTERN 3
 const COMBO_ID: i64[16] = [0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 2, 4, 0, 0, 0, 5];
@@ -189,6 +197,13 @@ const LV_FROST2: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 const LV_HOLES: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 822083603, 0, 0, 0, 208896, 1930428425, 0, 0, 0, 0, 51, 0, 0, 0, 822083720, 17, 0, 0, 0, 0, 3355443200, 0, 0, 3355443200, 0, 285212672, 0, 285212672, 3355443200, 0, 0, 285212672, 0, 3355443200, 51, 822083603, 285212672, 3640655872];
 const LV_SLEEP: i64[50] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098, 36, 0, 0, 0, 0, 892608027, 0, 3486732, 0, 0, 36, 0, 0, 0, 0, 757866011, 0, 0, 2960388, 0, 36, 0, 0, 0, 0, 791289626, 0, 0, 0, 2959138, 36, 0, 791289626, 0, 0, 0, 189635108889, 0, 0, 2959138, 791289626];
 const LV_CLUMPS: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1377540, 3595, 0, 77561726722, 1539, 15440525198338, 0, 3385422155875074, 1539, 117769218, 0, 117769218, 0, 15440525263618, 0, 0, 55935566851, 0, 3666897132585730, 787971];
+// the 22 wishes: speaker, what counts, the goal, and the house index that opens it; and by house the wishes that fit its night and that it helps
+const WISH_FRIEND: i64[22] = [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5];
+const WISH_CODE: i64[22] = [50, 31, 21, 41, 4, 5, 32, 10, 42, 7, 33, 43, 52, 2, 34, 44, 15, 12, 35, 45, 11, 3];
+const WISH_GOAL: i64[22] = [1, 2, 6, 30, 4, 2, 2, 12, 30, 3, 2, 30, 2, 15, 2, 30, 8, 6, 2, 30, 6, 6];
+const WISH_HOUSE: i64[22] = [0, 0, 0, 0, 5, 6, 0, 2, 0, 5, 0, 0, 0, 0, 0, 0, 10, 4, 0, 0, 4, 0];
+const WISH_FITS: i64[50] = [2669375, 2669375, 2669375, 2669375, 3849023, 2669503, 3849023, 2669503, 3849023, 2669375, 2734975, 2669439, 2669439, 2669439, 3914623, 2669567, 2734975, 2669439, 2735103, 2734975, 2670462, 2735998, 2670462, 2670462, 2735998, 2670590, 2670462, 2735998, 2670526, 2734910, 2685752, 2685752, 2686776, 2685880, 2686840, 2685880, 2685752, 2751422, 2685752, 2669374, 2931512, 2931512, 2997048, 2931512, 2931512, 2998072, 2948024, 2997048, 4127550, 2947902];
+const WISH_HELPS: i64[50] = [2669375, 2669375, 2669503, 2669375, 3849023, 2669503, 3849023, 2669503, 3849023, 2669375, 2734975, 2735103, 2669439, 2669439, 3914623, 2669567, 3914623, 2669439, 2735103, 2734975, 2670462, 2735998, 2670590, 2670462, 3915646, 2670590, 2670462, 3915646, 2670590, 2735934, 2685886, 2685944, 2686776, 2751422, 3866616, 2685944, 2686776, 2751422, 3865592, 2685886, 2931518, 4111352, 2998072, 2948024, 2931582, 4177720, 2948024, 2998136, 4127678, 4127678];
 
 const COALBY_TIP: i64 = 8;
 
@@ -345,6 +360,16 @@ global g_best_chain_ever: i64 = 0;
 global helpers: i64[3] = [0, 0, 0];
 global g_decor_own: i64 = 0;
 global g_decor_show: i64 = 0;
+global wish_id: i64[3] = [0, 0, 0];
+global wish_n: i64[3] = [0, 0, 0];
+global g_night: i64 = 0;
+global g_since_night: i64 = 0;
+global g_candles: i64 = 0;
+global g_waiting: i64 = 0;
+global g_carried: i64 = 0;
+global g_streak: i64 = 0;
+global g_wish_friend: i64 = 1;
+global g_wish_call_t: i64 = 0;
 global g_flags: i64 = 0;
 global tips_seen: i64 = 0;
 const TIPS_MIGRATED: i64 = 2097152;
@@ -920,6 +945,15 @@ cdbbbc..
 ..33..33..
 """, S_GRANNY_PLUMP);
     sprite(r"""
+..d..
+..d..
+.ccc.
+.ccc.
+.ccc.
+.ccc.
+.ccc.
+""", S_CANDLE);
+    sprite(r"""
 ..7.7...
 ...7.7..
 ........
@@ -1417,6 +1451,7 @@ fn resolve_pop() {
             if (frost_at(c) > 0) { thaw(c); }
             else if (size_of(c) == 0 && !fixed(c)) {
                 if (kind_of(c) == g_gather_kind) { g_gathered += 1; ev(17, c); }
+                wish_count(40 + kind_of(c));
                 spark_burst(c, kind_color(kind_of(c)));
                 bd[c] = 0;
                 popped += 1;
@@ -1616,6 +1651,7 @@ fn start_house(h: i64) {
     g_armed_helper = -1;
     g_call = 0;
     g_chatter_t = 0;
+    g_wish_call_t = 0;
     g_shake = 0;
     for (let mut i: i64 = 0; i < 24; i += 1) { fx_t[i] = 0; }
     g_tip = -1;
@@ -1666,6 +1702,7 @@ fn set_phase(p: i64) {
 fn start_pop() {
     resolve_marks();
     if (run_n > 0) { ev(1, run_c[0] as i64); }
+    if (g_chain == 5) { wish_count(50); }
     set_phase(P_POP);
     if (g_chain >= 2 && !(g_call > 0 && g_call_n >= COMBO_CALL)) { g_call = 50; g_call_n = g_chain; }
     if (g_chain >= 3) { g_btn_house += 1; fly_button(run_n > 0 ? (run_c[0] as i64) : 27); }
@@ -1884,6 +1921,7 @@ fn update_board() {
     g_t += 1;
     if (g_call > 0) { g_call -= 1; }
     if (g_chatter_t > 0) { g_chatter_t -= 1; }
+    if (g_wish_call_t > 0 && g_cap < 0 && g_armed_helper < 0) { g_wish_call_t -= 1; }
     if (g_cap_t > 0 && g_phase == P_IDLE) { g_cap_t -= 1; if (g_cap_t == 0) { g_cap = -1; } }
     read_buttons();
     if (g_phase == P_IDLE) { tick_idle(); }
@@ -1900,6 +1938,8 @@ fn update_board() {
 fn ev(code: i64, c: i64) {
     g_ev = g_ev | (1 << code);
     ev_cell[code] = c + 64 * kind_of(c);
+    wish_count(code);
+    if (code == 2 || code == 3) { wish_count(code * 10 + kind_of(c)); }
 }
 
 // the cell a look should box: a new special or a fed friend has risen from where the event was recorded
@@ -2522,6 +2562,13 @@ fn draw_hud() {
 
 fn draw_chatter() {
     if (g_armed_helper >= 0 && g_cap < 0) { at(4, 133, AMBER); item_name(g_armed_helper); text(": A PICKS, B STOPS"); return; }
+    if (g_wish_call_t > 0 && g_cap < 0) {
+        at(4, 133, g_wish_friend == 1 ? AMBER : MIST);
+        friend_name(g_wish_friend);
+        color(GLOW);
+        text(": WISH DONE!");
+        return;
+    }
     if (g_chatter_t <= 0 || g_cap >= 0) { return; }
     at(4, 133, g_chatter == 1 ? AMBER : MIST);
     friend_name(g_chatter);
@@ -2686,9 +2733,108 @@ fn open_front() {
     mantel_wrap[1] = mantel_wrap[2]; mantel_warmth[1] = mantel_warmth[2];
     mantel_wrap[2] = 0; mantel_warmth[2] = 0;
     if (mantel_wrap[0] != 0) { mantel_warmth[0] = spare; }
+    deliver_waiting();
+    wish_count(53);
     g_serial = (g_serial + 1) & 1048575;
     if (g_o_state == KS_SHINY) { play_seq(J_SHINY); } else { play_seq(J_PARCEL); }
     save_all();
+}
+
+// ------------------------------------------------------------ nights and wishes
+fn wish_text(w: i64) {
+    let code: i64 = WISH_CODE[w];
+    if (code > 40 && code < 47) { text("POP "); num(WISH_GOAL[w]); text(" "); treat_name(code - 40); text("S"); return; }
+    if (code > 30 && code < 36) { trick_name(code - 30); text(" TWICE"); return; }
+    switch (w) {
+        case 0: text("A ROARING CHAIN"); return;
+        case 2: text("FEED ME 6 TIMES"); return;
+        case 4: text("MAKE 4 BELLOWS"); return;
+        case 5: text("MAKE 2 POTBELLIES"); return;
+        case 7: text("SCRUB 12 SOOT"); return;
+        case 9: text("FIRE 3 BELLOWS"); return;
+        case 12: text("LIGHT 2 WITH 4 MOVES LEFT"); return;
+        case 13: text("FEED FRIENDS 15 TIMES"); return;
+        case 16: text("THAW 8 FROST"); return;
+        case 17: text("WAKE 6 KINDLINGS"); return;
+        case 20: text("WARM 6 KINDLINGS"); return;
+        default: text("6 FRIEND TRICKS"); return;
+    }
+}
+
+fn wish_open(w: i64) -> bool { return (g_friends & friend_bit(WISH_FRIEND[w])) != 0 && glints[WISH_HOUSE[w]] > 0; }
+
+fn wish_done(i: i64) -> bool { return wish_id[i] == 0 || wish_n[i] >= WISH_GOAL[wish_id[i] - 1]; }
+
+fn night_roll(k: i64) -> i64 {
+    let mut x: i64 = ((g_night + g_salt * 4096) * 2654435761 + k * 40503 + 977) & 2147483647;
+    x = ((x ^ (x >> 13)) * 1274126177) & 2147483647;
+    return (x ^ (x >> 16)) >> 4;
+}
+
+// an unfinished wish stays one more night; each empty row then takes the open wish with the lowest key:
+// +4 if the next houses cannot do it, +2 if it was on last night's list, +1 if its speaker is already on the list
+fn roll_wishes() {
+    let mut last: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (wish_id[i] > 0) { last |= 1 << (wish_id[i] - 1); }
+        if (wish_done(i) || ((g_carried >> i) & 1) != 0) { wish_id[i] = 0; wish_n[i] = 0; g_carried &= 7 - (1 << i); }
+        else { g_carried |= 1 << i; }
+    }
+    let h: i64 = first_unlit();
+    let fit: i64 = glints[h] > 0 ? -1 : WISH_FITS[h];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (wish_id[i] > 0) { continue; }
+        let mut taken: i64 = 0;
+        let mut voices: i64 = 0;
+        for (let mut j: i64 = 0; j < 3; j += 1) {
+            if (wish_id[j] > 0) { taken |= 1 << (wish_id[j] - 1); voices |= friend_bit(WISH_FRIEND[wish_id[j] - 1]); }
+        }
+        let mut best: i64 = -1;
+        let mut best_key: i64 = 0;
+        for (let mut w: i64 = 0; w < WISHES; w += 1) {
+            if (!wish_open(w) || ((taken >> w) & 1) != 0) { continue; }
+            let tier: i64 = (((fit >> w) & 1) == 0 ? 4 : 0) + (((last >> w) & 1) != 0 ? 2 : 0) + ((voices & friend_bit(WISH_FRIEND[w])) != 0 ? 1 : 0);
+            let key: i64 = tier * 2147483648 + night_roll(i * 32 + w);
+            if (best < 0 || key < best_key) { best = w; best_key = key; }
+        }
+        wish_id[i] = best + 1;
+    }
+}
+
+fn night_due() -> bool { return g_night == 0 ? glints[WISH_OPEN_HOUSE] > 0 : g_since_night >= NIGHT_HOUSES; }
+
+fn begin_night() {
+    g_night = min_i64(g_night + 1, 4095);
+    g_since_night = 0;
+    roll_wishes();
+    save_all();
+}
+
+fn deliver_waiting() {
+    if ((g_waiting & 1) != 0 && mantel_add(3)) { g_waiting &= 2; }
+}
+
+fn list_done() {
+    g_candles = min_i64(g_candles + 1, STAR_CANDLES);
+    trace_wish(100 + g_candles);
+    if ((g_waiting & 1) != 0) { warm_front(WARM_MANTEL_FULL); } else { g_waiting |= 1; }
+    deliver_waiting();
+}
+
+fn wish_count(code: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let w: i64 = wish_id[i] - 1;
+        if (w < 0 || WISH_CODE[w] != code || wish_done(i)) { continue; }
+        wish_n[i] += 1;
+        if (!wish_done(i)) { continue; }
+        give_hp(WISH_FRIEND[w], HP_WISH);
+        g_buttons = min_i64(g_buttons + WISH_BUTTONS, 999999);
+        g_wish_friend = WISH_FRIEND[w];
+        g_wish_call_t = 90;
+        trace_wish(w);
+        play_seq(J_HEART);
+        if (wish_done(0) && wish_done(1) && wish_done(2)) { list_done(); }
+    }
 }
 
 // ------------------------------------------------------------ the end of a house
@@ -2733,6 +2879,8 @@ fn begin_results() {
         if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
         if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; warm_front(WARM_MANTEL_FULL); }
         warm_front(WARM_PER_HOUSE);
+        g_since_night = min_i64(g_since_night + 1, 7);
+        if (g_moves >= 4) { wish_count(52); }
         g_r_friend = street_friend(g_house);
         if (sleepover(g_house) && g_befriended && (g_friends & friend_bit(g_r_friend)) == 0) {
             g_r_befriend = true;
@@ -2852,6 +3000,11 @@ fn update_album() {
     if (btnp(RIGHT) && g_album_page < keep_friends() - 1) { g_album_page += 1; }
 }
 
+fn update_wishes() {
+    g_screen_t += 1;
+    if (btnp(BTN_B) || (btnp(BTN_A) && g_screen_t > LANE_A_GUARD)) { enter_lane(); }
+}
+
 // ------------------------------------------------------------ the title, the lane, the goal card
 fn new_game() {
     for (let mut h: i64 = 0; h < HOUSES; h += 1) { glints[h] = h < START_HOUSE ? 1 : 0; }
@@ -2861,7 +3014,13 @@ fn new_game() {
     g_friends = 1;
     g_buttons = 0;
     g_pity = 0;
-    for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = 0; }
+    for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = 0; wish_id[i] = 0; wish_n[i] = 0; }
+    g_night = 0;
+    g_since_night = 0;
+    g_candles = 0;
+    g_waiting = 0;
+    g_carried = 0;
+    g_streak = 0;
     g_decor_own = 0;
     g_decor_show = 0;
     g_serial = 0;
@@ -2882,6 +3041,7 @@ fn enter_lane() {
     g_screen_t = 0;
     g_wick_x = 8 + g_sel_house * 32 + 9;
     music_scene();
+    if (night_due()) { begin_night(); }
 }
 
 fn update_title() {
@@ -2915,6 +3075,7 @@ fn update_lane() {
     if (btnp(UP)) { enter_mantel(false); }
     if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; }
     if (btnp(SELECT)) { enter_basket(); }
+    if (btnp(BTN_B) && g_night > 0) { g_mode = M_WISHES; g_screen_t = 0; }
     if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
 }
 
@@ -3168,7 +3329,8 @@ fn save_word(i: i64) -> i64 {
     if (i >= 7 && i <= 12) { return hp[i - 7] + stars[i - 7] * 4096 + life_tricks[i - 7] * 1048576; }
     if (i >= 13 && i <= 18) { return own[i - 13] + shiny[i - 13] * 64 + dups[i - 13] * 4096; }
     if (i == 19) { return (mantel_wrap[0] + mantel_warmth[0] * 8) + (mantel_wrap[1] + mantel_warmth[1] * 8) * 1024 + (mantel_wrap[2] + mantel_warmth[2] * 8) * 1048576; }
-    if (i == 21) { return g_pity * 262144; }
+    if (i == 20) { return (wish_id[0] + wish_n[0] * 32) + (wish_id[1] + wish_n[1] * 32) * 1024 + (wish_id[2] + wish_n[2] * 32) * 1048576; }
+    if (i == 21) { return g_night + g_since_night * 4096 + g_candles * 32768 + g_pity * 262144 + g_streak * 2097152 + g_waiting * 33554432 + g_carried * 134217728; }
     if (i == 22) { return helpers[0] + helpers[1] * 32 + helpers[2] * 1024 + g_decor_own * 32768 + g_decor_show * 8388608; }
     if (i == 23) { return tips_seen; }
     if (i == 24) { return g_life_matches + last_glints() * 2097152; }
@@ -3318,7 +3480,18 @@ fn load_all() -> bool {
         mantel_wrap[i] = (m & 7) <= 3 ? (m & 7) : 0;
         mantel_warmth[i] = (m >> 3) & 127;
     }
-    g_pity = (sv[21] >> 18) & 7;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let id: i64 = (sv[20] >> (10 * i)) & 31;
+        wish_id[i] = id <= WISHES ? id : 0;
+        wish_n[i] = (sv[20] >> (10 * i + 5)) & 31;
+    }
+    g_night = sv[21] & 4095;
+    g_since_night = (sv[21] >> 12) & 7;
+    g_candles = (sv[21] >> 15) & 7;
+    g_pity = min_i64((sv[21] >> 18) & 7, PITY);
+    g_streak = (sv[21] >> 21) & 15;
+    g_waiting = (sv[21] >> 25) & 3;
+    g_carried = (sv[21] >> 27) & 7;
     for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = min_i64((sv[22] >> (5 * i)) & 31, BOOST_MAX); }
     g_decor_own = (sv[22] >> 15) & 255;
     g_decor_show = (sv[22] >> 23) & g_decor_own;
@@ -3659,6 +3832,49 @@ fn draw_album() {
 }
 
 // ------------------------------------------------------------ drawing: the title, the lane, the goal card
+// the house a wish points to: the next unlit house if it helps, else the lowest lit house that does; -1 for none
+fn wish_house(w: i64) -> i64 {
+    let h: i64 = first_unlit();
+    if (((WISH_HELPS[h] >> w) & 1) != 0) { return h; }
+    for (let mut k: i64 = 0; k < HOUSES; k += 1) { if (glints[k] > 0 && ((WISH_HELPS[k] >> w) & 1) != 0) { return k; } }
+    return -1;
+}
+
+fn draw_candles(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < STAR_CANDLES; i += 1) {
+        if (i >= g_candles) { color(SLATE); rect(x + i * 6 + 1, y + 2, 3, 5); continue; }
+        spr(S_CANDLE, x + i * 6, y, 0);
+        if ((frame() / 8) % 3 == 0) { pset(x + i * 6 + 2, y - 1, SPARK); }
+    }
+}
+
+fn draw_wish_row(i: i64, y: i64) {
+    let w: i64 = wish_id[i] - 1;
+    if (w < 0) { return; }
+    let done: bool = wish_done(i);
+    let goal: i64 = WISH_GOAL[w];
+    draw_portrait(WISH_FRIEND[w], 6, y);
+    at(30, y + 2, FROST); friend_name(WISH_FRIEND[w]); text(":");
+    if (!done && wish_house(w) >= 0) { at(98, y + 2, STEEL); text("TRY NO. "); num(wish_house(w) + 1); }
+    at(30, y + 10, done ? GLOW : MIST); wish_text(w);
+    color(SLATE); rect(30, y + 18, 90, 3);
+    color(done ? GLOW : FLAME); rect(30, y + 18, min_i64(wish_n[i], goal) * 90 / goal, 3);
+    at(124, y + 16, done ? GLOW : MIST);
+    if (done) { text("DONE"); } else { num(wish_n[i]); text("/"); num(goal); spr(S_ICON_BUTTON, 144, y + 8, 0); at(152, y + 8, AMBER); num(WISH_BUTTONS); }
+}
+
+fn draw_wishes() {
+    cls(NIGHT);
+    center_text("WISH LIST", 4, AMBER, EMBER);
+    at(118, 4, STEEL); text("NIGHT "); num(g_night);
+    for (let mut i: i64 = 0; i < 3; i += 1) { draw_wish_row(i, 16 + i * 26); }
+    at(6, 96, MIST); text("ALL 3: A CANDLE AND A RIBBON PARCEL");
+    draw_candles(6, 106);
+    at(52, 108, MIST); text("7 CANDLES: A STAR PARCEL");
+    if (g_waiting != 0) { at(6, 120, FLAME); text("A PARCEL WAITS FOR A MANTEL SPOT"); }
+    at(6, 134, FROST); text("B: BACK");
+}
+
 fn street_name(h: i64) {
     if (h < 10) { text("COAL CELLAR ROW"); } else if (h < 20) { text("KINDLING WOOD"); } else if (h < 30) { text("CHIMNEY TOPS"); } else if (h < 40) { text("EMBER BRIDGE"); } else { text("HUSHABY HILL"); }
 }
@@ -3719,7 +3935,14 @@ fn draw_card() {
     at(8, 58, MIST);
     tip_text(card_caption(g_sel_house));
     let tip: i64 = tip_of_house(g_sel_house);
-    if (TIPS == 1 && tip >= 0 && tip_seen(tip) && !here) { at(8, 76, AMBER); text("SELECT: SHOW ME AGAIN"); }
+    let mut wish_y: i64 = 76;
+    if (TIPS == 1 && tip >= 0 && tip_seen(tip) && !here) { at(8, 76, AMBER); text("SELECT: SHOW ME AGAIN"); wish_y = 84; }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let w: i64 = wish_id[i] - 1;
+        if (w < 0 || wish_done(i) || ((WISH_HELPS[g_sel_house] >> w) & 1) == 0 || wish_y > 84) { continue; }
+        at(8, wish_y, AMBER); friend_name(WISH_FRIEND[w]); text(": "); wish_text(w); text(" "); num(wish_n[i]); text("/"); num(WISH_GOAL[w]);
+        wish_y += 8;
+    }
     at(8, 92, MIST); text("FRIENDS ON THE BOARD");
     let hosts: i64 = hosts_for(g_sel_house);
     for (let mut i: i64 = 0; i < friends_in(hosts); i += 1) { draw_portrait(nth_friend(hosts, i), 8 + i * 26, 100); }
@@ -3796,9 +4019,10 @@ fn draw_lane() {
     }
     at(8, 18, AMBER); text("NO. "); num(g_sel_house + 1); text(" "); street_name(g_sel_house);
     if (glints[HOUSES - 1] > 0) { center_text("THE NEXT STREET IS STILL DARK", 34, MIST, -1); }
+    if (g_night > 0) { spr(S_CANDLE, 60, 3, 0); at(68, 3, AMBER); num(g_candles); text("/"); num(STAR_CANDLES); }
     at(4, 118, MIST); text("LEFT RIGHT: WALK  A: GO  START: MENU");
     cursor(4, 126); text("UP: MANTEL  DOWN: ALBUM");
-    cursor(4, 134); text("SELECT: BASKET");
+    cursor(4, 134); if (g_night > 0) { text("B: WISHES  "); } text("SELECT: BASKET");
 }
 
 // each decoration is up to eight rects in a 12x12 box: x + y * 16 + w * 256 + h * 4096 + colour * 65536, a 0 ends the list
@@ -3925,6 +4149,7 @@ fn update_screen() {
     else if (g_mode == M_MANTEL) { update_mantel(); }
     else if (g_mode == M_ALBUM) { update_album(); }
     else if (g_mode == M_BASKET) { update_basket(); }
+    else if (g_mode == M_WISHES) { update_wishes(); }
     else { update_befriend(); }
 }
 
@@ -3941,10 +4166,13 @@ fn draw_screen() {
     else if (g_mode == M_MANTEL) { draw_mantel(); }
     else if (g_mode == M_ALBUM) { draw_album(); }
     else if (g_mode == M_BASKET) { draw_basket(); }
+    else if (g_mode == M_WISHES) { draw_wishes(); }
     else { draw_befriend(); }
 }
 
 fn trace_loaded() { }
+
+fn trace_wish(code: i64) { }
 
 fn trace_end() { }
 

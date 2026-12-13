@@ -47,7 +47,7 @@ function patch(src, name, value) {
   return src.replace(re, 'const ' + name + ': i64 = ' + value + ';');
 }
 // every run but the tutorial section plays with TIPS 0: the bot's move queue starts with B, which ends a tip, and a scripted board would replace the seeded one
-// the cart ships five empty functions (four traces and the dead-board hook, 2.4); a run with BOT_TRACE 1 gets these bodies in their place
+// the cart ships six empty functions (five traces and the dead-board hook, 2.4); a run with BOT_TRACE 1 gets these bodies in their place
 const TRACE_BODIES = {
   'fn dead_board_hook()': `fn dead_board_hook() {
     if (DEAD_EVERY > 0 && g_moves % DEAD_EVERY == 0 && g_moves != g_dead_at) {
@@ -95,6 +95,11 @@ const TRACE_BODIES = {
     tracen(g_buttons);
     tracen(g_friends);
     tracen(mantel_wrap[0]);
+}`,
+  'fn trace_wish(code: i64)': `fn trace_wish(code: i64) {
+    if (BOT_TRACE == 0) { return; }
+    trace("W");
+    tracen(code);
 }`,
   'fn trace_end()': `fn trace_end() {
     if (BOT_TRACE == 0) { return; }
@@ -524,10 +529,12 @@ async function main() {
       'hyper' + 'cubes?', 'super' + 'novas?', 'jel' + '(?:ly|lies)', 'lico' + 'rice', 'frost' + 'ings?', 'deli' + 'cious', 'di' + 'vine', 'ta' + 'sty', 'excel' + 'lent', 'awe' + 'some', 'spectac' + 'ular',
       'extra' + 'ordinary', 'unbeliev' + 'able'].join('|') + ')\\b', 'i');
     const phrases = new RegExp(['colou?r ' + 'bomb', 'flame ' + 'gem', 'star ' + 'gem', 'lolli' + 'pop', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'fl(?:y|ies)', 'lantern ' + 'alley',
-      'ghi' + 'bli', 'soot ' + 'sprites?', 'calci' + 'fer', 'bubble ' + 'bears?', 'butler.s ' + 'gift', 'chef.s ' + 'gift', 'liquo' + 'rice', 'marma' + 'lade', 'toas' + 'ty'].join('|'), 'i');
+      'ghi' + 'bli', 'soot ' + 'sprites?', 'calci' + 'fer', 'bubble ' + 'bears?', 'butler.s ' + 'gift', 'chef.s ' + 'gift', 'liquo' + 'rice', 'marma' + 'lade', 'toas' + 'ty',
+      'kettle' + 'bell', 'fros' + 'moth', 'jira' + 'chi', 'lifetime ' + 'wish', 'lifetime ' + 'happiness', 'snow ' + 'folks', 'starlight ' + 'parcel', 'moon' + 'geist', 'moon' + 'blast', 'lun' + 'ala', 'volca' + 'rona', 'moo' + 'moo', 'moon ' + 'struck'].join('|'), 'i');
     const bad = (line) => words.test(line) || phrases.test(line);
     const fixtures = ['can' + 'dies', 'cru' + 'shed', 'cru' + 'shes', 'jel' + 'lies', 'sug' + 'ary', 'sug' + 'ars', 'sa' + 'gas', 'frost' + 'ings', 'pop' + 'caps', 'colou' + 'r bomb', 'cru' + 'shing', 'hyper' + 'cubes', 'super' + 'novas',
-      'lolli' + 'pop hammer', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'flies', 'lantern ' + 'alley', 'ghi' + 'bli', 'soot ' + 'sprites', 'calci' + 'fer', 'bubble ' + 'bears', 'butler' + "'s gift", 'chef' + "'s gift", 'liquo' + 'rice lock', 'marma' + 'lade', 'toas' + 'ty'];
+      'lolli' + 'pop hammer', 'free ' + 'switch', 'so' + 'da sa' + 'ga', 'butter' + 'flies', 'lantern ' + 'alley', 'ghi' + 'bli', 'soot ' + 'sprites', 'calci' + 'fer', 'bubble ' + 'bears', 'butler' + "'s gift", 'chef' + "'s gift", 'liquo' + 'rice lock', 'marma' + 'lade', 'toas' + 'ty',
+      'kettle' + 'bell', 'fros' + 'moth', 'jira' + 'chi', 'lifetime ' + 'wish', 'lifetime ' + 'happiness', 'snow ' + 'folks', 'starlight ' + 'parcel', 'moon' + 'geist', 'moon' + 'blast', 'lun' + 'ala', 'volca' + 'rona', 'moo' + 'moo', 'moon ' + 'struck'];
     ok(fixtures.every(bad), 'originality: the gate catches the plural and other forms it lists: ' + fixtures.filter((x) => !bad(x)).join(' '));
     const files = { 'the cart': CART_PATH, 'the guide': path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'this test': __filename };
     for (const name of Object.keys(files)) {
@@ -558,6 +565,7 @@ async function main() {
 
   if (args.indexOf('--helpers') >= 0) { await helpers(E); console.log(failures ? 'warmlings_test --helpers: FAIL (' + failures + ')' : 'warmlings_test --helpers: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--basket') >= 0) { await basket(E); console.log(failures ? 'warmlings_test --basket: FAIL (' + failures + ')' : 'warmlings_test --basket: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--wishes') >= 0) { await wishes(E); await routingNights(E); console.log(failures ? 'warmlings_test --wishes: FAIL (' + failures + ')' : 'warmlings_test --wishes: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--resume') >= 0) { await suspendedBoard(E); console.log(failures ? 'warmlings_test --resume: FAIL (' + failures + ')' : 'warmlings_test --resume: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await suspendedBoard(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
@@ -1014,6 +1022,8 @@ async function main() {
   await basket(E);
   await helpers(E);
   await routing(E);
+  await routingNights(E);
+  await wishes(E);
   await probes(E);
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
@@ -1062,6 +1072,7 @@ const glintSave = (houses, friends) => {
   const w = new Array(64).fill(0); let g = 0;
   for (let h = 0; h < houses; h++) g += 1 << (2 * h);
   w[0] = 1464598528 + 1; w[1] = houses + (friends || 1) * 64 + 15 * 65536; w[2] = g; w[7] = 10;
+  if (houses >= 3) w[21] = 1;
   let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; w[63] = c;
   return w;
 };
@@ -1453,7 +1464,7 @@ async function tutorials(E) {
       const after = E.saves();
       const changed = after.map((x, i) => x !== ten[i] ? i : -1).filter((i) => i >= 0);
       const outside = changed.filter((i) => i < 26 || i > 53);
-      ok(outside.join() === '23,63' && after[23] === 2097152 + 1023 && after[26] === SB_MAGIC && after[53] === boardSum(after), 'version 1 (ten houses): outside the suspended board only slot 23 (the migration bit, tips 0 to 8 and bit 9) and the checksum change, and the settle that follows a move keeps the board: ' + changed.join() + ' slot 23 ' + after[23]);
+      ok(outside.join() === '20,21,23,63' && after[21] === 1 && after[23] === 2097152 + 1023 && after[26] === SB_MAGIC && after[53] === boardSum(after), 'version 1 (ten houses): outside the suspended board only slots 20 and 21 (night 1 begins at the lane), 23 (the migration bit, tips 0 to 8 and bit 9) and the checksum change, and the settle that follows a move keeps the board: ' + changed.join() + ' slot 23 ' + after[23]);
     }
     note('version 1: progress, tip bits, no extra writes, the book');
   }
@@ -1603,7 +1614,7 @@ async function saveDiscipline(E) {
 }
 
 // ---- 13d. the suspended board (3.6, plan 6.4): kept after a move, closed or resumed from the goal card ----
-// a save with houses 1..lit lit (one Glint each), Pip, music on, and optionally a paper Parcel on the mantel
+// a save with houses 1..lit lit (one Glint each), Pip, music on, and optionally a paper Parcel on the mantel; with house 3 lit it has had its first night (slot 21 = 1, no wishes), so the lane entry begins none
 function sbFixture(lit, opt) {
   const o = opt || {};
   const w = new Array(64).fill(0);
@@ -1613,6 +1624,7 @@ function sbFixture(lit, opt) {
   w[5] = o.buttons || 0;
   w[7] = 10;
   w[19] = o.parcel ? 1 : 0;
+  w[21] = o.night === undefined ? (lit >= 3 ? 1 : 0) : o.night;
   w[23] = o.tips === undefined ? 2097152 : o.tips;
   w[63] = mainSum(w);
   return w;
@@ -1656,12 +1668,14 @@ function sbSession(E, src, seed, saves) {
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
   ok(r.rc === 0 && !r.diag, 'suspended board: compiles ' + r.diag.slice(0, 160));
-  const s = { q: null, blocks: [], stirs: 0, ends: [], tips: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
+  const s = { q: null, y: null, wishes: [], blocks: [], stirs: 0, ends: [], tips: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
   const take = () => {
     const ls = E.log().split('\n').filter(Boolean); E.logClear();
     for (let i = 0; i < ls.length;) {
       const tag = ls[i];
       if (tag === 'Q') { s.q = {}; Q_FIELDS.forEach((k, j) => { s.q[k] = +ls[i + 1 + j]; }); i += 1 + Q_FIELDS.length; }
+      else if (tag === 'Y') { s.y = {}; Y_FIELDS.forEach((k, j) => { s.y[k] = +ls[i + 1 + j]; }); i += 1 + Y_FIELDS.length; }
+      else if (tag === 'W') { s.wishes.push(+ls[i + 1]); i += 2; }
       else if (tag === 'Z') { s.z = ls.slice(i + 1, i + 1 + Z_LINES).map(Number); i += 1 + Z_LINES; }
       else if (tag === 'S') { s.blocks.push(ls.slice(i, i + SETTLE_LINES)); i += SETTLE_LINES; }
       else if (tag === 'R') { s.stirs++; i += SETTLE_LINES; }
@@ -2254,6 +2268,604 @@ async function routing(E) {
   s.pump(BTN.A); s.wait(1);
   ok(s.st.mode === MODE.lane && s.st.wick === target(house), 'routing: LEAVE HOUSE puts Wick at the house just left: ' + JSON.stringify(s.st) + ' want ' + target(house));
   note('routing: the title, the goal card, the album, the mantel and LEAVE HOUSE reach the lane through enter_lane');
+}
+
+// ---- 17. nights, wishes and candles (3.4): the tables, the roll, carry-over, counting and pay, the Wish List, the lane bar and the card ----
+const Y_FIELDS = ['night', 'since', 'candles', 'waiting', 'carried', 'w0', 'w1', 'w2', 'n0', 'n1', 'n2', 'callT', 'callFriend', 'hp0', 'm0', 'm1', 'm2', 'buttons', 'mode', 'hp1', 'pity', 'streak'];
+const Y_PROBE = '\nfn dbg_y() {\n    trace("Y");\n' + [
+  'g_night', 'g_since_night', 'g_candles', 'g_waiting', 'g_carried', 'wish_id[0]', 'wish_id[1]', 'wish_id[2]', 'wish_n[0]', 'wish_n[1]', 'wish_n[2]', 'g_wish_call_t', 'g_wish_friend',
+  'hp[0]', 'mantel_wrap[0]', 'mantel_wrap[1]', 'mantel_wrap[2]', 'g_buttons', 'g_mode', 'hp[1]', 'g_pity', 'g_streak',
+].map((x) => '    tracen(' + x + ');\n').join('') + '}\n';
+// the cart with the screen record Q and the night record Y on every tick. `each` (statements) runs on every tick; `put` (statements) runs once on the first idle board 20 ticks in, after a P record
+function nightCart(put, each, extra, edit) {
+  let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, extra || {}));
+  if (edit) src = edit(src);
+  const anchor = '    draw_screen();\n}';
+  if (src.split(anchor).length !== 2) throw new Error('wishes: tick anchor');
+  src = src.replace(anchor, '    draw_screen();\n    dbg_put();\n    dbg_q();\n    dbg_y();\n}');
+  return src + Q_PROBE + Y_PROBE + '\nglobal dbg_put_done: bool = false;\nfn dbg_put() {\n' + (each || '') +
+    '    if (dbg_put_done || g_mode != M_BOARD || g_phase != P_IDLE || g_t < 20 || g_moves != g_moves_total) { return; }\n    dbg_put_done = true;\n    trace("P");\n' + (put || '') + '}\n';
+}
+const rowsWord = (ids, ns) => ids.reduce((a, id, i) => a + (id + ns[i] * 32) * 1024 ** i, 0);
+const nightWord = (o) => (o.night || 0) + (o.since || 0) * 4096 + (o.candles || 0) * 32768 + (o.pity || 0) * 262144 + (o.streak || 0) * 2097152 + (o.waiting || 0) * 33554432 + (o.carried || 0) * 134217728;
+const WISH_SALT = 11;
+// a save with houses 1..lit lit and the night state of `o`: night, since, candles, pity, streak, waiting, carried, rows [[id, progress]...], friends, buttons, mantel (slot 19)
+function nightFixture(lit, o) {
+  o = o || {};
+  const w = sbFixture(lit, { friends: o.friends || 1, buttons: o.buttons || 0, night: 0, tips: o.tips });
+  w[19] = o.mantel || 0;
+  if (o.rows) w[20] = rowsWord(o.rows.map((r) => r[0]), o.rows.map((r) => r[1]));
+  w[21] = nightWord(o);
+  w[25] = WISH_SALT * 33554432;
+  if (o.own) w[13] = o.own;
+  if (o.flags) w[1] += o.flags * 1048576;
+  w[63] = mainSum(w);
+  return w;
+}
+const FULL_MANTEL = 1 + 1024 + 1048576;
+const palette = (frame, x0, x1, y0, y1) => { const seen = new Set(); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) seen.add(frame[y * 160 + x]); return seen; };
+
+async function wishes(E) {
+  const WISHES = constant('WISHES'), WISH_BUTTONS = constant('WISH_BUTTONS'), HP_WISH = constant('HP_WISH'), STAR_CANDLES = constant('STAR_CANDLES');
+  const FRIEND = table('WISH_FRIEND'), CODE = table('WISH_CODE'), GOAL = table('WISH_GOAL'), OPENS = table('WISH_HOUSE'), FITS = table('WISH_FITS'), HELPS = table('WISH_HELPS');
+  const VOID = 0, NIGHT = 1, SLATE = 3, STEEL = 4, MIST = 6, FROST = 7, CINDER = 8, FLAME = 10, AMBER = 12, GLOW = 13;
+  const MODE = { lane: 1, card: 2, board: 3, results: 4, mantel: 5, wishes: 9 };
+  const shots = [];
+  const shot = (text, x, y, colour, label, absent) => shots.push({ frame: Array.from(E.fb()), text, x, y, colour, label, absent: !!absent });
+
+  // ---- the tables are the rule, recomputed from the cart's own house tables (3.4.3) ----
+  const cellsOf = (mask) => { const cells = new Set(); for (let b = 0; b < 32; b++) { if ((mask >> b) & 1) { cells.add((b >> 2) * N + (b & 3)); cells.add((b >> 2) * N + N - 1 - (b & 3)); } } return cells; };
+  const bytesIn = (v) => { let n = 0; for (let x = BigInt(v); x > 0n; x >>= 8n) n++; return n; };
+  const SOOT1 = table('LV_SOOT1'), SOOT2 = table('LV_SOOT2'), FROST1 = table('LV_FROST1'), FROST2 = table('LV_FROST2'), HOLES = table('LV_HOLES'), SLEEP = table('LV_SLEEP'), CLUMPS = table('LV_CLUMPS'), HOSTS = table('LV_HOSTS');
+  const features = (h) => {
+    const holes = cellsOf(HOLES[h]);
+    const layer = (mask) => new Set([...cellsOf(mask)].filter((c) => !holes.has(c)));
+    const frost1 = layer(FROST1[h]), frost2 = layer(FROST2[h]);
+    return { hosts: HOSTS[h], kinds: kindsOf(h), soot: layer(SOOT1[h]).size + layer(SOOT2[h]).size + bytesIn(CLUMPS[h]), frost: frost1.size + [...frost2].filter((c) => frost1.has(c)).length, kindlings: bytesIn(SLEEP[h]) - (sleepover(h) ? 1 : 0) };
+  };
+  const FEATURES = Array.from({ length: HOUSE_COUNT }, (x, h) => features(h));
+  const typeOf = (w) => { const c = CODE[w]; return c === 50 ? 'five' : c === 21 || (c >= 31 && c <= 35) ? 'host' : c === 10 ? 'soot' : c === 15 ? 'frost' : c === 11 || c === 12 ? 'kindling' : c > 40 && c < 47 ? 'kind' : 'any'; };
+  const supply = (w, h) => { const t = typeOf(w); return t === 'soot' ? FEATURES[h].soot : t === 'frost' ? FEATURES[h].frost : t === 'kindling' ? FEATURES[h].kindlings : 0; };
+  const helps = (w, h) => {
+    const t = typeOf(w), f = FEATURES[h];
+    if (t === 'host') return ((f.hosts >> (FRIEND[w] - 1)) & 1) === 1;
+    if (t === 'soot' || t === 'frost' || t === 'kindling') return supply(w, h) > 0;
+    if (t === 'kind') return CODE[w] - 40 <= f.kinds;
+    if (t === 'five') return f.kinds === 5;
+    return true;
+  };
+  const fits = (w, h) => {
+    if (!helps(w, h)) return false;
+    const t = typeOf(w), span = [h, h + 1, h + 2].filter((k) => k < HOUSE_COUNT);
+    if (t === 'host') return span.filter((k) => helps(w, k)).length >= Math.min(2, span.length);
+    if (t === 'soot' || t === 'frost' || t === 'kindling') return span.reduce((a, k) => a + supply(w, k), 0) >= GOAL[w];
+    return true;
+  };
+  {
+    const bits = (rule) => Array.from({ length: HOUSE_COUNT }, (x, h) => { let v = 0; for (let w = 0; w < WISHES; w++) if (rule(w, h)) v += 2 ** w; return v; });
+    const wantFits = bits(fits), wantHelps = bits(helps);
+    const bad = [];
+    if (FRIEND.length !== WISHES || CODE.length !== WISHES || GOAL.length !== WISHES || OPENS.length !== WISHES) bad.push('a WISH_ table is not ' + WISHES + ' long');
+    if (FITS.length !== HOUSE_COUNT || HELPS.length !== HOUSE_COUNT) bad.push('WISH_FITS or WISH_HELPS is not ' + HOUSE_COUNT + ' long');
+    for (let h = 0; h < HOUSE_COUNT; h++) {
+      if (FITS[h] !== wantFits[h]) bad.push('WISH_FITS[' + h + '] ' + FITS[h] + ' want ' + wantFits[h]);
+      if (HELPS[h] !== wantHelps[h]) bad.push('WISH_HELPS[' + h + '] ' + HELPS[h] + ' want ' + wantHelps[h]);
+    }
+    if (bad.length || args.indexOf('--wish-tables') >= 0) {
+      console.log('const WISH_FITS: i64[' + HOUSE_COUNT + '] = [' + wantFits.join(', ') + '];');
+      console.log('const WISH_HELPS: i64[' + HOUSE_COUNT + '] = [' + wantHelps.join(', ') + '];');
+    }
+    ok(bad.length === 0, 'wishes: WISH_FITS and WISH_HELPS are what 3.4.3 gives for the house tables (the right lines are printed above): ' + bad.slice(0, 4).join(', '));
+    const range = [];
+    if (new Set(CODE).size !== WISHES) range.push('two wishes count the same code');
+    if (OPENS.some((h) => h < 0 || h >= HOUSE_COUNT)) range.push('a wish opens at a house that does not exist');
+    if (FRIEND.some((f) => f < 1 || f > 5)) range.push('a wish has a speaker out of 1..5 (Granny\'s wishes are wave 4)');
+    if (GOAL.some((g) => g < 1 || g > 31)) range.push('a goal does not fit its 5 bits');
+    ok(range.length === 0 && WISHES === 22, 'wishes: 22 wishes with their own codes, houses, speakers and goals: ' + range.join(', '));
+  }
+
+  // ---- the roll: the cart's roll_wishes against a second copy, over chains of nights and a grid of states ----
+  const nightRoll = (night, salt, k) => {
+    let x = ((BigInt(night) + BigInt(salt) * 4096n) * 2654435761n + BigInt(k) * 40503n + 977n) & 0x7fffffffn;
+    x = ((x ^ (x >> 13n)) * 1274126177n) & 0x7fffffffn;
+    return Number((x ^ (x >> 16n)) >> 4n);
+  };
+  const TIERS = { fit: 4, last: 2, voice: 1 };
+  const rollModel = (s, tiers) => {
+    const tier = tiers || TIERS;
+    const ids = s.ids.slice(), ns = s.ns.slice();
+    let carried = s.carried, last = 0;
+    for (let i = 0; i < 3; i++) {
+      const done = ids[i] === 0 || ns[i] >= GOAL[ids[i] - 1];
+      if (ids[i] > 0) last |= 1 << (ids[i] - 1);
+      if (done || ((carried >> i) & 1)) { ids[i] = 0; ns[i] = 0; carried &= ~(1 << i); } else { carried |= 1 << i; }
+    }
+    const first = Math.min(s.lit, HOUSE_COUNT - 1);
+    const fit = first < s.lit ? -1 : FITS[first];
+    for (let i = 0; i < 3; i++) {
+      if (ids[i] > 0) continue;
+      let taken = 0, voices = 0;
+      for (let j = 0; j < 3; j++) if (ids[j] > 0) { taken |= 1 << (ids[j] - 1); voices |= 1 << (FRIEND[ids[j] - 1] - 1); }
+      let best = -1, bestKey = 0;
+      for (let w = 0; w < WISHES; w++) {
+        if (((s.friends >> (FRIEND[w] - 1)) & 1) === 0 || OPENS[w] >= s.lit || ((taken >> w) & 1)) continue;
+        const weight = (((fit >> w) & 1) === 1 ? 0 : tier.fit) + (((last >> w) & 1) === 1 ? tier.last : 0) + (((voices >> (FRIEND[w] - 1)) & 1) ? tier.voice : 0);
+        const key = weight * 2147483648 + nightRoll(s.night, s.salt, i * 32 + w);
+        if (best < 0 || key < bestKey) { best = w; bestKey = key; }
+      }
+      ids[i] = best + 1;
+    }
+    return { ids, ns, carried };
+  };
+  // a chain of nights: each night's list is played to a pattern (some rows done, some part way) and rolled again
+  const chain = (friends, salt, nights, lit) => {
+    const steps = [];
+    let st = { night: 1, salt, friends, lit: lit || HOUSE_COUNT, ids: [0, 0, 0], ns: [0, 0, 0], carried: 0 };
+    for (let night = 1; night <= nights; night++) {
+      st = Object.assign({}, st, { night });
+      const want = rollModel(st);
+      steps.push({ st, want });
+      st = Object.assign({}, st, { ids: want.ids.slice(), carried: want.carried, ns: want.ids.map((id, i) => (id === 0 ? 0 : (night + i) % 3 === 0 ? GOAL[id - 1] : Math.min(GOAL[id - 1] - 1, night % 5))) });
+    }
+    return steps;
+  };
+  const scenarios = [];
+  for (const [friends, salt, nights] of [[31, 17, 50], [7, 40, 50], [1, 3, 20], [31, 0, 50], [15, 63, 30]]) for (const step of chain(friends, salt, nights)) scenarios.push(step);
+  // part of the street lit, with last night's list to avoid and carried rows: every tier of the key matters
+  for (const lit of [4, 6, 9, 12, 17, 25, 31, 41]) for (const [friends, salt] of [[31, 21], [7, 33], [15, 2]]) for (const step of chain(friends, salt, 14, lit)) scenarios.push(step);
+  for (const lit of [3, 6, 10, 17, 25, 33, 41, 47, 50]) for (const friends of [1, 3, 7, 15, 31]) for (const night of [1, 2, 9]) {
+    const st = { night, salt: 5, friends, lit, ids: [0, 0, 0], ns: [0, 0, 0], carried: 0 };
+    scenarios.push({ st, want: rollModel(st) });
+  }
+  // carry-over by hand: three unfinished wishes stay once with their progress and are gone the night after; a done one is replaced at once
+  const hand = [
+    { night: 4, salt: 9, friends: 31, lit: 50, ids: [3, 9, 14], ns: [1, 2, 3], carried: 0 },
+    { night: 5, salt: 9, friends: 31, lit: 50, ids: [3, 9, 14], ns: [1, 2, 3], carried: 7 },
+    { night: 6, salt: 9, friends: 31, lit: 50, ids: [3, 9, 14], ns: [GOAL[2], 2, 3], carried: 0 },
+    { night: 7, salt: 9, friends: 31, lit: 50, ids: [3, 9, 14], ns: [GOAL[2], 2, 3], carried: 4 },
+  ];
+  for (const st of hand) scenarios.push({ st, want: rollModel(st) });
+  // states found by search where a changed weight of the key (+4 not fitting, +2 last night, +1 same speaker) changes the roll, so the cart's weights are pinned
+  {
+    let seed = 12345;
+    const rand = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed >>> 8) % n; };
+    for (const [name, variant] of [['fit 2', { fit: 2 }], ['fit 1', { fit: 1 }], ['last 1', { last: 1 }], ['last 4', { last: 4 }], ['voice 2', { voice: 2 }], ['voice 0', { voice: 0 }]]) {
+      let found = 0;
+      for (let tries = 0; tries < 40000 && found < 4; tries++) {
+        const ids = [];
+        while (ids.length < 3) { const id = 1 + rand(WISHES); if (!ids.includes(id)) ids.push(id); }
+        const st = { night: 1 + rand(60), salt: rand(64), friends: (1 + rand(31)) | 1, lit: 3 + rand(48), ids, ns: ids.map((id) => rand(GOAL[id - 1] + 1)), carried: rand(8) };
+        const want = rollModel(st);
+        if (JSON.stringify(want) !== JSON.stringify(rollModel(st, Object.assign({}, TIERS, variant)))) { scenarios.push({ st, want }); found++; }
+      }
+      ok(found === 4, 'wishes: four states tell the key\'s weights from ' + name + ' (found ' + found + ')');
+    }
+  }
+  {
+    const pack = (a) => a[0] + a[1] * 32 + a[2] * 1024;
+    const got = [];
+    for (let at = 0; at < scenarios.length; at += 40) {
+      const part = scenarios.slice(at, at + 40);
+      const calls = part.map(({ st }) => '    dbg_one(' + [st.night, st.salt, st.friends, st.lit, pack(st.ids), pack(st.ns), st.carried].join(', ') + ');\n').join('');
+      let src = patched(SOURCE, { BOT_TRACE: 1 });
+      const anchor = '    trace_loaded();\n';
+      if (src.split(anchor).length !== 2) throw new Error('wishes: boot anchor');
+      src = src.replace(anchor, anchor + '    dbg_rolls();\n');
+      src += '\nfn dbg_one(night: i64, salt: i64, friends: i64, lit: i64, ids: i64, ns: i64, carried: i64) {\n    g_night = night;\n    g_salt = salt;\n    g_friends = friends;\n' +
+        '    for (let mut h: i64 = 0; h < HOUSES; h += 1) { glints[h] = h < lit ? 1 : 0; }\n' +
+        '    for (let mut i: i64 = 0; i < 3; i += 1) { wish_id[i] = (ids >> (5 * i)) & 31; wish_n[i] = (ns >> (5 * i)) & 31; }\n' +
+        '    g_carried = carried;\n    roll_wishes();\n' +
+        '    tracen(wish_id[0] + wish_id[1] * 32 + wish_id[2] * 1024 + (wish_n[0] + wish_n[1] * 32 + wish_n[2] * 1024) * 32768 + g_carried * 1073741824);\n}\n' +
+        '\nfn dbg_rolls() {\n    trace("A");\n' + calls + '}\n';
+      E.M._ec_set_limits(1000000, 10000000, 256);
+      E.M._ec_set_seed(5000);
+      E.setSaves(new Array(64).fill(0));
+      E.logClear();
+      const r = E.load(src, 1);
+      ok(r.rc === 0 && !r.diag, 'wishes: the roll probe compiles: ' + r.diag.slice(0, 120));
+      const text = E.log();
+      const lines = text.split('\n').filter(Boolean);
+      const found = lines.indexOf('A');
+      ok(found >= 0 && !text.includes('[log full]') && lines.length - found - 1 === part.length, 'wishes: the roll probe traced ' + (lines.length - found - 1) + ' of ' + part.length + ' rolls');
+      got.push(...lines.slice(found + 1).map(Number));
+    }
+    const bad = [];
+    scenarios.forEach(({ st, want }, i) => {
+      const v = got[i];
+      const have = { ids: [v & 31, (v >> 5) & 31, (v >> 10) & 31], ns: [Math.floor(v / 32768) & 31, Math.floor(v / 1048576) & 31, Math.floor(v / 33554432) & 31], carried: Math.floor(v / 1073741824) & 7 };
+      if (JSON.stringify(have) !== JSON.stringify(want)) bad.push('roll ' + i + ' (night ' + st.night + ', friends ' + st.friends + ', lit ' + st.lit + '): ' + JSON.stringify(have) + ' want ' + JSON.stringify(want));
+    });
+    ok(bad.length === 0, 'wishes: the cart\'s roll equals the second copy over ' + scenarios.length + ' states: ' + bad.slice(0, 3).join(' | '));
+    // what the rule promises, read from the second copy
+    const props = [];
+    for (const [friends, salt, nights] of [[31, 17, 50], [7, 40, 50], [31, 0, 50], [15, 63, 30]]) {
+      const speakersWanted = Math.min(3, [1, 2, 3, 4, 5].filter((f) => (friends >> (f - 1)) & 1).length);
+      let prev = null;
+      for (const { st, want } of chain(friends, salt, nights)) {
+        const ids = want.ids;
+        if (ids.some((id) => id < 1 || id > WISHES) || new Set(ids).size !== 3) props.push('night ' + st.night + ' (friends ' + friends + ') has rows ' + ids.join());
+        else if (speakersWanted === 3 && new Set(ids.map((id) => FRIEND[id - 1])).size !== 3) props.push('night ' + st.night + ' (friends ' + friends + ') has speakers ' + ids.map((id) => FRIEND[id - 1]).join());
+        if (prev) {
+          const repeats = ids.filter((id, i) => !((want.carried >> i) & 1) && prev.includes(id));
+          if (repeats.length) props.push('night ' + st.night + ' (friends ' + friends + ') repeats ' + repeats.join());
+        }
+        prev = ids;
+      }
+    }
+    ok(props.length === 0, 'wishes: nights 1 to 50 with every house lit give three different wishes, three speakers when three friends are in, and no new row repeats last night\'s list: ' + props.slice(0, 3).join(' | '));
+    const [a, b, c, d] = hand.map(rollModel);
+    ok(JSON.stringify(a.ids) === '[3,9,14]' && JSON.stringify(a.ns) === '[1,2,3]' && a.carried === 7, 'wishes: three unfinished wishes stay once with their progress, each marked carried: ' + JSON.stringify(a));
+    ok(b.ids.every((id) => ![3, 9, 14].includes(id)) && b.ns.every((n) => n === 0) && b.carried === 0, 'wishes: a wish carried once is gone at the next night: ' + JSON.stringify(b));
+    ok(c.ids[0] !== 3 && c.ns[0] === 0 && c.ids[1] === 9 && c.ns[1] === 2 && c.ids[2] === 14 && c.ns[2] === 3 && c.carried === 6, 'wishes: a done wish is replaced at once while the unfinished ones stay: ' + JSON.stringify(c));
+    ok(d.ids[0] !== 3 && d.ids[1] === 9 && d.ns[1] === 2 && d.ids[2] !== 14 && d.ns[2] === 0 && d.carried === 2, 'wishes: a done wish is replaced, the unfinished one stays and the one carried already is gone: ' + JSON.stringify(d));
+    ok(scenarios.every(({ want }) => want.ids.every((id) => id <= WISHES)), 'wishes: Granny\'s ids (22 to 25) never appear');
+  }
+
+  // ---- a night begins on the lane entry, once; a reload reads the same list ----
+  const laneFrom = (saves, src, seed) => { const s = sbSession(E, src || nightCart(), seed || 5100, saves); s.wait(29); s.pump(BTN.START); s.wait(3); return s; };
+  const rowsOf = (s) => [s.y.w0, s.y.w1, s.y.w2];
+  {
+    const w = nightFixture(3, {});
+    const s = sbSession(E, nightCart(), 5100, w);
+    s.wait(29);
+    ok(s.y.night === 0 && rowsOf(s).every((x) => x === 0) && s.writes.length === 0, 'wishes: the title has no night yet and writes nothing');
+    s.pump(BTN.START); s.wait(3);
+    const wrote = [...new Set(s.writes.flatMap((x) => x.slots))].sort((a, b) => a - b);
+    const model = rollModel({ night: 1, salt: WISH_SALT, friends: 1, lit: 3, ids: [0, 0, 0], ns: [0, 0, 0], carried: 0 });
+    ok(s.q.mode === MODE.lane && s.y.night === 1 && s.y.since === 0 && s.y.carried === 0, 'wishes: the lane entry with house 3 lit begins night 1: ' + JSON.stringify(s.y));
+    ok(JSON.stringify(rowsOf(s)) === JSON.stringify(model.ids) && model.ids.every((id) => id >= 1 && id <= 4), 'wishes: night 1 holds three of Pip\'s four open wishes, as the rule rolls them: ' + rowsOf(s).join() + ' want ' + model.ids.join());
+    ok(wrote.join() === '20,21,63', 'wishes: a night begun writes slots 20, 21 and 63 and nothing else: ' + wrote.join());
+    const saved = E.saves();
+    ok(saved[20] === rowsWord(model.ids, [0, 0, 0]) && saved[21] === 1, 'wishes: slot 20 holds the rows and slot 21 the night: ' + saved[20] + ' ' + saved[21]);
+    s.wait(100);
+    ok(JSON.stringify(E.saves()) === JSON.stringify(saved) && s.y.night === 1, 'wishes: standing on the lane rolls and writes nothing more');
+    s.reset(); s.wait(29); s.pump(BTN.START); s.wait(3);
+    ok(JSON.stringify(rowsOf(s)) === JSON.stringify(model.ids) && s.y.night === 1 && JSON.stringify(E.saves()) === JSON.stringify(saved), 'wishes: a reset after the night\'s write reads the same list and writes nothing: ' + rowsOf(s).join());
+    const other = sbSession(E, nightCart(), 5101, w);
+    other.wait(29); other.pump(BTN.START); other.wait(3);
+    ok(JSON.stringify(rowsOf(other)) === JSON.stringify(model.ids), 'wishes: the same night, salt and open set give the same list on another PRNG seed');
+  }
+  {
+    const s = laneFrom(nightFixture(2, {}), nightCart(), 5102);
+    ok(s.q.mode === MODE.lane && s.y.night === 0 && s.writes.length === 0, 'wishes: with house 3 not lit no night begins and nothing is written');
+    s.press(BTN.B, 3);
+    ok(s.q.mode === MODE.lane, 'wishes: B on the lane does nothing before night 1, mode ' + s.q.mode);
+    shot('SELECT: BASKET', 4, 134, MIST, 'before night 1 the last hint line is SELECT: BASKET alone');
+    shot('B: WISHES', 4, 134, MIST, 'before night 1 there is no B: WISHES', true);
+    ok(palette(Array.from(E.fb()), 60, 100, 3, 9).size === 1, 'wishes: no candle count in the top bar before night 1');
+  }
+
+  // ---- counting: the rows a code reaches, the pay for a done wish, a done list ----
+  const start = (put, o, seed, edit) => {
+    const s = sbSession(E, nightCart(put, '', undefined, edit), seed || 5200, nightFixture(2, o || {}));
+    s.toBoard();
+    s.first = s.settle();
+    for (let i = 0; i < 900 && !s.notes.includes('P'); i++) s.pump(0);
+    ok(!!s.first && s.notes.includes('P'), 'wishes: the probe ran on an idle board');
+    s.pump(0);
+    return s;
+  };
+  const traced = (s) => { const at = s.notes.indexOf('C'); return at < 0 ? [] : s.notes.slice(at + 1).filter((x) => /^-?\d+$/.test(x)).map(Number); };
+  const rows3 = (ids, ns) => '    wish_id[0] = ' + ids[0] + '; wish_id[1] = ' + ids[1] + '; wish_id[2] = ' + ids[2] + ';\n    wish_n[0] = ' + ns[0] + '; wish_n[1] = ' + ns[1] + '; wish_n[2] = ' + ns[2] + ';\n';
+  const trace3 = '    tracen(wish_n[0]);\n    tracen(wish_n[1]);\n    tracen(wish_n[2]);\n';
+  {
+    // each wish moves on its own code once and on no other
+    const put = '    trace("C");\n    for (let mut w: i64 = 0; w < WISHES; w += 1) {\n        wish_id[0] = w + 1; wish_id[1] = (w + 1) % WISHES + 1; wish_id[2] = (w + 2) % WISHES + 1;\n' +
+      '        wish_n[0] = 0; wish_n[1] = 0; wish_n[2] = 0;\n        wish_count(WISH_CODE[w]);\n' + trace3 + '        wish_count(99);\n        tracen(wish_n[0]);\n    }\n' +
+      rows3([4, 8, 13], [0, 0, 0]) + '    for (let mut c: i64 = 0; c < 64; c += 1) { if (c != 41 && c != 10 && c != 52) { wish_count(c); } }\n' + trace3 +
+      '    wish_count(41);\n    wish_count(10);\n    wish_count(52);\n' + trace3;
+    const t = traced(start(put, {}, 5201));
+    const per = [];
+    for (let w = 0; w < WISHES; w++) per.push(t.slice(4 * w, 4 * w + 4).join(''));
+    ok(t.length === 4 * WISHES + 6 && per.every((x) => x === '1001'), 'wishes: each wish moves by one on its own code, its two neighbours and no other row move, and a code nobody holds moves nothing: ' + per.join(' '));
+    ok(t.slice(4 * WISHES).join() === '0,0,0,1,1,1', 'wishes: a code no row holds moves no row; each held code moves its own row by one: ' + t.slice(4 * WISHES).join());
+  }
+  {
+    // codes 2 and 3 also count by friend: 20 + f is a growth of friend f, 30 + f a trick of friend f
+    const put = '    trace("C");\n    bd[0] = piece(1, 0, 2);\n' + rows3([3, 14, 0], [0, 0, 0]) + '    ev(2, 0);\n' + trace3 +
+      '    bd[0] = piece(2, 0, 2);\n    ev(2, 0);\n' + trace3 +
+      '    bd[0] = piece(1, 0, 2);\n' + rows3([2, 22, 7], [0, 0, 0]) + '    ev(3, 0);\n' + trace3 +
+      '    bd[0] = piece(2, 0, 2);\n    ev(3, 0);\n' + trace3;
+    const t = traced(start(put, {}, 5202));
+    ok(t.join() === '1,1,0,1,2,0,1,1,0,1,2,1', 'wishes: a growth of Pip moves FEED ME and FEED FRIENDS, one of Coalby only FEED FRIENDS; a trick of Pip moves ZIGZAG TWICE and 6 FRIEND TRICKS, one of Coalby BIG YAWN TWICE too: ' + t.join());
+  }
+  {
+    // the pop: every treat of the kind that goes, plain or special; a friend and a frozen treat do not count
+    const put = '    trace("C");\n    ns_n = 0;\n    for (let mut c: i64 = 0; c < NC; c += 1) { mark[c] = 0 as u8; soot_layers[c] = 0 as u8; }\n' +
+      '    for (let mut c: i64 = 0; c < 5; c += 1) { bd[c] = 1 as u8; mark[c] = 1 as u8; }\n' +
+      '    bd[5] = 2 as u8; mark[5] = 1 as u8;\n    bd[6] = 2 as u8; mark[6] = 1 as u8;\n    bd[7] = piece(1, SP_BELLOWS, 0); mark[7] = 1 as u8;\n' +
+      '    bd[8] = piece(1, 0, 1); mark[8] = 1 as u8;\n    bd[9] = 3 as u8; soot_layers[9] = 4 as u8; mark[9] = 1 as u8;\n' + rows3([4, 9, 12], [0, 0, 0]) + '    resolve_pop();\n' + trace3;
+    const t = traced(start(put, {}, 5203));
+    ok(t.join() === '6,2,0', 'wishes: a pop of five SPARKs and a special one, two COALNUTs, a grown friend and a frozen TWIG moves the SPARK wish by 6 and the COALNUT wish by 2: ' + t.join());
+  }
+  {
+    // a chain counts at its fifth link only, once (the goal is lifted so the wish does not finish)
+    const put = '    trace("C");\n' + rows3([1, 0, 0], [0, 0, 0]) + '    for (let mut k: i64 = 1; k <= 8; k += 1) { g_chain = k; run_n = 0; ns_n = 0; start_pop(); tracen(wish_n[0]); }\n';
+    const t = traced(start(put, {}, 5204, (src) => { if (!/^const WISH_GOAL: i64\[22\] = \[1,/m.test(src)) throw new Error('wishes: WISH_GOAL starts with 1'); return src.replace(/^const WISH_GOAL: i64\[22\] = \[1,/m, 'const WISH_GOAL: i64[22] = [9,'); }));
+    ok(t.join() === '0,0,0,0,1,1,1,1', 'wishes: a chain counts at its fifth link only, once: ' + t.join());
+  }
+  for (const [label, moves, end, want, since] of [['won with 4 moves left', 4, 1, 1, 1], ['won with 3 moves left', 3, 1, 0, 1], ['lost with 4 moves left', 4, 2, 0, 0]]) {
+    const put = '    trace("C");\n' + rows3([13, 0, 0], [0, 0, 0]) + '    g_end = ' + end + ';\n    g_moves = ' + moves + ';\n    begin_results();\n    tracen(wish_n[0]);\n    tracen(g_since_night);\n';
+    const t = traced(start(put, { night: 1, since: 0 }, 5205));
+    ok(t.join() === want + ',' + since, 'wishes: a house ' + label + ' moves LIGHT 2 WITH 4 MOVES LEFT by ' + want + ' and the houses since the night by ' + since + ': ' + t.join());
+  }
+  {
+    const s = start('    trace("C");\n    wish_count(53);\n    tracen(wish_n[0]);\n', {}, 5206);
+    ok(traced(s).join() === '0', 'wishes: code 53 is counted and no wave 3 wish holds it');
+    const sites = [['fn start_pop()', 'wish_count(50)'], ['fn resolve_pop()', 'wish_count(40 + kind_of(c))'], ['fn begin_results()', 'wish_count(52)'], ['fn open_front()', 'wish_count(53)'], ['fn ev(code: i64, c: i64)', 'wish_count(code)']];
+    for (const [fn, call] of sites) { const at = SOURCE.indexOf(fn); ok(at >= 0 && SOURCE.slice(at, SOURCE.indexOf('\n}\n', at)).includes(call), 'wishes: ' + fn + ' counts through ' + call); }
+  }
+  {
+    // a wish done: 10 Buttons and 15 heart points to its speaker once, the heart jingle, the strip, a trace; the next settle writes it
+    const put = rows3([3, 14, 22], [5, 0, 0]) + '    wish_count(21);\n';
+    const s = start(put, {}, 5207);
+    ok(s.y.n0 === 6 && s.y.n1 === 0 && s.y.buttons === WISH_BUTTONS && s.y.hp0 === 10 + HP_WISH && s.y.candles === 0, 'wishes: FEED ME 6 TIMES done pays ' + WISH_BUTTONS + ' Buttons and ' + HP_WISH + ' heart points to Pip, and the list is not done: ' + JSON.stringify(s.y));
+    ok(s.y.callT >= 85 && s.y.callT <= 90 && s.y.callFriend === 1 && s.wishes.join() === '2', 'wishes: the strip waits about 90 ticks for Pip, the trace says wish 2: ' + JSON.stringify({ t: s.y.callT, f: s.y.callFriend, w: s.wishes }));
+    shot('PIP', 4, 133, AMBER, 'the strip names Pip in his colour');
+    shot(': WISH DONE!', 16, 133, GLOW, 'the strip says WISH DONE!');
+    s.wait(80);
+    shot(': WISH DONE!', 16, 133, GLOW, 'the strip is still up 80 ticks later');
+    s.wait(12);
+    ok(s.y.callT === 0, 'wishes: the strip counts down to 0 in 90 ticks, callT ' + s.y.callT);
+    shot(': WISH DONE!', 16, 133, GLOW, 'and gone after 90', true);
+    const again = start(rows3([3, 14, 22], [5, 0, 0]) + '    wish_count(21);\n    wish_count(21);\n    wish_count(21);\n', {}, 5208);
+    ok(again.y.n0 === 6 && again.y.buttons === WISH_BUTTONS && again.y.hp0 === 10 + HP_WISH && again.wishes.join() === '2', 'wishes: a done wish pays once, however often its code comes again: ' + JSON.stringify({ n: again.y.n0, b: again.y.buttons, h: again.y.hp0, w: again.wishes }));
+    // the pay is written at the next settle, with the rows
+    const settled = start(put, {}, 5207);
+    ok(E.saves()[5] === 0, 'wishes: nothing is written at the moment a wish is done');
+    const m = sbBot(2, 9).decide(settled.first);
+    let moved = null;
+    if (m) { settled.move(settled.first, m[0], m[1]); moved = settled.settle(); }
+    const w = E.saves();
+    ok(!!moved && w[5] === WISH_BUTTONS && (w[7] & 4095) >= 10 + HP_WISH && (w[20] & 1023) === 3 + 6 * 32, 'wishes: the next settle writes the Buttons, the hearts and the rows: ' + JSON.stringify({ moved: !!moved, b: w[5], hp: w[7] & 4095, rows: w[20] & 1023 }));
+  }
+  {
+    // the pay goes to the wish's own speaker: Coalby's wish pays Coalby, and his name is on the strip in MIST
+    const s = start(rows3([10, 14, 22], [2, 0, 0]) + '    wish_count(7);\n', { friends: 3 }, 5211);
+    ok(s.y.n0 === 3 && s.y.hp1 === HP_WISH && s.y.hp0 === 10 && s.y.callFriend === 2 && s.wishes.join() === '9', 'wishes: FIRE 3 BELLOWS done pays Coalby ' + HP_WISH + ' heart points and not Pip: ' + JSON.stringify({ n: s.y.n0, hp1: s.y.hp1, hp0: s.y.hp0, f: s.y.callFriend, w: s.wishes }));
+    shot('COALBY', 4, 133, MIST, 'a friend that is not Pip is named in MIST');
+    shot(': WISH DONE!', 28, 133, GLOW, 'the strip follows the longer name');
+  }
+  {
+    // the strip waits while a helper is armed (its prompt keeps the line) and counts down once it is put away
+    const s = start('    helpers[0] = 1;\n    g_armed_helper = 0;\n' + rows3([3, 14, 22], [5, 0, 0]) + '    wish_count(21);\n', {}, 5212);
+    s.wait(30);
+    ok(s.y.callT >= 85 && s.y.buttons === WISH_BUTTONS, 'wishes: the strip does not count down while a helper is armed: ' + s.y.callT);
+    shot('WARM MILK: A PICKS, B STOPS', 4, 133, AMBER, 'the armed prompt keeps the line while a wish waits');
+    s.press(BTN.B, 12);
+    ok(s.y.callT > 0 && s.y.callT < 80, 'wishes: the strip counts down once the helper is put away: ' + s.y.callT);
+  }
+  {
+    // the rows and the night's other fields round-trip through slots 20 and 21
+    const rows = [[3, 5], [14, 7], [22, 3]];
+    const fields = { night: 7, since: 2, candles: 5, pity: 2, streak: 9, waiting: 3, carried: 5 };
+    const put = rows3(rows.map((r) => r[0]), rows.map((r) => r[1])) + '    g_night = 7;\n    g_since_night = 2;\n    g_candles = 5;\n    g_pity = 2;\n    g_streak = 9;\n    g_waiting = 3;\n    g_carried = 5;\n    save_all();\n';
+    const s = start(put, { friends: 3 }, 5213);
+    const w = E.saves();
+    ok(w[20] === rowsWord(rows.map((r) => r[0]), rows.map((r) => r[1])) && w[21] === nightWord(fields), 'wishes: slots 20 and 21 hold the rows and the night fields as the plan lays them out: ' + w[20] + ' ' + w[21]);
+    s.reset(); s.wait(29); s.pump(BTN.START); s.wait(3);
+    ok(rowsOf(s).join() === '3,14,22' && [s.y.n0, s.y.n1, s.y.n2].join() === '5,7,3' && s.y.night === 7 && s.y.since === 2 && s.y.candles === 5 && s.y.pity === 2 && s.y.streak === 9 && s.y.waiting === 3 && s.y.carried === 5, 'wishes: a reset reads them back: ' + JSON.stringify(s.y));
+  }
+  {
+    // all three: a candle, a ribbon Parcel, then waiting when the mantel is full and warming the front Parcel when one already waits
+    const s = start('    bd[0] = piece(1, 0, 2);\n' + rows3([3, 14, 22], [5, 15, 6]) + '    g_candles = 3;\n    ev(2, 0);\n', {}, 5209);
+    ok(s.y.candles === 4 && s.y.m0 === 3 && s.y.waiting === 0 && s.wishes.join() === '2,104', 'wishes: the last wish of three gives a candle and a ribbon Parcel on the mantel, traced as 100 + candles: ' + JSON.stringify({ c: s.y.candles, m: s.y.m0, w: s.y.waiting, t: s.wishes }));
+    const full = '    trace("C");\n    bd[0] = piece(1, 0, 2);\n    g_candles = 3;\n' + rows3([3, 14, 22], [5, 15, 6]) + '    ev(2, 0);\n    tracen(g_waiting);\n    tracen(g_candles);\n    tracen(mantel_warmth[0]);\n' +
+      rows3([3, 14, 22], [5, 15, 6]) + '    ev(2, 0);\n    tracen(g_waiting);\n    tracen(g_candles);\n    tracen(mantel_warmth[0]);\n    mantel_warmth[0] = 99;\n    open_front();\n    tracen(g_waiting);\n    tracen(mantel_wrap[0]);\n    tracen(mantel_wrap[1]);\n    tracen(mantel_wrap[2]);\n';
+    const f = start(full, { mantel: FULL_MANTEL }, 5210);
+    ok(traced(f).join() === '1,4,0,1,5,8,0,1,1,3', 'wishes: with a full mantel the ribbon waits (bit 0); a second list lights its candle and warms the front Parcel by 8; the next opening lands the ribbon: ' + traced(f).join());
+  }
+
+  // ---- the Wish List screen, the lane's candle and hints, the card's wish lines ----
+  {
+    const rows = [[3, 2], [10, 3], [13, 1]];
+    const ids = rows.map((r) => r[0] - 1);
+    const saves = nightFixture(3, { friends: 7, night: 1, candles: 3, rows });
+    const s = laneFrom(saves, nightCart(), 5300);
+    s.wait(LANE_A_GUARD);
+    shot('3/7', 68, 3, AMBER, 'the top bar shows the candles: 3/7');
+    shot('LEFT RIGHT: WALK  A: GO  START: MENU', 4, 118, MIST, 'the first hint line');
+    shot('UP: MANTEL  DOWN: ALBUM', 4, 126, MIST, 'the second hint line');
+    shot('B: WISHES  SELECT: BASKET', 4, 134, MIST, 'once night 1 has begun the last hint line names B');
+    ok(palette(Array.from(E.fb()), 60, 65, 3, 9).size > 1, 'wishes: the candle sprite is in the top bar');
+    s.press(BTN.B, 3);
+    ok(s.q.mode === MODE.wishes && s.y.mode === MODE.wishes, 'wishes: B on the lane opens the Wish List, mode ' + s.q.mode);
+    const tryHouse = (w) => { if ((HELPS[3] >> w) & 1) return 3; for (let k = 0; k < 3; k++) { if ((HELPS[k] >> w) & 1) return k; } return -1; };
+    shot('WISH LIST', 62, 4, AMBER, 'the title');
+    shot('NIGHT 1', 118, 4, STEEL, 'the night number');
+    [['PIP:', 30, 18, FROST], ['COALBY:', 30, 44, FROST], ['CURL:', 30, 70, FROST],
+      ['FEED ME 6 TIMES', 30, 26, MIST], ['FIRE 3 BELLOWS', 30, 52, GLOW], ['LIGHT 2 WITH 4 MOVES LEFT', 30, 78, MIST],
+      ['2/6', 124, 32, MIST], ['DONE', 124, 58, GLOW], ['1/2', 124, 84, MIST],
+      ['10', 152, 24, AMBER], ['10', 152, 76, AMBER],
+      ['ALL 3: A CANDLE AND A RIBBON PARCEL', 6, 96, MIST], ['7 CANDLES: A STAR PARCEL', 52, 108, MIST], ['B: BACK', 6, 134, FROST]]
+      .forEach(([text, x, y, colour]) => shot(text, x, y, colour, 'the Wish List: ' + text));
+    [0, 2].forEach((i) => { const h = tryHouse(ids[i]); ok(h >= 0, 'wishes: wish ' + ids[i] + ' has a house to try'); if (h >= 0) shot('TRY NO. ' + (h + 1), 98, 18 + 26 * i, STEEL, 'the Wish List points row ' + i + ' at house ' + (h + 1)); });
+    const list = Array.from(E.fb());
+    shots.push({ frame: list, text: 'TRY NO. 4', x: 98, y: 44, colour: STEEL, label: 'a done wish has no TRY line', absent: true });
+    ok(!palette(list, 144, 159, 50, 56).has(AMBER), 'wishes: a done wish shows no Button reward');
+    for (let i = 0; i < 7; i++) {
+      const seen = palette(list, 6 + i * 6, 6 + i * 6 + 4, 106, 112);
+      seen.delete(NIGHT);
+      if (i < 3) ok([...seen].some((c) => c !== SLATE), 'wishes: candle ' + (i + 1) + ' is lit');
+      else ok(seen.size === 1 && seen.has(SLATE), 'wishes: candle ' + (i + 1) + ' is unlit (SLATE only): ' + [...seen].join());
+    }
+    shots.push({ frame: list, text: 'A PARCEL WAITS FOR A MANTEL SPOT', x: 6, y: 120, colour: FLAME, label: 'no waiting line without a waiting Parcel', absent: true });
+    s.press(BTN.A, 2);
+    ok(s.q.mode === MODE.wishes, 'wishes: A at once does not leave the Wish List');
+    s.wait(LANE_A_GUARD);
+    s.press(BTN.A, 2);
+    ok(s.q.mode === MODE.lane, 'wishes: A after the guard goes back to the lane, mode ' + s.q.mode);
+    s.press(BTN.B, 3);
+    ok(s.q.mode === MODE.wishes, 'wishes: B opens it again');
+    s.press(BTN.B, 2);
+    ok(s.q.mode === MODE.lane && JSON.stringify(E.saves()) === JSON.stringify(saves), 'wishes: B goes back, and looking at the Wish List writes nothing');
+    // the goal card lists the unfinished wishes this house helps, from y 76
+    s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === MODE.card && s.q.sel === 3, 'wishes: A opens the card of house 4, mode ' + s.q.mode + ' sel ' + s.q.sel);
+    const lines = [];
+    rows.forEach((r) => { const w = r[0] - 1; if (r[1] < GOAL[w] && ((HELPS[3] >> w) & 1)) lines.push([w, r[1]]); });
+    const names = ['', 'PIP', 'COALBY', 'CURL', 'PUFF', 'LULU'];
+    const texts = { 2: 'FEED ME 6 TIMES', 12: 'LIGHT 2 WITH 4 MOVES LEFT' };
+    ok(lines.length === 2, 'wishes: house 4 helps both unfinished wishes: ' + JSON.stringify(lines));
+    lines.forEach(([w, n], i) => shot(names[FRIEND[w]] + ': ' + texts[w] + ' ' + n + '/' + GOAL[w], 8, 76 + 8 * i, AMBER, 'the card lists wish ' + w));
+    shot('FRIENDS ON THE BOARD', 8, 92, MIST, 'the friends line sits below the wish lines');
+    shots.push({ frame: Array.from(E.fb()), text: 'COALBY: FIRE 3 BELLOWS 3/3', x: 8, y: 84, colour: AMBER, label: 'the card does not list a done wish', absent: true });
+  }
+  {
+    // three wishes this house helps: only two lines fit above FRIENDS ON THE BOARD; under SHOW ME AGAIN only one
+    const rows3w = [[3, 1], [13, 1], [14, 1]];
+    const names = ['', 'PIP', 'COALBY', 'CURL'];
+    const lineOf = (id, n) => names[FRIEND[id - 1]] + ': ' + ({ 3: 'FEED ME 6 TIMES', 13: 'LIGHT 2 WITH 4 MOVES LEFT', 14: 'FEED FRIENDS 15 TIMES' })[id] + ' ' + n + '/' + GOAL[id - 1];
+    const s = laneFrom(nightFixture(3, { friends: 7, night: 1, rows: rows3w }), nightCart(), 5304);
+    s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === MODE.card && rows3w.every((r) => (HELPS[3] >> (r[0] - 1)) & 1), 'wishes: house 4 helps all three wishes');
+    shot(lineOf(3, 1), 8, 76, AMBER, 'the first of three wish lines');
+    shot(lineOf(13, 1), 8, 84, AMBER, 'the second of three wish lines');
+    shot('FRIENDS ON THE BOARD', 8, 92, MIST, 'the third wish line is left out');
+    ok(!palette(Array.from(E.fb()), 8, 150, 92, 99).has(AMBER), 'wishes: no third wish line is drawn over FRIENDS ON THE BOARD');
+    const again = sbSession(E, nightCart('', '', { TIPS: 1 }), 5305, nightFixture(3, { friends: 7, night: 1, rows: rows3w, tips: 4194303 }));
+    again.wait(29); again.pump(BTN.START); again.wait(LANE_A_GUARD + 3); again.pump(BTN.A); again.wait(3);
+    shot('SELECT: SHOW ME AGAIN', 8, 76, AMBER, 'the card offers SHOW ME AGAIN when the tip was seen');
+    shot(lineOf(3, 1), 8, 84, AMBER, 'under SHOW ME AGAIN the first wish line starts at y 84');
+    shot('FRIENDS ON THE BOARD', 8, 92, MIST, 'and only one wish line fits there');
+  }
+  {
+    // a Parcel that waits for a mantel spot says so on the Wish List
+    const s = laneFrom(nightFixture(3, { friends: 1, night: 1, waiting: 1, mantel: FULL_MANTEL, rows: [[1, 0], [2, 0], [3, 0]] }), nightCart(), 5301);
+    s.press(BTN.B, 3);
+    ok(s.q.mode === MODE.wishes && s.y.waiting === 1, 'wishes: a waiting ribbon Parcel loads from slot 21, bit 25');
+    shot('A PARCEL WAITS FOR A MANTEL SPOT', 6, 120, FLAME, 'the Wish List says a Parcel waits for a mantel spot');
+  }
+
+  {
+    // a row whose id is not a wish reads as empty, and loading and standing on the lane write nothing
+    const saves = nightFixture(3, { night: 1, since: 2, candles: 5, pity: 3, streak: 9, carried: 6, rows: [[31, 5], [3, 2], [0, 7]] });
+    const s = laneFrom(saves, nightCart(), 5302);
+    s.wait(40);
+    ok(rowsOf(s).join() === '0,3,0' && s.y.n1 === 2 && s.y.night === 1 && s.y.since === 2 && s.y.candles === 5 && s.y.carried === 6, 'wishes: a row id above ' + WISHES + ' loads as an empty row, the other fields as saved: ' + JSON.stringify(s.y));
+    ok(s.writes.length === 0, 'wishes: loading a night and 40 lane ticks write nothing');
+    const big = nightFixture(3, { night: 1, pity: 7 });
+    const t = laneFrom(big, nightCart(), 5303);
+    ok(t.q.mode === MODE.lane && t.writes.length === 0 && t.y.pity === constant('PITY'), 'wishes: a pity above PITY loads clamped to PITY, without a write: ' + t.y.pity);
+  }
+
+  for (const sh of shots) {
+    const r = overlay(E, sh.frame, sh.text, sh.x, sh.y, sh.colour);
+    if (sh.absent) ok(r.lit > 0 && r.bad > 0, 'wishes: ' + sh.label);
+    else ok(r.lit > 0 && r.bad === 0, 'wishes: ' + sh.label + ': ' + r.bad + ' of ' + r.lit + ' pixels differ');
+  }
+  void VOID; void CINDER;
+  note('wishes: the tables, ' + scenarios.length + ' rolls, carry-over, counting and pay, the Wish List, the lane bar and the card');
+}
+
+// ---- 19. routing (3.4.1): from each route into the lane, with a night due, the lane entry begins the night ----
+async function routingNights(E) {
+  const NIGHT_HOUSES = constant('NIGHT_HOUSES'), MANTEL_OPEN_GUARD = constant('MANTEL_OPEN_GUARD');
+  const MODE = { lane: 1, card: 2, board: 3, results: 4, mantel: 5, wishes: 9, befriend: 7 };
+  // every tick off the lane the houses-since counter is forced to `due`, so any way back to the lane meets a due night
+  const forced = (due) => '    if (g_mode != M_LANE && g_night > 0) { g_since_night = ' + due + '; }\n';
+  const session = (put, due, saves, seed) => sbSession(E, nightCart(put || '', forced(due), undefined), seed || 5400, saves);
+  const rowsFilled = (s) => [s.y.w0, s.y.w1, s.y.w2].every((id) => id >= 1 && id <= 6);
+  // the lane routes from one session: each arrival begins the next night with fresh rows and a write of exactly 20, 21 and 63
+  {
+    const s = session('', NIGHT_HOUSES, nightFixture(3, { night: 1 }));
+    let expect = 1;
+    const arrive = (label) => {
+      expect++;
+      const wrote = [...new Set(s.writes.filter((x) => x.tick > arrived).flatMap((x) => x.slots))].sort((a, b) => a - b);
+      ok(s.q.mode === MODE.lane && s.y.night === expect && s.y.since === 0 && rowsFilled(s), 'routing: ' + label + ' begins night ' + expect + ': ' + JSON.stringify({ mode: s.q.mode, night: s.y.night, since: s.y.since, rows: [s.y.w0, s.y.w1, s.y.w2] }));
+      ok(wrote.includes(21) && wrote.includes(63) && wrote.every((i) => i === 20 || i === 21 || i === 63), 'routing: ' + label + ' writes slots 21 and 63, and 20 when the rows change, and nothing else: ' + wrote.join());
+    };
+    let arrived = 0;
+    const mark = () => { arrived = s.tick; };
+    s.wait(29);
+    ok(s.y.night === 1, 'routing: night 1 is on the title');
+    mark(); s.pump(BTN.START); s.wait(3); arrive('the title\'s START');
+    mark(); s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === MODE.card, 'routing: A opens the goal card, mode ' + s.q.mode);
+    s.wait(3); s.pump(BTN.B); s.wait(3); arrive('the goal card\'s B');
+    mark(); s.pump(BTN.DOWN); s.wait(3);
+    ok(s.q.mode === 6, 'routing: DOWN opens the album, mode ' + s.q.mode);
+    s.pump(BTN.B); s.wait(3); arrive('the album\'s B');
+    mark(); s.pump(BTN.UP); s.wait(3);
+    ok(s.q.mode === MODE.mantel, 'routing: UP opens the mantel, mode ' + s.q.mode);
+    s.pump(BTN.B); s.wait(3); arrive('the mantel\'s B');
+    mark(); s.pump(BTN.SELECT); s.wait(3);
+    ok(s.q.mode === 8, 'routing: SELECT opens the Basket, mode ' + s.q.mode);
+    s.pump(BTN.B); s.wait(3); arrive('the Basket\'s B');
+    mark(); s.pump(BTN.B); s.wait(3);
+    ok(s.q.mode === MODE.wishes, 'routing: B opens the Wish List, mode ' + s.q.mode);
+    s.pump(BTN.B); s.wait(3); arrive('the Wish List\'s B');
+    mark(); s.pump(BTN.B); s.wait(LANE_A_GUARD + 2);
+    ok(s.q.mode === MODE.wishes, 'routing: B opens the Wish List again, mode ' + s.q.mode);
+    s.pump(BTN.A); s.wait(3); arrive('the Wish List\'s A');
+    mark(); s.pump(BTN.START); s.wait(3);
+    ok(s.q.mode === 0, 'routing: START on the lane opens the title, mode ' + s.q.mode);
+    s.pump(BTN.START); s.wait(3); arrive('the title\'s START from the lane');
+    // LEAVE HOUSE, through a pause on an idle board
+    s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(CARD_A_GUARD + 2); s.pump(BTN.A); s.wait(3);
+    if (s.q.mode === MODE.card) { s.wait(CARD_A_GUARD); s.pump(BTN.A); s.wait(3); }
+    ok(s.q.mode === MODE.board, 'routing: the board is up, mode ' + s.q.mode);
+    s.wait(100); mark(); s.pump(BTN.START);
+    for (let i = 0; i < 400 && !s.q.paused; i++) s.pump(0);
+    ok(s.q.paused === 1, 'routing: the pause opened');
+    for (let i = 0; i < 5; i++) { s.pump(BTN.DOWN); s.pump(0); }
+    s.pump(BTN.A); s.wait(3);
+    arrive('LEAVE HOUSE');
+  }
+  // a night that is not due does not begin: the same routes with the counter held one short
+  {
+    const s = session('', NIGHT_HOUSES - 1, nightFixture(3, { night: 1 }));
+    s.wait(29); s.pump(BTN.START); s.wait(3);
+    s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(3); s.wait(3); s.pump(BTN.B); s.wait(3);
+    s.pump(BTN.B); s.wait(3); s.pump(BTN.B); s.wait(3);
+    ok(s.q.mode === MODE.lane && s.y.night === 1 && s.writes.length === 0, 'routing: with the houses since one short of due no night begins and nothing is written: ' + JSON.stringify(s.y));
+  }
+  // the results: a lost house, then a won Sleepover with a befriending, then a won house whose Parcel is warm
+  const home = (s, house) => { s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.A); s.wait(CARD_A_GUARD + 4); s.pump(BTN.A); for (let i = 0; i < 900 && !s.notes.includes('P'); i++) s.pump(0); ok(s.notes.includes('P') && s.q.house === house, 'routing: the probe ran on the board of house ' + (house + 1) + ': ' + s.q.house); s.pump(0); };
+  const leave = (s) => {
+    const seen = [];
+    for (let i = 0; i < 60 && (s.q.mode === MODE.results || s.q.mode === MODE.befriend); i++) {
+      seen.push(s.q.mode);
+      s.wait(90); s.pump(BTN.A); s.wait(2);
+    }
+    return seen;
+  };
+  {
+    const s = session('    g_end = 2;\n    begin_results();\n', NIGHT_HOUSES, nightFixture(3, { night: 1 }));
+    home(s, 3);
+    const before = s.y.night;
+    ok(s.q.mode === MODE.results, 'routing: a lost house shows the results, mode ' + s.q.mode);
+    const seen = leave(s);
+    ok(s.q.mode === MODE.lane && s.y.night === before + 1 && s.y.since === 0 && rowsFilled(s) && !seen.includes(MODE.befriend), 'routing: the results of a lost house lead to the lane and begin the night: ' + JSON.stringify({ seen, mode: s.q.mode, night: s.y.night, before }));
+  }
+  {
+    const s = session('    g_befriended = true;\n    g_end = 1;\n    g_moves = 3;\n    begin_results();\n', NIGHT_HOUSES, nightFixture(9, { night: 1 }));
+    home(s, 9);
+    const before = s.y.night;
+    ok(s.q.mode === MODE.results, 'routing: a won Sleepover shows the results, mode ' + s.q.mode);
+    const seen = leave(s);
+    let guard = 0;
+    while (s.q.mode === MODE.mantel && guard++ < 6) { s.wait(60); s.pump(BTN.B); s.wait(2); }
+    ok(seen.includes(MODE.befriend), 'routing: the Sleepover\'s results pass the befriending screen: ' + seen.join());
+    ok(s.q.mode === MODE.lane && s.y.night >= before + 1 && s.y.since === 0 && rowsFilled(s), 'routing: the befriending screen\'s A reaches the lane and begins the night: ' + JSON.stringify({ seen, mode: s.q.mode, night: s.y.night, before }));
+  }
+  {
+    // a won house leaves a warm front Parcel: the lane entry begins the night and the mantel opens at once; its B and the reveal's end both come back through the lane
+    const s = session('    mantel_wrap[0] = 3;\n    mantel_warmth[0] = 40;\n    g_end = 1;\n    g_moves = 3;\n    begin_results();\n', NIGHT_HOUSES, nightFixture(3, { night: 1 }));
+    home(s, 3);
+    const before = s.y.night;
+    leave(s);
+    ok(s.q.mode === MODE.mantel && s.y.night === before + 1, 'routing: a warm Parcel after the results opens the mantel, and the night began first: ' + JSON.stringify({ mode: s.q.mode, night: s.y.night, before }));
+    s.wait(MANTEL_OPEN_GUARD + 2);
+    for (let t = 0; t < 3; t++) { s.pump(BTN.A); s.wait(2); }
+    s.wait(50);
+    ok(s.q.mode === MODE.mantel, 'routing: three taps open the Parcel, mode ' + s.q.mode);
+    const mid = s.y.night;
+    s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === MODE.lane && s.y.night === mid + 1 && s.y.since === 0, 'routing: closing the opening\'s reveal comes back through the lane and begins the night: ' + JSON.stringify({ mode: s.q.mode, night: s.y.night, mid }));
+  }
+  note('routing: every way back to the lane begins a due night: the title, the card, the album, the mantel, the Basket, the Wish List, LEAVE HOUSE, the results, the befriending screen and a mantel opening');
 }
 
 async function probes(E) {

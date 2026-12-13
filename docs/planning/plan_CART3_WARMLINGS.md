@@ -236,11 +236,30 @@ comments, the guide section, test names or commit text:
   game; the nearest are plain pause menus (restart, quit, continue) and save-for-later help pages. They are plain
   phrases, not names, and no game's wording is copied. Nothing about the board waiting asks anything of a child: no
   clock, no cost, no loss beyond the board position.
+- Searched for nights, wishes and candles (2026-12-12 and 2026-12-13), none found as a game, a message or a mechanic:
+  WISH LIST, `NAME: WISH DONE!`, STAR PARCEL and the candles (nearby: The Sims 3's Wishes panel with its Lifetime Wish
+  and Lifetime Happiness points; Pokemon's move Wish, which Jirachi learns; Pokemon Cafe ReMix's customer orders;
+  Pokemon GO's seven stamps and its breakthrough; a promotional "Starlight Parcel" of Neverwinter; a mobile "Wish
+  Match" game; an itch.io game whose candle wishes pick the colours of guests, with no list, no pay and no Parcel;
+  pinned: a wish is a friend's own wish, never an order or a customer, and it never recruits a friend; candles come
+  from finished wish lists, never from days, logins or stamps, and are never a breakthrough; there is no lifetime
+  wish, no wish points and no wish-granting star creature; a star Parcel is never sold or given for logging in and is
+  never an encounter). The 22 wish lines (A ROARING CHAIN, ZIGZAG TWICE, FEED ME 6 TIMES, POP 30 SPARKS, MAKE 4
+  BELLOWS, MAKE 2 POTBELLIES, BIG YAWN TWICE, SCRUB 12 SOOT, POP 30 COALNUTS, FIRE 3 BELLOWS, TICK IT OFF TWICE, POP
+  30 TWIGS, LIGHT 2 WITH 4 MOVES LEFT, FEED FRIENDS 15 TIMES, SNEEZE TWICE, POP 30 PUFFBALLS, THAW 8 FROST, WAKE 6
+  KINDLINGS, WARM WINGS TWICE, POP 30 GLASSBEADS, WARM 6 KINDLINGS and 6 FRIEND TRICKS) and the Wish List's lines (`ALL
+  3: A CANDLE AND A RIBBON PARCEL`, `7 CANDLES: A STAR PARCEL`, `A PARCEL WAITS FOR A MANTEL SPOT`, `TRY NO. n`, `NIGHT
+  n`): a search for a ROARING CHAIN combo in match-3 games and one for a MAKE 4 BELLOWS objective found nothing (the
+  nearest: chain-reaction boosters in Royal Chain and Chain 3!, and the bellows puzzles of The Incredible Machine).
+  They are plain phrases built from our own words (treats, specials and tricks), not names; no game's wording is
+  copied. Nothing on the Wish List asks anything of a child: no clock, no cost, no loss; an unfinished wish only
+  stays one more night and then goes.
 
 Required for wave 3: a clump is never matched by colour, never freed, and never ends or threatens anything; Lulu has
 no moon; the clump has no wings, no face and no eyes; WARM MILK is a mug; HEARTH BREATH never clears pieces, is never
 picked before a house and never lasts a whole house; Granny's flame has no face or voice and she is never fed logs on
-screen; no decoration is a snow figure or a string of lights.
+screen; no decoration is a snow figure or a string of lights; a wish is never an order or a customer and never
+recruits a friend; candles are never days, stamps or a breakthrough, and a star Parcel is never an encounter.
 
 Required: our own fiction and names (WARMLINGS, Cinder Close and its five streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, AGLOW, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
@@ -413,9 +432,9 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | 6 | Hearth Night best score |
 | 7..12 | friends 1..6: heart points (12 bits) + Stars of the Night (8) x4096 + lifetime tricks (10) x1048576 |
 | 13..18 | album pages 1..6: owned (6 bits) + shiny (6) x64 + duplicates (6 x 2 bits) x4096 |
-| 19 | the mantel: 3 Parcels x (wrap 3 bits: 0 empty, 1 paper, 2 string, 3 ribbon, 4 star; + warmth 7 bits), 10 bits each, the front one at bit 0 |
-| 20 | Wish List: 3 x (wish id 5 bits + progress 4 bits) |
-| 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 |
+| 19 | the mantel: 3 Parcels x (wrap 3 bits: 0 empty, 1 paper, 2 string, 3 ribbon, 4 star (wave 3; a wrap above 4 reads as empty, above 3 in wave 2); + warmth 7 bits), 10 bits each, the front one at bit 0 |
+| 20 | Wish List (wave 3): 3 rows x 10 bits at bits 0, 10 and 20, each wish id + 1 (5 bits; 0 is an empty row) + progress (5 bits) x32; an id above `WISHES` reads as an empty row |
+| 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 + Parcels waiting for a mantel spot (2 bits: bit 0 the ribbon, bit 1 the star) x33554432 + rows carried over (3 bits, one per row) x134217728 |
 | 22 | the Basket (wave 3): helpers, 3 kinds x 5 bits (at most 9 each) + lane decorations owned (8) x32768 + shown (8) x8388608 (masked by owned on load) |
 | 23 | tips seen (wave 2, 3.8): tips T0..T14, one bit each (bits 0..14) + sightings GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO (bits 15..20) + the migration bit (bit 21, 2.6) |
 | 24 | lifetime matches, capped at 2,097,151 (21 bits; never shown), plus the Glints of houses 46..50 at bits 21..30 (wave 3); read as `& 2097151`, and the Glints only when house 45 is lit, because a wave 2 save with more matches would otherwise light them |
@@ -487,7 +506,8 @@ and T6 (SKY LANTERN and COMBO not), slot 23 still 0 as loaded (the migration of 
 | `WARM_PER_HOUSE`, `WARM_MANTEL_FULL` | 8, 8 | warmth a won house adds to the front Parcel; warmth a Parcel adds when the mantel is full |
 | `END_HOLD` | 45 | ticks the board stays up after the last goal is met or the last move is played (HOUSE LIT! or THE FIRE DIMS shows on it) |
 | `PITY` | 3 | Parcels without a new keepsake before one is guaranteed (the counter stops there) |
-| `NIGHT_HOUSES` | 3 | houses cleared before a cold start begins a new night |
+| `NIGHT_HOUSES`, `WISH_OPEN_HOUSE` | 3, 2 | houses won before the lane entry begins a new night; the index of the house whose first light begins night 1 (house 3) |
+| `WISHES`, `WISH_BUTTONS`, `STAR_CANDLES` | 22, 10, 7 | wishes in the table (ids 1..22 in a row; wave 4 adds Granny's), Buttons a done wish pays, candles that make a star Parcel |
 | `PTS_COMBO` (wave 2) | 180 | score of a combo, on top of what it pops |
 | `TIP_LOOK`, `TIP_AFTER` (wave 2) | 24, 600 | ticks the board holds on a tip's event while the highlight blinks; idle ticks the last caption of a tip stays up (the clock stops while the board moves; the next swap or B ends it sooner) |
 | `TIP_PATIENCE` (wave 2) | 4 | moves a tip step waits for its event before the tip ends without being marked seen (3.8; following the pointer, no step of a street-1 tip takes more than 3) |
@@ -759,11 +779,31 @@ nothing. Each is spent at the pick and the board is kept at once. A Parcel can h
 40%, star 100%). Also eight lane decorations (160 to 600, 2,820 in all). Bought moves do not exist; the kindle streak
 already gives +2 moves at tier 5.
 
-**Nights, not days** (wave 3; the console has no clock): a cold start begins a new night when `NIGHT_HOUSES` houses
-were cleared since the last one began. Each night draws a **Wish List** of 3 wishes from a table of 24, voiced by
-befriended friends (`COALBY: FIRE TWO BELLOWS`, `PIP: A ROARING CHAIN`, `CURL: THREE GLINTS ON A HOUSE`), seeded by
-the night counter so a reload cannot reroll it. A wish done pays 10 Buttons and 15 heart points to its speaker; all
-three pay a ribbon Parcel and a **candle**; 7 candles make a star Parcel.
+**Nights, not days** (wave 3; the console has no clock): `enter_lane()` begins a new night when it is due: night 1
+once house 3 has a Glint, then once `NIGHT_HOUSES` houses were won since the last one began (the count rises at a won
+house's results). Every way back to the lane goes through `enter_lane()`, so a due night begins whichever screen the
+player returns from, and a night begun is saved at once (slots 20, 21 and 63). Each night draws a **Wish List** of 3
+wishes from a table of 22 (wave 4 adds Granny's), voiced by befriended friends and opened by a house (`COALBY: FIRE 3
+BELLOWS`, `PIP: A ROARING CHAIN`, `CURL: LIGHT 2 WITH 4 MOVES LEFT`).
+
+- **The roll** is a tiered min-hash over the open wishes (the speaker is a friend and the wish's house has a Glint),
+  seeded by the night counter and the save's salt so a reload cannot reroll it. An empty row takes the wish with the
+  lowest key `tier * 2^31 + hash(night, salt, row * 32 + wish)`, where the tier adds 4 if the wish does not fit the
+  first unlit house and the two after it (`WISH_FITS`; every wish fits once all houses are lit), 2 if it was on last
+  night's list, and 1 if its speaker already has a row. A night's rows are therefore three different wishes, from
+  three different friends when three are befriended, and rarely a repeat.
+- **Carry-over.** A finished row is replaced at the next night. An unfinished row stays one night with its progress
+  (marked in slot 21) and is replaced at the night after, so a wish never lasts longer than two nights and nothing is
+  lost or counted against the player.
+- **Counting** is by event code through `wish_count(code)`: the board's event codes (a growth is code 2 and also 20 plus
+  its friend, a trick 3 and also 30 plus its friend, and so on), 40 plus the kind for each treat that pops (not a
+  friend, not a frozen treat), 50 for a chain of 5, 52 for a won house with 4 moves left, 53 for a Parcel opened. A
+  wish's progress is capped at its goal.
+- **A wish done** pays `WISH_BUTTONS` Buttons and `HP_WISH` heart points to its speaker, plays the heart jingle and
+  shows `NAME: WISH DONE!` on the board for 90 ticks; it is saved with the next settle. **All three done** pay a
+  **candle** (up to `STAR_CANDLES`) and a ribbon Parcel: it goes on the mantel, or waits (slot 21's waiting bit) when
+  the mantel is full, warming the front Parcel by `WARM_MANTEL_FULL` when one already waits; a waiting Parcel lands at
+  the next opening. 7 candles make a star Parcel (the prize table above).
 
 **Kindle streak** (wave 4): houses won in a row. 3: start with a BELLOWS on the board; 5: +2 moves; 8: start with a
 SKY LANTERN. A loss drops one tier (8+ to 5, 5-7 to 3, 3-4 to 0), never to zero from the top.
@@ -1392,8 +1432,9 @@ size; the side panel there is a placeholder.
 | Screen | Controls | Content |
 |---|---|---|
 | TITLE | A or START: play | `WARMLINGS` at scale 2 (AMBER, EMBER shadow), the subtitle, your befriended friends bobbing on a mantel, `A: CONTINUE` or `A: NEW HEARTH`; B on a save: START OVER (confirm) |
-| LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 3); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, candles and the mantel's three Parcels; the Basket's decorations that are shown, drawn on their houses (3.6); three hint lines at y 118, 126 and 134 (`LEFT RIGHT: WALK  A: GO  START: MENU`, `UP: MANTEL  DOWN: ALBUM`, `SELECT: BASKET`) |
-| GOAL CARD | A: light it; B: back; SELECT (wave 2, a house whose tip was seen): show me again | the house name (`NO. 4 COAL CELLAR ROW`), its goals with icons, moves, hosts' portraits, best Glints; wave 2: the last caption of the house's tip in place of wave 1's `draw_tip` text, never step 0, which points at a board that is not there (a house without a tip shows the last caption of the tip for its first goal that has one: SWEEP T2, WAKE T4, GROW T3, MELT T9 in street 2 or T13 in street 3, GATHER T14; SCORE and FRIEND have none, since T8 names Coalby, and such a card shows no caption); a GATHER goal draws its treat beside the count, here and on the board chip, and `SELECT: SHOW ME AGAIN` under it once that tip was seen |
+| LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 3); B: the Wish List (wave 3, from night 1); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, from night 1 the candle sprite with `n/7` in AMBER at (60, 3) and (68, 3), and the mantel's three Parcels; the Basket's decorations that are shown, drawn on their houses (3.6); three hint lines at y 118, 126 and 134 (`LEFT RIGHT: WALK  A: GO  START: MENU`, `UP: MANTEL  DOWN: ALBUM`, `B: WISHES  SELECT: BASKET`; before night 1 the last reads `SELECT: BASKET` alone) |
+| GOAL CARD | A: light it; B: back; SELECT (wave 2, a house whose tip was seen): show me again | the house name (`NO. 4 COAL CELLAR ROW`), its goals with icons, moves, hosts' portraits, best Glints; wave 2: the last caption of the house's tip in place of wave 1's `draw_tip` text, never step 0, which points at a board that is not there (a house without a tip shows the last caption of the tip for its first goal that has one: SWEEP T2, WAKE T4, GROW T3, MELT T9 in street 2 or T13 in street 3, GATHER T14; SCORE and FRIEND have none, since T8 names Coalby, and such a card shows no caption); a GATHER goal draws its treat beside the count, here and on the board chip, and `SELECT: SHOW ME AGAIN` under it once that tip was seen; wave 3: from y 76 (84 under `SELECT: SHOW ME AGAIN`), at most two lines in AMBER for the night's unfinished wishes that this house helps (`WISH_HELPS`), `PIP: FEED ME 6 TIMES 2/6` |
+| WISH LIST (wave 3) | B or A (from `LANE_A_GUARD` ticks in): back to the lane; nothing is written | `WISH LIST` at (62, 4) in AMBER with an EMBER shadow and `NIGHT n` at (118, 4) in STEEL; three rows at y 16, 42 and 68: the speaker's portrait at x 6, `NAME:` in FROST at (30, y+2), `TRY NO. n` in STEEL at (98, y+2) (the first unlit house if it helps, else the first lit one that does; none when done), the wish's text in MIST at (30, y+10), a 90 px bar in SLATE with FLAME progress (GLOW when done) at y+18, the count `n/goal` and the Button icon with `10` in AMBER, or `DONE` in GLOW; then `ALL 3: A CANDLE AND A RIBBON PARCEL` at (6, 96), seven candles at (6, 106), 6 px apart (lit: the candle sprite, unlit: a SLATE block), `7 CANDLES: A STAR PARCEL` at (52, 108), `A PARCEL WAITS FOR A MANTEL SPOT` in FLAME at (6, 120) while one waits, and `B: BACK` in FROST at (6, 134) |
 | TIPS BOOK (wave 2, from pause) | LEFT and RIGHT turn pages; B back | one page per tip counted seen (3.8): its sprite and its captions after the first (what happened, never the step that points at a board), no title; a last page lists the six combos with what each blast does (3.3) |
 | RESULTS | A: next beat; B: skip animations | 3.6 |
 | MANTEL | LEFT and RIGHT pick a Parcel; A taps to open a warm one; B back | the three Parcels with warmth bars; the opening ceremony; an opened Parcel that holds a helper shows its icon at (12, 127) and `+1 <NAME>` in GLOW at (22, 128), with `A: CLOSE` at (120, 128) |
@@ -1404,7 +1445,7 @@ size; the side panel there is a placeholder.
 **Returning to the lane (wave 3).** Every way back to the lane calls `enter_lane()`, the only code that sets the lane
 mode: the title's START, the results and the befriend screen, the mantel, the album, the goal card's B and LEAVE HOUSE
 (and, with their screens, the Basket and the Wish List). It sets the mode and the screen timer, puts Wick at the
-selected house and starts the scene's music; a night begins there once the nights exist. Two routes keep Wick's walk:
+selected house and starts the scene's music; a night that is due begins there (3.6), and a test forces one due on every screen and checks each route. Two routes keep Wick's walk:
 the results put him at the house just played, so the walk to the next house shows, and the mantel puts him back where
 he stood, so a visit does not skip it. The test finds the lane mode set in one place, and moves Wick away while a house,
 the card or the album is up to see that each route brings him back.
