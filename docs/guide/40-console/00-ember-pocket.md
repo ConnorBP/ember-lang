@@ -808,8 +808,9 @@ by calling `spr` at the old positions; make the spark fall with a `vy` global.
 LAST EMBER is the default cart: an endless runner about the last ember of a campfire in a rainy night. A
 bigger flame scores more but is easier to hit. It is a project of six files: `main.ember` (the header and the
 list of the others) and `constants.ember`, `sprites.ember`, `world.ember`, `hazards.ember` and `hud_game.ember`.
-Open them from the **Files** button above the editor, or press **Go to** (Ctrl+Shift+O) and type a name; a name is found
-in whichever file holds it. Here is where to poke.
+Open them from the **Files** button above the editor (on a phone it is a button on the editor's top bar, between
+Find and More), or press **Go to** (Ctrl+Shift+O) and type a name; a name is found in whichever file holds it. Here is
+where to poke.
 
 | Want to change | Where |
 |---|---|
@@ -840,8 +841,8 @@ HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an is
 the list of the other 19 files in the order they are joined, each under a line that says what it holds (`constants`,
 `state`, three `sprites_` files, `text`, `room`, `needs_mood`, `actions`, `draw_room`, `design`, `hud_input`,
 `saves`, `design_draw`, `letter_whittle`, `work_garden`, `dream`, `neighbours` and `help_start`); the **Files** button
-above the editor opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in whichever file holds it. Press
-SELECT in the game for DESIGN mode (the clock pauses) to place furniture.
+above the editor (on a phone, on the editor's top bar) opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in
+whichever file holds it. Press SELECT in the game for DESIGN mode (the clock pauses) to place furniture.
 
 **The screen.** HOMEFIRE never calls `backlight`. Try `backlight(60)` at the top of `draw_room` for a darker
 room (the HUD dims too, see Backlight in section 3).
@@ -951,8 +952,8 @@ walk, an album and Granny's Basket. It is about 4,400 lines in 19 files. `main.e
 the other 18 files in the order they are joined, each under a line that says what it holds (`constants`, `state`,
 three `sprites_` files, `board`, `cascade`, `goals_phases`, `tips`, `draw_board`, `mantel_album`, `wishes_results`,
 `lane_basket_helpers`, `sound_saves`, `draw_results_album`, `draw_lane_basket`, `lifecycle` and `tunes_boot`); the
-**Files** button above the editor opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in whichever file
-holds it.
+**Files** button above the editor (on a phone, on the editor's top bar) opens any of them, and **Go to**
+(Ctrl+Shift+O) finds a name in whichever file holds it.
 
 | Want to change | Where |
 |---|---|

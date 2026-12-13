@@ -31,7 +31,7 @@ Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)`
 
 ## Carts of several files
 
-A cart can have several files (tabs above the editor, a Files list; imports are resolved on the page by `cart_bundle.js`). The editor's tools
+A cart can have several files (tabs above the editor, a Files list, which a phone opens from the Files button on the editor's top bar between Find and More; imports are resolved on the page by `cart_bundle.js`). The editor's tools
 look at every file: Go to lists the symbols of all files (the file name sits beside the line), go to definition (F12, Ctrl/Cmd+click) opens the
 file a name is defined in and the status line's Back link returns to the file you came from, F12 or Ctrl/Cmd+click on an `import "util.ember";`
 line opens that file, completion, signature help, the hover card and the did-you-mean hint use names from every file, the Sprite tool keeps
@@ -86,8 +86,9 @@ Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves
 
 **On a phone** (below 600 px wide, or a landscape phone below 500 px tall) the page is one screen that does not scroll
 (`phone_shell.js`). The console fills it, the code editor slides over it, and Saves, Log, Docs, Music and the menu open as
-sheets; Back or Esc closes the top one. A phone tall enough gets a bottom bar (Play, Code, Saves, Docs, More); a shorter one
-gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
+sheets; Back or Esc closes the top one. The editor's top bar holds Close, the open file's name, Find, Files and the overflow menu (a "Go to error" pill joins
+them while the key strip shows, and shrinks to a "!" below 420 px; an error in another file puts a small count on Files). A phone tall enough gets a bottom bar
+(Play, Code, Saves, Docs, More); a shorter one gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
 by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
 
 **iOS Safari** needs iOS 16.2 or later (`color-mix`; `@container` and `overflow-x: clip` 16.0, `inert` 15.5, `:has` and `dvh`
