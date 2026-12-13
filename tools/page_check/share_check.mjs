@@ -411,6 +411,21 @@ async function once() {
     const m = await openShare(a);
     check(/cart=hello/.test(m.code) && /as it ships/.test(m.notes.join(' ')) && !/#share/.test(m.code), 'stock: an unedited shipped cart shares as a short ?cart= link');
     await a.key('Escape', 'Escape', 27);
+    // HOMEFIRE and LAST EMBER ship as several files (console/carts/<id>/): unedited they are still the stock cart, edited they share as a project
+    for (const id of ['homefire', 'last_ember']) {
+      await fresh(a, BASE + '?cart=' + id);
+      const n = await a.ev('EP.App.session().order.length');
+      const sm = await openShare(a);
+      check(n > 4 && /cart=/.test(sm.code) && new RegExp('cart=' + id).test(sm.code) && /as it ships/.test(sm.notes.join(' ')) && !/#share/.test(sm.code), 'stock: unedited ' + id + ' (' + n + ' files) shares as a short ?cart= link ' + sm.code.slice(0, 80));
+      await a.key('Escape', 'Escape', 27);
+    }
+    const dir = path.join(root, 'console', 'carts', 'last_ember'), parts = { 'main.ember': fs.readFileSync(path.join(dir, 'main.ember'), 'utf8') };
+    fs.readdirSync(dir).sort().filter((f) => f !== 'main.ember').forEach((f) => { parts[f] = fs.readFileSync(path.join(dir, f), 'utf8'); });
+    parts['hazards.ember'] += '// edited\n';
+    await fresh(a, BASE); await stage(a, 'last_ember', parts); await go(a, BASE); await ready(a);
+    const em = await openShare(a);
+    check(!/as it ships/.test(em.notes.join(' ')) && !/cart=last_ember/.test(em.code) && !!btnOf(em, 'Copy whole cart') && !btnOf(em, 'Download project').d, 'stock: LAST EMBER with one part edited is no longer the stock cart; it shares as its files (' + em.notes.join(' ').slice(0, 100) + ')');
+    await a.key('Escape', 'Escape', 27);
   });
 
   await sect('mine', async () => {

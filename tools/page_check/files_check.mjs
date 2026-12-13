@@ -6,7 +6,7 @@
 // Both modules run (the wasm EH one, then wasm2js under #js; ONLYEH=1 for the first only). Sections: strip (one file looks as before), make (a second file, imported), break (error badge on the
 // tab, status counts, the Log link and the jump), trap (a trap never switches tabs; its link opens the file), rename (the import
 // offer, the undo history follows), reload (tabs, active tab, caret), delete (with a confirm), revert (file and cart, the kept
-// project is offered back), stuck (a hung two-file project is set aside and restored), older-stuck (an older two-file stuck draft a newer hang sets aside: held on Restore, its hung tag kept through Revert cart, an edit of it compiles it and the stuck copy stays), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), full restore (a stuck restore whose backup does not fit changes nothing), crlf (a saved draft with CR reaches the compiler as stored), shipped (hello, last_ember, homefire, warmlings: one tab, no file keys), shots (1280x900 and 980x800).
+// project is offered back), stuck (a hung two-file project is set aside and restored), older-stuck (an older two-file stuck draft a newer hang sets aside: held on Restore, its hung tag kept through Revert cart, an edit of it compiles it and the stuck copy stays), full (storage nearly full: a rename, the set-aside and the set-aside of an unreadable list are refused, nothing is deleted), full restore (a stuck restore whose backup does not fit changes nothing), crlf (a saved draft with CR reaches the compiler as stored), shipped (hello, last_ember, homefire, warmlings: one tab, no file keys, the bytes of the committed bundle), split (HOMEFIRE and LAST EMBER open as several files: the list, every file opens, an edit in a part hot-swaps and stores that part only, an error maps to its part and line, Revert file and Revert cart, main edited alone, an older one-file draft), shots (1280x900 and 980x800).
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -478,7 +478,7 @@ async function runModule(tag, hash) {
       check(all.length === 3 && all.every((x) => x[0] === PIN[id][0] && x[1] === PIN[id][1]) && cold.length === 1, 'shipped: ' + id + ' sends ' + PIN[id][0] + ' bytes, FNV-1a ' + PIN[id][1] + ', on cold load, Reset and hot swap (' + JSON.stringify(all) + ')');
       const t = await tabs();
       const st = await evj('EP.App.state');
-      check(t.length === 1 && t[0].name === 'main.ember' && st.loaded && st.errCount === 0, 'shipped: ' + id + ' is one file, main.ember, loaded without errors');
+      check(t.length === 1 && t[0].name === 'main.ember' && st.loaded && st.errCount === 0, 'shipped: ' + id + ' opens on main.ember alone (one tab), loaded without errors');
       const k = (await keys()).filter((x) => new RegExp('^(files|fdraft|stuck|fstuck|bad)').test(x) && x.indexOf(id) >= 0 && x.indexOf('prev') < 0);
       check(k.length === 0, 'shipped: ' + id + ' leaves no file keys ' + JSON.stringify(k));
     }
@@ -497,6 +497,138 @@ async function runModule(tag, hash) {
     check(sent.length === 1 && sent[0][0] === bytes[0] && sent[0][1] === bytes[1], 'crlf: a cold load sends a saved draft with CR as stored (' + JSON.stringify(sent) + ' against ' + JSON.stringify(bytes) + ')');
     await wipeAndReload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'crlf: clean again');
+  });
+
+  // HOMEFIRE and LAST EMBER ship as a directory of parts (console/carts/<id>/): the page opens them as a project of several files
+  await sect('split', async () => {
+    const dirOf = (id) => path.join(root, 'console', 'carts', id);
+    const partText = (id, n) => fs.readFileSync(path.join(dirOf(id), n), 'utf8');
+    const partsOf = (id) => ['main.ember'].concat(Array.from(partText(id, 'main.ember').matchAll(/^import "([^"]+)";$/gm), (m) => m[1]));
+    const fileCount = () => ev("document.querySelector('#fileTabs .ft-files').textContent");
+    const listNames = () => evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-row .ft-pick'), function (b) { return b.textContent; })`);
+    const stat10 = () => ev('EP.App.M._ec_stat(10)');
+    const waitCart = async (id) => { await pickCart(id); check(await wait('EP.App.state.loaded && EP.App.state.errCount === 0', 20000), 'split: ' + id + ' loads without errors'); };
+    const sendsOf = () => evj('window.__sent || []');
+    const hook = () => ev(`(function () { const M = EP.App.M; window.__sent = []; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
+      M._ec_src_buffer = function (n) { p = sb(n); return p; };
+      M._ec_load = function (n, f) { window.__sent.push(n); return ld(n, f); }; })()`);
+    const bundleBytes = (id) => fs.statSync(path.join(root, 'console', 'carts', id + '.ember')).size;
+
+    for (const id of ['homefire', 'last_ember']) {
+      const want = partsOf(id);
+      await waitCart(id);
+      check(want.length > 4, 'split: ' + id + ' is main.ember and ' + (want.length - 1) + ' parts');
+      check((await fileCount()) === 'Files (' + want.length + ')' && JSON.stringify(await names()) === '["main.ember"]', 'split: ' + id + ' opens main.ember, with ' + want.length + ' files in the list ' + await fileCount());
+      await openList();
+      const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-row'), function (r) { return { name: r.querySelector('.ft-pick').textContent, tags: Array.prototype.map.call(r.querySelectorAll('.ft-tag'), function (t) { return t.textContent; }) }; })`);
+      check(JSON.stringify(rows.map((r) => r.name)) === JSON.stringify(want), 'split: ' + id + ' lists the parts in import order ' + JSON.stringify(rows.map((r) => r.name)));
+      check(rows[0].tags.join() === 'entry' && rows.slice(1).every((r) => r.tags.indexOf('not imported') < 0), 'split: main.ember is the entry and every part is imported');
+      check(await ev("document.querySelectorAll('#fileTabs .ft-row .ft-dot').length") === 0, 'split: nothing shows the changed dot on the original');
+      await shot('split_' + id + '_files');
+      await closeList();
+      let opened = 0;
+      for (const n of want) {
+        await openList(); await clickText('#fileTabs .ft-pick', n); await sleep(120);
+        if ((await activeName()) === n && (await text()) === partText(id, n)) opened++;
+      }
+      check(opened === want.length, 'split: ' + id + ': each of the ' + want.length + ' files opens, and holds the text of its file under console/carts/' + id + ' (' + opened + ')');
+      await reload();
+      check(await wait('EP.App.state.loaded', 90000), 'split: ' + id + ' reloads with its tabs open');
+      check(JSON.stringify(await names()) === JSON.stringify(want.slice(0, 8)) || (await names()).length >= 8, 'split: the tabs opened come back (' + (await names()).length + ' tabs)');
+      check((await keys()).join() === 'files:' + id, 'split: opening files stores only the list of tabs ' + JSON.stringify(await keys()));
+      await wipeAndReload();
+      check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'split: ' + id + ': clean again');
+    }
+
+    // an edit in a part rebuilds and hot-swaps; its error lands in that part, at that line
+    await waitCart('homefire');
+    await hook();
+    const P = 'neighbours.ember', ptext = partText('homefire', P), build0 = await stat10();
+    await openList(); await clickText('#fileTabs .ft-pick', P); await sleep(150);
+    await selectAllAndType(ptext + '// edited in a part\n'); await settle();
+    const st1 = await evj('EP.App.state');
+    check(st1.loaded && st1.errCount === 0 && (await chip()) === 'LIVE' && (await stat10()) > build0, 'split: an edit in ' + P + ' rebuilds the cart and hot-swaps it (' + await status() + ')');
+    const sent = await sendsOf();
+    check(sent.length >= 1 && sent[sent.length - 1] === bundleBytes('homefire') + '// edited in a part\n'.length, 'split: the compiler gets the whole cart with the edit (' + sent[sent.length - 1] + ' bytes against ' + (bundleBytes('homefire') + 20) + ')');
+    check(JSON.stringify(await keys()) === JSON.stringify(['fdraft:homefire:' + P, 'files:homefire'].sort()), 'split: an edit of one part stores that part and the list only ' + JSON.stringify(await keys()));
+    let t = await tabs();
+    check(t.find((x) => x.name === P).dot && !t.find((x) => x.name === 'main.ember').dot, 'split: the edited part shows the changed dot, main.ember does not');
+    await reload();
+    check(await wait('EP.App.state.loaded', 90000), 'split: reload with an edited part');
+    check((await activeName()) === P && (await text()) === ptext + '// edited in a part\n' && (await fileCount()) === 'Files (' + partsOf('homefire').length + ')', 'split: the edit, the open tab and all the files come back');
+    check(!/named .* whose text is no longer/.test(await ev("document.getElementById('logList').textContent")), 'split: no file is reported missing');
+    const bad = ptext + 'fn broken() { let x: i64 = ; }\n', badLine = ptext.split('\n').length;
+    await selectAllAndType(bad); await settle();
+    t = await tabs();
+    check(t.find((x) => x.name === P).err !== '' && t.find((x) => x.name === 'main.ember').err === '' && /in neighbours\.ember/.test(await status()) && (await chip()) === 'ERRORS', 'split: an error in a part is counted on that part (' + await status() + ')');
+    await ev("document.getElementById('logPanel').open = true"); await sleep(100);
+    const links = (await logLinks()).filter((l) => /^neighbours\.ember:\d+$/.test(l));
+    check(links.length >= 1 && Math.abs(+links[0].split(':')[1] - badLine) <= 1, 'split: the Log error is neighbours.ember at the line of the break: ' + JSON.stringify(links) + ' (expected about line ' + badLine + ')');
+    await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(150);
+    await clickText('#logList button.link', links[0]); await sleep(250);
+    const caretLine = await ev("(function () { const e = EP.App.editor(), v = e.getValue(), o = e.getView().start; return v.slice(0, o).split('\\n').length; })()");
+    check((await activeName()) === P && Math.abs(caretLine - badLine) <= 1, 'split: a click on the link opens neighbours.ember with the caret on that line (' + caretLine + ')');
+    await ev("window.scrollTo(0, 0)");
+    const page = (await g.send('Page.getLayoutMetrics')).result.cssContentSize || (await g.send('Page.getLayoutMetrics')).result.contentSize;
+    const whole = await g.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: page.width, height: page.height, scale: 1 } });
+    fs.writeFileSync(path.join(SHOTS, 'split_homefire_error.png'), Buffer.from(whole.result.data, 'base64'));   // the whole page: the Log is below the editor
+    // Revert file puts one part back; Revert cart puts every file back
+    await clickSel('#btnRevert'); await sleep(150);
+    const pop = await evj(`{ yes: document.getElementById('confirmYes').textContent, yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
+    check(pop.yes === 'Revert file' && pop.yesShown && pop.cart, 'split: a part has an original, so Revert file is offered with Revert cart ' + JSON.stringify(pop));
+    await clickSel('#confirmYes'); await settle();
+    check((await text()) === ptext && (await keys()).filter((k) => k.indexOf('fdraft') >= 0).length === 0 && (await chip()) === 'LIVE', 'split: Revert file puts the part back, drops its stored copy, and the cart is LIVE');
+    await clickText('#fileTabs .ft-label', 'main.ember'); await sleep(100);
+    const mtext = partText('homefire', 'main.ember');
+    await selectAllAndType(mtext + '// a note in main\n'); await settle();
+    await openList(); await clickText('#fileTabs .ft-new', 'New file'); await sleep(100);
+    await insert('extra'); await key('Enter', 'Enter', 13); await sleep(200);
+    await selectAllAndType('// mine\n'); await settle();
+    await clickText('#fileTabs .ft-label', P); await sleep(100);
+    await selectAllAndType(ptext + '// and one in a part\n'); await settle();
+    check((await names()).length >= 3 && (await fileCount()) === 'Files (' + (partsOf('homefire').length + 1) + ')', 'split: a file added to a shipped cart joins its files');
+    await reload();
+    check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (' + (partsOf('homefire').length + 1) + ')', 'split: main edited, a part edited and a file added all survive a reload');
+    await clickSel('#btnRevert'); await sleep(150); await clickSel('#confirmCart'); await settle();
+    const after = await evj('EP.App.session()');
+    check(JSON.stringify(after.order) === JSON.stringify(partsOf('homefire')) && after.order.every((n) => after.texts[n] === partText('homefire', n)), 'split: Revert cart restores every file, text and all, and drops the added one');
+    check((await keys()).join() === 'prev:homefire:cart' && (await chip()) === 'LIVE', 'split: the replaced project is kept, nothing else is left ' + JSON.stringify(await keys()));
+    await ev("document.getElementById('logPanel').open = true"); await sleep(100);
+    check((await logLinks()).indexOf('Restore the project') >= 0, 'split: the Log offers the project back');
+    await clickText('#logList button.link', 'Restore the project'); await settle();
+    check((await text()) === mtext + '// a note in main\n' && JSON.stringify((await evj('EP.App.session()')).order) === JSON.stringify(partsOf('homefire').concat(['extra.ember'])), 'split: Restore the project brings all the files back, with the edits');
+    await wipeAndReload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'split: clean again');
+
+    // main.ember edited alone, with no list of files stored yet: every file is still there after a reload
+    await waitCart('homefire');
+    await selectAllAndType(partText('homefire', 'main.ember') + '// only main\n'); await settle();
+    check((await keys()).join() === 'draft:homefire,files:homefire', 'split: the first edit of main.ember stores the list of files with it ' + JSON.stringify(await keys()));
+    await reload();
+    check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (' + partsOf('homefire').length + ')' && (await text()).endsWith('// only main\n'), 'split: main.ember edited alone: reload keeps all the parts');
+    await wipeAndReload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'split: clean again');
+
+    // a draft an older page kept (the whole cart in one file, no list of files) still opens, as one file
+    const one = fs.readFileSync(path.join(root, 'console', 'carts', 'homefire.ember'), 'utf8').split('\n').filter((l) => !/^\/\/ --- (begin|end) import: /.test(l)).join('\n') + '// my old edit\n';
+    await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md');   // the page that is open would write its own list of files on its way out
+    await ev(`localStorage.setItem(${JSON.stringify(NS + 'draft:homefire')}, ${JSON.stringify(one)})`);
+    await g.nav(URL0);
+    check(await wait('EP.App.state.loaded', 90000), 'split: an older one-file draft of HOMEFIRE loads');
+    await waitCart('homefire');
+    check((await fileCount()) === 'Files (1)' && (await text()) === one && JSON.stringify(await keys()) === '["draft:homefire"]', 'split: it is one file, as it was saved, and nothing is written (' + await fileCount() + ')');
+    await selectAllAndType(one + '// more\n'); await settle();
+    await reload();
+    check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (1)' && (await text()).endsWith('// more\n'), 'split: an edit of that draft keeps it one file');
+    await clickSel('#btnRevert'); await sleep(150);
+    const popOne = await evj(`{ yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden, text: document.getElementById('confirmText').textContent }`);
+    check(!popOne.yesShown && popOne.cart && /ships as several files/.test(popOne.text), 'split: a one-file project of a cart that ships as several files can only be reverted whole ' + JSON.stringify(popOne));
+    await clickSel('#confirmCart'); await settle();
+    const back = await evj('EP.App.session()');
+    check(JSON.stringify(back.order) === JSON.stringify(partsOf('homefire')) && (await keys()).join() === 'prev:homefire:cart' && (await chip()) === 'LIVE', 'split: Revert cart gives the parts back and keeps the one-file draft ' + JSON.stringify(await keys()));
+    await wipeAndReload();
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'split: clean again');
+    await pickCart('hello');
   });
 
   await sect('shots', async () => {

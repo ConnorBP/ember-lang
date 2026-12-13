@@ -462,6 +462,19 @@ try {
     await emptyStorageLoad('empty storage, muted code 1100x585 with the handheld', { w: 1100, h: 585, layout: 'side', shell: true, query: '&shell=1&view=code&muted=1&cart=' + second });
   });
 
+  // HOMEFIRE and LAST EMBER ship as main.ember and parts: the embed opens the whole project and still writes nothing to storage (frame() checks that)
+  await sect('shipped projects', async () => {
+    console.log('== the shipped carts of several files in a frame');
+    for (const [id, files] of [['homefire', 20], ['last_ember', 6]]) {
+      if (!carts.includes(id)) { check(false, id + ' is one of the carts the page lists'); continue; }
+      await frame('project game 640x360 ' + id, 'project', { w: 640, h: 360, layout: 'game', query: '&cart=' + id, cart: id });
+      const gameFiles = await evj(inFrame('const s = this.EP.App.session(); return { n: s.order.length, entry: s.entry, active: s.active };'));
+      check(gameFiles.n === files && gameFiles.entry === 'main.ember' && gameFiles.active === 'main.ember', id + ': the frame holds the project of ' + files + ' files, on main.ember ' + JSON.stringify(gameFiles));
+      await frame('project code 1000x600 ' + id, 'project', { w: 1000, h: 600, layout: 'side', query: '&view=code&cart=' + id, cart: id, type: true, shot: 'project_code_1000x600_' + id });
+      await frame('shell game 1280x720 ' + id, 'project', { w: 1280, h: 720, layout: 'game', shell: true, press: true, query: '&shell=1&cart=' + id, cart: id });
+    }
+  });
+
   await sect('cart names', async () => {
     console.log('== the cart is looked up by name, in the runtime list');
     const upper = second.toUpperCase().replace(/_/g, '-');

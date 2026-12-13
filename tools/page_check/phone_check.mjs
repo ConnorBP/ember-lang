@@ -160,7 +160,7 @@ async function main() {
     await g.send('Page.resetNavigationHistory');   // at the browser's 50-entry history cap, closing script-opened sheets (taps do not) goes back past the page
     await setViewport(w, h, opts);
     await g.nav(URL0 + '?first=1');
-    await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'last_ember', screen: 'soft', floor: 0 }))");
+    await ev("localStorage.clear(); localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: '" + (opts.cart || 'last_ember') + "', screen: 'soft', floor: 0 }))");
     await g.nav(URL0 + '?run=' + w + 'x' + h);
     const ok = await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
     await sleep(400);
@@ -450,7 +450,7 @@ async function main() {
     const CODE = '@entry fn entry() { cls(0); }\n@on_tick fn tick() { cls(0); }\n' + Array.from({ length: 150 }, (_, i) => '// line ' + (i + 3)).join('\n') + '\n';
     for (const [w, h, kind] of [[390, 844, 'bar'], [375, 548, 'float'], [844, 390, 'float']]) {
       const T = (x) => w + 'x' + h + ' (' + kind + '): ' + x;
-      if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
+      if (!(await boot(w, h, { mobile: true, cart: 'hello' }))) { check(false, T('the page loads')); continue; }
       const openCode = async () => { await closeAll(); if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); await wait('EP.App.phone.stack().length === 1', 3000); await sleep(350); await still(); };
       const shake = async () => { await ev('window.__vvFire()'); await sleep(450); await still(); };
       const keyboard = async (kb, top = 0) => { await ev(`window.__vv.h = innerHeight - ${kb} - ${top}; window.__vv.top = ${top}`); await shake(); };
@@ -666,7 +666,7 @@ async function main() {
     const UTIL_BAD3 = 'fn helper() {\n  color(9);\n  let a: i32 = true;\n}\n';
     for (const [w, h, kind, kb] of [[390, 844, 'bar', 300], [375, 548, 'float', 220], [844, 390, 'float', 150]]) {
       const T = (x) => w + 'x' + h + ' (' + kind + ', files): ' + x;
-      if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
+      if (!(await boot(w, h, { mobile: true, cart: 'hello' }))) { check(false, T('the page loads')); continue; }
       await sect(T('files'), async () => {
         const openCode = async () => { await closeAll(); if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); await wait('EP.App.phone.stack().length === 1', 3000); await sleep(350); await still(); };
         const shake = async () => { await ev('window.__vvFire()'); await sleep(450); await still(); };
@@ -769,6 +769,45 @@ async function main() {
       });
     }
 
+    // ---- a shipped cart of several files (LAST EMBER is main.ember and five parts) on a phone ----
+    for (const [w, h, kind] of [[390, 844, 'bar'], [375, 548, 'float']]) {
+      const T = (x) => w + 'x' + h + ' (' + kind + ', shipped files): ' + x;
+      await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await ev('localStorage.clear()');   // the page left open would write its own project on its way out
+      if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
+      await sect(T('shipped files'), async () => {
+        const active = () => ev('EP.App.session().active');
+        const openCode = async () => { await closeAll(); if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); await wait('EP.App.phone.stack().length === 1', 3000); await sleep(350); await still(); };
+        const openFiles = async () => {
+          await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
+          await tapText('.ph-edmenu', 'Files'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
+        };
+        const parts = ['main.ember', 'constants.ember', 'sprites.ember', 'world.ember', 'hazards.ember', 'hud_game.ember'];
+        await openCode();
+        check((await ev('EP.App.session().order.join()')) === parts.join() && (await active()) === 'main.ember', T('the cart opens as its six files on main.ember (' + await ev('EP.App.session().order.join() + " on " + EP.App.session().active + " of " + EP.App.state.cartId') + ')'));
+        check(await ev("getComputedStyle(document.getElementById('fileTabs')).display !== 'none'") && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 1, T('the editor sheet shows the tab row with the one open tab (' + await ev("getComputedStyle(document.getElementById('fileTabs')).display + ' ' + document.querySelectorAll('#fileTabs .ft-tab').length") + ')'));
+        await openFiles();
+        await noScroll(T('Files sheet'));
+        const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#filesPanel .ft-row .ft-pick'), function (b) { return b.textContent; })`);
+        const fv = await vis('#filesPanel');
+        check(!fv.hid && rows.join() === parts.join(), T('the Files sheet lists every part in import order (' + rows.join(' ') + ')'));
+        const lastRow = await evj(`(function () { const rs = document.querySelectorAll('#filesPanel .ft-row'); rs[rs.length - 1].scrollIntoView({ block: 'nearest' }); const r = rs[rs.length - 1].getBoundingClientRect(), n = rs[0].getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight, row: n.height }; })()`);
+        check(lastRow.top >= 0 && lastRow.bottom <= lastRow.h + 0.5 && lastRow.row >= 40, T('the sheet scrolls to the last part, a tap target of at least 40 px (' + JSON.stringify(lastRow) + ')'));
+        await ev("document.querySelector('#filesPanel .ft-row').scrollIntoView({ block: 'nearest' })");
+        await shot('f_' + w + 'x' + h + '_shipped_files');
+        await tapText('#filesPanel', 'hazards.ember'); await wait("EP.App.phone.stack().join() === 'code'", 3000); await sleep(400);
+        check((await active()) === 'hazards.ember' && (await ev("document.querySelector('.ph-slot .ph-title').textContent")) === 'hazards.ember' && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 2, T('picking hazards.ember opens it in a second tab, and the header names it'));
+        const bad = (await ev('EP.App.editor().getValue()')) + 'fn broken() { let x: i64 = ; }\n';
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify(bad)}, { notify: true, kind: 'cmd' })`);
+        check(await wait('EP.App.state.errCount >= 1', 20000), T('an error in a part is counted'));
+        await sleep(500);
+        await openSheet('log');
+        const links = await ev("Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; }).join(',')");
+        check(/^hazards\.ember:\d+/.test(links), T('the Log link names the part and its line (' + links + ')'));
+        await shot('f_' + w + 'x' + h + '_shipped_error');
+        await closeAll();
+      });
+    }
+
     // ---- reduced motion: the sheets appear without sliding ----
     for (const [w, h, openers] of [[390, 844, ['.ph-tab:nth-child(2)', '.ph-tab:nth-child(5)']], [375, 548, ['.ph-fab']]]) {
       if (!(await boot(w, h, { mobile: true }))) { check(false, w + 'x' + h + ': the page loads'); continue; }
@@ -825,7 +864,7 @@ async function main() {
       const T = (x) => w + 'x' + h + ' iPhone ' + label + ' (insets ' + ins.join('/') + '): ' + x;
       await setInsets(it, ir, ib, il);
       await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
-      if (!(await boot(w, h, { mobile: true, dpr: 3 }))) { check(false, T('the page loads')); continue; }
+      if (!(await boot(w, h, { mobile: true, dpr: 3, cart: 'hello' }))) { check(false, T('the page loads')); continue; }
       await sect(T('section'), async () => {
         const chrome = await evj('EP.App.phone.chrome()');
         const probe = await evj(`(function () { const cs = getComputedStyle(document.querySelector('.ph-probe')); return [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(parseFloat); })()`);
@@ -984,7 +1023,7 @@ async function main() {
       const T = (x) => w + 'x' + h + ' (' + c.what + ', a ' + kb + ' px keyboard): ' + x;
       await setInsets(...ins);
       await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
-      if (!(await boot(w, h, { mobile: true, dpr: 3 }))) { check(false, T('the page loads')); continue; }
+      if (!(await boot(w, h, { mobile: true, dpr: 3, cart: 'hello' }))) { check(false, T('the page loads')); continue; }
       await sect(T('field in a sheet'), async () => {
         const fieldInView = async (sel, what) => {
           const f = await evj(`(function () { const e = ${sel}, r = e.getBoundingClientRect(), b = e.closest('.ph-pbody, .ph-mbody').getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { top: r.top, bottom: r.bottom, boxTop: b.top, boxBottom: b.bottom, hit: !!at && (at === e || e.contains(at)), y: scrollY }; })()`);
@@ -1079,7 +1118,7 @@ async function main() {
     // ---- the menu bodies fit without scrolling in landscape, with and without iPhone landscape insets ----
     for (const [w, h, ins] of [[844, 390, null], [844, 390, [0, 47, 21, 47]], [667, 375, null], [640, 360, null], [740, 360, null], [568, 320, null], [320, 568, null], [360, 560, null], [360, 640, null]]) {
       const T = (x) => w + 'x' + h + (ins ? ' with insets ' + ins.join('/') : '') + ': ' + x;
-      if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
+      if (!(await boot(w, h, { mobile: true, cart: 'hello' }))) { check(false, T('the page loads')); continue; }
       await sect(T('menu fit'), async () => {
         if (ins) {
           await ev(`(function () { const s = document.documentElement.style; ['t', 'r', 'b', 'l'].forEach(function (k, i) { s.setProperty('--ph-inset-' + k, ${JSON.stringify(ins)}[i] + 'px'); }); window.dispatchEvent(new Event('resize')); })()`);

@@ -362,6 +362,41 @@ await sect('copy', async () => {
   await closeList();
 });
 
+// HOMEFIRE ships as main.ember and parts (console/carts/homefire/): the tools reach across them as they do across a visitor's files
+await sect('shipped', async () => {
+  const dir = path.join(root, 'console', 'carts', 'homefire');
+  const part = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
+  await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0);
+  await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+  await pickCart('homefire'); await sleep(300);
+  check((await names()).join() === 'main.ember' && await wait('EP.App.state.loaded && EP.App.state.errCount === 0', 20000), 'shipped: HOMEFIRE opens on main.ember, with no errors');
+  await ev('EP.App.editor().focus()');
+  await keyMod('O', 'KeyO', 79, 2 | 8);
+  check(await wait("document.querySelector('.ide-pick:not([hidden])')", 2000), 'shipped: Ctrl+Shift+O opens the symbol picker');
+  await insert('item_name'); await sleep(150);
+  const rows = await pickerRows();
+  check(rows.some((r) => r.name.indexOf('item_name') === 0 && r.at === 'text.ember:' + lineOf(part('text.ember'), 'fn item_name')), 'shipped: the picker finds a function of a part and shows its file and line (' + JSON.stringify(rows.map((r) => r.name.split('(')[0] + ' ' + r.at)) + ')');
+  await key('Enter', 'Enter', 13); await sleep(250);
+  check((await activeName()) === 'text.ember' && (await caretLine()) === lineOf(part('text.ember'), 'fn item_name'), 'shipped: Enter on item_name opens text.ember on its fn (' + (await activeName()) + ':' + (await caretLine()) + ')');
+  await clickText('#statusText button.link', (await statusLinks())[0]); await sleep(250);
+  check((await activeName()) === 'main.ember', 'shipped: Back returns to main.ember');
+  await placeCaret('import "saves.ember"', 9);
+  await key('F12', 'F12', 123); await sleep(250);
+  check((await activeName()) === 'saves.ember' && (await caretLine()) === 1, 'shipped: F12 on import "saves.ember" opens that part (' + (await activeName()) + ')');
+  await openList(); await clickText('#fileTabs .ft-pick', 'actions.ember'); await sleep(200);
+  await placeCaret('make_path(tx, ty)', 3);
+  await key('F12', 'F12', 123); await sleep(250);
+  check((await activeName()) === 'room.ember' && (await caretLine()) === lineOf(part('room.ember'), 'fn make_path'), 'shipped: F12 on a call in actions.ember opens its fn in room.ember (' + (await activeName()) + ':' + (await caretLine()) + ')');
+  await shot('shipped_goto_room');
+  await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
+  await clickSel('#btnShare'); await sleep(200);
+  await clickText('#sharePop .share-copy button', 'Copy whole cart'); await wait('window.__copied !== null', 2000);
+  check((await ev('window.__copied')) === fs.readFileSync(path.join(root, 'console', 'carts', 'homefire.ember'), 'utf8'), 'shipped: Copy whole cart on the stock cart copies the bundle the module embeds, byte for byte');
+  await clickSel('#btnShare'); await sleep(150);
+  await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0);
+  await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
+});
+
 await sect('phone', async () => {
   await g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

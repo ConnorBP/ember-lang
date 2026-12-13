@@ -616,6 +616,11 @@ async function desktop(label) {
   });
   await section(T('insert time'), async () => {
     check(await boot(1280, 900, false, "localStorage.setItem('ember-pocket:v1:prefs', JSON.stringify({ cart: 'homefire', screen: 'soft', floor: 0 }))"), T('HOMEFIRE loads'));
+    // HOMEFIRE ships as main.ember and 19 parts: Insert goes into the file on screen, so show the one with @on_tick
+    check(await ev("EP.App.session().order.length === 20 && EP.App.session().active === 'main.ember'"), T('HOMEFIRE opens as main.ember and its 19 parts'));
+    await ev("(function () { const f = document.querySelector('#fileTabs .ft-files'); f.click(); })()"); await sleep(150);
+    await ev("(function () { Array.prototype.filter.call(document.querySelectorAll('#fileTabs .ft-pick'), function (b) { return b.textContent === 'help_start.ember'; })[0].click(); })()"); await sleep(300);
+    const homeBefore = await evj("(function () { const s = EP.App.session(), t = Object.assign({}, s.texts); t[s.active] = EP.App.editor().getValue(); return { active: s.active, texts: t }; })()");
     await openDocs(false); await showTab('ref'); await sleep(2500);
     const times = [];
     for (let k = 0; k < 4; k++) {
@@ -624,6 +629,18 @@ async function desktop(label) {
       await ev("document.getElementById('btnUndo').click()"); await sleep(600);
     }
     check(times.every((t) => t < 8000), T('every Insert on HOMEFIRE showed its message; time in ms, information only (the check compiles the cart once): ' + times.join(', ')));
+    await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('run_tick();') + 11; ta.focus(); ta.setSelectionRange(i, i); })()");
+    await clickTimed('#dx-n-rect .dx-act');
+    const toast = () => text('.dx-toast:not([hidden])');
+    const homeAfter = await evj("(function () { const s = EP.App.session(), t = Object.assign({}, s.texts); t[s.active] = EP.App.editor().getValue(); return { active: s.active, texts: t }; })()");
+    const touched = Object.keys(homeAfter.texts).filter((p) => homeAfter.texts[p] !== homeBefore.texts[p]);
+    check(touched.join() === 'help_start.ember' && homeAfter.active === 'help_start.ember' && /Inserted at line \d+/.test((await toast()) || ''), T('Insert on HOMEFIRE changes only the part on screen (' + touched.join() + '; ' + String(await toast()).slice(0, 120) + ')'));
+    await ev("document.getElementById('btnUndo').click()"); await sleep(600);
+    check(await ev("(function () { const s = EP.App.session(); return Object.keys(s.texts).length === 20 && EP.App.editor().getValue() === " + JSON.stringify(homeBefore.texts['help_start.ember']) + "; })()"), T('and Undo takes it back'));
+    await showTab('guide');
+    check(await openPage('Ember Pocket'), T('the Ember Pocket guide page opens'));
+    const guide = (await text('.dx-doc')) || '';
+    check(/6,000 lines in 20 files/.test(guide) && /main\.ember/.test(guide) && /project of six files/.test(guide), T('the Remix sections say HOMEFIRE is 20 files and LAST EMBER is a project of six'));
   });
   check(errs().length === before, T('no console errors' + (errs().length > before ? ': ' + errs().slice(before, before + 2).join(' | ') : '')));
 }
