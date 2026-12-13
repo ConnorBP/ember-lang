@@ -2893,10 +2893,11 @@ struct EmitCtx {
             break;
 
         // ── try/catch/throw (Phase 5) ──
-        // The save area is context_t::catch_bufs[catch_depth] (64-byte stride,
-        // opaque — we control both save+restore, no libc jmp_buf). ARM64 layout:
+        // The save area is context_t::catch_bufs[catch_depth] (80-byte stride,
+        // 10 * int64_t, opaque -- we control both save+restore, no libc
+        // jmp_buf). ARM64 layout:
         //   [0]=x19(ctx) [8]=x20(rbx-role) [16]=x29(FP) [24]=x30(LR)
-        //   [32]=SP [40]=catch-entry PC [48..63]=reserved
+        //   [32]=SP [40]=catch-entry PC [48..79]=reserved
         // plan_MACOS_ARM64.md Phase 5 (advisor-guided). Self-contained register
         // save/restore — no host setjmp checkpoint needed for in-JIT catch.
         case ThinOp::TryCatch: {
@@ -2916,9 +2917,13 @@ struct EmitCtx {
             emit_trap(int(TrapReason::StackOverflow),
                       "try/catch nesting exceeded MAX_CATCH_DEPTH");
             e.bind(cd_ok);
-            // x10 = &catch_bufs[catch_depth] = (x19 + cb_off) + catch_depth*64
+            // x10 = &catch_bufs[catch_depth] = (x19 + cb_off) + catch_depth*80
+            static_assert(sizeof(context_t::catch_bufs[0]) == 80,
+                          "ARM64 TryCatch stride shift-add expects 80-byte catch_bufs");
             materialize_ctx_addr(XReg::x10, cb_off);   // x10 = x19 + cb_off
-            e.lsl_imm(XReg::x9, XReg::x9, 6);          // x9 = catch_depth * 64
+            e.lsl_imm(XReg::x11, XReg::x9, 4);         // x11 = catch_depth * 16
+            e.lsl_imm(XReg::x9, XReg::x9, 6);          // x9  = catch_depth * 64
+            e.add_reg(XReg::x9, XReg::x9, XReg::x11);  // x9  = catch_depth * 80
             e.add_reg(XReg::x10, XReg::x10, XReg::x9); // x10 = &catch_bufs[cd]
             // save callee-saved regs the JIT uses: [0]=x19 [8]=x20 [16]=x29 [24]=x30
             e.stur64(XReg::x19, XReg::x10, 0);
@@ -3028,9 +3033,13 @@ struct EmitCtx {
             // has a handler: catch_depth-- ; restore call_depth from csd[cd-1].
             e.sub_reg_imm(XReg::x9, XReg::x9, 1);
             st_ctx32(XReg::x9, context_offsets::catch_depth());
-            // x10 = &catch_bufs[catch_depth-1] = (x19 + cb_off) + x9*64
+            // x10 = &catch_bufs[catch_depth-1] = (x19 + cb_off) + x9*80
+            static_assert(sizeof(context_t::catch_bufs[0]) == 80,
+                          "ARM64 Throw stride shift-add expects 80-byte catch_bufs");
             materialize_ctx_addr(XReg::x10, context_offsets::catch_bufs());
+            e.lsl_imm(XReg::x11, XReg::x9, 4);
             e.lsl_imm(XReg::x9, XReg::x9, 6);
+            e.add_reg(XReg::x9, XReg::x9, XReg::x11);
             e.add_reg(XReg::x10, XReg::x10, XReg::x9);  // x10 = &buf
             // restore call_depth from catch_saved_call_depths[cd-1]:
             //   x11 = (x19 + csd_off) + (cd-1)*4 ; load 32 -> x9 ; st_ctx32 depth.

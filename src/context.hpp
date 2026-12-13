@@ -188,8 +188,11 @@ struct context_t {
     // depth < MAX guard before indexing either array, so an over-deep or
     // corrupted catch stack traps rather than writing out of bounds.
     static constexpr int32_t MAX_CATCH_DEPTH = 256;
-    // 8 × int64_t = 64 bytes per entry: [rbx, rbp, r12, r13, r14, r15, rsp, rip]
-    int64_t catch_bufs[MAX_CATCH_DEPTH][8]{};
+    static constexpr int32_t CATCH_BUF_SLOTS = 10;
+    // 10 * int64_t = 80 bytes per entry:
+    // Win64 x86-64: [rbx, rbp, r12, r13, r14, r15, rsp, rip, rsi, rdi] (D7)
+    // AArch64:      [x19, x20, x29, x30, sp, pc, reserved...]
+    int64_t catch_bufs[MAX_CATCH_DEPTH][CATCH_BUF_SLOTS]{};
     int32_t catch_saved_call_depths[MAX_CATCH_DEPTH]{};
 
     // ---- IN-CONTEXT THREADS: coarse serialization mutex (Tier 4 `thread` addon).
@@ -264,7 +267,7 @@ struct context_offsets {
     static int32_t thrown_value()    { return int32_t(offsetof(context_t, thrown_value)); }
     static int32_t catch_bufs()      { return int32_t(offsetof(context_t, catch_bufs)); }
     static int32_t catch_saved_depths() { return int32_t(offsetof(context_t, catch_saved_call_depths)); }
-    static int32_t catch_buf_stride()   { return 64; }  // 8 × int64_t per entry
+    static int32_t catch_buf_stride()   { return int32_t(sizeof(context_t::catch_bufs[0])); }
     // Precise GC root scanning: shadow-stack head + global-root descriptor.
     // Both are POD-prefix pointers the JIT reads/writes via [r14 + off].
     static int32_t gc_frame_head()    { return int32_t(offsetof(context_t, gc_frame_head)); }

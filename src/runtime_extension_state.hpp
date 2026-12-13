@@ -107,8 +107,10 @@ struct ContextSwitchState {
     gc::GcFrameRecord* gc_frame_head;
     bool    has_checkpoint;
     jmp_buf checkpoint;
-    int64_t catch_bufs[context_t::MAX_CATCH_DEPTH][8];
+    int64_t catch_bufs[context_t::MAX_CATCH_DEPTH][context_t::CATCH_BUF_SLOTS];
     int32_t catch_saved_call_depths[context_t::MAX_CATCH_DEPTH];
+    static_assert(sizeof(catch_bufs) == sizeof(context_t::catch_bufs),
+                  "ContextSwitchState::catch_bufs must match context_t::catch_bufs");
 
     void save(const context_t* ctx) noexcept {
         call_depth     = ctx->call_depth;

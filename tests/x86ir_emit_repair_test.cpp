@@ -98,7 +98,7 @@ static void ck(bool ok, const char* what) {
 
 // Lower one script function (no passes, no regalloc).
 static bool lower_fn(const char* src, const std::string& name, ThinFunction& out,
-                     StructLayoutTable& layouts) {
+                     StructLayoutTable& layouts, bool use_context_reg = false) {
     auto lr = tokenize(src, "<t>");
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { std::printf("  parse failed\n"); return false; }
@@ -116,6 +116,7 @@ static bool lower_fn(const char* src, const std::string& name, ThinFunction& out
     g_globals_for_codegen = &gb;
     CodeGenCtx ctx;
     ctx.natives = &natives; ctx.script_slots = &slots; ctx.structs = &layouts;
+    ctx.use_context_reg = use_context_reg;
     for (auto& fn : prog.funcs)
         if (fn.name == name) { out = lower_function(fn, ctx); return true; }
     return false;
@@ -702,6 +703,30 @@ int main() {
         ck(emit_throws(build_call(&bool_rh, -9, false), cc, &m) &&
                m.find("two-word operand") != std::string::npos,
            "[RH] explicit two-word call operand: a bool second word at -9 fails the compile");
+    }
+    // -- [D7] Win64 catch_bufs widened to 10 slots (80-byte stride), rsi/rdi saved --
+    {
+        ck(context_offsets::catch_buf_stride() == 80 &&
+               sizeof(context_t::catch_bufs[0]) == 80,
+           "[D7] context_t::catch_bufs stride is 80 bytes (10 slots)");
+        ThinFunction tf;
+        StructLayoutTable lay_d7;
+        CodeGenCtx cd7; cd7.use_context_reg = true; cd7.structs = &lay_d7;
+        const bool lowered = lower_fn(
+            "fn main() -> i64 { let mut x: i64 = 0; try { throw 7; } catch (e) { x = e; } return x; }\n",
+            "main", tf, lay_d7, true);
+        ck(lowered, "[D7] lower try/catch/throw fixture");
+        if (lowered) {
+            CompiledFn cf = emit_x64(tf, cd7);
+            ck(contains(cf.bytes, {0x4C, 0x69, 0xC0, 0x50, 0x00, 0x00, 0x00}),
+               "[D7] emit_x64 TryCatch/Throw indexes catch_bufs with 80-byte stride");
+            ck(contains(cf.bytes, {0x49, 0x89, 0xB1, 0x40, 0x00, 0x00, 0x00}) &&
+                   contains(cf.bytes, {0x49, 0x89, 0xB9, 0x48, 0x00, 0x00, 0x00}),
+               "[D7] emit_x64 TryCatch saves rsi ([r9+64]) and rdi ([r9+72])");
+            ck(contains(cf.bytes, {0x49, 0x8B, 0xB1, 0x40, 0x00, 0x00, 0x00}) &&
+                   contains(cf.bytes, {0x49, 0x8B, 0xB9, 0x48, 0x00, 0x00, 0x00}),
+               "[D7] emit_x64 Throw restores rsi ([r9+64]) and rdi ([r9+72])");
+        }
     }
     std::printf("%s: %d failure(s)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;

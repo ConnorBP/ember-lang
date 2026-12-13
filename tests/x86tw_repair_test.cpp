@@ -278,7 +278,8 @@ struct TwEmit {
     std::string err;
     std::unordered_map<std::string, std::vector<uint8_t>> bytes;
 };
-TwEmit tw_emit_only(const std::string& src, const NativeTable& nt, bool legacy_globals) {
+TwEmit tw_emit_only(const std::string& src, const NativeTable& nt, bool legacy_globals,
+                    bool use_context_reg = false) {
     TwEmit out;
     auto lr = tokenize(src, "<x86tw_emit_only>");
     if (!lr.ok) { out.err = "lex: " + lr.error; return out; }
@@ -302,6 +303,7 @@ TwEmit tw_emit_only(const std::string& src, const NativeTable& nt, bool legacy_g
     ctx.natives = &nt.natives;
     ctx.script_slots = &slots;
     ctx.structs = &layouts;
+    ctx.use_context_reg = use_context_reg;
     out.all_ok = true;
     for (auto& fn : prog.funcs) {
         CompiledFn cf;
@@ -755,6 +757,37 @@ int main() {
         check(bytes_after_call_cleanup_n(mb, (const void*)&tw_fake_ntok_div_i16, 8) ==
                   std::vector<uint8_t>{0x48, 0xC1, 0xE0, 0x30, 0x48, 0xC1, 0xF8, 0x30},
               "[13g] `a / b` (i16 overload): shl rax,48; sar rax,48 follows the call's add rsp");
+    }
+
+    // [14] D7 (emit-only, every host): Win64 inline catch_bufs widened to 10
+    // slots (80-byte stride) and TryCatch/Throw save/restore rsi and rdi.
+    {
+        auto has_seq = [](const std::vector<uint8_t>& b, const std::vector<uint8_t>& p) {
+            if (p.empty() || b.size() < p.size()) return false;
+            for (size_t i = 0; i + p.size() <= b.size(); ++i)
+                if (std::memcmp(b.data() + i, p.data(), p.size()) == 0) return true;
+            return false;
+        };
+        check(context_offsets::catch_buf_stride() == 80 &&
+                  sizeof(context_t::catch_bufs[0]) == 80,
+              "[14a] context_t::catch_bufs stride is 80 bytes (10 slots)");
+        NativeTable nt;
+        TwEmit r = tw_emit_only(
+            "fn main() -> i64 { let mut x: i64 = 0; try { throw 7; } catch (e) { x = e; } return x; }\n",
+            nt, false, true);
+        check(r.all_ok, "[14b] try/catch/throw compiles (tree-walker, emit-only)", r.err);
+        const std::vector<uint8_t>& mb = r.bytes["main"];
+        // imul r8, rax, 80 (4C 69 C0 50 00 00 00)
+        check(has_seq(mb, {0x4C, 0x69, 0xC0, 0x50, 0x00, 0x00, 0x00}),
+              "[14c] tree-walker TryCatch/Throw indexes catch_bufs with 80-byte stride");
+        // mov [r9 + 64], rsi (49 89 B1 40 00 00 00) and mov [r9 + 72], rdi (49 89 B9 48 00 00 00)
+        check(has_seq(mb, {0x49, 0x89, 0xB1, 0x40, 0x00, 0x00, 0x00}) &&
+                  has_seq(mb, {0x49, 0x89, 0xB9, 0x48, 0x00, 0x00, 0x00}),
+              "[14d] tree-walker TryCatch saves rsi ([r9+64]) and rdi ([r9+72])");
+        // mov rsi, [r9 + 64] (49 8B B1 40 00 00 00) and mov rdi, [r9 + 72] (49 8B B9 48 00 00 00)
+        check(has_seq(mb, {0x49, 0x8B, 0xB1, 0x40, 0x00, 0x00, 0x00}) &&
+                  has_seq(mb, {0x49, 0x8B, 0xB9, 0x48, 0x00, 0x00, 0x00}),
+              "[14e] tree-walker Throw restores rsi ([r9+64]) and rdi ([r9+72])");
     }
 
     std::printf("x86tw_repair_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");

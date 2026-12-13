@@ -5172,14 +5172,15 @@ void CG::exec_stmt(const Stmt& s) {
         emit_trap(int(TrapReason::StackOverflow),
                   "try/catch nesting exceeded MAX_CATCH_DEPTH");
         e.bind(catch_depth_ok);
-        // r8 = rax * 64 (buffer stride)
-        e.imul_reg_imm32(Reg::r8, Reg::rax, 64);           // imul r8, rax, 64
+        // r8 = rax * catch_buf_stride (80 bytes = 10 slots, D7)
+        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
         // r8 = r14 + catch_bufs_off + r8
         e.mov_reg_reg(Reg::r9, Reg::r14);                  // r9 = r14 (ctx)
         e.add_reg_imm32(Reg::r9, cb_off);                  // r9 = &catch_bufs[0]
         e.add_reg_reg(Reg::r9, Reg::r8);                   // r9 = &catch_bufs[depth]
-        // save callee-saved regs + rbp into the buffer
+        // save Win64 callee-saved regs + rbp into the buffer:
         // [0]=rbx [1]=rbp [2]=r12 [3]=r13 [4]=r14 [5]=r15 [6]=rsp [7]=rip
+        // [8]=rsi [9]=rdi
         e.store_reg_mem(Reg::r9, 0,  Reg::rbx);            // [r9+0] = rbx
         e.store_reg_mem(Reg::r9, 8,  Reg::rbp);            // [r9+8] = rbp
         e.store_reg_mem(Reg::r9, 16, Reg::r12);           // [r9+16] = r12
@@ -5190,6 +5191,8 @@ void CG::exec_stmt(const Stmt& s) {
         // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
         e.lea_reg_rip(Reg::rax, catch_label);              // rax = &catch_label
         e.store_reg_mem(Reg::r9, 56, Reg::rax);           // [r9+56] = catch_entry_rip
+        e.store_reg_mem(Reg::r9, 64, Reg::rsi);           // [r9+64] = rsi (D7)
+        e.store_reg_mem(Reg::r9, 72, Reg::rdi);           // [r9+72] = rdi (D7)
         // save call_depth into catch_saved_call_depths[catch_depth]
         // r10 = catch_depth (reload — rax was clobbered by lea); r10 is volatile
         e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);     // r10d = catch_depth
@@ -5331,20 +5334,22 @@ void CG::exec_stmt(const Stmt& s) {
         // replace adjacent max_call_depth with the next saved array element.
         e.load_reg_mem32(Reg::r9, Reg::r11, 0);           // r9d = saved call_depth
         e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r9); // call_depth = saved
-        // r8 = &catch_bufs[catch_depth-1] = r14 + catch_bufs_off + rax*64
-        e.imul_reg_imm32(Reg::r8, Reg::rax, 64);           // r8 = (cd-1)*64
+        // r8 = &catch_bufs[catch_depth-1] = r14 + catch_bufs_off + rax*stride
+        e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
         e.mov_reg_reg(Reg::r9, Reg::r14);
         e.add_reg_imm32(Reg::r9, context_offsets::catch_bufs());
         e.add_reg_reg(Reg::r9, Reg::r8);                  // r9 = &catch_bufs[cd-1]
         // load the saved catch-entry rip into rax (before restoring regs)
         e.load_reg_mem(Reg::rax, Reg::r9, 56);            // rax = saved rip
-        // restore callee-saved registers from the buffer
+        // restore Win64 callee-saved registers from the buffer
         e.load_reg_mem(Reg::rbx, Reg::r9, 0);             // rbx = saved
         e.load_reg_mem(Reg::rbp, Reg::r9, 8);             // rbp = saved
         e.load_reg_mem(Reg::r12, Reg::r9, 16);            // r12 = saved
         e.load_reg_mem(Reg::r13, Reg::r9, 24);            // r13 = saved
         e.load_reg_mem(Reg::r14, Reg::r9, 32);            // r14 = saved (same ctx ptr)
         e.load_reg_mem(Reg::r15, Reg::r9, 40);            // r15 = saved
+        e.load_reg_mem(Reg::rsi, Reg::r9, 64);            // rsi = saved (D7)
+        e.load_reg_mem(Reg::rdi, Reg::r9, 72);            // rdi = saved (D7)
         // restore rsp LAST (this switches to the catching frame's stack)
         e.load_reg_mem(Reg::rsp, Reg::r9, 48);            // rsp = saved
         // jump to the catch-entry rip (rax was loaded before the reg restores)

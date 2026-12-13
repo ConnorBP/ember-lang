@@ -2730,13 +2730,13 @@ struct EmitCtx {
             emit_trap(int(TrapReason::StackOverflow),
                       "try/catch nesting exceeded MAX_CATCH_DEPTH");
             e.bind(catch_depth_ok);
-            // r9 = &catch_bufs[catch_depth] = r14 + cb_off + catch_depth*64
-            e.imul_reg_imm32(Reg::r8, Reg::rax, 64);
+            // r9 = &catch_bufs[catch_depth] = r14 + cb_off + catch_depth*stride
+            e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
             e.mov_reg_reg(Reg::r9, Reg::r14);
             e.add_reg_imm32(Reg::r9, cb_off);
             e.add_reg_reg(Reg::r9, Reg::r8);
-            // save callee-saved regs + rbp: [0]=rbx [1]=rbp [2]=r12 [3]=r13
-            // [4]=r14 [5]=r15 [6]=rsp [7]=rip
+            // save Win64 callee-saved regs + rbp: [0]=rbx [1]=rbp [2]=r12
+            // [3]=r13 [4]=r14 [5]=r15 [6]=rsp [7]=rip [8]=rsi [9]=rdi (D7)
             e.store_reg_mem(Reg::r9, 0,  Reg::rbx);
             e.store_reg_mem(Reg::r9, 8,  Reg::rbp);
             e.store_reg_mem(Reg::r9, 16, Reg::r12);
@@ -2747,6 +2747,8 @@ struct EmitCtx {
             // save catch-entry rip: lea rax, [rip + catch_label]; store [r9+56]
             e.lea_reg_rip(Reg::rax, label_for(uint64_t(uint32_t(in.meta.slot)), "TryCatch catch block"));
             e.store_reg_mem(Reg::r9, 56, Reg::rax);
+            e.store_reg_mem(Reg::r9, 64, Reg::rsi);
+            e.store_reg_mem(Reg::r9, 72, Reg::rdi);
             // save call_depth into catch_saved_call_depths[catch_depth]
             e.load_reg_mem32(Reg::r10, Reg::r14, cd_off);
             e.imul_reg_imm32(Reg::r11, Reg::r10, 4);
@@ -2762,12 +2764,11 @@ struct EmitCtx {
             // clobber rax via calls/traps); the lowerer frame-backs every live
             // value before the TryCatch, so clearing the rax/xmm tracking here
             // matches the tree-walker's `++active_try_depth` boundary. The
-            // longjmp restores only rbx/rbp/r12-r15/rsp/rip to their try-entry
+            // longjmp restores rbx/rbp/r12-r15/rsi/rdi/rsp/rip to try-entry
             // values, so register-resident values must not be live across a
             // throw: run_regalloc does not allocate functions containing
             // TryCatch/CatchEntry/CatchCleanup (no VReg in a pool register, no
-            // promoted frame slot), and never hands rsi/rdi to a function that
-            // calls or throws (they are not in the catch buffer).
+            // promoted frame slot).
             if (ra && ra->enabled)
                 throw std::runtime_error("emit_x64: TryCatch in a register-allocated function "
                                          "(regalloc must skip exception-handler functions)");
@@ -2864,19 +2865,21 @@ struct EmitCtx {
             e.load_reg_mem32(Reg::r9, Reg::r11, 0);
             e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r9);
             // r9 = &catch_bufs[catch_depth-1]
-            e.imul_reg_imm32(Reg::r8, Reg::rax, 64);
+            e.imul_reg_imm32(Reg::r8, Reg::rax, context_offsets::catch_buf_stride());
             e.mov_reg_reg(Reg::r9, Reg::r14);
             e.add_reg_imm32(Reg::r9, context_offsets::catch_bufs());
             e.add_reg_reg(Reg::r9, Reg::r8);
             // load saved catch-entry rip into rax BEFORE restoring regs
             e.load_reg_mem(Reg::rax, Reg::r9, 56);
-            // restore callee-saved registers
+            // restore Win64 callee-saved registers
             e.load_reg_mem(Reg::rbx, Reg::r9, 0);
             e.load_reg_mem(Reg::rbp, Reg::r9, 8);
             e.load_reg_mem(Reg::r12, Reg::r9, 16);
             e.load_reg_mem(Reg::r13, Reg::r9, 24);
             e.load_reg_mem(Reg::r14, Reg::r9, 32);
             e.load_reg_mem(Reg::r15, Reg::r9, 40);
+            e.load_reg_mem(Reg::rsi, Reg::r9, 64);
+            e.load_reg_mem(Reg::rdi, Reg::r9, 72);
             // restore rsp LAST (switches to the catching frame's stack)
             e.load_reg_mem(Reg::rsp, Reg::r9, 48);
             e.jmp_reg(Reg::rax);
