@@ -1021,6 +1021,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             cur_block = catch_target;
             have_catch_target = false;
         }
+        cur_instr = nullptr;
         const ThinBlock& blk = thf.blocks[cur_block];
         size_t instr_count = blk.instrs.size();
         for (size_t ii = 0; ii < instr_count; ++ii) {
@@ -2092,6 +2093,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
                 break;
             }
         }
+        cur_instr = nullptr;
 
         // A Throw (or a propagated catch) set catch_target — skip this
         // block's terminator (it may be an unreachable Trap the lowerer emits
@@ -2220,6 +2222,7 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
                      struct_ret_dest);
         place_params(ic, args, nargs);
         out = interpret_thin_impl(ic);
+        t_interp_trap_loc = Loc{0, 0};
         return true;
     } catch (const InterpTrap& t) {
         record_interp_trap(ectx, t);

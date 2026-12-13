@@ -1153,7 +1153,9 @@ static void run_trap_loc_probes() {
         context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
         bool trapped = false;
         int64_t r = call0_safe(*m, "ok", &ctx, &trapped);
-        ck(!trapped && r == 3, "[TL] an in-range call does not trap (control)");
+        Loc l = interp_last_trap_loc();
+        ck(!trapped && r == 3 && l.line == 0 && l.col == 0,
+           "[TL] an in-range call does not trap and resets interp_last_trap_loc");
     }
 }
 
