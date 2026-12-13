@@ -45,6 +45,14 @@
 //        copy (local, by-value parameter, local struct field, local copy of
 //        a global, a name that shadows the global) and every slice
 //        ArrayLit stays rejected with the stack-local message
+//   migration hints (this branch) every breaking-change diagnostic that has a
+//        known fix names it in one line after its original text (the idiom
+//        for a slice return, a slice-global initializer, a nested slice in a
+//        global, a handle or lambda across modules, bare fn, lambda vs
+//        handle, duplicate global names, @entry parameters, a host-map name
+//        without a declaration, coroutine_start / thread_spawn bodies and the
+//        borrow/retain budget): one failing program per rule must still
+//        carry its original text AND the hint
 #include "../src/ast.hpp"
 #include "../src/binding_builder.hpp"
 #include "../src/globals.hpp"
@@ -968,6 +976,166 @@ static void test_global_slice_views() {
     }
 }
 
+
+// ------------------------------------------------------ migration hints
+// One failing program per breaking rule: the original diagnostic text stays
+// (tests and users grep for it) and the one-line fix follows it.
+static void test_migration_hints() {
+    auto handle_i64_i64 = [](bool recorded) {
+        Type t = make_prim(Prim::I64);
+        t.is_fn_handle = true;
+        if (recorded) {
+            t.has_recorded_sig = true;
+            t.recorded_params.push_back(std::make_shared<Type>(make_prim(Prim::I64)));
+            t.recorded_ret = std::make_shared<Type>(make_prim(Prim::I64));
+        }
+        return t;
+    };
+    std::unordered_map<std::string, NativeSig> natives;
+    {
+        NativeSig cs;   // coroutine_start(body: fn, arg: i64) -> i64: the body stays a bare fn
+        cs.name = "coroutine_start";
+        cs.ret = make_prim(Prim::I64);
+        cs.params = {handle_i64_i64(false), make_prim(Prim::I64)};
+        natives["coroutine_start"] = cs;
+        NativeSig ts;   // thread_spawn(worker: fn(i64) -> i64, arg: i64) -> i64
+        ts.name = "thread_spawn";
+        ts.ret = make_prim(Prim::I64);
+        ts.params = {handle_i64_i64(true), make_prim(Prim::I64)};
+        natives["thread_spawn"] = ts;
+    }
+    // A linked module `lib`: apply(g: fn(i64)->i64, v) and get() -> fn(i64)->i64.
+    ModuleExport apply;
+    apply.fn_name = "apply"; apply.module_id = 4; apply.slot = 1;
+    apply.ret = make_prim(Prim::I64);
+    apply.params = {handle_i64_i64(true), make_prim(Prim::I64)};
+    ModuleExport get;
+    get.fn_name = "get"; get.module_id = 4; get.slot = 2;
+    get.ret = handle_i64_i64(true);
+    ModuleExportTable mt;
+    mt["lib"] = {apply, get};
+
+    auto run = [&](const std::string& src, const SemaLimits* lim = nullptr, const char* ghost = nullptr) {
+        Program p;
+        if (!parse_src(src, p)) { SemaResult bad; bad.ok = false; return bad; }
+        auto slots = slots_for(p);
+        if (ghost) slots[ghost] = 5;
+        auto layouts = build_struct_layouts(p);
+        return sema(p, natives, slots, 0, nullptr, &layouts, &mt, lim);
+    };
+    struct Rule { const char* what; std::string src; const char* text; const char* hint; };
+    const std::string rd =
+        "fn rd(s: i64[], i: i64) -> i64 { return s[i]; }\n"
+        "fn inc(x: i64) -> i64 { return x + 1; }\n";
+    const Rule rules[] = {
+        {"a: slice literal return", "fn mk() -> i64[] { return [1, 2, 3]; }",
+         "cannot return a slice/view derived from a stack local",
+         "pass a caller-owned buffer (fn fill(out: i64[]) ... let b: i64[3]; fill(b[..])) "
+         "or return a slice of a global array or a slice global"},
+        {"a: view of a stack array return", "fn mk() -> i64[] { let a: i64[2]; return a[..]; }",
+         "cannot return a slice/view derived from a stack local",
+         "or return a slice of a global array or a slice global"},
+        {"b: slice global initializer", "global MSG: u8[] = \"he\";\nfn main() -> i64 { return 0; }",
+         "slice global 'MSG' initializer must be an array literal",
+         "to start from a string's bytes write them as an array literal ([104, 101]); for a view or "
+         "alias declare a global fixed array and use ARR[..] where you need the slice"},
+        {"c: nested slice in a global initializer",
+         "struct H { s: u8[]; n: i64; }\nglobal G: H = H { s: [1, 2, 3], n: 7 };",
+         "a slice nested inside a global's aggregate initializer",
+         "initialize the field with \"\" and assign a slice global in your @entry function, "
+         "or use a fixed-array field"},
+        {"d: handle passed to another module", "link \"lib.em\" as lib;\n" + rd +
+         "fn main() -> i64 { return lib::apply(&inc, 1); }",
+         "cannot cross a module boundary",
+         "compile the modules together with import so handles and lambdas stay in one module, "
+         "or pass data (an op code) and match on it inside the callee module"},
+        {"d: handle returned by another module", "link \"lib.em\" as lib;\n"
+         "fn main() -> i64 { let h = lib::get(); return h(1); }",
+         "returns a fn handle / lambda, which cannot cross a module boundary",
+         "compile the modules together with import so handles and lambdas stay in one module"},
+        {"d: &mod::fn of a handle-taking export", "link \"lib.em\" as lib;\n"
+         "fn main() -> i64 { let h = &lib::apply; return 0; }",
+         "its signature holds a fn handle / lambda, which cannot cross a module boundary",
+         "or pass data (an op code) and match on it inside the callee module"},
+        {"e: recorded handle into a bare fn param", rd +
+         "fn call(f: fn) -> i64 { return 0; }\nfn main() -> i64 { return call(&rd); }",
+         "expected fn, got fn(i64[], i64) -> i64",
+         "declare the parameter as fn(i64[], i64) -> i64 instead of bare fn"},
+        {"e: more than 4 args through a bare fn",
+         "fn call(f: fn) -> i64 { return f(1, 2, 3, 4, 5); }",
+         "may pass at most 4 scalar args",
+         "declare the parameter as fn(i64, i64, i64, i64, i64) -> i64 (the full signature) instead of bare fn"},
+        {"e: a slice through a bare fn", "fn call(f: fn, a: i64[]) -> i64 { return f(a, 1); }",
+         "cannot be passed through a bare `fn` handle",
+         "declare the parameter as fn(i64[], i64) -> i64 instead of bare fn"},
+        {"e: struct return into a bare fn",
+         "struct P { x: i64; }\nfn mk(x: i64) -> P { return P { x: x }; }\n"
+         "fn call(f: fn) -> i64 { return 0; }\nfn main() -> i64 { return call(&mk); }",
+         "expected fn, got fn(i64) -> P",
+         "declare the parameter as fn(i64) -> P instead of bare fn"},
+        {"f: lambda where a handle is used elsewhere",
+         "fn inc(x: i64) -> i64 { return x + 1; }\n"
+         "fn twice(f: fn(i64) -> i64, x: i64) -> i64 { return f(f(x)); }\n"
+         "fn main() -> i64 { let l = fn(x: i64) -> i64 { return x + 10; };\n"
+         "  return twice(l, 1) + twice(&inc, 1); }",
+         "expected lambda fn(i64) -> i64, got fn(i64) -> i64",
+         "a plain function and a lambda are different types: wrap the function in a lambda "
+         "(fn(x: i64) -> i64 { return f(x); }) or make every use the same kind"},
+        {"f: lambda stored in a slot that holds a plain handle",
+         "fn id(x: i64) -> i64 { return x; }\nglobal CB: fn(i64) -> i64 = &id;\n"
+         "fn install(k: i64) { CB = fn(x: i64) -> i64 { return x + k; }; }",
+         "assignment type mismatch (fn(i64) -> i64 = lambda fn(i64) -> i64)",
+         "pass &f of a named function here, or make every use of this slot a lambda"},
+        {"g: same global name in two namespaces",
+         "namespace a { global count: i64 = 1; }\nnamespace b { global count: i64 = 2; }\n"
+         "fn main() -> i64 { return 0; }",
+         "globals in different namespaces must still have distinct names",
+         "rename one (for example a_count and b_count) or keep per-module state in one struct global "
+         "with accessor functions"},
+        {"h: @entry with a parameter", "@entry fn main(seed: i64) -> i64 { return seed; }",
+         "cannot be called by the host",
+         "annotated host functions take no parameters; keep state in a global and read host data "
+         "through natives (see docs/LIFECYCLE.md)"},
+        {"j: coroutine_start body with two parameters",
+         "fn body(a: i64, b: i64) -> i64 { yield a; return b; }\n"
+         "fn main() -> i64 { return coroutine_start(&body, 1); }",
+         "coroutine_start: the coroutine body must be",
+         "the body must be fn() -> i64 or fn(i64) -> i64; return 0 from a void body and pass extra state "
+         "through a global"},
+        {"k: thread_spawn worker with two parameters",
+         "fn worker(a: i64, b: i64) { }\nfn main() -> i64 { return thread_spawn(&worker, 1); }",
+         "arg 1 of 'thread_spawn': expected fn(i64) -> i64",
+         "a thread worker must be fn(i64) -> i64; return 0 from a void worker and pass extra state "
+         "through a global"},
+    };
+    for (const auto& rule : rules) {
+        const SemaResult r = run(rule.src);
+        const bool text = has_error(r, rule.text);
+        const bool hint = has_error(r, rule.hint);
+        if (!(text && hint)) for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
+        check(!r.ok && text && hint, (std::string("hint ") + rule.what + ": original text and fix").c_str());
+    }
+    // i: a host-map name with no declaration (the host's slot map names it).
+    {
+        const SemaResult r = run("fn main() -> i64 { ghost(1); return 0; }", nullptr, "ghost");
+        check(!r.ok && has_error(r, "has a dispatch slot in the host's slot map") &&
+                  has_error(r, "declare it, or build the slot map for this module with assign_script_slots"),
+              "hint i: a host-map name without a declaration names assign_script_slots");
+    }
+    // l: the borrow/retain budget names the embedder knob and the script fixes.
+    {
+        SemaLimits lim;
+        lim.borrow_retain_steps = 2000;
+        const SemaResult r = run(rotation_src(40, rotation_call(40, 0, "gs")), &lim);
+        check(!r.ok && has_error(r, "slice borrow/retain analysis exceeded its work budget") &&
+                  has_error(r, "SemaLimits::borrow_retain_steps") &&
+                  has_error(r, "pass fewer slice params around call cycles (a struct param containing a "
+                               "slice still counts), pass one slice plus offsets or use a global, "
+                               "or break the call cycles"),
+              "hint l: the budget error names SemaLimits::borrow_retain_steps and the script fixes");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -982,6 +1150,7 @@ int main() {
     test_borrow_retain_worklist();
     test_borrow_retain_step_budget();
     test_global_slice_views();
+    test_migration_hints();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

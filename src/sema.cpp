@@ -893,6 +893,34 @@ struct Checker {
         return is_plain_integer(want) && is_plain_integer(got) &&
                want->is_uint() == got->is_uint() && int_width(got) < int_width(want);
     }
+    // Migration hints appended to diagnostics (docs/MIGRATING_AUDIT_2026-12.md).
+    // Every message that carries one keeps its original text as the prefix.
+    static constexpr const char* HINT_STACK_SLICE =
+        "; pass a caller-owned buffer (fn fill(out: i64[]) ... let b: i64[3]; fill(b[..])) "
+        "or return a slice of a global array or a slice global";
+    static constexpr const char* HINT_XMOD_CALLABLE =
+        "; compile the modules together with import so handles and lambdas stay in one module, "
+        "or pass data (an op code) and match on it inside the callee module";
+    // A mismatch between two types of which at least one is a fn handle or
+    // lambda: names the declared form that fixes it. "" for any other pair.
+    static std::string fn_mismatch_hint(const Type* want, const Type* got) {
+        if (!want || !got) return "";
+        const bool wf = want->is_fn_handle || want->is_lambda;
+        const bool gf = got->is_fn_handle || got->is_lambda;
+        if (!wf || !gf) return "";
+        if (want->is_lambda && !got->is_lambda)
+            return "; a plain function and a lambda are different types: wrap the function in a lambda "
+                   "(fn(x: i64) -> i64 { return f(x); }) or make every use the same kind";
+        if (want->is_lambda != got->is_lambda)
+            return "; a plain function and a lambda are different types: pass &f of a named function "
+                   "here, or make every use of this slot a lambda";
+        if (want->is_fn_handle && !want->has_recorded_sig && got->has_recorded_sig)
+            return "; declare the parameter as " + got->to_string() + " instead of bare fn";
+        if (got->is_fn_handle && !got->has_recorded_sig && want->has_recorded_sig)
+            return "; a bare fn cannot flow into " + want->to_string() +
+                   ": declare the value as " + want->to_string() + " instead of bare fn";
+        return "";
+    }
     static bool types_compatible(const Type* want, const Type* got) {
         if (!want || !got) return false;
         if (want->same(*got)) return true;
@@ -957,18 +985,24 @@ struct Checker {
     // reinterpreted by the (unknown) callee.
     void check_bare_fn_call_args(CallExpr& c, const char* what) {
         size_t nargs = c.args.size() + (c.receiver ? 1 : 0);
-        if (nargs > MAX_BARE_FN_ARGS)
+        if (nargs > MAX_BARE_FN_ARGS) {
+            std::string form = "fn(";
+            for (size_t k = 0; k < nargs; ++k) form += (k ? ", i64" : "i64");
+            form += ") -> i64";
             err(std::string("call through ") + what + " passes " + std::to_string(nargs) +
                 " args; a call through a bare `fn` handle may pass at most " +
                 std::to_string(MAX_BARE_FN_ARGS) + " scalar args (declare the handle as "
-                "fn(Args)->Ret to call it with a checked signature)",
+                "fn(Args)->Ret to call it with a checked signature); declare the parameter as " +
+                form + " (the full signature) instead of bare fn",
                 c.loc.line, c.loc.col);
+        }
         auto check_one = [&](ExprPtr& a) {
             const Type* t = check_expr(*a);
             if (!is_plain_scalar(t))
                 err(std::string("argument of type '") + (t ? t->to_string() : std::string("?")) +
                     "' cannot be passed through " + what + " (only plain integer/bool/float "
-                    "arguments may cross a bare `fn` call; declare the handle as fn(Args)->Ret)",
+                    "arguments may cross a bare `fn` call; declare the handle as fn(Args)->Ret); "
+                    "declare the parameter as fn(i64[], i64) -> i64 instead of bare fn",
                     a->loc.line, a->loc.col);
             reject_by_ref_lambda_escape(*a);
         };
@@ -1324,7 +1358,9 @@ struct Checker {
             if (auto* lit = dynamic_cast<const StringLit*>(&e); lit && lit->s.empty()) return;
             err("a slice nested inside a global's aggregate initializer cannot be initialized "
                 "at load (it has no backing storage in the globals block); leave it out of the "
-                "initializer and assign it at runtime", e.loc.line ? e.loc.line : loc.line,
+                "initializer and assign it at runtime; initialize the field with \"\" and assign a "
+                "slice global in your @entry function, or use a fixed-array field",
+                e.loc.line ? e.loc.line : loc.line,
                 e.loc.line ? e.loc.col : loc.col);
             return;
         }
@@ -1445,8 +1481,9 @@ struct Checker {
             // keyed by qualified name.
             else if (auto [it, fresh] = global_bare_owner.emplace(g.name, gkey); !fresh)
                 err("global '" + gkey + "' has the same name as global '" + it->second +
-                    "'; globals in different namespaces must still have distinct names",
-                    g.loc.line, g.loc.col);
+                    "'; globals in different namespaces must still have distinct names; rename one "
+                    "(for example a_count and b_count) or keep per-module state in one struct global "
+                    "with accessor functions", g.loc.line, g.loc.col);
             if (contains_void(g.ty.get()))
                 err("global '" + g.name + "' cannot have void type", g.loc.line, g.loc.col);
             // Aggregate globals (struct / fixed-array / slice) are accepted in
@@ -2757,7 +2794,10 @@ struct Checker {
                 (at ? " at fn '" + at->name + "'" : std::string()) +
                 ": the call graph is too large or too deeply chained to prove that slice "
                 "arguments do not escape; split the program, shorten the call chains or pass "
-                "fewer slice arguments around call cycles",
+                "fewer slice arguments around call cycles. An embedder can raise the budget with "
+                "SemaLimits::borrow_retain_steps (src/sema.hpp); in the script, pass fewer slice "
+                "params around call cycles (a struct param containing a slice still counts), pass "
+                "one slice plus offsets or use a global, or break the call cycles",
                 at ? at->loc.line : 1, at ? at->loc.col : 1);
         }
         br_steps_spent = br_steps;
@@ -2984,7 +3024,9 @@ struct Checker {
         if (!ok)
             err("coroutine_start: the coroutine body must be `&f` of a function in this module "
                 "with signature fn() -> i64 or fn(i64) -> i64 (got " +
-                (got ? got->to_string() : std::string("?")) + ")", loc.line, loc.col);
+                (got ? got->to_string() : std::string("?")) + "); the body must be fn() -> i64 or "
+                "fn(i64) -> i64; return 0 from a void body and pass extra state through a global",
+                loc.line, loc.col);
     }
     // TS3: a by-value fixed-array argument has no call ABI on any backend
     // (lowering refuses the call; it used to SIGSEGV). Reject it in sema with
@@ -3410,8 +3452,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         for (const auto& p : exp.params) callable = callable || type_contains_callable(&p);
                         if (callable) {
                             err("'&" + h->module_alias + "::" + h->fn_name + "': its signature holds a fn "
-                                "handle / lambda, which cannot cross a module boundary",
-                                h->loc.line, h->loc.col);
+                                "handle / lambda, which cannot cross a module boundary" +
+                                std::string(HINT_XMOD_CALLABLE), h->loc.line, h->loc.col);
                             e.ty = intern(type_void()); return e.ty;
                         }
                     }
@@ -3507,7 +3549,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         err("function handle receiver type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")", c->receiver->loc.line, c->receiver->loc.col);
+                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            c->receiver->loc.line, c->receiver->loc.col);
                     reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
                     reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
@@ -3519,7 +3562,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(a, want);
                     if (!types_compatible(want, got))
                         err("function handle argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")", a->loc.line, a->loc.col);
+                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            a->loc.line, a->loc.col);
                     reject_fixed_array_call_arg(want, *a);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
                     reject_local_view_slice_arg_opaque_callee(*c, *a,
@@ -3658,7 +3702,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 const Type* got = check_value(c->args[i], &exp.params[i]);
                                 if (!types_compatible(&exp.params[i], got))
                                     err("cross-module arg " + std::to_string(i) + " type mismatch (expected " +
-                                        exp.params[i].to_string() + ", got " + got->to_string() + ")",
+                                        exp.params[i].to_string() + ", got " + got->to_string() + ")" +
+                                        fn_mismatch_hint(&exp.params[i], got),
                                         c->loc.line, c->loc.col);
                                 reject_fixed_array_call_arg(&exp.params[i], *c->args[i]);   // TS3
                                 // C5 (cross-module, JIT export): callee body not visible
@@ -3680,14 +3725,14 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 err("cross-module call '" + c->module_alias + "::" + c->name +
                                     "': parameter " + std::to_string(i + 1) + " holds a fn handle / "
                                     "lambda, which cannot cross a module boundary (a handle is a slot "
-                                    "in its own module's dispatch table)",
+                                    "in its own module's dispatch table)" + std::string(HINT_XMOD_CALLABLE),
                                     c->loc.line, c->loc.col);
                             }
                             if (type_contains_callable(&exp.ret))
                                 err("cross-module call '" + c->module_alias + "::" + c->name +
                                     "' returns a fn handle / lambda, which cannot cross a module "
-                                    "boundary (it would be dispatched in the wrong module's table)",
-                                    c->loc.line, c->loc.col);
+                                    "boundary (it would be dispatched in the wrong module's table)" +
+                                    std::string(HINT_XMOD_CALLABLE), c->loc.line, c->loc.col);
                             e.ty = intern(exp.ret);
                             return e.ty;
                         }
@@ -3781,7 +3826,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         err("lambda receiver type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")", c->receiver->loc.line, c->receiver->loc.col);
+                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            c->receiver->loc.line, c->receiver->loc.col);
                     reject_fixed_array_call_arg(want, *c->receiver);
                     reject_local_view_slice_arg_unseen_body(*c, *c->receiver, "a lambda call", 0);
                     ++i;
@@ -3791,7 +3837,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(a, want);
                     if (!types_compatible(want, got))
                         err("lambda argument type mismatch (expected " + want->to_string() +
-                            ", got " + got->to_string() + ")", a->loc.line, a->loc.col);
+                            ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                            a->loc.line, a->loc.col);
                     reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
                     reject_by_ref_lambda_escape(*a);
@@ -3824,7 +3871,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         const Type* got = check_value(c->receiver, want);
                         if (!types_compatible(want, got))
                             err("function handle receiver type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")", c->receiver->loc.line, c->receiver->loc.col);
+                                ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                c->receiver->loc.line, c->receiver->loc.col);
                         reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
                         reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
@@ -3836,7 +3884,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         const Type* got = check_value(a, want);
                         if (!types_compatible(want, got))
                             err("function handle argument type mismatch (expected " + want->to_string() +
-                                ", got " + got->to_string() + ")", a->loc.line, a->loc.col);
+                                ", got " + got->to_string() + ")" + fn_mismatch_hint(want, got),
+                                a->loc.line, a->loc.col);
                         reject_fixed_array_call_arg(want, *a);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
                         reject_local_view_slice_arg_opaque_callee(*c, *a,
@@ -3878,7 +3927,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         err("receiver of '" + c->name + "': expected " +
-                            want->to_string() + ", got " + got->to_string(),
+                            want->to_string() + ", got " + got->to_string() + fn_mismatch_hint(want, got),
                             c->receiver->loc.line, c->receiver->loc.col);
                     check_struct_arg_shape(*c->receiver, want);
                     reject_large_native_aggregate(want, c->receiver->loc);
@@ -3907,7 +3956,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->args[i], want);
                     if (!types_compatible(want, got))
                         err("arg " + std::to_string(i+1) + " of '" + c->name + "': expected " +
-                            want->to_string() + ", got " + got->to_string(),
+                            want->to_string() + ", got " + got->to_string() +
+                            (c->name == "thread_spawn"
+                                 ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
+                                   "worker and pass extra state through a global"
+                                 : fn_mismatch_hint(want, got)),
                             c->args[i]->loc.line, c->args[i]->loc.col);
                     check_struct_arg_shape(*c->args[i], want);
                     reject_large_native_aggregate(want, c->args[i]->loc);
@@ -4003,7 +4056,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             if (tf && !tf->is_lambda && !script_sigs.count(c->name)) tf = nullptr;
             if (!tf) {
                 err("'" + c->name + "' has a dispatch slot in the host's slot map but no "
-                    "function declaration of that name in this module", c->loc.line, c->loc.col);
+                    "function declaration of that name in this module; declare it, or build the slot "
+                    "map for this module with assign_script_slots", c->loc.line, c->loc.col);
                 for (auto& a : c->args) check_expr(*a);
                 e.ty = intern(type_i64());
                 return e.ty;
@@ -4067,7 +4121,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                         const Type* got = check_value(c->args[i], want);
                         if (!types_compatible(want, got))
                             err("arg " + std::to_string(i+1) + " of '" + c->name +
-                                "': expected " + want->to_string() + ", got " + got->to_string(),
+                                "': expected " + want->to_string() + ", got " + got->to_string() +
+                                fn_mismatch_hint(want, got),
                                 c->args[i]->loc.line, c->args[i]->loc.col);
                         check_struct_arg_shape(*c->args[i], want);
                         reject_fixed_array_call_arg(want, *c->args[i]);   // TS3
@@ -4404,8 +4459,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         const Type* rt = a->compound ? check_expr(*a->value, lt) : check_value(a->value, lt);
         if (lt && rt && !types_compatible(lt, rt))
-            err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")",
-                a->loc.line, a->loc.col);
+            err("assignment type mismatch (" + lt->to_string() + " = " + rt->to_string() + ")" +
+                fn_mismatch_hint(lt, rt), a->loc.line, a->loc.col);
         if (auto* tid = dynamic_cast<Ident*>(a->target.get())) {
             const bool local_view = is_local_view_value(rt, *a->value);
             const bool by_ref_lambda = rt && rt->is_lambda &&
@@ -4636,8 +4691,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             const Type* want = fit->second.ty;
             const Type* got = check_value(kv.second, want);
             if (!types_compatible(want, got))
-                err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() + ")",
-                    kv.second->loc.line, kv.second->loc.col);
+                err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
+                    ")" + fn_mismatch_hint(want, got), kv.second->loc.line, kv.second->loc.col);
             if (is_registered_struct(want) &&
                 !dynamic_cast<const Ident*>(kv.second.get()) &&
                 !dynamic_cast<const StructLit*>(kv.second.get()))
@@ -4873,8 +4928,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         else {
             decl_ty = expected_ty;
             if (!types_compatible(decl_ty, init_ty))
-                err("let type mismatch (" + decl_ty->to_string() + " = " + init_ty->to_string() + ")",
-                    ls->loc.line, ls->loc.col);
+                err("let type mismatch (" + decl_ty->to_string() + " = " + init_ty->to_string() + ")" +
+                    fn_mismatch_hint(decl_ty, init_ty), ls->loc.line, ls->loc.col);
         }
         if (contains_void(decl_ty))
             err("local '" + ls->name + "' cannot have void type", ls->loc.line, ls->loc.col);
@@ -4906,11 +4961,11 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         if (rs->value) {
             const Type* vt = check_value(rs->value, ret_ty, true);
             if (ret_ty && !types_compatible(ret_ty, vt))
-                err("return type mismatch (got " + vt->to_string() + ", fn returns " + ret_ty->to_string() + ")",
-                    rs->loc.line, rs->loc.col);
+                err("return type mismatch (got " + vt->to_string() + ", fn returns " + ret_ty->to_string() + ")" +
+                    fn_mismatch_hint(ret_ty, vt), rs->loc.line, rs->loc.col);
             if (is_local_view_value(vt, *rs->value))
                 err("cannot return a slice/view derived from a stack local"
-                    + std::string(vt->is_slice ? "" : " (inside an aggregate)"),
+                    + std::string(vt->is_slice ? "" : " (inside an aggregate)") + HINT_STACK_SLICE,
                     rs->loc.line, rs->loc.col);
             if (vt && vt->is_lambda)
                 report_lambda_env_escape(*rs->value, "returned from a function");
@@ -7213,7 +7268,10 @@ SemaResult sema(Program& prog,
             if (!(lit && lit->s.empty()))
                 c.err("slice global '" + g.name + "' initializer must be an array literal "
                       "(`[a, b, ...]`); a string literal, another global or a view is not baked "
-                      "at load and would silently start empty", g.loc.line, g.loc.col);
+                      "at load and would silently start empty; to start from a string's bytes write "
+                      "them as an array literal ([104, 101]); for a view or alias declare a global "
+                      "fixed array and use ARR[..] where you need the slice",
+                      g.loc.line, g.loc.col);
         }
         // K2: the load-time initializer (globals.hpp) bakes only a TOP-LEVEL
         // slice global's backing region. A slice nested inside an aggregate
@@ -7322,7 +7380,9 @@ SemaResult sema(Program& prog,
             std::string why;
             if (!host_signature_ok(f, HostThunk::Void, &why))
                 c.err("@" + a.name + " function '" + f.name + "' cannot be called by the host: " +
-                      why, f.loc.line, f.loc.col);
+                      why + (f.params.empty() ? std::string() :
+                      "; annotated host functions take no parameters; keep state in a global and read "
+                      "host data through natives (see docs/LIFECYCLE.md)"), f.loc.line, f.loc.col);
             break;
         }
     }
