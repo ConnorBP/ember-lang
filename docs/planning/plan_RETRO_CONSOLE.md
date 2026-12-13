@@ -2091,8 +2091,8 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 
 #### 4.B.18 The shipped carts as several files (2026-12-12)
 
-User request: split the carts into multi-file projects for better code organization and readability. HOMEFIRE (6,048 lines) and LAST EMBER (959) are
-now directories of parts; HELLO is too small and WARMLINGS is split in a later change.
+User request: split the carts into multi-file projects for better code organization and readability. HOMEFIRE (6,048 lines), LAST EMBER (959) and
+WARMLINGS (4,385) are now directories of parts; HELLO is too small.
 
 - **Source of truth.** `console/carts/<id>/main.ember` plus flat part files. `tools/bundle_carts.cjs [--check] [REPO]` writes the committed
   `console/carts/<id>.ember` with `web/console/cart_bundle.js` (the bundler the page uses; no second implementation). `--check` exits 1 for a stale or
@@ -2108,8 +2108,13 @@ now directories of parts; HELLO is too small and WARMLINGS is split in a later c
   `console/tests/golden.txt` hold on the native headless test and on both modules. The bundle differs from the old file only by comment lines (the markers,
   the part comments and LAST EMBER's header, which now says which file holds `SPEED_CAP`, `tint_flame()` and the shard art), so the line numbers moved:
   tests find lines by text now (`docs_ui_test`).
+  WARMLINGS is cut the same way into 18 parts of 49 to 396 lines (`constants`, `state`, `sprites_board`, `sprites_wave2_lane`, `sprites_wave3`, `board`,
+  `cascade`, `goals_phases`, `tips`, `draw_board`, `mantel_album`, `wishes_results`, `lane_basket_helpers`, `sound_saves`, `draw_results_album`,
+  `draw_lane_basket`, `lifecycle`, `tunes_boot`); no cut falls inside a sprite or tune block or a raw string. Its bundle with the marker lines and
+  `main.ember`'s own lines removed is the old file from line 16 on, byte for byte; both texts compile to 26231 ops and 13622 literal bytes and give the frame
+  hashes 4a5028cd at 6000 and 3f6cc1b1 at 12000 on both modules. Its header now says which file holds `tint_friend()`, the treat art and the `LV_` tables.
 - **The page.** The cart list is built from the embedded text: `CartBundle.split` turns a bundle into `origFiles` ({ path: text }, entry first, in import order;
-  it is used only when the files bundle back to the very same text) and a cart with no markers stays one file, so HELLO and WARMLINGS are unchanged and every load
+  it is used only when the files bundle back to the very same text) and a cart with no markers stays one file, so HELLO is unchanged and every load
   still sends the cart's own bytes. `orig` stays the text of the entry. `cart_store.js` takes the original as a string or as the files: a file is not stored while it
   equals the original, a cart with an original of several files and no manifest is that original, and the first draft of its entry writes the manifest (so a stored
   entry is never mistaken for a one-file draft that an older page kept: that has no manifest and opens as one file, which only Revert cart can put back whole). A

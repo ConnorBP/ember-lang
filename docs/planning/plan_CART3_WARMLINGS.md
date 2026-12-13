@@ -1653,6 +1653,9 @@ jingle plays (the Parcel jingle, or the shiny one for an aglow keepsake).
 
 ### 5.3 Code layout (one file, in this order, each section under a `// ----` banner)
 
+Since 2026-12-13 the source is `console/carts/warmlings/main.ember` and 18 parts (plan_RETRO_CONSOLE 4.B.18); the
+order below is the order in which `main.ember` imports them, and `console/carts/warmlings.ember` is their bundle.
+
 1. Header comment: the game, the controls, and three remix invitations (recolour a friend in `tint_friend()`,
    redraw a treat, tune a house in the `LV_` tables).
 2. Palette, button and sprite-id consts; the pinned test lines (2.4); the tuning block (2.7).
