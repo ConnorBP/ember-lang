@@ -213,6 +213,18 @@ comments, the guide section, test names or commit text:
   The soot clump sits next to Bejeweled 3's Butterflies, which rise a row a move, are matched by colour to free
   them, and a spider at the top ends the game; ours sinks, is never matched by colour or freed, has no wings, no
   face and no eyes, and nothing waits at the bottom or ends, costs or threatens anything.
+- Searched for the Basket, the helpers and the decorations (2026-12-12 and 2026-12-13), none found as a game, a shop, a
+  booster or a line of dialogue: GRANNY'S BASKET and Granny Grate (nearby: a farm match-3 game titled "Granny's Farm";
+  "Granny" the horror game; pinned: Granny is never scary, her flame has no face or voice, and she is never fed logs
+  on screen), the helper names WARM MILK, KETTLE and HEARTH BREATH (nearby: Pokemon's Moomoo Milk, Tamagotchi's milk
+  bottle, Homescapes' Kettlebell booster, Candy Crush Saga's Moon Struck; pinned: WARM MILK is always a mug, KETTLE
+  never removes or clears anything, HEARTH BREATH never clears pieces and holds back only new pieces of one kind
+  for 3 moves), the decoration names WOODPILE, MITTEN LINE, BIRD FEEDER, DOOR WREATHS, SLED, BENCH AND BLANKET, ROOF
+  CAT and FLOWER BOX (plain household words; Animal Crossing has a "Snow Folks" set, Disney Dreamlight Valley has
+  flower boxes and benches; pinned: no snow figure, no lights, no lantern), and Granny's four lines (`WHAT CAN I FIND
+  YOU?`, `THERE YOU ARE, DEAR.`, `SAVE A FEW MORE BUTTONS.`, `YOU HAVE PLENTY, DEAR.`) and the Basket's state lines.
+  They are plain phrases, not names; no game's wording is copied. Nothing in the Basket asks anything of a child: a
+  too-dear item only gets a kind line, nothing is lost, and no helper is ever needed to win a house.
 - Searched for the suspended board's captions (2026-12-13): CARRY ON, NEW BOARD, LEFT OFF: n MOVES LEFT, NEW BOARD?
   THIS ONE GOES. and A HERE ENDS THE BOARD AT NO. n. None found as a game, a title or a button label in a match-3
   game; the nearest are plain pause menus (restart, quit, continue) and save-for-later help pages. They are plain
@@ -396,7 +408,7 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | 19 | the mantel: 3 Parcels x (wrap 3 bits: 0 empty, 1 paper, 2 string, 3 ribbon, 4 star; + warmth 7 bits), 10 bits each, the front one at bit 0 |
 | 20 | Wish List: 3 x (wish id 5 bits + progress 4 bits) |
 | 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 |
-| 22 | the Basket (wave 3): boosters, 3 kinds x 5 bits + lane decorations owned (8) x32768 + shown (8) x8388608 |
+| 22 | the Basket (wave 3): helpers, 3 kinds x 5 bits (at most 9 each) + lane decorations owned (8) x32768 + shown (8) x8388608 (masked by owned on load) |
 | 23 | tips seen (wave 2, 3.8): tips T0..T14, one bit each (bits 0..14) + sightings GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO (bits 15..20) + the migration bit (bit 21, 2.6) |
 | 24 | lifetime matches, capped at 2,097,151 (21 bits; never shown), plus the Glints of houses 46..50 at bits 21..30 (wave 3); read as `& 2097151`, and the Glints only when house 45 is lit, because a wave 2 save with more matches would otherwise light them |
 | 25 | best chain (5 bits) + Parcel serial (20) x32 + Parcel salt (6) x33554432 |
@@ -730,10 +742,10 @@ Hearts 3: their trick's upgrade (3.4). Hearts 4: their tune plays on their own h
 `pal()` look on the board, the lane and the album. All six at 5 hearts: the Long Night Parade (wave 4).
 
 **Buttons** (the one currency): chain links, hugs, Parcels, wishes, finished pages. Spent in Granny Grate's
-**Basket** (wave 3): WARM MILK (one
-host starts the house Plump, 40), KETTLE (every sleeper on the board warms one step, 40), HEARTH BREATH (the next refill
-brings none of the kind you pick, 50), and eight lane
-decorations (80 to 300). Bought moves do not exist; the kindle streak already gives +2 moves at tier 5.
+**Basket** (wave 3): WARM MILK (a friend you pick below Glowing grows a size, 40); KETTLE (every grey kindling and
+sleeper turns rosy, 40); HEARTH BREATH (for 3 moves no new ones of a kind you pick, 50). These are used from the pause
+menu's HELPERS, one of each per house. Also eight lane decorations (160 to 600, 2,820 in all). Bought moves do not
+exist; the kindle streak already gives +2 moves at tier 5.
 
 **Nights, not days** (wave 3; the console has no clock): a cold start begins a new night when `NIGHT_HOUSES` houses
 were cleared since the last one began. Each night draws a **Wish List** of 3 wishes from a table of 24, voiced by
@@ -1373,7 +1385,7 @@ size; the side panel there is a placeholder.
 | RESULTS | A: next beat; B: skip animations | 3.6 |
 | MANTEL | LEFT and RIGHT pick a Parcel; A taps to open a warm one; B back | the three Parcels with warmth bars; the opening ceremony |
 | ALBUM | LEFT and RIGHT turn pages; B back | one page per befriended friend: portrait, hearts, six keepsake frames, the merge slot (0-2 duplicates) |
-| BASKET (wave 3) | UP and DOWN pick; A buy; B back | Granny Grate behind the counter; prices in Buttons |
+| BASKET (wave 3) | the d-pad picks along three shelves (no wrap); A buys, or shows or hides an owned decoration, from `LANE_A_GUARD` ticks in; B back; START nothing | Granny Grate (sprite 25 at double size) at the right behind her counter; the three helpers with their counts on the top shelf, the eight decorations as their own small art, four to a shelf, an owned one with a mark (a GLOW sparkle when shown, a STEEL dot when hidden); under the shelves the picked item's name, its price in Buttons (AMBER when affordable) or `SHOWN` or `HIDDEN`, its state line, and `D-PAD: PICK  A: BUY, HIDE or SHOW  B: BACK`; Granny's line (`WHAT CAN I FIND YOU?` on entry, `THERE YOU ARE, DEAR.` after a buy, `SAVE A FEW MORE BUTTONS.` when too dear, `YOU HAVE PLENTY, DEAR.` for a helper at 9) takes the state line's place for one beat (70 ticks) |
 | SLEEPOVER card | A | the sleeping friend and `WAKE <NAME>!`; after it, the befriend card with their portrait, trick and voice line |
 
 **Returning to the lane (wave 3).** Every way back to the lane calls `enter_lane()`, the only code that sets the lane
@@ -1394,7 +1406,7 @@ the card or the album is up to see that each route brings him back.
 |---|---|---|
 | 0..5 | treats SPARK, COALNUT, TWIG, PUFFBALL, GLASSBEAD, TOASTIE | 10x10 |
 | 6..8 | special frames BELLOWS, POTBELLY, SKY LANTERN (drawn over the treat; the lantern tinted by `pal`) | 12x12 |
-| 9..26 | friends 1..6 x Tiny, Plump, Glowing | 8x8, 10x10, 10x10 |
+| 9..26 | friends 1..6 x Tiny, Plump, Glowing (25: Granny Grate Plump, the Basket's shopkeeper in wave 3, a tiny iron stove in a MIST shawl with a FLAME belly window) | 8x8, 10x10, 10x10 |
 | 27 | the Sleepover bundle (grey or rosy by `pal`) | 10x10 |
 | 28 | kindling (asleep; awake by `pal`) | 8x8 |
 | 29, 30 | soot one layer, two layers | 12x12 |
@@ -1403,9 +1415,10 @@ the card or the album is up to see that each route brings him back.
 | 33..44 | keepsake shapes (three tints each and the aglow one by `pal`) | 8x8 |
 | 45..49 | icons: Button, heart, Glint, candle, moves | 5x5 to 5x7 |
 | 50..53 | lane: house, spare, Wick front A and B | 24x28, 6x20, 7x8 |
-| 54, 55 | sinking soot clump, the Basket counter | 10x10, 32x16 |
+| 54 | sinking soot clump | 10x10 |
+| 55 | unused (the Basket counter, the decorations and the wreath are drawn with rects) | |
 | 56 | the MELT goal icon, a frost flake (wave 2) | 5x5 |
-| 57..59 | spare for WARMLINGS | |
+| 57..59 | helper icons: WARM MILK (a MIST mug with a FROST steam curl), KETTLE (a STEEL kettle on an EMBER base), HEARTH BREATH (EMBER and FLAME chevrons) | 8x8 |
 | 60..63 | free for creators | |
 
 Colours: treats and friends in the fire ramp plus TIDE and MIST; soot SLATE and DUSK; frost MIST, FROST and TIDE;

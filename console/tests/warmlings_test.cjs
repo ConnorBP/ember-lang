@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --resume | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --resume | --basket | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -556,6 +556,7 @@ async function main() {
     if (ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '))) { note('plan tables equal the cart\'s (' + seen + ' tables)'); }
   }
 
+  if (args.indexOf('--basket') >= 0) { await basket(E); console.log(failures ? 'warmlings_test --basket: FAIL (' + failures + ')' : 'warmlings_test --basket: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--resume') >= 0) { await suspendedBoard(E); console.log(failures ? 'warmlings_test --resume: FAIL (' + failures + ')' : 'warmlings_test --resume: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await suspendedBoard(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
@@ -1009,6 +1010,7 @@ async function main() {
   await tutorials(E);
   await saveDiscipline(E);
   await suspendedBoard(E);
+  await basket(E);
   await routing(E);
   await probes(E);
 
@@ -1636,10 +1638,11 @@ function plannedCode(v, l) {
   return size ? 24 + (k - 1) * 3 + size : (k - 1) * 4 + spc + 1;
 }
 
-const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score'];
+const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score', 'pick', 'sayLeft', 'h0', 'h1', 'h2', 'own', 'show'];
 const Q_PROBE = '\nfn dbg_q() {\n    trace("Q");\n' + [
   'g_mode', 'g_phase', 'g_paused ? 1 : 0', 'g_moves', 'g_tip', 'g_sel_house', 'g_card_ask ? 1 : 0', 'g_house', 'g_breath_moves', 'g_breath_kind', 'g_used',
   'g_buttons', 'g_life_matches', 'mantel_warmth[0]', 'g_btn_house', 'g_warm_gain', 'g_befriended ? 1 : 0', 'g_hosts', 'board_waits() ? 1 : 0', 'g_score',
+  'g_basket_i', 'g_basket_say_t', 'helpers[0]', 'helpers[1]', 'helpers[2]', 'g_decor_own', 'g_decor_show',
 ].map((x) => '    tracen(' + x + ');\n').join('') + '}\n';
 const withQ = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_q();\n}') + Q_PROBE;
 
@@ -2410,6 +2413,208 @@ async function probes(E) {
     ok(chain[0] === 10 && chain[1] === 103 && chain[2] === 2, 'callouts: a 10-chain stays a chain, a showing combo plate survives a link, a plain link shows the chain: ' + chain.join());
   }
   note('probes: six combos, tick it off, sneeze, gather and the goal cards');
+}
+
+// ---- 16. Granny's Basket (3.1, layout B): shelves, buying, showing and hiding, saves, the lane frame ----
+async function basket(E) {
+  const SHELF_MOVE = table('SHELF_MOVE'), PRICE = table('PRICE'), DECOR_X = table('DECOR_X'), DECOR_Y = table('DECOR_Y');
+  const BOOST_MAX = constant('BOOST_MAX'), BEAT_TICKS = constant('BEAT_TICKS');
+  const cart = (extra) => withQ(patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, extra || {})));
+  const MODE = { lane: 1, basket: 8 };
+  const slot22 = (h, own, show) => h[0] + h[1] * 32 + h[2] * 1024 + own * 32768 + show * 8388608;
+  const fixture = (o) => {
+    const w = sbFixture(3, { buttons: o.buttons || 0 });
+    w[22] = o.slot22 || 0;
+    w[63] = mainSum(w);
+    return w;
+  };
+  const lane = (saves, src) => { const s = sbSession(E, src || cart(), 4100, saves); s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); return s; };
+  const open = (s) => { s.press(BTN.SELECT, LANE_A_GUARD + 3); };
+  // the presses that walk the pick from `from` to `to`, found over the cart's own movement table
+  const path = (from, to) => {
+    const seen = new Map([[from, []]]), queue = [from];
+    while (queue.length) {
+      const i = queue.shift();
+      if (i === to) return seen.get(i);
+      for (let d = 0; d < 4; d++) { const j = SHELF_MOVE[i * 4 + d]; if (!seen.has(j)) { seen.set(j, seen.get(i).concat(1 << d)); queue.push(j); } }
+    }
+    return null;
+  };
+  const goTo = (s, i) => { for (const m of path(s.q.pick, i)) { s.press(m, 1); } };
+  const changed = (a, b) => a.map((v, i) => (v !== b[i] ? i : -1)).filter((i) => i >= 0);
+
+  // entering, walking the shelves without wrapping, and leaving
+  {
+    const s = lane(fixture({}));
+    ok(s.q.mode === MODE.lane, 'basket: the lane is up before SELECT, mode ' + s.q.mode);
+    const house = s.q.sel;
+    s.press(BTN.START, 3);
+    ok(s.q.mode === MODE.lane || s.q.mode === 0, 'basket: START on the lane is not the Basket');
+    s.wait(5);
+    if (s.q.mode === 0) { s.press(BTN.START, 3); }
+    open(s);
+    ok(s.q.mode === MODE.basket && s.q.pick === 0 && s.q.sayLeft > 0, 'basket: SELECT on the lane opens it with no Buttons, on the first helper, with Granny\'s line: ' + JSON.stringify({ mode: s.q.mode, pick: s.q.pick, say: s.q.sayLeft }));
+    const walk = (mask) => { s.press(mask, 1); return s.q.pick; };
+    ok(walk(BTN.DOWN) === 3 && walk(BTN.DOWN) === 7 && walk(BTN.DOWN) === 7, 'basket: DOWN goes shelf by shelf and stops on the last: ' + s.q.pick);
+    ok(walk(BTN.UP) === 3 && walk(BTN.LEFT) === 3, 'basket: UP climbs, LEFT stops at the shelf\'s first item (no wrap): ' + s.q.pick);
+    ok(walk(BTN.RIGHT) === 4 && walk(BTN.RIGHT) === 5 && walk(BTN.RIGHT) === 6 && walk(BTN.RIGHT) === 6, 'basket: RIGHT stops at the shelf\'s last item (no wrap): ' + s.q.pick);
+    ok(walk(BTN.UP) === 2 && walk(BTN.UP) === 2 && walk(BTN.RIGHT) === 2 && walk(BTN.LEFT) === 1 && walk(BTN.LEFT) === 0 && walk(BTN.LEFT) === 0, 'basket: UP from the right edge of a shelf keeps the nearest column; the helper shelf has three: ' + s.q.pick);
+    ok(s.q.sayLeft === 0, 'basket: a move of the pick ends Granny\'s line');
+    s.press(BTN.START, 3);
+    ok(s.q.mode === MODE.basket, 'basket: START does nothing');
+    s.press(BTN.B, 2);
+    ok(s.q.mode === MODE.lane && s.q.sel === house, 'basket: B goes back to the lane at the same house: ' + JSON.stringify({ mode: s.q.mode, sel: s.q.sel }));
+    ok(E.saves().every((v, i) => v === fixture({})[i]), 'basket: visiting writes nothing');
+  }
+
+  // A is ignored until LANE_A_GUARD ticks after entering
+  {
+    const s = lane(fixture({ buttons: 100 }));
+    s.pump(BTN.SELECT); s.wait(3);
+    s.press(BTN.A, 2);
+    ok(s.q.buttons === 100 && s.q.h0 === 0, 'basket: A at once buys nothing: ' + JSON.stringify({ buttons: s.q.buttons, h0: s.q.h0 }));
+    s.wait(LANE_A_GUARD);
+    s.press(BTN.A, 2);
+    ok(s.q.buttons === 60 && s.q.h0 === 1, 'basket: A after the guard buys WARM MILK for 40: ' + JSON.stringify({ buttons: s.q.buttons, h0: s.q.h0 }));
+  }
+
+  // each item, bought with exactly its price: slots 5 and 22 change as 3.1 says, and only 5, 22 and 63 are written
+  for (let i = 0; i < 11; i++) {
+    const start = fixture({ buttons: PRICE[i] + 7 });
+    const s = lane(start);
+    open(s);
+    goTo(s, i);
+    const before = E.saves();
+    s.press(BTN.A, 2);
+    const after = E.saves();
+    const want22 = i < 3 ? slot22([i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0], 0, 0) : slot22([0, 0, 0], 1 << (i - 3), 1 << (i - 3));
+    ok(s.q.buttons === 7 && after[5] === 7 && after[22] === want22, 'basket: item ' + i + ' takes ' + PRICE[i] + ' and gives its thing (slot 22 = ' + after[22] + ', want ' + want22 + ', Buttons ' + after[5] + ')');
+    ok(changed(before, after).join() === '5,22,63', 'basket: item ' + i + ' writes only slots 5, 22 and 63: ' + changed(before, after).join());
+    ok(s.q.sayLeft > 0, 'basket: Granny answers a purchase');
+    // one Button short: nothing is written and nothing changes
+    const poor = lane(fixture({ buttons: PRICE[i] - 1 }));
+    open(poor);
+    goTo(poor, i);
+    const b2 = E.saves();
+    poor.press(BTN.A, 2);
+    ok(changed(b2, E.saves()).length === 0 && poor.q.buttons === PRICE[i] - 1 && poor.q.sayLeft > 0, 'basket: item ' + i + ' one Button short writes nothing and Granny says so');
+  }
+
+  // a helper at the cap of 9 is refused, and nothing is written
+  {
+    const s = lane(fixture({ buttons: 500, slot22: slot22([BOOST_MAX, 3, 0], 0, 0) }));
+    open(s);
+    const before = E.saves();
+    s.press(BTN.A, 2);
+    ok(changed(before, E.saves()).length === 0 && s.q.h0 === BOOST_MAX && s.q.buttons === 500 && s.q.sayLeft > 0, 'basket: WARM MILK at ' + BOOST_MAX + ' is refused and writes nothing: ' + JSON.stringify({ h0: s.q.h0, buttons: s.q.buttons }));
+  }
+
+  // an owned decoration toggles between shown and hidden, and a toggle writes only slots 22 and 63
+  {
+    const s = lane(fixture({ slot22: slot22([0, 0, 0], 0b101, 0b101) }));
+    open(s);
+    goTo(s, 3);
+    for (const want of [0b100, 0b101, 0b100]) {
+      const before = E.saves();
+      s.press(BTN.A, 2);
+      ok(s.q.show === want && s.q.own === 0b101 && changed(before, E.saves()).join() === '22,63', 'basket: A on an owned decoration toggles its shown bit: ' + JSON.stringify({ show: s.q.show, own: s.q.own, wrote: changed(before, E.saves()).join() }));
+    }
+    goTo(s, 4);
+    const before = E.saves();
+    s.press(BTN.A, 2);
+    ok(s.q.own === 0b101 && changed(before, E.saves()).length === 0, 'basket: A on a decoration not owned and too dear writes nothing');
+  }
+
+  // slot 22 on load: counts cap at 9, the shown bits are masked by the owned ones, and loading writes nothing
+  {
+    const w = fixture({ slot22: slot22([31, 31, 12], 0b00000101, 0b11111111) });
+    const s = lane(w);
+    ok(s.q.h0 === BOOST_MAX && s.q.h1 === BOOST_MAX && s.q.h2 === BOOST_MAX && s.q.own === 5 && s.q.show === 5, 'basket: slot 22 loads capped and masked: ' + JSON.stringify({ h: [s.q.h0, s.q.h1, s.q.h2], own: s.q.own, show: s.q.show }));
+    s.wait(40);
+    ok(JSON.stringify(E.saves()) === JSON.stringify(w), 'basket: a load and 40 lane ticks write nothing');
+    const old = lane(fixture({}));
+    ok(old.q.h0 + old.q.h1 + old.q.h2 + old.q.own + old.q.show === 0, 'basket: a save with slot 22 at 0 has no helpers and no decorations');
+  }
+
+  // a decoration changes the lane frame in its own box when shown, and a hidden or unowned one changes nothing
+  {
+    const probe = (house) => cart() + '\nfn dbg_cam() {\n    if (g_mode == M_LANE && g_screen_t == 3) { g_sel_house = ' + house + '; g_wick_x = 8 + ' + house + ' * 32 + 9; }\n}\n';
+    const frameOf = (house, slot) => {
+      const src = probe(house).replace('    draw_screen();\n    dbg_q();', '    draw_screen();\n    dbg_cam();\n    dbg_q();');
+      const s = lane(fixture({ slot22: slot }), src);
+      s.wait(8);
+      return Array.from(E.fb());
+    };
+    const bad = [];
+    for (let d = 0; d < 8; d++) {
+      const house = Math.max(0, Math.min(HOUSE_COUNT - 1, Math.round((DECOR_X[d] + 6 - 9 - 8) / 32)));
+      const cam = Math.min(Math.max(8 + house * 32 + 9 - 80, 0), HOUSE_COUNT * 32 + 16 - 160);
+      const bit = 1 << d;
+      const none = frameOf(house, 0), hidden = frameOf(house, slot22([0, 0, 0], bit, 0)), shown = frameOf(house, slot22([0, 0, 0], bit, bit));
+      let outside = 0, inside = 0;
+      for (let i = 0; i < none.length; i++) {
+        if (none[i] === shown[i]) continue;
+        const x = i % 160, y = Math.floor(i / 160);
+        if (x >= DECOR_X[d] - cam && x < DECOR_X[d] - cam + 12 && y >= DECOR_Y[d] && y < DECOR_Y[d] + 12) inside++; else outside++;
+      }
+      if (inside === 0 || outside !== 0) bad.push('decoration ' + d + ' shown: ' + inside + ' pixels in its box, ' + outside + ' outside');
+      if (hidden.some((v, i) => v !== none[i])) bad.push('decoration ' + d + ' hidden changed the frame');
+    }
+    ok(bad.length === 0, 'basket: a shown decoration changes the lane frame only in its box, a hidden one not at all: ' + bad.join(' | '));
+  }
+
+  // the picked item's description line and the A label follow its state: the frame band equals the same text drawn alone
+  {
+    const NIGHT = 1, MIST = 6, FROST = 7;
+    const band = (text, y, colour) => {
+      const src = '@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() {\n    cls(' + NIGHT + ');\n    color(' + colour + ');\n    cursor(4, ' + y + ');\n    text("' + text + '");\n}\n';
+      E.M._ec_set_limits(1000000, 10000000, 256);
+      const r = E.load(src, 1);
+      ok(r.rc === 0, 'basket: the reference text compiles: ' + r.diag.slice(0, 80));
+      E.tick(0);
+      return Array.from(E.fb().slice(y * 160, (y + 9) * 160));
+    };
+    const cases = [
+      { pick: 0, slot: 0, buttons: 0, desc: 'A FRIEND YOU PICK GROWS A SIZE', verb: 'BUY' },
+      { pick: 1, slot: 0, buttons: 0, desc: 'EVERY SLEEPY ONE GETS ROSY CHEEKS', verb: 'BUY' },
+      { pick: 2, slot: 0, buttons: 0, desc: 'FOR 3 MOVES, NO NEW ONES OF A KIND', verb: 'BUY' },
+      { pick: 3, slot: 0, buttons: 0, desc: 'A DECORATION FOR THE LANE', verb: 'BUY' },
+      { pick: 3, slot: slot22([0, 0, 0], 1, 1), buttons: 0, desc: 'ON THE LANE. A: SHOW OR HIDE', verb: 'HIDE' },
+      { pick: 10, slot: slot22([0, 0, 0], 128, 0), buttons: 0, desc: 'ON THE LANE. A: SHOW OR HIDE', verb: 'SHOW' },
+    ];
+    const got = cases.map((c) => {
+      const s = lane(fixture({ slot22: c.slot, buttons: c.buttons }));
+      open(s);
+      goTo(s, c.pick);
+      s.wait(BEAT_TICKS + 2);
+      const fb = Array.from(E.fb());
+      return { c, desc: fb.slice(108 * 160, 117 * 160), label: fb.slice(134 * 160, 143 * 160) };
+    });
+    const bad = [];
+    for (const g of got) {
+      const wantDesc = band(g.c.desc, 108, MIST), wantLabel = band('D-PAD: PICK  A: ' + g.c.verb + '  B: BACK', 134, FROST);
+      if (JSON.stringify(wantDesc) !== JSON.stringify(g.desc)) bad.push('item ' + g.c.pick + ' description');
+      if (JSON.stringify(wantLabel) !== JSON.stringify(g.label)) bad.push('item ' + g.c.pick + ' A label ' + g.c.verb);
+    }
+    ok(bad.length === 0, 'basket: the description line and the A label follow the picked item\'s state: ' + bad.join(', '));
+  }
+
+  // a hot swap in the Basket keeps it, and a changed PRICE applies at once
+  {
+    const src = cart();
+    const s = lane(fixture({ buttons: 5 }), src);
+    open(s);
+    s.press(BTN.A, 2);
+    ok(s.q.buttons === 5 && s.q.h0 === 0, 'basket: 5 Buttons do not buy WARM MILK at its price');
+    const cheap = src.replace(/^const PRICE: i64\[11\] = \[\d+,/m, 'const PRICE: i64[11] = [5,');
+    ok(cheap !== src, 'basket: the PRICE line was found');
+    const swap = E.load(cheap, 0);
+    s.wait(3);
+    ok(swap.rc === 1 && swap.diag === '' && E.stat(9) === 0 && s.q.mode === MODE.basket && s.q.pick === 0, 'basket: a hot swap keeps the Basket and its pick: rc ' + swap.rc + ' reset ' + E.stat(9) + ' mode ' + s.q.mode);
+    s.press(BTN.A, 2);
+    ok(s.q.h0 === 1 && s.q.buttons === 0, 'basket: the changed PRICE applies at once: ' + JSON.stringify({ h0: s.q.h0, buttons: s.q.buttons }));
+  }
+  note('basket: shelves, every purchase and refusal, toggles, slot 22 on load, the lane frame, the text lines and a hot swap');
 }
 
 // ---- 6.3: whole campaigns (houses 1 to 10 in a row, one save): Parcels opened and hearts per 12 houses ----

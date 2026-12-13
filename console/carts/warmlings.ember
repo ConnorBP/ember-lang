@@ -75,6 +75,8 @@ const WRAP_CHANCE: i64[5] = [0, 30, 60, 100, 100];
 const WRAP_BUTTONS: i64[5] = [0, 10, 20, 40, 40];
 const WRAP_SPREAD: i64[5] = [1, 11, 21, 21, 21];
 // the window colour of a house by Glints: CINDER, AMBER, GLOW, SPARK
+const PRICE: i64[11] = [40, 40, 50, 160, 200, 240, 300, 360, 440, 520, 600];
+const BOOST_MAX: i64 = 9;
 const WINDOW_COLOR: i64[4] = [8, 12, 13, 14];
 const WARM_PER_HOUSE: i64 = 8;
 const WARM_MANTEL_FULL: i64 = 8;
@@ -144,6 +146,7 @@ const M_RESULTS: i64 = 4;
 const M_MANTEL: i64 = 5;
 const M_ALBUM: i64 = 6;
 const M_BEFRIEND: i64 = 7;
+const M_BASKET: i64 = 8;
 const HOUSES: i64 = 50;
 const PITY: i64 = 3;
 const BEAT_TICKS: i64 = 70;
@@ -163,6 +166,8 @@ const S_ICON_BUTTON: i64 = 45;
 const S_ICON_HEART: i64 = 46;
 const S_ICON_GLINT: i64 = 47;
 const S_WICK: i64 = 52;
+const S_GRANNY_PLUMP: i64 = 25;
+const S_HELPER: i64 = 57;
 
 // pairs of specials, indexed low * 4 + high: BELLOWS 1, POTBELLY 2, SKY LANTERN 3
 const COMBO_ID: i64[16] = [0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 2, 4, 0, 0, 0, 5];
@@ -333,6 +338,9 @@ global g_serial: i64 = 0;
 global g_salt: i64 = 0;
 global g_life_matches: i64 = 0;
 global g_best_chain_ever: i64 = 0;
+global helpers: i64[3] = [0, 0, 0];
+global g_decor_own: i64 = 0;
+global g_decor_show: i64 = 0;
 global g_flags: i64 = 0;
 global tips_seen: i64 = 0;
 const TIPS_MIGRATED: i64 = 2097152;
@@ -376,6 +384,9 @@ global g_o_state: i64 = 0;
 global g_o_page: bool = false;
 global g_o_show: bool = false;
 global g_album_page: i64 = 0;
+global g_basket_i: i64 = 0;
+global g_basket_say: i64 = 0;
+global g_basket_say_t: i64 = 0;
 
 // ------------------------------------------------------------ sprites
 fn load_sprites_board() {
@@ -889,6 +900,48 @@ cdbbbc..
 ..223332..
 ...2222...
 """, S_CLUMP);
+    sprite(r"""
+...3333...
+..677776..
+.67444476.
+.64044046.
+.64344346.
+.64433446.
+.44aaaa44.
+.44abba44.
+.44aaaa44.
+..33..33..
+""", S_GRANNY_PLUMP);
+    sprite(r"""
+..7.7...
+...7.7..
+........
+.77777..
+.666666.
+.66666.6
+.666666.
+..6666..
+""", S_HELPER);
+    sprite(r"""
+...33...
+..4444..
+4.4444.4
+44444444
+.444444.
+.444444.
+.999999.
+.999999.
+""", S_HELPER + 1);
+    sprite(r"""
+9...a...
+.9...a..
+..9...a.
+...9...a
+..9...a.
+.9...a..
+9...a...
+........
+""", S_HELPER + 2);
 }
 
 // ------------------------------------------------------------ cells
@@ -2773,6 +2826,9 @@ fn new_game() {
     g_friends = 1;
     g_buttons = 0;
     g_pity = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = 0; }
+    g_decor_own = 0;
+    g_decor_show = 0;
     g_serial = 0;
     g_salt = rnd(64);
     g_life_matches = 0;
@@ -2823,6 +2879,7 @@ fn update_lane() {
     if (btnp(BTN_A) && g_screen_t > LANE_A_GUARD && house_open(g_sel_house)) { g_mode = M_CARD; g_screen_t = 0; voice(1, 6); tone(660, 880, 40); }
     if (btnp(UP)) { enter_mantel(false); }
     if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; }
+    if (btnp(SELECT)) { enter_basket(); }
     if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
 }
 
@@ -2846,6 +2903,86 @@ fn update_card() {
         g_mode = M_BOARD;
         music_scene();
     }
+}
+
+// ------------------------------------------------------------ Granny's Basket
+fn no_match_cue() { voice(0, 5); tone(220, 160, 80); }
+
+fn item_name(i: i64) {
+    switch (i) {
+        case 0: text("WARM MILK"); return;
+        case 1: text("KETTLE"); return;
+        case 2: text("HEARTH BREATH"); return;
+        case 3: text("WOODPILE"); return;
+        case 4: text("MITTEN LINE"); return;
+        case 5: text("BIRD FEEDER"); return;
+        case 6: text("DOOR WREATHS"); return;
+        case 7: text("SLED"); return;
+        case 8: text("BENCH AND BLANKET"); return;
+        case 9: text("ROOF CAT"); return;
+        default: text("FLOWER BOX"); return;
+    }
+}
+
+fn has_decor(i: i64) -> bool { return i >= 3 && ((g_decor_own >> (i - 3)) & 1) != 0; }
+fn decor_shown(i: i64) -> bool { return ((g_decor_show >> (i - 3)) & 1) != 0; }
+
+fn item_desc(i: i64) {
+    switch (i) {
+        case 0: text("A FRIEND YOU PICK GROWS A SIZE"); return;
+        case 1: text("EVERY SLEEPY ONE GETS ROSY CHEEKS"); return;
+        case 2: text("FOR 3 MOVES, NO NEW ONES OF A KIND"); return;
+        default: text(has_decor(i) ? "ON THE LANE. A: SHOW OR HIDE" : "A DECORATION FOR THE LANE"); return;
+    }
+}
+
+fn enter_basket() {
+    g_mode = M_BASKET;
+    g_screen_t = 0;
+    g_basket_say = 0;
+    g_basket_say_t = BEAT_TICKS;
+}
+
+// the shelves: the three helpers, then four decorations on each of the other two; a pick's x + y * 256, and
+// where LEFT, RIGHT, UP and DOWN go from it
+const SHELF_AT: i64[11] = [7944, 7978, 8012, 12808, 12834, 12860, 12886, 18952, 18978, 19004, 19030];
+const SHELF_MOVE: i64[44] = [0, 1, 0, 3, 0, 2, 1, 4, 1, 2, 2, 6, 3, 4, 0, 7, 3, 5, 1, 8, 4, 6, 2, 9, 5, 6, 2, 10, 7, 8, 3, 7, 7, 9, 4, 8, 8, 10, 5, 9, 9, 10, 6, 10];
+
+fn move_basket_pick() {
+    let mut j: i64 = g_basket_i;
+    for (let mut d: i64 = 0; d < 4; d += 1) { if (btnp(d)) { j = SHELF_MOVE[g_basket_i * 4 + d]; } }
+    if (j == g_basket_i) { return; }
+    g_basket_i = j;
+    g_basket_say_t = 0;
+    voice(0, 3);
+    tone(660, 660, 15);
+}
+
+fn basket_says(line: i64) {
+    g_basket_say = line;
+    g_basket_say_t = BEAT_TICKS;
+}
+
+fn update_basket() {
+    g_screen_t += 1;
+    if (g_basket_say_t > 0) { g_basket_say_t -= 1; }
+    if (btnp(BTN_B)) { enter_lane(); return; }
+    move_basket_pick();
+    if (!btnp(BTN_A) || g_screen_t <= LANE_A_GUARD) { return; }
+    let i: i64 = g_basket_i;
+    if (has_decor(i)) {
+        g_decor_show = g_decor_show ^ (1 << (i - 3));
+        save_all();
+        return;
+    }
+    if (i < 3 && helpers[i] >= BOOST_MAX) { basket_says(3); no_match_cue(); return; }
+    if (g_buttons < PRICE[i]) { basket_says(2); no_match_cue(); return; }
+    g_buttons -= PRICE[i];
+    if (i < 3) { helpers[i] += 1; }
+    else { g_decor_own = g_decor_own | (1 << (i - 3)); g_decor_show = g_decor_show | (1 << (i - 3)); }
+    basket_says(1);
+    play_seq(J_PARCEL);
+    save_all();
 }
 
 // ------------------------------------------------------------ the pause menu
@@ -2939,6 +3076,7 @@ fn save_word(i: i64) -> i64 {
     if (i >= 13 && i <= 18) { return own[i - 13] + shiny[i - 13] * 64 + dups[i - 13] * 4096; }
     if (i == 19) { return (mantel_wrap[0] + mantel_warmth[0] * 8) + (mantel_wrap[1] + mantel_warmth[1] * 8) * 1024 + (mantel_wrap[2] + mantel_warmth[2] * 8) * 1048576; }
     if (i == 21) { return g_pity * 262144; }
+    if (i == 22) { return helpers[0] + helpers[1] * 32 + helpers[2] * 1024 + g_decor_own * 32768 + g_decor_show * 8388608; }
     if (i == 23) { return tips_seen; }
     if (i == 24) { return g_life_matches + last_glints() * 2097152; }
     if (i == 25) { return g_best_chain_ever + g_serial * 32 + g_salt * 33554432; }
@@ -3088,6 +3226,9 @@ fn load_all() -> bool {
         mantel_warmth[i] = (m >> 3) & 127;
     }
     g_pity = (sv[21] >> 18) & 7;
+    for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = min_i64((sv[22] >> (5 * i)) & 31, BOOST_MAX); }
+    g_decor_own = (sv[22] >> 15) & 255;
+    g_decor_show = (sv[22] >> 23) & g_decor_own;
     tips_seen = sv[23] & 4194303;
     if (tips_seen < TIPS_MIGRATED) {
         for (let mut t: i64 = 0; t < 15; t += 1) { if (glints[TIP_HOUSE[t]] > 0) { tips_seen |= 1 << t; } }
@@ -3549,6 +3690,7 @@ fn draw_lane() {
     color(CINDER); rect(0, 112, HOUSES * 32 + 40, 32);
     color(EMBER); rect(0, 112, HOUSES * 32 + 40, 1);
     for (let mut h: i64 = 0; h < HOUSES; h += 1) { draw_house(h, 8 + h * 32); }
+    draw_decors();
     spr(S_WICK + (g_wick_x % 8 < 4 ? 0 : 1), g_wick_x, 102, 0);
     if ((frame() / 6) % 2 == 0) { pset(g_wick_x + 3, 100, SPARK); }
     camera(0, 0);
@@ -3560,8 +3702,75 @@ fn draw_lane() {
     }
     at(8, 18, AMBER); text("NO. "); num(g_sel_house + 1); text(" "); street_name(g_sel_house);
     if (glints[HOUSES - 1] > 0) { center_text("THE NEXT STREET IS STILL DARK", 34, MIST, -1); }
-    at(4, 126, MIST); text("LEFT RIGHT: WALK  A: GO");
-    cursor(4, 134); text("UP: MANTEL  DOWN: ALBUM  START: MENU");
+    at(4, 118, MIST); text("LEFT RIGHT: WALK  A: GO  START: MENU");
+    cursor(4, 126); text("UP: MANTEL  DOWN: ALBUM");
+    cursor(4, 134); text("SELECT: BASKET");
+}
+
+// each decoration is up to eight rects in a 12x12 box: x + y * 16 + w * 256 + h * 4096 + colour * 65536, a 0 ends the list
+const DECOR_X: i64[8] = [56, 98, 200, 304, 406, 489, 596, 694];
+const DECOR_Y: i64[8] = [100, 98, 100, 100, 100, 100, 70, 92];
+const DECOR_ART: i64[64] = [543872, 543297, 542211, 598673, 598677, 598681, 598610, 598615, 573696, 573707, 269328, 672546, 1000231, 663857, 991546, 0, 553557, 600593, 206387, 792658, 664104, 790826, 0, 0, 992769, 992865, 1008144, 1008150, 664163, 659826, 659829, 0, 269488, 274827, 670305, 596593, 270738, 270744, 0, 0, 531504, 535664, 536977, 536986, 1001027, 464483, 0, 0, 270626, 270629, 275506, 280163, 282953, 332932, 790851, 790853, 539265, 596609, 664130, 795189, 926280, 991588, 995671, 0];
+
+fn draw_decor(d: i64, x: i64, y: i64) {
+    for (let mut i: i64 = d * 8; i < d * 8 + 8; i += 1) {
+        let r: i64 = DECOR_ART[i];
+        if (r == 0) { return; }
+        color(r >> 16);
+        rect(x + (r & 15), y + ((r >> 4) & 15), (r >> 8) & 15, (r >> 12) & 15);
+    }
+}
+
+fn draw_decors() {
+    for (let mut d: i64 = 0; d < 8; d += 1) { if (((g_decor_show >> d) & 1) != 0) { draw_decor(d, DECOR_X[d], DECOR_Y[d]); } }
+}
+
+fn draw_basket_item(i: i64) {
+    let x: i64 = SHELF_AT[i] & 255;
+    let y: i64 = SHELF_AT[i] >> 8;
+    if (i < 3) {
+        spr(S_HELPER + i, x, y, 0);
+        at(x + 10, y + 1, FROST); text("x"); num(helpers[i]);
+        return;
+    }
+    draw_decor(i - 3, x, y);
+    if (!has_decor(i)) { return; }
+    if (decor_shown(i)) { color(GLOW); rect(x + 14, y + 1, 1, 5); rect(x + 12, y + 3, 5, 1); }
+    else { color(STEEL); rect(x + 13, y + 2, 3, 3); }
+}
+
+fn granny_says() {
+    if (g_basket_say == 1) { text("THERE YOU ARE, DEAR."); }
+    else if (g_basket_say == 2) { text("SAVE A FEW MORE BUTTONS."); }
+    else if (g_basket_say == 3) { text("YOU HAVE PLENTY, DEAR."); }
+    else { text("WHAT CAN I FIND YOU?"); }
+}
+
+fn draw_basket() {
+    cls(NIGHT);
+    color(CINDER); rect(0, 0, 160, 13);
+    spr(S_ICON_BUTTON, 4, 4, 0); at(12, 3, AMBER); num(g_buttons);
+    at(70, 3, FROST); text("GRANNY'S BASKET");
+    spr(S_GRANNY_PLUMP, 118, 30, 4);
+    color(CINDER); rect(108, 50, 52, 16);
+    color(EMBER); rect(108, 50, 52, 2);
+    color(DUSK); rect(112, 56, 44, 1); rect(112, 61, 44, 1);
+    color(EMBER);
+    for (let mut r: i64 = 0; r < 3; r += 1) { rect(4, r == 0 ? 40 : 39 + 24 * r, 104, 2); }
+    for (let mut i: i64 = 0; i < 11; i += 1) { draw_basket_item(i); }
+    let i: i64 = g_basket_i;
+    let own: bool = has_decor(i);
+    let shown: bool = own && decor_shown(i);
+    color(AMBER); rectb((SHELF_AT[i] & 255) - 2, (SHELF_AT[i] >> 8) - 2, 22, i < 3 ? 12 : 16);
+    at(4, 96, GLOW); item_name(i);
+    if (i < 3) { at(100, 96, FROST); text("x"); num(helpers[i]); }
+    if (own) { at(122, 96, shown ? GLOW : STEEL); text(shown ? "SHOWN" : "HIDDEN"); }
+    else { spr(S_ICON_BUTTON, 128, 97, 0); at(136, 96, g_buttons >= PRICE[i] ? AMBER : STEEL); num(PRICE[i]); }
+    at(4, 108, MIST);
+    if (g_basket_say_t > 0) { granny_says(); } else { item_desc(i); }
+    at(4, 134, FROST); text("D-PAD: PICK  A: ");
+    text(!own ? "BUY" : (shown ? "HIDE" : "SHOW"));
+    text("  B: BACK");
 }
 
 fn draw_pause() {
@@ -3597,6 +3806,7 @@ fn update_screen() {
     else if (g_mode == M_CARD) { update_card(); }
     else if (g_mode == M_MANTEL) { update_mantel(); }
     else if (g_mode == M_ALBUM) { update_album(); }
+    else if (g_mode == M_BASKET) { update_basket(); }
     else { update_befriend(); }
 }
 
@@ -3612,6 +3822,7 @@ fn draw_screen() {
     else if (g_mode == M_CARD) { draw_card(); }
     else if (g_mode == M_MANTEL) { draw_mantel(); }
     else if (g_mode == M_ALBUM) { draw_album(); }
+    else if (g_mode == M_BASKET) { draw_basket(); }
     else { draw_befriend(); }
 }
 
