@@ -830,6 +830,10 @@
       }),
       tabs: session.tabs, active: session.active
     });
+    if (phone) {
+      const others = session.order.filter(function (p) { return p !== session.active; });
+      phone.otherFiles(others.reduce(function (n, p) { return n + errorRows(rowsFor(p)).length; }, 0), !!trapAt && others.indexOf(trapAt.path) >= 0);
+    }
   }
   // diagnostics are kept for the whole project; the editor shows the rows of the file on screen
   let lastDiag = [], trapAt = null;

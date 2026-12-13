@@ -105,7 +105,8 @@
     play: 'M7 4l13 8-13 8z',
     saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
     log: 'M5 6h14M5 12h14M5 18h9',
-    docs: 'M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z'
+    docs: 'M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z',
+    files: 'M9 3h6l4 4v10H9zM15 3v4h4M5 7v14h10'
   };
   const PANELS = {
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
@@ -120,7 +121,7 @@
     const homes = [];                 // [{ node, mark }]: where each moved node lives outside app mode
     const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
-    let lastStatus = { errors: 0, label: '' }, chipTitle = '';
+    let lastStatus = { errors: 0, label: '' }, lastOtherFiles = { errors: 0, trap: false }, chipTitle = '';
     let shownFile = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
     let ui = {}, viewportFrame = 0, keyboardKey = '', layoutKey = '';
@@ -280,6 +281,10 @@
       ui.headErr.addEventListener('click', function () { if (opts.jumpToFirstError) opts.jumpToFirstError(); });
       const find = button('ph-ibtn', ui.head, 'Find and replace', 'find');
       find.addEventListener('click', function () { $('btnFind').click(); });
+      ui.filesBtn = button('ph-ibtn ph-files-btn', ui.head, 'Files', 'files');
+      ui.filesBtn.addEventListener('click', function () { open('files'); });
+      ui.filesMark = make('span', 'ft-err ph-fmark', ui.filesBtn);
+      ui.filesMark.setAttribute('aria-hidden', 'true');
       const more = button('ph-ibtn', ui.head, 'Editor menu', 'more');
       more.addEventListener('click', function () { open('edmenu'); });
     }
@@ -352,7 +357,6 @@
         e.stopPropagation(); e.preventDefault();
         closeTop(function () { replaying = true; b.click(); replaying = false; });
       }, true);
-      opener(list, 'Files', 'files', 'ph-files-opener');
       opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only');
       const run = $('btnRun');
       ui.pause = make('button', 'tb-btn ph-bar-only ph-pause', list, run.textContent);
@@ -537,6 +541,16 @@
       ui.fab.setAttribute('aria-label', errors > 0 ? 'Code, ' + word : 'Code');
     }
 
+    // the errors (or the stop of the running build) in the files other than the open one, which the open file's tab row may not show
+    function otherFiles(errors, trap) {
+      lastOtherFiles = { errors: errors, trap: trap };
+      if (!built) return;
+      const shown = errors > 0 ? (errors > 99 ? '99+' : String(errors)) : trap ? '!' : '';
+      ui.filesMark.textContent = shown;
+      ui.filesMark.classList.toggle('ft-trap', errors <= 0 && trap);
+      ui.filesBtn.setAttribute('aria-label', errors > 0 ? 'Files, ' + (errors === 1 ? '1 error' : errors + ' errors') + ' in other files' : trap ? 'Files, the running build stopped in another file' : 'Files');
+    }
+
     function showChip() {
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
@@ -566,6 +580,7 @@
       active = true;
       if (!built) build(); else moves.forEach(function (m) { adopt(m.node, m.host); });
       status(lastStatus.errors, lastStatus.label);
+      otherFiles(lastOtherFiles.errors, lastOtherFiles.trap);
       root.classList.add('ph');
       if (opts.onMode) opts.onMode(true, ui.filesHost);
       fitKeyboard();
@@ -607,7 +622,7 @@
       chrome: function () { return chrome; },
       layout: function () { return lastLayout; },
       stack: function () { return stack.slice(); },
-      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, fileName: fileName, evaluate: evaluate,
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, fileName: fileName, evaluate: evaluate,
       headerSlot: function () { return ui.slot || null; }
     };
   }
