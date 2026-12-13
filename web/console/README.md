@@ -149,6 +149,18 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
   MIME type is needed.
 
+## Progressive Web App
+
+The deployed site (and only it) installs as an app and runs offline. `tools/stage_console_site.sh` adds the parts, from `tools/pwa/`, to the
+staged copy: `manifest.webmanifest` and `icons/` (drawn by `node tools/pwa/make_icons.cjs`, which `--check` compares with the committed PNGs),
+the manifest, theme-colour and Apple home-screen tags in `index.html`, one inline script that registers `sw.js` (https or localhost only,
+never in a frame or with `embed=1`), and `sw.js` itself, generated from `tools/pwa/sw_template.js` with the staged files' content hash as its
+version and every staged file except the 3 MB wasm2js fallback as its precache list. `web/console/` has none of this: a dev server, the page
+checks and the artifact mirror never meet a worker. The worker takes over only when the app is next opened (no skipWaiting, no clients.claim), so
+an open game keeps its files; navigations go to the network first and fall back to the cached page, scripts and styles come from the cache.
+`console/tests/pwa_site_test.cjs` (run by `tools/check_console_web.sh`) checks the staged parts; `tools/page_check/pwa_check.mjs` runs the
+worker in a browser, offline included (see its header for how). Update the icons by editing `make_icons.cjs` and running it; commit the PNGs.
+
 ## Embedding
 
 Put the page in an iframe and add `embed=1`. Without `embed` the other parameters here are ignored, except that a plain `?cart=<name>` opens that cart on the normal page.

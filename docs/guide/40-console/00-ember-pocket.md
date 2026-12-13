@@ -15,6 +15,14 @@ This page is for people writing carts. Four carts ship with the console: `HELLO`
 `WARMLINGS` (a swap-and-merge puzzle with friends who live on the board, which you can remix).
 Pick any of them in the toolbar.
 
+**Install it as an app.** The published site is a Progressive Web App. Chrome, Edge and other browsers offer Install in the
+address bar or the menu, and on an iPhone or iPad Share > Add to Home Screen does the same. The installed app opens in its own
+window and, once it has loaded, runs offline: every cart, the editor and the Docs are kept on the device. Only the web font needs
+the network, and without it the page uses your system fonts. A new version of the page takes over the next time you open the app,
+never while a game is running. Saves stay per address (section 8): on a computer or an Android phone the installed app shares
+them with the browser, but Safari keeps a Home Screen app's data apart, so move saves with **Saves > Export save file** and
+**Import save file**. A copy of the page on another address, or one run from a dev server, is an ordinary page and not an app.
+
 ## 1. The shape of a cart
 
 ```ember
