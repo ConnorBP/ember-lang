@@ -4,7 +4,7 @@
  * { v:1, entry, files:[path], tabs:[path], active, view:{ path: { sel:[start,end], scroll:[x,y] } } }, fdraft:<id>:<path> the
  * text of every other file. A cart without a manifest is a one-file project: such a cart writes exactly the keys it always did.
  * `orig` is the cart's original: its entry text (a string), or the files of an original of several files ({ path: text }, the
- * shipped carts HOMEFIRE and LAST EMBER). A file of the original is not stored while it equals it; a cart whose original has
+ * shipped carts HOMEFIRE, LAST EMBER and WARMLINGS). A file of the original is not stored while it equals it; a cart whose original has
  * several files and that has no manifest is that original, and its manifest is written with the first draft of its entry so
  * that a stored entry is never taken for the one-file draft an older page kept (which has no manifest and opens as one file).
  * Nothing the user wrote is dropped silently: a stored file the manifest does not list is adopted as recovered, a manifest that
