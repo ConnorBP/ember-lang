@@ -792,7 +792,7 @@ async function main() {
     const pauses = SOURCE.replace(/\/\/[^\n]*/g, '').match(/\bmusic_pause\([^)]*\)/g) || [];
     ok(pauses.length > 0 && pauses.every((c) => /^music_pause\([01]\)$/.test(c)), 'music: every music_pause call has a literal 0 or 1, the form music_kit_test traces: ' + pauses.join(' '));
     const blocks = Music.findBlocks(SOURCE);
-    ok(blocks.length === 4, 'music: four tune blocks, found ' + blocks.length);
+    ok(blocks.length === 5, 'music: five tune blocks, found ' + blocks.length);
     for (const b of blocks) {
       const text = SOURCE.slice(b.start, b.end);
       const parsed = Music.parse(text.replace(/\n$/, ''));
@@ -807,7 +807,7 @@ async function main() {
       if (!inBlock || SOURCE.slice(lineStart, m.index).trim() !== '') outside.push(m.index);
     }
     ok(outside.length === 0, 'music: music( only as a statement inside a tune block');
-    note('music: four tunes, rules of the shipped carts');
+    note('music: five tunes, rules of the shipped carts');
   }
 
   // ---- 8. hot swap: a swap in the middle of a house keeps the board, the score and the screen, and a changed const applies at once ----
@@ -1677,7 +1677,7 @@ function sbSession(E, src, seed, saves) {
   E.setSaves(saves || new Array(64).fill(0));
   const r = E.load(src, 1);
   ok(r.rc === 0 && !r.diag, 'suspended board: compiles ' + r.diag.slice(0, 160));
-  const s = { q: null, y: null, wishes: [], blocks: [], stirs: 0, ends: [], tips: [], screen: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
+  const s = { q: null, y: null, wishes: [], blocks: [], stirs: 0, ends: [], tips: [], screen: [], tunes: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
   const take = () => {
     const ls = E.log().split('\n').filter(Boolean); E.logClear();
     for (let i = 0; i < ls.length;) {
@@ -1686,6 +1686,7 @@ function sbSession(E, src, seed, saves) {
       else if (tag === 'Y') { s.y = {}; Y_FIELDS.forEach((k, j) => { s.y[k] = +ls[i + 1 + j]; }); i += 1 + Y_FIELDS.length; }
       else if (tag === 'W') { s.wishes.push(+ls[i + 1]); i += 2; }
       else if (tag === 'N') { s.screen.push({ code: +ls[i + 1], tick: s.tick }); i += 2; }
+      else if (tag === 'J') { s.tunes.push(+ls[i + 1]); i += 2; }
       else if (tag === 'Z') { s.z = ls.slice(i + 1, i + 1 + Z_LINES).map(Number); i += 1 + Z_LINES; }
       else if (tag === 'S') { s.blocks.push(ls.slice(i, i + SETTLE_LINES)); i += SETTLE_LINES; }
       else if (tag === 'R') { s.stirs++; i += SETTLE_LINES; }
@@ -3464,7 +3465,7 @@ async function basket(E) {
   const SHELF_MOVE = table('SHELF_MOVE'), PRICE = table('PRICE'), DECOR_X = table('DECOR_X'), DECOR_Y = table('DECOR_Y');
   const BOOST_MAX = constant('BOOST_MAX'), BEAT_TICKS = constant('BEAT_TICKS');
   const cart = (extra) => withQ(patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, extra || {})));
-  const MODE = { lane: 1, basket: 8 };
+  const MODE = { lane: 1, album: 6, basket: 8 };
   const slot22 = (h, own, show) => h[0] + h[1] * 32 + h[2] * 1024 + own * 32768 + show * 8388608;
   const fixture = (o) => {
     const w = sbFixture(3, { buttons: o.buttons || 0 });
@@ -3509,6 +3510,24 @@ async function basket(E) {
     s.press(BTN.B, 2);
     ok(s.q.mode === MODE.lane && s.q.sel === house, 'basket: B goes back to the lane at the same house: ' + JSON.stringify({ mode: s.q.mode, sel: s.q.sel }));
     ok(E.saves().every((v, i) => v === fixture({})[i]), 'basket: visiting writes nothing');
+  }
+
+  // each screen plays its tune: the lane lamplit, the Basket and the album knitpurl
+  {
+    const names = [...SOURCE.matchAll(/^fn tune_(\w+)\(\) \{/gm)].map((m) => m[1]);
+    let src = cart();
+    names.forEach((n, i) => { src = src.replace('fn tune_' + n + '() {', 'fn tune_' + n + '() {\n    trace("J");\n    tracen(' + i + ');'); });
+    const s = lane(fixture({}), src);
+    const now = () => names[s.tunes[s.tunes.length - 1]];
+    ok(names.includes('knitpurl') && now() === 'lamplit', 'music: the lane plays lamplit: ' + now());
+    open(s);
+    ok(s.q.mode === MODE.basket && now() === 'knitpurl', 'music: the Basket plays knitpurl: ' + now());
+    s.press(BTN.B, 2);
+    ok(s.q.mode === MODE.lane && now() === 'lamplit', 'music: back on the lane plays lamplit: ' + now());
+    s.press(BTN.DOWN, 2);
+    ok(s.q.mode === MODE.album && now() === 'knitpurl', 'music: the album plays knitpurl: ' + now());
+    s.press(BTN.B, 2);
+    ok(s.q.mode === MODE.lane && now() === 'lamplit', 'music: back from the album plays lamplit: ' + now());
   }
 
   // A is ignored until LANE_A_GUARD ticks after entering

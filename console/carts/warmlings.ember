@@ -3165,7 +3165,7 @@ fn update_lane() {
     else if (g_wick_x > target) { g_wick_x = max_i64(g_wick_x - 2, target); }
     if (btnp(BTN_A) && g_screen_t > LANE_A_GUARD && house_open(g_sel_house)) { g_mode = M_CARD; g_screen_t = 0; voice(1, 6); tone(660, 880, 40); }
     if (btnp(UP)) { enter_mantel(false); }
-    if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; }
+    if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; music_scene(); }
     if (btnp(SELECT)) { enter_basket(); }
     if (btnp(BTN_B) && g_night > 0) { g_mode = M_WISHES; g_screen_t = 0; }
     if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
@@ -3232,6 +3232,7 @@ fn enter_basket() {
     g_basket_say_t = BEAT_TICKS;
     screen_tip_show(22);
     if (g_decor_own != 0) { screen_tip_show(27); }
+    music_scene();
 }
 
 // the shelves: the three helpers, then four decorations on each of the other two; a pick's x + y * 256, and
@@ -4331,9 +4332,23 @@ chords 0526
 }
 // @tune snooze end
 
+// @tune knitpurl begin  gen=1 mood=upbeat seed=9 rolls=0.0.0.0.0
+// G mixolydian, 100 bpm, 8 bars, lead pulse vol 5. Call tune_knitpurl(); to play it.
+fn tune_knitpurl() {
+    music(r"""tune knitpurl tps 9 key G mode mixolydian lead pulse 5
+lead   21.24.3.23.20.0.|3.423.2.0.000.0.|43.46.5.45.44.4.|7.889.a.9.a97.7.|21.24.3.23.20.0.|4.534.3.1.001.1.|21.25.4.23.22.5.|7.677.8.a.bba.9.
+bass   r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.413.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.413.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.413.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.413.62
+chords 03400453
+    """);
+}
+// @tune knitpurl end
+
 // the tune that belongs to the screen; called where the screen changes, and from @on_reload
 fn music_scene() {
     if (g_mode == M_BOARD) { if (g_moves <= 5) { tune_lastcoals(); } else if (sleepover(g_house)) { tune_snooze(); } else { tune_warmhands(); } }
+    else if (g_mode == M_BASKET || g_mode == M_ALBUM) { tune_knitpurl(); }
     else { tune_lamplit(); }
 }
 

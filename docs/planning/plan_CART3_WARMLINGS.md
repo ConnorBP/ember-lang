@@ -1576,6 +1576,14 @@ an aglow merge, befriending, each friend's four-note motif. Cues: cursor move sq
 880 Hz 20 ms; swap pulse 660 to 880 Hz 40 ms; no match square 220 to 160 Hz 80 ms; pop triangle at the chain's
 pentatonic step; stir noise 300 to 120 Hz 400 ms.
 
+Wave 3 (3.11): `knitpurl` is exactly the block the Music panel's generator wrote (mood upbeat, seed 9, key G, mode
+mixolydian, 8 bars, tps 9, lead pulse 5; 647 literal bytes, 9 ops), and `music_scene` plays it for the Basket and the
+album (`enter_basket` and the lane's DOWN call `music_scene`; the album's B goes back through `enter_lane`, which
+plays `lamplit`). Lulu's four-note motif is `SEQ` entries 46..50, so the table reads 51 entries and a woken Lulu never
+reads past it. Cues: the Basket cursor is square 660 Hz 15 ms vol 3; a buy and a Parcel landing from the waiting queue
+play the Parcel jingle; a too-dear or unusable pick plays the no-match cue; a helper spent, a wish done and a list done
+play the heart jingle.
+
 ### 5.3 Code layout (one file, in this order, each section under a `// ----` banner)
 
 1. Header comment: the game, the controls, and three remix invitations (recolour a friend in `tint_friend()`,
