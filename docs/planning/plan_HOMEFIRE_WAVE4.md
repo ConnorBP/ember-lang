@@ -3,7 +3,7 @@
 Status: decided, 2026-12-11. Every default of section 10 is taken; the looks are P2, F2, S1, H2 and B1. The cart changes land as the commits of section 8.
 
 **Baseline.**
-- Branch `p4/homefire` at 9b4ae67. The cart includes the music commit: `console/carts/homefire.ember` is 184,736 bytes and 5,405 lines.
+- Branch `p4/homefire` at a0f472e. The cart includes the music commit: `console/carts/homefire.ember` is 184,736 bytes and 5,405 lines.
 - Every change is described by its text, not by its line number. The `homefire.ember:N` references below were taken before the music commit and are approximate; the text each one names is what matters.
 
 **Short names.**

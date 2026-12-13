@@ -12,7 +12,7 @@ edit of the sprite delta.
 **The request** (the user, 2026-12-09, verbatim): "we need to finish up the editor work and a music synth system
 (to avoid using audio files) for our console api. After that we can start adding music to both games."
 
-**Basis.** Branch `claude/wasm-retro-console` after the display build landed on `69974e9` (natives 40
+**Basis.** Branch `claude/wasm-retro-console` after the display build landed on `81ef31a` (natives 40
 `backlight` and 41 `light`, P1); wave 0 of both tools on the local branch `wip/editor-tools-wave0`; the phase 2
 designs and prototypes under `$SCRATCH/phase2/` (copied to the wip branch, P2).
 
@@ -47,7 +47,7 @@ designs and prototypes under `$SCRATCH/phase2/` (copied to the wip branch, P2).
 | # | What | Who | Done when |
 |---|---|---|---|
 | P0 | **The uncommitted plan diffs (done, 2026-12-09).** The shared worktree had uncommitted changes in four plan files (`plan_CART2_LIFESIM.md`, `plan_MUSIC_KIT.md`, `plan_RETRO_CONSOLE.md`, `plan_SPRITE_EDITOR.md`; 31 insertions, 47 deletions): working copies that put literal scratch and worktree paths and an artifact slug back in place of the committed placeholders. The diff was saved as `$SCRATCH/phase2/p0_plan_diffs.patch` (also on the wip branch, P2) and the four files were restored to their committed text (decision U0, its default). The phase 2 commits never include those edits | orchestrator | done: `git status` shows the four files clean; the patch file exists |
-| P1 | **The display build lands (done, 2026-12-09).** Its commits were cherry-picked onto `69974e9` (after V1), both modules rebuilt at each core commit, every gate of section 4 run on the tip (native 1249 checks, both module builds 1248, `check_console_web.sh` on both nodes, `page_check.mjs` 169 ok). Its quality-ladder redesign lands as one more commit before S1.2 | display build owner | the branch has natives 40-41; every gate of section 4 passes on the tip |
+| P1 | **The display build lands (done, 2026-12-09).** Its commits were cherry-picked onto `81ef31a` (after V1), both modules rebuilt at each core commit, every gate of section 4 run on the tip (native 1249 checks, both module builds 1248, `check_console_web.sh` on both nodes, `page_check.mjs` 169 ok). Its quality-ladder redesign lands as one more commit before S1.2 | display build owner | the branch has natives 40-41; every gate of section 4 passes on the tip |
 | P2 | **Evidence made durable.** In a separate worktree of `wip/editor-tools-wave0`, copy into `wip/phase2/`: the native-sequencer prototype (`proto/music_core.diff`, `proto/console_run_audio.diff`, `carts/`, `rand/`, `life/`, `games/`, `lang/`), the 38 ragged texts and their output, the synth design's `fake_audio.cjs`, `probe_f*.cjs`, `probe_g_wasm2js.cjs`, the reviewer's `crit/probe_node20.cjs`, the revision's `spec_work/rev2/` probes (`floor.cjs`, the muted-copy carts, the node 20 gate log), the three phase 2 spec files, and P0's patch. Commit locally on that branch (never pushed unless the user asks) | orchestrator | the files are in a commit on the wip branch |
 
 ---

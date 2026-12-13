@@ -46,7 +46,7 @@
 
 **Basis.** This spec is the synthesis of three designs (`design_lcd`, `design_emissive`, `design_minimal`) and two judges (look, and engineering/API). Their working folders are not kept; the measurements this spec relies on are quoted in it.
 
-**Checked against** the repo at `60ffd6a`, read only.
+**Checked against** the repo at `5278811`, read only.
 
 **Evidence.**
 - Every look in this spec is rendered by `tools/display/ref.py`.

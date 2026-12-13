@@ -12,7 +12,7 @@ It mirrors display.js pass by pass, with 8-bit storage at every framebuffer obje
   P6     composite 160s x 144s: c = shown^2; first device row/col of a cell x (1 - gap); screen-add
          bloom = (k1 b1^2 + k2 b2^2) x accept; x vignette; out = sqrt(c). FX off: out = shown, exactly.
 
-It also carries today's shader (web/console/render.js:12-45 at HEAD 60ffd6a) for the comparison column.
+It also carries today's shader (web/console/render.js:12-45 at HEAD 5278811) for the comparison column.
 
   python3 ref.py --lut [preset]     print the LUT rows at 100/60/30
   python3 ref.py --stats            the measurements in SPEC section 6.4 (writes out/stats.txt)

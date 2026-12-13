@@ -1,6 +1,6 @@
 # plan_CART3_WARMLINGS: WARMLINGS (a swap-and-merge puzzle cart with friends who live on the board) for Ember Pocket
 
-Status: implementation spec, 2026-12-11. Wave 1 is built and embedded (`8fa6193`). The wave 2 design (tutorials
+Status: implementation spec, 2026-12-11. Wave 1 is built and embedded (`41c9a7c`). The wave 2 design (tutorials
 in 3.8, streets 2 and 3 in 3.7, budgets in 2.8, the save migration in 2.6) was added on branch `p4/warm2` the same
 day. This document is **the contract** for the third Ember Pocket game cart.
 It builds on `docs/planning/plan_RETRO_CONSOLE.md` (**RC** below) and follows the shape of
@@ -38,7 +38,7 @@ the embedded list only at landing, in a commit of its own (7).
   play: callouts, specials, friends growing and glowing, pops), `compare_sizes.png` (8x8 of 12 px, 7x7 of 14 px and
   classic falling, the same seed and tick).
 
-**Measured on the prototype** (copies of the committed modules from `b988627`; node 26.5.0 and 20.18.1 on arm64;
+**Measured on the prototype** (copies of the committed modules from `f3ce5d8`; node 26.5.0 and 20.18.1 on arm64;
 the machine was shared, so each timing row gives the 1-minute load average; unit counts are exact):
 
 | What | Result |
@@ -496,14 +496,14 @@ version-1 save loads into wave 2 with all its progress, and `WL_VERSION` stays 1
 - Wave 3's screen tips T22..T30 are bits 22..30 of slot 23 (`1 << t`). `load_all` keeps all 31 low bits of slot 23
   (`sv[23] & 2147483647`; the wave 2 mask of 22 bits would drop the screen tips on every reload) and tests the
   migration with a bit test, `(tips_seen & TIPS_MIGRATED) == 0`.
-- Version 1 read on a later cart: the shipped wave-1 cart (`8fa6193`) ignores slots 22 and 23 when it loads
+- Version 1 read on a later cart: the shipped wave-1 cart (`41c9a7c`) ignores slots 22 and 23 when it loads
   (measured: the fixture below with slot 22 = 2^31 - 1 and slot 23 = 2^21 - 1 and its checksum fixed loads into the
   wave-1 cart with the same lane line, `L 7 347 1 0`, and 40 idle ticks write no word), and by its code (`save_word`
   returns 0 for them) its next save writes them as 0, so going back loses only the tip bits.
 - A later layout that cannot fit in zero bits bumps `WL_VERSION` and adds a step in `load_all` that rewrites the old
   words before the masks run; the fixture below stays in 6.4 as the version-1 case.
 
-**The version-1 fixture** (pinned for 6.4; a real save from the `8fa6193` cart: a new game, then the goal bot,
+**The version-1 fixture** (pinned for 6.4; a real save from the `41c9a7c` cart: a new game, then the goal bot,
 seed 500 and bot seed 9, plays houses 1 to 7 on one save, wins all seven, and the lane comes up):
 
 ```
@@ -587,7 +587,7 @@ cart. The prototype's `v2/tables.py` is not in the repo.
 | Sprite slots | at most 56 used (5.1); 60..63 free for creators | count of `sprite(` ids |
 | Save slots | 0..53 and 63; 54..62 never written | 6.4 |
 
-**Wave 2 budget estimate** (bottom-up, from the per-function costs of the `8fa6193` cart measured by compiling it
+**Wave 2 budget estimate** (bottom-up, from the per-function costs of the `41c9a7c` cart measured by compiling it
 with one function removed at a time, and from probes on copies of the committed modules):
 
 | Part | Ops | Literal bytes | Basis |
@@ -630,7 +630,7 @@ with one function removed at a time, and from probes on copies of the committed 
 
 **Wave 3 budget (measured).** The wave 3 prototype was built one group of edits at a time on wave 2's cart, and every
 row is the size of the prefix compiled with `ec_stat(14)` and `ec_stat(15)` (FORCE_COLD, the committed module). The
-landed wave 2 base, re-measured at `9ecd6b8`, is **19,478 ops and 10,180 literal bytes**; the prototype's own base was
+landed wave 2 base, re-measured at `7ba2636`, is **19,478 ops and 10,180 literal bytes**; the prototype's own base was
 19,496 and 10,140. It moved by 18 ops, under the 100-op threshold at which the part-by-part table is rebuilt.
 
 | Part | Ops | Literal bytes | What it holds |
@@ -672,7 +672,7 @@ steps below differ from them where the order of the edits did.
 
 | Step | Ops | Literal bytes | What |
 |---|---|---|---|
-| Wave 2 landed (`9ecd6b8`) | 19,478 | 10,180 | |
+| Wave 2 landed (`7ba2636`) | 19,478 | 10,180 | |
 | `tip_bit` | 19,527 (+49) | 10,180 | T15 numbered past the sightings; tip tables to 16 |
 | Nothing writes mid-cascade | 19,578 (+51) | 10,180 | START waits for an idle board |
 | `enter_lane` | 19,574 (-4) | 10,180 | every return to the lane goes through it |
@@ -930,7 +930,7 @@ is treat x 1000 + count); `LV_LEFT2`, `LV_LEFT3`; `LV_HOSTS` (friend bits, Pip 1
 `LV_SLEEP` (up to 6 fixed cells, 8 bits each, cell + 1; in house 10 of a street the first is the sleeper, the rest
 kindlings); `LV_CLUMPS` (wave 3: up to 7 sinking soot cells, 8 bits each, cell + 1, never on a hole, a kindling, the
 sleeper or frost). The treat kinds come from the street: `KINDS_EARLY` in streets 1-2, `KINDS_LATE` in 3-4. Consts are
-written either way: a const whose initializer names another const folds since the compiler fix 4ca17c9, and the cart keeps whichever form compiles to fewer ops.
+written either way: a const whose initializer names another const folds since the compiler fix bbb177c, and the cart keeps whichever form compiles to fewer ops.
 
 **Street 1 (wave 1; the bot tunes the numbers, 6.3):**
 
@@ -1177,7 +1177,7 @@ its FRIEND goal; `LV_CLUMPS` and the layouts are untouched (T15 pins house 31's 
 
 ### 3.8 Tutorials (wave 2)
 
-**What street 1 shows a player today, with no word of explanation** (measured on the `8fa6193` cart: the goal
+**What street 1 shows a player today, with no word of explanation** (measured on the `41c9a7c` cart: the goal
 player, 12 seeds a house; "first at" is the median move at which it first happens):
 
 | House | Happens by itself |
@@ -1433,7 +1433,7 @@ T15 H31
 12>11
 ```
 
-T0 to T8 are verified through the module on the `8fa6193` cart, which has every mechanic they teach: each board
+T0 to T8 are verified through the module on the `41c9a7c` cart, which has every mechanic they teach: each board
 injected after its house's layout with `g_rng = TIP_SEED`, no standing run, the scripted move played as input and
 its event seen in the next `S` record, then every later step played to its event by the pointer rule of item 5
 (the first legal move in `find_move`'s order whose run touches the friend, kindling or sleeper, or runs through the
@@ -1765,7 +1765,7 @@ does), on copies of both committed modules, with node 26 and node 20.
     line of this plan (a line may start with `...` and then holds the tail of the table) equals the cart's table of that
     name in size and values, so a retuned house cannot leave the plan stale.
 
-Wave 2 changes the existing sections as follows (found by reading the `8fa6193` test): `table()` reads
+Wave 2 changes the existing sections as follows (found by reading the `41c9a7c` test): `table()` reads
 `i64\[\d+\]`; `WAVE_BUDGET` becomes 19,500 and 14,000; every run but section 13 patches `TIPS` to 0 (the move queue
 starts with B, which ends a tip); the goal bot's next-house cap (`Math.min(..., 9)`) and the `h < 10` loop of `--tune` take the
 house count from the tables; the rules copy and the swap-with-no-match generator
@@ -1879,7 +1879,7 @@ the 6.3 table for streets 2 and 3 and the first-play table; the wave 2 budgets o
 caption over the hearth, a look, the TIPS book, frost and thick frost, a shaped board, every combo and the three-host
 panel looked at at 1x and 3x; a gallery frame of Curl and Puff at every size beside their treats.
 
-**Code in the `8fa6193` cart that assumes street 1** (each must take the house, the street or the friend):
+**Code in the `41c9a7c` cart that assumes street 1** (each must take the house, the street or the friend):
 `HOUSES = 10`; the single `street_name()`; `first_unlit()`; the lane's last-house message at `glints[HOUSES - 1]`;
 `update_card` setting `g_show_hint = 400` for house 0 only (the tips replace it); `draw_tip(h)` (replaced by the
 caption table); `KINDS_EARLY` read everywhere; `apply_layout` placing the sleeper at `h % 10 == 9`; friend 2 (Coalby)
@@ -1908,7 +1908,7 @@ the kindle streak, the Glow-ups and heart unlocks, `parade`, light and backlight
 "Remix WARMLINGS" in `docs/guide/40-console/00-ember-pocket.md` (where things live, the save layout, adding a house,
 adding a tip).
 
-The landing commit below was made after wave 1 (`8fa6193` rebuilt both modules with WARMLINGS embedded). Each later
+The landing commit below was made after wave 1 (`41c9a7c` rebuilt both modules with WARMLINGS embedded). Each later
 wave ends with the integrator rebuilding both modules in a commit of its own; a wave never commits them.
 
 **The landing commit (one commit of its own, last; made by the integrator, who also rebuilds the modules):**

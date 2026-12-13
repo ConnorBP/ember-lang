@@ -2089,7 +2089,7 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
   is too deep or too busy is refused as "not an Ember Pocket cart" like a link, instead of being read as source. The embed code follows the released parameters (above),
   and the toolbar takes layout B.
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
-  8ee0d9d so the Docs rewrite merges; delete it after that lands.
+  12c9b70 so the Docs rewrite merges; delete it after that lands.
 
 #### 4.B.18 The shipped carts as several files (2026-12-12)
 

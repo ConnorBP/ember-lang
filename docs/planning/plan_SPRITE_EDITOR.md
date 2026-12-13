@@ -26,8 +26,8 @@ x86_64 binary.** node 26.5.0 and 20.18.1 are under `$HOME/.nvm/versions/node/`; 
 no `timeout` command. S never runs
 `cmake`, `ninja` or a build script and never writes in a `build*` directory: this plan needs no module rebuild.
 
-**Start condition (binding).** C2's group E and C2 integration have landed (true at `69974e9`). The display build
-has landed on the branch (natives 40, backlight, and 41, light, cherry-picked onto `69974e9` and gated), so S1
+**Start condition (binding).** C2's group E and C2 integration have landed (true at `81ef31a`). The display build
+has landed on the branch (natives 40, backlight, and 41, light, cherry-picked onto `81ef31a` and gated), so S1
 starts on that text. Both edit `app.js`, `index.html`, `console.css` and `check_console_web.sh`. The music core
 commit (plan_MUSIC_KIT M1) lands between S1.3 and S1.4 at a hand-over of the shared files
 (`docs/planning/plan_PHASE2.md`).
@@ -60,7 +60,7 @@ so treat ms as +-2x):
 | New-form open on HOMEFIRE (loaded machine) | p95 27, 44 and 61 ms in three runs (medians 7-13 ms); `describe` p95 4.6-19.5 ms; re-measured on a quiet machine in S1.5 |
 | Literal cap | `src/thin_lower.cpp` (F78): a function fails when its summed literal buffers exceed `MAX_STR_DECRYPT_BYTES` = 32,768 (the test is `>`, so exactly 32,768 compiles). Reviewer: 32,767 bytes of raw sprite bodies compiled, 32,777 failed, and the reported total equals the summed body lengths |
 
-**HOMEFIRE.** The cart is `console/carts/homefire.ember` at `69974e9`: **182,028 bytes (under the 190,000-byte limit
+**HOMEFIRE.** The cart is `console/carts/homefire.ember` at `81ef31a`: **182,028 bytes (under the 190,000-byte limit
 CART2 2.12 had then; it now budgets compiled size), 5,343 lines (`awk 'END{print NR}'`; the file ends in LF), 58 sprite blocks**, all canonical and
 round-tripping. Re-measured on 2026-12-09: device parity 377 of 377 bodies on both modules (every shipped cart
 block plus the 300 fuzz bodies); placement 2,526 lines accepted, 2,818 refused, 58 of 58 anchors, 0 compile
@@ -1346,7 +1346,7 @@ in their own Browser pane, when they choose".
 | Wave | When | Who | Content |
 |---|---|---|---|
 | S0 | start of the sprite track | S | one docs commit: this delta into the plan (`docs/planning/plan_PHASE2.md`, commit S0) |
-| S1 step 0 | before S1.1 | S | check that every surface of the 2.8 "Surfaces this plan relies on" table exists, plus `#docsKeys`, `#btnUndo`/`#btnRedo` and `#btnGoto`, and that neither `.editor-wrap` nor any ancestor of it sets a property that creates a containing block for fixed elements or a stacking context (the 2.10 rule and property list). They all pass at `69974e9` and on the display build. A missing required item stops S1 and is reported |
+| S1 step 0 | before S1.1 | S | check that every surface of the 2.8 "Surfaces this plan relies on" table exists, plus `#docsKeys`, `#btnUndo`/`#btnRedo` and `#btnGoto`, and that neither `.editor-wrap` nor any ancestor of it sets a property that creates a containing block for fixed elements or a stacking context (the 2.10 rule and property list). They all pass at `81ef31a` and on the display build. A missing required item stops S1 and is reported |
 | S1.1 | after S0 | S | the `h.peek` and `ext.peek` patches re-cut on the landed files, and their tests |
 | S1.2 | after S1.1 | S | `ide_sprite.js` + the script tag + `#btnSprite` + app.js `opts` and `palette()` + memoised `loadSpriteUI` + chip CSS + `ide_sprite_test.cjs` and its gate line |
 | S1.3 | after S1.2 | S | `ide_sprite_ui.js` + panel CSS + `ide_sprite_ui_test.cjs` + `sprite_fake_dom.cjs` + its gate line + `sprite_check.mjs` |
@@ -1377,7 +1377,7 @@ are untouched.
 | The symbol index (4-17 ms on HOMEFIRE) lands on an input path | it runs only after the first paint, at idle after foreign edits, and when the New form opens; own writes update `info` by exact deltas (2.7, 3.6); budgets in 4 |
 | A compile in the middle of a drag stalls drawing (HOMEFIRE on wasm2js about 100-350 ms) | strokes join samples with `line()`, so no pixels are lost; contingency 9.3 |
 | Long painting sessions push old code steps out of the 1,000-step history (C2 F2 caps) | one step per operation, minimal diffs; documented in the guide |
-| HOMEFIRE near its limits (32,523 of its 45,000 ops (CART2 2.12) at `3a76fc3`; the music step after the tools adds ops and literal bytes; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
+| HOMEFIRE near its limits (32,523 of its 45,000 ops (CART2 2.12) at `29fe4e1`; the music step after the tools adds ops and literal bytes; per-function literals) | rows at column 0 are kept; 2.4 warnings; the device cap check |
 | The scratch HOMEFIRE generator (`gen_sprites2.py`) would overwrite hand edits if re-run | after HOMEFIRE lands the repo cart is the truth; G is told in the S2 results |
 | Alt+P clashes on some browser or layout | consumed only inside the textarea; contingency 9.1 |
 | Phone gestures (draw vs pan vs pick) misfire | snapshot cancel on a second pointer or a long press; tested in 6.3 |
@@ -1620,7 +1620,7 @@ tools map that raised it. The display build has landed on the branch, so S1 star
 - E1: status line names this revision (no map row).
 - E2 (S-25): commit rule; node 26.5.0 and 20.18.1; python with `-I`.
 - E3 (no map row): start condition; the display build landed; the music core hand-over.
-- E4 (S-23): HOMEFIRE figures at `69974e9`; two new measured rows.
+- E4 (S-23): HOMEFIRE figures at `81ef31a`; two new measured rows.
 - E5 (no map row): the music natives land between S1.3 and S1.4.
 - E6 (S-19): the F8 condition dropped from 1.2.
 - E7 (S-23, W-S6): 190,000-byte limit; file sizes 41 KB and 60 KB.
@@ -1652,11 +1652,11 @@ tools map that raised it. The display build has landed on the branch, so S1 star
 
 | Step | Commit |
 |---|---|
-| S1.1 | `3db258e` console web: history and editor peek for the sprite editor |
-| S1.2 | `a0cbd05` console web: the sprite editor engine and its code chip |
-| S1.3 | `40e1d53` console web: the sprite editor panel (and `16b5214`, the page check's drag and hot-swap wait) |
-| S1.4 | `9e76dcd` docs/guide: drawing sprites with the pixel editor (and `a5b010b`, where focus goes when the editor closes) |
-| S1.5 | `ae71a4e` console web: sprite bench S6 and its numbers |
+| S1.1 | `140b39d` console web: history and editor peek for the sprite editor |
+| S1.2 | `28809c2` console web: the sprite editor engine and its code chip |
+| S1.3 | `4217afa` console web: the sprite editor panel (and `b175ddd`, the page check's drag and hot-swap wait) |
+| S1.4 | `a97fc0e` docs/guide: drawing sprites with the pixel editor (and `e093203`, where focus goes when the editor closes) |
+| S1.5 | `c3797da` console web: sprite bench S6 and its numbers |
 
 Gates at S1.4: C passed on node 26.5.0 (199 s) and node 20.18.1 (330 s), 112 ABI checks each, `ide_sprite_test` 58 s and 110 s;
 Pd passed; Ps 390 checks, 0 failed (load 6-9). At S1.5: C 170 s and 280 s (`ide_sprite_test` 51 s and 92 s), Ps 410 checks (the 20

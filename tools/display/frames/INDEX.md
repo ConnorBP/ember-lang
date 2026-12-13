@@ -1,6 +1,6 @@
 # Ember Pocket display frame set
 
-All frames come from the repo's `build/console_run` (built at HEAD 60ffd6a, run read-only), seed 0xC0FFEE
+All frames come from the repo's `build/console_run` (built at HEAD 5278811, run read-only), seed 0xC0FFEE
 (12648430, console_run's default), and are the console's real 160x144 framebuffer of palette indices.
 Regenerate everything with `bash tools/display/frames/make_frames.sh`
 (it first re-cuts the scratch carts from the repo's current homefire.ember with `carts/make_carts.py`, which fails

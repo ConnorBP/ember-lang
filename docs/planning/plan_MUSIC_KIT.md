@@ -2,7 +2,7 @@
 
 Status: implementation spec **v2**, 2026-12-09, revised the same day after an adversarial review (12.4 maps each
 of its 20 issues and 15 missing items to the section, test and commit that answer it). It replaces the v1 spec of
-2026-12-08 (git `69974e9`), whose in-cart player is retired before it ever shipped. This document is **the contract** for the music workers (the
+2026-12-08 (git `81ef31a`), whose in-cart player is retired before it ever shipped. This document is **the contract** for the music workers (the
 core worker **CW**, the page worker **PW**, the twin worker **MW**; section 6) and the integrator **I**. It builds
 on `docs/planning/plan_RETRO_CONSOLE.md` (**RC**) and `docs/planning/plan_CART2_LIFESIM.md` (**CART2**). "RC 2.8"
 means section 2.8 of RC; plain numbers such as "2.3" mean sections of this plan. Every RC and CART2 rule stays in
@@ -96,7 +96,7 @@ step P2 copies it to the local branch `wip/editor-tools-wave0`).**
 | 12 | appended | the phase 2 judge's must-fixes and grafts traced to sections, tests and commits; corrections; the adversarial review of this spec (12.4) |
 
 **Measured while planning (v2).** On the core prototype (`DNS`), arm64 native, unless a row says otherwise. The
-v1 table (the in-cart player) is in git history at `69974e9`.
+v1 table (the in-cart player) is in git history at `81ef31a`.
 
 | What | Result |
 |---|---|
@@ -248,7 +248,7 @@ both modules (5.2), and the twin's source is pinned by hash (2.6).
 ### 1.5 Research summary and what we port [kept, one note]
 
 Licences marked "fetched" were checked on the project page on 2026-12-08 during this planning pass. The two
-paper rows from Fernandez and Vico and from Voss and Clarke were added in the follow-up pass (v1 section 12, F9; in git history at `69974e9`),
+paper rows from Fernandez and Vico and from Voss and Clarke were added in the follow-up pass (v1 section 12, F9; in git history at `81ef31a`),
 and their citations were checked by fetch on the same day. The others are as reported by the research pass and
 were not re-fetched. Wikipedia text is CC BY-SA. We cite it and port only facts and ideas; no text is copied.
 Papers are read only.
@@ -1226,15 +1226,15 @@ M2-M3; **PW** (page worker) owns the shared page files in M4-M7. A file not list
 | `web/console/music_kit.js` | wave 0 file with the 2.6 v2 edits | M2 |
 | `console/tests/music_kit_test.cjs`, `console/tests/music_model.cjs` | wave 0 test with the 5.1/5.2 v2 sections; the lifecycle model | M2 |
 | `console/tests/audio_test.cjs`, `console/tests/fake_audio.cjs` | new (5.4) | M3 (M6 and M7 add their sections to `audio_test.cjs`) |
-| `web/console/ide_music.js` | wave 0 file with the 2.6/2.8 UI edits | M4 `1eecb41`; M7 `3a76fc3` (the panel's sound note reads `host.audio.musicOff()`) |
+| `web/console/ide_music.js` | wave 0 file with the 2.6/2.8 UI edits | M4 `01e1300`; M7 `29fe4e1` (the panel's sound note reads `host.audio.musicOff()`) |
 | `console/tests/music_ui_test.cjs`, `console/tests/music_fake_dom.cjs` | wave 0 tests. The three hook sections (`lazy_load_race`, `run_pause_with_the_panel`, the cart switch of `review_fixes`) load the `installMusicHook` block cut from `app.js` by its two marker lines (2.7) instead of `dev/host_hook.js`; `source_hygiene` reads that block, the fenced Music panel block of `console.css` (2.11; the test slices between the two fence comments and fails if either is missing) instead of `ide_music.css`, and `music_fake_dom.cjs`, and drops wave 0's `dev/index.html`; a new case: New seed, then each preset, gives the 2.10 `eventsFnv`. The fake DOM is renamed so it cannot collide with the sprite editor's | M4 (M7: the panel note; M5: the Esc case on the summary line) |
-| `web/console/index.html` | the 2.11 panel markup (M4 `1eecb41`); the hidden Music button `#btnMusic` in the toolbar's `tb-sound` span (M7 `3a76fc3`) | M4, M7 |
-| `web/console/app.js` | the 2.7 hook block between its markers, its wiring after `editor` is created, the Run/Pause line and the `coldLoadCart` call (M4 `1eecb41`); `QS` and `?even=1`: `audio.play(records, frame)` (M6 `b993459`); `?mfirst=1`, `musicFrom` for `audio.play`, the Music switch, the `music` pref in `savePrefs` and `getMusicOff` for the hook (M7 `3a76fc3`); a `keydown` listener on the panel so Esc on its summary line stops an audition (M5) | M4, M5, M6, M7 |
+| `web/console/index.html` | the 2.11 panel markup (M4 `01e1300`); the hidden Music button `#btnMusic` in the toolbar's `tb-sound` span (M7 `29fe4e1`) | M4, M7 |
+| `web/console/app.js` | the 2.7 hook block between its markers, its wiring after `editor` is created, the Run/Pause line and the `coldLoadCart` call (M4 `01e1300`); `QS` and `?even=1`: `audio.play(records, frame)` (M6 `5d5eef0`); `?mfirst=1`, `musicFrom` for `audio.play`, the Music switch, the `music` pref in `savePrefs` and `getMusicOff` for the hook (M7 `29fe4e1`); a `keydown` listener on the panel so Esc on its summary line stops an audition (M5) | M4, M5, M6, M7 |
 | `web/console/console.css` | the `.mk-*` rules (wave 0's `ide_music.css`, inlined) | M4 |
-| `web/console/audio.js` | option A (M6 `b993459`) and option B (M7 `3a76fc3`), each behind its switch (the options are `EP.Audio.create({ onState, evenTicks, musicFirst })`) | M6, M7 |
-| `web/console/README.md` | the lazy files, one line on the Music panel (M4); the `even=1` and `mfirst=1` switches (M6, M7); the `music` pref (M7) | M4 `1eecb41`, M6 `b993459`, M7 `3a76fc3` |
+| `web/console/audio.js` | option A (M6 `5d5eef0`) and option B (M7 `29fe4e1`), each behind its switch (the options are `EP.Audio.create({ onState, evenTicks, musicFirst })`) | M6, M7 |
+| `web/console/README.md` | the lazy files, one line on the Music panel (M4); the `even=1` and `mfirst=1` switches (M6, M7); the `music` pref (M7) | M4 `01e1300`, M6 `5d5eef0`, M7 `29fe4e1` |
 | `tools/check_console_web.sh` | one gate line per new test (M2, M3, M4), each printing its elapsed seconds; no line fails on time | M2-M4 |
-| `tools/page_check/music_check.mjs` | the real-page checks of 5.5 (headless Chrome over CDP); the option runs (M6, M7); the `--games` mode (G1) | M4 `1eecb41`, M5 (Esc on the summary line, the `.mk-chk` labels in the coarse-pointer sweep), M6 `b993459`, M7 `3a76fc3`, G1 |
+| `tools/page_check/music_check.mjs` | the real-page checks of 5.5 (headless Chrome over CDP); the option runs (M6, M7); the `--games` mode (G1) | M4 `01e1300`, M5 (Esc on the summary line, the `.mk-chk` labels in the coarse-pointer sweep), M6 `5d5eef0`, M7 `29fe4e1`, G1 |
 | `docs/guide/40-console/00-ember-pocket.md` | "### Music" (4.5) | M5 |
 | `docs/planning/plan_MUSIC_KIT.md` | this text (M0), section 11 (M5, G3) | M0, M5, G3 |
 | `docs/planning/plan_RETRO_CONSOLE.md`, `docs/planning/plan_CART2_LIFESIM.md` | the 2.12 deltas, in the commit that makes each true | M1, M4-M7, G2 |
@@ -1877,9 +1877,9 @@ Open, each with a default (nothing waits on them until the step named):
 
 | Commit | Subject | Result |
 |---|---|---|
-| M1 `9ec419c` | console: music natives 42-47, the core sequencer | native headless 1,625 checks, 0 failed; both module builds; ABI test 112 checks on both modules and both node versions; `check_console_web.sh` passes on node 26.5 and 20.18 |
-| M2 `feb1b11` | console web: music kit v2, the twin of the core | `music_kit_test: PASS` on both modules; the 16 `printFnv` confirmed (5.1) |
-| M3 `4e97ad4` | console tests: pin the synth's node calls | `audio_test: PASS` in node's default heap; pins in 5.4; gate C: node 20.18.1 176 s, node 26.5.0 104 s |
+| M1 `936bf1c` | console: music natives 42-47, the core sequencer | native headless 1,625 checks, 0 failed; both module builds; ABI test 112 checks on both modules and both node versions; `check_console_web.sh` passes on node 26.5 and 20.18 |
+| M2 `0918744` | console web: music kit v2, the twin of the core | `music_kit_test: PASS` on both modules; the 16 `printFnv` confirmed (5.1) |
+| M3 `bded18a` | console tests: pin the synth's node calls | `audio_test: PASS` in node's default heap; pins in 5.4; gate C: node 20.18.1 176 s, node 26.5.0 104 s |
 
 `music_bench.cjs`, M1, ms per tick (warm minimum of 3; the case a and b figures are the mean over the six presets;
 this Mac, 1-minute load 4.6-5.5). Case c is the bare floor, a is `music()` once in `@entry`, b is every tick, d is
@@ -1905,10 +1905,10 @@ The Music panel, the option switches and the guide (M4-M7, 11.2) and the game co
 
 | Commit | Subject | Result |
 |---|---|---|
-| M4 `1eecb41` | console web: the Music panel | `music_ui_test: PASS` (1 s on node 20.18.1 and on node 26.5.0); `music_check.mjs` 176 checks (88 per module), 0 failed, both modules (load about 7). Audition rate 50.3 records per second measured, 48.9 modelled, the records exactly the first records of the twin's stream; twin tick 0.0005-0.0011 ms average over 3,600 ticks (limit 0.5), worst 0.1-0.3. Insert on LAST EMBER: 28,224 units per tick before, 28,214 after (limit +2,000), music records within 2 s of the compile, one Undo restores the exact text. Insert on HOMEFIRE (182,631 characters after), `ext.apply` / the whole Insert click / the second animation frame after it: 28.7-38.2 / 52.5-76.6 / 74.5-97.3 ms over five runs (load 2-7; printed, no limit). 10 s of audition left the renderer's ladder at 0. The framebuffer FNV after 240 ticks from a reset (1826759636 on LAST EMBER) is the same before the panel exists, with a tune inserted and playing, and after open, audition and close. New seed, then each preset, gives the six 2.10 `eventsFnv` |
+| M4 `01e1300` | console web: the Music panel | `music_ui_test: PASS` (1 s on node 20.18.1 and on node 26.5.0); `music_check.mjs` 176 checks (88 per module), 0 failed, both modules (load about 7). Audition rate 50.3 records per second measured, 48.9 modelled, the records exactly the first records of the twin's stream; twin tick 0.0005-0.0011 ms average over 3,600 ticks (limit 0.5), worst 0.1-0.3. Insert on LAST EMBER: 28,224 units per tick before, 28,214 after (limit +2,000), music records within 2 s of the compile, one Undo restores the exact text. Insert on HOMEFIRE (182,631 characters after), `ext.apply` / the whole Insert click / the second animation frame after it: 28.7-38.2 / 52.5-76.6 / 74.5-97.3 ms over five runs (load 2-7; printed, no limit). 10 s of audition left the renderer's ladder at 0. The framebuffer FNV after 240 ticks from a reset (1826759636 on LAST EMBER) is the same before the panel exists, with a tune inserted and playing, and after open, audition and close. New seed, then each preset, gives the six 2.10 `eventsFnv` |
 | M5 | docs/guide: music in your cart | The guide's "### Music" (4.5): the quick start, the Hearth block with its two calls, how a tune plays, live editing, one tune for each scene, pausing, ducking and volume, the two tables of the tune text, and the six names the natives take. The old "To play a tune, keep a sequencer in globals" paragraph is kept as the lead-in (it now says it is for short sounds such as jingles) instead of being replaced. The four code examples were loaded through both committed modules inside a few lines of scaffolding and compile; the Hearth block plays in both modules once the cart has an `@on_tick` (music records from tick 1; the sequencer only steps after one, so the example carries an empty one and the guide says so). `?even=1` and `?mfirst=1` are not named: the plan does not ask for it. Embed version 3bfde780, `--check` passes. It also closes the two gaps M4 left: Esc with focus on the panel's summary line stops a running audition (with none running, it passes on to the page), and the coarse-pointer size sweep of `music_check.mjs` covers the `.mk-chk` labels. The panel's result note says "Ctrl+Z undoes it.", so right after an Insert or Update, until the tune or the code changes, Ctrl/Cmd+Z in the panel undoes that code change through the editor's own undo (Ctrl+Shift+Z redoes it); then Ctrl+Z is the tune undo again. An Update that changes no text is not applied, says "already up to date" and opens no such window. `music_ui_test` and `music_check` (the key, with focus on the panel's button) pin it. Gates: C rc 0 on node 26.5.0 (377 s, load 21-23) and node 20.18.1 (627 s, load 23-29), 116 ABI checks each, `music_ui_test` 1 s and 3 s; Pm: `music_check` full run (plain and the three option runs, both modules) on node 26.5.0, 856 checks, 0 failed (547 s, load 13-22) |
-| M6 `b993459` | console web: even tick timing, off by default | `audio_test` PASS on both nodes (8-10 s, heap 23-68 MB), the 18 pinned preset logs unchanged with the option off; with it on, 21, 8 and 4 of the 22 tunes (K = 1, 2, 4) keep today's node calls and music alone steals 0 voices at every K (today 18, 18, 0). Pinned logs with the option on: at K = 1 the six presets give today's logs; at K = 2 hearth, night_walk, deep_cave and trailhead are unchanged; at K = 4 all six differ. Page: 600 ticks of LAST EMBER with the inserted tune gave 180-181 plays of 201-202 records, each tick play carrying the frame number |
-| M7 `3a76fc3` | console web: music gives up voices first, off by default | `audio_test` PASS on both nodes: music alone and effects alone with the option on give the pinned logs; in a mixed dump a music voice is cut where today's rule cuts the cart's. `music_check.mjs` runs every section on both modules under `?even=1`, `?mfirst=1` and both (2 plain runs and 6 option runs, 816 checks, 0 failed, load 4.7); with the switch off a game sound made 11 cart records of about 120, exactly the records before `ec_audio_music()`; the Music pref survives a reload |
+| M6 `5d5eef0` | console web: even tick timing, off by default | `audio_test` PASS on both nodes (8-10 s, heap 23-68 MB), the 18 pinned preset logs unchanged with the option off; with it on, 21, 8 and 4 of the 22 tunes (K = 1, 2, 4) keep today's node calls and music alone steals 0 voices at every K (today 18, 18, 0). Pinned logs with the option on: at K = 1 the six presets give today's logs; at K = 2 hearth, night_walk, deep_cave and trailhead are unchanged; at K = 4 all six differ. Page: 600 ticks of LAST EMBER with the inserted tune gave 180-181 plays of 201-202 records, each tick play carrying the frame number |
+| M7 `29fe4e1` | console web: music gives up voices first, off by default | `audio_test` PASS on both nodes: music alone and effects alone with the option on give the pinned logs; in a mixed dump a music voice is cut where today's rule cuts the cart's. `music_check.mjs` runs every section on both modules under `?even=1`, `?mfirst=1` and both (2 plain runs and 6 option runs, 816 checks, 0 failed, load 4.7); with the switch off a game sound made 11 cart records of about 120, exactly the records before `ec_audio_music()`; the Music pref survives a reload |
 
 **Deviations from the text above, as built (M4, M6, M7).**
 
@@ -1944,8 +1944,8 @@ The Music panel, the option switches and the guide (M4-M7, 11.2) and the game co
 
 | Commit | Subject | Result |
 |---|---|---|
-| G1 `f118c1b` | last_ember: background music | the cart grows from 26,450 to 28,520 bytes; compiled 3,692 ops and 3,250 literal bytes; golden.txt untouched; the cart's own audio hash is as before (`audio_test` std `254cc43b:2568`) |
-| G2 `b988627` | homefire: background music | the cart grows from 182,028 to 184,736 bytes; compiled 32,626 ops and 19,488 literal bytes (it was 32,523 and 18,116 at `3a76fc3`) against the 45,000 and 40,000 budget; golden.txt untouched; cart audio hash as before (`audio_test` home `0ad31ea5:635`) |
+| G1 `76f491a` | last_ember: background music | the cart grows from 26,450 to 28,520 bytes; compiled 3,692 ops and 3,250 literal bytes; golden.txt untouched; the cart's own audio hash is as before (`audio_test` std `254cc43b:2568`) |
+| G2 `f3ce5d8` | homefire: background music | the cart grows from 182,028 to 184,736 bytes; compiled 32,626 ops and 19,488 literal bytes (it was 32,523 and 18,116 at `29fe4e1`) against the 45,000 and 40,000 budget; golden.txt untouched; cart audio hash as before (`audio_test` home `0ad31ea5:635`) |
 
 **What the user picked** (by title, each a shipped preset at seed 1): LAST EMBER plays Title Screen on the title and
 Danger in play, is silent in game over, and pauses the music with its in-game pause. HOMEFIRE plays Title Screen on
@@ -2047,14 +2047,14 @@ play it.", because in v2 a per-frame call is unnecessary and costs units (2.4 ru
   and `n` (raw strings keep escapes as written). The call is `music("tune a\nchords 0");`.
 - The published `cart2/tools/console_run` predates natives 33-41 and cannot load today's HOMEFIRE; M1 builds the
   runner from the repo (`cmake --build build --target console_run`) and every check uses that build.
-- HOMEFIRE is 182,028 of 190,000 bytes at `69974e9` (v1 said 156,581 of 160,000).
+- HOMEFIRE is 182,028 of 190,000 bytes at `81ef31a` (v1 said 156,581 of 160,000).
 - The shasum manifest of v1 4.1 and 4.6 is gone: the files are tracked, so `git status` and `git diff` list
   changes.
 
 ### 12.3 v1 review notes
 
 The v1 review of 2026-12-08 and its two follow-ups are in git history (`docs/planning/plan_MUSIC_KIT.md` at
-`69974e9`, section 12). They concern the in-cart player, which v2 retires; their generator items (the 2.9
+`81ef31a`, section 12). They concern the in-cart player, which v2 retires; their generator items (the 2.9
 tables, the golden sets, `fitVoices` termination) still hold and are part of the kept sections above.
 
 ### 12.4 Adversarial review of this spec (2026-12-09): where each item is answered

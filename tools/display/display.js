@@ -1,7 +1,7 @@
 /* display.js - the final Ember Pocket display pipeline (SPEC.md sections 4-5). Classic script, WebGL1 only, no
    extensions, RGBA8 framebuffer objects only, ASCII. Written so web/console/render.js can lift it whole.
    Single source for: the integer LUT (EPD.buildLut), the GLSL (EPD.GLSL), the pipeline (EPD.create) and today's
-   shader (EPD.TODAY_FS, verbatim from render.js at 60ffd6a, for the comparison toggle). final/ref.py mirrors it. */
+   shader (EPD.TODAY_FS, verbatim from render.js at 5278811, for the comparison toggle). final/ref.py mirrors it. */
 (function () {
   'use strict';
   const EPD = (window.EPD = window.EPD || {});
@@ -126,7 +126,7 @@
     '  gl_FragColor = vec4(sqrt(c * u_gain), 1.0);',                       // u_gain: the Calm rising-flash limiter, 1.0 = exact no-op
     '}'].join('\n');
 
-  // today's shader, verbatim from web/console/render.js:7-45 at 60ffd6a (the comparison toggle only)
+  // today's shader, verbatim from web/console/render.js:7-45 at 5278811 (the comparison toggle only)
   const TODAY_VS = [
     'attribute vec2 a_pos; varying vec2 v;',
     'void main() { v = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5); gl_Position = vec4(a_pos, 0.0, 1.0); }'
