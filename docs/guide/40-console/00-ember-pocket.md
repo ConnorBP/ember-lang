@@ -808,7 +808,7 @@ by calling `spr` at the old positions; make the spark fall with a `vy` global.
 LAST EMBER is the default cart: an endless runner about the last ember of a campfire in a rainy night. A
 bigger flame scores more but is easier to hit. It is a project of six files: `main.ember` (the header and the
 list of the others) and `constants.ember`, `sprites.ember`, `world.ember`, `hazards.ember` and `hud_game.ember`.
-Open them from the **Files** list under the editor, or press **Go to** (Ctrl+Shift+O) and type a name; a name is found
+Open them from the **Files** button above the editor, or press **Go to** (Ctrl+Shift+O) and type a name; a name is found
 in whichever file holds it. Here is where to poke.
 
 | Want to change | Where |
@@ -839,8 +839,8 @@ HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an is
 6,000 lines in 20 files and uses the 64 save slots, so here is where things live. `main.ember` is the header and
 the list of the other 19 files in the order they are joined, each under a line that says what it holds (`constants`,
 `state`, three `sprites_` files, `text`, `room`, `needs_mood`, `actions`, `draw_room`, `design`, `hud_input`,
-`saves`, `design_draw`, `letter_whittle`, `work_garden`, `dream`, `neighbours` and `help_start`); the **Files** list
-under the editor opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in whichever file holds it. Press
+`saves`, `design_draw`, `letter_whittle`, `work_garden`, `dream`, `neighbours` and `help_start`); the **Files** button
+above the editor opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in whichever file holds it. Press
 SELECT in the game for DESIGN mode (the clock pauses) to place furniture.
 
 **The screen.** HOMEFIRE never calls `backlight`. Try `backlight(60)` at the top of `draw_room` for a darker
