@@ -1,0 +1,197 @@
+// ---- text tables (the console has no strings: each is a switch of text() calls) ----
+fn item_name(k: i64) -> i64 {
+  switch (k) {
+    case 0: return text("STRAW PILE");
+    case 1: return text("CRATE");
+    case 2: return text("WORKBENCH");
+    case 3: return text("STOOL");
+    case 4: return text("RAG RUG");
+    case 5: return text("TIN LAMP");
+    case 6: return text("SAND TUB");
+    case 7: return text("COT");
+    case 8: return text("TIN STOVE");
+    case 9: return text("PLANTER");
+    case 10: return text("FROST FERN");
+    case 11: return text("ARMCHAIR");
+    case 12: return text("MUSIC BOX");
+    case 13: return text("TABLE");
+    case 14: return text("QUILT BED");
+    case 15: return text("BOOKSHELF");
+    case 16: return text("FLOOR LAMP");
+    case 17: return text("FISHBOWL");
+    case 18: return text("PATCH RUG");
+    case 19: return text("HEARTH");
+    case 20: return text("STARGAZER");
+    case 21: return text("CANOPY BED");
+    case 101: return text("WINDOW");
+    case 102: return text("WALL CLOCK");
+    case 103: return text("PAINTING");
+    default: return text("ITEM");
+  }
+  return 0;
+}
+
+fn verb_name(v: i64) -> i64 {
+  switch (v) {
+    case 1: return text("SLEEP");
+    case 2: return text("NAP");
+    case 3: return text("SIT");
+    case 4: return text("BRUSH OFF");
+    case 5: return text("SNACK");
+    case 6: return text("CRUMBS");
+    case 7: return text("EAT BERRY");
+    case 8: return text("WHITTLE");
+    case 9: return text("TINKER");
+    case 10: return text("SCRUB");
+    case 11: return text("TEND");
+    case 12: return text("PLAY TUNE");
+    case 13: return text("READ");
+    case 14: return text("COOK MEAL");
+    case 15: return text("WARM UP");
+    case 16: return text("WATCH");
+    case 17: return text("FEED");
+    case 18: return text("STARGAZE");
+    case 19: return text("LIGHT ON/OFF");
+    case 20: return text("PLANT");
+    case 21: return text("WATER");
+    case 22: return text("HARVEST");
+    case 23: return text("CLEAR");
+    case 24: return text("NAP");
+    case 27: return text("EAT");
+    case 28: return text("GO TO WORK");
+    case 29: return text("SELL BERRIES");
+    case 30: return text("READ LETTER");
+    case 40: return text("CHAT");
+    case 41: return text("SHARE SNACK");
+    case 42: return text("SIT BY LAMP");
+    case 43: text("INVITE "); return fam_name(fm_pick);
+    case 44: return text("PLAY A TUNE");
+    case 45: return text("PAIR FLAMES");
+    case 46: return text("COUNT STARS");
+    case 47: return text("SWAY");
+    case 48: return text("SIT CLOSE");
+    default: return text("...");
+  }
+  return 0;
+}
+
+// Style names: wall = 0 for floors (FLAGSTONE, OAK PLANK, SLATE CHECK, HEARTH TILE), 1 for walls.
+fn style_name(wall: i64, s: i64) -> i64 {
+  if (wall == 0) {
+    switch (s) {
+      case 0: return text("FLAGSTONE");
+      case 1: return text("OAK PLANK");
+      case 2: return text("SLATE CHECK");
+      default: return text("HEARTH TILE");
+    }
+  }
+  switch (s) {
+    case 0: return text("PLASTER");
+    case 1: return text("TIMBER");
+    case 2: return text("LIMEWASH");
+    default: return text("EMBERGLOW");
+  }
+  return 0;
+}
+
+fn mood_word(m: i64) -> i64 {
+  switch (m) {
+    case 0: return text("BRIGHT");
+    case 1: return text("STEADY");
+    case 2: return text("FLICKERY");
+    default: return text("DIM");
+  }
+  return 0;
+}
+
+fn need_word(n: i64) -> i64 {
+  switch (n) {
+    case 0: return text("FUEL");
+    case 1: return text("REST");
+    case 2: return text("JOY");
+    case 3: return text("TIDY");
+    default: return text("COZY");
+  }
+  return 0;
+}
+
+// Toast ids: see the case labels below.
+fn toast_text(id: i64, v: i64) -> i64 {
+  switch (id) {
+    case 1: return text("WICK IS HUNGRY");
+    case 2: return text("WICK IS TIRED");
+    case 3: return text("WICK IS BORED");
+    case 4: return text("WICK IS SOOTY");
+    case 5: return text("A: RELIGHT");
+    case 6: return text("CAN'T GET THERE");
+    case 7: return text("NEEDS A SAND TUB");
+    case 8: return text("NEEDS FOOD");
+    case 9: return text("NEEDS A BED");
+    case 10: return text("NEEDS A STRAW PILE");
+    case 11: return text("NOT ENOUGH BEADS");
+    case 12: return text("WICK IS ASLEEP");
+    case 13: return text("A ON THE WORKBENCH: WHITTLE");
+    case 14: return text("NOTHING TO DO HERE");
+    case 15: return text("STARS COME OUT AT 19:00");
+    case 16: return text("SELECT: DECORATE THE COTTAGE");
+    case 17: text("+"); num(v); return text(" BEADS");
+    case 18: text("LEVEL "); num(v); return text("!");
+    case 19: return text("WICK RELIT");
+    case 20: return text("HOUSE RELOADED FROM SAVE");
+    case 21: text("+"); num(v); return text(" COZY");
+    case 22: return text("ALREADY HAVE ONE");
+    case 23: return text("NO ROOM");
+    case 24: return text("DOORWAY");
+    case 25: return text("BLOCKS THE WAY");
+    case 26: return text("BACK TO A WALL");
+    case 27: return text("ONE PLANTER");
+    case 28: return text("HOUSE IS FULL");
+    case 29: return text("WALLS ARE FULL");
+    case 30: text("NEEDS LEVEL "); num(v); return text("!");
+    case 31: return text("CLEAR THE DOORWAY FIRST");
+    case 32: return text("SOLD");
+    case 33: return text("FULLY EXTENDED");
+    case 34: return text("NEW LOOK!");
+    case 35: text("YOUR HOUSE IS NOW "); num(v); text("X"); num(v); return text("!");
+    case 36: return text("B: OPEN THE CATALOG");
+    case 37: return text("MOVE, THEN A TO PLACE");
+    case 38: return text("START > LETTER: TODAYS GOALS");
+    case 39: return text("A IN THE GRAIN ZONE TO CUT");
+    case 40: return text("WORK IS 08:00 TO 13:00");
+    case 41: return text("WICK FOUND A SCARF");
+    case 42: return text("WICK FOUND A LANTERN");
+    case 43: return text("WICK FOUND A LEAF CHARM");
+    case 44: return text("KEEPER OF THE HOMEFIRE!");
+    case 45: text("GOAL DONE: "); return goal_text(v);
+    case 46: return text("ALL THREE DONE: +30 BEADS");
+    case 47: return text("A NEW LETTER: START > LETTER");
+    case 48: text("+"); num(v); return text(" BERRIES");
+    case 49: return text("SAVED! IT SAVES BY ITSELF TOO");
+    case 50: return text("MARKET DAY: ITEMS 20% OFF");
+    case 51: return text("RAIN TODAY: EXTRA COZY INDOORS");
+    case 52: return text("STARFALL TONIGHT: DREAMS PAY X2");
+    case 53: return text("A FIREFLY CAME TO VISIT");
+    case 54: return text("THE FIREFLY LEFT A GIFT");
+    case 55: return text("HAPPY SHIFTS EARN PROMOTIONS");
+    case 56: text("PROMOTED: "); rank_name(v); return text("!");
+    case 57: text("GOOD SHIFT! PROMOTION "); num(g_merit); text("/"); return num(RANK_PTS[g_rank]);
+    default: return family_toast_text(id, v);
+  }
+  return 0;
+}
+
+fn family_toast_text(id: i64, v: i64) -> i64 {
+  switch (id) {
+    case 58: fam_name(fm_who); text(" IS VISITING: A ON "); return fam_name(fm_who);
+    case 59: fam_name(fm_who); return text(" WENT HOME");
+    case 60: text("+"); num(v); return text(" WARMTH");
+    case 61: return text("NO MORE WARMTH TODAY");
+    case 62: return lack_text(v);
+    case 63: fam_name(fm_who); text(": "); return fam_stage();
+    case 64: text("WICK AND "); fam_name(fm_who); return text(" PAIRED FLAMES");
+    case 65: fam_name(fm_who); return text(" KNOCKED AT THE DOOR");
+    default: return 0;
+  }
+  return 0;
+}
+

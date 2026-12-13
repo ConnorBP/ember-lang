@@ -1,0 +1,213 @@
+// ---- clock phases and mood ----
+fn phase_of(m: i64) -> i64 {
+  if (m >= 1140 || m < 360) { return 2; }
+  if (m >= 1080 || m < 420) { return 1; }
+  return 0;
+}
+
+fn calc_mood() {
+  let mut lo: i64 = need[0];
+  for (let mut i: i64 = 1; i < 4; i += 1) { if (need[i] < lo) { lo = need[i]; } }
+  let v: i64 = (need[0] + need[1] + need[2] + need[3] + need[4] + 2 * lo) / 7;
+  g_mval = v;
+  if (v >= 7500) { g_mood = 0; } else if (v >= 5000) { g_mood = 1; } else if (v >= 2500) { g_mood = 2; } else { g_mood = 3; }
+}
+
+// The COZY target: 1000 + 250 per cozy point (at most 36), +1000 at night when Wick stands on a tile the
+// static light map lights, -2000 while TIDY is below 25%.
+fn cozy_target() -> i64 {
+  let mut t: i64 = 1000 + COZY_PER_POINT * min_i64(g_cozy_pts, COZY_FULL);
+  if (g_night == 2 && (lmap[cell(w_tx, w_ty)] as i64) >= 2) { t += 1000; }
+  if (need[3] < 2500) { t -= 2000; }
+  if ((g_ev & 8) != 0) { t += RAIN_COZY; }
+  return clamp_i64(t, 0, 10000);
+}
+
+// ---- Wick becomes a coal, and is relighted ----
+fn become_coal() {
+  let was_stove: bool = w_obj >= 0 && w_act == V_COOK;
+  if (w_p > 0) { w_tx = w_nx; w_ty = w_ny; w_p = 0; }
+  g_coal = 1;
+  w_state = 6;
+  w_act = 0; w_obj = -1; w_seat = 0; w_auto = 0; w_ord = 0; w_min = 0; w_work = 0; w_ran = 0;
+  q_v = 0; path_n = 0; path_i = 0;
+  for (let mut i: i64 = 0; i < 5; i += 1) { w_rate[i] = 0; w_susp[i] = 0; }
+  g_panel = 0;
+  g_cx = w_tx; g_cy = w_ty;
+  need[0] = 0;
+  toast_drop(-1);
+  toast_drop(1);
+  toast(5, FLAME, 0);
+  if (was_stove) { lm_dirty = 1; }
+  snd_gutter();
+}
+
+fn relight() {
+  g_coal = 0;
+  w_state = 0;
+  w_idle = 0;
+  need[0] = 2500;
+  need[2] = max_i64(0, need[2] - 1000);
+  calc_mood();
+  toast_drop(5);
+  toast(19, FROST, 0);
+  snd_relight();
+}
+
+// ---- needs: once per game minute, every rate exact through a remainder per need ----
+fn needs_step() {
+  if (g_coal != 0) { return; }
+  let sleeping: bool = w_state == 3;
+  let away: bool = w_state == 4;
+  for (let mut n: i64 = 0; n < 4; n += 1) {
+    let mut loss: i64 = DECAY[n];
+    if (sleeping) { loss = SLEEP_DECAY[n]; } else if (away) { loss = loss * AWAY_PCT / 100; }
+    if (w_susp[n] != 0) { loss = 0; }
+    acc[n] += loss;
+    let down: i64 = acc[n] / 60;
+    acc[n] = acc[n] % 60;
+    acc[5 + n] += w_rate[n];
+    let up: i64 = acc[5 + n] / 60;
+    acc[5 + n] = acc[5 + n] % 60;
+    need[n] = clamp_i64(need[n] - down + up, 0, 10000);
+  }
+  let tg: i64 = cozy_target();
+  let gap: i64 = tg - need[4];
+  if (gap != 0) {
+    let mut st: i64 = gap * 15 / 6000;
+    let mn: i64 = min_i64(abs_i64(gap), 25);
+    if (abs_i64(st) < mn) { st = gap > 0 ? mn : -mn; }
+    need[4] = clamp_i64(need[4] + st, 0, 10000);
+  }
+  if (need[2] <= 0) { g_sulk = 1; } else if (need[2] > 1500) { g_sulk = 0; }
+  calc_mood();
+  if (need[0] <= 0) { become_coal(); }
+}
+
+// Warnings once per dip below CRIT (the bit is cleared when the need recovers).
+fn warn_check() {
+  if (g_coal != 0) { return; }
+  for (let mut n: i64 = 0; n < 4; n += 1) {
+    let bit: i64 = 1 << n;
+    if (need[n] < CRIT) {
+      if ((g_warned & bit) == 0) { g_warned |= bit; toast(1 + n, FLAME, 0); }
+    } else if (need[n] > CRIT + 1000) { g_warned &= ~bit; }
+  }
+}
+
+fn minute_step() {
+  g_min += 1;
+  if (g_min >= 1440) { g_min = 0; g_day += 1; fm_visited = 0; }
+  if (vis_on == 1) { fm_left -= 1; if (fm_left <= 0) { fam_leave(); } }
+  if (fm_famday != 0) { fam_knock(); }
+  g_night = phase_of(g_min);
+  if (g_night != g_mph) { music_phase(); }
+  if (g_min % 60 == 0) { g_cheers = 0; save_game(); }
+  needs_step();
+  warn_check();
+  activity_step();
+  if (g_min % 60 == 0) { garden_hour(); }
+  if (g_min == 420) { new_letter(); }
+  else if (g_min == 1140) { if (need[4] > 6000) { goal_event(15); } if ((g_ev & 2) != 0) { toast(52, AMBER, 0); } }
+  else if ((g_ev & 4) != 0 && (g_min == 1080 || g_min == 1200)) { fly_hour(); }
+}
+
+// Game minutes pass only while no panel is open. Sleeping at night or working runs the clock fast, until a
+// button press; the fast clock resumes 180 ticks after the last press.
+fn clock_tick() {
+  let mut mpt: i64 = MIN_TICKS / g_speed;
+  let fast: bool = (w_state == 3 && (w_act == V_SLEEP || (w_act == V_FNAP && w_nn != 0))) || w_state == 4;
+  if (fast && g_tick - g_lastbtn >= 180) { mpt = max_i64(1, MIN_TICKS / (dr_deep != 0 && w_state == 3 ? DREAM_DAWN : SLEEP_SPEED)); }
+  g_mt += 1;
+  if (g_mt >= mpt) { g_mt = 0; minute_step(); }
+}
+
+// ---- what a verb does, by kind ----
+global a_best: i64 = -1;
+global a_obj: i64 = -1;
+global a_verb: i64 = 0;
+global a_crit: i64 = -1;
+global a_food: i64 = 0;
+global a_bed: i64 = -1;
+global a_bedscore: i64 = -1;
+
+fn verb_need(k: i64, v: i64) -> i64 {
+  if (k >= 0) {
+    if (v == K_V1[k]) { return K_N1[k]; }
+    if (v == K_V2[k]) { return K_N2[k]; }
+    if (v == V_NAP && K_V1[k] == V_SLEEP) { return K_N1[k]; }
+  }
+  return VB_N[v];
+}
+
+fn verb_gain(k: i64, v: i64) -> i64 {
+  if (k >= 0) {
+    if (v == K_V1[k]) { return K_G1[k]; }
+    if (v == K_V2[k]) { return K_G2[k]; }
+    if (v == V_NAP && K_V1[k] == V_SLEEP) { return K_G1[k]; }
+  }
+  return VB_G[v];
+}
+
+// The per-hour rates a running verb adds to the needs, and which needs stop decaying meanwhile.
+fn set_rates(k: i64, v: i64) {
+  for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
+  let n: i64 = verb_need(k, v);
+  let g: i64 = verb_gain(k, v);
+  if (g > 0 && n >= 0 && n < 4) {
+    let dur: i64 = VB_DUR[v];
+    if (VB_ONE[v] != 0) {
+      if (dur > 0) { w_rate[n] = g * 60 / dur; }
+    } else { w_rate[n] = g; w_susp[n] = 1; }
+  }
+  if (k >= 0 && v == K_V1[k] && K_XJ[k] > 0) { w_rate[2] += K_XJ[k]; w_susp[2] = 1; }
+}
+
+// ---- the critical override ----
+fn crit_need() -> i64 {
+  if (need[0] < CRIT) { return 0; }
+  if (need[1] < CRIT && (g_min >= 1140 || g_min < 420)) { return 1; }
+  let mut best: i64 = -1;
+  let mut lo: i64 = CRIT;
+  for (let mut n: i64 = 0; n < 4; n += 1) { if (need[n] < lo) { lo = need[n]; best = n; } }
+  return best;
+}
+
+fn serves_need(k: i64, v: i64, n: i64) -> bool {
+  return verb_need(k, v) == n && verb_gain(k, v) > 0;
+}
+
+fn item_ok(i: i64) -> bool {
+  let k: i64 = ob_k[i];
+  if (k < 0 || k >= 32 || K_FLAT[k] != 0) { return false; }
+  return (occ[cell(ob_x[i], ob_y[i])] as i64) == i + 1;
+}
+
+// Does some reachable object serve need n? (needs a BFS from Wick first). REST always can: a floor nap.
+fn fixer_exists(n: i64) -> bool {
+  if (n == 1) { return true; }
+  for (let mut i: i64 = 0; i < ob_n; i += 1) {
+    if (item_ok(i)) {
+      let k: i64 = ob_k[i];
+      if ((K_N1[k] == n && K_G1[k] > 0 && K_V1[k] != 0) || (K_N2[k] == n && K_G2[k] > 0 && K_V2[k] != 0)) {
+        if (use_tile(i) >= 0) { return true; }
+      }
+    }
+  }
+  return false;
+}
+
+fn order_blocked(obj: i64, v: i64) -> bool {
+  let c: i64 = crit_need();
+  if (c < 0) { return false; }
+  if (v >= V_CHAT) {
+    if (v == V_SHARE && c == 0) { return false; }
+    bfs(w_tx, w_ty);
+    return fixer_exists(c);
+  }
+  let k: i64 = obj >= 0 ? ob_k[obj] : -1;
+  if (serves_need(k, v, c)) { return false; }
+  bfs(w_tx, w_ty);
+  return fixer_exists(c);
+}
+

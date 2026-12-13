@@ -1,0 +1,58 @@
+// HOMEFIRE: a cozy isometric life simulation for Ember Pocket.
+// You keep Wick, a small candle creature (a wickling) who has moved into an empty cottage at the edge of a
+// cold wood. Look after his five needs (FUEL, REST, JOY, TIDY, COZY), earn beads, and turn four cold walls
+// into a home. His head flame is his mood.
+//
+// Controls (LIVE): d-pad moves the tile cursor, A acts on what is under it, B cancels, START pauses,
+// SELECT switches to DESIGN mode. Keys: arrows, Z (A), X (B), Enter (START), Shift (SELECT). While Wick sleeps
+// at night he dreams: the dream opens by itself if you are playing, or A on him (or his bed) opens it.
+// The four dreams (DR_ORDER picks one per night): catch the stars, count the sheep, catch the lit fireflies in a jar, pile the pillows.
+// Controls (DESIGN, the clock is paused): A picks up the item under the cursor or places the held one, B opens the
+// catalogue (or puts the held item back), SELECT turns the held item (or goes back to LIVE), START opens the HOUSE
+// menu (or sells the held item). Hold UP or LEFT at the room's edge to reach the back walls.
+//
+// Make it yours (live coding; the console hot-swaps your edit while Wick keeps living):
+//   * Recolour Wick: fill in tint_wick() with pal(...) lines. pal(BLAZE, TIDE); pal(AMBER, MIST) gives a
+//     blue flame.
+//   * Redraw a sprite or add furniture: draw one sprite, add one entry to each K_ table, one case in
+//     item_name(), and a card in the catalogue. Kinds 22..31 and sprite slots 55..60 are free.
+//   * Tune the life: DECAY, MIN_TICKS, WICK_LIGHT, pal_dark(), the whittle zones, prices, the letter goals.
+
+// the palette, buttons, sprite ids, tuning, verbs, catalogue tables and layout constants
+import "constants.ember";
+// the globals: the saved contract, the house, clock, needs, Wick, UI, design mode, dream, neighbours
+import "state.ember";
+// the room sprites (load_sprites_room)
+import "sprites_room.ember";
+// the furniture and item sprites (load_sprites_items)
+import "sprites_items.ember";
+// the Wick, UI and dream sprites, and load_sprites
+import "sprites_wick_ui.ember";
+// the text tables: names of items, verbs, styles, moods and needs, and the toast texts
+import "text.ember";
+// the grid and layout (rebuild), path finding, sound cues and the toast queue
+import "room.ember";
+// the clock phases and mood, the coal, the needs, what a verb does, the critical override
+import "needs_mood.ember";
+// actions, player orders, autonomy and the per-tick walking state machine
+import "actions.ember";
+// drawing: palette states, Wick and the objects back to front
+import "draw_room.ember";
+// DESIGN mode: the cursor, placing, selling, the catalogue and the HOUSE menu
+import "design.ember";
+// the HUD, the panels, input handling, the live tick and the title screen
+import "hud_input.ember";
+// saves: the layout version, the slots and the extension block
+import "saves.ember";
+// DESIGN mode drawing: marks, the catalogue, the HOUSE menu, the pickers
+import "design_draw.ember";
+// jingles, the daily letter with its goals, and whittling
+import "letter_whittle.ember";
+// the work shift, the garden, eating, goals, events and work ranks
+import "work_garden.ember";
+// the dream: four small games picked by DR_ORDER
+import "dream.ember";
+// the neighbours GLIM, TAPER and STUB (family waves F1, F2)
+import "neighbours.ember";
+// the HELP panel, a new home, the tunes and the entry points (boot and tick)
+import "help_start.ember";

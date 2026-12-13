@@ -1,0 +1,353 @@
+// ---- jingles: a step sequencer (one note per 6 ticks) ----
+fn jingle(p: i64) {
+  if (sq_p < 0) { sq_p = p; sq_t = 0; music_duck(jing_ms(p)); return; }
+  if (sq_qn < 3) { sq_q[sq_qn] = p; sq_qn += 1; }
+}
+
+fn seq_tick() {
+  if (dl_t > 0) {
+    dl_t -= 1;
+    if (dl_t == 0) { voice(dl_a[0], dl_a[4]); tone(dl_a[1], dl_a[2], dl_a[3]); }
+  }
+  if (sq_p < 0) {
+    if (sq_qn == 0) { return; }
+    sq_p = sq_q[0]; sq_q[0] = sq_q[1]; sq_q[1] = sq_q[2]; sq_qn -= 1; sq_t = 0;
+    music_duck(jing_ms(sq_p));
+  }
+  if (sq_t > 0) { sq_t -= 1; return; }
+  let f: i64 = JING[sq_p];
+  if (f == 0) { sq_p = -1; return; }
+  voice(2, 7);
+  tone(f, f, 70);
+  sq_p += 1;
+  sq_t = 5;
+}
+
+fn add_beads(n: i64) { g_beads = clamp_i64(g_beads + n, 0, 999999); }
+
+// ---- the daily letter: three goals from the day number only (spec 4.G.3) ----
+fn letter_day() -> i64 {
+  if (g_min >= 420) { return g_day; }
+  return max_i64(1, g_day - 1);
+}
+
+// Goal ids: 0 CARVE A TRINKET, 1 EAT A SNACK, 2 BUY SOMETHING NEW, 3 GO TO WORK, 4 CHEER WICK 3 TIMES,
+// 5 SLEEP A FULL NIGHT, 6 BRUSH OFF THE SOOT (the starter pool); from day 4 also 7 CARVE A FINE TRINKET,
+// 8 COOK A MEAL, 9 EAT AT THE TABLE, 10 SCRUB UP, 11 PLAY A TUNE, 12 READ A BOOK, 13 WATER THE PLANTER,
+// 14 SLEEP IN A REAL BED, 15 COZY ABOVE 60% AT 19:00. On a family day slot 2 is one of the neighbour goals instead:
+// 16 HAVE A NEIGHBOUR OVER (an invite or a knock), 17 CHAT WITH A NEIGHBOUR, 18 SNACK WITH A NEIGHBOUR,
+// 19 COUNT STARS TOGETHER (a dear one that day).
+fn goal_of(day: i64, s: i64) -> i64 {
+  if (day == 1) { return s == 0 ? 0 : (s == 1 ? 2 : 5); }
+  let p: i64 = day <= 3 ? 7 : 16;
+  let h: i64 = day * 2654435761 % 2147483648;
+  let i0: i64 = h % p;
+  if (s == 0) { return i0; }
+  let r1: i64 = (h / p) % (p - 1);
+  let i1: i64 = r1 >= i0 ? r1 + 1 : r1;
+  if (s == 1) { return i1; }
+  let mut r2: i64 = (h / (p * (p - 1))) % (p - 2);
+  if (r2 >= min_i64(i0, i1)) { r2 += 1; }
+  if (r2 >= max_i64(i0, i1)) { r2 += 1; }
+  if (day > 3 && fm_famday != 0) { return 16 + (h / (16 * 15 * 14)) % (fm_dearday != 0 ? 4 : 3); }
+  return r2;
+}
+
+fn goal_text(g: i64) -> i64 {
+  switch (g) {
+    case 0: return text("CARVE A TRINKET");
+    case 1: return text("EAT A SNACK");
+    case 2: return text("BUY SOMETHING NEW");
+    case 3: return text("GO TO WORK");
+    case 4: return text("CHEER WICK 3 TIMES");
+    case 5: return text("SLEEP A FULL NIGHT");
+    case 6: return text("BRUSH OFF THE SOOT");
+    case 7: return text("CARVE A FINE TRINKET");
+    case 8: return text("COOK A MEAL");
+    case 9: return text("EAT AT THE TABLE");
+    case 10: return text("SCRUB UP");
+    case 11: return text("PLAY A TUNE");
+    case 12: return text("READ A BOOK");
+    case 13: return text("WATER THE PLANTER");
+    case 14: return text("SLEEP IN A REAL BED");
+    case 16: return text("HAVE A NEIGHBOUR OVER");
+    case 17: return text("CHAT WITH A NEIGHBOUR");
+    case 18: return text("SNACK WITH A NEIGHBOUR");
+    case 19: return text("COUNT STARS TOGETHER");
+    default: return text("COZY ABOVE 60% AT 19:00");
+  }
+  return 0;
+}
+
+// COUNT STARS needs a reachable stargazer or window; the stargazer is out of reach until its level, so then the hint is a window.
+fn stars_lack() -> i64 {
+  if (vis_on == 0 ? fam_find(V_COUNT_STARS) >= 0 : (kind_placed(20) || kind_placed(101))) { return 0; }
+  return fam_lack(V_COUNT_STARS);
+}
+
+fn fam_lack(v: i64) -> i64 {
+  return v == V_COUNT_STARS && K_LEVEL[20] > g_level ? 14 : FM_VERB_LACK[v - V_CHAT];
+}
+
+// What the house still lacks for a goal: 0 nothing, else the id of its hint (the object it needs).
+fn goal_lack(g: i64) -> i64 {
+  switch (g) {
+    case 0: return kind_placed(2) ? 0 : 1;
+    case 7: return kind_placed(2) ? 0 : 1;
+    case 1: return kind_placed(1) ? 0 : 2;
+    case 5: return (kind_placed(0) || bed_placed()) ? 0 : 3;
+    case 6: return kind_placed(0) ? 0 : 4;
+    case 8: return (kind_placed(8) || kind_placed(19)) ? 0 : 5;
+    case 9: return kind_placed(13) ? 0 : 6;
+    case 10: return kind_placed(6) ? 0 : 7;
+    case 11: return kind_placed(12) ? 0 : 8;
+    case 12: return kind_placed(15) ? 0 : 9;
+    case 13: return kind_placed(9) ? 0 : 10;
+    case 14: return bed_placed() ? 0 : 11;
+    case 19: return letter_stars_lack;
+    default: return 0;
+  }
+  return 0;
+}
+
+fn lack_text(id: i64) -> i64 {
+  switch (id) {
+    case 1: return text("NEEDS A WORKBENCH");
+    case 2: return text("NEEDS A CRATE");
+    case 3: return text("NEEDS A BED");
+    case 4: return text("NEEDS A STRAW PILE");
+    case 5: return text("NEEDS A STOVE");
+    case 6: return text("NEEDS A TABLE");
+    case 7: return text("NEEDS A SAND TUB");
+    case 8: return text("NEEDS A MUSIC BOX");
+    case 9: return text("NEEDS A BOOKSHELF");
+    case 10: return text("NEEDS A PLANTER");
+    case 11: return text("NEEDS A REAL BED");
+    case 12: return text("NEEDS A STARGAZER");
+    case 14: return text("NEEDS A CLEAR WINDOW");
+    default: return text("NEEDS TWO SEATS");
+  }
+  return 0;
+}
+
+fn bed_placed() -> bool { return kind_placed(7) || kind_placed(14) || kind_placed(21); }
+
+fn goal_done(s: i64) {
+  g_goals |= 1 << s;
+  toast(45, AMBER, goal_of(g_lday, s));
+  add_beads(15);
+  add_xp(20);
+  jingle(12);
+  if (g_goals == 7) { add_beads(30); toast(46, AMBER, 0); }
+  save_game();
+}
+
+// Called when something a goal asks for happens (e = the goal id).
+fn goal_event(e: i64) {
+  if (g_goals == 7) { return; }
+  for (let mut s: i64 = 0; s < 3; s += 1) {
+    if (((g_goals >> s) & 1) == 0 && goal_of(g_lday, s) == e) { goal_done(s); }
+  }
+}
+
+// A new letter arrives at 07:00 (after the night's last goals have been counted).
+fn new_letter() {
+  g_lday = g_day;
+  g_ev = ev_of(g_lday);
+  fm_famday = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 ? 1 : 0;
+  fm_dearday = fm_famday != 0 && fm_sweet != 0 ? 1 : 0;
+  g_goals = 0;
+  g_trk = 0;
+  g_chd = 0;
+  toast(47, AMBER, 0);
+  voice(2, 5); tone(784, 784, 60); dtone(2, 1047, 1047, 80, 5, 6);
+  ev_news();
+}
+
+fn open_letter() {
+  g_panel = 5;
+  letter_stars_lack = stars_lack();
+  ts_n = 0;
+  tut_done(5);
+  snd_open();
+}
+
+fn letter_input() {
+  if (btnp(BTN_A) || btnp(BTN_B) || btnp(START)) { g_panel = 0; snd_cursor(); }
+}
+
+fn draw_goal_row(s: i64, y: i64) {
+  let g: i64 = goal_of(g_lday, s);
+  let done: bool = ((g_goals >> s) & 1) != 0;
+  color(VOID); rect(26, y, 5, 5);
+  if (done) { color(AMBER); line(27, y + 2, 28, y + 3); line(28, y + 3, 30, y + 1); }
+  color(done ? STEEL : VOID); cursor(34, y); goal_text(g);
+  if (!done) { let l: i64 = goal_lack(g); if (l > 0) { color(STEEL); cursor(34, y + 7); lack_text(l); } }
+}
+
+fn draw_letter() {
+  color(FOG); rect(20, 30, 120, 70);
+  color(MIST); rect(21, 31, 118, 68);
+  color(VOID); cursor(26, 35); text("DAY "); num(g_lday); text(": TODAYS GOALS");
+  color(STEEL); rect(26, 42, 108, 1);
+  draw_goal_row(0, 47);
+  draw_goal_row(1, 62);
+  draw_goal_row(2, 77);
+  color(STEEL); cursor(26, 92); text("ALL THREE: +30 BEADS");
+  color(VOID); cursor(112, 92); text("A: OK");
+}
+
+// ---- whittling (g_panel 4): a marker sweeps a 100 px bar; A inside the amber grain zone makes a good cut ----
+fn wh_start_cut() {
+  wh_zw = 16 - 2 * wh_cut;
+  wh_zx = 6 + rnd(89 - wh_zw);
+}
+
+fn wh_reset() {
+  wh_cut = 0; wh_good = 0; wh_res = 0; wh_lock = 12;
+  for (let mut i: i64 = 0; i < 3; i += 1) { wh_hit[i] = 0; }
+  wh_start_cut();
+}
+
+fn whittle_begin() {
+  g_panel = 4;
+  wh_mx = 0; wh_dir = 1;
+  wh_reset();
+  snd_open();
+}
+
+// The marker's two pixels touch the zone (it is inside for at least 4 ticks on every cut).
+fn wh_inside() -> bool { return wh_mx + 1 >= wh_zx && wh_mx <= wh_zx + wh_zw - 1; }
+
+fn wh_move() {
+  wh_mx += wh_dir * (wh_cut == 0 ? 2 : 3);
+  if (wh_mx >= 98) { wh_mx = 196 - wh_mx; wh_dir = -1; }
+  else if (wh_mx <= 0) { wh_mx = -wh_mx; wh_dir = 1; }
+}
+
+fn wh_finish() {
+  let g: i64 = wh_good;
+  let mut pay: i64 = max_i64(1, TR_PAY[g] * MOOD_PCT[g_mood] / 100);
+  if (g_trk >= FULL_TRINKETS) { pay = max_i64(1, pay / 2); }
+  wh_gold = 0;
+  if (g_level >= 8 && rnd(8) == 0) { pay *= 3; wh_gold = 1; }
+  wh_pay = pay;
+  g_trk += 1;
+  add_beads(pay);
+  add_xp(TR_XP[g]);
+  need[2] = max_i64(0, need[2] - TRINKET_JOY);
+  need[3] = max_i64(0, need[3] - TRINKET_TIDY);
+  calc_mood();
+  wh_res = 1; wh_lock = 20; wh_min = WHITTLE_MIN; wh_t = 0;
+  goal_event(0);
+  if (g == 3) { goal_event(7); }
+  tut_done(1);
+  jingle(0);
+}
+
+fn wh_cut_press() {
+  let hit: bool = wh_inside();
+  wh_hit[wh_cut] = hit ? 1 : 2;
+  if (hit) {
+    wh_good += 1;
+    need[2] = min_i64(10000, need[2] + 250);
+    calc_mood();
+    voice(2, 7); tone(1046, 1046, 40);
+  } else { voice(4, 6); tone(300, 200, 40); }
+  wh_cut += 1;
+  wh_lock = 12;
+  if (wh_cut >= 3) { wh_finish(); } else { wh_start_cut(); }
+}
+
+// A need whittling does not serve (FUEL, REST, TIDY) that is critical and that something reachable serves.
+fn wh_crit() -> i64 {
+  for (let mut n: i64 = 0; n < 4; n += 1) {
+    if (n != 2 && need[n] < CRIT) {
+      bfs(w_tx, w_ty);
+      if (fixer_exists(n)) { return n; }
+    }
+  }
+  return -1;
+}
+
+fn wh_close() {
+  while (wh_res != 0 && wh_min > 0 && g_coal == 0) { wh_min -= 1; minute_step(); }
+  if (g_coal != 0) { return; }
+  end_action();
+  snd_cursor();
+}
+
+fn wh_again() {
+  let c: i64 = wh_crit();
+  if (c >= 0) { wh_res = 2; wh_t = 0; wh_c = c; snd_buzz(); return; }
+  wh_reset();
+  snd_pop();
+}
+
+// Each tick of the result line runs two of the trinket's twenty game minutes.
+fn wh_minutes() {
+  for (let mut j: i64 = 0; j < 2; j += 1) {
+    if (wh_min > 0 && g_coal == 0) { wh_min -= 1; minute_step(); }
+  }
+}
+
+fn tick_whittle() {
+  if (btnp(BTN_B)) { wh_close(); return; }
+  let locked: bool = wh_lock > 0;
+  if (locked) { wh_lock -= 1; }
+  if (wh_res == 0) {
+    if (btnp(BTN_A) && !locked) { wh_cut_press(); }
+    wh_move();
+    return;
+  }
+  if (wh_res == 1) {
+    wh_minutes();
+    if (g_panel == 4 && btnp(BTN_A) && !locked) { wh_again(); }
+    return;
+  }
+  wh_t += 1;
+  if (wh_t >= 36) {
+    let c: i64 = wh_c;
+    wh_close();
+    if (g_coal == 0) { w_emote = need_emote(c); w_emt = 90; w_idle = IDLE_WAIT; }
+  }
+}
+
+fn trinket_name(g: i64) -> i64 {
+  if (wh_gold != 0) { return text("GOLDEN TRINKET"); }
+  switch (g) {
+    case 0: return text("ROUGH TRINKET");
+    case 1: return text("SMALL TRINKET");
+    case 2: return text("NICE TRINKET");
+    default: return text("FINE TRINKET");
+  }
+  return 0;
+}
+
+fn draw_whittle() {
+  panel_box(16, 44, 128, 44);
+  color(AMBER); cursor(24, 47); text("WHITTLE");
+  color(DUSK); rect(30, 58, 100, 6);
+  if (wh_res == 0) {
+    color(AMBER); rect(30 + wh_zx, 58, wh_zw, 6);
+    color(FROST); rect(30 + wh_mx, 56, 2, 10);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+      let h: i64 = wh_hit[i];
+      color(h == 1 ? GLOW : (h == 2 ? FLAME : DUSK)); rect(65 + 10 * i, 69, 6, 4);
+    }
+    color(FOG); cursor(24, 77); text("A: CUT   B: STOP");
+    return;
+  }
+  if (wh_res == 1) {
+    cursor(1000, 0);
+    let w: i64 = trinket_name(wh_good) - 1000 + 7 + digits(wh_pay) * 4;
+    color(wh_gold != 0 ? SPARK : GLOW); cursor(centre_x(w), 68);
+    trinket_name(wh_good); text(" +"); num(wh_pay);
+    color(wh_lock == 0 ? FROST : FOG); cursor(24, 77); text("A: AGAIN  B: DONE");
+    return;
+  }
+  color(FLAME); cursor(30, 68); text("!");
+  spr(S_I_FUEL + wh_c, 38, 67, 0);
+  color(FROST); cursor(48, 68); text("WICK NEEDS "); need_word(wh_c);
+}
+

@@ -18,6 +18,8 @@
 //     item_name(), and a card in the catalogue. Kinds 22..31 and sprite slots 55..60 are free.
 //   * Tune the life: DECAY, MIN_TICKS, WICK_LIGHT, pal_dark(), the whittle zones, prices, the letter goals.
 
+// the palette, buttons, sprite ids, tuning, verbs, catalogue tables and layout constants
+// --- begin import: constants.ember ---
 // ---- palette ----
 const VOID: i64 = 0;
 const NIGHT: i64 = 1;
@@ -325,6 +327,9 @@ const WH: i64 = 24;
 const GW: i64 = 10;
 const CELLS: i64 = 100;
 
+// --- end import: constants.ember ---
+// the globals: the saved contract, the house, clock, needs, Wick, UI, design mode, dream, neighbours
+// --- begin import: state.ember ---
 // ---- state: the contract globals the tests read (names and types are pinned) ----
 global g_mode: i64 = 0;
 global g_panel: i64 = 0;
@@ -598,6 +603,9 @@ global w_wmood: i64 = 1;
 global g_ev: i64 = 0;
 global g_svt: i64 = -1000;
 
+// --- end import: state.ember ---
+// the room sprites (load_sprites_room)
+// --- begin import: sprites_room.ember ---
 // ---- sprites (split over several functions; each stays well under the 32 KB literal limit) ----
 fn load_sprites_room() {
   sprite(r"""
@@ -772,6 +780,9 @@ fn load_sprites_room() {
     """, S_PAINT);
 }
 
+// --- end import: sprites_room.ember ---
+// the furniture and item sprites (load_sprites_items)
+// --- begin import: sprites_items.ember ---
 fn load_sprites_items() {
   sprite(r"""
 ........................
@@ -1315,6 +1326,9 @@ baaaaaaaaaaaaaa99.......
     """, S_K_CANOPY);
 }
 
+// --- end import: sprites_items.ember ---
+// the Wick, UI and dream sprites, and load_sprites
+// --- begin import: sprites_wick_ui.ember ---
 fn load_sprites_wick() {
   sprite(r"""
 .77777.
@@ -1563,6 +1577,9 @@ fn load_sprites() {
   load_sprites_dream();
 }
 
+// --- end import: sprites_wick_ui.ember ---
+// the text tables: names of items, verbs, styles, moods and needs, and the toast texts
+// --- begin import: text.ember ---
 // ---- text tables (the console has no strings: each is a switch of text() calls) ----
 fn item_name(k: i64) -> i64 {
   switch (k) {
@@ -1760,6 +1777,9 @@ fn family_toast_text(id: i64, v: i64) -> i64 {
   return 0;
 }
 
+// --- end import: text.ember ---
+// the grid and layout (rebuild), path finding, sound cues and the toast queue
+// --- begin import: room.ember ---
 // ---- grid and layout ----
 fn cell(x: i64, y: i64) -> i64 { return (y + 1) * GW + x + 1; }
 fn tsx(x: i64, y: i64) -> i64 { return g_ox + (x - y) * 8; }
@@ -2051,6 +2071,9 @@ fn toast_tick() {
   }
 }
 
+// --- end import: room.ember ---
+// the clock phases and mood, the coal, the needs, what a verb does, the critical override
+// --- begin import: needs_mood.ember ---
 // ---- clock phases and mood ----
 fn phase_of(m: i64) -> i64 {
   if (m >= 1140 || m < 360) { return 2; }
@@ -2264,6 +2287,9 @@ fn order_blocked(obj: i64, v: i64) -> bool {
   return fixer_exists(c);
 }
 
+// --- end import: needs_mood.ember ---
+// actions, player orders, autonomy and the per-tick walking state machine
+// --- begin import: actions.ember ---
 // ---- actions ----
 fn end_action() {
   let was_stove: bool = w_obj >= 0 && w_act == V_COOK;
@@ -2575,6 +2601,9 @@ fn wick_tick() {
   }
 }
 
+// --- end import: actions.ember ---
+// drawing: palette states, Wick and the objects back to front
+// --- begin import: draw_room.ember ---
 // ---- palette states: lit (no remap), half (a step darker), dark (two steps) ----
 const HALF_MAP: i64[16] = [0, 1, 1, 2, 3, 4, 5, 6, 8, 9, 9, 10, 12, 13, 14, 4];
 const DARK_MAP: i64[16] = [0, 1, 0, 1, 2, 3, 4, 5, 0, 8, 8, 9, 9, 13, 14, 2];
@@ -3122,6 +3151,9 @@ fn draw_room(show_cursor: bool, show_wick: bool) {
   if (on_floor) { draw_pointer(); }
   if (g_mode != 2) { draw_emote(); draw_zzz(); draw_particles(false); if ((g_ev & 4) != 0 && g_mode == 1 && g_min >= 1080 && g_min < 1200) { draw_firefly(); } } else { draw_design_marks(); }
 }
+// --- end import: draw_room.ember ---
+// DESIGN mode: the cursor, placing, selling, the catalogue and the HOUSE menu
+// --- begin import: design.ember ---
 // ---- design mode: the cursor, picking up, placing, turning, selling, the catalogue, styles, extensions ----
 // A placed item that is picked up stays in ob_* (or wall_*) at its old spot while it is held; rebuild() skips it
 // (d_hi / d_hj), so putting it back changes nothing. A new purchase lives only in g_hold_k until it is placed.
@@ -3705,6 +3737,9 @@ fn tick_design() {
   toast_tick();
 }
 
+// --- end import: design.ember ---
+// the HUD, the panels, input handling, the live tick and the title screen
+// --- begin import: hud_input.ember ---
 // ---- HUD ----
 fn centre_x(w: i64) -> i64 { return (160 - w) / 2; }
 
@@ -4087,6 +4122,9 @@ fn draw_title() {
   if (g_panel == 7) { draw_confirm(); }
 }
 
+// --- end import: hud_input.ember ---
+// saves: the layout version, the slots and the extension block
+// --- begin import: saves.ember ---
 // ---- saves (layout version 1; spec 2.9). Slots 38..47 are the extension block (2.9.1), 48..62 are free for remixes. ----
 fn level_of(xp: i64) -> i64 {
   let mut l: i64 = 1;
@@ -4282,6 +4320,9 @@ fn try_floor_item(k: i64, x: i64, y: i64, r: i64, n: i64) {
   ob_k[ob_n] = k; ob_x[ob_n] = x; ob_y[ob_n] = y; ob_r[ob_n] = r;
   ob_n += 1;
 }
+// --- end import: saves.ember ---
+// DESIGN mode drawing: marks, the catalogue, the HOUSE menu, the pickers
+// --- begin import: design_draw.ember ---
 // ---- DESIGN mode drawing: marks over the room, the HUD, the catalogue, the HOUSE menu, the style picker ----
 fn seg_outline(s: i64, col: i64) {
   color(col);
@@ -4596,6 +4637,9 @@ fn draw_design() {
   else if (g_panel == 9) { draw_picker(); }
   else if (g_panel == 7) { draw_confirm(); }
 }
+// --- end import: design_draw.ember ---
+// jingles, the daily letter with its goals, and whittling
+// --- begin import: letter_whittle.ember ---
 // ---- jingles: a step sequencer (one note per 6 ticks) ----
 fn jingle(p: i64) {
   if (sq_p < 0) { sq_p = p; sq_t = 0; music_duck(jing_ms(p)); return; }
@@ -4949,6 +4993,9 @@ fn draw_whittle() {
   color(FROST); cursor(48, 68); text("WICK NEEDS "); need_word(wh_c);
 }
 
+// --- end import: letter_whittle.ember ---
+// the work shift, the garden, eating, goals, events and work ranks
+// --- begin import: work_garden.ember ---
 // ---- the work shift (GO TO WORK at the door, 08:00-13:00): six game hours away ----
 fn work_ok() -> bool {
   if (g_min < 480 || g_min >= 780) { toast(40, FLAME, 0); snd_buzz(); return false; }
@@ -5177,6 +5224,9 @@ fn rank_shift() {
   jingle(5);
 }
 
+// --- end import: work_garden.ember ---
+// the dream: four small games picked by DR_ORDER
+// --- begin import: dream.ember ---
 // ---- the dream (g_panel 10): four games, picked by DR_ORDER ----
 // Phases: 1 eyes close on the room, 2 the dream opens (title card), 3 play, 4 result, 5 eyes close, 6 eyes open.
 // dr_last (the night of the last dream) is set when play starts or B declines; it is saved with the reward.
@@ -5595,6 +5645,9 @@ fn cs_draw() {
 }
 
 
+// --- end import: dream.ember ---
+// the neighbours GLIM, TAPER and STUB (family waves F1, F2)
+// --- begin import: neighbours.ember ---
 // ---- the neighbours (family waves F1, F2) ----
 // Nothing here runs, and no rnd() is drawn, until the player invites a neighbour at the door (vis_on is 0 until then).
 fn door_cell() -> i64 { return cell(g_n - 2, 0); }
@@ -5843,6 +5896,9 @@ fn draw_visitor() {
   if (fm_heart_until > g_tick) { emote_bubble(px + 3, top - 11, 9, false); }
 }
 
+// --- end import: neighbours.ember ---
+// the HELP panel, a new home, the tunes and the entry points (boot and tick)
+// --- begin import: help_start.ember ---
 // ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----
 fn help_need(n: i64, y: i64) {
   spr(S_I_FUEL + n, 12, y, 0);
@@ -6046,3 +6102,4 @@ fn tick() {
   run_tick();
   if (g_svp != 0) { let f: bool = g_svp == 2; g_svp = 0; flush_save(f); }
 }
+// --- end import: help_start.ember ---

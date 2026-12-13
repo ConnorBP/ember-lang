@@ -54,7 +54,8 @@ section('identity: the shipped carts come out byte for byte', () => {
     assert(r.ok && r.rows.length === 0, n + ': rows ' + JSON.stringify(r.rows));
     assert(Buffer.from(r.text, 'utf8').equals(buf), n + ': text differs');
     eq(r.bytes, buf.length, n + ' bytes');
-    assert(!/--- (begin|end) import|import skipped/.test(r.text), n + ': markers');
+    const hasDir = fs.existsSync(path.join(dir, n.replace(/\.ember$/, '')));   // a cart kept as a directory ships as its bundle: marker comments, no import lines
+    assert(/--- (begin|end) import|import skipped/.test(r.text) === hasDir, n + ': marker lines iff the cart is a directory (' + hasDir + ')');
     eq(r.included, ['main.ember'], n + ' included');
   }
   return names.join(' ');

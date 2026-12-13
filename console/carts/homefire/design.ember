@@ -1,0 +1,583 @@
+// ---- design mode: the cursor, picking up, placing, turning, selling, the catalogue, styles, extensions ----
+// A placed item that is picked up stays in ob_* (or wall_*) at its old spot while it is held; rebuild() skips it
+// (d_hi / d_hj), so putting it back changes nothing. A new purchase lives only in g_hold_k until it is placed.
+fn holding_floor() -> bool { return g_hold_k >= 0 && g_hold_k < 100; }
+fn holding_wall() -> bool { return g_hold_k >= 100; }
+
+// The tutorial jumps past a step when its action (or any later step's) happens (spec 4.G.3).
+fn tut_done(s: i64) {
+  if (g_tut > s) { return; }
+  g_tut = s + 1;
+  toast_drop(-1);
+  g_tut_t = 2;
+  if (g_panel == 0 || g_panel == 4) { tut_prompt(); }
+}
+
+// The AMBER prompt of the current tutorial step (a step that needs DESIGN reminds you of SELECT in LIVE).
+fn tut_prompt() {
+  let s: i64 = g_tut;
+  if (s == 0) { toast(13, AMBER, 0); }
+  else if (s == 1) { toast(39, AMBER, 0); }
+  else if (s == 2) { toast(16, AMBER, 0); }
+  else if (s == 3) { toast(g_mode == 2 ? 36 : 16, AMBER, 0); }
+  else if (s == 4) { toast(g_mode == 2 ? 37 : 16, AMBER, 0); }
+  else if (s == 5) { toast(38, AMBER, 0); }
+}
+
+fn add_xp(n: i64) {
+  if (n <= 0) { return; }
+  g_xp = min_i64(g_xp + n, 999999);
+  let l: i64 = level_of(g_xp);
+  if (l > g_level) {
+    let mut news: i64 = 0;
+    for (let mut lv: i64 = g_level + 1; lv <= l; lv += 1) { if (lv == 3 || lv == 5 || lv == 7 || lv == 8) { news = lv; } }
+    g_level = l;
+    toast(18, FROST, l);
+    level_news(news);
+    jingle(5);
+    save_game();
+  }
+}
+
+fn kind_price(k: i64) -> i64 { return k >= 100 ? WK_PRICE[clamp_i64(k - 100, 0, 3)] : (k >= 0 && k < 32 ? K_PRICE[k] : 0); }
+fn kind_level(k: i64) -> i64 { return k >= 100 ? WK_LEVEL[clamp_i64(k - 100, 0, 3)] : (k >= 0 && k < 32 ? K_LEVEL[k] : 0); }
+fn kind_cozy(k: i64) -> i64 { return k >= 100 ? WK_COZY[clamp_i64(k - 100, 0, 3)] : (k >= 0 && k < 32 ? K_COZY[k] : 0); }
+fn sell_value(k: i64) -> i64 { return (k >= 0 && k <= 2) ? 0 : kind_price(k) * SELL_PCT / 100; }
+
+fn kind_placed(k: i64) -> bool {
+  if (k >= 100) {
+    for (let mut i: i64 = 0; i < wall_n; i += 1) { if (wall_k[i] == k - 100 && i != d_hj) { return true; } }
+    return false;
+  }
+  for (let mut i: i64 = 0; i < ob_n; i += 1) { if (ob_k[i] == k && i != d_hi) { return true; } }
+  return false;
+}
+
+// ---- layout edits ----
+fn remove_floor(i: i64) {
+  for (let mut j: i64 = i; j < ob_n - 1; j += 1) { ob_k[j] = ob_k[j + 1]; ob_x[j] = ob_x[j + 1]; ob_y[j] = ob_y[j + 1]; ob_r[j] = ob_r[j + 1]; }
+  ob_k[ob_n - 1] = 0; ob_x[ob_n - 1] = 0; ob_y[ob_n - 1] = 0; ob_r[ob_n - 1] = 0;
+  ob_n -= 1;
+  lamp_off = (lamp_off & ((1 << i) - 1)) | ((lamp_off >> (i + 1)) << i);
+}
+
+fn remove_wall(i: i64) {
+  for (let mut j: i64 = i; j < wall_n - 1; j += 1) { wall_k[j] = wall_k[j + 1]; wall_s[j] = wall_s[j + 1]; }
+  wall_k[wall_n - 1] = 0; wall_s[wall_n - 1] = 0;
+  wall_n -= 1;
+}
+
+// The tile nearest (tx, ty) that the entry can reach.
+fn nearest_reachable(tx: i64, ty: i64) -> i64 {
+  bfs(g_n - 2, 0);
+  let mut best: i64 = cell(g_n - 2, 0);
+  let mut bd: i64 = 9999;
+  for (let mut y: i64 = 0; y < g_n; y += 1) {
+    for (let mut x: i64 = 0; x < g_n; x += 1) {
+      let dd: i64 = abs_i64(x - tx) + abs_i64(y - ty);
+      if ((dist[cell(x, y)] as i64) < 255 && dd < bd) { bd = dd; best = cell(x, y); }
+    }
+  }
+  return best;
+}
+
+// If a placed item covers Wick he hops to the nearest tile the entry can reach.
+fn hop_wick() {
+  if ((occ[cell(w_tx, w_ty)] as i64) == 0) { return; }
+  let best: i64 = nearest_reachable(w_tx, w_ty);
+  w_tx = best % GW - 1; w_ty = best / GW - 1; w_nx = w_tx; w_ny = w_ty;
+}
+
+// The same for the visitor during a visit; a verb whose tile is now covered is dropped.
+fn hop_visitor() {
+  if (walk[vis_job_cell] == 0) { fm_job = 0; vis_job_ticks = 0; }
+  if (walk[vis_goal] == 0) { vis_goal = vis_step > 0 ? vis_next : vis_cell; }
+  if (walk[vis_cell] != 0 && (vis_step == 0 || walk[vis_next] != 0)) { return; }
+  vis_cell = nearest_reachable(vis_x(), vis_y());
+  vis_next = vis_cell; vis_goal = vis_on == 2 ? door_cell() : vis_cell; vis_step = 0;
+}
+
+// Is any tile still ahead on Wick's path covered now?
+fn path_blocked() -> bool {
+  for (let mut i: i64 = path_i; i < path_n; i += 1) {
+    if (walk[cell(path_x[i] as i64, path_y[i] as i64)] == 0) { return true; }
+  }
+  return false;
+}
+
+// Wick re-plans only from the layout-edit sites, and only when the edit touched him: his object moved, was sold
+// or was replaced, something now covers his tile, or something now blocks the rest of his walk. ed = the edited
+// floor item (-1 for none), sold = 1 when it was removed (later indices shifted down).
+fn replan_wick(ed: i64, sold: i64) {
+  if (w_state == 4) { return; }
+  let mut hit: bool = false;
+  if (ed >= 0 && w_obj >= 0) {
+    if (ed == w_obj) { hit = true; } else if (sold != 0 && w_obj > ed) { w_obj -= 1; }
+  }
+  if (ed >= 0 && q_v != 0 && q_o >= 0) { q_v = 0; }
+  if ((occ[cell(w_tx, w_ty)] as i64) != 0) { hit = true; }
+  if (w_p > 0 && (occ[cell(w_nx, w_ny)] as i64) != 0) { hit = true; }
+  if (path_i < path_n && path_blocked()) { hit = true; }
+  if (hit && g_coal == 0) {
+    if (w_p > 0) { w_tx = w_nx; w_ty = w_ny; w_p = 0; }
+    q_v = 0;
+    end_action();
+  }
+  hop_wick();
+  if (vis_on != 0) { hop_visitor(); }
+}
+
+fn commit_layout(ed: i64, sold: i64) {
+  rebuild();
+  g_lsum = layout_sum();
+  replan_wick(ed, sold);
+  d_dirty = 1;
+}
+
+// ---- entering and leaving ----
+fn enter_design() {
+  if (w_p > 0) { w_tx = w_nx; w_ty = w_ny; w_p = 0; }
+  g_mode = 2;
+  g_panel = 0;
+  d_wall = -1; d_hi = -1; d_hj = -1; g_hold_k = -1; d_dirty = 1;
+  d_pts0 = g_cozy_pts;
+  g_lkey = -1;
+  tut_done(2);
+  snd_open();
+}
+
+fn exit_design() {
+  g_mode = 1;
+  g_panel = 0;
+  d_wall = -1;
+  g_lkey = -1;
+  drop_refusal();
+  if (g_cozy_pts > d_pts0 && g_coal == 0 && w_state != 4) { w_emote = 1; w_emt = 60; snd_pop(); }
+  save_game();
+}
+
+// ---- placement rules (spec 4.G.4); d_ok is 0 or the toast id of the reason ----
+fn hold_dims() {
+  d_w = 1; d_d = 1;
+  if (holding_floor()) {
+    d_w = clamp_i64(K_W[g_hold_k], 1, 8); d_d = clamp_i64(K_D[g_hold_k], 1, 8);
+    if (d_hr != 0) { let t: i64 = d_w; d_w = d_d; d_d = t; }
+  }
+}
+
+// Bit i: item i has a free tile beside it that the entry can reach; bit 24: Wick's tile is reachable.
+fn reach_mask() -> i64 {
+  bfs(g_n - 2, 0);
+  let mut m: i64 = 0;
+  for (let mut i: i64 = 0; i < ob_n; i += 1) {
+    if (item_ok(i) && use_tile(i) >= 0) { m |= 1 << i; }
+  }
+  if ((dist[cell(w_tx, w_ty)] as i64) < 255) { m |= 1 << 24; }
+  return m;
+}
+
+// With the footprint blocked, the entry still reaches Wick's tile (he hops if it is covered) and everything it
+// reached before, and the new item has a free neighbour. Pockets nothing needs may be sealed off.
+fn reach_ok(ax: i64, ay: i64) -> bool {
+  let key: i64 = g_layout * 128 + cell(w_tx, w_ty);
+  if (key != rc_key) { rc_base = reach_mask(); rc_key = key; }
+  for (let mut yy: i64 = ay; yy < ay + d_d; yy += 1) { for (let mut xx: i64 = ax; xx < ax + d_w; xx += 1) { walk[cell(xx, yy)] = 0; } }
+  let now: i64 = reach_mask();
+  let mut nb: bool = false;
+  for (let mut yy: i64 = ay - 1; yy <= ay + d_d; yy += 1) {
+    for (let mut xx: i64 = ax - 1; xx <= ax + d_w; xx += 1) {
+      let edge: bool = (xx == ax - 1 || xx == ax + d_w) != (yy == ay - 1 || yy == ay + d_d);
+      if (edge && xx >= 0 && yy >= 0 && xx < g_n && yy < g_n && (dist[cell(xx, yy)] as i64) < 255) { nb = true; }
+    }
+  }
+  for (let mut yy: i64 = ay; yy < ay + d_d; yy += 1) { for (let mut xx: i64 = ax; xx < ax + d_w; xx += 1) { walk[cell(xx, yy)] = 1; } }
+  let mut lost: i64 = rc_base & ~now;
+  if (w_tx >= ax && w_tx < ax + d_w && w_ty >= ay && w_ty < ay + d_d) { lost &= ~(1 << 24); }
+  return nb && lost == 0;
+}
+
+fn floor_reason(k: i64, ax: i64, ay: i64, deep: bool) -> i64 {
+  let flat: bool = K_FLAT[k] != 0;
+  if (ax < 0 || ay < 0 || ax + d_w > g_n || ay + d_d > g_n) { return 23; }
+  for (let mut yy: i64 = ay; yy < ay + d_d; yy += 1) {
+    for (let mut xx: i64 = ax; xx < ax + d_w; xx += 1) {
+      let c: i64 = cell(xx, yy);
+      if ((flat ? occf[c] : occ[c]) != 0) { return 23; }
+    }
+  }
+  if (ay == 0 && g_n - 2 >= ax && g_n - 2 < ax + d_w) { return 24; }
+  if (k == 19 && (d_hr != 0 ? ax != 0 : ay != 0)) { return 26; }
+  if (k == 9 && kind_placed(9)) { return 27; }
+  if (!flat) {
+    // the reachability check is the expensive part: it runs on the tick after the change (the ghost shows
+    // refused until then), or at once when A is pressed
+    if (!deep) { d_pend = 1; return 25; }
+    if (!reach_ok(ax, ay)) { return 25; }
+  }
+  return 0;
+}
+
+fn wall_at(s: i64) -> i64 {
+  for (let mut i: i64 = 0; i < wall_n; i += 1) { if (wall_s[i] == s && i != d_hj) { return i; } }
+  return -1;
+}
+
+fn wall_reason(s: i64) -> i64 {
+  if (s == 16 + g_n - 2) { return 24; }
+  if (wall_at(s) >= 0) { return 23; }
+  return 0;
+}
+
+fn check_hold(deep: bool) {
+  d_dirty = 0;
+  d_pend = 0;
+  d_ok = 0;
+  if (g_hold_k < 0) { return; }
+  if (holding_wall()) { d_ok = wall_reason(d_wall); return; }
+  hold_dims();
+  d_ok = floor_reason(g_hold_k, g_cx - d_gx, g_cy - d_gy, deep);
+}
+
+// ---- the cursor ----
+fn wall_move(d: i64) {
+  let s: i64 = d_wall;
+  if (s >= 16) {
+    let x: i64 = s - 16;
+    if (d == RIGHT) { d_wall = 16 + min_i64(x + 1, g_n - 1); }
+    else if (d == LEFT) { d_wall = x == 0 ? 0 : 15 + x; }
+    else if (d == DOWN && !holding_wall()) { d_wall = -1; g_cx = x; g_cy = 0; }
+  } else {
+    if (d == DOWN) { d_wall = min_i64(s + 1, g_n - 1); }
+    else if (d == UP) { d_wall = s == 0 ? 16 : s - 1; }
+    else if (d == RIGHT && !holding_wall()) { d_wall = -1; g_cx = 0; g_cy = s; }
+  }
+}
+
+fn design_move(d: i64) {
+  let ox: i64 = g_cx;
+  let oy: i64 = g_cy;
+  let ow: i64 = d_wall;
+  if (d_wall >= 0) { wall_move(d); }
+  else if (!holding_floor() && d == UP && g_cy == 0) { d_wall = 16 + g_cx; }
+  else if (!holding_floor() && d == LEFT && g_cx == 0) { d_wall = g_cy; }
+  else if (d == RIGHT) { g_cx = min_i64(g_cx + 1, g_n - 1); }
+  else if (d == LEFT) { g_cx = max_i64(g_cx - 1, 0); }
+  else if (d == DOWN) { g_cy = min_i64(g_cy + 1, g_n - 1); }
+  else if (d == UP) { g_cy = max_i64(g_cy - 1, 0); }
+  if (ox != g_cx || oy != g_cy || ow != d_wall) { snd_cursor(); d_dirty = 1; drop_refusal(); }
+}
+
+// ---- pick up, put back, place, turn ----
+fn pick_up() {
+  if (d_wall >= 0) {
+    let wi: i64 = wall_at(d_wall);
+    if (wi < 0) { return; }
+    d_hj = wi; d_hi = -1; g_hold_k = 100 + wall_k[wi];
+  } else {
+    let mut o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
+    if (o < 0) { o = (occf[cell(g_cx, g_cy)] as i64) - 1; }
+    if (o < 0) { return; }
+    d_hi = o; d_hj = -1; g_hold_k = ob_k[o]; d_hr = ob_r[o];
+    d_gx = g_cx - ob_x[o]; d_gy = g_cy - ob_y[o];
+    if (o == w_obj && w_seat != 0) { end_action(); }
+  }
+  d_org = 1;
+  d_price = 0;
+  rebuild();
+  d_dirty = 1;
+  snd_pop();
+}
+
+fn put_back() {
+  if (d_org == 0) { g_beads = min_i64(999999, g_beads + d_price); }
+  g_hold_k = -1; d_hi = -1; d_hj = -1; d_dirty = 1;
+  if (d_org != 0) { rebuild(); }
+  snd_cursor();
+}
+
+// What a placed new purchase pays and says: its XP, the cozy points it added (or that it adds nothing), the goal.
+fn placed_news(k: i64, pb: i64) {
+  let gain: i64 = g_cozy_pts - pb;
+  if (gain > 0) { toast(21, FROST, gain); }
+  else if (kind_cozy(k) > 0) { toast(22, FOG, 0); }
+  add_xp(d_price / 5);
+  goal_event(2);
+  tut_done(4);
+}
+
+fn place_floor() {
+  let k: i64 = g_hold_k;
+  let fresh: bool = d_hi < 0;
+  let pb: i64 = g_cozy_pts;
+  let mut i: i64 = d_hi;
+  if (fresh) { i = ob_n; ob_n += 1; ob_k[i] = k; lamp_off = lamp_off & ~(1 << i); }
+  ob_x[i] = g_cx - d_gx; ob_y[i] = g_cy - d_gy; ob_r[i] = d_hr;
+  d_hi = -1; g_hold_k = -1;
+  ts_n = 0;
+  commit_layout(fresh ? -1 : i, 0);
+  if (fresh) { placed_news(k, pb); }
+  save_game();
+  snd_place();
+}
+
+fn place_wall() {
+  let k: i64 = g_hold_k;
+  let fresh: bool = d_hj < 0;
+  let pb: i64 = g_cozy_pts;
+  let mut i: i64 = d_hj;
+  if (fresh) { i = wall_n; wall_n += 1; wall_k[i] = k - 100; }
+  wall_s[i] = d_wall;
+  d_hj = -1; g_hold_k = -1;
+  ts_n = 0;
+  commit_layout(-1, 0);
+  if (fresh) { placed_news(k, pb); }
+  save_game();
+  snd_place();
+}
+
+fn try_place() {
+  if (d_dirty != 0 || d_pend != 0) { check_hold(true); }
+  if (d_ok != 0) { refuse(d_ok, 0); return; }
+  if (holding_wall()) { place_wall(); } else { place_floor(); }
+}
+
+fn turn_hold() {
+  if (!holding_floor()) { return; }
+  let ngx: i64 = d_gy;
+  let ngy: i64 = d_gx;
+  d_hr = 1 - d_hr;
+  drop_refusal();
+  hold_dims();
+  d_gx = min_i64(ngx, d_w - 1);
+  d_gy = min_i64(ngy, d_d - 1);
+  snd_cursor();
+  d_dirty = 1;
+}
+
+// ---- selling and the confirm panel (g_panel 7): c_kind 0 start over, 1 sell, 2 floor style, 3 wall style, 4 extend ----
+fn ask_confirm(kind: i64, back: i64, val: i64) {
+  c_kind = kind; c_back = back; c_val = val;
+  menu_sel = 1;
+  g_panel = 7;
+  snd_open();
+}
+
+fn do_sell() {
+  let v: i64 = c_val;
+  let mut ei: i64 = -1;
+  if (holding_wall()) { let i: i64 = d_hj; d_hj = -1; remove_wall(i); }
+  else { let i: i64 = d_hi; d_hi = -1; remove_floor(i); ei = i; }
+  g_hold_k = -1;
+  g_beads = min_i64(999999, g_beads + v);
+  ts_n = 0;
+  commit_layout(ei, 1);
+  if (v > 0) { toast(17, FROST, v); } else { toast(32, FROST, 0); }
+  save_game();
+  snd_sell();
+}
+
+fn buy_style() {
+  g_beads -= c_val;
+  sty_old = sty_sel;
+  rebuild();
+  g_lsum = layout_sum();
+  add_xp(c_val / 5);
+  toast(34, FROST, 0);
+  save_game();
+  snd_ok();
+}
+
+fn do_extend() {
+  g_beads -= c_val;
+  g_house += 1;
+  add_xp(c_val / 5 + 50);
+  rebuild();
+  g_lsum = layout_sum();
+  toast(35, FROST, HOUSE_N[g_house]);
+  save_game();
+  snd_ok();
+}
+
+fn confirm_yes() {
+  g_panel = 0;
+  if (c_kind == 0) { start_game(); }
+  else if (c_kind == 1) { do_sell(); }
+  else if (c_kind <= 3) { buy_style(); }
+  else { do_extend(); }
+}
+
+fn confirm_input() {
+  let d: i64 = read_dir();
+  if (d == UP || d == DOWN) { menu_sel = 1 - menu_sel; snd_cursor(); }
+  if (btnp(BTN_B)) { g_panel = c_back; snd_cursor(); return; }
+  if (btnp(BTN_A)) {
+    if (menu_sel == 0) { confirm_yes(); } else { g_panel = c_back; snd_cursor(); }
+  }
+}
+
+// ---- the catalogue (g_panel 2) ----
+fn card_kind(tab: i64, i: i64) -> i64 {
+  let k: i64 = TAB_CARDS[tab * 6 + i];
+  return (k >= 32 && k < 100) || k > 103 ? -1 : k;
+}
+
+fn tab_count(tab: i64) -> i64 {
+  let mut n: i64 = 0;
+  for (let mut i: i64 = 0; i < 6; i += 1) { if (card_kind(tab, i) >= 0) { n += 1; } }
+  return n;
+}
+
+fn catalog_open() {
+  g_panel = 2;
+  ts_n = 0;
+  tut_done(3);
+  snd_open();
+}
+
+fn change_tab(dir: i64) {
+  let row: i64 = cat_sel / 3;
+  cat_tab = (cat_tab + 6 + dir) % 6;
+  let n: i64 = tab_count(cat_tab);
+  let mut s: i64 = row * 3 + (dir < 0 ? 2 : 0);
+  while (s >= n && s > 0) { s -= 1; }
+  cat_sel = s;
+}
+
+fn cat_move(d: i64) {
+  drop_refusal();
+  let n: i64 = tab_count(cat_tab);
+  if (d == LEFT) { if (cat_sel % 3 == 0) { change_tab(-1); } else { cat_sel -= 1; } }
+  else if (d == RIGHT) { if (cat_sel % 3 == 2 || cat_sel + 1 >= n) { change_tab(1); } else { cat_sel += 1; } }
+  else if (d == DOWN) { if (cat_sel + 3 < n) { cat_sel += 3; } }
+  else if (d == UP) { if (cat_sel >= 3) { cat_sel -= 3; } }
+  snd_cursor();
+}
+
+// The wall segment nearest the floor cursor: the right wall's segment x is g_cy tiles away, the left wall's y is g_cx.
+fn nearest_wall_seg() -> i64 {
+  if (g_cy <= g_cx) { return 16 + g_cx; }
+  return g_cy;
+}
+
+fn refuse(id: i64, v: i64) { ts_n = 0; toast(id, FLAME, v); ts_ref = 1; snd_buzz(); }
+
+fn floor_cap() -> i64 { return min_i64(HOUSE_CAP[g_house], 24); }
+fn wall_cap() -> i64 { return min_i64(WALL_CAP[g_house], 12); }
+
+fn buy_card() {
+  let k: i64 = card_kind(cat_tab, cat_sel);
+  if (k < 0) { return; }
+  let price: i64 = buy_price(k);
+  if (g_level < kind_level(k)) { refuse(30, kind_level(k)); return; }
+  if (g_beads < price) { refuse(11, 0); return; }
+  if (k >= 100) { if (wall_n >= wall_cap()) { refuse(29, 0); return; } }
+  else {
+    if (ob_n >= floor_cap()) { refuse(28, 0); return; }
+    if (k == 9 && kind_placed(9)) { refuse(27, 0); return; }
+  }
+  g_beads -= price;
+  d_price = price; d_org = 0; d_hi = -1; d_hj = -1; d_hr = 0; d_gx = 0; d_gy = 0;
+  g_hold_k = k;
+  if (k >= 100) { d_wall = nearest_wall_seg(); } else { d_wall = -1; }
+  g_panel = 0;
+  d_dirty = 1;
+  if (g_tut == 4) { toast(37, AMBER, 0); }
+  snd_ok();
+}
+
+fn catalog_input() {
+  let d: i64 = read_dir();
+  if (d >= 0) { cat_move(d); }
+  if (btnp(BTN_B)) { g_panel = 0; snd_cursor(); return; }
+  if (btnp(BTN_A)) { buy_card(); }
+}
+
+// ---- the HOUSE menu (g_panel 3): CATALOG / FLOOR STYLE / WALL STYLE / EXTEND / DONE ----
+fn picker_open(wall: i64) {
+  ts_n = 0;
+  sty_wall = wall;
+  sty_old = wall != 0 ? g_wstyle : g_fstyle;
+  sty_sel = sty_old;
+  g_panel = 9;
+  snd_open();
+}
+
+fn style_apply(s: i64) {
+  if (sty_wall != 0) { g_wstyle = s; } else { g_fstyle = s; }
+  g_lsum = layout_sum();
+}
+
+fn extend_try() {
+  if (g_house >= 3) { refuse(33, 0); return; }
+  let h: i64 = g_house + 1;
+  if (g_level < HOUSE_LEVEL[h]) { refuse(30, HOUSE_LEVEL[h]); return; }
+  if (g_beads < HOUSE_PRICE[h]) { refuse(11, 0); return; }
+  let c: i64 = cell(g_n - 1, 0);
+  if (occ[c] != 0 || occf[c] != 0 || wall_at(16 + g_n - 1) >= 0) { refuse(31, 0); return; }
+  ask_confirm(4, 3, HOUSE_PRICE[h]);
+}
+
+fn house_input() {
+  let d: i64 = read_dir();
+  if (d == UP) { hs_sel = (hs_sel + 4) % 5; snd_cursor(); }
+  else if (d == DOWN) { hs_sel = (hs_sel + 1) % 5; snd_cursor(); }
+  if (btnp(BTN_B) || btnp(START)) { g_panel = 0; snd_cursor(); return; }
+  if (btnp(BTN_A)) {
+    if (hs_sel == 0) { catalog_open(); }
+    else if (hs_sel == 1) { picker_open(0); }
+    else if (hs_sel == 2) { picker_open(1); }
+    else if (hs_sel == 3) { extend_try(); }
+    else { g_panel = 0; }
+  }
+}
+
+fn style_price(s: i64) -> i64 { return sty_wall != 0 ? WALLS_PRICE[s] : FLOOR_PRICE[s]; }
+fn style_level(s: i64) -> i64 { return sty_wall != 0 ? WALLS_LEVEL[s] : FLOOR_LEVEL[s]; }
+
+fn style_input() {
+  let d: i64 = read_dir();
+  if (d >= 0) { drop_refusal(); }
+  if (d == UP || d == LEFT) { sty_sel = (sty_sel + 3) % 4; style_apply(sty_sel); snd_cursor(); }
+  else if (d == DOWN || d == RIGHT) { sty_sel = (sty_sel + 1) % 4; style_apply(sty_sel); snd_cursor(); }
+  if (btnp(BTN_B)) { style_apply(sty_old); g_panel = 3; snd_cursor(); return; }
+  if (btnp(BTN_A)) {
+    let s: i64 = sty_sel;
+    let price: i64 = style_price(s);
+    if (s == sty_old) { g_panel = 3; return; }
+    if (g_level < style_level(s)) { refuse(30, style_level(s)); return; }
+    if (g_beads < price) { refuse(11, 0); return; }
+    if (price == 0) { c_val = 0; buy_style(); g_panel = 0; return; }
+    ask_confirm(2 + sty_wall, 9, price);
+  }
+}
+
+// ---- the DESIGN tick ----
+fn design_start() {
+  if (g_hold_k < 0) { g_panel = 3; hs_sel = 0; snd_open(); return; }
+  if (d_org == 0) { put_back(); return; }
+  ask_confirm(1, 0, sell_value(g_hold_k));
+}
+
+fn design_input() {
+  let d: i64 = read_dir();
+  if (d >= 0) { design_move(d); }
+  if (btnp(BTN_A)) { if (g_hold_k >= 0) { try_place(); } else { pick_up(); } return; }
+  if (btnp(BTN_B)) { if (g_hold_k >= 0) { put_back(); } else { catalog_open(); } return; }
+  if (btnp(START)) { design_start(); return; }
+  if (btnp(SELECT)) { if (g_hold_k >= 0) { turn_hold(); } else { exit_design(); } }
+}
+
+fn tick_design() {
+  emote_tick();
+  if (g_panel == 0) { design_input(); }
+  else if (g_panel == 2) { catalog_input(); }
+  else if (g_panel == 3) { house_input(); }
+  else if (g_panel == 9) { style_input(); }
+  else if (g_panel == 7) { confirm_input(); }
+  if (g_panel == 0 && g_mode == 2) {
+    if (d_dirty != 0) { check_hold(false); }
+    else if (d_pend != 0) { check_hold(true); }
+  }
+  toast_tick();
+}
+

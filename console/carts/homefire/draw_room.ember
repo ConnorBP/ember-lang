@@ -1,0 +1,547 @@
+// ---- palette states: lit (no remap), half (a step darker), dark (two steps) ----
+const HALF_MAP: i64[16] = [0, 1, 1, 2, 3, 4, 5, 6, 8, 9, 9, 10, 12, 13, 14, 4];
+const DARK_MAP: i64[16] = [0, 1, 0, 1, 2, 3, 4, 5, 0, 8, 8, 9, 9, 13, 14, 2];
+
+fn pal_half() {
+  pal(SLATE, DUSK); pal(STEEL, SLATE); pal(FOG, STEEL); pal(MIST, FOG); pal(DUSK, NIGHT); pal(FROST, MIST);
+  pal(FLAME, EMBER); pal(BLAZE, FLAME); pal(TIDE, STEEL);
+}
+
+fn pal_dark() {
+  pal(SLATE, NIGHT); pal(STEEL, DUSK); pal(FOG, SLATE); pal(MIST, STEEL); pal(DUSK, VOID); pal(FROST, FOG);
+  pal(TIDE, DUSK); pal(CINDER, VOID); pal(EMBER, CINDER); pal(FLAME, CINDER); pal(BLAZE, EMBER); pal(AMBER, EMBER);
+}
+
+fn pal_state(st: i64) {
+  palreset();
+  if (st == 1) { pal_half(); } else if (st == 2) { pal_dark(); }
+}
+
+fn shade(c: i64, st: i64) -> i64 {
+  if (st == 1) { return HALF_MAP[c]; }
+  if (st == 2) { return DARK_MAP[c]; }
+  return c;
+}
+
+fn set_state(st: i64) {
+  if (st == g_pal) { return; }
+  pal_state(st);
+  g_pal = st;
+}
+
+fn lit_reset() {
+  if (g_pal != 0) { palreset(); g_pal = 0; }
+}
+
+fn light_state(level: i64, dn: i64) -> i64 {
+  if (dn == 0) { return 0; }
+  if (dn == 1) { return level >= 1 ? 0 : 1; }
+  if (level >= 2) { return 0; }
+  return level >= 1 ? 1 : 2;
+}
+
+// Floor group g = state * 2 + alt (alt = the darker tiles of SLATE CHECK).
+fn floor_pal(g: i64) {
+  let st: i64 = g / 2;
+  pal_state(st);
+  if (g_fstyle == 2 && (g & 1) == 1) { pal(SLATE, shade(DUSK, st)); pal(STEEL, shade(SLATE, st)); pal(DUSK, shade(NIGHT, st)); }
+  if (g_fstyle == 3) { pal(DUSK, shade(CINDER, st)); }
+}
+
+// The wall style remap composed with the light state.
+fn wall_pal(st: i64) {
+  pal_state(st);
+  if (g_wstyle == 1) { pal(FOG, shade(CINDER, st)); pal(MIST, shade(EMBER, st)); }
+  else if (g_wstyle == 2) { pal(STEEL, shade(MIST, st)); pal(SLATE, shade(FOG, st)); }
+  else if (g_wstyle == 3) { pal(MIST, shade(AMBER, st)); pal(FOG, shade(BLAZE, st)); pal(DUSK, shade(EMBER, st)); }
+}
+
+// Recomputed only when the layout, the phase, the style or Wick's tile changes: the light state of every tile
+// and the floor tiles grouped by palette (so a night frame costs about a day frame).
+fn refresh_light() {
+  let dn: i64 = g_mode == 2 ? 0 : g_night;
+  let key: i64 = (((g_layout * 4 + dn) * 128 + cell(w_tx, w_ty)) * 4 + g_fstyle) * 2 + (w_state == 4 ? 1 : 0);
+  if (key == g_lkey) { return; }
+  g_lkey = key;
+  for (let mut g: i64 = 0; g < 6; g += 1) { fl_n[g] = 0; }
+  for (let mut y: i64 = 0; y < g_n; y += 1) {
+    for (let mut x: i64 = 0; x < g_n; x += 1) {
+      let c: i64 = cell(x, y);
+      let wl: i64 = w_state == 4 ? 0 : WICK_LIGHT * 2 - abs_i64(x - w_tx) - abs_i64(y - w_ty);
+      let st: i64 = light_state(max_i64(lmap[c] as i64, wl), dn);
+      tlev[c] = st as u8;
+      let g: i64 = st * 2 + ((g_fstyle == 2) ? ((x + y) & 1) : 0);
+      fl_n[g] = (fl_n[g] as i64 + 1) as u8;
+    }
+  }
+  let mut p: i64 = 0;
+  for (let mut g: i64 = 0; g < 6; g += 1) { fl_s[g] = p as u8; p += fl_n[g] as i64; }
+  for (let mut y: i64 = 0; y < g_n; y += 1) {
+    for (let mut x: i64 = 0; x < g_n; x += 1) {
+      let g: i64 = tl(cell(x, y)) * 2 + ((g_fstyle == 2) ? ((x + y) & 1) : 0);
+      let k: i64 = fl_s[g] as i64;
+      fl_x[k] = (tsx(x, y) - 8) as u8;
+      fl_y[k] = tsy(x, y) as u8;
+      fl_s[g] = (k + 1) as u8;
+    }
+  }
+}
+
+fn tl(c: i64) -> i64 { return tlev[c] as i64; }
+
+fn draw_floor() {
+  let id: i64 = g_fstyle == 1 ? S_FLOOR_PLANK : S_FLOOR_STONE;
+  for (let mut g: i64 = 0; g < 6; g += 1) {
+    let cnt: i64 = fl_n[g] as i64;
+    if (cnt > 0) {
+      floor_pal(g);
+      let end: i64 = fl_s[g] as i64;
+      let mut k: i64 = end - cnt;
+      while (k < end) { spr(id, fl_x[k] as i64, fl_y[k] as i64, 0); k += 1; }
+    }
+  }
+  palreset();
+  g_pal = 0;
+}
+
+fn draw_slab(dn: i64) {
+  if (dn > 0) { set_state(dn); }
+  let lx: i64 = g_ox - g_n * 8;
+  let ly: i64 = g_oy + g_n * 4;
+  let bx: i64 = g_ox;
+  let by: i64 = g_oy + g_n * 8;
+  let rx: i64 = g_ox + g_n * 8;
+  for (let mut i: i64 = 0; i < 4; i += 1) {
+    color(i == 0 ? MIST : STEEL);
+    line(lx, ly + i, bx - 1, by + i - 1);
+    color(i == 0 ? FOG : SLATE);
+    line(bx, by + i - 1, rx - 1, ly + i);
+  }
+  lit_reset();
+}
+
+fn wall_item(k: i64, x: i64, y: i64, fl: i64, st: i64, dn: i64) {
+  set_state(st);
+  if (k == 1 && dn == 2) { pal(TIDE, NIGHT); g_pal = -1; }
+  spr(S_WIN + k - 1, x, y, fl);
+}
+
+fn draw_walls(dn: i64) {
+  let mut cur: i64 = -1;
+  for (let mut i: i64 = 0; i < g_n; i += 1) {
+    let sl: i64 = tl(cell(0, i));
+    if (sl != cur) { wall_pal(sl); cur = sl; g_pal = -1; }
+    spr(S_WALL, tsx(0, i) - 8, tsy(0, i) - WH, 0);
+    let sr: i64 = tl(cell(i, 0));
+    if (sr != cur) { wall_pal(sr); cur = sr; g_pal = -1; }
+    spr(S_WALL, tsx(i, 0), tsy(i, 0) - WH, 1);
+  }
+  wall_pal(tl(cell(0, 0)));
+  color(MIST);
+  line(g_ox, g_oy - WH, g_ox, g_oy);
+  wall_pal(tl(cell(0, g_n - 1)));
+  color(FOG);
+  line(g_ox - g_n * 8, g_oy + g_n * 4 - WH, g_ox - g_n * 8, g_oy + g_n * 4);
+  wall_pal(tl(cell(g_n - 1, 0)));
+  line(g_ox + g_n * 8 - 1, g_oy + g_n * 4 - WH, g_ox + g_n * 8 - 1, g_oy + g_n * 4);
+  palreset();
+  g_pal = 0;
+  draw_wall_items(dn);
+}
+
+fn draw_wall_items(dn: i64) {
+  for (let mut i: i64 = 0; i < g_n; i += 1) {
+    let kl: i64 = sg_l[i] as i64;
+    if (kl > 0) { wall_item(kl, tsx(0, i) - 8, tsy(0, i) - WH, 0, tl(cell(0, i)), dn); }
+    let kr: i64 = sg_r[i] as i64;
+    if (kr > 0) { wall_item(kr, tsx(i, 0), tsy(i, 0) - WH, 1, tl(cell(i, 0)), dn); }
+  }
+  set_state(tl(cell(g_n - 2, 0)));
+  spr(S_DOOR, tsx(g_n - 2, 0), tsy(g_n - 2, 0) - WH, 1);
+  lit_reset();
+}
+
+fn draw_flats(dn: i64) {
+  for (let mut j: i64 = 0; j < n_flat; j += 1) {
+    let i: i64 = flats[j] as i64;
+    if (dn != 0) { set_state(tl(cell(c_x1[i] as i64, c_y1[i] as i64))); }
+    spr(c_spr[i] as i64, c_sx[i] as i64, c_sy[i] as i64, c_fl[i] as i64);
+  }
+  lit_reset();
+}
+
+const STAR_X: i64[16] = [14, 31, 52, 71, 119, 141, 150, 8, 152, 24, 137, 96, 5, 38, 156, 86];
+const STAR_Y: i64[16] = [14, 22, 12, 16, 13, 25, 15, 40, 35, 38, 33, 11, 30, 40, 38, 24];
+
+// The night sky: twinkling stars.
+fn draw_stars() {
+  for (let mut i: i64 = 0; i < 16; i += 1) {
+    let ph: i64 = ((g_tick >> 4) + i * 5) % 7;
+    pset(STAR_X[i], STAR_Y[i], ph == 0 ? FROST : (ph < 4 ? FOG : STEEL));
+  }
+}
+
+// Dusk and dawn: a warm glow low on the horizon behind the cottage; night is VOID with stars; day is NIGHT.
+fn draw_sky(dn: i64) {
+  if (dn == 2) { cls(VOID); return; }
+  cls(NIGHT);
+  if (dn == 1) {
+    // the glow is a dithered band behind the back walls; the ground below it stays cool
+    color(DUSK); rect(0, 40, 160, 10);
+    color(CINDER); rect(0, 52, 160, 10);
+    for (let mut i: i64 = 0; i < 40; i += 1) {
+      let o: i64 = i * 4;
+      color(DUSK); rect(o, 37, 2, 1); rect(o + 2, 38, 2, 1); rect(o, 39, 2, 1); rect(o + 2, 62, 2, 1);
+      color(CINDER); rect(o + 2, 50, 2, 1); rect(o, 51, 2, 1);
+    }
+  }
+}
+
+// ---- Wick ----
+fn wick_x() -> i64 {
+  if (w_seat != 0 && w_obj >= 0) { return (c_sx[w_obj] as i64) + (c_w[w_obj] as i64) / 2; }
+  let ax: i64 = tsx(w_tx, w_ty);
+  if (w_p == 0) { return ax; }
+  return ax + (tsx(w_nx, w_ny) - ax) * w_p / w_sp;
+}
+
+fn wick_y() -> i64 {
+  if (w_seat != 0 && w_obj >= 0) {
+    return (c_sy[w_obj] as i64) + (c_h[w_obj] as i64) - (c_w[w_obj] as i64) / 4 - K_SEATY[ob_k[w_obj]];
+  }
+  let ay: i64 = tsy(w_tx, w_ty) + 4;
+  if (w_p == 0) { return ay; }
+  return ay + (tsy(w_nx, w_ny) + 4 - ay) * w_p / w_sp;
+}
+
+// Creators: fill this in with pal(...) lines to recolour Wick, for example pal(BLAZE, TIDE); pal(AMBER, MIST).
+fn tint_wick() {
+}
+
+// 1 while he lies on a turned item: his head goes to its pillow end.
+fn bed_fl() -> i64 {
+  if (w_seat == 0 || w_obj < 0) { return 0; }
+  let k: i64 = ob_k[w_obj];
+  return ((BED_KINDS_MASK >> k) & 1) != 0 ? c_fl[w_obj] as i64 : 0;
+}
+
+fn wick_bob() -> i64 {
+  if (w_p > 0) { return (w_p / 5) % 2; }
+  if (g_mood == 0 && w_state == 0 && g_tick % 240 < 12) { return 2; }
+  return (g_tick / 30) % 2;
+}
+
+// The body: one of eight poses. (px, py) are his feet; returns nothing, draws the flame separately.
+// 0 front, 1 back, 2 sit, 3 sleep, 4 use, 5 coal.
+fn wick_pose() -> i64 {
+  if (g_coal != 0) { return 5; }
+  if (w_state == 3) { return 3; }
+  if (w_seat == 1 || (w_state == 0 && g_mood == 3)) { return 2; }
+  if (w_state == 5 || (w_state == 2 && ((g_tick / 14) % 2 == 0))) { return 4; }
+  return w_face >= 2 ? 1 : 0;
+}
+
+fn wick_body(px: i64, py: i64, bob: i64) {
+  let pose: i64 = wick_pose();
+  if (pose == 5) {
+    spr(S_WICK_COAL, px - 3, py - 4, 0);
+    pset(px - 1 + (g_tick / 9) % 3, py - 6 - (g_tick / 5) % 3, ((g_tick / 7) % 2 == 0) ? AMBER : BLAZE);
+    return;
+  }
+  if (pose == 3) { spr(S_WICK_SLEEP, px - 5, py - 6, bed_fl()); return; }
+  if (pose == 2) { spr(S_WICK_SIT, px - 3, py - 7 - bob, 0); return; }
+  if (pose == 4) { spr(S_WICK_USE, px - 4, py - 8, 0); return; }
+  let flip: i64 = (w_face == 1 || w_face == 3) ? 1 : 0;
+  let fr: i64 = (w_p > 0) ? (w_p / 5) % 2 : 0;
+  spr((pose == 1 ? S_WICK_B0 : S_WICK_F0) + fr, px - 3, py - 8 - bob, flip);
+}
+
+// The keepsakes he wears from hearth levels 3 (scarf), 5 (lantern in his hand) and 7 (leaf charm): small overlays
+// with a per-pose offset, never over his head. (px, py) are his feet.
+fn draw_keep(px: i64, py: i64, bob: i64) {
+  let pose: i64 = wick_pose();
+  if (g_level < 3 || pose == 5) { return; }
+  let flip: i64 = (w_face == 1 || w_face == 3) ? 1 : 0;
+  let y0: i64 = pose == 2 ? py - 3 - bob : (pose == 4 ? py - 5 : py - 5 - bob);
+  let m: i64 = pose == 3 ? bed_fl() * 2 : 0;
+  if (pose == 3) { color(BLAZE); rect(px - 1 + m, py - 5, 1, 3); color(FLAME); rect(px, py - 5, 1, 3); }
+  else { spr(S_KEEP_SCARF, px - 3, y0, pose == 2 ? 0 : flip); }
+  if (g_level >= 5) {
+    let lx: i64 = pose == 3 ? px + 6 - 7 * m : (flip != 0 && pose != 2 ? px - 6 : px + 4);
+    spr(S_KEEP_LANTERN, lx, pose == 3 ? py - 4 : (pose == 4 ? py - 6 : y0 - 2), 0);
+  }
+  if (g_level >= 7 && pose != 1) { spr(S_KEEP_CHARM, pose == 3 ? px - 2 + m : px - 1, pose == 3 ? py - 2 : (pose == 2 ? y0 + 2 : y0 + 3), 0); }
+}
+
+// The head flame is his mood: big and bright when happy, small and dark when glum.
+fn wick_flame(px: i64, py: i64, bob: i64) {
+  if (g_coal != 0) { return; }
+  let mut fx: i64 = px - 2;
+  let mut fy: i64 = py - 13 - bob;
+  if (w_state == 3) { fx = bed_fl() != 0 ? px : px - 4; fy = py - 11; }
+  else if (w_seat == 1 || (w_state == 0 && g_mood == 3)) { fy = py - 12 - bob; }
+  palreset();
+  tint_wick();
+  if (g_mood <= 1) {
+    if (g_mood == 1) { pal(SPARK, GLOW); }
+    spr(S_FLAME0 + (g_tick / 7) % 2, fx, fy, 0);
+    if (g_mood == 0) { pset(fx + 1 + (g_tick / 11) % 3, fy - 1 - (g_tick / 5) % 3, ((g_tick / 4) % 2 == 0) ? SPARK : GLOW); }
+  } else {
+    if (g_mood == 3) { pal(BLAZE, FLAME); pal(AMBER, BLAZE); pal(GLOW, AMBER); }
+    spr(S_FLAME_S0 + (g_tick / (g_mood == 2 ? 3 : 7)) % 2, fx + 1, fy + 1, 0);
+  }
+  palreset();
+}
+
+// The see-through shape: drawn with the BEHIND depth test (zmode 4, set by the caller), so only the part of him that
+// furniture hides turns FOG, with a 1 px VOID outline where it lies over that furniture; the parts in view keep their
+// colours (the user's pick V1, 2026-12-09).
+fn wick_silhouette(px: i64, py: i64, bob: i64) {
+  for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, VOID); }
+  wick_body(px - 1, py, bob); wick_body(px + 1, py, bob); wick_body(px, py - 1, bob); wick_body(px, py + 1, bob);
+  for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, FOG); }
+  wick_body(px, py, bob);
+  palreset();
+}
+
+fn draw_wick(sil: bool) {
+  let px: i64 = wick_x();
+  let py: i64 = wick_y();
+  let bob: i64 = wick_bob();
+  palreset();
+  g_pal = 0;
+  if (sil) {
+    wick_silhouette(px, py, bob);
+    zmode(0);
+  } else {
+    if (w_state != 3 && w_seat == 0) { color(DUSK); rect(px - 3, py - 1, 7, 2); }
+    let h0: i64 = zhidden();
+    tint_wick();
+    wick_body(px, py, bob);
+    w_zh = zhidden() - h0;
+    draw_keep(px, py, bob);
+    palreset();
+  }
+  wick_flame(px, py, bob);
+}
+
+// The x-ray, on the depth engine: every piece of furniture is stamped with a depth tent (zmode 1, no test, so it still
+// draws exactly in painter order), then Wick is drawn last with FRONT testing (zmode 3) at his own depth, so furniture
+// nearer than he is covers him wherever it really overlaps him. Depth is 8 * (x + y) of the ground point, bigger is
+// nearer: an item's tent peaks at its front corner and falls 1 per pixel to both sides; a seat item gets a flat depth
+// just behind him so he is never hidden by what he sits on. Six probe pixels sit on his body, three on the HEAD row
+// (row 8 above his feet, 7 when he sits, 6 when he sleeps, one pixel closer in) and three on the WAIST row (row 4
+// above his feet). A probe whose stored depth is nearer than he is has been covered. w_zh counts the body pixels the
+// depth test rejected, for the tests.
+fn xray_y() -> i64 { let p: i64 = wick_pose(); return wick_y() - (p == 3 ? 6 : (p == 2 ? 7 : 8)); }
+fn xray_dx() -> i64 { return wick_pose() == 3 ? 1 : 2; }
+
+fn emote_spr(e: i64) -> i64 {
+  switch (e) {
+    case 1: return S_I_COZY;
+    case 2: return S_I_JOY;
+    case 3: return S_I_ZZZ;
+    case 4: return S_I_FUEL;
+    case 5: return S_I_TIDY;
+    case 6: return S_I_BANG;
+    case 8: return S_I_REST;
+    case 9: return S_I_COZY;
+    default: return -1;
+  }
+  return -1;
+}
+
+// A FROST bubble beside the head flame (never centred above it), its tail pointing at the flame.
+fn draw_emote() {
+  if (w_emote == 0 || g_coal != 0 || w_state == 4) { return; }
+  let visitor_right: bool = vis_job_ticks > 0 && vis_cell == cell(w_tx, w_ty) && walk[vis_cell + 1] != 0;
+  if (visitor_right) { emote_bubble(wick_x() - 11, wick_y() - 19 - wick_bob(), w_emote, true); return; }
+  emote_bubble(wick_x() + 3 + (w_state == 3 ? bed_fl() * 4 : 0), wick_y() - 19 - wick_bob(), w_emote, false);
+}
+
+// Emote 9 is the dear-one heart, in FLAME.
+fn emote_bubble(ex: i64, ey: i64, e: i64, tail_right: bool) {
+  color(FROST);
+  rect(ex, ey + 1, 9, 8);
+  rect(ex + 1, ey, 7, 10);
+  let tx: i64 = tail_right ? ex + 9 : ex - 1;
+  let step: i64 = tail_right ? 1 : -1;
+  pset(tx, ey + 8, FROST);
+  pset(tx + step, ey + 10, FROST);
+  pset(tx, ey + 9, FROST);
+  let id: i64 = emote_spr(e);
+  if (e == 7) {
+    pset(ex + 2, ey + 6, VOID); pset(ex + 4, ey + 6, VOID); pset(ex + 6, ey + 6, VOID);
+  } else if (id >= 0) {
+    if (e != 6) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, e == 3 ? STEEL : (e == 9 ? FLAME : EMBER)); } }
+    spr(id, ex + 2, ey + 2, 0);
+    palreset();
+  }
+}
+
+// Small particles (spec 4.G.5): soot behind a sooty Wick, smoke from a DIM flame, coins on a sale.
+fn pt_add(x: i64, y: i64, k: i64) {
+  pt_x[pt_i] = x; pt_y[pt_i] = y; pt_t[pt_i] = 0; pt_k[pt_i] = k + 1;
+  pt_i = (pt_i + 1) & 15; pt_live = 40;
+}
+
+fn pt_tick() {
+  if (pt_live > 0) {
+    pt_live -= 1;
+    for (let mut i: i64 = 0; i < 16; i += 1) {
+      if (pt_k[i] == 0) { continue; }
+      pt_t[i] += 1;
+      if (pt_t[i] >= 36) { pt_k[i] = 0; } else if (pt_t[i] % 6 == 0) { pt_y[i] -= 1; }
+    }
+  }
+  if (g_coal != 0 || w_state == 4) { return; }
+  if (w_state != 3) {
+    if (need[3] == 0 && w_p > 0 && g_tick % 30 == 0) { pt_add(wick_x() - 3, wick_y() - 2, 0); }
+    if (g_mood == 3 && g_tick % 90 == 0) { pt_add(wick_x() + 1, wick_y() - 17, 1); }
+    if (g_mood == 2 && w_p == 0 && w_act == 0 && w_seat == 0 && g_tick % 60 == 0) { w_face ^= 1; }
+  }
+}
+
+fn draw_particles(s: bool) {
+  if (pt_live == 0) { return; }
+  for (let mut i: i64 = 0; i < 16; i += 1) {
+    let k: i64 = pt_k[i];
+    if (k == 0 || (k == 1) != s) { continue; }
+    if (k == 3) { pset(pt_x[i], pt_y[i], GLOW); pset(pt_x[i] + 1, pt_y[i], GLOW); }
+    else { color(k == 1 ? VOID : FOG); rect(pt_x[i], pt_y[i], k + 1, 2); }
+  }
+}
+
+// Zzz drift up beside his head (never over it) while he sleeps.
+fn draw_zzz() {
+  if (w_state != 3 || g_coal != 0) { return; }
+  let px: i64 = wick_x();
+  let py: i64 = wick_y();
+  let t: i64 = (g_tick / 24) % 3;
+  spr(S_I_ZZZ, bed_fl() != 0 ? px - 7 - t : px + 3 + t, py - 12 - t * 3, 0);
+}
+
+// ---- objects back to front, then Wick on the depth engine ----
+// One plant of the garden at (x, y) (the soil): a frost-blue stem and leaves by stage; red berries when ripe.
+fn draw_plant(x: i64, y: i64, st: i64) {
+  if (st == 14) { color(FOG); line(x, y - 1, x, y - 3); pset(x + 1, y - 4, MIST); pset(x + 2, y - 3, MIST); pset(x - 1, y - 2, MIST); return; }
+  let h: i64 = 1 + st / 3;
+  color(TIDE); line(x, y - 1, x, y - h);
+  if (st >= 3) { pset(x - 1, y - 2, MIST); pset(x + 1, y - 2, MIST); }
+  if (st >= 6) { pset(x - 1, y - 4, MIST); pset(x + 1, y - 4, MIST); }
+  if (st >= 10 && st < 13) { pset(x, y - h - 1, AMBER); }
+  if (st == 13) {
+    color(GLOW); rect(x - 2, y - 4, 2, 2); rect(x + 1, y - 3, 2, 2); pset(x, y - h - 1, GLOW);
+    pset(x - 2, y - 4, SPARK); pset(x + 1, y - 3, SPARK); pset(x - 3, y - 3, VOID); pset(x + 3, y - 2, VOID);
+  }
+}
+
+fn draw_crop(i: i64) {
+  let st: i64 = gd_stage();
+  if (st == 0) { return; }
+  let bx: i64 = tsx(c_x0[i] as i64, c_y0[i] as i64);
+  let by: i64 = tsy(c_x0[i] as i64, c_y0[i] as i64) - 3;
+  let dx: i64 = c_fl[i] != 0 ? -8 : 8;
+  draw_plant(bx, by, st);
+  draw_plant(bx + dx, by + 4, st);
+}
+
+fn draw_object(i: i64, dn: i64) {
+  if (dn != 0) { set_state(tl(cell(c_x1[i] as i64, c_y1[i] as i64))); }
+  // the crate's AMBER top is a surface, not a light: on a half-lit tile it dims to EMBER like its front (the half
+  // palette keeps AMBER bright for lamps and fire; a dark tile already shows it as EMBER)
+  let crate_half: bool = g_pal == 1 && (c_spr[i] as i64) == S_K_CRATE;
+  if (crate_half) { pal(AMBER, EMBER); }
+  spr(c_spr[i] as i64, c_sx[i] as i64, c_sy[i] as i64, c_fl[i] as i64);
+  if (crate_half) { pal(AMBER, AMBER); }
+  if ((c_spr[i] as i64) == S_K_PLANTER) { draw_crop(i); }
+}
+
+// Wick's depth: the ground point he stands on (tile centre, or the point between two tiles while he walks), or the
+// centre of the footprint of the item he sits or lies on
+fn wick_dz() -> i64 {
+  if (w_seat != 0 && w_obj >= 0) { return 8 * ((c_x0[w_obj] as i64) + (c_y0[w_obj] as i64)) + (c_w[w_obj] as i64) / 2; }
+  let b: i64 = 8 * (w_tx + w_ty + 1);
+  if (w_p == 0) { return b; }
+  return b + 8 * ((w_nx - w_tx) + (w_ny - w_ty)) * w_p / w_sp;
+}
+
+fn draw_objects(dn: i64, show_wick: bool) {
+  let dz: i64 = show_wick ? wick_dz() : 0;
+  let seat: i64 = (show_wick && w_seat != 0) ? w_obj : -1;
+  if (show_wick) { zclear(0); zmode(1); }
+  for (let mut j: i64 = 0; j < n_order; j += 1) {
+    let i: i64 = order[j] as i64;
+    if (show_wick) {
+      if (i == seat) { zdepth(dz - 1); }
+      else { ztent(tsx(c_x1[i] as i64, c_y1[i] as i64), 8 * ((c_x1[i] as i64) + (c_y1[i] as i64) + 2), 16, 16); }
+    }
+    draw_object(i, dn);
+  }
+  lit_reset();
+  w_hidden = 0; w_zh = 0;
+  if (!show_wick) { w_hold = 0; zmode(0); return; }
+  zdepth(dz);
+  zmode(3);
+  draw_wick(false);
+  if (g_coal == 0) {
+    // seen through furniture: if furniture nearer than he is covers a probe pixel of his body, show the hidden part of
+    // him as a see-through shape (held for a few ticks while he walks, w_hold)
+    let px: i64 = wick_x();
+    let xy: i64 = xray_y(); let xd: i64 = xray_dx();
+    let wy: i64 = wick_y() - 4;
+    let hit: bool = zget(px - xd, xy) > dz || zget(px, xy) > dz || zget(px + xd, xy) > dz
+      || zget(px - 2, wy) > dz || zget(px, wy) > dz || zget(px + 2, wy) > dz;
+    if (hit) { w_hold = XRAY_HOLD; }
+    else if ((w_p != 0 || path_i < path_n) && w_hold > 0) { w_hold -= 1; }
+    else { w_hold = 0; }
+    if (w_hold > 0) {
+      w_hidden = 1;
+      zmode(4);
+      draw_wick(true);
+    }
+  } else { w_hold = 0; }
+  if (vis_on != 0) { draw_visitor(); }
+  zmode(0);
+}
+
+// The cursor's floor diamond (under everything) and the pointer layer (over everything).
+fn draw_cursor_floor() {
+  if ((g_tick / 8) % 4 != 0) { spr(S_CURSOR, tsx(g_cx, g_cy) - 9, tsy(g_cx, g_cy) - 1, 0); }
+}
+
+fn draw_pointer() {
+  if (g_hold_k >= 0) { return; }
+  let o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
+  if (o < 0) { return; }
+  spr(S_CURSOR_DOT, tsx(g_cx, g_cy) - 9, tsy(g_cx, g_cy) - 1, 0);
+  if (w_seat != 0 && w_obj == o && g_coal == 0 && w_state != 4) { return; }
+  let ax: i64 = (c_sx[o] as i64) + (c_w[o] as i64) / 2 - 2;
+  let ay: i64 = (c_sy[o] as i64) - 5 + (g_tick / 10) % 2;
+  // never float anything over Wick's head (1.3): skip the arrow when it would overlap his head or flame
+  if (g_coal == 0 && w_state != 4) {
+    let hx: i64 = wick_x();
+    let hy: i64 = wick_y();
+    if (ax + 5 > hx - 5 && ax < hx + 6 && ay + 3 > hy - 15 && ay < hy - 1) { return; }
+  }
+  color(AMBER);
+  rect(ax, ay, 5, 1);
+  rect(ax + 1, ay + 1, 3, 1);
+  pset(ax + 2, ay + 2, AMBER);
+}
+
+fn draw_room(show_cursor: bool, show_wick: bool) {
+  let dn: i64 = g_mode == 2 ? 0 : g_night;
+  refresh_light();
+  if ((g_ev & 8) != 0) { draw_rain(); } else if (dn == 2) { draw_stars(); if ((g_ev & 2) != 0) { draw_shoot(); } }
+  draw_slab(dn);
+  draw_floor();
+  draw_walls(dn);
+  draw_flats(dn);
+  let on_floor: bool = show_cursor && d_wall < 0;
+  if (on_floor) { draw_cursor_floor(); }
+  if (g_mode != 2) { draw_particles(true); }
+  draw_objects(dn, show_wick && w_state != 4);
+  if (on_floor) { draw_pointer(); }
+  if (g_mode != 2) { draw_emote(); draw_zzz(); draw_particles(false); if ((g_ev & 4) != 0 && g_mode == 1 && g_min >= 1080 && g_min < 1200) { draw_firefly(); } } else { draw_design_marks(); }
+}

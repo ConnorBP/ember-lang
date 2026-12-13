@@ -1,0 +1,203 @@
+// ---- the HELP panel (g_panel 8): keys, the d-pad compass and the needs legend ----
+fn help_need(n: i64, y: i64) {
+  spr(S_I_FUEL + n, 12, y, 0);
+  color(FROST); cursor(20, y); need_word(n);
+  color(FOG); cursor(46, y);
+  if (n == 0) { text("FOOD: CRATE, STOVE"); }
+  else if (n == 1) { text("SLEEP: BEDS, SEATS"); }
+  else if (n == 2) { text("PLAY: BENCH, MUSIC"); }
+  else if (n == 3) { text("SOOT: STRAW, TUB"); }
+  else { text("HOME: DECORATE IT"); }
+}
+
+fn help_key(y: i64) {
+  color(FROST); cursor(12, y);
+  if (y == 25) { text("D-PAD"); color(FOG); cursor(46, y); text("MOVE THE CURSOR"); }
+  else if (y == 32) { text("A"); color(FOG); cursor(46, y); text("ACT, CHEER WICK"); }
+  else if (y == 39) { text("B"); color(FOG); cursor(46, y); text("CANCEL, CLOSE"); }
+  else if (y == 46) { text("START"); color(FOG); cursor(46, y); text("PAUSE MENU"); }
+  else { text("SELECT"); color(FOG); cursor(46, y); text("DECORATE (DESIGN)"); }
+}
+
+fn draw_help() {
+  panel_box(6, 12, 148, 113);
+  color(AMBER); cursor(12, 16); text("HELP");
+  color(FOG); cursor(104, 16); text("B: BACK");
+  for (let mut r: i64 = 0; r < 5; r += 1) { help_key(25 + r * 7); }
+  draw_compass(14, 65);
+  color(FOG); cursor(26, 62); text("THE D-PAD FOLLOWS THE FLOOR:");
+  cursor(26, 69); text("RIGHT:DOWN-RIGHT LEFT:UP-LEFT");
+  cursor(26, 76); text("DOWN:DOWN-LEFT UP:UP-RIGHT");
+  color(DUSK); rect(12, 86, 136, 1);
+  for (let mut n: i64 = 0; n < 5; n += 1) { help_need(n, 90 + n * 7); }
+}
+
+// ---- a new home (the 2.8 new-game state) ----
+fn starter_layout() {
+  for (let mut i: i64 = 0; i < 24; i += 1) { ob_k[i] = 0; ob_x[i] = 0; ob_y[i] = 0; ob_r[i] = 0; }
+  for (let mut i: i64 = 0; i < 12; i += 1) { wall_k[i] = 0; wall_s[i] = 0; }
+  ob_n = 3;
+  ob_k[0] = 1; ob_x[0] = 0; ob_y[0] = 0;
+  ob_k[1] = 2; ob_x[1] = 1; ob_y[1] = 0;
+  ob_k[2] = 0; ob_x[2] = 0; ob_y[2] = 3; ob_r[2] = 1;
+  wall_n = 0; g_house = 0; g_fstyle = 0; g_wstyle = 0; lamp_off = 0;
+  d_hi = -1; d_hj = -1; g_hold_k = -1;
+}
+
+fn new_home() {
+  starter_layout();
+  need[0] = 8000; need[1] = 8000; need[2] = 7000; need[3] = 9000; need[4] = 1000;
+  for (let mut i: i64 = 0; i < 10; i += 1) { acc[i] = 0; }
+  for (let mut i: i64 = 0; i < 5; i += 1) { w_rate[i] = 0; w_susp[i] = 0; }
+  g_beads = START_BEADS; g_xp = 0; g_level = 1; g_day = 1; g_min = 420; g_mt = 0;
+  g_night = phase_of(g_min);
+  g_coal = 0; g_hold_k = -1; g_auto = 0; g_tut = 0; g_tut_t = 0; g_cheers = 0; g_warned = 0; g_speed = 1;
+  g_goals = 0; g_berries = 0; g_garden = 0; g_lday = 1; g_trk = 0; g_chd = 0; g_sulk = 0; w_ran = 0; w_work = 0;
+  wh_res = 0; wh_min = 0; sq_p = -1; sq_qn = 0; ts_ref = 0; lamp_off = 0;
+  ext_zero(); dr_deep = 0; g_ev = 0; vis_on = 0;
+  w_tx = 2; w_ty = 2; w_nx = 2; w_ny = 2; w_p = 0; w_state = 0; w_face = 0; w_act = 0; w_obj = -1; w_min = 0;
+  w_auto = 0; w_ord = 0; w_seat = 0; w_idle = 0; w_emote = 0; w_emt = 0; w_tt = 0;
+  path_n = 0; path_i = 0; q_v = 0; dl_t = 0;
+  g_cx = 1; g_cy = 0; g_panel = 0; ts_n = 0; ts_t = 0; crit_row = -1;
+  rebuild();
+  g_lsum = layout_sum();
+  calc_mood();
+}
+
+// A new home: zero HOMEFIRE's own slots, set the new-game state, save it.
+fn start_game() {
+  zero_save();
+  new_home();
+  g_has_save = 0;
+  g_mode = 1;
+  music_phase();
+  save_game();
+}
+
+fn tick_title() {
+  if (g_panel == 7) { confirm_input(); return; }
+  if (btnp(BTN_A) || btnp(START)) {
+    if (g_has_save != 0) { g_mode = 1; w_state = g_coal != 0 ? 6 : 0; w_act = 0; if (g_coal != 0) { g_cx = w_tx; g_cy = w_ty; toast(5, FLAME, 0); } ev_news(); music_phase(); } else { start_game(); }
+    snd_ok();
+    return;
+  }
+  if (btnp(BTN_B) && g_has_save != 0) { ask_confirm(0, 0, 0); }
+}
+
+// Wick on the entry tile, the cursor on a tile inside the room, every cache rebuilt.
+fn settle_house() {
+  let n: i64 = clamp_i64(HOUSE_N[clamp_i64(g_house, 0, 3)], 1, 8);
+  w_tx = n - 2; w_ty = 0; w_nx = w_tx; w_ny = 0; w_p = 0; w_seat = 0; path_n = 0; path_i = 0; q_v = 0;
+  g_cx = min_i64(g_cx, n - 1); g_cy = min_i64(g_cy, n - 1);
+  rebuild();
+  g_lsum = layout_sum();
+  calc_mood();
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// C ionian, 129 bpm, 8 bars, lead square vol 6. Call tune_title(); to play it.
+fn tune_title() {
+    music(r"""tune title tps 7 key C mode major lead square 6
+lead   4.344.5.7.997.4.|4.4.457.8.8.656.|5.455.6.7.997.5.|3.2.000.0.1.000.|4.344.5.7.997.4.|5.5.568.a.a.767.|4.344.5.6.886.4.|4.5.768.7.8.977.
+bass   r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.62
+chords 04530340
+    """);
+}
+// @tune title end
+
+// @tune day begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// F major pentatonic, 90 bpm, 4 bars, lead pulse vol 7. Call tune_day(); to play it.
+fn tune_day() {
+    music(r"""tune day tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
+    """);
+}
+// @tune day end
+
+// @tune night begin  gen=1 mood=wistful seed=1 rolls=0.0.0.0.0
+// D dorian, 90 bpm, 4 bars, lead pulse vol 6. Call tune_night(); to play it.
+fn tune_night() {
+    music(r"""tune night tps 10 key D mode dorian lead pulse 6
+lead   4...4...7.9.7...|5..6..8.a...7...|5...5...7.9.7...|3..2..0.1...0...
+bass   r.......f...r...|r.......f...r...|r.......f...r...|r.......f...f.t.
+arp    3...............|-...............|3...............|-...............
+drums  5...4..4..5.24..|5...5..4..5.24..|5...4..4..5.24..|5...5..4..5.2422
+chords 0356
+    """);
+}
+// @tune night end
+
+// music: the tune that belongs to the state (called where the state changes, and from @on_reload);
+// g_mph is the phase it last chose for, so minute_step only calls it when the phase changes
+global g_mph: i64 = -1;
+
+fn music_phase() {
+  g_mph = g_night;
+  if (g_mode == 0) { tune_title(); return; }
+  if (g_night == 2) { tune_night(); } else { tune_day(); }
+}
+
+// the length in ms of the jingle that starts at JING[p] (6 ticks per note)
+fn jing_ms(p: i64) -> i64 {
+  let mut n: i64 = 0;
+  while (JING[p + n] != 0) { n += 1; }
+  return n * 100;
+}
+
+@entry
+fn boot() -> i64 {
+  load_sprites();
+  new_home();
+  if (load_game()) { settle_house(); w_state = g_coal != 0 ? 6 : 2; w_act = g_coal != 0 ? 0 : V_WAVE; }
+  else { w_state = 2; w_act = V_WAVE; }
+  g_mode = 0;
+  music_phase();
+  return 1;
+}
+
+// After a swap: redo the sprites and every cache. If the swap reset a layout global (a changed type or size),
+// the house no longer matches what the layout edits last recorded: reload it from the save slots.
+@on_reload
+fn reloaded() {
+  load_sprites();
+  music_phase();
+  // the calendar and the extension block are not layout: recompute and re-read them (a swap from code without
+  // them adds them at their defaults, and the next autosave must not write those over the saved block)
+  g_ev = ev_of(g_lday);
+  if (load(0) == HF_MAGIC + HF_VERSION && (!ext_used() || (fm_warm[0] | fm_warm[1] | fm_warm[2] | fm_visited) == 0)) { load_ext(false, ext_used()); }
+  if (layout_sum() != g_lsum) {
+    d_hi = -1; d_hj = -1; g_hold_k = -1; g_panel = 0; d_wall = -1; dr_ph = 0; dr_deep = 0;
+    if (!load_game()) { starter_layout(); }
+    settle_house();
+    w_act = 0; w_obj = -1; w_auto = 0; w_ord = 0; w_min = 0; w_tt = 0; w_ran = 0; w_work = 0; w_nn = 0; w_idle = 0; w_seat = 0;
+    for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
+    w_state = g_coal != 0 ? 6 : 0; lm_dirty = 1; vis_on = 0;
+    toast(20, FROST, 0);
+    return;
+  }
+  rebuild();
+}
+
+fn run_tick() {
+  zmode(0);
+  g_tick += 1;
+  seq_tick();
+  if (lm_dirty != 0) { light_map(); }
+  if (btnp(0) || btnp(1) || btnp(2) || btnp(3) || btnp(4) || btnp(5) || btnp(6) || btnp(7)) { g_lastbtn = g_tick; }
+  if (g_mode == 0) { tick_title(); draw_title(); return; }
+  if (g_mode == 2) { tick_design(); draw_design(); return; }
+  tick_live();
+  draw_live();
+}
+
+@on_tick
+fn tick() {
+  run_tick();
+  if (g_svp != 0) { let f: bool = g_svp == 2; g_svp = 0; flush_save(f); }
+}
