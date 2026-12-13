@@ -23,6 +23,10 @@
 #include <filesystem>  // exists, is_regular_file (portable file/dir stat)
 #include <string>
 #include <vector>
+#if !defined(_WIN32)
+#include <fcntl.h>     // open, O_WRONLY, O_CREAT, O_TRUNC, O_CLOEXEC
+#include <unistd.h>    // close
+#endif
 
 using namespace ember;  // bind_handle, BindingBuilder, type_* singletons
 
@@ -60,6 +64,22 @@ static std::string path_dirname_str(const std::string& p) {
     while (pos > 0 && (p[pos - 1] == '/' || p[pos - 1] == '\\')) --pos;
     if (pos == 0) return std::string("/");  // was root ("/foo" -> "/")
     return p.substr(0, pos);
+}
+
+static FILE* open_write_binary(const char* path) {
+#if defined(_WIN32)
+    return std::fopen(path, "wb");
+#else
+    int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = ::open(path, flags, 0644);
+    if (fd < 0) return nullptr;
+    FILE* fp = ::fdopen(fd, "wb");
+    if (!fp) { ::close(fd); return nullptr; }
+    return fp;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +150,7 @@ static int64_t n_read_line() {
 static constexpr unsigned long kMaxReadBytes = 1ul << 30;
 static int64_t n_file_read_bytes(int64_t path_h) {
     const std::string* path = ext_string::slot(path_h);
-    if (!path) return 0;
+    if (!path || path->empty() || path->find('\0') != std::string::npos) return 0;
     FILE* fp = std::fopen(path->c_str(), "rb");
     if (!fp) return 0;
     // Determine size via seek-to-end + ftell. (Portable for regular files;
@@ -165,19 +185,19 @@ static int64_t n_file_read_bytes(int64_t path_h) {
 // path/data handle, fopen error, short write).
 static int64_t n_file_write_bytes(int64_t path_h, int64_t data_h) {
     const std::string* path = ext_string::slot(path_h);
-    if (!path) return 0;
+    if (!path || path->empty() || path->find('\0') != std::string::npos) return 0;
     uint8_t* data = nullptr;
     int64_t len = 0;
     if (!ext_array::get_bytes(data_h, &data, &len)) return 0;
-    FILE* fp = std::fopen(path->c_str(), "wb");
+    FILE* fp = open_write_binary(path->c_str());
     if (!fp) return 0;
+    bool ok = true;
     if (len > 0 && data) {
         size_t wrote = std::fwrite(data, 1, static_cast<size_t>(len), fp);
-        std::fclose(fp);
-        return (wrote == static_cast<size_t>(len)) ? 1 : 0;
+        ok = (wrote == static_cast<size_t>(len));
     }
-    std::fclose(fp);
-    return 1;  // wrote 0 bytes successfully (created/truncated an empty file)
+    if (std::fclose(fp) != 0) ok = false;
+    return ok ? 1 : 0;
 }
 
 // file_exists(path: string) -> i64 -- 1 if path exists and is a regular file,
