@@ -13,6 +13,8 @@
 //             Revert, the cart picker, the editor menu; and the game keeps running under a sheet
 //   editor    the editor sheet: open and close from the bar and the button, header, overflow menu, typing, the key strip, undo, the error line and its tap,
 //             a simulated soft keyboard (a visualViewport stub; a shrunk layout viewport): the sheet follows it and the caret line stays in view
+//   filesbtn  the editor header's Files button at 320x568, 375x812, 430x932, 568x320, 640x360 and 844x390 with HOMEFIRE: the header's order and room (a long file
+//             name, the Go to error pill), the error mark for a part that is not open, the Files sheet's Esc, Back and pick, and the Editor menu without Files
 //   history   back closes a sheet, Esc closes it and focus returns to the shell, inner layers (the Screen row) go first
 //   links     a log link opens the editor on its line
 //   resize    a sheet stays open across a rotation; leaving app mode puts every control back
@@ -465,7 +467,7 @@ async function main() {
         check(await ev("getComputedStyle(document.getElementById('workCol')).position === 'fixed' && getComputedStyle(document.getElementById('consoleCol')).visibility !== 'hidden'"), T('the sheet is fixed and the console stays rendered under it'));
         await noScroll(T('editor sheet open'));
         const hd = await evj(`(function () { const h = document.querySelector('#workCol > .ph-head'); return Array.prototype.filter.call(h.children, function (c) { return getComputedStyle(c).display !== 'none'; }).map(function (c) { const r = c.getBoundingClientRect(); return [c.className.split(' ')[0], c.getAttribute('aria-label') || c.textContent, r.width, r.height]; }); })()`);
-        check(hd.map((c) => c[0]).join(',') === 'ph-ibtn,ph-slot,ph-ibtn,ph-ibtn' && hd[0][1] === 'Close the editor' && hd[2][1] === 'Find and replace' && hd[3][1] === 'Editor menu' && hd.filter((c) => c[0] === 'ph-ibtn').every((c) => c[2] >= 44 && c[3] >= 44), T('header: close, tab slot, find, overflow, each button at least 44 px (' + JSON.stringify(hd.map((c) => c[1])) + ')'));
+        check(hd.map((c) => c[0]).join(',') === 'ph-ibtn,ph-slot,ph-ibtn,ph-ibtn,ph-ibtn' && hd[0][1] === 'Close the editor' && hd[2][1] === 'Find and replace' && hd[3][1] === 'Files' && hd[4][1] === 'Editor menu' && hd.filter((c) => c[0] === 'ph-ibtn').every((c) => c[2] >= 44 && c[3] >= 44), T('header: close, tab slot, find, files, overflow, each button at least 44 px (' + JSON.stringify(hd.map((c) => c[1])) + ')'));
         check((await ev("document.querySelector('.ph-slot .ph-title').textContent")) === (await ev('EP.App.session().active')), T('the slot shows the name of the open file, the one file of the cart'));
         await tapSel('.ph-head > .ph-ibtn:first-child'); await wait('EP.App.phone.stack().length === 0', 3000); await sleep(350); await still();
         check(!(await vis('#workCol')).inView || (await ev("getComputedStyle(document.getElementById('workCol')).visibility")) === 'hidden', T('the chevron closes the sheet'));
@@ -473,13 +475,14 @@ async function main() {
         await ev('history.back()'); await wait('EP.App.phone.stack().length === 0', 3000); await sleep(350); await still();
         check((await stack()).length === 0 && (await ev("getComputedStyle(document.getElementById('workCol')).visibility")) === 'hidden', T('Back closes the sheet'));
         await openCode();
-        await tapSel('.ph-head > .ph-ibtn:nth-last-child(2)'); await sleep(500);
+        await tapSel('.ph-head > .ph-ibtn:nth-last-child(3)'); await sleep(500);
         check(await ev("(function () { const a = document.activeElement; return !!a && a.tagName === 'INPUT' && !!a.closest('.ide-find'); })()"), T('the header Find button opens the find bar with focus in its field'));
         await esc(); await sleep(250);
         await openCode(); await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
         const items = await evj(`Array.prototype.filter.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null; }).map(function (b) { return b.textContent.trim(); })`);
-        const want = ['Find', 'Go to', 'Sprite', 'Files', 'Music', 'Undo', 'Redo'].concat(kind === 'bar' ? ['Pause'] : ['Pause', 'Reset', 'Saves', 'Log', 'Docs']);
+        const want = ['Find', 'Go to', 'Sprite', 'Music', 'Undo', 'Redo'].concat(kind === 'bar' ? ['Pause'] : ['Pause', 'Reset', 'Saves', 'Log', 'Docs']);
         check(want.every((t) => items.includes(t)), T('the overflow menu has ' + want.join(', ') + (kind === 'bar' ? '' : ' and the rest of the menu') + (want.every((t) => items.includes(t)) ? '' : ' (got ' + items.join(', ') + ')')));
+        check(!items.includes('Files'), T('the overflow menu no longer has Files: its button is on the header'));
         await tapText('.ph-edmenu', 'Pause'); await wait('EP.App.state.paused', 2000);
         check(await ev("(function () { return Array.prototype.some.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null && b.textContent.trim() === 'Run'; }); })()"), T('Pause in the sheet menu pauses the cart and the item says Run'));
         await tapText('.ph-edmenu', 'Run'); await wait('!EP.App.state.paused', 2000);
@@ -690,8 +693,7 @@ async function main() {
           await tap(r.cx, r.cy); await sleep(250);
         };
         const openFiles = async () => {
-          await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
-          await tapText('.ph-edmenu', 'Files'); await stackIs('code,files'); await sleep(350); await still();
+          await tapSel('#workCol > .ph-head > button[aria-label^="Files"]'); await stackIs('code,files'); await sleep(350); await still();
         };
         const newFile = async (name, withKeyboard) => {
           await openFiles();
@@ -778,8 +780,7 @@ async function main() {
         const active = () => ev('EP.App.session().active');
         const openCode = async () => { await closeAll(); if (kind === 'bar') await tapSel('.ph-tab:nth-child(2)'); else await tapSel('.ph-fab'); await wait('EP.App.phone.stack().length === 1', 3000); await sleep(350); await still(); };
         const openFiles = async () => {
-          await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
-          await tapText('.ph-edmenu', 'Files'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
+          await tapSel('#workCol > .ph-head > button[aria-label^="Files"]'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
         };
         const parts = ['main.ember', 'constants.ember', 'sprites.ember', 'world.ember', 'hazards.ember', 'hud_game.ember'];
         await openCode();
@@ -804,6 +805,102 @@ async function main() {
         const links = await ev("Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; }).join(',')");
         check(/^hazards\.ember:\d+/.test(links), T('the Log link names the part and its line (' + links + ')'));
         await shot('f_' + w + 'x' + h + '_shipped_error');
+        await closeAll();
+      });
+    }
+
+    // ---- the Files button on the editor's header (HOMEFIRE, 20 files; an error in a part that is not open) at the phone sizes the header must hold ----
+    for (const [w, h] of [[320, 568], [375, 812], [430, 932], [568, 320], [640, 360], [844, 390]]) {
+      const T = (x) => w + 'x' + h + ' (files button): ' + x;
+      if (!(await boot(w, h, { mobile: true, cart: 'homefire' }))) { check(false, T('the page loads')); continue; }
+      await sect(T('files button'), async () => {
+        const FILES = '#workCol > .ph-head > button[aria-label^="Files"]';
+        const active = () => ev('EP.App.session().active');
+        const stackIs = (s) => wait(`EP.App.phone.stack().join() === ${JSON.stringify(s)}`, 3000);
+        const kb = w > h ? 150 : h - 260;                           // the visible height is under 300 px (portrait), or the strip shows (landscape): the header carries the Go to error pill
+        const keyboard = async (on) => { await ev(on ? `window.__vv.h = innerHeight - ${kb}; window.__vv.top = 0` : 'window.__vv.h = null; window.__vv.top = null'); await ev('window.__vvFire()'); await sleep(450); await still(); };
+        const head = () => evj(`(function () { const h = document.querySelector('#workCol > .ph-head'), t = h.querySelector('.ph-title'), m = h.querySelector('.ph-fmark'), f = h.querySelector('.ph-files-btn').getBoundingClientRect(), mr = m.getBoundingClientRect();
+          const kids = Array.prototype.filter.call(h.children, function (c) { return getComputedStyle(c).display !== 'none'; }).map(function (c) { const r = c.getBoundingClientRect(); return { cls: c.className.split(' ')[0], label: c.getAttribute('aria-label') || '', x: r.left, r: r.right, w: r.width, h: r.height }; });
+          return { W: innerWidth, kids: kids, title: t.textContent, titleW: t.clientWidth, titleFull: t.scrollWidth, mark: m.textContent, markShown: getComputedStyle(m).display !== 'none', markIn: mr.left >= f.left - 0.5 && mr.right <= f.right + 0.5 && mr.top >= f.top - 0.5 && mr.bottom <= f.bottom + 0.5,
+            slotW: h.querySelector('.ph-slot').getBoundingClientRect().width }; })()`);
+        const order = (hd) => hd.kids.map((k) => k.cls === 'ph-slot' ? 'slot' : k.cls === 'ph-herr' ? 'pill' : k.label.replace(/^Files.*/, 'Files')).join(',');
+        const fits = (hd, label, pill) => {
+          const want = (pill ? 'Close the editor,slot,pill,' : 'Close the editor,slot,') + 'Find and replace,Files,Editor menu';
+          check(order(hd) === want, T(label + ': the header holds ' + want + ' in that order (' + order(hd) + ')'));
+          check(hd.kids.every((k, i) => k.x >= -0.5 && k.r <= hd.W + 0.5 && (i === 0 || k.x >= hd.kids[i - 1].r - 0.5)), T(label + ': every header item is on the screen and none overlaps another (' + hd.kids.map((k) => Math.round(k.x) + '-' + Math.round(k.r)).join(' ') + ' of ' + hd.W + ')'));
+          check(hd.kids.filter((k) => k.cls === 'ph-ibtn').every((k) => k.w >= 44 && k.h >= 44), T(label + ': Close, Find, Files and More are each at least 44 px'));
+          check(hd.slotW >= 64, T(label + ': the title slot keeps ' + Math.round(hd.slotW) + ' px'));
+        };
+        const longTitle = async (label, pill) => {                  // a long file name: the title gives way with an ellipsis, the buttons stay where they were
+          const before = await head();
+          await ev("document.querySelector('.ph-title').textContent = " + JSON.stringify('a_long_part_name_'.repeat(Math.ceil(w / 100)) + '.ember'));   // wider than the slot, whatever the phone
+          const hd = await head();
+          fits(hd, label + ', long name', pill);
+          check(hd.titleFull > hd.titleW && hd.kids.every((k, i) => Math.abs(k.r - before.kids[i].r) < 0.5 || k.cls === 'ph-slot'), T(label + ': a long file name is cut by the title slot alone (' + hd.titleW + ' of ' + hd.titleFull + ' px)'));
+          await ev("document.querySelector('.ph-title').textContent = " + JSON.stringify(before.title));
+        };
+        const pickFile = async (name) => { await tapSel(FILES); await stackIs('code,files'); await sleep(350); await still(); await tapText('#filesPanel', name); await stackIs('code'); await sleep(400); await still(); };
+
+        await openSheet('code');
+        const entry = await ev('EP.App.session().entry'), parts = await evj('EP.App.session().order'), part = parts[3];
+        check(parts.length === 20 && (await active()) === entry, T('HOMEFIRE opens as ' + parts.length + ' files on ' + entry));
+        let hd = await head();
+        fits(hd, 'no errors', false);
+        check(!hd.markShown && (await ev(`document.querySelector(${JSON.stringify(FILES)}).getAttribute('aria-label')`)) === 'Files', T('no error in another file: the Files button carries no mark'));
+        await longTitle('no errors', false);
+        await noScroll(T('the header'));
+        // the Files sheet from the button: the stack, Esc, Back, and a pick, all back to the editor
+        await tapSel(FILES); await stackIs('code,files'); await sleep(350); await still();
+        const fv = await vis('#filesPanel .ft-row'), rows = await ev("document.querySelectorAll('#filesPanel .ft-row').length");
+        check(fv.inView && !fv.hid && rows === parts.length && (await ev("document.querySelector('.ph-ptitle').textContent")) === 'Files', T('the Files button opens the Files sheet with its ' + rows + ' files'));
+        await noScroll(T('Files sheet'));
+        await esc(); await stackIs('code');
+        check(await ev("!!document.activeElement && !!document.activeElement.closest('#workCol')"), T('Esc closes the Files sheet back to the editor, and the focus is in the editor sheet'));
+        await tapSel(FILES); await stackIs('code,files'); await sleep(350); await still();
+        await ev('history.back()'); await stackIs('code'); await sleep(350); await still();
+        check(JSON.stringify(await stack()) === '["code"]' && (await vis('#workCol')).inView, T('Back closes the Files sheet back to the editor'));
+        await pickFile(part);
+        check((await active()) === part && (await ev("document.querySelector('.ph-title').textContent")) === part && JSON.stringify(await stack()) === '["code"]', T('picking ' + part + ' returns to the editor on that file, and the header names it'));
+        // an error in this part, then back to the entry: the Files button marks the part that is not open
+        const bad = (await ev('EP.App.editor().getValue()')) + '\nfn broken_part() { let x: i64 = ; }\n';
+        await ev(`EP.App.editor().replaceAll(${JSON.stringify(bad)}, { notify: true, kind: 'cmd' })`);
+        check(await wait('EP.App.state.errCount >= 1', 40000), T('an error in ' + part + ' is counted'));
+        await sleep(500);
+        hd = await head();
+        check(!hd.markShown, T('the error is in the open file: the Files button carries no mark'));
+        await pickFile(entry);
+        hd = await head();
+        fits(hd, 'error in ' + part, false);
+        check(hd.markShown && hd.mark === '1' && hd.markIn && (await ev(`document.querySelector(${JSON.stringify(FILES)}).getAttribute('aria-label')`)) === 'Files, 1 error in other files', T('an error in ' + part + ' puts its count on the Files button, inside it (' + hd.mark + ')'));
+        await longTitle('error in ' + part, false);
+        await shot('fb_' + w + 'x' + h + '_bar');
+        await noScroll(T('the header with the mark'));
+        // the pill: shown with the key strip, it gives its words up on a narrow phone
+        await ev('EP.App.editor().textarea.focus()'); await keyboard(true);
+        hd = await head();
+        const pill = hd.kids.find((k) => k.cls === 'ph-herr');
+        check(!!pill && pill.label === '' && (await ev("document.querySelector('#workCol > .ph-head > .ph-herr').textContent")) === 'Go to error', T('with the key strip the header shows the Go to error pill'));
+        fits(hd, 'with the pill', true);
+        check(!!pill && (w < 420 ? pill.w <= 40 : pill.w > 60), T('the pill is ' + (pill && Math.round(pill.w)) + ' px wide: ' + (w < 420 ? 'a short "!"' : 'its words')));
+        await longTitle('with the pill', true);
+        await shot('fb_' + w + 'x' + h + '_bar_pill');
+        await tapSel('#workCol > .ph-head > .ph-herr'); await sleep(600);
+        check((await active()) === part && (await head()).markShown === false, T('the pill goes to the error in ' + part + ', and the Files button has nothing left to mark'));
+        await ev('EP.App.editor().textarea.blur()'); await keyboard(false);
+        await pickFile(entry);
+        // the Files sheet from the button, with the error in a part; the Editor menu without Files
+        await tapSel(FILES); await stackIs('code,files'); await sleep(350); await still();
+        const tagged = await ev(`Array.prototype.some.call(document.querySelectorAll('#filesPanel .ft-row'), function (r) { return r.textContent.indexOf(${JSON.stringify(part)}) === 0 && /1 error/.test(r.textContent); })`);
+        check(tagged, T('the Files sheet tags ' + part + ' with its error'));
+        await shot('fb_' + w + 'x' + h + '_files');
+        await esc(); await stackIs('code');
+        await tapSel('#workCol > .ph-head > .ph-ibtn:last-child'); await stackIs('code,edmenu'); await sleep(450); await still();
+        const items = await evj(`Array.prototype.filter.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null; }).map(function (b) { return b.textContent.trim(); })`);
+        check(!items.includes('Files') && items.includes('Find') && items.includes('Redo'), T('the Editor menu has no Files item (' + items.join(', ') + ')'));
+        const menuBox = await vis('.ph-edmenu');
+        check(menuBox.inView && !menuBox.hid, T('the Editor menu is on the screen'));
+        await noScroll(T('the Editor menu'));
+        await shot('fb_' + w + 'x' + h + '_menu');
         await closeAll();
       });
     }
@@ -930,8 +1027,7 @@ async function main() {
         check(await ev("getComputedStyle(document.getElementById('fileTabs')).display === 'none'"), T('the one-file case: no tab row'));
         await walk('code sheet, one file');
         const openFilesSheet = async () => {
-          await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still();
-          await tapText('.ph-edmenu', 'Files'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
+          await tapSel('#workCol > .ph-head > button[aria-label^="Files"]'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still();
         };
         const kb = land ? 150 : 300;
         const keyboard = async (on) => { await ev(on ? `window.__vv.h = innerHeight - ${kb}; window.__vv.top = 0` : 'window.__vv.h = null; window.__vv.top = null'); await ev('window.__vvFire()'); await sleep(450); await still(); };
@@ -1039,7 +1135,7 @@ async function main() {
           await ev('document.activeElement.blur()'); await kbStub(0); await closeAll();
           return;
         }
-        const openFiles = async () => { await tapSel('.ph-head > .ph-ibtn:last-child'); await sleep(450); await still(); await tapText('.ph-edmenu', 'Files'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still(); };
+        const openFiles = async () => { await tapSel('#workCol > .ph-head > button[aria-label^="Files"]'); await wait("EP.App.phone.stack().join() === 'code,files'", 3000); await sleep(350); await still(); };
         await openSheet('code');
         const names = ['util', 'aa', 'bb', 'cc', 'dd'].slice(0, c.files - 1);
         for (const n of names) {
