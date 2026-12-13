@@ -130,7 +130,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
   today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
   the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
-  publishes the site at
+  adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
   environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
 - **Cloudflare Pages (`https://ember.segfault.site`)**: the Pages project `ember-lang` builds from this repository
@@ -147,7 +147,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   serve `dev/` and this README.
 - **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles; it also stamps the script and stylesheet URLs with `?v=<content hash>`). No special headers are needed: there are no threads,
   so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
-  MIME type is needed.
+  MIME type is needed. The staged `sw.js` needs no header either (a browser's update check fetches it past the HTTP cache), and a browser reads `manifest.webmanifest` whatever its type.
 
 ## Progressive Web App
 
