@@ -1867,7 +1867,7 @@ fn tip_waits(t: i64) -> i64 {
 fn tip_to_run(h: i64) -> i64 {
     let t: i64 = g_force_tip >= 0 ? g_force_tip : tip_of_house(h);
     g_tip_replay = g_force_tip >= 0;
-    if (t >= 0 && (g_tip_replay || !tip_seen(t))) { return t; }
+    if (g_force_tip >= -1 && t >= 0 && (g_tip_replay || !tip_seen(t))) { return t; }
     return -1;
 }
 
@@ -2803,7 +2803,7 @@ fn update_title() {
     if (btnp(BTN_B) && g_has_save) { g_confirm = true; return; }
     if (btnp(BTN_A) || btnp(START)) {
         if (!g_has_save) { new_game(); }
-        else { g_sel_house = first_unlit(); }
+        else { g_sel_house = board_waits() ? (sv[27] & 63) : first_unlit(); }
         enter_lane();
     }
 }
@@ -2826,12 +2826,21 @@ fn update_lane() {
     if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
 }
 
+fn waiting_here() -> bool { return board_waits() && (sv[27] & 63) == g_sel_house; }
+
 fn update_card() {
     g_screen_t += 1;
-    if (btnp(BTN_B)) { enter_lane(); return; }
+    if (btnp(BTN_B)) { if (g_card_ask) { g_card_ask = false; } else { enter_lane(); } return; }
+    let here: bool = waiting_here();
     let t: i64 = tip_of_house(g_sel_house);
-    if (btnp(SELECT) && TIPS == 1 && t >= 0 && tip_seen(t) && g_screen_t > CARD_A_GUARD) { g_force_tip = t; }
+    if (btnp(SELECT) && !here && TIPS == 1 && t >= 0 && tip_seen(t) && g_screen_t > CARD_A_GUARD) { g_force_tip = t; }
+    if (here && !g_card_ask && btnp(START)) { g_card_ask = true; return; }
+    if (here && !g_card_ask) {
+        if (btnp(BTN_A) && g_screen_t > CARD_A_GUARD) { g_mode = M_BOARD; resume_house(); }
+        return;
+    }
     if ((btnp(BTN_A) || g_force_tip >= 0) && g_screen_t > CARD_A_GUARD) {
+        g_card_ask = false;
         if (board_waits()) { credit_board(); }
         start_house(g_sel_house);
         g_mode = M_BOARD;
@@ -2952,6 +2961,14 @@ const SB_SUM: i64 = 53;
 const CODE_OF: i64[128] = [0, 1, 5, 9, 13, 17, 21, 43, 0, 2, 6, 10, 14, 18, 22, 45, 0, 3, 7, 11, 15, 19, 23, 47, 0, 4, 8, 12, 16, 20, 24, 0, 0, 25, 28, 31, 34, 37, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 29, 32, 35, 38, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 27, 30, 33, 36, 39, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const PIECE_OF: i64[64] = [0, 1, 9, 17, 25, 2, 10, 18, 26, 3, 11, 19, 27, 4, 12, 20, 28, 5, 13, 21, 29, 6, 14, 22, 30, 33, 65, 97, 34, 66, 98, 35, 67, 99, 36, 68, 100, 37, 69, 101, 38, 70, 102, 7, 7, 15, 15, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+// a saved cell has the piece of its code and the soot and frost it was saved with; a hole stays a hole
+fn put_code(c: i64, v: i64) {
+    if (hole(c)) { return; }
+    let p: i64 = v & 63;
+    bd[c] = PIECE_OF[p] as u8;
+    soot_layers[c] = (((v >> 6) & 3) + 4 * ((v >> 8) & 3) + (p == 44 || p == 46 ? WARM_BIT : 0)) as u8;
+}
+
 fn host_tricks(i: i64) -> i64 { return i < host_count() ? min_i64(tricks_f[host_at(i) - 1], 31) : 0; }
 
 fn host_gain(i: i64) -> i64 { return i < host_count() ? min_i64(hp[host_at(i) - 1] - hp_before[host_at(i) - 1], 127) : 0; }
@@ -3002,6 +3019,44 @@ fn credit_board() {
     g_buttons = min_i64(g_buttons + ((sv[30] >> 15) & 127), 999999);
     drop_board();
     save_all();
+}
+
+// the kept board replaces the house start_house just built; the tip is never set up on it
+fn resume_house() {
+    let h: i64 = sv[27] & 63;
+    g_force_tip = -2;
+    start_house(h);
+    g_moves = (sv[27] >> 6) & 63;
+    g_score = ((sv[27] >> 12) & 65535) * 10;
+    g_breath_moves = (sv[27] >> 28) & 3;
+    g_hosts = sv[28] & 63;
+    g_woken = (sv[28] >> 6) & 15;
+    g_thawed = (sv[28] >> 10) & 63;
+    g_gathered = (sv[28] >> 16) & 31;
+    g_warm_gain = (sv[28] >> 21) & 127;
+    g_used = (sv[28] >> 28) & 7;
+    g_rng = sv[29];
+    g_btn_house = (sv[30] >> 15) & 127;
+    g_best_chain = (sv[30] >> 22) & 31;
+    g_breath_kind = (sv[30] >> 27) & 7;
+    g_tricks = 0;
+    for (let mut i: i64 = 0; i < 3 && i < host_count(); i += 1) {
+        let f: i64 = host_at(i);
+        tricks_f[f - 1] = (sv[30] >> (5 * i)) & 31;
+        g_tricks += tricks_f[f - 1];
+        hp_before[f - 1] = max_i64(0, hp[f - 1] - ((sv[52] >> (10 + 7 * i)) & 127));
+    }
+    for (let mut c: i64 = 0; c < NC; c += 1) { put_code(c, (sv[31 + c / 3] >> (10 * (c % 3))) & 1023); }
+    g_soot_left = count_soot();
+    g_befriended = sleepover(h) && tricks_f[street_friend(h) - 1] > 0;
+    if (((sv[27] >> 30) & 1) != 0) {
+        g_end = goals_met() ? 1 : 2;
+        begin_results();
+        return;
+    }
+    settle_all();
+    lift_all();
+    music_scene();
 }
 
 fn load_all() -> bool {
@@ -3418,6 +3473,7 @@ fn draw_card() {
     at(8, 6, AMBER); text("NO. "); num(g_sel_house + 1); text(" "); street_name(g_sel_house);
     at(8, 20, FROST); text("MOVES "); num(LV_MOVES[g_sel_house]);
     text("  2 GLINTS AT "); num(LV_LEFT2[g_sel_house]); text(", 3 AT "); num(LV_LEFT3[g_sel_house]);
+    let here: bool = waiting_here();
     for (let mut i: i64 = 0; i < 2; i += 1) {
         let k: i64 = goal_of(g_sel_house, i) / 100000;
         if (k != G_NONE) {
@@ -3428,13 +3484,22 @@ fn draw_card() {
     at(8, 58, MIST);
     tip_text(card_caption(g_sel_house));
     let tip: i64 = tip_of_house(g_sel_house);
-    if (TIPS == 1 && tip >= 0 && tip_seen(tip)) { at(8, 76, AMBER); text("SELECT: SHOW ME AGAIN"); }
+    if (TIPS == 1 && tip >= 0 && tip_seen(tip) && !here) { at(8, 76, AMBER); text("SELECT: SHOW ME AGAIN"); }
     at(8, 92, MIST); text("FRIENDS ON THE BOARD");
     let hosts: i64 = hosts_for(g_sel_house);
     for (let mut i: i64 = 0; i < friends_in(hosts); i += 1) { draw_portrait(nth_friend(hosts, i), 8 + i * 26, 100); }
     draw_glints_row(100, 104, glints[g_sel_house]);
     at(100, 94, MIST); text("BEST");
-    at(8, 134, FROST); text("A: LIGHT IT  B: BACK");
+    if (here && g_card_ask) {
+        at(8, 126, FLAME); text("NEW BOARD? THIS ONE GOES. A: YES");
+        at(8, 134, FROST); text("B: NO");
+    } else if (here) {
+        at(8, 126, GLOW); text("LEFT OFF: "); num((sv[27] >> 6) & 63); text(" MOVES LEFT");
+        at(8, 134, FROST); text("A: CARRY ON  START: NEW BOARD  B: BACK");
+    } else {
+        if (board_waits()) { at(8, 126, MIST); text("A HERE ENDS THE BOARD AT NO. "); num((sv[27] & 63) + 1); }
+        at(8, 134, FROST); text("A: LIGHT IT  B: BACK");
+    }
 }
 
 fn draw_title() {
@@ -3466,7 +3531,7 @@ fn draw_house(h: i64, hx: i64) {
     color(open ? SLATE : DUSK); rect(hx, 84, 24, 28);
     color(open ? EMBER : CINDER);
     for (let mut r: i64 = 0; r < 10; r += 1) { rect(hx + 11 - r, 75 + r, 2 * r + 3, 1); }
-    color(CINDER); rect(hx + 9, 100, 6, 12);
+    color(board_waits() && (sv[27] & 63) == h && (frame() / 20) % 2 == 0 ? AMBER : CINDER); rect(hx + 9, 100, 6, 12);
     color(WINDOW_COLOR[lit]); rect(hx + 3, 90, 6, 6); rect(hx + 15, 90, 6, 6);
     if (lit > 0) { color(AMBER); rectb(hx + 2, 89, 8, 8); rectb(hx + 14, 89, 8, 8); }
     at(hx + (h < 9 ? 10 : 8), 64, open ? FROST : STEEL);

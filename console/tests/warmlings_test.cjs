@@ -1683,11 +1683,14 @@ function sbSession(E, src, seed, saves) {
   s.settle = (limit) => {
     for (let t = 0; t < (limit || 3000); t++) {
       if (s.blocks.length > s.taken) return s.blocks[s.taken++];
+      if (s.q && ((s.q.mode === 3 && s.q.phase === 6) || s.q.mode === 4)) return null;
       s.pump(0);
     }
     return null;
   };
-  s.move = (blk, a, c) => { for (const m of moveQueue(+blk[5 + 2 * N], a, c)) s.pump(m); };
+  // a tip's first press must not be the B that ends it
+  s.skipB = false;
+  s.move = (blk, a, c) => { const q = moveQueue(+blk[5 + 2 * N], a, c); for (const m of (s.skipB ? q.slice(2) : q)) s.pump(m); };
   return s;
 }
 
@@ -1788,7 +1791,341 @@ async function suspendedBoard(E) {
     const after = E.saves();
     ok(after[26] === 0 && after[0] === 1464598529 && after[63] === mainSum(after), 'suspended board: a new game writes slot 26 = 0: ' + after[26]);
   }
-  note('suspended board: kept after a move, words decode to the settle line, nothing written mid-cascade, damage drops only the board');
+
+  // the screen after a tick as the card draws it: the rightmost lit column of the bottom line, and whether a row band holds a colour
+  const lastColumn = (y0, y1) => { const fb = E.fb(); let x = -1; for (let y = y0; y <= y1; y++) for (let c = 0; c < 160; c++) if (fb[y * 160 + c] !== 1) x = Math.max(x, c); return x; };
+  const hasColour = (y0, y1, colour) => { const fb = E.fb(); for (let y = y0; y <= y1; y++) for (let c = 0; c < 160; c++) if (fb[y * 160 + c] === colour) return true; return false; };
+  const GLOW = 13, FLAME = 10, MIST = 6, AMBER = 12, CINDER = 8;
+
+  // the title, then the lane (the waiting house is selected), then A on its card, then A: carries on
+  const carryOn = (s, label) => {
+    s.wait(29); s.pump(BTN.START); s.wait(2);
+    const lane = { mode: s.q.mode, sel: s.q.sel };
+    s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2);
+    const card = { mode: s.q.mode, waits: s.q.waits, ask: s.q.ask };
+    s.wait(CARD_A_GUARD + 2);
+    return { lane, card };
+  };
+  // from the lane (LEAVE HOUSE puts the player there with the house selected) to the card
+  const laneToCard = (s) => { s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2); s.wait(CARD_A_GUARD + 2); };
+  const leaveHouse = (s) => { s.press(BTN.START, 2); for (let i = 0; i < 4; i++) s.press(BTN.DOWN, 1); s.press(BTN.A, 2); };
+
+  // (a), (b): the goal player plays `after` moves, leaves (a reset, or LEAVE HOUSE), carries on, and plays `more`; the settles after the resume equal an uninterrupted run's
+  const uninterrupted = (house, seed, moves) => {
+    const s = sbSession(E, cart(), seed, sbFixture(house, { parcel: true }));
+    s.toBoard();
+    const bot = sbBot(house, seed + 1);
+    let blk = s.settle();
+    const blocks = [blk];
+    for (let i = 0; i < moves && blk; i++) { const mv = bot.decide(blk); if (!mv) break; s.move(blk, ...mv); blk = s.settle(); if (blk) blocks.push(blk); }
+    return blocks;
+  };
+  const interrupted = (house, seed, after, more, how) => {
+    const s = sbSession(E, cart(), seed, sbFixture(house, { parcel: true }));
+    s.toBoard();
+    const bot = sbBot(house, seed + 1);
+    let blk = s.settle();
+    const blocks = [blk];
+    for (let i = 0; i < after; i++) { s.move(blk, ...bot.decide(blk)); blk = s.settle(); blocks.push(blk); }
+    const saved = E.saves();
+    const owed = { buttons: s.q.buttons, front: s.q.front, matches: s.q.matches, hosts: s.q.hosts, befriended: s.q.befriended };
+    const out = { fails: [], blocks: [], saved };
+    if (how === 'reset') {
+      s.reset();
+      s.wait(29); s.pump(BTN.START); s.wait(2);
+      if (s.q.mode !== 1 || s.q.sel !== house) out.fails.push('the title did not open the lane on house ' + (house + 1) + ': ' + JSON.stringify(s.q));
+      s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2);
+    } else {
+      leaveHouse(s);
+      if (s.q.mode !== 1 || s.q.buttons !== owed.buttons || s.q.front !== owed.front || s.q.matches !== owed.matches) out.fails.push('LEAVE HOUSE with a kept board credited or did not reach the lane: ' + JSON.stringify(s.q) + ' ' + JSON.stringify(owed));
+      if (E.saves()[26] !== SB_MAGIC) out.fails.push('LEAVE HOUSE dropped the board');
+      s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2);
+    }
+    if (s.q.mode !== 2 || s.q.waits !== 1) out.fails.push('the card of the waiting house did not show: ' + JSON.stringify(s.q));
+    if (lastColumn(134, 141) < 130 || !hasColour(126, 133, GLOW)) out.fails.push('the card does not offer CARRY ON and LEFT OFF');
+    s.wait(CARD_A_GUARD + 2);
+    const w0 = s.writes.length;
+    s.pump(BTN.A);
+    const r1 = s.settle();
+    out.writes = s.writes.slice(w0);
+    if (!r1) { out.fails.push('no settle after the resume'); return out; }
+    if (s.q.tip !== -1 || s.tips.length) out.fails.push('a tip ran on the resumed board');
+    if (!sameBlock(r1, blocks[after])) out.fails.push('the settle after the resume is not the settle before it');
+    if (s.q.hosts !== owed.hosts || s.q.befriended !== owed.befriended) out.fails.push('the host places or the befriended goal changed over the resume: ' + owed.hosts + '/' + owed.befriended + ' to ' + s.q.hosts + '/' + s.q.befriended);
+    if (house === 39 && after > 1 && owed.hosts === 0) out.fails.push('house 40 had no host place to keep');
+    out.blocks.push(r1);
+    blk = r1;
+    for (let i = 0; i < more && blk; i++) { const mv = bot.decide(blk); if (!mv) break; s.move(blk, ...mv); blk = s.settle(); if (blk) out.blocks.push(blk); }
+    out.sess = s;
+    return out;
+  };
+  const compareRuns = (label, house, seed, after, more, how, whole) => {
+    const full = whole || uninterrupted(house, seed, after + more);
+    const run = interrupted(house, seed, after, more, how);
+    const bad = run.fails.slice();
+    if (run.writes && run.writes.length) bad.push('the resume wrote ' + JSON.stringify(run.writes.map((x) => x.slots)));
+    let compared = 0;
+    for (let i = 1; i < run.blocks.length && after + i < full.length; i++) {
+      compared++;
+      if (!sameBlock(run.blocks[i], full[after + i])) bad.push('settle ' + i + ' after the resume differs from the uninterrupted run: ' + run.blocks[i].filter((v, j) => v !== full[after + i][j] && j !== 5 + 2 * N).length + ' lines');
+    }
+    ok(bad.length === 0 && compared >= 3, label + ' (' + compared + ' settles compared of ' + full.length + ' and ' + run.blocks.length + '): ' + bad.slice(0, 4).join(' | '));
+    return run;
+  };
+  for (const house of [2, 30, 39, 49]) {
+    // the board of house 40 is played from a seed whose goal player befriends Lulu while the other goal is still open
+    const seed = house === 39 ? 401 : 200 + house;
+    const full = uninterrupted(house, seed, 14);
+    let after = Math.max(1, Math.min(4, full.length - 5));
+    if (house === 39) {
+      const woke = full.findIndex((blk) => decodeBoard(blk, 5).b.some((v) => (v & 7) === 5 && ((v >> 5) & 3) !== 0));
+      ok(woke >= 1, 'suspended board: the goal player wakes Lulu on house 40: settle ' + woke);
+      if (woke >= 1) {
+        after = woke;
+        ok(+full[woke][3] === 1, 'suspended board: when Lulu has woken the FRIEND goal is still open: ' + full[woke][3]);
+      }
+    }
+    compareRuns('suspended board (a): house ' + (house + 1) + ', a reset, START, A, A carries on', house, seed, after, 4, 'reset', full);
+    compareRuns('suspended board (b): house ' + (house + 1) + ', LEAVE HOUSE keeps the board and the card carries on', house, seed, after, 4, 'leave', full);
+    if (house === 39) {
+      const done = full.findIndex((blk) => +blk[3] === 0 && +blk[4] > 0);
+      if (ok(done >= 1 && done + 2 < full.length, 'suspended board: Lulu befriended with the other goal still open: settle ' + done)) {
+        compareRuns('suspended board (a): house 40 after Lulu tricked, the FRIEND goal stays done', house, seed, done, Math.min(3, full.length - done - 1), 'reset', full);
+      }
+    }
+  }
+
+  // (c) a reset while the house is ending resumes at the results, and what the house earned is credited exactly once
+  {
+    const house = 2, seed = 291;
+    const finish = (interrupt) => {
+      const s = sbSession(E, cart(), seed, sbFixture(house, { parcel: true }));
+      s.toBoard();
+      const bot = sbBot(house, seed + 1);
+      let blk = s.settle();
+      for (let i = 0; i < 40 && blk; i++) { s.move(blk, ...bot.decide(blk)); blk = s.settle(); }
+      const kept = E.saves();
+      const ended = { flag: (kept[27] >> 30) & 1, magic: kept[26], sum: kept[53] === boardSum(kept) };
+      if (interrupt) {
+        s.wait(3);
+        s.reset();
+        const r = carryOn(s);
+        ended.lane = r.lane; ended.card = r.card;
+        s.pump(BTN.A);
+        s.wait(2);
+      } else {
+        for (let t = 0; t < 120 && !s.ends.length; t++) s.pump(0);
+      }
+      const words = E.saves();
+      const e = s.ends[0];
+      s.wait(30);
+      return { ended, words, e, mode: s.q.mode, later: E.saves(), tick: s.tick };
+    };
+    const plain = finish(false), cut = finish(true);
+    ok(plain.ended.flag === 1 && plain.ended.magic === SB_MAGIC && plain.ended.sum, 'suspended board (c): entering the end keeps the board with the ended flag: ' + JSON.stringify(plain.ended));
+    ok(cut.ended.card && cut.ended.card.waits === 1, 'suspended board (c): the ended board waits on its card');
+    ok(cut.mode === 4 && !!cut.e, 'suspended board (c): the resume of an ended board goes straight to the results (mode ' + cut.mode + ')');
+    ok(!!plain.e && !!cut.e && plain.e.join() === cut.e.join(), 'suspended board (c): the results line equals the uninterrupted run\'s: ' + (plain.e || []).join() + ' / ' + (cut.e || []).join());
+    const same = (a, b) => a.slice(0, 26).join() === b.slice(0, 26).join() && a[63] === b[63];
+    ok(same(plain.words, cut.words), 'suspended board (c): Buttons, lifetime matches, front warmth and every main word equal the uninterrupted run\'s: ' + plain.words.slice(0, 26).map((v, i) => v !== cut.words[i] ? i + ':' + v + '/' + cut.words[i] : '').filter(Boolean).join(' '));
+    ok(plain.words[26] === 0 && cut.words[26] === 0 && same(plain.later, cut.later), 'suspended board (c): the results drop the board and credit once: slot 26 ' + plain.words[26] + '/' + cut.words[26]);
+  }
+
+  // (d) closing a waiting board credits what wave 2's LEAVE HOUSE credits: from another house's card, and from START on its own card
+  {
+    const house = 10, seed = 301;
+    const waiting = () => {
+      const s = sbSession(E, cart(), seed, sbFixture(house, { parcel: true, buttons: 5 }));
+      s.toBoard();
+      const bot = sbBot(house, seed + 1);
+      let blk = s.settle();
+      let n = 0;
+      while (n < 9 && (n < 3 || s.q.flown === 0)) { s.move(blk, ...bot.decide(blk)); blk = s.settle(); n++; }
+      const owed = { buttons: s.q.buttons + Math.min(s.q.flown, 127), front: Math.min(s.q.front + Math.min(s.q.warmGain, 127), 127), matches: s.q.matches + Math.min(s.q.warmGain, 127), flown: s.q.flown, warm: s.q.warmGain };
+      leaveHouse(s);
+      return { s, owed };
+    };
+    {
+      const { s, owed } = waiting();
+      ok(owed.warm > 0 && s.q.mode === 1 && E.saves()[26] === SB_MAGIC, 'suspended board (d): a board with warmth ' + owed.warm + ' and ' + owed.flown + ' flown Buttons waits after LEAVE HOUSE');
+      s.press(BTN.LEFT, 14);
+      s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(2);
+      ok(s.q.mode === 2 && s.q.sel === house - 1 && s.q.waits === 1, 'suspended board (d): another house\'s card while a board waits: ' + JSON.stringify(s.q));
+      ok(hasColour(126, 133, MIST) && lastColumn(134, 141) < 100, 'suspended board (d): that card warns and offers only A: LIGHT IT');
+      s.wait(CARD_A_GUARD); s.pump(BTN.A); s.wait(2);
+      ok(s.q.mode === 3 && s.q.house === house - 1 && E.saves()[26] === 0, 'suspended board (d): A there starts that house and drops the waiting board: ' + JSON.stringify(s.q));
+      ok(s.q.buttons === owed.buttons && s.q.front === owed.front && s.q.matches === owed.matches, 'suspended board (d): closing it credited what LEAVE HOUSE would have: ' + [s.q.buttons, s.q.front, s.q.matches].join() + ' want ' + [owed.buttons, owed.front, owed.matches].join());
+    }
+    {
+      const { s, owed } = waiting();
+      s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2); s.wait(CARD_A_GUARD + 2);
+      s.pump(BTN.START); s.wait(2);
+      ok(s.q.mode === 2 && s.q.ask === 1 && hasColour(126, 133, FLAME), 'suspended board (d): START on the waiting card asks: ' + JSON.stringify(s.q));
+      s.pump(BTN.B); s.wait(2);
+      ok(s.q.mode === 2 && s.q.ask === 0 && s.q.waits === 1 && E.saves()[26] === SB_MAGIC && lastColumn(134, 141) >= 130, 'suspended board (d): B drops the question and the board still waits');
+      s.pump(BTN.START); s.wait(2);
+      ok(s.q.ask === 1, 'suspended board (d): START asks again');
+      s.pump(BTN.A); s.wait(2);
+      ok(s.q.mode === 3 && s.q.house === house && s.q.moves === MOVES[house] && E.saves()[26] === 0, 'suspended board (d): A closes it and starts the house afresh: ' + JSON.stringify(s.q));
+      ok(s.q.buttons === owed.buttons && s.q.front === owed.front && s.q.matches === owed.matches, 'suspended board (d): the question\'s A credited the same: ' + [s.q.buttons, s.q.front, s.q.matches].join() + ' want ' + [owed.buttons, owed.front, owed.matches].join());
+    }
+  }
+
+  // (e) a hot swap with a board waiting writes nothing, and the card still offers CARRY ON
+  {
+    const src = cart();
+    const s = sbSession(E, src, 311, sbFixture(2, { parcel: true }));
+    s.toBoard();
+    const bot = sbBot(2, 312);
+    let blk = s.settle();
+    for (let i = 0; i < 2; i++) { s.move(blk, ...bot.decide(blk)); blk = s.settle(); }
+    const moves = s.q.moves;
+    leaveHouse(s);
+    const words = E.saves();
+    let swap = E.load(src, 0);
+    ok(swap.rc === 1 && swap.diag === '' && E.stat(9) === 0, 'suspended board (e): the swap with a board waiting keeps every global: rc ' + swap.rc + ' reset ' + E.stat(9));
+    s.wait(5);
+    ok(JSON.stringify(E.saves()) === JSON.stringify(words) && s.q.waits === 1, 'suspended board (e): the swap and the ticks after it write nothing');
+    s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(2 + CARD_A_GUARD);
+    swap = E.load(src, 0);
+    s.wait(2);
+    ok(swap.rc === 1 && s.q.mode === 2 && s.q.waits === 1 && lastColumn(134, 141) >= 130 && JSON.stringify(E.saves()) === JSON.stringify(words), 'suspended board (e): a swap on the card keeps CARRY ON on offer');
+    s.pump(BTN.A); s.wait(2);
+    ok(s.q.mode === 3 && s.q.moves === moves && s.q.house === 2, 'suspended board (e): A after the swap carries on with ' + moves + ' moves left: ' + JSON.stringify(s.q));
+  }
+
+  // (f) while a tip runs nothing reaches 26..53; after it ends the next settle after a move keeps the board; a resume sets no tip up, and the next house still runs its own
+  {
+    const s = sbSession(E, withQ(withTips({ START_HOUSE: 5 })), 6005, null);
+    s.skipB = true;
+    for (let t = 1; t <= 96; t++) s.pump(t === 30 ? BTN.START : (t === 60 || t === 95) ? BTN.A : 0);
+    let blk = s.settle();
+    ok(s.q.tip === 5, 'suspended board (f): tip 5 runs on the first play of house 6: ' + s.q.tip);
+    s.move(blk, 5, 13);
+    blk = s.settle();
+    ok(s.q.tip === 5 && E.saves()[26] === 0 && !s.writes.some((x) => x.slots.some((i) => i >= 26 && i <= 53)), 'suspended board (f): a settle while the tip runs keeps nothing');
+    s.pump(BTN.B); s.wait(2);
+    ok(s.q.tip === -1 && ((E.saves()[23] >> 5) & 1) === 0, 'suspended board (f): B with the caption hidden ends the tip and leaves its bit clear: tip ' + s.q.tip);
+    const hint = +blk[6 + 2 * N];
+    s.move(blk, hint >> 6, hint & 63);
+    blk = s.settle();
+    const w = E.saves();
+    ok(w[26] === SB_MAGIC && w[53] === boardSum(w) && agrees(w, blk).length === 0, 'suspended board (f): the next settle after a move keeps the board');
+    ok(s.writes.filter((x) => x.slots.some((i) => i >= 26 && i <= 53)).length === 1, 'suspended board (f): the first write of 26..53 is that settle\'s');
+    s.reset();
+    const tipsBefore = s.tips.length;
+    carryOn(s);
+    s.pump(BTN.A);
+    const r1 = s.settle();
+    ok(!!r1 && s.q.tip === -1 && s.tips.length === tipsBefore && ((E.saves()[23] >> 5) & 1) === 0, 'suspended board (f): the resume sets no tip up on a house whose tip is unseen: tip ' + s.q.tip + ', records ' + (s.tips.length - tipsBefore));
+    leaveHouse(s);
+    s.press(BTN.LEFT, 14);
+    s.wait(LANE_A_GUARD); s.pump(BTN.A); s.wait(CARD_A_GUARD + 2); s.pump(BTN.A); s.wait(3);
+    ok(s.q.mode === 3 && s.q.house === 4 && s.q.tip === 4 && s.tips.includes(40000), 'suspended board (f): the next house with an unseen tip, played after the resume, runs it: tip ' + s.q.tip + ' house ' + s.q.house);
+  }
+
+  // (g), (h) START in the middle of a move waits for the settle, which has already kept the board; MUSIC from that pause writes the volume alone
+  {
+    const s = sbSession(E, cart(), 141, sbFixture(2, { parcel: true }));
+    s.toBoard();
+    const bot = sbBot(2, 142);
+    let blk = s.settle();
+    s.move(blk, ...bot.decide(blk));
+    s.wait(4);
+    ok(s.q.phase !== 0 && s.q.paused === 0, 'suspended board (g): the move is busy 4 ticks in');
+    s.pump(BTN.START);
+    let early = false, ticks = 0;
+    while (!s.q.paused && ticks < 600) { s.pump(0); ticks++; if (s.q.phase !== 0 && s.q.paused) early = true; }
+    blk = s.settle();
+    ok(s.q.paused === 1 && s.q.phase === 0 && !early, 'suspended board (g): the pause opens on an idle board after ' + ticks + ' ticks');
+    ok(E.saves()[26] === SB_MAGIC && agrees(E.saves(), blk).length === 0, 'suspended board (g): the settle kept the board before the pause opened');
+    for (let i = 0; i < 3; i++) s.press(BTN.DOWN, 1);
+    const w0 = s.writes.length;
+    s.press(BTN.A, 2);
+    const mw = s.writes.slice(w0);
+    ok(mw.length === 1 && mw[0].slots.every((i) => i === 1 || i === 63) && mw[0].q.phase === 0 && mw[0].q.paused === 1, 'suspended board (h): MUSIC from the queued pause writes only slot 1 and the checksum, on an idle board: ' + JSON.stringify(mw.map((x) => x.slots)));
+    ok(s.writes.filter((x) => x.q.mode === 3 && x.q.phase !== 0 && x.q.phase !== 6).length === 0, 'suspended board (h): nothing was written while the board was busy');
+  }
+
+  // (i): the title opens on the waiting house; the lane's door blinks
+  {
+    const s = sbSession(E, cart(), 151, sbFixture(10, { parcel: true }));
+    s.wait(29); s.pump(BTN.START); s.wait(2);
+    ok(s.q.mode === 1 && s.q.sel === 10 && s.q.waits === 0, 'suspended board (i): with nothing waiting the title opens on the first unlit house: ' + JSON.stringify(s.q));
+    for (let i = 0; i < 8; i++) s.press(BTN.LEFT, 14);
+    ok(s.q.sel === 2, 'suspended board (i): walked to house 3');
+    s.wait(10); s.pump(BTN.A); s.wait(CARD_A_GUARD + 4); s.pump(BTN.A);
+    const bot = sbBot(2, 152);
+    let blk = s.settle();
+    for (let i = 0; i < 2; i++) { s.move(blk, ...bot.decide(blk)); blk = s.settle(); }
+    s.reset();
+    s.wait(29); s.pump(BTN.START); s.wait(2);
+    ok(s.q.mode === 1 && s.q.sel === 2 && s.q.waits === 1, 'suspended board (i): the title opens on the waiting house, not the first unlit one: ' + JSON.stringify(s.q));
+    s.wait(10);
+    const sel = s.q.sel;
+    const cam = Math.min(Math.max(8 + sel * 32 + 9 - 80, 0), 50 * 32 + 16 - 160);
+    const door = (h) => 8 + h * 32 + 10 - cam;
+    const seen = new Set(), other = new Set();
+    for (let i = 0; i < 80; i++) { s.pump(0); const fb = E.fb(); seen.add(fb[101 * 160 + door(sel)]); other.add(fb[101 * 160 + door(sel - 1)]); }
+    ok(seen.has(AMBER) && seen.has(CINDER) && other.size === 1 && other.has(CINDER), 'suspended board (i): the waiting house\'s door blinks AMBER and CINDER, the next door stays CINDER: ' + [...seen].join('/') + ' vs ' + [...other].join('/'));
+  }
+
+  // (i), (j): a helper spent before the first move keeps the board; its used bit, and HEARTH BREATH's moves left and kind, survive a resume (a stand-in for the helpers, which wave 3 builds later)
+  {
+    const HELPER_PROBE = '\nglobal dbg_due: bool = false;\nfn dbg_helper() {\n    if (g_mode == M_BOARD && g_phase == P_IDLE && g_moves == g_moves_total && g_used == 0 && g_t == 20) {\n        g_used = 1;\n        g_breath_moves = 3;\n        g_breath_kind = 2;\n        save_all();\n        save_board();\n    }\n}\n';
+    let src = cart();
+    const swap = (old, nw) => { if (src.split(old).length !== 2) throw new Error('probe anchor ' + old.slice(0, 30)); src = src.replace(old, nw); };
+    swap('        g_moves -= 1;\n', '        g_moves -= 1;\n        if (g_breath_moves > 0) { dbg_due = true; }\n');
+    swap('    set_phase(P_IDLE);\n    trace_board("S");\n', '    set_phase(P_IDLE);\n    if (dbg_due) { dbg_due = false; g_breath_moves -= 1; }\n    trace_board("S");\n');
+    swap('    draw_screen();\n    dbg_q();\n}', '    draw_screen();\n    dbg_q();\n    dbg_helper();\n}');
+    src += HELPER_PROBE;
+    const s = sbSession(E, src, 161, sbFixture(2, { parcel: true }));
+    s.toBoard();
+    ok(!!s.settle() && E.saves()[26] === 0, 'suspended board (i): no board before the helper is spent');
+    s.wait(30);
+    let d = decodeSaved(E.saves());
+    ok(E.saves()[26] === SB_MAGIC && d.moves === MOVES[2] && d.used === 1 && d.breath === 3 && d.breathKind === 2 && E.saves()[53] === boardSum(E.saves()), 'suspended board (i): a helper spent before the first move keeps the board: ' + JSON.stringify({ used: d.used, breath: d.breath, kind: d.breathKind, moves: d.moves }));
+    s.reset();
+    carryOn(s); s.pump(BTN.A);
+    ok(!!s.settle() && s.q.used === 1 && s.q.breath === 3 && s.q.breathKind === 2 && s.q.moves === MOVES[2], 'suspended board (j): a resume before the first move shows the helper used and the breath at 3 of kind 2: ' + JSON.stringify(s.q));
+    const bot = sbBot(2, 162);
+    const blk = s.blocks[s.blocks.length - 1];
+    s.move(blk, ...bot.decide(blk));
+    ok(!!s.settle() && s.q.breath === 2, 'suspended board (j): one move after the pick the count reads 2: ' + s.q.breath);
+    s.reset();
+    carryOn(s); s.pump(BTN.A);
+    ok(!!s.settle() && s.q.used === 1 && s.q.breath === 2 && s.q.breathKind === 2, 'suspended board (j): a resume shows 2 left, kind 2 and the helper used: ' + JSON.stringify(s.q));
+  }
+
+  // cells with an unknown code restore as empty and the rise refills them; a board saved under another hole mask never puts a piece in a hole
+  {
+    const make = (house, seed, src, fixture, moves) => {
+      const s = sbSession(E, src, seed, fixture);
+      s.toBoard();
+      const bot = sbBot(house, seed + 1);
+      let blk = s.settle();
+      for (let i = 0; i < moves; i++) { s.move(blk, ...bot.decide(blk)); blk = s.settle(); }
+      return E.saves();
+    };
+    const resumeOf = (src, words, seed) => { const s = sbSession(E, src, seed, words); carryOn(s); s.pump(BTN.A); return { s, r1: s.settle() }; };
+    const words = make(2, 171, cart(), sbFixture(2, { parcel: true }), 3);
+    const damaged = words.slice();
+    const c = 10, slot = 31 + Math.floor(c / 3), shift = 10 * (c % 3);
+    damaged[slot] = (damaged[slot] & ~(63 << shift)) | (60 << shift);
+    damaged[53] = boardSum(damaged);
+    const { r1 } = resumeOf(cart(), damaged, 172);
+    const { b, l } = r1 ? decodeBoard(r1, 5) : { b: [0], l: [0] };
+    HOUSE_KINDS = kindsOf(2);
+    ok(!!r1 && b.every((v, i) => v !== 0 || (l[i] & 16)) && rules(HOUSE_KINDS).standing(b) < 0 && rules(HOUSE_KINDS).moves(b, l).length > 0, 'suspended board: a cell with an unknown code comes back as a piece, with no run standing');
+
+    const holesOf = (src, h, v) => src.replace(/^const LV_HOLES: i64\[50\] = \[([^\]]*)\];/m, (m0, list) => 'const LV_HOLES: i64[50] = [' + list.split(',').map((x, i) => (i === h ? String(v) : x.trim())).join(', ') + '];');
+    const held = make(12, 181, holesOf(cart(), 12, 0), sbFixture(12, { parcel: true }), 2);
+    const { r1: r2 } = resumeOf(cart(), held, 182);
+    const board = r2 ? decodeBoard(r2, 5) : { b: [0], l: [0] };
+    const holes = board.l.filter((v) => (v & 16) !== 0).length;
+    ok(!!r2 && holes > 0 && board.l.every((v, i) => !(v & 16) || board.b[i] === 0), 'suspended board: a board saved with no holes and resumed under house 13\'s holes puts no piece in them (' + holes + ' holes)');
+  }
+  note('suspended board: carried on from the card after a reset or LEAVE HOUSE, credited once when closed, tips, hot swap, title and door');
 }
 
 // ---- 13c. every return to the lane goes through enter_lane (plan 3.4) ----
