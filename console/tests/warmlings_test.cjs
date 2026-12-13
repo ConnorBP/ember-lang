@@ -198,6 +198,9 @@ function rules(kinds) {
   return { kindOf, mk, movableAt, special, runsAt, standing, swapGain, moves, feedsFriend };
 }
 
+// a piece value of a clump: kind 7 (a fixed piece) with sub 2
+const isClump = (v) => (v & 7) === 7 && ((v >> 3) & 3) === 2;
+
 function decodeBoard(lines, offset) {
   const b = new Array(N * N).fill(0), l = new Array(N * N).fill(0);
   for (let y = 0; y < N; y++) {
@@ -210,6 +213,9 @@ function decodeBoard(lines, offset) {
 }
 
 const HOUSE_COUNT = +SOURCE.match(/^const HOUSES: i64 = (\d+);/m)[1];
+// a Sleepover is the ninth house of streets 1 to 4; street 5 has none
+const sleepover = (h) => h % 10 === 9 && h < 40;
+const CLUMP_HOUSES = new Set(SOURCE.match(/^const LV_CLUMPS: i64\[\d+\] = \[([^\]]*)\];/m)[1].split(',').map((x, h) => (+x > 0 ? h : -1)).filter((h) => h >= 0));
 const kindsOf = (house) => (house >= 20 ? 6 : 5);
 let HOUSE_KINDS = 5;
 const HASH_RUN = { seed: 0xC0FFEE, botSeed: 9, ticks: 12000, badPct: 8, policy: 'greedy' };
@@ -265,11 +271,13 @@ function goalValue(m, l, st, stalling) {
   v += thaw * (asked(GOAL_MELT) ? 7 : nearly(GOAL_MELT) ? -30 : 1);
   const gather = [GOAL_A[st.house], GOAL_B[st.house]].map((g) => ((g / 100000) | 0) === GOAL_GATHER ? Math.floor((g % 100000) / 1000) : 0).find((x) => x) || 0;
   if (gather) { let n = 0; for (const c of cells) if ((m.t[c] & 7) === gather && !((l[c] >> 2) & 3)) n++; v += n * (asked(GOAL_GATHER) ? 5 : 0.5); }
-  const fixedNear = new Set(), friends = new Map();
+  const fixedNear = new Set(), clumpsNear = new Set(), friends = new Map();
   for (const c of cells) for (const d of [c, ...neighbours(c)]) {
-    if ((m.t[d] & 7) === 7) fixedNear.add(d);
+    if (isClump(m.t[d])) clumpsNear.add(d);
+    else if ((m.t[d] & 7) === 7) fixedNear.add(d);
     if (((m.t[d] >> 5) & 3) && (m.t[d] & 7) !== 7) friends.set(d, (m.t[d] >> 5) & 3);
   }
+  v += clumpsNear.size * (asked(GOAL_SOOT) ? 7 : nearly(GOAL_SOOT) ? -30 : 1);
   let warm = 0; for (const d of fixedNear) if (l[d] & 32) warm++;
   v += fixedNear.size * (asked(GOAL_WAKE) || asked(GOAL_FRIEND) ? 9 : 2) - (nearly(GOAL_WAKE) || nearly(GOAL_FRIEND) ? 30 * warm : 0);
   for (const size of friends.values()) v += (asked(GOAL_GROW) || asked(GOAL_FRIEND) ? 8 : 3) + (size === 3 ? (asked(GOAL_GROW) || asked(GOAL_FRIEND) ? 25 : nearly(GOAL_GROW) || nearly(GOAL_FRIEND) ? -30 : 8) : 0);
@@ -380,6 +388,18 @@ async function play(E, src, opt) {
         if (prev && (prev.l[c] & 12) && (l[c] & 12) && (b[c] & 7) !== (prev.b[c] & 7)) fail('a frozen piece moved at cell ' + c + ' at ' + t);
       }
       const frostNow = l.reduce((a, v) => a + ((v >> 2) & 3), 0);
+      const clumps = [];
+      for (let c = 0; c < N * N; c++) if (isClump(b[c])) clumps.push(c);
+      if (prev) {
+        // a clump is never made, and a move leaves it where it was, one row lower, or scrubbed away
+        const before = [];
+        for (let c = 0; c < N * N; c++) if (isClump(prev.b[c])) before.push(c);
+        if (clumps.length > before.length) fail('a clump appeared at ' + t);
+        for (const c of clumps) if (!before.includes(c) && !before.includes(c - N)) fail('a clump moved other than one row down to cell ' + c + ' at ' + t);
+        res.sank = (res.sank || 0) + clumps.filter((c) => !before.includes(c)).length;
+        res.scrubbed = (res.scrubbed || 0) + Math.max(0, before.length - clumps.length);
+        if (last && last.bad && clumps.join() !== before.join()) fail('a swap with no match moved a clump at ' + t);
+      }
       if (prev) {
         if (frostNow > prev.frost) fail('frost grew at ' + t);
         if (score < prev.score) fail('score went down at ' + t);
@@ -396,6 +416,7 @@ async function play(E, src, opt) {
       }
       for (const v of b) if (v >= 8 && v < 32 && (v & 7) !== 7) { res.specials++; break; }
       prev = { b, l, score, g1, g2, moves: movesLeft, frost: frostNow };
+      if (clumps.length) res.clumps = (res.clumps || 0) + 1;
       // choose the next action
       const bad = rand(100) < (opt.badPct || 0);
       let a, c;
@@ -458,18 +479,33 @@ async function main() {
   // ---- 1b. every goal fits its board: a target the layers cannot supply makes the house unwinnable ----
   {
     const popcount = (v) => { let n = 0; for (let b = BigInt(v); b > 0n; b >>= 1n) { n += Number(b & 1n); } return n; };
-    const SOOT1 = table('LV_SOOT1'), SOOT2 = table('LV_SOOT2'), FROST1 = table('LV_FROST1'), FROST2 = table('LV_FROST2'), SLEEP = table('LV_SLEEP');
-    const kindlings = (h) => { let n = 0; for (let v = BigInt(SLEEP[h]); v > 0n; v >>= 8n) { n += 1; } return h % 10 === 9 ? n - 1 : n; };
+    const SOOT1 = table('LV_SOOT1'), SOOT2 = table('LV_SOOT2'), FROST1 = table('LV_FROST1'), FROST2 = table('LV_FROST2'), SLEEP = table('LV_SLEEP'), HOLES = table('LV_HOLES');
+    const CLUMPS = SOURCE.match(/^const LV_CLUMPS: i64\[(\d+)\] = \[([^\]]*)\];/m);
+    ok(!!CLUMPS && +CLUMPS[1] === GOAL_A.length, 'clumps: LV_CLUMPS has an entry for every house');
+    const clumpCells = (h) => { const cells = []; for (let v = BigInt(CLUMPS[2].split(',')[h]); v > 0n; v >>= 8n) { cells.push(Number(v & 255n) - 1); } return cells; };
+    const mirrored = (mask) => { const cells = new Set(); for (let b = 0; b < 32; b++) if ((BigInt(mask) >> BigInt(b)) & 1n) { cells.add((b >> 2) * N + (b & 3)); cells.add((b >> 2) * N + N - 1 - (b & 3)); } return cells; };
+    const kindlings = (h) => { let n = 0; for (let v = BigInt(SLEEP[h]); v > 0n; v >>= 8n) { n += 1; } return sleepover(h) ? n - 1 : n; };
     const problems = [];
     for (let h = 0; h < GOAL_A.length; h++) {
+      const clumps = clumpCells(h);
+      const blocked = new Set([...mirrored(HOLES[h]), ...mirrored(FROST1[h]), ...mirrored(FROST2[h])]);
+      for (let v = BigInt(SLEEP[h]); v > 0n; v >>= 8n) blocked.add(Number(v & 255n) - 1);
+      if (clumps.length > 7) { problems.push('house ' + (h + 1) + ' has ' + clumps.length + ' clumps'); }
+      if (h < 30 && clumps.length) { problems.push('house ' + (h + 1) + ' has clumps before street 4'); }
+      if (clumps.some((c) => blocked.has(c))) { problems.push('house ' + (h + 1) + ' has a clump on a hole, a frost cell, a kindling or the sleeper'); }
+      if (new Set(clumps).size !== clumps.length) { problems.push('house ' + (h + 1) + ' lists a clump cell twice'); }
       for (const goal of [GOAL_A[h], GOAL_B[h]]) {
         const kind = Math.floor(goal / 100000), target = goal % 100000;
-        if (kind === 2 && target > 2 * (popcount(SOOT1[h]) + popcount(SOOT2[h]))) { problems.push('house ' + (h + 1) + ' sweeps ' + target); }
+        if (kind === 2 && target > 2 * (popcount(SOOT1[h]) + popcount(SOOT2[h])) + clumps.length) { problems.push('house ' + (h + 1) + ' sweeps ' + target); }
         if (kind === 6 && target > 2 * (popcount(FROST1[h]) + popcount(FROST2[h]))) { problems.push('house ' + (h + 1) + ' thaws ' + target); }
         if (kind === 3 && target > kindlings(h)) { problems.push('house ' + (h + 1) + ' wakes ' + target); }
         if (kind === 7 && Math.floor(target / 1000) > (h < 20 ? 5 : 6)) { problems.push('house ' + (h + 1) + ' gathers a missing kind'); }
-        if (kind === 5 && h % 10 !== 9) { problems.push('house ' + (h + 1) + ' asks for a friend'); }
+        if (kind === 5 && !sleepover(h)) { problems.push('house ' + (h + 1) + ' asks for a friend'); }
+        // the suspended board keeps each goal in a small field (plan 3.6.3)
+        const room = { 1: 655350, 3: 15, 4: 31, 6: 63, 7: 31 }[kind];
+        if (room !== undefined && (kind === 7 ? target % 1000 : target) > room) { problems.push('house ' + (h + 1) + ' has a goal of ' + target + ' that the suspended board cannot keep'); }
       }
+      if (MOVES[h] > 63) { problems.push('house ' + (h + 1) + ' has ' + MOVES[h] + ' moves, more than the suspended board keeps'); }
     }
     ok(problems.length === 0, 'goals fit their boards: ' + problems.join(', '));
     if (problems.length === 0) { note('goals fit their boards'); }
@@ -526,6 +562,7 @@ async function main() {
   let anyEnds = 0;
   const houseStats = [];
   const botHouses = [0, 2, 3, 4, 5, 6, 7, 8, 9].concat(Array.from({ length: HOUSE_COUNT - 10 }, (x, i) => i + 10));
+  const clumpStats = { sank: 0, scrubbed: 0 };
   for (const h of botHouses) {
     const src = patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: h });
     const r = await play(E, src, { seed: SEEDS + h, botSeed: 77 + h, ticks: 9000, badPct: 8, policy: 'greedy', house: h });
@@ -533,13 +570,18 @@ async function main() {
     anyEnds += r.ends.length;
     ok(r.fails.length === 0, 'house ' + (h + 1) + ' bot: ' + r.fails.join(' | '));
     ok(r.settles > 20 && r.swaps > 20, 'house ' + (h + 1) + ' bot played: ' + r.settles + ' settles');
+    if (CLUMP_HOUSES.has(h)) {
+      ok((r.clumps || 0) > 0, 'house ' + (h + 1) + ' bot saw its clumps on settled boards: ' + (r.clumps || 0));
+      clumpStats.sank += r.sank || 0; clumpStats.scrubbed += r.scrubbed || 0;
+    }
     for (const e of r.ends) {
       if (e.won) ok(e.glints === (e.movesLeft >= LEFT3[e.house] ? 3 : e.movesLeft >= LEFT2[e.house] ? 2 : 1), 'house ' + (e.house + 1) + ' Glints ' + e.glints + ' for ' + e.movesLeft + ' moves left');
       else ok(e.glints === 0, 'house ' + (e.house + 1) + ' a loss has no Glints');
     }
   }
   ok(anyEnds > 0, 'the bot finished at least one house: ' + anyEnds);
-  note('bot: ' + botHouses.length + ' houses, ' + houseStats.reduce((a, r) => a + r.settles, 0) + ' settles, ' + anyEnds + ' houses ended');
+  if (CLUMP_HOUSES.size) ok(clumpStats.sank > 0 && clumpStats.scrubbed > 0, 'clumps: the bot saw them sink ' + clumpStats.sank + ' times and scrubbed ' + clumpStats.scrubbed);
+  note('bot: ' + botHouses.length + ' houses, ' + houseStats.reduce((a, r) => a + r.settles, 0) + ' settles, ' + anyEnds + ' houses ended' + (CLUMP_HOUSES.size ? ', clumps sank ' + clumpStats.sank + ' and scrubbed ' + clumpStats.scrubbed : ''));
 
   // ---- 4. stirs ----
   {
@@ -1584,6 +1626,7 @@ async function probes(E) {
   const SPECIAL = { BELLOWS: 1, POT: 2, LANTERN: 3 };
   const piece = (k, s, w) => k + s * 8 + w * 32;
   const C = (x, y) => y * N + x;
+  const CLUMP = piece(7, 2, 0);
   const scenes = [
     // 0..5: the six pairs, sa then sb after the swap
     { setup: [[C(3, 4), piece(2, SPECIAL.BELLOWS, 0)], [C(4, 4), piece(3, SPECIAL.BELLOWS, 0)]], call: 'g_sa = 35; g_sb = 36; start_combo();' },
@@ -1601,19 +1644,42 @@ async function probes(E) {
     { setup: [], marks: [[C(1, 1), 4], [C(2, 2), 4], [C(3, 3), 4], [C(4, 4), 4], [C(5, 1), 4], [C(6, 6), 4]], call: 'g_gather_kind = 2; g_goal_k[0] = G_GATHER; g_goal_t[0] = 2020; resolve_pop();' },
     // 10: LANTERN NIGHT through the pop: a kindling beside a lifted treat warms one step and stays asleep
     { setup: [[C(2, 6), piece(2, SPECIAL.LANTERN, 0)], [C(3, 6), piece(5, SPECIAL.LANTERN, 0)], [C(5, 1), 7]], call: 'g_sa = 50; g_sb = 51; start_combo(); resolve_pop();' },
+    // 11: two clumps stacked sink together, the lower one first, and a piece rises through both
+    { setup: [[C(3, 2), CLUMP], [C(3, 3), CLUMP]], call: 'sink_clumps();' },
+    // 12: a clump on the hearth row, above a kindling, above frost and above a gap stays
+    { setup: [[C(3, 7), CLUMP], [C(1, 1), CLUMP], [C(1, 2), 7], [C(5, 1), CLUMP], [C(6, 1), CLUMP], [C(6, 2), 0]], layers: [[C(5, 2), 4], [C(6, 2), 16]], call: 'sink_clumps();' },
+    // 13: a mark beside a clump scrubs it (20 points, one soot less) and leaves a clump that no mark touches
+    { setup: [[C(4, 3), CLUMP], [C(0, 0), CLUMP]], marks: [[C(4, 4), 1]], pre: 'g_soot_left = 3;', call: 'warm_sleepers();' },
+    // 14: on the hearth row a scrubbed clump flies a Button
+    { setup: [[C(4, 7), CLUMP]], marks: [[C(3, 7), 1]], pre: 'g_soot_left = 1;', call: 'warm_sleepers();' },
+    // 15: a blast that marks a clump scrubs it and never fires it as a potbelly
+    { setup: [[C(3, 3), CLUMP]], marks: [[C(3, 3), 4]], pre: 'g_soot_left = 1;', call: 'resolve_marks(); resolve_pop();' },
+    // 16: SWEEP counts a clump as one layer of soot
+    { setup: [[C(2, 2), CLUMP], [C(5, 5), CLUMP]], layers: [[C(1, 1), 2]], call: '' },
+    // 17..20: WARM WINGS from cell 27 warms the farthest kindling or sleeper two steps
+    { setup: [[C(7, 7), 7], [C(0, 0), 7]], call: 'warm_wings(27, false);' },
+    { setup: [[C(0, 0), 7], [C(6, 0), 7]], call: 'warm_wings(27, false);' },
+    { setup: [[C(7, 7), 7], [C(0, 0), 7]], layers: [[C(7, 7), 32]], call: 'warm_wings(27, false);' },
+    { setup: [[C(7, 7), 15], [C(1, 1), 7]], pre: 'g_house = 39;', call: 'warm_wings(27, false);' },
+    // 21..23: with none on the board her column pops, three columns at three hearts, and a clump is never taken for a kindling
+    { setup: [[C(6, 6), CLUMP]], call: 'warm_wings(27, false);' },
+    { setup: [[C(6, 6), CLUMP]], call: 'warm_wings(27, true);' },
+    { setup: [], call: 'warm_wings(24, true);' },
   ];
   const cell = (c) => `bd[${c[0]}] = ${c[1]};`;
   const lines = [];
   lines.push('global dbg_n: i64 = 0;');
-  lines.push('fn dbg_dump() {\n    trace("D");\n    for (let mut c: i64 = 0; c < NC; c += 1) { tracen(mark[c] as i64); tracen(bd[c] as i64); tracen(soot_layers[c] as i64); }\n    tracen(g_gathered);\n    tracen(goal_left(0));\n}');
-  lines.push('fn dbg_clear() {\n    g_kinds = 5;\n    g_house = 0;\n    g_chain = 1;\n    g_gathered = 0;\n    run_n = 0;\n    ns_n = 0;\n    for (let mut c: i64 = 0; c < NC; c += 1) { bd[c] = ((c % 8 + 2 * (c / 8)) % 5 + 1) as u8; soot_layers[c] = 0; mark[c] = 0; off[c] = 0; }\n}');
+  const EXTRA = ['g_soot_left', 'g_btn_house', 'bt_t[0] as i64', 'g_score', 'count_soot()', 'g_woken', 'g_hosts'];
+  lines.push('fn dbg_dump() {\n    trace("D");\n    for (let mut c: i64 = 0; c < NC; c += 1) { tracen(mark[c] as i64); tracen(bd[c] as i64); tracen(soot_layers[c] as i64); }\n    tracen(g_gathered);\n    tracen(goal_left(0));\n' + EXTRA.map((f) => '    tracen(' + f + ');').join('\n') + '\n}');
+  lines.push('fn dbg_clear() {\n    g_kinds = 5;\n    g_house = 0;\n    g_chain = 1;\n    g_gathered = 0;\n    g_soot_left = 0;\n    g_btn_house = 0;\n    g_score = 0;\n    g_woken = 0;\n    g_hosts = 1;\n    bt_i = 0;\n    for (let mut i: i64 = 0; i < 4; i += 1) { bt_t[i] = 0; }\n    run_n = 0;\n    ns_n = 0;\n    for (let mut c: i64 = 0; c < NC; c += 1) { bd[c] = ((c % 8 + 2 * (c / 8)) % 5 + 1) as u8; soot_layers[c] = 0; mark[c] = 0; off[c] = 0; }\n}');
   lines.push('fn dbg_run() {\n    if (dbg_n >= ' + scenes.length + ') { return; }\n    dbg_clear();');
   scenes.forEach((sc, i) => {
     lines.push('    if (dbg_n == ' + i + ') {');
     for (const c of sc.setup) lines.push('        ' + cell(c));
     for (const [c, v] of sc.layers || []) lines.push('        soot_layers[' + c + '] = ' + v + ';');
     for (const [c, v] of sc.marks || []) lines.push('        mark[' + c + '] = ' + v + ';');
-    lines.push('        ' + sc.call);
+    if (sc.pre) lines.push('        ' + sc.pre);
+    if (sc.call) lines.push('        ' + sc.call);
     lines.push('        dbg_dump();\n    }');
   });
   lines.push('    dbg_n += 1;\n}');
@@ -1630,7 +1696,7 @@ async function probes(E) {
     E.tick(0);
     const ls = E.log().split('\n').filter(Boolean); E.logClear();
     for (let i = 0; i < ls.length; i++) {
-      if (ls[i] === 'D') { dumps.push(ls.slice(i + 1, i + 1 + 64 * 3 + 2).map(Number)); i += 64 * 3 + 2; }
+      if (ls[i] === 'D') { dumps.push(ls.slice(i + 1, i + 1 + 64 * 3 + 2 + EXTRA.length).map(Number)); i += 64 * 3 + 2 + EXTRA.length; }
       else if (ls[i] === 'K') { cards = ls.slice(i + 1, i + 1 + HOUSE_COUNT + 3).map(Number); i += HOUSE_COUNT + 3; }
     }
   }
@@ -1718,10 +1784,43 @@ async function probes(E) {
     ok(n === want && want > 0, 'gather: ' + n + ' of the kind counted, want ' + want);
     ok(d[64 * 3 + 1] === Math.max(0, 20 - want), 'gather: the goal has ' + (20 - want) + ' left, reads ' + d[64 * 3 + 1]);
   }
+  // sinking soot (plan 3.5): a clump sinks one row a move, a mark beside it scrubs it, and on the hearth row that flies a Button
+  {
+    const extra = (d, k) => d[64 * 3 + 2 + k];
+    const [SOOT_LEFT, BUTTONS, BUTTON_FLIGHT, SCORE, SOOT, WOKEN, HOSTS] = [0, 1, 2, 3, 4, 5, 6];
+    let d = dumps[11];
+    ok(bd(d, C(3, 3)) === CLUMP && bd(d, C(3, 4)) === CLUMP && bd(d, C(3, 2)) === kindAt(C(3, 4)), 'clump: two stacked clumps sink one row each, the lower first, and the piece below rises through both: ' + [C(3, 2), C(3, 3), C(3, 4)].map((c) => bd(d, c)).join());
+    d = dumps[12];
+    ok(bd(d, C(3, 7)) === CLUMP && bd(d, C(1, 1)) === CLUMP && bd(d, C(1, 2)) === 7 && bd(d, C(5, 1)) === CLUMP && bd(d, C(5, 2)) === kindAt(C(5, 2)) && bd(d, C(6, 1)) === CLUMP && bd(d, C(6, 2)) === 0,
+      'clump: one on the hearth row, above a kindling, above frost or above a gap stays');
+    d = dumps[13];
+    ok(bd(d, C(4, 3)) === 0 && bd(d, C(0, 0)) === CLUMP && extra(d, SOOT_LEFT) === 2 && extra(d, SCORE) === 20 && extra(d, BUTTONS) === 0 && extra(d, BUTTON_FLIGHT) === 0,
+      'clump: a mark beside it scrubs it for 20 points and one soot less, a clump no mark touches stays, and no Button flies above the hearth row: ' + [bd(d, C(4, 3)), extra(d, SOOT_LEFT), extra(d, SCORE), extra(d, BUTTONS)].join());
+    d = dumps[14];
+    ok(bd(d, C(4, 7)) === 0 && extra(d, BUTTONS) === 1 && extra(d, BUTTON_FLIGHT) > 0 && extra(d, SCORE) === 20 && extra(d, SOOT_LEFT) === 0, 'clump: scrubbed on the hearth row it drops one Button: ' + [extra(d, BUTTONS), extra(d, BUTTON_FLIGHT), extra(d, SCORE)].join());
+    d = dumps[15];
+    const around = [];
+    for (let y = 2; y <= 4; y++) for (let x = 2; x <= 4; x++) if (C(x, y) !== C(3, 3)) around.push(C(x, y));
+    ok(bd(d, C(3, 3)) === 0 && around.every((c) => bd(d, c) === kindAt(c)) && extra(d, SOOT_LEFT) === 0 && extra(d, BUTTONS) === 0 && extra(d, SCORE) >= 20, 'clump: a blast on it scrubs it, never fires it as a potbelly and scores at least the scrub: ' + [bd(d, C(3, 3)), extra(d, SCORE)].join());
+    ok(extra(dumps[16], SOOT) === 4, 'clump: SWEEP counts a clump as one layer of soot: ' + extra(dumps[16], SOOT));
+    // WARM WINGS
+    d = dumps[17];
+    ok(bd(d, C(7, 7)) === 0 && extra(d, WOKEN) === 1 && bd(d, C(0, 0)) === 7 && lay(d, C(0, 0)) === 0, 'WARM WINGS: the farthest grey kindling wakes in one trick, a nearer one is left: ' + [bd(d, C(7, 7)), extra(d, WOKEN), bd(d, C(0, 0))].join());
+    d = dumps[18];
+    ok(bd(d, C(0, 0)) === 0 && bd(d, C(6, 0)) === 7 && extra(d, WOKEN) === 1, 'WARM WINGS: a tie goes to the first cell in order: ' + [bd(d, C(0, 0)), bd(d, C(6, 0))].join());
+    d = dumps[19];
+    ok(bd(d, C(7, 7)) === 0 && extra(d, WOKEN) === 1 && bd(d, C(0, 0)) === 7 && lay(d, C(0, 0)) === 0, 'WARM WINGS: a rosy kindling wakes with the first step and is not warmed twice: ' + [bd(d, C(7, 7)), extra(d, WOKEN)].join());
+    d = dumps[20];
+    ok(bd(d, C(7, 7)) === piece(5, 0, 1) && (extra(d, HOSTS) & 16) !== 0 && extra(d, WOKEN) === 0 && bd(d, C(1, 1)) === 7, 'WARM WINGS: the farthest sleeper wakes into the street friend: ' + [bd(d, C(7, 7)), extra(d, HOSTS)].join());
+    d = dumps[21];
+    ok(same(marked(d), cols(3, 3, 0, 7)) && bd(d, C(6, 6)) === CLUMP && extra(d, WOKEN) === 0, 'WARM WINGS: with no kindling or sleeper her column pops, and a clump is not one: ' + marked(d).join());
+    ok(same(marked(dumps[22]), cols(2, 4, 0, 7)), 'WARM WINGS: at three hearts three columns pop: ' + marked(dumps[22]).length + ' cells');
+    ok(same(marked(dumps[23]), cols(0, 1, 0, 7)), 'WARM WINGS: at the edge only the columns that exist pop: ' + marked(dumps[23]).length + ' cells');
+  }
   // goal cards: no house shows a caption that points at a board that is not there; a goal with no tip shows none
   {
     const tipText = {};
-    for (const m of SOURCE.matchAll(/case (\d+): text\("([^"]*)"\)/g)) if (+m[1] < 60) tipText[+m[1]] = m[2];
+    for (const m of SOURCE.matchAll(/case (\d+): text\("([^"]*)"\)/g)) if (+m[1] < 64) tipText[+m[1]] = m[2];
     const caps = cards.slice(0, HOUSE_COUNT);
     const bad = caps.map((id, h) => id >= 0 && (!tipText[id] || /\bHERE\b|PUSH IT|TRY HERE/.test(tipText[id])) ? 'house ' + (h + 1) + ' caption ' + id : '').filter(Boolean);
     ok(bad.length === 0 && caps.every((id) => id !== 0), 'goal cards: no card shows a pointing caption or the first tip: ' + bad.join(' | '));

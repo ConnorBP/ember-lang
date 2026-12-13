@@ -199,6 +199,23 @@ comments, the guide section, test names or commit text:
   Curl. Nearest: "Out of Chimney", an indie game whose smoke hero escapes a chimney (no shared names or mechanics).
   Puff, Pip and Wick are common words that other works also use (for example the song "Puff the Magic Dragon");
   pinned: Puff is never a dragon and never sings.
+- Searched for the wave 3 design (2026-12-12), none found as a game, a level, a move or a booster: WARM WINGS (nearby:
+  Pokemon's Gale Wings ability, Fire Emblem Heroes' Soaring Wings; pinned: it is only her warming rule, never a speed
+  or priority effect), HUSHABY HILL (nearby: "Hush Baby", "Hushabye Bay", the lullaby "Hushabye Mountain"; pinned: it
+  is never "Hushabye Mountain" and the street has no song of that name), EMBER BRIDGE (an unrelated studio and
+  Kena: Bridge of Spirits), "SO GLOWY" as a catchphrase, a "soot clump" blocker, and a sneeze as a booster (nearby:
+  the bubble game Sneezies, whose sneezing powder is unrelated; pinned: Puff's SNEEZE is only her trick and never
+  a powder or a chain reaction). MOONBEAM, round 1's trick for Lulu, sat next to Lunala's Moongeist Beam and is
+  dropped: Lulu has no moon, crescent or lunar trick anywhere. Her keepsake is a glass dewdrop and a wing charm.
+  Lulu (League of Legends' Fae Sorceress), Frosmoth (an ice moth) and Volcarona (a six-winged sun moth) are
+  neighbours; pinned (3.10): Lulu is a round lantern moth with two soft wings and two feathery antennae, no six
+  wings, no ice body, no hat, no staff and no fairy.
+  The soot clump sits next to Bejeweled 3's Butterflies, which rise a row a move, are matched by colour to free
+  them, and a spider at the top ends the game; ours sinks, is never matched by colour or freed, has no wings, no
+  face and no eyes, and nothing waits at the bottom or ends, costs or threatens anything.
+
+Required for wave 3: a clump is never matched by colour, never freed, and never ends or threatens anything; Lulu has
+no moon; the clump has no wings, no face and no eyes.
 
 Required: our own fiction and names (WARMLINGS, Cinder Close and its four streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, AGLOW, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
@@ -615,7 +632,7 @@ Their portraits are the Plump sprite at double size. Each has a four-note motif 
 | 2 | **Coalby** | COALNUT | a grumpy-sweet coal lump whose glowing crack widens when he is happy, with two AMBER eyes in all three sizes (so he never reads as a coal treat, which has none), with a 1 px MIST highlight on the top-left arc only (no grey ring, so he never reads as a PUFFBALL) and the COALNUT's lumpy silhouette; STEEL, SLATE, FLAME | "HMPH. NICE." | BIG YAWN: stretches across his row, pops it and scrubs its soot (then the rows above and below too) |
 | 3 | **Curl** | TWIG | a wood-shaving curl with 2 px spectacles, a nervous list-maker; BLAZE and EMBER (one palette step darker than Pip, and a curl silhouette, so the two never read alike) | "NOTED!" | TICK IT OFF: pops the treat nearest him of every kind on the board (two of each) |
 | 4 | **Puff** | PUFFBALL | a shy smoke puff with a curl of smoke on top and small dot eyes; MIST and FOG | "...ACHOO" | SNEEZE: scrubs every soot layer and thaws every frost in the 5x5 (7x7) |
-| 5 | **Lulu** | GLASSBEAD | a dreamy lantern moth; TIDE and FROST | "SO GLOWY" | MOONBEAM: warms the farthest sleeper two steps; with none, lifts her column (both neighbours too) |
+| 5 | **Lulu** | GLASSBEAD | a dreamy lantern moth, a round TIDE body, a FROST face with dot eyes, two soft AMBER-edged wings and feathery antennae; no moon, no crescent | "SO GLOWY" | WARM WINGS: warms the farthest grey or rosy kindling or sleeper two steps (a grey one wakes; ties go to the first in cell order); with none, her column pops as a blast does (both neighbours' columns too at 3 hearts) |
 | 6 | **Granny Grate** | TOASTIE | a tiny iron stove in a shawl who runs the Basket; STEEL with a FLAME belly | "EAT UP, DEARS" | STOKE: every friend grows one size (and fires if Glowing) |
 
 Pip is there from the first house. Coalby, Curl, Puff and Lulu join at the Sleepovers of streets 1 to 4. Granny Grate
@@ -646,8 +663,12 @@ third would cover the Parcel at y 107. With three hosts the trick count moves be
 - **Holes** (wave 2): cells outside the board, for shaped houses (masks in 3.7). The updraft passes them: pieces
   below a hole rise through it to the next cell above. Drawn as the frame colour (DUSK) with no checker and no
   piece; a rising piece is drawn crossing it. Nothing is ever placed in a hole: no soot, frost, kindling or sleeper.
-- **Sinking soot** (wave 4, street 4 only): a soot clump piece that sinks one row per move against the updraft and
-  scrubs to ash when a run touches it. Cold things sink, warm things rise.
+- **Sinking soot** (wave 3, streets 4 and 5): a soot clump, a fixed piece (kind 7, sub 2, save code 47) that is not
+  matchable and not movable. After the lanterns climb, each clump whose cell below holds a movable piece swaps with it
+  (bottom rows first, once a move); on the hearth row, above a fixed cell or above a hole it stays. Exactly what warms
+  a kindling scrubs it: a run, a blast or a trick in a neighbouring cell or in itself (Puff's sneeze makes no marks,
+  so it does not). A scrub leaves an empty cell, scores 20 points, lowers the soot count and, on the hearth row,
+  drops a Button. SWEEP counts a clump as one layer. It never blocks a move, ends a house or costs anything.
 
 ### 3.6 The prize loop (numbers are defaults; the bot tunes them, 6.3)
 
@@ -737,13 +758,14 @@ their keepsakes held high to the `parade` tune; replayable from the title).
 GROW (fire N tricks), MELT (thaw N frost, wave 2), GATHER (pop N of one kind, wave 2).
 
 **House data** (const `i64` tables, one entry per house, read only when a house starts; wave 1 built them with 10
-entries, wave 2 grows them to 30 and wave 4 to 40): `LV_MOVES`; `LV_GOAL_A` and `LV_GOAL_B` (goal kind x 100000 +
+entries, wave 2 grows them to 30 and wave 3 to 50): `LV_MOVES`; `LV_GOAL_A` and `LV_GOAL_B` (goal kind x 100000 +
 target, 0 for none; kinds SCORE 1, SWEEP 2, WAKE 3, GROW 4, FRIEND 5, and in wave 2 MELT 6 and GATHER 7, whose target
 is treat x 1000 + count); `LV_LEFT2`, `LV_LEFT3`; `LV_HOSTS` (friend bits, Pip 1, Coalby 2, Curl 4); `LV_SOOT1` and
 `LV_SOOT2` (wave 1), `LV_FROST1` and `LV_FROST2` and `LV_HOLES` (wave 2): 32-bit masks of the left four columns, bit
 `y * 4 + x`, mirrored to the right, so every layout is symmetric (a cell in both masks of a pair has two layers);
 `LV_SLEEP` (up to 6 fixed cells, 8 bits each, cell + 1; in house 10 of a street the first is the sleeper, the rest
-kindlings). The treat kinds come from the street: `KINDS_EARLY` in streets 1-2, `KINDS_LATE` in 3-4. Consts are
+kindlings); `LV_CLUMPS` (wave 3: up to 7 sinking soot cells, 8 bits each, cell + 1, never on a hole, a kindling, the
+sleeper or frost). The treat kinds come from the street: `KINDS_EARLY` in streets 1-2, `KINDS_LATE` in 3-4. Consts are
 written either way: a const whose initializer names another const folds since the compiler fix 4ca17c9, and the cart keeps whichever form compiles to fewer ops.
 
 **Street 1 (wave 1; the bot tunes the numbers, 6.3):**
@@ -847,16 +869,17 @@ The same houses as `LV_` entries 10..29 (entries 0..9 stay as wave 1 shipped the
 `warmlings_test.cjs`'s `table()` reads `i64\[\d+\]`):
 
 ```
-const LV_MOVES: i64[30] = [..., 19, 18, 15, 17, 18, 14, 24, 22, 19, 14, 19, 20, 19, 19, 20, 23, 21, 19, 23, 18];
-const LV_GOAL_A: i64[30] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600003, 103700, 200012, 500001, 103000, 600006, 200008, 705017, 300004, 703024, 400003, 600006, 200014, 500001];
-const LV_GOAL_B: i64[30] = [..., 0, 600004, 0, 0, 600006, 200014, 300002, 0, 600004, 600004, 0, 0, 0, 0, 600006, 200010, 102900, 300003, 701024, 600010];
-const LV_HOSTS: i64[30] = [..., 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5];
-const LV_SOOT1: i64[30] = [..., 0, 37749792, 0, 0, 0, 34390048, 0, 0, 37815328, 0, 0, 0, 2891776, 0, 0, 37765664, 0, 0, 33838082, 0];
-const LV_SOOT2: i64[30] = [..., 0, 0, 0, 0, 0, 33554464, 0, 0, 33554464, 0, 0, 0, 0, 0, 0, 4210688, 0, 0, 33570818, 0];
-const LV_FROST1: i64[30] = [..., 548864, 557056, 0, 0, 271360, 0, 1048832, 0, 40960, 4210688, 0, 278528, 0, 0, 2098176, 0, 0, 33571328, 0, 37765632];
-const LV_FROST2: i64[30] = [..., 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 278528, 0, 0, 2098176, 0, 0, 16384, 0, 4210688];
-const LV_HOLES: i64[30] = [..., 0, 0, 822083603, 0, 0, 0, 208896, 1930428425, 0, 0, 0, 0, 51, 0, 0, 0, 822083720, 17, 0, 0];
-const LV_SLEEP: i64[30] = [..., 0, 0, 0, 0, 892608027, 0, 3486732, 0, 0, 36, 0, 0, 0, 0, 757866011, 0, 0, 2960388, 0, 36];
+const LV_MOVES: i64[50] = [..., 19, 18, 15, 17, 18, 14, 24, 22, 19, 14, 19, 20, 19, 19, 20, 23, 21, 19, 23, 18, 20, 21, 22, 21, 23, 22, 20, 24, 22, 22, 22, 22, 23, 22, 20, 23, 22, 24, 23, 25];
+const LV_GOAL_A: i64[50] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600003, 103700, 200012, 500001, 103000, 600006, 200008, 705017, 300004, 703024, 400003, 600006, 200014, 500001, 200002, 103000, 705018, 600006, 300004, 200005, 103000, 200006, 300003, 500001, 705020, 300004, 600008, 200005, 103200, 300005, 706022, 400003, 200006, 300004];
+const LV_GOAL_B: i64[50] = [..., 0, 600004, 0, 0, 600006, 200014, 300002, 0, 600004, 600004, 0, 0, 0, 0, 600006, 200010, 102900, 300003, 701024, 600010, 0, 0, 0, 200004, 0, 0, 0, 600006, 704016, 200003, 103000, 200003, 400002, 703018, 0, 600006, 200004, 600008, 300003, 705024];
+const LV_HOSTS: i64[50] = [..., 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 9, 10, 12, 9, 14, 10, 12, 9, 10, 9, 17, 18, 20, 24, 19, 20, 24, 22, 25, 25];
+const LV_SOOT1: i64[50] = [..., 0, 37749792, 0, 0, 0, 34390048, 0, 0, 37815328, 0, 0, 0, 2891776, 0, 0, 37765664, 0, 0, 33838082, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const LV_SOOT2: i64[50] = [..., 0, 0, 0, 0, 0, 33554464, 0, 0, 33554464, 0, 0, 0, 0, 0, 0, 4210688, 0, 0, 33570818, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const LV_FROST1: i64[50] = [..., 548864, 557056, 0, 0, 271360, 0, 1048832, 0, 40960, 4210688, 0, 278528, 0, 0, 2098176, 0, 0, 33571328, 0, 37765632, 0, 0, 0, 548864, 0, 0, 0, 278528, 0, 0, 0, 0, 278528, 0, 0, 548864, 0, 278528, 0, 0];
+const LV_FROST2: i64[50] = [..., 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 278528, 0, 0, 2098176, 0, 0, 16384, 0, 4210688, 0, 0, 0, 0, 0, 0, 0, 278528, 0, 0, 0, 0, 278528, 0, 0, 0, 0, 278528, 0, 0];
+const LV_HOLES: i64[50] = [..., 0, 0, 822083603, 0, 0, 0, 208896, 1930428425, 0, 0, 0, 0, 51, 0, 0, 0, 822083720, 17, 0, 0, 0, 0, 3355443200, 0, 0, 3355443200, 0, 285212672, 0, 285212672, 3355443200, 0, 0, 285212672, 0, 3355443200, 51, 822083603, 285212672, 3640655872];
+const LV_SLEEP: i64[50] = [..., 0, 0, 0, 0, 892608027, 0, 3486732, 0, 0, 36, 0, 0, 0, 0, 757866011, 0, 0, 2960388, 0, 36, 0, 0, 0, 0, 791289626, 0, 0, 0, 2959138, 36, 0, 791289626, 0, 0, 0, 189635108889, 0, 0, 2959138, 791289626];
+const LV_CLUMPS: i64[50] = [..., 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1377540, 3595, 0, 77561726722, 1539, 15440525198338, 0, 3385422155875074, 1539, 117769218, 0, 117769218, 0, 15440525263618, 0, 0, 55935566851, 0, 3666897132585730, 787971];
 ```
 
 `LV_LEFT2` and `LV_LEFT3` start at the house's moves x 0.38 and x 0.55, rounded, and are then set from the tuning
@@ -884,6 +907,8 @@ about one popped treat of its kind per move.
 | 2 | 88%+ every house (tutorial houses 95%+, the Sleepover 85%+) | rising from about 55% to about 65% | about 70% falling to about 45% | about 40% falling to about 15% |
 | 3 | 85%+ every house (tutorial houses 95%+, the Sleepover 80%+) | rising from about 58% to about 70% | about 60% falling to about 35% | about 30% falling to about 10% |
 
+| 4 | 85%+ every house (tutorial house 95%+, house 40 80%+) | rising from about 60% to about 72% | about 55% falling to about 30% | above 8% |
+
 The win floor binds; the moves-used share is reported and nudged, since a share much above 65% costs wins (street
 1's note in section 11).
 
@@ -903,6 +928,30 @@ The win floor binds; the moves-used share is reported and nudged, since a share 
 6. `--campaign 8 --houses 11-30` (one save from house 11 with houses 1 to 10 cleared): Parcels opened near 1 a
    house, Curl and Puff befriended on every seed.
 7. Record the table in section 11.
+
+**Street 4, Ember Bridge (wave 3; starting values from the spec, tuned by the same procedure).** Six kinds; Puff hosts
+every house; house 40 is the Sleepover that wakes Lulu (`street_friend(39)` is 5). Hole masks (mirrored): ARCH is
+`(1 << 27) + (1 << 30) + (1 << 31)`, PARA is `(1 << 24) + (1 << 28)`; frost reuses house 11's rows (548864) and house
+22's thick pair (278528). Cells run row by row from the top-left, 0 to 63. SWEEP's target is the clump count minus 1,
+because the street has no soot layers.
+
+| House | Moves | Goal A | Goal B | Hosts | Clump cells | Other layout |
+|---|---|---|---|---|---|---|
+| 31 | 20 | SWEEP 2 | | Pip, Puff | 3, 4, 20 | T15's scripted board |
+| 32 | 21 | SCORE 3,000 | | Coalby, Puff | 10, 13 | |
+| 33 | 22 | GATHER GLASSBEAD 18 | | Curl, Puff | none | ARCH |
+| 34 | 21 | MELT 6 | SWEEP 4 | Pip, Puff | 1, 6, 9, 14, 17 | frost rows (6 cells) |
+| 35 | 23 | WAKE 4 | | Coalby, Curl, Puff | 2, 5 | kindlings 25, 30, 41, 46 |
+| 36 | 22 | SWEEP 5 | | Coalby, Puff | 1, 3, 4, 6, 10, 13 | ARCH |
+| 37 | 20 | SCORE 3,000 | | Curl, Puff | none | a breather |
+| 38 | 24 | SWEEP 6 | MELT 6 | Pip, Puff | 1, 2, 3, 4, 5, 6, 11 | PARA, thick frost |
+| 39 | 22 | WAKE 3 | GATHER PUFFBALL 16 | Coalby, Puff | 2, 5 | kindlings 33, 38, 44 |
+| 40 | 22 | FRIEND (Lulu) | SWEEP 3 | Pip, Puff | 1, 3, 4, 6 | PARA; the sleeper at cell 35 |
+
+The tables are the cart's (`LV_CLUMPS` and the 50-entry `LV_` tables above); `LV_LEFT2` and `LV_LEFT3` are placeholders
+(8 and 12) until the tuning run sets them. Befriend screen, for every friend: the trick name and a colon (GLOW) at
+(20, 86), `trick_text(f)` (MIST) at (20, 94), then `FEED THEM TO GLOW, THEN AGAIN.` at (20, 106); the title shows five
+friends at x = 12 + 28 (f - 1).
 
 
 ### 3.8 Tutorials (wave 2)
@@ -1159,7 +1208,7 @@ Coalby 34, Tiny Curl 35, a BELLOWS of kind k 8 + k; `TIP_ROWS` holds four words 
 16 w + 15 at 3 bits each, the cell's treat kind, 0 for a fixed cell or a gap):
 
 ```
-const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 30];
+const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 50];
 const TIP_MOVE: i64[16] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819, 1819];
 // the first run of the scripted swap: (mark of the lifted cell * 4 + mark of the cell it goes to) * 100000 + its first cell * 1000 + its kind * 10 + its length; 0 when two specials swap
 const TIP_RUN: i64[16] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053, 0];
