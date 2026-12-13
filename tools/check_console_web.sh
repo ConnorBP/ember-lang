@@ -48,6 +48,9 @@ while IFS= read -r lf; do
   [ -n "$lf" ] || continue
   [ -f "$ROOT/web/console/$lf" ] || { echo "::error::app.js loads '$lf', which does not exist under web/console/"; rc=1; }
 done < <(grep -oE "load(Script|Style)\('[^']*'\)" "$ROOT/web/console/app.js" | sed -E "s/^load(Script|Style)\('//; s/'\)\$//")
+node "$ROOT/tools/bundle_carts.cjs" --check "$ROOT" || { echo "::error::a committed cart bundle is stale: run node tools/bundle_carts.cjs"; rc=1; }
+node "$ROOT/console/tests/bundle_carts_test.cjs" "$ROOT" > "$LOGDIR/bundle_carts.log" 2>&1 || { tail -40 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test failed"; rc=1; }
+grep -q '^bundle_carts_test: PASS$' "$LOGDIR/bundle_carts.log" || { tail -20 "$LOGDIR/bundle_carts.log"; echo "::error::bundle_carts_test printed no PASS line"; rc=1; }
 node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
 node "$ROOT/console/tests/ide_logic_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/ide_logic.log" 2>&1 || { tail -40 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test failed"; rc=1; }
 grep -q '^ide_logic_test: PASS$' "$LOGDIR/ide_logic.log" || { tail -20 "$LOGDIR/ide_logic.log"; echo "::error::ide_logic_test printed no PASS line"; rc=1; }

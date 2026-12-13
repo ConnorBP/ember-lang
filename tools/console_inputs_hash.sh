@@ -3,7 +3,8 @@
 #   tools/console_inputs_hash.sh REPO_ROOT MODE        MODE = wasm (ember_console.js) | wasm2js (ember_console_js.js)
 # The file list mirrors CMakeLists.txt: ember (core lib), ember_frontend, ember_ed25519, ember_ext_math,
 # ember_console_core, ember_console_carts and ember_console_web, plus every header in src/, extensions/ and
-# thirdparty/ed25519, console/core/*, console/carts/*.ember, console/embed_carts.cmake and CMakeLists.txt itself.
+# thirdparty/ed25519, console/core/*, the bundles console/carts/*.ember (not the part files in console/carts/<id>/),
+# console/embed_carts.cmake and CMakeLists.txt itself.
 # Each file is hashed with `git hash-object --path=<path>`, so .gitattributes eol rules apply (CRLF and LF
 # checkouts hash alike) and untracked files work. Works with GNU and BSD tools.
 # Needs a git work tree (CRLF normalisation comes from git's eol handling, so a tarball or plain copy without
@@ -37,9 +38,11 @@ list="$(mktemp)"; trap 'rm -f "$list" "$list.blobs"' EXIT
     echo "$f"
   done
   echo CMakeLists.txt
-  find src extensions thirdparty/ed25519 console/core console/carts \
+  find src extensions thirdparty/ed25519 console/core \
        \( -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.c' -o -name '*.ember' \) \
        -type f | sed 's|^\./||'
+  # the carts are the committed bundles console/carts/<id>.ember; the part files in console/carts/<id>/ are not inputs
+  find console/carts -maxdepth 1 -name '*.ember' -type f
   find console/core -type f -name '*.cpp'
   echo console/embed_carts.cmake
   echo tools/console_inputs_hash.sh

@@ -3,6 +3,7 @@ web/console/ember_console*.js -diff -text linguist-generated=true
 # hash in tools/console_inputs_hash.sh (git hash-object --path) and the golden/cart bytes do not depend on
 # core.autocrlf (Windows checkouts).
 console/carts/*.ember text eol=lf
+console/carts/*/*.ember text eol=lf
 console/tests/golden.txt text eol=lf
 console/tests/fixtures/*.ember text eol=lf
 console/core/* text eol=lf
