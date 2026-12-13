@@ -448,7 +448,10 @@ static void round2_cli_tests(const std::string& cli, const fs::path& dir) {
           "RC68: emitted IR loads under --deny-raw-em (42); runaway loop and OOB trap 70 (were SIGILL 132)");
     write(P("e_user.ember"), "link \"e_ok.em\" as l;\nfn main() -> i64 { return l::f(1) + 33; }\n");
     c = run({cli, "run", P("e_user.ember")}, 60);
-    check(c.rc == 42, "RC68: a script links an emitted module without --allow-raw-em");
+    check(c.rc == 2 && has(c, "--allow-unsigned-em"),
+          "D1(d): a script link of an unsigned v5 .em is refused by default");
+    c = run({cli, "run", P("e_user.ember"), "--allow-unsigned-em"}, 60);
+    check(c.rc == 42, "RC68/D1(d): a script links an emitted v5 module with --allow-unsigned-em (no --allow-raw-em)");
 
     // ---- RC20/RC60: a v5 signature that lies about its IR is refused ----
     const bool forged =
@@ -891,7 +894,7 @@ static void repair_cli_tests(const std::string& cli, const std::string& stub, co
         check(l.rc == 70 && has(l, "budget") && r.rc == 70 && k.rc == 42,
               "R19: --load-em of v5 IR: runaway loop/recursion trap 70 (was hang / SIGSEGV), ok = 42");
         write(P("use_v5.ember"), "link \"v5loop.em\" as l;\nfn main() -> i64 { return l::main(); }\n");
-        l = run({cli, "run", P("use_v5.ember")}, 60);
+        l = run({cli, "run", P("use_v5.ember"), "--allow-unsigned-em"}, 60);
         check(l.rc == 70, "R19: a script `link` of v5 IR is metered (trap 70, was a hang)");
         write(P("v5.pipe"), "module a v5ok.em\nmodule b v5sloop.em\nstage a::f\nstage b::s\ninput 1 1\n");
         l = run({cli, "pipe", P("v5.pipe")}, 60);
@@ -989,9 +992,10 @@ static void cli_tests(const std::string& cli, const std::string& stub) {
     c = run({cli, "emit-em", P("lib.ember"), P("lib.em"), "--passes", "constprop"});
     write(P("user.ember"), "link \"lib.em\" as l;\nfn main() -> i64 { return l::answer(); }\n");
     Child d1 = run({cli, "run", P("user.ember")});
+    Child d_unsig = run({cli, "run", P("user.ember"), "--allow-unsigned-em"});
     Child d2 = run({cli, "run", P("user.ember"), "--allow-raw-em"});
-    check(c.rc == 0 && has(c, "(v3,") && d1.rc == 2 && d2.rc == 42,
-          "F90: a script link loads raw native .em only with --allow-raw-em");
+    check(c.rc == 0 && has(c, "(v3,") && d1.rc == 2 && d_unsig.rc == 2 && d2.rc == 42,
+          "F90/D1(d): a script link loads raw native .em only with --allow-raw-em (not default or --allow-unsigned-em)");
     write((dir / "sub" / "esc.ember").string(),
           "link \"../lib.em\" as l;\nfn main() -> i64 { return l::answer(); }\n");
     d1 = run({cli, "run", (dir / "sub" / "esc.ember").string(), "--allow-raw-em"});

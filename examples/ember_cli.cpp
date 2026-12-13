@@ -366,9 +366,11 @@ static void usage(FILE* out) {
         "                     An explicit --passes replaces the profile recipe while\n"
         "                     retaining the profile's seed/options. Requires --profile\n"
         "  --ffi              grant FFI permission: enable I/O natives (print, file, path)\n"
+        "  --allow-unsigned-em let a script's `link \"x.em\"` load unsigned v5/v6 IR\n"
+        "                     modules (refused by default because loaded IR is not\n"
+        "                     provenance-verified; see docs/spec/SAFETY_AND_SANDBOX.md)\n"
         "  --allow-raw-em     let a script's `link \"x.em\"` load RAW native code (v1-v4 /\n"
-        "                     v5 is_ir=0); by default script links accept only modules\n"
-        "                     the secure loader re-emits + validates\n"
+        "                     v5 is_ir=0); implies --allow-unsigned-em\n"
         "  --link-any-path    let a script's `link` path leave the script's directory\n"
         "  --deny-raw-em      also refuse raw native .em for --load-em / pipe modules\n"
         "                     (operator-chosen; allowed by default: emit-em writes raw\n"
@@ -560,19 +562,22 @@ static void cli_forget_script_workers() {
     g_cli_workers.clear();
 }
 
-// .em load policy (F90/F117). A `link "x.em"` directive is chosen by the
-// (untrusted) SCRIPT, so by default it may only load modules the secure loader
-// accepts (all-IR v5/v6, re-emitted + structurally validated); raw native
-// code (v1-v4 or v5 is_ir=0) needs the operator's explicit --allow-raw-em, and
-// the path must stay inside the script's directory unless --link-any-path.
+// .em load policy (F90/F117, D1(d)). A `link "x.em"` directive is chosen by
+// the (untrusted) SCRIPT. Because the v5/v6 IR loader is not a full pointer-
+// provenance verifier and has no IR signature format yet, unsigned script
+// links are refused by default unless the operator passes --allow-unsigned-em
+// (all-IR v5/v6) or --allow-raw-em (raw native v1-v4 / v5 is_ir=0, which
+// implies --allow-unsigned-em). The path must stay inside the script's
+// directory unless --link-any-path.
 // `--load-em` and `pipe` .em modules are named by the OPERATOR and keep the
 // back-compat raw opt-in (the CLI's own emit-em still writes raw code for a
 // --passes/--profile build or IR the loader cannot re-emit; RC68) unless
 // --deny-raw-em asks for the secure default there too.
 struct CliEmPolicy {
-    bool allow_raw_script_links = false;  // --allow-raw-em
-    bool link_any_path = false;           // --link-any-path
-    bool deny_raw_operator = false;       // --deny-raw-em
+    bool allow_unsigned_script_links = false;  // --allow-unsigned-em (or --allow-raw-em)
+    bool allow_raw_script_links = false;       // --allow-raw-em
+    bool link_any_path = false;                // --link-any-path
+    bool deny_raw_operator = false;            // --deny-raw-em
 };
 static CliEmPolicy g_em_policy;
 
@@ -824,12 +829,20 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
     ModuleExportTable module_exports;
     for (const auto& ld : pr.program.links) {
         if (ld.is_file) {
-            // F90/F117: the path comes from the (untrusted) script. Confine it
-            // + require a regular file, and only let the secure loader accept
-            // raw native code when the OPERATOR passed --allow-raw-em.
+            // F90/F117/D1(d): the path comes from the (untrusted) script.
+            // Confine it + require a regular file, refuse unsigned .em links
+            // unless the operator passed --allow-unsigned-em (or --allow-raw-em),
+            // and only accept raw native code with --allow-raw-em.
             std::string path, perr;
             if (!resolve_script_link_path(ld.target, base_dir, path, &perr)) {
                 std::fprintf(stderr, "ember: link '%s' rejected: %s\n", ld.target.c_str(), perr.c_str());
+                do_cleanup(); return {2};
+            }
+            if (!g_em_policy.allow_unsigned_script_links) {
+                std::fprintf(stderr,
+                    "ember: link '%s' rejected: unsigned .em script links are disabled by default "
+                    "(pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)\n",
+                    ld.target.c_str());
                 do_cleanup(); return {2};
             }
             linked_ems.emplace_back();
@@ -2298,11 +2311,17 @@ static std::unique_ptr<CompiledScript> compile_script(
     cs->linked_ems.reserve(cs->prog.links.size());
     for (const auto& ld : cs->prog.links) {
         if (ld.is_file) {
-            // F90/F117: script-chosen path — confine it and keep raw native
-            // .em behind the operator's --allow-raw-em (see run_ember_file).
+            // F90/F117/D1(d): script-chosen path -- confine it, refuse
+            // unsigned .em links without --allow-unsigned-em, and keep raw
+            // native .em behind --allow-raw-em (see run_ember_file).
             std::string path, perr;
             if (!resolve_script_link_path(ld.target, base_dir, path, &perr)) {
                 err = "link '" + ld.target + "' rejected: " + perr; return nullptr;
+            }
+            if (!g_em_policy.allow_unsigned_script_links) {
+                err = "link '" + ld.target + "' rejected: unsigned .em script links are disabled by default "
+                      "(pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)";
+                return nullptr;
             }
             cs->linked_ems.emplace_back();
             std::string lerr;
@@ -2947,12 +2966,17 @@ static int cli_main(int argc, char** argv) {
             // call site is rejected at compile time (security by default -- the
             // ext_io natives are registered but not callable).
             ffi_mode = true;
+        } else if (a == "--allow-unsigned-em") {
+            // D1(d): let a script's `link "x.em"` load unsigned v5/v6 IR
+            // modules. Off by default because the loader's IR validator does
+            // not verify pointer provenance for hostile unsigned IR.
+            g_em_policy.allow_unsigned_script_links = true;
         } else if (a == "--allow-raw-em") {
             // F90/F117: let a script's `link "x.em"` load RAW native code
-            // (v1-v4, v5 is_ir=0). Off by default: the script chooses the
-            // path, so without this operator opt-in only modules the secure
-            // loader accepts (all-IR, re-emitted + validated) can be linked.
+            // (v1-v4, v5 is_ir=0). Implies --allow-unsigned-em because raw
+            // native code is strictly more privileged than unsigned IR.
             g_em_policy.allow_raw_script_links = true;
+            g_em_policy.allow_unsigned_script_links = true;
         } else if (a == "--link-any-path") {
             // Let a script's `link` path leave the script's directory tree.
             g_em_policy.link_any_path = true;
