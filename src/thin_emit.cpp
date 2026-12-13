@@ -448,9 +448,10 @@ struct EmitCtx {
     //     untrusted code must set fn_allowlist_base / fn_slot_count (see
     //     build_fn_allowlist and docs/spec/SAFETY_AND_SANDBOX.md section 2).
     //     Only the cross-module bit-63 check in emit_indirect_call remains.
-    void emit_call_target_guard() {
+    void emit_call_target_guard(int64_t allowlist_override = 0) {
         if (ctx.fn_slot_count <= 0) return;   // no allowlist: UNGUARDED (fail-open), see above
-        const bool have_allowlist = ctx.fn_allowlist_base != 0;
+        const int64_t allowlist_base = allowlist_override ? allowlist_override : ctx.fn_allowlist_base;
+        const bool have_allowlist = allowlist_base != 0;
         // A keyed caller's indirect call may legitimately carry a bit-63
         // cross-module handle that its keyed resolver validates; a range-only
         // check would reject it, so without an allowlist leave keyed callers
@@ -493,7 +494,7 @@ struct EmitCtx {
             if (cross_aware) e.bind(cross_skip);
             return;
         }
-        mov_imm64(Reg::r11, ctx.fn_allowlist_base);
+        mov_imm64(Reg::r11, allowlist_base);
         e.mov_reg_reg(Reg::rcx, Reg::rax);
         e.byte(0x48); e.byte(0xC1); e.byte(0xE9); e.byte(0x03);
         e.byte(0x49); e.byte(0x01); e.byte(0xCB);
@@ -3285,7 +3286,7 @@ struct EmitCtx {
             // dispatch site, so the operand-less form is a no-op here.
             if (in.src1 != 0) {
                 load_int_vreg(in.src1);
-                emit_call_target_guard();
+                emit_call_target_guard(in.call_allowlist_base);
             }
             break;
         }
@@ -3699,7 +3700,7 @@ struct EmitCtx {
         // src1 = the handle VReg for CallIndirect.
         if (is_indirect) {
             load_int_vreg(in.src1);
-            emit_call_target_guard();
+            emit_call_target_guard(in.call_allowlist_base);
         }
 
         // Build operand layout (skip args[0] = hidden dest when ret_struct)

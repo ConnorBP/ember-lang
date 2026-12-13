@@ -297,6 +297,11 @@ struct ThinInstr {
     // DepthCheck would lose depth-safety across a round trip); emit_x64 skips
     // that DepthCheck ONLY during tail emission.
     bool is_tail_call = false;
+    // B-L9: optional per-site allowlist bitmap address for CallIndirect (NOT
+    // serialized). When non-zero, emitters guard this site against this bitmap
+    // instead of CodeGenCtx::fn_allowlist_base, so a function with indirect
+    // sites of different signatures validates each site against its own class.
+    int64_t call_allowlist_base = 0;
 };
 
 // Block terminator. Every ThinBlock has term.kind != TermKind::None (the

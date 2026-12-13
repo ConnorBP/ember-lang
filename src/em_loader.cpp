@@ -25,7 +25,6 @@
 #include <exception>
 #include <fstream>
 #include <limits>
-#include <map>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -625,13 +624,11 @@ bool target_class_key(const EmSignature& sig, bool ret_struct, std::string& k) {
 // input). Honest modules have a handful of indirect-call signatures (the
 // 7,001-function stress module: 1 site class x 3 target classes).
 //  - kIndirectAllowlistVerdictBudget bounds (site classes) x (target
-//    classes): the verdict table is a dense byte matrix of that size, so
-//    this caps both its memory (16 MiB) and the predicate evaluations.
-//  - kIndirectAllowlistStepBudget bounds the verdict lookups made while
-//    building the distinct bitmaps (sum over distinct site-class sets of
-//    target classes x set size).
+//    classes): caps the compatibility predicate evaluations.
+//  - kIndirectAllowlistByteBudget bounds total per-site bitmap storage
+//    ((site classes) x ceil(call_slot_count / 8) <= 16 MiB).
 constexpr uint64_t kIndirectAllowlistVerdictBudget = uint64_t(1) << 24;
-constexpr uint64_t kIndirectAllowlistStepBudget = uint64_t(1) << 26;
+constexpr uint64_t kIndirectAllowlistByteBudget = uint64_t(1) << 24;
 
 // A synthetic lambda body takes its capture environment as a hidden first
 // parameter (`__env`) and dereferences it. Loaded code never reaches one
@@ -2158,22 +2155,19 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             }
         }
 
-        // Phase 2b — R2 (CallIndirect): an indirect call's target is a runtime
-        // handle, so its callee cannot be checked statically, and the emitters
-        // have no runtime signature check (only the interpreter does). Each
-        // function that makes indirect calls is therefore re-emitted against
-        // its OWN call-target allowlist: a slot is allowed only when its
-        // function is compatible with EVERY CallIndirect site of that function
-        // — the exact signature, or both caller and callee in the K1 bare-fn
-        // scalar class. Lambda bodies are never allowed. A handle to anything
-        // else traps BadCallTarget in the emitted call-target guard instead of
-        // e.g. receiving two integers as a slice {ptr, len}.
-        std::vector<int32_t> indirect_list_of(parsed.functions.size(), -1);
+        // Phase 2b -- R2 / CX-20 / B-L9 (CallIndirect): an indirect call's
+        // target is a runtime handle, so its callee cannot be checked
+        // statically, and the emitters have no runtime signature check (only
+        // the interpreter does). Each distinct CallIndirect signature class
+        // gets its own call-target allowlist bitmap: a slot is allowed only
+        // when its function is compatible with THAT call site -- the exact
+        // signature, or both caller and callee in the K1 bare-fn scalar class.
+        // Lambda bodies are never allowed. Each CallIndirect instruction gets
+        // its own site-class bitmap address baked into its emitted guard, so a
+        // function with multiple indirect call sites of different signatures
+        // validates each site against its own class (rather than ANDing all
+        // sites in the function together).
         if (call_slot_count != 0) {
-            // CX-20: bucket targets and sites by structural class (see
-            // site_class_key / target_class_key); a verdict is computed once
-            // per (site class, target class) and functions with the same set
-            // of site classes share one (immutable) bitmap.
             struct TargetClass { const EmSignature* sig; bool ret_struct; bool scalar; std::vector<uint32_t> slots; };
             std::vector<TargetClass> tclasses;
             std::unordered_map<std::string, uint32_t> tclass_of;
@@ -2197,126 +2191,84 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
             struct SiteClass { const ThinInstr* rep; bool scalar; };
             std::vector<SiteClass> sclasses;
             std::unordered_map<std::string, uint32_t> sclass_of;
-            std::vector<std::vector<uint32_t>> fn_sets(parsed.functions.size());
+            struct SiteRef { ThinInstr* instr; uint32_t sc; size_t fi; };
+            std::vector<SiteRef> site_refs;
             for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
                 if (!parsed.functions[fi].is_ir) continue;
-                std::vector<uint32_t>& set = fn_sets[fi];
-                for (const auto& blk : ir_fns[fi].blocks)
-                    for (const auto& in : blk.instrs) {
+                for (auto& blk : ir_fns[fi].blocks)
+                    for (auto& in : blk.instrs) {
                         if (in.op != ThinOp::CallIndirect) continue;
                         std::string key;
                         if (!site_class_key(in, key)) { key.assign("U"); key_u64(key, unique_keys++); }
                         auto ins = sclass_of.emplace(std::move(key), uint32_t(sclasses.size()));
                         if (ins.second) sclasses.push_back({&in, site_scalar_safe(in)});
-                        set.push_back(ins.first->second);
+                        site_refs.push_back({&in, ins.first->second, fi});
                     }
-                std::sort(set.begin(), set.end());
-                set.erase(std::unique(set.begin(), set.end()), set.end());
             }
             const uint64_t nT = tclasses.size();
-            if (uint64_t(sclasses.size()) * nT > kIndirectAllowlistVerdictBudget) {
+            const uint64_t bm_bytes = (uint64_t(call_slot_count) + 7) / 8;
+            if (uint64_t(sclasses.size()) * nT > kIndirectAllowlistVerdictBudget ||
+                uint64_t(sclasses.size()) * bm_bytes > kIndirectAllowlistByteBudget) {
                 set_error(err, "em_loader: v5 IR: too many distinct indirect-call signatures (" +
                                std::to_string(sclasses.size()) + " call-site classes x " +
                                std::to_string(nT) + " target classes exceeds the CallIndirect "
                                "allowlist budget)");
                 return false;
             }
-            // 0 = not computed yet, 1 = incompatible, 2 = compatible
-            std::vector<uint8_t> verdict(size_t(uint64_t(sclasses.size()) * nT), 0);
-            std::map<std::vector<uint32_t>, int32_t> list_of_set;
-            uint64_t steps = 0;
-            for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
-                const std::vector<uint32_t>& set = fn_sets[fi];
-                if (set.empty()) continue;
-                int32_t idx;
-                auto lit = list_of_set.find(set);
-                if (lit != list_of_set.end()) {
-                    idx = lit->second;
-                } else {
-                    std::vector<uint8_t> bm((size_t(call_slot_count) + 7) / 8, 0);
-                    for (uint32_t tc = 0; tc < uint32_t(nT); ++tc) {
-                        const TargetClass& T = tclasses[tc];
-                        bool ok = true;
-                        for (uint32_t sc : set) {
-                            if (++steps > kIndirectAllowlistStepBudget) {
-                                set_error(err, "em_loader: v5 IR: too many distinct indirect-call "
-                                               "signatures (CallIndirect allowlist work budget "
-                                               "exceeded at \"" + parsed.functions[fi].name + "\")");
-                                return false;
-                            }
-                            uint8_t& v = verdict[size_t(uint64_t(sc) * nT + tc)];
-                            if (v == 0) {
-                                const bool c =
-                                    call_site_matches_impl(*sclasses[sc].rep, *T.sig, T.ret_struct, nullptr) ||
-                                    (T.scalar && sclasses[sc].scalar);
-                                v = c ? 2 : 1;
-                            }
-                            if (v != 2) { ok = false; break; }
-                        }
-                        if (ok)
-                            for (uint32_t slot : T.slots) bm[slot / 8] |= uint8_t(1u << (slot % 8));
-                    }
-                    idx = int32_t(staged.indirect_allowlists.size());
-                    staged.indirect_allowlists.push_back(std::move(bm));
-                    list_of_set.emplace(set, idx);
+            staged.indirect_allowlists.reserve(sclasses.size());
+            for (uint32_t sc = 0; sc < uint32_t(sclasses.size()); ++sc) {
+                std::vector<uint8_t> bm(size_t(bm_bytes), 0);
+                for (uint32_t tc = 0; tc < uint32_t(nT); ++tc) {
+                    const TargetClass& T = tclasses[tc];
+                    const bool ok =
+                        call_site_matches_impl(*sclasses[sc].rep, *T.sig, T.ret_struct, nullptr) ||
+                        (T.scalar && sclasses[sc].scalar);
+                    if (ok)
+                        for (uint32_t slot : T.slots) bm[slot / 8] |= uint8_t(1u << (slot % 8));
                 }
-                indirect_list_of[fi] = idx;
-#ifdef EMBER_ALLOWLIST_DIFFCHECK
-                // Differential check against the original per-(target, site)
-                // evaluation, for EVERY function — including those that reuse
-                // a shared bitmap (CX-20 proof builds only).
-                {
-                    std::vector<uint8_t> ref((size_t(call_slot_count) + 7) / 8, 0);
-                    std::vector<const ThinInstr*> sites;
-                    for (const auto& blk : ir_fns[fi].blocks)
-                        for (const auto& in : blk.instrs)
-                            if (in.op == ThinOp::CallIndirect) sites.push_back(&in);
-                    for (size_t fj = 0; fj < parsed.functions.size(); ++fj) {
-                        const ParsedFn& tgt = parsed.functions[fj];
-                        if (tgt.slot_index >= call_slot_count) continue;
-                        if (tgt.is_ir && ir_lambda_body(ir_fns[fj])) continue;
-                        const bool rs = tgt.is_ir ? ir_fns[fj].frame.returns_struct_by_ptr
-                                                  : ir_by_value_struct(tgt.signature.ret);
-                        const bool ts = sig_scalar_safe(tgt.signature, rs);
-                        bool ok = true;
-                        for (const ThinInstr* c : sites) {
-                            std::string ignored;
-                            if (call_site_matches(*c, tgt.signature, rs, ignored)) continue;
-                            if (ts && site_scalar_safe(*c)) continue;
-                            ok = false;
-                            break;
-                        }
-                        if (ok) ref[tgt.slot_index / 8] |= uint8_t(1u << (tgt.slot_index % 8));
-                    }
-                    if (ref != staged.indirect_allowlists[size_t(idx)]) {
-                        std::fprintf(stderr, "allowlist-diffcheck: MISMATCH in \"%s\"\n",
-                                     parsed.functions[fi].name.c_str());
-                        std::abort();
-                    }
-                }
-#endif
+                staged.indirect_allowlists.push_back(std::move(bm));
+            }
+            // staged.indirect_allowlists no longer changes, so each bitmap's
+            // data() address is final and stable across swap into LoadedModule.
+            for (const SiteRef& sr : site_refs) {
+                sr.instr->call_allowlist_base =
+                    reinterpret_cast<int64_t>(staged.indirect_allowlists[sr.sc].data());
             }
 #ifdef EMBER_ALLOWLIST_DIFFCHECK
-            {
-                size_t with_sites = 0;
-                for (int32_t x : indirect_list_of) if (x >= 0) ++with_sites;
-                std::fprintf(stderr, "allowlist-diffcheck: OK checked_fns=%zu site_classes=%zu "
-                             "target_classes=%zu bitmaps=%zu\n", with_sites, sclasses.size(),
-                             tclasses.size(), staged.indirect_allowlists.size());
+            for (const SiteRef& sr : site_refs) {
+                std::vector<uint8_t> ref(size_t(bm_bytes), 0);
+                for (size_t fj = 0; fj < parsed.functions.size(); ++fj) {
+                    const ParsedFn& tgt = parsed.functions[fj];
+                    if (tgt.slot_index >= call_slot_count) continue;
+                    if (tgt.is_ir && ir_lambda_body(ir_fns[fj])) continue;
+                    const bool rs = tgt.is_ir ? ir_fns[fj].frame.returns_struct_by_ptr
+                                              : ir_by_value_struct(tgt.signature.ret);
+                    const bool ts = sig_scalar_safe(tgt.signature, rs);
+                    std::string ignored;
+                    if (call_site_matches(*sr.instr, tgt.signature, rs, ignored) ||
+                        (ts && site_scalar_safe(*sr.instr))) {
+                        ref[tgt.slot_index / 8] |= uint8_t(1u << (tgt.slot_index % 8));
+                    }
+                }
+                if (ref != staged.indirect_allowlists[sr.sc]) {
+                    std::fprintf(stderr, "allowlist-diffcheck: MISMATCH in \"%s\"\n",
+                                 parsed.functions[sr.fi].name.c_str());
+                    std::abort();
+                }
             }
+            std::fprintf(stderr, "allowlist-diffcheck: OK checked_sites=%zu site_classes=%zu "
+                         "target_classes=%zu bitmaps=%zu\n", site_refs.size(), sclasses.size(),
+                         tclasses.size(), staged.indirect_allowlists.size());
 #endif
         }
 
-        // Phase 3: re-emit. (staged.indirect_allowlists no longer changes, so
-        // its inner buffers' addresses are final.)
-        const int64_t module_allowlist_base = ictx.fn_allowlist_base;
+        // Phase 3: re-emit. Each CallIndirect carries its per-site-class
+        // allowlist bitmap address in call_allowlist_base; ictx.fn_allowlist_base
+        // remains the module-wide allowlist for CallTargetGuard.
         for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
             ParsedFn& pf = parsed.functions[fi];
             if (!pf.is_ir) continue;
             const ThinFunction& thf = ir_fns[fi];
-            ictx.fn_allowlist_base = indirect_list_of[fi] >= 0
-                ? reinterpret_cast<int64_t>(staged.indirect_allowlists[size_t(indirect_list_of[fi])].data())
-                : module_allowlist_base;
             // Re-emit the deserialized IR to native code. ARM64 uses emit_arm64
             // (plan_MACOS_ARM64.md Phase 7); x86 uses emit_x64.
 #if defined(__aarch64__) || defined(_M_ARM64)

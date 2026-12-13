@@ -172,12 +172,10 @@ struct EmVerifyPolicy {
 // file's EmSignature, so signatures_by_slot (what hosts check before calling
 // an entry, and what build_em_exports gives cross-module callers) describes
 // the code that actually runs. Every CallScript must pass exactly its
-// callee's parameter types (R2), and a function that makes CallIndirect calls
-// is re-emitted against a call-target allowlist holding only the functions
-// compatible with every one of its CallIndirect sites
-// (LoadedModule::indirect_allowlists; one bitmap per distinct set of
-// call-site signature classes, shared by the functions that have that set —
-// CX-20, round 3b).
+// callee's parameter types (R2), and every CallIndirect site is re-emitted
+// against the call-target allowlist for its own signature class
+// (LoadedModule::indirect_allowlists; one bitmap per distinct call-site
+// signature class, shared by all sites of that class -- CX-20 / B-L9).
 struct EmLoadPolicy {
     uint32_t module_permissions = 0;
     bool allow_raw_x86 = false;

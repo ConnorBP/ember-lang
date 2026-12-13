@@ -974,9 +974,10 @@ struct EmitCtx {
     // The range check (handle < fn_slot_count) is emitted whenever the slot
     // count is known; the allowlist bit test only when the allowlist base is
     // configured (that base is process-local -> non-serializable).
-    void emit_call_target_guard() {
+    void emit_call_target_guard(int64_t allowlist_override = 0) {
         if (ctx.fn_slot_count <= 0) return;
-        const bool have_allowlist = (ctx.fn_allowlist_base != 0);
+        const int64_t allowlist_base = allowlist_override ? allowlist_override : ctx.fn_allowlist_base;
+        const bool have_allowlist = (allowlist_base != 0);
         if (have_allowlist && non_serializable_reason.empty())
             non_serializable_reason = "function-reference allowlist storage is process-local";
         Label trap = e.alloc_label();
@@ -997,7 +998,7 @@ struct EmitCtx {
         e.b_cond(ArmCond::cs, trap);  // handle >= fn_slot_count -> out of range (cs = unsigned >=, same as hs)
         if (have_allowlist) {
             // x11 = allowlist_base + (handle >> 3)
-            e.mov_reg_imm64(XReg::x11, ctx.fn_allowlist_base);
+            e.mov_reg_imm64(XReg::x11, allowlist_base);
             e.mov_reg(XReg::x12, XReg::x9);
             e.lsr_imm(XReg::x12, XReg::x12, 3);
             e.add_reg(XReg::x11, XReg::x11, XReg::x12);
@@ -2887,7 +2888,7 @@ struct EmitCtx {
             // at the dispatch site anyway (mirrors emit_x64).
             if (in.src1 != 0) {
                 load_int_vreg(in.src1);   // x9 = handle (fails closed if unhomed)
-                emit_call_target_guard();
+                emit_call_target_guard(in.call_allowlist_base);
             }
             break;
 
@@ -3610,7 +3611,7 @@ struct EmitCtx {
         // cross-module handle (bit 63) skips the intra checks and is validated
         // by the cross path below; with no records table it fails the range
         // check and traps.
-        emit_call_target_guard();
+        emit_call_target_guard(in.call_allowlist_base);
         e.mov_reg(XReg::x10, XReg::x9);
         const bool cross_aware = (ctx.module_handle_records_base != 0);
         Label cross, after, xtrap;

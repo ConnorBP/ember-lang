@@ -2078,16 +2078,14 @@ static bool test_r2_indirect_layout() {
     return true;
 }
 
-// CX-20 (round 3b): the per-function CallIndirect allowlists are now built by
-// bucketing sites and targets by structural signature class (the old
-// per-(function, target, site) evaluation with Type::to_string reason strings
-// took 13 s for a 7,001-function module). Functions with the same set of site
-// classes share one bitmap; every verdict must stay exactly what the
-// per-site check gives: a fn(i64,i64)->i64 site allows the exact match and
-// the bare-fn scalar class, a fn(i64[])->i64 site only the slice function,
-// and a function with BOTH sites only targets compatible with both (none).
+// CX-20 / B-L9: CallIndirect allowlists are bucketed by structural signature
+// class with ONE bitmap per distinct site class (baked per CallIndirect site).
+// Functions with multiple indirect sites of different signatures (`both`)
+// validate each site against its own class instead of ANDing all sites in the
+// function together: honest calls to `both(&add, &rd, s)` succeed while forged
+// wrong-signature targets at either site still trap BadCallTarget.
 static bool test_cx20_allowlist_classes() {
-    std::printf("CX-20: CallIndirect allowlists bucketed by signature class\n");
+    std::printf("CX-20 / B-L9: per-site-class CallIndirect allowlists\n");
     const std::string src =
         "fn rd(s: i64[]) -> i64 { return s[0]; }\n"
         "fn add(a: i64, b: i64) -> i64 { return a + b; }\n"
@@ -2096,27 +2094,54 @@ static bool test_cx20_allowlist_classes() {
         "fn call2b(g: fn(i64, i64) -> i64, x: i64) -> i64 { return g(x, x) + g(1, x); }\n"
         "fn calls(f: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(s); }\n"
         "fn both(f: fn(i64, i64) -> i64, h: fn(i64[]) -> i64, s: i64[]) -> i64 { return f(1, 2) + h(s); }\n"
-        "fn main(a: i64, b: i64) -> i64 { return call2(&add, a, b) + call2b(&add, a); }\n";
-    const char* names[] = {"rd", "add", "neg", "call2", "call2b", "calls", "both", "main"};
+        "fn main(a: i64, b: i64) -> i64 { return call2(&add, a, b) + call2b(&add, a); }\n"
+        "fn run_both() -> i64 { let arr: i64[2] = [10, 20]; let s: i64[] = arr[..]; return both(&add, &rd, s); }\n"
+        "fn forge_both_first() -> i64 { let arr: i64[2] = [10, 20]; let s: i64[] = arr[..]; return both(&add, &rd, s); }\n"
+        "fn forge_both_second() -> i64 { let arr: i64[2] = [10, 20]; let s: i64[] = arr[..]; return both(&add, &rd, s); }\n";
+    const char* names[] = {"rd", "add", "neg", "call2", "call2b", "calls", "both",
+                           "main", "run_both", "forge_both_first", "forge_both_second"};
     std::unordered_map<std::string, NativeSig> natives;
     std::unordered_map<std::string, std::vector<uint8_t>> blobs;
     std::unordered_map<std::string, int> slots;
-    if (!compile_blobs_ex(src, natives, blobs, slots, {}, true)) { check(false, "compile CX-20 fixture"); return false; }
+    // Forge wrong-signature handles into each site of `both` (rd is slot 0, add is slot 1).
+    auto forge = [](ThinFunction& thf) {
+        if (thf.name == "forge_both_first") {
+            for (auto& b : thf.blocks)
+                for (auto& in : b.instrs)
+                    if (in.op == ThinOp::ConstInt && in.meta.type && in.meta.type->is_fn_handle && in.imm.i == 1) {
+                        in.imm.i = 0;  // replace &add with &rd at f's position
+                        return;
+                    }
+        } else if (thf.name == "forge_both_second") {
+            for (auto& b : thf.blocks)
+                for (auto& in : b.instrs)
+                    if (in.op == ThinOp::ConstInt && in.meta.type && in.meta.type->is_fn_handle && in.imm.i == 0) {
+                        in.imm.i = 1;  // replace &rd with &add at h's position
+                        return;
+                    }
+        }
+    };
+    if (!compile_blobs_ex(src, natives, blobs, slots, {}, true, forge)) { check(false, "compile CX-20 fixture"); return false; }
     EmModule mod;
     for (const char* n : names) {
         mod.functions.push_back(ir_record(n, uint32_t(slots[n]), blobs[n]));
         mod.name_table.push_back({n, uint32_t(slots[n])});
     }
     mod.entry_slot = uint32_t(slots["main"]);
+    EmLoadPolicy pol{PERM_FFI, false};
+#if REDTEAM_CAN_EXEC
+    pol.context_reg_guards = true;
+    pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
+#endif
     LoadedModule lm; std::string lerr;
-    const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+    const bool ok = load_em_bytes_ok(mod, lm, lerr, pol);
     check(ok, "CX-20 fixture loads");
     if (!ok) { std::printf("    err: %s\n", lerr.c_str()); return false; }
-    // Three distinct site-class sets: {fn(i64,i64)} (call2 AND call2b share
-    // it), {fn(i64[])} (calls) and {both}. Created in function order.
-    check(lm.indirect_allowlists.size() == 3,
-          "call2 and call2b (same site class set) share one allowlist: 3 bitmaps for 4 functions");
-    if (lm.indirect_allowlists.size() != 3) return false;
+    // Two distinct site classes: fn(i64,i64)->i64 (call2, call2b, both site 1)
+    // and fn(i64[])->i64 (calls, both site 2). Created in first-seen order.
+    check(lm.indirect_allowlists.size() == 2,
+          "one bitmap per distinct site class: 2 bitmaps shared across 4 functions");
+    if (lm.indirect_allowlists.size() != 2) return false;
     auto bit = [&](size_t li, const char* n) {
         const uint32_t sl = uint32_t(slots[n]);
         return (lm.indirect_allowlists[li][sl / 8] >> (sl % 8)) & 1u;
@@ -2125,9 +2150,22 @@ static bool test_cx20_allowlist_classes() {
           "fn(i64,i64)->i64 sites: add (exact) + neg (scalar class) allowed; rd / handle-taking fns not");
     check(bit(1, "rd") && !bit(1, "add") && !bit(1, "neg") && !bit(1, "calls"),
           "fn(i64[])->i64 site: only rd allowed");
-    bool none = true;
-    for (const char* n : names) if (bit(2, n)) none = false;
-    check(none, "a function with both site classes allows only targets compatible with both (none)");
+#if REDTEAM_CAN_EXEC
+    {
+        GuardRun ok_run = run_guarded(lm.entry_by_name("run_both"), 0, 1000000, 64);
+        check(!ok_run.trapped && ok_run.value == 13,
+              "(B-L9) two-signature function both(&add, &rd, [10, 20]) succeeds and returns 13");
+        if (ok_run.trapped || ok_run.value != 13)
+            std::printf("    trapped=%d reason=%d val=%lld\n",
+                        int(ok_run.trapped), int(ok_run.reason), (long long)ok_run.value);
+        GuardRun bad1 = run_guarded(lm.entry_by_name("forge_both_first"), 0, 1000000, 64);
+        check(bad1.trapped && bad1.reason == TrapReason::BadCallTarget,
+              "(B-L9) forged &rd at both's fn(i64,i64)->i64 site still traps BadCallTarget");
+        GuardRun bad2 = run_guarded(lm.entry_by_name("forge_both_second"), 0, 1000000, 64);
+        check(bad2.trapped && bad2.reason == TrapReason::BadCallTarget,
+              "(B-L9) forged &add at both's fn(i64[])->i64 site still traps BadCallTarget");
+    }
+#endif
     return true;
 }
 
