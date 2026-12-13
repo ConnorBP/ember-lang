@@ -462,10 +462,10 @@ try {
     await emptyStorageLoad('empty storage, muted code 1100x585 with the handheld', { w: 1100, h: 585, layout: 'side', shell: true, query: '&shell=1&view=code&muted=1&cart=' + second });
   });
 
-  // HOMEFIRE and LAST EMBER ship as main.ember and parts: the embed opens the whole project and still writes nothing to storage (frame() checks that)
+  // HOMEFIRE, LAST EMBER and WARMLINGS ship as main.ember and parts: the embed opens the whole project and still writes nothing to storage (frame() checks that)
   await sect('shipped projects', async () => {
     console.log('== the shipped carts of several files in a frame');
-    for (const [id, files] of [['homefire', 20], ['last_ember', 6]]) {
+    for (const [id, files] of [['homefire', 20], ['last_ember', 6], ['warmlings', 19]]) {
       if (!carts.includes(id)) { check(false, id + ' is one of the carts the page lists'); continue; }
       await frame('project game 640x360 ' + id, 'project', { w: 640, h: 360, layout: 'game', query: '&cart=' + id, cart: id });
       const gameFiles = await evj(inFrame('const s = this.EP.App.session(); return { n: s.order.length, entry: s.entry, active: s.active };'));

@@ -411,8 +411,8 @@ async function once() {
     const m = await openShare(a);
     check(/cart=hello/.test(m.code) && /as it ships/.test(m.notes.join(' ')) && !/#share/.test(m.code), 'stock: an unedited shipped cart shares as a short ?cart= link');
     await a.key('Escape', 'Escape', 27);
-    // HOMEFIRE and LAST EMBER ship as several files (console/carts/<id>/): unedited they are still the stock cart, edited they share as a project
-    for (const id of ['homefire', 'last_ember']) {
+    // HOMEFIRE, LAST EMBER and WARMLINGS ship as several files (console/carts/<id>/): unedited they are still the stock cart, edited they share as a project
+    for (const id of ['homefire', 'last_ember', 'warmlings']) {
       await fresh(a, BASE + '?cart=' + id);
       const n = await a.ev('EP.App.session().order.length');
       const sm = await openShare(a);

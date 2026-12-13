@@ -499,7 +499,7 @@ async function runModule(tag, hash) {
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'crlf: clean again');
   });
 
-  // HOMEFIRE and LAST EMBER ship as a directory of parts (console/carts/<id>/): the page opens them as a project of several files
+  // HOMEFIRE, LAST EMBER and WARMLINGS ship as a directory of parts (console/carts/<id>/): the page opens them as a project of several files
   await sect('split', async () => {
     const dirOf = (id) => path.join(root, 'console', 'carts', id);
     const partText = (id, n) => fs.readFileSync(path.join(dirOf(id), n), 'utf8');
@@ -514,7 +514,7 @@ async function runModule(tag, hash) {
       M._ec_load = function (n, f) { window.__sent.push(n); return ld(n, f); }; })()`);
     const bundleBytes = (id) => fs.statSync(path.join(root, 'console', 'carts', id + '.ember')).size;
 
-    for (const id of ['homefire', 'last_ember']) {
+    for (const id of ['homefire', 'last_ember', 'warmlings']) {
       const want = partsOf(id);
       await waitCart(id);
       check(want.length > 4, 'split: ' + id + ' is main.ember and ' + (want.length - 1) + ' parts');
