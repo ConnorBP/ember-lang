@@ -1122,6 +1122,13 @@ static void test_migration_hints() {
                   has_error(r, "declare it, or build the slot map for this module with assign_script_slots"),
               "hint i: a host-map name without a declaration names assign_script_slots");
     }
+    // k2: the worker hint belongs to the worker argument only; a plain scalar mismatch gets none.
+    {
+        const SemaResult r = run("fn worker(a: i64) -> i64 { return a; }\n"
+                                 "fn main() -> i64 { return thread_spawn(&worker, 1.5); }");
+        check(!r.ok && has_error(r, "arg 2 of 'thread_spawn'") && !has_error(r, "a thread worker must be"),
+              "hint k: the thread worker hint is not shown for a scalar argument mismatch");
+    }
     // l: the borrow/retain budget names the embedder knob and the script fixes.
     {
         SemaLimits lim;

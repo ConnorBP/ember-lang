@@ -3957,7 +3957,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     if (!types_compatible(want, got))
                         err("arg " + std::to_string(i+1) + " of '" + c->name + "': expected " +
                             want->to_string() + ", got " + got->to_string() +
-                            (c->name == "thread_spawn"
+                            (c->name == "thread_spawn" && off + i == 0
                                  ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
                                    "worker and pass extra state through a global"
                                  : fn_mismatch_hint(want, got)),
