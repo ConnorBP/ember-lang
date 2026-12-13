@@ -225,6 +225,12 @@ comments, the guide section, test names or commit text:
   YOU?`, `THERE YOU ARE, DEAR.`, `SAVE A FEW MORE BUTTONS.`, `YOU HAVE PLENTY, DEAR.`) and the Basket's state lines.
   They are plain phrases, not names; no game's wording is copied. Nothing in the Basket asks anything of a child: a
   too-dear item only gets a kind line, nothing is lost, and no helper is ever needed to win a house.
+- Searched for the helpers' captions (2026-12-13): the pause menu's HELPERS, the armed prompt `A PICKS, B STOPS`, the
+  reason lines `NOT DURING A TIP`, `ONE OF EACH HELPER PER HOUSE`, `NONE LEFT. GRANNY HAS MORE`, `EVERY FRIEND IS
+  GLOWING` and `NO SLEEPY ONES ON THIS BOARD`, and the opened Parcel's `+1 <NAME>`. None found as a game, a menu item
+  or a message; the nearest were match-3 help pages (a pause button with restart, quit and continue; boosters placed
+  at the bottom of the screen) and generic booster pages. HELPERS is a generic word. They are plain phrases, not
+  names, no game's wording is copied, and a refused helper only says why in a kind line and costs nothing.
 - Searched for the suspended board's captions (2026-12-13): CARRY ON, NEW BOARD, LEFT OFF: n MOVES LEFT, NEW BOARD?
   THIS ONE GOES. and A HERE ENDS THE BOARD AT NO. n. None found as a game, a title or a button label in a match-3
   game; the nearest are plain pause menus (restart, quit, continue) and save-for-later help pages. They are plain
@@ -232,7 +238,9 @@ comments, the guide section, test names or commit text:
   clock, no cost, no loss beyond the board position.
 
 Required for wave 3: a clump is never matched by colour, never freed, and never ends or threatens anything; Lulu has
-no moon; the clump has no wings, no face and no eyes.
+no moon; the clump has no wings, no face and no eyes; WARM MILK is a mug; HEARTH BREATH never clears pieces, is never
+picked before a house and never lasts a whole house; Granny's flame has no face or voice and she is never fed logs on
+screen; no decoration is a snow figure or a string of lights.
 
 Required: our own fiction and names (WARMLINGS, Cinder Close and its five streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, AGLOW, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
@@ -1373,8 +1381,8 @@ is enough (no chord is required).
 |---|---|---|
 | Top bar | y 0..21 | the score (FROST) at (4, 3); goal chips at y 12 (an icon and the count left, up to two) |
 | Board | (4, 24) to (99, 119) | 2.2 and 3.2 |
-| Side panel | x 104..159 | MOVES label at y 3, the moves left at text scale 2 at y 10 (AMBER; FLAME for the last 5); up to three host portraits (20x20, five heart pips, the trick count) from y 34 (as built: 30 px apart; with three hosts 24 px apart, 3.4); the front Parcel and its warmth bar at y 107..114, replaced by `B: SKIP` in AMBER while a tip shows (3.8) |
-| Hearth | y 122..143 | CINDER with an EMBER rim and flickering embers (new treats rise out of it); the chatter line at y 133 (`PIP: AGAIN!`, the friend's name in its colour); while a tip shows, the caption box of 3.8 covers the strip and the chatter waits |
+| Side panel | x 104..159 | MOVES label at y 3, the moves left at text scale 2 at y 10 (AMBER; FLAME for the last 5); up to three host portraits (20x20, five heart pips, the trick count) from y 34 (as built: 30 px apart; with three hosts 24 px apart, 3.4); the front Parcel and its warmth bar at y 107..114, replaced by `B: SKIP` in AMBER while a tip shows (3.8); while HEARTH BREATH runs (wave 3), right of the Button count at x 130: the picked kind's treat struck through by a FLAME line and the moves left in MIST |
+| Hearth | y 122..143 | CINDER with an EMBER rim and flickering embers (new treats rise out of it); the chatter line at y 133 (`PIP: AGAIN!`, the friend's name in its colour; while a helper pick is armed, `WARM MILK: A PICKS, B STOPS` or `HEARTH BREATH: A PICKS, B STOPS` in AMBER); while a tip shows, the caption box of 3.8 covers the strip and the chatter waits |
 
 The prototype's frames (`renders/bot_sheet.png`) show the board, the callouts, the specials and the friends at this
 size; the side panel there is a placeholder.
@@ -1384,11 +1392,11 @@ size; the side panel there is a placeholder.
 | Screen | Controls | Content |
 |---|---|---|
 | TITLE | A or START: play | `WARMLINGS` at scale 2 (AMBER, EMBER shadow), the subtitle, your befriended friends bobbing on a mantel, `A: CONTINUE` or `A: NEW HEARTH`; B on a save: START OVER (confirm) |
-| LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 3); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, candles and the mantel's three Parcels |
+| LANE | LEFT and RIGHT walk Wick to the next house; A: the goal card; UP: the mantel; DOWN: the album; SELECT: the Basket (wave 3); START: menu | the side-on street: houses 24x28 on a ground line at y 112, 32 px apart, the camera following Wick; windows lit by Glints (`pal`); stars; a top bar with Buttons, candles and the mantel's three Parcels; the Basket's decorations that are shown, drawn on their houses (3.6); three hint lines at y 118, 126 and 134 (`LEFT RIGHT: WALK  A: GO  START: MENU`, `UP: MANTEL  DOWN: ALBUM`, `SELECT: BASKET`) |
 | GOAL CARD | A: light it; B: back; SELECT (wave 2, a house whose tip was seen): show me again | the house name (`NO. 4 COAL CELLAR ROW`), its goals with icons, moves, hosts' portraits, best Glints; wave 2: the last caption of the house's tip in place of wave 1's `draw_tip` text, never step 0, which points at a board that is not there (a house without a tip shows the last caption of the tip for its first goal that has one: SWEEP T2, WAKE T4, GROW T3, MELT T9 in street 2 or T13 in street 3, GATHER T14; SCORE and FRIEND have none, since T8 names Coalby, and such a card shows no caption); a GATHER goal draws its treat beside the count, here and on the board chip, and `SELECT: SHOW ME AGAIN` under it once that tip was seen |
 | TIPS BOOK (wave 2, from pause) | LEFT and RIGHT turn pages; B back | one page per tip counted seen (3.8): its sprite and its captions after the first (what happened, never the step that points at a board), no title; a last page lists the six combos with what each blast does (3.3) |
 | RESULTS | A: next beat; B: skip animations | 3.6 |
-| MANTEL | LEFT and RIGHT pick a Parcel; A taps to open a warm one; B back | the three Parcels with warmth bars; the opening ceremony |
+| MANTEL | LEFT and RIGHT pick a Parcel; A taps to open a warm one; B back | the three Parcels with warmth bars; the opening ceremony; an opened Parcel that holds a helper shows its icon at (12, 127) and `+1 <NAME>` in GLOW at (22, 128), with `A: CLOSE` at (120, 128) |
 | ALBUM | LEFT and RIGHT turn pages; B back | one page per befriended friend: portrait, hearts, six keepsake frames, the merge slot (0-2 duplicates) |
 | BASKET (wave 3) | the d-pad picks along three shelves (no wrap); A buys, or shows or hides an owned decoration, from `LANE_A_GUARD` ticks in; B back; START nothing | Granny Grate (sprite 25 at double size) at the right behind her counter; the three helpers with their counts on the top shelf, the eight decorations as their own small art, four to a shelf, an owned one with a mark (a GLOW sparkle when shown, a STEEL dot when hidden); under the shelves the picked item's name, its price in Buttons (AMBER when affordable) or `SHOWN` or `HIDDEN`, its state line, and `D-PAD: PICK  A: BUY, HIDE or SHOW  B: BACK`; Granny's line (`WHAT CAN I FIND YOU?` on entry, `THERE YOU ARE, DEAR.` after a buy, `SAVE A FEW MORE BUTTONS.` when too dear, `YOU HAVE PLENTY, DEAR.` for a helper at 9) takes the state line's place for one beat (70 ticks) |
 | SLEEPOVER card | A | the sleeping friend and `WAKE <NAME>!`; after it, the befriend card with their portrait, trick and voice line |
@@ -1421,7 +1429,7 @@ the card or the album is up to see that each route brings him back.
 | 45..49 | icons: Button, heart, Glint, candle, moves | 5x5 to 5x7 |
 | 50..53 | lane: house, spare, Wick front A and B | 24x28, 6x20, 7x8 |
 | 54 | sinking soot clump | 10x10 |
-| 55 | unused (the Basket counter, the decorations and the wreath are drawn with rects) | |
+| 55 | unused (the Basket counter is drawn with rects and the decorations from the cart's art table, not as sprites) | |
 | 56 | the MELT goal icon, a frost flake (wave 2) | 5x5 |
 | 57..59 | helper icons: WARM MILK (a MIST mug with a FROST steam curl), KETTLE (a STEEL kettle on an EMBER base), HEARTH BREATH (EMBER and FLAME chevrons) | 8x8 |
 | 60..63 | free for creators | |
@@ -1675,7 +1683,7 @@ re-checks on the built cart (the caption box and the pointer must not change wha
 plays, moves the board taps in both files together (the two lists must stay equal). The pause
 taps (START at 550, START at 610) are unaffected: START closes the pause from any item, and TIPS sits after HINT.
 
-**Wave 3: the Basket, wishes and resuming.** The Basket (boosters and decorations, slot 22), the Wish List with
+**Wave 3: the Basket, wishes and resuming.** The Basket (helpers and decorations, slot 22), the Wish List with
 nights and candles, the suspended board (slots 26 to 53), `knitpurl`, and golden lines for the `warm` script (6.5).
 
 **Wave 4: the finale.** Street 4 with sinking soot, Lulu and Granny Grate, Hearth Night, the Long Night Parade,
