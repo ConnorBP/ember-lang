@@ -167,7 +167,8 @@ script-visible concept simply don't exist).
   A slice array literal (`return [1, 2, 3];`) is NOT in the list: its
   elements live in a temporary in the current frame, so returning it is a
   compile error ("cannot return a slice/view derived from a stack local"),
-  and so is storing it in a global. The error text names the idioms above.
+  and so is storing it in a global. The error text names the idioms above,
+  and `../MIGRATING_AUDIT_2026-12.md` section 1 has before/after snippets.
   Array literals are frame temporaries; only views over global arrays changed
   (a global's own storage is not a frame temporary).
 - **Bounds check**: always at runtime on index (Section 3/CODEGEN_SPEC.md Section 9)
@@ -309,7 +310,9 @@ memory-indirection concept in the whole language.
   lambda env points into its creating frame, so a cross-module call or a
   `&mod::fn` handle whose signature holds a fn handle or lambda (a parameter,
   the return, or a field / element of either) is a compile error, as is a
-  handle to or call of a `.em` export with no recorded signature.
+  handle to or call of a `.em` export with no recorded signature. The bare
+  `fn`, lambda-versus-handle and cross-module diagnostics name their fix, and
+  `../MIGRATING_AUDIT_2026-12.md` has before/after snippets for them.
 - **Names starting with `__` are reserved** for compiler-generated entities
   (`__lambda_N` bodies, the hidden `__env` lambda parameter): a function or
   parameter named `__...` is a compile error.

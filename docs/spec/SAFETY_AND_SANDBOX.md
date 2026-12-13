@@ -3,6 +3,10 @@
 Detail doc for ../planning/DESIGN.md Section 5. Every "what happens when X goes wrong"
 case, the shipped safety boundary, and explicitly deferred mechanisms.
 
+Code written before the December 2026 audit may now be rejected by the compiler,
+the `.em` loader or the CLI policy flags; see
+`../MIGRATING_AUDIT_2026-12.md` for each change with a before/after.
+
 ## 1. Threat/trust model (explicit, so nothing is assumed)
 
 - **Script source is untrusted-but-not-hostile-network-input**  - 

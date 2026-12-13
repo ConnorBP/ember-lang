@@ -368,6 +368,7 @@ run with `--passes str_encrypt` / `--passes block_split`).
 - `docs/MODULES.md` — the module model: `.em` → dispatch table + globals, slot stability across reloads
 - `docs/HOT_RELOAD.md` — dispatch table, slot stability, reload protocol, epoch/quiescence reclamation
 - `docs/LIFECYCLE.md` — `@entry` / `@on_tick` / `@event(...)` annotation discovery + `register_routine`
+- `docs/MIGRATING_AUDIT_2026-12.md` - what the December 2026 security audit changed for script authors and embedders, with checked before/after snippets
 
 **Planning**
 - `docs/ROADMAP.md` — every v2+ deferral with a re-entry trigger + dependency, tiered by build order; hard non-goals

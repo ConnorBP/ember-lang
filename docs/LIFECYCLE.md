@@ -40,6 +40,8 @@ fn main() -> i64 {
   `@entry` is pure metadata, the call is a normal dispatch-table call.
 - An `@entry` function takes **no parameters** and returns `void`, `bool`
   or an integer type (the host-thunk shape `fn() -> void|int|bool`, §2.1).
+  Scripts written to older examples with parameters need the migration in
+  `MIGRATING_AUDIT_2026-12.md` (sections 8 and 19 to 20).
 
 ## 2. Routines (per-frame / per-event callbacks)
 
