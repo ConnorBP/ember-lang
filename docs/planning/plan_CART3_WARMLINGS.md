@@ -342,6 +342,12 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
 - Wave 2, when a tip or sighting changes step (3.8): `T`, then `tip * 10000 + step * 100 + event` (a sighting is tip
   15 + its number; step 99 means it ended: B, the last caption timed out, or the house ended). The bot already
   skips lines it does not know, so these 2-line records need no bot change.
+- Wave 3 (`tip_bit`): the tip number in a `T` record is `tip_bit(t) = t < 15 ? t : t + 6`, so `T` records are
+  `tip_bit(t) * 10000 + step * 100 + event`. Sightings stay 150000..209999 and T15 is 210000 onward. The tests treat
+  `code < 150000 || code >= 210000` as a tip record and 150000..209999 as a sighting. A tip's seen bit is its
+  `tip_bit` in slot 23 for T0..T14; T15 is seen in slot 1's flags (bit 6 of the 8-bit flags, so bit 26 of the slot),
+  because slot 23's bit 21 is the migration bit of 2.6 and its bits 22..30 are the screen tips. Wave 3 adds two more
+  records, `N` for screen tips and `W` for wishes, with the features that write them.
 
 ### 2.5 Board PRNG
 
@@ -359,7 +365,7 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | Slot | Content |
 |---|---|
 | 0 | `WL_MAGIC + WL_VERSION` (`WL_MAGIC` = 1464598528) |
-| 1 | houses cleared (6 bits) + befriended friends (6 bits) x64 + tutorial step (4) x4096 + music volume (4) x65536 + flags (8) x1048576 |
+| 1 | houses cleared (6 bits) + befriended friends (6 bits) x64 + tutorial step (4) x4096 + music volume (4) x65536 + flags (8) x1048576 (bits 0..5: album page complete, one per friend; bit 6, wave 3: T15 seen, `T15_SEEN`) |
 | 2..4 | Glints: 15 houses per slot, 2 bits each (0 = not cleared) |
 | 5 | Buttons (0..999,999) |
 | 6 | Hearth Night best score |
@@ -1153,13 +1159,13 @@ Coalby 34, Tiny Curl 35, a BELLOWS of kind k 8 + k; `TIP_ROWS` holds four words 
 16 w + 15 at 3 bits each, the cell's treat kind, 0 for a fixed cell or a gap):
 
 ```
-const TIP_HOUSE: i64[15] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23];
-const TIP_MOVE: i64[15] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819];
+const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 30];
+const TIP_MOVE: i64[16] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819, 1819];
 // the first run of the scripted swap: (mark of the lifted cell * 4 + mark of the cell it goes to) * 100000 + its first cell * 1000 + its kind * 10 + its length; 0 when two specials swap
-const TIP_RUN: i64[15] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053];
-const TIP_SEED: i64[15] = [1001, 1119, 1213, 1314, 1417, 1501, 1659, 1706, 1830, 1901, 2001, 2101, 2209, 2301, 2401];
-const TIP_PIECES: i64[15] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573];
-const TIP_ROWS: i64[60] = [
+const TIP_RUN: i64[16] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053, 0];
+const TIP_SEED: i64[16] = [1001, 1119, 1213, 1314, 1417, 1501, 1659, 1706, 1830, 1901, 2001, 2101, 2209, 2301, 2401, 3101];
+const TIP_PIECES: i64[16] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573, 0];
+const TIP_ROWS: i64[64] = [
     151548112516205, 59129388374091, 90324597517002, 182608358363757,
     93137746188371, 119515168789257, 95403507369813, 126252099115305,
     124414121546413, 84219102616285, 88800119606057, 145930568176852,
@@ -1174,7 +1180,8 @@ const TIP_ROWS: i64[60] = [
     151536466970706, 57824965927770, 116922476714588, 154775263037211,
     194169644200555, 159307675911268, 197243901170269, 192506677804386,
     40873572553325, 128312452666467, 182780573685043, 97424055678116,
-    110649953568170, 157605614152420, 223525630764116, 183255872386161];
+    110649953568170, 157605614152420, 223525630764116, 183255872386161,
+    0, 0, 0, 0];
 
 ```
 

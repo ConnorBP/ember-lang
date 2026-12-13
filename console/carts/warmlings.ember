@@ -187,13 +187,13 @@ const COALBY_TIP: i64 = 8;
 // 12 wake, 13 warm sleeper, 14 wake sleeper, 15 thaw, 16 combo, 17 gather
 // TIP_MOVE is the lifted cell * 64 + where it goes; TIP_PIECES holds up to four 13-bit pieces (cell + 64 * piece);
 // TIP_ROWS holds the treat kind of each cell, 3 bits each, 16 cells to a word
-const TIP_HOUSE: i64[15] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23];
-const TIP_MOVE: i64[15] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819];
+const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 30];
+const TIP_MOVE: i64[16] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819, 1819];
 // the first run of the scripted swap: (mark of the lifted cell * 4 + mark of the cell it goes to) * 100000 + its first cell * 1000 + its kind * 10 + its length; 0 when two specials swap
-const TIP_RUN: i64[15] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053];
-const TIP_SEED: i64[15] = [1001, 1119, 1213, 1314, 1417, 1501, 1659, 1706, 1830, 1901, 2001, 2101, 2209, 2301, 2401];
-const TIP_PIECES: i64[15] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573];
-const TIP_ROWS: i64[60] = [
+const TIP_RUN: i64[16] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053, 0];
+const TIP_SEED: i64[16] = [1001, 1119, 1213, 1314, 1417, 1501, 1659, 1706, 1830, 1901, 2001, 2101, 2209, 2301, 2401, 3101];
+const TIP_PIECES: i64[16] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573, 0];
+const TIP_ROWS: i64[64] = [
     151548112516205, 59129388374091, 90324597517002, 182608358363757,
     93137746188371, 119515168789257, 95403507369813, 126252099115305,
     124414121546413, 84219102616285, 88800119606057, 145930568176852,
@@ -208,11 +208,12 @@ const TIP_ROWS: i64[60] = [
     151536466970706, 57824965927770, 116922476714588, 154775263037211,
     194169644200555, 159307675911268, 197243901170269, 192506677804386,
     40873572553325, 128312452666467, 182780573685043, 97424055678116,
-    110649953568170, 157605614152420, 223525630764116, 183255872386161];
-const TIP_EVENTS: i64[15] = [1, 2, 10, 98, 395, 228, 261, 294, 3533, 15, 1, 16, 1, 15, 17];
+    110649953568170, 157605614152420, 223525630764116, 183255872386161,
+    0, 0, 0, 0];
+const TIP_EVENTS: i64[16] = [1, 2, 10, 98, 395, 228, 261, 294, 3533, 15, 1, 16, 1, 15, 17, 10];
 // the sprite on a tip's caption: a base sprite (-1 soot, -2 a gap) and one drawn over it (a special's frame or the frost cap)
-const TIP_ICON: i64[15] = [0, 9, -1, 11, 28, 0, 0, 0, 27, 4, -2, 0, 5, 4, 4];
-const TIP_ICON_OVER: i64[15] = [-1, -1, -1, -1, -1, 6, 7, 8, -1, 31, -1, 6, -1, 31, -1];
+const TIP_ICON: i64[16] = [0, 9, -1, 11, 28, 0, 0, 0, 27, 4, -2, 0, 5, 4, 4, 54];
+const TIP_ICON_OVER: i64[16] = [-1, -1, -1, -1, -1, 6, 7, 8, -1, 31, -1, 6, -1, 31, -1, -1];
 // a lucky event shows its tip's caption once: GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO
 const SIGHT_EVENT: i64[6] = [2, 3, 4, 5, 6, 16];
 const SIGHT_CAPTION: i64[6] = [5, 14, 21, 25, 29, 45];
@@ -328,6 +329,7 @@ global g_best_chain_ever: i64 = 0;
 global g_flags: i64 = 0;
 global tips_seen: i64 = 0;
 const TIPS_MIGRATED: i64 = 2097152;
+const T15_SEEN: i64 = 64;
 global g_music: i64 = 1;
 global g_has_save: bool = false;
 
@@ -1693,12 +1695,20 @@ fn look_cell(code: i64) -> i64 {
     return best;
 }
 
-fn tip_seen(t: i64) -> bool { return ((tips_seen >> t) & 1) != 0; }
+// the number a tip's trace records carry: sightings keep 15..20, so T15 is 21
+fn tip_bit(t: i64) -> i64 { return t < 15 ? t : t + 6; }
+
+// slot 23 has no bit left for T15 (21 is the migration bit), so T15 is seen in a spare album flag of slot 1
+fn tip_seen(t: i64) -> bool { return t == 15 ? (g_flags & T15_SEEN) != 0 : ((tips_seen >> t) & 1) != 0; }
+
+fn mark_tip_seen(t: i64) {
+    if (t == 15) { g_flags = g_flags | T15_SEEN; } else { tips_seen = tips_seen | (1 << t); }
+}
 
 fn sight_seen(s: i64) -> bool { return ((tips_seen >> (15 + s)) & 1) != 0 || tip_seen(SIGHT_TIP[s]); }
 
 fn tip_of_house(h: i64) -> i64 {
-    for (let mut t: i64 = 0; t < 15; t += 1) { if (TIP_HOUSE[t] == h) { return t; } }
+    for (let mut t: i64 = 0; t < 16; t += 1) { if (TIP_HOUSE[t] == h) { return t; } }
     return -1;
 }
 
@@ -1739,12 +1749,12 @@ fn tip_begin(t: i64) {
     g_ptr = TIP_MOVE[t];
     g_cx = (g_ptr / 64) % N;
     g_cy = (g_ptr / 64) / N;
-    trace_tip(t * 10000);
+    trace_tip(tip_bit(t) * 10000);
 }
 
 fn tip_end(hold: i64, mark_seen: bool) {
-    if (mark_seen && !g_tip_replay) { tips_seen = tips_seen | (1 << g_tip); save_all(); }
-    trace_tip(g_tip * 10000 + 9900);
+    if (mark_seen && !g_tip_replay) { mark_tip_seen(g_tip); save_all(); }
+    trace_tip(tip_bit(g_tip) * 10000 + 9900);
     g_cap = hold == 0 ? -1 : g_tip * 4 + g_tip_step;
     g_tip = -1;
     g_ptr = -1;
@@ -1790,7 +1800,7 @@ fn tip_advance() {
     }
     g_tip_step += 1;
     g_tip_wait = 0;
-    trace_tip(g_tip * 10000 + g_tip_step * 100 + g_look_ev);
+    trace_tip(tip_bit(g_tip) * 10000 + g_tip_step * 100 + g_look_ev);
     if (g_tip_step >= tip_waits(g_tip)) { tip_end(TIP_AFTER, true); }
 }
 
@@ -1876,7 +1886,7 @@ fn draw_caption() {
 
 fn book_tip(page: i64) -> i64 {
     let mut n: i64 = 0;
-    for (let mut t: i64 = 0; t < 15; t += 1) {
+    for (let mut t: i64 = 0; t < 16; t += 1) {
         if (tip_seen(t)) {
             if (n == page) { return t; }
             n += 1;
@@ -1887,7 +1897,7 @@ fn book_tip(page: i64) -> i64 {
 
 fn book_pages() -> i64 {
     let mut n: i64 = 1;
-    for (let mut t: i64 = 0; t < 15; t += 1) { if (tip_seen(t)) { n += 1; } }
+    for (let mut t: i64 = 0; t < 16; t += 1) { if (tip_seen(t)) { n += 1; } }
     return n;
 }
 

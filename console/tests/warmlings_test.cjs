@@ -935,6 +935,11 @@ async function main() {
 }
 
 // ---- 13. tutorials (3.8): the only section run with TIPS 1 ----
+// a tip's number in a `T` record (plan 2.4): sightings keep 150000..209999, T15 is 210000 onward; T15 is seen in slot 1's spare album flag, bit 26, because slot 23's bit 21 is the migration bit
+const tipBit = (t) => (t < 15 ? t : t + 6);
+const tipCode = (t) => tipBit(t) * 10000;
+const isTipRecord = (code) => code < 150000 || code >= 210000;
+const tipSeenIn = (w, t) => (t === 15 ? (w[1] >> 26) & 1 : (w[23] >> t) & 1);
 const tipTable = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map((x) => BigInt(x.trim()));
 function tipSession(E, src, seed, saves) {
   E.M._ec_set_limits(1000000, 10000000, 256);
@@ -1000,6 +1005,19 @@ async function tutorials(E) {
   const tipsHere = HOUSE.map((h, t) => t).filter((t) => HOUSE[t] < houseCount);
   const waits = (t) => [0, 1, 2].filter((i) => ((EVENTS[t] >> (5 * i)) & 31) !== 0).length;
 
+  // every tip table has the 16 entries of tips 0..15, and tip_bit puts T15 past the six sightings
+  {
+    const sizes = ['TIP_HOUSE', 'TIP_MOVE', 'TIP_RUN', 'TIP_SEED', 'TIP_PIECES', 'TIP_EVENTS', 'TIP_ICON', 'TIP_ICON_OVER'].map((n) => tipTable(n).length);
+    ok(sizes.every((n) => n === 16) && ROWS.length === 64, 'tips: every tip table has 16 entries and TIP_ROWS 64: ' + sizes.join() + ' ' + ROWS.length);
+    const probe = withTips().replace('    draw_screen();\n}', '    draw_screen();\n    dbg_bits();\n}') + '\nfn dbg_bits() {\n    trace("B");\n    tracen(tip_bit(0));\n    tracen(tip_bit(14));\n    tracen(tip_bit(15));\n}\n';
+    const s0 = tipSession(E, probe, 1);
+    E.tick(0);
+    const log = E.log().split('\n').filter(Boolean);
+    const at = log.indexOf('B');
+    ok(s0.rc === 0 && at >= 0 && log.slice(at + 1, at + 4).join() === '0,14,21', 'tips: tip_bit maps T0 to 0, T14 to 14 and T15 to 21: ' + log.slice(at, at + 4).join() + ' ' + s0.diag);
+    E.logClear();
+  }
+
   // every caption line fits the plate: 139 px by textw in a probe cart made from the cart's own switches
   {
     const body = SOURCE.slice(SOURCE.indexOf('fn tip_text('), SOURCE.indexOf('fn combo_list()'));
@@ -1030,11 +1048,11 @@ async function tutorials(E) {
     }
     ok(bad.length === 0, 'tip ' + t + ': the first board is the scripted board: ' + bad.join(' '));
     ok(+blk[5 + 2 * N] === (MOVE[t] >> 6) && +blk[6 + 2 * N] === MOVE[t], 'tip ' + t + ': the cursor and the hint are on the scripted move');
-    ok(s.tips.length === 1 && s.tips[0].code === t * 10000, 'tip ' + t + ': its first caption shows at once: ' + JSON.stringify(s.tips));
+    ok(s.tips.length === 1 && s.tips[0].code === tipCode(t), 'tip ' + t + ': its first caption shows at once: ' + JSON.stringify(s.tips));
     // the pointer's move, then the pointer after every settle, until the tip ends
     let moves = 0;
     const unpointed = [];
-    while (moves < 14 && !s.tips.some((x) => x.code === t * 10000 + 9900) && blk) {
+    while (moves < 14 && !s.tips.some((x) => x.code === tipCode(t) + 9900) && blk) {
       const hint = +blk[6 + 2 * N], pointer = +blk[7 + 2 * N];
       if (+blk[8 + 2 * N] >= 0 && pointer < 0) unpointed.push(moves);
       s.play(blk, hint >> 6, hint & 63);
@@ -1043,13 +1061,13 @@ async function tutorials(E) {
     }
     ok(unpointed.length === 0, 'tip ' + t + ': while the pointer is followed, a settle with the tip running always has a pointer: after move ' + unpointed.join());
     if (!blk && process.env.WL_DEBUG) console.log('DEBUG tip ' + t + ' lines ' + JSON.stringify(s.lines.slice(0, 12)) + ' blocks ' + s.blocks.map((b) => b[0]).join() + ' tick ' + s.tick);
-    const steps = s.tips.map((x) => x.code).filter((c) => c < 150000);
-    const want = [t * 10000];
-    for (let i = 1; i <= waits(t); i++) want.push(t * 10000 + i * 100);
-    want.push(t * 10000 + 9900);
+    const steps = s.tips.map((x) => x.code).filter(isTipRecord);
+    const want = [tipCode(t)];
+    for (let i = 1; i <= waits(t); i++) want.push(tipCode(t) + i * 100);
+    want.push(tipCode(t) + 9900);
     ok(steps.length === want.length && steps.every((c, i) => i === 0 || i === steps.length - 1 ? c === want[i] : Math.floor(c / 100) === want[i] / 100), 'tip ' + t + ': every step shows in order and the tip ends: ' + JSON.stringify(steps) + ' after ' + moves + ' moves');
     ok(moves <= 3 + waits(t), 'tip ' + t + ': following the pointer finishes it within ' + (3 + waits(t)) + ' moves, took ' + moves);
-    ok(((E.saves()[23] >> t) & 1) === 1, 'tip ' + t + ': slot 23 has its bit');
+    ok(tipSeenIn(E.saves(), t) === 1, 'tip ' + t + ': its seen bit is set (slot ' + (t === 15 ? 1 : 23) + ')');
   }
   note('tips: ' + tipsHere.length + ' scripted boards, steps, pointer and slot 23');
 
@@ -1060,9 +1078,9 @@ async function tutorials(E) {
     s.intro();
     const blk = s.settle();
     s.pump(BTN.A); s.pump(0); s.pump(BTN.B); s.pump(0); s.pump(0);
-    ok(!s.tips.some((x) => x.code === t * 10000 + 9900) && ((E.saves()[23] >> t) & 1) === 0, 'tip skip: B with a piece lifted only drops it');
+    ok(!s.tips.some((x) => x.code === tipCode(t) + 9900) && tipSeenIn(E.saves(), t) === 0, 'tip skip: B with a piece lifted only drops it');
     s.pump(BTN.B); s.pump(0); s.pump(0);
-    ok(s.tips.some((x) => x.code === t * 10000 + 9900) && ((E.saves()[23] >> t) & 1) === 1, 'tip skip: B with nothing lifted ends the tip and marks it seen');
+    ok(s.tips.some((x) => x.code === tipCode(t) + 9900) && tipSeenIn(E.saves(), t) === 1, 'tip skip: B with nothing lifted ends the tip and marks it seen');
     ok(!!blk && true, 'tip skip: ran');
   }
 
@@ -1085,8 +1103,8 @@ async function tutorials(E) {
         const blk = s.settle();
         s.play(blk, m.a, m.c);
         let next = s.settle();
-        const stepCode = (x) => x.code > t * 10000 && x.code < t * 10000 + 9900;
-        const ended = s.tips.some((x) => x.code === t * 10000 + 9900);
+        const stepCode = (x) => x.code > tipCode(t) && x.code < tipCode(t) + 9900;
+        const ended = s.tips.some((x) => x.code === tipCode(t) + 9900);
         const advanced = s.tips.some(stepCode);
         const label = t + ' ' + m.a + '-' + m.c;
         if (!advanced && !ended) {
@@ -1105,8 +1123,8 @@ async function tutorials(E) {
   // off the pointer's path: the tip is run with one to three moves of the player's own, then the pointer is followed
   {
     const TICK_CAP = 550000;
-    const done = (s, t) => s.tips.some((x) => x.code === t * 10000 + 9900);
-    const stepShown = (s, t) => s.tips.some((x) => x.code > t * 10000 && x.code < t * 10000 + 9900);
+    const done = (s, t) => s.tips.some((x) => x.code === tipCode(t) + 9900);
+    const stepShown = (s, t) => s.tips.some((x) => x.code > tipCode(t) && x.code < tipCode(t) + 9900);
     const offPath = (t, seq) => {
       HOUSE_KINDS = kindsOf(HOUSE[t]);
       const s = tipSession(E, withFlashProbe(withTips({ START_HOUSE: HOUSE[t] })), 6000 + t);
@@ -1204,7 +1222,7 @@ async function tutorials(E) {
       s.pump(BTN.A); for (let i = 0; i < 35; i++) s.pump(0);
       s.pump(BTN.A);
       s.settle();
-      return s.tips.length > 0 && s.tips[0].code === t * 10000;
+      return s.tips.length > 0 && s.tips[0].code === tipCode(t);
     };
     ok(!ends(0), 'tip rerun: a save without the migration bit counts a house with Glints as seen');
     ok(ends(2097152), 'tip rerun: a save with the migration bit and no tip bit runs the tip of a house with Glints');
@@ -1234,7 +1252,7 @@ async function tutorials(E) {
     again.pump(BTN.A); for (let i = 0; i < 35; i++) again.pump(0);
     again.pump(BTN.SELECT); for (let i = 0; i < 40; i++) again.pump(0);
     const first = again.settle();
-    ok(!!first && again.tips.length >= 1 && again.tips[0].code === t * 10000, 'tip replay: SELECT on the goal card plays the tip again: ' + JSON.stringify(again.tips));
+    ok(!!first && again.tips.length >= 1 && again.tips[0].code === tipCode(t), 'tip replay: SELECT on the goal card plays the tip again: ' + JSON.stringify(again.tips));
     ok(E.saves()[23] === 0, 'tip replay: slot 23 is untouched by a replay');
   }
 
@@ -1256,7 +1274,7 @@ async function tutorials(E) {
         s.play(blk, hint >> 6, hint & 63);
         blk = s.settle(); moves++;
       }
-      for (const x of s.tips) { ok(x.code >= 150000, 'sighting: only sightings show in a replay: ' + x.code); }
+      for (const x of s.tips) { ok(x.code >= 150000 && x.code < 210000, 'sighting: only sightings show in a replay: ' + x.code); }
       const codes = s.tips.map((x) => x.code);
       ok(new Set(codes).size === codes.length, 'sighting: each shows once: ' + codes.join());
       ok(codes.length <= 2, 'sighting: at most two a house: ' + codes.join());
@@ -1312,6 +1330,14 @@ async function tutorials(E) {
     ok(!!u.settle() && u.tips.length === 0, 'version 1: with every tip bit set nothing shows: ' + JSON.stringify(u.tips));
     const book = bookOpen(E, fixture, 503, 8);
     ok(book.open === 1 && book.pages === 8, 'version 1: the TIPS book has tips 0 to 6 and the combos, 8 pages: ' + JSON.stringify(book));
+    // slot 23's bit 21 is the migration bit and never T15; T15 is seen in slot 1's flag bit 26 alone
+    {
+      const migrated = fixture.slice(); migrated[23] = 4194303; migrated[63] = sum(migrated);
+      const flagged = migrated.slice(); flagged[1] += 67108864; flagged[63] = sum(flagged);
+      const a = bookOpen(E, migrated, 504), b = bookOpen(E, flagged, 505);
+      ok(a.open === 1 && a.pages === 16, 'version 1: slot 23 with every bit of 0..21 set has 15 tip pages and the combos, no T15 page: ' + JSON.stringify(a));
+      ok(b.open === 1 && b.pages === 17, 'version 1: slot 1\'s flag bit 26 adds the T15 page: ' + JSON.stringify(b));
+    }
     // a second real wave-1 save: ten houses won, Pip and Coalby, a Parcel; the lane opens at house 11, which runs the frost tip with both friends seated
     {
       const ten = new Array(64).fill(0);
@@ -1542,7 +1568,7 @@ async function tune(E) {
       for (let s = 0; s < TUNE_SEEDS; s++) {
         let src = patched(SOURCE, Object.assign({ BOT_TRACE: 1, START_HOUSE: h }, fast, FIRST_PLAY ? { TIPS: 1 } : {}));
         const tipHere = FIRST_PLAY ? tipTable('TIP_HOUSE').findIndex((x) => Number(x) === h) : -1;
-        if (FIRST_PLAY && tipHere >= 0 && TIP_SEED_OVERRIDE[tipHere] !== undefined) src = src.replace(/^const TIP_SEED: i64\[15\] = \[([^\]]*)\];/m, (m0, list) => 'const TIP_SEED: i64[15] = [' + list.split(',').map((x, i) => i === tipHere ? TIP_SEED_OVERRIDE[tipHere] : x.trim()).join(', ') + '];');
+        if (FIRST_PLAY && tipHere >= 0 && TIP_SEED_OVERRIDE[tipHere] !== undefined) src = src.replace(/^const TIP_SEED: i64\[(\d+)\] = \[([^\]]*)\];/m, (m0, size, list) => 'const TIP_SEED: i64[' + size + '] = [' + list.split(',').map((x, i) => i === tipHere ? TIP_SEED_OVERRIDE[tipHere] : x.trim()).join(', ') + '];');
         if (RAW) src = src.replace(/^const LV_GOAL_A: i64\[10\] = .*$/m, 'const LV_GOAL_A: i64[10] = [199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999, 199999];').replace(/^const LV_GOAL_B: i64\[10\] = .*$/m, 'const LV_GOAL_B: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];');
         const r = await play(E, src, { seed: 1000 + s * 7 + h, botSeed: 31 + s, ticks: 4000, badPct: 0, policy, house: h, stopAfterEnds: 1, followTip: FIRST_PLAY });
         if (r.ends.length) {
