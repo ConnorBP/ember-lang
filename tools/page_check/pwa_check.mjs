@@ -1,0 +1,265 @@
+// node pwa_check.mjs : drives the STAGED site (tools/stage_console_site.sh output: manifest, icons, sw.js, plan_RETRO_CONSOLE 4.B.19) in
+// chrome-headless-shell over CDP and checks the Progressive Web App parts against a real service worker.
+//   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9651 DBG=9653] [SHOTS=/dir for the pictures] [ONLY=<regex of section names>] node tools/page_check/pwa_check.mjs [repo_root]
+// It stages the repo's web/console/ twice into OUT (site1, and site2 from a copy with one file changed, the "next deploy") and serves
+// them on PORT as a Cloudflare Pages host would: the site at /app/ (a subpath, so the worker's scope is /app/ and it never controls the
+// other pages), the repo's own web/console/ at /unstaged/, and a probe page at /probe.html that is outside every scope, so it can read the
+// registrations and caches of the origin without being a client that keeps a waiting worker waiting. "Offline" is the server dropping every
+// connection while counting what asks (the worker's own fetches are not touched by the page target's CDP offline switch): during it only page
+// navigations may reach the server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
+// Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), register, offline, js, update.
+// Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
+if (typeof WebSocket === 'undefined') {
+  const { spawnSync } = await import('node:child_process');
+  const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
+  process.exit(again.status === null ? 1 : again.status);
+}
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { launch, sleep } from '../display/gl/cdp.mjs';
+
+const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
+const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
+const PORT = +(process.env.PORT || 9651), DBG = +(process.env.DBG || 9653);
+const SHOTS = process.env.SHOTS || path.join(OUT, 'shots');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+// ---- the two builds of the site ----
+const stage = (from, name) => {
+  const out = path.join(OUT, name);
+  fs.rmSync(out, { recursive: true, force: true });
+  execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), from, out], { stdio: ['ignore', 'ignore', 'inherit'] });
+  return out;
+};
+const site1 = stage(root, 'site1');
+const next = path.join(OUT, 'next_root');
+fs.rmSync(next, { recursive: true, force: true });
+fs.cpSync(path.join(root, 'web', 'console'), path.join(next, 'web', 'console'), { recursive: true });
+fs.appendFileSync(path.join(next, 'web', 'console', 'display.js'), '\n// the next deploy\n');
+const site2 = stage(next, 'site2');
+const versionOf = (site) => /^const VERSION = '([0-9a-f]+)';$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1];
+const V1 = versionOf(site1), V2 = versionOf(site2);
+
+// ---- the host ----
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+let siteDir = site1, offline = false;
+const seen = [];   // every request that reached the server: { at: 'online' | 'offline', path, mode }
+const srv = http.createServer((q, r) => {
+  const url = new URL(q.url, 'http://x');
+  seen.push({ at: offline ? 'offline' : 'online', path: url.pathname + url.search, mode: q.headers['sec-fetch-mode'] || '' });
+  if (offline) { q.socket.destroy(); return; }
+  if (url.pathname === '/__parent') {
+    r.writeHead(200, { 'content-type': 'text/html' });
+    r.end(`<!DOCTYPE html><html><body style="margin:0"><iframe id="f" src="${url.searchParams.get('src')}" style="border:0;width:900px;height:700px"></iframe></body></html>`);
+    return;
+  }
+  if (url.pathname === '/probe.html') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!DOCTYPE html><title>probe</title><p>probe'); return; }
+  let base = null, rest = '';
+  if (url.pathname.startsWith('/app/')) { base = siteDir; rest = url.pathname.slice(5); }
+  else if (url.pathname.startsWith('/unstaged/')) { base = path.join(root, 'web', 'console'); rest = url.pathname.slice(10); }
+  if (base === null) { r.writeHead(404); r.end(); return; }
+  if (rest === 'index.html') { r.writeHead(308, { location: url.pathname.slice(0, -10) + url.search }); r.end(); return; }   // pretty URLs, as on Cloudflare Pages
+  const f = path.join(base, rest || 'index.html');
+  if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
+  r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'public, max-age=0, must-revalidate' });
+  r.end(fs.readFileSync(f));
+}).listen(PORT, '127.0.0.1');
+const ORIGIN = 'http://127.0.0.1:' + PORT, APP = ORIGIN + '/app/';
+
+let fails = 0, checks = 0;
+function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
+const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
+async function stopShell() {
+  for (let i = 0; i < 50; i++) {
+    try { execFileSync('pkill', ['-f', '--', '--remote-debugging-port=' + DBG]); } catch (e) { /* nothing left to stop */ }
+    try { await fetch('http://127.0.0.1:' + DBG + '/json/version'); } catch (e) { return; }
+    await sleep(100);
+  }
+}
+
+const g = await launch(path.join(OUT, '.profile'), DBG);
+const ev = (e) => g.ev(e);
+const evp = async (e) => JSON.parse(await g.ev('(async function () { return JSON.stringify(await (' + e + ')); })()'));   // an expression that may be a promise
+const wait = async (expr, ms = 60000) => { for (let t = 0; t < ms; t += 100) { if (await ev('!!(' + expr + ')')) return true; await sleep(100); } return false; };
+const waitP = async (expr, ms = 30000) => { for (let t = 0; t < ms; t += 200) { if (await evp('(async function () { return !!(await (' + expr + ')); })()')) return true; await sleep(200); } return false; };   // expr may be a promise
+const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
+const booted = (ms) => wait('window.EP && EP.App && EP.App.state.loaded', ms);
+const sect = async (name, fn) => { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.stack || e).slice(0, 400)); } };
+
+const regs = () => evp('navigator.serviceWorker.getRegistrations().then(function (rs) { return rs.map(function (r) { return { scope: r.scope, active: r.active && r.active.state, waiting: r.waiting && r.waiting.state, installing: r.installing && r.installing.state }; }); })');
+const cacheKeys = () => evp('caches.keys()');
+const cacheUrls = (name) => evp('caches.open(' + JSON.stringify(name) + ').then(function (c) { return c.keys(); }).then(function (ks) { return ks.map(function (k) { return k.url; }); })');
+const stampOf = () => ev("(document.querySelector('meta[name=ember-build]') || {}).content");
+const setOffline = (on) => { offline = on; };
+const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js');   // the browser's own update check of the worker is not a cache miss
+const precacheOf = (site) => JSON.parse(/^const PRECACHE = (\[[\s\S]*?\n\]);$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1]);
+const probe = () => g.nav(ORIGIN + '/probe.html');
+
+try {
+  await g.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
+
+  await sect('unstaged', async () => {
+    console.log('== the page in web/console/ (served at /unstaged/) registers nothing (load ' + load() + ')');
+    await g.nav(ORIGIN + '/unstaged/index.html?cart=hello');
+    check(await booted(), 'the unstaged page loads');
+    await sleep(1500);
+    check((await regs()).length === 0 && (await cacheKeys()).length === 0, 'no registration and no cache after the load event');
+    check(await ev("!document.querySelector('link[rel=manifest]') && !document.querySelector('meta[name=theme-color]') && navigator.serviceWorker.controller === null"), 'it has no manifest link, no theme colour and no controller');
+  });
+
+  await sect('embed', async () => {
+    console.log('== embeds and frames of the staged page register nothing');
+    await g.nav(APP + '?embed=1&cart=hello');
+    check(await booted(), 'embed=1 at the top level: the staged page loads');
+    await sleep(1500);
+    check(await ev("document.documentElement.classList.contains('embed')"), 'it is in embed mode');
+    await probe();
+    check((await regs()).length === 0 && (await cacheKeys()).length === 0, 'embed=1 registered nothing and cached nothing');
+    for (const [name, src] of [['an embed in an iframe', '/app/?embed=1&view=game&cart=hello'], ['the plain page in an iframe', '/app/?cart=hello']]) {
+      await g.nav(ORIGIN + '/__parent?src=' + encodeURIComponent(src));
+      check(await wait("(function () { const w = document.getElementById('f').contentWindow; return !!(w.EP && w.EP.App && w.EP.App.state.loaded); })()"), name + ': the frame loads');
+      await sleep(1500);
+      await probe();
+      check((await regs()).length === 0 && (await cacheKeys()).length === 0, name + ' registered nothing');
+    }
+  });
+
+  await sect('register', async () => {
+    console.log('== the first visit installs the worker; the next load is controlled (load ' + load() + ')');
+    seen.length = 0;
+    await g.nav(APP);
+    check(await booted(), 'the staged page loads');
+    check(await ev("!!document.querySelector('link[rel=manifest]') && !!document.querySelector('link[rel=apple-touch-icon]') && document.querySelectorAll('meta[name=theme-color]').length === 2"), 'it links the manifest, the apple-touch-icon and two theme colours');
+    check(await waitP("navigator.serviceWorker.getRegistration().then(function (r) { return !!r && !!r.active && r.active.state === 'activated'; })", 60000), 'the worker registers and activates');
+    check(await ev('navigator.serviceWorker.controller === null'), 'the page that installed it is not taken over (no clients.claim)');
+    const stamp = await stampOf();
+    check(stamp === V1, 'the page carries the build stamp ' + V1);
+    const reg = (await regs())[0] || {};
+    check(reg.scope === APP, 'the scope is the subpath ' + APP + ' (' + reg.scope + ')');
+    const man = await g.send('Page.getAppManifest');
+    const m = man.result || {};
+    check(/\/app\/manifest\.webmanifest$/.test(m.url || '') && (m.errors || []).length === 0, 'the browser finds and parses the manifest without errors ' + JSON.stringify((m.errors || []).slice(0, 2)));
+    const data = (() => { try { return JSON.parse(m.data); } catch (e) { return {}; } })();
+    check(data.name === 'Ember Pocket' && data.display === 'standalone' && (data.icons || []).length === 3, 'the manifest says Ember Pocket, standalone, three icons');
+    const inst = await g.send('Page.getInstallabilityErrors');
+    if (inst.result && Array.isArray(inst.result.installabilityErrors)) check(inst.result.installabilityErrors.length === 0, 'the browser lists no installability errors ' + JSON.stringify(inst.result.installabilityErrors.map((x) => x.errorId)));
+    else console.log('note: Page.getInstallabilityErrors is not offered by this browser');
+    check(JSON.stringify(await cacheKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'one cache, named for the version');
+    const want = precacheOf(site1).map((e) => new URL(e, APP).href).sort();
+    const have = (await cacheUrls('ember-pocket-' + V1)).sort();
+    check(JSON.stringify(want) === JSON.stringify(have), 'the cache holds exactly what sw.js lists (' + have.length + ' files)');
+    const served = (await evp("fetch('/app/sw.js').then(function (r) { return r.text(); })"));
+    check(served.includes("'" + V1 + "'"), 'sw.js on the server is the same build');
+
+    seen.length = 0;
+    await g.nav(APP);
+    check(await booted(), 'the next load boots');
+    check(await ev("!!navigator.serviceWorker.controller && /\\/app\\/sw\\.js$/.test(navigator.serviceWorker.controller.scriptURL)"), 'it is controlled by the worker');
+    const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/');
+    check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
+    check((await regs()).length === 1, 'still one registration');
+  });
+
+  await sect('offline', async () => {
+    console.log('== offline: the server drops every connection (load ' + load() + ')');
+    setOffline(true); seen.length = 0;
+    await g.nav(APP + '?cart=homefire');
+    check(await booted(), 'offline: the page boots from the cache');
+    check(await ev("EP.App.state.cartId === 'homefire'"), 'offline: ?cart=homefire opens HOMEFIRE');
+    const ticks = await ev('EP.App.step(0, 120)');
+    check(ticks === 120 && await ev('!EP.App.state.trapped && !EP.App.state.crashed'), 'offline: the cart runs 120 ticks (' + ticks + ')');
+    check(await ev("EP.App.state.usingJS === false"), 'offline: it runs on the wasm EH module');
+    await sleep(600);
+    await g.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 940, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    const shot = await g.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(SHOTS, 'offline_page.png'), Buffer.from(shot.result.data, 'base64'));
+    for (const [name, q, id] of [['a cart link in other letters', '?cart=LAST_EMBER', 'last_ember'], ['a cart link to WARMLINGS', '?cart=warmlings', 'warmlings'], ['index.html with a cart link', 'index.html?cart=hello', 'hello']]) {
+      await g.nav(APP + q);
+      check(await booted() && await ev('EP.App.state.cartId === ' + JSON.stringify(id)), 'offline: ' + name + ' opens ' + id);
+    }
+    await g.nav(APP + '?embed=1&cart=hello&view=code');
+    check(await booted() && await ev("document.documentElement.classList.contains('embed')"), 'offline: an embed page loads');
+    await g.nav(APP);
+    check(await booted(), 'offline: the page boots');
+    await ev("document.getElementById('apiPanel').open = true; document.getElementById('musicPanel').open = true; 1");
+    check(await wait('EP.DocsUI && EP.DocsUI.create && EP.DOCS && EP.Md && EP.Music && EP.MusicUI', 30000), 'offline: the lazy Docs and Music parts load from the cache');
+    const strays = strayRequests();
+    check(strays.length === 0 && seen.length > 0, 'offline: only page navigations reached the server (' + seen.length + ' of them, ' + strays.length + ' others: ' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
+    check((await regs()).length === 1 && JSON.stringify(await cacheKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'offline: the registration and the cache are unchanged');
+    setOffline(false);
+    await g.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
+  });
+
+  await sect('js', async () => {
+    console.log('== the wasm2js fallback is cached the first time it is used (load ' + load() + ')');
+    const before = await cacheUrls('ember-pocket-' + V1);
+    check(!before.some((u) => u.includes('ember_console_js.js')), 'it is not in the precache');
+    await g.nav(APP + '?js=1');
+    check(await booted(120000) && await ev('EP.App.state.usingJS === true'), 'online with ?js=1: the page runs on the wasm2js module');
+    check(await waitP("caches.open('ember-pocket-" + V1 + "').then(function (c) { return c.match('" + APP + "ember_console_js.js?v=" + V1 + "'); }).then(function (r) { return !!r; })"), 'the worker cached ember_console_js.js?v=' + V1 + ' on first use');
+    setOffline(true); seen.length = 0;
+    await g.nav(APP + '?js=1');
+    check(await booted(120000) && await ev('EP.App.state.usingJS === true'), 'offline with ?js=1: the page boots on the cached wasm2js module');
+    check(await ev('EP.App.step(0, 20)') === 20, 'offline with ?js=1: the cart runs');
+    const strays = strayRequests();
+    check(strays.length === 0, 'offline with ?js=1: only navigations reached the server (' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
+    setOffline(false);
+  });
+
+  await sect('update', async () => {
+    console.log('== a new deploy waits until the app is next opened (load ' + load() + ')');
+    check(V1 !== V2, 'the next deploy has another version (' + V1 + ' then ' + V2 + ')');
+    await g.nav(APP);
+    check(await booted() && await ev('!!navigator.serviceWorker.controller'), 'the open page is controlled by the first worker');
+    check(await stampOf() === V1, 'the open page is build ' + V1);
+    siteDir = site2; seen.length = 0;
+    await evp('navigator.serviceWorker.getRegistration().then(function (r) { return r.update(); }).then(function () { return 1; })');
+    check(await waitP("navigator.serviceWorker.getRegistration().then(function (r) { return !!r.waiting && r.waiting.state === 'installed'; })", 60000), 'the new worker installs and waits');
+    const r1 = (await regs())[0];
+    check(r1.active === 'activated' && r1.waiting === 'installed', 'the old worker is still the active one while the page is open ' + JSON.stringify(await regs()));
+    check(JSON.stringify((await cacheKeys()).sort()) === JSON.stringify(['ember-pocket-' + V1, 'ember-pocket-' + V2].sort()), 'both versions\' caches exist: the old one is kept for the open page');
+    {
+      const want2 = precacheOf(site2).map((e) => new URL(e, APP).href), have2 = await cacheUrls('ember-pocket-' + V2);
+      check(want2.length === have2.length && want2.every((u) => have2.includes(u)), 'the new cache is complete (' + have2.length + ' of ' + want2.length + '; missing ' + want2.filter((u) => !have2.includes(u)).slice(0, 3).join(' ') + ')');
+    }
+    seen.length = 0;
+    await ev("document.getElementById('apiPanel').open = true; document.getElementById('musicPanel').open = true; 1");
+    check(await wait('EP.DocsUI && EP.DocsUI.create && EP.Music && EP.MusicUI', 30000), 'the open page still lazy loads its parts');
+    check(!seen.some((s) => s.path.includes('v=' + V1)), 'those loads came from the old cache, not from the new deploy');
+    check(await stampOf() === V1, 'the open page was not swapped');
+
+    await probe();
+    check(await waitP("caches.keys().then(function (k) { return k.length === 1 && k[0] === 'ember-pocket-" + V2 + "'; })", 30000), 'with the app closed the new worker activates and deletes the old cache');
+    const r2 = (await regs())[0];
+    check(r2.active === 'activated' && !r2.waiting, 'one active worker, none waiting ' + JSON.stringify(await regs()));
+
+    seen.length = 0;
+    await g.nav(APP);
+    check(await booted() && await stampOf() === V2, 'the next open runs the new build ' + V2);
+    check(await ev('!!navigator.serviceWorker.controller'), 'and is controlled at once');
+    const fromServer = seen.filter((s) => s.path !== '/app/' && !/^\/app\/\?/.test(s.path));
+    check(fromServer.length === 0, 'its files came from the new cache (' + fromServer.slice(0, 3).map((s) => s.path).join(' ') + ')');
+    const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");
+    check(oldLoad.ok && oldLoad.size > 10000, 'a lazy load that an older open page makes (stamp ' + V1 + ') falls back to the network and gets the file, not a 404 (' + oldLoad.status + ')');
+    check(!(await cacheUrls('ember-pocket-' + V2)).some((u) => u.includes('v=' + V1)), 'it is not written into the new cache');
+    setOffline(true);
+    await g.nav(APP + '?cart=hello');
+    check(await booted() && await stampOf() === V2, 'offline after the update: the new build boots from its cache');
+    setOffline(false);
+  });
+
+  const e = errs();
+  check(e.length === 0, 'no console errors or exceptions overall' + (e.length ? ': ' + e[0] : ''));
+} catch (e) {
+  check(false, 'threw ' + (e && e.stack));
+} finally { g.close(); await stopShell(); }
+
+if (!process.env.KEEP) for (const d of ['site1', 'site2', 'next_root']) fs.rmSync(path.join(OUT, d), { recursive: true, force: true });
+console.log('pwa_check: ' + checks + ' checks, ' + fails + ' failed, load ' + load());
+srv.close();
+console.log(fails ? 'pwa_check: FAIL' : 'pwa_check: PASS');
+process.exit(fails ? 1 : 0);
