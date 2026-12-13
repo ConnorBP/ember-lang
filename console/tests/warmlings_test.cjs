@@ -1112,6 +1112,14 @@ async function tutorials(E) {
       s.play(blk, hint >> 6, hint & 63);
       blk = s.settle();
       moves++;
+      if (t === 15 && moves === 1) {
+        // the scripted run scrubs the one clump above it: one SWEEP step done, the other two clumps sunk a row, the house goes on
+        ok(!!blk && !s.blocks.some((x) => x[0] === 'E'), 'tip 15: the house goes on after the scripted move');
+        if (blk) {
+          const clumps = decodeBoard(blk, 5).b.map((v, c) => (isClump(v) ? c : -1)).filter((c) => c >= 0);
+          ok(+blk[3] === 1 && clumps.join() === '12,28', 'tip 15: the scripted move scrubs the clump above its run and no other: SWEEP left ' + blk[3] + ', clumps at ' + clumps.join());
+        }
+      }
     }
     ok(unpointed.length === 0, 'tip ' + t + ': while the pointer is followed, a settle with the tip running always has a pointer: after move ' + unpointed.join());
     if (!blk && process.env.WL_DEBUG) console.log('DEBUG tip ' + t + ' lines ' + JSON.stringify(s.lines.slice(0, 12)) + ' blocks ' + s.blocks.map((b) => b[0]).join() + ' tick ' + s.tick);

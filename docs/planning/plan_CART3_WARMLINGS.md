@@ -970,7 +970,7 @@ player, 12 seeds a house; "first at" is the median move at which it first happen
 Wave 1 points at a move only in house 1 (its hint) and gives each goal card one line of text. A player meets the
 specials and Pip's growth in the first minute, before any of it is explained, so wave 2 teaches in two ways:
 
-- **Scripted tips** T0 to T14: a short guided beat on the first play of the house where the thing first matters.
+- **Scripted tips** T0 to T15 (T15 is wave 3's): a short guided beat on the first play of the house where the thing first matters.
 - **Sightings:** the first time GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN or COMBO happens by luck before its
   scripted tip has run, the cart shows that tip's "what just happened" caption once, at that moment.
 
@@ -1040,6 +1040,7 @@ counts seen when its tip does.
 | T12 | 21 | TOASTIE | 12.0 -> MATCH; 12.1 | |
 | T13 | 22 | frost cap | 13.0 -> THAW; 13.1 | |
 | T14 | 24 | the goal's treat | 14.0 -> GATHER (a pop of the goal's kind); 14.1 | |
+| T15 | 31 (wave 3) | the clump | 15.0 -> SCRUB; 15.1 | |
 
 House 9 has no tip (it mixes what came before). Event codes (the `T` trace record, 2.4): MATCH 1, GROW 2, TRICK 3,
 FORM_BELLOWS 4, FORM_POTBELLY 5, FORM_LANTERN 6, FIRE_BELLOWS 7, FIRE_POTBELLY 8, FIRE_LANTERN 9, SCRUB 10, WARM 11,
@@ -1127,6 +1128,10 @@ reading on its own.
       EVERY ONE YOU POP COUNTS.
 14.1  SPECIALS GATHER FAST: A SKY LANTERN
       OF THAT KIND LIFTS A LOT AT ONCE.
+15.0  A SOOT CLUMP SINKS A ROW EACH MOVE.
+      A MATCH BESIDE IT SCRUBS IT.
+15.1  SCRUBBED! A CLUMP COUNTS AS SOOT.
+      SCRUB ONE ON THE HEARTH: A BUTTON!
 ```
 
 The book has no titles (review round 7 dropped `tip_title`, 184 ops: a page shows the tip's sprite and its captions after
@@ -1151,7 +1156,7 @@ TWO SKY LANTERNS: LANTERN NIGHT
 
 **The scripted boards.** Legend: `1` to `6` a treat (SPARK, COALNUT, TWIG, PUFFBALL, GLASSBEAD, TOASTIE); `a` to `f`
 the same treat frozen (frost or thick frost, as the layout says); `p` Tiny Pip, `P` Plump Pip, `c` Tiny Coalby, `u`
-Tiny Curl; `B` a BELLOWS; `k` a kindling, `z` the sleeper, `#` a gap. Under each board, the move as `cell>cell`
+Tiny Curl, `f` Tiny Puff; `B` a BELLOWS; `k` a kindling, `z` the sleeper, `o` a soot clump, `#` a gap. Under each board, the move as `cell>cell`
 (cell = y x 8 + x): T0 (4, 3) to (3, 3); T1 (3, 4) to (3, 3); T2 (2, 5) to (2, 4); T3 (4, 4) to (4, 3); T4 (1, 5) to (1, 4); T5 (1, 7) to (1, 6); T6 (5, 4) to (4, 4); T7 (2, 7) to (2, 6); T8 (3, 6) to (3, 5); T9 (2, 5) to (2, 4); T10 (1, 4) to (0, 4); T11 (4, 5) to (3, 5); T12 (4, 3) to (3, 3); T13 (1, 2) to (2, 2); T14 (4, 3) to (3, 3).
 
 ```
@@ -1189,6 +1194,24 @@ T10 H13    T11 H14    T12 H21    T13 H22    T14 H24
 33>32      44>43      28>27      17>18      28>27
 ```
 
+T15 (wave 3, house 31; the clumps `o` sit at cells 3, 4 and 20; the move 12>11 makes the one run 9, 10, 11, and the
+clump above cell 11 is the only one it touches; found by a search over board seeds, then played through the module with
+`g_rng = TIP_SEED`: one chain, one scrub, the other two clumps sink to cells 12 and 28, the house goes on with 19
+moves left, 23 legal moves on the first board):
+
+```
+T15 H31
+526oo566
+62252216
+4142o425
+54113656
+33165663
+66f66363
+63254656
+3535p142
+12>11
+```
+
 T0 to T8 are verified through the module on the `8fa6193` cart, which has every mechanic they teach: each board
 injected after its house's layout with `g_rng = TIP_SEED`, no standing run, the scripted move played as input and
 its event seen in the next `S` record, then every later step played to its event by the pointer rule of item 5
@@ -1208,12 +1231,12 @@ Coalby 34, Tiny Curl 35, a BELLOWS of kind k 8 + k; `TIP_ROWS` holds four words 
 16 w + 15 at 3 bits each, the cell's treat kind, 0 for a fixed cell or a gap):
 
 ```
-const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 50];
-const TIP_MOVE: i64[16] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819, 1819];
+const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 30];
+const TIP_MOVE: i64[16] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819, 779];
 // the first run of the scripted swap: (mark of the lifted cell * 4 + mark of the cell it goes to) * 100000 + its first cell * 1000 + its kind * 10 + its length; 0 when two specials swap
-const TIP_RUN: i64[16] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053, 0];
+const TIP_RUN: i64[16] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053, 109023];
 const TIP_SEED: i64[16] = [1001, 1119, 1213, 1314, 1417, 1501, 1659, 1706, 1830, 1901, 2001, 2101, 2209, 2301, 2401, 3101];
-const TIP_PIECES: i64[16] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573, 0];
+const TIP_PIECES: i64[16] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573, 19220604];
 const TIP_ROWS: i64[64] = [
     151548112516205, 59129388374091, 90324597517002, 182608358363757,
     93137746188371, 119515168789257, 95403507369813, 126252099115305,
@@ -1230,7 +1253,7 @@ const TIP_ROWS: i64[64] = [
     194169644200555, 159307675911268, 197243901170269, 192506677804386,
     40873572553325, 128312452666467, 182780573685043, 97424055678116,
     110649953568170, 157605614152420, 223525630764116, 183255872386161,
-    0, 0, 0, 0];
+    216786710200725, 236611453977868, 134059728264283, 88626311940766];
 
 ```
 
