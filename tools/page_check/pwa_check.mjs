@@ -5,8 +5,9 @@
 // them on PORT as a Cloudflare Pages host would: the site at /app/ (a subpath, so the worker's scope is /app/ and it never controls the
 // other pages), the repo's own web/console/ at /unstaged/, and a probe page at /probe.html that is outside every scope, so it can read the
 // registrations and caches of the origin without being a client that keeps a waiting worker waiting. "Offline" is the server dropping every
-// connection while counting what asks (the worker's own fetches are not touched by the page target's CDP offline switch): during it only page
-// navigations may reach the server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
+// connection while counting what asks, and the page target is offline too (CDP Network.emulateNetworkConditions, which leaves the worker's
+// own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
+// server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
 // Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), register, offline, js, update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
@@ -93,7 +94,12 @@ const regs = () => evp('navigator.serviceWorker.getRegistrations().then(function
 const cacheKeys = () => evp('caches.keys()');
 const cacheUrls = (name) => evp('caches.open(' + JSON.stringify(name) + ').then(function (c) { return c.keys(); }).then(function (ks) { return ks.map(function (k) { return k.url; }); })');
 const stampOf = () => ev("(document.querySelector('meta[name=ember-build]') || {}).content");
-const setOffline = (on) => { offline = on; };
+const setOffline = async (on) => {   // the server drops every connection, and the page's own requests (the Google Fonts stylesheet) fail too: the worker answers from its cache
+  offline = on;
+  await g.send('Network.enable');
+  await g.send('Network.setCacheDisabled', { cacheDisabled: on });   // else the browser's own cache still has the web font from the online sections
+  await g.send('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+};
 const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js');   // the browser's own update check of the worker is not a cache miss
 const precacheOf = (site) => JSON.parse(/^const PRECACHE = (\[[\s\S]*?\n\]);$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1]);
 const probe = () => g.nav(ORIGIN + '/probe.html');
@@ -165,13 +171,14 @@ try {
 
   await sect('offline', async () => {
     console.log('== offline: the server drops every connection (load ' + load() + ')');
-    setOffline(true); seen.length = 0;
+    await setOffline(true); seen.length = 0;
     await g.nav(APP + '?cart=homefire');
     check(await booted(), 'offline: the page boots from the cache');
     check(await ev("EP.App.state.cartId === 'homefire'"), 'offline: ?cart=homefire opens HOMEFIRE');
     const ticks = await ev('EP.App.step(0, 120)');
     check(ticks === 120 && await ev('!EP.App.state.trapped && !EP.App.state.crashed'), 'offline: the cart runs 120 ticks (' + ticks + ')');
     check(await ev("EP.App.state.usingJS === false"), 'offline: it runs on the wasm EH module');
+    check(await ev('document.fonts.size === 0'), 'offline: no web font loaded, the page is in its system fonts (' + await ev('document.fonts.size') + ' faces)');
     await sleep(600);
     await g.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 940, deviceScaleFactor: 1, mobile: false });
     await sleep(300);
@@ -190,7 +197,7 @@ try {
     const strays = strayRequests();
     check(strays.length === 0 && seen.length > 0, 'offline: only page navigations reached the server (' + seen.length + ' of them, ' + strays.length + ' others: ' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1 && JSON.stringify(await cacheKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'offline: the registration and the cache are unchanged');
-    setOffline(false);
+    await setOffline(false);
     await g.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
   });
 
@@ -201,13 +208,13 @@ try {
     await g.nav(APP + '?js=1');
     check(await booted(120000) && await ev('EP.App.state.usingJS === true'), 'online with ?js=1: the page runs on the wasm2js module');
     check(await waitP("caches.open('ember-pocket-" + V1 + "').then(function (c) { return c.match('" + APP + "ember_console_js.js?v=" + V1 + "'); }).then(function (r) { return !!r; })"), 'the worker cached ember_console_js.js?v=' + V1 + ' on first use');
-    setOffline(true); seen.length = 0;
+    await setOffline(true); seen.length = 0;
     await g.nav(APP + '?js=1');
     check(await booted(120000) && await ev('EP.App.state.usingJS === true'), 'offline with ?js=1: the page boots on the cached wasm2js module');
     check(await ev('EP.App.step(0, 20)') === 20, 'offline with ?js=1: the cart runs');
     const strays = strayRequests();
     check(strays.length === 0, 'offline with ?js=1: only navigations reached the server (' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
-    setOffline(false);
+    await setOffline(false);
   });
 
   await sect('update', async () => {
@@ -234,8 +241,7 @@ try {
 
     await probe();
     check(await waitP("caches.keys().then(function (k) { return k.length === 1 && k[0] === 'ember-pocket-" + V2 + "'; })", 30000), 'with the app closed the new worker activates and deletes the old cache');
-    const r2 = (await regs())[0];
-    check(r2.active === 'activated' && !r2.waiting, 'one active worker, none waiting ' + JSON.stringify(await regs()));
+    check(await waitP("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return !!r && !!r.active && r.active.state === 'activated' && !r.waiting && !r.installing; })", 30000), 'one active worker, none waiting ' + JSON.stringify(await regs()));
 
     seen.length = 0;
     await g.nav(APP);
@@ -246,10 +252,10 @@ try {
     const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");
     check(oldLoad.ok && oldLoad.size > 10000, 'a lazy load that an older open page makes (stamp ' + V1 + ') falls back to the network and gets the file, not a 404 (' + oldLoad.status + ')');
     check(!(await cacheUrls('ember-pocket-' + V2)).some((u) => u.includes('v=' + V1)), 'it is not written into the new cache');
-    setOffline(true);
+    await setOffline(true);
     await g.nav(APP + '?cart=hello');
     check(await booted() && await stampOf() === V2, 'offline after the update: the new build boots from its cache');
-    setOffline(false);
+    await setOffline(false);
   });
 
   const e = errs();
