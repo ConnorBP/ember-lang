@@ -943,3 +943,22 @@ name (leave the slot values alone), and import it.
 
 Ideas: a recoloured Wick, a longer day (`MIN_TICKS` 24), cheaper furniture, or a new rug that Wick can walk
 over (set its `K_FLAT` entry to 1).
+
+## 14. Remix WARMLINGS
+
+WARMLINGS is the swap-and-merge puzzle: fifty houses on five streets, friends who live on the board, a lane to
+walk, an album and Granny's Basket. It is about 4,400 lines in 19 files. `main.ember` is the header and the list of
+the other 18 files in the order they are joined, each under a line that says what it holds (`constants`, `state`,
+three `sprites_` files, `board`, `cascade`, `goals_phases`, `tips`, `draw_board`, `mantel_album`, `wishes_results`,
+`lane_basket_helpers`, `sound_saves`, `draw_results_album`, `draw_lane_basket`, `lifecycle` and `tunes_boot`); the
+**Files** button above the editor opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in whichever file
+holds it.
+
+| Want to change | Where |
+|---|---|
+| How play feels | the **tuning block** in `constants.ember`, under `// ---- tuning (a hot swap applies these at once) ----`: `SWAP_T`, `POP_T`, `RISE_MAX`, `END_HOLD`, `HINT_IDLE` and the `PTS_` points |
+| A house | the `LV_` tables in `constants.ember`, one entry per house: `LV_MOVES` (the moves) and `LV_GOAL_A` and `LV_GOAL_B` (the goals, each `kind * 100000 + target`), with the layout tables beside them |
+| A friend's colours | `tint_friend(f)` in `draw_board.ember` ships empty; the comment in it shows the `pal(...)` line to add |
+| The art | the hex art in the `load_sprites_` functions: `load_sprites_board()` and `load_sprites_friends()` in `sprites_board.ember`, `load_sprites_wave2()` and `load_sprites_lane()` in `sprites_wave2_lane.ember`, `load_sprites_wave3()` in `sprites_wave3.ember` |
+| The tips | the `TIP_` tables in `constants.ember` say where each tutorial runs; the words and the screen tips are in `tips.ember` |
+| The music | the five tunes in `tunes_boot.ember`, and `music_scene()` below them, which picks one for each screen |

@@ -322,7 +322,7 @@ section('guide navigation');
   eq(DOCS.pages.find((p) => p.path === '30-examples/10-fibonacci.md').title, 'Fibonacci', 'an example is titled by its algorithm');
   eq(P.guideSections({ pages: [{ path: 'a.md' }, { path: 'b.md' }], sections: [{ name: 'S', pages: ['b.md'] }] }).map((x) => [x.name, x.pages.length]), [['S', 1], ['More', 1]], 'a page the table forgot goes last');
   const ast = M.ast(DOCS.home), h2 = P.outline(ast);
-  check(h2.length === 13 && h2.every((h) => h.level === 2), 'the home page outline has its 13 sections');
+  check(h2.length === 14 && h2.every((h) => h.level === 2), 'the home page outline has its 14 sections');
   const sec = P.sectionBlocks(ast, h2[0].id);
   check(sec.length > 3 && !sec.some((b) => b.k === 'h' && b.level <= 2), 'a section holds its blocks up to the next H2');
 }
