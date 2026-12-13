@@ -2305,7 +2305,7 @@ function nightFixture(lit, o) {
 const FULL_MANTEL = 1 + 1024 + 1048576;
 const palette = (frame, x0, x1, y0, y1) => { const seen = new Set(); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) seen.add(frame[y * 160 + x]); return seen; };
 
-async function wishes(E) {
+async function wishes(E, rollsOnly) {
   const WISHES = constant('WISHES'), WISH_BUTTONS = constant('WISH_BUTTONS'), HP_WISH = constant('HP_WISH'), STAR_CANDLES = constant('STAR_CANDLES');
   const FRIEND = table('WISH_FRIEND'), CODE = table('WISH_CODE'), GOAL = table('WISH_GOAL'), OPENS = table('WISH_HOUSE'), FITS = table('WISH_FITS'), HELPS = table('WISH_HELPS');
   const VOID = 0, NIGHT = 1, SLATE = 3, STEEL = 4, MIST = 6, FROST = 7, CINDER = 8, FLAME = 10, AMBER = 12, GLOW = 13;
@@ -2500,6 +2500,8 @@ async function wishes(E) {
     ok(d.ids[0] !== 3 && d.ids[1] === 9 && d.ns[1] === 2 && d.ids[2] !== 14 && d.ns[2] === 0 && d.carried === 2, 'wishes: a done wish is replaced, the unfinished one stays and the one carried already is gone: ' + JSON.stringify(d));
     ok(scenarios.every(({ want }) => want.ids.every((id) => id <= WISHES)), 'wishes: Granny\'s ids (22 to 25) never appear');
   }
+
+  if (rollsOnly) { note('wishes: the tables and ' + scenarios.length + ' rolls'); return; }
 
   // ---- a night begins on the lane entry, once; a reload reads the same list ----
   const laneFrom = (saves, src, seed) => { const s = sbSession(E, src || nightCart(), seed || 5100, saves); s.wait(29); s.pump(BTN.START); s.wait(3); return s; };
@@ -2735,6 +2737,90 @@ async function wishes(E) {
     s.press(BTN.B, 3);
     ok(s.q.mode === MODE.wishes && s.y.waiting === 1, 'wishes: a waiting ribbon Parcel loads from slot 21, bit 25');
     shot('A PARCEL WAITS FOR A MANTEL SPOT', 6, 120, FLAME, 'the Wish List says a Parcel waits for a mantel spot');
+  }
+
+  // ---- the star Parcel (3.5): seven candles, 100 Buttons, a keepsake that is always new, a helper, a sparkle ----
+  {
+    // six candles and one wish left: finishing it lands the ribbon and the star, and the candles go to 0 when the star lands
+    const last = rows3([3, 14, 22], [5, 15, 6]) + '    g_candles = 6;\n    wish_count(21);\n';
+    const s = start(last, { friends: 1, candles: 6 }, 5500);
+    ok(s.y.candles === 0 && s.y.waiting === 0 && s.y.m0 === 3 && s.y.m1 === 4 && s.wishes.join() === '2,107', 'wishes: the seventh candle lands the ribbon and the star on the mantel and the candles go back to 0: ' + JSON.stringify({ c: s.y.candles, w: s.y.waiting, m: [s.y.m0, s.y.m1, s.y.m2], t: s.wishes }));
+    // a full mantel queues both (slot 21 bits 25 and 26), the Wish List keeps showing seven and says a Parcel waits; each opening delivers one
+    const queued = start('    trace("C");\n' + rows3([3, 14, 22], [5, 15, 6]) + '    g_candles = 6;\n    wish_count(21);\n    tracen(g_waiting);\n    tracen(g_candles);\n    save_all();\n    mantel_warmth[0] = 99;\n    open_front();\n    tracen(g_waiting);\n    tracen(g_candles);\n    tracen(mantel_wrap[2]);\n    mantel_warmth[0] = 99;\n    open_front();\n    tracen(g_waiting);\n    tracen(g_candles);\n    tracen(mantel_wrap[1]);\n    tracen(mantel_wrap[2]);\n', { friends: 1, candles: 6, mantel: FULL_MANTEL }, 5501);
+    ok(traced(queued).join() === '3,7,2,7,3,0,0,3,4', 'wishes: with a full mantel the ribbon and the star both wait with seven candles showing; the next opening lands the ribbon, the one after the star and the candles go to 0: ' + traced(queued).join());
+    ok(((E.saves()[21] >> 25) & 3) === 0, 'wishes: nothing waits once both have landed');
+    const waiting = laneFrom(nightFixture(3, { friends: 1, night: 1, candles: 7, waiting: 2, mantel: FULL_MANTEL, rows: [[1, 0], [2, 0], [3, 0]] }), nightCart(), 5502);
+    ok(waiting.y.waiting === 2 && waiting.y.candles === 7, 'wishes: a waiting star loads from slot 21, bit 26');
+    waiting.press(BTN.B, 3);
+    shot('3/7', 68, 3, AMBER, 'the lane shows 7 candles while the star waits', true);
+    shot('A PARCEL WAITS FOR A MANTEL SPOT', 6, 120, FLAME, 'the Wish List says the waiting star waits for a mantel spot');
+  }
+  {
+    // opening the star: exactly 100 Buttons, a new keepsake and one helper, on every seed; with nothing new left, the same Buttons and a helper, and the pity counter stays at most PITY
+    const PITY = constant('PITY');
+    const open = (o, seed) => traced(start('    trace("C");\n    mantel_wrap[0] = 4;\n    mantel_warmth[0] = 99;\n    tracen(g_buttons);\n    tracen(own[0]);\n    tracen(helpers[0] + helpers[1] + helpers[2]);\n    open_front();\n    tracen(g_buttons);\n    tracen(own[0]);\n    tracen(helpers[0] + helpers[1] + helpers[2]);\n    tracen(g_pity);\n    tracen(g_o_state);\n', o, seed));
+    const bits = (v) => v.toString(2).replace(/0/g, '').length;
+    const bad = [];
+    for (let seed = 5600; seed < 5630; seed++) {
+      const pity = seed % 3;
+      const t = open({ friends: 1, own: 31, flags: 1, pity }, seed);
+      if (t[3] - t[0] !== 100 || t[4] !== 63 || t[5] - t[2] !== 1 || t[6] !== 0 || t[7] !== 1) bad.push('seed ' + seed + ' pity ' + pity + ': ' + t.join());
+    }
+    ok(bad.length === 0, 'wishes: opening the star on 30 seeds gives exactly 100 Buttons, the one keepsake still missing and one helper, whatever the pity: ' + bad.slice(0, 3).join(' | '));
+    const stuck = [];
+    for (let seed = 5700; seed < 5720; seed++) {
+      const pity = seed % (PITY + 1);
+      const t = open({ friends: 1, own: 63, flags: 1, pity }, seed);
+      if (t[3] - t[0] !== 100 || t[4] !== 63 || t[5] - t[2] !== 1 || t[6] > PITY || t[6] !== Math.min(pity + 1, PITY) || t[7] === 1) stuck.push('seed ' + seed + ' pity ' + pity + ': ' + t.join());
+    }
+    ok(stuck.length === 0, 'wishes: with nothing new left the star still gives 100 Buttons and a helper, and the pity counter never passes ' + PITY + ': ' + stuck.slice(0, 3).join(' | '));
+    ok(bits(63) === 6, 'wishes: an album page holds six keepsakes');
+    // the same through the mantel: three taps on a warm star
+    const via = laneFrom(nightFixture(3, { night: 1, mantel: 4 + 8 * 60, own: 31, flags: 1 }), nightCart(), 5900);
+    via.press(BTN.UP, 3);
+    for (let t = 0; t < 3; t++) via.press(BTN.A, 2);
+    via.wait(10);
+    const after = E.saves();
+    ok(after[5] === 100 && (after[13] & 63) === 63 && (after[19] & 1023) === 0, 'wishes: three taps on a warm star give 100 Buttons and the missing keepsake and leave the mantel empty: ' + JSON.stringify({ b: after[5], own: after[13] & 63, mantel: after[19] }));
+    // a paper Parcel keeps its 10 to 20 Buttons: the star's rule is its own
+    const paper = traced(start('    trace("C");\n    mantel_wrap[0] = 1;\n    mantel_warmth[0] = 99;\n    tracen(g_buttons);\n    open_front();\n    tracen(g_buttons);\n', { friends: 1, own: 31, flags: 1 }, 5750));
+    ok(paper[1] - paper[0] >= 10 && paper[1] - paper[0] <= 20, 'wishes: a paper Parcel still pays 10 to 20 Buttons: ' + paper.join());
+  }
+  {
+    // wrap 4 loads as a star, wraps above it as an empty spot
+    for (const [wrap, want] of [[4, 4], [5, 0], [7, 0]]) {
+      const s = laneFrom(nightFixture(3, { night: 1, mantel: wrap + 8 * 99 }), nightCart(), 5800 + wrap);
+      ok(s.y.m0 === want && s.writes.length === 0, 'wishes: a mantel wrap of ' + wrap + ' loads as ' + want + ' without a write: ' + s.y.m0);
+    }
+    // the sparkle: a SPARK pixel round the star's box that moves every 8 frames, on the lane's top bar and on the mantel; no other wrap has one
+    const spots = (wrap, ticks, region) => {
+      const s = laneFrom(nightFixture(3, { night: 1, mantel: wrap }), nightCart(), 5810);
+      const seen = [];
+      for (let t = 0; t < ticks; t++) {
+        s.pump(0);
+        const f = E.fb(), at = [];
+        for (let y = region[2]; y <= region[3]; y++) for (let x = region[0]; x <= region[1]; x++) if (f[y * 160 + x] === 14 && (x < 110 || x > 121 || y < 1 || y > 12)) at.push(x + ',' + y);
+        seen.push(at.join(';'));
+      }
+      return seen;
+    };
+    const star = spots(4, 80, [108, 124, 0, 14]);
+    const runs = [];
+    star.forEach((x, i) => { if (i === 0 || x !== star[i - 1]) runs.push({ x, n: 1 }); else runs[runs.length - 1].n++; });
+    const steps = new Set(star.filter((x) => x));
+    ok(steps.size === 8 && star.every((x) => x.split(';').filter(Boolean).length === 1) && runs.slice(1, -1).every((r) => r.n === 8), 'wishes: the star on the top bar has one SPARK pixel round its box that takes 8 places and stays 8 frames at each: ' + steps.size + ' places, runs ' + runs.map((r) => r.n).join());
+    ok(spots(3, 80, [108, 124, 0, 14]).every((x) => x === ''), 'wishes: a ribbon Parcel has no sparkle round its box');
+    ok(spots(2, 80, [108, 124, 0, 14]).every((x) => x === ''), 'wishes: a string Parcel has no sparkle round its box');
+    // on the mantel screen the sparkle visits eight places that a string Parcel's frames do not
+    const onMantel = (wrap) => {
+      const s = laneFrom(nightFixture(3, { night: 1, mantel: wrap }), nightCart(), 5811);
+      s.press(BTN.UP, 3);
+      const seen = new Set();
+      for (let t = 0; t < 64; t++) { s.pump(0); const f = E.fb(); for (let i = 0; i < f.length; i++) if (f[i] === 14) seen.add(i); }
+      return seen;
+    };
+    const string = onMantel(2), starry = onMantel(4);
+    ok(starry.size - string.size === 8, 'wishes: the mantel screen sparkles round the star in eight places: ' + starry.size + ' SPARK places against ' + string.size + ' for a string Parcel');
   }
 
   {
@@ -3629,6 +3715,7 @@ async function hashesOnly(E) {
   const r = await play(E, patched(SOURCE, { BOT_TRACE: 1, START_HOUSE: 6 }), HASH_RUN);
   ok(r.fails.length === 0, 'hash run: ' + r.fails.join(' | '));
   note('frame hashes ' + JSON.stringify(r.fnv));
+  await wishes(E, true);
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
   process.exit(failures ? 1 : 0);
 }

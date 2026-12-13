@@ -503,6 +503,7 @@ and T6 (SKY LANTERN and COMBO not), slot 23 still 0 as loaded (the migration of 
 | `HEART_AT` | `[10, 50, 120, 240, 400]` | heart points for 1..5 hearts (a 12-house campaign reaches 5 hearts around its end for most seeds) |
 | `HP_TRICK`, `HP_GROW`, `HP_HUG`, `HP_STAR`, `HP_WISH` | 10, 1, 1, 20, 15 | heart points |
 | `WARM_AT` | `[12, 24, 40, 60]` | warmth steps (one per run and per chain link) to warm a paper, string, ribbon and star Parcel |
+| `WRAP_BUTTONS[4]`, `WRAP_SPREAD[4]` (wave 3) | 100, 1 | the star Parcel pays exactly 100 Buttons (the other Parcels add a roll below their spread); it always holds a new keepsake (the pity path; with none left, the duplicate and bonus Pip paths) and a helper (`WRAP_BOOSTER[4]` 100) |
 | `WARM_PER_HOUSE`, `WARM_MANTEL_FULL` | 8, 8 | warmth a won house adds to the front Parcel; warmth a Parcel adds when the mantel is full |
 | `END_HOLD` | 45 | ticks the board stays up after the last goal is met or the last move is played (HOUSE LIT! or THE FIRE DIMS shows on it) |
 | `PITY` | 3 | Parcels without a new keepsake before one is guaranteed (the counter stops there) |
@@ -803,7 +804,10 @@ BELLOWS`, `PIP: A ROARING CHAIN`, `CURL: LIGHT 2 WITH 4 MOVES LEFT`).
   shows `NAME: WISH DONE!` on the board for 90 ticks; it is saved with the next settle. **All three done** pay a
   **candle** (up to `STAR_CANDLES`) and a ribbon Parcel: it goes on the mantel, or waits (slot 21's waiting bit) when
   the mantel is full, warming the front Parcel by `WARM_MANTEL_FULL` when one already waits; a waiting Parcel lands at
-  the next opening. 7 candles make a star Parcel (the prize table above).
+  the next opening. 7 candles make a star Parcel (the prize table above): it lands on the mantel with the ribbon, or
+  waits (slot 21's second waiting bit) and lands at the next opening, and the candles go back to 0 only when it lands,
+  so the Wish List shows seven while it waits. The star has the sprite's own gold and a SPARK pixel that moves round
+  its box every 8 frames, on the mantel, in the lane's top bar and in the opening.
 
 **Kindle streak** (wave 4): houses won in a row. 3: start with a BELLOWS on the board; 5: +2 moves; 8: start with a
 SKY LANTERN. A loss drops one tier (8+ to 5, 5-7 to 3, 3-4 to 0), never to zero from the top.

@@ -73,8 +73,8 @@ const HP_WISH: i64 = 15;
 const WARM_AT: i64[4] = [12, 24, 40, 60];
 // by wrap (none, paper, string, ribbon, and the fourth wrap the way the ribbon goes): the chance of a new keepsake, the Buttons found, and the spread added to them
 const WRAP_CHANCE: i64[5] = [0, 30, 60, 100, 100];
-const WRAP_BUTTONS: i64[5] = [0, 10, 20, 40, 40];
-const WRAP_SPREAD: i64[5] = [1, 11, 21, 21, 21];
+const WRAP_BUTTONS: i64[5] = [0, 10, 20, 40, 100];
+const WRAP_SPREAD: i64[5] = [1, 11, 21, 21, 1];
 // the window colour of a house by Glints: CINDER, AMBER, GLOW, SPARK
 const PRICE: i64[11] = [40, 40, 50, 160, 200, 240, 300, 360, 440, 520, 600];
 const BOOST_MAX: i64 = 9;
@@ -2689,7 +2689,7 @@ fn keepsake_from(start: i64, count: i64, skip_shiny: bool) -> i64 {
 fn pick_keepsake() {
     let nf: i64 = keep_friends();
     let mut s: i64 = (roll(2) % nf) * 6 + roll(3) % 6;
-    if (g_pity >= PITY || is_shiny(keep_friend(s / 6), s % 6)) {
+    if (g_pity >= PITY || mantel_wrap[0] == 4 || is_shiny(keep_friend(s / 6), s % 6)) {
         s = keepsake_from(s, nf * 6, false);
         if (is_shiny(keep_friend(s / 6), s % 6)) { s = keepsake_from(s, nf * 6, true); }
     }
@@ -2812,12 +2812,14 @@ fn begin_night() {
 
 fn deliver_waiting() {
     if ((g_waiting & 1) != 0 && mantel_add(3)) { g_waiting &= 2; }
+    if ((g_waiting & 2) != 0 && mantel_add(4)) { g_waiting &= 1; g_candles = 0; }
 }
 
 fn list_done() {
     g_candles = min_i64(g_candles + 1, STAR_CANDLES);
     trace_wish(100 + g_candles);
     if ((g_waiting & 1) != 0) { warm_front(WARM_MANTEL_FULL); } else { g_waiting |= 1; }
+    if (g_candles >= STAR_CANDLES) { g_waiting |= 2; }
     deliver_waiting();
 }
 
@@ -3477,7 +3479,7 @@ fn load_all() -> bool {
     }
     for (let mut i: i64 = 0; i < 3; i += 1) {
         let m: i64 = (sv[19] >> (10 * i)) & 1023;
-        mantel_wrap[i] = (m & 7) <= 3 ? (m & 7) : 0;
+        mantel_wrap[i] = (m & 7) <= 4 ? (m & 7) : 0;
         mantel_warmth[i] = (m >> 3) & 127;
     }
     for (let mut i: i64 = 0; i < 3; i += 1) {
@@ -3564,6 +3566,8 @@ fn draw_hearts_row(x: i64, y: i64, n: i64) {
     }
 }
 
+const RING: i64[8] = [0, 7, 13, 125, 221, 215, 208, 112];
+
 fn wrap_pal(w: i64) {
     if (w == 1) { pal(AMBER, MIST); pal(GLOW, FROST); pal(BLAZE, FOG); }
     else if (w == 2) { pal(AMBER, EMBER); pal(GLOW, AMBER); pal(BLAZE, FROST); }
@@ -3574,6 +3578,7 @@ fn draw_parcel(w: i64, x: i64, y: i64, warm: bool) {
     wrap_pal(w);
     spr(S_PARCEL, x, y, 0);
     palreset();
+    if (w == 4) { let r: i64 = RING[(frame() / 8) % 8]; pset(x + (r & 15) - 1, y + (r >> 4) - 1, SPARK); }
     if (warm && (frame() / 10) % 2 == 0) { color(GLOW); rectb(x - 1, y - 1, 14, 14); }
 }
 
