@@ -1136,11 +1136,11 @@ async function tutorials(E) {
       blk = s.settle();
       moves++;
       if (t === 15 && moves === 1) {
-        // the scripted run scrubs the one clump above it: one SWEEP step done, the other two clumps sunk a row, the house goes on
+        // the scripted run scrubs the one clump above it: one of house 31's three SWEEP steps done, the other two clumps sunk a row, the house goes on
         ok(!!blk && !s.blocks.some((x) => x[0] === 'E'), 'tip 15: the house goes on after the scripted move');
         if (blk) {
           const clumps = decodeBoard(blk, 5).b.map((v, c) => (isClump(v) ? c : -1)).filter((c) => c >= 0);
-          ok(+blk[3] === 1 && clumps.join() === '12,28', 'tip 15: the scripted move scrubs the clump above its run and no other: SWEEP left ' + blk[3] + ', clumps at ' + clumps.join());
+          ok(+blk[3] === 2 && clumps.join() === '12,28', 'tip 15: the scripted move scrubs the clump above its run and no other: SWEEP left ' + blk[3] + ', clumps at ' + clumps.join());
         }
       }
     }

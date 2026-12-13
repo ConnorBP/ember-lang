@@ -870,9 +870,9 @@ The same houses as `LV_` entries 10..29 (entries 0..9 stay as wave 1 shipped the
 `warmlings_test.cjs`'s `table()` reads `i64\[\d+\]`):
 
 ```
-const LV_MOVES: i64[50] = [..., 19, 18, 15, 17, 18, 14, 24, 22, 19, 14, 19, 20, 19, 19, 20, 23, 21, 19, 23, 18, 20, 21, 22, 21, 23, 22, 20, 24, 22, 22, 22, 22, 23, 22, 20, 23, 22, 24, 23, 25];
-const LV_GOAL_A: i64[50] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600003, 103700, 200012, 500001, 103000, 600006, 200008, 705017, 300004, 703024, 400003, 600006, 200014, 500001, 200002, 103000, 705018, 600006, 300004, 200005, 103000, 200006, 300003, 500001, 705020, 300004, 600008, 200005, 103200, 300005, 706022, 400003, 200006, 300004];
-const LV_GOAL_B: i64[50] = [..., 0, 600004, 0, 0, 600006, 200014, 300002, 0, 600004, 600004, 0, 0, 0, 0, 600006, 200010, 102900, 300003, 701024, 600010, 0, 0, 0, 200004, 0, 0, 0, 600006, 704016, 200003, 103000, 200003, 400002, 703018, 0, 600006, 200004, 600008, 300003, 705024];
+const LV_MOVES: i64[50] = [..., 19, 18, 15, 17, 18, 14, 24, 22, 19, 14, 19, 20, 19, 19, 20, 23, 21, 19, 23, 18, 16, 21, 23, 22, 14, 19, 20, 18, 20, 15, 25, 12, 29, 20, 20, 21, 25, 23, 13, 28];
+const LV_GOAL_A: i64[50] = [..., 600006, 200008, 102800, 104000, 300004, 400002, 600003, 103700, 200012, 500001, 103000, 600006, 200008, 705017, 300004, 703024, 400003, 600006, 200014, 500001, 200003, 103000, 705019, 600005, 300004, 200006, 103000, 200007, 300003, 500001, 705021, 300004, 600008, 200005, 103200, 300005, 706022, 400003, 200007, 300004];
+const LV_GOAL_B: i64[50] = [..., 0, 600004, 0, 0, 600006, 200014, 300002, 0, 600004, 600004, 0, 0, 0, 0, 600006, 200010, 102900, 300003, 701024, 600010, 102000, 0, 0, 200005, 200002, 102500, 0, 600006, 704017, 200004, 103000, 200004, 400002, 703018, 0, 600005, 200004, 600007, 300003, 705024];
 const LV_HOSTS: i64[50] = [..., 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 9, 10, 12, 9, 14, 10, 12, 9, 10, 9, 17, 18, 20, 24, 19, 20, 24, 22, 25, 25];
 const LV_SOOT1: i64[50] = [..., 0, 37749792, 0, 0, 0, 34390048, 0, 0, 37815328, 0, 0, 0, 2891776, 0, 0, 37765664, 0, 0, 33838082, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const LV_SOOT2: i64[50] = [..., 0, 0, 0, 0, 0, 33554464, 0, 0, 33554464, 0, 0, 0, 0, 0, 0, 4210688, 0, 0, 33570818, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -934,24 +934,24 @@ The win floor binds; the moves-used share is reported and nudged, since a share 
 **Street 4, Ember Bridge (wave 3; starting values from the spec, tuned by the same procedure).** Six kinds; Puff hosts
 every house; house 40 is the Sleepover that wakes Lulu (`street_friend(39)` is 5). Hole masks (mirrored): ARCH is
 `(1 << 27) + (1 << 30) + (1 << 31)`, PARA is `(1 << 24) + (1 << 28)`; frost reuses house 11's rows (548864) and house
-22's thick pair (278528). Cells run row by row from the top-left, 0 to 63. SWEEP's target is the clump count minus 1,
-because the street has no soot layers.
+22's thick pair (278528). Cells run row by row from the top-left, 0 to 63. The street has no soot layers, so a SWEEP
+target is at most the clump count; the tuning run took several houses up to every clump.
 
 | House | Moves | Goal A | Goal B | Hosts | Clump cells | Other layout |
 |---|---|---|---|---|---|---|
-| 31 | 20 | SWEEP 2 | | Pip, Puff | 3, 4, 20 | T15's scripted board |
+| 31 | 16 | SWEEP 3 | SCORE 2,000 | Pip, Puff | 3, 4, 20 | T15's scripted board |
 | 32 | 21 | SCORE 3,000 | | Coalby, Puff | 10, 13 | |
-| 33 | 22 | GATHER GLASSBEAD 18 | | Curl, Puff | none | ARCH |
-| 34 | 21 | MELT 6 | SWEEP 4 | Pip, Puff | 1, 6, 9, 14, 17 | frost rows (6 cells) |
-| 35 | 23 | WAKE 4 | | Coalby, Curl, Puff | 2, 5 | kindlings 25, 30, 41, 46 |
-| 36 | 22 | SWEEP 5 | | Coalby, Puff | 1, 3, 4, 6, 10, 13 | ARCH |
+| 33 | 23 | GATHER GLASSBEAD 19 | | Curl, Puff | none | ARCH |
+| 34 | 22 | MELT 5 | SWEEP 5 | Pip, Puff | 1, 6, 9, 14, 17 | frost rows (6 cells) |
+| 35 | 14 | WAKE 4 | SWEEP 2 | Coalby, Curl, Puff | 2, 5 | kindlings 25, 30, 41, 46 |
+| 36 | 19 | SWEEP 6 | SCORE 2,500 | Coalby, Puff | 1, 3, 4, 6, 10, 13 | ARCH |
 | 37 | 20 | SCORE 3,000 | | Curl, Puff | none | a breather |
-| 38 | 24 | SWEEP 6 | MELT 6 | Pip, Puff | 1, 2, 3, 4, 5, 6, 11 | PARA, thick frost |
-| 39 | 22 | WAKE 3 | GATHER PUFFBALL 16 | Coalby, Puff | 2, 5 | kindlings 33, 38, 44 |
-| 40 | 22 | FRIEND (Lulu) | SWEEP 3 | Pip, Puff | 1, 3, 4, 6 | PARA; the sleeper at cell 35 |
+| 38 | 18 | SWEEP 7 | MELT 6 | Pip, Puff | 1, 2, 3, 4, 5, 6, 11 | PARA, thick frost |
+| 39 | 20 | WAKE 3 | GATHER PUFFBALL 17 | Coalby, Puff | 2, 5 | kindlings 33, 38, 44 |
+| 40 | 15 | FRIEND (Lulu) | SWEEP 4 | Pip, Puff | 1, 3, 4, 6 | PARA; the sleeper at cell 35 |
 
-The tables are the cart's (`LV_CLUMPS` and the 50-entry `LV_` tables above); `LV_LEFT2` and `LV_LEFT3` are placeholders
-(8 and 12) until the tuning run sets them. Befriend screen, for every friend: the trick name and a colon (GLOW) at
+The tables are the cart's (`LV_CLUMPS` and the 50-entry `LV_` tables above), tuned by `--tune` (the run is below the
+street 5 table). Befriend screen, for every friend: the trick name and a colon (GLOW) at
 (20, 86), `trick_text(f)` (MIST) at (20, 94), then `FEED THEM TO GLOW, THEN AGAIN.` at (20, 106); the title shows five
 friends at x = 12 + 28 (f - 1).
 
@@ -963,18 +963,53 @@ frost, no sleeper. When every house is lit the lane stays on house 50.
 
 | House | Moves | Goal A | Goal B | Hosts | Clump cells | Other layout |
 |---|---|---|---|---|---|---|
-| 41 | 22 | GATHER GLASSBEAD 20 | SCORE 3,000 | Pip, Lulu | none | ARCH |
-| 42 | 22 | WAKE 4 | SWEEP 3 | Coalby, Lulu | 1, 3, 4, 6 | kindlings 25, 30, 41, 46 |
-| 43 | 23 | MELT 8 | GROW 2 | Curl, Lulu | none | thick frost |
-| 44 | 22 | SWEEP 5 | GATHER TWIG 18 | Puff, Lulu | 1, 2, 5, 6, 10, 13 | PARA |
+| 41 | 25 | GATHER GLASSBEAD 21 | SCORE 3,000 | Pip, Lulu | none | ARCH |
+| 42 | 12 | WAKE 4 | SWEEP 4 | Coalby, Lulu | 1, 3, 4, 6 | kindlings 25, 30, 41, 46 |
+| 43 | 29 | MELT 8 | GROW 2 | Curl, Lulu | none | thick frost |
+| 44 | 20 | SWEEP 5 | GATHER TWIG 18 | Puff, Lulu | 1, 2, 5, 6, 10, 13 | PARA |
 | 45 | 20 | SCORE 3,200 | | Pip, Coalby, Lulu | none | a breather |
-| 46 | 23 | WAKE 5 | MELT 6 | Curl, Lulu | none | ARCH, frost rows, kindlings 24, 31, 33, 38, 43 |
-| 47 | 22 | GATHER TOASTIE 22 | SWEEP 4 | Puff, Lulu | 2, 3, 4, 5, 12 | holes mask 51 |
-| 48 | 24 | GROW 3 | MELT 8 | Coalby, Curl, Lulu | none | thick frost, holes mask 822083603 |
-| 49 | 23 | SWEEP 6 | WAKE 3 | Pip, Puff, Lulu | 1, 2, 3, 4, 5, 6, 12 | PARA, kindlings 33, 38, 44 |
-| 50 | 25 | WAKE 4 | GATHER GLASSBEAD 24 | Pip, Puff, Lulu | 2, 5, 11 | ARCH and PARA, kindlings 25, 30, 41, 46; no sleeper |
+| 46 | 21 | WAKE 5 | MELT 5 | Curl, Lulu | none | ARCH, frost rows, kindlings 24, 31, 33, 38, 43 |
+| 47 | 25 | GATHER TOASTIE 22 | SWEEP 4 | Puff, Lulu | 2, 3, 4, 5, 12 | holes mask 51 |
+| 48 | 23 | GROW 3 | MELT 7 | Coalby, Curl, Lulu | none | thick frost, holes mask 822083603 |
+| 49 | 13 | SWEEP 7 | WAKE 3 | Pip, Puff, Lulu | 1, 2, 3, 4, 5, 6, 12 | PARA, kindlings 33, 38, 44 |
+| 50 | 28 | WAKE 4 | GATHER GLASSBEAD 24 | Pip, Puff, Lulu | 2, 5, 11 | ARCH and PARA, kindlings 25, 30, 41, 46; no sleeper |
 
 Glints of houses 41 to 45 go in slot 4 bits 20..29 and of houses 46 to 50 in slot 24 bits 21..30.
+
+**Tuning run, houses 31 to 50 (wave 3, `--tune 80` with goal, greedy, stall and random; 2026-12-12).** Win rates of each
+policy, the goal player's share of the moves used when it wins, and the goal player's moves left at p50 and p85
+(`LV_LEFT2` and `LV_LEFT3`); the last column is the 2+ Glint share of the goal, greedy and stall players. House 31's
+first play (`--first-play`) wins 80 of 80.
+
+| House | Moves | Goal | Share | Greedy | Stall | Random | Left p50/p85 | 2+ Glints |
+|---|---|---|---|---|---|---|---|---|
+| 31 | 16 | 96% | 61% | 70% | 96% | 49% | 6/10 | 58% / 45% / 58% |
+| 32 | 21 | 91% | 61% | 69% | 91% | 43% | 8/13 | 55% / 24% / 55% |
+| 33 | 23 | 91% | 64% | 76% | 86% | 56% | 8/14 | 55% / 36% / 52% |
+| 34 | 22 | 91% | 50% | 66% | 78% | 59% | 11/16 | 56% / 28% / 24% |
+| 35 | 14 | 90% | 51% | 55% | 68% | 48% | 7/10 | 65% / 27% / 33% |
+| 36 | 19 | 95% | 68% | 49% | 74% | 19% | 5/11 | 64% / 54% / 64% |
+| 37 | 20 | 93% | 63% | 55% | 93% | 35% | 7/13 | 58% / 43% / 58% |
+| 38 | 18 | 91% | 56% | 60% | 73% | 45% | 8/12 | 60% / 38% / 38% |
+| 39 | 20 | 90% | 65% | 74% | 84% | 53% | 7/11 | 56% / 31% / 31% |
+| 40 | 15 | 90% | 52% | 68% | 63% | 49% | 8/10 | 53% / 19% / 14% |
+| 41 | 25 | 85% | 71% | 66% | 83% | 29% | 7/13 | 54% / 30% / 56% |
+| 42 | 12 | 86% | 58% | 50% | 74% | 35% | 6/7 | 49% / 23% / 22% |
+| 43 | 29 | 85% | 58% | 55% | 56% | 35% | 14/19 | 53% / 20% / 16% |
+| 44 | 20 | 89% | 65% | 71% | 76% | 46% | 7/12 | 52% / 42% / 48% |
+| 45 | 20 | 96% | 62% | 69% | 96% | 24% | 8/13 | 51% / 35% / 51% |
+| 46 | 21 | 89% | 64% | 46% | 66% | 36% | 8/12 | 51% / 30% / 38% |
+| 47 | 25 | 86% | 66% | 68% | 90% | 48% | 7/14 | 59% / 48% / 58% |
+| 48 | 23 | 91% | 57% | 53% | 76% | 40% | 11/15 | 51% / 29% / 28% |
+| 49 | 13 | 88% | 55% | 48% | 56% | 53% | 6/8 | 63% / 24% / 27% |
+| 50 | 28 | 81% | 73% | 70% | 76% | 44% | 8/12 | 51% / 34% / 41% |
+
+Off target, and why: the greedy player stays between 46% and 76% where the plan asks for about 30% on street 5 (the
+goal player's edge over it is small once a goal is as plain as a count; moves and thresholds cannot widen it without
+taking the goal player under its 85% floor); house 50 wins 81% (the plan's 80% for the finale); houses 41, 42, 43,
+47 and 50 sit at 81% to 86% because the floor binds there; house 36's random player wins 19% and house 45's 24%, above the
+8% floor. House 31 takes SWEEP 3, every clump, and 16 moves so the goal player's share is about 60%, and house 40 keeps
+its FRIEND goal; `LV_CLUMPS` and the layouts are untouched (T15 pins house 31's clumps).
 
 
 ### 3.8 Tutorials (wave 2)
@@ -1219,7 +1254,7 @@ T10 H13    T11 H14    T12 H21    T13 H22    T14 H24
 
 T15 (wave 3, house 31; the clumps `o` sit at cells 3, 4 and 20; the move 12>11 makes the one run 9, 10, 11, and the
 clump above cell 11 is the only one it touches; found by a search over board seeds, then played through the module with
-`g_rng = TIP_SEED`: one chain, one scrub, the other two clumps sink to cells 12 and 28, the house goes on with 19
+`g_rng = TIP_SEED`: one chain, one scrub, the other two clumps sink to cells 12 and 28, the house goes on with 15
 moves left, 23 legal moves on the first board):
 
 ```
