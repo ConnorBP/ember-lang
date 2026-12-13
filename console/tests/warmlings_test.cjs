@@ -516,7 +516,7 @@ async function main() {
     if (ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '))) { note('plan tables equal the cart\'s (' + seen + ' tables)'); }
   }
 
-  if (args.indexOf('--tips') >= 0) { await tutorials(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
@@ -928,6 +928,7 @@ async function main() {
   }
 
   await tutorials(E);
+  await saveDiscipline(E);
   await probes(E);
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
@@ -982,16 +983,17 @@ const glintSave = (houses, friends) => {
 
 // opens the pause menu's TIPS book on a save and reports its page count, the page RIGHT stops on and whether B closes it
 function bookOpen(E, saves, seed) {
-  const src = withTips().replace('    draw_screen();\n}', '    draw_screen();\n    dbg_book();\n}') + '\nfn dbg_book() {\n    trace("M");\n    tracen(g_book ? 1 : 0);\n    tracen(book_pages());\n    tracen(g_book_page);\n}\n';
+  const src = withTips().replace('    draw_screen();\n}', '    draw_screen();\n    dbg_book();\n}') + '\nfn dbg_book() {\n    trace("M");\n    tracen(g_book ? 1 : 0);\n    tracen(book_pages());\n    tracen(g_book_page);\n    tracen(g_paused ? 1 : 0);\n}\n';
   const s = tipSession(E, src, seed, saves);
   let st = null;
-  const pump = (m) => { E.tick(m); const ls = E.log().split('\n').filter(Boolean); E.logClear(); const at = ls.lastIndexOf('M'); if (at >= 0) st = { open: +ls[at + 1], pages: +ls[at + 2], page: +ls[at + 3] }; };
+  const pump = (m) => { E.tick(m); const ls = E.log().split('\n').filter(Boolean); E.logClear(); const at = ls.lastIndexOf('M'); if (at >= 0) st = { open: +ls[at + 1], pages: +ls[at + 2], page: +ls[at + 3], paused: +ls[at + 4] }; };
   for (let i = 0; i < 30; i++) pump(0);
   pump(BTN.A); for (let i = 0; i < 6; i++) pump(0);
   for (let i = 0; i < 25; i++) pump(0);
   pump(BTN.A); for (let i = 0; i < 40; i++) pump(0);
   pump(BTN.A); for (let i = 0; i < 100; i++) pump(0);
-  pump(BTN.START); pump(0); pump(BTN.DOWN); pump(0); pump(BTN.DOWN); pump(0); pump(BTN.A); pump(0); pump(0);
+  pump(BTN.START); for (let i = 0; i < 400 && !st.paused; i++) pump(0);
+  pump(BTN.DOWN); pump(0); pump(BTN.DOWN); pump(0); pump(BTN.A); pump(0); pump(0);
   const opened = { open: st.open, pages: st.pages };
   for (let i = 0; i < 20; i++) { pump(BTN.RIGHT); pump(0); }
   const last = st.page;
@@ -1364,6 +1366,146 @@ async function tutorials(E) {
 
 
 // ---- 15. rules probes: the cart's own functions run on boards the probe sets up, and the result is read back ----
+// ---- 13b. save discipline (plan 6.4): nothing is written between a move's swap and its settle, and START on a busy board opens the pause at the next idle tick ----
+async function saveDiscipline(E) {
+  const withPhase = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_phase();\n}') + '\nfn dbg_phase() {\n    trace("Q");\n    tracen(g_mode);\n    tracen(g_phase);\n    tracen(g_paused ? 1 : 0);\n    tracen(g_moves);\n}\n';
+  // a session that follows the hint and records every tick that changed a save word, with the board's phase after that tick
+  const session = (opt, seed, saves) => {
+    const src = withPhase(patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, opt)));
+    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_seed(seed);
+    E.setSaves(saves || new Array(64).fill(0));
+    const r = E.load(src, 1);
+    ok(r.rc === 0 && !r.diag, 'save discipline: compiles ' + r.diag.slice(0, 120));
+    const s = { lines: [], blocks: [], tips: [], writes: [], st: null, tick: 0, prev: E.saves() };
+    s.pump = (mask) => {
+      E.tick(mask); s.tick++;
+      const ls = E.log().split('\n').filter(Boolean); E.logClear();
+      const at = ls.lastIndexOf('Q');
+      if (at >= 0) { s.st = { mode: +ls[at + 1], phase: +ls[at + 2], paused: +ls[at + 3], moves: +ls[at + 4] }; ls.splice(at, 5); }
+      for (const x of ls) s.lines.push(x);
+      for (;;) {
+        if (!s.lines.length) break;
+        const tag = s.lines[0];
+        if (tag === 'T') { if (s.lines.length < 2) break; s.lines.shift(); s.tips.push(+s.lines.shift()); continue; }
+        if (tag !== 'S' && tag !== 'R' && tag !== 'E') { s.lines.shift(); continue; }
+        const need = tag === 'E' ? END_LINES : SETTLE_LINES;
+        if (s.lines.length < need) break;
+        s.blocks.push(s.lines.splice(0, need));
+      }
+      const w = E.saves();
+      const changed = w.map((v, i) => v !== s.prev[i] ? i : -1).filter((i) => i >= 0);
+      if (changed.length && s.st) s.writes.push({ tick: s.tick, slots: changed.join(), mode: s.st.mode, phase: s.st.phase, paused: s.st.paused });
+      s.prev = w;
+      return s.st;
+    };
+    s.intro = () => { for (let t = 1; t <= 96; t++) s.pump(t === 30 ? BTN.START : (t === 60 || t === 95) ? BTN.A : 0); };
+    s.settle = (limit) => { for (let t = 0; t < (limit || 3000); t++) { const i = s.blocks.findIndex((b) => b[0] === 'S'); if (i >= 0) return s.blocks.splice(0, i + 1).pop(); s.pump(0); } return null; };
+    // the presses of a move, the last of which starts the swap; the session is then in the swap phase
+    s.move = (blk, a, c) => { s.blocks.length = 0; for (const m of moveQueue(+blk[5 + 2 * N], a, c).slice(2)) s.pump(m); };
+    return s;
+  };
+  const onBoard = (w) => w.mode === 3;
+  const midCascade = (w) => onBoard(w) && w.phase !== 0;
+  const hintMove = (blk) => { const hint = +blk[6 + 2 * N]; return [hint >> 6, hint & 63]; };
+  const FAST_RUN = { TIPS: 1, SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
+
+  // every tip played to its end, then eight replays of house 1 with their lucky sightings: no write while the board is busy
+  {
+    const HOUSE = tipTable('TIP_HOUSE').map(Number);
+    const houseCount = +SOURCE.match(/^const HOUSES: i64 = (\d+);/m)[1];
+    const bad = [];
+    let tipEnds = 0, sightings = 0, written = 0;
+    for (let t = 0; t < HOUSE.length; t++) {
+      if (HOUSE[t] >= houseCount) continue;
+      const s = session(Object.assign({ START_HOUSE: HOUSE[t] }, FAST_RUN), 6000 + t);
+      s.intro();
+      let blk = s.settle(), moves = 0;
+      while (blk && moves < 14 && !s.tips.includes(tipCode(t) + 9900)) { const [a, c] = hintMove(blk); s.move(blk, a, c); blk = s.settle(); moves++; }
+      if (s.tips.includes(tipCode(t) + 9900)) tipEnds++;
+      for (const x of s.writes.filter((v) => midCascade(v))) bad.push('tip ' + t + ' tick ' + x.tick + ' slots ' + x.slots + ' phase ' + x.phase);
+      written += s.writes.length;
+      ok(tipSeenIn(E.saves(), t) === 1, 'save discipline: tip ' + t + ' is in the save after the settle that follows its end');
+    }
+    const w = glintSave(1);
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = session(FAST_RUN, 300 + seed, w);
+      for (let i = 0; i < 30; i++) s.pump(0);
+      s.pump(BTN.A); for (let i = 0; i < 6; i++) s.pump(0);
+      s.pump(BTN.LEFT); for (let i = 0; i < 25; i++) s.pump(0);
+      s.pump(BTN.A); for (let i = 0; i < 35; i++) s.pump(0);
+      s.pump(BTN.A);
+      let blk = s.settle(), moves = 0;
+      while (blk && moves < 12) { const [a, c] = hintMove(blk); s.move(blk, a, c); blk = s.settle(); moves++; }
+      sightings += s.tips.filter((c) => c >= 150000 && c < 210000).length;
+      for (const x of s.writes.filter((v) => midCascade(v))) bad.push('replay ' + seed + ' tick ' + x.tick + ' slots ' + x.slots + ' phase ' + x.phase);
+      for (const c of s.tips.filter((v) => v >= 150000 && v < 210000)) ok(((E.saves()[23] >> (c / 10000)) & 1) === 1, 'save discipline: sighting ' + c + ' is in the save by the next settle');
+    }
+    ok(bad.length === 0, 'save discipline: no word is written while the board is busy: ' + bad.slice(0, 6).join(' | '));
+    ok(tipEnds > 8 && sightings > 0 && written > 0, 'save discipline: the run covered tip ends (' + tipEnds + '), sightings (' + sightings + ') and writes (' + written + ')');
+  }
+
+  // START on a busy board waits for the board: a valid move, a swap that makes no match, and START on an idle board
+  {
+    const R = rules(5);
+    const real = { START_HOUSE: 2, TIPS: 0 };
+    const idleStart = session(real, 41);
+    idleStart.intro();
+    idleStart.settle();
+    idleStart.pump(BTN.START);
+    ok(idleStart.pump(0).paused === 1, 'queued pause: START on an idle board pauses at once');
+
+    // 4 ticks after the press that starts the swap, START; the pause opens on the first idle tick, with the move spent
+    const valid = session(real, 42);
+    valid.intro();
+    let blk = valid.settle();
+    const movesBefore = valid.st.moves, [a, c] = hintMove(blk);
+    valid.move(blk, a, c);
+    ok(valid.st.phase === 1, 'queued pause: the last press of a move starts the swap, phase ' + valid.st.phase);
+    for (let i = 0; i < 4; i++) valid.pump(0);
+    ok(valid.st.phase !== 0 && valid.st.paused === 0, 'queued pause: still busy 4 ticks into the move');
+    valid.pump(BTN.START);
+    let early = valid.st.paused === 1, ticks = 0;
+    while (!valid.st.paused && ticks < 400) { valid.pump(0); ticks++; if (valid.st.phase !== 0 && valid.st.paused) early = true; }
+    ok(valid.st.paused === 1 && valid.st.phase === 0 && !early, 'queued pause: after a valid move the pause opens on an idle board, phase ' + valid.st.phase + ' paused ' + valid.st.paused + ' after ' + ticks + ' ticks');
+    ok(valid.st.moves === movesBefore - 1, 'queued pause: the move was spent: ' + movesBefore + ' to ' + valid.st.moves);
+    ok(valid.writes.filter(midCascade).length === 0, 'queued pause: nothing was written while the board was busy');
+
+    // the pause list: MUSIC (the fourth item) writes at idle, and RESUME goes back to the board
+    const musicBefore = (E.saves()[1] >> 16) & 15;
+    for (let i = 0; i < 3; i++) { valid.pump(BTN.DOWN); valid.pump(0); }
+    valid.pump(BTN.A); valid.pump(0);
+    ok(musicBefore === 15 && ((E.saves()[1] >> 16) & 15) === 0, 'queued pause: MUSIC from a queued pause writes the volume: ' + musicBefore + ' to ' + ((E.saves()[1] >> 16) & 15));
+    const musicWrite = valid.writes[valid.writes.length - 1];
+    ok(musicWrite && musicWrite.phase === 0 && musicWrite.paused === 1, 'queued pause: the volume was written on an idle board with the pause open: ' + JSON.stringify(musicWrite));
+
+    // a swap that makes no match goes back to idle without a settle: the pause still opens, and no move is spent
+    const failed = session(real, 43);
+    failed.intro();
+    blk = failed.settle();
+    const { b, l } = decodeBoard(blk, 5);
+    let pair = null;
+    for (let i = 0; i < N * N && !pair; i++) {
+      if (i % N < N - 1 && R.movableAt(b, l, i) && R.movableAt(b, l, i + 1) && !R.swapGain(b, l, i, i + 1)) pair = [i, i + 1];
+    }
+    const failedBefore = failed.st.moves;
+    failed.move(blk, pair[0], pair[1]);
+    for (let i = 0; i < 4; i++) failed.pump(0);
+    ok(failed.st.phase !== 0 && failed.st.paused === 0, 'queued pause: a swap with no match is busy 4 ticks in, phase ' + failed.st.phase);
+    failed.pump(BTN.START);
+    let earlyFailed = false;
+    ticks = 0;
+    while (!failed.st.paused && ticks < 400) { failed.pump(0); ticks++; if (failed.st.phase !== 0 && failed.st.paused) earlyFailed = true; }
+    ok(failed.st.paused === 1 && failed.st.phase === 0 && !earlyFailed, 'queued pause: after a swap with no match the pause opens on the first idle tick, phase ' + failed.st.phase + ' after ' + ticks + ' ticks');
+    ok(failed.st.moves === failedBefore, 'queued pause: a swap with no match spends no move: ' + failedBefore + ' to ' + failed.st.moves);
+
+    // RESUME, then START again opens the pause at once, because the board is idle
+    failed.pump(BTN.A); failed.pump(0);
+    ok(failed.st.paused === 0, 'queued pause: RESUME closes it');
+  }
+  note('save discipline: no write mid-cascade, START queues to the first idle tick');
+}
+
 async function probes(E) {
   const SPECIAL = { BELLOWS: 1, POT: 2, LANTERN: 3 };
   const piece = (k, s, w) => k + s * 8 + w * 32;

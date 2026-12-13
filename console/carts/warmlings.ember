@@ -338,6 +338,7 @@ global g_mode: i64 = 0;
 global g_screen_t: i64 = 0;
 global g_paused: bool = false;
 global g_pause_i: i64 = 0;
+global g_pause_due: bool = false;
 global g_confirm: bool = false;
 global g_sel_house: i64 = 0;
 global g_wick_x: i64 = 8;
@@ -1424,6 +1425,7 @@ fn start_house(h: i64) {
     g_sight_ok = true;
     g_btn_house = 0;
     g_dead_at = -1;
+    g_pause_due = false;
     latch = 0;
     for (let mut b: i64 = 0; b < 4; b += 1) { bt_t[b] = 0; hold[b] = 0; }
     g_rng = 1 + rnd(2147483646);
@@ -1499,6 +1501,7 @@ fn on_settled() {
     }
     if (check_end()) {
         set_phase(P_END);
+        g_pause_due = false;
         if (g_end == 1) {
             play_seq(J_GLINT);
             for (let mut i: i64 = 0; i < 8; i += 1) { spark_burst(rnd(NC), i % 2 == 0 ? AMBER : GLOW); }
@@ -1525,6 +1528,7 @@ fn on_settled() {
     }
     set_phase(P_IDLE);
     trace_board("S");
+    if (g_tip < 0) { save_all(); }
 }
 
 fn feed_near(c: i64, reach: i64) {
@@ -1753,7 +1757,7 @@ fn tip_begin(t: i64) {
 }
 
 fn tip_end(hold: i64, mark_seen: bool) {
-    if (mark_seen && !g_tip_replay) { mark_tip_seen(g_tip); save_all(); }
+    if (mark_seen && !g_tip_replay) { mark_tip_seen(g_tip); if (g_phase == P_IDLE) { save_all(); } }
     trace_tip(tip_bit(g_tip) * 10000 + 9900);
     g_cap = hold == 0 ? -1 : g_tip * 4 + g_tip_step;
     g_tip = -1;
@@ -1795,7 +1799,6 @@ fn tip_advance() {
         g_sights += 1;
         tips_seen = tips_seen | (1 << (15 + g_look_sight));
         trace_tip((15 + g_look_sight) * 10000);
-        save_all();
         return;
     }
     g_tip_step += 1;
@@ -3279,7 +3282,8 @@ fn draw_pause() {
 // ------------------------------------------------------------ lifecycle
 fn update_screen() {
     if (g_mode == M_BOARD) {
-        if (btnp(START) && !g_paused && g_phase != P_END) { set_paused(true); }
+        if (g_pause_due && g_phase == P_IDLE) { g_pause_due = false; set_paused(true); }
+        else if (btnp(START) && !g_paused && g_phase != P_END) { if (g_phase == P_IDLE) { set_paused(true); } else { g_pause_due = true; } }
         else if (g_paused) { if (g_book) { update_book(); } else { update_pause(); } }
         else {
             update_board();

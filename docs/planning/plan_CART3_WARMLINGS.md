@@ -1208,7 +1208,10 @@ is enough (no chord is required).
 - **Hint:** SELECT jumps the cursor to the hinted piece and lifts it, so one press of the shown direction plays the
   hint; after `HINT_IDLE` ticks without input the hinted pair wiggles.
 - **Pause:** START: RESUME, HINT, TIPS (wave 2: the tips book of 3.8), MUSIC (on, off), LEAVE HOUSE (the suspended
-  board, wave 3, keeps the house as it is).
+  board, wave 3, keeps the house as it is). Wave 3 adds HELPERS (3.6) and the pause rule below. START on a busy
+  board (a swap, a pop, a rise, a stir or a look) opens the pause at the next idle tick, after the settle's writes;
+  on an idle board it opens at once; at the end of a house it does nothing. So every pause item, MUSIC's volume save
+  included, runs on an idle board, and nothing is written between a move's swap and its settle (6.4).
 - **During a tip** (3.8): B with nothing lifted ends the tip; B with a piece lifted drops the piece, as always, and the
   tip stays; SELECT plays the hint as always, so it jumps to the tip's move when the pointer shows one.
 
@@ -1450,6 +1453,11 @@ by the procedure and targets of 3.7.
 - Wave 3 (the suspended board, slots 26 to 53, not built in waves 1 and 2): leave the house partway, reset, continue: the
   next `S` lines equal the ones before the reset (the board PRNG is saved); a one-bit change in slot 40 drops only the
   suspended board (trace line); slot 53 holds its checksum.
+- Wave 3, save discipline: a probe that reads the board's phase after every tick finds no save word
+  changed while the board is busy, across every tip played to its end (a tip that ends mid-cascade is written by the
+  next idle settle), eight replays of house 1 with their sightings, and MUSIC chosen from a queued pause; START 4 ticks
+  into a valid move and into a swap with no match opens the pause on the first idle tick, spending the move in the
+  first case and not in the second; START on an idle board pauses at once.
 
 ### 6.5 At landing (the commit of 7)
 
