@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Adds the Progressive Web App parts to a staged Ember Pocket site (called by tools/stage_console_site.sh).
+
+  stage_pwa.py before SITE   after the files are copied and before the content hash is taken: copies the manifest, the icons and the service
+                             worker template into SITE and adds the manifest, theme colour and home-screen tags and the registration script
+                             to SITE/index.html, so the hash covers all of it
+  stage_pwa.py after SITE    after index.html is stamped: fills the two constants of SITE/sw.js (the version, which is the stamp, and the
+                             precache list)
+
+The page in web/console/ is never touched: only the staged copy gets these parts.
+"""
+import json
+import os
+import re
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+UNPRECACHED = {'ember_console_js.js'}   # the 3 MB fallback module is cached the first time it is used (the worker's own file is never cached)
+STAMPED = ('.js', '.css')                         # the page asks for these as <name>?v=<stamp>
+HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#3a4254" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161a22" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ember Pocket">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+'''
+
+
+def fail(message):
+    print('::error::' + message)
+    sys.exit(1)
+
+
+def before(site):
+    for name in ('sw.js', 'manifest.webmanifest', 'icons'):
+        if os.path.exists(os.path.join(site, name)):
+            fail('web/console/ holds ' + name + ', which the staging adds (tools/pwa/)')
+    shutil.copy(os.path.join(HERE, 'manifest.webmanifest'), site)
+    shutil.copy(os.path.join(HERE, 'sw_template.js'), os.path.join(site, 'sw.js'))
+    shutil.copytree(os.path.join(HERE, 'icons'), os.path.join(site, 'icons'))
+    register = open(os.path.join(HERE, 'pwa_register.js'), encoding='utf-8').read()
+    if '</script' in register.lower():
+        fail('pwa_register.js holds a closing script tag')
+    path = os.path.join(site, 'index.html')
+    html = open(path, encoding='utf-8').read()
+    head = re.search(r'</head\s*>', html, re.I)
+    body = list(re.finditer(r'</body\s*>', html, re.I))
+    if not head or not body:
+        fail('the staged index.html has no </head> or no </body> to add the PWA parts to')
+    at = body[-1].start()
+    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + '<script>\n' + register + '</script>\n' + html[at:]
+    open(path, 'w', encoding='utf-8').write(html)
+
+
+def after(site):
+    html = open(os.path.join(site, 'index.html'), encoding='utf-8').read()
+    stamps = re.findall(r'<meta\s+name="ember-build"\s+content="([0-9a-f]+)"', html)
+    if len(stamps) != 1:
+        fail('the staged index.html needs exactly one ember-build stamp before the service worker is generated')
+    stamp = stamps[0]
+    entries, size, runtime = [], 0, {}
+    for dirpath, dirs, files in os.walk(site):
+        dirs.sort()
+        for name in sorted(files):
+            rel = os.path.relpath(os.path.join(dirpath, name), site).replace(os.sep, '/')
+            bytes_ = os.path.getsize(os.path.join(dirpath, name))
+            if rel == 'sw.js':
+                continue
+            if rel in UNPRECACHED:
+                runtime[rel] = bytes_
+                continue
+            size += bytes_
+            entries.append('./' if rel == 'index.html' else rel + '?v=' + stamp if rel.endswith(STAMPED) else rel)
+    entries.sort(key=lambda e: (e != './', e))
+    path = os.path.join(site, 'sw.js')
+    worker = open(path, encoding='utf-8').read()
+    for old, new in (("const VERSION = 'unstamped';", "const VERSION = '" + stamp + "';"),
+                     ('const PRECACHE = [];', 'const PRECACHE = ' + json.dumps(entries, indent=2) + ';')):
+        if worker.count(old) != 1:
+            fail('sw_template.js lacks the line ' + old)
+        worker = worker.replace(old, new)
+    open(path, 'w', encoding='utf-8').write(worker)
+    print('service worker ' + stamp + ': precaches ' + str(len(entries)) + ' files, ' + str(size) + ' bytes; cached on first use: ' +
+          ', '.join(k + ' ' + str(v) + ' bytes' for k, v in sorted(runtime.items())), file=sys.stderr)
+
+
+if __name__ == '__main__' and len(sys.argv) == 3 and sys.argv[1] in ('before', 'after') and os.path.isdir(sys.argv[2]):
+    (before if sys.argv[1] == 'before' else after)(os.path.abspath(sys.argv[2]))
+else:
+    print('usage: stage_pwa.py before|after SITE_DIR', file=sys.stderr)
+    sys.exit(2)

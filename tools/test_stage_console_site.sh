@@ -45,6 +45,20 @@ grep -q 'src="https://example.com/x.js"' "$work/forms/out/index.html" || { echo 
 grep -q '^<meta charset="utf-8">$' "$work/forms/out/index.html" && [ "$(sed -n 5p "$work/forms/out/index.html")" = "<meta name=\"ember-build\" content=\"$stamp\">" ] ||
   { echo "FAIL forms: the build meta is not right after the charset meta"; failures=$((failures + 1)); }
 
+# the PWA parts of the staged site (tools/pwa/): head tags, the registration script, the manifest and icons, a worker whose version is the stamp
+for part in '<link rel="manifest" href="manifest.webmanifest">' '<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">' "navigator.serviceWorker.register('sw.js')"; do
+  grep -qF -- "$part" "$work/forms/out/index.html" || { echo "FAIL forms: $part is not in the staged index.html"; failures=$((failures + 1)); }
+done
+[ -f "$work/forms/out/manifest.webmanifest" ] && [ -f "$work/forms/out/icons/icon-512.png" ] || { echo "FAIL forms: the manifest or an icon is not staged"; failures=$((failures + 1)); }
+grep -qF "const VERSION = '$stamp';" "$work/forms/out/sw.js" && grep -qF "\"a.js?v=$stamp\"" "$work/forms/out/sw.js" && grep -qF '"./"' "$work/forms/out/sw.js" ||
+  { echo "FAIL forms: sw.js lacks the stamp as its version, or a stamped script or the page in its precache"; failures=$((failures + 1)); }
+grep -qF 'ember_console_js.js' "$work/forms/out/sw.js" && { echo "FAIL forms: the fallback module is in the precache"; failures=$((failures + 1)); }
+node --check "$work/forms/out/sw.js" 2> /dev/null || echo "note: no node, sw.js not syntax checked"
+
+fake_site ownsw '<script src="a.js"></script>'
+touch "$work/ownsw/web/console/sw.js"
+expect ownsw fail 'holds sw.js'
+
 fake_site missing '<script src="nope.js"></script>'
 expect missing fail 'nope.js'
 

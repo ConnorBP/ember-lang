@@ -8,6 +8,8 @@
 # cache TTL can then never pair a new page with old scripts), then fails loudly if index.html points at a file
 # that is not staged (root-absolute refs and refs escaping the site included) or if a generated module is
 # missing. Prints the sorted list of staged files at the end. OUT_DIR must not exist or must be empty.
+# The staged site, and only it, is also a Progressive Web App (tools/pwa/stage_pwa.py): the manifest, the icons, the
+# head tags and a registration script in index.html, and sw.js with the content hash as its version.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -35,6 +37,10 @@ out=$(cd "$out" && pwd)
     mkdir -p "$out/$(dirname "$f")"
     cp "$src/$f" "$out/$f"
   done
+
+# The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
+pwa=$(cd "$(dirname "$0")/pwa" && pwd)
+python3 -I "$pwa/stage_pwa.py" before "$out"
 
 # Stamp every local script and stylesheet URL with a hash of the staged files. The hash also goes into
 # <meta name="ember-build">, which app.js's loadScript appends to the lazily loaded files.
@@ -111,6 +117,9 @@ if bad:
     sys.exit(1)
 print('stamped ' + str(count) + ' script/style references with v=' + stamp, file=sys.stderr)
 PY
+
+# The service worker's version is the stamp, its precache list every staged file but the fallback module.
+python3 -I "$pwa/stage_pwa.py" after "$out"
 
 # Fail loudly if index.html points at a file that is not staged, or a module is missing.
 python3 - "$out" <<'PY'

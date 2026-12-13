@@ -16,11 +16,13 @@
 #      both committed modules against console/tests/golden.txt, plus the stale-embed and build-input stamp
 #      checks, without the Docs Insert fuzz (ci.yml runs it). No Emscripten is needed: the generated modules are committed.
 #   2. tools/stage_console_site.sh: web/console/ minus dev/, README.md and dotfiles; index.html refs checked, and
-#      its script and stylesheet URLs stamped with ?v=<content hash>.
+#      its script and stylesheet URLs stamped with ?v=<content hash>. The staged site is a Progressive Web App (manifest,
+#      icons, sw.js with the hash as its version: tools/pwa/); web/console/ itself never registers a worker.
 #   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
 #      no CSP (the page loads Google Fonts and its inline handlers are not audited for one). The page and code
 #      files are always revalidated; the stamp (not these headers) keeps a new page from loading cached old scripts
-#      on a host whose cache TTL overrides max-age.
+#      on a host whose cache TTL overrides max-age. sw.js is covered by the /*.js rule (Pages joins the values of every
+#      matching rule with a comma, so it gets no rule of its own); the manifest gets its type and the same revalidation.
 set -euo pipefail
 
 if [ "$#" -gt 1 ]; then
@@ -46,6 +48,10 @@ cat > "$out/_headers" <<'HEADERS'
 /*.js
   Cache-Control: public, max-age=0, must-revalidate
 /*.css
+  Cache-Control: public, max-age=0, must-revalidate
+/manifest.webmanifest
+  ! Content-Type
+  Content-Type: application/manifest+json
   Cache-Control: public, max-age=0, must-revalidate
 HEADERS
 echo "built the site in $out (with _headers)"
