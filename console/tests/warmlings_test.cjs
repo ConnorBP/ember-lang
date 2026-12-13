@@ -1475,6 +1475,35 @@ async function tutorials(E) {
       const outside = changed.filter((i) => i < 26 || i > 53);
       ok(outside.join() === '20,21,23,63' && after[21] === 1 && after[23] === 2097152 + 1023 && after[26] === SB_MAGIC && after[53] === boardSum(after), 'version 1 (ten houses): outside the suspended board only slots 20 and 21 (night 1 begins at the lane), 23 (the migration bit, tips 0 to 8 and bit 9) and the checksum change, and the settle that follows a move keeps the board: ' + changed.join() + ' slot 23 ' + after[23]);
     }
+    // wave 2 saves (plan 2.6): a real save of the wave 2 cart with 23 houses won, Coalby hosting but never befriended
+    {
+      const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+      const base = [1464598529, 983383, 357913941, 22229, 0, 229, 0, 11555104, 9437323, 13635793, 0, 0, 0, 8209, 0, 4, 0, 0, 0, 65, 0, 0, 0, 0, 413, 369098923];
+      const cases = [
+        { name: 'W2A', edit: {}, checksum: 367060613, night: 1, tips: 2097152 + 16383 },
+        { name: 'W2B', edit: { 23: 2097151, 21: 524288 }, checksum: 1242096324, night: 524289, tips: 4194303 },
+      ];
+      for (const c of cases) {
+        const w = new Array(64).fill(0);
+        base.forEach((v, i) => { w[i] = v; });
+        for (const k of Object.keys(c.edit)) w[k] = c.edit[k];
+        w[63] = sum(w);
+        ok(w[63] === c.checksum, c.name + ': the pinned fixture has its checksum: ' + w[63]);
+        const s = tipSession(E, withTips({ TIPS: 0 }), 506, w);
+        for (let i = 0; i < 41; i++) s.pump(0);
+        ok(JSON.stringify(E.saves()) === JSON.stringify(w), c.name + ': loading and 40 title ticks write no word');
+        s.lines.length = 0;
+        E.M._ec_reset(); E.tick(0);
+        const l = E.log().split('\n'); E.logClear();
+        const at = l.indexOf('L');
+        ok(at >= 0 && l.slice(at + 1, at + 5).join(' ') === '23 229 5 1', c.name + ': the lane line is 23 houses, 229 Buttons, Pip and Curl, a paper Parcel: ' + l.slice(at, at + 5).join(' '));
+        s.pump(BTN.START); s.pump(0);
+        for (let i = 0; i < 60; i++) s.pump(0);
+        const after = E.saves();
+        const changed = after.map((x, i) => x !== w[i] ? i : -1).filter((i) => i >= 0);
+        ok(changed.join() === '20,21,23,63' && after[21] === c.night && after[23] === c.tips && after[63] === sum(after), c.name + ': the lane entry writes night 1 (slots 20 and 21), the tip migration (slot 23) and the checksum, and nothing else: ' + changed.join() + ' slot 21 ' + after[21] + ' slot 23 ' + after[23]);
+      }
+    }
     note('version 1: progress, tip bits, no extra writes, the book');
   }
 }
