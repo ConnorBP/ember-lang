@@ -213,6 +213,11 @@ comments, the guide section, test names or commit text:
   The soot clump sits next to Bejeweled 3's Butterflies, which rise a row a move, are matched by colour to free
   them, and a spider at the top ends the game; ours sinks, is never matched by colour or freed, has no wings, no
   face and no eyes, and nothing waits at the bottom or ends, costs or threatens anything.
+- Searched for the suspended board's captions (2026-12-13): CARRY ON, NEW BOARD, LEFT OFF: n MOVES LEFT, NEW BOARD?
+  THIS ONE GOES. and A HERE ENDS THE BOARD AT NO. n. None found as a game, a title or a button label in a match-3
+  game; the nearest are plain pause menus (restart, quit, continue) and save-for-later help pages. They are plain
+  phrases, not names, and no game's wording is copied. Nothing about the board waiting asks anything of a child: no
+  clock, no cost, no loss beyond the board position.
 
 Required for wave 3: a clump is never matched by colour, never freed, and never ends or threatens anything; Lulu has
 no moon; the clump has no wings, no face and no eyes.
