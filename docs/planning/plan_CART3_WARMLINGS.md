@@ -476,9 +476,10 @@ readable`) and the house starts fresh. Writes go only on events (a house ends, a
 done, leaving a screen), and only words that changed.
 
 The suspended board is written at a settle once a move is spent, at `P_END`, and when a helper is spent. Its first
-write costs about 31,800 units (measured at house 24: the settle that keeps the board is 153,363 units against
-121,606 with the write removed, 31 words changing); later writes change fewer words. Nothing writes between a move's
-swap and its settle. Slot 26 is cleared when the house ends, when the waiting board is closed, or at a new game.
+write costs about 31,800 units (measured at house 24: the settle that keeps the board is 153,363 units against 121,606
+with the write removed; the board's 28 words are the ones written); later writes change fewer words. Nothing writes
+between a move's swap and its settle. Slot 26 is cleared when the house ends, when the waiting board is closed, or at
+a new game.
 
 **Wave 2 keeps version 1 (no version bump).** Every field wave 2 adds lives in bits that version 1 always wrote as 0
 and never read: slot 23 (tips) and, for wave 3, slot 22 (the Basket, re-planned from 4 boosters to the 3 that 3.6
@@ -689,11 +690,11 @@ steps below differ from them where the order of the edits did.
 | Art in the Sprite panel's layout | 26,195 | 12,975 | the art keeps its sizes |
 | `knitpurl` | **26,231** (+36) | **13,622** (+647) | the Basket's and the album's tune |
 
-Wave 3 is **369 ops and 1,378 literal bytes under its gate** of 26,600 and 15,000; wave 4 keeps 28,000 - 26,231 =
-1,769 ops and 24,000 - 13,622 = 10,378 literal bytes under the final cap. Compile time on the committed modules, warm
-minimum of 5 (a cold load and an identical hot swap), machine load 2: node 26 wasm EH 45.8 ms and 45.9 ms against the
-100 ms gate, wasm2js 122.9 ms and 123.8 ms against 350 ms; node 20 (information) wasm EH 113.3 ms and 113.5 ms,
-wasm2js 206.1 ms and 207.0 ms.
+Wave 3 is **369 ops and 1,378 literal bytes under its gate** of 26,600 and 15,000. The final cap of 28,000 ops and
+24,000 literal bytes leaves 1,769 ops and 10,378 literal bytes of headroom for wave 4 (decision 17's split of 1,400
+and 9,000 is unchanged). Compile time on the committed modules, warm minimum of 5 (a cold load and an identical hot
+swap), machine load 2: node 26 wasm EH 45.8 ms and 45.9 ms against the 100 ms gate, wasm2js 122.9 ms and 123.8 ms
+against 350 ms; node 20 (information) wasm EH 113.3 ms and 113.5 ms, wasm2js 206.1 ms and 207.0 ms.
 
 Compile time of the prototype, cold minimum of 6, wasm EH, node 26, machine load 74 (an upper bound): wave 2 95.3 ms,
 round 1 103.5, revised prototype 99.5; noise dominates the difference. A 28,088-op stand-in normalized to a quiet
@@ -1799,17 +1800,20 @@ queues no leading B, which would end it); the goal player must win at least the 
 the street-1 tip houses, as wave 1 tuned their replays; 95% for the tutorial houses of streets 2 and 3). Streets 2 and 3 are tuned
 by the procedure and targets of 3.7.
 
-Wave 3 tunes streets 4 and 5 (houses 31 to 50) by the same procedure and the targets of 3.7; the tuned table, 80
-seeds a cell with goal, greedy, stall and random, is in 3.7 under street 5. As built: the goal player wins 90% to 96%
+Wave 3 tunes streets 4 and 5 (houses 31 to 50) by the same procedure and the targets of 3.7; the tuned table, 80 seeds
+a cell with goal, greedy, stall and random, is in 3.7 under street 5. It was measured at the tuning commit; the `LV_`
+tables have not changed since, and a re-run of houses 42, 43 and 50 on the final cart (`--tune 80`, goal and greedy)
+gave the same wins, shares of moves and greedy wins (86%, 85% and 81%; 58%, 58% and 73%; 50%, 55% and 70%), with house
+42's moves left at p50 and p85 reading 5 and 7 where the table has 6 and 7. As built: the goal player wins 90% to 96%
 of street 4 (house 31 96%, house 40 90%) and 85% to 96% of houses 41 to 49, with house 50 at 81% against its 80%;
 random stays above the 8% floor everywhere (19% to 59%); house 31's first play from T15's board wins 80 of 80 against
-its 95%. Two targets are not met and the reason stands in 3.7: the goal player's share of moves used does not rise
-steadily (50% to 68% on street 4, 55% to 73% on street 5), and the greedy player stays between 46% and 76% where
-street 4 asked for about 55% falling to about 30% and street 5 for at most 30%. The paired-seed report of the
-helpers' value (both bots on the same seeds before and after helpers are bought) and the re-run of the night model
-of 3.4 on the built bot's counts were not run for wave 3's landing: the first is report only, and the second needs
-per-house event counts and house tables regenerated from the built `LV_` tables, which are not in the repo (section
-11 records both as open).
+its 95%. Two targets are not met: the goal player's share of moves used does not rise steadily (50% to 68% on street
+4, 55% to 73% on street 5; the moves a house takes vary by about a quarter of their mean, so the win floors bound it,
+as on street 1), and the greedy player stays between 46% and 76% where street 4 asked for about 55% falling to about
+30% and street 5 for at most 30% (3.7 gives the reason). The paired-seed report of the helpers' value (both bots on
+the same seeds before and after helpers are bought) and the re-run of the night model of 3.4 on the built bot's counts
+were not run for wave 3's landing: the first is report only, and the second needs per-house event counts and house
+tables regenerated from the built `LV_` tables, which the repo does not hold (section 11 records both as open).
 
 ### 6.4 Saves
 
@@ -2283,3 +2287,54 @@ exception.
 | 21 | T12 | 100% (95-100) | 47% +-4 | 73% |
 | 22 | T13 | 99% (93-100) | 49% +-3 | 67% |
 | 24 | T14 | 100% (95-100) | 57% +-2 | 38% |
+
+### Wave 3 (as built)
+
+The Basket (three helpers, eight lane decorations, slot 22) with Granny Grate behind the counter; helpers used from
+the pause menu; nights, the Wish List, candles and the star Parcel (slots 20 and 21); the suspended board (slots 26 to
+53) with CARRY ON, the waiting door and a LEAVE HOUSE that keeps it; streets 4 and 5 (houses 31 to 50, sinking soot,
+Lulu and WARM WINGS); T15 and the screen tips T22 to T30; `knitpurl`. Fifty houses in all.
+
+- Compiled size **26,231 ops and 13,622 literal bytes**, inside the gate of 26,600 and 15,000 (369 ops and 1,378 bytes
+  under). The step-by-step sizes are in 2.8. Compile time, warm minimum of 5, node 26, machine load 2: wasm EH 45.8 ms
+  cold and 45.9 ms hot (budget 100), wasm2js 122.9 ms and 123.8 ms (budget 350); node 20, for information, 113.3 ms
+  and 206.1 ms.
+- Units per tick under the bot (the full test, the same on both node versions): mean 34,558 and peak 164,768, inside
+  the 500,000 gate and the targets of 40,000 and 250,000. Milliseconds per tick: node 26 wasm EH mean 0.46, worst 2.3;
+  node 20 mean 0.65, worst 3.2.
+- Gates (the cart did not change in this block, and the plan edits after them are prose): the whole `warmlings_test`
+  passes on wasm EH under node 26 (5 min 25 s) and node 20 (8 min 15 s); `--tips` passes on both committed modules
+  under both node versions (node 26: 58 s on wasm EH and 3 min 26 s on wasm2js; node 20: 1 min 39 s and 11 min 17 s);
+  `--hashes` passes on both modules under both versions. Native `console_headless_test` (Homebrew llvm, Release):
+  3,089 checks, 0 failed, `golden: matches`. The committed modules were not rebuilt in this block; the test feeds the
+  cart text to them, as in waves 1 and 2.
+- Frame hashes at ticks 6,000 and 12,000 (tutorials off): `4a5028cd` and `3f6cc1b1`, equal on wasm EH and wasm2js,
+  node 26 and node 20 (all four `--hashes` runs and the two full runs print the same line). At wave 2's landing they
+  were `311fc79e` and `20bc27`. Nothing but this record pins them: the test prints the pair and `check_console_web.sh`
+  compares the two modules' lines.
+- The wave 2 fixtures W2A and W2B are pinned by section 14 of the test (6.4). Their first lane entry also writes slot
+  23, the tip migration, which the design's list of writes (slots 20, 21 and 63) had left out: both fixtures lack bit
+  21 of slot 23, and a save that has been through the migration writes only the three.
+- Frames looked at, 1x and 3x, from the built cart on the committed wasm module, drawn by a render rig outside the
+  repo with render-only state where a frame needs it: the Basket (layout B: entry, a helper, an owned decoration, a
+  pick too dear), the Wish List (with a Parcel waiting too), the lane with its candle count and every decoration, T22,
+  T23, T28 and T29 on the lane, T27 in the Basket, the HELPERS panel (milk, the reason line, breath, used), HEARTH
+  BREATH armed and running, WISH DONE, a resumed board, the card's CARRY ON, its question and the other-house warning,
+  T30, Lulu's befriend screen, and Lulu at every size beside GLASSBEAD with her on the board, the title, the lane and
+  her album page.
+- Two things came out of looking. The lane's screen-tip plate (T22, T23, T28, T29) sits at y 122 and slices the first
+  hint line (decision 21); the Basket's plate (y 114) and the card's (y 54) are clear. And the built flower box
+  overlaps the door's edge by a pixel and hangs 2 px past the wall at the zoom (decision 20 keeps it; option B floats
+  beside the wall and option A overlaps the door more).
+- Options for the user's eye (decisions 18 to 20), rendered in the real layout with the same lines as the built one:
+  the Wish List's A (built), B and C cost 441, 456 and 461 ops with their helpers; the lane's candles A, B (built) and
+  C cost 10, 30 and 77 ops; the decoration spots cost no ops.
+- The other open decisions took the design's defaults: the Wish List's name WISH LIST, helpers from the pause menu,
+  the fifth street in wave 3, A on another house's card closing a waiting board after the warning line, `NIGHT_HOUSES`
+  3, `BREATH_MOVES` 3, screen tips in the TIPS book, the suspended board written once a move is spent, prices 160 to
+  600, carried-over wishes, no wish marker on the lane, and a clump scrubbed on the hearth row dropping a Button.
+- Not done for wave 3 and still open: the re-run of the night model of 3.4 on the built bot's counts (the prototype's
+  scripts are scratch, with a stand-in for streets 4 and 5, and the model needs house tables regenerated from the
+  built `LV_` tables, so the acceptance table of the design stays a prototype figure); the paired-seed report of the
+  helpers' value (report only); and, for the integrator at the landing (6.5), the golden lines for `warmlings`, the
+  rebuild of the committed modules and `console/web_module_inputs.txt`.
