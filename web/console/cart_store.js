@@ -3,6 +3,10 @@
  * Keys (after ns): draft:<id> is the entry file's text (absent while it equals the original), files:<id> the manifest
  * { v:1, entry, files:[path], tabs:[path], active, view:{ path: { sel:[start,end], scroll:[x,y] } } }, fdraft:<id>:<path> the
  * text of every other file. A cart without a manifest is a one-file project: such a cart writes exactly the keys it always did.
+ * `orig` is the cart's original: its entry text (a string), or the files of an original of several files ({ path: text }, the
+ * shipped carts HOMEFIRE and LAST EMBER). A file of the original is not stored while it equals it; a cart whose original has
+ * several files and that has no manifest is that original, and its manifest is written with the first draft of its entry so
+ * that a stored entry is never taken for the one-file draft an older page kept (which has no manifest and opens as one file).
  * Nothing the user wrote is dropped silently: a stored file the manifest does not list is adopted as recovered, a manifest that
  * does not parse moves to bad:files:<id>, and a write that is interrupted leaves a file too many, never one too few
  * (a new file is written before the manifest names it, a removed one is unnamed before its text goes). These writes replace
@@ -22,6 +26,16 @@
     return out;
   }
   function isText(v) { return typeof v === 'string'; }
+  function has(o, key) { return Object.prototype.hasOwnProperty.call(o, key); }
+  // the original as { path: text } when it has several files, else null; entryOf is the text of its entry file
+  function partsOf(orig) { return orig && typeof orig === 'object' && Object.keys(orig).length > 1 ? orig : null; }
+  function entryOf(orig) { return orig && typeof orig === 'object' ? orig[Files.ENTRY] : orig; }
+  function sameFiles(a, b) {
+    var names = Object.keys(a);
+    return names.length === Object.keys(b).length && names.every(function (p) { return has(b, p) && a[p] === b[p]; });
+  }
+  function sameNames(a, b) { return a.length === b.length && a.every(function (p) { return b.indexOf(p) >= 0; }); }
+  function namesOf(orig) { return [Files.ENTRY].concat(Object.keys(orig).filter(function (p) { return p !== Files.ENTRY; })); }
   function isPair(a) { return Array.isArray(a) && a.length === 2 && typeof a[0] === 'number' && typeof a[1] === 'number' && a[0] >= 0 && a[1] >= 0; }
 
   // the manifest as stored, checked: null when it is not one this page wrote
@@ -76,7 +90,7 @@
       return {
         set: function (key, text) { note(key); return stored(key, text); },
         del: function (key) { note(key); kv.del(key); },
-        entry: function (id, text, orig) { if (text === orig) { this.del(k.draft(id)); return true; } return this.set(k.draft(id), text); },
+        entry: function (id, text, orig) { if (text === entryOf(orig)) { this.del(k.draft(id)); return true; } return this.set(k.draft(id), text); },
         rollback: function () {
           undo.reverse().forEach(function (u) { if (u[1] === null) kv.del(u[0]); else kv.set(u[0], u[1]); });
           undo = [];
@@ -88,8 +102,8 @@
     // the copy, so the manifest was left where it is and writeManifest writes nothing for this cart until the next read.
     //   { entry, files:{path:text}, order, tabs, active, view, hasDraft, hasManifest, recovered, missing, skipped, badKey, badHeld }
     function read(id, orig) {
-      var draft = kv.get(k.draft(id));
-      var entryText = (isText(draft) && draft.length) ? draft : orig;
+      var draft = kv.get(k.draft(id)), parts = partsOf(orig);
+      var entryText = (isText(draft) && draft.length) ? draft : entryOf(orig);
       var raw = kv.get(k.manifest(id)), man = null, badKey = null, badHeld = false;
       if (raw !== null) {
         man = parseManifest(raw);
@@ -102,11 +116,15 @@
       held[id] = badHeld;
       var files = {}, order = [Files.ENTRY], missing = [], recovered = [], skipped = [], hasDraft = isText(draft) && draft.length > 0;
       files[Files.ENTRY] = entryText;
-      (man ? man.files : []).forEach(function (p) {
+      var listed = man ? man.files : (parts && !hasDraft ? namesOf(parts) : []);
+      listed.forEach(function (p) {
         if (p === Files.ENTRY) return;
         var t = kv.get(k.fdraft(id, p));
-        if (isText(t)) { files[p] = t; order.push(p); hasDraft = true; } else missing.push(p);
+        if (isText(t)) { files[p] = t; order.push(p); hasDraft = true; }
+        else if (parts && has(parts, p)) { files[p] = parts[p]; order.push(p); }
+        else missing.push(p);
       });
+      if (parts && man && !sameNames(order, namesOf(parts))) hasDraft = true;
       var prefix = k.fdraftPrefix(id);
       kv.keys(prefix).sort().forEach(function (key) {
         var p = key.slice(prefix.length), t;
@@ -131,19 +149,33 @@
     }
 
     function writeEntry(id, text, orig) {
-      if (text === orig) kv.del(k.draft(id)); else kv.set(k.draft(id), text);
+      if (text === entryOf(orig)) { kv.del(k.draft(id)); return; }
+      var d = kv.get(k.draft(id));
+      if (partsOf(orig) && kv.get(k.manifest(id)) === null && !(isText(d) && d.length)) {
+        kv.set(k.manifest(id), JSON.stringify({ v: 1, entry: Files.ENTRY, files: namesOf(orig), tabs: [Files.ENTRY], active: Files.ENTRY, view: {} }));
+      }
+      kv.set(k.draft(id), text);
     }
-    function writeFile(id, path, text) { kv.set(k.fdraft(id, path), text); }
+    // a file of the original is not stored while it equals the original
+    function writeFile(id, path, text, orig) {
+      if (orig && typeof orig === 'object' && has(orig, path) && orig[path] === text) kv.del(k.fdraft(id, path));
+      else kv.set(k.fdraft(id, path), text);
+    }
 
-    // the manifest of a project: gone while the project is the one entry file, so such a cart keeps today's keys
-    function writeManifest(id, m) {
+    // the manifest of a project: gone while the project is the one entry file, so such a cart keeps today's keys. A cart
+    // whose original has several files keeps it (a project of one file is not its original), except while the project is the
+    // original with nothing stored and no tab opened but the entry.
+    function writeManifest(id, m, orig) {
       if (held[id]) return;
-      if (m.files.length <= 1) { kv.del(k.manifest(id)); return; }
+      var parts = partsOf(orig);
+      var untouched = parts && m.files.length === Object.keys(parts).length && sameNames(m.files, namesOf(parts)) && m.tabs.length <= 1 &&
+        !(isText(kv.get(k.draft(id))) && kv.get(k.draft(id)).length) && kv.keys(k.fdraftPrefix(id)).length === 0;
+      if (untouched || (!parts && m.files.length <= 1)) { kv.del(k.manifest(id)); return; }
       kv.set(k.manifest(id), JSON.stringify({ v: 1, entry: m.entry, files: m.files, tabs: m.tabs, active: m.active, view: m.view }));
     }
 
-    function addFile(id, path, text, m) { writeFile(id, path, text); writeManifest(id, m); }
-    function removeFile(id, path, m) { writeManifest(id, m); kv.del(k.fdraft(id, path)); }
+    function addFile(id, path, text, m, orig) { writeFile(id, path, text, orig); writeManifest(id, m, orig); }
+    function removeFile(id, path, m, orig) { writeManifest(id, m, orig); kv.del(k.fdraft(id, path)); }
     // the copy a rename needs under the new name; false (and nothing left behind) when storage did not take it
     function stageFile(id, path, text) {
       var j = journal();
@@ -151,7 +183,7 @@
       j.rollback();
       return false;
     }
-    function renameFile(id, from, to, m) { writeManifest(id, m); kv.del(k.fdraft(id, from)); }
+    function renameFile(id, from, to, m, orig) { writeManifest(id, m, orig); kv.del(k.fdraft(id, from)); }
 
     // The stuck text and files that a new stuck pair would replace, set aside first so that an unrestored stuck project is not
     // lost: as a kept project (tagged hung) when there is an entry text, and an unparsable fstuck as bad:fstuck:<id>. False when storage did
@@ -166,11 +198,6 @@
       if (ok && isText(oldRest) && !(old && isText(oldText))) ok = stored(freeBadKey(id, k.badStuck(id)), oldRest);
       return ok;
     }
-    function sameFiles(a, b) {
-      var names = Object.keys(a);
-      return names.length === Object.keys(b).length && names.every(function (p) { return Object.prototype.hasOwnProperty.call(b, p) && a[p] === b[p]; });
-    }
-
     // When the guard says the stored project hung the compiler, its text moves to the stuck keys. Stored keys the page cannot
     // show (r.skipped) stay where they are, as read() leaves them. The sources go only after the stuck copy is durable.
     // match(bundleText) -> whether the hung-compile marker describes that text. Returns
@@ -182,7 +209,7 @@
       var unmoved = r.badKey || r.badHeld ? { moved: false, badKey: r.badKey, badHeld: r.badHeld } : null;
       if (!r.hasDraft) return unmoved;
       var b = Files.bundleOf(projectOf(id, r));
-      if (b.ok === false || b.text === orig || !match(b.text)) return unmoved;
+      if (b.ok === false || sameAsOriginal(projectOf(id, r).files, b.text, orig) || !match(b.text)) return unmoved;
       var rest = {}, count = 0;
       r.order.forEach(function (p) { if (p !== r.entry) { rest[p] = r.files[p]; count++; } });
       var entryText = r.files[r.entry];
@@ -233,7 +260,13 @@
       return { files: files, hung: o.hung === true };
     }
     function keptJson(files, hung) { return JSON.stringify(hung ? { v: 1, files: files, hung: true } : { v: 1, files: files }); }
-    function isPlainOriginal(files, orig) { var names = Object.keys(files); return names.length === 1 && names[0] === Files.ENTRY && files[Files.ENTRY] === orig; }
+    function isPlainOriginal(files, orig) {
+      if (partsOf(orig)) return sameFiles(files, orig);
+      var names = Object.keys(files);
+      return names.length === 1 && names[0] === Files.ENTRY && files[Files.ENTRY] === entryOf(orig);
+    }
+    // the stored project is the original (a one-file original is the bundle text itself)
+    function sameAsOriginal(files, bundleText, orig) { return partsOf(orig) ? sameFiles(files, orig) : bundleText === entryOf(orig); }
 
     // [{ key, raw, files, hung }], the newest first, then the older ones
     function keptProjects(id) {

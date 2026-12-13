@@ -103,7 +103,7 @@
     if (!m) return null;
     const c = m && typeof m.cart === 'string' ? cartOf(m.cart) : null;
     if (!c) return null;
-    const moved = cartStore.moveToStuck(c.id, c.orig, function (text) { return markerMatches(m, text); });   // an older stuck draft is never overwritten without a notice
+    const moved = cartStore.moveToStuck(c.id, origOf(c), function (text) { return markerMatches(m, text); });   // an older stuck draft is never overwritten without a notice
     return moved ? { cart: c.id, moved: moved.moved, notDurable: !!moved.notDurable, text: moved.text, replaced: moved.replaced, badKey: moved.badKey, marker: raw } : null;
   }
   // status text for resets beyond the 32 records the core sends (spec 2.13)
@@ -147,10 +147,25 @@
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
   let phone = null;
   const inApp = function () { return !!phone && phone.active(); };
-  let carts = [];                       // [{ id, title, orig, user? }]: the module's carts, then the visitor's own (user: true, orig '')
+  let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
+  // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files
   let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
   const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
   const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
+  const origOf = function (c) { return c ? c.origFiles || c.orig : null; };   // what cartStore takes as a cart's original
+  const origProject = function (c) { return c.origFiles ? { id: c.id, entry: EP.CartFiles.ENTRY, files: Object.assign({}, c.origFiles) } : EP.CartFiles.project(c.id, c.orig); };
+  // a shipped cart is built from the text the module embeds: a bundle of several files comes apart into them, one file stays as it is
+  function shippedCart(id, text) {
+    const c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: text };
+    const sp = EP.CartBundle.split(text, EP.CartFiles.ENTRY);
+    if (!sp.split) return c;
+    const b = EP.CartBundle.bundle({ files: sp.files, entry: sp.entry });
+    if (!b.ok || b.text !== text) return c;
+    c.origFiles = {};
+    b.included.forEach(function (p) { c.origFiles[p] = sp.files[p]; });
+    c.orig = c.origFiles[EP.CartFiles.ENTRY];
+    return c;
+  }
   const PREVIEW_READ_ONLY = 'a shared preview. Save as my cart to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'last_ember';
@@ -745,7 +760,25 @@
 
   // ---- the files of the open cart ------------------------------------------------------------------------
   const bufKey = function (path) { return cartId + '\n' + path; };
-  function cartOrig() { const c = cartById(cartId); return c ? c.orig : null; }
+  function cartOrig() { return origOf(cartById(cartId)); }
+  // the files of the open cart's original as { path: text }, or null for a cart that has none
+  function origFilesNow() {
+    const c = cartById(cartId);
+    if (!hasOriginal(c)) return null;
+    if (c.origFiles) return c.origFiles;
+    const o = {}; o[EP.CartFiles.ENTRY] = c.orig;
+    return o;
+  }
+  // the original text of the file on screen, undefined for a file the original does not have
+  function originalOfActive() {
+    const o = origFilesNow();
+    return o !== null && Object.prototype.hasOwnProperty.call(o, session.active) ? o[session.active] : undefined;
+  }
+  // whether the project on screen is the original, file for file
+  function isOriginalNow() {
+    const o = origFilesNow();
+    return o !== null && session.order.length === Object.keys(o).length && session.order.every(function (p) { return Object.prototype.hasOwnProperty.call(o, p) && textOf(p) === o[p]; });
+  }
   function multi() { return session.order.length > 1; }
   function textOf(path) { return path === session.active && editor ? editor.getValue() : session.texts[path]; }
   function currentProject() {
@@ -769,7 +802,7 @@
   function persistView() {
     clearTimeout(viewTimer);
     if (!cartReady || !editor || !multi()) return;
-    cartStore.writeManifest(cartId, manifestNow());
+    cartStore.writeManifest(cartId, manifestNow(), cartOrig());
   }
   let viewTimer = 0;
   function scheduleView() {
@@ -789,11 +822,11 @@
     el.copyCart.hidden = !multi();
     fitPhoneActions();
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
-    const orig = hasOriginal(cartById(cartId)) ? cartOrig() : null;
+    const orig = hasOriginal(cartById(cartId)) ? origFilesNow() : null;
     fileUi.render({
       files: session.order.map(function (p) {
         return { path: p, entry: p === session.entry, imported: reach.indexOf(p) >= 0, errors: errorRows(rowsFor(p)).length, trap: !!trapAt && trapAt.path === p,
-          changed: p === session.entry && orig !== null && textOf(p) !== orig, recovered: session.recovered.has(p) };
+          changed: orig !== null && Object.prototype.hasOwnProperty.call(orig, p) && textOf(p) !== orig[p], recovered: session.recovered.has(p) };
       }),
       tabs: session.tabs, active: session.active
     });
@@ -873,7 +906,7 @@
     if (!inApp() || document.activeElement === editor.textarea) editor.focus();   // a phone's keyboard comes up only when the caret already had it
   }
   function openStoredProject(c) {
-    const stored = cartStore.read(c.id, c.orig);
+    const stored = cartStore.read(c.id, origOf(c));
     session.entry = stored.entry;
     session.order = stored.order.slice();
     session.texts = Object.assign({}, stored.files);
@@ -912,7 +945,7 @@
     session.texts[path] = text;
     session.order.push(path);
     session.tabs.push(path);
-    cartStore.addFile(cartId, path, text, manifestNow());
+    cartStore.addFile(cartId, path, text, manifestNow(), cartOrig());
   }
   function createFile(name) {
     if (lockedCart()) return;
@@ -948,7 +981,7 @@
     session.order = session.order.filter(function (p) { return p !== path; });
     session.tabs = session.tabs.filter(function (p) { return p !== path; });
     delete session.texts[path]; delete session.view[path]; session.recovered.delete(path);
-    cartStore.removeFile(cartId, path, manifestNow());
+    cartStore.removeFile(cartId, path, manifestNow(), cartOrig());
     refreshFiles();
     addLog('deleted ' + path, 'ok');
     compile('edit');
@@ -987,7 +1020,7 @@
     if (session.recovered.delete(from)) session.recovered.add(to);
     if (session.active === from) { session.active = to; if (phone) phone.fileName(to); }
     editor.renameBuffer(bufKey(from), bufKey(to));
-    cartStore.renameFile(cartId, from, to, manifestNow());
+    cartStore.renameFile(cartId, from, to, manifestNow(), cartOrig());
     refreshFiles();
     compile('edit');
   }
@@ -1009,22 +1042,22 @@
   // ---- Revert file, Revert cart and the kept project -----------------------------------------------------
   // The cart's files become exactly `files` (path -> text, the entry among them). Text is written before the list names it,
   // and removed files go last, so an interruption leaves a file too many, never one too few.
-  function applyFiles(files, kind) {
+  function applyFiles(files, kind, tabs) {
     const entry = session.entry;
     const names = Object.keys(files).filter(function (p) { return p !== entry; });
     const gone = session.order.filter(function (p) { return p !== entry && names.indexOf(p) < 0; });
     if (session.active !== entry) switchTo(entry);
-    names.forEach(function (p) { session.texts[p] = files[p]; cartStore.writeFile(cartId, p, files[p]); });
+    names.forEach(function (p) { session.texts[p] = files[p]; cartStore.writeFile(cartId, p, files[p], cartOrig()); });
     gone.forEach(function (p) { delete session.texts[p]; });
     session.order = [entry].concat(names);
-    session.tabs = session.order.slice();
+    session.tabs = tabs || openTabsOf(entry, names);
     session.view = {};
     session.recovered.clear();
-    cartStore.writeManifest(cartId, manifestNow());
     gone.forEach(function (p) { store.del(cartStore.keys.fdraft(cartId, p)); });
     editor.replaceAll(files[entry], { notify: false, kind: kind });   // one undo step
     session.texts[entry] = files[entry];
     draftDirty = true; persistDraft();
+    cartStore.writeManifest(cartId, manifestNow(), cartOrig());   // last: the original's manifest is dropped only when no draft is left
     refreshFiles();
   }
   function revertCart() {
@@ -1032,16 +1065,14 @@
     if (!hasOriginal(c)) return;
     clearTimeout(compileTimer);
     persistDraft();
-    const kept = cartStore.keepProject(cartId, currentProject().files, c.orig, holdsHungProject());
+    const kept = cartStore.keepProject(cartId, currentProject().files, origOf(c), holdsHungProject());
     if (kept === 'failed') {
       const m = 'browser storage did not take the project, so Revert cart left it as it is: free some browser storage and try again';
       addLog(m, 'err'); setStatus([m]);
       return;
     }
-    const files = {};
-    files[session.entry] = c.orig;
     restoredPending = false;                         // the original does not descend from a restored stuck text: its stuck copy stays
-    applyFiles(files, 'revert');
+    applyFiles(origProject(c).files, 'revert', [session.entry]);
     compile('reset');
     if (kept === 'kept') offerKeptProjects(cartId, 'the project the revert replaced is kept in browser storage');
   }
@@ -1055,7 +1086,7 @@
     const c = carts.find(function (x) { return x.id === id; });
     const tx = cartStore.journal();
     const restoredEntry = entry.files[session.entry];
-    const stored = cartStore.swapKept(id, key, currentProject().files, c ? c.orig : '', tx, holdsHungProject()) &&
+    const stored = cartStore.swapKept(id, key, currentProject().files, c ? origOf(c) : '', tx, holdsHungProject()) &&
       Object.keys(entry.files).every(function (p) { return p === session.entry || tx.set(cartStore.keys.fdraft(id, p), entry.files[p]); }) &&
       tx.entry(id, restoredEntry, cartOrig());
     if (!stored) {
@@ -1261,11 +1292,11 @@
     lastErrKey = ''; lastWarnKey = '';
     loaded = false; idle = false; hideTrap(); errCount = 0;
     reportStored(stored);
-    let r = ecLoad(heldBack.delete(c.id) ? EP.CartFiles.project(cartId, c.orig) : cartStore.projectOf(c.id, stored), 1);   // the text as stored, not as the editor normalised it
+    let r = ecLoad(heldBack.delete(c.id) ? origProject(c) : cartStore.projectOf(c.id, stored), 1);   // the text as stored, not as the editor normalised it
     if (!r) return;
-    if (r.rc === -1 && hasOriginal(c) && (multi() || session.texts[session.entry] !== c.orig)) {
+    if (r.rc === -1 && hasOriginal(c) && !isOriginalNow()) {
       const bad = r;
-      r = ecLoad(EP.CartFiles.project(cartId, c.orig), 1);
+      r = ecLoad(origProject(c), 1);
       if (!r) return;
       loaded = true;
       handleLoad(r, 'boot');
@@ -1513,7 +1544,7 @@
     try {
       await fresh();
       let src = seam.lastGood;
-      if (src === null) { const c = cartById(cartId); src = EP.CartFiles.bundleOf(EP.CartFiles.project(cartId, c ? c.orig : '')); }
+      if (src === null) { const c = cartById(cartId); src = EP.CartFiles.bundleOf(c ? origProject(c) : EP.CartFiles.project(cartId, '')); }
       let rc = -1, how = 'last good build', badDiag = null;
       const cur = EP.CartFiles.bundleOf(currentProject());
       if (manual && cur.text !== src.text) {
@@ -1893,7 +1924,7 @@
     draftDirty = false;
     const v = editor.getValue();
     session.texts[session.active] = v;
-    if (session.active === session.entry) cartStore.writeEntry(cartId, v, cartOrig()); else cartStore.writeFile(cartId, session.active, v);
+    if (session.active === session.entry) cartStore.writeEntry(cartId, v, cartOrig()); else cartStore.writeFile(cartId, session.active, v, cartOrig());
   }
   let shownScreen = null;
   function applyScreen() {
@@ -2012,14 +2043,16 @@
   el.revert.addEventListener('click', function () {
     const c = carts.find(function (x) { return x.id === cartId; });
     const undo = document.documentElement.classList.contains('ph') ? "Undo in the editor's ... menu" : 'Undo (Ctrl+Z)';
-    const name = c ? c.title : cartId, onEntry = session.active === session.entry;
+    const name = c ? c.title : cartId, hasOrig = originalOfActive() !== undefined;
     const keeps = ' Revert cart keeps the project it replaces in browser storage, and the Log offers it back.';
-    if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? ' + undo + ' brings them back while this page stays open.';
-    else if (onEntry) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? ' + undo + ' brings a file back while this page stays open.' + keeps;
+    const origMulti = Object.keys(origFilesNow() || {}).length > 1;   // a one-file project of a cart that ships as several files can only go back whole
+    if (!multi() && origMulti) el.popText.textContent = name + ' ships as several files, so it goes back whole.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
+    else if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? ' + undo + ' brings them back while this page stays open.';
+    else if (hasOrig) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? ' + undo + ' brings a file back while this page stays open.' + keeps;
     else el.popText.textContent = session.active + ' has no original.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
     el.popYes.textContent = multi() ? 'Revert file' : 'Replace';
-    el.popYes.hidden = !onEntry;
-    el.popCart.hidden = !multi();
+    el.popYes.hidden = !hasOrig || (!multi() && origMulti);
+    el.popCart.hidden = !multi() && !origMulti;
     closeScreenPop(false);
     el.pop.hidden = false;
     el.popNo.focus();
@@ -2032,14 +2065,16 @@
   el.popCart.addEventListener('click', function () { el.pop.hidden = true; revertCart(); el.revert.focus(); });
   el.popYes.addEventListener('click', function () {
     el.pop.hidden = true;
-    if (session.active !== session.entry) return;
+    const origText = originalOfActive();
+    if (origText === undefined) return;
     clearTimeout(compileTimer);
     const c = cartById(cartId);
     if (!hasOriginal(c)) return;
-    store.del(keyDraft(cartId));
+    const onEntry = session.active === session.entry;
+    store.del(onEntry ? keyDraft(cartId) : cartStore.keys.fdraft(cartId, session.active));
     draftDirty = false;
-    restoredPending = false;                         // the original does not descend from a restored stuck text: its stuck copy stays
-    editor.replaceAll(c.orig, { notify: false, kind: 'revert' });   // one undo step
+    if (onEntry) restoredPending = false;            // the original does not descend from a restored stuck text: its stuck copy stays
+    editor.replaceAll(origText, { notify: false, kind: 'revert' });   // one undo step
     compile('reset');
     el.revert.focus();
   });
@@ -2453,7 +2488,7 @@
   }
   function shareState() {
     const c = cartById(cartId), p = screenProject();
-    const stock = hasOriginal(c) && !multi() && textOf(session.entry) === c.orig;
+    const stock = hasOriginal(c) && isOriginalNow();
     return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', errors: errCount, slug: Share.slug(p.title), multi: multi(),
       project: function () { return screenProject(); } };
   }
@@ -2492,9 +2527,9 @@
   // writes a project as the stored files of cart id (the entry as its draft against orig); false when storage did not take it
   function writeProjectTo(id, orig, files, tabs, active) {
     const names = Object.keys(files), entry = EP.CartFiles.ENTRY, rest = names.filter(function (n) { return n !== entry; });
-    rest.forEach(function (n) { cartStore.writeFile(id, n, files[n]); });
+    rest.forEach(function (n) { cartStore.writeFile(id, n, files[n], orig); });
     cartStore.writeEntry(id, files[entry], orig);
-    cartStore.writeManifest(id, { entry: entry, files: [entry].concat(rest), tabs: tabs && tabs.length ? tabs : openTabsOf(entry, rest), active: active || entry, view: {} });
+    cartStore.writeManifest(id, { entry: entry, files: [entry].concat(rest), tabs: tabs && tabs.length ? tabs : openTabsOf(entry, rest), active: active || entry, view: {} }, orig);
     return cartStore.draftsDurable(id, names) && (!rest.length || store.durable(cartStore.keys.manifest(id)));
   }
   function forgetKeys(id) { myCarts.keysOf(id).forEach(function (k) { store.del(k); }); }
@@ -2534,11 +2569,11 @@
   function replaceCartWith(c, project) {
     clearTimeout(compileTimer);
     persistDraft();
-    const held = cartStore.read(c.id, c.orig), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, c.orig, false);
+    const held = cartStore.read(c.id, origOf(c)), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, origOf(c), false);
     if (kept === 'failed') { say2('Browser storage did not take the project that would be replaced, so nothing was changed: free some browser storage and try again.', 'err'); return false; }
     setAsideSaves(c.id);
     const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
-    const ok = writeProjectTo(c.id, c.orig, project.files, project.tabs, project.active);
+    const ok = writeProjectTo(c.id, origOf(c), project.files, project.tabs, project.active);
     held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) store.del(cartStore.keys.fdraft(c.id, p)); });
     if (!ok) addLog('browser storage did not take every file of the new project', 'err');
     openCart(c.id);
@@ -2855,7 +2890,7 @@
       const n = M._ec_cart_count();
       for (let i = 0; i < n; i++) {
         const id = M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i));
-        carts.push({ id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i)) });
+        carts.push(shippedCart(id, M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i))));
       }
     });
     if (rv === ABORT) return;

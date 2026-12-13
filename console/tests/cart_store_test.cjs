@@ -501,5 +501,110 @@ section('the guard: an older one-file stuck draft is set aside when replaced, an
   eq([g.moved, g.notDurable, u.m.get(NS + 'stuck:c'), u.m.get(NS + 'draft:c')], [false, true, 'OLDER ONE-FILE STUCK', 'newer'], 'refused, all as it was');
 });
 
+// ---- a cart whose original has several files (HOMEFIRE, LAST EMBER) ----
+const OMAIN = '// game\nimport "a.ember";\nimport "b.ember";\n';
+const OA = 'fn a() {\n}\n';
+const OB = 'fn b() {\n}\n';
+const SHIPPED = { 'main.ember': OMAIN, 'a.ember': OA, 'b.ember': OB };
+const keysOf = (m) => Array.from(m.keys()).sort();
+
+section('an original of several files: nothing stored opens as the original, and reading writes nothing', () => {
+  const { st, writes, m } = fresh();
+  const r = st.read('g', SHIPPED);
+  eq([r.order, r.files, r.hasDraft, r.hasManifest, r.tabs, r.active, r.missing, r.recovered], [['main.ember', 'a.ember', 'b.ember'], SHIPPED, false, false, ['main.ember'], 'main.ember', [], []], 'the original');
+  eq([writes.length, m.size], [0, 0], 'no writes');
+  eq(Store.create(fresh().kv, NS).read('h', { 'main.ember': ORIG }).files, { 'main.ember': ORIG }, 'an original of one file given as files reads like its text');
+});
+
+section('an original of several files: an edit of one file stores that file only, and every file is there on reload', () => {
+  const { st, m } = fresh();
+  st.writeFile('g', 'a.ember', 'fn a() {\n  x();\n}\n', SHIPPED);
+  eq(keysOf(m), [NS + 'fdraft:g:a.ember'], 'one key');
+  const r = st.read('g', SHIPPED);
+  eq([r.order, r.files['a.ember'], r.files['b.ember'], r.files['main.ember'] === OMAIN, r.hasDraft, r.missing], [['main.ember', 'a.ember', 'b.ember'], 'fn a() {\n  x();\n}\n', OB, true, true, []], 'edited a, original b and main, no file missing');
+  st.writeFile('g', 'a.ember', OA, SHIPPED);
+  eq(keysOf(m), [], 'a file back to its original is not stored');
+});
+
+section('an original of several files: the first draft of the entry writes the manifest, so it is never taken for an older one-file draft', () => {
+  const { st, m } = fresh();
+  st.writeEntry('g', OMAIN + '// mine\n', SHIPPED);
+  eq(JSON.parse(m.get(NS + 'files:g')).files, ['main.ember', 'a.ember', 'b.ember'], 'the manifest names the files');
+  const r = st.read('g', SHIPPED);
+  eq([r.order, r.files['main.ember'], r.files['a.ember']], [['main.ember', 'a.ember', 'b.ember'], OMAIN + '// mine\n', OA], 'all three files, the entry edited');
+  st.writeEntry('g', OMAIN + '// mine too\n', SHIPPED);
+  eq(JSON.parse(m.get(NS + 'files:g')).files.length, 3, 'a second write leaves the manifest');
+  st.writeEntry('g', OMAIN, SHIPPED);
+  assert(!m.has(NS + 'draft:g'), 'the entry back to its original is not stored');
+  eq(st.read('g', SHIPPED).order, ['main.ember', 'a.ember', 'b.ember'], 'still all three');
+});
+
+section('an original of several files: a one-file draft an older page kept (no manifest) opens as one file, and stays one file', () => {
+  const { st, m } = fresh();
+  const OLD = '// the whole cart as one file\nfn a() {\n}\nfn b() {\n}\n';
+  m.set(NS + 'draft:g', OLD);
+  const r = st.read('g', SHIPPED);
+  eq([r.order, r.files, r.hasDraft, r.hasManifest], [['main.ember'], { 'main.ember': OLD }, true, false], 'one file, the draft');
+  st.writeEntry('g', OLD + '// more\n', SHIPPED);
+  assert(!m.has(NS + 'files:g'), 'an edit of the old draft writes no manifest, so it stays one file');
+  eq(st.read('g', SHIPPED).order, ['main.ember'], 'still one file');
+  st.writeManifest('g', mf([]), SHIPPED);
+  eq(JSON.parse(m.get(NS + 'files:g')).files, ['main.ember'], 'a manifest of one file is kept when the original has several');
+  eq(st.read('g', SHIPPED).order, ['main.ember'], 'and the project stays one file');
+});
+
+section('an original of several files: the manifest of the untouched original is not stored, one with another tab or any draft is', () => {
+  const { st, m } = fresh();
+  st.writeManifest('g', mf(['a.ember', 'b.ember']), SHIPPED);
+  assert(!m.has(NS + 'files:g'), 'nothing stored for the original with one tab');
+  st.writeManifest('g', mf(['a.ember', 'b.ember'], { tabs: ['main.ember', 'b.ember'], active: 'b.ember' }), SHIPPED);
+  const r = st.read('g', SHIPPED);
+  eq([r.tabs, r.active, r.order, r.hasDraft], [['main.ember', 'b.ember'], 'b.ember', ['main.ember', 'a.ember', 'b.ember'], false], 'the tabs come back, the project is still the original');
+  st.writeFile('g', 'b.ember', 'fn b() {\n  y();\n}\n', SHIPPED);
+  st.writeManifest('g', mf(['a.ember', 'b.ember']), SHIPPED);
+  assert(m.has(NS + 'files:g'), 'a stored file keeps the manifest');
+});
+
+section('an original of several files: a deleted or renamed file stays deleted, and an added one is stored', () => {
+  const { st } = fresh();
+  st.removeFile('g', 'b.ember', mf(['a.ember']), SHIPPED);
+  const r = st.read('g', SHIPPED);
+  eq([r.order, r.hasDraft, r.missing], [['main.ember', 'a.ember'], true, []], 'b is gone and the project is not the original');
+  st.addFile('g', 'c.ember', 'fn c() {\n}\n', mf(['a.ember', 'c.ember']), SHIPPED);
+  eq(st.read('g', SHIPPED).files['c.ember'], 'fn c() {\n}\n', 'an added file is stored');
+  assert(st.stageFile('g', 'a2.ember', OA), 'the copy under the new name is staged');
+  st.renameFile('g', 'a.ember', 'a2.ember', mf(['a2.ember', 'c.ember']), SHIPPED);
+  eq([st.read('g', SHIPPED).order, st.read('g', SHIPPED).files['a2.ember']], [['main.ember', 'a2.ember', 'c.ember'], OA], 'a renamed file keeps its text');
+  const only = fresh();
+  only.st.writeManifest('g', mf([]), SHIPPED);
+  eq(only.st.read('g', SHIPPED).order, ['main.ember'], 'every part deleted: one file, not the original again');
+});
+
+section('an original of several files: the plain original is never kept, another project is, and the guard sees the changed files', () => {
+  const { st, m } = fresh();
+  eq(st.keepProject('g', SHIPPED, SHIPPED, false), 'plain', 'the original');
+  eq(st.keepProject('g', Object.assign({}, SHIPPED, { 'a.ember': 'fn a() {\n  x();\n}\n' }), SHIPPED, false), 'kept', 'an edited copy');
+  eq(st.keptProjects('g').length, 1, 'one kept');
+  eq(st.keepProject('g', { 'main.ember': OMAIN }, SHIPPED, false), 'kept', 'a project of one file is not the original');
+  assert(m.has(NS + 'prev:g:cart'), 'the kept key');
+  const u = fresh();
+  eq(u.st.moveToStuck('g', SHIPPED, () => true), null, 'the untouched original is never moved');
+  u.st.writeFile('g', 'a.ember', 'fn a() {\n  hang();\n}\n', SHIPPED);
+  u.st.writeManifest('g', mf(['a.ember', 'b.ember']), SHIPPED);
+  const mv = u.st.moveToStuck('g', SHIPPED, () => true);
+  eq([mv && mv.moved, mv && mv.extra], [true, 2], 'an edited part is moved to the stuck keys with the other files');
+  eq(keysOf(u.m).filter((x) => x.indexOf('fdraft') >= 0 || x.indexOf('files:') >= 0), [], 'its sources are gone');
+  eq(u.st.read('g', SHIPPED).files, SHIPPED, 'and the cart opens as the original again');
+});
+
+section('an original of several files: the entry draft and the guard use the entry of the original', () => {
+  const { st, m } = fresh();
+  const tx = st.journal();
+  assert(tx.entry('g', OMAIN, SHIPPED), 'entry equal to the original');
+  assert(!m.has(NS + 'draft:g'), 'no draft');
+  assert(tx.entry('g', OMAIN + 'x\n', SHIPPED) && m.has(NS + 'draft:g'), 'a draft otherwise');
+});
+
+
 console.log('cart_store_test: ' + (failures ? 'FAIL' : 'PASS'));
 process.exit(failures ? 1 : 0);
