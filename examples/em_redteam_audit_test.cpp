@@ -2571,6 +2571,123 @@ static bool test_tc71_tc72_checked_sign() {
     return true;
 }
 
+// B-L11: compiler-internal `__ember_*` natives (such as `__ember_gc_alloc_env`
+// and `__ember_gc_write_barrier`) rely on compiler/emitter invariants like GC
+// frame-root maps that loaded .em modules do not establish. A crafted v5 .em
+// calling `__ember_gc_alloc_env` against a host with ext_gc registered and an
+// attached context received unpinned GC heap pointers that were freed on the
+// next collection while still live. Reject `__ember_*` natives at load time
+// except `__ember_coro_yield` (the legitimate lowering of `yield`).
+static int64_t bl11_stub1(int64_t x) { return x + 1; }
+static int64_t bl11_stub0() { return 7; }
+static int64_t bl11_stub2(int64_t a, int64_t b) { return a + b; }
+static bool test_b_l11_internal_natives() {
+    std::printf("B-L11: compiler-internal __ember_* natives rejected in loaded .em\n");
+    std::unordered_map<std::string, NativeSig> natives;
+    auto add_native = [&](const char* name, void* fn, std::vector<Type> params) {
+        NativeSig ns;
+        ns.name = name;
+        ns.fn_ptr = fn;
+        ns.ret = make_prim(Prim::I64);
+        ns.params = std::move(params);
+        natives[name] = ns;
+    };
+    add_native("gc_new", reinterpret_cast<void*>(&bl11_stub1), {make_prim(Prim::I64)});
+    add_native("gc_collect", reinterpret_cast<void*>(&bl11_stub0), {});
+    add_native("host_pair", reinterpret_cast<void*>(&bl11_stub2), {make_prim(Prim::I64), make_prim(Prim::I64)});
+    add_native("__ember_gc_alloc_env", reinterpret_cast<void*>(&bl11_stub1), {make_prim(Prim::I64)});
+    add_native("__ember_gc_collect", reinterpret_cast<void*>(&bl11_stub0), {});
+    add_native("__ember_gc_live", reinterpret_cast<void*>(&bl11_stub0), {});
+    add_native("__ember_gc_write_barrier", reinterpret_cast<void*>(&bl11_stub2), {make_prim(Prim::I64), make_prim(Prim::I64)});
+    add_native("__ember_future_internal", reinterpret_cast<void*>(&bl11_stub1), {make_prim(Prim::I64)});
+    add_native("__ember_coro_yield", reinterpret_cast<void*>(&bl11_stub1), {make_prim(Prim::I64)});
+
+    // Control: normal host-registered script native loads and runs.
+    {
+        const std::string src = "fn f(x: i64) -> i64 { return gc_new(x); }\n";
+        std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+        std::unordered_map<std::string, int> slots;
+        if (!compile_blobs(src, natives, blobs, slots)) { check(false, "compile B-L11 control"); return false; }
+        EmModule mod;
+        mod.functions.push_back(ir_record("f", 0, blobs["f"]));
+        mod.entry_slot = 0;
+        mod.name_table = {{"f", 0u}};
+        LoadedModule lm; std::string lerr;
+        bool ok = load_v5_bytes(mod, &natives, lm, lerr);
+        check(ok && lm.pages.size() == 1, "(control) normal host native gc_new loads in v5 IR");
+        if (!ok) std::printf("    err: %s\n", lerr.c_str());
+#if REDTEAM_CAN_EXEC
+        if (ok) check(rt_call1(lm.entry_by_name("f"), 41) == 42, "(control) gc_new(41) == 42");
+#endif
+    }
+
+    // Crafted v5 IR rewriting a valid CallNative to each forbidden __ember_* native.
+    struct Case { const char* src; const char* from; const char* to; const char* what; };
+    const Case cases[] = {
+        {"fn f(x: i64) -> i64 { return gc_new(x); }\n", "gc_new", "__ember_gc_alloc_env",
+         "v5 IR CallNative __ember_gc_alloc_env -> rejected (no exec page)"},
+        {"fn f() -> i64 { return gc_collect(); }\n", "gc_collect", "__ember_gc_collect",
+         "v5 IR CallNative __ember_gc_collect -> rejected (no exec page)"},
+        {"fn f() -> i64 { return gc_collect(); }\n", "gc_collect", "__ember_gc_live",
+         "v5 IR CallNative __ember_gc_live -> rejected (no exec page)"},
+        {"fn f(a: i64, b: i64) -> i64 { return host_pair(a, b); }\n", "host_pair", "__ember_gc_write_barrier",
+         "v5 IR CallNative __ember_gc_write_barrier -> rejected (no exec page)"},
+        {"fn f(x: i64) -> i64 { return gc_new(x); }\n", "gc_new", "__ember_future_internal",
+         "v5 IR CallNative unknown __ember_* prefix -> rejected fail-closed"},
+    };
+    for (const auto& c : cases) {
+        std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+        std::unordered_map<std::string, int> slots;
+        int rewritten = 0;
+        auto mut = [&](ThinFunction& thf) {
+            for (auto& blk : thf.blocks)
+                for (auto& in : blk.instrs)
+                    if (in.op == ThinOp::CallNative && in.meta.native_name == c.from) {
+                        in.meta.native_name = c.to;
+                        ++rewritten;
+                    }
+        };
+        if (!compile_blobs(c.src, natives, blobs, slots, mut)) { check(false, "compile B-L11 case"); return false; }
+        EmModule mod;
+        mod.functions.push_back(ir_record("f", 0, blobs["f"]));
+        mod.entry_slot = 0;
+        mod.name_table = {{"f", 0u}};
+        LoadedModule lm; std::string lerr;
+        bool ok = load_v5_bytes(mod, &natives, lm, lerr);
+        bool good = rewritten == 1 && !ok && lm.pages.empty() &&
+                    lerr.find("compiler-internal native") != std::string::npos;
+        check(good, c.what);
+        if (!good) std::printf("    rewritten=%d ok=%d err: %s\n", rewritten, int(ok), lerr.c_str());
+    }
+
+    // Crafted v3 raw-code binding to __ember_gc_alloc_env -> rejected even with allow_raw_x86.
+    {
+        EmModule raw;
+        EmFunctionRecord r;
+        r.name = "rawalloc"; r.slot_index = 0;
+        r.code = std::vector<uint8_t>(16, 0xC3);
+        r.signature.ret = make_prim(Prim::I64);
+        EmNativeBinding nb;
+        nb.offset = 2; nb.name = "__ember_gc_alloc_env";
+        nb.signature.ret = make_prim(Prim::I64);
+        nb.signature.params = {make_prim(Prim::I64)};
+        r.native_bindings.push_back(nb);
+        raw.functions.push_back(r);
+        raw.entry_slot = 0;
+        raw.name_table = {{"rawalloc", 0u}};
+        std::vector<uint8_t> buf; std::string werr;
+        bool wrote = write_em_bytes(raw, buf, &werr);
+        LoadedModule rlm; std::string rerr;
+        EmLoadPolicy pol{PERM_FFI, true};
+        bool rok = wrote && load_em_bytes(buf.data(), buf.size(), rlm, &rerr, nullptr, &natives, nullptr, &pol);
+        bool good = wrote && !rok && rlm.pages.empty() &&
+                    rerr.find("compiler-internal native") != std::string::npos;
+        check(good, "v3 raw binding to __ember_gc_alloc_env -> rejected (no exec page)");
+        if (!good) std::printf("    wrote=%d rok=%d err: %s\n", int(wrote), int(rok), rerr.c_str());
+    }
+    return true;
+}
+
 int main() {
     std::printf("=== em_redteam_audit_test: .em format red-team audit fixes ===\n");
 
@@ -2635,6 +2752,8 @@ int main() {
     test_rx4_lambda_entry();
     std::printf("\n");
     test_tc71_tc72_checked_sign();
+    std::printf("\n");
+    test_b_l11_internal_natives();
 
     std::printf("\n%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

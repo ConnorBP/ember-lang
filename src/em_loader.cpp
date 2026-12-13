@@ -59,6 +59,19 @@ namespace {
 // CallNative / the tree-walker's named native fixup; ext_coroutine binds it).
 constexpr const char* kCoroYieldNative = "__ember_coro_yield";
 
+// B-L11: compiler-internal `__ember_*` natives (such as `__ember_gc_alloc_env`
+// and `__ember_gc_write_barrier`) rely on compiler/emitter invariants (e.g. GC
+// frame-root maps) that loaded .em modules do not establish. Only
+// `__ember_coro_yield` (the lowering of `yield`, tracked via
+// `coroutine_body_slots`) is allowed in loaded modules.
+bool is_forbidden_internal_native(const std::string& name) {
+    static constexpr const char kPrefix[] = "__ember_";
+    static constexpr size_t kPrefixLen = sizeof(kPrefix) - 1;
+    return name.size() >= kPrefixLen &&
+           name.compare(0, kPrefixLen, kPrefix) == 0 &&
+           name != kCoroYieldNative;
+}
+
 void set_error(std::string* err, const std::string& message) noexcept {
     if (!err) return;
     try { *err = message; } catch (...) {}
@@ -1212,6 +1225,7 @@ bool parse_file(const std::vector<uint8_t>& file, ParsedModule& mod,
                 if(!rd.u32(b.offset)||!parse_name(rd,b.name,"native binding name",err)||!parse_signature(rd,b.signature,err))return false;
                 if(uint64_t(b.offset)+8>f.code.size()){set_error(err,"em_loader: format: native binding offset out of range");return false;}
                 if(!natives){set_error(err,"em_loader: binding: v2 module requires a host native allowlist");return false;}
+                if(is_forbidden_internal_native(b.name)){set_error(err,"em_loader: binding: compiler-internal native \""+b.name+"\" is not permitted in loaded module");return false;}
                 auto it=natives->find(b.name);if(it==natives->end()||!it->second.fn_ptr){set_error(err,"em_loader: binding: missing native \""+b.name+"\"");return false;}
                 if(!canonical_type_same(it->second.ret,b.signature.ret)||it->second.params.size()!=b.signature.params.size()){set_error(err,"em_loader: binding: signature mismatch for native \""+b.name+"\"");return false;}
                 for(size_t pi=0;pi<b.signature.params.size();++pi)if(!canonical_type_same(it->second.params[pi],b.signature.params[pi])){set_error(err,"em_loader: binding: signature mismatch for native \""+b.name+"\"");return false;}
@@ -1938,6 +1952,12 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                 for (auto& blk : thf.blocks) {
                     for (auto& in : blk.instrs) {
                         if (in.op == ThinOp::CallNative && !in.meta.native_name.empty()) {
+                            if (is_forbidden_internal_native(in.meta.native_name)) {
+                                set_error(err, "em_loader: v5 IR: compiler-internal native \"" +
+                                               in.meta.native_name + "\" is not permitted in loaded IR (\"" +
+                                               pf.name + "\")");
+                                return false;
+                            }
                             auto it = natives->find(in.meta.native_name);
                             if (it == natives->end() || !it->second.fn_ptr) {
                                 set_error(err, "em_loader: v5 IR: unknown native \"" +
