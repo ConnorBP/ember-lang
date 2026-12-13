@@ -624,7 +624,7 @@ async function desktop(label) {
     await openDocs(false); await showTab('ref'); await sleep(2500);
     const times = [];
     for (let k = 0; k < 4; k++) {
-      await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('@on_tick'); ta.focus(); ta.setSelectionRange(i, i); })()");
+      await ev("(function () { const ta = EP.App.editor().textarea, i = ta.value.indexOf('run_tick();') + 11; ta.focus(); ta.setSelectionRange(i, i); })()");
       times.push(Math.round(await clickTimed('#dx-n-rect .dx-act')));
       await ev("document.getElementById('btnUndo').click()"); await sleep(600);
     }
