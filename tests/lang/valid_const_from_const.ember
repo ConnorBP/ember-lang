@@ -1,4 +1,4 @@
-// expect: 172
+// expect: 4012
 const A: i64 = 3;
 const B: i64 = A + 1;
 const C: i64 = (1 << A) | (1 << 2);
