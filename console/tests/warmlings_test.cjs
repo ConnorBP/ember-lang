@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --resume | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -308,6 +308,10 @@ function moveQueue(cur, a, c) {
 const SETTLE_LINES = 27;
 const RESULTS_A_GUARD = 15, LANE_A_GUARD = 20, CARD_A_GUARD = 30;
 const END_LINES = 7;
+const SB_MAGIC = constant('SB_MAGIC');
+// checksums of the main block (slots 0..25, kept in 63) and of the suspended board (26..52, kept in 53)
+const mainSum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+const boardSum = (w) => { let c = 0; for (let i = 26; i < 53; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
 
 // one bot run: plays `ticks` ticks (or until `stopAfterEnds` houses ended) with a policy and checks the invariants
 async function play(E, src, opt) {
@@ -552,7 +556,8 @@ async function main() {
     if (ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '))) { note('plan tables equal the cart\'s (' + seen + ' tables)'); }
   }
 
-  if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--resume') >= 0) { await suspendedBoard(E); console.log(failures ? 'warmlings_test --resume: FAIL (' + failures + ')' : 'warmlings_test --resume: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await suspendedBoard(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
@@ -642,7 +647,7 @@ async function main() {
       ok(d.man[0].warm >= WARM_PER_HOUSE, 'saves: the Parcel carries the warmth of the house: ' + d.man[0].warm);
       ok(d.hp[0] >= 10 + r.ends[0].movesLeft, 'saves: Pip has the hugs of a one-host house and no Star: ' + d.hp[0] + ' for ' + r.ends[0].movesLeft + ' hugs');
     }
-    ok(w2.slice(26, 63).every((v) => v === 0), 'saves: slots 26..62 are still 0');
+    ok(w2[26] === 0 && w2.slice(54, 63).every((v) => v === 0), 'saves: after a house ends slot 26 is 0 and slots 54..62 are 0');
 
     E.M._ec_reset();
     E.tick(0);
@@ -1003,6 +1008,7 @@ async function main() {
 
   await tutorials(E);
   await saveDiscipline(E);
+  await suspendedBoard(E);
   await routing(E);
   await probes(E);
 
@@ -1405,7 +1411,8 @@ async function tutorials(E) {
     while (blk && moves < 12 && !t.tips.some((x) => x.code === 79900)) { const hint = +blk[6 + 2 * N]; t.play(blk, hint >> 6, hint & 63); blk = t.settle(); moves++; }
     const w2 = E.saves();
     ok(w2[23] === 2097152 + 255, 'version 1: slot 23 holds the migration bit, tips 0 to 6 (their houses have Glints) and bit 7: ' + w2[23]);
-    ok(w2.slice(26, 63).every((v) => v === 0) && w2[63] === sum(w2), 'version 1: slots 26..62 stay 0 and slot 63 holds the checksum');
+    ok(w2.slice(54, 63).every((v) => v === 0) && w2[63] === sum(w2), 'version 1: slots 54..62 stay 0 and slot 63 holds the checksum');
+    ok(w2[26] === SB_MAGIC && w2[53] === boardSum(w2), 'version 1: the settle after the tip ended keeps the board: slot 26 magic, slot 53 its checksum');
     for (const h of [0, 3, 6]) ok(((w2[2] >> (2 * h)) & 3) === ((fixture[2] >> (2 * h)) & 3), 'version 1: the Glints of house ' + (h + 1) + ' survive');
     ok(w2[5] === 347 || w2[5] > 347, 'version 1: the Buttons survive');
     // every tip bit set (and its checksum fixed): no tip anywhere
@@ -1441,7 +1448,8 @@ async function tutorials(E) {
       while (b2 && n2 < 12 && !v.tips.some((x) => x.code === 99900)) { const hint = +b2[6 + 2 * N]; v.play(b2, hint >> 6, hint & 63); b2 = v.settle(); n2++; }
       const after = E.saves();
       const changed = after.map((x, i) => x !== ten[i] ? i : -1).filter((i) => i >= 0);
-      ok(changed.join() === '23,63' && after[23] === 2097152 + 1023, 'version 1 (ten houses): only slot 23 (the migration bit, tips 0 to 8 and bit 9) and the checksum change: ' + changed.join() + ' slot 23 ' + after[23]);
+      const outside = changed.filter((i) => i < 26 || i > 53);
+      ok(outside.join() === '23,63' && after[23] === 2097152 + 1023 && after[26] === SB_MAGIC && after[53] === boardSum(after), 'version 1 (ten houses): outside the suspended board only slot 23 (the migration bit, tips 0 to 8 and bit 9) and the checksum change, and the settle that follows a move keeps the board: ' + changed.join() + ' slot 23 ' + after[23]);
     }
     note('version 1: progress, tip bits, no extra writes, the book');
   }
@@ -1489,7 +1497,8 @@ async function saveDiscipline(E) {
     return s;
   };
   const onBoard = (w) => w.mode === 3;
-  const midCascade = (w) => onBoard(w) && w.phase !== 0;
+  // P_END (6) is the one busy phase that may write: entering it keeps the board with the ended flag (3.6.1)
+  const midCascade = (w) => onBoard(w) && w.phase !== 0 && w.phase !== 6;
   const hintMove = (blk) => { const hint = +blk[6 + 2 * N]; return [hint >> 6, hint & 63]; };
   const FAST_RUN = { TIPS: 1, SWAP_T: 1, POP_T: 1, RISE_MAX: 96, HINT_IDLE: 0 };
 
@@ -1587,6 +1596,199 @@ async function saveDiscipline(E) {
     ok(failed.st.paused === 0, 'queued pause: RESUME closes it');
   }
   note('save discipline: no write mid-cascade, START queues to the first idle tick');
+}
+
+// ---- 13d. the suspended board (3.6, plan 6.4): kept after a move, closed or resumed from the goal card ----
+// a save with houses 1..lit lit (one Glint each), Pip, music on, and optionally a paper Parcel on the mantel
+function sbFixture(lit, opt) {
+  const o = opt || {};
+  const w = new Array(64).fill(0);
+  w[0] = 1464598528 + 1;
+  w[1] = lit + (o.friends || 1) * 64 + 15 * 65536;
+  for (let h = 0; h < lit; h++) { if (h < 45) w[2 + Math.floor(h / 15)] |= 1 << (2 * (h % 15)); else w[24] |= 1 << (21 + 2 * (h - 45)); }
+  w[5] = o.buttons || 0;
+  w[7] = 10;
+  w[19] = o.parcel ? 1 : 0;
+  w[23] = o.tips === undefined ? 2097152 : o.tips;
+  w[63] = mainSum(w);
+  return w;
+}
+
+// what a kept board's words hold (3.6.3), read the way the plan says and not the way the cart writes them
+function decodeSaved(w) {
+  const cells = [], layers = [];
+  for (let c = 0; c < 64; c++) {
+    const v = (w[31 + Math.floor(c / 3)] >> (10 * (c % 3))) & 1023;
+    cells.push(v & 63); layers.push({ soot: (v >> 6) & 3, frost: (v >> 8) & 3 });
+  }
+  return {
+    magic: w[26], house: w[27] & 63, moves: (w[27] >> 6) & 63, score: ((w[27] >> 12) & 65535) * 10, breath: (w[27] >> 28) & 3, ended: (w[27] >> 30) & 1,
+    hosts: w[28] & 63, woken: (w[28] >> 6) & 15, thawed: (w[28] >> 10) & 63, gathered: (w[28] >> 16) & 31, warmth: (w[28] >> 21) & 127, used: (w[28] >> 28) & 7,
+    rng: w[29], tricks: [w[30] & 31, (w[30] >> 5) & 31, (w[30] >> 10) & 31], buttons: (w[30] >> 15) & 127, chain: (w[30] >> 22) & 31, breathKind: (w[30] >> 27) & 7,
+    gains: [(w[52] >> 10) & 127, (w[52] >> 17) & 127, (w[52] >> 24) & 127], cells, layers,
+  };
+}
+// plan 2.2's save code of a piece byte and its cell byte
+function plannedCode(v, l) {
+  const k = v & 7, spc = (v >> 3) & 3, size = (v >> 5) & 3;
+  if (!k) return 0;
+  if (k === 7) return 43 + 2 * spc + ((l >> 5) & 1);
+  return size ? 24 + (k - 1) * 3 + size : (k - 1) * 4 + spc + 1;
+}
+
+const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score'];
+const Q_PROBE = '\nfn dbg_q() {\n    trace("Q");\n' + [
+  'g_mode', 'g_phase', 'g_paused ? 1 : 0', 'g_moves', 'g_tip', 'g_sel_house', 'g_card_ask ? 1 : 0', 'g_house', 'g_breath_moves', 'g_breath_kind', 'g_used',
+  'g_buttons', 'g_life_matches', 'mantel_warmth[0]', 'g_btn_house', 'g_warm_gain', 'g_befriended ? 1 : 0', 'g_hosts', 'board_waits() ? 1 : 0', 'g_score',
+].map((x) => '    tracen(' + x + ');\n').join('') + '}\n';
+const withQ = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_q();\n}') + Q_PROBE;
+
+// a run of the cart with a record of every tick: the screen state `q` after it, the settles `blocks`, the ends, the tips and the words it changed
+function sbSession(E, src, seed, saves) {
+  E.M._ec_set_limits(1000000, 10000000, 256);
+  E.M._ec_set_seed(seed);
+  E.setSaves(saves || new Array(64).fill(0));
+  const r = E.load(src, 1);
+  ok(r.rc === 0 && !r.diag, 'suspended board: compiles ' + r.diag.slice(0, 160));
+  const s = { q: null, blocks: [], stirs: 0, ends: [], tips: [], notes: [], writes: [], tick: 0, taken: 0, prev: E.saves() };
+  const take = () => {
+    const ls = E.log().split('\n').filter(Boolean); E.logClear();
+    for (let i = 0; i < ls.length;) {
+      const tag = ls[i];
+      if (tag === 'Q') { s.q = {}; Q_FIELDS.forEach((k, j) => { s.q[k] = +ls[i + 1 + j]; }); i += 1 + Q_FIELDS.length; }
+      else if (tag === 'S') { s.blocks.push(ls.slice(i, i + SETTLE_LINES)); i += SETTLE_LINES; }
+      else if (tag === 'R') { s.stirs++; i += SETTLE_LINES; }
+      else if (tag === 'E') { s.ends.push(ls.slice(i, i + END_LINES)); i += END_LINES; }
+      else if (tag === 'T') { s.tips.push(+ls[i + 1]); i += 2; }
+      else if (tag === 'L') { s.loaded = ls.slice(i + 1, i + 5).map(Number); i += 5; }
+      else { s.notes.push(ls[i]); i += 1; }
+    }
+  };
+  s.pump = (mask) => {
+    const rc = E.tick(mask); s.tick++;
+    if (rc !== 0 && !s.trapped) { s.trapped = true; ok(false, 'suspended board: tick ' + s.tick + ' rc ' + rc + ' ' + E.diag().slice(0, 200)); }
+    take();
+    const w = E.saves();
+    const changed = [];
+    for (let i = 0; i < w.length; i++) if (w[i] !== s.prev[i]) changed.push(i);
+    if (changed.length) s.writes.push({ tick: s.tick, slots: changed, q: s.q });
+    s.prev = w;
+  };
+  s.wait = (n) => { for (let i = 0; i < n; i++) s.pump(0); };
+  s.press = (mask, after) => { s.pump(mask); s.wait(after === undefined ? 1 : after); };
+  // a cold start: the title, START to the lane, A to the goal card, A to the board (or to the waiting board's resume)
+  s.toBoard = () => { s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.A); s.wait(CARD_A_GUARD + 4); s.pump(BTN.A); };
+  s.reset = () => { E.M._ec_reset(); take(); s.pump(0); s.prev = E.saves(); };
+  // the next settle after those already taken, or null
+  s.settle = (limit) => {
+    for (let t = 0; t < (limit || 3000); t++) {
+      if (s.blocks.length > s.taken) return s.blocks[s.taken++];
+      s.pump(0);
+    }
+    return null;
+  };
+  s.move = (blk, a, c) => { for (const m of moveQueue(+blk[5 + 2 * N], a, c)) s.pump(m); };
+  return s;
+}
+
+// the goal-reading player of play(), as steps: decide(blk) gives the move for a settle and uses the player's random numbers the way play() does
+function sbBot(house, seed) {
+  let rs = seed >>> 0 || 1;
+  const rand = (n) => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return (rs >>> 8) % n; };
+  return {
+    decide(blk) {
+      HOUSE_KINDS = kindsOf(house);
+      const { b, l } = decodeBoard(blk, 5);
+      const m = chooseGoal(b, l, { house, moves: +blk[2], left: [+blk[3], +blk[4]] }, false, rand);
+      if (!m) return null;
+      return rand(2) ? [m.c, m.a] : [m.a, m.c];
+    },
+  };
+}
+
+async function suspendedBoard(E) {
+  let kept = null;
+  const cart = (extra) => withQ(patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, extra || {})));
+  const sameBlock = (p, q) => p.length === q.length && p.every((v, i) => i === 5 + 2 * N || v === q[i]);
+  // the words of a kept board agree with the settle line of the same tick, cell by cell
+  const agrees = (w, blk) => {
+    const d = decodeSaved(w);
+    const { b, l } = decodeBoard(blk, 5);
+    const bad = [];
+    if (d.magic !== SB_MAGIC) bad.push('magic');
+    if (d.score !== +blk[1]) bad.push('score ' + d.score + ' vs ' + blk[1]);
+    if (d.moves !== +blk[2]) bad.push('moves ' + d.moves + ' vs ' + blk[2]);
+    for (let c = 0; c < 64; c++) {
+      if (d.cells[c] !== plannedCode(b[c], l[c])) bad.push('cell ' + c + ' code ' + d.cells[c] + ' vs ' + plannedCode(b[c], l[c]));
+      if (d.layers[c].soot !== (l[c] & 3) || d.layers[c].frost !== ((l[c] >> 2) & 3)) bad.push('cell ' + c + ' layers');
+    }
+    return bad;
+  };
+
+  // after a move the settle keeps the board; before the first move nothing is kept; nothing is written between a swap and its settle
+  {
+    const s = sbSession(E, cart({ START_HOUSE: 2 }), 61, null);
+    s.toBoard();
+    let blk = s.settle();
+    ok(!!blk && E.saves()[26] === 0, 'suspended board: no board is kept before the first move: slot 26 is ' + E.saves()[26]);
+    ok(s.q.waits === 0, 'suspended board: nothing waits while the board is in play');
+    const bot = sbBot(2, 5);
+    HOUSE_KINDS = kindsOf(2);
+    const bad = [];
+    let settled = 0;
+    for (let i = 0; i < 4; i++) {
+      s.move(blk, ...bot.decide(blk));
+      blk = s.settle();
+      if (!blk) break;
+      settled++;
+      const w = E.saves();
+      bad.push(...agrees(w, blk).map((x) => 'settle ' + (i + 1) + ': ' + x));
+      if (w[53] !== boardSum(w)) bad.push('settle ' + (i + 1) + ': slot 53 is not the checksum of 26..52');
+      if (w[63] !== mainSum(w)) bad.push('settle ' + (i + 1) + ': slot 63 is not the checksum of 0..25');
+      if (w.slice(54, 63).some((v) => v !== 0)) bad.push('slots 54..62 are written');
+    }
+    ok(settled === 4 && bad.length === 0, 'suspended board: after each of four moves the words decode to the settle line (' + settled + ' settled): ' + bad.slice(0, 6).join(' | '));
+    ok(s.writes.filter((x) => x.q.mode === 3 && x.q.phase !== 0 && x.q.phase !== 6).length === 0, 'suspended board: no slot changes between a move\'s swap and its settle: ' + JSON.stringify(s.writes.filter((x) => x.q.mode === 3 && x.q.phase !== 0 && x.q.phase !== 6).slice(0, 2)));
+    const first = s.writes.find((x) => x.slots.includes(26));
+    ok(first && [26, 27, 28, 29, 30, 53].every((i) => first.slots.includes(i)), 'suspended board: the first write of a house writes the suspend words: ' + (first ? first.slots.join() : 'none'));
+    const later = s.writes.filter((x) => x.slots.includes(27)).slice(1);
+    ok(later.length > 0 && later.every((x) => !x.slots.includes(26)), 'suspended board: later writes leave the magic word alone: ' + later.slice(0, 2).map((x) => x.slots.join()).join(' | '));
+    kept = E.saves();
+  }
+
+  // a reset at the first idle shows no waiting board
+  {
+    const s = sbSession(E, cart({ START_HOUSE: 2 }), 63, null);
+    s.toBoard();
+    ok(!!s.settle(), 'suspended board: the first settle');
+    s.reset();
+    s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.A); s.wait(2);
+    ok(s.q.mode === 2 && s.q.waits === 0 && E.saves()[26] === 0, 'suspended board: a reset before the first move leaves nothing waiting: ' + JSON.stringify(s.q));
+  }
+
+  // a damaged block drops only the board; the main block and everything above slot 53 do not matter to it
+  {
+    const boot = (words) => { const s = sbSession(E, cart({ START_HOUSE: 2 }), 62, words); s.wait(40); return s; };
+    const whole = boot(kept.slice());
+    ok(whole.q.waits === 1 && !whole.notes.some((x) => /not readable/.test(x)) && JSON.stringify(E.saves()) === JSON.stringify(kept), 'suspended board: an intact block waits on the title and loading writes nothing: ' + JSON.stringify(whole.notes));
+    const flipped = kept.slice(); flipped[40] ^= 4;
+    const dropped = boot(flipped);
+    ok(dropped.notes.some((x) => /suspended board not readable/.test(x)) && dropped.q.waits === 0, 'suspended board: one flipped bit in slot 40 drops the board with a trace line: ' + JSON.stringify(dropped.notes));
+    ok(JSON.stringify(dropped.loaded) === JSON.stringify(whole.loaded) && dropped.loaded[0] >= 2, 'suspended board: the main save loads whole after the board is dropped: ' + JSON.stringify(dropped.loaded) + ' vs ' + JSON.stringify(whole.loaded));
+    ok(JSON.stringify(E.saves()) === JSON.stringify(flipped), 'suspended board: nothing is written at load, even when the block is dropped');
+    const strewn = kept.slice(); strewn[60] = 12345;
+    const apart = boot(strewn);
+    ok(apart.q.waits === 1 && !apart.notes.some((x) => /not readable/.test(x)) && JSON.stringify(E.saves()) === JSON.stringify(strewn), 'suspended board: a word in 54..62 changes nothing');
+    const wrongMagic = kept.slice(); wrongMagic[26] ^= 1;
+    ok(boot(wrongMagic).q.waits === 0, 'suspended board: a changed magic word drops the board');
+    const mainFlipped = kept.slice(); mainFlipped[5] ^= 8;
+    const fresh = boot(mainFlipped);
+    ok(fresh.notes.some((x) => /save: not readable, starting new/.test(x)) && fresh.q.waits === 0, 'suspended board: a flipped bit in slot 5 starts a new game: ' + JSON.stringify(fresh.notes));
+    fresh.pump(BTN.START); fresh.wait(2);
+    const after = E.saves();
+    ok(after[26] === 0 && after[0] === 1464598529 && after[63] === mainSum(after), 'suspended board: a new game writes slot 26 = 0: ' + after[26]);
+  }
+  note('suspended board: kept after a move, words decode to the settle line, nothing written mid-cascade, damage drops only the board');
 }
 
 // ---- 13c. every return to the lane goes through enter_lane (plan 3.4) ----

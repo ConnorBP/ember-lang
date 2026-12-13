@@ -275,6 +275,9 @@ global tricks_f: i64[6] = [0, 0, 0, 0, 0, 0];
 global grown_f: i64[6] = [0, 0, 0, 0, 0, 0];
 global hp: i64[6] = [10, 0, 0, 0, 0, 0];
 global g_friends: i64 = 1;
+global g_used: i64 = 0;
+global g_breath_moves: i64 = 0;
+global g_breath_kind: i64 = 0;
 
 // ---- phase machine and cursor ----
 global g_phase: i64 = 0;
@@ -344,6 +347,7 @@ global g_paused: bool = false;
 global g_pause_i: i64 = 0;
 global g_pause_due: bool = false;
 global g_confirm: bool = false;
+global g_card_ask: bool = false;
 global g_sel_house: i64 = 0;
 global g_wick_x: i64 = 8;
 global g_btn_house: i64 = 0;
@@ -1535,6 +1539,9 @@ fn start_house(h: i64) {
     g_stirs = 0;
     g_best_chain = 0;
     g_end = 0;
+    g_used = 0;
+    g_breath_moves = 0;
+    g_breath_kind = 0;
     g_call = 0;
     g_chatter_t = 0;
     g_shake = 0;
@@ -1630,6 +1637,7 @@ fn on_settled() {
     if (check_end()) {
         set_phase(P_END);
         g_pause_due = false;
+        if (g_tip < 0) { save_all(); save_board(); }
         if (g_end == 1) {
             play_seq(J_GLINT);
             for (let mut i: i64 = 0; i < 8; i += 1) { spark_burst(rnd(NC), i % 2 == 0 ? AMBER : GLOW); }
@@ -1656,7 +1664,10 @@ fn on_settled() {
     }
     set_phase(P_IDLE);
     trace_board("S");
-    if (g_tip < 0) { save_all(); }
+    if (g_tip < 0) {
+        save_all();
+        if (g_moves < g_moves_total) { save_board(); }
+    }
 }
 
 fn feed_near(c: i64, reach: i64) {
@@ -2643,6 +2654,7 @@ fn begin_results() {
     }
     g_buttons = min_i64(g_buttons + g_r_btn, 999999);
     trace_end();
+    drop_board();
     save_all();
 }
 
@@ -2770,6 +2782,7 @@ fn new_game() {
     g_has_save = true;
     g_sel_house = START_HOUSE;
     for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = -1; }
+    drop_board();
     save_all();
 }
 
@@ -2819,6 +2832,7 @@ fn update_card() {
     let t: i64 = tip_of_house(g_sel_house);
     if (btnp(SELECT) && TIPS == 1 && t >= 0 && tip_seen(t) && g_screen_t > CARD_A_GUARD) { g_force_tip = t; }
     if ((btnp(BTN_A) || g_force_tip >= 0) && g_screen_t > CARD_A_GUARD) {
+        if (board_waits()) { credit_board(); }
         start_house(g_sel_house);
         g_mode = M_BOARD;
         music_scene();
@@ -2835,12 +2849,14 @@ fn update_pause() {
     else if (g_pause_i == 2) { g_book = true; g_book_page = 0; }
     else if (g_pause_i == 3) { g_music = 1 - g_music; music_volume(g_music == 1 ? 15 : 0); save_all(); }
     else if (g_pause_i == 4) {
-        g_life_matches = min_i64(g_life_matches + g_warm_gain, LIFE_MATCHES_CAP);
-        warm_front(g_warm_gain);
-        g_buttons = min_i64(g_buttons + g_btn_house, 999999);
+        if (sv[26] != SB_MAGIC) {
+            g_life_matches = min_i64(g_life_matches + g_warm_gain, LIFE_MATCHES_CAP);
+            warm_front(g_warm_gain);
+            g_buttons = min_i64(g_buttons + g_btn_house, 999999);
+        }
         set_paused(false);
-        enter_lane();
         save_all();
+        enter_lane();
     }
 }
 
@@ -2930,6 +2946,64 @@ fn save_all() {
     if (sum != sv[SLOT_SUM]) { save(SLOT_SUM, sum); sv[SLOT_SUM] = sum; }
 }
 
+// ------------------------------------------------------------ the suspended board (slots 26 to 53)
+const SB_MAGIC: i64 = 1397882881;
+const SB_SUM: i64 = 53;
+const CODE_OF: i64[128] = [0, 1, 5, 9, 13, 17, 21, 43, 0, 2, 6, 10, 14, 18, 22, 45, 0, 3, 7, 11, 15, 19, 23, 47, 0, 4, 8, 12, 16, 20, 24, 0, 0, 25, 28, 31, 34, 37, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 29, 32, 35, 38, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 27, 30, 33, 36, 39, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const PIECE_OF: i64[64] = [0, 1, 9, 17, 25, 2, 10, 18, 26, 3, 11, 19, 27, 4, 12, 20, 28, 5, 13, 21, 29, 6, 14, 22, 30, 33, 65, 97, 34, 66, 98, 35, 67, 99, 36, 68, 100, 37, 69, 101, 38, 70, 102, 7, 7, 15, 15, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+fn host_tricks(i: i64) -> i64 { return i < host_count() ? min_i64(tricks_f[host_at(i) - 1], 31) : 0; }
+
+fn host_gain(i: i64) -> i64 { return i < host_count() ? min_i64(hp[host_at(i) - 1] - hp_before[host_at(i) - 1], 127) : 0; }
+
+fn sb_word(i: i64) -> i64 {
+    if (i == 26) { return SB_MAGIC; }
+    if (i == 27) { return g_house + g_moves * 64 + min_i64(g_score / 10, 65535) * 4096 + min_i64(g_breath_moves, 3) * 268435456 + (g_end != 0 ? 1073741824 : 0); }
+    if (i == 28) { return g_hosts + min_i64(g_woken, 15) * 64 + min_i64(g_thawed, 63) * 1024 + min_i64(g_gathered, 31) * 65536 + min_i64(g_warm_gain, 127) * 2097152 + g_used * 268435456; }
+    if (i == 29) { return g_rng; }
+    if (i == 30) { return host_tricks(0) + host_tricks(1) * 32 + host_tricks(2) * 1024 + min_i64(g_btn_house, 127) * 32768 + min_i64(g_best_chain, 31) * 4194304 + g_breath_kind * 134217728; }
+    let mut w: i64 = 0;
+    for (let mut k: i64 = 0; k < 3 && (i - 31) * 3 + k < NC; k += 1) {
+        let c: i64 = (i - 31) * 3 + k;
+        let ly: i64 = soot_layers[c] as i64;
+        w += (CODE_OF[bd[c] as i64] + ((ly >> 5) & 1) + (ly & 3) * 64 + ((ly >> 2) & 3) * 256) << (10 * k);
+    }
+    if (i == 52) { for (let mut h: i64 = 0; h < 3; h += 1) { w += host_gain(h) << (10 + 7 * h); } }
+    return w;
+}
+
+fn save_board() {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 26; i < SB_SUM; i += 1) {
+        let w: i64 = sb_word(i);
+        sum = (sum * 31 + w) & 2147483647;
+        if (w != sv[i]) { save(i, w); sv[i] = w; }
+    }
+    if (sum != sv[SB_SUM]) { save(SB_SUM, sum); sv[SB_SUM] = sum; }
+}
+
+fn drop_board() {
+    if (sv[26] != 0) { save(26, 0); sv[26] = 0; }
+}
+
+fn board_waits() -> bool { return sv[26] == SB_MAGIC && g_mode != M_BOARD; }
+
+fn board_saved() -> bool {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 26; i < SB_SUM; i += 1) { sum = (sum * 31 + sv[i]) & 2147483647; }
+    return sv[26] == SB_MAGIC && sum == sv[SB_SUM] && (sv[27] & 63) < HOUSES && house_open(sv[27] & 63);
+}
+
+// what wave 2's LEAVE HOUSE credits at once, credited when the waiting board is closed
+fn credit_board() {
+    let warm: i64 = (sv[28] >> 21) & 127;
+    g_life_matches = min_i64(g_life_matches + warm, LIFE_MATCHES_CAP);
+    warm_front(warm);
+    g_buttons = min_i64(g_buttons + ((sv[30] >> 15) & 127), 999999);
+    drop_board();
+    save_all();
+}
+
 fn load_all() -> bool {
     let mut sum: i64 = 0;
     for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = load(i); }
@@ -2968,6 +3042,10 @@ fn load_all() -> bool {
     g_best_chain_ever = sv[25] & 31;
     g_serial = (sv[25] >> 5) & 1048575;
     g_salt = (sv[25] >> 25) & 63;
+    if (sv[26] != 0 && !board_saved()) {
+        if (BOT_TRACE == 1) { trace("save: suspended board not readable"); }
+        sv[26] = 0;
+    }
     return true;
 }
 
