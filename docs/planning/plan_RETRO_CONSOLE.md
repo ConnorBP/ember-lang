@@ -2127,6 +2127,56 @@ WARMLINGS (4,385) are now directories of parts; HELLO is too small.
   (`split`: the list, every file opens, an edit hot-swaps and stores one part, an error maps to its part and line, Revert file and Revert cart, main edited alone, an
   older one-file draft), `crossfile_check` (`shipped`: Go to, F12 and Copy whole cart over the parts), `share_check` (`stock`) and `embed_check`.
 
+#### 4.B.19 Progressive Web App (2026-12-13)
+
+User request: "add Progressive Web App compatibility": Ember Pocket installs as an app and runs offline on the deployed site, without breaking anything else.
+
+- **Staged site only.** `web/console/` is unchanged: no manifest, no head tags, no worker, no registration anywhere in its scripts (a dev server, every page check and the
+  artifact mirror therefore never meet a worker, and cannot be served stale files). `tools/stage_console_site.sh` (so `build_pages_site.sh`, `pages.yml` and the CI dry run)
+  runs `tools/pwa/stage_pwa.py` twice: `before` copies `manifest.webmanifest`, `icons/` and `sw_template.js` (as `sw.js`) into the staged site and adds to `index.html`
+  the manifest link, a theme colour per colour scheme (the light and dark `--bezel`), `mobile-web-app-capable`, the Apple home-screen tags (status bar `black`, so the
+  page's safe-area padding is not drawn under a translucent bar), a 192 `rel=icon`, the `apple-touch-icon`, and, before `</body>`, one inline script (the text of
+  `tools/pwa/pwa_register.js`, which `pwa_site_test` lints); the content hash is then taken over all of it, so the version covers the icons, the manifest and the
+  injection. `after` fills the two constants of `sw.js`. The tool resolves `tools/pwa/` from its own location, so `tools/test_stage_console_site.sh`'s fake roots work.
+- **Registration.** `navigator.serviceWorker.register('sw.js')` (relative, so a subpath host works), feature-detected and in a try/catch, after `load`; only on `https:` or
+  `http:` on localhost, 127.0.0.1 or [::1]; never when `window.top !== window.self` and never when `EP.Embed.parse(location.search)` says embed (one definition of "embed").
+  Neither `skipWaiting` nor `clients.claim` is ever called: the page that installs the worker is not taken over, and a new version takes over when the app is next opened.
+- **Manifest.** `id`, `start_url` and `scope` are `./`, name Ember Pocket, short name Ember, `display` standalone, `orientation` any, `background_color` `#121316` (the dark
+  `--page`), `theme_color` `#161a22` (the dark `--bezel`: a manifest holds one colour; the tags above follow the colour scheme), icons 192 and 512 (purpose any, a rounded
+  tile) and a full-bleed maskable 512, plus the 180 `apple-touch-icon` (opaque, iOS rounds it). The icons are drawn by `node tools/pwa/make_icons.cjs` (node and zlib
+  only) from the flame of the page's own wordmark, on the handheld's dark bezel, with the page's palette; `--check` compares the committed PNGs with what it draws.
+- **Service worker** (`tools/pwa/sw_template.js`). `VERSION` is the staged content hash, the same value as `<meta name="ember-build">`; the cache is `ember-pocket-<VERSION>`.
+  The precache is every staged file except `sw.js` and the wasm2js fallback: 38 files, 3,212,191 bytes today (`ember_console.js` is 1,824,943 of them); the 3,204,909 byte
+  `ember_console_js.js` is cached the first time it is used (only when its `?v=` is the worker's own version), so a browser that never needs it never downloads it twice.
+  Keys are exactly what the page asks for: `.js` and `.css` as `<name>?v=<stamp>` (no `ignoreSearch` anywhere, and matching only in this worker's own cache), the page as
+  the scope URL (not `index.html`: Cloudflare Pages redirects `/index.html` to `/`, and a redirected response cannot answer a navigation), icons and the manifest plain.
+  - *install* fetches each entry with `cache: 'reload'`, refuses a redirect or an error status, and refuses a server page whose stamp is not `VERSION` (a deploy still
+    propagating); on any failure it deletes the half-filled cache and the old worker stays.
+  - *activate* deletes every `ember-pocket-*` cache but its own.
+  - *fetch*: non-GET, other origins, the worker's own file and paths outside the scope are left to the browser. A navigation to the scope root or its `index.html` goes to the
+    network first, any query intact (`?cart=`, `?embed=`, `?link=`, a `#share=` fragment never reaches a worker), and falls back, on a network failure or a 5xx, to the
+    cached page keyed by pathname alone, so a cart link works offline; the network answer is never written into the cache (an old worker would store a new page whose
+    stamped scripts it does not hold). Everything else is cache first and goes to the network on a miss.
+  - *An old page after a new worker took over.* A page keeps its worker while it is open (no `skipWaiting`), so the normal case never arises. If it does (a developer
+    skips waiting, or a page that was open when the first worker installed), the old page's stamped lazy loads (`ide_docs_ui.js?v=<old>`) miss in the new cache and go to the
+    network, which has the file under that name: they are answered, not 404, and not cached. The worker never makes up a response.
+  - Known limit: a navigation waits for the network (no timeout), so on a very slow connection the cached page is not used until the request fails.
+- **`_headers`** (`build_pages_site.sh`): every existing rule is kept. `sw.js` is always revalidated by the existing `/*.js` rule; Pages joins the values of every matching
+  rule with a comma, so it gets no rule of its own. `/manifest.webmanifest` detaches the default `Content-Type`, sets `application/manifest+json` and the same revalidation.
+- **Docs.** An "Install it as an app" paragraph on the Ember Pocket guide page (and so in the Docs panel: `ide_docs_data.js` regenerated), a Progressive Web App section in
+  `web/console/README.md`. Saves are per address; Safari keeps a Home Screen app's storage apart from the browser's, so the paragraph points at Export and Import.
+- **Tests.** `console/tests/pwa_site_test.cjs` (run by `tools/check_console_web.sh`): the unstaged page holds none of it; the staged manifest (members, colours that are in
+  `console.css`, icons listed), every icon a valid PNG of its stated size (tile corners transparent, maskable and apple opaque), the head tags, `sw.js` (syntax, version equals the
+  stamp, every entry a staged file, every other staged file covered, everything `index.html` loads and every lazy part named in `app.js` present, no fallback module, no
+  `skipWaiting`), the version following a changed file, the `_headers` rules, and the worker's routing in a fake scope (install refused for a wrong page or a missing file and
+  leaving no cache, activate pruning, navigation online, offline by pathname with every query, 5xx, outside paths left alone, cache first, the fallback module cached once, an
+  older stamp not cached, a miss with no network failing as a network error). `tools/page_check/pwa_check.mjs` runs the worker in headless Chrome (header: how, and what
+  offline means there): unstaged, embed and framed pages register nothing; install, no takeover, manifest and installability errors, the cache equals the list; a controlled load
+  takes no script from the server; offline (the server drops every connection and counts, and the page target is offline with its HTTP cache off, so no web font loads) the page, `?cart=` links, an embed, the Docs and Music parts and the cached wasm2js
+  module work and only navigations reach the server; a new deploy installs and waits, the open page keeps its files, closing the app activates it and deletes the old cache, an
+  old stamp falls back to the network. Not in `check_console_web.sh` or CI, like the other page checks.
+- **Not covered.** A real Cloudflare Pages deploy, Safari and iOS standalone mode (the tags follow Apple's documentation), and the browsers' own install prompts.
+
 ### 4.C Group C: game, starter cart, docs
 
 #### 4.C.1 Start (first action, before reading anything else)
