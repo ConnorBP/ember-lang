@@ -1118,7 +1118,7 @@ async function main() {
     // ---- the menu bodies fit without scrolling in landscape, with and without iPhone landscape insets ----
     for (const [w, h, ins] of [[844, 390, null], [844, 390, [0, 47, 21, 47]], [667, 375, null], [640, 360, null], [740, 360, null], [568, 320, null], [320, 568, null], [360, 560, null], [360, 640, null]]) {
       const T = (x) => w + 'x' + h + (ins ? ' with insets ' + ins.join('/') : '') + ': ' + x;
-      if (!(await boot(w, h, { mobile: true, cart: 'hello' }))) { check(false, T('the page loads')); continue; }
+      if (!(await boot(w, h, { mobile: true }))) { check(false, T('the page loads')); continue; }
       await sect(T('menu fit'), async () => {
         if (ins) {
           await ev(`(function () { const s = document.documentElement.style; ['t', 'r', 'b', 'l'].forEach(function (k, i) { s.setProperty('--ph-inset-' + k, ${JSON.stringify(ins)}[i] + 'px'); }); window.dispatchEvent(new Event('resize')); })()`);
