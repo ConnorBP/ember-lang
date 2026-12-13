@@ -1345,14 +1345,16 @@ original pinned body; the committed script is the reference for the stamp lines.
   (with the bar top-aligned, see below; this replaces "full width at every viewport height"). The header, footer
   and Code chip are gone. Only inner parts scroll: the code, the lists and the docs.
   - The editor is a full-height sheet that slides over the console (no animation under reduced motion). Its header
-    has a close button, a slot for the name of the open file (`.ph-slot`, it follows the tabs), a Find button and an overflow menu (Find, Go to, Sprite,
-    Files, Music, Undo, Redo, Docs and Pause or Run; with the floating button the whole menu). The status line sits at
+    has a close button, a slot for the name of the open file (`.ph-slot`, it follows the tabs), a Find button, a Files button (the Files sheet; an error or the stopped
+    build in a file other than the open one puts the tab row's small count or "!" mark on it) and an overflow menu (Find, Go to, Sprite,
+    Music, Undo, Redo, Docs and Pause or Run; with the floating button the whole menu). The title slot is what shrinks (ellipsis) when the bar is short of room; the
+    "Go to error" pill, which the bar shows only while the key strip does, gives its words up for a "!" below 420 px wide so that Find, Files and More never leave the bar. The status line sits at
     the bottom of the sheet: a tap on it, or on its "Go to error" button, puts the caret on the first error. The cart
     keeps running under the sheet.
   - Files (a cart of two or more files): one row of tabs under the sheet header, scrolling sideways, each tab at least
     40 px tall, the active tab kept in view, with the changed dot and the error badge of the desktop strip but no close x (every file stays a tab); a cart of
     one file spends no row on it. A tap on a tab shows that file and leaves the soft keyboard as it was. The file list
-    (open, New file, Rename, Duplicate, Delete) is the Files sheet, opened from the editor menu in both layouts; it
+    (open, New file, Rename, Duplicate, Delete) is the Files sheet, opened from the editor header's Files button in both layouts; it
     fits without page scroll and the name field being edited (New file or Rename) stays in view with the keyboard up.
     A Log link with a file ("util.ember:3") switches to that tab, puts the caret on the line and shows that Log row's
     message while that error is still current (else the line's current one), also for a second error on the same line; Go to error opens the file with the first error (the one
