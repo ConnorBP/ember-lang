@@ -2089,6 +2089,37 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
   8ee0d9d so the Docs rewrite merges; delete it after that lands.
 
+#### 4.B.18 The shipped carts as several files (2026-12-12)
+
+User request: split the carts into multi-file projects for better code organization and readability. HOMEFIRE (6,048 lines) and LAST EMBER (959) are
+now directories of parts; HELLO is too small and WARMLINGS is split in a later change.
+
+- **Source of truth.** `console/carts/<id>/main.ember` plus flat part files. `tools/bundle_carts.cjs [--check] [REPO]` writes the committed
+  `console/carts/<id>.ember` with `web/console/cart_bundle.js` (the bundler the page uses; no second implementation). `--check` exits 1 for a stale or
+  missing bundle and 2 for a directory that is not a well-formed cart (a bundler row, a part nothing imports, a name that is not a cart file name, a CR, no
+  final newline, an import line that would not split back). A cart with no directory is left alone. The build still embeds the committed bundles (the
+  explicit list in `CMakeLists.txt` and `console/embed_carts.cmake` are unchanged); `tools/console_inputs_hash.sh` hashes the bundles only
+  (`find console/carts -maxdepth 1`), `.gitattributes` keeps the parts LF, and `tools/check_console_web.sh` runs `--check` and
+  `console/tests/bundle_carts_test.cjs`. A change to a part needs the tool and then `tools/build_console_web.sh`.
+- **The split is mechanical.** `main.ember` is the header comment and one `import "part.ember";` line per part, each under a one-line comment saying what the
+  part holds; the parts are consecutive line chunks cut at section banners, in the old order. Proof, for both carts: the bundle with its marker lines and
+  `main.ember`'s own lines removed is the old file less its header, byte for byte; the same module compiles the old text and the new bundle to the same
+  `ec_stat(14)` and `(15)` (LAST EMBER 4565 ops, 3362 literal bytes; HOMEFIRE 38573 ops, 20105 literal bytes) and the same frame hashes, and the goldens of
+  `console/tests/golden.txt` hold on the native headless test and on both modules. The bundle differs from the old file only by comment lines (the markers,
+  the part comments and LAST EMBER's header, which now says which file holds `SPEED_CAP`, `tint_flame()` and the shard art), so the line numbers moved:
+  tests find lines by text now (`docs_ui_test`).
+- **The page.** The cart list is built from the embedded text: `CartBundle.split` turns a bundle into `origFiles` ({ path: text }, entry first, in import order;
+  it is used only when the files bundle back to the very same text) and a cart with no markers stays one file, so HELLO and WARMLINGS are unchanged and every load
+  still sends the cart's own bytes. `orig` stays the text of the entry. `cart_store.js` takes the original as a string or as the files: a file is not stored while it
+  equals the original, a cart with an original of several files and no manifest is that original, and the first draft of its entry writes the manifest (so a stored
+  entry is never mistaken for a one-file draft that an older page kept: that has no manifest and opens as one file, which only Revert cart can put back whole). A
+  project of one file, or with a part removed, keeps its manifest. Revert file works on every file that has an original, Revert cart puts back every file (and
+  opens `main.ember` alone), the Files dot marks any changed file, and an unedited shipped cart is the stock cart for Share (`?cart=`) whatever its file count.
+- **Tests.** `bundle_carts_test.cjs` (the tool: bundle, `--check`, a stale or missing bundle, malformed directories, the hash), `cart_store_test.cjs` (an original of
+  several files: nothing stored, one edit, the first draft, an older draft, deleted and renamed files, the stuck guard), and page checks in `files_check`
+  (`split`: the list, every file opens, an edit hot-swaps and stores one part, an error maps to its part and line, Revert file and Revert cart, main edited alone, an
+  older one-file draft), `crossfile_check` (`shipped`: Go to, F12 and Copy whole cart over the parts), `share_check` (`stock`) and `embed_check`.
+
 ### 4.C Group C: game, starter cart, docs
 
 #### 4.C.1 Start (first action, before reading anything else)

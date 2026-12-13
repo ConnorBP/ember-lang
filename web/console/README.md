@@ -40,6 +40,12 @@ sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists t
 The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
 `music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
 
+**The shipped carts.** HOMEFIRE and LAST EMBER are kept as directories, `console/carts/<id>/main.ember` and its parts (flat names, each imported by `main.ember`),
+and they open as a project of several files. `node tools/bundle_carts.cjs` joins each directory into the single `console/carts/<id>.ember` that the console module
+embeds, with the bundler of the page (`cart_bundle.js`); `--check` exits 1 when a bundle is stale (`tools/check_console_web.sh` runs it). The page splits the embedded text
+back into its files, so an unedited shipped cart is still the stock cart (a short `?cart=` link, one `prev:` copy only for a project that differs), and only the files you
+change are stored. HELLO and WARMLINGS are still one file. After editing a part: run the tool, then rebuild the modules with `tools/build_console_web.sh`.
+
 ## Share and My carts
 
 **Share** (it takes Copy's place in the toolbar; on a phone it is in More > Cart actions) opens a menu: Copy, a link to the cart, an embed code, two downloads, and a "This browser" row.
