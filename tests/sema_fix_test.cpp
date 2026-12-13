@@ -933,6 +933,9 @@ static void test_global_slice_views() {
         {"return a global view through a borrowing parameter",
          "fn id(s: i64[]) -> i64[] { return s; } fn f() -> i64[] { return id(TABLE[..]); }", true},
         {"alias of a global view returned", "fn f() -> i64[] { let v: i64[] = TABLE[..]; return v; }", true},
+        {"alias of a nested global view returned", "fn f() -> i64[] { let v: i64[] = GRID[..][2][..]; return v; }", true},
+        {"alias of a nested global view struct field returned",
+         "fn f(i: i64) -> i64[] { let v: i64[] = ROWS[..][i].data[..]; return v; }", true},
         {"alias of a global view stored in a slice global",
          "fn f() -> i64 { let v = TABLE[..]; CUR = v; return 0; }", true},
         {"slice ArrayLit return stays rejected", "fn f() -> i64[] { return [1, 2, 3]; }", false},
@@ -963,6 +966,15 @@ static void test_global_slice_views() {
          "fn f(ps: Pad[]) -> i64[] { return ps[0].data[..]; }", false},
         {"a stack view stored into a slice global stays rejected",
          "fn f() -> i64 { let a: i64[3]; CUR = a[..]; return 0; }", false},
+        {"stack view returned through an assignment expression",
+         "fn f() -> i64[] { let a: i64[3]; let mut s: i64[] = [0]; return (s = a[..]); }", false},
+        {"stack view stored into a global through an assignment expression",
+         "fn f() -> i64 { let a: i64[3]; let mut s: i64[] = [0]; CUR = (s = a[..]); return 0; }", false},
+        {"stack view passed to a retaining callee through an assignment expression",
+         "fn keep(s: i64[]) -> i64 { CUR = s; return 0; } "
+         "fn f() -> i64 { let a: i64[3]; let mut s: i64[] = [0]; return keep(s = a[..]); }", false},
+        {"stack view passed to an opaque callee through an assignment expression",
+         "fn f(cb: fn(i64[]) -> i64) -> i64 { let a: i64[3]; let mut s: i64[] = [0]; return cb(s = a[..]); }", false},
     };
     for (const auto& c : cases) {
         const SemaResult r = sema_src(decl + c.body + "\n");
@@ -973,6 +985,19 @@ static void test_global_slice_views() {
             check(!r.ok && has_error(r, "derived from a stack local"),
                   (std::string("slice views: ") + c.name + " is rejected as a stack view").c_str());
         }
+    }
+    // By-ref capturing lambda wrapped in an assignment expression must still be rejected on escape.
+    {
+        const SemaResult r = sema_src(
+            "global GL: fn(i64) -> i64 = fn(y: i64) -> i64 { return y; };\n"
+            "fn make() -> i64 {\n"
+            "    let mut x: i64 = 10;\n"
+            "    let mut l = fn(y: i64) -> i64 { return y; };\n"
+            "    GL = (l = fn[&x](y: i64) -> i64 { x = x + y; return x; });\n"
+            "    return 0;\n"
+            "}\n");
+        check(!r.ok && has_error(r, "by-ref capture escapes creating frame"),
+              "slice views: by-ref lambda stored via AssignExpr is rejected");
     }
 }
 
@@ -1042,8 +1067,8 @@ static void test_migration_hints() {
         {"c: nested slice in a global initializer",
          "struct H { s: u8[]; n: i64; }\nglobal G: H = H { s: [1, 2, 3], n: 7 };",
          "a slice nested inside a global's aggregate initializer",
-         "initialize the field with \"\" and assign a slice global in your @entry function, "
-         "or use a fixed-array field"},
+         "omit the slice field (or initialize u8[] with \"\") and assign a slice global or "
+         "global-array view in your @entry function, or use a fixed-array field"},
         {"d: handle passed to another module", "link \"lib.em\" as lib;\n" + rd +
          "fn main() -> i64 { return lib::apply(&inc, 1); }",
          "cannot cross a module boundary",
@@ -1068,6 +1093,10 @@ static void test_migration_hints() {
         {"e: a slice through a bare fn", "fn call(f: fn, a: i64[]) -> i64 { return f(a, 1); }",
          "cannot be passed through a bare `fn` handle",
          "declare the parameter as fn(i64[], i64) -> i64 instead of bare fn"},
+        {"e: a struct through a bare fn names the actual arg type",
+         "struct P { x: i64; }\nfn call(f: fn, p: P) -> i64 { return f(p); }",
+         "cannot be passed through a bare `fn` handle",
+         "declare the parameter as fn(P) -> i64 instead of bare fn"},
         {"e: struct return into a bare fn",
          "struct P { x: i64; }\nfn mk(x: i64) -> P { return P { x: x }; }\n"
          "fn call(f: fn) -> i64 { return 0; }\nfn main() -> i64 { return call(&mk); }",
@@ -1105,6 +1134,12 @@ static void test_migration_hints() {
         {"k: thread_spawn worker with two parameters",
          "fn worker(a: i64, b: i64) { }\nfn main() -> i64 { return thread_spawn(&worker, 1); }",
          "arg 1 of 'thread_spawn': expected fn(i64) -> i64",
+         "a thread worker must be fn(i64) -> i64; return 0 from a void worker and pass extra state "
+         "through a global"},
+        {"k: thread_spawn worker passed as method receiver",
+         "fn worker(a: i64, b: i64) -> i64 { return a + b; }\n"
+         "fn main() -> i64 { let f = &worker; return f.thread_spawn(1); }",
+         "receiver of 'thread_spawn': expected fn(i64) -> i64",
          "a thread worker must be fn(i64) -> i64; return 0 from a void worker and pass extra state "
          "through a global"},
     };

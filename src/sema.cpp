@@ -996,18 +996,28 @@ struct Checker {
                 form + " (the full signature) instead of bare fn",
                 c.loc.line, c.loc.col);
         }
-        auto check_one = [&](ExprPtr& a) {
-            const Type* t = check_expr(*a);
+        std::vector<const Type*> arg_types;
+        arg_types.reserve(nargs);
+        if (c.receiver) arg_types.push_back(check_expr(*c.receiver));
+        for (auto& a : c.args) arg_types.push_back(check_expr(*a));
+        std::string form = "fn(";
+        for (size_t k = 0; k < arg_types.size(); ++k) {
+            if (k) form += ", ";
+            form += arg_types[k] ? arg_types[k]->to_string() : std::string("?");
+        }
+        form += ") -> i64";
+        auto check_one = [&](ExprPtr& a, const Type* t) {
             if (!is_plain_scalar(t))
                 err(std::string("argument of type '") + (t ? t->to_string() : std::string("?")) +
                     "' cannot be passed through " + what + " (only plain integer/bool/float "
                     "arguments may cross a bare `fn` call; declare the handle as fn(Args)->Ret); "
-                    "declare the parameter as fn(i64[], i64) -> i64 instead of bare fn",
+                    "declare the parameter as " + form + " instead of bare fn",
                     a->loc.line, a->loc.col);
             reject_by_ref_lambda_escape(*a);
         };
-        if (c.receiver) check_one(c.receiver);
-        for (auto& a : c.args) check_one(a);
+        size_t idx = 0;
+        if (c.receiver) check_one(c.receiver, arg_types[idx++]);
+        for (auto& a : c.args) check_one(a, arg_types[idx++]);
     }
 
     // The single implicit-conversion gate for value-flow contexts.  Legal
@@ -1358,8 +1368,9 @@ struct Checker {
             if (auto* lit = dynamic_cast<const StringLit*>(&e); lit && lit->s.empty()) return;
             err("a slice nested inside a global's aggregate initializer cannot be initialized "
                 "at load (it has no backing storage in the globals block); leave it out of the "
-                "initializer and assign it at runtime; initialize the field with \"\" and assign a "
-                "slice global in your @entry function, or use a fixed-array field",
+                "initializer and assign it at runtime; omit the slice field (or initialize u8[] "
+                "with \"\") and assign a slice global or global-array view in your @entry "
+                "function, or use a fixed-array field",
                 e.loc.line ? e.loc.line : loc.line,
                 e.loc.line ? e.loc.col : loc.col);
             return;
@@ -1644,6 +1655,8 @@ struct Checker {
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
             return is_by_ref_capturing_lambda(*t->then_e) ||
                    is_by_ref_capturing_lambda(*t->else_e);
+        if (auto* a = dynamic_cast<const AssignExpr*>(&e))
+            return !a->compound && a->value && is_by_ref_capturing_lambda(*a->value);
         return false;
     }
     void reject_by_ref_lambda_escape(const Expr& e) {
@@ -1892,6 +1905,8 @@ struct Checker {
             }
             if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
                 if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
+                    const Type* at = type_of(*inner->base);
+                    if (!at || at->is_slice || at->array_len == 0) return false;
                     r = inner->base.get();   // element of a view = element of the viewed array
                     continue;
                 }
@@ -1958,6 +1973,8 @@ struct Checker {
         }
         if (auto* t = dynamic_cast<const TernaryExpr*>(&e))
             return is_local_array_view(*t->then_e) || is_local_array_view(*t->else_e);
+        if (auto* a = dynamic_cast<const AssignExpr*>(&e))
+            return !a->compound && a->value && is_local_array_view(*a->value);
         // C5 propagation (Stage 2): a direct named script call whose callee
         // BORROWS one of its slice params into the return value, called with a
         // stack-backed slice in that arg position, is ITSELF a stack-backed
@@ -2072,6 +2089,11 @@ struct Checker {
         }
         if (auto* ix = dynamic_cast<const IndexExpr*>(&e)) {
             br_tick();
+            if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
+                const Type* bt = prepass_path_type(*inner->base, env, depth + 1);
+                if (bt && !bt->is_slice && bt->array_len > 0 && bt->elem) return bt->elem.get();
+                return nullptr;
+            }
             const Type* bt = prepass_path_type(*ix->base, env, depth + 1);
             if (bt && (bt->is_slice || bt->array_len > 0) && bt->elem) return bt->elem.get();
             return nullptr;
@@ -3927,7 +3949,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     const Type* got = check_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         err("receiver of '" + c->name + "': expected " +
-                            want->to_string() + ", got " + got->to_string() + fn_mismatch_hint(want, got),
+                            want->to_string() + ", got " + got->to_string() +
+                            (c->name == "thread_spawn"
+                                 ? "; a thread worker must be fn(i64) -> i64; return 0 from a void "
+                                   "worker and pass extra state through a global"
+                                 : fn_mismatch_hint(want, got)),
                             c->receiver->loc.line, c->receiver->loc.col);
                     check_struct_arg_shape(*c->receiver, want);
                     reject_large_native_aggregate(want, c->receiver->loc);

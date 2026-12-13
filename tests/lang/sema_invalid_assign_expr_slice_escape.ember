@@ -1,0 +1,12 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// An assignment expression yields the assigned value, so returning `(s = a[..])`
+// must still be rejected as a stack-backed slice escape.
+fn escape() -> i64[] {
+    let a: i64[3] = [11, 22, 33];
+    let mut s: i64[] = [0];
+    return (s = a[..]);
+}
+fn main() -> i64 {
+    let r: i64[] = escape();
+    return r[0];
+}

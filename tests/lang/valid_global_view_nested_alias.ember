@@ -1,0 +1,23 @@
+// expect: 66
+// A let alias of a nested global view (`B[..][2][..]` or `ROWS[..][i].a[..]`)
+// must not be falsely tainted by the pre-pass: both return and alias-return
+// point into the globals block.
+struct Row { pad: i64; a: i64[3]; }
+global B: i64[2][3] = B;
+global ROWS: Row[2] = ROWS;
+fn row_alias() -> i64[] {
+    let v: i64[] = B[..][2][..];
+    return v;
+}
+fn field_alias(i: i64) -> i64[] {
+    let v: i64[] = ROWS[..][i].a[..];
+    return v;
+}
+fn main() -> i64 {
+    B[2][1] = 17;
+    ROWS[1].pad = 100;
+    ROWS[1].a[2] = 49;
+    let r: i64[] = row_alias();
+    let f: i64[] = field_alias(1);
+    return r[1] + f[2];   // 17 + 49
+}

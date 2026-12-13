@@ -240,6 +240,7 @@ run_one tests/lang/valid_global_view_two_levels.ember         "RESULT 66"
 run_one tests/lang/valid_global_view_mutate.ember             "RESULT 99"
 run_one tests/lang/valid_global_view_alias.ember              "RESULT 44"
 run_one tests/lang/valid_global_view_nested.ember             "RESULT 17"
+run_one tests/lang/valid_global_view_nested_alias.ember       "RESULT 66"
 
 echo
 echo "$PASS passed, $FAIL failed"

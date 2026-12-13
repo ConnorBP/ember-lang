@@ -1,0 +1,15 @@
+// expect-error: by-ref capture escapes creating frame
+// A by-ref capturing lambda assigned through a nested AssignExpr must still
+// be rejected when stored into a global.
+global GL: fn(i64) -> i64 = fn(y: i64) -> i64 { return y; };
+fn make() -> i64 {
+    let mut x: i64 = 10;
+    let mut l = fn(y: i64) -> i64 { return y; };
+    GL = (l = fn[&x](y: i64) -> i64 { x = x + y; return x; });
+    return 0;
+}
+fn main() -> i64 {
+    make();
+    let f = GL;
+    return f(5);
+}

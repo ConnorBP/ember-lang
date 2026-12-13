@@ -100,7 +100,7 @@ Diagnostic:
 
 - `a slice nested inside a global's aggregate initializer cannot be initialized at load`
 
-Why: A slice field inside a global struct or array has no backing storage in the globals block at load time, so an initializer cannot point it anywhere. Initialize the slice field with `""` and assign a slice global to it at run time (a host's `@entry` function is a natural place).
+Why: A slice field inside a global struct or array has no backing storage in the globals block at load time, so an initializer cannot point it anywhere. Omit the slice field (or initialize a `u8[]` field with `""`) and assign a slice global or global-array view to it at run time (a host's `@entry` function is a natural place).
 
 Before (rejected):
 
@@ -113,7 +113,7 @@ fn main() -> i64 { return G.n + (G.s[1] as i64); }
 ```
 $ ember_cli run main.ember
 ember: sema errors (1):
-  line 2: a slice nested inside a global's aggregate initializer cannot be initialized at load (it has no backing storage in the globals block); leave it out of the initializer and assign it at runtime; initialize the field with "" and assign a slice global in your @entry function, or use a fixed-array field
+  line 2: a slice nested inside a global's aggregate initializer cannot be initialized at load (it has no backing storage in the globals block); leave it out of the initializer and assign it at runtime; omit the slice field (or initialize u8[] with "") and assign a slice global or global-array view in your @entry function, or use a fixed-array field
 ```
 
 After (compiles, exits 9):
