@@ -611,7 +611,8 @@ async function main() {
     const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
     const newGame = (salt) => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 1 * 64 + 15 * 65536; w[7] = 10; w[23] = 2097152; w[25] = salt * 33554432; w[63] = sum(w); return w; };
     const decode = (w) => {
-      const gl = []; for (let h = 0; h < 40; h++) gl.push((w[2 + Math.floor(h / 15)] >> (2 * (h % 15))) & 3);
+      const gl = []; for (let h = 0; h < 45; h++) gl.push((w[2 + Math.floor(h / 15)] >> (2 * (h % 15))) & 3);
+      for (let h = 45; h < HOUSE_COUNT; h++) gl.push(gl[44] > 0 ? (w[24] >> (21 + 2 * (h - 45))) & 3 : 0);
       const man = []; for (let i = 0; i < 3; i++) { const m = (w[19] >> (10 * i)) & 1023; man.push({ wrap: m & 7, warm: m >> 3 }); }
       return { serial: (w[25] >> 5) & 1048575, cleared: w[1] & 63, friends: (w[1] >> 6) & 63, gl, buttons: w[5], hp: [0, 1, 2, 3, 4, 5].map((f) => w[7 + f] & 4095), man, checksum: w[63] === sum(w) };
     };
@@ -656,7 +657,29 @@ async function main() {
     ok(/save: not readable, starting new/.test(flip(5, 3)), 'saves: one flipped bit in slot 5 starts a new game');
     E.setSaves(w2);
     ok(!/save: not readable/.test(flip(40, 2)) , 'saves: a flipped bit in a slot above 25 changes nothing');
-    note('saves: pinned new game, Glints, Buttons, mantel, checksum, restore, corruption');
+    // street 5's Glints ride in slot 24 above the lifetime matches, and are read only once house 45 is lit
+    if (HOUSE_COUNT === 50) {
+      const lit = (n) => { const w = new Array(64).fill(0); w[0] = WL; w[1] = 64 + 15 * 65536; w[7] = 10; w[23] = 2097152; for (let h = 0; h < n; h++) w[2 + Math.floor(h / 15)] |= 1 << (2 * (h % 15)); return w; };
+      const loadedWith = (w, label) => {
+        w[63] = sum(w);
+        E.M._ec_set_limits(1000000, 10000000, 256);
+        E.M._ec_set_seed(5);
+        E.setSaves(w);
+        E.logClear();
+        const r2 = E.load(patched(SOURCE, { BOT_TRACE: 1 }), 1);
+        E.tick(0);
+        const log = E.log().split('\n'); E.logClear();
+        const at2 = log.indexOf('L');
+        ok(r2.rc === 0 && at2 >= 0, 'saves: ' + label + ' loads');
+        ok(JSON.stringify(E.saves()) === JSON.stringify(w), 'saves: ' + label + ' is written back unchanged by a load');
+        return at2 >= 0 ? +log[at2 + 1] : -1;
+      };
+      const tail = lit(45); tail[24] = 1234 + 219 * 2097152;
+      ok(loadedWith(tail, 'a save with houses 1..45 and the Glints 3, 2, 1, 3, 0 on houses 46..50') === 49, 'saves: houses 46..50 read their Glints from slot 24 once house 45 is lit');
+      const old = lit(44); old[24] = 3000000;
+      ok(loadedWith(old, 'a wave 2 save with 3,000,000 lifetime matches and house 45 unlit') === 44, 'saves: lifetime matches above 21 bits light no house when house 45 is unlit');
+    }
+    note('saves: pinned new game, Glints, Buttons, mantel, checksum, restore, corruption' + (HOUSE_COUNT === 50 ? ', street 5 in slot 24' : ''));
   }
 
   // ---- 6b. held directions: a swap's own press never moves the cursor again; a press made during the cascade counts once ----
@@ -1673,6 +1696,11 @@ async function probes(E) {
     { setup: [[C(6, 6), CLUMP]], call: 'warm_wings(27, false);' },
     { setup: [[C(6, 6), CLUMP]], call: 'warm_wings(27, true);' },
     { setup: [], call: 'warm_wings(24, true);' },
+    // 24..27: a Sleepover house seats its sleeper first; houses 41 and 50 and an ordinary house seat none
+    { setup: [], call: 'apply_layout(39);' },
+    { setup: [], call: 'apply_layout(40);' },
+    { setup: [], call: 'apply_layout(49);' },
+    { setup: [], call: 'apply_layout(8);' },
   ];
   const cell = (c) => `bd[${c[0]}] = ${c[1]};`;
   const lines = [];
@@ -1824,6 +1852,10 @@ async function probes(E) {
     ok(same(marked(d), cols(3, 3, 0, 7)) && bd(d, C(6, 6)) === CLUMP && extra(d, WOKEN) === 0, 'WARM WINGS: with no kindling or sleeper her column pops, and a clump is not one: ' + marked(d).join());
     ok(same(marked(dumps[22]), cols(2, 4, 0, 7)), 'WARM WINGS: at three hearts three columns pop: ' + marked(dumps[22]).length + ' cells');
     ok(same(marked(dumps[23]), cols(0, 1, 0, 7)), 'WARM WINGS: at the edge only the columns that exist pop: ' + marked(dumps[23]).length + ' cells');
+    // Sleepover houses: the ninth house of streets 1 to 4 holds one sleeper (sub 1), no house of street 5 does
+    const sleepers = (dump) => { const o = []; for (let c = 0; c < 64; c++) if ((bd(dump, c) & 7) === 7 && ((bd(dump, c) >> 3) & 3) === 1) o.push(c); return o; };
+    ok(sleepers(dumps[24]).join() === '35', 'Sleepover: house 40 seats its sleeper on cell 35: ' + sleepers(dumps[24]).join());
+    ok(sleepers(dumps[25]).length === 0 && sleepers(dumps[26]).length === 0 && sleepers(dumps[27]).length === 0, 'Sleepover: houses 41 and 50 and an ordinary house seat no sleeper: ' + [25, 26, 27].map((i) => sleepers(dumps[i]).join('+')).join('/'));
   }
   // goal cards: no house shows a caption that points at a board that is not there; a goal with no tip shows none
   {

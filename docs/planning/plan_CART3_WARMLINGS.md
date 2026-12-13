@@ -217,7 +217,7 @@ comments, the guide section, test names or commit text:
 Required for wave 3: a clump is never matched by colour, never freed, and never ends or threatens anything; Lulu has
 no moon; the clump has no wings, no face and no eyes.
 
-Required: our own fiction and names (WARMLINGS, Cinder Close and its four streets, the six friends of 3.4, treats,
+Required: our own fiction and names (WARMLINGS, Cinder Close and its five streets, the six friends of 3.4, treats,
 BELLOWS, POTBELLY, SKY LANTERN, AGLOW, Glints, Buttons, Parcels, Cuddle Time, Star of the Night, the Sleepover, the Wish
 List, Hearth Night, the Long Night Parade, the callouts COSY, SNUG, CRACKLING, ROARING and HEARTWARMING), the
 friends who live on the board, a side-on lane of houses instead of a path, and no lives.
@@ -336,7 +336,7 @@ Each pinned line occurs once, alone on its line, near the top of the cart:
 |---|---|---|
 | `const BOT_TRACE: i64 = 0;` | `1` | the trace protocol below |
 | `const DEAD_EVERY: i64 = 0;` | `5` | every 5th move the settled board is replaced by the dead pattern `kind = (x + 2y) % 5 + 1` (no standing run, no move), so the stir runs |
-| `const START_HOUSE: i64 = 0;` | `0..39` | a new game starts at that house with every earlier house cleared (1 Glint each) |
+| `const START_HOUSE: i64 = 0;` | `0..49` | a new game starts at that house with every earlier house cleared (1 Glint each) |
 | `const ANIM: i64 = 1;` | `1` | durations are multiplied by `ANIM` (kept at 1 by the tests; a remixer can slow the board) |
 | `const TIPS: i64 = 1;` (wave 2) | `0`, except 6.2 section 13 | 1 shows the tips and sightings of 3.8 on first plays; 0 never shows them (every other section patches 0: the bot's move queue starts with B, which ends a tip, and a scripted board would replace the seeded board the hashes pin) |
 
@@ -383,7 +383,7 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 |---|---|
 | 0 | `WL_MAGIC + WL_VERSION` (`WL_MAGIC` = 1464598528) |
 | 1 | houses cleared (6 bits) + befriended friends (6 bits) x64 + tutorial step (4) x4096 + music volume (4) x65536 + flags (8) x1048576 (bits 0..5: album page complete, one per friend; bit 6, wave 3: T15 seen, `T15_SEEN`) |
-| 2..4 | Glints: 15 houses per slot, 2 bits each (0 = not cleared) |
+| 2..4 | Glints: 15 houses per slot, 2 bits each (0 = not cleared); houses 1..45 (houses 46..50 are in slot 24, wave 3) |
 | 5 | Buttons (0..999,999) |
 | 6 | Hearth Night best score |
 | 7..12 | friends 1..6: heart points (12 bits) + Stars of the Night (8) x4096 + lifetime tricks (10) x1048576 |
@@ -393,7 +393,7 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 |
 | 22 | the Basket (wave 3): boosters, 3 kinds x 5 bits + lane decorations owned (8) x32768 + shown (8) x8388608 |
 | 23 | tips seen (wave 2, 3.8): tips T0..T14, one bit each (bits 0..14) + sightings GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO (bits 15..20) + the migration bit (bit 21, 2.6) |
-| 24 | lifetime matches |
+| 24 | lifetime matches, capped at 2,097,151 (21 bits; never shown), plus the Glints of houses 46..50 at bits 21..30 (wave 3); read as `& 2097151`, and the Glints only when house 45 is lit, because a wave 2 save with more matches would otherwise light them |
 | 25 | best chain (5 bits) + Parcel serial (20) x32 + Parcel salt (6) x33554432 |
 | 26 | `SB_MAGIC` (1397882881) while a board is suspended, else 0 |
 | 27 | house (6 bits) + moves left (6) x64 + score (19) x4096 |
@@ -414,7 +414,7 @@ units) and cleared when the house ends.
 **Wave 2 keeps version 1 (no version bump).** Every field wave 2 adds lives in bits that version 1 always wrote as 0
 and never read: slot 23 (tips) and, for wave 3, slot 22 (the Basket, re-planned from 4 boosters to the 3 that 3.6
 keeps, with the decorations moved in from slot 23). The Glints of houses 11 to 30 sit in slots 2 and 3, which
-version 1 already reads and writes for all 40 houses (`glints: i64[40]`). `load_all` masks every field on read (HOMEFIRE's rule), so a
+version 1 already reads and writes for 45 houses; wave 3 keeps houses 46 to 50 in slot 24 (`glints: i64[50]`). `load_all` masks every field on read (HOMEFIRE's rule), so a
 version-1 save loads into wave 2 with all its progress, and `WL_VERSION` stays 1. Rules:
 
 - A tip counts as seen when its bit is set. Bit 21 of slot 23 says the save has been through this rule: `load_all`
@@ -741,7 +741,7 @@ SKY LANTERN. A loss drops one tier (8+ to 5, 5-7 to 3, 3-4 to 0), never to zero 
 
 ### 3.7 Levels and goals
 
-**Cinder Close:** four streets of ten houses, side-on (4.3). House 10 of each street is its Sleepover.
+**Cinder Close:** five streets of ten houses, side-on (4.3). House 10 of each of streets 1 to 4 is its Sleepover; street 5 has none.
 
 | Street | Kinds | Hosts | Sleepover wakes | New in the street |
 |---|---|---|---|---|
@@ -749,6 +749,7 @@ SKY LANTERN. A loss drops one tier (8+ to 5, 5-7 to 3, 3-4 to 0), never to zero 
 | 2 Kindling Wood | 5 | Pip, Coalby | Curl | frost, holes, combos |
 | 3 Chimney Tops | 6 (TOASTIE) | + Curl | Puff | thick frost, GATHER |
 | 4 Ember Bridge | 6 | + Puff | Lulu | sinking soot |
+| 5 Hushaby Hill | 6 | Lulu in every house | none | nothing new; every blocker but frost in the finale |
 
 Then: **Hearth Night** (Granny Grate joins; endless; 20 moves, +5 moves per 2,000 points; best score in slot 6;
 a Parcel every 3,000 points) and the **Long Night Parade** (all six at 5 hearts; the friends parade the lane with
@@ -908,6 +909,7 @@ about one popped treat of its kind per move.
 | 3 | 85%+ every house (tutorial houses 95%+, the Sleepover 80%+) | rising from about 58% to about 70% | about 60% falling to about 35% | about 30% falling to about 10% |
 
 | 4 | 85%+ every house (tutorial house 95%+, house 40 80%+) | rising from about 60% to about 72% | about 55% falling to about 30% | above 8% |
+| 5 | 85%+ houses 41 to 49, 80%+ house 50 | rising to about 75% | at most 30% | above 8% |
 
 The win floor binds; the moves-used share is reported and nudged, since a share much above 65% costs wins (street
 1's note in section 11).
@@ -952,6 +954,27 @@ The tables are the cart's (`LV_CLUMPS` and the 50-entry `LV_` tables above); `LV
 (8 and 12) until the tuning run sets them. Befriend screen, for every friend: the trick name and a colon (GLOW) at
 (20, 86), `trick_text(f)` (MIST) at (20, 94), then `FEED THEM TO GLOW, THEN AGAIN.` at (20, 106); the title shows five
 friends at x = 12 + 28 (f - 1).
+
+**Street 5, Hushaby Hill (wave 3; houses 41 to 50).** Lulu hosts every house beside one or two others; there is no new
+friend and no Sleepover. `sleepover(h)` is `h % 10 == 9 && h < 40` and `street_friend(h)` is `2 + h / 10`, used at
+every site that once tested `h % 10 == 9` or computed the friend inline: the layout, the host check, the results'
+befriending, the lane's Zzz marks and the snooze tune. House 50 is the finale: the longest house, every blocker but
+frost, no sleeper. When every house is lit the lane stays on house 50.
+
+| House | Moves | Goal A | Goal B | Hosts | Clump cells | Other layout |
+|---|---|---|---|---|---|---|
+| 41 | 22 | GATHER GLASSBEAD 20 | SCORE 3,000 | Pip, Lulu | none | ARCH |
+| 42 | 22 | WAKE 4 | SWEEP 3 | Coalby, Lulu | 1, 3, 4, 6 | kindlings 25, 30, 41, 46 |
+| 43 | 23 | MELT 8 | GROW 2 | Curl, Lulu | none | thick frost |
+| 44 | 22 | SWEEP 5 | GATHER TWIG 18 | Puff, Lulu | 1, 2, 5, 6, 10, 13 | PARA |
+| 45 | 20 | SCORE 3,200 | | Pip, Coalby, Lulu | none | a breather |
+| 46 | 23 | WAKE 5 | MELT 6 | Curl, Lulu | none | ARCH, frost rows, kindlings 24, 31, 33, 38, 43 |
+| 47 | 22 | GATHER TOASTIE 22 | SWEEP 4 | Puff, Lulu | 2, 3, 4, 5, 12 | holes mask 51 |
+| 48 | 24 | GROW 3 | MELT 8 | Coalby, Curl, Lulu | none | thick frost, holes mask 822083603 |
+| 49 | 23 | SWEEP 6 | WAKE 3 | Pip, Puff, Lulu | 1, 2, 3, 4, 5, 6, 12 | PARA, kindlings 33, 38, 44 |
+| 50 | 25 | WAKE 4 | GATHER GLASSBEAD 24 | Pip, Puff, Lulu | 2, 5, 11 | ARCH and PARA, kindlings 25, 30, 41, 46; no sleeper |
+
+Glints of houses 41 to 45 go in slot 4 bits 20..29 and of houses 46 to 50 in slot 24 bits 21..30.
 
 
 ### 3.8 Tutorials (wave 2)
