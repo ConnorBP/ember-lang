@@ -2813,6 +2813,28 @@ async function helpers(E) {
     ok(z1.b[20] === 98 && z1.b.every((v, i) => i === 20 || v === z0.b[i]) && s.q.score === score0 && z1.tricks === z0.tricks && z1.hp.join() === z0.hp.join(), 'helpers: a Plump friend reaches Glowing with no trick and no points: ' + z1.b[20]);
   }
 
+  // the cart ships with tips on: with every tip seen, spending two helpers and playing a move raises no tip, no sighting and no trap
+  {
+    const w = sbFixture(2, { tips: 4194303 });
+    w[22] = slot22([1, 0, 1]); w[63] = mainSum(w);
+    const s = sbSession(E, helperCart('', '', { TIPS: 1 }), 4600, w);
+    s.toBoard();
+    const first = s.settle();
+    s.wait(30);
+    const { b } = decodeBoard(first, 5);
+    const friend = b.findIndex((v) => ((v >> 5) & 3) >= 1 && ((v >> 5) & 3) <= 2 && (v & 7) <= 5);
+    const treat = b.findIndex((v) => v >= 1 && v <= 5);
+    ok(friend >= 0 && s.q.tip === -1, 'helpers (tips on): a friend is on the board and no tip runs: ' + friend + ' tip ' + s.q.tip);
+    openHelperPanel(s); useHelperRow(s, 0);
+    walkCursor(s, friend); s.press(BTN.A, 3);
+    openHelperPanel(s); useHelperRow(s, 2);
+    walkCursor(s, treat); s.press(BTN.A, 3);
+    ok(s.q.h0 === 0 && s.q.h2 === 0 && s.q.used === 5 && s.q.breath === BREATH_MOVES, 'helpers (tips on): WARM MILK and HEARTH BREATH are spent: ' + JSON.stringify({ h0: s.q.h0, h2: s.q.h2, used: s.q.used, breath: s.q.breath }));
+    const bot = sbBot(2, 4601);
+    playMove(s, ...bot.decide(first));
+    ok(!!s.settle() && s.q.phase === 0 && s.q.mode === 3 && s.q.tip === -1 && s.tips.length === 0 && !s.trapped && s.q.breath === BREATH_MOVES - 1, 'helpers (tips on): the next move settles to idle with no tip and no trap: ' + JSON.stringify({ phase: s.q.phase, tip: s.q.tip, tips: s.tips, trapped: !!s.trapped, breath: s.q.breath }));
+  }
+
   // KETTLE: acts at once, every grey kindling and sleeper turns rosy and none wakes
   {
     const put = putCells(FRIENDS.slice(0, 1)) + putCells([[40, 7], [42, 15], [44, 7, 32], [46, 23], [48, 7, 0]]);
