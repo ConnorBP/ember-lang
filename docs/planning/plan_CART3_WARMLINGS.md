@@ -388,7 +388,7 @@ which both committed modules export; the test calls `_ec_log_clear` after every 
 `g_rng` (31 bits) drives every board decision (fills, refills, stirs, Curl's random picks). At a house start it is
 seeded from `rnd(2147483647)`; it is saved in the suspended board. Cosmetics (sparks, shake, chatter) use `rnd()`.
 Parcel contents use a separate roll seeded from the Parcel's serial and the game's salt (2.6; wave 3 adds the night
-counter), so a reload cannot change what is inside. A tip's scripted board (3.8) sets `g_rng` to the tip's pinned
+counter), so a reload cannot change what is inside; wave 3 adds roll 5 (does this Parcel hold a helper) and roll 6 (which one). A tip's scripted board (3.8) sets `g_rng` to the tip's pinned
 `TIP_SEED` instead, so the refills of a first play are the same for every player and the tip's later steps are
 proven reachable.
 
@@ -719,7 +719,7 @@ included; a move of a 3-link chain warms 3 steps);
 and each house won adds `WARM_PER_HOUSE`; at `WARM_AT` (paper 12, string 24, ribbon 40, star 60) it is warm and opens on the next results screen or from the
 mantel with three A taps, each shaking harder. Contents (the roll of 2.5):
 
-| Wrap | Buttons | Keepsake | Booster (wave 3) |
+| Wrap | Buttons | Keepsake | Helper (wave 3) |
 |---|---|---|---|
 | paper | 10-20 | 30% | 10% |
 | string | 20-40 | 60% | 20% |
@@ -744,8 +744,12 @@ Hearts 3: their trick's upgrade (3.4). Hearts 4: their tune plays on their own h
 **Buttons** (the one currency): chain links, hugs, Parcels, wishes, finished pages. Spent in Granny Grate's
 **Basket** (wave 3): WARM MILK (a friend you pick below Glowing grows a size, 40); KETTLE (every grey kindling and
 sleeper turns rosy, 40); HEARTH BREATH (for 3 moves no new ones of a kind you pick, 50). These are used from the pause
-menu's HELPERS, one of each per house. Also eight lane decorations (160 to 600, 2,820 in all). Bought moves do not
-exist; the kindle streak already gives +2 moves at tier 5.
+menu's HELPERS, one of each per house, never during a tip. WARM MILK and HEARTH BREATH arm a pick (`A PICKS, B STOPS`;
+START pauses with it still armed); WARM MILK grows the friend with no trick and no points, HEARTH BREATH holds the kind
+back from every refill for the next 3 moves (the count drops once per spent move), KETTLE acts at once and wakes
+nothing. Each is spent at the pick and the board is kept at once. A Parcel can hold one (paper 10%, string 20%, ribbon
+40%, star 100%). Also eight lane decorations (160 to 600, 2,820 in all). Bought moves do not exist; the kindle streak
+already gives +2 moves at tier 5.
 
 **Nights, not days** (wave 3; the console has no clock): a cold start begins a new night when `NIGHT_HOUSES` houses
 were cleared since the last one began. Each night draws a **Wish List** of 3 wishes from a table of 24, voiced by
@@ -1354,8 +1358,9 @@ is enough (no chord is required).
   again or B drops it. Holding A and pressing a direction does the same in one motion.
 - **Hint:** SELECT jumps the cursor to the hinted piece and lifts it, so one press of the shown direction plays the
   hint; after `HINT_IDLE` ticks without input the hinted pair wiggles.
-- **Pause:** START: RESUME, HINT, TIPS (wave 2: the tips book of 3.8), MUSIC (on, off), LEAVE HOUSE (the suspended
-  board, wave 3, keeps the house as it is). Wave 3 adds HELPERS (3.6) and the pause rule below. START on a busy
+- **Pause:** START: RESUME, HINT, TIPS (wave 2: the tips book of 3.8), HELPERS (wave 3: the panel of 3.6, three rows
+  with the count of each helper, a reason line under a row that cannot be used now, B or START back to the list), MUSIC
+  (on, off), LEAVE HOUSE (the suspended board, wave 3, keeps the house as it is). START on a busy
   board (a swap, a pop, a rise, a stir or a look) opens the pause at the next idle tick, after the settle's writes;
   on an idle board it opens at once; at the end of a house it does nothing. So every pause item, MUSIC's volume save
   included, runs on an idle board, and nothing is written between a move's swap and its settle (6.4).

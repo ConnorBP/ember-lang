@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --resume | --basket | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
+// warmlings_test.cjs <module.js> <REPO> [--hashes | --tips | --resume | --basket | --helpers | --campaign [seeds] | --tune [seeds] [--raw] [--first-play [--tip-seed 8=1802]] [--houses 3,6,8] [--policies greedy,goal,stall,random]]
 // Tests of console/carts/warmlings.ember (docs/planning/plan_CART3_WARMLINGS.md section 6). The cart is fed to the
 // module from its file with _ec_src_buffer and _ec_load, the way console_abi_test.cjs feeds a cart, so the test works
 // before the cart joins the embedded list. A bot plays through the real inputs and checks the cart against its own
@@ -556,6 +556,7 @@ async function main() {
     if (ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '))) { note('plan tables equal the cart\'s (' + seen + ' tables)'); }
   }
 
+  if (args.indexOf('--helpers') >= 0) { await helpers(E); console.log(failures ? 'warmlings_test --helpers: FAIL (' + failures + ')' : 'warmlings_test --helpers: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--basket') >= 0) { await basket(E); console.log(failures ? 'warmlings_test --basket: FAIL (' + failures + ')' : 'warmlings_test --basket: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--resume') >= 0) { await suspendedBoard(E); console.log(failures ? 'warmlings_test --resume: FAIL (' + failures + ')' : 'warmlings_test --resume: PASS'); process.exit(failures ? 1 : 0); }
   if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await suspendedBoard(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
@@ -1011,6 +1012,7 @@ async function main() {
   await saveDiscipline(E);
   await suspendedBoard(E);
   await basket(E);
+  await helpers(E);
   await routing(E);
   await probes(E);
 
@@ -1565,9 +1567,9 @@ async function saveDiscipline(E) {
     ok(valid.st.moves === movesBefore - 1, 'queued pause: the move was spent: ' + movesBefore + ' to ' + valid.st.moves);
     ok(valid.writes.filter(midCascade).length === 0, 'queued pause: nothing was written while the board was busy');
 
-    // the pause list: MUSIC (the fourth item) writes at idle, and RESUME goes back to the board
+    // the pause list: MUSIC (the fifth item) writes at idle, and RESUME goes back to the board
     const musicBefore = (E.saves()[1] >> 16) & 15;
-    for (let i = 0; i < 3; i++) { valid.pump(BTN.DOWN); valid.pump(0); }
+    for (let i = 0; i < 4; i++) { valid.pump(BTN.DOWN); valid.pump(0); }
     valid.pump(BTN.A); valid.pump(0);
     ok(musicBefore === 15 && ((E.saves()[1] >> 16) & 15) === 0, 'queued pause: MUSIC from a queued pause writes the volume: ' + musicBefore + ' to ' + ((E.saves()[1] >> 16) & 15));
     const musicWrite = valid.writes[valid.writes.length - 1];
@@ -1638,11 +1640,12 @@ function plannedCode(v, l) {
   return size ? 24 + (k - 1) * 3 + size : (k - 1) * 4 + spc + 1;
 }
 
-const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score', 'pick', 'sayLeft', 'h0', 'h1', 'h2', 'own', 'show'];
+const Q_FIELDS = ['mode', 'phase', 'paused', 'moves', 'tip', 'sel', 'ask', 'house', 'breath', 'breathKind', 'used', 'buttons', 'matches', 'front', 'flown', 'warmGain', 'befriended', 'hosts', 'waits', 'score', 'pick', 'sayLeft', 'h0', 'h1', 'h2', 'own', 'show', 'panel', 'armed', 'hpick', 'lift', 'cursor', 'pausei'];
 const Q_PROBE = '\nfn dbg_q() {\n    trace("Q");\n' + [
   'g_mode', 'g_phase', 'g_paused ? 1 : 0', 'g_moves', 'g_tip', 'g_sel_house', 'g_card_ask ? 1 : 0', 'g_house', 'g_breath_moves', 'g_breath_kind', 'g_used',
   'g_buttons', 'g_life_matches', 'mantel_warmth[0]', 'g_btn_house', 'g_warm_gain', 'g_befriended ? 1 : 0', 'g_hosts', 'board_waits() ? 1 : 0', 'g_score',
   'g_basket_i', 'g_basket_say_t', 'helpers[0]', 'helpers[1]', 'helpers[2]', 'g_decor_own', 'g_decor_show',
+  'g_helper_panel ? 1 : 0', 'g_armed_helper', 'g_helper_i', 'g_sel', 'g_cx + g_cy * N', 'g_pause_i',
 ].map((x) => '    tracen(' + x + ');\n').join('') + '}\n';
 const withQ = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_q();\n}') + Q_PROBE;
 
@@ -1659,6 +1662,7 @@ function sbSession(E, src, seed, saves) {
     for (let i = 0; i < ls.length;) {
       const tag = ls[i];
       if (tag === 'Q') { s.q = {}; Q_FIELDS.forEach((k, j) => { s.q[k] = +ls[i + 1 + j]; }); i += 1 + Q_FIELDS.length; }
+      else if (tag === 'Z') { s.z = ls.slice(i + 1, i + 1 + Z_LINES).map(Number); i += 1 + Z_LINES; }
       else if (tag === 'S') { s.blocks.push(ls.slice(i, i + SETTLE_LINES)); i += SETTLE_LINES; }
       else if (tag === 'R') { s.stirs++; i += SETTLE_LINES; }
       else if (tag === 'E') { s.ends.push(ls.slice(i, i + END_LINES)); i += END_LINES; }
@@ -1711,6 +1715,54 @@ function sbBot(house, seed) {
     },
   };
 }
+
+
+// ---- 15. helpers on the board (3.2): the pause menu's HELPERS, WARM MILK, KETTLE, HEARTH BREATH, and the Parcels that hold them ----
+// a snapshot of every cell, its layers, the hearts, the tricks and three counters (the PRNG draws, the refills and the no-match cues) on every tick
+const Z_LINES = 138;
+const Z_PROBE = '\nglobal dbg_brnd: i64 = 0;\nglobal dbg_new: i64 = 0;\nglobal dbg_cue: i64 = 0;\nglobal dbg_put_done: bool = false;\nfn dbg_z() {\n    trace("Z");\n    for (let mut c: i64 = 0; c < NC; c += 1) { tracen(bd[c] as i64); }\n    for (let mut c: i64 = 0; c < NC; c += 1) { tracen(soot_layers[c] as i64); }\n' +
+  ['hp[0]', 'hp[1]', 'hp[2]', 'hp[3]', 'hp[4]', 'hp[5]', 'g_tricks', 'dbg_brnd', 'dbg_new', 'dbg_cue'].map((x) => '    tracen(' + x + ');\n').join('') + '}\n';
+// the cart with the snapshots; `put` (statements) runs once on the first idle board 20 ticks in, `each` (statements) on every tick
+function helperCart(put, each, extra) {
+  let src = withQ(patched(SOURCE, Object.assign({ BOT_TRACE: 1 }, extra || {})));
+  const swap = (a, b) => { if (src.split(a).length !== 2) throw new Error('helpers: probe anchor ' + a.slice(0, 40)); src = src.replace(a, b); };
+  swap('fn brnd(n: i64) -> i64 {\n', 'fn brnd(n: i64) -> i64 {\n    dbg_brnd += 1;\n');
+  swap('fn new_kind() -> i64 {\n', 'fn new_kind() -> i64 {\n    dbg_new += 1;\n');
+  swap('fn no_match_cue() { ', 'fn no_match_cue() { dbg_cue += 1; ');
+  swap('    dbg_q();\n}', '    dbg_q();\n    dbg_z();\n    dbg_put();\n}');
+  return src + Z_PROBE + '\nfn dbg_put() {\n' + (each || '') + '    if (dbg_put_done || g_mode != M_BOARD || g_phase != P_IDLE || g_t < 20 || g_moves != g_moves_total) { return; }\n    dbg_put_done = true;\n' + (put || '') + '}\n';
+}
+const putCells = (list) => list.map(([c, v, l]) => '    bd[' + c + '] = ' + v + ' as u8;\n    soot_layers[' + c + '] = ' + (l || 0) + ' as u8;\n').join('');
+const zOf = (s) => ({ b: s.z.slice(0, 64), l: s.z.slice(64, 128), hp: s.z.slice(128, 134), tricks: s.z[134], brnd: s.z[135], fresh: s.z[136], cues: s.z[137] });
+// the cursor to cell `to`, the short way round
+function walkCursor(s, to) {
+  const steps = (from, t) => { const f = (t - from + N) % N; return f <= N - f ? [f, 1] : [N - f, -1]; };
+  const cur = s.q.cursor;
+  const [nx, dx] = steps(cur % N, to % N), [ny, dy] = steps(Math.floor(cur / N), Math.floor(to / N));
+  for (let i = 0; i < nx; i++) s.press(dx > 0 ? BTN.RIGHT : BTN.LEFT, 1);
+  for (let i = 0; i < ny; i++) s.press(dy > 0 ? BTN.DOWN : BTN.UP, 1);
+}
+// START on an idle board, down to HELPERS, A: the panel is open
+function openHelperPanel(s) { s.press(BTN.START, 3); for (let i = 0; i < 3; i++) s.press(BTN.DOWN, 1); s.press(BTN.A, 2); }
+// the panel is open: pick a row and press A
+function useHelperRow(s, row) { for (let i = 0; i < row; i++) s.press(BTN.DOWN, 1); s.press(BTN.A, 3); }
+// the first plain treat of a settle block
+function firstTreat(blk) { const { b } = decodeBoard(blk, 5); for (let c = 0; c < N * N; c++) if (b[c] >= 1 && b[c] <= 5) return c; return -1; }
+// a swap played from wherever the cursor stands now
+function playMove(s, a, c) { for (const m of moveQueue(s.q.cursor, a, c)) s.pump(m); }
+// the same text drawn alone on a black screen; every lit pixel of it must carry its colour in the frame. Loads the reference cart, so call it after the session is done
+function overlay(E, frame, text, x, y, colour) {
+  const src = '@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() {\n    cls(0);\n    color(' + colour + ');\n    cursor(' + x + ', ' + y + ');\n    text("' + text + '");\n}\n';
+  E.M._ec_set_limits(1000000, 10000000, 256);
+  const r = E.load(src, 1);
+  ok(r.rc === 0, 'helpers: the reference text compiles: ' + r.diag.slice(0, 80));
+  E.tick(0);
+  const ref = E.fb();
+  let lit = 0, bad = 0;
+  for (let i = 0; i < ref.length; i++) if (ref[i] !== 0) { lit++; if (frame[i] !== ref[i]) bad++; }
+  return { lit, bad };
+}
+const haveColour = (frame, x0, x1, y0, y1, colour) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (frame[y * 160 + x] === colour) return true; return false; };
 
 async function suspendedBoard(E) {
   let kept = null;
@@ -1811,7 +1863,7 @@ async function suspendedBoard(E) {
   };
   // from the lane (LEAVE HOUSE puts the player there with the house selected) to the card
   const laneToCard = (s) => { s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2); s.wait(CARD_A_GUARD + 2); };
-  const leaveHouse = (s) => { s.press(BTN.START, 2); for (let i = 0; i < 4; i++) s.press(BTN.DOWN, 1); s.press(BTN.A, 2); };
+  const leaveHouse = (s) => { s.press(BTN.START, 2); for (let i = 0; i < 5; i++) s.press(BTN.DOWN, 1); s.press(BTN.A, 2); };
 
   // (a), (b): the goal player plays `after` moves, leaves (a reset, or LEAVE HOUSE), carries on, and plays `more`; the settles after the resume equal an uninterrupted run's
   const uninterrupted = (house, seed, moves) => {
@@ -2042,7 +2094,7 @@ async function suspendedBoard(E) {
     blk = s.settle();
     ok(s.q.paused === 1 && s.q.phase === 0 && !early, 'suspended board (g): the pause opens on an idle board after ' + ticks + ' ticks');
     ok(E.saves()[26] === SB_MAGIC && agrees(E.saves(), blk).length === 0, 'suspended board (g): the settle kept the board before the pause opened');
-    for (let i = 0; i < 3; i++) s.press(BTN.DOWN, 1);
+    for (let i = 0; i < 4; i++) s.press(BTN.DOWN, 1);
     const w0 = s.writes.length;
     s.press(BTN.A, 2);
     const mw = s.writes.slice(w0);
@@ -2073,31 +2125,40 @@ async function suspendedBoard(E) {
     ok(seen.has(AMBER) && seen.has(CINDER) && other.size === 1 && other.has(CINDER), 'suspended board (i): the waiting house\'s door blinks AMBER and CINDER, the next door stays CINDER: ' + [...seen].join('/') + ' vs ' + [...other].join('/'));
   }
 
-  // (i), (j): a helper spent before the first move keeps the board; its used bit, and HEARTH BREATH's moves left and kind, survive a resume (a stand-in for the helpers, which wave 3 builds later)
+  // (i), (j): a real helper spent before the first move keeps the board; its used bit, and HEARTH BREATH's moves left and kind, survive a resume
   {
-    const HELPER_PROBE = '\nglobal dbg_due: bool = false;\nfn dbg_helper() {\n    if (g_mode == M_BOARD && g_phase == P_IDLE && g_moves == g_moves_total && g_used == 0 && g_t == 20) {\n        g_used = 1;\n        g_breath_moves = 3;\n        g_breath_kind = 2;\n        save_all();\n        save_board();\n    }\n}\n';
-    let src = cart();
-    const swap = (old, nw) => { if (src.split(old).length !== 2) throw new Error('probe anchor ' + old.slice(0, 30)); src = src.replace(old, nw); };
-    swap('        g_moves -= 1;\n', '        g_moves -= 1;\n        if (g_breath_moves > 0) { dbg_due = true; }\n');
-    swap('    set_phase(P_IDLE);\n    trace_board("S");\n', '    set_phase(P_IDLE);\n    if (dbg_due) { dbg_due = false; g_breath_moves -= 1; }\n    trace_board("S");\n');
-    swap('    draw_screen();\n    dbg_q();\n}', '    draw_screen();\n    dbg_q();\n    dbg_helper();\n}');
-    src += HELPER_PROBE;
-    const s = sbSession(E, src, 161, sbFixture(2, { parcel: true }));
+    const w = sbFixture(2, { parcel: true });
+    w[22] = 1024; w[63] = mainSum(w);
+    const s = sbSession(E, cart(), 161, w);
     s.toBoard();
-    ok(!!s.settle() && E.saves()[26] === 0, 'suspended board (i): no board before the helper is spent');
+    const first = s.settle();
+    ok(!!first && E.saves()[26] === 0, 'suspended board (i): no board before the helper is spent');
     s.wait(30);
+    const cell = firstTreat(first), kind = decodeBoard(first, 5).b[cell];
+    openHelperPanel(s); useHelperRow(s, 2);
+    walkCursor(s, cell); s.press(BTN.A, 3);
     let d = decodeSaved(E.saves());
-    ok(E.saves()[26] === SB_MAGIC && d.moves === MOVES[2] && d.used === 1 && d.breath === 3 && d.breathKind === 2 && E.saves()[53] === boardSum(E.saves()), 'suspended board (i): a helper spent before the first move keeps the board: ' + JSON.stringify({ used: d.used, breath: d.breath, kind: d.breathKind, moves: d.moves }));
+    ok(E.saves()[26] === SB_MAGIC && d.moves === MOVES[2] && d.used === 4 && d.breath === 3 && d.breathKind === kind && E.saves()[53] === boardSum(E.saves()) && ((E.saves()[22] >> 10) & 31) === 0, 'suspended board (i): a helper spent before the first move keeps the board: ' + JSON.stringify({ used: d.used, breath: d.breath, kind: d.breathKind, want: kind, moves: d.moves }));
     s.reset();
     carryOn(s); s.pump(BTN.A);
-    ok(!!s.settle() && s.q.used === 1 && s.q.breath === 3 && s.q.breathKind === 2 && s.q.moves === MOVES[2], 'suspended board (j): a resume before the first move shows the helper used and the breath at 3 of kind 2: ' + JSON.stringify(s.q));
+    ok(!!s.settle() && s.q.used === 4 && s.q.breath === 3 && s.q.breathKind === kind && s.q.moves === MOVES[2] && s.q.h2 === 0, 'suspended board (j): a resume before the first move shows the helper used and the breath at 3 of kind ' + kind + ': ' + JSON.stringify(s.q));
+    const shots = [];
+    openHelperPanel(s); s.press(BTN.DOWN, 1); s.press(BTN.DOWN, 1);
+    shots.push({ frame: Array.from(E.fb()), text: 'ONE OF EACH HELPER PER HOUSE', x: 24, y: 95, colour: 5, label: 'the used row says why' });
+    s.press(BTN.START, 1); s.press(BTN.START, 3);
+    ok(s.q.paused === 0, 'suspended board (j): START twice closes the panel and the pause');
+    shots.push({ frame: Array.from(E.fb()), text: '3', x: 141, y: 27, colour: 6, label: 'the indicator after a resume reads 3' });
     const bot = sbBot(2, 162);
     const blk = s.blocks[s.blocks.length - 1];
-    s.move(blk, ...bot.decide(blk));
+    const m = bot.decide(blk);
+    playMove(s, ...m);
     ok(!!s.settle() && s.q.breath === 2, 'suspended board (j): one move after the pick the count reads 2: ' + s.q.breath);
     s.reset();
     carryOn(s); s.pump(BTN.A);
-    ok(!!s.settle() && s.q.used === 1 && s.q.breath === 2 && s.q.breathKind === 2, 'suspended board (j): a resume shows 2 left, kind 2 and the helper used: ' + JSON.stringify(s.q));
+    ok(!!s.settle() && s.q.used === 4 && s.q.breath === 2 && s.q.breathKind === kind, 'suspended board (j): a resume shows 2 left, the kind and the helper used: ' + JSON.stringify(s.q));
+    s.wait(2);
+    shots.push({ frame: Array.from(E.fb()), text: '2', x: 141, y: 27, colour: 6, label: 'the indicator after a second resume reads 2' });
+    for (const sh of shots) { const r = overlay(E, sh.frame, sh.text, sh.x, sh.y, sh.colour); ok(r.lit > 0 && r.bad === 0, 'suspended board (j): ' + sh.label + ': ' + r.bad + ' of ' + r.lit + ' pixels differ'); }
   }
 
   // cells with an unknown code restore as empty and the rise refills them; a board saved under another hole mask never puts a piece in a hole
@@ -2189,7 +2250,7 @@ async function routing(E) {
   s.wait(100); s.pump(BTN.START);
   for (let i = 0; i < 400 && !s.st.paused; i++) s.pump(0);
   ok(s.st.paused === 1, 'routing: the pause opened');
-  for (let i = 0; i < 4; i++) { s.pump(BTN.DOWN); s.pump(0); }
+  for (let i = 0; i < 5; i++) { s.pump(BTN.DOWN); s.pump(0); }
   s.pump(BTN.A); s.wait(1);
   ok(s.st.mode === MODE.lane && s.st.wick === target(house), 'routing: LEAVE HOUSE puts Wick at the house just left: ' + JSON.stringify(s.st) + ' want ' + target(house));
   note('routing: the title, the goal card, the album, the mantel and LEAVE HOUSE reach the lane through enter_lane');
@@ -2615,6 +2676,302 @@ async function basket(E) {
     ok(s.q.h0 === 1 && s.q.buttons === 0, 'basket: the changed PRICE applies at once: ' + JSON.stringify({ h0: s.q.h0, buttons: s.q.buttons }));
   }
   note('basket: shelves, every purchase and refusal, toggles, slot 22 on load, the lane frame, the text lines and a hot swap');
+}
+
+async function helpers(E) {
+  const BREATH_MOVES = constant('BREATH_MOVES'), BOOST_MAX = constant('BOOST_MAX');
+  const WRAP_BOOSTER = table('WRAP_BOOSTER');
+  const MIST = 6, FROST = 7, FOG = 5, GLOW = 13, AMBER = 12, STEEL = 4, FLAME = 10;
+  const NAMES = ['WARM MILK', 'KETTLE', 'HEARTH BREATH'];
+  const shots = [];
+  const shot = (s, text, x, y, colour, label) => shots.push({ frame: Array.from(E.fb()), text, x, y, colour, label });
+  const slot22 = (h) => h[0] + h[1] * 32 + h[2] * 1024;
+  const start = (h, put, each, seed) => {
+    const w = sbFixture(2, {});
+    w[22] = slot22(h); w[63] = mainSum(w);
+    const s = sbSession(E, helperCart(put, each), seed || 4200, w);
+    s.toBoard();
+    ok(!!s.settle(), 'helpers: the first board settles');
+    s.wait(30);
+    return s;
+  };
+  const board = (s) => zOf(s);
+  const sameBoard = (a, b) => a.b.every((v, i) => v === b.b[i]) && a.l.every((v, i) => v === b.l[i]);
+  const spendWrites = (s, from) => s.writes.slice(from).every((x) => x.slots.every((i) => i === 22 || (i >= 26 && i <= 53) || i === 63));
+  const FRIENDS = [[18, 33], [20, 66], [22, 99], [24, 4]];
+  const friendsPut = putCells(FRIENDS);
+
+  // the pause list, the panel's rows, UP and DOWN, B and START
+  {
+    const s = start([2, 2, 2], friendsPut + putCells([[40, 7]]));
+    const w0 = s.writes.length;
+    s.press(BTN.START, 3);
+    ok(s.q.paused === 1 && s.q.panel === 0 && s.q.pausei === 0, 'helpers: START on an idle board opens the pause list: ' + JSON.stringify({ paused: s.q.paused, panel: s.q.panel }));
+    for (let i = 0; i < 7; i++) s.press(BTN.DOWN, 1);
+    ok(s.q.pausei === 5, 'helpers: the pause list has six items, DOWN stops on the sixth: ' + s.q.pausei);
+    for (let i = 0; i < 2; i++) s.press(BTN.UP, 1);
+    ok(s.q.pausei === 3, 'helpers: HELPERS is the fourth item, after TIPS: ' + s.q.pausei);
+    s.press(BTN.A, 2);
+    ok(s.q.panel === 1 && s.q.hpick === 0, 'helpers: A on HELPERS opens the panel on its first row: ' + JSON.stringify({ panel: s.q.panel, hpick: s.q.hpick }));
+    s.press(BTN.DOWN, 1); s.press(BTN.DOWN, 1); s.press(BTN.DOWN, 1);
+    ok(s.q.hpick === 2, 'helpers: the panel has three rows: ' + s.q.hpick);
+    s.press(BTN.UP, 1);
+    ok(s.q.hpick === 1, 'helpers: UP goes back a row');
+    s.press(BTN.B, 2);
+    ok(s.q.panel === 0 && s.q.paused === 1 && s.q.pausei === 3, 'helpers: B goes back to the pause list on HELPERS: ' + JSON.stringify({ panel: s.q.panel, paused: s.q.paused, pausei: s.q.pausei }));
+    s.press(BTN.A, 2);
+    ok(s.q.panel === 1 && s.q.hpick === 0, 'helpers: the panel opens on its first row each time');
+    s.press(BTN.START, 2);
+    ok(s.q.panel === 0 && s.q.paused === 1, 'helpers: START in the panel goes back to the pause list');
+    s.press(BTN.START, 2);
+    ok(s.q.paused === 0, 'helpers: START closes the pause from any item');
+    ok(s.writes.length === w0, 'helpers: looking at the panel writes nothing');
+    // row colours and counts: the picked usable row GLOW, a usable one MIST
+    s.press(BTN.START, 3); for (let i = 0; i < 3; i++) s.press(BTN.DOWN, 1); s.press(BTN.A, 2);
+    const f = Array.from(E.fb());
+    ok(haveColour(f, 40, 112, 62, 70, GLOW) && !haveColour(f, 40, 112, 62, 70, MIST), 'helpers: the picked usable row\'s name is GLOW');
+    ok(haveColour(f, 40, 112, 73, 81, MIST) && !haveColour(f, 40, 112, 73, 81, GLOW), 'helpers: a usable row\'s name is MIST');
+    for (let i = 0; i < 3; i++) shot(s, 'x2', 118, 62 + 11 * i, FROST, 'row ' + i + ' shows x2');
+    s.press(BTN.DOWN, 1);
+    const blank = Array.from(E.fb());
+    ok(blank.slice(95 * 160, 103 * 160).every((v, i) => { const x = i % 160; return x < 22 || x > 137 || v === 0; }), 'helpers: a usable row\'s reason line is blank');
+  }
+
+  // the reasons, in order: nothing owned, every friend Glowing, no sleepy ones, a tip
+  {
+    const cases = [
+      { label: 'none owned', h: [0, 2, 2], put: friendsPut, row: 0, text: 'NONE LEFT. GRANNY HAS MORE', colour: STEEL },
+      { label: 'every friend Glowing', h: [2, 2, 2], put: '    for (let mut c: i64 = 0; c < NC; c += 1) { if (size_of(c) != 0) { bd[c] = piece(kind_of(c), 0, 3) as u8; } }\n', row: 0, text: 'EVERY FRIEND IS GLOWING', colour: STEEL },
+      { label: 'no sleepy ones', h: [2, 2, 2], put: '    for (let mut c: i64 = 0; c < NC; c += 1) { if (fixed(c) && spc_of(c) <= SUB_SLEEPER) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; } }\n', row: 1, text: 'NO SLEEPY ONES ON THIS BOARD', colour: STEEL },
+      { label: 'a tip runs', h: [2, 2, 2], put: friendsPut, each: '    if (g_helper_panel) { g_tip = 0; }\n', row: 0, text: 'NOT DURING A TIP', colour: STEEL },
+    ];
+    for (const c of cases) {
+      const s = start(c.h, c.put, c.each);
+      const w0 = s.writes.length, cues = zOf(s).cues;
+      openHelperPanel(s);
+      for (let i = 0; i < c.row; i++) s.press(BTN.DOWN, 1);
+      s.wait(2);
+      shot(s, c.text, 24, 95, FOG, 'the reason for ' + c.label);
+      const f = Array.from(E.fb());
+      const y = 62 + 11 * c.row;
+      ok(haveColour(f, 40, 112, y, y + 8, STEEL) && !haveColour(f, 40, 112, y, y + 8, GLOW) && !haveColour(f, 40, 112, y, y + 8, MIST), 'helpers: ' + c.label + ': the row\'s name is STEEL');
+      const before = board(s);
+      s.press(BTN.A, 3);
+      ok(s.q.panel === 1 && s.q.paused === 1 && zOf(s).cues === cues + 1 && sameBoard(before, board(s)) && s.writes.length === w0, 'helpers: ' + c.label + ': A on the row gives the no-match cue and changes nothing: ' + JSON.stringify({ panel: s.q.panel, cues: zOf(s).cues - cues }));
+    }
+  }
+
+  // WARM MILK: arms a pick, grows the picked friend one size and nothing else
+  {
+    const s = start([2, 0, 0], friendsPut);
+    const z0 = board(s), score0 = s.q.score, w0 = s.writes.length;
+    ok(z0.b[18] === 33 && z0.b[20] === 66 && z0.b[22] === 99 && z0.b[24] === 4, 'helpers: the probe put a Tiny, a Plump and a Glowing friend and a treat');
+    openHelperPanel(s); useHelperRow(s, 0);
+    ok(s.q.paused === 0 && s.q.armed === 0 && s.q.h0 === 2 && s.q.used === 0 && s.writes.length === w0, 'helpers: WARM MILK arms a pick and spends nothing yet: ' + JSON.stringify({ armed: s.q.armed, h0: s.q.h0, used: s.q.used }));
+    shot(s, 'WARM MILK: A PICKS, B STOPS', 4, 133, AMBER, 'the WARM MILK prompt');
+    s.press(BTN.START, 3);
+    ok(s.q.paused === 1 && s.q.armed === 0, 'helpers: START while a pick is armed pauses with the pick still armed');
+    s.press(BTN.A, 3);
+    ok(s.q.paused === 0 && s.q.armed === 0, 'helpers: RESUME goes back to the armed pick');
+    const cues = zOf(s).cues;
+    walkCursor(s, 22); s.pump(BTN.A); const liftGlowing = s.q.lift; s.wait(2);
+    ok(s.q.armed === 0 && liftGlowing === -1 && zOf(s).cues === cues + 1 && s.q.h0 === 2 && s.q.used === 0 && sameBoard(z0, board(s)), 'helpers: A on a Glowing friend gives the no-match cue and spends nothing: ' + JSON.stringify({ armed: s.q.armed, lift: s.q.lift, cues: zOf(s).cues - cues }));
+    walkCursor(s, 24); s.pump(BTN.A); const liftTreat = s.q.lift; s.wait(2);
+    ok(s.q.armed === 0 && liftTreat === -1 && zOf(s).cues === cues + 2 && s.q.h0 === 2 && sameBoard(z0, board(s)), 'helpers: A on a treat gives the cue too, and does not lift it: ' + JSON.stringify({ armed: s.q.armed, lift: s.q.lift }));
+    s.press(BTN.B, 2);
+    ok(s.q.armed === -1 && s.q.h0 === 2 && s.q.used === 0 && zOf(s).cues === cues + 2 && sameBoard(z0, board(s)) && s.writes.length === w0, 'helpers: B stops the pick and spends nothing, no cue');
+    s.press(BTN.A, 2);
+    ok(s.q.lift === 24, 'helpers: after B the cursor lifts a treat again: ' + s.q.lift);
+    s.press(BTN.B, 2);
+    openHelperPanel(s); useHelperRow(s, 0);
+    ok(s.q.armed === 0, 'helpers: the pick can be armed again after B');
+    walkCursor(s, 18);
+    const w1 = s.writes.length;
+    s.pump(BTN.A); const liftPicked = s.q.lift; s.wait(2);
+    const z1 = board(s);
+    ok(liftPicked === -1, 'helpers: the A that picks does not also lift the friend: ' + liftPicked);
+    const grown = z1.b.map((v, i) => (v !== z0.b[i] ? i : -1)).filter((i) => i >= 0);
+    ok(grown.join() === '18' && z1.b[18] === 65 && z1.l.every((v, i) => v === z0.l[i]), 'helpers: WARM MILK grew exactly the picked Tiny friend to Plump: ' + grown.join());
+    ok(s.q.score === score0 && z1.tricks === z0.tricks && z1.hp.join() === z0.hp.join(), 'helpers: no points, no trick, no heart points: ' + JSON.stringify({ score: [score0, s.q.score], hp: [z0.hp.join(), z1.hp.join()] }));
+    ok(s.q.armed === -1 && s.q.h0 === 1 && s.q.used === 1 && s.q.moves === MOVES[2], 'helpers: one is spent and its used bit set: ' + JSON.stringify({ h0: s.q.h0, used: s.q.used }));
+    const sw = s.writes.slice(w1);
+    const d = decodeSaved(E.saves());
+    ok(sw.length === 1 && spendWrites(s, w1) && sw[0].slots.includes(22) && sw[0].slots.includes(26) && sw[0].slots.includes(53) && sw[0].slots.includes(63) && (E.saves()[22] & 31) === 1 && d.used === 1 && d.cells[18] === 26 && d.moves === MOVES[2] && E.saves()[53] === boardSum(E.saves()) && E.saves()[63] === mainSum(E.saves()), 'helpers: spending writes the count and keeps the board before the first move: ' + JSON.stringify({ slots: sw.map((x) => x.slots.join()), used: d.used, cell18: d.cells[18] }));
+    openHelperPanel(s);
+    shot(s, 'ONE OF EACH HELPER PER HOUSE', 24, 95, FOG, 'a used WARM MILK says why');
+    const cues2 = zOf(s).cues;
+    s.press(BTN.A, 3);
+    ok(s.q.panel === 1 && zOf(s).cues === cues2 + 1 && s.q.h0 === 1, 'helpers: a second WARM MILK in a house is refused with the cue');
+  }
+  // a Plump friend grows to Glowing without a trick
+  {
+    const s = start([1, 0, 0], friendsPut);
+    const z0 = board(s), score0 = s.q.score;
+    openHelperPanel(s); useHelperRow(s, 0);
+    walkCursor(s, 20); s.press(BTN.A, 3);
+    const z1 = board(s);
+    ok(z1.b[20] === 98 && z1.b.every((v, i) => i === 20 || v === z0.b[i]) && s.q.score === score0 && z1.tricks === z0.tricks && z1.hp.join() === z0.hp.join(), 'helpers: a Plump friend reaches Glowing with no trick and no points: ' + z1.b[20]);
+  }
+
+  // KETTLE: acts at once, every grey kindling and sleeper turns rosy and none wakes
+  {
+    const put = putCells(FRIENDS.slice(0, 1)) + putCells([[40, 7], [42, 15], [44, 7, 32], [46, 23], [48, 7, 0]]);
+    const s = start([0, 2, 0], put);
+    const z0 = board(s), score0 = s.q.score, w0 = s.writes.length;
+    const sleepy = [...Array(64).keys()].filter((c) => (z0.b[c] & 7) === 7 && ((z0.b[c] >> 3) & 3) <= 1 && !(z0.l[c] & 32));
+    ok(sleepy.includes(40) && sleepy.includes(42) && sleepy.includes(48) && !sleepy.includes(44) && !sleepy.includes(46), 'helpers: the probe put grey kindling, a grey sleeper, a rosy kindling and a clump: ' + sleepy.join());
+    openHelperPanel(s); useHelperRow(s, 1);
+    const z1 = board(s);
+    const bad = [];
+    for (let c = 0; c < 64; c++) {
+      if (z1.b[c] !== z0.b[c]) bad.push('cell ' + c + ' changed');
+      const want = sleepy.includes(c) ? z0.l[c] | 32 : z0.l[c];
+      if (z1.l[c] !== want) bad.push('cell ' + c + ' layers ' + z1.l[c] + ' want ' + want);
+    }
+    ok(bad.length === 0 && s.q.score === score0 && z1.hp.join() === z0.hp.join() && z1.tricks === z0.tricks, 'helpers: KETTLE makes every grey kindling and sleeper rosy, wakes none, no points: ' + bad.slice(0, 4).join(' | '));
+    ok(s.q.paused === 0 && s.q.armed === -1 && s.q.h1 === 1 && s.q.used === 2, 'helpers: KETTLE acts at once and is spent: ' + JSON.stringify({ paused: s.q.paused, armed: s.q.armed, h1: s.q.h1, used: s.q.used }));
+    const d = decodeSaved(E.saves());
+    const kept = [];
+    for (let c = 0; c < 64; c++) if (d.cells[c] !== plannedCode(z1.b[c], z1.l[c])) kept.push(c);
+    ok(spendWrites(s, w0) && s.writes.length === w0 + 1 && d.used === 2 && kept.length === 0 && ((E.saves()[22] >> 5) & 31) === 1, 'helpers: the spend keeps the board with the rosy cheeks: ' + kept.join());
+    openHelperPanel(s); s.press(BTN.DOWN, 1);
+    shot(s, 'ONE OF EACH HELPER PER HOUSE', 24, 95, FOG, 'a used KETTLE says why');
+  }
+
+  // HEARTH BREATH: refusals, B, the pick, and three moves of refills that never draw the kind (the first and the last kind of the house, so a draw that skips the wrong end shows)
+  for (const wantKind of [1, 5]) {
+    const s = start([0, 0, 2], putCells([[40, 7], [41, 0, 16]]) + '    bd[18] = 33 as u8;\n');
+    const z0 = board(s), w0 = s.writes.length;
+    openHelperPanel(s); useHelperRow(s, 2);
+    ok(s.q.armed === 2 && s.q.h2 === 2 && s.q.used === 0, 'helpers: HEARTH BREATH arms a pick: ' + s.q.armed);
+    shot(s, 'HEARTH BREATH: A PICKS, B STOPS', 4, 133, AMBER, 'the HEARTH BREATH prompt');
+    const cues = zOf(s).cues;
+    walkCursor(s, 40); s.pump(BTN.A); const liftFixed = s.q.lift; s.wait(2);
+    walkCursor(s, 41); s.pump(BTN.A); const liftHole = s.q.lift; s.wait(2);
+    ok(s.q.armed === 2 && zOf(s).cues === cues + 2 && s.q.h2 === 2 && s.q.breath === 0 && liftFixed === -1 && liftHole === -1 && s.writes.length === w0, 'helpers: A on a fixed cell or a hole gives the cue, lifts nothing and spends nothing: ' + JSON.stringify({ cues: zOf(s).cues - cues, lift: [liftFixed, liftHole] }));
+    s.press(BTN.B, 2);
+    ok(s.q.armed === -1 && s.q.h2 === 2 && s.q.breath === 0 && s.q.used === 0 && s.writes.length === w0, 'helpers: B before the pick leaves the count unchanged');
+    const treat = [...Array(64).keys()].find((c) => z0.b[c] === wantKind);
+    const kind = z0.b[treat];
+    ok(treat !== undefined, 'helpers: the board has a plain treat of kind ' + wantKind);
+    openHelperPanel(s); useHelperRow(s, 2);
+    walkCursor(s, treat);
+    const idle0 = Array.from(E.fb());
+    s.press(BTN.A, 3);
+    ok(s.q.armed === -1 && s.q.h2 === 1 && s.q.used === 4 && s.q.breath === BREATH_MOVES && s.q.breathKind === kind, 'helpers: the pick sets the kind and ' + BREATH_MOVES + ' moves and spends one: ' + JSON.stringify({ breath: s.q.breath, kind: s.q.breathKind, want: kind }));
+    const d = decodeSaved(E.saves());
+    ok(d.used === 4 && d.breath === BREATH_MOVES && d.breathKind === kind && E.saves()[26] === SB_MAGIC && spendWrites(s, w0), 'helpers: the spend keeps the board with the breath: ' + JSON.stringify({ used: d.used, breath: d.breath, kind: d.breathKind }));
+    shot(s, String(BREATH_MOVES), 141, 27, MIST, 'the indicator reads ' + BREATH_MOVES);
+    const f3 = Array.from(E.fb());
+    ok(f3[34 * 160 + 129] === FLAME && f3[26 * 160 + 139] === FLAME && idle0[34 * 160 + 129] !== FLAME && idle0[26 * 160 + 139] !== FLAME, 'helpers: the picked kind is struck through with a FLAME line while it runs');
+    // three moves, every tick watched
+    const trail = [];
+    const pump0 = s.pump;
+    s.pump = (m) => { pump0(m); trail.push(zOf(s)); };
+    const count = (z) => z.b.filter((v) => v !== 0 && (v & 7) === kind).length;
+    const bot = sbBot(2, 4301);
+    let blk = s.blocks[s.blocks.length - 1];
+    const zBefore = board(s);
+    const reads = [], saved = [];
+    for (let i = 0; i < BREATH_MOVES; i++) {
+      playMove(s, ...bot.decide(blk));
+      blk = s.settle();
+      if (!blk) break;
+      reads.push(s.q.breath); saved.push(decodeSaved(E.saves()).breath);
+      s.wait(2);
+      if (s.q.breath > 0) shot(s, String(s.q.breath), 141, 27, MIST, 'the indicator after move ' + (i + 1));
+    }
+    ok(reads.join() === [2, 1, 0].join() && saved.join() === reads.join(), 'helpers: the count reads 2, 1, 0 after the three moves and the kept board agrees: ' + reads.join() + ' / ' + saved.join());
+    let rose = 0;
+    for (let i = 1; i < trail.length; i++) if (count(trail[i]) > count(trail[i - 1])) rose++;
+    ok(trail.length > 100 && rose === 0 && count(trail[0]) <= count(zBefore), 'helpers: no piece of the picked kind enters the board during the three moves (' + trail.length + ' ticks watched, ' + rose + ' rises)');
+    const zAfter = board(s);
+    ok(s.stirs === 0 && zAfter.fresh - zBefore.fresh > 0 && zAfter.brnd - zBefore.brnd === zAfter.fresh - zBefore.fresh, 'helpers: one PRNG draw per refilled cell: ' + (zAfter.brnd - zBefore.brnd) + ' draws, ' + (zAfter.fresh - zBefore.fresh) + ' refills, ' + s.stirs + ' stirs');
+    const idle3 = Array.from(E.fb());
+    const regionSame = (a, b) => { for (let y = 26; y <= 35; y++) for (let x = 129; x <= 146; x++) if (a[y * 160 + x] !== b[y * 160 + x]) return false; return true; };
+    ok(regionSame(idle3, idle0), 'helpers: the indicator is gone after the third move');
+    // the kind comes back after the breath
+    let back = 0;
+    const tail = [];
+    s.pump = (m) => { pump0(m); tail.push(zOf(s)); };
+    for (let i = 0; i < 4; i++) { blk = s.blocks[s.blocks.length - 1]; const m = bot.decide(blk); if (!m) break; playMove(s, ...m); if (!s.settle()) break; }
+    for (let i = 1; i < tail.length; i++) if (count(tail[i]) > count(tail[i - 1])) back++;
+    ok(back > 0, 'helpers: after the breath the kind is drawn again (' + back + ' rises in ' + tail.length + ' ticks)');
+  }
+  // the same first move without the helper draws one PRNG number per refill too, and the kind comes back
+  {
+    const s = start([0, 0, 0], '');
+    const bot = sbBot(2, 4301);
+    const first = s.blocks[s.blocks.length - 1];
+    const kind = decodeBoard(first, 5).b[firstTreat(first)];
+    const count = (z) => z.b.filter((v) => v !== 0 && (v & 7) === kind).length;
+    const trail = [];
+    const pump0 = s.pump;
+    s.pump = (m) => { pump0(m); trail.push(zOf(s)); };
+    const zBefore = board(s);
+    let blk = first, rose = 0;
+    for (let i = 0; i < BREATH_MOVES; i++) { playMove(s, ...bot.decide(blk)); blk = s.settle(); if (!blk) break; }
+    for (let i = 1; i < trail.length; i++) if (count(trail[i]) > count(trail[i - 1])) rose++;
+    const zAfter = board(s);
+    ok(rose > 0 && s.stirs === 0 && zAfter.brnd - zBefore.brnd === zAfter.fresh - zBefore.fresh, 'helpers: without the helper the same moves do bring the kind back (' + rose + ' rises) and draw once per refill: ' + (zAfter.brnd - zBefore.brnd) + ' draws, ' + (zAfter.fresh - zBefore.fresh) + ' refills');
+  }
+
+  // a refill that must dodge a run never lands on the picked kind: cells 25 and 26 hold kind 5, so a 5 at cell 27 would make a run and the dodge turns it to the next kind, which is kind 1
+  {
+    const put = '    g_breath_moves = 3;\n    g_breath_kind = 1;\n    bd[25] = 5 as u8;\n    bd[26] = 5 as u8;\n    bd[27] = 0 as u8;\n    let mut seen: i64 = 0;\n    for (let mut i: i64 = 0; i < 60; i += 1) { seen = seen | (1 << random_kind_at(27)); }\n    trace("U");\n    tracen(seen);\n    g_breath_moves = 0;\n    g_breath_kind = 0;\n';
+    const s = start([0, 0, 0], put);
+    const at = s.notes.indexOf('U');
+    const seen = at >= 0 ? +s.notes[at + 1] : -1;
+    ok(at >= 0 && seen > 0 && (seen & ~0b11100) === 0, 'helpers: sixty refills at a cell whose kind 5 would make a run draw only kinds 2, 3 and 4 while kind 1 is held back: ' + (seen >= 0 ? seen.toString(2) : 'no trace'));
+  }
+
+  // Parcels: a helper now and then, never more than 9, the same on every load
+  {
+    // index 0 is no Parcel at all, so a lookup that is one off lands on the wrong end
+    const table100 = SOURCE.replace(/^const WRAP_BOOSTER: i64\[5\] = \[[^\]]*\];/m, 'const WRAP_BOOSTER: i64[5] = [0, 100, 100, 100, 100];');
+    const table0 = SOURCE.replace(/^const WRAP_BOOSTER: i64\[5\] = \[[^\]]*\];/m, 'const WRAP_BOOSTER: i64[5] = [100, 0, 0, 0, 0];');
+    ok(table100 !== SOURCE && table0 !== SOURCE && WRAP_BOOSTER.join() === '0,10,20,40,100', 'helpers: WRAP_BOOSTER is 0, 10, 20, 40, 100: ' + WRAP_BOOSTER.join());
+    const open = (src, h, seed, wrap) => {
+      const w = sbFixture(2, {});
+      w[19] = wrap + 100 * 8; w[22] = slot22(h); w[63] = mainSum(w);
+      const s = sbSession(E, withQ(patched(src, { BOT_TRACE: 1 })), seed, w);
+      s.wait(29); s.pump(BTN.START); s.wait(LANE_A_GUARD + 4); s.pump(BTN.UP); s.wait(30);
+      ok(s.q.mode === 5, 'helpers: UP on the lane opens the mantel, mode ' + s.q.mode);
+      for (let t = 0; t < 3; t++) { s.pump(BTN.A); s.wait(2); }
+      s.wait(110);
+      ok(((E.saves()[25] >> 5) & 1048575) === 1, 'helpers: the Parcel of wrap ' + wrap + ' was opened, serial ' + ((E.saves()[25] >> 5) & 1048575) + ' mode ' + s.q.mode);
+      return s;
+    };
+    const a = open(table100, [0, 0, 0], 4400, 1);
+    const got = E.saves()[22];
+    const counts = [got & 31, (got >> 5) & 31, (got >> 10) & 31];
+    const which = counts.findIndex((n) => n === 1);
+    ok(counts.reduce((x, y) => x + y, 0) === 1 && which >= 0, 'helpers: a Parcel with the helper roll at 100 gains exactly one helper: ' + counts.join());
+    shot(a, '+1 ' + NAMES[which], 22, 128, GLOW, 'the opened Parcel names the helper');
+    shot(a, 'A: CLOSE', 120, 128, MIST, 'A: CLOSE moved to the right');
+    const withHelper = Array.from(E.fb());
+    const icon = new Set();
+    for (let y = 127; y < 135; y++) for (let x = 12; x < 20; x++) icon.add(withHelper[y * 160 + x]);
+    ok(icon.size >= 2, 'helpers: the helper\'s icon is drawn at (12, 127)');
+    const b = open(table100, [0, 0, 0], 4411, 1);
+    ok(E.saves()[22] === got, 'helpers: the same Parcel on another PRNG seed holds the same helper: ' + E.saves()[22] + ' vs ' + got);
+    const c = open(table100, [BOOST_MAX, BOOST_MAX, BOOST_MAX], 4422, 3);
+    ok(E.saves()[22] === slot22([BOOST_MAX, BOOST_MAX, BOOST_MAX]), 'helpers: at 9 a helper stays at 9: ' + E.saves()[22]);
+    const none = open(table0, [0, 0, 0], 4433, 1);
+    ok(E.saves()[22] === 0, 'helpers: with the roll at 0 no helper comes');
+    shot(none, '+1', 22, 128, GLOW, 'no helper line');
+    shot(none, 'A: CLOSE', 120, 128, MIST, 'A: CLOSE stays at the right');
+    const noneFrame = shots.splice(shots.length - 2, 2);
+    const noHelper = overlay(E, noneFrame[0].frame, '+1', 22, 128, GLOW);
+    ok(noHelper.lit > 0 && noHelper.bad > 0, 'helpers: a Parcel with no helper has no +1 line');
+    shots.push(noneFrame[1]);
+  }
+
+  for (const sh of shots) {
+    const r = overlay(E, sh.frame, sh.text, sh.x, sh.y, sh.colour);
+    ok(r.lit > 0 && r.bad === 0, 'helpers: ' + sh.label + ': ' + r.bad + ' of ' + r.lit + ' pixels differ');
+  }
+  note('helpers: the panel and its reasons, WARM MILK, KETTLE, HEARTH BREATH over three moves, the Parcels and a resume');
 }
 
 // ---- 6.3: whole campaigns (houses 1 to 10 in a row, one save): Parcels opened and hearts per 12 houses ----

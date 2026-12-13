@@ -77,6 +77,8 @@ const WRAP_SPREAD: i64[5] = [1, 11, 21, 21, 21];
 // the window colour of a house by Glints: CINDER, AMBER, GLOW, SPARK
 const PRICE: i64[11] = [40, 40, 50, 160, 200, 240, 300, 360, 440, 520, 600];
 const BOOST_MAX: i64 = 9;
+const BREATH_MOVES: i64 = 3;
+const WRAP_BOOSTER: i64[5] = [0, 10, 20, 40, 100];
 const WINDOW_COLOR: i64[4] = [8, 12, 13, 14];
 const WARM_PER_HOUSE: i64 = 8;
 const WARM_MANTEL_FULL: i64 = 8;
@@ -283,6 +285,8 @@ global g_friends: i64 = 1;
 global g_used: i64 = 0;
 global g_breath_moves: i64 = 0;
 global g_breath_kind: i64 = 0;
+global g_breath_due: bool = false;
+global g_armed_helper: i64 = -1;
 
 // ---- phase machine and cursor ----
 global g_phase: i64 = 0;
@@ -314,7 +318,7 @@ global g_ptr: i64 = -1;
 global g_cap: i64 = -1;
 global g_cap_t: i64 = 0;
 global g_ev: i64 = 0;
-global ev_cell: i64[18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global ev_cell: i64[21] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 global g_look_ev: i64 = 0;
 global g_look_c: i64 = 0;
 global g_look_sight: i64 = -1;
@@ -353,6 +357,8 @@ global g_mode: i64 = 0;
 global g_screen_t: i64 = 0;
 global g_paused: bool = false;
 global g_pause_i: i64 = 0;
+global g_helper_panel: bool = false;
+global g_helper_i: i64 = 0;
 global g_pause_due: bool = false;
 global g_confirm: bool = false;
 global g_card_ask: bool = false;
@@ -383,6 +389,7 @@ global g_reveal_keepsake: i64 = -1;
 global g_o_state: i64 = 0;
 global g_o_page: bool = false;
 global g_o_show: bool = false;
+global g_parcel_helper: i64 = -1;
 global g_album_page: i64 = 0;
 global g_basket_i: i64 = 0;
 global g_basket_say: i64 = 0;
@@ -990,10 +997,20 @@ fn makes_run_back(c: i64, k: i64) -> bool {
     return false;
 }
 
+fn new_kind() -> i64 {
+    if (g_breath_moves == 0) { return 1 + brnd(g_kinds); }
+    let k: i64 = 1 + brnd(g_kinds - 1);
+    return k >= g_breath_kind ? k + 1 : k;
+}
+
 fn random_kind_at(c: i64) -> i64 {
-    let mut k: i64 = 1 + brnd(g_kinds);
+    let mut k: i64 = new_kind();
     let mut tries: i64 = 0;
-    while (tries < g_kinds && makes_run_back(c, k)) { k = k % g_kinds + 1; tries += 1; }
+    while (tries < g_kinds && makes_run_back(c, k)) {
+        k = k % g_kinds + 1;
+        if (g_breath_moves > 0 && k == g_breath_kind) { k = k % g_kinds + 1; }
+        tries += 1;
+    }
     return k;
 }
 
@@ -1432,7 +1449,7 @@ fn settle_column(x: i64) {
     let fresh: i64 = (N - first) * CELL;
     for (let mut r: i64 = w; r < N; r += 1) {
         let c: i64 = r * N + x;
-        if (!stays(c)) { bd[c] = (1 + brnd(g_kinds)) as u8; off[c] = fresh as u8; }
+        if (!stays(c)) { bd[c] = new_kind() as u8; off[c] = fresh as u8; }
     }
 }
 
@@ -1595,6 +1612,8 @@ fn start_house(h: i64) {
     g_used = 0;
     g_breath_moves = 0;
     g_breath_kind = 0;
+    g_breath_due = false;
+    g_armed_helper = -1;
     g_call = 0;
     g_chatter_t = 0;
     g_shake = 0;
@@ -1715,6 +1734,7 @@ fn on_settled() {
         set_phase(P_STIR);
         return;
     }
+    if (g_breath_due) { g_breath_due = false; g_breath_moves -= 1; }
     set_phase(P_IDLE);
     trace_board("S");
     if (g_tip < 0) {
@@ -1773,6 +1793,7 @@ fn end_swap() {
     let combo: bool = spc_of(g_sa) != 0 && spc_of(g_sb) != 0;
     if (combo || find_matches() > 0) {
         g_moves -= 1;
+        if (g_breath_moves > 0) { g_breath_due = true; }
         if (g_moves == 5) { tune_lastcoals(); }
         g_ptr = -1;
         g_sight_ok = true;
@@ -1789,8 +1810,7 @@ fn end_swap() {
     g_cx = g_sa % N;
     g_cy = g_sa / N;
     set_phase(P_BACK);
-    voice(0, 5);
-    tone(220, 160, 80);
+    no_match_cue();
 }
 
 fn repeat_hit(b: i64) -> bool {
@@ -1836,6 +1856,11 @@ fn tick_idle() {
     if (btnp(SELECT) && g_hint >= 0) { g_sel = g_hint / 64; g_cx = g_sel % N; g_cy = g_sel / N; }
     if (btnp(SELECT) || (HINT_IDLE > 0 && g_idle == HINT_IDLE)) { g_show_hint = 120; }
     if (g_show_hint > 0) { g_show_hint -= 1; }
+    if (g_armed_helper >= 0) {
+        g_sel = -1;
+        if (btnp(BTN_A)) { pick_helper(); return; }
+        if (btnp(BTN_B)) { g_armed_helper = -1; return; }
+    }
     if (btnp(BTN_B)) {
         if (g_sel < 0 && g_tip >= 0) { tip_end(0, g_cap >= 0); }
         g_sel = -1;
@@ -2480,6 +2505,13 @@ fn draw_hud() {
     spr(S_ICON_BUTTON, px, BUTTON_Y, 0);
     at(px + 9, BUTTON_Y, AMBER);
     num(g_btn_house);
+    if (g_breath_moves > 0) {
+        spr(S_TREAT + g_breath_kind - 1, px + 24, BUTTON_Y - 1, 0);
+        color(FLAME);
+        line(px + 23, BUTTON_Y + 7, px + 33, BUTTON_Y - 1);
+        at(px + 35, BUTTON_Y, MIST);
+        num(g_breath_moves);
+    }
     let mut y: i64 = 34;
     let tight: bool = host_count() >= 3;
     for (let mut f: i64 = 1; f <= 6; f += 1) {
@@ -2489,6 +2521,7 @@ fn draw_hud() {
 }
 
 fn draw_chatter() {
+    if (g_armed_helper >= 0 && g_cap < 0) { at(4, 133, AMBER); item_name(g_armed_helper); text(": A PICKS, B STOPS"); return; }
     if (g_chatter_t <= 0 || g_cap >= 0) { return; }
     at(4, 133, g_chatter == 1 ? AMBER : MIST);
     friend_name(g_chatter);
@@ -2646,6 +2679,8 @@ fn open_front() {
     g_o_page = false;
     if (roll(1) % 100 < chance || g_pity >= PITY || no_keepsakes()) { pick_keepsake(); } else { g_pity = min_i64(g_pity + 1, PITY); bonus_pip(); }
     g_buttons = min_i64(g_buttons + g_o_btn, 999999);
+    g_parcel_helper = -1;
+    if (roll(5) % 100 < WRAP_BOOSTER[w]) { g_parcel_helper = roll(6) % 3; helpers[g_parcel_helper] = min_i64(helpers[g_parcel_helper] + 1, BOOST_MAX); }
     let spare: i64 = max_i64(0, mantel_warmth[0] - WARM_AT[w - 1]);
     mantel_wrap[0] = mantel_wrap[1]; mantel_warmth[0] = mantel_warmth[1];
     mantel_wrap[1] = mantel_wrap[2]; mantel_warmth[1] = mantel_warmth[2];
@@ -2988,13 +3023,14 @@ fn update_basket() {
 // ------------------------------------------------------------ the pause menu
 fn update_pause() {
     if (btnp(UP) && g_pause_i > 0) { g_pause_i -= 1; }
-    if (btnp(DOWN) && g_pause_i < 4) { g_pause_i += 1; }
+    if (btnp(DOWN) && g_pause_i < 5) { g_pause_i += 1; }
     if (btnp(START) || (btnp(BTN_A) && g_pause_i == 0) || btnp(BTN_B)) { set_paused(false); return; }
     if (!btnp(BTN_A)) { return; }
     if (g_pause_i == 1) { g_show_hint = 120; set_paused(false); }
     else if (g_pause_i == 2) { g_book = true; g_book_page = 0; }
-    else if (g_pause_i == 3) { g_music = 1 - g_music; music_volume(g_music == 1 ? 15 : 0); save_all(); }
-    else if (g_pause_i == 4) {
+    else if (g_pause_i == 3) { g_helper_panel = true; g_helper_i = 0; }
+    else if (g_pause_i == 4) { g_music = 1 - g_music; music_volume(g_music == 1 ? 15 : 0); save_all(); }
+    else if (g_pause_i == 5) {
         if (sv[26] != SB_MAGIC) {
             g_life_matches = min_i64(g_life_matches + g_warm_gain, LIFE_MATCHES_CAP);
             warm_front(g_warm_gain);
@@ -3006,10 +3042,67 @@ fn update_pause() {
     }
 }
 
+// ------------------------------------------------------------ helpers on the board
+// 0 when the helper can be used now, else the reason's number (the panel's line)
+fn helper_why(i: i64) -> i64 {
+    if (g_tip >= 0) { return 1; }
+    if (((g_used >> i) & 1) != 0) { return 2; }
+    if (helpers[i] == 0) { return 3; }
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (i == 0 && size_of(c) != 0 && size_of(c) < 3) { return 0; }
+        if (i == 1 && fixed(c) && spc_of(c) <= SUB_SLEEPER && !warm_at(c)) { return 0; }
+    }
+    return i == 2 ? 0 : 4 + i;
+}
+
+fn spend_helper(i: i64) {
+    helpers[i] -= 1;
+    g_used = g_used | (1 << i);
+    play_seq(J_HEART);
+    save_all();
+    save_board();
+}
+
+fn use_helper(i: i64) {
+    if (i != 1) { g_armed_helper = i; g_sel = -1; return; }
+    for (let mut c: i64 = NC - 1; c >= 0; c -= 1) {
+        if (fixed(c) && spc_of(c) <= SUB_SLEEPER && !warm_at(c)) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; spark_burst(c, BLAZE); ev(19, c); }
+    }
+    spend_helper(1);
+}
+
+fn pick_helper() {
+    let c: i64 = g_cy * N + g_cx;
+    if (g_armed_helper == 0) {
+        if (size_of(c) == 0 || size_of(c) >= 3) { no_match_cue(); return; }
+        bd[c] = piece(kind_of(c), 0, size_of(c) + 1);
+        spark_burst(c, FROST);
+        ev(18, c);
+    } else {
+        if (matchable(c) == 0) { no_match_cue(); return; }
+        g_breath_kind = kind_of(c);
+        g_breath_moves = BREATH_MOVES;
+        ev(20, c);
+    }
+    spend_helper(g_armed_helper);
+    g_armed_helper = -1;
+}
+
+fn update_helper_panel() {
+    if (btnp(BTN_B) || btnp(START)) { g_helper_panel = false; return; }
+    if (btnp(UP) && g_helper_i > 0) { g_helper_i -= 1; }
+    if (btnp(DOWN) && g_helper_i < 2) { g_helper_i += 1; }
+    if (!btnp(BTN_A)) { return; }
+    if (helper_why(g_helper_i) != 0) { no_match_cue(); return; }
+    set_paused(false);
+    use_helper(g_helper_i);
+}
+
 fn set_paused(p: bool) {
     g_paused = p;
     g_pause_i = 0;
     g_book = false;
+    g_helper_panel = false;
     if (p) { music_pause(1); } else { music_pause(0); }
 }
 
@@ -3533,7 +3626,8 @@ fn draw_opened() {
         at(12, 110, MIST); text("NO KEEPSAKE THIS TIME");
     }
     if (g_o_page) { at(12, 120, GLOW); text("PAGE DONE: +50 BUTTONS"); }
-    if (g_screen_t >= REVEAL_GUARD) { at(12, 128, MIST); text("A: CLOSE"); }
+    if (g_parcel_helper >= 0) { spr(S_HELPER + g_parcel_helper, 12, 127, 0); at(22, 128, GLOW); text("+1 "); item_name(g_parcel_helper); }
+    if (g_screen_t >= REVEAL_GUARD) { at(120, 128, MIST); text("A: CLOSE"); }
 }
 
 fn draw_album() {
@@ -3774,17 +3868,41 @@ fn draw_basket() {
 }
 
 fn draw_pause() {
-    color(VOID); rect(30, 40, 100, 72);
-    color(EMBER); rectb(30, 40, 100, 72);
-    center_text("PAUSED", 46, AMBER, -1);
-    for (let mut i: i64 = 0; i < 5; i += 1) {
-        at(46, 60 + i * 10, i == g_pause_i ? GLOW : MIST);
+    color(VOID); rect(30, 36, 100, 82);
+    color(EMBER); rectb(30, 36, 100, 82);
+    center_text("PAUSED", 42, AMBER, -1);
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        at(46, 56 + i * 10, i == g_pause_i ? GLOW : MIST);
         if (i == g_pause_i) { text("> "); } else { text("  "); }
         if (i == 0) { text("RESUME"); }
         else if (i == 1) { text("HINT"); }
         else if (i == 2) { text("TIPS"); }
-        else if (i == 3) { text(g_music == 1 ? "MUSIC: ON" : "MUSIC: OFF"); }
+        else if (i == 3) { text("HELPERS"); }
+        else if (i == 4) { text(g_music == 1 ? "MUSIC: ON" : "MUSIC: OFF"); }
         else { text("LEAVE HOUSE"); }
+    }
+}
+
+fn draw_helper_panel() {
+    color(VOID); rect(20, 44, 120, 60);
+    color(EMBER); rectb(20, 44, 120, 60);
+    center_text("HELPERS", 48, AMBER, -1);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let y: i64 = 62 + i * 11;
+        if (i == g_helper_i) { at(24, y, AMBER); text(">"); }
+        spr(S_HELPER + i, 28, y - 1, 0);
+        at(40, y, helper_why(i) != 0 ? STEEL : (i == g_helper_i ? GLOW : MIST));
+        item_name(i);
+        at(118, y, FROST); text("x"); num(helpers[i]);
+    }
+    at(24, 95, FOG);
+    switch (helper_why(g_helper_i)) {
+        case 1: text("NOT DURING A TIP"); return;
+        case 2: text("ONE OF EACH HELPER PER HOUSE"); return;
+        case 3: text("NONE LEFT. GRANNY HAS MORE"); return;
+        case 4: text("EVERY FRIEND IS GLOWING"); return;
+        case 5: text("NO SLEEPY ONES ON THIS BOARD"); return;
+        default: return;
     }
 }
 
@@ -3793,7 +3911,7 @@ fn update_screen() {
     if (g_mode == M_BOARD) {
         if (g_pause_due && g_phase == P_IDLE) { g_pause_due = false; set_paused(true); }
         else if (btnp(START) && !g_paused && g_phase != P_END) { if (g_phase == P_IDLE) { set_paused(true); } else { g_pause_due = true; } }
-        else if (g_paused) { if (g_book) { update_book(); } else { update_pause(); } }
+        else if (g_paused) { if (g_book) { update_book(); } else if (g_helper_panel) { update_helper_panel(); } else { update_pause(); } }
         else {
             update_board();
             update_sparks();
@@ -3814,7 +3932,7 @@ fn draw_screen() {
     if (g_mode == M_BOARD) {
         if (g_paused && g_book) { draw_book(); return; }
         draw_board_screen();
-        if (g_paused) { draw_pause(); }
+        if (g_paused) { if (g_helper_panel) { draw_helper_panel(); } else { draw_pause(); } }
     }
     else if (g_mode == M_RESULTS) { draw_results(); }
     else if (g_mode == M_TITLE) { draw_title(); }
