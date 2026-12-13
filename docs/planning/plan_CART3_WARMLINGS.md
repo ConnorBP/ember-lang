@@ -248,13 +248,12 @@ comments, the guide section, test names or commit text:
   Parcels, wishes), not names; no game's wording is copied. A screen tip only teaches, never asks anything of a child,
   has no clock that costs anything (it goes away by itself after ten seconds), and a dismissed tip is never lost
   progress.
-- Searched for the wave 3 sprites and tune (2026-12-13): `knitpurl` (the tune's name, written the way the Music panel
-  writes a tune name; nothing found but knitting terms, a Portland yarn shop's pattern source and teaching pages),
-  Lulu's look (a round TIDE lantern moth, see 5.1), Granny Grate's look (a stove with a shawl), the two keepsakes (a
-  dewdrop and a wing charm), the candle, the clump and the three helper icons. Nothing found as a character, a tune or
-  an item; the neighbours are the ones already recorded in this section (Frosmoth, Volcarona, Lunala, League of
-  Legends' Lulu, Bejeweled 3's Butterflies, Tamagotchi's milk bottle). Pinned in 5.1; no new player-visible name is
-  added, since keepsakes and tunes have no names on screen.
+- Searched for the wave 3 tune (2026-12-13): `knitpurl`, the tune's name, written the way the Music panel writes a tune
+  name. Nothing found as a game, a tune or a title; only knitting terms, a Portland yarn shop's pattern source and
+  teaching pages. A tune's name shows only in the Music panel, never in the game. The wave 3 sprites (Lulu, Granny Grate,
+  the two keepsakes, the candle, the clump and the three helper icons) add no player-visible name; 5.1 draws them
+  within the pins recorded above (the neighbours to avoid stay Frosmoth, Volcarona, Lunala, League of Legends' Lulu,
+  Bejeweled 3's Butterflies and Tamagotchi's milk bottle).
 - Searched for nights, wishes and candles (2026-12-12 and 2026-12-13), none found as a game, a message or a mechanic:
   WISH LIST, `NAME: WISH DONE!`, STAR PARCEL and the candles (nearby: The Sims 3's Wishes panel with its Lifetime Wish
   and Lifetime Happiness points; Pokemon's move Wish, which Jirachi learns; Pokemon Cafe ReMix's customer orders;
@@ -1444,10 +1443,10 @@ and a blinking AMBER corner bracket (the wave 2 one: 3 px arms, 20 ticks on, 10 
 - **B** marks the tip when it shows and does nothing else, except on the lane, where it also opens the Wish List, the
   action T23 teaches. The Basket, the card and the board keep their B for the next press.
 - **Marking** sets the bit and writes slot 23 at once off the board; on the board the next settle writes it (3.6.1).
-- **The plate and the Basket.** The Basket's layout puts Granny's name at y 96 and the control line at y 134, so the
-  Basket's plates sit at y 114 (19 rows high): the item's name and its state line stay readable above it and the
-  control line below it, and only the item's description line at y 108 to 112 is covered. The wave 2 caption plate
-  and the screen tips share `draw_plate(y, height)`.
+- **The plate and the Basket.** The Basket's layout (shelves) puts the picked item's name at y 96, its state line at
+  y 108 and the control line at y 134, so the Basket's plates sit at y 114 (19 rows high, rows 115 to 133): all three
+  lines stay readable, one above the plate and one below it, and only the empty band between them is covered. The wave 2
+  caption plate and the screen tips share `draw_plate(y, height)`.
 - **Book.** The TIPS book lists each screen tip once seen, after T15's page: pages 16.. show the tip's text from
   y 30.
 - **Wish call timer.** A `WISH DONE!` call does not count down while a screen tip's plate covers the strip, so it is
@@ -1580,9 +1579,10 @@ Wave 3 (3.11): `knitpurl` is exactly the block the Music panel's generator wrote
 mixolydian, 8 bars, tps 9, lead pulse 5; 647 literal bytes, 9 ops), and `music_scene` plays it for the Basket and the
 album (`enter_basket` and the lane's DOWN call `music_scene`; the album's B goes back through `enter_lane`, which
 plays `lamplit`). Lulu's four-note motif is `SEQ` entries 46..50, so the table reads 51 entries and a woken Lulu never
-reads past it. Cues: the Basket cursor is square 660 Hz 15 ms vol 3; a buy and a Parcel landing from the waiting queue
-play the Parcel jingle; a too-dear or unusable pick plays the no-match cue; a helper spent, a wish done and a list done
-play the heart jingle.
+reads past it. Cues: the Basket cursor is square 660 Hz 15 ms vol 3; a buy plays the Parcel jingle; a too-dear or
+unusable pick plays the no-match cue; a helper spent and a wish done play the heart jingle (a list done is the heart
+jingle of its last wish); a Parcel that waited for a mantel spot lands when a Parcel is opened, and that opening's own
+jingle plays (the Parcel jingle, or the shiny one for an aglow keepsake).
 
 ### 5.3 Code layout (one file, in this order, each section under a `// ----` banner)
 
