@@ -1,0 +1,267 @@
+// ------------------------------------------------------------ nights and wishes
+fn wish_text(w: i64) {
+    let code: i64 = WISH_CODE[w];
+    if (code > 40 && code < 47) { text("POP "); num(WISH_GOAL[w]); text(" "); treat_name(code - 40); text("S"); return; }
+    if (code > 30 && code < 36) { trick_name(code - 30); text(" TWICE"); return; }
+    switch (w) {
+        case 0: text("A ROARING CHAIN"); return;
+        case 2: text("FEED ME 6 TIMES"); return;
+        case 4: text("MAKE 4 BELLOWS"); return;
+        case 5: text("MAKE 2 POTBELLIES"); return;
+        case 7: text("SCRUB 12 SOOT"); return;
+        case 9: text("FIRE 3 BELLOWS"); return;
+        case 12: text("LIGHT 2 WITH 4 MOVES LEFT"); return;
+        case 13: text("FEED FRIENDS 15 TIMES"); return;
+        case 16: text("THAW 8 FROST"); return;
+        case 17: text("WAKE 6 KINDLINGS"); return;
+        case 20: text("WARM 6 KINDLINGS"); return;
+        default: text("6 FRIEND TRICKS"); return;
+    }
+}
+
+fn wish_open(w: i64) -> bool { return (g_friends & friend_bit(WISH_FRIEND[w])) != 0 && glints[WISH_HOUSE[w]] > 0; }
+
+fn wish_done(i: i64) -> bool { return wish_id[i] == 0 || wish_n[i] >= WISH_GOAL[wish_id[i] - 1]; }
+
+fn night_roll(k: i64) -> i64 {
+    let mut x: i64 = ((g_night + g_salt * 4096) * 2654435761 + k * 40503 + 977) & 2147483647;
+    x = ((x ^ (x >> 13)) * 1274126177) & 2147483647;
+    return (x ^ (x >> 16)) >> 4;
+}
+
+// an unfinished wish stays one more night; each empty row then takes the open wish with the lowest key:
+// +4 if the next houses cannot do it, +2 if it was on last night's list, +1 if its speaker is already on the list
+fn roll_wishes() {
+    let mut last: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (wish_id[i] > 0) { last |= 1 << (wish_id[i] - 1); }
+        if (wish_done(i) || ((g_carried >> i) & 1) != 0) { wish_id[i] = 0; wish_n[i] = 0; g_carried &= 7 - (1 << i); }
+        else { g_carried |= 1 << i; }
+    }
+    let h: i64 = first_unlit();
+    let fit: i64 = glints[h] > 0 ? -1 : WISH_FITS[h];
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (wish_id[i] > 0) { continue; }
+        let mut taken: i64 = 0;
+        let mut voices: i64 = 0;
+        for (let mut j: i64 = 0; j < 3; j += 1) {
+            if (wish_id[j] > 0) { taken |= 1 << (wish_id[j] - 1); voices |= friend_bit(WISH_FRIEND[wish_id[j] - 1]); }
+        }
+        let mut best: i64 = -1;
+        let mut best_key: i64 = 0;
+        for (let mut w: i64 = 0; w < WISHES; w += 1) {
+            if (!wish_open(w) || ((taken >> w) & 1) != 0) { continue; }
+            let tier: i64 = (((fit >> w) & 1) == 0 ? 4 : 0) + (((last >> w) & 1) != 0 ? 2 : 0) + ((voices & friend_bit(WISH_FRIEND[w])) != 0 ? 1 : 0);
+            let key: i64 = tier * 2147483648 + night_roll(i * 32 + w);
+            if (best < 0 || key < best_key) { best = w; best_key = key; }
+        }
+        wish_id[i] = best + 1;
+    }
+}
+
+fn night_due() -> bool { return g_night == 0 ? glints[WISH_OPEN_HOUSE] > 0 : g_since_night >= NIGHT_HOUSES; }
+
+fn begin_night() {
+    g_night = min_i64(g_night + 1, 4095);
+    g_since_night = 0;
+    roll_wishes();
+    save_all();
+}
+
+fn deliver_waiting() {
+    if ((g_waiting & 1) != 0 && mantel_add(3)) { g_waiting &= 2; }
+    if ((g_waiting & 2) != 0 && mantel_add(4)) { g_waiting &= 1; g_candles = 0; }
+}
+
+fn list_done() {
+    g_candles = min_i64(g_candles + 1, STAR_CANDLES);
+    trace_wish(100 + g_candles);
+    if ((g_waiting & 1) != 0) { warm_front(WARM_MANTEL_FULL); } else { g_waiting |= 1; }
+    if (g_candles >= STAR_CANDLES) { g_waiting |= 2; }
+    deliver_waiting();
+}
+
+fn wish_count(code: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let w: i64 = wish_id[i] - 1;
+        if (w < 0 || WISH_CODE[w] != code || wish_done(i)) { continue; }
+        wish_n[i] += 1;
+        if (!wish_done(i)) { continue; }
+        give_hp(WISH_FRIEND[w], HP_WISH);
+        g_buttons = min_i64(g_buttons + WISH_BUTTONS, 999999);
+        g_wish_friend = WISH_FRIEND[w];
+        g_wish_call_t = 90;
+        trace_wish(w);
+        play_seq(J_HEART);
+        if (wish_done(0) && wish_done(1) && wish_done(2)) { list_done(); }
+    }
+}
+
+// ------------------------------------------------------------ the end of a house
+fn pick_star() -> i64 {
+    let mut best: i64 = 0;
+    let mut score: i64 = 0;
+    for (let mut i: i64 = 0; i < host_count(); i += 1) {
+        let f: i64 = host_at(i);
+        let s: i64 = tricks_f[f - 1] * 1000 + grown_f[f - 1];
+        if (s > score) { score = s; best = f; }
+    }
+    return best;
+}
+
+fn begin_results() {
+    g_mode = M_RESULTS;
+    music_scene();
+    g_r_beat = 0;
+    g_r_t = 0;
+    g_paused = false;
+    g_r_won = g_end == 1;
+    for (let mut f: i64 = 0; f < 6; f += 1) { life_tricks[f] = min_i64(life_tricks[f] + tricks_f[f], 1023); }
+    g_r_btn = g_btn_house;
+    g_r_hugs = 0;
+    g_r_pts = 0;
+    g_r_glints = 0;
+    g_r_star = 0;
+    g_r_wrap = 0;
+    g_r_befriend = false;
+    g_life_matches = min_i64(g_life_matches + g_warm_gain, LIFE_MATCHES_CAP);
+    warm_front(g_warm_gain);
+    g_best_chain_ever = max_i64(g_best_chain_ever, min_i64(g_best_chain, 31));
+    if (g_r_won) {
+        g_r_hugs = g_moves;
+        g_r_pts = g_moves * PTS_HUG;
+        g_score += g_r_pts;
+        for (let mut i: i64 = 0; i < g_r_hugs; i += 1) { give_hp(host_at(i % host_count()), HP_HUG); }
+        g_r_btn += g_r_hugs;
+        g_r_glints = glints_for(g_moves);
+        glints[g_house] = max_i64(glints[g_house], g_r_glints);
+        g_r_star = host_count() > 1 ? pick_star() : 0;
+        if (g_r_star != 0) { give_hp(g_r_star, HP_STAR); stars[g_r_star - 1] = min_i64(stars[g_r_star - 1] + 1, 255); }
+        if (mantel_add(g_r_glints)) { g_r_wrap = g_r_glints; } else { g_r_wrap = 9; warm_front(WARM_MANTEL_FULL); }
+        warm_front(WARM_PER_HOUSE);
+        g_since_night = min_i64(g_since_night + 1, 7);
+        if (g_moves >= 4) { wish_count(52); }
+        g_r_friend = street_friend(g_house);
+        if (sleepover(g_house) && g_befriended && (g_friends & friend_bit(g_r_friend)) == 0) {
+            g_r_befriend = true;
+            g_friends = g_friends | friend_bit(g_r_friend);
+            give_hp(g_r_friend, HEART_AT[0]);
+        }
+    }
+    g_buttons = min_i64(g_buttons + g_r_btn, 999999);
+    trace_end();
+    drop_board();
+    save_all();
+}
+
+fn beat_applies(b: i64) -> bool {
+    if (b == 0 || b == 5) { return true; }
+    if (!g_r_won) { return false; }
+    if (b == 3) { return g_r_star != 0; }
+    return true;
+}
+
+fn new_hearts(f: i64) -> i64 { return hearts_of(f) - hearts_for(hp_before[f - 1]); }
+
+fn hearts_popped() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < host_count(); i += 1) { n += new_hearts(host_at(i)); }
+    return n;
+}
+
+fn pop_start(n: i64) -> i64 { return 10 + n * 14; }
+
+fn beat_sound(b: i64) {
+    if (b == 2) { play_seq(J_GLINT); }
+    else if (b == 3) { play_seq(J_HEART); }
+    else if (b == 4) { play_seq(J_PARCEL); }
+}
+
+fn beat_animated(b: i64) -> bool { return b == 1 || b == 2 || b == 4 || (b == 5 && hearts_popped() > 0); }
+
+fn beat_done() -> bool { return g_r_t >= BEAT_TICKS || !beat_animated(g_r_beat); }
+
+fn leave_results() {
+    if (g_r_befriend) { g_mode = M_BEFRIEND; g_screen_t = 0; play_seq(J_BEFRIEND); return; }
+    after_results();
+}
+
+fn after_results() {
+    let played: i64 = g_house;
+    if (g_r_won && g_house < HOUSES - 1) { g_sel_house = g_house + 1; }
+    enter_lane();
+    g_wick_x = 8 + played * 32 + 9;
+    if (front_warm()) { enter_mantel(true); }
+}
+
+// Wick stays where he stood, so a walk from the house just played still shows after the mantel
+fn leave_mantel() {
+    let wick: i64 = g_wick_x;
+    enter_lane();
+    g_wick_x = wick;
+}
+
+fn enter_mantel(opening: bool) {
+    g_mode = M_MANTEL;
+    g_screen_t = 0;
+    g_pick = 0;
+    g_taps = 0;
+    g_o_show = false;
+    g_opening = opening;
+    music_scene();
+}
+
+fn update_results() {
+    g_r_t += 1;
+    if (g_r_beat == 5) {
+        for (let mut n: i64 = 0; n < hearts_popped(); n += 1) {
+            if (g_r_t == pop_start(n)) { voice(1, 9); tone(PENTA[min_i64(n + 3, 7)], PENTA[min_i64(n + 3, 7)] * 2, 120); }
+        }
+    }
+    if (btnp(BTN_B)) { g_r_t = 400; return; }
+    if (!btnp(BTN_A) || g_r_t < RESULTS_A_GUARD) { return; }
+    if (!beat_done()) { g_r_t = 400; return; }
+    let mut b: i64 = g_r_beat + 1;
+    while (b <= 5 && !beat_applies(b)) { b += 1; }
+    if (b > 5) { leave_results(); return; }
+    g_r_beat = b;
+    g_r_t = 0;
+    beat_sound(b);
+}
+
+fn update_befriend() {
+    g_screen_t += 1;
+    if (g_screen_t == 45) { play_seq(J_PIP + 5 * (g_r_friend - 1)); }
+    if (btnp(BTN_A) && g_screen_t > BEFRIEND_WAIT) { after_results(); }
+}
+
+fn update_mantel() {
+    g_screen_t += 1;
+    if (g_o_show) {
+        if ((btnp(BTN_A) || btnp(BTN_B)) && g_screen_t >= REVEAL_GUARD) { g_o_show = false; g_taps = 0; if (!front_warm()) { leave_mantel(); } }
+        return;
+    }
+    if (btnp(BTN_B)) { leave_mantel(); return; }
+    if (btnp(LEFT) && g_pick > 0) { g_pick -= 1; }
+    if (btnp(RIGHT) && g_pick < 2) { g_pick += 1; }
+    if (btnp(BTN_A) && g_pick == 0 && front_warm() && (!g_opening || g_screen_t > MANTEL_OPEN_GUARD)) {
+        g_taps += 1;
+        g_shake = 4 + g_taps * 2;
+        voice(4, 8);
+        tone(300 + g_taps * 100, 200, 60);
+        if (g_taps >= 3) { open_front(); g_o_show = true; g_screen_t = 0; }
+    }
+}
+
+fn update_album() {
+    g_screen_t += 1;
+    if (btnp(BTN_B)) { enter_lane(); return; }
+    if (btnp(LEFT) && g_album_page > 0) { g_album_page -= 1; }
+    if (btnp(RIGHT) && g_album_page < keep_friends() - 1) { g_album_page += 1; }
+}
+
+fn update_wishes() {
+    g_screen_t += 1;
+    if (btnp(BTN_B) || (btnp(BTN_A) && g_screen_t > LANE_A_GUARD)) { enter_lane(); }
+}
+

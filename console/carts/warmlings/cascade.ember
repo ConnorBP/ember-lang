@@ -1,0 +1,396 @@
+// ------------------------------------------------------------ resolving a match
+fn in_run(c: i64, r: i64) -> bool {
+    let s: i64 = run_c[r] as i64;
+    let d: i64 = run_d[r] as i64;
+    return c >= s && (c - s) % d == 0 && (c - s) / d < (run_l[r] as i64);
+}
+
+fn special_site(r: i64) -> i64 {
+    let s: i64 = run_c[r] as i64;
+    let d: i64 = run_d[r] as i64;
+    let l: i64 = run_l[r] as i64;
+    for (let mut i: i64 = 0; i < l; i += 1) {
+        let c: i64 = s + i * d;
+        if (((mark[c] as i64) & M_RUN) == M_RUN && plain(c)) { return c; }
+    }
+    if (g_sa >= 0 && in_run(g_sa, r) && plain(g_sa)) { return g_sa; }
+    if (g_sb >= 0 && in_run(g_sb, r) && plain(g_sb)) { return g_sb; }
+    let mid: i64 = s + (l / 2) * d;
+    if (plain(mid)) { return mid; }
+    for (let mut i: i64 = 0; i < l; i += 1) { if (plain(s + i * d)) { return s + i * d; } }
+    return -1;
+}
+
+fn plan_special(r: i64) {
+    let l: i64 = run_l[r] as i64;
+    let site: i64 = special_site(r);
+    if (site < 0 || ns_n >= 16) { return; }
+    let crossed: bool = ((mark[site] as i64) & M_RUN) == M_RUN;
+    let mut s: i64 = 0;
+    if (l >= 5) { s = SP_LANTERN; } else if (crossed) { s = SP_POT; } else if (l == 4) { s = SP_BELLOWS; }
+    if (s == 0) { return; }
+    for (let mut i: i64 = 0; i < ns_n; i += 1) { if ((ns_c[i] as i64) == site) { return; } }
+    ns_c[ns_n] = site as u8;
+    ns_v[ns_n] = piece(kind_of(site), s, 0);
+    ns_n += 1;
+    ev(3 + s, site);
+}
+
+fn on_board(x: i64, y: i64) -> bool { return x >= 0 && x < N && y >= 0 && y < N; }
+
+fn apart(a: i64, b: i64) -> i64 { return abs_i64(a % N - b % N) + abs_i64(a / N - b / N); }
+
+fn within(d: i64, c: i64, reach: i64) -> bool { return abs_i64(d % N - c % N) <= reach && abs_i64(d / N - c / N) <= reach; }
+
+fn blast(x: i64, y: i64) {
+    if (on_board(x, y) && !hole(y * N + x)) { add_mark(y * N + x, M_BLAST); }
+}
+
+fn melt_into(c: i64, k: i64) {
+    if (mark[c] == 0 && plain(c)) { bd[c] = k as u8; }
+}
+
+// a block of cells is blasted, or melted into kind k when k is above 0
+fn block(x0: i64, y0: i64, x1: i64, y1: i64, k: i64) {
+    for (let mut y: i64 = max_i64(y0, 0); y <= min_i64(y1, N - 1); y += 1) {
+        for (let mut x: i64 = max_i64(x0, 0); x <= min_i64(x1, N - 1); x += 1) {
+            if (k > 0) { melt_into(y * N + x, k); } else { blast(x, y); }
+        }
+    }
+}
+
+fn fire(c: i64) {
+    let s: i64 = spc_of(c);
+    let k: i64 = kind_of(c);
+    let x: i64 = c % N;
+    let y: i64 = c / N;
+    add_mark(c, M_FIRED);
+    ev(6 + s, c);
+    if (s == SP_BELLOWS) {
+        for (let mut i: i64 = 0; i < y; i += 1) { blast(x, i); }
+        g_shake = 6;
+    } else if (s == SP_POT) {
+        block(x - 1, y - 1, x + 1, y + 1, k);
+    } else {
+        blast_kind(k, y * N);
+        g_shake = 10;
+    }
+}
+
+fn fire_specials() {
+    let mut more: bool = true;
+    let mut pass: i64 = 0;
+    while (more && pass < 8) {
+        more = false;
+        for (let mut c: i64 = 0; c < NC; c += 1) {
+            let m: i64 = mark[c] as i64;
+            if ((m & M_GONE) != 0 && (m & M_FIRED) == 0 && spc_of(c) != 0 && !clump(c)) { fire(c); more = true; }
+        }
+        pass += 1;
+    }
+}
+
+// ------------------------------------------------------------ friends and their tricks
+fn zigzag(c: i64, n: i64) {
+    let mut x: i64 = c % N;
+    let mut y: i64 = c / N;
+    let mut dx: i64 = x < N - 1 ? 1 : -1;
+    let mut left: i64 = n;
+    while (left > 0 && y < N - 1) {
+        y += 1;
+        blast(x, y);
+        left -= 1;
+        if (x + dx < 0 || x + dx >= N) { dx = -dx; }
+        x += dx;
+        if (left > 0) { blast(x, y); left -= 1; }
+        dx = -dx;
+    }
+    if (left == n) { blast(c % N - 1, c / N); blast(c % N + 1, c / N); }
+}
+
+fn yawn(c: i64, rows: i64) {
+    let y: i64 = c / N;
+    for (let mut r: i64 = y - rows; r <= y + rows; r += 1) {
+        if (r >= 0 && r < N) { for (let mut x: i64 = 0; x < N; x += 1) { blast(x, r); } }
+    }
+}
+
+// pops the treat nearest to the friend of every kind, two of each with the upgrade
+fn tick_off(c: i64, per_kind: i64) {
+    for (let mut k: i64 = 1; k <= g_kinds; k += 1) {
+        for (let mut n: i64 = 0; n < per_kind; n += 1) {
+            let mut best: i64 = -1;
+            let mut near: i64 = 99;
+            for (let mut d: i64 = 0; d < NC; d += 1) {
+                let dist: i64 = apart(d, c);
+                if (matchable(d) == k && size_of(d) == 0 && ((mark[d] as i64) & M_BLAST) == 0 && dist < near) { best = d; near = dist; }
+            }
+            if (best >= 0) { add_mark(best, M_BLAST); }
+        }
+    }
+}
+
+// scrubs every soot layer and thaws every frost around the friend
+fn sneeze(c: i64, reach: i64) {
+    for (let mut d: i64 = 0; d < NC; d += 1) {
+        if (!within(d, c, reach)) { continue; }
+        while (soot_at(d) > 0) { scrub(d); }
+        while (frost_at(d) > 0) { thaw(d); }
+    }
+}
+
+// warms the farthest kindling or sleeper two steps, so a grey one wakes; with none on the board her column pops, and at three hearts so do its neighbours
+fn warm_wings(c: i64, wide: bool) {
+    let mut far: i64 = -1;
+    let mut dist: i64 = -1;
+    for (let mut d: i64 = 0; d < NC; d += 1) {
+        if (fixed(d) && spc_of(d) <= SUB_SLEEPER && apart(d, c) > dist) { far = d; dist = apart(d, c); }
+    }
+    if (far >= 0) {
+        warm_fixed(far);
+        if (fixed(far)) { warm_fixed(far); }
+        return;
+    }
+    for (let mut y: i64 = 0; y < N; y += 1) {
+        blast(c % N, y);
+        if (wide) { blast(c % N - 1, y); blast(c % N + 1, y); }
+    }
+}
+
+fn trick(c: i64) {
+    let f: i64 = kind_of(c);
+    let up: bool = hearts_of(f) >= 3;
+    if (f == 1) { zigzag(c, up ? 8 : 6); }
+    else if (f == 2) { yawn(c, up ? 1 : 0); }
+    else if (f == 3) { tick_off(c, up ? 2 : 1); }
+    else if (f == 4) { sneeze(c, up ? 3 : 2); }
+    else { warm_wings(c, up); }
+    g_tricks += 1;
+    tricks_f[f - 1] += 1;
+    give_hp(f, HP_TRICK);
+    g_score += PTS_TRICK;
+    g_shake = 8;
+    if (f == street_friend(g_house)) { g_befriended = true; }
+    g_chatter = f;
+    g_chatter_t = 90;
+    ev(3, c);
+}
+
+fn feed(c: i64) {
+    let mut w: i64 = size_of(c) + 1;
+    grown_f[kind_of(c) - 1] += 1;
+    give_hp(kind_of(c), HP_GROW);
+    g_score += PTS_GROW;
+    if (w > 3) { trick(c); w = 1; } else { ev(2, c); }
+    bd[c] = piece(kind_of(c), 0, w);
+}
+
+fn marked_near(c: i64, bits: i64) -> bool {
+    let x: i64 = c % N;
+    let y: i64 = c / N;
+    return (((mark[c] as i64) & bits) != 0) || (x > 0 && ((mark[c - 1] as i64) & bits) != 0) || (x < N - 1 && ((mark[c + 1] as i64) & bits) != 0)
+        || (y > 0 && ((mark[c - N] as i64) & bits) != 0) || (y < N - 1 && ((mark[c + N] as i64) & bits) != 0);
+}
+
+fn feed_friends() {
+    let mut fed: i64 = 0;
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (size_of(c) != 0 && marked_near(c, M_RUN)) { fed |= 1 << c; }
+    }
+    for (let mut c: i64 = 0; c < NC; c += 1) { if (((fed >> c) & 1) != 0) { feed(c); } }
+}
+
+// ------------------------------------------------------------ popping
+fn warm_fixed(c: i64) {
+    let sleeper: i64 = spc_of(c) == SUB_SLEEPER ? 2 : 0;
+    if (!warm_at(c)) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; ev(11 + sleeper, c); return; }
+    soot_layers[c] = ((soot_layers[c] as i64) - WARM_BIT) as u8;
+    g_score += PTS_WAKE;
+    if (sleeper != 0) { bd[c] = piece(street_friend(g_house), 0, 1); g_hosts |= friend_bit(street_friend(g_house)); }
+    else { bd[c] = 0; g_woken += 1; }
+    ev(12 + sleeper, c);
+    spark_burst(c, GLOW);
+}
+
+fn warm_sleepers() {
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (!fixed(c)) { continue; }
+        if (marked_near(c, 255)) { if (clump(c)) { scrub_clump(c); } else { warm_fixed(c); } }
+    }
+}
+
+fn thaw(c: i64) {
+    soot_layers[c] = ((soot_layers[c] as i64) - 4) as u8;
+    g_thawed += 1;
+    g_score += PTS_SOOT;
+    ev(15, c);
+    spark_burst(c, FROST);
+}
+
+fn scrub(c: i64) {
+    let s: i64 = soot_at(c);
+    if (s > 0) { soot_layers[c] = ((soot_layers[c] as i64) - 1) as u8; g_soot_left -= 1; g_score += PTS_SOOT; ev(10, c); }
+}
+
+// a scrubbed clump leaves an empty cell; on the hearth row it drops a Button
+fn scrub_clump(c: i64) {
+    if (c >= NC - N) { fly_button(c); g_btn_house += 1; }
+    ev(10, c);
+    bd[c] = 0;
+    g_score += PTS_SOOT;
+    g_soot_left = max_i64(g_soot_left - 1, 0);
+    spark_burst(c, FOG);
+}
+
+fn resolve_marks() {
+    ns_n = 0;
+    for (let mut r: i64 = 0; r < run_n; r += 1) { plan_special(r); }
+    feed_friends();
+    fire_specials();
+    g_specials += ns_n;
+    g_score += ns_n * PTS_SPECIAL;
+    g_warm_gain += run_n;
+}
+
+fn resolve_pop() {
+    let mut popped: i64 = 0;
+    warm_sleepers();
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (((mark[c] as i64) & M_GONE) != 0) {
+            scrub(c);
+            if (frost_at(c) > 0) { thaw(c); }
+            else if (size_of(c) == 0 && !fixed(c)) {
+                if (kind_of(c) == g_gather_kind) { g_gathered += 1; ev(17, c); }
+                wish_count(40 + kind_of(c));
+                spark_burst(c, kind_color(kind_of(c)));
+                bd[c] = 0;
+                popped += 1;
+            }
+        }
+    }
+    for (let mut i: i64 = 0; i < ns_n; i += 1) { bd[ns_c[i] as i64] = ns_v[i]; }
+    g_score += popped * PTS_POP * min_i64(g_chain, 6);
+}
+
+// ------------------------------------------------------------ rising and refilling
+fn settle_column(x: i64) {
+    let mut w: i64 = 0;
+    while (w < N && stays(w * N + x)) { w += 1; }
+    let first: i64 = w;
+    for (let mut r: i64 = 0; r < N; r += 1) {
+        let c: i64 = r * N + x;
+        if (!stays(c) && bd[c] != 0) {
+            if (r != w) {
+                let d: i64 = w * N + x;
+                bd[d] = bd[c];
+                bd[c] = 0;
+                off[d] = ((off[c] as i64) + (r - w) * CELL) as u8;
+                off[c] = 0;
+            }
+            w += 1;
+            while (w < N && stays(w * N + x)) { w += 1; }
+        }
+    }
+    let fresh: i64 = (N - first) * CELL;
+    for (let mut r: i64 = w; r < N; r += 1) {
+        let c: i64 = r * N + x;
+        if (!stays(c)) { bd[c] = new_kind() as u8; off[c] = fresh as u8; }
+    }
+}
+
+fn settle_all() {
+    for (let mut x: i64 = 0; x < N; x += 1) { settle_column(x); }
+    g_rise_v = 1;
+}
+
+fn step_rise() -> bool {
+    let mut moving: bool = false;
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        let o: i64 = off[c] as i64;
+        if (o > 0) { off[c] = max_i64(0, o - g_rise_v) as u8; moving = true; }
+    }
+    g_rise_v = min_i64(g_rise_v + 1, RISE_MAX);
+    return moving;
+}
+
+// a lantern on the highest cell of its column lifts off at the end of the move; the others climb a cell
+fn lantern_lift() -> bool {
+    let mut any: bool = false;
+    clear_marks();
+    for (let mut x: i64 = 0; x < N; x += 1) {
+        let mut top: i64 = x;
+        while (top < NC - N && hole(top)) { top += N; }
+        if (spc_of(top) == SP_LANTERN) { add_mark(top, M_BLAST); any = true; }
+    }
+    return any;
+}
+
+// every clump with a movable piece below swaps with it, the lowest rows first; the piece rises into the clump's cell
+fn sink_clumps() -> bool {
+    let mut moved: bool = false;
+    for (let mut c: i64 = NC - N - 1; c >= 0; c -= 1) {
+        if (clump(c) && movable(c + N)) {
+            swap_cells(c, c + N);
+            off[c] = CELL as u8;
+            moved = true;
+        }
+    }
+    return moved;
+}
+
+fn climb_lanterns() -> bool {
+    let mut moved: bool = false;
+    for (let mut c: i64 = N; c < NC; c += 1) {
+        let mut u: i64 = c - N;
+        while (u >= N && hole(u)) { u -= N; }
+        if (spc_of(c) == SP_LANTERN && !hole(u) && spc_of(u) != SP_LANTERN && movable(u)) {
+            swap_cells(c, u);
+            off[u] = ((c - u) / N * CELL) as u8;
+            moved = true;
+        }
+    }
+    return moved;
+}
+
+// ------------------------------------------------------------ stirring a dead board
+// the test splices a body in when it sets BOT_TRACE to 1 (2.4)
+fn dead_board_hook() { }
+
+// puts the movable pieces back in a new order, never completing a run behind a cell
+fn stir_once() {
+    let mut n: i64 = 0;
+    for (let mut c: i64 = 0; c < NC; c += 1) { if (movable(c)) { pool[n] = bd[c]; n += 1; } }
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (!movable(c)) { continue; }
+        let mut j: i64 = brnd(n);
+        let mut tries: i64 = 0;
+        while (tries < n && makes_run_back(c, (pool[j] as i64) & 7)) { j = (j + 1) % n; tries += 1; }
+        bd[c] = pool[j];
+        n -= 1;
+        pool[j] = pool[n];
+    }
+}
+
+// when the shuffles fail, plain treats are drawn again; friends, specials and fixed cells stay
+fn refill_plain() {
+    for (let mut c: i64 = 0; c < NC; c += 1) { if (plain(c)) { bd[c] = 0; } }
+    for (let mut c: i64 = 0; c < NC; c += 1) { if (bd[c] == 0 && !hole(c)) { bd[c] = random_kind_at(c) as u8; } }
+}
+
+// one try per tick, so a dead board never costs more than one scan in a tick
+fn stir_step() {
+    if (g_t <= STIR_TRIES) { stir_once(); } else { refill_plain(); }
+    if (find_matches() == 0 && find_move(-1) >= 0) { end_stir(); }
+}
+
+fn lift_all() {
+    for (let mut c: i64 = 0; c < NC; c += 1) { off[c] = (N * CELL) as u8; }
+    g_rise_v = 1;
+}
+
+fn end_stir() {
+    lift_all();
+    g_climbed = true;
+    set_phase(P_RISE);
+}
+

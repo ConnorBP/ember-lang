@@ -1,0 +1,51 @@
+// WARMLINGS - a swap-and-merge puzzle for the Ember Pocket.
+//
+// The coldest night of the year has put the warmlings, ember critters no bigger than a thimble, to sleep in the
+// sooty hearths of Cinder Close. Swap treats to make lines of three or more: they pop, the rest drift UP in the
+// heat and new treats bubble up from the hearth. A friend caught beside a match eats and grows (Tiny, Plump,
+// Glowing); a Glowing friend that eats again fires its trick. Light every house on the close.
+//
+//   d-pad  move the cursor (hold to repeat)     A  lift a treat, then a direction swaps it     B  put it down
+//   SELECT  lift the hinted treat                START  pause
+//
+// This is live code: edit anything and the console recompiles as you type and keeps the game running.
+//   1. Recolour a friend: tint_friend() in draw_board.ember holds one pal(...) line per friend.
+//   2. Redraw a treat: its pixels are the hex art under S_TREAT in load_sprites_board() in sprites_board.ember.
+//   3. Tune a house: the LV_ tables in constants.ember hold its moves, goals and layout.
+
+// the palette, buttons, test hooks, tuning, cells, screens, and the house and tutorial tables
+import "constants.ember";
+// the globals: the board, the houses, the phase machine, the saved progress and the results
+import "state.ember";
+// the art of the treats, specials, kindling, sleeper and the first six friends
+import "sprites_board.ember";
+// the art of the next six friends, keepsakes and frost, then the parcel, icons and Wick
+import "sprites_wave2_lane.ember";
+// the art of the last three friends, two keepsakes, the clump, Granny, the candle and the helpers
+import "sprites_wave3.ember";
+// cells and pieces, hearts, making a board and finding matches
+import "board.ember";
+// resolving a match, friends and their tricks, popping, rising, refilling and stirring a dead board
+import "cascade.ember";
+// goals, starting a house, and the board phases: swap, pop, combo, settle and idle
+import "goals_phases.ember";
+// the scripted tutorial tips and the screen tips
+import "tips.ember";
+// sparks, drawing the board and the HUD, and the bot channel stub
+import "draw_board.ember";
+// hosts, hearts and the mantel, parcels, keepsakes and the album
+import "mantel_album.ember";
+// nights and wishes, then the end of a house and the updates of the results, mantel, album and wishes screens
+import "wishes_results.ember";
+// the title, the lane, the goal card, Granny's Basket, the pause menu and the helpers
+import "lane_basket_helpers.ember";
+// sound cues, the saves and the suspended board
+import "sound_saves.ember";
+// drawing: text helpers, portraits, the results, the mantel and the album
+import "draw_results_album.ember";
+// drawing: wishes, the goal card, the title, the lane, the Basket, the pause menu and the helper panel
+import "draw_lane_basket.ember";
+// what each screen updates and draws every tick, and the bot channel hooks
+import "lifecycle.ember";
+// the five tunes, the tune of each screen, and the entry points (boot, reload and tick)
+import "tunes_boot.ember";

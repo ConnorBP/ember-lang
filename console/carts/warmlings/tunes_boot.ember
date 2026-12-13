@@ -1,0 +1,104 @@
+// ------------------------------------------------------------ music
+// @tune lamplit begin  gen=1 mood=calm seed=3 rolls=0.0.0.0.0
+// F ionian, 113 bpm, 8 bars, lead triangle vol 6. Call tune_lamplit(); to play it.
+fn tune_lamplit() {
+    music(r"""tune lamplit tps 8 key F mode major lead triangle 6
+lead   7.....6.7.......|5...5...5.....5.|7.....6.7.......|4...4...4.....4.|7.....6.7.......|5...5...3.....3.|7.....8.9.......|4...6...4.....4.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3...............
+drums  ................|................|................|................|................|................|................|................
+chords 05340304
+    """);
+}
+// @tune lamplit end
+
+// @tune warmhands begin  gen=1 mood=upbeat seed=5 rolls=0.0.0.0.0
+// C major pentatonic, 90 bpm, 8 bars, lead pulse vol 6. Call tune_warmhands(); to play it.
+fn tune_warmhands() {
+    music(r"""tune warmhands tps 10 key C mode pentatonic lead pulse 6
+lead   7.787.5.2.454.7.|42.21.0.10.01.1.|7.787.5.2.455.7.|52.40.0.02.15.7.|7.787.5.2.454.7.|54.40.0.01.10.0.|8.898.7.4.788.4.|21.42.1.02.10.0.
+bass   r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.62
+chords 04530340
+    """);
+}
+// @tune warmhands end
+
+// @tune lastcoals begin  gen=1 mood=tense seed=2 rolls=0.0.0.0.0
+// A minor pentatonic, 129 bpm, 4 bars, lead square vol 5. Call tune_lastcoals(); to play it.
+fn tune_lastcoals() {
+    music(r"""tune lastcoals tps 7 key A mode minor_pentatonic lead square 5
+lead   4..3..4.2...4...|6.4...3.3..3....|2..0..2.0...2...|6.4...6.b..b....
+bass   r..r..r.r..r..o.|r..r..r.r..r..o.|r..r..r.r..r..o.|r..r..r.r..rf.t.
+arp    -...............|-...............|-...............|-...............
+drums  5..524141.4.6.4.|5..524141.4.6.4.|5..524141.4.6.4.|5..524141.4.6.62
+chords 0654
+    """);
+}
+// @tune lastcoals end
+
+// @tune snooze begin  gen=1 mood=calm seed=7 rolls=0.0.0.0.0
+// D dorian, 75 bpm, 4 bars, lead triangle vol 5. Call tune_snooze(); to play it.
+fn tune_snooze() {
+    music(r"""tune snooze tps 12 key D mode dorian lead triangle 5
+lead   4.......4.2.....|7...7...5.....5.|4.......4.2.....|8...8...a.....7.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0526
+    """);
+}
+// @tune snooze end
+
+// @tune knitpurl begin  gen=1 mood=upbeat seed=9 rolls=0.0.0.0.0
+// G mixolydian, 100 bpm, 8 bars, lead pulse vol 5. Call tune_knitpurl(); to play it.
+fn tune_knitpurl() {
+    music(r"""tune knitpurl tps 9 key G mode mixolydian lead pulse 5
+lead   21.24.3.23.20.0.|3.423.2.0.000.0.|43.46.5.45.44.4.|7.889.a.9.a97.7.|21.24.3.23.20.0.|4.534.3.1.001.1.|21.25.4.23.22.5.|7.677.8.a.bba.9.
+bass   r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.o.|r.r.o.o.r.r.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.413.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.413.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.413.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.413.62
+chords 03400453
+    """);
+}
+// @tune knitpurl end
+
+// the tune that belongs to the screen; called where the screen changes, and from @on_reload
+fn music_scene() {
+    if (g_mode == M_BOARD) { if (g_moves <= 5) { tune_lastcoals(); } else if (sleepover(g_house)) { tune_snooze(); } else { tune_warmhands(); } }
+    else if (g_mode == M_BASKET || g_mode == M_ALBUM) { tune_knitpurl(); }
+    else { tune_lamplit(); }
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites_board();
+    load_sprites_friends();
+    load_sprites_wave2();
+    load_sprites_lane();
+    load_sprites_wave3();
+    g_has_save = load_all();
+    music_volume(g_music == 1 ? 15 : 0);
+    trace_loaded();
+    g_mode = M_TITLE;
+    music_scene();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites_board();
+    load_sprites_friends();
+    load_sprites_wave2();
+    load_sprites_lane();
+    load_sprites_wave3();
+    music_scene();
+}
+
+@on_tick
+fn tick() {
+    tick_seq();
+    update_screen();
+    draw_screen();
+}

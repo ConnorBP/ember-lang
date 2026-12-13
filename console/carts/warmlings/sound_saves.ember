@@ -1,0 +1,244 @@
+// ------------------------------------------------------------ sound
+const J_GLINT: i64 = 0;
+const J_HEART: i64 = 4;
+const J_PARCEL: i64 = 7;
+const J_SHINY: i64 = 12;
+const J_BEFRIEND: i64 = 18;
+const J_PIP: i64 = 26;
+const SEQ: i64[51] = [784, 988, 1175, -1, 659, 880, -1, 523, 659, 784, 1046, -1, 784, 1046, 1318, 1568, 2093, -1, 523, 659, 784, 659, 784, 1046, 1318, -1, 784, 988, 784, 1175, -1, 392, 330, 392, 262, -1, 659, 784, 659, 988, -1, 1047, 880, 1047, 784, -1, 1175, 1568, 1319, 1760, -1];
+
+fn seq_ms(i: i64) -> i64 {
+    let mut n: i64 = 0;
+    while (SEQ[i + n] >= 0) { n += 1; }
+    return n * 100;
+}
+
+fn play_seq(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(seq_ms(start));
+}
+
+fn tick_seq() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let n: i64 = SEQ[g_seq_i];
+    if (n < 0) { g_seq_i = -1; return; }
+    voice(1, 9);
+    tone(n, n, 70);
+    g_seq_i += 1;
+    g_seq_t = 5;
+}
+
+
+// ------------------------------------------------------------ saves (slots 0..25 and the checksum in 63)
+const WL_MAGIC: i64 = 1464598528;
+const WL_VERSION: i64 = 1;
+const SAVE_WORDS: i64 = 26;
+const LIFE_MATCHES_CAP: i64 = 2097151;
+const SLOT_SUM: i64 = 63;
+global sv: i64[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+fn glint_word(k: i64) -> i64 {
+    let mut w: i64 = 0;
+    for (let mut i: i64 = 0; i < 15; i += 1) { w |= glints[k * 15 + i] << (2 * i); }
+    return w;
+}
+
+// houses 46 to 50 keep their Glints above slot 24's lifetime matches
+fn last_glints() -> i64 {
+    let mut w: i64 = 0;
+    for (let mut i: i64 = 0; i < 5; i += 1) { w |= glints[45 + i] << (2 * i); }
+    return w;
+}
+
+fn save_word(i: i64) -> i64 {
+    if (i == 0) { return WL_MAGIC + WL_VERSION; }
+    if (i == 1) { return cleared_count() + g_friends * 64 + (g_music == 1 ? 15 : 0) * 65536 + g_flags * 1048576; }
+    if (i >= 2 && i <= 4) { return glint_word(i - 2); }
+    if (i == 5) { return g_buttons; }
+    if (i >= 7 && i <= 12) { return hp[i - 7] + stars[i - 7] * 4096 + life_tricks[i - 7] * 1048576; }
+    if (i >= 13 && i <= 18) { return own[i - 13] + shiny[i - 13] * 64 + dups[i - 13] * 4096; }
+    if (i == 19) { return (mantel_wrap[0] + mantel_warmth[0] * 8) + (mantel_wrap[1] + mantel_warmth[1] * 8) * 1024 + (mantel_wrap[2] + mantel_warmth[2] * 8) * 1048576; }
+    if (i == 20) { return (wish_id[0] + wish_n[0] * 32) + (wish_id[1] + wish_n[1] * 32) * 1024 + (wish_id[2] + wish_n[2] * 32) * 1048576; }
+    if (i == 21) { return g_night + g_since_night * 4096 + g_candles * 32768 + g_pity * 262144 + g_streak * 2097152 + g_waiting * 33554432 + g_carried * 134217728; }
+    if (i == 22) { return helpers[0] + helpers[1] * 32 + helpers[2] * 1024 + g_decor_own * 32768 + g_decor_show * 8388608; }
+    if (i == 23) { return tips_seen; }
+    if (i == 24) { return g_life_matches + last_glints() * 2097152; }
+    if (i == 25) { return g_best_chain_ever + g_serial * 32 + g_salt * 33554432; }
+    return 0;
+}
+
+fn save_all() {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < SAVE_WORDS; i += 1) {
+        let w: i64 = save_word(i);
+        sum = (sum * 31 + w) & 2147483647;
+        if (w != sv[i]) { save(i, w); sv[i] = w; }
+    }
+    if (sum != sv[SLOT_SUM]) { save(SLOT_SUM, sum); sv[SLOT_SUM] = sum; }
+}
+
+// ------------------------------------------------------------ the suspended board (slots 26 to 53)
+const SB_MAGIC: i64 = 1397882881;
+const SB_SUM: i64 = 53;
+const CODE_OF: i64[128] = [0, 1, 5, 9, 13, 17, 21, 43, 0, 2, 6, 10, 14, 18, 22, 45, 0, 3, 7, 11, 15, 19, 23, 47, 0, 4, 8, 12, 16, 20, 24, 0, 0, 25, 28, 31, 34, 37, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 29, 32, 35, 38, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 27, 30, 33, 36, 39, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const PIECE_OF: i64[64] = [0, 1, 9, 17, 25, 2, 10, 18, 26, 3, 11, 19, 27, 4, 12, 20, 28, 5, 13, 21, 29, 6, 14, 22, 30, 33, 65, 97, 34, 66, 98, 35, 67, 99, 36, 68, 100, 37, 69, 101, 38, 70, 102, 7, 7, 15, 15, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+// a saved cell has the piece of its code and the soot and frost it was saved with; a hole stays a hole
+fn put_code(c: i64, v: i64) {
+    if (hole(c)) { return; }
+    let p: i64 = v & 63;
+    bd[c] = PIECE_OF[p] as u8;
+    soot_layers[c] = (((v >> 6) & 3) + 4 * ((v >> 8) & 3) + (p == 44 || p == 46 ? WARM_BIT : 0)) as u8;
+}
+
+fn host_tricks(i: i64) -> i64 { return i < host_count() ? min_i64(tricks_f[host_at(i) - 1], 31) : 0; }
+
+fn host_gain(i: i64) -> i64 { return i < host_count() ? min_i64(hp[host_at(i) - 1] - hp_before[host_at(i) - 1], 127) : 0; }
+
+fn sb_word(i: i64) -> i64 {
+    if (i == 26) { return SB_MAGIC; }
+    if (i == 27) { return g_house + g_moves * 64 + min_i64(g_score / 10, 65535) * 4096 + min_i64(g_breath_moves, 3) * 268435456 + (g_end != 0 ? 1073741824 : 0); }
+    if (i == 28) { return g_hosts + min_i64(g_woken, 15) * 64 + min_i64(g_thawed, 63) * 1024 + min_i64(g_gathered, 31) * 65536 + min_i64(g_warm_gain, 127) * 2097152 + g_used * 268435456; }
+    if (i == 29) { return g_rng; }
+    if (i == 30) { return host_tricks(0) + host_tricks(1) * 32 + host_tricks(2) * 1024 + min_i64(g_btn_house, 127) * 32768 + min_i64(g_best_chain, 31) * 4194304 + g_breath_kind * 134217728; }
+    let mut w: i64 = 0;
+    for (let mut k: i64 = 0; k < 3 && (i - 31) * 3 + k < NC; k += 1) {
+        let c: i64 = (i - 31) * 3 + k;
+        let ly: i64 = soot_layers[c] as i64;
+        w += (CODE_OF[bd[c] as i64] + ((ly >> 5) & 1) + (ly & 3) * 64 + ((ly >> 2) & 3) * 256) << (10 * k);
+    }
+    if (i == 52) { for (let mut h: i64 = 0; h < 3; h += 1) { w += host_gain(h) << (10 + 7 * h); } }
+    return w;
+}
+
+fn save_board() {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 26; i < SB_SUM; i += 1) {
+        let w: i64 = sb_word(i);
+        sum = (sum * 31 + w) & 2147483647;
+        if (w != sv[i]) { save(i, w); sv[i] = w; }
+    }
+    if (sum != sv[SB_SUM]) { save(SB_SUM, sum); sv[SB_SUM] = sum; }
+}
+
+fn drop_board() {
+    if (sv[26] != 0) { save(26, 0); sv[26] = 0; }
+}
+
+fn board_waits() -> bool { return sv[26] == SB_MAGIC && g_mode != M_BOARD; }
+
+fn board_saved() -> bool {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 26; i < SB_SUM; i += 1) { sum = (sum * 31 + sv[i]) & 2147483647; }
+    return sv[26] == SB_MAGIC && sum == sv[SB_SUM] && (sv[27] & 63) < HOUSES && house_open(sv[27] & 63);
+}
+
+// what wave 2's LEAVE HOUSE credits at once, credited when the waiting board is closed
+fn credit_board() {
+    let warm: i64 = (sv[28] >> 21) & 127;
+    g_life_matches = min_i64(g_life_matches + warm, LIFE_MATCHES_CAP);
+    warm_front(warm);
+    g_buttons = min_i64(g_buttons + ((sv[30] >> 15) & 127), 999999);
+    drop_board();
+    save_all();
+}
+
+// the kept board replaces the house start_house just built; the tip is never set up on it
+fn resume_house() {
+    let h: i64 = sv[27] & 63;
+    g_force_tip = -2;
+    start_house(h);
+    g_moves = (sv[27] >> 6) & 63;
+    g_score = ((sv[27] >> 12) & 65535) * 10;
+    g_breath_moves = (sv[27] >> 28) & 3;
+    g_hosts = sv[28] & 63;
+    g_woken = (sv[28] >> 6) & 15;
+    g_thawed = (sv[28] >> 10) & 63;
+    g_gathered = (sv[28] >> 16) & 31;
+    g_warm_gain = (sv[28] >> 21) & 127;
+    g_used = (sv[28] >> 28) & 7;
+    g_rng = sv[29];
+    g_btn_house = (sv[30] >> 15) & 127;
+    g_best_chain = (sv[30] >> 22) & 31;
+    g_breath_kind = (sv[30] >> 27) & 7;
+    g_tricks = 0;
+    for (let mut i: i64 = 0; i < 3 && i < host_count(); i += 1) {
+        let f: i64 = host_at(i);
+        tricks_f[f - 1] = (sv[30] >> (5 * i)) & 31;
+        g_tricks += tricks_f[f - 1];
+        hp_before[f - 1] = max_i64(0, hp[f - 1] - ((sv[52] >> (10 + 7 * i)) & 127));
+    }
+    for (let mut c: i64 = 0; c < NC; c += 1) { put_code(c, (sv[31 + c / 3] >> (10 * (c % 3))) & 1023); }
+    g_soot_left = count_soot();
+    g_befriended = sleepover(h) && tricks_f[street_friend(h) - 1] > 0;
+    if (((sv[27] >> 30) & 1) != 0) {
+        g_end = goals_met() ? 1 : 2;
+        begin_results();
+        return;
+    }
+    settle_all();
+    lift_all();
+    music_scene();
+}
+
+fn load_all() -> bool {
+    let mut sum: i64 = 0;
+    for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = load(i); }
+    for (let mut i: i64 = 0; i < SAVE_WORDS; i += 1) { sum = (sum * 31 + sv[i]) & 2147483647; }
+    if (sv[0] != WL_MAGIC + WL_VERSION || sv[SLOT_SUM] != sum) {
+        if (sv[0] != 0 && BOT_TRACE == 1) { trace("save: not readable, starting new"); }
+        for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = -1; }
+        return false;
+    }
+    g_friends = (sv[1] >> 6 & 63) | 1;
+    g_music = (sv[1] >> 16 & 15) > 0 ? 1 : 0;
+    g_flags = sv[1] >> 20 & 255;
+    for (let mut h: i64 = 0; h < 45; h += 1) { glints[h] = (sv[2 + h / 15] >> (2 * (h % 15))) & 3; }
+    for (let mut h: i64 = 45; h < HOUSES; h += 1) { glints[h] = glints[44] > 0 ? (sv[24] >> (21 + 2 * (h - 45))) & 3 : 0; }
+    g_buttons = sv[5] % 1000000;
+    for (let mut f: i64 = 0; f < 6; f += 1) {
+        hp[f] = sv[7 + f] & 4095;
+        stars[f] = (sv[7 + f] >> 12) & 255;
+        life_tricks[f] = (sv[7 + f] >> 20) & 1023;
+        own[f] = sv[13 + f] & 63;
+        shiny[f] = (sv[13 + f] >> 6) & 63;
+        dups[f] = (sv[13 + f] >> 12) & 4095;
+    }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let m: i64 = (sv[19] >> (10 * i)) & 1023;
+        mantel_wrap[i] = (m & 7) <= 4 ? (m & 7) : 0;
+        mantel_warmth[i] = (m >> 3) & 127;
+    }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let id: i64 = (sv[20] >> (10 * i)) & 31;
+        wish_id[i] = id <= WISHES ? id : 0;
+        wish_n[i] = (sv[20] >> (10 * i + 5)) & 31;
+    }
+    g_night = sv[21] & 4095;
+    g_since_night = (sv[21] >> 12) & 7;
+    g_candles = (sv[21] >> 15) & 7;
+    g_pity = min_i64((sv[21] >> 18) & 7, PITY);
+    g_streak = (sv[21] >> 21) & 15;
+    g_waiting = (sv[21] >> 25) & 3;
+    g_carried = (sv[21] >> 27) & 7;
+    for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = min_i64((sv[22] >> (5 * i)) & 31, BOOST_MAX); }
+    g_decor_own = (sv[22] >> 15) & 255;
+    g_decor_show = (sv[22] >> 23) & g_decor_own;
+    tips_seen = sv[23] & 2147483647;
+    if ((tips_seen & TIPS_MIGRATED) == 0) {
+        for (let mut t: i64 = 0; t < 15; t += 1) { if (glints[TIP_HOUSE[t]] > 0) { tips_seen |= 1 << t; } }
+        tips_seen |= TIPS_MIGRATED;
+    }
+    g_life_matches = sv[24] & LIFE_MATCHES_CAP;
+    g_best_chain_ever = sv[25] & 31;
+    g_serial = (sv[25] >> 5) & 1048575;
+    g_salt = (sv[25] >> 25) & 63;
+    if (sv[26] != 0 && !board_saved()) {
+        if (BOT_TRACE == 1) { trace("save: suspended board not readable"); }
+        sv[26] = 0;
+    }
+    return true;
+}
+

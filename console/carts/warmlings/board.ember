@@ -1,0 +1,203 @@
+// ------------------------------------------------------------ cells
+fn kind_of(c: i64) -> i64 { return (bd[c] as i64) & 7; }
+fn spc_of(c: i64) -> i64 { return ((bd[c] as i64) >> 3) & 3; }
+fn size_of(c: i64) -> i64 { return ((bd[c] as i64) >> 5) & 3; }
+fn piece(k: i64, s: i64, w: i64) -> u8 { return (k + s * 8 + w * 32) as u8; }
+fn fixed(c: i64) -> bool { return ((bd[c] as i64) & 7) == NON_TREAT; }
+fn matchable(c: i64) -> i64 { let k: i64 = (bd[c] as i64) & 7; return k <= g_kinds ? k : 0; }
+fn movable(c: i64) -> bool { let k: i64 = (bd[c] as i64) & 7; return k >= 1 && k <= g_kinds && ((soot_layers[c] as i64) & 12) == 0; }
+fn clump(c: i64) -> bool { return fixed(c) && spc_of(c) == SUB_CLUMP; }
+fn stays(c: i64) -> bool { return fixed(c) || ((soot_layers[c] as i64) & 28) != 0; }
+fn frost_at(c: i64) -> i64 { return ((soot_layers[c] as i64) >> 2) & 3; }
+fn hole(c: i64) -> bool { return ((soot_layers[c] as i64) & 16) != 0; }
+fn plain(c: i64) -> bool { return spc_of(c) == 0 && size_of(c) == 0 && movable(c); }
+fn add_mark(c: i64, bits: i64) { mark[c] = ((mark[c] as i64) | bits) as u8; }
+fn swap_cells(a: i64, b: i64) { let t: u8 = bd[a]; bd[a] = bd[b]; bd[b] = t; }
+fn soot_at(c: i64) -> i64 { return (soot_layers[c] as i64) & 3; }
+fn warm_at(c: i64) -> bool { return ((soot_layers[c] as i64) & WARM_BIT) != 0; }
+fn friend_bit(f: i64) -> i64 { return 1 << (f - 1); }
+// the ninth house of streets 1 to 4 wakes the street's friend; street 5 has no sleeper
+fn sleepover(h: i64) -> bool { return h % 10 == 9 && h < 40; }
+fn street_friend(h: i64) -> i64 { return 2 + h / 10; }
+
+fn brnd(n: i64) -> i64 {
+    g_rng = (g_rng * 1103515245 + 12345) & 2147483647;
+    return (g_rng >> 8) % n;
+}
+
+// ------------------------------------------------------------ hearts
+fn hearts_for(points: i64) -> i64 {
+    let mut h: i64 = 0;
+    for (let mut i: i64 = 0; i < 5; i += 1) { if (points >= HEART_AT[i]) { h = i + 1; } }
+    return h;
+}
+
+fn hearts_of(f: i64) -> i64 { return hearts_for(hp[f - 1]); }
+
+fn give_hp(f: i64, n: i64) { hp[f - 1] = min_i64(hp[f - 1] + n, 4095); }
+
+// ------------------------------------------------------------ making a board
+fn makes_run_back(c: i64, k: i64) -> bool {
+    for (let mut d: i64 = 1; d <= N; d += N - 1) {
+        if ((d == 1 ? c % N : c / N) >= 2 && matchable(c - d) == k && matchable(c - 2 * d) == k) { return true; }
+    }
+    return false;
+}
+
+fn new_kind() -> i64 {
+    if (g_breath_moves == 0) { return 1 + brnd(g_kinds); }
+    let k: i64 = 1 + brnd(g_kinds - 1);
+    return k >= g_breath_kind ? k + 1 : k;
+}
+
+fn random_kind_at(c: i64) -> i64 {
+    let mut k: i64 = new_kind();
+    let mut tries: i64 = 0;
+    while (tries < g_kinds && makes_run_back(c, k)) {
+        k = k % g_kinds + 1;
+        if (g_breath_moves > 0 && k == g_breath_kind) { k = k % g_kinds + 1; }
+        tries += 1;
+    }
+    return k;
+}
+
+fn fill_board() {
+    for (let mut c: i64 = 0; c < NC; c += 1) { if (!fixed(c) && !hole(c)) { bd[c] = random_kind_at(c) as u8; } }
+}
+
+fn mirrored_bit(mask: i64, x: i64, y: i64) -> i64 {
+    let mx: i64 = x < 4 ? x : N - 1 - x;
+    return (mask >> (y * 4 + mx)) & 1;
+}
+
+fn layer_bits(h: i64, x: i64, y: i64) -> i64 {
+    return mirrored_bit(LV_SOOT1[h], x, y) + mirrored_bit(LV_SOOT2[h], x, y)
+        + 4 * (mirrored_bit(LV_FROST1[h], x, y) + mirrored_bit(LV_FROST2[h], x, y)) + 16 * mirrored_bit(LV_HOLES[h], x, y);
+}
+
+fn apply_layout(h: i64) {
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        bd[c] = 0;
+        soot_layers[c] = layer_bits(h, c % N, c / N) as u8;
+    }
+    g_holes = LV_HOLES[h] != 0;
+    let mut cells: i64 = LV_SLEEP[h];
+    let mut i: i64 = 0;
+    while (cells > 0 && i < 6) {
+        let c: i64 = (cells & 255) - 1;
+        bd[c] = piece(NON_TREAT, (sleepover(h) && i == 0) ? SUB_SLEEPER : SUB_KINDLING, 0);
+        cells = cells >> 8;
+        i += 1;
+    }
+    cells = LV_CLUMPS[h];
+    while (cells > 0) {
+        bd[(cells & 255) - 1] = piece(NON_TREAT, SUB_CLUMP, 0);
+        cells = cells >> 8;
+    }
+}
+
+fn seat_friends() {
+    for (let mut f: i64 = 1; f <= 6; f += 1) {
+        if ((g_hosts & friend_bit(f)) == 0) { continue; }
+        let mut c: i64 = brnd(NC);
+        let mut tries: i64 = 0;
+        while (tries < NC && (kind_of(c) != f || size_of(c) != 0 || spc_of(c) != 0)) { c = (c + 1) % NC; tries += 1; }
+        if (tries < NC) { bd[c] = piece(f, 0, 1); }
+    }
+}
+
+fn count_soot() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut c: i64 = 0; c < NC; c += 1) { n += soot_at(c) + (clump(c) ? 1 : 0); }
+    return n;
+}
+
+// ------------------------------------------------------------ matching
+fn run_at(c: i64) -> bool {
+    let k: i64 = matchable(c);
+    if (k == 0) { return false; }
+    for (let mut d: i64 = 1; d <= N; d += N - 1) {
+        let p: i64 = d == 1 ? c % N : c / N;
+        let mut n: i64 = 1;
+        let mut i: i64 = p - 1;
+        while (i >= 0 && matchable(c + (i - p) * d) == k) { n += 1; i -= 1; }
+        i = p + 1;
+        while (i < N && matchable(c + (i - p) * d) == k) { n += 1; i += 1; }
+        if (n >= 3) { return true; }
+    }
+    return false;
+}
+
+fn swap_matches(a: i64, b: i64) -> bool {
+    if (spc_of(a) != 0 && spc_of(b) != 0) { return true; }
+    swap_cells(a, b);
+    let ok: bool = run_at(a) || run_at(b);
+    swap_cells(a, b);
+    return ok;
+}
+
+// the first legal swap as a * 64 + b whose swap matches, or -1 when the board has none; with a tip's event, the first of MOVE_TRIES swaps whose matches show it (a longer search overruns the tick budget)
+fn find_move(want: i64) -> i64 {
+    let mut tries: i64 = 0;
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (!movable(c)) { continue; }
+        for (let mut d: i64 = 1; d <= N; d += N - 1) {
+            let e: i64 = c + d;
+            if ((d == 1 && c % N == N - 1) || e >= NC || !movable(e) || !swap_matches(c, e)) { continue; }
+            if (want < 0) { return c * 64 + e; }
+            tries += 1;
+            if (tries > MOVE_TRIES) { return -1; }
+            swap_cells(c, e);
+            let hit: bool = find_matches_at(c, e) > 0 && focus_hit(want);
+            swap_cells(c, e);
+            if (hit) { return c * 64 + e; }
+        }
+    }
+    return -1;
+}
+
+fn add_run(c: i64, len: i64, step: i64) {
+    if (run_n >= 32) { return; }
+    run_c[run_n] = c as u8;
+    run_l[run_n] = len as u8;
+    run_d[run_n] = step as u8;
+    run_n += 1;
+    let bit: i64 = step == 1 ? M_ROW : M_COL;
+    for (let mut i: i64 = 0; i < len; i += 1) { add_mark(c + i * step, bit); }
+}
+
+fn scan_line(start: i64, step: i64) {
+    let mut i: i64 = 0;
+    while (i < N) {
+        let k: i64 = matchable(start + i * step);
+        let mut e: i64 = i + 1;
+        if (k != 0) { while (e < N && matchable(start + e * step) == k) { e += 1; } }
+        if (k != 0 && e - i >= 3) { add_run(start + i * step, e - i, step); }
+        i = e;
+    }
+}
+
+fn clear_marks() {
+    for (let mut c: i64 = 0; c < NC; c += 1) { mark[c] = 0; }
+    run_n = 0;
+}
+
+fn scan_cross(c: i64) {
+    scan_line(c - c % N, 1);
+    scan_line(c % N, N);
+}
+
+// the runs a swap of a with its right or lower neighbour e made on a settled board: only the lines through the two cells can have changed
+fn find_matches_at(a: i64, e: i64) -> i64 {
+    clear_marks();
+    scan_cross(a);
+    if (e - a == 1) { scan_line(e % N, N); } else { scan_line(e - e % N, 1); }
+    return run_n;
+}
+
+fn find_matches() -> i64 {
+    clear_marks();
+    for (let mut r: i64 = 0; r < N; r += 1) { scan_cross(r * (N + 1)); }
+    return run_n;
+}
+

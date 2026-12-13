@@ -1,0 +1,379 @@
+// ------------------------------------------------------------ tutorials (3.8)
+fn ev(code: i64, c: i64) {
+    g_ev = g_ev | (1 << code);
+    ev_cell[code] = c + 64 * kind_of(c);
+    wish_count(code);
+    if (code == 2 || code == 3) { wish_count(code * 10 + kind_of(c)); }
+}
+
+// the cell a look should box: a new special or a fed friend has risen from where the event was recorded
+fn look_cell(code: i64) -> i64 {
+    let c0: i64 = ev_cell[code] % 64;
+    let k: i64 = ev_cell[code] / 64;
+    let mut best: i64 = c0;
+    let mut near: i64 = 99;
+    if (code < 2 || code > 6) { return c0; }
+    for (let mut d: i64 = 0; d < NC; d += 1) {
+        let hit: bool = code <= 3 ? size_of(d) != 0 : spc_of(d) == code - 3;
+        let dist: i64 = apart(d, c0);
+        if (hit && kind_of(d) == k && dist < near) { best = d; near = dist; }
+    }
+    return best;
+}
+
+// the number a tip's trace records carry: sightings keep 15..20, so T15 is 21
+fn tip_bit(t: i64) -> i64 { return t < 15 ? t : t + 6; }
+
+// slot 23 has no bit left for T15 (21 is the migration bit), so T15 is seen in a spare album flag of slot 1
+fn tip_seen(t: i64) -> bool { return t == 15 ? (g_flags & T15_SEEN) != 0 : ((tips_seen >> tip_bit(t)) & 1) != 0; }
+
+fn mark_tip_seen(t: i64) {
+    if (t == 15) { g_flags = g_flags | T15_SEEN; } else { tips_seen = tips_seen | (1 << t); }
+}
+
+fn sight_seen(s: i64) -> bool { return ((tips_seen >> (15 + s)) & 1) != 0 || tip_seen(SIGHT_TIP[s]); }
+
+fn tip_of_house(h: i64) -> i64 {
+    for (let mut t: i64 = 0; t < 16; t += 1) { if (TIP_HOUSE[t] == h) { return t; } }
+    return -1;
+}
+
+fn tip_event(t: i64, step: i64) -> i64 { return (TIP_EVENTS[t] >> (5 * step)) & 31; }
+
+fn tip_waits(t: i64) -> i64 {
+    let mut n: i64 = 0;
+    while (n < 3 && tip_event(t, n) != 0) { n += 1; }
+    return n;
+}
+
+fn tip_to_run(h: i64) -> i64 {
+    let t: i64 = g_force_tip >= 0 ? g_force_tip : tip_of_house(h);
+    g_tip_replay = g_force_tip >= 0;
+    if (g_force_tip >= -1 && t >= 0 && (g_tip_replay || !tip_seen(t))) { return t; }
+    return -1;
+}
+
+fn load_tip_board(t: i64) {
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (bd[c] == 0) { bd[c] = ((TIP_ROWS[t * 4 + c / 16] >> (3 * (c % 16))) & 7) as u8; }
+    }
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let v: i64 = (TIP_PIECES[t] >> (13 * i)) & 8191;
+        if (v > 0) { bd[v & 63] = (v >> 6) as u8; }
+    }
+    g_rng = TIP_SEED[t];
+}
+
+fn trace_tip(code: i64) { }
+
+fn tip_begin(t: i64) {
+    g_tip = t;
+    g_tip_step = 0;
+    g_tip_wait = 0;
+    g_cap = t * 4;
+    g_cap_t = 0;
+    g_ptr = TIP_MOVE[t];
+    g_cx = (g_ptr / 64) % N;
+    g_cy = (g_ptr / 64) / N;
+    trace_tip(tip_bit(t) * 10000);
+}
+
+fn tip_end(hold: i64, mark_seen: bool) {
+    if (mark_seen && !g_tip_replay) { mark_tip_seen(g_tip); if (g_phase == P_IDLE) { save_all(); } }
+    trace_tip(tip_bit(g_tip) * 10000 + 9900);
+    g_cap = hold == 0 ? -1 : g_tip * 4 + g_tip_step;
+    g_tip = -1;
+    g_ptr = -1;
+    g_cap_t = hold;
+}
+
+// the events of this resolve step; true when the board should hold for a look
+fn tip_events() -> bool {
+    let events: i64 = g_ev;
+    g_ev = 0;
+    if (events == 0 || TIPS == 0) { return false; }
+    if (g_tip >= 0) {
+        let want: i64 = tip_event(g_tip, g_tip_step);
+        if (want == 0 || ((events >> want) & 1) == 0) { return false; }
+        g_look_ev = want;
+        g_look_c = look_cell(want);
+        g_look_sight = -1;
+        return true;
+    }
+    if (!g_sight_ok || g_sights >= 2) { return false; }
+    for (let mut s: i64 = 0; s < 6; s += 1) {
+        let sight_event: i64 = SIGHT_EVENT[s];
+        if (((events >> sight_event) & 1) != 0 && !sight_seen(s)) {
+            g_look_ev = sight_event;
+            g_look_c = look_cell(sight_event);
+            g_look_sight = s;
+            g_sight_ok = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+fn tip_advance() {
+    if (g_look_sight >= 0) {
+        g_cap = SIGHT_CAPTION[g_look_sight];
+        g_cap_t = TIP_AFTER;
+        g_sights += 1;
+        tips_seen = tips_seen | (1 << (15 + g_look_sight));
+        trace_tip((15 + g_look_sight) * 10000);
+        return;
+    }
+    g_tip_step += 1;
+    g_tip_wait = 0;
+    trace_tip(tip_bit(g_tip) * 10000 + g_tip_step * 100 + g_look_ev);
+    if (g_tip_step >= tip_waits(g_tip)) { tip_end(TIP_AFTER, true); }
+}
+
+// whether the runs found by the last find_matches() touch what the step waits for
+fn focus_hit(want: i64) -> bool {
+    let friend: i64 = g_tip == COALBY_TIP ? 2 : 1;
+    if (want != 2 && want != 3 && want != 12 && want != 14) {
+        for (let mut r: i64 = 0; r < run_n; r += 1) {
+            for (let mut i: i64 = 0; i < (run_l[r] as i64); i += 1) {
+                let c: i64 = (run_c[r] as i64) + i * (run_d[r] as i64);
+                if (spc_of(c) == want - 6 && kind_of(c) != NON_TREAT) { return true; }
+            }
+        }
+        return false;
+    }
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (want < 5) {
+            if (size_of(c) != 0 && kind_of(c) == friend && marked_near(c, M_RUN)) { return true; }
+        } else if (fixed(c) && spc_of(c) == (want == 14 ? SUB_SLEEPER : SUB_KINDLING) && warm_at(c) && marked_near(c, M_RUN)) { return true; }
+    }
+    return false;
+}
+
+fn tip_pointer() -> i64 {
+    return find_move(tip_event(g_tip, g_tip_step));
+}
+
+fn look_cursor() {
+    let dx: i64 = (repeat_hit(RIGHT) ? 1 : 0) - (repeat_hit(LEFT) ? 1 : 0);
+    let dy: i64 = (repeat_hit(DOWN) ? 1 : 0) - (repeat_hit(UP) ? 1 : 0);
+    step_cursor(dx, dy);
+}
+
+fn draw_corners(x: i64, y: i64, w: i64, h: i64) {
+    if (frame() % 30 >= 20) { return; }
+    color(AMBER);
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let fx: i64 = (i % 2) * (w - 1);
+        let fy: i64 = (i / 2) * (h - 1);
+        rect(x + fx - (i % 2) * 2, y + fy, 3, 1);
+        rect(x + fx, y + fy - (i / 2) * 2, 1, 3);
+    }
+}
+
+fn draw_bracket(c: i64) { draw_corners(BX + (c % N) * CELL, BY + (c / N) * CELL, CELL, CELL); }
+
+fn draw_look() {
+    if (g_phase != P_LOOK || (g_t / 6) % 2 != 0) { return; }
+    let x: i64 = g_look_c % N;
+    let y: i64 = g_look_c / N;
+    let mut x0: i64 = x;
+    let mut x1: i64 = x;
+    let mut y0: i64 = y;
+    let mut y1: i64 = y;
+    if (g_look_ev == 1) {
+        let last: i64 = g_look_c + ((run_l[0] as i64) - 1) * (run_d[0] as i64);
+        x1 = last % N;
+        y1 = last / N;
+    }
+    else if (g_look_ev == 7) { y0 = 0; }
+    else if (g_look_ev == 8) { x0 = max_i64(x - 1, 0); x1 = min_i64(x + 1, N - 1); y0 = max_i64(y - 1, 0); y1 = min_i64(y + 1, N - 1); }
+    else if (g_look_ev == 9) { x0 = 0; x1 = N - 1; y1 = N - 1; }
+    color(AMBER);
+    rectb(BX + x0 * CELL - 1, BY + y0 * CELL - 1, (x1 - x0 + 1) * CELL + 2, (y1 - y0 + 1) * CELL + 2);
+}
+
+fn draw_tip_icon(t: i64, x: i64, y: i64) {
+    let base: i64 = TIP_ICON[t];
+    if (base >= 0) { spr(base, x, y, 0); }
+    else if (base == -1) { color(STEEL); rect(x, y, 10, 10); color(FOG); rect(x, y, 3, 3); rect(x + 7, y + 7, 3, 3); }
+    else { color(VOID); rect(x - 1, y - 1, 12, 12); color(DUSK); rectb(x - 1, y - 1, 12, 12); }
+    if (TIP_ICON_OVER[t] >= 0) { spr(TIP_ICON_OVER[t], x - 1, y - 1, 0); }
+}
+
+fn draw_plate(y: i64, h: i64) {
+    color(VOID);
+    rect(0, y + 1, 160, h);
+    color(AMBER);
+    rect(0, y, 160, 1);
+}
+
+fn draw_caption() {
+    draw_plate(122, 21);
+    draw_tip_icon(g_cap / 4, 4, 127);
+    at(17, 126, MIST);
+    tip_text(g_cap);
+}
+
+// pages 0..15 are tips T0..T15, then one page for each screen tip seen: page 16 + k is T22 + k
+fn book_tip(page: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut t: i64 = 0; t < 25; t += 1) {
+        if (tip_seen(t)) {
+            if (n == page) { return t; }
+            n += 1;
+        }
+    }
+    return -1;
+}
+
+fn book_pages() -> i64 {
+    let mut n: i64 = 1;
+    for (let mut t: i64 = 0; t < 25; t += 1) { if (tip_seen(t)) { n += 1; } }
+    return n;
+}
+
+fn update_book() {
+    if (btnp(BTN_B) || btnp(START)) { g_book = false; return; }
+    if (btnp(LEFT) && g_book_page > 0) { g_book_page -= 1; }
+    if (btnp(RIGHT) && g_book_page < book_pages() - 1) { g_book_page += 1; }
+}
+
+fn draw_book() {
+    cls(NIGHT);
+    center_text("TIPS", 4, AMBER, EMBER);
+    let t: i64 = book_tip(g_book_page);
+    if (t >= 16) { at(8, 30, MIST); screen_tip_text(t + 6); }
+    else if (t >= 0) {
+        draw_tip_icon(t, 8, 18);
+        for (let mut s: i64 = 1; s <= tip_waits(t); s += 1) { at(8, 20 + s * 21, MIST); tip_text(t * 4 + s); }
+    } else {
+        at(8, 18, FROST); text("PUSH ONE SPECIAL INTO ANOTHER");
+        at(8, 30, AMBER); combo_list();
+    }
+    at(130, 4, FOG); num(g_book_page + 1); text("/"); num(book_pages());
+    at(8, 132, MIST); text("LEFT RIGHT: PAGE  B: BACK");
+}
+
+fn tip_text(id: i64) {
+    switch (id) {
+        case 0: text("PRESS A TO LIFT THE TREAT UNDER THE\nCURSOR. PUSH LEFT: THREE ALIKE POP."); return;
+        case 1: text("WHEN TREATS POP, THE REST FLOAT UP\nIN THE HEAT; NEW ONES BUBBLE UP."); return;
+        case 4: text("PIP EATS ANY MATCH BESIDE HIM.\nMAKE ONE NEXT TO HIM: TRY HERE!"); return;
+        case 5: text("PIP EATS AND GROWS. FRIENDS GO FROM\nTINY TO PLUMP TO GLOWING."); return;
+        case 8: text("SOOT! A POP ON A SMUDGED CELL\nSCRUBS ONE LAYER. POP ONE HERE."); return;
+        case 9: text("SOOT SCRUBS OFF ONE LAYER PER POP.\nTREATS FLOAT OVER IT; POP ON TOP."); return;
+        case 12: text("PIP IS PLUMP. FEED HIM TWICE MORE\nAND HE FIRES HIS TRICK."); return;
+        case 13: text("GLOWING! ONE MORE BITE AND PIP\nFIRES HIS TRICK. FEED HIM AGAIN."); return;
+        case 14: text("A GLOWING FRIEND WHO EATS AGAIN\nFIRES A TRICK, THEN SHRINKS BACK."); return;
+        case 16: text("A KINDLING NAPS HERE. A MATCH\nBESIDE IT WARMS IT UP."); return;
+        case 17: text("ROSY CHEEKS! ONE MORE MATCH\nBESIDE IT AND IT WAKES UP."); return;
+        case 18: text("A WOKEN KINDLING HEADS HOME. TREATS\nFLOAT PAST THOSE THAT STAY."); return;
+        case 20: text("FOUR ALIKE IN A LINE MAKE A\nBELLOWS. LINE UP FOUR HERE!"); return;
+        case 21: text("FOUR ALIKE MADE A BELLOWS! MATCH IT\nTO BLOW AWAY ALL ABOVE IT."); return;
+        case 22: text("A BELLOWS BLOWS ITS COLUMN CLEAR\nABOVE IT. MADE LOW, IT CLEARS MORE."); return;
+        case 24: text("AN L OR A T OF ONE KIND MAKES A\nPOTBELLY. MAKE ONE HERE!"); return;
+        case 25: text("AN L OR T MADE A POTBELLY! MATCH IT\nAND ITS NEIGHBOURS BECOME ITS KIND."); return;
+        case 26: text("A POTBELLY MELTS NEIGHBOURS TO ITS\nKIND. IT SCRUBS SOOT THERE TOO."); return;
+        case 28: text("FIVE ALIKE IN A LINE MAKE A SKY\nLANTERN. LINE UP FIVE HERE!"); return;
+        case 29: text("FIVE ALIKE MADE A SKY LANTERN! IT\nRISES EACH MOVE. MATCH IT ANY TIME."); return;
+        case 30: text("A SKY LANTERN LIFTS ITS KIND FROM\nITS ROW DOWN. THE HIGHER, THE MORE."); return;
+        case 32: text("COALBY IS FAST ASLEEP. A MATCH\nBESIDE HIM WARMS HIM UP."); return;
+        case 33: text("ROSY! ONE MORE MATCH BESIDE HIM\nAND COALBY WAKES UP."); return;
+        case 34: text("HE'S UP! FEED COALBY TO GLOWING,\nTHEN ONCE MORE FOR HIS BIG YAWN."); return;
+        case 35: text("LIGHT THE HOUSE AND COALBY\nBECOMES YOUR FRIEND."); return;
+        case 36: text("FROST! A FROZEN TREAT CAN'T MOVE,\nBUT IT STILL MATCHES. TRY HERE!"); return;
+        case 37: text("A MATCH THROUGH FROST, OR A BLAST\nON IT, MELTS IT AWAY."); return;
+        case 40: text("THIS HOUSE HAS GAPS: EMPTY SPOTS.\nTREATS FLOAT PAST THEM. TRY HERE!"); return;
+        case 41: text("TREATS FLOAT PAST A GAP, AND NEW\nONES HOP OVER IT ON THE WAY UP."); return;
+        case 44: text("TWO SPECIALS SIDE BY SIDE? PUSH\nONE INTO THE OTHER. TRY HERE!"); return;
+        case 45: text("TWO SPECIALS MAKE A BIG BLAST.\nEVERY PAIR IS IN THE TIPS BOOK."); return;
+        case 48: text("A NEW TREAT: THE TOASTIE. SIX KINDS\nNOW, SO LINES TAKE MORE LOOKING."); return;
+        case 49: text("MORE KINDS MEAN FEWER LUCKY\nMATCHES. SPECIALS HELP A LOT!"); return;
+        case 52: text("THICK FROST NEEDS TWO MATCHES.\nMATCH THROUGH IT HERE!"); return;
+        case 53: text("THICK FROST TAKES TWO MATCHES. HALF\nTHAWED, ONLY ITS CORNERS STAY."); return;
+        case 56: text("GATHER: POP THE TREAT BY THE GOAL.\nEVERY ONE YOU POP COUNTS."); return;
+        case 57: text("SPECIALS GATHER FAST: A SKY LANTERN\nOF THAT KIND LIFTS A LOT AT ONCE."); return;
+        case 60: text("A SOOT CLUMP SINKS A ROW EACH MOVE.\nA MATCH BESIDE IT SCRUBS IT."); return;
+        case 61: text("SCRUBBED! A CLUMP COUNTS AS SOOT.\nSCRUB ONE ON THE HEARTH: A BUTTON!"); return;
+    }
+}
+
+fn combo_list() {
+    text("BELLOWS + BELLOWS: CHIMNEY DRAFT\n  BLOWS THREE COLUMNS CLEAR\nBELLOWS + POTBELLY: STOKED STOVE\n  MELTS A STRIP UP TO THE CEILING\nPOTBELLY + POTBELLY: STOVE BLOOM\n  MELTS A BIG SQUARE, FRIENDS GROW\nSKY LANTERN + BELLOWS: FLARE\n  BLOWS A COLUMN, LIFTS A KIND\nSKY LANTERN + POTBELLY: WARM ROW\n  MELTS A ROW, THEN LIFTS ITS KIND\nTWO SKY LANTERNS: LANTERN NIGHT\n  LIFTS BOTH KINDS, FRIENDS GROW");
+}
+
+// ------------------------------------------------------------ screen tips (3.9.3)
+// T22..T30 teach the screens and moments that have no scripted board; one shows at a time, on the screen it was raised on
+fn screen_tip_show(t: i64) {
+    if (TIPS == 0 || ((tips_seen >> t) & 1) != 0 || (g_screen_tip >= 0 && g_screen_tip_mode == g_mode)) { return; }
+    g_screen_tip = t;
+    g_screen_tip_t = 0;
+    g_screen_tip_mode = g_mode;
+    trace_screen_tip(t * 100);
+}
+
+fn trace_screen_tip(code: i64) { }
+
+// the plate is up: its screen is showing, no wave 2 caption covers the strip, and no question is asked
+fn screen_tip_drawn() -> bool {
+    return g_screen_tip >= 0 && g_screen_tip_mode == g_mode && (g_mode != M_BOARD || g_cap < 0) && !g_card_ask;
+}
+
+fn screen_tip_active() -> bool { return screen_tip_drawn() && !g_paused; }
+
+fn screen_tip_mark() {
+    tips_seen = tips_seen | (1 << g_screen_tip);
+    trace_screen_tip(g_screen_tip * 100 + 99);
+    g_screen_tip = -1;
+    if (g_mode != M_BOARD) { save_all(); }
+}
+
+// B marks the tip. Off the lane that press does nothing else
+fn screen_tip_b() -> bool {
+    if (!screen_tip_active() || !btnp(BTN_B)) { return false; }
+    screen_tip_mark();
+    return g_mode != M_LANE;
+}
+
+fn screen_tip_tick() {
+    if (g_screen_tip < 0) { return; }
+    if (g_mode != g_screen_tip_mode) { g_screen_tip = -1; return; }
+    if (screen_tip_active()) { g_screen_tip_t += 1; }
+    if (g_screen_tip_t >= SCREEN_TIP_TICKS) { screen_tip_mark(); }
+}
+
+fn screen_tip_text(t: i64) {
+    switch (t) {
+        case 22: text("GRANNY GRATE SELLS HELPERS FOR\nBUTTONS. USE ONE FROM PAUSE."); return;
+        case 23: text("NIGHT FALLS! YOUR FRIENDS MADE\nWISHES. B ON THE LANE SHOWS THEM."); return;
+        case 24: text("PICK A FRIEND WITH A. WARM MILK\nGROWS IT ONE SIZE, NO TRICK."); return;
+        case 25: text("KETTLE! EVERY SLEEPY ONE IS ROSY.\nONE MORE MATCH BESIDE ONE WAKES IT."); return;
+        case 26: text("PICK A TREAT WITH A. FOR 3 MOVES,\nNO NEW ONES OF ITS KIND BUBBLE UP."); return;
+        case 27: text("LANE THINGS YOU BUY STAND THERE. A\nON ONE YOU OWN SHOWS OR HIDES IT."); return;
+        case 28: text("ALL THREE WISHES: A CANDLE! SEVEN\nCANDLES BRING A STAR PARCEL."); return;
+        case 29: text("A NEW NIGHT! A WISH NOT DONE YET\nSTAYS ONE MORE NIGHT TO FINISH."); return;
+        default: text("YOUR BOARD WAITED FOR YOU. A\nCARRIES ON; START IS A NEW BOARD."); return;
+    }
+}
+
+fn screen_tip_bracket() {
+    let t: i64 = g_screen_tip;
+    if (t == 22 && g_mode == M_BASKET) { draw_corners(2, 27, 104, 15); }
+    else if (t == 23 || t == 29) { draw_corners(58, 1, 28, 11); }
+    else if (t == 24 || t == 26) { draw_bracket(g_cy * N + g_cx); }
+    else if (t == 25) { draw_bracket(ev_cell[19] % 64); }
+    else if (t == 27 && has_decor(g_basket_i)) { draw_corners((SHELF_AT[g_basket_i] & 255) + 12, SHELF_AT[g_basket_i] >> 8, 7, 7); }
+    else if (t == 30) { draw_corners(7, 132, 44, 9); }
+}
+
+fn draw_screen_tip(y: i64) {
+    let t: i64 = g_screen_tip;
+    draw_plate(y, g_mode == M_BASKET ? 19 : 21);
+    screen_tip_bracket();
+    if (t == 23 || t == 28 || t == 29) { spr(S_CANDLE, 5, y + 7, 0); }
+    else if (t >= 24 && t <= 26) { spr(S_HELPER + t - 24, 4, y + 6, 0); }
+    else { spr(S_ICON_BUTTON, 5, y + 8, 0); }
+    at(17, y + 4, MIST);
+    screen_tip_text(t);
+}
+
