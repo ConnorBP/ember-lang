@@ -130,7 +130,7 @@ static void ck(bool c, const char* m) {
 // dereference produced by the harness, not by the JIT. Whether MinGW g++ hits
 // it, and where (the guarded lambda, the unguarded re-run in main, or the
 // identity checks), depends only on how it allocates registers in main and
-// the lambda; the 8b windows first executed at d2b6a34 (sema rejected the old
+// the lambda; the 8b windows first executed at 75372ed (sema rejected the old
 // 8b source before that, so they never ran).
 //
 // kt6_call_i64_with_r15 does the whole save / set / call / observe / restore
@@ -1365,7 +1365,7 @@ int main() {
             "  return caller(f);\n"
             "}\n";
         // Every 8b JIT call runs inside the vectored crash guard
-        // (run_guarded): these checks were first reachable at d2b6a34 (the
+        // (run_guarded): these checks were first reachable at 75372ed (the
         // old string-literal source was rejected by sema since RC44, so no
         // 8b call had ever executed), and a fault must surface as a [FAIL]
         // naming the exception code, never as a silent harness death.
