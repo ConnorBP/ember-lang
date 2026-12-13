@@ -456,15 +456,16 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 | 20 | Wish List (wave 3): 3 rows x 10 bits at bits 0, 10 and 20, each wish id + 1 (5 bits; 0 is an empty row) + progress (5 bits) x32; an id above `WISHES` reads as an empty row |
 | 21 | night counter (12 bits) + houses since the night began (3) x4096 + candles (3) x32768 + pity (3, never above `PITY`) x262144 + streak (4) x2097152 + Parcels waiting for a mantel spot (2 bits: bit 0 the ribbon, bit 1 the star) x33554432 + rows carried over (3 bits, one per row) x134217728 |
 | 22 | the Basket (wave 3): helpers, 3 kinds x 5 bits (at most 9 each) + lane decorations owned (8) x32768 + shown (8) x8388608 (masked by owned on load) |
-| 23 | tips seen (wave 2, 3.8): tips T0..T14, one bit each (bits 0..14) + sightings GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO (bits 15..20) + the migration bit (bit 21, 2.6) |
+| 23 | tips seen (wave 2, 3.8): tips T0..T14, one bit each (bits 0..14) + sightings GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO (bits 15..20) + the migration bit (bit 21, 2.6; T15 is not here, it is seen in slot 1's flags) + the screen tips T22..T30 (wave 3, bits 22..30, `1 << t`); all 31 low bits are read |
 | 24 | lifetime matches, capped at 2,097,151 (21 bits; never shown), plus the Glints of houses 46..50 at bits 21..30 (wave 3); read as `& 2097151`, and the Glints only when house 45 is lit, because a wave 2 save with more matches would otherwise light them |
 | 25 | best chain (5 bits) + Parcel serial (20) x32 + Parcel salt (6) x33554432 |
 | 26 | `SB_MAGIC` (1397882881) while a board is suspended, else 0 |
-| 27 | house (6 bits) + moves left (6) x64 + score (19) x4096 |
-| 28 | goal progress: 2 x 12 bits |
+| 27 | house, 0..49 (6 bits) + moves left (6) x64 + score / 10, at most 65,535 (16) x4096 + HEARTH BREATH moves left (2) x268435456 + the house has ended (1) x1073741824 |
+| 28 | hosts (6 bits, one per friend) + kindlings woken (4, at most 15) x64 + frost thawed (6, at most 63) x1024 + treats gathered (5, at most 31) x65536 + warmth gained (7, at most 127) x2097152 + helpers used this house (3 bits, one per kind) x268435456 |
 | 29 | `g_rng` |
-| 30 | this house's tricks per friend: 6 x 4 bits |
-| 31..52 | the 64 cells, 3 per slot, 10 bits each: the save code of 2.2 (piece code 6 bits + soot 2 + frost 2) |
+| 30 | the hosts' tricks this house, 3 x 5 bits (at most 31 each) + Buttons earned this house (7, at most 127) x32768 + best chain (5, at most 31) x4194304 + HEARTH BREATH's kind (3) x134217728 |
+| 31..51 | cells 0..62, 3 per slot, 10 bits each: the save code of 2.2 (piece code 6 bits, soot layers 2 at x64, frost layers 2 at x256; a warm kindling or sleeper's code is one more than its cold one) |
+| 52 | cell 63 (10 bits) + the hosts' heart points gained this house, 3 x 7 bits (at most 127 each) at x1024, x131072 and x16777216 |
 | 53 | checksum of slots 26..52 |
 | 54..62 | free for remixes (never written by WARMLINGS) |
 | 63 | checksum of slots 0..25 |
@@ -472,8 +473,12 @@ Every slot holds a non-negative value below 2^31. One field group per slot; no f
 Checksum: `c = (c * 31 + w[i]) & 2147483647` over the block (CART2 2.9). On load: a bad slot 0 or 63 starts a new game
 (trace `save: not readable, starting new`); a bad suspend block is ignored (trace `save: suspended board not
 readable`) and the house starts fresh. Writes go only on events (a house ends, a Parcel opens, a purchase, a wish
-done, leaving a screen), and only words that changed; the suspended board is written after every settle (7,495
-units) and cleared when the house ends.
+done, leaving a screen), and only words that changed.
+
+The suspended board is written at a settle once a move is spent, at `P_END`, and when a helper is spent. Its first
+write costs about 31,800 units (measured at house 24: the settle that keeps the board is 153,363 units against
+121,606 with the write removed, 31 words changing); later writes change fewer words. Nothing writes between a move's
+swap and its settle. Slot 26 is cleared when the house ends, when the waiting board is closed, or at a new game.
 
 **Wave 2 keeps version 1 (no version bump).** Every field wave 2 adds lives in bits that version 1 always wrote as 0
 and never read: slot 23 (tips) and, for wave 3, slot 22 (the Basket, re-planned from 4 boosters to the 3 that 3.6
@@ -513,6 +518,26 @@ are 0; the checksum is right. Wave 2 must read it as: 7 houses lit with those Gl
 houses have Glints), T7 and later not seen, the GROW, TRICK, BELLOWS and POTBELLY sightings seen through T1, T3, T5
 and T6 (SKY LANTERN and COMBO not), slot 23 still 0 as loaded (the migration of 2.6 sets its bits in memory; the first save writes them), and the lane opens at house 8.
 
+**The wave 2 fixtures** (pinned for 6.4; a real save written by the wave 2 cart under the test's `--campaign` run, seed
+500 and bot seed 9, with `START_HOUSE` patched so every earlier house has a Glint; Coalby hosted houses but was never
+befriended, an edge worth keeping for the loader):
+
+```
+W2A slots 0..25: 1464598529, 983383, 357913941, 22229, 0, 229, 0, 11555104, 9437323, 13635793, 0, 0, 0, 8209, 0, 4,
+                 0, 0, 0, 65, 0, 0, 0, 0, 413, 369098923
+    slots 26..62: 0          slot 63: 367060613
+W2B = W2A with slot 23 = 2097151 (every wave 2 tip and sighting) and slot 21 = 524288 (pity 2); slot 63: 1242096324
+```
+
+Decoded: 23 houses cleared; friends Pip and Curl; music volume 15; Glints of houses 1..23 (3 at house 19, 2 at house
+20, 1 elsewhere); 229 Buttons; heart points Pip 288, Coalby 139, Curl 209, Puff 0 and Stars of the Night 5, 0, 1, 0;
+the mantel holds one paper Parcel with warmth 8 (65); lifetime matches 413; best chain 11; Parcel serial 5, salt 11.
+Wave 3 reads both with everything they hold: the lane line is `23 229 5 1`, and loading plus 40 title ticks write no
+word. The first lane entry writes slots 20, 21, 23 and 63 and nothing else: night 1 begins (slot 21 = 1 for W2A,
+524289 for W2B, which keeps its pity), and slot 23 gains the migration bit (W2A: bit 21 and T0..T13, the tips of its
+houses that have Glints, 2,113,535; W2B: 4,194,303). Both fixtures lack bit 21 of slot 23, which is why slot 23 is
+written; a save that has already been through the migration writes only slots 20, 21 and 63.
+
 ### 2.7 Tunable constants (top of the cart, `const`, so a hot swap applies them)
 
 | Name | Default | Meaning |
@@ -536,6 +561,17 @@ and T6 (SKY LANTERN and COMBO not), slot 23 still 0 as loaded (the migration of 
 | `TIP_LOOK`, `TIP_AFTER` (wave 2) | 24, 600 | ticks the board holds on a tip's event while the highlight blinks; idle ticks the last caption of a tip stays up (the clock stops while the board moves; the next swap or B ends it sooner) |
 | `TIP_PATIENCE` (wave 2) | 4 | moves a tip step waits for its event before the tip ends without being marked seen (3.8; following the pointer, no step of a street-1 tip takes more than 3) |
 | `MOVE_TRIES` (wave 2) | 24 | swaps a tip's pointer search tries for the step's event before it gives up for that settle (3.8 step 5; 16 fails the street-1 pointer test on T8, a search of every legal swap passes the tick budget on T6 house 7; each try scans only the lines through the swapped cells) |
+| `HOUSES` (wave 3) | 50 | houses in the game; every `LV_` table, `WISH_FITS` and `WISH_HELPS` has this many entries, and the Glint, lane and tip code that counts houses reads it |
+| `WRAP_BUTTONS[5]`, `WRAP_SPREAD[5]`, `WRAP_CHANCE[5]`, `WRAP_BOOSTER[5]` (wave 3) | `[0, 10, 20, 40, 100]`, `[1, 11, 21, 21, 1]`, `[0, 30, 60, 100, 100]`, `[0, 10, 20, 40, 100]` | by wrap (none, paper, string, ribbon, star): the Buttons a Parcel holds, the spread added to them, the chance of a new keepsake (`PITY` Parcels without one guarantee it) and the chance of a helper in the Parcel |
+| `PRICE[11]` (wave 3) | `[40, 40, 50, 160, 200, 240, 300, 360, 440, 520, 600]` | the Basket's prices: WARM MILK, KETTLE, HEARTH BREATH, then the eight decorations (2,820 in all) |
+| `BOOST_MAX`, `BREATH_MOVES` (wave 3) | 9, 3 | the most of one helper a player holds (a Parcel's helper stops there, and the Basket says so); moves HEARTH BREATH keeps a kind away |
+| `SCREEN_TIP_TICKS` (wave 3) | 600 | ticks a screen tip's plate is drawn before it counts as seen (3.8; the tick count stops while paused) |
+
+The generated tables are `WISH_FITS` and `WISH_HELPS` (50 entries each: for every house, which wishes the house helps
+and which fit the first unlit house and the two after it, 3.4.3). The in-repo test regenerates them: its wishes
+section recomputes both from the cart's own `LV_` tables (the soot, frost, hole, sleeper, clump and host masks) and
+prints the right `const` lines when the cart's differ, so after any `LV_` change the test's output is pasted into the
+cart. The prototype's `v2/tables.py` is not in the repo.
 
 ### 2.8 Cart limits (pinned; each wave measures, landing re-measures)
 
@@ -606,7 +642,7 @@ landed wave 2 base, re-measured at `9ecd6b8`, is **19,478 ops and 10,180 literal
 | Wishes v2 | +531 | -111 | 22 wishes; `WISH_FITS` and `WISH_HELPS`; the tiered min-hash roll; carry-over; `wish_text`; the Wish List's rewards; the card's wish lines |
 | The Basket | +69 | +34 | state-dependent descriptions, the A label, prices, T27 from state |
 | Helpers | +249 | +140 | the armed pick for WARM MILK and HEARTH BREATH; the reason line; the side-panel indicator |
-| Screen tips | +307 | +7 | 600 ticks while drawn; the B rule; book pages; brackets; T22 from state |
+| Screen tips | +718 (as built; the prototype's was +307) | +576 (as built; the prototype's was +7) | 600 ticks while drawn; the B rule; book pages; brackets; T22 from state |
 | Saves and the card | +326 | +72 | save discipline; the queued pause; the breath count; keep after a move; `PIECE_OF`; `board_waits`; the resume guard; the card's question; the door |
 | Friends and clumps | +54 | +18 | `trick_text`, the befriend layout, the hearth Button, clumps in `count_soot` |
 | **Revised prototype** | **26,298** | **13,549** | |
@@ -628,6 +664,36 @@ tips 150 (about 1,190 of the 1,400); the Long Night Parade and `parade` 410, the
 heart unlocks 250 and the light polish 150 do not fit, and wave 4 gives them up unless its own measured prototype has
 room (decision 9.17). Wave 2's paper estimate undershot by about 1,100 ops, so wave 4 measures a prototype before it
 commits to any part, and wave 4 re-measures this table before it starts.
+
+**Wave 3 as built.** The cart's `ec_stat(14)` and `ec_stat(15)` after each cart commit of wave 3 (FORCE_COLD, the
+committed module; the first row is the landed wave 2). The prototype's rows above are its own measurements, so the
+steps below differ from them where the order of the edits did.
+
+| Step | Ops | Literal bytes | What |
+|---|---|---|---|
+| Wave 2 landed (`9ecd6b8`) | 19,478 | 10,180 | |
+| `tip_bit` | 19,527 (+49) | 10,180 | T15 numbered past the sightings; tip tables to 16 |
+| Nothing writes mid-cascade | 19,578 (+51) | 10,180 | START waits for an idle board |
+| `enter_lane` | 19,574 (-4) | 10,180 | every return to the lane goes through it |
+| Street 4 | 20,074 (+500) | 10,782 (+602) | Ember Bridge, sinking soot, Lulu and WARM WINGS |
+| T15 | 20,096 (+22) | 10,914 (+132) | the scripted tip for house 31 |
+| Street 5 | 20,192 (+96) | 10,926 (+12) | houses 41 to 50 |
+| Tuning, houses 31 to 50 | 20,192 | 10,926 | tables only |
+| The kept board | 20,781 (+589) | 10,960 (+34) | kept after a move, credited when closed |
+| Carry on | 21,411 (+630) | 11,085 (+125) | the card's CARRY ON and question, the title, the door |
+| The Basket | 22,617 (+1,206) | 11,838 (+753) | Granny's Basket, eight decorations on the lane |
+| Helpers | 23,521 (+904) | 11,996 (+158) | from the pause menu, armed picks, the indicator |
+| Nights and wishes | 25,397 (+1,876) | 12,399 (+403) | nights, the Wish List, candles, the card's wish lines |
+| The star Parcel | 25,477 (+80) | 12,399 | seven candles |
+| Screen tips | 26,195 (+718) | 12,975 (+576) | T22..T30: 600 ticks, B, brackets, book pages |
+| Art in the Sprite panel's layout | 26,195 | 12,975 | the art keeps its sizes |
+| `knitpurl` | **26,231** (+36) | **13,622** (+647) | the Basket's and the album's tune |
+
+Wave 3 is **369 ops and 1,378 literal bytes under its gate** of 26,600 and 15,000; wave 4 keeps 28,000 - 26,231 =
+1,769 ops and 24,000 - 13,622 = 10,378 literal bytes under the final cap. Compile time on the committed modules, warm
+minimum of 5 (a cold load and an identical hot swap), machine load 2: node 26 wasm EH 45.8 ms and 45.9 ms against the
+100 ms gate, wasm2js 122.9 ms and 123.8 ms against 350 ms; node 20 (information) wasm EH 113.3 ms and 113.5 ms,
+wasm2js 206.1 ms and 207.0 ms.
 
 Compile time of the prototype, cold minimum of 6, wasm EH, node 26, machine load 74 (an upper bound): wave 2 95.3 ms,
 round 1 103.5, revised prototype 99.5; noise dominates the difference. A 28,088-op stand-in normalized to a quiet
@@ -1733,6 +1799,18 @@ queues no leading B, which would end it); the goal player must win at least the 
 the street-1 tip houses, as wave 1 tuned their replays; 95% for the tutorial houses of streets 2 and 3). Streets 2 and 3 are tuned
 by the procedure and targets of 3.7.
 
+Wave 3 tunes streets 4 and 5 (houses 31 to 50) by the same procedure and the targets of 3.7; the tuned table, 80
+seeds a cell with goal, greedy, stall and random, is in 3.7 under street 5. As built: the goal player wins 90% to 96%
+of street 4 (house 31 96%, house 40 90%) and 85% to 96% of houses 41 to 49, with house 50 at 81% against its 80%;
+random stays above the 8% floor everywhere (19% to 59%); house 31's first play from T15's board wins 80 of 80 against
+its 95%. Two targets are not met and the reason stands in 3.7: the goal player's share of moves used does not rise
+steadily (50% to 68% on street 4, 55% to 73% on street 5), and the greedy player stays between 46% and 76% where
+street 4 asked for about 55% falling to about 30% and street 5 for at most 30%. The paired-seed report of the
+helpers' value (both bots on the same seeds before and after helpers are bought) and the re-run of the night model
+of 3.4 on the built bot's counts were not run for wave 3's landing: the first is report only, and the second needs
+per-house event counts and house tables regenerated from the built `LV_` tables, which are not in the repo (section
+11 records both as open).
+
 ### 6.4 Saves
 
 - After a pinned start script (clear all 64 slots, cold load, START at tick 30) the 64 words equal the pinned
@@ -1748,6 +1826,9 @@ by the procedure and targets of 3.7.
   nothing else does, the lane opens at house 8 with no tip on houses 1 to 7, and a reload writes no word; then house
   8 is played with `TIPS` 1: T7 runs, slot 23 becomes 2^21 + 255 (the migration bit, bits 0 to 6 for the houses with Glints, and bit 7), slots 26 to 62 stay 0 and slot 63 holds the
   checksum. The same fixture with slot 23 = 2^21 - 1 and its checksum fixed shows no tip anywhere.
+- Wave 3, wave 2 saves: the fixtures W2A and W2B of 2.6 (checksums 367060613 and 1242096324) load and sit through 40
+  title ticks without writing a word, show the lane line `23 229 5 1`, and the first lane entry writes slots 20, 21,
+  23 and 63 only (night 1: slot 21 = 1 and 524289; the tip migration: slot 23 = 2113535 and 4194303).
 - Wave 3 (the suspended board, slots 26 to 53, not built in waves 1 and 2): leave the house partway, reset, continue: the
   next `S` lines equal the ones before the reset (the board PRNG is saved); a one-bit change in slot 40 drops only the
   suspended board (trace line); slot 53 holds its checksum.
@@ -1885,7 +1966,8 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
    `renders/compare_sizes.png` (left: updraft, right: falling).
 3. **Board size.** Default: **8x8 of 12 px**. Alternative: 7x7 of 14 px (bigger art, fewer cells; the middle frame of
    `renders/compare_sizes.png` uses the same 10x10 art with more air).
-4. **Suspended board.** Default: **yes**, saved at every settle (28 slots, 7,495 units a write). Alternative: a house
+4. **Suspended board.** Default: **yes**, saved at a settle once a move is spent (28 slots; about 31,800 units for
+   the first write, measured at wave 3). Alternative: a house
    restarts after a reload (frees 28 slots for remixes).
 5. **Wick on the lane.** Default: **yes**, HOMEFIRE's Wick lights the houses (a cross-cart cameo, two sprites).
    Alternative: a plain ring cursor.
@@ -1922,6 +2004,17 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
     prototype has room. Alternatives: ask for a 29,000-op cap, which is still under 30,000 ops, where the 100 ms and
     350 ms load gates apply (carts over 30,000 ops get 130 ms and 450 ms); or cut wave 3's card wish lines, door blink,
     HEARTH BREATH indicator and book pages (-272 ops, measured) and give wave 4 about 1,670.
+18. **The Wish List's layout** (wave 3 design). Default: **A, rows** with the speaker's portrait, the wish, a progress
+    bar and `TRY NO.`, built. Alternatives: B, a letter card with a check box a wish; C, speech bubbles with progress
+    pips (rendered with the same lines; at most 20 ops more than A; the width and Wish List tests would follow).
+19. **Candles on the lane** (wave 3 design). Default: **B, one candle and `n/7`** in the top bar, built. Alternative: A,
+    seven candles in a row (20 ops cheaper; the bracket of T23 and T29 widens from 28 to about 46 px).
+20. **Decoration spots** (wave 3 design). Default: **the wreath on the door top** (8x8, B) **and the flower box under
+    the right window** (C), built. Alternatives: round 1's spots (A) or the other letter of each; no op changes.
+21. **Where a lane screen tip's plate sits** (found while looking at the wave 3 frames). Default: **as built, y 122**,
+    which cuts through the first hint line (`LEFT RIGHT: WALK`); the Basket's and the card's plates are clear.
+    Alternative: y 118, 25 px high, covering all three hint lines (two constants and a few ops; no frame hash moves,
+    since the hash run has tips off).
 
 ---
 
