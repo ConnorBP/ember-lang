@@ -228,6 +228,19 @@ else
     FAIL=$((FAIL+1))
 fi
 
+# 29. views of GLOBAL arrays may be returned and stored (slice-view rule):
+#     the slice points into the interpreter's globals block, not a frame.
+#     Each file returns a value that depends on reading through, or writing
+#     through, that slice after the producing call has returned.
+run_one tests/lang/valid_global_view_return.ember             "RESULT 60"
+run_one tests/lang/valid_global_view_struct_field.ember       "RESULT 77"
+run_one tests/lang/valid_global_view_store_slice_global.ember "RESULT 8"
+run_one tests/lang/valid_global_view_slice_global_return.ember "RESULT 33"
+run_one tests/lang/valid_global_view_two_levels.ember         "RESULT 66"
+run_one tests/lang/valid_global_view_mutate.ember             "RESULT 99"
+run_one tests/lang/valid_global_view_alias.ember              "RESULT 44"
+run_one tests/lang/valid_global_view_nested.ember             "RESULT 17"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,0 +1,8 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// An element reached through a slice parameter points wherever the caller's
+// slice points (possibly its own frame): a view of it is never treated as
+// global storage.
+struct Pad { n: i64; data: i64[2]; }
+global PAD: Pad = PAD;
+fn leak(ps: Pad[]) -> i64[] { return ps[0].data[..]; }
+fn main() -> i64 { return PAD.n; }

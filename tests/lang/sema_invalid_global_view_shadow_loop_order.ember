@@ -1,0 +1,20 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// The global is shadowed only LATER in the function, inside the loop body,
+// and the `return v` sits textually before that. The scoped check alone
+// would still see a clean alias at the return (and a global at the top), so
+// the flow-insensitive pre-pass must treat any name that is bound anywhere in
+// the function as local, even where the global is still visible.
+global TABLE: i64[3] = [1, 2, 3];
+fn leak(n: i64) -> i64[] {
+    let mut v: i64[] = TABLE[..];
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (i == 1) { return v; }
+        let TABLE: i64[3];
+        TABLE[0] = i;
+        v = TABLE[..];
+        i = i + 1;
+    }
+    return TABLE[..];
+}
+fn main() -> i64 { return 0; }

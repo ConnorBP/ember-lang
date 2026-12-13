@@ -39,6 +39,12 @@
 //        a 600-param rotation stops at the default budget instead of running
 //        on; a 150-param rotation still converges exactly; a 3-way struct
 //        DAG no longer makes each slice-type query exponential
+//   slice views (this branch) a view `X[..]` of GLOBAL storage (a global
+//        array, a struct field or fixed-array element of a global) may be
+//        returned or stored in a slice global, while every view of a frame
+//        copy (local, by-value parameter, local struct field, local copy of
+//        a global, a name that shadows the global) and every slice
+//        ArrayLit stays rejected with the stack-local message
 #include "../src/ast.hpp"
 #include "../src/binding_builder.hpp"
 #include "../src/globals.hpp"
@@ -875,6 +881,93 @@ static void test_borrow_retain_step_budget() {
     }
 }
 
+
+// ------------------------------------------------------ slice views
+// A view of global storage points into the globals block (it outlives every
+// frame); a view of anything in a frame does not. The same cases, as source
+// text, run through sema alone (the tests/lang valid_global_view_* and
+// sema_invalid_global_view_* files run them end to end).
+static SemaResult sema_src(const std::string& src) {
+    const std::unordered_map<std::string, NativeSig> natives;
+    Program p;
+    if (!parse_src(src, p)) { SemaResult bad; bad.ok = false; return bad; }
+    auto slots = slots_for(p);
+    auto layouts = build_struct_layouts(p);
+    return sema(p, natives, slots, 0, nullptr, &layouts, nullptr);
+}
+
+static void test_global_slice_views() {
+    const std::string decl =
+        "struct Pad { n: i64; data: i64[4]; }\n"
+        "struct Inner { d: i64[2]; }\n"
+        "struct Outer { items: Inner[]; }\n"
+        "global TABLE: i64[3] = [1, 2, 3];\n"
+        "global CUR: i64[] = [0];\n"
+        "global PAD: Pad = PAD;\n"
+        "global ROWS: Pad[3] = ROWS;\n"
+        "global GRID: i64[2][3] = GRID;\n"
+        "global STORE: Inner[2] = STORE;\n"
+        "global G: Outer = Outer { };\n";
+    struct Case { const char* name; const char* body; bool ok; };
+    const Case cases[] = {
+        {"return a view of a global array", "fn f() -> i64[] { return TABLE[..]; }", true},
+        {"return a view of a global struct's array field", "fn f() -> i64[] { return PAD.data[..]; }", true},
+        {"return a view of an array-of-struct element's field (runtime index)",
+         "fn f(i: i64) -> i64[] { return ROWS[i].data[..]; }", true},
+        {"return a view of a global array of arrays, element and nested view",
+         "fn f() -> i64[] { return GRID[1][..]; } fn g() -> i64[] { return GRID[..][2][..]; }", true},
+        {"store a global view into a slice global", "fn f() -> i64 { CUR = TABLE[..]; return 0; }", true},
+        {"store a global view into a global struct's slice field",
+         "fn f() -> i64 { G.items = STORE[..]; return 0; }", true},
+        {"return a slice-typed global", "fn f() -> i64[] { return CUR; }", true},
+        {"return a global view through two call levels",
+         "fn a() -> i64[] { return TABLE[..]; } fn b() -> i64[] { return a(); } fn c() -> i64[] { return b(); }", true},
+        {"return a global view through a borrowing parameter",
+         "fn id(s: i64[]) -> i64[] { return s; } fn f() -> i64[] { return id(TABLE[..]); }", true},
+        {"alias of a global view returned", "fn f() -> i64[] { let v: i64[] = TABLE[..]; return v; }", true},
+        {"alias of a global view stored in a slice global",
+         "fn f() -> i64 { let v = TABLE[..]; CUR = v; return 0; }", true},
+        {"slice ArrayLit return stays rejected", "fn f() -> i64[] { return [1, 2, 3]; }", false},
+        {"view of a local array", "fn f() -> i64[] { let a: i64[3]; return a[..]; }", false},
+        {"view of a by-value array parameter", "fn f(a: i64[3]) -> i64[] { return a[..]; }", false},
+        {"view of a by-value struct parameter's array", "fn f(p: Pad) -> i64[] { return p.data[..]; }", false},
+        {"view of a local struct's array field",
+         "fn f() -> i64[] { let p: Pad = PAD; return p.data[..]; }", false},
+        {"view of a local copy of a global",
+         "fn f() -> i64[] { let a: i64[3] = TABLE; return a[..]; }", false},
+        {"view of a local that shadows the global",
+         "fn f() -> i64[] { let TABLE: i64[3]; return TABLE[..]; }", false},
+        {"view of a parameter that shadows the global",
+         "fn f(TABLE: i64[3]) -> i64[] { return TABLE[..]; }", false},
+        {"view of a local declared in an inner scope that shadows the global",
+         "fn f(c: bool) -> i64[] { if (c) { let TABLE: i64[3]; return TABLE[..]; } return TABLE[..]; }", false},
+        {"alias re-bound from a view of a shadowing local in an inner scope",
+         "fn f(c: bool) -> i64[] { let mut v: i64[] = TABLE[..]; "
+         "if (c) { let TABLE: i64[3]; v = TABLE[..]; } return v; }", false},
+        {"alias that may hold a local view on one path",
+         "fn f(c: bool) -> i64[] { let a: i64[3]; let mut v: i64[] = TABLE[..]; if (c) { v = a[..]; } return v; }", false},
+        {"loop: return before the store that shadows the global",
+         "fn f(n: i64) -> i64[] { let mut v: i64[] = TABLE[..]; let mut i: i64 = 0; "
+         "while (i < n) { if (i == 1) { return v; } let TABLE: i64[3]; v = TABLE[..]; i = i + 1; } return v; }", false},
+        {"view of an element reached through a slice field of a global",
+         "fn f() -> i64[] { return G.items[0].d[..]; }", false},
+        {"view of a slice parameter's element",
+         "fn f(ps: Pad[]) -> i64[] { return ps[0].data[..]; }", false},
+        {"a stack view stored into a slice global stays rejected",
+         "fn f() -> i64 { let a: i64[3]; CUR = a[..]; return 0; }", false},
+    };
+    for (const auto& c : cases) {
+        const SemaResult r = sema_src(decl + c.body + "\n");
+        if (c.ok) {
+            if (!r.ok) for (const auto& e : r.errors) std::printf("    err: line %u: %s\n", e.line, e.msg.c_str());
+            check(r.ok, (std::string("slice views: ") + c.name + " compiles").c_str());
+        } else {
+            check(!r.ok && has_error(r, "derived from a stack local"),
+                  (std::string("slice views: ") + c.name + " is rejected as a stack view").c_str());
+        }
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -888,6 +981,7 @@ int main() {
     test_slot_from_decl();
     test_borrow_retain_worklist();
     test_borrow_retain_step_budget();
+    test_global_slice_views();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

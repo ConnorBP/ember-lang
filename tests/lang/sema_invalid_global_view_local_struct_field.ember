@@ -1,0 +1,9 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// The array field of a LOCAL struct lives in the frame.
+struct Pad { n: i64; data: i64[4]; }
+global PAD: Pad = PAD;
+fn leak() -> i64[] {
+    let p: Pad = PAD;
+    return p.data[..];
+}
+fn main() -> i64 { return PAD.n; }

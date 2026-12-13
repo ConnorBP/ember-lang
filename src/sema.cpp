@@ -1689,8 +1689,8 @@ struct Checker {
     }
 
     // NOTE (slice-escape safety, stage 1 vs stage 2): this function tracks
-    // stack-backed slices (ViewExpr over a fixed array, a StringLit that
-    // resolved to slice<u8>, and aliases through Ident/Ternary). The escape
+    // stack-backed slices (ViewExpr over a non-global fixed array, a StringLit
+    // that resolved to slice<u8>, and aliases through Ident/Ternary). The escape
     // GUARDS that consume it are: return (ReturnStmt), global-Ident-store
     // (AssignExpr Ident target), and global-rooted FieldExpr/IndexExpr-store
     // (AssignExpr else-if branch) — these close C1/C2a/C2b for both the
@@ -1827,16 +1827,60 @@ struct Checker {
             [](const Type* x, const Type*& e) { e = x->elem.get(); return x->array_len > 0; });
         return s.hit || s.height > 64 - depth;
     }
+    // Does the view `base[..]` point into the globals block? True only when
+    // `base` is a by-value fixed array reached from a GLOBAL root through
+    // struct fields and fixed-array elements (and elements of a view that is
+    // itself over such storage, `G[..][i][..]`): that storage lives in the
+    // module's globals block, which outlives every frame, so the slice may
+    // be returned or stored in a global. Everything else stays a frame view:
+    // a local, a by-value parameter (a copy in the callee's frame), a lambda
+    // capture, an element behind a slice (its backing store is unknown),
+    // and any root that is not a plain name (a call result, a literal).
+    // `type_of(expr)` gives the static type of a path node (the checked type
+    // after check_expr, the declared type in the pre-pass) and
+    // `is_global(name)` whether a bare name resolves to a global at the point
+    // of the view (not shadowed by a local, a parameter or a capture); both
+    // answer null/false when unknown, which keeps the view local.
+    template <class TypeOf, class IsGlobal>
+    bool view_base_in_globals(const Expr& base, TypeOf type_of, IsGlobal is_global) const {
+        const Type* top = type_of(base);
+        if (!top || top->is_slice || top->array_len == 0) return false;
+        const Expr* r = &base;
+        while (true) {
+            if (auto* fe = dynamic_cast<const FieldExpr*>(r)) {
+                const Type* st = type_of(*fe->base);
+                if (!st || st->is_slice || st->array_len > 0 || !is_registered_struct(st)) return false;
+                r = fe->base.get();
+                continue;
+            }
+            if (auto* ix = dynamic_cast<const IndexExpr*>(r)) {
+                if (auto* inner = dynamic_cast<const ViewExpr*>(ix->base.get())) {
+                    r = inner->base.get();   // element of a view = element of the viewed array
+                    continue;
+                }
+                const Type* at = type_of(*ix->base);
+                if (!at || at->is_slice || at->array_len == 0) return false;
+                r = ix->base.get();
+                continue;
+            }
+            auto* id = dynamic_cast<const Ident*>(r);
+            return id && is_global(id->name);
+        }
+    }
     // F7: is_local_array_view answers "may this VALUE (a slice, or an
     // aggregate containing slices) reference this frame's stack?". Beyond the
     // original ViewExpr/StringLit/tagged-Ident/ternary/borrowing-call shapes it
     // now covers slice ArrayLits (backed by a frame temp), struct/fixed-array
     // literals with a local-view element, field/element reads of a tainted
     // aggregate, casts, and script calls returning a slice-holding aggregate
-    // from local-view arguments.
+    // from local-view arguments. A view `X[..]` is a frame view unless X is
+    // global storage (view_base_in_globals); an ArrayLit never is.
     bool is_local_array_view(const Expr& e) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::is_local_array_view");
-        if (dynamic_cast<const ViewExpr*>(&e)) return true;
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
+            return !view_base_in_globals(
+                *vw->base, [](const Expr& x) { return x.ty; },
+                [this](const std::string& n) { return !lookup_local_var(n) && globals.count(n) != 0; });
         // A slice-typed ArrayLit materializes into a compiler frame temp
         // (alloc_arr_temp + MakeSlice): `return [1,2,3];` would dangle.
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
@@ -1938,6 +1982,7 @@ struct Checker {
     struct PrepassEnv {
         std::unordered_map<std::string, const Type*> types;   // nullptr = unknown
         std::unordered_set<std::string> locals;               // params + every local binding name
+        std::unordered_set<std::string> captures;             // a lambda body's capture names (they shadow globals)
         void bind(const std::string& n, const Type* t) {
             locals.insert(n);
             auto it = types.find(n);
@@ -2277,6 +2322,7 @@ struct Checker {
         PrepassEnv env;
         for (const auto& p : f.params) env.bind(p.name, p.ty.get());
         for (const auto& n : scan.names) env.locals.insert(n);
+        for (const auto& c : f.lambda_captures) env.captures.insert(c);
         // two passes so a let inferred from an earlier-declared local resolves
         for (int pass = 0; pass < 2; ++pass)
             for (const auto& l : scan.lets)
@@ -2810,9 +2856,16 @@ struct Checker {
     bool prepass_may_local_view(const Expr& e, const std::unordered_set<std::string>& T,
                                 const PrepassEnv& env, const Type* want) const {
         safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::prepass_may_local_view");
-        // any view: mirrors is_local_array_view (a view of a global array is
-        // conservatively a local view too - K2-SEMA-GLOBAL-VIEW-FP deferred)
-        if (dynamic_cast<const ViewExpr*>(&e)) return true;
+        // any view, unless its base is global storage: mirrors is_local_array_view.
+        // A name counts as global only if no local, parameter, capture or
+        // binding of the same name exists ANYWHERE in the fn (flow-insensitive,
+        // so never less conservative than the scoped check).
+        if (auto* vw = dynamic_cast<const ViewExpr*>(&e))
+            return !view_base_in_globals(
+                *vw->base, [&](const Expr& x) { return prepass_path_type(x, env); },
+                [&](const std::string& n) {
+                    return !env.locals.count(n) && !env.captures.count(n) && globals.count(n) != 0;
+                });
         if (auto* al = dynamic_cast<const ArrayLit*>(&e)) {
             if (!want || want->is_slice) return true;          // frame-temp backed slice literal
             for (const auto& el : al->elements)
@@ -4530,10 +4583,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         return e.ty;
     }
     if (auto* v = dynamic_cast<ViewExpr*>(&e)) {
-        // arr[..]: fixed array T[N] -> slice T[] (codegen's ViewExpr case
-        // takes the frame address of `arr` directly, so v1 requires the base
-        // to resolve to a named local - checked structurally here, enforced
-        // by codegen which only handles a bare Ident base).
+        // arr[..]: fixed array T[N] -> slice T[]. Codegen takes the address of
+        // any addressable fixed array (a local, a global, a struct field or an
+        // element); whether the slice may outlive this frame is decided by
+        // is_local_array_view (a view over global storage may).
         const Type* bt = check_expr(*v->base);
         if (bt && bt->array_len > 0 && bt->elem) {
             e.ty = intern(make_slice(bt->elem));

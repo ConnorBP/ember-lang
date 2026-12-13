@@ -1,0 +1,13 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// The array being viewed is an element reached THROUGH a slice field of a
+// global struct. The slice may point anywhere (here it happens to point at a
+// global array, but a slice can also come from a caller's frame), so the rule
+// does not call that global storage: only by-value fields and fixed-array
+// elements of a global do.
+struct Inner { d: i64[2]; }
+struct Outer { items: Inner[]; }
+global STORE: Inner[2] = STORE;
+global G: Outer = Outer { };
+fn fill() -> i64 { G.items = STORE[..]; return 0; }
+fn leak() -> i64[] { return G.items[0].d[..]; }
+fn main() -> i64 { fill(); return 0; }

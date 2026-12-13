@@ -1,0 +1,15 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// The alias is filled from a global view at the top, but an inner scope later
+// re-binds the alias from a view of a same-named LOCAL: the alias may then
+// point into the frame, so returning it is rejected.
+global TABLE: i64[3] = [1, 2, 3];
+fn leak(c: bool) -> i64[] {
+    let mut v: i64[] = TABLE[..];
+    if (c) {
+        let TABLE: i64[3];
+        TABLE[0] = 5;
+        v = TABLE[..];
+    }
+    return v;
+}
+fn main() -> i64 { return 0; }

@@ -1,0 +1,17 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// The return sits textually BEFORE the store that taints the alias, inside a
+// loop: the flow-insensitive pre-pass must already know `v` may hold the
+// local view.
+global TABLE: i64[3] = [1, 2, 3];
+fn leak(n: i64, p: i64[]) -> i64[] {
+    let a: i64[3];
+    let mut v: i64[] = p;
+    let mut i: i64 = 0;
+    while (i < n) {
+        if (i == 1) { return v; }
+        v = a[..];
+        i = i + 1;
+    }
+    return TABLE[..];
+}
+fn main() -> i64 { return 0; }

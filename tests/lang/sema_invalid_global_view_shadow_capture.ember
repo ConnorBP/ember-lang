@@ -1,0 +1,13 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// A lambda capture named like a global hides it inside the lambda body.
+// (Capturing an array is itself an error in v1; the view must still be a
+// frame view, not a view of the global.)
+global TABLE: i64[3] = [1, 2, 3];
+fn leak() -> i64 {
+    let TABLE: i64[3];
+    TABLE[0] = 7;
+    let f = fn() -> i64[] { return TABLE[..]; };
+    let s: i64[] = f();
+    return s[0];
+}
+fn main() -> i64 { return 0; }

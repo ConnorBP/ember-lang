@@ -112,8 +112,8 @@ script-visible concept simply don't exist).
   1. A native binding handing one back (return type `slice<T>` from a
      `NativeFn`, or an `iterable`-style TypeBuilder registration  - 
      BINDING_API.md Section 4).
-  2. Taking a slice-view of a script-local fixed array via `arr[..]`
-     syntax (produces `{ &arr[0], N }`) - this is the *only*
+  2. Taking a slice-view of a fixed array (a local, or a global) via
+     `arr[..]` syntax (produces `{ &arr[0], N }`) - this is the *only*
      address-of-like operation in the language, and it's restricted to
      exactly this form (whole-array view; no arbitrary sub-range
      slicing syntax in v1 - `arr[a..b]` partial slicing is a
@@ -133,6 +133,43 @@ script-visible concept simply don't exist).
   both state that native functions returning slices are trusted to
   return memory that outlives its use, same trust level as any
   AngelScript/the surveyed native-JIT language native binding).
+- **Returning and storing slices.** A slice that points into a frame dies
+  with the frame, so sema rejects every way a frame-backed slice could
+  outlive it: `return`, a store into a global (or into a field or element of
+  one, or through a slice), and passing it to a callee that retains it. The
+  legal ways to hand a slice to a caller, or to keep one past the call, are:
+  1. **A slice parameter**, returned or forwarded as it came in
+     (`fn pick(s: i64[]) -> i64[] { return s; }`). The result is exactly as
+     long-lived as the argument, so a caller that passes a view of its own
+     stack array cannot return or store the result in turn.
+  2. **A slice global** (`global CUR: i64[] = [0];`, then `return CUR;`).
+  3. **A view over a global array**: `return TABLE[..];`, or storing it
+     (`CUR = TABLE[..];` in a function body). The array lives in the globals
+     block, which outlives every frame. The rule is exact: the viewed
+     expression must be a by-value fixed array reached from a global name
+     through struct fields and fixed-array elements (`PAD.data[..]`,
+     `ROWS[i].cells[..]`, `GRID[..][2][..]`), and that name must not be
+     shadowed at that point by a local, a parameter or a lambda capture of the
+     same name (for a `let` alias, a same-named binding anywhere in the
+     function counts, because the alias analysis is flow-insensitive). A
+     view of a local fixed array, of a by-value array
+     or struct parameter (a copy in the callee's frame), of a local copy of
+     a global (`let a = TABLE;`), or of an element reached through a slice
+     stays a stack view and is rejected. A `let` alias of a global view
+     (`let v = TABLE[..]; return v;`) is accepted, and an alias that may
+     also hold a stack view on some path is rejected.
+  4. **A slice returned by a native**: host-owned memory, trusted to outlive
+     the call (see the trust note above).
+  5. **The caller-buffer idiom**: the caller owns the storage and the callee
+     fills it (`fn fill(out: i64[]) { out[0] = 1; }` called as
+     `let b: i64[3]; fill(b[..]);`).
+
+  A slice array literal (`return [1, 2, 3];`) is NOT in the list: its
+  elements live in a temporary in the current frame, so returning it is a
+  compile error ("cannot return a slice/view derived from a stack local"),
+  and so is storing it in a global. The error text names the idioms above.
+  Array literals are frame temporaries; only views over global arrays changed
+  (a global's own storage is not a frame temporary).
 - **Bounds check**: always at runtime on index (Section 3/CODEGEN_SPEC.md Section 9)
   since `len` is a runtime field, never compile-time-known even if
   `ptr` happens to be.
@@ -559,7 +596,9 @@ declared struct type:
   a compile error ("cannot return a slice/view derived from a stack local"),
   the same escape rule as a view over a local fixed array (returning it would
   hand the caller a dangling pointer into a dead frame). Copy the elements
-  into caller-owned storage instead. The fixed-array rule is a v1
+  into caller-owned storage instead, or keep them in a global array and
+  return a view of that (section 4, "Returning and storing slices"). The
+  fixed-array rule is a v1
   call-convention limit, not a new
   restriction — it's the same `words_for_type` limit §3's "fixed arrays are value
 types" note already documents (a >8-byte value is passed by hidden pointer;

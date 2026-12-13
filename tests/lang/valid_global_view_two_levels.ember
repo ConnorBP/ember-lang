@@ -1,0 +1,15 @@
+// expect: 66
+// A view of a global returned through two call levels, and also handed to a
+// function that borrows its slice parameter into its result. The result of
+// each call is a view of the GLOBAL, so returning it again is fine.
+global TABLE: i64[3] = [10, 20, 30];
+fn inner() -> i64[] { return TABLE[..]; }
+fn middle() -> i64[] { return inner(); }
+fn outer() -> i64[] { return middle(); }
+fn ident(s: i64[]) -> i64[] { return s; }
+fn via_param() -> i64[] { return ident(TABLE[..]); }
+fn main() -> i64 {
+    let a: i64[] = outer();
+    let b: i64[] = via_param();
+    return a[1] + b[2] + a[0] + b[0] - 4;
+}

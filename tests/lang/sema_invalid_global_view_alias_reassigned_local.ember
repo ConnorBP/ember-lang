@@ -1,0 +1,11 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// An alias that is a global view on one path and a local view on another is
+// a local view: the taint is sticky.
+global TABLE: i64[3] = [1, 2, 3];
+fn leak(c: bool) -> i64[] {
+    let a: i64[3];
+    let mut v: i64[] = TABLE[..];
+    if (c) { v = a[..]; }
+    return v;
+}
+fn main() -> i64 { return 0; }
