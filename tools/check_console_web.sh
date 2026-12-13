@@ -131,6 +131,10 @@ grep -q '^phone_shell_test: PASS' "$LOGDIR/phone_shell.log" || { tail -20 "$LOGD
 # embed_test: the embed query, the cart looked up by name, the layout chosen for a frame; node only
 node "$ROOT/console/tests/embed_test.cjs" "$ROOT" > "$LOGDIR/embed.log" 2>&1 || { tail -40 "$LOGDIR/embed.log"; echo "::error::embed_test failed"; rc=1; }
 grep -q '^embed_test: PASS' "$LOGDIR/embed.log" || { tail -20 "$LOGDIR/embed.log"; echo "::error::embed_test printed no PASS line"; rc=1; }
+# pwa_site_test: the staged site's Progressive Web App parts (manifest, icons, head tags, sw.js with its precache list and routing, _headers) and
+# the absence of all of it from the page in web/console/; node and bash only. tools/page_check/pwa_check.mjs runs the worker in a browser (see its header)
+node "$ROOT/console/tests/pwa_site_test.cjs" "$ROOT" > "$LOGDIR/pwa_site.log" 2>&1 || { tail -40 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test failed"; rc=1; }
+grep -q '^pwa_site_test: PASS' "$LOGDIR/pwa_site.log" || { tail -20 "$LOGDIR/pwa_site.log"; echo "::error::pwa_site_test printed no PASS line"; rc=1; }
 # last_ember_storm_test: LAST EMBER's late game played by bots (identical below 20,000 points, every pattern clearable, the solver to 100,000, a habit-bot that coasts on the old cart dies early); about 50 seconds, from the committed module
 t_ls=$SECONDS
 node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { tail -40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; rc=1; }
