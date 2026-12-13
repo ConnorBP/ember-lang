@@ -28,7 +28,7 @@ const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
 
 const N = 8;
 const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, SELECT: 128 };
-const WAVE_BUDGET = { ops: 19500, literal: 14000 };
+const WAVE_BUDGET = { ops: 26600, literal: 15000 };
 const table = (name) => SOURCE.match(new RegExp('^const ' + name + ': i64\\[\\d+\\] = \\[([^\\]]*)\\];', 'm'))[1].split(',').map(Number);
 const LEFT2 = table('LV_LEFT2'), LEFT3 = table('LV_LEFT3');
 const GOAL_A = table('LV_GOAL_A'), GOAL_B = table('LV_GOAL_B'), MOVES = table('LV_MOVES');

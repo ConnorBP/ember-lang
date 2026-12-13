@@ -224,7 +224,7 @@ might use innocently).
 | Randomness | the board uses its own PRNG seeded at a house start; cosmetics use `rnd()` | a suspended board resumes exactly; reloading cannot reroll a prize |
 | Saves | main block 0..25 with its checksum in 63; a suspended board in 26..53 with its own magic and checksum; 54..62 free for remixes | a damaged suspend never costs the main save (measured, 2.6) |
 | Natives | none added | the prototype needs nothing new |
-| Size | far below HOMEFIRE: wave 2 at most 19,500 ops and 14,000 literal bytes; the final cap stays 20,000 ops and 20,000 literal bytes until decision 9.9 moves it (2.8) | the user's limit; the prototype's core loop is 4,648 ops; wave 2 is estimated at about 18,400 ops, so the later waves do not fit under 20,000 (2.8) |
+| Size | far below HOMEFIRE: wave 1 at most 16,000 ops; wave 2 at most 19,500 ops and 14,000 literal bytes; wave 3 at most 26,600 ops and 15,000 literal bytes; the final cap 28,000 ops and 24,000 literal bytes (decision 9.9) | the user's yes; HOMEFIRE is 36,641 ops and 19,878 literal bytes, and 28,000 ops compile in about 240 ms on node 26 wasm2js (2.8) |
 
 ---
 
@@ -449,7 +449,7 @@ and T6 (SKY LANTERN and COMBO not), slot 23 still 0 as loaded (the migration of 
 
 | Limit | Value | How measured |
 |---|---|---|
-| Compiled size | wave 1 at most 16,000 ops and 16,000 literal bytes (measured 15,902 and 6,289 after review round 5; raised from 12,000 because the board, lane, results, saves and music landed together); wave 2 at most **19,500 ops and 14,000 literal bytes** (estimate below; it was 17,000 and 17,000 before the tutorials joined the wave); the last wave at most **20,000 ops and 20,000 literal bytes** until decision 9.9 moves it (HOMEFIRE today: 36,641 and 19,878) | `ec_stat(14)` and `ec_stat(15)` after a FORCE_COLD load on both modules |
+| Compiled size | wave 1 at most 16,000 ops and 16,000 literal bytes (measured 15,902 and 6,289 after review round 5; raised from 12,000 because the board, lane, results, saves and music landed together); wave 2 at most **19,500 ops and 14,000 literal bytes** (estimate below; it was 17,000 and 17,000 before the tutorials joined the wave); wave 3 at most **26,600 ops and 15,000 literal bytes**; the final cap **28,000 ops and 24,000 literal bytes** (decision 9.9; HOMEFIRE today: 36,641 and 19,878) | `ec_stat(14)` and `ec_stat(15)` after a FORCE_COLD load on both modules |
 | Literals per function | at most 28,000 bytes (the hard cap is 32,768) | zero records; sprites split over `load_sprites_board()`, `load_sprites_friends()`, `load_sprites_lane()` |
 | Compile time, warm minimum of 5 | FORCE_COLD load and identical hot swap at most 100 ms on wasm EH (target 40) and 350 ms on wasm2js (target 150), node 26; node 20 recorded for information | `P/bench.cjs` on copies of both committed modules; re-run once on a quiet machine before failing |
 | Units per `@on_tick` under the bot (6.2) | gate 500,000 (the console traps at 1,000,000); target peak 250,000, mean 40,000 | the bot's `units` line (prototype: 104,013 / 22,603; 139,422 with dead boards) |
@@ -474,10 +474,8 @@ with one function removed at a time, and from probes on copies of the committed 
 | The Sleepover for any friend, `snooze`, three host portraits | +50 | +350 | |
 | **Total** | **about +2,500 (18,400 +-600)** | **about +4,600 (about 11,000)** | |
 
-- The 19,500 gate leaves about 1,100 ops of room. Waves 3 and 4 (the Basket, the Wish List, nights and candles, the
-  suspended board, street 4, Lulu, Granny Grate, Hearth Night, the Parade) are estimated at about 5,000 more ops, so
-  the final 20,000 cap of 1.4 cannot hold them; decision 9.9 (default: raise it to 28,000 ops and 24,000 literal
-  bytes before wave 3 starts).
+- Wave 3 measured at 26,298 ops on its prototype (about 26,365 with the remaining items, below); wave 4 has 1,400
+  ops (decision 9.17).
 - Compile time grows about linearly with ops. Warm minimum of 5, cold load / identical hot swap, on copies of the
   committed modules, machine load 8.8 to 9.8 (an upper bound): the wave-1 cart (15,902 ops), the same cart with
   twelve large functions copied under new names as a stand-in for wave 2 (19,301 ops, 6,828 literal bytes), and
@@ -490,7 +488,8 @@ with one function removed at a time, and from probes on copies of the committed 
 | 20, wasm EH | 93.7 / 96.7 | 117.8 / 121.6 | 205.7 / 210.2 | information |
 | 20, wasm2js | 204.8 / 222.4 | 217.0 / 222.4 | 408.3 / 410.7 | information |
 
-  At about 7 ms per 1,000 ops on node 26 wasm2js, 28,000 ops would compile in about 180 ms, inside the 350 ms gate.
+  At about 7 ms per 1,000 ops on node 26 wasm2js, 28,000 ops would compile in about 180 ms, inside the 350 ms gate (the
+  wave 3 stand-in below normalizes to about 240 ms).
 - Units per tick: the caption box adds about 600 a tick while it shows; the tip pointer scan about 12,000 a try, up
   to `MOVE_TRIES` tries on a settle where no move makes the step's event: such settles reach about 515,000 units
   (T8 house 10 after one off move; T5 and T6 about 360,000), and the tips test bounds them at 550,000;
@@ -499,6 +498,49 @@ with one function removed at a time, and from probes on copies of the committed 
 - Sprite slots: wave 1 uses 26; wave 2 adds TOASTIE (5), Curl (15..17), Puff (18..20), the frost cap (31), the MELT
   icon (56) and four keepsake shapes for Curl's and Puff's pages (37..40): 13 more, 39 of 56. Tips draw existing sprites.
 - `@entry`: unchanged (no new work at load; the tip tables are consts).
+
+**Wave 3 budget (measured).** The wave 3 prototype was built one group of edits at a time on wave 2's cart, and every
+row is the size of the prefix compiled with `ec_stat(14)` and `ec_stat(15)` (FORCE_COLD, the committed module). The
+landed wave 2 base, re-measured at `9ecd6b8`, is **19,478 ops and 10,180 literal bytes**; the prototype's own base was
+19,496 and 10,140. It moved by 18 ops, under the 100-op threshold at which the part-by-part table is rebuilt.
+
+| Part | Ops | Literal bytes | What it holds |
+|---|---|---|---|
+| Wave 2 as built (prototype base) | 19,496 | 10,140 | |
+| Round 1 prototype | 24,616 | 13,245 | The Basket, helpers, nights, wishes, the suspended board, street 4, screen tips, sprites, `knitpurl` |
+| Street 5 | +110 | +12 | 50-entry `LV_` tables (0 ops); `HOUSES` 50; Glints of houses 41..50; `sleepover(h)`, `street_friend(h)`; the street name |
+| Lane routing | -8 | 0 | every return to the lane calls `enter_lane` (3.4) |
+| `tip_bit` and T15 | +44 | +132 | tip tables at 16 entries (0 ops), loops to 16, trace codes, two captions |
+| Wishes v2 | +531 | -111 | 22 wishes; `WISH_FITS` and `WISH_HELPS`; the tiered min-hash roll; carry-over; `wish_text`; the Wish List's rewards; the card's wish lines |
+| The Basket | +69 | +34 | state-dependent descriptions, the A label, prices, T27 from state |
+| Helpers | +249 | +140 | the armed pick for WARM MILK and HEARTH BREATH; the reason line; the side-panel indicator |
+| Screen tips | +307 | +7 | 600 ticks while drawn; the B rule; book pages; brackets; T22 from state |
+| Saves and the card | +326 | +72 | save discipline; the queued pause; the breath count; keep after a move; `PIECE_OF`; `board_waits`; the resume guard; the card's question; the door |
+| Friends and clumps | +54 | +18 | `trick_text`, the befriend layout, the hearth Button, clumps in `count_soot` |
+| **Revised prototype** | **26,298** | **13,549** | |
+
+Not yet in the prototype (estimated from neighbouring functions): the star Parcel's sparkle (+25 ops), the opened
+Parcel's helper line (+10 ops, +5 bytes), the lane's hint line before night 1 (+15 ops, +20 bytes), a new game writing
+slot 26 = 0 (+5), `load_all` accepting wrap 4 (+3), houses 46..50's Glints read only when house 45 is lit (+5), and the
+real art (about +120 bytes). **Wave 3 at the end, estimated: about 26,365 ops and 13,700 literal bytes.**
+
+The largest functions of the prototype: `draw_card` 555 ops, `roll_wishes` 330, `draw_basket` 309, `update_card` 284,
+`resume_house` 268, `sb_word` 240, `wish_text` 214, `draw_wish_row` 210, `draw_boost_menu` 187. Measured by removing one
+feature at a time, the cut candidates if a wave needs room: the card's wish lines 159 ops, street 5 110, the waiting
+door's blink 43, the HEARTH BREATH indicator 39, screen-tip book pages 31, the clump's hearth Button 16.
+
+**Gates and the re-split.** Wave 3 is gated at **26,600 ops and 15,000 literal bytes**, which leaves about 235 ops over
+the estimate. Wave 4 keeps 1,400 ops and 9,000 literal bytes, the final cap being 28,000 ops and 24,000 literal bytes
+(decision 9.9). Wave 4's own estimate, by part: Granny as a friend 300 ops, her four wishes 40, Hearth Night 700, its
+tips 150 (about 1,190 of the 1,400); the Long Night Parade and `parade` 410, the kindle streak 250, the Glow-ups and
+heart unlocks 250 and the light polish 150 do not fit, and wave 4 gives them up unless its own measured prototype has
+room (decision 9.17). Wave 2's paper estimate undershot by about 1,100 ops, so wave 4 measures a prototype before it
+commits to any part, and wave 4 re-measures this table before it starts.
+
+Compile time of the prototype, cold minimum of 6, wasm EH, node 26, machine load 74 (an upper bound): wave 2 95.3 ms,
+round 1 103.5, revised prototype 99.5; noise dominates the difference. A 28,088-op stand-in normalized to a quiet
+machine compiled in about 70 ms (EH) and 240 ms (wasm2js), inside the 100 ms and 350 ms gates. The rule stands: re-run
+on a quiet machine (load under 20) before failing, and record the load.
 
 ---
 
@@ -1538,11 +1580,10 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
    friends-with-outfits game, 1.3). Alternative: cosmetic hats with no effect on tricks (12 sprites).
 7. **Six kinds from street 3.** Default: **yes** (TOASTIE joins). Alternative: five kinds throughout (easier).
 8. **The idle hint.** Default: **on after 10 s** (`HINT_IDLE = 600`). Alternative: only on SELECT.
-9. **The final size cap** (wave 2 design; 1.4 calls 20,000 the user's limit, so this one waits for the user's yes
-   before wave 3 starts instead of proceeding on the default). Default: **keep 20,000 ops through wave 2 (its gate
-   is 19,500), and raise the final cap to 28,000 ops and 24,000 literal bytes before wave 3**, since waves 3 and 4 need about 5,000 more
-   ops; 28,000 ops compile in about 180 ms on node 26 wasm2js, inside the 350 ms gate (HOMEFIRE: 36,641 ops).
-   Alternative: keep 20,000 and cut from waves 3 and 4 (the Basket's decorations, the Parade, Hearth Night).
+9. **The final size cap** (decided 2026-12-12: yes). Waves 3 and 4 together may grow the cart to **28,000 ops and
+   24,000 literal bytes**. Measured, wave 3 needs about 26,365 ops: its gate is 26,600 ops and 15,000 literal bytes,
+   which leaves wave 4 1,400 ops and 9,000 bytes (decision 9.17). Thick frost stays the inset box (option A of the
+   wave 2 frost renders).
 10. **What wave-1 players see** (wave 2 design). Default: **a tip counts as seen when its house has Glints**, so
     a player who cleared street 1 sees no street-1 tips (they stay readable in the TIPS book). Alternative: everyone
     sees every tip once on the next first play of its house, or on their next visit to it.
@@ -1562,6 +1603,12 @@ wave ends with the integrator rebuilding both modules in a commit of its own; a 
     Basket and the Wish List, so wave 2 fits its size gate; until then leaving a house restarts it, as in wave 1.
     Alternative: keep it in wave 2 (about +600 ops by the wave-1 cost of `load_all` and `save_all`, past the 19,500
     gate unless something else moves).
+17. **The cap split** (wave 3 design). Default: wave 3 gate 26,600 ops and 15,000 literal bytes; wave 4 1,400 ops and
+    9,000 literal bytes. Wave 4 keeps Granny as a friend with her wishes, Hearth Night and its tips, and gives up the
+    Long Night Parade, the kindle streak, the Glow-ups and heart unlocks and the light polish unless its measured
+    prototype has room. Alternatives: ask for a 29,000-op cap, which is still under 30,000 ops, where the 100 ms and
+    350 ms load gates apply (carts over 30,000 ops get 130 ms and 450 ms); or cut wave 3's card wish lines, door blink,
+    HEARTH BREATH indicator and book pages (-272 ops, measured) and give wave 4 about 1,670.
 
 ---
 
