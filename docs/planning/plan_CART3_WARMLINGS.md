@@ -1241,6 +1241,14 @@ size; the side panel there is a placeholder.
 | BASKET (wave 3) | UP and DOWN pick; A buy; B back | Granny Grate behind the counter; prices in Buttons |
 | SLEEPOVER card | A | the sleeping friend and `WAKE <NAME>!`; after it, the befriend card with their portrait, trick and voice line |
 
+**Returning to the lane (wave 3).** Every way back to the lane calls `enter_lane()`, the only code that sets the lane
+mode: the title's START, the results and the befriend screen, the mantel, the album, the goal card's B and LEAVE HOUSE
+(and, with their screens, the Basket and the Wish List). It sets the mode and the screen timer, puts Wick at the
+selected house and starts the scene's music; a night begins there once the nights exist. Two routes keep Wick's walk:
+the results put him at the house just played, so the walk to the next house shows, and the mantel puts him back where
+he stood, so a visit does not skip it. The test finds the lane mode set in one place, and moves Wick away while a house,
+the card or the album is up to see that each route brings him back.
+
 ---
 
 ## 5. Art, sound and code

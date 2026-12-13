@@ -516,7 +516,7 @@ async function main() {
     if (ok(seen > 0 && stale.length === 0, 'plan: every const table of the plan equals the cart\'s (' + seen + ' tables): ' + stale.join(', '))) { note('plan tables equal the cart\'s (' + seen + ' tables)'); }
   }
 
-  if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
+  if (args.indexOf('--tips') >= 0) { await tutorials(E); await saveDiscipline(E); await routing(E); await probes(E); console.log(failures ? 'warmlings_test --tips: FAIL (' + failures + ')' : 'warmlings_test --tips: PASS'); process.exit(failures ? 1 : 0); }
   if (TUNE) { await tune(E); process.exit(failures ? 1 : 0); }
   if (CAMPAIGN) { await campaign(E); process.exit(failures ? 1 : 0); }
   if (HASHES) { await hashesOnly(E); return; }
@@ -829,9 +829,10 @@ async function main() {
 
   // ---- 10. the prize screens wait for their animations: A on the results finishes a beat, a tap on the mantel does not skip a reveal ----
   {
-    const statusFields = ['mode', 'beat', 'rt', 'oshow', 'mt', 'hp0', 'hpb0', 'hosts', 'house'];
-    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_screen_t', hp0: 'hp[0]', hpb0: 'hp_before[0]', hosts: 'g_hosts', house: 'g_house' };
-    const withStatus = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_status();\n}') + '\nfn dbg_status() {\n    trace("M");\n' + statusFields.map((f) => '    tracen(' + statusExpr[f] + ');').join('\n') + '\n}\n';
+    const statusFields = ['mode', 'beat', 'rt', 'oshow', 'mt', 'hp0', 'hpb0', 'hosts', 'house', 'wick', 'sel'];
+    const statusExpr = { mode: 'g_mode', beat: 'g_r_beat', rt: 'g_r_t', oshow: 'g_o_show ? 1 : 0', mt: 'g_screen_t', hp0: 'hp[0]', hpb0: 'hp_before[0]', hosts: 'g_hosts', house: 'g_house', wick: 'g_wick_x', sel: 'g_sel_house' };
+    // Wick is moved off the lane while a house is played, so only the route back can put him at the house just played
+    const withStatus = (src) => src.replace('    draw_screen();\n}', '    draw_screen();\n    dbg_status();\n}') + '\nfn dbg_status() {\n    if (g_mode == M_BOARD || g_mode == M_RESULTS) { g_wick_x = 0; }\n    trace("M");\n' + statusFields.map((f) => '    tracen(' + statusExpr[f] + ');').join('\n') + '\n}\n';
     const watch = (src, seed, saves) => {
       E.M._ec_set_limits(1000000, 10000000, 256);
       E.M._ec_set_seed(seed);
@@ -888,6 +889,14 @@ async function main() {
       st = tap();
       ok(st.beat === 2 && st.rt >= 70, 'screens: A just after the guard finishes the Glints beat instead of skipping it: beat ' + st.beat + ' rt ' + st.rt);
       ok(st.hpb0 === 10 && st.hp0 >= st.hpb0, 'screens: hearts are counted from the start of the house: before ' + st.hpb0 + ' now ' + st.hp0);
+      // the summary's last A leaves the results for the lane (or the mantel, when a Parcel is warm): Wick is at the house just played, and the next house is selected after a win
+      const played = st.house;
+      for (let n = 0; n < 40 && st.mode === 4; n++) { for (let t = 0; t < 80; t++) results.pump(0); st = tap(); }
+      ok(st.mode === 1 || st.mode === 5, 'screens: the results lead to the lane or the mantel, mode ' + st.mode);
+      const wickAt = 8 + played * 32 + 9;
+      ok(st.wick >= wickAt && st.wick <= wickAt + 4, 'screens: after the results Wick stands at the house just played, or has taken a step toward the next: ' + st.wick + ' for house ' + (played + 1));
+      for (let n = 0; n < 6 && st.mode === 5; n++) { for (let t = 0; t < 50; t++) results.pump(0); results.pump(BTN.B); st = results.pump(0); }
+      ok(st.mode === 1 && st.wick >= wickAt && st.wick <= wickAt + 8, 'screens: leaving the mantel keeps Wick where he stood: mode ' + st.mode + ' wick ' + st.wick);
     }
 
     // the mantel: a warm Parcel opened by three taps stays open until its reveal has played
@@ -929,6 +938,7 @@ async function main() {
 
   await tutorials(E);
   await saveDiscipline(E);
+  await routing(E);
   await probes(E);
 
   console.log(failures ? 'warmlings_test: FAIL (' + failures + ' failures)' : 'warmlings_test: PASS');
@@ -1504,6 +1514,70 @@ async function saveDiscipline(E) {
     ok(failed.st.paused === 0, 'queued pause: RESUME closes it');
   }
   note('save discipline: no write mid-cascade, START queues to the first idle tick');
+}
+
+// ---- 13c. every return to the lane goes through enter_lane (plan 3.4) ----
+async function routing(E) {
+  const enterAt = SOURCE.indexOf('fn enter_lane()');
+  const setAt = SOURCE.indexOf('g_mode = M_LANE;');
+  ok(enterAt >= 0 && setAt > enterAt && setAt < SOURCE.indexOf('\n}\n', enterAt) && SOURCE.indexOf('g_mode = M_LANE;', setAt + 1) < 0, 'routing: enter_lane is the only code that sets the lane mode');
+
+  // Wick is moved to the left edge while a house, the card or the album is up, so only a route through enter_lane puts him back at the selected house
+  const probe = patched(SOURCE, { BOT_TRACE: 1 }).replace('    draw_screen();\n}', '    draw_screen();\n    dbg_route();\n}')
+    + '\nfn dbg_route() {\n    if (g_mode == M_CARD || g_mode == M_ALBUM || g_mode == M_BOARD) { g_wick_x = 0; }\n    trace("M");\n    tracen(g_mode);\n    tracen(g_wick_x);\n    tracen(g_sel_house);\n    tracen(g_paused ? 1 : 0);\n}\n';
+  const sum = (w) => { let c = 0; for (let i = 0; i < 26; i++) c = (c * 31 + w[i]) & 0x7fffffff; return c; };
+  const fixture = new Array(64).fill(0);
+  fixture[0] = 1464598528 + 1; fixture[1] = 3 + 64 + 15 * 65536; fixture[2] = 1 + 4 + 16; fixture[7] = 10;
+  fixture[63] = sum(fixture);
+  const run = () => {
+    E.M._ec_set_limits(1000000, 10000000, 256);
+    E.M._ec_set_seed(77);
+    E.setSaves(fixture.slice());
+    const r = E.load(probe, 1);
+    ok(r.rc === 0 && !r.diag, 'routing: compiles ' + r.diag.slice(0, 120));
+    const s = { st: null };
+    s.pump = (mask, n) => { for (let i = 0; i < (n || 1); i++) { E.tick(mask); const ls = E.log().split('\n').filter(Boolean); E.logClear(); const at = ls.lastIndexOf('M'); if (at >= 0) s.st = { mode: +ls[at + 1], wick: +ls[at + 2], sel: +ls[at + 3], paused: +ls[at + 4] }; mask = 0; } return s.st; };
+    s.wait = (n) => s.pump(0, n);
+    return s;
+  };
+  const target = (house) => 8 + house * 32 + 9;
+  const MODE = { lane: 1, card: 2, board: 3, mantel: 5, album: 6 };
+
+  // the title's START selects the first house without Glints and puts Wick there
+  let s = run();
+  s.wait(29); s.pump(BTN.START); s.wait(2);
+  ok(s.st.mode === MODE.lane && s.st.sel === 3 && s.st.wick === target(3), 'routing: the title\'s START: Wick at the first unlit house: ' + JSON.stringify(s.st));
+  // the goal card's B
+  s.wait(LANE_A_GUARD + 2); s.pump(BTN.A); s.wait(2);
+  ok(s.st.mode === MODE.card, 'routing: A opens the goal card, mode ' + s.st.mode);
+  s.wait(3); s.pump(BTN.B); s.wait(1);
+  ok(s.st.mode === MODE.lane && s.st.wick === target(3), 'routing: the goal card\'s B: ' + JSON.stringify(s.st));
+  // the album's B
+  s.pump(BTN.DOWN); s.wait(3);
+  ok(s.st.mode === MODE.album, 'routing: DOWN opens the album, mode ' + s.st.mode);
+  s.pump(BTN.B); s.wait(1);
+  ok(s.st.mode === MODE.lane && s.st.wick === target(3), 'routing: the album\'s B: ' + JSON.stringify(s.st));
+  // the mantel's B leaves Wick where he stood: LEFT starts a walk, and UP five ticks into it keeps its place
+  s.wait(30); s.pump(BTN.LEFT); s.wait(4);
+  const walking = s.st.wick;
+  ok(walking < target(3) && walking > target(2), 'routing: Wick is mid-walk to house 3: ' + walking);
+  s.pump(BTN.UP); s.wait(3);
+  ok(s.st.mode === MODE.mantel, 'routing: UP opens the mantel, mode ' + s.st.mode);
+  s.pump(BTN.B); s.wait(1);
+  ok(s.st.mode === MODE.lane && s.st.wick >= walking - 4 && s.st.wick <= walking, 'routing: the mantel\'s B keeps Wick where he stood (' + walking + '): ' + JSON.stringify(s.st));
+  // LEAVE HOUSE: from the board, through a pause on an idle board
+  s.wait(30); s.pump(BTN.A); s.wait(CARD_A_GUARD + 2); s.pump(BTN.A); s.wait(2);
+  ok(s.st.mode === MODE.card || s.st.mode === MODE.board, 'routing: the second house opens its card or board, mode ' + s.st.mode);
+  if (s.st.mode === MODE.card) { s.wait(CARD_A_GUARD); s.pump(BTN.A); s.wait(2); }
+  ok(s.st.mode === MODE.board, 'routing: the board is up, mode ' + s.st.mode);
+  const house = s.st.sel;
+  s.wait(100); s.pump(BTN.START);
+  for (let i = 0; i < 400 && !s.st.paused; i++) s.pump(0);
+  ok(s.st.paused === 1, 'routing: the pause opened');
+  for (let i = 0; i < 4; i++) { s.pump(BTN.DOWN); s.pump(0); }
+  s.pump(BTN.A); s.wait(1);
+  ok(s.st.mode === MODE.lane && s.st.wick === target(house), 'routing: LEAVE HOUSE puts Wick at the house just left: ' + JSON.stringify(s.st) + ' want ' + target(house));
+  note('routing: the title, the goal card, the album, the mantel and LEAVE HOUSE reach the lane through enter_lane');
 }
 
 async function probes(E) {

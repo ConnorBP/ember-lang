@@ -2547,11 +2547,18 @@ fn leave_results() {
 }
 
 fn after_results() {
-    g_mode = M_LANE;
-    g_screen_t = 0;
+    let played: i64 = g_house;
     if (g_r_won && g_house < HOUSES - 1) { g_sel_house = g_house + 1; }
+    enter_lane();
+    g_wick_x = 8 + played * 32 + 9;
     if (front_warm()) { enter_mantel(true); }
-    music_scene();
+}
+
+// Wick stays where he stood, so a walk from the house just played still shows after the mantel
+fn leave_mantel() {
+    let wick: i64 = g_wick_x;
+    enter_lane();
+    g_wick_x = wick;
 }
 
 fn enter_mantel(opening: bool) {
@@ -2591,10 +2598,10 @@ fn update_befriend() {
 fn update_mantel() {
     g_screen_t += 1;
     if (g_o_show) {
-        if ((btnp(BTN_A) || btnp(BTN_B)) && g_screen_t >= REVEAL_GUARD) { g_o_show = false; g_taps = 0; if (!front_warm()) { g_mode = M_LANE; g_screen_t = 0; music_scene(); } }
+        if ((btnp(BTN_A) || btnp(BTN_B)) && g_screen_t >= REVEAL_GUARD) { g_o_show = false; g_taps = 0; if (!front_warm()) { leave_mantel(); } }
         return;
     }
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; music_scene(); return; }
+    if (btnp(BTN_B)) { leave_mantel(); return; }
     if (btnp(LEFT) && g_pick > 0) { g_pick -= 1; }
     if (btnp(RIGHT) && g_pick < 2) { g_pick += 1; }
     if (btnp(BTN_A) && g_pick == 0 && front_warm() && (!g_opening || g_screen_t > MANTEL_OPEN_GUARD)) {
@@ -2608,7 +2615,7 @@ fn update_mantel() {
 
 fn update_album() {
     g_screen_t += 1;
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; return; }
+    if (btnp(BTN_B)) { enter_lane(); return; }
     if (btnp(LEFT) && g_album_page > 0) { g_album_page -= 1; }
     if (btnp(RIGHT) && g_album_page < keep_friends() - 1) { g_album_page += 1; }
 }
@@ -2676,7 +2683,7 @@ fn update_lane() {
 
 fn update_card() {
     g_screen_t += 1;
-    if (btnp(BTN_B)) { g_mode = M_LANE; g_screen_t = 0; return; }
+    if (btnp(BTN_B)) { enter_lane(); return; }
     let t: i64 = tip_of_house(g_sel_house);
     if (btnp(SELECT) && TIPS == 1 && t >= 0 && tip_seen(t) && g_screen_t > CARD_A_GUARD) { g_force_tip = t; }
     if ((btnp(BTN_A) || g_force_tip >= 0) && g_screen_t > CARD_A_GUARD) {
@@ -2700,9 +2707,7 @@ fn update_pause() {
         warm_front(g_warm_gain);
         g_buttons = min_i64(g_buttons + g_btn_house, 999999);
         set_paused(false);
-        g_mode = M_LANE;
-        g_screen_t = 0;
-        music_scene();
+        enter_lane();
         save_all();
     }
 }
