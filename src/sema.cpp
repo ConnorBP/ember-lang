@@ -7372,7 +7372,6 @@ struct ConstInitPass {
     std::vector<uint8_t> state;                        // 0 unvisited, 1 on the stack, 2 done
     std::vector<bool> failed;
     std::vector<std::optional<ConstValue>> value;
-    std::vector<size_t> stack;
     std::unordered_map<const CallExpr*, std::string> arg_failures;   // why a call's argument failed to fold (division, overflow)
     // The first pass only refolds initializers that substitution changed and
     // reports nothing; the retry pass then folds each remaining call once its
@@ -7583,30 +7582,55 @@ struct ConstInitPass {
         if (g.is_const) value[idx] = leaf;
     }
 
-    void visit(size_t idx) {
-        if (state[idx] == 2) return;
-        if (state[idx] == 1) {
+    struct VisitFrame {
+        size_t idx;
+        std::vector<size_t> deps;
+        size_t next = 0;
+    };
+
+    void visit(size_t root) {
+        if (state[root] == 2) return;
+        std::vector<VisitFrame> frames;
+        auto push_node = [&](size_t idx) {
+            state[idx] = 1;
+            VisitFrame f;
+            f.idx = idx;
+            if (prog.globals[idx].init) collect_names(*prog.globals[idx].init, f.deps);
+            frames.push_back(std::move(f));
+        };
+        auto mark_cycle = [&](size_t idx) {
             // cycle: report once at its first member, fail every member
             size_t from = 0;
-            while (from < stack.size() && stack[from] != idx) ++from;
+            while (from < frames.size() && frames[from].idx != idx) ++from;
             std::string path;
-            for (size_t k = from; k < stack.size(); ++k) path += prog.globals[stack[k]].name + " -> ";
+            for (size_t k = from; k < frames.size(); ++k) path += prog.globals[frames[k].idx].name + " -> ";
             path += prog.globals[idx].name;
             const GlobalDecl& head = prog.globals[idx];
             if (retrying) c.err("const '" + head.name + "' depends on itself: " + path, head.loc.line, head.loc.col);
-            for (size_t k = from; k < stack.size(); ++k) failed[stack[k]] = true;
-            return;
+            for (size_t k = from; k < frames.size(); ++k) failed[frames[k].idx] = true;
+        };
+        push_node(root);
+        while (!frames.empty()) {
+            VisitFrame& top = frames.back();
+            bool descended = false;
+            while (top.next < top.deps.size()) {
+                const size_t d = top.deps[top.next++];
+                if (!prog.globals[d].is_const) continue;
+                if (state[d] == 2) continue;
+                if (state[d] == 1) {
+                    mark_cycle(d);
+                    continue;
+                }
+                push_node(d);
+                descended = true;
+                break;
+            }
+            if (descended) continue;
+            const size_t idx = top.idx;
+            frames.pop_back();
+            state[idx] = 2;
+            if (!failed[idx]) process(idx);
         }
-        state[idx] = 1;
-        stack.push_back(idx);
-        std::vector<size_t> deps;
-        if (prog.globals[idx].init) collect_names(*prog.globals[idx].init, deps);
-        for (size_t d : deps)
-            if (prog.globals[d].is_const) visit(d);
-        stack.pop_back();
-        state[idx] = 2;
-        if (failed[idx]) return;
-        process(idx);
     }
 
     void run() {
@@ -7764,8 +7788,9 @@ SemaResult sema(Program& prog,
     // all-constant i64 args is evaluated and replaced with an IntLit. If the
     // eval fails (non-const arg, too-deep recursion, unsupported node), the
     // CallExpr is left as-is — the fn is still callable at runtime.
-    // Global initializers and static_asserts come before every fn body, so
-    // their folds get the shared budget first.
+    // Global initializers, static_asserts, and constexpr fn bodies come before
+    // non-constexpr fn bodies, so ConstInitPass sees folded constexpr bodies
+    // and gets the shared step budget before heavy runtime-body folds run.
     for (auto& g : prog.globals) {
         c.prepass_ns = g.ns;
         if (g.init) c.lower_constexpr_calls_expr(g.init);
@@ -7775,6 +7800,7 @@ SemaResult sema(Program& prog,
         if (sa.cond) c.lower_constexpr_calls_expr(sa.cond);
     }
     for (auto& f : prog.funcs) {
+        if (!f.is_constexpr) continue;
         c.prepass_ns = f.ns;
         c.lower_constexpr_calls_block(f.body);
     }
@@ -7861,12 +7887,15 @@ SemaResult sema(Program& prog,
     // for the duration of this check (mirrors LetStmt's own setting, c2/c3).
     for (auto& g : prog.globals) {
         if (!g.init) continue;
-        const Type* want = c.globals[g.name].ty;
+        const Type* want = c.globals[g.ns.empty() ? g.name : g.ns + "::" + g.name].ty;
         const Expr* saved_aggregate_cast_init = c.aggregate_cast_init;
         c.aggregate_cast_init = g.init.get();
         c.global_init_structlits.clear();
         c.collect_global_init_structlits(*g.init);   // TS2
+        const std::string saved_ns = c.current_ns;
+        c.current_ns = g.ns;
         const Type* got = c.check_value(g.init, want);
+        c.current_ns = saved_ns;
         c.global_init_structlits.clear();
         c.aggregate_cast_init = saved_aggregate_cast_init;
         if (got && got->is_lambda)
@@ -7899,6 +7928,15 @@ SemaResult sema(Program& prog,
         c.check_global_init_callables(*g.init, want, g.loc);
     }
     ConstInitPass(c, prog).run();
+    // Fold constexpr calls in non-constexpr function bodies after ConstInitPass
+    // so heavy runtime-body folds cannot exhaust the shared step budget before
+    // const-from-const global initializers finish folding.
+    for (auto& f : prog.funcs) {
+        if (f.is_constexpr) continue;
+        c.prepass_ns = f.ns;
+        c.lower_constexpr_calls_block(f.body);
+    }
+    c.prepass_ns.clear();
     // K6: cap the total globals-block size. Hosts allocate the block from the
     // declared layout; an unbounded declaration (`global g: i64[268435455]`
     // times many globals, or a huge slice literal) must be a compile error,

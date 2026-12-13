@@ -1411,6 +1411,114 @@ static void test_struct_fingerprint_closure() {
     check(d1 != 0 && secs < 1.0, "FP: 16-level tripling slice DAG fingerprints in under 1 s");
 }
 
+// ------------------------------------------------ ConstInitPass regression tests
+// Pins three fixes in ConstInitPass / sema:
+//  (1) function-body constexpr folding runs AFTER ConstInitPass so heavy
+//      runtime-body folds cannot starve const-from-const global initializers;
+//  (2) global-init typechecking sets current_ns = g.ns so a bare in-namespace
+//      constexpr call taking another const resolves;
+//  (3) ConstInitPass::visit uses an iterative DFS so deep reversed const
+//      chains fold cleanly on a 512 KiB thread stack (and cycles still error).
+static void test_const_init_fixes() {
+    auto qualified_slots = [](Program& p) {
+        std::unordered_map<std::string, int> slots;
+        int i = 0;
+        for (auto& f : p.funcs) {
+            f.slot = i;
+            slots[f.ns.empty() ? f.name : f.ns + "::" + f.name] = i++;
+        }
+        return slots;
+    };
+    auto find_const_int = [](const Program& p, const char* name, int64_t& out) -> bool {
+        for (const auto& g : p.globals) {
+            if (g.name == name && g.init) {
+                if (auto* lit = dynamic_cast<const IntLit*>(g.init.get())) {
+                    out = lit->v;
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    // (1) Step-budget starvation: unrelated fn body burns > 8M constexpr steps,
+    // yet const B = burn(A) still folds before fn bodies run.
+    {
+        std::string src =
+            "constexpr fn burn(n: i64) -> i64 {\n"
+            "    let mut s: i64 = 0;\n"
+            "    let mut i: i64 = 0;\n"
+            "    while (i < n) { s = s + 1; i = i + 1; }\n"
+            "    return s;\n"
+            "}\n"
+            "const A: i64 = 5;\n"
+            "const B: i64 = burn(A);\n"
+            "fn unrelated() -> i64 {\n"
+            "    let mut acc: i64 = 0;\n";
+        for (int k = 0; k < 25; ++k) src += "    acc = acc + burn(80000);\n";
+        src += "    return acc;\n}\nfn main() -> i64 { return B; }\n";
+        Program p;
+        check(parse_src(src, p), "CI1: parse step-budget test");
+        auto slots = qualified_slots(p);
+        auto layouts = build_struct_layouts(p);
+        SemaResult r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr);
+        int64_t bv = -1;
+        check(r.ok && find_const_int(p, "B", bv) && bv == 5,
+              "CI1: heavy fn-body constexpr folds do not starve const-from-const global init");
+    }
+
+    // (2) Namespaced bare constexpr call in a const initializer taking another const.
+    {
+        const char* src =
+            "namespace N {\n"
+            "    constexpr fn dbl(x: i64) -> i64 { return x * 2; }\n"
+            "    const X: i64 = 10;\n"
+            "    const A: i64 = dbl(X);\n"
+            "}\n"
+            "fn main() -> i64 { return N::A; }\n";
+        Program p;
+        check(parse_src(src, p), "CI2: parse namespaced const-from-const test");
+        auto slots = qualified_slots(p);
+        auto layouts = build_struct_layouts(p);
+        SemaResult r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr);
+        int64_t av = -1;
+        check(r.ok && find_const_int(p, "A", av) && av == 20,
+              "CI2: bare in-namespace constexpr call in const init resolves and folds");
+    }
+
+    // (3) Deep reversed const chain on a 512 KiB stack + cycle detection parity.
+    {
+        const int N = 4000;
+        std::string src;
+        for (int i = 0; i < N - 1; ++i)
+            src += "const C" + std::to_string(i) + ": i64 = C" + std::to_string(i + 1) + " + 1;\n";
+        src += "const C" + std::to_string(N - 1) + ": i64 = 1;\n"
+               "fn main() -> i64 { return C0; }\n";
+        Program p;
+        check(parse_src(src, p), "CI3: parse 4000-deep reversed const chain");
+        auto slots = qualified_slots(p);
+        auto layouts = build_struct_layouts(p);
+        SemaResult r;
+        run_on_small_stack([&] { r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr); });
+        int64_t c0 = -1;
+        check(r.ok && find_const_int(p, "C0", c0) && c0 == N,
+              "CI3: 4000-deep reversed const chain folds cleanly on a 512 KiB stack");
+    }
+    {
+        const char* src =
+            "const A: i64 = B + 1;\n"
+            "const B: i64 = A + 1;\n"
+            "fn main() -> i64 { return A; }\n";
+        Program p;
+        check(parse_src(src, p), "CI3: parse const cycle");
+        auto slots = qualified_slots(p);
+        auto layouts = build_struct_layouts(p);
+        SemaResult r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr);
+        check(!r.ok && has_error(r, "depends on itself"),
+              "CI3: iterative DFS still rejects circular const dependencies");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1428,6 +1536,7 @@ int main() {
     test_migration_hints();
     test_k1_callable_reachability();
     test_struct_fingerprint_closure();
+    test_const_init_fixes();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
