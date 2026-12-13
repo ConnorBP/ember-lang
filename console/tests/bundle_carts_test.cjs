@@ -131,6 +131,21 @@ section('a nested directory is refused', () => {
   eq(r.code, 2, 'exit ' + r.out);
   assert(/no folders|flat file/.test(r.out), r.out);
 });
+section('the shipped carts are current, every part is imported, and each cart is a few hundred lines a part', () => {
+  const r = spawnSync(process.execPath, [TOOL, '--check', REPO], { encoding: 'utf8' });
+  eq(r.status, 0, 'bundle_carts --check on the repo: ' + r.stdout + r.stderr);
+  const carts = path.join(REPO, 'console', 'carts');
+  const dirs = fs.readdirSync(carts, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert(dirs.length >= 2, 'expected the split carts, found ' + dirs.join(','));
+  for (const d of dirs) {
+    assert(fs.existsSync(path.join(carts, d + '.ember')), d + ' has its bundle');
+    for (const f of fs.readdirSync(path.join(carts, d))) {
+      const lines = fs.readFileSync(path.join(carts, d, f), 'utf8').split('\n').length - 1;
+      assert(lines <= 600, d + '/' + f + ' is ' + lines + ' lines; split it further');
+    }
+  }
+});
+
 section('the build-input hash sees the committed bundles, not the part files', () => {
   const root = path.join(scratch, 'hashrepo');
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };

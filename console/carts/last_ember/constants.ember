@@ -1,0 +1,142 @@
+// ---- palette (fixed 16-colour console palette) ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_F3A: i64 = 0;
+const S_F3B: i64 = 1;
+const S_F2A: i64 = 2;
+const S_F2B: i64 = 3;
+const S_F1A: i64 = 4;
+const S_F1B: i64 = 5;
+const S_COAL: i64 = 6;
+const S_DROP: i64 = 7;
+const S_SHARD: i64 = 8;
+const S_FLAKE: i64 = 9;
+const S_KINDLE: i64 = 10;
+const S_HILLS: i64 = 11;
+const S_ICON: i64 = 12;     // little flame in the HUD
+const S_HAIL: i64 = 13;
+
+// ---- tuning: change these while the game runs ----
+const SPEED_START: i64 = 384; // world scroll at the start (sub-pixels per frame)
+const SPEED_CAP: i64 = 768;   // top speed before the storm (try 1100!); the storm adds up to half again
+const RAMP_EVERY: i64 = 10;   // frames between +1 speed
+const JUMP_V: i64 = 922;      // jump launch speed
+const FLARE_V: i64 = 742;     // mid-air flare launch speed
+const START_HEAT: i64 = 3;    // flame size at the start (1..3)
+
+// ---- world ----
+const FP: i64 = 256;          // fixed point: 1 pixel = 256 sub-pixels
+const GY: i64 = 120;          // ground line (player feet rest here)
+const PX: i64 = 24;           // player screen x
+const MAXH: i64 = 8;          // hazard slots
+const MAXP: i64 = 16;         // particle slots
+
+// hazard kinds
+const K_NONE: i64 = 0;
+const K_PUDDLE: i64 = 1;
+const K_SHARD: i64 = 2;
+const K_DROP: i64 = 3;
+const K_FLAKE: i64 = 4;
+const K_KINDLE: i64 = 5;
+const K_HAIL: i64 = 6;
+
+// ---- the storm: past 20,000 points the night gets worse in four tiers ----
+const TIER_SCORE: i64[5] = [0, 20000, 30000, 45000, 60000];
+const TIER_BOOST: i64[5] = [0, 2, 4, 5, 6];        // twelfths of SPEED_CAP added to the cap
+const TIER_PATTERNS: i64[5] = [0, 8, 11, 14, 17];  // spawn_late() patterns unlocked
+const KINDLE_GAP: i64[5] = [900, 1600, 2400, 3200, 4000];
+const KINDLE_GAP_RND: i64[5] = [500, 600, 800, 1000, 1200];
+const HAIL_HOP: i64 = 700;
+
+// game modes
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_OVER: i64 = 2;
+
+struct Haz { kind: i64; x: i64; y: i64; vy: i64; w: i64; t: i64; }
+struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+
+global g_mode: i64 = 0;
+global g_t: i64 = 0;          // frames in the current mode
+global g_paused: bool = false;
+global g_debug: bool = false;
+
+global g_py: i64 = 0;         // player feet y (fixed point)
+global g_vy: i64 = 0;
+global g_ground: bool = true;
+global g_flared: bool = false;
+global g_heat: i64 = 3;       // 1..3: flame size and score multiplier
+global g_inv: i64 = 0;        // invulnerable frames after a hit
+
+global g_speed: i64 = 384;    // world scroll, sub-pixels per frame (SPEED_START..SPEED_CAP)
+global g_dist: i64 = 0;
+global g_next: i64 = 0;       // distance to the next spawn
+global g_kindle_next: i64 = 0;
+global g_hills: i64 = 0;
+global g_score: i64 = 0;
+global g_sacc: i64 = 0;
+global g_hi: i64 = 0;
+global g_newbest: bool = false;
+global g_shake: i64 = 0;
+global g_clouds: i64 = 0;
+global g_flash: i64 = 0;      // lightning frames left
+global g_hflash: i64 = 0;     // red flash frames left after a hit
+global g_land: i64 = 0;       // landing squash frames left
+global g_fx: i64 = 0;         // flare ring frames left
+global g_pop: i64 = 0;        // "+25" popup frames left
+global g_pop_v: i64 = 0;
+global g_pi: i64 = 0;         // next particle slot (a ring: the oldest spark is recycled)
+global g_bolt_next: i64 = 700;
+global g_tier: i64 = 0;       // storm tier 0..4
+global g_banner: i64 = 0;     // tier name frames left
+
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+// note sequences (Hz), -1 ends a jingle: START at 0, KINDLE at 5, BEST at 8
+const SEQ: i64[14] = [523, 659, 784, 1046, -1, 1046, 1568, -1, 784, 988, 1175, 1568, 2093, -1];
+
+global hz: Haz[8] = [
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 },
+    Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }, Haz { kind: 0, x: 0, y: 0, vy: 0, w: 0, t: 0 }
+];
+global pt: Part[16] = [
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+global rain_x: i64[12] = [5, 19, 33, 47, 61, 75, 89, 103, 117, 131, 145, 159];
+global rain_y: i64[12] = [3, 71, 29, 103, 47, 11, 88, 59, 19, 97, 39, 77];
+

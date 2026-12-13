@@ -15,13 +15,15 @@
 //
 // This is live code: edit anything and the console recompiles as you type
 // and keeps the game running. Three things to try right now:
-//   1. Change SPEED_CAP below: lower it (try 400) and the night calms at once;
+//   1. Change SPEED_CAP in constants.ember: lower it (try 400) and the night calms at once;
 //      raise it (try 1100) for a faster late game.
-//   2. Recolour the flame: fill in tint_flame() with a pal(...) line.
-//   3. Redraw the ice shard: its pixels are the hex art under S_SHARD
+//   2. Recolour the flame: fill in tint_flame() in world.ember with a pal(...) line.
+//   3. Redraw the ice shard: its pixels are the hex art under S_SHARD in sprites.ember
 //      (one hex digit per pixel = palette index, '.' = see-through).
 // Sprites are re-read after every edit, so the new art shows up instantly.
 
+// the palette, buttons, sprite ids, tuning, world and storm constants, and the game's globals
+// --- begin import: constants.ember ---
 // ---- palette (fixed 16-colour console palette) ----
 const VOID: i64 = 0;
 const NIGHT: i64 = 1;
@@ -164,6 +166,9 @@ global pt: Part[16] = [
 global rain_x: i64[12] = [5, 19, 33, 47, 61, 75, 89, 103, 117, 131, 145, 159];
 global rain_y: i64[12] = [3, 71, 29, 103, 47, 11, 88, 59, 19, 97, 39, 77];
 
+// --- end import: constants.ember ---
+// the sprite art (the hex pixels), loaded into the console's sprite slots
+// --- begin import: sprites.ember ---
 // ------------------------------------------------------------ sprites
 fn load_sprites() {
     sprite(r"""
@@ -310,6 +315,9 @@ fn load_sprites() {
     """, S_HAIL);
 }
 
+// --- end import: sprites.ember ---
+// sound cues, particles, the scenery and the player (the flame)
+// --- begin import: world.ember ---
 // ------------------------------------------------------------ sound
 fn play_seq(start: i64) { g_seq_i = start; g_seq_t = 0; music_duck(seq_ms(start)); }
 
@@ -493,6 +501,9 @@ fn update_player() {
     if (g_fx > 0) { g_fx -= 1; }
 }
 
+// --- end import: world.ember ---
+// the hazards: spawning, the storm tiers, collisions, movement and drawing
+// --- begin import: hazards.ember ---
 // ------------------------------------------------------------ hazards
 fn free_slot() -> i64 {
     for (let mut i: i64 = 0; i < MAXH; i += 1) { if (hz[i].kind == K_NONE) { return i; } }
@@ -728,6 +739,9 @@ fn draw_hazards() {
     }
 }
 
+// --- end import: hazards.ember ---
+// the HUD and the game flow: reset, play, music, boot and the tick
+// --- begin import: hud_game.ember ---
 // ------------------------------------------------------------ hud
 fn digits(v: i64) -> i64 {
     let mut n: i64 = 1;
@@ -957,3 +971,4 @@ fn tick() {
         }
     }
 }
+// --- end import: hud_game.ember ---

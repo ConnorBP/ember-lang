@@ -1,0 +1,34 @@
+// LAST EMBER - an endless runner for the Ember Pocket.
+//
+// You are the last ember of a campfire, blown into a rainy night. Hop the
+// puddles and ice, dodge the rain and sleet, and eat kindling to burn
+// brighter. Your flame's size is your health (heat 1..3) and your score
+// multiplier: a bigger flame scores more, but it is a bigger target.
+//
+//   A / B / UP     jump (hold for height); press again in the air to FLARE
+//   DOWN           drop fast            START   pause
+//   SELECT         show hitboxes
+//
+// Past 20,000 points the storm rises in four steps (GALE, SLEET, SQUALL,
+// TEMPEST): the night speeds up, new hazards join the old ones, and kindling
+// gets scarcer. Scores below 20,000 play as they always did.
+//
+// This is live code: edit anything and the console recompiles as you type
+// and keeps the game running. Three things to try right now:
+//   1. Change SPEED_CAP in constants.ember: lower it (try 400) and the night calms at once;
+//      raise it (try 1100) for a faster late game.
+//   2. Recolour the flame: fill in tint_flame() in world.ember with a pal(...) line.
+//   3. Redraw the ice shard: its pixels are the hex art under S_SHARD in sprites.ember
+//      (one hex digit per pixel = palette index, '.' = see-through).
+// Sprites are re-read after every edit, so the new art shows up instantly.
+
+// the palette, buttons, sprite ids, tuning, world and storm constants, and the game's globals
+import "constants.ember";
+// the sprite art (the hex pixels), loaded into the console's sprite slots
+import "sprites.ember";
+// sound cues, particles, the scenery and the player (the flame)
+import "world.ember";
+// the hazards: spawning, the storm tiers, collisions, movement and drawing
+import "hazards.ember";
+// the HUD and the game flow: reset, play, music, boot and the tick
+import "hud_game.ember";
