@@ -1,0 +1,573 @@
+// EMBER PONG - core physics, spin/english, smashes, power-ups, AI tiers & scoring.
+
+fn reset_paddles() {
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        p_y[i] = COURT_MID_Y * FP;
+        p_vy[i] = 0;
+        p_h[i] = PAD_H_BASE;
+        p_wide_t[i] = 0;
+        p_shield[i] = 0;
+        p_cd[i] = 0;
+        p_dash[i] = 0;
+        p_dash_dir[i] = 0;
+        p_recoil[i] = 0;
+        p_flash[i] = 0;
+        p_ai_err[i] = 0;
+        p_ai_timer[i] = 0;
+    }
+}
+
+fn start_serve(dir: i64) {
+    g_state = ST_SERVE;
+    g_st_t = 0;
+    g_rally = 0;
+    g_heat = 0;
+    g_serve_dir = dir;
+    g_hitstop = 0;
+
+    b_act[0] = 1;
+    b_x[0] = COURT_MID_X * FP;
+    b_y[0] = COURT_MID_Y * FP;
+    b_vx[0] = 0;
+    b_vy[0] = 0;
+    b_spin[0] = 0;
+    b_over[0] = 0;
+    b_owner[0] = dir > 0 ? 0 : 1;
+    b_phantom[0] = 0;
+    b_life[0] = 0;
+    clear_ball_trail(0);
+
+    b_act[1] = 0;
+    pu_act = 0;
+    pu_spawn_cd = 150 + rnd(60);
+}
+
+fn launch_serve(silent: bool) {
+    let mut sy: i64 = rnd(320) - 160;
+    if (iabs(sy) < 60) { sy = sy >= 0 ? 85 : -85; }
+    b_act[0] = 1;
+    b_x[0] = COURT_MID_X * FP;
+    b_y[0] = COURT_MID_Y * FP;
+    b_vx[0] = g_serve_dir * BASE_SPD;
+    b_vy[0] = sy;
+    b_spin[0] = 0;
+    b_over[0] = 0;
+    b_owner[0] = g_serve_dir > 0 ? 0 : 1;
+    b_phantom[0] = 0;
+    clear_ball_trail(0);
+    g_state = ST_RALLY;
+    g_st_t = 0;
+    spawn_ring(COURT_MID_X, COURT_MID_Y, 18, AMBER);
+    burst_sparks(COURT_MID_X, COURT_MID_Y, 8, SPARK, BLAZE, 260);
+    if (!silent) { sfx_serve(); }
+}
+
+fn setup_title_attract() {
+    g_mode = M_TITLE;
+    g_paused = false;
+    g_t = 0;
+    g_score0 = 0;
+    g_score1 = 0;
+    clear_fx();
+    reset_paddles();
+    start_serve(1);
+    launch_serve(true);
+    g_rally = 7;
+    g_heat = 2;
+    b_x[0] = 38 * FP;
+    b_y[0] = 116 * FP;
+    b_vx[0] = BASE_SPD + 200;
+    b_vy[0] = -85;
+    pu_act = 1;
+    pu_kind = PU_CURVE;
+    pu_x = 104;
+    pu_y = 116;
+    pu_t = 0;
+    music_for_mode();
+}
+
+fn start_match() {
+    g_mode = M_PLAY;
+    g_paused = false;
+    g_t = 0;
+    g_score0 = 0;
+    g_score1 = 0;
+    g_match_best_rally = 0;
+    g_new_record = false;
+    g_winner = 0;
+    clear_fx();
+    reset_paddles();
+    start_serve((rnd(2) == 0) ? 1 : -1);
+    music_for_mode();
+    sfx_ui();
+}
+
+// ---- paddle movement & AI ----
+fn trigger_dash(side: i64, dir: i64, silent: bool) {
+    if (p_cd[side] > 0) { return; }
+    p_dash[side] = SMASH_WIN;
+    p_cd[side] = SMASH_CD_MAX;
+    p_dash_dir[side] = dir;
+    p_flash[side] = 5;
+    let px: i64 = (side == 0) ? (PAD_X0 + PAD_W) : PAD_X1;
+    let py: i64 = p_y[side] / FP;
+    let c1: i64 = (side == 0) ? FROST : GLOW;
+    let c2: i64 = (side == 0) ? TIDE : BLAZE;
+    burst_sparks(px, py, 6, c1, c2, 220);
+    if (!silent) { sfx_dash(); }
+}
+
+fn clamp_paddle(side: i64) {
+    let hh: i64 = (p_h[side] / 2) * FP;
+    let lo: i64 = (COURT_TOP + 1) * FP + hh;
+    let hi: i64 = (COURT_BOT - 1) * FP - hh;
+    if (p_y[side] < lo) { p_y[side] = lo; }
+    if (p_y[side] > hi) { p_y[side] = hi; }
+}
+
+fn step_paddle_timers(side: i64) {
+    if (p_cd[side] > 0) { p_cd[side] -= 1; }
+    if (p_dash[side] > 0) { p_dash[side] -= 1; }
+    if (p_recoil[side] > 0) { p_recoil[side] -= 1; }
+    if (p_flash[side] > 0) { p_flash[side] -= 1; }
+    if (p_wide_t[side] > 0) {
+        p_wide_t[side] -= 1;
+        p_h[side] = PAD_H_WIDE;
+        if (p_wide_t[side] == 0) {
+            p_h[side] = PAD_H_BASE;
+            clamp_paddle(side);
+        }
+    } else {
+        p_h[side] = PAD_H_BASE;
+    }
+}
+
+fn update_human_paddle(side: i64) {
+    step_paddle_timers(side);
+    let mut dir: i64 = 0;
+    let mut want_dash: bool = false;
+    if (side == 0) {
+        if (btn(UP)) { dir -= 1; }
+        if (btn(DOWN)) { dir += 1; }
+        if (g_opt == OPT_2P) {
+            want_dash = btnp(LEFT);
+        } else {
+            want_dash = btnp(BTN_A) || btnp(LEFT) || btnp(RIGHT);
+        }
+    } else {
+        if (btn(BTN_A)) { dir -= 1; }
+        if (btn(BTN_B)) { dir += 1; }
+        want_dash = btnp(RIGHT);
+    }
+    if (want_dash) { trigger_dash(side, dir, false); }
+    let old_y: i64 = p_y[side];
+    if (p_dash[side] > 4 && p_dash_dir[side] != 0) {
+        p_y[side] += p_dash_dir[side] * PAD_DASH_SPEED;
+    } else {
+        p_y[side] += dir * PAD_SPEED;
+    }
+    clamp_paddle(side);
+    let dy: i64 = p_y[side] - old_y;
+    p_vy[side] = (p_vy[side] * 2 + dy * 2) / 4;
+}
+
+fn predict_ball_y(bi: i64, target_x: i64) -> i64 {
+    let vx: i64 = b_vx[bi];
+    if (iabs(vx) < 64) { return b_y[bi]; }
+    let dist: i64 = target_x * FP - b_x[bi];
+    if ((dist > 0 && vx < 0) || (dist < 0 && vx > 0)) { return COURT_MID_Y * FP; }
+    let frames: i64 = iclamp(dist / vx, 0, 90);
+    let mut py: i64 = b_y[bi] + b_vy[bi] * frames + (b_spin[bi] * frames * frames) / 8;
+    let lo: i64 = (COURT_TOP + BALL_R) * FP;
+    let hi: i64 = (COURT_BOT - BALL_R) * FP;
+    for (let mut b: i64 = 0; b < 4; b += 1) {
+        if (py < lo) { py = lo + (lo - py); }
+        else if (py > hi) { py = hi - (py - hi); }
+        else { break; }
+    }
+    return iclamp(py, lo, hi);
+}
+
+fn update_ai_paddle(side: i64, tier: i64, silent: bool) {
+    step_paddle_timers(side);
+
+    let mut bi: i64 = 0;
+    let mut incoming: bool = false;
+    let mut best_dx: i64 = 99999;
+    for (let mut i: i64 = 0; i < MAX_BALLS; i += 1) {
+        if (b_act[i] == 0) { continue; }
+        let toward: bool = (side == 0 && b_vx[i] < 0) || (side == 1 && b_vx[i] > 0);
+        if (toward) {
+            let px: i64 = (side == 0) ? PAD_X0 : PAD_X1;
+            let dx: i64 = iabs(b_x[i] / FP - px);
+            if (!incoming || dx < best_dx) {
+                incoming = true;
+                best_dx = dx;
+                bi = i;
+            }
+        }
+    }
+
+    if (p_ai_timer[side] <= 0) {
+        let spread: i64 = (tier == 0) ? 17 : (tier == 1 ? 9 : 4);
+        p_ai_err[side] = (rnd(spread * 2 + 1) - spread) * FP;
+        p_ai_timer[side] = 18 + rnd(18);
+    } else {
+        p_ai_timer[side] -= 1;
+    }
+
+    let mut target: i64 = COURT_MID_Y * FP;
+    if (incoming && b_act[bi] != 0) {
+        let px: i64 = (side == 0) ? (PAD_X0 + PAD_W) : PAD_X1;
+        if (tier == 0) {
+            target = b_y[bi] + p_ai_err[side];
+        } else if (tier == 1) {
+            target = (b_y[bi] + predict_ball_y(bi, px)) / 2 + p_ai_err[side] / 2;
+        } else {
+            let aim_edge: i64 = ((g_t / 40 + side) % 2 == 0) ? (5 * FP) : (-5 * FP);
+            target = predict_ball_y(bi, px) + aim_edge + p_ai_err[side] / 3;
+        }
+    } else if (pu_act != 0) {
+        target = (COURT_MID_Y * 2 + pu_y) * FP / 3;
+    }
+
+    let max_spd: i64 = (tier == 0) ? 310 : (tier == 1 ? 470 : 610);
+    let diff: i64 = target - p_y[side];
+    let old_y: i64 = p_y[side];
+    p_y[side] += iclamp(diff, -max_spd, max_spd);
+    clamp_paddle(side);
+    let dy: i64 = p_y[side] - old_y;
+    p_vy[side] = (p_vy[side] * 2 + dy * 2) / 4;
+
+    if (incoming && b_act[bi] != 0 && p_cd[side] == 0 && best_dx <= 13 && iabs(b_y[bi] - p_y[side]) < (p_h[side] / 2) * FP) {
+        let chance: i64 = (tier == 0) ? 3 : (tier == 1 ? 14 : 30);
+        if (rnd(100) < chance) {
+            trigger_dash(side, isign(diff), silent);
+        }
+    }
+}
+
+// ---- power-ups ----
+fn update_powerup_spawn() {
+    if (pu_act != 0) {
+        pu_t += 1;
+        if (pu_t > 480) {
+            pu_act = 0;
+            pu_spawn_cd = 160 + rnd(80);
+        }
+        return;
+    }
+    if (g_rally < 2) { return; }
+    if (pu_spawn_cd > 0) { pu_spawn_cd -= 1; return; }
+    pu_act = 1;
+    pu_kind = 1 + rnd(4);
+    pu_x = 58 + rnd(45);
+    pu_y = 36 + rnd(76);
+    pu_t = 0;
+    spawn_ring(pu_x, pu_y, 14, GLOW);
+}
+
+fn collect_powerup(bi: i64, silent: bool) {
+    let own: i64 = b_owner[bi];
+    let kind: i64 = pu_kind;
+    let ox: i64 = pu_x;
+    let oy: i64 = pu_y;
+    pu_act = 0;
+    pu_spawn_cd = 220 + rnd(100);
+
+    if (kind == PU_EXPAND) {
+        p_wide_t[own] = 480;
+        p_h[own] = PAD_H_WIDE;
+        clamp_paddle(own);
+        spawn_pop(POP_WIDE, ox, oy, TIDE);
+        spawn_ring(ox, oy, 16, TIDE);
+        burst_sparks(ox, oy, 10, FROST, TIDE, 260);
+    } else if (kind == PU_SPLIT) {
+        b_act[1] = 1;
+        b_x[1] = b_x[bi];
+        b_y[1] = b_y[bi];
+        b_vx[1] = b_vx[bi];
+        let mut alt_vy: i64 = -b_vy[bi];
+        if (iabs(alt_vy) < 140) { alt_vy = (b_vy[bi] >= 0) ? -220 : 220; }
+        b_vy[1] = iclamp(alt_vy, -MAX_VY, MAX_VY);
+        b_spin[1] = -b_spin[bi];
+        b_over[1] = 0;
+        b_owner[1] = own;
+        b_phantom[1] = 1;
+        b_life[1] = 420;
+        clear_ball_trail(1);
+        spawn_pop(POP_SPLIT, ox, oy, GLOW);
+        spawn_ring(ox, oy, 16, AMBER);
+        burst_sparks(ox, oy, 10, SPARK, AMBER, 280);
+    } else if (kind == PU_SHIELD) {
+        p_shield[own] = 1;
+        spawn_pop(POP_SHIELD, ox, oy, FROST);
+        spawn_ring(ox, oy, 16, FROST);
+        burst_sparks(ox, oy, 10, SPARK, TIDE, 260);
+    } else {
+        b_over[bi] = 52;
+        let dir: i64 = (b_vx[bi] >= 0) ? 1 : -1;
+        b_vx[bi] = dir * OVERDRIVE_SPD;
+        b_spin[bi] = (b_vy[bi] >= 0) ? 20 : -20;
+        spawn_pop(POP_SURGE, ox, oy, FLAME);
+        spawn_ring(ox, oy, 18, FLAME);
+        burst_sparks(ox, oy, 12, SPARK, FLAME, 320);
+    }
+    if (!silent) { sfx_powerup(); }
+}
+
+// ---- ball physics, paddle impact & scoring ----
+fn apply_paddle_hit(bi: i64, side: i64, silent: bool) {
+    let hh: i64 = (p_h[side] / 2 + BALL_R + 1) * FP;
+    let dy: i64 = b_y[bi] - p_y[side];
+    let rel: i64 = iclamp((dy * 100) / hh, -100, 100);
+    let is_smash: bool = p_dash[side] > 0;
+
+    g_rally += 1;
+    let old_heat: i64 = g_heat;
+    if (g_rally >= 12) { g_heat = 3; }
+    else if (g_rally >= 7) { g_heat = 2; }
+    else if (g_rally >= 3) { g_heat = 1; }
+    else { g_heat = 0; }
+
+    if (!silent) {
+        if (g_rally > g_match_best_rally) { g_match_best_rally = g_rally; }
+        if (g_rally > g_best_rally) {
+            g_best_rally = g_rally;
+            g_new_record = true;
+            save_records();
+        }
+    }
+
+    let mut spd: i64 = iclamp(BASE_SPD + g_rally * 42, BASE_SPD, MAX_SPD);
+    if (is_smash) {
+        spd = iclamp(spd + 260, BASE_SPD + 280, OVERDRIVE_SPD);
+        b_over[bi] = 50;
+        g_hitstop = silent ? 2 : 4;
+        g_shake = 6;
+        g_flash = 3;
+    } else if (b_over[bi] > 0) {
+        b_over[bi] = 0;
+    }
+
+    b_vx[bi] = (side == 0) ? spd : -spd;
+    let new_vy: i64 = (rel * 540) / 100 + p_vy[side] / 3;
+    b_vy[bi] = iclamp(new_vy, -MAX_VY, MAX_VY);
+    let spin_mul: i64 = is_smash ? 14 : 7;
+    b_spin[bi] = iclamp(p_vy[side] / 34 + (rel * spin_mul) / 100, -24, 24);
+    b_owner[bi] = side;
+
+    if (side == 0) { b_x[bi] = (PAD_X0 + PAD_W + BALL_R + 1) * FP; }
+    else { b_x[bi] = (PAD_X1 - BALL_R - 1) * FP; }
+
+    p_recoil[side] = is_smash ? 7 : 4;
+    p_flash[side] = is_smash ? 9 : 5;
+
+    let ix: i64 = b_x[bi] / FP;
+    let iy: i64 = b_y[bi] / FP;
+    if (is_smash) {
+        spawn_ring(ix, iy, 18, SPARK);
+        burst_sparks(ix, iy, 14, SPARK, BLAZE, 360);
+        if (!silent) { spawn_pop(POP_SMASH, ix + (side == 0 ? 18 : -18), iy - 6, SPARK); }
+    } else {
+        let c1: i64 = (side == 0) ? FROST : GLOW;
+        let c2: i64 = (g_heat >= 2) ? FLAME : ((side == 0) ? TIDE : AMBER);
+        burst_sparks(ix, iy, 6 + g_heat * 2, c1, c2, 220 + g_heat * 35);
+    }
+    if (!silent && old_heat < 3 && g_heat == 3) {
+        spawn_pop(POP_COMET, COURT_MID_X, COURT_TOP + 16, SPARK);
+        spawn_ring(COURT_MID_X, COURT_MID_Y, 24, TIDE);
+    }
+    if (!silent) { sfx_paddle(g_rally, is_smash); }
+}
+
+fn finish_match() {
+    g_mode = M_END;
+    g_t = 0;
+    g_winner = (g_score0 >= WIN_SCORE) ? 0 : 1;
+    if (g_opt != OPT_2P) {
+        if (g_winner == 0) {
+            g_career_wins += 1;
+            g_streak += 1;
+            if (g_streak > g_best_streak) { g_best_streak = g_streak; g_new_record = true; }
+            let tier_val: i64 = g_opt + 1;
+            if (tier_val > g_max_tier) { g_max_tier = tier_val; g_new_record = true; }
+            save_records();
+        } else {
+            g_streak = 0;
+        }
+    }
+    sfx_match_end(g_winner == 0);
+}
+
+fn score_goal(scorer: i64, gy: i64, silent: bool) {
+    let gx: i64 = (scorer == 0) ? (COURT_RIGHT - 2) : (COURT_LEFT + 2);
+    burst_sparks(gx, gy, 18, SPARK, scorer == 0 ? TIDE : FLAME, 380);
+    spawn_ring(gx, gy, 24, scorer == 0 ? TIDE : BLAZE);
+    g_goal_side = scorer;
+    g_goal_y = gy;
+    if (silent) {
+        start_serve(scorer == 0 ? -1 : 1);
+        launch_serve(true);
+        return;
+    }
+    if (scorer == 0) {
+        g_score0 += 1;
+        spawn_pop(POP_GOAL_P1, COURT_MID_X, gy, FROST);
+    } else {
+        g_score1 += 1;
+        spawn_pop(POP_GOAL_P2, COURT_MID_X, gy, AMBER);
+    }
+    g_shake = 8;
+    g_flash = 4;
+    b_act[0] = 0;
+    b_act[1] = 0;
+    pu_act = 0;
+    g_state = ST_GOAL;
+    g_st_t = 0;
+    sfx_goal(scorer == 0);
+}
+
+fn step_balls(silent: bool) {
+    for (let mut i: i64 = 0; i < MAX_BALLS; i += 1) {
+        if (b_act[i] == 0) { continue; }
+        if (b_over[i] > 0) { b_over[i] -= 1; }
+        if (b_phantom[i] != 0) {
+            b_life[i] -= 1;
+            if (b_life[i] <= 0) {
+                burst_sparks(b_x[i] / FP, b_y[i] / FP, 8, FROST, TIDE, 200);
+                b_act[i] = 0;
+                continue;
+            }
+        }
+
+        for (let mut sub: i64 = 0; sub < 2; sub += 1) {
+            if (b_act[i] == 0) { break; }
+            b_vy[i] = iclamp(b_vy[i] + b_spin[i] / 2, -MAX_VY, MAX_VY);
+            b_x[i] += b_vx[i] / 2;
+            b_y[i] += b_vy[i] / 2;
+            let bx: i64 = b_x[i] / FP;
+            let by: i64 = b_y[i] / FP;
+
+            if (by <= COURT_TOP + BALL_R && b_vy[i] < 0) {
+                b_y[i] = (COURT_TOP + BALL_R) * FP;
+                b_vy[i] = -b_vy[i];
+                b_spin[i] = (b_spin[i] * 7) / 10;
+                g_rail_top_t = 12;
+                g_rail_top_x = bx;
+                burst_sparks(bx, COURT_TOP + 1, 5, SPARK, AMBER, 190);
+                if (!silent) { sfx_wall(g_heat); }
+            } else if (by >= COURT_BOT - BALL_R && b_vy[i] > 0) {
+                b_y[i] = (COURT_BOT - BALL_R) * FP;
+                b_vy[i] = -b_vy[i];
+                b_spin[i] = (b_spin[i] * 7) / 10;
+                g_rail_bot_t = 12;
+                g_rail_bot_x = bx;
+                burst_sparks(bx, COURT_BOT - 1, 5, SPARK, AMBER, 190);
+                if (!silent) { sfx_wall(g_heat); }
+            }
+
+            if (b_vx[i] < 0) {
+                let reach0: i64 = p_dash[0] > 0 ? 3 : 0;
+                if (bx - BALL_R <= PAD_X0 + PAD_W + reach0 && bx + BALL_R >= PAD_X0 - 2) {
+                    if (iabs(b_y[i] - p_y[0]) <= (p_h[0] / 2 + BALL_R + 1) * FP) {
+                        apply_paddle_hit(i, 0, silent);
+                        continue;
+                    }
+                }
+            }
+            if (b_vx[i] > 0) {
+                let reach1: i64 = p_dash[1] > 0 ? 3 : 0;
+                if (bx + BALL_R >= PAD_X1 - reach1 && bx - BALL_R <= PAD_X1 + PAD_W + 2) {
+                    if (iabs(b_y[i] - p_y[1]) <= (p_h[1] / 2 + BALL_R + 1) * FP) {
+                        apply_paddle_hit(i, 1, silent);
+                        continue;
+                    }
+                }
+            }
+
+            if (pu_act != 0 && iabs(bx - pu_x) <= 8 && iabs(by - pu_y) <= 8) {
+                collect_powerup(i, silent);
+            }
+
+            if (bx <= COURT_LEFT + 3 && b_vx[i] < 0 && p_shield[0] > 0) {
+                p_shield[0] = 0;
+                b_x[i] = (COURT_LEFT + 5) * FP;
+                b_vx[i] = iabs(b_vx[i]);
+                b_owner[i] = 0;
+                spawn_ring(COURT_LEFT + 3, by, 18, TIDE);
+                burst_sparks(COURT_LEFT + 3, by, 14, SPARK, TIDE, 300);
+                if (!silent) { spawn_pop(POP_SAVE, COURT_LEFT + 22, by, FROST); sfx_shield_save(); }
+                continue;
+            }
+            if (bx >= COURT_RIGHT - 3 && b_vx[i] > 0 && p_shield[1] > 0) {
+                p_shield[1] = 0;
+                b_x[i] = (COURT_RIGHT - 5) * FP;
+                b_vx[i] = -iabs(b_vx[i]);
+                b_owner[i] = 1;
+                spawn_ring(COURT_RIGHT - 3, by, 18, TIDE);
+                burst_sparks(COURT_RIGHT - 3, by, 14, SPARK, TIDE, 300);
+                if (!silent) { spawn_pop(POP_SAVE, COURT_RIGHT - 22, by, FROST); sfx_shield_save(); }
+                continue;
+            }
+
+            if (bx < COURT_LEFT) {
+                if (b_phantom[i] != 0 && b_owner[i] == 0) {
+                    burst_sparks(COURT_LEFT + 2, by, 8, FROST, TIDE, 220);
+                    b_act[i] = 0;
+                } else {
+                    score_goal(1, by, silent);
+                    return;
+                }
+            } else if (bx > COURT_RIGHT) {
+                if (b_phantom[i] != 0 && b_owner[i] == 1) {
+                    burst_sparks(COURT_RIGHT - 2, by, 8, FROST, TIDE, 220);
+                    b_act[i] = 0;
+                } else {
+                    score_goal(0, by, silent);
+                    return;
+                }
+            }
+        }
+
+        if (b_act[i] != 0) {
+            push_ball_trail(i);
+            if (g_t % 6 == 0 && b_spin[i] != 0) { b_spin[i] -= isign(b_spin[i]); }
+            if ((g_heat >= 1 || b_over[i] > 0) && (g_t + i) % (b_over[i] > 0 ? 1 : (4 - iclamp(g_heat, 1, 3))) == 0) {
+                let ec: i64 = (b_over[i] > 0 || g_heat >= 3) ? SPARK : ((g_heat == 2) ? FLAME : AMBER);
+                spawn_part(b_x[i] / FP, b_y[i] / FP, -b_vx[i] / 6 + rnd(70) - 35, rnd(90) - 45, 7 + rnd(7), ec);
+            }
+        }
+    }
+}
+
+fn update_attract_tick() {
+    update_fx();
+    if (g_hitstop > 0) { g_hitstop -= 1; return; }
+    update_ai_paddle(0, 1, true);
+    update_ai_paddle(1, 2, true);
+    update_powerup_spawn();
+    step_balls(true);
+}
+
+fn update_play_tick() {
+    update_fx();
+    if (g_hitstop > 0) { g_hitstop -= 1; return; }
+    g_st_t += 1;
+
+    update_human_paddle(0);
+    if (g_opt == OPT_2P) { update_human_paddle(1); }
+    else { update_ai_paddle(1, g_opt, false); }
+
+    if (g_state == ST_SERVE) {
+        if (g_st_t >= 44) { launch_serve(false); }
+    } else if (g_state == ST_RALLY) {
+        update_powerup_spawn();
+        step_balls(false);
+    } else if (g_state == ST_GOAL) {
+        if (g_st_t >= 46) {
+            if (g_score0 >= WIN_SCORE || g_score1 >= WIN_SCORE) { finish_match(); }
+            else { start_serve(g_goal_side == 0 ? 1 : -1); }
+        }
+    }
+}

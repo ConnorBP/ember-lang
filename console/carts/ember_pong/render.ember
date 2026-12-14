@@ -1,0 +1,325 @@
+// EMBER PONG - sprites, glowing volcanic court, armored paddles, trails & FX rendering.
+
+fn load_sprites() {
+    // Expand Paddle orb (8x8, Tide cyan + arrows)
+    sprite(r"""
+        ..ffff..
+        .f7777f.
+        f7f77f7f
+        f77ff77f
+        f77ff77f
+        f7f77f7f
+        .f7777f.
+        ..ffff..
+    """, S_PU_WIDE);
+
+    // Split Phantom Ball orb (8x8, Amber/Glow twin orbs)
+    sprite(r"""
+        ..cccc..
+        .c0dd0c.
+        c0deed0c
+        c00cc00c
+        c0deed0c
+        c00dd00c
+        .c0000c.
+        ..cccc..
+    """, S_PU_SPLIT);
+
+    // Shield Wall orb (8x8, Frost/Tide crest)
+    sprite(r"""
+        ..7777..
+        .7ffff7.
+        7f7777f7
+        7f7ee7f7
+        7f7ee7f7
+        .7f77f7.
+        ..7ff7..
+        ...77...
+    """, S_PU_SHIELD);
+
+    // Curve Surge orb (8x8, Flame/Spark vortex)
+    sprite(r"""
+        ..aaaa..
+        .abccba.
+        abdeedba
+        ace99eca
+        ac9ee9ca
+        abdeedba
+        .abccba.
+        ..aaaa..
+    """, S_PU_CURVE);
+
+    // Tiny flame badge (5x6)
+    sprite(r"""
+        ..e..
+        .ede.
+        .dcd.
+        abcca
+        ababa
+        .9a9.
+    """, S_FLAME_SM);
+}
+
+// ---- volcanic court, center forge emblem & glowing rails ----
+fn draw_court() {
+    cls(g_flash > 0 ? CINDER : VOID);
+
+    color(g_flash > 0 ? CINDER : NIGHT);
+    rect(COURT_LEFT, COURT_TOP, COURT_RIGHT - COURT_LEFT + 1, COURT_BOT - COURT_TOP + 1);
+
+    // Subtle volcanic floor grid tiles
+    color(DUSK);
+    for (let mut gx: i64 = 24; gx < 144; gx += 28) {
+        line(gx, COURT_TOP + 1, gx, COURT_BOT - 1);
+    }
+    line(COURT_LEFT + 1, COURT_MID_Y, COURT_RIGHT - 1, COURT_MID_Y);
+
+    // Goal-zone warning channels along left/right edges
+    color(CINDER);
+    rect(0, COURT_TOP, COURT_LEFT, COURT_BOT - COURT_TOP + 1);
+    rect(COURT_RIGHT + 1, COURT_TOP, SCR_W - COURT_RIGHT - 1, COURT_BOT - COURT_TOP + 1);
+    color(p_shield[0] > 0 ? TIDE : EMBER);
+    line(COURT_LEFT, COURT_TOP, COURT_LEFT, COURT_BOT);
+    color(p_shield[1] > 0 ? TIDE : EMBER);
+    line(COURT_RIGHT, COURT_TOP, COURT_RIGHT, COURT_BOT);
+
+    // Dashed vertical center line (brightens with heat)
+    let net_col: i64 = (g_heat >= 3) ? AMBER : (g_heat == 2 ? FLAME : (g_heat == 1 ? EMBER : SLATE));
+    color(net_col);
+    for (let mut y: i64 = COURT_TOP + 2; y <= COURT_BOT - 4; y += 6) {
+        if (iabs(y - COURT_MID_Y) > 13) {
+            rect(COURT_MID_X - 1, y, 2, 3);
+        }
+    }
+
+    // Center Forge Emblem (heat-reactive volcanic ring + anvil diamond)
+    let ring_out: i64 = (g_heat >= 3) ? BLAZE : (g_heat == 2 ? EMBER : SLATE);
+    let ring_in: i64 = (g_heat >= 3) ? SPARK : (g_heat == 2 ? AMBER : (g_heat == 1 ? FLAME : STEEL));
+    let pulse: i64 = ((g_t / 12) % 2 == 0) ? 0 : 1;
+    color(VOID);
+    circ(COURT_MID_X, COURT_MID_Y, 13);
+    color(ring_out);
+    circb(COURT_MID_X, COURT_MID_Y, 13);
+    color(DUSK);
+    circb(COURT_MID_X, COURT_MID_Y, 9);
+    color(g_heat >= 2 ? FLAME : CINDER);
+    circ(COURT_MID_X, COURT_MID_Y, 5 + (g_heat >= 3 ? pulse : 0));
+    color(ring_in);
+    line(COURT_MID_X, COURT_MID_Y - 6, COURT_MID_X + 6, COURT_MID_Y);
+    line(COURT_MID_X + 6, COURT_MID_Y, COURT_MID_X, COURT_MID_Y + 6);
+    line(COURT_MID_X, COURT_MID_Y + 6, COURT_MID_X - 6, COURT_MID_Y);
+    line(COURT_MID_X - 6, COURT_MID_Y, COURT_MID_X, COURT_MID_Y - 6);
+    pset(COURT_MID_X, COURT_MID_Y, g_heat >= 1 ? SPARK : FOG);
+
+    // Top & bottom forged iron court rails with ember rivets + impact flare
+    color(STEEL);
+    rect(0, COURT_TOP - 2, SCR_W, 2);
+    rect(0, COURT_BOT + 1, SCR_W, 2);
+    color(g_heat >= 2 ? FLAME : EMBER);
+    line(0, COURT_TOP - 1, SCR_W - 1, COURT_TOP - 1);
+    line(0, COURT_BOT + 1, SCR_W - 1, COURT_BOT + 1);
+
+    for (let mut rx: i64 = 12; rx < SCR_W; rx += 24) {
+        pset(rx, COURT_TOP - 2, AMBER);
+        pset(rx, COURT_BOT + 2, AMBER);
+    }
+
+    if (g_rail_top_t > 0) {
+        let w: i64 = 6 + g_rail_top_t;
+        color(g_rail_top_t > 6 ? SPARK : AMBER);
+        rect(iclamp(g_rail_top_x - w / 2, 0, SCR_W - w), COURT_TOP - 2, w, 2);
+    }
+    if (g_rail_bot_t > 0) {
+        let w: i64 = 6 + g_rail_bot_t;
+        color(g_rail_bot_t > 6 ? SPARK : AMBER);
+        rect(iclamp(g_rail_bot_x - w / 2, 0, SCR_W - w), COURT_BOT + 1, w, 2);
+    }
+}
+
+// ---- shield walls behind paddles ----
+fn draw_shields() {
+    let blink: bool = ((g_t / 4) % 2 == 0);
+    if (p_shield[0] > 0) {
+        color(blink ? FROST : TIDE);
+        rect(COURT_LEFT + 1, COURT_TOP + 2, 2, COURT_BOT - COURT_TOP - 3);
+        pset(COURT_LEFT + 1, COURT_TOP + 3, SPARK);
+        pset(COURT_LEFT + 1, COURT_BOT - 3, SPARK);
+    }
+    if (p_shield[1] > 0) {
+        color(blink ? FROST : TIDE);
+        rect(COURT_RIGHT - 2, COURT_TOP + 2, 2, COURT_BOT - COURT_TOP - 3);
+        pset(COURT_RIGHT - 2, COURT_TOP + 3, SPARK);
+        pset(COURT_RIGHT - 2, COURT_BOT - 3, SPARK);
+    }
+}
+
+// ---- armored left & right paddles with recoil, smash arc & charge gleam ----
+fn draw_paddle(side: i64) {
+    let base_x: i64 = (side == 0) ? PAD_X0 : PAD_X1;
+    let rec: i64 = (p_recoil[side] > 0) ? ((p_recoil[side] + 1) / 2) : 0;
+    let x: i64 = (side == 0) ? (base_x - rec) : (base_x + rec);
+    let h: i64 = p_h[side];
+    let y: i64 = p_y[side] / FP - h / 2;
+
+    let is_flash: bool = p_flash[side] > 0;
+    let is_dash: bool = p_dash[side] > 0;
+
+    if (is_dash) {
+        let ax: i64 = (side == 0) ? (x + PAD_W + 1) : (x - 2);
+        color(SPARK);
+        rect(ax, y + 1, 2, h - 2);
+        color(side == 0 ? TIDE : AMBER);
+        let ax2: i64 = (side == 0) ? (x + PAD_W + 3) : (x - 3);
+        line(ax2, y + 3, ax2, y + h - 4);
+    }
+
+    color(VOID);
+    rect(x + (side == 0 ? -1 : 1), y + 1, PAD_W, h);
+
+    let body_c: i64 = is_flash ? SPARK : (side == 0 ? TIDE : FLAME);
+    let trim_c: i64 = is_flash ? SPARK : (side == 0 ? FROST : AMBER);
+    let dark_c: i64 = (side == 0) ? STEEL : EMBER;
+
+    color(dark_c);
+    rect(x, y, PAD_W, h);
+    color(body_c);
+    rect(x + 1, y + 1, PAD_W - 2, h - 2);
+
+    let face_x: i64 = (side == 0) ? (x + PAD_W - 1) : x;
+    color(trim_c);
+    line(face_x, y + 2, face_x, y + h - 3);
+
+    color(MIST);
+    rect(x, y, PAD_W, 2);
+    rect(x, y + h - 2, PAD_W, 2);
+
+    let cy: i64 = y + h / 2;
+    let ready: bool = p_cd[side] == 0;
+    let core_c: i64 = ready ? (((g_t / 8) % 2 == 0) ? SPARK : GLOW) : SLATE;
+    color(core_c);
+    rect(x + 1, cy - 2, 3, 4);
+    if (p_wide_t[side] > 0 && ((p_wide_t[side] > 90) || (g_t / 6) % 2 == 0)) {
+        pset(x + 2, y + 4, FROST);
+        pset(x + 2, y + h - 5, FROST);
+    }
+}
+
+// ---- mid-court power-up orb ----
+fn draw_powerup() {
+    if (pu_act == 0) { return; }
+    let bob: i64 = ((g_t / 10) % 4 == 1) ? -1 : (((g_t / 10) % 4 == 3) ? 1 : 0);
+    let ox: i64 = pu_x;
+    let oy: i64 = pu_y + bob;
+    let aura_c: i64 = (pu_kind == PU_EXPAND) ? TIDE : (pu_kind == PU_SPLIT ? AMBER : (pu_kind == PU_SHIELD ? FROST : FLAME));
+    let r: i64 = 6 + ((g_t / 12) % 2);
+    color(aura_c);
+    circb(ox, oy, r);
+
+    let sid: i64 = (pu_kind == PU_EXPAND) ? S_PU_WIDE : (pu_kind == PU_SPLIT ? S_PU_SPLIT : (pu_kind == PU_SHIELD ? S_PU_SHIELD : S_PU_CURVE));
+    spr(sid, ox - 4, oy - 4, 0);
+}
+
+// ---- balls, tapered trails & serve telegraph ----
+fn draw_balls() {
+    if (g_mode == M_PLAY && g_state == ST_SERVE) {
+        let pulse_r: i64 = 4 + ((g_st_t / 4) % 6);
+        color(AMBER);
+        circb(COURT_MID_X, COURT_MID_Y, pulse_r);
+        let dir: i64 = g_serve_dir;
+        let ax: i64 = COURT_MID_X + dir * (10 + (g_st_t / 5) % 4);
+        color(SPARK);
+        line(COURT_MID_X + dir * 5, COURT_MID_Y, ax, COURT_MID_Y);
+        pset(ax - dir, COURT_MID_Y - 1, AMBER);
+        pset(ax - dir, COURT_MID_Y + 1, AMBER);
+    }
+
+    for (let mut i: i64 = 0; i < MAX_BALLS; i += 1) {
+        if (b_act[i] == 0) { continue; }
+        let base: i64 = i * TRAIL_LEN;
+        let h: i64 = tr_head[i];
+        for (let mut k: i64 = 0; k < TRAIL_LEN; k += 1) {
+            let idx: i64 = (h + k) % TRAIL_LEN;
+            let tc: i64 = tr_c[base + idx];
+            if (tc == 0) { continue; }
+            let tx: i64 = tr_x[base + idx];
+            let ty: i64 = tr_y[base + idx];
+            if (k >= 5) {
+                color(tc);
+                circ(tx, ty, 1);
+            } else if (k >= 2) {
+                pset(tx, ty, tc);
+            } else if (g_heat >= 2 || b_over[i] > 0) {
+                pset(tx, ty, EMBER);
+            }
+        }
+
+        let bx: i64 = b_x[i] / FP;
+        let by: i64 = b_y[i] / FP;
+
+        if (b_over[i] > 0) {
+            color((g_t % 2 == 0) ? GLOW : BLAZE);
+            circ(bx, by, 3);
+        } else if (g_heat >= 3) {
+            color((g_t % 2 == 0) ? TIDE : AMBER);
+            circ(bx, by, 3);
+        } else if (g_heat >= 1) {
+            color(g_heat == 2 ? FLAME : BLAZE);
+            circb(bx, by, 3);
+        }
+
+        if (iabs(b_spin[i]) >= 10) {
+            let sd: i64 = ((g_t / 2) % 2 == 0) ? 3 : -3;
+            pset(bx, by + sd, SPARK);
+        }
+
+        color(ball_core_col(i));
+        circ(bx, by, BALL_R);
+        pset(bx - 1, by - 1, SPARK);
+    }
+}
+
+fn draw_pop_label(s: u8[], cx: i64, y: i64, col: i64) {
+    let x: i64 = cx - textw(s) / 2;
+    color(VOID);
+    cursor(x + 1, y + 1);
+    text(s);
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn draw_fx() {
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) {
+        if (rg_act[i] != 0) {
+            color(rg_col[i]);
+            circb(rg_x[i], rg_y[i], rg_r[i]);
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pt_life[i] > 0) {
+            let px: i64 = pt_x[i] / FP;
+            let py: i64 = pt_y[i] / FP;
+            pset(px, py, pt_col[i]);
+            if (pt_life[i] > 12) { pset(px + 1, py, pt_col[i]); }
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) { continue; }
+        let k: i64 = pp_kind[i];
+        let x: i64 = pp_x[i];
+        let y: i64 = pp_y[i];
+        let c: i64 = pp_col[i];
+        if (k == POP_SMASH) { draw_pop_label("SMASH!", x, y, c); }
+        else if (k == POP_WIDE) { draw_pop_label("WIDE!", x, y, c); }
+        else if (k == POP_SPLIT) { draw_pop_label("SPLIT!", x, y, c); }
+        else if (k == POP_SHIELD) { draw_pop_label("SHIELD!", x, y, c); }
+        else if (k == POP_SURGE) { draw_pop_label("SURGE!", x, y, c); }
+        else if (k == POP_SAVE) { draw_pop_label("SAVE!", x, y, c); }
+        else if (k == POP_COMET) { draw_pop_label("COMET!", x, y, c); }
+        else if (k == POP_GOAL_P1) { draw_pop_label("+1 P1!", x, y, c); }
+        else if (k == POP_GOAL_P2) {
+            if (g_opt == OPT_2P) { draw_pop_label("+1 P2!", x, y, c); }
+            else { draw_pop_label("+1 AI!", x, y, c); }
+        }
+    }
+}

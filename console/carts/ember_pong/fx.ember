@@ -1,0 +1,163 @@
+// EMBER PONG - save persistence, particle/ring/popup FX, and ball trail ring buffers.
+
+fn load_records() {
+    if (load(SL_MAGIC) == SAVE_MAGIC) {
+        g_best_rally = load(SL_BEST_RALLY);
+        g_career_wins = load(SL_WINS);
+        g_max_tier = load(SL_MAX_TIER);
+        g_best_streak = load(SL_STREAK);
+        if (g_best_rally < 0) { g_best_rally = 0; }
+        if (g_career_wins < 0) { g_career_wins = 0; }
+        if (g_max_tier < 0 || g_max_tier > 3) { g_max_tier = 0; }
+        if (g_best_streak < 0) { g_best_streak = 0; }
+    } else {
+        g_best_rally = 0;
+        g_career_wins = 0;
+        g_max_tier = 0;
+        g_best_streak = 0;
+    }
+}
+
+fn save_records() {
+    save(SL_MAGIC, SAVE_MAGIC);
+    save(SL_BEST_RALLY, g_best_rally);
+    save(SL_WINS, g_career_wins);
+    save(SL_MAX_TIER, g_max_tier);
+    save(SL_STREAK, g_best_streak);
+}
+
+// ---- particles, rings & floating callouts ----
+fn spawn_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    pt_x[i] = x * FP;
+    pt_y[i] = y * FP;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
+
+fn burst_sparks(x: i64, y: i64, n: i64, col1: i64, col2: i64, spd: i64) {
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let vx: i64 = rnd(spd * 2 + 1) - spd;
+        let vy: i64 = rnd(spd * 2 + 1) - spd;
+        let life: i64 = 10 + rnd(12);
+        let col: i64 = (k % 2 == 0) ? col1 : col2;
+        spawn_part(x, y, vx, vy, life, col);
+    }
+}
+
+fn spawn_ring(x: i64, y: i64, max_r: i64, col: i64) {
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) {
+        if (rg_act[i] == 0) {
+            rg_act[i] = 1;
+            rg_x[i] = x;
+            rg_y[i] = y;
+            rg_r[i] = 2;
+            rg_mr[i] = max_r;
+            rg_col[i] = col;
+            return;
+        }
+    }
+    rg_act[0] = 1;
+    rg_x[0] = x;
+    rg_y[0] = y;
+    rg_r[0] = 2;
+    rg_mr[0] = max_r;
+    rg_col[0] = col;
+}
+
+fn spawn_pop(kind: i64, x: i64, y: i64, col: i64) {
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) {
+            pp_act[i] = 1;
+            pp_kind[i] = kind;
+            pp_x[i] = iclamp(x, 22, SCR_W - 22);
+            pp_y[i] = iclamp(y, COURT_TOP + 8, COURT_BOT - 12);
+            pp_col[i] = col;
+            pp_t[i] = 44;
+            return;
+        }
+    }
+    pp_act[0] = 1;
+    pp_kind[0] = kind;
+    pp_x[0] = iclamp(x, 22, SCR_W - 22);
+    pp_y[0] = iclamp(y, COURT_TOP + 8, COURT_BOT - 12);
+    pp_col[0] = col;
+    pp_t[0] = 44;
+}
+
+fn clear_fx() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { pt_life[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) { rg_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) { pp_act[i] = 0; }
+}
+
+fn update_fx() {
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_rail_top_t > 0) { g_rail_top_t -= 1; }
+    if (g_rail_bot_t > 0) { g_rail_bot_t -= 1; }
+
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (pt_life[i] > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vx[i] = (pt_vx[i] * 92) / 100;
+            pt_vy[i] = (pt_vy[i] * 92) / 100;
+            pt_life[i] -= 1;
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_RINGS; i += 1) {
+        if (rg_act[i] != 0) {
+            rg_r[i] += 2;
+            if (rg_r[i] >= rg_mr[i]) { rg_act[i] = 0; }
+        }
+    }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] != 0) {
+            pp_t[i] -= 1;
+            if (pp_t[i] % 3 == 0) { pp_y[i] -= 1; }
+            if (pp_t[i] <= 0) { pp_act[i] = 0; }
+        }
+    }
+}
+
+// ---- ball trail ring buffers ----
+fn clear_ball_trail(bi: i64) {
+    let base: i64 = bi * TRAIL_LEN;
+    for (let mut k: i64 = 0; k < TRAIL_LEN; k += 1) {
+        tr_x[base + k] = b_x[bi] / FP;
+        tr_y[base + k] = b_y[bi] / FP;
+        tr_c[base + k] = 0;
+    }
+    tr_head[bi] = 0;
+}
+
+fn ball_core_col(bi: i64) -> i64 {
+    if (b_over[bi] > 0) { return SPARK; }
+    if (b_phantom[bi] != 0) { return TIDE; }
+    if (g_heat >= 3) { return SPARK; }
+    if (g_heat == 2) { return GLOW; }
+    if (g_heat == 1) { return AMBER; }
+    return FROST;
+}
+
+fn ball_trail_col(bi: i64) -> i64 {
+    if (b_over[bi] > 0) { return AMBER; }
+    if (b_phantom[bi] != 0) { return TIDE; }
+    if (g_heat >= 3) { return TIDE; }
+    if (g_heat == 2) { return FLAME; }
+    if (g_heat == 1) { return BLAZE; }
+    return MIST;
+}
+
+fn push_ball_trail(bi: i64) {
+    let base: i64 = bi * TRAIL_LEN;
+    let h: i64 = tr_head[bi];
+    tr_x[base + h] = b_x[bi] / FP;
+    tr_y[base + h] = b_y[bi] / FP;
+    tr_c[base + h] = ball_trail_col(bi);
+    tr_head[bi] = (h + 1) % TRAIL_LEN;
+}
