@@ -18,7 +18,8 @@
 #                  (console/tests/docs_insert_fuzz_test.cjs), the one gate of
 #                  check_console_web.sh that the job above leaves out for its time.
 #   linux-console - native Linux Ember Pocket runtime (EMBER_BUILD_LINUX_CONSOLE=ON)
-#                  with SDL2 compilation check + headless bootloader/launch ctests.
+#                  with SDL2 dummy-driver smoke test, headless bootloader/launch ctests,
+#                  and PortMaster packaging verification.
 #   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
 #                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
 #                  verified on a runner; see the job comment.
@@ -581,16 +582,16 @@ jobs:
           ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
             ../corpus_compile 2>&1 | tail -20
 
-  # ---- Native Linux Ember Pocket console (SDL2 build + headless ctest) ----
+  # ---- Native Linux Ember Pocket console (SDL2 + headless ctest + PortMaster) ----
   linux-console:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Install build deps (GCC, Ninja, SDL2)
+      - name: Install build deps (GCC, Ninja, SDL2, zip)
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev
+          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip
       - name: Configure + build ember_pocket_native
         run: |
           cmake -G Ninja \
@@ -601,7 +602,16 @@ jobs:
             -B build_linux_console
           cmake --build build_linux_console -j "$(nproc)" \
             --target ember_pocket_native console_bootloader_test
-      - name: Run bootloader + Linux headless console tests
+      - name: Run bootloader + Linux headless/SDL2 console tests
         run: |
           cd build_linux_console
           ctest -R '^(console_bootloader|linux_console_headless)$' --output-on-failure
+      - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
+        run: |
+          bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native
+      - name: Verify PortMaster archive packaging
+        run: |
+          bash tools/package_portmaster.sh \
+            --bin build_linux_console/ember_pocket_native \
+            --out "$RUNNER_TEMP/ember-pocket-portmaster.zip"
+          unzip -t "$RUNNER_TEMP/ember-pocket-portmaster.zip" >/dev/null

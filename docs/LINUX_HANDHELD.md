@@ -58,19 +58,27 @@ cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build_aarch64 -j "$(nproc)" --target ember_pocket_native
 ```
 
-### Running Headless Tests
+### Running Headless and Live-Run Tests
 
 ```bash
 cd build_linux
 ctest -R '^(console_bootloader|linux_console_headless)$' --output-on-failure
+cd ..
+bash console/linux/test_live_run.sh ./build_linux/ember_pocket_native
 ```
 
-You can also invoke headless mode directly:
+`console/linux/test_live_run.sh` drives the real `launcher.ember` bootloader across all 7 shipped games via D-pad + A/Start, exercises the SDL2 handheld `Select+Start` return-to-bootloader and quit lifecycle (R36S `640x480` and ANS13 `720x720`), unpacks and runs a PortMaster zip, and validates the web runtime's `launcher` default cart and ABI exports. Pass `--artifacts-dir <dir>` to save captured 3x PPM frames for visual inspection.
+
+You can also invoke headless mode or run an automated SDL2 smoke test with dummy drivers:
 
 ```bash
 ./build_linux/ember_pocket_native --headless \
   --scripts-dir ./console/carts \
   --ticks 120 --seed 42
+
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build_linux/ember_pocket_native \
+  --scripts-dir ./console/carts \
+  --ticks 40 --seed 42 --dump-ppm /tmp/frame.ppm
 ```
 
 ## Display and Handheld Scaling
@@ -96,14 +104,14 @@ Pass `--fit` to stretch to the maximum aspect-preserving letterbox size instead 
 | **B** | East (`B`) | `X` or `K` |
 | **Start** | `Start` | `Enter` |
 | **Select** | `Select` / `Back` | `Left Shift` / `Right Shift` |
-| Return to Bootloader | Hold **Select + Start** (~0.4s) | `F1` |
-| Quit | Hold **Select + Start** in bootloader | `Esc` |
+| Return to Bootloader | Hold **Select + Start** or **Guide/FN** (~0.4s) | `F1` |
+| Quit | Hold **Select + Start** or **Guide/FN** in bootloader | `Esc` |
 | Toggle Fullscreen | -- | `F11` |
 | Mute Audio | -- | `M` |
 
 ## `scripts/` Folder Layout and BMP Icons
 
-On startup, `ember_pocket_native` checks `--scripts-dir` (or `./scripts` next to the binary) and registers it via `ec_set_scripts_dir()`. The Ember bootloader (`launcher`) dynamically enumerates all games in that folder with zero hardcoded game lists.
+On startup, `ember_pocket_native` checks `--scripts-dir` (or auto-detects `./scripts` next to the binary or in the current directory, falling back to the embedded catalog if an auto-detected folder contains no `.ember` carts) and registers it via `ec_set_scripts_dir()`. The Ember bootloader (`launcher`) dynamically enumerates all games in that folder with zero hardcoded game lists.
 
 Supported layouts inside `scripts/`:
 
@@ -131,7 +139,7 @@ Each cart has 64 signed 32-bit save slots (`save(slot, val)` / `load(slot)`). `e
 - `--saves-dir <dir>/<cart_id>.sav`, or by default
 - `$XDG_DATA_HOME/ember-pocket/saves/<cart_id>.sav` (`~/.local/share/ember-pocket/saves/<cart_id>.sav`).
 
-Files use the same `ember-pocket-saves` version 1 JSON format as `web/console/saves.js`, so saves can be copied directly between the Web PWA and a Linux handheld.
+Files use the same `ember-pocket-saves` version 1 JSON format as `web/console/saves.js` (including multi-cart exports copied directly from the Web PWA), so saves can be copied directly between the Web PWA and a Linux handheld. Dirty saves are flushed on launch handoff, bootloader return, normal exit, and `SIGINT`/`SIGTERM`.
 
 ## PortMaster Packaging (ArkOS / ROCKNIX)
 

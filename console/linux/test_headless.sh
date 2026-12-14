@@ -144,4 +144,128 @@ echo "$OUT4"
 echo "$OUT4" | grep -q "BOOT hello"
 echo "$OUT4" | grep -q "DONE cart=hello ticks=20"
 
+# 8. Verify multi-cart Web PWA ember-pocket-saves v1 JSON loads the matching cart id.
+SAVES_MULTI="$TMP_DIR/saves_multi"
+mkdir -p "$SAVES_MULTI"
+cat > "$SAVES_MULTI/demo_game.sav" << 'EOF'
+{
+  "format": "ember-pocket-saves",
+  "version": 1,
+  "saved": "2026-12-14T12:00:00Z",
+  "carts": [
+    { "id": "other_game", "title": "Other Game", "slots": [999, 888] },
+    { "id": "demo_game", "title": "Demo Game", "slots": [1337, 42] }
+  ]
+}
+EOF
+OUT5="$("$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_MULTI" \
+    --cart demo_game --seed 42 --ticks 10)"
+echo "$OUT5"
+echo "$OUT5" | grep -q "SAVE_LOADED"
+
+# 9. Verify CLI integer parsing rejects overflow, trailing garbage, whitespace, and negative ticks.
+for bad_ticks in "99999999999999999999" "10abc" " 10" "-1"; do
+    if "$BIN" --headless --saves-dir "$SAVES_DIR2" --cart hello --ticks "$bad_ticks" >/dev/null 2>&1; then
+        echo "error: expected --ticks '$bad_ticks' to fail" >&2
+        exit 1
+    fi
+done
+
+# 10. Verify symlink escaping scripts/ is rejected by cart resolution.
+OUTSIDE_DIR="$TMP_DIR/outside"
+mkdir -p "$OUTSIDE_DIR"
+cat > "$OUTSIDE_DIR/secret_cart.ember" << 'EOF'
+@on_tick
+fn tick() { cls(0); }
+EOF
+ln -s "$OUTSIDE_DIR/secret_cart.ember" "$SCRIPTS_DIR/secret_cart.ember"
+if "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR2" \
+    --cart secret_cart --ticks 5 >/dev/null 2>&1; then
+    echo "error: symlink escaping scripts/ was unexpectedly loaded" >&2
+    exit 1
+fi
+rm -f "$SCRIPTS_DIR/secret_cart.ember"
+
+# 11. Verify auto-detected empty ./scripts/ falls back to the embedded catalog (catalog > 0).
+EMPTY_CWD="$TMP_DIR/empty_cwd"
+mkdir -p "$EMPTY_CWD/scripts"
+BIN_ABS="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
+OUT6="$(cd "$EMPTY_CWD" && "$BIN_ABS" --headless --saves-dir "$SAVES_DIR2" --seed 42 --ticks 5)"
+echo "$OUT6"
+echo "$OUT6" | grep -q "BOOT launcher"
+echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9]"
+
+# 12. Verify repo console/carts/ resolves flat bundled carts over unbundled source directories.
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+if [ -f "$REPO_ROOT/console/carts/homefire.ember" ]; then
+    OUT7="$("$BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" --saves-dir "$SAVES_DIR2" \
+        --cart homefire --seed 42 --ticks 10)"
+    echo "$OUT7"
+    echo "$OUT7" | grep -q "BOOT homefire"
+    echo "$OUT7" | grep -q "DONE cart=homefire ticks=10"
+fi
+
+# 13. If built with SDL2, exercise the SDL2 runtime (video, audio synth, launch handoff, PPM, SIGTERM)
+#     using SDL's built-in dummy video/audio drivers so CI validates the SDL2 code path without a display.
+SAVES_SDL="$TMP_DIR/saves_sdl"
+mkdir -p "$SAVES_SDL"
+set +e
+SDL_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
+    --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" \
+    --seed 42 --ticks 40 --input "10:16,11:0" --dump-ppm "$TMP_DIR/sdl_frame.ppm" 2>&1)"
+SDL_RC=$?
+set -e
+if echo "$SDL_OUT" | grep -q "built without SDL2"; then
+    echo "SDL2 smoke test skipped (headless-only build)"
+else
+    if [ "$SDL_RC" -ne 0 ]; then
+        echo "$SDL_OUT" >&2
+        echo "error: SDL2 dummy smoke test failed (rc=$SDL_RC)" >&2
+        exit 1
+    fi
+    echo "$SDL_OUT"
+    echo "$SDL_OUT" | grep -q "BOOT launcher"
+    echo "$SDL_OUT" | grep -q "LAUNCH t=10 target=demo_game idx=0"
+    echo "$SDL_OUT" | grep -q "DONE cart=demo_game ticks=40 launches=1"
+    SDL_HASH="$(echo "$SDL_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
+    if [ "$SDL_HASH" != "$HASH1" ]; then
+        echo "error: SDL2 frame hash ($SDL_HASH) differed from headless ($HASH1)" >&2
+        exit 1
+    fi
+    test -s "$TMP_DIR/sdl_frame.ppm"
+    head -n 2 "$TMP_DIR/sdl_frame.ppm" | grep -q "^480 432$"
+
+    # Verify SIGTERM triggers clean shutdown + PPM flush in SDL2 mode.
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
+        --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" \
+        --seed 42 --dump-ppm "$TMP_DIR/sdl_sigterm.ppm" >/dev/null 2>&1 &
+    SDL_PID=$!
+    sleep 0.3
+    kill -TERM "$SDL_PID"
+    wait "$SDL_PID"
+    test -s "$TMP_DIR/sdl_sigterm.ppm"
+    head -n 2 "$TMP_DIR/sdl_sigterm.ppm" | grep -q "^480 432$"
+fi
+
+# 14. Verify PortMaster staging script produces a valid package layout.
+if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
+    PM_STAGE="$TMP_DIR/pm_stage"
+    bash "$REPO_ROOT/tools/package_portmaster.sh" --stage-only --bin "$BIN" --out "$PM_STAGE" >/dev/null
+    bash -n "$PM_STAGE/Ember Pocket.sh"
+    test -x "$PM_STAGE/emberpocket/ember_pocket_native"
+    test -f "$PM_STAGE/emberpocket/port.json"
+    test -f "$PM_STAGE/emberpocket/scripts/launcher.ember"
+    test -f "$PM_STAGE/emberpocket/scripts/homefire.ember"
+    test -f "$PM_STAGE/emberpocket/scripts/homefire.bmp"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -m json.tool "$PM_STAGE/emberpocket/port.json" >/dev/null
+    fi
+    OUT_PM="$("$PM_STAGE/emberpocket/ember_pocket_native" --headless \
+        --scripts-dir "$PM_STAGE/emberpocket/scripts" \
+        --saves-dir "$PM_STAGE/emberpocket/saves" \
+        --seed 42 --ticks 15)"
+    echo "$OUT_PM" | grep -q "BOOT launcher"
+    echo "$OUT_PM" | grep -q "catalog=7"
+fi
+
 echo "linux_console_headless: PASS (fb_fnv=$HASH1)"

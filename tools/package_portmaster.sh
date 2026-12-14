@@ -202,6 +202,7 @@ if ! command -v zip >/dev/null 2>&1; then
     exit 1
 fi
 
+mkdir -p "$(dirname "$OUT_PATH")"
 OUT_ABS="$(cd "$(dirname "$OUT_PATH")" && pwd)/$(basename "$OUT_PATH")"
 rm -f "$OUT_ABS"
 (cd "$STAGE_DIR" && zip -qr "$OUT_ABS" "Ember Pocket.sh" "emberpocket")
