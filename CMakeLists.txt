@@ -2341,8 +2341,10 @@ endif() # EMBER_WASM_INTERP (the WASM CLI)
 # native platforms build none of this, because the Windows MinGW CI job builds
 # every target and runs every ctest not on its exclude list. The WASM build
 # always has it; console_run is native-only.
+option(EMBER_BUILD_LINUX_CONSOLE "Build the native Linux/POSIX Ember Pocket console runtime (ember_pocket_native)" OFF)
+option(EMBER_LINUX_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
 enable_testing()
-if(EMBER_WASM_INTERP OR APPLE)
+if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
     add_library(ember_console_core STATIC
         console/core/console_catalog.cpp
         console/core/console_device.cpp
@@ -2390,6 +2392,32 @@ if(EMBER_WASM_INTERP OR APPLE)
         target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
         add_test(NAME console_bootloader COMMAND console_bootloader_test)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
+
+        if(EMBER_BUILD_LINUX_CONSOLE)
+            add_executable(ember_pocket_native
+                console/linux/main.cpp console/core/console_abi.cpp)
+            target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
+            find_package(Threads REQUIRED)
+            target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
+            if(NOT EMBER_LINUX_HEADLESS_ONLY)
+                find_package(SDL2 QUIET)
+                if(SDL2_FOUND)
+                    target_compile_definitions(ember_pocket_native PRIVATE EMBER_LINUX_SDL2)
+                    if(TARGET SDL2::SDL2)
+                        target_link_libraries(ember_pocket_native PRIVATE SDL2::SDL2)
+                    else()
+                        target_include_directories(ember_pocket_native PRIVATE ${SDL2_INCLUDE_DIRS})
+                        target_link_libraries(ember_pocket_native PRIVATE ${SDL2_LIBRARIES})
+                    endif()
+                endif()
+            endif()
+            add_test(NAME linux_console_headless
+                COMMAND /bin/bash
+                        ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_headless.sh
+                        $<TARGET_FILE:ember_pocket_native>)
+            set_tests_properties(linux_console_headless PROPERTIES TIMEOUT 120)
+        endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
         target_link_options(console_headless_test PRIVATE ${EMBER_WASM_EH_LINK}
