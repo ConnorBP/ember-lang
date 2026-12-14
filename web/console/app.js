@@ -292,8 +292,6 @@
     if (idx === ABORT || idx < 0) return false;
     const target = safe(function () { return M.UTF8ToString(M._ec_pending_launch_ptr(), M._ec_pending_launch_len()); });
     if (target === ABORT || !target || !cartById(target)) return false;
-    prefs.cart = target;
-    savePrefs();
     coldLoadCart(target);
     rebuildPicker();
     return true;
@@ -1746,6 +1744,9 @@
   // ---- main loop (spec 4.B.7, pinned) --------------------------------------------------------------------
   let acc = 0, last = performance.now();
   let tickMsSum = 0, tickN = 0, perfAt = 0;
+  let chordTicks = 0, waitChordRelease = false;
+  const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
+  const CHORD_HOLD_TICKS = 24;
   function canTick() { return M && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
   function onTrap() { showTrap(); }
   function frame(now) {
@@ -1755,7 +1756,27 @@
     let steps = 0;
     while (acc >= TICK_MS && steps < 4) {
       if (canTick()) {
-        const b = held() | latched;
+        const rawB = held() | latched;
+        const chordHeld = (rawB & MENU_CHORD) === MENU_CHORD;
+        if (waitChordRelease) {
+          if ((rawB & MENU_CHORD) === 0) waitChordRelease = false;
+          chordTicks = 0;
+        } else if (chordHeld && cartId !== 'launcher' && cartById('launcher')) {
+          chordTicks++;
+          if (chordTicks >= CHORD_HOLD_TICKS) {
+            chordTicks = 0;
+            waitChordRelease = true;
+            latched = 0;
+            if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+            coldLoadCart('launcher');
+            rebuildPicker();
+            acc = 0;
+            break;
+          }
+        } else {
+          chordTicks = 0;
+        }
+        const b = (waitChordRelease || chordHeld) ? (rawB & ~MENU_CHORD) : rawB;
         const tt = performance.now();
         const rc = safe(function () { return M._ec_tick(b); });
         latched = 0;
@@ -2910,9 +2931,15 @@
         const id = M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i));
         carts.push(shippedCart(id, M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i))));
       }
+      // Keep the bootloader first so it sits at the top of the cart picker and acts as the default embed cart.
+      const li = carts.findIndex(function (c) { return c.id === 'launcher'; });
+      if (li > 0) carts.unshift(carts.splice(li, 1)[0]);
     });
     if (rv === ABORT) return;
     if (myCarts) loadMyCarts();
+    // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
+    // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.
+    if (carts.some(function (c) { return c.id === 'launcher'; })) prefs.cart = 'launcher';
     let stuck = takeStuckDraft(cartById);
     let linkStuck = null;
     if (stuck && stuck.link) { linkStuck = stuck; stuck = null; }
