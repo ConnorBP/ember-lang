@@ -1,5 +1,5 @@
 // RIDGE RUN - sprites, parallax alpine backdrop, contoured terrain,
-// articulated buggy + physics bobble-head driver renderer, and HUD.
+// articulated buggy + physics bobble-head driver renderer with live cosmetics.
 
 fn load_sprites() {
     // S_FUEL: 9x10 red fuel canister with crisp white stripe and spout
@@ -148,7 +148,7 @@ fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
 }
 
 fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
-    let w: i64 = textw(s) + 4 * digits(v) + textw(suffix);
+    let w: i64 = textw(s) + 5 * digits(v) + textw(suffix);
     let x: i64 = (160 - w) / 2;
     color(col);
     cursor(x, y);
@@ -261,7 +261,7 @@ fn draw_terrain() {
         let msx: i64 = mx - cam_x_px;
         if (msx > -16 && msx < 172) {
             let msy: i64 = terrain_y(mx * FP) / FP - cam_y_px;
-            let bw: i64 = 4 * digits(m) + 7;
+            let bw: i64 = 5 * digits(m) + 8;
             let bx: i64 = msx - bw / 2;
             color(STEEL); rect(msx, msy - 12, 2, 12);
             color(VOID);  rect(bx, msy - 19, bw, 7);
@@ -294,7 +294,6 @@ fn draw_pickups() {
         } else if (k == PK_COIN) {
             spr(coin_spr, sx - 3, sy - 3, 0);
         } else {
-            // Subtle pulsing aura on special power-ups
             if ((g_t / 8) % 2 == 0) {
                 color((k == PK_TURBO) ? AMBER : TIDE);
                 circb(sx, sy, 6);
@@ -306,49 +305,37 @@ fn draw_pickups() {
     }
 }
 
-// ---- articulated 2-wheel buggy & physics bobble-head driver ----
-fn draw_buggy_wheel(wx_px: i64, wy_px: i64, spin: i64) {
-    color(VOID);  circ(wx_px, wy_px, 4);
-    color((g_lv_tire >= 3) ? AMBER : STEEL); circ(wx_px, wy_px, 2);
-    pset(wx_px, wy_px, (g_lv_tire >= 4) ? SPARK : FROST);
-
-    let sx1: i64 = (cos_fp(spin) * 3) / FP;
-    let sy1: i64 = (sin_fp(spin) * 3) / FP;
-    let lug: i64 = (g_lv_tire >= 3) ? FROST : MIST;
-    pset(wx_px + sx1, wy_px + sy1, lug);
-    pset(wx_px - sx1, wy_px - sy1, lug);
-    pset(wx_px - sy1, wy_px + sx1, FOG);
-    pset(wx_px + sy1, wy_px - sx1, FOG);
-}
-
-// Render the oversized expressive bobble-head driver on a flexing spring neck!
+// ---- oversized expressive bobble-head driver + equipped hat on spring neck ----
 fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool) {
+    let paint_id: i64 = active_paint();
+    let hat: i64 = active_hat();
+
     // Torso anchored in cockpit
     let tx: i64 = cx + (-1 * ca + 4 * sa) / FP;
     let ty: i64 = cy + (-1 * sa - 4 * ca) / FP;
     let col_x: i64 = cx + (-1 * ca + 6 * sa) / FP;
     let col_y: i64 = cy + (-1 * sa - 6 * ca) / FP;
 
-    // Bobble-head center from chassis-local spring offset (g_bob_x, g_bob_y)
+    // Bobble-head center from chassis-local 2nd-order spring offset
     let blx_px: i64 = (HEAD_LX + g_bob_x) / FP;
     let bly_px: i64 = (HEAD_LY + g_bob_y) / FP;
     let bx: i64 = cx + (blx_px * ca - bly_px * sa) / FP;
     let by: i64 = cy + (blx_px * sa + bly_px * ca) / FP;
 
-    // Fluttering alpine racing scarf trailing behind collar
+    // Fluttering alpine racing scarf colored to match equipped Paint livery
     let flut: i64 = (sin_fp((g_t * 36) % ANG_FULL) * 2) / FP;
     let sc1x: i64 = col_x + (-4 * ca - flut * sa) / FP;
     let sc1y: i64 = col_y + (-4 * sa + flut * ca) / FP;
     let sc2x: i64 = sc1x + (-3 * ca + (flut + 1) * sa) / FP;
     let sc2y: i64 = sc1y + (-3 * sa - (flut + 1) * ca) / FP;
-    color(FLAME); line(col_x, col_y, sc1x, sc1y);
-    color(AMBER); line(sc1x, sc1y, sc2x, sc2y);
+    color(PAINT_SCARF[paint_id]); line(col_x, col_y, sc1x, sc1y);
+    color(PAINT_TRIM[paint_id]);  line(sc1x, sc1y, sc2x, sc2y);
 
-    // Driver torso (TIDE racing jacket with AMBER shoulder accent)
-    color(TIDE);  circ(tx, ty, 2);
-    pset(tx, ty - 1, AMBER);
+    // Driver torso jacket
+    color(TIDE); circ(tx, ty, 2);
+    pset(tx, ty - 1, PAINT_TRIM[paint_id]);
 
-    // Coiled metallic spring neck connecting collar to bobble-head!
+    // Coiled metallic spring neck connecting collar to bobble-head
     let mx: i64 = (col_x + bx) / 2;
     let my: i64 = (col_y + by) / 2;
     let kink_x: i64 = mx + (ca / 512);
@@ -356,28 +343,24 @@ fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool
     color(STEEL); line(col_x, col_y, kink_x, kink_y);
     color(MIST);  line(kink_x, kink_y, bx, by);
 
-    // Oversized bobble-head (radius 4 = 9x9px silhouette, tilted slightly by sway!)
+    // Oversized bobble-head (tilts dynamically with spring sway!)
     let head_ai: i64 = ai + g_bob_x / 52;
     let hca: i64 = cos_fp(head_ai);
     let hsa: i64 = sin_fp(head_ai);
 
-    color(VOID);  circ(bx, by, 4);
-    color(FROST); circ(bx, by, 3);
+    color(VOID); circ(bx, by, 4);
+    color(hat_helmet_base_col(hat)); circ(bx, by, 3);
 
-    // Bold FLAME racing stripe over helmet crown
-    let st0x: i64 = bx + (-2 * hca + 3 * hsa) / FP;
-    let st0y: i64 = by + (-2 * hsa - 3 * hca) / FP;
-    let st1x: i64 = bx + (2 * hca + 2 * hsa) / FP;
-    let st1y: i64 = by + (2 * hsa - 2 * hca) / FP;
-    color(FLAME); line(st0x, st0y, st1x, st1y);
+    // Equipped/previewed Driver Hat riding & tilting on the bobble-head!
+    draw_driver_hat(bx, by, hca, hsa, paint_id);
 
     // Warm face chin + aviator goggles pointing forward
     let ch_x: i64 = bx + (2 * hca - 2 * hsa) / FP;
     let ch_y: i64 = by + (2 * hsa + 2 * hca) / FP;
     pset(ch_x, ch_y, BLAZE);
 
-    let gx: i64 = bx + (2 * hca + 0 * hsa) / FP;
-    let gy: i64 = by + (2 * hsa - 0 * hca) / FP;
+    let gx: i64 = bx + (2 * hca) / FP;
+    let gy: i64 = by + (2 * hsa) / FP;
     let gx2: i64 = bx + (3 * hca + 1 * hsa) / FP;
     let gy2: i64 = by + (3 * hsa - 1 * hca) / FP;
     let gog_c: i64 = (show_fx && g_boosting) ? SPARK : ((show_fx && g_fuel < cur_fuel_low() && (g_t / 8) % 2 == 0) ? FLAME : GLOW);
@@ -390,11 +373,11 @@ fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool
         pset(ch_x, ch_y, VOID);
     }
 
-    // Active Rollbar Shield glowing dome over the bobble-head
+    // Active Rollbar Shield glowing dome wrapping around head & hat
     if (show_fx && g_shield) {
         let sc: i64 = ((g_t / 6) % 2 == 0) ? TIDE : SPARK;
         color(sc);
-        circb(bx, by, 6);
+        circb(bx, by - 1, 7);
     }
 }
 
@@ -403,6 +386,7 @@ fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang
     let ai: i64 = ang / 16;
     let ca: i64 = cos_fp(ai);
     let sa: i64 = sin_fp(ai);
+    let paint_id: i64 = active_paint();
 
     // Active Coin Magnet aura ring
     if (show_fx && g_mag_t > 0 && (g_t / 4) % 2 == 0) {
@@ -410,67 +394,57 @@ fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang
         circb(cx, cy - 2, 16 + (g_t % 4));
     }
 
-    // 1. Suspension struts
+    // 1. Suspension struts (visibly upgrade with Suspension level!)
     let rm_x: i64 = cx + (-8 * ca - 1 * sa) / FP;
     let rm_y: i64 = cy + (-8 * sa + 1 * ca) / FP;
     let fm_x: i64 = cx + (8 * ca - 1 * sa) / FP;
     let fm_y: i64 = cy + (8 * sa + 1 * ca) / FP;
-    color((g_lv_tire >= 3) ? AMBER : MIST);
+    let strut_c: i64 = (g_lv_susp >= 6) ? TIDE : ((g_lv_susp >= 3) ? AMBER : MIST);
+    color(strut_c);
     line(rm_x, rm_y, rwx, rwy);
     line(fm_x, fm_y, fwx, fwy);
+    if (g_lv_susp >= 5) {
+        // Heavy coilover spring sheen
+        color(GLOW);
+        pset((rm_x + rwx) / 2, (rm_y + rwy) / 2, GLOW);
+        pset((fm_x + fwx) / 2, (fm_y + fwy) / 2, GLOW);
+    }
 
-    // 2. Roll cage behind driver
-    let rc_b_x: i64 = cx + (-7 * ca + 1 * sa) / FP;
-    let rc_b_y: i64 = cy + (-7 * sa - 1 * ca) / FP;
-    let rc_t_x: i64 = cx + (-5 * ca + 10 * sa) / FP;
-    let rc_t_y: i64 = cy + (-5 * sa - 10 * ca) / FP;
-    let rc_f_x: i64 = cx + (5 * ca + 7 * sa) / FP;
-    let rc_f_y: i64 = cy + (5 * sa - 7 * ca) / FP;
-    let rc_n_x: i64 = cx + (8 * ca + 1 * sa) / FP;
-    let rc_n_y: i64 = cy + (8 * sa - 1 * ca) / FP;
-    color(STEEL); line(rc_b_x, rc_b_y, rc_t_x, rc_t_y);
-    color(MIST);  line(rc_t_x, rc_t_y, rc_f_x, rc_f_y);
-    line(rc_f_x, rc_f_y, rc_n_x, rc_n_y);
+    // 2. Roll cage & rear Body Kit frame (Rally Wing / Heavy Cage / Aero Wedge)
+    draw_body_kit_back(cx, cy, ca, sa, paint_id);
 
-    // 3. Bobble-head driver on flexing spring neck
+    // 3. Bobble-head driver on flexing spring neck + equipped Hat
     draw_bobble_driver(cx, cy, ca, sa, ai, show_fx);
 
-    // 4. Layered chassis hull
+    // 4. Layered painted chassis hull
+    let hi_c: i64 = PAINT_HI[paint_id];
+    let mid_c: i64 = PAINT_MID[paint_id];
+    let low_c: i64 = PAINT_LOW[paint_id];
     for (let mut row: i64 = -3; row <= 2; row += 1) {
         let half_l: i64 = (row < -1) ? 8 : ((row == 2) ? 10 : 11);
         let x0: i64 = cx + (-half_l * ca - row * sa) / FP;
         let y0: i64 = cy + (-half_l * sa + row * ca) / FP;
         let x1: i64 = cx + (half_l * ca - row * sa) / FP;
         let y1: i64 = cy + (half_l * sa + row * ca) / FP;
-        if (row == 2) { color(CINDER); }
-        else if (row == -2 || row == -3) { color(BLAZE); }
-        else { color(FLAME); }
+        if (row == 2) { color(low_c); }
+        else if (row == -2 || row == -3) { color(hi_c); }
+        else { color(mid_c); }
         line(x0, y0, x1, y1);
         if (row >= -2 && row <= 1) {
             line(x0, y0 + 1, x1, y1 + 1);
         }
     }
 
-    // Engine Lv3+ chrome hood blower intake & Boost Lv2+ rear nitro nozzle
-    if (g_lv_eng >= 3) {
-        let scx: i64 = cx + (5 * ca + 4 * sa) / FP;
-        let scy: i64 = cy + (5 * sa - 4 * ca) / FP;
-        pset(scx, scy, MIST);
-        pset(scx + 1, scy, SPARK);
-    }
-    if (g_lv_boost >= 2) {
-        let nx: i64 = cx + (-12 * ca + 0 * sa) / FP;
-        let ny: i64 = cy + (-12 * sa - 0 * ca) / FP;
-        pset(nx, ny, TIDE);
-    }
+    // Front Body Kit aero/bumper + Engine/Nitro upgrade hardware + livery stripe
+    draw_body_kit_front(cx, cy, ca, sa, paint_id);
 
     // Headlight & tail light
     pset(cx + (11 * ca + 1 * sa) / FP, cy + (11 * sa - 1 * ca) / FP, SPARK);
     pset(cx + (-11 * ca + 1 * sa) / FP, cy + (-11 * sa - 1 * ca) / FP, EMBER);
 
-    // 5. Articulated wheels
-    draw_buggy_wheel(rwx, rwy, rspin);
-    draw_buggy_wheel(fwx, fwy, fspin);
+    // 5. Articulated styled wheels
+    draw_styled_wheel(rwx, rwy, rspin);
+    draw_styled_wheel(fwx, fwy, fspin);
 }
 
 fn draw_vehicle() {

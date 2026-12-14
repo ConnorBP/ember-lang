@@ -1,0 +1,440 @@
+// RIDGE RUN - cosmetics catalog, live try-on helpers, and pixel renderers
+// for Paint liveries, spring-mounted Driver Hats, Body Kits, Wheels & Trails.
+
+// ---- active cosmetic index (live-preview hovered item in Garage bay!) ----
+fn active_paint() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_PAINT) {
+        return clamp_i64(g_garage_sel, 0, NUM_PAINTS - 1);
+    }
+    return clamp_i64(g_paint_eq, 0, NUM_PAINTS - 1);
+}
+
+fn active_hat() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_HATS) {
+        return clamp_i64(g_garage_sel, 0, NUM_HATS - 1);
+    }
+    return clamp_i64(g_hat_eq, 0, NUM_HATS - 1);
+}
+
+fn active_kit() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STYLE && g_garage_sel < NUM_KITS) {
+        return clamp_i64(g_garage_sel, 0, NUM_KITS - 1);
+    }
+    return clamp_i64(g_kit_eq, 0, NUM_KITS - 1);
+}
+
+fn active_style() -> i64 {
+    if (g_mode == M_GARAGE && g_garage_tab == TAB_STYLE && g_garage_sel >= NUM_KITS) {
+        return clamp_i64(g_garage_sel - NUM_KITS, 0, NUM_STYLES - 1);
+    }
+    return clamp_i64(g_style_eq, 0, NUM_STYLES - 1);
+}
+
+// ---- bitmask ownership helpers ----
+fn has_bit(mask: i64, idx: i64) -> bool {
+    return (mask & (1 << idx)) != 0;
+}
+
+fn paint_owned(idx: i64) -> bool { return idx == 0 || has_bit(g_paint_own, idx); }
+fn hat_owned(idx: i64) -> bool   { return idx == 0 || has_bit(g_hat_own, idx); }
+fn kit_owned(idx: i64) -> bool   { return idx == 0 || has_bit(g_kit_own, idx); }
+fn style_owned(idx: i64) -> bool { return idx == 0 || has_bit(g_style_own, idx); }
+fn gear_armed(idx: i64) -> bool  { return has_bit(g_run_gear, idx); }
+
+// ---- shop item labels & descriptions ----
+fn draw_paint_name(idx: i64) {
+    if (idx == 0) { text("EMBER CLASSIC"); }
+    else if (idx == 1) { text("GLACIER BLUE"); }
+    else if (idx == 2) { text("CRIMSON FURY"); }
+    else if (idx == 3) { text("TIDE RUNNER"); }
+    else if (idx == 4) { text("OBSIDIAN"); }
+    else if (idx == 5) { text("FROST CHROME"); }
+    else if (idx == 6) { text("SUNBURST GOLD"); }
+    else { text("MAGMA ROYAL"); }
+}
+
+fn draw_paint_desc(idx: i64) {
+    if (idx == 0) { text("FACTORY ORANGE"); }
+    else if (idx == 1) { text("ALPINE ICE COAT"); }
+    else if (idx == 2) { text("DEEP SCARLET"); }
+    else if (idx == 3) { text("SURF & SUN TRIM"); }
+    else if (idx == 4) { text("STEALTH BLACK"); }
+    else if (idx == 5) { text("MIRROR SILVER"); }
+    else if (idx == 6) { text("CHAMPION GOLD"); }
+    else { text("VOLCANIC CROWN"); }
+}
+
+fn draw_hat_name(idx: i64) {
+    if (idx == 0) { text("RACE HELMET"); }
+    else if (idx == 1) { text("AVIATOR CAP"); }
+    else if (idx == 2) { text("COWBOY HAT"); }
+    else if (idx == 3) { text("VIKING HORNS"); }
+    else if (idx == 4) { text("TOP HAT"); }
+    else if (idx == 5) { text("FLAME MOHAWK"); }
+    else if (idx == 6) { text("ASTRO DOME"); }
+    else { text("GOLD CROWN"); }
+}
+
+fn draw_hat_desc(idx: i64) {
+    if (idx == 0) { text("STRIPED SHELL"); }
+    else if (idx == 1) { text("BOMBER GOGGLES"); }
+    else if (idx == 2) { text("RIDGE WRANGLER"); }
+    else if (idx == 3) { text("NORDIC STEEL"); }
+    else if (idx == 4) { text("CLASSY BOUNCE"); }
+    else if (idx == 5) { text("BLAZING SPIKES"); }
+    else if (idx == 6) { text("ORBITAL HELM"); }
+    else { text("KING OF PEAKS"); }
+}
+
+fn draw_kit_name(idx: i64) {
+    if (idx == 0) { text("STOCK BUGGY"); }
+    else if (idx == 1) { text("RALLY WING"); }
+    else if (idx == 2) { text("HEAVY CAGE"); }
+    else { text("AERO WEDGE"); }
+}
+
+fn draw_kit_desc(idx: i64) {
+    if (idx == 0) { text("CLASSIC FRAME"); }
+    else if (idx == 1) { text("REAR SPOILER"); }
+    else if (idx == 2) { text("ARMOR + LAMPS"); }
+    else { text("PRO RACE NOSE"); }
+}
+
+fn draw_style_name(idx: i64) {
+    if (idx == 0) { text("STOCK STEEL"); }
+    else if (idx == 1) { text("GOLD ALLOY"); }
+    else if (idx == 2) { text("SNOW SPIKE"); }
+    else if (idx == 3) { text("CYAN RIMS"); }
+    else if (idx == 4) { text("PLASMA JET"); }
+    else if (idx == 5) { text("STAR SPARK"); }
+    else if (idx == 6) { text("INFERNO FX"); }
+    else { text("FROST TRAIL"); }
+}
+
+fn draw_style_desc(idx: i64) {
+    if (idx == 0) { text("STD RIMS & PUFF"); }
+    else if (idx == 1) { text("GOLD RIM+TRAIL"); }
+    else if (idx == 2) { text("ICE LUGS+SNOW"); }
+    else if (idx == 3) { text("NEON CYAN GLOW"); }
+    else if (idx == 4) { text("ION JET STREAM"); }
+    else if (idx == 5) { text("STARLIGHT FX"); }
+    else if (idx == 6) { text("FIRE EXHAUST"); }
+    else { text("BLIZZARD COMET"); }
+}
+
+fn draw_gear_name(idx: i64) {
+    if (idx == 0) { text("START SHIELD"); }
+    else if (idx == 1) { text("START MAGNET"); }
+    else { text("RESERVE FUEL"); }
+}
+
+fn draw_gear_desc(idx: i64) {
+    if (idx == 0) { text("1 CRASH SAVE"); }
+    else if (idx == 1) { text("9S COIN PULL"); }
+    else { text("+25% OVERFILL"); }
+}
+
+// ---- local-to-head rotated pixel/line helpers (head tilts with bobble sway!) ----
+fn hx_pt(bx: i64, lx: i64, ly: i64, hca: i64, hsa: i64) -> i64 {
+    return bx + (lx * hca - ly * hsa) / FP;
+}
+
+fn hy_pt(by: i64, lx: i64, ly: i64, hca: i64, hsa: i64) -> i64 {
+    return by + (lx * hsa + ly * hca) / FP;
+}
+
+fn h_pset(bx: i64, by: i64, lx: i64, ly: i64, hca: i64, hsa: i64, c: i64) {
+    pset(hx_pt(bx, lx, ly, hca, hsa), hy_pt(by, lx, ly, hca, hsa), c);
+}
+
+fn h_line(bx: i64, by: i64, x0: i64, y0: i64, x1: i64, y1: i64, hca: i64, hsa: i64, c: i64) {
+    color(c);
+    line(
+        hx_pt(bx, x0, y0, hca, hsa), hy_pt(by, x0, y0, hca, hsa),
+        hx_pt(bx, x1, y1, hca, hsa), hy_pt(by, x1, y1, hca, hsa)
+    );
+}
+
+// Base helmet fill color tailored to each hat so every look is cohesive.
+fn hat_helmet_base_col(hat: i64) -> i64 {
+    if (hat == 1) { return CINDER; }
+    if (hat == 3) { return STEEL; }
+    if (hat == 4) { return MIST; }
+    if (hat == 5) { return DUSK; }
+    if (hat == 6) { return FROST; }
+    return FROST;
+}
+
+// Render the equipped/previewed Driver Hat riding on the spring-bobbling head!
+fn draw_driver_hat(bx: i64, by: i64, hca: i64, hsa: i64, paint_id: i64) {
+    let hat: i64 = active_hat();
+
+    if (hat == 0) {
+        // 0: Classic Race Helmet - painted racing stripe over crown
+        h_line(bx, by, -2, -3, 2, -2, hca, hsa, PAINT_SCARF[paint_id]);
+        h_pset(bx, by, -1, -2, hca, hsa, PAINT_TRIM[paint_id]);
+    } else if (hat == 1) {
+        // 1: Aviator Bomber Cap - warm leather crown, ear flap, amber goggle band
+        h_line(bx, by, -3, -2, 2, -2, hca, hsa, EMBER);
+        h_line(bx, by, -3, -1, 1, -1, hca, hsa, AMBER);
+        h_line(bx, by, -3, 0, -2, 3, hca, hsa, CINDER);
+        h_pset(bx, by, -2, 2, hca, hsa, EMBER);
+        h_pset(bx, by, 0, -3, hca, hsa, BLAZE);
+    } else if (hat == 2) {
+        // 2: Cowboy Hat - wide upturned brim + pinched ridge crown + gold band
+        h_line(bx, by, -6, -3, 6, -3, hca, hsa, EMBER);
+        h_pset(bx, by, -6, -4, hca, hsa, BLAZE);
+        h_pset(bx, by, 6, -4, hca, hsa, BLAZE);
+        h_line(bx, by, -3, -4, 3, -4, hca, hsa, AMBER);
+        h_line(bx, by, -3, -5, 3, -5, hca, hsa, BLAZE);
+        h_line(bx, by, -2, -6, 2, -6, hca, hsa, CINDER);
+        h_pset(bx, by, 0, -5, hca, hsa, CINDER);
+    } else if (hat == 3) {
+        // 3: Viking Horns - iron brow band + twin curved ivory horns
+        h_line(bx, by, -3, -2, 3, -2, hca, hsa, AMBER);
+        h_line(bx, by, -2, -3, 2, -3, hca, hsa, MIST);
+        // Rear horn curving back & up
+        h_line(bx, by, -3, -3, -5, -5, hca, hsa, FROST);
+        h_pset(bx, by, -5, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -4, -6, hca, hsa, SPARK);
+        // Front horn curving forward & up
+        h_line(bx, by, 3, -3, 5, -5, hca, hsa, FROST);
+        h_pset(bx, by, 5, -6, hca, hsa, SPARK);
+        h_pset(bx, by, 4, -6, hca, hsa, SPARK);
+    } else if (hat == 4) {
+        // 4: Dapper Top Hat - tall black stovepipe + crimson silk ribbon + brim
+        h_line(bx, by, -5, -3, 5, -3, hca, hsa, STEEL);
+        h_line(bx, by, -3, -4, 3, -4, hca, hsa, FLAME);
+        h_line(bx, by, -3, -5, 3, -5, hca, hsa, VOID);
+        h_line(bx, by, -3, -6, 3, -6, hca, hsa, NIGHT);
+        h_line(bx, by, -3, -7, 3, -7, hca, hsa, VOID);
+        h_line(bx, by, -2, -8, 2, -8, hca, hsa, NIGHT);
+        h_pset(bx, by, 2, -6, hca, hsa, STEEL);
+        h_pset(bx, by, 2, -7, hca, hsa, MIST);
+    } else if (hat == 5) {
+        // 5: Flame Mohawk - animated punk fire spikes!
+        let fl: i64 = (g_t / 4) % 2;
+        h_line(bx, by, -4, -3, 3, -3, hca, hsa, EMBER);
+        h_line(bx, by, -4, -4, 2, -4, hca, hsa, FLAME);
+        h_pset(bx, by, -4, -5 - fl, hca, hsa, BLAZE);
+        h_pset(bx, by, -2, -6 + fl, hca, hsa, AMBER);
+        h_pset(bx, by, -1, -7 + fl, hca, hsa, GLOW);
+        h_pset(bx, by, 0, -6 - fl, hca, hsa, BLAZE);
+        h_pset(bx, by, 1, -7 - fl, hca, hsa, SPARK);
+        h_pset(bx, by, 2, -5 + fl, hca, hsa, AMBER);
+    } else if (hat == 6) {
+        // 6: Astro Space Dome - glass bubble visor + blinking comms antenna
+        color(TIDE); circb(bx, by, 5);
+        h_pset(bx, by, -2, -3, hca, hsa, SPARK);
+        h_pset(bx, by, -1, -4, hca, hsa, SPARK);
+        h_line(bx, by, -2, -5, -3, -8, hca, hsa, MIST);
+        let blink: i64 = ((g_t / 10) % 2 == 0) ? GLOW : FLAME;
+        h_pset(bx, by, -3, -8, hca, hsa, blink);
+    } else {
+        // 7: Royal Gold Crown - gleaming 3-peak crown with jewel accents
+        h_line(bx, by, -4, -3, 4, -3, hca, hsa, AMBER);
+        h_line(bx, by, -4, -4, 4, -4, hca, hsa, GLOW);
+        h_pset(bx, by, -4, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -3, -5, hca, hsa, AMBER);
+        h_pset(bx, by, 0, -6, hca, hsa, GLOW);
+        h_pset(bx, by, 0, -7, hca, hsa, SPARK);
+        h_pset(bx, by, 3, -5, hca, hsa, AMBER);
+        h_pset(bx, by, 4, -6, hca, hsa, SPARK);
+        h_pset(bx, by, -2, -4, hca, hsa, FLAME);
+        h_pset(bx, by, 0, -4, hca, hsa, TIDE);
+        h_pset(bx, by, 2, -4, hca, hsa, FLAME);
+    }
+}
+
+// ---- chassis local-to-screen helpers ----
+fn bx_pt(cx: i64, lx: i64, ly: i64, ca: i64, sa: i64) -> i64 {
+    return cx + (lx * ca - ly * sa) / FP;
+}
+
+fn by_pt(cy: i64, lx: i64, ly: i64, ca: i64, sa: i64) -> i64 {
+    return cy + (lx * sa + ly * ca) / FP;
+}
+
+fn b_line(cx: i64, cy: i64, x0: i64, y0: i64, x1: i64, y1: i64, ca: i64, sa: i64, c: i64) {
+    color(c);
+    line(
+        bx_pt(cx, x0, y0, ca, sa), by_pt(cy, x0, y0, ca, sa),
+        bx_pt(cx, x1, y1, ca, sa), by_pt(cy, x1, y1, ca, sa)
+    );
+}
+
+fn b_pset(cx: i64, cy: i64, lx: i64, ly: i64, ca: i64, sa: i64, c: i64) {
+    pset(bx_pt(cx, lx, ly, ca, sa), by_pt(cy, lx, ly, ca, sa), c);
+}
+
+// Render Chassis Body Kit frame elements & mechanical upgrade hardware!
+fn draw_body_kit_back(cx: i64, cy: i64, ca: i64, sa: i64, paint_id: i64) {
+    let kit: i64 = active_kit();
+    let trim: i64 = PAINT_TRIM[paint_id];
+    let hi: i64 = PAINT_HI[paint_id];
+
+    if (kit == 2) {
+        // 2: Heavy Roll-Bar Cage - reinforced double frame & roof lamp bar
+        b_line(cx, cy, -9, -1, -7, -11, ca, sa, MIST);
+        b_line(cx, cy, -8, -1, -6, -11, ca, sa, STEEL);
+        b_line(cx, cy, -7, -11, 6, -9, ca, sa, FROST);
+        b_line(cx, cy, 6, -9, 10, -1, ca, sa, MIST);
+        b_line(cx, cy, -1, -10, -1, -3, ca, sa, STEEL);
+        // Twin roof rally lamps
+        b_pset(cx, cy, 4, -10, ca, sa, AMBER);
+        b_pset(cx, cy, 5, -10, ca, sa, SPARK);
+        b_pset(cx, cy, 6, -10, ca, sa, SPARK);
+    } else {
+        // Standard roll cage behind driver
+        b_line(cx, cy, -7, -1, -5, -10, ca, sa, STEEL);
+        b_line(cx, cy, -5, -10, 5, -7, ca, sa, MIST);
+        b_line(cx, cy, 5, -7, 8, -1, ca, sa, MIST);
+    }
+
+    if (kit == 1) {
+        // 1: Rally Rear Wing - tall angled rear spoiler struts & foil blade
+        b_line(cx, cy, -10, -2, -13, -8, ca, sa, STEEL);
+        b_line(cx, cy, -9, -2, -11, -8, ca, sa, MIST);
+        b_line(cx, cy, -15, -8, -9, -7, ca, sa, hi);
+        b_line(cx, cy, -15, -9, -10, -8, ca, sa, trim);
+    } else if (kit == 3) {
+        // 3: Aero Wedge - low swept rear shark fin & fastback deck
+        b_line(cx, cy, -11, -2, -14, -7, ca, sa, hi);
+        b_line(cx, cy, -14, -7, -9, -5, ca, sa, trim);
+        b_line(cx, cy, -10, -3, -6, -7, ca, sa, MIST);
+    }
+}
+
+fn draw_body_kit_front(cx: i64, cy: i64, ca: i64, sa: i64, paint_id: i64) {
+    let kit: i64 = active_kit();
+    let mid: i64 = PAINT_MID[paint_id];
+    let hi: i64 = PAINT_HI[paint_id];
+    let trim: i64 = PAINT_TRIM[paint_id];
+
+    // Pin-stripe side accent so dark skins (Obsidian/Magma) pop crisply
+    b_line(cx, cy, -9, 0, 9, 0, ca, sa, trim);
+
+    if (kit == 1) {
+        // Rally front skid plate & mudflap accent
+        b_line(cx, cy, 10, 1, 13, 2, ca, sa, MIST);
+        b_line(cx, cy, 11, 0, 13, 1, ca, sa, FROST);
+    } else if (kit == 2) {
+        // Heavy Cage front bull-bar bumper + armored side rail
+        b_line(cx, cy, 11, -3, 13, 2, ca, sa, MIST);
+        b_line(cx, cy, 12, -2, 13, -1, ca, sa, FROST);
+        b_line(cx, cy, -9, 2, 10, 2, ca, sa, STEEL);
+    } else if (kit == 3) {
+        // Aero Wedge elongated race nose cone + rear diffuser
+        b_line(cx, cy, 10, -1, 15, 1, ca, sa, hi);
+        b_line(cx, cy, 10, 0, 15, 1, ca, sa, mid);
+        b_line(cx, cy, 10, 1, 14, 2, ca, sa, trim);
+        b_line(cx, cy, -12, 1, -10, 2, ca, sa, STEEL);
+    }
+
+    // Mechanical Engine upgrades: Lv3 scoop -> Lv5 blower -> Lv7 dual exhaust stacks
+    if (g_lv_eng >= 3) {
+        b_pset(cx, cy, 5, -4, ca, sa, MIST);
+        b_pset(cx, cy, 6, -4, ca, sa, SPARK);
+    }
+    if (g_lv_eng >= 5) {
+        b_line(cx, cy, 4, -5, 7, -5, ca, sa, FROST);
+        b_pset(cx, cy, 7, -4, ca, sa, AMBER);
+    }
+    if (g_lv_eng >= 7) {
+        b_line(cx, cy, -10, -4, -12, -6, ca, sa, MIST);
+        b_pset(cx, cy, -12, -6, ca, sa, BLAZE);
+    }
+
+    // Mechanical Nitro nozzle: Lv2+ single jet, Lv5+ twin flared thruster
+    if (g_lv_boost >= 2) {
+        b_pset(cx, cy, -12, 0, ca, sa, TIDE);
+    }
+    if (g_lv_boost >= 5) {
+        b_pset(cx, cy, -12, -1, ca, sa, SPARK);
+        b_pset(cx, cy, -13, 0, ca, sa, TIDE);
+    }
+}
+
+// Render Wheels styled by equipped STYLE + mechanical Tire tread cues!
+fn draw_styled_wheel(wx_px: i64, wy_px: i64, spin: i64) {
+    let st: i64 = active_style();
+
+    // Outer tire casing
+    color(VOID); circ(wx_px, wy_px, 4);
+
+    // Rim & hub colors by equipped wheel style
+    let mut rim_c: i64 = (g_lv_tire >= 4) ? MIST : STEEL;
+    let mut hub_c: i64 = (g_lv_tire >= 5) ? SPARK : FROST;
+    let mut lug_c: i64 = (g_lv_tire >= 3) ? FROST : MIST;
+    let mut lug2_c: i64 = FOG;
+
+    if (st == 1) { rim_c = AMBER; hub_c = SPARK; lug_c = GLOW; lug2_c = AMBER; }
+    else if (st == 2) { rim_c = FROST; hub_c = TIDE; lug_c = SPARK; lug2_c = FROST; }
+    else if (st == 3) { rim_c = TIDE; hub_c = SPARK; lug_c = FROST; lug2_c = TIDE; }
+    else if (st == 4) { rim_c = DUSK; hub_c = ((g_t / 6) % 2 == 0) ? SPARK : TIDE; lug_c = TIDE; lug2_c = STEEL; }
+    else if (st == 5) { rim_c = AMBER; hub_c = ((g_t / 5) % 2 == 0) ? SPARK : GLOW; lug_c = SPARK; lug2_c = TIDE; }
+    else if (st == 6) { rim_c = EMBER; hub_c = GLOW; lug_c = BLAZE; lug2_c = FLAME; }
+    else if (st == 7) { rim_c = MIST; hub_c = TIDE; lug_c = SPARK; lug2_c = TIDE; }
+
+    color(rim_c); circ(wx_px, wy_px, 2);
+    pset(wx_px, wy_px, hub_c);
+
+    let sx1: i64 = (cos_fp(spin) * 3) / FP;
+    let sy1: i64 = (sin_fp(spin) * 3) / FP;
+    pset(wx_px + sx1, wy_px + sy1, lug_c);
+    pset(wx_px - sx1, wy_px - sy1, lug_c);
+    pset(wx_px - sy1, wy_px + sx1, lug2_c);
+    pset(wx_px + sy1, wy_px - sx1, lug2_c);
+
+    // Snow Spikes (style 2) or Lv6+ heavy off-road cleats protrude at outer edge
+    if (st == 2 || g_lv_tire >= 6) {
+        let sx2: i64 = (cos_fp(spin) * 4) / FP;
+        let sy2: i64 = (sin_fp(spin) * 4) / FP;
+        let sp_c: i64 = (st == 2) ? SPARK : STEEL;
+        pset(wx_px + sx2, wy_px + sy2, sp_c);
+        pset(wx_px - sx2, wy_px - sy2, sp_c);
+    }
+}
+
+// Pick exhaust & nitro particle colors based on equipped STYLE.
+fn style_exhaust_col(boosting: bool, overdrive: bool) -> i64 {
+    let st: i64 = active_style();
+    let alt: bool = (g_t % 4 == 0);
+    let alt6: bool = (g_t % 6 == 0);
+
+    if (st == 1) { return boosting ? (alt ? SPARK : AMBER) : (alt6 ? GLOW : AMBER); }
+    if (st == 2) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? SPARK : FROST); }
+    if (st == 3) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? TIDE : FROST); }
+    if (st == 4) { return boosting ? (alt ? SPARK : TIDE) : (alt6 ? SPARK : TIDE); }
+    if (st == 5) { return ((g_t / 2) % 3 == 0) ? SPARK : (((g_t / 2) % 3 == 1) ? GLOW : TIDE); }
+    if (st == 6) { return boosting ? (alt ? GLOW : FLAME) : (alt6 ? BLAZE : EMBER); }
+    if (st == 7) { return boosting ? (alt ? SPARK : FROST) : (alt6 ? TIDE : FROST); }
+
+    if (boosting) { return alt ? SPARK : (overdrive ? AMBER : TIDE); }
+    return alt6 ? BLAZE : FOG;
+}
+
+// Emit live exhaust / nitro particles using equipped STYLE (called from physics.ember).
+fn emit_styled_exhaust(ca_end: i64, sa_end: i64, gas: bool, overdrive: bool) {
+    let st: i64 = active_style();
+    if (g_boosting && g_t % 2 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let bcol: i64 = style_exhaust_col(true, overdrive);
+        emit_part(ex, ey, g_vx - (ca_end * 7) / 10 - rnd(160), g_vy - (sa_end * 7) / 10 - rnd(140), 10 + rnd(8), bcol);
+        if (st >= 4) {
+            // High-tier exhaust trails emit an extra dramatic secondary spark!
+            let bcol2: i64 = (st == 6) ? GLOW : SPARK;
+            emit_part(ex, ey - FP, g_vx - (ca_end * 5) / 10 - rnd(180), g_vy - (sa_end * 5) / 10 - 80 - rnd(140), 8 + rnd(7), bcol2);
+        }
+        if (g_boost_cd == 0) {
+            sfx_boost();
+            g_boost_cd = 6;
+        }
+    } else if (gas && g_fuel > 0 && g_t % 3 == 0) {
+        let ex: i64 = g_cx + (-12 * ca_end);
+        let ey: i64 = g_cy + (-12 * sa_end);
+        let ecol: i64 = style_exhaust_col(false, false);
+        emit_part(ex, ey, g_vx - ca_end / 3 - rnd(120), g_vy - sa_end / 3 - 140 - rnd(100), 10 + rnd(8), ecol);
+    }
+}
