@@ -85,7 +85,8 @@ if [ ! -d "$SYSROOT" ]; then
 fi
 
 QEMU_CPU="cortex-a35"
-if ! "$QEMU_BIN" -cpu help 2>/dev/null | grep -qw "cortex-a35"; then
+CPU_LIST="$("$QEMU_BIN" -cpu help 2>/dev/null || true)"
+if ! printf '%s\n' "$CPU_LIST" | grep -qw "cortex-a35"; then
     echo "warning: $QEMU_BIN does not list cortex-a35; falling back to -cpu max" >&2
     QEMU_CPU="max"
 fi
@@ -145,9 +146,13 @@ for bin in "$NATIVE_BIN" "$BOOT_TEST_BIN"; do
     fi
 done
 
-QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU -L $SYSROOT"
-if [ -d "/usr/lib/aarch64-linux-gnu" ]; then
-    QEMU_CMD="$QEMU_CMD -E LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/aarch64-linux-gnu/lib"
+if [ -e "/lib/ld-linux-aarch64.so.1" ] && [ -d "/usr/lib/aarch64-linux-gnu" ]; then
+    # Host has multiarch arm64 runtime (/lib/ld-linux-aarch64.so.1 matches
+    # /usr/lib/aarch64-linux-gnu/libc.so.6 and libSDL2-2.0.so.0); avoid mixing
+    # libc6-arm64-cross ld.so with multiarch libc.so.6.
+    QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU"
+else
+    QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU -L $SYSROOT"
 fi
 export EMBER_RUNNER="$QEMU_CMD"
 
