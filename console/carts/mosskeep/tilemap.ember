@@ -1,0 +1,442 @@
+// ============================================================================
+// tilemap.ember - Reusable Tilemap Engine for Ember Pocket (160x144)
+// ============================================================================
+// Standalone, zero-dependency tilemap module with axis-separated AABB slide
+// collision (including one-way platforms), smooth clamped camera, culled
+// visible-tile rendering, and compact row/array map loaders.
+//
+// Drop into any Ember Pocket game (top-down RPG, dungeon crawler, or
+// side-view platformer) in 4 steps:
+//   1. Import this file from main.ember:
+//        import "tilemap.ember";
+//   2. Configure dimensions, tile flags, and sprites in boot():
+//        tm_init(24, 18, 12);
+//        tm_set_flags(WALL_TILE, TM_SOLID);
+//        tm_set_flags(PLAT_TILE, TM_ONEWAY);
+//        tm_set_sprite(WALL_TILE, SPR_WALL);
+//      Define a tile-draw hook anywhere in your cart (1 line for static art):
+//        fn tm_draw_tile(tile: i64, tx: i64, ty: i64, wx: i64, wy: i64) {
+//            tm_draw_default(tile, wx, wy);
+//        }
+//   3. Load a map from compact integer/byte arrays or readable hex rows:
+//        tm_load_ints(MY_MAP[..], 24, 18);   // or tm_load_row(y, "22200...", 24);
+//   4. Each tick, move actors, follow with the camera, and draw culled tiles:
+//        let mv: TmMove = tm_move_and_slide(px, py, pw, ph, dx, dy);
+//        px = mv.x; py = mv.y;
+//        tm_cam_follow(px + pw / 2, py + ph / 2, 160, 144, 2);
+//        tm_cam_apply(0, 0);
+//        tm_draw_visible(160, 144);
+// ============================================================================
+
+// ---- capacity & default dimensions ----
+const TM_MAX_W: i64 = 48;
+const TM_MAX_H: i64 = 32;
+const TM_MAX_CELLS: i64 = 576;   // supports any W * H <= 576 (e.g. 24x18, 32x18, 36x16, 24x24)
+const TM_MAX_TILES: i64 = 32;
+const TM_CAM_FP: i64 = 256;
+
+// ---- tile flag bitmasks ----
+const TM_NONE: i64 = 0;
+const TM_SOLID: i64 = 1;         // blocks AABB movement on all 4 sides
+const TM_HAZARD: i64 = 2;        // damaging tile (lava, spikes, etc.)
+const TM_TRIGGER: i64 = 4;       // step-on trigger (switch, exit, goal)
+const TM_ONEWAY: i64 = 8;        // platformer one-way floor (solid from above only)
+const TM_INTERACT: i64 = 16;     // interactable object (door, chest, altar)
+
+// ---- collision hit bitmasks (returned in TmMove.hit) ----
+const TM_HIT_NONE: i64 = 0;
+const TM_HIT_LEFT: i64 = 1;
+const TM_HIT_RIGHT: i64 = 2;
+const TM_HIT_TOP: i64 = 4;
+const TM_HIT_BOTTOM: i64 = 8;
+const TM_HIT_ONEWAY: i64 = 16;
+
+// ---- return structs ----
+struct TmMove { x: i64; y: i64; hit: i64; }
+struct TmRange { x0: i64; y0: i64; x1: i64; y1: i64; }
+
+// ---- active map state ----
+global TM_W: i64 = 24;
+global TM_H: i64 = 18;
+global TM_TILE: i64 = 12;
+
+global tm_cam_x_fp: i64 = 0;
+global tm_cam_y_fp: i64 = 0;
+global tm_cam_x: i64 = 0;
+global tm_cam_y: i64 = 0;
+global tm_view_y_off: i64 = 0;
+
+global tm_flag_lut: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+
+global tm_spr_lut: i64[32] = [
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+];
+
+global tm_col_lut: i64[32] = [
+    1, 2, 4, 5, 10, 6, 3, 2, 12, 15, 7, 11, 13, 14, 4, 3,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0
+];
+
+global tm_cells: u8[576] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+// ---- internal math helpers ----
+fn tm_clamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn tm_floor_div(a: i64, b: i64) -> i64 {
+    if (a >= 0) { return a / b; }
+    return -((-a + b - 1) / b);
+}
+
+fn tm_hex_tile(ch: i64) -> i64 {
+    if (ch >= 48 && ch <= 57) { return ch - 48; }          // '0'..'9' -> 0..9
+    if (ch >= 97 && ch <= 118) { return 10 + (ch - 97); }  // 'a'..'v' -> 10..31
+    if (ch >= 65 && ch <= 86) { return 10 + (ch - 65); }   // 'A'..'V' -> 10..31
+    return 0;
+}
+
+// ---- setup and tile metadata ----
+fn tm_init(w: i64, h: i64, tile_px: i64) {
+    let mut cw: i64 = tm_clamp(w, 1, TM_MAX_W);
+    let mut ch: i64 = tm_clamp(h, 1, TM_MAX_H);
+    while (cw * ch > TM_MAX_CELLS && ch > 1) { ch -= 1; }
+    while (cw * ch > TM_MAX_CELLS && cw > 1) { cw -= 1; }
+    TM_W = cw;
+    TM_H = ch;
+    TM_TILE = tm_clamp(tile_px, 4, 32);
+    tm_clear(0);
+    tm_cam_x_fp = 0;
+    tm_cam_y_fp = 0;
+    tm_cam_x = 0;
+    tm_cam_y = 0;
+}
+
+fn tm_clear(fill_tile: i64) {
+    let t: u8 = tm_clamp(fill_tile, 0, TM_MAX_TILES - 1) as u8;
+    let n: i64 = TM_W * TM_H;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        tm_cells[i] = t;
+    }
+}
+
+fn tm_set_flags(tile: i64, flags: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) { tm_flag_lut[tile] = flags; }
+}
+
+fn tm_flags(tile: i64) -> i64 {
+    if (tile < 0 || tile >= TM_MAX_TILES) { return TM_SOLID; }
+    return tm_flag_lut[tile];
+}
+
+fn tm_set_sprite(tile: i64, spr_id: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) { tm_spr_lut[tile] = spr_id; }
+}
+
+fn tm_set_fallback_color(tile: i64, col: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) { tm_col_lut[tile] = tm_clamp(col, 0, 15); }
+}
+
+fn tm_set_view_y_off(hud_px: i64) {
+    tm_view_y_off = hud_px;
+}
+
+// ---- cell access ----
+fn tm_in_bounds(tx: i64, ty: i64) -> bool {
+    return tx >= 0 && tx < TM_W && ty >= 0 && ty < TM_H;
+}
+
+fn tm_set(tx: i64, ty: i64, tile: i64) {
+    if (!tm_in_bounds(tx, ty)) { return; }
+    tm_cells[ty * TM_W + tx] = tm_clamp(tile, 0, TM_MAX_TILES - 1) as u8;
+}
+
+fn tm_get(tx: i64, ty: i64) -> i64 {
+    if (!tm_in_bounds(tx, ty)) { return -1; }
+    return tm_cells[ty * TM_W + tx] as i64;
+}
+
+fn tm_flags_at(tx: i64, ty: i64) -> i64 {
+    if (!tm_in_bounds(tx, ty)) { return TM_SOLID; }
+    return tm_flags(tm_cells[ty * TM_W + tx] as i64);
+}
+
+fn tm_has_flag(tx: i64, ty: i64, mask: i64) -> bool {
+    return (tm_flags_at(tx, ty) & mask) != 0;
+}
+
+// ---- map loaders ----
+fn tm_load_ints(data: i64[], w: i64, h: i64) {
+    tm_init(w, h, TM_TILE);
+    let n: i64 = TM_W * TM_H;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        tm_cells[i] = tm_clamp(data[i], 0, TM_MAX_TILES - 1) as u8;
+    }
+}
+
+fn tm_load_bytes(data: u8[], w: i64, h: i64) {
+    tm_init(w, h, TM_TILE);
+    let n: i64 = TM_W * TM_H;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        tm_cells[i] = tm_clamp(data[i] as i64, 0, TM_MAX_TILES - 1) as u8;
+    }
+}
+
+fn tm_load_row(ty: i64, row: u8[], len: i64) {
+    if (ty < 0 || ty >= TM_H) { return; }
+    let n: i64 = len < TM_W ? len : TM_W;
+    let base: i64 = ty * TM_W;
+    for (let mut tx: i64 = 0; tx < n; tx += 1) {
+        tm_cells[base + tx] = tm_hex_tile(row[tx] as i64) as u8;
+    }
+}
+
+// ---- coordinate conversion & pixel/box queries ----
+fn tm_map_w_px() -> i64 { return TM_W * TM_TILE; }
+fn tm_map_h_px() -> i64 { return TM_H * TM_TILE; }
+fn tm_px_to_tx(px: i64) -> i64 { return tm_floor_div(px, TM_TILE); }
+fn tm_px_to_ty(py: i64) -> i64 { return tm_floor_div(py, TM_TILE); }
+
+fn tm_is_solid_px(px: i64, py: i64) -> bool {
+    return tm_has_flag(tm_px_to_tx(px), tm_px_to_ty(py), TM_SOLID);
+}
+
+fn tm_box_has_flag(x: i64, y: i64, w: i64, h: i64, mask: i64) -> bool {
+    if (w <= 0 || h <= 0) { return false; }
+    let tx0: i64 = tm_px_to_tx(x);
+    let tx1: i64 = tm_px_to_tx(x + w - 1);
+    let ty0: i64 = tm_px_to_ty(y);
+    let ty1: i64 = tm_px_to_ty(y + h - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            if (tm_has_flag(tx, ty, mask)) { return true; }
+        }
+    }
+    return false;
+}
+
+fn tm_box_solid(x: i64, y: i64, w: i64, h: i64) -> bool {
+    return tm_box_has_flag(x, y, w, h, TM_SOLID);
+}
+
+// ---- axis-separated AABB collision with sweep (no wall tunneling) ----
+fn tm_move_and_slide(x: i64, y: i64, w: i64, h: i64, dx: i64, dy: i64) -> TmMove {
+    let mut nx: i64 = x;
+    let mut ny: i64 = y;
+    let mut hit: i64 = TM_HIT_NONE;
+    let max_x: i64 = tm_map_w_px() - w;
+    let max_y: i64 = tm_map_h_px() - h;
+
+    // 1. Horizontal axis
+    if (dx != 0) {
+        nx = x + dx;
+        if (nx < 0) { nx = 0; hit |= TM_HIT_LEFT; }
+        else if (nx > max_x) { nx = max_x; hit |= TM_HIT_RIGHT; }
+
+        let ty0: i64 = tm_px_to_ty(ny);
+        let ty1: i64 = tm_px_to_ty(ny + h - 1);
+        if (dx > 0) {
+            let mut start_tx: i64 = tm_px_to_tx(x + w - 1);
+            let end_tx: i64 = tm_px_to_tx(nx + w - 1);
+            if (start_tx < 0) { start_tx = 0; }
+            let mut blocked_tx: i64 = -1;
+            for (let mut tx: i64 = start_tx; tx <= end_tx; tx += 1) {
+                if (blocked_tx >= 0) { break; }
+                for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+                    if (tm_has_flag(tx, ty, TM_SOLID)) {
+                        blocked_tx = tx;
+                        break;
+                    }
+                }
+            }
+            if (blocked_tx >= 0) {
+                nx = blocked_tx * TM_TILE - w;
+                hit |= TM_HIT_RIGHT;
+            }
+        } else {
+            let mut start_tx: i64 = tm_px_to_tx(x);
+            let end_tx: i64 = tm_px_to_tx(nx);
+            if (start_tx >= TM_W) { start_tx = TM_W - 1; }
+            let mut blocked_tx: i64 = -1;
+            for (let mut tx: i64 = start_tx; tx >= end_tx; tx -= 1) {
+                if (blocked_tx >= 0) { break; }
+                for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+                    if (tm_has_flag(tx, ty, TM_SOLID)) {
+                        blocked_tx = tx;
+                        break;
+                    }
+                }
+            }
+            if (blocked_tx >= 0) {
+                nx = (blocked_tx + 1) * TM_TILE;
+                hit |= TM_HIT_LEFT;
+            }
+        }
+    }
+
+    // 2. Vertical axis (resolved against updated nx; supports TM_ONEWAY from above)
+    if (dy != 0) {
+        ny = y + dy;
+        if (ny < 0) { ny = 0; hit |= TM_HIT_TOP; }
+        else if (ny > max_y) { ny = max_y; hit |= TM_HIT_BOTTOM; }
+
+        let tx0: i64 = tm_px_to_tx(nx);
+        let tx1: i64 = tm_px_to_tx(nx + w - 1);
+        if (dy > 0) {
+            let mut start_ty: i64 = tm_px_to_ty(y + h - 1);
+            let end_ty: i64 = tm_px_to_ty(ny + h - 1);
+            if (start_ty < 0) { start_ty = 0; }
+            let mut blocked_ty: i64 = -1;
+            let mut was_oneway: bool = false;
+            for (let mut ty: i64 = start_ty; ty <= end_ty; ty += 1) {
+                if (blocked_ty >= 0) { break; }
+                for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+                    let fl: i64 = tm_flags_at(tx, ty);
+                    if ((fl & TM_SOLID) != 0) {
+                        blocked_ty = ty;
+                        was_oneway = false;
+                        break;
+                    }
+                    if ((fl & TM_ONEWAY) != 0 && y + h <= ty * TM_TILE) {
+                        blocked_ty = ty;
+                        was_oneway = true;
+                        break;
+                    }
+                }
+            }
+            if (blocked_ty >= 0) {
+                ny = blocked_ty * TM_TILE - h;
+                hit |= TM_HIT_BOTTOM;
+                if (was_oneway) { hit |= TM_HIT_ONEWAY; }
+            }
+        } else {
+            let mut start_ty: i64 = tm_px_to_ty(y);
+            let end_ty: i64 = tm_px_to_ty(ny);
+            if (start_ty >= TM_H) { start_ty = TM_H - 1; }
+            let mut blocked_ty: i64 = -1;
+            for (let mut ty: i64 = start_ty; ty >= end_ty; ty -= 1) {
+                if (blocked_ty >= 0) { break; }
+                for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+                    if (tm_has_flag(tx, ty, TM_SOLID)) {
+                        blocked_ty = ty;
+                        break;
+                    }
+                }
+            }
+            if (blocked_ty >= 0) {
+                ny = (blocked_ty + 1) * TM_TILE;
+                hit |= TM_HIT_TOP;
+            }
+        }
+    }
+
+    return TmMove { x: nx, y: ny, hit: hit };
+}
+
+// ---- smooth camera clamped to map bounds ----
+fn tm_cam_target_axis(target_px: i64, view_px: i64, map_px: i64) -> i64 {
+    if (map_px <= view_px) { return (map_px - view_px) / 2; }
+    return tm_clamp(target_px - view_px / 2, 0, map_px - view_px);
+}
+
+fn tm_cam_snap(target_x: i64, target_y: i64, view_w: i64, view_h: i64) {
+    let cx: i64 = tm_cam_target_axis(target_x, view_w, tm_map_w_px());
+    let cy: i64 = tm_cam_target_axis(target_y, view_h, tm_map_h_px());
+    tm_cam_x = cx;
+    tm_cam_y = cy;
+    tm_cam_x_fp = cx * TM_CAM_FP;
+    tm_cam_y_fp = cy * TM_CAM_FP;
+}
+
+fn tm_cam_follow(target_x: i64, target_y: i64, view_w: i64, view_h: i64, smooth_shift: i64) {
+    let des_x: i64 = tm_cam_target_axis(target_x, view_w, tm_map_w_px());
+    let des_y: i64 = tm_cam_target_axis(target_y, view_h, tm_map_h_px());
+    if (smooth_shift <= 0) {
+        tm_cam_x = des_x;
+        tm_cam_y = des_y;
+        tm_cam_x_fp = des_x * TM_CAM_FP;
+        tm_cam_y_fp = des_y * TM_CAM_FP;
+        return;
+    }
+    let sh: i64 = tm_clamp(smooth_shift, 1, 5);
+    let dx: i64 = des_x * TM_CAM_FP - tm_cam_x_fp;
+    let dy: i64 = des_y * TM_CAM_FP - tm_cam_y_fp;
+    if (dx > -32 && dx < 32) {
+        tm_cam_x_fp = des_x * TM_CAM_FP;
+    } else {
+        let mut sx: i64 = dx / (1 << sh);
+        if (sx == 0) { sx = dx > 0 ? 1 : -1; }
+        tm_cam_x_fp += sx;
+    }
+    if (dy > -32 && dy < 32) {
+        tm_cam_y_fp = des_y * TM_CAM_FP;
+    } else {
+        let mut sy: i64 = dy / (1 << sh);
+        if (sy == 0) { sy = dy > 0 ? 1 : -1; }
+        tm_cam_y_fp += sy;
+    }
+    tm_cam_x = tm_floor_div(tm_cam_x_fp + TM_CAM_FP / 2, TM_CAM_FP);
+    tm_cam_y = tm_floor_div(tm_cam_y_fp + TM_CAM_FP / 2, TM_CAM_FP);
+}
+
+fn tm_cam_apply(shake_x: i64, shake_y: i64) {
+    camera(tm_cam_x + shake_x, tm_cam_y - tm_view_y_off + shake_y);
+}
+
+// ---- culled visible tile range & drawing ----
+fn tm_visible_range(view_w: i64, view_h: i64) -> TmRange {
+    let x0: i64 = tm_clamp(tm_px_to_tx(tm_cam_x), 0, TM_W - 1);
+    let y0: i64 = tm_clamp(tm_px_to_ty(tm_cam_y), 0, TM_H - 1);
+    let x1: i64 = tm_clamp(tm_px_to_tx(tm_cam_x + view_w - 1), 0, TM_W - 1);
+    let y1: i64 = tm_clamp(tm_px_to_ty(tm_cam_y + view_h - 1), 0, TM_H - 1);
+    return TmRange { x0: x0, y0: y0, x1: x1, y1: y1 };
+}
+
+fn tm_draw_default(tile: i64, wx: i64, wy: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) {
+        let sid: i64 = tm_spr_lut[tile];
+        if (sid >= 0) {
+            spr(sid, wx, wy, 0);
+            return;
+        }
+        color(tm_col_lut[tile]);
+        rect(wx, wy, TM_TILE, TM_TILE);
+    }
+}
+
+fn tm_draw_visible(view_w: i64, view_h: i64) {
+    let r: TmRange = tm_visible_range(view_w, view_h);
+    for (let mut ty: i64 = r.y0; ty <= r.y1; ty += 1) {
+        let wy: i64 = ty * TM_TILE;
+        let row_off: i64 = ty * TM_W;
+        for (let mut tx: i64 = r.x0; tx <= r.x1; tx += 1) {
+            let tile: i64 = tm_cells[row_off + tx] as i64;
+            tm_draw_tile(tile, tx, ty, tx * TM_TILE, wy);
+        }
+    }
+}

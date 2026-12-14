@@ -2357,7 +2357,10 @@ if(EMBER_WASM_INTERP OR APPLE)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/last_ember.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/hello.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/homefire.ember
-        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/warmlings.ember)
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/warmlings.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/ridge_run.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/mosskeep.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/iron_crater.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
     add_custom_command(OUTPUT ${EMBER_CONSOLE_CARTS_CPP}

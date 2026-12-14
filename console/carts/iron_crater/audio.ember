@@ -1,0 +1,135 @@
+// IRON CRATER - procedural sound effects, fanfare jingles and original music.
+
+// Note jingles (Hz, -1 terminator): 0=START, 5=STAGE CLEAR, 11=DEFEAT
+const JINGLE: i64[16] = [
+    330, 440, 554, 659, -1,
+    440, 554, 659, 880, 1108, -1,
+    392, 349, 311, 261, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(520);
+}
+
+fn tick_audio() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 85);
+    g_seq_i += 1;
+    g_seq_t = 5;
+}
+
+fn sfx_ui() {
+    voice(0, 6);
+    tone(660, 880, 35);
+}
+
+fn sfx_weapon() {
+    voice(1, 7);
+    tone(420, 640, 45);
+}
+
+fn sfx_flip() {
+    voice(2, 6);
+    tone(520, 390, 40);
+}
+
+fn sfx_tread() {
+    voice(4, 3);
+    tone(110, 85, 22);
+}
+
+fn sfx_charge(pow: i64) {
+    voice(2, 4);
+    let f: i64 = 180 + pow * 5;
+    tone(f, f + 18, 28);
+}
+
+fn sfx_fire(kind: i64) {
+    if (kind == W_BUNKER) {
+        voice(4, 13); tone(150, 42, 240);
+        voice(2, 10); tone(220, 68, 170);
+        music_duck(280);
+    } else if (kind == W_SPLIT) {
+        voice(4, 10); tone(210, 75, 160);
+        voice(1, 8); tone(540, 260, 120);
+        music_duck(200);
+    } else {
+        voice(4, 11); tone(180, 55, 180);
+        voice(2, 8); tone(310, 95, 120);
+        music_duck(200);
+    }
+}
+
+fn sfx_split() {
+    voice(1, 9); tone(880, 440, 75);
+    voice(4, 7); tone(360, 140, 60);
+}
+
+fn sfx_boom(radius: i64) {
+    let dur: i64 = 180 + radius * 16;
+    let vol: i64 = iclamp(8 + radius / 3, 8, 15);
+    voice(4, vol); tone(110, 28, dur);
+    voice(2, vol - 2); tone(150, 38, dur - 40);
+    music_duck(dur + 80);
+}
+
+fn sfx_crumble() {
+    voice(4, 5); tone(95, 45, 70);
+}
+
+fn sfx_tank_hit(direct: bool) {
+    if (direct) {
+        voice(0, 11); tone(760, 180, 160);
+        voice(1, 9); tone(1040, 520, 110);
+    } else {
+        voice(2, 8); tone(460, 150, 110);
+    }
+}
+
+fn sfx_tank_kill() {
+    voice(4, 15); tone(140, 24, 560);
+    voice(2, 11); tone(280, 45, 420);
+    music_duck(600);
+}
+
+fn sfx_crate() {
+    voice(1, 8); tone(587, 880, 90);
+}
+
+// @tune title begin  gen=1 mood=tense seed=1 rolls=0.0.0.0.0
+// Original Ember Pocket chiptune title track for IRON CRATER.
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode dorian lead square 5
+lead   0.0.4.3.2.0.2...|4.4.7.6.4.2.0...|2.3.4.6.7.6.4.2.|3.2.0...0.......
+bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.r.|r.r.o.r.f.t.r...
+arp    2...............|2...............|2...............|2...............
+drums  5..43.4.5..43.62|5..43.4.5..43.62|5..43.4.5..43.62|5.5.3.4.5.4.6262
+chords 0340
+    """);
+}
+// @tune title end
+
+// @tune battle begin  gen=1 mood=tense seed=2 rolls=0.0.0.0.0
+// Original Ember Pocket chiptune battle track for IRON CRATER.
+fn tune_battle() {
+    music(r"""tune battle tps 9 key A mode minor lead saw 4
+lead   0...2.3.4...2.0.|3...2.0.1...0...|4...5.7.6...4.2.|3...2.1.0.......
+bass   r.r.r.o.r.r.f.r.|r.r.r.o.r.r.f.r.|r.r.r.o.r.r.f.r.|r.r.r.o.f.t.r...
+arp    -...............|-...............|-...............|-...............
+drums  5..4.34.5..4.36.|5..4.34.5..4.362|5..4.34.5..4.36.|5.54.34.5.436262
+chords 0534
+    """);
+}
+// @tune battle end
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_battle(); }
+    else { music_stop(); }
+}

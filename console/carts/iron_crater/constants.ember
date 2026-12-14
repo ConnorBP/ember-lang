@@ -1,0 +1,268 @@
+// IRON CRATER - constants, lookup tables and flat game state arrays.
+
+// ---- fixed 16-color Ember Pocket palette ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprites ----
+const S_TANK_P1: i64 = 0;
+const S_TANK_EN: i64 = 1;
+const S_TANK_HV: i64 = 2;
+const S_WRECK: i64 = 3;
+const S_CRATE: i64 = 4;
+
+// ---- screen and world layout ----
+const SCR_W: i64 = 160;
+const SCR_H: i64 = 144;
+const COLS: i64 = 80;         // 80 terrain columns x 2px = 160px
+const COL_W: i64 = 2;
+const TOP_HUD: i64 = 12;      // top bar occupies y = 0..11
+const Y_MIN: i64 = 34;        // highest possible hill crest
+const Y_FLOOR: i64 = 128;     // bedrock floor line (terrain stops here)
+const BOT_HUD: i64 = 130;     // bottom tactical bar occupies y = 130..143
+const FP: i64 = 256;          // fixed-point scale (1 px = 256 sub-pixels)
+
+// ---- capacities ----
+const MAX_TANKS: i64 = 3;
+const MAX_SHELLS: i64 = 6;
+const MAX_BLOCKS: i64 = 12;
+const MAX_BLASTS: i64 = 6;
+const MAX_PARTS: i64 = 28;
+const MAX_POPS: i64 = 6;
+const MAX_ASH: i64 = 12;
+const MAX_STAGES: i64 = 5;
+
+// ---- physics and tuning ----
+const GRAV: i64 = 12;         // shell gravity per substep (2 substeps/frame)
+const TANK_GRAV: i64 = 32;    // tank fall gravity per frame
+const TURN_FUEL: i64 = 34;    // driving pixels allowed per turn
+const POW_MIN: i64 = 24;      // minimum launch power %
+const POW_MAX: i64 = 100;     // maximum launch power %
+const CHARGE_RATE: i64 = 2;   // power % gained per frame while holding A
+const BARREL_LEN: i64 = 7;    // cannon barrel length in pixels
+const MAX_CLIMB: i64 = 3;     // max step-up height when driving
+
+// ---- weapons ----
+const W_SHELL: i64 = 0;       // standard artillery shell (unlimited)
+const W_BUNKER: i64 = 1;      // heavy crater / bunker-buster shell
+const W_SPLIT: i64 = 2;       // 3-way cluster splitter shell
+const W_MINI: i64 = 3;        // cluster sub-munition (internal)
+
+// ---- top-level modes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_VICTORY: i64 = 2;
+const M_OVER: i64 = 3;
+
+// ---- play sub-states ----
+const ST_INTRO: i64 = 0;      // stage title card banner
+const ST_AIM: i64 = 1;        // active human tank aim/drive/charge
+const ST_AI_WAIT: i64 = 2;    // AI thinking + repositioning
+const ST_AI_AIM: i64 = 3;     // AI slewing barrel and charging
+const ST_FLIGHT: i64 = 4;     // shells flying in the air
+const ST_SETTLE: i64 = 5;     // craters crumbling, blasts fading, tanks settling
+const ST_CLEAR: i64 = 6;      // stage cleared celebration before next stage
+
+// ---- integer sine table for 0..90 degrees (scaled by 256) ----
+const SIN_TAB: i64[91] = [
+    0, 4, 9, 13, 18, 22, 27, 31, 36, 40,
+    44, 49, 53, 58, 62, 66, 71, 75, 79, 83,
+    88, 92, 96, 100, 104, 108, 112, 116, 120, 124,
+    128, 132, 136, 139, 143, 147, 150, 154, 158, 161,
+    165, 168, 171, 175, 178, 181, 184, 187, 190, 193,
+    196, 199, 202, 204, 207, 210, 212, 215, 217, 219,
+    222, 224, 226, 228, 230, 232, 234, 236, 237, 239,
+    241, 242, 243, 245, 246, 247, 248, 249, 250, 251,
+    252, 253, 254, 254, 255, 255, 255, 256, 256, 256, 256
+];
+
+// ---- game globals ----
+global g_mode: i64 = 0;
+global g_state: i64 = 0;
+global g_vs_p2: bool = false;     // false = 1P campaign, true = 2P hotseat
+global g_paused: bool = false;
+global g_t: i64 = 0;              // frames in current mode
+global g_st_t: i64 = 0;           // frames in current play sub-state
+global g_stage: i64 = 1;          // 1..5
+global g_turn_num: i64 = 1;
+global g_active: i64 = 0;         // index into tank arrays (0..2)
+global g_wind: i64 = 0;           // -5..+5 wind speed
+global g_score: i64 = 0;
+global g_hi: i64 = 0;
+global g_newbest: bool = false;
+global g_winner: i64 = 0;         // 0 = P1, 1 = P2/AI
+global g_shake: i64 = 0;
+global g_flash: i64 = 0;          // brief sky explosion flash
+global g_charging: bool = false;
+global g_charge_dir: i64 = 1;
+global g_craters: i64 = 0;        // total craters carved this run
+global g_shots: i64 = 0;
+global g_hits: i64 = 0;
+
+// AI turn scratchpad
+global g_ai_move: i64 = 0;
+global g_ai_ang: i64 = 135;
+global g_ai_pow: i64 = 60;
+global g_ai_weap: i64 = 0;
+
+// Terrain settling window (column indices 0..79)
+global g_settle_c0: i64 = 1;
+global g_settle_c1: i64 = 78;
+global g_settle_ticks: i64 = 0;
+
+// Sound jingle sequencer and particle ring cursor
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_pi: i64 = 0;
+
+// ---- destructible terrain (80 columns x 2px = 160px) ----
+global g_terr: i64[80] = [
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96
+];
+
+// Scorch depth per column (>0 means crater blasted here: renders charred rim)
+global g_scorch: i64[80] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+
+// Distant volcanic ridge silhouette (32 segments x 5px = 160px)
+global g_bg_ridge: i64[32] = [
+    72, 68, 63, 59, 62, 66, 70, 74, 71, 65, 58, 52, 55, 61, 67, 73,
+    76, 72, 64, 57, 50, 53, 60, 68, 72, 69, 63, 56, 51, 56, 62, 69
+];
+
+// Ambient drifting ash/wind specks
+global g_ash_x: i64[12] = [10, 24, 38, 52, 66, 80, 94, 108, 122, 136, 150, 74];
+global g_ash_y: i64[12] = [20, 44, 28, 62, 34, 50, 22, 58, 40, 26, 54, 18];
+
+// ---- flat tank pool (3 tanks) ----
+global tk_alive: i64[3] = [0, 0, 0];
+global tk_team: i64[3] = [0, 1, 1];
+global tk_ai: i64[3] = [0, 1, 1];
+global tk_heavy: i64[3] = [0, 0, 0];
+global tk_x: i64[3] = [0, 0, 0];
+global tk_y: i64[3] = [0, 0, 0];
+global tk_vx: i64[3] = [0, 0, 0];
+global tk_vy: i64[3] = [0, 0, 0];
+global tk_hp: i64[3] = [100, 100, 100];
+global tk_mhp: i64[3] = [100, 100, 0];
+global tk_ang: i64[3] = [45, 135, 135];
+global tk_pow: i64[3] = [55, 55, 55];
+global tk_lpow: i64[3] = [0, 0, 0];
+global tk_fuel: i64[3] = [34, 34, 34];
+global tk_weap: i64[3] = [0, 0, 0];
+global tk_am1: i64[3] = [3, 3, 3];
+global tk_am2: i64[3] = [3, 3, 3];
+global tk_fl: i64[3] = [0, 0, 0];
+global tk_rec: i64[3] = [0, 0, 0];
+
+// ---- flat shell pool (6 shells) ----
+global sh_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_own: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_knd: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_vx: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_vy: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_age: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_spl: i64[6] = [0, 0, 0, 0, 0, 0];
+
+// ---- flat destructible cover block pool (12 blocks) ----
+global bl_act: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_knd: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_x: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_y: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_w: i64[12] = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6];
+global bl_h: i64[12] = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6];
+global bl_hp: i64[12] = [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
+global bl_mhp: i64[12] = [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
+
+// ---- flat blast ring pool (6 blasts) ----
+global ex_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_r: i64[6] = [10, 10, 10, 10, 10, 10];
+global ex_t: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_mt: i64[6] = [18, 18, 18, 18, 18, 18];
+
+// ---- flat particle ring pool (28 particles) ----
+global pt_x: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_y: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vx: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vy: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_life: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_mlife: i64[28] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+global pt_col: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_grav: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+// ---- flat damage popup pool (6 popups) ----
+global pp_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_val: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_col: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_t: i64[6] = [0, 0, 0, 0, 0, 0];
+
+// ---- pure integer math helpers ----
+fn iabs(v: i64) -> i64 { return v < 0 ? -v : v; }
+
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while (y < x) {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+fn isin(deg: i64) -> i64 {
+    let d: i64 = iclamp(deg, 0, 180);
+    if (d <= 90) { return SIN_TAB[d]; }
+    return SIN_TAB[180 - d];
+}
+
+fn icos(deg: i64) -> i64 {
+    let d: i64 = iclamp(deg, 0, 180);
+    if (d <= 90) { return SIN_TAB[90 - d]; }
+    return -SIN_TAB[d - 90];
+}

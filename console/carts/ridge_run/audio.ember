@@ -1,0 +1,126 @@
+// RIDGE RUN - original chiptune music, engine hum and procedural SFX.
+
+// Short note jingles (Hz), terminated by -1:
+// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST
+const JINGLE: i64[20] = [
+    392, 523, 659, 784, -1,
+    440, 587, 880, -1,
+    523, 659, 784, 1046, -1,
+    587, 740, 880, 1175, 1480, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(280);
+}
+
+fn tick_jingle() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 65);
+    g_seq_i += 1;
+    g_seq_t = 4;
+}
+
+fn sfx_coin() {
+    voice(1, 7);
+    tone(988, 1318, 55);
+}
+
+fn sfx_fuel() {
+    play_jingle(5);
+}
+
+fn sfx_flip() {
+    play_jingle(9);
+}
+
+fn sfx_air_bonus() {
+    voice(1, 7);
+    tone(659, 988, 90);
+}
+
+fn sfx_land(hard: bool) {
+    voice(4, hard ? 8 : 5);
+    tone(hard ? 150 : 120, 55, hard ? 70 : 40);
+}
+
+fn sfx_crash() {
+    voice(4, 12);
+    tone(220, 45, 260);
+    voice(3, 10);
+    tone(140, 40, 220);
+    music_duck(400);
+}
+
+fn sfx_out_of_fuel() {
+    voice(2, 9);
+    tone(260, 95, 260);
+    music_duck(350);
+}
+
+fn sfx_pause() {
+    voice(1, 6);
+    tone(784, 440, 55);
+}
+
+// Subtle chiptune engine thrum whose pitch tracks RPM and throttle.
+fn tick_engine_audio(gas: bool) {
+    if (g_eng_cd > 0) { g_eng_cd -= 1; }
+    if (g_fuel <= 0) { return; }
+    if (g_eng_cd == 0) {
+        let base_hz: i64 = 58 + (g_rpm * 85) / 100;
+        let vol: i64 = gas ? 4 : 2;
+        voice(3, vol);
+        tone(base_hz, base_hz + (gas ? 8 : -4), 48);
+        g_eng_cd = gas ? 4 : 7;
+    }
+
+    // Low-fuel cockpit alarm beep.
+    if (g_low_fuel_cd > 0) { g_low_fuel_cd -= 1; }
+    if (g_fuel > 0 && g_fuel < FUEL_LOW && g_low_fuel_cd == 0) {
+        voice(0, 5);
+        tone(880, 660, 45);
+        g_low_fuel_cd = 28;
+    }
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Original upbeat title tune (D mixolydian, breezy alpine adventure).
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 5
+lead   4.5.7.9.8.7.5.4.|2.4.5.7.5...4...|4.5.7.a.9.7.5.4.|5.4.2.0.0.......
+bass   r...o...r...f...|r...o...r...t...|r...o...r...f...|r...f...r.......
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.4.62..
+chords 0630
+    """);
+}
+// @tune title end
+
+// @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// Original energetic driving tune (G mixolydian, steady rally groove).
+fn tune_drive() {
+    music(r"""tune drive tps 6 key G mode mixolydian lead square 4
+lead   0.2.4.5.7.5.4.2.|4.5.7.9.7...5...|7.9.a.9.7.5.4.5.|4.2.0.2.4...0...
+bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.t.|r.r.o.r.r.r.f.r.|r.r.f.r.o.f.t.r.
+arp    2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.1.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.62..
+chords 0634
+    """);
+}
+// @tune drive end
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) {
+        tune_title();
+    } else if (g_mode == M_PLAY) {
+        tune_drive();
+    } else {
+        music_stop();
+    }
+}

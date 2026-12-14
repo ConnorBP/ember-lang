@@ -1,0 +1,422 @@
+// IRON CRATER - destructible layered terrain, circular crater carving,
+// loose-dirt settling, destructible cover blocks, blasts, particles and wind.
+
+// ---- terrain helpers (80 columns x 2px) ----
+fn terr_at(x: i64) -> i64 {
+    let mut c: i64 = x / COL_W;
+    if (c < 0) { c = 0; } else if (c >= COLS) { c = COLS - 1; }
+    return g_terr[c];
+}
+
+// Average ground height across a tank's footprint [cx-4 .. cx+4]
+fn ground_under(cx: i64) -> i64 {
+    let mut c0: i64 = cx / COL_W;
+    if (c0 < 2) { c0 = 2; } else if (c0 > COLS - 3) { c0 = COLS - 3; }
+    return (g_terr[c0 - 2] + g_terr[c0 - 1] + g_terr[c0] + g_terr[c0 + 1] + g_terr[c0 + 2]) / 5;
+}
+
+// Smooth hill hump centered at pixel cx with pixel half-width hw and height h (>0 raises)
+fn add_hill(cx: i64, hw: i64, h: i64) {
+    let c0: i64 = iclamp((cx - hw) / COL_W, 0, COLS - 1);
+    let c1: i64 = iclamp((cx + hw) / COL_W, 0, COLS - 1);
+    for (let mut c: i64 = c0; c <= c1; c += 1) {
+        let d: i64 = iabs(c * COL_W + 1 - cx);
+        if (d < hw) {
+            let u: i64 = ((hw - d) * 256) / hw;
+            let bell: i64 = (u * u) / 256;
+            let lift: i64 = (h * bell) / 256;
+            g_terr[c] = iclamp(g_terr[c] - lift, Y_MIN, Y_FLOOR);
+        }
+    }
+}
+
+// Flatten a clean landing pad around pixel cx
+fn flatten_pad(cx: i64, hw: i64) {
+    let y: i64 = terr_at(cx);
+    let c0: i64 = iclamp((cx - hw) / COL_W, 0, COLS - 1);
+    let c1: i64 = iclamp((cx + hw) / COL_W, 0, COLS - 1);
+    for (let mut c: i64 = c0; c <= c1; c += 1) {
+        g_terr[c] = (g_terr[c] + y * 2) / 3;
+    }
+}
+
+// ---- destructible cover blocks ----
+fn clear_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        bl_act[i] = 0;
+    }
+}
+
+fn add_block(kind: i64, x: i64, y: i64, w: i64, h: i64) {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) {
+            let hp: i64 = kind == 1 ? 36 : (kind == 2 ? 12 : 20);
+            bl_act[i] = 1;
+            bl_knd[i] = kind;
+            bl_x[i] = iclamp(x, 4, SCR_W - w - 4);
+            bl_y[i] = iclamp(y, TOP_HUD + 4, Y_FLOOR - h);
+            bl_w[i] = w;
+            bl_h[i] = h;
+            bl_hp[i] = hp;
+            bl_mhp[i] = hp;
+            return;
+        }
+    }
+}
+
+// Place a vertical stack of destructible bunker blocks anchored on terrain
+fn add_pillar(cx: i64, rows: i64, kind: i64) {
+    let w: i64 = 7;
+    let h: i64 = 6;
+    let base: i64 = terr_at(cx);
+    for (let mut r: i64 = 0; r < rows; r += 1) {
+        add_block(kind, cx - w / 2, base - (r + 1) * h, w, h);
+    }
+}
+
+// Drop unsupported cover blocks when terrain beneath them is blasted away
+fn settle_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) { continue; }
+        let ix: i64 = bl_x[i];
+        let iy: i64 = bl_y[i];
+        let iw: i64 = bl_w[i];
+        let ih: i64 = bl_h[i];
+        let mut floor_y: i64 = terr_at(ix + iw / 2);
+        for (let mut j: i64 = 0; j < MAX_BLOCKS; j += 1) {
+            if (i != j && bl_act[j] != 0) {
+                let jy: i64 = bl_y[j];
+                if (jy >= iy + ih - 2 && ix < bl_x[j] + bl_w[j] - 1 && ix + iw > bl_x[j] + 1) {
+                    if (jy < floor_y) { floor_y = jy; }
+                }
+            }
+        }
+        let target_y: i64 = floor_y - ih;
+        if (iy < target_y) {
+            let ny: i64 = iy + 2;
+            bl_y[i] = ny > target_y ? target_y : ny;
+        }
+    }
+}
+
+// ---- battlefield generation (5 distinct stages + hotseat arenas) ----
+fn generate_world(stage: i64) {
+    clear_blocks();
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) { ex_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) { sh_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) { pp_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { pt_life[i] = 0; }
+    g_settle_ticks = 0;
+
+    // Base elevation and subtle micro-undulation
+    for (let mut c: i64 = 0; c < COLS; c += 1) {
+        let wave: i64 = isin((c * 6) % 180) / 48;
+        g_terr[c] = 100 - wave;
+        g_scorch[c] = 0;
+    }
+
+    // Distant volcanic ridge profile (varies by stage)
+    for (let mut i: i64 = 0; i < 32; i += 1) {
+        let a: i64 = (i * 23 + stage * 37) % 180;
+        let b: i64 = (i * 47 + stage * 13) % 180;
+        g_bg_ridge[i] = 74 - isin(a) / 14 - isin(b) / 28;
+    }
+
+    let layout: i64 = ((stage - 1) % MAX_STAGES) + 1;
+    if (layout == 1) {
+        // Stage 1: ASH VALLEY - broad central ridge with light cover
+        add_hill(80, 42, 26);
+        add_hill(24, 24, 10);
+        add_hill(136, 24, 12);
+        flatten_pad(24, 9);
+        flatten_pad(134, 9);
+    } else if (layout == 2) {
+        // Stage 2: TWIN PEAKS - two ridges with a deep gorge between
+        add_hill(48, 30, 30);
+        add_hill(114, 30, 34);
+        add_hill(80, 18, -14);
+        flatten_pad(22, 8);
+        flatten_pad(136, 8);
+    } else if (layout == 3) {
+        // Stage 3: IRON CITADEL - central fortified hill with iron walls
+        add_hill(80, 36, 34);
+        add_hill(20, 22, 16);
+        add_hill(140, 22, 14);
+        flatten_pad(20, 8);
+        flatten_pad(102, 7);
+        flatten_pad(140, 8);
+    } else if (layout == 4) {
+        // Stage 4: CRATER CANYON - jagged steep walls and narrow passes
+        add_hill(58, 22, 38);
+        add_hill(104, 24, 36);
+        add_hill(16, 18, 22);
+        add_hill(144, 18, 24);
+        flatten_pad(20, 8);
+        flatten_pad(82, 7);
+        flatten_pad(140, 8);
+    } else {
+        // Stage 5: MAGMA CORE - dramatic volcanic spire & twin bunkers
+        add_hill(80, 26, 46);
+        add_hill(34, 20, 16);
+        add_hill(126, 22, 20);
+        flatten_pad(20, 8);
+        flatten_pad(112, 7);
+        flatten_pad(142, 8);
+    }
+
+    // Light deterministic terrain micro-roughness (leaves pads smooth)
+    for (let mut c: i64 = 1; c < COLS - 1; c += 1) {
+        let px: i64 = c * COL_W;
+        if ((px > 34 && px < 92) || (px > 112 && px < 128)) {
+            g_terr[c] = iclamp(g_terr[c] + rnd(3) - 1, Y_MIN, Y_FLOOR);
+        }
+    }
+    // 1-pass gentle smoothing so slopes are crisp and drivable
+    for (let mut c: i64 = 1; c < COLS - 1; c += 1) {
+        g_terr[c] = (g_terr[c - 1] + g_terr[c] * 2 + g_terr[c + 1]) / 4;
+    }
+
+    // Place destructible bunkers and supply crates cleanly on final terrain
+    if (layout == 1) {
+        add_pillar(76, 2, 0);
+        add_pillar(84, 2, 0);
+        add_block(2, 54, terr_at(54) - 6, 6, 6);
+    } else if (layout == 2) {
+        add_pillar(50, 2, 1);
+        add_pillar(112, 2, 1);
+        add_block(2, 80, terr_at(80) - 6, 6, 6);
+    } else if (layout == 3) {
+        add_pillar(72, 3, 1);
+        add_pillar(80, 2, 0);
+        add_pillar(88, 3, 1);
+        add_block(2, 48, terr_at(48) - 6, 6, 6);
+    } else if (layout == 4) {
+        add_pillar(58, 2, 1);
+        add_pillar(104, 2, 1);
+        add_pillar(36, 1, 0);
+        add_block(2, 82, terr_at(82) - 6, 6, 6);
+    } else {
+        add_pillar(74, 3, 1);
+        add_pillar(86, 3, 1);
+        add_pillar(44, 2, 0);
+        add_pillar(122, 2, 1);
+        add_block(2, 60, terr_at(60) - 6, 6, 6);
+    }
+
+    // Initial wind for the stage
+    let max_w: i64 = iclamp(1 + stage, 2, 5);
+    g_wind = rnd(max_w * 2 + 1) - max_w;
+}
+
+// ---- circular crater carving + overhang collapse ----
+fn carve_crater(cx: i64, cy: i64, radius: i64) {
+    let c0: i64 = iclamp((cx - radius) / COL_W, 0, COLS - 1);
+    let c1: i64 = iclamp((cx + radius) / COL_W, 0, COLS - 1);
+    let r2: i64 = radius * radius;
+    let mut carved_cols: i64 = 0;
+
+    for (let mut c: i64 = c0; c <= c1; c += 1) {
+        let dx: i64 = (c * COL_W + 1) - cx;
+        let rem: i64 = r2 - dx * dx;
+        if (rem < 0) { continue; }
+        let dy: i64 = isqrt(rem);
+        let top_c: i64 = cy - dy;
+        let bot_c: i64 = cy + dy;
+        let surf: i64 = g_terr[c];
+
+        if (surf < bot_c) {
+            if (surf >= top_c) {
+                // Direct surface impact: carve circular bowl down to bot_c
+                g_terr[c] = iclamp(bot_c, Y_MIN, Y_FLOOR);
+            } else {
+                // Sub-surface hit (side of a cliff): collapse overhang downward
+                g_terr[c] = iclamp(surf + dy * 2, Y_MIN, Y_FLOOR);
+            }
+            g_scorch[c] = iclamp(4 + dy / 2, 3, 9);
+            carved_cols += 1;
+        } else if (surf - bot_c <= 3) {
+            if (g_scorch[c] < 3) { g_scorch[c] = 3; }
+        }
+    }
+
+    if (carved_cols > 0) {
+        g_craters += 1;
+        g_settle_c0 = iclamp(c0 - 2, 1, COLS - 2);
+        g_settle_c1 = iclamp(c1 + 2, 1, COLS - 2);
+        g_settle_ticks = 9;
+    }
+
+    damage_blocks(cx, cy, radius);
+}
+
+fn damage_blocks(cx: i64, cy: i64, radius: i64) {
+    let reach: i64 = radius + 4;
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) { continue; }
+        let bx: i64 = bl_x[i] + bl_w[i] / 2;
+        let by: i64 = bl_y[i] + bl_h[i] / 2;
+        let dx: i64 = bx - cx;
+        let dy: i64 = by - cy;
+        let d: i64 = isqrt(dx * dx + dy * dy);
+        if (d <= reach) {
+            let dmg: i64 = 12 + ((reach - d) * 28) / reach;
+            bl_hp[i] -= dmg;
+            if (bl_hp[i] <= 0) {
+                let k: i64 = bl_knd[i];
+                bl_act[i] = 0;
+                let col: i64 = k == 2 ? AMBER : (k == 1 ? MIST : FOG);
+                burst_dirt(bx, by, 6, col);
+                if (k == 2) {
+                    sfx_crate();
+                    if (g_active >= 0 && g_active < MAX_TANKS && tk_alive[g_active] != 0) {
+                        tk_am1[g_active] += 1;
+                        tk_am2[g_active] += 1;
+                        if (tk_team[g_active] == 0) { g_score += 75; }
+                    }
+                    spawn_pop(bx, by - 4, -2, GLOW);
+                }
+            }
+        }
+    }
+}
+
+// Gradual loose-dirt landslide settling on freshly blasted crater walls
+fn step_terrain_settle() {
+    if (g_settle_ticks <= 0) { return; }
+    g_settle_ticks -= 1;
+    let mut moved: bool = false;
+    for (let mut c: i64 = g_settle_c0; c <= g_settle_c1; c += 1) {
+        let cur: i64 = g_terr[c];
+        let l: i64 = g_terr[c - 1];
+        let r: i64 = g_terr[c + 1];
+        if (l - cur >= 6) {
+            g_terr[c] = cur + 1;
+            g_terr[c - 1] = l - 1;
+            moved = true;
+        } else if (r - cur >= 6) {
+            g_terr[c] = cur + 1;
+            g_terr[c + 1] = r - 1;
+            moved = true;
+        }
+    }
+    if (moved && g_settle_ticks % 3 == 0) { sfx_crumble(); }
+    settle_blocks();
+}
+
+// ---- particles, blasts, popups and wind ----
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64, grav: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    pt_x[i] = x;
+    pt_y[i] = y;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_mlife[i] = life;
+    pt_col[i] = col;
+    pt_grav[i] = grav;
+}
+
+fn burst_dirt(px: i64, py: i64, n: i64, col: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(560) - 280;
+        let vy: i64 = -140 - rnd(360);
+        let c: i64 = (i % 3 == 0) ? CINDER : ((i % 2 == 0) ? col : SLATE);
+        emit_part(px * FP, py * FP, vx, vy, 16 + rnd(16), c, 18);
+    }
+}
+
+fn burst_fire(px: i64, py: i64, n: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(440) - 220;
+        let vy: i64 = -90 - rnd(280);
+        emit_part(px * FP, py * FP, vx, vy, 12 + rnd(14), GLOW, 6);
+    }
+}
+
+fn spawn_blast(x: i64, y: i64, radius: i64) {
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] == 0) {
+            ex_act[i] = 1;
+            ex_x[i] = x;
+            ex_y[i] = y;
+            ex_r[i] = radius;
+            ex_t[i] = 0;
+            ex_mt[i] = 14 + radius / 2;
+            return;
+        }
+    }
+}
+
+fn spawn_pop(x: i64, y: i64, val: i64, col: i64) {
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) {
+            pp_act[i] = 1;
+            pp_x[i] = iclamp(x, 12, SCR_W - 18);
+            pp_y[i] = iclamp(y, TOP_HUD + 6, Y_FLOOR - 8);
+            pp_val[i] = val;
+            pp_col[i] = col;
+            pp_t[i] = 38;
+            return;
+        }
+    }
+}
+
+fn update_effects() {
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+
+    // Wind-blown ash specks across the sky
+    if (g_t % 2 == 0) {
+        for (let mut i: i64 = 0; i < MAX_ASH; i += 1) {
+            let mut ax: i64 = g_ash_x[i] + g_wind;
+            let mut ay: i64 = g_ash_y[i] + ((i % 2 == 0) ? 1 : 0);
+            if (ax < 0) { ax += SCR_W; }
+            if (ax >= SCR_W) { ax -= SCR_W; }
+            if (ay >= Y_FLOOR - 24) {
+                ay = TOP_HUD + 2 + rnd(18);
+                ax = rnd(SCR_W);
+            }
+            g_ash_x[i] = ax;
+            g_ash_y[i] = ay;
+        }
+    }
+
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let life: i64 = pt_life[i];
+        if (life > 0) {
+            pt_x[i] += pt_vx[i] + g_wind * 4;
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += pt_grav[i];
+            pt_life[i] = life - 1;
+        }
+    }
+
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] != 0) {
+            ex_t[i] += 1;
+            if (ex_t[i] >= ex_mt[i]) { ex_act[i] = 0; }
+        }
+    }
+
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] != 0) {
+            if (pp_t[i] % 3 == 0) { pp_y[i] -= 1; }
+            pp_t[i] -= 1;
+            if (pp_t[i] <= 0) { pp_act[i] = 0; }
+        }
+    }
+}
+
+fn any_blast_active() -> bool {
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] != 0) { return true; }
+    }
+    return false;
+}
+
+fn shift_wind() {
+    let max_w: i64 = g_vs_p2 ? 4 : iclamp(1 + g_stage, 2, 5);
+    let delta: i64 = rnd(3) - 1;
+    g_wind = iclamp(g_wind + delta, -max_w, max_w);
+}

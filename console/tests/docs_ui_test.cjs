@@ -384,10 +384,10 @@ section('insert scan');
   eq([both.lex, both.unclosed, both.spans[0][0]], ['character', { at: 9, what: 'comment' }, 'block comment'], 'the first error and the first unclosed span are kept apart');
   eq(P.scanCode("a = 'x'; /* b" + nl + 'c;').lexError, { at: 4, what: 'character' }, 'the first lex error says where');
   eq(scan('a = 1.5e3 + 2f;').spans, [], 'numbers with exponent and suffix hold no span');
-  const shipped = ['hello.ember', 'last_ember.ember', 'warmlings.ember', 'homefire.ember'].map((f) => path.join(REPO, 'console', 'carts', f)).filter((f) => fs.existsSync(f));
+  const shipped = ['hello.ember', 'last_ember.ember', 'warmlings.ember', 'homefire.ember', 'ridge_run.ember', 'mosskeep.ember', 'iron_crater.ember'].map((f) => path.join(REPO, 'console', 'carts', f)).filter((f) => fs.existsSync(f));
   const SPANS_R6 = '\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|r?"""[\\s\\S]*?"""|"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'';
   const maskR6 = (code) => code.replace(new RegExp(SPANS_R6, 'g'), (t) => t.replace(/[^\n]/g, ' '));
-  check(shipped.length === 4, 'the four shipped carts are found');
+  check(shipped.length === 7, 'the seven shipped carts are found');
   shipped.forEach((f) => { const code = fs.readFileSync(f, 'utf8'); check(P.maskCode(code) === maskR6(code), 'maskCode equals the round 6 mask on ' + path.basename(f)); check(!P.scanCode(code).lexError, path.basename(f) + ' has no lex error'); });
 }
 

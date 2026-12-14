@@ -1,0 +1,245 @@
+// RIDGE RUN - deterministic fixed-point trig, rolling hill heightfield,
+// and procedural fuel / coin spawning.
+
+// Quarter-wave sine table: round(1024 * sin(k * pi / 128)) for k = 0..64.
+// Pure integer lookup keeps physics 100% deterministic across all platforms.
+const SIN_Q: i64[65] = [
+    0, 25, 50, 75, 100, 125, 150, 175, 200,
+    224, 249, 273, 297, 321, 345, 368, 392,
+    415, 438, 460, 483, 505, 526, 548, 569,
+    590, 610, 630, 650, 669, 688, 706, 724,
+    742, 759, 775, 792, 807, 823, 837, 851,
+    865, 878, 891, 903, 915, 926, 937, 946,
+    956, 964, 973, 980, 987, 994, 999, 1004,
+    1009, 1013, 1016, 1019, 1021, 1023, 1024, 1024
+];
+
+// Fixed-point sine for angle a in ANG_FULL (1024 steps = 360 degrees).
+// Returns -1024..+1024.
+fn sin_fp(a: i64) -> i64 {
+    let mut u: i64 = a % ANG_FULL;
+    if (u < 0) { u += ANG_FULL; }
+    let mut q: i64 = 0;
+    let mut neg: bool = false;
+    if (u < 256) {
+        q = u;
+    } else if (u < 512) {
+        q = 512 - u;
+    } else if (u < 768) {
+        q = u - 512;
+        neg = true;
+    } else {
+        q = 1024 - u;
+        neg = true;
+    }
+    let idx: i64 = q / 4;
+    let rem: i64 = q % 4;
+    let mut val: i64 = 1024;
+    if (idx < 64) {
+        let a0: i64 = SIN_Q[idx];
+        let a1: i64 = SIN_Q[idx + 1];
+        val = a0 + ((a1 - a0) * rem) / 4;
+    }
+    return neg ? -val : val;
+}
+
+fn cos_fp(a: i64) -> i64 {
+    return sin_fp(a + 256);
+}
+
+// Fast integer square root (Newton-Raphson, exact floor(sqrt(n))).
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 65536) { x = 1024; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut it: i64 = 0;
+    while (y < x && it < 16) {
+        x = y;
+        if (x <= 0) { return 0; }
+        y = (x + n / x) / 2;
+        it += 1;
+    }
+    return x;
+}
+
+// Continuous rolling hill heightfield y(wx) in FP units.
+// Negative y is higher altitude; y = 0 is the flat launch pad at x = 0.
+fn terrain_y(wx: i64) -> i64 {
+    if (wx <= 0) { return 0; }
+
+    // Smooth fade-in over the first 72 pixels so the starting pad is level.
+    let mut b0: i64 = 1024;
+    if (wx < 72 * FP) {
+        b0 = (wx * 1024) / (72 * FP);
+    }
+
+    // Progressive alpine difficulty ramp (0..1024 over 600 meters = 4800 px).
+    let d_px: i64 = wx / FP;
+    let diff: i64 = clamp_i64((d_px * 1024) / 4800, 0, 1024);
+
+    // Four harmonic waves at coprime wavelengths for natural, non-repeating ridges.
+    let ph1: i64 = (wx * 5) / 1024;          // ~205 px primary rolling hills
+    let ph2: i64 = (wx * 9) / 1024 + 170;    // ~114 px medium crests & kickers
+    let ph3: i64 = (wx * 2) / 1024 + 380;    // ~512 px broad mountain swells
+    let ph4: i64 = (wx * 14) / 1024 + 90;    // ~73 px alpine moguls (fade in later)
+
+    let a1: i64 = 13 + (diff * 15) / 1024;
+    let a2: i64 = 6 + (diff * 10) / 1024;
+    let a3: i64 = 16 + (diff * 24) / 1024;
+    let a4: i64 = (diff * 6) / 1024;
+
+    let h: i64 = -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    return (h * b0) / 1024;
+}
+
+// Terrain slope dy over a 4-pixel span centered at wx (scaled by 1/16 for overflow safety).
+fn terrain_dy_scaled(wx: i64) -> i64 {
+    let yl: i64 = terrain_y(wx - 2 * FP);
+    let yr: i64 = terrain_y(wx + 2 * FP);
+    return (yr - yl) / 16;
+}
+
+// ---- particles (ring buffer) ----
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_i;
+    g_pt_i = (g_pt_i + 1) % MAX_PT;
+    pt[i].x = x;
+    pt[i].y = y;
+    pt[i].vx = vx;
+    pt[i].vy = vy;
+    pt[i].life = life;
+    pt[i].col = col;
+}
+
+fn burst_parts(x: i64, y: i64, n: i64, col: i64, spread: i64, up: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(spread * 2) - spread;
+        let vy: i64 = -rnd(up) - 140;
+        emit_part(x, y, vx, vy, 12 + rnd(14), col);
+    }
+}
+
+fn update_parts() {
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        if (pt[i].life > 0) {
+            pt[i].x += pt[i].vx;
+            pt[i].y += pt[i].vy;
+            pt[i].vy += 28;
+            pt[i].life -= 1;
+        }
+    }
+}
+
+fn clear_parts() {
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        pt[i].life = 0;
+    }
+}
+
+// ---- floating score / bonus popup ----
+fn trigger_pop(kind: i64, val: i64, x: i64, y: i64) {
+    g_pop_kind = kind;
+    g_pop_val = val;
+    g_pop_x = x;
+    g_pop_y = y;
+    g_pop_t = 44;
+}
+
+// ---- pickups (fuel canisters & coin arcs) ----
+fn clear_pickups() {
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        pk[i].kind = PK_NONE;
+    }
+    g_next_fuel_x = 300 * FP;
+    g_next_coin_x = 95 * FP;
+}
+
+fn add_pickup(kind: i64, x: i64, y: i64) {
+    // Prefer an empty or far-behind slot before overwriting via ring index.
+    let mut slot: i64 = -1;
+    let cutoff: i64 = g_camx - 40 * FP;
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        if (pk[i].kind == PK_NONE || pk[i].x < cutoff) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = g_pk_i;
+        g_pk_i = (g_pk_i + 1) % MAX_PK;
+    }
+    pk[slot].kind = kind;
+    pk[slot].x = x;
+    pk[slot].y = y;
+}
+
+// Continuously populates fuel canisters and coin arcs ahead of the camera.
+fn spawn_ahead() {
+    let horizon: i64 = g_camx + 210 * FP;
+
+    // Guaranteed reachable fuel canisters every 330..390 pixels (~41..49m).
+    while (g_next_fuel_x < horizon) {
+        let fx: i64 = g_next_fuel_x;
+        let fy: i64 = terrain_y(fx) - 8 * FP;
+        add_pickup(PK_FUEL, fx, fy);
+        g_next_fuel_x += (330 + rnd(60)) * FP;
+    }
+
+    // Coin arcs of 4 coins hugging hilltops and slopes.
+    while (g_next_coin_x < horizon) {
+        let cx0: i64 = g_next_coin_x;
+        // Skip coin group if right on top of a fuel can.
+        let mut near_fuel: bool = false;
+        for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+            if (pk[i].kind == PK_FUEL && abs_i64(pk[i].x - cx0) < 36 * FP) {
+                near_fuel = true;
+            }
+        }
+        if (!near_fuel) {
+            let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
+            for (let mut k: i64 = 0; k < 4; k += 1) {
+                let xk: i64 = cx0 + k * 14 * FP;
+                let lift: i64 = (k == 1 || k == 2) ? arc_lift : 9 * FP;
+                add_pickup(PK_COIN, xk, terrain_y(xk) - lift);
+            }
+        }
+        g_next_coin_x += (120 + rnd(70)) * FP;
+    }
+}
+
+// Collect fuel cans and coins that overlap the chassis or wheels.
+fn check_pickups() {
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        let k: i64 = pk[i].kind;
+        if (k == PK_NONE) { continue; }
+        let dx: i64 = abs_i64(pk[i].x - g_cx);
+        let dy: i64 = abs_i64(pk[i].y - g_cy);
+        let rdx: i64 = abs_i64(pk[i].x - g_rw_x);
+        let rdy: i64 = abs_i64(pk[i].y - g_rw_y);
+        let fdx: i64 = abs_i64(pk[i].x - g_fw_x);
+        let fdy: i64 = abs_i64(pk[i].y - g_fw_y);
+        let hit: bool = (dx < 14 * FP && dy < 13 * FP) ||
+                        (rdx < 10 * FP && rdy < 10 * FP) ||
+                        (fdx < 10 * FP && fdy < 10 * FP);
+        if (hit) {
+            let px: i64 = pk[i].x;
+            let py: i64 = pk[i].y;
+            pk[i].kind = PK_NONE;
+            if (k == PK_FUEL) {
+                g_fuel = FUEL_MAX;
+                g_stall_frames = 0;
+                g_score += 50;
+                burst_parts(px, py, 10, GLOW, 520, 480);
+                trigger_pop(2, 0, px, py - 8 * FP);
+                sfx_fuel();
+            } else {
+                g_coins += 1;
+                g_score += COIN_PTS;
+                burst_parts(px, py, 6, AMBER, 420, 400);
+                trigger_pop(1, COIN_PTS, px, py - 6 * FP);
+                sfx_coin();
+            }
+        }
+    }
+}

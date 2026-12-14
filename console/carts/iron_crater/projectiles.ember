@@ -1,0 +1,259 @@
+// IRON CRATER - projectile physics, cluster airburst, impact detection,
+// circular blast damage, knockback and turn resolution.
+
+fn shell_speed(power: i64, kind: i64) -> i64 {
+    let base: i64 = 190 + (iclamp(power, POW_MIN, POW_MAX) * 550) / 100;
+    if (kind == W_BUNKER) { return (base * 92) / 100; }
+    return base;
+}
+
+fn barrel_tip_x(ti: i64) -> i64 {
+    return tk_x[ti] / FP + (icos(tk_ang[ti]) * BARREL_LEN) / FP;
+}
+
+fn barrel_tip_y(ti: i64) -> i64 {
+    return tk_y[ti] / FP - 5 - (isin(tk_ang[ti]) * BARREL_LEN) / FP;
+}
+
+fn spawn_shell(owner: i64, kind: i64, x: i64, y: i64, vx: i64, vy: i64) {
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] == 0) {
+            sh_act[i] = 1;
+            sh_own[i] = owner;
+            sh_knd[i] = kind;
+            sh_x[i] = x;
+            sh_y[i] = y;
+            sh_vx[i] = vx;
+            sh_vy[i] = vy;
+            sh_age[i] = 0;
+            sh_spl[i] = 0;
+            return;
+        }
+    }
+}
+
+fn fire_tank_weapon(ti: i64) {
+    let kind: i64 = tk_weap[ti];
+    if (kind == W_BUNKER && tk_am1[ti] > 0) { tk_am1[ti] -= 1; }
+    else if (kind == W_SPLIT && tk_am2[ti] > 0) { tk_am2[ti] -= 1; }
+
+    let ang: i64 = tk_ang[ti];
+    let spd: i64 = shell_speed(tk_pow[ti], kind);
+    let vx: i64 = (icos(ang) * spd) / FP;
+    let vy: i64 = -(isin(ang) * spd) / FP;
+    let mx: i64 = barrel_tip_x(ti);
+    let my: i64 = barrel_tip_y(ti);
+
+    spawn_shell(ti, kind, mx * FP, my * FP, vx, vy);
+    tk_lpow[ti] = tk_pow[ti];
+    tk_rec[ti] = 8;
+
+    // Auto-fallback to standard shell if special ammo ran out
+    if (kind == W_BUNKER && tk_am1[ti] <= 0) { tk_weap[ti] = W_SHELL; }
+    if (kind == W_SPLIT && tk_am2[ti] <= 0) { tk_weap[ti] = W_SHELL; }
+
+    // Muzzle flash sparks
+    for (let mut p: i64 = 0; p < 5; p += 1) {
+        emit_part(mx * FP, my * FP, vx / 3 + rnd(180) - 90, vy / 3 + rnd(180) - 90, 8 + rnd(8), GLOW, 4);
+    }
+
+    g_shots += 1;
+    g_charging = false;
+    g_state = ST_FLIGHT;
+    g_st_t = 0;
+    sfx_fire(kind);
+}
+
+fn split_shell(si: i64) {
+    sh_spl[si] = 1;
+    let x: i64 = sh_x[si];
+    let y: i64 = sh_y[si];
+    let vx: i64 = sh_vx[si];
+    let vy: i64 = sh_vy[si];
+    let own: i64 = sh_own[si];
+
+    sh_knd[si] = W_MINI;
+    sh_vy[si] = vy - 30;
+    spawn_shell(own, W_MINI, x, y, vx - 78, vy - 55);
+    spawn_shell(own, W_MINI, x, y, vx + 78, vy - 55);
+
+    burst_fire(x / FP, y / FP, 5);
+    sfx_split();
+}
+
+fn explode_at(cx: i64, cy: i64, kind: i64, owner: i64, direct_tank: i64) {
+    let mut radius: i64 = 12;
+    let mut max_dmg: i64 = 34;
+    if (kind == W_BUNKER) { radius = 19; max_dmg = 46; }
+    else if (kind == W_MINI) { radius = 9; max_dmg = 22; }
+    else if (kind == W_SPLIT) { radius = 11; max_dmg = 26; }
+
+    // Carve circular crater into destructible terrain and shatter cover blocks
+    carve_crater(cx, cy, radius);
+
+    // Visual fireball, dirt clods, sparks, screen shake & flash
+    spawn_blast(cx, cy, radius);
+    burst_dirt(cx, cy, kind == W_BUNKER ? 14 : 9, STEEL);
+    burst_fire(cx, cy, kind == W_BUNKER ? 10 : 7);
+    g_shake = iclamp(g_shake + (kind == W_BUNKER ? 12 : 7), 0, 16);
+    if (kind == W_BUNKER) { g_flash = 3; }
+    sfx_boom(radius);
+
+    // Apply blast damage and knockback to tanks within splash radius
+    let dmg_reach: i64 = radius + 7;
+    for (let mut ti: i64 = 0; ti < MAX_TANKS; ti += 1) {
+        if (tk_alive[ti] == 0) { continue; }
+        let tx: i64 = tk_x[ti] / FP;
+        let ty: i64 = tk_y[ti] / FP - 3;
+        let dx: i64 = tx - cx;
+        let dy: i64 = ty - cy;
+        let dist: i64 = isqrt(dx * dx + dy * dy);
+        if (dist <= dmg_reach || ti == direct_tank) {
+            let is_direct: bool = (ti == direct_tank) || (dist <= 4);
+            let mut dmg: i64 = 6 + ((dmg_reach - iclamp(dist, 0, dmg_reach)) * (max_dmg - 6)) / dmg_reach;
+            if (is_direct) { dmg += 8; }
+            if (tk_heavy[ti] != 0) { dmg = (dmg * 82) / 100; }
+            if (dmg < 4) { dmg = 4; }
+
+            tk_hp[ti] -= dmg;
+            tk_fl[ti] = 16;
+            let push: i64 = is_direct ? 160 : 95;
+            if (dx < 0) { tk_vx[ti] -= push; } else { tk_vx[ti] += push; }
+            tk_vy[ti] = -120;
+
+            spawn_pop(tx - 4, ty - 10, dmg, is_direct ? SPARK : AMBER);
+            if (is_direct) { spawn_pop(tx - 10, ty - 18, -1, GLOW); }
+
+            if (owner >= 0 && owner < MAX_TANKS && tk_team[owner] == 0 && tk_team[ti] != 0) {
+                g_hits += 1;
+                g_score += dmg * 4 + (is_direct ? 50 : 0);
+            }
+
+            if (tk_hp[ti] <= 0) {
+                tk_hp[ti] = 0;
+                tk_alive[ti] = 0;
+                spawn_blast(tx, ty, 16);
+                burst_fire(tx, ty, 12);
+                burst_dirt(tx, ty, 10, EMBER);
+                g_shake = 16;
+                g_flash = 4;
+                sfx_tank_kill();
+                if (owner >= 0 && owner < MAX_TANKS && tk_team[owner] == 0 && tk_team[ti] != 0) {
+                    g_score += tk_heavy[ti] != 0 ? 400 : 250;
+                }
+            } else {
+                sfx_tank_hit(is_direct);
+            }
+        }
+    }
+}
+
+fn hit_block_at(px: i64, py: i64) -> bool {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] != 0) {
+            if (px >= bl_x[i] && px < bl_x[i] + bl_w[i] &&
+                py >= bl_y[i] && py < bl_y[i] + bl_h[i]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn hit_tank_at(px: i64, py: i64, owner: i64, age: i64) -> i64 {
+    for (let mut ti: i64 = 0; ti < MAX_TANKS; ti += 1) {
+        if (tk_alive[ti] == 0) { continue; }
+        if (ti == owner && age < 8) { continue; }
+        let tx: i64 = tk_x[ti] / FP;
+        let ty: i64 = tk_y[ti] / FP;
+        if (px >= tx - 5 && px <= tx + 5 && py >= ty - 7 && py <= ty + 1) {
+            return ti;
+        }
+    }
+    return -1;
+}
+
+fn any_shell_active() -> bool {
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] != 0) { return true; }
+    }
+    return false;
+}
+
+fn update_shells() {
+    let manual_split: bool = btnp(BTN_A);
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] == 0) { continue; }
+        sh_age[i] += 1;
+        sh_vx[i] += g_wind;
+
+        // Split cluster shell at apex or on manual A tap
+        if (sh_knd[i] == W_SPLIT && sh_spl[i] == 0) {
+            if ((sh_vy[i] >= 0 && sh_age[i] >= 10) ||
+                (manual_split && sh_age[i] >= 6 && tk_ai[sh_own[i]] == 0)) {
+                split_shell(i);
+            }
+        }
+
+        // 2 substeps per frame prevent tunneling through thin peaks or tanks
+        let g_step: i64 = (sh_knd[i] == W_BUNKER) ? (GRAV + 2) : GRAV;
+        let mut sx: i64 = sh_x[i];
+        let mut sy: i64 = sh_y[i];
+        let vx: i64 = sh_vx[i];
+        let mut vy: i64 = sh_vy[i];
+        let mut hit: bool = false;
+
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            sx += vx;
+            sy += vy;
+            vy += g_step;
+
+            let px: i64 = sx / FP;
+            let py: i64 = sy / FP;
+
+            if (px < -8 || px >= SCR_W + 8 || py >= Y_FLOOR + 4) {
+                sh_act[i] = 0;
+                hit = true;
+                break;
+            }
+
+            if (px >= 0 && px < SCR_W && py >= TOP_HUD) {
+                let direct: i64 = hit_tank_at(px, py, sh_own[i], sh_age[i]);
+                if (direct >= 0) {
+                    sh_act[i] = 0;
+                    explode_at(px, py, sh_knd[i], sh_own[i], direct);
+                    hit = true;
+                    break;
+                }
+                if (hit_block_at(px, py)) {
+                    sh_act[i] = 0;
+                    explode_at(px, py, sh_knd[i], sh_own[i], -1);
+                    hit = true;
+                    break;
+                }
+                let ty: i64 = terr_at(px);
+                if (py >= ty) {
+                    sh_act[i] = 0;
+                    explode_at(px, ty, sh_knd[i], sh_own[i], -1);
+                    hit = true;
+                    break;
+                }
+            }
+        }
+
+        sh_x[i] = sx;
+        sh_y[i] = sy;
+        sh_vy[i] = vy;
+
+        if (!hit && sh_act[i] != 0 && sh_age[i] % 2 == 0) {
+            let k: i64 = sh_knd[i];
+            let tcol: i64 = (k == W_BUNKER) ? AMBER : ((k == W_MINI) ? FLAME : FOG);
+            emit_part(sx, sy, rnd(24) - 12, -16 - rnd(24), 10 + rnd(8), tcol, 0);
+        }
+    }
+
+    if (!any_shell_active()) {
+        g_state = ST_SETTLE;
+        g_st_t = 0;
+    }
+}

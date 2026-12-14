@@ -453,8 +453,9 @@ static void sec_nomodule() {
 
 static void sec_embedded(const std::vector<std::string>& cart_names) {
     section(2, "embedded carts");
-    check(ec_cart_count() == 4, "ec_cart_count == 4");
-    for (int i = 0; i < 4; ++i) {
+    const int n = static_cast<int>(cart_names.size());
+    check(ec_cart_count() == n, "ec_cart_count == " + std::to_string(n));
+    for (int i = 0; i < n; ++i) {
         const std::string name(ec_cart_name_ptr(i), size_t(ec_cart_name_len(i)));
         check(name == cart_names[size_t(i)], "cart " + std::to_string(i) + " is '" + cart_names[size_t(i)] + "' (got '" + name + "')");
         const std::string src(ec_cart_src_ptr(i), size_t(ec_cart_src_len(i)));
@@ -1651,8 +1652,9 @@ static void sec_abi() {
           "an emptied editor loads and reports 'no functions in the cart'");
     check(ec_cart_name_ptr(-1)[0] == 0 && ec_cart_name_len(-1) == 0 && ec_cart_src_len(-1) == 0 && ec_cart_src_ptr(-1)[0] == 0,
           "ec_cart_* with index -1: empty");
-    check(ec_cart_name_ptr(4)[0] == 0 && ec_cart_name_len(4) == 0 && ec_cart_src_len(4) == 0 && ec_cart_src_ptr(4)[0] == 0,
-          "ec_cart_* with index 4: empty");
+    const int n_carts = ec_cart_count();
+    check(ec_cart_name_ptr(n_carts)[0] == 0 && ec_cart_name_len(n_carts) == 0 && ec_cart_src_len(n_carts) == 0 && ec_cart_src_ptr(n_carts)[0] == 0,
+          "ec_cart_* with index ec_cart_count(): empty");
     check(ec_cart_name_len(1000000) == 0 && ec_cart_src_len(0x7fffffff) == 0 && ec_cart_name_len(-0x7fffffff) == 0,
           "ec_cart_* with huge indices: empty");
     check(ec_stat(-1) == 0 && ec_stat(16) == 0 && ec_stat(1000000) == 0 && ec_stat(0x7fffffff) == 0, "ec_stat of an unknown selector is 0");
@@ -5868,7 +5870,7 @@ int main(int argc, char** argv) {
     std::printf(g_home_gates ? "carts: live\n" : "carts: live (homefire: info until golden)\n");
     if (golden_exists && !golden_parsed) { std::printf("FAIL cannot parse the golden file %s\n", golden_path.c_str()); return 1; }
 
-    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings"};
+    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater"};
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);

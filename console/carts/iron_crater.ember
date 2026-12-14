@@ -1,0 +1,2190 @@
+// IRON CRATER - a destructible-terrain artillery tank battle game for Ember Pocket.
+//
+// Command your armored tank across five volcanic battlefields (or challenge a friend
+// in 2P hotseat). Blast circular craters into layered rock, collapse enemy cover,
+// drop rivals into pits, and read the shifting wind to land direct hits.
+//
+//   LEFT / RIGHT   drive tank (uses turn fuel)
+//   UP / DOWN      raise or lower turret barrel
+//   HOLD A         charge shot power; release to fire (tap A mid-flight to split cluster)
+//   B              cycle weapon: SHL (standard), HVY (crater buster), SPL (3-way cluster)
+//   SELECT         flip turret left / right
+//   START          pause
+
+// --- begin import: constants.ember ---
+// IRON CRATER - constants, lookup tables and flat game state arrays.
+
+// ---- fixed 16-color Ember Pocket palette ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprites ----
+const S_TANK_P1: i64 = 0;
+const S_TANK_EN: i64 = 1;
+const S_TANK_HV: i64 = 2;
+const S_WRECK: i64 = 3;
+const S_CRATE: i64 = 4;
+
+// ---- screen and world layout ----
+const SCR_W: i64 = 160;
+const SCR_H: i64 = 144;
+const COLS: i64 = 80;         // 80 terrain columns x 2px = 160px
+const COL_W: i64 = 2;
+const TOP_HUD: i64 = 12;      // top bar occupies y = 0..11
+const Y_MIN: i64 = 34;        // highest possible hill crest
+const Y_FLOOR: i64 = 128;     // bedrock floor line (terrain stops here)
+const BOT_HUD: i64 = 130;     // bottom tactical bar occupies y = 130..143
+const FP: i64 = 256;          // fixed-point scale (1 px = 256 sub-pixels)
+
+// ---- capacities ----
+const MAX_TANKS: i64 = 3;
+const MAX_SHELLS: i64 = 6;
+const MAX_BLOCKS: i64 = 12;
+const MAX_BLASTS: i64 = 6;
+const MAX_PARTS: i64 = 28;
+const MAX_POPS: i64 = 6;
+const MAX_ASH: i64 = 12;
+const MAX_STAGES: i64 = 5;
+
+// ---- physics and tuning ----
+const GRAV: i64 = 12;         // shell gravity per substep (2 substeps/frame)
+const TANK_GRAV: i64 = 32;    // tank fall gravity per frame
+const TURN_FUEL: i64 = 34;    // driving pixels allowed per turn
+const POW_MIN: i64 = 24;      // minimum launch power %
+const POW_MAX: i64 = 100;     // maximum launch power %
+const CHARGE_RATE: i64 = 2;   // power % gained per frame while holding A
+const BARREL_LEN: i64 = 7;    // cannon barrel length in pixels
+const MAX_CLIMB: i64 = 3;     // max step-up height when driving
+
+// ---- weapons ----
+const W_SHELL: i64 = 0;       // standard artillery shell (unlimited)
+const W_BUNKER: i64 = 1;      // heavy crater / bunker-buster shell
+const W_SPLIT: i64 = 2;       // 3-way cluster splitter shell
+const W_MINI: i64 = 3;        // cluster sub-munition (internal)
+
+// ---- top-level modes ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_VICTORY: i64 = 2;
+const M_OVER: i64 = 3;
+
+// ---- play sub-states ----
+const ST_INTRO: i64 = 0;      // stage title card banner
+const ST_AIM: i64 = 1;        // active human tank aim/drive/charge
+const ST_AI_WAIT: i64 = 2;    // AI thinking + repositioning
+const ST_AI_AIM: i64 = 3;     // AI slewing barrel and charging
+const ST_FLIGHT: i64 = 4;     // shells flying in the air
+const ST_SETTLE: i64 = 5;     // craters crumbling, blasts fading, tanks settling
+const ST_CLEAR: i64 = 6;      // stage cleared celebration before next stage
+
+// ---- integer sine table for 0..90 degrees (scaled by 256) ----
+const SIN_TAB: i64[91] = [
+    0, 4, 9, 13, 18, 22, 27, 31, 36, 40,
+    44, 49, 53, 58, 62, 66, 71, 75, 79, 83,
+    88, 92, 96, 100, 104, 108, 112, 116, 120, 124,
+    128, 132, 136, 139, 143, 147, 150, 154, 158, 161,
+    165, 168, 171, 175, 178, 181, 184, 187, 190, 193,
+    196, 199, 202, 204, 207, 210, 212, 215, 217, 219,
+    222, 224, 226, 228, 230, 232, 234, 236, 237, 239,
+    241, 242, 243, 245, 246, 247, 248, 249, 250, 251,
+    252, 253, 254, 254, 255, 255, 255, 256, 256, 256, 256
+];
+
+// ---- game globals ----
+global g_mode: i64 = 0;
+global g_state: i64 = 0;
+global g_vs_p2: bool = false;     // false = 1P campaign, true = 2P hotseat
+global g_paused: bool = false;
+global g_t: i64 = 0;              // frames in current mode
+global g_st_t: i64 = 0;           // frames in current play sub-state
+global g_stage: i64 = 1;          // 1..5
+global g_turn_num: i64 = 1;
+global g_active: i64 = 0;         // index into tank arrays (0..2)
+global g_wind: i64 = 0;           // -5..+5 wind speed
+global g_score: i64 = 0;
+global g_hi: i64 = 0;
+global g_newbest: bool = false;
+global g_winner: i64 = 0;         // 0 = P1, 1 = P2/AI
+global g_shake: i64 = 0;
+global g_flash: i64 = 0;          // brief sky explosion flash
+global g_charging: bool = false;
+global g_charge_dir: i64 = 1;
+global g_craters: i64 = 0;        // total craters carved this run
+global g_shots: i64 = 0;
+global g_hits: i64 = 0;
+
+// AI turn scratchpad
+global g_ai_move: i64 = 0;
+global g_ai_ang: i64 = 135;
+global g_ai_pow: i64 = 60;
+global g_ai_weap: i64 = 0;
+
+// Terrain settling window (column indices 0..79)
+global g_settle_c0: i64 = 1;
+global g_settle_c1: i64 = 78;
+global g_settle_ticks: i64 = 0;
+
+// Sound jingle sequencer and particle ring cursor
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_pi: i64 = 0;
+
+// ---- destructible terrain (80 columns x 2px = 160px) ----
+global g_terr: i64[80] = [
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96,
+    96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96, 96
+];
+
+// Scorch depth per column (>0 means crater blasted here: renders charred rim)
+global g_scorch: i64[80] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+
+// Distant volcanic ridge silhouette (32 segments x 5px = 160px)
+global g_bg_ridge: i64[32] = [
+    72, 68, 63, 59, 62, 66, 70, 74, 71, 65, 58, 52, 55, 61, 67, 73,
+    76, 72, 64, 57, 50, 53, 60, 68, 72, 69, 63, 56, 51, 56, 62, 69
+];
+
+// Ambient drifting ash/wind specks
+global g_ash_x: i64[12] = [10, 24, 38, 52, 66, 80, 94, 108, 122, 136, 150, 74];
+global g_ash_y: i64[12] = [20, 44, 28, 62, 34, 50, 22, 58, 40, 26, 54, 18];
+
+// ---- flat tank pool (3 tanks) ----
+global tk_alive: i64[3] = [0, 0, 0];
+global tk_team: i64[3] = [0, 1, 1];
+global tk_ai: i64[3] = [0, 1, 1];
+global tk_heavy: i64[3] = [0, 0, 0];
+global tk_x: i64[3] = [0, 0, 0];
+global tk_y: i64[3] = [0, 0, 0];
+global tk_vx: i64[3] = [0, 0, 0];
+global tk_vy: i64[3] = [0, 0, 0];
+global tk_hp: i64[3] = [100, 100, 100];
+global tk_mhp: i64[3] = [100, 100, 0];
+global tk_ang: i64[3] = [45, 135, 135];
+global tk_pow: i64[3] = [55, 55, 55];
+global tk_lpow: i64[3] = [0, 0, 0];
+global tk_fuel: i64[3] = [34, 34, 34];
+global tk_weap: i64[3] = [0, 0, 0];
+global tk_am1: i64[3] = [3, 3, 3];
+global tk_am2: i64[3] = [3, 3, 3];
+global tk_fl: i64[3] = [0, 0, 0];
+global tk_rec: i64[3] = [0, 0, 0];
+
+// ---- flat shell pool (6 shells) ----
+global sh_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_own: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_knd: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_vx: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_vy: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_age: i64[6] = [0, 0, 0, 0, 0, 0];
+global sh_spl: i64[6] = [0, 0, 0, 0, 0, 0];
+
+// ---- flat destructible cover block pool (12 blocks) ----
+global bl_act: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_knd: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_x: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_y: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bl_w: i64[12] = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6];
+global bl_h: i64[12] = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6];
+global bl_hp: i64[12] = [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
+global bl_mhp: i64[12] = [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
+
+// ---- flat blast ring pool (6 blasts) ----
+global ex_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_r: i64[6] = [10, 10, 10, 10, 10, 10];
+global ex_t: i64[6] = [0, 0, 0, 0, 0, 0];
+global ex_mt: i64[6] = [18, 18, 18, 18, 18, 18];
+
+// ---- flat particle ring pool (28 particles) ----
+global pt_x: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_y: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vx: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_vy: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_life: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_mlife: i64[28] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+global pt_col: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_grav: i64[28] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+// ---- flat damage popup pool (6 popups) ----
+global pp_act: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_x: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_y: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_val: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_col: i64[6] = [0, 0, 0, 0, 0, 0];
+global pp_t: i64[6] = [0, 0, 0, 0, 0, 0];
+
+// ---- pure integer math helpers ----
+fn iabs(v: i64) -> i64 { return v < 0 ? -v : v; }
+
+fn iclamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while (y < x) {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+fn isin(deg: i64) -> i64 {
+    let d: i64 = iclamp(deg, 0, 180);
+    if (d <= 90) { return SIN_TAB[d]; }
+    return SIN_TAB[180 - d];
+}
+
+fn icos(deg: i64) -> i64 {
+    let d: i64 = iclamp(deg, 0, 180);
+    if (d <= 90) { return SIN_TAB[90 - d]; }
+    return -SIN_TAB[d - 90];
+}
+// --- end import: constants.ember ---
+// --- begin import: audio.ember ---
+// IRON CRATER - procedural sound effects, fanfare jingles and original music.
+
+// Note jingles (Hz, -1 terminator): 0=START, 5=STAGE CLEAR, 11=DEFEAT
+const JINGLE: i64[16] = [
+    330, 440, 554, 659, -1,
+    440, 554, 659, 880, 1108, -1,
+    392, 349, 311, 261, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(520);
+}
+
+fn tick_audio() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 85);
+    g_seq_i += 1;
+    g_seq_t = 5;
+}
+
+fn sfx_ui() {
+    voice(0, 6);
+    tone(660, 880, 35);
+}
+
+fn sfx_weapon() {
+    voice(1, 7);
+    tone(420, 640, 45);
+}
+
+fn sfx_flip() {
+    voice(2, 6);
+    tone(520, 390, 40);
+}
+
+fn sfx_tread() {
+    voice(4, 3);
+    tone(110, 85, 22);
+}
+
+fn sfx_charge(pow: i64) {
+    voice(2, 4);
+    let f: i64 = 180 + pow * 5;
+    tone(f, f + 18, 28);
+}
+
+fn sfx_fire(kind: i64) {
+    if (kind == W_BUNKER) {
+        voice(4, 13); tone(150, 42, 240);
+        voice(2, 10); tone(220, 68, 170);
+        music_duck(280);
+    } else if (kind == W_SPLIT) {
+        voice(4, 10); tone(210, 75, 160);
+        voice(1, 8); tone(540, 260, 120);
+        music_duck(200);
+    } else {
+        voice(4, 11); tone(180, 55, 180);
+        voice(2, 8); tone(310, 95, 120);
+        music_duck(200);
+    }
+}
+
+fn sfx_split() {
+    voice(1, 9); tone(880, 440, 75);
+    voice(4, 7); tone(360, 140, 60);
+}
+
+fn sfx_boom(radius: i64) {
+    let dur: i64 = 180 + radius * 16;
+    let vol: i64 = iclamp(8 + radius / 3, 8, 15);
+    voice(4, vol); tone(110, 28, dur);
+    voice(2, vol - 2); tone(150, 38, dur - 40);
+    music_duck(dur + 80);
+}
+
+fn sfx_crumble() {
+    voice(4, 5); tone(95, 45, 70);
+}
+
+fn sfx_tank_hit(direct: bool) {
+    if (direct) {
+        voice(0, 11); tone(760, 180, 160);
+        voice(1, 9); tone(1040, 520, 110);
+    } else {
+        voice(2, 8); tone(460, 150, 110);
+    }
+}
+
+fn sfx_tank_kill() {
+    voice(4, 15); tone(140, 24, 560);
+    voice(2, 11); tone(280, 45, 420);
+    music_duck(600);
+}
+
+fn sfx_crate() {
+    voice(1, 8); tone(587, 880, 90);
+}
+
+// @tune title begin  gen=1 mood=tense seed=1 rolls=0.0.0.0.0
+// Original Ember Pocket chiptune title track for IRON CRATER.
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode dorian lead square 5
+lead   0.0.4.3.2.0.2...|4.4.7.6.4.2.0...|2.3.4.6.7.6.4.2.|3.2.0...0.......
+bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.r.|r.r.o.r.f.t.r...
+arp    2...............|2...............|2...............|2...............
+drums  5..43.4.5..43.62|5..43.4.5..43.62|5..43.4.5..43.62|5.5.3.4.5.4.6262
+chords 0340
+    """);
+}
+// @tune title end
+
+// @tune battle begin  gen=1 mood=tense seed=2 rolls=0.0.0.0.0
+// Original Ember Pocket chiptune battle track for IRON CRATER.
+fn tune_battle() {
+    music(r"""tune battle tps 9 key A mode minor lead saw 4
+lead   0...2.3.4...2.0.|3...2.0.1...0...|4...5.7.6...4.2.|3...2.1.0.......
+bass   r.r.r.o.r.r.f.r.|r.r.r.o.r.r.f.r.|r.r.r.o.r.r.f.r.|r.r.r.o.f.t.r...
+arp    -...............|-...............|-...............|-...............
+drums  5..4.34.5..4.36.|5..4.34.5..4.362|5..4.34.5..4.36.|5.54.34.5.436262
+chords 0534
+    """);
+}
+// @tune battle end
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_battle(); }
+    else { music_stop(); }
+}
+// --- end import: audio.ember ---
+// --- begin import: world.ember ---
+// IRON CRATER - destructible layered terrain, circular crater carving,
+// loose-dirt settling, destructible cover blocks, blasts, particles and wind.
+
+// ---- terrain helpers (80 columns x 2px) ----
+fn terr_at(x: i64) -> i64 {
+    let mut c: i64 = x / COL_W;
+    if (c < 0) { c = 0; } else if (c >= COLS) { c = COLS - 1; }
+    return g_terr[c];
+}
+
+// Average ground height across a tank's footprint [cx-4 .. cx+4]
+fn ground_under(cx: i64) -> i64 {
+    let mut c0: i64 = cx / COL_W;
+    if (c0 < 2) { c0 = 2; } else if (c0 > COLS - 3) { c0 = COLS - 3; }
+    return (g_terr[c0 - 2] + g_terr[c0 - 1] + g_terr[c0] + g_terr[c0 + 1] + g_terr[c0 + 2]) / 5;
+}
+
+// Smooth hill hump centered at pixel cx with pixel half-width hw and height h (>0 raises)
+fn add_hill(cx: i64, hw: i64, h: i64) {
+    let c0: i64 = iclamp((cx - hw) / COL_W, 0, COLS - 1);
+    let c1: i64 = iclamp((cx + hw) / COL_W, 0, COLS - 1);
+    for (let mut c: i64 = c0; c <= c1; c += 1) {
+        let d: i64 = iabs(c * COL_W + 1 - cx);
+        if (d < hw) {
+            let u: i64 = ((hw - d) * 256) / hw;
+            let bell: i64 = (u * u) / 256;
+            let lift: i64 = (h * bell) / 256;
+            g_terr[c] = iclamp(g_terr[c] - lift, Y_MIN, Y_FLOOR);
+        }
+    }
+}
+
+// Flatten a clean landing pad around pixel cx
+fn flatten_pad(cx: i64, hw: i64) {
+    let y: i64 = terr_at(cx);
+    let c0: i64 = iclamp((cx - hw) / COL_W, 0, COLS - 1);
+    let c1: i64 = iclamp((cx + hw) / COL_W, 0, COLS - 1);
+    for (let mut c: i64 = c0; c <= c1; c += 1) {
+        g_terr[c] = (g_terr[c] + y * 2) / 3;
+    }
+}
+
+// ---- destructible cover blocks ----
+fn clear_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        bl_act[i] = 0;
+    }
+}
+
+fn add_block(kind: i64, x: i64, y: i64, w: i64, h: i64) {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) {
+            let hp: i64 = kind == 1 ? 36 : (kind == 2 ? 12 : 20);
+            bl_act[i] = 1;
+            bl_knd[i] = kind;
+            bl_x[i] = iclamp(x, 4, SCR_W - w - 4);
+            bl_y[i] = iclamp(y, TOP_HUD + 4, Y_FLOOR - h);
+            bl_w[i] = w;
+            bl_h[i] = h;
+            bl_hp[i] = hp;
+            bl_mhp[i] = hp;
+            return;
+        }
+    }
+}
+
+// Place a vertical stack of destructible bunker blocks anchored on terrain
+fn add_pillar(cx: i64, rows: i64, kind: i64) {
+    let w: i64 = 7;
+    let h: i64 = 6;
+    let base: i64 = terr_at(cx);
+    for (let mut r: i64 = 0; r < rows; r += 1) {
+        add_block(kind, cx - w / 2, base - (r + 1) * h, w, h);
+    }
+}
+
+// Drop unsupported cover blocks when terrain beneath them is blasted away
+fn settle_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) { continue; }
+        let ix: i64 = bl_x[i];
+        let iy: i64 = bl_y[i];
+        let iw: i64 = bl_w[i];
+        let ih: i64 = bl_h[i];
+        let mut floor_y: i64 = terr_at(ix + iw / 2);
+        for (let mut j: i64 = 0; j < MAX_BLOCKS; j += 1) {
+            if (i != j && bl_act[j] != 0) {
+                let jy: i64 = bl_y[j];
+                if (jy >= iy + ih - 2 && ix < bl_x[j] + bl_w[j] - 1 && ix + iw > bl_x[j] + 1) {
+                    if (jy < floor_y) { floor_y = jy; }
+                }
+            }
+        }
+        let target_y: i64 = floor_y - ih;
+        if (iy < target_y) {
+            let ny: i64 = iy + 2;
+            bl_y[i] = ny > target_y ? target_y : ny;
+        }
+    }
+}
+
+// ---- battlefield generation (5 distinct stages + hotseat arenas) ----
+fn generate_world(stage: i64) {
+    clear_blocks();
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) { ex_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) { sh_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) { pp_act[i] = 0; }
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { pt_life[i] = 0; }
+    g_settle_ticks = 0;
+
+    // Base elevation and subtle micro-undulation
+    for (let mut c: i64 = 0; c < COLS; c += 1) {
+        let wave: i64 = isin((c * 6) % 180) / 48;
+        g_terr[c] = 100 - wave;
+        g_scorch[c] = 0;
+    }
+
+    // Distant volcanic ridge profile (varies by stage)
+    for (let mut i: i64 = 0; i < 32; i += 1) {
+        let a: i64 = (i * 23 + stage * 37) % 180;
+        let b: i64 = (i * 47 + stage * 13) % 180;
+        g_bg_ridge[i] = 74 - isin(a) / 14 - isin(b) / 28;
+    }
+
+    let layout: i64 = ((stage - 1) % MAX_STAGES) + 1;
+    if (layout == 1) {
+        // Stage 1: ASH VALLEY - broad central ridge with light cover
+        add_hill(80, 42, 26);
+        add_hill(24, 24, 10);
+        add_hill(136, 24, 12);
+        flatten_pad(24, 9);
+        flatten_pad(134, 9);
+    } else if (layout == 2) {
+        // Stage 2: TWIN PEAKS - two ridges with a deep gorge between
+        add_hill(48, 30, 30);
+        add_hill(114, 30, 34);
+        add_hill(80, 18, -14);
+        flatten_pad(22, 8);
+        flatten_pad(136, 8);
+    } else if (layout == 3) {
+        // Stage 3: IRON CITADEL - central fortified hill with iron walls
+        add_hill(80, 36, 34);
+        add_hill(20, 22, 16);
+        add_hill(140, 22, 14);
+        flatten_pad(20, 8);
+        flatten_pad(102, 7);
+        flatten_pad(140, 8);
+    } else if (layout == 4) {
+        // Stage 4: CRATER CANYON - jagged steep walls and narrow passes
+        add_hill(58, 22, 38);
+        add_hill(104, 24, 36);
+        add_hill(16, 18, 22);
+        add_hill(144, 18, 24);
+        flatten_pad(20, 8);
+        flatten_pad(82, 7);
+        flatten_pad(140, 8);
+    } else {
+        // Stage 5: MAGMA CORE - dramatic volcanic spire & twin bunkers
+        add_hill(80, 26, 46);
+        add_hill(34, 20, 16);
+        add_hill(126, 22, 20);
+        flatten_pad(20, 8);
+        flatten_pad(112, 7);
+        flatten_pad(142, 8);
+    }
+
+    // Light deterministic terrain micro-roughness (leaves pads smooth)
+    for (let mut c: i64 = 1; c < COLS - 1; c += 1) {
+        let px: i64 = c * COL_W;
+        if ((px > 34 && px < 92) || (px > 112 && px < 128)) {
+            g_terr[c] = iclamp(g_terr[c] + rnd(3) - 1, Y_MIN, Y_FLOOR);
+        }
+    }
+    // 1-pass gentle smoothing so slopes are crisp and drivable
+    for (let mut c: i64 = 1; c < COLS - 1; c += 1) {
+        g_terr[c] = (g_terr[c - 1] + g_terr[c] * 2 + g_terr[c + 1]) / 4;
+    }
+
+    // Place destructible bunkers and supply crates cleanly on final terrain
+    if (layout == 1) {
+        add_pillar(76, 2, 0);
+        add_pillar(84, 2, 0);
+        add_block(2, 54, terr_at(54) - 6, 6, 6);
+    } else if (layout == 2) {
+        add_pillar(50, 2, 1);
+        add_pillar(112, 2, 1);
+        add_block(2, 80, terr_at(80) - 6, 6, 6);
+    } else if (layout == 3) {
+        add_pillar(72, 3, 1);
+        add_pillar(80, 2, 0);
+        add_pillar(88, 3, 1);
+        add_block(2, 48, terr_at(48) - 6, 6, 6);
+    } else if (layout == 4) {
+        add_pillar(58, 2, 1);
+        add_pillar(104, 2, 1);
+        add_pillar(36, 1, 0);
+        add_block(2, 82, terr_at(82) - 6, 6, 6);
+    } else {
+        add_pillar(74, 3, 1);
+        add_pillar(86, 3, 1);
+        add_pillar(44, 2, 0);
+        add_pillar(122, 2, 1);
+        add_block(2, 60, terr_at(60) - 6, 6, 6);
+    }
+
+    // Initial wind for the stage
+    let max_w: i64 = iclamp(1 + stage, 2, 5);
+    g_wind = rnd(max_w * 2 + 1) - max_w;
+}
+
+// ---- circular crater carving + overhang collapse ----
+fn carve_crater(cx: i64, cy: i64, radius: i64) {
+    let c0: i64 = iclamp((cx - radius) / COL_W, 0, COLS - 1);
+    let c1: i64 = iclamp((cx + radius) / COL_W, 0, COLS - 1);
+    let r2: i64 = radius * radius;
+    let mut carved_cols: i64 = 0;
+
+    for (let mut c: i64 = c0; c <= c1; c += 1) {
+        let dx: i64 = (c * COL_W + 1) - cx;
+        let rem: i64 = r2 - dx * dx;
+        if (rem < 0) { continue; }
+        let dy: i64 = isqrt(rem);
+        let top_c: i64 = cy - dy;
+        let bot_c: i64 = cy + dy;
+        let surf: i64 = g_terr[c];
+
+        if (surf < bot_c) {
+            if (surf >= top_c) {
+                // Direct surface impact: carve circular bowl down to bot_c
+                g_terr[c] = iclamp(bot_c, Y_MIN, Y_FLOOR);
+            } else {
+                // Sub-surface hit (side of a cliff): collapse overhang downward
+                g_terr[c] = iclamp(surf + dy * 2, Y_MIN, Y_FLOOR);
+            }
+            g_scorch[c] = iclamp(4 + dy / 2, 3, 9);
+            carved_cols += 1;
+        } else if (surf - bot_c <= 3) {
+            if (g_scorch[c] < 3) { g_scorch[c] = 3; }
+        }
+    }
+
+    if (carved_cols > 0) {
+        g_craters += 1;
+        g_settle_c0 = iclamp(c0 - 2, 1, COLS - 2);
+        g_settle_c1 = iclamp(c1 + 2, 1, COLS - 2);
+        g_settle_ticks = 9;
+    }
+
+    damage_blocks(cx, cy, radius);
+}
+
+fn damage_blocks(cx: i64, cy: i64, radius: i64) {
+    let reach: i64 = radius + 4;
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) { continue; }
+        let bx: i64 = bl_x[i] + bl_w[i] / 2;
+        let by: i64 = bl_y[i] + bl_h[i] / 2;
+        let dx: i64 = bx - cx;
+        let dy: i64 = by - cy;
+        let d: i64 = isqrt(dx * dx + dy * dy);
+        if (d <= reach) {
+            let dmg: i64 = 12 + ((reach - d) * 28) / reach;
+            bl_hp[i] -= dmg;
+            if (bl_hp[i] <= 0) {
+                let k: i64 = bl_knd[i];
+                bl_act[i] = 0;
+                let col: i64 = k == 2 ? AMBER : (k == 1 ? MIST : FOG);
+                burst_dirt(bx, by, 6, col);
+                if (k == 2) {
+                    sfx_crate();
+                    if (g_active >= 0 && g_active < MAX_TANKS && tk_alive[g_active] != 0) {
+                        tk_am1[g_active] += 1;
+                        tk_am2[g_active] += 1;
+                        if (tk_team[g_active] == 0) { g_score += 75; }
+                    }
+                    spawn_pop(bx, by - 4, -2, GLOW);
+                }
+            }
+        }
+    }
+}
+
+// Gradual loose-dirt landslide settling on freshly blasted crater walls
+fn step_terrain_settle() {
+    if (g_settle_ticks <= 0) { return; }
+    g_settle_ticks -= 1;
+    let mut moved: bool = false;
+    for (let mut c: i64 = g_settle_c0; c <= g_settle_c1; c += 1) {
+        let cur: i64 = g_terr[c];
+        let l: i64 = g_terr[c - 1];
+        let r: i64 = g_terr[c + 1];
+        if (l - cur >= 6) {
+            g_terr[c] = cur + 1;
+            g_terr[c - 1] = l - 1;
+            moved = true;
+        } else if (r - cur >= 6) {
+            g_terr[c] = cur + 1;
+            g_terr[c + 1] = r - 1;
+            moved = true;
+        }
+    }
+    if (moved && g_settle_ticks % 3 == 0) { sfx_crumble(); }
+    settle_blocks();
+}
+
+// ---- particles, blasts, popups and wind ----
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64, grav: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    pt_x[i] = x;
+    pt_y[i] = y;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_mlife[i] = life;
+    pt_col[i] = col;
+    pt_grav[i] = grav;
+}
+
+fn burst_dirt(px: i64, py: i64, n: i64, col: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(560) - 280;
+        let vy: i64 = -140 - rnd(360);
+        let c: i64 = (i % 3 == 0) ? CINDER : ((i % 2 == 0) ? col : SLATE);
+        emit_part(px * FP, py * FP, vx, vy, 16 + rnd(16), c, 18);
+    }
+}
+
+fn burst_fire(px: i64, py: i64, n: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(440) - 220;
+        let vy: i64 = -90 - rnd(280);
+        emit_part(px * FP, py * FP, vx, vy, 12 + rnd(14), GLOW, 6);
+    }
+}
+
+fn spawn_blast(x: i64, y: i64, radius: i64) {
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] == 0) {
+            ex_act[i] = 1;
+            ex_x[i] = x;
+            ex_y[i] = y;
+            ex_r[i] = radius;
+            ex_t[i] = 0;
+            ex_mt[i] = 14 + radius / 2;
+            return;
+        }
+    }
+}
+
+fn spawn_pop(x: i64, y: i64, val: i64, col: i64) {
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) {
+            pp_act[i] = 1;
+            pp_x[i] = iclamp(x, 12, SCR_W - 18);
+            pp_y[i] = iclamp(y, TOP_HUD + 6, Y_FLOOR - 8);
+            pp_val[i] = val;
+            pp_col[i] = col;
+            pp_t[i] = 38;
+            return;
+        }
+    }
+}
+
+fn update_effects() {
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_flash > 0) { g_flash -= 1; }
+
+    // Wind-blown ash specks across the sky
+    if (g_t % 2 == 0) {
+        for (let mut i: i64 = 0; i < MAX_ASH; i += 1) {
+            let mut ax: i64 = g_ash_x[i] + g_wind;
+            let mut ay: i64 = g_ash_y[i] + ((i % 2 == 0) ? 1 : 0);
+            if (ax < 0) { ax += SCR_W; }
+            if (ax >= SCR_W) { ax -= SCR_W; }
+            if (ay >= Y_FLOOR - 24) {
+                ay = TOP_HUD + 2 + rnd(18);
+                ax = rnd(SCR_W);
+            }
+            g_ash_x[i] = ax;
+            g_ash_y[i] = ay;
+        }
+    }
+
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let life: i64 = pt_life[i];
+        if (life > 0) {
+            pt_x[i] += pt_vx[i] + g_wind * 4;
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += pt_grav[i];
+            pt_life[i] = life - 1;
+        }
+    }
+
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] != 0) {
+            ex_t[i] += 1;
+            if (ex_t[i] >= ex_mt[i]) { ex_act[i] = 0; }
+        }
+    }
+
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] != 0) {
+            if (pp_t[i] % 3 == 0) { pp_y[i] -= 1; }
+            pp_t[i] -= 1;
+            if (pp_t[i] <= 0) { pp_act[i] = 0; }
+        }
+    }
+}
+
+fn any_blast_active() -> bool {
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] != 0) { return true; }
+    }
+    return false;
+}
+
+fn shift_wind() {
+    let max_w: i64 = g_vs_p2 ? 4 : iclamp(1 + g_stage, 2, 5);
+    let delta: i64 = rnd(3) - 1;
+    g_wind = iclamp(g_wind + delta, -max_w, max_w);
+}
+// --- end import: world.ember ---
+// --- begin import: projectiles.ember ---
+// IRON CRATER - projectile physics, cluster airburst, impact detection,
+// circular blast damage, knockback and turn resolution.
+
+fn shell_speed(power: i64, kind: i64) -> i64 {
+    let base: i64 = 190 + (iclamp(power, POW_MIN, POW_MAX) * 550) / 100;
+    if (kind == W_BUNKER) { return (base * 92) / 100; }
+    return base;
+}
+
+fn barrel_tip_x(ti: i64) -> i64 {
+    return tk_x[ti] / FP + (icos(tk_ang[ti]) * BARREL_LEN) / FP;
+}
+
+fn barrel_tip_y(ti: i64) -> i64 {
+    return tk_y[ti] / FP - 5 - (isin(tk_ang[ti]) * BARREL_LEN) / FP;
+}
+
+fn spawn_shell(owner: i64, kind: i64, x: i64, y: i64, vx: i64, vy: i64) {
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] == 0) {
+            sh_act[i] = 1;
+            sh_own[i] = owner;
+            sh_knd[i] = kind;
+            sh_x[i] = x;
+            sh_y[i] = y;
+            sh_vx[i] = vx;
+            sh_vy[i] = vy;
+            sh_age[i] = 0;
+            sh_spl[i] = 0;
+            return;
+        }
+    }
+}
+
+fn fire_tank_weapon(ti: i64) {
+    let kind: i64 = tk_weap[ti];
+    if (kind == W_BUNKER && tk_am1[ti] > 0) { tk_am1[ti] -= 1; }
+    else if (kind == W_SPLIT && tk_am2[ti] > 0) { tk_am2[ti] -= 1; }
+
+    let ang: i64 = tk_ang[ti];
+    let spd: i64 = shell_speed(tk_pow[ti], kind);
+    let vx: i64 = (icos(ang) * spd) / FP;
+    let vy: i64 = -(isin(ang) * spd) / FP;
+    let mx: i64 = barrel_tip_x(ti);
+    let my: i64 = barrel_tip_y(ti);
+
+    spawn_shell(ti, kind, mx * FP, my * FP, vx, vy);
+    tk_lpow[ti] = tk_pow[ti];
+    tk_rec[ti] = 8;
+
+    // Auto-fallback to standard shell if special ammo ran out
+    if (kind == W_BUNKER && tk_am1[ti] <= 0) { tk_weap[ti] = W_SHELL; }
+    if (kind == W_SPLIT && tk_am2[ti] <= 0) { tk_weap[ti] = W_SHELL; }
+
+    // Muzzle flash sparks
+    for (let mut p: i64 = 0; p < 5; p += 1) {
+        emit_part(mx * FP, my * FP, vx / 3 + rnd(180) - 90, vy / 3 + rnd(180) - 90, 8 + rnd(8), GLOW, 4);
+    }
+
+    g_shots += 1;
+    g_charging = false;
+    g_state = ST_FLIGHT;
+    g_st_t = 0;
+    sfx_fire(kind);
+}
+
+fn split_shell(si: i64) {
+    sh_spl[si] = 1;
+    let x: i64 = sh_x[si];
+    let y: i64 = sh_y[si];
+    let vx: i64 = sh_vx[si];
+    let vy: i64 = sh_vy[si];
+    let own: i64 = sh_own[si];
+
+    sh_knd[si] = W_MINI;
+    sh_vy[si] = vy - 30;
+    spawn_shell(own, W_MINI, x, y, vx - 78, vy - 55);
+    spawn_shell(own, W_MINI, x, y, vx + 78, vy - 55);
+
+    burst_fire(x / FP, y / FP, 5);
+    sfx_split();
+}
+
+fn explode_at(cx: i64, cy: i64, kind: i64, owner: i64, direct_tank: i64) {
+    let mut radius: i64 = 12;
+    let mut max_dmg: i64 = 34;
+    if (kind == W_BUNKER) { radius = 19; max_dmg = 46; }
+    else if (kind == W_MINI) { radius = 9; max_dmg = 22; }
+    else if (kind == W_SPLIT) { radius = 11; max_dmg = 26; }
+
+    // Carve circular crater into destructible terrain and shatter cover blocks
+    carve_crater(cx, cy, radius);
+
+    // Visual fireball, dirt clods, sparks, screen shake & flash
+    spawn_blast(cx, cy, radius);
+    burst_dirt(cx, cy, kind == W_BUNKER ? 14 : 9, STEEL);
+    burst_fire(cx, cy, kind == W_BUNKER ? 10 : 7);
+    g_shake = iclamp(g_shake + (kind == W_BUNKER ? 12 : 7), 0, 16);
+    if (kind == W_BUNKER) { g_flash = 3; }
+    sfx_boom(radius);
+
+    // Apply blast damage and knockback to tanks within splash radius
+    let dmg_reach: i64 = radius + 7;
+    for (let mut ti: i64 = 0; ti < MAX_TANKS; ti += 1) {
+        if (tk_alive[ti] == 0) { continue; }
+        let tx: i64 = tk_x[ti] / FP;
+        let ty: i64 = tk_y[ti] / FP - 3;
+        let dx: i64 = tx - cx;
+        let dy: i64 = ty - cy;
+        let dist: i64 = isqrt(dx * dx + dy * dy);
+        if (dist <= dmg_reach || ti == direct_tank) {
+            let is_direct: bool = (ti == direct_tank) || (dist <= 4);
+            let mut dmg: i64 = 6 + ((dmg_reach - iclamp(dist, 0, dmg_reach)) * (max_dmg - 6)) / dmg_reach;
+            if (is_direct) { dmg += 8; }
+            if (tk_heavy[ti] != 0) { dmg = (dmg * 82) / 100; }
+            if (dmg < 4) { dmg = 4; }
+
+            tk_hp[ti] -= dmg;
+            tk_fl[ti] = 16;
+            let push: i64 = is_direct ? 160 : 95;
+            if (dx < 0) { tk_vx[ti] -= push; } else { tk_vx[ti] += push; }
+            tk_vy[ti] = -120;
+
+            spawn_pop(tx - 4, ty - 10, dmg, is_direct ? SPARK : AMBER);
+            if (is_direct) { spawn_pop(tx - 10, ty - 18, -1, GLOW); }
+
+            if (owner >= 0 && owner < MAX_TANKS && tk_team[owner] == 0 && tk_team[ti] != 0) {
+                g_hits += 1;
+                g_score += dmg * 4 + (is_direct ? 50 : 0);
+            }
+
+            if (tk_hp[ti] <= 0) {
+                tk_hp[ti] = 0;
+                tk_alive[ti] = 0;
+                spawn_blast(tx, ty, 16);
+                burst_fire(tx, ty, 12);
+                burst_dirt(tx, ty, 10, EMBER);
+                g_shake = 16;
+                g_flash = 4;
+                sfx_tank_kill();
+                if (owner >= 0 && owner < MAX_TANKS && tk_team[owner] == 0 && tk_team[ti] != 0) {
+                    g_score += tk_heavy[ti] != 0 ? 400 : 250;
+                }
+            } else {
+                sfx_tank_hit(is_direct);
+            }
+        }
+    }
+}
+
+fn hit_block_at(px: i64, py: i64) -> bool {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] != 0) {
+            if (px >= bl_x[i] && px < bl_x[i] + bl_w[i] &&
+                py >= bl_y[i] && py < bl_y[i] + bl_h[i]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn hit_tank_at(px: i64, py: i64, owner: i64, age: i64) -> i64 {
+    for (let mut ti: i64 = 0; ti < MAX_TANKS; ti += 1) {
+        if (tk_alive[ti] == 0) { continue; }
+        if (ti == owner && age < 8) { continue; }
+        let tx: i64 = tk_x[ti] / FP;
+        let ty: i64 = tk_y[ti] / FP;
+        if (px >= tx - 5 && px <= tx + 5 && py >= ty - 7 && py <= ty + 1) {
+            return ti;
+        }
+    }
+    return -1;
+}
+
+fn any_shell_active() -> bool {
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] != 0) { return true; }
+    }
+    return false;
+}
+
+fn update_shells() {
+    let manual_split: bool = btnp(BTN_A);
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] == 0) { continue; }
+        sh_age[i] += 1;
+        sh_vx[i] += g_wind;
+
+        // Split cluster shell at apex or on manual A tap
+        if (sh_knd[i] == W_SPLIT && sh_spl[i] == 0) {
+            if ((sh_vy[i] >= 0 && sh_age[i] >= 10) ||
+                (manual_split && sh_age[i] >= 6 && tk_ai[sh_own[i]] == 0)) {
+                split_shell(i);
+            }
+        }
+
+        // 2 substeps per frame prevent tunneling through thin peaks or tanks
+        let g_step: i64 = (sh_knd[i] == W_BUNKER) ? (GRAV + 2) : GRAV;
+        let mut sx: i64 = sh_x[i];
+        let mut sy: i64 = sh_y[i];
+        let vx: i64 = sh_vx[i];
+        let mut vy: i64 = sh_vy[i];
+        let mut hit: bool = false;
+
+        for (let mut s: i64 = 0; s < 2; s += 1) {
+            sx += vx;
+            sy += vy;
+            vy += g_step;
+
+            let px: i64 = sx / FP;
+            let py: i64 = sy / FP;
+
+            if (px < -8 || px >= SCR_W + 8 || py >= Y_FLOOR + 4) {
+                sh_act[i] = 0;
+                hit = true;
+                break;
+            }
+
+            if (px >= 0 && px < SCR_W && py >= TOP_HUD) {
+                let direct: i64 = hit_tank_at(px, py, sh_own[i], sh_age[i]);
+                if (direct >= 0) {
+                    sh_act[i] = 0;
+                    explode_at(px, py, sh_knd[i], sh_own[i], direct);
+                    hit = true;
+                    break;
+                }
+                if (hit_block_at(px, py)) {
+                    sh_act[i] = 0;
+                    explode_at(px, py, sh_knd[i], sh_own[i], -1);
+                    hit = true;
+                    break;
+                }
+                let ty: i64 = terr_at(px);
+                if (py >= ty) {
+                    sh_act[i] = 0;
+                    explode_at(px, ty, sh_knd[i], sh_own[i], -1);
+                    hit = true;
+                    break;
+                }
+            }
+        }
+
+        sh_x[i] = sx;
+        sh_y[i] = sy;
+        sh_vy[i] = vy;
+
+        if (!hit && sh_act[i] != 0 && sh_age[i] % 2 == 0) {
+            let k: i64 = sh_knd[i];
+            let tcol: i64 = (k == W_BUNKER) ? AMBER : ((k == W_MINI) ? FLAME : FOG);
+            emit_part(sx, sy, rnd(24) - 12, -16 - rnd(24), 10 + rnd(8), tcol, 0);
+        }
+    }
+
+    if (!any_shell_active()) {
+        g_state = ST_SETTLE;
+        g_st_t = 0;
+    }
+}
+// --- end import: projectiles.ember ---
+// --- begin import: tanks.ember ---
+// IRON CRATER - tank spawning, crater gravity, slope driving, player controls
+// and enemy ballistic AI.
+
+fn reset_tank(i: i64, team: i64, is_ai: i64, heavy: i64, px: i64, hp: i64, ang: i64) {
+    let x: i64 = iclamp(px, 12, SCR_W - 13);
+    let y: i64 = ground_under(x);
+    tk_alive[i] = 1;
+    tk_team[i] = team;
+    tk_ai[i] = is_ai;
+    tk_heavy[i] = heavy;
+    tk_x[i] = x * FP;
+    tk_y[i] = y * FP;
+    tk_vx[i] = 0;
+    tk_vy[i] = 0;
+    tk_hp[i] = hp;
+    tk_mhp[i] = hp;
+    tk_ang[i] = ang;
+    tk_pow[i] = 55;
+    tk_lpow[i] = 0;
+    tk_fuel[i] = TURN_FUEL;
+    tk_weap[i] = W_SHELL;
+    tk_am1[i] = 3;
+    tk_am2[i] = 3;
+    tk_fl[i] = 0;
+    tk_rec[i] = 0;
+}
+
+fn setup_stage_tanks(stage: i64) {
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        tk_alive[i] = 0;
+        tk_mhp[i] = 0;
+        tk_x[i] = 0;
+    }
+
+    if (g_vs_p2) {
+        reset_tank(0, 0, 0, 0, 22, 100, 45);
+        reset_tank(1, 1, 0, 0, 136, 100, 135);
+        return;
+    }
+
+    reset_tank(0, 0, 0, 0, 22, 100, 45);
+    let layout: i64 = ((stage - 1) % MAX_STAGES) + 1;
+    if (layout == 1) {
+        reset_tank(1, 1, 1, 0, 134, 75, 135);
+    } else if (layout == 2) {
+        reset_tank(1, 1, 1, 0, 136, 95, 132);
+    } else if (layout == 3) {
+        reset_tank(1, 1, 1, 0, 102, 70, 135);
+        reset_tank(2, 1, 1, 0, 140, 80, 130);
+    } else if (layout == 4) {
+        reset_tank(1, 1, 1, 0, 82, 75, 138);
+        reset_tank(2, 1, 1, 1, 140, 110, 128);
+    } else {
+        reset_tank(1, 1, 1, 0, 112, 85, 135);
+        reset_tank(2, 1, 1, 1, 142, 130, 125);
+    }
+}
+
+// Keep tanks grounded and drop them smoothly into blasted craters
+fn update_tank_physics() -> bool {
+    let mut falling: bool = false;
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        if (tk_alive[i] == 0) { continue; }
+        if (tk_fl[i] > 0) { tk_fl[i] -= 1; }
+        if (tk_rec[i] > 0) { tk_rec[i] -= 1; }
+
+        if (tk_vx[i] != 0) {
+            let nx: i64 = iclamp((tk_x[i] + tk_vx[i]) / FP, 8, SCR_W - 9);
+            if (terr_at(nx) >= tk_y[i] / FP - 5) {
+                tk_x[i] = iclamp(tk_x[i] + tk_vx[i], 8 * FP, (SCR_W - 9) * FP);
+            }
+            tk_vx[i] = (tk_vx[i] * 3) / 4;
+            if (iabs(tk_vx[i]) < 12) { tk_vx[i] = 0; }
+        }
+
+        let cx: i64 = tk_x[i] / FP;
+        let ground_y: i64 = ground_under(cx) * FP;
+
+        if (tk_y[i] < ground_y || tk_vy[i] < 0) {
+            tk_vy[i] += TANK_GRAV;
+            tk_y[i] += tk_vy[i];
+            falling = true;
+            if (tk_y[i] >= ground_y) {
+                if (tk_vy[i] > 180) {
+                    burst_dirt(cx, ground_y / FP, 4, FOG);
+                    sfx_crumble();
+                }
+                tk_y[i] = ground_y;
+                tk_vy[i] = 0;
+            }
+        } else if (tk_y[i] > ground_y) {
+            tk_y[i] = ground_y;
+            tk_vy[i] = 0;
+        }
+    }
+    return falling;
+}
+
+// Try to drive tank `ti` by `dir` (-1 left, +1 right) if fuel and slope allow
+fn drive_tank(ti: i64, dir: i64) -> bool {
+    if (tk_fuel[ti] <= 0) { return false; }
+    let cur_x: i64 = tk_x[ti] / FP;
+    let nx: i64 = iclamp(cur_x + dir, 8, SCR_W - 9);
+    if (nx == cur_x) { return false; }
+
+    for (let mut j: i64 = 0; j < MAX_TANKS; j += 1) {
+        if (j != ti && tk_alive[j] != 0) {
+            if (iabs(nx - tk_x[j] / FP) < 11) { return false; }
+        }
+    }
+
+    let cur_y: i64 = ground_under(cur_x);
+    let nxt_y: i64 = ground_under(nx);
+    if (cur_y - nxt_y > MAX_CLIMB) { return false; }
+
+    for (let mut b: i64 = 0; b < MAX_BLOCKS; b += 1) {
+        if (bl_act[b] != 0) {
+            if (nx + 4 >= bl_x[b] && nx - 4 < bl_x[b] + bl_w[b] &&
+                nxt_y - 1 >= bl_y[b] && nxt_y - 6 < bl_y[b] + bl_h[b]) {
+                return false;
+            }
+        }
+    }
+
+    tk_x[ti] = nx * FP;
+    if (nxt_y <= cur_y) { tk_y[ti] = nxt_y * FP; }
+    tk_fuel[ti] -= 1;
+    if (g_t % 4 == 0) {
+        sfx_tread();
+        emit_part((cur_x - dir * 4) * FP, cur_y * FP, -dir * 40, -30 - rnd(40), 8, FOG, 8);
+    }
+    return true;
+}
+
+fn cycle_weapon(ti: i64) {
+    for (let mut step: i64 = 1; step <= 3; step += 1) {
+        let w: i64 = (tk_weap[ti] + step) % 3;
+        if (w == W_SHELL) { tk_weap[ti] = W_SHELL; sfx_weapon(); return; }
+        if (w == W_BUNKER && tk_am1[ti] > 0) { tk_weap[ti] = W_BUNKER; sfx_weapon(); return; }
+        if (w == W_SPLIT && tk_am2[ti] > 0) { tk_weap[ti] = W_SPLIT; sfx_weapon(); return; }
+    }
+}
+
+// ---- human player turn controls ----
+fn update_human_turn(ti: i64) {
+    if (!g_charging && btnp(SELECT)) {
+        tk_ang[ti] = iclamp(180 - tk_ang[ti], 8, 172);
+        sfx_flip();
+    }
+
+    if (!g_charging && btnp(BTN_B)) {
+        cycle_weapon(ti);
+    }
+
+    if (!g_charging && g_t % 2 == 0) {
+        if (btn(LEFT)) { drive_tank(ti, -1); }
+        else if (btn(RIGHT)) { drive_tank(ti, 1); }
+    }
+
+    if (!g_charging) {
+        let facing_right: bool = tk_ang[ti] <= 90;
+        if (btn(UP)) {
+            tk_ang[ti] += facing_right ? 1 : -1;
+        } else if (btn(DOWN)) {
+            tk_ang[ti] += facing_right ? -1 : 1;
+        }
+        tk_ang[ti] = iclamp(tk_ang[ti], 8, 172);
+    }
+
+    if (btn(BTN_A)) {
+        if (!g_charging) {
+            if (btnp(BTN_A)) {
+                g_charging = true;
+                g_charge_dir = 1;
+                tk_pow[ti] = POW_MIN;
+            }
+        } else {
+            let mut p: i64 = tk_pow[ti] + g_charge_dir * CHARGE_RATE;
+            if (p >= POW_MAX) { p = POW_MAX; g_charge_dir = -1; }
+            else if (p <= POW_MIN) { p = POW_MIN; g_charge_dir = 1; }
+            tk_pow[ti] = p;
+            if (g_t % 3 == 0) { sfx_charge(p); }
+        }
+    } else if (g_charging) {
+        fire_tank_weapon(ti);
+    }
+}
+
+// ---- fast AI ballistic trajectory solver ----
+fn sim_miss(sx0: i64, sy0: i64, ang: i64, pow: i64, kind: i64, tx: i64, ty: i64) -> i64 {
+    let spd: i64 = shell_speed(pow, kind);
+    let mut vx: i64 = (icos(ang) * spd) / FP;
+    let mut vy: i64 = -(isin(ang) * spd) / FP;
+    let mut x: i64 = (sx0 + (icos(ang) * BARREL_LEN) / FP) * FP;
+    let mut y: i64 = (sy0 - 5 - (isin(ang) * BARREL_LEN) / FP) * FP;
+    let g2: i64 = ((kind == W_BUNKER) ? (GRAV + 2) : GRAV) * 2;
+    let mut best: i64 = 9999;
+
+    for (let mut f: i64 = 0; f < 64; f += 1) {
+        vx += g_wind;
+        x += vx * 2;
+        y += vy * 2 + g2 / 2;
+        vy += g2;
+        let px: i64 = x / FP;
+        let py: i64 = y / FP;
+        if (px < 0 || px >= SCR_W || py > Y_FLOOR) { return best; }
+        let d: i64 = iabs(px - tx) + iabs(py - ty);
+        if (d < best) { best = d; }
+        if (py >= TOP_HUD && py >= g_terr[px / COL_W]) {
+            return best;
+        }
+    }
+    return best;
+}
+
+fn plan_ai_shot(ti: i64) {
+    let tx: i64 = tk_x[0] / FP;
+    let ty: i64 = tk_y[0] / FP - 4;
+    let sx: i64 = tk_x[ti] / FP;
+    let sy: i64 = tk_y[ti] / FP;
+
+    let mut weap: i64 = W_SHELL;
+    if (g_stage >= 2 && tk_am1[ti] > 0 && rnd(4) == 0) { weap = W_BUNKER; }
+    else if (g_stage >= 3 && tk_am2[ti] > 0 && rnd(4) == 0) { weap = W_SPLIT; }
+    g_ai_weap = weap;
+
+    let shoot_left: bool = tx < sx;
+    let mut best_err: i64 = 99999;
+    let mut best_ang: i64 = shoot_left ? 132 : 48;
+    let mut best_pow: i64 = 65;
+
+    for (let mut ai: i64 = 0; ai < 3; ai += 1) {
+        let ang: i64 = shoot_left ? (118 + ai * 14) : (62 - ai * 14);
+        for (let mut pi: i64 = 0; pi < 5; pi += 1) {
+            let pow: i64 = 40 + pi * 13;
+            let err: i64 = sim_miss(sx, sy, ang, pow, weap, tx, ty);
+            if (err < best_err) {
+                best_err = err;
+                best_ang = ang;
+                best_pow = pow;
+            }
+        }
+    }
+
+    for (let mut dp: i64 = -6; dp <= 6; dp += 6) {
+        if (dp != 0) {
+            let p2: i64 = iclamp(best_pow + dp, POW_MIN, POW_MAX);
+            let err: i64 = sim_miss(sx, sy, best_ang, p2, weap, tx, ty);
+            if (err < best_err) { best_err = err; best_pow = p2; }
+        }
+    }
+
+    let spread: i64 = iclamp(13 - g_stage * 2, 3, 12);
+    g_ai_ang = iclamp(best_ang + rnd(7) - 3, 12, 168);
+    g_ai_pow = iclamp(best_pow + rnd(spread * 2 + 1) - spread, POW_MIN + 4, POW_MAX);
+}
+
+fn update_ai_turn(ti: i64) {
+    if (g_state == ST_AI_WAIT) {
+        if (g_st_t == 1) { g_ai_move = rnd(19) - 9; }
+        if (g_st_t >= 10 && g_ai_move != 0 && g_t % 2 == 0) {
+            let dir: i64 = g_ai_move > 0 ? 1 : -1;
+            if (drive_tank(ti, dir)) { g_ai_move -= dir; } else { g_ai_move = 0; }
+        }
+        if (g_st_t >= 26 && g_ai_move == 0) {
+            plan_ai_shot(ti);
+            tk_weap[ti] = g_ai_weap;
+            tk_pow[ti] = POW_MIN;
+            g_state = ST_AI_AIM;
+            g_st_t = 0;
+        }
+    } else if (g_state == ST_AI_AIM) {
+        if (tk_ang[ti] < g_ai_ang) {
+            tk_ang[ti] += 2;
+            if (tk_ang[ti] > g_ai_ang) { tk_ang[ti] = g_ai_ang; }
+        } else if (tk_ang[ti] > g_ai_ang) {
+            tk_ang[ti] -= 2;
+            if (tk_ang[ti] < g_ai_ang) { tk_ang[ti] = g_ai_ang; }
+        } else {
+            g_charging = true;
+            tk_pow[ti] += CHARGE_RATE;
+            if (g_t % 4 == 0) { sfx_charge(tk_pow[ti]); }
+            if (tk_pow[ti] >= g_ai_pow) {
+                tk_pow[ti] = g_ai_pow;
+                fire_tank_weapon(ti);
+            }
+        }
+    }
+}
+
+// ---- turn & victory management ----
+fn count_team_alive(team: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        if (tk_alive[i] != 0 && tk_team[i] == team) { n += 1; }
+    }
+    return n;
+}
+
+fn start_turn(ti: i64) {
+    g_active = ti;
+    tk_fuel[ti] = TURN_FUEL;
+    g_charging = false;
+    g_st_t = 0;
+    g_state = (tk_ai[ti] != 0) ? ST_AI_WAIT : ST_AIM;
+}
+
+fn advance_turn() {
+    let p1_alive: i64 = count_team_alive(0);
+    let en_alive: i64 = count_team_alive(1);
+
+    if (p1_alive == 0) {
+        g_winner = 1;
+        if (!g_vs_p2 && g_score > g_hi) {
+            g_hi = g_score;
+            g_newbest = true;
+            save(0, g_hi);
+        }
+        g_mode = M_OVER;
+        g_t = 0;
+        music_for_mode();
+        play_jingle(11);
+        return;
+    }
+
+    if (en_alive == 0) {
+        if (g_vs_p2) {
+            g_winner = 0;
+            g_mode = M_VICTORY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(5);
+            return;
+        }
+        g_score += 200 + tk_hp[0] * 3;
+        if (g_score > g_hi) {
+            g_hi = g_score;
+            g_newbest = true;
+            save(0, g_hi);
+        }
+        if (g_stage >= MAX_STAGES) {
+            g_winner = 0;
+            g_mode = M_VICTORY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(5);
+            return;
+        }
+        g_state = ST_CLEAR;
+        g_st_t = 0;
+        play_jingle(5);
+        return;
+    }
+
+    shift_wind();
+    g_turn_num += 1;
+    for (let mut step: i64 = 1; step <= MAX_TANKS; step += 1) {
+        let nxt: i64 = (g_active + step) % MAX_TANKS;
+        if (tk_alive[nxt] != 0) {
+            start_turn(nxt);
+            return;
+        }
+    }
+}
+// --- end import: tanks.ember ---
+// --- begin import: render.ember ---
+// IRON CRATER - sprites, sky, layered destructible terrain, destructible blocks,
+// tanks, ballistic aim arc, explosions, HUD and overlays.
+
+fn load_sprites() {
+    // Player 1 tank hull (11x6, blue steel vanguard)
+    sprite(r"""
+        ...7ff6....
+        ..f7fff4...
+        .4fffffff4.
+        34444444443
+        30404040403
+        .333333333.
+    """, S_TANK_P1);
+
+    // Enemy / P2 tank hull (11x6, crimson iron raider)
+    sprite(r"""
+        ...cba9....
+        ..acbaa8...
+        .8aaaaaaa8.
+        38888888883
+        30808080803
+        .333333333.
+    """, S_TANK_EN);
+
+    // Heavy armored boss tank hull (13x7, spiked dreadnought)
+    sprite(r"""
+        ...dcbba9....
+        ..9baaaaa8...
+        .8baaaaaab8..
+        488888888884.
+        3444444444443
+        3040804080403
+        .33333333333.
+    """, S_TANK_HV);
+
+    // Destroyed smoking tank wreck (11x5)
+    sprite(r"""
+        ...8.89....
+        ..383883...
+        .33833833..
+        30303030303
+        .333333333.
+    """, S_WRECK);
+
+    // Supply ammo crate (6x6)
+    sprite(r"""
+        cbbbb8
+        bdcccb
+        bcddcb
+        bccdcb
+        bcccc8
+        888888
+    """, S_CRATE);
+}
+
+// ---- text helpers ----
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = iabs(v);
+    while (r >= 10) { r = r / 10; n += 1; }
+    if (v < 0) { n += 1; }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (SCR_W - textw(s)) / 2;
+    if (shadow >= 0) { color(shadow); cursor(x + 1, y + 1); text(s); }
+    color(col); cursor(x, y); text(s);
+}
+
+fn center_num(s: u8[], v: i64, y: i64, col: i64) {
+    let w: i64 = textw(s) + 4 * digits(v);
+    let x: i64 = (SCR_W - w) / 2;
+    color(col); cursor(x, y); text(s); num(v);
+}
+
+// ---- sky, stars, distant volcanic silhouettes & wind ash ----
+fn draw_sky() {
+    let sky_c: i64 = (g_flash > 0) ? CINDER : NIGHT;
+    cls(sky_c);
+
+    if (g_flash == 0) {
+        color(DUSK);
+        rect(0, 74, SCR_W, 54);
+    }
+
+    // Crisp starfield in upper sky
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let sx: i64 = (i * 37 + 11) % SCR_W;
+        let sy: i64 = TOP_HUD + 3 + (i * 19 + 5) % 40;
+        let tw: bool = ((g_t / 14 + i) % 5 == 0);
+        pset(sx, sy, tw ? MIST : STEEL);
+    }
+
+    // Distant volcanic mountain silhouette
+    let rc: i64 = g_flash > 0 ? EMBER : DUSK;
+    for (let mut i: i64 = 0; i < 32; i += 1) {
+        let ry: i64 = g_bg_ridge[i];
+        let rx: i64 = i * 5;
+        color(rc); rect(rx, ry, 5, Y_FLOOR - ry);
+        color(SLATE); rect(rx, ry, 5, 1);
+    }
+
+    // Ambient wind-drifting ash specks
+    for (let mut i: i64 = 0; i < MAX_ASH; i += 1) {
+        let ax: i64 = g_ash_x[i];
+        let ay: i64 = g_ash_y[i];
+        if (ay < g_terr[ax / COL_W]) {
+            pset(ax, ay, (i % 3 == 0) ? AMBER : FOG);
+        }
+    }
+}
+
+// ---- fast single-pass layered destructible terrain renderer (80 x 2px) ----
+fn draw_terrain() {
+    for (let mut c: i64 = 0; c < COLS; c += 1) {
+        let y: i64 = g_terr[c];
+        if (y >= Y_FLOOR) { continue; }
+        let x: i64 = c * COL_W;
+        let h: i64 = Y_FLOOR - y;
+
+        // Main slate earth body
+        color(SLATE);
+        rect(x, y, COL_W, h);
+
+        // Wavy geological middle rock strata (DUSK)
+        let dy: i64 = y + 9 + ((c / 3) % 3);
+        if (dy < Y_FLOOR) {
+            color(DUSK);
+            rect(x, dy, COL_W, Y_FLOOR - dy);
+        }
+
+        // Deep basalt floor layer (NIGHT)
+        let by: i64 = y + 23 + ((c / 4) % 3);
+        if (by < Y_FLOOR) {
+            color(NIGHT);
+            rect(x, by, COL_W, Y_FLOOR - by);
+        }
+
+        // Topsoil crust vs charred crater rim
+        let sc: i64 = g_scorch[c];
+        if (sc > 0) {
+            let sh: i64 = sc < h ? sc : h;
+            color(CINDER); rect(x, y, COL_W, sh);
+            color(EMBER); rect(x, y, COL_W, 1);
+        } else {
+            let th: i64 = 3 < h ? 3 : h;
+            color(STEEL); rect(x, y, COL_W, th);
+            color(FOG); rect(x, y, COL_W, 1);
+        }
+
+        // Tactile rock/iron flecks every 4th column
+        if (c % 4 == 1 && y + 14 < Y_FLOOR) {
+            pset(x, y + 6 + (c % 3), STEEL);
+            pset(x + 1, y + 14 + (c % 4), SLATE);
+        }
+    }
+
+    // Indestructible bedrock floor band
+    color(VOID);
+    rect(0, Y_FLOOR, SCR_W, 2);
+    color(STEEL);
+    for (let mut x: i64 = 0; x < SCR_W; x += 8) {
+        rect(x, Y_FLOOR, 4, 1);
+    }
+}
+
+// ---- destructible cover blocks & bunkers ----
+fn draw_blocks() {
+    for (let mut i: i64 = 0; i < MAX_BLOCKS; i += 1) {
+        if (bl_act[i] == 0) { continue; }
+        let x: i64 = bl_x[i];
+        let y: i64 = bl_y[i];
+        let w: i64 = bl_w[i];
+        let h: i64 = bl_h[i];
+        let k: i64 = bl_knd[i];
+
+        if (k == 2) {
+            spr(S_CRATE, x, y, 0);
+        } else {
+            let body: i64 = (k == 1) ? FOG : STEEL;
+            let hi: i64 = (k == 1) ? FROST : MIST;
+            let sh: i64 = (k == 1) ? SLATE : DUSK;
+            color(body); rect(x, y, w, h);
+            color(hi); rect(x, y, w, 1); rect(x, y, 1, h);
+            color(sh); rect(x, y + h - 1, w, 1); rect(x + w - 1, y, 1, h);
+            if (k == 1) {
+                pset(x + 1, y + 1, VOID);
+                pset(x + w - 2, y + 1, VOID);
+            }
+            if (bl_hp[i] * 2 <= bl_mhp[i]) {
+                color(VOID);
+                line(x + 1, y + 1, x + w - 2, y + h - 2);
+                pset(x + w - 2, y + 2, CINDER);
+            }
+        }
+    }
+}
+
+// ---- tanks, rotating turrets & dotted aim preview ----
+fn draw_tanks() {
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        let cx: i64 = tk_x[i] / FP;
+        let cy: i64 = tk_y[i] / FP;
+
+        if (tk_alive[i] == 0) {
+            if (tk_mhp[i] > 0 && tk_x[i] > 0) {
+                spr(S_WRECK, cx - 5, cy - 5, 0);
+            }
+            continue;
+        }
+
+        let ang: i64 = tk_ang[i];
+        let piv_x: i64 = cx;
+        let piv_y: i64 = cy - 5;
+        let blen: i64 = BARREL_LEN - (tk_rec[i] > 0 ? 2 : 0);
+        let tip_x: i64 = piv_x + (icos(ang) * blen) / FP;
+        let tip_y: i64 = piv_y - (isin(ang) * blen) / FP;
+
+        // Dotted short trajectory preview for active human tank
+        if (i == g_active && g_state == ST_AIM && tk_ai[i] == 0) {
+            let p_prev: i64 = g_charging ? tk_pow[i] : (tk_lpow[i] > 0 ? tk_lpow[i] : 55);
+            let weap: i64 = tk_weap[i];
+            let spd: i64 = shell_speed(p_prev, weap);
+            let mut vx: i64 = (icos(ang) * spd) / FP;
+            let mut vy: i64 = -(isin(ang) * spd) / FP;
+            let mut px: i64 = tip_x * FP;
+            let mut py: i64 = tip_y * FP;
+            let g2: i64 = ((weap == W_BUNKER) ? (GRAV + 2) : GRAV) * 2;
+            for (let mut step: i64 = 1; step <= 11; step += 1) {
+                vx += g_wind;
+                px += vx * 2;
+                py += vy * 2 + g2 / 2;
+                vy += g2;
+                if (step % 2 == 1) {
+                    let dx: i64 = px / FP;
+                    let dy: i64 = py / FP;
+                    if (dx >= 0 && dx < SCR_W && dy >= TOP_HUD && dy < Y_FLOOR) {
+                        pset(dx, dy, g_charging ? SPARK : MIST);
+                    }
+                }
+            }
+        }
+
+        // Cannon barrel with subtle drop shadow
+        let bcol: i64 = (tk_team[i] == 0) ? FROST : AMBER;
+        color(VOID);
+        line(piv_x, piv_y + 1, tip_x, tip_y + 1);
+        color(bcol);
+        line(piv_x, piv_y, tip_x, tip_y);
+
+        // Hull sprite with hit-flash
+        if (tk_fl[i] > 0 && (tk_fl[i] / 2) % 2 == 0) {
+            pal(TIDE, SPARK); pal(FLAME, SPARK); pal(BLAZE, SPARK); pal(AMBER, SPARK); pal(MIST, SPARK);
+        }
+        if (tk_heavy[i] != 0) {
+            spr(S_TANK_HV, cx - 6, cy - 7, 0);
+        } else if (tk_team[i] == 0) {
+            spr(S_TANK_P1, cx - 5, cy - 6, 0);
+        } else {
+            spr(S_TANK_EN, cx - 5, cy - 6, 0);
+        }
+        palreset();
+
+        // Compact overhead HP micro-bar when damaged or enemy
+        if (tk_hp[i] < tk_mhp[i] || tk_team[i] != 0) {
+            let bw: i64 = 11;
+            let fill: i64 = (tk_hp[i] * bw) / tk_mhp[i];
+            color(VOID); rect(cx - 5, cy - 11, bw, 2);
+            color(tk_team[i] == 0 ? TIDE : FLAME);
+            if (fill > 0) { rect(cx - 5, cy - 11, fill, 2); }
+        }
+
+        // Bouncing pointer chevron above active tank
+        if (i == g_active && (g_state == ST_AIM || g_state == ST_AI_WAIT || g_state == ST_AI_AIM)) {
+            let bob: i64 = ((g_t / 10) % 2);
+            let ay: i64 = cy - 17 + bob;
+            let ac: i64 = (tk_team[i] == 0) ? TIDE : AMBER;
+            color(ac);
+            rect(cx - 2, ay, 5, 1);
+            rect(cx - 1, ay + 1, 3, 1);
+            pset(cx, ay + 2, ac);
+        }
+    }
+}
+
+// ---- shells, fireballs, particles & damage popups ----
+fn draw_shells() {
+    for (let mut i: i64 = 0; i < MAX_SHELLS; i += 1) {
+        if (sh_act[i] == 0) { continue; }
+        let px: i64 = sh_x[i] / FP;
+        let py: i64 = sh_y[i] / FP;
+        if (py < TOP_HUD) {
+            if (px >= 2 && px < SCR_W - 2) {
+                color(GLOW);
+                pset(px, TOP_HUD + 1, SPARK);
+                rect(px - 1, TOP_HUD + 2, 3, 1);
+            }
+            continue;
+        }
+        let k: i64 = sh_knd[i];
+        if (k == W_BUNKER) {
+            color(EMBER); circ(px, py, 2);
+            pset(px, py, SPARK);
+        } else if (k == W_SPLIT) {
+            color(AMBER); rect(px - 1, py - 1, 3, 3);
+            pset(px, py, SPARK);
+        } else {
+            color(FLAME); rect(px - 1, py - 1, 2, 2);
+            pset(px, py, SPARK);
+        }
+    }
+}
+
+fn draw_blasts() {
+    for (let mut i: i64 = 0; i < MAX_BLASTS; i += 1) {
+        if (ex_act[i] == 0) { continue; }
+        let bx: i64 = ex_x[i];
+        let by: i64 = ex_y[i];
+        let prog: i64 = (ex_t[i] * 100) / ex_mt[i];
+        let cur_r: i64 = (ex_r[i] * iclamp(prog * 2, 20, 100)) / 100;
+
+        if (prog < 25) {
+            color(SPARK); circ(bx, by, cur_r);
+            color(GLOW); circb(bx, by, cur_r + 1);
+        } else if (prog < 50) {
+            color(BLAZE); circ(bx, by, cur_r);
+            color(GLOW); circ(bx, by, (cur_r * 2) / 3);
+        } else if (prog < 75) {
+            color(FLAME); circ(bx, by, (cur_r * 4) / 5);
+            color(AMBER); circ(bx, by, cur_r / 2);
+            color(CINDER); circb(bx, by, cur_r + 1);
+        } else {
+            color(CINDER); circb(bx, by, cur_r);
+            color(EMBER); circb(bx, by, (cur_r * 2) / 3);
+        }
+    }
+}
+
+fn draw_parts() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let life: i64 = pt_life[i];
+        if (life <= 0) { continue; }
+        let mut c: i64 = pt_col[i];
+        if (c == GLOW) {
+            let r: i64 = (life * 4) / pt_mlife[i];
+            if (r <= 0) { c = EMBER; }
+            else if (r == 1) { c = FLAME; }
+            else if (r == 2) { c = AMBER; }
+        }
+        let px: i64 = pt_x[i] / FP;
+        let py: i64 = pt_y[i] / FP;
+        if (py >= TOP_HUD && py < Y_FLOOR) {
+            pset(px, py, c);
+        }
+    }
+}
+
+fn draw_pops() {
+    for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
+        if (pp_act[i] == 0) { continue; }
+        let x: i64 = pp_x[i];
+        let y: i64 = pp_y[i];
+        let v: i64 = pp_val[i];
+        if (v == -1) {
+            color(VOID); cursor(x + 1, y + 1); text("DIRECT!");
+            color(GLOW); cursor(x, y); text("DIRECT!");
+        } else if (v == -2) {
+            color(VOID); cursor(x + 1, y + 1); text("+AMMO");
+            color(GLOW); cursor(x, y); text("+AMMO");
+        } else {
+            color(VOID); cursor(x + 1, y + 1); text("-"); num(v);
+            color(pp_col[i]); cursor(x, y); text("-"); num(v);
+        }
+    }
+}
+
+// ---- top & bottom tactical HUD ----
+fn draw_hud() {
+    color(VOID); rect(0, 0, SCR_W, TOP_HUD);
+    color(STEEL); rect(0, TOP_HUD - 1, SCR_W, 1);
+
+    // Left: P1 HP bar
+    color(TIDE); cursor(2, 3); text("P1");
+    color(DUSK); rect(12, 3, 28, 5);
+    let p1_mhp: i64 = tk_mhp[0] > 0 ? tk_mhp[0] : 100;
+    let p1_w: i64 = (tk_hp[0] * 28) / p1_mhp;
+    if (p1_w > 0) { color(TIDE); rect(12, 3, p1_w, 5); }
+    color(FROST); cursor(42, 3); num(tk_hp[0]);
+
+    // Center: Wind gauge
+    color(MIST); cursor(64, 3); text("W");
+    color(DUSK); rect(70, 3, 25, 5);
+    color(STEEL); rect(82, 2, 1, 7);
+    if (g_wind != 0) {
+        let wl: i64 = iabs(g_wind) * 2;
+        color(g_wind > 0 ? AMBER : TIDE);
+        if (g_wind > 0) { rect(83, 4, wl, 3); }
+        else { rect(82 - wl, 4, wl, 3); }
+    } else {
+        pset(82, 5, FROST);
+    }
+
+    // Right: Enemy / P2 status
+    let mut en_hp: i64 = 0;
+    let mut en_max: i64 = 0;
+    for (let mut i: i64 = 1; i < MAX_TANKS; i += 1) {
+        if (tk_mhp[i] > 0) {
+            en_hp += tk_hp[i];
+            en_max += tk_mhp[i];
+        }
+    }
+    if (en_max < 1) { en_max = 100; }
+    color(FLAME); cursor(102, 3); text(g_vs_p2 ? "P2" : "AI");
+    color(DUSK); rect(112, 3, 28, 5);
+    let en_w: i64 = (en_hp * 28) / en_max;
+    if (en_w > 0) { color(FLAME); rect(112, 3, en_w, 5); }
+    color(AMBER); cursor(142, 3); num(en_hp);
+
+    // Bottom tactical bar (y = 130..143)
+    color(VOID); rect(0, BOT_HUD, SCR_W, SCR_H - BOT_HUD);
+    color(STEEL); rect(0, BOT_HUD, SCR_W, 1);
+
+    let ti: i64 = g_active;
+    let tc: i64 = (tk_team[ti] == 0) ? TIDE : FLAME;
+
+    // Angle readout
+    color(FOG); cursor(2, 134); text("A");
+    color(FROST); cursor(7, 134); numz(tk_ang[ti], 3);
+
+    // Power meter bar with previous-shot ghost notch
+    color(FOG); cursor(23, 134); text("P");
+    color(DUSK); rect(28, 134, 42, 5);
+    let cur_p: i64 = tk_pow[ti];
+    let pw: i64 = ((cur_p - POW_MIN) * 42) / (POW_MAX - POW_MIN);
+    if (pw > 0) {
+        let pc: i64 = g_charging ? (cur_p > 80 ? FLAME : (cur_p > 55 ? AMBER : GLOW)) : tc;
+        color(pc); rect(28, 134, iclamp(pw, 1, 42), 5);
+    }
+    if (tk_lpow[ti] >= POW_MIN) {
+        let gx: i64 = 28 + ((tk_lpow[ti] - POW_MIN) * 41) / (POW_MAX - POW_MIN);
+        color(FROST); rect(gx, 133, 1, 7);
+    }
+    color(FROST); cursor(72, 134); numz(cur_p, 2);
+
+    // Fuel gauge
+    color(FOG); cursor(85, 134); text("F");
+    color(DUSK); rect(90, 134, 16, 5);
+    let fw: i64 = (tk_fuel[ti] * 16) / TURN_FUEL;
+    if (fw > 0) { color(MIST); rect(90, 134, fw, 5); }
+
+    // Selected weapon + ammo count
+    let w: i64 = tk_weap[ti];
+    color(w == W_SHELL ? FROST : (w == W_BUNKER ? BLAZE : AMBER));
+    cursor(110, 134);
+    if (w == W_SHELL) { text("SHL"); color(FOG); cursor(124, 134); text("INF"); }
+    else if (w == W_BUNKER) { text("HVY"); color(GLOW); cursor(124, 134); text("x"); num(tk_am1[ti]); }
+    else { text("SPL"); color(GLOW); cursor(124, 134); text("x"); num(tk_am2[ti]); }
+
+    // Stage badge on far right
+    color(STEEL); cursor(144, 134);
+    if (g_vs_p2) { text("2P"); } else { text("S"); num(g_stage); }
+}
+
+// ---- overlays: title, stage intro, pause, victory, game over ----
+fn draw_stage_name(stage: i64, y: i64) {
+    let layout: i64 = ((stage - 1) % MAX_STAGES) + 1;
+    if (layout == 1) { center_text("ASH VALLEY", y, AMBER, VOID); }
+    else if (layout == 2) { center_text("TWIN PEAKS", y, AMBER, VOID); }
+    else if (layout == 3) { center_text("IRON CITADEL", y, AMBER, VOID); }
+    else if (layout == 4) { center_text("CRATER CANYON", y, AMBER, VOID); }
+    else { center_text("MAGMA CORE", y, AMBER, VOID); }
+}
+
+fn draw_title_screen() {
+    draw_sky();
+    draw_terrain();
+    draw_blocks();
+    draw_tanks();
+    draw_blasts();
+    draw_parts();
+
+    textscale(2);
+    center_text("IRON CRATER", 12, AMBER, EMBER);
+    textscale(1);
+    center_text("DESTRUCTIBLE ARTILLERY", 27, MIST, VOID);
+
+    color(VOID); rect(28, 37, 104, 34);
+    color(STEEL); rectb(28, 37, 104, 34);
+    color(!g_vs_p2 ? GLOW : FOG);
+    cursor(40, 43); text(!g_vs_p2 ? "> 1P CAMPAIGN" : "  1P CAMPAIGN");
+    color(g_vs_p2 ? GLOW : FOG);
+    cursor(40, 53); text(g_vs_p2 ? "> 2P HOTSEAT" : "  2P HOTSEAT");
+    center_num("BEST ", g_hi, 63, TIDE);
+
+    color(VOID); rect(0, 120, SCR_W, 24);
+    color(STEEL); rect(0, 120, SCR_W, 1);
+    if ((g_t / 18) % 2 == 0) { center_text("PRESS A OR START", 111, FROST, VOID); }
+    center_text("L/R MOVE   U/D AIM   SEL FLIP", 124, MIST, -1);
+    center_text("HOLD A CHARGE+FIRE   B WEAPON", 133, MIST, -1);
+}
+
+fn draw_play_overlays() {
+    if (g_paused) {
+        color(VOID); rect(34, 48, 92, 34);
+        color(STEEL); rectb(34, 48, 92, 34);
+        textscale(2); center_text("PAUSED", 54, FROST, VOID); textscale(1);
+        center_text("START RESUME  B TITLE", 72, MIST, -1);
+        return;
+    }
+
+    if (g_state == ST_INTRO) {
+        color(VOID); rect(24, 44, 112, 34);
+        color(AMBER); rectb(24, 44, 112, 34);
+        if (g_vs_p2) {
+            center_text("HOTSEAT DUEL", 50, FROST, -1);
+            center_text("P1 VS P2", 61, TIDE, -1);
+        } else {
+            center_num("STAGE ", g_stage, 50, FROST);
+            draw_stage_name(g_stage, 61);
+        }
+        center_text("PRESS A", 70, FOG, -1);
+    } else if (g_state == ST_CLEAR) {
+        color(VOID); rect(24, 44, 112, 34);
+        color(GLOW); rectb(24, 44, 112, 34);
+        textscale(2); center_text("CLEARED!", 50, GLOW, EMBER); textscale(1);
+        center_num("SCORE ", g_score, 68, FROST);
+    }
+}
+
+fn draw_end_screen() {
+    draw_sky();
+    draw_terrain();
+    draw_blocks();
+    draw_tanks();
+    draw_blasts();
+    draw_parts();
+    draw_hud();
+
+    color(VOID); rect(18, 34, 124, 68);
+    color(g_mode == M_VICTORY ? GLOW : FLAME); rectb(18, 34, 124, 68);
+    textscale(2);
+    if (g_mode == M_VICTORY) {
+        center_text(g_vs_p2 ? "P1 WINS!" : "VICTORY!", 41, GLOW, EMBER);
+    } else {
+        center_text(g_vs_p2 ? "P2 WINS!" : "DESTROYED", 41, FLAME, CINDER);
+    }
+    textscale(1);
+
+    if (!g_vs_p2) {
+        center_num("SCORE ", g_score, 60, FROST);
+        center_num("BEST ", g_hi, 69, TIDE);
+        center_num("CRATERS ", g_craters, 78, AMBER);
+        if (g_newbest && (g_t / 10) % 2 == 0) { center_text("NEW HIGH SCORE!", 86, SPARK, -1); }
+    } else {
+        center_num("CRATERS ", g_craters, 64, AMBER);
+        center_num("TURNS ", g_turn_num, 74, MIST);
+    }
+
+    if (g_t > 36 && (g_t / 18) % 2 == 0) {
+        center_text("A: PLAY AGAIN   B: TITLE", 94, FROST, -1);
+    }
+}
+// --- end import: render.ember ---
+
+fn start_stage(stage: i64) {
+    g_stage = stage;
+    g_turn_num = 1;
+    generate_world(stage);
+    setup_stage_tanks(stage);
+    g_active = 0;
+    g_charging = false;
+    g_state = ST_INTRO;
+    g_st_t = 0;
+}
+
+fn start_new_game() {
+    g_score = 0;
+    g_newbest = false;
+    g_craters = 0;
+    g_shots = 0;
+    g_hits = 0;
+    g_paused = false;
+    g_mode = M_PLAY;
+    g_t = 0;
+    start_stage(1);
+    music_for_mode();
+    play_jingle(0);
+}
+
+fn setup_title_demo() {
+    g_mode = M_TITLE;
+    g_t = 0;
+    g_paused = false;
+    generate_world(1);
+    // Carve two dramatic showcase craters on the title backdrop
+    carve_crater(64, terr_at(64), 10);
+    carve_crater(96, terr_at(96), 12);
+    for (let mut pass: i64 = 0; pass < 8; pass += 1) { step_terrain_settle(); }
+    reset_tank(0, 0, 0, 0, 24, 100, 42);
+    reset_tank(1, 1, 1, 0, 134, 100, 138);
+    tk_alive[2] = 0;
+    tk_mhp[2] = 0;
+    g_active = 0;
+    g_state = ST_AIM;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    g_hi = load(0);
+    setup_title_demo();
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    tick_audio();
+    g_t += 1;
+
+    if (g_mode == M_TITLE) {
+        update_effects();
+        update_tank_physics();
+        // Occasional decorative background blast on the title ridge
+        if (g_t % 95 == 45) {
+            let bx: i64 = 60 + rnd(40);
+            let by: i64 = terr_at(bx);
+            spawn_blast(bx, by, 10);
+            burst_fire(bx, by, 7);
+        }
+        if (btnp(UP) || btnp(DOWN) || btnp(LEFT) || btnp(RIGHT) || btnp(SELECT)) {
+            g_vs_p2 = !g_vs_p2;
+            sfx_ui();
+        }
+        draw_title_screen();
+        if (btnp(BTN_A) || btnp(START)) {
+            start_new_game();
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            sfx_ui();
+        }
+        if (g_paused) {
+            if (btnp(BTN_B)) {
+                music_pause(0);
+                setup_title_demo();
+                music_for_mode();
+                return;
+            }
+        } else {
+            g_st_t += 1;
+            update_effects();
+            step_terrain_settle();
+            let falling: bool = update_tank_physics();
+
+            if (g_state == ST_INTRO) {
+                if (g_st_t >= 48 || btnp(BTN_A)) {
+                    start_turn(0);
+                }
+            } else if (g_state == ST_AIM) {
+                if (!falling) { update_human_turn(g_active); }
+            } else if (g_state == ST_AI_WAIT || g_state == ST_AI_AIM) {
+                if (!falling) { update_ai_turn(g_active); }
+            } else if (g_state == ST_FLIGHT) {
+                update_shells();
+            } else if (g_state == ST_SETTLE) {
+                if (g_st_t >= 18 && !falling && g_settle_ticks <= 0 && !any_blast_active()) {
+                    advance_turn();
+                }
+            } else if (g_state == ST_CLEAR) {
+                if (g_st_t >= 75 || (g_st_t >= 25 && btnp(BTN_A))) {
+                    start_stage(g_stage + 1);
+                }
+            }
+        }
+
+        let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        camera(sx, sy);
+        draw_sky();
+        draw_terrain();
+        draw_blocks();
+        draw_tanks();
+        draw_shells();
+        draw_blasts();
+        draw_parts();
+        draw_pops();
+        camera(0, 0);
+        draw_hud();
+        draw_play_overlays();
+        return;
+    }
+
+    // M_VICTORY or M_OVER
+    update_effects();
+    update_tank_physics();
+    draw_end_screen();
+    if (g_t > 36) {
+        if (btnp(BTN_A) || btnp(START)) {
+            start_new_game();
+        } else if (btnp(BTN_B)) {
+            setup_title_demo();
+            music_for_mode();
+        }
+    }
+}

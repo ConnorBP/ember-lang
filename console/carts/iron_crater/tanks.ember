@@ -1,0 +1,364 @@
+// IRON CRATER - tank spawning, crater gravity, slope driving, player controls
+// and enemy ballistic AI.
+
+fn reset_tank(i: i64, team: i64, is_ai: i64, heavy: i64, px: i64, hp: i64, ang: i64) {
+    let x: i64 = iclamp(px, 12, SCR_W - 13);
+    let y: i64 = ground_under(x);
+    tk_alive[i] = 1;
+    tk_team[i] = team;
+    tk_ai[i] = is_ai;
+    tk_heavy[i] = heavy;
+    tk_x[i] = x * FP;
+    tk_y[i] = y * FP;
+    tk_vx[i] = 0;
+    tk_vy[i] = 0;
+    tk_hp[i] = hp;
+    tk_mhp[i] = hp;
+    tk_ang[i] = ang;
+    tk_pow[i] = 55;
+    tk_lpow[i] = 0;
+    tk_fuel[i] = TURN_FUEL;
+    tk_weap[i] = W_SHELL;
+    tk_am1[i] = 3;
+    tk_am2[i] = 3;
+    tk_fl[i] = 0;
+    tk_rec[i] = 0;
+}
+
+fn setup_stage_tanks(stage: i64) {
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        tk_alive[i] = 0;
+        tk_mhp[i] = 0;
+        tk_x[i] = 0;
+    }
+
+    if (g_vs_p2) {
+        reset_tank(0, 0, 0, 0, 22, 100, 45);
+        reset_tank(1, 1, 0, 0, 136, 100, 135);
+        return;
+    }
+
+    reset_tank(0, 0, 0, 0, 22, 100, 45);
+    let layout: i64 = ((stage - 1) % MAX_STAGES) + 1;
+    if (layout == 1) {
+        reset_tank(1, 1, 1, 0, 134, 75, 135);
+    } else if (layout == 2) {
+        reset_tank(1, 1, 1, 0, 136, 95, 132);
+    } else if (layout == 3) {
+        reset_tank(1, 1, 1, 0, 102, 70, 135);
+        reset_tank(2, 1, 1, 0, 140, 80, 130);
+    } else if (layout == 4) {
+        reset_tank(1, 1, 1, 0, 82, 75, 138);
+        reset_tank(2, 1, 1, 1, 140, 110, 128);
+    } else {
+        reset_tank(1, 1, 1, 0, 112, 85, 135);
+        reset_tank(2, 1, 1, 1, 142, 130, 125);
+    }
+}
+
+// Keep tanks grounded and drop them smoothly into blasted craters
+fn update_tank_physics() -> bool {
+    let mut falling: bool = false;
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        if (tk_alive[i] == 0) { continue; }
+        if (tk_fl[i] > 0) { tk_fl[i] -= 1; }
+        if (tk_rec[i] > 0) { tk_rec[i] -= 1; }
+
+        if (tk_vx[i] != 0) {
+            let nx: i64 = iclamp((tk_x[i] + tk_vx[i]) / FP, 8, SCR_W - 9);
+            if (terr_at(nx) >= tk_y[i] / FP - 5) {
+                tk_x[i] = iclamp(tk_x[i] + tk_vx[i], 8 * FP, (SCR_W - 9) * FP);
+            }
+            tk_vx[i] = (tk_vx[i] * 3) / 4;
+            if (iabs(tk_vx[i]) < 12) { tk_vx[i] = 0; }
+        }
+
+        let cx: i64 = tk_x[i] / FP;
+        let ground_y: i64 = ground_under(cx) * FP;
+
+        if (tk_y[i] < ground_y || tk_vy[i] < 0) {
+            tk_vy[i] += TANK_GRAV;
+            tk_y[i] += tk_vy[i];
+            falling = true;
+            if (tk_y[i] >= ground_y) {
+                if (tk_vy[i] > 180) {
+                    burst_dirt(cx, ground_y / FP, 4, FOG);
+                    sfx_crumble();
+                }
+                tk_y[i] = ground_y;
+                tk_vy[i] = 0;
+            }
+        } else if (tk_y[i] > ground_y) {
+            tk_y[i] = ground_y;
+            tk_vy[i] = 0;
+        }
+    }
+    return falling;
+}
+
+// Try to drive tank `ti` by `dir` (-1 left, +1 right) if fuel and slope allow
+fn drive_tank(ti: i64, dir: i64) -> bool {
+    if (tk_fuel[ti] <= 0) { return false; }
+    let cur_x: i64 = tk_x[ti] / FP;
+    let nx: i64 = iclamp(cur_x + dir, 8, SCR_W - 9);
+    if (nx == cur_x) { return false; }
+
+    for (let mut j: i64 = 0; j < MAX_TANKS; j += 1) {
+        if (j != ti && tk_alive[j] != 0) {
+            if (iabs(nx - tk_x[j] / FP) < 11) { return false; }
+        }
+    }
+
+    let cur_y: i64 = ground_under(cur_x);
+    let nxt_y: i64 = ground_under(nx);
+    if (cur_y - nxt_y > MAX_CLIMB) { return false; }
+
+    for (let mut b: i64 = 0; b < MAX_BLOCKS; b += 1) {
+        if (bl_act[b] != 0) {
+            if (nx + 4 >= bl_x[b] && nx - 4 < bl_x[b] + bl_w[b] &&
+                nxt_y - 1 >= bl_y[b] && nxt_y - 6 < bl_y[b] + bl_h[b]) {
+                return false;
+            }
+        }
+    }
+
+    tk_x[ti] = nx * FP;
+    if (nxt_y <= cur_y) { tk_y[ti] = nxt_y * FP; }
+    tk_fuel[ti] -= 1;
+    if (g_t % 4 == 0) {
+        sfx_tread();
+        emit_part((cur_x - dir * 4) * FP, cur_y * FP, -dir * 40, -30 - rnd(40), 8, FOG, 8);
+    }
+    return true;
+}
+
+fn cycle_weapon(ti: i64) {
+    for (let mut step: i64 = 1; step <= 3; step += 1) {
+        let w: i64 = (tk_weap[ti] + step) % 3;
+        if (w == W_SHELL) { tk_weap[ti] = W_SHELL; sfx_weapon(); return; }
+        if (w == W_BUNKER && tk_am1[ti] > 0) { tk_weap[ti] = W_BUNKER; sfx_weapon(); return; }
+        if (w == W_SPLIT && tk_am2[ti] > 0) { tk_weap[ti] = W_SPLIT; sfx_weapon(); return; }
+    }
+}
+
+// ---- human player turn controls ----
+fn update_human_turn(ti: i64) {
+    if (!g_charging && btnp(SELECT)) {
+        tk_ang[ti] = iclamp(180 - tk_ang[ti], 8, 172);
+        sfx_flip();
+    }
+
+    if (!g_charging && btnp(BTN_B)) {
+        cycle_weapon(ti);
+    }
+
+    if (!g_charging && g_t % 2 == 0) {
+        if (btn(LEFT)) { drive_tank(ti, -1); }
+        else if (btn(RIGHT)) { drive_tank(ti, 1); }
+    }
+
+    if (!g_charging) {
+        let facing_right: bool = tk_ang[ti] <= 90;
+        if (btn(UP)) {
+            tk_ang[ti] += facing_right ? 1 : -1;
+        } else if (btn(DOWN)) {
+            tk_ang[ti] += facing_right ? -1 : 1;
+        }
+        tk_ang[ti] = iclamp(tk_ang[ti], 8, 172);
+    }
+
+    if (btn(BTN_A)) {
+        if (!g_charging) {
+            if (btnp(BTN_A)) {
+                g_charging = true;
+                g_charge_dir = 1;
+                tk_pow[ti] = POW_MIN;
+            }
+        } else {
+            let mut p: i64 = tk_pow[ti] + g_charge_dir * CHARGE_RATE;
+            if (p >= POW_MAX) { p = POW_MAX; g_charge_dir = -1; }
+            else if (p <= POW_MIN) { p = POW_MIN; g_charge_dir = 1; }
+            tk_pow[ti] = p;
+            if (g_t % 3 == 0) { sfx_charge(p); }
+        }
+    } else if (g_charging) {
+        fire_tank_weapon(ti);
+    }
+}
+
+// ---- fast AI ballistic trajectory solver ----
+fn sim_miss(sx0: i64, sy0: i64, ang: i64, pow: i64, kind: i64, tx: i64, ty: i64) -> i64 {
+    let spd: i64 = shell_speed(pow, kind);
+    let mut vx: i64 = (icos(ang) * spd) / FP;
+    let mut vy: i64 = -(isin(ang) * spd) / FP;
+    let mut x: i64 = (sx0 + (icos(ang) * BARREL_LEN) / FP) * FP;
+    let mut y: i64 = (sy0 - 5 - (isin(ang) * BARREL_LEN) / FP) * FP;
+    let g2: i64 = ((kind == W_BUNKER) ? (GRAV + 2) : GRAV) * 2;
+    let mut best: i64 = 9999;
+
+    for (let mut f: i64 = 0; f < 64; f += 1) {
+        vx += g_wind;
+        x += vx * 2;
+        y += vy * 2 + g2 / 2;
+        vy += g2;
+        let px: i64 = x / FP;
+        let py: i64 = y / FP;
+        if (px < 0 || px >= SCR_W || py > Y_FLOOR) { return best; }
+        let d: i64 = iabs(px - tx) + iabs(py - ty);
+        if (d < best) { best = d; }
+        if (py >= TOP_HUD && py >= g_terr[px / COL_W]) {
+            return best;
+        }
+    }
+    return best;
+}
+
+fn plan_ai_shot(ti: i64) {
+    let tx: i64 = tk_x[0] / FP;
+    let ty: i64 = tk_y[0] / FP - 4;
+    let sx: i64 = tk_x[ti] / FP;
+    let sy: i64 = tk_y[ti] / FP;
+
+    let mut weap: i64 = W_SHELL;
+    if (g_stage >= 2 && tk_am1[ti] > 0 && rnd(4) == 0) { weap = W_BUNKER; }
+    else if (g_stage >= 3 && tk_am2[ti] > 0 && rnd(4) == 0) { weap = W_SPLIT; }
+    g_ai_weap = weap;
+
+    let shoot_left: bool = tx < sx;
+    let mut best_err: i64 = 99999;
+    let mut best_ang: i64 = shoot_left ? 132 : 48;
+    let mut best_pow: i64 = 65;
+
+    for (let mut ai: i64 = 0; ai < 3; ai += 1) {
+        let ang: i64 = shoot_left ? (118 + ai * 14) : (62 - ai * 14);
+        for (let mut pi: i64 = 0; pi < 5; pi += 1) {
+            let pow: i64 = 40 + pi * 13;
+            let err: i64 = sim_miss(sx, sy, ang, pow, weap, tx, ty);
+            if (err < best_err) {
+                best_err = err;
+                best_ang = ang;
+                best_pow = pow;
+            }
+        }
+    }
+
+    for (let mut dp: i64 = -6; dp <= 6; dp += 6) {
+        if (dp != 0) {
+            let p2: i64 = iclamp(best_pow + dp, POW_MIN, POW_MAX);
+            let err: i64 = sim_miss(sx, sy, best_ang, p2, weap, tx, ty);
+            if (err < best_err) { best_err = err; best_pow = p2; }
+        }
+    }
+
+    let spread: i64 = iclamp(13 - g_stage * 2, 3, 12);
+    g_ai_ang = iclamp(best_ang + rnd(7) - 3, 12, 168);
+    g_ai_pow = iclamp(best_pow + rnd(spread * 2 + 1) - spread, POW_MIN + 4, POW_MAX);
+}
+
+fn update_ai_turn(ti: i64) {
+    if (g_state == ST_AI_WAIT) {
+        if (g_st_t == 1) { g_ai_move = rnd(19) - 9; }
+        if (g_st_t >= 10 && g_ai_move != 0 && g_t % 2 == 0) {
+            let dir: i64 = g_ai_move > 0 ? 1 : -1;
+            if (drive_tank(ti, dir)) { g_ai_move -= dir; } else { g_ai_move = 0; }
+        }
+        if (g_st_t >= 26 && g_ai_move == 0) {
+            plan_ai_shot(ti);
+            tk_weap[ti] = g_ai_weap;
+            tk_pow[ti] = POW_MIN;
+            g_state = ST_AI_AIM;
+            g_st_t = 0;
+        }
+    } else if (g_state == ST_AI_AIM) {
+        if (tk_ang[ti] < g_ai_ang) {
+            tk_ang[ti] += 2;
+            if (tk_ang[ti] > g_ai_ang) { tk_ang[ti] = g_ai_ang; }
+        } else if (tk_ang[ti] > g_ai_ang) {
+            tk_ang[ti] -= 2;
+            if (tk_ang[ti] < g_ai_ang) { tk_ang[ti] = g_ai_ang; }
+        } else {
+            g_charging = true;
+            tk_pow[ti] += CHARGE_RATE;
+            if (g_t % 4 == 0) { sfx_charge(tk_pow[ti]); }
+            if (tk_pow[ti] >= g_ai_pow) {
+                tk_pow[ti] = g_ai_pow;
+                fire_tank_weapon(ti);
+            }
+        }
+    }
+}
+
+// ---- turn & victory management ----
+fn count_team_alive(team: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut i: i64 = 0; i < MAX_TANKS; i += 1) {
+        if (tk_alive[i] != 0 && tk_team[i] == team) { n += 1; }
+    }
+    return n;
+}
+
+fn start_turn(ti: i64) {
+    g_active = ti;
+    tk_fuel[ti] = TURN_FUEL;
+    g_charging = false;
+    g_st_t = 0;
+    g_state = (tk_ai[ti] != 0) ? ST_AI_WAIT : ST_AIM;
+}
+
+fn advance_turn() {
+    let p1_alive: i64 = count_team_alive(0);
+    let en_alive: i64 = count_team_alive(1);
+
+    if (p1_alive == 0) {
+        g_winner = 1;
+        if (!g_vs_p2 && g_score > g_hi) {
+            g_hi = g_score;
+            g_newbest = true;
+            save(0, g_hi);
+        }
+        g_mode = M_OVER;
+        g_t = 0;
+        music_for_mode();
+        play_jingle(11);
+        return;
+    }
+
+    if (en_alive == 0) {
+        if (g_vs_p2) {
+            g_winner = 0;
+            g_mode = M_VICTORY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(5);
+            return;
+        }
+        g_score += 200 + tk_hp[0] * 3;
+        if (g_score > g_hi) {
+            g_hi = g_score;
+            g_newbest = true;
+            save(0, g_hi);
+        }
+        if (g_stage >= MAX_STAGES) {
+            g_winner = 0;
+            g_mode = M_VICTORY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(5);
+            return;
+        }
+        g_state = ST_CLEAR;
+        g_st_t = 0;
+        play_jingle(5);
+        return;
+    }
+
+    shift_wind();
+    g_turn_num += 1;
+    for (let mut step: i64 = 1; step <= MAX_TANKS; step += 1) {
+        let nxt: i64 = (g_active + step) % MAX_TANKS;
+        if (tk_alive[nxt] != 0) {
+            start_turn(nxt);
+            return;
+        }
+    }
+}

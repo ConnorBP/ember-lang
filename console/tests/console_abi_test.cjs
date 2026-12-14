@@ -215,11 +215,13 @@ async function main() {
     'HEAPU8, HEAP32 and UTF8ToString are exported');
 
   // ---- carts (always gating) ----
-  check(M._ec_cart_count() === 4, 'ec_cart_count() == 4');
-  check(cartName(0) === 'last_ember' && cartName(1) === 'hello' && cartName(2) === 'homefire' && cartName(3) === 'warmlings', 'cart names last_ember, hello, homefire, warmlings');
-  check(cartName(4) === '' && cartName(-1) === '' && M._ec_cart_src_len(99) === 0, 'out-of-range cart index gives an empty string');
+  const shipped = ['last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater'];
+  check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
+  check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
+  check(cartName(shipped.length) === '' && cartName(-1) === '' && M._ec_cart_src_len(99) === 0, 'out-of-range cart index gives an empty string');
   const liveEmber = cartSource(0), liveHello = cartSource(1), liveHome = cartSource(2);
-  for (const [i, nm] of [[0, 'last_ember'], [1, 'hello'], [2, 'homefire'], [3, 'warmlings']]) {
+  for (let i = 0; i < shipped.length; i++) {
+    const nm = shipped[i];
     const f = path.join(repo, 'console', 'carts', nm + '.ember');
     // informational only: C may publish a cart between the build and this run (the headless test gates on this)
     if (!(fs.existsSync(f) && fs.readFileSync(f, 'utf8') === cartSource(i)))
