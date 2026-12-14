@@ -168,12 +168,12 @@
   }
   const PREVIEW_READ_ONLY = 'a shared preview. Save as my cart to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
-  let cartId = 'last_ember';
+  let cartId = 'launcher';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
   const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
   // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
   let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
-  let prefs = { cart: 'last_ember', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
+  let prefs = { cart: 'launcher', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
   try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
   let loaded = false;                   // some program is installed
   let paused = false, trapped = false, idle = false, crashed = false;
@@ -285,6 +285,18 @@
     });
     if (savesTouched) { savesTouched = false; refreshSavesUi(); }
     return r;
+  }
+  function consumePendingLaunch() {
+    if (!M || crashed || typeof M._ec_take_pending_launch !== 'function') return false;
+    const idx = safe(function () { return M._ec_take_pending_launch(0, 0); });
+    if (idx === ABORT || idx < 0) return false;
+    const target = safe(function () { return M.UTF8ToString(M._ec_pending_launch_ptr(), M._ec_pending_launch_len()); });
+    if (target === ABORT || !target || !cartById(target)) return false;
+    prefs.cart = target;
+    savePrefs();
+    coldLoadCart(target);
+    rebuildPicker();
+    return true;
   }
 
   // ---- saves (spec 2.3, RC 2.10) -------------------------------------------------------------------------
@@ -535,6 +547,7 @@
       if (rc === ABORT) break;
       k++;
       afterCall(true);
+      if (consumePendingLaunch()) break;
       if (rc === 1) { onTrap(); break; }
       if (rc === 2) { idle = true; refreshChip(); break; }
     }
@@ -1749,6 +1762,7 @@
         if (rc !== ABORT) {
           tickMsSum += performance.now() - tt; tickN++;
           afterCall(true);
+          if (consumePendingLaunch()) { acc = 0; break; }
           if (rc === 1) onTrap();
           else if (rc === 2) { idle = true; refreshChip(); }
         }
@@ -2911,7 +2925,9 @@
     if (stuck && (stuck.moved || stuck.notDurable)) { prefs.cart = stuck.cart; savePrefs(); }
     if (stuck && stuck.notDurable) heldBack.add(stuck.cart);
     if (EMBED) pickEmbedCart(); else pickCartFromQuery();
-    if (!carts.some(function (c) { return c.id === prefs.cart; })) prefs.cart = carts.length ? carts[0].id : 'last_ember';
+    if (!carts.some(function (c) { return c.id === prefs.cart; })) {
+      prefs.cart = carts.some(function (c) { return c.id === 'launcher'; }) ? 'launcher' : (carts.length ? carts[0].id : 'last_ember');
+    }
     rebuildPicker();
     if (bootLink && !heldLinkMarker) {
       startPreview(bootLink);

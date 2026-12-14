@@ -405,19 +405,22 @@ static void sec_shapes() {
     section(1, "native shapes");
     std::string why;
     check(dbg::validate_native_shapes(&why), "validate_native_shapes: " + why);
-    static const char* kConsole[47] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
+    static const char* kConsole[55] = {"cls", "color", "pset", "pget", "rect", "rectb", "line", "circ", "circb",
         "sprite", "spr", "cursor", "textscale", "text", "textw", "num", "numz", "pal", "palreset", "camera", "btn",
         "btnp", "voice", "tone", "beep", "rnd", "seed", "frame", "save", "load", "trace", "tracen", "zmode", "zclear",
-        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause", "music_volume", "music_duck", "music_pos"};
-    std::set<std::string> want(kConsole, kConsole + 47);
+        "zdepth", "ztent", "zsprite", "zget", "zhidden", "backlight", "light", "music", "music_stop", "music_pause",
+        "music_volume", "music_duck", "music_pos",
+        "cart_count", "cart_draw_name", "cart_name_w", "cart_has_icon", "cart_load_icon", "cart_draw_icon",
+        "cart_launch", "cart_launch_name"};
+    std::set<std::string> want(kConsole, kConsole + 55);
     const auto cn = dbg::console_native_names();
-    check(cn.size() == 47 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 47 of 2.5 and the music kit");
+    check(cn.size() == 55 && std::set<std::string>(cn.begin(), cn.end()) == want, "the console natives are exactly the 55 of 2.5, music kit, and bootloader");
     std::unordered_map<std::string, ember::NativeSig> math;
     ember::ext_math::register_natives(math);
     for (const auto& kv : math) want.insert(kv.first);
     const auto all = dbg::registered_native_names();
     check(std::set<std::string>(all.begin(), all.end()) == want && all.size() == want.size(),
-          "the registered table is the 47 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
+          "the registered table is the 55 console natives plus the ext_math set (" + std::to_string(all.size()) + " names)");
     check(!want.empty() && math.size() > 0, "ext_math contributes natives");
 }
 
@@ -5870,7 +5873,7 @@ int main(int argc, char** argv) {
     std::printf(g_home_gates ? "carts: live\n" : "carts: live (homefire: info until golden)\n");
     if (golden_exists && !golden_parsed) { std::printf("FAIL cannot parse the golden file %s\n", golden_path.c_str()); return 1; }
 
-    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater"};
+    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater", "launcher"};
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);

@@ -1,0 +1,24 @@
+// EMBER POCKET BOOTLOADER - Native game launcher cart.
+// Dynamically discovers every cart and BMP icon exposed by the runtime catalog.
+//   D-PAD        move cursor across game grid
+//   A / START    launch selected cart
+
+import "sprites.ember";
+import "menu.ember";
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    menu_boot();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+}
+
+@on_tick
+fn tick() {
+    menu_tick();
+}

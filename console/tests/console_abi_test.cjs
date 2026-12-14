@@ -215,7 +215,7 @@ async function main() {
     'HEAPU8, HEAP32 and UTF8ToString are exported');
 
   // ---- carts (always gating) ----
-  const shipped = ['last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater'];
+  const shipped = ['last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater', 'launcher'];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
   check(cartName(shipped.length) === '' && cartName(-1) === '' && M._ec_cart_src_len(99) === 0, 'out-of-range cart index gives an empty string');
@@ -500,6 +500,40 @@ async function main() {
   }
   console.log('homefire: ' + homeA.msPerTick.toFixed(3) + ' ms per tick (' + (isFallback ? 'wasm2js' : 'wasm EH') + '), peak ' + homeA.peak + ' units, entry ' + homeA.entryUnits + ' units, avg ' + Math.round(homeA.sumUnits / 3600) + '; fnv @600=' + hex8(homeA.fnv[600] || 0) + ' @1800=' + hex8(homeA.fnv[1800] || 0) + ' @3600=' + hex8(homeA.fnv[3600] || 0) + (homeGates ? ' (gated)' : ' (information only)'));
   if (homeA.msPerTick > (isFallback ? 4 : 1)) console.log('WARNING: homefire ' + homeA.msPerTick.toFixed(3) + ' ms per tick is over ' + (isFallback ? '4 ms (wasm2js)' : '1 ms (wasm EH)'));
+
+  // ---- launcher (bootloader + catalog + launch handoff) ----
+  {
+    const liveLauncher = cartSource(shipped.indexOf('launcher'));
+    check(typeof M._ec_catalog_count === 'function' &&
+      typeof M._ec_take_pending_launch === 'function' &&
+      typeof M._ec_pending_launch_ptr === 'function' &&
+      typeof M._ec_pending_launch_len === 'function',
+      'bootloader catalog and launch ABI functions are exported');
+    check(M._ec_catalog_count() === shipped.length - 1,
+      'ec_catalog_count() excludes launcher (got ' + M._ec_catalog_count() + ')');
+    clearSaves();
+    M._ec_set_seed(0xC0FFEE);
+    const lr = load(liveLauncher, 1);
+    check(lr.rc === 0 && errorsOf(lr.diag).length === 0, 'launcher loads FRESH with zero error records');
+    let lTrap = false, lAudio = 0;
+    for (let t = 1; t <= 20; t++) {
+      const mask = (t === 10) ? 2 : (t === 20 ? 16 : 0);   // Right to pick idx 1 (hello), then A to launch
+      if (M._ec_tick(mask) !== 0) { lTrap = true; break; }
+      lAudio += M._ec_audio_count();
+    }
+    check(!lTrap, 'launcher: 20 ticks with Right+A, no trap');
+    check(lAudio >= 4, 'launcher: boot chime and nav/launch audio emitted (got ' + lAudio + ')');
+    const lSeen = new Set(framebuffer());
+    check(lSeen.size >= 6, 'launcher: rendered grid and icons with >= 6 palette colors (got ' + lSeen.size + ')');
+    check(M._ec_has_pending_launch() === 1, 'launcher: A sets pending launch');
+    const launchIdx = M._ec_take_pending_launch(0, 0);
+    const launchName = M.UTF8ToString(M._ec_pending_launch_ptr(), M._ec_pending_launch_len());
+    check(launchIdx === 1 && launchName === 'hello',
+      'launcher: pending launch resolves to idx 1 (hello), got idx=' + launchIdx + ' name=' + launchName);
+    check(M._ec_has_pending_launch() === 0, 'launcher: pending launch cleared after take');
+    const handoff = load(cartSource(shipped.indexOf(launchName)), 1);
+    check(handoff.rc === 0 && M._ec_tick(0) === 0, 'launcher: launched cart boots and ticks cleanly');
+  }
 
   // ---- pure ASCII module files ----
   const files = [modulePath];

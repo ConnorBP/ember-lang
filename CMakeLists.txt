@@ -2341,9 +2341,12 @@ endif() # EMBER_WASM_INTERP (the WASM CLI)
 # native platforms build none of this, because the Windows MinGW CI job builds
 # every target and runs every ctest not on its exclude list. The WASM build
 # always has it; console_run is native-only.
+option(EMBER_BUILD_LINUX_CONSOLE "Build the native Linux/POSIX Ember Pocket console runtime (ember_pocket_native)" OFF)
+option(EMBER_LINUX_HEADLESS_ONLY "Build ember_pocket_native without SDL2 even if SDL2 is installed" OFF)
 enable_testing()
-if(EMBER_WASM_INTERP OR APPLE)
+if(EMBER_WASM_INTERP OR APPLE OR EMBER_BUILD_LINUX_CONSOLE)
     add_library(ember_console_core STATIC
+        console/core/console_catalog.cpp
         console/core/console_device.cpp
         console/core/console_runtime.cpp)
     target_include_directories(ember_console_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -2360,7 +2363,8 @@ if(EMBER_WASM_INTERP OR APPLE)
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/warmlings.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/ridge_run.ember
         ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/mosskeep.ember
-        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/iron_crater.ember)
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/iron_crater.ember
+        ${CMAKE_CURRENT_SOURCE_DIR}/console/carts/launcher.ember)
     set(EMBER_CONSOLE_CARTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/console_carts.cpp)
     string(REPLACE ";" "|" EMBER_CONSOLE_CARTS_ARG "${EMBER_CONSOLE_CARTS}")
     add_custom_command(OUTPUT ${EMBER_CONSOLE_CARTS_CPP}
@@ -2383,6 +2387,38 @@ if(EMBER_WASM_INTERP OR APPLE)
         add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
+
+        add_executable(console_bootloader_test
+            console/tests/console_bootloader_test.cpp console/core/console_abi.cpp)
+        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME console_bootloader COMMAND console_bootloader_test)
+        set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
+
+        if(EMBER_BUILD_LINUX_CONSOLE)
+            add_executable(ember_pocket_native
+                console/linux/main.cpp console/core/console_abi.cpp)
+            target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
+            find_package(Threads REQUIRED)
+            target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
+            if(NOT EMBER_LINUX_HEADLESS_ONLY)
+                find_package(SDL2 QUIET)
+                if(SDL2_FOUND)
+                    target_compile_definitions(ember_pocket_native PRIVATE EMBER_LINUX_SDL2)
+                    if(TARGET SDL2::SDL2)
+                        target_link_libraries(ember_pocket_native PRIVATE SDL2::SDL2)
+                    else()
+                        target_include_directories(ember_pocket_native PRIVATE ${SDL2_INCLUDE_DIRS})
+                        target_link_libraries(ember_pocket_native PRIVATE ${SDL2_LIBRARIES})
+                    endif()
+                endif()
+            endif()
+            add_test(NAME linux_console_headless
+                COMMAND /bin/bash
+                        ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_headless.sh
+                        $<TARGET_FILE:ember_pocket_native>)
+            set_tests_properties(linux_console_headless PROPERTIES TIMEOUT 120)
+        endif()
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
         target_link_options(console_headless_test PRIVATE ${EMBER_WASM_EH_LINK}
@@ -2394,7 +2430,7 @@ if(EMBER_WASM_INTERP OR APPLE)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

@@ -96,7 +96,10 @@ void device_set_active_ctx(context_t* ctx);
 // Empties the log buffer and re-arms the "[log full]" marker (ec_log_clear).
 void device_log_clear();
 
-// Registers the 47 console natives into `m` (every name must be new; aborts otherwise).
+// Single source of truth for the 16-color Ember Pocket palette (RGBA, 64 bytes).
+extern const uint8_t kPaletteRGBA[64];
+
+// Registers the 55 console natives into `m` (every name must be new; aborts otherwise).
 void register_console_natives(std::unordered_map<std::string, NativeSig>& m);
 // The sandbox's native table: ext_math, then the console natives.
 void build_native_table(std::unordered_map<std::string, NativeSig>& m);

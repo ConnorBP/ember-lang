@@ -22,6 +22,7 @@ function cartDirs(repo) {
 function readParts(dir) {
   const files = {};
   for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (e.isFile() && e.name === 'icon.bmp') continue;
     if (!e.isFile() || !Bundle.validName(e.name)) throw new Error(e.name + ': a cart file is a flat file named in lowercase letters, digits, _ and - followed by .ember');
     if (e.name.length > Bundle.MAX_NAME_CHARS) throw new Error(e.name + ': a cart file name is at most ' + Bundle.MAX_NAME_CHARS + ' characters');
     const text = fs.readFileSync(path.join(dir, e.name), 'utf8');
