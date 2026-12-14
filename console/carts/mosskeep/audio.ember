@@ -100,28 +100,35 @@ fn sfx_gameover() {
     tone(220, 82, 420);
 }
 
-// @tune title begin  gen=1 mood=mysterious seed=1 rolls=0.0.0.0.0
-// Original moody ruin-explorer chiptune (D dorian).
+// @tune title begin  gen=1 mood=wistful seed=1 rolls=0.0.0.0.0
+// Haunting 8-bar ruin-explorer theme (D dorian, 90 bpm, triangle lead) with organic variation.
 fn tune_title() {
-    music(r"""tune title tps 8 key D mode dorian lead triangle 6
-lead   4...6.5.4...2...|0...2.4.5...4...|7...6.5.4...2...|4...2.0.0.......
-bass   r...r...f...f...|o...o...f...f...|r...r...t...t...|f...f...r.......
-arp    2...............|2...............|3...............|2...............
-drums  5...4...3...4...|5...4...3...4...|5...4...3...4...|5...4...3.6.....
-chords 0354
+    music(r"""tune title tps 10 key D mode dorian lead triangle 7
+lead   4.....2.4.5.4.--|3.....1.3...----|2...4.6.7...6.4.|5.......3.5.----|7.....9.7.6.4.--|8.....6.4...----|6...5.4.3.2.1...|0...2.4.0...----
+bass   r.......f...----|r.......t...----|r.....f.o...----|r.......f.t.----|r.......o...f.--|r.......f...----|r.....t.f...----|r.......r...----
+arp    --------4...----|--------4...----|4...----4...----|--------3...----|4...----4...----|--------4...----|4...----3...----|4.......--------
+drums  1.......4.......|1.......4.....4.|1.......4...1...|1.......4...4.2.|1...4...1...4...|1.......4.....4.|1...4...1...4...|1.......4.......
+chords 06230460
+vary lead every 8 for 4 mode ornament seed 3107
+vary arp every 8 for 4 mode drift seed 3119
+vary bass every 8 for 4 mode drift seed 3127
     """);
 }
 // @tune title end
 
-// @tune explore begin  gen=1 mood=mysterious seed=2 rolls=0.0.0.0.0
-// Original ruin exploration groove (D dorian).
+// @tune explore begin  gen=1 mood=wistful seed=2 rolls=0.0.0.0.0
+// Atmospheric 8-bar dungeon exploration theme (D dorian, 112 bpm, pulse lead) with motif/fill/drift variation.
 fn tune_explore() {
-    music(r"""tune explore tps 7 key D mode dorian lead square 5
-lead   0.2.4.5.4.2.0...|2.4.5.7.5.4.2...|4.5.7.9.7.5.4...|5.4.2.0.2...0...
-bass   r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.t.r...
-arp    3...............|2...............|3...............|4...............
-drums  5..4.3.45..4.3.4|5..4.3.45..4.3.4|5..4.3.45..4.3.4|5..4.3.45..4.62.
-chords 0534
+    music(r"""tune explore tps 8 key D mode dorian lead pulse 6
+lead   0...2.4.7.--6.4.|3...4.3.1.--0.1.|2...4.6.4.--2.4.|4.....6.4...----|7...6.7.9.--7.6.|5...7.5.3.--4.5.|6...8.6.4.3.1.--|4.3.2.1.4...----
+bass   r...--r.f...o.--|r...--r.f...t.--|r...--r.f...o.--|r...f...r.t.----|r...r.o.f...o.f.|r...r.t.f...o.--|r...r.f.o...f.t.|r...f...t.f.r.--
+arp    --------3...----|--------3...----|3...----3...----|----4.......----|3...----3...----|3...----2...----|3...----3...----|----3...--------
+drums  5...2.4.1.4.2.4.|5...2.4.1.1.2.4.|5...2.4.1.4.2.4.|5...2.4.1.4.2.62|5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.4.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.624.
+chords 06240364
+vary lead every 8 for 4 mode motif seed 4201
+vary bass every 8 for 4 mode drift seed 4211
+vary drums every 6 for 2 mode fill seed 4229
+vary arp every 8 for 4 mode ornament seed 4241
     """);
 }
 // @tune explore end

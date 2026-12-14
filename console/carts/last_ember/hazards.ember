@@ -54,6 +54,20 @@ fn add_hail(x: i64) {
     add_haz(K_HAIL, x, GY - 30 + rnd(26), 4);
 }
 
+fn add_wisp(x: i64, y: i64, ph: i64) {
+    add_haz(K_WISP, x, y, ph);
+}
+
+fn add_icicle(hang: i64) {
+    // lead the drop so it strikes near the flame after hanging `hang` frames and falling 21 frames
+    let x: i64 = 18 + ((hang + 20) * g_speed) / FP + rnd(16);
+    add_haz(K_ICICLE, x, 14, hang);
+}
+
+fn add_wave(x: i64) {
+    add_haz(K_WAVE, x, GY - 7, 12);
+}
+
 fn spawn_late() {
     let p: i64 = rnd(TIER_PATTERNS[g_tier]);
     let mut span: i64 = 10;
@@ -69,23 +83,61 @@ fn spawn_late() {
         add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 12, 9); span = d + 10;
     }
     else if (p == 7) { let w: i64 = 24 + rnd(11); add_haz(K_PUDDLE, 164, GY, w); span = w; }
-    else if (p == 8) { add_haz(K_SHARD, 164, GY - 12, 9); flake_over(82 + rnd(8)); }   // hop low, under the flake
-    else if (p == 9) { add_haz(K_PUDDLE, 164, GY, 14 + rnd(6)); flake_over(84 + rnd(10)); span = 20; }
-    else if (p == 10) { add_haz(K_FLAKE, 164, 78 + rnd(8), 7); add_haz(K_FLAKE, 184 + rnd(20), 94 + rnd(10), 7); span = 0; }
-    else if (p == 11) { add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164, GY - 20, 9); }   // ice spire
-    else if (p == 12) { add_hail(164); span = 0; }
-    else if (p == 13) {
+    else if (p == 8) { add_wave(164); span = 14; }                                        // fast slush surge
+    else if (p == 9) {
+        // fast wave then slower puddle: breaks fixed-distance jump rhythm
+        let d: i64 = 54 + rnd(16);
+        add_wave(164); add_haz(K_PUDDLE, 164 + d, GY, 10); span = d + 12;
+    }
+    else if (p == 10) { add_haz(K_SHARD, 164, GY - 12, 9); flake_over(82 + rnd(8)); }     // hop low, under the flake
+    else if (p == 11) { add_haz(K_PUDDLE, 164, GY, 14 + rnd(6)); flake_over(84 + rnd(10)); span = 20; }
+    else if (p == 12) { add_haz(K_FLAKE, 164, 78 + rnd(8), 7); add_haz(K_FLAKE, 184 + rnd(20), 94 + rnd(10), 7); span = 0; }
+    else if (p == 13) { add_wisp(164, 98, rnd(2) * 20); span = 12; }                      // swooping frost wisp
+    else if (p == 14) {
+        // low-wave + high-flake gate: arrive together at the flame
+        add_wave(164 + (140 * (WAVE_EXTRA - 96)) / (g_speed + 96));
+        add_haz(K_FLAKE, 164, 80 + rnd(8), 7);
+        span = 22;
+    }
+    else if (p == 15) {
+        // duck-then-hop: stay low under the flake, then hop the trailing shard
+        let d: i64 = 46 + rnd(16);
+        add_haz(K_FLAKE, 164, 92 + rnd(6), 7); add_haz(K_SHARD, 164 + d, GY - 12, 9); span = d + 10;
+    }
+    else if (p == 16) { add_haz(K_SHARD, 164, GY - 12, 9); add_haz(K_SHARD, 164, GY - 20, 9); }   // ice spire
+    else if (p == 17) { add_hail(164); span = 0; }
+    else if (p == 18) {
         let x: i64 = 120 + rnd(40) + (64 * (g_speed - SPEED_START)) / FP;
         add_haz(K_DROP, x, -8, 5); add_haz(K_DROP, x + 28 + rnd(24), -8, 5); span = 30;
     }
-    else if (p == 14) {
+    else if (p == 19) { add_icicle(ICICLE_HANG); span = 16; }                             // ceiling icicle telegraph
+    else if (p == 20) {
+        // shard followed by a delayed ceiling icicle
+        add_haz(K_SHARD, 164, GY - 12, 9); add_icicle(ICICLE_HANG + 10 + rnd(6)); span = 44;
+    }
+    else if (p == 21) {
         let d: i64 = 40 + rnd(16);
         add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_PUDDLE, 164 + 2 * d + 4, GY, 10);
         span = 2 * d + 14;
     }
-    else if (p == 15) { let d: i64 = 44 + rnd(20); add_haz(K_SHARD, 164, GY - 12, 9); add_hail(164 + d); span = d; }
-    else { let d: i64 = 48 + rnd(16); add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 20, 9); span = d + 10; }
-    let gap: i64 = span + 60 + rnd(40 + 20 * g_tier) + (g_speed * 14) / FP;
+    else if (p == 22) { let d: i64 = 44 + rnd(20); add_haz(K_SHARD, 164, GY - 12, 9); add_hail(164 + d); span = d; }
+    else if (p == 23) { let d: i64 = 48 + rnd(16); add_haz(K_PUDDLE, 164, GY, 10); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 20, 9); span = d + 10; }
+    else if (p == 24) {
+        // twin staggered ceiling icicles
+        add_icicle(ICICLE_HANG); add_icicle(ICICLE_HANG + 14 + rnd(6)); span = 52;
+    }
+    else if (p == 25) {
+        // tempest surge + swooping wisp
+        let d: i64 = 48 + rnd(16);
+        add_wave(164); add_wisp(164 + d, 98, rnd(2) * 20); span = d + 14;
+    }
+    else {
+        // staggered bouncing hail + tall ice spire
+        let d: i64 = 52 + rnd(16);
+        add_hail(164); add_haz(K_SHARD, 164 + d, GY - 12, 9); add_haz(K_SHARD, 164 + d, GY - 20, 9); span = d + 12;
+    }
+    let base_gap: i64 = (g_tier >= 2 && span <= 20 && rnd(3) == 0) ? 46 : 60;
+    let gap: i64 = span + base_gap + rnd(40 + 20 * g_tier) + (g_speed * 14) / FP;
     g_next = gap * FP;
 }
 
@@ -115,6 +167,9 @@ fn haz_box(i: i64) {
     else if (k == K_FLAKE) { g_bx0 = x + 1; g_bx1 = x + 6; g_by0 = y + 1; g_by1 = y + 6; }
     else if (k == K_KINDLE) { g_bx0 = x - 2; g_bx1 = x + 9; g_by0 = y - 2; g_by1 = y + 9; }
     else if (k == K_HAIL) { g_bx0 = x + 1; g_bx1 = x + 4; g_by0 = y + 1; g_by1 = y + 4; }
+    else if (k == K_WISP) { g_bx0 = x + 1; g_bx1 = x + 7; g_by0 = y + 1; g_by1 = y + 6; }
+    else if (k == K_ICICLE) { g_bx0 = x + 1; g_bx1 = x + 4; g_by0 = y + 2; g_by1 = y + 10; }
+    else if (k == K_WAVE) { g_bx0 = x + 2; g_bx1 = x + 10; g_by0 = GY - 5; g_by1 = GY; }
 }
 
 fn haz_box_hit(i: i64, px0: i64, py0: i64, px1: i64, py1: i64) -> bool {
@@ -184,8 +239,25 @@ fn update_hazards() {
                 hz[i].vy += 36;
                 hz[i].y += hz[i].vy;
                 if (hz[i].y >= (GY - 5) * FP) { hz[i].y = (GY - 5) * FP; hz[i].vy = -HAIL_HOP; }
+            } else if (k == K_WISP) {
+                hz[i].x -= WISP_EXTRA;
+                let ph: i64 = (hz[i].t + hz[i].w) % 40;
+                let wave: i64 = ph < 20 ? ph : 40 - ph;
+                hz[i].y += (wave - 10) * 64;
+            } else if (k == K_ICICLE) {
+                if (hz[i].t > hz[i].w) {
+                    hz[i].vy += ICICLE_GRAV;
+                    hz[i].y += hz[i].vy;
+                    if (hz[i].y >= (GY - 9) * FP) {
+                        burst(hz[i].x / FP + 2, GY - 1, 5, FROST, 260);
+                        hz[i].kind = K_NONE;
+                        voice(4, 3); tone(1400, 700, 45);
+                    }
+                }
+            } else if (k == K_WAVE) {
+                hz[i].x -= WAVE_EXTRA;
             }
-            if (hz[i].x < -32 * FP) { hz[i].kind = K_NONE; }
+            if (hz[i].kind == K_NONE || hz[i].x < -32 * FP) { hz[i].kind = K_NONE; }
             else if (g_mode == M_PLAY && haz_box_hit(i, PX + 1, top, PX + 7, bot)) {
                 if (hz[i].kind == K_KINDLE) {
                     hz[i].kind = K_NONE;
@@ -229,6 +301,26 @@ fn draw_hazards() {
         } else if (k == K_HAIL) {
             color(DUSK); rect(x + 1, GY, 3, 1);   // its shadow on the ground line
             spr(S_HAIL, x, y, 0);
+        } else if (k == K_WISP) {
+            spr(S_WISP, x, y, ((hz[i].t / 6) % 2 == 0) ? 0 : 2);
+            let ph: i64 = (hz[i].t + hz[i].w) % 40;
+            let dy: i64 = ph < 20 ? -1 : 1;
+            pset(x + 9, y + 3 - dy, MIST);
+            if (hz[i].t % 4 < 2) { pset(x + 11, y + 3 - dy * 2, TIDE); }
+        } else if (k == K_ICICLE) {
+            let jit: i64 = (hz[i].t <= hz[i].w && hz[i].t > hz[i].w - 10 && hz[i].t % 2 == 0) ? 1 : 0;
+            spr(S_ICICLE, x + jit, y, 0);
+            // telegraph: blinking frost target on the ground where it will spear down
+            if (hz[i].t % 6 < 4) {
+                let lx: i64 = x - ((hz[i].w + 21 - hz[i].t) * g_speed) / FP;
+                color(FROST); rect(lx, GY - 1, 5, 1);
+                if (hz[i].t <= hz[i].w) { pset(lx + 2, GY - 4, TIDE); }
+            }
+        } else if (k == K_WAVE) {
+            spr(S_WAVE, x, y, 0);
+            let sp: i64 = hz[i].t % 4;
+            pset(x + 1 + sp, GY - 7 - (sp % 2), FROST);
+            color(MIST); rect(x + 10, GY - 1, 4 - sp, 1);
         }
     }
 }

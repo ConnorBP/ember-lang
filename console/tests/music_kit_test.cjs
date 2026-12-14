@@ -900,6 +900,116 @@ section('presets', () => {
   return '(6 presets: seed 1, frozen hashes, x 4 seeds)';
 });
 
+section('vary_directives', () => {
+  const base = [
+    'tune vkit tps 4 key D mode dorian lead pulse 7',
+    'lead   0...2.4.5...4...|7...5.4.2...0...',
+    'bass   r.......f.......|r.......o.......',
+    'arp    3...............|2...............',
+    'drums  5...4...3...4...|5...4...3...4...',
+    'chords 03', ''
+  ].join('\n');
+
+  // 1. Backwards compatibility: plain tune has no vary property and prints identically
+  const p0 = M.parseText(base);
+  assert(!p0.error && p0.tune && p0.tune.vary === undefined, 'plain tune has no vary property');
+  eq(M.printText(p0.tune), base, 'plain tune printText unchanged');
+
+  // 2. Valid vary parsing, default seed (FNV-1a of tune name % 10000), and round-trip printText/parseText & print/parse
+  const vtxt = base + 'vary lead every 2 for 2 mode motif seed 42\nvary drums every 4 mode fill\n';
+  const pv = M.parseText(vtxt);
+  assert(!pv.error && pv.tune && Array.isArray(pv.tune.vary) && pv.tune.vary.length === 2, 'parsed 2 vary rules: ' + JSON.stringify(pv.error));
+  eq(pv.tune.vary[0], { lane: 0, every: 2, forBars: 2, mode: 1, seed: 42, hasSeed: true }, 'vary lead rule');
+  eq(pv.tune.vary[1], { lane: 3, every: 4, forBars: 0, mode: 3, seed: fnv1a('vkit') % 10000, hasSeed: false }, 'vary drums rule with default name FNV seed');
+  eq(M.validate(pv.tune), [], 'vary tune validates');
+  eq(M.printText(pv.tune), vtxt, 'printText round-trips vary lines');
+  eq(M.parseText(M.printText(pv.tune)).tune, pv.tune, 'parseText(printText) deep equal with vary');
+  const blk = M.print(pv.tune);
+  const pb = M.parse(blk);
+  assert(!pb.error, 'parse(print) with vary: ' + JSON.stringify(pb.error));
+  eq(pb.tune.vary, pv.tune.vary, 'block parse preserves vary');
+  eq(M.revoice(pv.tune, { key: 5 }).vary, pv.tune.vary, 'revoice preserves vary');
+  eq(M.editCell(pv.tune, { row: 'lead', step: 1, deg: 4 }, 'note').vary, pv.tune.vary, 'editCell preserves vary');
+  eq(M.setChord(pv.tune, 0, 4).vary, pv.tune.vary, 'setChord preserves vary');
+
+  // 3. Syntax error validation matches C++ parse_tune
+  const badVary = [
+    ['missing lane', 'vary\n', 'line 7: vary lane must be lead, bass, arp or drums'],
+    ['chords lane', 'vary chords every 4\n', 'line 7: vary lane must be lead, bass, arp or drums'],
+    ['duplicate lane', 'vary lead every 2\nvary lead every 4\n', 'line 8: vary lead is given twice'],
+    ['missing every', 'vary lead mode motif\n', "line 7: vary needs 'every <1..64>'"],
+    ['dangling keyword', 'vary lead every\n', 'line 7: a vary word needs a value'],
+    ['every 0', 'vary lead every 0\n', 'line 7: vary every must be 1..64'],
+    ['every 65', 'vary lead every 65\n', 'line 7: vary every must be 1..64'],
+    ['for 65', 'vary lead every 4 for 65\n', 'line 7: vary for must be 0..64'],
+    ['bad mode', 'vary lead every 4 mode jazz\n', 'line 7: vary mode must be scramble motif ornament fill drift (or 0..4)'],
+    ['seed 10000', 'vary lead every 4 seed 10000\n', 'line 7: vary seed must be 0..9999'],
+    ['unknown word', 'vary lead every 4 rate 2\n', 'line 7: unknown vary word (use every, for, mode, seed)']
+  ];
+  for (const [what, extra, want] of badVary) {
+    const r = M.parseText(base + extra);
+    assert(r.tune === null && r.error === want, 'bad vary ' + what + ': got ' + JSON.stringify(r.error) + ' want ' + JSON.stringify(want));
+  }
+
+  // 4. Deterministic variation without Math.random, periodic return to piano roll, and perpetual evolution
+  const kitMath = vm.runInContext('Math', ctx), savedRandom = kitMath.random;
+  kitMath.random = () => { throw new Error('Math.random called in vary'); };
+  try {
+    const sliceEvents = (sim, a, b) => eventText(sim.filter((r) => r.t >= a && r.t <= b));
+    const plainSim = M.simulate(p0.tune, 640);
+    const cycTune = M.parseText(base + 'vary lead every 2 for 2 mode scramble seed 42\n').tune;
+    const cycSimA = M.simulate(cycTune, 640);
+    const cycSimB = M.simulate(cycTune, 640);
+    eq(eventText(cycSimA), eventText(cycSimB), 'vary simulation is deterministic');
+    eq(sliceEvents(cycSimA, 1, 128), sliceEvents(plainSim, 1, 128), 'bars 0..1 match piano roll');
+    assert(sliceEvents(cycSimA, 129, 256) !== sliceEvents(plainSim, 129, 256), 'bars 2..3 (gen 1) vary');
+    eq(sliceEvents(cycSimA, 257, 384), sliceEvents(plainSim, 257, 384), 'bars 4..5 return cleanly to piano roll');
+    assert(sliceEvents(cycSimA, 385, 512) !== sliceEvents(plainSim, 385, 512), 'bars 6..7 (gen 2) vary');
+    assert(sliceEvents(cycSimA, 385, 512) !== sliceEvents(cycSimA, 129, 256), 'gen 2 differs from gen 1');
+    eq(sliceEvents(cycSimA, 513, 640), sliceEvents(plainSim, 513, 640), 'bars 8..9 return to piano roll again');
+
+    // All 5 modes x all 4 lanes produce valid lane characters and return cleanly on bar 2
+    const laneSets = [/^[0-9a-e.-]+$/, /^[rtfo.-]+$/, /^[234.-]+$/, /^[0-7.]+$/];
+    for (let mi = 0; mi < 5; mi++) {
+      for (let li = 0; li < 4; li++) {
+        const vt = M.parseText(base + 'vary ' + ['lead', 'bass', 'arp', 'drums'][li] + ' every 1 for 1 mode ' + M.VARY_MODES[mi] + ' seed 123\n').tune;
+        const vb = M.varyBar(vt, li, 1, 1);
+        assert(vb.length === 16 && laneSets[li].test(vb), 'varyBar valid chars for lane ' + li + ' mode ' + mi + ': ' + vb);
+        const sim = M.simulate(vt, 256);
+        eq(sliceEvents(sim, 1, 64), sliceEvents(plainSim, 1, 64), 'lane ' + li + ' mode ' + mi + ' bar 0 original');
+        assert(sliceEvents(sim, 65, 128) !== sliceEvents(plainSim, 65, 128), 'lane ' + li + ' mode ' + mi + ' bar 1 varied');
+        eq(sliceEvents(sim, 129, 192), sliceEvents(plainSim, 129, 192), 'lane ' + li + ' mode ' + mi + ' bar 2 returned');
+      }
+    }
+
+    // Pentatonic scale mask compliance across all 5 modes
+    for (const modeWord of ['pentatonic', 'minor_pentatonic']) {
+      const mIdx = modeWord === 'pentatonic' ? 6 : 7;
+      const mask = M.MODES[mIdx].mask;
+      const pTxt = [
+        'tune ptest tps 6 key F mode ' + modeWord + ' lead pulse 7',
+        'lead   0...2.4.7...4...|2...0.4.7...9...',
+        'chords 03',
+        'vary lead every 1 mode scramble seed 77', ''
+      ].join('\n');
+      for (let mi = 0; mi < 5; mi++) {
+        const pt = M.parseText(pTxt.replace('scramble', M.VARY_MODES[mi])).tune;
+        for (let g = 1; g <= 4; g++) {
+          const row = M.varyBar(pt, 0, 0, g);
+          for (let s = 0; s < 16; s++) {
+            const c = row.charAt(s);
+            if (/[0-9a-e]/.test(c)) {
+              const d = c <= '9' ? +c : c.charCodeAt(0) - 87;
+              assert(((mask >> (d % 7)) & 1) !== 0, modeWord + ' mode ' + mi + ' gen ' + g + ' degree ' + d + ' outside scale mask');
+            }
+          }
+        }
+      }
+    }
+  } finally { kitMath.random = savedRandom; }
+  return '(parsing, round-trip, 11 rejects, 5 modes x 4 lanes, periodic return, pentatonic mask)';
+});
+
 section('ui_load', () => {
   const f = path.join(WEB, 'ide_music.js');
   if (!fs.existsSync(f)) { console.log('skip ui_load: web/console/ide_music.js is not in the tree yet (it lands with the Music panel, M4)'); return 'skip'; }

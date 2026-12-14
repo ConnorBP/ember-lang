@@ -86,25 +86,79 @@ fn update_sky() {
     }
 }
 
+fn draw_lightning() {
+    let bx: i64 = 24 + ((g_dist / FP) * 7) % 112;
+    color(FROST);
+    line(bx, 10, bx - 6, 36);
+    line(bx - 6, 36, bx + 4, 58);
+    line(bx + 4, 58, bx - 5, 90);
+    line(bx - 5, 90, bx + 2, GY - 10);
+    if (g_tier >= 2) {
+        color(MIST);
+        line(bx - 6, 36, bx - 16, 54);
+        line(bx + 4, 58, bx + 15, 76);
+    }
+}
+
+fn draw_storm_fx() {
+    let d: i64 = g_dist / FP;
+    let nw: i64 = 2 + g_tier;
+    for (let mut i: i64 = 0; i < nw; i += 1) {
+        let wx: i64 = 160 - ((d * (2 + (i % 2)) + i * 53) % 192);
+        let wy: i64 = 20 + ((i * 29 + 11) % 86);
+        let wl: i64 = 10 + g_tier * 3 + (i % 3) * 4;
+        color((g_tier >= 3 && i % 2 == 0) ? FOG : STEEL);
+        line(wx, wy, wx + wl, wy);
+    }
+    if (g_tier >= 2) {
+        let ns: i64 = g_tier * 3;
+        for (let mut i: i64 = 0; i < ns; i += 1) {
+            let sx: i64 = ((160 - ((d * 2 + i * 41) % 160)) + 160) % 160;
+            let sy: i64 = 14 + ((g_t * 3 + i * 23) % (GY - 16));
+            pset(sx, sy, (i % 3 == 0) ? FROST : MIST);
+        }
+    }
+}
+
 fn draw_world() {
     let lit: bool = g_flash > 0 && g_flash != 3;
     let mut sky: i64 = NIGHT;
+    if (g_tier >= 4) { sky = VOID; }
     if (lit) { sky = SLATE; } else if (g_hflash > 0 && !(g_mode == M_PLAY && g_paused)) { sky = CINDER; }   // hit: a brief red flash
     cls(sky);
-    draw_clouds(lit ? MIST : DUSK);
+    if (g_tier > 0 && !lit && g_hflash == 0) {
+        color(g_tier >= 3 ? NIGHT : DUSK);
+        rect(0, GY - 22, 160, 14);
+        if (g_tier >= 2) { color(DUSK); rect(0, GY - 14, 160, 6); }
+    }
+    if (g_tier > 0 && lit) { draw_lightning(); }
+    draw_clouds(lit ? MIST : (g_tier >= 3 ? NIGHT : DUSK));
     // far hills, quarter speed
     let off: i64 = (g_hills / FP) % 32;
     for (let mut i: i64 = 0; i < 6; i += 1) { spr(S_HILLS, i * 32 - off, GY - 10, 0); }
     // rain
-    color(STEEL);
-    for (let mut i: i64 = 0; i < 12; i += 1) { line(rain_x[i], rain_y[i], rain_x[i] + 1, rain_y[i] - 3); }
+    if (g_tier == 0) {
+        color(STEEL);
+        for (let mut i: i64 = 0; i < 12; i += 1) { line(rain_x[i], rain_y[i], rain_x[i] + 1, rain_y[i] - 3); }
+    } else {
+        let sl: i64 = 1 + g_tier;
+        let dy: i64 = g_tier >= 3 ? 4 : 3;
+        color(g_tier >= 3 ? FOG : STEEL);
+        for (let mut i: i64 = 0; i < 12; i += 1) { line(rain_x[i], rain_y[i], rain_x[i] + sl, rain_y[i] - dy); }
+        draw_storm_fx();
+    }
     // ground
     color(SLATE); rect(0, GY, 160, 24);
-    color(MIST); rect(0, GY, 160, 1);
+    color(g_tier >= 2 ? FROST : MIST); rect(0, GY, 160, 1);
     let g: i64 = g_dist / FP;
     for (let mut i: i64 = 0; i < 10; i += 1) {
         pset(((i * 37 + 160) - (g % 160) + 160) % 160, GY + 3 + (i % 3) * 6, STEEL);
         pset(((i * 23 + 80) - ((g / 2) % 160) + 160) % 160, GY + 14 + (i % 2) * 5, DUSK);
+    }
+    if (g_tier >= 1) {
+        for (let mut i: i64 = 0; i < 4 + g_tier * 2; i += 1) {
+            pset(((i * 29 + 160) - (g % 160) + 160) % 160, GY + 1 + (i % 2), (g_tier >= 3 && i % 2 == 0) ? FROST : MIST);
+        }
     }
 }
 

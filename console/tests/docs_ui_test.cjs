@@ -217,7 +217,9 @@ section('insert placement');
   const lineHolding = (code, text) => code.split('\n').findIndex((l) => l.includes(text)) + 1;
   const firstBranch = lineHolding(last, 'if (p == 0) { add_haz(K_PUDDLE, 164, GY, 12 + rnd(8)); span = 20; }');
   const chain = placed(last, firstBranch, last.split('\n')[firstBranch - 1].length, 'cls(c)', 'cls');
-  check(/^\s*else/.test(chain.lines[chain.at - 1]) && !/^\s*else/.test(chain.lines[chain.at + 1]), 'LAST EMBER: the call goes below the last else branch, not between the if and its else');
+  const chainHead = /^\s*else/.test(chain.lines[chain.at - 1]) ||
+    (/^\s*}\s*$/.test(chain.lines[chain.at - 1]) && /^\s*else\b/.test(chain.lines.slice(0, chain.at).reverse().find((l) => /^\s*(?:else|if)\b/.test(l)) || ''));
+  check(chainHead && !/^\s*else/.test(chain.lines[chain.at + 1]), 'LAST EMBER: the call goes below the last else branch, not between the if and its else');
   const home = cartText('homefire');
   const strawCase = lineHolding(home, 'case 0: return text("STRAW PILE");');
   eq(put(home, at(home, strawCase, 5), 'cls(c)', 'cls'), 'move the caret into a case block or out of the switch', 'HOMEFIRE: a caret on the switch line is refused');

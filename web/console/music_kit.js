@@ -26,6 +26,7 @@
     { id: 7, name: 'minor pentatonic', word: 'minor_pentatonic', label: 'minor pentatonic', minor: true, mask: 93 }
   ];
   var WAVES = ['square', 'pulse', 'triangle', 'saw'];
+  var VARY_MODES = ['scramble', 'motif', 'ornament', 'fill', 'drift'];
   // lead wave, lead volume and suggested ticks per step per mood (2.9)
   var MOODS = [
     { id: 0, name: 'calm', label: 'Calm', wave: 1, vol: 7, tps: 10 },
@@ -49,7 +50,12 @@
   function isInt(v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; }
   function clone(t) {
     var o = {};
-    for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) o[k] = (k === 'rolls') ? t.rolls.slice() : t[k];
+    for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) {
+      if (k === 'rolls') o[k] = t.rolls.slice();
+      else if (k === 'vary' && Array.isArray(t.vary)) {
+        o[k] = t.vary.map(function (v) { return { lane: v.lane, every: v.every, forBars: v.forBars, mode: v.mode, seed: v.seed, hasSeed: !!v.hasSeed }; });
+      } else o[k] = t[k];
+    }
     return o;
   }
   function bpm(tps) { return Math.round(900 / tps); }
@@ -196,9 +202,548 @@
     return P;
   }
 
+  // ---- deterministic systematic variation engine (mirror of console_music.inc) ----------------------------------
+  var VARY_BASS = ['r', 't', 'f', 'o'];
+  function varyFnvName(name) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < name.length; i++) { h ^= name.charCodeAt(i) & 255; h = Math.imul(h, 16777619) >>> 0; }
+    return (h >>> 0) % 10000;
+  }
+  function varyMixSeed(baseSeed, lane, gen, bar) {
+    var h = 2166136261 >>> 0;
+    var parts = [baseSeed >>> 0, (lane + 1) >>> 0, gen >>> 0, (bar + 1) >>> 0];
+    for (var k = 0; k < 4; k++) {
+      var v = parts[k];
+      for (var b = 0; b < 4; b++) {
+        h ^= (v >>> (b * 8)) & 255;
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+    }
+    return h >>> 0;
+  }
+  function makeVaryRng(seed) {
+    var s = (seed >>> 0) || 0x9e3779b9;
+    function next() {
+      s = (s + 0x9e3779b9) >>> 0;
+      var z = s;
+      z = Math.imul(z ^ (z >>> 16), 0x85ebca6b) >>> 0;
+      z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35) >>> 0;
+      return (z ^ (z >>> 16)) >>> 0;
+    }
+    return { next: next, range: function (n) { return n > 0 ? (next() % n) : 0; } };
+  }
+  function varyGen(vr, barIdx) {
+    if (!vr || !vr.every) return 0;
+    var x = vr.every >>> 0, y = (vr.forBars || 0) >>> 0, b = barIdx >>> 0;
+    if (y === 0) return Math.floor(b / x);
+    var cyc = x + y;
+    if ((b % cyc) < x) return 0;
+    return Math.floor(b / cyc) + 1;
+  }
+  function varyLeadDeg(ch) {
+    var c = ch.charCodeAt(0);
+    if (c >= 48 && c <= 57) return c - 48;
+    if (c >= 97 && c <= 101) return c - 87;
+    return -1;
+  }
+  function varyDegChar(d) {
+    d = clamp(d, 0, 14);
+    return d < 10 ? String(d) : String.fromCharCode(87 + d);
+  }
+  function varyBassIdx(ch) { return ch === 'r' ? 0 : ch === 't' ? 1 : ch === 'f' ? 2 : ch === 'o' ? 3 : -1; }
+  function varyDrumBits(ch) { var c = ch.charCodeAt(0); return (c >= 49 && c <= 55) ? (c - 48) : 0; }
+  function varyDrumChar(v) { return (v & 7) ? String(v & 7) : '.'; }
+  function varyInMask(mode, d) { return ((MODES[mode & 7].mask >> (d % 7)) & 1) !== 0; }
+  function varyIsChord(d, c) { var r = d % 7; return r === (c % 7) || r === ((c + 2) % 7) || r === ((c + 4) % 7); }
+  function varySnapScale(mode, d, prefDir) {
+    d = clamp(d, 0, 14);
+    if (varyInMask(mode, d)) return d;
+    var dir = prefDir >= 0 ? 1 : -1;
+    for (var off = 1; off <= 7; off++) {
+      var a = d + dir * off;
+      if (a >= 0 && a <= 14 && varyInMask(mode, a)) return a;
+      var b = d - dir * off;
+      if (b >= 0 && b <= 14 && varyInMask(mode, b)) return b;
+    }
+    return d;
+  }
+  function varySnapChord(mode, d, c) {
+    var search = [0, -1, 1, -2, 2, -3, 3];
+    d = clamp(d, 0, 14);
+    for (var k = 0; k < 7; k++) {
+      var dd = d + search[k];
+      if (dd >= 0 && dd <= 14 && varyInMask(mode, dd) && varyIsChord(dd, c)) return dd;
+    }
+    return varySnapScale(mode, d, 1);
+  }
+  function varyScaleStep(mode, d, delta) {
+    d = varySnapScale(mode, d, delta >= 0 ? 1 : -1);
+    var dir = delta >= 0 ? 1 : -1, steps = delta >= 0 ? delta : -delta;
+    for (var s = 0; s < steps; s++) {
+      var cur = d + dir;
+      while (cur >= 0 && cur <= 14 && !varyInMask(mode, cur)) cur += dir;
+      if (cur >= 0 && cur <= 14) d = cur; else break;
+    }
+    return d;
+  }
+  function varyPermuteCells(orig, out, perm) {
+    for (var cell = 0; cell < 4; cell++) {
+      var src = perm[cell] * 4, dst = cell * 4;
+      for (var k = 0; k < 4; k++) out[dst + k] = orig[src + k];
+    }
+  }
+  function varyBarHasEvents(lane, orig) {
+    for (var i = 0; i < 16; i++) {
+      if (lane === 0 && varyLeadDeg(orig[i]) >= 0) return true;
+      if (lane === 1 && varyBassIdx(orig[i]) >= 0) return true;
+      if (lane === 2 && orig[i] >= '2' && orig[i] <= '4') return true;
+      if (lane === 3 && varyDrumBits(orig[i]) > 0) return true;
+    }
+    return false;
+  }
+  function varyRuleFor(tune, lane) {
+    if (!tune || !tune.vary) return null;
+    for (var i = 0; i < tune.vary.length; i++) if (tune.vary[i].lane === lane) return tune.vary[i];
+    return null;
+  }
+  function varyBar(tune, lane, bar, gen) {
+    var row = tune[LANES[lane]] || '', base = bar * 17, orig = [], out = [], i, j, tmp;
+    for (i = 0; i < 16; i++) {
+      var ch = (base + i < row.length) ? row.charAt(base + i) : '-';
+      orig.push(ch); out.push(ch);
+    }
+    var vr = varyRuleFor(tune, lane);
+    if (!vr || !row.length || gen === 0 || !varyBarHasEvents(lane, orig)) return out.join('');
+    var mode = tune.mode & 7;
+    var c = clamp((tune.chords.charCodeAt(bar) || 48) - 48, 0, 6);
+    var seed = vr.hasSeed ? (vr.seed >>> 0) : varyFnvName(tune.name || '');
+    var rng = makeVaryRng(varyMixSeed(seed, lane, gen, bar));
+    var pos, deg, bi, n, st, d, b, k, op, pat, r0, added, firstCand;
+
+    if (vr.mode === 0) {
+      if (lane === 0) {
+        pos = []; deg = [];
+        for (i = 0; i < 16; i++) { d = varyLeadDeg(orig[i]); if (d >= 0) { pos.push(i); deg.push(d); } }
+        n = pos.length;
+        if (n === 1) {
+          var off4 = [2, -2, 4, 7];
+          var nd = varySnapChord(mode, varyScaleStep(mode, deg[0], off4[rng.range(4)]), c);
+          if (nd === deg[0]) nd = varySnapChord(mode, varyScaleStep(mode, deg[0], deg[0] < 7 ? 3 : -3), c);
+          out[pos[0]] = varyDegChar(nd);
+        } else if (rng.range(2) === 0) {
+          var pdeg = deg.slice();
+          for (i = n - 1; i > 0; i--) { j = rng.range(i + 1); tmp = pdeg[i]; pdeg[i] = pdeg[j]; pdeg[j] = tmp; }
+          var same = true;
+          for (i = 0; i < n; i++) if (pdeg[i] !== deg[i]) { same = false; break; }
+          if (same) { var rot = 1 + rng.range(n - 1); for (i = 0; i < n; i++) pdeg[i] = deg[(i + rot) % n]; }
+          for (i = 0; i < n; i++) {
+            d = pdeg[i];
+            if (pos[i] % 4 === 0) d = varySnapChord(mode, d, c);
+            out[pos[i]] = varyDegChar(d);
+          }
+        } else {
+          var perm = [0, 1, 2, 3], start = rng.range(3) === 0 ? 1 : 0;
+          for (i = 3; i > start; i--) { j = start + rng.range(i - start + 1); tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp; }
+          if (perm[0] === 0 && perm[1] === 1 && perm[2] === 2 && perm[3] === 3) { perm[1] = 3; perm[3] = 1; }
+          varyPermuteCells(orig, out, perm);
+          if (out[0] === '.') out[0] = varyDegChar(varySnapChord(mode, deg[0], c));
+          for (st = 0; st < 16; st += 4) { d = varyLeadDeg(out[st]); if (d >= 0) out[st] = varyDegChar(varySnapChord(mode, d, c)); }
+        }
+      } else if (lane === 1) {
+        pos = []; bi = [];
+        for (i = 0; i < 16; i++) { b = varyBassIdx(orig[i]); if (b >= 0) { pos.push(i); bi.push(b); } }
+        n = pos.length;
+        if (n === 1) {
+          if (pos[0] === 0) out[8] = VARY_BASS[1 + rng.range(3)];
+          else out[pos[0]] = VARY_BASS[(bi[0] + 1 + rng.range(3)) % 4];
+        } else {
+          var pbi = bi.slice(), s1 = (pos[0] === 0 && orig[0] === 'r' && rng.range(2) === 0) ? 1 : 0;
+          for (i = n - 1; i > s1; i--) { j = s1 + rng.range(i - s1 + 1); tmp = pbi[i]; pbi[i] = pbi[j]; pbi[j] = tmp; }
+          for (i = 0; i < n; i++) out[pos[i]] = VARY_BASS[pbi[i]];
+          if (out.join('') === orig.join('')) out[pos[n - 1]] = VARY_BASS[(bi[n - 1] + 1 + rng.range(3)) % 4];
+        }
+      } else if (lane === 2) {
+        for (i = 0; i < 16; i++) {
+          if (orig[i] >= '2' && orig[i] <= '4') {
+            out[i] = String(2 + ((orig[i].charCodeAt(0) - 50 + 1 + rng.range(2)) % 3));
+          }
+        }
+        if (rng.range(2) === 0) {
+          var cut = rng.range(2) ? 8 : 12;
+          out[cut] = rng.range(2) === 0 ? '-' : String(2 + rng.range(3));
+        }
+      } else {
+        var dp = [0, 1, 2, 3], ds = rng.range(3) === 0 ? 0 : 1;
+        for (i = 3; i > ds; i--) { j = ds + rng.range(i - ds + 1); tmp = dp[i]; dp[i] = dp[j]; dp[j] = tmp; }
+        if (dp[0] === 0 && dp[1] === 1 && dp[2] === 2 && dp[3] === 3) { dp[1] = 2; dp[2] = 1; }
+        varyPermuteCells(orig, out, dp);
+        if (out.join('') === orig.join('')) {
+          var bit = rng.range(2) ? 4 : 1;
+          out[14] = varyDrumChar(varyDrumBits(out[14]) ^ bit);
+          if (rng.range(2) === 0) out[6] = varyDrumChar(varyDrumBits(out[6]) ^ 4);
+        }
+      }
+    } else if (vr.mode === 1) {
+      op = rng.range(4);
+      if (lane === 0) {
+        pos = []; deg = [];
+        for (i = 0; i < 16; i++) { d = varyLeadDeg(orig[i]); if (d >= 0) { pos.push(i); deg.push(d); } }
+        n = pos.length;
+        var trs = [-2, -1, 1, 2, 3, -3], tr = trs[rng.range(6)], tr2 = trs[rng.range(6)], piv = deg[0];
+        for (i = 0; i < n; i++) {
+          d = deg[i];
+          if (op === 0) d = varyScaleStep(mode, deg[i], tr);
+          else if (op === 1) d = varySnapScale(mode, 2 * piv - deg[i], deg[i] > piv ? -1 : 1);
+          else if (op === 2) d = n > 1 ? deg[n - 1 - i] : varyScaleStep(mode, deg[0], tr);
+          else d = varyScaleStep(mode, deg[i], pos[i] < 8 ? tr : tr2);
+          if (pos[i] % 4 === 0) d = varySnapChord(mode, d, c);
+          out[pos[i]] = varyDegChar(d);
+        }
+        if (out.join('') === orig.join('')) {
+          for (i = 0; i < n; i++) {
+            d = varyScaleStep(mode, deg[i], tr);
+            if (pos[i] % 4 === 0) d = varySnapChord(mode, d, c);
+            out[pos[i]] = varyDegChar(d);
+          }
+        }
+      } else if (lane === 1) {
+        pos = []; bi = [];
+        for (i = 0; i < 16; i++) { b = varyBassIdx(orig[i]); if (b >= 0) { pos.push(i); bi.push(b); } }
+        n = pos.length;
+        var sh = 1 + rng.range(3);
+        for (i = 0; i < n; i++) {
+          var nb = bi[i];
+          if (op === 0) nb = (bi[i] + sh) % 4;
+          else if (op === 1) nb = 3 - bi[i];
+          else if (op === 2) nb = n > 1 ? bi[n - 1 - i] : ((bi[0] + sh) % 4);
+          else nb = pos[i] < 8 ? bi[i] : ((bi[i] + sh) % 4);
+          if (pos[i] === 0) nb = (op === 0 && sh === 3) ? 3 : 0;
+          out[pos[i]] = VARY_BASS[nb];
+        }
+        if (out.join('') === orig.join('')) {
+          if (n > 1) out[pos[n - 1]] = VARY_BASS[(bi[n - 1] + sh) % 4];
+          else out[8] = VARY_BASS[1 + rng.range(3)];
+        }
+      } else if (lane === 2) {
+        r0 = 3;
+        for (i = 0; i < 16; i++) if (orig[i] >= '2' && orig[i] <= '4') { r0 = +orig[i]; break; }
+        if (op === 0) out[0] = String(2 + ((r0 - 2 + 1 + rng.range(2)) % 3));
+        else if (op === 1) { out[0] = String(r0); out[8] = String(2 + ((r0 - 2 + 1) % 3)); }
+        else if (op === 2) { out[0] = String(r0); out[8] = '-'; out[12] = String(r0); }
+        else { out[0] = String(r0); out[12] = '2'; }
+      } else {
+        if (op === 0) varyPermuteCells(orig, out, [0, 3, 2, 1]);
+        else if (op === 1) varyPermuteCells(orig, out, [2, 3, 0, 1]);
+        else if (op === 2) {
+          for (st = 1; st < 16; st++) {
+            if (st % 4 === 0) continue;
+            var dv = varyDrumBits(orig[st]);
+            if (dv & 6) {
+              var nv = dv & 1;
+              if (dv & 2) nv |= 4;
+              if (dv & 4) nv |= 2;
+              out[st] = varyDrumChar(nv);
+            }
+          }
+        } else {
+          for (st = 8; st < 16; st += 2) out[st] = varyDrumChar(varyDrumBits(orig[st]) | 4);
+        }
+        if (out.join('') === orig.join('')) varyPermuteCells(orig, out, [2, 3, 0, 1]);
+        if (out.join('') === orig.join('')) {
+          out[6] = varyDrumChar(varyDrumBits(out[6]) ^ 4);
+          out[14] = varyDrumChar(varyDrumBits(out[14]) ^ (rng.range(2) ? 2 : 1));
+        }
+      }
+    } else if (vr.mode === 2) {
+      if (lane === 0) {
+        if (rng.range(4) === 0) {
+          var bs = rng.range(2) ? 8 : 12, bd = varyLeadDeg(orig[bs]);
+          if (bd >= 0) {
+            if (bd + 7 <= 14 && varyInMask(mode, bd + 7)) out[bs] = varyDegChar(bd + 7);
+            else if (bd >= 7 && varyInMask(mode, bd - 7)) out[bs] = varyDegChar(bd - 7);
+          }
+        }
+        var curD = -1, firstCur = -1;
+        added = 0; firstCand = -1;
+        for (st = 0; st < 16; st++) {
+          d = varyLeadDeg(orig[st]);
+          if (d >= 0) { curD = d; continue; }
+          if (st % 4 === 0 || orig[st] !== '.' || curD < 0) continue;
+          if (firstCand < 0) { firstCand = st; firstCur = curD; }
+          if (added >= 4 || rng.range(100) >= 48) continue;
+          var nextD = -1;
+          for (j = st + 1; j < 16; j++) { var jd = varyLeadDeg(orig[j]); if (jd >= 0) { nextD = jd; break; } }
+          var kind = rng.range(3), od = curD;
+          if (kind === 0) {
+            var dir0 = (nextD >= 0 && nextD !== curD) ? (nextD > curD ? 1 : -1) : 1;
+            od = varyScaleStep(mode, curD, dir0);
+          } else if (kind === 1) {
+            od = varyScaleStep(mode, curD, rng.range(2) ? 1 : -1);
+          } else {
+            if (curD + 7 <= 14 && varyInMask(mode, curD + 7)) od = curD + 7;
+            else if (curD >= 7 && varyInMask(mode, curD - 7)) od = curD - 7;
+            else od = varySnapChord(mode, varyScaleStep(mode, curD, 2), c);
+          }
+          out[st] = varyDegChar(od);
+          added++;
+        }
+        if (added === 0 && firstCand >= 0) out[firstCand] = varyDegChar(varyScaleStep(mode, firstCur, rng.range(2) ? 1 : -1));
+      } else if (lane === 1) {
+        var wk = [2, 6, 10, 14, 15];
+        added = 0; firstCand = -1;
+        for (k = 0; k < 5; k++) {
+          st = wk[k];
+          if (orig[st] !== '.') continue;
+          if (firstCand < 0) firstCand = st;
+          if (added >= 3 || rng.range(100) >= 45) continue;
+          out[st] = VARY_BASS[1 + rng.range(3)];
+          added++;
+        }
+        if (added === 0 && firstCand >= 0) out[firstCand] = VARY_BASS[1 + rng.range(3)];
+      } else if (lane === 2) {
+        r0 = 3;
+        for (i = 0; i < 16; i++) if (orig[i] >= '2' && orig[i] <= '4') { r0 = +orig[i]; break; }
+        st = rng.range(2) ? 4 : 12;
+        var nr = 2 + ((r0 - 2 + 1 + rng.range(2)) % 3);
+        out[st] = String(nr);
+        if (st === 4) out[8] = String(r0);
+      } else {
+        added = 0; firstCand = -1;
+        for (st = 1; st < 16; st++) {
+          if (st % 4 === 0) continue;
+          if (orig[st] !== '.' && orig[st] !== '0') continue;
+          if (firstCand < 0) firstCand = st;
+          if (added >= 3 || rng.range(100) >= 35) continue;
+          out[st] = rng.range(3) === 0 ? '2' : '4';
+          added++;
+        }
+        if (added === 0 && firstCand >= 0) out[firstCand] = '4';
+      }
+    } else if (vr.mode === 3) {
+      if (lane === 3) {
+        if (rng.range(2) === 0 && (orig[6] === '.' || orig[6] === '0')) out[6] = rng.range(2) ? '1' : '4';
+        pat = rng.range(4);
+        if (pat === 0) { out[12] = '2'; out[13] = '.'; out[14] = '2'; out[15] = '6'; }
+        else if (pat === 1) { out[12] = '1'; out[13] = '2'; out[14] = '1'; out[15] = '2'; }
+        else if (pat === 2) { out[10] = '1'; out[12] = '2'; out[13] = '4'; out[14] = '3'; out[15] = '2'; }
+        else { out[12] = '.'; out[13] = '.'; out[14] = '1'; out[15] = '3'; }
+      } else if (lane === 1) {
+        pat = rng.range(3);
+        if (pat === 0) {
+          for (st = 1; st < 16; st++) out[st] = '.';
+          out[2] = 'o'; out[4] = 'r'; out[6] = 'o'; out[8] = 'r'; out[10] = 'o'; out[12] = 'f'; out[14] = 't';
+        } else if (pat === 1) {
+          for (st = 1; st < 16; st++) out[st] = '.';
+          out[4] = 't'; out[8] = 'f'; out[12] = 'o'; out[14] = 'f';
+        } else {
+          out[10] = 'f'; out[11] = '.'; out[12] = 't'; out[13] = '.'; out[14] = 'o'; out[15] = 'f';
+        }
+      } else if (lane === 0) {
+        var anc = -1;
+        for (st = 0; st < 8; st++) { d = varyLeadDeg(orig[st]); if (d >= 0) anc = d; }
+        if (anc < 0) for (st = 8; st < 16; st++) { d = varyLeadDeg(orig[st]); if (d >= 0) { anc = d; break; } }
+        if (anc < 0) anc = varySnapChord(mode, c, c);
+        var fdir = rng.range(2) ? 1 : -1, fd = anc;
+        fd = varyScaleStep(mode, fd, fdir); out[10] = varyDegChar(fd); out[11] = '.';
+        fd = varySnapChord(mode, varyScaleStep(mode, fd, fdir), c); out[12] = varyDegChar(fd); out[13] = '.';
+        fd = varyScaleStep(mode, fd, fdir); out[14] = varyDegChar(fd);
+        fd = varySnapChord(mode, varyScaleStep(mode, fd, fdir), c); out[15] = varyDegChar(fd);
+      } else {
+        out[12] = rng.range(2) ? '2' : '-';
+        out[13] = '.'; out[14] = '.'; out[15] = '.';
+      }
+    } else {
+      var steps = gen <= 32 ? gen : (1 + ((gen - 1) % 32));
+      for (var g = 1; g <= steps; g++) {
+        var drng = makeVaryRng(varyMixSeed(seed, lane, g, bar));
+        if (lane === 0) {
+          pos = []; deg = [];
+          for (i = 0; i < 16; i++) { d = varyLeadDeg(out[i]); if (d >= 0) { pos.push(i); deg.push(d); } }
+          n = pos.length;
+          if (n > 0) {
+            var cnt = (n > 3 && drng.range(2) === 0) ? 2 : 1;
+            for (var m = 0; m < cnt; m++) {
+              var idx = drng.range(n), ddir = drng.range(2) ? 1 : -1;
+              var nd2 = varyScaleStep(mode, deg[idx], ddir);
+              if (pos[idx] % 4 === 0) {
+                nd2 = varySnapChord(mode, nd2, c);
+                if (nd2 === deg[idx]) nd2 = varySnapChord(mode, varyScaleStep(mode, deg[idx], ddir * 2), c);
+              }
+              deg[idx] = nd2;
+              out[pos[idx]] = varyDegChar(nd2);
+            }
+            if (drng.range(4) === 0) {
+              st = 1 + drng.range(15);
+              if (st % 4 !== 0) {
+                if (out[st] === '.') {
+                  var prev = deg[0];
+                  for (i = 0; i < n; i++) if (pos[i] < st) prev = deg[i];
+                  out[st] = varyDegChar(varyScaleStep(mode, prev, drng.range(2) ? 1 : -1));
+                } else if (varyLeadDeg(out[st]) >= 0 && n > 2) {
+                  out[st] = '.';
+                }
+              }
+            }
+          }
+        } else if (lane === 1) {
+          pos = []; bi = [];
+          for (i = 0; i < 16; i++) { b = varyBassIdx(out[i]); if (b >= 0) { pos.push(i); bi.push(b); } }
+          n = pos.length;
+          if (n > 0) {
+            var bix = (n > 1 && pos[0] === 0) ? (1 + drng.range(n - 1)) : drng.range(n);
+            var bdir = drng.range(2) ? 1 : 3;
+            out[pos[bix]] = VARY_BASS[(bi[bix] + bdir) % 4];
+          }
+        } else if (lane === 2) {
+          var aix = 0;
+          for (i = 0; i < 16; i++) if (out[i] >= '2' && out[i] <= '4') { aix = i; break; }
+          var acur = (out[aix] >= '2' && out[aix] <= '4') ? (out[aix].charCodeAt(0) - 50) : 1;
+          var astep = drng.range(2) ? 1 : 2;
+          out[aix] = String(2 + ((acur + astep) % 3));
+        } else {
+          st = 1 + drng.range(15);
+          var vv = varyDrumBits(out[st]);
+          if (st % 2 === 0) vv ^= 4;
+          else if ((vv & 1) === 0) vv ^= 2;
+          else vv ^= 4;
+          out[st] = varyDrumChar(vv);
+        }
+      }
+    }
+    return out.join('');
+  }
+
+  // createVaryPlayer(): supports `vary` directives identically to console_music.inc while delegating non-vary tunes
+  // directly to createPlayer().
+  function createVaryPlayer() {
+    var base = createPlayer();
+    var st = base.state;
+    var barCount = 0, varyBarIdx = -1, varyB = -1, varyBuf = ['', '', '', ''], varyActive = [false, false, false, false];
+    var lastSig = '', out = [];
+    function emit(w, f0, f1, m, v, lane) {
+      out.push([clamp(w, 0, 4), clamp(f0, 20, 20000), clamp(f1, 20, 20000), clamp(m, 1, 2000), clamp(v, 0, 15), lane]);
+    }
+    function tone(w, v, f0, f1, m, lane) {
+      var vv = idiv(v * st.mv, 15);
+      if (vv <= 0) return;
+      emit(w, f0, f1, m, vv, lane);
+    }
+    function ms(r) { var x = idiv(r * st.tps * 50, 3) - 20; return x < 30 ? 30 : (x > 2000 ? 2000 : x); }
+    function arpNote(j) {
+      var f = (j % 3 === 1) ? st.a1 : (j % 3 === 2) ? st.a2 : st.a0;
+      var m = idiv(st.ar * 50, 3) - 20;
+      if (m < 10) m = 10;
+      tone(1, 4, f, f, m, 2);
+    }
+    function tuneSig(T) {
+      return [T.lead, T.bass, T.arp, T.drums, T.chords, T.mode, JSON.stringify(T.vary || [])].join('\n');
+    }
+    function rowAt(row, i) { return (i >= 0 && i < row.length) ? row.charAt(i) : '-'; }
+    function rowRun(row, i) {
+      var r = 1, j = i + 1;
+      while (r < 16 && j < row.length) {
+        var ch = row.charAt(j);
+        if (ch === '.') r++; else if (ch !== '|') break;
+        j++;
+      }
+      return r;
+    }
+    function refreshVary(T, b, bIdx) {
+      var arpWas = varyActive[2];
+      varyBarIdx = bIdx; varyB = b;
+      for (var lane = 0; lane < 4; lane++) {
+        var vr = varyRuleFor(T, lane), gen = varyGen(vr, bIdx), row = T[LANES[lane]] || '';
+        if (gen > 0 && row.length > 0) {
+          varyBuf[lane] = varyBar(T, lane, b, gen);
+          varyActive[lane] = true;
+        } else {
+          varyActive[lane] = false;
+        }
+      }
+      if (arpWas && !varyActive[2] && T.arp.length > 0 && rowAt(T.arp, b * 17) === '.') {
+        var total = T.chords.length * 16, restored = 0;
+        for (var back = 1; back <= total; back++) {
+          var ps = ((b * 16 - back) % total + total) % total, ch = rowAt(T.arp, ps + idiv(ps, 16));
+          if (ch === '-') { restored = 0; break; }
+          if (ch >= '2' && ch <= '4') { restored = +ch; break; }
+        }
+        st.ar = restored;
+      }
+    }
+    function activeAt(T, lane, i, stepInBar) {
+      if (varyActive[lane]) return varyBuf[lane].charAt(stepInBar);
+      return rowAt(T[LANES[lane]] || '', i);
+    }
+    function activeRun(T, lane, i, stepInBar) {
+      if (varyActive[lane]) {
+        var r = 1;
+        for (var j = stepInBar + 1; j < 16; j++) { if (varyBuf[lane].charAt(j) === '.') r++; else break; }
+        return r;
+      }
+      return rowRun(T[LANES[lane]] || '', i);
+    }
+    return {
+      state: st,
+      call: function (frame, T) {
+        if (!T || !T.vary || !T.vary.length) return base.call(frame, T);
+        if (frame === st.f) return [];
+        var tps = clamp(T.tps, 2, 30);
+        var sig = tuneSig(T);
+        if (T.id !== st.id) {
+          st.id = T.id; st.s = 0; st.k = 0; st.ar = 0;
+          barCount = 0; varyBarIdx = -1; varyB = -1; varyActive = [false, false, false, false];
+          lastSig = sig;
+        } else if (sig !== lastSig) {
+          varyBarIdx = -1; varyB = -1; lastSig = sig;
+        }
+        st.f = frame; st.tps = tps;
+        if (st.q > 0) st.q--;
+        var kk = st.k % tps;
+        st.k = (kk + 1) % tps;
+        out.length = 0;
+        if (kk !== 0) {
+          if (st.ar > 0 && st.q === 0 && kk % st.ar === 0 && kk + st.ar <= tps) arpNote(idiv(kk, st.ar));
+          return out.slice();
+        }
+        var nb = clamp(T.chords.length, 1, 8), s = st.s;
+        if (s >= nb * 16) s = 0;
+        st.s = (s + 1) % (nb * 16);
+        var b = idiv(s, 16), stepInBar = s % 16, curBar = barCount;
+        if (stepInBar === 15) barCount++;
+        if (varyBarIdx !== curBar || varyB !== b) refreshVary(T, b, curBar);
+        var i = s + b, md = clamp(T.mode, 0, 7), k = clamp(T.key, 0, 11);
+        var c = clamp((T.chords.charCodeAt(b) || 48) - 48, 0, 6);
+        var tm = k >= 6 ? 48 + k : 60 + k;
+        var lch = activeAt(T, 0, i, stepInBar), dg = varyLeadDeg(lch);
+        if (dg >= 0) { var lf = hz(tm + deg(md, dg)); tone(T.lw, T.lv, lf, lf, ms(activeRun(T, 0, i, stepInBar)), 0); }
+        var bch = activeAt(T, 1, i, stepInBar), boff = bch === 'r' ? 0 : bch === 't' ? 2 : bch === 'f' ? 4 : bch === 'o' ? 7 : -1;
+        if (boff >= 0) { var bf = hz(36 + k + deg(md, c + boff)); tone(2, 10, bf, bf, ms(activeRun(T, 1, i, stepInBar)), 1); }
+        var ach = activeAt(T, 2, i, stepInBar);
+        if (ach === '-') st.ar = 0;
+        if (ach >= '2' && ach <= '4') st.ar = +ach;
+        if (st.ar > 0) {
+          st.a0 = hz(tm + deg(md, c)); st.a1 = hz(tm + deg(md, c + 2)); st.a2 = hz(tm + deg(md, c + 4));
+          if (st.q === 0) arpNote(0);
+        }
+        if (st.q === 0) {
+          var dr = varyDrumBits(activeAt(T, 3, i, stepInBar));
+          if (dr > 0) {
+            if ((dr & 1) !== 0) tone(2, 12, 140, 45, 80, 3);
+            if ((dr & 2) !== 0) tone(4, 9, 1400, 500, 90, 3);
+            if ((dr & 4) !== 0) tone(4, 4, 9000, 9000, 25, 3);
+          }
+        }
+        return out.slice();
+      },
+      sfx: base.sfx,
+      quiet: base.quiet,
+      volume: base.volume
+    };
+  }
+
   // simulate(tune, ticks) -> [{t, ev}] for the ticks that queue something; a fresh player calls the tune on frames 1..ticks
   function simulate(tune, ticks) {
-    var P = createPlayer(), out = [];
+    var P = (tune && tune.vary && tune.vary.length) ? createVaryPlayer() : createPlayer(), out = [];
     for (var t = 1; t <= ticks; t++) {
       var ev = P.call(t, tune);
       if (ev.length) out.push({ t: t, ev: ev });
@@ -279,6 +824,26 @@
         if (!ROW_SET[lane].test(c)) errs.push({ lane: lane, col: i, msg: where + ": '" + showCh(c) + "' " + ROW_HELP[lane] });
       }
     }
+    if (tune.vary !== undefined) {
+      if (!Array.isArray(tune.vary) || tune.vary.length > 4) {
+        errs.push({ lane: 'vary', col: -1, msg: 'Vary must be a list of at most 4 rules' });
+      } else {
+        var seenV = [false, false, false, false];
+        for (var vi = 0; vi < tune.vary.length; vi++) {
+          var vr = tune.vary[vi];
+          if (!vr || !isInt(vr.lane) || vr.lane < 0 || vr.lane > 3) {
+            errs.push({ lane: 'vary', col: -1, msg: 'Vary lane must be lead, bass, arp or drums' });
+            continue;
+          }
+          if (seenV[vr.lane]) errs.push({ lane: 'vary', col: -1, msg: 'Vary ' + LANES[vr.lane] + ' is given twice' });
+          seenV[vr.lane] = true;
+          if (!isInt(vr.every) || vr.every < 1 || vr.every > 64) errs.push({ lane: 'vary', col: -1, msg: 'Vary every must be 1..64' });
+          if (vr.forBars !== undefined && (!isInt(vr.forBars) || vr.forBars < 0 || vr.forBars > 64)) errs.push({ lane: 'vary', col: -1, msg: 'Vary for must be 0..64' });
+          if (vr.mode !== undefined && (!isInt(vr.mode) || vr.mode < 0 || vr.mode > 4)) errs.push({ lane: 'vary', col: -1, msg: 'Vary mode must be 0..4' });
+          if (vr.seed !== undefined && (!isInt(vr.seed) || vr.seed < 0 || vr.seed > 9999)) errs.push({ lane: 'vary', col: -1, msg: 'Vary seed must be 0..9999' });
+        }
+      }
+    }
     return errs;
   }
 
@@ -331,7 +896,8 @@
     }
     var tune = { name: '', id: '', gen: GEN, mood: 'calm', seed: 1, rolls: [0, 0, 0, 0, 0], tps: 8, key: 0, mode: 0, lw: 0, lv: 8,
       lead: '', bass: '', arp: '', drums: '', chords: '' };
-    var head = false, seen = [false, false, false, false, false], rows = [null, null, null, null, null], line = 0, i = 0, k, v;
+    var head = false, seen = [false, false, false, false, false], seenVary = [false, false, false, false], varyList = [];
+    var rows = [null, null, null, null, null], line = 0, i = 0, k, v;
     var laneLine = [0, 0, 0, 0, 0], bars = 0;
     while (i < len) {
       var e = i;
@@ -383,6 +949,40 @@
         head = true;
         continue;
       }
+      if (word(tk[0], 'vary')) {
+        if (nt < 2) return failAt(line, 'vary lane must be lead, bass, arp or drums');
+        var vl = -1;
+        for (k = 0; k < 4; k++) if (word(tk[1], LANES[k])) vl = k;
+        if (vl < 0) return failAt(line, 'vary lane must be lead, bass, arp or drums');
+        if (seenVary[vl]) return failAt(line, 'vary ' + LANES[vl] + ' is given twice');
+        var vr = { lane: vl, every: 0, forBars: 0, mode: 0, seed: 0, hasSeed: false };
+        var hasEvery = false;
+        for (k = 2; k < nt;) {
+          if (k + 1 >= nt) return failAt(line, 'a vary word needs a value');
+          if (word(tk[k], 'every')) {
+            v = num(tk[k + 1]);
+            if (v < 1 || v > 64) return failAt(line, 'vary every must be 1..64');
+            vr.every = v; hasEvery = true; k += 2;
+          } else if (word(tk[k], 'for')) {
+            v = num(tk[k + 1]);
+            if (v < 0 || v > 64) return failAt(line, 'vary for must be 0..64');
+            vr.forBars = v; k += 2;
+          } else if (word(tk[k], 'mode')) {
+            v = pick(tk[k + 1], VARY_MODES, 5);
+            if (v < 0) return failAt(line, 'vary mode must be scramble motif ornament fill drift (or 0..4)');
+            vr.mode = v; k += 2;
+          } else if (word(tk[k], 'seed')) {
+            v = num(tk[k + 1]);
+            if (v < 0 || v > 9999) return failAt(line, 'vary seed must be 0..9999');
+            vr.seed = v; vr.hasSeed = true; k += 2;
+          } else return failAt(line, 'unknown vary word (use every, for, mode, seed)');
+        }
+        if (!hasEvery) return failAt(line, "vary needs 'every <1..64>'");
+        if (!vr.hasSeed) vr.seed = varyFnvName(tune.name);
+        seenVary[vl] = true;
+        varyList.push(vr);
+        continue;
+      }
       var lane = -1;
       for (k = 0; k < 5; k++) if (word(tk[0], LANES[k])) lane = k;
       if (lane < 0) return failAt(line, 'a line must start with lead, bass, arp, drums or chords');
@@ -423,6 +1023,7 @@
     }
     for (k = 0; k < 4; k++) if (seen[k]) tune[LANES[k]] = String.fromCharCode.apply(null, rows[k]);
     tune.chords = String.fromCharCode.apply(null, rows[4]);
+    if (varyList.length) tune.vary = varyList;
     return { tune: tune, error: null, errLine: 0 };
   }
 
@@ -434,10 +1035,21 @@
   // printText(tune) -> the six text lines of 2.2 (the header with all four words, five padded lanes), each ending in LF
   function printText(tune) {
     checked(tune);
-    return 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
+    var out = 'tune ' + tune.name + ' tps ' + tune.tps + ' key ' + KEYS[tune.key] + ' mode ' + MODES[tune.mode].word +
       ' lead ' + WAVES[tune.lw] + ' ' + tune.lv + '\n' +
       'lead   ' + tune.lead + '\n' + 'bass   ' + tune.bass + '\n' + 'arp    ' + tune.arp + '\n' +
       'drums  ' + tune.drums.replace(/0/g, '.') + '\n' + 'chords ' + tune.chords + '\n';
+    if (tune.vary && tune.vary.length) {
+      for (var i = 0; i < tune.vary.length; i++) {
+        var vr = tune.vary[i];
+        out += 'vary ' + LANES[vr.lane] + ' every ' + vr.every;
+        if (vr.forBars > 0) out += ' for ' + vr.forBars;
+        if (vr.mode > 0) out += ' mode ' + VARY_MODES[vr.mode];
+        if (vr.hasSeed) out += ' seed ' + vr.seed;
+        out += '\n';
+      }
+    }
+    return out;
   }
   // print(tune, meta) -> the 2.2 block; meta = {mood, seed, rolls} defaults to the tune's own fields
   function print(tune, meta) {
@@ -1095,10 +1707,11 @@
   }
 
   EP.Music = {
-    GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, PRESETS: PRESETS,
+    GEN: GEN, KEYS: KEYS, MODES: MODES, MOODS: MOODS, WAVES: WAVES, VARY_MODES: VARY_MODES, PRESETS: PRESETS,
     generate: generate, reroll: reroll, canReroll: canReroll, revoice: revoice, fitVoices: fitVoices, validate: validate,
     printText: printText, parseText: parseText, print: print, parse: parse, findBlocks: findBlocks, planInsert: planInsert,
-    createPlayer: createPlayer, simulate: simulate, voices: voices, editCell: editCell, setChord: setChord, setRow: setRow,
+    createPlayer: createPlayer, createVaryPlayer: createVaryPlayer, varyGen: varyGen, varyBar: varyBar,
+    simulate: simulate, voices: voices, editCell: editCell, setChord: setChord, setRow: setRow,
     makeUndo: makeUndo, hz: hz, deg: deg, bpm: bpm, presetParams: presetParams
   };
 })();

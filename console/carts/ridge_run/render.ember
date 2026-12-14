@@ -1,5 +1,5 @@
 // RIDGE RUN - sprites, parallax alpine backdrop, contoured terrain,
-// articulated rotating buggy renderer, HUD and overlays.
+// articulated buggy + physics bobble-head driver renderer, and HUD.
 
 fn load_sprites() {
     // S_FUEL: 9x10 red fuel canister with crisp white stripe and spout
@@ -73,6 +73,55 @@ fn load_sprites() {
         .cbb.
         .....
     """, S_HUD_COIN);
+
+    // S_MAGNET: 9x9 horseshoe coin magnet power-up
+    sprite(r"""
+        .00...00.
+        0770.0770
+        0ff0.0aa0
+        0ff0.0aa0
+        0ff0.0aa0
+        0ff000aa0
+        .0ffffa0.
+        ..00000..
+        .........
+    """, S_MAGNET);
+
+    // S_TURBO: 9x9 nitro lightning canister power-up
+    sprite(r"""
+        ..00000..
+        .0ffeff0.
+        0ffedcff0
+        0fecdcc00
+        00ccdeff0
+        0ffecbff0
+        .0ffbbf0.
+        ..00000..
+        .........
+    """, S_TURBO);
+
+    // S_SHIELD: 9x9 rollbar shield emblem power-up
+    sprite(r"""
+        ..00000..
+        .0f7e7f0.
+        0f7fff7f0
+        0f7f7f7f0
+        0ff777ff0
+        .0fffff0.
+        ..0fff0..
+        ...000...
+        .........
+    """, S_SHIELD);
+
+    // S_HUD_BOOST: 5x6 mini lightning bolt for boost meter
+    sprite(r"""
+        ..de.
+        .dec.
+        fedc.
+        .fc..
+        fc...
+        .....
+    """, S_HUD_BOOST);
 }
 
 // ---- text helpers ----
@@ -110,17 +159,15 @@ fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
 
 // ---- twilight sky, moon, stars, clouds and dual parallax mountains ----
 fn draw_sky_and_mountains() {
-    // Banded twilight sky (NIGHT spans y = 14..56 so moon sits seamlessly inside it)
     cls(NIGHT);
     color(VOID);  rect(0, 0, 160, 14);
     color(DUSK);  rect(0, 56, 160, 28);
     color(SLATE); rect(0, 84, 160, 60);
 
-    // Subtle alpine horizon glow ribbon
     color(TIDE);  rect(0, 74, 160, 2);
     color(STEEL); rect(0, 76, 160, 8);
 
-    // Twinkling stars in upper sky (slow parallax)
+    // Twinkling stars
     let sx_off: i64 = (g_camx / (FP * 16)) % 160;
     for (let mut i: i64 = 0; i < 14; i += 1) {
         let mut sx: i64 = (i * 29 + 11 - sx_off) % 160;
@@ -131,12 +178,12 @@ fn draw_sky_and_mountains() {
         pset(sx, sy, c);
     }
 
-    // Crescent moon in upper right (fully inside NIGHT sky band)
+    // Crescent moon
     color(GLOW);  circ(134, 27, 7);
     color(SPARK); circ(132, 25, 5);
     color(NIGHT); circ(137, 24, 6);
 
-    // Drifting twilight clouds
+    // Drifting clouds
     let cl_off: i64 = ((g_camx / (FP * 10)) + g_t / 6) % 80;
     color(DUSK);
     for (let mut i: i64 = -1; i < 3; i += 1) {
@@ -146,30 +193,26 @@ fn draw_sky_and_mountains() {
         rect(cx + 46, 36, 22, 3);
     }
 
-    // Far parallax alpine peaks (0.15x camera scroll), drawn in 8px columns
+    // Far parallax alpine peaks
     let far_x: i64 = g_camx / (FP * 6);
     for (let mut x: i64 = 0; x < 160; x += 8) {
         let wx: i64 = far_x + x;
         let h1: i64 = (sin_fp(wx * 5) * 14) / FP;
         let h2: i64 = (sin_fp(wx * 11 + 210) * 7) / FP;
         let top: i64 = 68 - h1 - h2;
-        color(DUSK);
-        rect(x, top, 8, 144 - top);
-        color(STEEL);
-        rect(x, top, 8, 2);
+        color(DUSK);  rect(x, top, 8, 144 - top);
+        color(STEEL); rect(x, top, 8, 2);
     }
 
-    // Mid parallax pine ridge (0.35x camera scroll), drawn in 6px columns
+    // Mid parallax pine ridge
     let mid_x: i64 = g_camx / (FP * 3);
     for (let mut x: i64 = 0; x < 160; x += 6) {
         let wx: i64 = mid_x + x;
         let h1: i64 = (sin_fp(wx * 7 + 90) * 11) / FP;
         let h2: i64 = (sin_fp(wx * 17 + 44) * 5) / FP;
         let top: i64 = 84 - h1 - h2;
-        color(SLATE);
-        rect(x, top, 6, 144 - top);
-        color(FOG);
-        rect(x, top, 6, 1);
+        color(SLATE); rect(x, top, 6, 144 - top);
+        color(FOG);   rect(x, top, 6, 1);
     }
 }
 
@@ -178,32 +221,21 @@ fn draw_terrain() {
     let cam_x_px: i64 = g_camx / FP;
     let cam_y_px: i64 = g_camy / FP;
 
-    // 2px vertical strips = 80 columns, super crisp silhouette and low budget cost.
     for (let mut sx: i64 = 0; sx < 160; sx += 2) {
         let wx: i64 = (cam_x_px + sx) * FP;
         let sy: i64 = terrain_y(wx) / FP - cam_y_px;
         if (sy >= 144) { continue; }
         let top: i64 = (sy < 0) ? 0 : sy;
 
-        // Deep soil / rock body
-        color(DUSK);
-        rect(sx, top, 2, 144 - top);
-
-        // Upper rock stratum (12px band)
+        color(DUSK);  rect(sx, top, 2, 144 - top);
         if (sy + 14 > 0) {
-            color(SLATE);
-            rect(sx, sy + 2, 2, 12);
+            color(SLATE); rect(sx, sy + 2, 2, 12);
         }
-
-        // Crisp snow-lit ridge crest (2px) so terrain contour is unmistakable
         if (sy >= -2 && sy < 144) {
-            color(TIDE);
-            rect(sx, sy, 2, 2);
-            color(FROST);
-            rect(sx, sy, 2, 1);
+            color(TIDE);  rect(sx, sy, 2, 2);
+            color(FROST); rect(sx, sy, 2, 1);
         }
 
-        // Scrolling geological rock accents along strata
         let hash: i64 = abs_i64((cam_x_px + sx) * 31);
         if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
             pset(sx, sy + 7, STEEL);
@@ -215,7 +247,7 @@ fn draw_terrain() {
         }
     }
 
-    // Start flag at x = 0 and distance posts every 50m (400px).
+    // Start flag & 50m milestone posts
     let start_sx: i64 = -cam_x_px;
     if (start_sx > -12 && start_sx < 168) {
         let start_sy: i64 = terrain_y(0) / FP - cam_y_px;
@@ -240,7 +272,7 @@ fn draw_terrain() {
     }
 }
 
-// ---- pickups (fuel canisters & spinning coins) ----
+// ---- pickups (fuel, spinning coins, magnet, turbo, shield) ----
 fn draw_pickups() {
     let cam_x_px: i64 = g_camx / FP;
     let cam_y_px: i64 = g_camy / FP;
@@ -255,92 +287,155 @@ fn draw_pickups() {
         if (sx < -12 || sx > 172 || sy < -16 || sy > 156) { continue; }
 
         if (k == PK_FUEL) {
-            // Subtle glow halo when fuel is low so player spots canisters early
-            if (g_fuel < FUEL_LOW && (g_t / 6) % 2 == 0) {
-                color(GLOW);
-                circb(sx, sy, 7);
+            if (g_fuel < cur_fuel_low() && (g_t / 6) % 2 == 0) {
+                color(GLOW); circb(sx, sy, 7);
             }
             spr(S_FUEL, sx - 4, sy - 5, 0);
-        } else {
+        } else if (k == PK_COIN) {
             spr(coin_spr, sx - 3, sy - 3, 0);
+        } else {
+            // Subtle pulsing aura on special power-ups
+            if ((g_t / 8) % 2 == 0) {
+                color((k == PK_TURBO) ? AMBER : TIDE);
+                circb(sx, sy, 6);
+            }
+            if (k == PK_MAGNET) { spr(S_MAGNET, sx - 4, sy - 4, 0); }
+            else if (k == PK_TURBO) { spr(S_TURBO, sx - 4, sy - 4, 0); }
+            else { spr(S_SHIELD, sx - 4, sy - 4, 0); }
         }
     }
 }
 
-// ---- articulated 2-wheel buggy ----
-// Transforms a local point (lx, ly) in pixels to screen space.
+// ---- articulated 2-wheel buggy & physics bobble-head driver ----
 fn draw_buggy_wheel(wx_px: i64, wy_px: i64, spin: i64) {
-    // Tire body
     color(VOID);  circ(wx_px, wy_px, 4);
-    color(STEEL); circ(wx_px, wy_px, 2);
-    pset(wx_px, wy_px, FROST);
+    color((g_lv_tire >= 3) ? AMBER : STEEL); circ(wx_px, wy_px, 2);
+    pset(wx_px, wy_px, (g_lv_tire >= 4) ? SPARK : FROST);
 
-    // Rotating wheel spokes (makes wheel spin immediately visible)
     let sx1: i64 = (cos_fp(spin) * 3) / FP;
     let sy1: i64 = (sin_fp(spin) * 3) / FP;
-    pset(wx_px + sx1, wy_px + sy1, MIST);
-    pset(wx_px - sx1, wy_px - sy1, MIST);
+    let lug: i64 = (g_lv_tire >= 3) ? FROST : MIST;
+    pset(wx_px + sx1, wy_px + sy1, lug);
+    pset(wx_px - sx1, wy_px - sy1, lug);
     pset(wx_px - sy1, wy_px + sx1, FOG);
     pset(wx_px + sy1, wy_px - sx1, FOG);
 }
 
-fn draw_vehicle() {
-    let cam_x_px: i64 = g_camx / FP;
-    let cam_y_px: i64 = g_camy / FP;
+// Render the oversized expressive bobble-head driver on a flexing spring neck!
+fn draw_bobble_driver(cx: i64, cy: i64, ca: i64, sa: i64, ai: i64, show_fx: bool) {
+    // Torso anchored in cockpit
+    let tx: i64 = cx + (-1 * ca + 4 * sa) / FP;
+    let ty: i64 = cy + (-1 * sa - 4 * ca) / FP;
+    let col_x: i64 = cx + (-1 * ca + 6 * sa) / FP;
+    let col_y: i64 = cy + (-1 * sa - 6 * ca) / FP;
 
-    let ai: i64 = g_ang / 16;
+    // Bobble-head center from chassis-local spring offset (g_bob_x, g_bob_y)
+    let blx_px: i64 = (HEAD_LX + g_bob_x) / FP;
+    let bly_px: i64 = (HEAD_LY + g_bob_y) / FP;
+    let bx: i64 = cx + (blx_px * ca - bly_px * sa) / FP;
+    let by: i64 = cy + (blx_px * sa + bly_px * ca) / FP;
+
+    // Fluttering alpine racing scarf trailing behind collar
+    let flut: i64 = (sin_fp((g_t * 36) % ANG_FULL) * 2) / FP;
+    let sc1x: i64 = col_x + (-4 * ca - flut * sa) / FP;
+    let sc1y: i64 = col_y + (-4 * sa + flut * ca) / FP;
+    let sc2x: i64 = sc1x + (-3 * ca + (flut + 1) * sa) / FP;
+    let sc2y: i64 = sc1y + (-3 * sa - (flut + 1) * ca) / FP;
+    color(FLAME); line(col_x, col_y, sc1x, sc1y);
+    color(AMBER); line(sc1x, sc1y, sc2x, sc2y);
+
+    // Driver torso (TIDE racing jacket with AMBER shoulder accent)
+    color(TIDE);  circ(tx, ty, 2);
+    pset(tx, ty - 1, AMBER);
+
+    // Coiled metallic spring neck connecting collar to bobble-head!
+    let mx: i64 = (col_x + bx) / 2;
+    let my: i64 = (col_y + by) / 2;
+    let kink_x: i64 = mx + (ca / 512);
+    let kink_y: i64 = my + (sa / 512);
+    color(STEEL); line(col_x, col_y, kink_x, kink_y);
+    color(MIST);  line(kink_x, kink_y, bx, by);
+
+    // Oversized bobble-head (radius 4 = 9x9px silhouette, tilted slightly by sway!)
+    let head_ai: i64 = ai + g_bob_x / 52;
+    let hca: i64 = cos_fp(head_ai);
+    let hsa: i64 = sin_fp(head_ai);
+
+    color(VOID);  circ(bx, by, 4);
+    color(FROST); circ(bx, by, 3);
+
+    // Bold FLAME racing stripe over helmet crown
+    let st0x: i64 = bx + (-2 * hca + 3 * hsa) / FP;
+    let st0y: i64 = by + (-2 * hsa - 3 * hca) / FP;
+    let st1x: i64 = bx + (2 * hca + 2 * hsa) / FP;
+    let st1y: i64 = by + (2 * hsa - 2 * hca) / FP;
+    color(FLAME); line(st0x, st0y, st1x, st1y);
+
+    // Warm face chin + aviator goggles pointing forward
+    let ch_x: i64 = bx + (2 * hca - 2 * hsa) / FP;
+    let ch_y: i64 = by + (2 * hsa + 2 * hca) / FP;
+    pset(ch_x, ch_y, BLAZE);
+
+    let gx: i64 = bx + (2 * hca + 0 * hsa) / FP;
+    let gy: i64 = by + (2 * hsa - 0 * hca) / FP;
+    let gx2: i64 = bx + (3 * hca + 1 * hsa) / FP;
+    let gy2: i64 = by + (3 * hsa - 1 * hca) / FP;
+    let gog_c: i64 = (show_fx && g_boosting) ? SPARK : ((show_fx && g_fuel < cur_fuel_low() && (g_t / 8) % 2 == 0) ? FLAME : GLOW);
+    pset(gx, gy, AMBER);
+    pset(gx2, gy2, gog_c);
+    pset(gx, gy - 1, gog_c);
+
+    // Expressive thrilled "O" mouth when airborne, boosting, or whipping hard!
+    if (show_fx && (g_air_frames > 14 || g_boosting || abs_i64(g_bob_vx) > 480)) {
+        pset(ch_x, ch_y, VOID);
+    }
+
+    // Active Rollbar Shield glowing dome over the bobble-head
+    if (show_fx && g_shield) {
+        let sc: i64 = ((g_t / 6) % 2 == 0) ? TIDE : SPARK;
+        color(sc);
+        circb(bx, by, 6);
+    }
+}
+
+// Shared buggy pose renderer (used both live on the hills and in the Garage bay!).
+fn draw_buggy_pose(cx: i64, cy: i64, rwx: i64, rwy: i64, fwx: i64, fwy: i64, ang: i64, rspin: i64, fspin: i64, show_fx: bool) {
+    let ai: i64 = ang / 16;
     let ca: i64 = cos_fp(ai);
     let sa: i64 = sin_fp(ai);
 
-    let cx: i64 = g_cx / FP - cam_x_px;
-    let cy: i64 = g_cy / FP - cam_y_px;
-    let rwx: i64 = g_rw_x / FP - cam_x_px;
-    let rwy: i64 = g_rw_y / FP - cam_y_px;
-    let fwx: i64 = g_fw_x / FP - cam_x_px;
-    let fwy: i64 = g_fw_y / FP - cam_y_px;
+    // Active Coin Magnet aura ring
+    if (show_fx && g_mag_t > 0 && (g_t / 4) % 2 == 0) {
+        color(TIDE);
+        circb(cx, cy - 2, 16 + (g_t % 4));
+    }
 
-    // Suspension mount points on chassis
+    // 1. Suspension struts
     let rm_x: i64 = cx + (-8 * ca - 1 * sa) / FP;
     let rm_y: i64 = cy + (-8 * sa + 1 * ca) / FP;
     let fm_x: i64 = cx + (8 * ca - 1 * sa) / FP;
     let fm_y: i64 = cy + (8 * sa + 1 * ca) / FP;
-
-    // 1. Suspension struts connecting chassis to wheel hubs
-    color(MIST);
+    color((g_lv_tire >= 3) ? AMBER : MIST);
     line(rm_x, rm_y, rwx, rwy);
     line(fm_x, fm_y, fwx, fwy);
 
-    // 2. Roll cage bars behind driver
-    let rc_b_x: i64 = cx + (-6 * ca + 1 * sa) / FP;
-    let rc_b_y: i64 = cy + (-6 * sa - 1 * ca) / FP;
-    let rc_t_x: i64 = cx + (-3 * ca + 9 * sa) / FP;
-    let rc_t_y: i64 = cy + (-3 * sa - 9 * ca) / FP;
-    let rc_f_x: i64 = cx + (4 * ca + 6 * sa) / FP;
-    let rc_f_y: i64 = cy + (4 * sa - 6 * ca) / FP;
-    let rc_n_x: i64 = cx + (7 * ca + 1 * sa) / FP;
-    let rc_n_y: i64 = cy + (7 * sa - 1 * ca) / FP;
-
-    color(STEEL);
-    line(rc_b_x, rc_b_y, rc_t_x, rc_t_y);
-    color(MIST);
-    line(rc_t_x, rc_t_y, rc_f_x, rc_f_y);
+    // 2. Roll cage behind driver
+    let rc_b_x: i64 = cx + (-7 * ca + 1 * sa) / FP;
+    let rc_b_y: i64 = cy + (-7 * sa - 1 * ca) / FP;
+    let rc_t_x: i64 = cx + (-5 * ca + 10 * sa) / FP;
+    let rc_t_y: i64 = cy + (-5 * sa - 10 * ca) / FP;
+    let rc_f_x: i64 = cx + (5 * ca + 7 * sa) / FP;
+    let rc_f_y: i64 = cy + (5 * sa - 7 * ca) / FP;
+    let rc_n_x: i64 = cx + (8 * ca + 1 * sa) / FP;
+    let rc_n_y: i64 = cy + (8 * sa - 1 * ca) / FP;
+    color(STEEL); line(rc_b_x, rc_b_y, rc_t_x, rc_t_y);
+    color(MIST);  line(rc_t_x, rc_t_y, rc_f_x, rc_f_y);
     line(rc_f_x, rc_f_y, rc_n_x, rc_n_y);
 
-    // 3. Driver torso & helmet at exact physics head position
-    let tx: i64 = cx + (-1 * ca + 4 * sa) / FP;
-    let ty: i64 = cy + (-1 * sa - 4 * ca) / FP;
-    let hx: i64 = g_hx / FP - cam_x_px;
-    let hy: i64 = g_hy / FP - cam_y_px;
-    color(TIDE);  circ(tx, ty, 2);
-    color(VOID);  circ(hx, hy, 3);
-    color(FROST); circ(hx, hy, 2);
-    // Helmet visor pointing forward along chassis +X
-    let vx_p: i64 = hx + (2 * ca) / FP;
-    let vy_p: i64 = hy + (2 * sa) / FP;
-    pset(vx_p, vy_p, AMBER);
-    pset(vx_p, vy_p - 1, GLOW);
+    // 3. Bobble-head driver on flexing spring neck
+    draw_bobble_driver(cx, cy, ca, sa, ai, show_fx);
 
-    // 4. Layered chassis hull (solid at all pitch angles: CINDER belly, FLAME body, BLAZE top)
+    // 4. Layered chassis hull
     for (let mut row: i64 = -3; row <= 2; row += 1) {
         let half_l: i64 = (row < -1) ? 8 : ((row == 2) ? 10 : 11);
         let x0: i64 = cx + (-half_l * ca - row * sa) / FP;
@@ -356,17 +451,37 @@ fn draw_vehicle() {
         }
     }
 
-    // Headlight & tail light accents
-    let hl_x: i64 = cx + (11 * ca + 1 * sa) / FP;
-    let hl_y: i64 = cy + (11 * sa - 1 * ca) / FP;
-    let tl_x: i64 = cx + (-11 * ca + 1 * sa) / FP;
-    let tl_y: i64 = cy + (-11 * sa - 1 * ca) / FP;
-    pset(hl_x, hl_y, SPARK);
-    pset(tl_x, tl_y, EMBER);
+    // Engine Lv3+ chrome hood blower intake & Boost Lv2+ rear nitro nozzle
+    if (g_lv_eng >= 3) {
+        let scx: i64 = cx + (5 * ca + 4 * sa) / FP;
+        let scy: i64 = cy + (5 * sa - 4 * ca) / FP;
+        pset(scx, scy, MIST);
+        pset(scx + 1, scy, SPARK);
+    }
+    if (g_lv_boost >= 2) {
+        let nx: i64 = cx + (-12 * ca + 0 * sa) / FP;
+        let ny: i64 = cy + (-12 * sa - 0 * ca) / FP;
+        pset(nx, ny, TIDE);
+    }
 
-    // 5. Rear and front articulated wheels drawn in front of struts
-    draw_buggy_wheel(rwx, rwy, g_rw_spin);
-    draw_buggy_wheel(fwx, fwy, g_fw_spin);
+    // Headlight & tail light
+    pset(cx + (11 * ca + 1 * sa) / FP, cy + (11 * sa - 1 * ca) / FP, SPARK);
+    pset(cx + (-11 * ca + 1 * sa) / FP, cy + (-11 * sa - 1 * ca) / FP, EMBER);
+
+    // 5. Articulated wheels
+    draw_buggy_wheel(rwx, rwy, rspin);
+    draw_buggy_wheel(fwx, fwy, fspin);
+}
+
+fn draw_vehicle() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    draw_buggy_pose(
+        g_cx / FP - cam_x_px, g_cy / FP - cam_y_px,
+        g_rw_x / FP - cam_x_px, g_rw_y / FP - cam_y_px,
+        g_fw_x / FP - cam_x_px, g_fw_y / FP - cam_y_px,
+        g_ang, g_rw_spin, g_fw_spin, true
+    );
 }
 
 fn draw_parts() {
@@ -374,158 +489,7 @@ fn draw_parts() {
     let cam_y_px: i64 = g_camy / FP;
     for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
         if (pt[i].life > 0) {
-            let px: i64 = pt[i].x / FP - cam_x_px;
-            let py: i64 = pt[i].y / FP - cam_y_px;
-            pset(px, py, pt[i].col);
+            pset(pt[i].x / FP - cam_x_px, pt[i].y / FP - cam_y_px, pt[i].col);
         }
-    }
-}
-
-fn draw_popup() {
-    if (g_pop_t <= 0) { return; }
-    let cam_x_px: i64 = g_camx / FP;
-    let cam_y_px: i64 = g_camy / FP;
-    let rise: i64 = (44 - g_pop_t) / 3;
-    let px: i64 = clamp_i64(g_pop_x / FP - cam_x_px - 10, 6, 114);
-    let py: i64 = clamp_i64(g_pop_y / FP - cam_y_px - rise, 18, 128);
-    let c: i64 = ((g_pop_t / 4) % 2 == 0) ? GLOW : SPARK;
-    color(VOID); cursor(px + 1, py + 1);
-    if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
-    else if (g_pop_kind == 2) { text("+FUEL!"); }
-    else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); }
-    else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); }
-    else { text("FRONTFLIP +"); num(g_pop_val); }
-
-    color(c); cursor(px, py);
-    if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
-    else if (g_pop_kind == 2) { text("+FUEL!"); }
-    else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); }
-    else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); }
-    else { text("FRONTFLIP +"); num(g_pop_val); }
-}
-
-// ---- physics telemetry overlay (SELECT) ----
-fn draw_debug() {
-    let cam_x_px: i64 = g_camx / FP;
-    let cam_y_px: i64 = g_camy / FP;
-    let rwx: i64 = g_rw_x / FP - cam_x_px;
-    let rwy: i64 = g_rw_y / FP - cam_y_px;
-    let fwx: i64 = g_fw_x / FP - cam_x_px;
-    let fwy: i64 = g_fw_y / FP - cam_y_px;
-
-    // Highlight wheel ground contact circles
-    color(g_rw_gnd ? GLOW : EMBER); circb(rwx, rwy, 5);
-    color(g_fw_gnd ? GLOW : EMBER); circb(fwx, fwy, 5);
-
-    // Compact numeric readout along bottom
-    color(VOID); rect(2, 134, 156, 8);
-    color(MIST); cursor(4, 135);
-    text("V:"); num(g_vx / 16);
-    text(" A:"); num((wrap_angle(g_ang) * 360) / ANG_CIRCLE);
-    text(" AIR:"); num(g_air_frames);
-}
-
-// ---- HUD ----
-fn draw_hud() {
-    // Translucent dark top strip for crisp contrast over stars/sky
-    color(VOID); rect(0, 0, 160, 14);
-    color(DUSK); rect(0, 14, 160, 1);
-
-    // Top-left: Fuel icon + bar
-    spr(S_HUD_FUEL, 3, 4, 0);
-    color(NIGHT); rect(11, 4, 42, 6);
-    color(STEEL); rectb(11, 4, 42, 6);
-    let fw: i64 = clamp_i64((g_fuel * 40) / FUEL_MAX, 0, 40);
-    let mut fc: i64 = TIDE;
-    if (g_fuel < FUEL_LOW) {
-        fc = ((g_t / 6) % 2 == 0) ? FLAME : EMBER;
-    } else if (g_fuel < FUEL_MAX / 2) {
-        fc = AMBER;
-    }
-    if (fw > 0) {
-        color(fc);
-        rect(12, 5, fw, 4);
-    }
-
-    // Center: Distance in meters
-    color(FROST);
-    cursor(60, 4);
-    num(g_dist_m);
-    text("M");
-
-    // Right-center: Coins
-    spr(S_HUD_COIN, 96, 4, 0);
-    color(AMBER);
-    cursor(103, 4);
-    num(g_coins);
-
-    // Top-right: Score
-    let sw: i64 = 4 * digits(g_score);
-    color(GLOW);
-    cursor(157 - sw, 4);
-    num(g_score);
-
-    // Low-fuel blinking banner under HUD
-    if (g_mode == M_PLAY && !g_paused && g_fuel < FUEL_LOW && (g_t / 12) % 2 == 0) {
-        center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 18, FLAME, VOID);
-    }
-}
-
-// ---- Title Screen Overlay ----
-fn draw_title_overlay() {
-    textscale(2);
-    center_text("RIDGE RUN", 22, AMBER, CINDER);
-    textscale(1);
-    center_text("ALPINE PHYSICS HILL CLIMB", 36, MIST, VOID);
-
-    if ((g_t / 20) % 2 == 0) {
-        center_text("PRESS A OR START", 52, FROST, VOID);
-    }
-    if (g_best_m > 0) {
-        center_label_num("BEST ", g_best_m, "M", 62, GLOW);
-    }
-
-    // Bottom control legend
-    color(VOID); rect(0, 126, 160, 18);
-    color(SLATE); rect(0, 126, 160, 1);
-    center_text("RIGHT/A GAS   LEFT/B BRAKE", 129, MIST, -1);
-    center_text("MID-AIR: TILT FOR FLIPS", 137, FOG, -1);
-}
-
-// ---- Pause Overlay ----
-fn draw_pause_overlay() {
-    color(VOID); rect(40, 52, 80, 32);
-    color(MIST); rectb(40, 52, 80, 32);
-    textscale(2);
-    center_text("PAUSED", 58, FROST, NIGHT);
-    textscale(1);
-    center_text("START: RESUME", 74, FOG, -1);
-}
-
-// ---- Game Over Card ----
-fn draw_over_overlay() {
-    color(VOID);  rect(18, 28, 124, 84);
-    color(STEEL); rectb(18, 28, 124, 84);
-    color(CINDER); rect(19, 29, 122, 16);
-
-    textscale(2);
-    if (g_over_why == OVER_FUEL) {
-        center_text("OUT OF FUEL", 32, AMBER, VOID);
-    } else {
-        center_text("WIPEOUT!", 32, FLAME, VOID);
-    }
-    textscale(1);
-
-    center_label_num("DIST  ", g_dist_m, "M", 52, FROST);
-    center_label_num("SCORE ", g_score, "", 60, GLOW);
-    center_label_num("COINS ", g_coins, "", 68, AMBER);
-    center_label_num("BEST  ", g_best_m, "M", 78, MIST);
-
-    if (g_new_best && (g_t / 10) % 2 == 0) {
-        center_text("NEW BEST!", 88, SPARK, -1);
-    }
-
-    if (g_t > 24 && (g_t / 18) % 2 == 0) {
-        center_text("A / START: RIDE AGAIN", 100, FROST, -1);
     }
 }

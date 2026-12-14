@@ -347,7 +347,6 @@ int catalog_set_scripts_dir(const char* path) {
             const std::string stem = fname.substr(0, fname.size() - 6);
             if (!is_safe_cart_name(stem.data(), stem.size())) continue;
             if (is_bootloader_id(stem.c_str())) continue;
-            if (found.count(stem) != 0) continue;
 
             CatalogEntry e;
             e.name = stem;
@@ -363,11 +362,13 @@ int catalog_set_scripts_dir(const char* path) {
                 e.has_icon = true;
                 e.icon = std::move(dec);
             }
-            found.emplace(stem, std::move(e));
+            // Flat bundled <stem>.ember takes precedence over a same-named directory cart.
+            found[stem] = std::move(e);
         } else if (fs::is_directory(entry_canon, entry_ec) && !entry_ec) {
             const std::string stem = fname;
             if (!is_safe_cart_name(stem.data(), stem.size())) continue;
             if (is_bootloader_id(stem.c_str())) continue;
+            if (found.count(stem) != 0) continue;
 
             fs::path src_cand = entry_canon / "main.ember";
             if (!fs::exists(src_cand, entry_ec) || entry_ec) {
@@ -394,8 +395,7 @@ int catalog_set_scripts_dir(const char* path) {
                 e.has_icon = true;
                 e.icon = std::move(dec);
             }
-            // Directory cart takes precedence over a same-named flat file if both exist, or keeps icon.
-            found[stem] = std::move(e);
+            found.emplace(stem, std::move(e));
         }
     }
 

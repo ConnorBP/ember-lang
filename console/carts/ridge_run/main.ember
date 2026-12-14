@@ -1,20 +1,18 @@
 // RIDGE RUN - a 2D gravity and driving physics hill-climb game for Ember Pocket.
 //
-// Drive an off-road buggy over endless alpine ridges. Balance throttle and
-// mid-air pitch to climb steep crests, land clean flips for bonus points,
-// grab coins along the peaks, and reach fuel canisters before your tank runs dry.
+// Drive an off-road buggy with a physics-driven bobble-head driver over endless
+// alpine ridges. Manage momentum and fuel on steep hills, collect coins & power-ups,
+// and visit the Garage to upgrade Engine, Tires, Fuel Tank, and Nitro Boost.
 //
 //   RIGHT / A      gas (ground) / pitch nose up (air)
 //   LEFT  / B      brake & reverse (ground) / pitch nose down (air)
+//   UP             nitro boost (rechargeable; upgrade in Garage)
+//   B / DOWN       open Garage (on Title & Game Over)
 //   START          pause / start / instant restart
 //   SELECT         toggle live physics telemetry overlay
-//
-// Live-coding ideas (edit constants.ember while playing):
-//   1. Lower GRAV from 40 to 18 for low-gravity lunar ridge jumps!
-//   2. Raise DRIVE_REAR to 70 for wild wheelies up vertical cliffs.
-//   3. Adjust K_SPRING / K_DAMP to feel stiff rally vs bouncy monster suspension.
 
 import "constants.ember";
+import "garage.ember";
 import "terrain.ember";
 import "audio.ember";
 import "physics.ember";
@@ -23,8 +21,9 @@ import "render.ember";
 fn reset_run() {
     g_over_why = OVER_NONE;
     g_paused = false;
-    g_fuel = FUEL_MAX;
+    g_fuel = cur_fuel_cap();
     g_dist_m = 0;
+    g_last_mile_m = 0;
     g_coins = 0;
     g_flips = 0;
     g_score = 0;
@@ -55,13 +54,12 @@ fn trigger_game_over(why: i64) {
     if (g_dist_m > g_best_m) {
         g_best_m = g_dist_m;
         g_new_best = true;
-        save(0, g_best_m);
     }
     if (g_score > g_best_score) {
         g_best_score = g_score;
         g_new_best = true;
-        save(1, g_best_score);
     }
+    save_progress();
 
     if (why == OVER_FLIP) {
         sfx_crash();
@@ -85,10 +83,7 @@ fn update_camera() {
 @entry
 fn boot() -> i64 {
     load_sprites();
-    g_best_m = load(0);
-    g_best_score = load(1);
-    if (g_best_m < 0) { g_best_m = 0; }
-    if (g_best_score < 0) { g_best_score = 0; }
+    load_progress();
     reset_run();
     g_mode = M_TITLE;
     g_t = 0;
@@ -108,12 +103,19 @@ fn tick() {
     tick_jingle();
     g_t += 1;
 
+    // ---- GARAGE / UPGRADE SHOP ----
+    if (g_mode == M_GARAGE) {
+        tick_garage();
+        camera(0, 0);
+        draw_garage();
+        return;
+    }
+
     // ---- TITLE MODE: scenic attract ride across the hills ----
     if (g_mode == M_TITLE) {
-        // Gentle cruise on the title backdrop so the suspension & hills shine live.
-        let demo_gas: bool = g_vx < 760;
-        g_fuel = FUEL_MAX;
-        update_vehicle(demo_gas, false);
+        let demo_gas: bool = g_vx < 720;
+        g_fuel = cur_fuel_cap();
+        update_vehicle(demo_gas, false, false);
         // Keep demo vehicle safely cruising without ever ending title mode.
         if (g_mode != M_TITLE) {
             g_mode = M_TITLE;
@@ -137,6 +139,8 @@ fn tick() {
             g_t = 0;
             music_for_mode();
             play_jingle(0);
+        } else if (btnp(BTN_B) || btnp(DOWN)) {
+            open_garage(M_TITLE);
         }
         return;
     }
@@ -151,7 +155,8 @@ fn tick() {
         if (!g_paused) {
             let gas: bool = btn(RIGHT) || btn(BTN_A);
             let brake: bool = btn(LEFT) || btn(BTN_B);
-            update_vehicle(gas, brake);
+            let boost_btn: bool = btn(UP);
+            update_vehicle(gas, brake, boost_btn);
             if (g_mode == M_PLAY) {
                 update_camera();
                 spawn_ahead();
@@ -165,13 +170,18 @@ fn tick() {
         // ---- GAME OVER ----
         update_parts();
         if (g_pop_t > 0) { g_pop_t -= 1; }
-        if (g_t > 24 && (btnp(BTN_A) || btnp(START))) {
-            reset_run();
-            g_mode = M_PLAY;
-            g_t = 0;
-            music_for_mode();
-            play_jingle(0);
-            return;
+        if (g_t > 20) {
+            if (btnp(BTN_A) || btnp(START)) {
+                reset_run();
+                g_mode = M_PLAY;
+                g_t = 0;
+                music_for_mode();
+                play_jingle(0);
+                return;
+            } else if (btnp(BTN_B) || btnp(DOWN)) {
+                open_garage(M_OVER);
+                return;
+            }
         }
     }
 

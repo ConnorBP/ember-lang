@@ -123,7 +123,11 @@
       if (ch >= 'a' && ch <= 'e') return ch.charCodeAt(0) - 87;
       return -1;
     }
-    function tuneText(t) { return [t.lead, t.bass, t.arp, t.drums, t.chords, t.key, t.mode, t.tps, t.lw, t.lv].join('|'); }
+    function tuneText(t) {
+      var s = [t.lead, t.bass, t.arp, t.drums, t.chords, t.key, t.mode, t.tps, t.lw, t.lv].join('|');
+      if (t.vary && t.vary.length) s += '|' + JSON.stringify(t.vary);
+      return s;
+    }
     function setResult(msg) { ctl.result.textContent = msg || ''; }
 
     // ---- build the DOM ----------------------------------------------------------------------------------------
@@ -349,7 +353,8 @@
       var warn = v > VOICE_LIMIT;
       ctl.meter.textContent = 'Voices: ' + v + ' of ' + VOICE_LIMIT + (warn ? ' (too many)' : '');
       ctl.meter.className = 'mk-meter' + (warn ? ' mk-meter-warn' : '');
-      ctl.info.textContent = M.bpm(et) + ' bpm, loop ' + (ticks / 60).toFixed(1) + ' s';
+      var varyTag = (tune.vary && tune.vary.length) ? ', vary ' + tune.vary.length : '';
+      ctl.info.textContent = M.bpm(et) + ' bpm, loop ' + (ticks / 60).toFixed(1) + ' s' + varyTag;
       ctl.fit.disabled = !warn;
     }
     function tuneElsewhere(name) {
@@ -396,7 +401,7 @@
         var p = M.parse(src.slice(b.start, b.end));
         if (p.tune) {
           var nb = p.tune.chords.length;
-          text += ' - ' + nb + (nb === 1 ? ' bar, ' : ' bars, ') + M.bpm(p.tune.tps) + ' bpm';
+          text += ' - ' + nb + (nb === 1 ? ' bar, ' : ' bars, ') + M.bpm(p.tune.tps) + ' bpm' + ((p.tune.vary && p.tune.vary.length) ? ', vary' : '');
           var errs = M.validate(p.tune);
           if (errs.length) warn = 'warning: ' + errs[0].msg;
         }
@@ -756,7 +761,7 @@
       var errs = tuneErrors();
       if (errs.length) { setResult('Fix the highlighted rows first: ' + errs[0].msg + '.'); return; }
       drawnStep = -2;
-      P = M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; playStep = -1;
+      P = M.createVaryPlayer ? M.createVaryPlayer() : M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; playStep = -1;
       cartAtStart = host.cartId();
       playing = true;
       host.hold(true);

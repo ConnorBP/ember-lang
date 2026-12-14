@@ -81,7 +81,7 @@ function patch(src, from, to) {
 
   console.log('2. every pattern, back to back at the top speed, cleared by the solver');
   const patterns = +/TIER_PATTERNS: i64\[5\] = \[0, \d+, \d+, \d+, (\d+)\]/.exec(newCart)[1];
-  check(patterns === 17, `17 late patterns (found ${patterns})`);
+  check(patterns === 27, `27 late patterns (found ${patterns})`);
   for (let p = 0; p < patterns; p++) {
     let src = patch(newCart, 'let p: i64 = rnd(TIER_PATTERNS[g_tier]);', `let p: i64 = ${p}; rnd(TIER_PATTERNS[g_tier]);`);
     src = patch(src, '    g_score = 0; g_sacc = 0;', '    g_score = 60000; g_sacc = 0;');

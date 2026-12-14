@@ -87,11 +87,29 @@ fn commit_best_score() {
 }
 
 // ---- HUD & overlays ----
+fn draw_frame_box(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64, stud: i64) {
+    color(VOID);
+    rect(x, y, w, h);
+    color(outer);
+    rectb(x, y, w, h);
+    color(inner);
+    rectb(x + 2, y + 2, w - 4, h - 4);
+    pset(x + 1, y + 1, stud);
+    pset(x + w - 2, y + 1, stud);
+    pset(x + 1, y + h - 2, stud);
+    pset(x + w - 2, y + h - 2, stud);
+}
+
 fn draw_hud() {
     camera(0, 0);
+    light(100);
     color(VOID);
     rect(0, 0, 160, HUD_H);
-    color(STEEL);
+    color(NIGHT);
+    rect(0, 1, 160, HUD_H - 3);
+    color(SLATE);
+    rect(0, HUD_H - 2, 160, 1);
+    color(FOG);
     rect(0, HUD_H - 1, 160, 1);
 
     // Hearts (5 max)
@@ -99,35 +117,50 @@ fn draw_hud() {
         spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 3 + i * 8, 2, 0);
     }
 
+    // Subtle divider
+    color(DUSK);
+    rect(44, 2, 1, 7);
+
     // Keys
-    spr(S_HUD_KEY, 48, 3, 0);
+    spr(S_HUD_KEY, 47, 2, 0);
     color(g_keys > 0 ? GLOW : FOG);
-    cursor(57, 3);
+    cursor(56, 3);
     text("X");
     num(g_keys);
 
     // Relics (N/9)
     let rel: i64 = maps_count_relics();
-    spr(S_HUD_REL, 73, 2, 0);
+    spr(S_HUD_REL, 71, 2, 0);
     color(rel == TOTAL_RELICS ? GLOW : FROST);
-    cursor(82, 3);
+    cursor(80, 3);
     num(rel);
     text("/");
     num(TOTAL_RELICS);
 
     // Dash pulse charge bar
-    color(DUSK);
-    rect(103, 3, 20, 5);
+    color(VOID);
+    rect(101, 2, 22, 7);
     let ready: i64 = 42 - g_dash_cd;
     let fill: i64 = (ready * 18) / 42;
-    color(g_dash_cd == 0 ? AMBER : TIDE);
-    if (fill > 0) { rect(104, 4, fill, 3); }
-    color(STEEL);
-    rectb(103, 3, 20, 5);
+    if (fill > 0) {
+        let bar_col: i64 = g_dash_cd == 0 ? (((frame() / 12) % 2 == 0) ? AMBER : GLOW) : TIDE;
+        color(bar_col);
+        rect(103, 4, fill, 3);
+        if (g_dash_cd == 0) {
+            color(SPARK);
+            rect(103, 4, fill, 1);
+        }
+    }
+    color(g_dash_cd == 0 ? AMBER : STEEL);
+    rectb(102, 3, 20, 5);
 
-    // Room indicator (R1 / R2 / R3)
-    color(MIST);
-    cursor(130, 3);
+    // Room badge (RM1/3)
+    color(DUSK);
+    rect(128, 2, 29, 7);
+    color(STEEL);
+    rectb(128, 2, 29, 7);
+    color(FROST);
+    cursor(133, 3);
     text("RM");
     num(g_room + 1);
     text("/3");
@@ -136,11 +169,18 @@ fn draw_hud() {
 fn draw_toast() {
     if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
     camera(0, 0);
-    let y: i64 = 128;
+    light(100);
+    let y: i64 = 127;
     color(VOID);
-    rect(22, y, 116, 12);
+    rect(20, y, 120, 13);
     color(STEEL);
-    rectb(22, y, 116, 12);
+    rectb(20, y, 120, 13);
+    color(DUSK);
+    rectb(21, y + 1, 118, 11);
+    pset(21, y + 1, AMBER);
+    pset(138, y + 1, AMBER);
+    pset(21, y + 11, AMBER);
+    pset(138, y + 11, AMBER);
 
     if (g_msg_id == MSG_ROOM) {
         let mut x: i64 = 48;
@@ -206,50 +246,86 @@ fn tick_title() {
     // Gentle camera pan over the Sunken Courtyard using tilemap.ember
     let pan_x: i64 = 80 + ((g_mode_t / 3) % 120);
     let pan_y: i64 = 78 + (((g_mode_t / 5) % 40) - 20);
+    backlight(62);
+    lightmap_sync();
     tm_cam_follow(pan_x, pan_y, 160, 144, 3);
     tm_set_view_y_off(0);
     tm_cam_apply(0, 0);
     cls(VOID);
     tm_draw_visible(160, 144);
 
-    // Framed title card
+    // Ornate carved stone-and-gold title card
     camera(0, 0);
-    color(VOID);
-    rect(16, 16, 128, 112);
-    color(STEEL);
-    rectb(16, 16, 128, 112);
-    color(TIDE);
-    rectb(18, 18, 124, 108);
+    light(100);
+    draw_frame_box(14, 12, 132, 120, FOG, TIDE, AMBER);
+    // Creeping tide-moss accents on top corners of frame
+    pset(18, 12, TIDE); pset(19, 12, FROST); pset(20, 12, TIDE); pset(19, 13, TIDE);
+    pset(139, 12, TIDE); pset(140, 12, FROST); pset(141, 12, TIDE); pset(140, 13, TIDE);
 
-    // Decorative title sprites (blend brazier background seamlessly into VOID card)
-    let fr: i64 = (g_mode_t / 12) % 2;
+    // Decorative flickering braziers framing title
+    let bfr: i64 = (g_mode_t / 8) % 3;
+    let bsid_l: i64 = bfr == 0 ? S_BRAZ_A : (bfr == 1 ? S_BRAZ_B : S_BRAZ_C);
+    let bsid_r: i64 = bfr == 0 ? S_BRAZ_B : (bfr == 1 ? S_BRAZ_C : S_BRAZ_A);
     pal(NIGHT, VOID);
-    spr(S_BRAZ_A + fr, 24, 24, 0);
-    spr(S_BRAZ_B - fr, 124, 24, 0);
+    spr(bsid_l, 22, 20, 0);
+    spr(bsid_r, 126, 20, 0);
     palreset();
 
     textscale(2);
-    center_text("MOSSKEEP", 25, FROST, VOID);
-    center_text("MOSSKEEP", 24, TIDE, -1);
+    center_text("MOSSKEEP", 22, SLATE, VOID);
+    center_text("MOSSKEEP", 21, TIDE, -1);
+    center_text("MOSSKEEP", 20, FROST, -1);
     textscale(1);
-    center_text("RUINS OF THE TIDE KEEP", 43, AMBER, VOID);
 
-    // Hero & relic showcase
+    // Ornate divider rule with golden diamond
+    color(STEEL);
+    rect(34, 35, 92, 1);
+    color(AMBER);
+    rect(78, 34, 4, 3);
+    pset(79, 35, SPARK);
+    pset(80, 35, GLOW);
+
+    center_text("RUINS OF THE TIDE KEEP", 40, AMBER, VOID);
+
+    // Mini dungeon pedestal diorama (hero + relic + key)
+    color(NIGHT);
+    rect(38, 50, 84, 32);
+    color(DUSK);
+    rect(38, 76, 84, 6);
+    color(STEEL);
+    rect(38, 75, 84, 1);
+    color(SLATE);
+    rectb(38, 50, 84, 32);
+
+    let fr: i64 = (g_mode_t / 12) % 2;
     let bob: i64 = ((g_mode_t / 14) % 2) == 0 ? 0 : -1;
-    spr(S_PLR_D0 + fr, 58, 56, 4);
-    spr(S_RELIC, 90, 60 + bob, 0);
-    spr(S_KEY, 103, 60 - bob, 0);
+    // Soft floor shadows on pedestal
+    color(VOID);
+    rect(56, 77, 16, 2);
+    rect(87, 77, 8, 1);
+    rect(101, 77, 8, 1);
+    spr(S_PLR_D0 + fr, 52, 52, 4);
+    spr(S_RELIC, 86, 61 + bob, 0);
+    spr(S_KEY, 100, 61 - bob, 0);
+    // Gentle lantern & crystal glints
+    if ((g_mode_t / 10) % 2 == 0) {
+        pset(77, 65, SPARK);
+        pset(85, 60, FROST);
+    } else {
+        pset(76, 64, GLOW);
+        pset(109, 62, GLOW);
+    }
 
     if ((g_mode_t / 20) % 2 == 0) {
-        center_text("PRESS A OR START", 87, SPARK, VOID);
+        center_text("PRESS A OR START", 89, SPARK, VOID);
     }
     if (g_best > 0) {
-        center_label_num("BEST SCORE ", g_best, 97, GLOW);
+        center_label_num("BEST SCORE ", g_best, 99, GLOW);
     } else {
-        center_text("3 CHAMBERS  9 RELICS", 97, MIST, -1);
+        center_text("3 CHAMBERS  9 RELICS", 99, MIST, -1);
     }
-    center_text("DPAD MOVE   A DASH/STUN", 109, FOG, -1);
-    center_text("B GUIDE     START PAUSE", 117, FOG, -1);
+    center_text("DPAD MOVE   A DASH/STUN", 111, FOG, -1);
+    center_text("B GUIDE     START PAUSE", 119, FOG, -1);
 
     if (btnp(BTN_A) || btnp(START)) {
         tm_set_view_y_off(HUD_H);
@@ -259,12 +335,8 @@ fn tick_title() {
 
 fn draw_end_panel(victory: bool) {
     camera(0, 0);
-    color(VOID);
-    rect(16, 30, 128, 84);
-    color(victory ? AMBER : FLAME);
-    rectb(16, 30, 128, 84);
-    color(victory ? TIDE : EMBER);
-    rectb(18, 32, 124, 80);
+    light(100);
+    draw_frame_box(16, 30, 128, 84, victory ? AMBER : FLAME, victory ? TIDE : EMBER, SPARK);
 
     textscale(2);
     if (victory) {
@@ -304,6 +376,8 @@ fn boot() -> i64 {
     configure_tilemap_defs();
     g_best = load(0);
     maps_load(0);
+    lightmap_bake_all();
+    lightmap_sync();
     tm_set_view_y_off(0);
     tm_cam_snap(96, 84, 160, 144);
     g_mode = M_TITLE;
@@ -354,15 +428,19 @@ fn tick() {
         sparks_update();
     }
 
-    // Render active tilemap + entities
+    // Render active tilemap + entities with atmospheric torchlight & lantern pools
+    backlight(LIT_AMBIENT);
+    lightmap_sync();
     let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
     tm_set_view_y_off(HUD_H);
+    light(LIT_AMBIENT);
     cls(VOID);
     tm_cam_apply(sx, sy);
     tm_draw_visible(VIEW_W, VIEW_H);
     entities_draw();
-    if (g_debug) { draw_debug_overlay(); }
+    if (g_debug) { light(100); draw_debug_overlay(); }
+    light(100);
     draw_transition_curtain();
     draw_hud();
 
@@ -370,10 +448,8 @@ fn tick() {
         draw_toast();
         if (g_paused) {
             camera(0, 0);
-            color(VOID);
-            rect(44, 56, 72, 32);
-            color(TIDE);
-            rectb(44, 56, 72, 32);
+            light(100);
+            draw_frame_box(42, 54, 76, 36, FOG, TIDE, AMBER);
             textscale(2);
             center_text("PAUSED", 62, FROST, VOID);
             textscale(1);

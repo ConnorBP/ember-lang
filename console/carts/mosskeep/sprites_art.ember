@@ -1,205 +1,539 @@
 // ============================================================================
-// MOSSKEEP - Entity, pickup, and HUD sprite definitions
+// MOSSKEEP - Tile variants, entity, pickup, and HUD sprite definitions
 // ============================================================================
 
-fn load_entity_sprites() {
-    // 20: S_PLR_D0 (12x12) - explorer facing down, step A
+fn load_tile_variants() {
+    // 14: S_PORTAL_A (12x12) - runic room passage arch frame A
     sprite(r"""
-        ....0000....
-        ..00ffff00..
-        .0ff7777ff0.
-        .0f0e00e0f0.
-        .0ff6666ff0.
-        .04ffffff40c
-        .04f6666f0de
-        .04ffffff0dc
-        ..044444400.
-        ..02200220..
-        ..000..000..
-        ............
+        566666666665
+        4543ffff3454
+        443f7ee7f344
+        43f7f11f7f34
+        43fe1ff1ef34
+        43fe1771ef34
+        43fe1ff1ef34
+        43f7f11f7f34
+        443f7ee7f344
+        4543ffff3454
+        332211112233
+        121111111121
+    """, S_PORTAL_A);
+
+    // 15: S_PORTAL_B (12x12) - runic room passage arch frame B
+    sprite(r"""
+        566666666665
+        454377773454
+        4437f11f7344
+        437f1ee1f734
+        43f1e77e1f34
+        43f1e11e1f34
+        43f1e77e1f34
+        437f1ee1f734
+        4437f11f7344
+        454377773454
+        332211112233
+        121111111121
+    """, S_PORTAL_B);
+
+    // 16: S_ALTAR (12x12) - Sanctuary Altar dais
+    sprite(r"""
+        156777777651
+        56544cc44565
+        5544cddc4455
+        544cdeedc445
+        544cdeedc445
+        5544cddc4455
+        45434ff43454
+        44333ff33344
+        343322223343
+        233222222332
+        122222222221
+        100000000001
+    """, S_ALTAR);
+
+    // 17: S_PILLAR (12x12) - fluted carved ruin column
+    sprite(r"""
+        167777777761
+        156666666651
+        145544445541
+        115435435411
+        11543f635411
+        11543ff35411
+        115435f35411
+        115435435411
+        114434434411
+        145444444541
+        134333333431
+        100000000001
+    """, S_PILLAR);
+
+    // 18: S_BRIDGE (12x12) - carved stone bridge flagstones
+    sprite(r"""
+        344434443443
+        433343334334
+        433343334334
+        332333233323
+        344443444434
+        433334333343
+        433334333343
+        332333233323
+        344434443443
+        433343334334
+        433343334334
+        322232223223
+    """, S_BRIDGE);
+
+    // 19: S_WALL_TOP (12x12) - recessed stone wall top-cap/roof
+    sprite(r"""
+        333332333332
+        322222322222
+        322222322222
+        222221222221
+        111111111111
+        332333333332
+        322322222222
+        322322222222
+        221222222221
+        111111111111
+        333333233332
+        222222122221
+    """, S_WALL_TOP);
+
+    // 34: S_FLOOR_B (12x12) - cracked flagstone with tiny pebbles
+    sprite(r"""
+        122221012211
+        121111112111
+        111011111111
+        111101111121
+        111110111111
+        011001101110
+        121012222111
+        111112111111
+        112111111011
+        111111110111
+        111011211111
+        101110011101
+    """, S_FLOOR_B);
+
+    // 35: S_FLOOR_C (12x12) - large worn courtyard paving slab
+    sprite(r"""
+        122222222211
+        121111111111
+        121112211111
+        111111111111
+        111111111111
+        111111111110
+        111111111111
+        111111111111
+        111112111111
+        111111111111
+        111111111111
+        010011110010
+    """, S_FLOOR_C);
+
+    // 36: S_FLOOR_D (12x12) - ancient subtly etched diamond keep stone
+    sprite(r"""
+        122221012221
+        121111112111
+        111122211111
+        111211121111
+        112112112111
+        012121212110
+        112112112111
+        111211121111
+        111122211111
+        111111111111
+        111011111111
+        100111001101
+    """, S_FLOOR_D);
+
+    // 37: S_MOSS_B (12x12) - creeping tide-moss tendril with dewdrop highlight
+    sprite(r"""
+        122221012211
+        121111113f31
+        11111113ff6f
+        111111113ff3
+        1113f3011331
+        013ff6300110
+        13ff7ff32211
+        113fff311111
+        1113f3111111
+        111131111331
+        111011113ff3
+        100111001331
+    """, S_MOSS_B);
+
+    // 38: S_WALL_B (12x12) - weathered cracked stone wall front-face
+    sprite(r"""
+        566665666665
+        455544555554
+        344443444443
+        222212222222
+        444314444314
+        433214332213
+        332213320212
+        111101111011
+        444443144432
+        433032143322
+        222222122221
+        111111011111
+    """, S_WALL_B);
+
+    // 39: S_WALL_TOP_M (12x12) - mossy stone wall top-cap/roof
+    sprite(r"""
+        33f632333332
+        3ff7f2322222
+        33ff32322f32
+        22332122ff61
+        111111113f11
+        332333333332
+        322322222222
+        32232f322222
+        2212ff622221
+        11113f111111
+        333333233332
+        222222122221
+    """, S_WALL_TOP_M);
+
+    // 40: S_LAVA_C (12x12) - flowing molten ember lava frame C
+    sprite(r"""
+        99aa98889998
+        abca9889abca
+        abdc999abcb9
+        aaa98889aa98
+        999889999888
+        aa989abca989
+        bdc9abdcba9a
+        bca9abbba99a
+        aa989aaa9889
+        98888998889a
+        899888999abc
+        9aa9889aa9ab
+    """, S_LAVA_C);
+
+    // 41: S_BRAZ_C (12x12) - ornate iron brazier frame C
+    sprite(r"""
+        11111e111111
+        1111dcd11111
+        111bdecb1111
+        11abedba1111
+        119abcb91111
+        156555555651
+        143443344341
+        114333333411
+        111432234111
+        114543345411
+        112322223211
+        110000000011
+    """, S_BRAZ_C);
+
+    // 42: S_PORTAL_C (12x12) - runic room passage arch frame C
+    sprite(r"""
+        566666666665
+        45436ff63454
+        4436ff7f6344
+        43ff1771ff34
+        43f71ee17f34
+        437e1ff1e734
+        43f71ee17f34
+        43ff1771ff34
+        4436ff7f6344
+        45436ff63454
+        332211112233
+        121111111121
+    """, S_PORTAL_C);
+}
+
+fn load_entity_sprites() {
+    load_tile_variants();
+
+    // 20: S_PLR_D0 (12x14) - hooded ranger explorer facing down, step A
+    sprite(r"""
+        .....00.....
+        ....0ff0....
+        ...0f77f0...
+        ..0ff66ff0..
+        ..0f0000f0..
+        ..0f0e0ef0..
+        ..03367330..
+        .03ff33ff00.
+        .03f6ff6f0de
+        .03f38c8f0dc
+        .033ffff300.
+        ..03300330..
+        ..0990.080..
+        ...00...0...
     """, S_PLR_D0);
 
-    // 21: S_PLR_D1 (12x12) - explorer facing down, step B
+    // 21: S_PLR_D1 (12x14) - hooded ranger explorer facing down, step B
     sprite(r"""
-        ....0000....
-        ..00ffff00..
-        .0ff7777ff0.
-        .0f0e00e0f0.
-        .0ff6666ff0.
-        .04ffffff40c
-        .04f6666f0de
-        .04ffffff0dc
-        ..044444400.
-        ...02200220.
-        ...000..000.
         ............
+        .....00.....
+        ....0ff0....
+        ...0f77f0...
+        ..0ff66ff0..
+        ..0f0000f0..
+        ..0f0e0ef0..
+        ..033673300.
+        .03ff33ff0de
+        .03f6ff6f0dc
+        .03f38c8f00.
+        .033ffff30..
+        ..080.0990..
+        ...0...00...
     """, S_PLR_D1);
 
-    // 22: S_PLR_U0 (12x12) - explorer facing up, step A
+    // 22: S_PLR_U0 (12x14) - hooded explorer facing up, step A
     sprite(r"""
-        ....0000....
-        ..00ffff00..
-        .0ff6666ff0.
-        .0ffffffff0.
-        .0ff4444ff0.
-        c04ffffff40.
-        ed0f6666f40.
-        cd0ffffff40.
-        .004444440..
-        ..02200220..
-        ..000..000..
+        .....00.....
+        ....0ff0....
+        ...0f66f0...
+        ..0ffffff0..
+        ..03ffff30..
+        ..03f66f30..
+        .00ff33ff0..
+        ed0f6ff6f30.
+        cd0f8c8ff30.
+        .003ffff330.
+        ..03300330..
+        ..0990.080..
+        ...00...0...
         ............
     """, S_PLR_U0);
 
-    // 23: S_PLR_U1 (12x12) - explorer facing up, step B
+    // 23: S_PLR_U1 (12x14) - hooded explorer facing up, step B
     sprite(r"""
-        ....0000....
-        ..00ffff00..
-        .0ff6666ff0.
-        .0ffffffff0.
-        .0ff4444ff0.
-        c04ffffff40.
-        ed0f6666f40.
-        cd0ffffff40.
-        .004444440..
-        ...02200220.
-        ...000..000.
+        ............
+        .....00.....
+        ....0ff0....
+        ...0f66f0...
+        ..0ffffff0..
+        ..03ffff30..
+        ..03f66f30..
+        ed0ff33ff0..
+        cd0f6ff6f30.
+        .00f8c8ff30.
+        ..03ffff330.
+        ..080.0990..
+        ...0...00...
         ............
     """, S_PLR_U1);
 
-    // 24: S_PLR_R0 (12x12) - explorer facing right, step A
+    // 24: S_PLR_R0 (12x14) - hooded explorer facing right, step A
     sprite(r"""
-        ....0000....
-        ..00ffff0...
-        .0ff6777f0..
-        .0ff670ef0..
-        .0ff6666f0..
-        ..04ffff40c.
-        ..04f666f0de
-        ..04fffff0dc
-        ..044444400.
-        ..02200220..
-        ..000..000..
+        ....000.....
+        ...0fff0....
+        ..0f77ff0...
+        .03ff000f0..
+        .03ff00ef0..
+        ..0336730...
+        .03fffff00..
+        .03f6fff0de.
+        033ff8c80dc.
+        .033ffff00..
+        ..0333330...
+        ..080..0990.
+        ...0....00..
         ............
     """, S_PLR_R0);
 
-    // 25: S_PLR_R1 (12x12) - explorer facing right, step B
+    // 25: S_PLR_R1 (12x14) - hooded explorer facing right, step B
     sprite(r"""
-        ....0000....
-        ..00ffff0...
-        .0ff6777f0..
-        .0ff670ef0..
-        .0ff6666f0..
-        ..04ffff40c.
-        ..04f666f0de
-        ..04fffff0dc
-        ..044444400.
-        ...02200220.
-        ...000..000.
+        ............
+        ....000.....
+        ...0fff0....
+        ..0f77ff0...
+        .03ff000f0..
+        .03ff00ef0..
+        ..03367300..
+        .03fffff0de.
+        .03f6fff0dc.
+        033ff8c800..
+        .033ffff0...
+        ...099080...
+        ....00.0....
         ............
     """, S_PLR_R1);
 
-    // 26: S_GOLEM_0 (12x12) - patrolling stone construct frame A
+    // 26: S_GOLEM_0 (14x14) - mossy stone construct frame A
     sprite(r"""
-        ..00000000..
-        .0566666650.
-        054444444450
-        0430b00b0340
-        0430d00d0340
-        043333333340
-        0543aada3450
-        0433abca3340
-        .0433333340.
-        .0330000330.
-        .0220..0220.
-        ..00....00..
+        ..000....000..
+        .056f0000f650.
+        .054ff66ff450.
+        05433000033450
+        04330b00b03340
+        04330d00d03340
+        04303333330340
+        05303acca30350
+        04203bdeb30240
+        .00.0acca0.00.
+        ....033330....
+        ...03300330...
+        ...0220.0220..
+        ....00...00...
     """, S_GOLEM_0);
 
-    // 27: S_GOLEM_1 (12x12) - patrolling stone construct frame B
+    // 27: S_GOLEM_1 (14x14) - mossy stone construct frame B
     sprite(r"""
-        ..00000000..
-        .0566666650.
-        054444444450
-        0430b00b0340
-        0430d00d0340
-        043333333340
-        0543abca3450
-        0433aada3340
-        .0433333340.
-        ..03300330..
-        ..02200220..
-        ...00..00...
+        ..............
+        ..000....000..
+        .056f0000f650.
+        .054ff66ff450.
+        05433000033450
+        04330b00b03340
+        04330d00d03340
+        04303333330340
+        05303bdeb30350
+        04203acca30240
+        .00.033330.00.
+        ....0330330...
+        ....0220220...
+        .....00.00....
     """, S_GOLEM_1);
 
-    // 28: S_KEY (8x10) - golden keep key
+    // 46: S_CINDER_0 (14x14) - Ember Aqueduct cinder sentinel frame A
     sprite(r"""
-        ..0000..
-        .0cddc0.
-        0cd00dc0
-        0cd00dc0
-        .0cddc0.
-        ..0cd0..
-        ..0cdc0.
-        ..0cd0..
-        ..0cdd0.
-        ..0000..
+        ..00......00..
+        .09a000000a90.
+        .089455554980.
+        ..0430000340..
+        .0430c000c0340
+        09430e000e0349
+        0a33339993333a
+        09333abeba3339
+        083339bcbd3338
+        .003339aa93300
+        ..03333333330.
+        ..0230..0320..
+        ..0890..0980..
+        ...00....00...
+    """, S_CINDER_0);
+
+    // 47: S_CINDER_1 (14x14) - Ember Aqueduct cinder sentinel frame B
+    sprite(r"""
+        ..00......00..
+        .0ab000000ba0.
+        .089455554980.
+        ..0430000340..
+        .0430c000c0340
+        0a430e000e034a
+        0b33339993333b
+        0a3339bcbd333a
+        08333abeba3338
+        .003339aa93300
+        ..03333333330.
+        ...02300320...
+        ...08900980...
+        ....00..00....
+    """, S_CINDER_1);
+
+    // 48: S_WRAITH_0 (14x14) - Heart Sanctum rune guardian frame A
+    sprite(r"""
+        .....0000.....
+        ....067760....
+        ..0056ff6500..
+        .056433334650.
+        .043000000340.
+        05400c00c00450
+        04300e00e00340
+        043333ff333340
+        .0334f77f4330.
+        ..033feef330..
+        ...033ff330...
+        ....023320....
+        .....0110.....
+        ......00......
+    """, S_WRAITH_0);
+
+    // 49: S_WRAITH_1 (14x14) - Heart Sanctum rune guardian frame B
+    sprite(r"""
+        ..............
+        .....0000.....
+        ....067760....
+        ..0056ff6500..
+        .056433334650.
+        .043000000340.
+        05400c00c00450
+        04300e00e00340
+        04333377333340
+        .0334feef4330.
+        ..033f77f330..
+        ...02333320...
+        ....012210....
+        .....0000.....
+    """, S_WRAITH_1);
+
+    // 28: S_KEY (10x11) - ornate golden keep key
+    sprite(r"""
+        ...0000...
+        ..0cdec0..
+        .0cd00bc0.
+        .0cd00bc0.
+        ..0cbcc0..
+        ...0cd0...
+        ...0cdcc0.
+        ...0cd00..
+        ...0cdbc0.
+        ...0cbb0..
+        ....000...
     """, S_KEY);
 
-    // 29: S_RELIC (8x10) - radiant keep relic crystal
+    // 29: S_RELIC (10x11) - radiant faceted keep relic crystal
     sprite(r"""
-        ...00...
-        ..0770..
-        .07ee70.
-        07efde70
-        0ffddff0
-        0fff7ff0
-        .0ffff0.
-        ..0ff0..
-        ...00...
-        ........
+        ....00....
+        ...0770...
+        ..07ee60..
+        .07efde60.
+        07effddf30
+        06ff77ff30
+        .06ffff30.
+        ..03ff30..
+        ...0330...
+        ....00....
+        ..........
     """, S_RELIC);
 
-    // 30: S_HEART_ON (7x7) - filled heart
+    // 30: S_HEART_ON (7x7) - glossy shaded ruby heart
     sprite(r"""
         .00.00.
-        0aa0aa0
-        0acaaa0
+        0ba0ab0
+        0beaaa0
         0aaaaa0
-        .0aaa0.
-        ..0a0..
+        .0a9a0.
+        ..090..
         ...0...
     """, S_HEART_ON);
 
-    // 31: S_HEART_OFF (7x7) - empty heart
+    // 31: S_HEART_OFF (7x7) - dark recessed heart socket
     sprite(r"""
         .00.00.
-        0330330
-        0323230
-        0222220
-        .02220.
-        ..020..
+        0320230
+        0212120
+        0211120
+        .01110.
+        ..010..
         ...0...
     """, S_HEART_OFF);
 
-    // 32: S_HUD_KEY (7x7) - HUD key icon
+    // 32: S_HUD_KEY (7x7) - crisp golden HUD key icon
     sprite(r"""
-        .ccc...
-        cd0dc..
-        cd0dccc
-        .ccc.cc
-        .....c.
-        .......
+        .000...
+        0cdc0..
+        0c0d000
+        0cdcddc
+        .000c0c
+        ....0.0
         .......
     """, S_HUD_KEY);
 
-    // 33: S_HUD_REL (7x7) - HUD relic icon
+    // 33: S_HUD_REL (7x7) - crisp faceted HUD relic icon
     sprite(r"""
         ..000..
-        .07e70.
-        07efe70
-        0fffff0
-        .0fff0.
-        ..0f0..
+        .07e60.
+        07efe30
+        06fff30
+        .03f30.
+        ..030..
         ...0...
     """, S_HUD_REL);
 }
