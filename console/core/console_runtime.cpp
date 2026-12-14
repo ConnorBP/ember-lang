@@ -675,7 +675,7 @@ int runtime_reset() {
         return 2;
     }
     Module& m = *R.mod;
-    if (m.initial_image.size() == m.gb_store.size())
+    if (m.initial_image.size() == m.gb_store.size() && !m.gb_store.empty())
         std::memcpy(m.gb_store.data(), m.initial_image.data(), m.gb_store.size());
     R.diag = m.warn_text;
     const int rc = start_module(true);

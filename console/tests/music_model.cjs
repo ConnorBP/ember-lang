@@ -20,7 +20,7 @@ function createModel(kit) {
     if (r.error) return 0;                         // nothing changes: whatever played plays on
     const tune = r.tune;
     if (!m.on) {
-      m.P = kit.createPlayer();                    // a fresh player: step 0, no duck
+      m.P = kit.createVaryPlayer ? kit.createVaryPlayer() : kit.createPlayer();   // fresh player: step 0, no duck
       m.P.volume(m.mv);
       m.last = -1;
       m.paused = false;
@@ -28,7 +28,7 @@ function createModel(kit) {
       // another name: step 0, no arpeggio, the duck keeps counting (the twin does this itself when it is called with
       // another id; a fresh player does it at once, which also covers A, then B, then A again within one tick)
       const duck = m.P.state.q;
-      m.P = kit.createPlayer();
+      m.P = kit.createVaryPlayer ? kit.createVaryPlayer() : kit.createPlayer();
       m.P.volume(m.mv);
       m.P.quiet(duck);
       m.last = -1;

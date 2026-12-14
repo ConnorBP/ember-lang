@@ -126,7 +126,7 @@ fn tick_engine_audio(gas: bool) {
 }
 
 // @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
-// Original upbeat title tune (D mixolydian, breezy alpine adventure).
+// Original upbeat title tune (D mixolydian, breezy alpine adventure) with organic variation.
 fn tune_title() {
     music(r"""tune title tps 8 key D mode mixolydian lead pulse 5
 lead   4.5.7.9.8.7.5.4.|2.4.5.7.5...4...|4.5.7.a.9.7.5.4.|5.4.2.0.0.......
@@ -134,12 +134,14 @@ bass   r...o...r...f...|r...o...r...t...|r...o...r...f...|r...f...r.......
 arp    3...............|3...............|3...............|3...............
 drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.4.62..
 chords 0630
+vary lead every 4 for 4 mode ornament seed 5101
+vary drums every 4 for 2 mode fill seed 5113
     """);
 }
 // @tune title end
 
 // @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
-// Original energetic driving tune (G mixolydian, steady rally groove).
+// Original energetic driving tune (G mixolydian, steady rally groove) with dynamic climb variation.
 fn tune_drive() {
     music(r"""tune drive tps 6 key G mode mixolydian lead square 4
 lead   0.2.4.5.7.5.4.2.|4.5.7.9.7...5...|7.9.a.9.7.5.4.5.|4.2.0.2.4...0...
@@ -147,6 +149,9 @@ bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.t.|r.r.o.r.r.r.f.r.|r.r.f.r.o.f.t.r.
 arp    2...............|2...............|2...............|2...............
 drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.1.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.62..
 chords 0634
+vary lead every 4 for 4 mode motif seed 6203
+vary drums every 4 for 2 mode fill seed 6217
+vary bass every 8 for 4 mode drift seed 6229
     """);
 }
 // @tune drive end
