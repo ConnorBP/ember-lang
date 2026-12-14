@@ -1,0 +1,303 @@
+// ============================================================================
+// sprites_walls.ember - 16 auto-tiled volcanic stone wall sprites + tile art
+// ============================================================================
+// Bitmask for S_WALL_BASE + mask (0..15):
+//   1 = North neighbor is wall
+//   2 = East neighbor is wall
+//   4 = South neighbor is wall
+//   8 = West neighbor is wall
+// Exposed edges get beveled stone highlight (3/9) and volcanic rim glow (8/9),
+// while interior masonry shows dark obsidian brick texture (1/2/8).
+
+fn load_wall_sprites() {
+    // mask 0 (----): standalone volcanic stone pillar
+    sprite(r"""
+        .999999.
+        93222289
+        92181218
+        92811128
+        92118118
+        92211218
+        88121188
+        .888888.
+    """, S_WALL_BASE + 0);
+
+    // mask 1 (N---): bottom pillar endcap
+    sprite(r"""
+        92121218
+        92112118
+        92811128
+        92118118
+        92211218
+        92122118
+        88121188
+        .888888.
+    """, S_WALL_BASE + 1);
+
+    // mask 2 (-E--): left horizontal endcap
+    sprite(r"""
+        .9999999
+        93222222
+        92181212
+        92111111
+        92218121
+        92111211
+        88121112
+        .8888888
+    """, S_WALL_BASE + 2);
+
+    // mask 3 (NE--): bottom-left outer corner
+    sprite(r"""
+        92121222
+        92111121
+        92812111
+        92111212
+        92218111
+        92111121
+        88121112
+        .8888888
+    """, S_WALL_BASE + 3);
+
+    // mask 4 (--S-): top pillar endcap
+    sprite(r"""
+        .999999.
+        93222289
+        92181218
+        92111128
+        92218118
+        92121218
+        92112118
+        92211218
+    """, S_WALL_BASE + 4);
+
+    // mask 5 (N-S-): vertical volcanic wall segment
+    sprite(r"""
+        92121218
+        92111118
+        92812128
+        92111218
+        92218118
+        92111128
+        92121218
+        92112118
+    """, S_WALL_BASE + 5);
+
+    // mask 6 (-ES-): top-left outer corner
+    sprite(r"""
+        .9999999
+        93222222
+        92181212
+        92111111
+        92218121
+        92111211
+        92121112
+        92112121
+    """, S_WALL_BASE + 6);
+
+    // mask 7 (NES-): left wall T-junction
+    sprite(r"""
+        92121221
+        92111112
+        92812111
+        92111212
+        92218111
+        92111121
+        92121112
+        92112121
+    """, S_WALL_BASE + 7);
+
+    // mask 8 (---W): right horizontal endcap
+    sprite(r"""
+        9999999.
+        22222239
+        21218129
+        11111129
+        12181229
+        11211129
+        21112188
+        8888888.
+    """, S_WALL_BASE + 8);
+
+    // mask 9 (N--W): bottom-right outer corner
+    sprite(r"""
+        22212128
+        12111128
+        11121828
+        21211128
+        11181228
+        12111128
+        21112188
+        8888888.
+    """, S_WALL_BASE + 9);
+
+    // mask 10 (-E-W): horizontal volcanic wall segment
+    sprite(r"""
+        99999999
+        32223222
+        12181212
+        11111111
+        21218121
+        11121112
+        12111211
+        88888888
+    """, S_WALL_BASE + 10);
+
+    // mask 11 (NE-W): bottom wall T-junction
+    sprite(r"""
+        12212121
+        21111212
+        11812111
+        21111121
+        12121812
+        11112111
+        21211121
+        88888888
+    """, S_WALL_BASE + 11);
+
+    // mask 12 (--SW): top-right outer corner
+    sprite(r"""
+        9999999.
+        22222239
+        21218128
+        11111128
+        12181228
+        11211128
+        21112128
+        12121128
+    """, S_WALL_BASE + 12);
+
+    // mask 13 (N-SW): right wall T-junction
+    sprite(r"""
+        12212128
+        21111128
+        11121828
+        21211128
+        11181228
+        12111128
+        21112128
+        12121128
+    """, S_WALL_BASE + 13);
+
+    // mask 14 (-ESW): top wall T-junction
+    sprite(r"""
+        99999999
+        32223222
+        12181212
+        11111111
+        21218121
+        11121112
+        12111211
+        11212112
+    """, S_WALL_BASE + 14);
+
+    // mask 15 (NESW): solid interior volcanic stone masonry
+    sprite(r"""
+        12221222
+        21112111
+        11811121
+        21112111
+        12221222
+        11211181
+        21112111
+        11121112
+    """, S_WALL_BASE + 15);
+}
+
+fn load_env_sprites() {
+    load_wall_sprites();
+
+    // S_ORB_A (8x8) - pulsing Solar Orb frame A
+    sprite(r"""
+        ..cccc..
+        .ccddcc.
+        ccdeedcc
+        cdeeeedc
+        cdeeeedc
+        ccdeedcc
+        .ccddcc.
+        ..cccc..
+    """, S_ORB_A);
+
+    // S_ORB_B (8x8) - flaring Solar Orb frame B
+    sprite(r"""
+        ...b....
+        .bcddcb.
+        bcdeedcb
+        bdeeebdb
+        cdeeeedc
+        bcdeedcb
+        .bcddcb.
+        ....b...
+    """, S_ORB_B);
+
+    // S_FOUNT_A (8x8) - bubbling central Water Fountain pen floor A
+    sprite(r"""
+        13ff3f31
+        3f7ff6f3
+        ff63ff7f
+        f3ffff6f
+        ff7ff3ff
+        3f6ff7f3
+        13f3ff31
+        11333311
+    """, S_FOUNT_A);
+
+    // S_FOUNT_B (8x8) - bubbling central Water Fountain pen floor B
+    sprite(r"""
+        13f3ff31
+        3ff6f7f3
+        f7ff3f6f
+        f6ffff3f
+        ff3f7fff
+        3f7ff6f3
+        13ff3f31
+        11333311
+    """, S_FOUNT_B);
+
+    // S_GATE (8x8) - shimmering water-curtain fountain gate
+    sprite(r"""
+        ........
+        ........
+        36777763
+        f7ffff7f
+        3f6776f3
+        ........
+        ........
+        ........
+    """, S_GATE);
+
+    // S_PORTAL (4x8) - fiery warp-tunnel edge arch
+    sprite(r"""
+        9a..
+        ab..
+        bc..
+        cd..
+        cd..
+        bc..
+        ab..
+        9a..
+    """, S_PORTAL);
+
+    // S_COAL_A / B (8x8) - glowing volcanic ember coal pellets (1 spr call!)
+    sprite(r"""
+        ........
+        ........
+        ........
+        ...dc...
+        ...cc...
+        ........
+        ........
+        ........
+    """, S_COAL_A);
+
+    sprite(r"""
+        ........
+        ........
+        ........
+        ...cb...
+        ...bb...
+        ........
+        ........
+        ........
+    """, S_COAL_B);
+}

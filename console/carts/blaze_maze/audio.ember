@@ -1,0 +1,145 @@
+// ============================================================================
+// audio.ember - Procedural vary chiptune music & arcade SFX for BLAZE MAZE
+// ============================================================================
+
+global g_sfx_seq: i64 = -1;
+global g_sfx_t: i64 = 0;
+global g_sfx_wave: i64 = 1;
+global g_munch_alt: i64 = 0;
+
+// Frequency jingle sequences (-1 terminates):
+//   0: ready start jingle (4 notes)
+//   6: bonus pickup chime (4 notes)
+//  12: extra life 1-UP fanfare (6 notes)
+//  20: stage clear fanfare (6 notes)
+//  28: douse/sizzle death descent (5 notes)
+//  35: boil combo +200..+1600 chimes (3 notes each)
+const BM_SEQ: i64[52] = [
+    440, 554, 659, 880, -1, 0,
+    587, 740, 880, 1175, -1, 0,
+    523, 659, 784, 1046, 1318, 1568, -1, 0,
+    523, 659, 784, 988, 1046, 1318, -1, 0,
+    420, 340, 260, 180, 110, -1, 0,
+    660, 880, 1100, -1,
+    784, 1046, 1318, -1,
+    932, 1244, 1568, -1,
+    1108, 1480, 1865, -1, 0
+];
+
+fn sfx_play_seq(start: i64, wave: i64) {
+    g_sfx_seq = start;
+    g_sfx_t = 0;
+    g_sfx_wave = wave;
+    music_duck(280);
+}
+
+fn sfx_tick() {
+    if (g_sfx_seq < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = BM_SEQ[g_sfx_seq];
+    if (hz < 0) { g_sfx_seq = -1; return; }
+    voice(g_sfx_wave, 9);
+    tone(hz, hz, 70);
+    g_sfx_seq += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_munch() {
+    g_munch_alt = 1 - g_munch_alt;
+    voice(1, 5);
+    if (g_munch_alt == 0) {
+        tone(310, 460, 36);
+    } else {
+        tone(390, 560, 36);
+    }
+}
+
+fn sfx_solar() {
+    music_duck(260);
+    voice(3, 10);
+    tone(220, 1240, 160);
+    voice(1, 8);
+    tone(880, 1568, 120);
+}
+
+fn sfx_boil(combo: i64) {
+    // Boiling steam hiss + ascending combo chime
+    voice(4, 10);
+    tone(3200, 620, 140);
+    let c: i64 = combo < 0 ? 0 : (combo > 3 ? 3 : combo);
+    sfx_play_seq(35 + c * 4, 1);
+}
+
+fn sfx_bonus() {
+    voice(2, 8);
+    tone(300, 900, 90);
+    sfx_play_seq(6, 0);
+}
+
+fn sfx_extra_life() {
+    sfx_play_seq(12, 1);
+}
+
+fn sfx_ready() {
+    sfx_play_seq(0, 1);
+}
+
+fn sfx_douse() {
+    music_stop();
+    voice(4, 12);
+    tone(1900, 260, 260);
+    sfx_play_seq(28, 2);
+}
+
+fn sfx_clear() {
+    music_stop();
+    sfx_play_seq(20, 0);
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=17 rolls=0.0.0.0.0
+// E mixolydian, 129 bpm, 8 bars, lead pulse vol 7. Call tune_title(); to play it.
+fn tune_title() {
+    music(r"""tune title tps 7 key E mode mixolydian lead pulse 7
+lead   0.2.4.7.6.4.2.--|4.6.7.9.7.6.4.--|2.4.6.7.9.7.6.4.|7.6.4.2.4...----|7.9.a.9.7.6.4.--|6.7.9.7.6.4.2.--|4.6.7.9.a.9.7.6.|7...4.2.0...----
+bass   r...o...f...o...|r...o...t...f...|r...f...o...f...|r...f...t.f.r.--|r...o...f...o...|r...f...o...t...|r...o...f...o...|r...f...r...----
+arp    3.......3...----|3.......3...----|3...----3...----|----3.......----|3...----3...----|3...----3...----|2...----3...----|3.......--------
+drums  1...4.2.1.4.2.4.|1...4.2.1.1.2.4.|1...4.2.1.4.2.4.|1.4.2.4.1.2.624.|1...4.2.1.4.2.4.|1...4.2.1.1.2.4.|1.4.2.4.1.4.2.4.|1...2.4.1.2.624.
+chords 03400534
+vary lead every 8 for 4 mode ornament seed 1709
+vary bass every 8 for 4 mode drift seed 1721
+vary drums every 4 for 2 mode fill seed 1733
+    """);
+}
+// @tune title end
+
+// @tune maze begin  gen=1 mood=upbeat seed=28 rolls=0.0.0.0.0
+// A minor pentatonic, 150 bpm, 8 bars, lead square vol 6. Call tune_maze(); to play it.
+fn tune_maze() {
+    music(r"""tune maze tps 6 key A mode minor_pentatonic lead square 6
+lead   0.2.4.2.7.6.4.--|2.4.6.4.2.0.2.--|4.6.7.9.7.6.4.2.|4.2.0.--2.4.----|7.9.a.9.7.6.4.--|6.7.9.7.6.4.2.--|0.2.4.6.7.9.7.6.|4.2.0.2.0...----
+bass   r...r.o.f...o.--|r...r.t.f...o.--|r...r.o.f...t.--|r...f...t.f.r.--|r.o.r.f.o...f.--|r.o.r.t.f...o.--|r...f.o.r...f.--|r...f...r.o.r.--
+arp    ----4...----4...|----4...----4...|3...----4...----|----3.......----|3...----3...----|----4...3...----|3...----3...----|----4...--------
+drums  5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.4.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.624.|5.4.2.4.1.4.2.4.|5.4.2.4.1.1.2.4.|5.4.2.4.1.4.2.4.|5.4.2.4.1.2.626.
+chords 02340534
+vary lead every 8 for 4 mode motif seed 2801
+vary bass every 8 for 4 mode drift seed 2819
+vary arp every 8 for 4 mode ornament seed 2833
+vary drums every 6 for 2 mode fill seed 2843
+    """);
+}
+// @tune maze end
+
+// @tune solar begin  gen=1 mood=tense seed=39 rolls=0.0.0.0.0
+// D lydian, 225 bpm, 8 bars, lead saw vol 7. Call tune_solar(); to play it.
+fn tune_solar() {
+    music(r"""tune solar tps 4 key D mode lydian lead saw 7
+lead   7.9.b.c.b.9.7.9.|b.c.d.c.b.9.7.--|4.6.7.9.b.9.7.6.|7.9.b.d.c...----|c.b.9.7.9.b.c.d.|e.d.c.b.9.7.9.--|7.9.b.c.d.c.b.9.|b.9.7.9.7...----
+bass   r.o.r.o.f.o.r.o.|r.o.t.o.f.o.r.o.|r.o.r.o.f.o.t.o.|r.f.o.f.r.o.r.--|r.o.r.o.f.o.r.o.|r.o.f.o.t.o.r.o.|r.o.r.o.f.o.r.o.|r.o.f.o.r.o.r.--
+arp    2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......|2.......2.......
+drums  5.4.6.4.5.4.6.4.|5.4.6.4.5.5.6.4.|5.4.6.4.5.4.6.4.|5.4.6.4.5.6.262.|5.4.6.4.5.4.6.4.|5.4.6.4.5.5.6.4.|5.4.6.4.5.4.6.4.|5.6.2.6.5.2.626.
+chords 01450245
+vary lead every 4 for 4 mode scramble seed 3907
+vary drums every 4 for 2 mode fill seed 3917
+    """);
+}
+// @tune solar end
