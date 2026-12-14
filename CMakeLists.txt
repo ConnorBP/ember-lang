@@ -2344,6 +2344,7 @@ endif() # EMBER_WASM_INTERP (the WASM CLI)
 enable_testing()
 if(EMBER_WASM_INTERP OR APPLE)
     add_library(ember_console_core STATIC
+        console/core/console_catalog.cpp
         console/core/console_device.cpp
         console/core/console_runtime.cpp)
     target_include_directories(ember_console_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -2383,6 +2384,12 @@ if(EMBER_WASM_INTERP OR APPLE)
         add_executable(console_run console/tools/console_run.cpp console/core/console_abi.cpp)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
+
+        add_executable(console_bootloader_test
+            console/tests/console_bootloader_test.cpp console/core/console_abi.cpp)
+        target_link_libraries(console_bootloader_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME console_bootloader COMMAND console_bootloader_test)
+        set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
     else()
         target_compile_options(console_headless_test PRIVATE ${EMBER_WASM_EH_COMPILE})
         target_link_options(console_headless_test PRIVATE ${EMBER_WASM_EH_LINK}
@@ -2394,7 +2401,7 @@ if(EMBER_WASM_INTERP OR APPLE)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})
             target_link_libraries(ember_console_web PRIVATE ember_console_core ember_console_carts)
-            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music")
+            set(EC_EXPORTS "_ec_abi_version,_ec_width,_ec_height,_ec_palette_rgba,_ec_framebuffer,_ec_src_buffer,_ec_load,_ec_tick,_ec_resume,_ec_reset,_ec_set_seed,_ec_set_limits,_ec_diag_ptr,_ec_diag_len,_ec_log_ptr,_ec_log_len,_ec_log_clear,_ec_audio_ptr,_ec_audio_count,_ec_saves,_ec_saves_dirty,_ec_save_count,_ec_stat,_ec_cart_count,_ec_cart_name_ptr,_ec_cart_name_len,_ec_cart_src_ptr,_ec_cart_src_len,_ec_display,_ec_light_plane,_ec_audio_music,_ec_set_scripts_dir,_ec_catalog_count,_ec_catalog_name_ptr,_ec_catalog_name_len,_ec_catalog_title_ptr,_ec_catalog_title_len,_ec_catalog_src_ptr,_ec_catalog_src_len,_ec_register_cart_icon,_ec_has_pending_launch,_ec_take_pending_launch,_ec_pending_launch_ptr,_ec_pending_launch_len")
             set(EC_COMMON_LINK -sMODULARIZE=1 -sENVIRONMENT=web,node -sALLOW_MEMORY_GROWTH=1
                 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1 -sFILESYSTEM=0
                 "-sEXPORTED_FUNCTIONS=${EC_EXPORTS}" "-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,UTF8ToString")

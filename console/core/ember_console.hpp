@@ -87,3 +87,18 @@ EC_API const char* ec_cart_src_ptr(int i);
 EC_API int ec_cart_src_len(int i);
 EC_API const uint8_t* ec_display(void);   // 16-byte block owned by the core: [0] layout 1, [1] backlight 0..100, [2] light plane on, rest 0
 EC_API const uint8_t* ec_light_plane(void);   // 23,040 bytes, 0..100 or 255 = ambient; read only while ec_display()[2] == 1
+
+// ---- bootloader / catalog / scoped FS / cart-launch handoff ----
+EC_API int ec_set_scripts_dir(const char* path);
+EC_API int ec_catalog_count(void);
+EC_API const char* ec_catalog_name_ptr(int i);
+EC_API int ec_catalog_name_len(int i);
+EC_API const char* ec_catalog_title_ptr(int i);
+EC_API int ec_catalog_title_len(int i);
+EC_API const char* ec_catalog_src_ptr(int i);
+EC_API int ec_catalog_src_len(int i);
+EC_API int ec_register_cart_icon(const char* name, const uint8_t* bmp_data, int bmp_len);
+EC_API int ec_has_pending_launch(void);
+EC_API int ec_take_pending_launch(char* name_buf, int buf_cap);
+EC_API const char* ec_pending_launch_ptr(void);
+EC_API int ec_pending_launch_len(void);

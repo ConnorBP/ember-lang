@@ -2,6 +2,7 @@
 // returns only int or pointers; all memory is owned by the core. The same file compiles natively, so the
 // native tests drive the exact ABI the page uses.
 #include "console_carts.hpp"
+#include "console_catalog.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
 
@@ -10,14 +11,6 @@
 #include <vector>
 
 namespace {
-
-// 2.2, in index order (hex -> r, g, b, 255).
-const uint8_t kPaletteRGBA[64] = {
-    0x0b, 0x0e, 0x14, 255, 0x15, 0x1b, 0x27, 255, 0x21, 0x2a, 0x3a, 255, 0x32, 0x3e, 0x53, 255,
-    0x4b, 0x5a, 0x70, 255, 0x71, 0x81, 0x9a, 255, 0xa5, 0xb2, 0xc4, 255, 0xdd, 0xe5, 0xee, 255,
-    0x3e, 0x13, 0x16, 255, 0x8e, 0x1d, 0x19, 255, 0xd4, 0x40, 0x1c, 255, 0xf4, 0x7b, 0x1b, 255,
-    0xff, 0xb5, 0x3d, 255, 0xff, 0xe3, 0x8b, 255, 0xff, 0xf8, 0xe7, 255, 0x4b, 0x9b, 0xc9, 255,
-};
 
 std::vector<char> g_src;       // the core-owned source buffer behind ec_src_buffer
 int g_src_cap = -1;            // bytes JS may fill (the last ec_src_buffer request); -1 = none yet
@@ -33,7 +26,7 @@ const ember::console::EmbeddedCart* cart_at(int i) {
 EC_API int ec_abi_version(void) { return 1; }
 EC_API int ec_width(void) { return ember::console::kScreenW; }
 EC_API int ec_height(void) { return ember::console::kScreenH; }
-EC_API const uint8_t* ec_palette_rgba(void) { return kPaletteRGBA; }
+EC_API const uint8_t* ec_palette_rgba(void) { return ember::console::kPaletteRGBA; }
 EC_API const uint8_t* ec_framebuffer(void) { return ember::console::device().fb; }
 
 EC_API char* ec_src_buffer(int len) {
@@ -96,4 +89,50 @@ EC_API const char* ec_cart_src_ptr(int i) {
 EC_API int ec_cart_src_len(int i) {
     const auto* c = cart_at(i);
     return c ? c->len : 0;
+}
+
+EC_API int ec_set_scripts_dir(const char* path) {
+    return ember::console::catalog_set_scripts_dir(path);
+}
+EC_API int ec_catalog_count(void) {
+    return ember::console::catalog_count();
+}
+EC_API const char* ec_catalog_name_ptr(int i) {
+    const auto* e = ember::console::catalog_at(i);
+    return e ? e->name.c_str() : kEmpty;
+}
+EC_API int ec_catalog_name_len(int i) {
+    const auto* e = ember::console::catalog_at(i);
+    return e ? int(e->name.size()) : 0;
+}
+EC_API const char* ec_catalog_title_ptr(int i) {
+    const auto* e = ember::console::catalog_at(i);
+    return e ? e->title.c_str() : kEmpty;
+}
+EC_API int ec_catalog_title_len(int i) {
+    const auto* e = ember::console::catalog_at(i);
+    return e ? int(e->title.size()) : 0;
+}
+EC_API const char* ec_catalog_src_ptr(int i) {
+    const std::string& src = ember::console::catalog_source(i);
+    return src.empty() ? kEmpty : src.c_str();
+}
+EC_API int ec_catalog_src_len(int i) {
+    return int(ember::console::catalog_source(i).size());
+}
+EC_API int ec_register_cart_icon(const char* name, const uint8_t* bmp_data, int bmp_len) {
+    if (!name || !bmp_data || bmp_len <= 0) return 0;
+    return ember::console::catalog_register_icon(name, bmp_data, size_t(bmp_len));
+}
+EC_API int ec_has_pending_launch(void) {
+    return ember::console::catalog_has_pending_launch();
+}
+EC_API int ec_take_pending_launch(char* name_buf, int buf_cap) {
+    return ember::console::catalog_take_pending_launch(name_buf, buf_cap);
+}
+EC_API const char* ec_pending_launch_ptr(void) {
+    return ember::console::catalog_pending_launch_ptr();
+}
+EC_API int ec_pending_launch_len(void) {
+    return ember::console::catalog_pending_launch_len();
 }

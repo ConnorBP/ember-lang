@@ -7,6 +7,7 @@
 // natives are registered only through reg(), which static_asserts that. Every draw is clamped before any
 // arithmetic, clipped to the framebuffer, and charged to the running call's budget (px >> 4 + extras, where px
 // counts the on-screen pixels a draw touches).
+#include "console_catalog.hpp"
 #include "console_internal.hpp"
 #include "ember_console.hpp"
 
@@ -25,6 +26,14 @@
 namespace ember::console {
 
 #include "console_font.inc"
+
+// 2.2, in index order (hex -> r, g, b, 255).
+const uint8_t kPaletteRGBA[64] = {
+    0x0b, 0x0e, 0x14, 255, 0x15, 0x1b, 0x27, 255, 0x21, 0x2a, 0x3a, 255, 0x32, 0x3e, 0x53, 255,
+    0x4b, 0x5a, 0x70, 255, 0x71, 0x81, 0x9a, 255, 0xa5, 0xb2, 0xc4, 255, 0xdd, 0xe5, 0xee, 255,
+    0x3e, 0x13, 0x16, 255, 0x8e, 0x1d, 0x19, 255, 0xd4, 0x40, 0x1c, 255, 0xf4, 0x7b, 0x1b, 255,
+    0xff, 0xb5, 0x3d, 255, 0xff, 0xe3, 0x8b, 255, 0xff, 0xf8, 0xe7, 255, 0x4b, 0x9b, 0xc9, 255,
+};
 
 // ------------------------------------------------------------------ device state
 static Device g_dev;
@@ -60,6 +69,7 @@ void device_reset(uint32_t seed) {
     d.disp[1] = 100;
     std::memset(d.lp, 255, sizeof d.lp);
     d.dl = 255;
+    catalog_clear_pending_launch();
 }
 
 void device_clear_audio() {
@@ -639,6 +649,102 @@ void n_light(int64_t level) {
     g_dev.dl = level < 0 ? 255 : uint8_t(std::min<int64_t>(level, 100));
 }
 
+// ---- bootloader catalog, BMP icons, and cart launch handoff ----
+int64_t n_cart_count() { return int64_t(catalog_count()); }
+
+int64_t n_cart_draw_name(int64_t idx) {
+    Work wk;
+    if (idx < 0 || idx > INT32_MAX) return g_dev.cur_x;
+    const CatalogEntry* e = catalog_at(int(idx));
+    if (!e || e->title.empty()) return g_dev.cur_x;
+    const std::string& t = e->title;
+    const int64_t len = int64_t(t.size());
+    wk.extra = len >> 2;
+    const int s = g_dev.tscale;
+    for (int64_t i = 0; i < len; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(t[size_t(i)]);
+        if (ch == '\n') {
+            g_dev.cur_x = g_dev.cur_x0;
+            g_dev.cur_y += 6 * s;
+            continue;
+        }
+        if (i < kTextMax) glyph(ch, g_dev.cur_x, g_dev.cur_y);
+        g_dev.cur_x += 4 * s;
+        keep_cursor();
+    }
+    keep_cursor();
+    return g_dev.cur_x;
+}
+
+int64_t n_cart_name_w(int64_t idx) {
+    if (idx < 0 || idx > INT32_MAX) return 0;
+    const CatalogEntry* e = catalog_at(int(idx));
+    if (!e || e->title.empty()) return 0;
+    const int s = g_dev.tscale;
+    const int64_t chars = int64_t(e->title.size());
+    return chars > 0 ? chars * 4 * s - s : 0;
+}
+
+int64_t n_cart_has_icon(int64_t idx) {
+    if (idx < 0 || idx > INT32_MAX) return 0;
+    const CatalogEntry* e = catalog_at(int(idx));
+    return (e && e->has_icon && e->icon.valid()) ? 1 : 0;
+}
+
+int64_t n_cart_load_icon(int64_t idx, int64_t slot) {
+    Work wk;
+    if (idx < 0 || idx > INT32_MAX || slot < 0 || slot >= kMaxSprites) return 0;
+    const CatalogEntry* e = catalog_at(int(idx));
+    if (!e || !e->has_icon || !e->icon.valid()) return 0;
+    if (e->icon.w > kMaxSpriteDim || e->icon.h > kMaxSpriteDim) return 0;
+    Sprite s;
+    s.w = e->icon.w;
+    s.h = e->icon.h;
+    std::memset(s.px, 255, sizeof s.px);
+    for (int y = 0; y < s.h; ++y) {
+        std::memcpy(s.px + y * kMaxSpriteDim, e->icon.px.data() + size_t(y) * size_t(s.w), size_t(s.w));
+    }
+    g_dev.bank[int(slot)] = s;
+    g_dev.zmap_on[int(slot)] = false;
+    wk.extra = int64_t(s.w * s.h) >> 3;
+    return 1;
+}
+
+int64_t n_cart_draw_icon(int64_t idx, int64_t x, int64_t y) {
+    Work wk;
+    if (idx < 0 || idx > INT32_MAX) return 0;
+    const CatalogEntry* e = catalog_at(int(idx));
+    if (!e || !e->has_icon || !e->icon.valid()) return 0;
+    x = clampi(x, -4096, 4096);
+    y = clampi(y, -4096, 4096);
+    const DecodedIcon& ic = e->icon;
+    const int64_t dx = x - g_dev.cam_x;
+    const int64_t dy = y - g_dev.cam_y;
+    const int j_lo = int(std::max<int64_t>(0, -dy));
+    const int j_hi = int(std::min<int64_t>(ic.h, kScreenH - dy));
+    const int i_lo = int(std::max<int64_t>(0, -dx));
+    const int i_hi = int(std::min<int64_t>(ic.w, kScreenW - dx));
+    for (int j = j_lo; j < j_hi; ++j) {
+        const uint8_t* row = ic.px.data() + size_t(j) * size_t(ic.w);
+        for (int i = i_lo; i < i_hi; ++i) {
+            const uint8_t v = row[i];
+            if (v == 255) continue;
+            plot_cam(x + i, y + j, v);
+        }
+    }
+    return 1;
+}
+
+int64_t n_cart_launch(int64_t idx) {
+    if (idx < 0 || idx > INT32_MAX) return 0;
+    return int64_t(catalog_request_launch(int(idx)));
+}
+
+int64_t n_cart_launch_name(uint8_t* p, int64_t len) {
+    if (!p || len <= 0 || len > 64) return 0;
+    return int64_t(catalog_request_launch_name(reinterpret_cast<const char*>(p), size_t(len)));
+}
+
 }  // namespace
 
 #include "console_music.inc"
@@ -737,6 +843,14 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg(m, "music_volume", &n_music_volume, V, {I}); // 45
     reg(m, "music_duck", &n_music_duck, V, {I}); // 46
     reg(m, "music_pos", &n_music_pos, I, {});    // 47
+    reg(m, "cart_count", &n_cart_count, I, {});                  // 48
+    reg(m, "cart_draw_name", &n_cart_draw_name, I, {I});         // 49
+    reg(m, "cart_name_w", &n_cart_name_w, I, {I});               // 50
+    reg(m, "cart_has_icon", &n_cart_has_icon, B, {I});           // 51
+    reg(m, "cart_load_icon", &n_cart_load_icon, I, {I, I});      // 52
+    reg(m, "cart_draw_icon", &n_cart_draw_icon, I, {I, I, I});   // 53
+    reg(m, "cart_launch", &n_cart_launch, I, {I});               // 54
+    reg(m, "cart_launch_name", &n_cart_launch_name, I, {U8S});   // 55
 }
 
 void build_native_table(std::unordered_map<std::string, NativeSig>& m) {
