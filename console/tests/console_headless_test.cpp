@@ -5873,7 +5873,7 @@ int main(int argc, char** argv) {
     std::printf(g_home_gates ? "carts: live\n" : "carts: live (homefire: info until golden)\n");
     if (golden_exists && !golden_parsed) { std::printf("FAIL cannot parse the golden file %s\n", golden_path.c_str()); return 1; }
 
-    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater"};
+    const std::vector<std::string> names = {"last_ember", "hello", "homefire", "warmlings", "ridge_run", "mosskeep", "iron_crater", "launcher"};
     sec_nomodule();
     sec_shapes();
     sec_embedded(names);

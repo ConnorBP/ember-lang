@@ -215,7 +215,7 @@ async function main() {
     'HEAPU8, HEAP32 and UTF8ToString are exported');
 
   // ---- carts (always gating) ----
-  const shipped = ['last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater'];
+  const shipped = ['last_ember', 'hello', 'homefire', 'warmlings', 'ridge_run', 'mosskeep', 'iron_crater', 'launcher'];
   check(M._ec_cart_count() === shipped.length, 'ec_cart_count() == ' + shipped.length);
   check(shipped.every((nm, i) => cartName(i) === nm), 'cart names ' + shipped.join(', '));
   check(cartName(shipped.length) === '' && cartName(-1) === '' && M._ec_cart_src_len(99) === 0, 'out-of-range cart index gives an empty string');

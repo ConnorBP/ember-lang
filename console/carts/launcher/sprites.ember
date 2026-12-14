@@ -1,0 +1,67 @@
+// Pixel art sprites for the Ember Pocket Bootloader / Launcher.
+// Palette: 0=void 1=night 2=dslate 3=slate 4=steel 5=grey 6=silver 7=ice
+//          8=maroon 9=crimson a=red b=orange c=amber d=yellow e=cream f=sky
+
+fn load_sprites() {
+    // Slot 0: Ember Pocket header flame logo (10x12)
+    sprite(r"""
+        ....c.....
+        ...cd.....
+        ...bcd....
+        ..bcedc...
+        ..bcdeca..
+        .abdeedba.
+        .abdeedba.
+        .9bcddcb9.
+        ..9bccb9..
+        ...9aa9...
+        ....88....
+        ..........
+    """, 0);
+
+    // Slot 1: Fallback 24x24 cartridge icon when a cart has no BMP icon
+    sprite(r"""
+        ..44444444444444444444..
+        .4222222222222222222224.
+        423333333333333333333324
+        423222222222222222222324
+        423211111111111111112324
+        4232111111cc111111112324
+        423211111cddc11111112324
+        42321111bcddcb1111112324
+        4232111abdeedba111112324
+        4232111abdeedba111112324
+        42321119bcddcb9111112324
+        423211119bccb91111112324
+        4232111119aa911111112324
+        423211111111111111112324
+        423222222222222222222324
+        423333333333333333333324
+        422222222222222222222224
+        422233333333333333332224
+        422232222222222222232224
+        422232555555555555232224
+        422232222222222222232224
+        422233333333333333332224
+        .4222222222222222222224.
+        ..44444444444444444444..
+    """, 1);
+
+    // Slot 2: Right-pointing selection arrow (5x7)
+    sprite(r"""
+        c....
+        cd...
+        cde..
+        cdee.
+        cde..
+        cd...
+        c....
+    """, 2);
+
+    // Slot 3: Tiny 3x3 rising spark
+    sprite(r"""
+        .d.
+        ded
+        .c.
+    """, 3);
+}

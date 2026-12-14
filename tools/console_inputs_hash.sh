@@ -41,8 +41,9 @@ list="$(mktemp)"; trap 'rm -f "$list" "$list.blobs"' EXIT
   find src extensions thirdparty/ed25519 console/core \
        \( -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.c' -o -name '*.ember' \) \
        -type f | sed 's|^\./||'
-  # the carts are the committed bundles console/carts/<id>.ember; the part files in console/carts/<id>/ are not inputs
-  find console/carts -maxdepth 1 -name '*.ember' -type f
+  # the carts are the committed bundles console/carts/<id>.ember plus optional BMP icons; part .ember files are not inputs
+  find console/carts -maxdepth 1 \( -name '*.ember' -o -name '*.bmp' \) -type f
+  find console/carts -mindepth 2 -maxdepth 2 -name 'icon.bmp' -type f
   find console/core -type f -name '*.cpp'
   echo console/embed_carts.cmake
   echo tools/console_inputs_hash.sh
