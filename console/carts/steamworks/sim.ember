@@ -1,0 +1,597 @@
+// ============================================================================
+// sim.ember - Real-time cellular automata fluid physics, tools, gates & goals
+// ============================================================================
+
+fn emit_pt(px: i64, py: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_idx;
+    g_pt_idx = (i + 1) & 15;
+    pt_x[i] = px * 16;
+    pt_y[i] = py * 16;
+    pt_vx[i] = vx;
+    pt_vy[i] = vy;
+    pt_life[i] = life;
+    pt_col[i] = col;
+}
+
+fn spawn_cell_sparks(idx: i64, col1: i64, col2: i64) {
+    let gx: i64 = idx % GW;
+    let gy: i64 = idx / GW;
+    let px: i64 = PLAY_X + gx * CS + 1;
+    let py: i64 = PLAY_Y + gy * CS + 1;
+    emit_pt(px, py, rnd(25) - 12, -10 - rnd(16), 10 + rnd(8), col1);
+    emit_pt(px, py, rnd(25) - 12, -6 - rnd(14), 8 + rnd(8), col2);
+}
+
+fn wake_liq(rl: u8[], y: i64) {
+    let y0: i64 = y > 1 ? (y - 1) : 1;
+    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
+    for (let mut r: i64 = y0; r <= y1; r += 1) { rl[r] = 1; }
+}
+
+fn wake_gas(rg: u8[], y: i64) {
+    let y0: i64 = y > 1 ? (y - 1) : 1;
+    let y1: i64 = y < GH - 2 ? (y + 1) : (GH - 2);
+    for (let mut r: i64 = y0; r <= y1; r += 1) { rg[r] = 1; }
+}
+
+fn wake_rows(rl: u8[], rg: u8[], y: i64) {
+    wake_liq(rl, y);
+    wake_gas(rg, y);
+}
+
+fn clear_wake_rows(rl: u8[], rg: u8[]) {
+    for (let mut r: i64 = 0; r < GH; r += 1) {
+        rl[r] = 0;
+        rg[r] = 0;
+    }
+}
+
+// Convert Water at w_idx + Lava at l_idx -> Obsidian at l_idx + Steam burst!
+fn react_water_lava(g: u8[], rl: u8[], rg: u8[], w_idx: i64, l_idx: i64, tag: i64) {
+    g[l_idx] = M_OBSIDIAN as u8;
+    g[w_idx] = (M_STEAM | tag) as u8;
+    let up_w: i64 = w_idx - GW;
+    if (up_w > GW && (g[up_w] as i64) == 0) {
+        g[up_w] = (M_STEAM | tag) as u8;
+    } else {
+        let up_l: i64 = l_idx - GW;
+        if (up_l > GW && (g[up_l] as i64) == 0) {
+            g[up_l] = (M_STEAM | tag) as u8;
+        }
+    }
+    wake_rows(rl, rg, w_idx / GW);
+    wake_rows(rl, rg, l_idx / GW);
+    g_reactions += 1;
+    if ((g_reactions & 3) == 1) {
+        spawn_cell_sparks(w_idx, FROST, SPARK);
+    }
+}
+
+fn ignite_oil(g: u8[], rl: u8[], rg: u8[], o_idx: i64, tag: i64) {
+    g[o_idx] = (M_FIRE | tag) as u8;
+    let up: i64 = o_idx - GW;
+    if (up > GW && (g[up] as i64) == 0) {
+        g[up] = (M_FIRE | tag) as u8;
+    }
+    wake_rows(rl, rg, o_idx / GW);
+    sfx_ignite();
+    if (rnd(3) == 0) {
+        spawn_cell_sparks(o_idx, BLAZE, GLOW);
+    }
+}
+
+// Split per-material physics into small dedicated functions so Ember's per-call
+// static body charge only charges the active material's own compact rules!
+fn do_water_react(g: u8[], rl: u8[], rg: u8[], idx: i64, b: i64, s1: i64, o1: i64, tag: i64) -> i64 {
+    if (((g[b] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, b, tag); return 1; }
+    if (((g[s1] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, s1, tag); return 1; }
+    if (((g[o1] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, o1, tag); return 1; }
+    if (((g[idx - GW] as i64) & 15) == M_LAVA) { react_water_lava(g, rl, rg, idx, idx - GW, tag); return 1; }
+    return 0;
+}
+
+fn step_water(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_WATER | tag) as u8;
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    let bm: i64 = bc & 15;
+    let s1: i64 = idx + dir;
+    let o1: i64 = idx - dir;
+    let sm1: i64 = (g[s1] as i64) & 15;
+    let sm2: i64 = (g[o1] as i64) & 15;
+    let um: i64 = (g[idx - GW] as i64) & 15;
+
+    if (g_reactions < 8 && (bm == M_LAVA || sm1 == M_LAVA || sm2 == M_LAVA || um == M_LAVA)) {
+        return do_water_react(g, rl, rg, idx, b, s1, o1, tag);
+    }
+
+    if (bc == 0) { g[b] = nv; g[idx] = 0; return 1; }
+    if (bm == M_OIL || bm == M_STEAM) { g[b] = nv; g[idx] = (bm | tag) as u8; return 1; }
+
+    let bd1: i64 = b + dir;
+    let bd1m: i64 = (g[bd1] as i64) & 15;
+    if (bd1m == 0) { g[bd1] = nv; g[idx] = 0; return 1; }
+    if (bd1m == M_OIL) { g[bd1] = nv; g[idx] = (M_OIL | tag) as u8; return 1; }
+    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
+
+    if (sm1 == 0) {
+        if ((g[s1 + dir] as i64) == 0) { g[s1 + dir] = nv; } else { g[s1] = nv; }
+        g[idx] = 0;
+        return 1;
+    }
+    if (sm2 == 0) {
+        if ((g[o1 - dir] as i64) == 0) { g[o1 - dir] = nv; } else { g[o1] = nv; }
+        g[idx] = 0;
+        return 1;
+    }
+    g[idx] = M_WATER as u8;
+    return 0;
+}
+
+fn do_lava_react(g: u8[], rl: u8[], rg: u8[], idx: i64, b: i64, s1: i64, o1: i64, tag: i64) -> i64 {
+    let bm: i64 = (g[b] as i64) & 15;
+    let sm1: i64 = (g[s1] as i64) & 15;
+    let sm2: i64 = (g[o1] as i64) & 15;
+    if (g_reactions < 8) {
+        if (bm == M_WATER) { react_water_lava(g, rl, rg, b, idx, tag); return 1; }
+        if (sm1 == M_WATER) { react_water_lava(g, rl, rg, s1, idx, tag); return 1; }
+        if (sm2 == M_WATER) { react_water_lava(g, rl, rg, o1, idx, tag); return 1; }
+        if (((g[idx - GW] as i64) & 15) == M_WATER) { react_water_lava(g, rl, rg, idx - GW, idx, tag); return 1; }
+    }
+    if (bm == M_OIL) { ignite_oil(g, rl, rg, b, tag); }
+    if (sm1 == M_OIL) { ignite_oil(g, rl, rg, s1, tag); }
+    if (sm2 == M_OIL) { ignite_oil(g, rl, rg, o1, tag); }
+    return 0;
+}
+
+fn step_lava(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_LAVA | tag) as u8;
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    let bm: i64 = bc & 15;
+    let s1: i64 = idx + dir;
+    let o1: i64 = idx - dir;
+    let sm1: i64 = (g[s1] as i64) & 15;
+    let sm2: i64 = (g[o1] as i64) & 15;
+    let um: i64 = (g[idx - GW] as i64) & 15;
+
+    if (bm == M_WATER || sm1 == M_WATER || sm2 == M_WATER || um == M_WATER ||
+        bm == M_OIL || sm1 == M_OIL || sm2 == M_OIL) {
+        if (do_lava_react(g, rl, rg, idx, b, s1, o1, tag) != 0) { return 1; }
+    }
+
+    if (bc == 0) { g[b] = nv; g[idx] = 0; return 1; }
+    if (bm == M_STEAM) { g[b] = nv; g[idx] = (M_STEAM | tag) as u8; return 1; }
+    if ((g[b + dir] as i64) == 0) { g[b + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
+
+    if ((g_tick & 1) == 0) {
+        if (sm1 == 0) { g[s1] = nv; g[idx] = 0; return 1; }
+        if (sm2 == 0) { g[o1] = nv; g[idx] = 0; return 1; }
+    } else if (sm1 == 0 || sm2 == 0) {
+        g[idx] = M_LAVA as u8;
+        return 1;
+    }
+    g[idx] = M_LAVA as u8;
+    return 0;
+}
+
+fn step_oil(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_OIL | tag) as u8;
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    let bm: i64 = bc & 15;
+    let s1: i64 = idx + dir;
+    let o1: i64 = idx - dir;
+    let sm1: i64 = (g[idx + dir] as i64) & 15;
+    let sm2: i64 = (g[idx - dir] as i64) & 15;
+
+    if (bm == M_LAVA || bm == M_FIRE || sm1 == M_LAVA || sm1 == M_FIRE || sm2 == M_LAVA || sm2 == M_FIRE) {
+        ignite_oil(g, rl, rg, idx, tag);
+        return 1;
+    }
+    if (bc == 0) { g[b] = nv; g[idx] = 0; return 1; }
+    if ((g[b + dir] as i64) == 0) { g[b + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[b - dir] as i64) == 0) { g[b - dir] = nv; g[idx] = 0; return 1; }
+    if ((g[idx + dir] as i64) == 0) { g[idx + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[idx - dir] as i64) == 0) { g[idx - dir] = nv; g[idx] = 0; return 1; }
+    g[idx] = M_OIL as u8;
+    return 0;
+}
+
+fn step_steam(g: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_STEAM | tag) as u8;
+    let a: i64 = idx - GW;
+    if ((g[a] as i64) == 0) { g[a] = nv; g[idx] = 0; return 1; }
+    if ((g[a + dir] as i64) == 0) { g[a + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[a - dir] as i64) == 0) { g[a - dir] = nv; g[idx] = 0; return 1; }
+    let s1: i64 = idx + dir;
+    if ((g[s1] as i64) == 0) {
+        if ((g[s1 + dir] as i64) == 0) { g[s1 + dir] = nv; } else { g[s1] = nv; }
+        g[idx] = 0;
+        return 1;
+    }
+    if ((g[idx - dir] as i64) == 0) { g[idx - dir] = nv; g[idx] = 0; return 1; }
+    if (idx < GW * 3 && rnd(180) == 0) { g[idx] = 0; return 1; }
+    g[idx] = M_STEAM as u8;
+    return 0;
+}
+
+fn step_fire(g: u8[], rl: u8[], rg: u8[], idx: i64, dir: i64, tag: i64) -> i64 {
+    let nv: u8 = (M_FIRE | tag) as u8;
+    let a: i64 = idx - GW;
+    let n0: i64 = idx + GW;
+    if (((g[n0] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, n0, tag); }
+    if (((g[idx + dir] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, idx + dir, tag); }
+    if (((g[idx - dir] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, idx - dir, tag); }
+    if (((g[a] as i64) & 15) == M_OIL) { ignite_oil(g, rl, rg, a, tag); }
+
+    if (((g[n0] as i64) & 15) == M_WATER) {
+        g[n0] = (M_STEAM | tag) as u8;
+        g[idx] = (M_STEAM | tag) as u8;
+        wake_rows(rl, rg, n0 / GW);
+        g_reactions += 1;
+        return 1;
+    }
+    if (((g[a] as i64) & 15) == M_WATER) {
+        g[a] = (M_STEAM | tag) as u8;
+        g[idx] = (M_STEAM | tag) as u8;
+        wake_rows(rl, rg, a / GW);
+        g_reactions += 1;
+        return 1;
+    }
+    if (rnd(16) == 0) { g[idx] = 0; return 1; }
+    if ((g[a] as i64) == 0) { g[a] = nv; g[idx] = 0; return 1; }
+    if ((g[a + dir] as i64) == 0) { g[a + dir] = nv; g[idx] = 0; return 1; }
+    if ((g[a - dir] as i64) == 0) { g[a - dir] = nv; g[idx] = 0; return 1; }
+    g[idx] = M_FIRE as u8;
+    return 1;
+}
+
+fn check_interior(g: u8[], idx: i64, m: i64) -> bool {
+    if (((g[idx + 1] as i64) & 15) != m) { return false; }
+    if (((g[idx - 1] as i64) & 15) != m) { return false; }
+    if (((g[idx - GW] as i64) & 15) != m) { return false; }
+    return true;
+}
+
+fn dispatch_liq(g: u8[], rl: u8[], rg: u8[], idx: i64, c: i64, dir: i64, tag: i64) -> i64 {
+    let m: i64 = c & 15;
+    if (m > M_OIL) { return 0; }
+    let b: i64 = idx + GW;
+    let bc: i64 = g[b] as i64;
+    // Ultra-fast free-fall path for waterfalls & pouring spouts
+    if (bc == 0) {
+        g[b] = (m | tag) as u8;
+        g[idx] = 0;
+        return 1;
+    }
+    if ((bc & 15) == m) {
+        if (check_interior(g, idx, m)) {
+            g[idx] = m as u8;
+            return 0;
+        }
+    }
+    g_sim_steps += 1;
+    if (m == M_WATER) { return step_water(g, rl, rg, idx, dir, tag); }
+    if (m == M_LAVA) { return step_lava(g, rl, rg, idx, dir, tag); }
+    return step_oil(g, rl, rg, idx, dir, tag);
+}
+
+fn dispatch_gas(g: u8[], rl: u8[], rg: u8[], idx: i64, c: i64, dir: i64, tag: i64) -> i64 {
+    let m: i64 = c & 15;
+    if (m == M_STEAM) {
+        let a: i64 = idx - GW;
+        if ((g[a] as i64) == 0) {
+            g[a] = (M_STEAM | tag) as u8;
+            g[idx] = 0;
+            return 1;
+        }
+        return step_steam(g, idx, dir, tag);
+    }
+    if (m == M_FIRE) { return step_fire(g, rl, rg, idx, dir, tag); }
+    return 0;
+}
+
+fn sim_row_liq(g: u8[], rl: u8[], rg: u8[], y: i64, dir: i64, tag: i64) -> i64 {
+    if (g_sim_steps >= 75) {
+        let x0: i64 = 1 + (g_tick & 1);
+        let mut idx: i64 = y * GW + x0;
+        for (let mut x: i64 = x0; x < GW - 1; x += 2) {
+            let c: i64 = g[idx] as i64;
+            if (c >= 10 && (c & 48) != tag) { dispatch_liq(g, rl, rg, idx, c, dir, tag); }
+            idx += 2;
+        }
+        return 1;
+    }
+    let mut idx: i64 = y * GW + (dir == 1 ? 1 : GW - 2);
+    let mut moved: i64 = 0;
+    for (let mut k: i64 = 1; k < GW - 1; k += 1) {
+        let c: i64 = g[idx] as i64;
+        if (c >= 10 && (c & 48) != tag) { moved |= dispatch_liq(g, rl, rg, idx, c, dir, tag); }
+        idx += dir;
+    }
+    return moved;
+}
+
+fn sim_row_gas(g: u8[], rl: u8[], rg: u8[], y: i64, dir: i64, tag: i64) -> i64 {
+    let mut idx: i64 = y * GW + (dir == 1 ? 1 : GW - 2);
+    let mut moved: i64 = 0;
+    for (let mut k: i64 = 1; k < GW - 1; k += 1) {
+        let c: i64 = g[idx] as i64;
+        if (c >= 13 && (c & 48) != tag) { moved |= dispatch_gas(g, rl, rg, idx, c, dir, tag); }
+        idx += dir;
+    }
+    return moved;
+}
+
+fn spouts_update(g: u8[], rl: u8[], rg: u8[]) {
+    for (let mut i: i64 = 0; i < g_spout_n; i += 1) {
+        let rem: i64 = sp_rem[i];
+        if (rem < 0) { continue; }
+        let rate: i64 = sp_rate[i];
+        if ((g_tick + i * 3) % rate != 0) { continue; }
+        let sx: i64 = sp_x[i];
+        let sy: i64 = sp_y[i];
+        let idx: i64 = sy * GW + sx;
+        if ((g[idx] as i64) == 0) {
+            g[idx] = sp_mat[i] as u8;
+            wake_rows(rl, rg, sy);
+            if (rem > 0) {
+                sp_rem[i] = rem - 1 == 0 ? -1 : (rem - 1);
+            }
+        }
+    }
+}
+
+fn goals_update(g: u8[], rl: u8[], rg: u8[]) -> bool {
+    if (g_goal_n <= 0) { return false; }
+    let mut all_ok: bool = true;
+    for (let mut i: i64 = 0; i < g_goal_n; i += 1) {
+        let kind: i64 = gl_kind[i];
+        let x0: i64 = gl_x[i];
+        let y0: i64 = gl_y[i];
+        let w: i64 = gl_w[i];
+        let h: i64 = gl_h[i];
+        let tgt: i64 = gl_tgt[i];
+
+        if (kind == GOAL_STEAM) {
+            let mut absorbed: i64 = 0;
+            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+                let row: i64 = y * GW;
+                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+                    if (((g[row + x] as i64) & 15) == M_STEAM) {
+                        g[row + x] = 0;
+                        absorbed += 1;
+                    }
+                }
+            }
+            if (absorbed > 0) {
+                wake_rows(rl, rg, y0 + h);
+                gl_cur[i] = iclamp(gl_cur[i] + absorbed, 0, tgt + 12);
+                gl_vel[i] = iclamp(gl_vel[i] + absorbed * 3, 4, 24);
+                sfx_turbine(gl_vel[i]);
+            } else if (gl_vel[i] > 0 && (g_tick & 3) == 0) {
+                gl_vel[i] -= 1;
+            }
+            gl_spin[i] = (gl_spin[i] + gl_vel[i]) % 360;
+        } else if ((g_tick & 3) == (i & 3)) {
+            let want: i64 = kind == GOAL_WATER ? M_WATER : M_LAVA;
+            let mut cnt: i64 = 0;
+            for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+                let row: i64 = y * GW;
+                for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+                    if (((g[row + x] as i64) & 15) == want) { cnt += 1; }
+                }
+            }
+            gl_cur[i] = cnt;
+        }
+
+        let pct: i64 = iclamp((gl_cur[i] * 100) / tgt, 0, 100);
+        gl_pct[i] = pct;
+        let mile: i64 = pct / 25;
+        if (mile > gl_mile[i]) {
+            gl_mile[i] = mile;
+            if (g_mode == MODE_PLAY) { sfx_meter(mile); }
+        }
+        if (pct < 100) { all_ok = false; }
+    }
+    return all_ok;
+}
+
+fn particles_update() {
+    let pl: i64[] = pt_life[..];
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        let lf: i64 = pl[i];
+        if (lf > 0) {
+            pt_x[i] += pt_vx[i];
+            pt_y[i] += pt_vy[i];
+            pt_vy[i] += 2;
+            pl[i] = lf - 1;
+        }
+    }
+}
+
+fn sim_step() {
+    g_reactions = 0;
+    g_sim_steps = 0;
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+
+    spouts_update(g, rl, rg);
+
+    let tag: i64 = ((g_tick & 1) == 0) ? 16 : 32;
+    for (let mut y: i64 = GH - 2; y >= 1; y -= 1) {
+        if ((rl[y] as i64) != 0) {
+            let dir: i64 = ((y + g_tick) & 1) == 0 ? 1 : -1;
+            let moved: i64 = sim_row_liq(g, rl, rg, y, dir, tag);
+            if (moved == 0) { rl[y] = 0; } else { wake_liq(rl, y); }
+        }
+    }
+
+    for (let mut y: i64 = 1; y < GH - 1; y += 1) {
+        if ((rg[y] as i64) != 0) {
+            let dir: i64 = ((y + g_tick) & 1) == 0 ? 1 : -1;
+            let moved: i64 = sim_row_gas(g, rl, rg, y, dir, tag);
+            if (moved == 0) { rg[y] = 0; } else { wake_gas(rg, y); }
+        }
+    }
+
+    if (g_reactions > 0) { sfx_sizzle(); }
+    particles_update();
+}
+
+// ---- interactive player tools: Gates, Digging, Clay Plugs, Sandbox Brush ----
+fn gate_at(gx: i64, gy: i64) -> i64 {
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gx >= gt_x[i] - 1 && gx <= gt_x[i] + gt_w[i] &&
+            gy >= gt_y[i] - 1 && gy <= gt_y[i] + gt_h[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn apply_gate_cells(g: u8[], rl: u8[], rg: u8[], i: i64) {
+    let x0: i64 = gt_x[i];
+    let y0: i64 = gt_y[i];
+    let w: i64 = gt_w[i];
+    let h: i64 = gt_h[i];
+    let open: bool = gt_open[i] != 0;
+    let fill: u8 = (open ? 0 : gt_mat[i]) as u8;
+    for (let mut y: i64 = y0; y < y0 + h; y += 1) {
+        let row: i64 = y * GW;
+        for (let mut x: i64 = x0; x < x0 + w; x += 1) {
+            let cur: i64 = (g[row + x] as i64) & 15;
+            if (open) {
+                if (cur == M_GATE_A || cur == M_GATE_B) { g[row + x] = 0; }
+            } else {
+                if (cur >= 10 && y + 1 < GH - 1 && (g[(y + 1) * GW + x] as i64) == 0) {
+                    g[(y + 1) * GW + x] = g[row + x];
+                }
+                g[row + x] = fill;
+            }
+        }
+        wake_rows(rl, rg, y);
+    }
+}
+
+fn toggle_gate_group(mat: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut new_open: i64 = 1;
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gt_mat[i] == mat) {
+            new_open = gt_open[i] == 0 ? 1 : 0;
+            break;
+        }
+    }
+    for (let mut i: i64 = 0; i < g_gate_n; i += 1) {
+        if (gt_mat[i] == mat) {
+            gt_open[i] = new_open;
+            apply_gate_cells(g, rl, rg, i);
+        }
+    }
+    sfx_valve(new_open != 0);
+    g_toast_kind = 1;
+    g_toast_t = 50;
+}
+
+fn tool_dig(cx: i64, cy: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut dug: i64 = 0;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1) { continue; }
+            let idx: i64 = y * GW + x;
+            let m: i64 = (g[idx] as i64) & 15;
+            if (m == M_DIRT) {
+                g[idx] = 0;
+                dug += 1;
+            } else if (m == M_CLAY) {
+                g[idx] = 0;
+                g_clay = iclamp(g_clay + 1, 0, g_clay_max);
+                dug += 1;
+            }
+        }
+        if (dug > 0) { wake_rows(rl, rg, y); }
+    }
+    if (dug > 0) {
+        sfx_dig();
+        spawn_cell_sparks(cy * GW + cx, AMBER, CINDER);
+    }
+}
+
+fn tool_clay(cx: i64, cy: i64) {
+    if (g_clay <= 0) { sfx_no_clay(); g_toast_kind = 3; g_toast_t = 45; return; }
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut placed: i64 = 0;
+    for (let mut dy: i64 = 0; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        for (let mut dx: i64 = 0; dx <= 1; dx += 1) {
+            if (g_clay <= 0) { break; }
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1 || gate_at(x, y) >= 0) { continue; }
+            let idx: i64 = y * GW + x;
+            let m: i64 = (g[idx] as i64) & 15;
+            if (m == M_EMPTY || m >= M_WATER) {
+                g[idx] = M_CLAY as u8;
+                g_clay -= 1;
+                g_clay_used += 1;
+                placed += 1;
+            }
+        }
+        if (placed > 0) { wake_rows(rl, rg, y); }
+    }
+    if (placed > 0) { sfx_clay(); spawn_cell_sparks(cy * GW + cx, GLOW, AMBER); }
+}
+
+fn tool_sandbox_paint(cx: i64, cy: i64) {
+    let g: u8[] = g_grid[..];
+    let rl: u8[] = g_row_l[..];
+    let rg: u8[] = g_row_g[..];
+    let mut mat: i64 = M_WATER;
+    if (g_sb_brush == 1) { mat = M_LAVA; }
+    else if (g_sb_brush == 2) { mat = M_OIL; }
+    else if (g_sb_brush == 3) { mat = M_STEAM; }
+    else if (g_sb_brush == 4) { mat = M_DIRT; }
+    else if (g_sb_brush == 5) { mat = M_STONE; }
+    else if (g_sb_brush == 6) { mat = M_EMPTY; }
+
+    let mut changed: i64 = 0;
+    for (let mut dy: i64 = -1; dy <= 1; dy += 1) {
+        let y: i64 = cy + dy;
+        if (y <= 0 || y >= GH - 1) { continue; }
+        for (let mut dx: i64 = -1; dx <= 1; dx += 1) {
+            let x: i64 = cx + dx;
+            if (x <= 0 || x >= GW - 1) { continue; }
+            let idx: i64 = y * GW + x;
+            let cur: i64 = (g[idx] as i64) & 15;
+            if (mat == M_EMPTY) {
+                if (cur != M_EMPTY) { g[idx] = 0; changed += 1; }
+            } else if (mat < M_WATER) {
+                if (cur != mat) { g[idx] = mat as u8; changed += 1; }
+            } else {
+                if (cur == M_EMPTY && ((dx == 0 && dy == 0) || rnd(2) == 0)) {
+                    g[idx] = mat as u8;
+                    changed += 1;
+                }
+            }
+        }
+        if (changed > 0) { wake_rows(rl, rg, y); }
+    }
+    if (changed > 0) {
+        if (mat == M_EMPTY || mat == M_DIRT) { sfx_dig(); }
+        else if (mat == M_STONE) { sfx_clay(); }
+    }
+}

@@ -1,0 +1,237 @@
+// ============================================================================
+// levels_b.ember - Puzzles 6-10, level dispatcher, and banner labels
+// ============================================================================
+
+// ---- Level 6: ALCHEMIST'S FLUE (Seal side chimney leak with Clay & carve Dirt cap!) ----
+fn build_lv6() {
+    lv_reset_base(16);
+    // Overhead Steam Turbine directly atop central vertical chimney (x=22..33)
+    lv_turbine(23, 2, 10, 4, 22);
+
+    // Chimney walls: right wall solid, left wall has a 4-row leak (y=11..14) into left attic!
+    lv_fill(20, 5, 2, 6, M_STONE);
+    // Side leak at x=20..21, y=11..14 vents Steam out into left chamber unless sealed with Clay!
+    lv_fill(20, 15, 2, 6, M_STONE);
+    lv_fill(34, 5, 2, 20, M_STONE);
+
+    // Thick Sandstone Dirt blockage inside chimney (x=22..33, y=7..10) that player must carve!
+    lv_fill(22, 7, 12, 4, M_DIRT);
+
+    // Elevated left Water Reservoir (y=9..18) pouring cleanly down into chimney!
+    lv_fill(1, 7, 17, 2, M_STONE);
+    lv_fill(17, 7, 2, 8, M_STONE);
+    lv_fill(1, 19, 19, 22, M_STONE);
+    lv_fill(17, 15, 5, 4, M_DIRT);
+    lv_fill(2, 9, 15, 10, M_WATER);
+    lv_spout(5, 9, M_WATER, 3, 90);
+
+    // Bottom Lava Furnace directly beneath chimney + continuous Lava drip spout
+    lv_fill(34, 25, 17, 16, M_STONE);
+    lv_fill(20, 39, 14, 2, M_STONE);
+    lv_fill(20, 32, 14, 7, M_LAVA);
+    lv_spout(32, 13, 11, 3, 0);
+
+    g_cx = 20;
+    g_cy = 12;
+}
+
+// ---- Level 7: OBSIDIAN DAM (Weld a narrow drain shut with Water+Lava!) ----
+fn build_lv7() {
+    lv_reset_base(0);
+    // Top-center Lava Reservoir behind Gate B (Amber)
+    lv_fill(18, 1, 2, 14, M_STONE);
+    lv_fill(30, 1, 2, 14, M_STONE);
+    lv_fill(20, 3, 10, 10, M_LAVA);
+    lv_spout(25, 2, M_LAVA, 3, 115);
+    lv_gate(22, 13, 6, 2, M_GATE_B, 0);
+
+    // Central junction chamber leading either down a 3-cell Waste Throat or over a Weir!
+    lv_fill(18, 15, 3, 9, M_STONE);
+    lv_fill(21, 27, 3, 5, M_EMPTY);
+    // Waste Throat at x=21..23, y=25..29 drops into deep waste cavern below!
+    lv_fill(1, 26, 20, 3, M_STONE);
+    lv_fill(24, 23, 4, 7, M_STONE);
+    // Deep empty waste sump x=2..31, y=30..39 swallows Lava unless throat is plugged!
+    lv_fill(32, 25, 3, 16, M_STONE);
+
+    // Small pressurized Water Pocket on left behind Gate A (Cyan) aimed at throat!
+    lv_fill(6, 15, 2, 11, M_STONE);
+    lv_fill(6, 15, 12, 2, M_STONE);
+    lv_fill(8, 17, 10, 8, M_WATER);
+    lv_gate(18, 22, 3, 4, M_GATE_A, 0);
+
+    // Right overflow chute over y=22 weir into Lava Crucible
+    lv_slope(27, 23, 35, 29, 3, M_STONE);
+    lv_basin(GOAL_LAVA, 37, 31, 11, 7, 45);
+
+    g_cx = 19;
+    g_cy = 23;
+}
+
+// ---- Level 8: OIL & FIRE (Float Oil on Water, ignite to boil Steam, then drain!) ----
+fn build_lv8() {
+    lv_reset_base(0);
+    // Overhead Steam Turbine & stone boiler hood
+    lv_turbine(19, 2, 10, 4, 22);
+    lv_slope(13, 11, 17, 5, 2, M_STONE);
+    lv_slope(31, 5, 36, 12, 2, M_STONE);
+
+    // Central Water Boiler Tank (pre-filled with Water, right Dirt drain plug)
+    lv_fill(13, 19, 2, 12, M_STONE);
+    lv_fill(13, 29, 22, 12, M_STONE);
+    lv_fill(33, 19, 3, 5, M_STONE);
+    lv_fill(33, 24, 3, 5, M_DIRT);
+    lv_fill(15, 21, 18, 8, M_WATER);
+
+    // Upper-left Oil Tank behind Gate A (pours floating Oil across Water surface!)
+    lv_fill(1, 15, 12, 3, M_STONE);
+    lv_fill(11, 6, 2, 6, M_STONE);
+    lv_fill(2, 8, 9, 7, M_OIL);
+    lv_spout(5, 7, M_OIL, 4, 25);
+    lv_gate(11, 12, 2, 3, M_GATE_A, 0);
+
+    // Lower-left Lava Spark Chamber behind Gate B (ignites floating Oil slick!)
+    lv_fill(1, 25, 12, 16, M_STONE);
+    lv_fill(2, 19, 8, 6, M_LAVA);
+    lv_gate(10, 18, 3, 3, M_GATE_B, 0);
+
+    // Lower-right Water Basin receiving clean remaining Water once Dirt plug is dug
+    lv_slope(34, 29, 37, 31, 2, M_STONE);
+    lv_basin(GOAL_WATER, 38, 31, 10, 7, 48);
+
+    g_cx = 11;
+    g_cy = 13;
+}
+
+// ---- Level 9: TRIPLE FORGE (Water Basin + Steam Turbine + Lava Crucible!) ----
+fn build_lv9() {
+    lv_reset_base(16);
+    // Center Crown Steam Turbine + Chimney (with a 3-cell leak on left chimney wall y=7..9!)
+    lv_turbine(21, 2, 10, 4, 22);
+    lv_fill(17, 5, 3, 2, M_STONE);
+    // Leak at x=17..19, y=7..9 lets Steam escape unless plugged with Clay!
+    lv_fill(17, 10, 3, 2, M_STONE);
+    lv_fill(17, 15, 3, 14, M_STONE);
+    lv_fill(32, 5, 3, 7, M_STONE);
+    lv_fill(32, 15, 3, 14, M_STONE);
+
+    // Upper-left Water Wing: Dirt floor to Basin + Gate A into Central Reactor
+    lv_fill(15, 1, 2, 11, M_STONE);
+    lv_fill(1, 15, 4, 2, M_STONE);
+    lv_fill(5, 15, 5, 2, M_DIRT);
+    lv_fill(10, 15, 7, 2, M_STONE);
+    lv_fill(2, 4, 13, 11, M_WATER);
+    lv_spout(5, 2, M_WATER, 3, 0);
+    lv_gate(15, 12, 5, 3, M_GATE_A, 0);
+
+    // Upper-right Lava Wing: Dirt floor to Crucible + Gate B into Central Reactor
+    lv_fill(35, 1, 2, 11, M_STONE);
+    lv_fill(35, 15, 7, 2, M_STONE);
+    lv_fill(42, 15, 5, 2, M_DIRT);
+    lv_fill(47, 15, 4, 2, M_STONE);
+    lv_fill(37, 4, 13, 11, M_LAVA);
+    lv_spout(46, 2, M_LAVA, 3, 0);
+    lv_gate(32, 12, 5, 3, M_GATE_B, 0);
+
+    // Lower-left Water Basin, Central Reactor Cauldron, Lower-right Lava Crucible
+    lv_basin(GOAL_WATER, 3, 31, 11, 7, 48);
+    lv_fill(16, 28, 3, 13, M_STONE);
+    lv_fill(33, 28, 3, 13, M_STONE);
+    lv_fill(19, 35, 14, 4, M_LAVA);
+    lv_fill(19, 39, 14, 2, M_STONE);
+    lv_basin(GOAL_LAVA, 38, 31, 11, 7, 48);
+
+    g_cx = 18;
+    g_cy = 8;
+}
+
+// ---- Level 10: GRAND ALCHEMY (Masterpiece Finale combining all mechanics!) ----
+fn build_lv10() {
+    lv_reset_base(18);
+    // 1) Top-Center Oil-over-Water Steam Boiler + Turbine + Gate B Lava Igniter
+    lv_turbine(21, 2, 10, 4, 18);
+    lv_fill(17, 5, 2, 12, M_STONE);
+    lv_fill(33, 5, 2, 4, M_STONE);
+    lv_fill(33, 12, 2, 5, M_STONE);
+    lv_fill(17, 16, 18, 2, M_STONE);
+    lv_fill(19, 12, 14, 4, M_WATER);
+    lv_fill(19, 10, 14, 2, M_OIL);
+    lv_spout(21, 8, M_OIL, 4, 20);
+    lv_fill(35, 12, 9, 2, M_STONE);
+    lv_fill(42, 4, 2, 10, M_STONE);
+    lv_fill(35, 6, 7, 6, M_LAVA);
+    lv_gate(33, 9, 2, 3, M_GATE_B, 0);
+
+    // 2) Left Wing: Lava Reservoir -> Dirt plug (x=11..13) -> broken ramp (plug x=8..10!) -> Crucible
+    lv_fill(14, 1, 2, 21, M_STONE);
+    lv_fill(1, 13, 10, 2, M_STONE);
+    lv_fill(11, 13, 3, 2, M_DIRT);
+    lv_fill(2, 4, 12, 9, M_LAVA);
+    lv_spout(5, 2, M_LAVA, 2, 75);
+    lv_fill(11, 19, 4, 2, M_STONE);
+    // Gap at x=8..10, y=19..20 drops into waste sump unless bridged with Clay!
+    lv_slope(7, 20, 4, 25, 2, M_STONE);
+    lv_basin(GOAL_LAVA, 3, 31, 10, 7, 42);
+
+    // 3) Mid-Center Elevated Water Tank (floor y=25) -> Gate A -> Molten Pit Bridge -> Water Basin!
+    lv_fill(16, 18, 2, 23, M_STONE);
+    lv_fill(18, 25, 10, 16, M_STONE);
+    lv_fill(26, 18, 2, 3, M_STONE);
+    lv_fill(18, 19, 8, 6, M_WATER);
+    lv_spout(21, 18, M_WATER, 2, 120);
+    lv_gate(26, 21, 2, 4, M_GATE_A, 0);
+
+    // Molten Lava Pit x=28..35, y=27..35 right before Water Basin!
+    lv_fill(28, 36, 8, 5, M_STONE);
+    lv_fill(36, 27, 2, 14, M_STONE);
+    lv_fill(28, 27, 8, 9, M_LAVA);
+
+    // Lower-right Water Basin
+    lv_basin(GOAL_WATER, 39, 31, 10, 7, 42);
+    lv_slope(36, 27, 39, 30, 2, M_STONE);
+
+    g_cx = 9;
+    g_cy = 19;
+}
+
+fn level_load(idx: i64) {
+    g_lv = iclamp(idx, 0, NUM_LEVELS - 1);
+    if (g_lv == 0) { build_lv1(); }
+    else if (g_lv == 1) { build_lv2(); }
+    else if (g_lv == 2) { build_lv3(); }
+    else if (g_lv == 3) { build_lv4(); }
+    else if (g_lv == 4) { build_lv5(); }
+    else if (g_lv == 5) { build_lv6(); }
+    else if (g_lv == 6) { build_lv7(); }
+    else if (g_lv == 7) { build_lv8(); }
+    else if (g_lv == 8) { build_lv9(); }
+    else { build_lv10(); }
+    g_toast_kind = 0;
+    g_toast_t = 150;
+}
+
+fn draw_level_title(lv: i64) {
+    if (lv == 0) { text("1: FIRST FLOW"); }
+    else if (lv == 1) { text("2: PRESSURE RISING"); }
+    else if (lv == 2) { text("3: OBSIDIAN BRIDGE"); }
+    else if (lv == 3) { text("4: TWIN VALVES"); }
+    else if (lv == 4) { text("5: LAVA SIPHON"); }
+    else if (lv == 5) { text("6: ALCHEMIST FLUE"); }
+    else if (lv == 6) { text("7: OBSIDIAN DAM"); }
+    else if (lv == 7) { text("8: OIL AND FIRE"); }
+    else if (lv == 8) { text("9: TRIPLE FORGE"); }
+    else { text("10: GRAND ALCHEMY"); }
+}
+
+fn draw_level_hint(lv: i64) {
+    if (lv == 0) { text("HOLD A TO DIG DIRT TO BASIN"); }
+    else if (lv == 1) { text("DRIP WATER ON LAVA FOR STEAM"); }
+    else if (lv == 2) { text("DROP LAVA FIRST THEN WATER"); }
+    else if (lv == 3) { text("TAP A ON GATES TO SPLIT FLOW"); }
+    else if (lv == 4) { text("HOLD B FOR CLAY BRIDGE"); }
+    else if (lv == 5) { text("PLUG LEAK WITH B & DIG FLUE"); }
+    else if (lv == 6) { text("FREEZE LAVA THROAT WITH H2O"); }
+    else if (lv == 7) { text("FLOAT OIL ON H2O & IGNITE"); }
+    else if (lv == 8) { text("SEAL CHIMNEY & FEED 3 GOALS"); }
+    else { text("BOIL OIL, PLUG RAMP, BRIDGE"); }
+}
