@@ -1,0 +1,359 @@
+// CINDER RUN - 60fps pseudo-3D perspective corridor engine: backdrop, molten lava
+// chasm, perspective scanline stone causeway, flanking temple pillars & turn walls.
+
+// ---- perspective projection helpers ----
+fn proj_bend(wz: i64) -> i64 {
+    if (wz <= 0) { return 0; }
+    let zc: i64 = (wz > Z_FAR) ? Z_FAR : wz;
+    return (g_bend * zc * zc) / 65536;
+}
+
+fn proj_x(wx_fp: i64, wz: i64) -> i64 {
+    let mut dz: i64 = wz + Z_CAM;
+    if (dz < 14) { dz = 14; }
+    let cam_x_fp: i64 = (g_px * 7) / 10;
+    return g_vp_x + (((wx_fp - cam_x_fp) * FOCAL) / (dz * FP)) + proj_bend(wz);
+}
+
+fn proj_y(wy_fp: i64, wz: i64) -> i64 {
+    let mut dz: i64 = wz + Z_CAM;
+    if (dz < 14) { dz = 14; }
+    return g_vp_y + (((g_cam_y * FP - wy_fp) * FOCAL) / (dz * FP));
+}
+
+// ---- zone-aware sky / cavern ceiling and glowing lava chasm backdrop ----
+fn draw_backdrop() {
+    let vp_y: i64 = g_vp_y;
+    let vp_x: i64 = g_vp_x;
+
+    // 1. Upper cavern ceiling / volcanic sky by Zone.
+    if (g_zone == Z_RUINS) {
+        cls(NIGHT);
+        color(VOID);   rect(0, 0, 160, 18);
+        color(DUSK);   rect(0, vp_y - 16, 160, 16);
+        color(CINDER); rect(0, vp_y - 5, 160, 10);
+        // Silhouetted volcanic peaks & temple spires on the horizon.
+        for (let mut x: i64 = 0; x < 160; x += 16) {
+            let h: i64 = 7 + abs_i64(sin32((x + vp_x) / 6)) / 9;
+            color(VOID); rect(x, vp_y - h, 16, h + 4);
+        }
+        // Distant glowing caldera glow behind vanishing point.
+        color(EMBER); circ(vp_x, vp_y - 4, 15);
+        color(FLAME); circ(vp_x, vp_y - 2, 10);
+        color(BLAZE); circ(vp_x, vp_y, 6);
+    } else if (g_zone == Z_CRYPT) {
+        cls(VOID);
+        color(CINDER); rect(0, vp_y - 26, 160, 32);
+        color(NIGHT);  rect(0, 0, 160, vp_y - 22);
+        color(EMBER);  rect(0, vp_y - 4, 160, 10);
+        // Receding ceiling vault ribs converging to vanishing point.
+        color(DUSK);
+        line(0, 0, vp_x - 8, vp_y - 6);
+        line(159, 0, vp_x + 8, vp_y - 6);
+        line(38, 0, vp_x - 4, vp_y - 8);
+        line(122, 0, vp_x + 4, vp_y - 8);
+    } else if (g_zone == Z_MAGMA) {
+        cls(CINDER);
+        color(VOID);   rect(0, 0, 160, 14);
+        color(EMBER);  rect(0, vp_y - 22, 160, 26);
+        color(FLAME);  rect(0, vp_y - 8, 160, 14);
+        // Distant magma waterfalls flanking the horizon!
+        let wf_off: i64 = (g_t * 2) % 8;
+        color(BLAZE);
+        rect(16, vp_y - 24, 5, 30);
+        rect(138, vp_y - 28, 6, 34);
+        color(AMBER);
+        rect(18, vp_y - 24 + wf_off, 2, 10);
+        rect(140, vp_y - 22 + wf_off, 2, 12);
+    } else {
+        // Z_VAULT: Obsidian Vault - dark ink sanctum with cyan/gold runes.
+        cls(VOID);
+        color(NIGHT);  rect(0, vp_y - 24, 160, 28);
+        color(CINDER); rect(0, vp_y - 6, 160, 12);
+        color(TIDE);
+        line(0, 4, vp_x - 6, vp_y - 5);
+        line(159, 4, vp_x + 6, vp_y - 5);
+        color(EMBER); circ(vp_x, vp_y, 11);
+        color(AMBER); circ(vp_x, vp_y, 5);
+    }
+
+    // 2. Molten lava chasm below horizon (animated perspective lava bands).
+    let lav_top: i64 = vp_y + 4;
+    let band_h: i64 = 6;
+    let mut y: i64 = lav_top;
+    let mut k: i64 = 0;
+    while (y < 144) {
+        let near: bool = y > 104;
+        let mid: bool = y > 78;
+        let mut lc: i64 = CINDER;
+        if (g_zone == Z_MAGMA) {
+            lc = near ? BLAZE : (mid ? FLAME : EMBER);
+        } else if (g_zone == Z_VAULT) {
+            lc = near ? EMBER : (mid ? CINDER : VOID);
+        } else {
+            lc = near ? FLAME : (mid ? EMBER : CINDER);
+        }
+        color(lc);
+        rect(0, y, 160, band_h);
+
+        // Animated glowing magma river streaks along left & right chasms.
+        let wave: i64 = ((g_t + k * 7) % 24);
+        if (wave < 10 && y > vp_y + 12) {
+            let hc: i64 = (g_zone == Z_VAULT) ? FLAME : (near ? AMBER : BLAZE);
+            color(hc);
+            let off: i64 = (k * 13 + g_t) % 26;
+            rect(off, y + 1, 14, 1);
+            rect(144 - off, y + 2, 14, 1);
+        }
+        y += band_h;
+        k += 1;
+    }
+
+    // Dark tunnel vanishing portal focal glow.
+    color(VOID);
+    rect(vp_x - 9 + proj_bend(Z_FAR), vp_y - 7, 18, 16);
+}
+
+// ---- perspective scanline stone causeway with live lava gaps & turn wings ----
+fn draw_floor() {
+    let vp_y: i64 = g_vp_y;
+    let vp_x: i64 = g_vp_x;
+    let cam_y: i64 = g_cam_y;
+    let cam_x_fp: i64 = (g_px * 7) / 10;
+
+    // Pre-cache up to 2 active lava gaps so the scanline loop has zero inner loops!
+    let mut g0_lo: i64 = -999;
+    let mut g0_hi: i64 = -999;
+    let mut g1_lo: i64 = -999;
+    let mut g1_hi: i64 = -999;
+    for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
+        if (obs[i].kind == OBS_GAP) {
+            let a: i64 = obs[i].z / FP;
+            let b: i64 = a + obs[i].len;
+            if (g0_lo == -999) { g0_lo = a; g0_hi = b; }
+            else if (g1_lo == -999) { g1_lo = a; g1_hi = b; }
+        }
+    }
+
+    let has_turn: bool = (g_turn_kind != TURN_NONE);
+    let turn_z: i64 = g_turn_z / FP;
+    let turn_left: bool = (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH);
+    let turn_right: bool = (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH);
+
+    let y_start: i64 = clamp_i64(vp_y + 8, 14, 140);
+    let mut y: i64 = y_start;
+    while (y < 144) {
+        let step_h: i64 = (y < 96) ? 2 : 3;
+        let dy: i64 = y - vp_y;
+        if (dy < 7) { y += step_h; continue; }
+        let dz: i64 = (cam_y * FOCAL) / dy;
+        let wz: i64 = dz - Z_CAM;
+        if (wz > Z_FAR) { y += step_h; continue; }
+
+        // Stop forward floor behind a temple turn back wall.
+        if (has_turn && wz > turn_z + 20) { y += step_h; continue; }
+
+        let cx: i64 = vp_x - ((cam_x_fp * FOCAL) / (dz * FP)) + proj_bend(wz);
+        let hw: i64 = (ROAD_HW * FOCAL) / dz;
+        let mut xL: i64 = cx - hw;
+        let mut xR: i64 = cx + hw;
+
+        // Expand stone floor into the open 90-degree temple turn wing!
+        let in_turn_wing: bool = has_turn && (wz >= turn_z - 16) && (wz <= turn_z + 20);
+        if (in_turn_wing) {
+            if (turn_left)  { xL = 0; }
+            if (turn_right) { xR = 160; }
+        }
+
+        // Check if this scanline lies inside a crumbling lava trench gap.
+        let in_gap0: bool = (wz >= g0_lo && wz <= g0_hi);
+        let in_gap1: bool = (wz >= g1_lo && wz <= g1_hi);
+        if ((in_gap0 || in_gap1) && !in_turn_wing) {
+            let near_lip: bool = (in_gap0 && (wz - g0_lo <= 2 || g0_hi - wz <= 2)) ||
+                                 (in_gap1 && (wz - g1_lo <= 2 || g1_hi - wz <= 2));
+            if (near_lip) {
+                color(CINDER); rect(xL, y, xR - xL, step_h);
+                color(BLAZE);  rect(xL + 2, y, (xR - xL) - 4, 1);
+            } else {
+                // Molten glowing lava trench right under the broken causeway!
+                let pulse: bool = ((y + g_t) / 4) % 2 == 0;
+                color(pulse ? FLAME : EMBER); rect(xL, y, xR - xL, step_h);
+                if (hw > 10) {
+                    color(pulse ? AMBER : BLAZE);
+                    rect(cx - hw / 2, y, hw, 1);
+                }
+            }
+            y += step_h;
+            continue;
+        }
+
+        // Depth-shaded alternating perspective stone floor bands.
+        let stripe: i64 = ((wz * FP + g_scroll) / (18 * FP)) & 1;
+        let mut floor_c: i64 = SLATE;
+        let mut curb_c: i64 = STEEL;
+        let mut line_c: i64 = DUSK;
+
+        if (g_zone == Z_VAULT) {
+            floor_c = (wz > 130) ? VOID : ((wz > 55) ? (stripe == 0 ? NIGHT : DUSK) : (stripe == 0 ? DUSK : NIGHT));
+            curb_c  = (wz > 120) ? CINDER : ((stripe == 0) ? EMBER : TIDE);
+            line_c  = (wz > 90) ? CINDER : AMBER;
+        } else if (g_zone == Z_MAGMA) {
+            floor_c = (wz > 135) ? CINDER : ((wz > 55) ? (stripe == 0 ? DUSK : CINDER) : (stripe == 0 ? SLATE : DUSK));
+            curb_c  = (wz > 125) ? EMBER : ((stripe == 0) ? BLAZE : STEEL);
+            line_c  = (wz > 100) ? NIGHT : EMBER;
+        } else if (g_zone == Z_CRYPT) {
+            floor_c = (wz > 135) ? NIGHT : ((wz > 55) ? (stripe == 0 ? DUSK : NIGHT) : (stripe == 0 ? SLATE : DUSK));
+            curb_c  = (wz > 120) ? DUSK : ((stripe == 0) ? FOG : STEEL);
+            line_c  = (wz > 95) ? VOID : NIGHT;
+        } else {
+            floor_c = (wz > 140) ? NIGHT : ((wz > 60) ? (stripe == 0 ? DUSK : SLATE) : (stripe == 0 ? SLATE : STEEL));
+            curb_c  = (wz > 130) ? SLATE : ((stripe == 0) ? FOG : STEEL);
+            line_c  = (wz > 110) ? NIGHT : DUSK;
+        }
+
+        if (in_turn_wing) {
+            floor_c = (stripe == 0) ? STEEL : SLATE;
+        }
+
+        let rw: i64 = xR - xL;
+        if (rw > 0) {
+            // Dark outer cliff drop-edge into lava chasm.
+            if (hw > 10 && !in_turn_wing) {
+                color(VOID);
+                rect(xL - 2, y, rw + 4, step_h);
+            }
+            color(floor_c);
+            rect(xL, y, rw, step_h);
+
+            // Raised carved stone curbs on corridor outer edges.
+            let cw: i64 = clamp_i64(hw / 9, 1, 6);
+            color(curb_c);
+            if (!in_turn_wing || !turn_left)  { rect(xL, y, cw, step_h); }
+            if (!in_turn_wing || !turn_right) { rect(xR - cw, y, cw, step_h); }
+
+            // Crisp perspective lane dividers (splits road into 3 clear lanes).
+            if (hw >= 9 && !in_turn_wing) {
+                let l1: i64 = cx - hw / 3;
+                let l2: i64 = cx + hw / 3;
+                let lw: i64 = (hw > 34) ? 2 : 1;
+                color(line_c);
+                rect(l1, y, lw, step_h);
+                rect(l2, y, lw, step_h);
+            }
+        }
+        y += step_h;
+    }
+}
+
+// ---- flanking temple pillars, flickering torches & overhead stone arches ----
+fn draw_pillar_pair(wz: i64, with_arch: bool) {
+    if (wz < -10 || wz > Z_FAR - 10) { return; }
+    let mut dz: i64 = wz + Z_CAM;
+    if (dz < 14) { dz = 14; }
+
+    let xL: i64 = proj_x(-PILLAR_X * FP, wz);
+    let xR: i64 = proj_x(PILLAR_X * FP, wz);
+    let y_bot: i64 = proj_y(-8 * FP, wz);
+    let y_top: i64 = proj_y(PILLAR_H * FP, wz);
+    let pw: i64 = clamp_i64((5 * FOCAL) / dz, 2, 16);
+    let ph: i64 = y_bot - y_top;
+    if (ph <= 2) { return; }
+
+    // Depth-shaded stone column palette.
+    let col_body: i64 = (wz > 145) ? NIGHT : ((wz > 75) ? DUSK : ((g_zone == Z_VAULT) ? NIGHT : SLATE));
+    let col_hi: i64   = (wz > 145) ? DUSK  : ((wz > 75) ? SLATE : ((g_zone == Z_VAULT) ? TIDE : STEEL));
+    let col_edge: i64 = (wz > 110) ? VOID  : ((g_zone == Z_VAULT) ? EMBER : FOG);
+
+    // Left temple pillar.
+    color(col_body); rect(xL - pw, y_top, pw, ph);
+    color(col_hi);   rect(xL - 2, y_top, 2, ph);
+    if (pw >= 5) {
+        color(VOID); rect(xL - pw, y_top, 1, ph);
+    }
+
+    // Right temple pillar.
+    color(col_body); rect(xR, y_top, pw, ph);
+    color(col_hi);   rect(xR, y_top, 2, ph);
+    if (pw >= 5) {
+        color(VOID); rect(xR + pw - 1, y_top, 1, ph);
+    }
+
+    // Overhead carved stone arch spanning both pillars.
+    if (with_arch && xR > xL) {
+        let ah: i64 = clamp_i64((6 * FOCAL) / dz, 2, 14);
+        color(col_body); rect(xL - pw, y_top - ah / 2, (xR - xL) + pw * 2, ah);
+        color(col_edge); rect(xL, y_top + ah / 2 - 1, xR - xL, 1);
+        if (ah >= 5) {
+            let midx: i64 = (xL + xR) / 2;
+            color(col_hi); rect(midx - ah / 2, y_top - ah / 2, ah, ah + 2);
+            color(EMBER);  rect(midx - 1, y_top - 1, 2, 2);
+        }
+    }
+
+    // Flickering wall torch sconces on inner faces of pillars!
+    if (wz < 170 && wz > -4) {
+        let ty: i64 = proj_y(21 * FP, wz);
+        let tr: i64 = clamp_i64((3 * FOCAL) / dz, 1, 5);
+        let flick: i64 = ((g_t + wz) / 3) % 3;
+        let fy: i64 = ty - tr - (flick == 0 ? 1 : 0);
+        color(VOID);
+        rect(xL, ty, tr + 1, 2);
+        rect(xR - tr - 1, ty, tr + 1, 2);
+        color(FLAME);
+        circ(xL + tr, fy, tr);
+        circ(xR - tr, fy, tr);
+        color((flick == 1) ? SPARK : AMBER);
+        circ(xL + tr, fy, (tr > 2) ? tr - 1 : 1);
+        circ(xR - tr, fy, (tr > 2) ? tr - 1 : 1);
+    }
+}
+
+// ---- turn junction dead-end wall with giant glowing arrow sigil ----
+fn draw_turn_wall() {
+    let wz: i64 = g_turn_z / FP + 20;
+    if (wz < 4 || wz > Z_FAR) { return; }
+    let mut dz: i64 = wz + Z_CAM;
+    if (dz < 16) { dz = 16; }
+
+    let xL: i64 = proj_x(-(ROAD_HW + 14) * FP, wz);
+    let xR: i64 = proj_x((ROAD_HW + 14) * FP, wz);
+    let y_bot: i64 = proj_y(0, wz);
+    let y_top: i64 = proj_y(PILLAR_H * FP, wz);
+    let w: i64 = xR - xL;
+    let h: i64 = y_bot - y_top;
+    if (w < 6 || h < 6) { return; }
+
+    // Solid carved stone temple wall blocking straight ahead.
+    color(DUSK);   rect(xL, y_top, w, h);
+    color(SLATE);  rect(xL + 2, y_top + 2, w - 4, h - 4);
+    color(VOID);   rectb(xL, y_top, w, h);
+
+    // Glowing obsidian signboard plaque in center of wall.
+    let cx: i64 = (xL + xR) / 2;
+    let cy: i64 = (y_top + y_bot) / 2;
+    let aw: i64 = clamp_i64(w / 3, 4, 24);
+    let ah: i64 = clamp_i64(h / 5, 3, 12);
+    let pulse: bool = ((g_t / 5) % 2 == 0);
+    let sig_c: i64 = pulse ? SPARK : GLOW;
+    let rim_c: i64 = pulse ? AMBER : BLAZE;
+
+    color(CINDER); rect(cx - aw - 2, cy - ah - 2, aw * 2 + 4, ah * 2 + 4);
+    color(rim_c);  rectb(cx - aw - 2, cy - ah - 2, aw * 2 + 4, ah * 2 + 4);
+
+    // Bold directional arrow sigil: LEFT (<--), RIGHT (-->), or T-JUNCTION (<-->).
+    color(sig_c);
+    let shaft_h: i64 = clamp_i64(ah / 2, 2, 5);
+    rect(cx - aw + 2, cy - shaft_h / 2, aw * 2 - 4, shaft_h);
+    if (g_turn_kind == TURN_LEFT || g_turn_kind == TURN_BOTH) {
+        let ax: i64 = cx - aw + 2;
+        for (let mut s: i64 = 0; s < ah; s += 1) {
+            rect(ax + s, cy - s, 2, s * 2 + 1);
+        }
+    }
+    if (g_turn_kind == TURN_RIGHT || g_turn_kind == TURN_BOTH) {
+        let ax: i64 = cx + aw - 3;
+        for (let mut s: i64 = 0; s < ah; s += 1) {
+            rect(ax - s, cy - s, 2, s * 2 + 1);
+        }
+    }
+}
