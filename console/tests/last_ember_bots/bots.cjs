@@ -138,10 +138,12 @@ const ORD_GROUND = [0, 1], ORD_GROUND_K = [1, 0], ORD_AIR = [0, 1, 2, 3], ORD_AI
 // What a player can see: a hazard whose left edge has crossed into the 160 px view, or a falling drop,
 // whose landing ripple is drawn from the frame it spawns. With a reaction time of `react` frames, a hazard
 // counts only once it has been in view that long.
-function onScreen(h, speed = 0, react = 0) {
+function onScreen(h, speed = 0, react = 0, ext = null) {
   if (h.kind === K_NONE) return false;
   if (h.kind === K_DROP) return h.t > react;
-  const extra = h.kind === K_FLAKE ? 96 : h.kind === 6 ? 64 : 0;
+  if (h.kind >= 6 && ext && ext.onScreen) return ext.onScreen(h, speed, react);
+  const extra = h.kind === K_FLAKE ? 96 : h.kind === 6 ? 64 : h.kind === 7 ? 80 : h.kind === 9 ? 160 : 0;
+  if (h.kind === 8) return h.t > react;
   return h.x < 160 * FP - react * (speed + extra);
 }
 
@@ -189,8 +191,8 @@ function makeSolver(cfg = {}) {
     name: 'solver',
     stats,
     act(s0, ext) {
-      const s = { ...s0, hz: s0.hz.map((h) => (onScreen(h, s0.speed, C.react) ? h : { ...h, kind: K_NONE })) };
-      const ids = s.hz.map((h) => h.kind).join('');
+      const s = { ...s0, hz: s0.hz.map((h) => (onScreen(h, s0.speed, C.react, ext) ? h : { ...h, kind: K_NONE })) };
+      const ids = s.hz.map((h) => h.kind).join(',');
       if (ids !== known || !planStillGood(s, prevHeld, ext)) {
         stats.replans += 1;
         const p = search(s, prevHeld, ext);

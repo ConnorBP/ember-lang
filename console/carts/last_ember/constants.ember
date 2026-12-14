@@ -41,6 +41,9 @@ const S_KINDLE: i64 = 10;
 const S_HILLS: i64 = 11;
 const S_ICON: i64 = 12;     // little flame in the HUD
 const S_HAIL: i64 = 13;
+const S_WISP: i64 = 14;
+const S_ICICLE: i64 = 15;
+const S_WAVE: i64 = 16;
 
 // ---- tuning: change these while the game runs ----
 const SPEED_START: i64 = 384; // world scroll at the start (sub-pixels per frame)
@@ -65,14 +68,21 @@ const K_DROP: i64 = 3;
 const K_FLAKE: i64 = 4;
 const K_KINDLE: i64 = 5;
 const K_HAIL: i64 = 6;
+const K_WISP: i64 = 7;
+const K_ICICLE: i64 = 8;
+const K_WAVE: i64 = 9;
 
 // ---- the storm: past 20,000 points the night gets worse in four tiers ----
 const TIER_SCORE: i64[5] = [0, 20000, 30000, 45000, 60000];
 const TIER_BOOST: i64[5] = [0, 2, 4, 5, 6];        // twelfths of SPEED_CAP added to the cap
-const TIER_PATTERNS: i64[5] = [0, 8, 11, 14, 17];  // spawn_late() patterns unlocked
+const TIER_PATTERNS: i64[5] = [0, 10, 16, 21, 27]; // spawn_late() patterns unlocked
 const KINDLE_GAP: i64[5] = [900, 1600, 2400, 3200, 4000];
 const KINDLE_GAP_RND: i64[5] = [500, 600, 800, 1000, 1200];
 const HAIL_HOP: i64 = 700;
+const WISP_EXTRA: i64 = 80;
+const ICICLE_HANG: i64 = 16;
+const ICICLE_GRAV: i64 = 110;
+const WAVE_EXTRA: i64 = 160;
 
 // game modes
 const M_TITLE: i64 = 0;

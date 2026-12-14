@@ -46,7 +46,7 @@ function stepHaz(h, speed, ext) {
   } else if (ext && ext.step) {
     ext.step(h, speed);
   }
-  if (h.x < -32 * FP) { h.kind = K_NONE; return false; }
+  if (h.kind === K_NONE || h.x < -32 * FP) { h.kind = K_NONE; return false; }
   return true;
 }
 

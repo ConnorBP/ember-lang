@@ -18,6 +18,13 @@ fn draw_hud() {
         rect(2 + i * 5, 11, 3, 4);
         if (i < g_heat) { pset(3 + i * 5, 10, GLOW); }
     }
+    if (g_tier > 0) {
+        let tc: i64 = g_tier == 1 ? FOG : (g_tier == 2 ? MIST : (g_tier == 3 ? TIDE : FROST));
+        if (g_tier == 1) { center_text("GALE", 3, tc, VOID); }
+        else if (g_tier == 2) { center_text("SLEET", 3, tc, VOID); }
+        else if (g_tier == 3) { center_text("SQUALL", 3, tc, VOID); }
+        else { center_text("TEMPEST", 3, tc, VOID); }
+    }
 }
 
 fn draw_banner() {
