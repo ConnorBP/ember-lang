@@ -1,0 +1,26 @@
+// expect: 44
+// A let alias of a global view carries no stack-view tag, so it may be
+// returned or stored in a slice global; a struct holding such a view may be
+// returned from a local too.
+struct Holder { s: i64[]; }
+global TABLE: i64[3] = [4, 40, 400];
+global KEEP: i64[] = [0];
+fn alias() -> i64[] {
+    let v: i64[] = TABLE[..];
+    return v;
+}
+fn keep() -> i64 {
+    let v = TABLE[..];
+    KEEP = v;
+    return 0;
+}
+fn holder() -> Holder {
+    let h: Holder = Holder { s: TABLE[..] };
+    return h;
+}
+fn main() -> i64 {
+    keep();
+    let a: i64[] = alias();
+    let h: Holder = holder();
+    return a[0] + KEEP[1] + h.s[0] - 4;
+}

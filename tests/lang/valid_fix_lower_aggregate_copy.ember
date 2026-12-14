@@ -1,0 +1,72 @@
+// expect: 42
+// valid_fix_lower_aggregate_copy — K3 / F11 / F16: struct and fixed-array
+// VALUES are copied with CopyBytes over their full byte size in every
+// position (let, assign, field, element, global, ternary, cast).
+// Before the fix the ThinIR lowering moved them through the 8-byte scalar
+// path: `q = p` on a u8[2] wrote 6 bytes past q into the neighbouring local,
+// `q = p` on a 24-byte value copied only word 0, and `let q = p` / `let c =
+// o.inner` copied NOTHING (q held stale host stack bytes). spray() dirties
+// the stack before each probe so an uninitialized read cannot pass by luck.
+struct T { a: i64; b: i64; c: i64; }
+struct O { inner: T; z: i64; }
+struct S2 { x: u8; y: u8; }
+global gt : T = T { a: 7, b: 8, c: 9 };
+
+fn spray() -> i64 {
+    let a: i64 = 0x5151; let b: i64 = 0x5252; let c: i64 = 0x5353; let d: i64 = 0x5454;
+    let e: i64 = 0x5555; let f: i64 = 0x5656; let g: i64 = 0x5757; let h: i64 = 0x5858;
+    return a + b + c + d + e + f + g + h;
+}
+fn small_neighbour() -> i64 {
+    let victim: i64 = 0;
+    let mut q: u8[2] = [0 as u8, 0 as u8];
+    let x: i64 = 0x2A2A2A2A2A2A;
+    let p: u8[2] = [1 as u8, 2 as u8];
+    q = p;
+    let mut s: S2 = S2 { x: 0 as u8, y: 0 as u8 };
+    let y: i64 = 0x3B3B3B3B3B3B;
+    let t: S2 = S2 { x: 3 as u8, y: 4 as u8 };
+    s = t;
+    if (victim != 0) { return 1000; }
+    return (q[0] as i64) * 1000 + (q[1] as i64) * 100 + (s.x as i64) * 10 + (s.y as i64) + (x - x) + (y - y);
+}
+fn arr_assign() -> i64 { let p: i64[3] = [1, 2, 3]; let mut q: i64[3] = [9, 9, 9]; q = p; return q[0] * 100 + q[1] * 10 + q[2]; }
+fn struct_assign() -> i64 { let p: T = T { a: 1, b: 2, c: 3 }; let mut q: T = T { a: 9, b: 9, c: 9 }; q = p; return q.a * 100 + q.b * 10 + q.c; }
+fn let_copy() -> i64 { let p: T = T { a: 1, b: 2, c: 3 }; let q = p; return q.a * 100 + q.b * 10 + q.c; }
+fn let_field_copy() -> i64 { let o: O = O { inner: T { a: 1, b: 2, c: 3 }, z: 4 }; let c = o.inner; return c.a * 100 + c.b * 10 + c.c; }
+fn field_assign() -> i64 { let mut o: O = O { inner: T { a: 9, b: 9, c: 9 }, z: 4 }; let n: T = T { a: 1, b: 2, c: 3 }; o.inner = n; return o.inner.a * 100 + o.inner.c * 10 + o.z; }
+fn arr_let_copy() -> i64 { let a: i64[3] = [1, 2, 3]; let b: i64[3] = a; return b[0] * 100 + b[1] * 10 + b[2]; }
+fn global_to_local() -> i64 { let q: T = gt; return q.a * 100 + q.b * 10 + q.c; }
+fn local_to_global() -> i64 { let p: T = T { a: 4, b: 5, c: 6 }; gt = p; return gt.a * 100 + gt.b * 10 + gt.c; }
+fn elem_copy() -> i64 {
+    let mut arr: T[2] = [T { a: 1, b: 2, c: 3 }, T { a: 4, b: 5, c: 6 }];
+    let i: i64 = 1;
+    let q = arr[i];             // element -> local
+    let p: T = T { a: 7, b: 8, c: 9 };
+    arr[i - 1] = p;             // local -> element (full 24 bytes)
+    return q.a * 100 + q.b * 10 + q.c + arr[0].c * 1000 + arr[0].a * 10000;
+}
+fn tern_copy(k: i64) -> i64 {
+    let p: T = T { a: 1, b: 2, c: 3 };
+    let q: T = T { a: 4, b: 5, c: 6 };
+    let r: T = k > 0 ? p : q;
+    return r.a * 100 + r.b * 10 + r.c;
+}
+fn cast_copy() -> i64 { let p: T = T { a: 1, b: 2, c: 3 }; let q: T = p as T; return q.a * 100 + q.b * 10 + q.c; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    spray(); if (small_neighbour() != 1234) { bad = bad + 1; }
+    spray(); if (arr_assign() != 123) { bad = bad + 2; }
+    spray(); if (struct_assign() != 123) { bad = bad + 4; }
+    spray(); if (let_copy() != 123) { bad = bad + 8; }
+    spray(); if (let_field_copy() != 123) { bad = bad + 16; }
+    spray(); if (field_assign() != 134) { bad = bad + 32; }
+    spray(); if (arr_let_copy() != 123) { bad = bad + 64; }
+    spray(); if (global_to_local() != 789) { bad = bad + 128; }
+    spray(); if (local_to_global() != 456) { bad = bad + 256; }
+    spray(); if (elem_copy() != 79456) { bad = bad + 512; }
+    spray(); if (tern_copy(1) != 123 || tern_copy(0) != 456) { bad = bad + 1024; }
+    spray(); if (cast_copy() != 123) { bad = bad + 2048; }
+    if (bad != 0) { return 100 + (bad % 100); }
+    return 42;
+}

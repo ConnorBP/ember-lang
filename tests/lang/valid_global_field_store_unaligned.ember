@@ -1,0 +1,32 @@
+// expect: 42
+// valid_global_field_store_unaligned — regression for the ARM64 integer
+// StoreGlobal path: the value was parked in x10 and x10 was then reused as the
+// address scratch for an offset that is not a scaled multiple of 8, so
+// `g.f = 5` (an i32 at byte offset 4) stored the ADDRESS instead of 5. Also
+// covers narrow fields past a large (> 255) globals offset. Returns 42 when
+// every field reads back its assigned value.
+struct P { a: i32; f: i32; }
+struct Q { b0: u8; b1: u8; h: i16; w: i32; }
+global pad : i64[40] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g : P = P { a: 7, f: 9 };
+global q : Q = Q { b0: 1 as u8, b1: 2 as u8, h: 3 as i16, w: 4 as i32 };
+// trailing global: keeps a backend that (wrongly) stores 8 bytes for q.w from
+// writing past the end of the globals block.
+global tail : i64 = 0;
+fn main() -> i64 {
+    g.a = -3 as i32;
+    g.f = 5 as i32;
+    q.b0 = 10 as u8;
+    q.b1 = 200 as u8;
+    q.h = -1234 as i16;
+    q.w = 123456 as i32;
+    let mut bad: i64 = 0;
+    if ((g.a as i64) != -3) { bad = bad + 1; }
+    if ((g.f as i64) != 5) { bad = bad + 2; }
+    if ((q.b1 as i64) != 200) { bad = bad + 4; }
+    if ((q.h as i64) != -1234) { bad = bad + 8; }
+    if ((q.w as i64) != 123456) { bad = bad + 16; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

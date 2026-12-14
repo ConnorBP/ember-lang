@@ -1,0 +1,37 @@
+// expect: 42
+// valid_fix_x86tw_handle_calls — F24 / F25 (x86 tree-walker call marshalling):
+//  * a fn-handle call with > 4 argument words placed stack words 8 bytes too
+//    high, so the callee read word w-1 (and a slice in the stack words got a
+//    script-chosen ptr/len);
+//  * a struct-returning call through a fn handle or a lambda had no hidden
+//    destination word (the callee wrote through the first user argument) or
+//    called through dispatch_base[-1].
+struct P { a: i64; b: i64; }
+global buf : i64[] = [10, 20, 30, 40];
+fn six(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 { return e * 10 + f + 0 * (a + b + c + d); }
+fn mixed(a: f64, b: i64, c: f64, d: i64, e: f64, f: i64) -> i64 { return (a + c + e) as i64 * 10 + b + d + f; }
+fn victim(a: i64, b: i64, c: i64, d: i64, x: i64, s: i64[]) -> i64 { return x + s[3] - 40; }
+fn mk(x: i64, y: i64) -> P { return P { a: x, b: y }; }
+fn fwd(h: fn(i64, i64) -> P) -> P { return h(40, 3); }
+fn sum(p: P) -> i64 { return p.a + p.b; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let h6 = &six;
+    if (h6(1, 2, 3, 4, 5, 6) != 56) { bad = bad + 1; }
+    let hm = &mixed;
+    if (hm(1.0, 2, 2.0, 3, 3.0, 4) != 69) { bad = bad + 2; }
+    let hv = &victim;
+    if (hv(1, 2, 3, 4, 77, buf) != 77) { bad = bad + 4; }
+    let h = &mk;
+    let p: P = h(41, 1);
+    if (p.a + p.b != 42) { bad = bad + 8; }
+    let q: P = fwd(&mk);
+    if (q.a + q.b != 43) { bad = bad + 16; }
+    if (sum(h(30, 12)) != 42) { bad = bad + 32; }
+    let k: i64 = 8;
+    let f = fn(x: i64, y: i64) -> P { return P { a: x + k, b: y }; };
+    let r: P = f(40, 2);
+    if (r.a + r.b != 50) { bad = bad + 64; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

@@ -1,0 +1,9 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// `let a = TABLE;` copies the global array into the frame; the view of the
+// copy dies with the frame.
+global TABLE: i64[3] = [1, 2, 3];
+fn leak() -> i64[] {
+    let a: i64[3] = TABLE;
+    return a[..];
+}
+fn main() -> i64 { return TABLE[0]; }

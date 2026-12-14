@@ -1,0 +1,26 @@
+// expect: 42
+// F177 regression (ARM64 JIT): a struct-pattern field compare on an f32 field
+// was emitted as a DOUBLE fcmp of the raw f32 bit patterns, so -0.0 did not
+// match a 0.0 pattern and a NaN field matched a pattern holding the same NaN.
+struct P { x: f32; }
+fn mul(a: f32, b: f32) -> f32 { return a * b; }
+fn div(a: f32, b: f32) -> f32 { return a / b; }
+fn classify(p: P, n: f32) -> i64 {
+    match (p) { P { x: n } => { return 1; }, _ => { return 2; } }
+    return 3;
+}
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let negz: f32 = mul(0.0 as f32, -1.0 as f32);
+    let pz: P = P { x: negz };
+    let mut hit: i64 = 0;
+    match (pz) { P { x: 0.0 } => { hit = 1; }, _ => { hit = 2; } }
+    if (hit != 1) { bad = bad + 1; }
+    let nan: f32 = div(0.0 as f32, 0.0 as f32);
+    let pn: P = P { x: nan };
+    if (classify(pn, nan) != 2) { bad = bad + 2; }
+    let one: P = P { x: 1.5 as f32 };
+    if (classify(one, 1.5 as f32) != 1) { bad = bad + 4; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

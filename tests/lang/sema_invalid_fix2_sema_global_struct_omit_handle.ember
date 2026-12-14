@@ -1,0 +1,8 @@
+// expect-error: is missing field 'f'
+// Security round 2 (TS2, negative): only SLICE fields of a global struct
+// literal may be omitted. An omitted fn-handle field would start as a zero
+// word, a forged handle to dispatch slot 0 (K1), so it stays required.
+fn one() -> i64 { return 1; }
+struct H { n: i64; f: fn() -> i64; }
+global g: H = H { n: 5 };
+fn main() -> i64 { return g.n; }

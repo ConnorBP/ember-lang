@@ -26,7 +26,12 @@ extern "C" {
     static double n_ceil_f64(double v) { return std::ceil(v); }
     static double n_abs_f64(double v) { return std::fabs(v); }
     static double n_pow_f64(double b, double e) { return std::pow(b, e); }
-    static int64_t n_abs_i64(int64_t v) { return v < 0 ? -v : v; }
+    // F137: negate in unsigned arithmetic — `-v` on INT64_MIN is signed-
+    // overflow UB in host C++ (a UBSan host aborts). The result wraps exactly
+    // like the script's own integer arithmetic: abs_i64(INT64_MIN) == INT64_MIN.
+    static int64_t n_abs_i64(int64_t v) {
+        return v < 0 ? static_cast<int64_t>(uint64_t(0) - static_cast<uint64_t>(v)) : v;
+    }
 
     // Broader math natives (2026-07-11)
     static double n_atan_f64(double v) { return std::atan(v); }

@@ -60,6 +60,36 @@ SemaResult sr = sema(prog, t.natives, slots, 0, &t.overloads, &layouts);
 - **`NativeTable b.build()`** — moves out the filled `natives` map +
   `overloads` table; call once after all `add()`s.
 
+### Process memory failsafe (`src/safety.hpp`) — set it before you embed
+
+```cpp
+#include "safety.hpp"
+ember::safety::set_memory_limit_kb(0);                 // disable, or:
+ember::safety::set_memory_limit_kb(512 * 1024);        // allow 512 MiB of growth
+size_t limit = ember::safety::memory_limit_kb();       // current limit (KB)
+size_t base  = ember::safety::memory_baseline_kb();    // RSS baseline (KB), 0 = not taken
+```
+
+ember calls `safety::check_memory_limit()` from `alloc_executable`
+(finalize, hot reload, call_raw stubs), the pass pipeline and GC heap
+growth (every ~64 MiB of live bytes, which a script reaches through
+`gc_new`). The contract (F101):
+
+- It bounds RSS **growth since a baseline**, not absolute RSS: the
+  baseline is the RSS at the first check, or at the most recent
+  `set_memory_limit_kb()` call (which re-baselines). Default limit:
+  2 GiB (2097152 KB) of growth.
+- Exceeding it prints a diagnostic and calls **`std::abort()`**. It is
+  NOT a recoverable trap: no checkpoint, no unwind, the whole process
+  dies. (On a platform where RSS cannot be read it never fires.)
+- It is **process-global**: one limit and one baseline shared by every
+  engine/context in the process.
+- **`set_memory_limit_kb(0)` disables it.** An embedder that must never
+  be killed by it (a DAW, a game, a server), or whose own working set
+  may legitimately grow by more than the limit while ember is loaded,
+  should call it at startup with 0 or a host-sized value. Per-script
+  memory limits belong in the host's own allocation policy.
+
 The fluent `TypeBuilder`/`StructBuilder`/`engine_t` surface below
 (Sections 1–7) is deferred design. It does not exist in the v1.0 API.
 

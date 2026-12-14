@@ -1,0 +1,10 @@
+// expect: 0
+// conc F158: GC user pointers were malloc+20 (4 mod 8), breaking the
+// documented 8-aligned env/object layout. The hidden header is now padded so
+// every GC object keeps malloc's alignment.
+fn main() -> i64 {
+    let p: i64 = gc_new(8);
+    let q: i64 = gc_new(24);
+    let r: i64 = gc_new(1);
+    return (p % 8) + (q % 8) + (r % 8);
+}

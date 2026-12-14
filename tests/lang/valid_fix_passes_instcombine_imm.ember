@@ -1,0 +1,30 @@
+// expect: 164
+// valid_fix_passes_instcombine_imm — F86: when the identity constant was
+// src1 and the second operand was an immediate (src2 == 0), InstCombine
+// rewrote `0 + imm`, `1 * imm`, `0 | imm`, `0 ^ imm`, `-1 & imm` into
+// `Move dst, v0`, and the emitters read whatever the scratch register held.
+// That shape appears after forward/copyprop and after InstCombine's own
+// x*0 -> 0 fold. Same result required under --passes instcombine,
+// forward,copyprop,instcombine[,dce] and every --profile.
+struct P { a: i32; b: i32; }
+fn locals() -> i64 {
+    let z: i64 = 0;
+    let a: i64 = z + 40;
+    let o: i64 = 1;
+    let b: i64 = o * 2;
+    return a + b;                                         // 42
+}
+fn times_zero(x: i64) -> i64 { return x * 0 + 40; }      // 40
+fn self_cancel(x: i64) -> i64 {
+    return ((x - x) | 7) + ((x & 0) ^ 5) + ((x * 0) + 30); // 42
+}
+fn packed_field() -> i64 {
+    let mut p: P = P { a: 1 as i32, b: 2 as i32 };
+    p.a = 0 as i32;
+    p.b = 7 as i32;
+    let r: i32 = p.a + 40 as i32;
+    return r as i64;                                      // 40
+}
+fn main() -> i64 {
+    return locals() + times_zero(9) + self_cancel(9) + packed_field();
+}

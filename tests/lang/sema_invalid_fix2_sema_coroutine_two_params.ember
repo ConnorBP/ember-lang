@@ -1,0 +1,14 @@
+// expect-error: coroutine_start: the coroutine body must be
+// expect-error: (got fn(i64, i64) -> i64)
+// expect-error-count: 1
+// (Both runners resolve coroutine_start: ember_cli and sema_check register
+// the coroutine natives, so the shape rule itself is pinned.)
+// Security round 2 (RC52 / K5): coroutine_start enters its body through the
+// fn(i64)->i64 trampoline. A two-parameter body read its 2nd parameter from a
+// register the trampoline never set (the conc fix zeroes it; sema now rejects
+// every shape other than fn() -> i64 / fn(i64) -> i64).
+fn r(a: i64, b: i64) -> i64 { yield b; return 0; }
+fn main() -> i64 {
+    let c: i64 = coroutine_start(&r, 5);
+    return coroutine_next(c);
+}

@@ -32,13 +32,17 @@
 //                                   publication-preparation failure leave the AST,
 //                                   the record, the storage, the epoch, and the
 //                                   ownership UNCHANGED. A wrong build provider is
-//                                   never compared with an expected key: it may
-//                                   replace a different destination, but the
-//                                   selected index remains bounded and inside the
-//                                   same exact ABI/visibility/calling-mode/domain
-//                                   class, and reclamation stays safe. Rejects
-//                                   topology/domain changes (directing them to
-//                                   replace_keyed_generation).
+//                                   never compared with an expected key. TC63
+//                                   (round 2): if its route word selects a
+//                                   physical slot other than the plan's slot for
+//                                   the requested logical callable (another
+//                                   callable or a padding ordinal), the reload
+//                                   is REFUSED with nothing published and no
+//                                   epoch advance (the check compares the plan's
+//                                   public placement metadata, not a key). It
+//                                   never replaces a different destination.
+//                                   Rejects topology/domain changes (directing
+//                                   them to replace_keyed_generation).
 //
 //   - replace_keyed_generation:     replace an ENTIRE keyed module generation
 //                                   under the same stable module ID. Privately

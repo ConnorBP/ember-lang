@@ -1,0 +1,17 @@
+// F153 repair: a multi-field struct PARAMETER owns a single 8-byte slot (one
+// word per call argument), so `x = y` used to copy 8 words downward from x's
+// slot over the local z and below SP (self-hosted returned 0/80 instead of
+// 42). Multi-field struct params are rejected by the self-hosted codegen.
+// Native compiler returns 42.
+// selfhost-reject: -401
+struct P { a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; }
+fn f(x: P, y: P) -> i64 {
+    let z: i64 = 42;
+    x = y;
+    return z;
+}
+fn main() -> i64 {
+    let p: P = P { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
+    let q: P = P { a: 9, b: 9, c: 9, d: 9, e: 9, f: 9, g: 9, h: 9 };
+    return f(q, p);
+}

@@ -4,6 +4,20 @@ This directory contains the read-only audit corpus created on 2026-07-12. No C++
 
 ## Run
 
+On macOS/Linux (and the `self_hosted_correctness` ctest on Apple Silicon), from
+anywhere:
+
+```sh
+bash self_hosted/correctness_tests/run_correctness.sh <path/to/ember_cli>
+```
+
+It runs every positive program through the native compiler and through
+`self_hosted/emberc.ember` (path on stdin) and compares both 8-bit exit codes
+with `// expect: N` (mod 256), then checks every `reject_*.ember` for the
+`// selfhost-reject:` code printed by emberc. The stale rejections listed in
+the script (`reject_float`, `reject_match`, `reject_string`, `reject_struct`:
+the subset now supports them) are reported as SKIP.
+
 From the Ember repository root on Windows:
 
 ```powershell
@@ -23,6 +37,10 @@ The runner compares both full process return values with the `// expect: N` comm
 `diagnose_file.ember` is a utility for printing the self-hosted sema error for one path supplied on stdin.
 
 ## Current expected audit result
+
+(Historical: the counts below are the 2026-07-12 Windows audit. The scope-
+stack and rejection defects it lists no longer reproduce with the POSIX runner
+on Apple Silicon; the Windows x64 path has not been re-audited since.)
 
 The suite intentionally preserves discovered regressions:
 

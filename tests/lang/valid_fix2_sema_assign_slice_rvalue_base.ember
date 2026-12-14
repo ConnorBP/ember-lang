@@ -1,0 +1,15 @@
+// expect: 57
+// Control for RC22: an element of a SLICE is addressable through the slice
+// pointer whatever expression produced the slice, so `(c ? s : t)[1] = v`
+// stays legal and writes the selected slice's backing array.
+fn main() -> i64 {
+    let mut a: i64[2] = [1, 2];
+    let mut b: i64[2] = [3, 4];
+    let s: i64[] = a[..];
+    let t: i64[] = b[..];
+    let c: bool = false;
+    (c ? s : t)[1] = 50;
+    let mut arr: i64[3] = [0, 0, 0];
+    arr[2] = 3;
+    return a[1] + b[1] + arr[2] + b[0] - 1;
+}

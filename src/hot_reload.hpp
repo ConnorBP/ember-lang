@@ -22,6 +22,8 @@
 #include "codegen.hpp"       // compile_func, CodeGenCtx, CompiledFn
 #include "engine.hpp"        // finalize, free_executable
 #include "sema.hpp"          // NativeSig, OpOverloadTable, StructLayoutTable
+#include "lexer.hpp"         // tokenize
+#include "parser.hpp"        // parse
 #include "hot_reload_domain.hpp"  // HotReloadDomain + ExecutionGuard (core-safe)
 #include <algorithm>
 #include <cstdint>
@@ -67,11 +69,18 @@ inline ReloadResult reload_function(const std::string& new_fn_source,
     if (pr.program.funcs.size() != 1) { r.error = "reload: expected exactly one function"; return r; }
     auto& new_fn = pr.program.funcs[0];
 
+    // TC50: a function's identity is its QUALIFIED name - `Ns::name` for a
+    // namespaced fn, the bare name at top level - exactly the keys hosts
+    // assign slots under (lifecycle.hpp assign_script_slots). Matching on the
+    // bare name would let `namespace N { fn foo }` replace the top-level
+    // `foo` (or vice versa).
+    auto qualified = [](const FuncDecl& f) { return f.ns.empty() ? f.name : f.ns + "::" + f.name; };
+    const std::string new_key = qualified(new_fn);
     auto it = std::find_if(prog.funcs.begin(), prog.funcs.end(),
-                           [&](const FuncDecl& f){ return f.name == new_fn.name; });
-    if (it == prog.funcs.end()) { r.error = "reload: function '" + new_fn.name + "' not in module"; return r; }
+                           [&](const FuncDecl& f){ return f.ns == new_fn.ns && f.name == new_fn.name; });
+    if (it == prog.funcs.end()) { r.error = "reload: function '" + new_key + "' not in module"; return r; }
     int slot = it->slot;
-    if (slot < 0) { r.error = "reload: slot not assigned for '" + new_fn.name + "'"; return r; }
+    if (slot < 0) { r.error = "reload: slot not assigned for '" + new_key + "'"; return r; }
 
     auto words = [&](const Type& t) -> int {
         if (t.is_slice) return 2;
@@ -82,7 +91,7 @@ inline ReloadResult reload_function(const std::string& new_fn_source,
         return 1;
     };
     auto mismatch = [&](const std::string& what) {
-        r.error = "reload: incompatible signature for '" + new_fn.name + "': " + what;
+        r.error = "reload: incompatible signature for '" + new_key + "': " + what;
     };
     if (new_fn.params.size() != it->params.size()) {
         mismatch("arity changed from " + std::to_string(it->params.size()) + " to " +
@@ -109,8 +118,17 @@ inline ReloadResult reload_function(const std::string& new_fn_source,
     // module sema can resolve calls, restoring the old declaration on failure.
     FuncDecl old_fn = std::move(*it);
     *it = std::move(new_fn);
+    // sema/compile can throw (safety::DepthLimitExceeded from a too-deeply
+    // nested replacement, std::bad_alloc, ...). Every exit path below must
+    // restore the old declaration, and reload_function reports failures via
+    // ReloadResult::error rather than by throwing, so catch everything here.
+    CompiledFn cf{};
+    bool published = false;
+    try {
+    // TC50: qualified keys (assign_script_slots), so `foo` and `N::foo` keep
+    // distinct slots and a bare call can never resolve to the namespaced fn.
     std::unordered_map<std::string, int> reload_slots;
-    for (const auto& f : prog.funcs) reload_slots[f.name] = f.slot;
+    for (const auto& f : prog.funcs) reload_slots[qualified(f)] = f.slot;
     auto sr = sema(prog, natives, reload_slots, 0, overloads, structs ? structs : nullptr);
     if (!sr.ok) {
         std::string e = "reload sema: ";
@@ -120,7 +138,7 @@ inline ReloadResult reload_function(const std::string& new_fn_source,
         return r;
     }
 
-    CompiledFn cf = compile_func(*it, ctx);
+    cf = compile_func(*it, ctx);
     if (!finalize(cf)) {
         r.error = "reload: alloc_executable failed";
         *it = std::move(old_fn);
@@ -139,6 +157,7 @@ inline ReloadResult reload_function(const std::string& new_fn_source,
         *it = std::move(old_fn);
         return r;
     }
+    published = true;
 
     r.publication_epoch = publication.publication_epoch;
     r.retirement_epoch = publication.retirement_epoch;
@@ -146,6 +165,21 @@ inline ReloadResult reload_function(const std::string& new_fn_source,
     r.new_fn = std::move(cf);
     r.ok = true;
     return r;
+    } catch (const std::exception& e) {
+        if (published) throw;  // table already updated: old_fn is no longer the live decl
+        if (cf.exec) free_executable(cf.exec);
+        *it = std::move(old_fn);
+        ReloadResult fail;
+        fail.error = std::string("reload: ") + e.what();
+        return fail;
+    } catch (...) {
+        if (published) throw;
+        if (cf.exec) free_executable(cf.exec);
+        *it = std::move(old_fn);
+        ReloadResult fail;
+        fail.error = "reload: unknown exception";
+        return fail;
+    }
 }
 
 } // namespace ember

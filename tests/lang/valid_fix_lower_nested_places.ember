@@ -1,0 +1,58 @@
+// expect: 42
+// valid_fix_lower_nested_places — F13 / F98 / F122: element and field
+// accesses whose base is not a bare identifier (s.a[i], m[i][j], o.i.x,
+// arr[i].f = v, h.s[i], f()[i], b.arr[..], global field chains) are
+// addressed, bounds-checked and read/written correctly. They used to lower
+// to VReg 0 (a stale register: host stack/heap pointers leaked to the
+// script, or a forged slice {ptr,len}) or silently drop the store.
+struct I { a: i64; b: i64; }
+struct O { inner: I; z: i64; }
+struct B { arr: i64[4]; tag: i64; }
+struct H { s: i64[]; }
+struct P { a: i64; b: i64; }
+global garr : i64[4] = [0, 0, 0, 0];
+global go : O = O { inner: I { a: 0, b: 0 }, z: 0 };
+global calls : i64 = 0;
+
+fn id(s: i64[]) -> i64[] { calls = calls + 1; return s; }
+
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let mut b: B;                       // zero-filled
+    let i: i64 = 1;
+    b.arr[i] = 5;
+    b.arr[i + 1] = b.arr[i] * 2;
+    if (b.arr[1] != 5 || b.arr[2] != 10 || b.arr[0] != 0) { bad = bad + 1; }
+
+    let mut o: O = O { inner: I { a: 4, b: 5 }, z: 6 };
+    o.inner.a = 9;
+    if (o.inner.b != 5 || o.inner.a != 9 || o.z != 6) { bad = bad + 2; }
+
+    let mut arr: P[2] = [P { a: 1, b: 2 }, P { a: 3, b: 4 }];
+    arr[i].b = 42;
+    if (arr[i].b != 42 || arr[i].a != 3 || arr[0].b != 2) { bad = bad + 4; }
+
+    let mut m: i64[4][4];
+    m[i][0] = 3;
+    m[2][i + 2] = 7;
+    if (m[i][0] != 3 || m[2][3] != 7 || m[0][0] != 0) { bad = bad + 8; }
+
+    let a: i64[3] = [10, 20, 30];
+    let h: H = H { s: a[..] };
+    h.s[2] = 31;
+    if (h.s[1] != 20 || a[2] != 31) { bad = bad + 16; }
+
+    let v: i64 = id(a[..])[1];
+    if (v != 20 || calls != 1) { bad = bad + 32; }
+
+    let view: i64[] = b.arr[..];
+    if (view[2] != 10) { bad = bad + 64; }
+
+    garr[i] = 77;
+    go.inner.b = garr[i] + 1;           // global nested field chain
+    go.z = go.inner.b * 2;
+    if (garr[1] != 77 || go.inner.b != 78 || go.z != 156 || go.inner.a != 0) { bad = bad + 128; }
+
+    if (bad != 0) { return bad % 256; }
+    return 42;
+}

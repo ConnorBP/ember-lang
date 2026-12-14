@@ -1,0 +1,10 @@
+// expect-error: cannot compare by-value struct / fixed-array values
+// Security round 2 (RC22): `==` on by-value structs has no lowering on any
+// backend (it fails closed); sema now gives one clear diagnostic.
+struct P { a: i64; b: i64; }
+fn main() -> i64 {
+    let p = P { a: 1, b: 2 };
+    let q = P { a: 1, b: 2 };
+    if (p == q) { return 1; }
+    return 2;
+}

@@ -5,7 +5,8 @@
 // the codegen produces valid x64 bytes. main() returns 0 on full success, or a
 // nonzero code identifying the first failing check.
 //
-// Run: ./buildt/ember_cli.exe run self_hosted/codegen_test.ember --fn main
+// Run: ./buildt/ember_cli.exe run self_hosted/codegen_test.ember --fn main --ffi
+//   (--ffi: main prints the full failure code; exit status is 0 or 1)
 // (exit 0 == all tests pass).
 //
 // Verification strategy:
@@ -699,7 +700,7 @@ fn test_arm64_structure() -> i64 {
     return 0;
 }
 
-fn main() -> i64 {
+fn run_all_checks() -> i64 {
     let mut r: i64 = 0;
 
     // auto-target the host arch (the codegen also does this per codegen() call,
@@ -736,5 +737,20 @@ fn main() -> i64 {
     r = test_expanded_features(); if (r != 0) { return r; }
 
     // every check passed
+    return 0;
+}
+
+// ctest runs this file as `ember_cli run <file> --fn main --ffi` and checks the
+// process exit status, which POSIX truncates to 8 bits: a failure code that is
+// a multiple of 256 (lex_test 2048/3072, parse_test 1024/12032) used to exit 0
+// and pass. Print the full failure code and exit 1 instead.
+fn main() -> i64 {
+    let r: i64 = run_all_checks();
+    if (r != 0) {
+        print("self-hosted test FAILED with check code ");
+        print_i64(r);
+        println("");
+        return 1;
+    }
     return 0;
 }

@@ -1,0 +1,10 @@
+// Security audit F4/K1: a bare `fn` never converts back to a recorded
+// signature (Type::same(bare, recorded) is false) - laundering `&rd` through
+// a bare return would let the recorded call site marshal two i64s into a
+// slice-taking target.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn widen(f: fn) -> fn { return f; }
+fn main() -> i64 {
+    let g: fn(i64, i64) -> i64 = widen(&rd);
+    return g(4096, 1);
+}

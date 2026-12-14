@@ -1,0 +1,23 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// Same loop-order shape inside a lambda whose capture is named like a global:
+// the pre-pass has to treat the capture as a local, not as the global.
+// (Capturing an array is itself an error in v1; the `return v` error below is
+// the one this file pins.)
+global TABLE: i64[3] = [1, 2, 3];
+fn leak() -> i64 {
+    let TABLE: i64[3];
+    TABLE[0] = 4;
+    let f = fn(n: i64, p: i64[]) -> i64[] {
+        let mut v: i64[] = p;
+        let mut i: i64 = 0;
+        while (i < n) {
+            if (i == 1) { return v; }
+            v = TABLE[..];
+            i = i + 1;
+        }
+        return p;
+    };
+    let s: i64[] = f(3, TABLE[..]);
+    return s[0];
+}
+fn main() -> i64 { return 0; }

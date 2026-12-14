@@ -1,0 +1,23 @@
+// expect: 42
+// x86 IR (emit_x64) F121 port: an ordinary LoadFrame used to home its result
+// AT the variable's mutable frame slot, so a value read BEFORE a later
+// assignment to the same local observed the NEW value once the assignment
+// ran (left-to-right evaluation requires the old one). Int, f64 and a loop-
+// carried local; ARM64 and the x86 tree-walker always returned 42.
+fn main() -> i64 {
+    let mut a: i64 = 5;
+    let mut b: f64 = 1.5;
+    let r: i64 = a + (a = 9);          // 5 + 9 = 14
+    let q: f64 = b + (b = 4.0);        // 1.5 + 4.0 = 5.5
+    if (r != 14) { return 100 + r; }
+    if (q != 5.5) { return 77; }
+    let mut y: i64 = 7;
+    if (y + (y = 5) != 12) { return 78; }
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while (i < 4) {
+        acc = acc + (i * 10 + (i = i + 1));   // old i, then i+1
+    }
+    if (acc != 70) { return 79; }          // 1 + 12 + 23 + 34
+    return 42;
+}

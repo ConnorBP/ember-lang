@@ -369,10 +369,72 @@ the way down.
 > implemented + tested via the `gc_new`/`delete` surface, ready for when it
 > does); (2) `new Type{...}` syntax with typed field access (a pointer-type
 > system; ember structs are value types today) — the `gc_new`/`gc_delete`
-> natives are the heap-management substrate it would build on; (3) coroutine
-> suspended-frame rooting (#21); (4) per-context shared heaps. See
+> natives are the heap-management substrate it would build on; (3) ~~coroutine
+> suspended-frame rooting (#21)~~ **implemented (2026-12, F36/F46/F60/F62):**
+> a suspended coroutine's GC frame-record chain is parked on a list the
+> collector scans (`gc::GcParkedChain`, linked through the context's
+> `gc_parked_chains`; `extensions/coroutine/ext_coroutine.cpp`
+> `park_chain` / `unpark_chain`), so envs referenced only from a suspended
+> coroutine's frames stay rooted across `coroutine_next`; (4) per-context
+> shared heaps. See
 > `extensions/gc/ext_gc.hpp` (the design + WHAT REMAINS) + `../ROADMAP.md`
 > Tier 3 (Tracing GC — ✓ core shipped + integration shipped).
+>
+> **Collection is budget-metered (2026-12, R18).** Collection work a script
+> triggers through a native (`gc_collect`, or the collect-before-alloc of
+> `gc_new` / a GC lambda env) is charged to the **metered context's**
+> instruction budget (live objects + root slots + trace candidates). The
+> metered context is the context GC-attached on the calling thread
+> (`gc_attach_context`), else `ember::tls_worker_context` (set by
+> `ext_thread` around a `thread_spawn` worker's call, in-context or keyed,
+> or by a host that declares its context for metering without attaching it). The
+> charge saturates `budget_remaining` at 0. On the JIT backends the trap
+> fires at the next budget check (function entry or loop back-edge,
+> `SAFETY_AND_SANDBOX.md` §3), so straight-line code after the native keeps
+> running until that check; the ThinIR interpreter (WASM) re-checks right
+> after the native returns and traps `BudgetExceeded` there. **Exhausted
+> budget refuses collection (2026-12, round 3, RC58):** once the metered
+> context's `budget_remaining` is `<= 0`, a script `gc_collect()` returns 0
+> without walking anything and the collect-before-alloc of `gc_new` / a GC
+> lambda env is skipped (the allocation still proceeds). With a metered
+> context, collector work done for a script is therefore bounded, per budget
+> refill, by its budget plus the one cycle that crossed zero; before this, K
+> straight-line collects over L live objects ran K*L units past the budget.
+> A host that leaves `budget_remaining` at its `INT64_MAX` default is never
+> refused. The host API `ext_gc::gc_collect()` is not metered.
+>
+> **No metered context, no metering (2026-12, round 3b).** With no
+> `gc_attach_context` on the running thread and no `tls_worker_context`,
+> script collections are neither charged nor refused: collector work is
+> unmetered whatever the budget, so a loop of `gc_collect()` over a large
+> heap runs for as long as its loop budget lasts, at full collector cost per
+> iteration. A host that runs untrusted scripts must attach the context it
+> calls them with (`gc_attach_context`, which also makes rooting precise),
+> or at least declare it as `tls_worker_context` around the call. Code with
+> no budget checks (a raw `.em` built without context-register guards)
+> never traps, so once collection work has used up its per-call budget its
+> later collections are refused and its heap grows until the RSS failsafe
+> (before round 3b those collections ran under `pipe` / `--load-em`). Declaring
+> a context that no thread has GC-attached meters only and leaves rooting
+> unchanged (envs stay pinned); declaring one that some host thread HAS
+> attached (an in-context worker's case) also makes this thread's heap root
+> precisely through it. `ember_cli` covers every script-running path:
+> `run`, `test`, `bench` and the `--tick` thread attach their context, and
+> `pipe`, `live` and `run --load-em` declare theirs for metering only. They
+> are not attached: an attachment stops `ext_gc` pinning lambda envs and
+> roots them only through GC frame records, and a loaded `.em` module's
+> re-emitted code (`run --load-em`, a `.em` pipe stage) has none (the loader
+> never sets `use_gc_env`). `live` and `.ember` pipe stages are compiled
+> with `use_gc_env=false`, so they put no lambda envs on the GC heap; they
+> are left unattached for uniformity. `ember_wasm` attaches. Before round 3b, `pipe`, `live` and `--load-em` ran collections
+> unmetered (a 1e8-budget pipe stage ran ~5e8 units of collector work).
+>
+> **Heap growth can abort the process (F101).** `GcHeap::alloc` calls the
+> process-global RSS failsafe (`safety::check_memory_limit`) every ~64 MiB of
+> live-byte growth. Past `safety::memory_limit_kb()` (default 2 GiB of RSS
+> growth since the baseline) it `abort()`s: process death, not a trap. Hosts
+> resize or disable it with `safety::set_memory_limit_kb` (0 = off;
+> `BINDING_API.md`).
 
 Recorded here so the reasoning isn't lost: a tracing GC would be
 needed only if script code could create heap references with

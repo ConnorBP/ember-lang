@@ -34,6 +34,10 @@
 //                                  remains bounded, non-null, and within the
 //                                  same ABI/visibility domain without an
 //                                  expected-key comparison or a memory fault.
+//                                  Since TC63 (round 2) a route word that
+//                                  selects any slot but the plan's slot for
+//                                  the requested callable is refused with
+//                                  nothing published (no epoch advance).
 //   - guard pins old page:        a guard acquired before publication pins the
 //                                  old executable page until released; the
 //                                  old page remains callable while the guard
@@ -300,6 +304,7 @@ struct KeyedModule {
     ModuleLayoutPlan plan;
     RecordBuilderStorage st;
     ModuleDispatchRecord rec{};
+    KeyedDispatchCodegen kd{};   // make_ctx's keyed descriptor (must outlive the ctx)
     uint64_t route_word = 0;
     uint64_t seed = 0;
     ember::context_t ctx{};
@@ -424,12 +429,15 @@ static std::unique_ptr<KeyedModule> build_keyed_module(
     ctx.fn_allowlist_base = int64_t(m->allowlist.data());
     ctx.fn_slot_count = m->slot_count;
     if (trap_stub) { ctx.trap_stub = trap_stub; ctx.trap_ctx = &m->ctx; }
-    {
-        KeyedDispatchCodegen kd{};
-        kd.runtime_key = RuntimeKeyLocation::R15;
-        kd.module_record = &m->rec;
-        ctx.keyed_dispatch = &kd;
-    }
+    // The descriptor must outlive every compile that reads ctx.keyed_dispatch:
+    // declared inside the block that set the pointer, it died at the closing
+    // brace and the compiler read module_record from dead stack (whether the
+    // bit-63 cross-handle guard skip was emitted then depended on what reused
+    // that stack slot).
+    KeyedDispatchCodegen kd{};
+    kd.runtime_key = RuntimeKeyLocation::R15;
+    kd.module_record = &m->rec;
+    ctx.keyed_dispatch = &kd;
     ctx.enable_ir_backend = false;
 
     m->ctx.budget_remaining = 2'000'000'000LL;
@@ -482,12 +490,12 @@ static CodeGenCtx make_ctx(KeyedModule& m) {
     ctx.fn_slot_count = m.slot_count;
     ctx.trap_stub = reinterpret_cast<void*>(khr_trap);
     ctx.trap_ctx = &m.ctx;
-    {
-        KeyedDispatchCodegen kd{};
-        kd.runtime_key = RuntimeKeyLocation::R15;
-        kd.module_record = &m.rec;
-        ctx.keyed_dispatch = &kd;
-    }
+    // The returned ctx points at m.kd (lives as long as the module), not at a
+    // local of this function (that pointer dangled once make_ctx returned).
+    m.kd = KeyedDispatchCodegen{};
+    m.kd.runtime_key = RuntimeKeyLocation::R15;
+    m.kd.module_record = &m.rec;
+    ctx.keyed_dispatch = &m.kd;
     ctx.enable_ir_backend = false;
     return ctx;
 }
@@ -855,10 +863,14 @@ int main() {
     // 4. WRONG BUILD PROVIDER — a deliberately different build provider
     //    remains bounded, non-null, and within the same ABI/visibility
     //    domain without an expected-key comparison or a memory fault.
-    //    Supplying a different key is memory-safe but may replace a different
-    //    same-domain destination (§12.2). The reload must not crash, must not
-    //    perform an expected-key comparison, and the result must remain
-    //    inside the finite physical range.
+    //    Supplying a different key is memory-safe. Since TC63 (round 2) a
+    //    route word that selects a physical slot other than the plan's slot
+    //    for the requested logical callable (another callable or padding) is
+    //    REFUSED with nothing published and no epoch advance; it no longer
+    //    replaces a different same-domain destination. The reload must not
+    //    crash, must not perform an expected-key comparison, and any
+    //    published result must remain inside the finite physical range (the
+    //    assertions below accept either outcome).
     // =====================================================================
     {
         HotReloadDomain domain;

@@ -1,0 +1,13 @@
+// valid_fix2_hosts_flags_gc_env - TC41: a `// flags: --gc-env` header makes
+// `ember test` run this file with lambda envs on the tracing GC heap. A
+// capturing lambda's env is then a live GC object (gc_live() >= 1); without
+// the flag the env is not GC-allocated and gc_live() is 0 (returns 1, not 41).
+// flags: --gc-env
+// expect: 41
+fn main() -> i64 {
+    let k: i64 = 40;
+    let f = fn() -> i64 { return k; };
+    let live: i64 = gc_live();
+    if (live >= 1) { return f() + 1; }
+    return 1;
+}

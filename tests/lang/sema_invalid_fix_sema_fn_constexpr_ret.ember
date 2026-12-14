@@ -1,0 +1,4 @@
+// Security audit F3/K1: a constexpr fn cannot produce a fn handle.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+constexpr fn mk() -> fn(i64, i64) -> i64 { return 0; }
+fn main() -> i64 { let h = mk(); return h(4096, 1); }

@@ -155,12 +155,15 @@ extern "C" {
     }
     static void n_array_set_u8(int64_t h, int64_t i, int64_t v) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); if (s && i>=0 && i<int64_t(s->bytes.size())) s->bytes[size_t(i)] = uint8_t(v); }
     static int64_t n_array_get_u8(int64_t h, int64_t i) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); return (s && i>=0 && i<int64_t(s->bytes.size())) ? int64_t(s->bytes[size_t(i)]) : 0; }
-    static void n_array_set_f32(int64_t h, int64_t i, float v) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); if (s && i>=0 && s->elem_size==4 && size_t(i) < s->bytes.size()/s->elem_size) std::memcpy(&s->bytes[size_t(i)*4], &v, 4); }
-    static float n_array_get_f32(int64_t h, int64_t i) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); float v=0; if (s && i>=0 && s->elem_size==4 && size_t(i) < s->bytes.size()/s->elem_size) std::memcpy(&v, &s->bytes[size_t(i)*4], 4); return v; }
+    // F134: every index check below compares in 64 bits (uint64_t) BEFORE any
+    // size_t narrowing — on wasm32 size_t(i) reduces i mod 2^32, so an index
+    // >= 2^32 used to alias an in-bounds element instead of being a no-op.
+    static void n_array_set_f32(int64_t h, int64_t i, float v) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); if (s && i>=0 && s->elem_size==4 && uint64_t(i) < uint64_t(s->bytes.size()/s->elem_size)) std::memcpy(&s->bytes[size_t(i)*4], &v, 4); }
+    static float n_array_get_f32(int64_t h, int64_t i) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); float v=0; if (s && i>=0 && s->elem_size==4 && uint64_t(i) < uint64_t(s->bytes.size()/s->elem_size)) std::memcpy(&v, &s->bytes[size_t(i)*4], 4); return v; }
     static void n_array_set_i64(int64_t h, int64_t i, int64_t v) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* s = arr_slot(h);
-        if (s && i>=0 && s->elem_size==8 && size_t(i) < s->bytes.size()/s->elem_size) {
+        if (s && i>=0 && s->elem_size==8 && uint64_t(i) < uint64_t(s->bytes.size()/s->elem_size)) {
             std::memcpy(&s->bytes[size_t(i)*8], &v, 8);
             // c1: an i64 slot can hold a managed pointer. Register the trace
             // callback (idempotent) so a future collect sees this slot, and
@@ -172,7 +175,7 @@ extern "C" {
                                             reinterpret_cast<void*>(static_cast<uintptr_t>(v)));
         }
     }
-    static int64_t n_array_get_i64(int64_t h, int64_t i) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); int64_t v=0; if (s && i>=0 && s->elem_size==8 && size_t(i) < s->bytes.size()/s->elem_size) std::memcpy(&v, &s->bytes[size_t(i)*8], 8); return v; }
+    static int64_t n_array_get_i64(int64_t h, int64_t i) { std::lock_guard<std::mutex> lock(g_store_mutex); auto* s = arr_slot(h); int64_t v=0; if (s && i>=0 && s->elem_size==8 && uint64_t(i) < uint64_t(s->bytes.size()/s->elem_size)) std::memcpy(&v, &s->bytes[size_t(i)*8], 8); return v; }
     static void n_array_push_u8(int64_t h, int64_t v) {
         std::lock_guard<std::mutex> lock(g_store_mutex);
         auto* s = arr_slot(h);
@@ -229,7 +232,9 @@ extern "C" {
         auto* s = arr_slot(h);
         if (!s || i < 0 || s->elem_size == 0) return;
         size_t count = s->bytes.size() / s->elem_size;
-        if (size_t(i) >= count) return;
+        // F134: compare in 64 bits before narrowing (wasm32: size_t(i) wraps
+        // an index >= 2^32 onto an in-range element).
+        if (uint64_t(i) >= uint64_t(count)) return;
         size_t off = size_t(i) * size_t(s->elem_size);
         s->bytes.erase(s->bytes.begin() + ptrdiff_t(off),
                        s->bytes.begin() + ptrdiff_t(off + size_t(s->elem_size)));

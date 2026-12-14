@@ -452,24 +452,115 @@ needed - pure host C++ against the v1 `NativeFn`/`TypeBuilder` API.
   exactly as the original Tier 2 entry predicted. Spec/plan: `planning/plan_FUNCTION_REFS.md`.
 
   **Two documented open items** (from `planning/plan_FUNCTION_REFS.md` §9.3/§9.5):
-  - **The bare-`fn` signature hole.** A `fn`-typed *parameter* (`fn h`,
-    with no recorded signature) accepts any args at the call site — sema
-    does not type-check them, the runtime guard still validates the handle
-    is a registered slot before dispatch, and the called code obeys all
-    budgets/bounds. This is a **type-soundness hole, not a sandbox
-    violation** (a `let f: fn = &add; f(1);` call dispatches into `add`
-    with `rcx=1, rdx=garbage` and returns a garbage result with no sema
-    error). **The fix — `fn(i64)->i64` parameterized function types —
-    ✓ SHIPPED.** A `fn(Args)->Ret`-typed parameter records its signature
-    (`has_recorded_sig`) and sema type-checks the call-site args against
-    it, closing the hole for the typed form; a bare `fn` stays the unsound
-    backward-compat fallback (the runtime guard still validates the
-    handle). Supports higher-order types (`fn(i64)->fn(i64)->i64`,
-    `fn(fn(i64)->i64)->i64`), `fn()->void`, and fn types in struct fields.
-    Pinned by `examples/fn_types_test.cpp` (ctest `fn_types`) +
-    `tests/lang/valid_fn_types.ember`. The guard ensures the *call target*
-    is always safe; with a typed `fn(Args)->Ret` the *args* are now
-    type-checked too. The bare-`fn` form remains for backward compat.
+  - **The bare-`fn` signature hole — RE-CLASSIFIED as a SANDBOX VIOLATION
+    and restricted (security audit 2026-11, F1/F3/F4/F5).** The earlier
+    disposition ("a type-soundness hole, not a sandbox violation — the
+    called code obeys all budgets/bounds") was **wrong**. A slice
+    parameter's bounds come from the `{ptr,len}` words the *caller* passes,
+    so a call whose argument words are not checked against the target's
+    real signature is a full read/write primitive: two `i64`s passed to a
+    `fn(s: i64[])` target forge an arbitrary `{ptr,len}`, a slice passed to
+    an `(i64, i64)` target leaks its raw stack address, and on x86 a
+    struct-returning target writes through the caller's first argument
+    (its hidden result pointer). The runtime guard only proves the slot is
+    registered, never that its signature matches. Reproduced end-to-end
+    (leak + write at a chosen address, host SIGSEGV at 0x4141414141). The
+    same primitive was reachable by forging handles with integer
+    arithmetic (`&f + 1`, `let h: fn(..) = 0`) and by bridging 16-byte
+    lambdas and 8-byte handles.
+    **Current rule (contract K1, sema):** a fn-handle type is never an
+    integer (no literal adaptation, arithmetic, bitwise, unary, compound
+    assignment or constexpr fold produces/accepts one); a lambda
+    (`{slot, env}`) and a fn handle are never interchangeable (no implicit
+    bridge in `types_compatible`; legitimate lambda flows are upgraded to
+    lambda-typed params by a fixpoint pre-pass and every call site is
+    re-checked); `Type::same` treats bare `fn` and `fn(A)->R` as DISTINCT,
+    and the only coercion is a recorded handle flowing INTO a bare `fn`
+    slot when its signature is **scalar-safe** (≤ 4 params, each a plain
+    integer/bool/float, return plain scalar or void). A call through a
+    bare `fn` passes at most 4 plain scalar args, so an arity or int/float
+    disagreement can only yield garbage scalars, never a forged pointer.
+    A bare handle never converts back to a recorded type. Calls to and
+    handles of signature-less (v1 `.em`) exports are rejected. Defence in
+    depth (other groups, contract K1): emitters fix typed handle/lambda
+    marshalling; the WASM interpreter's `CallIndirect` checks the callee's
+    parameter word layout. `fn(Args)->Ret` remains the recommended,
+    fully-checked form. Pinned by `tests/lang/valid_fn_types.ember`
+    (`bare_compat` with a scalar-safe target) and the
+    `tests/lang/sema_invalid_fix_sema_*` regressions.
+    **Repair round (2026-12):** the scalar-safe argument rests on every
+    handle's recorded signature describing its real target, so the
+    remaining ways to pair one fn's slot with another fn's signature are
+    closed too: (a) every sema FuncDecl lookup (`&f`, borrow/retain facts,
+    the lambda param upgrade, constexpr folding) is keyed by the QUALIFIED
+    name a call resolves to (a bare-name match picked an earlier
+    `namespace N { fn f }`); (b) names beginning with `__` are reserved
+    (a user `N::__lambda_0` or a param named `__env` impersonated the
+    compiler's lambda body / hidden env param); (c) fn handles and lambdas
+    never cross a module boundary - an intra-module handle is a slot in
+    its OWN module's dispatch table, so a cross-module call or `&mod::fn`
+    whose export signature holds a fn handle / lambda anywhere (param,
+    return, inside an aggregate) is rejected until handles carry a
+    module-qualified form across the boundary. Known limit: a `bool` argument through a bare `fn`
+    reaches the callee un-normalized (any non-zero word); no memory-safety
+    impact (bool is never used as an address or bound), normalization at
+    callee entry is a lowering follow-up.
+  - **Capturing lambdas that escape their frame (repair round 2026-12).**
+    Without GC lambda environments a lambda's env is a temp in the frame
+    that created it; storing a capturing lambda in a global, returning it,
+    or handing it to a retaining/opaque callee leaves a dangling env whose
+    captured words (captured fn handles included) read back stack data
+    after that frame returns. Sema cannot see `CodeGenCtx::use_gc_env`, so
+    it marks the fn (`FuncDecl::lambda_env_escapes`, still with the
+    warning) and lowering/codegen refuse to compile a marked fn unless GC
+    lambda environments are on. A capture-free lambda literal is exempt.
+  - **Sema rules added in the second fix round (2026-12).** Each one
+    replaces a silent miscompile, a host crash or a backend-only
+    compile failure with one sema diagnostic on every backend:
+    a stack-backed slice passed to a LAMBDA call is rejected like one passed
+    to a fn-handle call (the lambda body is not resolved at the call site,
+    so it may retain the slice), and a slice parameter forwarded into such a
+    call counts as retained / borrowed when any function the call may reach
+    (a lambda: assume yes) retains / returns it; a store whose target is a field / element
+    of a struct or fixed-array RVALUE (`(c ? a : b)[1] = v`, `(p = q).b = v`)
+    is rejected (an element of a slice stays assignable whatever produced
+    the slice); `==` / `<` on by-value structs and fixed arrays is rejected;
+    a by-value fixed-array argument or return is rejected (fixed-array
+    parameters may still be declared); `coroutine_start` accepts only `&f`
+    of a `fn() -> i64` or `fn(i64) -> i64` (its native parameter stays a bare
+    `fn`); an `@entry` / `@on_tick` / `@event` function must have the host
+    thunk shape `fn() -> void|int|bool` (the hosts' `host_signature_ok`); a
+    top-level slice global's initializer must be an array literal (or `""`),
+    since nothing else is baked at load; a global struct literal may OMIT a
+    slice field (it starts empty) but never a handle/lambda field; a direct
+    call or `&f` takes its dispatch slot from the FuncDecl it is
+    type-checked against, and a name the host slot map knows but the module
+    does not declare is an error. The parser, sema and `thin_lower` all walk
+    `else if` chains iteratively (`thin_lower` since the round-2 repair), so
+    chain length no longer consumes recursion depth on the ThinIR path: the
+    WASM build, whose frontend recursion cap is 256, now compiles and runs
+    the 600-arm `valid_else_if_chain_long` (RESULT 7; it used to be a clean
+    "recursion depth exceeded" compile error).
+  - **Slice borrow/retain analysis has no round cap (round 3, 2026-12).**
+    The sema pre-pass that decides whether a slice argument is retained
+    (stored to a global) or borrowed (returned) is a worklist run to its
+    least fixed point. The old round-robin loop stopped silently after 1024
+    rounds, so a reverse-declared forwarding chain longer than 1024 hops was
+    never fully analysed and a stack-backed slice passed to its head was
+    accepted (a dangling slice at run time). Such chains are now analysed,
+    which can reject programs that were wrongly accepted before
+    (`tests/lang/sema_invalid_fix3_frontend_{borrow,retain}_chain_1100.ember`).
+    A work budget backstops the worklist and fails closed with the compile
+    error `slice borrow/retain analysis exceeded its work budget ...`
+    rather than accepting an unproven program. The budget is metered in
+    real steps, max(2^23, 64 per AST node), so a valid program that needs
+    more is now rejected where it compiled before (slowly): in practice a
+    fn rotating ~225+ slice params through a call cycle, large recursive
+    groups passing ~20-24+ slice params per fn, or acyclic call graphs with
+    ~48+ (`SemaLimits::borrow_retain_steps` raises it for a trusted host). The `@entry` / `@on_tick` /
+    `@event` host-thunk shape rule listed above (TS6) is also a breaking
+    change: such a function that takes parameters, or returns anything but
+    `void`, `bool` or an integer, no longer compiles (`LIFECYCLE.md` §2.1).
   - **Cross-module function handles — ✓ SHIPPED.** `&mod::fn` produces a
     CROSS-MODULE handle (`is_cross_module_handle=true` + `module_alias` +
     `fn_name`, `src/ast.hpp`). Sema resolves it against the linked module's
@@ -642,6 +733,15 @@ lambdas-with-capture and coroutines, not classes.
   inside a namespace is callable intra-namespace by bare name and cross-
   namespace by qualified name. Pinned by `tests/lang/valid_namespaces.ember` +
   `valid_namespaces_intra_call.ember` + `valid_namespaces_two_ns.ember`.
+  **Limit (security repair 2026-12):** global NAMES must be unique across
+  namespaces (`namespace A { global v }` + top-level `global v` is a sema
+  error). Sema's globals map, every host's globals-block layout and the
+  load-time initializer key a global by its bare name (the qualified name is
+  an alias of that entry), so two same-named globals collapsed onto one slot -
+  typed as one and laid out as the other (out-of-block writes when their sizes
+  differ). Lifting this needs the whole pipeline (hosts' layout helpers,
+  `globals.hpp`, lowering) keyed by qualified name. Functions are unaffected
+  (they are keyed by qualified name everywhere).
 - **Preprocessor** - deliberately never; `engine.define(name,value)`
   (`planning/DESIGN.md` Section 8) + `const`/`constexpr` cover the legitimate
   compile-time-conditional needs without C-preprocessor footguns.
@@ -1115,7 +1215,15 @@ pervasive and error-prone.
   `sema_only`/`parse_only` modes), resets extension state between files, prints
   a `N/M passed` summary, exits non-zero on any failure, and is wired as the
   `ember_test_cli` ctest target. The bash `run_lang_tests.sh` stays as the
-  `lang_suite` ctest fallback. Zero new natives.
+  `lang_suite` ctest fallback. Zero new natives. Per-file directives
+  (security fix rounds): `// expect-error:` / `// expect-error-count:` pin a
+  negative fixture's diagnostic, `// expect-trap:` pins which trap ended a
+  run, and `// flags: --gc-env | --ffi` asks for run options. A flag that
+  widens permissions (`--ffi` / `--allow-io`: PERM_FFI, which also gates
+  `call_raw`) is honoured only with the operator's `--trust-test-flags`
+  (otherwise that file is `not ok` and is not run), so a directory of
+  untrusted files cannot grant itself raw native code
+  (`docs/spec/SAFETY_AND_SANDBOX.md` §6).
 
 ### Family B — ember as a scripting language with real I/O (SHIPPED 2026-07-11)
 

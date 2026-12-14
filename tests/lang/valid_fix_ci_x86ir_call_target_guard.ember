@@ -1,0 +1,17 @@
+// expect: 238
+// valid_fix_ci_x86ir_call_target_guard — F173 regression (x86 IR backend):
+// the operand-less CallTargetGuard validated whatever rax held instead of the
+// handle actually called. With a copied handle (`let h = f`) and --passes
+// cse/gvn the guard checked a stale value (base x86: exit 139). Registered in
+// CMakeLists.txt as ember_passes_fix_x86ir_call_target_guard_{cse,gvn}; the
+// lang suite runs it without passes. apply returns 1001 + 3 + 2 = 1006 and
+// main subtracts 768, so the entry returns exactly 238 on every platform
+// (Windows exit codes are 32-bit, not truncated to 8 bits). Keep apply as is:
+// it is the cse/gvn shape that reached the bug.
+fn inc(x: i64) -> i64 { return x + 1; }
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    let h = f;
+    let k: i64 = 1000;
+    return f(k) + x + h(1);
+}
+fn main() -> i64 { return apply(&inc, 3) - 768; }

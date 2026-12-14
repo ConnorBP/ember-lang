@@ -1,0 +1,9 @@
+// runtime_trap_fix_lower_nested_index_oob — F98: every level of a nested
+// index is bounds-checked. `m[1][k]` with k out of range must TRAP (exit
+// 70); it used to lower to VReg 0 with no bounds check at all.
+fn main() -> i64 {
+    let mut m: i64[4][4];
+    let k: i64 = 9;
+    m[1][k] = 5;
+    return m[1][k];
+}

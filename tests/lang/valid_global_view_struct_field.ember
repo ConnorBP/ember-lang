@@ -1,0 +1,19 @@
+// expect: 77
+// Views over storage inside a global aggregate: a struct's array field, an
+// array-of-struct element picked with a runtime index, and a field of that
+// element. All of it lives in the globals block, so each view may be
+// returned. (A global initializer that is not a literal folds to zero,
+// TYPE_SYSTEM section 12.2; main fills the arrays at run time.)
+struct Pad { n: i64; data: i64[4]; }
+struct Row { id: i64; cells: i64[2]; }
+global PAD: Pad = PAD;
+global ROWS: Row[3] = ROWS;
+fn pad_data() -> i64[] { return PAD.data[..]; }
+fn row_cells(i: i64) -> i64[] { return ROWS[i].cells[..]; }
+fn main() -> i64 {
+    PAD.data[0] = 1; PAD.data[3] = 4;
+    ROWS[2].cells[0] = 30; ROWS[2].cells[1] = 42;
+    let d: i64[] = pad_data();
+    let c: i64[] = row_cells(2);
+    return d[0] + d[3] + c[0] + c[1];   // 1 + 4 + 30 + 42 = 77
+}

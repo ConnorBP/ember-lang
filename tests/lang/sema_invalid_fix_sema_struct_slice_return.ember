@@ -1,0 +1,4 @@
+// Security audit F7: a stack slice wrapped in a struct local, returned.
+struct S { s: i64[]; }
+fn mk() -> S { let mut a: i64[4] = [1, 2, 3, 4]; let st = S { s: a[..] }; return st; }
+fn main() -> i64 { let r = mk(); return r.s[0]; }

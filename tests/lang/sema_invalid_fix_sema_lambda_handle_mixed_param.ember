@@ -1,0 +1,11 @@
+// Security audit F10/K1: once a param is upgraded to a lambda by one call
+// site, a `&fn` argument at another call site is a type error (no bridge).
+fn dbl(x: i64) -> i64 { return x * 2; }
+fn apply(g: fn(i64) -> i64, v: i64) -> i64 { return g(v); }
+fn main() -> i64 {
+    let c: i64 = 100;
+    let lam = fn(x: i64) -> i64 { return x + c; };
+    let a = apply(lam, 1);
+    let b = apply(&dbl, 7);
+    return a + b;
+}

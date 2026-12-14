@@ -89,6 +89,7 @@ struct LiveModule {
     HotReloadDomain domain;                       // persistent beside the table (HOT_RELOAD.md §0)
     std::unordered_map<std::string,int> slots;
     GlobalsBlock gb; std::vector<uint8_t> gbs;
+    HostGlobalsLayout glayout;                    // typed, overflow-checked layout (K6)
     Program prog;
     std::unordered_map<std::string, NativeSig> natives;
     OpOverloadTable ov;
@@ -138,8 +139,7 @@ static std::unique_ptr<LiveModule> compile_module(const std::string& src,
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { std::fprintf(stderr, "parse: %s\n", pr.error.c_str()); return nullptr; }
     m->prog = std::move(pr.program);
-    int si = 0;
-    for (auto& fn : m->prog.funcs) { m->slots[fn.name] = si++; fn.slot = m->slots[fn.name]; }
+    m->slots = assign_script_slots(m->prog);   // qualified keys (F89)
     m->layouts = build_struct_layouts(m->prog);
     m->prog.string_xor_key = 0;  // raw rodata (no __str_decrypt host native registered)
     auto sr = sema(m->prog, natives, m->slots, 0, nullptr, &m->layouts);
@@ -148,11 +148,30 @@ static std::unique_ptr<LiveModule> compile_module(const std::string& src,
         for (auto& e : sr.errors) std::fprintf(stderr, "  line %u: %s\n", e.line, e.msg.c_str());
         return nullptr;
     }
-    m->gbs.assign(m->prog.globals.size() * 8, 0);
+    // K6/F92: the typed, overflow-checked layout every host shares. It used to
+    // be globals.size() * 8 with no offsets, so the x86 tree-walker's index*8
+    // fallback placed an aggregate global past its 8-byte slot (heap overflow).
+    {
+        std::string lerr;
+        if (!compute_host_globals_layout(m->prog, m->layouts, m->glayout, &lerr)) {
+            std::fprintf(stderr, "globals layout: %s\n", lerr.c_str()); return nullptr;
+        }
+    }
+    m->gbs.assign(size_t(m->glayout.total_size), 0);
     m->gb.base = int64_t(m->gbs.data());
-    { uint32_t gi = 0; for (auto& g : m->prog.globals) { m->gb.index[g.name] = gi++; m->gb.types[g.name] = g.ty.get(); } }
+    {
+        std::string rerr;   // bare + `Ns::` keys, never overwriting
+        if (!register_host_globals(m->prog, m->glayout, m->gb, &rerr)) {
+            std::fprintf(stderr, "globals: %s\n", rerr.c_str()); return nullptr;
+        }
+    }
     // seed const global initializers (v3's `global frame_count : i64 = 0` -> 0).
-    eval_global_initializers(m->prog, GlobalInitCtx{m->gbs, m->gb.index, m->gb.types});
+    {
+        GlobalInitCtx gic{m->gbs, m->gb.index, m->gb.types};
+        gic.offsets = &m->gb.offsets; gic.sizes = &m->gb.sizes;
+        gic.backing_offsets = &m->glayout.backing_offsets; gic.structs = &m->layouts;
+        eval_global_initializers(m->prog, gic);
+    }
     m->table = std::make_unique<DispatchTable>(m->prog.funcs.size());
     CodeGenCtx ctx; ctx.globals_base = m->gb.base; ctx.dispatch_base = int64_t(m->table->base());
     ctx.natives = &natives; ctx.script_slots = &m->slots; ctx.structs = &m->layouts;
@@ -163,6 +182,7 @@ static std::unique_ptr<LiveModule> compile_module(const std::string& src,
     // the legacy g_globals_for_codegen path; the CLI uses this ctx path.
     ctx.globals_index = &m->gb.index;
     ctx.globals_types = &m->gb.types;
+    ctx.globals_offsets = &m->gb.offsets;   // typed per-global offsets (K6)
     for (auto& fn : m->prog.funcs) {
         auto cf = compile_func(fn, ctx);
         if (!finalize(cf)) { std::fprintf(stderr, "alloc_executable failed for %s\n", fn.name.c_str()); return nullptr; }
@@ -186,6 +206,7 @@ static CodeGenCtx make_ctx(LiveModule& m, const std::unordered_map<std::string, 
     ctx.natives = &natives; ctx.script_slots = &m.slots; ctx.structs = &m.layouts;
     ctx.globals_index = &m.gb.index;       // same thread-safe globals path as compile_module
     ctx.globals_types = &m.gb.types;
+    ctx.globals_offsets = &m.gb.offsets;
     return ctx;
 }
 
@@ -229,7 +250,11 @@ static bool bundler_roundtrip(LiveModule& m, const std::unordered_map<std::strin
 
     LoadedModule lm;
     std::string lerr;
-    if (!load_em_file(tmp.string().c_str(), lm, &lerr, nullptr, &natives)) {
+    // write_em_file emits raw native v3, which the loader refuses by default
+    // (only re-emitted v5/v6 IR is accepted). This is the demo's own
+    // just-written, trusted artifact, so opt into the back-compat raw path.
+    EmLoadPolicy raw_ok{0u, /*allow_raw_x86=*/true};
+    if (!load_em_file(tmp.string().c_str(), lm, &lerr, nullptr, &natives, nullptr, &raw_ok)) {
         std::printf("[FAIL] .em bundler: load_em_file: %s\n", lerr.c_str());
         std::filesystem::remove(tmp);
         return false;
@@ -382,8 +407,12 @@ int main() {
             // peek). For a clean deterministic v3 sequence, reseed frame_count=0
             // -- the host seeding global state before a phase is exactly the
             // pattern the docs prescribe (a host or @entry seeds globals).
-            // frame_count is global index 0 (the only global); zero its 8 bytes.
-            std::memset(m->gbs.data(), 0, 8);
+            // Zero frame_count's 8 bytes at its typed OFFSET (never index*8).
+            {
+                auto fit = m->gb.offsets.find("frame_count");
+                if (fit != m->gb.offsets.end() && size_t(fit->second) + 8 <= m->gbs.size())
+                    std::memset(m->gbs.data() + fit->second, 0, 8);
+            }
         }
     }
 

@@ -1,0 +1,10 @@
+// Security audit F4/K1: laundering through a NESTED signature position. With
+// a symmetric bare==recorded Type::same, fn(fn)->i64 matched
+// fn(fn(i64[])->i64)->i64, so `h(&add)` would hand `user` a scalar-safe
+// handle that it then calls with a slice (leaking the slice's address).
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn user(g: fn(i64[]) -> i64) -> i64 { return 0; }
+fn main() -> i64 {
+    let h: fn(fn) -> i64 = &user;
+    return h(&add);
+}

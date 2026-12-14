@@ -1,0 +1,20 @@
+// conc F94 (prior M2): work done by a thread_spawn worker on the shared
+// context is charged to the shared execution budget. restore_state used to
+// refund it, so 20 spawn+join rounds of a worker that alone exhausts the
+// budget completed (exit 20). Must trap BudgetExceeded like direct calls.
+fn w(n: i64) -> i64 {
+    let mut i: i64 = 0;
+    let mut s: i64 = 0;
+    while (i < n) { s = s + i; i = i + 1; }
+    return 1;
+}
+fn main() -> i64 {
+    let mut c: i64 = 0;
+    let mut k: i64 = 0;
+    while (k < 20) {
+        let t: i64 = thread_spawn(&w, 4000000);
+        c = c + thread_join(t);
+        k = k + 1;
+    }
+    return c;
+}

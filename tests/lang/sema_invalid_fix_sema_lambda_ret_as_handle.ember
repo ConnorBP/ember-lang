@@ -1,0 +1,7 @@
+// Security audit F17/K1: returning a lambda from a fn declared to return a
+// fn handle truncated it to its slot word.
+fn mk(c: i64) -> fn(i64) -> i64 {
+    let lam = fn(x: i64) -> i64 { return c; };
+    return lam;
+}
+fn main() -> i64 { let h = mk(5); return h(4096); }

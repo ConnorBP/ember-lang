@@ -1,0 +1,7 @@
+// expect-error: @entry function 'e' cannot be called by the host
+// Security round 2 (TS6 / K5): a by-value struct return needs a hidden result
+// pointer the host thunk never passes.
+struct Big { a: i64; b: i64; c: i64; }
+@entry
+fn e() -> Big { return Big { a: 1, b: 2, c: 3 }; }
+fn main() -> i64 { return 0; }

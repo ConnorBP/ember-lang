@@ -1,0 +1,3 @@
+// expect: 5
+// Security audit F32: native string handles keep working.
+fn main() -> i64 { let s = string_from_i64(12345); return string_length(s); }

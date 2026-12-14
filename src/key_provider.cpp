@@ -31,20 +31,34 @@ inline uint64_t fnv1a64(const uint8_t* data, size_t n, uint64_t h) {
     return h;
 }
 
-inline void put_u32_le(std::string& out, uint32_t v) {
-    for (int i = 0; i < 4; ++i)
-        out.push_back(static_cast<char>(static_cast<uint8_t>((v >> (8 * i)) & 0xFF)));
+// Incremental canonical serialization: each field is folded straight into the
+// running FNV-1a state (byte-identical to hashing the concatenated LE
+// serialization), so the provider material is never copied into a buffer.
+inline uint64_t fold_u32_le(uint64_t h, uint32_t v) {
+    uint8_t b[4];
+    for (int i = 0; i < 4; ++i) b[i] = static_cast<uint8_t>((v >> (8 * i)) & 0xFF);
+    return fnv1a64(b, sizeof(b), h);
 }
-inline void put_u64_le(std::string& out, uint64_t v) {
-    for (int i = 0; i < 8; ++i)
-        out.push_back(static_cast<char>(static_cast<uint8_t>((v >> (8 * i)) & 0xFF)));
-}
-inline void put_lpref_str(std::string& out, std::string_view s) {
-    put_u32_le(out, static_cast<uint32_t>(s.size()));
-    out.append(s.data(), s.size());
+inline uint64_t fold_lpref_str(uint64_t h, std::string_view s) {
+    h = fold_u32_le(h, static_cast<uint32_t>(s.size()));
+    return fnv1a64(reinterpret_cast<const uint8_t*>(s.data()), s.size(), h);
 }
 
 } // namespace
+
+void secure_zero(void* p, size_t n) noexcept {
+    if (!p || n == 0) return;
+    // Volatile stores are observable side effects the optimizer may not elide
+    // (portable across MinGW / clang / gcc / Emscripten without pulling in
+    // <windows.h> or relying on explicit_bzero / memset_s availability); the
+    // empty asm with a memory clobber additionally pins the stores before any
+    // later free/reuse of the buffer.
+    volatile uint8_t* vp = static_cast<volatile uint8_t*>(p);
+    for (size_t i = 0; i < n; ++i) vp[i] = 0;
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__EMSCRIPTEN__)
+    __asm__ __volatile__("" : : "r"(p) : "memory");
+#endif
+}
 
 ExtensionResult<uint64_t> DispatchKeyAdapter::route_word(const ModuleId& module,
                                                          uint32_t strategy_version,
@@ -67,16 +81,17 @@ ExtensionResult<uint64_t> DispatchKeyAdapter::route_word(const ModuleId& module,
     }
     // Canonical byte serialization: domain || module.name || module.version ||
     // strategy_version || the 32 derived bytes. Field-by-field little-endian,
-    // length-prefixed strings. NOT a native struct memcpy.
-    std::string b;
-    b.reserve(purpose.size() + module.name.size() + 32 + 16);
-    put_lpref_str(b, purpose);
-    put_lpref_str(b, module.name);
-    put_u32_le(b, module.version);
-    put_u32_le(b, strategy_version);
-    b.append(reinterpret_cast<const char*>(mat.value->data()), 32);
-    uint64_t word = fnv1a64(reinterpret_cast<const uint8_t*>(b.data()), b.size(),
-                            kFnv1aOffset);
+    // length-prefixed strings. NOT a native struct memcpy. Folded
+    // incrementally (bit-identical to hashing the concatenation) so the
+    // derived material is never copied into a heap buffer (F142); the local
+    // copy returned by the provider is wiped before returning.
+    uint64_t word = kFnv1aOffset;
+    word = fold_lpref_str(word, purpose);
+    word = fold_lpref_str(word, module.name);
+    word = fold_u32_le(word, module.version);
+    word = fold_u32_le(word, strategy_version);
+    word = fnv1a64(mat.value->data(), 32, word);
+    secure_zero(mat.value->data(), mat.value->size());
     return make_extension_result_ok(word);
 }
 

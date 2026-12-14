@@ -1,0 +1,31 @@
+// expect: 42
+// valid_global_struct_copy_far — regression for the ARM64 CopyBytes globals-
+// base clobber. copy_bytes used x10 both as the globals base and as its
+// out-of-range offset scratch, so with a global at a large offset (> 255,
+// here past a 512-byte array) and a struct-return temp below x29-256 (a 1 KiB
+// local first), the copy was retargeted to x29-relative STACK memory: `g4 =
+// mk4()` wrote the frame instead of the global (and could hit saved FP/LR).
+// Covers the <= 32 B (unrolled) and > 32 B (loop) copy paths. Returns 42 when
+// every global field and the local buffer hold the expected values.
+struct S4 { a: i64; b: i64; c: i64; d: i64; }
+struct S5 { a: i64; b: i64; c: i64; d: i64; e: i64; }
+global big : i64[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g4 : S4 = S4 { a: 0, b: 0, c: 0, d: 0 };
+global g5 : S5 = S5 { a: 0, b: 0, c: 0, d: 0, e: 0 };
+global sentinel : i64 = 77;
+fn mk4() -> S4 { return S4 { a: 1, b: 2, c: 3, d: 4 }; }
+fn mk5() -> S5 { return S5 { a: 5, b: 6, c: 7, d: 8, e: 9 }; }
+fn main() -> i64 {
+    let buf: u8[1024];
+    buf[0] = 11 as u8;
+    buf[1023] = 22 as u8;
+    g4 = mk4();
+    g5 = mk5();
+    let mut bad: i64 = 0;
+    if (g4.a != 1 || g4.b != 2 || g4.c != 3 || g4.d != 4) { bad = bad + 1; }
+    if (g5.a != 5 || g5.b != 6 || g5.c != 7 || g5.d != 8 || g5.e != 9) { bad = bad + 2; }
+    if ((buf[0] as i64) != 11 || (buf[1023] as i64) != 22) { bad = bad + 4; }
+    if (sentinel != 77) { bad = bad + 8; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

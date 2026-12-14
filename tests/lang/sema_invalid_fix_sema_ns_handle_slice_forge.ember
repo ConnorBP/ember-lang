@@ -1,0 +1,12 @@
+// Security repair K1-NS-HANDLE: `&f` is the top-level f(a: i64, b: i64); a
+// call through it with a slice argument must be rejected. Before the fix the
+// handle carried N::f's (i64[]) signature, so the slice's {ptr,len} words
+// reached f's two i64 params (pointer leak) - and the mirror shape forged a
+// slice from two integers (arbitrary read/write).
+global gv: i64[] = [1, 2, 3, 4];
+namespace N { fn f(s: i64[]) -> i64 { return 0; } }
+fn f(a: i64, b: i64) -> i64 { return a; }
+fn main() -> i64 {
+    let h = &f;
+    return h(gv);
+}

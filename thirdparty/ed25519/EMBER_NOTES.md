@@ -10,15 +10,50 @@ signed raw-x86 `.em` — Ed25519 over the `.em` content, verified before
 Vendored verbatim from **orlp/ed25519** (https://github.com/orlp/ed25519), the
 portable public-domain Ed25519 by Orson Peters. The C sources (`fe.c`, `ge.c`,
 `sc.c`, `sha512.c`, `keypair.c`, `sign.c`, `verify.c`, `add_scalar.c`,
-`key_exchange.c`, and their headers) are unchanged. See `license.txt` (the
+`key_exchange.c`, and their headers) are unchanged except for the ember
+patches listed under "Local patches" below. See `license.txt` (the
 zlib-style public-domain release) and `readme.md` (the upstream README — note the
 lowercase `readme.md`; on case-insensitive filesystems a separate `README.md`
 collides with it, so these ember notes live in `EMBER_NOTES.md`).
 
+## Local patches
+
+Both are in `sign.c` (plus their declarations in `ed25519.h`); every other file
+is as vendored.
+
+1. **Secret wipe in `ed25519_sign` (F142 / TC72).** Before returning,
+   `ed25519_sign` zeroes its secret temporaries with a volatile byte loop
+   (`ember_wipe`): the nonce `r[64]`, the challenge `hram[64]`, the
+   `sha512_context hash` (it absorbed the secret nonce prefix), and the
+   `ge_p3 R` nonce-multiplication intermediate. The signature bytes are
+   unchanged (the RFC 8032 test vector 1 known-answer check in
+   `examples/em_redteam_audit_test.cpp` pins them).
+2. **Misuse-resistant signing (F82 / TC71).** New
+   `ed25519_ember_key_pair_ok(pub, priv)` returns 1 only when `priv[0..32]` is
+   an RFC 8032-clamped scalar (`(priv[0] & 7) == 0`, `(priv[31] & 0x80) == 0`,
+   `(priv[31] & 0x40) != 0`) and `pub == [s]B` (constant-time compare). New
+   `ed25519_ember_sign_checked(...)` signs only after that check, verifies the
+   result under `pub`, and on any failure returns 0 with all 64 signature bytes
+   zero. orlp hashes the CALLER's `pub` into the challenge while the nonce
+   depends only on `priv[32..64]` and the message, so signing one message under
+   two different pubs (a stale pub, `priv[32..64]` passed as the pub, a NaCl
+   `seed||pk` buffer passed as priv) would reveal the private scalar.
+   `ember::ed25519::sign` (in `ed25519_ember.hpp`) calls the checked signer and
+   returns `bool`.
+
+## Key layout (orlp expanded private key)
+
+`priv = clamp(SHA-512(seed)[0..32]) || SHA-512(seed)[32..64]`. Both halves are
+secret (the second is the deterministic nonce prefix), `priv` contains **no**
+public key, and it is **not** the NaCl/libsodium `seed||pk` layout. No part of
+it may be published or used as a key id.
+
 ## What ember uses
 
-Only `ed25519_sign` / `ed25519_verify` / `ed25519_create_keypair` (the standard
-sign/verify/keygen surface). `add_scalar` and `key_exchange` ship in the lib for
+Only `ed25519_ember_sign_checked` (through `ember::ed25519::sign`, which wraps
+the upstream `ed25519_sign`) / `ed25519_ember_key_pair_ok` / `ed25519_verify` /
+`ed25519_create_keypair` (the standard sign/verify/keygen surface plus the two
+checked helpers above). `add_scalar` and `key_exchange` ship in the lib for
 completeness but are not called by ember. The C++ wrapper
 `ed25519_ember.hpp` gives ember a clean `std::array<uint8_t,32/64>` surface
 (`PubKey`, `PrivKey`, `Sig`, `keypair_from_seed`, `sign`, `verify`).

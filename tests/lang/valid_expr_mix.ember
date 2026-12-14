@@ -1,13 +1,20 @@
 // valid: casts, ternary, compound assign, logical/bitwise (no shift-assign -
-// <<= is not a v1 token; use d = d << 2)
+// <<= is not a v1 token; use d = d << 2). `d` is `let mut` (it is reassigned;
+// an immutable `let d` made this "valid" file a sema error), and main runs it:
+//   f(3, 4):  c = 4, d = (3 + 5) << 2 = 32           -> 36
+//   f(-2, 9): c = 0, d = (-2 + 5) << 2 = 12          -> 12
+// expect: 48
 fn f(x: i64, y: u32) -> i64 {
     let a: i64 = x + 1;
     let b: u64 = y as u64;
     let c: i64 = (x > 0) ? a : 0;
-    let d: i64 = x;
+    let mut d: i64 = x;
     d += 5;
     d = d << 2;
     let e: bool = (x > 0) && (y > 0) || (x == 0);
     let f2: i64 = (x & 255) | (y as i64);
     return c + d;
+}
+fn main() -> i64 {
+    return f(3, 4 as u32) + f(0 - 2, 9 as u32);
 }

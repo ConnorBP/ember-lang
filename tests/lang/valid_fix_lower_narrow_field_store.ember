@@ -1,0 +1,34 @@
+// expect: 42
+// valid_fix_lower_narrow_field_store — F54 / F56: stores into packed
+// narrow (<8 byte) struct fields and the zero-fill of a narrow / odd-sized
+// local are EXACT-width. They were 8-byte frame stores, clobbering the next
+// field, a neighbouring local (incl. the low bytes of a slice pointer), or
+// the hidden struct-return pointer of a struct-returning function.
+struct P { a: i32; b: i32; }
+struct Q { a: i32; }
+struct H { a: i16; b: i32; }
+fn field_neighbour() -> i64 { let mut p: P = P { a: 10 as i32, b: 20 as i32 }; p.a = 7 as i32; p.a += 1 as i32; return (p.a as i64) * 100 + (p.b as i64); }
+fn local_neighbour() -> i64 { let w: i64 = 210; let mut q: Q = Q { a: 1 as i32 }; q.a = -1 as i32; return w + (q.a as i64); }
+fn slice_neighbour() -> i64 {
+    let buf: i64[3] = [11, 22, 33];
+    let s: i64[] = buf[..];
+    let mut q: Q = Q { a: 0 as i32 };
+    q.a = -1 as i32;
+    return s[1] + (q.a as i64);
+}
+fn zero_fill() -> i64 { let mut w: i64 = 7; let mut a: u8[4]; a[0] = 1 as u8; let mut t: u8[3]; t[2] = 2 as u8; return w * 10 + (a[0] as i64) + (t[2] as i64) + (a[3] as i64); }
+fn mk() -> H { let mut h: H = H { a: 1 as i16, b: 2 as i32 }; h.a = 5 as i16; h.b = 6 as i32; return h; }
+fn first_local() -> i64 { let mut q: Q = Q { a: 1 as i32 }; q.a = 2 as i32; return q.a as i64; }
+fn main() -> i64 {
+    if (field_neighbour() != 820) { return 1; }
+    if (local_neighbour() != 209) { return 2; }
+    if (slice_neighbour() != 21) { return 3; }
+    if (zero_fill() != 73) { return 4; }
+    let h: H = mk();
+    if ((h.a as i64) != 5 || (h.b as i64) != 6) { return 5; }
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while (i < 50) { acc = acc + first_local(); i = i + 1; }
+    if (acc != 100) { return 6; }
+    return 42;
+}

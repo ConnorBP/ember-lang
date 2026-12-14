@@ -62,11 +62,16 @@ int main() {
     auto layouts = build_struct_layouts(pr.program);
 
     // Register the host Vec3 struct with C++-compatible layout
-    register_struct(layouts, "Vec3", {
-        {"x", bind_prim(Prim::F32)},
-        {"y", bind_prim(Prim::F32)},
-        {"z", bind_prim(Prim::F32)},
-    });
+    // register_struct returns false on a refused layout (duplicate host
+    // struct, unknown nested struct, size overflow); never ignore it.
+    if (!register_struct(layouts, "Vec3", {
+            {"x", bind_prim(Prim::F32)},
+            {"y", bind_prim(Prim::F32)},
+            {"z", bind_prim(Prim::F32)},
+        })) {
+        std::printf("FAIL: register_struct(Vec3) refused the layout\n");
+        return 1;
+    }
 
     // Verify the layout
     auto& vl = layouts.at("Vec3");

@@ -1,0 +1,11 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// A lambda capture is a copy in the lambda's environment, not global storage.
+// (v1 lambdas capture only scalars, so capturing an array is also its own
+// error; the view must still never be taken for a global one.)
+fn leak() -> i64 {
+    let cap: i64[3];
+    cap[0] = 1;
+    let f = fn() -> i64[] { return cap[..]; };
+    let s: i64[] = f();
+    return s[0];
+}

@@ -1,0 +1,12 @@
+// expect: 3
+// x86 IR (F41 / F70 / F75 / F102) regression: a tail call under precise GC
+// (--gc-env --passes tailcall) left this frame's GcFrameRecord linked, so the
+// tail callee's record linked to itself and gc_collect() spun forever in the
+// host. Must terminate on every backend.
+fn leaf(n: i64) -> i64 { let c: i64 = gc_collect(); return n + 1 + c * 0; }
+fn mid(n: i64) -> i64 { return leaf(n); }
+fn main() -> i64 {
+    let r: i64 = mid(1);
+    let c: i64 = gc_collect();
+    return r + 1 + c * 0;
+}

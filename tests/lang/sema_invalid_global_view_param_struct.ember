@@ -1,0 +1,6 @@
+// expect-error: cannot return a slice/view derived from a stack local
+// A by-value struct parameter holding an array is a frame copy too.
+struct Pad { n: i64; data: i64[4]; }
+global PAD: Pad = PAD;
+fn leak(p: Pad) -> i64[] { return p.data[..]; }
+fn main() -> i64 { return PAD.n; }

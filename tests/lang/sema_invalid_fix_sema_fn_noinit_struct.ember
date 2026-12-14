@@ -1,0 +1,4 @@
+// Security audit K1/F3: same through an uninitialized struct holding a handle.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+struct H { f: fn(i64, i64) -> i64; }
+fn main() -> i64 { let mut st: H; let g = st.f; return g(4096, 1); }

@@ -125,7 +125,7 @@ run_validation "obfuscation pipeline" \
     "subst,mba_expand,const_encode,opaque_pred,deadcode,str_encrypt,block_split"
 
 echo "--- Ember language suite (direct CLI path) ---"
-if ! ./ember_cli.exe test ../tests/lang; then
+if ! ./ember_cli.exe test ../tests/lang --trust-test-flags; then
     echo "WARNING: direct Ember language suite reported failures; coverage was retained" >&2
 fi
 cd ..

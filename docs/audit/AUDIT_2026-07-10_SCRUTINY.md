@@ -102,6 +102,21 @@ From a touch-rebuild (`cd buildt && ninja` → "no work to do", confirming the t
 | `tests/lang/sema_invalid_*` (≈30 files: `break_outside`, `recursive_struct`, `void_local`, `void_field`, `offsetof_*`, `same_scope_redeclaration`, `non_lvalue_assignment`, `implicit_narrowing`, `implicit_signedness`, `aggregate_global`, `local_slice_{return,global_store,assignment_escape}`, `switch_fallthrough`, `large_native_aggregate_arg`, etc.) | M9 invalid-form rejection + H11 local-slice escape + M10 aggregate global + M7 fallthrough + M8 const | **REAL** | Each is a minimal repro of one 07-09 M-finding; runner asserts sema ERROR. Passes iff the specific sema check exists. (Sampled `sema_invalid_recursive_struct.ember`, `sema_invalid_void_local.ember`, `sema_invalid_offsetof_field.ember` — all minimal, all targeted.) | None. |
 | `tests/lang/invalid_malformed_hex_empty.ember` / `invalid_malformed_hex_overflow.ember` / `invalid_numeric_suffix_{decimal,hex}.ember` | M13 malformed hex / numeric suffix | **REAL** | `0x` with no digits etc.; runner asserts parse ERROR. Passes iff the lexer no longer throws `std::stoull` exceptions. | None. |
 
+> **Correction (2026-11-30 security/quality round, finding F161):** the
+> `sema_invalid_*` row above overstated coverage. Several fixtures failed sema
+> for an UNRELATED reason, so they could not detect removal of the check they
+> are named for: `sema_invalid_for_cond_not_bool` / `sema_invalid_while_cond_not_bool`
+> (an immutable `let` also tripped "cannot assign to const variable"),
+> `sema_invalid_switch_bad_case` ("not all paths return a value"),
+> `sema_invalid_large_native_aggregate_arg` (generic arg-type mismatch on
+> `array_new`; `reject_large_native_aggregate` is never reached), and
+> `invalid_realtime_io` (`print` needs PERM_FFI, which the runners never grant).
+> The bash runner also accepted any nonzero exit (crashes included). The runner
+> now requires the diagnostic exit code and supports `// expect-error:`
+> substring / `// expect-error-count:` assertions; the for-loop fixture was
+> fixed and focused `sema_invalid_fix_ci_*` fixtures were added. The remaining
+> fixtures are tracked for their owners.
+
 **Verdict on the NEW-file enumeration: ZERO circular tests among the 52 NEW files.** Every NEW test either (a) builds the byte-exact defect-triggering stimulus (loader-hardening `0xfffffffc` reloc, `MAX_*+1` counts), (b) crosses a process boundary (CLI emit→load), (c) seeds nonvolatile registers through real asm and compares (win64_abi), or (d) uses the script's own `return`/sema-reject as the assertion so a wrong-code or missing-check path changes the outcome. None would pass with its fix reverted; none traps on a tautologically-trivial stimulus. The audit's "not circularly self-tested" claim is **CONFIRMED** for the new-file set.
 
 ### M4 budget test — concrete verdict

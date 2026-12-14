@@ -41,6 +41,56 @@ endif()
 # Build: emcmake cmake -G Ninja -DCMAKE_CXX_COMPILER=em++ -DEMBER_WASM_INTERP=ON -B buildwasm ..
 option(EMBER_WASM_INTERP "Build the WebAssembly ThinIR-interpreter target (Emscripten)" OFF)
 
+# ---- Execution hosts (F190 / TC68) ----
+# Scripts execute on Win64 x86-64 (the x86 JIT and its natives use the Win64
+# calling convention), Apple ARM64 (the AArch64 backend) and WASM (the
+# interpreter). On a SysV x86-64 host such as Linux, engine.cpp's ember_call_*
+# entry points fail closed (they throw), so every target builds but every
+# JIT-executing test fails there: only the frontend, the .em loader and the
+# interpreter-only targets are meaningful (the CI sanitizer-linux job builds
+# exactly those). EMBER_REQUIRE_JIT_HOST=ON turns this warning into an error.
+option(EMBER_REQUIRE_JIT_HOST "Fail configuration on a host that cannot execute JIT code" OFF)
+if(NOT EMBER_WASM_INTERP AND NOT WIN32 AND NOT APPLE
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(_ember_jit_host_msg
+        "ember: ${CMAKE_SYSTEM_NAME} x86-64 cannot execute JIT code (SysV host, Win64-convention JIT): "
+        "ember_call_* throw, so ember_cli run/test and every JIT-executing ctest fail here. "
+        "Frontend, .em loader and interpreter targets still work.")
+    if(EMBER_REQUIRE_JIT_HOST)
+        message(FATAL_ERROR ${_ember_jit_host_msg})
+    else()
+        message(WARNING ${_ember_jit_host_msg})
+    endif()
+endif()
+
+# ---- Apple AArch64 target (CM-emit_arm64, round 3b) ----
+# The AArch64-only pieces (the Darwin host->JIT thunks and coroutine context
+# switch .S files, and the tests that execute AArch64 code or use AArch64
+# register variables) follow the architecture the compiler TARGETS, not the
+# host: an x86_64 macOS build configured on Apple Silicon
+# (-DCMAKE_OSX_ARCHITECTURES=x86_64, the Rosetta mirror) still reports
+# CMAKE_SYSTEM_PROCESSOR = arm64, so a CMAKE_SYSTEM_PROCESSOR test added
+# AArch64 assembly to an x86_64 build and failed to compile
+# tests/emit_arm64_test.cpp. A compile probe sees the real target (it honours
+# CMAKE_OSX_ARCHITECTURES and -arch flags); a universal (multi-arch) build is
+# not AArch64-only and gets the portable paths.
+set(EMBER_APPLE_ARM64 OFF)
+if(APPLE AND NOT EMBER_WASM_INTERP)
+    include(CheckCXXSourceCompiles)
+    # Re-probe on every configure: check_cxx_source_compiles caches its
+    # result, and a reconfigure with a different CMAKE_OSX_ARCHITECTURES /
+    # -arch must not keep the old target's answer.
+    unset(EMBER_TARGET_IS_AARCH64 CACHE)
+    check_cxx_source_compiles("
+#if !defined(__aarch64__)
+#error \"not an AArch64 target\"
+#endif
+int main() { return 0; }" EMBER_TARGET_IS_AARCH64)
+    if(EMBER_TARGET_IS_AARCH64)
+        set(EMBER_APPLE_ARM64 ON)
+    endif()
+endif()
+
 if(MSVC)
     add_compile_options(/W4)
 else()
@@ -50,13 +100,24 @@ endif()
 # ---- Binary hardening flags (compile-time security mitigations) ----
 # Feature-detected so we only enable what the compiler supports.
 include(CheckCXXCompilerFlag)
+# Clang (incl. Apple clang on arm64) *accepts* target-inapplicable flags such as
+# -fstack-clash-protection with only an "argument unused" warning, so a plain
+# check_cxx_compiler_flag reports them as supported and every TU then warns.
+# Promote that warning to an error for the probes so detection is accurate.
+set(_ember_saved_required_flags "${CMAKE_REQUIRED_FLAGS}")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} -Werror=unused-command-line-argument")
+endif()
 check_cxx_compiler_flag("-fstack-protector-strong" EMBER_HAS_STACK_PROTECTOR_STRONG)
 check_cxx_compiler_flag("-fstack-clash-protection" EMBER_HAS_STACK_CLASH_PROTECTION)
 check_cxx_compiler_flag("-fcf-protection" EMBER_HAS_CF_PROTECTION)
+set(CMAKE_REQUIRED_FLAGS "${_ember_saved_required_flags}")
 if(EMBER_HAS_STACK_PROTECTOR_STRONG)
     add_compile_options(-fstack-protector-strong)
 endif()
-if(EMBER_HAS_STACK_CLASH_PROTECTION)
+# Not meaningful for wasm (linear-memory stack, no guard pages), and em++
+# accepts the flag in the probe but warns on every TU.
+if(EMBER_HAS_STACK_CLASH_PROTECTION AND NOT EMSCRIPTEN)
     add_compile_options(-fstack-clash-protection)
 endif()
 if(EMBER_HAS_CF_PROTECTION)
@@ -68,6 +129,22 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     if(EMBER_HAS_FORTIFY_SOURCE)
         add_compile_options(-D_FORTIFY_SOURCE=2)
     endif()
+endif()
+
+# ---- libFuzzer instrumentation (declared BEFORE every library) ----
+# The fuzz harnesses (tests/fuzz/, near the end of this file) are only useful
+# if the code they drive is instrumented too: -fsanitize=fuzzer on the harness
+# TU alone gives libFuzzer no coverage/CMP feedback from inside em_loader.cpp /
+# thin_ir_ser.cpp / lexer.cpp / parser.cpp and no ASan checks there. So with
+# ENABLE_FUZZERS every target in this build gets SanitizerCoverage (no libFuzzer
+# main: fuzzer-no-link) + ASan + UBSan; the harness targets add -fsanitize=fuzzer
+# on top for their link. Use a dedicated build directory for this, and point
+# BOTH CMAKE_C_COMPILER and CMAKE_CXX_COMPILER at clang (the vendored ed25519
+# sources are C; gcc rejects -fsanitize=fuzzer-no-link).
+option(ENABLE_FUZZERS "Build libFuzzer harnesses (Linux, requires -fsanitize=fuzzer support)" OFF)
+if(ENABLE_FUZZERS)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=fuzzer-no-link,address,undefined;-fno-omit-frame-pointer>")
+    add_link_options(-fsanitize=address,undefined)
 endif()
 
 # ---- vendored Ed25519 (F2 .em content authentication, docs/spec/SPEC_AUDIT_2026-07-10.md F2) ----
@@ -94,6 +171,18 @@ target_include_directories(ember_ed25519 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/thir
 target_compile_definitions(ember_ed25519 PUBLIC ED25519_NO_SEED)
 if(NOT MSVC)
     target_compile_options(ember_ed25519 PRIVATE -Wno-sign-compare -Wno-unused-parameter -Wno-unused-variable -Wno-missing-field-initializers)
+endif()
+# Deliberate UBSan suppression for the vendored ref10 field arithmetic: its
+# carry code left-shifts NEGATIVE limbs (`carry << 25`, fe.c / ge.c), which is
+# undefined in C99 but compiles to the intended two's-complement shift on
+# every supported compiler (ref10 / SUPERCOP rely on it, and C++20 / C23 define
+# it). Under ENABLE_FUZZERS (UBSan halt_on_error) it aborted em_signed and
+# em_redteam_audit on "left shift of negative value" before any ember code
+# ran. Only the shift-base check is dropped, only for this target; ASan and
+# the other UBSan checks stay on. Rewriting the vendored sources with
+# multiplications is the alternative (thirdparty/ is kept verbatim upstream).
+if(ENABLE_FUZZERS)
+    target_compile_options(ember_ed25519 PRIVATE "$<$<COMPILE_LANGUAGE:C>:-fno-sanitize=shift-base>")
 endif()
 
 # ---- core runtime lib: JIT memory, engine, .em serialize/load, module registry ----
@@ -162,7 +251,7 @@ endif()
 # Darwin ARM64 host->JIT ABI thunks (out-of-line AAPCS64 assembly). Installs
 # x19 = context_t* + marshals the script arg + blr the entry. plan_MACOS_ARM64.md
 # Phase 4 — replaces the engine.cpp inline-asm approach (which is x86-only).
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+if(EMBER_APPLE_ARM64)
     target_sources(ember PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/darwin_arm64_thunks.S PROPERTIES LANGUAGE ASM)
 endif()
@@ -263,6 +352,12 @@ list(APPEND EMBER_FRONTEND_SOURCES
 add_library(ember_frontend STATIC ${EMBER_FRONTEND_SOURCES})
 target_include_directories(ember_frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(ember_frontend PUBLIC ember)
+# engine.cpp (core ember) calls resolve_keyed_dispatch, which lives in
+# module_layout.cpp (ember_frontend). Declaring the reverse edge makes the two
+# static libraries one strongly connected component, so CMake repeats them on
+# the link line and GNU ld resolves the call even when libember.a is pulled in
+# late by an extension library (sema_check on MinGW, CI 2026-12-01).
+target_link_libraries(ember INTERFACE ember_frontend)
 
 # ---- import lib: textual `import "path";` inclusion resolver (the bundle mechanism, BUNDLING_AND_EM_MODULES.md Section 1.2) ----
 add_library(ember_import STATIC src/import.cpp)
@@ -325,7 +420,7 @@ ember_add_extension(thread   extensions/thread/ext_thread.cpp)   # Tier 4: in-co
 # __APPLE__); the Darwin ctx-switch .S is compiled into the extension lib.
 if(WIN32)
     ember_add_extension(coroutine extensions/coroutine/ext_coroutine.cpp) # #21 coroutines with yield (Windows fibers)
-elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+elseif(EMBER_APPLE_ARM64)
     add_library(ember_ext_coroutine STATIC extensions/coroutine/ext_coroutine.cpp)
     target_include_directories(ember_ext_coroutine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/extensions/coroutine)
     target_link_libraries(ember_ext_coroutine PUBLIC ember_frontend)
@@ -422,11 +517,19 @@ add_test(NAME em_loader_hardening COMMAND em_loader_hardening_test)
 # seals it (pthread_jit_write_protect_np + mprotect EXEC + sys_icache_invalidate),
 # executes it, and frees it. Also exercises the two-phase alloc_rw->patch->seal
 # path. Apple-only (the W^X mechanism is Apple-Silicon-specific).
+# CM-emit_arm64 (round 3b): the tests in this block that execute AArch64 code,
+# select the AArch64 backend through compile_func, or use AArch64 register
+# variables are gated on EMBER_APPLE_ARM64 (the TARGET architecture), so an
+# x86_64 macOS build (the Rosetta mirror) configures and compiles cleanly. The
+# arch-neutral ones (arm64_emitter byte tests, thin_interp, aapcs64_classify)
+# stay on every Apple build.
 if(APPLE)
+  if(EMBER_APPLE_ARM64)
     add_executable(jit_memory_darwin_test tests/jit_memory_darwin_test.cpp)
     target_link_libraries(jit_memory_darwin_test PRIVATE ember ember_ed25519)
     add_test(NAME jit_memory_darwin COMMAND jit_memory_darwin_test)
     set_tests_properties(jit_memory_darwin PROPERTIES TIMEOUT 30)
+  endif()
     # Phase 3: the ARM64 assembler byte-exact unit tests (arm64_emitter.hpp).
     # Header-only emitter; the test is standalone (links no ember libs).
     add_executable(arm64_emitter_test tests/arm64_emitter_test.cpp)
@@ -439,14 +542,21 @@ if(APPLE)
     # native/script calls; frame-only (no regalloc); safety OFF (no x19 access)
     # so a raw AAPCS64 C call works. Links ember + ember_frontend (emit_arm64
     # + lower_function + jit_memory) + ember_ed25519 (transitive ember dep).
+    # AArch64-only: AArch64 register variables (asm("x0")..) + executes ARM64.
+  if(EMBER_APPLE_ARM64)
     add_executable(emit_arm64_test tests/emit_arm64_test.cpp)
     target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
     add_test(NAME emit_arm64 COMMAND emit_arm64_test)
-    add_executable(dbg_lambda_test tests/dbg_lambda_test.cpp)
+    # dbg_lambda_test is a self-described TEMPORARY debug harness (it dumps
+    # thin IR + ARM64 bytes and asserts nothing), so it is not a test gate:
+    # kept buildable on demand (`--target dbg_lambda_test`), but out of `all`
+    # and out of ctest.
+    add_executable(dbg_lambda_test EXCLUDE_FROM_ALL tests/dbg_lambda_test.cpp)
     target_link_libraries(dbg_lambda_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
     set_tests_properties(emit_arm64 PROPERTIES TIMEOUT 30)
+  endif()
     # WASM W0 (plan_WASM.md): the ThinIR interpreter end-to-end gate. Lowers
     # real ember sources to ThinFunction (via lower_function) then runs them
     # through interpret_thin (the C++ interpreter) + asserts the correct i64/
@@ -474,6 +584,9 @@ if(APPLE)
     # mirroring the tests/lang/valid_coroutine_*.ember scripts. Links the
     # coroutine extension (which carries the .S) + ember (ember_call_i64 thunk)
     # + ember_frontend (emit_arm64/lower_function) + ember_ed25519 (transitive).
+    # AArch64-only from here to the end of the block: the Darwin context
+    # switch, ARM64 codegen rejection, and the x18 scan of emitted ARM64 code.
+  if(EMBER_APPLE_ARM64)
     add_executable(coroutine_darwin_test tests/coroutine_darwin_test.cpp)
     target_link_libraries(coroutine_darwin_test PRIVATE
         ember ember_frontend ember_ed25519 ember_ext_coroutine)
@@ -502,6 +615,7 @@ if(APPLE)
         ember ember_frontend ember_ed25519 ember_ext_string ember_ext_array)
     add_test(NAME x18_avoidance COMMAND x18_avoidance_test)
     set_tests_properties(x18_avoidance PROPERTIES TIMEOUT 30)
+  endif() # EMBER_APPLE_ARM64
 endif()
 
 # ext_runtime_test: runtime coverage for the relocated extensions (RESTRUCTURE_PLAN.md Section 6).
@@ -854,7 +968,7 @@ add_executable(sema_check examples/sema_check.cpp)
 target_link_libraries(sema_check PRIVATE
     ember ember_frontend ember_import
     ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_math
-    ember_ext_io ember_ext_gc)
+    ember_ext_io ember_ext_gc ember_ext_coroutine ember_ext_thread)
 
 # The suite: run the lang classifier script, passing the build dir so it finds
 # ember_check.exe / sema_check.exe / ember_cli.exe. bash is required (the script
@@ -988,8 +1102,12 @@ endif()
 # every .ember file in tests/lang/). The CLI's built-in test command replaces
 # the bash-only runner for non-bash environments; run_lang_tests.sh stays as
 # the fallback (lang_suite ctest still invokes it). Runs from the source dir
-# so tests/lang/ resolves + import paths work.
+# so tests/lang/ resolves + import paths work. --trust-test-flags (RV16):
+# the repo's own corpus has fixtures whose `// flags: --ffi` header needs
+# PERM_FFI; `ember test` honours such a permission-widening header only on
+# this operator opt-in (without it the file fails, unrun).
 add_test(NAME ember_test_cli COMMAND ember_cli test ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+            --trust-test-flags
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(ember_test_cli PROPERTIES TIMEOUT 120)
 
@@ -1021,6 +1139,138 @@ add_test(NAME ember_passes_sccp
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_sccp.ember 42 sccp)
 set_tests_properties(ember_passes_unroll ember_passes_lsr ember_passes_sccp
     PROPERTIES TIMEOUT 30)
+
+# Security-audit fix round: the tests/lang regressions below only exercise
+# their bug with passes enabled (the lang suite runs every file with NO
+# --passes, i.e. the tree-walker on Windows and emit_arm64 on macOS, where the
+# unfixed code already passes). Each case pins one file + pass spec that
+# reached the bug: emit_x64 / run_regalloc (x86ir), the TryCatch walk under
+# --passes (x86tw F71), and the IR passes themselves (passes group). The spec
+# is appended unquoted after `--passes`, so it may carry extra CLI flags
+# (`tailcall --gc-env`, `--profile balanced --pass-seed N`). runtime_trap_*
+# cases expect the recoverable-trap exit 70 (bounds-elim must not drop a
+# needed check). An optional 5th argument is forwarded to the driver as the
+# expected trap reason (FX40): an exit-70 case must then also report a
+# RUNTIME TRAP line containing it.
+function(ember_passes_case name file expected spec)
+    add_test(NAME ember_passes_fix_${name}
+        COMMAND ember_passes_exec_test $<TARGET_FILE:ember_cli>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/${file} ${expected} "${spec}"
+                ${ARGN})
+    set_tests_properties(ember_passes_fix_${name} PROPERTIES TIMEOUT 60)
+endfunction()
+# x86tw (F71): for-each / match / defer nested in try/catch under --passes.
+ember_passes_case(x86tw_try_nested valid_fix_x86tw_try_nested_constructs.ember 42 cse)
+ember_passes_case(x86tw_handle_calls valid_fix_x86tw_handle_calls.ember 42 cse)
+# x86ir (F2/F30/F31/F40/F41/F72/F114/F116): emit_x64 + run_regalloc.
+foreach(t float_index_load global_narrow_fields global_slice_reassign
+          licm_regalloc nan_compare slice_arg_homes try_regalloc)
+    ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
+endforeach()
+ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
+ember_passes_case(x86ir_tail_gc valid_fix_x86ir_tail_gc.ember 3 "tailcall --gc-env")
+ember_passes_case(x86ir_early_return_bounds runtime_trap_fix_x86ir_early_return_bounds.ember 70 licm
+    "bounds check")
+# x86ir, round 3 (TC43 stack probes for a >1-page frame and a >1-page call
+# stash; RV7 empty registered struct passed by value).
+ember_passes_case(x86ir_big_frame_stash_probe valid_fix2_x86ir_big_frame_stash_probe.ember 42 licm)
+ember_passes_case(x86ir_empty_struct_arg valid_fix3_x86_empty_struct_arg.ember 42 licm)
+# F173 (emit_x64 CallTargetGuard checked a stale rax for a copied handle under
+# cse/gvn). Also run on Apple ARM64 since the arm64 standalone-guard fix
+# (RC23/RC49: the same program + cse/gvn used to hit a spurious BadCallTarget
+# trap there); Linux cannot execute JIT code.
+if(WIN32 OR APPLE)
+    ember_passes_case(x86ir_call_target_guard_cse valid_fix_ci_x86ir_call_target_guard.ember 238 cse)
+    ember_passes_case(x86ir_call_target_guard_gvn valid_fix_ci_x86ir_call_target_guard.ember 238 gvn)
+endif()
+# passes (F14, F38/F66, F84, F85, F86, F39/F127, F105, cse/forward fixes).
+ember_passes_case(try_catch_scfg valid_fix_passes_try_catch_cfg.ember 117 simplifycfg)
+ember_passes_case(try_catch_be valid_fix_passes_try_catch_cfg.ember 117 simplifycfg,bounds-elim)
+ember_passes_case(try_catch_opt valid_fix_passes_try_catch_cfg.ember 117
+    simplifycfg,constprop,forward,copyprop,instcombine,cse,dce,dse)
+ember_passes_case(array_dce valid_fix_passes_array_literal_reads.ember 160 dce)
+ember_passes_case(array_constprop valid_fix_passes_array_literal_reads.ember 160 constprop)
+ember_passes_case(array_fcd valid_fix_passes_array_literal_reads.ember 160 forward,copyprop,dce)
+ember_passes_case(gvn valid_fix_passes_gvn_joins.ember 123 gvn)
+ember_passes_case(sccp valid_fix_passes_sccp_joins.ember 117 sccp)
+ember_passes_case(instcombine valid_fix_passes_instcombine_imm.ember 164 instcombine)
+ember_passes_case(instcombine_fci valid_fix_passes_instcombine_imm.ember 164 forward,copyprop,instcombine)
+ember_passes_case(instcombine_fcid valid_fix_passes_instcombine_imm.ember 164 forward,copyprop,instcombine,dce)
+foreach(seed 0 1 2 3 4 5 6 7)
+    ember_passes_case(obf_balanced_${seed} valid_fix_passes_obf_split_address.ember 28
+        "simplifycfg,constprop,forward,copyprop,instcombine,cse,dce,dse,str_encrypt,const_encode,block_split,opaque_pred,deadcode,mba_expand --profile balanced --pass-seed ${seed}")
+endforeach()
+ember_passes_case(oob_store_be runtime_trap_fix_passes_oob_store.ember 70 simplifycfg,bounds-elim)
+foreach(t bound_too_big le iv_written negative_start)
+    ember_passes_case(bounds_elim_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 bounds-elim)
+    ember_passes_case(bounds_elim_lsr_${t} runtime_trap_fix_passes_bounds_elim_${t}.ember 70 lsr,unroll,bounds-elim)
+endforeach()
+ember_passes_case(cse_crossblock valid_defer_lifo.ember 0 cse)
+ember_passes_case(cse_pair valid_lambda_no_capture.ember 84
+    simplifycfg,constprop,forward,copyprop,instcombine,cse)
+ember_passes_case(forward_narrow valid_fix_lower_foreach_struct.ember 42 forward)
+# passes, second fix round: the final frame cap (THIN_MAX_FRAME_BYTES) after
+# forward / obfuscation, chunked aggregate reads seen by dce/dse/constprop/
+# cse/gvn, logical-shift folds, gvn over slice loops, forward's frame homes.
+ember_passes_case(frame_cap_forward valid_fix2_passes_frame_cap.ember 241 forward)
+ember_passes_case(frame_cap_obf valid_fix2_passes_frame_cap.ember 241
+    "forward,copyprop,dce,subst,mba_expand,const_encode,opaque_pred,deadcode --profile balanced")
+foreach(p dce dse constprop cse gvn)
+    ember_passes_case(chunk_reads_${p} valid_fix_passes_chunk_reads.ember 42 ${p})
+endforeach()
+ember_passes_case(shr_fold_constprop valid_fix_passes_shr_fold.ember 42 constprop)
+ember_passes_case(shr_fold_sccp valid_fix_passes_shr_fold.ember 42 sccp)
+ember_passes_case(gvn_slice_loops valid_fix_passes_gvn_slice_loops.ember 42 gvn)
+ember_passes_case(forward_home valid_fix_passes_forward_home.ember 42 forward)
+# passes, round 3: R3/RV13 (forward/copyprop must not extend a value past a
+# write of its own home; block_split charges the F121 private homes it creates
+# to the frame budget, near THIN_MAX_FRAME_BYTES) and R2-1 (a guarded fn-handle
+# call whose argument holds lambda calls behind folded control flow).
+set(_ember_r3_obf_passes
+    "simplifycfg,constprop,forward,copyprop,instcombine,cse,dce,dse,str_encrypt,const_encode,block_split,opaque_pred,deadcode,mba_expand")
+ember_passes_case(forward_home_budget_forward valid_fix3_passes_forward_home_budget.ember 151 forward)
+ember_passes_case(forward_home_budget_fcp valid_fix3_passes_forward_home_budget.ember 151 forward,copyprop)
+ember_passes_case(forward_home_budget_light valid_fix3_passes_forward_home_budget.ember 151
+    "constprop,forward,copyprop,instcombine,dce,dse,const_encode,mba_expand --profile light")
+ember_passes_case(forward_home_budget_balanced valid_fix3_passes_forward_home_budget.ember 151
+    "${_ember_r3_obf_passes} --profile balanced")
+ember_passes_case(forward_home_budget_heavy valid_fix3_passes_forward_home_budget.ember 151
+    "${_ember_r3_obf_passes} --profile heavy")
+ember_passes_case(split_home_budget_balanced valid_fix3_passes_split_home_budget.ember 144
+    "${_ember_r3_obf_passes} --profile balanced")
+# split_home_budget_heavy is a NO-REGRESSION run, not RV13 coverage: on the
+# pre-RV13 tree the heavy profile never overflowed the frame on this workload
+# (this file at the default seed and --pass-seed 0..17; a gen_split_home.py
+# K x L grid up to the no-pass frame cap at the default seed; the four
+# closest-to-cap grid files at --pass-seed 0..9), while balanced did.
+# split_home_budget_balanced above is the end-to-end RV13 split-cost test.
+ember_passes_case(split_home_budget_heavy valid_fix3_passes_split_home_budget.ember 144
+    "${_ember_r3_obf_passes} --profile heavy")
+ember_passes_case(guard_lambda_balanced valid_fix2_passes_guard_lambda_arg.ember 55
+    "${_ember_r3_obf_passes} --profile balanced")
+ember_passes_case(guard_lambda_constprop_scfg valid_fix2_passes_guard_lambda_arg.ember 55 constprop,simplifycfg)
+ember_passes_case(guard_lambda_sccp_scfg valid_fix2_passes_guard_lambda_arg.ember 55 sccp,simplifycfg)
+# RC-19 (round 3b): R3-1 / RV12 guarded fn-handle call through a copied handle
+# (forward + block-local copyprop renamed the CallTargetGuard but not the
+# CallIndirect; checked execution rejected the value-correct IR, rc 2). The
+# lang suite runs the fixture without passes only; these run the recipes.
+ember_passes_case(guard_copied_handle_fcp valid_fix3_passes_guard_copied_handle.ember 84 forward,copyprop)
+ember_passes_case(guard_copied_handle_light valid_fix3_passes_guard_copied_handle.ember 84
+    "constprop,forward,copyprop,instcombine,dce,dse,const_encode,mba_expand --profile light")
+ember_passes_case(guard_copied_handle_balanced valid_fix3_passes_guard_copied_handle.ember 84
+    "${_ember_r3_obf_passes} --profile balanced")
+ember_passes_case(guard_copied_handle_heavy valid_fix3_passes_guard_copied_handle.ember 84
+    "${_ember_r3_obf_passes} --profile heavy")
+set_tests_properties(
+    ember_passes_fix_x86ir_big_frame_stash_probe ember_passes_fix_x86ir_empty_struct_arg
+    ember_passes_fix_forward_home_budget_forward ember_passes_fix_forward_home_budget_fcp
+    ember_passes_fix_forward_home_budget_light ember_passes_fix_forward_home_budget_balanced
+    ember_passes_fix_forward_home_budget_heavy ember_passes_fix_split_home_budget_balanced
+    ember_passes_fix_split_home_budget_heavy ember_passes_fix_guard_lambda_balanced
+    ember_passes_fix_guard_lambda_constprop_scfg ember_passes_fix_guard_lambda_sccp_scfg
+    ember_passes_fix_guard_copied_handle_fcp ember_passes_fix_guard_copied_handle_light
+    ember_passes_fix_guard_copied_handle_balanced ember_passes_fix_guard_copied_handle_heavy
+    PROPERTIES TIMEOUT 120)
 
 # ---- Family C: ember pipe + ember live CLI regression ----
 # End-to-end test harness for the two Family C CLI subcommands (docs/ROADMAP.md
@@ -1211,10 +1461,128 @@ if(WIN32)
 endif()
 add_test(NAME v0_6_hot_reload COMMAND v0_6_hot_reload_test)
 
+# frontend_robustness_test: crash vectors reachable from script source —
+# native-stack exhaustion in sema/lowering (8 MB and 512 KB thread stacks),
+# recursive AST teardown, import scanning inside raw strings/comments and
+# non-regular import targets, per-function frame budget, reload_function
+# rollback on a throwing sema, else-if chains, locale-independent floats.
+add_executable(frontend_robustness_test tests/frontend_robustness_test.cpp)
+target_link_libraries(frontend_robustness_test PRIVATE
+    ember ember_frontend ember_import ember_ext_string)
+if(WIN32)
+    target_link_libraries(frontend_robustness_test PRIVATE kernel32)
+endif()
+add_test(NAME frontend_robustness COMMAND frontend_robustness_test)
+set_tests_properties(frontend_robustness PROPERTIES TIMEOUT 120)
+
+# ---- Security-audit fix round: C++ regression gates ----
+# Each pins fixes that a single tests/lang script cannot express (host-built
+# tables, hand-built IR, lowering-only refusals, host CLIs as subprocesses).
+# Portable unless noted; the tests gate their own arch-specific sections.
+#   sema_fix               F19, F4, F48, F99, F47 stride, K2, K6 (sema/layout/
+#                          initializer level, no JIT)
+#   fix_lower_failclosed   F57/K6 (no index*8 global fallback), F78, F97
+#   peephole_smartimm_boundary  F87 (SmartImm only at real imm64 sites)
+#   passes_fix_regression  F14, F38, F39, F66, F88, F127, F143, F144 (IR level)
+#   x86tw_native_abi       F34, F73, F74, F194 (x86-64 only; SKIPs elsewhere)
+#   fix_engine_keyed       F29, F58, F69, F130, F139, F150, F180-F182, F185
+add_executable(sema_fix_test tests/sema_fix_test.cpp)
+target_link_libraries(sema_fix_test PRIVATE ember ember_frontend)
+add_test(NAME sema_fix COMMAND sema_fix_test)
+
+add_executable(fix_lower_failclosed_test tests/fix_lower_failclosed_test.cpp)
+target_link_libraries(fix_lower_failclosed_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME fix_lower_failclosed COMMAND fix_lower_failclosed_test)
+
+add_executable(peephole_smartimm_boundary_test tests/peephole_smartimm_boundary_test.cpp)
+target_link_libraries(peephole_smartimm_boundary_test PRIVATE ember ember_frontend)
+add_test(NAME peephole_smartimm_boundary COMMAND peephole_smartimm_boundary_test)
+
+add_executable(passes_fix_regression_test tests/passes_fix_regression_test.cpp)
+target_link_libraries(passes_fix_regression_test PRIVATE
+    ember ember_frontend ember_ext_opt ember_ext_obf)
+add_test(NAME passes_fix_regression COMMAND passes_fix_regression_test)
+
+add_executable(x86tw_native_abi_test tests/x86tw_native_abi_test.cpp)
+target_link_libraries(x86tw_native_abi_test PRIVATE ember ember_frontend ember_import)
+add_test(NAME x86tw_native_abi COMMAND x86tw_native_abi_test)
+
+add_executable(fix_engine_keyed_test tests/fix_engine_keyed_test.cpp)
+target_link_libraries(fix_engine_keyed_test PRIVATE
+    ember ember_frontend ember_import ember_ext_gc)
+add_test(NAME fix_engine_keyed COMMAND fix_engine_keyed_test)
+# fix2_interp_lifecycle_tick (interp, second round): Part A (TickResult
+# accounting when nothing is entered) on every target. Part B (a real keyed
+# tick) compiles only for GNU x86-64 non-Linux and has never been executed, so
+# it is compiled out (FIX2_SKIP_PART_B) until a Win64 run confirms it.
+add_executable(fix2_interp_lifecycle_tick_test tests/fix2_interp_lifecycle_tick_test.cpp)
+target_link_libraries(fix2_interp_lifecycle_tick_test PRIVATE ember ember_frontend ember_ext_lifecycle)
+target_compile_definitions(fix2_interp_lifecycle_tick_test PRIVATE FIX2_SKIP_PART_B)
+add_test(NAME fix2_interp_lifecycle_tick COMMAND fix2_interp_lifecycle_tick_test)
+set_tests_properties(fix2_interp_lifecycle_tick PROPERTIES TIMEOUT 60)
+# Repair-pass gates:
+#   x86tw_repair           x86 tree-walker repair items (portable; [2d], [3], [6] x86-only)
+#   regalloc_save_slot     x86ir R7 (host-independent)
+#   x86ir_emit_repair      x86ir R2/R3/R5/R6/R8 (emit-only, never executes x86 bytes)
+add_executable(x86tw_repair_test tests/x86tw_repair_test.cpp)
+target_link_libraries(x86tw_repair_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME x86tw_repair COMMAND x86tw_repair_test)
+
+add_executable(regalloc_save_slot_test tests/regalloc_save_slot_test.cpp)
+target_link_libraries(regalloc_save_slot_test PRIVATE ember ember_frontend)
+add_test(NAME regalloc_save_slot COMMAND regalloc_save_slot_test)
+
+add_executable(x86ir_emit_repair_test tests/x86ir_emit_repair_test.cpp)
+target_link_libraries(x86ir_emit_repair_test PRIVATE ember ember_frontend)
+add_test(NAME x86ir_emit_repair COMMAND x86ir_emit_repair_test)
+set_tests_properties(sema_fix fix_lower_failclosed peephole_smartimm_boundary
+    passes_fix_regression x86tw_native_abi fix_engine_keyed
+    x86tw_repair regalloc_save_slot x86ir_emit_repair PROPERTIES TIMEOUT 120)
+
+# fix_hosts_cli (POSIX: fork/execv/waitpid): K5 host_signature_ok, K6 host
+# globals layout, and F0/F42/F120/F15/F145/F147/F118/F90/F140/F160/F89/F148
+# end to end through the real ember_cli and the bundler stub.
+if(NOT WIN32)
+    add_executable(fix_hosts_cli_test tests/fix_hosts_cli_test.cpp)
+    target_link_libraries(fix_hosts_cli_test PRIVATE ember ember_frontend)
+    # vst_dsp_harness / game_host: its RC13 and FX17 checks run those binaries
+    # (they failed or were skipped when only ember_cli/ember_stub_main had
+    # been built).
+    add_dependencies(fix_hosts_cli_test ember_cli ember_stub_main vst_dsp_harness game_host)
+    add_test(NAME fix_hosts_cli COMMAND fix_hosts_cli_test
+             $<TARGET_FILE:ember_cli> $<TARGET_FILE:ember_stub_main>)
+    set_tests_properties(fix_hosts_cli PROPERTIES TIMEOUT 300)
+endif()
+
+# Apple Silicon only (the configuration these were verified on):
+#  - conc_fix_regression: GcHeap/ext_gc fail-safes, HotReloadDomain pins and
+#    the --gc-env script regressions (F35-F37, F44-F46, F49, F59, F60, F62,
+#    F68, F81 collection count) run through ember_cli; the lang runner never
+#    passes --gc-env, so this is their only gate.
+#  - self_hosted_correctness: native vs self-hosted (emberc.ember) differential
+#    corpus + subset/struct-param rejections (F153).
+if(EMBER_APPLE_ARM64)
+    add_executable(conc_fix_regression_test tests/conc_fix_regression_test.cpp)
+    target_link_libraries(conc_fix_regression_test PRIVATE
+        ember_ext_gc ember_ext_coroutine ember_ext_thread ember_frontend ember ember_ed25519)
+    add_dependencies(conc_fix_regression_test ember_cli)
+    add_test(NAME conc_fix_regression COMMAND conc_fix_regression_test $<TARGET_FILE:ember_cli>)
+    set_tests_properties(conc_fix_regression PROPERTIES TIMEOUT 300)
+
+    add_test(NAME self_hosted_correctness
+        COMMAND "${BASH_EXE}" ${CMAKE_CURRENT_SOURCE_DIR}/self_hosted/correctness_tests/run_correctness.sh
+                $<TARGET_FILE:ember_cli>)
+    set_tests_properties(self_hosted_correctness PROPERTIES TIMEOUT 600)
+endif()
+
 add_executable(game_host examples/game_host.cpp)
 target_link_libraries(game_host PRIVATE ember ember_frontend ember_import)
 if(WIN32)
     target_link_libraries(game_host PRIVATE kernel32)
+else()
+    # R3-1: game_host runs on a pthread with a big stack (pthread_attr_setstacksize).
+    find_package(Threads REQUIRED)
+    target_link_libraries(game_host PRIVATE Threads::Threads)
 endif()
 add_test(NAME game_host_integration COMMAND game_host
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/scripts/game_logic.ember")
@@ -1390,11 +1758,17 @@ add_test(NAME thin_ir_struct COMMAND thin_ir_struct_test)
 # reimplementation of the spec written in the test (two implementations of
 # one spec, exhaustively cross-checked). Links only the core `ember` lib
 # (keyed_dispatch.* lives there, same self-contained discipline as thin_ir.cpp
-# / thin_ir_ser.cpp). NOT a CTest entry: the filtered suite count must stay
-# 67 (see docs/planning/plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md §14.1);
-# the target building cleanly + the executable passing IS the gate.
+# / thin_ir_ser.cpp). Registered with ctest below.
+#
+# (These keyed-dispatch Red gates used to be built WITHOUT add_test "so the
+# filtered suite count stays 67"; nothing - not CI, not ctest - then ran them.
+# Now: the portable ones are registered everywhere; the ones that EXECUTE keyed
+# code only where keyed execution exists, Win64 x86-64 (engine.cpp keyed
+# thunks; em_loader.cpp EMBER_LOADER_KEYED_CALLS).)
 add_executable(keyed_dispatch_math examples/keyed_dispatch_math_test.cpp)
 target_link_libraries(keyed_dispatch_math PRIVATE ember)
+add_test(NAME keyed_dispatch_math COMMAND keyed_dispatch_math)
+set_tests_properties(keyed_dispatch_math PROPERTIES TIMEOUT 120)
 
 # module_layout_test - Red 3 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §5, §9.2, §14.3): the logical/physical module-layout planner gate. Pins
@@ -1412,11 +1786,11 @@ target_link_libraries(keyed_dispatch_math PRIVATE ember)
 # identity layout (slot i -> physical i, counts match, no padding), and the
 # configured KeyedDispatchRegistry (implicit-keyed-v1) with structured
 # diagnostics. Links ember (keyed_dispatch.* — Red 1 helper) + ember_frontend
-# (dispatch_abi.* — Red 2 classifier, module_layout.* — Red 3 planner). NOT a
-# CTest entry: the filtered suite count must stay 67 (§14.1); the target
-# building cleanly + the executable passing IS the gate.
+# (dispatch_abi.* — Red 2 classifier, module_layout.* — Red 3 planner). Registered with ctest below.
 add_executable(module_layout_test examples/module_layout_test.cpp)
 target_link_libraries(module_layout_test PRIVATE ember ember_frontend)
+add_test(NAME module_layout COMMAND module_layout_test)
+set_tests_properties(module_layout PROPERTIES TIMEOUT 120)
 
 # keyed_dispatch_runtime - Red 4 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §2.4, §5.5, §7.3, §10, §14.2, §14.3, §14.5, §14.6): the runtime resolver +
@@ -1432,11 +1806,11 @@ target_link_libraries(module_layout_test PRIVATE ember ember_frontend)
 # against an INDEPENDENT resolution oracle. Links ember (keyed_dispatch.* —
 # Red 1 helper, context.hpp — TrapReason, dispatch_table.hpp —
 # KeyedDispatchStorage) + ember_frontend (module_layout.* — Red 3 planner, Red
-# 4 record/resolver/C-ABI helper). NOT a CTest entry: the filtered suite count
-# must stay 67 (§14.1); the target building cleanly + the executable passing IS
-# the gate.
+# 4 record/resolver/C-ABI helper). Registered with ctest below.
 add_executable(keyed_dispatch_runtime examples/keyed_dispatch_runtime_test.cpp)
 target_link_libraries(keyed_dispatch_runtime PRIVATE ember ember_frontend)
+add_test(NAME keyed_dispatch_runtime COMMAND keyed_dispatch_runtime)
+set_tests_properties(keyed_dispatch_runtime PROPERTIES TIMEOUT 120)
 
 # keyed_dispatch_outer_thunk - Red 5 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §6, §9.8, §10.3, §14.2, §14.3): the keyed outer thunk / provider boundary /
@@ -1453,16 +1827,19 @@ target_link_libraries(keyed_dispatch_runtime PRIVATE ember ember_frontend)
 # Red 5 thunks, dispatch_table.hpp, key_provider.* — Red 5 provider/adapter)
 # + ember_frontend (module_layout.* — Red 3/4, module_instance.hpp — Red 5,
 # codegen.* — the keyed CodeGenCtx, regalloc.* — r15 exclusion, the standard
-# six-extension harness for native registration). NOT a CTest entry: the
-# filtered suite count must stay 67 (§14.1); the target building cleanly + the
-# executable passing IS the gate.
+# six-extension harness for native registration). Registered with ctest below.
 add_executable(keyed_dispatch_outer_thunk examples/keyed_dispatch_outer_thunk_test.cpp)
 target_link_libraries(keyed_dispatch_outer_thunk PRIVATE
     ember ember_frontend ember_import
     ember_ext_vec ember_ext_quat ember_ext_mat
     ember_ext_string ember_ext_array ember_ext_math)
+# It EXECUTES keyed calls through the keyed outer/re-entry thunks, which exist
+# only on Win64 x86-64 (elsewhere they throw "not supported on this target" and
+# the harness aborts), so it is a ctest entry on WIN32 only.
 if(WIN32)
     target_link_libraries(keyed_dispatch_outer_thunk PRIVATE kernel32)
+    add_test(NAME keyed_dispatch_outer_thunk COMMAND keyed_dispatch_outer_thunk)
+    set_tests_properties(keyed_dispatch_outer_thunk PROPERTIES TIMEOUT 120)
 endif()
 
 # keyed_dispatch_codegen - Red 6 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
@@ -1478,8 +1855,7 @@ endif()
 # bytes). Links ember (keyed_dispatch.* — Red 1, context.hpp, engine.* — Red 5
 # thunks, dispatch_table.hpp) + ember_frontend (module_layout.* — Red 3/4,
 # codegen.* — the keyed CodeGenCtx, thin_lower.*, thin_emit.*, dispatch_abi.*).
-# NOT a CTest entry: the filtered suite count must stay 67 (§14.1); the target
-# building cleanly + the executable passing IS the gate.
+# Registered with ctest below.
 # keyed_dispatch_codegen_test uses Win32 SEH (AddVectoredExceptionHandler) for
 # crash-detection — Windows-only harness. plan_MACOS_ARM64.md Phase 5/8: port to
 # sigaction (SIGSEGV/SIGBUS) when keyed dispatch runs on arm64.
@@ -1487,6 +1863,8 @@ if(WIN32)
 add_executable(keyed_dispatch_codegen examples/keyed_dispatch_codegen_test.cpp)
 target_link_libraries(keyed_dispatch_codegen PRIVATE ember ember_frontend ember_import)
     target_link_libraries(keyed_dispatch_codegen PRIVATE kernel32)
+    add_test(NAME keyed_dispatch_codegen COMMAND keyed_dispatch_codegen)
+    set_tests_properties(keyed_dispatch_codegen PROPERTIES TIMEOUT 120)
 endif()
 
 # keyed_dispatch_modules - Red 7 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
@@ -1503,15 +1881,15 @@ endif()
 # Red 5 thunks, dispatch_table.hpp, module_registry.* — Red 7 atomic
 # publication) + ember_frontend (module_layout.* — Red 3/4, module_instance.hpp
 # — Red 5, codegen.* — the keyed CodeGenCtx + cross-module lowering,
-# thin_lower.*, thin_emit.*, dispatch_abi.*, module_linker.hpp). NOT a CTest
-# entry: the filtered suite count must stay 67 (§14.1); the target building
-# cleanly + the executable passing IS the gate.
+# thin_lower.*, thin_emit.*, dispatch_abi.*, module_linker.hpp). Registered with ctest below.
 # keyed_dispatch_modules_test uses Win32 SEH for crash-detection — Windows-only
 # harness (see keyed_dispatch_codegen above). plan_MACOS_ARM64.md Phase 5/8.
 if(WIN32)
 add_executable(keyed_dispatch_modules examples/keyed_dispatch_modules_test.cpp)
 target_link_libraries(keyed_dispatch_modules PRIVATE ember ember_frontend ember_import)
     target_link_libraries(keyed_dispatch_modules PRIVATE kernel32)
+    add_test(NAME keyed_dispatch_modules COMMAND keyed_dispatch_modules)
+    set_tests_properties(keyed_dispatch_modules PROPERTIES TIMEOUT 120)
 endif()
 
 # thin_ir_ser_test - Stage B c1b (IL-.em): the IR SERIALIZER round-trip gate.
@@ -1584,10 +1962,8 @@ add_test(NAME ember_pass COMMAND ember_pass_test)
 # structured lifecycle evidence (stale-regalloc, regalloc-once, corrupting-pass
 # rollback, validation-failure-prevents-publication), and the real compile /
 # publication boundary (compile_func_checked, reject TreeWalker, private staged
-# ownership, rollback on failure, no partial record). Built as a standalone
-# executable WITHOUT add_test so the unfiltered CTest baseline is unchanged
-# (the add_test source-line count is 69; the filtered CI ctest total stays 67);
-# run explicitly: ./buildt/polymorphic_pass_test. Links ember + ember_frontend +
+# ownership, rollback on failure, no partial record). Registered with ctest
+# (WIN32 only, see below). Links ember + ember_frontend +
 # ember_ext_obf (the configured obf factories) + ember_ext_opt (the optimization
 # prefix) + ember_ext_string (string_length for the module's string site).
 # polymorphic_pass_test uses Win32 CreateProcess + SEH for child-process
@@ -1597,16 +1973,17 @@ if(WIN32)
 add_executable(polymorphic_pass_test examples/polymorphic_pass_test.cpp)
 target_link_libraries(polymorphic_pass_test PRIVATE ember ember_frontend ember_ext_obf ember_ext_opt ember_ext_string)
     target_link_libraries(polymorphic_pass_test PRIVATE kernel32)
+    add_test(NAME polymorphic_pass COMMAND polymorphic_pass_test)
+    set_tests_properties(polymorphic_pass PROPERTIES TIMEOUT 300)
 endif()
 
 # polymorphic_cli_test - Red 8 (plan_POLYMORPHIC_CODE_ENGINE.md §9.3 Red 8):
 # the ordinary pipeline profile CLI regression harness. Shells out to the real
 # ember_cli.exe as a subprocess and verifies --profile light|balanced|heavy,
 # --pass-seed (decimal/hex/0/UINT64_MAX + malformed/overflow rejection),
-# --passes-replaces-profile, and no-profile behavior preservation. Built as a
-# standalone executable WITHOUT add_test so the filtered CTest total is
-# unchanged (run explicitly: ./buildt/polymorphic_cli_test <ember_cli> <src>).
-# Does NOT link ember — it only invokes the CLI as a subprocess, like
+# --passes-replaces-profile, and no-profile behavior preservation. Registered
+# with ctest (WIN32 only); args: <ember_cli exe> <source dir> (the harness runs
+# <source dir>/tests/features/profile_target.ember). Does NOT link ember — it only invokes the CLI as a subprocess, like
 # ember_cli_pipe_live_test / em_cli_emit_test.
 # polymorphic_cli_test drives ember_cli as a subprocess via CreateProcess —
 # Windows-only harness. plan_MACOS_ARM64.md Phase 6/8: port to posix_spawn.
@@ -1615,6 +1992,9 @@ add_executable(polymorphic_cli_test examples/polymorphic_cli_test.cpp)
     # No ember linkage: the harness only invokes ember_cli as a subprocess
     # (CreateProcess + std::filesystem). It needs only the C++ stdlib + the
     # Windows API, both available by default on MinGW/MSVC.
+    add_test(NAME polymorphic_cli
+        COMMAND polymorphic_cli_test $<TARGET_FILE:ember_cli> ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(polymorphic_cli PROPERTIES TIMEOUT 300)
 endif()
 
 # host_struct_test - proof-of-concept: host C++ struct types as first-class
@@ -1689,23 +2069,39 @@ if(WIN32)
 endif()
 add_test(NAME em_v5_mixed COMMAND em_v5_mixed_test)
 
+# em_v6_keyed - Red 9: V6 .em write/load/run under keyed dispatch PLUS the V6
+# loader's fail-closed negatives (malformed/truncated descriptors, duplicate
+# placement, ABI mismatch, capability matrix, blob-v1). Part 1 loads and RUNS a
+# keyed module, which only Win64 x86-64 supports. Since the loader group's
+# second fix round (TC88) the loader-only parts run on every target, keyed
+# execution is gated to Win64 x86-64 and direct calls into loaded code to
+# Win64 x86-64 + AArch64, so it is also a ctest entry on Apple (verified there:
+# 70/70). Linux x86-64 (SysV) has compiled it but never run it; add it there
+# after one confirming run.
 add_executable(em_v6_keyed examples/em_v6_keyed_test.cpp)
 target_link_libraries(em_v6_keyed PRIVATE ember ember_frontend)
 if(WIN32)
     target_link_libraries(em_v6_keyed PRIVATE kernel32)
 endif()
+if(WIN32 OR APPLE)
+    add_test(NAME em_v6_keyed COMMAND em_v6_keyed)
+    set_tests_properties(em_v6_keyed PROPERTIES TIMEOUT 120)
+endif()
 
 # keyed_dispatch_extensions - Red 8 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
 # §6.5-§6.7, §9.8, §10.3, §12.4, §14.2, §14.3 Red 8): the host / lifecycle /
-# thread / coroutine integration gate for keyed dispatch. NOT a CTest entry:
-# the configured/filtered CTest count must stay unchanged (§14.1); the target
-# building cleanly + the executable passing IS the gate.
+# thread / coroutine integration gate for keyed dispatch. Registered with ctest below.
 add_executable(keyed_dispatch_extensions examples/keyed_dispatch_extensions_test.cpp)
 target_link_libraries(keyed_dispatch_extensions PRIVATE
     ember ember_frontend ember_import
     ember_ext_lifecycle ember_ext_thread ember_ext_coroutine)
+# It executes keyed calls through the keyed re-entry thunks (Win64 x86-64 only;
+# elsewhere they throw and the harness aborts), so it is a ctest entry on WIN32
+# only.
 if(WIN32)
     target_link_libraries(keyed_dispatch_extensions PRIVATE kernel32)
+    add_test(NAME keyed_dispatch_extensions COMMAND keyed_dispatch_extensions)
+    set_tests_properties(keyed_dispatch_extensions PROPERTIES TIMEOUT 120)
 endif()
 
 # keyed_dispatch_hot_reload - Red 10 (plan_IMPLICIT_ENVIRONMENTAL_KEYED_DISPATCH.md
@@ -1721,9 +2117,7 @@ endif()
 # coherent old or new records, old backing alive under guard), disabled-keyed
 # identity-layout reload_function preservation, and topology-rejection
 # (single-fn reload rejects domain/topology changes, directing them to
-# whole-generation replacement). NOT a CTest entry: the filtered suite count
-# must stay 67 (§14.1); the target building cleanly + the executable passing
-# IS the gate.
+# whole-generation replacement). Registered with ctest below.
 # keyed_dispatch_hot_reload_test uses Win32 SEH for crash-detection — Windows-only
 # harness (see keyed_dispatch_codegen above). plan_MACOS_ARM64.md Phase 5/8.
 if(WIN32)
@@ -1731,6 +2125,8 @@ add_executable(keyed_dispatch_hot_reload examples/keyed_dispatch_hot_reload_test
 target_link_libraries(keyed_dispatch_hot_reload PRIVATE
     ember ember_frontend ember_import)
     target_link_libraries(keyed_dispatch_hot_reload PRIVATE kernel32)
+    add_test(NAME keyed_dispatch_hot_reload COMMAND keyed_dispatch_hot_reload)
+    set_tests_properties(keyed_dispatch_hot_reload PROPERTIES TIMEOUT 120)
 endif()
 
 set_tests_properties(em_roundtrip em_loader_hardening import_roundtrip
@@ -1746,40 +2142,72 @@ if(WIN32)
 endif()
 
 # ---- Fuzz harnesses (Phase 4 audit tooling) ----
-# libFuzzer harnesses for the untrusted-input surfaces: .em loader (#1 security
-# surface), lexer, parser. On Linux/CI these build with -fsanitize=fuzzer for
-# coverage-guided fuzzing. On Windows (where libFuzzer is unsupported) the
-# fuzz_batch_driver reads corpus files and calls the same entry points.
+# libFuzzer harnesses for the untrusted-input surfaces: the .em loader (#1
+# security surface: header, function records, V5/V6 metadata, IR blob
+# deserialization + re-emit), the lexer+parser (fuzz_lexer), and the whole
+# compiler with NO execution (fuzz_compile: sema, host globals layout,
+# lowering and the host backend's emitter, on a small-stack thread). On
+# Linux/CI these build with -fsanitize=fuzzer for coverage-guided fuzzing (the
+# libraries are instrumented by the ENABLE_FUZZERS block near the top of this
+# file). Each harness has a uniquely named entry point (tests/fuzz/
+# fuzz_harnesses.hpp) behind a thin LLVMFuzzerTestOneInput wrapper, and
+# fuzz_batch_driver links the SAME harness sources (wrappers compiled out), so
+# the ctest replay and the fuzzers cannot drift apart (TC90/F106).
 # See docs/planning/plan_AUDIT_TOOLING.md + tests/fuzz/.
+set(EMBER_FUZZ_HARNESS_SOURCES
+    tests/fuzz/fuzz_em_loader.cpp
+    tests/fuzz/fuzz_lexer.cpp
+    tests/fuzz/fuzz_compile.cpp)
+set(EMBER_FUZZ_LINK_LIBS
+    ember_frontend ember_import ember ember_ed25519
+    ember_ext_string ember_ext_array ember_ext_math)
 
-# Batch driver (Windows + Linux): reads a corpus dir, feeds each file to the
-# fuzz entry points, reports crashes. No coverage guidance — a regression /
-# crash-repro verifier.
-add_executable(fuzz_batch_driver tests/fuzz/fuzz_batch_driver.cpp)
-target_link_libraries(fuzz_batch_driver PRIVATE ember_frontend ember_import ember ember_ed25519)
+# Batch driver (every OS): feeds every file of each corpus dir to every
+# harness, reports crashes. No coverage guidance — a seed / crash-repro replay.
+add_executable(fuzz_batch_driver tests/fuzz/fuzz_batch_driver.cpp ${EMBER_FUZZ_HARNESS_SOURCES})
+target_compile_definitions(fuzz_batch_driver PRIVATE EMBER_FUZZ_NO_LIBFUZZER_ENTRY)
+target_link_libraries(fuzz_batch_driver PRIVATE ${EMBER_FUZZ_LINK_LIBS})
 if(WIN32)
     target_link_libraries(fuzz_batch_driver PRIVATE psapi kernel32)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(fuzz_batch_driver PRIVATE Threads::Threads)
 endif()
 
 # libFuzzer harnesses (Linux only — -fsanitize=fuzzer is unsupported on
-# Windows/MinGW). Enabled with -DENABLE_FUZZERS=ON. The CI sanitizer job
+# Windows/MinGW). Enabled with -DENABLE_FUZZERS=ON. The CI `fuzzer` job
 # builds + runs these on Linux with coverage-guided mutation.
-option(ENABLE_FUZZERS "Build libFuzzer harnesses (Linux, requires -fsanitize=fuzzer support)" OFF)
-if(ENABLE_FUZZERS)
-    add_executable(fuzz_em_loader tests/fuzz/fuzz_em_loader.cpp)
-    target_compile_options(fuzz_em_loader PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
-    target_link_options(fuzz_em_loader PRIVATE -fsanitize=fuzzer,address,undefined)
-    target_link_libraries(fuzz_em_loader PRIVATE ember_frontend ember_import ember ember_ed25519)
-
-    add_executable(fuzz_lexer tests/fuzz/fuzz_lexer.cpp)
-    target_compile_options(fuzz_lexer PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
-    target_link_options(fuzz_lexer PRIVATE -fsanitize=fuzzer,address,undefined)
-    target_link_libraries(fuzz_lexer PRIVATE ember_frontend ember_import ember ember_ed25519)
+if(ENABLE_FUZZERS)  # option() is declared before the libraries (top of file)
+    foreach(h em_loader lexer compile)
+        add_executable(fuzz_${h} tests/fuzz/fuzz_${h}.cpp)
+        target_compile_options(fuzz_${h} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+        target_link_options(fuzz_${h} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_libraries(fuzz_${h} PRIVATE ${EMBER_FUZZ_LINK_LIBS})
+    endforeach()
+    find_package(Threads REQUIRED)
+    target_link_libraries(fuzz_compile PRIVATE Threads::Threads)
 endif()
 
-# ctest: fuzz batch driver — verify no crash on the lang test corpus.
-add_test(NAME fuzz_batch COMMAND fuzz_batch_driver ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang)
-set_tests_properties(fuzz_batch PROPERTIES TIMEOUT 30)
+# ctest: replay the lang corpus, the historical seed snapshot in
+# tests/fuzz/corpus (plus any crash reproducers added there), and .em modules
+# generated by THIS build (a committed .em is rejected at the header: every
+# module carries a toolchain-specific build id + ABI hash) through every
+# harness. fuzz_em_seeds writes the v5 all-IR + mixed modules first.
+# --min-emitted: the compile harness runs the host configuration (qualified
+# slots, context register, safe_defaults, trap stub, fn allowlist; RV25/RV26),
+# which emits ~917 functions over this corpus on ARM64 and on both x86
+# emitters (emit-only scan); the old bare configuration emitted 856 (no
+# namespaced or try/catch program reached the emitter). 880 keeps that gain
+# gated with headroom; the corpus only grows.
+add_test(NAME fuzz_em_seeds
+    COMMAND em_v5_mixed_test --write-seeds ${CMAKE_CURRENT_BINARY_DIR}/fuzz_em_seeds)
+set_tests_properties(fuzz_em_seeds PROPERTIES FIXTURES_SETUP fuzz_em_seeds TIMEOUT 60)
+add_test(NAME fuzz_batch
+    COMMAND fuzz_batch_driver --min-files 500 --min-emitted 880
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus
+            ${CMAKE_CURRENT_BINARY_DIR}/fuzz_em_seeds)
+set_tests_properties(fuzz_batch PROPERTIES FIXTURES_REQUIRED fuzz_em_seeds TIMEOUT 120)
 
 endif() # NOT EMBER_WASM_INTERP (native VST3 + test/exec targets)
 
@@ -1851,12 +2279,19 @@ if(EMBER_WASM_INTERP)
     #        try/catch propagation (CallScript's catch) actually catch. Without
     #        it an InterpTrap escapes -> wasm trap -> node promise rejection.
     #   - sEXIT_RUNTIME=1              -> the CLI's return code reaches node
+    #   - sSTACK_SIZE=8MB              -> the interpreter recurses on the C++
+    #        stack once per script call; give the wasm shadow stack ample room
+    #        so the driver's max_call_depth guard (not the 64KB default stack)
+    #        is the limit. sSTACK_OVERFLOW_CHECK=1 turns any residual overflow
+    #        into a clean abort instead of silent linear-memory corruption.
     # The output is ember_wasm.js (+ ember_wasm.wasm); node runs the .js glue.
     target_link_options(ember_wasm PRIVATE
         "-sENVIRONMENT=node"
         "-sALLOW_MEMORY_GROWTH=1"
         "-sNODERAWFS=1"
         "-sEXIT_RUNTIME=1"
+        "-sSTACK_SIZE=8MB"
+        "-sSTACK_OVERFLOW_CHECK=1"
         "-fexceptions"
         "-sEXCEPTION_CATCHING_ALLOWED=['*']"
         "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','callMain']"

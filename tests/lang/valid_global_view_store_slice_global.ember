@@ -1,0 +1,22 @@
+// expect: 8
+// A function stores a view of a global fixed array into a slice global
+// (`CUR = DATA[..]`), and a later call reads through the slice global after
+// other calls have used and dirtied the stack. The slice points into the
+// globals block, not into the frame of select().
+global DATA: i64[4] = [5, 6, 7, 8];
+global CUR: i64[] = [0];
+fn select() -> i64 {
+    CUR = DATA[..];
+    return 0;
+}
+fn clobber() -> i64 {
+    let junk: i64[32];
+    let mut i: i64 = 0;
+    while (i < 32) { junk[i] = 999; i = i + 1; }
+    return junk[31];
+}
+fn main() -> i64 {
+    select();
+    clobber();
+    return CUR[3];
+}

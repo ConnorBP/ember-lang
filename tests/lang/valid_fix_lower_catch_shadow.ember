@@ -1,0 +1,32 @@
+// Repair R5 (thin_lower): the catch variable's slot was bound under its own
+// name in the ENCLOSING scope before the try body was lowered, so a same-named
+// outer variable read inside the try body hit the (uninitialized) catch slot
+// - stale host stack data - and after the try/catch read the last thrown
+// value. The catch name must be visible only inside the catch block.
+// expect: 42
+fn spray() -> i64 {
+    let mut z: i64[32];
+    let mut i: i64 = 0;
+    while (i < 32) { z[i] = 0x4142434445; i = i + 1; }
+    return z[3];
+}
+fn in_try() -> i64 {
+    let e: i64 = 3;
+    let mut r: i64 = 0;
+    try { r = e; } catch (e) { r = e + 1000; }
+    return r;                                   // 3
+}
+fn after_catch() -> i64 {
+    let e: i64 = 4;
+    let mut r: i64 = 0;
+    try { throw 40; } catch (e) { r = e; }      // r = 40
+    return r + e;                               // 40 + 4 = 44
+}
+fn main() -> i64 {
+    let s: i64 = spray();
+    let a: i64 = in_try();
+    if (a != 3) { return 100 + (a & 63); }
+    let b: i64 = after_catch();
+    if (b != 44) { return 150 + (b & 63); }
+    return a + b - 5 + (s - s);                 // 3 + 44 - 5 = 42
+}

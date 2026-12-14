@@ -25,6 +25,23 @@
 // through .em without loader fixup (codegen's global-slice-load adds
 // globals_base at runtime). A non-const element/field stays zero (left as-is).
 //
+// Security audit F47/K2/K6 (this file):
+//  - Element strides and field extents use global_value_bytes() - the same
+//    layout-aware size the hosts use to size the block (StructLayout::size for
+//    a by-value struct, len*elem for a fixed array, 16 for a slice/lambda) -
+//    never Type::byte_size(), which is 0 for a struct (the old stride-8
+//    fallback overflowed the block for structs < 8 bytes and overlapped
+//    elements for structs > 8 bytes).
+//  - Every write is bounds-checked against the block (gic.bytes.size());
+//    an out-of-range write is skipped, never performed.
+//  - A slice EMBEDDED in an aggregate (a struct field, a fixed-array or
+//    slice-of-slices element) has no backing region in the block, so its
+//    {ptr,len} words are never baked from initializer data (the old code
+//    wrote the literal's ELEMENTS into the 16-byte header: `[[4096, 1]]`
+//    forged {ptr=4096,len=1}). It stays zero = the empty slice, an ABSOLUTE
+//    {null,0}, consistent with K2 (embedded slice words are absolute). Sema
+//    rejects such initializers so the gap is never silent.
+//
 // The host calls this AFTER sema + after sizing the globals block, BEFORE the
 // first script call. Idempotent + safe to call even with no globals.
 #pragma once
@@ -32,6 +49,7 @@
 #include "sema.hpp"          // try_eval_const_i64/f32/bool, StructLayoutTable
 #include <cstdint>
 #include <cstring>
+#include <climits>
 #include <vector>
 #include <string>
 #include <unordered_map>
@@ -66,6 +84,139 @@ struct GlobalInitCtx {
     int64_t (*string_alloc_fn)(const char* bytes, int64_t len) = nullptr;
 };
 
+// K1: bake a function handle / capture-free lambda value exactly as lowering
+// materializes it (thin_lower / codegen FnHandleExpr: an intra-module handle
+// is the bare slot index; a LambdaExpr value is {slot, env}, env = 0 when it
+// captures nothing). Sema
+// rejects every other initializer for a handle/lambda position, so a handle
+// word in the block is never left as a zero (= forged slot-0) handle.
+// Returns true iff the value was written.
+inline bool fold_callable_init(const Expr& init, const Type* ty, uint8_t* dst) {
+    if (!ty) return false;
+    if (ty->is_fn_handle) {
+        auto* h = dynamic_cast<const FnHandleExpr*>(&init);
+        if (!h) return false;
+        // Intra-module handles only: a cross-module handle carries a
+        // process-local module id (lowering marks it non-serializable), so
+        // sema rejects `&mod::fn` in a global initializer instead.
+        if (h->is_cross_module || h->slot < 0) return false;
+        uint64_t v = uint64_t(h->slot);
+        std::memcpy(dst, &v, 8);
+        return true;
+    }
+    if (ty->is_lambda) {
+        auto* le = dynamic_cast<const LambdaExpr*>(&init);
+        if (!le || le->slot < 0 || !le->captures.empty()) return false;
+        int64_t w[2] = {int64_t(le->slot), 0};
+        std::memcpy(dst, w, 16);
+        return true;
+    }
+    return false;
+}
+
+// Layout-aware byte size of a value of type `t` in the globals block (mirrors
+// the hosts' block sizing and CG::value_bytes). Returns 0 for an unknown /
+// unsized type (callers then skip the write).
+inline size_t global_value_bytes(const Type* t, const StructLayoutTable* structs, int depth = 0) {
+    if (!t || depth > 64) return 0;
+    if (t->is_slice || t->is_lambda) return 16;
+    if (t->array_len > 0) {
+        size_t e = global_value_bytes(t->elem.get(), structs, depth + 1);
+        if (e == 0 || e > SIZE_MAX / t->array_len) return 0;
+        return e * t->array_len;
+    }
+    if (!t->struct_name.empty() && t->prim == Prim::Void) {
+        if (!structs) return 0;
+        auto it = structs->find(t->struct_name);
+        return (it == structs->end() || it->second.size <= 0) ? 0 : size_t(it->second.size);
+    }
+    if (!t->struct_name.empty()) return 8;   // opaque handle
+    return t->byte_size();
+}
+// [off, off+n) lies inside a block of `limit` bytes (overflow-safe).
+inline bool global_range_ok(size_t off, size_t n, size_t limit) {
+    return off <= limit && n <= limit - off;
+}
+
+// K2-INIT-CAST-FOLD / K3-N5: try_eval_const_* have no CastExpr case, so any
+// `x as T` in a global initializer (a narrow scalar global, a struct field, a
+// fixed-array or slice-backing element) was silently left zero. Fold a cast
+// whose operand folds, the way the runtime cast computes it: int -> int
+// truncates to the target width and sign- / zero-extends; int <-> float
+// converts (an out-of-range float -> int is left unfolded, as before).
+inline int64_t global_normalize_int(int64_t v, const Type* to) {
+    const size_t w = to->byte_size();
+    if (w == 0 || w >= 8) return v;
+    const unsigned bits = unsigned(w * 8);
+    const uint64_t mask = (uint64_t(1) << bits) - 1;
+    uint64_t u = uint64_t(v) & mask;
+    if (!to->is_uint() && ((u >> (bits - 1)) & 1)) u |= ~mask;
+    return int64_t(u);
+}
+inline bool global_fold_f64(const Expr& e, double& out, int depth = 0);
+inline bool global_fold_i64(const Expr& e, int64_t& out, int depth = 0) {
+    if (depth > 64) return false;
+    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+        const Type* to = c->to.get();
+        if (!to || !to->is_int() || to->is_fn_handle || to->is_lambda || !to->struct_name.empty() ||
+            to->is_slice || to->array_len > 0 || !c->operand)
+            return false;
+        const Type* from = c->operand->ty;
+        int64_t v;
+        if (from && from->is_float()) {
+            double d;
+            if (!global_fold_f64(*c->operand, d, depth + 1)) return false;
+            // only exactly representable, in-range conversions (no UB, no
+            // backend-specific saturation)
+            if (!(d > -9.2e18 && d < 9.2e18)) return false;
+            if (to->is_uint() && d < 0) return false;
+            v = int64_t(d);
+            // a float that does not fit the TARGET width is left unfolded
+            // (backends differ on narrow out-of-range conversions)
+            if (global_normalize_int(v, to) != v) return false;
+        } else if (from && from->is_bool()) {
+            bool b;
+            if (!try_eval_const_bool(*c->operand, b)) return false;
+            v = b ? 1 : 0;
+        } else {
+            if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
+        }
+        out = global_normalize_int(v, to);
+        return true;
+    }
+    return try_eval_const_i64(e, out);
+}
+inline bool global_fold_f64(const Expr& e, double& out, int depth) {
+    if (depth > 64) return false;
+    if (auto* c = dynamic_cast<const CastExpr*>(&e)) {
+        const Type* to = c->to.get();
+        if (!to || !to->is_float() || !c->operand) return false;
+        const Type* from = c->operand->ty;
+        double d;
+        if (from && from->is_float()) {
+            if (!global_fold_f64(*c->operand, d, depth + 1)) return false;
+        } else if (from && from->is_int() && !from->is_fn_handle && from->struct_name.empty()) {
+            int64_t v;
+            if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
+            d = from->is_uint() && from->byte_size() >= 8 ? double(uint64_t(v)) : double(v);
+        } else {
+            return false;
+        }
+        out = (to->prim == Prim::F32) ? double(float(d)) : d;
+        return true;
+    }
+    return try_eval_const_f64(e, out);
+}
+inline bool global_fold_f32(const Expr& e, float& out) {
+    if (dynamic_cast<const CastExpr*>(&e)) {
+        double d;
+        if (!global_fold_f64(e, d)) return false;
+        out = float(d);
+        return true;
+    }
+    return try_eval_const_f32(e, out);
+}
+
 // Const-fold a single scalar field/element initializer into a byte buffer at
 // `dst`. Writes 1/2/4/8 bytes per the type's width; leaves the slot UNCHANGED
 // (zero from the host's init) when the expr is non-const (same rule as a
@@ -73,9 +224,13 @@ struct GlobalInitCtx {
 // true iff a const value was folded + written.
 inline bool fold_scalar_init(const Expr& init, const Type* ty, uint8_t* dst) {
     if (!ty) return false;
+    // never a slice/lambda/aggregate/handle word: only plain scalars fold here
+    if (ty->is_slice || ty->is_lambda || ty->array_len > 0 || !ty->struct_name.empty() ||
+        ty->is_fn_handle)
+        return false;
     if (ty->is_int()) {
         int64_t v;
-        if (try_eval_const_i64(init, v)) {
+        if (global_fold_i64(init, v)) {
             // write the type's width bytes (i8..i64), little-endian, so a u8
             // field of a struct folds into 1 byte not 8.
             size_t w = ty->byte_size();
@@ -93,13 +248,13 @@ inline bool fold_scalar_init(const Expr& init, const Type* ty, uint8_t* dst) {
         // double bytes; for F32 we keep the float fold + 4-byte store.
         if (ty->prim == Prim::F64) {
             double v;
-            if (try_eval_const_f64(init, v)) {
+            if (global_fold_f64(init, v)) {
                 std::memcpy(dst, &v, 8);
                 return true;
             }
         } else {
             float v;
-            if (try_eval_const_f32(init, v)) {
+            if (global_fold_f32(init, v)) {
                 std::memcpy(dst, &v, 4);
                 return true;
             }
@@ -126,10 +281,18 @@ inline bool fold_scalar_init(const Expr& init, const Type* ty, uint8_t* dst) {
 // struct/array field initializers (a struct field that is itself a struct
 // literal folds recursively; a struct field that is a fixed-array literal
 // folds element-by-element).
+// `limit` is the block size; `as_backing` is true only for the top-level
+// slice global's backing region (the one place an ArrayLit of a SLICE type
+// is laid out element by element).
 inline void write_aggregate_init(const Expr& init, const Type* ty,
                                  uint8_t* base, size_t offset,
-                                 const StructLayoutTable& structs) {
-    if (!ty) return;
+                                 const StructLayoutTable& structs,
+                                 size_t limit, bool as_backing = false,
+                                 int depth = 0) {
+    if (!ty || depth > 64) return;
+    // K2: a slice embedded in an aggregate has no backing storage in the
+    // block; its {ptr,len} header is never baked from literal data.
+    if (ty->is_slice && !as_backing) return;
     if (auto* sl = dynamic_cast<const StructLit*>(&init)) {
         if (!structs.count(sl->type_name)) return;
         const StructLayout& layout = structs.at(sl->type_name);
@@ -137,13 +300,18 @@ inline void write_aggregate_init(const Expr& init, const Type* ty,
             auto fit = layout.fields.find(kv.first);
             if (fit == layout.fields.end()) continue;
             const Type* ft = fit->second.ty;
+            if (fit->second.offset < 0) continue;
             size_t foff = offset + size_t(fit->second.offset);
-            if (auto* nested_sl = dynamic_cast<const StructLit*>(kv.second.get())) {
+            size_t fsz = global_value_bytes(ft, &structs);
+            if (fsz == 0 || !global_range_ok(foff, fsz, limit)) continue;
+            if (ft && (ft->is_fn_handle || ft->is_lambda)) {
+                fold_callable_init(*kv.second, ft, base + foff);
+            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(kv.second.get())) {
                 // nested struct literal field
-                write_aggregate_init(*nested_sl, ft, base, foff, structs);
+                write_aggregate_init(*nested_sl, ft, base, foff, structs, limit, false, depth + 1);
             } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(kv.second.get())) {
                 // nested array literal field (a fixed-array struct field)
-                write_aggregate_init(*nested_al, ft, base, foff, structs);
+                write_aggregate_init(*nested_al, ft, base, foff, structs, limit, false, depth + 1);
             } else {
                 fold_scalar_init(*kv.second, ft, base + foff);
             }
@@ -151,14 +319,21 @@ inline void write_aggregate_init(const Expr& init, const Type* ty,
     } else if (auto* al = dynamic_cast<const ArrayLit*>(&init)) {
         if (!ty->elem) return;
         const Type* elem_ty = ty->elem.get();
-        size_t elem_sz = elem_ty->byte_size();
-        if (elem_sz == 0) elem_sz = 8;
-        for (size_t i = 0; i < al->elements.size(); ++i) {
+        // F47: the real element stride (struct layout size, not byte_size()).
+        const size_t elem_sz = global_value_bytes(elem_ty, &structs);
+        if (elem_sz == 0) return;
+        size_t count = al->elements.size();
+        if (ty->array_len > 0 && count > ty->array_len) count = ty->array_len;
+        for (size_t i = 0; i < count; ++i) {
+            if (i > (SIZE_MAX - offset) / elem_sz) return;
             size_t eoff = offset + i * elem_sz;
-            if (auto* nested_sl = dynamic_cast<const StructLit*>(al->elements[i].get())) {
-                write_aggregate_init(*nested_sl, elem_ty, base, eoff, structs);
+            if (!global_range_ok(eoff, elem_sz, limit)) return;
+            if (elem_ty->is_fn_handle || elem_ty->is_lambda) {
+                fold_callable_init(*al->elements[i], elem_ty, base + eoff);
+            } else if (auto* nested_sl = dynamic_cast<const StructLit*>(al->elements[i].get())) {
+                write_aggregate_init(*nested_sl, elem_ty, base, eoff, structs, limit, false, depth + 1);
             } else if (auto* nested_al = dynamic_cast<const ArrayLit*>(al->elements[i].get())) {
-                write_aggregate_init(*nested_al, elem_ty, base, eoff, structs);
+                write_aggregate_init(*nested_al, elem_ty, base, eoff, structs, limit, false, depth + 1);
             } else {
                 fold_scalar_init(*al->elements[i], elem_ty, base + eoff);
             }
@@ -187,15 +362,25 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
             if (iit == gic.index.end()) continue;    // host didn't register this global
             offset = size_t(iit->second) * 8;
         }
-        uint8_t* slot = gic.bytes.data() + offset;
-
         const Type* t = nullptr;
         auto tit = gic.types.find(g.name);
         if (tit != gic.types.end()) t = tit->second;
+        // F47/K6: never write past the block. The global's own extent must
+        // fit; aggregate writes are additionally bounds-checked per element.
+        const size_t limit = gic.bytes.size();
+        {
+            size_t gsz = global_value_bytes(t, gic.structs);
+            if (gsz == 0) gsz = 8;
+            if (!global_range_ok(offset, gsz, limit)) continue;
+        }
+        uint8_t* slot = gic.bytes.data() + offset;
 
-        if (t && (t->is_int())) {
+        if (t && (t->is_fn_handle || t->is_lambda)) {
+            // K1: `global g: fn(..) = &f;` / a capture-free lambda literal.
+            if (fold_callable_init(*g.init, t, slot)) ++baked;
+        } else if (t && (t->is_int())) {
             int64_t v;
-            if (try_eval_const_i64(*g.init, v)) {
+            if (global_fold_i64(*g.init, v)) {
                 size_t w = t->byte_size(); if (w == 0) w = 8;
                 std::memcpy(slot, &v, w);
                 ++baked;
@@ -210,13 +395,13 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
             // f64 bytes, matching codegen's FloatLit f64 path exactly.
             if (t->prim == Prim::F64) {
                 double v;
-                if (try_eval_const_f64(*g.init, v)) {
+                if (global_fold_f64(*g.init, v)) {
                     std::memcpy(slot, &v, 8);
                     ++baked;
                 }
             } else {
                 float v;
-                if (try_eval_const_f32(*g.init, v)) {
+                if (global_fold_f32(*g.init, v)) {
                     std::memcpy(slot, &v, 4);
                     ++baked;
                 }
@@ -263,7 +448,14 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                     if (bit != gic.backing_offsets->end()) {
                         size_t back_off = bit->second;
                         if (auto* al = dynamic_cast<const ArrayLit*>(g.init.get())) {
-                            write_aggregate_init(*al, t, gic.bytes.data(), back_off, *gic.structs);
+                            const size_t esz = global_value_bytes(t->elem.get(), gic.structs);
+                            const size_t n = al->elements.size();
+                            // the whole backing region must lie in the block
+                            if (esz == 0 || n > SIZE_MAX / esz ||
+                                !global_range_ok(back_off, n * esz, limit))
+                                continue;
+                            write_aggregate_init(*al, t, gic.bytes.data(), back_off, *gic.structs,
+                                                 limit, /*as_backing=*/true);
                             // seed the {ptr,len} slot: ptr = backing_off (relative),
                             // len = element count.
                             uint64_t rel_ptr = back_off;
@@ -276,7 +468,7 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
                 } else {
                     // struct or fixed-array global: fold directly into the
                     // slot at its offset.
-                    write_aggregate_init(*g.init, t, gic.bytes.data(), offset, *gic.structs);
+                    write_aggregate_init(*g.init, t, gic.bytes.data(), offset, *gic.structs, limit);
                     ++baked;
                 }
             }

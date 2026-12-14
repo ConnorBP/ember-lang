@@ -1,0 +1,64 @@
+// expect: 42
+// ARM64 repair (K3-N2): a packed bool struct field is one byte. The ordinary
+// frame load (and every reload of a value homed at the field) read 8 bytes
+// and did not narrow a bool, so the next fields' bytes - or, for a 1-byte
+// struct placed first, the callee-saved register save slot - became part of
+// the bool: `if (s.f)`, `s.f == true`, `!s.f` and struct-pattern literals
+// disagreed with the stored value.
+struct B { f: bool; pad: i64; }
+struct B1 { f: bool; }
+struct M { f: bool; g: i8; h: u16; pad: i64; }
+
+fn spray() -> i64 {
+    let a: i64 = 0x0101010101010101; let b: i64 = 0x0101010101010101;
+    let c: i64 = 0x0101010101010101; let d: i64 = 0x0101010101010101;
+    let e: i64 = 0x0101010101010101; let f: i64 = 0x0101010101010101;
+    return a + b + c + d + e + f;
+}
+
+fn neighbours() -> i64 {
+    let s: B = B { f: false, pad: 0x0101010101010101 };
+    let mut bad: i64 = 0;
+    if (s.f) { bad = bad | 1; }
+    if (s.f == true) { bad = bad | 2; }
+    if (!s.f) { } else { bad = bad | 4; }
+    let t: B = B { f: true, pad: 0x0101010101010101 };
+    if (t.f == true) { } else { bad = bad | 8; }
+    if (t.f != true) { bad = bad | 16; }
+    return bad;
+}
+
+// 1-byte struct as the first local: directly below the register save slot
+fn top_slot() -> i64 {
+    let s: B1 = B1 { f: true };
+    let mut bad: i64 = 0;
+    if (s.f == true) { } else { bad = bad | 1; }
+    if (s.f != true) { bad = bad | 2; }
+    return bad;
+}
+
+fn lit(m: M) -> i64 {
+    let mut r: i64 = 0;
+    match (m) { M { f: false } => { r = 1; }, _ => { r = 2; } }
+    return r;
+}
+fn capguard(m: M) -> i64 {
+    let mut r: i64 = 0;
+    match (m) { M { f } if f == false => { r = 7; }, _ => { r = 8; } }
+    return r;
+}
+// a bool struct field passed on as a bool argument and compared there
+fn is_true(b: bool) -> i64 { if (b == true) { return 1; } return 0; }
+
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    if (neighbours() != 0) { bad = bad | 1; }
+    if (top_slot() != 0) { bad = bad | 2; }
+    let m: M = M { f: false, g: -3 as i8, h: 9, pad: 0x0101010101010101 };
+    spray(); if (lit(m) != 1) { bad = bad | 4; }
+    spray(); if (capguard(m) != 7) { bad = bad | 8; }
+    let s: B = B { f: false, pad: 0x0101010101010101 };
+    if (is_true(s.f) != 0) { bad = bad | 16; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

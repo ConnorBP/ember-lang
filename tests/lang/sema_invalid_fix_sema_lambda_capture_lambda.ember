@@ -1,0 +1,11 @@
+// Security audit F18: a lambda used in CALL position inside another lambda
+// was never captured (lowering then took the call slot/env from stale
+// registers); it is now captured - and a lambda-typed capture (16 bytes) is
+// rejected until 16-byte env slots exist.
+fn main() -> i64 {
+    let c: i64 = 5;
+    let inner = fn(x: i64) -> i64 { return c + 1000; };
+    let t: i64 = 7;
+    let outer = fn(y: i64) -> i64 { return inner(y) + t * 0; };
+    return outer(0);
+}

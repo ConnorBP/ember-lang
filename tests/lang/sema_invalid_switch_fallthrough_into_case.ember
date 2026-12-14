@@ -1,0 +1,24 @@
+// sema_invalid_switch_fallthrough_into_case — switch with implicit
+// fallthrough. A nonempty case body that does NOT end in break/continue/return
+// is a sema error ("implicit fallthrough is not allowed"): `case 1:` falls into
+// `case 2:`. Formerly valid_switch_fallthrough_sema_error, a Run test
+// expecting 2 that passed when the compile failed (ember_cli exits 2); the
+// sema_invalid_ prefix now classifies it as a sema failure and the diagnostic
+// is pinned.
+// expect-error: implicit fallthrough is not allowed
+// expect-error-count: 1
+fn main() -> i64 {
+    let x: i64 = 1;
+    let mut r: i64 = 0;
+    switch (x) {
+    case 1:
+        r = 10;
+    case 2:
+        r = 20;
+        break;
+    default:
+        r = 99;
+        break;
+    }
+    return r;
+}

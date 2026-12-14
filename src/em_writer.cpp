@@ -46,7 +46,7 @@
 #include <string>
 #include <vector>
 
-#include "../thirdparty/ed25519/ed25519_ember.hpp"
+#include "../thirdparty/ed25519/ed25519_ember.hpp"  // F82: key_pair_ok + checked sign
 
 namespace ember {
 
@@ -308,10 +308,31 @@ bool write_em_bytes_v5(const EmModule& mod, std::vector<uint8_t>& out, std::stri
     return true;
 }
 
+namespace {
+// F82: `priv` must be an orlp EXPANDED key (clamped scalar || secret nonce
+// prefix) and `pub` must be the public key of that scalar. orlp's sign hashes
+// the CALLER's pub into the challenge while the nonce depends only on
+// priv[32..64] and the message, so signing one payload under two different
+// pubs (or publishing priv[32..64] as the "pub", or passing a NaCl seed||pk
+// buffer) reveals the secret scalar. Check the pair before signing anything.
+bool signing_pair_ok(const std::array<uint8_t,32>& pub,
+                     const std::array<uint8_t,64>& priv) {
+    // RFC 8032 clamping of the first half + pub == [s]B, constant time
+    // (ed25519_ember_key_pair_ok in the vendored sign.c; TC71).
+    return ed25519::key_pair_ok(pub, priv);
+}
+} // namespace
+
 bool write_em_file_signed(const EmModule& mod, const char* path,
                           const std::array<uint8_t,32>& pub,
                           const std::array<uint8_t,64>& priv,
                           std::string* err) {
+    if (!signing_pair_ok(pub, priv)) {
+        if (err) *err = "em_writer: signing key mismatch: `priv` is not a clamped orlp expanded key "
+                        "or `pub` is not its public key (refusing to sign; derive both with "
+                        "ed25519::keypair_from_seed)";
+        return false;
+    }
     uint64_t rodata_total = 0;
     if (!preflight_em_module(mod, err, rodata_total)) return false;
     // Emit the v4 CONTENT into an in-memory buffer so we can sign it. The signed
@@ -329,8 +350,19 @@ bool write_em_file_signed(const EmModule& mod, const char* path,
     const uint64_t payload_len = payload.size();
 
     ed25519::Sig signature{};
-    ed25519::sign(reinterpret_cast<const uint8_t*>(payload.data()), payload_len,
-                  pub, priv, signature);
+    // ed25519::sign re-checks the pair and verifies its own result (TC71).
+    if (!ed25519::sign(reinterpret_cast<const uint8_t*>(payload.data()), payload_len,
+                       pub, priv, signature)) {
+        if (err) *err = "em_writer: signing failed (key pair check or self-verify; refusing to write)";
+        return false;
+    }
+    // Defense in depth: never let a signature that does not verify under the
+    // published key leave the process (nothing is written on failure).
+    if (!ed25519::verify(signature, reinterpret_cast<const uint8_t*>(payload.data()),
+                         payload_len, pub)) {
+        if (err) *err = "em_writer: produced signature does not verify under `pub` (refusing to write)";
+        return false;
+    }
 
     std::ofstream ofs(path, std::ios::binary | std::ios::out | std::ios::trunc);
     if (!ofs) { if (err) *err = std::string("em_writer: could not open output file: ") + path; return false; }

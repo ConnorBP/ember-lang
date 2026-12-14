@@ -1,0 +1,15 @@
+// expect: 17
+// A view of an element of a view: `B[..][2][..]` indexes the slice view of
+// the global array of arrays and views the element again. Both views point
+// into the globals block, so the result may be returned (as may the direct
+// `B[1][..]`).
+global B: i64[2][3] = B;
+fn row_via_view() -> i64[] { return B[..][2][..]; }
+fn row_direct() -> i64[] { return B[1][..]; }
+fn main() -> i64 {
+    B[2][1] = 7;
+    B[1][0] = 3;
+    let r: i64[] = row_via_view();
+    let d: i64[] = row_direct();
+    return r[1] + d[0] + B[2][1];   // 7 + 3 + 7
+}

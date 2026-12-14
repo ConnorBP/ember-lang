@@ -1,0 +1,67 @@
+// RC58 (round 3): collector work done for a script is bounded by its budget
+// in STRAIGHT-LINE code too. ext_gc charges each script collection to the
+// budget (saturating at 0), but the JIT backends only trap at the next budget
+// check (function entry / loop back-edge), so a function with K straight-line
+// gc_collect() calls over a large heap used to run all K full collections
+// past the budget. Each collect here walks a 4M-element i64 array store
+// (~4e6 units; the leading gc_new keeps the heap non-empty, because
+// GcHeap::collect skips every trace callback on an empty heap), so the 40
+// collects below need ~1.6e8 > the CLI's 1e8 budget. Once the budget is
+// exhausted ext_gc REFUSES script collections (0 freed, nothing walked), so
+// the last collect cannot free the gc_delete'd block and the loop's back-edge
+// check traps. Pre-fix every
+// collect ran: k == 1, the loop was skipped and main returned 0 (no trap).
+// The WASM interpreter traps at the first native return that leaves the
+// budget exhausted.
+// expect-trap: budget exceeded
+fn main() -> i64 {
+    let q: i64 = gc_new(8);
+    let a: i64 = array_new(8, 4000000);
+    array_set_i64(a, 0, q);
+    let mut k: i64 = 0;
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    k = gc_collect();
+    let p: i64 = gc_new(8);
+    let d: i64 = gc_delete(p);
+    k = gc_collect();
+    while (k == 0) { k = gc_collect(); }
+    return 0;
+}

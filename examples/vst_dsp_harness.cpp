@@ -9,6 +9,8 @@
 #include "dispatch_table.hpp"
 #include "jit_memory.hpp"
 #include "binding_builder.hpp"
+#include "globals.hpp"
+#include "lifecycle.hpp"
 #include "ext_audio.hpp"
 
 #include <algorithm>
@@ -36,6 +38,7 @@ struct Module {
     ember::GlobalsBlock globals;
     std::vector<uint8_t> global_storage;
     std::unique_ptr<ember::DispatchTable> dispatch;
+    std::vector<uint8_t> fn_allowlist;   // baked by address into the guards
     std::vector<ember::CompiledFn> functions;
 
     ~Module() {
@@ -79,11 +82,8 @@ std::unique_ptr<Module> compile_dsp(const char* path) {
 
     auto module = std::make_unique<Module>();
     module->program = std::move(parsed.program);
-    int slot = 0;
-    for (auto& fn : module->program.funcs) {
-        fn.slot = slot;
-        module->slots[fn.name] = slot++;
-    }
+    // Qualified slot keys (`f` / `Ns::f`), shared with every host (F89).
+    module->slots = ember::assign_script_slots(module->program);
 
     ember::ext_audio::register_natives(module->natives);
     ember::BindingBuilder state_bindings;
@@ -110,30 +110,68 @@ std::unique_ptr<Module> compile_dsp(const char* path) {
 
     // The current engine API exposes the parse/sema/codegen pieces directly;
     // this Module owns the same engine state a plugin instance will own.
-    module->global_storage.assign(module->program.globals.size() * 8, 0);
+    // K6/F92: the typed, overflow-checked globals layout shared by every
+    // host. The block used to be globals.size() * 8 with no index, types or
+    // offsets wired, so a script global never resolved (and an aggregate one
+    // would have been indexed past an 8-byte slot).
+    ember::HostGlobalsLayout layout;
+    {
+        std::string error;
+        if (!ember::compute_host_globals_layout(module->program, module->layouts, layout, &error)) {
+            std::fprintf(stderr, "DSP harness: %s: %s\n", path, error.c_str());
+            return nullptr;
+        }
+    }
+    module->global_storage.assign(size_t(layout.total_size), 0);
     module->globals.base = reinterpret_cast<int64_t>(module->global_storage.data());
-    ember::g_globals_for_codegen = &module->globals;
+    {
+        std::string error;   // bare + `Ns::` keys, never overwriting (K6)
+        if (!ember::register_host_globals(module->program, layout, module->globals, &error)) {
+            std::fprintf(stderr, "DSP harness: %s: %s\n", path, error.c_str());
+            return nullptr;
+        }
+    }
+    {
+        ember::GlobalInitCtx init{module->global_storage, module->globals.index,
+                                  module->globals.types};
+        init.offsets = &module->globals.offsets;
+        init.sizes = &module->globals.sizes;
+        init.backing_offsets = &layout.backing_offsets;
+        init.structs = &module->layouts;
+        ember::eval_global_initializers(module->program, init);
+    }
+    ember::g_globals_for_codegen = nullptr;   // the typed layout is wired through the ctx
     module->dispatch = std::make_unique<ember::DispatchTable>(module->program.funcs.size());
 
     ember::CodeGenCtx context;
     context.globals_base = module->globals.base;
+    context.globals_index = &module->globals.index;
+    context.globals_types = &module->globals.types;
+    context.globals_offsets = &module->globals.offsets;
     context.dispatch_base = reinterpret_cast<int64_t>(module->dispatch->base());
     context.natives = &module->natives;
     context.script_slots = &module->slots;
     context.structs = &module->layouts;
+    // Call-target provenance (TC91/F179, FX10): every fn-handle / lambda call
+    // is checked against the module's registered-fn allowlist, as in
+    // ember_cli and the VST3 processor. Without it the emitters left those
+    // calls UNGUARDED. The allowlist's address is baked into the code, so the
+    // Module owns it for as long as the code lives.
+    module->fn_allowlist = ember::build_fn_allowlist(module->slots,
+                                                     static_cast<int>(module->slots.size()));
+    context.fn_allowlist_base = reinterpret_cast<int64_t>(module->fn_allowlist.data());
+    context.fn_slot_count = static_cast<int64_t>(module->slots.size());
 
     for (auto& fn : module->program.funcs) {
         ember::CompiledFn compiled = ember::compile_func(fn, context);
         if (!ember::finalize(compiled)) {
             std::fprintf(stderr, "DSP harness: executable allocation failed for %s\n",
                          fn.name.c_str());
-            ember::g_globals_for_codegen = nullptr;
             return nullptr;
         }
         module->dispatch->set(fn.slot, compiled.entry);
         module->functions.push_back(std::move(compiled));
     }
-    ember::g_globals_for_codegen = nullptr;
     return module;
 }
 

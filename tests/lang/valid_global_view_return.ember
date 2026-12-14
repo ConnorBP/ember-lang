@@ -1,0 +1,12 @@
+// expect: 60
+// A view over a GLOBAL fixed array points into the globals block, which
+// outlives every frame, so a function may return it. (Before, every view
+// counted as a stack view: "cannot return a slice/view derived from a stack
+// local".) A view of a stack array stays rejected; see the
+// sema_invalid_global_view_* files.
+global TABLE: i64[3] = [10, 20, 30];
+fn table() -> i64[] { return TABLE[..]; }
+fn main() -> i64 {
+    let t: i64[] = table();
+    return t[0] + t[1] + t[2];
+}

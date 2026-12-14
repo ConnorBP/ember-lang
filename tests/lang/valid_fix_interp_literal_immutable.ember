@@ -1,0 +1,29 @@
+// expect: 42
+// Security fix round, interp group (Fu @ thin_interp.cpp:801): a string
+// literal's slice is frame-local storage. The WASM interpreter handed out a
+// slice into the module's shared rodata, so `s[0] = v` persisted into every
+// later call / recursion level / context (979899 instead of 979797). Each
+// execution of a literal must see its original bytes, as with the JIT's
+// StringDecrypt frame copy.
+fn lit() -> i64 {
+    let s: u8[] = "abc";
+    let v: i64 = s[0] as i64;
+    s[0] = (v + 1) as u8;
+    return v;
+}
+fn loopl() -> i64 {
+    let mut i: i64 = 0;
+    let mut t: i64 = 0;
+    while (i < 3) {
+        let s: u8[] = "abc";
+        t = t * 100 + (s[0] as i64);
+        s[0] = 120 as u8;
+        i = i + 1;
+    }
+    return t;
+}
+fn main() -> i64 {
+    if (lit() * 10000 + lit() * 100 + lit() != 979797) { return 1; }
+    if (loopl() != 979797) { return 2; }
+    return 42;
+}

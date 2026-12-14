@@ -1,0 +1,8 @@
+// Security audit F6: `E::Z + E::V1` with i8 variants folds to 128 at i64
+// width but runs as -128; the bounds check must NOT be elided (it traps).
+enum E : i8 { Z = 127, V1 = 1 }
+fn main() -> i64 {
+    let mut arr: i64[256];
+    arr[E::Z + E::V1] = 99;
+    return 1;
+}

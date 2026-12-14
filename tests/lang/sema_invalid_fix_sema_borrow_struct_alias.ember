@@ -1,0 +1,9 @@
+// Security repair F7 (borrow alias): the slice param is wrapped in a struct
+// held by a local before being returned.
+struct S { s: i64[]; }
+fn mk(p: i64[]) -> S { let t = S { s: p }; return t; }
+fn f() -> S {
+    let a: i64[3] = [1, 2, 3];
+    return mk(a[..]);
+}
+fn main() -> i64 { let t = f(); return t.s[0]; }

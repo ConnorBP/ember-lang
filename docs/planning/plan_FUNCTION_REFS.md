@@ -908,9 +908,25 @@ args against the target's actual signature. This means:
 - `let f: fn = &add; f(1);` (one arg, but `add` takes two) — sema passes (no
   recorded sig), the guard passes (the handle is valid), and the call
   dispatches into `add` with rcx=1, rdx=garbage. `add` returns `1 + garbage`.
-- This is **not a sandbox violation** (the called code is a registered fn,
+- ~~This is **not a sandbox violation** (the called code is a registered fn,
   obeys all budgets/bounds), but it is a **type-soundness hole**: the script
-  gets a garbage result instead of a sema error.
+  gets a garbage result instead of a sema error.~~
+  **CORRECTED (security audit 2026-11, F1/F4): it IS a sandbox violation.**
+  "Obeys all bounds" is false: a slice parameter's bounds are the `{ptr,len}`
+  words the caller passes, so unchecked argument words let a script forge a
+  slice over any address (two `i64`s into a `fn(s: i64[])` target) or leak a
+  real slice's stack address (a slice into an `(i64,i64)` target); on x86 a
+  struct-returning target writes through the caller's first argument. The
+  guard proves only slot membership. Current rule (contract K1): bare `fn`
+  accepts only handles whose recorded signature is scalar-safe (≤ 4 plain
+  integer/bool/float params, plain-scalar/void return), a bare call passes at
+  most 4 plain scalar args, `Type::same(bare, recorded)` is false (no
+  laundering a bare handle into a recorded call site), and calls/handles to
+  signature-less v1 `.em` exports are rejected. Defence in depth: the WASM
+  ThinIR interpreter's `CallIndirect` also compares the call site's argument
+  word layout with the callee's declared parameters at run time and traps
+  `BadCallTarget` on a mismatch. See `../ROADMAP.md` (Tier 2 function refs,
+  "The bare-`fn` signature hole") and `../spec/SAFETY_AND_SANDBOX.md` §7a.
 
 **Why it's acceptable for Tier 2:** the alternative (requiring all `fn`
 params to carry a signature — `fn(i64,i64)->i64` syntax) is a v2+ type-system

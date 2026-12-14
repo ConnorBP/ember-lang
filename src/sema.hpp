@@ -36,6 +36,15 @@ struct ModuleExport {
     // registry-hop) and reject a legacy caller linking to a keyed target.
     // Default Identity (backward compat: pre-Red-7 modules are identity).
     DispatchMode dispatch_mode = DispatchMode::Identity;
+    // Security audit F19: struct identity across modules is STRUCTURAL, not
+    // nominal. For every by-value struct name mentioned (recursively) in this
+    // export's params/ret, the exporting module's layout fingerprint
+    // (struct_layout_fingerprint below, computed from ITS StructLayoutTable).
+    // Sema rejects a cross-module call/handle whose signature mentions a
+    // struct with no fingerprint here or whose fingerprint differs from the
+    // importer's own layout of that name - a same-named struct with a
+    // different layout would otherwise forge slices / overflow frames.
+    std::unordered_map<std::string, uint64_t> struct_fingerprints;
 };
 // module_alias -> list of exported fns. Host populates from the registry.
 using ModuleExportTable = std::unordered_map<std::string, std::vector<ModuleExport>>;
@@ -114,11 +123,29 @@ struct StructLayout {
 };
 using StructLayoutTable = std::unordered_map<std::string, StructLayout>;
 
+// Security audit F19: a structural fingerprint of struct `name`'s layout in
+// `structs` (size, alignment, ordered field names/offsets/types, recursing
+// into nested by-value structs and array elements). 0 if `name` is not in
+// the table. Exporters fill ModuleExport::struct_fingerprints with it; sema
+// compares against the importer's own table.
+uint64_t struct_layout_fingerprint(const std::string& name, const StructLayoutTable& structs);
+// Fill `exp.struct_fingerprints` for every by-value struct its signature
+// mentions, from the exporting module's table.
+void fill_export_struct_fingerprints(ModuleExport& exp, const StructLayoutTable& structs);
+
 // Compute every struct's field layout from Program::structs. Called by the
 // host right after parsing - the result feeds both sema (FieldExpr/StructLit
 // type-checking) and codegen (frame sizing, field addressing), so it must
 // exist before either runs.
-StructLayoutTable build_struct_layouts(const Program& prog);
+//
+// `host` (optional, security audit F48): the host's by-value struct table
+// (register_struct entries). When given, script layouts are computed against
+// it and the returned table is the merge of both - the safe order is
+// register_struct into a table FIRST, then build_struct_layouts(prog, &table).
+// Without it a script field of a host struct type is sized as an 8-byte
+// handle; sema then rejects any script struct whose layout disagrees with
+// the final table, so the old build-then-register order fails closed.
+StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTable* host = nullptr);
 
 // Const-expression folders (used by sema's bounds/assert folding; exported for
 // global-initializer evaluation at load). Each returns true + sets `out` if `e`
@@ -130,12 +157,28 @@ bool try_eval_const_f32(const Expr& e, float& out);
 bool try_eval_const_f64(const Expr& e, double& out);
 bool try_eval_const_bool(const Expr& e, bool& out);
 
+// Compile-time work limits of sema's whole-program pre-passes. Hosts never
+// need to pass this: the defaults ARE the fail-closed limits. A zero field
+// keeps its default; tests set a small value to drive the limit path with a
+// small program (RV-frontend-0).
+struct SemaLimits {
+    // Metered step budget of the slice borrow/retain pre-pass (0 = default:
+    // the larger of 2^23 steps and 64 steps per AST node of the program's
+    // functions; see compute_borrow_retain in sema.cpp). A program needing
+    // more is a compile error naming the limit.
+    uint64_t borrow_retain_steps = 0;
+};
+
 struct SemaResult {
     bool ok = true;
     std::vector<SemaError> errors;
     std::vector<SemaError> warnings;  // non-fatal: deprecations, etc. (the CLI prints these)
     // resolved per-function: native calls and script-call slots are stamped
     // onto the AST CallExpr nodes (is_native/native_fn/script_slot) by sema.
+    // Diagnostics (RV-frontend-0): the metered steps the slice borrow/retain
+    // pre-pass spent, and the budget it ran under.
+    uint64_t borrow_retain_steps = 0;
+    uint64_t borrow_retain_budget = 0;
 };
 
 // Run sema over a program. `natives` is the host-registered native table
@@ -143,12 +186,14 @@ struct SemaResult {
 // `script_fns` is filled with name->slot mapping for script-to-script calls.
 // `overloads` is the operator-overload table (vec3_add, mat4_mul, etc.).
 // `structs` is the struct-layout table (build_struct_layouts above).
+// `limits` (optional) overrides the pre-pass work limits (SemaLimits above).
 SemaResult sema(Program& prog,
                 const std::unordered_map<std::string, NativeSig>& natives,
                 const std::unordered_map<std::string, int>& script_slots,
                 uint32_t module_permissions,
                 const OpOverloadTable* overloads = nullptr,
                 const StructLayoutTable* structs = nullptr,
-                const ModuleExportTable* module_exports = nullptr);
+                const ModuleExportTable* module_exports = nullptr,
+                const SemaLimits* limits = nullptr);
 
 } // namespace ember

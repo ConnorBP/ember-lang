@@ -1,0 +1,6 @@
+// expect: 42
+// F153 repair: a ONE-field struct param fits its 8-byte slot and stays
+// supported (only multi-field struct params are rejected).
+struct W { v: i64; }
+fn f(x: W) -> i64 { return x.v + 1; }
+fn main() -> i64 { let w: W = W { v: 41 }; return f(w); }

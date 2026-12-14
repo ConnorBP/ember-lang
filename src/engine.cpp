@@ -4,6 +4,7 @@
 #include <optional>
 #include <stdexcept>
 #include <cstring>
+#include <mutex>
 
 #if defined(_MSC_VER) && defined(_M_X64)
 #error "MSVC x64 not yet supported; use MinGW"
@@ -166,17 +167,19 @@ bool finalize(CompiledFn& fn) {
             uint64_t v = 0; // patched after RW allocation below
             for(int i=0;i<8;++i) image[af.code_offset+i]=uint8_t(v>>(8*i));
         }
-        void* page = alloc_executable_rw(image);
+        // RAII: the RW page is restored to W^X and freed on every early exit
+        // (including an exception) until it is sealed and released.
+        ScopedExecPage page(image);
         if (!page) return false;
-        uint8_t* bytes=static_cast<uint8_t*>(page);
+        uint8_t* bytes=static_cast<uint8_t*>(page.get());
         // Bounds-check symmetric with pass 1 above: a malformed fixup with
         // code_offset+8 > image.size() must not write past the allocated page.
         for(const auto& af:fn.abs_fixups) if(af.kind==AbsFixup::FunctionRodataBase && uint64_t(af.code_offset)+8 <= image.size()) {
             uint64_t v=reinterpret_cast<uintptr_t>(bytes+fn.bytes.size()+af.addend);
             for(int i=0;i<8;++i)bytes[af.code_offset+i]=uint8_t(v>>(8*i));
         }
-        if(!seal_executable(page,image.size())){free_executable(page);return false;}
-        fn.exec=fn.entry=page; return true;
+        if(!page.seal()) return false;
+        fn.exec=fn.entry=page.release(); return true;
     }
     fn.exec = alloc_executable(fn.bytes);
     fn.entry = fn.exec;
@@ -215,12 +218,112 @@ CompiledFn compile_native_passthrough_2arg(void* native_fn) {
     return CompiledFn{"native_call2", std::move(e.code), nullptr, nullptr};
 }
 
+// ─── K5: host-entry shape of a script function (portable) ──────────────────
+// Field reads only (no out-of-line Type methods), so the core lib does not
+// pick up a frontend link dependency. The rules are the hosts' K5 rules
+// (lifecycle.hpp host_param_ok / host_return_ok) so the safe keyed API and
+// the hosts accept exactly the same signatures:
+//   param:  a full-width plain i64/u64 (never bool / a narrow integer /
+//           typed enum / float / slice / array / struct / lambda / fn handle):
+//           the thunk hands over a raw 64-bit host word, which a narrow or
+//           bool param would carry out of its declared range;
+//   return: void, bool, or an integer (a typed enum is an integer here) —
+//           one GP word; float / struct / slice / lambda / fn-handle returns
+//           are not returned in the GP register the thunk reads.
+namespace {
+bool entry_type_aggregate_or_handle(const Type& t) {
+    return !t.struct_name.empty() || t.is_slice || t.array_len != 0 ||
+           t.is_fn_handle || t.is_cross_module_handle || t.is_lambda;
+}
+bool entry_param_host_ok(const Type* t) {
+    if (!t || entry_type_aggregate_or_handle(*t) || !t->enum_name.empty()) return false;
+    return t->prim == Prim::I64 || t->prim == Prim::U64;
+}
+EntryRetKind entry_ret_kind(const Type* t) {
+    if (!t) return EntryRetKind::Void;
+    if (entry_type_aggregate_or_handle(*t)) return EntryRetKind::Other;
+    switch (t->prim) {
+    case Prim::Void:
+        return EntryRetKind::Void;
+    case Prim::Bool:
+    case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64:
+    case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64:
+        return EntryRetKind::GpScalar;   // typed enums included
+    default:
+        return EntryRetKind::Other;      // f32 / f64
+    }
+}
+} // namespace
+
+EntryShape entry_shape_of(const FuncDecl& fn) {
+    EntryShape s;
+    s.recorded = 1;
+    s.param_count = uint8_t(fn.params.size() > 255 ? 255 : fn.params.size());
+    // A lambda body's params[0] is the hidden __env pointer and a coroutine
+    // body is entered through its own resume path: neither is a host entry.
+    bool all = !fn.is_lambda && !fn.is_coroutine;
+    for (const auto& p : fn.params)
+        if (!entry_param_host_ok(p.ty.get())) { all = false; break; }
+    s.all_gp_scalar = all ? 1 : 0;
+    s.ret = entry_ret_kind(fn.ret.get());
+    return s;
+}
+
+bool record_entry_shapes(ModuleInstance& inst, const std::vector<FuncDecl>& funcs) {
+    size_t n = inst.logical_slot_count;
+    for (const auto& f : funcs) {
+        if (f.slot < 0 || f.slot >= (1 << 24)) return false;
+        if (size_t(f.slot) + 1 > n) n = size_t(f.slot) + 1;
+    }
+    std::vector<EntryShape> shapes(n);   // unrecorded by default
+    for (const auto& f : funcs) shapes[size_t(f.slot)] = entry_shape_of(f);
+    inst.record_storage.entry_shapes = std::move(shapes);
+    // An identity record already assembled over this instance's own storage
+    // picks the shapes up in place (the host calls this before first use).
+    if (inst.record.mode == DispatchMode::Identity && inst.record.logical_routes &&
+        inst.record.logical_routes == inst.record_storage.routes.data()) {
+        const auto& es = inst.record_storage.entry_shapes;
+        for (size_t i = 0; i < inst.record_storage.routes.size(); ++i)
+            inst.record_storage.routes[i].host_shape = i < es.size() ? es[i] : EntryShape{};
+    }
+    return true;
+}
+
+ExtensionResult<uint64_t> keyed_dispatch_route_word(const DispatchKeyAdapter& adapter,
+                                                    const std::string& module_id,
+                                                    uint32_t strategy_version) {
+    // ModuleInstance carries no layout version today, so the version folded
+    // into the word is the literal 1 on both the build (via this helper) and
+    // the runtime (derive_route_word below) side.
+    return adapter.route_word(ModuleId{module_id, 1}, strategy_version, "ember/dispatch");
+}
+
 // v1.0 thread-safety (Option B1): raw calls into JIT'd entries with context_t*
 // installed in r14.  These are deliberately out-of-line ABI thunks: as normal
 // exported Win64 functions they preserve the caller's incoming nonvolatile r14,
 // reserve 32 bytes of shadow space, and keep rsp 16-byte aligned at the JIT call.
 // They do NOT reset context state or establish a setjmp checkpoint.
-#if defined(__GNUC__) && defined(__x86_64__)
+//
+// F190: the x86-64 JIT and these thunks use the Win64 convention (args in
+// rcx/rdx/r8/r9, natives called Win64-style). On a SysV x86-64 host (Linux)
+// the C++ caller passes args in rdi/rsi, so the thunk would jump through a
+// stale rcx. Linux x86-64 therefore takes the fail-closed stub branch below
+// (every execution entry point throws / reports "not supported"). Intel macOS
+// links only with the asm-label patch the x86 test mirror applies (it is a
+// test harness, not a supported host).
+//
+// Defence in depth (F58): every unused GENERAL-PURPOSE argument register
+// (rcx/rdx/r8/r9) is zeroed before the JIT call, so a callee whose declared
+// signature does not match the thunk reads 0 instead of the entry address, the
+// context pointer or the route word. KNOWN GAP (RV18, round 3; not parity with
+// darwin_arm64_thunks.S, which also zeroes v0..v7): these x86 raw thunks and
+// the keyed / re-entry thunks below do NOT clear the Win64 float argument
+// registers xmm0..xmm3. A host that bypasses K5 and enters an entry with
+// f32/f64 parameters through ember_call_* lets the script read whatever FP/SIMD
+// state the host left there (an information leak, not memory corruption). The
+// safe keyed API is unaffected (K5 refuses float params). Adding
+// `xorps %xmmN, %xmmN` here is deferred until x86 can be executed and tested.
+#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
 extern "C" int64_t ember_call_void_thunk(void*, context_t*);
 extern "C" int64_t ember_call_i64_thunk(void*, context_t*, int64_t);
 extern "C" int64_t ember_call_i64_i64_thunk(void*, context_t*, int64_t, int64_t);
@@ -234,6 +337,10 @@ asm(
     "  subq $32, %rsp\n"         // mandatory Win64 shadow space
     "  movq %rcx, %r11\n"        // entry
     "  movq %rdx, %r14\n"        // B1 context
+    "  xorl %ecx, %ecx\n"        // no JIT args: zero all four arg registers
+    "  xorl %edx, %edx\n"
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
     "  callq *%r11\n"
     "  addq $32, %rsp\n"
     "  popq %r14\n"
@@ -246,6 +353,9 @@ asm(
     "  movq %rcx, %r11\n"        // entry
     "  movq %rdx, %r14\n"        // B1 context
     "  movq %r8, %rcx\n"         // JIT arg 0
+    "  xorl %edx, %edx\n"        // unused arg registers
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
     "  callq *%r11\n"
     "  addq $32, %rsp\n"
     "  popq %r14\n"
@@ -259,6 +369,8 @@ asm(
     "  movq %rdx, %r14\n"        // B1 context
     "  movq %r8, %rcx\n"         // JIT arg 0
     "  movq %r9, %rdx\n"         // JIT arg 1
+    "  xorl %r8d, %r8d\n"        // unused arg registers
+    "  xorl %r9d, %r9d\n"
     "  callq *%r11\n"
     "  addq $32, %rsp\n"
     "  popq %r14\n"
@@ -300,6 +412,10 @@ int64_t ember_call_i64_i64(void* entry, context_t* ctx, int64_t a, int64_t b) {
 //
 // After push r14; push r15; sub $40: rsp = entry - 56, so the 5th arg (rw) is
 // at [rsp + 0x60] for the i64_i64 form (entry+0x28 = rsp+56+0x28 = rsp+0x60).
+//
+// F58 defence in depth: unused argument registers are zeroed (a mismatched
+// callee never sees &ctx or the transient route word as an argument) and the
+// 8-byte alignment pad — the callee's 5th argument word — is zeroed too.
 // ============================================================================
 extern "C" int64_t ember_keyed_void_thunk(void*, context_t*, uint64_t);
 extern "C" int64_t ember_keyed_i64_thunk(void*, context_t*, int64_t, uint64_t);
@@ -319,6 +435,11 @@ asm(
     "  movq %rcx, %r11\n"             // entry
     "  movq %rdx, %r14\n"             // context_t*
     "  movq %r8, %r15\n"              // transient route word
+    "  xorl %ecx, %ecx\n"             // no JIT args: zero the arg registers
+    "  xorl %edx, %edx\n"
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
+    "  movq $0, 32(%rsp)\n"           // zero the align pad (callee's 5th arg word)
     "  callq *%r11\n"
     "  xorq %r15, %r15\n"             // §6.3 step 5: clear transient r15 BEFORE restore
     "  addq $40, %rsp\n"
@@ -335,6 +456,10 @@ asm(
     "  movq %rdx, %r14\n"             // context_t*
     "  movq %r9, %r15\n"              // transient route word (4th arg)
     "  movq %r8, %rcx\n"              // JIT arg 0 (a)
+    "  xorl %edx, %edx\n"             // unused arg registers
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
+    "  movq $0, 32(%rsp)\n"
     "  callq *%r11\n"
     "  xorq %r15, %r15\n"
     "  addq $40, %rsp\n"
@@ -353,6 +478,9 @@ asm(
     "  movq %rdx, %r14\n"             // context_t*
     "  movq %r8, %rcx\n"              // JIT arg 0 (a)
     "  movq %r9, %rdx\n"              // JIT arg 1 (b)
+    "  xorl %r8d, %r8d\n"             // unused arg registers
+    "  xorl %r9d, %r9d\n"
+    "  movq $0, 32(%rsp)\n"
     "  callq *%r11\n"
     "  xorq %r15, %r15\n"
     "  addq $40, %rsp\n"
@@ -369,6 +497,11 @@ asm(
     "  movq %rcx, %r11\n"
     "  movq %rdx, %r14\n"
     "  movq %r8, %r15\n"
+    "  xorl %ecx, %ecx\n"
+    "  xorl %edx, %edx\n"
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
+    "  movq $0, 32(%rsp)\n"
     "  callq *%r11\n"
     "  xorq %r15, %r15\n"
     "  addq $40, %rsp\n"
@@ -385,6 +518,10 @@ asm(
     "  movq %rdx, %r14\n"
     "  movq %r9, %r15\n"
     "  movq %r8, %rcx\n"
+    "  xorl %edx, %edx\n"
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
+    "  movq $0, 32(%rsp)\n"
     "  callq *%r11\n"
     "  xorq %r15, %r15\n"
     "  addq $40, %rsp\n"
@@ -402,6 +539,9 @@ asm(
     "  movq %rdx, %r14\n"
     "  movq %r8, %rcx\n"
     "  movq %r9, %rdx\n"
+    "  xorl %r8d, %r8d\n"
+    "  xorl %r9d, %r9d\n"
+    "  movq $0, 32(%rsp)\n"
     "  callq *%r11\n"
     "  xorq %r15, %r15\n"
     "  addq $40, %rsp\n"
@@ -457,12 +597,27 @@ void ember_set_r15(uint64_t v) {
 // prologue/epilogue (trap — the longjmp lands here, and the C++ epilogue
 // restores the wrapper's callee-saved r14/r15, which are the caller's values).
 //
+// Fix round (engine group):
+//   - K5/F58: before deriving the route word or resolving, the logical slot's
+//     recorded host-entry shape (record.logical_routes[slot].host_shape) must
+//     match the thunk arity. An UNRECORDED shape is refused (fail closed): the
+//     host records shapes with record_entry_shapes (identity instances) or
+//     ModuleCallable::host_shape (plan-built keyed records).
+//   - F130: an Identity instance with no record gets one assembled lazily,
+//     exactly once, under a lock, and published with a release store; a Keyed
+//     instance without a record (or a record whose mode differs from
+//     inst.mode) is refused — never silently resolved as identity over a
+//     permuted table.
+//   - F181: the checkpoint is installed on EVERY call (not gated on
+//     inst.trap_stub, a host field unrelated to how the code was compiled);
+//     a host checkpoint already armed on ctx is saved and restored on both
+//     exits instead of being clobbered / cleared.
+//   - F180: a context already inside a script call is refused (busy).
+//   - F150: a call that returned normally after running the (returning) keyed
+//     padding target reports trapped=true (KeyedDispatchPadding).
+//
 // `name` resolves against the instance's named_entries map (the host populates
-// it from its compiled module's slots); "main" is the conventional entry. The
-// instance's mode selects identity or keyed resolution through the record;
-// the route word participates in keyed resolution (Red 4's resolver) and in
-// r15 installation regardless of mode (the thunk reserves r15 for the whole
-// call tree, §6.4).
+// it from its compiled module's slots); "main" is the conventional entry.
 //
 // setjmp/longjmp UB note (§6.5, task constraint): no nontrivial C++ object
 // with a destructor is allocated BETWEEN the setjmp and the longjmp. The
@@ -470,8 +625,10 @@ void ember_set_r15(uint64_t v) {
 // setjmp (in the caller / before the core's setjmp), so it is not "between"
 // setjmp and longjmp; its destructor runs when the frame is normally exited,
 // and the manual reset() on the trapped path releases the domain before that.
-// `out` is a reference to the caller's CallResult (lives in the caller's frame,
-// never unwound), so assigning its std::string fields after a longjmp is safe.
+// The saved jmp_buf / flags / active-context node are trivially destructible
+// locals written only BEFORE the setjmp. `out` is a reference to the caller's
+// CallResult (lives in the caller's frame, never unwound), so assigning its
+// std::string fields after a longjmp is safe.
 namespace {
 
 // ─── Red 8: the current keyed-runtime TLS (§6.6, §10.3) ──────────────────────
@@ -483,13 +640,42 @@ namespace {
 // RuntimeExtensionState. Null when no keyed runtime is active on this thread.
 thread_local ModuleInstance* g_current_keyed_runtime = nullptr;
 
+// F180: the contexts currently inside a safe keyed outer call on this thread.
+// Each node lives in the wrapper's own frame (never in the abandoned script
+// frames), so a trap longjmp back into the wrapper still pops its node.
+struct ActiveKeyedCtx {
+    const context_t* ctx;
+    ActiveKeyedCtx* prev;
+};
+thread_local ActiveKeyedCtx* g_active_keyed_ctxs = nullptr;
+
+// A context is busy when script frames are live on it (call_depth / catch
+// stack non-zero — also the state a host leaves when it skipped
+// reset_for_call() after a trap) or a safe keyed call on this thread is
+// already using it.
+bool keyed_context_busy(const context_t& ctx) {
+    if (ctx.call_depth != 0 || ctx.catch_depth != 0) return true;
+    for (const ActiveKeyedCtx* n = g_active_keyed_ctxs; n; n = n->prev)
+        if (n->ctx == &ctx) return true;
+    return false;
+}
+const char* const kBusyContextReason =
+    "keyed call: context busy (already inside a script call, or not reset after a "
+    "trap); natives re-enter through ember_keyed_reentry_*, never the outer-call APIs";
+
+// F130: serializes lazy identity-record assembly (and explicit
+// assemble_identity_dispatch_record calls) across threads.
+std::mutex& record_assembly_mutex() {
+    static std::mutex mu;
+    return mu;
+}
+
 // Derive the route word once from the provider via the adapter. Fills `rw`
 // and returns true on success; on failure fills `reason` and returns false
 // (the thunk is never entered). Used by the call wrappers + the resolvers.
 bool derive_route_word(ModuleInstance& inst, const DispatchKeyAdapter& adapter,
                        uint64_t& rw, std::string& reason) {
-    auto r = adapter.route_word(ModuleId{inst.module_id, 1}, inst.strategy_version,
-                                "ember/dispatch");
+    auto r = keyed_dispatch_route_word(adapter, inst.module_id, inst.strategy_version);
     if (!r) {
         reason = r.error.has_value() ? r.error->message
                                       : std::string("route word derivation failed");
@@ -499,27 +685,63 @@ bool derive_route_word(ModuleInstance& inst, const DispatchKeyAdapter& adapter,
     return true;
 }
 
-// Resolve a logical slot to a non-null entry through the instance's immutable
-// ModuleDispatchRecord + the transient route word (the Red 4 resolver). Returns
-// the entry on success or a structured ExtensionError on failure (the safe API
-// reports a structured CallResult; the thunk is never entered). This replaces
-// the raw entry_table->get(slot) read — resolution now goes through the record
-// (identity mode -> physical_slots[logical_slot]; keyed mode -> P(route_word,
-// domain, ordinal)) so a keyed module's permuted physical table is never
-// indexed by a bare logical slot (§9.8).
-ExtensionResult<void*> resolve_slot_through_record(ModuleInstance& inst,
-                                                   uint32_t logical_slot,
-                                                   uint64_t route_word) {
-    if (!inst.entry_table) {
-        return make_extension_result_error<void*>(
-            "ember-keyed-dispatch", "resolve", "null entry table");
+// F130: make sure the instance carries a usable dispatch record. Returns null
+// on success or a static diagnostic. Only an Identity instance is assembled
+// lazily; the check-and-assemble runs once under record_assembly_mutex and the
+// record is published by a release store of physical_slots (fast path: one
+// acquire load).
+bool assemble_identity_record_locked(ModuleInstance& inst);
+const char* ensure_dispatch_record(ModuleInstance& inst) {
+    if (!inst.entry_table) return "null entry table";
+    if (__atomic_load_n(&inst.record.physical_slots, __ATOMIC_ACQUIRE) == nullptr &&
+        inst.logical_slot_count > 0) {
+        std::lock_guard<std::mutex> lk(record_assembly_mutex());
+        if (inst.record.physical_slots == nullptr) {
+            if (inst.mode != DispatchMode::Identity)
+                return "keyed instance has no keyed dispatch record (install it before the first call)";
+            if (!assemble_identity_record_locked(inst))
+                return "identity dispatch record assembly failed";
+        }
     }
-    // If the host did not assemble a record, assemble an identity one now
-    // (defensive — make_identity_instance / the test harness assemble eagerly).
-    if (inst.record.physical_slots == nullptr && inst.logical_slot_count > 0) {
-        assemble_identity_dispatch_record(inst);
-    }
-    return resolve_keyed_dispatch(&inst.record, logical_slot, route_word);
+    if (inst.record.mode != inst.mode)
+        return "dispatch record mode does not match the instance mode";
+    return nullptr;
+}
+
+// K5/F58: refuse a logical slot whose declared shape does not match the thunk
+// arity (`argc` in [0, kMaxHostThunkArgs], or -1 = any thunk-enterable arity).
+// Fail closed: an unrecorded shape (or a record without routes) is refused.
+// An out-of-range slot is left to the resolver's structured rejection (it
+// never reads past logical_slot_count).
+const char* check_entry_shape(const ModuleDispatchRecord& rec, uint32_t slot, int argc) {
+    if (argc > kMaxHostThunkArgs)
+        return "keyed call: no fixed host thunk passes more than 2 arguments";
+    if (slot >= rec.logical_slot_count) return nullptr;
+    if (rec.logical_routes == nullptr)
+        return "keyed call: dispatch record has no logical routes (no entry shapes)";
+    const EntryShape& s = rec.logical_routes[slot].host_shape;
+    if (!s.recorded)
+        return "keyed call: entry signature not recorded (record_entry_shapes / "
+               "ModuleCallable::host_shape); refusing a fixed-shape thunk call";
+    if (!entry_shape_host_callable(s, argc))
+        return "keyed call: entry's declared signature does not match the thunk "
+               "(needs exactly the passed number of full-width i64/u64 params and a "
+               "void, bool or integer return)";
+    return nullptr;
+}
+
+const char* check_abi_fingerprint(const ModuleDispatchRecord& rec, const LogicalCallableId& id) {
+    if (id.abi_fingerprint == 0) return nullptr;
+    if (id.logical_slot >= rec.logical_slot_count || rec.logical_routes == nullptr) return nullptr;
+    if (rec.logical_routes[id.logical_slot].abi_fingerprint != id.abi_fingerprint)
+        return "keyed resolve: ABI fingerprint does not match the logical route";
+    return nullptr;
+}
+
+std::string trap_reason_text(const context_t& ctx) {
+    return ctx.last_error.empty()
+        ? std::string(trap_reason_str(ctx.last_trap))
+        : (std::string(trap_reason_str(ctx.last_trap)) + ": " + ctx.last_error);
 }
 
 // The shared outer-call core. `entry` is a pre-resolved non-null entry pointer;
@@ -539,35 +761,39 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
     // running under the thunk find the correct per-runtime state. Cleared on
     // every exit below (normal + trap). Carries NO route material.
     ModuleInstance* prev_runtime = g_current_keyed_runtime;
+    // F181: keep whatever checkpoint the host armed on ctx; restored on exit.
+    jmp_buf saved_checkpoint;
+    std::memcpy(&saved_checkpoint, &ctx.checkpoint, sizeof(jmp_buf));
+    const bool saved_has_checkpoint = ctx.has_checkpoint;
+    // F180: mark ctx as inside a safe keyed call on this thread.
+    ActiveKeyedCtx active{&ctx, g_active_keyed_ctxs};
+    g_active_keyed_ctxs = &active;
     g_current_keyed_runtime = &inst;
-    // Establish the recoverable checkpoint when the instance has a trap stub.
-    // The trap stub longjmps to ctx.checkpoint; the wrapper records the trap,
-    // cleans the TLS + guard, and returns. Without a trap stub, traps emit ud2
-    // (the legacy default) and are a hard fault — no checkpoint is installed.
-    // No nontrivial local is allocated between this setjmp and the thunk call
-    // below (the thunk call is the last statement before the normal-exit
-    // cleanup), so the longjmp UB rule is respected.
-    if (inst.trap_stub) {
-        ctx.has_checkpoint = true;
-        if (EMBER_SETJMP(ctx.checkpoint)) {
-            // Trapped exit: the trap stub longjmp'd back here. Clear the TLS +
-            // release the guard (longjmp skipped their normal cleanup). The
-            // transient r15 was in the abandoned thunk frame; this wrapper's
-            // callee-saved r14/r15 are the caller's values (restored by the
-            // C++ epilogue at return), so the caller's registers survive and
-            // the transient r15 is cleared (it never escaped the thunk frame).
-            g_current_keyed_runtime = prev_runtime;
-            guard.reset();
-            out.ok = false;
-            out.trapped = true;
-            out.value = 0;
-            out.reason = ctx.last_error.empty()
-                ? std::string(trap_reason_str(ctx.last_trap))
-                : (std::string(trap_reason_str(ctx.last_trap)) + ": " + ctx.last_error);
-            ctx.has_checkpoint = false;
-            ctx.reset_for_call();
-            return 0;
-        }
+    ctx.last_trap = TrapReason::None;   // F150: no stale reason from a prior call
+    ctx.last_error.clear();
+    // F181: ALWAYS establish the recoverable checkpoint. A module compiled
+    // with a trap stub longjmps here on a trap; one compiled with ud2 traps
+    // never reaches it (the setjmp is then simply unused).
+    ctx.has_checkpoint = true;
+    if (EMBER_SETJMP(ctx.checkpoint)) {
+        // Trapped exit: the trap stub longjmp'd back here. Clear the TLS +
+        // release the guard (longjmp skipped their normal cleanup). The
+        // transient r15 was in the abandoned thunk frame; this wrapper's
+        // callee-saved r14/r15 are the caller's values (restored by the
+        // C++ epilogue at return), so the caller's registers survive and
+        // the transient r15 is cleared (it never escaped the thunk frame).
+        g_active_keyed_ctxs = active.prev;
+        g_current_keyed_runtime = prev_runtime;
+        guard.reset();
+        out.ok = false;
+        out.trapped = true;
+        out.value = 0;
+        out.reason = trap_reason_text(ctx);
+        out.trap = ctx.last_trap;          // TC42: before reset_for_call()
+        ctx.reset_for_call();
+        std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
+        ctx.has_checkpoint = saved_has_checkpoint;
+        return 0;
     }
     int64_t r = 0;
     switch (argc) {
@@ -581,14 +807,28 @@ int64_t __attribute__((noinline)) keyed_call_core(ModuleInstance& inst, void* en
         r = ember_keyed_i64_i64_thunk(entry, &ctx, a, b, route_word);
         break;
     }
-    if (inst.trap_stub) ctx.has_checkpoint = false;
-    // Normal exit: clear the TLS + release the guard.
+    // Normal exit: clear the TLS + release the guard + restore the checkpoint.
+    g_active_keyed_ctxs = active.prev;
     g_current_keyed_runtime = prev_runtime;
     guard.reset();
+    std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
+    ctx.has_checkpoint = saved_has_checkpoint;
+    if (ctx.last_trap == TrapReason::KeyedDispatchPadding) {
+        // F150: the padding target records the reason and RETURNS a neutral
+        // value; the call did not compute a real result.
+        out.ok = false;
+        out.trapped = true;
+        out.value = 0;
+        out.reason = trap_reason_text(ctx);
+        out.trap = ctx.last_trap;          // TC42
+        ctx.reset_for_call();
+        return 0;
+    }
     out.ok = true;
     out.trapped = false;
     out.value = r;
     out.reason.clear();
+    out.trap = TrapReason::None;
     return r;
 }
 
@@ -608,14 +848,37 @@ struct ModuleInstance* ember_current_keyed_runtime() noexcept {
 // the physical slot storage pointing at the instance's entry_table. The keyed
 // resolver then resolves a logical slot through the record (identity mode ->
 // physical_slots[logical_slot]) instead of raw entry_table[logical_slot].
+//
+// F130: serialized against the lazy assembly in the safe API; refuses a
+// Keyed instance; idempotent (no mutation) when the instance already carries
+// the identity record it would build, so a second caller can never free the
+// route vectors a concurrent call is reading; publishes physical_slots LAST
+// with a release store. Re-assembling over a CHANGED table/count is only valid
+// while no call is using the instance.
 bool assemble_identity_dispatch_record(ModuleInstance& inst) {
+    std::lock_guard<std::mutex> lk(record_assembly_mutex());
+    return assemble_identity_record_locked(inst);
+}
+
+namespace {
+bool assemble_identity_record_locked(ModuleInstance& inst) {
     // Require a borrowed entry table + a nonzero logical count to assemble.
     if (!inst.entry_table) return false;
+    if (inst.mode != DispatchMode::Identity) return false;   // F130: never identity-over-keyed
     const uint32_t n = inst.logical_slot_count;
+    // Idempotent: already assembled over this very table + count.
+    if (n > 0 && inst.record.mode == DispatchMode::Identity &&
+        inst.record.physical_slots == inst.entry_table->slots.data() &&
+        inst.record.logical_slot_count == n &&
+        inst.record.logical_routes == inst.record_storage.routes.data()) {
+        return true;
+    }
+    std::vector<EntryShape> shapes = std::move(inst.record_storage.entry_shapes);
     if (n == 0) {
         // An empty module: an all-zero record (no routes, no domains, no
         // allowlist). Resolution of any logical slot fails cleanly.
         inst.record_storage = RecordBuilderStorage{};
+        inst.record_storage.entry_shapes = std::move(shapes);
         inst.record = ModuleDispatchRecord{};
         inst.record.mode = DispatchMode::Identity;
         inst.record.physical_slots = nullptr;
@@ -623,7 +886,17 @@ bool assemble_identity_dispatch_record(ModuleInstance& inst) {
         inst.record.logical_slot_count = 0;
         return true;
     }
+    // The record borrows entry_table->slots as its physical table, so the
+    // claimed slot count must not exceed it (else the resolver reads past it).
+    if (size_t(n) > inst.entry_table->slots.size()) {
+        inst.record_storage.entry_shapes = std::move(shapes);
+        return false;
+    }
+    // Unpublish first (a re-assembly over a changed table), then rebuild.
+    __atomic_store_n(&inst.record.physical_slots,
+                     static_cast<const std::atomic<void*>*>(nullptr), __ATOMIC_RELEASE);
     inst.record_storage = RecordBuilderStorage{};
+    inst.record_storage.entry_shapes = std::move(shapes);
     // One identity domain covering every logical slot (identity mode does not
     // permute; the domain is metadata the resolver cross-checks the route
     // against, so a real + complete record is assembled, not a degenerate one).
@@ -645,6 +918,7 @@ bool assemble_identity_dispatch_record(ModuleInstance& inst) {
     inst.record_storage.domains.clear();
     inst.record_storage.domains.push_back(std::move(dom));
     // Logical routes: route[i].logical_slot == i, domain 0, ordinal i.
+    const auto& es = inst.record_storage.entry_shapes;
     inst.record_storage.routes.clear();
     inst.record_storage.routes.resize(n);
     for (uint32_t i = 0; i < n; ++i) {
@@ -656,6 +930,7 @@ bool assemble_identity_dispatch_record(ModuleInstance& inst) {
         r.visibility = Visibility::Public;
         r.calling_mode = CallingMode::LegacyContext;
         r.dispatch_domain = "";
+        r.host_shape = i < es.size() ? es[i] : EntryShape{};   // K5
     }
     // Allowlist: every logical slot is a registered callable (all-set).
     inst.record_storage.allowlist.assign((size_t(n) + 7) / 8, 0);
@@ -666,23 +941,26 @@ bool assemble_identity_dispatch_record(ModuleInstance& inst) {
     // record's physical_slots points at slots.data(); publication semantics
     // are the table's. (record_storage.storage is left empty — the borrowed
     // table owns the atomic slots; the record only borrows the base pointer.)
-    inst.record = ModuleDispatchRecord{};
-    inst.record.mode = DispatchMode::Identity;
-    inst.record.strategy_version = inst.strategy_version;
-    inst.record.physical_slots = inst.entry_table->slots.data();
-    inst.record.physical_slot_count = n;
-    inst.record.logical_slot_count = n;
-    inst.record.logical_routes = inst.record_storage.routes.data();
-    inst.record.domains = inst.record_storage.domains.data();
-    inst.record.domain_count = 1;
-    inst.record.logical_allowlist = inst.record_storage.allowlist.data();
-    inst.record.logical_allowlist_bytes = uint32_t(inst.record_storage.allowlist.size());
+    ModuleDispatchRecord& rec = inst.record;
+    rec.mode = DispatchMode::Identity;
+    rec.strategy_version = inst.strategy_version;
+    rec.physical_slot_count = n;
+    rec.logical_slot_count = n;
+    rec.logical_routes = inst.record_storage.routes.data();
+    rec.domains = inst.record_storage.domains.data();
+    rec.domain_count = 1;
+    rec.logical_allowlist = inst.record_storage.allowlist.data();
+    rec.logical_allowlist_bytes = uint32_t(inst.record_storage.allowlist.size());
     // Identity mode needs no per-physical-slot descriptors; leave them null.
-    inst.record.physical_descriptors = nullptr;
-    inst.record.physical_descriptor_count = 0;
-    inst.record.padding_trap_target = nullptr;
+    rec.physical_descriptors = nullptr;
+    rec.physical_descriptor_count = 0;
+    rec.padding_trap_target = nullptr;
+    // Publish LAST: the fast-path acquire load of physical_slots then sees a
+    // fully built record.
+    __atomic_store_n(&rec.physical_slots, inst.entry_table->slots.data(), __ATOMIC_RELEASE);
     return true;
 }
+} // namespace
 
 // ─── Red 8: structured keyed entry resolvers (§9.8) ────────────────────────
 // These hold the generation guard for the duration of the resolution ONLY —
@@ -694,7 +972,17 @@ bool assemble_identity_dispatch_record(ModuleInstance& inst) {
 // an escaped pointer).
 ExtensionResult<void*> resolve_entry_keyed(ModuleInstance& inst,
                                            const LogicalCallableId& id,
-                                           const DispatchKeyAdapter& adapter) {
+                                           const DispatchKeyAdapter& adapter,
+                                           int expected_argc) {
+    if (const char* e = ensure_dispatch_record(inst))
+        return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve", e);
+    // K5: the pointer escapes to the host, which can only enter it through a
+    // fixed-shape thunk: refuse a non-thunk-enterable declared signature.
+    if (const char* e = check_entry_shape(inst.record, id.logical_slot,
+                                          expected_argc < 0 ? -1 : expected_argc))
+        return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve", e);
+    if (const char* e = check_abi_fingerprint(inst.record, id))
+        return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve", e);
     uint64_t rw = 0;
     std::string reason;
     if (!derive_route_word(inst, adapter, rw, reason)) {
@@ -705,14 +993,15 @@ ExtensionResult<void*> resolve_entry_keyed(ModuleInstance& inst,
     // before the resolve, released before return. The route word is transient.
     std::optional<HotReloadDomain::ExecutionGuard> guard;
     if (inst.reload_domain) guard.emplace(inst.reload_domain->guard());
-    auto sr = resolve_slot_through_record(inst, id.logical_slot, rw);
+    auto sr = resolve_keyed_dispatch(&inst.record, id.logical_slot, rw);
     guard.reset();
     return sr;
 }
 
 ExtensionResult<void*> resolve_entry_by_name_keyed(ModuleInstance& inst,
                                                    std::string_view name,
-                                                   const DispatchKeyAdapter& adapter) {
+                                                   const DispatchKeyAdapter& adapter,
+                                                   int expected_argc) {
     auto it = inst.named_entries.find(std::string(name));
     if (it == inst.named_entries.end()) {
         return make_extension_result_error<void*>(
@@ -721,15 +1010,31 @@ ExtensionResult<void*> resolve_entry_by_name_keyed(ModuleInstance& inst,
             inst.module_id + "'");
     }
     LogicalCallableId id{it->second, 0};
-    return resolve_entry_keyed(inst, id, adapter);
+    return resolve_entry_keyed(inst, id, adapter, expected_argc);
 }
 
 // ─── Red 8: the lifetime-safe scoped-lease resolver (§9.8, §12.4) ───────────
-// Holds the generation guard for the duration of body(entry) and releases it
-// on normal return OR a recovered trap inside body. This is the sanctioned
-// form for a resolved pointer that must escape the bare resolver's guarded
-// region: the guard + TLS are live for body's whole execution, so the entry is
-// protected for as long as it is actually used.
+// Holds the generation guard for the duration of body(lease) and releases it
+// on normal return OR a recovered trap inside body. F185: body invokes the
+// entry only through the lease, which installs r14/r15 through the keyed thunk
+// (a raw call would leave r15 unset) and checks the recorded entry shape.
+bool KeyedLease::shape_ok(int argc) {
+    // Fail closed: an unrecorded shape is never entered (K5).
+    return entry_shape_host_callable(shape_, argc);
+}
+int64_t KeyedLease::invoke_void() {
+    if (!entry_ || !ctx_ || !shape_ok(0)) { rejected_ = true; return 0; }
+    return ember_keyed_void_thunk(entry_, ctx_, route_word_);
+}
+int64_t KeyedLease::invoke_i64(int64_t a) {
+    if (!entry_ || !ctx_ || !shape_ok(1)) { rejected_ = true; return 0; }
+    return ember_keyed_i64_thunk(entry_, ctx_, a, route_word_);
+}
+int64_t KeyedLease::invoke_i64_i64(int64_t a, int64_t b) {
+    if (!entry_ || !ctx_ || !shape_ok(2)) { rejected_ = true; return 0; }
+    return ember_keyed_i64_i64_thunk(entry_, ctx_, a, b, route_word_);
+}
+
 LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
                                        const LogicalCallableId& id,
                                        context_t& ctx, int64_t arg,
@@ -739,6 +1044,17 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
     if (!body) {
         out.reason = "keyed lease: null body"; return out;
     }
+    if (keyed_context_busy(ctx)) { out.reason = kBusyContextReason; return out; }
+    if (const char* e = ensure_dispatch_record(inst)) {
+        out.reason = std::string("keyed lease: ") + e; return out;
+    }
+    // K5: lease.entry() hands the pointer to host code, so (like
+    // resolve_entry_keyed) refuse a slot no fixed thunk can enter; each
+    // invoke then checks its exact arity.
+    if (const char* e = check_entry_shape(inst.record, id.logical_slot, -1)) {
+        out.reason = std::string("keyed lease: ") + e; return out;
+    }
+    if (const char* e = check_abi_fingerprint(inst.record, id)) { out.reason = e; return out; }
     uint64_t rw = 0;
     std::string reason;
     if (!derive_route_word(inst, adapter, rw, reason)) {
@@ -749,7 +1065,7 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
     // is allocated between the setjmp and a longjmp (UB rule respected).
     std::optional<HotReloadDomain::ExecutionGuard> guard;
     if (inst.reload_domain) guard.emplace(inst.reload_domain->guard());
-    auto sr = resolve_slot_through_record(inst, id.logical_slot, rw);
+    auto sr = resolve_keyed_dispatch(&inst.record, id.logical_slot, rw);
     if (!sr) {
         guard.reset();
         out.reason = sr.error.has_value() ? sr.error->message : std::string("resolve failed");
@@ -757,43 +1073,84 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& inst,
     }
     void* entry = *sr.value;
     if (!entry) { guard.reset(); out.reason = "keyed lease: resolved entry is null"; return out; }
+    // The lease (trivially destructible; written before the setjmp — body's
+    // invokes only flip `rejected_`, read on the normal path).
+    KeyedLease lease;
+    lease.entry_ = entry;
+    lease.ctx_ = &ctx;
+    lease.route_word_ = rw;
+    if (id.logical_slot < inst.record.logical_slot_count && inst.record.logical_routes)
+        lease.shape_ = inst.record.logical_routes[id.logical_slot].host_shape;
+    rw = 0;
     // Identify THIS runtime on the TLS for body (extension natives may run).
     ModuleInstance* prev_runtime = g_current_keyed_runtime;
+    jmp_buf saved_checkpoint;                       // F181
+    std::memcpy(&saved_checkpoint, &ctx.checkpoint, sizeof(jmp_buf));
+    const bool saved_has_checkpoint = ctx.has_checkpoint;
+    ActiveKeyedCtx active{&ctx, g_active_keyed_ctxs};   // F180
+    g_active_keyed_ctxs = &active;
     g_current_keyed_runtime = &inst;
-    if (inst.trap_stub) {
-        ctx.has_checkpoint = true;
-        if (EMBER_SETJMP(ctx.checkpoint)) {
-            // Trapped inside body: clean TLS + guard (longjmp skipped them).
-            g_current_keyed_runtime = prev_runtime;
-            guard.reset();
-            out.ok = false;
-            out.trapped = true;
-            out.reason = ctx.last_error.empty()
-                ? std::string(trap_reason_str(ctx.last_trap))
-                : (std::string(trap_reason_str(ctx.last_trap)) + ": " + ctx.last_error);
-            ctx.has_checkpoint = false;
-            ctx.reset_for_call();
-            return out;
-        }
+    ctx.last_trap = TrapReason::None;
+    ctx.last_error.clear();
+    ctx.has_checkpoint = true;                      // F181: always
+    if (EMBER_SETJMP(ctx.checkpoint)) {
+        // Trapped inside body: clean TLS + guard (longjmp skipped them).
+        g_active_keyed_ctxs = active.prev;
+        g_current_keyed_runtime = prev_runtime;
+        guard.reset();
+        out.ok = false;
+        out.trapped = true;
+        out.reason = trap_reason_text(ctx);
+        out.trap = ctx.last_trap;          // TC42: before reset_for_call()
+        ctx.reset_for_call();
+        std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
+        ctx.has_checkpoint = saved_has_checkpoint;
+        return out;
     }
-    int64_t v = body(entry, &ctx, arg);
-    if (inst.trap_stub) ctx.has_checkpoint = false;
+    int64_t v = body(lease, arg);
+    lease.route_word_ = 0;
+    lease.entry_ = nullptr;
+    g_active_keyed_ctxs = active.prev;
     g_current_keyed_runtime = prev_runtime;
     guard.reset();
+    std::memcpy(&ctx.checkpoint, &saved_checkpoint, sizeof(jmp_buf));
+    ctx.has_checkpoint = saved_has_checkpoint;
+    if (lease.rejected_) {
+        out.reason = "keyed lease: invoke refused (entry's declared signature does not "
+                     "match the invoke arity / thunk shape)";
+        if (ctx.last_trap == TrapReason::KeyedDispatchPadding) ctx.reset_for_call();
+        return out;
+    }
+    if (ctx.last_trap == TrapReason::KeyedDispatchPadding) {   // F150
+        out.ok = false;
+        out.trapped = true;
+        out.reason = trap_reason_text(ctx);
+        out.trap = ctx.last_trap;          // TC42
+        ctx.reset_for_call();
+        return out;
+    }
     out.ok = true;
     out.value = v;
     return out;
 }
 
 // ─── Red 8: shared name/slot -> CallResult driver ───────────────────────────
-// Derives the route word, acquires the generation guard BEFORE resolution,
-// resolves through the record, and enters the keyed call core. Used by both
-// the retained name forms and the by-slot overloads so the guard-acquire-order
-// + cleanup invariants are identical across every entry shape.
+// Checks the context, the record and the entry shape, derives the route word,
+// acquires the generation guard BEFORE resolution, resolves through the
+// record, and enters the keyed call core. Used by both the retained name forms
+// and the by-slot overloads so the guard-acquire-order + cleanup invariants
+// are identical across every entry shape.
 static CallResult keyed_call_driver(ModuleInstance& inst, uint32_t logical_slot,
                                     context_t& ctx, int64_t a, int64_t b, int argc,
                                     const DispatchKeyAdapter& adapter) {
     CallResult out;
+    if (keyed_context_busy(ctx)) { out.ok = false; out.reason = kBusyContextReason; return out; }
+    if (const char* e = ensure_dispatch_record(inst)) {
+        out.ok = false; out.reason = std::string("keyed call: ") + e; return out;
+    }
+    if (const char* e = check_entry_shape(inst.record, logical_slot, argc)) {
+        out.ok = false; out.reason = e; return out;
+    }
     uint64_t rw = 0; std::string reason;
     if (!derive_route_word(inst, adapter, rw, reason)) {
         out.ok = false; out.reason = reason; return out;
@@ -803,7 +1160,7 @@ static CallResult keyed_call_driver(ModuleInstance& inst, uint32_t logical_slot,
     // no nontrivial object is allocated between that setjmp and a longjmp.
     std::optional<HotReloadDomain::ExecutionGuard> guard;
     if (inst.reload_domain) guard.emplace(inst.reload_domain->guard());
-    auto sr = resolve_slot_through_record(inst, logical_slot, rw);
+    auto sr = resolve_keyed_dispatch(&inst.record, logical_slot, rw);
     if (!sr) {
         guard.reset();
         out.ok = false;
@@ -953,16 +1310,22 @@ CallResult ember_call_keyed_i64_i64_by_slot(ModuleInstance& /*inst*/, uint32_t /
 
 ExtensionResult<void*> resolve_entry_keyed(ModuleInstance& /*inst*/,
                                            const LogicalCallableId& /*id*/,
-                                           const DispatchKeyAdapter& /*adapter*/) {
+                                           const DispatchKeyAdapter& /*adapter*/,
+                                           int /*expected_argc*/) {
     return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve",
         "resolve_entry_keyed: keyed dispatch not supported in WASM (interpreter backend)");
 }
 ExtensionResult<void*> resolve_entry_by_name_keyed(ModuleInstance& /*inst*/,
                                                    std::string_view /*name*/,
-                                                   const DispatchKeyAdapter& /*adapter*/) {
+                                                   const DispatchKeyAdapter& /*adapter*/,
+                                                   int /*expected_argc*/) {
     return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve",
         "resolve_entry_by_name_keyed: keyed dispatch not supported in WASM (interpreter backend)");
 }
+bool KeyedLease::shape_ok(int /*argc*/) { return false; }
+int64_t KeyedLease::invoke_void() { rejected_ = true; return 0; }
+int64_t KeyedLease::invoke_i64(int64_t /*a*/) { rejected_ = true; return 0; }
+int64_t KeyedLease::invoke_i64_i64(int64_t /*a*/, int64_t /*b*/) { rejected_ = true; return 0; }
 LeaseResult resolve_entry_keyed_leased(ModuleInstance& /*inst*/,
                                        const LogicalCallableId& /*id*/,
                                        context_t& /*ctx*/, int64_t /*arg*/,
@@ -978,22 +1341,23 @@ LeaseResult resolve_entry_keyed_leased(ModuleInstance& /*inst*/,
 struct ModuleInstance* ember_current_keyed_runtime() noexcept { return nullptr; }
 bool assemble_identity_dispatch_record(ModuleInstance& /*inst*/) { return false; }
 #else
-// ─── Non-x86 target stub (Phase 0 of plan_MACOS_ARM64.md) ────────────────
+// ─── Non-JIT-host target stub (Phase 0 of plan_MACOS_ARM64.md) ─────────────
 // The x86 path above defines the GNU-asm B1/keyed thunks + the keyed-dispatch
-// driver logic. On a non-x86 target (arm64-apple-darwin today) the asm thunks
-// do not exist yet. To let the core lib COMPILE + LINK on macOS-ARM64 we provide
-// stub definitions of every engine.hpp/module_instance.hpp symbol that the x86
-// block defines. The pure-execution stubs throw "arm64 execution not yet
-// implemented"; the no-throw/bool/noexcept stubs return a safe empty value so
-// module LOADING (which is platform-independent) is not broken. Phase 4 replaces
-// the execution stubs with real Darwin ARM64 thunks (in a .S file) + the real
-// keyed driver wiring. The pure-C++ keyed logic (resolvers, record assembly,
-// route derivation) currently lives inside the x86 #if above; Phase 4 factors it
-// out so it compiles on all targets instead of being duplicated here as stubs.
+// driver logic. On any other target the keyed asm thunks do not exist:
+//   - arm64-apple-darwin: the raw B1 thunks are real (darwin_arm64_thunks.S);
+//     keyed execution is not yet implemented;
+//   - SysV x86-64 (Linux, F190): the JIT + natives use the Win64 convention,
+//     which a SysV host cannot enter, so EVERY execution entry point fails
+//     closed (throws / reports "not supported") instead of jumping through a
+//     stale register.
+// The pure-execution stubs throw "not supported on this target"; the
+// no-throw/bool/noexcept stubs return a safe empty value so module LOADING
+// (which is platform-independent) is not broken.
 namespace {
 [[noreturn]] void arm64_exec_unimplemented(const char* what) {
     throw std::runtime_error(std::string("ember: ") + what +
-        " not yet implemented on this target (arm64 port in progress)");
+        " not supported on this target (keyed execution: x86-64 Win64 only; "
+        "SysV x86-64 hosts are unsupported)");
 }
 } // namespace
 
@@ -1043,64 +1407,70 @@ void ember_set_r15(uint64_t /*v*/) { arm64_exec_unimplemented("ember_set_r15 (x8
 CallResult ember_call_keyed_void(ModuleInstance& /*inst*/, const std::string& /*name*/,
                                  context_t& /*ctx*/, const DispatchKeyAdapter& /*adapter*/) {
     CallResult out; out.ok = false;
-    out.reason = "ember_call_keyed_void: arm64 keyed execution not yet implemented";
+    out.reason = "ember_call_keyed_void: keyed execution not supported on this target";
     return out;
 }
 CallResult ember_call_keyed_i64(ModuleInstance& /*inst*/, const std::string& /*name*/,
                                 context_t& /*ctx*/, int64_t /*a*/,
                                 const DispatchKeyAdapter& /*adapter*/) {
     CallResult out; out.ok = false;
-    out.reason = "ember_call_keyed_i64: arm64 keyed execution not yet implemented";
+    out.reason = "ember_call_keyed_i64: keyed execution not supported on this target";
     return out;
 }
 CallResult ember_call_keyed_i64_i64(ModuleInstance& /*inst*/, const std::string& /*name*/,
                                     context_t& /*ctx*/, int64_t /*a*/, int64_t /*b*/,
                                     const DispatchKeyAdapter& /*adapter*/) {
     CallResult out; out.ok = false;
-    out.reason = "ember_call_keyed_i64_i64: arm64 keyed execution not yet implemented";
+    out.reason = "ember_call_keyed_i64_i64: keyed execution not supported on this target";
     return out;
 }
 CallResult ember_call_keyed_void_by_slot(ModuleInstance& /*inst*/, uint32_t /*logical_slot*/,
                                          context_t& /*ctx*/,
                                          const DispatchKeyAdapter& /*adapter*/) {
     CallResult out; out.ok = false;
-    out.reason = "ember_call_keyed_void_by_slot: arm64 keyed execution not yet implemented";
+    out.reason = "ember_call_keyed_void_by_slot: keyed execution not supported on this target";
     return out;
 }
 CallResult ember_call_keyed_i64_by_slot(ModuleInstance& /*inst*/, uint32_t /*logical_slot*/,
                                         context_t& /*ctx*/, int64_t /*a*/,
                                         const DispatchKeyAdapter& /*adapter*/) {
     CallResult out; out.ok = false;
-    out.reason = "ember_call_keyed_i64_by_slot: arm64 keyed execution not yet implemented";
+    out.reason = "ember_call_keyed_i64_by_slot: keyed execution not supported on this target";
     return out;
 }
 CallResult ember_call_keyed_i64_i64_by_slot(ModuleInstance& /*inst*/, uint32_t /*logical_slot*/,
                                             context_t& /*ctx*/, int64_t /*a*/, int64_t /*b*/,
                                             const DispatchKeyAdapter& /*adapter*/) {
     CallResult out; out.ok = false;
-    out.reason = "ember_call_keyed_i64_i64_by_slot: arm64 keyed execution not yet implemented";
+    out.reason = "ember_call_keyed_i64_i64_by_slot: keyed execution not supported on this target";
     return out;
 }
 
 ExtensionResult<void*> resolve_entry_keyed(ModuleInstance& /*inst*/,
                                            const LogicalCallableId& /*id*/,
-                                           const DispatchKeyAdapter& /*adapter*/) {
+                                           const DispatchKeyAdapter& /*adapter*/,
+                                           int /*expected_argc*/) {
     return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve",
-        "resolve_entry_keyed: arm64 keyed execution not yet implemented");
+        "resolve_entry_keyed: keyed execution not supported on this target");
 }
 ExtensionResult<void*> resolve_entry_by_name_keyed(ModuleInstance& /*inst*/,
                                                    std::string_view /*name*/,
-                                                   const DispatchKeyAdapter& /*adapter*/) {
+                                                   const DispatchKeyAdapter& /*adapter*/,
+                                                   int /*expected_argc*/) {
     return make_extension_result_error<void*>("ember-keyed-dispatch", "resolve",
-        "resolve_entry_by_name_keyed: arm64 keyed execution not yet implemented");
+        "resolve_entry_by_name_keyed: keyed execution not supported on this target");
 }
+bool KeyedLease::shape_ok(int /*argc*/) { return false; }
+int64_t KeyedLease::invoke_void() { rejected_ = true; return 0; }
+int64_t KeyedLease::invoke_i64(int64_t /*a*/) { rejected_ = true; return 0; }
+int64_t KeyedLease::invoke_i64_i64(int64_t /*a*/, int64_t /*b*/) { rejected_ = true; return 0; }
 LeaseResult resolve_entry_keyed_leased(ModuleInstance& /*inst*/,
                                        const LogicalCallableId& /*id*/,
                                        context_t& /*ctx*/, int64_t /*arg*/,
                                        KeyedLeaseBody /*body*/,
                                        const DispatchKeyAdapter& /*adapter*/) {
     LeaseResult out; out.ok = false;
-    out.reason = "resolve_entry_keyed_leased: arm64 keyed execution not yet implemented";
+    out.reason = "resolve_entry_keyed_leased: keyed execution not supported on this target";
     return out;
 }
 

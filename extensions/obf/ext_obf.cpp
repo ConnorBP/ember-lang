@@ -135,6 +135,33 @@ bool is_plain_integer(const ThinInstr& in) {
             in.meta.width == 4 || in.meta.width == 8);
 }
 
+// A site for opaque_pred: a plain-integer def whose result has a FRAME HOME.
+// The pass splits the block right after the def, appends Or/Cmp/Branch, and
+// reads the def again in a separate bogus block, so the value must survive in
+// memory. Gate by opcode, not by meta.frame_off alone: an IndexAddr's
+// frame_off is the array BASE (a lea operand), not a home, and IndexAddr /
+// FieldAddr / MakeSlice results are register-only. Selecting such a def let
+// the continuation dereference the inserted branch condition (0/1) — a host
+// crash for ordinary slice indexing and for every by-ref/stack lambda env.
+bool is_opaque_site(const ThinInstr& in) {
+    if (!is_plain_integer(in) || in.meta.frame_off == 0) return false;
+    switch (in.op) {
+    case ThinOp::ConstInt: case ThinOp::Move:
+    case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul:
+    case ThinOp::Div: case ThinOp::Mod:
+    case ThinOp::And: case ThinOp::Or: case ThinOp::Xor:
+    case ThinOp::Shl: case ThinOp::Shr:
+    case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
+    case ThinOp::Cast:
+    case ThinOp::LoadFrame: case ThinOp::LoadGlobal:
+    case ThinOp::CallNative: case ThinOp::CallScript:
+    case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // A candidate for the integer-arithmetic passes (subst / mba_expand): an Add
 // or Sub or Mul-by-two over a plain integer width with a real first operand.
 bool is_arith_candidate(const ThinInstr& in) {
@@ -593,7 +620,7 @@ EmberPreserved OpaquePredicatesPass::run(ThinFunction& f, EmberAnalysisManager&)
     std::vector<Site> sites;
     for (size_t bi = 0; bi < f.blocks.size(); ++bi) {
         for (size_t ii = 0; ii < f.blocks[bi].instrs.size(); ++ii) {
-            if (is_plain_integer(f.blocks[bi].instrs[ii]))
+            if (is_opaque_site(f.blocks[bi].instrs[ii]))
                 sites.push_back({f.blocks[bi].id, bi, ii,
                                 f.blocks[bi].instrs[ii].dst,
                                 f.blocks[bi].instrs[ii].meta.width,
@@ -643,10 +670,11 @@ EmberPreserved OpaquePredicatesPass::run(ThinFunction& f, EmberAnalysisManager&)
         size_t ii = original.instrs.size();
         for (size_t k = 0; k < original.instrs.size(); ++k)
             if (original.instrs[k].dst == s.source &&
-                is_plain_integer(original.instrs[k])) { ii = k; break; }
+                is_opaque_site(original.instrs[k])) { ii = k; break; }
         if (ii == original.instrs.size()) continue;
 
         // Split the block at ii+1 (the suffix moves to a continuation).
+        // split_block refuses a split a register-only value would cross.
         auto sp = mut.split_block(s.block_id, ii + 1);
         if (!sp.ok()) continue;
         const uint32_t continuation_id = sp.get();
@@ -688,11 +716,17 @@ EmberPreserved OpaquePredicatesPass::run(ThinFunction& f, EmberAnalysisManager&)
         orig.term.target = always_true ? continuation_id : bogus_id;
         orig.term.false_target = always_true ? bogus_id : continuation_id;
 
-        // The bogus block: pure work, rejoins the continuation.
+        // The bogus block: pure work, rejoins the continuation. The original
+        // block's terminator already targets bogus_id, so a failed
+        // allocation here must abandon the whole mutation (the destructor
+        // restores the function), never `continue` to a later site that
+        // could commit a branch to a missing block. reserve_site preflighted
+        // these bytes, but split_block may since have charged the frame
+        // budget for the emitter value homes the split creates (R3 / RV13).
         auto r_j1 = mut.allocate_scalar(s.type, s.width);
-        if (!r_j1.ok()) continue;
+        if (!r_j1.ok()) return EmberPreserved::all();
         auto r_j2 = mut.allocate_scalar(s.type, s.width);
-        if (!r_j2.ok()) continue;
+        if (!r_j2.ok()) return EmberPreserved::all();
         bool jok = false;
         StableRng junk = site_rng(options, pass_name, f, s.block_id, s.ordinal,
                                   "junk-count", jok);
@@ -795,7 +829,22 @@ EmberPreserved DeadCodeInjectionPass::run(ThinFunction& f, EmberAnalysisManager&
         const size_t split_index = instrs_size == 0
             ? 0 : static_cast<size_t>(srng.bounded(instrs_size + 1));
 
-        auto sp = mut.split_block(s.block_id, split_index);
+        // split_block refuses an illegal point (a register-only value would
+        // cross it, an adjacency-coupled pair would separate, or a CatchEntry
+        // would move). Keep the drawn index when it is legal (same-seed output
+        // unchanged); otherwise take the nearest legal index, searching down
+        // then up, deterministically.
+        std::vector<size_t> order{split_index};
+        for (size_t step = 1; step <= instrs_size; ++step) {
+            if (split_index >= step) order.push_back(split_index - step);
+            if (split_index + step <= instrs_size) order.push_back(split_index + step);
+        }
+        MutationResult<uint32_t> sp;
+        for (size_t cand : order) {
+            sp = mut.split_block(s.block_id, cand);
+            if (sp.ok() || sp.error.status != MutationStatus::InvalidArgument)
+                break;
+        }
         if (!sp.ok()) continue;
         const uint32_t continuation_id = sp.get();
 
@@ -1100,7 +1149,6 @@ EmberPreserved BlockSplittingPass::run(ThinFunction& f, EmberAnalysisManager&) {
         if (!sok) continue;
         const size_t pick = s.cands.size() > 1
             ? static_cast<size_t>(srng.bounded(s.cands.size())) : 0;
-        const size_t split_index = s.cands[pick];
 
         // Worst case: 1 split, 0 VRegs, 0 frame, 0 instrs added (the split
         // moves instructions; it adds 0 net instructions). Preflight 1 block.
@@ -1114,9 +1162,18 @@ EmberPreserved BlockSplittingPass::run(ThinFunction& f, EmberAnalysisManager&) {
         for (size_t i = 0; i < f.blocks.size(); ++i)
             if (f.blocks[i].id == s.block_id) { bi = i; break; }
         if (bi == f.blocks.size()) continue;
-        if (split_index > f.blocks[bi].instrs.size()) continue;
 
-        auto sp = mut.split_block(s.block_id, split_index);
+        // split_block refuses an illegal point (a register-only value would
+        // cross it). Keep the drawn candidate when legal; otherwise rotate
+        // deterministically through the remaining candidates.
+        MutationResult<uint32_t> sp;
+        for (size_t k = 0; k < s.cands.size(); ++k) {
+            const size_t split_index = s.cands[(pick + k) % s.cands.size()];
+            if (split_index > f.blocks[bi].instrs.size()) continue;
+            sp = mut.split_block(s.block_id, split_index);
+            if (sp.ok() || sp.error.status != MutationStatus::InvalidArgument)
+                break;
+        }
         if (!sp.ok()) continue;
         changed = true;
     }

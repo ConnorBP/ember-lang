@@ -1,0 +1,12 @@
+// expect: 33
+// Returning a slice-typed GLOBAL itself, and a slice global that was filled
+// from a global array view. A slice global is not a stack view.
+global BACKING: i64[3] = [11, 22, 33];
+global CUR: i64[] = [1, 2, 3];
+fn fill() -> i64 { CUR = BACKING[..]; return 0; }
+fn current() -> i64[] { return CUR; }
+fn main() -> i64 {
+    fill();
+    let c: i64[] = current();
+    return c[2];
+}

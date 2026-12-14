@@ -1,0 +1,7 @@
+// Security repair K1-LAMBDA-DECOY: a user param named `__env` made a lambda
+// look like it already had its hidden env param (sema skipped prepending it)
+// and makes the interpreter treat a plain fn as a lambda body. Reserved.
+fn main() -> i64 {
+    let l = fn(__env: i64, x: i64) -> i64 { return __env + x; };
+    return l(40, 2);
+}

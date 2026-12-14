@@ -1,0 +1,27 @@
+// valid_fix2_lower_struct_temp_reuse - round 2 RC30 (thin_lower).
+// Struct value temps (a struct call result passed as an argument, the copy
+// of an element read by `q = arr[i]`) used to get their own frame bytes at
+// every textual site, so this function needed a 169 KB frame on arm64 /
+// x86 IR / WASM and was refused by the 128 KiB lowering cap, although the
+// x86 tree-walker (which reuses its temps) compiled it. The lowering now
+// reuses a value temp once its consuming copy or call has been emitted, and
+// an element copy no longer gives each 8-byte chunk its own spill slot.
+// Per line: take(p) = 1, take(mk(5)) = 5, q ends as p (k = 1) -> 7; 8 lines.
+// expect: 56
+struct S { a: u8[6000]; k: i64; }
+fn take(s: S) -> i64 { return s.k; }
+fn mk(k: i64) -> S { let mut s: S; s.k = k; return s; }
+fn pick(c: bool, x: S, y: S) -> S { if (c) { return x; } return y; }
+fn main() -> i64 {
+  let mut p: S; p.k = 1; let mut q: S; q.k = 2; let mut arr: S[2];
+  arr[0].k = 3; arr[1].k = 4; let mut t: i64 = 0; let mut i: i64 = 1;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  t = t + take(p) + take(mk(5)); q = p; arr[i] = q; q = arr[i]; q = pick(true, p, q); t = t + q.k;
+  return t;
+}

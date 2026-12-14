@@ -1,0 +1,15 @@
+// expect: 0
+// conc F125: 480-deep recursion with ~3 KB frames (~1.5 MB) inside a coroutine
+// must complete (it SIGBUS'd on the old 1 MiB coroutine stack).
+fn rec(n: i64) -> i64 {
+    let mut a: u8[3000];
+    a[0] = 1 as u8;
+    if (n == 0) { return 0; }
+    return rec(n - 1) + (a[0] as i64);
+}
+fn body(n: i64) -> i64 { return rec(n); }
+fn main() -> i64 {
+    let c = coroutine_start(&body, 480);
+    let r: i64 = coroutine_next(c);
+    return r - 480;
+}

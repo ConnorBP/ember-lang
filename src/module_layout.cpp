@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <set>
@@ -167,8 +168,18 @@ ExtensionResult<ModuleLayoutPlan> ImplicitKeyedLayoutV1::plan(
     if (auto s = validate_build_key_view(target_key); !s) {
         return ExtensionResult<ModuleLayoutPlan>{std::move(s.error.value())};
     }
+    return plan_route_word(manifest, derive_route_word(target_key));
+}
 
-    const uint64_t route_word = derive_route_word(target_key);
+// F139: plan from the transient route word itself, so a host can plan with
+// the exact word the safe keyed host API derives (engine.hpp
+// keyed_dispatch_route_word). plan(manifest, key) above is a thin wrapper.
+ExtensionResult<ModuleLayoutPlan> ImplicitKeyedLayoutV1::plan_route_word(
+    const ModuleManifest& manifest, uint64_t route_word) const {
+
+    if (auto s = validate_manifest(manifest); !s) {
+        return ExtensionResult<ModuleLayoutPlan>{std::move(s.error.value())};
+    }
 
     ModuleLayoutPlan p;
     p.module_id = manifest.module_id;
@@ -264,6 +275,11 @@ ExtensionResult<ModuleLayoutPlan> ImplicitKeyedLayoutV1::plan(
             r.dispatch_domain = d.dispatch_domain;
             p.logical_routes[slot] = r;
         }
+    }
+    // K5: carry each callable's declared host-entry shape onto its route.
+    for (const auto& c : manifest.callables) {
+        if (c.logical_slot < p.logical_slot_count)
+            p.logical_routes[c.logical_slot].host_shape = c.host_shape;
     }
 
     // Place every ordinal (real + padding) via the Red 1 helper and build the
@@ -692,6 +708,7 @@ ExtensionResult<ModuleLayoutPlan> IdentityLayout::plan(
         r.visibility = c->visibility;
         r.calling_mode = c->calling_mode;
         r.dispatch_domain = c->dispatch_domain;
+        r.host_shape = c->host_shape;   // K5: declared host-entry shape
         p.logical_routes[i] = r;
         // Physical entry: slot i serves logical slot i, no padding.
         PhysicalEntry e;
@@ -1368,13 +1385,35 @@ extern "C" int64_t ember_keyed_padding_trap(ember::context_t* ctx) noexcept {
 // Red 6: the keyed JIT-path padding trap. When the JIT'd code's keyed resolver
 // returns a padding entry (a wrong route word), the JIT calls it via `call r11`
 // with the user args in rcx/rdx/r8 + the context in r14 (the keyed context
-// register). This asm stub reads the context from r14 (NOT rcx, which holds the
-// first user arg), records TrapReason::KeyedDispatchPadding on it, and returns 0.
-// It has NO key parameter and performs NO key comparison (§7.3). The C-ABI
-// `ember_keyed_padding_trap` above (ctx in rcx) remains for the host/Red 4 test
-// path; this r14 variant is what the keyed record installs at padding slots.
-#if defined(__GNUC__) && defined(__x86_64__)
+// register). This asm stub reads the context from the platform CONTEXT
+// REGISTER (r14 on x86-64, x19 on AArch64) — NEVER from the first argument
+// register, which holds a script/host-chosen user argument (F29) — records
+// TrapReason::KeyedDispatchPadding on it, and returns. It has NO key parameter
+// and performs NO key comparison (§7.3). The C-ABI `ember_keyed_padding_trap`
+// above (ctx as an explicit argument) remains for the host/Red 4 test path;
+// this context-register variant is what the keyed record installs at padding
+// slots. Like every JIT entry it is only valid when entered by JIT code or a
+// host thunk (which install the context register); a raw C call of a JIT
+// entry is unsupported on every target.
+//
+// The stub returns a NEUTRAL result in every result register a caller of any
+// ABI domain may read (F69): rax/rdx + xmm0/xmm1 on x86-64, x0/x1 + d0/d1 on
+// AArch64. A slice- or lambda-returning call site that lands here therefore
+// records {0, 0} (an empty slice / null lambda, whose first use traps on the
+// bounds or call-target guard) instead of {0, <caller's 2nd argument word>}.
+// It still RETURNS (the keyed codegen tests pin a returning padding target);
+// the safe keyed host API reports ctx.last_trap == KeyedDispatchPadding after
+// the call as a trapped result (engine.cpp, F150). A hidden-aggregate (struct
+// return) domain still receives no write to its result slot — see F69 notes.
+//
+// The asm hard-codes the last_trap offset and the enum value; pin both (F150).
+static_assert(offsetof(ember::context_t, last_trap) == 16,
+              "keyed padding stub asm writes ctx->last_trap at [ctx + 16]");
+static_assert(static_cast<uint8_t>(ember::TrapReason::KeyedDispatchPadding) == 8,
+              "keyed padding stub asm stores TrapReason::KeyedDispatchPadding as 8");
+static_assert(sizeof(ember::TrapReason) == 1, "keyed padding stub asm stores one byte");
 extern "C" int64_t ember_keyed_padding_trap_r14(ember::context_t* /*unused*/) noexcept;
+#if defined(__GNUC__) && defined(__x86_64__)
 asm(
     ".p2align 4\n"
     ".globl ember_keyed_padding_trap_r14\n"
@@ -1384,12 +1423,46 @@ asm(
     "  je 1f\n"                      // skip if null
     "  movb $8, 16(%rcx)\n"          // ctx->last_trap = KeyedDispatchPadding (8)
     "1:\n"
-    "  xorl %eax, %eax\n"           // return 0
+    "  xorl %eax, %eax\n"           // GP result word 0 = 0
+    "  xorl %edx, %edx\n"           // GP result word 1 = 0 (slice len / lambda env)
+    "  xorl %ecx, %ecx\n"           // do not leak ctx in a scratch register
+    "  xorps %xmm0, %xmm0\n"        // float result = 0.0
+    "  xorps %xmm1, %xmm1\n"
     "  retq\n"
 );
+#elif defined(__GNUC__) && defined(__aarch64__)
+// F29: AArch64 reads the context from x19 (the reserved context register the
+// darwin_arm64 thunks and the ARM64 JIT install), never from x0 (the first
+// user argument). Mach-O prefixes C symbols with '_'.
+#if defined(__APPLE__)
+#define EMBER_PAD_STUB_SYM "_ember_keyed_padding_trap_r14"
 #else
+#define EMBER_PAD_STUB_SYM "ember_keyed_padding_trap_r14"
+#endif
+asm(
+    ".text\n"
+    ".p2align 2\n"
+    ".globl " EMBER_PAD_STUB_SYM "\n"
+    EMBER_PAD_STUB_SYM ":\n"
+    "  cbz x19, 1f\n"                // null ctx? skip the record
+    "  mov w9, #8\n"                 // TrapReason::KeyedDispatchPadding
+    "  strb w9, [x19, #16]\n"        // ctx->last_trap (offset pinned above)
+    "1:\n"
+    "  mov x0, xzr\n"                // GP result word 0 = 0
+    "  mov x1, xzr\n"                // GP result word 1 = 0 (slice len / lambda env)
+    "  mov x9, xzr\n"
+    "  movi d0, #0\n"                // float result = 0.0
+    "  movi d1, #0\n"
+    "  ret\n"
+);
+#undef EMBER_PAD_STUB_SYM
+#else
+// No context-register-aware stub exists for this target: the first argument
+// register is a USER argument here, never the context, so this fallback must
+// not dereference it (F29). It records nothing and returns a neutral 0.
 extern "C" int64_t ember_keyed_padding_trap_r14(ember::context_t* ctx) noexcept {
-    return ember_keyed_padding_trap(ctx);
+    (void)ctx;
+    return 0;
 }
 #endif
 
@@ -1488,6 +1561,9 @@ ExtensionResult<ModuleDispatchRecord> build_module_dispatch_record(
     rec.physical_descriptors = st.descriptors.data();
     rec.physical_descriptor_count = static_cast<uint32_t>(st.descriptors.size());
     rec.padding_trap_target = pad_stub;
+    // K5: each route carries ModuleCallable::host_shape (copied by the
+    // planner); the safe keyed host API refuses a route whose shape is
+    // unrecorded or does not match its thunk.
     return ExtensionResult<ModuleDispatchRecord>{rec};
 }
 

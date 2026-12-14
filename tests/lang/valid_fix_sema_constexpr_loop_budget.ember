@@ -1,0 +1,10 @@
+// expect: 9
+// Security audit F107: a constexpr loop calling another looping constexpr fn
+// multiplied the per-frame budgets (8.1e9 iterations at sema time).
+constexpr fn inner(k: i64) -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < 90000) { s = s + k; i = i + 1; } return s; }
+constexpr fn outer() -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < 90000) { s = s + inner(i); i = i + 1; } return s; }
+global zero: i64 = 0;
+fn main() -> i64 {
+    if (zero > 0) { return outer(); }
+    return 9;
+}

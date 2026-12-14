@@ -1,0 +1,5 @@
+// Security audit K1/F3: an uninitialized fn-handle local is zero-filled,
+// i.e. a forged handle to slot 0 (here `rd`) callable with an unrelated
+// recorded signature - two i64s become rd's {ptr,len}.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn main() -> i64 { let h: fn(i64, i64) -> i64; return h(4096, 1); }

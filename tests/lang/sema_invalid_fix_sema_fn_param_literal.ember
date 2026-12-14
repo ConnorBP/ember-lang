@@ -1,0 +1,4 @@
+// Security audit F3/K1: an integer literal passed to a fn-typed parameter.
+fn rd(s: i64[]) -> i64 { return s[0]; }
+fn call(h: fn(i64, i64) -> i64) -> i64 { return h(4096, 1); }
+fn main() -> i64 { return call(0); }

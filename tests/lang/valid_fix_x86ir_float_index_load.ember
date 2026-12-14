@@ -1,0 +1,24 @@
+// expect: 42
+// x86 IR (F30) regression: an f32/f64 load through a computed address (array /
+// slice element, struct field via an element) was mis-encoded (ModRM disp8 +
+// imm32): the stray bytes executed `add byte [rax], al` on the element itself
+// and turned the result spill into a 16-byte movups. Reading an element many
+// times must leave the array and neighbouring locals unchanged.
+struct V { a: f64; b: f32; c: f64; }
+fn main() -> i64 {
+    let mut d: f64[2] = [1.5, 2.5];
+    let mut f: f32[3] = [0.25 as f32, 0.5 as f32, 0.75 as f32];
+    let mut i: i64 = 1;
+    let mut acc: f64 = 0.0;
+    let mut facc: f32 = 0.0 as f32;
+    let mut k: i64 = 0;
+    while (k < 8) { acc = acc + d[i]; facc = facc + f[i + 1]; k = k + 1; }
+    let mut bad: i64 = 0;
+    if (d[1] != 2.5) { bad = bad + 1; }
+    if (acc != 20.0) { bad = bad + 2; }
+    if (f[2] != 0.75 as f32) { bad = bad + 4; }
+    if (facc != 6.0 as f32) { bad = bad + 8; }
+    if (d[0] != 1.5) { bad = bad + 16; }
+    if (bad != 0) { return 100 + bad; }
+    return 42;
+}

@@ -1,4 +1,13 @@
 // @realtime must reject console/I/O operations.
+// `print` also needs PERM_FFI, which the runners grant only on request: the
+// `flags: --ffi` header grants it (`ember test --trust-test-flags`, the
+// operator's opt-in, and tests/run_lang_tests.sh -> sema_check --ffi), so the
+// @realtime rule is the ONLY error. Without the grant this file failed on the
+// permission check even with @realtime removed; plain `ember test` reports it
+// `not ok` unrun (a file never grants itself permissions, RV16).
+// flags: --ffi
+// expect-error: @realtime violation: I/O operation 'print'
+// expect-error-count: 1
 @realtime
 fn process() -> void {
     print("not realtime");

@@ -1,17 +1,42 @@
 // src/aapcs64_classify.cpp — AAPCS64 argument/return classification impl.
 // plan_MACOS_ARM64.md Phase 6c. See aapcs64_classify.hpp for the staging + rules.
 #include "aapcs64_classify.hpp"
+#include <cstdint>
+#include <climits>
 #include <stdexcept>
 
 namespace ember {
 
 namespace {
 
+// TC5 / F32 (round 3): a BY-VALUE struct type is Prim::Void + a struct name
+// (the parser's named-type marker, kept by sema for layout-table structs;
+// bind_struct / make_struct build the same). An opaque host handle is
+// Prim::I64 + a struct name (sema / bind_handle), a fn handle or a slice /
+// lambda / array can also carry a name. Only a by-value struct may take a
+// layout from the table: resolving by struct_name alone let a handle nested
+// in a fixed-array element or a struct field take a same-named struct's
+// size / HFA-ness / calling convention (a 1-word `<handle Pair>[1]` was
+// classified as a 16-byte, 2-GP-word aggregate, so the next argument was
+// read from the wrong register). Mirrors thin_emit_arm64's
+// is_byvalue_struct_type, which already gates the TOP-LEVEL classifier calls.
+bool is_byvalue_struct(const Type* t) {
+    return t && t->prim == Prim::Void && !t->struct_name.empty() && !t->is_slice &&
+           !t->is_lambda && !t->is_fn_handle && t->array_len == 0;
+}
+
 int32_t value_bytes_local(const Type* t, const StructLayoutTable* structs) {
     if (!t) return 8;
     if (t->is_slice || t->is_lambda) return 16;
-    if (t->array_len > 0) return int32_t(t->array_len) * value_bytes_local(t->elem.get(), structs);
-    if (!t->struct_name.empty() && structs) {
+    if (t->array_len > 0) {
+        // Overflow-safe: an attacker-sized fixed array (len * elem) must not
+        // wrap int32 into a small/negative size and be misclassified.
+        int64_t total = int64_t(t->array_len) * int64_t(value_bytes_local(t->elem.get(), structs));
+        if (total < 0 || total > int64_t(INT32_MAX))
+            throw std::runtime_error("aapcs64: aggregate size overflows int32");
+        return int32_t(total);
+    }
+    if (is_byvalue_struct(t) && structs) {
         auto it = structs->find(t->struct_name);
         if (it != structs->end()) return it->second.size;
     }
@@ -36,14 +61,18 @@ struct HfaProbe {
             bool f32 = (t->prim == Prim::F32);
             if (count == 0) { is_f32 = f32; }
             else if (f32 != is_f32) { pure = false; return; }
+            // An HFA has at most 4 members: past that, stop (pure=false). This
+            // keeps the uint8_t counter from wrapping (e.g. 260 floats -> 4 ->
+            // a bogus 4-member HFA) and bounds the walk of huge arrays.
+            if (count >= 4) { pure = false; return; }
             count++;
             return;
         }
         if (t->array_len > 0) {
-            for (uint32_t i = 0; i < t->array_len; ++i) visit(t->elem.get(), structs);
+            for (uint32_t i = 0; i < t->array_len && pure; ++i) visit(t->elem.get(), structs);
             return;
         }
-        if (!t->struct_name.empty() && structs) {
+        if (is_byvalue_struct(t) && structs) {
             auto it = structs->find(t->struct_name);
             if (it != structs->end()) {
                 for (const auto& fn : it->second.field_names) {
@@ -68,7 +97,7 @@ bool is_hfa(const Type* ty, const StructLayoutTable* structs,
     if (!ty) return false;
     // HFA only applies to composites (struct or fixed array) of floats.
     if (ty->is_float()) { member_count = 1; is_f32 = (ty->prim == Prim::F32); return false; }
-    if (ty->struct_name.empty() && ty->array_len == 0) return false;
+    if (!is_byvalue_struct(ty) && ty->array_len == 0) return false;
     HfaProbe p;
     p.visit(ty, structs);
     p.finish();
@@ -103,8 +132,8 @@ Aapcs64ArgClass classify_aapcs64_arg(const Type* ty, const StructLayoutTable* st
         c.slots.push_back(p); c.slots.push_back(l);
         return c;
     }
-    // composite (struct or fixed array)
-    if (!ty->struct_name.empty() || ty->array_len > 0) {
+    // composite (by-value struct or fixed array); a handle is a scalar below
+    if (is_byvalue_struct(ty) || ty->array_len > 0) {
         if (c.byte_size > 16) {
             // indirect: the caller allocates + passes a pointer as the next GP arg.
             if (gp_used > 7) throw std::runtime_error("aapcs64: indirect arg ptr beyond x0-x7");
@@ -170,7 +199,7 @@ Aapcs64ArgClass classify_aapcs64_return(const Type* ty, const StructLayoutTable*
         c.slots.push_back(p); c.slots.push_back(l);
         return c;
     }
-    if (!ty->struct_name.empty() || ty->array_len > 0) {
+    if (is_byvalue_struct(ty) || ty->array_len > 0) {
         if (c.byte_size > 16) {
             // indirect return: dest ptr in x8 (the caller allocates). No return
             // slot in x0; the function writes through x8.

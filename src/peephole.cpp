@@ -3,7 +3,10 @@
 // docs/spec/CODEGEN_OPTIMIZATION_DESIGN.md §4.5 (interface) + §3.5/§3.6 (W4
 // smart-imm, W10 setcc;movzx). See peephole.hpp for the frame.
 //
-// Each pass is a byte-buffer -> byte-buffer in-place rewrite. The Stage-1
+// Each pass is a byte-buffer -> byte-buffer in-place rewrite. SmartImm must
+// only rewrite at real instruction boundaries (PeepholeCtx::literal_imm64_sites,
+// recorded by the emitter); a raw byte scan also matches `48|49 B8..BF` pairs
+// inside other instructions' displacement/immediate fields. The Stage-1
 // passes are strictly LOCAL: they rewrite a contiguous sequence in place and
 // pad any length delta with trailing NOPs (0x90), so NO label offset ever
 // shifts and NO branch rel32 fixup needs re-resolving. This is the property
@@ -90,7 +93,49 @@ static bool imm64_is_guarded(const PeepholeGuardedRegions& g, uint32_t rex_off) 
 // load the imm64 was the literal all along). A guarded load is skipped; a plain
 // literal load is rewritten.
 
+// Rewrite the literal `mov r64, imm64` that STARTS at offset i (a recorded
+// instruction boundary). Returns true iff the bytes were rewritten.
+static bool smart_imm_rewrite_at(PeepholeCtx& ctx, size_t i) {
+    auto& b = ctx.bytes;
+    if (i + 10 > b.size()) return false;
+    const uint8_t rex = b[i];
+    if (rex != 0x48 && rex != 0x49) return false;
+    const uint8_t op = b[i + 1];
+    if (op < 0xB8 || op > 0xBF) return false;
+    const uint8_t rd_low3 = uint8_t(op - 0xB8);
+    if (imm64_is_guarded(ctx.guarded, uint32_t(i))) return false;
+    const int64_t imm = read_le_i64(b, i + 2);
+    if (rd_low3 == 0 && rex == 0x48) {
+        const uint64_t u = uint64_t(imm);
+        if (u <= 0xFFFFFFFFu) {
+            b[i] = 0xB8;                                   // mov eax, imm32 (zero-extends)
+            write_le_i32(b, i + 1, int32_t(uint32_t(u)));
+            for (int k = 0; k < 5; ++k) b[i + 5 + k] = 0x90;
+            return true;
+        }
+    }
+    if (imm >= INT32_MIN && imm <= INT32_MAX) {
+        b[i] = rex;                                        // REX.W (B-bit preserved)
+        b[i + 1] = 0xC7;                                   // mov r/m64, imm32 (sign-extends)
+        b[i + 2] = uint8_t(0xC0 | rd_low3);
+        write_le_i32(b, i + 3, int32_t(imm));
+        for (int k = 0; k < 3; ++k) b[i + 7 + k] = 0x90;
+        return true;
+    }
+    return false;
+}
+
 bool SmartImmPass::run(PeepholeCtx& ctx) {
+    // Boundary-aware mode: only the emitter-recorded literal mov sites.
+    if (ctx.literal_imm64_sites) {
+        bool changed = false;
+        for (uint32_t site : *ctx.literal_imm64_sites)
+            changed |= smart_imm_rewrite_at(ctx, site);
+        return changed;
+    }
+    // Legacy mode (no boundary list): byte-pattern scan. NOT instruction-
+    // boundary safe (see PeepholeCtx::literal_imm64_sites); retained only for
+    // callers that do not record literal sites yet.
     auto& b = ctx.bytes;
     bool changed = false;
     size_t i = 0;
@@ -110,9 +155,10 @@ bool SmartImmPass::run(PeepholeCtx& ctx) {
         if (imm64_is_guarded(ctx.guarded, uint32_t(i))) { i += 10; continue; }
         int64_t imm = read_le_i64(b, i + 2);
 
-        // Candidate (a): unsigned-32 fits AND dst is rax (low3==0).
-        // mov eax, imm32 = B8 imm32 (5 bytes, zero-extends to rax).
-        if (rd_low3 == 0) {
+        // Candidate (a): unsigned-32 fits AND dst is rax (low3==0, REX.B clear:
+        // with REX 0x49 the register is r8, and dropping the REX would retarget
+        // the write to eax). mov eax, imm32 = B8 imm32 (5 bytes, zero-extends).
+        if (rd_low3 == 0 && rex == 0x48) {
             uint64_t u = uint64_t(imm);
             if (u <= 0xFFFFFFFFu) {
                 // Rewrite to `B8 imm32`. Drop REX (32-bit op, zero-extends).

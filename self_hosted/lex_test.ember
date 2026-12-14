@@ -5,7 +5,8 @@
 // values. main() returns 0 on full success, or a nonzero code identifying the
 // first failing check (so a failure is harness-observable, not a silent 0).
 //
-// Run: ./buildt/ember_cli.exe run self_hosted/lex_test.ember --fn main
+// Run: ./buildt/ember_cli.exe run self_hosted/lex_test.ember --fn main --ffi
+//   (--ffi: main prints the full failure code; exit status is 0 or 1)
 // (exit 0 == all tests pass).
 
 import "lex.ember";
@@ -453,7 +454,7 @@ fn test_errors() -> i64 {
 // the driver. Runs every test; returns 0 on full success, or the first failing
 // check's code. The CLI exit code is this value mod 256; 0 == pass.
 // ---------------------------------------------------------------------------
-fn main() -> i64 {
+fn run_all_checks() -> i64 {
     let mut r: i64 = 0;
 
     r = test_canonical(); if (r != 0) { return r; }
@@ -469,5 +470,20 @@ fn main() -> i64 {
     // every test passed. g_pass is the total number of individual checks that
     // passed (a sanity signal — return it encoded so a regression that passes
     // the wrong number of checks is still visible). We return 0 for success.
+    return 0;
+}
+
+// ctest runs this file as `ember_cli run <file> --fn main --ffi` and checks the
+// process exit status, which POSIX truncates to 8 bits: a failure code that is
+// a multiple of 256 (lex_test 2048/3072, parse_test 1024/12032) used to exit 0
+// and pass. Print the full failure code and exit 1 instead.
+fn main() -> i64 {
+    let r: i64 = run_all_checks();
+    if (r != 0) {
+        print("self-hosted test FAILED with check code ");
+        print_i64(r);
+        println("");
+        return 1;
+    }
     return 0;
 }

@@ -1,0 +1,15 @@
+// invalid for sema: a switch case value must be a literal constant, not a
+// variable. Companion to sema_invalid_switch_bad_case, which also fails with
+// "not all paths return a value" (so it would still fail with a literal case).
+// The trailing return here makes the case-literal rule the only error.
+// expect-error: case value must be a literal constant
+// expect-error-count: 1
+fn bad(x: i64, y: i64) -> i64 {
+    switch (x) {
+    case y:
+        return 1;
+    default:
+        return 0;
+    }
+    return 0;
+}

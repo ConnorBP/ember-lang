@@ -140,7 +140,8 @@ private:
 // Why a checked run stopped. The report carries this plus the pass name, a
 // diagnostic, the round count, and the initial/final instruction counts.
 enum class PassStopReason : uint8_t {
-    Completed,         // one-shot: every pass ran and the IR verified clean
+    Completed,         // one-shot: every pass ran and each output passed the
+                       // structural verifier + the semantic regression checks
     Converged,         // fixpoint: no pass changed anything this round
     RoundLimit,        // fixpoint: hit max_rounds before converging
     GrowthLimit,       // a pass exceeded the instruction/growth ceiling
@@ -237,16 +238,34 @@ public:
 
     // ─── Red 5: checked execution ───
     //
-    // Run the pipeline once with full safety: validate the input, snapshot the
-    // function, run each pass, validate after each REPORTED mutation, enforce
-    // the instruction/growth ceilings, catch recoverable PassError and
-    // unexpected std::exception, and on ANY failure restore the snapshot so the
-    // function is byte-for-byte unchanged. Returns a structured PassRunReport
-    // (no library-only stderr: diagnostics travel in the report). Later passes
-    // do not run after a failure. Preserves the EmberPreserved run()/
-    // run_to_fixpoint() compatibility contract — those methods keep their
-    // signatures and now also enforce the hard growth ceilings (stopping, not
-    // printing, on exceed).
+    // Run the pipeline once under checked execution: validate the input,
+    // snapshot the function, run each pass, and after each REPORTED mutation
+    // run (a) the STRUCTURAL codegen verifier (block/slot/offset ranges, VReg
+    // bounds, frame size) and (b) the semantic REGRESSION checks in
+    // ember_pass.cpp (semantic_counts): no new missing required operand
+    // (VReg 0), no new use of an undefined VReg, no new cross-block use of a
+    // register-only VReg (IndexAddr / MakeSlice / homeless FieldAddr or pair),
+    // no TryCatch slot / CatchEntry mis-targeting, and no removed BoundsCheck /
+    // DepthCheck / BudgetCheck / DivOverflowCheck / CallTargetGuard (only
+    // bounds-elim may drop BoundsChecks and simplifycfg unreachable guards),
+    // no CallTargetGuard left validating a VReg that no CallIndirect calls
+    // while a CallIndirect follows it in its block (a rename that reached
+    // only the guard or only its call; lambda calls between a guard and its
+    // call are not partners), no increase in the number of CallIndirects
+    // whose handle no CallTargetGuard validates (both compared through single-definition
+    // Move copies; a pass retargeting one of two calls that share a guarded
+    // VReg), and no frame grown above THIN_MAX_FRAME_BYTES.
+    // This is NOT a semantic-equivalence proof: a pass can still compute a
+    // wrong value that passes every check (e.g. a stale load), so passes
+    // remain trusted host code. Enforce the instruction/growth ceilings,
+    // catch recoverable PassError and unexpected std::exception, and on ANY
+    // failure restore the snapshot so the function is byte-for-byte
+    // unchanged. Returns a structured PassRunReport (no library-only stderr:
+    // diagnostics travel in the report). Later passes do not run after a
+    // failure. Preserves the EmberPreserved run()/run_to_fixpoint()
+    // compatibility contract — those methods keep their signatures and also
+    // enforce the hard growth ceilings (stopping, not printing, on exceed),
+    // but perform NO validation.
     PassRunReport run_checked(ThinFunction& f, EmberAnalysisManager& am,
                               const CheckedRunOptions& opts = CheckedRunOptions{});
 

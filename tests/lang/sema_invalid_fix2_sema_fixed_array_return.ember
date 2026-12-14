@@ -1,0 +1,4 @@
+// expect-error: returns a fixed array i64[4] by value
+// Security round 2 (TS3): no backend has a by-value fixed-array return ABI.
+fn mk() -> i64[4] { let a: i64[4] = [7, 2, 3, 4]; return a; }
+fn main() -> i64 { let b: i64[4] = mk(); return b[0]; }

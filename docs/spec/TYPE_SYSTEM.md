@@ -112,8 +112,8 @@ script-visible concept simply don't exist).
   1. A native binding handing one back (return type `slice<T>` from a
      `NativeFn`, or an `iterable`-style TypeBuilder registration  - 
      BINDING_API.md Section 4).
-  2. Taking a slice-view of a script-local fixed array via `arr[..]`
-     syntax (produces `{ &arr[0], N }`) - this is the *only*
+  2. Taking a slice-view of a fixed array (a local, or a global) via
+     `arr[..]` syntax (produces `{ &arr[0], N }`) - this is the *only*
      address-of-like operation in the language, and it's restricted to
      exactly this form (whole-array view; no arbitrary sub-range
      slicing syntax in v1 - `arr[a..b]` partial slicing is a
@@ -133,6 +133,44 @@ script-visible concept simply don't exist).
   both state that native functions returning slices are trusted to
   return memory that outlives its use, same trust level as any
   AngelScript/the surveyed native-JIT language native binding).
+- **Returning and storing slices.** A slice that points into a frame dies
+  with the frame, so sema rejects every way a frame-backed slice could
+  outlive it: `return`, a store into a global (or into a field or element of
+  one, or through a slice), and passing it to a callee that retains it. The
+  legal ways to hand a slice to a caller, or to keep one past the call, are:
+  1. **A slice parameter**, returned or forwarded as it came in
+     (`fn pick(s: i64[]) -> i64[] { return s; }`). The result is exactly as
+     long-lived as the argument, so a caller that passes a view of its own
+     stack array cannot return or store the result in turn.
+  2. **A slice global** (`global CUR: i64[] = [0];`, then `return CUR;`).
+  3. **A view over a global array**: `return TABLE[..];`, or storing it
+     (`CUR = TABLE[..];` in a function body). The array lives in the globals
+     block, which outlives every frame. The rule is exact: the viewed
+     expression must be a by-value fixed array reached from a global name
+     through struct fields and fixed-array elements (`PAD.data[..]`,
+     `ROWS[i].cells[..]`, `GRID[..][2][..]`), and that name must not be
+     shadowed at that point by a local, a parameter or a lambda capture of the
+     same name (for a `let` alias, a same-named binding anywhere in the
+     function counts, because the alias analysis is flow-insensitive). A
+     view of a local fixed array, of a by-value array
+     or struct parameter (a copy in the callee's frame), of a local copy of
+     a global (`let a = TABLE;`), or of an element reached through a slice
+     stays a stack view and is rejected. A `let` alias of a global view
+     (`let v = TABLE[..]; return v;`) is accepted, and an alias that may
+     also hold a stack view on some path is rejected.
+  4. **A slice returned by a native**: host-owned memory, trusted to outlive
+     the call (see the trust note above).
+  5. **The caller-buffer idiom**: the caller owns the storage and the callee
+     fills it (`fn fill(out: i64[]) { out[0] = 1; }` called as
+     `let b: i64[3]; fill(b[..]);`).
+
+  A slice array literal (`return [1, 2, 3];`) is NOT in the list: its
+  elements live in a temporary in the current frame, so returning it is a
+  compile error ("cannot return a slice/view derived from a stack local"),
+  and so is storing it in a global. The error text names the idioms above,
+  and `../MIGRATING_AUDIT_2026-12.md` section 1 has before/after snippets.
+  Array literals are frame temporaries; only views over global arrays changed
+  (a global's own storage is not a frame temporary).
 - **Bounds check**: always at runtime on index (Section 3/CODEGEN_SPEC.md Section 9)
   since `len` is a runtime field, never compile-time-known even if
   `ptr` happens to be.
@@ -249,10 +287,36 @@ memory-indirection concept in the whole language.
   (`Prim::I64` with `is_fn_handle=true`). A handle is produced only by `&fn`
   (or a trusted native like `register_routine`); i64↔fn assignment is forbidden
   either direction, and a runtime bitset-allowlist guard validates the handle
-  before dispatch (`SAFETY_AND_SANDBOX.md` §7a). A bare `fn`-typed parameter
-  (`fn h` with no recorded signature) accepts any args at the call site — a
-  type-soundness hole, not a sandbox violation (the runtime guard still
-  validates the handle); parameterized `fn(i64)->i64` types are v2+. Closures
+  before dispatch (`SAFETY_AND_SANDBOX.md` §7a; the guard is emitted only when
+  the host configures an allowlist). A bare `fn`-typed slot (`fn h` with no
+  recorded signature) does not check its callee's signature, which is NOT
+  just a type-soundness hole: a caller/callee mismatch on a slice, struct,
+  lambda or handle argument or a struct return forges `{ptr,len}` / env /
+  hidden-result pointers. Sema therefore limits the bare form (K1): a handle
+  may be coerced INTO a bare `fn` only when its recorded signature is
+  scalar-safe (at most 4 params, each a plain integer/bool/float, and a plain
+  integer/bool/float or void return; never a 16-byte lambda), and a call
+  through a bare `fn` may pass at most 4 plain scalar args. (CORRECTED,
+  2026-11 audit F1/F4: this section used to call the bare-`fn` hole "a
+  type-soundness hole, not a sandbox violation"; it was a sandbox violation,
+  see `SAFETY_AND_SANDBOX.md` §7a.) Parameterized
+  `fn(Args)->Ret` types carry a recorded signature and are checked at every
+  call; a bare `fn` and a recorded `fn(Args)->Ret` are distinct types, and a
+  16-byte lambda `{slot, env}` is never interchangeable with an 8-byte handle.
+  A handle or lambda (including one inside a struct / array) must be
+  explicitly initialized: a zero-filled handle would be slot 0.
+- **Function handles and lambdas never cross a module boundary.** An
+  intra-module handle is a slot in its own module's dispatch table and a
+  lambda env points into its creating frame, so a cross-module call or a
+  `&mod::fn` handle whose signature holds a fn handle or lambda (a parameter,
+  the return, or a field / element of either) is a compile error, as is a
+  handle to or call of a `.em` export with no recorded signature. The bare
+  `fn`, lambda-versus-handle and cross-module diagnostics name their fix, and
+  `../MIGRATING_AUDIT_2026-12.md` has before/after snippets for them.
+- **Names starting with `__` are reserved** for compiler-generated entities
+  (`__lambda_N` bodies, the hidden `__env` lambda parameter): a function or
+  parameter named `__...` is a compile error.
+- Closures
   (lambdas with capture) remain a non-goal for v1 (need GC, `../ROADMAP.md`
   Tier 3). (Callback-style native APIs are also handled via the annotation
   mechanism — `@on_tick`/`@event(...)` — discovered by name from the host
@@ -308,14 +372,25 @@ take a fixed, small argument grammar: zero args, or a comma-separated
 list of literal values only (string/int/float/bool literals - no
 expressions, no identifiers). Annotations are metadata consumed by
 `get_annotations`/`get_annotated_functions` (../planning/DESIGN.md Section 8) at the
-sema/introspection level; they carry **no** runtime type-checking
-requirement against how the host later interprets them (e.g. the host
-deciding `@event("player_hit")` means "call with a `HitInfo` slice
-arg" is a host-side convention, not something ember's type system
-verifies) - this mirrors the surveyed native-JIT language's `annotation_info` being untyped
-name+args (../RESEARCH_NOTES.md), and keeps the annotation feature purely
-declarative metadata, not a second type-checked calling-convention
-layer.
+sema/introspection level; the annotation's ARGUMENTS carry no type
+information (`@event("player_hit")` is just a name the host matches) -
+this mirrors the surveyed native-JIT language's `annotation_info` being untyped
+name+args (../RESEARCH_NOTES.md), and keeps the annotation feature
+declarative metadata, not a second type-checked calling-convention layer.
+
+The annotated FUNCTION's signature is checked, though (TS6). Hosts call
+`@entry`, `@on_tick` and `@event(...)` functions through the fixed
+zero-argument host thunk, so sema requires each of them to have the shape
+`fn() -> void|int|bool`: no parameters; a `void`, `bool` or integer
+(including typed-enum) return; not a lambda body or a coroutine (`yield`ing)
+body. It is the same rule hosts re-check before every call
+(`host_signature_ok(fn, HostThunk::Void)`, `src/lifecycle.hpp`); any other
+shape (a slice / struct / handle parameter, a float or aggregate return) is
+a compile error, because the thunk would read the parameter from a stray
+register or never read the return. Per-call data such as an event's payload
+reaches the routine through globals the host writes or natives the routine
+calls (`../LIFECYCLE.md` Section 2.1). This is a breaking change for scripts
+that declared annotated routines with parameters.
 
 ## 11. v1 feature additions (this spec pass)
 
@@ -518,9 +593,16 @@ declared struct type:
   convention does not carry fixed arrays by value (`words_for_type` returns 1
   for a fixed array, which would truncate the array to a single word — a
   fixed-array ArrayLit passed as a call arg or returned would miscompile). A
-  **slice** ArrayLit, by contrast, is fine as an arg or a return (it yields the
-  two-word `{ptr, len}` ABI, which the existing slice-arg / slice-return paths
-  handle). This is a v1 call-convention limit on fixed arrays, not a new
+  **slice** ArrayLit is fine as a call argument (it yields the two-word
+  `{ptr, len}` ABI), but it may NOT be returned: its elements live in a
+  temporary in the current frame, so `fn mk() -> i64[] { return [1, 2]; }` is
+  a compile error ("cannot return a slice/view derived from a stack local"),
+  the same escape rule as a view over a local fixed array (returning it would
+  hand the caller a dangling pointer into a dead frame). Copy the elements
+  into caller-owned storage instead, or keep them in a global array and
+  return a view of that (section 4, "Returning and storing slices"). The
+  fixed-array rule is a v1
+  call-convention limit, not a new
   restriction — it's the same `words_for_type` limit §3's "fixed arrays are value
 types" note already documents (a >8-byte value is passed by hidden pointer;
   fixed arrays specifically are not wired through that path in v1). A
@@ -536,6 +618,14 @@ types" note already documents (a >8-byte value is passed by hidden pointer;
   error.
 
 ### 12.2 Aggregate globals (struct / array / slice)
+
+**Global names are unique across namespaces.** Sema, every host's globals
+layout and the load-time initializer key a global by its BARE name (`Ns::g` is
+only an alias of that entry), so two globals that share a bare name in
+different namespaces would collapse onto one slot. `namespace a { global x:
+i64 = 1; }` plus `namespace b { global x: i64 = 2; }` in one module is a
+compile error ("globals in different namespaces must still have distinct
+names") until the pipeline keys globals by qualified name.
 
 A `struct`, fixed-`array`, or `slice` typed global now type-checks,
 initializes, loads, and stores. This lifts the audit-M11 rejection that

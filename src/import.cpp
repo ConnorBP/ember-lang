@@ -4,33 +4,159 @@
 #include <stdexcept>
 #include <filesystem>
 #include <regex>
+#include <cctype>
+#include <cstdint>
+#include <system_error>
 
 namespace ember {
 
 namespace fs = std::filesystem;
 
-// read a file's full contents
-static std::string read_file(const std::string& path) {
+// Upper bound on a single imported file. Matches the order of magnitude of the
+// lexer's own limits (1 MiB per string literal): an import is source text, not
+// a data blob, and an unbounded read lets a script exhaust host memory.
+static constexpr std::uintmax_t MAX_IMPORT_FILE_BYTES = 16u * 1024u * 1024u;  // 16 MiB
+// Upper bound on the fully-inlined result across all imports.
+static constexpr std::size_t MAX_IMPORT_TOTAL_BYTES = 64u * 1024u * 1024u;    // 64 MiB
+// Upper bound on import nesting (a imports b imports c ...). Each level is a
+// native recursion in resolve_imports_rec.
+static constexpr int MAX_IMPORT_DEPTH = 64;
+
+// Read an imported file's full contents. Only regular files are accepted (a
+// FIFO would block forever, a device like /dev/zero never ends), and the size
+// is capped both before the read and during it (the file may grow between the
+// stat and the read).
+static std::string read_import_file(const std::string& path) {
+    std::error_code ec;
+    fs::file_status st = fs::status(path, ec);
+    if (ec || !fs::exists(st))
+        throw std::runtime_error("import: cannot open '" + path + "'");
+    if (!fs::is_regular_file(st))
+        throw std::runtime_error("import: '" + path + "' is not a regular file");
+    std::uintmax_t sz = fs::file_size(path, ec);
+    if (ec)
+        throw std::runtime_error("import: cannot stat '" + path + "'");
+    if (sz > MAX_IMPORT_FILE_BYTES)
+        throw std::runtime_error("import: '" + path + "' exceeds the " +
+                                 std::to_string(MAX_IMPORT_FILE_BYTES / (1024 * 1024)) +
+                                 " MiB import size limit");
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("import: cannot open '" + path + "'");
-    std::stringstream ss; ss << f.rdbuf();
-    return ss.str();
+    std::string out;
+    out.resize(static_cast<std::size_t>(sz));
+    f.read(out.data(), static_cast<std::streamsize>(sz));
+    out.resize(static_cast<std::size_t>(f.gcount()));
+    // Anything beyond the stat'd size means the file grew: reject rather than
+    // read an unbounded amount.
+    if (f && f.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("import: '" + path + "' changed size while being read");
+    return out;
 }
 
-// scan `src` for `import "path";` lines and inline them. Recursive.
-// Uses a simple line-based scan (imports must be on their own line, matching
-// the AngelScript/native-JIT-language convention). No expression-level imports.
-std::string resolve_imports(const std::string& src, const std::string& base_dir,
-                            std::unordered_set<std::string>& seen) {
+namespace {
+
+// Lexical state carried ACROSS lines by the import scanner. It mirrors the
+// lexer (lexer.cpp) closely enough to know whether a line STARTS inside a
+// multi-line construct: an `import "...";` line is only honoured when it
+// begins in normal code. Otherwise text inside a raw string r"""...""" or a
+// block comment that happens to look like an import line would be replaced
+// by the named file's contents — reading arbitrary host files into a script
+// string with no capability check.
+struct ScanState {
+    enum Mode { Code, BlockComment, PlainString, RawString, FString } mode = Code;
+    int fbrace = 0;          // FString: interpolation brace depth
+    bool fnested = false;    // FString: inside a nested "..." within an interpolation
+};
+
+// Advance `st` over one line (without its trailing '\n').
+void scan_line(const std::string& line, ScanState& st) {
+    const size_t n = line.size();
+    size_t i = 0;
+    while (i < n) {
+        char c = line[i];
+        switch (st.mode) {
+        case ScanState::BlockComment:
+            if (c == '*' && i + 1 < n && line[i + 1] == '/') { st.mode = ScanState::Code; i += 2; }
+            else ++i;
+            continue;
+        case ScanState::RawString:
+            if (c == '"' && i + 2 < n && line[i + 1] == '"' && line[i + 2] == '"') { st.mode = ScanState::Code; i += 3; }
+            else ++i;
+            continue;
+        case ScanState::PlainString:
+            if (c == '\\') { i += 2; continue; }  // escape (a trailing '\' continues onto the next line)
+            if (c == '"') st.mode = ScanState::Code;
+            ++i;
+            continue;
+        case ScanState::FString:
+            if (st.fnested) {
+                if (c == '\\') { i += 2; continue; }
+                if (c == '"') st.fnested = false;
+                ++i;
+                continue;
+            }
+            if (st.fbrace == 0) {
+                if (c == '"') { st.mode = ScanState::Code; ++i; continue; }
+                if ((c == '{' || c == '}') && i + 1 < n && line[i + 1] == c) { i += 2; continue; }
+                if (c == '{') st.fbrace = 1;
+                ++i;
+                continue;
+            }
+            if (c == '"') st.fnested = true;
+            else if (c == '{') ++st.fbrace;
+            else if (c == '}') --st.fbrace;
+            ++i;
+            continue;
+        case ScanState::Code:
+            break;
+        }
+        // ScanState::Code
+        if (c == '/' && i + 1 < n && line[i + 1] == '/') return;  // line comment: rest of line
+        if (c == '/' && i + 1 < n && line[i + 1] == '*') { st.mode = ScanState::BlockComment; i += 2; continue; }
+        if (c == 'f' && i + 1 < n && line[i + 1] == '"') {
+            st.mode = ScanState::FString; st.fbrace = 0; st.fnested = false; i += 2; continue;
+        }
+        if (c == 'r' && i + 3 < n && line[i + 1] == '"' && line[i + 2] == '"' && line[i + 3] == '"') {
+            st.mode = ScanState::RawString; i += 4; continue;
+        }
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
+            // identifier / keyword / number: consume as a unit so a trailing
+            // 'f'/'r' is not mistaken for a string prefix (the lexer only
+            // recognises f"/r""" at the start of a token).
+            while (i < n && (std::isalnum(static_cast<unsigned char>(line[i])) || line[i] == '_')) ++i;
+            continue;
+        }
+        if (c == '"') { st.mode = ScanState::PlainString; ++i; continue; }
+        ++i;
+    }
+}
+
+std::string resolve_imports_rec(const std::string& src, const std::string& base_dir,
+                                std::unordered_set<std::string>& seen, int depth,
+                                std::size_t& total) {
+    if (depth > MAX_IMPORT_DEPTH)
+        throw std::runtime_error("import: nesting exceeds " + std::to_string(MAX_IMPORT_DEPTH) + " levels");
     std::string out;
     out.reserve(src.size());
     std::istringstream in(src);
     std::string line;
+    ScanState st;
     // matches:  import "path";   (optional leading whitespace)
     static const std::regex re(R"re(^\s*import\s+"([^"]+)"\s*;\s*$)re");
+    auto append = [&](const std::string& s) {
+        total += s.size();
+        if (total > MAX_IMPORT_TOTAL_BYTES)
+            throw std::runtime_error("import: inlined source exceeds the " +
+                                     std::to_string(MAX_IMPORT_TOTAL_BYTES / (1024 * 1024)) +
+                                     " MiB limit");
+        out += s;
+    };
     while (std::getline(in, line)) {
+        const bool line_starts_in_code = (st.mode == ScanState::Code);
         std::smatch m;
-        if (std::regex_match(line, m, re)) {
+        if (line_starts_in_code && std::regex_match(line, m, re)) {
+            // An import line is self-contained (balanced quotes), so the
+            // lexical state after it is unchanged (still Code).
             std::string rel = m[1].str();
             // resolve relative to base_dir (or absolute)
             fs::path p = fs::path(rel);
@@ -47,17 +173,36 @@ std::string resolve_imports(const std::string& src, const std::string& base_dir,
             // include, idempotent-skip is the right behavior (matches #include
             // guards). True cycles can't happen with idempotent skipping.
             seen.insert(canon);
-            std::string content = read_file(canon);
+            std::string content = read_import_file(canon);
             std::string sub_dir = fs::path(canon).parent_path().string();
-            out += "// --- begin import: " + canon + " ---\n";
-            out += resolve_imports(content, sub_dir, seen);
-            out += "// --- end import: " + canon + " ---\n";
+            append("// --- begin import: " + canon + " ---\n");
+            std::string inlined = resolve_imports_rec(content, sub_dir, seen, depth + 1, total);
+            out += inlined;  // already counted in `total` by the nested call
+            append("// --- end import: " + canon + " ---\n");
         } else {
-            out += line;
-            out += '\n';
+            scan_line(line, st);
+            // A plain string may only span lines via a trailing '\'; the
+            // lexer rejects a bare newline inside one. Keep treating the next
+            // line as string text either way (conservative: fewer imports
+            // honoured, never more).
+            line += '\n';
+            append(line);
         }
     }
     return out;
+}
+
+} // namespace
+
+// scan `src` for `import "path";` lines and inline them. Recursive.
+// Uses a line-based scan (imports must be on their own line, matching
+// the AngelScript/native-JIT-language convention), tracking just enough
+// lexical state to ignore import-looking lines inside raw strings, block
+// comments and multi-line string literals. No expression-level imports.
+std::string resolve_imports(const std::string& src, const std::string& base_dir,
+                            std::unordered_set<std::string>& seen) {
+    std::size_t total = 0;
+    return resolve_imports_rec(src, base_dir, seen, 0, total);
 }
 
 } // namespace ember

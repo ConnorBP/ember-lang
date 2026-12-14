@@ -1,0 +1,25 @@
+// expect: 1
+// conc F95/F125: the depth guard counts calls, not bytes, so a coroutine or a
+// thread_spawn worker gets a depth limit clamped to what its own stack can
+// hold at the worst-case frame size (entry depth + stack budget, below the
+// host's 512). Before the fix both inherited the full limit (~510 frames
+// reached) on a 1 MiB / 512 KiB stack. Counts the frames reached before the
+// StackOverflow trap: both must stop below the host limit.
+global d : i64 = 0;
+fn rec(n: i64) -> i64 {
+    d = d + 1;
+    if (n == 0) { return 0; }
+    return rec(n - 1) + 1;
+}
+fn body(n: i64) -> i64 { return rec(n); }
+fn main() -> i64 {
+    let c = coroutine_start(&body, 100000);
+    let r: i64 = coroutine_next(c);
+    let in_coro: i64 = d;
+    d = 0;
+    let t: i64 = thread_spawn(&rec, 100000);
+    let r2: i64 = thread_join(t);
+    let in_thr: i64 = d;
+    if (in_coro < 500 && in_thr < 500 && in_thr > 100) { return 1; }
+    return 0;
+}

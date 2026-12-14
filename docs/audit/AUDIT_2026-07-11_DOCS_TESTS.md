@@ -187,6 +187,7 @@ A process note that explains the pattern: `docs/MAINTENANCE_CONSTRAINTS.md` ("No
 - `examples/em_loader_hardening_test.cpp` — tests v1-v4 raw-x86 malformations only (huge functions/globals/rodata/code, bad relocations, duplicate slots, bad entry, name-directory errors). No `EM_VERSION_V5`, `ir_blob`, or `is_ir` cases (grep-confirmed).
 - **Source reality:** v5 malformations (bad ir_blob magic, truncated ir_blob, empty ir_blob, invalid is_ir byte, is_ir=1 with ir_blob_len=0, unknown native name, natives==nullptr + CallNative) ARE tested — but in `examples/em_v5_ir_test.cpp` Part 2, not in the hardening test.
 - **Verdict:** PARTIAL (not a clean MISSING — `em_v5_ir_test` covers v5 malformed rejection). The hardening test is v1-v4 only; v5 hardening lives in a different test. Acceptable, but the split means the hardening test's "the loader rejects all malformed input" framing is implicitly v1-v4-scoped. Noting for completeness.
+- **Correction (2026-11-30 security/quality round, finding F167):** two of the cases listed above were NOT tested. `em_v5_ir_test`'s "empty ir_blob" case writes `is_ir=0` with `code_size=0` (the writer derives `is_ir` from `!ir_blob.empty()`) and is rejected at `code_size`, not by the "is_ir=1 with ir_blob_len=0" (P6) branch, and no test patched the `is_ir` byte, so "invalid is_ir byte" was untested too. `em_v5_mixed_test` Part 4 now hand-crafts both records and asserts the loader's error text for each (plus the unpatched control).
 
 ---
 

@@ -1,0 +1,13 @@
+// expect: 34
+// Security audit F7: synchronous use of a struct-wrapped stack slice (and a
+// slice ArrayLit local) stays valid.
+struct S { s: i64[]; }
+fn total(st: S) -> i64 { let mut t: i64 = 0; for (x in st.s) { t = t + x; } return t; }
+fn first(st: S) -> i64[] { return st.s; }
+fn main() -> i64 {
+    let mut a: i64[4] = [1, 2, 3, 4];
+    let st = S { s: a[..] };
+    let f = first(st);
+    let lit: i64[] = [10, 20];
+    return total(st) + f[3] + lit[1];    // 10 + 4 + 20
+}
