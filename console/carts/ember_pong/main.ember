@@ -1,0 +1,107 @@
+// ============================================================================
+// EMBER PONG - Volcanic arcade paddle duel for Ember Pocket
+// ============================================================================
+// Battle through three escalating AI forge tiers (SPARK, FLAME, INFERNO) or
+// challenge a friend in 2P Local mode! Impart curve spin with paddle motion,
+// time Power Smashes to ignite the ball into a white-hot comet, and contest
+// mid-court Power-Up Orbs on the road to 7 points.
+//
+//   1P MODE:   UP / DOWN = Move    A (or L/R) = Charge Dash / Power Smash
+//   2P LOCAL:  P1 UP/DOWN + LEFT Smash    P2 A/B + RIGHT Smash
+//   START:     Start / Pause       SELECT: Cycle mode on title
+// ============================================================================
+
+import "constants.ember";
+import "audio.ember";
+import "fx.ember";
+import "game.ember";
+import "render.ember";
+import "hud.ember";
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    load_records();
+    setup_title_attract();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    tick_audio();
+    g_t += 1;
+
+    if (g_mode == M_TITLE) {
+        if (btnp(LEFT) || btnp(UP)) {
+            g_opt = (g_opt + 3) % 4;
+            sfx_ui();
+        } else if (btnp(RIGHT) || btnp(DOWN) || btnp(SELECT)) {
+            g_opt = (g_opt + 1) % 4;
+            sfx_ui();
+        }
+        update_attract_tick();
+        camera(0, 0);
+        draw_title_screen();
+        if (btnp(BTN_A) || btnp(START)) {
+            start_match();
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            sfx_ui();
+        }
+        if (g_paused) {
+            if (btnp(BTN_B)) {
+                music_pause(0);
+                setup_title_attract();
+                return;
+            }
+        } else {
+            update_play_tick();
+        }
+
+        let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        camera(sx, sy);
+        draw_court();
+        draw_shields();
+        draw_powerup();
+        draw_paddle(0);
+        draw_paddle(1);
+        draw_balls();
+        draw_fx();
+        camera(0, 0);
+        draw_hud();
+        if (g_paused) {
+            draw_pause_overlay();
+        }
+        return;
+    }
+
+    // M_END
+    update_fx();
+    camera(0, 0);
+    draw_court();
+    draw_paddle(0);
+    draw_paddle(1);
+    draw_fx();
+    draw_hud();
+    draw_end_overlay();
+    if (g_t > 24) {
+        if (btnp(BTN_A) || btnp(START)) {
+            start_match();
+        } else if (btnp(BTN_B)) {
+            setup_title_attract();
+        }
+    }
+}
