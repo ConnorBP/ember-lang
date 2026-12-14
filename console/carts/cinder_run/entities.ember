@@ -1,0 +1,309 @@
+// CINDER RUN - depth-sorted 3D obstacles, ember-gems, relics, runner & sentinel.
+
+// ---- draw one 3D obstacle scaled accurately by perspective depth ----
+fn draw_obs(idx: i64) {
+    let k: i64 = obs[idx].kind;
+    if (k == OBS_NONE || k == OBS_GAP) { return; }
+    let wz: i64 = obs[idx].z / FP;
+    if (wz < -6 || wz > Z_FAR - 8) { return; }
+
+    let mask: i64 = obs[idx].mask;
+    let y_flr: i64 = proj_y(0, wz);
+
+    if (k == OBS_HIGH) {
+        // Low-hanging carved flame lintel beam across the corridor: SLIDE UNDER!
+        let xL: i64 = proj_x(-ROAD_HW * FP, wz);
+        let xR: i64 = proj_x(ROAD_HW * FP, wz);
+        let y_top: i64 = proj_y(21 * FP, wz);
+        let y_bot: i64 = proj_y(11 * FP, wz);
+        let bw: i64 = xR - xL;
+        let bh: i64 = y_bot - y_top;
+        if (bw < 4 || bh < 2) { return; }
+
+        // Side support columns anchoring beam outside causeway.
+        let post_w: i64 = clamp_i64(bw / 14, 2, 6);
+        color(DUSK);
+        rect(xL - post_w, y_top, post_w, y_flr - y_top);
+        rect(xR, y_top, post_w, y_flr - y_top);
+        color(STEEL);
+        rect(xL - 1, y_top, 1, y_flr - y_top);
+        rect(xR, y_top, 1, y_flr - y_top);
+
+        // Sleek carved stone lintel beam with warning crimson rune band!
+        color(SLATE);  rect(xL, y_top, bw, bh);
+        color(FOG);    rect(xL, y_top, bw, (bh > 5) ? 2 : 1);
+        if (bh >= 6) {
+            color(CINDER); rect(xL + 2, y_top + bh / 2 - 1, bw - 4, 2);
+            color(AMBER);  rect(xL + bw / 3, y_top + bh / 2 - 1, bw / 3, 2);
+        }
+        color(VOID);   rectb(xL, y_top, bw, bh);
+
+        // Blazing downward flame barrier teeth along bottom edge!
+        color(EMBER);  rect(xL + 1, y_bot - 2, bw - 2, 2);
+        let teeth: i64 = clamp_i64(bw / 11, 3, 8);
+        let step: i64 = bw / teeth;
+        let fl: i64 = (g_t / 3) % 2;
+        for (let mut t: i64 = 0; t < teeth; t += 1) {
+            let fx: i64 = xL + t * step + 1;
+            let fh: i64 = clamp_i64(bh / 2 + ((t + fl) % 2) * 2, 2, 6);
+            color(FLAME); rect(fx, y_bot, (step > 3) ? step - 2 : 2, fh);
+            color(GLOW);  rect(fx + 1, y_bot, 1, (fh > 2) ? fh - 2 : 1);
+        }
+        return;
+    }
+
+    // Lane-based obstacles (OBS_LOW, OBS_PILLAR, OBS_SNAG).
+    for (let mut lane: i64 = -1; lane <= 1; lane += 1) {
+        if ((mask & (1 << (lane + 1))) == 0) { continue; }
+        let x0: i64 = proj_x((lane * LANE_W - 6) * FP, wz);
+        let x1: i64 = proj_x((lane * LANE_W + 6) * FP, wz);
+        let w: i64 = clamp_i64(x1 - x0, 3, 64);
+
+        if (k == OBS_LOW) {
+            // Low trip-fire barrier / fallen scorched log: JUMP OVER!
+            let y_top: i64 = proj_y(8 * FP, wz);
+            let h: i64 = clamp_i64(y_flr - y_top, 2, 26);
+            color(CINDER); rect(x0, y_top, w, h);
+            color(EMBER);  rect(x0 + 1, y_top + 1, (w > 2) ? w - 2 : 1, (h > 2) ? h - 2 : 1);
+            let flick: i64 = (g_t / 3 + lane) % 2;
+            color(BLAZE);  rect(x0, y_top - 2 + flick, w, 2);
+            color(GLOW);   rect(x0 + w / 4, y_top - 1, w / 2, 1);
+            color(VOID);   rect(x0, y_flr - 1, w, 2);
+        } else if (k == OBS_PILLAR) {
+            // Solid Obsidian Obelisk (floor to ceiling): DODGE LANE!
+            let y_top: i64 = proj_y(34 * FP, wz);
+            let h: i64 = clamp_i64(y_flr - y_top, 4, 96);
+            let col_main: i64 = (wz > 130) ? VOID : CINDER;
+            let col_side: i64 = (wz > 130) ? NIGHT : EMBER;
+            color(col_main); rect(x0, y_top, w, h);
+            color(col_side); rect(x0, y_top, (w > 5) ? 3 : 1, h);
+            color(STEEL);    rect(x0, y_top, w, 2);
+            color(VOID);     rectb(x0, y_top, w, h);
+            if (w >= 6 && h >= 14) {
+                let rx: i64 = x0 + w / 2 - 1;
+                color(FLAME); rect(rx, y_top + h / 4, 2, h / 2);
+                color(AMBER); rect(rx, y_top + h / 3, 2, h / 5);
+            }
+        } else if (k == OBS_SNAG) {
+            // Cracked Ember Root / Snag (causes stumble on hit).
+            let y_top: i64 = proj_y(5 * FP, wz);
+            let h: i64 = clamp_i64(y_flr - y_top, 2, 16);
+            color(VOID);   rect(x0 + 1, y_top, (w > 2) ? w - 2 : 2, h);
+            color(FLAME);  rect(x0 + 2, y_top + 1, (w > 4) ? w - 4 : 1, (h > 2) ? h - 2 : 1);
+            color(AMBER);  rect(x0 + w / 3, y_top, w / 3, 1);
+        }
+    }
+}
+
+// ---- draw 3D ember-gems & Shield/Magnet relics ----
+fn draw_pickup(idx: i64) {
+    let k: i64 = pk[idx].kind;
+    if (k == PK_NONE) { return; }
+    let wz: i64 = pk[idx].z / FP;
+    if (wz < -6 || wz > Z_FAR - 10) { return; }
+    let mut dz: i64 = wz + Z_CAM;
+    if (dz < 16) { dz = 16; }
+
+    let bob_fp: i64 = (sin32(g_t * 2 + idx * 5) * FP) / 100;
+    let sx: i64 = proj_x(pk[idx].wx, wz);
+    let sy: i64 = proj_y(pk[idx].wy + bob_fp, wz);
+    let sy_flr: i64 = proj_y(0, wz);
+    let r: i64 = clamp_i64((4 * FOCAL) / dz, 1, 7);
+
+    // Ground contact shadow under floating gem so jump height is crystal clear!
+    if (r >= 2 && sy_flr < 143 && sy_flr > sy + 1) {
+        color(VOID);
+        rect(sx - r + 1, sy_flr, r * 2 - 2, 1);
+    }
+
+    if (k == PK_GEM) {
+        let spin: i64 = ((g_t / 4 + idx) % 4);
+        let rw: i64 = (spin == 1 || spin == 3) ? clamp_i64((r * 2) / 3, 1, r) : r;
+        color(FLAME); rect(sx - rw, sy - r, rw * 2 + 1, r * 2 + 1);
+        color(AMBER); rect(sx - rw + 1, sy - r + 1, (rw > 1) ? rw * 2 - 1 : 1, (r > 1) ? r * 2 - 1 : 1);
+        color((spin == 0) ? SPARK : GLOW);
+        rect(sx - (rw / 2), sy - (r / 2), 1, (r > 2) ? 2 : 1);
+    } else if (k == PK_SHIELD) {
+        let pr: i64 = clamp_i64(r + 1, 2, 8);
+        color(VOID);  circ(sx, sy, pr + 1);
+        color(TIDE);  circ(sx, sy, pr);
+        color(FROST); circ(sx, sy, (pr > 2) ? pr - 2 : 1);
+        if ((g_t / 4) % 2 == 0) {
+            pset(sx - 1, sy - 1, SPARK);
+        }
+    } else if (k == PK_MAGNET) {
+        let pr: i64 = clamp_i64(r + 1, 2, 8);
+        color(VOID);  rect(sx - pr - 1, sy - pr - 1, pr * 2 + 2, pr * 2 + 2);
+        color(TIDE);  rect(sx - pr, sy - pr, pr * 2, pr * 2);
+        color(VOID);  rect(sx - pr / 2, sy - pr, pr, pr);
+        color(GLOW);  rect(sx - pr, sy - pr, pr / 2 + 1, 2);
+        color(FLAME); rect(sx + pr / 2, sy - pr, pr / 2 + 1, 2);
+    }
+}
+
+// ---- depth-sorted 3D world geometry (back-to-front in 6 slices) ----
+fn draw_3d_objects() {
+    let scroll_mod: i64 = (g_scroll / FP) % PILLAR_STEP;
+    let base_idx: i64 = (g_scroll / FP) / PILLAR_STEP;
+    let has_turn: bool = (g_turn_kind != TURN_NONE);
+    let wall_z: i64 = g_turn_z / FP + 20;
+    let mut wall_drawn: bool = false;
+
+    for (let mut k: i64 = 5; k >= 0; k -= 1) {
+        let pz: i64 = k * PILLAR_STEP - scroll_mod + 10;
+        let z_hi: i64 = pz + PILLAR_STEP / 2;
+        let z_lo: i64 = (k == 0) ? -14 : (pz - PILLAR_STEP / 2);
+
+        if (has_turn && !wall_drawn && wall_z <= z_hi && wall_z > z_lo) {
+            draw_turn_wall();
+            wall_drawn = true;
+        }
+
+        if (!has_turn || pz < wall_z) {
+            let p_num: i64 = base_idx + k;
+            let arch: bool = (g_zone == Z_CRYPT || g_zone == Z_VAULT) ? true : ((p_num % 2) == 0);
+            draw_pillar_pair(pz, arch);
+        }
+
+        for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
+            if (obs[i].kind == OBS_NONE) { continue; }
+            let oz: i64 = obs[i].z / FP;
+            if (oz <= z_hi && oz > z_lo) {
+                draw_obs(i);
+            }
+        }
+
+        for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+            if (pk[i].kind == PK_NONE) { continue; }
+            let qz: i64 = pk[i].z / FP;
+            if (qz <= z_hi && qz > z_lo) {
+                draw_pickup(i);
+            }
+        }
+    }
+
+    if (has_turn && !wall_drawn && wall_z > 0) {
+        draw_turn_wall();
+    }
+}
+
+// ---- 3rd-person animated explorer runner (run / jump / slide / shield) ----
+fn draw_runner() {
+    if (g_invuln_t > 0 && (g_invuln_t / 3) % 2 == 0) { return; }
+
+    let wobble: i64 = (g_stumble_t > 0) ? ((g_stumble_t % 4 < 2) ? -2 : 2) : 0;
+    let lean_px: i64 = (g_lean * 4) / FP;
+    let sx: i64 = proj_x(g_px, 0) + wobble;
+    let sy_flr: i64 = proj_y(0, 0);
+    let sy: i64 = proj_y(g_py, 0);
+
+    let sh_w: i64 = clamp_i64(10 - (g_py / (FP * 3)), 4, 10);
+    color(VOID);
+    rect(sx - sh_w, sy_flr - 1, sh_w * 2, 3);
+
+    let sliding: bool = (g_slide_t > 0 && g_py <= 2 * FP);
+    let airborne: bool = (g_py > 2 * FP);
+
+    if (sliding) {
+        color(VOID);  rect(sx - 9, sy - 9, 18, 9);
+        color(EMBER); rect(sx - 8, sy - 8, 16, 7);
+        color(FLAME); rect(sx - 6 + lean_px, sy - 8, 12, 5);
+        color(BLAZE); rect(sx - 4 + lean_px, sy - 8, 8, 2);
+        color(MIST);  rect(sx - 3 + lean_px, sy - 11, 6, 4);
+        color(FROST); rect(sx - 2 + lean_px, sy - 11, 4, 2);
+        let sw: i64 = (g_t % 6 < 3) ? -2 : 2;
+        color(TIDE);  rect(sx - 9, sy - 6 + sw / 2, 5, 2);
+    } else {
+        let stride: i64 = airborne ? 0 : ((g_t / 4) % 4);
+        let l_leg_y: i64 = airborne ? -3 : ((stride == 0) ? -4 : ((stride == 2) ? 0 : -2));
+        let r_leg_y: i64 = airborne ? -4 : ((stride == 2) ? -4 : ((stride == 0) ? 0 : -2));
+        let bob: i64 = airborne ? 0 : ((stride == 1 || stride == 3) ? -1 : 0);
+
+        color(VOID);
+        rect(sx - 5, sy - 8 + l_leg_y, 4, 8);
+        rect(sx + 1, sy - 8 + r_leg_y, 4, 8);
+        color(STEEL);
+        rect(sx - 4, sy - 7 + l_leg_y, 2, 5);
+        rect(sx + 2, sy - 7 + r_leg_y, 2, 5);
+
+        let flutter: i64 = (g_t / 3) % 2;
+        let bx: i64 = sx + lean_px;
+        let by: i64 = sy - 19 + bob;
+        color(VOID);  rect(bx - 7, by, 14, 13);
+        color(EMBER); rect(bx - 6, by + 1, 12, 11);
+        color(FLAME); rect(bx - 5, by + 1, 10, 9);
+        color(BLAZE); rect(bx - 3, by + 2, 6, 3);
+        color(FLAME); rect(bx - 6 + flutter, by + 10, 5, 2);
+        color(EMBER); rect(bx + 1 - flutter, by + 10, 5, 2);
+
+        let sf: i64 = sin32(g_t * 3) / 45;
+        color(TIDE);  rect(bx + 3, by + 1 + sf, 6, 2);
+        color(FROST); rect(bx + 5, by + 1 + sf, 3, 1);
+
+        color(VOID);  rect(bx - 4, by - 6, 8, 7);
+        color(MIST);  rect(bx - 3, by - 5, 6, 5);
+        color(FROST); rect(bx - 2, by - 5, 4, 2);
+    }
+
+    if (g_shield) {
+        let rr: i64 = sliding ? 11 : 14;
+        let cy: i64 = sliding ? (sy - 5) : (sy - 12);
+        color((g_t / 4) % 2 == 0 ? TIDE : FROST);
+        circb(sx, cy, rr);
+    }
+
+    if (g_magnet_t > 0) {
+        let ang: i64 = g_t * 2;
+        let ox: i64 = (sin32(ang) * 12) / 100;
+        let oy: i64 = (sin32(ang + 8) * 6) / 100;
+        color(GLOW); rect(sx + ox - 1, sy - 12 + oy, 2, 2);
+        color(TIDE); rect(sx - ox - 1, sy - 12 - oy, 2, 2);
+    }
+}
+
+// ---- chasing Volcanic Sentinel / rolling magma beast looming behind runner ----
+fn draw_sentinel() {
+    if (g_threat <= 0) { return; }
+    let rise: i64 = (g_threat * 24) / 100;
+    let cy: i64 = 152 - rise + (sin32(g_t * 4) / 50);
+    let cx: i64 = proj_x(g_px, 0) + (sin32(g_t * 2) / 25);
+    let r: i64 = 14 + (g_threat / 14);
+
+    color(VOID);   circ(cx, cy, r + 2);
+    color(CINDER); circ(cx, cy, r);
+    color(EMBER);  circ(cx, cy + 2, r - 3);
+    color(FLAME);
+    rect(cx - r + 4, cy - 3, r * 2 - 8, 2);
+    rect(cx - 2, cy - r + 3, 4, r);
+    let eye_c: i64 = ((g_t / 3) % 2 == 0 || g_threat_flash > 0) ? SPARK : GLOW;
+    color(eye_c);
+    rect(cx - 7, cy - 6, 4, 3);
+    rect(cx + 3, cy - 6, 4, 3);
+    pset(cx - 6, cy - 5, BLAZE);
+    pset(cx + 4, cy - 5, BLAZE);
+}
+
+// ---- screen-space ember & spark particles ----
+fn draw_parts() {
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        if (pt[i].life <= 0) { continue; }
+        let px: i64 = pt[i].x / FP;
+        let py: i64 = pt[i].y / FP;
+        if (px < 0 || px >= 160 || py < 0 || py >= 144) { continue; }
+        color(pt[i].col);
+        if (pt[i].life > 8) {
+            rect(px, py, 2, 2);
+        } else {
+            pset(px, py, pt[i].col);
+        }
+    }
+}
+
+fn draw_scene() {
+    draw_backdrop();
+    draw_floor();
+    draw_3d_objects();
+    draw_runner();
+    draw_sentinel();
+    draw_parts();
+}
