@@ -1,6 +1,6 @@
 # Ember Pocket on Linux Handhelds
 
-Ember Pocket runs natively on Linux handhelds (including RK3326 ArkOS / ROCKNIX devices such as the **R36S** and **ANS13**) and desktop Linux using the exact same `console/core` ThinIR interpreter and `ec_*` C ABI as the Web PWA.
+Ember Pocket runs natively on Linux handhelds (including RK3326 ArkOS / ROCKNIX devices such as the **R36S**, **RG36**, and **ANS13**) and desktop Linux using the exact same `console/core` ThinIR interpreter and `ec_*` C ABI as the Web PWA.
 
 ## Architecture
 
@@ -42,20 +42,34 @@ cmake --build build_linux -j "$(nproc)" --target ember_pocket_native console_boo
 
 CMake automatically enables `EMBER_LINUX_SDL2` when SDL2 is found. To force a headless-only build without SDL2, pass `-DEMBER_LINUX_HEADLESS_ONLY=ON`.
 
-### Cross-Compiling for RK3326 (`aarch64-linux-gnu`)
+### Cross-Compiling for RK3326 (`aarch64-linux-gnu`, Cortex-A35) & QEMU Validation
 
-For ArkOS / ROCKNIX devices (Cortex-A35 `aarch64`):
+For ArkOS / ROCKNIX devices using the Rockchip **RK3326** quad-core **ARM Cortex-A35** (**R36S**, **RG36**, **RG351MP**, **RGB20S**, **ANS13**), install the Debian/Ubuntu cross-compiler and QEMU user-mode emulator:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y g++-aarch64-linux-gnu qemu-user
+# Optional, for full SDL2 aarch64 handheld binaries on Debian/Ubuntu:
+sudo dpkg --add-architecture arm64 && sudo apt-get update && sudo apt-get install -y libsdl2-dev:arm64
+```
+
+Then configure with the RK3326 CMake toolchain file (`-mcpu=cortex-a35`):
 
 ```bash
 cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_SYSTEM_NAME=Linux \
-  -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-  -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
-  -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+  -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
   -DEMBER_BUILD_VST3=OFF \
   -DEMBER_BUILD_LINUX_CONSOLE=ON \
   -B build_aarch64
-cmake --build build_aarch64 -j "$(nproc)" --target ember_pocket_native
+cmake --build build_aarch64 -j "$(nproc)" --target ember_pocket_native console_bootloader_test
+```
+
+Or run the end-to-end RK3326 QEMU validation script, which cross-compiles for Cortex-A35, verifies the ELF architecture is `AArch64`, executes `console_bootloader_test`, `test_headless.sh`, and `test_live_run.sh` (all 7 shipped carts + aarch64 PortMaster zip) under `qemu-aarch64 -cpu cortex-a35`, and optionally compares framebuffer hashes against a native host build for cross-architecture bit-exact parity:
+
+```bash
+bash console/linux/test_qemu_aarch64.sh
+# With x86_64 vs aarch64 Cortex-A35 frame-hash parity check:
+bash console/linux/test_qemu_aarch64.sh --compare-native ./build_linux/ember_pocket_native
 ```
 
 ### Running Headless and Live-Run Tests

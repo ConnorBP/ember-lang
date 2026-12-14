@@ -10,6 +10,19 @@ if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     exit 2
 fi
 
+# Optional emulator prefix (e.g. EMBER_RUNNER="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu").
+RUNNER_ARGS=()
+if [ -n "${EMBER_RUNNER:-}" ]; then
+    read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
+fi
+run_bin() {
+    if [ "${#RUNNER_ARGS[@]}" -gt 0 ]; then
+        "${RUNNER_ARGS[@]}" "$@"
+    else
+        "$@"
+    fi
+}
+
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_linux_test.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -96,7 +109,7 @@ fn tick() {
 EOF
 
 # 4. Boot launcher from scripts/, press A at tick 10 to launch demo_game, dump PPM.
-OUT1="$("$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+OUT1="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --seed 42 --ticks 40 --input "10:16,11:0" --dump-ppm "$TMP_DIR/frame1.ppm")"
 echo "$OUT1"
 
@@ -120,7 +133,7 @@ head -n 2 "$TMP_DIR/frame1.ppm" | grep -q "^P6$"
 head -n 2 "$TMP_DIR/frame1.ppm" | grep -q "^480 432$"
 
 # 5. Re-run directly into demo_game and verify save slot 0 is restored from disk.
-OUT2="$("$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
+OUT2="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --cart demo_game --seed 42 --ticks 15)"
 echo "$OUT2"
 echo "$OUT2" | grep -q "BOOT demo_game"
@@ -130,7 +143,7 @@ echo "$OUT2" | grep -q "SAVE_LOADED"
 HASH1="$(echo "$OUT1" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
 SAVES_DIR2="$TMP_DIR/saves2"
 mkdir -p "$SAVES_DIR2"
-OUT3="$("$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR2" \
+OUT3="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR2" \
     --seed 42 --ticks 40 --input "10:16,11:0")"
 HASH3="$(echo "$OUT3" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
 if [ -z "$HASH1" ] || [ "$HASH1" != "$HASH3" ]; then
@@ -139,7 +152,7 @@ if [ -z "$HASH1" ] || [ "$HASH1" != "$HASH3" ]; then
 fi
 
 # 7. Verify booting an embedded cart works cleanly without --scripts-dir.
-OUT4="$("$BIN" --headless --saves-dir "$SAVES_DIR2" --cart hello --seed 42 --ticks 20)"
+OUT4="$(run_bin "$BIN" --headless --saves-dir "$SAVES_DIR2" --cart hello --seed 42 --ticks 20)"
 echo "$OUT4"
 echo "$OUT4" | grep -q "BOOT hello"
 echo "$OUT4" | grep -q "DONE cart=hello ticks=20"
@@ -158,14 +171,14 @@ cat > "$SAVES_MULTI/demo_game.sav" << 'EOF'
   ]
 }
 EOF
-OUT5="$("$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_MULTI" \
+OUT5="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_MULTI" \
     --cart demo_game --seed 42 --ticks 10)"
 echo "$OUT5"
 echo "$OUT5" | grep -q "SAVE_LOADED"
 
 # 9. Verify CLI integer parsing rejects overflow, trailing garbage, whitespace, and negative ticks.
 for bad_ticks in "99999999999999999999" "10abc" " 10" "-1"; do
-    if "$BIN" --headless --saves-dir "$SAVES_DIR2" --cart hello --ticks "$bad_ticks" >/dev/null 2>&1; then
+    if run_bin "$BIN" --headless --saves-dir "$SAVES_DIR2" --cart hello --ticks "$bad_ticks" >/dev/null 2>&1; then
         echo "error: expected --ticks '$bad_ticks' to fail" >&2
         exit 1
     fi
@@ -179,7 +192,7 @@ cat > "$OUTSIDE_DIR/secret_cart.ember" << 'EOF'
 fn tick() { cls(0); }
 EOF
 ln -s "$OUTSIDE_DIR/secret_cart.ember" "$SCRIPTS_DIR/secret_cart.ember"
-if "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR2" \
+if run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR2" \
     --cart secret_cart --ticks 5 >/dev/null 2>&1; then
     echo "error: symlink escaping scripts/ was unexpectedly loaded" >&2
     exit 1
@@ -190,7 +203,7 @@ rm -f "$SCRIPTS_DIR/secret_cart.ember"
 EMPTY_CWD="$TMP_DIR/empty_cwd"
 mkdir -p "$EMPTY_CWD/scripts"
 BIN_ABS="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
-OUT6="$(cd "$EMPTY_CWD" && "$BIN_ABS" --headless --saves-dir "$SAVES_DIR2" --seed 42 --ticks 5)"
+OUT6="$(cd "$EMPTY_CWD" && run_bin "$BIN_ABS" --headless --saves-dir "$SAVES_DIR2" --seed 42 --ticks 5)"
 echo "$OUT6"
 echo "$OUT6" | grep -q "BOOT launcher"
 echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9]"
@@ -198,7 +211,7 @@ echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9]"
 # 12. Verify repo console/carts/ resolves flat bundled carts over unbundled source directories.
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ -f "$REPO_ROOT/console/carts/homefire.ember" ]; then
-    OUT7="$("$BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" --saves-dir "$SAVES_DIR2" \
+    OUT7="$(run_bin "$BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" --saves-dir "$SAVES_DIR2" \
         --cart homefire --seed 42 --ticks 10)"
     echo "$OUT7"
     echo "$OUT7" | grep -q "BOOT homefire"
@@ -210,7 +223,7 @@ fi
 SAVES_SDL="$TMP_DIR/saves_sdl"
 mkdir -p "$SAVES_SDL"
 set +e
-SDL_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
+SDL_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
     --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" \
     --seed 42 --ticks 40 --input "10:16,11:0" --dump-ppm "$TMP_DIR/sdl_frame.ppm" 2>&1)"
 SDL_RC=$?
@@ -236,9 +249,18 @@ else
     head -n 2 "$TMP_DIR/sdl_frame.ppm" | grep -q "^480 432$"
 
     # Verify SIGTERM triggers clean shutdown + PPM flush in SDL2 mode.
-    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
-        --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" \
-        --seed 42 --dump-ppm "$TMP_DIR/sdl_sigterm.ppm" >/dev/null 2>&1 &
+    (
+        export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+        if [ "${#RUNNER_ARGS[@]}" -gt 0 ]; then
+            exec "${RUNNER_ARGS[@]}" "$BIN" \
+                --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" \
+                --seed 42 --dump-ppm "$TMP_DIR/sdl_sigterm.ppm"
+        else
+            exec "$BIN" \
+                --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_SDL" \
+                --seed 42 --dump-ppm "$TMP_DIR/sdl_sigterm.ppm"
+        fi
+    ) >/dev/null 2>&1 &
     SDL_PID=$!
     sleep 0.3
     kill -TERM "$SDL_PID"
@@ -260,7 +282,7 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
     if command -v python3 >/dev/null 2>&1; then
         python3 -m json.tool "$PM_STAGE/emberpocket/port.json" >/dev/null
     fi
-    OUT_PM="$("$PM_STAGE/emberpocket/ember_pocket_native" --headless \
+    OUT_PM="$(run_bin "$PM_STAGE/emberpocket/ember_pocket_native" --headless \
         --scripts-dir "$PM_STAGE/emberpocket/scripts" \
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"

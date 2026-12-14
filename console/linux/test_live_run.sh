@@ -43,6 +43,19 @@ if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     exit 2
 fi
 
+# Optional emulator prefix (e.g. EMBER_RUNNER="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu").
+RUNNER_ARGS=()
+if [ -n "${EMBER_RUNNER:-}" ]; then
+    read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
+fi
+run_bin() {
+    if [ "${#RUNNER_ARGS[@]}" -gt 0 ]; then
+        "${RUNNER_ARGS[@]}" "$@"
+    else
+        "$@"
+    fi
+}
+
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CARTS_DIR="$REPO_ROOT/console/carts"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_live_run.XXXXXX")"
@@ -93,13 +106,13 @@ PY
 }
 
 echo "== [1/5] Default boot into Ember Bootloader (launcher.ember)"
-OUT_EMB="$("$BIN" --headless --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
+OUT_EMB="$(run_bin "$BIN" --headless --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
     --dump-ppm "$FRAME_DIR/launcher_embedded.ppm")"
 echo "$OUT_EMB" | grep -q "BOOT launcher"
 echo "$OUT_EMB" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=7"
 check_ppm "$FRAME_DIR/launcher_embedded.ppm" 8 "launcher (embedded catalog)"
 
-OUT_DIR="$("$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
+OUT_DIR="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$SAVES_DIR" --seed 42 --ticks 30 \
     --dump-ppm "$FRAME_DIR/launcher_scripts.ppm")"
 echo "$OUT_DIR" | grep -q "BOOT launcher"
 echo "$OUT_DIR" | grep -q "DONE cart=launcher ticks=30 launches=0 catalog=7"
@@ -130,7 +143,7 @@ for idx in 0 1 2 3 4 5 6; do
     spec="${INPUTS[$idx]}"
     cart_saves="$TMP_DIR/saves_$cart"
     mkdir -p "$cart_saves"
-    out="$("$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$cart_saves" \
+    out="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$cart_saves" \
         --seed 42 --ticks 85 --input "$spec" --dump-ppm "$FRAME_DIR/game_${cart}.ppm")"
     echo "$out" | grep -q "BOOT launcher"
     echo "$out" | grep -q "LAUNCH t=.* target=${cart} idx=${idx}"
@@ -143,7 +156,7 @@ echo "== [3/5] Live SDL2 handheld lifecycle (R36S 640x480 + ANS13 720x720 + Sele
 SDL_SAVES="$TMP_DIR/saves_sdl"
 mkdir -p "$SDL_SAVES"
 set +e
-SDL_PROBE="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
+SDL_PROBE="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
     --scripts-dir "$CARTS_DIR" --saves-dir "$SDL_SAVES" \
     --width 640 --height 480 --seed 42 --ticks 5 2>&1)"
 SDL_PROBE_RC=$?
@@ -158,9 +171,9 @@ else
     fi
 
     # 3a. Determinism: SDL2 vs Headless launching homefire (idx=1) from launcher.
-    HL_HOME="$("$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_hl" \
+    HL_HOME="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_hl" \
         --seed 42 --ticks 35 --input "10:2,11:0,16:16,17:0")"
-    SDL_HOME="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
+    SDL_HOME="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_sdl" \
         --width 720 --height 720 --seed 42 --ticks 35 --input "10:2,11:0,16:16,17:0" \
         --dump-ppm "$FRAME_DIR/sdl_ans13_homefire.ppm")"
@@ -177,7 +190,7 @@ else
     #   t=16: A -> launch homefire
     #   t=36..61: hold Select+Start (192) for 25 ticks -> return to launcher!
     #   t=66..95: hold Select+Start (192) for 25 ticks in launcher -> clean quit BEFORE t=140!
-    CHORD_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$BIN" \
+    CHORD_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$SDL_SAVES" \
         --width 640 --height 480 --fit --seed 42 --ticks 140 \
         --input "10:2,11:0,16:16,17:0,36:192,62:0,66:192" \
@@ -206,7 +219,7 @@ bash "$REPO_ROOT/tools/package_portmaster.sh" --bin "$BIN" --out "$PM_ZIP" >/dev
 unzip -q "$PM_ZIP" -d "$PM_UNPACK"
 bash -n "$PM_UNPACK/Ember Pocket.sh"
 python3 -m json.tool "$PM_UNPACK/emberpocket/port.json" >/dev/null
-PM_OUT="$("$PM_UNPACK/emberpocket/ember_pocket_native" --headless \
+PM_OUT="$(run_bin "$PM_UNPACK/emberpocket/ember_pocket_native" --headless \
     --scripts-dir "$PM_UNPACK/emberpocket/scripts" \
     --saves-dir "$PM_UNPACK/emberpocket/saves" \
     --seed 42 --ticks 50 --input "10:2,11:0,14:2,15:0,18:2,19:0,24:16,25:0")"

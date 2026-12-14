@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# console/linux/test_qemu_aarch64.sh - Cross-compile and validate Ember Pocket for
+# Rockchip RK3326 handhelds (R36S, RG36, RG351MP, RGB20S, ANS13 — ARM Cortex-A35 aarch64)
+# using QEMU user-mode emulation (`qemu-aarch64 -cpu cortex-a35`).
+#
+# Usage:
+#   bash console/linux/test_qemu_aarch64.sh [options]
+#
+# Options:
+#   --build-dir DIR       Build directory (default: <repo>/build_aarch64_qemu)
+#   --compare-native BIN  Also compare aarch64 Cortex-A35 frame hashes against a native host binary
+#   --artifacts-dir DIR   Save captured 3x PPM frames from the QEMU live run
+#   --keep-build          Do not delete temporary build dir if created automatically
+#   --headless-only       Force -DEMBER_LINUX_HEADLESS_ONLY=ON even if arm64 SDL2 is installed
+#   --help                Show this help
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+BUILD_DIR=""
+COMPARE_NATIVE=""
+ARTIFACTS_DIR=""
+KEEP_BUILD=0
+HEADLESS_ONLY=0
+AUTO_BUILD_DIR=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --build-dir)
+            BUILD_DIR="${2:-}"
+            shift 2
+            ;;
+        --compare-native)
+            COMPARE_NATIVE="${2:-}"
+            shift 2
+            ;;
+        --artifacts-dir)
+            ARTIFACTS_DIR="${2:-}"
+            shift 2
+            ;;
+        --keep-build)
+            KEEP_BUILD=1
+            shift
+            ;;
+        --headless-only)
+            HEADLESS_ONLY=1
+            shift
+            ;;
+        --help|-h)
+            sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "error: unknown argument '$1'" >&2
+            exit 2
+            ;;
+    esac
+done
+
+# 1. Verify cross-compiler and QEMU prerequisites.
+MISSING=()
+if ! command -v aarch64-linux-gnu-g++ >/dev/null 2>&1; then
+    MISSING+=("g++-aarch64-linux-gnu")
+fi
+QEMU_BIN=""
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    QEMU_BIN="$(command -v qemu-aarch64)"
+elif command -v qemu-aarch64-static >/dev/null 2>&1; then
+    QEMU_BIN="$(command -v qemu-aarch64-static)"
+else
+    MISSING+=("qemu-user")
+fi
+if [ "${#MISSING[@]}" -gt 0 ]; then
+    echo "error: missing required tool(s) for RK3326 aarch64 QEMU validation: ${MISSING[*]}" >&2
+    echo "Install on Debian/Ubuntu with:" >&2
+    echo "  sudo apt-get update && sudo apt-get install -y ${MISSING[*]}" >&2
+    echo "For full SDL2 aarch64 handheld builds, also enable arm64 multiarch:" >&2
+    echo "  sudo dpkg --add-architecture arm64 && sudo apt-get update && sudo apt-get install -y libsdl2-dev:arm64" >&2
+    exit 1
+fi
+
+SYSROOT="/usr/aarch64-linux-gnu"
+if [ ! -d "$SYSROOT" ]; then
+    echo "error: expected aarch64 sysroot at $SYSROOT (from g++-aarch64-linux-gnu)" >&2
+    exit 1
+fi
+
+QEMU_CPU="cortex-a35"
+if ! "$QEMU_BIN" -cpu help 2>/dev/null | grep -qw "cortex-a35"; then
+    echo "warning: $QEMU_BIN does not list cortex-a35; falling back to -cpu max" >&2
+    QEMU_CPU="max"
+fi
+
+if [ -z "$BUILD_DIR" ]; then
+    BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_aarch64_qemu.XXXXXX")"
+    AUTO_BUILD_DIR=1
+fi
+cleanup() {
+    if [ "$AUTO_BUILD_DIR" -eq 1 ] && [ "$KEEP_BUILD" -eq 0 ]; then
+        rm -rf "$BUILD_DIR"
+    fi
+}
+trap cleanup EXIT
+
+echo "== [1/5] Cross-compiling Ember Pocket for RK3326 (aarch64 Cortex-A35)"
+echo "  compiler : $(aarch64-linux-gnu-g++ --version | head -n 1)"
+echo "  emulator : $QEMU_BIN ($("$QEMU_BIN" --version | head -n 1)), -cpu $QEMU_CPU"
+echo "  sysroot  : $SYSROOT"
+
+CMAKE_EXTRA=()
+if [ "$HEADLESS_ONLY" -eq 1 ]; then
+    CMAKE_EXTRA+=(-DEMBER_LINUX_HEADLESS_ONLY=ON)
+fi
+
+cmake -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/console/linux/toolchain-aarch64-rk3326.cmake" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DEMBER_BUILD_VST3=OFF \
+    -DEMBER_BUILD_LINUX_CONSOLE=ON \
+    "${CMAKE_EXTRA[@]}" \
+    -S "$REPO_ROOT" \
+    -B "$BUILD_DIR"
+
+cmake --build "$BUILD_DIR" -j "$(nproc)" \
+    --target ember_pocket_native console_bootloader_test
+
+NATIVE_BIN="$BUILD_DIR/ember_pocket_native"
+BOOT_TEST_BIN="$BUILD_DIR/console_bootloader_test"
+
+echo "== [2/5] Verifying ELF architecture is ARM aarch64"
+for bin in "$NATIVE_BIN" "$BOOT_TEST_BIN"; do
+    if command -v readelf >/dev/null 2>&1; then
+        ARCH_LINE="$(readelf -h "$bin" | grep -i 'Machine:')"
+        echo "  $(basename "$bin"): $ARCH_LINE"
+        echo "$ARCH_LINE" | grep -qi "AArch64" || {
+            echo "error: $bin is not an AArch64 ELF binary!" >&2
+            exit 1
+        }
+    elif command -v file >/dev/null 2>&1; then
+        FILE_LINE="$(file "$bin")"
+        echo "  $FILE_LINE"
+        echo "$FILE_LINE" | grep -qi "aarch64" || {
+            echo "error: $bin is not an AArch64 ELF binary!" >&2
+            exit 1
+        }
+    fi
+done
+
+QEMU_CMD="$QEMU_BIN -cpu $QEMU_CPU -L $SYSROOT"
+if [ -d "/usr/lib/aarch64-linux-gnu" ]; then
+    QEMU_CMD="$QEMU_CMD -E LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/aarch64-linux-gnu/lib"
+fi
+export EMBER_RUNNER="$QEMU_CMD"
+
+echo "== [3/5] Running console_bootloader_test under QEMU ($QEMU_CPU)"
+# shellcheck disable=SC2086
+$QEMU_CMD "$BOOT_TEST_BIN"
+
+echo "== [4/5] Running test_headless.sh under QEMU ($QEMU_CPU)"
+bash "$REPO_ROOT/console/linux/test_headless.sh" "$NATIVE_BIN"
+
+echo "== [5/5] Running test_live_run.sh (all 7 shipped carts + aarch64 PortMaster zip) under QEMU ($QEMU_CPU)"
+LIVE_ARGS=()
+if [ -n "$ARTIFACTS_DIR" ]; then
+    LIVE_ARGS+=(--artifacts-dir "$ARTIFACTS_DIR")
+fi
+bash "$REPO_ROOT/console/linux/test_live_run.sh" "$NATIVE_BIN" "${LIVE_ARGS[@]}"
+
+if [ -n "$COMPARE_NATIVE" ] && [ -x "$COMPARE_NATIVE" ]; then
+    echo "== [extra] Verifying bit-identical frame hashes: host native vs ARM64 $QEMU_CPU"
+    CMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_arch_cmp.XXXXXX")"
+    trap 'rm -rf "$CMP_DIR"; cleanup' EXIT
+    for spec_pair in "homefire|10:2,11:0,16:16,17:0" "warmlings|10:8,11:0,14:2,15:0,18:2,19:0,24:16,25:0"; do
+        cart="${spec_pair%%|*}"
+        inp="${spec_pair#*|}"
+        HOST_OUT="$("$COMPARE_NATIVE" --headless --scripts-dir "$REPO_ROOT/console/carts" \
+            --saves-dir "$CMP_DIR/host_$cart" --seed 42 --ticks 45 --input "$inp")"
+        # shellcheck disable=SC2086
+        ARM_OUT="$($QEMU_CMD "$NATIVE_BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" \
+            --saves-dir "$CMP_DIR/arm_$cart" --seed 42 --ticks 45 --input "$inp")"
+        HOST_FNV="$(echo "$HOST_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
+        ARM_FNV="$(echo "$ARM_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
+        if [ -z "$HOST_FNV" ] || [ "$HOST_FNV" != "$ARM_FNV" ]; then
+            echo "error: cross-arch FNV mismatch on $cart (host=$HOST_FNV vs aarch64=$ARM_FNV)" >&2
+            exit 1
+        fi
+        echo "  [parity ok] launcher -> $cart: host=$HOST_FNV == aarch64-$QEMU_CPU=$ARM_FNV"
+    done
+fi
+
+echo "test_qemu_aarch64: PASS (RK3326 / $QEMU_CPU validated)"

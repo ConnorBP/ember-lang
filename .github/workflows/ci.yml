@@ -18,8 +18,8 @@
 #                  (console/tests/docs_insert_fuzz_test.cjs), the one gate of
 #                  check_console_web.sh that the job above leaves out for its time.
 #   linux-console - native Linux Ember Pocket runtime (EMBER_BUILD_LINUX_CONSOLE=ON)
-#                  with SDL2 dummy-driver smoke test, headless bootloader/launch ctests,
-#                  and PortMaster packaging verification.
+#                  with SDL2 dummy-driver smoke test, headless/live bootloader ctests,
+#                  PortMaster packaging, and RK3326 aarch64 Cortex-A35 QEMU validation.
 #   vst3-windows — ADVISORY: the same MinGW toolchain with EMBER_BUILD_VST3=ON
 #                  (the VST3 wrapper + its stress/realtime/fuzz ctests). Not yet
 #                  verified on a runner; see the job comment.
@@ -582,16 +582,17 @@ jobs:
           ./fuzz_compile -max_total_time=120 -max_len=16384 -rss_limit_mb=4096 \
             ../corpus_compile 2>&1 | tail -20
 
-  # ---- Native Linux Ember Pocket console (SDL2 + headless ctest + PortMaster) ----
+  # ---- Native Linux Ember Pocket console (SDL2 + headless + RK3326 aarch64 QEMU) ----
   linux-console:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Install build deps (GCC, Ninja, SDL2, zip)
+      - name: Install build deps (GCC, Ninja, SDL2, zip, aarch64 cross-compiler, QEMU)
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip
+          sudo apt-get install -y cmake ninja-build g++ libsdl2-dev zip unzip \
+            g++-aarch64-linux-gnu qemu-user
       - name: Configure + build ember_pocket_native
         run: |
           cmake -G Ninja \
@@ -609,9 +610,14 @@ jobs:
       - name: Run Linux live-run harness (all 7 carts, SDL2 chord lifecycle, PortMaster)
         run: |
           bash console/linux/test_live_run.sh build_linux_console/ember_pocket_native
-      - name: Verify PortMaster archive packaging
+      - name: Cross-compile + validate RK3326 ARM Cortex-A35 (R36S / RG36) under QEMU
+        run: |
+          bash console/linux/test_qemu_aarch64.sh \
+            --build-dir build_aarch64_qemu \
+            --compare-native build_linux_console/ember_pocket_native
+      - name: Verify PortMaster archive packaging (aarch64 binary)
         run: |
           bash tools/package_portmaster.sh \
-            --bin build_linux_console/ember_pocket_native \
+            --bin build_aarch64_qemu/ember_pocket_native \
             --out "$RUNNER_TEMP/ember-pocket-portmaster.zip"
           unzip -t "$RUNNER_TEMP/ember-pocket-portmaster.zip" >/dev/null
