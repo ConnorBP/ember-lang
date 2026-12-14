@@ -1,0 +1,205 @@
+// ============================================================================
+// MOSSKEEP - Entity, pickup, and HUD sprite definitions
+// ============================================================================
+
+fn load_entity_sprites() {
+    // 20: S_PLR_D0 (12x12) - explorer facing down, step A
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff7777ff0.
+        .0f0e00e0f0.
+        .0ff6666ff0.
+        .04ffffff40c
+        .04f6666f0de
+        .04ffffff0dc
+        ..044444400.
+        ..02200220..
+        ..000..000..
+        ............
+    """, S_PLR_D0);
+
+    // 21: S_PLR_D1 (12x12) - explorer facing down, step B
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff7777ff0.
+        .0f0e00e0f0.
+        .0ff6666ff0.
+        .04ffffff40c
+        .04f6666f0de
+        .04ffffff0dc
+        ..044444400.
+        ...02200220.
+        ...000..000.
+        ............
+    """, S_PLR_D1);
+
+    // 22: S_PLR_U0 (12x12) - explorer facing up, step A
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff6666ff0.
+        .0ffffffff0.
+        .0ff4444ff0.
+        c04ffffff40.
+        ed0f6666f40.
+        cd0ffffff40.
+        .004444440..
+        ..02200220..
+        ..000..000..
+        ............
+    """, S_PLR_U0);
+
+    // 23: S_PLR_U1 (12x12) - explorer facing up, step B
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff6666ff0.
+        .0ffffffff0.
+        .0ff4444ff0.
+        c04ffffff40.
+        ed0f6666f40.
+        cd0ffffff40.
+        .004444440..
+        ...02200220.
+        ...000..000.
+        ............
+    """, S_PLR_U1);
+
+    // 24: S_PLR_R0 (12x12) - explorer facing right, step A
+    sprite(r"""
+        ....0000....
+        ..00ffff0...
+        .0ff6777f0..
+        .0ff670ef0..
+        .0ff6666f0..
+        ..04ffff40c.
+        ..04f666f0de
+        ..04fffff0dc
+        ..044444400.
+        ..02200220..
+        ..000..000..
+        ............
+    """, S_PLR_R0);
+
+    // 25: S_PLR_R1 (12x12) - explorer facing right, step B
+    sprite(r"""
+        ....0000....
+        ..00ffff0...
+        .0ff6777f0..
+        .0ff670ef0..
+        .0ff6666f0..
+        ..04ffff40c.
+        ..04f666f0de
+        ..04fffff0dc
+        ..044444400.
+        ...02200220.
+        ...000..000.
+        ............
+    """, S_PLR_R1);
+
+    // 26: S_GOLEM_0 (12x12) - patrolling stone construct frame A
+    sprite(r"""
+        ..00000000..
+        .0566666650.
+        054444444450
+        0430b00b0340
+        0430d00d0340
+        043333333340
+        0543aada3450
+        0433abca3340
+        .0433333340.
+        .0330000330.
+        .0220..0220.
+        ..00....00..
+    """, S_GOLEM_0);
+
+    // 27: S_GOLEM_1 (12x12) - patrolling stone construct frame B
+    sprite(r"""
+        ..00000000..
+        .0566666650.
+        054444444450
+        0430b00b0340
+        0430d00d0340
+        043333333340
+        0543abca3450
+        0433aada3340
+        .0433333340.
+        ..03300330..
+        ..02200220..
+        ...00..00...
+    """, S_GOLEM_1);
+
+    // 28: S_KEY (8x10) - golden keep key
+    sprite(r"""
+        ..0000..
+        .0cddc0.
+        0cd00dc0
+        0cd00dc0
+        .0cddc0.
+        ..0cd0..
+        ..0cdc0.
+        ..0cd0..
+        ..0cdd0.
+        ..0000..
+    """, S_KEY);
+
+    // 29: S_RELIC (8x10) - radiant keep relic crystal
+    sprite(r"""
+        ...00...
+        ..0770..
+        .07ee70.
+        07efde70
+        0ffddff0
+        0fff7ff0
+        .0ffff0.
+        ..0ff0..
+        ...00...
+        ........
+    """, S_RELIC);
+
+    // 30: S_HEART_ON (7x7) - filled heart
+    sprite(r"""
+        .00.00.
+        0aa0aa0
+        0acaaa0
+        0aaaaa0
+        .0aaa0.
+        ..0a0..
+        ...0...
+    """, S_HEART_ON);
+
+    // 31: S_HEART_OFF (7x7) - empty heart
+    sprite(r"""
+        .00.00.
+        0330330
+        0323230
+        0222220
+        .02220.
+        ..020..
+        ...0...
+    """, S_HEART_OFF);
+
+    // 32: S_HUD_KEY (7x7) - HUD key icon
+    sprite(r"""
+        .ccc...
+        cd0dc..
+        cd0dccc
+        .ccc.cc
+        .....c.
+        .......
+        .......
+    """, S_HUD_KEY);
+
+    // 33: S_HUD_REL (7x7) - HUD relic icon
+    sprite(r"""
+        ..000..
+        .07e70.
+        07efe70
+        0fffff0
+        .0fff0.
+        ..0f0..
+        ...0...
+    """, S_HUD_REL);
+}

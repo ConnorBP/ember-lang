@@ -915,6 +915,15 @@ fn load_sprites() {
         988998899889
     """, S_BRIDGE);
 
+    load_entity_sprites();
+}
+// --- end import: tiles_art.ember ---
+// --- begin import: sprites_art.ember ---
+// ============================================================================
+// MOSSKEEP - Entity, pickup, and HUD sprite definitions
+// ============================================================================
+
+fn load_entity_sprites() {
     // 20: S_PLR_D0 (12x12) - explorer facing down, step A
     sprite(r"""
         ....0000....
@@ -1115,7 +1124,7 @@ fn load_sprites() {
         ...0...
     """, S_HUD_REL);
 }
-// --- end import: tiles_art.ember ---
+// --- end import: sprites_art.ember ---
 // --- begin import: audio.ember ---
 // ============================================================================
 // audio.ember - Procedural SFX and original music cues for MOSSKEEP
@@ -1961,8 +1970,12 @@ fn entities_update() {
     // Smooth tilemap camera tracking player center
     tm_cam_follow(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H, 2);
 }
+// --- end import: entities.ember ---
+// --- begin import: entities_draw.ember ---
+// ============================================================================
+// MOSSKEEP - Entity, pickup, and lantern guide rendering
+// ============================================================================
 
-// ---- drawing entities, pickups, and lantern guide ----
 fn draw_pickups() {
     let bob: i64 = ((frame() / 16) % 2) == 0 ? 0 : -1;
 
@@ -2072,7 +2085,7 @@ fn entities_draw() {
     draw_flare_guide();
     sparks_draw();
 }
-// --- end import: entities.ember ---
+// --- end import: entities_draw.ember ---
 
 const M_TITLE: i64 = 0;
 const M_PLAY: i64 = 1;

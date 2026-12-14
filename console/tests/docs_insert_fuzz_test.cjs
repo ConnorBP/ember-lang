@@ -21,7 +21,7 @@ const SHIPPED_REFUSALS = {
   'warmlings.ember': { call: 17257, decl: 112943, callRefusal: 'move the caret into a case block or out of the switch' },
   'homefire.ember': { call: 20071, decl: 151958, call3: 6717, decl3: 50655, callRefusal: 'move the caret into a case block or out of the switch' },
   'ridge_run.ember': { call: 3446, decl: 38521 },
-  'mosskeep.ember': { call: 5170, decl: 53085, callRefusal: 'put the caret inside a function to insert code' },
+  'mosskeep.ember': { call: 5197, decl: 53112, callRefusal: 'put the caret inside a function to insert code' },
   'iron_crater.ember': { call: 2843, decl: 54171 },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';

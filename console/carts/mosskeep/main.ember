@@ -16,9 +16,11 @@
 
 import "tilemap.ember";
 import "tiles_art.ember";
+import "sprites_art.ember";
 import "audio.ember";
 import "maps.ember";
 import "entities.ember";
+import "entities_draw.ember";
 
 const M_TITLE: i64 = 0;
 const M_PLAY: i64 = 1;
