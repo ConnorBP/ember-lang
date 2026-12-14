@@ -20,6 +20,13 @@ struct Sprite {
 // sequencer's position. The whole struct is value-reset by device_reset.
 constexpr int kMaxTuneBars = 8;
 constexpr int kTuneRow = kMaxTuneBars * 17 - 1;   // 135
+struct VaryRule {
+    uint8_t every = 0;      // 0 = inactive, 1..64 bars
+    uint8_t for_bars = 0;   // 0 = perpetual variation every X bars; 1..64 = vary for Y bars then return
+    uint8_t mode = 0;       // 0=scramble, 1=motif, 2=ornament, 3=fill, 4=drift
+    uint8_t has_seed = 0;   // 1 if explicit seed was given
+    uint16_t seed = 0;      // 0..9999 (resolved from FNV-1a(name) % 10000 when !has_seed)
+};
 struct Tune {
     char name[24];
     int name_len = 0;
@@ -27,11 +34,18 @@ struct Tune {
     uint8_t row[4][kTuneRow];   // lead, bass, arp, drums (the raw row bytes)
     int len[4] = {0, 0, 0, 0};  // 0 = the lane is absent and plays as '-'
     uint8_t chords[kMaxTuneBars];
+    VaryRule vary[4];           // optional per-lane variation rules (lead, bass, arp, drums)
+    bool has_vary = false;
 };
 struct Music {
     bool on = false, paused = false;
     Tune t;
     int s = 0, k = 0, q = 0, mv = 15, ar = 0, a0 = 0, a1 = 0, a2 = 0, last = -1;   // q: ticks the arpeggio and drums rest
+    uint32_t bar_count = 0;               // 0-based bar index incremented on bar boundaries (reset on new tune)
+    uint32_t vary_bar = ~0u;              // bar_count for which vary_buf was generated (~0u = needs refresh)
+    int vary_b = -1;                      // bar-in-loop index (0..7) for which vary_buf was generated
+    uint8_t vary_buf[4][16] = {};         // active 16-step variation buffer for the current bar
+    bool vary_active[4] = {false, false, false, false};
     uint32_t ring_h[4] = {0, 0, 0, 0};    // the bad-text ring: FNV-1a 32 and length of the last 4 rejected texts
     int32_t ring_len[4] = {0, 0, 0, 0};
     int ring_fill = 0;                    // filled entries, 0..4

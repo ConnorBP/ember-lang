@@ -5792,6 +5792,165 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             check(mu_count(muted.tape, 0, n) == 0 && mu_count(bare.tape, 0, n) == 0, nm + ": the muted and bare copies queue no music record");
         }
     }
+    // ---- 8. systematic variation directives (`vary <lane> every <X> [for <Y>] [mode <M>] [seed <S>]`)
+    {
+        const std::string vbase =
+            "tune vtest tps 4 key D mode dorian lead pulse 7\n"
+            "lead   0...2.4.5...4...|7...5.4.2...0...\n"
+            "bass   r.......f.......|r.......o.......\n"
+            "arp    3...............|2...............\n"
+            "drums  5...4...3...4...|5...4...3...4...\n"
+            "chords 03\n";
+        // 8a. syntax acceptance and rejection
+        struct VaryCase { const char* what; std::string extra; const char* err; };
+        const std::vector<VaryCase> vcases = {
+            {"minimal vary", "vary lead every 4\n", nullptr},
+            {"vary with for/mode/seed", "vary lead every 2 for 2 mode motif seed 42\n", nullptr},
+            {"vary for 0", "vary bass every 1 for 0 mode fill seed 0\n", nullptr},
+            {"vary numeric mode and max seed", "vary drums every 64 for 64 mode 4 seed 9999\n", nullptr},
+            {"vary arbitrary keyword order", "vary arp seed 12 mode ornament for 3 every 2\n", nullptr},
+            {"all four lanes", "vary lead every 2 mode scramble\nvary bass every 2 mode fill\nvary arp every 2 mode ornament\nvary drums every 2 mode drift\n", nullptr},
+            {"missing lane", "vary\n", "line 7: vary lane must be lead, bass, arp or drums"},
+            {"chords not a vary lane", "vary chords every 4\n", "line 7: vary lane must be lead, bass, arp or drums"},
+            {"duplicate vary lane", "vary lead every 2\nvary lead every 4\n", "line 8: vary lead is given twice"},
+            {"missing every", "vary lead mode motif\n", "line 7: vary needs 'every <1..64>'"},
+            {"dangling keyword", "vary lead every\n", "line 7: a vary word needs a value"},
+            {"every 0", "vary lead every 0\n", "line 7: vary every must be 1..64"},
+            {"every 65", "vary lead every 65\n", "line 7: vary every must be 1..64"},
+            {"for 65", "vary lead every 4 for 65\n", "line 7: vary for must be 0..64"},
+            {"bad mode", "vary lead every 4 mode jazz\n", "line 7: vary mode must be scramble motif ornament fill drift (or 0..4)"},
+            {"mode 5", "vary lead every 4 mode 5\n", "line 7: vary mode must be scramble motif ornament fill drift (or 0..4)"},
+            {"seed 10000", "vary lead every 4 seed 10000\n", "line 7: vary seed must be 0..9999"},
+            {"unknown word", "vary lead every 4 rate 2\n", "line 7: unknown vary word (use every, for, mode, seed)"},
+        };
+        for (const VaryCase& vc : vcases) {
+            const std::string text = vbase + vc.extra;
+            const std::string src = "@entry\nfn boot() -> i64 {\n    save(0, music(r\"\"\"" + text + "\"\"\"));\n    return 1;\n}\n\n@on_tick\nfn tick() { }\n";
+            cold_start_defaults();
+            (void)mu_log();
+            const int rc = load(src, 1);
+            const std::vector<std::string> lines = mu_log();
+            std::vector<std::string> ml;
+            for (const std::string& l : lines) if (l.compare(0, 7, "music: ") == 0) ml.push_back(l);
+            const std::string what = std::string("vary syntax '") + vc.what + "'";
+            check(rc == 0, what + ": cart loads");
+            if (vc.err == nullptr) {
+                check(ml.empty() && ec_saves()[0] == 1, what + ": accepted (got " + (ml.empty() ? std::string("ok") : ml[0]) + ")");
+            } else {
+                const std::string want = std::string("music: ") + vc.err;
+                check(ml.size() == 1 && ml[0] == want && ec_saves()[0] == 0,
+                      what + ": rejected with '" + want + "' (got " + (ml.empty() ? std::string("none") : ml[0]) + " / " + num(ec_saves()[0]) + ")");
+            }
+        }
+
+        // 8b. periodic return to written piano roll (`every 2 for 2`), determinism, and entry vs every-tick equivalence
+        // At tps 4, 1 bar = 16 * 4 = 64 ticks; 10 bars = 640 ticks.
+        const MuTape t_plain = mu_run(mu_cart("    " + mu_call(vbase.c_str()) + "\n", "", {}), 640);
+        const std::string vcyc = vbase + "vary lead every 2 for 2 mode scramble seed 42\n";
+        const MuTape t_cyc_a = mu_run(mu_cart("    " + mu_call(vcyc.c_str()) + "\n", "", {}), 640);
+        const MuTape t_cyc_b = mu_run(mu_cart("    " + mu_call(vcyc.c_str()) + "\n", "", {}), 640);
+        const MuTape t_cyc_every = mu_run(mu_cart("", "    " + mu_call(vcyc.c_str()) + "\n", {}), 640);
+        const std::string vcyc_s99 = vbase + "vary lead every 2 for 2 mode scramble seed 99\n";
+        const MuTape t_cyc_s99 = mu_run(mu_cart("    " + mu_call(vcyc_s99.c_str()) + "\n", "", {}), 640);
+        check(mu_hash(t_cyc_a) == mu_hash(t_cyc_b), "vary: two runs with same seed are bit-identical");
+        check(mu_hash(t_cyc_a) == mu_hash(t_cyc_every), "vary: music() in @entry and music() every tick produce identical streams");
+        check(mu_hash(t_cyc_a) != mu_hash(t_cyc_s99), "vary: different seed produces different variation stream");
+        check(mu_hash(t_cyc_a, 1, 128) == mu_hash(t_plain, 1, 128), "vary every 2 for 2: bars 0..1 match written piano roll");
+        check(mu_hash(t_cyc_a, 129, 256) != mu_hash(t_plain, 129, 256), "vary every 2 for 2: bars 2..3 (gen 1) vary from piano roll");
+        check(mu_hash(t_cyc_a, 257, 384) == mu_hash(t_plain, 257, 384), "vary every 2 for 2: bars 4..5 return cleanly to written piano roll");
+        check(mu_hash(t_cyc_a, 385, 512) != mu_hash(t_plain, 385, 512), "vary every 2 for 2: bars 6..7 (gen 2) vary from piano roll");
+        check(mu_hash(t_cyc_a, 385, 512) != mu_hash(t_cyc_a, 129, 256), "vary every 2 for 2: gen 2 differs from gen 1");
+        check(mu_hash(t_cyc_a, 513, 640) == mu_hash(t_plain, 513, 640), "vary every 2 for 2: bars 8..9 return cleanly to written piano roll again");
+
+        // 8c. perpetual evolution (`every 2` vs `every 2 for 0`)
+        const std::string vperp0 = vbase + "vary lead every 2 mode drift seed 7\n";
+        const std::string vperp1 = vbase + "vary lead every 2 for 0 mode drift seed 7\n";
+        const MuTape t_p0 = mu_run(mu_cart("    " + mu_call(vperp0.c_str()) + "\n", "", {}), 512);
+        const MuTape t_p1 = mu_run(mu_cart("    " + mu_call(vperp1.c_str()) + "\n", "", {}), 512);
+        check(mu_hash(t_p0) == mu_hash(t_p1), "vary: omitted 'for' equals 'for 0'");
+        check(mu_hash(t_p0, 1, 128) == mu_hash(t_plain, 1, 128), "vary perpetual: bars 0..1 match piano roll");
+        check(mu_hash(t_p0, 129, 256) != mu_hash(t_plain, 129, 256), "vary perpetual: bars 2..3 (gen 1) vary");
+        check(mu_hash(t_p0, 257, 384) != mu_hash(t_p0, 129, 256), "vary perpetual: bars 4..5 (gen 2) evolve from gen 1");
+
+        // 8d. all 5 modes x all 4 lanes: bar 0 original, bar 1 varied, bar 2 returned cleanly (including arp '.' restore!)
+        const char* const vmodes[5] = {"scramble", "motif", "ornament", "fill", "drift"};
+        const char* const vlanes[4] = {"lead", "bass", "arp", "drums"};
+        for (int mi = 0; mi < 5; ++mi) {
+            for (int li = 0; li < 4; ++li) {
+                const std::string vt = vbase + "vary " + vlanes[li] + " every 1 for 1 mode " + vmodes[mi] + " seed 123\n";
+                const MuTape tp = mu_run(mu_cart("    " + mu_call(vt.c_str()) + "\n", "", {}), 256);
+                const std::string tag = std::string("vary ") + vlanes[li] + "/" + vmodes[mi];
+                check(tp.split_ok && tp.max_music <= 6, tag + ": queue split and <= 6 records/tick");
+                check(mu_hash(tp, 1, 64) == mu_hash(t_plain, 1, 64), tag + ": bar 0 matches written piano roll");
+                check(mu_hash(tp, 65, 128) != mu_hash(t_plain, 65, 128), tag + ": bar 1 varies from piano roll");
+                check(mu_hash(tp, 129, 192) == mu_hash(t_plain, 129, 192), tag + ": bar 2 returns cleanly to written piano roll");
+            }
+        }
+        // arp '.' sustain restore when returning from varied bar to a continuation bar
+        {
+            const std::string arp_hold =
+                "tune ahold tps 4 key C mode major lead pulse 7\n"
+                "arp    3...............|................\n"
+                "chords 03\n";
+            const MuTape ah_plain = mu_run(mu_cart("    " + mu_call(arp_hold.c_str()) + "\n", "", {}), 384);
+            const std::string ah_vary = arp_hold + "vary arp every 2 for 1 mode scramble seed 5\n";
+            const MuTape ah_v = mu_run(mu_cart("    " + mu_call(ah_vary.c_str()) + "\n", "", {}), 384);
+            check(mu_hash(ah_v, 1, 128) == mu_hash(ah_plain, 1, 128), "vary arp hold: bars 0..1 match written arp");
+            check(mu_hash(ah_v, 129, 192) != mu_hash(ah_plain, 129, 192), "vary arp hold: bar 2 varies");
+            check(mu_hash(ah_v, 193, 256) == mu_hash(ah_plain, 193, 256), "vary arp hold: bar 3 ('.' continuation) restores written arp rate 3 cleanly");
+        }
+
+        // 8e. cart rnd() isolation: vary never touches cart RNG or cart state
+        {
+            const std::string rng_cart_base =
+                "global acc: i64 = 0;\n"
+                "@entry\nfn boot() -> i64 {\n"
+                "    return 1;\n"
+                "}\n"
+                "@on_tick\nfn tick() {\n"
+                "    acc = (acc * 31 + rnd(100000)) % 1000000007;\n"
+                "    save(0, acc);\n"
+                "}\n";
+            const std::string rng_cart_vary =
+                "global acc: i64 = 0;\n"
+                "@entry\nfn boot() -> i64 {\n"
+                "    " + mu_call((vbase + "vary lead every 1 mode scramble seed 5\nvary drums every 1 mode fill seed 9\n").c_str()) + "\n"
+                "    return 1;\n"
+                "}\n"
+                "@on_tick\nfn tick() {\n"
+                "    acc = (acc * 31 + rnd(100000)) % 1000000007;\n"
+                "    save(0, acc);\n"
+                "}\n";
+            cold_start_defaults();
+            load(rng_cart_base, 1);
+            for (int t = 1; t <= 320; ++t) ec_tick(0);
+            const int32_t s_base = ec_saves()[0];
+            cold_start_defaults();
+            load(rng_cart_vary, 1);
+            for (int t = 1; t <= 320; ++t) ec_tick(0);
+            const int32_t s_vary = ec_saves()[0];
+            check(s_base == s_vary, "vary: never calls cart rnd() or mutates cart state (" + num(s_base) + " == " + num(s_vary) + ")");
+        }
+
+        // 8f. hot reload preserves bar_count phase on same name; new name or stop resets bar_count
+        {
+            const std::string src_a = mu_cart("    " + mu_call(vcyc.c_str()) + "\n", "", {});
+            const std::string vcyc_alt = vbase + "vary lead every 2 for 2 mode motif seed 42\n";
+            const std::string src_b = "@on_reload\nfn rel() {\n    " + mu_call(vcyc_alt.c_str()) + "\n}\n" + mu_cart("    " + mu_call(vcyc_alt.c_str()) + "\n", "", {});
+            const MuTape t_alt_full = mu_run(mu_cart("    " + mu_call(vcyc_alt.c_str()) + "\n", "", {}), 384);
+            const MuTape t_swapped = mu_run(src_a, 384, [&](int t, MuTape&) {
+                if (t == 130) load(src_b, 0);   // hot swap inside bar 2 (gen 1): bar_count stays 2, picks up motif mode
+            });
+            check(mu_hash(t_swapped, 1, 128) == mu_hash(t_plain, 1, 128), "vary hot reload: bars 0..1 before swap are original");
+            check(mu_hash(t_swapped, 130, 256) == mu_hash(t_alt_full, 130, 256), "vary hot reload: preserves bar_count phase and applies updated vary mode immediately");
+            check(mu_hash(t_swapped, 257, 384) == mu_hash(t_plain, 257, 384), "vary hot reload: still returns to piano roll on bars 4..5");
+            // stop then restart resets bar_count to 0
+            const MuTape t_restart = mu_run(mu_cart("    " + mu_call(vcyc.c_str()) + "\n", "", {{140, "music_stop();"}, {150, mu_call(vcyc.c_str())}}), 300);
+            bool restarted_clean = true;
+            for (int k = 0; k < 128; ++k) restarted_clean = restarted_clean && mu_same_window(t_restart, 150 + k, t_plain, 1 + k);
+            check(restarted_clean, "vary stop+restart: resets bar_count so bars 0..1 play written piano roll");
+        }
+    }
     std::printf("music: section 36 took %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - mu_t0).count());
 }
 
