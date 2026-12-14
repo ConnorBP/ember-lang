@@ -1,54 +1,287 @@
 // ============================================================================
-// MOSSKEEP - Entity, pickup, and lantern guide rendering
+// MOSSKEEP - Atmospheric lighting, entity, pickup, and lantern guide rendering
 // ============================================================================
 
+const LIT_AMBIENT: i64 = 54;
+const IS_WALL_LUT: u8[16] = [0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+const IS_SHAD_LUT: u8[16] = [0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+
+global g_lit_off: i64 = 0;
+global g_lit_f: i64 = 0;
+global g_lit_f5: i64 = 0;
+global g_lit_lava: i64 = 0;
+global g_lit_braz: i64 = 0;
+global g_lit_port: i64 = 0;
+global g_lit_has_plr: i64 = 0;
+global g_lit_pcx: i64 = 0;
+global g_lit_pcy: i64 = 0;
+global g_lit_rad: i64 = 52;
+global g_lit_sw_seen: i64[3] = [0, 0, 0];
+global g_lit_dr_seen: i64[3] = [0, 0, 0];
+
+// Pre-baked lightmap & edge-metadata for all 3 rooms (3 * 432 = 1296 bytes each)
+global g_room_lit: u8[1296] = [
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,
+    54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54,54
+];
+
+global g_room_meta: u8[1296] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+fn light_stamp(base: i64, sx: i64, sy: i64, rad: i64, peak: i64, step: i64) {
+    let y0: i64 = sy - rad < 0 ? 0 : sy - rad;
+    let y1: i64 = sy + rad >= 18 ? 17 : sy + rad;
+    let x0: i64 = sx - rad < 0 ? 0 : sx - rad;
+    let x1: i64 = sx + rad >= 24 ? 23 : sx + rad;
+    for (let mut y: i64 = y0; y <= y1; y += 1) {
+        let dy: i64 = y > sy ? y - sy : sy - y;
+        let row: i64 = base + y * 24;
+        for (let mut x: i64 = x0; x <= x1; x += 1) {
+            let dx: i64 = x > sx ? x - sx : sx - x;
+            let oct: i64 = (dx > dy ? dx : dy) * 2 + (dx < dy ? dx : dy);
+            let lv: i64 = peak - oct * step;
+            if (lv > (g_room_lit[row + x] as i64)) { g_room_lit[row + x] = lv as u8; }
+        }
+    }
+}
+
+fn lightmap_bake_room(room: i64) {
+    let base: i64 = room * 432;
+    for (let mut i: i64 = 0; i < 432; i += 1) { g_room_lit[base + i] = LIT_AMBIENT as u8; }
+    for (let mut ty: i64 = 0; ty < 18; ty += 1) {
+        let row: i64 = ty * 24;
+        for (let mut tx: i64 = 0; tx < 24; tx += 1) {
+            let idx: i64 = row + tx;
+            let bi: i64 = base + idx;
+            let t: i64 = tm_cells[idx] as i64;
+            let tn: i64 = ty > 0 ? (tm_cells[idx - 24] as i64) : 2;
+            let ts: i64 = ty < 17 ? (tm_cells[idx + 24] as i64) : 2;
+            let tw: i64 = tx > 0 ? (tm_cells[idx - 1] as i64) : 2;
+            let te: i64 = tx < 23 ? (tm_cells[idx + 1] as i64) : 2;
+            let h: i64 = (tx * 37 + ty * 17 + (tx * ty) * 7) & 63;
+            let mut m: i64 = 0;
+
+            if (t == T_WALL || t == T_MOSS_WALL) {
+                if (IS_WALL_LUT[ts] != 0) { m |= 1; }
+                if (IS_WALL_LUT[tn] == 0) { m |= 2; }
+                if (IS_WALL_LUT[tw] == 0) { m |= 4; }
+                if (IS_WALL_LUT[te] == 0) { m |= 8; }
+                if (h % 3 == 1) { m |= 32; }
+            } else if (t == T_LAVA) {
+                if (tn != T_LAVA && tn != T_BRIDGE) { m |= 2; }
+                if (tw != T_LAVA && tw != T_BRIDGE) { m |= 4; }
+                if (te != T_LAVA && te != T_BRIDGE) { m |= 8; }
+                if (ts != T_LAVA && ts != T_BRIDGE) { m |= 16; }
+                if ((g_room_lit[bi] as i64) < 90) { g_room_lit[bi] = 90; }
+                if (ty > 0 && (g_room_lit[bi - 24] as i64) < 76) { g_room_lit[bi - 24] = 76; }
+                if (ty < 17 && (g_room_lit[bi + 24] as i64) < 76) { g_room_lit[bi + 24] = 76; }
+                if (tx > 0 && (g_room_lit[bi - 1] as i64) < 76) { g_room_lit[bi - 1] = 76; }
+                if (tx < 23 && (g_room_lit[bi + 1] as i64) < 76) { g_room_lit[bi + 1] = 76; }
+            } else if (t == T_BRIDGE) {
+                if (tn != T_BRIDGE) { m |= 2; }
+                if (ts != T_BRIDGE) { m |= 16; }
+            } else {
+                if (ty > 0 && IS_SHAD_LUT[tn] != 0) { m |= 2; }
+                if (t == T_FLOOR) {
+                    if (h % 7 == 0) { m |= 32; }
+                    else if (h % 11 == 3) { m |= 64; }
+                    else if (h == 19 || h == 47) { m |= 96; }
+                } else if (t == T_MOSS) {
+                    if ((h & 1) != 0) { m |= 32; }
+                } else if (t == T_BRAZIER) {
+                    light_stamp(base, tx, ty, 3, 100, 7);
+                } else if (t == T_ALTAR) {
+                    light_stamp(base, tx, ty, 4, 100, 5);
+                } else if (t == T_PORTAL) {
+                    light_stamp(base, tx, ty, 3, 98, 7);
+                } else if (t == T_SW_OFF) {
+                    light_stamp(base, tx, ty, 1, 80, 10);
+                }
+            }
+            g_room_meta[bi] = m as u8;
+        }
+    }
+}
+
+fn lightmap_bake_all() {
+    for (let mut r: i64 = 2; r >= 0; r -= 1) {
+        maps_load(r);
+        lightmap_bake_room(r);
+        g_lit_sw_seen[r] = 0;
+        g_lit_dr_seen[r] = 0;
+    }
+}
+
+fn lightmap_sync() {
+    let r: i64 = g_room;
+    let base: i64 = r * 432;
+    g_lit_off = base;
+
+    // Fast O(1) incremental patch when switch or door changes in the current room
+    if (rm_sw_done[r] != g_lit_sw_seen[r]) {
+        g_lit_sw_seen[r] = rm_sw_done[r];
+        let g1i: i64 = base + (RM_GATE1_TY[r] + 1) * 24 + RM_GATE1_TX[r];
+        if (rm_sw_done[r] != 0) {
+            light_stamp(base, RM_SW_TX[r], RM_SW_TY[r], 2, 92, 9);
+            g_room_meta[g1i] = ((g_room_meta[g1i] as i64) & 253) as u8;
+            if (RM_GATE2_TX[r] >= 0) {
+                let g2i: i64 = base + (RM_GATE2_TY[r] + 1) * 24 + RM_GATE2_TX[r];
+                g_room_meta[g2i] = ((g_room_meta[g2i] as i64) & 253) as u8;
+            }
+        } else {
+            g_room_meta[g1i] = ((g_room_meta[g1i] as i64) | 2) as u8;
+            if (RM_GATE2_TX[r] >= 0) {
+                let g2i: i64 = base + (RM_GATE2_TY[r] + 1) * 24 + RM_GATE2_TX[r];
+                g_room_meta[g2i] = ((g_room_meta[g2i] as i64) | 2) as u8;
+            }
+        }
+    }
+    if (rm_door_open[r] != g_lit_dr_seen[r]) {
+        g_lit_dr_seen[r] = rm_door_open[r];
+        let dtx: i64 = RM_DOOR_TX[r];
+        let dty: i64 = RM_DOOR_TY[r];
+        let di: i64 = base + dty * 24 + dtx;
+        if (rm_door_open[r] != 0) {
+            g_room_meta[di] = (IS_SHAD_LUT[tm_cells[(dty - 1) * 24 + dtx] as i64] != 0 ? 2 : 0) as u8;
+            g_room_meta[di + 24] = ((g_room_meta[di + 24] as i64) & 253) as u8;
+        } else {
+            g_room_meta[di] = 0;
+            g_room_meta[di + 24] = ((g_room_meta[di + 24] as i64) | 2) as u8;
+        }
+    }
+
+    let f: i64 = frame();
+    g_lit_f = f;
+    g_lit_f5 = f / 5;
+    g_lit_lava = (f / 11) % 3;
+    g_lit_braz = (f / 6) % 3;
+    g_lit_port = (f / 8) % 3;
+    g_lit_has_plr = g_mode != M_TITLE ? 1 : 0;
+    g_lit_pcx = g_px / FP + PLR_W / 2;
+    g_lit_pcy = g_py / FP + PLR_H / 2;
+    let pulse_boost: i64 = g_pulse_t > 0 ? (16 - g_pulse_t) * 3 : 0;
+    g_lit_rad = 52 + pulse_boost + ((f / 6) & 1) * 3;
+}
+
 fn draw_pickups() {
-    let bob: i64 = ((frame() / 16) % 2) == 0 ? 0 : -1;
+    let f: i64 = g_lit_f;
+    let bob: i64 = ((f / 14) % 2) == 0 ? 0 : -1;
+    let glint: i64 = (f / 8) % 4;
+    light(100);
 
     // Room key
     if (rm_key_taken[g_room] == 0) {
-        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 2;
-        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + 1 + bob;
+        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 1;
+        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + bob;
+        color(VOID);
+        rect(kx + 2, RM_KEY_TY[g_room] * TILE_PX + 10, 6, 1);
         spr(S_KEY, kx, ky, 0);
+        if (glint == 0) { pset(kx + 1, ky + 1, SPARK); }
+        else if (glint == 2) { pset(kx + 8, ky + 7, GLOW); }
     }
 
     // Room relics
     for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
         if ((rm_rel_mask[g_room] & (1 << i)) != 0) { continue; }
         let idx: i64 = g_room * RELICS_PER_ROOM + i;
-        let rx: i64 = RM_REL_TX[idx] * TILE_PX + 2;
-        let ry: i64 = RM_REL_TY[idx] * TILE_PX + 1 + bob;
+        let rbx: i64 = RM_REL_TX[idx] * TILE_PX;
+        let rby: i64 = RM_REL_TY[idx] * TILE_PX;
+        let rx: i64 = rbx + 1;
+        let ry: i64 = rby + bob;
+        color(VOID);
+        rect(rx + 2, rby + 10, 6, 1);
         spr(S_RELIC, rx, ry, 0);
+        let p: i64 = (glint + i) % 4;
+        if (p == 0) { pset(rx + 1, ry + 1, SPARK); }
+        else if (p == 1) { pset(rx + 8, ry + 2, FROST); }
+        else if (p == 2) { pset(rx + 8, ry + 7, TIDE); }
     }
 }
 
 fn draw_enemies() {
-    let fr: i64 = (frame() / 10) % 2;
+    let f: i64 = g_lit_f;
+    let fr: i64 = (f / 10) % 2;
+    let base_spr: i64 = g_room == 0 ? S_GOLEM_0 : (g_room == 1 ? S_CINDER_0 : S_WRAITH_0);
     for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
         if (enemies[i].active == 0) { continue; }
-        let sx: i64 = enemies[i].x / FP - 2;
-        let sy: i64 = enemies[i].y / FP - 3;
+        let ex: i64 = enemies[i].x / FP;
+        let ey: i64 = enemies[i].y / FP;
+        let sx: i64 = ex - 3;
+        let sy: i64 = ey - 5;
         let stunned: bool = enemies[i].stun > 0;
+        let tx: i64 = tm_px_to_tx(ex + 4);
+        let ty: i64 = tm_px_to_ty(ey + 4);
+        let mut lv: i64 = 84;
+        if (tx >= 0 && tx < 24 && ty >= 0 && ty < 18) {
+            lv = (g_room_lit[g_lit_off + ty * 24 + tx] as i64) + 26;
+            if (lv > 100) { lv = 100; }
+        }
+        light(lv);
+
+        color(VOID);
+        rect(sx + 2, sy + 12, 10, 2);
+
         if (stunned) {
             pal(FLAME, TIDE);
             pal(BLAZE, FROST);
             pal(AMBER, MIST);
             pal(GLOW, SPARK);
+            pal(EMBER, SLATE);
+            light(100);
         }
-        spr(fr == 0 ? S_GOLEM_0 : S_GOLEM_1, sx, sy, 0);
+        spr(base_spr + fr, sx, sy, 0);
         if (stunned) {
             palreset();
-            if ((frame() / 4) % 2 == 0) {
+            if ((f / 4) % 2 == 0) {
                 color(FROST);
-                circb(sx + 6, sy + 5, 7);
+                circb(sx + 7, sy + 6, 8);
             }
+            let a: i64 = (f / 5 + i * 2) % 4;
+            let ox: i64 = a == 0 ? 3 : (a == 1 ? 10 : (a == 2 ? 11 : 2));
+            let oy: i64 = (a & 1) == 0 ? 0 : 1;
+            pset(sx + ox, sy - 1 + oy, SPARK);
+            pset(sx + 13 - ox, sy - oy, TIDE);
         }
     }
 }
 
 fn draw_flare_guide() {
     if (g_flare_t <= 0) { return; }
-    // Point lantern spark toward the next room objective (switch -> key -> door -> exit/altar)
+    light(100);
     let mut tx: i64 = RM_DOOR_TX[g_room];
     let mut ty: i64 = RM_DOOR_TY[g_room];
     if (rm_sw_done[g_room] == 0) {
@@ -63,14 +296,21 @@ fn draw_flare_guide() {
     let pcy: i64 = g_py / FP + PLR_H / 2;
     let tcx: i64 = tx * TILE_PX + 6;
     let tcy: i64 = ty * TILE_PX + 6;
-    let mut dx: i64 = tcx - pcx;
-    let mut dy: i64 = tcy - pcy;
+    let dx: i64 = tcx - pcx;
+    let dy: i64 = tcy - pcy;
     let adx: i64 = dx < 0 ? -dx : dx;
     let ady: i64 = dy < 0 ? -dy : dy;
     let m: i64 = adx > ady ? adx : ady;
     if (m > 0) {
-        let gx: i64 = pcx + (dx * 16) / m;
-        let gy: i64 = pcy + (dy * 16) / m;
+        let gx: i64 = pcx + (dx * 17) / m;
+        let gy: i64 = pcy + (dy * 17) / m;
+        let tx1: i64 = pcx + (dx * 13) / m;
+        let ty1: i64 = pcy + (dy * 13) / m;
+        let tx2: i64 = pcx + (dx * 10) / m;
+        let ty2: i64 = pcy + (dy * 10) / m;
+        pset(tx2, ty2, BLAZE);
+        color(AMBER);
+        circ(tx1, ty1, 1);
         color((g_flare_t / 4) % 2 == 0 ? GLOW : AMBER);
         circ(gx, gy, 2);
         pset(gx, gy, SPARK);
@@ -78,19 +318,27 @@ fn draw_flare_guide() {
 }
 
 fn draw_player() {
-    let sx: i64 = g_px / FP - 2;
-    let sy: i64 = g_py / FP - 3;
+    let f: i64 = g_lit_f;
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    let sx: i64 = px - 2;
+    let sy: i64 = py - 5;
+    light(100);
 
-    // Lantern pulse shockwave ring
+    // Double-ring lantern stun shockwave
     if (g_pulse_t > 0) {
         let r: i64 = 5 + (16 - g_pulse_t) * 2;
-        color(g_pulse_t > 8 ? GLOW : AMBER);
-        circb(sx + 6, sy + 6, r);
+        color(g_pulse_t > 8 ? SPARK : GLOW);
+        circb(px + 4, py + 4, r);
+        if (r > 7) {
+            color(AMBER);
+            circb(px + 4, py + 4, r - 3);
+        }
     }
 
     if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }
 
-    let fr: i64 = g_moving ? ((frame() / 7) % 2) : 0;
+    let fr: i64 = g_moving ? ((f / 7) % 2) : 0;
     let mut sid: i64 = S_PLR_D0;
     let mut fl: i64 = 0;
     if (g_dir == DIR_DOWN) { sid = S_PLR_D0 + fr; }
@@ -98,10 +346,29 @@ fn draw_player() {
     else if (g_dir == DIR_RIGHT) { sid = S_PLR_R0 + fr; }
     else { sid = S_PLR_R0 + fr; fl = 1; }
 
-    // Subtle ground shadow
+    // Golden lantern afterimage trail while dashing
+    if (g_dash_t > 0) {
+        let gx: i64 = sx - (g_dash_vx / 220);
+        let gy: i64 = sy - (g_dash_vy / 220);
+        pal(TIDE, AMBER);
+        pal(SLATE, EMBER);
+        pal(FROST, SPARK);
+        pal(MIST, GLOW);
+        spr(sid, gx, gy, fl);
+        palreset();
+    }
+
+    // Grounded oval shadow
     color(VOID);
-    rect(sx + 2, sy + 10, 8, 2);
+    rect(sx + 2, sy + 12, 8, 2);
     spr(sid, sx, sy, fl);
+
+    // Flickering lantern glow spark near held lantern
+    if ((f / 5) % 2 == 0) {
+        let lx: i64 = g_dir == DIR_LEFT ? sx - 1 : (g_dir == DIR_UP ? sx : sx + 11);
+        let ly: i64 = sy + 7 + fr;
+        pset(lx, ly, GLOW);
+    }
 }
 
 fn entities_draw() {
@@ -109,5 +376,6 @@ fn entities_draw() {
     draw_enemies();
     draw_player();
     draw_flare_guide();
+    light(100);
     sparks_draw();
 }
