@@ -89,6 +89,10 @@ CatalogState& state() {
     return s;
 }
 
+bool is_bootloader_id(const char* name) {
+    return std::strcmp(name, "bootloader") == 0 || std::strcmp(name, "launcher") == 0;
+}
+
 void build_embedded_catalog(CatalogState& s) {
     s.host_mode = false;
     s.host_root_canon.clear();
@@ -98,7 +102,7 @@ void build_embedded_catalog(CatalogState& s) {
         if (!ec.name) continue;
         const size_t nlen = std::strlen(ec.name);
         if (!is_safe_cart_name(ec.name, nlen)) continue;
-        if (std::strcmp(ec.name, "bootloader") == 0) continue;
+        if (is_bootloader_id(ec.name)) continue;
         CatalogEntry e;
         e.name.assign(ec.name, nlen);
         e.title = format_title(e.name);
@@ -342,7 +346,7 @@ int catalog_set_scripts_dir(const char* path) {
             if (fname.size() <= 6 || fname.compare(fname.size() - 6, 6, ".ember") != 0) continue;
             const std::string stem = fname.substr(0, fname.size() - 6);
             if (!is_safe_cart_name(stem.data(), stem.size())) continue;
-            if (stem == "bootloader") continue;
+            if (is_bootloader_id(stem.c_str())) continue;
             if (found.count(stem) != 0) continue;
 
             CatalogEntry e;
@@ -363,7 +367,7 @@ int catalog_set_scripts_dir(const char* path) {
         } else if (fs::is_directory(entry_canon, entry_ec) && !entry_ec) {
             const std::string stem = fname;
             if (!is_safe_cart_name(stem.data(), stem.size())) continue;
-            if (stem == "bootloader") continue;
+            if (is_bootloader_id(stem.c_str())) continue;
 
             fs::path src_cand = entry_canon / "main.ember";
             if (!fs::exists(src_cand, entry_ec) || entry_ec) {

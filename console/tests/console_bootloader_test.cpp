@@ -329,8 +329,9 @@ void test_host_scripts_dir_and_sandbox() {
     write_text(scripts / "zeta.ember", "@on_tick\nfn tick() { cls(2) }\n");
     write_bytes(scripts / "zeta.bmp", make_bmp32_alpha(16, 16, 14));
 
-    // 3. Bootloader cart (must be excluded from catalog)
+    // 3. Bootloader / launcher carts (must be excluded from catalog)
     write_text(scripts / "bootloader.ember", "@on_tick\nfn tick() { cls(0) }\n");
+    write_text(scripts / "launcher.ember", "@on_tick\nfn tick() { cls(0) }\n");
 
     // 4. Symlink cart pointing outside root (must be rejected)
     fs::create_symlink(outside / "evil.ember", scripts / "evil.ember", ec);
