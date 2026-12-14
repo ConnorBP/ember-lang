@@ -1,0 +1,21 @@
+// Display probe (docs/planning/plan_DISPLAY.md 1.1): the headless test sets save slot 0 and ticks.
+//   slot 0 in:  the backlight level to call this tick; -9999 = do not call backlight at all
+//   slot 1 out: pget(11, 11) + 256 * pget(80, 70), so a test can see the screen is the same with and without the call
+// The scene is the same every tick (a cleared screen, a rect and a filled circle), so ec_stat(3) is comparable.
+@entry
+fn boot() -> i64 {
+    return 1;
+}
+@on_tick
+fn tick() {
+    cls(2);
+    color(9);
+    rect(10, 10, 30, 20);
+    color(12);
+    circ(80, 70, 20);
+    let v: i64 = load(0);
+    if (v != -9999) {
+        backlight(v);
+    }
+    save(1, pget(11, 11) + 256 * pget(80, 70));
+}

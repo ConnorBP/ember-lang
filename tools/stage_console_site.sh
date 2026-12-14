@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Stage the Ember Pocket site: the single staging rule used by every deploy workflow.
+#
+# usage: tools/stage_console_site.sh <REPO_ROOT> <OUT_DIR>
+#
+# Copies everything under <REPO_ROOT>/web/console/ except dev/, README.md and dotfiles into <OUT_DIR>
+# (a new file is served automatically), stamps its script and stylesheet URLs with ?v=<content hash> (a host's
+# cache TTL can then never pair a new page with old scripts), then fails loudly if index.html points at a file
+# that is not staged (root-absolute refs and refs escaping the site included) or if a generated module is
+# missing. Prints the sorted list of staged files at the end. OUT_DIR must not exist or must be empty.
+# The staged site, and only it, is also a Progressive Web App (tools/pwa/stage_pwa.py): the manifest, the icons, the
+# head tags and a registration script in index.html, and sw.js with the content hash as its version.
+set -euo pipefail
+
+if [ "$#" -ne 2 ]; then
+  echo "usage: $0 <REPO_ROOT> <OUT_DIR>" >&2
+  exit 2
+fi
+root=$1
+out=$2
+src="$root/web/console"
+
+if [ ! -f "$src/index.html" ]; then
+  echo "::error::$src/index.html not found" >&2
+  exit 1
+fi
+if [ -e "$out" ] && { [ ! -d "$out" ] || [ -n "$(ls -A "$out")" ]; }; then
+  echo "::error::OUT_DIR '$out' exists and is not an empty directory" >&2
+  exit 1
+fi
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+# Everything under web/console/ except dev/, README.md and dotfiles.
+(cd "$src" && find . -type f ! -path './dev/*' ! -path './README.md' ! -path '*/.*' -print0) |
+  while IFS= read -r -d '' f; do
+    mkdir -p "$out/$(dirname "$f")"
+    cp "$src/$f" "$out/$f"
+  done
+
+# The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
+pwa=$(cd "$(dirname "$0")/pwa" && pwd)
+python3 -I "$pwa/stage_pwa.py" before "$out"
+
+# Stamp every local script and stylesheet URL with a hash of the staged files. The hash also goes into
+# <meta name="ember-build">, which app.js's loadScript appends to the lazily loaded files.
+python3 - "$out" <<'PY'
+import hashlib, os, re, sys
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+
+LINK_RELS = {'stylesheet', 'preload', 'modulepreload'}
+
+def local(ref):
+    u = urlparse(ref)
+    return bool(ref) and not (u.scheme or u.netloc or ref.startswith(('/', '#')))
+
+class Refs(HTMLParser):
+    """Every script src and every stylesheet/preload/modulepreload link href, as (offset, raw tag, attribute, value)."""
+    def __init__(self, html):
+        super().__init__(convert_charrefs=False)
+        self.html = html
+        self.line_starts = [0] + [m.end() for m in re.finditer('\n', html)]
+        self.found = []
+        self.meta_build = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        name = None
+        if tag == 'script' and a.get('src') is not None:
+            name = 'src'
+        elif tag == 'link' and a.get('href') is not None and LINK_RELS & set((a.get('rel') or '').lower().split()):
+            name = 'href'
+        elif tag == 'meta' and a.get('name') == 'ember-build':
+            self.meta_build.append(a.get('content'))
+        if name:
+            line, col = self.getpos()
+            self.found.append((self.line_starts[line - 1] + col, self.get_starttag_text(), name, a[name]))
+
+site = os.path.abspath(sys.argv[1])
+index = os.path.join(site, 'index.html')
+h = hashlib.sha256()
+for dirpath, dirs, files in os.walk(site):
+    dirs.sort()
+    for name in sorted(files):
+        path = os.path.join(dirpath, name)
+        h.update(os.path.relpath(path, site).encode() + b'\0' + open(path, 'rb').read() + b'\0')
+stamp = h.hexdigest()[:10]
+
+html = open(index, encoding='utf-8').read()
+for offset, raw, name, value in sorted(Refs(html).found, reverse=True):
+    if local(value):
+        attr = re.compile(r'(?<![\w-])(' + name + r'\s*=\s*)(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)', re.I)
+        stamped = attr.sub(lambda m: m.group(1) + '"' + value + '?v=' + stamp + '"', raw, count=1)
+        html = html[:offset] + stamped + html[offset + len(raw):]
+html = re.sub(r'(<meta\s+charset\b[^>]*>)', lambda m: m.group(1) + '\n<meta name="ember-build" content="' + stamp + '">', html, count=1, flags=re.I)
+open(index, 'w', encoding='utf-8').write(html)
+
+# Verified with a fresh parse, not with the stamping code: every local reference is exactly <path>?v=<stamp> and exists.
+checked = Refs(open(index, encoding='utf-8').read())
+bad = []
+count = 0
+for _, _, _, value in checked.found:
+    if not local(value):
+        continue
+    count += 1
+    path, _, query = value.partition('?')
+    if query != 'v=' + stamp or not os.path.isfile(os.path.join(site, path)):
+        bad.append(value)
+if checked.meta_build != [stamp] or count == 0:
+    bad.append('(build stamp meta or script references missing)')
+if bad:
+    for b in bad:
+        print('::error::unstamped or missing script/style reference in the staged index.html: ' + b)
+    sys.exit(1)
+print('stamped ' + str(count) + ' script/style references with v=' + stamp, file=sys.stderr)
+PY
+
+# The service worker's version is the stamp, its precache list every staged file but the fallback module.
+python3 -I "$pwa/stage_pwa.py" after "$out"
+
+# Fail loudly if index.html points at a file that is not staged, or a module is missing.
+python3 - "$out" <<'PY'
+import os, re, sys
+from urllib.parse import urlparse
+site = os.path.abspath(sys.argv[1])
+html = open(os.path.join(site, 'index.html'), encoding='utf-8').read()
+missing = [m for m in ('ember_console.js', 'ember_console_js.js') if not os.path.isfile(os.path.join(site, m))]
+for ref in re.findall(r'(?:src|href)\s*=\s*["\']([^"\']*)["\']', html, re.I):
+    u = urlparse(ref)
+    if ref.startswith('/') and not ref.startswith('//'):
+        missing.append(ref + ' (root-absolute; breaks subpath hosting)')
+        continue
+    if not ref or u.scheme or u.netloc or ref.startswith('#') or not u.path:
+        continue
+    p = os.path.normpath(os.path.join(site, u.path))
+    if not ((p + os.sep).startswith(site + os.sep) and os.path.isfile(p)):
+        missing.append(ref + ' (outside the site or missing)')
+if missing:
+    for m in missing:
+        print('::error::missing from the staged site: ' + m)
+    sys.exit(1)
+PY
+
+(cd "$out" && find . -type f | LC_ALL=C sort)

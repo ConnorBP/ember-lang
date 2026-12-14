@@ -1,0 +1,244 @@
+fn load_sprites_wave2() {
+    sprite(r"""
+..ab....
+.a..b...
+.bbbbb..
+bc0cc0c9
+bbbbbb9.
+b9bbb99.
+.99999..
+..999...
+""", S_FRIEND + 6);
+    sprite(r"""
+...ab.....
+..a..b....
+..bbbbbb..
+.cccbcccb9
+.c0ccc0cb9
+.cccbcccb9
+.bbbbbbbb9
+.bb9aa9bb9
+..9999999.
+...99999..
+""", S_FRIEND + 7);
+    sprite(r"""
+..aab.....
+.a..b.b...
+..bbbbbb..
+.cccbcccb9
+.c0ccc0cb9
+.cccbcccb9
+.bbbbbbbb9
+.bb9aa9bb9
+..9999999.
+...99999..
+""", S_FRIEND + 8);
+    sprite(r"""
+...5.5..
+....5...
+..6666..
+.677666.
+.606606.
+.666666.
+..5666..
+...55...
+""", S_FRIEND + 9);
+    sprite(r"""
+....5.5...
+.....5....
+...6666...
+..667766..
+.66777666.
+.66066066.
+.66666666.
+..566666..
+...5566...
+....55....
+""", S_FRIEND + 10);
+    sprite(r"""
+...5.55...
+....5.5...
+...6666...
+..667766..
+.66777666.
+.60666606.
+.6a6ee6a6.
+..566666..
+...5566...
+....55....
+""", S_FRIEND + 11);
+    sprite(r"""
+...cc...
+..cddc..
+.cd..dc.
+.cd.cdc.
+.cdddc..
+..ccb...
+...bb...
+...bb...
+""", S_KEEPSAKE + 4);
+    sprite(r"""
+........
+.cc..cc.
+cddccddc
+cdbccdbc
+cddccddc
+.cc..cc.
+........
+........
+""", S_KEEPSAKE + 5);
+    sprite(r"""
+........
+..ccc...
+.cddddc.
+cddddddc
+cdddddbc
+.cbbbbc.
+..cccc..
+........
+""", S_KEEPSAKE + 6);
+    sprite(r"""
+...c.c..
+....c...
+.cccccc.
+cdddddcc
+cdddddc.
+.cdddcb.
+..cbbc..
+..cccc..
+""", S_KEEPSAKE + 7);
+    sprite(r"""
+776......677
+76........67
+6..........6
+............
+............
+............
+............
+............
+............
+6..........6
+76........67
+776......677
+""", S_FROST);
+    sprite(r"""
+..7..
+7.7.7
+.777.
+7.7.7
+..7..
+""", S_ICON_FLAKE);
+    sprite(r"""
+...bccb...
+..cccccc..
+.cccccccc.
+.77777777.
+7777777776
+7777777766
+7777777766
+.77777766.
+..66666...
+...6666...
+""", S_TREAT + 5);
+}
+
+fn load_sprites_lane() {
+    sprite(r"""
+...bb..bb...
+..b..bb..b..
+...bbbbbb...
+cccccbbccccc
+cddddbbddddc
+cddddbbddddc
+cddddbbddddc
+cddddbbddddc
+cddddbbddddc
+cddddbbddddc
+cddddbbddddc
+cccccbbccccc
+""", S_PARCEL);
+    sprite(r"""
+...cc...
+...cc...
+..cddc..
+cccddccc
+cccddccc
+..cddc..
+...cc...
+...cc...
+""", S_KEEPSAKE);
+    sprite(r"""
+....c...
+...cc...
+...cdc..
+..cdddc.
+..cddbc.
+.cdddbbc
+.cddbbbc
+..cbbbc.
+""", S_KEEPSAKE + 1);
+    sprite(r"""
+..bbbb..
+.bccccb.
+bcdccccb
+bcccdccb
+bccccccb
+bcccdcbb
+.bbbbbb.
+..bbbb..
+""", S_KEEPSAKE + 2);
+    sprite(r"""
+..d..d..
+.cccccc.
+.cddddcc
+.cddddc.
+.cddddcc
+.cddddc.
+..cbbc..
+...cc...
+""", S_KEEPSAKE + 3);
+    sprite(r"""
+.ccc.
+cdddc
+cdcdc
+cdddc
+.ccc.
+""", S_ICON_BUTTON);
+    sprite(r"""
+.a.a.
+aaaaa
+aaaaa
+.aaa.
+..a..
+""", S_ICON_HEART);
+    sprite(r"""
+...e...
+...e...
+..eee..
+eeedeee
+..eee..
+...e...
+...e...
+""", S_ICON_GLINT);
+    sprite(r"""
+...d...
+..dcd..
+..777..
+..767..
+..777..
+..767..
+..7.7..
+.7...7.
+""", S_WICK);
+    sprite(r"""
+...d...
+..dcd..
+..777..
+..767..
+..777..
+..767..
+..7.7..
+..77...
+""", S_WICK + 1);
+}
+

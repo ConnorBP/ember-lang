@@ -1,0 +1,199 @@
+// RIDGE RUN - constants, structs, tuning parameters and game state.
+// Every physical constant lives here so you can tweak gravity, suspension,
+// engine torque, or fuel burn live while driving.
+
+// ---- palette (fixed 16-colour Ember Pocket palette) ----
+const VOID: i64 = 0;     // #0b0e14 deep ink / tires / outlines
+const NIGHT: i64 = 1;    // #151b27 upper twilight sky / deep shadow
+const DUSK: i64 = 2;     // #212a3a mid sky / far peaks
+const SLATE: i64 = 3;    // #323e53 mid mountains / rock body
+const STEEL: i64 = 4;    // #4b5a70 struts / rims / rock highlight
+const FOG: i64 = 5;      // #71819a clouds / dust / dim HUD text
+const MIST: i64 = 6;     // #a5b2c4 roll cage / stars / crisp border
+const FROST: i64 = 7;    // #dde5ee bright HUD text / helmet / moon
+const CINDER: i64 = 8;   // #3e1316 dark chassis belly / danger bg
+const EMBER: i64 = 9;    // #8e1d19 fuel can / low fuel / tail light
+const FLAME: i64 = 10;   // #d4401c buggy primary body
+const BLAZE: i64 = 11;   // #f47b1b buggy highlight / sparks
+const AMBER: i64 = 12;   // #ffb53d coins / sunset trim / mid fuel
+const GLOW: i64 = 13;    // #ffe38b coin shine / helmet visor / popups
+const SPARK: i64 = 14;   // #fff8e7 glint / bright stars
+const TIDE: i64 = 15;    // #4b9bc9 ridge snow-crest / driver suit / horizon
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_FUEL: i64 = 0;
+const S_COIN_A: i64 = 1;
+const S_COIN_B: i64 = 2;
+const S_FLAG: i64 = 3;
+const S_HUD_FUEL: i64 = 4;
+const S_HUD_COIN: i64 = 5;
+
+// ---- fixed-point & angle units ----
+const FP: i64 = 1024;          // 1 pixel = 1024 sub-pixels
+const PX_PER_M: i64 = 8;       // 8 world pixels = 1 meter
+const ANG_FULL: i64 = 1024;    // trig lookup resolution (1024 steps / circle)
+const ANG_CIRCLE: i64 = 16384; // physics angle scale (16 * ANG_FULL; 1 rad = 2608)
+const ANG_RAD: i64 = 2608;     // 16384 / (2 * pi)
+
+// ---- vehicle physics tuning (live-editable!) ----
+const SUBSTEPS: i64 = 2;           // 120 Hz physics (2 substeps per 60 Hz frame)
+const GRAV: i64 = 40;              // downward gravity per substep (FP / substep^2)
+const WHEEL_HALF: i64 = 9 * FP;    // half-wheelbase: rear at -9px, front at +9px
+const SUSP_REST: i64 = 6 * FP;     // extended suspension length below chassis COM
+const SUSP_MAX: i64 = 5 * FP;      // max spring compression before bump-stop
+const WHEEL_R: i64 = 4 * FP;       // tire radius (4px)
+const HEAD_LX: i64 = -1 * FP;      // driver helmet local x
+const HEAD_LY: i64 = -8 * FP;      // driver helmet local y
+
+const K_SPRING: i64 = 16;          // spring stiffness (force per FP compression)
+const K_DAMP: i64 = 112;           // damper strength (out of 1024)
+const INV_I_DIV: i64 = 1350;       // rotational inertia divisor (lower = snappier pitch)
+
+const DRIVE_REAR: i64 = 42;        // rear wheel throttle thrust
+const DRIVE_FRONT: i64 = 22;       // front wheel throttle assist (AWD)
+const BRAKE_FORCE: i64 = 52;       // braking deceleration
+const REV_FORCE: i64 = 28;         // reverse thrust
+const MAX_SPEED: i64 = 2200;       // top forward tangential speed (FP / substep)
+const MAX_REV: i64 = -1100;        // top reverse speed (FP / substep)
+const AIR_TORQUE: i64 = 8;         // mid-air wheel-inertia pitch control (Gas=nose up, Brake=nose down)
+const MAX_ANGV: i64 = 320;         // angular velocity cap (angle units / substep)
+
+// ---- gameplay tuning ----
+const FUEL_MAX: i64 = 10000;
+const FUEL_IDLE: i64 = 5;          // idle fuel burn per frame
+const FUEL_GAS: i64 = 10;          // extra fuel burn per frame while accelerating
+const FUEL_LOW: i64 = 2500;        // low-fuel alarm threshold (25%)
+const COIN_PTS: i64 = 25;
+const AIR_BONUS_PTS: i64 = 100;
+const FLIP_BONUS_PTS: i64 = 500;
+
+// ---- game modes & game-over reasons ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_OVER: i64 = 2;
+
+const OVER_NONE: i64 = 0;
+const OVER_FLIP: i64 = 1;
+const OVER_FUEL: i64 = 2;
+
+// ---- pickup kinds & pool sizes ----
+const PK_NONE: i64 = 0;
+const PK_FUEL: i64 = 1;
+const PK_COIN: i64 = 2;
+
+const MAX_PK: i64 = 24;
+const MAX_PT: i64 = 28;
+
+// ---- structs ----
+struct Pickup { kind: i64; x: i64; y: i64; }
+struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+
+// ---- game state globals ----
+global g_mode: i64 = 0;
+global g_over_why: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+global g_debug: bool = false;
+
+// ---- vehicle rigid-body state ----
+global g_cx: i64 = 0;          // chassis center of mass x (FP)
+global g_cy: i64 = 0;          // chassis center of mass y (FP)
+global g_vx: i64 = 0;          // velocity x (FP / substep)
+global g_vy: i64 = 0;          // velocity y (FP / substep)
+global g_ang: i64 = 0;         // pitch angle (ANG_CIRCLE = 16384 per turn)
+global g_angv: i64 = 0;        // angular velocity (units / substep)
+
+global g_rw_x: i64 = 0;        // rear wheel world hub x (FP)
+global g_rw_y: i64 = 0;        // rear wheel world hub y (FP)
+global g_fw_x: i64 = 0;        // front wheel world hub x (FP)
+global g_fw_y: i64 = 0;        // front wheel world hub y (FP)
+global g_rw_comp: i64 = 0;     // rear suspension compression (0..SUSP_MAX)
+global g_fw_comp: i64 = 0;     // front suspension compression (0..SUSP_MAX)
+global g_rw_gnd: bool = false;
+global g_fw_gnd: bool = false;
+global g_rw_spin: i64 = 0;     // visual wheel rotation (0..1023)
+global g_fw_spin: i64 = 0;
+global g_hx: i64 = 0;          // driver helmet world x (FP)
+global g_hy: i64 = 0;          // driver helmet world y (FP)
+
+// ---- airborne, stunt & crash tracking ----
+global g_air_frames: i64 = 0;
+global g_air_rot: i64 = 0;
+global g_flip_stuck: i64 = 0;
+global g_stall_frames: i64 = 0;
+global g_rpm: i64 = 0;         // smoothed engine RPM 0..100 for audio & gauge
+
+// ---- run progress & scoring ----
+global g_fuel: i64 = 10000;
+global g_dist_m: i64 = 0;
+global g_coins: i64 = 0;
+global g_flips: i64 = 0;
+global g_score: i64 = 0;
+global g_best_m: i64 = 0;
+global g_best_score: i64 = 0;
+global g_new_best: bool = false;
+
+// ---- camera & juice ----
+global g_camx: i64 = 0;        // camera left x in FP
+global g_camy: i64 = 0;        // camera top y in FP
+global g_shake: i64 = 0;
+global g_pop_t: i64 = 0;
+global g_pop_kind: i64 = 0;    // 1=coin, 2=fuel, 3=air, 4=backflip, 5=frontflip
+global g_pop_val: i64 = 0;
+global g_pop_x: i64 = 0;
+global g_pop_y: i64 = 0;
+
+// ---- procedural world spawning cursors ----
+global g_next_fuel_x: i64 = 0;
+global g_next_coin_x: i64 = 0;
+global g_pk_i: i64 = 0;
+global g_pt_i: i64 = 0;
+
+// ---- audio sequencer / jingle state ----
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_eng_cd: i64 = 0;
+global g_low_fuel_cd: i64 = 0;
+
+// ---- entity pools ----
+global pk: Pickup[24] = [
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 }
+];
+
+global pt: Part[28] = [
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];

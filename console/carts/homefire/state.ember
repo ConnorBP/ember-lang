@@ -1,0 +1,273 @@
+// ---- state: the contract globals the tests read (names and types are pinned) ----
+global g_mode: i64 = 0;
+global g_panel: i64 = 0;
+global g_has_save: i64 = 0;
+global g_day: i64 = 1;
+global g_min: i64 = 420;
+global g_beads: i64 = 60;
+global g_xp: i64 = 0;
+global g_level: i64 = 1;
+global g_house: i64 = 0;
+global ob_n: i64 = 0;
+global ob_k: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global ob_x: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global ob_y: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global ob_r: i64[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global wall_n: i64 = 0;
+global wall_k: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global wall_s: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global need: i64[5] = [8000, 8000, 7000, 9000, 1000];
+global g_coal: i64 = 0;
+global w_tx: i64 = 2;
+global w_ty: i64 = 2;
+global w_state: i64 = 0;
+global g_cx: i64 = 1;
+global g_cy: i64 = 0;
+global g_hold_k: i64 = -1;
+global g_auto: i64 = 0;
+
+// ---- state: house, styles, caches derived from the layout (rebuild() owns them) ----
+global g_fstyle: i64 = 0;
+global g_wstyle: i64 = 0;
+global g_n: i64 = 5;
+global g_ox: i64 = 80;
+global g_oy: i64 = 56;
+global g_layout: i64 = 1;
+global g_lsum: i64 = 0;
+global g_cozy_pts: i64 = 0;
+global lamp_off: i64 = 0;
+global occ: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global occf: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global walk: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global lmap: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global dist: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global bq: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global tlev: u8[100] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_spr: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_sx: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_sy: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_fl: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_x0: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_y0: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_x1: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_y1: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_w: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global c_h: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global order: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global n_order: i64 = 0;
+global flats: u8[24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global n_flat: i64 = 0;
+global sg_l: u8[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global sg_r: u8[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global fl_x: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global fl_y: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global fl_n: u8[6] = [0, 0, 0, 0, 0, 0];
+global fl_s: u8[6] = [0, 0, 0, 0, 0, 0];
+global g_lkey: i64 = -1;
+global g_pal: i64 = 0;
+
+// ---- state: clock, needs, mood ----
+global g_mt: i64 = 0;
+global g_speed: i64 = 1;
+global g_lastbtn: i64 = 0;
+global g_night: i64 = 0;
+global g_tick: i64 = 0;
+global acc: i64[10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global g_mood: i64 = 1;
+global g_mval: i64 = 0;
+global g_cheers: i64 = 0;
+global g_warned: i64 = 0;
+global g_goals: i64 = 0;
+global g_berries: i64 = 0;
+global g_garden: i64 = 0;
+global g_tut: i64 = 0;
+global g_tut_t: i64 = 0;
+
+// ---- state: Wick ----
+global w_nx: i64 = 2;
+global w_ny: i64 = 2;
+global w_p: i64 = 0;
+global w_sp: i64 = 18;
+global w_face: i64 = 0;
+global w_act: i64 = 0;
+global w_obj: i64 = -1;
+global w_min: i64 = 0;
+global w_auto: i64 = 0;
+global w_ord: i64 = 0;
+global w_seat: i64 = 0;
+global w_idle: i64 = 0;
+global w_emote: i64 = 0;
+global w_emt: i64 = 0;
+global w_tt: i64 = 0;
+global w_hidden: i64 = 0;
+global w_rate: i64[5] = [0, 0, 0, 0, 0];
+global w_susp: i64[5] = [0, 0, 0, 0, 0];
+global path_x: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global path_y: u8[64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global path_n: i64 = 0;
+global path_i: i64 = 0;
+global q_v: i64 = 0;
+global q_o: i64 = -1;
+global q_tx: i64 = 0;
+global q_ty: i64 = 0;
+
+// ---- state: whittling, goals and letters, the work shift, jingles ----
+global wh_mx: i64 = 0;
+global wh_dir: i64 = 1;
+global wh_zx: i64 = 20;
+global wh_zw: i64 = 16;
+global wh_cut: i64 = 0;
+global wh_good: i64 = 0;
+global wh_lock: i64 = 12;
+global wh_res: i64 = 0;
+global wh_t: i64 = 0;
+global wh_pay: i64 = 0;
+global wh_gold: i64 = 0;
+global wh_min: i64 = 0;
+global wh_c: i64 = 0;
+global wh_hit: i64[3] = [0, 0, 0];
+global g_trk: i64 = 0;
+global g_lday: i64 = 1;
+global g_chd: i64 = 0;
+global g_sulk: i64 = 0;
+global w_ran: i64 = 0;
+global w_work: i64 = 0;
+global w_tabfuel: i64 = 0;
+global sq_p: i64 = -1;
+global sq_t: i64 = 0;
+global sq_q: i64[3] = [0, 0, 0];
+global sq_qn: i64 = 0;
+global dl_t: i64 = 0;
+global dl_a: i64[5] = [0, 0, 0, 0, 0];
+global w_nn: i64 = 0;
+global lm_dirty: i64 = 0;
+
+// ---- state: UI ----
+global menu_n: i64 = 0;
+global menu_sel: i64 = 0;
+global menu_obj: i64 = -1;
+global menu_v: i64[5] = [0, 0, 0, 0, 0];
+global menu_bad: i64 = 0;
+global crit_row: i64 = -1;
+global crit_t: i64 = 0;
+global ts_id: i64[4] = [0, 0, 0, 0];
+global ts_col: i64[4] = [0, 0, 0, 0];
+global ts_val: i64[4] = [0, 0, 0, 0];
+global ts_n: i64 = 0;
+global ts_t: i64 = 0;
+global ts_ref: i64 = 0;
+global g_svp: i64 = 0;
+global rep_dir: i64 = -1;
+global rep_t: i64 = 0;
+global pt_x: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_y: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_t: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_k: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global pt_i: i64 = 0;
+global pt_live: i64 = 0;
+global sh_t: i64 = 0;
+
+// ---- state: DESIGN mode, catalogue, pickers ----
+global d_wall: i64 = -1;
+global d_hi: i64 = -1;
+global d_hj: i64 = -1;
+global d_org: i64 = 0;
+global d_hr: i64 = 0;
+global d_gx: i64 = 0;
+global d_gy: i64 = 0;
+global d_price: i64 = 0;
+global d_ok: i64 = 0;
+global d_dirty: i64 = 1;
+global d_pend: i64 = 0;
+global d_pts0: i64 = 0;
+global d_w: i64 = 1;
+global d_d: i64 = 1;
+global rc_key: i64 = -1;
+global rc_base: i64 = 0;
+global cat_tab: i64 = 0;
+global cat_sel: i64 = 0;
+global c_kind: i64 = 0;
+global c_back: i64 = 0;
+global c_val: i64 = 0;
+global sty_sel: i64 = 0;
+global sty_old: i64 = 0;
+global sty_wall: i64 = 0;
+global hs_sel: i64 = 0;
+// Wick's body pixels that landed behind furniture this frame (the depth test rejected them); for tests
+global w_zh: i64 = 0;
+// x-ray hold: while he walks (mid-step or with tiles left on his path) the shape stays up XRAY_HOLD - 1 ticks after a
+// cover ends (never once he stands), so a 1 px gap between two items does not blink him; he moves 1 px every
+// STEP / 8 ticks, so a 2 px gap lasts 4 to 6 ticks
+global w_hold: i64 = 0;
+const XRAY_HOLD: i64 = 6;
+
+// ---- state: the dream (g_panel 10), work ranks, events, the last save ----
+global dr_ph: i64 = 0;
+global dr_t: i64 = 0;
+global dr_left: i64 = 0;
+global dr_x: i64 = 1200;
+global dr_act: i64 = 0;
+global dr_lock: i64 = 0;
+global dr_pts: i64 = 0;
+global dr_count: i64 = 0;
+global dr_gap: i64 = 0;
+global dr_best: i64 = 0;
+global dr_last: i64 = 0;
+global dr_new: i64 = 0;
+global dr_pay: i64 = 0;
+global dr_xp: i64 = 0;
+global dr_deep: i64 = 0;
+global dr_play: i64 = 0;
+global dr_game: i64 = 0;
+global dr_lg: i64 = 0;
+global dr_pn: i64 = -1;
+global dr_y: i64 = 0;
+global dr_bg: i64[4] = [0, 0, 0, 0];
+global st_x: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global st_y: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global st_v: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global st_k: i64[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+global sp_x: i64 = 0;
+global sp_dir: i64 = 0;
+global sp_t: i64 = 0;
+global sp_ok: i64 = 0;
+// ---- state: the neighbours GLIM, TAPER and STUB (family waves F1, F2); saved in word 43 ----
+// Warmth per neighbour, the dear one (0 none, else 1 + the neighbour), the visited-today, family-day and dear-one-day flags.
+global fm_warm: i64[3] = [0, 0, 0];
+global fm_sweet: i64 = 0;
+global fm_visited: i64 = 0;
+global fm_famday: i64 = 0;
+global fm_dearday: i64 = 0;
+// What COUNT STARS TOGETHER lacks, worked out once when the letter opens (the house cannot change while it is open).
+global letter_stars_lack: i64 = 0;
+// Words 43..46 as loaded without this build's bits (0-22, 25-30 of word 43), written back so a later wave's data survives.
+global ext_raw: i64[4] = [0, 0, 0, 0];
+// The visit (not saved). vis_on: 1 while the visitor is here, 2 on the way out. fm_who: which neighbour. fm_pick: the
+// neighbour the INVITE row names. fm_job: the verb in progress, at vis_job_cell (Wick's tile is fm_wick_goal).
+global vis_on: i64 = 0;
+global fm_who: i64 = 0;
+global fm_pick: i64 = 0;
+global fm_heart_until: i64 = 0;
+global fm_wick_goal: i64 = 0;
+global fm_visitor_tile: i64 = 0;
+global fm_seat: i64 = 0;
+global vis_cell: i64 = 0;
+global vis_next: i64 = 0;
+global vis_goal: i64 = 0;
+global vis_step: i64 = 0;
+global fm_face: i64 = 0;
+global fm_wait: i64 = 0;
+global fm_left: i64 = 0;
+global fm_gain: i64 = 0;
+global fm_job: i64 = 0;
+global vis_job_cell: i64 = 0;
+global vis_job_ticks: i64 = 0;
+global fx_x: i64 = 0;
+global fx_y: i64 = 0;
+global fx_t: i64 = 0;
+global g_rank: i64 = 0;
+global g_merit: i64 = 0;
+global w_wmood: i64 = 1;
+global g_ev: i64 = 0;
+global g_svt: i64 = -1000;
+

@@ -1,0 +1,229 @@
+// ------------------------------------------------------------ hud
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = v;
+    while (r >= 10) { r = r / 10; n += 1; }
+    return n;
+}
+
+// Top-left: flame icon + score, heat pips below. Top-right: BEST.
+fn draw_hud() {
+    spr(S_ICON, 2, 2, 0);
+    color(VOID); cursor(10, 4); num(g_score);
+    color(FROST); cursor(9, 3); num(g_score);
+    color(VOID); cursor(160 - (19 + 4 * digits(g_hi)), 4); text("BEST "); num(g_hi);
+    color(FOG); cursor(159 - (19 + 4 * digits(g_hi)), 3); text("BEST "); num(g_hi);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        color(i < g_heat ? AMBER : DUSK);
+        rect(2 + i * 5, 11, 3, 4);
+        if (i < g_heat) { pset(3 + i * 5, 10, GLOW); }
+    }
+}
+
+fn draw_banner() {
+    textscale(2);
+    if (g_tier == 1) { center_text("GALE", 24, FROST, VOID); }
+    else if (g_tier == 2) { center_text("SLEET", 24, FROST, VOID); }
+    else if (g_tier == 3) { center_text("SQUALL", 24, FROST, VOID); }
+    else { center_text("TEMPEST", 24, FROST, VOID); }
+    textscale(1);
+    center_text("THE STORM RISES", 40, AMBER, VOID);
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) { color(shadow); cursor(x + 1, y + 1); text(s); }
+    color(col); cursor(x, y); text(s);
+}
+
+// "LABEL 123", centred (the label ends with a space)
+fn center_num(s: u8[], v: i64, y: i64, col: i64) {
+    let x: i64 = (160 - (textw(s) + 4 * digits(v))) / 2;
+    color(col); cursor(x, y); text(s); num(v);
+}
+
+// ------------------------------------------------------------ game flow
+fn reset_run() {
+    for (let mut i: i64 = 0; i < MAXH; i += 1) { hz[i].kind = K_NONE; }
+    g_py = GY * FP; g_vy = 0; g_ground = true; g_flared = false;
+    g_heat = START_HEAT; g_inv = 0; g_land = 0; g_fx = 0; g_pop = 0;
+    g_speed = SPEED_START; g_dist = 0; g_next = 140 * FP; g_kindle_next = 600 * FP;
+    g_score = 0; g_sacc = 0; g_newbest = false; g_shake = 0;
+    g_tier = 0; g_banner = 0;
+}
+
+fn update_play() {
+    g_dist += g_speed;
+    g_hills += g_speed / 4;
+    let tier: i64 = storm_tier();
+    if (tier != g_tier) { g_tier = tier; if (tier > 0) { storm_rises(); } }
+    if (g_banner > 0) { g_banner -= 1; }
+    let cap: i64 = speed_cap();
+    if (g_t % RAMP_EVERY == 0 && g_speed < cap) { g_speed += 1; }
+    if (g_speed > cap) { g_speed = cap; }     // lowering the cap takes effect at once
+    if (g_pop > 0) { g_pop -= 1; }
+    g_sacc += g_speed;
+    while (g_sacc >= 4 * FP) {
+        g_sacc -= 4 * FP;
+        let before: i64 = g_score / 500;
+        g_score += g_heat;
+        if (g_score / 500 != before) { voice(1, 6); tone(1568, 1568, 40); }
+    }
+    g_next -= g_speed;
+    if (g_next <= 0) { if (g_tier > 0) { spawn_late(); } else { spawn(); } }
+    g_kindle_next -= g_speed;
+    if (g_kindle_next <= 0) {
+        add_haz(K_KINDLE, 164, 80 + rnd(22), 5);
+        g_kindle_next = kindle_gap();
+    }
+    update_player();
+    update_hazards();
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// C ionian, 129 bpm, 8 bars, lead square vol 6. Call tune_title(); to play it.
+fn tune_title() {
+    music(r"""tune title tps 7 key C mode major lead square 6
+lead   4.344.5.7.997.4.|4.4.457.8.8.656.|5.455.6.7.997.5.|3.2.000.0.1.000.|4.344.5.7.997.4.|5.5.568.a.a.767.|4.344.5.6.886.4.|4.5.768.7.8.977.
+bass   r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.r.f.|r.o.r.o.r.o.f.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2...............
+drums  5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.4.|5.4.3.4.5.4.3.62
+chords 04530340
+    """);
+}
+// @tune title end
+
+// @tune play begin  gen=1 mood=tense seed=1 rolls=0.0.0.0.0
+// E phrygian, 129 bpm, 4 bars, lead saw vol 5. Call tune_play(); to play it.
+fn tune_play() {
+    music(r"""tune play tps 7 key E mode phrygian lead saw 5
+lead   4.3...4.7..7....|5...5.7.7...5.5.|6.5...6.8..8....|4...4.2.1...1.0.
+bass   r.r.r.r.r.r.o.r.|r.r.r.r.r.r.o.r.|r.r.r.r.r.r.o.r.|r.r.r.r.r.r.f.t.
+arp    -...............|-...............|-...............|-...............
+drums  5..524141.4.6.4.|5..534141.4.6.4.|5..524141.4.6.4.|5..534141.4.6.62
+chords 0564
+    """);
+}
+// @tune play end
+
+// music: which tune belongs to the mode (called where the mode changes, and from @on_reload)
+fn music_scene() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_play(); }
+    else { music_stop(); }
+}
+
+// the length in ms of the jingle that starts at SEQ[i] (6 ticks per note)
+fn seq_ms(i: i64) -> i64 {
+    let mut n: i64 = 0;
+    while (SEQ[i + n] >= 0) { n += 1; }
+    return n * 100;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    g_hi = load(0);
+    reset_run();
+    g_mode = M_TITLE;
+    music_scene();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();          // pick up edited pixel art without a reset
+    music_scene();
+}
+
+@on_tick
+fn tick() {
+    if (btnp(SELECT)) { g_debug = !g_debug; }
+    tick_seq();
+    if (!(g_mode == M_PLAY && g_paused)) { update_sky(); }
+    g_t += 1;
+
+    if (g_mode == M_TITLE) {
+        g_hills += 96; g_dist += 128;
+        update_rain(1);
+        update_parts();
+        draw_world();
+        let fr: i64 = (g_t / 8) % 2;
+        tint_flame();
+        spr(S_F3A + fr, 72, 58, 4);
+        palreset();
+        if (g_t % 4 == 0) { emit((76 + rnd(8)) * FP, 60 * FP, rnd(64) - 32, -96 - rnd(96), 16 + rnd(10), GLOW); }
+        draw_parts();
+        textscale(2);
+        center_text("LAST EMBER", 26, AMBER, EMBER);
+        textscale(1);
+        if ((g_t / 20) % 2 == 0) { center_text("PRESS A", 92, FROST, -1); }
+        center_num("BEST ", g_hi, 102, FOG);
+        center_text("A/B/UP JUMP, AGAIN TO FLARE", 127, MIST, -1);
+        center_text("DOWN DROP   START PAUSE", 135, MIST, -1);
+        if (btnp(BTN_A) || btnp(START)) {
+            reset_run();
+            g_mode = M_PLAY; g_t = 0;
+            music_scene();
+            play_seq(0);
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            if (g_paused) { music_pause(1); } else { music_pause(0); }
+            voice(1, 6); tone(880, 440, 60);
+        }
+        if (!g_paused) {
+            update_play();
+            update_rain(1 + g_speed / 256);
+            update_parts();
+        }
+    } else {
+        // M_OVER: the world stops, smoke rises
+        update_rain(1);
+        update_parts();
+        if (g_t % 6 == 0 && g_t < 120) { emit((PX + 3 + rnd(3)) * FP, (GY - 5) * FP, rnd(64) - 32, -80 - rnd(60), 30, FOG); }
+    }
+
+    let frozen: bool = g_mode == M_PLAY && g_paused;
+    let sx: i64 = (g_shake > 0 && !frozen) ? rnd(3) - 1 : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+    camera(sx, 0);
+    draw_world();
+    if (g_mode == M_PLAY && g_banner > 0 && (g_banner > 40 || (g_banner / 5) % 2 == 0)) { draw_banner(); }   // under the hazards
+    draw_hazards();
+    if (g_mode == M_PLAY) { draw_player(); } else { spr(S_COAL, PX, GY - 6, 0); }
+    draw_parts();
+    if (g_mode == M_PLAY && g_pop > 0) {
+        color(g_pop % 8 < 4 ? GLOW : AMBER);
+        cursor(PX + 10, g_py / FP - 18 - (45 - g_pop) / 4);
+        text("+"); num(g_pop_v);
+    }
+    if (g_debug) { draw_debug(); }
+    camera(0, 0);
+    draw_hud();
+
+    if (g_mode == M_PLAY && g_paused) {
+        textscale(2); center_text("PAUSED", 56, FROST, VOID); textscale(1);
+    }
+    if (g_mode == M_OVER) {
+        color(VOID); rect(22, 34, 116, 64);
+        color(STEEL); rectb(22, 34, 116, 64);
+        textscale(2); center_text("SNUFFED OUT", 40, FLAME, CINDER); textscale(1);
+        center_num("SCORE ", g_score, 58, MIST);
+        center_num("BEST ", g_hi, 66, FOG);
+        if (g_newbest && (g_t / 10) % 2 == 0) { center_text("NEW BEST!", 76, GLOW, -1); }
+        if (g_t > 40) {
+            if ((g_t / 20) % 2 == 0) { center_text("A: RELIGHT", 87, FROST, -1); }
+            if (btnp(BTN_A) || btnp(START)) {
+                reset_run();
+                g_mode = M_PLAY; g_t = 0;
+                music_scene();
+                play_seq(0);
+            }
+        }
+    }
+}

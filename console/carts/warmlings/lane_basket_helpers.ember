@@ -1,0 +1,271 @@
+// ------------------------------------------------------------ the title, the lane, the goal card
+fn new_game() {
+    for (let mut h: i64 = 0; h < HOUSES; h += 1) { glints[h] = h < START_HOUSE ? 1 : 0; }
+    for (let mut f: i64 = 0; f < 6; f += 1) { hp[f] = 0; stars[f] = 0; life_tricks[f] = 0; own[f] = 0; shiny[f] = 0; dups[f] = 0; }
+    hp[0] = HEART_AT[0];
+    for (let mut i: i64 = 0; i < 3; i += 1) { mantel_wrap[i] = 0; mantel_warmth[i] = 0; }
+    g_friends = 1;
+    g_buttons = 0;
+    g_pity = 0;
+    for (let mut i: i64 = 0; i < 3; i += 1) { helpers[i] = 0; wish_id[i] = 0; wish_n[i] = 0; }
+    g_night = 0;
+    g_since_night = 0;
+    g_candles = 0;
+    g_waiting = 0;
+    g_carried = 0;
+    g_streak = 0;
+    g_decor_own = 0;
+    g_decor_show = 0;
+    g_serial = 0;
+    g_salt = rnd(64);
+    g_life_matches = 0;
+    g_best_chain_ever = 0;
+    g_flags = 0;
+    tips_seen = TIPS_MIGRATED;
+    g_has_save = true;
+    g_sel_house = START_HOUSE;
+    for (let mut i: i64 = 0; i < 64; i += 1) { sv[i] = -1; }
+    drop_board();
+    save_all();
+}
+
+fn enter_lane() {
+    g_mode = M_LANE;
+    g_screen_t = 0;
+    g_wick_x = 8 + g_sel_house * 32 + 9;
+    music_scene();
+    if (night_due()) { begin_night(); }
+    if (helpers[0] + helpers[1] + helpers[2] > 0) { screen_tip_show(22); }
+    if (g_night > 0) { screen_tip_show(23); }
+    if (g_candles > 0) { screen_tip_show(28); }
+    if (g_night > 1) { screen_tip_show(29); }
+}
+
+fn update_title() {
+    g_screen_t += 1;
+    if (g_confirm) {
+        if (btnp(BTN_A)) { new_game(); g_confirm = false; enter_lane(); }
+        else if (btnp(BTN_B)) { g_confirm = false; }
+        return;
+    }
+    if (btnp(BTN_B) && g_has_save) { g_confirm = true; return; }
+    if (btnp(BTN_A) || btnp(START)) {
+        if (!g_has_save) { new_game(); }
+        else { g_sel_house = board_waits() ? (sv[27] & 63) : first_unlit(); }
+        enter_lane();
+    }
+}
+
+fn first_unlit() -> i64 {
+    for (let mut h: i64 = 0; h < HOUSES; h += 1) { if (glints[h] == 0) { return h; } }
+    return HOUSES - 1;
+}
+
+fn update_lane() {
+    g_screen_t += 1;
+    if (btnp(LEFT) && g_sel_house > 0) { g_sel_house -= 1; voice(0, 3); tone(660, 660, 15); }
+    if (btnp(RIGHT) && g_sel_house < HOUSES - 1 && house_open(g_sel_house + 1)) { g_sel_house += 1; voice(0, 3); tone(660, 660, 15); }
+    let target: i64 = 8 + g_sel_house * 32 + 9;
+    if (g_wick_x < target) { g_wick_x = min_i64(g_wick_x + 2, target); }
+    else if (g_wick_x > target) { g_wick_x = max_i64(g_wick_x - 2, target); }
+    if (btnp(BTN_A) && g_screen_t > LANE_A_GUARD && house_open(g_sel_house)) { g_mode = M_CARD; g_screen_t = 0; voice(1, 6); tone(660, 880, 40); }
+    if (btnp(UP)) { enter_mantel(false); }
+    if (btnp(DOWN)) { g_mode = M_ALBUM; g_screen_t = 0; g_album_page = 0; music_scene(); }
+    if (btnp(SELECT)) { enter_basket(); }
+    if (btnp(BTN_B) && g_night > 0) { g_mode = M_WISHES; g_screen_t = 0; }
+    if (btnp(START)) { g_mode = M_TITLE; g_screen_t = 0; }
+}
+
+fn waiting_here() -> bool { return board_waits() && (sv[27] & 63) == g_sel_house; }
+
+fn update_card() {
+    g_screen_t += 1;
+    if (waiting_here()) { screen_tip_show(30); }
+    if (btnp(BTN_B)) { if (g_card_ask) { g_card_ask = false; } else { enter_lane(); } return; }
+    let here: bool = waiting_here();
+    let t: i64 = tip_of_house(g_sel_house);
+    if (btnp(SELECT) && !here && TIPS == 1 && t >= 0 && tip_seen(t) && g_screen_t > CARD_A_GUARD) { g_force_tip = t; }
+    if (here && !g_card_ask && btnp(START)) { g_card_ask = true; return; }
+    if (here && !g_card_ask) {
+        if (btnp(BTN_A) && g_screen_t > CARD_A_GUARD) { g_mode = M_BOARD; resume_house(); }
+        return;
+    }
+    if ((btnp(BTN_A) || g_force_tip >= 0) && g_screen_t > CARD_A_GUARD) {
+        g_card_ask = false;
+        if (board_waits()) { credit_board(); }
+        start_house(g_sel_house);
+        g_mode = M_BOARD;
+        music_scene();
+    }
+}
+
+// ------------------------------------------------------------ Granny's Basket
+fn no_match_cue() { voice(0, 5); tone(220, 160, 80); }
+
+fn item_name(i: i64) {
+    switch (i) {
+        case 0: text("WARM MILK"); return;
+        case 1: text("KETTLE"); return;
+        case 2: text("HEARTH BREATH"); return;
+        case 3: text("WOODPILE"); return;
+        case 4: text("MITTEN LINE"); return;
+        case 5: text("BIRD FEEDER"); return;
+        case 6: text("DOOR WREATHS"); return;
+        case 7: text("SLED"); return;
+        case 8: text("BENCH AND BLANKET"); return;
+        case 9: text("ROOF CAT"); return;
+        default: text("FLOWER BOX"); return;
+    }
+}
+
+fn has_decor(i: i64) -> bool { return i >= 3 && ((g_decor_own >> (i - 3)) & 1) != 0; }
+fn decor_shown(i: i64) -> bool { return ((g_decor_show >> (i - 3)) & 1) != 0; }
+
+fn item_desc(i: i64) {
+    switch (i) {
+        case 0: text("A FRIEND YOU PICK GROWS A SIZE"); return;
+        case 1: text("EVERY SLEEPY ONE GETS ROSY CHEEKS"); return;
+        case 2: text("FOR 3 MOVES, NO NEW ONES OF A KIND"); return;
+        default: text(has_decor(i) ? "ON THE LANE. A: SHOW OR HIDE" : "A DECORATION FOR THE LANE"); return;
+    }
+}
+
+fn enter_basket() {
+    g_mode = M_BASKET;
+    g_screen_t = 0;
+    g_basket_say = 0;
+    g_basket_say_t = BEAT_TICKS;
+    screen_tip_show(22);
+    if (g_decor_own != 0) { screen_tip_show(27); }
+    music_scene();
+}
+
+// the shelves: the three helpers, then four decorations on each of the other two; a pick's x + y * 256, and
+// where LEFT, RIGHT, UP and DOWN go from it
+const SHELF_AT: i64[11] = [7944, 7978, 8012, 12808, 12834, 12860, 12886, 18952, 18978, 19004, 19030];
+const SHELF_MOVE: i64[44] = [0, 1, 0, 3, 0, 2, 1, 4, 1, 2, 2, 6, 3, 4, 0, 7, 3, 5, 1, 8, 4, 6, 2, 9, 5, 6, 2, 10, 7, 8, 3, 7, 7, 9, 4, 8, 8, 10, 5, 9, 9, 10, 6, 10];
+
+fn move_basket_pick() {
+    let mut j: i64 = g_basket_i;
+    for (let mut d: i64 = 0; d < 4; d += 1) { if (btnp(d)) { j = SHELF_MOVE[g_basket_i * 4 + d]; } }
+    if (j == g_basket_i) { return; }
+    g_basket_i = j;
+    g_basket_say_t = 0;
+    voice(0, 3);
+    tone(660, 660, 15);
+}
+
+fn basket_says(line: i64) {
+    g_basket_say = line;
+    g_basket_say_t = BEAT_TICKS;
+}
+
+fn update_basket() {
+    g_screen_t += 1;
+    if (g_basket_say_t > 0) { g_basket_say_t -= 1; }
+    if (btnp(BTN_B)) { enter_lane(); return; }
+    move_basket_pick();
+    if (!btnp(BTN_A) || g_screen_t <= LANE_A_GUARD) { return; }
+    let i: i64 = g_basket_i;
+    if (has_decor(i)) {
+        g_decor_show = g_decor_show ^ (1 << (i - 3));
+        save_all();
+        return;
+    }
+    if (i < 3 && helpers[i] >= BOOST_MAX) { basket_says(3); no_match_cue(); return; }
+    if (g_buttons < PRICE[i]) { basket_says(2); no_match_cue(); return; }
+    g_buttons -= PRICE[i];
+    if (i < 3) { helpers[i] += 1; }
+    else { g_decor_own = g_decor_own | (1 << (i - 3)); g_decor_show = g_decor_show | (1 << (i - 3)); screen_tip_show(27); }
+    basket_says(1);
+    play_seq(J_PARCEL);
+    save_all();
+}
+
+// ------------------------------------------------------------ the pause menu
+fn update_pause() {
+    if (btnp(UP) && g_pause_i > 0) { g_pause_i -= 1; }
+    if (btnp(DOWN) && g_pause_i < 5) { g_pause_i += 1; }
+    if (btnp(START) || (btnp(BTN_A) && g_pause_i == 0) || btnp(BTN_B)) { set_paused(false); return; }
+    if (!btnp(BTN_A)) { return; }
+    if (g_pause_i == 1) { g_show_hint = 120; set_paused(false); }
+    else if (g_pause_i == 2) { g_book = true; g_book_page = 0; }
+    else if (g_pause_i == 3) { g_helper_panel = true; g_helper_i = 0; }
+    else if (g_pause_i == 4) { g_music = 1 - g_music; music_volume(g_music == 1 ? 15 : 0); save_all(); }
+    else if (g_pause_i == 5) {
+        if (sv[26] != SB_MAGIC) {
+            g_life_matches = min_i64(g_life_matches + g_warm_gain, LIFE_MATCHES_CAP);
+            warm_front(g_warm_gain);
+            g_buttons = min_i64(g_buttons + g_btn_house, 999999);
+        }
+        set_paused(false);
+        save_all();
+        enter_lane();
+    }
+}
+
+// ------------------------------------------------------------ helpers on the board
+// 0 when the helper can be used now, else the reason's number (the panel's line)
+fn helper_why(i: i64) -> i64 {
+    if (g_tip >= 0) { return 1; }
+    if (((g_used >> i) & 1) != 0) { return 2; }
+    if (helpers[i] == 0) { return 3; }
+    for (let mut c: i64 = 0; c < NC; c += 1) {
+        if (i == 0 && size_of(c) != 0 && size_of(c) < 3) { return 0; }
+        if (i == 1 && fixed(c) && spc_of(c) <= SUB_SLEEPER && !warm_at(c)) { return 0; }
+    }
+    return i == 2 ? 0 : 4 + i;
+}
+
+fn spend_helper(i: i64) {
+    helpers[i] -= 1;
+    g_used = g_used | (1 << i);
+    play_seq(J_HEART);
+    save_all();
+    save_board();
+}
+
+fn use_helper(i: i64) {
+    screen_tip_show(24 + i);
+    if (i != 1) { g_armed_helper = i; g_sel = -1; return; }
+    for (let mut c: i64 = NC - 1; c >= 0; c -= 1) {
+        if (fixed(c) && spc_of(c) <= SUB_SLEEPER && !warm_at(c)) { soot_layers[c] = ((soot_layers[c] as i64) | WARM_BIT) as u8; spark_burst(c, BLAZE); ev(19, c); }
+    }
+    spend_helper(1);
+}
+
+fn pick_helper() {
+    let c: i64 = g_cy * N + g_cx;
+    if (g_armed_helper == 0) {
+        if (size_of(c) == 0 || size_of(c) >= 3) { no_match_cue(); return; }
+        bd[c] = piece(kind_of(c), 0, size_of(c) + 1);
+        spark_burst(c, FROST);
+        ev(18, c);
+    } else {
+        if (matchable(c) == 0) { no_match_cue(); return; }
+        g_breath_kind = kind_of(c);
+        g_breath_moves = BREATH_MOVES;
+        ev(20, c);
+    }
+    spend_helper(g_armed_helper);
+    g_armed_helper = -1;
+}
+
+fn update_helper_panel() {
+    if (btnp(BTN_B) || btnp(START)) { g_helper_panel = false; return; }
+    if (btnp(UP) && g_helper_i > 0) { g_helper_i -= 1; }
+    if (btnp(DOWN) && g_helper_i < 2) { g_helper_i += 1; }
+    if (!btnp(BTN_A)) { return; }
+    if (helper_why(g_helper_i) != 0) { no_match_cue(); return; }
+    set_paused(false);
+    use_helper(g_helper_i);
+}
+
+fn set_paused(p: bool) {
+    g_paused = p;
+    g_pause_i = 0;
+    g_book = false;
+    g_helper_panel = false;
+    if (p) { music_pause(1); } else { music_pause(0); }
+}
+

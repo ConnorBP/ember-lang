@@ -1,0 +1,20 @@
+// does not parse: a stray brace, a missing paren, an unclosed block
+global a: i64 = 0;
+fn stray() {
+    a = 3;
+    }
+    a = 4;
+}
+fn paren(n: i64 {
+    a = n;
+}
+fn unclosed() {
+    if (a > 0) {
+        a = 5;
+    a = 6;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    stray();
+}

@@ -1,0 +1,8 @@
+// expect: 42
+constexpr fn fib(n: i64) -> i64 { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+constexpr fn heavy() -> i64 {
+    return fib(40) + fib(40) + fib(40) + fib(40) + fib(40) + fib(40) + fib(40) + fib(40);
+}
+static_assert(sq(3) == 9, "sq");
+fn main() -> i64 { return 42; }

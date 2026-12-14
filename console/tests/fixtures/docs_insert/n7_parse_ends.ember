@@ -1,0 +1,15 @@
+// parse errors only (no lex error): a missing ';' or operand just before a closing brace
+global a: i64 = 0;
+fn nosemi() { a = 1 }
+fn nosemi2() {
+    a = 2 }
+fn opend() {
+    a = 5 + }
+fn fine() {
+    a = 6;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    nosemi();
+}

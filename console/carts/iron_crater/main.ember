@@ -1,0 +1,173 @@
+// IRON CRATER - a destructible-terrain artillery tank battle game for Ember Pocket.
+//
+// Command your armored tank across five volcanic battlefields (or challenge a friend
+// in 2P hotseat). Blast circular craters into layered rock, collapse enemy cover,
+// drop rivals into pits, and read the shifting wind to land direct hits.
+//
+//   LEFT / RIGHT   drive tank (uses turn fuel)
+//   UP / DOWN      raise or lower turret barrel
+//   HOLD A         charge shot power; release to fire (tap A mid-flight to split cluster)
+//   B              cycle weapon: SHL (standard), HVY (crater buster), SPL (3-way cluster)
+//   SELECT         flip turret left / right
+//   START          pause
+
+import "constants.ember";
+import "audio.ember";
+import "world.ember";
+import "projectiles.ember";
+import "tanks.ember";
+import "render.ember";
+
+fn start_stage(stage: i64) {
+    g_stage = stage;
+    g_turn_num = 1;
+    generate_world(stage);
+    setup_stage_tanks(stage);
+    g_active = 0;
+    g_charging = false;
+    g_state = ST_INTRO;
+    g_st_t = 0;
+}
+
+fn start_new_game() {
+    g_score = 0;
+    g_newbest = false;
+    g_craters = 0;
+    g_shots = 0;
+    g_hits = 0;
+    g_paused = false;
+    g_mode = M_PLAY;
+    g_t = 0;
+    start_stage(1);
+    music_for_mode();
+    play_jingle(0);
+}
+
+fn setup_title_demo() {
+    g_mode = M_TITLE;
+    g_t = 0;
+    g_paused = false;
+    generate_world(1);
+    // Carve two dramatic showcase craters on the title backdrop
+    carve_crater(64, terr_at(64), 10);
+    carve_crater(96, terr_at(96), 12);
+    for (let mut pass: i64 = 0; pass < 8; pass += 1) { step_terrain_settle(); }
+    reset_tank(0, 0, 0, 0, 24, 100, 42);
+    reset_tank(1, 1, 1, 0, 134, 100, 138);
+    tk_alive[2] = 0;
+    tk_mhp[2] = 0;
+    g_active = 0;
+    g_state = ST_AIM;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    g_hi = load(0);
+    setup_title_demo();
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    tick_audio();
+    g_t += 1;
+
+    if (g_mode == M_TITLE) {
+        update_effects();
+        update_tank_physics();
+        // Occasional decorative background blast on the title ridge
+        if (g_t % 95 == 45) {
+            let bx: i64 = 60 + rnd(40);
+            let by: i64 = terr_at(bx);
+            spawn_blast(bx, by, 10);
+            burst_fire(bx, by, 7);
+        }
+        if (btnp(UP) || btnp(DOWN) || btnp(LEFT) || btnp(RIGHT) || btnp(SELECT)) {
+            g_vs_p2 = !g_vs_p2;
+            sfx_ui();
+        }
+        draw_title_screen();
+        if (btnp(BTN_A) || btnp(START)) {
+            start_new_game();
+        }
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            sfx_ui();
+        }
+        if (g_paused) {
+            if (btnp(BTN_B)) {
+                music_pause(0);
+                setup_title_demo();
+                music_for_mode();
+                return;
+            }
+        } else {
+            g_st_t += 1;
+            update_effects();
+            step_terrain_settle();
+            let falling: bool = update_tank_physics();
+
+            if (g_state == ST_INTRO) {
+                if (g_st_t >= 48 || btnp(BTN_A)) {
+                    start_turn(0);
+                }
+            } else if (g_state == ST_AIM) {
+                if (!falling) { update_human_turn(g_active); }
+            } else if (g_state == ST_AI_WAIT || g_state == ST_AI_AIM) {
+                if (!falling) { update_ai_turn(g_active); }
+            } else if (g_state == ST_FLIGHT) {
+                update_shells();
+            } else if (g_state == ST_SETTLE) {
+                if (g_st_t >= 18 && !falling && g_settle_ticks <= 0 && !any_blast_active()) {
+                    advance_turn();
+                }
+            } else if (g_state == ST_CLEAR) {
+                if (g_st_t >= 75 || (g_st_t >= 25 && btnp(BTN_A))) {
+                    start_stage(g_stage + 1);
+                }
+            }
+        }
+
+        let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(5) - 2) : 0;
+        camera(sx, sy);
+        draw_sky();
+        draw_terrain();
+        draw_blocks();
+        draw_tanks();
+        draw_shells();
+        draw_blasts();
+        draw_parts();
+        draw_pops();
+        camera(0, 0);
+        draw_hud();
+        draw_play_overlays();
+        return;
+    }
+
+    // M_VICTORY or M_OVER
+    update_effects();
+    update_tank_physics();
+    draw_end_screen();
+    if (g_t > 36) {
+        if (btnp(BTN_A) || btnp(START)) {
+            start_new_game();
+        } else if (btnp(BTN_B)) {
+            setup_title_demo();
+            music_for_mode();
+        }
+    }
+}

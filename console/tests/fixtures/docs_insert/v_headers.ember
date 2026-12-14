@@ -1,0 +1,31 @@
+// headers split over lines, comments between header and brace, functions sharing lines
+global a: i64 = 0;
+global gl: fn(i64) -> i64 = fn(v: i64) -> i64 { return v + 1; };
+
+@on_reload
+fn reload() { a = 0; }
+fn long_ret(a1: i64,
+            a2: i64)
+    -> i64
+{ return a1 + a2; }
+fn cmt_between() -> i64
+// a comment line between header and brace { fn z() {
+/* and a block one } */
+{
+    return 1;
+}
+fn ab() { a = 1; } fn cd() { a = 2; } fn ef() { a = 3; }
+fn gh() {
+    a = 4;
+} fn ij() {
+    a = 5;
+}
+fn kl(
+    x: i64
+) {
+    a = x;
+}
+fn mn(x: i64) { if (x > 0) { a = 1; }
+    a = 2; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { cls(0); reload(); a = long_ret(1, 2) + cmt_between(); ab(); cd(); ef(); gh(); ij(); kl(1); mn(1); }

@@ -1,0 +1,365 @@
+// ------------------------------------------------------------ sparks
+fn kind_color(k: i64) -> i64 {
+    if (k == 1) { return GLOW; }
+    if (k == 2) { return FLAME; }
+    if (k == 3) { return BLAZE; }
+    if (k == 4) { return MIST; }
+    if (k == 6) { return AMBER; }
+    return TIDE;
+}
+
+fn spark_burst(c: i64, col: i64) {
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        fx_x[fx_i] = (BX + (c % N) * CELL + 2 + rnd(8)) as u8;
+        fx_y[fx_i] = (BY + (c / N) * CELL + 2 + rnd(8)) as u8;
+        fx_t[fx_i] = 24;
+        fx_c[fx_i] = col as u8;
+        fx_i = (fx_i + 1) % 24;
+    }
+}
+
+const BUTTON_X: i64 = BX + N * CELL + 6;   // the MOVES column
+const BUTTON_Y: i64 = 27;
+const BUTTON_FLIGHT: i64 = 24;
+
+fn fly_button(c: i64) {
+    bt_x[bt_i] = (BX + (c % N) * CELL + 2) as u8;
+    bt_y[bt_i] = (BY + (c / N) * CELL + 2) as u8;
+    bt_t[bt_i] = BUTTON_FLIGHT as u8;
+    bt_i = (bt_i + 1) % 4;
+}
+
+fn update_sparks() {
+    for (let mut i: i64 = 0; i < 4; i += 1) { if (bt_t[i] > 0) { bt_t[i] -= 1; } }
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        if (fx_t[i] > 0) {
+            fx_t[i] -= 1;
+            fx_y[i] = ((fx_y[i] as i64) - 1) as u8;
+            if (fx_t[i] % 6 == 0) { fx_x[i] = ((fx_x[i] as i64) + rnd(3) - 1) as u8; }
+        }
+    }
+}
+
+fn draw_sparks() {
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        if (bt_t[i] > 0) {
+            let k: i64 = BUTTON_FLIGHT - (bt_t[i] as i64);
+            let x: i64 = bt_x[i] as i64;
+            let y: i64 = bt_y[i] as i64;
+            spr(S_ICON_BUTTON, x + (BUTTON_X - x) * k / BUTTON_FLIGHT, y + (BUTTON_Y - y) * k / BUTTON_FLIGHT, 0);
+        }
+    }
+    for (let mut i: i64 = 0; i < 24; i += 1) {
+        if (fx_t[i] > 0) { pset(fx_x[i] as i64, fx_y[i] as i64, fx_t[i] > 6 ? (fx_c[i] as i64) : STEEL); }
+    }
+}
+
+// ------------------------------------------------------------ drawing the board
+fn tint_friend(f: i64) {
+    // add `if (f == 2) { pal(GLOW, SPARK); }` here to recolour Coalby
+}
+
+fn draw_friend(v: i64, x: i64, y: i64) {
+    let size: i64 = (v >> 5) & 3;
+    let f: i64 = v & 7;
+    let id: i64 = S_FRIEND + (f - 1) * 3 + size - 1;
+    if (size == 1) { spr(id, x + 1, y + 2, 0); }
+    else { spr(id, x, y, 0); }
+    if (size == 3) {
+        palreset();
+        color((frame() / 8) % 2 == 0 ? GLOW : AMBER);
+        circb(x + 5, y + 5, 6);
+    }
+}
+
+fn draw_pop(x: i64, y: i64) {
+    color(g_t < 6 ? SPARK : GLOW);
+    circb(x + 5, y + 5, 1 + g_t / 2);
+}
+
+fn blush(c: i64, x: i64, y: i64) {
+    if (warm_at(c)) { pset(x + 2, y + 6, FLAME); pset(x + 7, y + 6, FLAME); }
+}
+
+fn draw_fixed(v: i64, c: i64, x: i64, y: i64) {
+    if (((v >> 3) & 3) == SUB_CLUMP) { spr(S_CLUMP, x, y, 0); return; }
+    if (warm_at(c)) { pal(MIST, AMBER); }
+    if (((v >> 3) & 3) == SUB_SLEEPER) {
+        spr(S_SLEEPER, x, y, 0);
+        palreset();
+        blush(c, x, y);
+        if ((frame() / 30) % 2 == 0) { for (let mut i: i64 = 0; i < 3; i += 1) { pset(x + i, y, FROST); pset(x + i, y + 2, FROST); } pset(x + 1, y + 1, FROST); }
+        return;
+    }
+    spr(S_KINDLING, x, y, 0);
+    palreset();
+    blush(c, x, y);
+}
+
+fn draw_piece(c: i64, x: i64, y: i64) {
+    let v: i64 = bd[c] as i64;
+    if (v == 0) { return; }
+    if (g_phase == P_POP && ((mark[c] as i64) & M_GONE) != 0 && v < 32 && (v & 7) != NON_TREAT) { draw_pop(x, y); return; }
+    if ((v & 7) == NON_TREAT) { draw_fixed(v, c, x, y); return; }
+    if (v >= 32) { tint_friend(v & 7); draw_friend(v, x, y); palreset(); return; }
+    spr(S_TREAT + (v & 7) - 1, x, y, 0);
+    if (v >= 8) { spr(S_SPECIAL + ((v >> 3) & 3) - 1, x - 1, y - 1, 0); }
+}
+
+fn cell_x(c: i64) -> i64 { return BX + (c % N) * CELL + INSET; }
+fn cell_y(c: i64) -> i64 { return BY + (c / N) * CELL + INSET + (off[c] as i64); }
+
+fn draw_swapping() {
+    let mut p: i64 = g_t;
+    if (g_phase == P_BACK) { p = SWAP_T - g_t; }
+    let ax: i64 = cell_x(g_sa);
+    let ay: i64 = cell_y(g_sa);
+    let bx: i64 = cell_x(g_sb);
+    let by: i64 = cell_y(g_sb);
+    draw_piece(g_sa, ax + (bx - ax) * p / SWAP_T, ay + (by - ay) * p / SWAP_T);
+    draw_piece(g_sb, bx + (ax - bx) * p / SWAP_T, by + (ay - by) * p / SWAP_T);
+}
+
+fn draw_soot(c: i64, x: i64, y: i64) {
+    let layers: i64 = soot_at(c);
+    color(layers == 1 ? STEEL : SLATE);
+    rect(x, y, CELL, CELL);
+}
+
+fn draw_soot_smudge(c: i64, x: i64, y: i64) {
+    let layers: i64 = soot_at(c);
+    color(layers == 1 ? FOG : MIST);
+    rect(x, y, 3, 3);
+    rect(x + CELL - 3, y + CELL - 3, 3, 3);
+    if (layers == 2) { rect(x + CELL - 3, y, 3, 3); rect(x, y + CELL - 3, 3, 3); }
+}
+
+fn draw_frost(c: i64, x: i64, y: i64) {
+    spr(S_FROST, x, y, 0);
+    if (frost_at(c) == 2) { color(TIDE); rectb(x + 1, y + 1, 10, 10); }
+}
+
+fn draw_board() {
+    color(DUSK);
+    rect(BX - 2, BY - 2, N * CELL + 4, N * CELL + 4);
+    color(NIGHT);
+    for (let mut y: i64 = 0; y < N; y += 1) {
+        for (let mut x: i64 = (y % 2); x < N; x += 2) { rect(BX + x * CELL, BY + y * CELL, CELL, CELL); }
+    }
+    if (g_holes) {
+        color(VOID);
+        for (let mut h: i64 = 0; h < NC; h += 1) { if (hole(h)) { rect(BX + (h % N) * CELL, BY + (h / N) * CELL, CELL, CELL); } }
+    }
+    let swapping: bool = g_phase == P_SWAP || g_phase == P_BACK;
+    let special: bool = g_phase == P_POP;
+    let mut c: i64 = 0;
+    for (let mut y: i64 = BY; y < BY + N * CELL; y += CELL) {
+        for (let mut x: i64 = BX; x < BX + N * CELL; x += CELL) {
+            if (soot_at(c) != 0) { draw_soot(c, x, y); }
+            let v: i64 = bd[c] as i64;
+            if (swapping && (c == g_sa || c == g_sb)) { c += 1; continue; }
+            if (v != 0 && v < NON_TREAT && !special) { spr(v - 1, x + INSET, y + INSET + (off[c] as i64), 0); }
+            else if (v != 0) { draw_piece(c, x + INSET, y + INSET + (off[c] as i64)); }
+            if (soot_at(c) != 0) { draw_soot_smudge(c, x, y); }
+            if (frost_at(c) != 0) { draw_frost(c, x, y); }
+            c += 1;
+        }
+    }
+    if (swapping) { draw_swapping(); }
+}
+
+fn draw_hearth() {
+    let hy: i64 = BY + N * CELL + 2;
+    color(CINDER);
+    rect(0, hy, 160, 144 - hy);
+    color(EMBER);
+    rect(0, hy, 160, 1);
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        let fx: i64 = (i * 17 + frame() / 3) % 104;
+        pset(BX + fx, hy + 2 + (i * 5 + frame() / 5) % 6, (i % 3 == 0) ? AMBER : FLAME);
+    }
+}
+
+fn draw_hint_box(c: i64) { rectb(BX + (c % N) * CELL + 2, BY + (c / N) * CELL + 2, CELL - 4, CELL - 4); }
+
+fn draw_cursor() {
+    if (g_phase != P_IDLE && g_phase != P_LOOK) { return; }
+    let x: i64 = BX + g_cx * CELL;
+    let y: i64 = BY + g_cy * CELL;
+    color(g_sel >= 0 ? GLOW : (frame() / 12) % 2 == 0 ? FROST : MIST);
+    rectb(x - 1, y - 1, CELL + 2, CELL + 2);
+    if (g_sel >= 0) { rectb(x, y, CELL, CELL); }
+    if (g_ptr >= 0 && g_phase == P_IDLE) { draw_bracket(g_ptr / 64); draw_bracket(g_ptr % 64); }
+    if (g_show_hint > 0 && g_hint >= 0 && (frame() / 8) % 2 == 0) {
+        color(AMBER);
+        draw_hint_box(g_hint / 64);
+        draw_hint_box(g_hint % 64);
+    }
+}
+
+fn at(x: i64, y: i64, col: i64) {
+    color(col);
+    cursor(x, y);
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) { at(x + 1, y + 1, shadow); text(s); }
+    at(x, y, col); text(s);
+}
+
+fn plate_text(s: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s);
+    let x: i64 = BX + (N * CELL - w) / 2;
+    color(VOID);
+    rect(x - 3, y - 2, w + 6, 11);
+    color(EMBER);
+    rectb(x - 3, y - 2, w + 6, 11);
+    at(x, y, col);
+    text(s);
+}
+
+fn combo_plate(id: i64, y: i64) {
+    switch (id) {
+        case 0: plate_text("CHIMNEY DRAFT", y, SPARK); return;
+        case 1: plate_text("STOKED STOVE", y, SPARK); return;
+        case 2: plate_text("STOVE BLOOM", y, SPARK); return;
+        case 3: plate_text("FLARE", y, SPARK); return;
+        case 4: plate_text("WARM ROW", y, SPARK); return;
+        default: plate_text("LANTERN NIGHT", y, SPARK); return;
+    }
+}
+
+fn draw_callout() {
+    if (g_phase == P_END) {
+        if (g_end == 1) { plate_text("HOUSE LIT!", BY + 40, AMBER); } else { plate_text("THE FIRE DIMS", BY + 40, FLAME); }
+        return;
+    }
+    if (g_phase == P_STIR) { plate_text("STIR THE COALS", BY + 40, AMBER); return; }
+    if (g_call <= 0) { return; }
+    let y: i64 = BY + 40 - (50 - g_call) / 4;
+    let n: i64 = g_call_n;
+    if (n >= COMBO_CALL) { combo_plate(n - COMBO_CALL, y); }
+    else if (n == 2) { plate_text("COSY", y, GLOW); }
+    else if (n == 3) { plate_text("SNUG!", y, GLOW); }
+    else if (n == 4) { plate_text("CRACKLING!", y, AMBER); }
+    else if (n == 5) { plate_text("ROARING!", y, BLAZE); }
+    else {
+        plate_text("HEARTWARMING!", y, SPARK);
+        if (n >= 7) { color(VOID); rect(BX + 40, y + 10, 16, 10); at(BX + 42, y + 12, AMBER); text("X"); num(n); }
+    }
+}
+
+fn goal_name(k: i64) -> i64 {
+    if (k == G_SCORE) { return text("REACH "); }
+    if (k == G_SWEEP) { return text("SCRUB "); }
+    if (k == G_WAKE) { return text("WAKE "); }
+    if (k == G_GROW) { return text("TRICKS "); }
+    if (k == G_MELT) { return text("THAW "); }
+    if (k == G_GATHER) { return text("GATHER "); }
+    return text("FRIEND ");
+}
+
+fn draw_goal_chip(i: i64, x: i64, y: i64) {
+    if (g_goal_k[i] == G_NONE) { return; }
+    let left: i64 = goal_left(i);
+    at(x, y, left == 0 ? GLOW : MIST);
+    let name_end: i64 = goal_name(g_goal_k[i]);
+    if (g_goal_k[i] == G_GATHER) { gather_icon(name_end, y, g_gather_kind); }
+    if (left == 0) { text("OK"); } else { num(left); }
+}
+
+fn draw_panel_friend(f: i64, y: i64, tight: bool) {
+    let px: i64 = BX + N * CELL + 6;
+    draw_portrait(f, px, y);
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        color(i < hearts_of(f) ? FLAME : SLATE);
+        rect(px + 24 + i * 5, y + 2, 4, 4);
+    }
+    at(tight ? px + 24 : px, tight ? y + 10 : y + 21, MIST);
+    text(tight ? "x" : "TRICKS ");
+    num(tricks_f[f - 1]);
+}
+
+fn draw_hud_parcel() {
+    let w: i64 = mantel_wrap[0];
+    let px: i64 = BX + N * CELL + 6;
+    if (g_tip >= 0) {
+        if (g_cap >= 0) { at(px, 109, AMBER); text("B: SKIP"); }
+        return;
+    }
+    if (w == 0) { return; }
+    let warmth: i64 = mantel_warmth[0] + g_warm_gain;
+    let need: i64 = WARM_AT[w - 1];
+    let ready: bool = warmth >= need;
+    draw_parcel(w, px + 1, 107, ready);
+    color(SLATE);
+    rect(px + 16, 111, 30, 4);
+    color(ready ? GLOW : FLAME);
+    rect(px + 16, 111, min_i64(30, warmth * 30 / need), 4);
+}
+
+fn draw_hud() {
+    at(4, 4, FROST); text("SCORE "); num(g_score);
+    draw_goal_chip(0, 4, 13);
+    draw_goal_chip(1, 54, 13);
+    let px: i64 = BX + N * CELL + 6;
+    at(px, 3, MIST); text("MOVES");
+    textscale(2);
+    at(px, 11, g_moves <= 5 ? FLAME : AMBER);
+    num(g_moves);
+    textscale(1);
+    spr(S_ICON_BUTTON, px, BUTTON_Y, 0);
+    at(px + 9, BUTTON_Y, AMBER);
+    num(g_btn_house);
+    if (g_breath_moves > 0) {
+        spr(S_TREAT + g_breath_kind - 1, px + 24, BUTTON_Y - 1, 0);
+        color(FLAME);
+        line(px + 23, BUTTON_Y + 7, px + 33, BUTTON_Y - 1);
+        at(px + 35, BUTTON_Y, MIST);
+        num(g_breath_moves);
+    }
+    let mut y: i64 = 34;
+    let tight: bool = host_count() >= 3;
+    for (let mut f: i64 = 1; f <= 6; f += 1) {
+        if ((g_hosts & friend_bit(f)) != 0) { draw_panel_friend(f, y, tight); y += tight ? 24 : 30; }
+    }
+    draw_hud_parcel();
+}
+
+fn draw_chatter() {
+    if (g_armed_helper >= 0 && g_cap < 0) { at(4, 133, AMBER); item_name(g_armed_helper); text(": A PICKS, B STOPS"); return; }
+    if (g_wish_call_t > 0 && g_cap < 0) {
+        at(4, 133, g_wish_friend == 1 ? AMBER : MIST);
+        friend_name(g_wish_friend);
+        color(GLOW);
+        text(": WISH DONE!");
+        return;
+    }
+    if (g_chatter_t <= 0 || g_cap >= 0) { return; }
+    at(4, 133, g_chatter == 1 ? AMBER : MIST);
+    friend_name(g_chatter);
+    text(": ");
+    friend_voice(g_chatter);
+}
+
+fn draw_board_screen() {
+    cls(VOID);
+    let sx: i64 = g_shake > 0 ? rnd(3) - 1 : 0;
+    if (g_shake > 0) { g_shake -= 1; }
+    camera(sx, 0);
+    draw_board();
+    draw_sparks();
+    draw_hearth();
+    draw_cursor();
+    draw_look();
+    camera(0, 0);
+    draw_callout();
+    draw_hud();
+    draw_chatter();
+    if (g_cap >= 0) { draw_caption(); }
+}
+
+// ------------------------------------------------------------ bot channel: empty here; the test splices the bodies in (2.4)
+fn trace_board(tag: u8[]) { }
+

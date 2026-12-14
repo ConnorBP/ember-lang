@@ -1,0 +1,973 @@
+# Ember Pocket: the retro console
+
+Ember Pocket (model EP-16) is a tiny pretend handheld that runs ember carts in your browser. A cart is one
+`.ember` file. You edit it in the page and the console recompiles about 450 ms after you stop typing, then
+hot-swaps the new code into the running game without a page reload.
+
+- **Screen:** 160 x 144 pixels, 16 colours (a fixed palette), drawn at a fixed 60 Hz.
+- **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
+  network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
+- **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
+  cannot freeze the page.
+
+This page is for people writing carts. Four carts ship with the console: `HELLO` (a short starter),
+`LAST EMBER` (a complete endless runner you can remix), `HOMEFIRE` (a cosy house-and-pet game you can remix) and
+`WARMLINGS` (a swap-and-merge puzzle with friends who live on the board, which you can remix).
+Pick any of them in the toolbar.
+
+**Install it as an app.** The published site is a Progressive Web App. Chrome, Edge and other browsers offer Install in the
+address bar or the menu, and on an iPhone or iPad Share > Add to Home Screen does the same. The installed app opens in its own
+window and, once it has loaded, runs offline: every cart, the editor and the Docs are kept on the device. Only the web font needs
+the network, and without it the page uses your system fonts. A new version of the page takes over the next time you open the app,
+never while a game is running. Saves stay per address (section 8): on a computer or an Android phone the installed app shares
+them with the browser, but Safari keeps a Home Screen app's data apart, so move saves with **Saves > Export save file** and
+**Import save file**. A copy of the page on another address, or one run from a dev server, is an ordinary page and not an app.
+
+## 1. The shape of a cart
+
+```ember
+global x: i64 = 76;
+
+fn load_sprites() {
+    sprite(r"""
+        ..dd..
+        dceecd
+        .dccd.
+    """, 0);
+}
+
+@entry                       // runs once, on a cold start
+fn boot() -> i64 {
+    load_sprites();
+    return 1;                // returning 0 or less means "do not start"
+}
+
+@on_reload                   // runs after every hot swap (never on a cold start)
+fn reloaded() {
+    load_sprites();          // so edited pixel art shows up without a reset
+}
+
+@on_tick                     // runs 60 times a second
+fn tick() {
+    cls(1);
+    spr(0, x, 60, 0);
+}
+```
+
+| Annotation | When it runs | Notes |
+|---|---|---|
+| `@entry` | once per **cold start** (page load, Reset, switching carts, or turning Keep state off) | optional; may return an integer or bool: `<= 0` declines to start |
+| `@on_reload` | after every **hot swap** | optional; no arguments; use it to redefine sprites |
+| `@on_tick` | every frame, 60 times a second | optional but expected; without it nothing runs each frame |
+
+Only one function may carry each annotation. A coroutine (`yield`) function cannot be a host entry point.
+
+### What happens when you edit
+
+- A hot swap **keeps the current values of every non-`const` global**. The running game carries on.
+- Function bodies, `const` values and sprite art (through `@on_reload`) change immediately.
+- A changed global **initializer** (`global speed: i64 = 384` becomes `400`) takes effect only after Reset,
+  because the global keeps its current value. Make a value live-tunable by declaring it `const`.
+- Changing a global's type, size or struct layout resets just that global. This includes adding, removing,
+  reordering or retyping a field of a struct used in a fixed array (editing `struct Haz` resets `hz: Haz[8]`),
+  and changing an enum's backing type or turning a struct into an enum of the same name.
+- Adding a new global is fine: it starts at its initializer value and the rest keeps running.
+- Keep state you want kept in plain values and fixed arrays (`T[N]`), never slices.
+- If the new code does not compile, the last good build keeps running, and the errors show in the editor
+  (a mark in the gutter, a tinted line and a message with a hint). Sprites, the pen, the camera, the
+  random-number state and the depth state (mode, pen depth, buffer, hidden count and sprite depth maps)
+  survive a hot swap; a cold start clears them. A trap keeps them too, so set the depth mode at the start
+  of every frame (see Depth, in section 3).
+- If the code compiles but **traps** while running, ticking stops, the screen shows `TRAP` with the message
+  and a line number, and you choose **Resume** (when the trap came from `@on_tick` or `@on_reload`) or
+  **Reset**. Editing to a fix swaps it in and clears the trap automatically.
+
+## 2. The screen and the palette
+
+The framebuffer is 160 x 144, one byte per pixel, a palette index from 0 to 15. The origin is the top-left
+corner and y grows downward. Anything off screen is clipped, never an error.
+
+| # | Name | Hex | Role |
+|---|---|---|---|
+| 0 | VOID | `#0b0e14` | outlines, panels, darkest |
+| 1 | NIGHT | `#151b27` | sky (the "paper" of the 1-bit look) |
+| 2 | DUSK | `#212a3a` | far hills, clouds, unlit pips |
+| 3 | SLATE | `#323e53` | ground, hill rims, lightning sky |
+| 4 | STEEL | `#4b5a70` | rain, pebbles, puddle floor |
+| 5 | FOG | `#71819a` | secondary text, smoke, ice shade |
+| 6 | MIST | `#a5b2c4` | ground line, ice body, lit clouds |
+| 7 | FROST | `#dde5ee` | main text, ice highlights |
+| 8 | CINDER | `#3e1316` | burnt base, text shadow |
+| 9 | EMBER | `#8e1d19` | deep red |
+| 10 | FLAME | `#d4401c` | red-orange |
+| 11 | BLAZE | `#f47b1b` | orange |
+| 12 | AMBER | `#ffb53d` | amber, title |
+| 13 | GLOW | `#ffe38b` | yellow core |
+| 14 | SPARK | `#fff8e7` | yellow-white hottest core |
+| 15 | TIDE | `#4b9bc9` | water: drops, puddles |
+
+Indices 0 to 7 are a blue-grey ramp, 8 to 14 the fire ramp, and 15 the one cool accent.
+
+**The screen.** The player picks the look with the Screen button: Off, Crisp, Soft LCD (the default) or Warm
+glow. Crisp is clean pixels with a tight halo on SPARK and GLOW; Soft LCD adds a faint cell grid, a vignette and soft
+halos; Warm glow makes the whole fire ramp glow. They never change a stored colour, so `pget` and the framebuffer are
+the same in every look. **Off is the exact palette above**, with nothing added. A cart cannot choose the look, but it
+can set the screen's **backlight** (see `backlight` in section 3), which dims every ambient pixel in every look
+(pixels drawn under `light()` keep their own level).
+
+**The drawing model.** The device has a *pen colour* (default 7), a *camera offset* (default 0, 0), a *text
+cursor* (x, y and a newline-return x; default 0, 0, 0), a *text scale* (default 1) and a *palette remap*
+table (default identity), and a *depth mode* with a *pen depth* (default off; see Depth in section 3).
+
+- `color(c)` sets the pen. `rect`, `rectb`, `line`, `circ`, `circb` and `text` draw in the pen colour;
+  `pset` and `spr` take their colour from the arguments or the sprite.
+- Every coordinate-taking draw call except `cls` subtracts the camera, so `camera(sx, 0)` shakes the whole
+  scene. `cls` ignores the camera.
+- Every pixel written goes through the remap: `pal(12, 9)` makes everything you draw afterwards in colour
+  12 come out as colour 9, until `palreset()`. Colours are masked with `& 15`.
+- Inputs are clamped before any arithmetic (positions to -4096..4096, sizes to 0..4096, `line` endpoints to
+  -1024..1024, `circ` radius to 0..200, `textscale` to 1..4, `zdepth`/`ztent` to -4096..4096, `zclear` to
+  0..255), so wild values never overflow.
+
+## 3. The natives
+
+All parameters and results are `i64` (or `bool` for `btn`/`btnp`, `u8[]` for strings). Every native is a
+plain function call; none is a method.
+
+### Screen
+
+| Signature | What it does |
+|---|---|
+| `cls(c: i64)` | fill the whole screen with colour `c` (ignores the camera) |
+| `color(c: i64)` | set the pen colour to `c & 15` |
+| `pset(x: i64, y: i64, c: i64)` | set one pixel to colour `c` |
+| `pget(x: i64, y: i64) -> i64` | read the colour index at (x, y) after the camera; 0 off screen |
+| `rect(x: i64, y: i64, w: i64, h: i64)` | filled rectangle in the pen colour; nothing if `w <= 0` or `h <= 0` |
+| `rectb(x: i64, y: i64, w: i64, h: i64)` | 1-pixel rectangle outline in the pen colour |
+| `line(x0: i64, y0: i64, x1: i64, y1: i64)` | line, both ends inclusive, in the pen colour |
+| `circ(x: i64, y: i64, r: i64)` | filled circle; `r = 0` is one pixel |
+| `circb(x: i64, y: i64, r: i64)` | circle outline |
+| `pal(c: i64, to: i64)` | from now on, drawing colour `c` produces colour `to` |
+| `palreset()` | undo every `pal` |
+| `camera(x: i64, y: i64)` | subtract (x, y) from later draw coordinates |
+| `backlight(level: i64)` | screen backlight, 0 to 100 (clamped); 100 is normal, 0 is black. Dims every ambient pixel on the screen (pixels drawn under `light` keep their own level); see Backlight below |
+| `light(level: i64)` | the light level of what you draw next, 0 to 100; pixels drawn under it show at that level whatever the backlight; -1 goes back to following the backlight; see Light below |
+
+> **TIP:** Draw the whole frame in `@on_tick`, starting with `cls(c)`.
+
+### Sprites
+
+| Signature | What it does |
+|---|---|
+| `sprite(data: u8[], id: i64) -> i64` | define sprite `id` (0..63) from hex art; returns 1 if ok, 0 if rejected (the old sprite stays and one line goes to the log) |
+| `spr(id: i64, x: i64, y: i64, flags: i64)` | draw sprite `id` with its top-left at (x, y); flags: bit 0 flip-x (1), bit 1 flip-y (2), bit 2 double size (4); transparent pixels are skipped; an empty or bad id draws nothing |
+
+> **TIP:** Define your sprites in a function that both `@entry` and `@on_reload` call, so editing the art
+> shows on screen at once.
+
+### Depth
+
+Depth is opt-in: with `zmode(0)` (the default) nothing below changes how anything draws. The screen keeps a
+second, hidden 160 x 144 buffer of depth values 0..255 (bigger is nearer). Every draw has a *pen depth*; with a
+mode set, each pixel is compared with the buffer before it is drawn. Use it for scenes where a drawing order
+cannot get the overlaps right, such as a character walking behind some furniture and in front of other pieces.
+
+| Signature | What it does |
+|---|---|
+| `zmode(m: i64)` | depth mode, `m & 15`, bit flags: 1 = write depth, 2 = FRONT (draw where the pen depth is at least the stored depth), 4 = BEHIND (draw where it is below), 8 = no colour (draws nothing to the screen; add 1, as in 9, to write only the depth). Neither 2 nor 4: no test. `0` = off. Useful values: 3 test and write, 2 test only, 4 draw only the hidden parts, 9 stamp depth without drawing |
+| `zclear(z: i64)` | fill the buffer with `z` (clamped 0..255) and reset the `zhidden` count. Ignores the camera and the mode; costs like `cls` |
+| `zdepth(z: i64)` | pen depth for later draws: the constant `z` (clamped -4096..4096) |
+| `ztent(x: i64, z: i64, kl: i64, kr: i64)` | pen depth `z` at draw column `x` (the camera is subtracted when you draw), falling by `kl / 16` per pixel to the left and `kr / 16` per pixel to the right. Slopes are signed: `(16, 16)` is a tent, `(16, -16)` a ramp that rises to the right, `(-16, -16)` a V, `(0, 0)` flat. All four values are clamped to -4096..4096; only the final per-pixel value is clamped to 0..255 |
+| `zsprite(data: u8[], id: i64) -> i64` | depth map for sprite `id`, same size as the sprite (section 4); returns 1 if ok, 0 if rejected (the old map stays and one line goes to the log) |
+| `zget(x: i64, y: i64) -> i64` | the stored depth at (x, y) after the camera; 0 off screen |
+| `zhidden() -> i64` | how many pixel visits of tested draws (modes with the 2 or 4 flag set, `m & 6`) had a pen depth below the stored depth, drawn or not, since the last `zclear` |
+
+Rules:
+
+- `zdepth` and `ztent` both set the pen depth; the later call wins. The pen depth is read at draw time, so the
+  camera is whatever it is when you draw.
+- A tie passes FRONT: a later draw at the same depth wins, as in painter order. BEHIND is the exact opposite.
+- `cls` ignores depth entirely (it neither tests nor writes). Text, `num` and `numz` are tested like any draw.
+- `zhidden` is a plain query that only ever counts up between clears, so measure one group of draws by
+  difference: `let h = zhidden(); draw_body(); let covered = zhidden() - h;`. A pixel visited twice (the
+  corners of `rectb`) counts twice.
+- Slopes are in 1/16 of a depth unit per pixel, so pick units that keep the whole visible scene within 256.
+- The mode, pen depth, buffer, count and depth maps are kept across a hot swap and after a trap, like `pal` and
+  `camera`, and cleared only by a cold start. Begin every frame with `cls(c); zmode(0); zclear(0);` and call
+  `zmode(0)` again before drawing the HUD.
+- The names `zmode`, `zclear`, `zdepth`, `ztent`, `zsprite`, `zget` and `zhidden` are natives now: a cart
+  function with one of these names is no longer called.
+
+A worked example: a far wall, a near post and a bar between them. With depth on, the order of the three
+draws does not matter.
+
+```ember
+cls(1); zmode(0); zclear(0);
+zmode(3);                    // test and write
+zdepth(40);  color(5);  rect(20, 60, 100, 12);          // the wall, far
+zdepth(90);  color(9);  rect(60, 40, 8, 40);            // the post, nearer: it stays in front whatever the order
+zdepth(60);  color(12); rect(40, 62, 60, 4);            // a bar between them: over the wall, behind the post
+zmode(0);                    // the HUD is drawn without depth
+```
+
+> **TIP:** Begin every frame with `cls(c); zmode(0); zclear(0);` and call `zmode(0)` again before the HUD:
+> depth state survives hot swaps and traps.
+
+### Backlight
+
+`backlight(level)` is the screen's brightness, a number from 0 to 100 (anything outside is clamped; 100 is the
+default and shows the palette exactly). Each shown colour channel is `(c * level + 50) / 100`, so `backlight(50)`
+looks half as bright. The cart's pixels are not touched: `pget`, the stored colour indices and the frame hash are
+the same at every level, and `pal` and `backlight` compose (`pal` picks the colour, `backlight` dims it).
+
+- **The last call in a tick wins.** The screen has one backlight, read after the tick. Set it once per frame, or
+  when the scene changes. There is no getter; keep the level in a global if you need it.
+- **A hot swap and a trap keep it; a cold start resets it.** Reset, a forced cold load and a crash then Reset all
+  restore 100. So if you delete your `backlight` line, the screen stays dim until Reset: set it every frame, or in
+  `@on_reload`. The IDE shows a "backlight N%" chip once the level has stayed under 15 for a second.
+- **The text dims with the rest.** The HUD is part of the screen, so keep the level at 55 or more while text must
+  be read (the player's Floor setting does the same for them).
+- **It is a dimmer, not more colours.** At 30 the darkest steps of the ramp merge, and AMBER, GLOW and SPARK go
+  brown, olive and grey: 11 colours can be told apart, against 16 at 100. Use it for fades, dusk, storms and
+  lights out. For more colours at once, mix levels with `light` (next section).
+- A cart function named `backlight` is no longer called, because the name is a native now: a draft of yours
+  with `fn backlight` either fails to compile (a different signature) or is replaced by the native.
+
+A worked storm fade for LAST EMBER: dim the screen as the storm builds and bring it back with the lightning.
+
+```ember
+global dim: i64 = 100;
+// call this every frame (or set the level in @on_reload), so the level is right after a hot swap
+fn fade_to(target: i64) {
+    if (dim > target) { dim = max_i64(target, dim - 2); }
+    else if (dim < target) { dim = min_i64(target, dim + 4); }
+    backlight(dim);
+}
+// storm building: fade_to(55);   after the strike: fade_to(100);
+```
+
+### Light
+
+`light(level)` gives each pixel you draw its own light level, so a lamp can stay bright in a dark room. It is
+the only way to put more than 16 colours' worth of range on one screen: a room at backlight 30 with its lights at
+100 shows 25 to 28 distinguishable colours.
+
+- **`light` is opt-in.** The hidden light plane (one byte per screen pixel) does not exist for your cart until its
+  first `light()` call. A cart that never calls it runs exactly as before.
+- **It latches when you draw.** Every pixel written from now on stores the level: `pset`, `rect`, `rectb`, `line`,
+  `circ`, `circb`, `spr`, `text`, `num`, `numz` and `cls`. `cls` fills the whole plane with the current level.
+  A pixel the depth test rejects, or a draw in a depth-only mode (`zmode` bit 8), writes no colour and keeps its
+  old light.
+- **Levels.** 0 to 100 is stored as given (above 100 counts as 100). A negative level means *ambient*, which is
+  the default: the pixel follows the backlight. A pixel with a level shows at that level whatever the backlight.
+- **Call `light(-1)` before `cls`** unless the whole screen should be lit: `cls` fills the plane with the current
+  level, so a `light(100)` left over from the HUD would make the next frame's background a light.
+- **State.** A hot swap and a trap keep the plane and the level. A cold start (Reset, a forced cold load) turns
+  the plane off again. `pget`, the stored colours and the frame hash are not affected.
+- A cart function named `light` is no longer called (the name is a native), like `backlight`.
+
+The HOMEFIRE tile pattern: lit tiles at 100, half-lit tiles at 60, dark tiles and the sky at the backlight, and
+Wick, the lamp fire and the HUD always lit.
+
+```ember
+fn draw_tile_lit(state: i64) {
+    if (state == 2) { light(100); }        // a lit tile
+    else if (state == 1) { light(60); }    // a half-lit tile
+    else { light(-1); }                    // dark: follow the backlight
+}
+// in tick(): backlight(30); light(-1); cls(0);  ...draw tiles with draw_tile_lit...
+//            light(100); draw_wick(); draw_hud();   // always lit, even at night
+```
+
+### Text
+
+| Signature | What it does |
+|---|---|
+| `cursor(x: i64, y: i64)` | move the text cursor; the x is also where `\n` returns to |
+| `textscale(s: i64)` | text scale 1..4 |
+| `text(s: u8[]) -> i64` | draw a string literal at the cursor in the pen colour; returns the new cursor x |
+| `textw(s: u8[]) -> i64` | pixel width of the string at the current scale (widest line, no trailing gap); 0 if empty |
+| `num(v: i64) -> i64` | draw a decimal number at the cursor (`-` for negatives); returns the new cursor x |
+| `numz(v: i64, digits: i64) -> i64` | like `num`, zero-padded to `digits` (1..19) |
+
+### Input
+
+| Signature | What it does |
+|---|---|
+| `btn(b: i64) -> bool` | is button `b` held this tick? |
+| `btnp(b: i64) -> bool` | was button `b` pressed this tick (and not held on the previous tick)? |
+
+A button number outside 0..7 is simply false.
+
+### Sound
+
+| Signature | What it does |
+|---|---|
+| `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8) |
+| `tone(f0: i64, f1: i64, ms: i64)` | play a note that slides from `f0` Hz to `f1` Hz over `ms` milliseconds |
+| `beep(f: i64, ms: i64)` | a steady note: `tone(f, f, ms)` |
+| `music(tune: u8[]) -> i64` | play a tune text (a header line, up to four lanes of 16 steps per bar and a `chords` line); returns 1 when it now plays, 0 when the text was rejected (one `music:` line in the Log, and the music that was playing plays on). The same tune name keeps its place with the new rows; another name starts at step 0 |
+| `music_stop()` | stop the music and forget the tune and any duck; the next `music` starts at step 0 |
+| `music_pause(on: i64)` | nonzero freezes the music in place, 0 resumes it; does nothing while no tune plays |
+| `music_volume(v: i64)` | music loudness 0..15 (15 is full, 0 is silent); your own `tone` and `beep` calls are not touched |
+| `music_duck(ms: i64)` | the arpeggio and drums rest for `ms` milliseconds (0..10000), so an effect has voices to spare; lead and bass play on. Does nothing while no tune plays or the tune is paused |
+| `music_pos() -> i64` | the step the music played last (0 up to bars x 16 - 1), or -1 when no music plays |
+
+### Other
+
+| Signature | What it does |
+|---|---|
+| `rnd(n: i64) -> i64` | a random number from 0 up to `n - 1`; 0 if `n <= 0` |
+| `seed(s: i64)` | reseed the random numbers (same seed, same sequence) |
+| `frame() -> i64` | ticks since the last cold start; 1 during the first `@on_tick` |
+| `save(slot: i64, v: i64)` | store an integer in slot 0..63 (other slots are ignored) |
+| `load(slot: i64) -> i64` | read a slot; 0 for slots outside 0..63 |
+| `trace(s: u8[])` | add a line to the log panel |
+| `tracen(v: i64)` | add a number as a line to the log panel |
+
+### `ext_math`
+
+The pure math natives from the ember `math` extension are also available (no I/O, no side effects):
+
+| Group | Names |
+|---|---|
+| `f32` | `sqrt(x)`, `sin(x)`, `cos(x)`, `tan(x)`, `atan(x)`, `atan2(y, x)`, `exp(x)`, `log(x)`, `floor(x)`, `ceil(x)`, `abs(x)`, `round(x)` |
+| `f64` | `sqrt_f64`, `sin_f64`, `cos_f64`, `tan_f64`, `atan_f64`, `atan2_f64`, `exp_f64`, `log_f64`, `log2_f64`, `log10_f64`, `floor_f64`, `ceil_f64`, `round_f64`, `trunc_f64`, `abs_f64`, `pow_f64(x, y)`, `fmod_f64(x, y)`, `min_f64(a, b)`, `max_f64(a, b)`, `clamp_f64(x, lo, hi)` |
+| `i64` | `abs_i64(x)`, `min_i64(a, b)`, `max_i64(a, b)`, `clamp_i64(x, lo, hi)` |
+
+Nothing else exists: no `print`, no string functions (so no f-strings), no arrays or maps from the library,
+no files and no network.
+
+## 4. Sprites
+
+`sprite(data, id)` reads rows of text. One character is one pixel:
+
+- `0`-`9`, `a`-`f` (or `A`-`F`) are palette indices; `.` is transparent.
+- Rows end at a newline. Spaces and tabs are ignored, so you can indent a raw string. Empty rows are skipped.
+- Every row must have the same width. A sprite is 1..32 pixels wide and tall; ids are 0..63.
+- A bad character or a ragged row rejects the sprite (the old one stays) and writes a line to the log panel,
+  such as `sprite 3: row 2 has 7 px, expected 8`.
+
+```ember
+sprite(r"""
+    ..dd..
+    .dccd.
+    dceecd
+""", 0);
+spr(0, x, y, 0);          // draw it; flags 1 = flip-x, 2 = flip-y, 4 = double size
+```
+
+A sprite can carry a **depth map**. `zsprite(data, id)` takes the same kind of rows, the same size as sprite
+`id`: each digit `0`-`f` is an offset added to the pen depth, which brings that pixel nearer by 0..15 (a map can
+never push a pixel back); `.` is offset 0 and writes no depth, so a glow or shadow fringe is drawn and tested
+but leaves the buffer alone. The map follows the art through `spr` flips and double size. A rejected map keeps
+the old one and logs one line such as `zsprite 3: map is 6x3, sprite 3 is 8x8`. Call `zsprite` after
+`sprite` for the same id: every successful `sprite(..., id)` clears that sprite's map, a rejected one does not.
+
+Sprites persist across hot swaps and are cleared only by a cold start. Put your `sprite(...)` calls in a
+function such as `fn load_sprites()` and call it from both `@entry` and `@on_reload`: then editing the art
+shows up on screen instantly, without a restart.
+
+### Drawing sprites with the pixel editor
+
+You do not have to type the rows. The pixel editor draws a sprite and writes the rows for you. The text stays
+the source: the editor only changes the text between the `r"""` and the closing `"""`, and you can still edit
+that text by hand at any time.
+
+**Open it.** Put the caret inside a `sprite(r"""...""", id)` call. An **Edit pixels** chip appears at the top
+right of the block. Press it, or press **Alt+P** in the code (on a Mac, Option+P), or press the **Sprite**
+button in the toolbar. With the caret outside any sprite, the button and Alt+P open the **New** form instead.
+**Close** or Esc shuts the editor and puts focus back where you opened it: in the code, or on the Sprite button (on a touch screen always the button, so the keyboard stays down).
+
+**Draw.** Pick a colour from the 16 swatches (`0` to `f`) or the clear swatch (`.`), then paint on the canvas.
+Every stroke is written to the text when you lift the pen, and the game shows it at once if the cart loads
+its sprites from `@on_reload` (see above). The tools:
+
+- **Pen** paints. **Erase** paints clear. **Fill** floods the area you press; hold Shift to replace every
+  pixel of that colour.
+- **Line** and **Rect** draw from where you press to where you let go (Shift or the **Filled** button
+  fills the rectangle).
+- **Pick** takes the colour under the pointer. You can also pick with the right mouse button, with
+  Alt+click, or with a long press on a touch screen.
+- **Mirror X** paints a second point mirrored across the middle column and **Mirror Y** across the middle
+  row; with both on, every point is painted four times.
+- **Flip H**, **Flip V**, **Rotate** (square sprites only) and the four **shift** arrows change the whole
+  sprite. Shifting wraps around the edges.
+- The two size boxes under the canvas (width x height) and **Resize** crop or extend the sprite from its top
+  left corner. **Clear** empties it.
+
+The canvas zooms with **+** and **-**, or with Ctrl+wheel and a two-finger pinch. When a sprite is bigger than
+the view, scroll or drag with two fingers to move around. **Grid** shows the pixel lines.
+
+**Undo.** The editor's **Undo** and **Redo** step through this sprite's own strokes, one stroke at a time.
+They never undo your code. The toolbar Undo still undoes everything, and the editor follows it. The history
+keeps the last 1,000 steps and every stroke is a step, so after a long painting session the oldest code edits
+are no longer in Undo.
+
+**Keys.** Click the canvas (or Tab to it) first. The single keys work only while the canvas has focus:
+
+| Keys | Action |
+|---|---|
+| `0`-`9`, `a`-`f` | pick that colour |
+| `.` | pick clear |
+| `[` and `]` | previous and next colour |
+| P, X, G, L, R, I | Pen, Erase, Fill, Line, Rect, Pick |
+| H, V, T | flip left-right, flip up-down, rotate |
+| M, Shift+M | mirror in x, mirror in y |
+| arrows | move the keyboard cursor |
+| Space or Enter | use the tool at the cursor |
+| Shift+arrows | shift the sprite one pixel |
+| `#` | grid on or off |
+| `+` and `-` | zoom in and out |
+
+These work anywhere in the editor panel, except inside a text box or a list:
+
+| Keys | Action |
+|---|---|
+| Ctrl/Cmd+Z | undo this sprite's last stroke |
+| Ctrl/Cmd+Shift+Z or Ctrl+Y | redo it |
+| Ctrl/Cmd+S | compile now |
+
+Esc works everywhere in the editor, in a text box or a list too: it cancels a line, a rectangle or a stroke in
+progress, otherwise closes the New form, otherwise closes the editor.
+
+**A new sprite.** **New** asks for a width, a height (1 to 32 each), an id and a fill. It picks the lowest id
+that no `sprite()` call uses yet. It then adds a whole new `sprite(...)` call. You choose where it goes:
+**after this sprite**, **with the other sprites** or **at the caret**. The form starts on the first place that
+fits: after this sprite when you press New while a sprite is open, otherwise with the other sprites. The form
+tells you when the place will not hot-swap: a call inside `@on_tick` is parsed 60 times a second, and a call that
+`@on_reload` does not reach shows new art only after Reset. The new call does not draw anything by itself. Add
+a `spr(id, x, y, 0)` call where you want to see it.
+
+**Editing text by hand.** The editor opens any sprite the game accepts. If you wrote it on one line, or with
+capital letters or spaces inside the rows, the first stroke rewrites it with one row per line and says so in
+the status line. If a row is too short, the editor offers **Pad rows** to fix it.
+
+**Keep the layout tidy.** The editor writes a sprite like this, and the sprites in `console/carts/` must keep
+exactly this layout:
+
+- `r"""` ends the opening line.
+- One row per line, with no blank lines between rows.
+- Every row has the same indent and the same width.
+- Rows hold only `0`-`9`, lowercase `a`-`f` and `.`, with no spaces inside.
+- The file uses plain line endings (LF).
+- The closing `"""` sits on its own line, after only spaces or tabs.
+
+**The swatches show the raw palette.** The colours in the editor, in its two previews and in its swatches are
+the palette as it is, not the screen's look. The Screen button (Off, Crisp, Soft LCD, Warm glow) and the
+backlight change how the game appears, never what the editor shows.
+
+## 5. Text and the font
+
+The font is 3 x 5 pixels per glyph in a 4 x 6 cell, ASCII 32 to 126. Lowercase draws as uppercase and bytes
+outside 32..126 draw as `?`. At `textscale(s)` each glyph pixel becomes an s x s block and the advance is
+`4 * s` pixels. A `\n` in a string returns to the x of the last `cursor()` call and drops `6 * s`. `text`
+leaves the cursor after the last glyph, so `text("SCORE "); num(score);` continues on one line. 40 columns
+by 24 rows fit at scale 1. For example `textscale(2); textw("LAST EMBER")` is 78, and `cursor(0, 0); numz(42, 6)`
+returns 24.
+
+To centre text: `cursor((160 - textw("PAUSED")) / 2, 60); text("PAUSED");`.
+
+## 6. Buttons and keys
+
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| Button | LEFT | RIGHT | UP | DOWN | A | B | START | SELECT |
+
+Pass the bit number to `btn` and `btnp`; for example `btn(4)` is A. Declare `const BTN_A: i64 = 4;` for
+readability.
+
+| Button | Keyboard | Touch or mouse |
+|---|---|---|
+| LEFT / RIGHT / UP / DOWN | Arrow keys, or A / D / W / S | the d-pad (diagonals work) |
+| A | Z, J or Space | the A button |
+| B | X or K | the B button |
+| START | Enter | START |
+| SELECT | Shift | SELECT |
+
+Keys work when the console has focus (click the screen, or press Esc in the editor). A very short tap is
+held for at least one tick, so `btnp` never misses it.
+
+## 7. Sound
+
+A `tone` queues a note using the current `voice`. At most 32 notes are accepted per tick; extras are
+dropped. `voice(wave, vol)` picks the wave and loudness:
+
+| Wave | Sound |
+|---|---|
+| 0 | square |
+| 1 | pulse (25%) |
+| 2 | triangle |
+| 3 | saw |
+| 4 | noise |
+
+```ember
+voice(0, 8);  tone(330, 660, 90);     // a rising "jump": square, 330 Hz up to 660 Hz in 90 ms
+voice(4, 10); tone(1800, 300, 260);   // a hiss: noise, sliding down
+voice(2, 9);  beep(440, 120);         // a steady triangle note
+```
+
+Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms. Sound starts after your first click or
+key press (browsers insist), and the toolbar has a mute toggle and a volume slider.
+
+For short sounds such as a jingle, keep a sequencer in globals (a note array, an index and a countdown) and
+start one note every few ticks, as LAST EMBER's `tick_seq()` does. For background music, use a tune:
+
+### Music
+
+A cart plays music with the music natives (`music`, `music_stop`, `music_pause`, `music_volume`,
+`music_duck` and `music_pos`, listed under Sound above). A tune is plain text inside your cart. No audio
+files are involved.
+
+**Quick start.** Open the **Music** panel below the editor, pick a preset and press **Play** to hear it.
+Press **Insert into code** to put it in the cart. If the cart has no music yet, the box **Start it when the
+game starts** adds the calls for you: `tune_NAME();`, with the name you gave the tune, becomes the first line
+of `@entry` and of `@on_reload`. The music starts with the game and keeps playing after every edit.
+
+One **Ctrl+Z** takes the whole insert back, with the caret in the code or with focus on the panel, as long as
+you have not edited the tune or the code since. After that, Ctrl+Z in the panel undoes your tune edits.
+
+The panel writes a function with the tune inside it. Here the tune is named `hearth`:
+
+```ember
+// @tune hearth begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0
+// F major pentatonic, 90 bpm, 4 bars, lead pulse vol 7. Call tune_hearth(); to play it.
+fn tune_hearth() {
+    music(r"""tune hearth tps 10 key F mode pentatonic lead pulse 7
+lead   4.......7.9.....|5...7...7.....7.|5.......7.7.....|4...1...1.....0.
+bass   r.......f.......|r.......f.......|r.......f.......|r.......f.......
+arp    3...............|3...............|3...............|3...............
+drums  ................|................|................|................
+chords 0534
+    """);
+}
+// @tune hearth end
+
+@entry
+fn boot() -> i64 {
+    tune_hearth();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    tune_hearth();
+}
+
+@on_tick
+fn tick() { }
+```
+
+You can edit the text by hand, or press **Open** next to a tune in **Tunes in this cart** to load it back
+into the panel. Keep the `// @tune` begin and end lines as they are, so the panel can find the block.
+
+**How it plays.**
+
+- One tune plays at a time. Calling `music()` with another tune name switches to it, starting at the first
+  step. Calling it with the same name keeps the place and uses the new rows. Give every tune its own name.
+- Your sounds are not touched. `voice`, `tone` and `beep` work as before, and the music never changes the
+  current voice.
+- The first note sounds in the tick that calls `music()` when you call it from `@on_tick`, and in the next
+  tick when you call it from `@entry` or `@on_reload`. You do not need to call it again each tick, and you
+  should not: each call costs work (about one unit for every 8 bytes of text) and changes nothing in the
+  sound. Call it where the scene starts.
+- The music steps after `@on_tick`, so the cart needs an `@on_tick` function for it to play. An empty one
+  will do.
+- The synth plays 8 notes at once and cuts the oldest when a ninth starts. A music note and one of your own
+  sounds can cut each other this way. Ducking, below, makes room.
+- Do not give your own functions the names `music`, `music_stop`, `music_pause`, `music_volume`, `music_duck`
+  or `music_pos`. The console's own functions are found first, so yours would be shadowed or the cart would
+  fail to compile.
+- A tune that the console cannot read writes one line starting with `music:` to the Log and returns 0. The
+  music that was playing keeps playing.
+
+**Live editing.** The console keeps its own copy of the tune. After you edit the rows, press **Reset**, or
+call the tune from `@on_reload` as above, to hear the new rows. If you delete a tune's block and every call
+to it, the music stops at the next hot swap.
+
+**One tune for each scene.** Pick the tune where the scene changes, and again in `@on_reload`. This is how
+LAST EMBER picks the title tune or the game tune:
+
+```ember
+global g_scene: i64 = 0;                // 0 is the title, 1 is the game
+
+fn music_scene() {
+    if (g_scene == 0) { tune_title(); }
+    else if (g_scene == 1) { tune_play(); }
+    else { music_stop(); }
+}
+```
+
+**Pausing.** `music_pause(1)` freezes the music in place and `music_pause(0)` carries on from the same step.
+It does nothing while no tune plays, and starting another tune clears it.
+
+```ember
+if (btnp(6)) {                          // START
+    g_paused = 1 - g_paused;
+    music_pause(g_paused);
+}
+```
+
+**Jingles and loud sounds.** Make room for an effect by ducking: `music_duck(ms)` makes the arpeggio and the
+drums rest for `ms` milliseconds (up to 10000), and the lead and bass play on. A duck only acts on a playing
+tune that is not paused. Called while no tune plays, or while the music is paused, it does nothing. For
+silence under a jingle, pause the music for its length instead. To make the music quieter, use
+`music_volume(v)`, from 0 to 15. It never changes your own notes.
+
+```ember
+fn jingle_start(len_ms: i64) {
+    music_duck(len_ms);                 // lead and bass play on, the rest makes room
+    voice(0, 10);
+    beep(660, 120);
+}
+```
+
+**The tune text.** `music()` takes a text of lines. The first line starts with `tune NAME`, then the
+settings in any order:
+
+| Word | Meaning | Default |
+|---|---|---|
+| `tune NAME` | the tune's name: a lowercase letter, then up to 23 lowercase letters, digits or `_`; the panel's function is `tune_NAME` | (needed) |
+| `tps N` | ticks per step, 2 to 30 (60 ticks make a second, so a lower number is faster) | 8 |
+| `key K` | `C C# D D# E F F# G G# A A# B`, or 0 to 11 | C |
+| `mode M` | `major dorian phrygian lydian mixolydian minor pentatonic minor_pentatonic`, or 0 to 7 | major |
+| `lead W V` | the lead's wave (`square pulse triangle saw`) and its volume 1 to 15 | square 8 |
+
+Then come up to four lanes, each with one row of 16 steps per bar and a `|` between bars. A `chords` line
+(the panel writes it last) has one digit 0 to 6 per bar (1 to 8 bars). It sets how long the tune is and is
+required. A lane you leave out is silent. Every row is 17 characters per bar, minus 1.
+
+| Lane | Characters |
+|---|---|
+| `lead` | `0`-`9` and `a`-`e` start a note on that scale degree (7 is the same note an octave up); `.` holds it; `-` is a rest |
+| `bass` | `r` root, `t` third, `f` fifth, `o` octave of the bar's chord; `.` holds; `-` is a rest |
+| `arp` | `2`, `3` or `4` plays the chord's notes one every 2, 3 or 4 ticks until a `-`; `.` changes nothing |
+| `drums` | `1` kick, `2` snare, `4` hat; add them up, so `5` is kick and hat; `.` is nothing |
+
+In `pentatonic` and `minor_pentatonic` the lead digits still count the 7-note major or minor scale.
+For the lead, the panel's generator (the presets, Generate, New seed and Re-roll) only picks the five
+pentatonic notes; you can still place the other two by hand.
+
+A tune can be up to 4,096 bytes. The Log line for a bad text says what is wrong, for example
+`music: lead: the row has 4 characters, need 16 for 1 bar`.
+
+## 8. Random numbers, time and saves
+
+- `rnd(n)` returns 0 to `n - 1`. At every cold start the generator is seeded from the page, so each run
+  differs; `seed(s)` makes it repeat. A hot swap keeps the generator's state.
+- `frame()` counts ticks since the last cold start (60 per second). Use `frame() % 30 < 15` for a blink.
+- `save(slot, v)` and `load(slot)` give you 64 integer slots (0..63), kept per cart in this browser at this page
+  address, so they survive reloads, edits and cart switches. Small games keep a **best score in slot 0**: read it with
+  `g_hi = load(0);` in `@entry` and write it with `save(0, g_hi);` when you beat it (LAST EMBER does this).
+  Bigger games pack their whole state across the slots: HOMEFIRE puts a magic and version word in slot 0,
+  the house in slots 1..37 and a checksum of slots 0..37 in slot 63, keeps its extras (job rank, dream best) in
+  slots 38..47 with their own checksum and leaves slots 48..62 free for remixes (see section 13). Without browser
+  storage the saves last for the session, and the Saves panel says so.
+- **Saves belong to one address.** Browsers keep page data per address (scheme, host and port), so another port on
+  localhost, `127.0.0.1` instead of `localhost`, a preview link and the published site each start with no saves.
+  To move them, open **Saves** in the toolbar: **Export save file** at the old address, **Import save file** at the
+  new one. Import lists the carts it would replace (untick any you want to keep), then restarts the running cart so
+  its `@entry` reads the new slots; play since that cart's last save is lost. **Put back previous saves** swaps back
+  what the last import or clear replaced. The **Clear saves** button (it names the running cart) empties that
+  cart's slots. Close or reload other tabs of the page before importing, or they may write their old saves back.
+- **No downloads or file picker** (some framed copies of the page): open **Copy or paste save text**. **Copy save
+  text** copies the same save file as text, and **Import pasted text** reads it at the other address.
+- **Ask the browser to keep saves** asks the browser not to clear this page's data when disk space runs low. It
+  does not move saves between addresses, and clearing the site's data in the browser still removes them.
+- **Saves seem gone?** They are most likely still at the address where you played. Open that address (the same
+  host name and port) and export them. If it shows an older page without the Saves panel, open the browser's
+  developer console there, run the line below, and paste the result into **Import pasted text** at the new address.
+  Do this before you press anything in the game there.
+
+```
+copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire', 'warmlings'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
+```
+
+## 9. Limits and traps
+
+| Limit | Value |
+|---|---|
+| Work per `@on_tick` | 1,000,000 units |
+| Work per `@entry` or `@on_reload` | 10,000,000 units |
+| Call depth | 256 |
+| Source size | 1,048,576 bytes |
+| Compiled size | no limit; the status bar shows the ops of code after a successful build, and its log line has the exact ops and string literal bytes |
+| Sprites | 64 slots, each up to 32 x 32 |
+| Notes per tick | 32 from your cart, plus 8 for the music (a tune uses at most 6) |
+| Log buffer | 8,192 bytes; each line is cut at 200 bytes |
+
+Comments, blank lines and long names cost nothing: only compiled code and string literals count toward a
+cart's size. Spaces inside a sprite's raw string are string bytes, so start sprite rows at column 0 to keep the
+figure small.
+
+A "unit" is roughly one interpreted operation. The drawing natives also charge for the pixels they touch
+(about one unit per 16 pixels, whether or not a depth test lets them through), and `text`, `textw`, `line`,
+`circ`, `sprite` and `zsprite` add a little for their size, so a runaway drawing loop is stopped too. LAST
+EMBER stays far below the limit.
+
+When a limit is hit, or the code indexes outside an array, divides by zero or similar, the cart **traps**:
+ticking stops, the last frame stays on screen, and the page shows `TRAP`, the message and the line. Click
+the line to jump to it. **Resume** carries on (it reruns the next tick; sensible only if you fixed the
+cause), and **Reset** restarts the cart from its initial state. Editing the source to a version that
+compiles hot-swaps it in and clears the trap.
+
+## 10. Language tips for carts
+
+- **Prefer integers.** `f32`/`f64` and the math functions work, but integers are exact and give the same
+  result everywhere (LAST EMBER is integer-only). Use fixed point: LAST EMBER
+  stores positions as `pixels * 256` (`const FP: i64 = 256;`) and divides by `FP` only when drawing.
+- **No literal suffixes.** Write `5 as u8`, not `5u8`.
+- **Booleans are not numbers.** Write `b ? 1 : 0` instead of `b as i64`.
+- **Enums:** a plain `enum E { A, B }` makes `E::A` an integer constant, handy for modes. `enum E : i64 { ... }`
+  makes a distinct type: its values can be stored in or passed as an `i64`, but arithmetic needs a cast
+  (`(k as i64) + 1`), and a plain integer cannot be assigned to it. Arrays of a typed enum (`E[4]`) do not
+  work yet, as globals, locals or struct fields: store `i64[4]` and cast each element (`k as i64` in,
+  `match` on the integer out).
+- **Negative global initializers of a narrow type:** `global b: i32 = -1;` is rejected; declare it `i64`, or
+  set it in `@entry`.
+- **No f-strings and no string building.** Draw pieces: `text("SCORE "); num(score);`.
+- **No `yield` or coroutines** in carts.
+- **Slices cannot be mutable globals.** A `u8[]` global must be a fixed array literal; for text just pass the
+  raw string straight to a native (`sprite(r"""...""", 0)` or `text("HI")`).
+- **Pools are fixed arrays of structs:** `struct Bullet { x: i64; y: i64; on: i64; }` and
+  `global bullets: Bullet[8] = [ Bullet { x: 0, y: 0, on: 0 }, ... ];`. Initialise every element. Write
+  array fields inline in a global's initializer: naming a `const` array there (`Out { arr: Z, ... }`)
+  is a compile error in a `const` and gives zeros in a `global`. A scalar field or element may name a const
+  (`Out { x: A + 1 }`).
+- **Performance rules.** The work budget is a metering rule, not real time, and it is charged in particular
+  ways:
+  - A fixed array is charged its whole size on every index, so keep arrays small and typed (`u8`, `i16`)
+    and avoid struct arrays (each `pool[i].field` costs several times a plain `i64[]` access; fine for 8 or
+    16 items, and a ring cursor beats scanning for a free slot).
+  - Code in untaken branches and in called functions is charged anyway, so dispatch to small functions and
+    keep loop bodies small.
+  - A function may hold at most 32 KB of string literals: split big sprite definitions across several
+    functions (HOMEFIRE has `load_sprites_room()`, `load_sprites_items()` and more).
+  - Rebuild derived data only when its inputs change, not every tick.
+  - Measure with `ec_stat` units in the perf readout.
+- **Keep an update phase and a draw phase.** Change state first, then `cls(...)` and draw. Anything drawn
+  before `cls` is erased.
+- **Make tuning numbers `const`.** A hot swap applies a new `const` right away; a changed `global`
+  initializer only applies after Reset.
+
+## 11. Your first cart: HELLO
+
+`HELLO` is about fifty lines. Read it in the editor and change something.
+
+```ember
+global x: i64 = 76;            // where the spark is
+global y: i64 = 62;
+global hue: i64 = 12;          // palette index: 12 = AMBER
+```
+
+The `global`s are the cart's memory. They survive hot swaps: change the code and the spark stays where it was.
+
+```ember
+fn load_sprites() {
+    sprite(r"""
+        ..dd..
+        .dccd.
+        dceecd
+        dceecd
+        .dccd.
+        ..dd..
+    """, 0);
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();            // edited pixel art shows up at once
+}
+```
+
+`load_sprites` holds the pixel art, and both `@entry` and `@on_reload` call it. Add a pixel, change `c` to `f`
+or draw a whole new shape and it appears the moment you stop typing.
+
+```ember
+@on_tick
+fn tick() {
+    if (btn(0)) { x -= 1; }                     // LEFT
+    // ...
+    if (btnp(4)) { voice(0, 8); beep(440 + rnd(440), 80); }
+    if (btnp(5)) { hue = 9 + (hue - 8) % 6; }
+    cls(1);                                      // clear to NIGHT
+    // ...
+    pal(12, hue);                                // recolour the sprite
+    spr(0, x, y, 0);
+    palreset();
+}
+```
+
+Each tick moves the spark by held buttons, beeps a random pitch when A is pressed, and cycles the colour
+through the fire ramp (9 to 14) when B is pressed. `pal(12, hue)` swaps the AMBER pixels for the chosen
+colour only while the sprite is drawn; `palreset()` puts everything back.
+
+Things to try: make `x` wrap at the screen edge; change the `beep` to a `tone(200, 800, 150)`; draw a trail
+by calling `spr` at the old positions; make the spark fall with a `vy` global.
+
+## 12. Remix LAST EMBER
+
+LAST EMBER is the default cart: an endless runner about the last ember of a campfire in a rainy night. A
+bigger flame scores more but is easier to hit. It is a project of six files: `main.ember` (the header and the
+list of the others) and `constants.ember`, `sprites.ember`, `world.ember`, `hazards.ember` and `hud_game.ember`.
+Open them from the **Files** button above the editor (on a phone it is a button on the editor's top bar, between
+Find and More), or press **Go to** (Ctrl+Shift+O) and type a name; a name is found in whichever file holds it. Here is
+where to poke.
+
+| Want to change | Where |
+|---|---|
+| Speed, jump and start | the **tuning consts** in `constants.ember`: `SPEED_START`, `SPEED_CAP`, `RAMP_EVERY`, `JUMP_V`, `FLARE_V`, `START_HEAT` |
+| The flame's colours | `tint_flame()`: add a `pal(...)` line (an example is in the comment) |
+| The art | `load_sprites()`: the flame (`S_F3A`..`S_F1B`), coal, rain drop, ice shard, sleet flake, kindling, hills and the HUD icon, all as hex art |
+| What spawns and how often | `spawn()`: the `roll` picks puddles, ice shards, rain drops, double puddles, sleet and combos; `tier()` unlocks more of them with distance |
+| Hitboxes | `haz_box()` (press SELECT in the game to see them) |
+| Scoring | `update_play()` (points per 4 pixels, times your heat) and the kindling pickup in `update_hazards()` |
+| Gravity and jump feel | `update_player()`: gravity 33 while the jump button is held and rising, 56 otherwise, 120 when you hold DOWN; the flare is a second, smaller jump once per airtime |
+| Sound | the `voice`/`tone` pairs in `update_player()`, `hurt()` and `update_hazards()`; the jingle notes are in the `const` table `SEQ`, which applies the moment you edit it |
+| The look of the night | `draw_world()` (sky, clouds, hills, rain, ground), `update_sky()` (the lightning) |
+
+Ideas: add a new hazard kind (`K_HAIL`, falling hail, or `K_GUST`, a wind gust that pushes the flame) with its own sprite, spawn rule and hitbox; make the heat refill
+slowly; make puddles splash when you jump over them; add a second kind of kindling that grants a shield.
+
+For a storm, call `backlight(55)` as the lightning builds (see Backlight in section 3); keep it at 55 or more so
+the HUD stays readable.
+
+Because the game keeps its state across a hot swap, you can tune while playing: lower
+`SPEED_CAP` (try 400) and the night calms at once; raise it (try 1100) and the late game gets faster (the
+speed climbs slowly, so it shows after about a minute of play).
+
+## 13. Remix HOMEFIRE
+
+HOMEFIRE is the big cart: you look after Wick, a small candle creature, in an isometric cottage. It is about
+6,000 lines in 20 files and uses the 64 save slots, so here is where things live. `main.ember` is the header and
+the list of the other 19 files in the order they are joined, each under a line that says what it holds (`constants`,
+`state`, three `sprites_` files, `text`, `room`, `needs_mood`, `actions`, `draw_room`, `design`, `hud_input`,
+`saves`, `design_draw`, `letter_whittle`, `work_garden`, `dream`, `neighbours` and `help_start`); the **Files** button
+above the editor (on a phone, on the editor's top bar) opens any of them, and **Go to** (Ctrl+Shift+O) finds a name in
+whichever file holds it. Press SELECT in the game for DESIGN mode (the clock pauses) to place furniture.
+
+**The screen.** HOMEFIRE never calls `backlight`. Try `backlight(60)` at the top of `draw_room` for a darker
+room (the HUD dims too, see Backlight in section 3).
+
+**Nights, work and events.** While Wick sleeps at night he dreams: the dream opens by itself if you are playing,
+or press A on Wick (or his bed) when it chimes; four dreams take turns by a 12-night table (`DR_ORDER`), and the one just played is never offered the next night:
+catch the falling stars and hop over the sleepy sheep, count sheep over a fence, catch lit fireflies in a jar, or drop
+pillows on a pile, for beads and XP. Each game keeps its own best. A happy Wick earns merit at work and rises through five ranks, each paying more per shift. A calendar of
+events (a market day with cheaper furniture, a starfall night, a firefly visit and rain) comes round every few
+days, and the pause menu shows the next one. Tuning names for remixers: `DREAM_ON` (0 turns the dream off),
+`DREAM_TICKS` (the stars round), `DREAM_GAME_TICKS` (the other rounds), `RANK_PTS` (merit needed for each rank) and `MARKET_PCT` (the market price in
+percent; keep it above `SELL_PCT`).
+
+| Want to change | Where |
+|---|---|
+| The pace of life | the **tuning block** under `// ---- tuning ----`: `MIN_TICKS` (ticks per game minute), `DECAY` (need loss per game hour), `WICK_LIGHT`, `START_BEADS`, `PAY_BASE`, `PAY_PER_LEVEL`, `LEVEL_XP`, the house, floor and wall prices and levels (`HOUSE_PRICE`, `FLOOR_PRICE`, `WALLS_PRICE`...), `SELL_PCT` and the whittling consts. Consts apply the moment you edit them |
+| Furniture facts | the **`K_` tables**, indexed by kind 0..31: `K_SPR` (sprite), `K_W` and `K_D` (footprint in tiles), `K_FLAT` (a rug you can walk over), `K_LIGHT`, `K_SH` (sprite height), `K_PRICE`, `K_LEVEL`, `K_COZY`, `K_TAB`, `K_SEAT` and `K_SEATY`, and the autonomy and menu tables `K_V1`..`K_G2`, `K_XJ`, `K_MENU` |
+| The art | the sprite functions `load_sprites_room()` (floors, walls, the door and the wall decorations), `load_sprites_items()` (furniture; kind `k` uses sprite `K_SPR[k]`, which is `7 + k` for the shipped kinds), `load_sprites_wick()` (Wick, his keepsakes and flame) and `load_sprites_ui()` (icons and cursors); `load_sprites()` calls all four, and `@entry` and `@on_reload` call that |
+| Wick's colours | `tint_wick()`: it ships empty, so fill it with `pal(...)` lines, for example `pal(BLAZE, TIDE); pal(AMBER, MIST);` for a blue flame |
+| Names | `item_name(k)`: one `case` per kind, each a `text("...")` call |
+| The catalogue | `TAB_CARDS`: 6 tabs (REST, FOOD, JOY, CARE, DECOR, WALL) of 6 cards each; a card is a floor kind, `100 +` a wall kind, or `-1` for an empty card |
+
+**Add a furniture kind.** Kind ids 22..31 are free, and so are sprite slots 55..60.
+
+1. Draw the sprite in `load_sprites_items()` with `sprite(r"""...""", 55);`. Make it `(K_W + K_D) * 8` pixels
+   wide (16 for a 1x1 piece, 24 for 2x1, 32 for 2x2) and up to 32 high: the cart places it by that width, so
+   a wider sprite spills over the neighbouring tiles and a narrower one sits off-centre.
+2. Pick a free kind, say 22, and fill in its entry in the `K_` tables: `K_SPR[22] = 55`, the footprint
+   `K_W` and `K_D`, `K_SH` (the sprite's height in pixels), `K_PRICE`, `K_LEVEL`, `K_COZY` and `K_TAB` (0 REST,
+   1 FOOD, 2 JOY, 3 CARE, 4 DECOR; it is informational, because the tab is decided by where the card sits in
+   `TAB_CARDS`). A purely decorative piece can leave the autonomy, seat and menu entries
+   (`K_V1`, `K_N1`, `K_G1`, `K_V2`, `K_N2`, `K_G2`, `K_XJ`, `K_MENU`, `K_SEAT`) at 0.
+3. Add `case 22: return text("MY THING");` to `item_name()`.
+4. Replace the first `-1` of that tab's six entries in `TAB_CARDS` with `22` so the catalogue shows it. Cards
+   must stay packed from the left: an empty card before a filled one traps the catalogue when that tab opens.
+   REST is full, so swap one of its cards out or pick another tab.
+
+The tables are consts, so a hot swap applies them at once. Derived data (the occupancy grid, the draw order,
+the light map) is rebuilt by `rebuild()`, which `@on_reload` calls after every swap. Editing a footprint table
+mid-game therefore never traps: an item whose footprint no longer fits in the room is skipped until you undo
+the edit. Undo it before a Reset or a page reload: a cold start drops an item that does not fit, and the next
+autosave makes that permanent.
+
+**Contract arrays.** The house lives in the globals `ob_k`, `ob_x`, `ob_y` and `ob_r` (`i64[24]` each),
+`wall_k` and `wall_s` (`i64[6]`). Making one of them longer (`ob_k: i64[32]` with eight more `0`s in its
+initializer, say) resets it in memory, as section 1 describes. HOMEFIRE notices this in `@on_reload` (a layout
+checksum no longer matches) and reloads the game from the last save, showing `HOUSE RELOADED FROM SAVE`. The
+clock goes back to the saved hour, and anything done or placed since is lost, so make such an edit just after
+leaving DESIGN mode, which saves. A shorter array traps in `@on_reload`: do not press Resume (the next
+autosave would write the emptied array into the save; with `ob_k`, every floor item becomes a STRAW PILE).
+Edit the size back instead: the fix swaps in, clears the trap and the house reloads from the save. Another
+element type (`i32`, `u8`) does not compile, so the game keeps running unchanged. Resetting `need` (`i64[5]`)
+is not noticed: it just restarts the five needs at their new-game values.
+
+**The save layout (version 1).** Every slot holds a non-negative number below 2^31:
+
+| Slot | Content |
+|---|---|
+| 0 | `HF_MAGIC + HF_VERSION` (the magic and the version) |
+| 1 | day, hour, today's goals, tutorial step |
+| 2, 3 | beads, xp |
+| 4 | house size, floor and wall style, coal, pantry berries |
+| 5, 6 | the five needs (stored divided by 10) |
+| 7 | the garden |
+| 8..13 | wall items, two per slot (bits 0-8 and bits 9-17) |
+| 14..37 | floor items |
+| 38..47 | extras (all 0 until used): 38 a magic word, 39 the day written with job rank and merit, 40 the dream's night, the stars best and the game dreamt last, 41 an XP check, 42 the other dream games' best scores, 43..46 zero, 47 their checksum |
+| 48..62 | free for you |
+| 63 | checksum of slots 0..37 |
+
+On load the cart checks the magic and version in slot 0 and the checksum in slot 63; if either differs it
+starts a new home (and, unless slot 0 is empty, logs `save: not readable, starting a new home`). Bump
+`HF_VERSION` when an older build would misread the words (a field that changes meaning, a wider bit range that older builds read as part of another field): old saves are then
+ignored rather than misread. A new furniture kind does not need a bump, because items are saved by kind id. A field added in bits that older builds write as 0 and mask on read, like the second wall item in each of slots 8..13, needs no bump either: old saves load as they are, and an older build drops only what it cannot hold.
+
+**Saving.** HOMEFIRE saves by itself every game hour (12 seconds at normal speed), when Wick goes to bed, after you
+place or move an item, after a sale, a style change or a house extension, when you leave DESIGN mode, when a work
+shift ends, when a dream pays out, when a goal from the daily letter is done and on a level-up. **SAVE NOW** in the pause menu (START) saves at once and shows `SAVED!`; the menu's last info line says where a
+reload resumes (`RESUMES DAY d HH:00`: saves keep the hour, not the minute).
+
+**Your own saves.** Slot 0 is HOMEFIRE's save header, so a remix that wants its own `save()` and `load()` (a
+best score, a counter) uses slots 48..62. A `save(0, ...)` clashes with HOMEFIRE's header: HOMEFIRE
+overwrites it at its next autosave, and if the page reloads before that, the house save is unreadable and a
+new home starts. Leave 38..47 alone: HOMEFIRE keeps its extras there. A save file carries all 64 slots, so your
+slots 48..62 travel with the house.
+
+**Save files.** The saves live in this browser at this page address (section 8). Play since the last save is not
+in the slots, so it is not in an exported file, and an import that restarts the cart loses it: press **SAVE NOW**
+just before you export. If you edit any of slots 0..37 or 63 in a save file by hand, the checksum in slot 63 no
+longer matches, and HOMEFIRE starts a new home. The import message then shows `HOMEFIRE said: save: not readable,
+starting a new home`; use **Put back previous saves** to undo it. A hand edit in slots 38..47 only makes HOMEFIRE
+ignore the extras (the message says `save: extras not readable, using defaults`, or nothing when slot 38 is 0): the
+house loads, and the job rank, merit, dream best and the record of tonight's dream start over (the next save clears
+slots 38..47). Before you bump `HF_VERSION` in a remix, export a save file: the new version ignores the old save.
+
+**Renaming the cart.** Saves are kept per cart, so renaming the cart orphans its saves: the renamed cart
+starts a new home. To carry the house over, export a save file, change only the cart's `id` in the file to the new
+name (leave the slot values alone), and import it.
+
+Ideas: a recoloured Wick, a longer day (`MIN_TICKS` 24), cheaper furniture, or a new rug that Wick can walk
+over (set its `K_FLAT` entry to 1).
+
+## 14. Remix WARMLINGS
+
+WARMLINGS is the swap-and-merge puzzle: fifty houses on five streets, friends who live on the board, a lane to
+walk, an album and Granny's Basket. It is about 4,400 lines in 19 files. `main.ember` is the header and the list of
+the other 18 files in the order they are joined, each under a line that says what it holds (`constants`, `state`,
+three `sprites_` files, `board`, `cascade`, `goals_phases`, `tips`, `draw_board`, `mantel_album`, `wishes_results`,
+`lane_basket_helpers`, `sound_saves`, `draw_results_album`, `draw_lane_basket`, `lifecycle` and `tunes_boot`); the
+**Files** button above the editor (on a phone, on the editor's top bar) opens any of them, and **Go to**
+(Ctrl+Shift+O) finds a name in whichever file holds it.
+
+| Want to change | Where |
+|---|---|
+| How play feels | the **tuning block** in `constants.ember`, under `// ---- tuning (a hot swap applies these at once) ----`: `SWAP_T`, `POP_T`, `RISE_MAX`, `END_HOLD`, `HINT_IDLE` and the `PTS_` points |
+| A house | the `LV_` tables in `constants.ember`, one entry per house: `LV_MOVES` (the moves) and `LV_GOAL_A` and `LV_GOAL_B` (the goals, each `kind * 100000 + target`), with the layout tables beside them |
+| A friend's colours | `tint_friend(f)` in `draw_board.ember` ships empty; the comment in it shows the `pal(...)` line to add |
+| The art | the hex art in the `load_sprites_` functions: `load_sprites_board()` and `load_sprites_friends()` in `sprites_board.ember`, `load_sprites_wave2()` and `load_sprites_lane()` in `sprites_wave2_lane.ember`, `load_sprites_wave3()` in `sprites_wave3.ember` |
+| The tips | the `TIP_` tables in `constants.ember` say where each tutorial runs; the words and the screen tips are in `tips.ember` |
+| The music | the five tunes in `tunes_boot.ember`, and `music_scene()` below them, which picks one for each screen |

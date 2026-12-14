@@ -1,0 +1,50 @@
+// HELLO - your first Ember Pocket cart.
+// Edit anything here and the console updates as you type.
+//   ARROWS move the spark   A beeps   B changes its colour
+// Try: change the pixel art below, a number, or a colour.
+
+global x: i64 = 76;            // where the spark is
+global y: i64 = 62;
+global hue: i64 = 12;          // palette index: 12 = AMBER
+
+// Sprites are text: one hex digit per pixel (a palette index), '.' is clear.
+fn load_sprites() {
+    sprite(r"""
+        ..dd..
+        .dccd.
+        dceecd
+        dceecd
+        .dccd.
+        ..dd..
+    """, 0);
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();            // edited pixel art shows up at once
+}
+
+@on_tick
+fn tick() {
+    if (btn(0)) { x -= 1; }    // LEFT
+    if (btn(1)) { x += 1; }    // RIGHT
+    if (btn(2)) { y -= 1; }    // UP
+    if (btn(3)) { y += 1; }    // DOWN
+    if (btnp(4)) { voice(0, 8); beep(440 + rnd(440), 80); }   // A
+    if (btnp(5)) { hue = 9 + (hue - 8) % 6; }                 // B
+
+    cls(1);                                  // NIGHT
+    color(7); cursor(4, 4); text("HELLO, EMBER!");
+    color(5); cursor(4, 12); text("ARROWS MOVE  A BEEP  B COLOUR");
+    pal(12, hue);                            // recolour the sprite
+    spr(0, x, y, 0);
+    palreset();
+    color(4); rect(0, 128, 160, 16);
+    color(12); cursor(4, 134); text("FRAME "); num(frame());
+}

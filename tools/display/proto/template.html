@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Pocket display tuning</title>
+<style>
+  :root { --bg: #0b0e14; --panel: #151b27; --line: #323e53; --fg: #dde5ee; --dim: #71819a; --hi: #ffb53d; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 12px/1.35 Menlo, Consolas, monospace; }
+  #app { display: flex; height: 100%; }
+  #well { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; position: relative; background: #07090d; }
+  #screen { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #badge { position: absolute; left: 8px; top: 6px; color: var(--dim); pointer-events: none; }
+  #badge b { color: var(--hi); font-weight: normal; }
+  #panel { flex: 0 0 360px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 8px 10px 16px; }
+  h1 { font-size: 13px; margin: 2px 0 6px; color: var(--hi); font-weight: normal; }
+  h2 { font-size: 11px; margin: 12px 0 4px; color: var(--dim); font-weight: normal; text-transform: uppercase; letter-spacing: 1px; border-top: 1px solid var(--line); padding-top: 6px; }
+  .row { display: grid; grid-template-columns: 92px 1fr 46px; align-items: center; gap: 6px; margin: 2px 0; }
+  .row label { color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row output { text-align: right; }
+  .row input[type=range] { width: 100%; margin: 0; accent-color: var(--hi); }
+  select, button, textarea { background: #0b0e14; color: var(--fg); border: 1px solid var(--line); font: inherit; border-radius: 3px; }
+  select { width: 100%; padding: 2px; }
+  button { padding: 3px 8px; cursor: pointer; }
+  button:hover { border-color: var(--hi); }
+  .seg { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
+  .seg button.on { border-color: var(--hi); color: var(--hi); }
+  .chk { display: flex; gap: 6px; align-items: center; margin: 3px 0; color: var(--fg); }
+  .sw { display: inline-block; width: 9px; height: 9px; margin-right: 4px; vertical-align: -1px; border: 1px solid #000; }
+  textarea { width: 100%; height: 150px; font-size: 11px; resize: vertical; }
+  #info { color: var(--dim); white-space: pre-wrap; margin-top: 6px; }
+  .note { color: var(--dim); margin: 2px 0 4px; }
+  @media (max-width: 720px) { #app { flex-direction: column; } #well { flex: 0 0 auto; height: 62vh; } #panel { flex: 1 1 auto; border-left: 0; border-top: 1px solid var(--line); } }
+</style></head>
+<body>
+<div id="app">
+  <div id="well"><canvas id="screen" width="160" height="144"></canvas><div id="badge"></div></div>
+  <div id="panel">
+    <h1>Ember Pocket display tuning</h1>
+    <div class="note">Real WebGL1 shader from SPEC.md (final/display.js). T toggles today's FX; 1/2/3 pick a preset.</div>
+    <div class="row"><label for="frame">frame</label><select id="frame"></select><span></span></div>
+    <div class="seg" id="looks"></div>
+    <label class="chk"><input type="checkbox" id="today"> show today's FX instead (T)</label>
+    <label class="chk"><input type="checkbox" id="fx" checked> FX on (off = the exact LUT picture)</label>
+    <h2>Cart</h2>
+    <div id="cart"></div>
+    <label class="chk"><input type="checkbox" id="plane"> light() plane (phase 2; home_night_raw only)</label>
+    <div id="planeRows"></div>
+    <h2>Player prefs</h2>
+    <div id="player"></div>
+    <div class="row"><label for="scale">scale</label><select id="scale"></select><span></span></div>
+    <h2>Look: cell, vignette, bloom</h2>
+    <div id="look"></div>
+    <h2>Bloom weight per palette colour</h2>
+    <div id="weights"></div>
+    <h2>Readout (copy this back)</h2>
+    <textarea id="out" readonly></textarea>
+    <div class="seg"><button id="copy">copy</button><button id="reset">reset to preset</button></div>
+    <div id="info"></div>
+  </div>
+</div>
+<script>
+/*__DATA__*/
+</script>
+<script>
+/*__DISPLAY_JS__*/
+</script>
+<script>
+(function () {
+  'use strict';
+  const D = window.EP_DATA;
+  function b64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  const PAL = b64(D.palette), GROUPS = b64(D.groups);
+  const FRAMES = {}; D.frames.forEach(function (f) { FRAMES[f.name] = b64(f.idx); });
+  const NAMES = D.names;
+  const $ = function (id) { return document.getElementById(id); };
+  const canvas = $('screen');
+  const R = EPD.create(canvas, { preserve: true });
+  if (!R) { document.body.innerHTML = '<p style="padding:20px">WebGL1 is not available here.</p>'; return; }
+  R.setPalette(PAL);
+
+  // ---- state
+  const st = { frame: 'home_night', look: D.presets.default, params: null, level: 100, plane: false, lit: 100, half: 60,
+               floor: 0, glow: 1, scale: 0, today: false, fx: true };
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function loadPreset(k) { st.look = k; st.params = clone(D.presets.presets[k]); delete st.params.label; }
+  loadPreset(st.look);
+
+  // ---- controls
+  function slider(parent, key, label, min, max, step, get, set, sw) {
+    const r = document.createElement('div'); r.className = 'row';
+    const id = 'r_' + key;
+    r.innerHTML = '<label for="' + id + '" title="' + label + '">' + (sw ? '<span class="sw" style="background:' + sw + '"></span>' : '') + label + '</label>' +
+      '<input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '"><output></output>';
+    parent.appendChild(r);
+    const inp = r.querySelector('input'), out = r.querySelector('output');
+    const dec = step < 1 ? (String(step).split('.')[1] || '').length : 0;
+    function sync() { inp.value = get(); out.textContent = Number(get()).toFixed(dec); }
+    inp.addEventListener('input', function () { set(parseFloat(inp.value)); out.textContent = Number(inp.value).toFixed(dec); changed(); });
+    syncers.push(sync); sync();
+  }
+  const syncers = [];
+  D.frames.forEach(function (f) { const o = document.createElement('option'); o.value = f.name; o.textContent = f.name + '  ' + f.note; $('frame').appendChild(o); });
+  $('frame').value = st.frame;
+  $('frame').addEventListener('change', function () { st.frame = $('frame').value; changed(); });
+  D.presets.order.forEach(function (k, n) {
+    const b = document.createElement('button'); b.textContent = (n + 1) + ' ' + D.presets.presets[k].label + (k === D.presets.default ? ' *' : '');
+    b.dataset.k = k; b.addEventListener('click', function () { loadPreset(k); syncAll(); changed(); }); $('looks').appendChild(b);
+  });
+  ['0', '1', '2', '3', '4', '5', '6', '7', '8'].forEach(function (v) { const o = document.createElement('option'); o.value = v; o.textContent = v === '0' ? 'auto (fit at device pixels)' : v + 'x'; $('scale').appendChild(o); });
+  $('scale').addEventListener('change', function () { st.scale = +$('scale').value; layout(); });
+  $('today').addEventListener('change', function () { st.today = $('today').checked; changed(); });
+  $('fx').addEventListener('change', function () { st.fx = $('fx').checked; changed(); });
+  $('plane').addEventListener('change', function () { st.plane = $('plane').checked; changed(); });
+  slider($('cart'), 'level', 'backlight', 0, 100, 1, function () { return st.level; }, function (v) { st.level = v; });
+  slider($('planeRows'), 'lit', 'light() lit', 0, 100, 1, function () { return st.lit; }, function (v) { st.lit = v; });
+  slider($('planeRows'), 'half', 'light() half', 0, 100, 1, function () { return st.half; }, function (v) { st.half = v; });
+  slider($('player'), 'floor', 'floor', 0, 100, 1, function () { return st.floor; }, function (v) { st.floor = v; });
+  slider($('player'), 'glow', 'glow', 0, 1, 0.05, function () { return st.glow; }, function (v) { st.glow = v; });
+  const LOOK = [['gap', 'cell gap', 0, 0.6, 0.01], ['vig', 'vignette', 0, 0.8, 0.01], ['self', 'self-cut', 0, 1, 0.01],
+                ['k1', 'gain tight', 0, 4, 0.05], ['sig1', 'sigma tight', 0.4, 3, 0.05], ['k2', 'gain wide', 0, 4, 0.05],
+                ['sig2', 'sigma wide', 0.4, 3, 0.05]];
+  LOOK.forEach(function (d) { slider($('look'), d[0], d[1], d[2], d[3], d[4], function () { return st.params[d[0]]; }, function (v) { st.params[d[0]] = v; }); });
+  ['r', 'g', 'b'].forEach(function (ch, c) { slider($('look'), 'tint' + ch, 'halo tint ' + ch, 0, 1, 0.01, function () { return st.params.tint[c]; }, function (v) { st.params.tint[c] = v; }); });
+  for (let i = 0; i < 16; i++) {
+    const hex = '#' + [0, 1, 2].map(function (c) { return ('0' + PAL[i * 4 + c].toString(16)).slice(-2); }).join('');
+    slider($('weights'), 'w' + i, i + ' ' + NAMES[i], 0, 1, 0.005, function () { return st.params.w[i]; }, function (v) { st.params.w[i] = v; }, hex);
+  }
+  function syncAll() {
+    syncers.forEach(function (f) { f(); });
+    Array.prototype.forEach.call($('looks').children, function (b) { b.classList.toggle('on', b.dataset.k === st.look); });
+    $('today').checked = st.today; $('fx').checked = st.fx; $('plane').checked = st.plane;
+    $('frame').value = st.frame; $('scale').value = String(st.scale);
+  }
+  $('reset').addEventListener('click', function () { loadPreset(st.look); syncAll(); changed(); });
+  $('copy').addEventListener('click', function () { const t = $('out'); t.select(); try { navigator.clipboard.writeText(t.value); } catch (e) { document.execCommand('copy'); } });
+  window.addEventListener('keydown', function (e) {
+    if (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 't' || e.key === 'T') { st.today = !st.today; syncAll(); changed(); }
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= D.presets.order.length) { loadPreset(D.presets.order[n - 1]); syncAll(); changed(); }
+  });
+
+  // ---- the light plane (phase 2 demo): HOMEFIRE groups 0 sky, 1 Wick, 2 half, 3 dark, 4 lit room, 5 HUD, 6 lamp fire
+  const plane = new Uint8Array(160 * 144);
+  function buildPlane() {
+    for (let i = 0; i < plane.length; i++) {
+      const g = GROUPS[i];
+      plane[i] = (g === 1 || g === 4 || g === 5 || g === 6) ? st.lit : g === 2 ? st.half : EPD.AMBIENT;
+    }
+    return plane;
+  }
+
+  // ---- size: integer scale at the page's device pixel ratio
+  let s = 1, dpr = 1;
+  function layout() {
+    dpr = window.devicePixelRatio || 1;
+    const well = $('well'), aw = well.clientWidth - 16, ah = well.clientHeight - 16;
+    const fit = Math.max(1, Math.floor(Math.min(aw * dpr / 160, ah * dpr / 144)));
+    s = st.scale || fit;
+    canvas.width = 160 * s; canvas.height = 144 * s;
+    canvas.style.width = (160 * s / dpr) + 'px'; canvas.style.height = (144 * s / dpr) + 'px';
+    changed();
+  }
+  window.addEventListener('resize', layout);
+  if (window.matchMedia) {
+    let mq = null;
+    const watch = function () { if (mq) mq.removeEventListener('change', watch); mq = matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)'); mq.addEventListener('change', watch); layout(); };
+    mq = matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)'); mq.addEventListener('change', watch);
+  }
+
+  // ---- draw
+  let pending = false, lastMs = 0;
+  function changed() { if (!pending) { pending = true; requestAnimationFrame(frame); } }
+  function frame() {
+    pending = false;
+    const usePlane = st.plane && st.frame === 'home_night_raw';
+    R.setLook(st.params, st.floor);
+    const t0 = performance.now();
+    R.draw({ fb: FRAMES[st.frame], level: st.level, plane: usePlane ? buildPlane() : null, s: s, fx: st.fx, glow: st.glow, today: st.today });
+    const px = new Uint8Array(4); R.gl.readPixels(0, 0, 1, 1, R.gl.RGBA, R.gl.UNSIGNED_BYTE, px);
+    lastMs = performance.now() - t0;
+    const lk = st.today ? "today's FX" : (D.presets.presets[st.look].label + (JSON.stringify(st.params) === JSON.stringify(stripLabel(D.presets.presets[st.look])) ? '' : ' (edited)'));
+    $('badge').innerHTML = '<b>' + lk + '</b>  ' + st.frame + (st.today ? '' : '  backlight ' + st.level + (usePlane ? '  + light() plane' : '')) + (st.fx ? '' : '  FX off');
+    const out = { look: st.look, edited: JSON.stringify(st.params) !== JSON.stringify(stripLabel(D.presets.presets[st.look])),
+                  params: st.params, backlight: st.level, floor: st.floor, glow: st.glow, fx: st.fx, frame: st.frame,
+                  plane: usePlane ? { lit: st.lit, half: st.half } : null, scale: s, dpr: dpr };
+    $('out').value = JSON.stringify(out, function (k, v) { return typeof v === 'number' ? Math.round(v * 1000) / 1000 : v; }, 1);
+    const S = R.status();
+    $('info').textContent = 'scale ' + s + 'x at dpr ' + dpr + ' (canvas ' + canvas.width + 'x' + canvas.height + ')\n' +
+      'bloom FBOs ' + (S.bloomOk ? 'complete' : 'INCOMPLETE') + ', highp ' + S.highp + ', gl error ' + S.glError + '\n' +
+      'draw + 1px readback ' + lastMs.toFixed(2) + ' ms\n' + S.renderer;
+    window.EP_LAST = { ok: S.bloomOk && S.glError === 0, px: Array.from(px), ms: lastMs, s: s, dpr: dpr };
+  }
+  function stripLabel(p) { const c = clone(p); delete c.label; return c; }
+
+  // ---- test hooks (gl/run_gl.mjs): render any job and read it back
+  window.EPTEST = {
+    render: function (job) {
+      const c = document.createElement('canvas'); c.width = 160 * job.s; c.height = 144 * job.s;
+      const r = EPD.create(c, { preserve: true }); r.setPalette(PAL);
+      const P = clone(D.presets.presets[job.look]); delete P.label;
+      r.setLook(P, job.floor || 0);
+      st.lit = job.lit === undefined ? 100 : job.lit; st.half = job.half === undefined ? 60 : job.half;
+      r.draw({ fb: FRAMES[job.frame], level: job.level, plane: job.plane ? buildPlane() : null, s: job.s, fx: job.fx !== false, glow: 1, today: !!job.today });
+      const w = 160 * job.s, h = 144 * job.s, px = new Uint8Array(w * h * 4);
+      r.gl.readPixels(0, 0, w, h, r.gl.RGBA, r.gl.UNSIGNED_BYTE, px);
+      const rgb = new Uint8Array(w * h * 3);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const si = ((h - 1 - y) * w + x) * 4, di = (y * w + x) * 3; rgb[di] = px[si]; rgb[di + 1] = px[si + 1]; rgb[di + 2] = px[si + 2]; }
+      let bin = ''; for (let i = 0; i < rgb.length; i += 0x8000) bin += String.fromCharCode.apply(null, rgb.subarray(i, i + 0x8000));
+      let lb = ''; for (let i = 0; i < r.lut.length; i++) lb += String.fromCharCode(r.lut[i]);
+      const S = r.status(); r.gl.getExtension('WEBGL_lose_context') && r.gl.getExtension('WEBGL_lose_context').loseContext();
+      return { rgb: btoa(bin), lut: btoa(lb), w: w, h: h, status: S };
+    },
+    state: st, set: function (o) { Object.assign(st, o); if (o.look) loadPreset(o.look); syncAll(); layout(); }
+  };
+  syncAll();
+  layout();
+})();
+</script>
+</body></html>

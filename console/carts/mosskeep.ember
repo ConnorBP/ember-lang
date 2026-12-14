@@ -1,0 +1,2452 @@
+// ============================================================================
+// MOSSKEEP - Top-down tile-based ruin explorer for Ember Pocket
+// ============================================================================
+// Built on the standalone, reusable tilemap.ember engine.
+//
+// Explore three scrolling chambers of an ancient tide-moss keep, trigger
+// floor switches to lift iron gates, collect keys and luminous relics,
+// dodge patrolling stone constructs, and awaken the Heart Sanctum altar.
+//
+//   D-PAD   Move (8-way smooth slide collision)
+//   A       Lantern Dash & Construct Stun Pulse
+//   B       Lantern Guide (points toward next room objective)
+//   START   Start / Pause / Restart
+//   SELECT  Toggle tilemap debug overlay
+// ============================================================================
+
+// --- begin import: tilemap.ember ---
+// ============================================================================
+// tilemap.ember - Reusable Tilemap Engine for Ember Pocket (160x144)
+// ============================================================================
+// Standalone, zero-dependency tilemap module with axis-separated AABB slide
+// collision (including one-way platforms), smooth clamped camera, culled
+// visible-tile rendering, and compact row/array map loaders.
+//
+// Drop into any Ember Pocket game (top-down RPG, dungeon crawler, or
+// side-view platformer) in 4 steps:
+//   1. Import this file from main.ember:
+//        import "tilemap.ember";
+//   2. Configure dimensions, tile flags, and sprites in boot():
+//        tm_init(24, 18, 12);
+//        tm_set_flags(WALL_TILE, TM_SOLID);
+//        tm_set_flags(PLAT_TILE, TM_ONEWAY);
+//        tm_set_sprite(WALL_TILE, SPR_WALL);
+//      Define a tile-draw hook anywhere in your cart (1 line for static art):
+//        fn tm_draw_tile(tile: i64, tx: i64, ty: i64, wx: i64, wy: i64) {
+//            tm_draw_default(tile, wx, wy);
+//        }
+//   3. Load a map from compact integer/byte arrays or readable hex rows:
+//        tm_load_ints(MY_MAP[..], 24, 18);   // or tm_load_row(y, "22200...", 24);
+//   4. Each tick, move actors, follow with the camera, and draw culled tiles:
+//        let mv: TmMove = tm_move_and_slide(px, py, pw, ph, dx, dy);
+//        px = mv.x; py = mv.y;
+//        tm_cam_follow(px + pw / 2, py + ph / 2, 160, 144, 2);
+//        tm_cam_apply(0, 0);
+//        tm_draw_visible(160, 144);
+// ============================================================================
+
+// ---- capacity & default dimensions ----
+const TM_MAX_W: i64 = 48;
+const TM_MAX_H: i64 = 32;
+const TM_MAX_CELLS: i64 = 576;   // supports any W * H <= 576 (e.g. 24x18, 32x18, 36x16, 24x24)
+const TM_MAX_TILES: i64 = 32;
+const TM_CAM_FP: i64 = 256;
+
+// ---- tile flag bitmasks ----
+const TM_NONE: i64 = 0;
+const TM_SOLID: i64 = 1;         // blocks AABB movement on all 4 sides
+const TM_HAZARD: i64 = 2;        // damaging tile (lava, spikes, etc.)
+const TM_TRIGGER: i64 = 4;       // step-on trigger (switch, exit, goal)
+const TM_ONEWAY: i64 = 8;        // platformer one-way floor (solid from above only)
+const TM_INTERACT: i64 = 16;     // interactable object (door, chest, altar)
+
+// ---- collision hit bitmasks (returned in TmMove.hit) ----
+const TM_HIT_NONE: i64 = 0;
+const TM_HIT_LEFT: i64 = 1;
+const TM_HIT_RIGHT: i64 = 2;
+const TM_HIT_TOP: i64 = 4;
+const TM_HIT_BOTTOM: i64 = 8;
+const TM_HIT_ONEWAY: i64 = 16;
+
+// ---- return structs ----
+struct TmMove { x: i64; y: i64; hit: i64; }
+struct TmRange { x0: i64; y0: i64; x1: i64; y1: i64; }
+
+// ---- active map state ----
+global TM_W: i64 = 24;
+global TM_H: i64 = 18;
+global TM_TILE: i64 = 12;
+
+global tm_cam_x_fp: i64 = 0;
+global tm_cam_y_fp: i64 = 0;
+global tm_cam_x: i64 = 0;
+global tm_cam_y: i64 = 0;
+global tm_view_y_off: i64 = 0;
+
+global tm_flag_lut: i64[32] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
+
+global tm_spr_lut: i64[32] = [
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+];
+
+global tm_col_lut: i64[32] = [
+    1, 2, 4, 5, 10, 6, 3, 2, 12, 15, 7, 11, 13, 14, 4, 3,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0
+];
+
+global tm_cells: u8[576] = [
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+];
+
+// ---- internal math helpers ----
+fn tm_clamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+fn tm_floor_div(a: i64, b: i64) -> i64 {
+    if (a >= 0) { return a / b; }
+    return -((-a + b - 1) / b);
+}
+
+fn tm_hex_tile(ch: i64) -> i64 {
+    if (ch >= 48 && ch <= 57) { return ch - 48; }          // '0'..'9' -> 0..9
+    if (ch >= 97 && ch <= 118) { return 10 + (ch - 97); }  // 'a'..'v' -> 10..31
+    if (ch >= 65 && ch <= 86) { return 10 + (ch - 65); }   // 'A'..'V' -> 10..31
+    return 0;
+}
+
+// ---- setup and tile metadata ----
+fn tm_init(w: i64, h: i64, tile_px: i64) {
+    let mut cw: i64 = tm_clamp(w, 1, TM_MAX_W);
+    let mut ch: i64 = tm_clamp(h, 1, TM_MAX_H);
+    while (cw * ch > TM_MAX_CELLS && ch > 1) { ch -= 1; }
+    while (cw * ch > TM_MAX_CELLS && cw > 1) { cw -= 1; }
+    TM_W = cw;
+    TM_H = ch;
+    TM_TILE = tm_clamp(tile_px, 4, 32);
+    tm_clear(0);
+    tm_cam_x_fp = 0;
+    tm_cam_y_fp = 0;
+    tm_cam_x = 0;
+    tm_cam_y = 0;
+}
+
+fn tm_clear(fill_tile: i64) {
+    let t: u8 = tm_clamp(fill_tile, 0, TM_MAX_TILES - 1) as u8;
+    let n: i64 = TM_W * TM_H;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        tm_cells[i] = t;
+    }
+}
+
+fn tm_set_flags(tile: i64, flags: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) { tm_flag_lut[tile] = flags; }
+}
+
+fn tm_flags(tile: i64) -> i64 {
+    if (tile < 0 || tile >= TM_MAX_TILES) { return TM_SOLID; }
+    return tm_flag_lut[tile];
+}
+
+fn tm_set_sprite(tile: i64, spr_id: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) { tm_spr_lut[tile] = spr_id; }
+}
+
+fn tm_set_fallback_color(tile: i64, col: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) { tm_col_lut[tile] = tm_clamp(col, 0, 15); }
+}
+
+fn tm_set_view_y_off(hud_px: i64) {
+    tm_view_y_off = hud_px;
+}
+
+// ---- cell access ----
+fn tm_in_bounds(tx: i64, ty: i64) -> bool {
+    return tx >= 0 && tx < TM_W && ty >= 0 && ty < TM_H;
+}
+
+fn tm_set(tx: i64, ty: i64, tile: i64) {
+    if (!tm_in_bounds(tx, ty)) { return; }
+    tm_cells[ty * TM_W + tx] = tm_clamp(tile, 0, TM_MAX_TILES - 1) as u8;
+}
+
+fn tm_get(tx: i64, ty: i64) -> i64 {
+    if (!tm_in_bounds(tx, ty)) { return -1; }
+    return tm_cells[ty * TM_W + tx] as i64;
+}
+
+fn tm_flags_at(tx: i64, ty: i64) -> i64 {
+    if (!tm_in_bounds(tx, ty)) { return TM_SOLID; }
+    return tm_flags(tm_cells[ty * TM_W + tx] as i64);
+}
+
+fn tm_has_flag(tx: i64, ty: i64, mask: i64) -> bool {
+    return (tm_flags_at(tx, ty) & mask) != 0;
+}
+
+// ---- map loaders ----
+fn tm_load_ints(data: i64[], w: i64, h: i64) {
+    tm_init(w, h, TM_TILE);
+    let n: i64 = TM_W * TM_H;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        tm_cells[i] = tm_clamp(data[i], 0, TM_MAX_TILES - 1) as u8;
+    }
+}
+
+fn tm_load_bytes(data: u8[], w: i64, h: i64) {
+    tm_init(w, h, TM_TILE);
+    let n: i64 = TM_W * TM_H;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        tm_cells[i] = tm_clamp(data[i] as i64, 0, TM_MAX_TILES - 1) as u8;
+    }
+}
+
+fn tm_load_row(ty: i64, row: u8[], len: i64) {
+    if (ty < 0 || ty >= TM_H) { return; }
+    let n: i64 = len < TM_W ? len : TM_W;
+    let base: i64 = ty * TM_W;
+    for (let mut tx: i64 = 0; tx < n; tx += 1) {
+        tm_cells[base + tx] = tm_hex_tile(row[tx] as i64) as u8;
+    }
+}
+
+// ---- coordinate conversion & pixel/box queries ----
+fn tm_map_w_px() -> i64 { return TM_W * TM_TILE; }
+fn tm_map_h_px() -> i64 { return TM_H * TM_TILE; }
+fn tm_px_to_tx(px: i64) -> i64 { return tm_floor_div(px, TM_TILE); }
+fn tm_px_to_ty(py: i64) -> i64 { return tm_floor_div(py, TM_TILE); }
+
+fn tm_is_solid_px(px: i64, py: i64) -> bool {
+    return tm_has_flag(tm_px_to_tx(px), tm_px_to_ty(py), TM_SOLID);
+}
+
+fn tm_box_has_flag(x: i64, y: i64, w: i64, h: i64, mask: i64) -> bool {
+    if (w <= 0 || h <= 0) { return false; }
+    let tx0: i64 = tm_px_to_tx(x);
+    let tx1: i64 = tm_px_to_tx(x + w - 1);
+    let ty0: i64 = tm_px_to_ty(y);
+    let ty1: i64 = tm_px_to_ty(y + h - 1);
+    for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+        for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+            if (tm_has_flag(tx, ty, mask)) { return true; }
+        }
+    }
+    return false;
+}
+
+fn tm_box_solid(x: i64, y: i64, w: i64, h: i64) -> bool {
+    return tm_box_has_flag(x, y, w, h, TM_SOLID);
+}
+
+// ---- axis-separated AABB collision with sweep (no wall tunneling) ----
+fn tm_move_and_slide(x: i64, y: i64, w: i64, h: i64, dx: i64, dy: i64) -> TmMove {
+    let mut nx: i64 = x;
+    let mut ny: i64 = y;
+    let mut hit: i64 = TM_HIT_NONE;
+    let max_x: i64 = tm_map_w_px() - w;
+    let max_y: i64 = tm_map_h_px() - h;
+
+    // 1. Horizontal axis
+    if (dx != 0) {
+        nx = x + dx;
+        if (nx < 0) { nx = 0; hit |= TM_HIT_LEFT; }
+        else if (nx > max_x) { nx = max_x; hit |= TM_HIT_RIGHT; }
+
+        let ty0: i64 = tm_px_to_ty(ny);
+        let ty1: i64 = tm_px_to_ty(ny + h - 1);
+        if (dx > 0) {
+            let mut start_tx: i64 = tm_px_to_tx(x + w - 1);
+            let end_tx: i64 = tm_px_to_tx(nx + w - 1);
+            if (start_tx < 0) { start_tx = 0; }
+            let mut blocked_tx: i64 = -1;
+            for (let mut tx: i64 = start_tx; tx <= end_tx; tx += 1) {
+                if (blocked_tx >= 0) { break; }
+                for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+                    if (tm_has_flag(tx, ty, TM_SOLID)) {
+                        blocked_tx = tx;
+                        break;
+                    }
+                }
+            }
+            if (blocked_tx >= 0) {
+                nx = blocked_tx * TM_TILE - w;
+                hit |= TM_HIT_RIGHT;
+            }
+        } else {
+            let mut start_tx: i64 = tm_px_to_tx(x);
+            let end_tx: i64 = tm_px_to_tx(nx);
+            if (start_tx >= TM_W) { start_tx = TM_W - 1; }
+            let mut blocked_tx: i64 = -1;
+            for (let mut tx: i64 = start_tx; tx >= end_tx; tx -= 1) {
+                if (blocked_tx >= 0) { break; }
+                for (let mut ty: i64 = ty0; ty <= ty1; ty += 1) {
+                    if (tm_has_flag(tx, ty, TM_SOLID)) {
+                        blocked_tx = tx;
+                        break;
+                    }
+                }
+            }
+            if (blocked_tx >= 0) {
+                nx = (blocked_tx + 1) * TM_TILE;
+                hit |= TM_HIT_LEFT;
+            }
+        }
+    }
+
+    // 2. Vertical axis (resolved against updated nx; supports TM_ONEWAY from above)
+    if (dy != 0) {
+        ny = y + dy;
+        if (ny < 0) { ny = 0; hit |= TM_HIT_TOP; }
+        else if (ny > max_y) { ny = max_y; hit |= TM_HIT_BOTTOM; }
+
+        let tx0: i64 = tm_px_to_tx(nx);
+        let tx1: i64 = tm_px_to_tx(nx + w - 1);
+        if (dy > 0) {
+            let mut start_ty: i64 = tm_px_to_ty(y + h - 1);
+            let end_ty: i64 = tm_px_to_ty(ny + h - 1);
+            if (start_ty < 0) { start_ty = 0; }
+            let mut blocked_ty: i64 = -1;
+            let mut was_oneway: bool = false;
+            for (let mut ty: i64 = start_ty; ty <= end_ty; ty += 1) {
+                if (blocked_ty >= 0) { break; }
+                for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+                    let fl: i64 = tm_flags_at(tx, ty);
+                    if ((fl & TM_SOLID) != 0) {
+                        blocked_ty = ty;
+                        was_oneway = false;
+                        break;
+                    }
+                    if ((fl & TM_ONEWAY) != 0 && y + h <= ty * TM_TILE) {
+                        blocked_ty = ty;
+                        was_oneway = true;
+                        break;
+                    }
+                }
+            }
+            if (blocked_ty >= 0) {
+                ny = blocked_ty * TM_TILE - h;
+                hit |= TM_HIT_BOTTOM;
+                if (was_oneway) { hit |= TM_HIT_ONEWAY; }
+            }
+        } else {
+            let mut start_ty: i64 = tm_px_to_ty(y);
+            let end_ty: i64 = tm_px_to_ty(ny);
+            if (start_ty >= TM_H) { start_ty = TM_H - 1; }
+            let mut blocked_ty: i64 = -1;
+            for (let mut ty: i64 = start_ty; ty >= end_ty; ty -= 1) {
+                if (blocked_ty >= 0) { break; }
+                for (let mut tx: i64 = tx0; tx <= tx1; tx += 1) {
+                    if (tm_has_flag(tx, ty, TM_SOLID)) {
+                        blocked_ty = ty;
+                        break;
+                    }
+                }
+            }
+            if (blocked_ty >= 0) {
+                ny = (blocked_ty + 1) * TM_TILE;
+                hit |= TM_HIT_TOP;
+            }
+        }
+    }
+
+    return TmMove { x: nx, y: ny, hit: hit };
+}
+
+// ---- smooth camera clamped to map bounds ----
+fn tm_cam_target_axis(target_px: i64, view_px: i64, map_px: i64) -> i64 {
+    if (map_px <= view_px) { return (map_px - view_px) / 2; }
+    return tm_clamp(target_px - view_px / 2, 0, map_px - view_px);
+}
+
+fn tm_cam_snap(target_x: i64, target_y: i64, view_w: i64, view_h: i64) {
+    let cx: i64 = tm_cam_target_axis(target_x, view_w, tm_map_w_px());
+    let cy: i64 = tm_cam_target_axis(target_y, view_h, tm_map_h_px());
+    tm_cam_x = cx;
+    tm_cam_y = cy;
+    tm_cam_x_fp = cx * TM_CAM_FP;
+    tm_cam_y_fp = cy * TM_CAM_FP;
+}
+
+fn tm_cam_follow(target_x: i64, target_y: i64, view_w: i64, view_h: i64, smooth_shift: i64) {
+    let des_x: i64 = tm_cam_target_axis(target_x, view_w, tm_map_w_px());
+    let des_y: i64 = tm_cam_target_axis(target_y, view_h, tm_map_h_px());
+    if (smooth_shift <= 0) {
+        tm_cam_x = des_x;
+        tm_cam_y = des_y;
+        tm_cam_x_fp = des_x * TM_CAM_FP;
+        tm_cam_y_fp = des_y * TM_CAM_FP;
+        return;
+    }
+    let sh: i64 = tm_clamp(smooth_shift, 1, 5);
+    let dx: i64 = des_x * TM_CAM_FP - tm_cam_x_fp;
+    let dy: i64 = des_y * TM_CAM_FP - tm_cam_y_fp;
+    if (dx > -32 && dx < 32) {
+        tm_cam_x_fp = des_x * TM_CAM_FP;
+    } else {
+        let mut sx: i64 = dx / (1 << sh);
+        if (sx == 0) { sx = dx > 0 ? 1 : -1; }
+        tm_cam_x_fp += sx;
+    }
+    if (dy > -32 && dy < 32) {
+        tm_cam_y_fp = des_y * TM_CAM_FP;
+    } else {
+        let mut sy: i64 = dy / (1 << sh);
+        if (sy == 0) { sy = dy > 0 ? 1 : -1; }
+        tm_cam_y_fp += sy;
+    }
+    tm_cam_x = tm_floor_div(tm_cam_x_fp + TM_CAM_FP / 2, TM_CAM_FP);
+    tm_cam_y = tm_floor_div(tm_cam_y_fp + TM_CAM_FP / 2, TM_CAM_FP);
+}
+
+fn tm_cam_apply(shake_x: i64, shake_y: i64) {
+    camera(tm_cam_x + shake_x, tm_cam_y - tm_view_y_off + shake_y);
+}
+
+// ---- culled visible tile range & drawing ----
+fn tm_visible_range(view_w: i64, view_h: i64) -> TmRange {
+    let x0: i64 = tm_clamp(tm_px_to_tx(tm_cam_x), 0, TM_W - 1);
+    let y0: i64 = tm_clamp(tm_px_to_ty(tm_cam_y), 0, TM_H - 1);
+    let x1: i64 = tm_clamp(tm_px_to_tx(tm_cam_x + view_w - 1), 0, TM_W - 1);
+    let y1: i64 = tm_clamp(tm_px_to_ty(tm_cam_y + view_h - 1), 0, TM_H - 1);
+    return TmRange { x0: x0, y0: y0, x1: x1, y1: y1 };
+}
+
+fn tm_draw_default(tile: i64, wx: i64, wy: i64) {
+    if (tile >= 0 && tile < TM_MAX_TILES) {
+        let sid: i64 = tm_spr_lut[tile];
+        if (sid >= 0) {
+            spr(sid, wx, wy, 0);
+            return;
+        }
+        color(tm_col_lut[tile]);
+        rect(wx, wy, TM_TILE, TM_TILE);
+    }
+}
+
+fn tm_draw_visible(view_w: i64, view_h: i64) {
+    let r: TmRange = tm_visible_range(view_w, view_h);
+    for (let mut ty: i64 = r.y0; ty <= r.y1; ty += 1) {
+        let wy: i64 = ty * TM_TILE;
+        let row_off: i64 = ty * TM_W;
+        for (let mut tx: i64 = r.x0; tx <= r.x1; tx += 1) {
+            let tile: i64 = tm_cells[row_off + tx] as i64;
+            tm_draw_tile(tile, tx, ty, tx * TM_TILE, wy);
+        }
+    }
+}
+// --- end import: tilemap.ember ---
+// --- begin import: tiles_art.ember ---
+// ============================================================================
+// tiles_art.ember - Palette, tile IDs, sprites, and tile renderer for MOSSKEEP
+// ============================================================================
+
+// ---- fixed 16-color Ember Pocket palette ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- tile IDs (0..15) ----
+const T_FLOOR: i64 = 0;
+const T_MOSS: i64 = 1;
+const T_WALL: i64 = 2;
+const T_MOSS_WALL: i64 = 3;
+const T_LAVA: i64 = 4;
+const T_SPIKES: i64 = 5;
+const T_GATE_CL: i64 = 6;
+const T_GATE_OP: i64 = 7;
+const T_DOOR: i64 = 8;
+const T_SW_OFF: i64 = 9;
+const T_SW_ON: i64 = 10;
+const T_BRAZIER: i64 = 11;
+const T_PORTAL: i64 = 12;
+const T_ALTAR: i64 = 13;
+const T_PILLAR: i64 = 14;
+const T_BRIDGE: i64 = 15;
+
+// ---- sprite slots ----
+const S_FLOOR: i64 = 0;
+const S_MOSS: i64 = 1;
+const S_WALL: i64 = 2;
+const S_MOSS_WALL: i64 = 3;
+const S_LAVA_A: i64 = 4;
+const S_LAVA_B: i64 = 5;
+const S_SPIKES: i64 = 6;
+const S_GATE_CL: i64 = 7;
+const S_GATE_OP: i64 = 8;
+const S_DOOR: i64 = 9;
+const S_SW_OFF: i64 = 10;
+const S_SW_ON: i64 = 11;
+const S_BRAZ_A: i64 = 12;
+const S_BRAZ_B: i64 = 13;
+const S_PORTAL_A: i64 = 14;
+const S_PORTAL_B: i64 = 15;
+const S_ALTAR: i64 = 16;
+const S_PILLAR: i64 = 17;
+const S_BRIDGE: i64 = 18;
+
+const S_PLR_D0: i64 = 20;
+const S_PLR_D1: i64 = 21;
+const S_PLR_U0: i64 = 22;
+const S_PLR_U1: i64 = 23;
+const S_PLR_R0: i64 = 24;
+const S_PLR_R1: i64 = 25;
+const S_GOLEM_0: i64 = 26;
+const S_GOLEM_1: i64 = 27;
+const S_KEY: i64 = 28;
+const S_RELIC: i64 = 29;
+const S_HEART_ON: i64 = 30;
+const S_HEART_OFF: i64 = 31;
+const S_HUD_KEY: i64 = 32;
+const S_HUD_REL: i64 = 33;
+
+fn configure_tilemap_defs() {
+    tm_set_flags(T_FLOOR, TM_NONE);
+    tm_set_flags(T_MOSS, TM_NONE);
+    tm_set_flags(T_WALL, TM_SOLID);
+    tm_set_flags(T_MOSS_WALL, TM_SOLID);
+    tm_set_flags(T_LAVA, TM_HAZARD);
+    tm_set_flags(T_SPIKES, TM_HAZARD);
+    tm_set_flags(T_GATE_CL, TM_SOLID);
+    tm_set_flags(T_GATE_OP, TM_NONE);
+    tm_set_flags(T_DOOR, TM_SOLID | TM_INTERACT);
+    tm_set_flags(T_SW_OFF, TM_TRIGGER);
+    tm_set_flags(T_SW_ON, TM_NONE);
+    tm_set_flags(T_BRAZIER, TM_SOLID);
+    tm_set_flags(T_PORTAL, TM_TRIGGER);
+    tm_set_flags(T_ALTAR, TM_TRIGGER | TM_INTERACT);
+    tm_set_flags(T_PILLAR, TM_SOLID);
+    tm_set_flags(T_BRIDGE, TM_NONE);
+
+    tm_set_sprite(T_FLOOR, S_FLOOR);
+    tm_set_sprite(T_MOSS, S_MOSS);
+    tm_set_sprite(T_WALL, S_WALL);
+    tm_set_sprite(T_MOSS_WALL, S_MOSS_WALL);
+    tm_set_sprite(T_LAVA, S_LAVA_A);
+    tm_set_sprite(T_SPIKES, S_SPIKES);
+    tm_set_sprite(T_GATE_CL, S_GATE_CL);
+    tm_set_sprite(T_GATE_OP, S_GATE_OP);
+    tm_set_sprite(T_DOOR, S_DOOR);
+    tm_set_sprite(T_SW_OFF, S_SW_OFF);
+    tm_set_sprite(T_SW_ON, S_SW_ON);
+    tm_set_sprite(T_BRAZIER, S_BRAZ_A);
+    tm_set_sprite(T_PORTAL, S_PORTAL_A);
+    tm_set_sprite(T_ALTAR, S_ALTAR);
+    tm_set_sprite(T_PILLAR, S_PILLAR);
+    tm_set_sprite(T_BRIDGE, S_BRIDGE);
+}
+
+// Tilemap draw hook invoked by tilemap.ember's tm_draw_visible()
+fn tm_draw_tile(tile: i64, tx: i64, ty: i64, wx: i64, wy: i64) {
+    let f: i64 = frame();
+    if (tile == T_LAVA) {
+        let phase: i64 = ((f / 14) + tx + ty) % 2;
+        spr(phase == 0 ? S_LAVA_A : S_LAVA_B, wx, wy, 0);
+        return;
+    }
+    if (tile == T_BRAZIER) {
+        let phase: i64 = ((f / 7) + tx) % 2;
+        spr(phase == 0 ? S_BRAZ_A : S_BRAZ_B, wx, wy, 0);
+        return;
+    }
+    if (tile == T_PORTAL) {
+        let phase: i64 = (f / 10) % 2;
+        spr(phase == 0 ? S_PORTAL_A : S_PORTAL_B, wx, wy, 0);
+        return;
+    }
+    if (tile == T_ALTAR) {
+        spr(S_ALTAR, wx, wy, 0);
+        if ((f / 12) % 2 == 0) {
+            pset(wx + 5, wy + 3, SPARK);
+            pset(wx + 6, wy + 3, SPARK);
+        }
+        return;
+    }
+    tm_draw_default(tile, wx, wy);
+}
+
+fn load_sprites() {
+    // 0: S_FLOOR (12x12) - calm dark keep flagstones
+    sprite(r"""
+        111110111111
+        122210112211
+        121110111111
+        111110111111
+        111110111121
+        000000000000
+        111111110111
+        112211110121
+        111111110111
+        111111110111
+        121111110111
+        000000000000
+    """, S_FLOOR);
+
+    // 1: S_MOSS (12x12) - flagstone with tide-blue moss tufts
+    sprite(r"""
+        111110111111
+        12f410112211
+        1ff610111111
+        14f110114f11
+        11111011ff61
+        000000004400
+        111111110111
+        112f41110121
+        11ff6f110111
+        114ff1110111
+        121141110111
+        000000000000
+    """, S_MOSS);
+
+    // 2: S_WALL (12x12) - beveled keep stonework
+    sprite(r"""
+        555555555555
+        444442444443
+        433332433333
+        433332433333
+        222222222222
+        444244444443
+        433243333333
+        433243333333
+        222222222222
+        333333323332
+        222222222222
+        000000000000
+    """, S_WALL);
+
+    // 3: S_MOSS_WALL (12x12) - stone masonry with draped tide-moss
+    sprite(r"""
+        55f65555f655
+        4ff7f244ff43
+        43ff4243f633
+        433f32433f33
+        222422222422
+        44424f644443
+        43324ff43333
+        433243f33333
+        222222222222
+        333333323332
+        222222222222
+        000000000000
+    """, S_MOSS_WALL);
+
+    // 4: S_LAVA_A (12x12) - ember lava frame A
+    sprite(r"""
+        889998889988
+        89aa9989aa98
+        9abca999aa99
+        9aa998899998
+        8998889aa988
+        88899aabca98
+        89aa9abdda98
+        9abca9aaa988
+        9aaa98998898
+        899988889aa9
+        88899889aba9
+        889999889988
+    """, S_LAVA_A);
+
+    // 5: S_LAVA_B (12x12) - ember lava frame B
+    sprite(r"""
+        899888999888
+        9aa989abca98
+        9aa999abca99
+        8999889aa988
+        889aa9899888
+        89abca988898
+        9abdda999aa9
+        9aaaa99abca9
+        8999889aaa98
+        888899999888
+        89aa98889988
+        899988888988
+    """, S_LAVA_B);
+
+    // 6: S_SPIKES (12x12) - recessed iron grate with sharp tips
+    sprite(r"""
+        222222222222
+        200700007002
+        206750067502
+        205640056402
+        204430044302
+        222222222222
+        222222222222
+        200700007002
+        206750067502
+        205640056402
+        204430044302
+        222222222222
+    """, S_SPIKES);
+
+    // 7: S_GATE_CL (12x12) - heavy vertical iron gate (closed)
+    sprite(r"""
+        333333333333
+        064064064064
+        064064064064
+        455455455455
+        064064064064
+        064064064064
+        064064064064
+        064064064064
+        455455455455
+        064064064064
+        064064064064
+        000000000000
+    """, S_GATE_CL);
+
+    // 8: S_GATE_OP (12x12) - retracted gate floor slots
+    sprite(r"""
+        203203203203
+        111111111111
+        121111111121
+        111111111111
+        111111111111
+        111111111111
+        111111111111
+        111111111111
+        111111111111
+        121111111121
+        111111111111
+        203203203203
+    """, S_GATE_OP);
+
+    // 9: S_DOOR (12x12) - reinforced locked door with amber keyhole
+    sprite(r"""
+        555555555555
+        489999999984
+        498888888894
+        498488884894
+        49888cc88894
+        4988cddc8894
+        4988cd0c8894
+        49888c088894
+        49848c084894
+        498888888894
+        489999999984
+        000000000000
+    """, S_DOOR);
+
+    // 10: S_SW_OFF (12x12) - raised amber floor switch
+    sprite(r"""
+        111111111111
+        145555555541
+        153333333331
+        15333cc33331
+        1533cddc3331
+        153cdbbdc331
+        153cdbbdc331
+        1533cddc3331
+        15333cc33331
+        153333333331
+        122222222221
+        111111111111
+    """, S_SW_OFF);
+
+    // 11: S_SW_ON (12x12) - depressed tide-lit floor switch
+    sprite(r"""
+        111111111111
+        122222222221
+        123333333321
+        12333ff33321
+        1233f77f3321
+        123f7ee7f321
+        123f7ee7f321
+        1233f77f3321
+        12333ff33321
+        123333333321
+        123333333321
+        111111111111
+    """, S_SW_ON);
+
+    // 12: S_BRAZ_A (12x12) - flickering torch brazier frame A
+    sprite(r"""
+        11111c111111
+        1111bc111111
+        111abdc11111
+        111bedcb1111
+        111abcca1111
+        115555555511
+        114333333411
+        111433334111
+        111143341111
+        111543345111
+        112222222211
+        110000000011
+    """, S_BRAZ_A);
+
+    // 13: S_BRAZ_B (12x12) - flickering torch brazier frame B
+    sprite(r"""
+        111111c11111
+        11111cb11111
+        1111cdba1111
+        111bcdeb1111
+        111accba1111
+        115555555511
+        114333333411
+        111433334111
+        111143341111
+        111543345111
+        112222222211
+        110000000011
+    """, S_BRAZ_B);
+
+    // 14: S_PORTAL_A (12x12) - runic room passage frame A
+    sprite(r"""
+        555555555555
+        433ffff33344
+        43f7ee7f3344
+        4f7f11f7f344
+        4fe1ff1ef344
+        4fe1771ef344
+        4fe1ff1ef344
+        4f7f11f7f344
+        43f7ee7f3344
+        433ffff33344
+        222111122222
+        111111111111
+    """, S_PORTAL_A);
+
+    // 15: S_PORTAL_B (12x12) - runic room passage frame B
+    sprite(r"""
+        555555555555
+        433777733344
+        437f11f73344
+        47f1ee1f7344
+        4f1e77e1f344
+        4f1e11e1f344
+        4f1e77e1f344
+        47f1ee1f7344
+        437f11f73344
+        433777733344
+        222111122222
+        111111111111
+    """, S_PORTAL_B);
+
+    // 16: S_ALTAR (12x12) - Sanctuary Altar
+    sprite(r"""
+        115677776511
+        15644cc44651
+        5644cddc4465
+        544cdeedc445
+        544cdeedc445
+        5644cddc4465
+        15644cc44651
+        154444444451
+        143333333341
+        132222222231
+        122222222221
+        110000000011
+    """, S_ALTAR);
+
+    // 17: S_PILLAR (12x12) - carved ruin column
+    sprite(r"""
+        167777777761
+        156666666651
+        144444444441
+        115435435411
+        115435435411
+        115435435411
+        115435435411
+        115435435411
+        115435435411
+        144444444441
+        133333333331
+        100000000001
+    """, S_PILLAR);
+
+    // 18: S_BRIDGE (12x12) - stone bridge over ember lava
+    sprite(r"""
+        899888998898
+        555555555555
+        443444344434
+        433433343334
+        443444344434
+        332333233323
+        443444344434
+        433433343334
+        443444344434
+        555555555555
+        222222222222
+        988998899889
+    """, S_BRIDGE);
+
+    load_entity_sprites();
+}
+// --- end import: tiles_art.ember ---
+// --- begin import: sprites_art.ember ---
+// ============================================================================
+// MOSSKEEP - Entity, pickup, and HUD sprite definitions
+// ============================================================================
+
+fn load_entity_sprites() {
+    // 20: S_PLR_D0 (12x12) - explorer facing down, step A
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff7777ff0.
+        .0f0e00e0f0.
+        .0ff6666ff0.
+        .04ffffff40c
+        .04f6666f0de
+        .04ffffff0dc
+        ..044444400.
+        ..02200220..
+        ..000..000..
+        ............
+    """, S_PLR_D0);
+
+    // 21: S_PLR_D1 (12x12) - explorer facing down, step B
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff7777ff0.
+        .0f0e00e0f0.
+        .0ff6666ff0.
+        .04ffffff40c
+        .04f6666f0de
+        .04ffffff0dc
+        ..044444400.
+        ...02200220.
+        ...000..000.
+        ............
+    """, S_PLR_D1);
+
+    // 22: S_PLR_U0 (12x12) - explorer facing up, step A
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff6666ff0.
+        .0ffffffff0.
+        .0ff4444ff0.
+        c04ffffff40.
+        ed0f6666f40.
+        cd0ffffff40.
+        .004444440..
+        ..02200220..
+        ..000..000..
+        ............
+    """, S_PLR_U0);
+
+    // 23: S_PLR_U1 (12x12) - explorer facing up, step B
+    sprite(r"""
+        ....0000....
+        ..00ffff00..
+        .0ff6666ff0.
+        .0ffffffff0.
+        .0ff4444ff0.
+        c04ffffff40.
+        ed0f6666f40.
+        cd0ffffff40.
+        .004444440..
+        ...02200220.
+        ...000..000.
+        ............
+    """, S_PLR_U1);
+
+    // 24: S_PLR_R0 (12x12) - explorer facing right, step A
+    sprite(r"""
+        ....0000....
+        ..00ffff0...
+        .0ff6777f0..
+        .0ff670ef0..
+        .0ff6666f0..
+        ..04ffff40c.
+        ..04f666f0de
+        ..04fffff0dc
+        ..044444400.
+        ..02200220..
+        ..000..000..
+        ............
+    """, S_PLR_R0);
+
+    // 25: S_PLR_R1 (12x12) - explorer facing right, step B
+    sprite(r"""
+        ....0000....
+        ..00ffff0...
+        .0ff6777f0..
+        .0ff670ef0..
+        .0ff6666f0..
+        ..04ffff40c.
+        ..04f666f0de
+        ..04fffff0dc
+        ..044444400.
+        ...02200220.
+        ...000..000.
+        ............
+    """, S_PLR_R1);
+
+    // 26: S_GOLEM_0 (12x12) - patrolling stone construct frame A
+    sprite(r"""
+        ..00000000..
+        .0566666650.
+        054444444450
+        0430b00b0340
+        0430d00d0340
+        043333333340
+        0543aada3450
+        0433abca3340
+        .0433333340.
+        .0330000330.
+        .0220..0220.
+        ..00....00..
+    """, S_GOLEM_0);
+
+    // 27: S_GOLEM_1 (12x12) - patrolling stone construct frame B
+    sprite(r"""
+        ..00000000..
+        .0566666650.
+        054444444450
+        0430b00b0340
+        0430d00d0340
+        043333333340
+        0543abca3450
+        0433aada3340
+        .0433333340.
+        ..03300330..
+        ..02200220..
+        ...00..00...
+    """, S_GOLEM_1);
+
+    // 28: S_KEY (8x10) - golden keep key
+    sprite(r"""
+        ..0000..
+        .0cddc0.
+        0cd00dc0
+        0cd00dc0
+        .0cddc0.
+        ..0cd0..
+        ..0cdc0.
+        ..0cd0..
+        ..0cdd0.
+        ..0000..
+    """, S_KEY);
+
+    // 29: S_RELIC (8x10) - radiant keep relic crystal
+    sprite(r"""
+        ...00...
+        ..0770..
+        .07ee70.
+        07efde70
+        0ffddff0
+        0fff7ff0
+        .0ffff0.
+        ..0ff0..
+        ...00...
+        ........
+    """, S_RELIC);
+
+    // 30: S_HEART_ON (7x7) - filled heart
+    sprite(r"""
+        .00.00.
+        0aa0aa0
+        0acaaa0
+        0aaaaa0
+        .0aaa0.
+        ..0a0..
+        ...0...
+    """, S_HEART_ON);
+
+    // 31: S_HEART_OFF (7x7) - empty heart
+    sprite(r"""
+        .00.00.
+        0330330
+        0323230
+        0222220
+        .02220.
+        ..020..
+        ...0...
+    """, S_HEART_OFF);
+
+    // 32: S_HUD_KEY (7x7) - HUD key icon
+    sprite(r"""
+        .ccc...
+        cd0dc..
+        cd0dccc
+        .ccc.cc
+        .....c.
+        .......
+        .......
+    """, S_HUD_KEY);
+
+    // 33: S_HUD_REL (7x7) - HUD relic icon
+    sprite(r"""
+        ..000..
+        .07e70.
+        07efe70
+        0fffff0
+        .0fff0.
+        ..0f0..
+        ...0...
+    """, S_HUD_REL);
+}
+// --- end import: sprites_art.ember ---
+// --- begin import: audio.ember ---
+// ============================================================================
+// audio.ember - Procedural SFX and original music cues for MOSSKEEP
+// ============================================================================
+
+global g_sfx_seq: i64 = -1;
+global g_sfx_t: i64 = 0;
+
+// Note frequency tables (Hz), -1 terminates a jingle:
+//   0: key pickup    6: relic chime    10: gate open    15: victory fanfare
+const MK_SEQ: i64[23] = [
+    587, 740, 880, 1175, -1,
+    0,
+    784, 1046, 1318, -1,
+    196, 247, 294, 392, -1,
+    523, 659, 784, 1046, 1318, 1568, -1, 0
+];
+
+fn sfx_play_seq(start: i64) {
+    g_sfx_seq = start;
+    g_sfx_t = 0;
+    music_duck(320);
+}
+
+fn sfx_tick() {
+    if (g_sfx_seq < 0) { return; }
+    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+    let hz: i64 = MK_SEQ[g_sfx_seq];
+    if (hz < 0) { g_sfx_seq = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 75);
+    g_sfx_seq += 1;
+    g_sfx_t = 4;
+}
+
+fn sfx_step() {
+    voice(4, 2);
+    tone(140, 90, 18);
+}
+
+fn sfx_dash() {
+    voice(2, 7);
+    tone(320, 740, 85);
+}
+
+fn sfx_stun() {
+    voice(1, 8);
+    tone(920, 460, 110);
+}
+
+fn sfx_flare() {
+    voice(0, 5);
+    tone(660, 880, 70);
+}
+
+fn sfx_switch() {
+    voice(0, 8);
+    tone(220, 440, 90);
+    sfx_play_seq(10);
+}
+
+fn sfx_door_unlock() {
+    voice(0, 9);
+    tone(330, 660, 110);
+    music_duck(260);
+}
+
+fn sfx_locked_bump() {
+    voice(0, 6);
+    tone(140, 110, 60);
+}
+
+fn sfx_portal() {
+    voice(1, 8);
+    tone(392, 784, 140);
+    music_duck(200);
+}
+
+fn sfx_key() {
+    sfx_play_seq(0);
+}
+
+fn sfx_relic() {
+    sfx_play_seq(6);
+}
+
+fn sfx_hurt() {
+    voice(4, 11);
+    tone(210, 65, 160);
+    music_duck(260);
+}
+
+fn sfx_victory() {
+    music_stop();
+    sfx_play_seq(15);
+}
+
+fn sfx_gameover() {
+    music_stop();
+    voice(2, 9);
+    tone(220, 82, 420);
+}
+
+// @tune title begin  gen=1 mood=mysterious seed=1 rolls=0.0.0.0.0
+// Original moody ruin-explorer chiptune (D dorian).
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode dorian lead triangle 6
+lead   4...6.5.4...2...|0...2.4.5...4...|7...6.5.4...2...|4...2.0.0.......
+bass   r...r...f...f...|o...o...f...f...|r...r...t...t...|f...f...r.......
+arp    2...............|2...............|3...............|2...............
+drums  5...4...3...4...|5...4...3...4...|5...4...3...4...|5...4...3.6.....
+chords 0354
+    """);
+}
+// @tune title end
+
+// @tune explore begin  gen=1 mood=mysterious seed=2 rolls=0.0.0.0.0
+// Original ruin exploration groove (D dorian).
+fn tune_explore() {
+    music(r"""tune explore tps 7 key D mode dorian lead square 5
+lead   0.2.4.5.4.2.0...|2.4.5.7.5.4.2...|4.5.7.9.7.5.4...|5.4.2.0.2...0...
+bass   r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.r.o.r.|r.r.o.r.f.t.r...
+arp    3...............|2...............|3...............|4...............
+drums  5..4.3.45..4.3.4|5..4.3.45..4.3.4|5..4.3.45..4.3.4|5..4.3.45..4.62.
+chords 0534
+    """);
+}
+// @tune explore end
+// --- end import: audio.ember ---
+// --- begin import: maps.ember ---
+// ============================================================================
+// maps.ember - Three interconnected 24x18 rooms for MOSSKEEP
+// ============================================================================
+// Every room is 24x18 tiles (288x216 px) -- larger than the 160x132 viewport
+// so tilemap.ember smoothly scrolls in both axes. Maps are loaded via
+// tm_load_row() using readable hex tile codes (0..f).
+
+const ROOM_COUNT: i64 = 3;
+const ROOM_W: i64 = 24;
+const ROOM_H: i64 = 18;
+const TILE_PX: i64 = 12;
+const RELICS_PER_ROOM: i64 = 3;
+const TOTAL_RELICS: i64 = 9;
+
+// Persistent per-room puzzle & pickup state
+global rm_sw_done: i64[3] = [0, 0, 0];     // 1 once room floor switch pressed
+global rm_door_open: i64[3] = [0, 0, 0];   // 1 once room locked door unlocked
+global rm_key_taken: i64[3] = [0, 0, 0];   // 1 once room key collected
+global rm_rel_mask: i64[3] = [0, 0, 0];    // bitmask of 3 relics per room
+
+// Room item tile coordinates (3 rooms)
+const RM_KEY_TX: i64[3] = [12, 19, 11];
+const RM_KEY_TY: i64[3] = [2, 14, 2];
+
+const RM_SW_TX: i64[3] = [12, 4, 10];
+const RM_SW_TY: i64[3] = [15, 2, 15];
+
+const RM_DOOR_TX: i64[3] = [21, 21, 18];
+const RM_DOOR_TY: i64[3] = [8, 8, 8];
+
+// Up to 2 gate tiles per room (x2 = -1 if only one gate)
+const RM_GATE1_TX: i64[3] = [12, 19, 10];
+const RM_GATE1_TY: i64[3] = [5, 11, 5];
+const RM_GATE2_TX: i64[3] = [-1, 20, 11];
+const RM_GATE2_TY: i64[3] = [-1, 11, 5];
+
+// Relic coordinates (3 per room, indexed room * 3 + i)
+const RM_REL_TX: i64[9] = [4, 14, 21, 12, 21, 5, 4, 20, 20];
+const RM_REL_TY: i64[9] = [2, 16, 2, 2, 2, 15, 2, 2, 15];
+
+// Room exit portals (west returns to room-1, east advances to room+1)
+const RM_WEST_TX: i64[3] = [-1, 1, 1];
+const RM_WEST_TY: i64[3] = [-1, 8, 8];
+const RM_EAST_TX: i64[3] = [22, 22, -1];
+const RM_EAST_TY: i64[3] = [8, 8, -1];
+
+fn maps_reset_state() {
+    for (let mut i: i64 = 0; i < ROOM_COUNT; i += 1) {
+        rm_sw_done[i] = 0;
+        rm_door_open[i] = 0;
+        rm_key_taken[i] = 0;
+        rm_rel_mask[i] = 0;
+    }
+}
+
+fn maps_count_relics() -> i64 {
+    let mut total: i64 = 0;
+    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
+        let m: i64 = rm_rel_mask[r];
+        if ((m & 1) != 0) { total += 1; }
+        if ((m & 2) != 0) { total += 1; }
+        if ((m & 4) != 0) { total += 1; }
+    }
+    return total;
+}
+
+fn maps_draw_room_name(room: i64) -> i64 {
+    if (room == 0) { return text("SUNKEN COURTYARD"); }
+    if (room == 1) { return text("EMBER AQUEDUCT"); }
+    return text("HEART SANCTUM");
+}
+
+fn maps_load_room0() {
+    tm_load_row(0,  "322322232222322232222323", ROOM_W);
+    tm_load_row(1,  "310010012100000120100013", ROOM_W);
+    tm_load_row(2,  "20b000b0200b0b00200b0002", ROOM_W);
+    tm_load_row(3,  "200010002010001020005002", ROOM_W);
+    tm_load_row(4,  "210000002000000020000012", ROOM_W);
+    tm_load_row(5,  "222002222222622222200222", ROOM_W);
+    tm_load_row(6,  "210000100440000001000002", ROOM_W);
+    tm_load_row(7,  "200e000004400000000e0222", ROOM_W);
+    tm_load_row(8,  "200000000ff00000000008c2", ROOM_W);
+    tm_load_row(9,  "200000010ff0000000000222", ROOM_W);
+    tm_load_row(10, "200e000004400000000e0002", ROOM_W);
+    tm_load_row(11, "210000000440000001000002", ROOM_W);
+    tm_load_row(12, "222002222220022222200222", ROOM_W);
+    tm_load_row(13, "200000012000000020000012", ROOM_W);
+    tm_load_row(14, "20b0100020500050200b0002", ROOM_W);
+    tm_load_row(15, "200000b02000900020100002", ROOM_W);
+    tm_load_row(16, "310000012100001020000113", ROOM_W);
+    tm_load_row(17, "323222322223222232232223", ROOM_W);
+}
+
+fn maps_load_room1() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310000144000100440000113", ROOM_W);
+    tm_load_row(2,  "20b0900440b000b4400b0002", ROOM_W);
+    tm_load_row(3,  "2000000ff000000ff0000002", ROOM_W);
+    tm_load_row(4,  "21005004400e000440050012", ROOM_W);
+    tm_load_row(5,  "222002244220022442200222", ROOM_W);
+    tm_load_row(6,  "200000044000000440000002", ROOM_W);
+    tm_load_row(7,  "222000044010010440000222", ROOM_W);
+    tm_load_row(8,  "2c00000ff000000ff00008c2", ROOM_W);
+    tm_load_row(9,  "2220000ff000000ff0000222", ROOM_W);
+    tm_load_row(10, "20000004400e000440000002", ROOM_W);
+    tm_load_row(11, "222002244220022442266222", ROOM_W);
+    tm_load_row(12, "200000044000000440000002", ROOM_W);
+    tm_load_row(13, "200500044005000440100102", ROOM_W);
+    tm_load_row(14, "2000000ff000000440b00b02", ROOM_W);
+    tm_load_row(15, "20b000044000000440000002", ROOM_W);
+    tm_load_row(16, "310001044100010440100113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_load_room2() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310001020001002001000113", ROOM_W);
+    tm_load_row(2,  "20b000020b00b020000b0002", ROOM_W);
+    tm_load_row(3,  "200e00020500502000e00002", ROOM_W);
+    tm_load_row(4,  "210000020000002000000012", ROOM_W);
+    tm_load_row(5,  "200004422266222440000002", ROOM_W);
+    tm_load_row(6,  "200004400000000ff0222222", ROOM_W);
+    tm_load_row(7,  "22200440e0000e0440210012", ROOM_W);
+    tm_load_row(8,  "2c000ff00000000ff0800db2", ROOM_W);
+    tm_load_row(9,  "22200ff00000000ff0200012", ROOM_W);
+    tm_load_row(10, "20000440e0000e0440210012", ROOM_W);
+    tm_load_row(11, "200004400000000ff0222222", ROOM_W);
+    tm_load_row(12, "200004422200222440000002", ROOM_W);
+    tm_load_row(13, "210000020000002000000012", ROOM_W);
+    tm_load_row(14, "200e00020500502000e00002", ROOM_W);
+    tm_load_row(15, "20b0000200900020000b0002", ROOM_W);
+    tm_load_row(16, "310001021000012001000113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_apply_persistent_tiles(room: i64) {
+    if (rm_sw_done[room] != 0) {
+        tm_set(RM_SW_TX[room], RM_SW_TY[room], T_SW_ON);
+        tm_set(RM_GATE1_TX[room], RM_GATE1_TY[room], T_GATE_OP);
+        if (RM_GATE2_TX[room] >= 0) {
+            tm_set(RM_GATE2_TX[room], RM_GATE2_TY[room], T_GATE_OP);
+        }
+    }
+    if (rm_door_open[room] != 0) {
+        tm_set(RM_DOOR_TX[room], RM_DOOR_TY[room], T_FLOOR);
+    }
+}
+
+fn maps_load(room: i64) {
+    tm_init(ROOM_W, ROOM_H, TILE_PX);
+    if (room == 0) { maps_load_room0(); }
+    else if (room == 1) { maps_load_room1(); }
+    else { maps_load_room2(); }
+    maps_apply_persistent_tiles(room);
+}
+// --- end import: maps.ember ---
+// --- begin import: entities.ember ---
+// ============================================================================
+// entities.ember - Player, stone constructs, pickups, puzzles, and particles
+// ============================================================================
+
+const FP: i64 = 256;
+const HUD_H: i64 = 12;
+const VIEW_W: i64 = 160;
+const VIEW_H: i64 = 132;
+
+const PLR_W: i64 = 8;
+const PLR_H: i64 = 8;
+const PLR_MAX_HP: i64 = 5;
+const WALK_SPD: i64 = 384;     // 1.5 px/tick
+const DIAG_SPD: i64 = 272;     // ~1.06 px/tick per axis
+const DASH_SPD: i64 = 896;     // 3.5 px/tick burst
+
+const MAX_ENEMIES: i64 = 4;
+const MAX_PARTS: i64 = 24;
+
+// Facing directions
+const DIR_DOWN: i64 = 0;
+const DIR_UP: i64 = 1;
+const DIR_LEFT: i64 = 2;
+const DIR_RIGHT: i64 = 3;
+
+// Toast message IDs
+const MSG_NONE: i64 = 0;
+const MSG_ROOM: i64 = 1;
+const MSG_SWITCH: i64 = 2;
+const MSG_KEY: i64 = 3;
+const MSG_DOOR_UNLOCK: i64 = 4;
+const MSG_DOOR_LOCKED: i64 = 5;
+const MSG_RELIC: i64 = 6;
+const MSG_STUN: i64 = 7;
+
+struct Enemy {
+    active: i64;
+    x: i64;       // fixed point (px * FP)
+    y: i64;
+    vx: i64;
+    vy: i64;
+    axis: i64;    // 0 = horizontal patrol, 1 = vertical patrol
+    lo: i64;      // patrol min px
+    hi: i64;      // patrol max px
+    stun: i64;    // stun timer ticks
+}
+
+struct Spark {
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    life: i64;
+    col: i64;
+}
+
+// ---- player & world state ----
+global g_room: i64 = 0;
+global g_px: i64 = 0;         // player hitbox top-left (fixed point)
+global g_py: i64 = 0;
+global g_dir: i64 = 3;        // facing right at start
+global g_moving: bool = false;
+global g_step_t: i64 = 0;
+global g_hp: i64 = 5;
+global g_keys: i64 = 0;
+global g_score: i64 = 0;
+global g_inv: i64 = 0;        // invulnerability ticks
+global g_dash_t: i64 = 0;     // active dash ticks
+global g_dash_cd: i64 = 0;    // dash cooldown ticks
+global g_dash_vx: i64 = 0;
+global g_dash_vy: i64 = 0;
+global g_pulse_t: i64 = 0;    // lantern stun ring visual ticks
+global g_flare_t: i64 = 0;    // lantern guide glint ticks
+global g_shake: i64 = 0;
+global g_bump_cd: i64 = 0;
+global g_trans_t: i64 = 0;    // room transition curtain ticks
+global g_trans_room: i64 = 0;
+global g_trans_spawn: i64 = 0; // 0 = west spawn, 1 = east spawn
+global g_msg_id: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_won: bool = false;
+global g_dead: bool = false;
+global g_pi: i64 = 0;
+
+global enemies: Enemy[4] = [
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 }
+];
+
+global sparks: Spark[24] = [
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+
+// ---- particles ----
+fn spark_emit(wx: i64, wy: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    sparks[i].x = wx * FP;
+    sparks[i].y = wy * FP;
+    sparks[i].vx = vx;
+    sparks[i].vy = vy;
+    sparks[i].life = life;
+    sparks[i].col = col;
+}
+
+fn spark_burst(wx: i64, wy: i64, count: i64, col: i64) {
+    for (let mut i: i64 = 0; i < count; i += 1) {
+        spark_emit(wx, wy, rnd(320) - 160, rnd(320) - 160, 12 + rnd(14), col);
+    }
+}
+
+fn sparks_clear() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { sparks[i].life = 0; }
+}
+
+fn sparks_update() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (sparks[i].life > 0) {
+            sparks[i].x += sparks[i].vx;
+            sparks[i].y += sparks[i].vy;
+            sparks[i].life -= 1;
+        }
+    }
+}
+
+fn sparks_draw() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (sparks[i].life > 0) {
+            let sx: i64 = sparks[i].x / FP;
+            let sy: i64 = sparks[i].y / FP;
+            pset(sx, sy, sparks[i].col);
+            if (sparks[i].life > 10) { pset(sx + 1, sy, sparks[i].col); }
+        }
+    }
+}
+
+// ---- toast notification ----
+fn show_toast(msg_id: i64, ticks: i64) {
+    g_msg_id = msg_id;
+    g_msg_t = ticks;
+}
+
+// ---- room setup & enemy spawning ----
+fn spawn_enemy(slot: i64, tx: i64, ty: i64, axis: i64, lo_tile: i64, hi_tile: i64, spd: i64) {
+    enemies[slot].active = 1;
+    enemies[slot].x = (tx * TILE_PX + 2) * FP;
+    enemies[slot].y = (ty * TILE_PX + 2) * FP;
+    enemies[slot].axis = axis;
+    enemies[slot].lo = lo_tile * TILE_PX + 2;
+    enemies[slot].hi = hi_tile * TILE_PX + 2;
+    enemies[slot].vx = axis == 0 ? spd : 0;
+    enemies[slot].vy = axis == 1 ? spd : 0;
+    enemies[slot].stun = 0;
+}
+
+fn setup_room_enemies(room: i64) {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) { enemies[i].active = 0; }
+    if (room == 0) {
+        spawn_enemy(0, 13, 6, 1, 6, 11, 170);
+        spawn_enemy(1, 17, 10, 1, 6, 11, -185);
+    } else if (room == 1) {
+        spawn_enemy(0, 11, 6, 1, 6, 9, 195);
+        spawn_enemy(1, 18, 10, 1, 6, 10, -210);
+        spawn_enemy(2, 10, 15, 0, 10, 13, 180);
+    } else {
+        spawn_enemy(0, 10, 6, 0, 8, 13, 220);
+        spawn_enemy(1, 11, 11, 0, 8, 13, -220);
+        spawn_enemy(2, 13, 7, 1, 6, 11, 200);
+    }
+}
+
+fn enter_room(room: i64, from_east: i64) {
+    g_room = room;
+    maps_load(room);
+    setup_room_enemies(room);
+    sparks_clear();
+
+    let mut stx: i64 = 2;
+    let mut sty: i64 = 8;
+    if (from_east != 0) {
+        stx = 20;
+        sty = 8;
+        g_dir = DIR_LEFT;
+    } else {
+        stx = 2;
+        sty = 8;
+        g_dir = DIR_RIGHT;
+    }
+    g_px = (stx * TILE_PX + 2) * FP;
+    g_py = (sty * TILE_PX + 2) * FP;
+    g_dash_t = 0;
+    tm_cam_snap(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H);
+    show_toast(MSG_ROOM, 110);
+}
+
+fn entities_reset_game() {
+    maps_reset_state();
+    g_hp = PLR_MAX_HP;
+    g_keys = 0;
+    g_score = 0;
+    g_inv = 0;
+    g_dash_t = 0;
+    g_dash_cd = 0;
+    g_pulse_t = 0;
+    g_flare_t = 0;
+    g_shake = 0;
+    g_bump_cd = 0;
+    g_trans_t = 0;
+    g_won = false;
+    g_dead = false;
+    enter_room(0, 0);
+}
+
+// ---- hurt & knockback ----
+fn damage_player(src_x: i64, src_y: i64) {
+    if (g_inv > 0 || g_dead || g_won) { return; }
+    g_hp -= 1;
+    g_inv = 55;
+    g_shake = 8;
+    sfx_hurt();
+    let cx: i64 = g_px / FP + PLR_W / 2;
+    let cy: i64 = g_py / FP + PLR_H / 2;
+    spark_burst(cx, cy, 10, FLAME);
+
+    // Gentle knockback away from danger source using tilemap slide collision
+    let mut kx: i64 = 0;
+    let mut ky: i64 = 0;
+    if (cx < src_x) { kx = -6; } else if (cx > src_x) { kx = 6; }
+    if (cy < src_y) { ky = -6; } else if (cy > src_y) { ky = 6; }
+    let mv: TmMove = tm_move_and_slide(g_px / FP, g_py / FP, PLR_W, PLR_H, kx, ky);
+    g_px = mv.x * FP;
+    g_py = mv.y * FP;
+
+    if (g_hp <= 0) {
+        g_hp = 0;
+        g_dead = true;
+        sfx_gameover();
+    }
+}
+
+// ---- door unlocking (walk into door or press A/B next to door) ----
+fn try_unlock_adjacent_door() {
+    if (rm_door_open[g_room] != 0) { return; }
+    let dtx: i64 = RM_DOOR_TX[g_room];
+    let dty: i64 = RM_DOOR_TY[g_room];
+    let dx: i64 = (g_px / FP + PLR_W / 2) - (dtx * TILE_PX + TILE_PX / 2);
+    let dy: i64 = (g_py / FP + PLR_H / 2) - (dty * TILE_PX + TILE_PX / 2);
+    if (dx > -15 && dx < 15 && dy > -15 && dy < 15) {
+        if (g_keys > 0) {
+            g_keys -= 1;
+            rm_door_open[g_room] = 1;
+            tm_set(dtx, dty, T_FLOOR);
+            g_score += 200;
+            g_shake = 5;
+            sfx_door_unlock();
+            spark_burst(dtx * TILE_PX + 6, dty * TILE_PX + 6, 12, AMBER);
+            show_toast(MSG_DOOR_UNLOCK, 95);
+        } else if (g_bump_cd <= 0) {
+            g_bump_cd = 40;
+            sfx_locked_bump();
+            show_toast(MSG_DOOR_LOCKED, 80);
+        }
+    }
+}
+
+// ---- lantern pulse dash & enemy stun ----
+fn trigger_dash_pulse() {
+    if (g_dash_cd > 0) { return; }
+    g_dash_t = 8;
+    g_dash_cd = 42;
+    g_pulse_t = 16;
+    g_dash_vx = 0;
+    g_dash_vy = 0;
+    if (g_dir == DIR_LEFT) { g_dash_vx = -DASH_SPD; }
+    else if (g_dir == DIR_RIGHT) { g_dash_vx = DASH_SPD; }
+    else if (g_dir == DIR_UP) { g_dash_vy = -DASH_SPD; }
+    else { g_dash_vy = DASH_SPD; }
+
+    sfx_dash();
+    let cx: i64 = g_px / FP + PLR_W / 2;
+    let cy: i64 = g_py / FP + PLR_H / 2;
+    spark_burst(cx, cy, 8, GLOW);
+
+    // Stun any stone construct within lantern pulse radius (32 px)
+    let mut stunned_any: bool = false;
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        let ex: i64 = enemies[i].x / FP + 4;
+        let ey: i64 = enemies[i].y / FP + 4;
+        let ddx: i64 = ex - cx;
+        let ddy: i64 = ey - cy;
+        if (ddx * ddx + ddy * ddy <= 1024) {
+            enemies[i].stun = 95;
+            spark_burst(ex, ey, 8, TIDE);
+            stunned_any = true;
+        }
+    }
+    if (stunned_any) {
+        sfx_stun();
+        show_toast(MSG_STUN, 65);
+    }
+}
+
+// ---- tile triggers, hazards, and pickups ----
+fn check_world_interactions() {
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    let cx: i64 = px + PLR_W / 2;
+    let cy: i64 = py + PLR_H / 2;
+    let tx: i64 = tm_px_to_tx(cx);
+    let ty: i64 = tm_px_to_ty(cy);
+
+    // 1. Key pickup
+    if (rm_key_taken[g_room] == 0) {
+        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 6;
+        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + 6;
+        if (cx - kx > -9 && cx - kx < 9 && cy - ky > -9 && cy - ky < 9) {
+            rm_key_taken[g_room] = 1;
+            g_keys += 1;
+            g_score += 250;
+            sfx_key();
+            spark_burst(kx, ky, 12, AMBER);
+            show_toast(MSG_KEY, 95);
+        }
+    }
+
+    // 2. Relic pickups (3 per room)
+    for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
+        let bit: i64 = 1 << i;
+        if ((rm_rel_mask[g_room] & bit) != 0) { continue; }
+        let idx: i64 = g_room * RELICS_PER_ROOM + i;
+        let rx: i64 = RM_REL_TX[idx] * TILE_PX + 6;
+        let ry: i64 = RM_REL_TY[idx] * TILE_PX + 6;
+        if (cx - rx > -9 && cx - rx < 9 && cy - ry > -9 && cy - ry < 9) {
+            rm_rel_mask[g_room] |= bit;
+            g_score += 300;
+            sfx_relic();
+            spark_burst(rx, ry, 10, TIDE);
+            show_toast(MSG_RELIC, 85);
+        }
+    }
+
+    // 3. Floor switch trigger -> opens iron gate(s)
+    let tile: i64 = tm_get(tx, ty);
+    if (tile == T_SW_OFF && rm_sw_done[g_room] == 0) {
+        rm_sw_done[g_room] = 1;
+        tm_set(tx, ty, T_SW_ON);
+        let g1x: i64 = RM_GATE1_TX[g_room];
+        let g1y: i64 = RM_GATE1_TY[g_room];
+        tm_set(g1x, g1y, T_GATE_OP);
+        spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 10, FROST);
+        if (RM_GATE2_TX[g_room] >= 0) {
+            let g2x: i64 = RM_GATE2_TX[g_room];
+            let g2y: i64 = RM_GATE2_TY[g_room];
+            tm_set(g2x, g2y, T_GATE_OP);
+            spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 10, FROST);
+        }
+        g_score += 150;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_SWITCH, 95);
+    }
+
+    // 4. Room portal transition
+    if (tile == T_PORTAL && g_trans_t == 0) {
+        if (tx == RM_EAST_TX[g_room] && ty == RM_EAST_TY[g_room] && g_room + 1 < ROOM_COUNT) {
+            g_trans_t = 18;
+            g_trans_room = g_room + 1;
+            g_trans_spawn = 0;
+            sfx_portal();
+            return;
+        }
+        if (tx == RM_WEST_TX[g_room] && ty == RM_WEST_TY[g_room] && g_room > 0) {
+            g_trans_t = 18;
+            g_trans_room = g_room - 1;
+            g_trans_spawn = 1;
+            sfx_portal();
+            return;
+        }
+    }
+
+    // 5. Sanctuary Altar victory trigger (Room 2)
+    if (tile == T_ALTAR && !g_won) {
+        g_won = true;
+        g_score += 1000 + g_hp * 150 + maps_count_relics() * 200;
+        spark_burst(cx, cy, 18, GLOW);
+        sfx_victory();
+        return;
+    }
+
+    // 6. Hazard tiles (ember lava & iron spikes) - shrunk inner foot box for fair feel
+    if (g_dash_t == 0 && tm_box_has_flag(px + 2, py + 2, PLR_W - 4, PLR_H - 4, TM_HAZARD)) {
+        damage_player(tx * TILE_PX + 6, ty * TILE_PX + 6);
+    }
+}
+
+// ---- stone construct patrol & collision ----
+fn update_enemies() {
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        if (enemies[i].stun > 0) {
+            enemies[i].stun -= 1;
+            continue;
+        }
+        let ox: i64 = enemies[i].x / FP;
+        let oy: i64 = enemies[i].y / FP;
+        enemies[i].x += enemies[i].vx;
+        enemies[i].y += enemies[i].vy;
+        let dx: i64 = enemies[i].x / FP - ox;
+        let dy: i64 = enemies[i].y / FP - oy;
+
+        if (dx != 0 || dy != 0) {
+            let mv: TmMove = tm_move_and_slide(ox, oy, 8, 8, dx, dy);
+            if ((mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) {
+                enemies[i].x = mv.x * FP;
+                enemies[i].vx = -enemies[i].vx;
+            }
+            if ((mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) {
+                enemies[i].y = mv.y * FP;
+                enemies[i].vy = -enemies[i].vy;
+            }
+        }
+
+        // Patrol range turnaround
+        if (enemies[i].axis == 0) {
+            let cur_x: i64 = enemies[i].x / FP;
+            if (cur_x <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
+            else if (cur_x >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
+        } else {
+            let cur_y: i64 = enemies[i].y / FP;
+            if (cur_y <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
+            else if (cur_y >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
+        }
+
+        // Player contact check
+        let ecx: i64 = enemies[i].x / FP + 4;
+        let ecy: i64 = enemies[i].y / FP + 4;
+        if (pcx - ecx > -8 && pcx - ecx < 8 && pcy - ecy > -8 && pcy - ecy < 8) {
+            damage_player(ecx, ecy);
+        }
+    }
+}
+
+// ---- main entity update tick ----
+fn entities_update() {
+    sparks_update();
+    if (g_inv > 0) { g_inv -= 1; }
+    if (g_dash_cd > 0) { g_dash_cd -= 1; }
+    if (g_pulse_t > 0) { g_pulse_t -= 1; }
+    if (g_flare_t > 0) { g_flare_t -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_bump_cd > 0) { g_bump_cd -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+
+    // Room transition curtain
+    if (g_trans_t > 0) {
+        g_trans_t -= 1;
+        if (g_trans_t == 9) {
+            enter_room(g_trans_room, g_trans_spawn);
+        }
+        return;
+    }
+
+    // Input -> velocity
+    let mut ix: i64 = 0;
+    let mut iy: i64 = 0;
+    if (btn(LEFT)) { ix -= 1; }
+    if (btn(RIGHT)) { ix += 1; }
+    if (btn(UP)) { iy -= 1; }
+    if (btn(DOWN)) { iy += 1; }
+
+    if (ix < 0) { g_dir = DIR_LEFT; }
+    else if (ix > 0) { g_dir = DIR_RIGHT; }
+    else if (iy < 0) { g_dir = DIR_UP; }
+    else if (iy > 0) { g_dir = DIR_DOWN; }
+
+    if (btnp(BTN_A)) {
+        try_unlock_adjacent_door();
+        trigger_dash_pulse();
+    }
+    if (btnp(BTN_B)) {
+        try_unlock_adjacent_door();
+        g_flare_t = 45;
+        sfx_flare();
+    }
+
+    let mut vx: i64 = 0;
+    let mut vy: i64 = 0;
+    if (g_dash_t > 0) {
+        g_dash_t -= 1;
+        vx = g_dash_vx;
+        vy = g_dash_vy;
+        if (g_dash_t % 2 == 0) {
+            spark_emit(g_px / FP + 4, g_py / FP + 4, 0, -24, 9, AMBER);
+        }
+    } else if (ix != 0 || iy != 0) {
+        let spd: i64 = (ix != 0 && iy != 0) ? DIAG_SPD : WALK_SPD;
+        vx = ix * spd;
+        vy = iy * spd;
+    }
+
+    g_moving = (vx != 0 || vy != 0);
+    if (g_moving) {
+        let old_x: i64 = g_px / FP;
+        let old_y: i64 = g_py / FP;
+        let next_x_fp: i64 = g_px + vx;
+        let next_y_fp: i64 = g_py + vy;
+        let dx: i64 = next_x_fp / FP - old_x;
+        let dy: i64 = next_y_fp / FP - old_y;
+
+        let mv: TmMove = tm_move_and_slide(old_x, old_y, PLR_W, PLR_H, dx, dy);
+        // Preserve sub-pixel fraction on unobstructed axes; snap cleanly on collision
+        if ((mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) {
+            g_px = mv.x * FP;
+            try_unlock_adjacent_door();
+        } else {
+            g_px = next_x_fp;
+        }
+        if ((mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) {
+            g_py = mv.y * FP;
+            try_unlock_adjacent_door();
+        } else {
+            g_py = next_y_fp;
+        }
+
+        g_step_t += 1;
+        if (g_step_t >= 14 && g_dash_t == 0) {
+            g_step_t = 0;
+            sfx_step();
+        }
+    } else {
+        g_step_t = 10;
+    }
+
+    check_world_interactions();
+    if (!g_won && !g_dead) {
+        update_enemies();
+    }
+
+    // Smooth tilemap camera tracking player center
+    tm_cam_follow(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H, 2);
+}
+// --- end import: entities.ember ---
+// --- begin import: entities_draw.ember ---
+// ============================================================================
+// MOSSKEEP - Entity, pickup, and lantern guide rendering
+// ============================================================================
+
+fn draw_pickups() {
+    let bob: i64 = ((frame() / 16) % 2) == 0 ? 0 : -1;
+
+    // Room key
+    if (rm_key_taken[g_room] == 0) {
+        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 2;
+        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + 1 + bob;
+        spr(S_KEY, kx, ky, 0);
+    }
+
+    // Room relics
+    for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
+        if ((rm_rel_mask[g_room] & (1 << i)) != 0) { continue; }
+        let idx: i64 = g_room * RELICS_PER_ROOM + i;
+        let rx: i64 = RM_REL_TX[idx] * TILE_PX + 2;
+        let ry: i64 = RM_REL_TY[idx] * TILE_PX + 1 + bob;
+        spr(S_RELIC, rx, ry, 0);
+    }
+}
+
+fn draw_enemies() {
+    let fr: i64 = (frame() / 10) % 2;
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        let sx: i64 = enemies[i].x / FP - 2;
+        let sy: i64 = enemies[i].y / FP - 3;
+        let stunned: bool = enemies[i].stun > 0;
+        if (stunned) {
+            pal(FLAME, TIDE);
+            pal(BLAZE, FROST);
+            pal(AMBER, MIST);
+            pal(GLOW, SPARK);
+        }
+        spr(fr == 0 ? S_GOLEM_0 : S_GOLEM_1, sx, sy, 0);
+        if (stunned) {
+            palreset();
+            if ((frame() / 4) % 2 == 0) {
+                color(FROST);
+                circb(sx + 6, sy + 5, 7);
+            }
+        }
+    }
+}
+
+fn draw_flare_guide() {
+    if (g_flare_t <= 0) { return; }
+    // Point lantern spark toward the next room objective (switch -> key -> door -> exit/altar)
+    let mut tx: i64 = RM_DOOR_TX[g_room];
+    let mut ty: i64 = RM_DOOR_TY[g_room];
+    if (rm_sw_done[g_room] == 0) {
+        tx = RM_SW_TX[g_room]; ty = RM_SW_TY[g_room];
+    } else if (rm_key_taken[g_room] == 0) {
+        tx = RM_KEY_TX[g_room]; ty = RM_KEY_TY[g_room];
+    } else if (rm_door_open[g_room] != 0) {
+        if (g_room < 2) { tx = RM_EAST_TX[g_room]; ty = RM_EAST_TY[g_room]; }
+        else { tx = 21; ty = 8; }
+    }
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+    let tcx: i64 = tx * TILE_PX + 6;
+    let tcy: i64 = ty * TILE_PX + 6;
+    let mut dx: i64 = tcx - pcx;
+    let mut dy: i64 = tcy - pcy;
+    let adx: i64 = dx < 0 ? -dx : dx;
+    let ady: i64 = dy < 0 ? -dy : dy;
+    let m: i64 = adx > ady ? adx : ady;
+    if (m > 0) {
+        let gx: i64 = pcx + (dx * 16) / m;
+        let gy: i64 = pcy + (dy * 16) / m;
+        color((g_flare_t / 4) % 2 == 0 ? GLOW : AMBER);
+        circ(gx, gy, 2);
+        pset(gx, gy, SPARK);
+    }
+}
+
+fn draw_player() {
+    let sx: i64 = g_px / FP - 2;
+    let sy: i64 = g_py / FP - 3;
+
+    // Lantern pulse shockwave ring
+    if (g_pulse_t > 0) {
+        let r: i64 = 5 + (16 - g_pulse_t) * 2;
+        color(g_pulse_t > 8 ? GLOW : AMBER);
+        circb(sx + 6, sy + 6, r);
+    }
+
+    if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }
+
+    let fr: i64 = g_moving ? ((frame() / 7) % 2) : 0;
+    let mut sid: i64 = S_PLR_D0;
+    let mut fl: i64 = 0;
+    if (g_dir == DIR_DOWN) { sid = S_PLR_D0 + fr; }
+    else if (g_dir == DIR_UP) { sid = S_PLR_U0 + fr; }
+    else if (g_dir == DIR_RIGHT) { sid = S_PLR_R0 + fr; }
+    else { sid = S_PLR_R0 + fr; fl = 1; }
+
+    // Subtle ground shadow
+    color(VOID);
+    rect(sx + 2, sy + 10, 8, 2);
+    spr(sid, sx, sy, fl);
+}
+
+fn entities_draw() {
+    draw_pickups();
+    draw_enemies();
+    draw_player();
+    draw_flare_guide();
+    sparks_draw();
+}
+// --- end import: entities_draw.ember ---
+
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_VICTORY: i64 = 2;
+const M_OVER: i64 = 3;
+
+global g_mode: i64 = 0;
+global g_mode_t: i64 = 0;
+global g_paused: bool = false;
+global g_debug: bool = false;
+global g_best: i64 = 0;
+global g_new_best: bool = false;
+
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = v < 0 ? -v : v;
+    while (r >= 10) { r = r / 10; n += 1; }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn center_label_num(s: u8[], v: i64, y: i64, col: i64) {
+    let w: i64 = textw(s) + 4 * digits(v);
+    let x: i64 = (160 - w) / 2;
+    color(col);
+    cursor(x, y);
+    text(s);
+    num(v);
+}
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_explore(); }
+    else { music_stop(); }
+}
+
+fn start_new_game() {
+    entities_reset_game();
+    g_mode = M_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    g_new_best = false;
+    music_for_mode();
+    sfx_portal();
+}
+
+fn commit_best_score() {
+    if (g_score > g_best) {
+        g_best = g_score;
+        g_new_best = true;
+        save(0, g_best);
+    }
+}
+
+// ---- HUD & overlays ----
+fn draw_hud() {
+    camera(0, 0);
+    color(VOID);
+    rect(0, 0, 160, HUD_H);
+    color(STEEL);
+    rect(0, HUD_H - 1, 160, 1);
+
+    // Hearts (5 max)
+    for (let mut i: i64 = 0; i < PLR_MAX_HP; i += 1) {
+        spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 3 + i * 8, 2, 0);
+    }
+
+    // Keys
+    spr(S_HUD_KEY, 48, 3, 0);
+    color(g_keys > 0 ? GLOW : FOG);
+    cursor(57, 3);
+    text("X");
+    num(g_keys);
+
+    // Relics (N/9)
+    let rel: i64 = maps_count_relics();
+    spr(S_HUD_REL, 73, 2, 0);
+    color(rel == TOTAL_RELICS ? GLOW : FROST);
+    cursor(82, 3);
+    num(rel);
+    text("/");
+    num(TOTAL_RELICS);
+
+    // Dash pulse charge bar
+    color(DUSK);
+    rect(103, 3, 20, 5);
+    let ready: i64 = 42 - g_dash_cd;
+    let fill: i64 = (ready * 18) / 42;
+    color(g_dash_cd == 0 ? AMBER : TIDE);
+    if (fill > 0) { rect(104, 4, fill, 3); }
+    color(STEEL);
+    rectb(103, 3, 20, 5);
+
+    // Room indicator (R1 / R2 / R3)
+    color(MIST);
+    cursor(130, 3);
+    text("RM");
+    num(g_room + 1);
+    text("/3");
+}
+
+fn draw_toast() {
+    if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
+    camera(0, 0);
+    let y: i64 = 128;
+    color(VOID);
+    rect(22, y, 116, 12);
+    color(STEEL);
+    rectb(22, y, 116, 12);
+
+    if (g_msg_id == MSG_ROOM) {
+        let mut x: i64 = 48;
+        if (g_room == 0) { x = 48; }
+        else if (g_room == 1) { x = 52; }
+        else { x = 54; }
+        color(FROST);
+        cursor(x, y + 4);
+        maps_draw_room_name(g_room);
+    } else if (g_msg_id == MSG_SWITCH) {
+        center_text("IRON GATE OPENED!", y + 4, TIDE, -1);
+    } else if (g_msg_id == MSG_KEY) {
+        center_text("KEEP KEY FOUND!", y + 4, GLOW, -1);
+    } else if (g_msg_id == MSG_DOOR_UNLOCK) {
+        center_text("DOOR UNLOCKED!", y + 4, AMBER, -1);
+    } else if (g_msg_id == MSG_DOOR_LOCKED) {
+        center_text("LOCKED - FIND KEY", y + 4, FLAME, -1);
+    } else if (g_msg_id == MSG_RELIC) {
+        center_text("RELIC COLLECTED!", y + 4, FROST, -1);
+    } else if (g_msg_id == MSG_STUN) {
+        center_text("CONSTRUCT STUNNED!", y + 4, TIDE, -1);
+    }
+}
+
+fn draw_debug_overlay() {
+    let r: TmRange = tm_visible_range(VIEW_W, VIEW_H);
+    for (let mut ty: i64 = r.y0; ty <= r.y1; ty += 1) {
+        for (let mut tx: i64 = r.x0; tx <= r.x1; tx += 1) {
+            let fl: i64 = tm_flags_at(tx, ty);
+            let wx: i64 = tx * TM_TILE;
+            let wy: i64 = ty * TM_TILE;
+            if ((fl & TM_HAZARD) != 0) { color(FLAME); rectb(wx, wy, TM_TILE, TM_TILE); }
+            else if ((fl & TM_TRIGGER) != 0) { color(GLOW); rectb(wx, wy, TM_TILE, TM_TILE); }
+            else if ((fl & TM_INTERACT) != 0) { color(AMBER); rectb(wx, wy, TM_TILE, TM_TILE); }
+        }
+    }
+    color(SPARK);
+    rectb(g_px / FP, g_py / FP, PLR_W, PLR_H);
+
+    camera(0, 0);
+    color(VOID);
+    rect(2, 14, 72, 9);
+    color(GLOW);
+    cursor(4, 16);
+    text("C:");
+    num(tm_cam_x);
+    text(",");
+    num(tm_cam_y);
+}
+
+fn draw_transition_curtain() {
+    if (g_trans_t <= 0) { return; }
+    camera(0, 0);
+    let step: i64 = g_trans_t > 9 ? (18 - g_trans_t) : g_trans_t;
+    let h: i64 = (step * 76) / 9;
+    color(VOID);
+    rect(0, HUD_H, 160, h);
+    rect(0, 144 - h, 160, h);
+}
+
+// ---- Title, Victory, Game Over screens ----
+fn tick_title() {
+    // Gentle camera pan over the Sunken Courtyard using tilemap.ember
+    let pan_x: i64 = 80 + ((g_mode_t / 3) % 120);
+    let pan_y: i64 = 78 + (((g_mode_t / 5) % 40) - 20);
+    tm_cam_follow(pan_x, pan_y, 160, 144, 3);
+    tm_set_view_y_off(0);
+    tm_cam_apply(0, 0);
+    cls(VOID);
+    tm_draw_visible(160, 144);
+
+    // Framed title card
+    camera(0, 0);
+    color(VOID);
+    rect(16, 16, 128, 112);
+    color(STEEL);
+    rectb(16, 16, 128, 112);
+    color(TIDE);
+    rectb(18, 18, 124, 108);
+
+    // Decorative title sprites (blend brazier background seamlessly into VOID card)
+    let fr: i64 = (g_mode_t / 12) % 2;
+    pal(NIGHT, VOID);
+    spr(S_BRAZ_A + fr, 24, 24, 0);
+    spr(S_BRAZ_B - fr, 124, 24, 0);
+    palreset();
+
+    textscale(2);
+    center_text("MOSSKEEP", 25, FROST, VOID);
+    center_text("MOSSKEEP", 24, TIDE, -1);
+    textscale(1);
+    center_text("RUINS OF THE TIDE KEEP", 43, AMBER, VOID);
+
+    // Hero & relic showcase
+    let bob: i64 = ((g_mode_t / 14) % 2) == 0 ? 0 : -1;
+    spr(S_PLR_D0 + fr, 58, 56, 4);
+    spr(S_RELIC, 90, 60 + bob, 0);
+    spr(S_KEY, 103, 60 - bob, 0);
+
+    if ((g_mode_t / 20) % 2 == 0) {
+        center_text("PRESS A OR START", 87, SPARK, VOID);
+    }
+    if (g_best > 0) {
+        center_label_num("BEST SCORE ", g_best, 97, GLOW);
+    } else {
+        center_text("3 CHAMBERS  9 RELICS", 97, MIST, -1);
+    }
+    center_text("DPAD MOVE   A DASH/STUN", 109, FOG, -1);
+    center_text("B GUIDE     START PAUSE", 117, FOG, -1);
+
+    if (btnp(BTN_A) || btnp(START)) {
+        tm_set_view_y_off(HUD_H);
+        start_new_game();
+    }
+}
+
+fn draw_end_panel(victory: bool) {
+    camera(0, 0);
+    color(VOID);
+    rect(16, 30, 128, 84);
+    color(victory ? AMBER : FLAME);
+    rectb(16, 30, 128, 84);
+    color(victory ? TIDE : EMBER);
+    rectb(18, 32, 124, 80);
+
+    textscale(2);
+    if (victory) {
+        center_text("SANCTUM", 38, GLOW, CINDER);
+        textscale(1);
+        center_text("MOSSKEEP RESTORED!", 54, FROST, -1);
+    } else {
+        center_text("FALLEN", 38, FLAME, CINDER);
+        textscale(1);
+        center_text("THE KEEP CLAIMS YOU", 54, MIST, -1);
+    }
+
+    center_label_num("SCORE  ", g_score, 67, SPARK);
+    let rel: i64 = maps_count_relics();
+    color(TIDE);
+    cursor(54, 76);
+    text("RELICS ");
+    num(rel);
+    text("/");
+    num(TOTAL_RELICS);
+    center_label_num("BEST   ", g_best, 85, g_new_best ? GLOW : FOG);
+
+    if (g_mode_t > 30) {
+        if ((g_mode_t / 20) % 2 == 0) {
+            center_text("PRESS A TO PLAY AGAIN", 99, FROST, -1);
+        }
+        if (btnp(BTN_A) || btnp(START)) {
+            start_new_game();
+        }
+    }
+}
+
+// ---- Console lifecycle entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    configure_tilemap_defs();
+    g_best = load(0);
+    maps_load(0);
+    tm_set_view_y_off(0);
+    tm_cam_snap(96, 84, 160, 144);
+    g_mode = M_TITLE;
+    g_mode_t = 0;
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    configure_tilemap_defs();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    sfx_tick();
+    g_mode_t += 1;
+
+    if (btnp(SELECT)) { g_debug = !g_debug; }
+
+    if (g_mode == M_TITLE) {
+        tick_title();
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            voice(1, 6);
+            tone(740, 520, 50);
+        }
+        if (!g_paused) {
+            entities_update();
+            if (g_won) {
+                commit_best_score();
+                g_mode = M_VICTORY;
+                g_mode_t = 0;
+            } else if (g_dead) {
+                commit_best_score();
+                g_mode = M_OVER;
+                g_mode_t = 0;
+            }
+        }
+    } else {
+        sparks_update();
+    }
+
+    // Render active tilemap + entities
+    let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    tm_set_view_y_off(HUD_H);
+    cls(VOID);
+    tm_cam_apply(sx, sy);
+    tm_draw_visible(VIEW_W, VIEW_H);
+    entities_draw();
+    if (g_debug) { draw_debug_overlay(); }
+    draw_transition_curtain();
+    draw_hud();
+
+    if (g_mode == M_PLAY) {
+        draw_toast();
+        if (g_paused) {
+            camera(0, 0);
+            color(VOID);
+            rect(44, 56, 72, 32);
+            color(TIDE);
+            rectb(44, 56, 72, 32);
+            textscale(2);
+            center_text("PAUSED", 62, FROST, VOID);
+            textscale(1);
+            center_text("START RESUME", 78, MIST, -1);
+        }
+    } else if (g_mode == M_VICTORY) {
+        draw_end_panel(true);
+    } else {
+        draw_end_panel(false);
+    }
+}

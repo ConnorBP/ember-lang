@@ -9,7 +9,9 @@
 // Non-const initializers (global g = some_fn(); or g = other_global;) are NOT
 // evaluable at load (the JIT'd fns don't exist yet, and other globals' values
 // aren't known) — those stay zero-initialized (the host or @entry seeds them,
-// same as before). Only what try_eval_const_* folds is baked here.
+// same as before). Only what try_eval_const_* folds is baked here. Sema has
+// already replaced every initializer that names a const (and every other
+// foldable one) with a literal, and rejects a const that cannot fold.
 //
 // Chunk c3: aggregate globals (struct / fixed-array / slice) are folded here
 // too. A struct global's StructLit initializer is const-folded field-by-field
@@ -198,7 +200,12 @@ inline bool global_fold_f64(const Expr& e, double& out, int depth) {
         } else if (from && from->is_int() && !from->is_fn_handle && from->struct_name.empty()) {
             int64_t v;
             if (!global_fold_i64(*c->operand, v, depth + 1)) return false;
-            d = from->is_uint() && from->byte_size() >= 8 ? double(uint64_t(v)) : double(v);
+            const bool wide_unsigned = from->is_uint() && from->byte_size() >= 8;
+            if (to->prim == Prim::F32) {   // one rounding, like the hardware conversion
+                out = wide_unsigned ? double(float(uint64_t(v))) : double(float(v));
+                return true;
+            }
+            d = wide_unsigned ? double(uint64_t(v)) : double(v);
         } else {
             return false;
         }

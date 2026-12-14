@@ -1,0 +1,197 @@
+// RIDGE RUN - a 2D gravity and driving physics hill-climb game for Ember Pocket.
+//
+// Drive an off-road buggy over endless alpine ridges. Balance throttle and
+// mid-air pitch to climb steep crests, land clean flips for bonus points,
+// grab coins along the peaks, and reach fuel canisters before your tank runs dry.
+//
+//   RIGHT / A      gas (ground) / pitch nose up (air)
+//   LEFT  / B      brake & reverse (ground) / pitch nose down (air)
+//   START          pause / start / instant restart
+//   SELECT         toggle live physics telemetry overlay
+//
+// Live-coding ideas (edit constants.ember while playing):
+//   1. Lower GRAV from 40 to 18 for low-gravity lunar ridge jumps!
+//   2. Raise DRIVE_REAR to 70 for wild wheelies up vertical cliffs.
+//   3. Adjust K_SPRING / K_DAMP to feel stiff rally vs bouncy monster suspension.
+
+import "constants.ember";
+import "terrain.ember";
+import "audio.ember";
+import "physics.ember";
+import "render.ember";
+
+fn reset_run() {
+    g_over_why = OVER_NONE;
+    g_paused = false;
+    g_fuel = FUEL_MAX;
+    g_dist_m = 0;
+    g_coins = 0;
+    g_flips = 0;
+    g_score = 0;
+    g_new_best = false;
+    g_shake = 0;
+    g_pop_t = 0;
+    g_eng_cd = 0;
+    g_low_fuel_cd = 0;
+    g_seq_i = -1;
+
+    init_vehicle();
+    g_camx = g_cx - 44 * FP;
+    g_camy = g_cy - 86 * FP;
+
+    clear_parts();
+    clear_pickups();
+    spawn_ahead();
+}
+
+fn trigger_game_over(why: i64) {
+    if (g_mode == M_OVER) { return; }
+    g_mode = M_OVER;
+    g_over_why = why;
+    g_t = 0;
+    g_shake = (why == OVER_FLIP) ? 10 : 4;
+    music_for_mode();
+
+    if (g_dist_m > g_best_m) {
+        g_best_m = g_dist_m;
+        g_new_best = true;
+        save(0, g_best_m);
+    }
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+        save(1, g_best_score);
+    }
+
+    if (why == OVER_FLIP) {
+        sfx_crash();
+    } else {
+        sfx_out_of_fuel();
+    }
+    if (g_new_best && g_dist_m >= 25) {
+        play_jingle(14);
+    }
+}
+
+fn update_camera() {
+    // Lead the camera ahead based on forward speed so upcoming hills are visible.
+    let lead: i64 = clamp_i64(42 * FP - (g_vx * 14), 24 * FP, 48 * FP);
+    let target_x: i64 = g_cx - lead;
+    let target_y: i64 = g_cy - 88 * FP;
+    g_camx += (target_x - g_camx) / 6;
+    g_camy += (target_y - g_camy) / 8;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    g_best_m = load(0);
+    g_best_score = load(1);
+    if (g_best_m < 0) { g_best_m = 0; }
+    if (g_best_score < 0) { g_best_score = 0; }
+    reset_run();
+    g_mode = M_TITLE;
+    g_t = 0;
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    if (btnp(SELECT)) { g_debug = !g_debug; }
+    tick_jingle();
+    g_t += 1;
+
+    // ---- TITLE MODE: scenic attract ride across the hills ----
+    if (g_mode == M_TITLE) {
+        // Gentle cruise on the title backdrop so the suspension & hills shine live.
+        let demo_gas: bool = g_vx < 760;
+        g_fuel = FUEL_MAX;
+        update_vehicle(demo_gas, false);
+        // Keep demo vehicle safely cruising without ever ending title mode.
+        if (g_mode != M_TITLE) {
+            g_mode = M_TITLE;
+            reset_run();
+        }
+        update_camera();
+        spawn_ahead();
+        update_parts();
+
+        camera(0, 0);
+        draw_sky_and_mountains();
+        draw_terrain();
+        draw_pickups();
+        draw_vehicle();
+        draw_parts();
+        draw_title_overlay();
+
+        if (btnp(BTN_A) || btnp(START)) {
+            reset_run();
+            g_mode = M_PLAY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(0);
+        }
+        return;
+    }
+
+    // ---- ACTIVE GAMEPLAY ----
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            sfx_pause();
+        }
+        if (!g_paused) {
+            let gas: bool = btn(RIGHT) || btn(BTN_A);
+            let brake: bool = btn(LEFT) || btn(BTN_B);
+            update_vehicle(gas, brake);
+            if (g_mode == M_PLAY) {
+                update_camera();
+                spawn_ahead();
+                check_pickups();
+                tick_engine_audio(gas);
+            }
+            update_parts();
+            if (g_pop_t > 0) { g_pop_t -= 1; }
+        }
+    } else {
+        // ---- GAME OVER ----
+        update_parts();
+        if (g_pop_t > 0) { g_pop_t -= 1; }
+        if (g_t > 24 && (btnp(BTN_A) || btnp(START))) {
+            reset_run();
+            g_mode = M_PLAY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(0);
+            return;
+        }
+    }
+
+    // ---- RENDER FRAME ----
+    let frozen: bool = (g_mode == M_PLAY) && g_paused;
+    let sx: i64 = (g_shake > 0 && !frozen) ? rnd(5) - 2 : 0;
+    let sy: i64 = (g_shake > 0 && !frozen) ? rnd(5) - 2 : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+
+    camera(sx, sy);
+    draw_sky_and_mountains();
+    draw_terrain();
+    draw_pickups();
+    draw_vehicle();
+    draw_parts();
+    draw_popup();
+    if (g_debug) { draw_debug(); }
+
+    camera(0, 0);
+    draw_hud();
+    if (g_mode == M_PLAY && g_paused) { draw_pause_overlay(); }
+    if (g_mode == M_OVER) { draw_over_overlay(); }
+}

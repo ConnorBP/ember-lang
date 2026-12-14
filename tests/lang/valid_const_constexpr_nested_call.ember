@@ -1,0 +1,19 @@
+// expect: 42
+constexpr fn sq(x: i64) -> i64 { return x * x; }
+const A: i64 = 3;
+const S1: i64 = sq(sq(A) / 3);
+const S2: i64 = sq(sq(A) % 5);
+const S3: i64 = sq(sq(A) as i64);
+const S4: i64 = sq(sq(6 / 2) / 3);
+const S5: i64 = sq(sq(sq(A) / 3) / 3);
+const S6: i64 = sq(sq(A) > 5 ? sq(A) / 3 : 1);
+global G1: i64 = sq(sq(A) / 3);
+global G2: i64 = sq(sq(A) % 5);
+global G3: i64 = sq(sq(A) as i64);
+global G4: i64 = sq(sq(6 / 2) / 3);
+global G5: i64 = sq(sq(sq(A) / 3) / 3);
+fn main() -> i64 {
+    if (S1 != 9 || S2 != 16 || S3 != 81 || S4 != 9 || S5 != 9 || S6 != 9) { return 1; }
+    if (G1 != 9 || G2 != 16 || G3 != 81 || G4 != 9 || G5 != 9) { return 2; }
+    return 42;
+}

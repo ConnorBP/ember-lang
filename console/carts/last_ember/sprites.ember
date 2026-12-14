@@ -1,0 +1,146 @@
+// ------------------------------------------------------------ sprites
+fn load_sprites() {
+    sprite(r"""
+        ..a.....
+        ..a...a.
+        .ab...a.
+        .abb.ab.
+        .abcbab.
+        abccbcba
+        abcdccba
+        abcddcba
+        abdeedba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F3A);
+    sprite(r"""
+        ....a...
+        .a..a...
+        .a.ab...
+        .ab.bb..
+        .abcbba.
+        abcbccba
+        abccdcba
+        abcddcba
+        abdeedba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F3B);
+    sprite(r"""
+        ..a.....
+        .ab..a..
+        .abbab..
+        abccbba.
+        abcdcba.
+        abdedcba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F2A);
+    sprite(r"""
+        ....a...
+        .a..ab..
+        .abab...
+        .abcbba.
+        abccdcba
+        abdedcba
+        abdeedba
+        .abddba.
+        ..9aa9..
+    """, S_F2B);
+    sprite(r"""
+        ...a....
+        ..aba...
+        .abdcb..
+        .adeedb.
+        .abddba.
+        ..9889..
+    """, S_F1A);
+    sprite(r"""
+        ....a...
+        ...aba..
+        ..bcdba.
+        .adeedb.
+        .abddba.
+        ..9889..
+    """, S_F1B);
+    sprite(r"""
+        ....5...
+        ...5....
+        ....5...
+        ..8988..
+        .889a98.
+        ..8888..
+    """, S_COAL);
+    sprite(r"""
+        ..f..
+        .ff..
+        .f7f.
+        f77ff
+        f7fff
+        fffff
+        .fff.
+    """, S_DROP);
+    sprite(r"""
+        ....7....
+        ....76...
+        ...776...
+        ...766...
+        .7.766...
+        .76766.7.
+        .77665.6.
+        776665.66
+        7666556f6
+        766f55665
+        7666f5665
+        55555555f
+    """, S_SHARD);
+    sprite(r"""
+        ...7...
+        .7.6.7.
+        ..767..
+        7667667
+        ..767..
+        .7.6.7.
+        ...7...
+    """, S_FLAKE);
+    sprite(r"""
+        ...e...
+        ..dcd..
+        .dcecd.
+        edcecde
+        .dcecd.
+        ..dcd..
+        ...e...
+    """, S_KINDLE);
+    sprite(r"""
+        ................................
+        .........333....................
+        .......332223...................
+        ......32222223..................
+        .....3222222223.......333.......
+        ....322222222223.....32223......
+        ...322222222222233..32222233....
+        ..3222222222222222332222222233..
+        33222222222222222222222222222233
+        22222222222222222222222222222222
+    """, S_HILLS);
+    sprite(r"""
+        ..b..
+        .bcb.
+        bcdcb
+        bdedb
+        bddeb
+        .bbb.
+    """, S_ICON);
+    sprite(r"""
+        .777.
+        77766
+        77665
+        76655
+        .655.
+    """, S_HAIL);
+}
+

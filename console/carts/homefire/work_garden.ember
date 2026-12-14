@@ -1,0 +1,228 @@
+// ---- the work shift (GO TO WORK at the door, 08:00-13:00): six game hours away ----
+fn work_ok() -> bool {
+  if (g_min < 480 || g_min >= 780) { toast(40, FLAME, 0); snd_buzz(); return false; }
+  if (g_sulk != 0) { w_emote = 7; w_emt = 90; snd_buzz(); return false; }
+  if (vis_on == 1) { toast(58, GLOW, 0); snd_buzz(); return false; }
+  return true;
+}
+
+fn work_begin() {
+  if (!work_ok()) { end_action(); return; }
+  w_state = 4;
+  w_wmood = g_mood;
+  w_work = 360;
+  w_seat = 0;
+  snd_open();
+}
+
+fn work_end() {
+  let pay: i64 = (PAY_BASE + PAY_PER_LEVEL * g_level + RANK_PAY[g_rank]) * MOOD_PCT[g_mood] / 100;
+  add_beads(pay);
+  toast(17, FROST, pay);
+  add_xp(15 + 5 * g_rank);
+  need[1] = max_i64(0, need[1] - WORK_REST);
+  w_work = 0;
+  end_action();
+  w_tx = g_n - 2; w_ty = 0; w_nx = w_tx; w_ny = 0; w_p = 0; w_face = 0;
+  calc_mood();
+  goal_event(3);
+  snd_coin();
+  for (let mut c: i64 = 0; c < 3; c += 1) { pt_add(wick_x() - 6 + 5 * c, wick_y() - 8, 2); }
+  rank_shift();
+  save_game();
+}
+
+fn work_step() {
+  w_work -= 1;
+  if (w_work <= 0 || need[0] < 300) { work_end(); }
+}
+
+fn sell_berries() {
+  if (g_berries <= 0) { return; }
+  let v: i64 = g_berries * 8;
+  g_berries = 0;
+  add_beads(v);
+  toast(17, FROST, v);
+  snd_coin();
+  for (let mut c: i64 = 0; c < 3; c += 1) { pt_add(wick_x() - 6 + 5 * c, wick_y() - 8, 2); }
+}
+
+// ---- the garden: one planter. Packed in g_garden as the save word 7 (2.9): stage 0-3, water 4-7, half 8, dry 9-13 ----
+fn gd_stage() -> i64 { return g_garden & 15; }
+fn gd_water() -> i64 { return (g_garden >> 4) & 15; }
+fn gd_half() -> i64 { return (g_garden >> 8) & 1; }
+fn gd_dry() -> i64 { return (g_garden >> 9) & 31; }
+fn gd_set(stage: i64, water: i64, half: i64, dry: i64) { g_garden = stage + water * 16 + half * 256 + dry * 512; }
+
+// Once per game hour: watered hours grow it (every second one is a stage), dry hours wilt it after 24.
+fn garden_hour() {
+  let st: i64 = gd_stage();
+  if (st < 1 || st > 12 || !kind_placed(9)) { return; }
+  let w: i64 = gd_water();
+  if (w > 0) {
+    let half: i64 = 1 - gd_half();
+    gd_set(half == 0 ? st + 1 : st, w - 1, half, 0);
+  } else {
+    let d: i64 = gd_dry() + 1;
+    gd_set(d >= 24 ? 14 : st, 0, gd_half(), min_i64(d, 24));
+  }
+}
+
+fn menu_allow(v: i64) -> bool {
+  if (v == V_BERRY) { return g_berries > 0; }
+  if (v == V_STAR) { return g_min >= 1140 || g_min < 360; }
+  if (v == V_PLANT) { return gd_stage() == 0; }
+  if (v == V_WATER) { return gd_stage() >= 1 && gd_stage() <= 12; }
+  if (v == V_HARVEST) { return gd_stage() == 13; }
+  if (v == V_CLEAR) { return gd_stage() == 14; }
+  return true;
+}
+
+// The effect of a garden verb when Wick starts it; false when it no longer applies (the cost is refunded).
+fn garden_act(v: i64) -> bool {
+  let st: i64 = gd_stage();
+  if (v == V_PLANT && st == 0) { gd_set(1, 0, 0, 0); return true; }
+  if (v == V_WATER && st >= 1 && st <= 12) { gd_set(st, 12, gd_half(), 0); goal_event(13); return true; }
+  if (v == V_HARVEST && st == 13) {
+    g_berries = min_i64(7, g_berries + 3);
+    gd_set(0, 0, 0, 0);
+    toast(48, FROST, 3);
+    return true;
+  }
+  if (v == V_CLEAR && st == 14) { gd_set(0, 0, 0, 0); return true; }
+  return false;
+}
+
+// ---- eating at the table: a meal or snack that ends with a TABLE in reach continues there (+25% and JOY) ----
+fn table_chain(v: i64) {
+  let gain: i64 = v == V_COOK ? 5500 : (v == V_BERRY ? 3000 : (v == V_CRUMBS ? 1200 : 2500));
+  bfs(w_tx, w_ty);
+  for (let mut i: i64 = 0; i < ob_n; i += 1) {
+    if (ob_k[i] == 13 && item_ok(i) && use_tile(i) >= 0) {
+      w_tabfuel = gain / 4;
+      start_action(i, V_EATT, 0);
+      return;
+    }
+  }
+}
+
+// ---- goals that depend on how an action ended ----
+fn action_goal() {
+  let v: i64 = w_act;
+  if (v == V_SLEEP && need[0] >= 1000 && w_ran >= 240) {
+    goal_event(5);
+    let k: i64 = w_obj >= 0 ? ob_k[w_obj] : -1;
+    if (k >= 0 && ((BED_KINDS_MASK >> k) & 1) != 0) { goal_event(14); }
+  } else if (v == V_BRUSH && w_ran >= 20) { goal_event(6); }
+  else if (v == V_SCRUB && w_ran >= 20) { goal_event(10); }
+}
+
+// What the keepsakes need (and the title card of level 8) when a level arrives.
+fn level_news(lv: i64) {
+  if (lv == 3) { toast(41, FROST, 0); }
+  else if (lv == 5) { toast(42, FROST, 0); }
+  else if (lv == 7) { toast(43, FROST, 0); }
+  else if (lv == 8) { toast(44, AMBER, 0); }
+}
+
+// ---- events: from the letter day only (like the goals), so a reload shows the same calendar ----
+// Bits: 1 MARKET DAY (every 5th day), 2 STARFALL (every 7th), 4 FIREFLY (days 3, 9, 15...), 8 RAIN.
+fn ev_of(d: i64) -> i64 {
+  if (d < 3) { return 0; }
+  let mut e: i64 = 0;
+  if (d % 5 == 0) { e |= 1; }
+  if (d % 7 == 0) { e |= 2; } else if ((d * 3) % 11 < 3) { e |= 8; }
+  if (d % 6 == 3) { e |= 4; }
+  return e;
+}
+
+fn ev_name(e: i64) -> i64 {
+  if ((e & 1) != 0) { return text("MARKET DAY"); }
+  if ((e & 2) != 0) { return text("STARFALL"); }
+  if ((e & 4) != 0) { return text("FIREFLY"); }
+  return text("RAIN");
+}
+
+fn ev_news() {
+  if ((g_ev & 1) != 0) { toast(50, AMBER, 0); }
+  if ((g_ev & 8) != 0) { toast(51, AMBER, 0); }
+}
+
+// The pause menu's calendar line: today's event, or the next day (within 30) that has one; +n more that day.
+fn draw_next_event(y: i64) {
+  let mut d: i64 = g_lday;
+  while (d < g_lday + 30 && ev_of(d) == 0) { d += 1; }
+  let e: i64 = ev_of(d);
+  if (e == 0) { return; }
+  cursor(36, y);
+  if (d == g_lday) { color(AMBER); text("TODAY: "); } else { color(FOG); text("DAY "); num(d); text(": "); }
+  ev_name(e);
+  let n: i64 = (e & 1) + ((e >> 1) & 1) + ((e >> 2) & 1) + ((e >> 3) & 1);
+  if (n > 1) { text(" +"); num(n - 1); }
+}
+
+fn buy_price(k: i64) -> i64 { return (g_ev & 1) != 0 ? kind_price(k) * MARKET_PCT / 100 : kind_price(k); }
+
+// The firefly arrives at 18:00 and leaves a gift at 20:00.
+fn fly_hour() {
+  if (g_min == 1080) { toast(53, FROST, 0); voice(4, 3); tone(1800, 2400, 60); return; }
+  add_beads(FLY_BEADS);
+  if (g_coal == 0) { need[2] = min_i64(10000, need[2] + FLY_JOY); calc_mood(); }
+  toast(54, AMBER, 0); toast(17, FROST, FLY_BEADS);
+  snd_coin();
+}
+
+// It drifts beside his flame (never centred over his head) and blinks: a 2x2 glow in a dark outline.
+fn draw_firefly() {
+  let t: i64 = g_tick % 96;
+  let x: i64 = wick_x() + 5 + (t < 48 ? t / 4 : (96 - t) / 4);
+  let y: i64 = wick_y() - 17 + (g_tick / 6) % 4;
+  color(VOID); rect(x - 1, y - 1, 4, 4);
+  if ((g_tick / 10) % 4 != 3) { color(GLOW); rect(x, y, 2, 2); pset(x, y, SPARK); } else { pset(x, y, AMBER); }
+}
+
+// Rain behind the cottage (the room is drawn over it).
+fn draw_rain() {
+  color(STEEL);
+  for (let mut i: i64 = 0; i < 20; i += 1) {
+    let x: i64 = (i * 37 + g_tick) % 168 - 4;
+    let y: i64 = (i * 53 + g_tick * 4) % 150 - 6;
+    line(x, y, x - 1, y + 3);
+  }
+}
+
+// A shooting star now and then on a starfall night.
+fn draw_shoot() {
+  let t: i64 = g_tick % 200;
+  if (t >= 24) { return; }
+  let x: i64 = 20 + (g_tick / 200 * 47) % 100 + t * 3;
+  color(FOG); line(x - 6, 6 + t, x, 8 + t); pset(x, 8 + t, FROST);
+}
+
+// ---- work ranks: a shift's merit comes from his mood when he left; ranks never go down ----
+fn rank_name(r: i64) -> i64 {
+  switch (r) {
+    case 0: return text("LAMP HELPER");
+    case 1: return text("WICK TRIMMER");
+    case 2: return text("LAMPLIGHTER");
+    case 3: return text("LANTERN KEEPER");
+    default: return text("BEACON KEEPER");
+  }
+  return 0;
+}
+
+fn rank_shift() {
+  if (g_rank >= 4) { return; }
+  let m: i64 = RANK_MERIT[clamp_i64(w_wmood, 0, 3)];
+  let first: bool = g_rank == 0 && g_merit == 0;
+  if (m == 0) { if (first && ts_n < 3) { toast(55, FOG, 0); } return; }
+  g_merit += m;
+  if (g_merit < RANK_PTS[g_rank]) { if (first && ts_n < 3) { toast(57, FROST, 0); } return; }
+  g_merit -= RANK_PTS[g_rank];
+  g_rank += 1;
+  if (g_rank >= 4) { g_merit = 0; }
+  add_xp(RANK_XP);
+  toast(56, AMBER, g_rank);
+  jingle(5);
+}
+

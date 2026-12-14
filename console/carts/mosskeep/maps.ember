@@ -1,0 +1,155 @@
+// ============================================================================
+// maps.ember - Three interconnected 24x18 rooms for MOSSKEEP
+// ============================================================================
+// Every room is 24x18 tiles (288x216 px) -- larger than the 160x132 viewport
+// so tilemap.ember smoothly scrolls in both axes. Maps are loaded via
+// tm_load_row() using readable hex tile codes (0..f).
+
+const ROOM_COUNT: i64 = 3;
+const ROOM_W: i64 = 24;
+const ROOM_H: i64 = 18;
+const TILE_PX: i64 = 12;
+const RELICS_PER_ROOM: i64 = 3;
+const TOTAL_RELICS: i64 = 9;
+
+// Persistent per-room puzzle & pickup state
+global rm_sw_done: i64[3] = [0, 0, 0];     // 1 once room floor switch pressed
+global rm_door_open: i64[3] = [0, 0, 0];   // 1 once room locked door unlocked
+global rm_key_taken: i64[3] = [0, 0, 0];   // 1 once room key collected
+global rm_rel_mask: i64[3] = [0, 0, 0];    // bitmask of 3 relics per room
+
+// Room item tile coordinates (3 rooms)
+const RM_KEY_TX: i64[3] = [12, 19, 11];
+const RM_KEY_TY: i64[3] = [2, 14, 2];
+
+const RM_SW_TX: i64[3] = [12, 4, 10];
+const RM_SW_TY: i64[3] = [15, 2, 15];
+
+const RM_DOOR_TX: i64[3] = [21, 21, 18];
+const RM_DOOR_TY: i64[3] = [8, 8, 8];
+
+// Up to 2 gate tiles per room (x2 = -1 if only one gate)
+const RM_GATE1_TX: i64[3] = [12, 19, 10];
+const RM_GATE1_TY: i64[3] = [5, 11, 5];
+const RM_GATE2_TX: i64[3] = [-1, 20, 11];
+const RM_GATE2_TY: i64[3] = [-1, 11, 5];
+
+// Relic coordinates (3 per room, indexed room * 3 + i)
+const RM_REL_TX: i64[9] = [4, 14, 21, 12, 21, 5, 4, 20, 20];
+const RM_REL_TY: i64[9] = [2, 16, 2, 2, 2, 15, 2, 2, 15];
+
+// Room exit portals (west returns to room-1, east advances to room+1)
+const RM_WEST_TX: i64[3] = [-1, 1, 1];
+const RM_WEST_TY: i64[3] = [-1, 8, 8];
+const RM_EAST_TX: i64[3] = [22, 22, -1];
+const RM_EAST_TY: i64[3] = [8, 8, -1];
+
+fn maps_reset_state() {
+    for (let mut i: i64 = 0; i < ROOM_COUNT; i += 1) {
+        rm_sw_done[i] = 0;
+        rm_door_open[i] = 0;
+        rm_key_taken[i] = 0;
+        rm_rel_mask[i] = 0;
+    }
+}
+
+fn maps_count_relics() -> i64 {
+    let mut total: i64 = 0;
+    for (let mut r: i64 = 0; r < ROOM_COUNT; r += 1) {
+        let m: i64 = rm_rel_mask[r];
+        if ((m & 1) != 0) { total += 1; }
+        if ((m & 2) != 0) { total += 1; }
+        if ((m & 4) != 0) { total += 1; }
+    }
+    return total;
+}
+
+fn maps_draw_room_name(room: i64) -> i64 {
+    if (room == 0) { return text("SUNKEN COURTYARD"); }
+    if (room == 1) { return text("EMBER AQUEDUCT"); }
+    return text("HEART SANCTUM");
+}
+
+fn maps_load_room0() {
+    tm_load_row(0,  "322322232222322232222323", ROOM_W);
+    tm_load_row(1,  "310010012100000120100013", ROOM_W);
+    tm_load_row(2,  "20b000b0200b0b00200b0002", ROOM_W);
+    tm_load_row(3,  "200010002010001020005002", ROOM_W);
+    tm_load_row(4,  "210000002000000020000012", ROOM_W);
+    tm_load_row(5,  "222002222222622222200222", ROOM_W);
+    tm_load_row(6,  "210000100440000001000002", ROOM_W);
+    tm_load_row(7,  "200e000004400000000e0222", ROOM_W);
+    tm_load_row(8,  "200000000ff00000000008c2", ROOM_W);
+    tm_load_row(9,  "200000010ff0000000000222", ROOM_W);
+    tm_load_row(10, "200e000004400000000e0002", ROOM_W);
+    tm_load_row(11, "210000000440000001000002", ROOM_W);
+    tm_load_row(12, "222002222220022222200222", ROOM_W);
+    tm_load_row(13, "200000012000000020000012", ROOM_W);
+    tm_load_row(14, "20b0100020500050200b0002", ROOM_W);
+    tm_load_row(15, "200000b02000900020100002", ROOM_W);
+    tm_load_row(16, "310000012100001020000113", ROOM_W);
+    tm_load_row(17, "323222322223222232232223", ROOM_W);
+}
+
+fn maps_load_room1() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310000144000100440000113", ROOM_W);
+    tm_load_row(2,  "20b0900440b000b4400b0002", ROOM_W);
+    tm_load_row(3,  "2000000ff000000ff0000002", ROOM_W);
+    tm_load_row(4,  "21005004400e000440050012", ROOM_W);
+    tm_load_row(5,  "222002244220022442200222", ROOM_W);
+    tm_load_row(6,  "200000044000000440000002", ROOM_W);
+    tm_load_row(7,  "222000044010010440000222", ROOM_W);
+    tm_load_row(8,  "2c00000ff000000ff00008c2", ROOM_W);
+    tm_load_row(9,  "2220000ff000000ff0000222", ROOM_W);
+    tm_load_row(10, "20000004400e000440000002", ROOM_W);
+    tm_load_row(11, "222002244220022442266222", ROOM_W);
+    tm_load_row(12, "200000044000000440000002", ROOM_W);
+    tm_load_row(13, "200500044005000440100102", ROOM_W);
+    tm_load_row(14, "2000000ff000000440b00b02", ROOM_W);
+    tm_load_row(15, "20b000044000000440000002", ROOM_W);
+    tm_load_row(16, "310001044100010440100113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_load_room2() {
+    tm_load_row(0,  "322322232223222322232223", ROOM_W);
+    tm_load_row(1,  "310001020001002001000113", ROOM_W);
+    tm_load_row(2,  "20b000020b00b020000b0002", ROOM_W);
+    tm_load_row(3,  "200e00020500502000e00002", ROOM_W);
+    tm_load_row(4,  "210000020000002000000012", ROOM_W);
+    tm_load_row(5,  "200004422266222440000002", ROOM_W);
+    tm_load_row(6,  "200004400000000ff0222222", ROOM_W);
+    tm_load_row(7,  "22200440e0000e0440210012", ROOM_W);
+    tm_load_row(8,  "2c000ff00000000ff0800db2", ROOM_W);
+    tm_load_row(9,  "22200ff00000000ff0200012", ROOM_W);
+    tm_load_row(10, "20000440e0000e0440210012", ROOM_W);
+    tm_load_row(11, "200004400000000ff0222222", ROOM_W);
+    tm_load_row(12, "200004422200222440000002", ROOM_W);
+    tm_load_row(13, "210000020000002000000012", ROOM_W);
+    tm_load_row(14, "200e00020500502000e00002", ROOM_W);
+    tm_load_row(15, "20b0000200900020000b0002", ROOM_W);
+    tm_load_row(16, "310001021000012001000113", ROOM_W);
+    tm_load_row(17, "323222322223222322232223", ROOM_W);
+}
+
+fn maps_apply_persistent_tiles(room: i64) {
+    if (rm_sw_done[room] != 0) {
+        tm_set(RM_SW_TX[room], RM_SW_TY[room], T_SW_ON);
+        tm_set(RM_GATE1_TX[room], RM_GATE1_TY[room], T_GATE_OP);
+        if (RM_GATE2_TX[room] >= 0) {
+            tm_set(RM_GATE2_TX[room], RM_GATE2_TY[room], T_GATE_OP);
+        }
+    }
+    if (rm_door_open[room] != 0) {
+        tm_set(RM_DOOR_TX[room], RM_DOOR_TY[room], T_FLOOR);
+    }
+}
+
+fn maps_load(room: i64) {
+    tm_init(ROOM_W, ROOM_H, TILE_PX);
+    if (room == 0) { maps_load_room0(); }
+    else if (room == 1) { maps_load_room1(); }
+    else { maps_load_room2(); }
+    maps_apply_persistent_tiles(room);
+}

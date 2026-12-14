@@ -1,0 +1,25 @@
+// hard shapes, part 2: raw strings in a let, block comments after code
+global a: i64 = 0;
+fn level() {
+    let map: u8[] = r"""
+#####
+#...#
+#####
+""";
+    text(map);
+    a = 1;
+}
+fn noted() {
+    a = 1; /* a note
+    that goes on */
+    a = 2;
+}
+fn hm(p: i64,
+      q: i64) -> i64 { return p + q; }
+fn al()
+{ a = a + 1; }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    level(); noted(); al();
+}

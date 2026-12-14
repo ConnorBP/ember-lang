@@ -1,0 +1,1652 @@
+// RIDGE RUN - a 2D gravity and driving physics hill-climb game for Ember Pocket.
+//
+// Drive an off-road buggy over endless alpine ridges. Balance throttle and
+// mid-air pitch to climb steep crests, land clean flips for bonus points,
+// grab coins along the peaks, and reach fuel canisters before your tank runs dry.
+//
+//   RIGHT / A      gas (ground) / pitch nose up (air)
+//   LEFT  / B      brake & reverse (ground) / pitch nose down (air)
+//   START          pause / start / instant restart
+//   SELECT         toggle live physics telemetry overlay
+//
+// Live-coding ideas (edit constants.ember while playing):
+//   1. Lower GRAV from 40 to 18 for low-gravity lunar ridge jumps!
+//   2. Raise DRIVE_REAR to 70 for wild wheelies up vertical cliffs.
+//   3. Adjust K_SPRING / K_DAMP to feel stiff rally vs bouncy monster suspension.
+
+// --- begin import: constants.ember ---
+// RIDGE RUN - constants, structs, tuning parameters and game state.
+// Every physical constant lives here so you can tweak gravity, suspension,
+// engine torque, or fuel burn live while driving.
+
+// ---- palette (fixed 16-colour Ember Pocket palette) ----
+const VOID: i64 = 0;     // #0b0e14 deep ink / tires / outlines
+const NIGHT: i64 = 1;    // #151b27 upper twilight sky / deep shadow
+const DUSK: i64 = 2;     // #212a3a mid sky / far peaks
+const SLATE: i64 = 3;    // #323e53 mid mountains / rock body
+const STEEL: i64 = 4;    // #4b5a70 struts / rims / rock highlight
+const FOG: i64 = 5;      // #71819a clouds / dust / dim HUD text
+const MIST: i64 = 6;     // #a5b2c4 roll cage / stars / crisp border
+const FROST: i64 = 7;    // #dde5ee bright HUD text / helmet / moon
+const CINDER: i64 = 8;   // #3e1316 dark chassis belly / danger bg
+const EMBER: i64 = 9;    // #8e1d19 fuel can / low fuel / tail light
+const FLAME: i64 = 10;   // #d4401c buggy primary body
+const BLAZE: i64 = 11;   // #f47b1b buggy highlight / sparks
+const AMBER: i64 = 12;   // #ffb53d coins / sunset trim / mid fuel
+const GLOW: i64 = 13;    // #ffe38b coin shine / helmet visor / popups
+const SPARK: i64 = 14;   // #fff8e7 glint / bright stars
+const TIDE: i64 = 15;    // #4b9bc9 ridge snow-crest / driver suit / horizon
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- sprite ids ----
+const S_FUEL: i64 = 0;
+const S_COIN_A: i64 = 1;
+const S_COIN_B: i64 = 2;
+const S_FLAG: i64 = 3;
+const S_HUD_FUEL: i64 = 4;
+const S_HUD_COIN: i64 = 5;
+
+// ---- fixed-point & angle units ----
+const FP: i64 = 1024;          // 1 pixel = 1024 sub-pixels
+const PX_PER_M: i64 = 8;       // 8 world pixels = 1 meter
+const ANG_FULL: i64 = 1024;    // trig lookup resolution (1024 steps / circle)
+const ANG_CIRCLE: i64 = 16384; // physics angle scale (16 * ANG_FULL; 1 rad = 2608)
+const ANG_RAD: i64 = 2608;     // 16384 / (2 * pi)
+
+// ---- vehicle physics tuning (live-editable!) ----
+const SUBSTEPS: i64 = 2;           // 120 Hz physics (2 substeps per 60 Hz frame)
+const GRAV: i64 = 40;              // downward gravity per substep (FP / substep^2)
+const WHEEL_HALF: i64 = 9 * FP;    // half-wheelbase: rear at -9px, front at +9px
+const SUSP_REST: i64 = 6 * FP;     // extended suspension length below chassis COM
+const SUSP_MAX: i64 = 5 * FP;      // max spring compression before bump-stop
+const WHEEL_R: i64 = 4 * FP;       // tire radius (4px)
+const HEAD_LX: i64 = -1 * FP;      // driver helmet local x
+const HEAD_LY: i64 = -8 * FP;      // driver helmet local y
+
+const K_SPRING: i64 = 16;          // spring stiffness (force per FP compression)
+const K_DAMP: i64 = 112;           // damper strength (out of 1024)
+const INV_I_DIV: i64 = 1350;       // rotational inertia divisor (lower = snappier pitch)
+
+const DRIVE_REAR: i64 = 42;        // rear wheel throttle thrust
+const DRIVE_FRONT: i64 = 22;       // front wheel throttle assist (AWD)
+const BRAKE_FORCE: i64 = 52;       // braking deceleration
+const REV_FORCE: i64 = 28;         // reverse thrust
+const MAX_SPEED: i64 = 2200;       // top forward tangential speed (FP / substep)
+const MAX_REV: i64 = -1100;        // top reverse speed (FP / substep)
+const AIR_TORQUE: i64 = 8;         // mid-air wheel-inertia pitch control (Gas=nose up, Brake=nose down)
+const MAX_ANGV: i64 = 320;         // angular velocity cap (angle units / substep)
+
+// ---- gameplay tuning ----
+const FUEL_MAX: i64 = 10000;
+const FUEL_IDLE: i64 = 5;          // idle fuel burn per frame
+const FUEL_GAS: i64 = 10;          // extra fuel burn per frame while accelerating
+const FUEL_LOW: i64 = 2500;        // low-fuel alarm threshold (25%)
+const COIN_PTS: i64 = 25;
+const AIR_BONUS_PTS: i64 = 100;
+const FLIP_BONUS_PTS: i64 = 500;
+
+// ---- game modes & game-over reasons ----
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_OVER: i64 = 2;
+
+const OVER_NONE: i64 = 0;
+const OVER_FLIP: i64 = 1;
+const OVER_FUEL: i64 = 2;
+
+// ---- pickup kinds & pool sizes ----
+const PK_NONE: i64 = 0;
+const PK_FUEL: i64 = 1;
+const PK_COIN: i64 = 2;
+
+const MAX_PK: i64 = 24;
+const MAX_PT: i64 = 28;
+
+// ---- structs ----
+struct Pickup { kind: i64; x: i64; y: i64; }
+struct Part { x: i64; y: i64; vx: i64; vy: i64; life: i64; col: i64; }
+
+// ---- game state globals ----
+global g_mode: i64 = 0;
+global g_over_why: i64 = 0;
+global g_t: i64 = 0;
+global g_paused: bool = false;
+global g_debug: bool = false;
+
+// ---- vehicle rigid-body state ----
+global g_cx: i64 = 0;          // chassis center of mass x (FP)
+global g_cy: i64 = 0;          // chassis center of mass y (FP)
+global g_vx: i64 = 0;          // velocity x (FP / substep)
+global g_vy: i64 = 0;          // velocity y (FP / substep)
+global g_ang: i64 = 0;         // pitch angle (ANG_CIRCLE = 16384 per turn)
+global g_angv: i64 = 0;        // angular velocity (units / substep)
+
+global g_rw_x: i64 = 0;        // rear wheel world hub x (FP)
+global g_rw_y: i64 = 0;        // rear wheel world hub y (FP)
+global g_fw_x: i64 = 0;        // front wheel world hub x (FP)
+global g_fw_y: i64 = 0;        // front wheel world hub y (FP)
+global g_rw_comp: i64 = 0;     // rear suspension compression (0..SUSP_MAX)
+global g_fw_comp: i64 = 0;     // front suspension compression (0..SUSP_MAX)
+global g_rw_gnd: bool = false;
+global g_fw_gnd: bool = false;
+global g_rw_spin: i64 = 0;     // visual wheel rotation (0..1023)
+global g_fw_spin: i64 = 0;
+global g_hx: i64 = 0;          // driver helmet world x (FP)
+global g_hy: i64 = 0;          // driver helmet world y (FP)
+
+// ---- airborne, stunt & crash tracking ----
+global g_air_frames: i64 = 0;
+global g_air_rot: i64 = 0;
+global g_flip_stuck: i64 = 0;
+global g_stall_frames: i64 = 0;
+global g_rpm: i64 = 0;         // smoothed engine RPM 0..100 for audio & gauge
+
+// ---- run progress & scoring ----
+global g_fuel: i64 = 10000;
+global g_dist_m: i64 = 0;
+global g_coins: i64 = 0;
+global g_flips: i64 = 0;
+global g_score: i64 = 0;
+global g_best_m: i64 = 0;
+global g_best_score: i64 = 0;
+global g_new_best: bool = false;
+
+// ---- camera & juice ----
+global g_camx: i64 = 0;        // camera left x in FP
+global g_camy: i64 = 0;        // camera top y in FP
+global g_shake: i64 = 0;
+global g_pop_t: i64 = 0;
+global g_pop_kind: i64 = 0;    // 1=coin, 2=fuel, 3=air, 4=backflip, 5=frontflip
+global g_pop_val: i64 = 0;
+global g_pop_x: i64 = 0;
+global g_pop_y: i64 = 0;
+
+// ---- procedural world spawning cursors ----
+global g_next_fuel_x: i64 = 0;
+global g_next_coin_x: i64 = 0;
+global g_pk_i: i64 = 0;
+global g_pt_i: i64 = 0;
+
+// ---- audio sequencer / jingle state ----
+global g_seq_i: i64 = -1;
+global g_seq_t: i64 = 0;
+global g_eng_cd: i64 = 0;
+global g_low_fuel_cd: i64 = 0;
+
+// ---- entity pools ----
+global pk: Pickup[24] = [
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 },
+    Pickup { kind: 0, x: 0, y: 0 }, Pickup { kind: 0, x: 0, y: 0 }
+];
+
+global pt: Part[28] = [
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Part { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+// --- end import: constants.ember ---
+// --- begin import: terrain.ember ---
+// RIDGE RUN - deterministic fixed-point trig, rolling hill heightfield,
+// and procedural fuel / coin spawning.
+
+// Quarter-wave sine table: round(1024 * sin(k * pi / 128)) for k = 0..64.
+// Pure integer lookup keeps physics 100% deterministic across all platforms.
+const SIN_Q: i64[65] = [
+    0, 25, 50, 75, 100, 125, 150, 175, 200,
+    224, 249, 273, 297, 321, 345, 368, 392,
+    415, 438, 460, 483, 505, 526, 548, 569,
+    590, 610, 630, 650, 669, 688, 706, 724,
+    742, 759, 775, 792, 807, 823, 837, 851,
+    865, 878, 891, 903, 915, 926, 937, 946,
+    956, 964, 973, 980, 987, 994, 999, 1004,
+    1009, 1013, 1016, 1019, 1021, 1023, 1024, 1024
+];
+
+// Fixed-point sine for angle a in ANG_FULL (1024 steps = 360 degrees).
+// Returns -1024..+1024.
+fn sin_fp(a: i64) -> i64 {
+    let mut u: i64 = a % ANG_FULL;
+    if (u < 0) { u += ANG_FULL; }
+    let mut q: i64 = 0;
+    let mut neg: bool = false;
+    if (u < 256) {
+        q = u;
+    } else if (u < 512) {
+        q = 512 - u;
+    } else if (u < 768) {
+        q = u - 512;
+        neg = true;
+    } else {
+        q = 1024 - u;
+        neg = true;
+    }
+    let idx: i64 = q / 4;
+    let rem: i64 = q % 4;
+    let mut val: i64 = 1024;
+    if (idx < 64) {
+        let a0: i64 = SIN_Q[idx];
+        let a1: i64 = SIN_Q[idx + 1];
+        val = a0 + ((a1 - a0) * rem) / 4;
+    }
+    return neg ? -val : val;
+}
+
+fn cos_fp(a: i64) -> i64 {
+    return sin_fp(a + 256);
+}
+
+// Fast integer square root (Newton-Raphson, exact floor(sqrt(n))).
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    if (x > 65536) { x = 1024; }
+    let mut y: i64 = (x + n / x) / 2;
+    let mut it: i64 = 0;
+    while (y < x && it < 16) {
+        x = y;
+        if (x <= 0) { return 0; }
+        y = (x + n / x) / 2;
+        it += 1;
+    }
+    return x;
+}
+
+// Continuous rolling hill heightfield y(wx) in FP units.
+// Negative y is higher altitude; y = 0 is the flat launch pad at x = 0.
+fn terrain_y(wx: i64) -> i64 {
+    if (wx <= 0) { return 0; }
+
+    // Smooth fade-in over the first 72 pixels so the starting pad is level.
+    let mut b0: i64 = 1024;
+    if (wx < 72 * FP) {
+        b0 = (wx * 1024) / (72 * FP);
+    }
+
+    // Progressive alpine difficulty ramp (0..1024 over 600 meters = 4800 px).
+    let d_px: i64 = wx / FP;
+    let diff: i64 = clamp_i64((d_px * 1024) / 4800, 0, 1024);
+
+    // Four harmonic waves at coprime wavelengths for natural, non-repeating ridges.
+    let ph1: i64 = (wx * 5) / 1024;          // ~205 px primary rolling hills
+    let ph2: i64 = (wx * 9) / 1024 + 170;    // ~114 px medium crests & kickers
+    let ph3: i64 = (wx * 2) / 1024 + 380;    // ~512 px broad mountain swells
+    let ph4: i64 = (wx * 14) / 1024 + 90;    // ~73 px alpine moguls (fade in later)
+
+    let a1: i64 = 13 + (diff * 15) / 1024;
+    let a2: i64 = 6 + (diff * 10) / 1024;
+    let a3: i64 = 16 + (diff * 24) / 1024;
+    let a4: i64 = (diff * 6) / 1024;
+
+    let h: i64 = -(a1 * sin_fp(ph1) + a2 * sin_fp(ph2) + a3 * sin_fp(ph3) + a4 * sin_fp(ph4));
+    return (h * b0) / 1024;
+}
+
+// Terrain slope dy over a 4-pixel span centered at wx (scaled by 1/16 for overflow safety).
+fn terrain_dy_scaled(wx: i64) -> i64 {
+    let yl: i64 = terrain_y(wx - 2 * FP);
+    let yr: i64 = terrain_y(wx + 2 * FP);
+    return (yr - yl) / 16;
+}
+
+// ---- particles (ring buffer) ----
+fn emit_part(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pt_i;
+    g_pt_i = (g_pt_i + 1) % MAX_PT;
+    pt[i].x = x;
+    pt[i].y = y;
+    pt[i].vx = vx;
+    pt[i].vy = vy;
+    pt[i].life = life;
+    pt[i].col = col;
+}
+
+fn burst_parts(x: i64, y: i64, n: i64, col: i64, spread: i64, up: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let vx: i64 = rnd(spread * 2) - spread;
+        let vy: i64 = -rnd(up) - 140;
+        emit_part(x, y, vx, vy, 12 + rnd(14), col);
+    }
+}
+
+fn update_parts() {
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        if (pt[i].life > 0) {
+            pt[i].x += pt[i].vx;
+            pt[i].y += pt[i].vy;
+            pt[i].vy += 28;
+            pt[i].life -= 1;
+        }
+    }
+}
+
+fn clear_parts() {
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        pt[i].life = 0;
+    }
+}
+
+// ---- floating score / bonus popup ----
+fn trigger_pop(kind: i64, val: i64, x: i64, y: i64) {
+    g_pop_kind = kind;
+    g_pop_val = val;
+    g_pop_x = x;
+    g_pop_y = y;
+    g_pop_t = 44;
+}
+
+// ---- pickups (fuel canisters & coin arcs) ----
+fn clear_pickups() {
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        pk[i].kind = PK_NONE;
+    }
+    g_next_fuel_x = 300 * FP;
+    g_next_coin_x = 95 * FP;
+}
+
+fn add_pickup(kind: i64, x: i64, y: i64) {
+    // Prefer an empty or far-behind slot before overwriting via ring index.
+    let mut slot: i64 = -1;
+    let cutoff: i64 = g_camx - 40 * FP;
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        if (pk[i].kind == PK_NONE || pk[i].x < cutoff) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        slot = g_pk_i;
+        g_pk_i = (g_pk_i + 1) % MAX_PK;
+    }
+    pk[slot].kind = kind;
+    pk[slot].x = x;
+    pk[slot].y = y;
+}
+
+// Continuously populates fuel canisters and coin arcs ahead of the camera.
+fn spawn_ahead() {
+    let horizon: i64 = g_camx + 210 * FP;
+
+    // Guaranteed reachable fuel canisters every 330..390 pixels (~41..49m).
+    while (g_next_fuel_x < horizon) {
+        let fx: i64 = g_next_fuel_x;
+        let fy: i64 = terrain_y(fx) - 8 * FP;
+        add_pickup(PK_FUEL, fx, fy);
+        g_next_fuel_x += (330 + rnd(60)) * FP;
+    }
+
+    // Coin arcs of 4 coins hugging hilltops and slopes.
+    while (g_next_coin_x < horizon) {
+        let cx0: i64 = g_next_coin_x;
+        // Skip coin group if right on top of a fuel can.
+        let mut near_fuel: bool = false;
+        for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+            if (pk[i].kind == PK_FUEL && abs_i64(pk[i].x - cx0) < 36 * FP) {
+                near_fuel = true;
+            }
+        }
+        if (!near_fuel) {
+            let arc_lift: i64 = (rnd(3) == 0) ? 14 * FP : 9 * FP;
+            for (let mut k: i64 = 0; k < 4; k += 1) {
+                let xk: i64 = cx0 + k * 14 * FP;
+                let lift: i64 = (k == 1 || k == 2) ? arc_lift : 9 * FP;
+                add_pickup(PK_COIN, xk, terrain_y(xk) - lift);
+            }
+        }
+        g_next_coin_x += (120 + rnd(70)) * FP;
+    }
+}
+
+// Collect fuel cans and coins that overlap the chassis or wheels.
+fn check_pickups() {
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        let k: i64 = pk[i].kind;
+        if (k == PK_NONE) { continue; }
+        let dx: i64 = abs_i64(pk[i].x - g_cx);
+        let dy: i64 = abs_i64(pk[i].y - g_cy);
+        let rdx: i64 = abs_i64(pk[i].x - g_rw_x);
+        let rdy: i64 = abs_i64(pk[i].y - g_rw_y);
+        let fdx: i64 = abs_i64(pk[i].x - g_fw_x);
+        let fdy: i64 = abs_i64(pk[i].y - g_fw_y);
+        let hit: bool = (dx < 14 * FP && dy < 13 * FP) ||
+                        (rdx < 10 * FP && rdy < 10 * FP) ||
+                        (fdx < 10 * FP && fdy < 10 * FP);
+        if (hit) {
+            let px: i64 = pk[i].x;
+            let py: i64 = pk[i].y;
+            pk[i].kind = PK_NONE;
+            if (k == PK_FUEL) {
+                g_fuel = FUEL_MAX;
+                g_stall_frames = 0;
+                g_score += 50;
+                burst_parts(px, py, 10, GLOW, 520, 480);
+                trigger_pop(2, 0, px, py - 8 * FP);
+                sfx_fuel();
+            } else {
+                g_coins += 1;
+                g_score += COIN_PTS;
+                burst_parts(px, py, 6, AMBER, 420, 400);
+                trigger_pop(1, COIN_PTS, px, py - 6 * FP);
+                sfx_coin();
+            }
+        }
+    }
+}
+// --- end import: terrain.ember ---
+// --- begin import: audio.ember ---
+// RIDGE RUN - original chiptune music, engine hum and procedural SFX.
+
+// Short note jingles (Hz), terminated by -1:
+// 0: START run, 5: FUEL refill, 9: FLIP bonus, 14: NEW BEST
+const JINGLE: i64[20] = [
+    392, 523, 659, 784, -1,
+    440, 587, 880, -1,
+    523, 659, 784, 1046, -1,
+    587, 740, 880, 1175, 1480, -1
+];
+
+fn play_jingle(start: i64) {
+    g_seq_i = start;
+    g_seq_t = 0;
+    music_duck(280);
+}
+
+fn tick_jingle() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let hz: i64 = JINGLE[g_seq_i];
+    if (hz < 0) { g_seq_i = -1; return; }
+    voice(1, 8);
+    tone(hz, hz, 65);
+    g_seq_i += 1;
+    g_seq_t = 4;
+}
+
+fn sfx_coin() {
+    voice(1, 7);
+    tone(988, 1318, 55);
+}
+
+fn sfx_fuel() {
+    play_jingle(5);
+}
+
+fn sfx_flip() {
+    play_jingle(9);
+}
+
+fn sfx_air_bonus() {
+    voice(1, 7);
+    tone(659, 988, 90);
+}
+
+fn sfx_land(hard: bool) {
+    voice(4, hard ? 8 : 5);
+    tone(hard ? 150 : 120, 55, hard ? 70 : 40);
+}
+
+fn sfx_crash() {
+    voice(4, 12);
+    tone(220, 45, 260);
+    voice(3, 10);
+    tone(140, 40, 220);
+    music_duck(400);
+}
+
+fn sfx_out_of_fuel() {
+    voice(2, 9);
+    tone(260, 95, 260);
+    music_duck(350);
+}
+
+fn sfx_pause() {
+    voice(1, 6);
+    tone(784, 440, 55);
+}
+
+// Subtle chiptune engine thrum whose pitch tracks RPM and throttle.
+fn tick_engine_audio(gas: bool) {
+    if (g_eng_cd > 0) { g_eng_cd -= 1; }
+    if (g_fuel <= 0) { return; }
+    if (g_eng_cd == 0) {
+        let base_hz: i64 = 58 + (g_rpm * 85) / 100;
+        let vol: i64 = gas ? 4 : 2;
+        voice(3, vol);
+        tone(base_hz, base_hz + (gas ? 8 : -4), 48);
+        g_eng_cd = gas ? 4 : 7;
+    }
+
+    // Low-fuel cockpit alarm beep.
+    if (g_low_fuel_cd > 0) { g_low_fuel_cd -= 1; }
+    if (g_fuel > 0 && g_fuel < FUEL_LOW && g_low_fuel_cd == 0) {
+        voice(0, 5);
+        tone(880, 660, 45);
+        g_low_fuel_cd = 28;
+    }
+}
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Original upbeat title tune (D mixolydian, breezy alpine adventure).
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 5
+lead   4.5.7.9.8.7.5.4.|2.4.5.7.5...4...|4.5.7.a.9.7.5.4.|5.4.2.0.0.......
+bass   r...o...r...f...|r...o...r...t...|r...o...r...f...|r...f...r.......
+arp    3...............|3...............|3...............|3...............
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.4.62..
+chords 0630
+    """);
+}
+// @tune title end
+
+// @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// Original energetic driving tune (G mixolydian, steady rally groove).
+fn tune_drive() {
+    music(r"""tune drive tps 6 key G mode mixolydian lead square 4
+lead   0.2.4.5.7.5.4.2.|4.5.7.9.7...5...|7.9.a.9.7.5.4.5.|4.2.0.2.4...0...
+bass   r.r.o.r.r.r.f.r.|r.r.o.r.r.r.f.t.|r.r.o.r.r.r.f.r.|r.r.f.r.o.f.t.r.
+arp    2...............|2...............|2...............|2...............
+drums  5.4.2.4.5.4.2.4.|5.4.2.4.5.1.2.4.|5.4.2.4.5.4.2.4.|5.4.2.4.5.2.62..
+chords 0634
+    """);
+}
+// @tune drive end
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) {
+        tune_title();
+    } else if (g_mode == M_PLAY) {
+        tune_drive();
+    } else {
+        music_stop();
+    }
+}
+// --- end import: audio.ember ---
+// --- begin import: physics.ember ---
+// RIDGE RUN - 2D gravity and two-wheel rigid-body vehicle physics.
+//
+// Each 60 Hz frame runs SUBSTEPS = 2 integration steps (120 Hz):
+//   1. Gravity accelerates the chassis downward.
+//   2. Rear and front wheel contact points are transformed from chassis
+//      local coordinates into world space and tested against terrain_y(x).
+//   3. Grounded wheels apply spring-damper normal forces plus torque (r x F),
+//      and tangential engine / brake / rolling forces along the slope.
+//   4. Airborne input applies pitch torque for leveling or full 360 flips.
+//   5. Driver helmet ground contact while inverted triggers a wipeout crash.
+
+// Wrap angle to [-ANG_CIRCLE/2, +ANG_CIRCLE/2).
+fn wrap_angle(a: i64) -> i64 {
+    let mut r: i64 = a % ANG_CIRCLE;
+    if (r >= ANG_CIRCLE / 2) { r -= ANG_CIRCLE; }
+    if (r < -ANG_CIRCLE / 2) { r += ANG_CIRCLE; }
+    return r;
+}
+
+// Update derived world coordinates of wheels and driver helmet for rendering & collision.
+fn sync_vehicle_points() {
+    let ai: i64 = g_ang / 16;
+    let ca: i64 = cos_fp(ai);
+    let sa: i64 = sin_fp(ai);
+    // Local +X (forward): (ca, sa)
+    // Local +Y (down):    (-sa, ca)
+    let r_len: i64 = SUSP_REST - g_rw_comp;
+    let f_len: i64 = SUSP_REST - g_fw_comp;
+
+    g_rw_x = g_cx + (-WHEEL_HALF * ca - r_len * sa) / FP;
+    g_rw_y = g_cy + (-WHEEL_HALF * sa + r_len * ca) / FP;
+
+    g_fw_x = g_cx + (WHEEL_HALF * ca - f_len * sa) / FP;
+    g_fw_y = g_cy + (WHEEL_HALF * sa + f_len * ca) / FP;
+
+    g_hx = g_cx + (HEAD_LX * ca - HEAD_LY * sa) / FP;
+    g_hy = g_cy + (HEAD_LX * sa + HEAD_LY * ca) / FP;
+}
+
+// Place the buggy cleanly on the starting pad at x = 0.
+fn init_vehicle() {
+    g_cx = 12 * FP;
+    g_cy = terrain_y(g_cx) - (SUSP_REST + WHEEL_R - 2 * FP);
+    g_vx = 0;
+    g_vy = 0;
+    g_ang = 0;
+    g_angv = 0;
+    g_rw_comp = 2 * FP;
+    g_fw_comp = 2 * FP;
+    g_rw_gnd = true;
+    g_fw_gnd = true;
+    g_rw_spin = 0;
+    g_fw_spin = 0;
+    g_air_frames = 0;
+    g_air_rot = 0;
+    g_flip_stuck = 0;
+    g_stall_frames = 0;
+    g_rpm = 12;
+    sync_vehicle_points();
+}
+
+// Solve one wheel's terrain contact: spring-damper normal impulse, rotational
+// torque, bump-stop projection, and tangential drive / brake traction.
+// Returns true if the wheel is touching the ground.
+fn solve_wheel(is_rear: bool, ca: i64, sa: i64, gas: bool, brake: bool) -> bool {
+    let lx: i64 = is_rear ? -WHEEL_HALF : WHEEL_HALF;
+    let ly: i64 = SUSP_REST;
+
+    // Wheel hub at full extension relative to chassis COM.
+    let rx: i64 = (lx * ca - ly * sa) / FP;
+    let ry: i64 = (lx * sa + ly * ca) / FP;
+    let wx: i64 = g_cx + rx;
+    let wy: i64 = g_cy + ry;
+
+    // Terrain height and upward normal (nx, ny) under the wheel.
+    let ty: i64 = terrain_y(wx);
+    let pen: i64 = (wy + WHEEL_R) - ty;
+
+    if (pen <= 0) {
+        if (is_rear) { g_rw_comp = 0; } else { g_fw_comp = 0; }
+        return false;
+    }
+
+    let comp: i64 = clamp_i64(pen, 0, SUSP_MAX);
+    if (is_rear) { g_rw_comp = comp; } else { g_fw_comp = comp; }
+
+    // Compute unit upward normal (nx, ny) and forward tangent (tx, tang_y).
+    let dx_s: i64 = 256;
+    let dy_s: i64 = terrain_dy_scaled(wx);
+    let nlen: i64 = isqrt(dx_s * dx_s + dy_s * dy_s);
+    let nx: i64 = (nlen > 0) ? (dy_s * FP) / nlen : 0;
+    let ny: i64 = (nlen > 0) ? (-dx_s * FP) / nlen : -FP;
+    let tx: i64 = -ny;
+    let tang_y: i64 = nx;
+
+    // Velocity of the wheel hub including chassis angular rotation (angv x r).
+    let vwx: i64 = g_vx - (g_angv * ry) / ANG_RAD;
+    let vwy: i64 = g_vy + (g_angv * rx) / ANG_RAD;
+
+    // Normal speed (positive = separating from terrain, negative = compressing).
+    let vn: i64 = (vwx * nx + vwy * ny) / FP;
+
+    // Spring-damper normal force (pushes only outward along normal).
+    let f_spring: i64 = (pen * K_SPRING) / FP;
+    let f_damp: i64 = (-vn * K_DAMP) / FP;
+    let mut fn_mag: i64 = f_spring + f_damp;
+    if (fn_mag < 0) { fn_mag = 0; }
+    if (fn_mag > 420) { fn_mag = 420; }
+
+    let fnx: i64 = (nx * fn_mag) / FP;
+    let fny: i64 = (ny * fn_mag) / FP;
+
+    // Apply normal impulse and torque r x F_normal.
+    g_vx += fnx;
+    g_vy += fny;
+    let rx_q: i64 = rx / 16;
+    let ry_q: i64 = ry / 16;
+    let tau_n: i64 = rx_q * fny - ry_q * fnx;
+    g_angv += tau_n / INV_I_DIV;
+
+    // Hard bump-stop prevents deep terrain penetration after huge jumps.
+    if (pen > SUSP_MAX) {
+        let excess: i64 = pen - SUSP_MAX;
+        g_cx += (nx * excess * 3) / (4 * FP);
+        g_cy += (ny * excess * 3) / (4 * FP);
+        if (vn < 0) {
+            let kill: i64 = (-vn * 5) / 8;
+            g_vx += (nx * kill) / FP;
+            g_vy += (ny * kill) / FP;
+        }
+    }
+
+    // Tangential speed along the slope.
+    let vt: i64 = (vwx * tx + vwy * tang_y) / FP;
+    let mut ft: i64 = 0;
+
+    if (gas && g_fuel > 0) {
+        if (vt < MAX_SPEED) {
+            let base: i64 = is_rear ? DRIVE_REAR : DRIVE_FRONT;
+            // Taper drive smoothly as speed nears MAX_SPEED.
+            let headroom: i64 = clamp_i64(MAX_SPEED - vt, 0, MAX_SPEED);
+            ft = (base * (headroom + 500)) / (MAX_SPEED + 500);
+            if (is_rear) {
+                // Wheelie reaction torque on rear throttle (gentle, controllable).
+                g_angv -= 3;
+            }
+        }
+    } else if (brake) {
+        if (vt > 70) {
+            ft = -BRAKE_FORCE;
+            if (!is_rear) { g_angv += 3; }
+        } else if (g_fuel > 0 && vt > MAX_REV) {
+            ft = -REV_FORCE;
+        }
+    } else {
+        // Natural rolling resistance while coasting.
+        ft = -vt / 64;
+    }
+
+    // Apply tangential traction force.
+    let ftx: i64 = (tx * ft) / FP;
+    let fty: i64 = (tang_y * ft) / FP;
+    g_vx += ftx;
+    g_vy += fty;
+
+    // Spin tire visuals from tangential ground speed + throttle slip.
+    let spin_delta: i64 = vt / 36 + ((gas && g_fuel > 0 && is_rear) ? 14 : 0);
+    if (is_rear) {
+        g_rw_spin = (g_rw_spin + spin_delta) % ANG_FULL;
+        if (g_rw_spin < 0) { g_rw_spin += ANG_FULL; }
+    } else {
+        g_fw_spin = (g_fw_spin + spin_delta) % ANG_FULL;
+        if (g_fw_spin < 0) { g_fw_spin += ANG_FULL; }
+    }
+
+    return true;
+}
+
+// Advance vehicle physics for one 60 Hz frame.
+fn update_vehicle(gas: bool, brake: bool) {
+    let was_air: bool = !g_rw_gnd && !g_fw_gnd;
+    let prev_vy: i64 = g_vy;
+
+    for (let mut s: i64 = 0; s < SUBSTEPS; s += 1) {
+        // 1. Gravity
+        g_vy += GRAV;
+
+        // 2. Chassis orientation basis
+        let ai: i64 = g_ang / 16;
+        let ca: i64 = cos_fp(ai);
+        let sa: i64 = sin_fp(ai);
+
+        // 3. Two-wheel spring-damper ground contact
+        let r_hit: bool = solve_wheel(true, ca, sa, gas, brake);
+        let f_hit: bool = solve_wheel(false, ca, sa, gas, brake);
+        g_rw_gnd = r_hit;
+        g_fw_gnd = f_hit;
+
+        // 4. Mid-air pitch control via wheel angular momentum:
+        //    Gas (Right/A) spins wheels forward -> nose UP (backflip)
+        //    Brake (Left/B) slows wheels -> nose DOWN (level out / frontflip)
+        if (!r_hit && !f_hit) {
+            if (gas) { g_angv -= AIR_TORQUE; }
+            if (brake) { g_angv += AIR_TORQUE; }
+            g_angv = (g_angv * 990) / 1000;
+        } else {
+            // Grounded angular damping keeps suspension lively yet settled.
+            g_angv = (g_angv * 968) / 1000;
+        }
+
+        // Mild aerodynamic drag at very high speeds.
+        g_vx = (g_vx * 999) / 1000;
+        g_vy = (g_vy * 999) / 1000;
+        g_angv = clamp_i64(g_angv, -MAX_ANGV, MAX_ANGV);
+
+        // 5. Integrate position & pitch angle
+        g_cx += g_vx;
+        g_cy += g_vy;
+        g_ang += g_angv;
+        if (!r_hit && !f_hit) {
+            g_air_rot += g_angv;
+        }
+
+        // Keep chassis belly from clipping through sharp hill crests while upright.
+        let belly_y: i64 = terrain_y(g_cx);
+        if (ca > 200 && g_cy + 4 * FP > belly_y) {
+            g_cy = belly_y - 4 * FP;
+            if (g_vy > 0) { g_vy = 0; }
+        }
+
+        // Left start-gate barrier so player cannot reverse off the start pad.
+        if (g_cx < -8 * FP) {
+            g_cx = -8 * FP;
+            if (g_vx < 0) { g_vx = 0; }
+        }
+    }
+
+    // Wrap angle cleanly once grounded so g_ang stays compact.
+    if (g_rw_gnd || g_fw_gnd) {
+        g_ang = wrap_angle(g_ang);
+    }
+
+    sync_vehicle_points();
+
+    // ---- Airborne tracking, landing bonuses & dust ----
+    let now_air: bool = !g_rw_gnd && !g_fw_gnd;
+    if (now_air) {
+        g_air_frames += 1;
+        // Free-spin wheels gently in air when pressing gas.
+        if (gas && g_fuel > 0) {
+            g_rw_spin = (g_rw_spin + 28) % ANG_FULL;
+            g_fw_spin = (g_fw_spin + 18) % ANG_FULL;
+        }
+    } else {
+        if (was_air && g_air_frames >= 16) {
+            let hard: bool = prev_vy > 900;
+            sfx_land(hard);
+            if (hard) { g_shake = 5; }
+            burst_parts(g_rw_x, g_rw_y + WHEEL_R, 5, FOG, 380, 260);
+            burst_parts(g_fw_x, g_fw_y + WHEEL_R, 5, FOG, 380, 260);
+
+            // Check for clean full flip (>= ~285 degrees of airborne rotation).
+            let flip_thresh: i64 = (ANG_CIRCLE * 78) / 100;
+            if (g_air_rot <= -flip_thresh) {
+                g_flips += 1;
+                g_score += FLIP_BONUS_PTS;
+                trigger_pop(4, FLIP_BONUS_PTS, g_cx, g_cy - 14 * FP);
+                burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
+                sfx_flip();
+            } else if (g_air_rot >= flip_thresh) {
+                g_flips += 1;
+                g_score += FLIP_BONUS_PTS;
+                trigger_pop(5, FLIP_BONUS_PTS, g_cx, g_cy - 14 * FP);
+                burst_parts(g_cx, g_cy - 4 * FP, 12, GLOW, 620, 560);
+                sfx_flip();
+            } else if (g_air_frames >= 38) {
+                let bonus: i64 = AIR_BONUS_PTS + ((g_air_frames - 38) / 10) * 25;
+                g_score += bonus;
+                trigger_pop(3, bonus, g_cx, g_cy - 14 * FP);
+                sfx_air_bonus();
+            }
+        }
+        g_air_frames = 0;
+        g_air_rot = 0;
+    }
+
+    // ---- Exhaust puffs & tire dirt spray ----
+    if (gas && g_fuel > 0 && g_t % 3 == 0) {
+        let ai: i64 = g_ang / 16;
+        let ca: i64 = cos_fp(ai);
+        let sa: i64 = sin_fp(ai);
+        let ex: i64 = g_cx + (-12 * ca - 0 * sa);
+        let ey: i64 = g_cy + (-12 * sa + 0 * ca);
+        emit_part(ex, ey, g_vx - ca / 3 - rnd(120), g_vy - sa / 3 - 140 - rnd(100), 10 + rnd(8), (g_t % 6 == 0) ? BLAZE : FOG);
+    }
+    if (g_rw_gnd && abs_i64(g_vx) > 260 && g_t % 4 == 0) {
+        emit_part(g_rw_x, g_rw_y + WHEEL_R - FP, -g_vx / 2 - rnd(160), -180 - rnd(160), 10 + rnd(8), STEEL);
+    }
+
+    // ---- Engine RPM smoothing ----
+    let target_rpm: i64 = (g_fuel <= 0) ? 0 : (gas ? clamp_i64(42 + abs_i64(g_vx) / 36, 42, 100) : clamp_i64(14 + abs_i64(g_vx) / 60, 12, 45));
+    g_rpm = g_rpm + (target_rpm - g_rpm) / 4;
+
+    // ---- Fuel drain & out-of-fuel stall check ----
+    if (g_fuel > 0) {
+        let burn: i64 = FUEL_IDLE + (gas ? FUEL_GAS : 0);
+        g_fuel -= burn;
+        if (g_fuel < 0) { g_fuel = 0; }
+        g_stall_frames = 0;
+    } else {
+        if (abs_i64(g_vx) < 160 && (g_rw_gnd || g_fw_gnd)) {
+            g_stall_frames += 1;
+            if (g_stall_frames >= 75) {
+                trigger_game_over(OVER_FUEL);
+                return;
+            }
+        } else {
+            g_stall_frames = 0;
+        }
+    }
+
+    // ---- Driver head-bonk / upside-down wipeout detection ----
+    let aw: i64 = abs_i64(wrap_angle(g_ang));
+    let inverted: bool = aw > (ANG_CIRCLE * 28) / 100; // > ~100 degrees tilt
+    let head_gnd: i64 = terrain_y(g_hx);
+    if (inverted && g_hy + 2 * FP >= head_gnd) {
+        burst_parts(g_hx, g_hy, 14, FLAME, 640, 560);
+        burst_parts(g_hx, g_hy, 8, GLOW, 520, 460);
+        trigger_game_over(OVER_FLIP);
+        return;
+    }
+    if (inverted && abs_i64(g_vx) < 140 && abs_i64(g_vy) < 140) {
+        g_flip_stuck += 1;
+        if (g_flip_stuck >= 24) {
+            burst_parts(g_hx, g_hy, 12, FLAME, 540, 460);
+            trigger_game_over(OVER_FLIP);
+            return;
+        }
+    } else {
+        g_flip_stuck = 0;
+    }
+
+    // ---- Distance & score updates ----
+    let meters: i64 = g_cx / (PX_PER_M * FP);
+    if (meters > g_dist_m) {
+        g_score += (meters - g_dist_m) * 2;
+        g_dist_m = meters;
+    }
+}
+// --- end import: physics.ember ---
+// --- begin import: render.ember ---
+// RIDGE RUN - sprites, parallax alpine backdrop, contoured terrain,
+// articulated rotating buggy renderer, HUD and overlays.
+
+fn load_sprites() {
+    // S_FUEL: 9x10 red fuel canister with crisp white stripe and spout
+    sprite(r"""
+        ..0000...
+        .056650..
+        00999900.
+        09aa9980.
+        09777780.
+        09a99a80.
+        09a99a80.
+        09777780.
+        08888880.
+        .000000..
+    """, S_FUEL);
+
+    // S_COIN_A: 7x7 bright gold coin (front view)
+    sprite(r"""
+        ..000..
+        .0ced0.
+        0ceced0
+        0cdcd00
+        0ccdc0.
+        .0bc0..
+        ..00...
+    """, S_COIN_A);
+
+    // S_COIN_B: 7x7 spinning gold coin (narrow edge view)
+    sprite(r"""
+        ..000..
+        ..0ed0.
+        ..0cd0.
+        ..0dc0.
+        ..0bc0.
+        ..0b0..
+        ..00...
+    """, S_COIN_B);
+
+    // S_FLAG: 8x12 checkered start / milestone pennant
+    sprite(r"""
+        67070...
+        607070..
+        67070...
+        6.......
+        6.......
+        6.......
+        6.......
+        5.......
+        5.......
+        5.......
+        4.......
+        4.......
+    """, S_FLAG);
+
+    // S_HUD_FUEL: 6x7 mini fuel gauge icon
+    sprite(r"""
+        .565..
+        9aa99.
+        97779.
+        9a9a9.
+        97779.
+        88888.
+        ......
+    """, S_HUD_FUEL);
+
+    // S_HUD_COIN: 5x5 mini coin icon
+    sprite(r"""
+        .cde.
+        cdedc
+        cdcbb
+        .cbb.
+        .....
+    """, S_HUD_COIN);
+}
+
+// ---- text helpers ----
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = (v < 0) ? -v : v;
+    while (r >= 10) {
+        r = r / 10;
+        n += 1;
+    }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn center_label_num(s: u8[], v: i64, suffix: u8[], y: i64, col: i64) {
+    let w: i64 = textw(s) + 4 * digits(v) + textw(suffix);
+    let x: i64 = (160 - w) / 2;
+    color(col);
+    cursor(x, y);
+    text(s);
+    num(v);
+    text(suffix);
+}
+
+// ---- twilight sky, moon, stars, clouds and dual parallax mountains ----
+fn draw_sky_and_mountains() {
+    // Banded twilight sky (NIGHT spans y = 14..56 so moon sits seamlessly inside it)
+    cls(NIGHT);
+    color(VOID);  rect(0, 0, 160, 14);
+    color(DUSK);  rect(0, 56, 160, 28);
+    color(SLATE); rect(0, 84, 160, 60);
+
+    // Subtle alpine horizon glow ribbon
+    color(TIDE);  rect(0, 74, 160, 2);
+    color(STEEL); rect(0, 76, 160, 8);
+
+    // Twinkling stars in upper sky (slow parallax)
+    let sx_off: i64 = (g_camx / (FP * 16)) % 160;
+    for (let mut i: i64 = 0; i < 14; i += 1) {
+        let mut sx: i64 = (i * 29 + 11 - sx_off) % 160;
+        if (sx < 0) { sx += 160; }
+        let sy: i64 = 16 + (i * 17) % 36;
+        let tw: i64 = (g_t / 12 + i * 3) % 7;
+        let c: i64 = (tw == 0) ? SPARK : ((i % 2 == 0) ? MIST : FOG);
+        pset(sx, sy, c);
+    }
+
+    // Crescent moon in upper right (fully inside NIGHT sky band)
+    color(GLOW);  circ(134, 27, 7);
+    color(SPARK); circ(132, 25, 5);
+    color(NIGHT); circ(137, 24, 6);
+
+    // Drifting twilight clouds
+    let cl_off: i64 = ((g_camx / (FP * 10)) + g_t / 6) % 80;
+    color(DUSK);
+    for (let mut i: i64 = -1; i < 3; i += 1) {
+        let cx: i64 = i * 80 - cl_off;
+        rect(cx + 8, 44, 28, 4);
+        rect(cx + 14, 41, 16, 4);
+        rect(cx + 46, 36, 22, 3);
+    }
+
+    // Far parallax alpine peaks (0.15x camera scroll), drawn in 8px columns
+    let far_x: i64 = g_camx / (FP * 6);
+    for (let mut x: i64 = 0; x < 160; x += 8) {
+        let wx: i64 = far_x + x;
+        let h1: i64 = (sin_fp(wx * 5) * 14) / FP;
+        let h2: i64 = (sin_fp(wx * 11 + 210) * 7) / FP;
+        let top: i64 = 68 - h1 - h2;
+        color(DUSK);
+        rect(x, top, 8, 144 - top);
+        color(STEEL);
+        rect(x, top, 8, 2);
+    }
+
+    // Mid parallax pine ridge (0.35x camera scroll), drawn in 6px columns
+    let mid_x: i64 = g_camx / (FP * 3);
+    for (let mut x: i64 = 0; x < 160; x += 6) {
+        let wx: i64 = mid_x + x;
+        let h1: i64 = (sin_fp(wx * 7 + 90) * 11) / FP;
+        let h2: i64 = (sin_fp(wx * 17 + 44) * 5) / FP;
+        let top: i64 = 84 - h1 - h2;
+        color(SLATE);
+        rect(x, top, 6, 144 - top);
+        color(FOG);
+        rect(x, top, 6, 1);
+    }
+}
+
+// ---- playable contoured foreground terrain ----
+fn draw_terrain() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+
+    // 2px vertical strips = 80 columns, super crisp silhouette and low budget cost.
+    for (let mut sx: i64 = 0; sx < 160; sx += 2) {
+        let wx: i64 = (cam_x_px + sx) * FP;
+        let sy: i64 = terrain_y(wx) / FP - cam_y_px;
+        if (sy >= 144) { continue; }
+        let top: i64 = (sy < 0) ? 0 : sy;
+
+        // Deep soil / rock body
+        color(DUSK);
+        rect(sx, top, 2, 144 - top);
+
+        // Upper rock stratum (12px band)
+        if (sy + 14 > 0) {
+            color(SLATE);
+            rect(sx, sy + 2, 2, 12);
+        }
+
+        // Crisp snow-lit ridge crest (2px) so terrain contour is unmistakable
+        if (sy >= -2 && sy < 144) {
+            color(TIDE);
+            rect(sx, sy, 2, 2);
+            color(FROST);
+            rect(sx, sy, 2, 1);
+        }
+
+        // Scrolling geological rock accents along strata
+        let hash: i64 = abs_i64((cam_x_px + sx) * 31);
+        if (hash % 19 == 0 && sy + 7 < 143 && sy + 7 >= 0) {
+            pset(sx, sy + 7, STEEL);
+            pset(sx + 1, sy + 8, NIGHT);
+        }
+        if (hash % 29 == 0 && sy + 18 < 143 && sy + 18 >= 0) {
+            pset(sx, sy + 18, VOID);
+            pset(sx + 1, sy + 18, STEEL);
+        }
+    }
+
+    // Start flag at x = 0 and distance posts every 50m (400px).
+    let start_sx: i64 = -cam_x_px;
+    if (start_sx > -12 && start_sx < 168) {
+        let start_sy: i64 = terrain_y(0) / FP - cam_y_px;
+        spr(S_FLAG, start_sx - 2, start_sy - 12, 0);
+    }
+
+    let first_m: i64 = max_i64(50, ((cam_x_px / PX_PER_M) / 50) * 50);
+    let mut m: i64 = first_m;
+    while (m <= first_m + 50) {
+        let mx: i64 = m * PX_PER_M;
+        let msx: i64 = mx - cam_x_px;
+        if (msx > -16 && msx < 172) {
+            let msy: i64 = terrain_y(mx * FP) / FP - cam_y_px;
+            let bw: i64 = 4 * digits(m) + 7;
+            let bx: i64 = msx - bw / 2;
+            color(STEEL); rect(msx, msy - 12, 2, 12);
+            color(VOID);  rect(bx, msy - 19, bw, 7);
+            color(AMBER); rectb(bx, msy - 19, bw, 7);
+            color(GLOW);  cursor(bx + 2, msy - 18); num(m); text("M");
+        }
+        m += 50;
+    }
+}
+
+// ---- pickups (fuel canisters & spinning coins) ----
+fn draw_pickups() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let bob: i64 = (sin_fp((g_t * 18) % ANG_FULL) * 2) / FP;
+    let coin_spr: i64 = ((g_t / 8) % 2 == 0) ? S_COIN_A : S_COIN_B;
+
+    for (let mut i: i64 = 0; i < MAX_PK; i += 1) {
+        let k: i64 = pk[i].kind;
+        if (k == PK_NONE) { continue; }
+        let sx: i64 = pk[i].x / FP - cam_x_px;
+        let sy: i64 = pk[i].y / FP - cam_y_px + bob;
+        if (sx < -12 || sx > 172 || sy < -16 || sy > 156) { continue; }
+
+        if (k == PK_FUEL) {
+            // Subtle glow halo when fuel is low so player spots canisters early
+            if (g_fuel < FUEL_LOW && (g_t / 6) % 2 == 0) {
+                color(GLOW);
+                circb(sx, sy, 7);
+            }
+            spr(S_FUEL, sx - 4, sy - 5, 0);
+        } else {
+            spr(coin_spr, sx - 3, sy - 3, 0);
+        }
+    }
+}
+
+// ---- articulated 2-wheel buggy ----
+// Transforms a local point (lx, ly) in pixels to screen space.
+fn draw_buggy_wheel(wx_px: i64, wy_px: i64, spin: i64) {
+    // Tire body
+    color(VOID);  circ(wx_px, wy_px, 4);
+    color(STEEL); circ(wx_px, wy_px, 2);
+    pset(wx_px, wy_px, FROST);
+
+    // Rotating wheel spokes (makes wheel spin immediately visible)
+    let sx1: i64 = (cos_fp(spin) * 3) / FP;
+    let sy1: i64 = (sin_fp(spin) * 3) / FP;
+    pset(wx_px + sx1, wy_px + sy1, MIST);
+    pset(wx_px - sx1, wy_px - sy1, MIST);
+    pset(wx_px - sy1, wy_px + sx1, FOG);
+    pset(wx_px + sy1, wy_px - sx1, FOG);
+}
+
+fn draw_vehicle() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+
+    let ai: i64 = g_ang / 16;
+    let ca: i64 = cos_fp(ai);
+    let sa: i64 = sin_fp(ai);
+
+    let cx: i64 = g_cx / FP - cam_x_px;
+    let cy: i64 = g_cy / FP - cam_y_px;
+    let rwx: i64 = g_rw_x / FP - cam_x_px;
+    let rwy: i64 = g_rw_y / FP - cam_y_px;
+    let fwx: i64 = g_fw_x / FP - cam_x_px;
+    let fwy: i64 = g_fw_y / FP - cam_y_px;
+
+    // Suspension mount points on chassis
+    let rm_x: i64 = cx + (-8 * ca - 1 * sa) / FP;
+    let rm_y: i64 = cy + (-8 * sa + 1 * ca) / FP;
+    let fm_x: i64 = cx + (8 * ca - 1 * sa) / FP;
+    let fm_y: i64 = cy + (8 * sa + 1 * ca) / FP;
+
+    // 1. Suspension struts connecting chassis to wheel hubs
+    color(MIST);
+    line(rm_x, rm_y, rwx, rwy);
+    line(fm_x, fm_y, fwx, fwy);
+
+    // 2. Roll cage bars behind driver
+    let rc_b_x: i64 = cx + (-6 * ca + 1 * sa) / FP;
+    let rc_b_y: i64 = cy + (-6 * sa - 1 * ca) / FP;
+    let rc_t_x: i64 = cx + (-3 * ca + 9 * sa) / FP;
+    let rc_t_y: i64 = cy + (-3 * sa - 9 * ca) / FP;
+    let rc_f_x: i64 = cx + (4 * ca + 6 * sa) / FP;
+    let rc_f_y: i64 = cy + (4 * sa - 6 * ca) / FP;
+    let rc_n_x: i64 = cx + (7 * ca + 1 * sa) / FP;
+    let rc_n_y: i64 = cy + (7 * sa - 1 * ca) / FP;
+
+    color(STEEL);
+    line(rc_b_x, rc_b_y, rc_t_x, rc_t_y);
+    color(MIST);
+    line(rc_t_x, rc_t_y, rc_f_x, rc_f_y);
+    line(rc_f_x, rc_f_y, rc_n_x, rc_n_y);
+
+    // 3. Driver torso & helmet at exact physics head position
+    let tx: i64 = cx + (-1 * ca + 4 * sa) / FP;
+    let ty: i64 = cy + (-1 * sa - 4 * ca) / FP;
+    let hx: i64 = g_hx / FP - cam_x_px;
+    let hy: i64 = g_hy / FP - cam_y_px;
+    color(TIDE);  circ(tx, ty, 2);
+    color(VOID);  circ(hx, hy, 3);
+    color(FROST); circ(hx, hy, 2);
+    // Helmet visor pointing forward along chassis +X
+    let vx_p: i64 = hx + (2 * ca) / FP;
+    let vy_p: i64 = hy + (2 * sa) / FP;
+    pset(vx_p, vy_p, AMBER);
+    pset(vx_p, vy_p - 1, GLOW);
+
+    // 4. Layered chassis hull (solid at all pitch angles: CINDER belly, FLAME body, BLAZE top)
+    for (let mut row: i64 = -3; row <= 2; row += 1) {
+        let half_l: i64 = (row < -1) ? 8 : ((row == 2) ? 10 : 11);
+        let x0: i64 = cx + (-half_l * ca - row * sa) / FP;
+        let y0: i64 = cy + (-half_l * sa + row * ca) / FP;
+        let x1: i64 = cx + (half_l * ca - row * sa) / FP;
+        let y1: i64 = cy + (half_l * sa + row * ca) / FP;
+        if (row == 2) { color(CINDER); }
+        else if (row == -2 || row == -3) { color(BLAZE); }
+        else { color(FLAME); }
+        line(x0, y0, x1, y1);
+        if (row >= -2 && row <= 1) {
+            line(x0, y0 + 1, x1, y1 + 1);
+        }
+    }
+
+    // Headlight & tail light accents
+    let hl_x: i64 = cx + (11 * ca + 1 * sa) / FP;
+    let hl_y: i64 = cy + (11 * sa - 1 * ca) / FP;
+    let tl_x: i64 = cx + (-11 * ca + 1 * sa) / FP;
+    let tl_y: i64 = cy + (-11 * sa - 1 * ca) / FP;
+    pset(hl_x, hl_y, SPARK);
+    pset(tl_x, tl_y, EMBER);
+
+    // 5. Rear and front articulated wheels drawn in front of struts
+    draw_buggy_wheel(rwx, rwy, g_rw_spin);
+    draw_buggy_wheel(fwx, fwy, g_fw_spin);
+}
+
+fn draw_parts() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    for (let mut i: i64 = 0; i < MAX_PT; i += 1) {
+        if (pt[i].life > 0) {
+            let px: i64 = pt[i].x / FP - cam_x_px;
+            let py: i64 = pt[i].y / FP - cam_y_px;
+            pset(px, py, pt[i].col);
+        }
+    }
+}
+
+fn draw_popup() {
+    if (g_pop_t <= 0) { return; }
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let rise: i64 = (44 - g_pop_t) / 3;
+    let px: i64 = clamp_i64(g_pop_x / FP - cam_x_px - 10, 6, 114);
+    let py: i64 = clamp_i64(g_pop_y / FP - cam_y_px - rise, 18, 128);
+    let c: i64 = ((g_pop_t / 4) % 2 == 0) ? GLOW : SPARK;
+    color(VOID); cursor(px + 1, py + 1);
+    if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
+    else if (g_pop_kind == 2) { text("+FUEL!"); }
+    else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); }
+    else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); }
+    else { text("FRONTFLIP +"); num(g_pop_val); }
+
+    color(c); cursor(px, py);
+    if (g_pop_kind == 1) { text("+"); num(g_pop_val); }
+    else if (g_pop_kind == 2) { text("+FUEL!"); }
+    else if (g_pop_kind == 3) { text("AIR +"); num(g_pop_val); }
+    else if (g_pop_kind == 4) { text("BACKFLIP +"); num(g_pop_val); }
+    else { text("FRONTFLIP +"); num(g_pop_val); }
+}
+
+// ---- physics telemetry overlay (SELECT) ----
+fn draw_debug() {
+    let cam_x_px: i64 = g_camx / FP;
+    let cam_y_px: i64 = g_camy / FP;
+    let rwx: i64 = g_rw_x / FP - cam_x_px;
+    let rwy: i64 = g_rw_y / FP - cam_y_px;
+    let fwx: i64 = g_fw_x / FP - cam_x_px;
+    let fwy: i64 = g_fw_y / FP - cam_y_px;
+
+    // Highlight wheel ground contact circles
+    color(g_rw_gnd ? GLOW : EMBER); circb(rwx, rwy, 5);
+    color(g_fw_gnd ? GLOW : EMBER); circb(fwx, fwy, 5);
+
+    // Compact numeric readout along bottom
+    color(VOID); rect(2, 134, 156, 8);
+    color(MIST); cursor(4, 135);
+    text("V:"); num(g_vx / 16);
+    text(" A:"); num((wrap_angle(g_ang) * 360) / ANG_CIRCLE);
+    text(" AIR:"); num(g_air_frames);
+}
+
+// ---- HUD ----
+fn draw_hud() {
+    // Translucent dark top strip for crisp contrast over stars/sky
+    color(VOID); rect(0, 0, 160, 14);
+    color(DUSK); rect(0, 14, 160, 1);
+
+    // Top-left: Fuel icon + bar
+    spr(S_HUD_FUEL, 3, 4, 0);
+    color(NIGHT); rect(11, 4, 42, 6);
+    color(STEEL); rectb(11, 4, 42, 6);
+    let fw: i64 = clamp_i64((g_fuel * 40) / FUEL_MAX, 0, 40);
+    let mut fc: i64 = TIDE;
+    if (g_fuel < FUEL_LOW) {
+        fc = ((g_t / 6) % 2 == 0) ? FLAME : EMBER;
+    } else if (g_fuel < FUEL_MAX / 2) {
+        fc = AMBER;
+    }
+    if (fw > 0) {
+        color(fc);
+        rect(12, 5, fw, 4);
+    }
+
+    // Center: Distance in meters
+    color(FROST);
+    cursor(60, 4);
+    num(g_dist_m);
+    text("M");
+
+    // Right-center: Coins
+    spr(S_HUD_COIN, 96, 4, 0);
+    color(AMBER);
+    cursor(103, 4);
+    num(g_coins);
+
+    // Top-right: Score
+    let sw: i64 = 4 * digits(g_score);
+    color(GLOW);
+    cursor(157 - sw, 4);
+    num(g_score);
+
+    // Low-fuel blinking banner under HUD
+    if (g_mode == M_PLAY && !g_paused && g_fuel < FUEL_LOW && (g_t / 12) % 2 == 0) {
+        center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 18, FLAME, VOID);
+    }
+}
+
+// ---- Title Screen Overlay ----
+fn draw_title_overlay() {
+    textscale(2);
+    center_text("RIDGE RUN", 22, AMBER, CINDER);
+    textscale(1);
+    center_text("ALPINE PHYSICS HILL CLIMB", 36, MIST, VOID);
+
+    if ((g_t / 20) % 2 == 0) {
+        center_text("PRESS A OR START", 52, FROST, VOID);
+    }
+    if (g_best_m > 0) {
+        center_label_num("BEST ", g_best_m, "M", 62, GLOW);
+    }
+
+    // Bottom control legend
+    color(VOID); rect(0, 126, 160, 18);
+    color(SLATE); rect(0, 126, 160, 1);
+    center_text("RIGHT/A GAS   LEFT/B BRAKE", 129, MIST, -1);
+    center_text("MID-AIR: TILT FOR FLIPS", 137, FOG, -1);
+}
+
+// ---- Pause Overlay ----
+fn draw_pause_overlay() {
+    color(VOID); rect(40, 52, 80, 32);
+    color(MIST); rectb(40, 52, 80, 32);
+    textscale(2);
+    center_text("PAUSED", 58, FROST, NIGHT);
+    textscale(1);
+    center_text("START: RESUME", 74, FOG, -1);
+}
+
+// ---- Game Over Card ----
+fn draw_over_overlay() {
+    color(VOID);  rect(18, 28, 124, 84);
+    color(STEEL); rectb(18, 28, 124, 84);
+    color(CINDER); rect(19, 29, 122, 16);
+
+    textscale(2);
+    if (g_over_why == OVER_FUEL) {
+        center_text("OUT OF FUEL", 32, AMBER, VOID);
+    } else {
+        center_text("WIPEOUT!", 32, FLAME, VOID);
+    }
+    textscale(1);
+
+    center_label_num("DIST  ", g_dist_m, "M", 52, FROST);
+    center_label_num("SCORE ", g_score, "", 60, GLOW);
+    center_label_num("COINS ", g_coins, "", 68, AMBER);
+    center_label_num("BEST  ", g_best_m, "M", 78, MIST);
+
+    if (g_new_best && (g_t / 10) % 2 == 0) {
+        center_text("NEW BEST!", 88, SPARK, -1);
+    }
+
+    if (g_t > 24 && (g_t / 18) % 2 == 0) {
+        center_text("A / START: RIDE AGAIN", 100, FROST, -1);
+    }
+}
+// --- end import: render.ember ---
+
+fn reset_run() {
+    g_over_why = OVER_NONE;
+    g_paused = false;
+    g_fuel = FUEL_MAX;
+    g_dist_m = 0;
+    g_coins = 0;
+    g_flips = 0;
+    g_score = 0;
+    g_new_best = false;
+    g_shake = 0;
+    g_pop_t = 0;
+    g_eng_cd = 0;
+    g_low_fuel_cd = 0;
+    g_seq_i = -1;
+
+    init_vehicle();
+    g_camx = g_cx - 44 * FP;
+    g_camy = g_cy - 86 * FP;
+
+    clear_parts();
+    clear_pickups();
+    spawn_ahead();
+}
+
+fn trigger_game_over(why: i64) {
+    if (g_mode == M_OVER) { return; }
+    g_mode = M_OVER;
+    g_over_why = why;
+    g_t = 0;
+    g_shake = (why == OVER_FLIP) ? 10 : 4;
+    music_for_mode();
+
+    if (g_dist_m > g_best_m) {
+        g_best_m = g_dist_m;
+        g_new_best = true;
+        save(0, g_best_m);
+    }
+    if (g_score > g_best_score) {
+        g_best_score = g_score;
+        g_new_best = true;
+        save(1, g_best_score);
+    }
+
+    if (why == OVER_FLIP) {
+        sfx_crash();
+    } else {
+        sfx_out_of_fuel();
+    }
+    if (g_new_best && g_dist_m >= 25) {
+        play_jingle(14);
+    }
+}
+
+fn update_camera() {
+    // Lead the camera ahead based on forward speed so upcoming hills are visible.
+    let lead: i64 = clamp_i64(42 * FP - (g_vx * 14), 24 * FP, 48 * FP);
+    let target_x: i64 = g_cx - lead;
+    let target_y: i64 = g_cy - 88 * FP;
+    g_camx += (target_x - g_camx) / 6;
+    g_camy += (target_y - g_camy) / 8;
+}
+
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    g_best_m = load(0);
+    g_best_score = load(1);
+    if (g_best_m < 0) { g_best_m = 0; }
+    if (g_best_score < 0) { g_best_score = 0; }
+    reset_run();
+    g_mode = M_TITLE;
+    g_t = 0;
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    if (btnp(SELECT)) { g_debug = !g_debug; }
+    tick_jingle();
+    g_t += 1;
+
+    // ---- TITLE MODE: scenic attract ride across the hills ----
+    if (g_mode == M_TITLE) {
+        // Gentle cruise on the title backdrop so the suspension & hills shine live.
+        let demo_gas: bool = g_vx < 760;
+        g_fuel = FUEL_MAX;
+        update_vehicle(demo_gas, false);
+        // Keep demo vehicle safely cruising without ever ending title mode.
+        if (g_mode != M_TITLE) {
+            g_mode = M_TITLE;
+            reset_run();
+        }
+        update_camera();
+        spawn_ahead();
+        update_parts();
+
+        camera(0, 0);
+        draw_sky_and_mountains();
+        draw_terrain();
+        draw_pickups();
+        draw_vehicle();
+        draw_parts();
+        draw_title_overlay();
+
+        if (btnp(BTN_A) || btnp(START)) {
+            reset_run();
+            g_mode = M_PLAY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(0);
+        }
+        return;
+    }
+
+    // ---- ACTIVE GAMEPLAY ----
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            sfx_pause();
+        }
+        if (!g_paused) {
+            let gas: bool = btn(RIGHT) || btn(BTN_A);
+            let brake: bool = btn(LEFT) || btn(BTN_B);
+            update_vehicle(gas, brake);
+            if (g_mode == M_PLAY) {
+                update_camera();
+                spawn_ahead();
+                check_pickups();
+                tick_engine_audio(gas);
+            }
+            update_parts();
+            if (g_pop_t > 0) { g_pop_t -= 1; }
+        }
+    } else {
+        // ---- GAME OVER ----
+        update_parts();
+        if (g_pop_t > 0) { g_pop_t -= 1; }
+        if (g_t > 24 && (btnp(BTN_A) || btnp(START))) {
+            reset_run();
+            g_mode = M_PLAY;
+            g_t = 0;
+            music_for_mode();
+            play_jingle(0);
+            return;
+        }
+    }
+
+    // ---- RENDER FRAME ----
+    let frozen: bool = (g_mode == M_PLAY) && g_paused;
+    let sx: i64 = (g_shake > 0 && !frozen) ? rnd(5) - 2 : 0;
+    let sy: i64 = (g_shake > 0 && !frozen) ? rnd(5) - 2 : 0;
+    if (g_shake > 0 && !frozen) { g_shake -= 1; }
+
+    camera(sx, sy);
+    draw_sky_and_mountains();
+    draw_terrain();
+    draw_pickups();
+    draw_vehicle();
+    draw_parts();
+    draw_popup();
+    if (g_debug) { draw_debug(); }
+
+    camera(0, 0);
+    draw_hud();
+    if (g_mode == M_PLAY && g_paused) { draw_pause_overlay(); }
+    if (g_mode == M_OVER) { draw_over_overlay(); }
+}

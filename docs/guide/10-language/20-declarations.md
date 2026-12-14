@@ -8,6 +8,8 @@ default-parameter-values feature. For what can go inside a function body (statem
 
 ## Functions (`fn`)
 
+`fn` declares a function: a name, typed parameters in parentheses and an optional return type.
+
 ```ember
 fn name(param: type, param2: type) -> rettype {
     // body
@@ -107,7 +109,36 @@ Structs do not carry methods in the declaration itself; methods only come from h
 global name: type = literal;
 ```
 
-A global's initializer must be a compile-time constant literal, evaluated once at load time.
+A global's initializer is evaluated once at load time. Literals and constant expressions bake into the
+global; any other initializer (a call, another mutable global) leaves it starting at zero.
+
+A `const` is a global that cannot be assigned, and its initializer must fold to a constant. It may name
+other consts, declared before or after it, in any namespace or import, and use `+ - * / %`, the bit and
+shift operators, comparisons, `&&` and `||`, casts, a ternary with a constant condition, `sizeof`,
+`offsetof` and `constexpr` calls with constant arguments. Values are computed at the declared type, so a
+`u8` const wraps like a `u8` does at run time.
+
+```ember
+const A: i64 = 3;
+const B: i64 = A + 1;
+const MASK: i64 = (1 << A) | (1 << 2);
+```
+
+These are compile errors, each with the line and column of the const:
+
+- a cycle (`const A: i64 = B; const B: i64 = A;`, or `const A: i64 = A + 1;`);
+- an initializer that names a mutable `global`, calls a function that is not `constexpr` (or whose
+  arguments are not constant), or is not otherwise a constant;
+- a division or remainder by zero, or `INT64_MIN / -1` (which traps at run time);
+- a float-to-integer cast whose value does not fit the target type, or a ternary whose condition is
+  not constant;
+- a struct, array or opaque-handle const initialized by naming another value (`const Q: P = O;`, a
+  field or element that names an aggregate) instead of a literal. A top-level `string` const takes a
+  string literal; a non-empty string literal as a struct field or array element of a const is
+  rejected, since only the top-level string is baked. An empty string `""` is allowed as a struct
+  field.
+
+A plain `global` that cannot fold still starts at zero.
 
 ```ember
 global g_proc: i64 = 0;
@@ -172,7 +203,7 @@ expecting `string` (for example `print_string`) without an explicit `: string` a
 after the fact.
 
 ```ember
-auto name = "PRISM";           // inferred as string, not u8[]
+auto name = "EMBER";           // inferred as string, not u8[]
 print_string(name);            // works directly, no annotation needed
 
 let greeting = "hello";        // same inference, via bare let instead of auto

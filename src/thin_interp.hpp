@@ -90,6 +90,7 @@ namespace ember {
 struct InterpTrap {
     TrapReason reason = TrapReason::None;
     std::string detail;
+    Loc loc{0, 0};   // source line/col of the trapping instruction (0 = unknown)
     InterpTrap() = default;
     InterpTrap(TrapReason r, std::string d = {}) : reason(r), detail(std::move(d)) {}
 };
@@ -217,5 +218,10 @@ int64_t interpret_thin_i64_safe(const ThinFunction& thf,
                                 void* struct_ret_dest = nullptr,
                                 const InterpCrossModuleTables* cross_module_tables = nullptr,
                                 const InterpHandleRecords* handle_records = nullptr);
+
+// The source location (1-based line/col; 0/0 = unknown) of the instruction that raised
+// the last trap caught by a top-level entry point on this thread. Valid right after an
+// entry point reported a trap.
+Loc interp_last_trap_loc();
 
 } // namespace ember

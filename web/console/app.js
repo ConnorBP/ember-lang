@@ -1,0 +1,2954 @@
+/* EP.App: module loader with fallback, 60 Hz loop, input, persistence, hot-reload UX, LED and status,
+ * trap overlay, cart menu and abort recovery (spec 4.B.2, 4.B.6 .. 4.B.10).
+ * Everything that comes from the module (diagnostics, trap messages, trace lines) is inserted with textContent. */
+(function () {
+  'use strict';
+  const EP = (window.EP = window.EP || {});
+  const HASH = location.hash;                    // debug switches are read once, at boot
+  const QS = new URLSearchParams(location.search);   // the query switches too: ?even=1 (even tick timing), ?mfirst=1 (music gives up voices first)
+  const EVEN = QS.get('even') === '1', MFIRST = QS.get('mfirst') === '1';
+  const EMBED = EP.Embed ? EP.Embed.parse(location.search) : null;   // ?embed=1: framed in another site (embed.js); nothing is read or kept in browser storage
+  const MID = '\u00b7';
+  const $ = function (id) { return document.getElementById(id); };
+  const TICK_MS = 1000 / 60;
+
+  // ---- storage (always through try/catch, with an in-memory fallback) --------------------------------
+  const mem = new Map();
+  const PREVIEW_ID = '#link';            // the id of an open shared cart: its keys never reach localStorage
+  const previewMem = new Map();
+  const isPreviewKey = function (k) { const at = k.indexOf(':' + PREVIEW_ID); return at > 0 && /^:#link(:.*|\.[0-9]+)?$/.test(k.slice(at)); };
+  const memOnly = new Set();             // keys whose last localStorage write failed: memory is the newest copy
+  const store = {
+    ls: function () {
+      if (HASH === '#nostore' || EMBED) return null;
+      try { return window.localStorage; } catch (e) { return null; }
+    },
+    get: function (k) {
+      if (isPreviewKey(k)) return previewMem.has(k) ? previewMem.get(k) : null;
+      // memory wins only for keys whose write failed; otherwise localStorage may hold a newer copy from another tab
+      if (memOnly.has(k) && mem.has(k)) return mem.get(k);
+      try { const l = store.ls(); if (l) { const v = l.getItem(k); if (v !== null) return v; } } catch (e) { memOnly.add(k); }
+      return mem.has(k) ? mem.get(k) : null;
+    },
+    warned: false,
+    set: function (k, v) {
+      if (isPreviewKey(k)) { previewMem.set(k, v); return; }
+      mem.set(k, v);
+      try { const l = store.ls(); if (l) l.setItem(k, v); memOnly.delete(k); if (!l) memOnly.add(k); }
+      catch (e) {
+        memOnly.add(k);
+        if (!store.warned) {
+          store.warned = true;
+          try { addLog('browser storage is full or blocked: edits are kept only until this page closes', 'warn'); } catch (e2) { /* log not ready */ }
+        }
+      }
+    },
+    durable: function (k) { return !store.ls() || !memOnly.has(k); },
+    del: function (k) {
+      if (isPreviewKey(k)) { previewMem.delete(k); return; }
+      mem.delete(k); memOnly.delete(k);
+      try { const l = store.ls(); if (l) l.removeItem(k); } catch (e) { /* ignore */ }
+    },
+    keys: function (prefix) {
+      const out = new Set();
+      mem.forEach(function (v, k) { if (k.indexOf(prefix) === 0) out.add(k); });
+      previewMem.forEach(function (v, k) { if (k.indexOf(prefix) === 0) out.add(k); });
+      try {
+        const l = store.ls();
+        if (l) for (let i = 0; i < l.length; i++) { const k = l.key(i); if (k && k.indexOf(prefix) === 0) out.add(k); }
+      } catch (e) { /* the in-memory keys stand */ }
+      return Array.from(out);
+    }
+  };
+  const MOCK = HASH === '#mock' || HASH === '#mock-bl';   // #mock-bl: the mock also sweeps the backlight 100 -> 30 -> 100
+  const NS = MOCK ? 'ember-pocket:v1:mock:' : 'ember-pocket:v1:';
+  const K_PREFS = NS + 'prefs';
+  const keyDraft = function (id) { return NS + 'draft:' + id; };
+  const keySaves = function (id) { return NS + 'saves:' + id; };
+  const K_COMPILING = NS + 'compiling';
+  const keyStuck = function (id) { return NS + 'stuck:' + id; };
+  const keyPrev = function (id) { return NS + 'prev:' + id; };
+  const cartStore = EP.CartStore.create(store, NS);
+
+  // ---- hung-compile guard (spec 4.B.9) ----------------------------------------------------------------------
+  // A marker (cart, byte length, FNV-1a of the source) exists exactly while ec_load runs. It is removed when the call
+  // returns and when it throws (so an ordinary crash never quarantines a good draft); only a call that never
+  // returns (a hung compile) leaves it behind for the next boot.
+  function fnv1a(bytes) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return h >>> 0;
+  }
+  function markCompiling(cart, bytes) {
+    store.set(K_COMPILING, JSON.stringify({ cart: cart, len: bytes.length, hash: fnv1a(bytes) }));
+  }
+  let heldLinkMarker = null;            // the marker of a shared link that hung the compiler, kept until the visitor chooses
+  function clearCompiling() { if (heldLinkMarker) store.set(K_COMPILING, heldLinkMarker); else store.del(K_COMPILING); }
+  // pure part (unit-checkable): does this marker describe that draft text?
+  function markerMatches(marker, draft) {
+    if (!marker || typeof marker !== 'object' || typeof draft !== 'string') return false;
+    const bytes = new TextEncoder().encode(draft);
+    return bytes.length === marker.len && fnv1a(bytes) === marker.hash;
+  }
+  // at boot: a leftover marker that matches the project saved in storage (bundled as a cold load bundles it) moves the whole
+  // draft set to the stuck keys. cartOf(id) -> the cart or null. Returns { cart, moved, notDurable, text, replaced, badKey, marker } or
+  // null; notDurable: storage did not take the stuck copy, so nothing was moved.
+  function takeStuckDraft(cartOf) {
+    const raw = store.get(K_COMPILING);
+    if (raw === null) return null;
+    let m = null;
+    try { m = JSON.parse(raw); } catch (e) { m = null; }
+    if (m && m.cart === PREVIEW_ID) return { link: true, marker: raw, mark: m };   // a shared link: boot decides, the marker stays
+    store.del(K_COMPILING);                           // removed either way
+    if (!m) return null;
+    const c = m && typeof m.cart === 'string' ? cartOf(m.cart) : null;
+    if (!c) return null;
+    const moved = cartStore.moveToStuck(c.id, origOf(c), function (text) { return markerMatches(m, text); });   // an older stuck draft is never overwritten without a notice
+    return moved ? { cart: c.id, moved: moved.moved, notDurable: !!moved.notDurable, text: moved.text, replaced: moved.replaced, badKey: moved.badKey, marker: raw } : null;
+  }
+  // status text for resets beyond the 32 records the core sends (spec 2.13)
+  function resetMoreText(total, shown) {
+    return total > shown ? ' and ' + (total - shown) + ' more' : '';
+  }
+
+  // ---- diagnostics parsing (spec 2.14) --------------------------------------------------------------
+  function parseDiag(text) {
+    const out = [];
+    const rows = text.split('\n');
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row) continue;
+      const a = row.split('\t');
+      out.push({ kind: a[0], line: (+a[1]) || 0, col: (+a[2]) || 0, msg: a.slice(3).join(' ') });
+    }
+    return out;
+  }
+  const ERROR_KINDS = new Set(['lex', 'parse', 'sema', 'load', 'lower', 'internal', 'import']);
+
+  // ---- elements ---------------------------------------------------------------------------------------
+  const el = {
+    shell: $('shell'), well: $('screenWell'), stack: $('stack'), screen: $('screen'), fx: $('fxOverlay'),
+    led: $('led'), loading: $('ovLoading'), pause: $('ovPause'), trap: $('ovTrap'), trapMsg: $('trapMsg'),
+    trapLine: $('trapLine'), trapHint: $('trapHint'), trapResume: $('trapResume'), trapReset: $('trapReset'),
+    crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
+    nosupport: $('ovNo'), noMsg: $('noMsg'),
+    dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'),
+    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
+    revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
+    chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
+    logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
+    consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
+    musicPanel: $('musicPanel'), musicBody: $('musicBody'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
+  };
+
+  // ---- app state ----------------------------------------------------------------------------------------
+  let M = null, factory = null, factoryName = '', usingJS = false;
+  let renderer = null, audio = null, editor = null, audioWake = null;
+  let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
+  let phone = null;
+  const inApp = function () { return !!phone && phone.active(); };
+  let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
+  // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files
+  let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
+  const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
+  const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
+  const origOf = function (c) { return c ? c.origFiles || c.orig : null; };   // what cartStore takes as a cart's original
+  const origProject = function (c) { return c.origFiles ? { id: c.id, entry: EP.CartFiles.ENTRY, files: Object.assign({}, c.origFiles) } : EP.CartFiles.project(c.id, c.orig); };
+  // a shipped cart is built from the text the module embeds: a bundle of several files comes apart into them, one file stays as it is
+  function shippedCart(id, text) {
+    const c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: text };
+    const sp = EP.CartBundle.split(text, EP.CartFiles.ENTRY);
+    if (!sp.split) return c;
+    const b = EP.CartBundle.bundle({ files: sp.files, entry: sp.entry });
+    if (!b.ok || b.text !== text) return c;
+    c.origFiles = {};
+    b.included.forEach(function (p) { c.origFiles[p] = sp.files[p]; });
+    c.orig = c.origFiles[EP.CartFiles.ENTRY];
+    return c;
+  }
+  const PREVIEW_READ_ONLY = 'a shared preview. Save as my cart to edit it.';
+  const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
+  let cartId = 'last_ember';
+  const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
+  const SCREEN_LABEL = { off: 'Off', crisp: 'Crisp', soft: 'Soft LCD', glow: 'Warm glow' };
+  // screen replaces the old fx toggle (fx:false -> off, fx:true -> the default); floor lifts the darkest level; calm: spec 7.2
+  let calmTouched = false;               // persist calm only once the user (or a saved pref) set it: the reduced-motion default stays live
+  let prefs = { cart: 'last_ember', keep: true, screen: 'soft', floor: 0, calm: false, muted: false, vol: 0.7, music: true };
+  try { prefs.calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* off */ }
+  let loaded = false;                   // some program is installed
+  let paused = false, trapped = false, idle = false, crashed = false;
+  let errCount = 0;
+  const seam = EP.CartFiles.seam();
+  // the files of the open cart; the active file's live text is the editor's, texts[active] is only as fresh as the last switch or save
+  const session = { entry: EP.CartFiles.ENTRY, texts: {}, order: [], tabs: [], active: EP.CartFiles.ENTRY, view: {}, recovered: new Set() };
+  let lastRebootAt = -1e9;
+  let draftTimer = 0, compileTimer = 0;
+  let restoredPending = false;          // a stuck draft was restored into the editor and has not been compiled yet
+  let heldKeptProject = false;          // restoredPending holds a kept project that hung, not the cart's stuck copy
+  const restoredStuck = new Map();      // cart id -> the stuck text last restored this session
+  const holdsHungProject = function () { return restoredPending && heldKeptProject; };
+  let lastErrKey = '', lastWarnKey = '';
+  const enc = new TextEncoder();
+  const hasFnNames = function () { return []; };
+
+  // ---- module calls -------------------------------------------------------------------------------------
+  const ABORT = { aborted: true };
+  function safe(fn) {
+    try { return fn(); } catch (e) { onAbort(e); return ABORT; }
+  }
+
+  function sendSource(text, flags) {
+    const bytes = enc.encode(text);
+    const p = M._ec_src_buffer(bytes.length);
+    if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
+    M.HEAPU8.set(bytes, p);
+    markCompiling(cartId, bytes);
+    try {
+      const rc = M._ec_load(bytes.length, flags);
+      return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
+    } finally { clearCompiling(); }
+  }
+
+  function ecLoad(proj, flags) {
+    if (flags & 1) {
+      const r0 = safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); });
+      if (r0 === ABORT) return null;
+    }
+    const t0 = performance.now();
+    const res = safe(function () {
+      return seam.load(proj, function (text) { return sendSource(text, flags); });
+    });
+    if (res === ABORT) return null;
+    res.ms = performance.now() - t0;
+    afterCall();
+    return res;
+  }
+  function goToLine(line, col) { openAt(null, line, col); }
+  function stat(n) { const v = safe(function () { return M._ec_stat(n); }); return v === ABORT ? 0 : v; }
+
+  // The display block (docs/planning/plan_DISPLAY.md 2). null on an older cached module or a mock without it:
+  // backlight 100, no plane. HEAPU8 is re-read every call: memory growth can replace the buffer.
+  function display() {
+    if (!M || typeof M._ec_display !== 'function') return null;
+    const p = M._ec_display();
+    const b = M.HEAPU8.subarray(p, p + 16);
+    let plane = null;                                    // the light plane, only while the cart has opted in (disp[2])
+    if (b[2] && typeof M._ec_light_plane === 'function') { const q = M._ec_light_plane(); plane = M.HEAPU8.subarray(q, q + 23040); }
+    return { level: b[1], plane: plane };
+  }
+  // The "backlight N%" chip (spec 7.3): shown once the cart's level has stayed under 15 for a second; Reset restores 100.
+  let blLowSince = 0, blChipOn = false;
+  function updateBlChip(d, now) {
+    const lv = renderer && renderer.shown != null ? renderer.shown : (d ? d.level : 100);   // the shown level (Calm slews it)
+    const low = !!d && lv < 15;
+    if (!low) blLowSince = 0; else if (!blLowSince) blLowSince = now;
+    const on = low && now - blLowSince > 1000;
+    if (on) el.blChip.textContent = 'backlight ' + lv + '%' + (d.plane ? ' + light' : '');
+    if (on !== blChipOn) { blChipOn = on; el.blChip.hidden = !on; }
+  }
+  function framebuffer() {
+    const p = M._ec_framebuffer();
+    return M.HEAPU8.subarray(p, p + 160 * 144);
+  }
+  // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
+  // Option B reads the first music record and, with the toolbar's Music switch off, drops the music records.
+  function drainAudio(tick) {
+    const p = M._ec_audio_ptr() >> 2;
+    let n = M._ec_audio_count();
+    if (n <= 0) return;
+    const frame = EVEN && tick ? M._ec_stat(0) : undefined;
+    let mf;
+    if (MFIRST && typeof M._ec_audio_music === 'function') {
+      mf = Math.min(M._ec_audio_music(), n);
+      if (!prefs.music) n = mf;
+    }
+    if (n <= 0) return;
+    const recs = M.HEAP32.slice(p, p + n * 5);
+    if (mf !== undefined) audio.play(recs, frame, mf);
+    else if (frame !== undefined) audio.play(recs, frame);
+    else audio.play(recs);
+  }
+  function drainLog() {
+    const len = M._ec_log_len();
+    if (len > 0) {
+      const text = M.UTF8ToString(M._ec_log_ptr(), len);
+      M._ec_log_clear();
+      addLogBatch(text.split('\n').filter(function (l) { return l; }), 'trace');
+    }
+  }
+  function afterCall(tick) {
+    if (!M || crashed) return;
+    const r = safe(function () {
+      drainAudio(tick);
+      drainLog();
+      if (M._ec_saves_dirty()) { if (savesFresh()) { persistSaves(); savesTouched = true; } else queueAdopt(); }
+    });
+    if (savesTouched) { savesTouched = false; refreshSavesUi(); }
+    return r;
+  }
+
+  // ---- saves (spec 2.3, RC 2.10) -------------------------------------------------------------------------
+  // n = slots in the running module; an older 8-slot module has no ec_save_count.
+  function saveCount() { return (typeof M._ec_save_count === 'function') ? (M._ec_save_count() | 0) : 8; }
+  function storedSaves(id) {               // the parsed JSON array, or [] (never null)
+    let a = null;
+    try { a = JSON.parse(store.get(keySaves(id)) || 'null'); } catch (e) { a = null; }
+    return Array.isArray(a) ? a : [];
+  }
+  function persistSaves() {                // never shrinks the stored array (a 64-entry save survives an old module)
+    const n = saveCount(), p = M._ec_saves() >> 2;
+    const a = storedSaves(cartId);
+    for (let i = 0; i < n; i++) a[i] = M.HEAP32[p + i] | 0;
+    store.set(keySaves(cartId), JSON.stringify(a));
+  }
+  function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
+    const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
+    for (let i = 0; i < n; i++) M.HEAP32[p + i] = (a[i] | 0);
+  }
+
+  // ---- save files and persistent storage (spec RC 4.B.14) ---------------------------------------------------------
+  // Pure parts live in saves.js (EP.Saves). Storage only through store; the heap is never written back to storage here.
+  const SF = EP.Saves || null;
+  const K_SAVES_PREV = NS + 'saves-prev';            // a save file of what the last import, clear or put-back replaced
+  const keyStamp = function (id) { return NS + 'saves-stamp:' + id; };   // a new token whenever the panel replaces a cart's saves
+  let savesStamp = null;          // keyStamp(cartId) as it was when storage last went into the module
+  let staleQueued = false;
+  function noteSavesLoaded() { savesStamp = store.get(keyStamp(cartId)); }
+  function savesFresh() { return store.get(keyStamp(cartId)) === savesStamp; }
+  function newStamp() { return Date.now().toString(36) + '.' + Math.floor(Math.random() * 2147483647).toString(36); }
+
+  const sv = {
+    btn: $('btnSaves'), panel: $('savesPanel'), count: $('savesCount'), where: $('savesWhere'),
+    exp: $('btnSavesExport'), imp: $('btnSavesImport'), clear: $('btnSavesClear'), file: $('savesFile'),
+    prevRow: $('savesPrevRow'), prev: $('btnSavesPrev'), prevNote: $('savesPrevNote'),
+    ask: $('savesAsk'), askText: $('savesAskText'), askList: $('savesAskList'), askNo: $('savesAskNo'), askYes: $('savesAskYes'),
+    msg: $('savesMsg'), text: $('savesText'), textArea: $('savesTextArea'), copyText: $('btnSavesCopyText'),
+    pasteText: $('btnSavesPasteText'), keep: $('savesKeep'), keepText: $('savesKeepText'), keepBtn: $('btnSavesKeep')
+  };
+  // the panel works only with saves.js and every element present (a cached old index.html, an old artifact copy)
+  const SAVES_UI = !!SF && Object.keys(sv).every(function (k) { return !!sv[k]; });
+  if (!SAVES_UI) { if (sv.btn) sv.btn.hidden = true; if (sv.panel) sv.panel.hidden = true; }
+  let savesReady = false, savesDead = false, savesTouched = false, savesAsk = null;   // savesAsk: { yes, back } while asking
+
+  function titleOf(id) { const c = cartById(id); return c ? c.title : id; }
+  function slotsOf(id) { return SF.clean(storedSaves(id)); }
+  function say(t) { sv.msg.textContent = t; }
+  function shown(b) { return !!b && !b.disabled && b.getClientRects().length > 0; }
+  // saves are durable when localStorage works and no saves key fell back to memory (a failed draft write does not count)
+  function savesDurable() { return !!store.ls() && carts.every(function (c) { return !memOnly.has(keySaves(c.id)); }); }
+  function blockedNote() { return savesDurable() ? '' : ' Browser storage is blocked here, so they last only until this page closes.'; }
+  function changeWords(c) { return c === 'import' ? 'the import' : c === 'clear' ? 'clearing' : c === 'put-back' ? 'putting back' : c === 'replace' ? 'the replacement' : 'the last change'; }
+  function prevFile() { const r = SF.read(store.get(K_SAVES_PREV) || ''); return r.ok && r.file.carts.length ? r.file : null; }
+
+  function refreshSavesUi() {
+    if (!SAVES_UI || savesDead) return;            // savesDead: boot() wrote the did-not-start line; keep it
+    try {
+      const durable = savesDurable();
+      const have = carts.filter(function (c) { return slotsOf(c.id).length > 0; }).map(function (c) { return c.title; });
+      sv.count.textContent = !savesReady ? '' : !durable ? '(kept only until this page closes)' :
+        have.length ? '(' + have.join(', ') + ')' : '(nothing saved at this address)';
+      sv.where.textContent = !durable
+        ? 'Browser storage is blocked here, so saves last only until this page closes. Export a save file or copy the save text to keep them.'
+        : 'Saves live in this browser, at this address only' + (location.host ? ' (' + location.host + ')' : '') +
+          '. To move them, export a save file here and import it at the other address or browser.' +
+          (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
+      sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
+      sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
+      sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
+      const pf = savesReady ? prevFile() : null;
+      const names = pf ? pf.carts.filter(function (c) { return carts.some(function (x) { return x.id === c.id; }); })
+        .map(function (c) { return titleOf(c.id); }) : [];
+      sv.prevRow.hidden = !names.length;
+      if (names.length) {
+        const when = SF.stamp(pf.saved);
+        sv.prevNote.textContent = 'Previous saves of ' + SF.joinAnd(names) + ', from before ' + changeWords(pf.change) + (when ? ' on ' + when : '') + '.';
+      }
+      if (!durable) sv.keep.hidden = true;
+    } catch (e) { /* informational only */ }
+  }
+  // coldLoadCart: the slots now in the module came from storage
+  function savesOnCartLoad() {
+    noteSavesLoaded();
+    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; say('Nothing changed: the cart changed while the question was open.'); }
+    refreshSavesUi();
+  }
+
+  // The running build restarts cold so its @entry reads the slots now in storage: no recompile, the editor is not touched
+  // (held stuck text stays held). Mirrors compile()'s reset-with-errors block. Returns { ok, said }: said holds up to two
+  // trace lines @entry printed (HOMEFIRE prints "save: not readable, starting a new home" for a save it rejects).
+  function restartWithSaves() {
+    const no = { ok: false, said: [] };
+    if (!M || crashed) return no;                    // crashed: reboot()'s fresh() writes the stored slots
+    if (safe(function () { writeSaves(cartId); }) === ABORT) return no;
+    noteSavesLoaded();                               // before any call that runs afterCall (its guard reads the stamp)
+    if (!loaded) return no;                          // nothing installed: the next cold load reads them
+    if (safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); }) === ABORT) return no;
+    const rr = safe(function () { return M._ec_reset(); });
+    if (rr === ABORT) return no;
+    const log = safe(function () { const n = M._ec_log_len(); return n > 0 ? M.UTF8ToString(M._ec_log_ptr(), n) : ''; });
+    afterCall();                                     // logs and clears those lines as usual
+    hideTrap();
+    idle = stat(4) === 2;
+    const id = stat(10);
+    setStatus([errCount > 0
+      ? errCount + (errCount === 1 ? ' error ' : ' errors ') + MID + ' restarted the last good build #' + id + ' with the new saves'
+      : 'restarted with new saves ' + MID + ' build #' + id]);
+    if (rr === -2 && stat(12) !== 0) showTrap();
+    else if (rr === -2) { idle = true; setStatus(['@entry declined to start']); }
+    powerCycle();
+    refreshChip();
+    const said = typeof log === 'string' ? log.split('\n').filter(function (l) { return l; }).slice(0, 2)
+      .map(function (l) { return l.slice(0, 120); }) : [];
+    return { ok: true, said: said };
+  }
+  function saidNote(said) { return said.length ? ' ' + titleOf(cartId) + ' said: ' + said.join(' / ') + '.' : ''; }
+
+  // A tab whose running cart's saves were replaced elsewhere restarts it from storage instead of writing its old slots back.
+  function adoptOtherTabSaves() {
+    if (!M || crashed || !cartReady || savesFresh()) return;
+    const res = restartWithSaves();
+    if (res.ok) addLog('saves: the saves of ' + titleOf(cartId) + ' were replaced in another tab, so it restarted with them' +
+      (res.said.length ? ' (' + titleOf(cartId) + ' said: ' + res.said.join(' / ') + ')' : ''), 'ok');
+  }
+  function queueAdopt() {                            // from afterCall: never restart inside another call's result handling
+    if (staleQueued) return;
+    staleQueued = true;
+    setTimeout(function () { staleQueued = false; adoptOtherTabSaves(); }, 0);
+  }
+  window.addEventListener('storage', function (e) {  // other tabs only; e.key is null when another tab clears all storage
+    if (!e.key || e.key.indexOf(NS + 'saves') !== 0) return;
+    refreshSavesUi();
+    if (e.key === keyStamp(cartId)) adoptOtherTabSaves();
+  });
+
+  // list: [{ id, slots }] of shipped carts; change: 'import' | 'clear' | 'put-back'. Order: the previous-saves copy, then
+  // each cart's whole array and a new stamp, then the running cart restarts if it is listed. The heap is never written
+  // back first: the module's slots are older than the new ones.
+  function applySaves(list, change) {
+    const before = list.filter(function (r) { return r.id !== PREVIEW_ID; }).map(function (r) { return { id: r.id, title: titleOf(r.id), slots: slotsOf(r.id) }; });
+    if (before.length) store.set(K_SAVES_PREV, SF.build(before, { saved: new Date().toISOString(), change: change }, { keepBlank: true }).text);
+    list.forEach(function (r) {
+      store.set(keySaves(r.id), JSON.stringify(SF.clean(r.slots)));
+      store.set(keyStamp(r.id), newStamp());
+    });
+    const mine = list.some(function (r) { return r.id === cartId; });
+    const res = mine ? restartWithSaves() : { ok: false, said: [] };
+    refreshSavesUi();
+    return { mine: mine, restarted: res.ok, said: res.said };
+  }
+  function restartNote(res) {
+    const t = titleOf(cartId);
+    if (res.restarted) return ' ' + t + ' restarted to load them.' + saidNote(res.said);
+    if (!res.mine) return '';
+    return crashed ? ' ' + t + ' loads them when the console reboots.' : ' ' + t + ' loads them at its next start.';
+  }
+
+  // The in-panel question (never alert/confirm/prompt). rows: plan rows or null (a plain question). ticks: each row gets a
+  // checkbox (all ticked) and onYes receives the ticked rows; otherwise onYes receives every row.
+  function rowNote(r) {
+    return (r.clears ? 'clears the saves here' : r.replaces ? 'replaces the saves here' : 'nothing saved here yet') +
+      (r.id !== cartId ? '' : crashed ? '; loads them when the console reboots' :
+        '; restarts it now (play since its last save is lost)');
+  }
+  function openAsk(text, rows, ticks, yesLabel, onYes, back) {
+    closeAsk(false);
+    sv.askText.textContent = text;
+    sv.askList.textContent = '';
+    sv.askList.hidden = !rows;
+    const boxes = [];
+    (rows || []).forEach(function (r) {
+      const li = document.createElement('li'), sm = document.createElement('small');
+      sm.textContent = ' - ' + rowNote(r);
+      if (ticks) {
+        const lab = document.createElement('label'), cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = true;
+        cb.addEventListener('change', function () { sv.askYes.disabled = !boxes.some(function (b) { return b.checked; }); });
+        lab.appendChild(cb); lab.appendChild(document.createTextNode(r.title)); lab.appendChild(sm);
+        li.appendChild(lab); boxes.push(cb);
+      } else { li.appendChild(document.createTextNode(r.title)); li.appendChild(sm); }
+      sv.askList.appendChild(li);
+    });
+    sv.askYes.textContent = yesLabel; sv.askYes.disabled = false;
+    savesAsk = { yes: function () { onYes(ticks ? rows.filter(function (r, i) { return boxes[i].checked; }) : (rows || [])); }, back: back };
+    sv.panel.open = true;
+    sv.ask.hidden = false;
+    sv.askNo.focus();
+  }
+  function closeAsk(cancelled) {
+    if (!savesAsk) return;
+    const back = savesAsk.back; savesAsk = null; sv.ask.hidden = true;
+    if (cancelled) say('Nothing changed.');
+    if (sv.panel.open && shown(back)) { try { back.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  // ---- export, import, text (storage only; the heap is never written back here) ----
+  function savesText() {
+    return SF.build(carts.map(function (c) { return { id: c.id, title: c.title, slots: slotsOf(c.id) }; }), { saved: new Date().toISOString() });
+  }
+  function importSaves(text, name, back) {
+    const r = SF.read(text);
+    if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
+    const p = SF.plan(r.file, carts, slotsOf);
+    const extra = (p.same.length ? ' Already the same here: ' + SF.joinAnd(p.same.map(titleOf)) + '.' : '') +
+      (p.unknown.length ? ' Skipped carts this page does not have: ' + p.unknown.join(', ') + '.' : '');
+    if (!p.rows.length) {
+      say(r.file.carts.length ? 'Nothing imported from ' + name + '.' + extra : 'Nothing imported: ' + name + ' lists no carts.');
+      return;
+    }
+    const go = function (rows) {
+      if (!rows.length) { say('Nothing changed.'); return; }
+      const res = applySaves(rows, 'import');
+      const titles = rows.map(function (x) { return x.title; });
+      say('Imported ' + SF.joinAnd(titles) + ' from ' + name + '.' + restartNote(res) + extra + blockedNote());
+      addLog('saves: imported ' + titles.join(', ') + ' from ' + name, 'ok');
+    };
+    if (!p.rows.some(function (x) { return x.replaces || x.id === cartId; })) { go(p.rows); return; }
+    const when = SF.stamp(r.file.saved);
+    openAsk((when ? 'This file was saved on ' + when + '. ' : '') +
+      'Replace the saves in this browser for the ticked carts? Put back previous saves undoes this. ' +
+      'Close or reload any other tab of this page first, or it may write its old saves back.', p.rows, true, 'Replace', go, back);
+  }
+
+  // ---- persistent storage (feature-detected; persist() only from the button's click) ----
+  function initKeep() {
+    if (!SAVES_UI) return;
+    sv.keep.hidden = true;
+    const st = navigator.storage;
+    if (savesDead || !savesDurable() || !st || typeof st.persist !== 'function' || typeof st.persisted !== 'function') return;
+    try {
+      st.persisted().then(function (p) {
+        sv.keepText.textContent = p ? "This browser has agreed not to clear this page's data when space runs low."
+          : "Browsers may clear a page's data when space runs low.";
+        sv.keepBtn.hidden = !!p; sv.keep.hidden = false;
+      }, function () { /* stays hidden */ });
+    } catch (e) { /* stays hidden */ }
+  }
+
+  // Test hook for the browser checks (RC 5.5): a background tab is hidden, so the frame loop never ticks it. Runs up to n
+  // ticks with these buttons through the frame loop's own path (safe, afterCall, trap and idle handling), ignoring pause
+  // and page visibility. Returns the ticks run.
+  function stepTicks(bits, n) {
+    const want = Math.max(1, Math.min(100000, (n | 0) || 1));
+    let k = 0;
+    while (k < want && M && loaded && !trapped && !idle && !crashed) {
+      const rc = safe(function () { return M._ec_tick(bits & 255); });
+      if (rc === ABORT) break;
+      k++;
+      afterCall(true);
+      if (rc === 1) { onTrap(); break; }
+      if (rc === 2) { idle = true; refreshChip(); break; }
+    }
+    return k;
+  }
+
+  if (SAVES_UI) {
+    sv.askNo.addEventListener('click', function () { closeAsk(true); });
+    sv.askYes.addEventListener('click', function () {
+      const a = savesAsk; if (!a) return;
+      savesAsk = null; sv.ask.hidden = true;
+      a.yes();
+      const f = shown(a.back) ? a.back : sv.exp;
+      try { f.focus(); } catch (e) { /* ignore */ }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && savesAsk && sv.panel.contains(document.activeElement)) closeAsk(true);
+    });
+    sv.panel.addEventListener('toggle', function () { if (sv.panel.open) refreshSavesUi(); else closeAsk(true); });
+
+    sv.btn.addEventListener('click', function () {
+      if (inApp()) { phone.open('saves'); return; }
+      sv.panel.open = true;
+      const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      sv.panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
+      const t = sv.exp.disabled ? sv.panel.querySelector('summary') : sv.exp;
+      try { t.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    });
+
+    sv.exp.addEventListener('click', function () {
+      const out = savesText();
+      if (!out.ids.length) { say('Nothing to export: no cart has saved anything in this browser at this address.'); return; }
+      const name = SF.fileName(new Date());
+      try {
+        const url = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = name; a.hidden = true;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);   // phones may ask before saving: keep the URL a while
+      } catch (e) { say('Could not export here: ' + String((e && e.message) || e) + '. Use Copy save text below instead.'); return; }
+      let framed = false;
+      try { framed = window.top !== window.self; } catch (e) { framed = true; }
+      say('Exporting ' + SF.joinAnd(out.titles) + ' as ' + name + '; check your downloads.' +
+        (framed ? ' If nothing downloads, this framed copy of the page may block downloads: use Copy save text below.' : ''));
+      addLog('saves: exported ' + out.titles.join(', ') + ' as ' + name, 'ok');
+    });
+
+    sv.imp.addEventListener('click', function () { sv.file.value = ''; sv.file.click(); });
+    sv.file.addEventListener('change', function () {
+      const f = sv.file.files && sv.file.files[0];
+      if (!f) return;
+      const name = String(f.name || 'the file').slice(0, 80);
+      if (f.size > SF.MAX_CHARS) { say('Could not import ' + name + ': ' + SF.TOO_BIG + '.'); return; }   // checked before reading
+      const reading = typeof f.text === 'function' ? f.text() : new Promise(function (ok, no) {
+        const r = new FileReader();
+        r.onload = function () { ok(String(r.result)); }; r.onerror = function () { no(r.error); };
+        r.readAsText(f);
+      });
+      reading.then(function (text) { importSaves(text, name, sv.imp); },
+        function () { say('Could not import ' + name + ': the browser could not read it.'); });
+    });
+
+    sv.copyText.addEventListener('click', function () {
+      const out = savesText();
+      if (!out.ids.length) { say('Nothing to copy: no cart has saved anything in this browser at this address.'); return; }
+      sv.text.open = true;
+      sv.textArea.value = out.text;
+      const done = function () {
+        say('Copied the save text for ' + SF.joinAnd(out.titles) + '. Paste it into Import pasted text at the other address.');
+        addLog('saves: copied the save text for ' + out.titles.join(', '), 'ok');
+      };
+      const fallback = function () {
+        try { sv.textArea.focus(); sv.textArea.select(); if (document.execCommand('copy')) { done(); return; } } catch (e) { /* below */ }
+        say('The save text is selected in the box: copy it yourself (Ctrl+C or Cmd+C, or long-press on a phone).');
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(out.text).then(done, fallback);
+        else fallback();
+      } catch (e) { fallback(); }
+    });
+    sv.pasteText.addEventListener('click', function () {
+      const t = sv.textArea.value;
+      if (!t.trim()) { say('Paste save text into the box first.'); try { sv.textArea.focus(); } catch (e) { /* ignore */ } return; }
+      importSaves(t, 'the pasted text', sv.pasteText);
+    });
+
+    sv.clear.addEventListener('click', function () {
+      const id = cartId, t = titleOf(id);
+      if (!slotsOf(id).length) { say('Nothing to clear: ' + t + ' has no saves here.'); return; }
+      openAsk('Clear the saves for ' + t + ' in this browser? ' + t + ' restarts with nothing saved, and play since its last save is lost. ' +
+        (id === PREVIEW_ID ? '' : 'Put back previous saves undoes this. ') + 'Close or reload any other tab of this page first.', null, false, 'Clear', function () {
+        const res = applySaves([{ id: id, slots: [] }], 'clear');
+        say('Cleared the saves for ' + t + '.' + (res.restarted ? ' ' + t + ' restarted with nothing saved.' : restartNote(res)));
+        addLog('saves: cleared ' + t, 'ok');
+      }, sv.clear);
+    });
+
+    sv.prev.addEventListener('click', function () {
+      const pf = prevFile();
+      if (!pf) { refreshSavesUi(); return; }
+      const p = SF.plan(pf, carts, slotsOf);
+      if (!p.rows.length) { say('Nothing to put back: the saves here already match the previous saves.'); return; }
+      const when = SF.stamp(pf.saved);
+      openAsk('Put back the saves from before ' + changeWords(pf.change) + (when ? ' on ' + when : '') + '? ' +
+        'What they replace becomes the previous saves, so you can swap back.', p.rows, false, 'Put back', function (rows) {
+        const res = applySaves(rows, 'put-back');
+        const titles = rows.map(function (x) { return x.title; });
+        say('Put back the previous saves of ' + SF.joinAnd(titles) + '.' + restartNote(res));
+        addLog('saves: put back ' + titles.join(', '), 'ok');
+      }, sv.prev);
+    });
+
+    sv.keepBtn.addEventListener('click', function () {
+      const no = function () { sv.keepBtn.disabled = false; sv.keepText.textContent = 'This browser cannot be asked here.'; sv.keepBtn.hidden = true; };
+      sv.keepBtn.disabled = true;
+      sv.keepText.textContent = 'Asking the browser...';
+      try {
+        navigator.storage.persist().then(function (ok) {
+          sv.keepBtn.disabled = false;
+          sv.keepText.textContent = ok ? "Done: this browser agreed not to clear this page's data when space runs low. Clearing site data still removes it."
+            : 'Not granted. Export a save file now and then.';
+          sv.keepBtn.hidden = true;
+        }, no);
+      } catch (e) { no(); }
+    });
+  }
+
+  // ---- log panel ----------------------------------------------------------------------------------------
+  let logN = 0;
+  function addLog(text, cls, line, col, path, msg) {
+    const li = document.createElement('li');
+    if (cls) li.className = cls;
+    const t = document.createElement('span'); t.textContent = text; li.appendChild(t);
+    if (line > 0) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
+      b.textContent = placeText(path, line);
+      b.addEventListener('click', function () { openAt(path, line, col, msg); });
+      li.appendChild(document.createTextNode(' ')); li.appendChild(b);
+    }
+    const ul = el.logList;
+    const stick = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8;
+    ul.appendChild(li); logN++;
+    while (ul.children.length > 200) { ul.removeChild(ul.firstChild); logN--; }
+    el.logCount.textContent = '(' + ul.children.length + ')';
+    if (stick) ul.scrollTop = ul.scrollHeight;
+  }
+
+  // many lines in one drain: keep only the last 200, touch the layout once
+  function addLogBatch(lines, cls) {
+    if (lines.length > 200) lines = lines.slice(lines.length - 200);
+    if (!lines.length) return;
+    const ul = el.logList;
+    const stick = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8;
+    const frag = document.createDocumentFragment();
+    lines.forEach(function (text) {
+      const li = document.createElement('li');
+      if (cls) li.className = cls;
+      const t = document.createElement('span'); t.textContent = text; li.appendChild(t);
+      frag.appendChild(li);
+    });
+    ul.appendChild(frag);
+    while (ul.children.length > 200) ul.removeChild(ul.firstChild);
+    el.logCount.textContent = '(' + ul.children.length + ')';
+    if (stick) ul.scrollTop = ul.scrollHeight;
+  }
+
+  // a Log line with one action button
+  function addLogAction(text, cls, label, fn) {
+    addLog(text, cls);
+    const li = el.logList.lastElementChild;
+    if (!li) return null;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label;
+    b.addEventListener('click', fn);
+    li.appendChild(document.createTextNode(' ')); li.appendChild(b);
+    return b;
+  }
+
+  // ---- status line, chip and LED -------------------------------------------------------------------------
+  function ledState() {
+    if (!loaded || idle) return 'off';
+    if (trapped) return 'trap';
+    if (paused) return 'pause';
+    return 'running';
+  }
+  function refreshChip() {
+    let label, cls;
+    if (crashed) { label = 'STOPPED'; cls = 'chip-idle'; }
+    else if (trapped) { label = 'TRAP'; cls = 'chip-trap'; }
+    else if (errCount > 0) { label = 'ERRORS'; cls = 'chip-errors'; }
+    else if (paused) { label = 'PAUSED'; cls = 'chip-paused'; }
+    else if (!loaded || idle) { label = 'IDLE'; cls = 'chip-idle'; }
+    else { label = 'LIVE'; cls = 'chip-live'; }
+    el.chip.textContent = label;
+    el.chip.className = 'chip ' + cls;
+    if (phone) phone.status(errCount, label);
+    let ls = crashed ? 'off' : trapped ? 'trap' : (!loaded || idle) ? 'off' : paused ? 'pause' : 'running';
+    if (trapped && !loaded && !crashed) ls = 'trap';
+    el.led.className = 'led st-' + ls + (errCount > 0 && !trapped && !paused && !crashed && loaded ? ' has-errors' : '');
+    el.pause.hidden = !(paused && !trapped && loaded);
+    el.run.textContent = paused ? 'Run' : 'Pause';
+    el.run.setAttribute('aria-label', paused ? 'Run' : 'Pause');
+  }
+  let insertNote = null;                   // { text, value }: what an Insert says about its check, kept in the status line until the text is edited
+  // parts: array of strings or { link, line, col }
+  function setStatus(parts) {
+    const s = el.status;
+    s.textContent = '';
+    if (insertNote && editor.textarea.value !== insertNote.value) insertNote = null;
+    const noted = !!insertNote && parts.length > 0;
+    s.classList.toggle('with-note', noted);
+    if (noted) { parts = parts.slice(); parts.push(insertNote.text); }
+    if (usingJS && M && parts.length && !parts.some(function (q) { return typeof q === 'string' && q.indexOf('pure-JS') >= 0; })) {
+      parts = parts.slice(); parts.push(' ' + MID + ' pure-JS console (slower)');
+    }
+    parts.forEach(function (p) {
+      if (typeof p === 'string') { s.appendChild(document.createTextNode(p)); return; }
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
+      b.textContent = p.link;
+      b.addEventListener('click', function () { if (p.fn) p.fn(); else openAt(p.path, p.line, p.col); });
+      s.appendChild(b);
+    });
+  }
+
+  // ---- the files of the open cart ------------------------------------------------------------------------
+  const bufKey = function (path) { return cartId + '\n' + path; };
+  function cartOrig() { return origOf(cartById(cartId)); }
+  // the files of the open cart's original as { path: text }, or null for a cart that has none
+  function origFilesNow() {
+    const c = cartById(cartId);
+    if (!hasOriginal(c)) return null;
+    if (c.origFiles) return c.origFiles;
+    const o = {}; o[EP.CartFiles.ENTRY] = c.orig;
+    return o;
+  }
+  // the original text of the file on screen, undefined for a file the original does not have
+  function originalOfActive() {
+    const o = origFilesNow();
+    return o !== null && Object.prototype.hasOwnProperty.call(o, session.active) ? o[session.active] : undefined;
+  }
+  // whether the project on screen is the original, file for file
+  function isOriginalNow() {
+    const o = origFilesNow();
+    return o !== null && session.order.length === Object.keys(o).length && session.order.every(function (p) { return Object.prototype.hasOwnProperty.call(o, p) && textOf(p) === o[p]; });
+  }
+  function multi() { return session.order.length > 1; }
+  function textOf(path) { return path === session.active && editor ? editor.getValue() : session.texts[path]; }
+  function currentProject() {
+    const files = {};
+    session.order.forEach(function (p) { files[p] = textOf(p); });
+    return { id: cartId, entry: session.entry, files: files };
+  }
+  function saveView() {
+    const v = editor.getView();
+    session.view[session.active] = { sel: [v.start, v.end], scroll: [v.scrollLeft, v.scrollTop] };
+  }
+  function viewOf(path) {
+    const v = session.view[path];
+    return v ? { start: v.sel[0], end: v.sel[1], scrollLeft: v.scroll[0], scrollTop: v.scroll[1] } : undefined;
+  }
+  function manifestNow() {
+    saveView();
+    return { entry: session.entry, files: session.order.slice(), tabs: session.tabs.slice(), active: session.active, view: session.view };
+  }
+  // tabs, the active tab, caret and scroll: only a project of several files keeps them
+  function persistView() {
+    clearTimeout(viewTimer);
+    if (!cartReady || !editor || !multi()) return;
+    cartStore.writeManifest(cartId, manifestNow(), cartOrig());
+  }
+  let viewTimer = 0;
+  function scheduleView() {
+    if (!multi()) return;
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(persistView, 800);
+  }
+  let fileUi = null, fileHost = null;
+  function fitPhoneActions() {
+    const group = el.copyCart.closest('.ph-grp');   // four buttons sit two by two, three in a row
+    if (group) { group.classList.toggle('two', multi()); group.classList.toggle('three', !multi()); }
+  }
+  function refreshFiles() {
+    if (!fileUi) return;
+    fileHost.hidden = false;
+    fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
+    el.copyCart.hidden = !multi();
+    fitPhoneActions();
+    const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
+    const orig = hasOriginal(cartById(cartId)) ? origFilesNow() : null;
+    fileUi.render({
+      files: session.order.map(function (p) {
+        return { path: p, entry: p === session.entry, imported: reach.indexOf(p) >= 0, errors: errorRows(rowsFor(p)).length, trap: !!trapAt && trapAt.path === p,
+          changed: orig !== null && Object.prototype.hasOwnProperty.call(orig, p) && textOf(p) !== orig[p], recovered: session.recovered.has(p) };
+      }),
+      tabs: session.tabs, active: session.active
+    });
+    if (phone) {
+      const others = session.order.filter(function (p) { return p !== session.active; });
+      phone.otherFiles(others.reduce(function (n, p) { return n + errorRows(rowsFor(p)).length; }, 0), !!trapAt && others.indexOf(trapAt.path) >= 0);
+    }
+  }
+  // diagnostics are kept for the whole project; the editor shows the rows of the file on screen
+  let lastDiag = [], trapAt = null;
+  function rowsFor(path) { return lastDiag.filter(function (d) { return (d.path || session.entry) === path; }); }
+  function applyMarks() {
+    editor.setDiagnostics(rowsFor(session.active));
+    if (trapAt && trapAt.path === session.active) editor.setTrap(trapAt.line, trapAt.msg); else editor.clearTrap();
+  }
+  function setDiag(rows) { lastDiag = rows; applyMarks(); refreshFiles(); }
+  function errorRows(rows) { return rows.filter(function (d) { return ERROR_KINDS.has(d.kind); }); }
+  function errorsText(rows) {
+    const errs = errorRows(rows), where = {};
+    errs.forEach(function (d) { where[d.path || session.entry] = true; });
+    const files = Object.keys(where);
+    return errs.length + (errs.length === 1 ? ' error' : ' errors') + (!multi() ? '' : files.length === 1 ? ' in ' + files[0] : ' in ' + files.length + ' files');
+  }
+  function openAt(path, line, col, msg) {
+    const go = function () {
+      if (path && path !== session.active) {
+        if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
+        switchTo(path);
+      }
+      const k = inApp() ? editor.errorOn(line) : -1;       // the phone bubble must show the message of the line it lands on
+      const stillCurrent = !!msg && errorRows(rowsFor(session.active)).some(function (d) { return d.line === line && d.msg === msg; });   // an older Log row may name an error that is gone
+      if (k >= 0) editor.jumpToError(k, stillCurrent ? { msg: msg, col: col } : null); else editor.jumpTo(line, col || 0);
+    };
+    if (inApp()) phone.showCode(go); else go();      // in app mode the editor is a sheet: it has to be showing before it can take the caret
+  }
+  // the file with the first error is the one on screen if it has any, else the first in the cart's order
+  function goToFirstError() {
+    const path = [session.active].concat(session.order).find(function (p) { return errorRows(rowsFor(p)).length > 0; });
+    if (!path) return;
+    phone.showCode(function () {
+      if (path !== session.active) switchTo(path);
+      if (editor.firstError()) editor.jumpToError(0);
+    });
+  }
+  function placeText(path, line) { return multi() && path ? path + ':' + line : 'line ' + line; }
+  // after a jump: jumped to <name> (<file>:<n>) - Back to <file>:<m>; Back is a status link (the editor's callback; onNavigate above is the one-file original)
+  function onNavigateFiles(fromLine, toLine, label, fromPath, toPath) {
+    const there = placeText(toPath, toLine);
+    setStatus(['jumped to ' + (label ? label + ' (' + there + ')' : there) + ' - ',
+      { link: 'Back to ' + placeText(fromPath, fromLine), fn: function () { openAt(fromPath || null, fromLine, 0); } }]);
+  }
+
+  // what the editor's tools know of the other files of the cart (EP.Sym) and how they open one
+  function openFile(path, line, col) {
+    if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart']); return false; }
+    openAt(path, line, col);
+    return true;
+  }
+  EP.Sym.setCartSource(function () {
+    if (!multi()) return null;
+    return { active: session.active, entry: session.entry, files: session.order.map(function (p) { return { path: p, text: p === session.active ? '' : session.texts[p] }; }) };
+  });
+  function cartFnNames() { return EP.Sym.namesOf(EP.Sym.indexFor(editor.getValue()).all, 'fn'); }
+  function showFile(path) {
+    session.active = path;
+    if (phone) phone.fileName(path);
+    editor.setBuffer(bufKey(path), session.texts[path], viewOf(path));
+    lastCompiledSrc = null;
+    applyMarks();
+  }
+  function switchTo(path) {
+    if (path === session.active || session.order.indexOf(path) < 0) return;
+    persistDraft();
+    session.texts[session.active] = editor.getValue();
+    saveView();
+    if (session.tabs.indexOf(path) < 0) session.tabs.push(path);
+    closeConfirm();                                  // the Revert question was about the file that was on screen
+    showFile(path);
+    persistView();
+    refreshFiles();
+    if (!inApp() || document.activeElement === editor.textarea) editor.focus();   // a phone's keyboard comes up only when the caret already had it
+  }
+  function openStoredProject(c) {
+    const stored = cartStore.read(c.id, origOf(c));
+    session.entry = stored.entry;
+    session.order = stored.order.slice();
+    session.texts = Object.assign({}, stored.files);
+    session.tabs = stored.tabs.slice();
+    session.view = stored.view;
+    session.recovered = new Set(stored.recovered);
+    lastDiag = []; trapAt = null;
+    showFile(stored.active);
+    refreshFiles();
+    return stored;
+  }
+  function logBadManifest() { addLog('the saved list of files could not be read: it was kept in browser storage and the files were found again', 'warn'); }
+  function reportStored(stored) {
+    if (stored.badKey) logBadManifest();
+    if (stored.badHeld) addLog('the saved list of files could not be read and browser storage has no room to set it aside, so it was left where it is: the files are shown as found, and the list is not rewritten until a reload finds room', 'err');
+    if (stored.recovered.length) addLog('recovered ' + stored.recovered.join(', ') + ': saved text that the list of files did not name, now files of this cart', 'warn');
+    if (stored.missing.length) addLog('the list of files named ' + stored.missing.join(', ') + ', whose text is no longer in browser storage', 'warn');
+    if (stored.skipped.length) addLog('browser storage holds text under a file name this page cannot show (' + stored.skipped.join(', ') + '); it was left alone', 'warn');
+    if (stored.badKey || stored.recovered.length) persistView();
+  }
+
+  // ---- file operations: what the tab strip and the file list ask for --------------------------------------
+  function checkName(name, from) {
+    if (!EP.CartBundle.validName(name)) return 'A file name is lowercase letters, digits, _ and - followed by .ember (no folders).';
+    if (name.length > EP.CartBundle.MAX_NAME_CHARS) return 'A file name is at most ' + EP.CartBundle.MAX_NAME_CHARS + ' characters.';
+    if (name !== from && session.order.indexOf(name) >= 0) return name + ' already exists.';
+    return '';
+  }
+  const NAME_ROOM = EP.CartBundle.MAX_NAME_CHARS - '.ember'.length;
+  function freeName(base) {
+    let name = base.slice(0, NAME_ROOM) + '.ember', n = 2;
+    while (session.order.indexOf(name) >= 0) { const num = String(n++); name = base.slice(0, NAME_ROOM - num.length) + num + '.ember'; }
+    return name;
+  }
+  function addFileTo(path, text) {
+    session.texts[path] = text;
+    session.order.push(path);
+    session.tabs.push(path);
+    cartStore.addFile(cartId, path, text, manifestNow(), cartOrig());
+  }
+  function createFile(name) {
+    if (lockedCart()) return;
+    persistDraft();
+    addFileTo(name, '// ' + name + '\n');
+    switchTo(name);
+    if (inApp()) phone.showCode();
+  }
+  function duplicateFile(path) {
+    if (lockedCart()) return;
+    persistDraft();
+    const text = textOf(path);
+    const copy = '-copy';
+    addFileTo(freeName(path.replace(/\.ember$/, '').slice(0, NAME_ROOM - copy.length - 2) + copy), text);
+    switchTo(session.order[session.order.length - 1]);
+    if (inApp()) phone.showCode();
+  }
+  function selectFile(path) { if (inApp()) phone.showCode(function () { switchTo(path); }); else switchTo(path); }
+  function closeTab(path) {
+    const i = session.tabs.indexOf(path);
+    if (i < 0 || session.tabs.length < 2) return;
+    session.tabs.splice(i, 1);
+    if (path === session.active) switchTo(session.tabs[Math.min(i, session.tabs.length - 1)]);
+    else { persistView(); refreshFiles(); }
+  }
+  function removeFile(path) {
+    if (lockedCart() || path === session.entry || session.order.indexOf(path) < 0) return;
+    persistDraft();
+    if (session.active === path) {
+      const i = session.tabs.indexOf(path);
+      switchTo(session.tabs[i + 1] || session.tabs[i - 1] || session.entry);
+    }
+    session.order = session.order.filter(function (p) { return p !== path; });
+    session.tabs = session.tabs.filter(function (p) { return p !== path; });
+    delete session.texts[path]; delete session.view[path]; session.recovered.delete(path);
+    cartStore.removeFile(cartId, path, manifestNow(), cartOrig());
+    refreshFiles();
+    addLog('deleted ' + path, 'ok');
+    compile('edit');
+  }
+  function importersOf(path) {
+    return session.order.filter(function (p) { return p !== path; }).map(function (p) {
+      return { path: p, count: EP.CartBundle.importRefs(textOf(p)).filter(function (r) { return r.name === path; }).length };
+    }).filter(function (i) { return i.count > 0; });
+  }
+  // Each importer changed is one undo step in its own file; the renamed file keeps its history.
+  function renameFile(from, to, updateImports) {
+    if (lockedCart()) return;
+    persistDraft();
+    session.texts[session.active] = editor.getValue();
+    if (!cartStore.stageFile(cartId, to, textOf(from))) {
+      const m = 'browser storage did not take the renamed file, so ' + from + ' was not renamed: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return;
+    }
+    const back = session.active;
+    if (updateImports) {
+      importersOf(from).forEach(function (im) {
+        const changed = EP.CartBundle.retarget(textOf(im.path), from, to).text;
+        switchTo(im.path);
+        editor.replaceAll(changed, { notify: false, kind: 'rename', keepView: true });
+        draftDirty = true; persistDraft();
+      });
+      switchTo(back);
+    }
+    const text = textOf(from);
+    const move = function (p) { return p === from ? to : p; };
+    session.order = session.order.map(move);
+    session.tabs = session.tabs.map(move);
+    session.texts[to] = text; delete session.texts[from];
+    if (session.view[from]) { session.view[to] = session.view[from]; delete session.view[from]; }
+    if (session.recovered.delete(from)) session.recovered.add(to);
+    if (session.active === from) { session.active = to; if (phone) phone.fileName(to); }
+    editor.renameBuffer(bufKey(from), bufKey(to));
+    cartStore.renameFile(cartId, from, to, manifestNow(), cartOrig());
+    refreshFiles();
+    compile('edit');
+  }
+  function installFilesUi() {
+    const host = $('fileTabs');
+    if (!host || !EP.FilesUi) return;
+    fileHost = host;
+    fileUi = EP.FilesUi.create(host, { select: selectFile, close: closeTab, check: checkName, create: createFile, importers: importersOf,
+      rename: renameFile, remove: removeFile, duplicate: duplicateFile });
+    ['keyup', 'click', 'scroll'].forEach(function (n) { el.editor.addEventListener(n, scheduleView, true); });
+    ['pointerdown', 'mousedown'].forEach(function (t) {                  // a tap on a tab keeps the soft keyboard up, as on the status line
+      host.addEventListener(t, function (e) { if (inApp() && e.target.closest('.ft-name, .ft-close')) e.preventDefault(); });
+    });
+    dockFiles();
+  }
+  let filesHost = null;
+  function dockFiles() { if (fileUi && filesHost) fileUi.dock(filesHost); }
+
+  // ---- Revert file, Revert cart and the kept project -----------------------------------------------------
+  // The cart's files become exactly `files` (path -> text, the entry among them). Text is written before the list names it,
+  // and removed files go last, so an interruption leaves a file too many, never one too few.
+  function applyFiles(files, kind, tabs) {
+    const entry = session.entry;
+    const names = Object.keys(files).filter(function (p) { return p !== entry; });
+    const gone = session.order.filter(function (p) { return p !== entry && names.indexOf(p) < 0; });
+    if (session.active !== entry) switchTo(entry);
+    names.forEach(function (p) { session.texts[p] = files[p]; cartStore.writeFile(cartId, p, files[p], cartOrig()); });
+    gone.forEach(function (p) { delete session.texts[p]; });
+    session.order = [entry].concat(names);
+    session.tabs = tabs || openTabsOf(entry, names);
+    session.view = {};
+    session.recovered.clear();
+    gone.forEach(function (p) { store.del(cartStore.keys.fdraft(cartId, p)); });
+    editor.replaceAll(files[entry], { notify: false, kind: kind });   // one undo step
+    session.texts[entry] = files[entry];
+    draftDirty = true; persistDraft();
+    cartStore.writeManifest(cartId, manifestNow(), cartOrig());   // last: the original's manifest is dropped only when no draft is left
+    refreshFiles();
+  }
+  function revertCart() {
+    const c = cartById(cartId);
+    if (!hasOriginal(c)) return;
+    clearTimeout(compileTimer);
+    persistDraft();
+    const kept = cartStore.keepProject(cartId, currentProject().files, origOf(c), holdsHungProject());
+    if (kept === 'failed') {
+      const m = 'browser storage did not take the project, so Revert cart left it as it is: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return;
+    }
+    restoredPending = false;                         // the original does not descend from a restored stuck text: its stuck copy stays
+    applyFiles(origProject(c).files, 'revert', [session.entry]);
+    compile('reset');
+    if (kept === 'kept') offerKeptProjects(cartId, 'the project the revert replaced is kept in browser storage');
+  }
+  function restoreProject(id, key, bound) {
+    const entry = cartStore.keptProjects(id).find(function (e) { return e.key === key; });
+    if (!entry) { setStatus(['that project is no longer in browser storage']); return; }
+    if (entry.raw !== bound) { outOfDate(); return; }
+    clearTimeout(compileTimer);
+    persistDraft();
+    enterCart(id);
+    const c = carts.find(function (x) { return x.id === id; });
+    const tx = cartStore.journal();
+    const restoredEntry = entry.files[session.entry];
+    const stored = cartStore.swapKept(id, key, currentProject().files, c ? origOf(c) : '', tx, holdsHungProject()) &&
+      Object.keys(entry.files).every(function (p) { return p === session.entry || tx.set(cartStore.keys.fdraft(id, p), entry.files[p]); }) &&
+      tx.entry(id, restoredEntry, cartOrig());
+    if (!stored) {
+      tx.rollback();
+      const m = 'browser storage did not take the restored project and the one it replaces, so nothing was restored: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return;
+    }
+    restoredPending = false;
+    applyFiles(entry.files, 'restore');
+    if (entry.hung) holdKeptHung();
+    else compile('edit');
+    addLog('the kept project is back (a project it replaced is kept in its place; the plain original is not)', 'ok');
+    offerKeptProjects(id, 'a project is kept in browser storage');
+  }
+  // a restored project that hung the compiler is held only until the first edit, Ctrl+S, cart switch or reload; it is saved
+  // as the draft, so those compile it under the hung-compile guard
+  function holdKeptHung() {
+    restoredPending = true; heldKeptProject = true;
+    clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
+    setDiag([]); errCount = 0; refreshChip();
+    setStatus(['restored project held ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it hung the compiler earlier)']);
+  }
+  // every kept project of the cart, the newest first, each with Restore and Discard bound to its exact stored text
+  function offerKeptProjects(id, text) {
+    cartStore.keptProjects(id).forEach(function (e, i) {
+      const names = Object.keys(e.files).join(', ');
+      addStuckLog((e.hung ? 'a draft that hung the compiler earlier is kept in browser storage' : text) + (i ? ' (an older one: ' : ' (') + names + ').', id, function () { restoreProject(id, e.key, e.raw); }, e.key, e.raw, 'Restore the project', 'project');
+    });
+  }
+
+  // ---- compile / load results (spec 4.B.9) --------------------------------------------------------------
+  function logDiagnostics(diag) {
+    const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
+    const key = errs.map(function (d) { return d.path + ':' + d.line + ':' + d.col + ':' + d.msg; }).join('|');
+    if (key && key !== lastErrKey) {
+      errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col, d.path, d.msg); });
+      if (errs.length > 5) addLog('(' + (errs.length - 5) + ' more errors)', 'err');
+    }
+    lastErrKey = key;
+    const warns = diag.filter(function (d) { return d.kind === 'warn'; });
+    const wkey = warns.map(function (d) { return d.path + ':' + d.line + ':' + d.msg; }).join('|');
+    if (wkey && wkey !== lastWarnKey) {
+      warns.slice(0, 5).forEach(function (d) { addLog('warning: ' + d.msg, 'warn', d.line, d.col, d.path); });
+      if (warns.length > 5) addLog('(' + (warns.length - 5) + ' more warnings)', 'warn');
+    }
+    lastWarnKey = wkey;
+  }
+
+  function showTrap() {
+    trapped = true;
+    const phase = stat(12);
+    let at = seam.whereLive(stat(11)), msg = 'runtime trap';
+    const raw = safe(function () { return M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()); });
+    if (raw !== ABORT) {
+      const recs = parseDiag(raw).filter(function (d) { return d.kind === 'trap'; });
+      if (recs.length) { const r = recs[recs.length - 1]; msg = r.msg; if (r.line > 0) at = seam.whereLive(r.line); }
+    }
+    const line = at.line;
+    trapAt = { path: at.path, line: line, msg: msg };
+    applyMarks(); refreshFiles();                    // the trap shows only in its own file; the active tab never changes by itself
+    el.trapMsg.textContent = msg;
+    el.trapLine.textContent = line > 0 ? placeText(at.path, line) : '';
+    el.trapLine.hidden = !(line > 0);
+    el.trapLine.onclick = function () { openAt(at.path, line, 0); };
+    const h = EP.Editor.hintFor(msg, cartFnNames());
+    el.trapHint.textContent = h || '';
+    el.trapHint.hidden = !h;
+    el.trapResume.hidden = !(phase === 2 || phase === 3);
+    el.trap.hidden = false;
+    addLog('TRAP: ' + msg, 'err', line, 0, at.path);
+    setStatus(['trapped ' + MID + ' ' + msg]);
+    refreshChip();
+  }
+  function hideTrap() {
+    trapped = false;
+    el.trap.hidden = true;
+    if (trapAt) { trapAt = null; editor.clearTrap(); refreshFiles(); }
+  }
+
+  function shortCount(n) { return n < 1000 ? String(n) : (Math.round(n / 100) / 10) + 'k'; }
+  function compiledSizeLogSuffix() {
+    const ops = stat(14);
+    return ops > 0 ? ' ' + MID + ' ' + ops.toLocaleString('en-US') + ' ops, ' + stat(15).toLocaleString('en-US') + ' literal bytes' : '';
+  }
+  function compiledOpsSuffix() {
+    const ops = stat(14);
+    return ops > 0 ? ' ' + MID + ' ' + shortCount(ops) + '\u00a0ops' : '';
+  }
+
+  function handleLoad(r, mode) {
+    // mode: 'edit' | 'reset' | 'boot'
+    const diag = r.diag;
+    logDiagnostics(diag);
+    const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
+    const id = stat(10);
+    if (r.rc === -1) {
+      errCount = errs.length;
+      setDiag(diag);
+      setStatus([errorsText(diag) + ' ' + MID + ' ' +
+        (loaded ? 'still running build #' + id : 'nothing running yet')]);
+      refreshChip();
+      return;
+    }
+    // some program is now installed
+    errCount = 0;
+    loaded = true;
+    setDiag([]);
+    hideTrap();
+    idle = stat(4) === 2;
+    const ms = Math.round(r.ms * 10) / 10;
+    if (r.rc === -2) {
+      if (stat(12) !== 0) { showTrap(); return; }
+      idle = true;
+      setStatus(['@entry declined to start']);
+      refreshChip();
+      return;
+    }
+    if (r.rc === 0) {
+      setStatus(['restarted ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix()]);
+      addLog('compiled ' + MID + ' build #' + id + ' ' + MID + ' ' + (mode === 'boot' ? 'loaded' : 'restarted') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
+    } else {
+      const k = stat(7), a = stat(8), rs = stat(9);
+      addLog('hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' kept ' + k + (a > 0 ? ', new ' + a : '') + (rs > 0 ? ', reset ' + rs : '') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
+      const parts = ['hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix() + ' ' + MID + ' kept\u00a0' + k];
+      if (a > 0) parts.push(' ' + MID + ' new ' + a);
+      if (rs > 0) {
+        parts.push(' ' + MID + ' reset ' + rs + ': ');
+        const recs = diag.filter(function (d) { return d.kind === 'reset'; });
+        recs.forEach(function (d, i) {
+          if (i) parts.push(', ');
+          parts.push({ link: d.msg, line: d.line, col: d.col, path: d.path });
+          addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col, d.path);
+        });
+        const more = resetMoreText(rs, recs.length);
+        if (more) { parts.push(more); addLog('reset by the hot swap: ' + (rs - recs.length) + ' more (not listed)', 'warn'); }
+        if (rs > (k + rs) / 2) parts.push(' ' + MID + ' most state was reset: press Reset for a clean start');
+      }
+      setStatus(parts);
+    }
+    if (idle) setStatus(['idle ' + MID + ' add an @on_tick function to run every frame']);
+    refreshChip();
+  }
+
+  function compile(mode) {
+    if (!M || crashed) return;
+    clearTimeout(compileTimer);
+    const wasRestored = restoredPending && !heldKeptProject;
+    if (restoredPending) { restoredPending = false; heldKeptProject = false; draftDirty = true; }
+    persistDraft();                                  // the guard rebuilds the project from storage and compares the marker with it: save it first
+    if (wasRestored && session.active !== session.entry) cartStore.writeEntry(cartId, session.texts[session.entry], cartOrig());
+    const proj = currentProject();
+    const src = proj.files[session.entry];
+    lastCompiledSrc = editor.getValue();
+    const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
+    const r = ecLoad(proj, flags);
+    if (!r) return;
+    if (discardedStuck.get(cartId) === src) discardedStuck.delete(cartId);   // it compiled: a discard of its old copy must not hide it from the backup
+    if (wasRestored) {
+      if (restoredStuck.get(cartId) === src) restoredStuck.delete(cartId);   // this very text compiled: it is no longer suspect
+      if (cartStore.draftsDurable(cartId, session.order)) {
+        cartStore.dropStuck(cartId);
+        addLog('the restored stuck draft finished compiling (it no longer hangs), so its stuck copy was removed', 'ok');
+      } else addLog('the restored stuck draft finished compiling, but browser storage did not take all of its files, so the stuck copy is kept', 'warn');
+    }
+    if (r.rc === -1 && mode === 'reset' && loaded) {
+      // Reset with a source that does not compile: restart the last good build and keep the errors shown.
+      handleLoad(r, mode);
+      const seedOk = safe(function () { M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1); });
+      if (seedOk === ABORT) return;
+      const rr = safe(function () { return M._ec_reset(); });
+      if (rr === ABORT) return;
+      afterCall();
+      hideTrap();
+      idle = stat(4) === 2;
+      if (rr === -2 && stat(12) !== 0) showTrap();
+      setStatus([errorsText(r.diag) + ' ' + MID + ' restarted the last good build #' + stat(10)]);
+      refreshChip();
+      return;
+    }
+    handleLoad(r, mode);
+  }
+
+  const heldBack = new Set();           // carts whose stored project hung the compiler but could not be set aside: the original runs once
+  // cold-load a cart: its draft, else its original; a draft that does not compile falls back to the original
+  function coldLoadCart(id) {
+    if (shareUi) shareUi.closePop(false);
+    if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
+    const c = cartById(id) || carts[0];
+    clearTimeout(compileTimer);
+    cartId = c.id;
+    restoredPending = false;
+    cartReady = true;
+    editor.setReadOnly(!!c.preview && !EMBED, PREVIEW_READ_ONLY);
+    document.documentElement.classList.toggle('previewing', lockedCart());
+    document.documentElement.classList.toggle('no-original', !hasOriginal(c));
+    refreshPreviewBar();
+    if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
+    safe(function () { writeSaves(cartId); });
+    savesOnCartLoad();
+    const stored = openStoredProject(c);             // switching back to a cart keeps each file's undo when its text matches
+    if (musicHook) musicHook.onCartSwitch();
+    lastErrKey = ''; lastWarnKey = '';
+    loaded = false; idle = false; hideTrap(); errCount = 0;
+    reportStored(stored);
+    let r = ecLoad(heldBack.delete(c.id) ? origProject(c) : cartStore.projectOf(c.id, stored), 1);   // the text as stored, not as the editor normalised it
+    if (!r) return;
+    if (r.rc === -1 && hasOriginal(c) && !isOriginalNow()) {
+      const bad = r;
+      r = ecLoad(origProject(c), 1);
+      if (!r) return;
+      loaded = true;
+      handleLoad(r, 'boot');
+      errCount = bad.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length;
+      setDiag(bad.diag);
+      setStatus([errorsText(bad.diag) + ' ' + MID + ' your saved draft did not compile; running the original, build #' + stat(10)]);
+      refreshChip();
+      return;
+    }
+    handleLoad(r, 'boot');
+  }
+
+  // the hung-compile notice (4.B.9): the draft was set aside, the original runs; Restore puts the text in the editor.
+  // Invariants: nothing the user wrote is lost silently (text this replaces is kept under keyPrev(id) unless it equals the
+  // original, the incoming text or the stuck copy); stuck text never enters a backup and never compiles by itself
+  // (restoredPending, no draft write); every Log link is bound to the exact text it was created for.
+  // the cart's stuck copy, or the stuck text restored earlier this session (its stuck copy may since have been removed by a
+  // compile of an edited descendant): one predicate for backups, restores and undo
+  function isStuckText(id, t) { return typeof t === 'string' && (t === store.get(keyStuck(id)) || t === restoredStuck.get(id)); }
+  // true when the text was kept, false when nothing needed keeping, null when storage did not take the copy (nothing was changed)
+  function keepReplaced(id, cur, incoming) {
+    const c = cartById(id);
+    const known = function (s) { return s === incoming || (typeof s === 'string' && (s === store.get(keyStuck(id)) || s === discardedStuck.get(id))) || (hasOriginal(c) && s === c.orig); };   // recoverable elsewhere
+    if (!cur || known(cur)) return false;
+    const old = store.get(keyPrev(id));
+    // an older backup that is real user text is appended under the new one, so a second restore never overwrites it
+    const keepOld = typeof old === 'string' && old.length && old !== cur && !known(old);
+    store.set(keyPrev(id), keepOld ? cur + '\n// ---- older backup ----\n' + old : cur);
+    if (store.durable(keyPrev(id))) return true;
+    if (typeof old === 'string') store.set(keyPrev(id), old); else store.del(keyPrev(id));
+    return null;
+  }
+  function outOfDate() {
+    const m = 'that Log line is out of date: the kept text has changed since it was written, so nothing was changed';
+    addLog(m, 'warn'); setStatus([m]);
+  }
+  function enterCart(id) {
+    if (cartId === id) return;
+    if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+    persistView();
+    el.cart.value = id;
+    if (id !== PREVIEW_ID) { prefs.cart = id; savePrefs(); }
+    coldLoadCart(id);
+  }
+  // puts stored text t in the editor for cart id (switching carts like the cart picker does); returns whether the text it
+  // replaced was kept, or null when storage did not take that copy and nothing was restored. Stuck text is never compiled or
+  // saved as the draft until the user edits it or presses Ctrl+S.
+  function putInEditor(id, t) {
+    clearTimeout(compileTimer);
+    persistDraft();                                  // unsaved keystrokes reach storage before anything is replaced
+    enterCart(id);
+    if (session.active !== session.entry) switchTo(session.entry);
+    const cur = editor.getValue();                   // the draft (or the original) as the editor shows it, restored-uncompiled text included
+    clearTimeout(draftTimer); draftDirty = false;    // a pending save of the old text must not overwrite the incoming text
+    const kept = keepReplaced(id, cur, t);
+    if (kept === null) {
+      const m = 'browser storage did not take your edits, so nothing was restored: free some browser storage and try again';
+      addLog(m, 'err'); setStatus([m]);
+      return null;
+    }
+    const isStuck = isStuckText(id, t);
+    if (isStuck) { restoredStuck.set(id, t); if (discardedStuck.get(id) === t) discardedStuck.delete(id); ensureStuckKey(id, t); }
+    errCount = 0; refreshChip();                     // the incoming text has not compiled: no error count applies yet
+    editor.replaceAll(t, { notify: false, kind: 'restore' });   // one undo step; notify: false: nothing compiles until the next edit or Ctrl+S
+    restoredPending = isStuck; heldKeptProject = false;
+    if (!restoredPending) { draftDirty = true; persistDraft(); }   // ordinary text is saved at once, not at the next timer
+    editor.focus();
+    return kept;
+  }
+  // an undo or redo landed on text (spec 11.1 item 3): stuck text (the cart's stuck copy, or the stuck text restored earlier in
+  // this session, whose stuck copy a compile of an edited version may since have removed) is held exactly like a restore: it
+  // never compiles by itself and is not written as the draft; any other text is ordinary and ends the restored state.
+  // Returns true when held.
+  function holdsStuck(text) { return session.active === session.entry && isStuckText(cartId, text); }
+  // held stuck text is made durable at once: a compile of an edited descendant may have removed its stuck key, and from this
+  // moment nothing but the key may count as "recoverable elsewhere" (an explicit Discard of that very text is respected)
+  const discardedStuck = new Map();     // cart id -> stuck text the user explicitly discarded
+  function ensureStuckKey(id, text) {
+    if (typeof text !== 'string' || !text.length) return;
+    if (store.get(keyStuck(id)) !== null || discardedStuck.get(id) === text) return;
+    if (restoredStuck.get(id) === text) { store.set(keyStuck(id), text); addLog('the stuck draft is kept in browser storage again', 'ok'); }
+  }
+  function holdStuck(text) {
+    restoredPending = true; heldKeptProject = false; clearTimeout(compileTimer); clearTimeout(draftTimer); draftDirty = false;
+    ensureStuckKey(cartId, text);
+    setDiag([]); errCount = 0; refreshChip();
+    setStatus(['restored text held ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it may hang the compiler again)']);
+  }
+  function settleHistory(text) {
+    if (holdsStuck(text)) { holdStuck(text); return true; }
+    if (session.active === session.entry) restoredPending = false;
+    return false;
+  }
+  function offerPrev(id, text) {
+    const p = store.get(keyPrev(id));
+    if (typeof p !== 'string' || !p.length) return;
+    addStuckLog(text, id, function () { restorePrev(id, p); }, keyPrev(id), p, 'Restore my earlier edits');
+  }
+  // the other files of the stuck project come back as files; one that clashes with a different file of the same name gets a -stuck name
+  function restoreStuckFiles(id) {
+    const stuck = cartStore.stuckFiles(id);
+    if (!stuck) return;
+    const added = [];
+    Object.keys(stuck.files).forEach(function (p) {
+      let name = p;
+      if (session.order.indexOf(name) >= 0) {
+        if (textOf(name) === stuck.files[p]) return;
+        name = freeName(p.replace(/\.ember$/, '') + '-stuck');
+      }
+      addFileTo(name, stuck.files[p]);
+      added.push(name);
+    });
+    if (!added.length) return;
+    refreshFiles();
+    addLog('restored ' + added.join(', ') + ' from the stuck project', 'ok');
+  }
+  function restoreStuck(id, bound) {
+    const t = store.get(keyStuck(id));
+    if (typeof t !== 'string') { setStatus(['the stuck draft is no longer in browser storage']); return; }
+    if (t !== bound) { outOfDate(); return; }
+    const kept = putInEditor(id, t);
+    if (kept === null) return;
+    restoreStuckFiles(id);
+    if (kept) offerPrev(id, 'your edits from before the restore were kept in browser storage.');
+    setStatus(['restored your stuck draft ' + MID + ' not compiled yet: edit it or press Ctrl+S to compile (it may hang the compiler again)']);
+  }
+  // brings the kept edits back; the text it replaces goes to the same backup key (a swap), never dropped
+  function restorePrev(id, bound) {
+    const t = store.get(keyPrev(id));
+    if (typeof t !== 'string') { setStatus(['those earlier edits are no longer in browser storage']); return; }
+    if (t !== bound) { outOfDate(); return; }
+    const kept = putInEditor(id, t);                 // t is stored as the draft before the backup key is touched again
+    if (kept === null) return;
+    if (!kept) store.del(keyPrev(id));
+    const pending = restoredPending;
+    addLog(kept ? 'your earlier edits are back in the editor; the text they replaced was kept (Restore my earlier edits swaps them back)'
+                : 'your earlier edits are back in the editor', 'ok');
+    if (kept) offerPrev(id, 'the text that was replaced is kept in browser storage.');
+    setStatus(['restored your earlier edits ' + MID + ' not compiled yet: edit ' + (pending ? 'them (they match the stuck draft)' : 'them') + ' or press Ctrl+S to compile']);
+  }
+  // Log line with Restore and Discard; both act only on the exact text bound to the line (Discard asks once, in the page)
+  function addStuckLog(text, id, act, key, bound, label, what) {
+    key = key || keyStuck(id);
+    const restore = addLogAction(text, 'warn', label || 'Restore stuck draft', function () {
+      act();
+      if (store.get(key) !== bound) { restore.remove(); d.remove(); li.textContent = text.trim() + ' (restored)'; }   // used: the kept text is no longer what this line offers
+    });
+    const li = el.logList.lastElementChild;
+    if (!li) return;
+    const d = document.createElement('button'); d.type = 'button'; d.className = 'link'; d.textContent = 'Discard';
+    let armed = 0, disarm = 0;
+    d.addEventListener('click', function () {
+      const now = performance.now();
+      if (!armed) {
+        armed = now || 1; d.textContent = 'Really discard? Click again';
+        disarm = setTimeout(function () { armed = 0; d.textContent = 'Discard'; }, 4000);
+        return;
+      }
+      if (now - armed < 500) return;                 // the confirming click must be a separate, deliberate one
+      clearTimeout(disarm);
+      armed = 0; d.textContent = 'Discard';
+      if (store.get(key) !== bound) { outOfDate(); d.remove(); return; }
+      const withFiles = key === keyStuck(id) ? stuckWith(id) : '';
+      store.del(key);
+      if (key === keyStuck(id)) { store.del(cartStore.keys.fstuck(id)); discardedStuck.set(id, bound); }
+      d.remove();
+      addLog('discarded the kept ' + (what || 'draft') + withFiles, 'ok');
+    });
+    li.appendChild(document.createTextNode(' ')); li.appendChild(d);
+  }
+  function stuckWith(id) {
+    const s = cartStore.stuckFiles(id);
+    return s ? ' (with ' + Object.keys(s.files).join(', ') + ')' : '';
+  }
+  // a kept stuck draft from an earlier boot stays reachable: offered in the Log at every boot for that cart
+  function showKeptStuck(id) {
+    offerPrev(id, 'edits you made before an earlier restore are kept in browser storage.');
+    offerKeptProjects(id, 'a project is kept in browser storage');
+    const t = store.get(keyStuck(id));
+    if (typeof t !== 'string' || t === store.get(keyDraft(id))) return;
+    addStuckLog('a draft that hung the compiler earlier is kept in browser storage' + stuckWith(id) + '.', id, function () { restoreStuck(id, t); }, keyStuck(id), t);
+  }
+  function showStuckNotice(id, replaced) {
+    const c = carts.find(function (x) { return x.id === id; });
+    const name = c ? c.title : id;
+    const t = store.get(keyStuck(id));
+    if (replaced) addLog('an older stuck draft for ' + name + ' was replaced by this one', 'warn');
+    const act = function () { restoreStuck(id, t); };
+    addStuckLog('your last ' + name + ' draft seems to have hung the compiler, so it was set aside (kept in browser storage' + stuckWith(id) + ') and the original is running.', id, act, keyStuck(id), t);
+    setStatus(['your last ' + name + ' draft seems to have hung the compiler: set aside, original running ' + MID + ' ', { link: 'Restore stuck draft', fn: act }]);
+  }
+
+  // the stored project hung the compiler but storage had no room for a stuck copy: nothing was moved, the original runs this
+  // time, and the marker is put back: a reload that finds it still there tries again, and any load of that project in this
+  // session marks it afresh
+  function showStuckHeld(id, marker) {
+    const c = carts.find(function (x) { return x.id === id; });
+    const name = c ? c.title : id;
+    store.set(K_COMPILING, marker);
+    const advice = store.durable(K_COMPILING) ? '; free some browser storage and reload' : '. The next load may hang again: free some browser storage, then reload';
+    const m = 'your last ' + name + ' draft seems to have hung the compiler, but browser storage has no room to set it aside: it is still stored and the original is running' + advice;
+    addLog(m, 'err'); setStatus([m]);
+  }
+
+  // ---- abort recovery (spec 4.B.10) -----------------------------------------------------------------------
+  function showCrash(msg, withButton) {
+    el.crashMsg.textContent = msg;
+    el.crashBtn.hidden = !withButton;
+    el.crashTitle.textContent = withButton ? 'CONSOLE STOPPED' : 'CONSOLE CRASHED';
+    el.crash.hidden = false;
+  }
+  function onAbort(e) {
+    if (crashed) return;
+    crashed = true;
+    const now = performance.now();
+    const why = String((e && e.message) || e);
+    addLog('console crashed: ' + why, 'err');
+    refreshChip();                                   // not loaded: chip STOPPED, LED off (4.B.4)
+    if (now - lastRebootAt < 2000) {
+      showCrash('it crashed again right after a reboot: ' + why, true);
+      setStatus(['console stopped ' + MID + ' your code is untouched']);
+      refreshChip();
+      return;
+    }
+    showCrash('console crashed, rebooting', false);
+    setStatus(['console crashed ' + MID + ' rebooting']);
+    lastRebootAt = now;
+    setTimeout(function () { reboot(false); }, 30);
+  }
+  // manual: the Reboot button may first try the editor text; an automatic reboot loads the last good build only (4.B.10).
+  async function reboot(manual) {
+    lastRebootAt = performance.now();
+    el.crashBtn.hidden = true;
+    el.crashMsg.textContent = 'console crashed, rebooting';
+    const loadBuilt = function (built) {
+      return seam.loadBuilt(built, EP.CartFiles.ENTRY, function (text) { return sendSource(text, 1); });
+    };
+    const fresh = async function () {
+      M = await factory();
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      writeSaves(cartId);
+      noteSavesLoaded();
+      M._ec_set_seed(((Math.random() * 0x7fffffff) | 0) | 1);
+    };
+    try {
+      await fresh();
+      let src = seam.lastGood;
+      if (src === null) { const c = cartById(cartId); src = EP.CartFiles.bundleOf(c ? origProject(c) : EP.CartFiles.project(cartId, '')); }
+      let rc = -1, how = 'last good build', badDiag = null;
+      const cur = EP.CartFiles.bundleOf(currentProject());
+      if (manual && cur.text !== src.text) {
+        let r2 = null, threw = false;
+        try {
+          r2 = loadBuilt(cur);
+          if (r2.rc === -1) badDiag = r2.diag;
+        } catch (e) { threw = true; }
+        if (threw) await fresh();                       // the aborted instance is unusable
+        if (r2 && r2.rc !== -1) { rc = r2.rc; how = 'your code'; }
+      }
+      if (rc === -1) rc = loadBuilt(src).rc;
+      crashed = false;
+      el.crash.hidden = true;
+      hideTrap();
+      loaded = rc !== -1;
+      idle = M._ec_stat(4) === 2;
+      afterCall();
+      if (rc === -2 && M._ec_stat(12) !== 0) showTrap();
+      setStatus(['rebooted after a crash ' + MID + ' ' + how + ' restarted' + (rc >= 0 ? compiledOpsSuffix() : '')]);
+      if (manual) {
+        // the editor text is known now: either it compiled, or its errors are shown here
+        const n = badDiag ? badDiag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length : 0;
+        errCount = n;
+        lastErrKey = '';
+        if (badDiag) {
+          logDiagnostics(badDiag);
+          setDiag(badDiag);
+          setStatus([errorsText(badDiag) + ' ' + MID + ' rebooted after a crash, restarted the last good build #' + M._ec_stat(10)]);
+        } else setDiag([]);
+      }
+      refreshChip();
+    } catch (e) {
+      crashed = true;
+      showCrash('could not reboot: ' + String((e && e.message) || e), true);
+      refreshChip();
+    }
+  }
+  el.crashBtn.addEventListener('click', function () { reboot(true); });
+
+  // ---- input (spec 4.B.6) ---------------------------------------------------------------------------------
+  const KEYMAP = {
+    ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
+    KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7
+  };
+  const keysDown = new Set();
+  let keyBits = 0, latched = 0;
+  const ptrs = new Map();          // pointerId -> { el, bits }
+  const padBtns = document.querySelectorAll('[data-bit]');
+  function ptrBits() { let b = 0; ptrs.forEach(function (v) { b |= v.bits; }); return b; }
+  function held() { return keyBits | ptrBits(); }
+  function updateDown() {
+    const h = held();
+    padBtns.forEach(function (b) { b.classList.toggle('down', ((h >> (+b.dataset.bit)) & 1) === 1); });
+    ['l', 'r', 'u', 'd'].forEach(function (d, i) { el.dpad.classList.toggle('dn-' + d, ((h >> i) & 1) === 1); });
+    el.dpad.classList.toggle('down', (h & 15) !== 0);
+  }
+  function recomputeKeys() {
+    let b = 0;
+    keysDown.forEach(function (c) { b |= (1 << KEYMAP[c]); });
+    keyBits = b;
+  }
+  function keyActive() {
+    const a = document.activeElement;
+    return !a || a === document.body || a === document.documentElement || (el.shell.contains(a) && !a.closest('.ov'));
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!(e.code in KEYMAP) || !keyActive()) return;
+    if (e.target && e.target.id === 'kmMore') return;   // the card's "More keys" button: Enter and Space activate it, they do not play
+    e.preventDefault();
+    if (!keysDown.has(e.code)) {
+      keysDown.add(e.code);
+      latched |= (1 << KEYMAP[e.code]);
+      recomputeKeys(); updateDown();
+    }
+  });
+  document.addEventListener('keyup', function (e) {
+    if (!(e.code in KEYMAP)) return;
+    if (keysDown.delete(e.code)) { recomputeKeys(); updateDown(); }
+  });
+  window.addEventListener('blur', function () { keysDown.clear(); recomputeKeys(); ptrs.clear(); updateDown(); });
+
+  function padBits(target, ev) {
+    if (target === el.dpad) {
+      const r = target.getBoundingClientRect();
+      const hw = r.width / 2, hh = r.height / 2;
+      const dx = (ev.clientX - (r.left + hw)) / hw, dy = (ev.clientY - (r.top + hh)) / hh;
+      let b = 0;
+      if (dx < -0.25) b |= 1;
+      if (dx > 0.25) b |= 2;
+      if (dy < -0.25) b |= 4;
+      if (dy > 0.25) b |= 8;
+      return b;
+    }
+    return 1 << (+target.dataset.bit);
+  }
+  function wirePointer(target) {
+    target.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault();
+      try { target.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      const bits = padBits(target, ev);
+      ptrs.set(ev.pointerId, { el: target, bits: bits });
+      latched |= bits;
+      updateDown();
+      try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    });
+    target.addEventListener('pointermove', function (ev) {
+      const p = ptrs.get(ev.pointerId);
+      if (!p || target !== el.dpad) return;
+      const bits = padBits(target, ev);
+      if (bits !== p.bits) { latched |= (bits & ~p.bits); p.bits = bits; updateDown(); }
+    });
+    const up = function (ev) { if (ptrs.delete(ev.pointerId)) updateDown(); };
+    target.addEventListener('pointerup', up);
+    target.addEventListener('pointercancel', up);
+    target.addEventListener('lostpointercapture', up);
+    target.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+    // Phones start text selection, the callout and double-tap zoom from the touch itself, which a cancelled
+    // pointerdown does not stop: cancel the touch too (non-passive), so holding a button never selects page text.
+    // Pointer events still arrive, and touchend still counts as the gesture that unlocks audio.
+    target.addEventListener('touchstart', function (ev) { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
+  }
+  wirePointer(el.dpad);
+  padBtns.forEach(wirePointer);
+  // click-only activation (assistive technology, button.click()): a pointer click already pressed through pointerdown
+  padBtns.forEach(function (b) {
+    b.addEventListener('click', function (ev) {
+      if (ev.detail !== 0) return;
+      latched |= 1 << (+b.dataset.bit);
+      b.classList.add('down');
+      setTimeout(function () { b.classList.remove('down'); }, 120);
+    });
+  });
+  el.well.addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#trapLine')) return;   // that link hands focus to the editor
+    try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  });
+
+  // ---- keymap info button (spec 4.B.9) ----------------------------------------------------------------------
+  // The button lives inside the shell, so focus on it keeps game keys live (keyActive) and the document keydown
+  // handler above keeps preventing the default of game keys: Space and Enter never click the button, they play.
+  // That is why keyboard users get the card on focus. Modes: 'hover' and 'focus' close when that cause ends;
+  // 'pinned' (a click or tap) stays until a second click, Esc or a click outside.
+  let kmMode = '', kmTimer = 0;
+  function kmSet(mode) {
+    kmMode = mode;
+    const open = mode !== '';
+    el.keymap.hidden = !open;
+    el.info.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function kmOpen(mode) { clearTimeout(kmTimer); if (kmMode === '') kmSet(mode); }
+  function kmClose() { clearTimeout(kmTimer); kmSet(''); }
+  function kmLeave() {
+    if (kmMode !== 'hover') return;
+    clearTimeout(kmTimer);
+    kmTimer = setTimeout(function () { if (kmMode === 'hover') kmSet(''); }, 220);
+  }
+  el.info.addEventListener('mouseenter', function () { kmOpen('hover'); });
+  el.info.addEventListener('mouseleave', kmLeave);
+  el.keymap.addEventListener('mouseenter', function () { clearTimeout(kmTimer); });
+  el.keymap.addEventListener('mouseleave', kmLeave);
+  el.info.addEventListener('focus', function () { kmOpen('focus'); });
+  el.info.addEventListener('blur', function (ev) { if (kmMode === 'focus' && !(ev.relatedTarget && el.keymap.contains(ev.relatedTarget))) kmClose(); });
+  el.keymap.addEventListener('focusout', function (ev) {   // keyboard users can tab from the ? button into the card; leaving it closes a focus-opened card
+    if (kmMode === 'focus' && ev.relatedTarget !== el.info && !(ev.relatedTarget && el.keymap.contains(ev.relatedTarget))) kmClose();
+  });
+  $('kmMore').addEventListener('click', function () {   // 2.13.5: the Docs panel at its Keys tab; keyboard users land on that tab, not on BODY
+    kmClose();
+    openDocs('#docsKeys').then(function () { const t = $('dxTab-keys'); if (t) t.focus({ preventScroll: true }); });   // openDocs brings the panel into view
+  });
+  el.info.addEventListener('click', function () {
+    // a tap or click first opens through the hover or focus it just caused: that click pins it, the next one closes it
+    if (kmMode === 'pinned') kmClose(); else { clearTimeout(kmTimer); kmSet('pinned'); }
+  });
+  document.addEventListener('pointerdown', function (ev) {
+    if (kmMode === '' || el.info.contains(ev.target) || el.keymap.contains(ev.target)) return;
+    kmClose();
+  }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && kmMode !== '') kmClose(); });
+
+  // ---- main loop (spec 4.B.7, pinned) --------------------------------------------------------------------
+  let acc = 0, last = performance.now();
+  let tickMsSum = 0, tickN = 0, perfAt = 0;
+  function canTick() { return M && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
+  function onTrap() { showTrap(); }
+  function frame(now) {
+    if (!M) { requestAnimationFrame(frame); return; }
+    acc += Math.min(now - last, 250); last = now;
+    const t0 = performance.now();
+    let steps = 0;
+    while (acc >= TICK_MS && steps < 4) {
+      if (canTick()) {
+        const b = held() | latched;
+        const tt = performance.now();
+        const rc = safe(function () { return M._ec_tick(b); });
+        latched = 0;
+        if (rc !== ABORT) {
+          tickMsSum += performance.now() - tt; tickN++;
+          afterCall(true);
+          if (rc === 1) onTrap();
+          else if (rc === 2) { idle = true; refreshChip(); }
+        }
+      }
+      acc -= TICK_MS; steps++;
+      if (performance.now() - t0 > 8) { acc = 0; break; }
+    }
+    if (steps === 4) acc = 0;
+    let drew = false;
+    if (!crashed) {                                  // draws only when something changed (spec 7.4): the bytes, the level, the prefs
+      const d0 = safe(display), d = d0 === ABORT ? null : d0;
+      const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }); });
+      if (d0 !== ABORT) updateBlChip(d, now);
+      if (r === true) drew = true;
+      if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
+    }
+    renderer.frame(now, drew);
+    requestAnimationFrame(frame);
+  }
+  function updatePerf(now) {
+    perfAt = now;
+    if (!loaded || idle) { el.perf.textContent = ''; return; }
+    const u = stat(1);
+    const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
+    const ms = tickN ? tickMsSum / tickN : 0;
+    el.perf.textContent = us + ' u ' + MID + ' ' + ms.toFixed(2) + ' ms';
+    tickMsSum = 0; tickN = 0;
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { persistDraft(); if (audioWake) audioWake.sleep(); }
+    else { last = performance.now(); acc = 0; if (audioWake) audioWake.wake(); if (renderer) renderer.invalidate(); }
+  });
+
+  window.addEventListener('pagehide', persistDraft);
+  window.addEventListener('pagehide', persistView);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) persistView(); });
+
+  // ---- module loading (spec 4.B.2) ---------------------------------------------------------------------------
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      const stamp = document.querySelector('meta[name="ember-build"]');   // set by the staging script; absent in the repo page
+      s.src = stamp ? src + '?v=' + encodeURIComponent(stamp.content) : src;
+      s.onload = function () { resolve(); };
+      s.onerror = function () { reject(new Error('could not load ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function loadStyle(src) {                          // a stylesheet loaded on first use, stamped like the lazy scripts
+    return new Promise(function (resolve, reject) {
+      const l = document.createElement('link');
+      const stamp = document.querySelector('meta[name="ember-build"]');
+      l.rel = 'stylesheet';
+      l.href = stamp ? src + '?v=' + encodeURIComponent(stamp.content) : src;
+      l.onload = function () { resolve(); };
+      l.onerror = function () { reject(new Error('could not load ' + src)); };
+      document.head.appendChild(l);
+    });
+  }
+  // ---- sprite editor hooks (docs/planning/plan_SPRITE_EDITOR.md 2.8); the pixel panel itself loads on first use ----
+  let spriteUIp = null;
+  function loadSpriteUI() {                          // loadScript is not memoised: keep the promise, and forget it when the load fails
+    if (window.EP && EP.SpriteUI) return Promise.resolve();
+    if (!spriteUIp) spriteUIp = loadScript('ide_sprite_ui.js').catch(function (e) { spriteUIp = null; throw e; });
+    return spriteUIp;
+  }
+  function palette() {                               // the raw 16 colours (RGBA bytes) once a module is loaded, else rgba is null
+    let rgba = null;
+    try { if (M && M._ec_palette_rgba) { const p = M._ec_palette_rgba(); rgba = M.HEAPU8.slice(p, p + 64); } } catch (e) { rgba = null; }
+    return { rgba: rgba, names: PALETTE_NAMES.slice() };
+  }
+  // ---- Music panel hook (plan_MUSIC_KIT 2.7): begin ----
+  function installMusicHook(env) {
+    // Everything the hook touches comes through env (music_ui_test runs this very text in a vm that holds only Promise and String).
+    // env = { EP, el: {musicPanel, musicBody}, loadScript(src) -> Promise, getAudio(), getPrefs(), getPaused(), setPaused(v),
+    //         refreshChip(), editor, getCartId(), addLog(m, cls), palette(), otherFiles() -> [{ path, text }], openFile(path, then) }
+    var EP = env.EP, el = env.el;
+    var musicUI = null, musicLoading = false, musicHeld = false, musicWasPaused = false;
+    var musicHost = {
+      audio: {
+        play: function (ev) { var audio = env.getAudio(); if (audio) audio.play(ev); },
+        running: function () { var audio = env.getAudio(); return !!audio && audio.running(); },
+        muted: function () { return !!env.getPrefs().muted; },
+        musicOff: function () { return !!env.getMusicOff && !!env.getMusicOff(); }       // option B's toolbar switch is off (the audition plays anyway)
+      },
+      hold: function (on) {
+        if (on && !musicHeld) { musicHeld = true; musicWasPaused = env.getPaused(); env.setPaused(true); env.refreshChip(); }
+        else if (!on && musicHeld) { musicHeld = false; env.setPaused(musicWasPaused); env.refreshChip(); }
+      },
+      readOnly: function () { return env.editor.ext.ta.readOnly; },
+      cartId: function () { return env.getCartId(); },
+      log: function (m) { env.addLog(m, 'warn'); },
+      palette: env.palette,
+      otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); }
+    };
+    el.musicPanel.addEventListener('toggle', function () {
+      if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
+      if (musicUI) { musicUI.show(); return; }
+      if (musicLoading) return;
+      musicLoading = true;
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+        musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
+        if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
+      }).catch(function (e) {
+        musicLoading = false;
+        el.musicBody.textContent = 'The Music tool could not load: ' + String((e && e.message) || e);
+      });
+    });
+    // Esc on the panel's own summary line stops an audition (the body handles its own Esc, 2.11); with no audition it passes on
+    el.musicPanel.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape' || !musicHeld || !musicUI) return;
+      musicUI.stop();
+      ev.preventDefault(); ev.stopPropagation();
+    });
+    // the Run/Pause click rule: a click during an audition ends it and leaves the console running
+    function onRunPause() {
+      if (musicHeld) { musicHeld = false; if (musicUI) musicUI.stop(); env.setPaused(false); env.refreshChip(); return true; }
+      return false;
+    }
+    // a cart switch: call it after the new cart is loaded into the editor. Hide stops any audition; show() runs again at
+    // once if the panel is still open, so the panel follows the new cart (its tune list, roll and visibility listener)
+    function onCartSwitch() {
+      if (!musicUI) return;
+      musicUI.hide();
+      if (el.musicPanel.open) musicUI.show();
+    }
+    return { musicHost: musicHost, onCartSwitch: onCartSwitch, onRunPause: onRunPause, ui: function () { return musicUI; }, held: function () { return musicHeld; } };
+  }
+  // ---- Music panel hook: end ----
+  function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
+  function compileNow() { compile('edit'); }
+  async function tryModule(file, name) {
+    await loadScript(file);
+    const f = window[name];
+    if (typeof f !== 'function') throw new Error(name + ' is not defined by ' + file);
+    const m = await f();
+    factory = f; factoryName = name;
+    return m;
+  }
+  async function loadModule() {
+    if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
+    if (HASH !== '#js' && QS.get('js') !== '1') {
+      try { return await tryModule('ember_console.js', 'createEmberConsole'); }
+      catch (e) { addLog('primary module failed: ' + String((e && e.message) || e), 'warn'); }
+    }
+    usingJS = true;
+    return tryModule('ember_console_js.js', 'createEmberConsoleJS');
+  }
+
+  // ---- toolbar -------------------------------------------------------------------------------------------------
+  function savePrefs() {
+    store.set(K_PREFS, JSON.stringify({ cart: prefs.cart, keep: el.keep.checked, screen: prefs.screen, floor: prefs.floor, calm: calmTouched ? prefs.calm : undefined, fx: prefs.screen !== 'off', muted: prefs.muted, vol: prefs.vol, music: prefs.music }));
+  }
+  function loadPrefs() {
+    try {
+      const o = JSON.parse(store.get(K_PREFS) || 'null');
+      if (o && typeof o === 'object') {
+        if (typeof o.cart === 'string') prefs.cart = o.cart;
+        if (typeof o.keep === 'boolean') prefs.keep = o.keep;
+        if (typeof o.screen === 'string' && SCREENS.indexOf(o.screen) >= 0) prefs.screen = o.screen;
+        else if (o.fx === false) prefs.screen = 'off';               // the old fx toggle: off stays off, on becomes the default look
+        if (typeof o.floor === 'number' && FLOORS.indexOf(o.floor) >= 0) prefs.floor = o.floor;
+        if (typeof o.calm === 'boolean') { prefs.calm = o.calm; calmTouched = true; }
+        if (typeof o.muted === 'boolean') prefs.muted = o.muted;
+        if (typeof o.music === 'boolean') prefs.music = o.music;
+        if (typeof o.vol === 'number' && o.vol >= 0 && o.vol <= 1) prefs.vol = o.vol;
+      }
+    } catch (e) { /* defaults */ }
+  }
+  let holdSeen = false, lastCompiledSrc = null;   // snippet hold bookkeeping (see onHold / onChange)
+  let draftDirty = false;              // an edit not yet written: only such a tab may write or delete the draft
+  let cartReady = false;               // a cart has been cold-loaded: only then does the editor text belong to cartId
+  function persistDraft() {
+    clearTimeout(draftTimer);
+    if (!draftDirty || !cartReady || !editor || !editor.getValue) return;
+    draftDirty = false;
+    const v = editor.getValue();
+    session.texts[session.active] = v;
+    if (session.active === session.entry) cartStore.writeEntry(cartId, v, cartOrig()); else cartStore.writeFile(cartId, session.active, v, cartOrig());
+  }
+  let shownScreen = null;
+  function applyScreen() {
+    el.fxBtn.textContent = 'Screen';                                  // short label (toolbar B); the look is in the name
+    el.fxBtn.setAttribute('aria-label', 'Screen: ' + SCREEN_LABEL[prefs.screen]);
+    Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=scr]'), function (r) { r.checked = r.value === prefs.screen; });
+    Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=flr]'), function (r) { r.checked = +r.value === prefs.floor; });
+    el.calmChk.checked = prefs.calm;
+    renderer.setCalm(prefs.calm);
+    renderer.setFloor(prefs.floor);
+    if (prefs.screen !== shownScreen) { shownScreen = prefs.screen; renderer.setScreen(prefs.screen); }   // a preset change resets the quality ladder; Calm and floor do not
+  }
+  function applySoundButton() {
+    el.sound.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
+    el.sound.textContent = prefs.muted ? 'Muted' : 'Sound';
+    audio.setMuted(prefs.muted);
+  }
+  function applyMusicButton() {                     // shown only with ?mfirst=1, until the user rules (plan_PHASE2 U2)
+    el.musicBtn.hidden = !MFIRST;
+    el.musicBtn.setAttribute('aria-pressed', prefs.music ? 'false' : 'true');
+    el.musicBtn.textContent = prefs.music ? 'Music' : 'Music off';
+  }
+  function powerCycle() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    el.stack.classList.remove('cycle');
+    void el.stack.offsetWidth;
+    el.stack.classList.add('cycle');
+  }
+
+  // a pointer click hands focus back to the shell so Space (the A key) reaches the game; keyboard activation keeps focus
+  function handBack(ev) { if (ev && ev.detail > 0) { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }
+  el.run.addEventListener('click', function (ev) { if (musicHook && musicHook.onRunPause(ev)) { handBack(ev); return; } paused = !paused; refreshChip(); handBack(ev); });
+  el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
+  el.keep.addEventListener('change', savePrefs);
+  function closeConfirm() { el.pop.hidden = true; }
+  function closeScreenPop(focus) {
+    if (el.screenPop.hidden) return;
+    el.screenPop.hidden = true; el.fxBtn.setAttribute('aria-expanded', 'false');
+    if (focus) el.fxBtn.focus();
+  }
+  el.fxBtn.addEventListener('click', function () {
+    const open = el.screenPop.hidden;
+    el.screenPop.hidden = !open; el.fxBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) closeConfirm();
+    if (open) { const c = el.screenPop.querySelector('input[name=scr]:checked'); if (c) c.focus(); }
+  });
+  el.screenPop.addEventListener('change', function (ev) {
+    const t = ev.target;
+    if (t.name === 'scr') prefs.screen = t.value;
+    else if (t.name === 'flr') prefs.floor = +t.value;
+    else if (t === el.calmChk) { prefs.calm = t.checked; calmTouched = true; }
+    applyScreen(); savePrefs();
+  });
+  el.screenPop.parentNode.addEventListener('focusout', function (ev) {     // keyboard focus left the picker: close it
+    const to = ev.relatedTarget;
+    if (to && !ev.currentTarget.contains(to)) closeScreenPop(false);
+  });
+  document.addEventListener('pointerdown', function (ev) {
+    if (!el.screenPop.hidden && !ev.target.closest('.tb-screen')) closeScreenPop(false);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
+  el.sound.addEventListener('click', function (ev) {
+    if (audioWake.soundClick()) { prefs.muted = !prefs.muted; applySoundButton(); savePrefs(); }
+    audioWake.note();
+    handBack(ev);
+  });
+  el.musicBtn.addEventListener('click', function () {
+    prefs.music = !prefs.music; applyMusicButton(); savePrefs();
+  });
+  el.vol.addEventListener('input', function () { prefs.vol = (+el.vol.value) / 100; audio.setVolume(prefs.vol); });
+  el.vol.addEventListener('change', savePrefs);
+  // leaves the cart on screen for the cart with this id, which is not the shared preview
+  function pickCart(id) {
+    clearTimeout(compileTimer);
+    persistDraft();
+    persistView();
+    if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+    prefs.cart = id;
+    savePrefs();
+    powerCycle();
+    coldLoadCart(id);
+    showKeptStuck(id);
+  }
+  el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
+  // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
+  // `manualTitle`: when the browser refuses the clipboard, a dialog shows the text selected under this title
+  function copyOut(button, label, text, fallback, manualTitle) {
+    const show = function (word, ms) {
+      button.style.minWidth = button.getBoundingClientRect().width + 'px';
+      button.textContent = word;
+      setTimeout(function () { button.textContent = label; button.style.minWidth = ''; }, ms);
+    };
+    const done = function () { show('Copied', 1200); };
+    const failed = function () {
+      show('Not copied', 1400);
+      addLog('Copy: this browser refused the clipboard; select the text and press Ctrl+C', 'warn');
+      if (manualTitle && shareUi) shareUi.ask({ title: manualTitle, text: 'Select the text and press Ctrl+C.', input: { label: 'Text', multiline: true, value: text }, notice: true });
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(done, failed); });
+      else fallback(done, failed);
+    } catch (e) { fallback(done, failed); }
+  }
+  function copyCode(button, label) {
+    const text = editor.getValue();
+    copyOut(button, label, text, textCopyFallback(text));
+  }
+  // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
+  function copyWholeCart(button, label) {
+    const bundle = EP.CartFiles.bundleOf(currentProject());
+    copyOut(button, label, bundle.text, textCopyFallback(bundle.text), 'Copy whole cart');
+    if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
+  }
+  el.copy.addEventListener('click', function () { copyCode(el.copy, 'Copy'); });
+  el.copyCart.addEventListener('click', function () { copyWholeCart(el.copyCart, 'Copy cart'); });
+  el.revert.addEventListener('click', function () {
+    const c = carts.find(function (x) { return x.id === cartId; });
+    const undo = document.documentElement.classList.contains('ph') ? "Undo in the editor's ... menu" : 'Undo (Ctrl+Z)';
+    const name = c ? c.title : cartId, hasOrig = originalOfActive() !== undefined;
+    const keeps = ' Revert cart keeps the project it replaces in browser storage, and the Log offers it back.';
+    const origMulti = Object.keys(origFilesNow() || {}).length > 1;   // a one-file project of a cart that ships as several files can only go back whole
+    if (!multi() && origMulti) el.popText.textContent = name + ' ships as several files, so it goes back whole.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
+    else if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? ' + undo + ' brings them back while this page stays open.';
+    else if (hasOrig) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? ' + undo + ' brings a file back while this page stays open.' + keeps;
+    else el.popText.textContent = session.active + ' has no original.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
+    el.popYes.textContent = multi() ? 'Revert file' : 'Replace';
+    el.popYes.hidden = !hasOrig || (!multi() && origMulti);
+    el.popCart.hidden = !multi() && !origMulti;
+    closeScreenPop(false);
+    el.pop.hidden = false;
+    el.popNo.focus();
+  });
+  [[el.undo, 'undo'], [el.redo, 'redo']].forEach(function (p) {
+    p[0].addEventListener('pointerdown', function (ev) { ev.preventDefault(); });   // the textarea keeps focus (a phone keyboard stays up)
+    p[0].addEventListener('click', function () { if (editor) editor[p[1]](); });
+  });
+  el.popNo.addEventListener('click', function () { el.pop.hidden = true; el.revert.focus(); });
+  el.popCart.addEventListener('click', function () { el.pop.hidden = true; revertCart(); el.revert.focus(); });
+  el.popYes.addEventListener('click', function () {
+    el.pop.hidden = true;
+    const origText = originalOfActive();
+    if (origText === undefined) return;
+    clearTimeout(compileTimer);
+    const c = cartById(cartId);
+    if (!hasOriginal(c)) return;
+    const onEntry = session.active === session.entry;
+    store.del(onEntry ? keyDraft(cartId) : cartStore.keys.fdraft(cartId, session.active));
+    draftDirty = false;
+    if (onEntry) restoredPending = false;            // the original does not descend from a restored stuck text: its stuck copy stays
+    editor.replaceAll(origText, { notify: false, kind: 'revert' });   // one undo step
+    compile('reset');
+    el.revert.focus();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !el.pop.hidden) { el.pop.hidden = true; el.revert.focus(); }
+  });
+  el.trapResume.addEventListener('click', function () {
+    const rc = safe(function () { return M._ec_resume(); });
+    if (rc === ABORT) return;
+    hideTrap();
+    idle = stat(4) === 2;
+    setStatus(['resumed ' + MID + ' build #' + stat(10)]);
+    refreshChip();
+    try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  });
+  el.trapReset.addEventListener('click', function () { compile('reset'); });
+  el.logClear.addEventListener('click', function () {
+    el.logList.textContent = ''; el.logCount.textContent = '';
+  });
+  el.codeChip.addEventListener('click', function () {
+    if (inApp()) { phone.open('code'); return; }
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.editorWrap.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  });
+
+  // ---- audio wake (spec 4.B.12): begin ----
+  function installAudioWake(env) {
+    // audio_wake_test runs this text in a vm. Gesture handlers stay on while the context is not running and after a
+    // return; one gesture per return builds a fresh context when the clock stood still (WebKit 263627, 276016) or,
+    // with renewOnReturn, always (iOS WebKit 283419: running but silent).
+    var GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+    var audio = env.audio, armed = false, gestured = false, last = 'none';
+    var back = false, renewed = false, mark = null, pressLocked = false;
+    function arm() {
+      if (armed) return;
+      armed = true;
+      GESTURES.forEach(function (n) { env.win.addEventListener(n, gesture, { capture: true, passive: true }); });
+    }
+    function disarm() {
+      if (!armed) return;
+      armed = false;
+      GESTURES.forEach(function (n) { env.win.removeEventListener(n, gesture, { capture: true }); });
+    }
+    function locked() { return gestured && !audio.running() && !env.muted(); }
+    function note() { env.note.hidden = !locked(); }
+    function returned() { if (audio.state() !== 'none') { back = true; renewed = false; mark = null; } }
+    function onState() {
+      var s = audio.state();
+      if (last === 'interrupted' && s !== 'interrupted') {        // an interruption ending counts as a return
+        returned();
+        if (s === 'suspended' && !env.doc.hidden) audio.resume();
+      }
+      last = s;
+      if (s !== 'running') mark = null;                            // a mark covers one unbroken running stretch
+      if (s === 'running' && back && !mark) mark = { t: env.now(), c: audio.clock() };
+      if (audio.running() && !back) disarm(); else arm();
+      note();
+    }
+    function shouldRenewContext() {
+      if (back && env.renewOnReturn) { renewed = true; back = false; mark = null; return true; }
+      if (!mark || audio.state() !== 'running') return false;
+      var dt = env.now() - mark.t;
+      if (dt < 1000) return false;
+      if (dt > 10000) { mark = { t: env.now(), c: audio.clock() }; return false; }   // the device may have slept: re-sample
+      var stood = (audio.clock() - mark.c) * 1000 < dt / 4;
+      back = false; mark = null;
+      if (stood && !renewed) { renewed = true; return true; }
+      return false;
+    }
+    function gesture() {
+      gestured = true;
+      var fresh = shouldRenewContext();
+      if (fresh) last = 'none';                                    // the dropped context's state is not the new one's
+      audio.unlock(fresh);
+      onState();
+    }
+    // read before gesture() on every press: a Sound tap that only restores sound must not also mute
+    function press() { pressLocked = locked() || (back && !!env.renewOnReturn); }
+    function soundClick() { var enable = pressLocked; pressLocked = false; gesture(); return !enable; }   // true: also flip mute
+    function wake() { returned(); audio.resume(); onState(); }
+    function sleep() { audio.suspend(); }
+    function start() {
+      ['pointerdown', 'keydown'].forEach(function (n) { env.win.addEventListener(n, press, { capture: true, passive: true }); });
+      arm();
+      env.win.addEventListener('pageshow', function (e) { if (e.persisted) wake(); });
+      env.win.addEventListener('focus', function () { if (!env.doc.hidden) wake(); });
+    }
+    return { start: start, onState: onState, wake: wake, sleep: sleep, soundClick: soundClick, note: note };
+  }
+  // ---- audio wake: end ----
+
+  // ---- Docs panel ------------------------------------------------------------------------------------------------
+  // The panel's interface lives in ide_docs_ui.js with its styles, the guide's data and the markdown renderer: lazy files, loaded the first time the
+  // panel opens. Go to definition on a native or keyword opens it at that entry (F5, spec 4.E.10); nothing here touches location.
+  const PALETTE_NAMES = ['VOID', 'NIGHT', 'DUSK', 'SLATE', 'STEEL', 'FOG', 'MIST', 'FROST', 'CINDER', 'EMBER', 'FLAME',
+    'BLAZE', 'AMBER', 'GLOW', 'SPARK', 'TIDE'];
+  const K_DOCS = NS + 'docs';
+  let docsLoad = null, docsUi = null, docsStyled = false, docsInsertedText = null;
+  function copyDoc(text, codeEl) {                   // runs inside the Copy button's click handler (clipboard rule, RC 4.B.1)
+    const box = codeEl.closest('.doc-code'), b = box ? box.querySelector('.doc-copy') : null;
+    const done = function () { if (b) { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1200); } };
+    const fallback = function () {
+      try { const sel = window.getSelection(), r = document.createRange(); r.selectNodeContents(codeEl); sel.removeAllRanges(); sel.addRange(r); if (document.execCommand('copy')) done(); } catch (e) { /* the text stays selected */ }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+      else fallback();
+    } catch (e) { fallback(); }
+  }
+  function editorCaretVisible() {
+    const r = editor.textarea.getBoundingClientRect();
+    return r.bottom > 40 && r.top < window.innerHeight - 40;
+  }
+  // The compile check of an Insert runs in a second instance of the module, so the running game is never replaced or disturbed. It is made on the
+  // first Insert (or a little after the Docs open); if it cannot be made the Insert goes ahead on the placement rules alone.
+  let checkerLoad = null, checker = null;
+  function loadChecker() {
+    if (!checkerLoad) checkerLoad = Promise.resolve().then(function () { return factory(); }).then(function (m) { checker = { M: m, seam: EP.CartFiles.seam() }; return checker; }, function () { return null; });
+    return checkerLoad;
+  }
+  function checkerErrors(proj) {                       // the errors of a project in the checker as { kind, msg }, or null when the checker failed
+    try {
+      const r = checker.seam.load(proj, function (text) {
+        const bytes = enc.encode(text), p = checker.M._ec_src_buffer(bytes.length);
+        if (!p) return { rc: -1, diag: parseDiag('load\t0\t0\tsource too large\n') };
+        checker.M.HEAPU8.set(bytes, p);
+        return { rc: checker.M._ec_load(bytes.length, 1), diag: parseDiag(checker.M.UTF8ToString(checker.M._ec_diag_ptr(), checker.M._ec_diag_len())) };
+      });
+      return r.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
+    } catch (e) { checker = null; checkerLoad = null; return null; }
+  }
+  // { bad, blind }: the first error the candidate text has that the cart as it is does not have (or null), and whether the cart as it is stops at a
+  // lex or parse error, where the compiler never gets far enough to see a new one. known: { errors } holds the cart's own errors once they are
+  // compiled, so one Insert compiles the cart at most once.
+  function newErrorOf(file, candidate, known) {
+    const proj = currentProject(), trial = { id: proj.id, entry: proj.entry, files: Object.assign({}, proj.files) };
+    trial.files[file] = candidate;
+    const now = checkerErrors(trial);
+    if (!now || !now.length) return { bad: null, blind: false };
+    if (!known.errors) known.errors = checkerErrors(proj) || [];
+    const left = known.errors.slice();
+    const fresh = now.filter(function (d) { const at = left.findIndex(function (h) { return h.msg === d.msg; }); if (at < 0) return true; left.splice(at, 1); return false; })[0];
+    return { bad: fresh ? fresh.msg : null, blind: known.errors.some(function (d) { return d.kind === 'lex' || d.kind === 'parse'; }) };
+  }
+  // Puts an insert from the Docs into the code and answers { ok, message, caretVisible } for the Docs to show, or a promise of it while the check
+  // is made ready. Where it goes is decided before anything moves, and the text is compiled there (probe: the same with placeholders filled in),
+  // so a refusal leaves the code, and on a phone the Docs, as they were.
+  function insertFromDocs(text, what, probe) {
+    const ta = editor.textarea, value = ta.value, plan = EP.DocsUI.pure.planInsert(value, ta.selectionStart, ta.selectionEnd, text, what);
+    if (plan.error) return { ok: false, message: plan.error };
+    const apply = function (note) {
+      const inserted = value.slice(0, plan.from) + plan.text + value.slice(plan.to);   // while the text is still this, Undo takes back the insert and nothing else
+      docsInsertedText = inserted;
+      const go = function () {
+        ta.setSelectionRange(plan.from, plan.to);
+        editor.insertAtCaret(plan.text);
+        if (plan.select) ta.setSelectionRange(plan.select[0], plan.select[1]);
+        editor.revealCaret();
+        insertNote = note ? { text: note, value: inserted } : null;
+        setStatus([what === 'colour' ? 'inserted ' + text : 'inserted at line ' + plan.line + ' - Undo takes it back']);
+      };
+      if (!(inApp() && phone.showCode(go))) go();
+      return { ok: true, message: what === 'colour' ? 'Inserted ' + text : 'Inserted at line ' + plan.line + (note || ''), caretVisible: inApp() || editorCaretVisible(),
+        undo: function () { if (ta.value !== inserted) return false; editor.undo(); return true; } };
+    };
+    if (what === 'colour' || !factory) return apply();
+    const trialOf = function (p) { return value.slice(0, p.from) + (probe && probe !== text ? p.text.replace(text, function () { return probe; }) : p.text) + value.slice(p.to); };
+    const checked = function () {
+      if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
+      if (!checker) return apply();
+      const known = { errors: null }, found = newErrorOf(session.active, trialOf(plan), known), bad = found.bad;
+      if (!bad) return apply(found.blind ? ' - not compiled: the cart has a syntax error' : '');
+      const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, taken = Object.values(currentProject().files).join('\n');
+      const alone = EP.DocsUI.pure.planProbe(value, text, what, taken);
+      if (newErrorOf(session.active, trialOf(alone), known).bad) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
+      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' + (alone.declaration ? 'It does compile at the end of the cart.' : 'It does compile in a function of its own.') };
+    };
+    return checker ? checked() : loadChecker().then(checked);
+  }
+  function showCodeFromDocs() {
+    if (inApp() && phone.showCode()) return;
+    editor.textarea.scrollIntoView({ block: 'center' });
+    editor.focus();
+  }
+  function rememberDocsPlace(place) { store.set(K_DOCS, JSON.stringify(place)); }
+  function savedDocsPlace() {
+    try { const o = JSON.parse(store.get(K_DOCS) || 'null'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  }
+  function ensureDocs() {
+    if (docsLoad) return docsLoad;
+    const host = $('docsRoot'), status = $('docsStatus');
+    if (!host) return Promise.resolve();
+    docsLoad = (async function () {
+      let file = '';
+      try {
+        const loads = [EP.Md && EP.Md.render ? null : loadScript('ide_md.js'), EP.DOCS && EP.DOCS.pages ? null : loadScript('ide_docs_data.js'),
+          docsStyled ? null : loadStyle('ide_docs.css'), EP.DocsUI && EP.DocsUI.create ? null : loadScript('ide_docs_ui.js')];
+        const got = await Promise.allSettled(loads.map(function (p) { return p || Promise.resolve(); }));   // all four start together; none needs another to load
+        if (got[2].status === 'fulfilled') docsStyled = true;
+        const bad = got.findIndex(function (r) { return r.status === 'rejected'; });
+        if (bad >= 0) { file = ['ide_md.js', 'ide_docs_data.js', 'ide_docs.css', 'ide_docs_ui.js'][bad]; throw got[bad].reason; }
+        const t0 = performance.now();
+        docsUi = EP.DocsUI.create(host, { doc: document, md: EP.Md, lex: EP.Lex, data: EP.DOCS, natives: EP.Editor.NATIVES, math: EP.Editor.MATH || [],
+          palette: palette, keysSource: $('docsKeysTable'), keysNote: $('docsKeysNote').textContent, insert: insertFromDocs, errors: function () { return errCount; }, showCode: showCodeFromDocs, copy: copyDoc,
+          place: savedDocsPlace(), remember: rememberDocsPlace, log: function (m) { addLog(m, 'warn'); } });
+        if (status) status.remove();
+        $('docsKeys').hidden = true;
+        host.dataset.renderMs = (performance.now() - t0).toFixed(1);
+        setTimeout(function () {                                          // the Insert check's module instance and the first two scans happen while the reader looks around
+          if (factory) loadChecker();
+          try { EP.DocsUI.pure.warmScan(editor.textarea.value); } catch (e) { /* the first Insert scans instead */ }
+        }, 1500);
+      } catch (e) {
+        docsLoad = null; docsUi = null;                                   // a later open tries again
+        const why = String((e && e.message) || e);
+        if (status) status.textContent = file ? 'The docs are not available: ' + file + ' did not load.' : 'The docs could not be shown. ' + why;
+        if (!file) addLog('docs: ' + why, 'warn');
+        $('docsKeys').hidden = false;                                     // the keys table still reads without the interface
+      }
+    })();
+    return docsLoad;
+  }
+  function docsTarget(name) {                        // what a word asks for: a native, '#docsKeys', or a keyword or annotation of the guide
+    if (name === '#docsKeys') return { tab: 'keys' };
+    if (!name || name.charAt(0) === '#') return null;
+    return docsUi.model.byName[name] ? { native: name } : { topic: name };
+  }
+  function openDocs(name) {
+    const p = $('apiPanel');
+    if (!p || EMBED) return Promise.resolve();       // a frame never loads the Docs
+    if (inApp()) phone.openFromMenu('docs');
+    p.open = true;
+    return ensureDocs().then(function () {
+      const t = docsUi && name ? docsTarget(name) : null;
+      if (t) docsUi.open(t);
+      if (!inApp()) showPanel();
+    });
+  }
+  function showPanel() {                             // the panel sits below the editor: bring it into view when it opened out of sight
+    const r = $('apiPanel').getBoundingClientRect();
+    if (r.top > window.innerHeight - 120 || r.bottom < 120) $('apiPanel').scrollIntoView({ block: 'start' });
+  }
+  $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
+  // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
+  function onNavigate(fromLine, toLine, label) {
+    setStatus(['jumped to ' + (label ? label + ' (line ' + toLine + ')' : 'line ' + toLine) + ' - ',
+      { link: 'Back to line ' + fromLine, fn: function () { goToLine(fromLine, 0); } }]);
+  }
+
+  // ---- layout helpers ------------------------------------------------------------------------------------------------
+  function embedFrame() {
+    let framed = true;
+    try { framed = window.top !== window; } catch (e) { /* a cross-origin parent: framed */ }
+    return !framed && EMBED.frame ? EMBED.frame : { w: window.innerWidth, h: window.innerHeight };
+  }
+  function layoutEmbed() {
+    const f = embedFrame(), p = EP.Embed.plan(EMBED.view, f.w, f.h, window.devicePixelRatio || 1, EMBED.shell), root = document.documentElement;
+    root.classList.remove('embed-game', 'embed-side', 'embed-stack');
+    root.classList.add('embed-' + p.layout);
+    root.classList.toggle('embed-shell', p.shell);
+    root.classList.toggle('embed-tiny', p.tiny);
+    root.classList.toggle('embed-compact', p.compact);
+    root.style.setProperty('--ew', f.w + 'px');
+    root.style.setProperty('--eh', f.h + 'px');
+    el.shell.style.setProperty('--sw', (p.shell ? p.shellW : p.screenW) + 'px');
+    placeEmbedButtons(p);
+  }
+  // the sound button and the link to the full page: over the screen in the bare game view, in the handheld's controls when it is
+  // shown with no editor, otherwise in the editor's toolbar and status bar
+  function placeEmbedButtons(p) {
+    const soundHome = p.layout !== 'game' ? el.soundHome : p.shell ? $('controls') : el.well;
+    const linkHome = p.layout !== 'game' ? el.statusbar : p.shell ? $('controls') : el.well;
+    if (el.sound.parentNode !== soundHome) { if (soundHome === el.soundHome) soundHome.insertBefore(el.sound, soundHome.firstChild); else soundHome.appendChild(el.sound); }
+    if (el.embedOpen.parentNode !== linkHome) linkHome.appendChild(el.embedOpen);
+    el.embedOpen.textContent = linkHome === el.statusbar || !p.shell ? 'Open in Ember Pocket' : 'Full page';
+  }
+  function startEmbed() {
+    document.documentElement.classList.add('embed');
+    prefs.muted = EMBED.muted;
+    el.soundHome = el.sound.parentNode;
+    el.well.addEventListener('pointerdown', function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } });
+    el.embedNote.addEventListener('click', function () { el.embedNote.hidden = true; });
+    document.documentElement.classList.toggle('embed-nolink', !EMBED.link);
+    el.embedOpen.className = 'embed-open'; el.embedOpen.target = '_blank'; el.embedOpen.rel = 'noopener';
+    layoutEmbed();
+  }
+  function pickCartFromQuery() {
+    const asked = QS.get('cart');
+    if (!asked || !EP.Embed) return;
+    const r = EP.Embed.resolveCart(asked, carts.map(function (c) { return c.id; }));
+    if (r.found) prefs.cart = r.id;
+  }
+  function pickEmbedCart() {
+    const r = EP.Embed.resolveCart(EMBED.cart, carts.map(function (c) { return c.id; }));
+    prefs.cart = r.id;
+    el.embedOpen.href = location.origin + location.pathname + '?cart=' + encodeURIComponent(r.id);
+    if (r.found) return;
+    const known = carts.map(function (c) { return c.id; }).join(', ');
+    el.embedNote.textContent = 'No cart named ' + EMBED.cart + ' here, showing ' + r.id + '.';
+    el.embedNote.hidden = false;
+    addLog('embed: no cart named ' + EMBED.cart + ' (carts: ' + known + '), showing ' + r.id, 'warn');
+  }
+  function relayout() {
+    if (EMBED) layoutEmbed();
+    const cs = getComputedStyle(el.well);
+    const w = el.well.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const h = el.well.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (renderer && w > 0 && h > 0) renderer.resize(w, h);
+    document.documentElement.style.setProperty('--console-h', el.consoleCol.offsetHeight + 'px');
+  }
+
+  // ---- sharing, import and export, My carts and the shared preview (plan 4.B.17) ---------------------------------------------
+  // A shared link or imported file is untrusted: it is decoded and checked by EP.CartShare, opens as a read-only preview whose keys
+  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import.
+  const Share = EP.CartShare;
+  const myCarts = EP.MyCarts && !EMBED ? EP.MyCarts.create(store, NS) : null;
+  let shareUi = null;
+  let lastPutBack = null;               // the Log button that puts the last deleted cart back
+  let previewLink = null;               // { check } of the link the preview came from
+  const consumedLinks = new Set();      // checks of links saved or closed this session: going back to them opens nothing
+  const framedPage = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
+
+  function loadMyCarts() {
+    const found = myCarts.list();
+    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true }); });
+    if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn');
+    found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
+  }
+  function rebuildPicker() {
+    el.cart.textContent = '';
+    const mine = carts.filter(function (c) { return c.user; });
+    const group = function (label, list) {
+      if (!list.length) return;
+      const g = label ? document.createElement('optgroup') : el.cart;
+      if (label) g.label = label;
+      list.forEach(function (c) {
+        const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; g.appendChild(o);
+      });
+      if (label) el.cart.appendChild(g);
+    };
+    const grouped = mine.length > 0 || !!previewCart;
+    group(grouped ? 'Carts' : '', carts.filter(function (c) { return !c.user; }));
+    group('My carts', mine);
+    if (previewCart) group('Shared link', [previewCart]);
+    const showing = cartReady ? cartId : prefs.cart;
+    el.cart.value = cartById(showing) ? showing : prefs.cart;
+    if (phone) phone.refreshTitle();
+  }
+  function refusePreviewEdit() {
+    setStatus(['This is a read-only shared preview. ', { link: 'Save as my cart', fn: function () { actions.saveAs(); } }, ' to edit it.']);
+    [$('previewBar'), $('previewBarMore')].forEach(function (bar) {
+      bar.classList.remove('pv-pulse'); void bar.offsetWidth; bar.classList.add('pv-pulse');
+    });
+  }
+  function refreshPreviewBar() {
+    if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null);
+    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : '');
+  }
+
+  const MAX_OPEN_TABS = 8;
+  // a cart that says nothing of its tabs opens its entry and the first files after it, so a visitor sees there is more than main.ember
+  function openTabsOf(entry, rest) { return [entry].concat(rest).slice(0, MAX_OPEN_TABS); }
+  function bundleTextOf(project) { return EP.CartFiles.bundleOf({ id: PREVIEW_ID, entry: project.entry, files: project.files }).text; }
+  function startPreview(r) {
+    previewMem.clear();
+    const p = r.project, rest = Object.keys(p.files).filter(function (n) { return n !== p.entry; });
+    previewCart = { id: PREVIEW_ID, title: p.title, orig: '', preview: true };
+    previewLink = { check: r.check };
+    cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
+    rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
+    if (rest.length) cartStore.writeManifest(PREVIEW_ID, { entry: p.entry, files: [p.entry].concat(rest), tabs: p.tabs.length ? p.tabs : openTabsOf(p.entry, rest), active: p.active, view: {} });
+    rebuildPicker();
+    el.cart.value = PREVIEW_ID;
+    coldLoadCart(PREVIEW_ID);
+  }
+  // opens a decoded link after the cart on screen is saved, as a cart switch does
+  function openPreview(r) {
+    if (cartReady) {
+      clearTimeout(compileTimer); persistDraft(); persistView();
+      if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+      if (previewLink) consumedLinks.add(previewLink.check);
+    }
+    powerCycle();
+    startPreview(r);
+  }
+  // a link that cannot be read must be seen: the status line is below the fold on a desktop and inside the closed sheet on a phone
+  function refuseLink(reason) {
+    if (EMBED || !shareUi) { addLog(reason, 'err'); setStatus([reason]); return; }
+    refuse('Cannot open this link', reason);
+    clearFragment();
+  }
+  // the fragment goes once the link is consumed; the phone shell unwinds its own history entries first
+  function clearFragment() {
+    if (location.hash.indexOf('#share=') !== 0) return;
+    const go = function () { try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* ignore */ } };
+    const wait = function (n) { if (phone && phone.stack().length && n < 40) setTimeout(function () { wait(n + 1); }, 50); else go(); };
+    wait(0);
+  }
+  // the shared cart is no longer on screen (called as another cart loads): its memory goes and its link is spent
+  function dropPreview() {
+    if (previewLink) consumedLinks.add(previewLink.check);
+    previewCart = null; previewLink = null;
+    previewMem.clear();
+    rebuildPicker();
+    clearFragment();
+  }
+
+  function screenProject() {
+    const c = cartById(cartId), p = currentProject();
+    return { title: c ? c.title : cartId, files: p.files, tabs: session.tabs.slice(), active: session.active };
+  }
+  function shareState() {
+    const c = cartById(cartId), p = screenProject();
+    const stock = hasOriginal(c) && isOriginalNow();
+    return { cartId: cartId, title: p.title, user: !!(c && c.user), preview: !!(c && c.preview), stock: stock, stockId: stock ? cartId : '', errors: errCount, slug: Share.slug(p.title), multi: multi(),
+      project: function () { return screenProject(); } };
+  }
+  function say2(text, cls, more) { addLog(text, cls || 'ok'); setStatus([text].concat(more || [])); }
+  // a refusal the visitor must see: the Log and status line sit below the fold on a desktop
+  function refuse(title, text) { say2(text, 'err'); return shareUi.ask({ title: title, text: text, notice: true }); }
+  function download(name, text, mime) {
+    try {
+      const url = URL.createObjectURL(new Blob([text], { type: mime }));
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.hidden = true;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    } catch (e) { say2('Could not download here: ' + String((e && e.message) || e) + '. Copy cart puts the source on the clipboard instead.', 'warn'); return; }
+    say2('Downloading ' + name + (framedPage ? '. If nothing downloads, this framed copy of the page may block downloads: use Copy cart.' : '; check your downloads.'));
+  }
+  function emberFile() {
+    const p = screenProject(), b = EP.CartFiles.bundleOf(currentProject());
+    if (b.ok === false) addLog('Download .ember: an import in the cart is broken, so the file holds the files joined as far as they go', 'warn');
+    return { name: Share.slug(p.title) + '.ember', text: b.text };
+  }
+  function textCopyFallback(text) {
+    return function (done, failed) {
+      const back = document.activeElement;
+      const box = document.createElement('textarea');
+      box.value = text; box.setAttribute('aria-hidden', 'true'); box.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(box);
+      let copied = false;
+      try { box.select(); copied = document.execCommand('copy'); } catch (e) { /* refused */ }
+      box.remove();
+      if (back && back.isConnected) back.focus({ preventScroll: true });
+      if (copied) done(); else if (failed) failed();
+    };
+  }
+
+  // writes a project as the stored files of cart id (the entry as its draft against orig); false when storage did not take it
+  function writeProjectTo(id, orig, files, tabs, active) {
+    const names = Object.keys(files), entry = EP.CartFiles.ENTRY, rest = names.filter(function (n) { return n !== entry; });
+    rest.forEach(function (n) { cartStore.writeFile(id, n, files[n], orig); });
+    cartStore.writeEntry(id, files[entry], orig);
+    cartStore.writeManifest(id, { entry: entry, files: [entry].concat(rest), tabs: tabs && tabs.length ? tabs : openTabsOf(entry, rest), active: active || entry, view: {} }, orig);
+    return cartStore.draftsDurable(id, names) && (!rest.length || store.durable(cartStore.keys.manifest(id)));
+  }
+  function forgetKeys(id) { myCarts.keysOf(id).forEach(function (k) { store.del(k); }); }
+  function openCart(id) {
+    if (cartId === id) { clearTimeout(draftTimer); draftDirty = false; powerCycle(); coldLoadCart(id); showKeptStuck(id); return; }
+    el.cart.value = id; pickCart(id);
+  }
+  const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' carts of your own here; delete one first.';
+  // a new My cart; returns its id, or null (nothing registered) when storage or the list had no room
+  function createUserCart(spec) {
+    const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
+    if (carts.filter(function (c) { return c.user; }).length >= EP.MyCarts.MAX_CARTS) { say2(TOO_MANY, 'err'); return null; }
+    const ok = writeProjectTo(id, '', spec.files, spec.tabs, spec.active) && (spec.saves === undefined || spec.saves === null || (store.set(keySaves(id), spec.saves), store.durable(keySaves(id))));
+    if (!ok || !myCarts.add({ id: id, title: spec.title, from: spec.from, at: Date.now() })) {
+      forgetKeys(id);
+      say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
+      return null;
+    }
+    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true });
+    rebuildPicker();
+    return id;
+  }
+  // a copy of a cart's saves goes to Put back previous saves: code that replaces the cart can write to them at once
+  function setAsideSaves(id) {
+    if (id === cartId && M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+    const slots = slotsOf(id);
+    if (!SAVES_UI || !slots.length) return;
+    store.set(K_SAVES_PREV, SF.build([{ id: id, title: titleOf(id), slots: slots }], { saved: new Date().toISOString(), change: 'replace' }, { keepBlank: true }).text);
+    refreshSavesUi();
+  }
+  // the status line's way back to the project a Replace kept
+  function restoreLink(id) {
+    const newest = cartStore.keptProjects(id)[0];
+    return newest ? [' ', { link: 'Restore the project', fn: function () { restoreProject(id, newest.key, newest.raw); } }] : [];
+  }
+  // an existing cart's files become project's, after the project it held is kept and its saves are set aside; false when that could not be done
+  function replaceCartWith(c, project) {
+    clearTimeout(compileTimer);
+    persistDraft();
+    const held = cartStore.read(c.id, origOf(c)), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, origOf(c), false);
+    if (kept === 'failed') { say2('Browser storage did not take the project that would be replaced, so nothing was changed: free some browser storage and try again.', 'err'); return false; }
+    setAsideSaves(c.id);
+    const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
+    const ok = writeProjectTo(c.id, origOf(c), project.files, project.tabs, project.active);
+    held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) store.del(cartStore.keys.fdraft(c.id, p)); });
+    if (!ok) addLog('browser storage did not take every file of the new project', 'err');
+    openCart(c.id);
+    return true;
+  }
+
+  const unit = function (n, one, many) { return n + ' ' + (n === 1 ? one : many); };
+  // a title that is a shipped cart's gets ' copy', so the picker never lists two carts of one name
+  function ownTitle(text) {
+    const t = Share.cleanTitle(text), same = t.toLowerCase();
+    return carts.some(function (c) { return !c.user && !c.preview && c.title.toLowerCase() === same; }) ? Share.cleanTitle(t + ' copy') : t;
+  }
+  // the cart, shipped or mine, that already has this title (compared without case); a cart does not clash with itself
+  function titleClash(title, exceptId) {
+    const same = title.toLowerCase();
+    return carts.filter(function (c) { return !c.preview && c.id !== exceptId && c.title.toLowerCase() === same; })[0] || null;
+  }
+  // a title no other cart has: " 2", " 3" ... follow it until it is free (a number of up to 6 digits is counted on from; the tries cannot outnumber the carts)
+  function freeTitle(text, exceptId) {
+    const base = ownTitle(text), numbered = /^(.*\S) (\d{1,6})$/.exec(base), stem = numbered ? numbered[1] : base;
+    let t = base, n = numbered ? +numbered[2] + 1 : 2;
+    for (let tries = 0; titleClash(t, exceptId) && tries <= carts.length + 1; tries++) {
+      const tail = ' ' + n++;
+      t = Share.cleanTitle(stem.slice(0, 48 - tail.length).trim() + tail);
+    }
+    return t;
+  }
+  const REPLACE_NOTE = 'Replacing keeps its project in browser storage (the Log and the status line offer it back) and keeps a copy of its saves for Put back previous saves, because the new code can write to them at once.';
+  function importProject(project, name, kind) {
+    const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
+    const untitled = !project.title && !stem;
+    const title = untitled ? freeTitle('Imported cart') : ownTitle(project.title || stem);
+    const byId = kind !== 'link' && project.id ? carts.filter(function (c) { return c.user && c.id === project.id; })[0] : null;
+    const byTitle = titleClash(title, '');
+    const clash = byId || (byTitle && byTitle.user ? byTitle : null), from = kind === 'link' ? 'link' : 'import';
+    const doNew = function (t) {
+      const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
+      if (!id) return;
+      openCart(id);
+      say2((project.title || stem ? 'Imported ' + t : 'Imported a new cart') + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
+    };
+    if (!clash) { doNew(title); return; }
+    shareUi.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
+      buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.', 'ok', restoreLink(clash.id)); }
+      else if (res.value === 'copy') doNew(freeTitle(title));
+    });
+  }
+  function importText(text, name) {
+    const r = Share.readImport(text, Share.shareBase(location, framedPage));
+    if (r.kind === 'none') {
+      const shipped = r.shipped ? cartById(r.shipped) : null;
+      if (shipped && !shipped.user && !shipped.preview) {
+        if (shipped.id === cartId) { say2('That is the link to ' + shipped.title + ', which is open now.'); return; }
+        openCart(shipped.id); say2('That is the link to ' + shipped.title + ': opened it.'); return;
+      }
+      refuse('Cannot import this', r.reason);
+      return;
+    }
+    if (r.unlikely) {
+      shareUi.ask({ title: 'Import this text?', text: 'This does not look like ember code: it has no fn, struct or global. Import it anyway?', buttons: [{ label: 'Import anyway', value: 'import', kind: 'primary' }] })
+        .then(function (res) { if (res.value === 'import') importProject(r.project, name, r.kind); });
+      return;
+    }
+    importProject(r.project, name, r.kind);
+  }
+
+  const actions = {
+    copyCode: function (b) { copyCode(b, 'Copy code'); },
+    copyCart: function (b) { copyWholeCart(b, 'Copy whole cart'); },
+    downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
+    downloadProject: function () {
+      const p = screenProject(), c = cartById(cartId), problem = Share.nameProblem(p);
+      if (problem) { return refuse('Cannot download the project', problem + ': rename it to download the project.'); }
+      download(Share.slug(p.title) + '.cart.json', Share.projectFileText(p, { id: c && !c.preview ? c.id : '', tabs: p.tabs, active: p.active }), 'application/json');
+    },
+    sendFile: function () {
+      const f = emberFile();
+      try { navigator.share({ files: [new File([f.text], f.name, { type: 'text/plain' })], title: screenProject().title }).catch(function () { /* cancelled */ }); }
+      catch (e) { say2('This browser could not open the share sheet.', 'warn'); }
+    },
+    newCart: function () {
+      const hello = carts.filter(function (c) { return c.id === 'hello'; })[0] || carts[0];
+      shareUi.ask({ title: 'New cart', input: { label: 'Name', value: 'My cart', max: 48 },
+        choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
+        buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'create') return;
+        const title = freeTitle(res.text), p = screenProject();
+        const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
+        const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? 'copy' : 'new' });
+        if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
+      });
+    },
+    pasteImport: function () {
+      shareUi.ask({ title: 'Paste a link or text', text: 'A share link, a project file (.cart.json) or ember source.', input: { label: 'Text', multiline: true, value: '' },
+        buttons: [{ label: 'Import', value: 'import', kind: 'primary' }] }).then(function (res) { if (res.value === 'import') importText(res.text, ''); });
+    },
+    importText: importText,
+    importRefused: function (m) { refuse('Cannot import this', m); },
+    renameCart: function () {
+      const c = cartById(cartId);
+      if (!c || !c.user) return;
+      shareUi.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'rename') return;
+        const asked = Share.cleanTitle(res.text), t = freeTitle(asked, c.id);
+        if (!myCarts.rename(c.id, t)) { say2('Browser storage did not take the new name.', 'err'); return; }
+        c.title = t; rebuildPicker(); refreshSavesUi();
+        say2(t === asked ? 'Renamed to ' + t + '.' : 'Renamed to ' + t + ' (' + asked + ' was taken).');
+      });
+    },
+    deleteCart: function () {
+      const c = cartById(cartId);
+      if (!c || !c.user) return;
+      const nameProblem = Share.nameProblem(screenProject());
+      const keepCopy = nameProblem ? nameProblem + ': rename it to download the project first.' : 'Download the project first to keep a copy.';
+      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? ' + keepCopy + ' Only the last cart you delete can be put back.',
+        buttons: (nameProblem ? [] : [{ label: 'Download project', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
+        if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
+        if (res.value !== 'delete') return;
+        const back = carts.filter(function (x) { return !x.user; })[0].id;
+        el.cart.value = back;
+        pickCart(back);
+        if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
+        carts = carts.filter(function (x) { return x.id !== c.id; });
+        rebuildPicker(); refreshSavesUi();
+        const putBack = function () {
+          shareUi.closeAsk();
+          const kept = myCarts.trashed();
+          if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last cart you delete can be put back.', 'warn'); return; }
+          if (!myCarts.putBack(c.id)) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
+          const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
+          if (!again) return;
+          if (!carts.some(function (x) { return x.id === again.id; })) carts.push({ id: again.id, title: again.title, orig: '', user: true });
+          const title = freeTitle(again.title, again.id);
+          if (title !== again.title && myCarts.rename(again.id, title)) {
+            carts.filter(function (x) { return x.id === again.id; })[0].title = title;
+            again.title = title;
+          }
+          rebuildPicker(); refreshSavesUi();
+          openCart(again.id);
+          say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another cart has the name).');
+          if (logButton) { logButton.disabled = true; logButton.textContent = 'put back'; }
+        };
+        let logButton = null;
+        if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
+        lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
+        setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
+        shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or keep it deleted: Put back stays in the Log until you delete another cart.',
+          dismiss: 'Keep it deleted', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
+      });
+    },
+    closePreview: function () { if (previewCart) pickCart(prefs.cart); },
+    saveAs: function () {
+      if (!previewCart || !myCarts) return;
+      const shown = previewCart;
+      shareUi.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
+        buttons: [{ label: 'Save', value: 'save', kind: 'primary' }] }).then(function (res) {
+        if (res.value !== 'save' || previewCart !== shown) return;
+        const title = ownTitle(res.text), same = titleClash(title, ''), clash = same && same.user ? same : null;
+        const finish = function (mode) {
+          if (previewCart !== shown) return;
+          clearTimeout(compileTimer);
+          if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
+          const p = screenProject(), saves = store.get(keySaves(PREVIEW_ID));
+          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.', 'ok', restoreLink(clash.id)); return; }
+          const saved = mode === 'copy' ? freeTitle(title) : title;
+          const id = createUserCart({ title: saved, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
+          if (id) { openCart(id); say2('Saved ' + saved + ' as one of your carts.'); }
+        };
+        if (!clash) { finish('new'); return; }
+        shareUi.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a cart named ' + clash.title + '. Save this as a copy, or replace it? ' + REPLACE_NOTE,
+          buttons: [{ label: 'Save as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (r2) { if (r2.value === 'replace' || r2.value === 'copy') finish(r2.value); });
+      });
+    }
+  };
+  function installShareUi() {
+    const button = $('btnShare');
+    if (!button || !EP.ShareUi || !Share) return;
+    shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), moreBars: [$('previewBarMore')], fileInput: $('cartFile'), state: shareState, framed: framedPage,
+      copyOut: copyOut, textFallback: textCopyFallback, act: actions, closeOthers: function () { closeScreenPop(false); closeConfirm(); } });
+    window.addEventListener('hashchange', function (ev) {
+      if (EMBED || !cartReady) return;
+      const r = Share.decodeHash(location.hash);
+      if (r.none) {
+        if (previewLink && cartId === PREVIEW_ID && ev && String(ev.oldURL).indexOf('#share=') >= 0) actions.closePreview();   // Back from the link
+        return;
+      }
+      if (!r.ok) { refuseLink(r.reason); return; }
+      if (previewLink && previewLink.check === r.check) return;
+      if (consumedLinks.has(r.check)) {
+        clearFragment();
+        setStatus(['That shared cart was closed. Reload the page to open it again.']);
+        return;
+      }
+      openPreview(r);
+    });
+  }
+
+  // a shared link whose bundle hung the compiler last time: nothing compiles until the visitor chooses; the marker stays meanwhile
+  function showHungLink(r) {
+    const run = function () { heldLinkMarker = null; store.del(K_COMPILING); openPreview(r); };
+    const close = function () { heldLinkMarker = null; store.del(K_COMPILING); consumedLinks.add(r.check); clearFragment(); setStatus(['shared cart closed']); };
+    addLogAction('this shared cart hung the console the last time it was opened, so it was not run.', 'warn', 'Run it anyway', run);
+    const li = el.logList.lastElementChild;
+    if (li) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Close preview'; b.addEventListener('click', close); li.appendChild(document.createTextNode(' ')); li.appendChild(b); }
+    setStatus(['this shared cart hung the console the last time it was opened, so it was not run: ', { link: 'Run it anyway', fn: run }, ' or ', { link: 'Close preview', fn: close }]);
+  }
+
+  // ---- boot -----------------------------------------------------------------------------------------------------------
+  async function boot() {
+    const fonts = $('fonts');                       // non-blocking until every script has run (a stalled fonts host)
+    if (fonts) fonts.media = 'all';
+    if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
+      jumpToFirstError: goToFirstError,
+      onPreviewChip: function () { actions.saveAs(); },
+      onMode: function (on, host) {
+        filesHost = on ? host : null;
+        if (on) { dockFiles(); fitPhoneActions(); } else if (fileUi) fileUi.undock();
+      },
+      revealCaret: function () { editor.revealCaret(); }
+    });
+    renderer = EP.Render.create(el.screen, el.fx);
+    audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST });
+    // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out
+    const iosWebKit = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && 'ongesturestart' in window);
+    audioWake = installAudioWake({ audio: audio, win: window, doc: document, note: el.soundNote,
+      muted: function () { return prefs.muted; }, now: function () { return performance.now(); },
+      renewOnReturn: iosWebKit });
+    editor = EP.Editor.create(el.editor, {
+      onChange: function (text, kind, extra) {
+        if (docsUi && text !== docsInsertedText) docsUi.codeChanged();
+        clearTimeout(compileTimer);
+        const released = holdSeen; holdSeen = false;
+        if (released && text === lastCompiledSrc && !restoredPending) { draftDirty = true; return; }   // a forced compile already ran on this exact text
+        if (extra && extra.stepKind === 'restore') {
+          // an undo/redo across a Restore swaps whole texts: the replaced text is kept exactly like putInEditor keeps it
+          const kept = keepReplaced(cartId, extra.replaced, text);
+          if (kept) offerPrev(cartId, 'the text that was replaced is kept in browser storage.');
+          else if (kept === null) addLog('browser storage did not take the text that was replaced, so it could not be kept', 'err');
+        }
+        if ((kind === 'undo' || kind === 'redo') && settleHistory(text)) return;   // stuck text is held like a restore
+        if (kind === 'cmd' && holdsStuck(text)) { holdStuck(text); return; }           // so is a paste or an unknown native change onto it
+        compileTimer = setTimeout(function () { compile('edit'); }, 450);
+        draftDirty = true;
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(persistDraft, 1000);
+      },
+      onHold: function () { clearTimeout(compileTimer); holdSeen = true; },
+      onHeldEdit: function () {                  // edits made while a snippet is held are still draft text: save them (and Ctrl+S saves them first)
+        draftDirty = true; clearTimeout(draftTimer); draftTimer = setTimeout(persistDraft, 1000);
+      },   // snippet mode: a compile scheduled before the hold must not run on a half-filled snippet
+      onNavigate: onNavigateFiles,
+      otherFnNames: function () { return EP.Sym.otherNames('fn'); },
+      onHistory: function (canUndo, canRedo) { el.undo.disabled = !canUndo; el.redo.disabled = !canRedo; },
+      onCompileNow: function () { compile('edit'); },
+      onReset: function () { compile('reset'); },
+      onEscape: function () { if (inApp()) phone.closeAll(); else try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+    });
+    musicHook = installMusicHook({ EP: EP, el: el, loadScript: loadScript,
+      getAudio: function () { return audio; }, getPrefs: function () { return prefs; }, getMusicOff: function () { return MFIRST && !prefs.music; },
+      getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
+      editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
+      otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
+      openFile: function (path, then) { switchTo(path); then(); } });
+    editor.ext.ta.addEventListener('keydown', function (ev) {
+      if (!lockedCart() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key.length === 1 || ev.key === 'Backspace' || ev.key === 'Delete' || ev.key === 'Enter') refusePreviewEdit();
+    });
+    EP.IDE.attach(editor, { onNavigate: onNavigateFiles, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
+      palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
+    editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
+    audioWake.start();
+    installFilesUi();
+    if (!EMBED) installShareUi();
+    loadPrefs();
+    if (EMBED) startEmbed();
+    el.keep.checked = prefs.keep;
+    el.vol.value = String(Math.round(prefs.vol * 100));
+    audio.setVolume(prefs.vol);
+    applyScreen(); applySoundButton(); applyMusicButton();
+    refreshChip();
+    if (window.ResizeObserver) new ResizeObserver(relayout).observe(el.well);
+    window.addEventListener('resize', relayout);
+    relayout();
+    try {
+      const mq = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+      if (mq.addEventListener) mq.addEventListener('change', relayout);
+    } catch (e) { /* ignore */ }
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (es) { if (!inApp()) el.codeChip.classList.toggle('hide', es[0].intersectionRatio >= 0.25); }, { threshold: [0, 0.25, 0.5, 1] }).observe(el.editorWrap);
+    }
+    requestAnimationFrame(frame);
+
+    try {
+      M = await loadModule();
+    } catch (e) {
+      savesDead = true; if (SAVES_UI) sv.where.textContent = 'The console did not start, so saves cannot be moved from this page.';
+      el.loading.hidden = true;
+      el.noMsg.textContent = String((e && e.message) || e);
+      el.nosupport.hidden = false;
+      const kept = store.get(keyDraft(prefs.cart));
+      editor.setValue((typeof kept === 'string' && kept.length) ? kept :
+        '// The console could not start in this browser, so there is no cart to run.\n' +
+        '// You can still read code here.\n');
+      setStatus(['no console ' + MID + ' ' + String((e && e.message) || e)]);
+      refreshChip();
+      return;
+    }
+    if (usingJS) addLog('running the pure-JS console (slower)', 'warn');
+    const rv = safe(function () {
+      renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64));
+      carts = [];
+      const n = M._ec_cart_count();
+      for (let i = 0; i < n; i++) {
+        const id = M.UTF8ToString(M._ec_cart_name_ptr(i), M._ec_cart_name_len(i));
+        carts.push(shippedCart(id, M.UTF8ToString(M._ec_cart_src_ptr(i), M._ec_cart_src_len(i))));
+      }
+    });
+    if (rv === ABORT) return;
+    if (myCarts) loadMyCarts();
+    let stuck = takeStuckDraft(cartById);
+    let linkStuck = null;
+    if (stuck && stuck.link) { linkStuck = stuck; stuck = null; }
+    const shared = Share ? Share.decodeHash(location.hash) : { none: true };
+    const bootLink = shared.ok ? shared : null;
+    if (linkStuck) {                                  // a shared link that hung the compiler is not compiled again unless the visitor says so
+      if (bootLink && !EMBED && markerMatches(linkStuck.mark, bundleTextOf(bootLink.project))) heldLinkMarker = linkStuck.marker;
+      else store.del(K_COMPILING);
+    }
+    if (stuck && (stuck.moved || stuck.notDurable)) { prefs.cart = stuck.cart; savePrefs(); }
+    if (stuck && stuck.notDurable) heldBack.add(stuck.cart);
+    if (EMBED) pickEmbedCart(); else pickCartFromQuery();
+    if (!carts.some(function (c) { return c.id === prefs.cart; })) prefs.cart = carts.length ? carts[0].id : 'last_ember';
+    rebuildPicker();
+    if (bootLink && !heldLinkMarker) {
+      startPreview(bootLink);
+      if (EMBED) el.embedOpen.href = Share.shareBase(location, false) + location.hash;
+    } else coldLoadCart(prefs.cart);
+    if (heldLinkMarker) showHungLink(bootLink);
+    else if (!shared.ok && !shared.none) {
+      if (EMBED) { el.embedNote.textContent = 'This shared cart could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
+      refuseLink(shared.reason);
+    }
+    if (stuck && stuck.notDurable) showStuckHeld(stuck.cart, stuck.marker);
+    else if (stuck && stuck.moved) {
+      showStuckNotice(stuck.cart, stuck.replaced);
+      offerKeptProjects(stuck.cart, 'a project is kept in browser storage');
+      const pv = store.get(keyPrev(stuck.cart));
+      if (typeof pv === 'string' && pv.length) offerPrev(stuck.cart, 'edits you made before an earlier restore are kept in browser storage.');
+    } else if (!bootLink || heldLinkMarker) showKeptStuck(prefs.cart);
+    if (stuck && stuck.badKey) logBadManifest();
+    savesReady = true; refreshSavesUi(); initKeep();
+    el.loading.hidden = true;
+    last = performance.now(); acc = 0;
+    if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
+  }
+
+  EP.App = {
+    get M() { return M; },
+    get phone() { return phone; },
+    get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL }; },
+    savesText: function () { return SF ? savesText().text : ''; }, step: stepTicks,
+    session: function () {
+      const texts = Object.assign({}, session.texts);
+      if (editor) texts[session.active] = editor.getValue();
+      return { entry: session.entry, order: session.order.slice(), tabs: session.tabs.slice(), active: session.active, texts: texts };
+    },
+    compile: compile, store: store, parseDiag: parseDiag, resetMoreText: resetMoreText, markerMatches: markerMatches, fnv1a: fnv1a, editor: function () { return editor; }, renderer: function () { return renderer; }
+  };
+
+  void hasFnNames; void logN;
+  boot();
+})();

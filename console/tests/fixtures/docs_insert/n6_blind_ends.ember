@@ -1,0 +1,17 @@
+// half-typed lines just before a closing brace: a missing ';', a char literal, a stray character
+global a: i64 = 0;
+fn nosemi() { a = 1 }
+fn nosemi2() {
+    a = 2 }
+fn charend() { let c: i64 = '}'; }
+fn charend2() {
+    a = 3; let d: i64 = '}';
+fn hashend() { a = 4; # }
+fn opend() {
+    a = 5 + }
+fn callend() { cls(0 }
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    nosemi();
+}

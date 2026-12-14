@@ -1,0 +1,11 @@
+global a: i64 = 0;
+fn a1() {
+    a = 1;
+} fn b1() { a = 2; }
+namespace snd {
+    fn pop() { a = 3; }
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+}

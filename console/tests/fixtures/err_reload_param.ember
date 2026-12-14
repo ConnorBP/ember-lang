@@ -1,0 +1,6 @@
+@on_reload
+fn r(x: i64) {
+}
+@on_tick
+fn t() {
+}

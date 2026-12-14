@@ -15,7 +15,7 @@
 >   **coroutines** (`yield`), **parameterized `fn(Args)->Ret` types**, and
 >   **cross-module `&mod::fn` handles** all **shipped** and are **not**
 >   documented here.
-> - The **standard extension API** documented in §20-api is the **prism host's**
+> - The **standard extension API** documented in §20-api is a particular **embedding host's**
 >   native set (`print_str`/`print_f32`/`print_string`/`assert_eq_*`/
 >   `str_compare`/`str_length`/`aim_atan2`/`clamp`), **not** the natives the
 >   `ember` `io`/`string`/`math` extensions actually ship (`print`/`println`/
@@ -62,6 +62,7 @@ The standard extension natives every Ember host can expose to a running script: 
 Complete, working `.ember` scripts with a walkthrough of what each one does and why. Read these when you want to see idioms in context rather than in isolation. Fibonacci is the shortest and the best starting point.
 
 - [Fibonacci](30-examples/10-fibonacci.md)
+- [Ember Pocket retro console (carts, natives, live editing)](40-console/00-ember-pocket.md)
 
 ## Reading Order
 

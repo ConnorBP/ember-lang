@@ -1,0 +1,232 @@
+// ---- palette (fixed 16-colour console palette) ----
+const VOID: i64 = 0;
+const NIGHT: i64 = 1;
+const DUSK: i64 = 2;
+const SLATE: i64 = 3;
+const STEEL: i64 = 4;
+const FOG: i64 = 5;
+const MIST: i64 = 6;
+const FROST: i64 = 7;
+const CINDER: i64 = 8;
+const EMBER: i64 = 9;
+const FLAME: i64 = 10;
+const BLAZE: i64 = 11;
+const AMBER: i64 = 12;
+const GLOW: i64 = 13;
+const SPARK: i64 = 14;
+const TIDE: i64 = 15;
+
+// ---- buttons ----
+const LEFT: i64 = 0;
+const RIGHT: i64 = 1;
+const UP: i64 = 2;
+const DOWN: i64 = 3;
+const BTN_A: i64 = 4;
+const BTN_B: i64 = 5;
+const START: i64 = 6;
+const SELECT: i64 = 7;
+
+// ---- test hooks: each pinned line occurs once, alone on its line ----
+const BOT_TRACE: i64 = 0;
+const DEAD_EVERY: i64 = 0;
+const START_HOUSE: i64 = 0;
+const ANIM: i64 = 1;
+const TIPS: i64 = 1;
+
+// ---- tuning (a hot swap applies these at once) ----
+const KINDS_EARLY: i64 = 5; // six kinds from house 21
+const SWAP_T: i64 = 6;
+const POP_T: i64 = 12;
+const RISE_MAX: i64 = 6;
+const END_HOLD: i64 = 45;
+const STIR_TRIES: i64 = 6;
+const HINT_IDLE: i64 = 600;
+const PTS_POP: i64 = 10;
+const PTS_SPECIAL: i64 = 60;
+const PTS_GROW: i64 = 30;
+const PTS_TRICK: i64 = 150;
+const PTS_WAKE: i64 = 200;
+const PTS_SOOT: i64 = 20;
+const PTS_HUG: i64 = 400;
+const PTS_COMBO: i64 = 180;
+const HEART_AT: i64[5] = [10, 50, 120, 240, 400];
+const HP_TRICK: i64 = 10;
+const HP_GROW: i64 = 1;
+const HP_HUG: i64 = 1;
+const HP_STAR: i64 = 20;
+const HP_WISH: i64 = 15;
+const WARM_AT: i64[4] = [12, 24, 40, 60];
+// by wrap (none, paper, string, ribbon, and the fourth wrap the way the ribbon goes): the chance of a new keepsake, the Buttons found, and the spread added to them
+const WRAP_CHANCE: i64[5] = [0, 30, 60, 100, 100];
+const WRAP_BUTTONS: i64[5] = [0, 10, 20, 40, 100];
+const WRAP_SPREAD: i64[5] = [1, 11, 21, 21, 1];
+// the window colour of a house by Glints: CINDER, AMBER, GLOW, SPARK
+const PRICE: i64[11] = [40, 40, 50, 160, 200, 240, 300, 360, 440, 520, 600];
+const BOOST_MAX: i64 = 9;
+const NIGHT_HOUSES: i64 = 3;
+const WISH_OPEN_HOUSE: i64 = 2;
+const WISHES: i64 = 22;
+const WISH_BUTTONS: i64 = 10;
+const STAR_CANDLES: i64 = 7;
+const BREATH_MOVES: i64 = 3;
+const WRAP_BOOSTER: i64[5] = [0, 10, 20, 40, 100];
+const WINDOW_COLOR: i64[4] = [8, 12, 13, 14];
+const WARM_PER_HOUSE: i64 = 8;
+const WARM_MANTEL_FULL: i64 = 8;
+const TIP_LOOK: i64 = 24;
+const TIP_AFTER: i64 = 600;
+const SCREEN_TIP_TICKS: i64 = 600;
+const TIP_PATIENCE: i64 = 4;
+const MOVE_TRIES: i64 = 24;
+const COMBO_CALL: i64 = 100;
+
+// ---- cells and pieces ----
+const N: i64 = 8;
+const NC: i64 = 64;
+const CELL: i64 = 12;
+const BX: i64 = 4;
+const BY: i64 = 24;
+const INSET: i64 = 1;
+
+const S_TREAT: i64 = 0;
+const S_SPECIAL: i64 = 6;
+const S_FRIEND: i64 = 9;
+const S_SLEEPER: i64 = 27;
+const S_KINDLING: i64 = 28;
+const S_FROST: i64 = 31;
+const S_CLUMP: i64 = 54;
+const S_ICON_FLAKE: i64 = 56;
+
+const SP_BELLOWS: i64 = 1;
+const SP_POT: i64 = 2;
+const SP_LANTERN: i64 = 3;
+const NON_TREAT: i64 = 7;
+const SUB_KINDLING: i64 = 0;
+const SUB_SLEEPER: i64 = 1;
+const SUB_CLUMP: i64 = 2;
+const WARM_BIT: i64 = 32;
+
+const M_ROW: i64 = 1;
+const M_COL: i64 = 2;
+const M_RUN: i64 = 3;
+const M_BLAST: i64 = 4;
+const M_FIRED: i64 = 8;
+const M_GONE: i64 = 7;
+
+const P_IDLE: i64 = 0;
+const P_SWAP: i64 = 1;
+const P_BACK: i64 = 2;
+const P_POP: i64 = 3;
+const P_RISE: i64 = 4;
+const P_STIR: i64 = 5;
+const P_END: i64 = 6;
+const P_LOOK: i64 = 7;
+
+const G_NONE: i64 = 0;
+const G_SCORE: i64 = 1;
+const G_SWEEP: i64 = 2;
+const G_WAKE: i64 = 3;
+const G_GROW: i64 = 4;
+const G_FRIEND: i64 = 5;
+const G_MELT: i64 = 6;
+const G_GATHER: i64 = 7;
+
+// ---- screens ----
+const M_TITLE: i64 = 0;
+const M_LANE: i64 = 1;
+const M_CARD: i64 = 2;
+const M_BOARD: i64 = 3;
+const M_RESULTS: i64 = 4;
+const M_MANTEL: i64 = 5;
+const M_ALBUM: i64 = 6;
+const M_BEFRIEND: i64 = 7;
+const M_BASKET: i64 = 8;
+const M_WISHES: i64 = 9;
+const HOUSES: i64 = 50;
+const PITY: i64 = 3;
+const BEAT_TICKS: i64 = 70;
+const MANTEL_OPEN_GUARD: i64 = 20;
+const KS_NEW: i64 = 1;
+const KS_DUPLICATE: i64 = 2;
+const KS_SHINY: i64 = 3;
+const KS_ALL_SHINY: i64 = 4;
+const REVEAL_GUARD: i64 = 45;
+const LANE_A_GUARD: i64 = 20;
+const CARD_A_GUARD: i64 = 30;
+const RESULTS_A_GUARD: i64 = 15;
+const BEFRIEND_WAIT: i64 = 60;
+const S_PARCEL: i64 = 32;
+const S_KEEPSAKE: i64 = 33;
+const S_ICON_BUTTON: i64 = 45;
+const S_ICON_HEART: i64 = 46;
+const S_ICON_GLINT: i64 = 47;
+const S_WICK: i64 = 52;
+const S_GRANNY_PLUMP: i64 = 25;
+const S_HELPER: i64 = 57;
+const S_CANDLE: i64 = 48;
+
+// pairs of specials, indexed low * 4 + high: BELLOWS 1, POTBELLY 2, SKY LANTERN 3
+const COMBO_ID: i64[16] = [0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 2, 4, 0, 0, 0, 5];
+const PENTA: i64[8] = [523, 587, 659, 784, 880, 1047, 1175, 1319];
+
+// ---- house tables: streets 1 to 5, ten houses each (a goal is kind * 100000 + target; GATHER's target is treat * 1000 + count; a clump cell is cell + 1, one byte each) ----
+const LV_MOVES: i64[50] = [18, 18, 12, 16, 15, 14, 17, 17, 17, 17, 19, 18, 15, 17, 18, 14, 24, 22, 19, 14, 19, 20, 19, 19, 20, 23, 21, 19, 23, 18, 16, 21, 23, 22, 14, 19, 20, 18, 20, 15, 25, 12, 29, 20, 20, 21, 25, 23, 13, 28];
+const LV_GOAL_A: i64[50] = [102200, 102800, 200005, 400001, 300004, 200008, 103500, 200010, 300006, 500001, 600006, 200008, 102800, 104000, 300004, 400002, 600003, 103700, 200012, 500001, 103000, 600006, 200008, 705017, 300004, 703024, 400003, 600006, 200014, 500001, 200003, 103000, 705019, 600005, 300004, 200006, 103000, 200007, 300003, 500001, 705021, 300004, 600008, 200005, 103200, 300005, 706022, 400003, 200007, 300004];
+const LV_GOAL_B: i64[50] = [0, 0, 0, 102600, 102500, 0, 300003, 400001, 103500, 104800, 0, 600004, 0, 0, 600006, 200014, 300002, 0, 600004, 600004, 0, 0, 0, 0, 600006, 200010, 102900, 300003, 701024, 600010, 102000, 0, 0, 200005, 200002, 102500, 0, 600006, 704017, 200004, 103000, 200004, 400002, 703018, 0, 600005, 200004, 600007, 300003, 705024];
+const LV_LEFT2: i64[50] = [10, 9, 7, 8, 7, 7, 8, 8, 7, 7, 10, 7, 6, 8, 8, 6, 13, 10, 8, 6, 7, 11, 10, 9, 9, 8, 7, 9, 7, 8, 6, 8, 8, 11, 7, 5, 7, 8, 7, 8, 7, 6, 14, 7, 8, 8, 7, 11, 6, 8];
+const LV_LEFT3: i64[50] = [14, 13, 9, 11, 11, 10, 11, 11, 10, 11, 13, 11, 9, 12, 12, 8, 18, 14, 12, 9, 12, 15, 13, 12, 13, 12, 11, 12, 11, 12, 10, 13, 14, 16, 10, 11, 13, 12, 11, 10, 13, 7, 19, 12, 13, 12, 14, 15, 8, 12];
+const LV_HOSTS: i64[50] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 9, 10, 12, 9, 14, 10, 12, 9, 10, 9, 17, 18, 20, 24, 19, 20, 24, 22, 25, 25];
+const LV_SOOT1: i64[50] = [0, 0, 2359808, 0, 0, 2371584, 0, 37749792, 0, 0, 0, 37749792, 0, 0, 0, 34390048, 0, 0, 37815328, 0, 0, 0, 2891776, 0, 0, 37765664, 0, 0, 33838082, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const LV_SOOT2: i64[50] = [0, 0, 0, 0, 0, 8192, 0, 67108896, 0, 0, 0, 0, 0, 0, 0, 33554464, 0, 0, 33554464, 0, 0, 0, 0, 0, 0, 4210688, 0, 0, 33570818, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const LV_FROST1: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 548864, 557056, 0, 0, 271360, 0, 1048832, 0, 40960, 4210688, 0, 278528, 0, 0, 2098176, 0, 0, 33571328, 0, 37765632, 0, 0, 0, 548864, 0, 0, 0, 278528, 0, 0, 0, 0, 278528, 0, 0, 548864, 0, 278528, 0, 0];
+const LV_FROST2: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 278528, 0, 0, 2098176, 0, 0, 16384, 0, 4210688, 0, 0, 0, 0, 0, 0, 0, 278528, 0, 0, 0, 0, 278528, 0, 0, 0, 0, 278528, 0, 0];
+const LV_HOLES: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 822083603, 0, 0, 0, 208896, 1930428425, 0, 0, 0, 0, 51, 0, 0, 0, 822083720, 17, 0, 0, 0, 0, 3355443200, 0, 0, 3355443200, 0, 285212672, 0, 285212672, 3355443200, 0, 0, 285212672, 0, 3355443200, 51, 822083603, 285212672, 3640655872];
+const LV_SLEEP: i64[50] = [0, 0, 0, 0, 757866266, 0, 2889235, 0, 51858058254098, 36, 0, 0, 0, 0, 892608027, 0, 3486732, 0, 0, 36, 0, 0, 0, 0, 757866011, 0, 0, 2960388, 0, 36, 0, 0, 0, 0, 791289626, 0, 0, 0, 2959138, 36, 0, 791289626, 0, 0, 0, 189635108889, 0, 0, 2959138, 791289626];
+const LV_CLUMPS: i64[50] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1377540, 3595, 0, 77561726722, 1539, 15440525198338, 0, 3385422155875074, 1539, 117769218, 0, 117769218, 0, 15440525263618, 0, 0, 55935566851, 0, 3666897132585730, 787971];
+// the 22 wishes: speaker, what counts, the goal, and the house index that opens it; and by house the wishes that fit its night and that it helps
+const WISH_FRIEND: i64[22] = [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5];
+const WISH_CODE: i64[22] = [50, 31, 21, 41, 4, 5, 32, 10, 42, 7, 33, 43, 52, 2, 34, 44, 15, 12, 35, 45, 11, 3];
+const WISH_GOAL: i64[22] = [1, 2, 6, 30, 4, 2, 2, 12, 30, 3, 2, 30, 2, 15, 2, 30, 8, 6, 2, 30, 6, 6];
+const WISH_HOUSE: i64[22] = [0, 0, 0, 0, 5, 6, 0, 2, 0, 5, 0, 0, 0, 0, 0, 0, 10, 4, 0, 0, 4, 0];
+const WISH_FITS: i64[50] = [2669375, 2669375, 2669375, 2669375, 3849023, 2669503, 3849023, 2669503, 3849023, 2669375, 2734975, 2669439, 2669439, 2669439, 3914623, 2669567, 2734975, 2669439, 2735103, 2734975, 2670462, 2735998, 2670462, 2670462, 2735998, 2670590, 2670462, 2735998, 2670526, 2734910, 2685752, 2685752, 2686776, 2685880, 2686840, 2685880, 2685752, 2751422, 2685752, 2669374, 2931512, 2931512, 2997048, 2931512, 2931512, 2998072, 2948024, 2997048, 4127550, 2947902];
+const WISH_HELPS: i64[50] = [2669375, 2669375, 2669503, 2669375, 3849023, 2669503, 3849023, 2669503, 3849023, 2669375, 2734975, 2735103, 2669439, 2669439, 3914623, 2669567, 3914623, 2669439, 2735103, 2734975, 2670462, 2735998, 2670590, 2670462, 3915646, 2670590, 2670462, 3915646, 2670590, 2735934, 2685886, 2685944, 2686776, 2751422, 3866616, 2685944, 2686776, 2751422, 3865592, 2685886, 2931518, 4111352, 2998072, 2948024, 2931582, 4177720, 2948024, 2998136, 4127678, 4127678];
+
+const COALBY_TIP: i64 = 8;
+
+// ---- tutorials: where each tip runs, its scripted board and the events its steps wait for ----
+// event codes: 1 match, 2 grow, 3 trick, 4..6 form bellows, potbelly, lantern, 7..9 fire them, 10 scrub, 11 warm,
+// 12 wake, 13 warm sleeper, 14 wake sleeper, 15 thaw, 16 combo, 17 gather
+// TIP_MOVE is the lifted cell * 64 + where it goes; TIP_PIECES holds up to four 13-bit pieces (cell + 64 * piece);
+// TIP_ROWS holds the treat kind of each cell, 3 bits each, 16 cells to a word
+const TIP_HOUSE: i64[16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 20, 21, 23, 30];
+const TIP_MOVE: i64[16] = [1819, 2267, 2722, 2332, 2657, 3697, 2404, 3762, 3307, 2722, 2144, 2859, 1819, 1106, 1819, 779];
+// the first run of the scripted swap: (mark of the lifted cell * 4 + mark of the cell it goes to) * 100000 + its first cell * 1000 + its kind * 10 + its length; 0 when two specials swap
+const TIP_RUN: i64[16] = [125043, 126033, 133053, 127033, 132053, 148034, 334053, 148035, 142053, 218023, 216033, 0, 125063, 218043, 125053, 109023];
+const TIP_SEED: i64[16] = [1001, 1119, 1213, 1314, 1417, 1501, 1659, 1706, 1830, 1901, 2001, 2101, 2209, 2301, 2401, 3101];
+const TIP_PIECES: i64[16] = [2154, 2131, 2118, 4180, 2139, 2123, 2120, 2121, 2142, 18155586, 18180164, 1193119239209707, 150007097410, 150274517200, 153831229573, 19220604];
+const TIP_ROWS: i64[64] = [
+    151548112516205, 59129388374091, 90324597517002, 182608358363757,
+    93137746188371, 119515168789257, 95403507369813, 126252099115305,
+    124414121546413, 84219102616285, 88800119606057, 145930568176852,
+    124961155267340, 186673947253082, 182816718010537, 45446351698514,
+    54645441840745, 73402107864333, 111604350719821, 183439450878669,
+    55195120355484, 42165381178218, 151978919679059, 165787242649315,
+    121656178300045, 191070372123181, 200459732564813, 111893740574937,
+    160068251495210, 196633894368530, 93632609802453, 183433296230235,
+    190320930010196, 147990152391379, 49861537120364, 155669440346698,
+    55160477207148, 77767535015593, 165625250261083, 199951487898987,
+    5673114998592, 115737216001259, 125706806577308, 791348954952,
+    151536466970706, 57824965927770, 116922476714588, 154775263037211,
+    194169644200555, 159307675911268, 197243901170269, 192506677804386,
+    40873572553325, 128312452666467, 182780573685043, 97424055678116,
+    110649953568170, 157605614152420, 223525630764116, 183255872386161,
+    216786710200725, 236611453977868, 134059728264283, 88626311940766];
+const TIP_EVENTS: i64[16] = [1, 2, 10, 98, 395, 228, 261, 294, 3533, 15, 1, 16, 1, 15, 17, 10];
+// the sprite on a tip's caption: a base sprite (-1 soot, -2 a gap) and one drawn over it (a special's frame or the frost cap)
+const TIP_ICON: i64[16] = [0, 9, -1, 11, 28, 0, 0, 0, 27, 4, -2, 0, 5, 4, 4, 54];
+const TIP_ICON_OVER: i64[16] = [-1, -1, -1, -1, -1, 6, 7, 8, -1, 31, -1, 6, -1, 31, -1, -1];
+// a lucky event shows its tip's caption once: GROW, TRICK, BELLOWS, POTBELLY, SKY LANTERN, COMBO
+const SIGHT_EVENT: i64[6] = [2, 3, 4, 5, 6, 16];
+const SIGHT_CAPTION: i64[6] = [5, 14, 21, 25, 29, 45];
+const SIGHT_TIP: i64[6] = [1, 3, 5, 6, 7, 11];
+

@@ -1,0 +1,5 @@
+$ build/console_run console/carts/hello.ember --ticks 120 --input hello --dump 120 --out tools/display/frames/tmp/tmpigcw3k2d --quiet
+load rc=0 build=1 entry_units=40
+dump t=120 fnv=0a5150f3
+ticks=120 max_units=1881 avg_units=1879 audio=1 saves0=0 fnv=0a5150f3
+index histogram: 1:20150 4:2482 5:205 7:101 12:78 13:20 14:4

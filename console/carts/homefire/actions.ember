@@ -1,0 +1,311 @@
+// ---- actions ----
+fn end_action() {
+  let was_stove: bool = w_obj >= 0 && w_act == V_COOK;
+  action_goal();
+  w_ran = 0; dr_deep = 0;
+  w_act = 0; w_obj = -1; w_seat = 0; w_auto = 0; w_min = 0; w_tt = 0;
+  if (q_v == 0) { w_ord = 0; }
+  for (let mut n: i64 = 0; n < 5; n += 1) { w_rate[n] = 0; w_susp[n] = 0; }
+  if (g_coal == 0) { w_state = 0; }
+  w_idle = 0; path_n = 0; path_i = 0;
+  if (g_panel == 4) { g_panel = 0; }
+  if (was_stove) { lm_dirty = 1; }
+}
+
+// Wick has reached the tile of his object: pay, sit or lie down, and start using it.
+fn begin_use() {
+  if (w_act == V_SLEEP && g_min >= 420 && g_min < 1200) { w_act = V_NAP; }
+  if (w_act == V_STAR && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); end_action(); return; }
+  let v: i64 = w_act;
+  let i: i64 = w_obj;
+  let k: i64 = i >= 0 ? ob_k[i] : -1;
+  if (v == V_WORK) { work_begin(); return; }
+  let cost: i64 = VB_COST[v];
+  if (cost > g_beads) { toast(11, FLAME, 0); end_action(); return; }
+  g_beads -= cost;
+  need[3] = max_i64(0, need[3] - VB_SOOT[v]);
+  w_seat = 0;
+  if (i >= 0) { w_seat = K_SEAT[k]; w_face = 0; }
+  set_rates(k, v);
+  use_effects(v);
+  if (w_act == 0) { return; }
+  snd_verb(v);
+  let dur: i64 = VB_DUR[v];
+  w_min = dur > 0 ? dur : ACT_MAX_MIN;
+  if (v == V_SLEEP) { w_min = 1440; }
+  if (((SLEEPING_VERBS_MASK >> v) & 1) != 0) { w_state = 3; }
+  else if (v == V_WHITTLE) { w_state = 5; whittle_begin(); }
+  else { w_state = 2; }
+  if (v == V_COOK) { lm_dirty = 1; }
+  w_nn = 0;
+  if (v == V_FNAP && (g_min >= 1140 || g_min < 420)) { w_nn = 1; w_min = 1440; }
+  if (v == V_SLEEP) { save_game(); }
+}
+
+// What starting a verb does besides its needs: goals, the garden, the pantry, a tune, the table's bonus.
+// An action that no longer applies ends here (w_act is 0 then) and gives back what it cost.
+fn use_effects(v: i64) {
+  w_ran = 0;
+  if (v >= V_PLANT && v <= V_CLEAR) {
+    if (!garden_act(v)) { g_beads += VB_COST[v]; toast(14, FOG, 0); end_action(); }
+    return;
+  }
+  if (v == V_BERRY) {
+    if (g_berries <= 0) { end_action(); return; }
+    g_berries -= 1;
+  }
+  if (v == V_SNACK || v == V_CRUMBS || v == V_BERRY) { goal_event(1); }
+  else if (v == V_COOK) { goal_event(8); }
+  else if (v == V_TUNE) { goal_event(11); jingle(16); }
+  else if (v == V_READ) { goal_event(12); }
+  else if (v == V_EATT) { goal_event(9); w_rate[0] = w_tabfuel * 6; w_rate[2] = 1800; }
+}
+
+fn arrive_target() {
+  if (w_act == V_WANDER) { end_action(); return; }
+  if (w_act == 0) {
+    w_state = 0; w_idle = 0;
+    if (q_v == 0) { w_ord = 0; }
+    return;
+  }
+  begin_use();
+}
+
+// Walk to tile (tx, ty) (WALK HERE, or wandering with v = V_WANDER). False if it cannot be reached.
+fn go_tile(tx: i64, ty: i64, v: i64) -> bool {
+  bfs(w_tx, w_ty);
+  if ((dist[cell(tx, ty)] as i64) == 255) { toast(6, FLAME, 0); return false; }
+  w_act = v; w_obj = -1; w_auto = v == V_WANDER ? 1 : 0;
+  if (tx == w_tx && ty == w_ty) { path_n = 0; path_i = 0; arrive_target(); return true; }
+  if (!make_path(tx, ty)) { toast(6, FLAME, 0); w_act = 0; return false; }
+  w_state = 1;
+  return true;
+}
+
+fn start_action(obj: i64, v0: i64, ai: i64) {
+  let mut v: i64 = v0;
+  if (v == V_STAR && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); end_action(); return; }
+  if (v == V_SNACK && g_beads < 2) { v = V_CRUMBS; }
+  if (v == V_SLEEP && !(g_min >= 1200 || g_min < 420)) { v = V_NAP; }
+  w_auto = ai; w_act = v; w_obj = obj; w_idle = 0;
+  if (ai != 0) { g_auto += 1; }
+  bfs(w_tx, w_ty);
+  let mut tx: i64 = w_tx;
+  let mut ty: i64 = w_ty;
+  if (obj >= 0) {
+    let u: i64 = use_tile(obj);
+    if (u < 0) { toast(6, FLAME, 0); end_action(); return; }
+    tx = u % GW - 1;
+    ty = u / GW - 1;
+  } else if (v == V_WORK) { tx = g_n - 2; ty = 0; }
+  if (tx == w_tx && ty == w_ty) { path_n = 0; path_i = 0; begin_use(); return; }
+  if (!make_path(tx, ty)) { toast(6, FLAME, 0); end_action(); return; }
+  w_state = 1;
+}
+
+// ---- player orders ----
+fn night_locked() -> bool { return (w_state == 3 && w_act == V_SLEEP) || w_state == 4; }
+
+fn start_order() {
+  let v: i64 = q_v;
+  let o: i64 = q_o;
+  let tx: i64 = q_tx;
+  let ty: i64 = q_ty;
+  q_v = 0;
+  end_action();
+  w_ord = 1;
+  if (v < 0) { go_tile(tx, ty, 0); } else { start_action(o, v, 0); }
+  if (w_state == 0 && w_act == 0 && q_v == 0) { w_ord = 0; }
+}
+
+// v = a verb id, or -1 for WALK HERE. A new order replaces a queued one and cancels any action at once;
+// mid-step, Wick finishes the step first. Night sleep and the work shift queue it instead.
+fn issue_order(v: i64, obj: i64, tx: i64, ty: i64) {
+  if (g_coal != 0) { return; }
+  q_v = v; q_o = obj; q_tx = tx; q_ty = ty;
+  w_ord = 1;
+  snd_blip();
+  if (w_p == 0 && !night_locked()) { start_order(); }
+}
+
+fn toggle_lamp(i: i64) {
+  lamp_off = lamp_off ^ (1 << i);
+  lm_dirty = 1;
+  snd_pop();
+}
+
+// An action-menu choice.
+fn order_verb(obj: i64, v: i64) {
+  if (v == V_INVITE) { fam_invite(); return; }
+  if (v >= V_CHAT) { fam_order(v); return; }
+  if (v == V_LIGHT) { toggle_lamp(obj); return; }
+  if (v == V_LETTER) { open_letter(); return; }
+  if (v == V_SELL) { sell_berries(); return; }
+  if (v == V_WORK && !work_ok()) { return; }
+  if (v == V_COOK && w_act == V_COOK && w_obj == obj && w_state == 2) { return; }
+  if (v == V_WHITTLE) { tut_done(0); }
+  issue_order(v, obj, 0, 0);
+}
+
+// ---- autonomy ----
+fn consider(i: i64, v: i64, n: i64, g: i64, xj: i64, d: i64) {
+  if (v <= 0 || v > 31 || g <= 0 || n < 0 || n > 3) { return; }
+  if (VB_COST[v] > g_beads && v != V_SNACK) { return; }
+  if (n == 0) { a_food = 1; }
+  if (v == V_SLEEP) {
+    if (need[0] < 1000) { return; }
+    let bs: i64 = g * 100 / (16 + 4 * d);
+    if (bs > a_bedscore) { a_bedscore = bs; a_bed = i; }
+  }
+  if (a_crit >= 0 && n != a_crit) { return; }
+  let ug: i64 = (10000 - need[n]) / 100;
+  let mut s: i64 = g * ug * ug;
+  if (xj > 0) { let uj: i64 = (10000 - need[2]) / 100; s += xj * uj * uj; }
+  s = s / (16 + 4 * d);
+  if (g_sulk != 0 && n == 2 && g_min >= 420 && g_min < 1140) { s *= 3; }
+  if (v == V_SLEEP && g_min >= 1260) { s *= 3; }
+  if (v == V_STAR && g_min >= 360 && g_min < 1140) { return; }
+  s += rnd(s / 8 + 1);
+  if (s > a_best) { a_best = s; a_obj = i; a_verb = v; }
+}
+
+fn free_time() {
+  g_auto += 1;
+  let r: i64 = rnd(4);
+  if (r < 2) {
+    for (let mut t: i64 = 0; t < 8; t += 1) {
+      let x: i64 = rnd(g_n);
+      let y: i64 = rnd(g_n);
+      let d: i64 = dist[cell(x, y)] as i64;
+      if (d >= 2 && d <= 6 && make_path(x, y)) {
+        w_act = V_WANDER; w_obj = -1; w_auto = 1; w_state = 1;
+        return;
+      }
+    }
+  }
+  w_act = V_WAVE; w_obj = -1; w_auto = 1; w_state = 2;
+  w_tt = r == 3 ? 90 : 150;
+  if (r != 3) { w_emote = 1; w_emt = 120; snd_pop(); }
+}
+
+fn wick_decide() {
+  bfs(w_tx, w_ty);
+  a_best = -1; a_obj = -1; a_verb = 0; a_food = 0; a_bed = -1; a_bedscore = -1; a_crit = -1;
+  let c: i64 = crit_need();
+  if (c >= 0 && fixer_exists(c)) { a_crit = c; }
+  for (let mut i: i64 = 0; i < ob_n; i += 1) {
+    if (item_ok(i)) {
+      let k: i64 = ob_k[i];
+      let u: i64 = use_tile(i);
+      if (u >= 0 && (K_V1[k] != 0 || K_V2[k] != 0)) {
+        let d: i64 = dist[u] as i64;
+        consider(i, K_V1[k], K_N1[k], K_G1[k], K_XJ[k], d);
+        consider(i, K_V2[k], K_N2[k], K_G2[k], 0, d);
+      }
+    }
+  }
+  let late: bool = g_min >= 1380 || g_min < 360;
+  let bedtime: bool = (a_crit < 0 || (a_crit >= 2 && late)) && late && a_bed >= 0 && (need[0] >= 4000 || a_food == 0);
+  if (bedtime) { start_action(a_bed, V_SLEEP, 1); return; }
+  if (a_crit >= 0 && a_best >= 0) { start_action(a_obj, a_verb, 1); return; }
+  if (a_crit == 1) { start_action(-1, V_FNAP, 1); return; }
+  if (a_best >= FREE_THRESHOLD) { start_action(a_obj, a_verb, 1); return; }
+  free_time();
+}
+
+// ---- once per game minute while an action runs ----
+// FUEL is the only need that kills: an action that does not feed him ends when FUEL falls below CRIT and some
+// reachable object can feed him; he then decides at once (the critical priority picks the food).
+fn hunger_stop(v: i64) -> bool {
+  if (v == V_SLEEP || need[0] >= CRIT) { return false; }
+  let k: i64 = w_obj >= 0 ? ob_k[w_obj] : -1;
+  if (serves_need(k, v, 0)) { return false; }
+  bfs(w_tx, w_ty);
+  if (!fixer_exists(0)) { return false; }
+  end_action();
+  w_idle = IDLE_WAIT;
+  return true;
+}
+
+fn activity_step() {
+  if (g_coal != 0) { return; }
+  if (need[1] <= 0 && need[0] >= CRIT && w_p == 0 && w_act != V_FNAP && w_state <= 2) {
+    end_action();
+    start_action(-1, V_FNAP, 1);
+    return;
+  }
+  if (w_state == 4) { work_step(); return; }
+  if (w_state != 2 && w_state != 3) { return; }
+  let v: i64 = w_act;
+  if (v == V_WAVE) { return; }
+  if (hunger_stop(v)) { return; }
+  w_ran += 1;
+  if (w_ran == DREAM_AFTER && dream_ready()) { if (g_mode == 1 && g_tick - g_lastbtn < DREAM_SEEN) { dream_open(); } else { jingle(29); } }
+  w_min -= 1;
+  let mut done: bool = w_min <= 0;
+  if (v == V_TUNE && sq_p < 0 && sq_qn == 0 && g_min % 3 == 0) { jingle(16); }
+  if (w_auto != 0 && v != V_SLEEP && v != V_FNAP && VB_ONE[v] == 0 && g_min == 1380) { done = true; }
+  if (v == V_STAR && g_min == 360) { done = true; }
+  if (v == V_SLEEP) {
+    if (g_min == 420) { done = true; }
+    if (g_min >= 360 && g_min < 420 && need[1] >= 10000) { done = true; }
+    if (need[0] < 1000) { done = true; }
+  } else if (v == V_FNAP) {
+    if (w_nn != 0) { if (g_min == 420 || (g_min >= 360 && g_min < 420 && need[1] >= 10000)) { done = true; } }
+    else if (need[1] >= 5000) { done = true; }
+  } else {
+    let k: i64 = w_obj >= 0 ? ob_k[w_obj] : -1;
+    let n: i64 = verb_need(k, v);
+    if (VB_ONE[v] == 0 && n >= 0 && n < 4 && verb_gain(k, v) > 0 && need[n] >= 10000) { done = true; }
+  }
+  if (done) {
+    end_action();
+    if (g_coal == 0 && (v == V_SNACK || v == V_CRUMBS || v == V_COOK || v == V_BERRY)) { table_chain(v); }
+  }
+}
+
+// ---- walking and the per-tick state machine ----
+fn begin_step() {
+  w_nx = path_x[path_i] as i64;
+  w_ny = path_y[path_i] as i64;
+  path_i += 1;
+  if (w_nx > w_tx) { w_face = 1; } else if (w_nx < w_tx) { w_face = 2; }
+  else if (w_ny > w_ty) { w_face = 0; } else { w_face = 3; }
+  w_sp = max_i64(1, STEP[g_mood]);
+  w_p = 1;
+  w_seat = 0;
+}
+
+// An emote bubble lasts at most 120 ticks whatever panel is open.
+fn emote_tick() {
+  if (w_emt > 0) { w_emt -= 1; if (w_emt == 0) { w_emote = 0; } }
+}
+
+fn wick_anim() {
+  if (w_act == V_WAVE && w_state == 2) {
+    w_tt -= 1;
+    if (w_tt <= 0) { end_action(); }
+  }
+}
+
+fn wick_tick() {
+  if (g_coal != 0) { return; }
+  wick_anim();
+  if (w_p > 0) {
+    w_p += 1;
+    if (w_p >= w_sp) {
+      w_tx = w_nx; w_ty = w_ny; w_p = 0;
+      if (q_v != 0) { start_order(); return; }
+      if (path_i >= path_n) { arrive_target(); }
+    }
+    return;
+  }
+  if (q_v != 0 && !night_locked()) { start_order(); return; }
+  if (path_i < path_n) { begin_step(); return; }
+  if (w_state == 1) { arrive_target(); return; }
+  if (w_state == 0) {
+    w_idle += 1;
+    if (w_idle >= IDLE_WAIT && w_ord == 0 && q_v == 0) { w_idle = 0; wick_decide(); }
+  }
+}
+

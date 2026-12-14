@@ -1,0 +1,558 @@
+// ============================================================================
+// entities.ember - Player, stone constructs, pickups, puzzles, and particles
+// ============================================================================
+
+const FP: i64 = 256;
+const HUD_H: i64 = 12;
+const VIEW_W: i64 = 160;
+const VIEW_H: i64 = 132;
+
+const PLR_W: i64 = 8;
+const PLR_H: i64 = 8;
+const PLR_MAX_HP: i64 = 5;
+const WALK_SPD: i64 = 384;     // 1.5 px/tick
+const DIAG_SPD: i64 = 272;     // ~1.06 px/tick per axis
+const DASH_SPD: i64 = 896;     // 3.5 px/tick burst
+
+const MAX_ENEMIES: i64 = 4;
+const MAX_PARTS: i64 = 24;
+
+// Facing directions
+const DIR_DOWN: i64 = 0;
+const DIR_UP: i64 = 1;
+const DIR_LEFT: i64 = 2;
+const DIR_RIGHT: i64 = 3;
+
+// Toast message IDs
+const MSG_NONE: i64 = 0;
+const MSG_ROOM: i64 = 1;
+const MSG_SWITCH: i64 = 2;
+const MSG_KEY: i64 = 3;
+const MSG_DOOR_UNLOCK: i64 = 4;
+const MSG_DOOR_LOCKED: i64 = 5;
+const MSG_RELIC: i64 = 6;
+const MSG_STUN: i64 = 7;
+
+struct Enemy {
+    active: i64;
+    x: i64;       // fixed point (px * FP)
+    y: i64;
+    vx: i64;
+    vy: i64;
+    axis: i64;    // 0 = horizontal patrol, 1 = vertical patrol
+    lo: i64;      // patrol min px
+    hi: i64;      // patrol max px
+    stun: i64;    // stun timer ticks
+}
+
+struct Spark {
+    x: i64;
+    y: i64;
+    vx: i64;
+    vy: i64;
+    life: i64;
+    col: i64;
+}
+
+// ---- player & world state ----
+global g_room: i64 = 0;
+global g_px: i64 = 0;         // player hitbox top-left (fixed point)
+global g_py: i64 = 0;
+global g_dir: i64 = 3;        // facing right at start
+global g_moving: bool = false;
+global g_step_t: i64 = 0;
+global g_hp: i64 = 5;
+global g_keys: i64 = 0;
+global g_score: i64 = 0;
+global g_inv: i64 = 0;        // invulnerability ticks
+global g_dash_t: i64 = 0;     // active dash ticks
+global g_dash_cd: i64 = 0;    // dash cooldown ticks
+global g_dash_vx: i64 = 0;
+global g_dash_vy: i64 = 0;
+global g_pulse_t: i64 = 0;    // lantern stun ring visual ticks
+global g_flare_t: i64 = 0;    // lantern guide glint ticks
+global g_shake: i64 = 0;
+global g_bump_cd: i64 = 0;
+global g_trans_t: i64 = 0;    // room transition curtain ticks
+global g_trans_room: i64 = 0;
+global g_trans_spawn: i64 = 0; // 0 = west spawn, 1 = east spawn
+global g_msg_id: i64 = 0;
+global g_msg_t: i64 = 0;
+global g_won: bool = false;
+global g_dead: bool = false;
+global g_pi: i64 = 0;
+
+global enemies: Enemy[4] = [
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 },
+    Enemy { active: 0, x: 0, y: 0, vx: 0, vy: 0, axis: 0, lo: 0, hi: 0, stun: 0 }
+];
+
+global sparks: Spark[24] = [
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 },
+    Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }, Spark { x: 0, y: 0, vx: 0, vy: 0, life: 0, col: 0 }
+];
+
+// ---- particles ----
+fn spark_emit(wx: i64, wy: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAX_PARTS;
+    sparks[i].x = wx * FP;
+    sparks[i].y = wy * FP;
+    sparks[i].vx = vx;
+    sparks[i].vy = vy;
+    sparks[i].life = life;
+    sparks[i].col = col;
+}
+
+fn spark_burst(wx: i64, wy: i64, count: i64, col: i64) {
+    for (let mut i: i64 = 0; i < count; i += 1) {
+        spark_emit(wx, wy, rnd(320) - 160, rnd(320) - 160, 12 + rnd(14), col);
+    }
+}
+
+fn sparks_clear() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { sparks[i].life = 0; }
+}
+
+fn sparks_update() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (sparks[i].life > 0) {
+            sparks[i].x += sparks[i].vx;
+            sparks[i].y += sparks[i].vy;
+            sparks[i].life -= 1;
+        }
+    }
+}
+
+fn sparks_draw() {
+    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+        if (sparks[i].life > 0) {
+            let sx: i64 = sparks[i].x / FP;
+            let sy: i64 = sparks[i].y / FP;
+            pset(sx, sy, sparks[i].col);
+            if (sparks[i].life > 10) { pset(sx + 1, sy, sparks[i].col); }
+        }
+    }
+}
+
+// ---- toast notification ----
+fn show_toast(msg_id: i64, ticks: i64) {
+    g_msg_id = msg_id;
+    g_msg_t = ticks;
+}
+
+// ---- room setup & enemy spawning ----
+fn spawn_enemy(slot: i64, tx: i64, ty: i64, axis: i64, lo_tile: i64, hi_tile: i64, spd: i64) {
+    enemies[slot].active = 1;
+    enemies[slot].x = (tx * TILE_PX + 2) * FP;
+    enemies[slot].y = (ty * TILE_PX + 2) * FP;
+    enemies[slot].axis = axis;
+    enemies[slot].lo = lo_tile * TILE_PX + 2;
+    enemies[slot].hi = hi_tile * TILE_PX + 2;
+    enemies[slot].vx = axis == 0 ? spd : 0;
+    enemies[slot].vy = axis == 1 ? spd : 0;
+    enemies[slot].stun = 0;
+}
+
+fn setup_room_enemies(room: i64) {
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) { enemies[i].active = 0; }
+    if (room == 0) {
+        spawn_enemy(0, 13, 6, 1, 6, 11, 170);
+        spawn_enemy(1, 17, 10, 1, 6, 11, -185);
+    } else if (room == 1) {
+        spawn_enemy(0, 11, 6, 1, 6, 9, 195);
+        spawn_enemy(1, 18, 10, 1, 6, 10, -210);
+        spawn_enemy(2, 10, 15, 0, 10, 13, 180);
+    } else {
+        spawn_enemy(0, 10, 6, 0, 8, 13, 220);
+        spawn_enemy(1, 11, 11, 0, 8, 13, -220);
+        spawn_enemy(2, 13, 7, 1, 6, 11, 200);
+    }
+}
+
+fn enter_room(room: i64, from_east: i64) {
+    g_room = room;
+    maps_load(room);
+    setup_room_enemies(room);
+    sparks_clear();
+
+    let mut stx: i64 = 2;
+    let mut sty: i64 = 8;
+    if (from_east != 0) {
+        stx = 20;
+        sty = 8;
+        g_dir = DIR_LEFT;
+    } else {
+        stx = 2;
+        sty = 8;
+        g_dir = DIR_RIGHT;
+    }
+    g_px = (stx * TILE_PX + 2) * FP;
+    g_py = (sty * TILE_PX + 2) * FP;
+    g_dash_t = 0;
+    tm_cam_snap(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H);
+    show_toast(MSG_ROOM, 110);
+}
+
+fn entities_reset_game() {
+    maps_reset_state();
+    g_hp = PLR_MAX_HP;
+    g_keys = 0;
+    g_score = 0;
+    g_inv = 0;
+    g_dash_t = 0;
+    g_dash_cd = 0;
+    g_pulse_t = 0;
+    g_flare_t = 0;
+    g_shake = 0;
+    g_bump_cd = 0;
+    g_trans_t = 0;
+    g_won = false;
+    g_dead = false;
+    enter_room(0, 0);
+}
+
+// ---- hurt & knockback ----
+fn damage_player(src_x: i64, src_y: i64) {
+    if (g_inv > 0 || g_dead || g_won) { return; }
+    g_hp -= 1;
+    g_inv = 55;
+    g_shake = 8;
+    sfx_hurt();
+    let cx: i64 = g_px / FP + PLR_W / 2;
+    let cy: i64 = g_py / FP + PLR_H / 2;
+    spark_burst(cx, cy, 10, FLAME);
+
+    // Gentle knockback away from danger source using tilemap slide collision
+    let mut kx: i64 = 0;
+    let mut ky: i64 = 0;
+    if (cx < src_x) { kx = -6; } else if (cx > src_x) { kx = 6; }
+    if (cy < src_y) { ky = -6; } else if (cy > src_y) { ky = 6; }
+    let mv: TmMove = tm_move_and_slide(g_px / FP, g_py / FP, PLR_W, PLR_H, kx, ky);
+    g_px = mv.x * FP;
+    g_py = mv.y * FP;
+
+    if (g_hp <= 0) {
+        g_hp = 0;
+        g_dead = true;
+        sfx_gameover();
+    }
+}
+
+// ---- door unlocking (walk into door or press A/B next to door) ----
+fn try_unlock_adjacent_door() {
+    if (rm_door_open[g_room] != 0) { return; }
+    let dtx: i64 = RM_DOOR_TX[g_room];
+    let dty: i64 = RM_DOOR_TY[g_room];
+    let dx: i64 = (g_px / FP + PLR_W / 2) - (dtx * TILE_PX + TILE_PX / 2);
+    let dy: i64 = (g_py / FP + PLR_H / 2) - (dty * TILE_PX + TILE_PX / 2);
+    if (dx > -15 && dx < 15 && dy > -15 && dy < 15) {
+        if (g_keys > 0) {
+            g_keys -= 1;
+            rm_door_open[g_room] = 1;
+            tm_set(dtx, dty, T_FLOOR);
+            g_score += 200;
+            g_shake = 5;
+            sfx_door_unlock();
+            spark_burst(dtx * TILE_PX + 6, dty * TILE_PX + 6, 12, AMBER);
+            show_toast(MSG_DOOR_UNLOCK, 95);
+        } else if (g_bump_cd <= 0) {
+            g_bump_cd = 40;
+            sfx_locked_bump();
+            show_toast(MSG_DOOR_LOCKED, 80);
+        }
+    }
+}
+
+// ---- lantern pulse dash & enemy stun ----
+fn trigger_dash_pulse() {
+    if (g_dash_cd > 0) { return; }
+    g_dash_t = 8;
+    g_dash_cd = 42;
+    g_pulse_t = 16;
+    g_dash_vx = 0;
+    g_dash_vy = 0;
+    if (g_dir == DIR_LEFT) { g_dash_vx = -DASH_SPD; }
+    else if (g_dir == DIR_RIGHT) { g_dash_vx = DASH_SPD; }
+    else if (g_dir == DIR_UP) { g_dash_vy = -DASH_SPD; }
+    else { g_dash_vy = DASH_SPD; }
+
+    sfx_dash();
+    let cx: i64 = g_px / FP + PLR_W / 2;
+    let cy: i64 = g_py / FP + PLR_H / 2;
+    spark_burst(cx, cy, 8, GLOW);
+
+    // Stun any stone construct within lantern pulse radius (32 px)
+    let mut stunned_any: bool = false;
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        let ex: i64 = enemies[i].x / FP + 4;
+        let ey: i64 = enemies[i].y / FP + 4;
+        let ddx: i64 = ex - cx;
+        let ddy: i64 = ey - cy;
+        if (ddx * ddx + ddy * ddy <= 1024) {
+            enemies[i].stun = 95;
+            spark_burst(ex, ey, 8, TIDE);
+            stunned_any = true;
+        }
+    }
+    if (stunned_any) {
+        sfx_stun();
+        show_toast(MSG_STUN, 65);
+    }
+}
+
+// ---- tile triggers, hazards, and pickups ----
+fn check_world_interactions() {
+    let px: i64 = g_px / FP;
+    let py: i64 = g_py / FP;
+    let cx: i64 = px + PLR_W / 2;
+    let cy: i64 = py + PLR_H / 2;
+    let tx: i64 = tm_px_to_tx(cx);
+    let ty: i64 = tm_px_to_ty(cy);
+
+    // 1. Key pickup
+    if (rm_key_taken[g_room] == 0) {
+        let kx: i64 = RM_KEY_TX[g_room] * TILE_PX + 6;
+        let ky: i64 = RM_KEY_TY[g_room] * TILE_PX + 6;
+        if (cx - kx > -9 && cx - kx < 9 && cy - ky > -9 && cy - ky < 9) {
+            rm_key_taken[g_room] = 1;
+            g_keys += 1;
+            g_score += 250;
+            sfx_key();
+            spark_burst(kx, ky, 12, AMBER);
+            show_toast(MSG_KEY, 95);
+        }
+    }
+
+    // 2. Relic pickups (3 per room)
+    for (let mut i: i64 = 0; i < RELICS_PER_ROOM; i += 1) {
+        let bit: i64 = 1 << i;
+        if ((rm_rel_mask[g_room] & bit) != 0) { continue; }
+        let idx: i64 = g_room * RELICS_PER_ROOM + i;
+        let rx: i64 = RM_REL_TX[idx] * TILE_PX + 6;
+        let ry: i64 = RM_REL_TY[idx] * TILE_PX + 6;
+        if (cx - rx > -9 && cx - rx < 9 && cy - ry > -9 && cy - ry < 9) {
+            rm_rel_mask[g_room] |= bit;
+            g_score += 300;
+            sfx_relic();
+            spark_burst(rx, ry, 10, TIDE);
+            show_toast(MSG_RELIC, 85);
+        }
+    }
+
+    // 3. Floor switch trigger -> opens iron gate(s)
+    let tile: i64 = tm_get(tx, ty);
+    if (tile == T_SW_OFF && rm_sw_done[g_room] == 0) {
+        rm_sw_done[g_room] = 1;
+        tm_set(tx, ty, T_SW_ON);
+        let g1x: i64 = RM_GATE1_TX[g_room];
+        let g1y: i64 = RM_GATE1_TY[g_room];
+        tm_set(g1x, g1y, T_GATE_OP);
+        spark_burst(g1x * TILE_PX + 6, g1y * TILE_PX + 6, 10, FROST);
+        if (RM_GATE2_TX[g_room] >= 0) {
+            let g2x: i64 = RM_GATE2_TX[g_room];
+            let g2y: i64 = RM_GATE2_TY[g_room];
+            tm_set(g2x, g2y, T_GATE_OP);
+            spark_burst(g2x * TILE_PX + 6, g2y * TILE_PX + 6, 10, FROST);
+        }
+        g_score += 150;
+        g_shake = 6;
+        sfx_switch();
+        show_toast(MSG_SWITCH, 95);
+    }
+
+    // 4. Room portal transition
+    if (tile == T_PORTAL && g_trans_t == 0) {
+        if (tx == RM_EAST_TX[g_room] && ty == RM_EAST_TY[g_room] && g_room + 1 < ROOM_COUNT) {
+            g_trans_t = 18;
+            g_trans_room = g_room + 1;
+            g_trans_spawn = 0;
+            sfx_portal();
+            return;
+        }
+        if (tx == RM_WEST_TX[g_room] && ty == RM_WEST_TY[g_room] && g_room > 0) {
+            g_trans_t = 18;
+            g_trans_room = g_room - 1;
+            g_trans_spawn = 1;
+            sfx_portal();
+            return;
+        }
+    }
+
+    // 5. Sanctuary Altar victory trigger (Room 2)
+    if (tile == T_ALTAR && !g_won) {
+        g_won = true;
+        g_score += 1000 + g_hp * 150 + maps_count_relics() * 200;
+        spark_burst(cx, cy, 18, GLOW);
+        sfx_victory();
+        return;
+    }
+
+    // 6. Hazard tiles (ember lava & iron spikes) - shrunk inner foot box for fair feel
+    if (g_dash_t == 0 && tm_box_has_flag(px + 2, py + 2, PLR_W - 4, PLR_H - 4, TM_HAZARD)) {
+        damage_player(tx * TILE_PX + 6, ty * TILE_PX + 6);
+    }
+}
+
+// ---- stone construct patrol & collision ----
+fn update_enemies() {
+    let pcx: i64 = g_px / FP + PLR_W / 2;
+    let pcy: i64 = g_py / FP + PLR_H / 2;
+
+    for (let mut i: i64 = 0; i < MAX_ENEMIES; i += 1) {
+        if (enemies[i].active == 0) { continue; }
+        if (enemies[i].stun > 0) {
+            enemies[i].stun -= 1;
+            continue;
+        }
+        let ox: i64 = enemies[i].x / FP;
+        let oy: i64 = enemies[i].y / FP;
+        enemies[i].x += enemies[i].vx;
+        enemies[i].y += enemies[i].vy;
+        let dx: i64 = enemies[i].x / FP - ox;
+        let dy: i64 = enemies[i].y / FP - oy;
+
+        if (dx != 0 || dy != 0) {
+            let mv: TmMove = tm_move_and_slide(ox, oy, 8, 8, dx, dy);
+            if ((mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) {
+                enemies[i].x = mv.x * FP;
+                enemies[i].vx = -enemies[i].vx;
+            }
+            if ((mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) {
+                enemies[i].y = mv.y * FP;
+                enemies[i].vy = -enemies[i].vy;
+            }
+        }
+
+        // Patrol range turnaround
+        if (enemies[i].axis == 0) {
+            let cur_x: i64 = enemies[i].x / FP;
+            if (cur_x <= enemies[i].lo && enemies[i].vx < 0) { enemies[i].vx = -enemies[i].vx; }
+            else if (cur_x >= enemies[i].hi && enemies[i].vx > 0) { enemies[i].vx = -enemies[i].vx; }
+        } else {
+            let cur_y: i64 = enemies[i].y / FP;
+            if (cur_y <= enemies[i].lo && enemies[i].vy < 0) { enemies[i].vy = -enemies[i].vy; }
+            else if (cur_y >= enemies[i].hi && enemies[i].vy > 0) { enemies[i].vy = -enemies[i].vy; }
+        }
+
+        // Player contact check
+        let ecx: i64 = enemies[i].x / FP + 4;
+        let ecy: i64 = enemies[i].y / FP + 4;
+        if (pcx - ecx > -8 && pcx - ecx < 8 && pcy - ecy > -8 && pcy - ecy < 8) {
+            damage_player(ecx, ecy);
+        }
+    }
+}
+
+// ---- main entity update tick ----
+fn entities_update() {
+    sparks_update();
+    if (g_inv > 0) { g_inv -= 1; }
+    if (g_dash_cd > 0) { g_dash_cd -= 1; }
+    if (g_pulse_t > 0) { g_pulse_t -= 1; }
+    if (g_flare_t > 0) { g_flare_t -= 1; }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_bump_cd > 0) { g_bump_cd -= 1; }
+    if (g_msg_t > 0) { g_msg_t -= 1; }
+
+    // Room transition curtain
+    if (g_trans_t > 0) {
+        g_trans_t -= 1;
+        if (g_trans_t == 9) {
+            enter_room(g_trans_room, g_trans_spawn);
+        }
+        return;
+    }
+
+    // Input -> velocity
+    let mut ix: i64 = 0;
+    let mut iy: i64 = 0;
+    if (btn(LEFT)) { ix -= 1; }
+    if (btn(RIGHT)) { ix += 1; }
+    if (btn(UP)) { iy -= 1; }
+    if (btn(DOWN)) { iy += 1; }
+
+    if (ix < 0) { g_dir = DIR_LEFT; }
+    else if (ix > 0) { g_dir = DIR_RIGHT; }
+    else if (iy < 0) { g_dir = DIR_UP; }
+    else if (iy > 0) { g_dir = DIR_DOWN; }
+
+    if (btnp(BTN_A)) {
+        try_unlock_adjacent_door();
+        trigger_dash_pulse();
+    }
+    if (btnp(BTN_B)) {
+        try_unlock_adjacent_door();
+        g_flare_t = 45;
+        sfx_flare();
+    }
+
+    let mut vx: i64 = 0;
+    let mut vy: i64 = 0;
+    if (g_dash_t > 0) {
+        g_dash_t -= 1;
+        vx = g_dash_vx;
+        vy = g_dash_vy;
+        if (g_dash_t % 2 == 0) {
+            spark_emit(g_px / FP + 4, g_py / FP + 4, 0, -24, 9, AMBER);
+        }
+    } else if (ix != 0 || iy != 0) {
+        let spd: i64 = (ix != 0 && iy != 0) ? DIAG_SPD : WALK_SPD;
+        vx = ix * spd;
+        vy = iy * spd;
+    }
+
+    g_moving = (vx != 0 || vy != 0);
+    if (g_moving) {
+        let old_x: i64 = g_px / FP;
+        let old_y: i64 = g_py / FP;
+        let next_x_fp: i64 = g_px + vx;
+        let next_y_fp: i64 = g_py + vy;
+        let dx: i64 = next_x_fp / FP - old_x;
+        let dy: i64 = next_y_fp / FP - old_y;
+
+        let mv: TmMove = tm_move_and_slide(old_x, old_y, PLR_W, PLR_H, dx, dy);
+        // Preserve sub-pixel fraction on unobstructed axes; snap cleanly on collision
+        if ((mv.hit & (TM_HIT_LEFT | TM_HIT_RIGHT)) != 0) {
+            g_px = mv.x * FP;
+            try_unlock_adjacent_door();
+        } else {
+            g_px = next_x_fp;
+        }
+        if ((mv.hit & (TM_HIT_TOP | TM_HIT_BOTTOM)) != 0) {
+            g_py = mv.y * FP;
+            try_unlock_adjacent_door();
+        } else {
+            g_py = next_y_fp;
+        }
+
+        g_step_t += 1;
+        if (g_step_t >= 14 && g_dash_t == 0) {
+            g_step_t = 0;
+            sfx_step();
+        }
+    } else {
+        g_step_t = 10;
+    }
+
+    check_world_interactions();
+    if (!g_won && !g_dead) {
+        update_enemies();
+    }
+
+    // Smooth tilemap camera tracking player center
+    tm_cam_follow(g_px / FP + PLR_W / 2, g_py / FP + PLR_H / 2, VIEW_W, VIEW_H, 2);
+}

@@ -1,0 +1,14 @@
+global a: i64 = 0;
+fn step() {
+    if (a > 0) {
+        a = 5;
+    a = 6;
+}
+fn other() {
+    a = 7;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    step();
+}

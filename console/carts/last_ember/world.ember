@@ -1,0 +1,183 @@
+// ------------------------------------------------------------ sound
+fn play_seq(start: i64) { g_seq_i = start; g_seq_t = 0; music_duck(seq_ms(start)); }
+
+fn tick_seq() {
+    if (g_seq_i < 0) { return; }
+    if (g_seq_t > 0) { g_seq_t -= 1; return; }
+    let n: i64 = SEQ[g_seq_i];
+    if (n < 0) { g_seq_i = -1; return; }
+    voice(1, 9);
+    tone(n, n, 70);
+    g_seq_i += 1;
+    g_seq_t = 5;
+}
+
+// ------------------------------------------------------------ particles
+// Particles live in a ring: each new one takes the next slot, recycling the
+// oldest. (Scanning for a free slot cost far more than it was worth.)
+fn emit(x: i64, y: i64, vx: i64, vy: i64, life: i64, col: i64) {
+    let i: i64 = g_pi;
+    g_pi = (g_pi + 1) % MAXP;
+    pt[i].x = x; pt[i].y = y; pt[i].vx = vx; pt[i].vy = vy;
+    pt[i].life = life; pt[i].col = col;
+}
+
+fn burst(x: i64, y: i64, n: i64, col: i64, up: i64) {
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        emit(x * FP, y * FP, rnd(384) - 192, -rnd(up) - 64, 10 + rnd(14), col);
+    }
+}
+
+fn update_parts() {
+    for (let mut i: i64 = 0; i < MAXP; i += 1) {
+        if (pt[i].life > 0) {
+            pt[i].x += pt[i].vx;
+            pt[i].y += pt[i].vy;
+            pt[i].life -= 1;
+        }
+    }
+}
+
+fn draw_parts() {
+    for (let mut i: i64 = 0; i < MAXP; i += 1) {
+        let life: i64 = pt[i].life;
+        if (life > 0) {
+            let mut c: i64 = pt[i].col;
+            if (c == GLOW) {
+                // a cooling spark walks down the fire ramp
+                if (life < 4) { c = EMBER; } else if (life < 8) { c = FLAME; } else if (life < 12) { c = AMBER; }
+            }
+            pset(pt[i].x / FP, pt[i].y / FP, c);
+        }
+    }
+}
+
+// ------------------------------------------------------------ scenery
+fn update_rain(wind: i64) {
+    for (let mut i: i64 = 0; i < 12; i += 1) {
+        rain_y[i] += 4;
+        rain_x[i] -= wind;
+        if (rain_y[i] > GY) { rain_y[i] -= GY + 8; rain_x[i] += 40 + rnd(24); }
+        if (rain_x[i] < -4) { rain_x[i] += 168; }
+        if (rain_x[i] > 168) { rain_x[i] -= 168; }
+    }
+}
+
+fn draw_clouds(c: i64) {
+    color(c);
+    let off: i64 = (g_clouds / FP) % 64;
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        let x: i64 = i * 64 - off;
+        circ(x + 10, 2, 9); circ(x + 26, 5, 10); circ(x + 44, 1, 8); circ(x + 56, 4, 7);
+        rect(x, 0, 64, 6);
+    }
+}
+
+fn update_sky() {
+    g_clouds += 40;
+    if (g_flash > 0) { g_flash -= 1; }
+    if (g_hflash > 0) { g_hflash -= 1; }
+    g_bolt_next -= 1;
+    if (g_bolt_next <= 0) {
+        g_flash = 5;
+        g_bolt_next = 600 + rnd(600);
+        voice(4, 11); tone(70, 40, 900);     // thunder
+        music_duck(900);
+    }
+}
+
+fn draw_world() {
+    let lit: bool = g_flash > 0 && g_flash != 3;
+    let mut sky: i64 = NIGHT;
+    if (lit) { sky = SLATE; } else if (g_hflash > 0 && !(g_mode == M_PLAY && g_paused)) { sky = CINDER; }   // hit: a brief red flash
+    cls(sky);
+    draw_clouds(lit ? MIST : DUSK);
+    // far hills, quarter speed
+    let off: i64 = (g_hills / FP) % 32;
+    for (let mut i: i64 = 0; i < 6; i += 1) { spr(S_HILLS, i * 32 - off, GY - 10, 0); }
+    // rain
+    color(STEEL);
+    for (let mut i: i64 = 0; i < 12; i += 1) { line(rain_x[i], rain_y[i], rain_x[i] + 1, rain_y[i] - 3); }
+    // ground
+    color(SLATE); rect(0, GY, 160, 24);
+    color(MIST); rect(0, GY, 160, 1);
+    let g: i64 = g_dist / FP;
+    for (let mut i: i64 = 0; i < 10; i += 1) {
+        pset(((i * 37 + 160) - (g % 160) + 160) % 160, GY + 3 + (i % 3) * 6, STEEL);
+        pset(((i * 23 + 80) - ((g / 2) % 160) + 160) % 160, GY + 14 + (i % 2) * 5, DUSK);
+    }
+}
+
+// ------------------------------------------------------------ player
+fn flame_h() -> i64 {
+    if (g_heat >= 3) { return 12; }
+    if (g_heat == 2) { return 9; }
+    return 6;
+}
+
+// Recolour the flame here. The sprites use FLAME, BLAZE, AMBER, GLOW and
+// SPARK; pal(from, to) swaps one colour for every sprite drawn after it.
+// Try (remove the //):   pal(BLAZE, TIDE); pal(AMBER, MIST); pal(GLOW, FROST);
+fn tint_flame() {
+    // pal(BLAZE, TIDE);
+}
+
+fn draw_player() {
+    // the flare ring: a quick expanding circle
+    if (g_fx > 0) {
+        color(g_fx > 3 ? GLOW : AMBER);
+        circb(PX + 4, g_py / FP - flame_h() / 2, 3 + (6 - g_fx) * 2);
+    }
+    if (g_inv > 0 && (g_inv / 3) % 2 == 0) { return; }   // hit flicker
+    let fr: i64 = (frame() / 6) % 2;
+    let dip: i64 = g_land > 2 ? 2 : (g_land > 0 ? 1 : 0);  // squash on landing
+    let y: i64 = g_py / FP - flame_h() + dip;
+    let mut id: i64 = S_F1A;
+    if (g_heat >= 3) { id = S_F3A; } else if (g_heat == 2) { id = S_F2A; }
+    tint_flame();
+    spr(id + fr, PX, y, 0);
+    palreset();
+    if (dip > 0) {
+        // the squashed flame sinks into the ground line
+        color(SLATE); rect(PX - 1, GY, 10, dip);
+        color(MIST); rect(PX - 1, GY, 10, 1);
+    }
+}
+
+fn jump_pressed() -> bool { return btnp(BTN_A) || btnp(BTN_B) || btnp(UP); }
+fn jump_held() -> bool { return btn(BTN_A) || btn(BTN_B) || btn(UP); }
+
+fn update_player() {
+    if (g_ground) {
+        if (jump_pressed()) {
+            g_vy = -JUMP_V; g_ground = false; g_flared = false;
+            voice(0, 7); tone(330, 660, 90);
+        }
+    } else {
+        if (jump_pressed() && !g_flared) {
+            g_vy = -FLARE_V; g_flared = true; g_fx = 6;
+            burst(PX + 4, g_py / FP - 2, 8, GLOW, 256);
+            voice(2, 9); tone(520, 1040, 110);
+        }
+        let mut grav: i64 = 56;
+        if (g_vy < 0 && jump_held()) { grav = 33; }        // floaty while held
+        if (g_vy < -358 && !jump_held()) { g_vy = -358; }  // released early: short hop
+        if (btn(DOWN)) { grav = 120; }                      // drop fast
+        g_vy += grav;
+        g_py += g_vy;
+        if (g_py >= GY * FP) {
+            g_py = GY * FP; g_vy = 0; g_ground = true;
+            voice(4, 4); tone(180, 120, 30);
+            g_land = 5;
+            burst(PX + 4, GY - 1, 3, FOG, 128);
+        }
+    }
+    // trail of sparks
+    if (frame() % 3 == 0) {
+        emit((PX + 2 + rnd(4)) * FP, g_py - flame_h() * FP + FP * 2, -g_speed / 2 - rnd(128), -64 - rnd(160), 10 + rnd(8), GLOW);
+    }
+    if (g_inv > 0) { g_inv -= 1; }
+    if (g_land > 0) { g_land -= 1; }
+    if (g_fx > 0) { g_fx -= 1; }
+}
+

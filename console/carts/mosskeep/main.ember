@@ -1,0 +1,387 @@
+// ============================================================================
+// MOSSKEEP - Top-down tile-based ruin explorer for Ember Pocket
+// ============================================================================
+// Built on the standalone, reusable tilemap.ember engine.
+//
+// Explore three scrolling chambers of an ancient tide-moss keep, trigger
+// floor switches to lift iron gates, collect keys and luminous relics,
+// dodge patrolling stone constructs, and awaken the Heart Sanctum altar.
+//
+//   D-PAD   Move (8-way smooth slide collision)
+//   A       Lantern Dash & Construct Stun Pulse
+//   B       Lantern Guide (points toward next room objective)
+//   START   Start / Pause / Restart
+//   SELECT  Toggle tilemap debug overlay
+// ============================================================================
+
+import "tilemap.ember";
+import "tiles_art.ember";
+import "sprites_art.ember";
+import "audio.ember";
+import "maps.ember";
+import "entities.ember";
+import "entities_draw.ember";
+
+const M_TITLE: i64 = 0;
+const M_PLAY: i64 = 1;
+const M_VICTORY: i64 = 2;
+const M_OVER: i64 = 3;
+
+global g_mode: i64 = 0;
+global g_mode_t: i64 = 0;
+global g_paused: bool = false;
+global g_debug: bool = false;
+global g_best: i64 = 0;
+global g_new_best: bool = false;
+
+fn digits(v: i64) -> i64 {
+    let mut n: i64 = 1;
+    let mut r: i64 = v < 0 ? -v : v;
+    while (r >= 10) { r = r / 10; n += 1; }
+    return n;
+}
+
+fn center_text(s: u8[], y: i64, col: i64, shadow: i64) {
+    let x: i64 = (160 - textw(s)) / 2;
+    if (shadow >= 0) {
+        color(shadow);
+        cursor(x + 1, y + 1);
+        text(s);
+    }
+    color(col);
+    cursor(x, y);
+    text(s);
+}
+
+fn center_label_num(s: u8[], v: i64, y: i64, col: i64) {
+    let w: i64 = textw(s) + 4 * digits(v);
+    let x: i64 = (160 - w) / 2;
+    color(col);
+    cursor(x, y);
+    text(s);
+    num(v);
+}
+
+fn music_for_mode() {
+    if (g_mode == M_TITLE) { tune_title(); }
+    else if (g_mode == M_PLAY) { tune_explore(); }
+    else { music_stop(); }
+}
+
+fn start_new_game() {
+    entities_reset_game();
+    g_mode = M_PLAY;
+    g_mode_t = 0;
+    g_paused = false;
+    g_new_best = false;
+    music_for_mode();
+    sfx_portal();
+}
+
+fn commit_best_score() {
+    if (g_score > g_best) {
+        g_best = g_score;
+        g_new_best = true;
+        save(0, g_best);
+    }
+}
+
+// ---- HUD & overlays ----
+fn draw_hud() {
+    camera(0, 0);
+    color(VOID);
+    rect(0, 0, 160, HUD_H);
+    color(STEEL);
+    rect(0, HUD_H - 1, 160, 1);
+
+    // Hearts (5 max)
+    for (let mut i: i64 = 0; i < PLR_MAX_HP; i += 1) {
+        spr(i < g_hp ? S_HEART_ON : S_HEART_OFF, 3 + i * 8, 2, 0);
+    }
+
+    // Keys
+    spr(S_HUD_KEY, 48, 3, 0);
+    color(g_keys > 0 ? GLOW : FOG);
+    cursor(57, 3);
+    text("X");
+    num(g_keys);
+
+    // Relics (N/9)
+    let rel: i64 = maps_count_relics();
+    spr(S_HUD_REL, 73, 2, 0);
+    color(rel == TOTAL_RELICS ? GLOW : FROST);
+    cursor(82, 3);
+    num(rel);
+    text("/");
+    num(TOTAL_RELICS);
+
+    // Dash pulse charge bar
+    color(DUSK);
+    rect(103, 3, 20, 5);
+    let ready: i64 = 42 - g_dash_cd;
+    let fill: i64 = (ready * 18) / 42;
+    color(g_dash_cd == 0 ? AMBER : TIDE);
+    if (fill > 0) { rect(104, 4, fill, 3); }
+    color(STEEL);
+    rectb(103, 3, 20, 5);
+
+    // Room indicator (R1 / R2 / R3)
+    color(MIST);
+    cursor(130, 3);
+    text("RM");
+    num(g_room + 1);
+    text("/3");
+}
+
+fn draw_toast() {
+    if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
+    camera(0, 0);
+    let y: i64 = 128;
+    color(VOID);
+    rect(22, y, 116, 12);
+    color(STEEL);
+    rectb(22, y, 116, 12);
+
+    if (g_msg_id == MSG_ROOM) {
+        let mut x: i64 = 48;
+        if (g_room == 0) { x = 48; }
+        else if (g_room == 1) { x = 52; }
+        else { x = 54; }
+        color(FROST);
+        cursor(x, y + 4);
+        maps_draw_room_name(g_room);
+    } else if (g_msg_id == MSG_SWITCH) {
+        center_text("IRON GATE OPENED!", y + 4, TIDE, -1);
+    } else if (g_msg_id == MSG_KEY) {
+        center_text("KEEP KEY FOUND!", y + 4, GLOW, -1);
+    } else if (g_msg_id == MSG_DOOR_UNLOCK) {
+        center_text("DOOR UNLOCKED!", y + 4, AMBER, -1);
+    } else if (g_msg_id == MSG_DOOR_LOCKED) {
+        center_text("LOCKED - FIND KEY", y + 4, FLAME, -1);
+    } else if (g_msg_id == MSG_RELIC) {
+        center_text("RELIC COLLECTED!", y + 4, FROST, -1);
+    } else if (g_msg_id == MSG_STUN) {
+        center_text("CONSTRUCT STUNNED!", y + 4, TIDE, -1);
+    }
+}
+
+fn draw_debug_overlay() {
+    let r: TmRange = tm_visible_range(VIEW_W, VIEW_H);
+    for (let mut ty: i64 = r.y0; ty <= r.y1; ty += 1) {
+        for (let mut tx: i64 = r.x0; tx <= r.x1; tx += 1) {
+            let fl: i64 = tm_flags_at(tx, ty);
+            let wx: i64 = tx * TM_TILE;
+            let wy: i64 = ty * TM_TILE;
+            if ((fl & TM_HAZARD) != 0) { color(FLAME); rectb(wx, wy, TM_TILE, TM_TILE); }
+            else if ((fl & TM_TRIGGER) != 0) { color(GLOW); rectb(wx, wy, TM_TILE, TM_TILE); }
+            else if ((fl & TM_INTERACT) != 0) { color(AMBER); rectb(wx, wy, TM_TILE, TM_TILE); }
+        }
+    }
+    color(SPARK);
+    rectb(g_px / FP, g_py / FP, PLR_W, PLR_H);
+
+    camera(0, 0);
+    color(VOID);
+    rect(2, 14, 72, 9);
+    color(GLOW);
+    cursor(4, 16);
+    text("C:");
+    num(tm_cam_x);
+    text(",");
+    num(tm_cam_y);
+}
+
+fn draw_transition_curtain() {
+    if (g_trans_t <= 0) { return; }
+    camera(0, 0);
+    let step: i64 = g_trans_t > 9 ? (18 - g_trans_t) : g_trans_t;
+    let h: i64 = (step * 76) / 9;
+    color(VOID);
+    rect(0, HUD_H, 160, h);
+    rect(0, 144 - h, 160, h);
+}
+
+// ---- Title, Victory, Game Over screens ----
+fn tick_title() {
+    // Gentle camera pan over the Sunken Courtyard using tilemap.ember
+    let pan_x: i64 = 80 + ((g_mode_t / 3) % 120);
+    let pan_y: i64 = 78 + (((g_mode_t / 5) % 40) - 20);
+    tm_cam_follow(pan_x, pan_y, 160, 144, 3);
+    tm_set_view_y_off(0);
+    tm_cam_apply(0, 0);
+    cls(VOID);
+    tm_draw_visible(160, 144);
+
+    // Framed title card
+    camera(0, 0);
+    color(VOID);
+    rect(16, 16, 128, 112);
+    color(STEEL);
+    rectb(16, 16, 128, 112);
+    color(TIDE);
+    rectb(18, 18, 124, 108);
+
+    // Decorative title sprites (blend brazier background seamlessly into VOID card)
+    let fr: i64 = (g_mode_t / 12) % 2;
+    pal(NIGHT, VOID);
+    spr(S_BRAZ_A + fr, 24, 24, 0);
+    spr(S_BRAZ_B - fr, 124, 24, 0);
+    palreset();
+
+    textscale(2);
+    center_text("MOSSKEEP", 25, FROST, VOID);
+    center_text("MOSSKEEP", 24, TIDE, -1);
+    textscale(1);
+    center_text("RUINS OF THE TIDE KEEP", 43, AMBER, VOID);
+
+    // Hero & relic showcase
+    let bob: i64 = ((g_mode_t / 14) % 2) == 0 ? 0 : -1;
+    spr(S_PLR_D0 + fr, 58, 56, 4);
+    spr(S_RELIC, 90, 60 + bob, 0);
+    spr(S_KEY, 103, 60 - bob, 0);
+
+    if ((g_mode_t / 20) % 2 == 0) {
+        center_text("PRESS A OR START", 87, SPARK, VOID);
+    }
+    if (g_best > 0) {
+        center_label_num("BEST SCORE ", g_best, 97, GLOW);
+    } else {
+        center_text("3 CHAMBERS  9 RELICS", 97, MIST, -1);
+    }
+    center_text("DPAD MOVE   A DASH/STUN", 109, FOG, -1);
+    center_text("B GUIDE     START PAUSE", 117, FOG, -1);
+
+    if (btnp(BTN_A) || btnp(START)) {
+        tm_set_view_y_off(HUD_H);
+        start_new_game();
+    }
+}
+
+fn draw_end_panel(victory: bool) {
+    camera(0, 0);
+    color(VOID);
+    rect(16, 30, 128, 84);
+    color(victory ? AMBER : FLAME);
+    rectb(16, 30, 128, 84);
+    color(victory ? TIDE : EMBER);
+    rectb(18, 32, 124, 80);
+
+    textscale(2);
+    if (victory) {
+        center_text("SANCTUM", 38, GLOW, CINDER);
+        textscale(1);
+        center_text("MOSSKEEP RESTORED!", 54, FROST, -1);
+    } else {
+        center_text("FALLEN", 38, FLAME, CINDER);
+        textscale(1);
+        center_text("THE KEEP CLAIMS YOU", 54, MIST, -1);
+    }
+
+    center_label_num("SCORE  ", g_score, 67, SPARK);
+    let rel: i64 = maps_count_relics();
+    color(TIDE);
+    cursor(54, 76);
+    text("RELICS ");
+    num(rel);
+    text("/");
+    num(TOTAL_RELICS);
+    center_label_num("BEST   ", g_best, 85, g_new_best ? GLOW : FOG);
+
+    if (g_mode_t > 30) {
+        if ((g_mode_t / 20) % 2 == 0) {
+            center_text("PRESS A TO PLAY AGAIN", 99, FROST, -1);
+        }
+        if (btnp(BTN_A) || btnp(START)) {
+            start_new_game();
+        }
+    }
+}
+
+// ---- Console lifecycle entrypoints ----
+@entry
+fn boot() -> i64 {
+    load_sprites();
+    configure_tilemap_defs();
+    g_best = load(0);
+    maps_load(0);
+    tm_set_view_y_off(0);
+    tm_cam_snap(96, 84, 160, 144);
+    g_mode = M_TITLE;
+    g_mode_t = 0;
+    music_for_mode();
+    return 1;
+}
+
+@on_reload
+fn reloaded() {
+    load_sprites();
+    configure_tilemap_defs();
+    music_for_mode();
+}
+
+@on_tick
+fn tick() {
+    sfx_tick();
+    g_mode_t += 1;
+
+    if (btnp(SELECT)) { g_debug = !g_debug; }
+
+    if (g_mode == M_TITLE) {
+        tick_title();
+        return;
+    }
+
+    if (g_mode == M_PLAY) {
+        if (btnp(START)) {
+            g_paused = !g_paused;
+            music_pause(g_paused ? 1 : 0);
+            voice(1, 6);
+            tone(740, 520, 50);
+        }
+        if (!g_paused) {
+            entities_update();
+            if (g_won) {
+                commit_best_score();
+                g_mode = M_VICTORY;
+                g_mode_t = 0;
+            } else if (g_dead) {
+                commit_best_score();
+                g_mode = M_OVER;
+                g_mode_t = 0;
+            }
+        }
+    } else {
+        sparks_update();
+    }
+
+    // Render active tilemap + entities
+    let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+    tm_set_view_y_off(HUD_H);
+    cls(VOID);
+    tm_cam_apply(sx, sy);
+    tm_draw_visible(VIEW_W, VIEW_H);
+    entities_draw();
+    if (g_debug) { draw_debug_overlay(); }
+    draw_transition_curtain();
+    draw_hud();
+
+    if (g_mode == M_PLAY) {
+        draw_toast();
+        if (g_paused) {
+            camera(0, 0);
+            color(VOID);
+            rect(44, 56, 72, 32);
+            color(TIDE);
+            rectb(44, 56, 72, 32);
+            textscale(2);
+            center_text("PAUSED", 62, FROST, VOID);
+            textscale(1);
+            center_text("START RESUME", 78, MIST, -1);
+        }
+    } else if (g_mode == M_VICTORY) {
+        draw_end_panel(true);
+    } else {
+        draw_end_panel(false);
+    }
+}

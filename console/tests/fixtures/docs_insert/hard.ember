@@ -1,0 +1,88 @@
+// hard shapes for Docs Insert, round 6
+global a: i64 = 0;
+global b: i64 = 0;
+fn x() { a = a + 1; }
+fn y() { b = b + 1; } fn y2() { b = b + 2; }
+fn mp(p: i64,
+      q: i64) { a = a + p + q; }
+fn al1()
+{ a = a + 1; }
+fn al2() -> i64
+{ return a; }
+fn al3(n: i64)
+{
+    if (n > 0) { x(); } else { y(); }
+}
+fn lam() -> i64 { let f = fn(v: i64) -> i64 { return v + 1; }; return f(a); }
+fn lam2() {
+    let g = fn(v: i64) -> i64 { return v * 2; };
+    a = g(a);
+}
+fn nest1(n: i64) { if (n > 0) { x(); } else { y(); } while (a < 3) { a += 1; } y(); }
+fn mid(n: i64) -> i64 { x(); /* note; } { */ if (n > 2) { return 2; } y(); return n; }
+fn str1() { text("a; } { fn q() {"); x(); }
+fn mm(n: i64) { match (n) { 0 => { x(); }, _ => { y(); } } x(); }
+fn tc() { try { x(); } catch (e) { y(); } x(); }
+fn empty() {}
+fn bc2() {
+    a = 1; /* a note
+    that goes on */
+    a = 2;
+}
+fn lead(n: i64) -> i64 {
+    let v: i64 = n
+        + 1
+        * 2;
+    let w: i64 = v
+        / 2;
+    return v + w;
+}
+fn lead2(n: i64) -> bool {
+    return n > 1
+        && n < 9;
+}
+fn arms(n: i64) -> i64 {
+    match (n) {
+        0 => {
+            a = 1;
+        }, 1 => {
+            a = 2;
+        },
+        _ => { a = 3; }
+    }
+    return a;
+}
+fn ret_mid(n: i64) -> i64 {
+    if (n > 0) {
+        return 1;
+    } else {
+        a = 4;
+    }
+    return 0;
+}
+fn allman_try() {
+    try
+    {
+        x();
+    }
+    catch (e)
+    {
+        y();
+    }
+    x();
+}
+fn kr(n: i64) {
+    if (n == 0) {
+        x();
+    } else if (n == 1) {
+        y();
+    } else {
+        x();
+    }
+}
+@entry fn boot() -> i64 { x(); return 1; }
+@on_tick
+fn tick() {
+    cls(0);
+    nest1(a); kr(b);
+}

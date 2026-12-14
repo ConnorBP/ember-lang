@@ -4,9 +4,12 @@
 #include "lifecycle.hpp"     // host_signature_ok (TS6: annotated host entry shapes)
 #include <cassert>
 #include <climits>
+#include <cmath>
 #include <cstring>
+#include <optional>
 #include <unordered_set>
 #include <set>
+#include <map>
 #include <queue>
 #include <cstdint>
 #include <string>
@@ -180,42 +183,80 @@ static void fp_mix_str(uint64_t& h, const std::string& s) {
     fp_mix(h, s.size());
     for (unsigned char c : s) { h ^= c; h *= 0x100000001b3ULL; }
 }
-static void fp_type(uint64_t& h, const Type* t, const StructLayoutTable& structs, int depth);
-static void fp_struct(uint64_t& h, const std::string& name, const StructLayoutTable& structs, int depth) {
-    fp_mix_str(h, name);
-    auto it = structs.find(name);
-    if (it == structs.end() || depth > 64) { fp_mix(h, 0xDEADu); return; }
-    const StructLayout& L = it->second;
-    fp_mix(h, uint64_t(uint32_t(L.size)));
-    fp_mix(h, L.alignment);
-    fp_mix(h, L.field_names.size());
-    for (const auto& fname : L.field_names) {
-        auto fit = L.fields.find(fname);
-        fp_mix_str(h, fname);
-        if (fit == L.fields.end()) { fp_mix(h, 0xBADu); continue; }
-        fp_mix(h, uint64_t(uint32_t(fit->second.offset)));
-        fp_type(h, fit->second.ty, structs, depth + 1);
-    }
-}
-static void fp_type(uint64_t& h, const Type* t, const StructLayoutTable& structs, int depth) {
-    if (!t || depth > 64) { fp_mix(h, 0); return; }
-    fp_mix(h, uint64_t(t->prim) | (uint64_t(t->is_slice) << 8) | (uint64_t(t->is_lambda) << 9) |
-              (uint64_t(t->is_fn_handle) << 10) | (uint64_t(t->has_recorded_sig) << 11) |
-              (uint64_t(t->is_cross_module_handle) << 12) | (uint64_t(t->array_len) << 16));
+// The fingerprint is computed over the CLOSURE of structs reachable from the
+// root (through fields, elements and recorded signatures): each reachable
+// struct is described exactly once, NOMINALLY for the structs its fields name,
+// and the descriptions are mixed in name order. That is exact (two layouts
+// that differ anywhere in the reachable graph hash differently) and linear in
+// the graph, where expanding the struct TREE was exponential on shared
+// structs (`struct S1 { a: S0; b: S0; } ...`) and capped by a depth fudge on
+// slice cycles. Values are process-local (never persisted), so the scheme is
+// free to differ from earlier releases.
+static void fp_type(uint64_t& h, const Type* t, std::vector<const std::string*>& pending, int depth) {
+    if (!t) { fp_mix(h, 0xA11u); return; }
+    if (depth > 64) { fp_mix(h, 0xDEADu); return; }   // pathological type tree
+    fp_mix(h, uint64_t(t->prim));
+    fp_mix(h, t->is_slice);
+    fp_mix(h, t->array_len);
+    fp_mix(h, t->is_fn_handle);
+    fp_mix(h, t->is_lambda);
+    fp_mix(h, t->has_recorded_sig);
+    fp_mix(h, t->is_cross_module_handle);
     fp_mix_str(h, t->enum_name);
-    if (!t->struct_name.empty()) {
-        if (t->prim == Prim::Void) fp_struct(h, t->struct_name, structs, depth + 1);
-        else fp_mix_str(h, t->struct_name);   // opaque handle: nominal
-    }
-    if (t->elem) fp_type(h, t->elem.get(), structs, depth + 1);
+    fp_mix_str(h, t->struct_name);
+    // a by-value struct named here is part of the closure; an opaque handle
+    // (prim != Void) stays nominal
+    if (!t->struct_name.empty() && t->prim == Prim::Void) pending.push_back(&t->struct_name);
+    if (t->elem) fp_type(h, t->elem.get(), pending, depth + 1);
     fp_mix(h, t->recorded_params.size());
-    for (const auto& p : t->recorded_params) fp_type(h, p.get(), structs, depth + 1);
-    if (t->recorded_ret) fp_type(h, t->recorded_ret.get(), structs, depth + 1);
+    for (const auto& p : t->recorded_params) fp_type(h, p.get(), pending, depth + 1);
+    if (t->recorded_ret) fp_type(h, t->recorded_ret.get(), pending, depth + 1);
 }
 uint64_t struct_layout_fingerprint(const std::string& name, const StructLayoutTable& structs) {
     if (!structs.count(name)) return 0;
+    std::map<std::string, const StructLayout*> closure;   // name order
+    std::vector<const std::string*> pending;
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> work{name};
+    seen.insert(name);
     uint64_t h = 0xcbf29ce484222325ULL;
-    fp_struct(h, name, structs, 0);
+    fp_mix_str(h, name);   // the root's own name is part of the fingerprint
+    while (!work.empty()) {
+        std::string cur = std::move(work.back());
+        work.pop_back();
+        auto it = structs.find(cur);
+        if (it == structs.end()) continue;
+        closure.emplace(cur, &it->second);
+        const StructLayout& L = it->second;
+        for (const auto& fname : L.field_names) {
+            auto fit = L.fields.find(fname);
+            if (fit == L.fields.end()) continue;
+            pending.clear();
+            uint64_t scratch = 0;
+            fp_type(scratch, fit->second.ty, pending, 0);
+            for (const std::string* n : pending)
+                if (seen.insert(*n).second) work.push_back(*n);
+        }
+    }
+    for (const auto& kv : closure) {
+        const StructLayout& L = *kv.second;
+        fp_mix_str(h, kv.first);
+        fp_mix(h, uint64_t(uint32_t(L.size)));
+        fp_mix(h, L.alignment);
+        fp_mix(h, L.field_names.size());
+        for (const auto& fname : L.field_names) {
+            auto fit = L.fields.find(fname);
+            fp_mix_str(h, fname);
+            if (fit == L.fields.end()) { fp_mix(h, 0xBADu); continue; }
+            fp_mix(h, uint64_t(uint32_t(fit->second.offset)));
+            std::vector<const std::string*> ignore;
+            fp_type(h, fit->second.ty, ignore, 0);
+        }
+    }
+    std::set<std::string> unresolved;   // sorted: the hash must not depend on hash-map order
+    for (const auto& n : seen)
+        if (!structs.count(n)) unresolved.insert(n);
+    for (const auto& n : unresolved) { fp_mix_str(h, n); fp_mix(h, 0xDEADu); }
     return h ? h : 1;
 }
 static void collect_by_value_struct_names(const Type* t, std::unordered_set<std::string>& out, int depth) {
@@ -1299,16 +1340,71 @@ struct Checker {
     }
 
     // K1: does a value of type `t` hold a fn handle or lambda anywhere?
-    bool type_contains_callable(const Type* t, int depth = 0) const {
-        if (!t || depth > 64) return t != nullptr;
-        if (t->is_fn_handle || t->is_lambda) return true;
-        if ((t->is_slice || t->array_len > 0) && t->elem) return type_contains_callable(t->elem.get(), depth + 1);
-        if (is_registered_struct(t)) {
-            const auto& layout = structs->at(t->struct_name);
-            for (const auto& kv : layout.fields)
-                if (type_contains_callable(kv.second.ty, depth + 1)) return true;
+    //
+    // A reachability question on the type GRAPH: a callable type is reachable
+    // from `t` through elem (slice/array) and struct-field edges. It is
+    // answered by ONE linear pass over the struct table, done on first use:
+    // seed every struct that has a field whose elem-stripped type is a fn
+    // handle or lambda, then walk the REVERSED struct-field edges from the
+    // seeds; every struct reached holds a callable, every other struct does
+    // not. A query is then strip + a set lookup. The answer does not depend on
+    // query order and there are no open-ancestor cases to reason about (this
+    // replaces a per-query DFS plus a partial memo that re-walked shared
+    // callable-free regions once per root). The old tree walk was exponential
+    // on shared structs and answered a conservative `true` once it hit depth
+    // 64: any type with NO reachable callable now answers false, whether it is
+    // recursive or just deep (a 70-deep by-value chain, a 40-deep slice chain).
+    //
+    // Validity: `structs` is a const table fixed for the whole sema() call (the
+    // Checker is built per call and never sees a mutation), so the result set
+    // lives and dies with the Checker; the size check is a defensive
+    // invalidation should that ever change.
+    mutable std::unordered_set<std::string> callable_structs;
+    mutable size_t callable_structs_n = size_t(-1);
+
+    // Peel slice/array elems; true if a callable is met on the way, else
+    // `sname` is the registered struct the chain ends at (or null).
+    bool strip_to_struct(const Type* x, const std::string*& sname) const {
+        sname = nullptr;
+        for (size_t guard = 0; x && guard < 4096; ++guard) {
+            if (x->is_fn_handle || x->is_lambda) return true;
+            if ((x->is_slice || x->array_len > 0) && x->elem) { x = x->elem.get(); continue; }
+            if (is_registered_struct(x)) sname = &x->struct_name;
+            return false;
         }
-        return false;
+        return x != nullptr;   // elem chain absurdly long: conservative
+    }
+    void build_callable_structs() const {
+        callable_structs.clear();
+        callable_structs_n = structs ? structs->size() : 0;
+        if (!structs) return;
+        std::unordered_map<const std::string*, std::vector<const std::string*>> rev;   // target -> sources
+        std::vector<const std::string*> work;
+        for (const auto& kv : *structs) {
+            bool seed = false;
+            for (const auto& fe : kv.second.fields) {
+                const std::string* sn = nullptr;
+                if (strip_to_struct(fe.second.ty, sn)) { seed = true; break; }
+                if (sn) rev[&structs->find(*sn)->first].push_back(&kv.first);
+            }
+            if (seed && callable_structs.insert(kv.first).second) work.push_back(&kv.first);
+        }
+        while (!work.empty()) {
+            const std::string* cur = work.back();
+            work.pop_back();
+            auto it = rev.find(cur);
+            if (it == rev.end()) continue;
+            for (const std::string* src : it->second)
+                if (callable_structs.insert(*src).second) work.push_back(src);
+        }
+    }
+    bool type_contains_callable(const Type* t) const {
+        if (!t) return false;
+        const std::string* root = nullptr;
+        if (strip_to_struct(t, root)) return true;
+        if (!root) return false;
+        if (callable_structs_n != structs->size()) build_callable_structs();
+        return callable_structs.count(*root) != 0;
     }
     // K1: globals are initialized only by the load-time folder
     // (globals.hpp); a handle/lambda word it cannot bake stays ZERO, i.e. a
@@ -3189,6 +3285,10 @@ struct Checker {
     int64_t ce_fold_steps = 0;
     int64_t ce_compile_steps = 0;
     int ce_eval_depth = 0;
+    // Steps each failed call has charged to ce_compile_steps. ConstInitPass
+    // refunds them before its one retry of the call, so the real work of a
+    // compilation is at most about twice CE_MAX_COMPILE_STEPS.
+    std::unordered_map<const CallExpr*, int64_t> failed_call_steps;
     // Per-compilation caches: name -> constexpr FuncDecl (the evaluator used
     // to scan prog->funcs linearly on every nested call) and each fn's value
     // range (computed once, not on every call of a recursive fold).
@@ -3241,7 +3341,7 @@ struct Checker {
     void lower_constexpr_calls_expr(ExprPtr& slot);
     void lower_constexpr_calls_block(Block& b);
     void lower_constexpr_calls_stmt(Stmt& s);
-    void try_fold_constexpr_call(ExprPtr& slot);
+    void try_fold_constexpr_call(ExprPtr& slot, bool refund_failed_attempts = false);
 
     // --- #20 lambdas with by-value capture ---
     // Walk a lambda body to find Idents that resolve to a local in an
@@ -6778,7 +6878,7 @@ void Checker::ce_fn_value_range(const FuncDecl& fn, int64_t& lo, int64_t& hi) {
 // is left as-is — the fn is still callable at runtime.
 // ============================================================================
 
-void Checker::try_fold_constexpr_call(ExprPtr& slot) {
+void Checker::try_fold_constexpr_call(ExprPtr& slot, bool refund_failed_attempts) {
     auto* c = dynamic_cast<CallExpr*>(slot.get());
     if (!c) return;
     // skip indirect / cross-module / method calls
@@ -6823,13 +6923,24 @@ void Checker::try_fold_constexpr_call(ExprPtr& slot) {
         if (has_shr && (alo != INT64_MIN || ahi != INT64_MAX)) return;
         arg_vals.push_back(v);
     }
+    if (refund_failed_attempts) {
+        if (const auto charged = failed_call_steps.find(c); charged != failed_call_steps.end()) {
+            ce_compile_steps -= charged->second;
+            failed_call_steps.erase(charged);
+        }
+    }
     // evaluate (F107: one step budget shared by this whole fold)
     if (ce_compile_steps > CE_MAX_COMPILE_STEPS) return;
     ce_fold_steps = 0;
     ce_eval_depth = 0;
+    const int64_t steps_before = ce_compile_steps;
     int64_t result;
     std::string eval_err;
-    if (!eval_constexpr_fn(*fn, arg_vals, result, eval_err, 0)) return; // eval failed — runtime call
+    if (!eval_constexpr_fn(*fn, arg_vals, result, eval_err, 0)) {   // eval failed: runtime call
+        failed_call_steps[c] += ce_compile_steps - steps_before;
+        return;
+    }
+    failed_call_steps.erase(c);
     // replace the CallExpr with an IntLit carrying the folded result
     auto lit = std::make_unique<IntLit>();
     lit->loc = c->loc;
@@ -7029,6 +7140,508 @@ void Checker::lower_enum_access_block(Block& b) {
     for (auto& s : b.stmts) lower_enum_access_stmt(*s);
 }
 
+// ============================================================================
+// Const initializer evaluation
+// ============================================================================
+// A global lives in the globals block and its initializer is baked at load by
+// globals.hpp, which folds literals only. This pass runs after every
+// initializer is type-checked: it orders globals by the consts they name,
+// replaces each foldable scalar (a whole initializer, a struct field or an
+// array element) with a literal of the declared type, and records the values
+// so later initializers can name them. A const that cannot be folded, or that
+// names itself, is a compile error; a plain global that cannot be folded keeps
+// starting at zero as before.
+// ============================================================================
+
+struct ConstValue {
+    enum class Kind { Int, Float, Bool } kind = Kind::Int;
+    int64_t i = 0;
+    double d = 0;
+    bool b = false;
+};
+
+static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
+    if (!ty || !ty->is_int()) return v;
+    const size_t bytes = ty->byte_size();
+    if (bytes == 0 || bytes >= 8) return v;
+    const unsigned bits = unsigned(bytes * 8);
+    const uint64_t mask = (uint64_t(1) << bits) - 1;
+    uint64_t u = uint64_t(v) & mask;
+    if (!ty->is_uint() && ((u >> (bits - 1)) & 1)) u |= ~mask;
+    return int64_t(u);
+}
+
+static bool is_unsigned_64(const Type* ty) {
+    return ty && ty->is_uint() && ty->byte_size() >= 8;
+}
+
+static bool is_foldable_scalar_type(const Type* t) {
+    return t && !t->is_slice && !t->is_lambda && !t->is_fn_handle && t->array_len == 0 &&
+           t->struct_name.empty() && (t->is_int() || t->is_float() || t->is_bool());
+}
+
+struct ConstFolder {
+    std::string failure;     // why the last fold failed; empty = not a constant
+    bool division_by_zero = false;
+    const CallExpr* failed_call = nullptr;   // the call that stopped the fold, if one did
+
+    static ConstValue make_int(int64_t v) { ConstValue c; c.kind = ConstValue::Kind::Int; c.i = v; return c; }
+    static ConstValue make_float(double v, bool single) {
+        ConstValue c; c.kind = ConstValue::Kind::Float; c.d = single ? double(float(v)) : v; return c;
+    }
+    static ConstValue make_bool(bool v) { ConstValue c; c.kind = ConstValue::Kind::Bool; c.b = v; return c; }
+
+    bool fail(const std::string& why) { if (failure.empty()) failure = why; return false; }
+
+    bool fold(const Expr& e, ConstValue& out) {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstFolder::fold");
+        using K = ConstValue::Kind;
+        const bool single = e.ty && e.ty->prim == Prim::F32;
+        if (auto* lit = dynamic_cast<const IntLit*>(&e)) {
+            out = (e.ty && e.ty->is_float()) ? make_float(double(lit->v), single)
+                                             : make_int(wrap_to_int_type(lit->v, e.ty));
+            return true;
+        }
+        if (auto* lit = dynamic_cast<const FloatLit*>(&e)) { out = make_float(lit->v, single || lit->is_f32); return true; }
+        if (auto* lit = dynamic_cast<const BoolLit*>(&e)) { out = make_bool(lit->v); return true; }
+        if (auto* sz = dynamic_cast<const SizeofExpr*>(&e)) { out = make_int(int64_t(sz->resolved)); return true; }
+        if (auto* off = dynamic_cast<const OffsetofExpr*>(&e)) { out = make_int(int64_t(off->resolved)); return true; }
+        if (auto* u = dynamic_cast<const UnaryExpr*>(&e)) {
+            ConstValue v;
+            if (!fold(*u->operand, v)) return false;
+            switch (u->op) {
+            case UnaryExpr::Op::Neg:
+                if (v.kind == K::Int) { out = make_int(wrap_to_int_type(bit_cast_i64(uint64_t(0) - uint64_t(v.i)), e.ty)); return true; }
+                if (v.kind == K::Float) { out = make_float(-v.d, single); return true; }
+                break;
+            case UnaryExpr::Op::BitNot:
+                if (v.kind == K::Int) { out = make_int(wrap_to_int_type(~v.i, e.ty)); return true; }
+                break;
+            case UnaryExpr::Op::Not:
+                if (v.kind == K::Bool) { out = make_bool(!v.b); return true; }
+                break;
+            }
+            return fail("uses an operator that is not a compile-time constant here");
+        }
+        if (auto* t = dynamic_cast<const TernaryExpr*>(&e)) {
+            ConstValue cond;
+            if (!fold(*t->cond, cond)) return false;
+            if (cond.kind != K::Bool) return fail("has a non-boolean ternary condition");
+            return fold(cond.b ? *t->then_e : *t->else_e, out);
+        }
+        if (auto* c = dynamic_cast<const CastExpr*>(&e)) return fold_cast(*c, out);
+        if (auto* b = dynamic_cast<const BinExpr*>(&e)) {
+            if (b->is_overload) return fail("calls an overloaded operator");
+            return fold_binary(*b, out);
+        }
+        if (auto* id = dynamic_cast<const Ident*>(&e))
+            return fail("names '" + id->name + "', which is not a compile-time constant");
+        if (auto* call = dynamic_cast<const CallExpr*>(&e)) {
+            if (failure.empty()) failed_call = call;
+            return fail("calls '" + call->name + "', which is not a constexpr call with constant arguments");
+        }
+        return fail("is not a compile-time constant");
+    }
+
+    bool fold_cast(const CastExpr& c, ConstValue& out) {
+        using K = ConstValue::Kind;
+        const Type* to = c.to.get();
+        if (!to || !c.operand || to->is_slice || to->array_len > 0 || !to->struct_name.empty() ||
+            to->is_fn_handle || to->is_lambda)
+            return fail("casts to a type that is not a scalar");
+        ConstValue v;
+        if (!fold(*c.operand, v)) return false;
+        const Type* from = c.operand->ty;
+        if (to->is_int()) {
+            int64_t r;
+            if (v.kind == K::Float) {
+                if (!(v.d > -9.2e18 && v.d < 9.2e18) || (to->is_uint() && v.d < 0)) return fail("converts a float that does not fit");
+                r = int64_t(v.d);
+                if (wrap_to_int_type(r, to) != r) return fail("converts a float that does not fit");
+            } else {
+                r = v.kind == K::Bool ? (v.b ? 1 : 0) : v.i;
+            }
+            out = make_int(wrap_to_int_type(r, to));
+            return true;
+        }
+        if (to->is_float()) {
+            const bool single = to->prim == Prim::F32;
+            if (v.kind == K::Float) out = make_float(v.d, single);
+            else if (v.kind == K::Int && single)   // one rounding, like the hardware conversion
+                out = make_float(is_unsigned_64(from) ? double(float(uint64_t(v.i))) : double(float(v.i)), true);
+            else if (v.kind == K::Int) out = make_float(is_unsigned_64(from) ? double(uint64_t(v.i)) : double(v.i), false);
+            else return fail("casts a bool to a float");
+            return true;
+        }
+        if (to->is_bool() && v.kind == K::Bool) { out = v; return true; }
+        return fail("uses a cast that is not a compile-time constant");
+    }
+
+    bool fold_binary(const BinExpr& b, ConstValue& out) {
+        using K = ConstValue::Kind;
+        using Op = BinExpr::Op;
+        ConstValue l, r;
+        if (!fold(*b.lhs, l)) return false;
+        // && and || short-circuit: the right side of a decided one never runs
+        if (b.op == Op::LAnd || b.op == Op::LOr) {
+            if (l.kind != K::Bool) return fail("has a non-boolean operand");
+            if (b.op == Op::LAnd ? !l.b : l.b) { out = make_bool(l.b); return true; }
+            if (!fold(*b.rhs, r)) return false;
+            if (r.kind != K::Bool) return fail("has a non-boolean operand");
+            out = make_bool(r.b);
+            return true;
+        }
+        if (!fold(*b.rhs, r)) return false;
+        if (l.kind != r.kind) {
+            if (b.op == Op::Shl || b.op == Op::Shr) {}
+            else return fail("mixes operand kinds");
+        }
+        const bool single = b.ty && b.ty->prim == Prim::F32;
+        const bool is_cmp = b.op == Op::Eq || b.op == Op::Neq || b.op == Op::Lt ||
+                            b.op == Op::Le || b.op == Op::Gt || b.op == Op::Ge;
+        if (l.kind == K::Bool) {
+            if (b.op == Op::Eq) { out = make_bool(l.b == r.b); return true; }
+            if (b.op == Op::Neq) { out = make_bool(l.b != r.b); return true; }
+            return fail("uses an operator that is not a compile-time constant here");
+        }
+        if (l.kind == K::Float) {
+            const double x = l.d, y = r.d;
+            switch (b.op) {
+            case Op::Add: out = make_float(x + y, single); return true;
+            case Op::Sub: out = make_float(x - y, single); return true;
+            case Op::Mul: out = make_float(x * y, single); return true;
+            case Op::Div: out = make_float(x / y, single); return true;
+            case Op::Mod: out = make_float(std::fmod(x, y), single); return true;
+            case Op::Eq:  out = make_bool(x == y); return true;
+            case Op::Neq: out = make_bool(x != y); return true;
+            case Op::Lt:  out = make_bool(x < y);  return true;
+            case Op::Le:  out = make_bool(x <= y); return true;
+            case Op::Gt:  out = make_bool(x > y);  return true;
+            case Op::Ge:  out = make_bool(x >= y); return true;
+            default: return fail("uses an operator that is not a compile-time constant here");
+            }
+        }
+        const int64_t x = l.i, y = r.i;
+        const bool uns = is_unsigned_64(b.lhs->ty);
+        if (is_cmp) {
+            const bool lt = uns ? uint64_t(x) < uint64_t(y) : x < y;
+            const bool gt = uns ? uint64_t(x) > uint64_t(y) : x > y;
+            switch (b.op) {
+            case Op::Eq:  out = make_bool(x == y); break;
+            case Op::Neq: out = make_bool(x != y); break;
+            case Op::Lt:  out = make_bool(lt); break;
+            case Op::Le:  out = make_bool(!gt); break;
+            case Op::Gt:  out = make_bool(gt); break;
+            default:      out = make_bool(!lt); break;
+            }
+            return true;
+        }
+        int64_t v;
+        switch (b.op) {
+        case Op::Add: v = bit_cast_i64(uint64_t(x) + uint64_t(y)); break;
+        case Op::Sub: v = bit_cast_i64(uint64_t(x) - uint64_t(y)); break;
+        case Op::Mul: v = bit_cast_i64(uint64_t(x) * uint64_t(y)); break;
+        case Op::And: v = x & y; break;
+        case Op::Or:  v = x | y; break;
+        case Op::Xor: v = x ^ y; break;
+        case Op::Shl: v = bit_cast_i64(uint64_t(x) << (y & 63)); break;
+        case Op::Shr: {
+            const int sh = int(y & 63);
+            uint64_t u = uint64_t(x) >> sh;
+            if (!uns && sh != 0 && x < 0) u |= ~((1ULL << (64 - sh)) - 1);
+            v = bit_cast_i64(u);
+            break;
+        }
+        case Op::Div: case Op::Mod:
+            if (y == 0) { division_by_zero = true; return fail("divides by zero"); }
+            if (uns) v = bit_cast_i64(b.op == Op::Div ? uint64_t(x) / uint64_t(y) : uint64_t(x) % uint64_t(y));
+            else if (x == INT64_MIN && y == -1) return fail("overflows (INT64_MIN / -1)");
+            else v = b.op == Op::Div ? x / y : x % y;
+            break;
+        default: return fail("uses an operator that is not a compile-time constant here");
+        }
+        out = make_int(wrap_to_int_type(v, b.ty));
+        return true;
+    }
+};
+
+struct ConstInitPass {
+    Checker& c;
+    Program& prog;
+    std::unordered_map<std::string, size_t> by_name;   // bare and Ns::name -> index in prog.globals
+    std::vector<uint8_t> state;                        // 0 unvisited, 1 on the stack, 2 done
+    std::vector<bool> failed;
+    std::vector<std::optional<ConstValue>> value;
+    std::unordered_map<const CallExpr*, std::string> arg_failures;   // why a call's argument failed to fold (division, overflow)
+    // The first pass only refolds initializers that substitution changed and
+    // reports nothing; the retry pass then folds each remaining call once its
+    // arguments are literals. Calls only the retry pass tries spend budget
+    // after every fold the first pass makes.
+    bool retrying = false;
+    std::vector<bool> folded;
+
+    ConstInitPass(Checker& checker, Program& p) : c(checker), prog(p) {
+        for (size_t i = 0; i < prog.globals.size(); ++i) {
+            const GlobalDecl& g = prog.globals[i];
+            by_name.emplace(g.name, i);
+            if (!g.ns.empty()) by_name[g.ns + "::" + g.name] = i;
+        }
+        state.assign(prog.globals.size(), 0);
+        failed.assign(prog.globals.size(), false);
+        folded.assign(prog.globals.size(), false);
+        value.resize(prog.globals.size());
+    }
+
+    const Type* declared_type(const GlobalDecl& g) const {
+        auto it = c.globals.find(g.ns.empty() ? g.name : g.ns + "::" + g.name);
+        return it != c.globals.end() ? it->second.ty : nullptr;
+    }
+
+    static bool is_leaf_literal(const Expr& e) {
+        const std::type_info& t = typeid(e);
+        return t == typeid(IntLit) || t == typeid(FloatLit) || t == typeid(BoolLit) || t == typeid(StringLit);
+    }
+
+    // Visits every child slot that can hold a foldable sub-expression.
+    template <class F> static void for_each_child(Expr& e, F&& visit) {
+        if (is_leaf_literal(e)) return;
+        if (auto* b = dynamic_cast<BinExpr*>(&e)) { visit(b->lhs); visit(b->rhs); }
+        else if (auto* u = dynamic_cast<UnaryExpr*>(&e)) visit(u->operand);
+        else if (auto* ca = dynamic_cast<CastExpr*>(&e)) visit(ca->operand);
+        else if (auto* t = dynamic_cast<TernaryExpr*>(&e)) { visit(t->cond); visit(t->then_e); visit(t->else_e); }
+        else if (auto* call = dynamic_cast<CallExpr*>(&e)) { for (auto& a : call->args) visit(a); }
+        else if (auto* sl = dynamic_cast<StructLit*>(&e)) { for (auto& f : sl->fields) visit(f.second); }
+        else if (auto* al = dynamic_cast<ArrayLit*>(&e)) { for (auto& el : al->elements) visit(el); }
+    }
+
+    void collect_names(Expr& e, std::vector<size_t>& deps) {
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::collect_names");
+        if (is_leaf_literal(e)) return;
+        if (auto* id = dynamic_cast<Ident*>(&e)) {
+            auto it = by_name.find(id->name);
+            if (it != by_name.end()) deps.push_back(it->second);
+            return;
+        }
+        for_each_child(e, [&](ExprPtr& child) { if (child) collect_names(*child, deps); });
+    }
+
+    // Replaces each Ident naming a folded const with a literal of the const's
+    // type. Sets `blocked` when it names a const that failed to fold. In the
+    // retry pass it also folds each constexpr call once its arguments are
+    // literals.
+    void substitute(ExprPtr& slot, bool& changed, bool& blocked) {
+        if (!slot) return;
+        safety::DepthGuard guard(sema_prepass_depth, MAX_SEMA_PREPASS_DEPTH, "sema::ConstInitPass::substitute");
+        if (is_leaf_literal(*slot)) return;
+        if (auto* id = dynamic_cast<Ident*>(slot.get())) {
+            auto it = by_name.find(id->name);
+            if (it == by_name.end() || !prog.globals[it->second].is_const) return;
+            if (failed[it->second]) { blocked = true; return; }
+            if (!value[it->second]) return;
+            if (ExprPtr lit = make_literal(*value[it->second], declared_type(prog.globals[it->second]), id->loc)) {
+                slot = std::move(lit);
+                changed = true;
+            }
+            return;
+        }
+        for_each_child(*slot, [&](ExprPtr& child) { substitute(child, changed, blocked); });
+        if (auto* call = dynamic_cast<CallExpr*>(slot.get())) {
+            fold_constexpr_args(c.prepass_ns, *call, changed);
+            if (retrying) c.try_fold_constexpr_call(slot, true);
+        }
+    }
+
+    // The constexpr call folder only understands + - * and bit operators in
+    // its arguments, so fold the rest (/, %, casts, ternaries) to literals.
+    void fold_constexpr_args(const std::string& ns, CallExpr& call, bool& changed) {
+        if (call.is_indirect || call.receiver || !call.module_alias.empty()) return;
+        const FuncDecl* fn = c.ce_find_fn(c.resolve_script_call_key(call, ns));
+        if (!fn || !fn->is_constexpr) return;
+        for (ExprPtr& arg : call.args) {
+            if (!arg || is_plain_literal(*arg) || !is_foldable_scalar_type(arg->ty)) continue;
+            ConstFolder folder;
+            ConstValue v;
+            if (!folder.fold(*arg, v)) {
+                std::string reason;
+                if (folder.division_by_zero || folder.failure.find("overflows") != std::string::npos)
+                    reason = folder.failure;
+                else if (const auto inner = arg_failures.find(folder.failed_call); inner != arg_failures.end())
+                    reason = inner->second;
+                if (!reason.empty()) arg_failures.emplace(&call, reason);
+                continue;
+            }
+            if (ExprPtr lit = make_literal(v, arg->ty, arg->loc)) { arg = std::move(lit); changed = true; }
+        }
+    }
+
+    static ExprPtr make_literal(const ConstValue& v, const Type* ty, Loc loc) {
+        using K = ConstValue::Kind;
+        if (!is_foldable_scalar_type(ty)) return nullptr;
+        if (ty->is_bool() && v.kind == K::Bool) {
+            auto lit = std::make_unique<BoolLit>(); lit->loc = loc; lit->v = v.b; lit->ty = ty; return lit;
+        }
+        if (ty->is_float() && v.kind != K::Bool) {
+            auto lit = std::make_unique<FloatLit>(); lit->loc = loc;
+            lit->v = v.kind == K::Float ? v.d : double(v.i);
+            lit->is_f32 = ty->prim == Prim::F32;
+            if (lit->is_f32) lit->v = double(float(lit->v));
+            lit->ty = ty; return lit;
+        }
+        if (ty->is_int() && v.kind != K::Float) {
+            auto lit = std::make_unique<IntLit>(); lit->loc = loc;
+            lit->v = wrap_to_int_type(v.kind == K::Bool ? (v.b ? 1 : 0) : v.i, ty);
+            lit->ty = ty; return lit;
+        }
+        return nullptr;
+    }
+
+    static bool is_plain_literal(const Expr& e) {
+        return dynamic_cast<const IntLit*>(&e) || dynamic_cast<const FloatLit*>(&e) ||
+               dynamic_cast<const BoolLit*>(&e);
+    }
+
+    void report(const GlobalDecl& g, const Expr& at, const std::string& what) {
+        if (!retrying) return;
+        c.err("const '" + g.name + "' initializer " + what,
+              at.loc.line ? at.loc.line : g.loc.line, at.loc.line ? at.loc.col : g.loc.col);
+    }
+
+    // Folds the scalar leaves of `slot` (typed `want`) in place. Returns the
+    // value of a scalar initializer through `leaf` when it folded.
+    bool fold_slot(const GlobalDecl& g, ExprPtr& slot, const Type* want, std::optional<ConstValue>* leaf) {
+        if (!slot || !want) return true;
+        if (is_foldable_scalar_type(want)) {
+            ConstFolder folder;
+            ConstValue v;
+            if (!folder.fold(*slot, v)) {
+                if (g.is_const) {
+                    const auto argument_failure = arg_failures.find(folder.failed_call);
+                    report(g, *slot, argument_failure != arg_failures.end() ? argument_failure->second
+                                     : folder.failure.empty() ? "is not a compile-time constant" : folder.failure);
+                }
+                return false;
+            }
+            if (!is_plain_literal(*slot)) {
+                if (ExprPtr lit = make_literal(v, want, slot->loc)) slot = std::move(lit);
+            }
+            if (leaf) *leaf = v;
+            return true;
+        }
+        bool ok = true;
+        if (auto* sl = dynamic_cast<StructLit*>(slot.get())) {
+            if (!c.structs) return true;
+            auto sit = c.structs->find(sl->type_name);
+            if (sit == c.structs->end()) return true;
+            for (auto& kv : sl->fields) {
+                auto fit = sit->second.fields.find(kv.first);
+                if (fit != sit->second.fields.end())
+                    ok = fold_slot(g, kv.second, fit->second.ty, nullptr) && ok;
+            }
+            return ok;
+        }
+        if (auto* al = dynamic_cast<ArrayLit*>(slot.get())) {
+            if (!want->elem) return true;
+            for (auto& el : al->elements) ok = fold_slot(g, el, want->elem.get(), nullptr) && ok;
+            return ok;
+        }
+        const bool by_value_struct = want->prim == Prim::Void && !want->struct_name.empty();
+        const bool opaque_handle = want->prim != Prim::Void && !want->struct_name.empty();
+        if (g.is_const && !want->is_slice && !want->is_fn_handle && !want->is_lambda) {
+            if (by_value_struct || want->array_len > 0) {
+                report(g, *slot, "must be a struct or array literal; naming another value is not baked "
+                                 "and would start as zeros");
+                return false;
+            }
+            const auto* string_lit = dynamic_cast<StringLit*>(slot.get());
+            if (opaque_handle && !leaf && string_lit && !string_lit->s.empty()) {
+                report(g, *slot, "holds a string literal inside a struct or array, which is not baked; "
+                                 "use a separate string const");
+                return false;
+            }
+            if (opaque_handle && !is_leaf_literal(*slot)) {
+                report(g, *slot, "is not a compile-time constant");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void process(size_t idx) {
+        GlobalDecl& g = prog.globals[idx];
+        if (!g.init) return;
+        const Type* want = declared_type(g);
+        c.prepass_ns = g.ns;
+        bool changed = false, blocked = false;
+        substitute(g.init, changed, blocked);
+        if (changed && !blocked && !retrying) c.lower_constexpr_calls_expr(g.init);
+        c.prepass_ns.clear();
+        if (blocked) { failed[idx] = true; return; }
+        std::optional<ConstValue> leaf;
+        if (!fold_slot(g, g.init, want, &leaf)) { failed[idx] = g.is_const; return; }
+        folded[idx] = true;
+        if (g.is_const) value[idx] = leaf;
+    }
+
+    struct VisitFrame {
+        size_t idx;
+        std::vector<size_t> deps;
+        size_t next = 0;
+    };
+
+    void visit(size_t root) {
+        if (state[root] == 2) return;
+        std::vector<VisitFrame> frames;
+        auto push_node = [&](size_t idx) {
+            state[idx] = 1;
+            VisitFrame f;
+            f.idx = idx;
+            if (prog.globals[idx].init) collect_names(*prog.globals[idx].init, f.deps);
+            frames.push_back(std::move(f));
+        };
+        auto mark_cycle = [&](size_t idx) {
+            // cycle: report once at its first member, fail every member
+            size_t from = 0;
+            while (from < frames.size() && frames[from].idx != idx) ++from;
+            std::string path;
+            for (size_t k = from; k < frames.size(); ++k) path += prog.globals[frames[k].idx].name + " -> ";
+            path += prog.globals[idx].name;
+            const GlobalDecl& head = prog.globals[idx];
+            if (retrying) c.err("const '" + head.name + "' depends on itself: " + path, head.loc.line, head.loc.col);
+            for (size_t k = from; k < frames.size(); ++k) failed[frames[k].idx] = true;
+        };
+        push_node(root);
+        while (!frames.empty()) {
+            VisitFrame& top = frames.back();
+            bool descended = false;
+            while (top.next < top.deps.size()) {
+                const size_t d = top.deps[top.next++];
+                if (!prog.globals[d].is_const) continue;
+                if (state[d] == 2) continue;
+                if (state[d] == 1) {
+                    mark_cycle(d);
+                    continue;
+                }
+                push_node(d);
+                descended = true;
+                break;
+            }
+            if (descended) continue;
+            const size_t idx = top.idx;
+            frames.pop_back();
+            state[idx] = 2;
+            if (!failed[idx]) process(idx);
+        }
+    }
+
+    void run() {
+        for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
+        retrying = true;
+        for (size_t i = 0; i < prog.globals.size(); ++i)
+            if (!folded[i]) { state[i] = 0; failed[i] = false; }
+        for (size_t i = 0; i < prog.globals.size(); ++i) visit(i);
+    }
+};
+
 } // namespace
 
 SemaResult sema(Program& prog,
@@ -7175,6 +7788,9 @@ SemaResult sema(Program& prog,
     // all-constant i64 args is evaluated and replaced with an IntLit. If the
     // eval fails (non-const arg, too-deep recursion, unsupported node), the
     // CallExpr is left as-is — the fn is still callable at runtime.
+    // Global initializers, static_asserts, and constexpr fn bodies come before
+    // non-constexpr fn bodies, so ConstInitPass sees folded constexpr bodies
+    // and gets the shared step budget before heavy runtime-body folds run.
     for (auto& g : prog.globals) {
         c.prepass_ns = g.ns;
         if (g.init) c.lower_constexpr_calls_expr(g.init);
@@ -7184,6 +7800,7 @@ SemaResult sema(Program& prog,
         if (sa.cond) c.lower_constexpr_calls_expr(sa.cond);
     }
     for (auto& f : prog.funcs) {
+        if (!f.is_constexpr) continue;
         c.prepass_ns = f.ns;
         c.lower_constexpr_calls_block(f.body);
     }
@@ -7270,12 +7887,15 @@ SemaResult sema(Program& prog,
     // for the duration of this check (mirrors LetStmt's own setting, c2/c3).
     for (auto& g : prog.globals) {
         if (!g.init) continue;
-        const Type* want = c.globals[g.name].ty;
+        const Type* want = c.globals[g.ns.empty() ? g.name : g.ns + "::" + g.name].ty;
         const Expr* saved_aggregate_cast_init = c.aggregate_cast_init;
         c.aggregate_cast_init = g.init.get();
         c.global_init_structlits.clear();
         c.collect_global_init_structlits(*g.init);   // TS2
+        const std::string saved_ns = c.current_ns;
+        c.current_ns = g.ns;
         const Type* got = c.check_value(g.init, want);
+        c.current_ns = saved_ns;
         c.global_init_structlits.clear();
         c.aggregate_cast_init = saved_aggregate_cast_init;
         if (got && got->is_lambda)
@@ -7307,6 +7927,16 @@ SemaResult sema(Program& prog,
         c.check_global_init_embedded_slices(*g.init, want, true, g.loc);
         c.check_global_init_callables(*g.init, want, g.loc);
     }
+    ConstInitPass(c, prog).run();
+    // Fold constexpr calls in non-constexpr function bodies after ConstInitPass
+    // so heavy runtime-body folds cannot exhaust the shared step budget before
+    // const-from-const global initializers finish folding.
+    for (auto& f : prog.funcs) {
+        if (f.is_constexpr) continue;
+        c.prepass_ns = f.ns;
+        c.lower_constexpr_calls_block(f.body);
+    }
+    c.prepass_ns.clear();
     // K6: cap the total globals-block size. Hosts allocate the block from the
     // declared layout; an unbounded declaration (`global g: i64[268435455]`
     // times many globals, or a huge slice literal) must be a compile error,

@@ -1,0 +1,45 @@
+// node interact.mjs : exercises the tuning page's controls through real DOM events and asserts the readout follows.
+import { launch, sleep } from './cdp.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+const here = path.dirname(new URL(import.meta.url).pathname);
+const fin = path.dirname(here);
+fs.mkdirSync(path.join(fin, 'out'), { recursive: true });
+const b = await launch(path.join(here, '.profile_i'), 9535);
+const fails = [];
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails.push(m); };
+const out = async () => JSON.parse(await b.ev("document.getElementById('out').value"));
+const range = (id, v) => b.ev(`(function(){const e=document.getElementById('${id}'); e.value='${v}'; e.dispatchEvent(new Event('input',{bubbles:true})); return e.value;})()`);
+try {
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
+  await b.nav('file://' + path.join(fin, 'proto', 'index.html'));
+  await sleep(400);
+  let o = await out();
+  ok(o.look === 'soft' && o.backlight === 100 && o.edited === false && o.dpr === 2, 'initial readout: soft, backlight 100, dpr 2, scale ' + o.scale);
+  await range('r_level', 40); await sleep(150);
+  o = await out(); ok(o.backlight === 40, 'backlight slider -> readout backlight ' + o.backlight);
+  await range('r_w13', 0.5); await sleep(150);
+  o = await out(); ok(o.edited === true && o.params.w[13] === 0.5, 'GLOW weight slider -> params.w[13] ' + o.params.w[13] + ', edited ' + o.edited);
+  await range('r_gap', 0.4); await sleep(150);
+  o = await out(); ok(o.params.gap === 0.4, 'cell gap slider -> params.gap ' + o.params.gap);
+  await b.ev("(function(){const e=document.getElementById('frame'); e.value='home_night_raw'; e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  await b.ev("document.getElementById('plane').click()"); await sleep(150);
+  o = await out(); ok(o.frame === 'home_night_raw' && o.plane && o.plane.lit === 100, 'frame select + light() plane checkbox -> plane ' + JSON.stringify(o.plane));
+  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 't', code: 'KeyT', text: 't', windowsVirtualKeyCode: 84 });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 't', code: 'KeyT', windowsVirtualKeyCode: 84 });
+  await sleep(150);
+  const badge = await b.ev("document.getElementById('badge').textContent");
+  ok(/today's FX/.test(badge), 'T key -> badge "' + badge + '"');
+  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 't', code: 'KeyT', text: 't', windowsVirtualKeyCode: 84 });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 't', code: 'KeyT', windowsVirtualKeyCode: 84 });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: '3', code: 'Digit3', text: '3', windowsVirtualKeyCode: 51 });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: '3', code: 'Digit3', windowsVirtualKeyCode: 51 });
+  await sleep(150);
+  o = await out(); ok(o.look === 'glow' && o.edited === false && o.backlight === 40, 'key 3 -> preset ' + o.look + ' (params reset, backlight kept ' + o.backlight + ')');
+  const last = JSON.parse(await b.ev('JSON.stringify(window.EP_LAST)'));
+  ok(last.ok && last.px.some((v, i) => i < 3 && v > 0), 'EP_LAST ok, sample pixel ' + JSON.stringify(last.px));
+  await b.shot(path.join(fin, 'out', 'proto_shot_interact.png'));
+  const logs = b.logs(); ok(logs.length === 0, 'console empty (' + logs.length + ' entries)' + (logs.length ? ': ' + logs.join(' | ') : ''));
+} finally { b.close(); }
+fs.writeFileSync(path.join(fin, 'out', 'interact.txt'), (fails.length ? 'FAILED: ' + fails.join('; ') : 'all passed') + '\n');
+console.log(fails.length ? 'FAILED ' + fails.length : 'ALL PASSED');

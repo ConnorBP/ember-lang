@@ -1,0 +1,11 @@
+// a ( that the closing brace passes: the scan's braces balance, the brackets do not
+global a: i64 = 0;
+fn callend() { cls(0 }
+fn fine() {
+    a = 6;
+}
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    fine();
+}

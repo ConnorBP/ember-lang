@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+// pwa_site_test.cjs <REPO>
+// The Progressive Web App parts of the STAGED site (tools/pwa/, plan_RETRO_CONSOLE 4.B.19): stages web/console/ with
+// tools/stage_console_site.sh into a scratch directory and checks the manifest, the icons, the head tags, the generated sw.js (its precache
+// list against the staged files and against what the page loads, its version against a changed file) and, with a fake worker scope, its
+// routing; the page in web/console/ must hold none of it. Node only (no browser: tools/page_check/pwa_check.mjs runs the worker for real).
+// Prints `pwa_site_test: PASS` or exits 1. ASCII only.
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+const zlib = require('zlib');
+const { execFileSync } = require('child_process');
+
+const args = process.argv.slice(2);
+if (args.length < 1) { console.error('usage: pwa_site_test.cjs <REPO>'); process.exit(2); }
+const ROOT = path.resolve(args[0]);
+const WEB = path.join(ROOT, 'web', 'console');
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pwa_site_test-'));
+process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
+
+let failures = 0, checks = 0;
+function check(ok, what) { checks++; if (!ok) { failures++; console.log('FAIL ' + what); } }
+const read = (p) => fs.readFileSync(p, 'utf8');
+function stage(root, name) {
+  const out = path.join(scratch, name);
+  execFileSync('bash', [path.join(ROOT, 'tools', 'stage_console_site.sh'), root, out], { stdio: ['ignore', 'ignore', 'pipe'] });
+  return out;
+}
+function files(dir, prefix) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? files(path.join(dir, e.name), prefix + e.name + '/') : [prefix + e.name]);
+}
+const crcTable = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+const crc32 = (buf) => { let c = -1; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+
+// ---- the page in web/console/ holds none of it ----
+console.log('-- the unstaged page');
+{
+  const html = read(path.join(WEB, 'index.html'));
+  for (const word of ['manifest', 'serviceWorker', 'theme-color', 'apple-', 'sw.js']) check(!html.includes(word), 'web/console/index.html does not mention ' + word);
+  for (const name of ['sw.js', 'manifest.webmanifest', 'icons']) check(!fs.existsSync(path.join(WEB, name)), 'web/console/ has no ' + name);
+  const registering = files(WEB, '').filter((f) => f.endsWith('.js') && !/^ember_console(_js)?\.js$/.test(f) && /serviceWorker/.test(read(path.join(WEB, f))));
+  check(registering.length === 0, 'no page script of web/console/ touches serviceWorker (' + registering.join(', ') + ')');
+}
+
+// ---- the sources under tools/pwa ----
+console.log('-- tools/pwa sources');
+for (const f of ['sw_template.js', 'pwa_register.js', 'make_icons.cjs', 'stage_pwa.py', 'manifest.webmanifest']) {
+  const text = fs.readFileSync(path.join(ROOT, 'tools', 'pwa', f));
+  check(!text.some((b) => b > 126 || (b < 32 && b !== 10)), 'tools/pwa/' + f + ' is ASCII');
+}
+for (const f of ['sw_template.js', 'pwa_register.js', 'make_icons.cjs']) {
+  try { execFileSync(process.execPath, ['--check', path.join(ROOT, 'tools', 'pwa', f)], { stdio: 'pipe' }); check(true, ''); } catch (e) { check(false, 'node --check tools/pwa/' + f); }
+}
+try { execFileSync(process.execPath, [path.join(ROOT, 'tools', 'pwa', 'make_icons.cjs'), '--check'], { stdio: 'pipe' }); check(true, ''); } catch (e) { check(false, 'the committed icons are not what make_icons.cjs draws'); }
+
+// ---- the staged site ----
+const site = stage(ROOT, 'site');
+const staged = files(site, '').sort();
+const index = read(path.join(site, 'index.html'));
+const stamp = (/<meta name="ember-build" content="([0-9a-f]+)">/.exec(index) || [])[1];
+check(!!stamp, 'the staged index.html has the build stamp');
+
+console.log('-- head tags and registration');
+check(/<link rel="manifest" href="manifest\.webmanifest">/.test(index), 'index.html links the manifest');
+check(/<meta name="theme-color" content="#[0-9a-f]{6}" media="\(prefers-color-scheme: light\)">/.test(index) && /<meta name="theme-color" content="#[0-9a-f]{6}" media="\(prefers-color-scheme: dark\)">/.test(index), 'index.html has a theme colour for each colour scheme');
+check(/<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/.test(index), 'index.html links the apple-touch-icon');
+check(/name="apple-mobile-web-app-capable" content="yes"/.test(index) && /name="apple-mobile-web-app-title" content="Ember Pocket"/.test(index), 'index.html has the Apple home-screen tags');
+check(/navigator\.serviceWorker\.register\('sw\.js'\)/.test(index) && /isEmbed|EP\.Embed\.parse/.test(index) && /window\.top !== window\.self/.test(index), 'index.html registers sw.js, not in an embed or a frame');
+check((index.match(/<script>/g) || []).length === 1, 'exactly one inline script was added');
+
+console.log('-- manifest');
+const manifest = JSON.parse(read(path.join(site, 'manifest.webmanifest')));
+for (const key of ['name', 'short_name', 'description', 'start_url', 'scope', 'display', 'orientation', 'background_color', 'theme_color', 'icons']) check(manifest[key] !== undefined && manifest[key] !== '', 'the manifest has ' + key);
+check(manifest.name === 'Ember Pocket' && manifest.short_name === 'Ember', 'name Ember Pocket, short name Ember');
+check(manifest.start_url === './' && manifest.scope === './' && manifest.display === 'standalone', 'start_url and scope are ./, display standalone');
+check(/^#[0-9a-f]{6}$/.test(manifest.background_color) && /^#[0-9a-f]{6}$/.test(manifest.theme_color), 'the colours are hex');
+{
+  const css = read(path.join(WEB, 'console.css'));
+  for (const c of [manifest.background_color, manifest.theme_color]) check(css.includes(c), 'the manifest colour ' + c + ' is one of console.css');
+}
+const icons = manifest.icons || [];
+const want = (size, purpose) => icons.some((i) => i.sizes === size + 'x' + size && i.purpose === purpose);
+check(want(192, 'any') && want(512, 'any') && want(512, 'maskable'), 'icons 192 any, 512 any and 512 maskable are listed');
+console.log('-- icons');
+function png(file) {
+  const buf = fs.readFileSync(path.join(site, file));
+  if (buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return { error: 'no PNG signature' };
+  let at = 8, size = null, idat = [], iend = false;
+  while (at < buf.length) {
+    const len = buf.readUInt32BE(at), type = buf.toString('latin1', at + 4, at + 8), data = buf.subarray(at + 8, at + 8 + len);
+    if (buf.readUInt32BE(at + 8 + len) !== crc32(buf.subarray(at + 4, at + 8 + len))) return { error: 'bad CRC in ' + type };
+    if (type === 'IHDR') size = { w: data.readUInt32BE(0), h: data.readUInt32BE(4), depth: data[8], color: data[9] };
+    if (type === 'IDAT') idat.push(data);
+    if (type === 'IEND') iend = true;
+    at += 12 + len;
+  }
+  if (!size || !iend || at !== buf.length) return { error: 'no IHDR, no IEND or trailing bytes' };
+  let raw;
+  try { raw = zlib.inflateSync(Buffer.concat(idat)); } catch (e) { return { error: 'the image data does not inflate' }; }
+  if (size.depth !== 8 || size.color !== 6 || raw.length !== size.h * (size.w * 4 + 1)) return { error: 'not 8 bit RGBA of the stated size' };
+  const alpha = (x, y) => raw[y * (size.w * 4 + 1) + 1 + x * 4 + 3];   // rows are filter 0 (the generator writes no other)
+  return { w: size.w, h: size.h, corner: alpha(0, 0), centre: alpha(size.w >> 1, size.h >> 1), rows0: Array.from({ length: size.h }, (_, y) => raw[y * (size.w * 4 + 1)]).every((f) => f === 0) };
+}
+for (const i of icons) {
+  const m = /^(\d+)x(\d+)$/.exec(i.sizes || '');
+  check(i.type === 'image/png' && !!m && staged.includes(i.src), 'icon ' + i.src + ' is staged and typed image/png');
+  const p = staged.includes(i.src) ? png(i.src) : { error: 'missing' };
+  check(!p.error && m && p.w === +m[1] && p.h === +m[2], 'icon ' + i.src + ' is a valid PNG of the stated size' + (p.error ? ' (' + p.error + ')' : ''));
+  if (!p.error) check(i.purpose === 'maskable' ? p.corner === 255 : p.corner === 0 && p.centre === 255, 'icon ' + i.src + (i.purpose === 'maskable' ? ' is full-bleed (opaque corners)' : ' is a tile (transparent corners, opaque middle)'));
+}
+{
+  const p = png('icons/apple-touch-icon.png');
+  check(!p.error && p.w === 180 && p.h === 180 && p.corner === 255, 'apple-touch-icon.png is a valid, opaque 180 by 180 PNG' + (p.error ? ' (' + p.error + ')' : ''));
+}
+
+console.log('-- sw.js');
+const swText = read(path.join(site, 'sw.js'));
+try { execFileSync(process.execPath, ['--check', path.join(site, 'sw.js')], { stdio: 'pipe' }); check(true, ''); } catch (e) { check(false, 'node --check sw.js'); }
+const versionOf = (text) => (/^const VERSION = '([^']+)';$/m.exec(text) || [])[1];
+const precacheOf = (text) => JSON.parse(/^const PRECACHE = (\[[\s\S]*?\n\]);$/m.exec(text)[1]);
+const precache = precacheOf(swText);
+check(versionOf(swText) === stamp, 'the worker version is the build stamp ' + stamp);
+check(!/skipWaiting\s*\(|clients\.claim\s*\(/.test(swText), 'the worker never calls skipWaiting or clients.claim');
+const plain = (e) => e.replace(/\?v=.*$/, '');
+check(precache.every((e) => e === './' || staged.includes(plain(e))), 'every precache entry is a staged file');
+check(precache[0] === './' && new Set(precache).size === precache.length, 'the page is the first entry, once, and no entry repeats');
+check(precache.every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(plain(e)) && (!/\.(js|css)$/.test(plain(e)) || e.endsWith('?v=' + stamp))), 'every script and stylesheet is keyed as the page asks for it, with ?v=' + stamp);
+check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === 'sw.js'), 'the wasm2js fallback and the worker itself are not precached');
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js');
+const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
+check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
+{
+  const refs = [...index.matchAll(/<(?:script src|link [^>]*href)="([^":]+)"/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
+  const notIn = refs.filter((r) => !precache.includes(r));
+  check(refs.length > 20 && notIn.length === 0, 'the precache holds everything index.html loads (' + refs.length + ' references; missing: ' + notIn.join(', ') + ')');
+  const app = read(path.join(WEB, 'app.js'));
+  const lazy = [...app.matchAll(/load(?:Script|Style)\('([^']+)'\)/g)].map((m) => m[1]);
+  const lazyMissing = lazy.filter((f) => !precache.includes(f + '?v=' + stamp));
+  check(lazy.length >= 6 && lazyMissing.length === 0, 'the precache holds every lazily loaded part (' + lazy.length + ' named in app.js; missing: ' + lazyMissing.join(', ') + ')');
+  check(precache.includes('ember_console.js?v=' + stamp), 'the precache holds the wasm EH module');
+}
+
+console.log('-- the version follows the files');
+{
+  const copy = path.join(scratch, 'copy');
+  fs.cpSync(WEB, path.join(copy, 'web', 'console'), { recursive: true });
+  const same = versionOf(read(path.join(stage(copy, 'same'), 'sw.js')));
+  fs.appendFileSync(path.join(copy, 'web', 'console', 'display.js'), '\n// one more line\n');
+  const changed = versionOf(read(path.join(stage(copy, 'changed'), 'sw.js')));
+  check(same === stamp, 'the same files give the same version in another checkout');
+  check(!!changed && changed !== stamp, 'a changed page file gives a new version (' + stamp + ' -> ' + changed + ')');
+}
+
+console.log('-- _headers');
+{
+  const text = read(path.join(ROOT, 'tools', 'build_pages_site.sh'));
+  const block = (/<<'HEADERS'\n([\s\S]*?)\nHEADERS/.exec(text) || [])[1] || '';
+  const rules = {};
+  let cur = null;
+  for (const line of block.split('\n')) { if (/^\S/.test(line)) { cur = line.trim(); rules[cur] = []; } else if (cur) rules[cur].push(line.trim()); }
+  const REVALIDATE = 'Cache-Control: public, max-age=0, must-revalidate';
+  check((rules['/*.js'] || []).includes(REVALIDATE), 'sw.js is revalidated: /*.js carries ' + REVALIDATE);
+  check(!('/sw.js' in rules), 'sw.js has no rule of its own (Pages would join it with the /*.js value)');
+  check((rules['/manifest.webmanifest'] || []).includes('Content-Type: application/manifest+json') && (rules['/manifest.webmanifest'] || []).includes(REVALIDATE), 'the manifest is application/manifest+json and revalidated');
+  for (const k of ['/', '/index.html', '/*.css']) check((rules[k] || []).includes(REVALIDATE), 'the rule for ' + k + ' is kept');
+  check((rules['/*'] || []).length === 3 && (rules['/*'] || []).includes('X-Content-Type-Options: nosniff'), 'the /* security headers are kept');
+}
+
+// ---- the worker's routing, in a fake worker scope ----
+console.log('-- sw.js in a fake scope');
+const ORIGIN = 'https://example.test', SCOPE = ORIGIN + '/app/', VERSION = versionOf(swText);
+function boot(serve) {
+  const handlers = {}, store = new Map(), log = { fetched: [] };
+  const cacheOf = (name) => {
+    if (!store.has(name)) store.set(name, new Map());
+    const m = store.get(name);
+    const keyOf = (r) => typeof r === 'string' ? new URL(r).href : (r.url || r.href);
+    return { put: async (r, res) => { m.set(keyOf(r), res); }, match: async (r) => { const hit = m.get(keyOf(r)); return hit ? hit.clone() : undefined; }, keys: async () => [...m.keys()] };
+  };
+  const caches = { open: async (n) => cacheOf(n), keys: async () => [...store.keys()], delete: async (n) => store.delete(n) };
+  const fetchFake = async (req) => { const url = new URL(typeof req === 'string' ? req : req.url).href; log.fetched.push(url); return serve(url, req); };
+  const self = { registration: { scope: SCOPE }, location: { href: SCOPE + 'sw.js', origin: ORIGIN }, addEventListener: (t, f) => { handlers[t] = f; } };
+  vm.runInNewContext(swText, { self, caches, fetch: fetchFake, URL, Request, Response, Promise, Error, console }, { filename: 'sw.js' });
+  const dispatch = (type, extra) => {
+    let waited = Promise.resolve(), answered, used = false;
+    const event = Object.assign({ waitUntil: (p) => { waited = Promise.all([waited, p]); }, respondWith: (p) => { used = true; answered = Promise.resolve(p); } }, extra);
+    handlers[type](event);
+    return { used: () => used, answer: () => answered, done: () => waited };
+  };
+  const fetchEvent = (url, init) => dispatch('fetch', { request: { url, method: (init && init.method) || 'GET', mode: (init && init.mode) || 'no-cors' } });   // a plain object: node's Request refuses mode navigate
+  return { handlers, store, log, caches, dispatch, fetchEvent, cacheOf };
+}
+const basic = (res) => Object.defineProperty(res, 'type', { value: 'basic' });   // what a same-origin fetch gives; a constructed Response is 'default'
+const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
+(async () => {
+  let w = boot(okServe);
+  await w.dispatch('install').done();
+  const cache = w.store.get('ember-pocket-' + VERSION);
+  check(!!cache && cache.size === precache.length, 'install caches every precache entry (' + (cache && cache.size) + ' of ' + precache.length + ')');
+  check(cache && cache.has(SCOPE) && cache.has(SCOPE + 'app.js?v=' + VERSION), 'the page is cached under the scope URL and the scripts under their stamped URLs');
+
+  const wrongPage = boot((url) => new Response(url === SCOPE ? '<meta name="ember-build" content="0000000000">' : 'x'));
+  let refused = false;
+  try { await wrongPage.dispatch('install').done(); } catch (e) { refused = true; }
+  check(refused && !wrongPage.store.has('ember-pocket-' + VERSION), 'install fails, leaving no cache, when the server page is another build');
+  const broken = boot((url) => url.includes('editor.js') ? new Response('nope', { status: 404 }) : okServe(url));
+  refused = false;
+  try { await broken.dispatch('install').done(); } catch (e) { refused = true; }
+  check(refused && !broken.store.has('ember-pocket-' + VERSION), 'install fails, leaving no cache, when one file is missing');
+
+  w.store.set('ember-pocket-old', new Map()); w.store.set('other-app', new Map());
+  await w.dispatch('activate').done();
+  check(!w.store.has('ember-pocket-old') && w.store.has('other-app') && w.store.has('ember-pocket-' + VERSION), 'activate deletes the other versions\' caches and nothing else');
+
+  const nav = (path, init) => w.fetchEvent(SCOPE + path, Object.assign({ mode: 'navigate' }, init));
+  let e = nav('?cart=homefire');
+  check(e.used() && (await (await e.answer()).text()) === 'file ' + SCOPE + '?cart=homefire' && w.log.fetched.pop() === SCOPE + '?cart=homefire', 'online, a page navigation is answered by the network, query intact');
+  const offline = boot((url, req) => { throw new TypeError('Failed to fetch'); });
+  await w.caches.open('x');
+  offline.store.set('ember-pocket-' + VERSION, new Map([[SCOPE, new Response('CACHED PAGE')]]));
+  for (const p of ['', '?cart=homefire', '?embed=1&cart=hello&view=code', '?link=1', 'index.html', 'index.html?cart=warmlings']) {
+    e = offline.fetchEvent(SCOPE + p, { mode: 'navigate' });
+    check(e.used() && (await (await e.answer()).text()) === 'CACHED PAGE', 'offline, the navigation ' + (p || '(root)') + ' is answered with the cached page');
+  }
+  check(!offline.fetchEvent(SCOPE + 'other/page', { mode: 'navigate' }).used(), 'a navigation to another path is left to the browser');
+  const down = boot(() => new Response('boom', { status: 503 }));
+  down.store.set('ember-pocket-' + VERSION, new Map([[SCOPE, new Response('CACHED PAGE')]]));
+  check((await (await down.fetchEvent(SCOPE, { mode: 'navigate' }).answer()).text()) === 'CACHED PAGE', 'a 5xx from the server falls back to the cached page');
+  const down2 = boot(() => new Response('boom', { status: 503 }));
+  check((await down2.fetchEvent(SCOPE, { mode: 'navigate' }).answer()).status === 503, 'a 5xx with nothing cached is passed on');
+  const gone = boot(() => { throw new TypeError('Failed to fetch'); });
+  let rejected = false;
+  try { const r = await gone.fetchEvent(SCOPE, { mode: 'navigate' }).answer(); rejected = r.type === 'error'; } catch (err) { rejected = true; }
+  check(rejected, 'offline with nothing cached the navigation fails like any offline page');
+
+  const before = w.log.fetched.length;
+  e = w.fetchEvent(SCOPE + 'app.js?v=' + VERSION);
+  check(e.used() && (await (await e.answer()).text()) === 'file ' + SCOPE + 'app.js?v=' + VERSION && w.log.fetched.length === before, 'a stamped script is answered from the cache with no network request');
+  e = w.fetchEvent(SCOPE + 'icons/icon-192.png');
+  check(e.used() && w.log.fetched.length === before, 'an icon is answered from the cache');
+  e = w.fetchEvent(SCOPE + 'ember_console_js.js?v=' + VERSION);
+  const fallback = await (await e.answer()).text(); await e.done();
+  check(fallback.startsWith('file ') && w.log.fetched.length === before + 1 && (await w.cacheOf('ember-pocket-' + VERSION).match(SCOPE + 'ember_console_js.js?v=' + VERSION)), 'the wasm2js module goes to the network once and is cached');
+  e = w.fetchEvent(SCOPE + 'ember_console_js.js?v=' + VERSION);
+  await e.answer();
+  check(w.log.fetched.length === before + 1, 'then it comes from the cache');
+  e = w.fetchEvent(SCOPE + 'ide_md.js?v=0123456789');
+  const old = await (await e.answer()).text(); await e.done();
+  check(old.startsWith('file ') && w.log.fetched.length === before + 2 && !(await w.cacheOf('ember-pocket-' + VERSION).match(SCOPE + 'ide_md.js?v=0123456789')), 'an older page\'s stamped lazy load goes to the network and is not cached');
+  const lone = boot(() => { throw new TypeError('Failed to fetch'); });
+  rejected = false;
+  try { await lone.fetchEvent(SCOPE + 'ide_md.js?v=' + VERSION).answer(); } catch (err) { rejected = true; }
+  check(rejected, 'a cache miss with no network fails as a network error, not as a made-up 404');
+
+  check(!w.fetchEvent(SCOPE + 'app.js', { method: 'POST' }).used(), 'a POST is left alone');
+  check(!w.fetchEvent('https://fonts.googleapis.com/css2?family=Archivo').used() && !w.fetchEvent(ORIGIN + '/app.js?v=' + VERSION).used(), 'another origin and a path outside the scope are left alone');
+  check(!w.fetchEvent(SCOPE + 'sw.js').used(), 'the worker\'s own file is left alone');
+
+  if (failures) { console.log('pwa_site_test: FAILED ' + failures + ' of ' + checks); process.exit(1); }
+  console.log('pwa_site_test: PASS (' + checks + ' checks)');
+})().catch((err) => { console.log('FAIL ' + (err && err.stack || err)); console.log('pwa_site_test: FAILED'); process.exit(1); });

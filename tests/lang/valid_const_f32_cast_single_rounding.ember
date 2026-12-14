@@ -1,0 +1,9 @@
+// expect: 42
+const BIGI: i64 = 1152921573326323713;
+const BF: f32 = BIGI as f32;
+fn main() -> i64 {
+    let bi: i64 = 1152921573326323713;
+    let rt: f32 = bi as f32;
+    if (BF == rt) { return 42; }
+    return 1;
+}

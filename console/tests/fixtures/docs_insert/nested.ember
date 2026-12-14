@@ -1,0 +1,66 @@
+// nested shapes for the Insert guard
+global a: i64 = 0;
+global b: i64 = 0;
+fn x() { a = a + 1; }
+fn nested_note(n: i64) {
+    if (n > 0) {
+        a = 1; /* a note
+        that goes on */
+        a = 2;
+    }
+    x();
+}
+fn nested_raw(n: i64) {
+    if (n > 0) {
+        let map: u8[] = r"""
+#####
+#...#
+""";
+        text(map);
+    }
+    x();
+}
+// fn decoy() { a = 9; }
+fn al_params(p: i64,
+             q: i64)
+{
+    a = p + q;
+}
+fn lam3() {
+    let g = fn(v: i64) -> i64 {
+        a = v;
+        return v * 2;
+    };
+    a = g(a);
+}
+fn dw() {
+    do {
+        a = a + 1;
+    } while (a < 3);
+    x();
+}
+fn arms2(n: i64) {
+    match (n) {
+        0 => {
+            a = 1;
+        },
+        _ => {
+            a = 2;
+        }
+    }
+    x();
+}
+fn tail_note() {
+    x(); // the last call
+}
+fn quote_in_string() {
+    text("CAN'T { GO }");
+    x();
+}
+fn raw_one_line() { text(r"""{ } ; fn"""); x(); }
+@entry fn boot() -> i64 { return 1; }
+@on_tick
+fn tick() {
+    cls(0);
+    nested_note(a); nested_raw(b);
+}

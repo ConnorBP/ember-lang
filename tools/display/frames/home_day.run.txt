@@ -1,0 +1,6 @@
+$ build/console_run console/carts/homefire.ember --ticks 240 --input 30:16,31:0 --dump 240 --out tools/display/frames/tmp/tmpbpq0ujjf --quiet --saves-in console/tests/fixtures/homefire_v1_day4_cot.txt --watch g_min,g_day,g_night,w_state,w_act,w_obj,w_tx,w_ty,w_hidden,g_mode,lamp_off,g_ev,g_n,g_fstyle,g_wstyle,g_mood
+load rc=0 build=1 entry_units=77505
+dump t=240 fnv=a50aee96
+watch t240 g_min=917 g_day=4 g_night=0 w_state=2 w_act=9 w_obj=1 w_tx=3 w_ty=0 w_hidden=0 g_mode=1 lamp_off=0 g_ev=8 g_n=5 g_fstyle=0 g_wstyle=0 g_mood=1
+ticks=240 max_units=64378 avg_units=20480 audio=4 saves0=1212547073 fnv=a50aee96
+index histogram: 0:2679 1:15583 2:456 3:975 4:1042 5:443 6:188 7:134 8:237 9:328 10:297 11:240 12:279 13:131 14:1 15:27

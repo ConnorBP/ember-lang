@@ -1,0 +1,323 @@
+// ------------------------------------------------------------ drawing: text helpers and portraits
+fn friend_name(f: i64) {
+    switch (f) {
+        case 1: text("PIP"); return;
+        case 2: text("COALBY"); return;
+        case 3: text("CURL"); return;
+        case 4: text("PUFF"); return;
+        default: text("LULU"); return;
+    }
+}
+
+fn friend_voice(f: i64) {
+    switch (f) {
+        case 1: text("AGAIN!"); return;
+        case 2: text("HMPH. NICE."); return;
+        case 3: text("NOTED!"); return;
+        case 4: text("...ACHOO"); return;
+        default: text("SO GLOWY"); return;
+    }
+}
+
+fn trick_name(f: i64) {
+    switch (f) {
+        case 1: text("ZIGZAG"); return;
+        case 2: text("BIG YAWN"); return;
+        case 3: text("TICK IT OFF"); return;
+        case 4: text("SNEEZE"); return;
+        default: text("WARM WINGS"); return;
+    }
+}
+
+fn trick_text(f: i64) {
+    switch (f) {
+        case 2: text("POPS A WHOLE ROW."); return;
+        case 3: text("POPS ONE OF EACH KIND."); return;
+        case 4: text("SCRUBS SOOT AND THAWS FROST."); return;
+        default: text("WAKES A FARAWAY KINDLING."); return;
+    }
+}
+
+fn draw_portrait(f: i64, x: i64, y: i64) {
+    tint_friend(f);
+    spr(S_FRIEND + (f - 1) * 3 + 1, x, y, 4);
+    palreset();
+}
+
+fn draw_hearts_row(x: i64, y: i64, n: i64) {
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        if (i < n) { spr(S_ICON_HEART, x + i * 7, y, 0); }
+        else { color(SLATE); rectb(x + i * 7, y, 5, 5); }
+    }
+}
+
+const RING: i64[8] = [0, 7, 13, 125, 221, 215, 208, 112];
+
+fn wrap_pal(w: i64) {
+    if (w == 1) { pal(AMBER, MIST); pal(GLOW, FROST); pal(BLAZE, FOG); }
+    else if (w == 2) { pal(AMBER, EMBER); pal(GLOW, AMBER); pal(BLAZE, FROST); }
+    else if (w == 3) { pal(AMBER, EMBER); pal(GLOW, BLAZE); pal(BLAZE, SPARK); }
+}
+
+fn draw_parcel(w: i64, x: i64, y: i64, warm: bool) {
+    wrap_pal(w);
+    spr(S_PARCEL, x, y, 0);
+    palreset();
+    if (w == 4) { let r: i64 = RING[(frame() / 8) % 8]; pset(x + (r & 15) - 1, y + (r >> 4) - 1, SPARK); }
+    if (warm && (frame() / 10) % 2 == 0) { color(GLOW); rectb(x - 1, y - 1, 14, 14); }
+}
+
+fn keepsake_pal(j: i64, shiny_one: bool) {
+    if (shiny_one) { pal(AMBER, GLOW); pal(GLOW, SPARK); pal(BLAZE, AMBER); }
+    else if (j / 2 == 1) { pal(AMBER, TIDE); pal(GLOW, FROST); pal(BLAZE, STEEL); }
+    else if (j / 2 == 2) { pal(AMBER, FOG); pal(GLOW, FROST); pal(BLAZE, SLATE); }
+}
+
+fn draw_keepsake_big(f: i64, j: i64, x: i64, y: i64, shiny_one: bool) {
+    keepsake_pal(j, shiny_one);
+    spr(S_KEEPSAKE + (f - 1) * 2 + j % 2, x, y, 4);
+    palreset();
+}
+
+fn draw_keepsake(f: i64, j: i64, x: i64, y: i64, shiny_one: bool) {
+    keepsake_pal(j, shiny_one);
+    spr(S_KEEPSAKE + (f - 1) * 2 + j % 2, x, y, 0);
+    palreset();
+    if (shiny_one && (frame() / 7) % 2 == 0) { pset(x + 1, y + 1, SPARK); pset(x + 6, y + 5, SPARK); }
+}
+
+fn draw_glints_row(x: i64, y: i64, n: i64) {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (i < n) { spr(S_ICON_GLINT, x + i * 9, y, 0); }
+        else { color(SLATE); rectb(x + i * 9, y, 7, 7); }
+    }
+}
+
+// ------------------------------------------------------------ drawing: the results
+fn draw_results() {
+    cls(NIGHT);
+    textscale(2);
+    if (g_r_won) { center_text("HOUSE LIT!", 6, AMBER, EMBER); } else { center_text("THE FIRE DIMS", 6, FLAME, CINDER); }
+    textscale(1);
+    let b: i64 = g_r_beat;
+    if (b == 0) { draw_beat_summary(); }
+    else if (b == 1) { draw_beat_cuddle(); }
+    else if (b == 2) { draw_beat_glints(); }
+    else if (b == 3) { draw_beat_star(); }
+    else if (b == 4) { draw_beat_parcel(); }
+    else { draw_beat_hearts(); }
+    if (beat_done() && (frame() / 20) % 2 == 0) { center_text("A: NEXT", 133, FROST, -1); }
+}
+
+fn draw_beat_summary() {
+    at(30, 36, FROST); text("SCORE "); num(g_score - g_r_pts);
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        if (g_goal_k[i] != G_NONE) {
+            at(30, 50 + i * 10, goal_left(i) == 0 ? GLOW : MIST);
+            goal_line(g_goal_k[i], g_goal_t[i], 50 + i * 10);
+            text(goal_left(i) == 0 ? "  OK" : "  NOT YET");
+        }
+    }
+    if (!g_r_won) { center_text("YOU KEEP EVERY HEART AND BUTTON", 100, MIST, -1); center_text("TRY AGAIN WHEN YOU LIKE", 110, MIST, -1); }
+}
+
+fn draw_beat_cuddle() {
+    center_text("CUDDLE TIME", 34, GLOW, EMBER);
+    at(30, 52, FROST); text("MOVES LEFT "); num(g_r_hugs);
+    at(30, 64, AMBER); text("+"); num(min_i64(g_r_pts, g_r_t * 200)); text(" POINTS");
+    for (let mut i: i64 = 0; i < min_i64(g_r_hugs, g_r_t / 4); i += 1) {
+        spr(S_ICON_HEART, 20 + (i % 15) * 8, 86 - (i / 15) * 10 - ((g_r_t + i * 3) % 12 < 6 ? 2 : 0), 0);
+    }
+    at(30, 108, MIST); text("+"); num(g_r_hugs); text(" BUTTONS");
+}
+
+fn draw_beat_glints() {
+    center_text("GLINTS", 34, GLOW, EMBER);
+    let shown: i64 = min_i64(g_r_glints, g_r_t / 20);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (i < shown) { spr(S_ICON_GLINT, 46 + i * 24, 60, 4); }
+        else { color(SLATE); rectb(46 + i * 24, 60, 14, 14); }
+    }
+    at(30, 96, FROST); text("MOVES LEFT "); num(g_r_hugs);
+    at(30, 108, MIST); text("2 GLINTS AT "); num(LV_LEFT2[g_house]); text("  3 GLINTS AT "); num(LV_LEFT3[g_house]);
+}
+
+fn draw_beat_star() {
+    center_text("STAR OF THE NIGHT", 34, GLOW, EMBER);
+    draw_portrait(g_r_star, 70, 52);
+    at(70, 78, AMBER); friend_name(g_r_star);
+    at(30, 96, MIST); text("+"); num(HP_STAR); text(" HEART POINTS");
+    if ((frame() / 6) % 2 == 0) { pset(66, 54, SPARK); pset(94, 60, SPARK); }
+}
+
+fn draw_beat_parcel() {
+    if (g_r_wrap == 9) { center_text("THE MANTEL IS FULL", 50, MIST, -1); center_text("+8 WARMTH INSTEAD", 64, AMBER, -1); return; }
+    center_text("A PARCEL FOR THE MANTEL", 34, GLOW, EMBER);
+    let drop: i64 = min_i64(g_r_t * 3, 56);
+    wrap_pal(g_r_wrap);
+    spr(S_PARCEL, 68, 20 + drop, 4);
+    palreset();
+    at(40, 102, MIST);
+    text(g_r_wrap == 1 ? "A PAPER" : (g_r_wrap == 2 ? "A STRING" : "A RIBBON"));
+    text(" PARCEL. IT WARMS");
+    cursor(40, 112);
+    text("AS YOU PLAY.");
+}
+
+fn draw_beat_hearts() {
+    center_text("HEARTS", 34, GLOW, EMBER);
+    let mut popped: i64 = 0;
+    let mut grown: i64 = 0;
+    for (let mut i: i64 = 0; i < host_count(); i += 1) {
+        let f: i64 = host_at(i);
+        let y: i64 = 48 + i * 14;
+        let now: i64 = hearts_of(f);
+        let before: i64 = now - new_hearts(f);
+        at(8, y + 1, AMBER); friend_name(f);
+        draw_hearts_row(58, y, before);
+        for (let mut h: i64 = before; h < now; h += 1) {
+            let t: i64 = g_r_t - pop_start(popped);
+            popped += 1;
+            let x: i64 = 58 + h * 7;
+            if (t < 0) { continue; }
+            spr(S_ICON_HEART, t < 10 ? x - 2 : x, t < 10 ? y - 2 : y, t < 10 ? 4 : 0);
+            if (t < 20) { color(t % 4 < 2 ? SPARK : GLOW); circb(x + 2, y + 2, 3 + t / 5); }
+            if (h == 2 && t > 8) { grown = f; }
+        }
+        at(126, y + 1, MIST); text("+"); num(hp[f - 1] - hp_before[f - 1]);
+        if (now < 5) {
+            let low: i64 = now == 0 ? 0 : HEART_AT[now - 1];
+            color(SLATE); rect(58, y + 7, 33, 2);
+            color(FLAME); rect(58, y + 7, (hp[f - 1] - low) * 33 / (HEART_AT[now] - low), 2);
+        }
+    }
+    if (grown != 0) {
+        at(8, 88, GLOW); friend_name(grown); text(": 3 HEARTS! ");
+        trick_name(grown);
+        text(" GROWS");
+    }
+    at(20, 104, AMBER); text("+"); num(g_r_btn); text(" BUTTONS");
+    spr(S_ICON_BUTTON, 12, 105, 0);
+}
+
+const SPARK_DX: i64[8] = [-1, 0, 1, -1, 1, -1, 0, 1];
+const SPARK_DY: i64[8] = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+fn spark_ring(x: i64, y: i64, t: i64) {
+    if (t >= 60) { return; }
+    let r: i64 = 8 + t / 2;
+    for (let mut i: i64 = 0; i < 8; i += 1) { pset(x + SPARK_DX[i] * r, y + SPARK_DY[i] * r, (t / 4 + i) % 2 == 0 ? SPARK : GLOW); }
+}
+
+fn draw_befriend() {
+    cls(NIGHT);
+    textscale(2);
+    center_text("NEW FRIEND!", 6, AMBER, EMBER);
+    textscale(1);
+    let rise: i64 = min_i64(g_screen_t, 24);
+    draw_portrait(g_r_friend, 70, 58 - rise);
+    if (g_screen_t < 24) { spr(S_SLEEPER, 70, 58, 4); }
+    else { spark_ring(80, 46, g_screen_t - 24); }
+    if (g_screen_t < 24) { return; }
+    at(66, 62, FROST); friend_name(g_r_friend);
+    at(40, 74, GLOW); friend_voice(g_r_friend);
+    at(20, 86, GLOW); trick_name(g_r_friend); text(":");
+    at(20, 94, MIST); trick_text(g_r_friend);
+    at(20, 106, MIST); text("FEED THEM TO GLOW, THEN AGAIN.");
+    if (g_screen_t > BEFRIEND_WAIT && (frame() / 20) % 2 == 0) { center_text("A: CONTINUE", 126, FROST, -1); }
+}
+
+// ------------------------------------------------------------ drawing: mantel, album
+fn draw_mantel() {
+    cls(NIGHT);
+    center_text("THE MANTEL", 6, AMBER, EMBER);
+    color(CINDER); rect(10, 80, 140, 6); color(EMBER); rect(10, 80, 140, 1);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let x: i64 = 30 + i * 42;
+        if (mantel_wrap[i] != 0) {
+            let shake: i64 = (i == 0 && g_taps > 0 && g_shake > 0) ? rnd(3) - 1 : 0;
+            draw_parcel(mantel_wrap[i], x + shake, 64, i == 0 && front_warm());
+            color(SLATE); rect(x - 2, 88, 16, 3);
+            if (i == 0) { color(FLAME); rect(x - 2, 88, min_i64(16, mantel_warmth[0] * 16 / WARM_AT[mantel_wrap[0] - 1]), 3); }
+        } else {
+            color(SLATE); rectb(x, 64, 12, 12);
+        }
+        if (i == g_pick) { color(FROST); rectb(x - 4, 60, 20, 20); }
+    }
+    if (g_shake > 0) { g_shake -= 1; }
+    if (g_o_show) { draw_opened(); return; }
+    at(10, 106, FROST);
+    if (mantel_wrap[g_pick] == 0) { text("AN EMPTY SPOT"); }
+    else if (g_pick != 0) { text("IT WAITS ITS TURN"); }
+    else if (front_warm()) { text("WARM! PRESS A THREE TIMES"); cursor(10, 116); color(MIST); text("TAPS "); num(g_taps); }
+    else { text("STILL COOL: KEEP MATCHING"); }
+    at(10, 134, MIST); text("LEFT RIGHT: PICK  B: BACK");
+    spr(S_ICON_BUTTON, 120, 4, 0); cursor(128, 3); color(AMBER); num(g_buttons);
+}
+
+fn draw_reveal() {
+    if (g_screen_t < 20) { color(AMBER); rect(30, 64 - g_screen_t * 2, 12, 3); }
+    if (g_reveal_keepsake < 0) { return; }
+    let f: i64 = g_reveal_keepsake / 6 + 1;
+    let j: i64 = g_reveal_keepsake % 6;
+    if (g_o_state == KS_SHINY && g_screen_t < 30) {
+        let spread: i64 = 30 - g_screen_t;
+        for (let mut k: i64 = -1; k <= 1; k += 1) { draw_keepsake(f, j, 76 + k * spread, 42, false); }
+        return;
+    }
+    let rise: i64 = min_i64(g_screen_t, 12);
+    let top: i64 = 50 - rise;
+    if (g_o_state == KS_NEW || g_o_state == KS_SHINY) { draw_keepsake_big(f, j, 70, top, g_o_state == KS_SHINY); }
+    else { draw_keepsake(f, j, 76, top + 6, false); }
+    spark_ring(80, top + 10, g_screen_t);
+}
+
+fn draw_opened() {
+    draw_reveal();
+    color(VOID); rect(8, 96, 144, 40);
+    at(12, 99, AMBER); text("+"); num(g_o_btn); text(" BUTTONS");
+    if (g_reveal_keepsake >= 0) {
+        let f: i64 = g_reveal_keepsake / 6 + 1;
+        let j: i64 = g_reveal_keepsake % 6;
+        draw_keepsake(f, j, 120, 98, g_o_state == KS_SHINY);
+        at(12, 110, FROST);
+        if (g_o_state == KS_NEW) { text("A NEW KEEPSAKE FOR "); friend_name(f); }
+        else if (g_o_state == KS_DUPLICATE) { text("A DUPLICATE. 3 MAKE IT AGLOW"); }
+        else if (g_o_state == KS_SHINY) { color(SPARK); text("THREE MERGE: NOW IT IS AGLOW!"); }
+        else { text("ALREADY AGLOW: +5 BUTTONS"); }
+    } else {
+        at(12, 110, MIST); text("NO KEEPSAKE THIS TIME");
+    }
+    if (g_o_page) { at(12, 120, GLOW); text("PAGE DONE: +50 BUTTONS"); }
+    if (g_parcel_helper >= 0) { spr(S_HELPER + g_parcel_helper, 12, 127, 0); at(22, 128, GLOW); text("+1 "); item_name(g_parcel_helper); }
+    if (g_screen_t >= REVEAL_GUARD) { at(120, 128, MIST); text("A: CLOSE"); }
+}
+
+fn draw_album() {
+    cls(NIGHT);
+    center_text("ALBUM", 4, AMBER, EMBER);
+    let f: i64 = keep_friend(g_album_page);
+    draw_portrait(f, 8, 20);
+    at(34, 22, FROST); friend_name(f);
+    draw_hearts_row(34, 32, hearts_of(f));
+    at(34, 42, MIST); text("HEART POINTS "); num(hp[f - 1]);
+    at(8, 50, MIST); text("STARS "); num(stars[f - 1]); text("  TRICKS "); num(life_tricks[f - 1]);
+    for (let mut j: i64 = 0; j < 6; j += 1) {
+        let x: i64 = 14 + (j % 3) * 40;
+        let y: i64 = 66 + (j / 3) * 30;
+        color(owned(f, j) ? FOG : SLATE);
+        rectb(x - 3, y - 3, 14, 14);
+        if (owned(f, j)) {
+            draw_keepsake(f, j, x, y, ((shiny[f - 1] >> j) & 1) != 0);
+            for (let mut d: i64 = 0; d < 3; d += 1) {
+                color(d < ((dups[f - 1] >> (2 * j)) & 3) ? FLAME : SLATE);
+                rect(x + d * 4, y + 12, 3, 2);
+            }
+        } else {
+            at(x + 2, y + 1, SLATE); text("?");
+        }
+    }
+    at(8, 128, MIST); text("LEFT RIGHT: PAGE  B: BACK");
+    if (keep_friends() > 1) { at(130, 4, FOG); num(g_album_page + 1); text("/"); num(keep_friends()); }
+}
+

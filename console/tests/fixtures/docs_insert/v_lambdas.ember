@@ -1,0 +1,82 @@
+// lambdas of every shape: captures, arguments, nested, Allman, commented headers
+global a: i64 = 0;
+global b: i64 = 0;
+
+fn run(cb: fn(i64) -> i64) -> i64 { return cb(1); }
+fn run2(x: i64, cb: fn(i64) -> i64, y: i64) -> i64 { return cb(x) + y; }
+
+fn caps() {
+    let k: i64 = 2;
+    let g = fn[&k](v: i64) -> i64 {
+        k = v;
+        return v;
+    };
+    let h = fn[&k, a](v: i64) -> i64 { k = k + v; return k; };
+    let e = fn[](v: i64) -> i64 {
+        return v + 1;
+    };
+    a = g(3) + h(1) + e(2);
+}
+
+fn args() {
+    a = run(fn(v: i64) -> i64 {
+        b = v;
+        return v + 1;
+    });
+    a = run2(1, fn(v: i64) -> i64 {
+        b = b + v;
+        return v;
+    }, 2);
+    let z: i64 = 1;
+    a = run(fn[z](v: i64) -> i64 { b = v; return v + z; });
+}
+
+fn nested() {
+    let outer = fn(v: i64) -> i64 {
+        let inner = fn(w: i64) -> i64 {
+            b = w;
+            return w + 1;
+        };
+        b = inner(v);
+        return b;
+    };
+    a = outer(1);
+}
+
+fn allman()
+{
+    let g = fn(v: i64) -> i64
+    {
+        b = v;
+        return v;
+    };
+    let h = fn(v: i64) -> i64 // { fn x() {
+    {
+        return v * 3;
+    };
+    a = g(1) + h(2);
+}
+
+fn lam_in_if(n: i64) {
+    if (n > 0) {
+        let g = fn(v: i64) -> i64 {
+            b = v;
+            return v;
+        };
+        a = g(n);
+    } else {
+        a = run(fn(v: i64) -> i64 { return v; });
+    }
+}
+
+fn lam_last() -> i64 {
+    let g = fn(v: i64) -> i64 { return v; };
+    return g(4);
+}
+
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() {
+    cls(0);
+    caps(); args(); nested(); allman(); lam_in_if(1);
+    a = lam_last();
+}

@@ -1,0 +1,291 @@
+# Ember Pocket (web page)
+
+A fake 160x144 handheld with a live-coding editor. Carts are written in ember and run in the ThinIR
+interpreter compiled to WebAssembly. Spec: `docs/planning/plan_RETRO_CONSOLE.md`.
+
+## Serve
+
+Static files only. From the repo root:
+
+    python3 -m http.server 8765 -d web/console
+
+then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.1:8765/` and `http://localhost:8765/` (or two ports) keep separate saves; use the Saves panel to move them. Debug switches (read once at load, so reload after changing the hash):
+
+| hash | effect |
+|---|---|
+| `#mock` | use `dev/mock_console.js` (a fake module: test card, `ERROR`/`TRAP`/`CRASH` triggers, three placeholder carts including `homefire`, a 64-slot save area) instead of the real one |
+| `#mock-bl` | `#mock`, and the mock also sweeps the backlight 100 to 30 and back (light plane on) so the screen looks and the Calm limits can be checked without a cart |
+| `#js` | skip the wasm module and load the pure-JS fallback `ember_console_js.js` (`?js=1` does the same, for a page that is opened with a `#share=` fragment: that fragment cannot be combined with a debug hash) |
+| `#share=1.<z or p>.<bytes>.<check>.<data>` | a shared cart, read at load and when the hash changes; opens a read-only preview (see Share and My carts) |
+| `#no-webgl` | force the Canvas2D renderer |
+| `#nostore` | behave as if localStorage were unavailable (in-memory only) |
+
+Two more switches are query parameters (also read once at load; they combine with each other and with the hash switches, e.g. `index.html?even=1&mfirst=1#js`). Both are off by default and the page then behaves exactly as before:
+
+| query | effect |
+|---|---|
+| `?even=1` | even tick timing: the ticks the page runs in one frame start on the 60 Hz grid instead of all at once, so a throttled tab keeps the music's rhythm (`audio.play(records, frame)`); music alone then steals no voice |
+| `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch in the toolbar (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
+
+Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
+
+## Carts of several files
+
+A cart can have several files (tabs above the editor, a Files list, which a phone opens from the Files button on the editor's top bar between Find and More; imports are resolved on the page by `cart_bundle.js`). The editor's tools
+look at every file: Go to lists the symbols of all files (the file name sits beside the line), go to definition (F12, Ctrl/Cmd+click) opens the
+file a name is defined in and the status line's Back link returns to the file you came from, F12 or Ctrl/Cmd+click on an `import "util.ember";`
+line opens that file, completion, signature help, the hover card and the did-you-mean hint use names from every file, the Sprite tool keeps
+sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists the tunes of every file (Open shows the file the tune is in).
+**Copy code** copies the file on screen; **Copy whole cart** (for two or more files) copies the whole cart as one source with import markers (a file that nothing imports is left out, as it is for the compiler). On the desktop both are the first section of the Share menu; on a phone they are the Copy and Copy cart buttons of the More sheet.
+The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
+`music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
+
+**The shipped carts.** HOMEFIRE, LAST EMBER and WARMLINGS are kept as directories, `console/carts/<id>/main.ember` and its parts (flat names, each imported by `main.ember`),
+and they open as a project of several files. `node tools/bundle_carts.cjs` joins each directory into the single `console/carts/<id>.ember` that the console module
+embeds, with the bundler of the page (`cart_bundle.js`); `--check` exits 1 when a bundle is stale (`tools/check_console_web.sh` runs it). The page splits the embedded text
+back into its files, so an unedited shipped cart is still the stock cart (a short `?cart=` link, one `prev:` copy only for a project that differs), and only the files you
+change are stored. HELLO is still one file. After editing a part: run the tool, then rebuild the modules with `tools/build_console_web.sh`.
+
+## Share and My carts
+
+**Share** (it takes Copy's place in the toolbar; on a phone it is in More > Cart actions) opens a menu: Copy, a link to the cart, an embed code, two downloads, and a "This browser" row.
+- **Copy** is the first section of the menu on the desktop: Copy code, and Copy whole cart when the cart has several files (the same text and the same "Copied" on the button as the phone sheet's Copy and Copy cart; the menu spans the toolbar's width below 980 px). The phone's More sheet keeps its own Copy buttons and the menu has no Copy section there. When the browser refuses the clipboard the button says "Not copied", and Copy link and Copy whole cart show the text in a dialog to copy by hand. The menu closes when focus leaves it or the cart changes.
+- **Link.** The whole cart is in the `#` fragment, which a browser never sends to a server; nothing is uploaded. Up to 2,000 characters fits anywhere,
+  up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and the files lead. A shipped cart you
+  have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links are meant to open on every browser the page runs on, Safari 16.2 included
+  (the page has its own decompressor; checked in Chromium without `DecompressionStream`, not yet on a real Safari 16.2); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
+- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my cart**, which asks for a name, never
+  overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close preview** leaves it. A link that hung the console
+  last time waits for "Run it anyway". A link that cannot be read (cut short by a chat app, say) opens a "Cannot open this link" dialog and your own cart keeps running.
+  A file name in a link is at most 64 characters; a cart that holds a longer one (an older stored cart) gets no link, embed code or project download, and the menu says which file to rename.
+  A link or imported file whose JSON nests deeper than 8 levels or holds far more items than a cart can is refused as not a cart before it is parsed. Delete's Download project is left out for a cart that holds a file name over 64 characters, and Put back opens the cart it restored.
+- **Embed code** is an iframe for your own page: Game or Game and code, Sound on (checked: it writes nothing; unchecked writes `&muted=1`), Whole console (unchecked; checked writes `&shell=1` and makes the frame 1280 x 720, the size the Embedding section recommends for the handheld, in either view) and Open link (unchecked writes `&link=0`). Without Whole console the frame is 480 x 432 (Game) or 1000 x 600 (Game and code). The title is escaped for an attribute; the snippet has no `sandbox` or `tabindex`.
+- **Files.** Download .ember (one source; a file nothing imports is left out), Download project (`.cart.json`, every file, tabs and name), and Send the file
+  where the browser offers a share sheet for files.
+- **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
+  Import file or Paste (a link, a project file or source; a copy or Replace when the name is taken), Rename and Delete (the last deleted cart
+  can be put back from the Log or the status line). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
+- Share takes the place of the toolbar's Copy and Copy cart buttons, so the toolbar wraps at the same window widths as it did before Share existed, with the web font or without it (`share_check` compares the row of every toolbar item with Copy put back in Share's slot, at every width from 600 to 1600 px in 1 px steps, at 800 and 1000 px high). On the desktop toolbar, not in the embed, the cart picker is at most 14em wide (130 px in an embed); a cart's name is unique among your carts and the shipped ones.
+- The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
+  and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy whole cart is the text route there.
+
+## Carts and saves
+
+The page ships four carts: LAST EMBER, the HOMEFIRE life-sim, the WARMLINGS swap-and-merge puzzle and a small hello cart. Each cart has 64 save slots
+(int32, `save(slot, v)` / `load(slot)`), stored per cart in localStorage under `ember-pocket:v1:saves:<cart>`.
+A module built before the 64-slot change (no `ec_save_count` export) keeps 8 slots; the page then writes only those
+and never shrinks a longer stored array.
+
+The Saves panel (toolbar > Saves) exports every cart's slots to `ember-pocket-saves-<date>-<time>.json` and imports
+such a file. You tick which carts it replaces. It asks before replacing saves or restarting the running cart.
+**Put back previous saves** swaps back the last import, clear or put-back. **Clear (cart) saves** empties the
+running cart. **Copy or paste save text** is the same file as text. **Ask the browser to keep saves** calls
+`navigator.storage.persist()`. Keys: `saves:<cart>`, `saves-prev` and `saves-stamp:<cart>` (the stale-tab guard).
+Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves_logic_test.cjs` (run by
+`tools/check_console_web.sh`).
+
+**On a phone** (below 600 px wide, or a landscape phone below 500 px tall) the page is one screen that does not scroll
+(`phone_shell.js`). The console fills it, the code editor slides over it, and Saves, Log, Docs, Music and the menu open as
+sheets; Back or Esc closes the top one. The editor's top bar holds Close, the open file's name, Find, Files and the overflow menu (a "Go to error" pill joins
+them while the key strip shows, and shrinks to a "!" below 420 px; an error in another file puts a small count on Files). A phone tall enough gets a bottom bar
+(Play, Code, Saves, Docs, More); a shorter one gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
+by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
+
+**iOS Safari** needs iOS 16.2 or later (`color-mix`; `@container` and `overflow-x: clip` 16.0, `inert` 15.5, `:has` and `dvh`
+15.4). The page keeps controls out of the notch, the Dynamic Island and the home indicator (`viewport-fit=cover` and the safe-area
+insets), sizes itself from the visual viewport when Safari's toolbar makes `innerHeight` disagree with it, keeps text fields at
+16 px so focusing one does not zoom the page, and turns off double-tap zoom and overscroll. It is tested in Chromium with
+emulated insets and an iPhone user agent, not in WebKit.
+
+**Saves seem gone?** They are most likely still at the address where you played. Open that address (the same host
+name and port) and export from there. If it serves an older page without the Saves panel, open the browser's
+developer console there, run the line below (the guide has it too: Docs panel, section 8, "Saves seem gone?"),
+and paste the result into **Import pasted text** at the new address. Do not press anything in HOMEFIRE at the old
+address first: if it cannot read the save, A on the title starts a new home and overwrites it.
+
+```
+copy(JSON.stringify({ format: 'ember-pocket-saves', version: 1, carts: ['last_ember', 'hello', 'homefire', 'warmlings'].map(function (id) { return { id: id, slots: JSON.parse(localStorage.getItem('ember-pocket:v1:saves:' + id) || '[]') }; }).filter(function (c) { return c.slots.some(function (v) { return v !== 0; }); }) }))
+```
+
+## Rebuild the modules
+
+`ember_console.js` and `ember_console_js.js` are generated, never edited by hand:
+
+    tools/build_console_web.sh              # wasm (native wasm exceptions) -> ember_console.js
+    tools/build_console_web.sh --fallback   # wasm2js -> ember_console_js.js
+    tools/build_console_web.sh --no-test    # copy the module without running the console tests
+
+Each build records a hash of its inputs (console/core, the src/ and extensions/ sources, the carts, CMakeLists.txt, and the two tools/ scripts that build and hash)
+in `console/web_module_inputs.txt`; `tools/check_console_web.sh` fails when that stamp no longer matches the tree,
+so a module that is stale against the core or the language sources cannot pass CI or be deployed (the stamp also records each module's own blob id, so committing a stamp without the rebuilt .js fails too). Hashing needs a git checkout (git's eol rules normalise CRLF), and untracked inputs must be `git add`ed before the check can match CI.
+
+## Deploy
+
+Everything is static and every URL is relative, so the page works from a subpath. The generated modules are
+committed: no host compiles anything (Cloudflare's build only checks and stages the files).
+
+- **GitHub Pages**: in the repo settings set Pages > Source to "GitHub Actions", then run the `pages` workflow
+  (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
+  modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
+  master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
+  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
+  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
+  `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
+  environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
+- **Cloudflare Pages (`https://ember.segfault.site`)**: the Pages project `ember-lang` builds from this repository
+  through Cloudflare's Git integration. Its build settings (Workers & Pages > ember-lang > Settings > Build):
+  framework preset None, build command `bash tools/build_pages_site.sh _site`, build output directory `_site`, root
+  directory blank, production branch `master`, environment variable `NODE_VERSION=20`. `tools/build_pages_site.sh`
+  runs the same `tools/check_console_web.sh` gate without the Docs Insert fuzz test (a Pages build may run 20 minutes; the `console-docs-insert-fuzz` CI job gates every push), stages the site with `tools/stage_console_site.sh` (which stamps every
+  script and stylesheet URL with `?v=<content hash>`, so a browser cache TTL longer than `_headers` asks cannot pair a new page with old scripts) and adds a
+  `_headers` file (nosniff, referrer and permissions policy, always-revalidate for html/js/css); it compiles nothing.
+  Pushes to master deploy to production; other pushed branches get previews at `<branch>.ember-lang.pages.dev`. A
+  failed build leaves the live site as it was. To deploy a local build by hand: `bash tools/build_pages_site.sh
+  <out-dir>`, then `npx wrangler pages deploy <out-dir> --project-name=ember-lang --branch=<name>` (wrangler 4 needs
+  Node 22; `--branch=master` is production). Never set the output directory to `web/console` itself: that would also
+  serve `dev/` and this README.
+- **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles; it also stamps the script and stylesheet URLs with `?v=<content hash>`). No special headers are needed: there are no threads,
+  so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
+  MIME type is needed. The staged `sw.js` needs no header either (a browser's update check fetches it past the HTTP cache), and a browser reads `manifest.webmanifest` whatever its type.
+
+## Progressive Web App
+
+The deployed site (and only it) installs as an app and runs offline. `tools/stage_console_site.sh` adds the parts, from `tools/pwa/`, to the
+staged copy: `manifest.webmanifest` and `icons/` (drawn by `node tools/pwa/make_icons.cjs`, which `--check` compares with the committed PNGs),
+the manifest, theme-colour and Apple home-screen tags in `index.html`, one inline script that registers `sw.js` (https or localhost only,
+never in a frame or with `embed=1`), and `sw.js` itself, generated from `tools/pwa/sw_template.js` with the staged files' content hash as its
+version and every staged file except the 3 MB wasm2js fallback as its precache list. `web/console/` has none of this: a dev server, the page
+checks and the artifact mirror never meet a worker. The worker takes over only when the app is next opened (no skipWaiting, no clients.claim), so
+an open game keeps its files; navigations go to the network first and fall back to the cached page, scripts and styles come from the cache.
+`console/tests/pwa_site_test.cjs` (run by `tools/check_console_web.sh`) checks the staged parts; `tools/page_check/pwa_check.mjs` runs the
+worker in a browser, offline included (see its header for how). Update the icons by editing `make_icons.cjs` and running it; commit the PNGs.
+
+## Embedding
+
+Put the page in an iframe and add `embed=1`. Without `embed` the other parameters here are ignored, except that a plain `?cart=<name>` opens that cart on the normal page.
+
+| Parameter | Values | Default |
+|---|---|---|
+| `embed` | `1`, `true`, `yes`, `on` or a bare `embed` turns the mode on; any other value leaves it off | off |
+| `cart` | a cart name, looked up in the cart list the module reports: `hello`, `LAST-EMBER` and `last ember` all work | the first cart |
+| `view` | `game` (the screen only) or `code` (the screen and the editor, also `full` or `both`) | `game` |
+| `shell` | `1` (or `full`, `true`, `yes`, `on`) shows the whole handheld: the shell, the stripe with the wordmark, d-pad, A, B, START and SELECT. `0`, or absent, keeps the bare screen | bare screen |
+| `muted` | `1` (or `true`, `yes`, `on`) starts with sound off. Sound is otherwise on, as on the normal page: a browser starts it with the first click, tap or key press inside the frame. `muted=0` still works and means sound on | sound on |
+| `link` | `0` (or `false`, `no`, `off`) hides the "Open in Ember Pocket" link | shown |
+| `#share=...` (the fragment, after the query) | a shared cart: it runs instead of `cart`, in memory only, and the open link carries the fragment to the full page | none |
+| `frame` | `WxH` (64 to 8192): lay the page out at that size when it is not in an iframe, for previewing a frame size; an iframe always uses its own size | the window |
+
+Sound does not depend on the embed mode: `embed=1` alone has sound on, and `muted=1` is the only way to start it off. Until the first
+click, tap or key press inside the frame a browser allows no sound at all, so the Sound button reads "Sound" while the page is still
+silent; no `allow="autoplay"` is needed, and it works in a sandboxed iframe on another site. The in-frame Sound button toggles it, and the
+choice is not stored.
+
+An unknown `cart` shows the default cart with a note over the screen (click it to dismiss). The page fills the iframe's own size and
+never scrolls. The screen is scaled to whole device pixels per cell, so the smallest frame that shows all of it is 160 by 144 CSS
+pixels (80 by 72 at a pixel ratio of 2); smaller frames crop it. The `code` view needs room for the screen and an editor of about
+320 by 120: from about 480 by 250 when wide (editor beside the screen), about 320 wide by 400 tall when narrow (editor below it);
+a smaller frame shows the game only. A frame under 360 by 240 hides the sound button and the link, which otherwise show over the
+screen on hover (in the code view the link sits in the status bar). The link opens the cart on the full page in a new tab; a
+sandboxed iframe without `allow-popups` cannot open it, so use `link=0` there.
+
+With `shell=1` the handheld is centred in the frame on the page's own background. It is a compact handheld, a little under 1.33 times as
+tall as it is wide: the Ember Pocket wordmark sits in the bezel stripe above the screen, the Sound button and the link (reading "Full page"
+here) in a row above the d-pad, and START and SELECT between the d-pad and A and B. It is scaled to the largest size that fits
+with its screen at whole device pixels per cell, so it steps in size rather than growing smoothly. The frame heights at which it
+steps, in a frame wide enough for it (at a pixel ratio of 1; the screen is 160 by 144 CSS pixels per step of one):
+
+| Frame height | Handheld | Screen |
+|---|---|---|
+| 296 to 563 | 204 by 270 | 160 by 144 (1 pixel per cell) |
+| 564 to 832 | 406 by 537 | 320 by 288 (2 pixels per cell) |
+| 833 to 1101 | 608 by 804 | 480 by 432 (3 pixels per cell) |
+| 1102 to 1369 | 810 by 1071 | 640 by 576 (4 pixels per cell) |
+
+A frame needs 24 pixels of margin around the handheld, which the heights above include. At a pixel ratio of 2 the steps are finer,
+because a device pixel is half a CSS pixel: 296 (204 wide, screen 160 by 144), 430 (305, 240 by 216), 564 (406, 320 by 288),
+699 (507, 400 by 360), 833 (608, 480 by 432), and so on about every 134 pixels. The code view has the same heights, and the handheld
+takes at most half the frame's width beside the editor: the 2x handheld needs a frame 860 wide, the 3x 1264. The portfolio's
+frame, 65vh tall with a 420 minimum, is 585 in a 900 pixel tall window and 617 in a 950 pixel one: both hold the 2x handheld,
+and any frame under 564 tall gets the 1x one.
+
+The buttons work with mouse and touch. The grille stays; the "?" keys button does not, because its card does not fit a frame.
+The under-360-by-240 rule above applies to the bare screen only. With `view=code` the handheld is beside the editor when the
+frame is wide, above it when tall, and the Sound button and the link sit in the editor's toolbar and status bar as without the
+shell. The smallest frame that holds the handheld is 228 by 296 at a pixel ratio of 1 or 2. At a fractional pixel ratio (Windows
+display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels per cell need more room, up to about 350 by
+460, so a 640 by 360 frame shows the bare screen at 125, 150 or 225 percent and a handheld 233 or 244 wide at 175 or 250 percent
+(204 wide at 100, 200 and 300); 1280 by 720 keeps a handheld at every ratio. Below the minimum, or in a code view with no room
+for the handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card thumbnail that
+asks for `shell=1` still gets its screen.
+
+Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
+shell, and does not take focus from the page around the frame; click the screen to give it the keys.
+
+A bare game, a project page with the full console and sound, a silent thumbnail for a card, and the code view with the handheld:
+
+```html
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire" width="640" height="360" allow="clipboard-write; fullscreen"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire&shell=1&link=0" width="1280" height="720" sandbox="allow-scripts allow-same-origin" allow="clipboard-write; fullscreen"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=homefire&link=0&muted=1" width="1280" height="720" sandbox="allow-scripts allow-same-origin" tabindex="-1"></iframe>
+<iframe src="https://ember.segfault.site/?embed=1&cart=hello&view=code&shell=1" width="1280" height="720"></iframe>
+```
+
+In order: a bare game embed with sound; the project page (full console, sound on after a click); the card thumbnail (bare screen,
+muted, out of the tab order); the handheld beside the editor.
+
+`console/tests/embed_test.cjs` covers the parsing and layout rules; `tools/page_check/embed_check.mjs` loads the page in
+iframes with the portfolio's attributes, at the card's real sizes too.
+
+## Controls
+
+| Console | Keyboard |
+|---|---|
+| D-pad | arrow keys or W A S D |
+| A | Z, J or Space |
+| B | X or K |
+| START | Enter |
+| SELECT | Shift |
+
+Keys work while the console (or the page body) has focus; Esc in the editor returns focus to the console.
+Touch and mouse work on the on-screen buttons, several fingers at once.
+
+Editor: edits recompile 450 ms after you stop typing and hot-swap without a reload. Ctrl/Cmd+Enter compiles
+now, Ctrl/Cmd+S too, Ctrl/Cmd+Shift+Enter is Reset, Ctrl/Cmd+/ toggles a `//` comment.
+
+Sprite editor: put the caret in a `sprite(r"""...""", id)` call and press the **Edit pixels** chip, the Sprite button or Alt+P.
+The pixel editor (`ide_sprite.js` is the text engine, `ide_sprite_ui.js` the lazy panel) rewrites only that block's rows, one undo step per
+stroke. New adds a whole `sprite(...)` call. Keys are in the Docs panel under Keys, and the guide has a part on it.
+
+## Browser floor
+
+Needs a browser from 2023 on: CSS `color-mix()` (Chrome 111, Safari 16.2, Firefox 113). The wasm module needs
+native wasm exceptions (Chrome 95, Firefox 100, Safari 15.2); without them, or when WebAssembly is blocked, the
+page loads the pure-JS fallback and says so in the status line. WebGL1 gives the lit display (the screen looks, the backlight and the light plane, and the halos); without it a Canvas2D
+renderer reads the same colour table and draws the cell grid and vignette as a CSS overlay (no halos). Sound needs a first tap or key press (browser autoplay rules).
+
+## Files
+
+`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `app.js`,
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
+the only external request is the Google Fonts stylesheet, with system font fallbacks).
+**Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
+It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
+inserts it into the cart as a `// @tune` block and, when "Start it when the game starts" is ticked and the cart has no music of its own, the calls that start it. Nothing in it writes a cart's frames.
+**Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by
+`node tools/embed_console_docs.cjs` (run it from the repo root). Run it again after editing any guide page and
+include the regenerated file in the same change: `tools/check_console_web.sh` runs
+`node tools/embed_console_docs.cjs --check`, which fails with
+`ide_docs_data.js is stale: run node tools/embed_console_docs.cjs` until you do. If the tool stops with exit code
+2, it names the page or the limit. Either a page or heading that one of its tables names has changed or gone
+(re-read that page and update the table at the top of `tools/embed_console_docs.cjs`), or a guide line would fail
+a static gate of `tools/check_console_web.sh` (reword that line), or the output is over its size budget.
+
+**Docs panel interface.** The panel is built by the lazy `ide_docs_ui.js` from `ide_docs_data.js` (and `ide_md.js`) the first
+time it opens: Start, Reference, Guide and Keys tabs, search (`/`), coloured code, cards on terms (hover, or tap on touch),
+Insert and Copy on examples, and F12 in the editor opens the entry for the word at the caret. Its pure parts are tested by
+`console/tests/docs_ui_test.cjs` and the panel itself by `tools/page_check/docs_check.mjs` (see the top of that file for how
+to run it). Its styles are the lazy `ide_docs.css` (loaded with it, so the first page load does not carry them); the look is its `.dx[data-look=handbook]` block. Guide pages are listed in sections in the table
+at the top of `tools/embed_console_docs.cjs`; a page not named there stops the tool.
+
+`dev/mock_console.js` is for development only; the GitHub Pages workflow does not publish it.

@@ -1,0 +1,248 @@
+// ---- the neighbours (family waves F1, F2) ----
+// Nothing here runs, and no rnd() is drawn, until the player invites a neighbour at the door (vis_on is 0 until then).
+fn door_cell() -> i64 { return cell(g_n - 2, 0); }
+fn vis_x() -> i64 { return vis_cell % GW - 1; }
+fn vis_y() -> i64 { return vis_cell / GW - 1; }
+
+fn fam_name(n: i64) -> i64 {
+  switch (n) {
+    case 0: return text("GLIM");
+    case 1: return text("TAPER");
+    default: return text("STUB");
+  }
+  return 0;
+}
+
+// Is the cursor on the visitor (their cell, or the one they are walking to)?
+fn on_visitor() -> bool { return cell(g_cx, g_cy) == vis_cell || (vis_step > 0 && cell(g_cx, g_cy) == vis_next); }
+
+fn fam_stage() -> i64 {
+  if (fm_sweet == fm_who + 1) { return text("DEAR ONE"); }
+  switch (min_i64(fm_warm[fm_who], 99) / 25) {
+    case 0: return text("NEIGHBOUR");
+    case 1: return text("FRIEND");
+    case 2: return text("FAST FRIEND");
+    default: return text("CLOSE FRIEND");
+  }
+  return 0;
+}
+
+// The tile Wick walks to for verb v, or -1 when the house lacks what it needs. fm_visitor_tile is the visitor's tile: the
+// same, except for SIT CLOSE (Wick's seat is fm_seat, the visitor takes the seat beside it).
+fn fam_find(v: i64) -> i64 {
+  let kinds: i64 = FM_VERB_KINDS[v - V_CHAT];
+  fm_visitor_tile = vis_step > 0 ? vis_next : vis_cell;
+  if (kinds == 0 && v != V_SIT_CLOSE) { return fm_visitor_tile; }
+  bfs(w_tx, w_ty);
+  let mut best: i64 = 255;
+  let mut goal: i64 = -1;
+  for (let mut i: i64 = 0; i < ob_n; i += 1) {
+    let seat: bool = v == V_SIT_CLOSE && K_SEAT[ob_k[i]] == 1;
+    if (!item_ok(i) || (!seat && ((kinds >> ob_k[i]) & 1) == 0)) { continue; }
+    let u: i64 = use_tile(i);
+    if (u < 0 || (dist[u] as i64) >= best) { continue; }
+    let mut mate: i64 = u;
+    if (seat) {
+      mate = -1;
+      for (let mut j: i64 = 0; j < ob_n; j += 1) {
+        if (j != i && item_ok(j) && K_SEAT[ob_k[j]] == 1 && abs_i64(ob_x[i] - ob_x[j]) + abs_i64(ob_y[i] - ob_y[j]) == 1) { mate = use_tile(j); }
+      }
+      if (mate < 0) { continue; }
+      fm_seat = i;
+    }
+    best = dist[u] as i64; goal = u; fm_visitor_tile = mate;
+  }
+  // a window: the tile in front of it, or the one either side along its wall
+  for (let mut i: i64 = 0; v == V_COUNT_STARS && i < wall_n; i += 1) {
+    let left: bool = wall_s[i] < 16;
+    let along: i64 = left ? wall_s[i] : wall_s[i] - 16;
+    for (let mut d: i64 = max_i64(along - 1, 0); d <= min_i64(along + 1, g_n - 1); d += 1) {
+      let c: i64 = left ? cell(0, d) : cell(d, 0);
+      if (wall_k[i] == 1 && i != d_hj && (dist[c] as i64) < best) { best = dist[c] as i64; goal = c; fm_visitor_tile = c; }
+    }
+  }
+  return goal;
+}
+
+// The rows: CHAT first; a neighbour who is not the dear one offers the usual four (and PAIR FLAMES from CLOSE
+// FRIEND while nobody is the dear one); the dear one offers the courting verbs and SHARE SNACK; a house that lacks
+// a piece says which when one is asked for (fam_order).
+fn fam_menu() {
+  menu_v[0] = V_CHAT; menu_n = 1;
+  if (fm_sweet == fm_who + 1) {
+    menu_v[1] = V_COUNT_STARS; menu_v[2] = V_SWAY; menu_v[3] = V_SIT_CLOSE; menu_v[4] = V_SHARE; menu_n = 5;
+  } else {
+    menu_v[1] = V_SHARE; menu_v[2] = V_LAMP_SIT; menu_v[3] = V_PLAY_TUNE_WITH; menu_n = 4;
+    if (fm_warm[fm_who] >= FM_WARM_CLOSE && fm_sweet == 0) { menu_v[4] = V_PAIR_FLAMES; menu_n = 5; }
+  }
+  menu_sel = 0; menu_obj = MENU_VISITOR; crit_row = -1;
+  g_panel = 1;
+  snd_open();
+}
+
+// LEFT or RIGHT on the INVITE row: the neighbours met so far, then the next one not met yet.
+fn fam_cycle(step: i64) {
+  let mut unmet: i64 = 3;
+  for (let mut n: i64 = 2; n >= 0; n -= 1) { if (fm_warm[n] == 0) { unmet = n; } }
+  for (let mut k: i64 = 1; k < 3; k += 1) {
+    let c: i64 = (fm_pick + 3 + step * k) % 3;
+    if (fm_warm[c] > 0 || c == unmet) { fm_pick = c; snd_cursor(); return; }
+  }
+}
+
+fn snd_knock() { voice(0, 6); beep(220, 40); dtone(0, 220, 220, 40, 6, 6); }
+
+// who comes in through the door: asked in (INVITE) or knocking on their own.
+fn fam_arrive(who: i64, knocked: bool) {
+  fm_who = who; vis_on = 1; fm_visited = 1; vis_cell = door_cell(); vis_next = vis_cell; vis_goal = vis_cell; vis_step = 0; fm_wait = 0;
+  fm_left = FM_VISIT_MINUTES + (fm_warm[who] >= FM_WARM_FAST ? 60 : 0); fm_gain = 0; fm_job = 0; vis_job_ticks = 0;
+  fm_heart_until = 0;
+  if (fm_sweet == who + 1) { fm_heart_until = g_tick + 120; w_emote = 9; w_emt = 120; }
+  toast(knocked ? 65 : 58, GLOW, 0);
+  if (knocked) { snd_knock(); } else { snd_ok(); }
+  goal_event(16);
+  save_game();
+}
+
+fn fam_invite() { fam_arrive(fm_pick, false); }
+
+// On about half the days, in the hour from 16:00 and at a minute set by the day, the dear one (else the first
+// friend from a start set by the day) knocks if Wick is free. The INVITE row stays free until 16:00 and the visit
+// runs past 19:00.
+fn fam_knock() {
+  if (vis_on != 0 || fm_visited != 0 || g_level < 2 || g_sulk != 0 || g_coal != 0 || night_locked() || ((g_day * 2654435761) >> 7) % 2 == 0 || g_min != FM_KNOCK_FROM + g_day * 37 % 60) { return; }
+  let first: i64 = fm_sweet > 0 ? fm_sweet - 1 : g_day % 3;
+  for (let mut k: i64 = 0; k < 3; k += 1) {
+    if (fm_warm[(first + k) % 3] >= FM_WARM_FRIEND) { fam_arrive((first + k) % 3, true); return; }
+  }
+}
+
+fn fam_leave() {
+  vis_on = 2; fm_job = 0; vis_job_ticks = 0; vis_goal = door_cell(); fm_wait = 90;
+  if (need[4] >= FM_PARTING_COZY_AT && fm_gain < FM_VISIT_WARMTH_CAP) { fam_warm_up(2); }
+}
+
+// False, with a toast, when the visit's warmth allowance is spent.
+fn fam_warm_up(n: i64) -> bool {
+  let g: i64 = min_i64(n, FM_VISIT_WARMTH_CAP - fm_gain);
+  if (g <= 0) { toast(61, FOG, 0); return false; }
+  let before: i64 = fm_warm[fm_who];
+  fm_gain += g; fm_warm[fm_who] = min_i64(100, before + g);
+  if (fm_warm[fm_who] > before) { toast(60, GLOW, fm_warm[fm_who] - before); }
+  if (min_i64(fm_warm[fm_who], 99) / 25 > min_i64(before, 99) / 25) { toast(63, GLOW, 0); }
+  save_game();
+  return true;
+}
+
+// CHAT and PAIR FLAMES: Wick comes to the visitor. The other verbs go to the use tile of the nearest piece of
+// furniture they need; SIT CLOSE to two seats side by side.
+fn fam_order(v: i64) {
+  let goal: i64 = fam_find(v);
+  if (goal < 0) { toast(FM_VERB_LACK[v - V_CHAT] != 0 ? 62 : 14, FOG, fam_lack(v)); return; }
+  if (v == V_COUNT_STARS && g_min >= 360 && g_min < 1140) { toast(15, FOG, 0); return; }
+  vis_goal = fm_visitor_tile; fm_job = v; vis_job_cell = fm_visitor_tile; fm_wick_goal = goal; vis_job_ticks = 0;
+  issue_order(-1, -1, goal % GW - 1, goal / GW - 1);
+}
+
+// Both are there: the verb starts and pays.
+fn fam_join() {
+  if (w_state != 0 || w_p != 0 || q_v != 0) { return; }
+  if (cell(w_tx, w_ty) != fm_wick_goal) { fm_job = 0; return; }
+  let i: i64 = fm_job - V_CHAT;
+  if (FM_VERB_KINDS[i] != 0 || fm_job == V_SIT_CLOSE) {
+    let found: i64 = fam_find(fm_job);
+    if (found != fm_wick_goal) {
+      fm_job = 0;
+      toast(found < 0 && FM_VERB_LACK[i] != 0 ? 62 : 14, FOG, fam_lack(V_CHAT + i));
+      return;
+    }
+    if (fm_visitor_tile != vis_job_cell) { vis_goal = fm_visitor_tile; vis_job_cell = fm_visitor_tile; return; }
+  }
+  vis_job_ticks = FM_VERB_TICKS;
+  w_act = V_WAVE; w_obj = -1; w_auto = 0; w_state = 2; w_tt = FM_VERB_TICKS; w_emote = fm_job >= V_PAIR_FLAMES ? 9 : 1; w_emt = 120; w_idle = 0;
+  fm_heart_until = fm_job >= V_PAIR_FLAMES ? g_tick + 120 : 0;
+  if (fm_job == V_SIT_CLOSE) { w_seat = 1; w_obj = fm_seat; }
+  snd_pop();
+  if (fm_job == V_SHARE) {
+    let paid: bool = g_beads >= 2;
+    g_beads -= paid ? 2 : 0;
+    need[0] = min_i64(10000, need[0] + (paid ? 2500 : 1200));
+  }
+  if (fm_job == V_PAIR_FLAMES) {
+    fm_sweet = fm_who + 1;
+    toast(64, GLOW, 0); jingle(12); add_xp(FM_VERB_XP[i]); save_game();
+  } else if (fam_warm_up(FM_VERB_WARMTH[i] + ((FM_LIKES[fm_who] >> i) & 1) * 2)) {
+    add_xp(FM_VERB_XP[i]);
+  }
+  if (fm_job == V_CHAT) { goal_event(17); } else if (fm_job == V_COUNT_STARS) { goal_event(19); }
+  if (fm_job == V_SHARE) { goal_event(18); goal_event(1); }
+  if (fm_job == V_PLAY_TUNE_WITH || fm_job == V_SWAY) { goal_event(11); jingle(16); }
+}
+
+// A cell with no way to the goal (built over) sends the visitor back to the door.
+fn fam_step() {
+  bfs(vis_goal % GW - 1, vis_goal / GW - 1);
+  let d: i64 = dist[vis_cell] as i64;
+  if (d == 255) { vis_cell = door_cell(); vis_goal = vis_cell; return; }
+  for (let mut k: i64 = 0; k < 4; k += 1) {
+    if ((dist[vis_cell + FM_FACING_STEP[k]] as i64) == d - 1) { vis_next = vis_cell + FM_FACING_STEP[k]; fm_face = k; vis_step = 1; return; }
+  }
+}
+
+fn fam_tick() {
+  if (g_panel == 1 && menu_obj == MENU_VISITOR) { return; }
+  if (fm_job != 0) { w_idle = 0; }
+  if (vis_step > 0) {
+    vis_step += 1;
+    if (vis_step >= FM_STEP_TICKS) { vis_cell = vis_next; vis_step = 0; }
+    return;
+  }
+  if (vis_cell != vis_goal) { fam_step(); return; }
+  if (vis_on == 2) { fm_wait -= 1; if (fm_wait <= 0) { vis_on = 0; toast(59, FOG, 0); } return; }
+  if (vis_job_ticks > 0) { vis_job_ticks -= 1; if (vis_job_ticks == 0) { fm_job = 0; } return; }
+  if (fm_job != 0) { fam_join(); return; }
+  if (vis_cell == door_cell()) { fm_wait = min_i64(fm_wait, 1); }
+  fm_wait -= 1;
+  if (fm_wait > 0) { return; }
+  fm_wait = 150 + rnd(150);
+  bfs(vis_x(), vis_y());
+  for (let mut t: i64 = 0; t < 8; t += 1) {
+    let c: i64 = cell(rnd(g_n), rnd(g_n));
+    let d: i64 = dist[c] as i64;
+    if (d >= 2 && d <= 6 && c != door_cell()) { vis_goal = c; break; }
+  }
+}
+
+// The visitor in Wick's sprites: wax shades per neighbour. GLIM has twin blue flames; TAPER stands 2 px taller;
+// STUB is squat (the sit sprite) and carries the usual flame.
+fn draw_visitor() {
+  let x0: i64 = vis_x();
+  let y0: i64 = vis_y();
+  let dx: i64 = vis_step > 0 ? vis_next % GW - 1 - x0 : 0;
+  let dy: i64 = vis_step > 0 ? vis_next / GW - 1 - y0 : 0;
+  let px: i64 = tsx(x0, y0) + (dx - dy) * 8 * vis_step / FM_STEP_TICKS + (vis_job_ticks > 0 && vis_cell == cell(w_tx, w_ty) ? (walk[vis_cell + 1] != 0 ? 6 : -6) : 0);
+  let py: i64 = tsy(x0, y0) + 4 + (dx + dy) * 4 * vis_step / FM_STEP_TICKS;
+  let sit: bool = (vis_step == 0 && vis_on == 1) || fm_who == 2;
+  let tall: i64 = fm_who == 1 ? 2 : 0;
+  let top: i64 = py - (sit ? 7 : 8) - tall;
+  zdepth(8 * (x0 + y0 + 1) + 8 * (dx + dy) * vis_step / FM_STEP_TICKS);
+  zmode(3);
+  color(DUSK); rect(px - 3, py - 1, 7, 2);
+  palreset();
+  pal(FROST, FM_WAX[fm_who * 3]); pal(MIST, FM_WAX[fm_who * 3 + 1]); pal(FOG, FM_WAX[fm_who * 3 + 2]);
+  if (sit) { spr(S_WICK_SIT, px - 3, top + tall, 0); }
+  else { spr((fm_face >= 2 ? S_WICK_B0 : S_WICK_F0) + (vis_step / 5) % 2, px - 3, top + tall, fm_face % 2); }
+  if (tall > 0) { color(FM_WAX[3]); rect(px - 2, top, 5, tall); }
+  palreset();
+  if (fm_who == 0) {
+    pal(AMBER, MIST); pal(BLAZE, TIDE); pal(GLOW, FROST);
+    spr(S_FLAME_S0 + (g_tick / 7) % 2, px - 3, top - 4, 0);
+    spr(S_FLAME_S1 - (g_tick / 7) % 2, px + 1, top - 4, 1);
+    palreset();
+  } else {
+    spr(S_FLAME0 + (g_tick / 7) % 2, px - 2, top - 5, 0);
+  }
+  if (vis_on == 2 && vis_step == 0) { spr(S_I_COZY, px + 3, top - 8, 0); }
+  if (fm_heart_until > g_tick) { emote_bubble(px + 3, top - 11, 9, false); }
+}
+

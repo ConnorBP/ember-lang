@@ -1,0 +1,314 @@
+// ---- DESIGN mode drawing: marks over the room, the HUD, the catalogue, the HOUSE menu, the style picker ----
+fn seg_outline(s: i64, col: i64) {
+  color(col);
+  if (s >= 16) {
+    let sx: i64 = tsx(s - 16, 0);
+    let sy: i64 = tsy(s - 16, 0);
+    line(sx, sy - WH, sx + 7, sy - WH + 4); line(sx + 7, sy - WH + 4, sx + 7, sy + 3);
+    line(sx + 7, sy + 3, sx, sy - 1); line(sx, sy - 1, sx, sy - WH);
+  } else {
+    let sx: i64 = tsx(0, s);
+    let sy: i64 = tsy(0, s);
+    line(sx - 1, sy - WH, sx - 8, sy - WH + 4); line(sx - 8, sy - WH + 4, sx - 8, sy + 3);
+    line(sx - 8, sy + 3, sx - 1, sy - 1); line(sx - 1, sy - 1, sx - 1, sy - WH);
+  }
+}
+
+fn ghost_pal(bad: bool) {
+  if (bad) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, FOG); } }
+}
+
+// Over everything: the held item as a ghost (all FOG when it cannot go there), then its footprint outline (AMBER
+// when valid, blinking FLAME when not); on a wall segment the segment outline.
+fn draw_design_marks() {
+  palreset();
+  g_pal = 0;
+  let hk: i64 = g_hold_k;
+  let bad: bool = d_ok != 0 && !(d_pend != 0 && d_ok == 25);
+  if (d_wall >= 0) {
+    if (hk >= 100) {
+      ghost_pal(bad);
+      spr(S_WIN + hk - 101, s_gx(d_wall), s_gy(d_wall), d_wall >= 16 ? 1 : 0);
+      palreset();
+    }
+    if (hk < 0) { if ((g_tick / 8) % 4 != 0) { seg_outline(d_wall, FROST); } }
+    else if (!bad) { seg_outline(d_wall, AMBER); }
+    else if ((g_tick / 5) % 3 != 2) { seg_outline(d_wall, FLAME); }
+    return;
+  }
+  if (hk < 0 || hk >= 100) { return; }
+  hold_dims();
+  let ax: i64 = g_cx - d_gx;
+  let ay: i64 = g_cy - d_gy;
+  ghost_pal(bad);
+  spr(K_SPR[hk], tsx(ax, ay) - 8 * d_d, tsy(ax, ay) - (K_SH[hk] - 4 * (d_w + d_d)), d_hr);
+  palreset();
+  if (bad && (g_tick / 5) % 3 == 2) { return; }
+  for (let mut yy: i64 = ay; yy < ay + d_d; yy += 1) {
+    for (let mut xx: i64 = ax; xx < ax + d_w; xx += 1) {
+      if (xx >= 0 && yy >= 0 && xx < g_n && yy < g_n) { tile_mark(tsx(xx, yy), tsy(xx, yy), bad); }
+    }
+  }
+}
+
+// One footprint tile: a solid diamond outline (AMBER), plus FLAME stripes across it when the spot is refused.
+fn tile_mark(px: i64, py: i64, bad: bool) {
+  if (bad) {
+    color(VOID);
+    line(px - 1, py + 1, px - 8, py + 4); line(px - 8, py + 5, px - 1, py + 8);
+    line(px, py + 8, px + 7, py + 5); line(px + 7, py + 4, px, py + 1);
+  }
+  color(bad ? FLAME : AMBER);
+  line(px - 1, py, px - 8, py + 3); line(px - 8, py + 4, px - 1, py + 7);
+  line(px, py + 7, px + 7, py + 4); line(px + 7, py + 3, px, py);
+  if (bad) {
+    color(FROST); line(px - 2, py + 1, px + 1, py + 1); line(px - 6, py + 3, px + 5, py + 3); line(px - 4, py + 5, px + 3, py + 5);
+  }
+}
+
+fn s_gx(s: i64) -> i64 { return s >= 16 ? tsx(s - 16, 0) : tsx(0, s) - 8; }
+fn s_gy(s: i64) -> i64 { return s >= 16 ? tsy(s - 16, 0) - WH : tsy(0, s) - WH; }
+
+fn cozy_pct(pts: i64) -> i64 { return (1000 + COZY_PER_POINT * min_i64(pts, COZY_FULL)) / 100; }
+
+// Cozy points the held item would add (a kind already placed adds nothing).
+fn held_gain() -> i64 {
+  if (g_hold_k < 0 || kind_placed(g_hold_k)) { return 0; }
+  return kind_cozy(g_hold_k);
+}
+
+fn draw_design_topbar() {
+  color(VOID); rect(0, 0, 160, 9);
+  color(DUSK); rect(0, 9, 160, 1);
+  color(AMBER); cursor(2, 2); text("DESIGN");
+  let cnt: i64 = ob_n + ((holding_floor() && d_hi < 0) ? 1 : 0);
+  color(FOG); cursor(32, 2); text("ITEMS ");
+  color(FROST); num(cnt); text("/"); num(floor_cap());
+  spr(S_I_COZY, 80, 2, 0);
+  let gain: i64 = held_gain();
+  color(FROST); cursor(87, 2); num(cozy_pct(g_cozy_pts));
+  if (gain > 0) { color(FOG); text(">"); color(AMBER); num(cozy_pct(g_cozy_pts + gain)); color(FROST); }
+  text("%");
+  draw_beads();
+}
+
+// The 7x7 d-pad compass on the iso grid: an X whose lower-right arm (RIGHT, x + 1) is marked.
+fn draw_compass(x: i64, y: i64) {
+  color(FOG);
+  line(x, y, x + 6, y + 6);
+  line(x + 6, y, x, y + 6);
+  pset(x + 6, y + 6, AMBER); pset(x + 5, y + 6, AMBER); pset(x + 6, y + 5, AMBER);
+  pset(x, y, MIST);
+}
+
+fn draw_design_bottom() {
+  color(VOID); rect(0, 135, 160, 9);
+  color(DUSK); rect(0, 134, 160, 1);
+  color(FOG); cursor(2, 137);
+  if (g_panel == 2) { text("A:BUY B:CLOSE <>:TAB"); }
+  else if (g_panel == 3) { text("A:CHOOSE B:CLOSE"); }
+  else if (g_panel == 7) { text("A:OK B:NO"); }
+  else if (g_panel == 9) { text("<>:LOOK A:BUY B:BACK"); }
+  else if (g_hold_k < 0) { text("A:PICK B:SHOP START:HOUSE SEL:DONE"); }
+  else if (holding_wall()) { if (d_org != 0) { text("A:PLACE B:BACK START:SELL"); } else { text("A:PLACE B:BACK"); } }
+  else if (d_org != 0) { text("A:PLACE B:BACK SEL:TURN START:SELL"); }
+  else { text("A:PLACE B:BACK SEL:TURN"); }
+  if (g_tut < 6) { draw_compass(151, 136); }
+}
+
+fn hover_hint() {
+  if (d_wall >= 0) {
+    let wi: i64 = wall_at(d_wall);
+    if (wi >= 0) { item_name(100 + wall_k[wi]); text("  A:PICK UP"); }
+    else if (d_wall == 16 + g_n - 2) { text("DOOR"); }
+    else { text("WALL"); }
+    return;
+  }
+  let mut o: i64 = (occ[cell(g_cx, g_cy)] as i64) - 1;
+  if (o < 0) { o = (occf[cell(g_cx, g_cy)] as i64) - 1; }
+  if (o >= 0) { item_name(ob_k[o]); text("  A:PICK UP"); return; }
+  if (g_cx == g_n - 2 && g_cy == 0) { text("DOOR"); return; }
+  text("FLOOR");
+}
+
+// The name and price of the held item (or SELL +n for a placed one) on the message line.
+fn held_line(x: i64, y: i64, shade: bool) {
+  color(shade ? VOID : FROST);
+  cursor(x, y);
+  let e: i64 = item_name(g_hold_k);
+  color(shade ? VOID : (d_org != 0 ? AMBER : GLOW));
+  cursor(e + 8, y);
+  if (d_org != 0) { text("SELL +"); num(sell_value(g_hold_k)); } else { num(d_price); }
+}
+
+fn draw_design_message() {
+  if (ts_n > 0) { draw_toast_line(126); return; }
+  if (g_hold_k >= 0) { held_line(3, 127, true); held_line(2, 126, false); return; }
+  color(VOID); cursor(3, 127); hover_hint();
+  color(FOG); cursor(2, 126); hover_hint();
+}
+
+fn draw_design_hud() {
+  zmode(0);
+  camera(0, 0);
+  palreset();
+  g_pal = 0;
+  draw_design_topbar();
+  draw_design_bottom();
+  if (g_panel == 0) { draw_design_message(); }
+  else if ((g_panel == 3 || g_panel == 7) && ts_n > 0) { draw_toast_line(126); }
+}
+
+// ---- the catalogue ----
+fn draw_tab(t: i64) {
+  let x: i64 = 10 + 24 * t;
+  let on: bool = t == cat_tab;
+  if (!on) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, STEEL); } }
+  if (t == 5) { color(on ? FROST : STEEL); rectb(x, 14, 5, 5); pset(x + 2, 16, on ? FROST : STEEL); }
+  else { spr(S_I_FUEL + (t == 0 ? 1 : (t == 1 ? 0 : t)), x, 14, 0); }
+  palreset();
+  if (on) { color(AMBER); rect(x - 1, 20, 7, 1); }
+}
+
+fn card_sprite(k: i64) -> i64 { return k >= 100 ? S_WIN + k - 101 : K_SPR[k]; }
+fn card_w(k: i64) -> i64 { return k >= 100 ? 8 : (K_W[k] + K_D[k]) * 8; }
+fn card_h(k: i64) -> i64 { return k >= 100 ? 28 : K_SH[k]; }
+
+fn draw_card(i: i64) {
+  let k: i64 = card_kind(cat_tab, i);
+  let cx: i64 = 8 + 48 * (i % 3);
+  let cy: i64 = 24 + 48 * (i / 3);
+  let locked: bool = g_level < kind_level(k);
+  color(locked ? NIGHT : DUSK); rect(cx, cy, 46, 46);
+  if (i == cat_sel) { color(AMBER); rectb(cx, cy, 46, 46); }
+  if (locked) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, DUSK); } }
+  if (k >= 100) {
+    spr(S_WALL, cx + 11, cy + 8, 0); spr(S_WALL, cx + 27, cy, 0); spr(S_WALL, cx + 19, cy + 4, 0);
+    spr(card_sprite(k), cx + 19, cy + 4, 0);
+  } else { spr(card_sprite(k), cx + (46 - card_w(k)) / 2, cy + (34 - card_h(k)) / 2, 0); }
+  palreset();
+  if (locked) {
+    color(FOG); cursor(cx + 15, cy + 38); text("LV "); num(kind_level(k));
+    return;
+  }
+  if ((g_ev & 1) != 0) { color(AMBER); cursor(cx + 2, cy + 2); text("-20%"); }
+  cursor(1000, 0);
+  let w: i64 = item_name(k) - 1001;
+  color(i == cat_sel ? FROST : FOG);
+  cursor(cx + (46 - w) / 2, cy + 38);
+  item_name(k);
+}
+
+fn draw_need_icon(n: i64, x: i64) { spr(S_I_FUEL + n, x, 124, 0); }
+
+fn draw_card_info() {
+  let k: i64 = card_kind(cat_tab, cat_sel);
+  color(VOID); rect(5, 123, 150, 8);
+  if (k < 0) { return; }
+  let price: i64 = buy_price(k);
+  if (ts_n > 0) { draw_toast_line(125); return; }
+  spr(S_I_BEAD, 8, 124, 0);
+  if (g_level < kind_level(k)) {
+    color(FOG); cursor(15, 125); num(price);
+    color(FLAME); cursor(48, 125); text("NEEDS LEVEL "); num(kind_level(k));
+    return;
+  }
+  color(g_beads >= price ? GLOW : FLAME); cursor(15, 125); num(price);
+  let mut x: i64 = 44;
+  if (k < 100) {
+    if (K_V1[k] != 0 && K_G1[k] > 0) { draw_need_icon(K_N1[k], x); x += 7; }
+    if (K_V2[k] != 0 && K_G2[k] > 0 && K_N2[k] != K_N1[k]) { draw_need_icon(K_N2[k], x); x += 7; }
+  }
+  x = 70;
+  let have: bool = kind_placed(k);
+  let pts: i64 = clamp_i64(kind_cozy(k), 0, 9);
+  if (have) { for (let mut c: i64 = 0; c < 16; c += 1) { pal(c, FOG); } }
+  for (let mut h: i64 = 0; h < pts; h += 1) { spr(S_I_COZY, x + 6 * h, 124, 0); }
+  palreset();
+  if (have && pts > 0) { color(FOG); cursor(x + 28, 125); text("HAVE ONE"); }
+}
+
+fn draw_catalog() {
+  panel_box(4, 12, 152, 120);
+  for (let mut t: i64 = 0; t < 6; t += 1) { draw_tab(t); }
+  let n: i64 = tab_count(cat_tab);
+  for (let mut i: i64 = 0; i < n; i += 1) { draw_card(i); }
+  draw_card_info();
+}
+
+// ---- the HOUSE menu, the style picker, the confirm panel ----
+fn draw_house_menu() {
+  panel_box(36, 34, 88, 76);
+  color(AMBER); cursor(42, 38); text("HOUSE");
+  for (let mut r: i64 = 0; r < 5; r += 1) {
+    let y: i64 = 48 + r * 9;
+    let sel: bool = r == hs_sel;
+    color(sel ? AMBER : VOID); cursor(42, y); text(">");
+    color(sel ? FROST : FOG); cursor(50, y);
+    if (r == 0) { text("CATALOG"); }
+    else if (r == 1) { text("FLOOR STYLE"); }
+    else if (r == 2) { text("WALL STYLE"); }
+    else if (r == 3) {
+      text("EXTEND");
+      if (g_house < 3) { text(" TO "); num(HOUSE_N[g_house + 1]); text("X"); num(HOUSE_N[g_house + 1]); }
+    } else { text("DONE"); }
+  }
+  if (hs_sel == 3) {
+    if (g_house < 3) {
+      let ok: bool = g_beads >= HOUSE_PRICE[g_house + 1];
+      spr(S_I_BEAD, 42, 97, 0);
+      color(ok ? GLOW : FLAME); cursor(50, 98); num(HOUSE_PRICE[g_house + 1]);
+      color(g_level >= HOUSE_LEVEL[g_house + 1] ? FOG : FLAME); cursor(84, 98); text("LV "); num(HOUSE_LEVEL[g_house + 1]);
+    } else { color(FOG); cursor(42, 98); text("FULLY EXTENDED"); }
+  }
+}
+
+// The style picker is a strip along the bottom so the room stays visible: the change previews live as you move.
+fn swatch_color(s: i64) -> i64 {
+  if (sty_wall != 0) { return s == 0 ? STEEL : (s == 1 ? EMBER : (s == 2 ? MIST : AMBER)); }
+  return s == 0 ? STEEL : (s == 1 ? EMBER : (s == 2 ? SLATE : CINDER));
+}
+
+fn draw_picker() {
+  panel_box(2, 110, 156, 22);
+  color(AMBER); cursor(6, 114);
+  if (sty_wall != 0) { text("WALLS"); } else { text("FLOOR"); }
+  color(FROST); cursor(36, 114); style_name(sty_wall, sty_sel);
+  for (let mut r: i64 = 0; r < 4; r += 1) {
+    color(swatch_color(r)); rect(112 + r * 10, 113, 8, 6);
+    if (r == sty_sel) { color(AMBER); rectb(111 + r * 10, 112, 10, 8); }
+  }
+  color(VOID); rect(3, 121, 154, 9);
+  if (ts_n > 0) { draw_toast_line(123); return; }
+  let r: i64 = sty_sel;
+  if (r == sty_old) { color(FOG); cursor(6, 123); text("IN USE"); }
+  else if (g_level < style_level(r)) { color(FLAME); cursor(6, 123); text("NEEDS LEVEL "); num(style_level(r)); }
+  else if (style_price(r) == 0) { color(GLOW); cursor(6, 123); text("FREE"); }
+  else { spr(S_I_BEAD, 6, 122, 0); color(g_beads >= style_price(r) ? GLOW : FLAME); cursor(14, 123); num(style_price(r)); }
+  color(FOG); cursor(104, 123); text("A:BUY B:BACK");
+}
+
+fn draw_confirm() {
+  panel_box(24, 50, 112, 46);
+  color(AMBER); cursor(30, 54);
+  if (c_kind == 0) { text("START OVER?"); }
+  else if (c_kind == 1) { text("SELL "); item_name(g_hold_k); text("?"); }
+  else if (c_kind == 4) { text("EXTEND TO "); num(HOUSE_N[g_house + 1]); text("X"); num(HOUSE_N[g_house + 1]); text("?"); }
+  else { text("BUY "); style_name(c_kind - 2, sty_sel); text("?"); }
+  if (c_kind == 0) { color(FLAME); cursor(30, 63); text("YOUR COTTAGE STARTS AGAIN"); }
+  else if (c_kind == 1) { color(GLOW); cursor(30, 63); text("+"); num(c_val); text(" BEADS"); }
+  else if (c_kind != 0) { spr(S_I_BEAD, 30, 62, 0); color(GLOW); cursor(38, 63); num(c_val); }
+  color(menu_sel == 0 ? FROST : FOG); cursor(58, 74); text("YES");
+  color(menu_sel == 1 ? FROST : FOG); cursor(58, 82); text("NO");
+  color(AMBER); cursor(50, menu_sel == 0 ? 74 : 82); text(">");
+}
+
+fn draw_design() {
+  cls(NIGHT);
+  draw_room(true, true);
+  draw_design_hud();
+  if (g_panel == 2) { draw_catalog(); }
+  else if (g_panel == 3) { draw_house_menu(); }
+  else if (g_panel == 9) { draw_picker(); }
+  else if (g_panel == 7) { draw_confirm(); }
+}

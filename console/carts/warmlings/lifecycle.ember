@@ -1,0 +1,49 @@
+// ------------------------------------------------------------ lifecycle
+fn update_screen() {
+    if (screen_tip_b()) { return; }
+    if (g_mode == M_BOARD) {
+        if (g_pause_due && g_phase == P_IDLE) { g_pause_due = false; set_paused(true); }
+        else if (btnp(START) && !g_paused && g_phase != P_END) { if (g_phase == P_IDLE) { set_paused(true); } else { g_pause_due = true; } }
+        else if (g_paused) { if (g_book) { update_book(); } else if (g_helper_panel) { update_helper_panel(); } else { update_pause(); } }
+        else {
+            update_board();
+            update_sparks();
+            if (g_phase == P_END && g_t >= END_HOLD) { begin_results(); }
+        }
+    }
+    else if (g_mode == M_RESULTS) { update_results(); }
+    else if (g_mode == M_TITLE) { update_title(); }
+    else if (g_mode == M_LANE) { update_lane(); }
+    else if (g_mode == M_CARD) { update_card(); }
+    else if (g_mode == M_MANTEL) { update_mantel(); }
+    else if (g_mode == M_ALBUM) { update_album(); }
+    else if (g_mode == M_BASKET) { update_basket(); }
+    else if (g_mode == M_WISHES) { update_wishes(); }
+    else { update_befriend(); }
+    screen_tip_tick();
+}
+
+fn draw_screen() {
+    if (g_mode == M_BOARD) {
+        if (g_paused && g_book) { draw_book(); return; }
+        draw_board_screen();
+        if (g_paused) { if (g_helper_panel) { draw_helper_panel(); } else { draw_pause(); } }
+    }
+    else if (g_mode == M_RESULTS) { draw_results(); }
+    else if (g_mode == M_TITLE) { draw_title(); }
+    else if (g_mode == M_LANE) { draw_lane(); }
+    else if (g_mode == M_CARD) { draw_card(); }
+    else if (g_mode == M_MANTEL) { draw_mantel(); }
+    else if (g_mode == M_ALBUM) { draw_album(); }
+    else if (g_mode == M_BASKET) { draw_basket(); }
+    else if (g_mode == M_WISHES) { draw_wishes(); }
+    else { draw_befriend(); }
+    if (screen_tip_drawn()) { draw_screen_tip(g_mode == M_CARD ? 54 : (g_mode == M_BASKET ? 114 : 122)); }
+}
+
+fn trace_loaded() { }
+
+fn trace_wish(code: i64) { }
+
+fn trace_end() { }
+

@@ -1,0 +1,299 @@
+// ------------------------------------------------------------ drawing: the title, the lane, the goal card
+// the house a wish points to: the next unlit house if it helps, else the lowest lit house that does; -1 for none
+fn wish_house(w: i64) -> i64 {
+    let h: i64 = first_unlit();
+    if (((WISH_HELPS[h] >> w) & 1) != 0) { return h; }
+    for (let mut k: i64 = 0; k < HOUSES; k += 1) { if (glints[k] > 0 && ((WISH_HELPS[k] >> w) & 1) != 0) { return k; } }
+    return -1;
+}
+
+fn draw_candles(x: i64, y: i64) {
+    for (let mut i: i64 = 0; i < STAR_CANDLES; i += 1) {
+        if (i >= g_candles) { color(SLATE); rect(x + i * 6 + 1, y + 2, 3, 5); continue; }
+        spr(S_CANDLE, x + i * 6, y, 0);
+        if ((frame() / 8) % 3 == 0) { pset(x + i * 6 + 2, y - 1, SPARK); }
+    }
+}
+
+fn draw_wish_row(i: i64, y: i64) {
+    let w: i64 = wish_id[i] - 1;
+    if (w < 0) { return; }
+    let done: bool = wish_done(i);
+    let goal: i64 = WISH_GOAL[w];
+    draw_portrait(WISH_FRIEND[w], 6, y);
+    at(30, y + 2, FROST); friend_name(WISH_FRIEND[w]); text(":");
+    if (!done && wish_house(w) >= 0) { at(98, y + 2, STEEL); text("TRY NO. "); num(wish_house(w) + 1); }
+    at(30, y + 10, done ? GLOW : MIST); wish_text(w);
+    color(SLATE); rect(30, y + 18, 90, 3);
+    color(done ? GLOW : FLAME); rect(30, y + 18, min_i64(wish_n[i], goal) * 90 / goal, 3);
+    at(124, y + 16, done ? GLOW : MIST);
+    if (done) { text("DONE"); } else { num(wish_n[i]); text("/"); num(goal); spr(S_ICON_BUTTON, 144, y + 8, 0); at(152, y + 8, AMBER); num(WISH_BUTTONS); }
+}
+
+fn draw_wishes() {
+    cls(NIGHT);
+    center_text("WISH LIST", 4, AMBER, EMBER);
+    at(118, 4, STEEL); text("NIGHT "); num(g_night);
+    for (let mut i: i64 = 0; i < 3; i += 1) { draw_wish_row(i, 16 + i * 26); }
+    at(6, 96, MIST); text("ALL 3: A CANDLE AND A RIBBON PARCEL");
+    draw_candles(6, 106);
+    at(52, 108, MIST); text("7 CANDLES: A STAR PARCEL");
+    if (g_waiting != 0) { at(6, 120, FLAME); text("A PARCEL WAITS FOR A MANTEL SPOT"); }
+    at(6, 134, FROST); text("B: BACK");
+}
+
+fn street_name(h: i64) {
+    if (h < 10) { text("COAL CELLAR ROW"); } else if (h < 20) { text("KINDLING WOOD"); } else if (h < 30) { text("CHIMNEY TOPS"); } else if (h < 40) { text("EMBER BRIDGE"); } else { text("HUSHABY HILL"); }
+}
+
+fn treat_name(k: i64) {
+    switch (k) {
+        case 1: text("SPARK"); return;
+        case 2: text("COALNUT"); return;
+        case 3: text("TWIG"); return;
+        case 4: text("PUFFBALL"); return;
+        case 5: text("GLASSBEAD"); return;
+        default: text("TOASTIE"); return;
+    }
+}
+
+fn gather_icon(x: i64, y: i64, kind: i64) {
+    spr(S_TREAT + kind - 1, x, y - 1, 0);
+    cursor(x + 11, y);
+}
+
+fn goal_line(k: i64, t: i64, y: i64) {
+    if (k == G_SCORE) { text("REACH "); num(t); text(" POINTS"); }
+    else if (k == G_SWEEP) { text("SCRUB "); num(t); text(" SOOT"); }
+    else if (k == G_WAKE) { text("WAKE "); num(t); text(" KINDLINGS"); }
+    else if (k == G_GROW) { text("FIRE "); num(t); text(t == 1 ? " TRICK" : " TRICKS"); }
+    else if (k == G_MELT) { text("THAW "); num(t); text(" FROST"); }
+    else if (k == G_GATHER) { gather_icon(text("GATHER "), y, t / 1000); num(t % 1000); text(" "); treat_name(t / 1000); }
+    else { text("WAKE THE SLEEPER, FEED IT"); }
+}
+
+fn goal_of(h: i64, i: i64) -> i64 { return i == 0 ? LV_GOAL_A[h] : LV_GOAL_B[h]; }
+
+const GOAL_TIP: i64[8] = [-1, -1, 2, 4, 3, -1, 9, 14];
+
+// the last caption of the tip that teaches the house's goal; -1 when no tip does
+fn card_caption(h: i64) -> i64 {
+    let mut t: i64 = tip_of_house(h);
+    for (let mut i: i64 = 0; t < 0 && i < 2; i += 1) {
+        t = GOAL_TIP[goal_of(h, i) / 100000];
+        if (t == 9 && h >= 20) { t = 13; }
+    }
+    return t < 0 ? -1 : t * 4 + tip_waits(t);
+}
+
+fn draw_card() {
+    cls(NIGHT);
+    at(8, 6, AMBER); text("NO. "); num(g_sel_house + 1); text(" "); street_name(g_sel_house);
+    at(8, 20, FROST); text("MOVES "); num(LV_MOVES[g_sel_house]);
+    text("  2 GLINTS AT "); num(LV_LEFT2[g_sel_house]); text(", 3 AT "); num(LV_LEFT3[g_sel_house]);
+    let here: bool = waiting_here();
+    for (let mut i: i64 = 0; i < 2; i += 1) {
+        let k: i64 = goal_of(g_sel_house, i) / 100000;
+        if (k != G_NONE) {
+            at(8, 34 + i * 10, GLOW);
+            goal_line(k, goal_of(g_sel_house, i) % 100000, 34 + i * 10);
+        }
+    }
+    at(8, 58, MIST);
+    tip_text(card_caption(g_sel_house));
+    let tip: i64 = tip_of_house(g_sel_house);
+    let mut wish_y: i64 = 76;
+    if (TIPS == 1 && tip >= 0 && tip_seen(tip) && !here) { at(8, 76, AMBER); text("SELECT: SHOW ME AGAIN"); wish_y = 84; }
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let w: i64 = wish_id[i] - 1;
+        if (w < 0 || wish_done(i) || ((WISH_HELPS[g_sel_house] >> w) & 1) == 0 || wish_y > 84) { continue; }
+        at(8, wish_y, AMBER); friend_name(WISH_FRIEND[w]); text(": "); wish_text(w); text(" "); num(wish_n[i]); text("/"); num(WISH_GOAL[w]);
+        wish_y += 8;
+    }
+    at(8, 92, MIST); text("FRIENDS ON THE BOARD");
+    let hosts: i64 = hosts_for(g_sel_house);
+    for (let mut i: i64 = 0; i < friends_in(hosts); i += 1) { draw_portrait(nth_friend(hosts, i), 8 + i * 26, 100); }
+    draw_glints_row(100, 104, glints[g_sel_house]);
+    at(100, 94, MIST); text("BEST");
+    if (here && g_card_ask) {
+        at(8, 126, FLAME); text("NEW BOARD? THIS ONE GOES. A: YES");
+        at(8, 134, FROST); text("B: NO");
+    } else if (here) {
+        at(8, 126, GLOW); text("LEFT OFF: "); num((sv[27] >> 6) & 63); text(" MOVES LEFT");
+        at(8, 134, FROST); text("A: CARRY ON  START: NEW BOARD  B: BACK");
+    } else {
+        if (board_waits()) { at(8, 126, MIST); text("A HERE ENDS THE BOARD AT NO. "); num((sv[27] & 63) + 1); }
+        at(8, 134, FROST); text("A: LIGHT IT  B: BACK");
+    }
+}
+
+fn draw_title() {
+    cls(VOID);
+    for (let mut i: i64 = 0; i < 30; i += 1) { pset((i * 53) % 160, (i * 29) % 70, ((frame() / 20 + i) % 4 == 0) ? FROST : STEEL); }
+    textscale(2);
+    center_text("WARMLINGS", 18, AMBER, EMBER);
+    textscale(1);
+    center_text("A HEARTH FULL OF FRIENDS", 40, MIST, -1);
+    color(CINDER); rect(20, 100, 120, 6); color(EMBER); rect(20, 100, 120, 1);
+    for (let mut f: i64 = 1; f <= 5; f += 1) {
+        if ((g_friends & friend_bit(f)) != 0 || f == 1) {
+            let bob: i64 = ((frame() + f * 20) / 12) % 2;
+            draw_portrait(f, 12 + (f - 1) * 28, 80 - bob);
+        }
+    }
+    if (g_confirm) {
+        center_text("START OVER? ALL SAVES GO.", 112, FLAME, -1);
+        center_text("A: YES  B: NO", 122, FROST, -1);
+        return;
+    }
+    if ((frame() / 20) % 2 == 0) { center_text(g_has_save ? "A: CONTINUE" : "A: NEW HEARTH", 112, FROST, -1); }
+    if (g_has_save) { center_text("B: START OVER", 124, STEEL, -1); }
+}
+
+fn draw_house(h: i64, hx: i64) {
+    let open: bool = house_open(h);
+    let lit: i64 = glints[h];
+    color(open ? SLATE : DUSK); rect(hx, 84, 24, 28);
+    color(open ? EMBER : CINDER);
+    for (let mut r: i64 = 0; r < 10; r += 1) { rect(hx + 11 - r, 75 + r, 2 * r + 3, 1); }
+    color(board_waits() && (sv[27] & 63) == h && (frame() / 20) % 2 == 0 ? AMBER : CINDER); rect(hx + 9, 100, 6, 12);
+    color(WINDOW_COLOR[lit]); rect(hx + 3, 90, 6, 6); rect(hx + 15, 90, 6, 6);
+    if (lit > 0) { color(AMBER); rectb(hx + 2, 89, 8, 8); rectb(hx + 14, 89, 8, 8); }
+    at(hx + (h < 9 ? 10 : 8), 64, open ? FROST : STEEL);
+    num(h + 1);
+    if (sleepover(h) && (g_friends & friend_bit(street_friend(h))) == 0) {
+        for (let mut i: i64 = 0; i < 5; i += 1) { pset(hx + 5 + i, 50, MIST); pset(hx + 5 + i, 54, MIST); pset(hx + 9 - i, 50 + i, MIST); }
+    }
+}
+
+fn draw_lane() {
+    cls(NIGHT);
+    for (let mut i: i64 = 0; i < 24; i += 1) { pset((i * 37) % 160, (i * 13) % 50 + 14, ((frame() / 25 + i) % 5 == 0) ? FROST : STEEL); }
+    let cam: i64 = min_i64(max_i64(g_wick_x - 80, 0), HOUSES * 32 + 16 - 160);
+    camera(cam, 0);
+    color(CINDER); rect(0, 112, HOUSES * 32 + 40, 32);
+    color(EMBER); rect(0, 112, HOUSES * 32 + 40, 1);
+    for (let mut h: i64 = 0; h < HOUSES; h += 1) { draw_house(h, 8 + h * 32); }
+    draw_decors();
+    spr(S_WICK + (g_wick_x % 8 < 4 ? 0 : 1), g_wick_x, 102, 0);
+    if ((frame() / 6) % 2 == 0) { pset(g_wick_x + 3, 100, SPARK); }
+    camera(0, 0);
+    color(CINDER); rect(0, 0, 160, 13);
+    spr(S_ICON_BUTTON, 4, 4, 0); at(12, 3, AMBER); num(g_buttons);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (mantel_wrap[i] != 0) { draw_parcel(mantel_wrap[i], 110 + i * 16, 1, i == 0 && front_warm()); }
+        else { color(SLATE); rectb(110 + i * 16, 1, 12, 11); }
+    }
+    at(8, 18, AMBER); text("NO. "); num(g_sel_house + 1); text(" "); street_name(g_sel_house);
+    if (glints[HOUSES - 1] > 0) { center_text("THE NEXT STREET IS STILL DARK", 34, MIST, -1); }
+    if (g_night > 0) { spr(S_CANDLE, 60, 3, 0); at(68, 3, AMBER); num(g_candles); text("/"); num(STAR_CANDLES); }
+    at(4, 118, MIST); text("LEFT RIGHT: WALK  A: GO  START: MENU");
+    cursor(4, 126); text("UP: MANTEL  DOWN: ALBUM");
+    cursor(4, 134); if (g_night > 0) { text("B: WISHES  "); } text("SELECT: BASKET");
+}
+
+// each decoration is up to eight rects in a 12x12 box: x + y * 16 + w * 256 + h * 4096 + colour * 65536, a 0 ends the list
+const DECOR_X: i64[8] = [56, 98, 200, 304, 406, 489, 596, 694];
+const DECOR_Y: i64[8] = [100, 98, 100, 100, 100, 100, 70, 92];
+const DECOR_ART: i64[64] = [543872, 543297, 542211, 598673, 598677, 598681, 598610, 598615, 573696, 573707, 269328, 672546, 1000231, 663857, 991546, 0, 553557, 600593, 206387, 792658, 664104, 790826, 0, 0, 992769, 992865, 1008144, 1008150, 664163, 659826, 659829, 0, 269488, 274827, 670305, 596593, 270738, 270744, 0, 0, 531504, 535664, 536977, 536986, 1001027, 464483, 0, 0, 270626, 270629, 275506, 280163, 282953, 332932, 790851, 790853, 539265, 596609, 664130, 795189, 926280, 991588, 995671, 0];
+
+fn draw_decor(d: i64, x: i64, y: i64) {
+    for (let mut i: i64 = d * 8; i < d * 8 + 8; i += 1) {
+        let r: i64 = DECOR_ART[i];
+        if (r == 0) { return; }
+        color(r >> 16);
+        rect(x + (r & 15), y + ((r >> 4) & 15), (r >> 8) & 15, (r >> 12) & 15);
+    }
+}
+
+fn draw_decors() {
+    for (let mut d: i64 = 0; d < 8; d += 1) { if (((g_decor_show >> d) & 1) != 0) { draw_decor(d, DECOR_X[d], DECOR_Y[d]); } }
+}
+
+fn draw_basket_item(i: i64) {
+    let x: i64 = SHELF_AT[i] & 255;
+    let y: i64 = SHELF_AT[i] >> 8;
+    if (i < 3) {
+        spr(S_HELPER + i, x, y, 0);
+        at(x + 10, y + 1, FROST); text("x"); num(helpers[i]);
+        return;
+    }
+    draw_decor(i - 3, x, y);
+    if (!has_decor(i)) { return; }
+    if (decor_shown(i)) { color(GLOW); rect(x + 14, y + 1, 1, 5); rect(x + 12, y + 3, 5, 1); }
+    else { color(STEEL); rect(x + 13, y + 2, 3, 3); }
+}
+
+fn granny_says() {
+    if (g_basket_say == 1) { text("THERE YOU ARE, DEAR."); }
+    else if (g_basket_say == 2) { text("SAVE A FEW MORE BUTTONS."); }
+    else if (g_basket_say == 3) { text("YOU HAVE PLENTY, DEAR."); }
+    else { text("WHAT CAN I FIND YOU?"); }
+}
+
+fn draw_basket() {
+    cls(NIGHT);
+    color(CINDER); rect(0, 0, 160, 13);
+    spr(S_ICON_BUTTON, 4, 4, 0); at(12, 3, AMBER); num(g_buttons);
+    at(70, 3, FROST); text("GRANNY'S BASKET");
+    spr(S_GRANNY_PLUMP, 118, 30, 4);
+    color(CINDER); rect(108, 50, 52, 16);
+    color(EMBER); rect(108, 50, 52, 2);
+    color(DUSK); rect(112, 56, 44, 1); rect(112, 61, 44, 1);
+    color(EMBER);
+    for (let mut r: i64 = 0; r < 3; r += 1) { rect(4, r == 0 ? 40 : 39 + 24 * r, 104, 2); }
+    for (let mut i: i64 = 0; i < 11; i += 1) { draw_basket_item(i); }
+    let i: i64 = g_basket_i;
+    let own: bool = has_decor(i);
+    let shown: bool = own && decor_shown(i);
+    color(AMBER); rectb((SHELF_AT[i] & 255) - 2, (SHELF_AT[i] >> 8) - 2, 22, i < 3 ? 12 : 16);
+    at(4, 96, GLOW); item_name(i);
+    if (i < 3) { at(100, 96, FROST); text("x"); num(helpers[i]); }
+    if (own) { at(122, 96, shown ? GLOW : STEEL); text(shown ? "SHOWN" : "HIDDEN"); }
+    else { spr(S_ICON_BUTTON, 128, 97, 0); at(136, 96, g_buttons >= PRICE[i] ? AMBER : STEEL); num(PRICE[i]); }
+    at(4, 108, MIST);
+    if (g_basket_say_t > 0) { granny_says(); } else { item_desc(i); }
+    at(4, 134, FROST); text("D-PAD: PICK  A: ");
+    text(!own ? "BUY" : (shown ? "HIDE" : "SHOW"));
+    text("  B: BACK");
+}
+
+fn draw_pause() {
+    color(VOID); rect(30, 36, 100, 82);
+    color(EMBER); rectb(30, 36, 100, 82);
+    center_text("PAUSED", 42, AMBER, -1);
+    for (let mut i: i64 = 0; i < 6; i += 1) {
+        at(46, 56 + i * 10, i == g_pause_i ? GLOW : MIST);
+        if (i == g_pause_i) { text("> "); } else { text("  "); }
+        if (i == 0) { text("RESUME"); }
+        else if (i == 1) { text("HINT"); }
+        else if (i == 2) { text("TIPS"); }
+        else if (i == 3) { text("HELPERS"); }
+        else if (i == 4) { text(g_music == 1 ? "MUSIC: ON" : "MUSIC: OFF"); }
+        else { text("LEAVE HOUSE"); }
+    }
+}
+
+fn draw_helper_panel() {
+    color(VOID); rect(20, 44, 120, 60);
+    color(EMBER); rectb(20, 44, 120, 60);
+    center_text("HELPERS", 48, AMBER, -1);
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        let y: i64 = 62 + i * 11;
+        if (i == g_helper_i) { at(24, y, AMBER); text(">"); }
+        spr(S_HELPER + i, 28, y - 1, 0);
+        at(40, y, helper_why(i) != 0 ? STEEL : (i == g_helper_i ? GLOW : MIST));
+        item_name(i);
+        at(118, y, FROST); text("x"); num(helpers[i]);
+    }
+    at(24, 95, FOG);
+    switch (helper_why(g_helper_i)) {
+        case 1: text("NOT DURING A TIP"); return;
+        case 2: text("ONE OF EACH HELPER PER HOUSE"); return;
+        case 3: text("NONE LEFT. GRANNY HAS MORE"); return;
+        case 4: text("EVERY FRIEND IS GLOWING"); return;
+        case 5: text("NO SLEEPY ONES ON THIS BOARD"); return;
+        default: return;
+    }
+}
+

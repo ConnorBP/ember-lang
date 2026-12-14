@@ -1,0 +1,195 @@
+// ---- saves (layout version 1; spec 2.9). Slots 38..47 are the extension block (2.9.1), 48..62 are free for remixes. ----
+fn level_of(xp: i64) -> i64 {
+  let mut l: i64 = 1;
+  for (let mut i: i64 = 1; i < 8; i += 1) { if (xp >= LEVEL_XP[i]) { l = i + 1; } }
+  return l;
+}
+
+fn checksum38(w: i64[]) -> i64 {
+  let mut c: i64 = 0;
+  for (let mut i: i64 = 0; i < 38; i += 1) { c = (c * 31 + w[i]) & 2147483647; }
+  return c;
+}
+
+// Words 0..37 into a local array.
+fn pack_words(w: i64[]) {
+  for (let mut i: i64 = 0; i < 38; i += 1) { w[i] = 0; }
+  w[0] = HF_MAGIC + HF_VERSION;
+  w[1] = min_i64(g_day, 65535) + (g_min / 60) * 65536 + (g_goals & 7) * 2097152 + (g_tut & 15) * 16777216;
+  w[2] = g_beads;
+  w[3] = g_xp;
+  w[4] = (g_house & 3) + (g_fstyle & 3) * 4 + (g_wstyle & 3) * 16 + (g_coal & 1) * 64 + (g_berries & 7) * 128;
+  w[5] = need[0] / 10 + (need[1] / 10) * 1024 + (need[2] / 10) * 1048576;
+  w[6] = need[3] / 10 + (need[4] / 10) * 1024;
+  w[7] = g_garden & 16383;
+  for (let mut i: i64 = 0; i < wall_n; i += 1) { w[8 + i % 6] += (wall_k[i] + wall_s[i] * 16) << (9 * (i / 6)); }
+  for (let mut i: i64 = 0; i < ob_n; i += 1) {
+    w[14 + i] = (ob_k[i] + 1) + ob_x[i] * 64 + ob_y[i] * 1024 + (ob_r[i] != 0 ? 16384 : 0);
+  }
+}
+
+// A save is requested by a game event and written once, at the end of the tick (so two events in one tick save
+// once, and the saved words always include every payment the tick made).
+fn save_game() { g_svp = max_i64(g_svp, 1); }
+
+// Writes only the words that changed (so the page stores only on a real change), except that SAVE NOW (force)
+// always writes slot 63 so the page stores the whole save; never slots 48..62.
+fn flush_save(force: bool) {
+  let mut w: i64[38];
+  pack_words(w[..]);
+  let cs: i64 = checksum38(w[..]);
+  for (let mut i: i64 = 0; i < 38; i += 1) { if (w[i] != load(i)) { save(i, w[i]); } }
+  if (force || cs != load(63)) { save(63, cs); }
+  let mut x: i64[10];
+  pack_ext(x[..]);
+  for (let mut i: i64 = 0; i < 10; i += 1) { if (x[i] != load(38 + i)) { save(38 + i, x[i]); } }
+}
+
+// Slots 38..47, the extension block: all zero while every field is at its default (so a new home's words are the
+// version 1 words), else HX_MAGIC, the fields pack_ext writes, and a checksum.
+fn ext_used() -> bool { return (g_rank | g_merit | dr_best | dr_last | dr_bg[1] | dr_bg[2] | dr_bg[3] | fm_warm[0] | fm_warm[1] | fm_warm[2] | fm_visited | ext_raw[0] | ext_raw[1] | ext_raw[2] | ext_raw[3]) != 0; }
+
+fn sum31(w: i64[], n: i64) -> i64 {
+  let mut c: i64 = 0;
+  for (let mut i: i64 = 0; i < n; i += 1) { c = (c * 31 + w[i]) & 2147483647; }
+  return c;
+}
+
+fn pack_ext(x: i64[]) {
+  for (let mut i: i64 = 0; i < 10; i += 1) { x[i] = 0; }
+  if (!ext_used()) { return; }
+  x[0] = HX_MAGIC;
+  x[1] = min_i64(g_day, 65535) + (g_rank & 7) * 65536 + (g_merit & 63) * 524288;
+  x[2] = (dr_last & 65535) + min_i64(dr_best, 1023) * 65536 + dr_lg * 67108864;
+  x[4] = min_i64(dr_bg[1], 1023) + min_i64(dr_bg[2], 1023) * 1024 + min_i64(dr_bg[3], 1023) * 1048576;
+  x[3] = min_i64(g_xp, 999999);
+  for (let mut i: i64 = 0; i < 4; i += 1) { x[5 + i] = ext_raw[i]; }
+  x[5] += fm_warm[0] + (fm_warm[1] << 7) + (fm_warm[2] << 14) + (fm_sweet << 21) + fm_visited * FM_VISITED_BIT;
+  if (fm_famday != 0) { x[5] += FM_FAMDAY_BIT + ((g_lday & 7) << 27) + fm_dearday * FM_DEARDAY_BIT; }
+  x[9] = sum31(x, 9);
+}
+
+// Read after the version 1 words loaded: a missing (all zero) or unreadable block leaves every field at its
+// default and never rejects the save. A block written on a later day or with more xp than the save's (another
+// home's) is ignored. say: trace when the block is not readable (the cold load; a hot swap stays quiet).
+// fam_only: the hot swap's re-read of the family alone (word 43), leaving rank, merit and the dream bests as they are.
+fn load_ext(say: bool, fam_only: bool) {
+  if (!fam_only) { ext_zero(); }
+  if (load(38) == 0) { return; }
+  let mut x: i64[10];
+  for (let mut i: i64 = 0; i < 10; i += 1) { x[i] = load(38 + i); }
+  if (x[0] != HX_MAGIC || sum31(x[..], 9) != x[9] || (x[1] & 65535) > g_day || x[3] > g_xp) {
+    if (say) { trace("save: extras not readable, using defaults"); }
+    return;
+  }
+  ext_raw[0] = x[5] & ~FM_OWNED_BITS;
+  for (let mut i: i64 = 1; i < 4; i += 1) { ext_raw[i] = x[5 + i]; }
+  for (let mut n: i64 = 0; n < 3; n += 1) { fm_warm[n] = clamp_i64((x[5] >> (7 * n)) & 127, 0, 100); }
+  fm_sweet = (x[5] >> 21) & 3;
+  if (fm_sweet > 0 && fm_warm[fm_sweet - 1] < FM_WARM_CLOSE) { fm_sweet = 0; }
+  fm_visited = (x[1] & 65535) == g_day ? (x[5] >> 25) & 1 : 0;
+  let today: bool = (fm_warm[0] | fm_warm[1] | fm_warm[2]) != 0 && ((x[5] >> 26) & 1) == 1 && ((x[5] >> 27) & 7) == (letter_day() & 7);
+  fm_famday = today ? 1 : 0;
+  fm_dearday = today && fm_sweet != 0 ? (x[5] >> 30) & 1 : 0;
+  if (fam_only) { return; }
+  g_rank = clamp_i64((x[1] >> 16) & 7, 0, 4);
+  g_merit = clamp_i64((x[1] >> 19) & 63, 0, 9);
+  dr_last = x[2] & 65535;
+  dr_best = (x[2] >> 16) & 1023;
+  dr_lg = (x[2] >> 26) & 3;
+  for (let mut i: i64 = 1; i < 4; i += 1) { dr_bg[i] = (x[4] >> (10 * i - 10)) & 1023; }
+}
+
+fn ext_zero() {
+  g_rank = 0; g_merit = 0; dr_best = 0; dr_last = 0; dr_lg = 0; fm_warm[0] = 0; fm_warm[1] = 0; fm_warm[2] = 0; fm_sweet = 0; fm_visited = 0; fm_famday = 0; fm_dearday = 0; fm_pick = 0;
+  for (let mut i: i64 = 0; i < 4; i += 1) { dr_bg[i] = 0; ext_raw[i] = 0; }
+}
+
+fn zero_save() {
+  for (let mut i: i64 = 0; i < 48; i += 1) { save(i, 0); }
+  save(63, 0);
+}
+
+// Decodes a valid save into the globals (every field clamped; items that do not fit are dropped).
+// Returns false, changing nothing, when there is no valid save.
+fn load_game() -> bool {
+  g_has_save = 0;
+  if (load(0) != HF_MAGIC + HF_VERSION) {
+    if (load(0) != 0) { trace("save: not readable, starting a new home"); }
+    return false;
+  }
+  let mut w: i64[38];
+  for (let mut i: i64 = 0; i < 38; i += 1) { w[i] = load(i); }
+  if (checksum38(w[..]) != load(63)) { trace("save: not readable, starting a new home"); return false; }
+  g_has_save = 1;
+  g_day = clamp_i64(w[1] & 65535, 1, 65535);
+  g_min = clamp_i64((w[1] >> 16) & 31, 0, 23) * 60;
+  g_goals = (w[1] >> 21) & 7;
+  g_tut = clamp_i64((w[1] >> 24) & 15, 0, 6);
+  g_beads = clamp_i64(w[2], 0, 999999);
+  g_xp = clamp_i64(w[3], 0, 999999);
+  g_level = level_of(g_xp);
+  g_house = w[4] & 3; g_fstyle = (w[4] >> 2) & 3; g_wstyle = (w[4] >> 4) & 3;
+  g_coal = (w[4] >> 6) & 1; g_berries = (w[4] >> 7) & 7;
+  for (let mut i: i64 = 0; i < 5; i += 1) { need[i] = clamp_i64(((w[5 + i / 3] >> (i % 3 * 10)) & 1023) * 10, 0, 10000); }
+  let gs: i64 = w[7] & 15;
+  if (gs > 14) { gd_set(0, 0, 0, 0); } else { gd_set(gs, min_i64(12, (w[7] >> 4) & 15), (w[7] >> 8) & 1, min_i64(24, (w[7] >> 9) & 31)); }
+  load_items(w[..]);
+  load_ext(true, false);
+  g_night = phase_of(g_min);
+  music_phase();
+  g_lday = letter_day();
+  g_ev = ev_of(g_lday);
+  g_trk = 0; g_chd = 0; g_sulk = need[2] <= 0 ? 1 : 0;
+  return true;
+}
+
+// Floor and wall items from the decoded words; scratch occupancy lives in occ/occf (rebuild() redoes them).
+fn load_items(w: i64[]) {
+  let n: i64 = clamp_i64(HOUSE_N[clamp_i64(g_house, 0, 3)], 1, 8);
+  let cap: i64 = floor_cap();
+  for (let mut c: i64 = 0; c < CELLS; c += 1) { occ[c] = 0; occf[c] = 0; }
+  for (let mut i: i64 = 0; i < 24; i += 1) { ob_k[i] = 0; ob_x[i] = 0; ob_y[i] = 0; ob_r[i] = 0; }
+  for (let mut i: i64 = 0; i < 12; i += 1) { wall_k[i] = 0; wall_s[i] = 0; }
+  ob_n = 0;
+  wall_n = 0;
+  for (let mut i: i64 = 0; i < 24; i += 1) {
+    let v: i64 = w[14 + i];
+    let k: i64 = (v & 63) - 1;
+    if (k >= 0 && k < 32 && K_SPR[k] != 0 && ob_n < cap) { try_floor_item(k, (v >> 6) & 15, (v >> 10) & 15, (v >> 14) & 1, n); }
+  }
+  for (let mut i: i64 = 0; i < 12; i += 1) {
+    let v: i64 = (w[8 + i % 6] >> (9 * (i / 6))) & 511;
+    let k: i64 = v & 15;
+    let s: i64 = (v >> 4) & 31;
+    let ok: bool = (s < n) || (s >= 16 && s - 16 < n);
+    let door: bool = s == 16 + n - 2;
+    let mut dup: bool = false;
+    for (let mut j: i64 = 0; j < wall_n; j += 1) { if (wall_s[j] == s) { dup = true; } }
+    if (k >= 1 && k <= 3 && ok && !door && !dup && wall_n < wall_cap()) {
+      wall_k[wall_n] = k; wall_s[wall_n] = s; wall_n += 1;
+    }
+  }
+}
+
+fn try_floor_item(k: i64, x: i64, y: i64, r: i64, n: i64) {
+  let mut fw: i64 = K_W[k];
+  let mut fd: i64 = K_D[k];
+  if (r != 0) { let t: i64 = fw; fw = fd; fd = t; }
+  if (fw <= 0 || fd <= 0 || x + fw > n || y + fd > n) { return; }
+  let flat: bool = K_FLAT[k] != 0;
+  for (let mut yy: i64 = y; yy < y + fd; yy += 1) {
+    for (let mut xx: i64 = x; xx < x + fw; xx += 1) {
+      let c: i64 = cell(xx, yy);
+      if (xx == n - 2 && yy == 0) { return; }
+      if (flat) { if (occf[c] != 0) { return; } } else if (occ[c] != 0) { return; }
+    }
+  }
+  for (let mut yy: i64 = y; yy < y + fd; yy += 1) {
+    for (let mut xx: i64 = x; xx < x + fw; xx += 1) {
+      if (flat) { occf[cell(xx, yy)] = 1; } else { occ[cell(xx, yy)] = 1; }
+    }
+  }
+  ob_k[ob_n] = k; ob_x[ob_n] = x; ob_y[ob_n] = y; ob_r[ob_n] = r;
+  ob_n += 1;
+}

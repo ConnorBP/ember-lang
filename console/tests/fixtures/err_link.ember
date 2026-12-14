@@ -1,0 +1,4 @@
+link "x.em" as x;
+@on_tick
+fn tick() {
+}

@@ -1,0 +1,144 @@
+// ------------------------------------------------------------ hosts, hearts and the mantel
+fn friends_in(mask: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut f: i64 = 0; f < 6; f += 1) { n += (mask >> f) & 1; }
+    return n;
+}
+
+fn host_count() -> i64 { return friends_in(g_hosts); }
+
+fn nth_friend(mask: i64, i: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut f: i64 = 1; f <= 6; f += 1) {
+        if ((mask & friend_bit(f)) != 0) {
+            if (n == i) { return f; }
+            n += 1;
+        }
+    }
+    return 1;
+}
+
+fn host_at(i: i64) -> i64 { return nth_friend(g_hosts, i); }
+
+fn mantel_add(w: i64) -> bool {
+    for (let mut i: i64 = 0; i < 3; i += 1) {
+        if (mantel_wrap[i] == 0) { mantel_wrap[i] = w; mantel_warmth[i] = 0; return true; }
+    }
+    return false;
+}
+
+fn front_warm() -> bool { return mantel_wrap[0] != 0 && mantel_warmth[0] >= WARM_AT[mantel_wrap[0] - 1]; }
+
+fn warm_front(n: i64) {
+    if (mantel_wrap[0] != 0) { mantel_warmth[0] = min_i64(mantel_warmth[0] + n, 127); }
+}
+
+fn cleared_count() -> i64 {
+    let mut n: i64 = 0;
+    for (let mut h: i64 = 0; h < HOUSES; h += 1) { if (glints[h] > 0) { n += 1; } }
+    return n;
+}
+
+fn house_open(h: i64) -> bool { return h == 0 || glints[h - 1] > 0; }
+
+// ------------------------------------------------------------ parcels and the album
+fn roll(i: i64) -> i64 {
+    let mut x: i64 = ((g_serial + g_salt * 1048576) * 2654435761 + i * 40503 + 12345) & 2147483647;
+    x = ((x ^ (x >> 13)) * 1274126177) & 2147483647;
+    return (x ^ (x >> 16)) >> 4;
+}
+
+fn keep_friend(i: i64) -> i64 { return nth_friend(g_friends, i); }
+
+fn keep_friends() -> i64 { return friends_in(g_friends); }
+
+fn owned(f: i64, j: i64) -> bool { return ((own[f - 1] >> j) & 1) != 0; }
+
+fn add_pip(f: i64, j: i64) {
+    let d: i64 = ((dups[f - 1] >> (2 * j)) & 3) + 1;
+    if (d >= 3) {
+        shiny[f - 1] = shiny[f - 1] | (1 << j);
+        dups[f - 1] = dups[f - 1] & (4095 - (3 << (2 * j)));
+        g_o_state = KS_SHINY;
+    } else {
+        dups[f - 1] = (dups[f - 1] & (4095 - (3 << (2 * j)))) | (d << (2 * j));
+        g_o_state = KS_DUPLICATE;
+    }
+}
+
+fn bonus_pip() {
+    let nf: i64 = keep_friends();
+    let s: i64 = roll(4) % (nf * 6);
+    for (let mut t: i64 = 0; t < nf * 6; t += 1) {
+        let c: i64 = (s + t) % (nf * 6);
+        let f: i64 = keep_friend(c / 6);
+        let j: i64 = c % 6;
+        if (owned(f, j) && ((shiny[f - 1] >> j) & 1) == 0) { g_reveal_keepsake = (f - 1) * 6 + j; add_pip(f, j); return; }
+    }
+}
+
+fn is_shiny(f: i64, j: i64) -> bool { return ((shiny[f - 1] >> j) & 1) != 0; }
+
+fn keepsake_from(start: i64, count: i64, skip_shiny: bool) -> i64 {
+    for (let mut t: i64 = 0; t < count; t += 1) {
+        let c: i64 = (start + t) % count;
+        let f: i64 = keep_friend(c / 6);
+        if (skip_shiny ? !is_shiny(f, c % 6) : !owned(f, c % 6)) { return c; }
+    }
+    return start;
+}
+
+fn pick_keepsake() {
+    let nf: i64 = keep_friends();
+    let mut s: i64 = (roll(2) % nf) * 6 + roll(3) % 6;
+    if (g_pity >= PITY || mantel_wrap[0] == 4 || is_shiny(keep_friend(s / 6), s % 6)) {
+        s = keepsake_from(s, nf * 6, false);
+        if (is_shiny(keep_friend(s / 6), s % 6)) { s = keepsake_from(s, nf * 6, true); }
+    }
+    let f: i64 = keep_friend(s / 6);
+    let j: i64 = s % 6;
+    g_reveal_keepsake = (f - 1) * 6 + j;
+    if (!owned(f, j)) {
+        own[f - 1] = own[f - 1] | (1 << j);
+        g_pity = 0;
+        g_o_state = KS_NEW;
+    } else if (is_shiny(f, j)) {
+        g_o_btn += 5;
+        g_o_state = KS_ALL_SHINY;
+        g_pity = min_i64(g_pity + 1, PITY);
+    } else {
+        g_pity = min_i64(g_pity + 1, PITY);
+        add_pip(f, j);
+    }
+    if (own[f - 1] == 63 && ((g_flags >> (f - 1)) & 1) == 0) {
+        g_flags = g_flags | (1 << (f - 1));
+        g_o_btn += 50;
+        g_o_page = true;
+    }
+}
+
+fn no_keepsakes() -> bool { return own[0] + own[1] + own[2] + own[3] + own[4] + own[5] == 0; }
+
+fn open_front() {
+    let w: i64 = mantel_wrap[0];
+    let chance: i64 = WRAP_CHANCE[w];
+    g_o_btn = WRAP_BUTTONS[w] + roll(0) % WRAP_SPREAD[w];
+    g_reveal_keepsake = -1;
+    g_o_state = 0;
+    g_o_page = false;
+    if (roll(1) % 100 < chance || g_pity >= PITY || no_keepsakes()) { pick_keepsake(); } else { g_pity = min_i64(g_pity + 1, PITY); bonus_pip(); }
+    g_buttons = min_i64(g_buttons + g_o_btn, 999999);
+    g_parcel_helper = -1;
+    if (roll(5) % 100 < WRAP_BOOSTER[w]) { g_parcel_helper = roll(6) % 3; helpers[g_parcel_helper] = min_i64(helpers[g_parcel_helper] + 1, BOOST_MAX); }
+    let spare: i64 = max_i64(0, mantel_warmth[0] - WARM_AT[w - 1]);
+    mantel_wrap[0] = mantel_wrap[1]; mantel_warmth[0] = mantel_warmth[1];
+    mantel_wrap[1] = mantel_wrap[2]; mantel_warmth[1] = mantel_warmth[2];
+    mantel_wrap[2] = 0; mantel_warmth[2] = 0;
+    if (mantel_wrap[0] != 0) { mantel_warmth[0] = spare; }
+    deliver_waiting();
+    wish_count(53);
+    g_serial = (g_serial + 1) & 1048575;
+    if (g_o_state == KS_SHINY) { play_seq(J_SHINY); } else { play_seq(J_PARCEL); }
+    save_all();
+}
+

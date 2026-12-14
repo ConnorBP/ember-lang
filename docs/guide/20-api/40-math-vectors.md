@@ -56,8 +56,8 @@ assert_eq_f32(mat4_get(scale6, 2, 2), 6.0f);
 > **NOTE:** the `math` extension (`extensions/math/ext_math.cpp`) ships the
 > f32 functions `sqrt`/`sin`/`cos`/`tan`, the f64 functions `sqrt_f64`/
 > `sin_f64`/`cos_f64`/`tan_f64`/`floor_f64`/`ceil_f64`/`abs_f64`/`pow_f64`, and
-> `abs_i64`. The `aim_atan2` and `clamp` entries below are **prism-host**
-> natives (per `extensions/README.md` "What stayed in prism"), not the
+> `abs_i64`. The `aim_atan2` and `clamp` entries below are **host-specific**
+> natives (registered by a particular embedding host; see the section of `extensions/README.md` on natives that stay with the host), not the
 > standard `math` extension. Free functions operating on `f32` values. None
 > of these are methods on a handle type; call them directly.
 
@@ -76,8 +76,8 @@ assert_eq_f32(mat4_get(scale6, 2, 2), 6.0f);
 | `abs_f64(v: f64)` | `f64` | Absolute value of `v` (f64) |
 | `pow_f64(base: f64, exp: f64)` | `f64` | `base` raised to `exp` (f64) |
 | `abs_i64(v: i64)` | `i64` | Absolute value of `v` (i64) |
-| `aim_atan2(y: f32, x: f32)` | *(prism-host native, not the standard extension)* | Not registered by `ext_math`. |
-| `clamp(v: f32, lo: f32, hi: f32)` | *(prism-host native, not the standard extension)* | Not registered by `ext_math`. |
+| `aim_atan2(y: f32, x: f32)` | *(host-specific native, not the standard extension)* | Not registered by `ext_math`. |
+| `clamp(v: f32, lo: f32, hi: f32)` | *(host-specific native, not the standard extension)* | Not registered by `ext_math`. |
 
 ```ember
 let angle: f32 = aim_atan2(3.0f, 4.0f);
